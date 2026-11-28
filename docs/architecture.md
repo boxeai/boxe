@@ -138,7 +138,7 @@ This is the least proven part of the design. It has to coexist with the CNI's an
 
 ### Path
 
-1. **DNS.** The Guest's resolver points at the relay. The relay answers only for names that some rule in the Sandbox's Egress Policy covers and returns NXDOMAIN for the rest. Denied names are logged.
+1. **DNS.** nftables sends every port-53 packet from the Sandbox to its relay, whatever the Guest's resolver configuration says, including Docker's embedded DNS in nested containers. The relay answers only for names that some rule in the Sandbox's Egress Policy covers, by forwarding to the cluster resolvers, and returns NXDOMAIN (root SOA, TTL 0) for the rest, so search-list expansion keeps working and no denial is cached past a policy change. When the policy cannot be determined it returns SERVFAIL. Every decision, allowed or denied, is logged (P1.8).
 2. **Tunnel.** The Guest opens a TCP connection. nftables redirects it to the Sandbox's Tunnel, which opens an mTLS HTTP/2 CONNECT to `boxe-egress`, presenting the Sandbox Certificate, with the original IP and port as the target. One tunnel stream per Guest connection.
 3. **Authenticate.** The gateway verifies the certificate chain and the unique IDs, and refuses a Sandbox with no Egress Policy.
 4. **Classify.** The gateway reads the first bytes inside the tunnel:

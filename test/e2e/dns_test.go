@@ -367,7 +367,9 @@ func TestDNSRelay(t *testing.T) {
 		for _, ev := range evs {
 			if ev.Level != "INFO" || ev.Schema != 1 || ev.Component != "dns-relay" || ev.Stage != "dns" || ev.Mode != "Enforce" ||
 				ev.Instance != agentPod || ev.Node != dnsNode || ev.Sandbox.Namespace != dnsNS || ev.DNS.Transport == "" ||
-				!strings.HasPrefix(ev.Sandbox.SPIFFEID, "spiffe://boxe.local/ns/"+dnsNS+"/sandbox/") ||
+				// Claimed Sandboxes are .../sandbox/<claim>, direct ones .../direct/<Sandbox name> (Q37).
+				(ev.Sandbox.SPIFFEID != "spiffe://boxe.local/ns/"+dnsNS+"/sandbox/"+ev.Sandbox.Name &&
+					ev.Sandbox.SPIFFEID != "spiffe://boxe.local/ns/"+dnsNS+"/direct/"+ev.Sandbox.SandboxName) ||
 				(ev.DNS.QName != "" && ev.Destination.Host != ev.DNS.QName) {
 				t.Errorf("event does not follow the contract: %+v", ev)
 			}

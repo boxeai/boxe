@@ -69,7 +69,11 @@ Done when:
 - Deleting a Sandbox removes its rules and listeners; a recycled interface name gets no stale rule.
 - An unclaimed warm-pool pod has no egress.
 
-## P1.6b Startup taint (Q38)
+## P1.6b Startup taint (Q38) and listener-port input rule
+
+Also close the gap P1.8 found: the rule set drops traffic to listener ports only when it arrives on a Sandbox interface, so other pods, the node and other nodes can reach a Sandbox's Tunnel and DNS ports. Drop TCP and UDP to the listener port range from every non-Sandbox interface. The listeners keep their own peer checks either way.
+
+### Startup taint
 
 Sandbox nodes join with taint `boxe.dev/not-enforcing:NoSchedule` (kind: `nodeRegistration.taints` in the kind config; EKS: the node group). `boxe-node` removes it from its own node only after its first successful apply and health check, and puts it back if it ever finds the table missing or of the wrong shape. RBAC: `patch` on its own Node. Closes the window P1.6 found, in which a Sandbox on a fresh node runs unconfined, and makes rolling back a failed first install safe.
 
@@ -90,10 +94,10 @@ Done when:
 Deliver: per-Sandbox UDP and TCP listener; answers names covered by the Sandbox's policy by forwarding to the node's resolvers; NXDOMAIN otherwise; denied names emitted as decision events. Substrate's `internal/atunnel/dns` is the reference.
 
 Done when:
-- Covered names resolve; uncovered names, zone transfers and non-`IN` queries are refused.
+- Covered names resolve; uncovered names get NXDOMAIN; zone transfers and non-`IN` queries are refused.
 - A policy change is reflected within the cache window, and when policy cannot be determined the relay denies.
 - Responses are validated against the query (transaction ID, question).
-- The Guest's resolver configuration points at the relay.
+- Every DNS packet from the Guest reaches the relay, whatever its resolver configuration.
 
 ## P1.9 Egress gateway
 
