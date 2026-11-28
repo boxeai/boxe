@@ -124,7 +124,9 @@ Consequences:
 - Docker containers nested in the Guest reach the network through the Guest's own interface, so they are confined identically.
 - Kubernetes NetworkPolicy is not relied on for any of this. Sandbox templates set agent-sandbox's `networkPolicyManagement: Unmanaged`.
 - The kubelet cannot open connections into a Sandbox, so Sandbox pods may only use exec probes; admission rejects HTTP, TCP and gRPC probes on them.
-- An unclaimed warm-pool pod is registered with no identity and no egress, and becomes a Sandbox when the `agents.x-k8s.io/claim-uid` label appears on it.
+- An unclaimed warm-pool pod is not registered, so the standing drop leaves it with no egress; it is registered, in place, when the `agents.x-k8s.io/claim-uid` label appears on it.
+- Deleting `boxe-node` leaves its rules enforcing; uninstalling removes table `inet boxe` from each node explicitly.
+- **Open: confinement before `boxe-node`'s first apply on a fresh node.** Until the table exists there is no standing drop, so a Sandbox scheduled onto a new node before `boxe-node` has programmed it would be unconfined, and rolling back a first install deletes the table (P1.6).
 
 `boxe-node` finds a Sandbox's host-side interface generically (from the pod's network namespace and interface index), not from any one CNI's naming.
 

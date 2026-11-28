@@ -63,11 +63,8 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       priorityClassName: system-node-critical
       terminationGracePeriodSeconds: 5
-      # Local development: only boxe-worker for now (boxe-worker2 is used by
-      # other tests). Drop the hostname selector to run on every sandbox node.
       nodeSelector:
         boxe.dev/sandbox-node: "true"
-        kubernetes.io/hostname: boxe-worker
       tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
       containers:
       - name: boxe-node
