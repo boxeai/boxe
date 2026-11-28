@@ -1,9 +1,17 @@
-# boxe-node: discovery and nftables (P1.6) and the DNS relay (P1.8). Runs on
-# every sandbox node, in the node's network namespace, and programs table
-# "inet boxe" there. The DNS relay reads EgressPolicies in every namespace,
-# forwards covered names to the nameservers of its own resolv.conf (the
-# cluster DNS Service, by dnsPolicy ClusterFirstWithHostNet) and writes one
-# decision event per query to stdout.
+# boxe-node: discovery and nftables (P1.6, P1.6b), the DNS relay (P1.8) and
+# the Tunnel (P1.7). Runs on every sandbox node, in the node's network
+# namespace, and programs table "inet boxe" there. The DNS relay reads
+# EgressPolicies in every namespace, forwards covered names to the nameservers
+# of its own resolv.conf (the cluster DNS Service, by dnsPolicy
+# ClusterFirstWithHostNet) and writes one decision event per query to stdout.
+# The Tunnel requests each Sandbox's certificate from boxe-identity with this
+# pod's component certificate (podCertificate volume, signer
+# boxe.dev/component-identity: spiffe://boxe.local/ns/boxe-system/sa/boxe-node
+# with this node in its pod identity extension), checks it against the Sandbox
+# identity trust bundle, and sends each Guest TCP connection to boxe-egress
+# (-egress-gateway, default boxe-egress.boxe-system.svc:8443) as an mTLS
+# HTTP/2 CONNECT. Sandbox keys and certificates live only in this process's
+# memory.
 #
 # Privileges, and why each is needed:
 # - hostNetwork: the rule set and the listeners live in the node's root
@@ -135,7 +143,7 @@ spec:
           valueFrom: {fieldRef: {fieldPath: metadata.name}}
         resources:
           requests: {cpu: 20m, memory: 32Mi}
-          limits: {memory: 128Mi}
+          limits: {memory: 256Mi}
         securityContext:
           runAsUser: 0
           runAsNonRoot: false
@@ -146,7 +154,25 @@ spec:
         volumeMounts:
         - {name: cri, mountPath: /run/containerd/containerd.sock}
         - {name: netns, mountPath: /var/run/netns, readOnly: true, mountPropagation: HostToContainer}
+        - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
       volumes:
+      # Component certificate, component trust bundle (to verify boxe-identity
+      # and boxe-egress), Sandbox trust bundle (to check issued certificates).
+      - name: id
+        projected:
+          sources:
+          - podCertificate:
+              signerName: boxe.dev/component-identity
+              keyType: ECDSAP256
+              credentialBundlePath: credentialbundle.pem
+          - clusterTrustBundle:
+              signerName: boxe.dev/component-identity
+              labelSelector: {}
+              path: ca.pem
+          - clusterTrustBundle:
+              signerName: boxe.dev/sandbox-identity
+              labelSelector: {}
+              path: sandbox-ca.pem
       - name: cri
         hostPath: {path: /run/containerd/containerd.sock, type: Socket}
       - name: netns

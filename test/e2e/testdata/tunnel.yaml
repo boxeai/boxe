@@ -1,0 +1,60 @@
+# P1.7 e2e (test/e2e/tunnel_test.go): two Sandboxes and a Sandbox running
+# dockerd, all on boxe-worker, created directly (Direct identities).
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: tun-a, namespace: boxe-e2e-tunnel}
+spec:
+  podTemplate:
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {kubernetes.io/hostname: boxe-worker}
+      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: c
+        image: python:3.13-alpine
+        command: [sleep, "3600"]
+        resources: {limits: {memory: 256Mi}}
+        volumeMounts: [{name: t, mountPath: /t}]
+      volumes:
+      - {name: t, configMap: {name: tunnel-probe}}
+---
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: tun-b, namespace: boxe-e2e-tunnel}
+spec:
+  podTemplate:
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {kubernetes.io/hostname: boxe-worker}
+      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: c
+        image: python:3.13-alpine
+        command: [sleep, "3600"]
+        resources: {limits: {memory: 256Mi}}
+        volumeMounts: [{name: t, mountPath: /t}]
+      volumes:
+      - {name: t, configMap: {name: tunnel-probe}}
+---
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: tun-docker, namespace: boxe-e2e-tunnel}
+spec:
+  podTemplate:
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {kubernetes.io/hostname: boxe-worker}
+      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: docker
+        image: docker:29-dind
+        securityContext: {privileged: true}
+        env: [{name: DOCKER_TLS_CERTDIR, value: ""}]
+        resources: {limits: {cpu: "2", memory: 2Gi}}
+        volumeMounts: [{name: lib, mountPath: /var/lib/docker}, {name: t, mountPath: /t}]
+      volumes:
+      - {name: lib, emptyDir: {medium: Memory, sizeLimit: 1Gi}}
+      - {name: t, configMap: {name: tunnel-probe}}

@@ -1,5 +1,7 @@
 """P0.4 spike: run inside a Sandbox (Kata Guest). Every outbound attempt must end
-at the node's spike listener (TCP), be answered by the node's relay (DNS:
+at the node's spike listener (TCP; in the e2e suite, boxe-node's Tunnel carrying
+it to the test egress gateway, which answers the same line after checking the
+Sandbox Certificate), be answered by the node's relay (DNS:
 REFUSED from the spike listener, NXDOMAIN from boxe-node's DNS relay for a
 Sandbox no Egress Policy selects), or vanish (everything else). Prints one line per probe: PASS/FAIL and what happened.
 
