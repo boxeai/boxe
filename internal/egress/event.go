@@ -1,13 +1,14 @@
 package egress
 
 import (
-	"encoding/json"
+	"context"
 	"io"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/samueltorres/boxe/internal/decisionlog"
 	"github.com/samueltorres/boxe/internal/policy"
 )
 
@@ -16,6 +17,7 @@ import (
 type Reason string
 
 const (
+	ReasonConnectAccepted      Reason = "connect_accepted"
 	ReasonConnectMalformed     Reason = "connect_malformed"
 	ReasonCertificateInvalid   Reason = "certificate_invalid"
 	ReasonIdentityStateUnknown Reason = "identity_state_unknown"
@@ -36,6 +38,7 @@ const (
 	ReasonProtocolUnsupported  Reason = "protocol_unsupported"
 	ReasonHostSNIMismatch      Reason = "host_sni_mismatch"
 	ReasonRequestMalformed     Reason = "request_malformed"
+	ReasonExtprocUnavailable   Reason = "extproc_unavailable"
 )
 
 // Stages.
@@ -121,13 +124,33 @@ type EventRequest struct {
 	Upgrade       string `json:"upgrade,omitempty"`
 }
 
-// Events writes decision events as JSON lines, one Write per event.
+// Events writes the gateway's decision events as JSON lines, one Write per
+// event, through a decisionlog.Writer: counted in Metrics and, past a
+// Sandbox's budget in Limiter, suppressed into summaries.
 type Events struct {
 	W        io.Writer
 	Instance string
 	Now      func() time.Time
+	Limiter  *decisionlog.Limiter
+	Metrics  *decisionlog.Metrics
 
-	mu sync.Mutex
+	once sync.Once
+	w    *decisionlog.Writer
+}
+
+func (e *Events) writer() *decisionlog.Writer {
+	e.once.Do(func() {
+		e.w = &decisionlog.Writer{W: e.W, Component: "egress-gateway", Instance: e.Instance, Now: e.Now,
+			Limiter: e.Limiter, Metrics: e.Metrics}
+	})
+	return e.w
+}
+
+func (e *Events) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
 }
 
 func (e *Events) newEvent(stage, decision string, reason Reason) *Event {
@@ -138,23 +161,40 @@ func (e *Events) newEvent(stage, decision string, reason Reason) *Event {
 }
 
 // Emit stamps the time and writes ev.
-func (e *Events) Emit(ev *Event) {
-	if e == nil || e.W == nil {
+func (e *Events) Emit(ev *Event) { e.EmitAt(ev, time.Time{}) }
+
+// EmitAt writes ev with the time of its decision, now if at is zero.
+func (e *Events) EmitAt(ev *Event, at time.Time) {
+	if e == nil {
 		return
 	}
-	now := time.Now
-	if e.Now != nil {
-		now = e.Now
+	if at.IsZero() {
+		at = e.now()
 	}
-	ev.Time = now().UTC().Format("2006-01-02T15:04:05.000Z07:00")
-	b, err := json.Marshal(ev)
-	if err != nil {
+	ev.Time = decisionlog.Stamp(at)
+	e.writer().Emit(ev.meta(), ev)
+}
+
+// Count counts a decision whose event another process wrote (Envoy's own
+// access log, for extproc_unavailable).
+func (e *Events) Count(stage, decision string, reason Reason) {
+	if e == nil {
 		return
 	}
-	b = append(b, '\n')
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	_, _ = e.W.Write(b)
+	e.writer().Count(decisionlog.Meta{Stage: stage, Decision: decision, Reason: string(reason), Mode: "Enforce"})
+}
+
+// Run writes the summaries of suppressed events every interval.
+func (e *Events) Run(ctx context.Context, interval time.Duration) {
+	e.writer().Run(ctx, interval)
+}
+
+func (ev *Event) meta() decisionlog.Meta {
+	m := decisionlog.Meta{Stage: ev.Stage, Decision: ev.Decision, Reason: string(ev.Reason), Verdict: ev.Verdict, Mode: ev.Mode}
+	if ev.Sandbox != nil {
+		m.Key, m.Sandbox = ev.Sandbox.PodUID, ev.Sandbox
+	}
+	return m
 }
 
 func (ev *Event) setRule(r *policy.RuleRef, rejected bool) {

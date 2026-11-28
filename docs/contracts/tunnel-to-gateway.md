@@ -81,6 +81,8 @@ The Tunnel treats every response other than `200` the same way: it resets the Gu
 - the **dialed port** (from `:authority`), stored as `envoy.upstream.dynamic_port` and, hashable and `TRANSITIVE`, as `dev.boxe.connect.port` (the server-name table is per port);
 - the **authenticated Sandbox** as the decision event's `sandbox` object in JSON, stored as `dev.boxe.sandbox`, for the events of the later stages.
 
+The `ext_proc` emits one [decision event](decision-event.md) for the accepted CONNECT (stage `connect`, reason `connect_accepted`).
+
 `dev.boxe.connect.authority` holds `:authority`, and `dev.boxe.tunnel_id` Envoy's stream ID of the CONNECT (the `tunnel_id` of the decision events; any `x-request-id` the client sent is removed first), both hashable and `TRANSITIVE`.
 
 ## Connection-pool key (the P0.6 trap)

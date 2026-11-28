@@ -23,10 +23,17 @@
 #                              happen: boxe-extproc hands out a key only once
 #                              Envoy has acknowledged a table holding it).
 # The deny chains close the connection at once (tcp_proxy to a cluster with no
-# hosts). Every chain but the two HTTP ones logs one access-log entry to
-# boxe-extproc's AccessLogService, which emits the connection-stage decision
-# event; the HTTP chains' requests are decided, and logged, by boxe-extproc's
-# ext_proc.
+# hosts).
+#
+# Decision events (docs/contracts/decision-event.md). Requests on the two HTTP
+# chains are decided, and logged, by boxe-extproc's ext_proc; Envoy's stdout
+# log writes the extproc_unavailable event when it cannot reach it. Chain
+# selection is Envoy's own decision: the listener's access log writes one
+# record per connection at its close, and the passthrough tcp_proxy one when
+# its upstream connects, to the connection log, a file on the pod's emptyDir
+# that boxe-extproc follows and turns into connection-stage events
+# (internal/egress/connlog.go). A file rather than a gRPC access log because
+# it outlives a boxe-extproc restart.
 name: mitm_listener
 stat_prefix: mitm
 internal_listener: {}
@@ -35,6 +42,23 @@ internal_listener: {}
 # such a connection matches deny_protocol_unsupported.
 listener_filters_timeout: 1s
 continue_on_listener_filters_timeout: true
+access_log:
+- name: envoy.access_loggers.file
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+    path: /var/run/boxe-egress/connlog/connections.log
+    log_format:
+      omit_empty_values: true
+      json_format:
+        src: listener
+        start: "%START_TIME(%Y-%m-%dT%H:%M:%S.%3fZ)%"
+        chain: "%FILTER_CHAIN_NAME%"
+        sni: "%REQUESTED_SERVER_NAME%"
+        policy: "%FILTER_STATE(dev.boxe.policy:PLAIN)%"
+        sandbox: "%FILTER_STATE(dev.boxe.sandbox:PLAIN)%"
+        tunnel_id: "%FILTER_STATE(dev.boxe.tunnel_id:PLAIN)%"
+        authority: "%FILTER_STATE(dev.boxe.connect.authority:PLAIN)%"
+        port: "%FILTER_STATE(dev.boxe.connect.port:PLAIN)%"
 listener_filters:
 - name: envoy.filters.listener.tls_inspector
   typed_config:
@@ -120,6 +144,13 @@ filter_chains:
               request:
                 method: "%REQ(:METHOD)%"
                 path: "%REQ_WITHOUT_QUERY(:PATH):2048%"
+                query_present: "%FILTER_STATE(dev.boxe.log.query_present:TYPED)%"
+      - name: envoy.access_loggers.file
+        filter: *extproc_failed
+        typed_config: &count_request_unavailable
+          "@type": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+          path: /var/run/boxe-egress/connlog/connections.log
+          log_format: {json_format: {src: extproc_unavailable, stage: request}}
       route_config: &inner_routes
         virtual_hosts:
         - name: all
@@ -138,6 +169,15 @@ filter_chains:
               timeout: 0s
               upgrade_configs: [{upgrade_type: websocket}]
       http_filters: &inner_filters
+      # For the extproc_unavailable event: whether the request had a query
+      # (a typed boolean; the BoolAccessor factory parses CEL's "true").
+      - name: envoy.filters.http.set_filter_state
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.http.set_filter_state.v3.Config
+          on_request_headers:
+          - object_key: dev.boxe.log.query_present
+            factory_key: envoy.tcp_proxy.disable_tunneling
+            format_string: {text_format_source: {inline_string: "%CEL(request.path.matches('[?]'))%"}}
       - name: envoy.filters.http.ext_proc
         typed_config:
           "@type": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor
@@ -230,6 +270,10 @@ filter_chains:
               request:
                 method: "%REQ(:METHOD)%"
                 path: "%REQ_WITHOUT_QUERY(:PATH):2048%"
+                query_present: "%FILTER_STATE(dev.boxe.log.query_present:TYPED)%"
+      - name: envoy.access_loggers.file
+        filter: *extproc_failed
+        typed_config: *count_request_unavailable
       route_config:
         virtual_hosts:
         - name: all
@@ -250,20 +294,6 @@ filter_chains:
 
 - name: egress_passthrough
   filters:
-  - &mark
-    name: envoy.filters.network.set_filter_state
-    typed_config:
-      "@type": type.googleapis.com/envoy.extensions.filters.network.set_filter_state.v3.Config
-      on_new_connection:
-      - object_key: dev.boxe.chain
-        factory_key: envoy.string
-        format_string: {text_format_source: {inline_string: "%FILTER_CHAIN_NAME%"}}
-      - object_key: dev.boxe.sni
-        factory_key: envoy.string
-        skip_if_empty: true
-        format_string:
-          text_format_source: {inline_string: "%REQUESTED_SERVER_NAME%"}
-          omit_empty_values: true
   - name: envoy.filters.network.sni_dynamic_forward_proxy
     typed_config:
       "@type": type.googleapis.com/envoy.extensions.filters.network.sni_dynamic_forward_proxy.v3.FilterConfig
@@ -276,39 +306,38 @@ filter_chains:
       "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
       stat_prefix: passthrough
       cluster: egress_forward_proxy_passthrough
-      # One entry when the upstream connects (the allow, as it happens), one
-      # at the end; boxe-extproc emits the event from the first, or from the
-      # second if the upstream never connected.
+      # One record when the upstream connects (the allow, as it happens),
+      # one at the end; boxe-extproc emits the event from the first, or from
+      # the second if the upstream never connected. The listener's record of
+      # this chain is ignored.
       access_log_options: {flush_access_log_on_connected: true}
-      access_log: &als
-      - name: envoy.access_loggers.tcp_grpc
+      access_log:
+      - name: envoy.access_loggers.file
         typed_config:
-          "@type": type.googleapis.com/envoy.extensions.access_loggers.grpc.v3.TcpGrpcAccessLogConfig
-          common_config:
-            log_name: boxe.connection
-            transport_api_version: V3
-            grpc_service: {envoy_grpc: {cluster_name: boxe_extproc}}
-            buffer_size_bytes: 0
-            buffer_flush_interval: 0.1s
-            filter_state_objects_to_log:
-            - dev.boxe.chain
-            - dev.boxe.sni
-            - dev.boxe.identity
-            - dev.boxe.sandbox
-            - dev.boxe.policy
-            - dev.boxe.tunnel_id
-            - dev.boxe.connect.authority
-            - dev.boxe.connect.port
+          "@type": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+          path: /var/run/boxe-egress/connlog/connections.log
+          log_format:
+            omit_empty_values: true
+            json_format:
+              src: tcp_proxy
+              type: "%ACCESS_LOG_TYPE%"
+              upstream: "%UPSTREAM_REMOTE_ADDRESS%"
+              start: "%START_TIME(%Y-%m-%dT%H:%M:%S.%3fZ)%"
+              chain: "%FILTER_CHAIN_NAME%"
+              sni: "%REQUESTED_SERVER_NAME%"
+              policy: "%FILTER_STATE(dev.boxe.policy:PLAIN)%"
+              sandbox: "%FILTER_STATE(dev.boxe.sandbox:PLAIN)%"
+              tunnel_id: "%FILTER_STATE(dev.boxe.tunnel_id:PLAIN)%"
+              authority: "%FILTER_STATE(dev.boxe.connect.authority:PLAIN)%"
+              port: "%FILTER_STATE(dev.boxe.connect.port:PLAIN)%"
 
 - name: deny_tls
   filters: &deny
-  - *mark
   - name: envoy.filters.network.tcp_proxy
     typed_config:
       "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
       stat_prefix: deny
       cluster: boxe_blackhole
-      access_log: *als
 - name: deny_sni_missing
   filters: *deny
 - name: deny_protocol_unsupported

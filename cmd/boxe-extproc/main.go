@@ -9,8 +9,10 @@
 //   - LDS: the internal listener mitm_listener, whose filter_chain_matcher
 //     holds every live policy's server-name table (P0.6: stock Envoy picks
 //     the chain itself, so the table must be pushed);
-//   - the access-log service for mitm_listener, from which it emits the
-//     connection-stage decision events Envoy decides alone.
+//
+// Beside the gRPC server it follows Envoy's connection log (a file on the
+// pod's emptyDir) and emits the connection-stage decision events Envoy
+// decides alone, and serves Prometheus metrics derived from every decision.
 //
 // Decision events go to stdout as JSON lines (docs/contracts/decision-event.md);
 // other logs go to stderr.
@@ -34,7 +36,6 @@ import (
 	"syscall"
 	"time"
 
-	alsv3 "github.com/envoyproxy/go-control-plane/envoy/service/accesslog/v3"
 	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	lds "github.com/envoyproxy/go-control-plane/envoy/service/listener/v3"
 	"google.golang.org/grpc"
@@ -43,6 +44,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/samueltorres/boxe/internal/decisionlog"
 	"github.com/samueltorres/boxe/internal/egress"
 	"github.com/samueltorres/boxe/internal/spiffeid"
 	"github.com/samueltorres/boxe/internal/tlsconfig"
@@ -81,8 +83,13 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file; empty means in-cluster")
 	trustDomain := fs.String("trust-domain", "boxe.local", "SPIFFE trust domain")
 	installNS := fs.String("namespace", ns, "install namespace, part of boxe-egress's SPIFFE ID")
-	listen := fs.String("listen", "127.0.0.1:9001", "gRPC listen address (ext_proc, LDS, access log)")
+	listen := fs.String("listen", "127.0.0.1:9001", "gRPC listen address (ext_proc, LDS)")
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
+	metricsListen := fs.String("metrics-listen", ":9091", "plain HTTP /metrics listen address (empty: none)")
+	connLog := fs.String("connection-log", "/var/run/boxe-egress/connlog/connections.log", "Envoy's connection log to follow (empty: none)")
+	eventRate := fs.Float64("event-rate", 100, "decision events per second each Sandbox may write before they are suppressed into summaries (0: no limit)")
+	eventBurst := fs.Int("event-burst", 1000, "decision events a Sandbox may write at once")
+	summaryEvery := fs.Duration("event-summary-interval", 10*time.Second, "how often suppressed events are summarised")
 	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "podCertificate credential bundle")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity trust bundle")
 	instance := fs.String("instance", os.Getenv("POD_NAME"), "this pod's name, for decision events")
@@ -118,7 +125,10 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		return fmt.Errorf("loading component certificate: %w", err)
 	}
 
-	tables := &egress.Tables{Log: log, Recent: *recent, Retain: time.Hour}
+	// Retain: a compiled policy stays known for a day after its last use,
+	// so an inspected connection's event at its close (possibly long after
+	// a policy change) still names its rule.
+	tables := &egress.Tables{Log: log, Recent: *recent, Retain: 24 * time.Hour}
 	poke := make(chan struct{}, 1)
 	watcher, err := egress.NewWatcher(cfg, *trustDomain, log, func() {
 		select {
@@ -133,7 +143,38 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	go egress.RunLive(ctx, watcher, tables, poke, 200*time.Millisecond)
 	go tables.Run(ctx, time.Minute)
 
-	events := &egress.Events{W: os.Stdout, Instance: *instance}
+	reg := decisionlog.NewRegistry()
+	events := &egress.Events{W: os.Stdout, Instance: *instance, Metrics: decisionlog.NewMetrics(reg, "egress-gateway")}
+	if *eventRate > 0 {
+		events.Limiter = &decisionlog.Limiter{Rate: *eventRate, Burst: *eventBurst, MaxKeys: 65536}
+	}
+	go events.Run(ctx, *summaryEvery)
+	decisionlog.Serve(ctx, *metricsListen, reg, log)
+	if *connLog != "" {
+		cl := &egress.ConnLog{Path: *connLog, Tables: tables, Events: events, Log: log, Metrics: egress.NewConnLogMetrics(reg)}
+		go func() {
+			// Records are re-decided against the compiled policy their key
+			// names: wait until the live Sandboxes' policies are known, so
+			// records written while this process was down get their rule.
+			for {
+				if t, p, ok := watcher.LiveTables(); ok {
+					tables.SetLive(t, p)
+					break
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(200 * time.Millisecond):
+				}
+			}
+			if err := cl.Run(ctx); err != nil {
+				// Without it connection-stage events stop: fail, and let the
+				// kubelet restart this container.
+				log.Error("connection log", "err", err)
+				os.Exit(1)
+			}
+		}()
+	}
 	gs := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(src.ServerConfig(tlsconfig.AuthorizeIDs(self)))),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second, PermitWithoutStream: true}),
@@ -143,7 +184,6 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		Tables: tables, Events: events, Log: log,
 	})
 	lds.RegisterListenerDiscoveryServiceServer(gs, &egress.LDS{Tables: tables, Log: log})
-	alsv3.RegisterAccessLogServiceServer(gs, &egress.AccessLog{Tables: tables, Events: events, Log: log})
 
 	lis, err := net.Listen("tcp", *listen)
 	if err != nil {
@@ -168,7 +208,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	go func() {
 		<-ctx.Done()
 		_ = health.Close()
-		// LDS and access-log streams never end on their own; Envoy fails
+		// LDS streams never end on their own; Envoy fails
 		// closed while this process is gone.
 		gs.Stop()
 	}()

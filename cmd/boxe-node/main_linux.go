@@ -34,6 +34,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/samueltorres/boxe/internal/decisionlog"
 	"github.com/samueltorres/boxe/internal/dnsrelay"
 	"github.com/samueltorres/boxe/internal/enforce"
 	"github.com/samueltorres/boxe/internal/nodeagent"
@@ -127,9 +128,16 @@ func run(o options, log *slog.Logger) error {
 		log.Error("DNS relay has no upstream resolvers; covered names get SERVFAIL")
 	}
 	log.Info("DNS relay upstreams", "upstreams", upstreams)
+	reg := decisionlog.NewRegistry()
+	events := &dnsrelay.Events{W: os.Stdout, Instance: o.instance, Node: o.nodeName, Metrics: decisionlog.NewMetrics(reg, "dns-relay")}
+	if o.eventRate > 0 {
+		events.Limiter = &decisionlog.Limiter{Rate: o.eventRate, Burst: o.eventBurst, MaxKeys: 4096}
+	}
+	go events.Run(ctx, o.eventSummaryEvery)
+	decisionlog.Serve(ctx, o.metricsListen, reg, log)
 	relay := dnsrelay.New(dnsrelay.Config{
 		Upstreams: upstreams, Policies: policies, Log: log, AttemptTimeout: o.dnsTimeout,
-		Events: &dnsrelay.Events{W: os.Stdout, Instance: o.instance, Node: o.nodeName},
+		Events: events,
 	})
 	defer relay.Close()
 	tunnels, err := startTunnel(ctx, o, log)

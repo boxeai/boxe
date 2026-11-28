@@ -4,7 +4,7 @@ One structured log record per enforcement decision. The record is what audit, me
 
 | Side | Who |
 |---|---|
-| Producers | `boxe-egress` (P1.9, P1.11): the `ext_proc`, and Envoy's access log for the decisions Envoy makes alone (chain selection). The DNS relay in `boxe-node` (P1.8, P1.11) |
+| Producers | `boxe-egress` (P1.9, P1.11): `boxe-extproc` for the decisions it makes and for those Envoy makes alone (chain selection, read from Envoy's connection log); Envoy's stdout access log only for `extproc_unavailable`. The DNS relay in `boxe-node` (P1.8, P1.11) |
 | Consumers | Log pipeline (stdout, collected by the cluster); Prometheus metrics derived in-process from the same records (P1.11); the e2e suite, which asserts on them (P1.G) |
 
 ## Format
@@ -15,16 +15,26 @@ One structured log record per enforcement decision. The record is what audit, me
 
 ## When an event is emitted
 
-Exactly one event per decision; no decision without an event.
+Exactly one event per decision; no decision without an event (see [What "exactly one" means](#what-exactly-one-means) and the [event budget](#event-budget)).
 
 | Stage | Producer | Emitted for |
 |---|---|---|
-| `connect` | `ext_proc`; Envoy's access log on the `egress` listener when the `ext_proc` is unreachable | Every refused CONNECT ([tunnel to gateway](tunnel-to-gateway.md) steps 2–13, and the `503` Envoy returns without the `ext_proc`). An accepted CONNECT is not a destination decision and emits nothing (it is counted in metrics) |
-| `connection` | Envoy access log on the `mitm_listener`, sent over gRPC (`tcp_grpc`) to `boxe-extproc`, which writes the event and names the rule from the logged policy key, server name and port | Every passthrough connection allowed (when its upstream connects, or at the end if it never did; not at close otherwise); every connection closed at chain selection (TLS with no or uncovered server name, unknown protocol) |
+| `connect` | `ext_proc`; Envoy's access log on the `egress` listener when the `ext_proc` is unreachable | Every CONNECT: accepted (`connect_accepted`, once tunnel steps 2–13 pass and Envoy holds the policy's table) or refused ([tunnel to gateway](tunnel-to-gateway.md) steps 2–13, and the `503` Envoy returns without the `ext_proc`) |
+| `connection` | `boxe-extproc`, from Envoy's connection log: `mitm_listener`'s listener access log (one record per connection, at its close) and the passthrough chain's `tcp_proxy` log (when the upstream connects), appended to a file on the pod's `emptyDir`. It names the rule from the logged policy key, server name and port | Every TLS connection inside a tunnel, by the chain Envoy selected for it: inspected (allow, verdict `Inspect`), passthrough (allow, when its upstream connects, or at the end if it never did; not at close otherwise), closed at chain selection (TLS with no or uncovered server name, unknown protocol, unknown policy key). A cleartext HTTP connection makes no destination decision of its own (no host is known before its requests) and emits nothing; its requests do |
 | `request` | `ext_proc`; Envoy's access log when the `ext_proc` is unreachable | Every HTTP request on an inspected TLS or cleartext connection, allowed or denied, including WebSocket handshakes |
 | `dns` | DNS relay | Every query read from a Sandbox's relay listener, answered or refused. Datagrams and connections the listener drops as not the Sandbox's (wrong peer address or arrival interface, not redirected; [node listeners](node-listeners.md)) are not its queries and emit no event |
 
-An inspected connection produces no event of its own: its requests do. TLS handshake failures (on the outer listener, or the Guest rejecting the minted leaf) are not policy decisions and appear only in metrics.
+So one tunnel yields one `connect` event, then for a TLS connection one `connection` event, and one `request` event per inner request. A connection event is written when Envoy logs it (an inspected connection's at its close), and its `time` is the connection's start, when the chain was selected: it may follow the events of its own requests in the stream. TLS handshake failures (on the outer listener, or the Guest rejecting the minted leaf) are not policy decisions and appear only in metrics; the inspected connection on which the Guest rejected the leaf still has its `connection` event.
+
+The connection log outlives `boxe-extproc` restarts (it is a file Envoy appends to, read from the last recorded offset), so a connection decided while `boxe-extproc` is down gets its event when it is back, with the original time. The gRPC access log P1.9 used dropped such records.
+
+### What "exactly one" means
+
+- **Several requests on one connection** (HTTP/1.1 keep-alive, HTTP/2 multiplexing, WebSocket): each request is its own decision and has its own `request` event, with its own `request_id` and the connection's `tunnel_id`. The connection has its one `connection` event and the tunnel its one `connect` event. The events of one tunnel share `tunnel_id`; consumers join on it.
+- **Retries** are new decisions. A Guest that reconnects or resends a request gets new events (new `tunnel_id` or `request_id`); a Guest resolver retransmitting a query gets a new `dns` event. The gateway itself does not retry: the inner routes have no retry policy, the `ext_proc` is called once per request, and the Tunnel does not retry a refused CONNECT. The relay's attempts at several upstreams for one query are one decision.
+- **Gateway replicas**: each decision is made by exactly one replica, the one holding the tunnel, and only it writes the event (`instance` names it). All events of one tunnel come from the same replica. A consumer counts the union of every replica's stream; reading a single pod (`kubectl logs deploy/boxe-egress` picks one) misses decisions.
+- **Crash windows**: if `boxe-extproc` dies after writing an allow event and before Envoy receives the answer, Envoy denies the same CONNECT or request with `extproc_unavailable` too: two events with the same `tunnel_id` (and `request_id`), of which the later deny is what happened. A crash between writing a connection event and recording its offset in the connection log repeats that one event after the restart (same `tunnel_id`, same `time`). Nothing is lost while the pod lives.
+- **Suppressed events**: past a Sandbox's event budget a decision's event is replaced by a count in a summary (below); the decision is still made, counted in metrics, and, if a deny, enforced.
 
 ## Fields
 
@@ -32,7 +42,7 @@ An inspected connection produces no event of its own: its requests do. TLS hands
 
 | Field | Type | Value |
 |---|---|---|
-| `time` | string | RFC 3339 UTC with milliseconds, the moment of the decision |
+| `time` | string | RFC 3339 UTC with milliseconds, the moment of the decision (for `connection`, the connection's start, when its chain was selected) |
 | `level` | string | `INFO` |
 | `msg` | string | `boxe.decision` |
 | `schema` | integer | `1` |
@@ -73,7 +83,7 @@ For `connect` refusals at steps 2–11 the certificate's claims are recorded und
 | `tunnel_id` | string | gateway stages | Gateway-generated identifier of the CONNECT stream, shared by all events inside one tunnel: Envoy's stream ID of the CONNECT. Never taken from the Guest |
 | `request_id` | string | `request` | Gateway-generated per request: Envoy's stream ID of the inner request. Never the Guest's `x-request-id`, which the gateway drops |
 
-P1.3's decision function must return the policy, rule index, rule type and matched host entry with every allow, so these can be filled. For connection-stage events, which Envoy decides from the xDS-pushed server-name table, P1.9 must make the same identification available to the access log (for example through per-rule matcher actions or metadata).
+P1.3's decision function must return the policy, rule index, rule type and matched host entry with every allow, so these can be filled. For connection-stage events, which Envoy decides from the xDS-pushed server-name table, the connection log carries the policy key, server name and dialed port, and `boxe-extproc` re-decides them against the compiled policy the key names (kept for 24 hours after its last use, so a connection that outlives a policy change still gets its rule).
 
 ### Destination and request
 
@@ -81,13 +91,13 @@ P1.3's decision function must return the policy, rule index, rule type and match
 |---|---|---|---|
 | `destination.authority` | string | gateway stages | The CONNECT `:authority` (the IP and port the Guest dialed) |
 | `destination.host` | string | `connection`, `request`, `dns` | The name decided on: TLS server name, HTTP `Host` without port, or DNS query name, lower-cased, without a trailing dot |
-| `destination.port` | integer | gateway stages | The dialed port |
+| `destination.port` | integer | gateway stages | The dialed port. Envoy's `extproc_unavailable` CONNECT event has it only when `:authority` is a canonical IPv4 `a.b.c.d:port` |
 | `destination.sni` | string | TLS connections | The server name from the ClientHello, when there was one |
 | `destination.transport` | string | `connection`, `request` | `tls` or `cleartext` |
 | `request.method` | string | `request` | HTTP method |
 | `request.path` | string | `request` | The path **without query string or fragment**, as received (not normalised) |
 | `request.path_truncated` | boolean | `request`, when cut | `true` if `path` was cut to 2048 bytes |
-| `request.query_present` | boolean | `request` | Whether the request had a query string |
+| `request.query_present` | boolean | `request` | Whether the request had a query string (its `:path` contains `?`) |
 | `request.upgrade` | string | `request`, upgrade handshakes | The `Upgrade` token, lower-cased (`websocket`) |
 | `dns.qname` | string | `dns` | Same as `destination.host` |
 | `dns.qtype` | string | `dns` | Mnemonic (`A`, `AAAA`, `HTTPS`), or `TYPE<n>` |
@@ -110,6 +120,7 @@ A closed set, so it can be a metric label. Adding a reason is a contract change.
 
 | Reason | Stage | Decision | Meaning |
 |---|---|---|---|
+| `connect_accepted` | connect | allow | Tunnel steps 2–13 passed: the tunnel is open, its inner connection is decided next |
 | `connect_malformed` | connect | deny | Tunnel step 2 |
 | `certificate_invalid` | connect | deny | Step 3 |
 | `identity_state_unknown` | connect | deny | Step 4 |
@@ -149,9 +160,36 @@ Secret references (`credential.secret_ref`) are what is logged instead.
 
 Guest-controlled strings (`destination.host`, `request.path`, `dns.qname`, `peer.uri_san`) are logged because they are the point of the record, and are hostile: producers replace invalid UTF-8 with U+FFFD, cap names at 253 bytes and paths at 2048, and rely on JSON encoding for escaping. Consumers must not interpret them. A path can still carry data the Guest chose to put in it; that is a residual risk the architecture accepts (allowed destinations are exfiltration channels).
 
+## Event budget
+
+A Guest decides how many decisions it causes (P1.8: every DNS query is an event), so each producer process gives every Sandbox a token bucket of events: `-event-rate` per second sustained (default 100) with a burst of `-event-burst` (default 1000), on `boxe-extproc` and `boxe-node` alike. Events with no authenticated Sandbox (CONNECT refusals at steps 2–11) share one bucket; past 65536 (gateway) or 4096 (relay) Sandboxes, new ones share an overflow bucket.
+
+- Allows and denies spend the same budget; nothing is sampled or preferred, so a flood of denials cannot keep later allows from being logged indefinitely, and the reverse.
+- A decision whose bucket is empty is still made and enforced and still counted in `boxe_decisions_total`; its event is not written. It is counted in `boxe_decision_events_suppressed_total` and in the Sandbox's next summary, so a suppressed deny is never silent.
+- Every `-event-summary-interval` (default 10 s), and at shutdown, each bucket that suppressed something writes one summary record and starts a new window:
+
+```json
+{"time":"2026-11-28T10:15:12.000Z","level":"WARN","msg":"boxe.decision.suppressed","schema":1,"component":"dns-relay","instance":"boxe-node-dddps","sandbox":{"spiffe_id":"spiffe://boxe.local/ns/research/sandbox/alice-1","namespace":"research","name":"alice-1","sandbox_name":"coding-dcxp8","sandbox_uid":"7307c1a2-5d0e-4b8e-9a51-0c8f2f6d1e01","pod_uid":"7d32a9b4-1f6c-4e2a-8b3d-2a6c9e0f4b12"},"window_start":"2026-11-28T10:15:02.118Z","window_end":"2026-11-28T10:15:11.940Z","suppressed":4210,"counts":[{"stage":"dns","decision":"allow","reason":"name_covered","count":10},{"stage":"dns","decision":"deny","reason":"name_not_covered","count":4200}]}
+```
+
+  `sandbox` is the first suppressed event's (absent for the shared and overflow buckets); `window_start` and `window_end` are the first and last suppressed decision; `counts` is by stage, decision and reason. A summary is not a decision event (its `msg` differs) and carries no Guest-controlled string.
+- Envoy's own `extproc_unavailable` events have no budget: they happen only while the `ext_proc` is down.
+
+The budget bounds log volume per Sandbox and producer instance, not decisions: an operator who needs every event raises or disables it (`-event-rate=0`).
+
 ## Metrics
 
-P1.11 derives counters from the same records, labelled only by bounded fields: `component`, `stage`, `decision`, `reason`, `verdict`, `mode`. Never by host, path, name or Sandbox.
+Derived in-process from the same records, labelled only by bounded fields, never by host, path, name or Sandbox. `boxe-extproc` serves them on `:9091/metrics`, `boxe-node` on `:9465/metrics` (the node's address); Envoy's own stats stay on `:15021/stats/prometheus`.
+
+| Metric | Labels | Counts |
+|---|---|---|
+| `boxe_decisions_total` | `component`, `stage`, `decision`, `reason`, `verdict`, `mode` | Every decision, whether or not its event was written. Envoy's `extproc_unavailable` decisions are counted by `boxe-extproc` from the connection log once it runs again |
+| `boxe_decision_events_suppressed_total` | `component`, `stage`, `decision`, `reason` | Events the budget did not write |
+| `boxe_decision_event_summaries_total` | `component` | Summary records written |
+| `boxe_decision_event_write_errors_total` | `component` | Events that could not be encoded or written |
+| `boxe_egress_connection_records_total` | `result`: `event`, `counted`, `ignored`, `malformed` | Records read from Envoy's connection log |
+| `boxe_egress_connection_log_lag_bytes` | | Connection log not yet turned into events |
+| `boxe_egress_connection_rule_unrecovered_total` | | Allowed connections whose policy key had expired, so `policy` and `rule` are omitted |
 
 ## Example
 

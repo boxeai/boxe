@@ -132,6 +132,14 @@ func (s *Server) connect(ctx context.Context, attrs, hdrs map[string]string) *ex
 		return refuse(ref.Status, ref.Reason)
 	}
 	s.Log.Debug("CONNECT accepted", "tunnel_id", tunnelID, "spiffe_id", ok.Sandbox.SPIFFEID, "policy", table.Key)
+	// The accepted CONNECT is a decision too: the tunnel's identity and
+	// dialed address, before any byte inside it is decided.
+	ev := s.Events.newEvent(StageConnect, "allow", ReasonConnectAccepted)
+	ev.TunnelID = tunnelID
+	sbx := ok.Sandbox
+	ev.Sandbox = &sbx
+	ev.Destination = &EventDestination{Authority: guestName(r.Authority), Port: int(ok.Port)}
+	s.Events.Emit(ev)
 	sbxJSON, _ := json.Marshal(ok.Sandbox)
 	return &extprocv3.ProcessingResponse{
 		Response: &extprocv3.ProcessingResponse_RequestHeaders{RequestHeaders: &extprocv3.HeadersResponse{}},

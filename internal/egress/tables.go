@@ -24,7 +24,7 @@ import (
 // current from the watch caches so most CONNECTs find their key ready) and
 // of every table handed out in the last Recent (a tunnel authorised just
 // before a policy change keeps its table until it has certainly started).
-// Compiled policies are kept by key for Retain, so the access-log service
+// Compiled policies are kept by key for Retain, so the connection log
 // can name the rule behind a connection Envoy decided alone.
 type Tables struct {
 	Log *slog.Logger
