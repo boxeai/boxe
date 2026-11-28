@@ -26,11 +26,11 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P0.4 | Node enforcement | P0.2 | done |
 | P0.5 | PodCertificates on kind | P0.1 | done |
 | P0.6 | Envoy tunnel, MITM and body-mode switch | P0.1 | done |
-| P0.G | Phase 0 gate | P0.2–P0.6 | awaiting sign-off |
+| P0.G | Phase 0 gate | P0.2–P0.6 | done |
 | P1.1 | Repo scaffolding | P0.G | done |
-| P1.2 | Contracts | P0.G | todo |
-| P1.3 | EgressPolicy API and host-level engine | P1.1, P1.2 | todo |
-| P1.4 | Component identity | P1.1 | todo |
+| P1.2 | Contracts | P0.G | doing |
+| P1.3 | EgressPolicy API and host-level engine | P1.1, P1.2 | doing |
+| P1.4 | Component identity | P1.1 | doing |
 | P1.5 | Identity service: Sandbox Certificates | P1.2, P1.4 | todo |
 | P1.6 | Node agent: discovery and nftables | P1.1, P1.2 | todo |
 | P1.7 | Node agent: Tunnel | P1.5, P1.6 | todo |
