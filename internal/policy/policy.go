@@ -1,0 +1,528 @@
+// Package policy compiles the EgressPolicies that select one Sandbox into the
+// Sandbox's effective policy and decides destinations against it. It is pure:
+// no I/O, no Kubernetes client, no logging. The Egress Gateway (P1.9) asks it
+// for a Verdict per connection and per inner request; the DNS relay (P1.8)
+// asks it which names to answer.
+//
+// Semantics (docs/architecture.md section 5, ADR 0004):
+//
+//   - A hosts entry is an exact name, "*.name" (exactly one leftmost label) or
+//     "*". A destination named by an IP literal is matched by "*" only.
+//   - An http rule applies to the cleartext leg, https and tlsPassthrough to
+//     the TLS leg, matched on the server name. http defaults to port 80, https
+//     to 443; tlsPassthrough must name its ports. A rule applies only to the
+//     ports it names.
+//   - Among the rules that apply to the leg and dialed port, the most specific
+//     pattern wins: exact, then "*.name", then "*". For one destination at
+//     most one pattern of each kind can match, so there are no ties between
+//     different patterns.
+//   - The effective policy is the union of every selecting policy's rules.
+//     No policy selected means every destination is denied, DNS included.
+//   - Two rules that name the same pattern and port on the TLS leg, one https
+//     and one tlsPassthrough, conflict. Every policy holding such a rule is
+//     rejected (phase 2 adds differing credential effects as a conflict).
+//   - A policy that is rejected, for a conflict or because it holds something
+//     the engine cannot compile, allows nothing and keeps denying its hosts:
+//     each pattern and port it names becomes a deny at that pattern's
+//     specificity, and that deny beats any allow from another policy for the
+//     same pattern and port. A less specific allow elsewhere therefore cannot
+//     take over a host when its policy is rejected, while a strictly more
+//     specific allow from an accepted policy still decides.
+//
+// Decisions the architecture leaves open, taken here:
+//
+//   - Port filtering comes before specificity: an exact rule on another port
+//     does not shadow a matching "*.name" rule on the dialed port.
+//   - Conflicts are found per Sandbox, from the policies selecting it. A
+//     policy pair that conflicts only where both select a Sandbox is rejected
+//     for those Sandboxes; the controller (P2.5) reports a policy as rejected
+//     when any Sandbox's compile rejects it.
+//   - http and tlsPassthrough on the same pattern and port never conflict:
+//     they apply to different legs.
+//   - A policy whose rules the CRD schema should have refused (an older or
+//     bypassed schema) is rejected as Invalid rather than partly applied.
+//   - enforcementMode is accepted and stored but not acted on; every policy
+//     is enforced until P2.5 defines Audit.
+//   - Server names and hosts are lowercased (ASCII only) and lose one
+//     trailing dot before matching; anything that is then neither a valid
+//     name nor an IP literal is denied.
+package policy
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/samueltorres/boxe/api/v1alpha1"
+)
+
+// Leg is the protocol the Guest spoke on the connection being decided.
+type Leg uint8
+
+const (
+	// LegCleartext is plain HTTP; the host comes from the Host header or
+	// :authority. Only http rules apply.
+	LegCleartext Leg = iota + 1
+	// LegTLS is TLS; the host is the server name, or for a request inside an
+	// Inspected connection its :authority. https and tlsPassthrough rules
+	// apply.
+	LegTLS
+)
+
+func (l Leg) String() string {
+	switch l {
+	case LegCleartext:
+		return "cleartext"
+	case LegTLS:
+		return "tls"
+	}
+	return fmt.Sprintf("Leg(%d)", uint8(l))
+}
+
+// Verdict is what the policy says about a destination. The zero value
+// denies.
+type Verdict uint8
+
+const (
+	// Deny closes the connection or refuses the request.
+	Deny Verdict = iota
+	// Inspect decides each request: for TLS, after terminating it with a
+	// minted leaf.
+	Inspect
+	// Passthrough connects and copies bytes, with no inspection.
+	Passthrough
+)
+
+func (v Verdict) String() string {
+	switch v {
+	case Deny:
+		return "Deny"
+	case Inspect:
+		return "Inspect"
+	case Passthrough:
+		return "Passthrough"
+	}
+	return fmt.Sprintf("Verdict(%d)", uint8(v))
+}
+
+// RuleKind is the kind of an EgressRule, spelled as its field in the API.
+type RuleKind string
+
+const (
+	KindHTTP           RuleKind = "http"
+	KindHTTPS          RuleKind = "https"
+	KindTLSPassthrough RuleKind = "tlsPassthrough"
+)
+
+// PolicyRef names an EgressPolicy.
+type PolicyRef struct {
+	Namespace, Name string
+}
+
+func (r PolicyRef) String() string { return r.Namespace + "/" + r.Name }
+
+func comparePolicyRef(a, b PolicyRef) int {
+	return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
+}
+
+// RuleRef names the rule, pattern and port that decided.
+type RuleRef struct {
+	Policy PolicyRef
+	// Index is the rule's index in spec.rules.
+	Index int
+	Kind  RuleKind
+	// Host is the hosts entry that matched, as written.
+	Host string
+	Port uint16
+}
+
+func (r RuleRef) String() string {
+	return fmt.Sprintf("%s rules[%d].%s %s:%d", r.Policy, r.Index, r.Kind, r.Host, r.Port)
+}
+
+func compareRuleRef(a, b RuleRef) int {
+	return cmp.Or(comparePolicyRef(a.Policy, b.Policy), cmp.Compare(a.Index, b.Index),
+		cmp.Compare(a.Host, b.Host), cmp.Compare(a.Port, b.Port))
+}
+
+// Reason says why a Decision came out as it did, for the decision log.
+type Reason string
+
+const (
+	// ReasonAllowed: a rule allowed the destination.
+	ReasonAllowed Reason = "Allowed"
+	// ReasonNoPolicy: no EgressPolicy selects the Sandbox.
+	ReasonNoPolicy Reason = "NoPolicy"
+	// ReasonNoMatchingRule: no rule covers the host on this leg and port.
+	ReasonNoMatchingRule Reason = "NoMatchingRule"
+	// ReasonPolicyRejected: the most specific match belongs to a rejected
+	// policy, which keeps denying its hosts.
+	ReasonPolicyRejected Reason = "PolicyRejected"
+	// ReasonNoServerName: TLS with no server name, or a request with no host.
+	ReasonNoServerName Reason = "NoServerName"
+	// ReasonInvalidHost: the host is neither a valid DNS name nor an IP
+	// literal.
+	ReasonInvalidHost Reason = "InvalidHost"
+	// ReasonInvalidInput: an unknown leg, or port 0.
+	ReasonInvalidInput Reason = "InvalidInput"
+)
+
+// Input is what the verdict depends on.
+type Input struct {
+	Leg Leg
+	// Host is the TLS server name, or the host part of a request's Host or
+	// :authority with any port removed. An IP literal is allowed.
+	Host string
+	// Port is the port the Guest dialed (the original destination), not a
+	// port in the request's authority.
+	Port uint16
+}
+
+// Decision is the outcome for one Input.
+type Decision struct {
+	Verdict Verdict
+	Reason  Reason
+	// Rule is the deciding rule, or nil when no rule matched.
+	Rule *RuleRef
+}
+
+// Rejection says why one policy was rejected for this Sandbox. Reason is
+// v1alpha1.ReasonConflict or v1alpha1.ReasonInvalid; Message is ready for the
+// Accepted condition's message.
+type Rejection struct {
+	Policy  PolicyRef
+	Reason  string
+	Message string
+	// Conflicts lists the conflicts the policy is part of. Empty for Invalid.
+	Conflicts []Conflict
+}
+
+// Conflict is one host pattern and port that rules of the Sandbox's policies
+// name with different verdicts.
+type Conflict struct {
+	Host string
+	Port uint16
+	// Rules are every rule naming Host and Port on the TLS leg, sorted.
+	Rules []RuleRef
+}
+
+func (c Conflict) String() string {
+	parts := make([]string, len(c.Rules))
+	for i, r := range c.Rules {
+		parts[i] = fmt.Sprintf("%s (%s rules[%d])", r.Kind, r.Policy, r.Index)
+	}
+	return fmt.Sprintf("%s:%d is named by %s", c.Host, c.Port, strings.Join(parts, ", "))
+}
+
+// Policy is the compiled effective policy of one Sandbox. The zero value and
+// a nil *Policy deny everything. A Policy is immutable and safe for
+// concurrent use.
+type Policy struct {
+	selected   int
+	slots      map[slotKey]slot
+	byName     map[HostPattern][]legPort
+	rejections []Rejection
+}
+
+type legPort struct {
+	leg  Leg
+	port uint16
+}
+
+type slotKey struct {
+	pattern HostPattern
+	legPort
+}
+
+// slot is the resolved outcome for one pattern, leg and port.
+type slot struct {
+	verdict Verdict
+	reason  Reason
+	rule    RuleRef
+}
+
+// entry is one (pattern, port) of one rule.
+type entry struct {
+	key  slotKey
+	rule RuleRef
+	// verdict the rule would give if its policy is accepted.
+	verdict Verdict
+	// Phase 2: the credential effect goes here, and differing effects on
+	// one key are a conflict like differing verdicts.
+}
+
+// Compile builds the effective policy of a Sandbox from the policies that
+// select it (see Select). It never fails: problems reject the policies
+// involved, which Rejections reports and which only ever narrow what is
+// allowed.
+func Compile(policies []*v1alpha1.EgressPolicy) *Policy {
+	sorted := make([]*v1alpha1.EgressPolicy, 0, len(policies))
+	for _, p := range policies {
+		if p != nil {
+			sorted = append(sorted, p)
+		}
+	}
+	slices.SortStableFunc(sorted, func(a, b *v1alpha1.EgressPolicy) int {
+		return comparePolicyRef(refOf(a), refOf(b))
+	})
+	sorted = slices.CompactFunc(sorted, func(a, b *v1alpha1.EgressPolicy) bool { return refOf(a) == refOf(b) })
+
+	out := &Policy{selected: len(sorted), slots: map[slotKey]slot{}, byName: map[HostPattern][]legPort{}}
+	rejected := map[PolicyRef]*Rejection{}
+	var entries []entry
+	for _, p := range sorted {
+		es, errs := expand(p)
+		entries = append(entries, es...)
+		if len(errs) > 0 {
+			rejected[refOf(p)] = &Rejection{Policy: refOf(p), Reason: v1alpha1.ReasonInvalid, Message: strings.Join(errs, "; ")}
+		}
+	}
+
+	// Conflicts, among the policies that compiled.
+	byKey := map[slotKey][]entry{}
+	var keys []slotKey
+	for _, e := range entries {
+		if _, ok := byKey[e.key]; !ok {
+			keys = append(keys, e.key)
+		}
+		byKey[e.key] = append(byKey[e.key], e)
+	}
+	for _, k := range keys {
+		var verdicts []Verdict
+		var rules []RuleRef
+		for _, e := range byKey[k] {
+			if r, ok := rejected[e.rule.Policy]; ok && r.Reason == v1alpha1.ReasonInvalid {
+				continue
+			}
+			verdicts = append(verdicts, e.verdict)
+			rules = append(rules, e.rule)
+		}
+		slices.Sort(verdicts)
+		if len(slices.Compact(verdicts)) < 2 {
+			continue
+		}
+		slices.SortFunc(rules, compareRuleRef)
+		c := Conflict{Host: k.pattern.String(), Port: k.port, Rules: rules}
+		for _, r := range rules {
+			rej, ok := rejected[r.Policy]
+			if !ok {
+				rej = &Rejection{Policy: r.Policy, Reason: v1alpha1.ReasonConflict}
+				rejected[r.Policy] = rej
+			}
+			if n := len(rej.Conflicts); n == 0 || rej.Conflicts[n-1].Host != c.Host || rej.Conflicts[n-1].Port != c.Port {
+				rej.Conflicts = append(rej.Conflicts, c)
+			}
+		}
+	}
+
+	// Resolve each key: a rejected policy's entry denies; otherwise the first
+	// allowing entry in policy order decides.
+	for _, k := range keys {
+		var s slot
+		found := false
+		for _, e := range byKey[k] {
+			if _, ok := rejected[e.rule.Policy]; ok {
+				s, found = slot{verdict: Deny, reason: ReasonPolicyRejected, rule: e.rule}, true
+				break
+			}
+			if !found {
+				s, found = slot{verdict: e.verdict, reason: ReasonAllowed, rule: e.rule}, true
+			}
+		}
+		out.slots[k] = s
+		out.byName[k.pattern] = append(out.byName[k.pattern], k.legPort)
+	}
+
+	for _, r := range rejected {
+		if r.Reason == v1alpha1.ReasonConflict {
+			msgs := make([]string, len(r.Conflicts))
+			for i, c := range r.Conflicts {
+				msgs[i] = c.String()
+			}
+			r.Message = "conflicting rules: " + strings.Join(msgs, "; ")
+		}
+		out.rejections = append(out.rejections, *r)
+	}
+	slices.SortFunc(out.rejections, func(a, b Rejection) int { return comparePolicyRef(a.Policy, b.Policy) })
+	return out
+}
+
+func refOf(p *v1alpha1.EgressPolicy) PolicyRef {
+	return PolicyRef{Namespace: p.Namespace, Name: p.Name}
+}
+
+// Ports used for http and https rules that name none.
+const (
+	defaultHTTPPort  uint16 = 80
+	defaultHTTPSPort uint16 = 443
+)
+
+// expand turns a policy into entries, reporting anything the schema should
+// have refused. Entries that fail to parse are dropped; the caller rejects the
+// policy when errs is non-empty.
+func expand(p *v1alpha1.EgressPolicy) (entries []entry, errs []string) {
+	ref := refOf(p)
+	if len(p.Spec.Rules) == 0 {
+		errs = append(errs, "spec.rules: must not be empty")
+	}
+	for i, rule := range p.Spec.Rules {
+		var (
+			kind        RuleKind
+			leg         Leg
+			verdict     Verdict
+			hosts       []v1alpha1.HostPattern
+			ports       []v1alpha1.Port
+			defaultPort uint16
+			set         int
+		)
+		if r := rule.HTTP; r != nil {
+			set++
+			kind, leg, verdict, hosts, ports, defaultPort = KindHTTP, LegCleartext, Inspect, r.Hosts, r.Ports, defaultHTTPPort
+		}
+		if r := rule.HTTPS; r != nil {
+			set++
+			kind, leg, verdict, hosts, ports, defaultPort = KindHTTPS, LegTLS, Inspect, r.Hosts, r.Ports, defaultHTTPSPort
+		}
+		if r := rule.TLSPassthrough; r != nil {
+			set++
+			kind, leg, verdict, hosts, ports, defaultPort = KindTLSPassthrough, LegTLS, Passthrough, r.Hosts, r.Ports, 0
+		}
+		if set != 1 {
+			errs = append(errs, fmt.Sprintf("spec.rules[%d]: exactly one of http, https, tlsPassthrough must be set", i))
+			continue
+		}
+		field := fmt.Sprintf("spec.rules[%d].%s", i, kind)
+		if len(hosts) == 0 {
+			errs = append(errs, field+".hosts: must not be empty")
+		}
+		var nums []uint16
+		switch {
+		case len(ports) == 0 && defaultPort == 0:
+			errs = append(errs, field+".ports: required")
+		case len(ports) == 0:
+			nums = []uint16{defaultPort}
+		}
+		for _, n := range ports {
+			if n < 1 || n > 65535 {
+				errs = append(errs, fmt.Sprintf("%s.ports: %d is not a port number", field, n))
+				continue
+			}
+			nums = append(nums, uint16(n))
+		}
+		for _, h := range hosts {
+			pattern, err := ParseHostPattern(string(h))
+			if err != nil {
+				errs = append(errs, fmt.Sprintf("%s.hosts: %v", field, err))
+				continue
+			}
+			for _, port := range nums {
+				entries = append(entries, entry{
+					key:     slotKey{pattern: pattern, legPort: legPort{leg: leg, port: port}},
+					rule:    RuleRef{Policy: ref, Index: i, Kind: kind, Host: pattern.String(), Port: port},
+					verdict: verdict,
+				})
+			}
+		}
+	}
+	return entries, errs
+}
+
+// Selected reports whether any EgressPolicy selects the Sandbox. The gateway
+// refuses a tunnel for a Sandbox with none.
+func (p *Policy) Selected() bool { return p != nil && p.selected > 0 }
+
+// Rejections lists the policies rejected for this Sandbox, sorted by name.
+func (p *Policy) Rejections() []Rejection {
+	if p == nil {
+		return nil
+	}
+	return slices.Clone(p.rejections)
+}
+
+// Decide returns the Verdict for in and the rule that decided it.
+func (p *Policy) Decide(in Input) Decision {
+	if !p.Selected() {
+		return Decision{Verdict: Deny, Reason: ReasonNoPolicy}
+	}
+	if (in.Leg != LegCleartext && in.Leg != LegTLS) || in.Port == 0 {
+		return Decision{Verdict: Deny, Reason: ReasonInvalidInput}
+	}
+	if in.Host == "" {
+		return Decision{Verdict: Deny, Reason: ReasonNoServerName}
+	}
+	d, ok := normalizeHost(in.Host)
+	if !ok {
+		return Decision{Verdict: Deny, Reason: ReasonInvalidHost}
+	}
+	if s, ok := p.lookup(d, legPort{leg: in.Leg, port: in.Port}); ok {
+		rule := s.rule
+		return Decision{Verdict: s.verdict, Reason: s.reason, Rule: &rule}
+	}
+	return Decision{Verdict: Deny, Reason: ReasonNoMatchingRule}
+}
+
+// candidates are the patterns that could match d, most specific first.
+func candidates(d destination) []HostPattern {
+	if d.name == "" {
+		return []HostPattern{{kind: kindAny}}
+	}
+	c := []HostPattern{{kind: kindExact, name: d.name}}
+	if parent := parentOf(d.name); parent != "" {
+		c = append(c, HostPattern{kind: kindWildcard, name: parent})
+	}
+	return append(c, HostPattern{kind: kindAny})
+}
+
+func (p *Policy) lookup(d destination, lp legPort) (slot, bool) {
+	for _, pattern := range candidates(d) {
+		if s, ok := p.slots[slotKey{pattern: pattern, legPort: lp}]; ok {
+			return s, true
+		}
+	}
+	return slot{}, false
+}
+
+// CoversName reports whether the DNS relay should answer for name: whether
+// some leg and port would let the Guest reach it. Names are normalized as in
+// Decide; IP literals and invalid names are not covered.
+func (p *Policy) CoversName(name string) bool {
+	if !p.Selected() {
+		return false
+	}
+	d, ok := normalizeHost(name)
+	if !ok || d.name == "" {
+		return false
+	}
+	for _, pattern := range candidates(d) {
+		for _, lp := range p.byName[pattern] {
+			if s, _ := p.lookup(d, lp); s.verdict != Deny {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// DNSPatterns lists, sorted, the host patterns that allow something on some
+// leg and port. "*.name" covers exactly one label below name and "*" covers
+// every name. A name under a listed wildcard can still be uncovered, when a
+// more specific rejected pattern denies it on every port; CoversName is the
+// authority, this list is for display and cache sizing.
+func (p *Policy) DNSPatterns() []string {
+	if !p.Selected() {
+		return nil
+	}
+	seen := map[string]bool{}
+	for k, s := range p.slots {
+		if s.verdict != Deny {
+			seen[k.pattern.String()] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out
+}
