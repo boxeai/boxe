@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Start (or reuse) the Lima VM "boxe": rootful Docker with nested virtualisation,
+# so kind nodes inside it can open /dev/kvm. Idempotent.
+set -euo pipefail
+
+NAME="${BOXE_LIMA_NAME:-boxe}"
+CPUS="${BOXE_LIMA_CPUS:-8}"
+MEMORY="${BOXE_LIMA_MEMORY:-28}"
+DISK="${BOXE_LIMA_DISK:-100}"
+
+if ! command -v limactl >/dev/null; then
+  echo "limactl not found: brew install lima" >&2
+  exit 1
+fi
+
+status="$(limactl list --format '{{.Status}}' "$NAME" 2>/dev/null || true)"
+
+# Resize an existing VM whose CPU or memory differs from what is asked for.
+if [ -n "$status" ]; then
+  have="$(limactl list --format '{{.CPUs}} {{.Memory}}' "$NAME")"
+  want="$CPUS $(( MEMORY * 1024 * 1024 * 1024 ))"
+  if [ "$have" != "$want" ]; then
+    echo "Resizing Lima VM $NAME to $CPUS CPUs, ${MEMORY} GiB"
+    [ "$status" = Running ] && limactl stop "$NAME"
+    limactl edit --tty=false --cpus="$CPUS" --memory="$MEMORY" "$NAME"
+    status=Stopped
+  fi
+fi
+case "$status" in
+  Running) ;;
+  Stopped) limactl start --tty=false "$NAME" ;;
+  "")
+    limactl start --tty=false --name="$NAME" template:docker-rootful \
+      --cpus="$CPUS" --memory="$MEMORY" --disk="$DISK" --nested-virt
+    ;;
+  *) echo "Lima VM $NAME is in state $status" >&2; exit 1 ;;
+esac
+
+# arm64 hosts with guest kernels >= 6.19 need L1 KVM to trap Group 1 EOI writes,
+# or virtio interrupts in L2 microVMs stall (see Substrate docs/dev/microvm-local.md).
+needs_trap() {
+  limactl shell "$NAME" bash -c '
+    [ "$(uname -m)" = aarch64 ] || exit 1
+    v=$(uname -r | cut -d. -f1-2); maj=${v%%.*}; min=${v#*.}
+    [ "$maj" -gt 6 ] || { [ "$maj" -eq 6 ] && [ "$min" -ge 19 ]; }'
+}
+has_trap() {
+  limactl shell "$NAME" grep -q 'kvm-arm.vgic_v3_group1_trap=1' /proc/cmdline
+}
+if needs_trap && ! has_trap; then
+  echo "Setting kvm-arm.vgic_v3_group1_trap=1 on the VM kernel and restarting the VM"
+  limactl shell "$NAME" sudo tee /etc/default/grub.d/99-vgic-trap.cfg >/dev/null <<'CFG'
+GRUB_CMDLINE_LINUX_DEFAULT="${GRUB_CMDLINE_LINUX_DEFAULT:-} kvm-arm.vgic_v3_group1_trap=1"
+CFG
+  limactl shell "$NAME" sudo update-grub
+  limactl stop "$NAME"
+  limactl start --tty=false "$NAME"
+fi
+
+# Kata guests are backed by 2 MB huge pages on this setup (deploy/kata/values.yaml).
+HUGEPAGES="${BOXE_LIMA_HUGEPAGES:-10240}"   # 10240 x 2 MB = 20 GiB, shared by all guests
+limactl shell "$NAME" sudo sh -c "echo vm.nr_hugepages=$HUGEPAGES > /etc/sysctl.d/90-boxe-hugepages.conf && sysctl -q -p /etc/sysctl.d/90-boxe-hugepages.conf"
+limactl shell "$NAME" grep -E 'HugePages_(Total|Free)' /proc/meminfo
+
+limactl shell "$NAME" test -c /dev/kvm || { echo "/dev/kvm missing in VM $NAME" >&2; exit 1; }
+echo "Lima VM $NAME is running with /dev/kvm. Run: eval \"\$(hack/env.sh)\""

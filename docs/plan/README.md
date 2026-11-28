@@ -20,8 +20,8 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 
 | ID | Package | Depends on | Status |
 |---|---|---|---|
-| P0.1 | Local cluster | | todo |
-| P0.2 | Kata in kind, with Docker in the Guest | P0.1 | todo |
+| P0.1 | Local cluster | | done |
+| P0.2 | Kata in kind, with Docker in the Guest | P0.1 | done |
 | P0.3 | agent-sandbox object model | P0.2 | todo |
 | P0.4 | Node enforcement | P0.2 | todo |
 | P0.5 | PodCertificates on kind | P0.1 | todo |

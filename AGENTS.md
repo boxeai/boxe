@@ -17,7 +17,8 @@ Design-stage repo. Read these before working:
 
 ## Environment
 
-- The test cluster is kind, named `boxe`, on the Lima VM `boxe`. Set `DOCKER_HOST` to the Lima socket in every shell (`hack/env.sh` prints it once package P0.1 exists).
+- The test cluster is kind, named `boxe`, on the Lima VM `boxe`: `make cluster-up`, then `hack/kata-up.sh`. Set `DOCKER_HOST` with `eval "$(hack/env.sh)"` and always pass `--context kind-boxe` to kubectl.
+- Sandboxes use RuntimeClass `kata-qemu` locally (see `docs/findings/P0.2.md` for why), and must always set a memory limit.
 - Docker Desktop hosts an unrelated kind cluster named `substrate`. Leave it and the default Docker context alone.
 - Local images are arm64; release images are built for arm64 and amd64.
 
