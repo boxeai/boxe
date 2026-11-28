@@ -27,7 +27,10 @@ for node in $(kind get nodes --name "$CLUSTER"); do
   docker exec "$node" mount -o remount,size="${BOXE_NODE_SHM:-12G}" /dev/shm
 done
 
-# Taint the sandbox nodes so only workloads that tolerate it run there.
+# Taint the sandbox nodes so only workloads that tolerate it run there. New
+# nodes get this taint, and the startup taint boxe.dev/not-enforcing, from
+# the JoinConfiguration in deploy/kind/cluster.yaml; this covers clusters
+# created before that.
 kubectl --context "$CONTEXT" taint nodes -l boxe.dev/sandbox-node=true \
   boxe.dev/sandbox-node=true:NoSchedule --overwrite >/dev/null
 

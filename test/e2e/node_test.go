@@ -363,6 +363,39 @@ func TestNodeAgent(t *testing.T) {
 		}
 	})
 
+	t.Run("listener-ports-closed-to-non-sandboxes", func(t *testing.T) {
+		// P1.8 finding, closed by P1.6b: the node itself (lo and its own
+		// address) and another node reach no Sandbox listener port, TCP or
+		// UDP. curl exit 28 is a timeout (dropped); a listener that answered
+		// and closed would give 52 or 56.
+		m := regexp.MustCompile(`"`+sbxIface+`" : (\d+)`).FindAllStringSubmatch(e.table(), -1)
+		if len(m) != 2 {
+			t.Fatalf("ports of %s not found", sbxIface)
+		}
+		nodeIP := e.jsonpath("node", node, "", `{.status.addresses[?(@.type=="InternalIP")].address}`)
+		before := e.counters()
+		for _, p := range []string{m[0][1], m[1][1]} {
+			for _, from := range []struct{ node, addr string }{{node, "127.0.0.1"}, {node, nodeIP}, {other, nodeIP}} {
+				out, err := e.onNode(from.node, fmt.Sprintf("curl -sS -m 2 http://%s:%s/; echo exit=$?", from.addr, p))
+				if err != nil || !strings.Contains(out, "exit=28") {
+					t.Errorf("TCP from %s to %s:%s was not dropped: %v %s", from.node, from.addr, p, err, out)
+				}
+				_, _ = e.onNode(from.node, fmt.Sprintf(`bash -c 'echo probe > /dev/udp/%s/%s'`, from.addr, p))
+			}
+		}
+		after := e.counters()
+		for _, c := range []string{"listener port, tcp, not from a sandbox", "listener port, udp, not from a sandbox"} {
+			if after[c] <= before[c] {
+				t.Errorf("counter %q did not increase (%d -> %d)", c, before[c], after[c])
+			}
+		}
+		t.Logf("listener-port drops: tcp %d -> %d, udp %d -> %d",
+			before["listener port, tcp, not from a sandbox"], after["listener port, tcp, not from a sandbox"],
+			before["listener port, udp, not from a sandbox"], after["listener port, udp, not from a sandbox"])
+		// The Sandbox itself still reaches its listener.
+		e.guestTest(t, ns, "sbx-a", "c")
+	})
+
 	t.Run("kube-proxy-and-kindnet-restart", func(t *testing.T) {
 		before := e.elements()
 		for _, app := range []string{"k8s-app=kube-proxy", "app=kindnet"} {

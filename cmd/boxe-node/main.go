@@ -21,6 +21,7 @@ type options struct {
 	kubeconfig       string
 	resync           time.Duration
 	healthTimeout    time.Duration
+	tableCheck       time.Duration
 	standin          bool
 	instance         string
 	dnsUpstreams     string
@@ -39,6 +40,7 @@ func parseFlags(getenv func(string) string) options {
 	flag.StringVar(&o.kubeconfig, "kubeconfig", "", "kubeconfig (default: in-cluster)")
 	flag.DurationVar(&o.resync, "resync", 30*time.Second, "full reconcile interval")
 	flag.DurationVar(&o.healthTimeout, "health-timeout", 3*time.Second, "timeout of each node connectivity probe")
+	flag.DurationVar(&o.tableCheck, "table-check", 2*time.Second, "how often the rule set is checked for deletion or damage between reconciles (0: only at reconciles)")
 	flag.BoolVar(&o.standin, "standin-listeners", false, "TEST ONLY: open stand-in Tunnel listeners that report each connection's original destination")
 	flag.StringVar(&o.instance, "instance", getenv("POD_NAME"), "this pod's name, for decision events (default $POD_NAME)")
 	flag.StringVar(&o.dnsUpstreams, "dns-upstreams", "", "comma-separated IPv4[:PORT] resolvers the DNS relay forwards covered names to (default: the nameservers of -dns-resolv-conf)")

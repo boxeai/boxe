@@ -34,7 +34,11 @@ A registration is keyed by `podUID`. The same interface name with a different `p
 
 P1.6 programs, and the listeners may rely on:
 
-- A connection accepted on `tunnelPort` was redirected from this Sandbox's interface: the input chain admits a connection to a port in the range only if it is a redirect (`ct status dnat`) and `interface . port` is in the listener set. Connections from other pods, other Sandboxes, other nodes and the node itself are dropped before they reach the socket.
+- A connection accepted on `tunnelPort`, or a datagram or connection on `dnsPort`, was redirected from this Sandbox's interface. The input chain, after admitting packets of established connections:
+  - from a Sandbox interface, admits a new connection or datagram only if it is a redirect (`ct status dnat`) and `interface . port` is in the listener set, and drops everything else;
+  - from every other interface (the node's uplinks, `lo`, exempt pods' interfaces, anything else), drops new TCP and UDP whose destination port is in the listener range.
+
+  So connections and datagrams from other pods, other Sandboxes, other nodes and the node itself are dropped before they reach the socket, and `ss` on the node is the only way to see the listeners. Replies to connections the node opens itself are admitted whatever their port (they are established), so an overlap of the listener range with the node's ephemeral port range breaks nothing. Rule set `boxe-ruleset/v2` onwards (P1.6b); v1 had only the first part, so a P1.6 node was open to the second group (P1.8 finding). The range is part of the table's shape: changing it rebuilds the table in one transaction.
 - Its source address is `podIP` (spoofed sources are dropped in raw prerouting).
 - `SO_ORIGINAL_DST` on the accepted socket gives the IPv4 address and port the Guest dialed, including Service and node IPs (the redirect runs before kube-proxy's DNAT).
 - Only TCP and DNS on port 53 are redirected; everything else from the interface is dropped.
@@ -44,6 +48,10 @@ Listeners still check, as a second layer, that the peer address equals the regis
 The DNS relay's UDP socket has no connection to check, so it also requires each datagram to have arrived on the registration's interface (`IP_PKTINFO`), and answers from the address the redirect delivered it to, so conntrack maps the answer back to the address the Guest dialed. Its TCP listener requires `SO_ORIGINAL_DST` with port 53. Datagrams and connections failing these checks are dropped without an answer or a decision event.
 
 Ordering: rules may be installed before the listener is open; the Guest then gets connection refused, which is the fail-closed outcome. The listener for a registration that has no valid Sandbox Certificate accepts and immediately resets connections.
+
+## Startup taint
+
+Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule` (Q38). `boxe-node` (which tolerates it) removes it from its own node only after the rule set is in place and a node connectivity check passes, and adds it back as soon as it finds table `inet boxe` missing or of the wrong shape (checked every 2 seconds, `-table-check`), before rebuilding it. A failed first install (transaction refused, or rolled back because the node lost its API server) leaves the taint. Sandboxes never tolerate it, so none is scheduled onto a node whose standing drop is not known to be in place. Pods already running are not evicted (`NoSchedule`); the rebuilt table confines them. A `ValidatingAdmissionPolicy` limits `boxe-node`'s `patch` on nodes to this taint on the node its service account token is bound to.
 
 ## Ingress-delivery mark
 

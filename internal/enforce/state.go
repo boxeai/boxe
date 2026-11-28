@@ -25,9 +25,26 @@ const TableName = "boxe"
 const IngressDeliveryMark = 0x0b0e
 
 // RulesetVersion names the shape of the chains. It is stored in the comment
-// of the table's first rule; a table with another version is rebuilt (in one
-// transaction, keeping the elements). Bump it whenever the chains change.
-const RulesetVersion = "boxe-ruleset/v1"
+// of the table's first rule, together with the listener port range; a table
+// with another version or range is rebuilt (in one transaction, keeping the
+// elements). Bump it whenever the chains change.
+//
+// v2 (P1.6b): the input chain also drops new TCP and UDP to the listener
+// port range from every interface that is not a Sandbox's.
+const RulesetVersion = "boxe-ruleset/v2"
+
+// PortRange is the inclusive listener port range the rule set protects.
+type PortRange struct{ Min, Max uint16 }
+
+// DefaultListenerPorts is the contract's default listener range
+// (docs/contracts/node-listeners.md).
+var DefaultListenerPorts = PortRange{Min: 20000, Max: 29999}
+
+// Valid reports whether the range is non-empty and excludes port 0.
+func (r PortRange) Valid() bool { return r.Min > 0 && r.Min <= r.Max }
+
+// Contains reports whether p is in the range.
+func (r PortRange) Contains(p uint16) bool { return p >= r.Min && p <= r.Max }
 
 // Set and map names, as in hack/enforce-spike/ruleset.nft.
 const (
@@ -131,10 +148,13 @@ func validIfName(n string) error {
 type Current struct {
 	// Exists: a table inet boxe is present.
 	Exists bool
-	// Current: it has the chains and sets of RulesetVersion. A table that
-	// exists but is not current is rebuilt on the next Apply.
+	// Current: it has the chains and sets of RulesetVersion and the
+	// configured listener range. A table that exists but is not current is
+	// rebuilt on the next Apply.
 	Current bool
-	// Elements of its sets, when it exists and is current.
+	// Elements of its sets, when it exists and its sets have the expected
+	// shape, even if its chains are not current: a rebuild after a
+	// RulesetVersion bump can then keep the registrations' ports.
 	Elements Elements
 }
 

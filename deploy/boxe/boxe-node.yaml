@@ -14,6 +14,13 @@
 #   capabilities added to a non-root container are not effective.
 # - /run/containerd/containerd.sock: the CRI, for each pod's network namespace path.
 # - /var/run/netns (HostToContainer): the pod network namespaces named there.
+# - get and patch on nodes: the startup taint boxe.dev/not-enforcing:NoSchedule
+#   (Q38). Sandbox nodes join with it; boxe-node removes it from its own node
+#   once its rule set is applied and the node's connectivity check passes, and
+#   puts it back whenever it finds table inet boxe missing or of the wrong
+#   shape. RBAC cannot name "its own node" for a DaemonSet, so the
+#   ValidatingAdmissionPolicy below refuses any Node change by boxe-node
+#   except that taint on the node its service account token is bound to.
 #
 # Deleting this DaemonSet leaves the rules in place (they keep enforcing).
 # To remove them on a node: nft delete table inet boxe.
@@ -34,6 +41,45 @@ rules:
 - apiGroups: [boxe.samueltorres.github.io]
   resources: [egresspolicies]
   verbs: [get, list, watch]
+- apiGroups: [""]
+  resources: [nodes]
+  verbs: [get, patch]
+---
+# boxe-node may change only the not-enforcing taint, and only on its own
+# node: the node its pod-bound service account token names
+# (authentication.kubernetes.io/node-name, Kubernetes >= 1.32).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: boxe-node-own-node-taint}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [""], apiVersions: [v1], operations: [UPDATE], resources: [nodes]}
+  matchConditions:
+  - name: is-boxe-node
+    expression: request.userInfo.username == "system:serviceaccount:boxe-system:boxe-node"
+  validations:
+  - expression: >-
+      has(request.userInfo.extra) && 'authentication.kubernetes.io/node-name' in request.userInfo.extra &&
+      request.userInfo.extra['authentication.kubernetes.io/node-name'] == [object.metadata.name]
+    message: boxe-node may only change its own Node
+  - expression: >-
+      object.spec.?taints.orValue([]).filter(t, t.key != 'boxe.dev/not-enforcing') ==
+      oldObject.spec.?taints.orValue([]).filter(t, t.key != 'boxe.dev/not-enforcing') &&
+      object.spec.?unschedulable.orValue(false) == oldObject.spec.?unschedulable.orValue(false) &&
+      object.spec.?podCIDRs.orValue([]) == oldObject.spec.?podCIDRs.orValue([]) &&
+      object.spec.?providerID.orValue('') == oldObject.spec.?providerID.orValue('') &&
+      object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
+      object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({})
+    message: boxe-node may only add or remove the boxe.dev/not-enforcing taint
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: boxe-node-own-node-taint}
+spec:
+  policyName: boxe-node-own-node-taint
+  validationActions: [Deny]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -72,7 +118,10 @@ spec:
       terminationGracePeriodSeconds: 5
       nodeSelector:
         boxe.dev/sandbox-node: "true"
-      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      # Tolerates the startup taint it exists to remove (Q38).
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.dev/not-enforcing, operator: Exists, effect: NoSchedule}
       containers:
       - name: boxe-node
         image: boxe/boxe-node:dev

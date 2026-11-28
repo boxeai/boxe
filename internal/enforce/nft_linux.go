@@ -35,6 +35,8 @@ const (
 	CommentForwardTo     = "forward to sandbox"
 	CommentIngressDeliv  = "ingress delivery"
 	CommentNodeToSandbox = "node to sandbox"
+	CommentListenerTCP   = "listener port, tcp, not from a sandbox"
+	CommentListenerUDP   = "listener port, udp, not from a sandbox"
 )
 
 // metaKeyIIFKIND is NFT_META_IIFKIND, missing from x/sys/unix.
@@ -52,6 +54,25 @@ type Table struct {
 	// NetNSFd, when non-zero, programs the namespace behind this file
 	// descriptor instead (tests).
 	NetNSFd int
+	// ListenerPorts is the listener port range the input chain closes to
+	// every interface that is not a Sandbox's. Zero means
+	// DefaultListenerPorts. It is part of the table's shape: a table built
+	// for another range is not current.
+	ListenerPorts PortRange
+}
+
+func (t *Table) ports() PortRange {
+	if t.ListenerPorts == (PortRange{}) {
+		return DefaultListenerPorts
+	}
+	return t.ListenerPorts
+}
+
+// versionComment marks the table's shape: RulesetVersion and the listener
+// range, in the comment of the first rule.
+func (t *Table) versionComment() string {
+	p := t.ports()
+	return fmt.Sprintf("node uplink; %s; listeners %d-%d", RulesetVersion, p.Min, p.Max)
 }
 
 func (t *Table) conn() (*nftables.Conn, error) {
@@ -85,8 +106,8 @@ func (t *Table) Read() (Current, error) {
 	cur := Current{Exists: true}
 	tb := table()
 
-	ok, err := t.chainsCurrent(c, tb)
-	if err != nil || !ok {
+	chainsOK, err := t.chainsCurrent(c, tb)
+	if err != nil {
 		return cur, err
 	}
 	want := sets(tb)
@@ -114,7 +135,7 @@ func (t *Table) Read() (Current, error) {
 			es.add(s.Name, Element{Key: e.Key, Val: e.Val, Comment: e.Comment})
 		}
 	}
-	cur.Current, cur.Elements = true, es
+	cur.Current, cur.Elements = chainsOK, es
 	return cur, nil
 }
 
@@ -122,7 +143,7 @@ func (t *Table) Read() (Current, error) {
 // and the first rule carries RulesetVersion.
 func (t *Table) chainsCurrent(c *nftables.Conn, tb *nftables.Table) (bool, error) {
 	ss := sets(tb)
-	want := rules(tb, ss)
+	want := t.rules(tb, ss)
 	for _, ch := range chains(tb) {
 		rs, err := c.GetRules(tb, ch)
 		if err != nil {
@@ -136,7 +157,7 @@ func (t *Table) chainsCurrent(c *nftables.Conn, tb *nftables.Table) (bool, error
 		}
 		if ch.Name == chainIngress {
 			v, _ := userdata.GetString(rs[0].UserData, userdata.TypeComment)
-			if v != versionComment {
+			if v != t.versionComment() {
 				return false, nil
 			}
 		}
@@ -157,7 +178,10 @@ func (t *Table) Apply(cur Current, to Elements) error {
 		if cur.Exists {
 			c.DelTable(tb)
 		}
-		if err := build(c, to); err != nil {
+		if !t.ports().Valid() {
+			return fmt.Errorf("invalid listener port range %d-%d", t.ports().Min, t.ports().Max)
+		}
+		if err := t.build(c, to); err != nil {
 			return err
 		}
 		return flush(c, "creating table")
@@ -262,11 +286,9 @@ func chains(tb *nftables.Table) []*nftables.Chain {
 	}
 }
 
-var versionComment = "node uplink; " + RulesetVersion
-
 // build adds the whole table, its sets with the given elements, its chains
 // and rules to the transaction.
-func build(c *nftables.Conn, es Elements) error {
+func (t *Table) build(c *nftables.Conn, es Elements) error {
 	tb := c.AddTable(table())
 	ss := sets(tb)
 	for _, name := range SetNames {
@@ -278,7 +300,7 @@ func build(c *nftables.Conn, es Elements) error {
 			return fmt.Errorf("set %s: %w", name, err)
 		}
 	}
-	rs := rules(tb, ss)
+	rs := t.rules(tb, ss)
 	// All chains before any rule: a jump must name an existing chain.
 	chs := chains(tb)
 	for _, ch := range chs {
@@ -294,7 +316,8 @@ func build(c *nftables.Conn, es Elements) error {
 }
 
 // rules returns each chain's rules, in order. Chain is left for build to set.
-func rules(tb *nftables.Table, ss map[string]*nftables.Set) map[string][]*nftables.Rule {
+func (t *Table) rules(tb *nftables.Table, ss map[string]*nftables.Set) map[string][]*nftables.Rule {
+	lp := t.ports()
 	r := func(comment string, parts ...any) *nftables.Rule {
 		rule := &nftables.Rule{Table: tb, Exprs: flatten(parts)}
 		if comment != "" {
@@ -305,7 +328,7 @@ func rules(tb *nftables.Table, ss map[string]*nftables.Set) map[string][]*nftabl
 	return map[string][]*nftables.Rule{
 		chainIngress: {
 			// The node's uplink is accepted: on kind it is itself a veth.
-			r(versionComment, iif(), in(ss[SetNodeIface]), accept()),
+			r(t.versionComment(), iif(), in(ss[SetNodeIface]), accept()),
 			// Only a positive match enters the checks: interfaces with no kind
 			// (lo) make a negated test fail to match (P0.4 trap 2).
 			r("", meta(metaKeyIIFKIND, 1), &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: ifname("veth")},
@@ -332,11 +355,19 @@ func rules(tb *nftables.Table, ss map[string]*nftables.Set) map[string][]*nftabl
 				iif(), mapTo(ss[SetTunnelPort]), redirect()),
 		},
 		chainInput: {
-			r("", iif(), notIn(ss[SetSandboxSrc]), accept()),
+			// Replies to connections the node (or a host-network pod) opened,
+			// whatever their source port, and the rest of every connection
+			// admitted below.
 			r("", ctEstablishedRelated(), accept()),
-			r("", &expr.Ct{Register: 1, Key: expr.CtKeySTATUS}, mask(1, ctStatusDNAT), neq0(1),
+			// From a Sandbox: only connections redirected to its own listeners.
+			r("", iif(), in(ss[SetSandboxSrc]), &expr.Ct{Register: 1, Key: expr.CtKeySTATUS}, mask(1, ctStatusDNAT), neq0(1),
 				iif(), dport(2), in(ss[SetSandboxListener]), accept()),
-			r(CommentNotViaRedir, counter(), drop()),
+			r(CommentNotViaRedir, iif(), in(ss[SetSandboxSrc]), counter(), drop()),
+			// From anywhere else (other pods, the node itself on lo or its
+			// uplink, other nodes): nothing new reaches the listener range
+			// (P1.8 finding). Everything else on those interfaces is not boxe's.
+			r(CommentListenerTCP, l4proto(unix.IPPROTO_TCP), dport(1), inRange(1, lp), counter(), drop()),
+			r(CommentListenerUDP, l4proto(unix.IPPROTO_UDP), dport(1), inRange(1, lp), counter(), drop()),
 		},
 		chainForward: {
 			r(CommentForwardFrom, iif(), in(ss[SetSandboxSrc]), counter(), drop()),
@@ -376,6 +407,10 @@ func mapTo(s *nftables.Set) *expr.Lookup {
 
 func eq(reg uint32, data []byte) *expr.Cmp {
 	return &expr.Cmp{Op: expr.CmpOpEq, Register: reg, Data: data}
+}
+
+func inRange(reg uint32, r PortRange) *expr.Range {
+	return &expr.Range{Op: expr.CmpOpEq, Register: reg, FromData: port(r.Min), ToData: port(r.Max)}
 }
 
 func neq0(reg uint32) *expr.Cmp {

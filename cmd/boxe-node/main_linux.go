@@ -144,12 +144,15 @@ func run(o options, log *slog.Logger) error {
 		},
 		Timeout: o.healthTimeout, Attempts: 3, Pause: time.Second,
 	}
+	table := &enforce.Table{ListenerPorts: enforce.PortRange{Min: pr.Min, Max: pr.Max}}
+	go watchTable(ctx, table, o.tableCheck, poke, log)
 	rec := &nodeagent.Reconciler{
 		Config: nodeagent.Config{
 			NodeName: o.nodeName, TrustDomain: o.trustDomain,
 			ExemptNamespaces: splitList(o.exemptNamespaces), NodeInterfaces: splitList(o.nodeInterfaces),
 		},
-		Table:     &enforce.Table{},
+		Table:     table,
+		Taint:     &nodeagent.NodeTaint{Client: cs, Node: o.nodeName},
 		Resolver:  &podnet.Resolver{CRI: cri, Timeout: 5 * time.Second},
 		Health:    health,
 		Listeners: listeners,
@@ -177,6 +180,32 @@ func run(o options, log *slog.Logger) error {
 			return nil
 		case <-trigger:
 		case <-time.After(next):
+		}
+	}
+}
+
+// watchTable reads the table every interval and pokes the reconcile loop as
+// soon as it is missing or of the wrong shape, so a deleted table is rebuilt
+// (and the node tainted meanwhile) without waiting for the next resync.
+func watchTable(ctx context.Context, t *enforce.Table, every time.Duration, poke func(), log *slog.Logger) {
+	if every <= 0 {
+		return
+	}
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		cur, err := t.Read()
+		if err != nil {
+			log.Warn("reading the rule set", "err", err)
+			continue
+		}
+		if !cur.Exists || !cur.Current {
+			poke()
 		}
 	}
 }
