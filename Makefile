@@ -33,6 +33,7 @@ images: build
 
 deploy:
 	kubectl --context $(CTX) apply -f deploy/boxe/namespace.yaml
+	kubectl --context $(CTX) apply --server-side -f deploy/crd/
 	kubectl --context $(CTX) apply -f deploy/boxe/
 	kubectl --context $(CTX) -n boxe-system rollout restart daemonset,deployment >/dev/null 2>&1 || true
 
