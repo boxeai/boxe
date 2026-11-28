@@ -40,7 +40,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P1.10 | Trust bundle and base image | P1.9 | done |
 | P1.11 | Decision log and metrics | P1.9 | done |
 | P1.G | Phase 1 gate: end-to-end suite | P1.7–P1.11 | todo |
-| P2.1 | Importable matcher | P1.G | todo |
+| P2.1 | Importable matcher | P1.G | done (started before P1.G, by decision; copied, see ADR 0004) |
 | P2.2 | Routes in the policy | P2.1 | todo |
 | P2.3 | Credential Provider contract and `k8s` provider | P1.G | todo |
 | P2.4 | Header replacement | P2.2, P2.3 | todo |
