@@ -1,0 +1,144 @@
+# boxe-podcert: the PodCertificate signer for component identity
+# (signer boxe.dev/component-identity). See cmd/boxe-podcert.
+#
+# Install order is handled by the objects themselves:
+# - Job boxe-podcert-init runs `boxe-podcert init`, which creates the CA pool
+#   Secret boxe-podcert-ca if it does not exist and never touches an existing
+#   one. It has its own service account: the signer cannot create Secrets.
+# - Deployment boxe-podcert waits until that Secret holds a valid pool, then
+#   signs and publishes ClusterTrustBundle boxe.dev:component-identity:primary.
+#   It watches the Secret, so a rotated pool is used without a restart.
+#
+# Pods get a component certificate with a projected volume:
+#   - podCertificate: {signerName: boxe.dev/component-identity, keyType: ECDSAP256,
+#                      credentialBundlePath: credentialbundle.pem}
+#   - clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: ca.pem}
+# Certificates follow docs/contracts/component-certificate.md, including the
+# component pod identity extension. Pods owned by an agents.x-k8s.io Sandbox
+# are refused (Denied, reason SandboxPod).
+#
+# Nothing in this install grants create on podcertificaterequests: only the
+# kubelet (through the node authorizer) creates them.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: boxe-podcert, namespace: boxe-system}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: boxe-podcert-init, namespace: boxe-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: boxe-podcert}
+rules:
+- apiGroups: [certificates.k8s.io]
+  resources: [podcertificaterequests]
+  verbs: [get, list, watch]
+- apiGroups: [certificates.k8s.io]
+  resources: [podcertificaterequests/status]
+  verbs: [update]
+- apiGroups: [certificates.k8s.io]
+  resources: [signers]
+  resourceNames: [boxe.dev/component-identity]
+  verbs: [sign, attest]
+- apiGroups: [certificates.k8s.io]
+  resources: [clustertrustbundles]
+  verbs: [get, create, update]
+# The requesting pod and its node are re-read before signing: Sandbox pods are
+# refused, and the pod, node and service account must match the request.
+- apiGroups: [""]
+  resources: [pods, nodes]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: boxe-podcert}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-podcert}
+subjects: [{kind: ServiceAccount, name: boxe-podcert, namespace: boxe-system}]
+---
+# The signer reads only its own CA Secret.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: boxe-podcert, namespace: boxe-system}
+rules:
+- apiGroups: [""]
+  resources: [secrets]
+  resourceNames: [boxe-podcert-ca]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: boxe-podcert, namespace: boxe-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-podcert}
+subjects: [{kind: ServiceAccount, name: boxe-podcert, namespace: boxe-system}]
+---
+# The init step may create Secrets (create cannot be limited by name) and read
+# its own.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: boxe-podcert-init, namespace: boxe-system}
+rules:
+- apiGroups: [""]
+  resources: [secrets]
+  verbs: [create]
+- apiGroups: [""]
+  resources: [secrets]
+  resourceNames: [boxe-podcert-ca]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: boxe-podcert-init, namespace: boxe-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-podcert-init}
+subjects: [{kind: ServiceAccount, name: boxe-podcert-init, namespace: boxe-system}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: boxe-podcert-init, namespace: boxe-system}
+spec:
+  backoffLimit: 10
+  # Removed after it finishes so a later apply runs it again, harmlessly.
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata: {labels: {app.kubernetes.io/name: boxe-podcert-init}}
+    spec:
+      serviceAccountName: boxe-podcert-init
+      restartPolicy: OnFailure
+      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: init
+        image: boxe/boxe-podcert:dev
+        imagePullPolicy: Never
+        args: [init, --namespace=boxe-system, --ca-secret=boxe-podcert-ca]
+        resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: boxe-podcert, namespace: boxe-system}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: boxe-podcert}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: boxe-podcert}}
+    spec:
+      serviceAccountName: boxe-podcert
+      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: signer
+        image: boxe/boxe-podcert:dev
+        imagePullPolicy: Never
+        args:
+        - run
+        - --namespace=boxe-system
+        - --ca-secret=boxe-podcert-ca
+        - --trust-domain=boxe.local
+        - --max-lifetime=24h
+        - --refresh-fraction=0.5
+        resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
