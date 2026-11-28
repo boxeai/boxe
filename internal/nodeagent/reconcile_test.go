@@ -215,7 +215,7 @@ func TestClassification(t *testing.T) {
 		t.Fatalf("listeners %v", g.lis.log)
 	}
 	regs := g.Registrations()
-	if len(regs) != 1 || regs[0].Binding.SPIFFEID != "spiffe://boxe.local/ns/team/sandbox/direct" {
+	if len(regs) != 1 || regs[0].Binding.SPIFFEID != "spiffe://boxe.local/ns/team/direct/direct" {
 		t.Fatalf("registrations %+v", regs)
 	}
 
