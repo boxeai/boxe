@@ -261,9 +261,10 @@ The gateway attaches a Sandbox Token with the rule's audience in a dedicated hea
 
 The MITM CA key lives with the certificate minter in `boxe-egress` (Secret `boxe-egress-mitm-ca`, mounted only into the minter). Its root is published as ClusterTrustBundle `boxe.dev:egress-mitm:primary` under signer `boxe.dev/egress-mitm`.
 
-- The platform mounts a bundle (public roots plus the boxe root) into every Sandbox and sets `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and similar.
-- A boxe base image also installs it into the system trust store and configures dockerd with it, so `docker pull` and `docker build` work unmodified.
-- Containers nested inside the Guest that make their own HTTPS calls need the bundle passed in. That is documented, not enforced.
+- Every Sandbox gets one bundle file, `/etc/boxe/trust/ca-bundle.pem`: Mozilla's public roots (ClusterTrustBundle `boxe.dev:public-roots:mozilla`, signer `boxe.dev/public-roots`, published by `hack/public-roots.sh` from a pinned extract) plus the boxe MITM root (signer `boxe.dev/egress-mitm`). A projected volume can select only one signer per source, so an init container joins the two files. Running Sandboxes keep the bundle they started with.
+- The template sets `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `PIP_CERT`, `AWS_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `DENO_CERT`, `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH` and `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE` to it, and the base image (`images/sandbox-base`) installs it into the system store, so tools that ignore the variables trust it too.
+- Nested containers get the bundle by default: the base image wraps runc so every container dockerd or its built-in BuildKit starts gets a read-only bind of the bundle at `/dev/boxe/ca-bundle.pem` and the trust variables, unless it sets them itself or `BOXE_NESTED_TRUST=off`. This covers `docker run`, and `RUN curl`, `RUN pip install` and `RUN apk add` in builds, without leaking into built layers. It is a convenience, not enforcement: the buildx `docker-container` driver and tools that ignore both the variables and the system store need the bundle passed in by hand (P1.10).
+- Publishing to `boxe.dev/public-roots` (the `attest` verb) is for platform admins only.
 - Clients that pin certificates need a `tlsPassthrough` rule and get no credential injection.
 
 ## 8. Ingress
@@ -322,6 +323,7 @@ There is no direct pod-to-pod path. This is the intended transport for A2A betwe
 - `privileged_without_host_devices = true` in the Kata runtime config, so `privileged: true` grants root and capabilities inside the VM only. Safe to grant because nothing in the VM enforces anything.
 - Docker's storage directory needs a block-backed filesystem, because overlayfs cannot sit on virtiofs. Locally: an ext4 image on an emptyDir, loop-mounted in the Guest (P0.2). On EKS: test a block-mode PVC.
 - Every Sandbox sets a memory limit; Kata sizes the VM from it.
+- The `docker:dind` base image declares `VOLUME /var/lib/docker`, so that path is already a virtio-fs mount; the base image's start script checks the filesystem type and loop-mounts the ext4 image over anything that cannot back overlayfs.
 - The Kata guest kernel already has overlayfs, bridge, veth, nftables and user namespaces.
 - No Kubernetes service account token is mounted.
 - Persistent workspaces and stop/start use agent-sandbox's PVC-based suspend. RAM snapshot is later work; the identity rules in section 3 already allow for it.
