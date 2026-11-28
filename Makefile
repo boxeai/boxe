@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/samueltorres/boxe/internal/version.Version=$(VERSION)
 CTX := kind-boxe
 
-.PHONY: build test lint images deploy e2e cluster-up cluster-down vm-up vm-down
+.PHONY: build test lint generate images deploy e2e cluster-up cluster-down vm-up vm-down
 
 build:
 	@mkdir -p $(OUT)
@@ -19,6 +19,12 @@ test:
 lint:
 	@test -z "$$(gofmt -l $$(git ls-files '*.go'))" || { gofmt -l $$(git ls-files '*.go'); echo "gofmt needed"; exit 1; }
 	go vet ./...
+
+# Deepcopy code in api/ and the CRDs in deploy/crd/ are generated; commit the output.
+CONTROLLER_GEN := go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.23.0
+generate:
+	$(CONTROLLER_GEN) object paths=./api/...
+	$(CONTROLLER_GEN) crd paths=./api/... output:crd:artifacts:config=deploy/crd
 
 images: build
 	@eval "$$(hack/env.sh)"; for c in $(CMDS); do \
