@@ -69,7 +69,7 @@ For `Claimed` and `Direct`, the binding is:
 | `podName`, `podUID` | Pod's `metadata.name`, `metadata.uid` |
 | `claimName`, `claimUID` | From the Sandbox's claim owner reference. Empty for `Direct` |
 | `identityName` | `claimName` for `Claimed`, `sandboxName` for `Direct` |
-| `spiffeID` | `spiffe://<trust-domain>/ns/<namespace>/sandbox/<identityName>` |
+| `spiffeID` | `Claimed`: `spiffe://<trust-domain>/ns/<namespace>/sandbox/<claimName>`. `Direct`: `spiffe://<trust-domain>/ns/<namespace>/direct/<sandboxName>`. The two segments keep a claim and a directly created Sandbox of the same name apart (Q37). A re-created claim with the same name deliberately gets the same SPIFFE ID, so IAM trust and audit follow the name; the UIDs in the certificate keep the two instances apart inside boxe |
 
 For every state, also:
 

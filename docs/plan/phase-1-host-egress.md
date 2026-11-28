@@ -69,6 +69,12 @@ Done when:
 - Deleting a Sandbox removes its rules and listeners; a recycled interface name gets no stale rule.
 - An unclaimed warm-pool pod has no egress.
 
+## P1.6b Startup taint (Q38)
+
+Sandbox nodes join with taint `boxe.dev/not-enforcing:NoSchedule` (kind: `nodeRegistration.taints` in the kind config; EKS: the node group). `boxe-node` removes it from its own node only after its first successful apply and health check, and puts it back if it ever finds the table missing or of the wrong shape. RBAC: `patch` on its own Node. Closes the window P1.6 found, in which a Sandbox on a fresh node runs unconfined, and makes rolling back a failed first install safe.
+
+Done when: on a freshly created node no Sandbox is scheduled until the taint is removed; deleting the table on a running node brings the taint back and the agent rebuilds the table; a failed first install leaves the taint in place.
+
 ## P1.7 Node agent: Tunnel
 
 Deliver: per-Sandbox listener; original-destination lookup; one mTLS HTTP/2 CONNECT stream to the gateway per Guest connection; key generation, certificate request and renewal at 90% of lifetime.

@@ -76,7 +76,7 @@ There are two tiers, as in Substrate.
 
 **Component identity.** Every boxe component gets an X.509 certificate from the Kubernetes PodCertificate API, signed by the podcert signer, with a SPIFFE ID of the form `spiffe://<trust-domain>/ns/<ns>/sa/<service-account>`. The kubelet requests it and the API server attests it. All component-to-component traffic is mTLS with these. This is why the floor is Kubernetes 1.37: EKS exposes no feature gates, and 1.37 serves PodCertificateRequest and ClusterTrustBundle by default.
 
-**Sandbox identity.** A Sandbox is named `spiffe://<trust-domain>/ns/<namespace>/sandbox/<name>`, where `<name>` is the name of the `SandboxClaim` that owns it, or the Sandbox's own name if it was created without a claim. agent-sandbox gives warm-pool Sandboxes generated names (`coding-dcxp8`), which nobody would recognise in an IAM trust policy or an audit log. The Sandbox's UID goes in the certificate extension, so a re-created claim with the same name is a different identity. The trust domain is set per install.
+**Sandbox identity.** A Sandbox is named `spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim name>`, after the `SandboxClaim` that owns it. A Sandbox created directly without a claim (admin-only) is `spiffe://<trust-domain>/ns/<namespace>/direct/<Sandbox name>`, so it can never collide with a claim of the same name. A re-created claim with the same name deliberately gets the same SPIFFE ID, so IAM trust policies and audit follow the name. agent-sandbox gives warm-pool Sandboxes generated names (`coding-dcxp8`), which nobody would recognise in an IAM trust policy or an audit log. The Sandbox's UID goes in the certificate extension, so a re-created claim with the same name is a different identity. The trust domain is set per install.
 
 Issuing a Sandbox Certificate:
 
@@ -126,7 +126,7 @@ Consequences:
 - The kubelet cannot open connections into a Sandbox, so Sandbox pods may only use exec probes; admission rejects HTTP, TCP and gRPC probes on them.
 - An unclaimed warm-pool pod is not registered, so the standing drop leaves it with no egress; it is registered, in place, when the `agents.x-k8s.io/claim-uid` label appears on it.
 - Deleting `boxe-node` leaves its rules enforcing; uninstalling removes table `inet boxe` from each node explicitly.
-- **Open: confinement before `boxe-node`'s first apply on a fresh node.** Until the table exists there is no standing drop, so a Sandbox scheduled onto a new node before `boxe-node` has programmed it would be unconfined, and rolling back a first install deletes the table (P1.6).
+- Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` removes it only after its first successful apply, and puts it back if the table ever goes missing, so no Sandbox runs on a node before its standing drop exists, and a failed first install affects a node with no Sandboxes (Q38, P1.6b).
 
 `boxe-node` finds a Sandbox's host-side interface generically (from the pod's network namespace and interface index), not from any one CNI's naming.
 

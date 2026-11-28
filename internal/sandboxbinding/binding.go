@@ -108,7 +108,13 @@ func Compute(pod *corev1.Pod, sandbox *metav1.ObjectMeta, trustDomain string) Bi
 		b.ClaimName, b.ClaimUID = claim[0].Name, claim[0].UID
 		b.IdentityName = b.ClaimName
 	}
-	b.SPIFFEID = "spiffe://" + trustDomain + "/ns/" + b.Namespace + "/sandbox/" + b.IdentityName
+	// Claimed Sandboxes are named after their claim; Sandboxes created without one
+	// get their own path segment so the two can never collide (Q37).
+	segment := "/sandbox/"
+	if b.State == Direct {
+		segment = "/direct/"
+	}
+	b.SPIFFEID = "spiffe://" + trustDomain + "/ns/" + b.Namespace + segment + b.IdentityName
 	return b
 }
 

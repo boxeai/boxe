@@ -164,7 +164,7 @@ func TestIdentityFields(t *testing.T) {
 	want = Binding{
 		State: Direct, Namespace: ns, SandboxName: podName, SandboxUID: sbxUID,
 		PodName: podName, PodUID: podUID, IdentityName: podName,
-		SPIFFEID:        "spiffe://example.org/ns/team-a/sandbox/" + podName,
+		SPIFFEID:        "spiffe://example.org/ns/team-a/direct/" + podName,
 		SelectionLabels: map[string]string{}, NodeName: "boxe-worker", PodIP: "10.244.1.7", Active: true,
 	}
 	assertBinding(t, direct, want)

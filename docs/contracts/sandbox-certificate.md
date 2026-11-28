@@ -33,7 +33,8 @@ The X.509 certificate that names one Sandbox. Held only by the Tunnel in `boxe-n
 ## SPIFFE ID
 
 ```
-spiffe://<trust-domain>/ns/<namespace>/sandbox/<identity name>
+spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim name>    (Claimed)
+spiffe://<trust-domain>/ns/<namespace>/direct/<Sandbox name>    (Direct)
 ```
 
 - `<identity name>` is the name of the `SandboxClaim` that owns the Sandbox, or the Sandbox's own name if it was created without a claim ([sandbox binding](sandbox-binding.md)). Kubernetes names are valid SPIFFE path segments as they are; no escaping.
@@ -66,7 +67,7 @@ A verifier refuses the certificate (gateway reason `certificate_invalid`) unless
 
 1. Exactly one Sandbox identity extension, which decodes with no trailing bytes, has `version` 1, and has non-empty `namespace`, `sandboxName`, `sandboxUID`, `podUID`.
 2. `claimName` and `claimUID` are both present and non-empty, or both absent.
-3. Exactly one URI SAN, which parses as `spiffe://<configured trust domain>/ns/<namespace>/sandbox/<name>` with `<namespace>` equal to the extension's `namespace` and `<name>` equal to `claimName` if present, otherwise `sandboxName`.
+3. Exactly one URI SAN, which parses as `spiffe://<configured trust domain>/ns/<namespace>/sandbox/<name>` when the extension has a claim, with `<name>` equal to `claimName`, or as `spiffe://<configured trust domain>/ns/<namespace>/direct/<name>` when it has none, with `<name>` equal to `sandboxName`; `<namespace>` equals the extension's `namespace` in both.
 4. No other SAN types; `CA:FALSE`; extended key usage includes `clientAuth`.
 5. The chain verifies to the Sandbox identity trust bundle, and the current time is within `notBefore`…`notAfter`.
 
@@ -80,7 +81,7 @@ Claimed: namespace `research`, Sandbox `coding-dcxp8` / `7307c1a2-5d0e-4b8e-9a51
 3081960201010c0872657365617263680c0c636f64696e672d64637870380c2437333037633161322d356430652d346238652d396135312d3063386632663664316530310c2437643332613962342d316636632d346532612d386233642d3261366339653066346231328007616c6963652d31812463316131653566302d336237642d346332652d396638612d356436623763386439653033
 ```
 
-Direct: namespace `research`, Sandbox `build-7` / `0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08`, pod `4e1f2a3b-5c6d-4e7f-8a9b-0c1d2e3f4a05`, no claim. SPIFFE ID `spiffe://boxe.local/ns/research/sandbox/build-7`.
+Direct: namespace `research`, Sandbox `build-7` / `0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08`, pod `4e1f2a3b-5c6d-4e7f-8a9b-0c1d2e3f4a05`, no claim. SPIFFE ID `spiffe://boxe.local/ns/research/direct/build-7`.
 
 ```
 30620201010c0872657365617263680c076275696c642d370c2430623565376333612d396432662d346131622d386336652d3366346135623663376430380c2434653166326133622d356336642d346537662d386139622d306331643265336634613035
