@@ -373,7 +373,7 @@ Residual risks, stated plainly:
 | Environment | Used for | Notes |
 |---|---|---|
 | kind on a Linux VM with nested virtualisation | All development and testing through phase 4 | On Apple Silicon (M3 or later) the VM is Lima with `--nested-virt`; Docker Desktop's VM has no `/dev/kvm`. arm64, so images are built for both architectures. PodCertificate feature gates are switched on in the kind config. |
-| AWS simulator in the cluster | The SigV4 path in phase 3 | An S3-compatible store checks re-signed requests. A simulated STS exercises the role-assumption call but does not verify the token or the role's trust policy. |
+| AWS simulator in the cluster (Floci) | The SigV4 path in phase 3 | Checks re-signed requests against keys it issued, verifies Sandbox Tokens against the issuer's JWKS in `AssumeRoleWithWebIdentity`, evaluates the role's `sub` and `aud` conditions, and enforces the role's policy. It is not AWS: phase 6 covers AWS's own trust-policy evaluation and OIDC fetch rules. |
 | EKS and a real AWS account | Pre-production check | Verifies what the local setup cannot: coexistence with the VPC CNI's rules, nested virtualisation on EC2, PodCertificates on EKS 1.37, and AWS accepting Sandbox Tokens from the public issuer. |
 
 **Phase 0: prove the risky assumptions, on kind.** Nothing else starts until these hold. Results are in `docs/findings/P0.*.md`.
