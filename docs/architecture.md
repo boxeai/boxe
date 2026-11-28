@@ -389,10 +389,7 @@ Never possible in this design: per-program rules ("only `curl` may reach this ho
 
 ## 14. Not yet confirmed
 
-These were proposed and written in as defaults, but not explicitly agreed:
+These are written in as defaults but not explicitly agreed:
 
-- WebSockets allowed in both directions with policy on the handshake only.
-- The v1 credential set: header replacement, SigV4, Sandbox Tokens.
-- Unclaimed warm-pool VMs have no identity and no egress.
-- Everything in section 13 stays out of v1.
-- The API group name and the ingress hostname scheme.
+- The API group name (`boxe.samueltorres.github.io`).
+- The ingress hostname scheme (`<port>-<sandbox>.<namespace>.<ingress-domain>`).
