@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/samueltorres/boxe/internal/version.Version=$(VERSION)
 CTX := kind-boxe
 
-.PHONY: build test lint generate proto images deploy e2e cluster-up cluster-down vm-up vm-down
+.PHONY: build test lint generate proto images sandbox-base-image deploy e2e cluster-up cluster-down vm-up vm-down
 
 build:
 	@mkdir -p $(OUT)
@@ -36,6 +36,11 @@ images: build
 	@eval "$$(hack/env.sh)"; for c in $(CMDS); do \
 	  docker build -q --build-arg CMD=$$c -t boxe/$$c:dev -f Dockerfile $(OUT) >/dev/null && \
 	  kind load docker-image boxe/$$c:dev --name boxe >/dev/null && echo "image boxe/$$c:dev loaded"; done
+
+# The Guest base image (images/sandbox-base), for linux/$(ARCH), loaded into kind.
+sandbox-base-image:
+	@eval "$$(hack/env.sh)"; docker build -q --platform linux/$(ARCH) -t boxe/sandbox-base:dev images/sandbox-base >/dev/null && \
+	  kind load docker-image boxe/sandbox-base:dev --name boxe >/dev/null && echo "image boxe/sandbox-base:dev loaded"
 
 deploy:
 	kubectl --context $(CTX) apply -f deploy/boxe/namespace.yaml

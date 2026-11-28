@@ -1,0 +1,5 @@
+#!/bin/sh
+# Exec readiness probe: the trust bundle is mounted and, unless BOXE_DOCKER=off,
+# dockerd answers.
+[ -s /etc/boxe/trust/ca-bundle.pem ] || { echo "no trust bundle" >&2; exit 1; }
+[ "${BOXE_DOCKER:-on}" = off ] || docker info >/dev/null

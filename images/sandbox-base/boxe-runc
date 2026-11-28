@@ -1,0 +1,52 @@
+#!/bin/sh
+# runc shim for containers nested in the Guest (docker run, and BuildKit RUN
+# steps, which dockerd's builder runs through runc too). On create and run it
+# bind-mounts the Guest's trust bundle read-only at /dev/boxe/ca-bundle.pem
+# and sets each trust variable to it, unless the container already sets that
+# variable. Then it execs the real runc.
+#
+# Under /dev because that is a tmpfs in every container runc starts here: the
+# mountpoint runc creates for the bind lands there and not in the root
+# filesystem, so it never ends up in a layer that docker build commits.
+#
+# Convenience, not enforcement: a container that sets BOXE_NESTED_TRUST=off,
+# or any failure here, gets the container unchanged (and a warning).
+SRC=/etc/boxe/trust/ca-bundle.pem
+DST=/dev/boxe/ca-bundle.pem
+REAL=/usr/local/libexec/boxe/runc
+VARS='SSL_CERT_FILE NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE CURL_CA_BUNDLE GIT_SSL_CAINFO PIP_CERT AWS_CA_BUNDLE CARGO_HTTP_CAINFO DENO_CERT GRPC_DEFAULT_SSL_ROOTS_FILE_PATH CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE'
+
+# Find the subcommand (first non-option after runc's global options) and the
+# --bundle of create/run (default: the working directory).
+cmd= bundle=. prev=
+for a in "$@"; do
+	if [ -z "$cmd" ]; then
+		case "$prev" in --root|--log|--log-format|--criu|--rootless) prev=; continue ;; esac
+		case "$a" in -*) prev=$a ;; *) cmd=$a ;; esac
+		continue
+	fi
+	case "$prev" in --bundle|-b) bundle=$a ;; esac
+	case "$a" in --bundle=*) bundle=${a#--bundle=} ;; esac
+	prev=$a
+done
+
+case "$cmd" in create|run) ;; *) exec "$REAL" "$@" ;; esac
+cfg=$bundle/config.json
+[ -s "$SRC" ] && [ -f "$cfg" ] || exec "$REAL" "$@"
+
+tmp=$cfg.boxe.$$
+if jq --arg src "$SRC" --arg dst "$DST" --arg vars "$VARS" '
+	(.process.env // []) as $env
+	| if ($env | index("BOXE_NESTED_TRUST=off")) then . else
+		($env | map(split("=")[0])) as $set
+		| .process.env = $env + [$vars | split(" ")[] | select(. as $v | $set | index($v) | not) | "\(.)=\($dst)"]
+		| if any(.mounts[]?; .destination == $dst) then . else
+			.mounts += [{destination: $dst, type: "bind", source: $src, options: ["rbind", "ro", "nosuid", "nodev", "noexec"]}]
+		end
+	end' "$cfg" >"$tmp" && mv "$tmp" "$cfg"; then
+	:
+else
+	rm -f "$tmp"
+	echo "boxe-runc: could not add the trust bundle to $cfg; container unchanged" >&2
+fi
+exec "$REAL" "$@"

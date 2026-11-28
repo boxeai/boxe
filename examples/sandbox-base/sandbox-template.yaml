@@ -1,0 +1,89 @@
+# Sample SandboxTemplate: a Kata Guest from the boxe base image
+# (images/sandbox-base) that trusts the boxe egress gateway's MITM root.
+# Apply it into a Team namespace (`kubectl -n <ns> apply -f`) next to an
+# EgressPolicy selecting boxe.dev/profile: sandbox-base, and claim Sandboxes
+# from it through a SandboxWarmPool. Why each piece: docs/findings/P1.10.md.
+#
+# Trust, in one file: /etc/boxe/trust/ca-bundle.pem = public roots + the boxe
+# MITM root(s). A projected clusterTrustBundle source holds one signer's
+# bundles, so the two signers are projected as two files and the init
+# container concatenates them; every trust variable points at the result.
+# Needs ClusterTrustBundles for both signers: boxe.dev/egress-mitm (published
+# by boxe-egress-init) and boxe.dev/public-roots (hack/public-roots.sh).
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: sandbox-base
+spec:
+  # boxe confines the Guest on the node; agent-sandbox's NetworkPolicy would
+  # only get in the way of the Tunnel and DNS relay.
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    metadata:
+      labels:
+        boxe.dev/profile: sandbox-base
+    spec:
+      runtimeClassName: kata-qemu
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      # Not boxe.dev/not-enforcing: a node that is not enforcing yet must not
+      # take Sandboxes.
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists, effect: NoSchedule}
+      initContainers:
+      - name: trust
+        image: boxe/sandbox-base:dev
+        command: [sh, -ec]
+        args:
+        - |
+          cat /etc/boxe/trust-src/public-roots.pem /etc/boxe/trust-src/boxe-mitm.pem >/etc/boxe/trust/ca-bundle.pem
+          cp /etc/boxe/trust-src/boxe-mitm.pem /etc/boxe/trust/boxe-mitm.pem
+        resources: {limits: {memory: 64Mi}}
+        volumeMounts:
+        - {name: trust-src, mountPath: /etc/boxe/trust-src, readOnly: true}
+        - {name: trust, mountPath: /etc/boxe/trust}
+      containers:
+      - name: main
+        image: boxe/sandbox-base:dev
+        # Root and capabilities inside the VM only (privileged_without_host_devices);
+        # dockerd needs them.
+        securityContext: {privileged: true}
+        env:
+        - {name: SSL_CERT_FILE, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: NODE_EXTRA_CA_CERTS, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: REQUESTS_CA_BUNDLE, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: CURL_CA_BUNDLE, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: GIT_SSL_CAINFO, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: PIP_CERT, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: AWS_CA_BUNDLE, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: CARGO_HTTP_CAINFO, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: DENO_CERT, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: GRPC_DEFAULT_SSL_ROOTS_FILE_PATH, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE, value: /etc/boxe/trust/ca-bundle.pem}
+        # Kata sizes the VM from the memory limit; it must always be set.
+        resources: {limits: {memory: 2Gi}}
+        readinessProbe:
+          exec: {command: [boxe-guest-ready]}
+          periodSeconds: 5
+          failureThreshold: 60
+        volumeMounts:
+        - {name: trust, mountPath: /etc/boxe/trust, readOnly: true}
+        - {name: docker-store, mountPath: /var/lib/boxe/docker-store}
+      volumes:
+      - name: trust-src
+        projected:
+          sources:
+          - clusterTrustBundle:
+              signerName: boxe.dev/public-roots
+              labelSelector: {}
+              path: public-roots.pem
+          - clusterTrustBundle:
+              signerName: boxe.dev/egress-mitm
+              labelSelector: {}
+              path: boxe-mitm.pem
+      - name: trust
+        emptyDir: {sizeLimit: 8Mi}
+      # Holds the ext4 image that boxe-guest-init loop-mounts at /var/lib/docker.
+      - name: docker-store
+        emptyDir: {sizeLimit: 20Gi}
