@@ -26,7 +26,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P0.4 | Node enforcement | P0.2 | done |
 | P0.5 | PodCertificates on kind | P0.1 | done |
 | P0.6 | Envoy tunnel, MITM and body-mode switch | P0.1 | done |
-| P0.G | Phase 0 gate | P0.2–P0.6 | todo |
+| P0.G | Phase 0 gate | P0.2–P0.6 | awaiting sign-off |
 | P1.1 | Repo scaffolding | P0.G | done |
 | P1.2 | Contracts | P0.G | todo |
 | P1.3 | EgressPolicy API and host-level engine | P1.1, P1.2 | todo |
