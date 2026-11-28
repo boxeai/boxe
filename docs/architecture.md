@@ -1,0 +1,398 @@
+# boxe architecture (proposal)
+
+Status: proposal, 2026-11-28. Nothing here is built. Terms in capitals (Sandbox, Guest, Tunnel, Egress Gateway and so on) are defined in [`GLOSSARY.md`](../GLOSSARY.md).
+
+## 1. What boxe is
+
+boxe runs untrusted agent workloads in microVMs on Kubernetes. A Guest has real root, can run Docker and build images, and can run any agent harness. Everything it sends out is authenticated, policed and credentialed from outside the VM, and real credentials never enter it.
+
+It combines three existing designs:
+
+| Taken from | What |
+|---|---|
+| [kubernetes-sigs/agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox) | Sandbox lifecycle: templates, claims, warm pools, persistent storage. Used unmodified. |
+| [Kata Containers](https://github.com/kata-containers/kata-containers) | The microVM, as a normal Kubernetes RuntimeClass. Used unmodified. |
+| [Agent Substrate](https://github.com/agent-substrate/substrate) | The security model: identity held outside the sandbox, a node-side tunnel, a shared gateway that authenticates by certificate, MITM with credential injection. Reimplemented without the scale machinery. |
+
+It adds what none of them has together: method and path rules (from [ate-gress](https://github.com/ate-tooling/ate-gress)), AWS SigV4 re-signing with per-Sandbox IAM roles, per-Sandbox ingress authorization, and authenticated sandbox-to-sandbox calls.
+
+### Requirements
+
+- Runs on EKS 1.37+, on Intel instance types with nested virtualisation or on bare metal.
+- No dependence on a policy-enforcing CNI or a service mesh. Confinement must hold with the stock AWS VPC CNI.
+- The Guest is fully hostile at all times. Nothing inside the VM is an enforcement point.
+- One organisation, with Teams (namespaces) as the unit of policy and secret ownership. Team members are trusted; hard multi-tenancy is a non-goal.
+- Tens to low hundreds of concurrent Sandboxes. Cold starts of a few seconds are acceptable.
+- Shared gateways, not a proxy per Sandbox.
+
+### Non-goals in v1
+
+RAM snapshot and restore, reuse of a VM across Sandboxes, raw TCP and UDP egress, protocol-aware rules (MCP, GraphQL), per-program rules, GPU passthrough, IPv6.
+
+## 2. Components
+
+```
+                    ┌──────────────────────── control plane nodes ────────────────────────┐
+                    │  agent-sandbox controller      boxe-identity      boxe-controller   │
+                    │  podcert signer                credential providers (k8s, aws)      │
+                    └──────────────────────────────────────────────────────────────────────┘
+   Callers                                                                      Internet / AWS
+      │                                                                               ▲
+      ▼                                                                               │
+┌─────────────┐                                                               ┌──────────────┐
+│ boxe-ingress│  Envoy + ext_proc                          Envoy + ext_proc   │ boxe-egress  │
+└──────┬──────┘                                            + cert minter      └──────▲───────┘
+       │ mTLS                                                                        │ mTLS CONNECT,
+       │                                                                             │ Sandbox Certificate
+┌──────▼──────────────────────── sandbox node (dedicated, tainted) ──────────────────┴───────┐
+│  boxe-node (DaemonSet, root network namespace)                                              │
+│    nftables per Sandbox interface · Tunnel per Sandbox · DNS relay · ingress delivery       │
+│         ▲ host end of the pod's veth                                                        │
+│  ┌──────┴───────────────── Kata pod ─────────────────┐                                      │
+│  │  microVM (Cloud Hypervisor)                        │                                     │
+│  │    Guest: root, dockerd, harness, anything         │                                     │
+│  └────────────────────────────────────────────────────┘                                     │
+└─────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+| Component | Kind | Role |
+|---|---|---|
+| `boxe-node` | DaemonSet on sandbox nodes, privileged, host network | Programs nftables on each Sandbox's host-side interface. Runs the Tunnel and DNS relay for each Sandbox. Delivers ingress to Sandbox ports. Holds Sandbox Certificates in memory. |
+| `boxe-egress` | Deployment, 2+ replicas | Envoy, a Go `ext_proc`, and a certificate minter. Authenticates each connection, applies the Egress Policy, terminates TLS, injects credentials, re-signs SigV4. |
+| `boxe-ingress` | Deployment, 2+ replicas | Envoy and the same `ext_proc` binary in ingress mode. Authenticates Callers, applies Ingress Rules, forwards to `boxe-node`. |
+| `boxe-identity` | Deployment | Mints Sandbox Certificates and Sandbox Tokens. Serves the OIDC discovery document and JWKS. Holds the signing keys. |
+| `boxe-controller` | Deployment | Validates policies and writes their status. Stamps the creator on new Sandboxes. Publishes trust bundles. |
+| Credential Providers | Deployments | `k8s`: reads Kubernetes Secrets. `aws`: exchanges a Sandbox Token for temporary role credentials. Only providers touch secret stores. |
+| podcert signer | Deployment | Signs component certificates through the Kubernetes PodCertificate API. Forked from Substrate's `podcertcontroller`. |
+| `boxectl` | CLI | Tests, explains and lints policy files offline, using the gateway's own decision code. Grown from `ategressctl`. |
+
+Everything is Go except the Envoy binaries. The gateways and control plane run on nodes separate from sandbox nodes.
+
+## 3. Identity
+
+There are two tiers, as in Substrate.
+
+**Component identity.** Every boxe component gets an X.509 certificate from the Kubernetes PodCertificate API, signed by the podcert signer, with a SPIFFE ID of the form `spiffe://<trust-domain>/ns/<ns>/sa/<service-account>`. The kubelet requests it and the API server attests it. All component-to-component traffic is mTLS with these. This is why the floor is Kubernetes 1.37: EKS exposes no feature gates, and 1.37 serves PodCertificateRequest and ClusterTrustBundle by default.
+
+**Sandbox identity.** A Sandbox is named `spiffe://<trust-domain>/ns/<namespace>/sandbox/<name>`. The trust domain is set per install.
+
+Issuing a Sandbox Certificate:
+
+1. `boxe-node` sees a claimed Sandbox whose pod runs on its node and generates a key pair for it.
+2. It sends a signing request to `boxe-identity` over mTLS.
+3. `boxe-identity` checks that the caller is `boxe-node`, that the caller's node is the node the Sandbox's pod is scheduled on, that the pod's unique ID matches, and that the Sandbox is claimed. It ignores everything in the request except the public key.
+4. It returns a certificate valid for one hour, carrying the SPIFFE ID plus an extension with the Sandbox's unique ID and the pod's unique ID.
+
+`boxe-node` renews at 90% of lifetime. If renewal is refused, egress for that Sandbox stops.
+
+Rules that hold everywhere:
+
+- The identity belongs to the Sandbox object, not to the pod or VM. A restarted or (later) restored Sandbox is the same identity with a fresh certificate.
+- The private key and certificate never enter the Guest. Neither do Sandbox Tokens.
+- **The Egress Gateway checks the Sandbox's unique ID and pod unique ID from the certificate against the live Sandbox on every connection.** Substrate documents this check but does not implement it, so a stale certificate stays usable for up to an hour after an actor moves. boxe treats the check as mandatory.
+- An unclaimed warm-pool VM has no identity and no egress. It gains both when a claim binds it to a named Sandbox.
+
+**Sandbox Tokens.** `boxe-identity` also mints short-lived JWTs (5 to 60 minutes) with `sub` set to the Sandbox's SPIFFE ID and an audience chosen by the policy rule that asks for one. Only the Egress Gateway and the AWS Credential Provider may request them. The issuer's discovery document and JWKS are published at a public HTTPS URL (an S3 bucket behind CloudFront), which is what lets AWS and other parties verify them.
+
+## 4. Confinement on the node
+
+Kata's default networking mirrors packets between the pod's `eth0` and the VM's TAP device with tc. That bypasses netfilter inside the pod's network namespace, and every container in a Kata pod runs inside the VM, so neither rules in the pod namespace nor a sidecar can enforce anything. The host end of the pod's veth, in the node's root network namespace, is the one place the Guest cannot reach and the mirroring does not bypass. boxe enforces there. See [ADR 0001](adr/0001-enforce-on-the-node-with-stock-kata.md).
+
+For each Sandbox, `boxe-node` installs nftables rules keyed on that Sandbox's host-side interface:
+
+| Traffic arriving from the Sandbox's interface | Action |
+|---|---|
+| Source address is not the pod's IP | Drop |
+| TCP, any destination | Redirect to this Sandbox's Tunnel listener (original destination preserved) |
+| UDP or TCP port 53 | Redirect to this Sandbox's DNS relay listener |
+| Everything else (other UDP, ICMP, IPv6) | Drop |
+
+| Traffic going to the Sandbox's interface | Action |
+|---|---|
+| From `boxe-node`'s own ingress delivery socket | Accept |
+| Replies to redirected connections | Accept |
+| Everything else, including other pods and forwarded traffic | Drop |
+
+A standing rule on sandbox nodes drops all traffic from any pod interface that `boxe-node` has not registered, so there is no window between a pod starting and its rules being installed. System pods on those nodes are registered as exempt by namespace.
+
+Consequences:
+
+- The Sandbox is identified by the interface its packets arrive on, which the Guest cannot forge. Source IP is checked but never trusted for identity.
+- The instance metadata service, the kubelet, the Kubernetes API and other pods are all unreachable: every TCP connection goes to the gateway, which has no rule for them.
+- Docker containers nested in the Guest reach the network through the Guest's own interface, so they are confined identically.
+- Kubernetes NetworkPolicy is not relied on for any of this.
+
+Node requirements: AWS VPC CNI without security groups for pods (that mode uses different interface plumbing), dedicated tainted node groups, IMDS hop limit 1 as a second layer.
+
+This is the least proven part of the design. It has to coexist with the VPC CNI's and kube-proxy's own rules, and it is the first thing to prototype (section 12).
+
+## 5. Egress
+
+### Path
+
+1. **DNS.** The Guest's resolver points at the relay. The relay answers only for names that some rule in the Sandbox's Egress Policy covers and returns NXDOMAIN for the rest. Denied names are logged.
+2. **Tunnel.** The Guest opens a TCP connection. nftables redirects it to the Sandbox's Tunnel, which opens an mTLS HTTP/2 CONNECT to `boxe-egress`, presenting the Sandbox Certificate, with the original IP and port as the target. One tunnel stream per Guest connection.
+3. **Authenticate.** The gateway verifies the certificate chain and the unique IDs, and refuses a Sandbox with no Egress Policy.
+4. **Classify.** The gateway reads the first bytes inside the tunnel:
+   - TLS with a server name covered by an `https` rule: terminate TLS with a leaf certificate minted for that name (15-minute lifetime), then decide each request.
+   - TLS with a server name covered by a `tlsPassthrough` rule: connect and copy bytes. No inspection, no credentials.
+   - Cleartext HTTP covered by an `http` rule: decide each request.
+   - Anything else, including TLS with no server name: close.
+5. **Decide each request.** Host, port, method and path are matched against the policy. Paths an upstream could read differently from the matcher (encoded slashes, dot segments, empty segments, non-ASCII) are denied, not normalised. This is ate-gress's rule and its code.
+6. **Inject.** If the matched rule has a credential effect, the gateway obtains the credential and applies it (section 6).
+7. **Connect upstream.** The gateway resolves and dials the policed hostname itself. It never connects to the IP address the Guest supplied.
+
+Streaming responses (server-sent events) pass through. WebSocket upgrades are allowed when the handshake request passes policy; frames after the handshake are opaque.
+
+### Egress Policy
+
+A namespaced object that selects Sandboxes by label within its own namespace. Rules only allow. A Sandbox's effective policy is the union of the rules of every policy that selects it. A Sandbox selected by no policy has no egress, including DNS.
+
+```yaml
+apiVersion: boxe.samueltorres.github.io/v1alpha1   # group name provisional
+kind: EgressPolicy
+metadata:
+  name: coding-agent
+  namespace: research
+spec:
+  sandboxSelector:
+    matchLabels: {boxe/profile: coding}
+  enforcementMode: Enforce          # or Audit: allow, and record what would be denied
+  rules:
+  - https:
+      hosts: [api.anthropic.com]
+      routes:
+      - methods: [POST]
+        paths: [/v1/messages, /v1/messages/count_tokens]
+      credential:
+        header:
+          name: x-api-key
+          secretRef: {name: anthropic, key: api-key}
+  - https:
+      hosts: [api.github.com]
+      routes:
+      - methods: [GET, HEAD]
+        paths: [/repos/acme/*, /repos/acme/*/**]
+      credential:
+        header:
+          name: Authorization
+          prefix: "Bearer "
+          secretRef: {name: github-readonly, key: token}
+  - https:
+      hosts: ["*.s3.eu-west-1.amazonaws.com", sts.eu-west-1.amazonaws.com]
+      credential:
+        awsSigV4:
+          roleArn: arn:aws:iam::123456789012:role/research-sandbox
+  - https:
+      hosts: ["*.research.sandboxes.internal"]
+      credential:
+        sandboxToken: {audience: boxe-ingress}
+  - https:
+      hosts: [pypi.org, files.pythonhosted.org]
+      routes:
+      - methods: [GET, HEAD]
+  - tlsPassthrough:
+      hosts: [pinned.example.com]
+      ports: [443]
+```
+
+Semantics:
+
+- `hosts` entries are an exact name, `*.name` (exactly one label), or `*`.
+- `routes` omitted means any method and path. `paths` omitted means any path.
+- If two rules that apply to the same Sandbox name the same host and port with different credential effects, or one as `https` and another as `tlsPassthrough`, both policies are marked rejected and the host is denied. A rejected policy fails closed: it allows nothing and keeps denying its hosts.
+- `secretRef` can only name a Secret in the policy's own namespace.
+- Policy changes take effect within seconds on new requests. The gateway caches policy briefly and denies if it cannot determine the policy.
+- Who may write policy is decided by Kubernetes RBAC on the namespace.
+
+Because host verdicts, routes and credentials live in one object, a passthrough rule cannot silently take a host away from the route rules, which is the gap ate-gress's ADR 0001 describes for Substrate. See [ADR 0004](adr/0004-one-combined-egress-policy.md).
+
+## 6. Credentials
+
+The Guest sends a Placeholder wherever a real credential belongs. The gateway never reads a secret store. It calls a Credential Provider over mTLS with the secret reference and the Sandbox's SPIFFE ID, and the provider decides whether to answer. Every failure denies the request.
+
+### Header replacement
+
+The gateway overwrites the named header with `prefix + secret` on requests that matched the rule and carry that header. The Guest's value is discarded unread. This covers bearer tokens, API-key headers and Basic authentication.
+
+### AWS SigV4
+
+Setup, once per install: register the boxe token issuer as an IAM OIDC provider. Per Team: create a role whose trust policy accepts that provider with audience `sts.amazonaws.com` and a `sub` condition such as `spiffe://<trust-domain>/ns/research/sandbox/*`. This is the same shape as IRSA, with the Sandbox's SPIFFE ID in place of a service account.
+
+Per request:
+
+1. The Guest's AWS SDK signs with placeholder keys that the platform sets in its environment.
+2. The gateway matches an `awsSigV4` rule. It reads region and service from the credential scope in the Guest's `Authorization` header and checks them against the hostname.
+3. The gateway asks the `aws` provider for credentials for (Sandbox, role). The provider gets a Sandbox Token from `boxe-identity`, calls `AssumeRoleWithWebIdentity` with the Sandbox name as the session name, and caches the result until shortly before expiry.
+4. The gateway strips the Guest's signature and re-signs as the last step, after all other header changes.
+
+Because AWS itself checks the token's `sub` against the role's trust policy, a policy that names another Team's role gets nothing. CloudTrail shows the Sandbox as the session name.
+
+Body handling:
+
+| Request | What the gateway does |
+|---|---|
+| Carries `x-amz-content-sha256` with a hash or `UNSIGNED-PAYLOAD` (S3) | Re-signs from headers and streams the body |
+| No hash header (most other services) | Buffers the body up to a size cap, hashes it, re-signs |
+| Chunk-signed streaming upload (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`) | Rejects (v1) |
+
+In Envoy terms the `ext_proc` is headers-only by default and requests the buffered body only for the second row.
+
+Not supported in v1: presigned URLs generated inside the Guest, SigV4A (multi-region access points). Known traps to test for, both open bugs in OpenShell's implementation: canonicalisation of GET and query-API requests, and `Expect: 100-continue` uploads.
+
+### Sandbox Token
+
+The gateway attaches a Sandbox Token with the rule's audience in a dedicated header. Used for sandbox-to-sandbox calls and for any outside party that accepts OIDC tokens.
+
+## 7. TLS interception and trust in the Guest
+
+The MITM CA key lives with the certificate minter in `boxe-egress`. Its root is published as a ClusterTrustBundle.
+
+- The platform mounts a bundle (public roots plus the boxe root) into every Sandbox and sets `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and similar.
+- A boxe base image also installs it into the system trust store and configures dockerd with it, so `docker pull` and `docker build` work unmodified.
+- Containers nested inside the Guest that make their own HTTPS calls need the bundle passed in. That is documented, not enforced.
+- Clients that pin certificates need a `tlsPassthrough` rule and get no credential injection.
+
+## 8. Ingress
+
+A Sandbox is reachable only through `boxe-ingress`. Shell and exec stay on the Kubernetes API under RBAC.
+
+Each exposed port has a hostname of the form `<port>-<sandbox>.<namespace>.<ingress-domain>`.
+
+| Caller | Authenticated by |
+|---|---|
+| Person | The organisation's OIDC login (browser flow or bearer token) |
+| Service | mTLS with its component SPIFFE certificate |
+| Sandbox | A Sandbox Token attached by the Egress Gateway |
+
+Path: the gateway authenticates the Caller, checks the target Sandbox's Ingress Rules, and forwards over mTLS to `boxe-node` on the Sandbox's node, which accepts only the Ingress Gateway and delivers to the Sandbox's port. The gateway strips any caller-supplied identity headers and sets one header naming the verified Caller, so applications in the Guest can make their own decisions.
+
+Ingress Rules are default deny and live in a namespaced `IngressPolicy` that selects Sandboxes by label:
+
+```yaml
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: IngressPolicy
+metadata:
+  name: coding-agent
+  namespace: research
+spec:
+  sandboxSelector:
+    matchLabels: {boxe/profile: coding}
+  rules:
+  - ports: [8080]
+    from:
+    - creator: {}                              # whoever created the Sandbox
+    - groups: [research-team]                  # OIDC group
+    - sandboxes: {matchLabels: {boxe/profile: coding}}
+  - ports: [9000]
+    from:
+    - spiffeIDs: ["spiffe://<trust-domain>/ns/ci/sa/runner"]
+```
+
+The creator is stamped on the Sandbox at admission from the request's user, and cannot be changed afterwards.
+
+### Sandbox to sandbox
+
+Sandbox A calls `https://8080-b.research.sandboxes.internal/`:
+
+1. A's DNS relay answers only if A's Egress Policy covers the name.
+2. A's Tunnel carries the connection to `boxe-egress` under A's Sandbox Certificate.
+3. The Egress Gateway applies A's policy and attaches a Sandbox Token naming A.
+4. `boxe-ingress` validates the token and checks B's Ingress Rules for A.
+5. `boxe-node` delivers to B's port.
+
+There is no direct pod-to-pod path. This is the intended transport for A2A between agents: A2A is HTTP with server-sent events, which both gateways pass.
+
+## 9. Running anything in the Guest
+
+- RuntimeClass: Kata with Cloud Hypervisor. Firecracker lacks virtiofs and hotplug.
+- `privileged_without_host_devices = true` in the Kata runtime config, so `privileged: true` grants root and capabilities inside the VM only. Safe to grant because nothing in the VM enforces anything.
+- Docker's storage directory needs a block device, because virtiofs cannot back overlayfs: a block-mode emptyDir or a block PVC mounted at `/var/lib/docker`.
+- The Kata guest kernel already has overlayfs, bridge, veth, nftables and user namespaces.
+- No Kubernetes service account token is mounted.
+- Persistent workspaces and stop/start use agent-sandbox's PVC-based suspend. RAM snapshot is later work; the identity rules in section 3 already allow for it.
+
+Sandboxes are created with ordinary agent-sandbox `SandboxTemplate` and `SandboxClaim` objects. There is no boxe wrapper. Anyone who can create a Sandbox in a namespace chooses its labels and therefore which policies select it; the Guest cannot change them.
+
+## 10. Observability
+
+- Every decision is logged as a structured event: allowed and denied requests, denied DNS names, credential injections (reference only, never the value), ingress decisions. Each carries the Sandbox identity, the rule that decided, host, method and path.
+- Policies have an Audit mode that allows and records what would have been denied, for rolling out a policy before enforcing it.
+- Metrics per decision and reason, as in ate-gress.
+
+## 11. Threat model
+
+The adversary is the Guest: arbitrary code with root in the VM, possibly steered by prompt injection.
+
+| Threat | Mitigation |
+|---|---|
+| Escape the sandbox | VM boundary (Kata). Dedicated nodes limit what an escape reaches. |
+| Reach the network without the gateway | Rules on the host end of the pod's interface; standing drop for unregistered interfaces. |
+| Reach metadata, kubelet, Kubernetes API, other pods | All TCP is redirected to the gateway; no service account token in the Guest. |
+| Impersonate another Sandbox | Identity comes from the arrival interface and a certificate the Guest never holds. Unique-ID check on every connection. |
+| Steal a credential | Credentials exist only in the gateway and providers. Injection only on requests that matched a rule for that host. |
+| Send a credential to the wrong place | The gateway dials the policed hostname itself; injection is bound to the rule's hosts. |
+| Use an allowed credential beyond intent | Method and path rules; IAM role scoping; ambiguous paths denied. |
+| Exfiltrate over DNS | The relay answers only names the policy covers. |
+| Reach another Sandbox directly | No pod-to-pod path; ingress default deny. |
+| Use another Team's secrets or roles | Secret references are namespace-bound; AWS checks the token's `sub`. |
+| Tamper with policy | The Guest has no Kubernetes credentials. |
+
+Residual risks, stated plainly:
+
+- **Allowed destinations are exfiltration channels.** A Guest that may `POST` to an API can send data there. Route rules narrow this; they do not remove it.
+- **Wildcard host rules allow DNS tunnelling** to that domain's name servers.
+- **An upstream that echoes credentials in responses** would show them to the Guest. Responses are not rewritten.
+- **WebSocket frames and passthrough TLS are opaque.**
+- **`boxe-node` is privileged and trusted with every Sandbox on its node.** A compromise of a sandbox node exposes those Sandboxes' certificates (one hour) but no stored secrets.
+- **Team members are trusted.** Anyone who can create a Sandbox in a namespace can select any policy in it.
+- **Kata, the kernel, the hypervisor and Envoy are trusted.**
+
+## 12. Build phases
+
+**Phase 0: prove the risky assumptions.** Nothing else starts until these hold.
+
+1. Kata with Cloud Hypervisor on EKS nested-virt nodes, running dockerd and building an image in a privileged Guest.
+2. nftables on the host-side interface under the VPC CNI: redirect, standing drop, no leaks, coexistence with kube-proxy. Fallback if it fails: Kata's experimental `l3forwarding` mode.
+3. How an agent-sandbox claim binds a warm VM to a Sandbox, and where the labels and unique IDs boxe needs appear.
+4. PodCertificates on EKS 1.37.
+
+**Phase 1: host-level egress.** `boxe-node`, `boxe-identity` (certificates only), `boxe-egress` with host verdicts and MITM, the DNS relay, the `EgressPolicy` object, trust bundle delivery, decision logging.
+
+**Phase 2: routes and static credentials.** ate-gress's matching engine as a library, header replacement, the `k8s` provider, Audit mode, `boxectl`.
+
+**Phase 3: AWS.** Sandbox Tokens, the public OIDC issuer, the `aws` provider, SigV4 re-signing with body buffering.
+
+**Phase 4: ingress.** `boxe-ingress`, `IngressPolicy`, creator stamping, sandbox-to-sandbox.
+
+**Phase 5: hardening.** Fuzzing the matcher and signer, failure-mode tests, a base image, docs.
+
+## 13. Roadmap after v1
+
+Ordered by how soon they pay off.
+
+| Item | Inspired by | Note |
+|---|---|---|
+| Turn denied requests into proposed policy rules for a person to approve | OpenShell policy advisor | The decision log already holds what this needs. |
+| Refreshing credentials: OAuth refresh, GitHub App installation tokens, token exchange | OpenShell providers, Substrate #1661 | New Credential Providers; no gateway change. |
+| Protocol-aware rules for MCP and GraphQL | OpenShell | Needs request bodies and a parser per protocol. |
+| A2A between Sandboxes as a documented pattern | | Transport exists in v1. |
+| Egress rate and bandwidth limits, quotas | Substrate | |
+| Hostname-bound raw TCP (SSH, databases) | agent-sandbox #1045 discussion | No inspection or injection possible. |
+| RAM snapshot and restore | Substrate | Identity model already permits it; needs Kata support or a different VM launcher. |
+| Policy-aware model router | OpenShell inference router | |
+| Vault and AWS Secrets Manager providers | | |
+| Presigned URLs and SigV4A | Envoy's signer | |
+| Follow agent-sandbox's planned identity association and claim-time network policy | agent-sandbox roadmap | Adopt if they land in a compatible shape. |
+
+Never possible in this design: per-program rules ("only `curl` may reach this host"), because they require trusting something inside the Guest.
+
+## 14. Not yet confirmed
+
+These were proposed and written in as defaults, but not explicitly agreed:
+
+- WebSockets allowed in both directions with policy on the handshake only.
+- The v1 credential set: header replacement, SigV4, Sandbox Tokens.
+- Unclaimed warm-pool VMs have no identity and no egress.
+- Everything in section 13 stays out of v1.
+- The API group name and the ingress hostname scheme.
