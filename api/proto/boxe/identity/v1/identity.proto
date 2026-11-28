@@ -1,0 +1,146 @@
+// The boxe identity service: Sandbox Certificates for the node agent's Tunnel.
+//
+// The wire contract, including every check and every failure, is
+// docs/contracts/identity-service.md. The certificate this returns is
+// specified in docs/contracts/sandbox-certificate.md. Keep the three in step.
+//
+// Server: boxe-identity (P1.5). Client: boxe-node (P1.7). Transport: gRPC
+// over mTLS with component certificates (docs/contracts/component-certificate.md);
+// the server accepts only boxe-node's SPIFFE ID.
+syntax = "proto3";
+
+package boxe.identity.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/samueltorres/boxe/api/proto/boxe/identity/v1;identityv1";
+
+// IdentityService issues Sandbox Certificates. Sandbox Tokens (phase 3) will
+// be a separate RPC on this service.
+service IdentityService {
+  // MintSandboxCertificate signs a one-hour Sandbox Certificate for the
+  // Sandbox whose pod is named in the request, after checking that the caller
+  // is boxe-node on the node that pod is scheduled to, that the pod UID matches
+  // the live pod, and that the Sandbox has an identity (it is claimed, or was
+  // created without a claim). Only the public key is taken from the request;
+  // everything in the certificate comes from the live objects.
+  //
+  // Every refusal carries a gRPC status code and exactly one
+  // google.rpc.ErrorInfo detail with domain "identity.boxe.dev" and reason set
+  // to the name of a FailureReason value. The (code, reason) pair is distinct
+  // for every failure.
+  rpc MintSandboxCertificate(MintSandboxCertificateRequest) returns (MintSandboxCertificateResponse);
+}
+
+message MintSandboxCertificateRequest {
+  // Namespace of the Sandbox's pod. Required. Equal to the Sandbox's and the
+  // claim's namespace.
+  string pod_namespace = 1;
+
+  // Name of the Sandbox's pod, which agent-sandbox makes equal to the Sandbox's
+  // name (not the claim's). Required.
+  string pod_name = 2;
+
+  // metadata.uid of the pod as the caller observed it. Required. Refused with
+  // ABORTED / POD_UID_MISMATCH if the live pod has another UID.
+  string pod_uid = 3;
+
+  // DER-encoded PKCS#10 certificate request for an ECDSA P-256 key the caller
+  // generated for this pod. Required, at most 4096 bytes. Its self-signature
+  // must verify (proof of possession). Its subject, attributes and requested
+  // extensions are ignored: only the public key is used.
+  bytes certificate_signing_request = 4;
+}
+
+message MintSandboxCertificateResponse {
+  // The issued chain, DER-encoded: the leaf first, then any intermediates, in
+  // order. Never includes the root. Verifiers build the chain to the Sandbox
+  // identity trust bundle.
+  repeated bytes certificate_chain = 1;
+
+  // The identity the leaf carries, copied from its SPIFFE ID and Sandbox
+  // identity extension. The caller must check it against its own binding for
+  // the pod before using the certificate, and discard the certificate on any
+  // difference.
+  SandboxIdentity identity = 2;
+
+  // The leaf's validity window, equal to its notBefore and notAfter.
+  google.protobuf.Timestamp not_before = 3;
+  google.protobuf.Timestamp not_after = 4;
+
+  // When the caller must start renewing: not_before + 90% of the validity
+  // window. Computed by the server so the renewal policy lives in one place.
+  google.protobuf.Timestamp refresh_after = 5;
+}
+
+// SandboxIdentity is the identity one Sandbox Certificate names. Field
+// meanings are those of docs/contracts/sandbox-binding.md.
+message SandboxIdentity {
+  // spiffe://<trust-domain>/ns/<namespace>/sandbox/<identity name>, where the
+  // identity name is claim_name if set, otherwise sandbox_name.
+  string spiffe_id = 1;
+
+  // Namespace of the Sandbox, its pod and its claim.
+  string namespace = 2;
+
+  // metadata.name and metadata.uid of the Sandbox object.
+  string sandbox_name = 3;
+  string sandbox_uid = 4;
+
+  // metadata.uid of the pod the certificate was issued for.
+  string pod_uid = 5;
+
+  // metadata.name and metadata.uid of the SandboxClaim that owns the Sandbox.
+  // Both empty for a Sandbox created without a claim; never one without the
+  // other.
+  string claim_name = 6;
+  string claim_uid = 7;
+}
+
+// FailureReason names every way MintSandboxCertificate can refuse. The value
+// name (for example "POD_UID_MISMATCH") is the google.rpc.ErrorInfo reason.
+// docs/contracts/identity-service.md gives the gRPC code that goes with each.
+enum FailureReason {
+  FAILURE_REASON_UNSPECIFIED = 0;
+
+  // INVALID_ARGUMENT: a required field is empty, a field is not a valid
+  // Kubernetes name or UID, or the request is too large.
+  REQUEST_INVALID = 1;
+  // INVALID_ARGUMENT: the CSR does not parse or its signature does not verify.
+  CSR_INVALID = 2;
+  // INVALID_ARGUMENT: the CSR's key is not ECDSA P-256.
+  KEY_TYPE_UNSUPPORTED = 3;
+
+  // UNAUTHENTICATED: the caller's verified certificate carries no usable
+  // component pod identity extension, so its node cannot be established.
+  CALLER_IDENTITY_MISSING = 4;
+  // PERMISSION_DENIED: the caller's SPIFFE ID is not boxe-node's.
+  CALLER_NOT_NODE_AGENT = 5;
+
+  // NOT_FOUND: no pod with this namespace and name.
+  POD_NOT_FOUND = 6;
+  // NOT_FOUND: the pod exists but is not a Sandbox's pod (no Sandbox
+  // controller owner of the same name and UID), or that Sandbox does not exist.
+  SANDBOX_NOT_FOUND = 7;
+
+  // PERMISSION_DENIED: the pod is not scheduled to the caller's node (or not
+  // scheduled at all).
+  POD_NOT_ON_CALLER_NODE = 8;
+
+  // ABORTED: the live pod's UID differs from pod_uid.
+  POD_UID_MISMATCH = 9;
+
+  // FAILED_PRECONDITION: the Sandbox is an unclaimed warm-pool Sandbox.
+  SANDBOX_NOT_CLAIMED = 10;
+  // FAILED_PRECONDITION: the Sandbox's owners, labels and annotations do not
+  // form one of the states in docs/contracts/sandbox-binding.md.
+  BINDING_AMBIGUOUS = 11;
+  // FAILED_PRECONDITION: the pod is terminating or has finished.
+  POD_NOT_ACTIVE = 12;
+
+  // UNAVAILABLE: the server cannot read the live objects (API server
+  // unreachable, cache not synced) or its signing key is not loaded. Retry.
+  DEPENDENCY_UNAVAILABLE = 13;
+  // INTERNAL: signing failed for any other reason.
+  SIGNING_FAILED = 14;
+}

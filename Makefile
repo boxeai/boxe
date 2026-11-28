@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/samueltorres/boxe/internal/version.Version=$(VERSION)
 CTX := kind-boxe
 
-.PHONY: build test lint generate images deploy e2e cluster-up cluster-down vm-up vm-down
+.PHONY: build test lint generate proto images deploy e2e cluster-up cluster-down vm-up vm-down
 
 build:
 	@mkdir -p $(OUT)
@@ -25,6 +25,12 @@ CONTROLLER_GEN := go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.23.0
 generate:
 	$(CONTROLLER_GEN) object paths=./api/...
 	$(CONTROLLER_GEN) crd paths=./api/... output:crd:artifacts:config=deploy/crd
+
+# Lint the gRPC contracts under api/proto and regenerate their Go code (committed).
+BUF := go run github.com/bufbuild/buf/cmd/buf@v1.75.0
+proto:
+	$(BUF) lint
+	$(BUF) generate
 
 images: build
 	@eval "$$(hack/env.sh)"; for c in $(CMDS); do \
