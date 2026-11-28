@@ -1,0 +1,50 @@
+# Sandboxes for the identity service e2e test (test/e2e/sandboxid_test.go):
+# a direct Sandbox on each sandbox node, and a warm pool on boxe-worker with
+# one claim, so that boxe-worker has a Claimed and (after the pool refills) an
+# Unclaimed Sandbox.
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: id-direct-a, namespace: boxe-e2e-identity}
+spec:
+  podTemplate:
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {kubernetes.io/hostname: boxe-worker}
+      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      terminationGracePeriodSeconds: 0
+      containers:
+      - {name: main, image: python:3.13-alpine, command: [sleep, "3600"], resources: {limits: {memory: 256Mi}}}
+---
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: id-direct-b, namespace: boxe-e2e-identity}
+spec:
+  podTemplate:
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {kubernetes.io/hostname: boxe-worker2}
+      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      terminationGracePeriodSeconds: 0
+      containers:
+      - {name: main, image: python:3.13-alpine, command: [sleep, "3600"], resources: {limits: {memory: 256Mi}}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata: {name: id-warm, namespace: boxe-e2e-identity}
+spec:
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {kubernetes.io/hostname: boxe-worker}
+      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      terminationGracePeriodSeconds: 0
+      containers:
+      - {name: main, image: python:3.13-alpine, command: [sleep, "3600"], resources: {limits: {memory: 256Mi}}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: id-warm, namespace: boxe-e2e-identity}
+spec:
+  replicas: 1
+  sandboxTemplateRef: {name: id-warm}

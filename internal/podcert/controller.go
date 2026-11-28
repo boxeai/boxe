@@ -7,7 +7,6 @@ import (
 	"time"
 
 	certsv1 "k8s.io/api/certificates/v1"
-	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -192,33 +191,6 @@ func (c *Controller) runBundle(ctx context.Context) {
 // EnsureTrustBundle creates or updates the signer's ClusterTrustBundle to
 // hold every root in pool.
 func EnsureTrustBundle(ctx context.Context, cs kubernetes.Interface, pool *localca.Pool) error {
-	want := &certsv1.ClusterTrustBundle{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:   TrustBundleName,
-			Labels: map[string]string{"app.kubernetes.io/part-of": "boxe", "boxe.dev/trust-bundle": "component-identity"},
-		},
-		Spec: certsv1.ClusterTrustBundleSpec{SignerName: SignerName, TrustBundle: pool.TrustBundlePEM()},
-	}
-	api := cs.CertificatesV1().ClusterTrustBundles()
-	got, err := api.Get(ctx, want.Name, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		if _, err := api.Create(ctx, want, metav1.CreateOptions{}); err != nil {
-			return err
-		}
-		slog.Info("ClusterTrustBundle created", "name", want.Name, "roots", len(pool.CAs))
-		return nil
-	} else if err != nil {
-		return err
-	}
-	if apiequality.Semantic.DeepEqual(got.Spec, want.Spec) && apiequality.Semantic.DeepEqual(got.Labels, want.Labels) {
-		return nil
-	}
-	got = got.DeepCopy()
-	got.Labels = want.Labels
-	got.Spec = want.Spec
-	if _, err := api.Update(ctx, got, metav1.UpdateOptions{}); err != nil {
-		return err
-	}
-	slog.Info("ClusterTrustBundle updated", "name", want.Name, "roots", len(pool.CAs))
-	return nil
+	return localca.EnsureClusterTrustBundle(ctx, cs, TrustBundleName, SignerName,
+		map[string]string{"app.kubernetes.io/part-of": "boxe", "boxe.dev/trust-bundle": "component-identity"}, pool)
 }

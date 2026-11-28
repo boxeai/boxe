@@ -1,0 +1,175 @@
+# boxe-identity: the identity service (P1.5). Issues Sandbox Certificates to
+# boxe-node over gRPC with mTLS, from its own Sandbox CA. See
+# cmd/boxe-identity, docs/contracts/identity-service.md and
+# docs/contracts/sandbox-certificate.md.
+#
+# Install order is handled by the objects themselves:
+# - Job boxe-identity-init runs `boxe-identity init`, which creates the Sandbox
+#   CA pool Secret boxe-identity-ca if it does not exist and never touches an
+#   existing one. It has its own service account: the server cannot create
+#   Secrets.
+# - Deployment boxe-identity refuses every request with UNAVAILABLE /
+#   DEPENDENCY_UNAVAILABLE (and is not ready) until that Secret holds a valid
+#   pool, then signs and publishes ClusterTrustBundle
+#   boxe.dev:sandbox-identity:primary (signer boxe.dev/sandbox-identity) for
+#   boxe-egress. It watches the Secret, so a rotated pool is used without a
+#   restart.
+#
+# Its own server certificate is a component certificate from boxe-podcert
+# (spiffe://boxe.local/ns/boxe-system/sa/boxe-identity). It admits callers
+# whose component certificate chains to the component trust bundle and refuses
+# all but boxe-node (spiffe://boxe.local/ns/boxe-system/sa/boxe-node) with
+# PERMISSION_DENIED / CALLER_NOT_NODE_AGENT.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: boxe-identity, namespace: boxe-system}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: boxe-identity-init, namespace: boxe-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: boxe-identity}
+rules:
+# One direct GET of the pod and of its Sandbox per request; no list or watch.
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [get]
+- apiGroups: [agents.x-k8s.io]
+  resources: [sandboxes]
+  verbs: [get]
+# Publishing a ClusterTrustBundle for a signer name needs attest on it. Only
+# boxe-identity holds it, so no one else can add a Sandbox root. It holds no
+# sign: no PodCertificateRequest is ever signed for this signer name.
+- apiGroups: [certificates.k8s.io]
+  resources: [signers]
+  resourceNames: [boxe.dev/sandbox-identity]
+  verbs: [attest]
+# create cannot be limited by name; get and update are, to its own bundle.
+- apiGroups: [certificates.k8s.io]
+  resources: [clustertrustbundles]
+  verbs: [create]
+- apiGroups: [certificates.k8s.io]
+  resources: [clustertrustbundles]
+  resourceNames: ["boxe.dev:sandbox-identity:primary"]
+  verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: boxe-identity}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-identity}
+subjects: [{kind: ServiceAccount, name: boxe-identity, namespace: boxe-system}]
+---
+# The server reads only its own CA Secret (an informer field-selected on its
+# name, as P1.4 found sufficient).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: boxe-identity, namespace: boxe-system}
+rules:
+- apiGroups: [""]
+  resources: [secrets]
+  resourceNames: [boxe-identity-ca]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: boxe-identity, namespace: boxe-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-identity}
+subjects: [{kind: ServiceAccount, name: boxe-identity, namespace: boxe-system}]
+---
+# The init step may create Secrets (create cannot be limited by name) and read
+# its own.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: boxe-identity-init, namespace: boxe-system}
+rules:
+- apiGroups: [""]
+  resources: [secrets]
+  verbs: [create]
+- apiGroups: [""]
+  resources: [secrets]
+  resourceNames: [boxe-identity-ca]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: boxe-identity-init, namespace: boxe-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-identity-init}
+subjects: [{kind: ServiceAccount, name: boxe-identity-init, namespace: boxe-system}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: boxe-identity-init, namespace: boxe-system}
+spec:
+  backoffLimit: 10
+  # Removed after it finishes so a later apply runs it again, harmlessly.
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata: {labels: {app.kubernetes.io/name: boxe-identity-init}}
+    spec:
+      serviceAccountName: boxe-identity-init
+      restartPolicy: OnFailure
+      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: init
+        image: boxe/boxe-identity:dev
+        imagePullPolicy: Never
+        args: [init, --namespace=boxe-system, --ca-secret=boxe-identity-ca]
+        resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: boxe-identity, namespace: boxe-system}
+spec:
+  selector: {app.kubernetes.io/name: boxe-identity}
+  ports: [{name: grpc, port: 9443, targetPort: grpc, appProtocol: grpc}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: boxe-identity, namespace: boxe-system}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: boxe-identity}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: boxe-identity}}
+    spec:
+      serviceAccountName: boxe-identity
+      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: server
+        image: boxe/boxe-identity:dev
+        imagePullPolicy: Never
+        args:
+        - run
+        - --namespace=boxe-system
+        - --ca-secret=boxe-identity-ca
+        - --trust-domain=boxe.local
+        - --listen=:9443
+        - --health-listen=:8081
+        ports:
+        - {name: grpc, containerPort: 9443}
+        - {name: health, containerPort: 8081}
+        readinessProbe:
+          httpGet: {path: /readyz, port: health}
+          periodSeconds: 5
+        resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        volumeMounts: [{name: id, mountPath: /var/run/boxe-id, readOnly: true}]
+      volumes:
+      - name: id
+        projected:
+          sources:
+          - podCertificate:
+              signerName: boxe.dev/component-identity
+              keyType: ECDSAP256
+              credentialBundlePath: credentialbundle.pem
+          - clusterTrustBundle:
+              signerName: boxe.dev/component-identity
+              labelSelector: {}
+              path: ca.pem
