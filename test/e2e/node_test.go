@@ -6,20 +6,23 @@
 // names, warm pools, kube-proxy and kindnet restarts).
 //
 // Run with `make e2e` (needs the boxe kind cluster, Kata and agent-sandbox,
-// and boxe-node deployed: make images && kubectl apply -f deploy/boxe/boxe-node.yaml).
-// The test switches boxe-node to its stand-in listeners for its duration.
+// boxe-podcert, boxe-identity and boxe-node deployed).
+// Every TCP probe goes through the real Tunnel (P1.7): the test deploys the
+// test egress gateway (test/e2e/tunnel/gateway) and points boxe-node at it for
+// its duration. The gateway accepts a CONNECT only with a valid Sandbox
+// Certificate and answers "SPIKE origdst=<authority>", so a probe passes only
+// if its connection was redirected to the Sandbox's own Tunnel, carried with
+// the original destination, and authenticated, and never reached its target.
 package e2e
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -233,27 +236,8 @@ func TestNodeAgent(t *testing.T) {
 	// The agent must be running on the node.
 	e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=60s")
 
-	// Switch the agent to its stand-in listeners; restore on exit.
-	origArgs := e.jsonpath("ds", agentDS, agentNS, "{.spec.template.spec.containers[0].args}")
-	if !strings.Contains(origArgs, "-standin-listeners") {
-		e.mustKubectl("-n", agentNS, "patch", "ds", agentDS, "--type=json", "-p",
-			`[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"-standin-listeners"}]`)
-		t.Cleanup(func() {
-			out, _ := e.kubectl("-n", agentNS, "get", "ds", agentDS, "-o", "jsonpath={.spec.template.spec.containers[0].args}")
-			var args []string
-			if err := json.Unmarshal([]byte(out), &args); err != nil {
-				t.Errorf("reading boxe-node args to restore them: %v", err)
-				return
-			}
-			idx := slices.Index(args, "-standin-listeners")
-			if idx < 0 {
-				return
-			}
-			_, _ = e.kubectl("-n", agentNS, "patch", "ds", agentDS, "--type=json", "-p",
-				fmt.Sprintf(`[{"op":"remove","path":"/spec/template/spec/containers/0/args/%d"}]`, idx))
-		})
-		e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=90s")
-	}
+	// The Tunnel sends every connection to the test gateway.
+	tunGateway(t, e)
 
 	// The spike's dial client stands in for ingress delivery.
 	bin := filepath.Join(t.TempDir(), "spike")
@@ -363,6 +347,39 @@ func TestNodeAgent(t *testing.T) {
 		}
 	})
 
+	t.Run("listener-ports-closed-to-non-sandboxes", func(t *testing.T) {
+		// P1.8 finding, closed by P1.6b: the node itself (lo and its own
+		// address) and another node reach no Sandbox listener port, TCP or
+		// UDP. curl exit 28 is a timeout (dropped); a listener that answered
+		// and closed would give 52 or 56.
+		m := regexp.MustCompile(`"`+sbxIface+`" : (\d+)`).FindAllStringSubmatch(e.table(), -1)
+		if len(m) != 2 {
+			t.Fatalf("ports of %s not found", sbxIface)
+		}
+		nodeIP := e.jsonpath("node", node, "", `{.status.addresses[?(@.type=="InternalIP")].address}`)
+		before := e.counters()
+		for _, p := range []string{m[0][1], m[1][1]} {
+			for _, from := range []struct{ node, addr string }{{node, "127.0.0.1"}, {node, nodeIP}, {other, nodeIP}} {
+				out, err := e.onNode(from.node, fmt.Sprintf("curl -sS -m 2 http://%s:%s/; echo exit=$?", from.addr, p))
+				if err != nil || !strings.Contains(out, "exit=28") {
+					t.Errorf("TCP from %s to %s:%s was not dropped: %v %s", from.node, from.addr, p, err, out)
+				}
+				_, _ = e.onNode(from.node, fmt.Sprintf(`bash -c 'echo probe > /dev/udp/%s/%s'`, from.addr, p))
+			}
+		}
+		after := e.counters()
+		for _, c := range []string{"listener port, tcp, not from a sandbox", "listener port, udp, not from a sandbox"} {
+			if after[c] <= before[c] {
+				t.Errorf("counter %q did not increase (%d -> %d)", c, before[c], after[c])
+			}
+		}
+		t.Logf("listener-port drops: tcp %d -> %d, udp %d -> %d",
+			before["listener port, tcp, not from a sandbox"], after["listener port, tcp, not from a sandbox"],
+			before["listener port, udp, not from a sandbox"], after["listener port, udp, not from a sandbox"])
+		// The Sandbox itself still reaches its listener.
+		e.guestTest(t, ns, "sbx-a", "c")
+	})
+
 	t.Run("kube-proxy-and-kindnet-restart", func(t *testing.T) {
 		before := e.elements()
 		for _, app := range []string{"k8s-app=kube-proxy", "app=kindnet"} {
@@ -392,8 +409,9 @@ func TestNodeAgent(t *testing.T) {
 		e.mustKubectl("-n", agentNS, "delete", "pod", old, "--wait=false")
 
 		// While the agent is gone or starting, the table never changes, and
-		// the Guest's connections are refused (its listener is gone) rather
-		// than reaching anything.
+		// the Guest's connections are refused (its listener is gone) or
+		// reset (listening, no certificate yet) rather than reaching
+		// anything.
 		sawDown := false
 		deadline := time.Now().Add(2 * time.Minute)
 		var newPod string
@@ -405,7 +423,7 @@ func TestNodeAgent(t *testing.T) {
 				"import socket; s=socket.socket(); s.settimeout(3)\ntry:\n s.connect(('1.1.1.1',443)); print('GOT', s.recv(100))\nexcept Exception as e: print('ERR', e)")
 			out = strings.TrimSpace(out)
 			switch {
-			case strings.Contains(out, "Connection refused"):
+			case strings.Contains(out, "Connection refused"), strings.Contains(out, "Connection reset"):
 				sawDown = true
 			case strings.Contains(out, "SPIKE origdst=1.1.1.1:443"):
 			default:
@@ -427,7 +445,7 @@ func TestNodeAgent(t *testing.T) {
 		if newPod == "" {
 			t.Fatal("agent did not come back")
 		}
-		t.Logf("saw the listener down during the restart: %v", sawDown)
+		t.Logf("saw the Tunnel down (refused or reset) during the restart: %v", sawDown)
 		time.Sleep(3 * time.Second)
 		if after := e.elements(); after != before {
 			t.Errorf("rule set after restart differs:\n%s\n---\n%s", before, after)
@@ -491,7 +509,7 @@ func TestNodeAgent(t *testing.T) {
 			return strings.Join(open, ",")
 		}
 		if listening() == "" {
-			t.Fatalf("stand-in listeners on %v not open", ports)
+			t.Fatalf("listeners on %v not open", ports)
 		}
 		e.mustKubectl("-n", ns, "delete", "sandbox", "sbx-a", "--wait=false")
 		eventually(t, "rules for "+sbxIface+" removed", time.Minute, func() (bool, string) {

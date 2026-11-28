@@ -60,6 +60,18 @@ type Health interface {
 	Check(ctx context.Context) error
 }
 
+// Taint is the node's startup taint, boxe.dev/not-enforcing:NoSchedule
+// (decision Q38): present while the node's rule set is not known to be
+// enforcing, so that no Sandbox is scheduled there.
+type Taint interface {
+	// Present reports whether the node carries the taint.
+	Present(ctx context.Context) (bool, error)
+	// Add puts the taint on the node; a no-op if it is there.
+	Add(ctx context.Context) error
+	// Remove takes it off; a no-op if it is not there.
+	Remove(ctx context.Context) error
+}
+
 // Listeners are the registrations' consumers (Tunnel, DNS relay). Remove is
 // called before the rules of a removed registration go, Add after the rules
 // of a new one are installed. Add is also called again, with the same
@@ -92,9 +104,13 @@ type Config struct {
 // use; one goroutine calls Reconcile.
 type Reconciler struct {
 	Config
-	Table     Table
-	Resolver  Resolver
-	Health    Health
+	Table    Table
+	Resolver Resolver
+	Health   Health
+	// Taint, if set, is added whenever the table is found missing or of the
+	// wrong shape, and removed only after the rule set is in place and a
+	// health check passes.
+	Taint     Taint
 	Listeners Listeners
 	Source    Source
 	// Uplinks returns the node's uplink interfaces (from the default routes).
@@ -151,6 +167,12 @@ func (r *Reconciler) Reconcile(ctx context.Context) (Result, error) {
 	if !r.recovered {
 		r.recover(cur)
 	}
+	if !cur.Exists || !cur.Current {
+		// Before anything else: until the rule set is rebuilt and checked,
+		// no Sandbox may be scheduled here. Enforcement does not wait for
+		// the API server: a failure to taint is logged and the rebuild goes on.
+		r.addTaint(ctx, cur)
+	}
 
 	uplinks, err := r.Uplinks()
 	if err != nil {
@@ -199,8 +221,9 @@ func (r *Reconciler) Reconcile(ctx context.Context) (Result, error) {
 	}
 
 	to := enforce.ElementsOf(desired)
+	checked := false
 	if !cur.Exists || !cur.Current || !enforce.Diff(cur.Elements, to).Empty() {
-		if err := r.apply(ctx, cur, to); err != nil {
+		if checked, err = r.apply(ctx, cur, to); err != nil {
 			return res, err
 		}
 		res.Changed = true
@@ -221,7 +244,51 @@ func (r *Reconciler) Reconcile(ctx context.Context) (Result, error) {
 		}
 	}
 	r.regs = regs
+	r.removeTaint(ctx, checked)
 	return res, nil
+}
+
+func (r *Reconciler) addTaint(ctx context.Context, cur enforce.Current) {
+	if r.Taint == nil {
+		return
+	}
+	what := "missing"
+	if cur.Exists {
+		what = "of the wrong shape"
+	}
+	if err := r.Taint.Add(ctx); err != nil {
+		r.Log.Error("rule set "+what+"; tainting the node failed", "err", err)
+		return
+	}
+	r.Log.Warn("rule set " + what + "; node tainted not-enforcing until it is rebuilt and checked")
+}
+
+// removeTaint takes the startup taint off once the rule set is in place and
+// the node's connectivity check passes: checked says apply already ran it
+// after the change.
+func (r *Reconciler) removeTaint(ctx context.Context, checked bool) {
+	if r.Taint == nil {
+		return
+	}
+	present, err := r.Taint.Present(ctx)
+	if err != nil {
+		r.Log.Error("reading the node's taints", "err", err)
+		return
+	}
+	if !present {
+		return
+	}
+	if !checked {
+		if err := r.Health.Check(ctx); err != nil {
+			r.Log.Warn("node connectivity check failing; keeping the not-enforcing taint", "err", err)
+			return
+		}
+	}
+	if err := r.Taint.Remove(ctx); err != nil {
+		r.Log.Error("removing the not-enforcing taint", "err", err)
+		return
+	}
+	r.Log.Info("rule set enforcing and node healthy; not-enforcing taint removed")
 }
 
 // Registrations returns the current registrations.
@@ -251,7 +318,9 @@ func sameSlot(a, b Registration) bool {
 // existing registrations keep their ports and their rules keep enforcing.
 func (r *Reconciler) recover(cur enforce.Current) {
 	r.recovered = true
-	if !cur.Exists || !cur.Current {
+	// The elements of a table whose chains are of an older shape are still
+	// the registrations: keep their ports across the rebuild.
+	if !cur.Exists || cur.Elements == nil {
 		return
 	}
 	for _, s := range enforce.StateOf(cur.Elements).Sandboxes {
@@ -353,26 +422,27 @@ func (r *Reconciler) resolve(ctx context.Context, pod *corev1.Pod) (Interface, e
 }
 
 // apply commits the change, checks the node's connectivity, and undoes the
-// change if it broke a node that was healthy before it.
-func (r *Reconciler) apply(ctx context.Context, cur enforce.Current, to enforce.Elements) error {
+// change if it broke a node that was healthy before it. checked reports that
+// the check after the change ran and passed.
+func (r *Reconciler) apply(ctx context.Context, cur enforce.Current, to enforce.Elements) (checked bool, err error) {
 	pre := r.Health.Check(ctx)
 	if pre != nil {
 		r.Log.Warn("node connectivity already failing before the change; applying without rollback guard", "err", pre)
 	}
 	if err := r.Table.Apply(cur, to); err != nil {
-		return fmt.Errorf("applying the rule set (nothing changed): %w", err)
+		return false, fmt.Errorf("applying the rule set (nothing changed): %w", err)
 	}
 	if pre != nil {
-		return nil
+		return false, nil
 	}
 	post := r.Health.Check(ctx)
 	if post == nil {
-		return nil
+		return true, nil
 	}
 	r.Log.Error("node connectivity lost after the change; rolling back", "err", post)
 	if err := r.rollback(cur); err != nil {
 		r.Log.Error("rollback failed", "err", err)
-		return fmt.Errorf("%w: %v (rollback also failed: %v)", ErrRolledBack, post, err)
+		return false, fmt.Errorf("%w: %v (rollback also failed: %v)", ErrRolledBack, post, err)
 	}
 	if r.backoff == 0 {
 		r.backoff = 10 * time.Second
@@ -384,7 +454,7 @@ func (r *Reconciler) apply(ctx context.Context, cur enforce.Current, to enforce.
 		now = r.Now
 	}
 	r.holdUntil = now().Add(r.backoff)
-	return fmt.Errorf("%w: %v", ErrRolledBack, post)
+	return false, fmt.Errorf("%w: %v", ErrRolledBack, post)
 }
 
 // rollback returns the table to prev, in one transaction. A table that did

@@ -59,14 +59,17 @@ func TestTableLifecycle(t *testing.T) {
 	t.Log(out)
 	for _, want := range []string{
 		`type filter hook prerouting priority raw; policy accept;`,
-		`iifname @node_iface accept comment "node uplink; ` + RulesetVersion + `"`,
+		`iifname @node_iface accept comment "node uplink; ` + RulesetVersion + `; listeners 20000-29999"`,
 		`iifkind "veth" jump pod_interface`,
 		`iifname != @sandbox_src counter packets 0 bytes 0 drop comment "unregistered pod interface"`,
 		`iifname . ip saddr != @sandbox_addr counter packets 0 bytes 0 drop comment "spoofed source"`,
 		`type nat hook prerouting priority dstnat - 10; policy accept;`,
 		`redirect to :iifname map @dns_port`,
 		`redirect to :iifname map @tunnel_port`,
-		`ct status dnat iifname . th dport @sandbox_listener accept`,
+		`iifname @sandbox_src ct status dnat iifname . th dport @sandbox_listener accept`,
+		`iifname @sandbox_src counter packets 0 bytes 0 drop comment "sandbox to node, not via redirect"`,
+		`tcp dport 20000-29999 counter packets 0 bytes 0 drop comment "listener port, tcp, not from a sandbox"`,
+		`udp dport 20000-29999 counter packets 0 bytes 0 drop comment "listener port, udp, not from a sandbox"`,
 		`meta mark 0x00000b0e accept comment "ingress delivery"`,
 		`"vethaaaa" comment "uid-a" : 10.244.1.12`,
 		`"vethaaaa" . 20000`,
@@ -92,7 +95,7 @@ func TestTableLifecycle(t *testing.T) {
 		t.Fatalf("update: %v", err)
 	}
 	assertState(t, tbl, s2)
-	if out := nftList(t); strings.Contains(out, "uid-a\"") || strings.Contains(out, "20000") || strings.Contains(out, "vethbbbb") {
+	if out := nftList(t); strings.Contains(out, "uid-a\"") || strings.Contains(out, ": 20000") || strings.Contains(out, "vethbbbb") {
 		t.Errorf("stale elements left:\n%s", out)
 	}
 
@@ -106,6 +109,13 @@ func TestTableLifecycle(t *testing.T) {
 	}
 	assertState(t, tbl, s2)
 
+	// A table built for another listener range is not current; its elements
+	// are still read.
+	other := &Table{ListenerPorts: PortRange{Min: 30000, Max: 30999}}
+	if cur, err := other.Read(); err != nil || !cur.Exists || cur.Current || StateOf(cur.Elements).Sandboxes == nil {
+		t.Fatalf("other range: exists=%v current=%v err=%v", cur.Exists, cur.Current, err)
+	}
+
 	// A table of another shape is rebuilt whole, keeping the given elements.
 	if out, err := exec.Command("nft", "flush", "chain", "inet", TableName, chainForward).CombinedOutput(); err != nil {
 		t.Fatalf("nft flush chain: %v %s", err, out)
@@ -113,6 +123,9 @@ func TestTableLifecycle(t *testing.T) {
 	cur, _ = tbl.Read()
 	if !cur.Exists || cur.Current {
 		t.Fatalf("damaged table: exists=%v current=%v", cur.Exists, cur.Current)
+	}
+	if got := StateOf(cur.Elements); len(got.Sandboxes) != 2 {
+		t.Fatalf("damaged table's elements not read: %+v", got)
 	}
 	if err := tbl.Apply(cur, ElementsOf(s2)); err != nil {
 		t.Fatalf("rebuild: %v", err)

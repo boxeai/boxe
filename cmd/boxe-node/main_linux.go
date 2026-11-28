@@ -63,7 +63,7 @@ func run(o options, log *slog.Logger) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	log.Info("boxe-node starting", "version", version.Version, "node", o.nodeName, "standinListeners", o.standin)
+	log.Info("boxe-node starting", "version", version.Version, "node", o.nodeName)
 
 	cfg, err := clientcmd.BuildConfigFromFlags("", o.kubeconfig)
 	if err != nil {
@@ -132,10 +132,11 @@ func run(o options, log *slog.Logger) error {
 		Events: &dnsrelay.Events{W: os.Stdout, Instance: o.instance, Node: o.nodeName},
 	})
 	defer relay.Close()
-	var tunnels nodeagent.Listeners = logListeners{log}
-	if o.standin {
-		tunnels = newStandinTunnels(log)
+	tunnels, err := startTunnel(ctx, o, log)
+	if err != nil {
+		return err
 	}
+	defer tunnels.Close()
 	listeners := fanout{relay, tunnels}
 	health := &nodeagent.APIHealth{
 		Endpoints: (&apiEndpoints{cs: cs, cfg: cfg, timeout: o.healthTimeout, log: log}).get,
@@ -144,12 +145,15 @@ func run(o options, log *slog.Logger) error {
 		},
 		Timeout: o.healthTimeout, Attempts: 3, Pause: time.Second,
 	}
+	table := &enforce.Table{ListenerPorts: enforce.PortRange{Min: pr.Min, Max: pr.Max}}
+	go watchTable(ctx, table, o.tableCheck, poke, log)
 	rec := &nodeagent.Reconciler{
 		Config: nodeagent.Config{
 			NodeName: o.nodeName, TrustDomain: o.trustDomain,
 			ExemptNamespaces: splitList(o.exemptNamespaces), NodeInterfaces: splitList(o.nodeInterfaces),
 		},
-		Table:     &enforce.Table{},
+		Table:     table,
+		Taint:     &nodeagent.NodeTaint{Client: cs, Node: o.nodeName},
 		Resolver:  &podnet.Resolver{CRI: cri, Timeout: 5 * time.Second},
 		Health:    health,
 		Listeners: listeners,
@@ -177,6 +181,32 @@ func run(o options, log *slog.Logger) error {
 			return nil
 		case <-trigger:
 		case <-time.After(next):
+		}
+	}
+}
+
+// watchTable reads the table every interval and pokes the reconcile loop as
+// soon as it is missing or of the wrong shape, so a deleted table is rebuilt
+// (and the node tainted meanwhile) without waiting for the next resync.
+func watchTable(ctx context.Context, t *enforce.Table, every time.Duration, poke func(), log *slog.Logger) {
+	if every <= 0 {
+		return
+	}
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		cur, err := t.Read()
+		if err != nil {
+			log.Warn("reading the rule set", "err", err)
+			continue
+		}
+		if !cur.Exists || !cur.Current {
+			poke()
 		}
 	}
 }
@@ -313,20 +343,6 @@ func startPolicyCache(ctx context.Context, cfg *rest.Config, log *slog.Logger) (
 		}
 	}()
 	return pc, nil
-}
-
-// logListeners stands in for the Tunnel until P1.7: it logs each
-// registration.
-type logListeners struct{ log *slog.Logger }
-
-func (l logListeners) Add(r nodeagent.Registration) {
-	l.log.Info("registration", "pod", r.Binding.Namespace+"/"+r.Binding.PodName, "podUID", r.PodUID(),
-		"spiffeID", r.Binding.SPIFFEID, "interface", r.Interface, "podIP", r.PodIP,
-		"tunnelPort", r.TunnelPort, "dnsPort", r.DNSPort)
-}
-
-func (l logListeners) Remove(r nodeagent.Registration) {
-	l.log.Info("registration removed", "podUID", r.PodUID(), "interface", r.Interface)
 }
 
 // apiEndpoints returns the API server's endpoint addresses (the kubernetes

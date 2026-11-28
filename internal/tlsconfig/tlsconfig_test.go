@@ -403,3 +403,47 @@ func TestNewSourceRequiresValidFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestBundleReloads(t *testing.T) {
+	a, b := newCA(t, "a"), newCA(t, "b")
+	path := filepath.Join(t.TempDir(), "sandbox-ca.pem")
+	if _, err := NewBundle(path, 0); err == nil {
+		t.Fatal("missing bundle accepted")
+	}
+	writeAtomic(t, path, []byte("not pem"))
+	if _, err := NewBundle(path, 0); err == nil {
+		t.Fatal("bundle with no certificate accepted")
+	}
+	writeAtomic(t, path, bundle(a))
+	bd, err := NewBundle(path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	has := func(ca *localca.CA) bool {
+		_, err := ca.RootCertificate.Verify(x509.VerifyOptions{Roots: bd.Roots()})
+		return err == nil
+	}
+	if !has(a) || has(b) {
+		t.Fatal("first bundle")
+	}
+	writeAtomic(t, path, bundle(b))
+	if has(a) || !has(b) {
+		t.Fatal("bundle not reloaded")
+	}
+	// A broken rewrite keeps the last good roots.
+	writeAtomic(t, path, []byte("garbage"))
+	if !has(b) {
+		t.Fatal("broken bundle replaced the good one")
+	}
+}
+
+func TestSourceCertificateAndRoots(t *testing.T) {
+	ca := newCA(t, "c")
+	c := newComponent(t, issueFor(t, ca, spiffeid.MustComponent("boxe.local", "boxe-system", "boxe-node")), bundle(ca))
+	if c.src.Certificate() == nil || c.src.Certificate().Leaf == nil {
+		t.Fatal("no certificate")
+	}
+	if _, err := ca.RootCertificate.Verify(x509.VerifyOptions{Roots: c.src.Roots()}); err != nil {
+		t.Fatalf("roots: %v", err)
+	}
+}

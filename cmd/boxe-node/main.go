@@ -1,8 +1,12 @@
 // Command boxe-node is the node agent: it confines Sandboxes on its node and
 // runs their Tunnels and DNS relays. It watches the pods on its node and
 // their Sandboxes, resolves each Sandbox's host-side interface and programs
-// the confinement rule set (P1.6); it watches EgressPolicies and runs each
-// Sandbox's DNS relay against its effective policy (P1.8).
+// the confinement rule set (P1.6), keeping the node tainted
+// boxe.dev/not-enforcing until the rule set is in place (P1.6b); it watches
+// EgressPolicies and runs each Sandbox's DNS relay against its effective
+// policy (P1.8); and it runs each Sandbox's Tunnel, which holds the
+// Sandbox's certificate from boxe-identity and carries every TCP connection
+// to the egress gateway as an mTLS HTTP/2 CONNECT (P1.7).
 package main
 
 import (
@@ -21,7 +25,14 @@ type options struct {
 	kubeconfig       string
 	resync           time.Duration
 	healthTimeout    time.Duration
-	standin          bool
+	tableCheck       time.Duration
+	installNamespace string
+	identityService  string
+	egressGateway    string
+	egressGatewayID  string
+	credentialBundle string
+	trustBundle      string
+	sandboxBundle    string
 	instance         string
 	dnsUpstreams     string
 	dnsResolvConf    string
@@ -39,7 +50,14 @@ func parseFlags(getenv func(string) string) options {
 	flag.StringVar(&o.kubeconfig, "kubeconfig", "", "kubeconfig (default: in-cluster)")
 	flag.DurationVar(&o.resync, "resync", 30*time.Second, "full reconcile interval")
 	flag.DurationVar(&o.healthTimeout, "health-timeout", 3*time.Second, "timeout of each node connectivity probe")
-	flag.BoolVar(&o.standin, "standin-listeners", false, "TEST ONLY: open stand-in Tunnel listeners that report each connection's original destination")
+	flag.DurationVar(&o.tableCheck, "table-check", 2*time.Second, "how often the rule set is checked for deletion or damage between reconciles (0: only at reconciles)")
+	flag.StringVar(&o.installNamespace, "install-namespace", "boxe-system", "install namespace, part of every component's SPIFFE ID")
+	flag.StringVar(&o.identityService, "identity-service", "boxe-identity.boxe-system.svc:9443", "identity service address (gRPC, mTLS)")
+	flag.StringVar(&o.egressGateway, "egress-gateway", "boxe-egress.boxe-system.svc:8443", "egress gateway address the Tunnel sends CONNECTs to")
+	flag.StringVar(&o.egressGatewayID, "egress-gateway-id", "", "SPIFFE ID the egress gateway's certificate must carry (default spiffe://<trust-domain>/ns/<install-namespace>/sa/boxe-egress; set only to point the Tunnel at a test gateway)")
+	flag.StringVar(&o.credentialBundle, "credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "this pod's podCertificate credential bundle (component certificate)")
+	flag.StringVar(&o.trustBundle, "trust-bundle", "/var/run/boxe-id/ca.pem", "component identity trust bundle (clusterTrustBundle projection)")
+	flag.StringVar(&o.sandboxBundle, "sandbox-trust-bundle", "/var/run/boxe-id/sandbox-ca.pem", "Sandbox identity trust bundle, to check issued Sandbox Certificates")
 	flag.StringVar(&o.instance, "instance", getenv("POD_NAME"), "this pod's name, for decision events (default $POD_NAME)")
 	flag.StringVar(&o.dnsUpstreams, "dns-upstreams", "", "comma-separated IPv4[:PORT] resolvers the DNS relay forwards covered names to (default: the nameservers of -dns-resolv-conf)")
 	flag.StringVar(&o.dnsResolvConf, "dns-resolv-conf", "/etc/resolv.conf", "resolv.conf to take the DNS relay's upstreams from when -dns-upstreams is empty")

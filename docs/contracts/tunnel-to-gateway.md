@@ -17,7 +17,7 @@ Only TCP goes through the tunnel. DNS is answered on the node by the relay.
 | TLS | 1.3 only |
 | ALPN | Client offers `h2` only. Server's egress listener speaks HTTP/2 only (`codec_type: HTTP2`); HTTP/1.1 CONNECT is not part of the contract |
 | SNI | The host part of the gateway address. Informational: neither side authorises on it |
-| Server certificate | `boxe-egress`'s [component certificate](component-certificate.md). The Tunnel verifies the chain against the component trust bundle and requires the SPIFFE ID `spiffe://<td>/ns/<install-ns>/sa/boxe-egress` |
+| Server certificate | `boxe-egress`'s [component certificate](component-certificate.md). The Tunnel verifies the chain against the component trust bundle and requires the SPIFFE ID `spiffe://<td>/ns/<install-ns>/sa/boxe-egress` (`boxe-node -egress-gateway-id` replaces this ID only to point the Tunnel at a test gateway) |
 | Client certificate | The Sandbox's current [Sandbox Certificate](sandbox-certificate.md) chain. Required: the listener sets `require_client_certificate` and trusts only the Sandbox identity trust bundle. No other CA, in particular not the component CA |
 
 A TLS failure (no client certificate, a chain that does not verify, expired, wrong server identity, ALPN other than `h2`) ends the connection with a TLS alert and no HTTP exchange. The Tunnel resets the Guest connections waiting on it.
@@ -104,6 +104,6 @@ After `200` the gateway, not the Tunnel, decides what the bytes may do (architec
 | `refresh_after` reached | Renew with a new key ([identity service](identity-service.md#what-the-client-does-with-the-result)); open tunnels are unaffected |
 | Renewal succeeded | New streams on new connections; old connections drain |
 | Renewal refused with a final reason | Stop new tunnels, reset all open ones, discard key and certificate |
-| `not_after` reached without renewal | Stop new tunnels; reset Guest connections |
+| `not_after` reached without renewal | Stop new tunnels: new Guest connections are reset. Open tunnels are left alone ([identity service](identity-service.md#what-the-client-does-with-the-result)); the gateway checks expiry on every CONNECT |
 | Registration removed (pod gone, identity lost, new pod UID on the interface) | Close the listener, reset all open tunnels, discard key and certificate |
 | Gateway unreachable, TLS fails, or the connection drops | Reset the affected Guest connections. New Guest connections try a new gateway connection each time; there is no queueing |

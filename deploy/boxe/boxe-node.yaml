@@ -1,9 +1,17 @@
-# boxe-node: discovery and nftables (P1.6) and the DNS relay (P1.8). Runs on
-# every sandbox node, in the node's network namespace, and programs table
-# "inet boxe" there. The DNS relay reads EgressPolicies in every namespace,
-# forwards covered names to the nameservers of its own resolv.conf (the
-# cluster DNS Service, by dnsPolicy ClusterFirstWithHostNet) and writes one
-# decision event per query to stdout.
+# boxe-node: discovery and nftables (P1.6, P1.6b), the DNS relay (P1.8) and
+# the Tunnel (P1.7). Runs on every sandbox node, in the node's network
+# namespace, and programs table "inet boxe" there. The DNS relay reads
+# EgressPolicies in every namespace, forwards covered names to the nameservers
+# of its own resolv.conf (the cluster DNS Service, by dnsPolicy
+# ClusterFirstWithHostNet) and writes one decision event per query to stdout.
+# The Tunnel requests each Sandbox's certificate from boxe-identity with this
+# pod's component certificate (podCertificate volume, signer
+# boxe.dev/component-identity: spiffe://boxe.local/ns/boxe-system/sa/boxe-node
+# with this node in its pod identity extension), checks it against the Sandbox
+# identity trust bundle, and sends each Guest TCP connection to boxe-egress
+# (-egress-gateway, default boxe-egress.boxe-system.svc:8443) as an mTLS
+# HTTP/2 CONNECT. Sandbox keys and certificates live only in this process's
+# memory.
 #
 # Privileges, and why each is needed:
 # - hostNetwork: the rule set and the listeners live in the node's root
@@ -14,6 +22,13 @@
 #   capabilities added to a non-root container are not effective.
 # - /run/containerd/containerd.sock: the CRI, for each pod's network namespace path.
 # - /var/run/netns (HostToContainer): the pod network namespaces named there.
+# - get and patch on nodes: the startup taint boxe.dev/not-enforcing:NoSchedule
+#   (Q38). Sandbox nodes join with it; boxe-node removes it from its own node
+#   once its rule set is applied and the node's connectivity check passes, and
+#   puts it back whenever it finds table inet boxe missing or of the wrong
+#   shape. RBAC cannot name "its own node" for a DaemonSet, so the
+#   ValidatingAdmissionPolicy below refuses any Node change by boxe-node
+#   except that taint on the node its service account token is bound to.
 #
 # Deleting this DaemonSet leaves the rules in place (they keep enforcing).
 # To remove them on a node: nft delete table inet boxe.
@@ -34,6 +49,45 @@ rules:
 - apiGroups: [boxe.samueltorres.github.io]
   resources: [egresspolicies]
   verbs: [get, list, watch]
+- apiGroups: [""]
+  resources: [nodes]
+  verbs: [get, patch]
+---
+# boxe-node may change only the not-enforcing taint, and only on its own
+# node: the node its pod-bound service account token names
+# (authentication.kubernetes.io/node-name, Kubernetes >= 1.32).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: boxe-node-own-node-taint}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [""], apiVersions: [v1], operations: [UPDATE], resources: [nodes]}
+  matchConditions:
+  - name: is-boxe-node
+    expression: request.userInfo.username == "system:serviceaccount:boxe-system:boxe-node"
+  validations:
+  - expression: >-
+      has(request.userInfo.extra) && 'authentication.kubernetes.io/node-name' in request.userInfo.extra &&
+      request.userInfo.extra['authentication.kubernetes.io/node-name'] == [object.metadata.name]
+    message: boxe-node may only change its own Node
+  - expression: >-
+      object.spec.?taints.orValue([]).filter(t, t.key != 'boxe.dev/not-enforcing') ==
+      oldObject.spec.?taints.orValue([]).filter(t, t.key != 'boxe.dev/not-enforcing') &&
+      object.spec.?unschedulable.orValue(false) == oldObject.spec.?unschedulable.orValue(false) &&
+      object.spec.?podCIDRs.orValue([]) == oldObject.spec.?podCIDRs.orValue([]) &&
+      object.spec.?providerID.orValue('') == oldObject.spec.?providerID.orValue('') &&
+      object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
+      object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({})
+    message: boxe-node may only add or remove the boxe.dev/not-enforcing taint
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: boxe-node-own-node-taint}
+spec:
+  policyName: boxe-node-own-node-taint
+  validationActions: [Deny]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -72,7 +126,10 @@ spec:
       terminationGracePeriodSeconds: 5
       nodeSelector:
         boxe.dev/sandbox-node: "true"
-      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      # Tolerates the startup taint it exists to remove (Q38).
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.dev/not-enforcing, operator: Exists, effect: NoSchedule}
       containers:
       - name: boxe-node
         image: boxe/boxe-node:dev
@@ -86,7 +143,7 @@ spec:
           valueFrom: {fieldRef: {fieldPath: metadata.name}}
         resources:
           requests: {cpu: 20m, memory: 32Mi}
-          limits: {memory: 128Mi}
+          limits: {memory: 256Mi}
         securityContext:
           runAsUser: 0
           runAsNonRoot: false
@@ -97,7 +154,25 @@ spec:
         volumeMounts:
         - {name: cri, mountPath: /run/containerd/containerd.sock}
         - {name: netns, mountPath: /var/run/netns, readOnly: true, mountPropagation: HostToContainer}
+        - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
       volumes:
+      # Component certificate, component trust bundle (to verify boxe-identity
+      # and boxe-egress), Sandbox trust bundle (to check issued certificates).
+      - name: id
+        projected:
+          sources:
+          - podCertificate:
+              signerName: boxe.dev/component-identity
+              keyType: ECDSAP256
+              credentialBundlePath: credentialbundle.pem
+          - clusterTrustBundle:
+              signerName: boxe.dev/component-identity
+              labelSelector: {}
+              path: ca.pem
+          - clusterTrustBundle:
+              signerName: boxe.dev/sandbox-identity
+              labelSelector: {}
+              path: sandbox-ca.pem
       - name: cri
         hostPath: {path: /run/containerd/containerd.sock, type: Socket}
       - name: netns

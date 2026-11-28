@@ -154,6 +154,76 @@ func (s *Source) Leaf() *x509.Certificate {
 	return c.Leaf
 }
 
+// Certificate returns the current certificate and key.
+func (s *Source) Certificate() *tls.Certificate {
+	c, _ := s.current()
+	return c
+}
+
+// Roots returns the current trust bundle, for verifying a peer this Source
+// does not present its own certificate to (the Tunnel verifies the gateway's
+// component certificate while presenting a Sandbox Certificate).
+func (s *Source) Roots() *x509.CertPool {
+	_, r := s.current()
+	return r
+}
+
+// Bundle is a PEM trust bundle file (a clusterTrustBundle projection) that
+// is re-read at most every refresh interval.
+type Bundle struct {
+	path            string
+	refreshInterval time.Duration
+	now             func() time.Time
+
+	mu        sync.Mutex
+	lastCheck time.Time
+	raw       []byte
+	roots     *x509.CertPool
+}
+
+// NewBundle loads path and fails if it is missing or holds no certificate.
+func NewBundle(path string, refreshInterval time.Duration) (*Bundle, error) {
+	b := &Bundle{path: path, refreshInterval: refreshInterval, now: time.Now}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.reloadLocked(); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// Roots returns the current roots. A file that changed but no longer parses
+// is logged and the last good roots are kept.
+func (b *Bundle) Roots() *x509.CertPool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.now().Sub(b.lastCheck) >= b.refreshInterval {
+		if err := b.reloadLocked(); err != nil {
+			slog.Error("reloading trust bundle; keeping the previous one", "trustBundle", b.path, "err", err)
+		}
+	}
+	return b.roots
+}
+
+func (b *Bundle) reloadLocked() error {
+	b.lastCheck = b.now()
+	raw, err := os.ReadFile(b.path)
+	if err != nil {
+		return fmt.Errorf("reading trust bundle: %w", err)
+	}
+	if b.roots != nil && bytes.Equal(raw, b.raw) {
+		return nil
+	}
+	roots := x509.NewCertPool()
+	if n, err := addPEMCerts(roots, raw); err != nil {
+		return fmt.Errorf("trust bundle %s: %w", b.path, err)
+	} else if n == 0 {
+		return fmt.Errorf("trust bundle %s: no certificates", b.path)
+	}
+	b.raw, b.roots = raw, roots
+	return nil
+}
+
 // ID returns the SPIFFE ID of the current certificate.
 func (s *Source) ID() (spiffeid.ID, error) { return spiffeid.FromCertificate(s.Leaf()) }
 
