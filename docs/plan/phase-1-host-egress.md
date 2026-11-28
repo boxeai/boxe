@@ -32,12 +32,19 @@ Done when table tests cover:
 - Conflicts (inspect versus passthrough on the same host and port) reject both policies and deny the host.
 - The set of DNS names the policy covers, for the relay.
 - CRD schema validation rejects malformed hosts and empty rule lists.
+- Follow-up from P1.2: `sandboxSelector` may only use keys prefixed `boxe.dev/` (`docs/contracts/sandbox-binding.md`); not yet enforced.
 
 ## P1.4 Component identity
+
+The signer also embeds the pod identity extension (node name and UID) and refuses Sandbox pods (`docs/contracts/component-certificate.md`).
 
 Deliver: `cmd/boxe-podcert`, the PodCertificate signer forked from Substrate, with a configurable trust domain; CA key material in Secrets created at install; ClusterTrustBundles; `internal/tlsconfig` giving every component reloading mTLS client and server configurations.
 
 Done when two test components authenticate each other by SPIFFE ID with certificates that rotate without restart, and a component with a different service account is refused.
+
+## Shared packages
+
+Owned by the first package that needs them, imported by the rest: `internal/sandboxcert` (Sandbox Certificate extension encode and decode, owned by P1.5) and `internal/sandboxbinding` (pod-to-Sandbox binding from the contract, owned by whichever of P1.5 or P1.6 lands first).
 
 ## P1.5 Identity service: Sandbox Certificates
 
@@ -47,7 +54,7 @@ Done when tests show it issues only if all hold, and refuses with a distinct err
 - The caller's certificate is `boxe-node`'s service account.
 - The Sandbox's pod is scheduled on the caller's node.
 - The pod unique ID in the request matches the live pod.
-- The Sandbox is claimed.
+- The pod's binding is `Claimed` or `Direct` (`docs/contracts/sandbox-binding.md`).
 And: only the public key is taken from the request; the certificate matches the profile; the CA root is published for the gateway.
 
 ## P1.6 Node agent: discovery and nftables

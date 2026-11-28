@@ -1,6 +1,6 @@
 # boxe architecture (proposal)
 
-Status: proposal, 2026-11-28. Nothing here is built. Terms in capitals (Sandbox, Guest, Tunnel, Egress Gateway and so on) are defined in [`GLOSSARY.md`](../GLOSSARY.md).
+Status: proposal, 2026-11-28, under implementation. Wire formats between components are defined in [`docs/contracts/`](contracts/README.md), which take precedence over this document for field-level detail. Terms in capitals (Sandbox, Guest, Tunnel, Egress Gateway and so on) are defined in [`GLOSSARY.md`](../GLOSSARY.md).
 
 ## 1. What boxe is
 
@@ -82,8 +82,8 @@ Issuing a Sandbox Certificate:
 
 1. `boxe-node` sees a claimed Sandbox whose pod runs on its node and generates a key pair for it.
 2. It sends a signing request to `boxe-identity` over mTLS.
-3. `boxe-identity` checks that the caller is `boxe-node`, that the caller's node is the node the Sandbox's pod is scheduled on, that the pod's unique ID matches, and that the Sandbox is claimed. It ignores everything in the request except the public key.
-4. It returns a certificate valid for one hour, carrying the SPIFFE ID plus an extension with the Sandbox's unique ID and the pod's unique ID.
+3. `boxe-identity` checks that the caller is `boxe-node`, that the caller's node is the node the Sandbox's pod is scheduled on, that the pod's unique ID matches, and that the pod is bound to a Sandbox that has an identity: claimed, or created directly without a claim (`docs/contracts/sandbox-binding.md`). It learns the caller's node from the pod identity extension in `boxe-node`'s own component certificate. It ignores everything in the request except the public key.
+4. It returns a certificate valid for one hour, carrying the SPIFFE ID plus an extension with the namespace, Sandbox name and unique ID, pod unique ID, and claim name and unique ID (`docs/contracts/sandbox-certificate.md`).
 
 `boxe-node` renews at 90% of lifetime. If renewal is refused, egress for that Sandbox stops.
 
