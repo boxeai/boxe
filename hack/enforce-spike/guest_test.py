@@ -1,6 +1,7 @@
 """P0.4 spike: run inside a Sandbox (Kata Guest). Every outbound attempt must end
-at the node's spike listener (TCP), be answered REFUSED by it (DNS), or vanish
-(everything else). Prints one line per probe: PASS/FAIL and what happened.
+at the node's spike listener (TCP), be answered by the node's relay (DNS:
+REFUSED from the spike listener, NXDOMAIN from boxe-node's DNS relay for a
+Sandbox no Egress Policy selects), or vanish (everything else). Prints one line per probe: PASS/FAIL and what happened.
 
 Usage: python3 guest_test.py NODE_IP API_SERVICE_IP OTHER_POD_IP DNS_SERVICE_IP
 """
@@ -31,12 +32,16 @@ def dns_query(qname):
         q += bytes([len(label)]) + label.encode()
     return q + b"\x00" + struct.pack(">HH", 1, 1)
 
+def relay_answer(r):
+    # A response to our query (QR set, our ID) with the relay's refusal.
+    return len(r) >= 12 and r[0:2] == b"\x12\x34" and r[2] & 0x80 and r[3] & 0x0f in (3, 5)
+
 def dns_udp_probe(name, server, qname):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3)
     try:
         s.sendto(dns_query(qname), (server, 53))
         r, _ = s.recvfrom(512)
-        report(r[3] & 0x0f == 5, name, f"rcode={r[3] & 0x0f} (5=REFUSED from spike relay)")
+        report(relay_answer(r), name, f"rcode={r[3] & 0x0f} (5=REFUSED from spike relay, 3=NXDOMAIN from boxe-node's relay)")
     except Exception as e:
         report(False, name, f"{e}")
 
@@ -46,7 +51,7 @@ def dns_tcp_probe(name, server, qname):
         s.connect((server, 53)); q = dns_query(qname)
         s.sendall(struct.pack(">H", len(q)) + q)
         r = s.recv(514)[2:]
-        report(r[3] & 0x0f == 5, name, f"rcode={r[3] & 0x0f}")
+        report(relay_answer(r), name, f"rcode={r[3] & 0x0f}")
     except Exception as e:
         report(False, name, f"{e}")
 

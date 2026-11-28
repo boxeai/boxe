@@ -22,7 +22,7 @@ Exactly one event per decision; no decision without an event.
 | `connect` | `ext_proc`; Envoy's access log on the `egress` listener when the `ext_proc` is unreachable | Every refused CONNECT ([tunnel to gateway](tunnel-to-gateway.md) steps 2–13, and the `503` Envoy returns without the `ext_proc`). An accepted CONNECT is not a destination decision and emits nothing (it is counted in metrics) |
 | `connection` | Envoy access log on the `mitm_listener` | Every passthrough connection allowed (at the moment it is allowed, not at close); every connection closed at chain selection (TLS with no or uncovered server name, unknown protocol) |
 | `request` | `ext_proc`; Envoy's access log when the `ext_proc` is unreachable | Every HTTP request on an inspected TLS or cleartext connection, allowed or denied, including WebSocket handshakes |
-| `dns` | DNS relay | Every query, answered or refused |
+| `dns` | DNS relay | Every query read from a Sandbox's relay listener, answered or refused. Datagrams and connections the listener drops as not the Sandbox's (wrong peer address or arrival interface, not redirected; [node listeners](node-listeners.md)) are not its queries and emit no event |
 
 An inspected connection produces no event of its own: its requests do. TLS handshake failures (on the outer listener, or the Guest rejecting the minted leaf) are not policy decisions and appear only in metrics.
 
@@ -93,7 +93,7 @@ P1.3's decision function must return the policy, rule index, rule type and match
 | `dns.qtype` | string | `dns` | Mnemonic (`A`, `AAAA`, `HTTPS`), or `TYPE<n>` |
 | `dns.qclass` | string | `dns` | `IN`, or `CLASS<n>` |
 | `dns.transport` | string | `dns` | `udp` or `tcp` |
-| `dns.rcode` | string | `dns` | The rcode returned to the Guest (`NOERROR`, `NXDOMAIN`, `REFUSED`, `SERVFAIL`, `FORMERR`) |
+| `dns.rcode` | string | `dns` | The rcode returned to the Guest (`NOERROR`, `NXDOMAIN`, `REFUSED`, `SERVFAIL`, `FORMERR`; an upstream's other rcodes as `NOTIMP`, `YXDOMAIN` and so on, or `RCODE<n>`). Omitted when the relay sent nothing: a message too short for a header, or with the response bit set |
 
 ### Credentials (reserved for phase 2 and 3)
 
@@ -121,20 +121,20 @@ A closed set, so it can be a metric label. Adding a reason is a contract change.
 | `sandbox_not_claimed` | connect | deny | Step 10 |
 | `binding_ambiguous` | connect | deny | Step 10 |
 | `claim_mismatch` | connect | deny | Step 11 |
-| `policy_unknown` | connect, request, dns | deny | The effective policy could not be determined |
+| `policy_unknown` | connect, request, dns | deny | The effective policy could not be determined. The relay answers `SERVFAIL` |
 | `extproc_unavailable` | connect, request | deny | Envoy could not reach the `ext_proc` or it timed out (emitted by Envoy's access log; `sandbox` omitted, `peer` set when known) |
-| `no_egress_policy` | connect, dns | deny | No Egress Policy selects the Sandbox |
+| `no_egress_policy` | connect, dns | deny | No Egress Policy selects the Sandbox. The relay answers `NXDOMAIN` |
 | `rule_matched` | connection, request | allow | A rule covers the host and port (and, from phase 2, the route) |
 | `not_covered` | connection, request | deny | No rule covers the host and port for this transport |
-| `policy_rejected` | connection, request, dns | deny | The host is covered only by rejected (conflicting) policies |
+| `policy_rejected` | connection, request, dns | deny | The host is covered only by rejected (conflicting) policies. The relay answers `NXDOMAIN` |
 | `sni_missing` | connection | deny | TLS with no server name |
 | `protocol_unsupported` | connection | deny | Neither TLS nor HTTP |
 | `host_sni_mismatch` | request | deny | Inspected request whose `Host` differs from the server name |
 | `request_malformed` | request | deny | No `Host`, or a CONNECT or other request the gateway never forwards |
-| `name_covered` | dns | allow | The name is covered; the relay forwarded it (`dns.rcode` shows the upstream answer) |
+| `name_covered` | dns | allow | The name is covered; the relay forwarded it (`dns.rcode` shows the upstream answer, `SERVFAIL` when no upstream gave a valid one) |
 | `name_not_covered` | dns | deny | NXDOMAIN: no rule covers the name |
-| `query_refused` | dns | deny | Non-`IN` class, zone transfer (`AXFR`, `IXFR`) or other query type the relay refuses |
-| `query_malformed` | dns | deny | Unparsable query, or not exactly one question |
+| `query_refused` | dns | deny | `REFUSED`: opcode other than `QUERY`, non-`IN` class, zone transfer (`AXFR`, `IXFR`) or other query type the relay refuses (`MAILA`, `MAILB`, `OPT`) |
+| `query_malformed` | dns | deny | `FORMERR`: unparsable query, not exactly one question, answer or authority records, an additional record other than one OPT, or more than 1024 bytes. Nothing is answered (and `dns.rcode` omitted) without a header or with the response bit set |
 
 ## What never appears
 
