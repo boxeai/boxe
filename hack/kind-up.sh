@@ -31,5 +31,10 @@ done
 kubectl --context "$CONTEXT" taint nodes -l boxe.dev/sandbox-node=true \
   boxe.dev/sandbox-node=true:NoSchedule --overwrite >/dev/null
 
+# The control-plane node doubles as the node for platform services (controllers,
+# gateways), so it takes ordinary workloads.
+kubectl --context "$CONTEXT" taint nodes "$CLUSTER-control-plane" \
+  node-role.kubernetes.io/control-plane:NoSchedule- >/dev/null 2>&1 || true
+
 kubectl --context "$CONTEXT" wait --for=condition=Ready nodes --all --timeout=180s >/dev/null
 echo "kind cluster $CLUSTER is ready (kubectl context $CONTEXT)"
