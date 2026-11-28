@@ -38,6 +38,8 @@ Done when table tests cover:
 
 The signer also embeds the pod identity extension (node name and UID) and refuses Sandbox pods (`docs/contracts/component-certificate.md`).
 
+Done (`docs/findings/P1.4.md`). Still open, for phase 5: CA rotation tooling (the pool format supports several CAs; rotating means editing the Secret by hand) and running the signer with more than one replica (no leader election yet).
+
 Deliver: `cmd/boxe-podcert`, the PodCertificate signer forked from Substrate, with a configurable trust domain; CA key material in Secrets created at install; ClusterTrustBundles; `internal/tlsconfig` giving every component reloading mTLS client and server configurations.
 
 Done when two test components authenticate each other by SPIFFE ID with certificates that rotate without restart, and a component with a different service account is refused.

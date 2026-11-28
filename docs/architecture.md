@@ -68,7 +68,7 @@ RAM snapshot and restore, reuse of a VM across Sandboxes, raw TCP and UDP egress
 
 Everything is Go except the Envoy binaries.
 
-Component identities come from the Kubernetes PodCertificate API (`certificates.k8s.io/v1`, GA in 1.37). Sandboxes are never given a `podCertificate` volume, because that would put a private key in the Guest. The gateways and control plane run on nodes separate from sandbox nodes.
+Component identities come from the Kubernetes PodCertificate API (`certificates.k8s.io/v1`, GA in 1.37). Sandboxes are never given a `podCertificate` volume, because that would put a private key in the Guest, and the signer refuses any pod owned by a Sandbox. Each component certificate carries a pod identity extension naming the pod and its node, attested by the API server, which is how `boxe-identity` knows which node a `boxe-node` caller runs on. The gateways and control plane run on nodes separate from sandbox nodes.
 
 ## 3. Identity
 
