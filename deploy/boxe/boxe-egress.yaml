@@ -9,9 +9,10 @@
 #                minted leaves; upstreams dialled by name through the dynamic
 #                forward proxy, never at the CONNECT's IP.
 #   extproc      cmd/boxe-extproc on 127.0.0.1:9001: ext_proc (CONNECT
-#                authentication and per-request decisions), LDS for
-#                mitm_listener, and the access-log service that turns Envoy's
-#                connection decisions into decision events.
+#                authentication and per-request decisions) and LDS for
+#                mitm_listener. It follows Envoy's connection log (emptyDir
+#                connlog) and turns Envoy's connection decisions into
+#                decision events; /metrics on :9091.
 #   certminter   cmd/boxe-certminter on 127.0.0.1:9002: delta SDS, one
 #                15-minute leaf per server name from the MITM CA.
 #
@@ -175,7 +176,9 @@ spec:
         image: envoyproxy/envoy:v1.39.5@sha256:8fc594a5d85eb76dca24155cfb9208882406873932b20cf33649a0a611194c43
         imagePullPolicy: IfNotPresent
         command: [envoy]
-        args: [-c, /etc/envoy/envoy.yaml, --service-node, $(POD_NAME), --service-cluster, boxe-egress, --log-level, warn]
+        # File access logs (the connection log) are flushed every 100 ms.
+        args: [-c, /etc/envoy/envoy.yaml, --service-node, $(POD_NAME), --service-cluster, boxe-egress, --log-level, warn,
+               --file-flush-interval-msec, "100"]
         env:
         - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
         ports:
@@ -190,21 +193,30 @@ spec:
         - {name: envoy-config, mountPath: /etc/envoy, readOnly: true}
         - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
         - {name: upstream-ca, mountPath: /var/run/boxe-egress/upstream-ca, readOnly: true}
+        - {name: connlog, mountPath: /var/run/boxe-egress/connlog}
         - {name: tmp, mountPath: /tmp}
       - name: extproc
         image: boxe/boxe-extproc:dev
         imagePullPolicy: Never
-        args: [run, --namespace=boxe-system, --trust-domain=boxe.local, --listen=127.0.0.1:9001, --health-listen=:8081]
+        args: [run, --namespace=boxe-system, --trust-domain=boxe.local, --listen=127.0.0.1:9001, --health-listen=:8081,
+               --metrics-listen=:9091, --connection-log=/var/run/boxe-egress/connlog/connections.log]
         env:
         - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
         - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
-        ports: [{name: extproc-health, containerPort: 8081}]
+        # /metrics: boxe_decisions_total and the event and connection-log
+        # counters (docs/contracts/decision-event.md, Metrics). Envoy's own
+        # stats are on health :15021/stats/prometheus.
+        ports:
+        - {name: extproc-health, containerPort: 8081}
+        - {name: extproc-metrics, containerPort: 9091}
         readinessProbe:
           httpGet: {path: /readyz, port: extproc-health}
           periodSeconds: 5
         resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 256Mi}}
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
-        volumeMounts: [{name: id, mountPath: /var/run/boxe-id, readOnly: true}]
+        volumeMounts:
+        - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
+        - {name: connlog, mountPath: /var/run/boxe-egress/connlog}
       - name: certminter
         image: boxe/boxe-certminter:dev
         imagePullPolicy: Never
@@ -250,6 +262,11 @@ spec:
         emptyDir: {sizeLimit: 2Mi}
       - name: tmp
         emptyDir: {sizeLimit: 16Mi}
+      # Envoy's connection log and boxe-extproc's offset in it. Outlives
+      # container restarts, so records Envoy writes while boxe-extproc is
+      # down are read when it is back; boxe-extproc frees what it has read.
+      - name: connlog
+        emptyDir: {sizeLimit: 64Mi}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -353,6 +370,20 @@ data:
                         cert_sha256: "%DOWNSTREAM_PEER_FINGERPRINT_256%"
                       destination:
                         authority: "%REQ(:AUTHORITY)%"
+                        port: "%DYNAMIC_METADATA(dev.boxe.log:port)%"
+              # The same refusal, counted by boxe-extproc's metrics once it is
+              # back (it reads the connection log, never re-emits the event).
+              - name: envoy.access_loggers.file
+                filter:
+                  extension_filter:
+                    name: envoy.access_loggers.extension_filters.cel
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.access_loggers.filters.cel.v3.ExpressionFilter
+                      expression: "response.code_details.startsWith('ext_proc_error')"
+                typed_config:
+                  "@type": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+                  path: /var/run/boxe-egress/connlog/connections.log
+                  log_format: {json_format: {src: extproc_unavailable, stage: connect}}
               route_config:
                 virtual_hosts:
                 - name: connect
@@ -364,6 +395,19 @@ data:
                       timeout: 0s
                       upgrade_configs: [{upgrade_type: CONNECT, connect_config: {}}]
               http_filters:
+              # The dialed port as a number, for the extproc_unavailable event
+              # (no stock formatter types it; boxe-extproc parses it itself).
+              # Only a canonical IPv4 authority yields one.
+              - name: envoy.filters.http.header_to_metadata
+                typed_config:
+                  "@type": type.googleapis.com/envoy.extensions.filters.http.header_to_metadata.v3.Config
+                  request_rules:
+                  - header: ":authority"
+                    on_header_present:
+                      metadata_namespace: dev.boxe.log
+                      key: port
+                      type: NUMBER
+                      regex_value_rewrite: {pattern: {regex: "^[0-9.]+:([0-9]{1,5})$"}, substitution: "\\1"}
               # Before ext_proc: the verified peer chain (Envoy checked it against
               # the Sandbox bundle in the handshake), the tunnel ID and the
               # authority. Filter state, not headers: nothing inside the tunnel
@@ -519,7 +563,7 @@ data:
           - lb_endpoints:
             - endpoint: {address: {envoy_internal_address: {server_listener_name: mitm_listener}}}
 
-      # boxe-extproc in the same pod: ext_proc, LDS and the access-log service on
+      # boxe-extproc in the same pod: ext_proc and LDS on
       # one gRPC server, mTLS on both sides with the component certificate, the
       # peer required to be boxe-egress itself.
       - name: boxe_extproc

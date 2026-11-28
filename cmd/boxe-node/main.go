@@ -16,27 +16,31 @@ import (
 )
 
 type options struct {
-	nodeName         string
-	trustDomain      string
-	exemptNamespaces string
-	nodeInterfaces   string
-	portRange        string
-	criEndpoint      string
-	kubeconfig       string
-	resync           time.Duration
-	healthTimeout    time.Duration
-	tableCheck       time.Duration
-	installNamespace string
-	identityService  string
-	egressGateway    string
-	egressGatewayID  string
-	credentialBundle string
-	trustBundle      string
-	sandboxBundle    string
-	instance         string
-	dnsUpstreams     string
-	dnsResolvConf    string
-	dnsTimeout       time.Duration
+	nodeName          string
+	trustDomain       string
+	exemptNamespaces  string
+	nodeInterfaces    string
+	portRange         string
+	criEndpoint       string
+	kubeconfig        string
+	resync            time.Duration
+	healthTimeout     time.Duration
+	tableCheck        time.Duration
+	installNamespace  string
+	identityService   string
+	egressGateway     string
+	egressGatewayID   string
+	credentialBundle  string
+	trustBundle       string
+	sandboxBundle     string
+	instance          string
+	dnsUpstreams      string
+	dnsResolvConf     string
+	dnsTimeout        time.Duration
+	metricsListen     string
+	eventRate         float64
+	eventBurst        int
+	eventSummaryEvery time.Duration
 }
 
 func parseFlags(getenv func(string) string) options {
@@ -62,6 +66,10 @@ func parseFlags(getenv func(string) string) options {
 	flag.StringVar(&o.dnsUpstreams, "dns-upstreams", "", "comma-separated IPv4[:PORT] resolvers the DNS relay forwards covered names to (default: the nameservers of -dns-resolv-conf)")
 	flag.StringVar(&o.dnsResolvConf, "dns-resolv-conf", "/etc/resolv.conf", "resolv.conf to take the DNS relay's upstreams from when -dns-upstreams is empty")
 	flag.DurationVar(&o.dnsTimeout, "dns-upstream-timeout", 2*time.Second, "timeout of each upstream DNS attempt")
+	flag.StringVar(&o.metricsListen, "metrics-listen", ":9465", "plain HTTP /metrics listen address, in the node's network namespace (empty: none)")
+	flag.Float64Var(&o.eventRate, "event-rate", 100, "decision events per second each Sandbox may write before they are suppressed into summaries (0: no limit)")
+	flag.IntVar(&o.eventBurst, "event-burst", 1000, "decision events a Sandbox may write at once")
+	flag.DurationVar(&o.eventSummaryEvery, "event-summary-interval", 10*time.Second, "how often suppressed events are summarised")
 	flag.Parse()
 	return o
 }

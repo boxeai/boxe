@@ -137,9 +137,13 @@ func TestConnectAccepted(t *testing.T) {
 	if !snap.Keys[md["policy"].GetStringValue()] {
 		t.Fatalf("policy key not in the listener")
 	}
-	if evs := h.events(t); len(evs) != 0 {
-		t.Fatalf("an accepted CONNECT emitted %v", evs)
+	evs := h.events(t)
+	if len(evs) != 1 {
+		t.Fatalf("an accepted CONNECT emitted %d events, want 1", len(evs))
 	}
+	expectFields(t, evs[0], map[string]any{"stage": "connect", "decision": "allow", "reason": "connect_accepted",
+		"tunnel_id": "tunnel-1", "sandbox.sandbox_name": "build-7", "sandbox.pod_uid": "pod-uid", "peer": nil, "verdict": nil,
+		"destination.authority": "203.0.113.10:443", "destination.port": 443, "destination.host": nil})
 }
 
 func TestConnectRefusedEmitsEvent(t *testing.T) {

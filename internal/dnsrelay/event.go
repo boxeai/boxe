@@ -1,11 +1,12 @@
 package dnsrelay
 
 import (
-	"encoding/json"
+	"context"
 	"io"
 	"sync"
 	"time"
 
+	"github.com/samueltorres/boxe/internal/decisionlog"
 	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
 )
@@ -85,14 +86,32 @@ type EventDNS struct {
 	RCode     string `json:"rcode,omitempty"`
 }
 
-// Events writes decision events as JSON lines, one Write per event.
+// Events writes decision events as JSON lines, one Write per event, through
+// a decisionlog.Writer: counted in Metrics and, past a Sandbox's budget in
+// Limiter, suppressed into summaries.
 type Events struct {
 	W io.Writer
 	// Instance is the emitting pod's name; Node the relay's node.
 	Instance, Node string
 	Now            func() time.Time
+	Limiter        *decisionlog.Limiter
+	Metrics        *decisionlog.Metrics
 
-	mu sync.Mutex
+	once sync.Once
+	w    *decisionlog.Writer
+}
+
+func (e *Events) writer() *decisionlog.Writer {
+	e.once.Do(func() {
+		e.w = &decisionlog.Writer{W: e.W, Component: "dns-relay", Instance: e.Instance, Now: e.Now,
+			Limiter: e.Limiter, Metrics: e.Metrics}
+	})
+	return e.w
+}
+
+// Run writes the summaries of suppressed events every interval.
+func (e *Events) Run(ctx context.Context, interval time.Duration) {
+	e.writer().Run(ctx, interval)
 }
 
 func (e *Events) newEvent(b sandboxbinding.Binding, transport string) *Event {
@@ -118,20 +137,17 @@ func (ev *Event) setRule(r *policy.RuleRef, rejected bool) {
 }
 
 func (e *Events) emit(ev *Event) {
-	if e == nil || e.W == nil {
+	if e == nil {
 		return
 	}
 	now := time.Now
 	if e.Now != nil {
 		now = e.Now
 	}
-	ev.Time = now().UTC().Format("2006-01-02T15:04:05.000Z07:00")
-	b, err := json.Marshal(ev)
-	if err != nil {
-		return
+	ev.Time = decisionlog.Stamp(now())
+	m := decisionlog.Meta{Stage: ev.Stage, Decision: ev.Decision, Reason: string(ev.Reason), Mode: ev.Mode}
+	if ev.Sandbox != nil {
+		m.Key, m.Sandbox = ev.Sandbox.PodUID, ev.Sandbox
 	}
-	b = append(b, '\n')
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	_, _ = e.W.Write(b)
+	e.writer().Emit(m, ev)
 }
