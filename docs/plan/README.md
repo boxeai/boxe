@@ -24,7 +24,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P0.2 | Kata in kind, with Docker in the Guest | P0.1 | done |
 | P0.3 | agent-sandbox object model | P0.2 | done |
 | P0.4 | Node enforcement | P0.2 | done |
-| P0.5 | PodCertificates on kind | P0.1 | todo |
+| P0.5 | PodCertificates on kind | P0.1 | done |
 | P0.6 | Envoy tunnel, MITM and body-mode switch | P0.1 | done |
 | P0.G | Phase 0 gate | P0.2–P0.6 | todo |
 | P1.1 | Repo scaffolding | P0.G | done |
