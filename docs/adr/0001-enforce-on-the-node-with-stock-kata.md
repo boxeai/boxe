@@ -14,5 +14,6 @@ Kata's default networking mirrors packets between the pod's `eth0` and the VM's 
 
 ## Consequences
 
-- The design depends on details of the AWS VPC CNI's interface plumbing and must coexist with its rules and kube-proxy's. Security groups for pods is unsupported.
+- It works only with CNIs that give each pod a veth whose host end is in the node's root network namespace (kind's default CNI, the AWS VPC CNI), and must coexist with the CNI's rules and kube-proxy's. On EKS, security groups for pods is unsupported.
+- It is prototyped on kind first; coexistence with the VPC CNI is checked later on EKS.
 - It is unproven. If the prototype fails, this decision is revisited before anything else is built.

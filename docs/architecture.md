@@ -18,8 +18,8 @@ It adds what none of them has together: method and path rules (from [ate-gress](
 
 ### Requirements
 
-- Runs on EKS 1.37+, on Intel instance types with nested virtualisation or on bare metal.
-- No dependence on a policy-enforcing CNI or a service mesh. Confinement must hold with the stock AWS VPC CNI.
+- Developed and tested on a local kind cluster. EKS 1.37+ (Intel instance types with nested virtualisation, or bare metal) is the eventual production target and is not needed until later (section 12).
+- No dependence on a policy-enforcing CNI or a service mesh. Confinement must hold with any CNI that gives each pod a veth whose host end is in the node's root network namespace, which includes kind's default CNI and the AWS VPC CNI.
 - The Guest is fully hostile at all times. Nothing inside the VM is an enforcement point.
 - One organisation, with Teams (namespaces) as the unit of policy and secret ownership. Team members are trusted; hard multi-tenancy is a non-goal.
 - Tens to low hundreds of concurrent Sandboxes. Cold starts of a few seconds are acceptable.
@@ -122,9 +122,11 @@ Consequences:
 - Docker containers nested in the Guest reach the network through the Guest's own interface, so they are confined identically.
 - Kubernetes NetworkPolicy is not relied on for any of this.
 
-Node requirements: AWS VPC CNI without security groups for pods (that mode uses different interface plumbing), dedicated tainted node groups, IMDS hop limit 1 as a second layer.
+`boxe-node` finds a Sandbox's host-side interface generically (from the pod's network namespace and interface index), not from any one CNI's naming.
 
-This is the least proven part of the design. It has to coexist with the VPC CNI's and kube-proxy's own rules, and it is the first thing to prototype (section 12).
+Node requirements: dedicated tainted nodes. On EKS additionally: the VPC CNI without security groups for pods (that mode uses different interface plumbing) and IMDS hop limit 1 as a second layer.
+
+This is the least proven part of the design. It has to coexist with the CNI's and kube-proxy's own rules. It is prototyped first on kind and checked again on EKS before production (section 12).
 
 ## 5. Egress
 
@@ -350,22 +352,32 @@ Residual risks, stated plainly:
 
 ## 12. Build phases
 
-**Phase 0: prove the risky assumptions.** Nothing else starts until these hold.
+### Environments
 
-1. Kata with Cloud Hypervisor on EKS nested-virt nodes, running dockerd and building an image in a privileged Guest.
-2. nftables on the host-side interface under the VPC CNI: redirect, standing drop, no leaks, coexistence with kube-proxy. Fallback if it fails: Kata's experimental `l3forwarding` mode.
+| Environment | Used for | Notes |
+|---|---|---|
+| kind on a Linux VM with nested virtualisation | All development and testing through phase 4 | On Apple Silicon (M3 or later) the VM is Lima with `--nested-virt`; Docker Desktop's VM has no `/dev/kvm`. arm64, so images are built for both architectures. PodCertificate feature gates are switched on in the kind config. |
+| AWS simulator in the cluster | The SigV4 path in phase 3 | An S3-compatible store checks re-signed requests. A simulated STS exercises the role-assumption call but does not verify the token or the role's trust policy. |
+| EKS and a real AWS account | Pre-production check | Verifies what the local setup cannot: coexistence with the VPC CNI's rules, nested virtualisation on EC2, PodCertificates on EKS 1.37, and AWS accepting Sandbox Tokens from the public issuer. |
+
+**Phase 0: prove the risky assumptions, on kind.** Nothing else starts until these hold.
+
+1. Kata with Cloud Hypervisor as a RuntimeClass inside a kind node on arm64 under nested virtualisation, running dockerd and building an image in a privileged Guest. Substrate runs Cloud Hypervisor this way but launches it itself, so the Kata shim path is untested.
+2. nftables on the host-side interface under kind's CNI: redirect, standing drop, no leaks, coexistence with kube-proxy. Fallback if it fails: Kata's experimental `l3forwarding` mode.
 3. How an agent-sandbox claim binds a warm VM to a Sandbox, and where the labels and unique IDs boxe needs appear.
-4. PodCertificates on EKS 1.37.
+4. PodCertificates on kind with the feature gates on.
 
 **Phase 1: host-level egress.** `boxe-node`, `boxe-identity` (certificates only), `boxe-egress` with host verdicts and MITM, the DNS relay, the `EgressPolicy` object, trust bundle delivery, decision logging.
 
 **Phase 2: routes and static credentials.** ate-gress's matching engine as a library, header replacement, the `k8s` provider, Audit mode, `boxectl`.
 
-**Phase 3: AWS.** Sandbox Tokens, the public OIDC issuer, the `aws` provider, SigV4 re-signing with body buffering.
+**Phase 3: AWS.** Sandbox Tokens, the OIDC issuer, the `aws` provider, SigV4 re-signing with body buffering, tested against the simulator.
 
 **Phase 4: ingress.** `boxe-ingress`, `IngressPolicy`, creator stamping, sandbox-to-sandbox.
 
 **Phase 5: hardening.** Fuzzing the matcher and signer, failure-mode tests, a base image, docs.
+
+**Phase 6: EKS.** The pre-production check from the environments table, including the real IRSA-style flow.
 
 ## 13. Roadmap after v1
 
