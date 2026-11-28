@@ -1,0 +1,51 @@
+#!/bin/sh
+# Start-up for the boxe sandbox base image, then exec the container's command.
+#
+# 1. Installs the boxe egress MITM root(s) into the system trust store, for
+#    tools that ignore the trust variables (dockerd's registry client among
+#    them reads it too).
+# 2. Starts dockerd with /var/lib/docker on an ext4 image loop-mounted from
+#    the docker-store volume, because overlayfs cannot sit on virtio-fs
+#    (docs/findings/P0.2.md). BOXE_DOCKER=off skips it.
+set -eu
+TRUST_DIR=/etc/boxe/trust
+STORE=${BOXE_DOCKER_STORE:-/var/lib/boxe/docker-store}
+SIZE=${BOXE_DOCKER_SIZE:-20G}
+log() { echo "boxe-guest-init: $*" >&2; }
+
+# The MITM bundle can hold more than one root (rotation); update-ca-certificates
+# wants one certificate per file.
+if [ -s "$TRUST_DIR/boxe-mitm.pem" ]; then
+	rm -f /usr/local/share/ca-certificates/boxe-egress-mitm-*.crt
+	awk -v d=/usr/local/share/ca-certificates '
+		/-----BEGIN CERTIFICATE-----/ { n++; f = sprintf("%s/boxe-egress-mitm-%d.crt", d, n) }
+		f { print > f }
+		/-----END CERTIFICATE-----/ { close(f); f = "" }' "$TRUST_DIR/boxe-mitm.pem"
+	update-ca-certificates 2>/dev/null
+	log "installed $(ls /usr/local/share/ca-certificates/boxe-egress-mitm-*.crt | wc -l) boxe MITM root(s) into the system store"
+else
+	log "no $TRUST_DIR/boxe-mitm.pem: system trust store unchanged"
+fi
+
+if [ "${BOXE_DOCKER:-on}" != off ]; then
+	# docker:dind declares VOLUME /var/lib/docker, so it is normally a
+	# virtio-fs mount already: keep it only if it is block-backed or tmpfs.
+	fstype=$(awk '$2 == "/var/lib/docker" { t = $3 } END { print t }' /proc/mounts)
+	case "$fstype" in ext4|xfs|btrfs|tmpfs) ;; *)
+		if [ -d "$STORE" ]; then
+			if [ ! -f "$STORE/docker.img" ]; then
+				truncate -s "$SIZE" "$STORE/docker.img"
+				mkfs.ext4 -q -F "$STORE/docker.img"
+			fi
+			mkdir -p /var/lib/docker
+			mount -o loop "$STORE/docker.img" /var/lib/docker
+		else
+			log "no $STORE: /var/lib/docker stays on ${fstype:-the container filesystem}"
+		fi ;;
+	esac
+	# dind sets up cgroup v2 nesting and securityfs, then execs dockerd.
+	dind dockerd --host=unix:///var/run/docker.sock >/var/log/dockerd.log 2>&1 &
+	log "dockerd starting (log: /var/log/dockerd.log)"
+fi
+
+exec "$@"
