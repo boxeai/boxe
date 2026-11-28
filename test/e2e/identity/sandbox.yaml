@@ -1,0 +1,26 @@
+# A Sandbox whose pod asks for a component certificate. boxe-podcert must deny
+# the request (reason SandboxPod), so the pod never starts.
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: wants-component-cert, namespace: boxe-p14-test}
+spec:
+  podTemplate:
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {kubernetes.io/hostname: boxe-worker2}
+      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      containers:
+      - name: main
+        image: boxe/e2e-peer:dev
+        imagePullPolicy: Never
+        resources: {limits: {memory: 256Mi}}
+        volumeMounts: [{name: id, mountPath: /var/run/boxe-id, readOnly: true}]
+      volumes:
+      - name: id
+        projected:
+          sources:
+          - podCertificate:
+              signerName: boxe.dev/component-identity
+              keyType: ECDSAP256
+              maxExpirationSeconds: 3600
+              credentialBundlePath: credentialbundle.pem

@@ -5,4 +5,5 @@ Parts of this software are derived from the following projects. Each derived
 file keeps its original licence header and names its source.
 
 - Agent Substrate (https://github.com/agent-substrate/substrate), Apache License 2.0.
-  Derived files: none yet.
+  Derived files:
+  - internal/localca/localca.go, from internal/localca/localca.go.
