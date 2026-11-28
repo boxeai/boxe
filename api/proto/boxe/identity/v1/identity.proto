@@ -76,8 +76,9 @@ message MintSandboxCertificateResponse {
 // SandboxIdentity is the identity one Sandbox Certificate names. Field
 // meanings are those of docs/contracts/sandbox-binding.md.
 message SandboxIdentity {
-  // spiffe://<trust-domain>/ns/<namespace>/sandbox/<identity name>, where the
-  // identity name is claim_name if set, otherwise sandbox_name.
+  // spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim_name> for a claimed
+  // Sandbox, spiffe://<trust-domain>/ns/<namespace>/direct/<sandbox_name> for
+  // one created without a claim.
   string spiffe_id = 1;
 
   // Namespace of the Sandbox, its pod and its claim.

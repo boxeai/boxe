@@ -308,8 +308,9 @@ func (x *MintSandboxCertificateResponse) GetRefreshAfter() *timestamppb.Timestam
 // meanings are those of docs/contracts/sandbox-binding.md.
 type SandboxIdentity struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// spiffe://<trust-domain>/ns/<namespace>/sandbox/<identity name>, where the
-	// identity name is claim_name if set, otherwise sandbox_name.
+	// spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim_name> for a claimed
+	// Sandbox, spiffe://<trust-domain>/ns/<namespace>/direct/<sandbox_name> for
+	// one created without a claim.
 	SpiffeId string `protobuf:"bytes,1,opt,name=spiffe_id,json=spiffeId,proto3" json:"spiffe_id,omitempty"`
 	// Namespace of the Sandbox, its pod and its claim.
 	Namespace string `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`

@@ -10,6 +10,7 @@
 
 - gRPC over TLS 1.3 at the identity service address (default `boxe-identity.boxe-system.svc:9443`).
 - Both sides present [component certificates](component-certificate.md) and verify the peer against the component trust bundle. The server requires a client certificate; a handshake without one, or with one that does not chain, fails before any RPC (the client sees `UNAVAILABLE` from its own gRPC stack, not a status from the server).
+- The handshake admits any component certificate in the trust domain; which component may call is decided by check 1, not by TLS, so that a wrong caller gets `CALLER_NOT_NODE_AGENT` instead of an opaque handshake failure. Nothing about any pod is read before checks 1 and 2 pass.
 - The client accepts the server only if its SPIFFE ID is exactly `spiffe://<td>/ns/<install-ns>/sa/boxe-identity`.
 - Client deadline: 10 seconds per call.
 
@@ -99,4 +100,4 @@ Renewal and refusal ([tunnel to gateway](tunnel-to-gateway.md#certificate-lifecy
 
 ## Trust bundle publication
 
-`boxe-identity` publishes the Sandbox CA certificate as described in [sandbox-certificate.md](sandbox-certificate.md#sandbox-ca-and-trust-bundle). It needs `get`, on pods and on `sandboxes.agents.x-k8s.io` cluster-wide, `attest` on `signers` with resource name `boxe.dev/sandbox-identity`, and write access to ClusterTrustBundles. Nothing else.
+`boxe-identity` publishes the Sandbox CA certificate as described in [sandbox-certificate.md](sandbox-certificate.md#sandbox-ca-and-trust-bundle). It needs `get`, on pods and on `sandboxes.agents.x-k8s.io` cluster-wide, `attest` on `signers` with resource name `boxe.dev/sandbox-identity`, `create` on ClusterTrustBundles (create cannot be limited by name) and `get`/`update` on its own bundle `boxe.dev:sandbox-identity:primary`, and `get`/`list`/`watch` on its CA Secret `boxe-identity-ca` in the install namespace. A separate init service account may `create` that Secret. Nothing else.
