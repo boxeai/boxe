@@ -1,0 +1,27 @@
+# boxe
+
+Design-stage repo. Read these before working:
+
+- `GLOSSARY.md`: the project's vocabulary. Use these terms in code, docs and commit messages.
+- `docs/architecture.md`: the source of truth for what boxe does and why.
+- `docs/plan/README.md`: the work packages, their order and status. Start here to find what to build.
+- `docs/adr/`: decisions that look odd without their reason.
+
+## Rules
+
+- **One work package per session.** Read its phase file, do that package, meet every line of its "Done when", update its status in `docs/plan/README.md`.
+- **The architecture wins.** When implementation shows the design is wrong or unbuildable, stop, write what you found in `docs/findings/<package-id>.md`, and report it. Code follows the document; the document changes by decision, with the user.
+- **Fail closed.** Any error, timeout or unknown state in an enforcement path denies.
+- **Prove security claims from inside a Guest.** A confinement or credential property is done when an end-to-end test running in a Kata pod on kind shows it, including the negative case.
+- **Real credentials stay out of the Guest and out of logs.** Log secret references, never values.
+
+## Environment
+
+- The test cluster is kind, named `boxe`, on the Lima VM `boxe`. Set `DOCKER_HOST` to the Lima socket in every shell (`hack/env.sh` prints it once package P0.1 exists).
+- Docker Desktop hosts an unrelated kind cluster named `substrate`. Leave it and the default Docker context alone.
+- Local images are arm64; release images are built for arm64 and amd64.
+
+## Reference code on this machine
+
+- `/Users/samuel/src/github.com/agent-substrate/substrate`: Apache-2.0. Source for forked pieces; keep licence headers and record each fork in `NOTICE`.
+- `/Users/samuel/src/github.com/ate-tooling/ate-gress`: path matcher, policy engine and `ategressctl`. Changing that repo needs the user's go-ahead.

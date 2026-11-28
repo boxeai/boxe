@@ -7,3 +7,4 @@ Status: design only. Nothing is built yet.
 - [Architecture proposal](docs/architecture.md)
 - [Glossary](GLOSSARY.md)
 - [Decision records](docs/adr/)
+- [Implementation plan](docs/plan/README.md)

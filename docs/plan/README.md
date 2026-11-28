@@ -1,0 +1,84 @@
+# Implementation plan
+
+Work is cut into packages sized for one agent session each. A package has an ID, what it depends on, what it delivers, and a "Done when" list that is checkable and exhaustive. Phases run in order; each ends with a gate. Within a phase, packages whose dependencies are met can run in parallel.
+
+Phase files hold the detail. Load only the phase you are working on.
+
+| Phase | File | Outcome |
+|---|---|---|
+| 0 | [phase-0-prototypes.md](phase-0-prototypes.md) | The risky assumptions are proven or the design is revised |
+| 1 | [phase-1-host-egress.md](phase-1-host-egress.md) | A Guest can reach only allowed hosts, through the gateway, under its own identity |
+| 2 | [phase-2-routes-and-credentials.md](phase-2-routes-and-credentials.md) | Method and path rules; header credentials injected |
+| 3 | [phase-3-aws.md](phase-3-aws.md) | SigV4 re-signing with per-Sandbox role credentials, against a simulator |
+| 4 | [phase-4-ingress.md](phase-4-ingress.md) | Authenticated ingress and sandbox-to-sandbox calls |
+| 5 | [phase-5-hardening.md](phase-5-hardening.md) | Every threat-model row has a test; failure modes verified |
+| 6 | [phase-6-eks.md](phase-6-eks.md) | The same suite passes on EKS with real AWS |
+
+## Status
+
+Update this table when a package changes state: `todo`, `doing`, `done`, `blocked` (with a pointer to the finding).
+
+| ID | Package | Depends on | Status |
+|---|---|---|---|
+| P0.1 | Local cluster | | todo |
+| P0.2 | Kata in kind, with Docker in the Guest | P0.1 | todo |
+| P0.3 | agent-sandbox object model | P0.2 | todo |
+| P0.4 | Node enforcement | P0.2 | todo |
+| P0.5 | PodCertificates on kind | P0.1 | todo |
+| P0.6 | Envoy tunnel, MITM and body-mode switch | P0.1 | todo |
+| P0.G | Phase 0 gate | P0.2–P0.6 | todo |
+| P1.1 | Repo scaffolding | P0.G | todo |
+| P1.2 | Contracts | P0.G | todo |
+| P1.3 | EgressPolicy API and host-level engine | P1.1, P1.2 | todo |
+| P1.4 | Component identity | P1.1 | todo |
+| P1.5 | Identity service: Sandbox Certificates | P1.2, P1.4 | todo |
+| P1.6 | Node agent: discovery and nftables | P1.1, P1.2 | todo |
+| P1.7 | Node agent: Tunnel | P1.5, P1.6 | todo |
+| P1.8 | Node agent: DNS relay | P1.3, P1.6 | todo |
+| P1.9 | Egress gateway | P1.3, P1.5 | todo |
+| P1.10 | Trust bundle and base image | P1.9 | todo |
+| P1.11 | Decision log and metrics | P1.9 | todo |
+| P1.G | Phase 1 gate: end-to-end suite | P1.7–P1.11 | todo |
+| P2.1 | Importable matcher | P1.G | todo |
+| P2.2 | Routes in the policy | P2.1 | todo |
+| P2.3 | Credential Provider contract and `k8s` provider | P1.G | todo |
+| P2.4 | Header replacement | P2.2, P2.3 | todo |
+| P2.5 | Audit mode and rejected-policy status | P2.2 | todo |
+| P2.6 | `boxectl` | P2.2 | todo |
+| P2.G | Phase 2 gate | P2.4–P2.6 | todo |
+| P3.1 | Sandbox Tokens and the issuer | P2.G | todo |
+| P3.2 | SigV4 signer library | P2.G | todo |
+| P3.3 | `aws` provider | P3.1 | todo |
+| P3.4 | SigV4 effect in the gateway | P3.2, P3.3 | todo |
+| P3.G | Phase 3 gate, against the simulator | P3.4 | todo |
+| P4.1 | IngressPolicy API and engine | P3.G | todo |
+| P4.2 | Creator stamping | P3.G | todo |
+| P4.3 | Node agent: ingress delivery | P3.G | todo |
+| P4.4 | Ingress gateway: Services and Sandboxes | P4.1, P4.3 | todo |
+| P4.5 | Ingress gateway: People | P4.2, P4.4 | todo |
+| P4.6 | Sandbox Token effect; streaming and WebSockets | P4.4 | todo |
+| P4.G | Phase 4 gate | P4.5, P4.6 | todo |
+| P5.1 | Threat-model test matrix | P4.G | todo |
+| P5.2 | Failure modes | P4.G | todo |
+| P5.3 | Fuzzing | P4.G | todo |
+| P5.4 | Install and user docs | P4.G | todo |
+| P6.1 | EKS cluster and node groups | P5.1 | todo |
+| P6.2 | Suite on EKS | P6.1 | todo |
+| P6.3 | Real IRSA-style flow | P6.2 | todo |
+
+## Layout the packages assume
+
+One Go module, `github.com/samueltorres/boxe`.
+
+```
+api/v1alpha1/         CRD types
+api/proto/            gRPC contracts between components
+cmd/<binary>/         boxe-node, boxe-extproc, boxe-certminter, boxe-identity, boxe-controller,
+                      boxe-podcert, boxe-credprovider-k8s, boxe-credprovider-aws, boxectl
+internal/<package>/   one package per concern; pure decision code kept free of I/O
+deploy/               manifests for the kind cluster and for release
+hack/                 cluster and environment scripts
+test/e2e/             tests that run workloads in Kata pods on kind
+docs/contracts/       wire contracts between components
+docs/findings/        what prototypes and blocked packages discovered
+```
