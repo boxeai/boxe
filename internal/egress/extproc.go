@@ -1,0 +1,332 @@
+package egress
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"strconv"
+	"strings"
+	"time"
+
+	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
+	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
+	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
+	"google.golang.org/protobuf/types/known/structpb"
+
+	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/samueltorres/boxe/internal/sandboxbinding"
+)
+
+// MetadataNamespace is the dynamic-metadata namespace Envoy accepts from the
+// ext_proc (metadata_options.receiving_namespaces).
+const MetadataNamespace = "dev.boxe.egress"
+
+// DenyReasonHeader carries the reason on every refusal.
+const DenyReasonHeader = "boxe-deny-reason"
+
+// deniedDetails is the response-code detail of every refusal, so Envoy's
+// access log can tell a refusal from its own ext_proc_error_* failures.
+const deniedDetails = "boxe_denied"
+
+// tableWait bounds how long a CONNECT waits for Envoy to acknowledge a
+// listener holding its policy's table.
+const tableWait = 5 * time.Second
+
+// Server is boxe-extproc's ext_proc in egress mode. One gRPC stream is one
+// HTTP request; the leg is told apart by xds.filter_chain_name, which Envoy
+// asserts.
+type Server struct {
+	extprocv3.UnimplementedExternalProcessorServer
+	Auth   *Authenticator
+	Tables *Tables
+	Events *Events
+	Log    *slog.Logger
+	Now    func() time.Time
+	// TableWait bounds how long a CONNECT waits for Envoy to acknowledge a
+	// listener holding its table (default tableWait).
+	TableWait time.Duration
+}
+
+func (s *Server) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// Process answers the request headers and nothing else: every processing
+// mode but request headers is off.
+func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error {
+	for {
+		req, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		h, ok := req.GetRequest().(*extprocv3.ProcessingRequest_RequestHeaders)
+		if !ok {
+			// Not configured; answering anything but headers would be a bug
+			// in the Envoy config. Fail the stream so Envoy denies.
+			return errors.New("unexpected ext_proc message")
+		}
+		resp := s.handle(stream.Context(), attributes(req), headerMap(h.RequestHeaders))
+		if err := stream.Send(resp); err != nil {
+			return err
+		}
+	}
+}
+
+func (s *Server) handle(ctx context.Context, attrs map[string]string, hdrs map[string]string) *extprocv3.ProcessingResponse {
+	switch chain := attrs["xds.filter_chain_name"]; chain {
+	case ChainConnect:
+		return s.connect(ctx, attrs, hdrs)
+	case ChainMITM, ChainCleartext:
+		return s.request(chain, attrs, hdrs)
+	default:
+		s.Log.Error("ext_proc called from an unknown filter chain; refusing", "chain", chain)
+		return refuse(403, ReasonRequestMalformed)
+	}
+}
+
+// connect is the CONNECT leg: tunnel steps 2 to 13, then the policy key
+// once Envoy holds its table.
+func (s *Server) connect(ctx context.Context, attrs, hdrs map[string]string) *extprocv3.ProcessingResponse {
+	r := ConnectRequest{
+		Method: hdrs[":method"], Protocol: hdrs[":protocol"], Authority: hdrs[":authority"],
+		Path:     hdrs[":path"],
+		PeerCert: attrs["filter_state['dev.boxe.peer_cert']"], Now: s.now(),
+	}
+	tunnelID := hdrs["x-request-id"]
+	ok, ref := s.Auth.Authenticate(r)
+	var table Table
+	if ref == nil {
+		table = NewTable(ok.Policy)
+		wait := s.TableWait
+		if wait == 0 {
+			wait = tableWait
+		}
+		wctx, cancel := context.WithTimeout(ctx, wait)
+		err := s.Tables.Ensure(wctx, table, ok.Policy)
+		cancel()
+		if err != nil {
+			sbx := ok.Sandbox
+			ref = &Refusal{Status: 503, Reason: ReasonPolicyUnknown, Detail: err.Error(), Sandbox: &sbx}
+		}
+	}
+	if ref != nil {
+		ev := s.Events.newEvent(StageConnect, "deny", ref.Reason)
+		ev.TunnelID = tunnelID
+		ev.Peer, ev.Sandbox = ref.Peer, ref.Sandbox
+		ev.Destination = &EventDestination{Authority: guestName(r.Authority)}
+		if port, ok := parseAuthority(r.Authority); ok {
+			ev.Destination.Port = int(port)
+		}
+		s.Events.Emit(ev)
+		s.Log.Info("CONNECT refused", "reason", ref.Reason, "status", ref.Status, "detail", ref.Detail, "tunnel_id", tunnelID,
+			"method", r.Method, "protocol", r.Protocol, "path", r.Path)
+		return refuse(ref.Status, ref.Reason)
+	}
+	s.Log.Debug("CONNECT accepted", "tunnel_id", tunnelID, "spiffe_id", ok.Sandbox.SPIFFEID, "policy", table.Key)
+	sbxJSON, _ := json.Marshal(ok.Sandbox)
+	return &extprocv3.ProcessingResponse{
+		Response: &extprocv3.ProcessingResponse_RequestHeaders{RequestHeaders: &extprocv3.HeadersResponse{}},
+		DynamicMetadata: egressMetadata(map[string]any{
+			"identity":    ok.Identity,
+			"sandbox":     string(sbxJSON),
+			"policy":      table.Key,
+			"dialed_port": portString(ok.Port),
+		}),
+	}
+}
+
+// request decides one HTTP request inside an inspected TLS connection
+// (ChainMITM) or a cleartext one: its Host against the policy and, for TLS,
+// against the server name.
+func (s *Server) request(chain string, attrs, hdrs map[string]string) *extprocv3.ProcessingResponse {
+	tls := chain == ChainMITM
+	ev := s.Events.newEvent(StageRequest, "deny", ReasonRequestMalformed)
+	ev.TunnelID = attrs["filter_state['dev.boxe.tunnel_id']"]
+	ev.RequestID = hdrs["x-request-id"]
+	authority := attrs["filter_state['dev.boxe.connect.authority']"]
+	port, portOK := parsePort(attrs["filter_state['dev.boxe.connect.port']"])
+	sni := strings.ToLower(attrs["connection.requested_server_name"])
+	ev.Destination = &EventDestination{Authority: guestName(authority), Port: int(port), Transport: "cleartext"}
+	if tls {
+		ev.Destination.Transport = "tls"
+		ev.Destination.SNI = guestName(sni)
+	}
+	var sbx EventSandbox
+	if err := json.Unmarshal([]byte(attrs["filter_state['dev.boxe.sandbox']"]), &sbx); err == nil && sbx.SPIFFEID != "" {
+		ev.Sandbox = &sbx
+	}
+	method, rawPath := hdrs[":method"], hdrs[":path"]
+	path, query, _ := strings.Cut(rawPath, "?")
+	path, _, _ = strings.Cut(path, "#")
+	p, truncated := guestString(path, maxPath)
+	ev.Request = &EventRequest{Method: guestName(method), Path: p, PathTruncated: truncated, QueryPresent: query != "" || strings.Contains(rawPath, "?")}
+	if up := hdrs["upgrade"]; up != "" {
+		ev.Request.Upgrade = guestName(strings.ToLower(up))
+	}
+	deny := func(reason Reason) *extprocv3.ProcessingResponse {
+		ev.Reason = reason
+		if ev.Verdict == "" {
+			ev.Verdict = policy.Deny.String()
+		}
+		s.Events.Emit(ev)
+		return refuse(403, reason)
+	}
+
+	host := hostOf(hdrs[":authority"])
+	norm := strings.ToLower(strings.TrimSuffix(host, "."))
+	ev.Destination.Host = guestName(norm)
+	if method == "" || method == "CONNECT" || host == "" || !portOK {
+		return deny(ReasonRequestMalformed)
+	}
+	pol, err := s.policyOf(ev.Sandbox, attrs["filter_state['dev.boxe.identity']"])
+	if err != nil {
+		s.Log.Info("request refused: policy unknown", "err", err, "tunnel_id", ev.TunnelID)
+		return deny(ReasonPolicyUnknown)
+	}
+	leg := policy.LegCleartext
+	if tls {
+		leg = policy.LegTLS
+	}
+	d := pol.Decide(policy.Input{Leg: leg, Host: host, Port: port})
+	ev.Verdict = d.Verdict.String()
+	if tls && norm != strings.TrimSuffix(sni, ".") {
+		return deny(ReasonHostSNIMismatch)
+	}
+	switch {
+	case d.Verdict == policy.Inspect:
+	case d.Reason == policy.ReasonPolicyRejected:
+		ev.setRule(d.Rule, true)
+		return deny(ReasonPolicyRejected)
+	case d.Reason == policy.ReasonInvalidHost || d.Reason == policy.ReasonNoServerName:
+		return deny(ReasonRequestMalformed)
+	default:
+		// No rule, or the host is now a passthrough host: either way no
+		// rule lets this request be inspected.
+		return deny(ReasonNotCovered)
+	}
+	ev.Decision, ev.Reason = "allow", ReasonRuleMatched
+	ev.setRule(d.Rule, false)
+	s.Events.Emit(ev)
+	return &extprocv3.ProcessingResponse{
+		// The route matches on dev.boxe.egress:host, so it must be
+		// recomputed now that the metadata is set. Envoy clears the route
+		// cache only for a response that mutates headers; removing Envoy's
+		// own x-request-id (generated for this request, never the Guest's)
+		// is that mutation, and keeps it from the upstream.
+		Response: &extprocv3.ProcessingResponse_RequestHeaders{RequestHeaders: &extprocv3.HeadersResponse{
+			Response: &extprocv3.CommonResponse{
+				ClearRouteCache: true,
+				HeaderMutation:  &extprocv3.HeaderMutation{RemoveHeaders: []string{"x-request-id"}},
+			},
+		}},
+		DynamicMetadata: egressMetadata(map[string]any{"host": norm}),
+	}
+}
+
+// policyOf is the live effective policy of the tunnel's Sandbox: the same
+// pod (by UID) still bound to the same Sandbox. Policy changes apply to new
+// requests on open tunnels.
+func (s *Server) policyOf(sbx *EventSandbox, identity string) (*policy.Policy, error) {
+	_, sandboxUID, podUID, ok := splitIdentityKey(identity)
+	if !ok || sbx == nil {
+		return nil, errors.New("tunnel carries no identity")
+	}
+	c := s.Auth.Cluster
+	if err := c.Ready(); err != nil {
+		return nil, err
+	}
+	pod, ok := c.PodByUID(podUID)
+	if !ok || pod.DeletionTimestamp != nil {
+		return nil, errors.New("the tunnel's pod is gone")
+	}
+	sb, ok := c.Sandbox(pod.Namespace, pod.Name)
+	if !ok || string(sb.UID) != sandboxUID {
+		return nil, errors.New("the tunnel's Sandbox is gone")
+	}
+	b := sandboxbinding.Compute(pod, sb, s.Auth.TrustDomain)
+	if !b.State.HasIdentity() || b.SPIFFEID != sbx.SPIFFEID {
+		return nil, errors.New("the tunnel's Sandbox no longer has its identity")
+	}
+	return s.Auth.Policies.Policy(b.Namespace, b.SelectionLabels)
+}
+
+// hostOf is the host part of a Host or :authority: no port, IPv6 brackets
+// kept for policy's IP literal parsing.
+func hostOf(authority string) string {
+	if h, _, err := net.SplitHostPort(authority); err == nil {
+		if strings.Contains(h, ":") {
+			return "[" + h + "]"
+		}
+		return h
+	}
+	return authority
+}
+
+func parsePort(s string) (uint16, bool) {
+	n, err := strconv.ParseUint(s, 10, 16)
+	return uint16(n), err == nil && n > 0
+}
+
+func refuse(status int, reason Reason) *extprocv3.ProcessingResponse {
+	return &extprocv3.ProcessingResponse{Response: &extprocv3.ProcessingResponse_ImmediateResponse{
+		ImmediateResponse: &extprocv3.ImmediateResponse{
+			Status: &typev3.HttpStatus{Code: typev3.StatusCode(status)},
+			Headers: &extprocv3.HeaderMutation{SetHeaders: []*corev3.HeaderValueOption{{
+				Header:       &corev3.HeaderValue{Key: DenyReasonHeader, RawValue: []byte(reason)},
+				AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
+			}}},
+			Details: deniedDetails,
+		},
+	}}
+}
+
+func egressMetadata(fields map[string]any) *structpb.Struct {
+	inner, err := structpb.NewStruct(fields)
+	if err != nil {
+		panic(err)
+	}
+	return &structpb.Struct{Fields: map[string]*structpb.Value{MetadataNamespace: structpb.NewStructValue(inner)}}
+}
+
+// attributes flattens the request attributes (keyed by filter name, then by
+// attribute) into one map of strings.
+func attributes(req *extprocv3.ProcessingRequest) map[string]string {
+	out := map[string]string{}
+	for _, st := range req.GetAttributes() {
+		for k, v := range st.GetFields() {
+			switch x := v.GetKind().(type) {
+			case *structpb.Value_StringValue:
+				out[k] = x.StringValue
+			case *structpb.Value_NumberValue:
+				out[k] = strconv.FormatFloat(x.NumberValue, 'f', -1, 64)
+			}
+		}
+	}
+	return out
+}
+
+// headerMap lower-cases header names; a repeated header keeps its first
+// value (pseudo-headers are never repeated).
+func headerMap(h *extprocv3.HttpHeaders) map[string]string {
+	out := map[string]string{}
+	for _, kv := range h.GetHeaders().GetHeaders() {
+		v := kv.GetValue()
+		if len(kv.GetRawValue()) > 0 {
+			v = string(kv.GetRawValue())
+		}
+		k := strings.ToLower(kv.GetKey())
+		if _, seen := out[k]; !seen {
+			out[k] = v
+		}
+	}
+	return out
+}

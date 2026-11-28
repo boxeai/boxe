@@ -1,0 +1,317 @@
+# The internal listener mitm_listener of boxe-egress, pushed over LDS by
+# boxe-extproc (internal/egress, BuildListener). Everything here is fixed: the
+# only part that changes with policy is filter_chain_matcher, which
+# BuildListener generates from the Sandboxes' server-name tables. Envoy applies
+# a matcher-only change as an in-place filter-chain update and keeps every
+# connection on an unchanged chain (P1.9 finding), so a policy change never
+# drains an open tunnel. Do not make a chain's content depend on policy.
+#
+# Chains (the matcher's actions name them):
+#   egress_tls_mitm            TLS whose server name an https rule covers:
+#                              terminated with a leaf from boxe-certminter,
+#                              each request decided by boxe-extproc.
+#   egress_cleartext           HTTP/1.x or h2c: each request decided by
+#                              boxe-extproc.
+#   egress_passthrough         TLS whose server name a tlsPassthrough rule
+#                              covers: dialled by name, bytes copied.
+#   deny_tls                   TLS whose server name is not covered on the
+#                              dialed port, or covered only by a rejected
+#                              policy.
+#   deny_sni_missing           TLS with no server name.
+#   deny_protocol_unsupported  neither TLS nor HTTP, or nothing sent in time.
+#   deny_policy_unknown        a policy key this table does not hold (cannot
+#                              happen: boxe-extproc hands out a key only once
+#                              Envoy has acknowledged a table holding it).
+# The deny chains close the connection at once (tcp_proxy to a cluster with no
+# hosts). Every chain but the two HTTP ones logs one access-log entry to
+# boxe-extproc's AccessLogService, which emits the connection-stage decision
+# event; the HTTP chains' requests are decided, and logged, by boxe-extproc's
+# ext_proc.
+name: mitm_listener
+stat_prefix: mitm
+internal_listener: {}
+# Both inspectors wait for client bytes; a server-speaks-first protocol would
+# wait forever. After a second the listener goes on with what it has, and
+# such a connection matches deny_protocol_unsupported.
+listener_filters_timeout: 1s
+continue_on_listener_filters_timeout: true
+listener_filters:
+- name: envoy.filters.listener.tls_inspector
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
+- name: envoy.filters.listener.http_inspector
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.filters.listener.http_inspector.v3.HttpInspector
+filter_chains:
+- name: egress_tls_mitm
+  transport_socket_connect_timeout: 10s
+  transport_socket:
+    name: envoy.transport_sockets.tls
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+      disable_stateless_session_resumption: true
+      disable_stateful_session_resumption: true
+      common_tls_context:
+        alpn_protocols: ["h2", "http/1.1"]
+        custom_tls_certificate_selector:
+          name: on-demand
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.cert_selectors.on_demand_secret.v3.Config
+            config_source:
+              resource_api_version: V3
+              api_config_source:
+                api_type: DELTA_GRPC
+                transport_api_version: V3
+                grpc_services:
+                - envoy_grpc: {cluster_name: boxe_certminter}
+            certificate_mapper:
+              name: sni
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.cert_mappers.sni.v3.SNI
+                # Never used: TLS with no server name matches deny_sni_missing.
+                default_value: "sni-required.boxe.invalid"
+  filters:
+  - name: envoy.filters.network.http_connection_manager
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+      stat_prefix: mitm_http
+      stream_idle_timeout: 0s
+      # The Guest's x-request-id is dropped so Envoy generates the request ID
+      # the decision events carry; it is removed again before the upstream.
+      early_header_mutation_extensions:
+      - name: drop-request-id
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation
+          mutations: [{remove: x-request-id}]
+      upgrade_configs: [{upgrade_type: websocket}]
+      access_log:
+      - name: envoy.access_loggers.stdout
+        filter: &extproc_failed
+          extension_filter:
+            name: envoy.access_loggers.extension_filters.cel
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.access_loggers.filters.cel.v3.ExpressionFilter
+              expression: "response.code_details.startsWith('ext_proc_error')"
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+          log_format:
+            omit_empty_values: true
+            formatters:
+            - name: envoy.formatter.req_without_query
+              typed_config: {"@type": type.googleapis.com/envoy.extensions.formatter.req_without_query.v3.ReqWithoutQuery}
+            json_format:
+              time: "%START_TIME(%Y-%m-%dT%H:%M:%S.%3fZ)%"
+              level: INFO
+              msg: boxe.decision
+              schema: 1
+              component: egress-gateway
+              instance: "%ENVIRONMENT(POD_NAME)%"
+              stage: request
+              decision: deny
+              reason: extproc_unavailable
+              mode: Enforce
+              tunnel_id: "%FILTER_STATE(dev.boxe.tunnel_id:PLAIN)%"
+              request_id: "%STREAM_ID%"
+              destination:
+                authority: "%FILTER_STATE(dev.boxe.connect.authority:PLAIN)%"
+                port: "%FILTER_STATE(envoy.upstream.dynamic_port:TYPED)%"
+                sni: "%REQUESTED_SERVER_NAME%"
+                transport: tls
+              request:
+                method: "%REQ(:METHOD)%"
+                path: "%REQ_WITHOUT_QUERY(:PATH):2048%"
+      route_config: &inner_routes
+        virtual_hosts:
+        - name: all
+          domains: ["*"]
+          routes:
+          # Only a request boxe-extproc allowed has dev.boxe.egress:host.
+          - match:
+              prefix: "/"
+              dynamic_metadata:
+              - filter: dev.boxe.egress
+                path: [{key: host}]
+                value: {present_match: true}
+            request_headers_to_remove: [x-request-id]
+            route:
+              cluster: egress_forward_proxy
+              timeout: 0s
+              upgrade_configs: [{upgrade_type: websocket}]
+      http_filters: &inner_filters
+      - name: envoy.filters.http.ext_proc
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor
+          grpc_service:
+            envoy_grpc: {cluster_name: boxe_extproc}
+            timeout: 2s
+          failure_mode_allow: false
+          status_on_error: {code: ServiceUnavailable}
+          message_timeout: 2s
+          route_cache_action: DEFAULT
+          request_attributes:
+          - xds.filter_chain_name
+          - connection.requested_server_name
+          - filter_state['dev.boxe.identity']
+          - filter_state['dev.boxe.sandbox']
+          - filter_state['dev.boxe.tunnel_id']
+          - filter_state['dev.boxe.connect.authority']
+          - filter_state['dev.boxe.connect.port']
+          processing_mode:
+            request_header_mode: SEND
+            response_header_mode: SKIP
+            request_body_mode: NONE
+            response_body_mode: NONE
+            request_trailer_mode: SKIP
+            response_trailer_mode: SKIP
+          mutation_rules: {disallow_system: true, disallow_is_error: true}
+          metadata_options:
+            receiving_namespaces: {untyped: [dev.boxe.egress]}
+      # Dial the name boxe-extproc decided on, on the port the Guest dialed
+      # (envoy.upstream.dynamic_port, set on the CONNECT leg).
+      - name: envoy.filters.http.set_filter_state
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.http.set_filter_state.v3.Config
+          on_request_headers:
+          - object_key: envoy.upstream.dynamic_host
+            skip_if_empty: true
+            format_string:
+              text_format_source: {inline_string: "%DYNAMIC_METADATA(dev.boxe.egress:host)%"}
+              omit_empty_values: true
+      - name: envoy.filters.http.dynamic_forward_proxy
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig
+          allow_dynamic_host_from_filter_state: true
+          dns_cache_config: &dns_cache {name: egress_dns_cache, dns_lookup_family: V4_ONLY}
+      - name: envoy.filters.http.router
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+          suppress_envoy_headers: true
+
+- name: egress_cleartext
+  filters:
+  - name: envoy.filters.network.http_connection_manager
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+      stat_prefix: cleartext_http
+      stream_idle_timeout: 0s
+      early_header_mutation_extensions:
+      - name: drop-request-id
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation
+          mutations: [{remove: x-request-id}]
+      upgrade_configs: [{upgrade_type: websocket}]
+      access_log:
+      - name: envoy.access_loggers.stdout
+        filter: *extproc_failed
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+          log_format:
+            omit_empty_values: true
+            formatters:
+            - name: envoy.formatter.req_without_query
+              typed_config: {"@type": type.googleapis.com/envoy.extensions.formatter.req_without_query.v3.ReqWithoutQuery}
+            json_format:
+              time: "%START_TIME(%Y-%m-%dT%H:%M:%S.%3fZ)%"
+              level: INFO
+              msg: boxe.decision
+              schema: 1
+              component: egress-gateway
+              instance: "%ENVIRONMENT(POD_NAME)%"
+              stage: request
+              decision: deny
+              reason: extproc_unavailable
+              mode: Enforce
+              tunnel_id: "%FILTER_STATE(dev.boxe.tunnel_id:PLAIN)%"
+              request_id: "%STREAM_ID%"
+              destination:
+                authority: "%FILTER_STATE(dev.boxe.connect.authority:PLAIN)%"
+                port: "%FILTER_STATE(envoy.upstream.dynamic_port:TYPED)%"
+                transport: cleartext
+              request:
+                method: "%REQ(:METHOD)%"
+                path: "%REQ_WITHOUT_QUERY(:PATH):2048%"
+      route_config:
+        virtual_hosts:
+        - name: all
+          domains: ["*"]
+          routes:
+          - match:
+              prefix: "/"
+              dynamic_metadata:
+              - filter: dev.boxe.egress
+                path: [{key: host}]
+                value: {present_match: true}
+            request_headers_to_remove: [x-request-id]
+            route:
+              cluster: egress_forward_proxy_cleartext
+              timeout: 0s
+              upgrade_configs: [{upgrade_type: websocket}]
+      http_filters: *inner_filters
+
+- name: egress_passthrough
+  filters:
+  - &mark
+    name: envoy.filters.network.set_filter_state
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.filters.network.set_filter_state.v3.Config
+      on_new_connection:
+      - object_key: dev.boxe.chain
+        factory_key: envoy.string
+        format_string: {text_format_source: {inline_string: "%FILTER_CHAIN_NAME%"}}
+      - object_key: dev.boxe.sni
+        factory_key: envoy.string
+        skip_if_empty: true
+        format_string:
+          text_format_source: {inline_string: "%REQUESTED_SERVER_NAME%"}
+          omit_empty_values: true
+  - name: envoy.filters.network.sni_dynamic_forward_proxy
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.filters.network.sni_dynamic_forward_proxy.v3.FilterConfig
+      dns_cache_config: *dns_cache
+      # Overridden by envoy.upstream.dynamic_port, which the CONNECT leg
+      # always sets to the dialed port.
+      port_value: 443
+  - name: envoy.filters.network.tcp_proxy
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+      stat_prefix: passthrough
+      cluster: egress_forward_proxy_passthrough
+      # One entry when the upstream connects (the allow, as it happens), one
+      # at the end; boxe-extproc emits the event from the first, or from the
+      # second if the upstream never connected.
+      access_log_options: {flush_access_log_on_connected: true}
+      access_log: &als
+      - name: envoy.access_loggers.tcp_grpc
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.access_loggers.grpc.v3.TcpGrpcAccessLogConfig
+          common_config:
+            log_name: boxe.connection
+            transport_api_version: V3
+            grpc_service: {envoy_grpc: {cluster_name: boxe_extproc}}
+            buffer_size_bytes: 0
+            buffer_flush_interval: 0.1s
+            filter_state_objects_to_log:
+            - dev.boxe.chain
+            - dev.boxe.sni
+            - dev.boxe.identity
+            - dev.boxe.sandbox
+            - dev.boxe.policy
+            - dev.boxe.tunnel_id
+            - dev.boxe.connect.authority
+            - dev.boxe.connect.port
+
+- name: deny_tls
+  filters: &deny
+  - *mark
+  - name: envoy.filters.network.tcp_proxy
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+      stat_prefix: deny
+      cluster: boxe_blackhole
+      access_log: *als
+- name: deny_sni_missing
+  filters: *deny
+- name: deny_protocol_unsupported
+  filters: *deny
+- name: deny_policy_unknown
+  filters: *deny

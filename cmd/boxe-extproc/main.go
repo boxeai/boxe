@@ -1,0 +1,177 @@
+// Command boxe-extproc is the Egress Gateway's decision service, a sidecar of
+// Envoy in each boxe-egress pod (docs/contracts/tunnel-to-gateway.md). On one
+// gRPC server, mTLS with the component certificate and the peer required to
+// be boxe-egress itself, it serves:
+//
+//   - ext_proc (egress mode): authenticates each CONNECT (tunnel steps 2 to
+//     13 against watch caches of Pods, Sandboxes and EgressPolicies) and
+//     decides each inner HTTP request on the inspected and cleartext legs;
+//   - LDS: the internal listener mitm_listener, whose filter_chain_matcher
+//     holds every live policy's server-name table (P0.6: stock Envoy picks
+//     the chain itself, so the table must be pushed);
+//   - the access-log service for mitm_listener, from which it emits the
+//     connection-stage decision events Envoy decides alone.
+//
+// Decision events go to stdout as JSON lines (docs/contracts/decision-event.md);
+// other logs go to stderr.
+//
+// The xDS server is in this binary, not its own, because the CONNECT leg
+// returns a policy key only once Envoy has acknowledged a listener holding
+// that key's table: the decision path and the push path share state.
+package main
+
+import (
+	"context"
+	"crypto/x509"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	alsv3 "github.com/envoyproxy/go-control-plane/envoy/service/accesslog/v3"
+	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
+	lds "github.com/envoyproxy/go-control-plane/envoy/service/listener/v3"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/keepalive"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+
+	"github.com/samueltorres/boxe/internal/egress"
+	"github.com/samueltorres/boxe/internal/spiffeid"
+	"github.com/samueltorres/boxe/internal/tlsconfig"
+	"github.com/samueltorres/boxe/internal/version"
+)
+
+func main() {
+	level := slog.LevelInfo
+	if os.Getenv("BOXE_LOG_DEBUG") != "" {
+		level = slog.LevelDebug
+	}
+	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	slog.SetDefault(log)
+	if len(os.Args) < 2 || os.Args[1] != "run" {
+		if len(os.Args) == 2 && os.Args[1] == "version" {
+			fmt.Println(version.Version)
+			return
+		}
+		fmt.Fprintln(os.Stderr, "usage: boxe-extproc run|version [flags]")
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[2:], log); err != nil {
+		log.Error("boxe-extproc failed", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, log *slog.Logger) error {
+	fs := flag.NewFlagSet("run", flag.ExitOnError)
+	ns := os.Getenv("POD_NAMESPACE")
+	if ns == "" {
+		ns = "boxe-system"
+	}
+	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file; empty means in-cluster")
+	trustDomain := fs.String("trust-domain", "boxe.local", "SPIFFE trust domain")
+	installNS := fs.String("namespace", ns, "install namespace, part of boxe-egress's SPIFFE ID")
+	listen := fs.String("listen", "127.0.0.1:9001", "gRPC listen address (ext_proc, LDS, access log)")
+	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
+	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "podCertificate credential bundle")
+	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity trust bundle")
+	instance := fs.String("instance", os.Getenv("POD_NAME"), "this pod's name, for decision events")
+	recent := fs.Duration("recent-tables", 15*time.Minute, "how long a handed-out policy table stays in Envoy without a live Sandbox using it")
+	_ = fs.Parse(args)
+	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
+		return err
+	}
+	self, err := spiffeid.Component(*trustDomain, *installNS, "boxe-egress")
+	if err != nil {
+		return err
+	}
+	// Fail at startup, not at the first push, if the listener template is bad.
+	if _, err := egress.BuildListener(nil); err != nil {
+		return err
+	}
+
+	var cfg *rest.Config
+	if *kubeconfig == "" {
+		cfg, err = rest.InClusterConfig()
+	} else {
+		cfg, err = clientcmd.BuildConfigFromFlags("", *kubeconfig)
+	}
+	if err != nil {
+		return err
+	}
+	src, err := tlsconfig.NewSource(*cred, *trust, tlsconfig.WithOnRotate(func(leaf *x509.Certificate) {
+		id, _ := spiffeid.FromCertificate(leaf)
+		log.Info("component certificate loaded", "id", id.String(), "serial", leaf.SerialNumber.Text(16),
+			"not_after", leaf.NotAfter.UTC().Format(time.RFC3339))
+	}))
+	if err != nil {
+		return fmt.Errorf("loading component certificate: %w", err)
+	}
+
+	tables := &egress.Tables{Log: log, Recent: *recent, Retain: time.Hour}
+	poke := make(chan struct{}, 1)
+	watcher, err := egress.NewWatcher(cfg, *trustDomain, log, func() {
+		select {
+		case poke <- struct{}{}:
+		default:
+		}
+	})
+	if err != nil {
+		return err
+	}
+	watcher.Run(ctx)
+	go egress.RunLive(ctx, watcher, tables, poke, 200*time.Millisecond)
+	go tables.Run(ctx, time.Minute)
+
+	events := &egress.Events{W: os.Stdout, Instance: *instance}
+	gs := grpc.NewServer(
+		grpc.Creds(credentials.NewTLS(src.ServerConfig(tlsconfig.AuthorizeIDs(self)))),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second, PermitWithoutStream: true}),
+	)
+	extprocv3.RegisterExternalProcessorServer(gs, &egress.Server{
+		Auth:   &egress.Authenticator{TrustDomain: *trustDomain, Cluster: watcher, Policies: watcher},
+		Tables: tables, Events: events, Log: log,
+	})
+	lds.RegisterListenerDiscoveryServiceServer(gs, &egress.LDS{Tables: tables, Log: log})
+	alsv3.RegisterAccessLogServiceServer(gs, &egress.AccessLog{Tables: tables, Events: events, Log: log})
+
+	lis, err := net.Listen("tcp", *listen)
+	if err != nil {
+		return err
+	}
+	health := &http.Server{Addr: *healthListen, ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/readyz" {
+			http.NotFound(w, r)
+			return
+		}
+		if err := errors.Join(watcher.Ready(), watcher.PoliciesReady()); err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("ok\n"))
+	})}
+	go func() {
+		if err := health.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("health server", "err", err)
+		}
+	}()
+	go func() {
+		<-ctx.Done()
+		_ = health.Close()
+		// LDS and access-log streams never end on their own; Envoy fails
+		// closed while this process is gone.
+		gs.Stop()
+	}()
+	log.Info("boxe-extproc serving", "version", version.Version, "listen", *listen, "trust_domain", *trustDomain, "peer", self.String())
+	return gs.Serve(lis)
+}

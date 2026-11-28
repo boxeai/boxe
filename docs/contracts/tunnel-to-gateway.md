@@ -49,7 +49,7 @@ In this order; the first failure decides. Envoy does step 1 in the handshake; th
 | # | Check | Refusal |
 |---|---|---|
 | 1 | TLS: chain to the Sandbox identity trust bundle, within validity | TLS alert |
-| 2 | Request: `:method` is `CONNECT`, no `:protocol`, `:authority` is IPv4 `a.b.c.d:port` with port 1–65535 | `400`, `connect_malformed` |
+| 2 | Request: `:method` is `CONNECT`, no `:protocol` or `:path`, `:authority` is IPv4 `a.b.c.d:port` (canonical dotted quad) with port 1–65535. `:scheme` is not checked: Envoy fills it in before the `ext_proc` sees the headers, and its HTTP/2 codec refuses a client CONNECT carrying one | `400`, `connect_malformed` |
 | 3 | Certificate: the [validity rules](sandbox-certificate.md#validity-rules-for-a-verifier), and the leaf has not expired at the time of this CONNECT (a long-lived connection can outlive it) | `403`, `certificate_invalid` |
 | 4 | The gateway's watch caches of Sandboxes and pods are synced and not failing | `503`, `identity_state_unknown` |
 | 5 | A Sandbox `namespace/sandboxName` from the extension exists | `403`, `sandbox_not_found` |
@@ -64,7 +64,7 @@ In this order; the first failure decides. Envoy does step 1 in the handshake; th
 
 There is no cache of verification results beyond the watch caches: steps 3–13 run for every CONNECT, including every CONNECT on an already-verified connection. A certificate of a deleted, re-created or resumed-elsewhere Sandbox therefore stops working as soon as the watch delivers the change.
 
-The full leaf certificate reaches the `ext_proc` through Envoy, not just its URI SAN (P0.6 exposed only `connection.uri_san_peer_certificate`, which lacks the UIDs). Suggested mechanism, untested: a `set_filter_state` entry from `%DOWNSTREAM_PEER_CERT%` before the `ext_proc` filter, read as attribute `filter_state['dev.boxe.peer_cert']`. Whatever P1.9 uses must carry only Envoy-verified data, never anything from the request.
+The full leaf certificate reaches the `ext_proc` through Envoy, not just its URI SAN (P0.6 exposed only `connection.uri_san_peer_certificate`, which lacks the UIDs): a `set_filter_state` entry `dev.boxe.peer_cert` from `%DOWNSTREAM_PEER_CERT%` (URL-encoded PEM) before the `ext_proc` filter, read as attribute `filter_state['dev.boxe.peer_cert']` (P1.9). It carries only Envoy-verified data. Envoy has no formatter for the whole chain, so the `ext_proc` sees the leaf alone; the chain, intermediates included, is step 1.
 
 ### Refusal responses
 
@@ -78,13 +78,14 @@ The Tunnel treats every response other than `200` the same way: it resets the Gu
 
 - the **verified identity key**: `<spiffeID> <sandboxUID> <podUID>`, which Envoy stores as hashable, `TRANSITIVE` filter state `dev.boxe.identity`;
 - the **policy key** of the Sandbox's effective policy, stored as `dev.boxe.policy` and used for chain selection (P0.6);
-- the **dialed port** (from `:authority`), stored as `envoy.upstream.dynamic_port`.
+- the **dialed port** (from `:authority`), stored as `envoy.upstream.dynamic_port` and, hashable and `TRANSITIVE`, as `dev.boxe.connect.port` (the server-name table is per port);
+- the **authenticated Sandbox** as the decision event's `sandbox` object in JSON, stored as `dev.boxe.sandbox`, for the events of the later stages.
 
-`dev.boxe.connect.authority` holds `:authority`, also hashable and `TRANSITIVE`.
+`dev.boxe.connect.authority` holds `:authority`, and `dev.boxe.tunnel_id` Envoy's stream ID of the CONNECT (the `tunnel_id` of the decision events; any `x-request-id` the client sent is removed first), both hashable and `TRANSITIVE`.
 
 ## Connection-pool key (the P0.6 trap)
 
-Envoy pools connections to its internal listener and keeps the filter state of the tunnel that opened each one. Every filter-state value that affects routing or identity must be in that pool key, that is hashable and shared `TRANSITIVE`: `dev.boxe.identity`, `dev.boxe.policy`, `dev.boxe.connect.authority`. The identity value must include the UIDs, not only the SPIFFE ID: a re-created claim of the same name has the same SPIFFE ID, and its tunnels must not ride an internal connection opened under the old Sandbox's state. Anything added later that influences routing, identity or credentials (phase 2 and 3) joins the key the same way.
+Envoy pools connections to its internal listener and keeps the filter state of the tunnel that opened each one. Every filter-state value that affects routing or identity must be in that pool key, that is hashable and shared `TRANSITIVE`: `dev.boxe.identity`, `dev.boxe.policy`, `dev.boxe.connect.authority`, `dev.boxe.connect.port`, `dev.boxe.sandbox`. P1.9 also puts `dev.boxe.tunnel_id` in it, which is unique per CONNECT, so no internal connection is ever shared between tunnels. The identity value must include the UIDs, not only the SPIFFE ID: a re-created claim of the same name has the same SPIFFE ID, and its tunnels must not ride an internal connection opened under the old Sandbox's state. Anything added later that influences routing, identity or credentials (phase 2 and 3) joins the key the same way.
 
 ## Inside the tunnel
 

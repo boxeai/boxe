@@ -1,0 +1,148 @@
+# Egress Gateway e2e (test/e2e/gateway_test.go).
+#
+# Origins on the control plane (no confinement there), in namespace
+# boxe-e2e-gateway, with certificates from the test's own origin CA, which
+# boxe-egress trusts for re-origination through ConfigMap
+# boxe-system/boxe-egress-upstream-ca:
+#   gw-origin    answers as "origin": gw-https:443 (HTTPS), gw-plain:80
+#                (HTTP), gw-pass:443 (raw TLS echo), gw-other:443 (HTTPS,
+#                a name no policy covers)
+#   gw-attacker  answers as "attacker": gw-attacker:443. The Guest dials its
+#                IP with an allowed server name; the gateway must ignore it.
+#
+# The client stands in for the node Tunnel on boxe-worker (see
+# test/e2e/gateway/client).
+apiVersion: v1
+kind: Namespace
+metadata: {name: boxe-e2e-gateway}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: gw-origin, namespace: boxe-e2e-gateway}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: gw-origin}}
+  template:
+    metadata: {labels: {app: gw-origin}}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+      terminationGracePeriodSeconds: 1
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: origin
+        image: boxe/e2e-gw-origin:dev
+        imagePullPolicy: Never
+        args: [-name=origin]
+        resources: {limits: {memory: 64Mi}}
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        volumeMounts: [{name: tls, mountPath: /etc/origin, readOnly: true}]
+      volumes: [{name: tls, secret: {secretName: gw-origin-tls}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: gw-attacker, namespace: boxe-e2e-gateway}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: gw-attacker}}
+  template:
+    metadata: {labels: {app: gw-attacker}}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+      terminationGracePeriodSeconds: 1
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: origin
+        image: boxe/e2e-gw-origin:dev
+        imagePullPolicy: Never
+        args: [-name=attacker]
+        resources: {limits: {memory: 64Mi}}
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        volumeMounts: [{name: tls, mountPath: /etc/origin, readOnly: true}]
+      volumes: [{name: tls, secret: {secretName: gw-origin-tls}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: gw-https, namespace: boxe-e2e-gateway}
+spec:
+  selector: {app: gw-origin}
+  ports: [{port: 443, targetPort: 8443}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: gw-plain, namespace: boxe-e2e-gateway}
+spec:
+  selector: {app: gw-origin}
+  ports: [{port: 80, targetPort: 8080}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: gw-pass, namespace: boxe-e2e-gateway}
+spec:
+  selector: {app: gw-origin}
+  ports: [{port: 443, targetPort: 9443}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: gw-other, namespace: boxe-e2e-gateway}
+spec:
+  selector: {app: gw-origin}
+  ports: [{name: https, port: 443, targetPort: 8443}, {name: plain, port: 80, targetPort: 8080}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: gw-attacker, namespace: boxe-e2e-gateway}
+spec:
+  selector: {app: gw-attacker}
+  ports: [{name: https, port: 443, targetPort: 8443}, {name: pass, port: 9443, targetPort: 9443}]
+---
+# The stand-in Tunnel: boxe-node's service account and host network on
+# boxe-worker, so boxe-identity issues it Sandbox Certificates for the
+# Sandboxes there. It trusts what a Guest from P1.10's template will: the
+# MITM root (ClusterTrustBundle signer boxe.dev/egress-mitm), and for the
+# passthrough checks the origin CA.
+apiVersion: v1
+kind: Pod
+metadata: {name: boxe-e2e-gw-client, namespace: boxe-system, labels: {app: boxe-e2e-gw-client}}
+spec:
+  serviceAccountName: boxe-node
+  hostNetwork: true
+  dnsPolicy: ClusterFirstWithHostNet
+  nodeSelector: {kubernetes.io/hostname: boxe-worker}
+  tolerations:
+  - {key: boxe.dev/sandbox-node, operator: Exists}
+  - {key: boxe.dev/not-enforcing, operator: Exists}
+  terminationGracePeriodSeconds: 1
+  securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+  containers:
+  - name: client
+    image: boxe/e2e-gw-client:dev
+    imagePullPolicy: Never
+    args: [serve]
+    resources: {limits: {memory: 64Mi}}
+    securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+    volumeMounts:
+    - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
+    - {name: upstream-ca, mountPath: /etc/upstream-ca, readOnly: true}
+    - {name: work, mountPath: /work}
+  volumes:
+  - name: id
+    projected:
+      sources:
+      - podCertificate:
+          signerName: boxe.dev/component-identity
+          keyType: ECDSAP256
+          credentialBundlePath: credentialbundle.pem
+      - clusterTrustBundle:
+          signerName: boxe.dev/component-identity
+          labelSelector: {}
+          path: ca.pem
+      - clusterTrustBundle:
+          signerName: boxe.dev/egress-mitm
+          labelSelector: {}
+          path: mitm-ca.pem
+  - name: upstream-ca
+    configMap: {name: boxe-egress-upstream-ca}
+  - name: work
+    emptyDir: {medium: Memory, sizeLimit: 1Mi}
