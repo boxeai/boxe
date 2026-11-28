@@ -1,5 +1,5 @@
 ---
-status: accepted, pending the phase 0 prototype
+status: accepted (proven on kind in P0.4; VPC CNI coexistence still to check on EKS in P6.2)
 ---
 
 # Enforce egress on the host end of the pod's interface, with stock Kata
@@ -16,4 +16,6 @@ Kata's default networking mirrors packets between the pod's `eth0` and the VM's 
 
 - It works only with CNIs that give each pod a veth whose host end is in the node's root network namespace (kind's default CNI, the AWS VPC CNI), and must coexist with the CNI's rules and kube-proxy's. On EKS, security groups for pods is unsupported.
 - It is prototyped on kind first; coexistence with the VPC CNI is checked later on EKS.
-- It is unproven. If the prototype fails, this decision is revisited before anything else is built.
+- The prototype passed on kind with kindnet and Kata's `tcfilter` networking: all Guest TCP redirected with the original destination intact, DNS redirected, everything else dropped, inbound closed, and nested Docker containers confined the same way (`docs/findings/P0.4.md`).
+- A mistake in the rules takes down the whole node, so the node agent applies them transactionally and checks the node's own connectivity.
+- The kubelet cannot reach Sandboxes, so Sandboxes use exec probes only.

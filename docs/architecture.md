@@ -66,7 +66,9 @@ RAM snapshot and restore, reuse of a VM across Sandboxes, raw TCP and UDP egress
 | podcert signer | Deployment | Signs component certificates through the Kubernetes PodCertificate API. Forked from Substrate's `podcertcontroller`. |
 | `boxectl` | CLI | Tests, explains and lints policy files offline, using the gateway's own decision code. Grown from `ategressctl`. |
 
-Everything is Go except the Envoy binaries. The gateways and control plane run on nodes separate from sandbox nodes.
+Everything is Go except the Envoy binaries.
+
+Component identities come from the Kubernetes PodCertificate API (`certificates.k8s.io/v1`, GA in 1.37). Sandboxes are never given a `podCertificate` volume, because that would put a private key in the Guest. The gateways and control plane run on nodes separate from sandbox nodes.
 
 ## 3. Identity
 
@@ -74,7 +76,7 @@ There are two tiers, as in Substrate.
 
 **Component identity.** Every boxe component gets an X.509 certificate from the Kubernetes PodCertificate API, signed by the podcert signer, with a SPIFFE ID of the form `spiffe://<trust-domain>/ns/<ns>/sa/<service-account>`. The kubelet requests it and the API server attests it. All component-to-component traffic is mTLS with these. This is why the floor is Kubernetes 1.37: EKS exposes no feature gates, and 1.37 serves PodCertificateRequest and ClusterTrustBundle by default.
 
-**Sandbox identity.** A Sandbox is named `spiffe://<trust-domain>/ns/<namespace>/sandbox/<name>`. The trust domain is set per install.
+**Sandbox identity.** A Sandbox is named `spiffe://<trust-domain>/ns/<namespace>/sandbox/<name>`, where `<name>` is the name of the `SandboxClaim` that owns it, or the Sandbox's own name if it was created without a claim. agent-sandbox gives warm-pool Sandboxes generated names (`coding-dcxp8`), which nobody would recognise in an IAM trust policy or an audit log. The Sandbox's UID goes in the certificate extension, so a re-created claim with the same name is a different identity. The trust domain is set per install.
 
 Issuing a Sandbox Certificate:
 
@@ -113,14 +115,16 @@ For each Sandbox, `boxe-node` installs nftables rules keyed on that Sandbox's ho
 | Replies to redirected connections | Accept |
 | Everything else, including other pods and forwarded traffic | Drop |
 
-A standing rule on sandbox nodes drops all traffic from any pod interface that `boxe-node` has not registered, so there is no window between a pod starting and its rules being installed. System pods on those nodes are registered as exempt by namespace.
+A standing rule on sandbox nodes drops all traffic from any pod interface that `boxe-node` has not registered, so there is no window between a pod starting and its rules being installed. System pods on those nodes are registered as exempt by namespace. The node's own uplink interfaces are named explicitly: on kind the uplink is itself a veth, so "every veth is a pod" does not hold. Rule changes are applied as one nft transaction and checked against the node's own connectivity, because a wrong rule cuts the kubelet off and takes down every pod on the node, not one Sandbox (P0.4).
 
 Consequences:
 
 - The Sandbox is identified by the interface its packets arrive on, which the Guest cannot forge. Source IP is checked but never trusted for identity.
 - The instance metadata service, the kubelet, the Kubernetes API and other pods are all unreachable: every TCP connection goes to the gateway, which has no rule for them.
 - Docker containers nested in the Guest reach the network through the Guest's own interface, so they are confined identically.
-- Kubernetes NetworkPolicy is not relied on for any of this.
+- Kubernetes NetworkPolicy is not relied on for any of this. Sandbox templates set agent-sandbox's `networkPolicyManagement: Unmanaged`.
+- The kubelet cannot open connections into a Sandbox, so Sandbox pods may only use exec probes; admission rejects HTTP, TCP and gRPC probes on them.
+- An unclaimed warm-pool pod is registered with no identity and no egress, and becomes a Sandbox when the `agents.x-k8s.io/claim-uid` label appears on it.
 
 `boxe-node` finds a Sandbox's host-side interface generically (from the pod's network namespace and interface index), not from any one CNI's naming.
 
@@ -307,14 +311,15 @@ There is no direct pod-to-pod path. This is the intended transport for A2A betwe
 
 ## 9. Running anything in the Guest
 
-- RuntimeClass: Kata with Cloud Hypervisor. Firecracker lacks virtiofs and hotplug.
+- RuntimeClass: Kata with Cloud Hypervisor on EKS. Firecracker lacks virtiofs and hotplug. Locally (kind on Apple Silicon) it is `kata-qemu`, the Go runtime with QEMU and huge-page-backed Guest memory, because kata-deploy ships Cloud Hypervisor for amd64 only and the Rust runtime cannot use huge pages (P0.2). Phase 6 re-runs everything on Cloud Hypervisor.
 - `privileged_without_host_devices = true` in the Kata runtime config, so `privileged: true` grants root and capabilities inside the VM only. Safe to grant because nothing in the VM enforces anything.
-- Docker's storage directory needs a block device, because virtiofs cannot back overlayfs: a block-mode emptyDir or a block PVC mounted at `/var/lib/docker`.
+- Docker's storage directory needs a block-backed filesystem, because overlayfs cannot sit on virtiofs. Locally: an ext4 image on an emptyDir, loop-mounted in the Guest (P0.2). On EKS: test a block-mode PVC.
+- Every Sandbox sets a memory limit; Kata sizes the VM from it.
 - The Kata guest kernel already has overlayfs, bridge, veth, nftables and user namespaces.
 - No Kubernetes service account token is mounted.
 - Persistent workspaces and stop/start use agent-sandbox's PVC-based suspend. RAM snapshot is later work; the identity rules in section 3 already allow for it.
 
-Sandboxes are created with ordinary agent-sandbox `SandboxTemplate` and `SandboxClaim` objects. There is no boxe wrapper. Anyone who can create a Sandbox in a namespace chooses its labels and therefore which policies select it; the Guest cannot change them.
+Sandboxes are created with ordinary agent-sandbox `SandboxTemplate` and `SandboxClaim` objects. There is no boxe wrapper. Policies select Sandboxes by labels set in the template (`boxe.dev/*`); a claim can only add labels in agent-sandbox's allowlisted domain (`sandbox.users.io` by default) and cannot choose its policy. RBAC gives ordinary users `SandboxClaim` create only; creating `Sandbox` or `SandboxTemplate` objects, which would choose labels freely, is reserved for platform admins and team leads. The Guest cannot change any of it.
 
 ## 10. Observability
 
@@ -347,7 +352,7 @@ Residual risks, stated plainly:
 - **An upstream that echoes credentials in responses** would show them to the Guest. Responses are not rewritten.
 - **WebSocket frames and passthrough TLS are opaque.**
 - **`boxe-node` is privileged and trusted with every Sandbox on its node.** A compromise of a sandbox node exposes those Sandboxes' certificates (one hour) but no stored secrets.
-- **Team members are trusted.** Anyone who can create a Sandbox in a namespace can select any policy in it.
+- **Template authors are trusted.** Whoever can write a `SandboxTemplate` or a `Sandbox` in a namespace can select any policy in it. Claimers cannot.
 - **Kata, the kernel, the hypervisor and Envoy are trusted.**
 
 ## 12. Build phases
@@ -360,7 +365,7 @@ Residual risks, stated plainly:
 | AWS simulator in the cluster | The SigV4 path in phase 3 | An S3-compatible store checks re-signed requests. A simulated STS exercises the role-assumption call but does not verify the token or the role's trust policy. |
 | EKS and a real AWS account | Pre-production check | Verifies what the local setup cannot: coexistence with the VPC CNI's rules, nested virtualisation on EC2, PodCertificates on EKS 1.37, and AWS accepting Sandbox Tokens from the public issuer. |
 
-**Phase 0: prove the risky assumptions, on kind.** Nothing else starts until these hold.
+**Phase 0: prove the risky assumptions, on kind.** Nothing else starts until these hold. Results are in `docs/findings/P0.*.md`.
 
 1. Kata with Cloud Hypervisor as a RuntimeClass inside a kind node on arm64 under nested virtualisation, running dockerd and building an image in a privileged Guest. Substrate runs Cloud Hypervisor this way but launches it itself, so the Kata shim path is untested.
 2. nftables on the host-side interface under kind's CNI: redirect, standing drop, no leaks, coexistence with kube-proxy. Fallback if it fails: Kata's experimental `l3forwarding` mode.

@@ -7,7 +7,7 @@ A platform for running untrusted agent workloads in microVMs on Kubernetes, wher
 ### Workloads
 
 **Sandbox**:
-One microVM with one identity, living from creation to deletion. The identity belongs to the Sandbox, never to the pod or VM instance that currently hosts it.
+One microVM with one identity, living from creation to deletion, named after the claim that owns it. The identity belongs to the Sandbox, never to the pod or VM instance that currently hosts it.
 _Avoid_: Actor, worker, agent, session
 
 **Guest**:

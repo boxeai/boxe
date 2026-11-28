@@ -1,0 +1,65 @@
+# A runc pod and a Kata pod that each mount a pod certificate and the trust bundle.
+apiVersion: v1
+kind: Namespace
+metadata: {name: boxe-podcert}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: workload, namespace: boxe-podcert}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: cert-runc, namespace: boxe-podcert}
+spec:
+  serviceAccountName: workload
+  nodeSelector: {kubernetes.io/hostname: boxe-worker2}
+  tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: c
+    image: alpine:3.22
+    command: [sh, -c, "apk add -q openssl && sleep 3600"]
+    resources: {limits: {memory: 512Mi}}
+    volumeMounts: [{name: id, mountPath: /var/run/boxe-id, readOnly: true}]
+  volumes:
+  - name: id
+    projected:
+      sources:
+      - podCertificate:
+          signerName: boxe.dev/pod-identity
+          keyType: ECDSAP256
+          maxExpirationSeconds: 3600
+          credentialBundlePath: credentialbundle.pem
+      - clusterTrustBundle:
+          signerName: boxe.dev/pod-identity
+          labelSelector: {}
+          path: ca.pem
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: cert-kata, namespace: boxe-podcert}
+spec:
+  runtimeClassName: kata-qemu
+  serviceAccountName: workload
+  nodeSelector: {kubernetes.io/hostname: boxe-worker2}
+  tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: c
+    image: alpine:3.22
+    command: [sh, -c, "apk add -q openssl && sleep 3600"]
+    resources: {limits: {memory: 512Mi}}
+    volumeMounts: [{name: id, mountPath: /var/run/boxe-id, readOnly: true}]
+  volumes:
+  - name: id
+    projected:
+      sources:
+      - podCertificate:
+          signerName: boxe.dev/pod-identity
+          keyType: ECDSAP256
+          maxExpirationSeconds: 3600
+          credentialBundlePath: credentialbundle.pem
+      - clusterTrustBundle:
+          signerName: boxe.dev/pod-identity
+          labelSelector: {}
+          path: ca.pem
