@@ -1,20 +1,98 @@
-# boxe-node runs on every sandbox node. Skeleton from P1.1: no privileges yet.
+# boxe-node: discovery and nftables (P1.6). Runs on every sandbox node, in the
+# node's network namespace, and programs table "inet boxe" there.
+#
+# Privileges, and why each is needed:
+# - hostNetwork: the rule set and the listeners live in the node's root
+#   network namespace, where each Sandbox's host-side veth is.
+# - root (uid 0) with only NET_ADMIN and SYS_ADMIN: NET_ADMIN to program
+#   nftables and read links over netlink; SYS_ADMIN for setns(2) into each
+#   pod's network namespace to read its eth0's peer index. Root because
+#   capabilities added to a non-root container are not effective.
+# - /run/containerd/containerd.sock: the CRI, for each pod's network namespace path.
+# - /var/run/netns (HostToContainer): the pod network namespaces named there.
+#
+# Deleting this DaemonSet leaves the rules in place (they keep enforcing).
+# To remove them on a node: nft delete table inet boxe.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: boxe-node, namespace: boxe-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: boxe-node}
+rules:
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [get, list, watch]
+- apiGroups: [agents.x-k8s.io]
+  resources: [sandboxes]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: boxe-node}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-node}
+subjects: [{kind: ServiceAccount, name: boxe-node, namespace: boxe-system}]
+---
+# The node connectivity check dials the API server's own endpoints.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: boxe-node-apiserver-endpoints, namespace: default}
+rules:
+- apiGroups: [discovery.k8s.io]
+  resources: [endpointslices]
+  verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: boxe-node-apiserver-endpoints, namespace: default}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-node-apiserver-endpoints}
+subjects: [{kind: ServiceAccount, name: boxe-node, namespace: boxe-system}]
 ---
 apiVersion: apps/v1
 kind: DaemonSet
 metadata: {name: boxe-node, namespace: boxe-system}
 spec:
   selector: {matchLabels: {app.kubernetes.io/name: boxe-node}}
+  updateStrategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 1}}
   template:
     metadata: {labels: {app.kubernetes.io/name: boxe-node}}
     spec:
       serviceAccountName: boxe-node
-      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      priorityClassName: system-node-critical
+      terminationGracePeriodSeconds: 5
+      # Local development: only boxe-worker for now (boxe-worker2 is used by
+      # other tests). Drop the hostname selector to run on every sandbox node.
+      nodeSelector:
+        boxe.dev/sandbox-node: "true"
+        kubernetes.io/hostname: boxe-worker
       tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
       containers:
       - name: boxe-node
         image: boxe/boxe-node:dev
         imagePullPolicy: Never
+        args:
+        - -exempt-namespaces=kube-system,local-path-storage
+        env:
+        - name: NODE_NAME
+          valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+        resources:
+          requests: {cpu: 20m, memory: 32Mi}
+          limits: {memory: 128Mi}
+        securityContext:
+          runAsUser: 0
+          runAsNonRoot: false
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL], add: [NET_ADMIN, SYS_ADMIN]}
+          seccompProfile: {type: RuntimeDefault}
+        volumeMounts:
+        - {name: cri, mountPath: /run/containerd/containerd.sock}
+        - {name: netns, mountPath: /var/run/netns, readOnly: true, mountPropagation: HostToContainer}
+      volumes:
+      - name: cri
+        hostPath: {path: /run/containerd/containerd.sock, type: Socket}
+      - name: netns
+        hostPath: {path: /var/run/netns, type: Directory}
