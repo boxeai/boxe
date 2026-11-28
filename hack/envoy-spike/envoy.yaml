@@ -1,0 +1,455 @@
+# P0.6 spike: the boxe Egress Gateway's Envoy, stock Envoy only (no dynamic
+# module, no Lua). Modelled on Substrate's manifests/ate-install/atenet-egress.yaml.
+#
+#   listener egress (:8443)   mTLS from the node Tunnel; HTTP CONNECT whose
+#                             authority is the IP:port the Guest dialed. ext_proc
+#                             authenticates the Sandbox Certificate and answers
+#                             with the Sandbox's policy id.
+#   listener mitm_listener    internal; receives the tunnelled bytes and picks a
+#                             chain with filter_chain_matcher:
+#                               raw_buffer               -> egress_cleartext
+#                               tls, policy, SNI         -> egress_tls_mitm | egress_passthrough
+#                               anything else            -> no chain: closed
+#   The per-policy SNI table below is what a control plane would generate (LDS).
+node:
+  id: boxe-p06
+  cluster: boxe-p06
+
+admin:
+  address:
+    socket_address: { address: 127.0.0.1, port_value: 15000 }
+
+bootstrap_extensions:
+- name: envoy.bootstrap.internal_listener
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.bootstrap.internal_listener.v3.InternalListener
+
+static_resources:
+  listeners:
+  - name: egress
+    address:
+      socket_address: { address: 0.0.0.0, port_value: 8443 }
+    filter_chains:
+    - name: egress
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+          require_client_certificate: true
+          common_tls_context:
+            alpn_protocols: ["h2", "http/1.1"]
+            tls_certificates:
+            - certificate_chain: { filename: /pki/gateway.pem }
+              private_key: { filename: /pki/gateway.key }
+            validation_context:
+              trusted_ca: { filename: /pki/sandbox-ca.pem }
+      filters:
+      - name: envoy.filters.network.http_connection_manager
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          stat_prefix: egress_connect
+          http2_protocol_options: { max_concurrent_streams: 100 }
+          upgrade_configs:
+          - upgrade_type: CONNECT
+          access_log:
+          - name: envoy.access_loggers.stdout
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+              log_format:
+                text_format_source:
+                  inline_string: "[connect] authority=%REQ(:AUTHORITY)% peer_san=%DOWNSTREAM_PEER_URI_SAN% protocol=%PROTOCOL% code=%RESPONSE_CODE% flags=%RESPONSE_FLAGS%\n"
+          route_config:
+            virtual_hosts:
+            - name: connect
+              domains: ["*"]
+              routes:
+              - match: { connect_matcher: {} }
+                route:
+                  cluster: mitm_internal
+                  timeout: 0s
+                  upgrade_configs:
+                  - upgrade_type: CONNECT
+                    connect_config: {}
+          http_filters:
+          # The Sandbox identity, from the certificate Envoy just verified. Filter
+          # state, not a header: nothing from inside the tunnel can set it.
+          - name: envoy.filters.http.set_filter_state
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.set_filter_state.v3.Config
+              on_request_headers:
+              - object_key: dev.boxe.identity
+                factory_key: envoy.hashable_string
+                shared_with_upstream: TRANSITIVE
+                skip_if_empty: true
+                format_string:
+                  text_format_source: { inline_string: "%DOWNSTREAM_PEER_URI_SAN%" }
+                  omit_empty_values: true
+              # The IP:port the Guest dialed. Hashable and shared TRANSITIVE so it is
+              # part of the connection-pool key for mitm_internal: Envoy reuses idle
+              # connections to the internal listener, and their filter state (the
+              # dialed port below) belongs to the tunnel that opened them. Without this
+              # a :80 tunnel can be carried on a connection opened for :443.
+              - object_key: dev.boxe.connect.authority
+                factory_key: envoy.hashable_string
+                shared_with_upstream: TRANSITIVE
+                skip_if_empty: true
+                format_string:
+                  text_format_source: { inline_string: "%REQ(:AUTHORITY)%" }
+                  omit_empty_values: true
+          - name: envoy.filters.http.ext_proc
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor
+              grpc_service:
+                envoy_grpc: { cluster_name: ext_proc }
+                timeout: 2s
+              failure_mode_allow: false
+              message_timeout: 5s
+              request_attributes:
+              - xds.filter_chain_name
+              - connection.uri_san_peer_certificate
+              processing_mode:
+                request_header_mode: SEND
+                response_header_mode: SKIP
+                request_body_mode: NONE
+                response_body_mode: NONE
+                request_trailer_mode: SKIP
+                response_trailer_mode: SKIP
+              mutation_rules: { disallow_system: true, disallow_is_error: true }
+              metadata_options:
+                receiving_namespaces: { untyped: [dev.boxe.egress] }
+          # ext_proc's answers, as filter state the internal listener can read.
+          - name: envoy.filters.http.set_filter_state
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.set_filter_state.v3.Config
+              on_request_headers:
+              - object_key: dev.boxe.policy
+                factory_key: envoy.hashable_string
+                shared_with_upstream: TRANSITIVE
+                skip_if_empty: true
+                format_string:
+                  text_format_source: { inline_string: "%DYNAMIC_METADATA(dev.boxe.egress:policy)%" }
+                  omit_empty_values: true
+              - object_key: envoy.upstream.dynamic_port
+                shared_with_upstream: ONCE
+                skip_if_empty: true
+                format_string:
+                  text_format_source: { inline_string: "%DYNAMIC_METADATA(dev.boxe.egress:dialed_port)%" }
+                  omit_empty_values: true
+          - name: envoy.filters.http.router
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+  - name: mitm_listener
+    internal_listener: {}
+    listener_filters_timeout: 1s
+    continue_on_listener_filters_timeout: true
+    access_log:
+    - name: envoy.access_loggers.stdout
+      filter: { response_flag_filter: { flags: ["NR"] } }
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+        log_format:
+          text_format_source:
+            inline_string: "[closed: no chain] identity=%FILTER_STATE(dev.boxe.identity:PLAIN)% policy=%FILTER_STATE(dev.boxe.policy:PLAIN)% sni=%REQUESTED_SERVER_NAME% flags=%RESPONSE_FLAGS%\n"
+    listener_filters:
+    - name: envoy.filters.listener.tls_inspector
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
+    - name: envoy.filters.listener.http_inspector
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.filters.listener.http_inspector.v3.HttpInspector
+    filter_chain_matcher:
+      matcher_tree:
+        input:
+          name: transport
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.matching.common_inputs.network.v3.TransportProtocolInput
+        exact_match_map:
+          map:
+            "raw_buffer":
+              action: { name: cleartext, typed_config: { "@type": type.googleapis.com/google.protobuf.StringValue, value: egress_cleartext } }
+            "tls":
+              matcher:
+                matcher_tree:
+                  input:
+                    name: policy
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.matching.common_inputs.network.v3.FilterStateInput
+                      key: dev.boxe.policy
+                  exact_match_map:
+                    map:
+                      # --- generated per policy: SNI -> inspect | passthrough ---
+                      # p1 uses the domain matcher, which also takes "*.name" wildcards.
+                      "p1":
+                        matcher:
+                          matcher_tree:
+                            input:
+                              name: sni
+                              typed_config:
+                                "@type": type.googleapis.com/envoy.extensions.matching.common_inputs.network.v3.ServerNameInput
+                            custom_match:
+                              name: domain
+                              typed_config:
+                                "@type": type.googleapis.com/xds.type.matcher.v3.ServerNameMatcher
+                                domain_matchers:
+                                - domains: ["api.test"]
+                                  on_match: { action: { name: mitm, typed_config: { "@type": type.googleapis.com/google.protobuf.StringValue, value: egress_tls_mitm } } }
+                                - domains: ["pass.test", "*.wild.test"]
+                                  on_match: { action: { name: passthrough, typed_config: { "@type": type.googleapis.com/google.protobuf.StringValue, value: egress_passthrough } } }
+                      "p2":
+                        matcher:
+                          matcher_tree:
+                            input:
+                              name: sni
+                              typed_config:
+                                "@type": type.googleapis.com/envoy.extensions.matching.common_inputs.network.v3.ServerNameInput
+                            exact_match_map:
+                              map:
+                                "api.test": { action: { name: passthrough, typed_config: { "@type": type.googleapis.com/google.protobuf.StringValue, value: egress_passthrough } } }
+    filter_chains:
+    - name: egress_tls_mitm
+      transport_socket_connect_timeout: 5s
+      transport_socket:
+        name: envoy.transport_sockets.tls
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+          disable_stateless_session_resumption: true
+          disable_stateful_session_resumption: true
+          common_tls_context:
+            alpn_protocols: ["h2", "http/1.1"]
+            custom_tls_certificate_selector:
+              name: on-demand
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.cert_selectors.on_demand_secret.v3.Config
+                config_source:
+                  api_config_source:
+                    api_type: DELTA_GRPC
+                    transport_api_version: V3
+                    grpc_services:
+                    - envoy_grpc: { cluster_name: sds_mint }
+                certificate_mapper:
+                  name: sni
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.cert_mappers.sni.v3.SNI
+                    default_value: "sni-required.boxe.invalid"
+      filters:
+      - name: envoy.filters.network.http_connection_manager
+        typed_config: &inner_hcm
+          "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          stat_prefix: mitm_http
+          stream_idle_timeout: 0s
+          upgrade_configs:
+          - upgrade_type: websocket
+          access_log:
+          - name: envoy.access_loggers.stdout
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+              log_format:
+                text_format_source:
+                  inline_string: "[request] chain=%FILTER_CHAIN_NAME% identity=%FILTER_STATE(dev.boxe.identity:PLAIN)% sni=%REQUESTED_SERVER_NAME% %REQ(:METHOD)% %REQ(:AUTHORITY)%%REQ(:PATH)% code=%RESPONSE_CODE% upstream=%UPSTREAM_HOST% flags=%RESPONSE_FLAGS%\n"
+          route_config:
+            virtual_hosts:
+            - name: all
+              domains: ["*"]
+              routes:
+              - match:
+                  prefix: "/"
+                  dynamic_metadata:
+                  - filter: dev.boxe.egress
+                    path: [{ key: host }]
+                    value: { present_match: true }
+                route:
+                  cluster: egress_forward_proxy
+                  timeout: 0s
+                  upgrade_configs:
+                  - upgrade_type: websocket
+          http_filters: &inner_filters
+          - name: envoy.filters.http.ext_proc
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor
+              grpc_service:
+                envoy_grpc: { cluster_name: ext_proc }
+                timeout: 5s
+              failure_mode_allow: false
+              message_timeout: 5s
+              # Lets the processor ask for one request's body after seeing its headers.
+              allow_mode_override: true
+              route_cache_action: CLEAR
+              request_attributes:
+              - xds.filter_chain_name
+              - filter_state['dev.boxe.identity']
+              - connection.requested_server_name
+              processing_mode:
+                request_header_mode: SEND
+                response_header_mode: SKIP
+                request_body_mode: NONE
+                response_body_mode: NONE
+                request_trailer_mode: SKIP
+                response_trailer_mode: SKIP
+              mutation_rules: { disallow_system: true, disallow_is_error: true }
+              metadata_options:
+                receiving_namespaces: { untyped: [dev.boxe.egress] }
+          # Dial the name ext_proc decided on, on the port the Guest dialed.
+          - name: envoy.filters.http.set_filter_state
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.set_filter_state.v3.Config
+              on_request_headers:
+              - object_key: envoy.upstream.dynamic_host
+                skip_if_empty: true
+                format_string:
+                  text_format_source: { inline_string: "%DYNAMIC_METADATA(dev.boxe.egress:host)%" }
+                  omit_empty_values: true
+          - name: envoy.filters.http.dynamic_forward_proxy
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig
+              allow_dynamic_host_from_filter_state: true
+              dns_cache_config: { name: egress_dns_cache, dns_lookup_family: V4_ONLY }
+          - name: envoy.filters.http.router
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+    - name: egress_cleartext
+      filters:
+      - name: envoy.filters.network.http_connection_manager
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          stat_prefix: cleartext_http
+          stream_idle_timeout: 0s
+          upgrade_configs:
+          - upgrade_type: websocket
+          access_log:
+          - name: envoy.access_loggers.stdout
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+              log_format:
+                text_format_source:
+                  inline_string: "[request] chain=%FILTER_CHAIN_NAME% identity=%FILTER_STATE(dev.boxe.identity:PLAIN)% %REQ(:METHOD)% %REQ(:AUTHORITY)%%REQ(:PATH)% code=%RESPONSE_CODE% upstream=%UPSTREAM_HOST% flags=%RESPONSE_FLAGS%\n"
+          route_config:
+            virtual_hosts:
+            - name: all
+              domains: ["*"]
+              routes:
+              - match:
+                  prefix: "/"
+                  dynamic_metadata:
+                  - filter: dev.boxe.egress
+                    path: [{ key: host }]
+                    value: { present_match: true }
+                route:
+                  cluster: egress_forward_proxy_cleartext
+                  timeout: 0s
+                  upgrade_configs:
+                  - upgrade_type: websocket
+          http_filters: *inner_filters
+
+    - name: egress_passthrough
+      filters:
+      - name: envoy.filters.network.sni_dynamic_forward_proxy
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.sni_dynamic_forward_proxy.v3.FilterConfig
+          dns_cache_config: { name: egress_dns_cache, dns_lookup_family: V4_ONLY }
+          port_value: 443
+      - name: envoy.filters.network.tcp_proxy
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          stat_prefix: passthrough
+          cluster: egress_forward_proxy_passthrough
+          access_log:
+          - name: envoy.access_loggers.stdout
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+              log_format:
+                text_format_source:
+                  inline_string: "[passthrough] identity=%FILTER_STATE(dev.boxe.identity:PLAIN)% sni=%REQUESTED_SERVER_NAME% upstream=%UPSTREAM_HOST% flags=%RESPONSE_FLAGS%\n"
+
+  clusters:
+  - name: mitm_internal
+    connect_timeout: 1s
+    transport_socket:
+      name: envoy.transport_sockets.internal_upstream
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.transport_sockets.internal_upstream.v3.InternalUpstreamTransport
+        transport_socket:
+          name: envoy.transport_sockets.raw_buffer
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.transport_sockets.raw_buffer.v3.RawBuffer
+    load_assignment:
+      cluster_name: mitm_internal
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              envoy_internal_address: { server_listener_name: mitm_listener }
+
+  - name: ext_proc
+    type: STRICT_DNS
+    connect_timeout: 1s
+    typed_extension_protocol_options:
+      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+        "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+        explicit_http_config: { http2_protocol_options: {} }
+    load_assignment:
+      cluster_name: ext_proc
+      endpoints:
+      - lb_endpoints:
+        - endpoint: { address: { socket_address: { address: boxe-p06-extproc, port_value: 50051 } } }
+
+  - name: sds_mint
+    type: STRICT_DNS
+    connect_timeout: 1s
+    typed_extension_protocol_options:
+      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+        "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+        explicit_http_config: { http2_protocol_options: {} }
+    load_assignment:
+      cluster_name: sds_mint
+      endpoints:
+      - lb_endpoints:
+        - endpoint: { address: { socket_address: { address: boxe-p06-minter, port_value: 50052 } } }
+
+  # Re-originates the inspected request over TLS to the name ext_proc decided on,
+  # validating the origin against its CA (the spike's stand-in for public roots).
+  - name: egress_forward_proxy
+    lb_policy: CLUSTER_PROVIDED
+    connect_timeout: 5s
+    cluster_type:
+      name: envoy.clusters.dynamic_forward_proxy
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig
+        dns_cache_config: { name: egress_dns_cache, dns_lookup_family: V4_ONLY }
+    typed_extension_protocol_options:
+      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+        "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+        upstream_http_protocol_options: { auto_sni: true, auto_san_validation: true }
+        explicit_http_config: { http_protocol_options: {} }
+    transport_socket:
+      name: envoy.transport_sockets.tls
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+        common_tls_context:
+          validation_context:
+            trusted_ca: { filename: /pki/origin-ca.pem }
+
+  - name: egress_forward_proxy_cleartext
+    lb_policy: CLUSTER_PROVIDED
+    connect_timeout: 5s
+    cluster_type:
+      name: envoy.clusters.dynamic_forward_proxy
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig
+        dns_cache_config: { name: egress_dns_cache, dns_lookup_family: V4_ONLY }
+        allow_insecure_cluster_options: true
+    typed_extension_protocol_options:
+      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+        "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+        explicit_http_config: { http_protocol_options: {} }
+
+  - name: egress_forward_proxy_passthrough
+    lb_policy: CLUSTER_PROVIDED
+    connect_timeout: 5s
+    cluster_type:
+      name: envoy.clusters.dynamic_forward_proxy
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig
+        dns_cache_config: { name: egress_dns_cache, dns_lookup_family: V4_ONLY }
+        allow_insecure_cluster_options: true
