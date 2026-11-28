@@ -33,8 +33,8 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P1.4 | Component identity | P1.1 | done |
 | P1.5 | Identity service: Sandbox Certificates | P1.2, P1.4 | done |
 | P1.6 | Node agent: discovery and nftables | P1.1, P1.2 | done |
-| P1.6b | Startup taint, listener-port input rule | P1.8 | todo |
-| P1.7 | Node agent: Tunnel | P1.5, P1.6 | todo |
+| P1.6b | Startup taint, listener-port input rule | P1.8 | done |
+| P1.7 | Node agent: Tunnel | P1.5, P1.6 | done (against a test gateway; renewal unit-tested only) |
 | P1.8 | Node agent: DNS relay | P1.3, P1.6 | done |
 | P1.9 | Egress gateway | P1.3, P1.5 | todo |
 | P1.10 | Trust bundle and base image | P1.9 | todo |

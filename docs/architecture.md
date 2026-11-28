@@ -126,7 +126,8 @@ Consequences:
 - The kubelet cannot open connections into a Sandbox, so Sandbox pods may only use exec probes; admission rejects HTTP, TCP and gRPC probes on them.
 - An unclaimed warm-pool pod is not registered, so the standing drop leaves it with no egress; it is registered, in place, when the `agents.x-k8s.io/claim-uid` label appears on it.
 - Deleting `boxe-node` leaves its rules enforcing; uninstalling removes table `inet boxe` from each node explicitly.
-- Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` removes it only after its first successful apply, and puts it back if the table ever goes missing, so no Sandbox runs on a node before its standing drop exists, and a failed first install affects a node with no Sandboxes (Q38, P1.6b).
+- The listener port range is closed to every non-Sandbox interface (the node itself, other pods, other nodes); a Sandbox reaches only its own listeners, and only by redirection (P1.6b).
+- Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` removes it only after its first successful apply and health check, re-checks the table every 2 seconds, and puts the taint back if the table ever goes missing or changes shape. A ValidatingAdmissionPolicy limits `boxe-node` to that one taint on its own node. This makes enforcement on a new node depend on `boxe-podcert`: without its component certificate `boxe-node` cannot start, and the node stays tainted (fails closed). Together this means no Sandbox runs on a node before its standing drop exists, and a failed first install affects a node with no Sandboxes (Q38, P1.6b).
 
 `boxe-node` finds a Sandbox's host-side interface generically (from the pod's network namespace and interface index), not from any one CNI's naming.
 
