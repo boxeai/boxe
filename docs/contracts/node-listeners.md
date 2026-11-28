@@ -41,6 +41,8 @@ P1.6 programs, and the listeners may rely on:
 
 Listeners still check, as a second layer, that the peer address equals the registration's `podIP`, and close the connection otherwise. A connection with no `SO_ORIGINAL_DST` is closed. The Tunnel identifies the Sandbox by the port it accepted on, never by the peer address.
 
+The DNS relay's UDP socket has no connection to check, so it also requires each datagram to have arrived on the registration's interface (`IP_PKTINFO`), and answers from the address the redirect delivered it to, so conntrack maps the answer back to the address the Guest dialed. Its TCP listener requires `SO_ORIGINAL_DST` with port 53. Datagrams and connections failing these checks are dropped without an answer or a decision event.
+
 Ordering: rules may be installed before the listener is open; the Guest then gets connection refused, which is the fail-closed outcome. The listener for a registration that has no valid Sandbox Certificate accepts and immediately resets connections.
 
 ## Ingress-delivery mark

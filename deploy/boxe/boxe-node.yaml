@@ -1,5 +1,9 @@
-# boxe-node: discovery and nftables (P1.6). Runs on every sandbox node, in the
-# node's network namespace, and programs table "inet boxe" there.
+# boxe-node: discovery and nftables (P1.6) and the DNS relay (P1.8). Runs on
+# every sandbox node, in the node's network namespace, and programs table
+# "inet boxe" there. The DNS relay reads EgressPolicies in every namespace,
+# forwards covered names to the nameservers of its own resolv.conf (the
+# cluster DNS Service, by dnsPolicy ClusterFirstWithHostNet) and writes one
+# decision event per query to stdout.
 #
 # Privileges, and why each is needed:
 # - hostNetwork: the rule set and the listeners live in the node's root
@@ -26,6 +30,9 @@ rules:
   verbs: [get, list, watch]
 - apiGroups: [agents.x-k8s.io]
   resources: [sandboxes]
+  verbs: [get, list, watch]
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [egresspolicies]
   verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -75,6 +82,8 @@ spec:
         env:
         - name: NODE_NAME
           valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+        - name: POD_NAME
+          valueFrom: {fieldRef: {fieldPath: metadata.name}}
         resources:
           requests: {cpu: 20m, memory: 32Mi}
           limits: {memory: 128Mi}

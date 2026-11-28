@@ -1,0 +1,80 @@
+package nodeagent
+
+import (
+	"errors"
+	"testing"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/samueltorres/boxe/api/v1alpha1"
+)
+
+func TestPolicyCache(t *testing.T) {
+	mk := func(name string, profile string, host string) *v1alpha1.EgressPolicy {
+		return &v1alpha1.EgressPolicy{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: name},
+			Spec: v1alpha1.EgressPolicySpec{
+				SandboxSelector: metav1.LabelSelector{MatchLabels: map[string]string{"boxe.dev/profile": profile}},
+				Rules:           []v1alpha1.EgressRule{{HTTPS: &v1alpha1.HTTPSRule{Hosts: []v1alpha1.HostPattern{v1alpha1.HostPattern(host)}}}},
+			},
+		}
+	}
+	store := []*v1alpha1.EgressPolicy{mk("a", "coding", "a.example.com"), mk("b", "other", "b.example.com")}
+	var listErr error
+	lists := 0
+	c := &PolicyCache{List: func(ns string) ([]*v1alpha1.EgressPolicy, error) {
+		lists++
+		var out []*v1alpha1.EgressPolicy
+		for _, p := range store {
+			if p.Namespace == ns {
+				out = append(out, p)
+			}
+		}
+		return out, listErr
+	}}
+	coding := map[string]string{"boxe.dev/profile": "coding"}
+
+	if _, err := c.Policy("team", coding); !errors.Is(err, ErrPolicyUnknown) {
+		t.Fatalf("before sync: %v", err)
+	}
+	c.Synced()
+	p, err := c.Policy("team", coding)
+	if err != nil || !p.CoversName("a.example.com") || p.CoversName("b.example.com") {
+		t.Fatalf("policy %v %v", p, err)
+	}
+	if _, _ = c.Policy("team", coding); lists != 1 {
+		t.Errorf("not memoized: %d lists", lists)
+	}
+
+	// An edit is reflected on the next call.
+	store[0] = mk("a", "coding", "c.example.com")
+	c.Changed()
+	if p, _ := c.Policy("team", coding); p.CoversName("a.example.com") || !p.CoversName("c.example.com") {
+		t.Error("edit not reflected")
+	}
+
+	// Other namespaces and labels select nothing.
+	if p, _ := c.Policy("other", coding); p.Selected() {
+		t.Error("policy from another namespace")
+	}
+	if p, _ := c.Policy("team", map[string]string{"boxe.dev/profile": "none"}); p.Selected() {
+		t.Error("unselected labels got a policy")
+	}
+
+	// A failing watch makes every policy unknown until it recovers.
+	c.WatchFailed(errors.New("connection refused"))
+	if _, err := c.Policy("team", coding); !errors.Is(err, ErrPolicyUnknown) {
+		t.Fatalf("watch failing: %v", err)
+	}
+	c.WatchOK()
+	if _, err := c.Policy("team", coding); err != nil {
+		t.Fatalf("after recovery: %v", err)
+	}
+
+	// A failing list is unknown too.
+	c.Changed()
+	listErr = errors.New("index")
+	if _, err := c.Policy("team", coding); !errors.Is(err, ErrPolicyUnknown) {
+		t.Fatalf("list failing: %v", err)
+	}
+}

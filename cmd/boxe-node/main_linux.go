@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -18,8 +19,12 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/runtime/serializer"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
@@ -28,6 +33,8 @@ import (
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/samueltorres/boxe/internal/dnsrelay"
 	"github.com/samueltorres/boxe/internal/enforce"
 	"github.com/samueltorres/boxe/internal/nodeagent"
 	"github.com/samueltorres/boxe/internal/podnet"
@@ -108,10 +115,28 @@ func run(o options, log *slog.Logger) error {
 		return ctx.Err()
 	}
 
-	var listeners nodeagent.Listeners = logListeners{log}
-	if o.standin {
-		listeners = newStandinListeners(log)
+	policies, err := startPolicyCache(ctx, cfg, log)
+	if err != nil {
+		return err
 	}
+	upstreams, err := dnsUpstreams(o)
+	if err != nil {
+		return err
+	}
+	if len(upstreams) == 0 {
+		log.Error("DNS relay has no upstream resolvers; covered names get SERVFAIL")
+	}
+	log.Info("DNS relay upstreams", "upstreams", upstreams)
+	relay := dnsrelay.New(dnsrelay.Config{
+		Upstreams: upstreams, Policies: policies, Log: log, AttemptTimeout: o.dnsTimeout,
+		Events: &dnsrelay.Events{W: os.Stdout, Instance: o.instance, Node: o.nodeName},
+	})
+	defer relay.Close()
+	var tunnels nodeagent.Listeners = logListeners{log}
+	if o.standin {
+		tunnels = newStandinTunnels(log)
+	}
+	listeners := fanout{relay, tunnels}
 	health := &nodeagent.APIHealth{
 		Endpoints: (&apiEndpoints{cs: cs, cfg: cfg, timeout: o.healthTimeout, log: log}).get,
 		Ready: func(ctx context.Context) error {
@@ -180,8 +205,118 @@ func (s *informerSource) Sandbox(ns, name string) *metav1.ObjectMeta {
 	return &m.ObjectMeta
 }
 
-// logListeners stands in for the Tunnel and DNS relay until P1.7 and P1.8:
-// it logs each registration.
+// fanout hands each registration to every consumer, in order.
+type fanout []nodeagent.Listeners
+
+func (f fanout) Add(r nodeagent.Registration) {
+	for _, l := range f {
+		l.Add(r)
+	}
+}
+
+func (f fanout) Remove(r nodeagent.Registration) {
+	for _, l := range f {
+		l.Remove(r)
+	}
+}
+
+// dnsUpstreams is -dns-upstreams, or the nameservers of -dns-resolv-conf.
+// boxe-node runs with dnsPolicy ClusterFirstWithHostNet, so by default that
+// is the cluster DNS Service, which is what the Guest's own resolv.conf
+// names.
+func dnsUpstreams(o options) ([]netip.AddrPort, error) {
+	if o.dnsUpstreams != "" {
+		return dnsrelay.ParseUpstreams(o.dnsUpstreams)
+	}
+	f, err := os.Open(o.dnsResolvConf)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return dnsrelay.ResolvConfUpstreams(f), nil
+}
+
+// startPolicyCache starts the EgressPolicy informer (all namespaces) and
+// returns the cache the DNS relay reads. It does not wait for the sync:
+// confinement must not depend on EgressPolicies being readable, and until
+// they are, the relay denies.
+func startPolicyCache(ctx context.Context, cfg *rest.Config, log *slog.Logger) (*nodeagent.PolicyCache, error) {
+	scheme := runtime.NewScheme()
+	if err := v1alpha1.AddToScheme(scheme); err != nil {
+		return nil, err
+	}
+	rc := rest.CopyConfig(cfg)
+	rc.GroupVersion = &v1alpha1.GroupVersion
+	rc.APIPath = "/apis"
+	rc.NegotiatedSerializer = serializer.NewCodecFactory(scheme).WithoutConversion()
+	client, err := rest.RESTClientFor(rc)
+	if err != nil {
+		return nil, err
+	}
+	pc := &nodeagent.PolicyCache{Log: log}
+	inner := cache.NewListWatchFromClient(client, "egresspolicies", metav1.NamespaceAll, fields.Everything())
+	report := func(err error) {
+		if err != nil {
+			pc.WatchFailed(err)
+		} else {
+			pc.WatchOK()
+		}
+	}
+	lw := &cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			obj, err := inner.ListWithContext(ctx, o)
+			report(err)
+			return obj, err
+		},
+		WatchFuncWithContext: func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+			w, err := inner.WatchWithContext(ctx, o)
+			report(err)
+			return w, err
+		},
+	}
+	inf := cache.NewSharedIndexInformer(lw, &v1alpha1.EgressPolicy{}, 0,
+		cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
+	if err := inf.SetWatchErrorHandler(func(r *cache.Reflector, err error) {
+		pc.WatchFailed(err)
+		cache.DefaultWatchErrorHandler(ctx, r, err)
+	}); err != nil {
+		return nil, err
+	}
+	if _, err := inf.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    func(any) { pc.Changed() },
+		UpdateFunc: func(any, any) { pc.Changed() },
+		DeleteFunc: func(any) { pc.Changed() },
+	}); err != nil {
+		return nil, err
+	}
+	idx := inf.GetIndexer()
+	pc.List = func(ns string) ([]*v1alpha1.EgressPolicy, error) {
+		objs, err := idx.ByIndex(cache.NamespaceIndex, ns)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]*v1alpha1.EgressPolicy, 0, len(objs))
+		for _, o := range objs {
+			p, ok := o.(*v1alpha1.EgressPolicy)
+			if !ok {
+				return nil, fmt.Errorf("unexpected %T in the EgressPolicy cache", o)
+			}
+			out = append(out, p)
+		}
+		return out, nil
+	}
+	go inf.Run(ctx.Done())
+	go func() {
+		if cache.WaitForCacheSync(ctx.Done(), inf.HasSynced) {
+			pc.Synced()
+			log.Info("EgressPolicy cache synced")
+		}
+	}()
+	return pc, nil
+}
+
+// logListeners stands in for the Tunnel until P1.7: it logs each
+// registration.
 type logListeners struct{ log *slog.Logger }
 
 func (l logListeners) Add(r nodeagent.Registration) {

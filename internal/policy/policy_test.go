@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -436,6 +437,42 @@ func TestDNSNames(t *testing.T) {
 			t.Error("x.example.com is reachable on 8443")
 		}
 	})
+}
+
+func TestDecideName(t *testing.T) {
+	p := Compile([]*v1alpha1.EgressPolicy{
+		pol("a", httpsRule("api.example.com"), httpRule("*.svc.example.org")),
+		pol("x", httpsRule("bad.example.com")),
+		pol("y", passRule("bad.example.com", 443)),
+	})
+	for _, tc := range []struct {
+		name   string
+		reason Reason
+		rule   string
+	}{
+		{"API.example.com.", ReasonAllowed, "a/0/api.example.com"},
+		{"q.svc.example.org", ReasonAllowed, "a/1/*.svc.example.org"},
+		{"bad.example.com", ReasonPolicyRejected, "x/0/bad.example.com"},
+		{"other.example.com", ReasonNoMatchingRule, ""},
+		{"10.0.0.1", ReasonInvalidHost, ""},
+		{"", ReasonInvalidHost, ""},
+		{"a_b.example.com", ReasonInvalidHost, ""},
+	} {
+		d := p.DecideName(tc.name)
+		var rule string
+		if d.Rule != nil {
+			rule = fmt.Sprintf("%s/%d/%s", d.Rule.Policy.Name, d.Rule.Index, d.Rule.Host)
+		}
+		if d.Reason != tc.reason || rule != tc.rule || (d.Verdict != Deny) != (tc.reason == ReasonAllowed) {
+			t.Errorf("DecideName(%q) = %v/%s %q, want %s %q", tc.name, d.Verdict, d.Reason, rule, tc.reason, tc.rule)
+		}
+		if p.CoversName(tc.name) != (d.Verdict != Deny) {
+			t.Errorf("CoversName(%q) disagrees with DecideName", tc.name)
+		}
+	}
+	if d := Compile(nil).DecideName("api.example.com"); d.Reason != ReasonNoPolicy || d.Verdict != Deny {
+		t.Errorf("no policy: %+v", d)
+	}
 }
 
 func TestSelect(t *testing.T) {

@@ -487,21 +487,41 @@ func (p *Policy) lookup(d destination, lp legPort) (slot, bool) {
 // some leg and port would let the Guest reach it. Names are normalized as in
 // Decide; IP literals and invalid names are not covered.
 func (p *Policy) CoversName(name string) bool {
+	return p.DecideName(name).Verdict != Deny
+}
+
+// DecideName is CoversName with the reason and rule, for the DNS relay's
+// decision log. An allow (Verdict Inspect or Passthrough) carries the first
+// allowing rule found, most specific pattern first. A deny is ReasonNoPolicy,
+// ReasonInvalidHost (also for IP literals and the empty name),
+// ReasonPolicyRejected (the name is named only by rejected policies, with the
+// most specific such rule), or ReasonNoMatchingRule.
+func (p *Policy) DecideName(name string) Decision {
 	if !p.Selected() {
-		return false
+		return Decision{Verdict: Deny, Reason: ReasonNoPolicy}
 	}
 	d, ok := normalizeHost(name)
 	if !ok || d.name == "" {
-		return false
+		return Decision{Verdict: Deny, Reason: ReasonInvalidHost}
 	}
+	var rejected *RuleRef
 	for _, pattern := range candidates(d) {
 		for _, lp := range p.byName[pattern] {
-			if s, _ := p.lookup(d, lp); s.verdict != Deny {
-				return true
+			s, _ := p.lookup(d, lp)
+			if s.verdict != Deny {
+				rule := s.rule
+				return Decision{Verdict: s.verdict, Reason: ReasonAllowed, Rule: &rule}
+			}
+			if s.reason == ReasonPolicyRejected && rejected == nil {
+				rule := s.rule
+				rejected = &rule
 			}
 		}
 	}
-	return false
+	if rejected != nil {
+		return Decision{Verdict: Deny, Reason: ReasonPolicyRejected, Rule: rejected}
+	}
+	return Decision{Verdict: Deny, Reason: ReasonNoMatchingRule}
 }
 
 // DNSPatterns lists, sorted, the host patterns that allow something on some
