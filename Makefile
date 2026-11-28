@@ -1,4 +1,37 @@
-.PHONY: cluster-up cluster-down vm-up vm-down
+# Binaries under cmd/ are built for linux/$(ARCH) into bin/linux_$(ARCH)/, each
+# packaged as image boxe/<name>:dev and loaded into the kind cluster.
+ARCH ?= $(shell go env GOARCH)
+CMDS := $(notdir $(wildcard cmd/*))
+OUT := bin/linux_$(ARCH)
+VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
+LDFLAGS := -s -w -X github.com/samueltorres/boxe/internal/version.Version=$(VERSION)
+CTX := kind-boxe
+
+.PHONY: build test lint images deploy e2e cluster-up cluster-down vm-up vm-down
+
+build:
+	@mkdir -p $(OUT)
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -ldflags '$(LDFLAGS)' -o $(OUT)/ $(addprefix ./cmd/,$(CMDS))
+
+test:
+	go test ./...
+
+lint:
+	@test -z "$$(gofmt -l $$(git ls-files '*.go'))" || { gofmt -l $$(git ls-files '*.go'); echo "gofmt needed"; exit 1; }
+	go vet ./...
+
+images: build
+	@eval "$$(hack/env.sh)"; for c in $(CMDS); do \
+	  docker build -q --build-arg CMD=$$c -t boxe/$$c:dev -f Dockerfile $(OUT) >/dev/null && \
+	  kind load docker-image boxe/$$c:dev --name boxe >/dev/null && echo "image boxe/$$c:dev loaded"; done
+
+deploy:
+	kubectl --context $(CTX) apply -f deploy/boxe/namespace.yaml
+	kubectl --context $(CTX) apply -f deploy/boxe/
+	kubectl --context $(CTX) -n boxe-system rollout restart daemonset,deployment >/dev/null 2>&1 || true
+
+e2e:
+	go test -tags e2e ./test/e2e/... -count=1
 
 vm-up:
 	hack/lima-up.sh
@@ -8,6 +41,8 @@ vm-down:
 
 cluster-up: vm-up
 	hack/kind-up.sh
+	hack/kata-up.sh
+	hack/agent-sandbox-up.sh
 
 cluster-down:
 	hack/kind-down.sh

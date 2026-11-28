@@ -1,0 +1,14 @@
+name: ci
+on:
+  push: {branches: [main]}
+  pull_request:
+permissions: {contents: read}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/setup-go@v6
+      with: {go-version-file: go.mod}
+    - run: make lint test build
+    - run: cd hack/envoy-spike && go vet ./...

@@ -1,0 +1,20 @@
+# boxe-node runs on every sandbox node. Skeleton from P1.1: no privileges yet.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: boxe-node, namespace: boxe-system}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: boxe-node, namespace: boxe-system}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/name: boxe-node}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: boxe-node}}
+    spec:
+      serviceAccountName: boxe-node
+      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      containers:
+      - name: boxe-node
+        image: boxe/boxe-node:dev
+        imagePullPolicy: Never
