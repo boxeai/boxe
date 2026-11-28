@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/samueltorres/boxe/internal/version.Version=$(VERSION)
 CTX := kind-boxe
 
-.PHONY: build test lint images deploy e2e cluster-up cluster-down vm-up vm-down
+.PHONY: build test lint proto images deploy e2e cluster-up cluster-down vm-up vm-down
 
 build:
 	@mkdir -p $(OUT)
@@ -19,6 +19,12 @@ test:
 lint:
 	@test -z "$$(gofmt -l $$(git ls-files '*.go'))" || { gofmt -l $$(git ls-files '*.go'); echo "gofmt needed"; exit 1; }
 	go vet ./...
+
+# Lint the gRPC contracts under api/proto and regenerate their Go code (committed).
+BUF := go run github.com/bufbuild/buf/cmd/buf@v1.75.0
+proto:
+	$(BUF) lint
+	$(BUF) generate
 
 images: build
 	@eval "$$(hack/env.sh)"; for c in $(CMDS); do \

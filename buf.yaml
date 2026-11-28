@@ -1,0 +1,14 @@
+# Protobuf module for the gRPC contracts between boxe components. Run `make proto`.
+version: v2
+modules:
+  - path: api/proto
+lint:
+  use:
+    - STANDARD
+  except:
+    # FailureReason value names are used verbatim as google.rpc.ErrorInfo
+    # reasons, which AIP-193 writes without a type prefix.
+    - ENUM_VALUE_PREFIX
+breaking:
+  use:
+    - PACKAGE
