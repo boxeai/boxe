@@ -110,3 +110,18 @@ After `200` the gateway, not the Tunnel, decides what the bytes may do (architec
 | `not_after` reached without renewal | Stop new tunnels: new Guest connections are reset. Open tunnels are left alone ([identity service](identity-service.md#what-the-client-does-with-the-result)); the gateway checks expiry on every CONNECT |
 | Registration removed (pod gone, identity lost, new pod UID on the interface) | Close the listener, reset all open tunnels, discard key and certificate |
 | Gateway unreachable, TLS fails, or the connection drops | Reset the affected Guest connections. New Guest connections try a new gateway connection each time; there is no queueing |
+
+## Timeouts
+
+Decision Q39. One idle limit applies to a tunnel, on the CONNECT stream:
+
+| Timer | Value | Effect |
+|---|---|---|
+| CONNECT stream idle | 1 hour by default, set per install (`stream_idle_timeout` on the `egress_connect` listener in `deploy/boxe/boxe-egress.yaml`) | A tunnel with no bytes in either direction for this long is reset; the Tunnel resets the Guest connection. Bytes in either direction restart the timer |
+| Overall tunnel duration | none | A busy tunnel is never cut for its age. Certificate expiry stops new tunnels only (see the certificate lifecycle above) |
+| Inner legs (inspected, cleartext) | none | Bounded by the CONNECT stream's idle limit |
+| HTTP/2 connection with no tunnels | 30 seconds | Closes an unused connection from a Tunnel; never a quiet tunnel |
+| Gateway-internal connection with no tunnel | 30 seconds | Same, for the connection to the internal listener |
+
+Guests that hold connections idle for longer than the limit see a TCP reset and must reconnect, as with any NAT or proxy.
+

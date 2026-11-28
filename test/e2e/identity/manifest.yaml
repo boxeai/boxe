@@ -42,7 +42,7 @@ spec:
     metadata: {labels: {app: peer-a}}
     spec:
       serviceAccountName: peer-a
-      nodeSelector: {kubernetes.io/hostname: boxe-worker2}
+      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
       tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 1
       containers:
@@ -77,7 +77,7 @@ spec:
     metadata: {labels: {app: peer-b}}
     spec:
       serviceAccountName: peer-b
-      nodeSelector: {kubernetes.io/hostname: boxe-worker2}
+      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
       tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 1
       containers:
@@ -112,7 +112,7 @@ spec:
     metadata: {labels: {app: peer-c}}
     spec:
       serviceAccountName: intruder
-      nodeSelector: {kubernetes.io/hostname: boxe-worker2}
+      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
       tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 1
       containers:

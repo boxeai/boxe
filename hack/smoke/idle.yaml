@@ -1,0 +1,25 @@
+# Q39 check: a second Sandbox under the smoke policy (hack/smoke/egress.yaml),
+# with Python, used by hack/smoke/idle.sh to hold an inspected tunnel idle.
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: idle, namespace: boxe-smoke}
+spec:
+  podTemplate:
+    metadata:
+      labels: {boxe.dev/profile: smoke}
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      containers:
+      - name: main
+        image: python:3.13-alpine
+        command: [sleep, infinity]
+        resources: {limits: {memory: 512Mi}}
+        volumeMounts: [{name: trust, mountPath: /trust, readOnly: true}]
+      volumes:
+      - name: trust
+        projected:
+          sources:
+          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}

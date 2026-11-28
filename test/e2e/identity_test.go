@@ -4,7 +4,7 @@
 //
 // It needs boxe-podcert deployed (make images; kubectl apply -f
 // deploy/boxe/boxe-podcert.yaml). It builds the test peer image, runs three
-// peers in namespace boxe-p14-test on boxe-worker2, and checks from their logs
+// peers in namespace boxe-p14-test on boxe-control-plane (ordinary pods on sandbox nodes have no network), and checks from their logs
 // that A and B authenticate each other by SPIFFE ID and that C, under another
 // service account, is refused both as a client and as a server.
 //
@@ -161,10 +161,10 @@ kind load docker-image boxe/e2e-peer:dev --name boxe >/dev/null`, bin))
 	})
 
 	// The certificate's pod identity extension names the caller's node.
-	nodeUID := kubectl(t, "get", "node", "boxe-worker2", "-o", "jsonpath={.metadata.uid}")
-	idEventually(t, 30*time.Second, "A's certificate tells B that A runs on boxe-worker2 (node UID "+nodeUID+")", func() bool {
+	nodeUID := kubectl(t, "get", "node", "boxe-control-plane", "-o", "jsonpath={.metadata.uid}")
+	idEventually(t, 30*time.Second, "A's certificate tells B that A runs on boxe-control-plane (node UID "+nodeUID+")", func() bool {
 		return has(logs(t, "peer-b"), func(e event) bool {
-			return e.Event == "served" && e.ClientID == idA && e.ClientNode == "boxe-worker2" && e.ClientNodeID == nodeUID
+			return e.Event == "served" && e.ClientID == idA && e.ClientNode == "boxe-control-plane" && e.ClientNodeID == nodeUID
 		})
 	})
 

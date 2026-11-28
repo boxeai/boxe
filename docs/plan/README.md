@@ -38,7 +38,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P1.8 | Node agent: DNS relay | P1.3, P1.6 | done |
 | P1.9 | Egress gateway | P1.3, P1.5 | done |
 | P1.10 | Trust bundle and base image | P1.9 | done |
-| P1.11 | Decision log and metrics | P1.9 | todo |
+| P1.11 | Decision log and metrics | P1.9 | done |
 | P1.G | Phase 1 gate: end-to-end suite | P1.7–P1.11 | todo |
 | P2.1 | Importable matcher | P1.G | todo |
 | P2.2 | Routes in the policy | P2.1 | todo |

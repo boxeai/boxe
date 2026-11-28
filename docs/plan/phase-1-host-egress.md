@@ -118,7 +118,7 @@ Done when, in a Guest from the sample template, `curl`, Python `requests`, Node 
 
 ## P1.11 Decision log and metrics
 
-Known gaps to close (seen in the first full-path run, `hack/smoke/`): no connect-stage events for accepted tunnels; no connection-stage events for inspected connections; one allowed inspected request with no event. Also from P1.9: `destination.port` missing on Envoy-written CONNECT-leg events, `request.query_present` missing, and a connection-stage event lost if `boxe-extproc` dies between an accepted CONNECT and the tunnel's first bytes.
+Closed in P1.11 (`docs/findings/P1.11.md`). Known gaps were (seen in the first full-path run, `hack/smoke/`): no connect-stage events for accepted tunnels; no connection-stage events for inspected connections; one allowed inspected request with no event. Also from P1.9: `destination.port` missing on Envoy-written CONNECT-leg events, `request.query_present` missing, and a connection-stage event lost if `boxe-extproc` dies between an accepted CONNECT and the tunnel's first bytes.
 
 
 Deliver: decision events from the gateway and relay per the contract; Prometheus metrics by decision and reason.

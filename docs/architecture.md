@@ -58,7 +58,7 @@ RAM snapshot and restore, reuse of a VM across Sandboxes, raw TCP and UDP egress
 | Component | Kind | Role |
 |---|---|---|
 | `boxe-node` | DaemonSet on sandbox nodes, privileged, host network | Programs nftables on each Sandbox's host-side interface. Runs the Tunnel and DNS relay for each Sandbox. Delivers ingress to Sandbox ports. Holds Sandbox Certificates in memory. |
-| `boxe-egress` | Deployment, 2+ replicas | Envoy, `boxe-extproc` (decision engine, the xDS server that pushes each policy's server-name table into Envoy's listener matcher, and the sink for Envoy's access log, from which it writes the decision events for verdicts Envoy makes alone), and `boxe-certminter` (MITM leaf certificates over SDS). Stock Envoy, no dynamic module (P0.6, P1.9). Authenticates each connection, applies the Egress Policy, terminates TLS, injects credentials, re-signs SigV4. |
+| `boxe-egress` | Deployment, 2+ replicas | Envoy, `boxe-extproc` (decision engine, the xDS server that pushes each policy's server-name table into Envoy's listener matcher, and the reader of Envoy's per-connection log file, from which it writes the decision events for verdicts Envoy makes alone and resumes after a restart without losing any), and `boxe-certminter` (MITM leaf certificates over SDS). Stock Envoy, no dynamic module (P0.6, P1.9). Authenticates each connection, applies the Egress Policy, terminates TLS, injects credentials, re-signs SigV4. |
 | `boxe-ingress` | Deployment, 2+ replicas | Envoy and the same `ext_proc` binary in ingress mode. Authenticates Callers, applies Ingress Rules, forwards to `boxe-node`. |
 | `boxe-identity` | Deployment | Mints Sandbox Certificates and Sandbox Tokens. Serves the OIDC discovery document and JWKS. Holds the signing keys. |
 | `boxe-controller` | Deployment | Validates policies and writes their status. Stamps the creator on new Sandboxes. Publishes trust bundles. |
@@ -332,7 +332,9 @@ Sandboxes are created with ordinary agent-sandbox `SandboxTemplate` and `Sandbox
 
 ## 10. Observability
 
-- Every decision is logged as a structured event: allowed and denied requests, denied DNS names, credential injections (reference only, never the value), ingress decisions. Each carries the Sandbox identity, the rule that decided, host, method and path.
+- Every decision is logged as exactly one structured event (`docs/contracts/decision-event.md`): accepted and refused tunnels, each inspected or passthrough connection, each request, each DNS query, and later credential injections (reference only, never the value) and ingress decisions. Each carries the Sandbox identity, the rule that decided, host, method and path. Events from both gateway replicas are read together.
+- A Guest cannot flood the log: each Sandbox has an event budget (100 per second, burst 1000). Beyond it decisions are still enforced and counted, and the suppressed events are replaced by periodic summaries with counts, so no deny disappears silently.
+- Metrics: `boxe_decisions_total` by component, stage, decision and reason (never hostnames or Sandbox names as labels), plus suppression and log-health counters, on `boxe-extproc` and `boxe-node`.
 - Policies have an Audit mode that allows and records what would have been denied, for rolling out a policy before enforcing it.
 - Metrics per decision and reason, as in ate-gress.
 
