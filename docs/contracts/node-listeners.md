@@ -26,8 +26,8 @@ A registration is keyed by `podUID`. The same interface name with a different `p
 ## Ports
 
 - Allocated by P1.6 from a configured range (default `20000-29999`), two per Sandbox, unique on the node, stable for the life of the registration.
-- After restart P1.6 recovers allocations from the live nft maps rather than reallocating, so existing rules keep enforcing.
-- A released port is not reallocated for 60 seconds.
+- After restart P1.6 recovers allocations from the live nft maps rather than reallocating, so existing rules keep enforcing. Each `sandbox_src` element carries the registration's `podUID` as its comment, so an entry whose interface name now belongs to another pod is recognised and replaced rather than inherited.
+- A released port is not reallocated for 60 seconds. The quarantine is in memory; across a restart, allocation resumes after the highest recovered port, so recently released ports are not the next ones handed out.
 - Listeners bind the wildcard address `0.0.0.0` on their port (the redirect rewrites the destination to the receiving interface's address). Nothing else on the node listens in the range.
 
 ## What the rules guarantee to the listeners

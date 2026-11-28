@@ -44,7 +44,7 @@ deploy:
 	kubectl --context $(CTX) -n boxe-system rollout restart daemonset,deployment >/dev/null 2>&1 || true
 
 e2e:
-	go test -tags e2e ./test/e2e/... -count=1
+	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 40m
 
 vm-up:
 	hack/lima-up.sh

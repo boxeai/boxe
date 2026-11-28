@@ -1,0 +1,407 @@
+// Package nodeagent is boxe-node's discovery and enforcement loop: it turns
+// the pods on its node and their Sandboxes into the enforce rule set and the
+// per-Sandbox registrations of docs/contracts/node-listeners.md.
+package nodeagent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"reflect"
+	"slices"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/samueltorres/boxe/internal/enforce"
+	"github.com/samueltorres/boxe/internal/sandboxbinding"
+)
+
+// Registration is what the Tunnel and DNS relay get for one Sandbox pod,
+// keyed by pod UID (docs/contracts/node-listeners.md).
+type Registration struct {
+	Interface  string
+	PodIP      netip.Addr
+	Binding    sandboxbinding.Binding
+	TunnelPort uint16
+	DNSPort    uint16
+}
+
+// PodUID is the registration's key.
+func (r Registration) PodUID() string { return string(r.Binding.PodUID) }
+
+// Interface is a resolved host-side pod interface. Index tells a recycled
+// name apart from the link it was resolved to.
+type Interface struct {
+	Name  string
+	Index int
+}
+
+// Table is the nftables rule set (enforce.Table on Linux).
+type Table interface {
+	Read() (enforce.Current, error)
+	Apply(cur enforce.Current, to enforce.Elements) error
+	Delete() error
+}
+
+// Resolver finds a pod's host-side interface.
+type Resolver interface {
+	// Resolve finds the interface from the pod's network namespace.
+	Resolve(ctx context.Context, pod *corev1.Pod) (Interface, error)
+	// Valid reports whether the interface still exists as the same link.
+	Valid(Interface) bool
+}
+
+// Health checks the node's own connectivity.
+type Health interface {
+	Check(ctx context.Context) error
+}
+
+// Listeners are the registrations' consumers (Tunnel, DNS relay). Remove is
+// called before the rules of a removed registration go, Add after the rules
+// of a new one are installed. Add is also called again, with the same
+// interface and ports, when a registration's binding fields change.
+type Listeners interface {
+	Add(Registration)
+	Remove(Registration)
+}
+
+// Source is the informer caches.
+type Source interface {
+	// Pods lists the pods on this node.
+	Pods() []*corev1.Pod
+	// Sandbox returns a Sandbox's metadata, or nil if it does not exist.
+	Sandbox(namespace, name string) *metav1.ObjectMeta
+}
+
+// Config is the agent's static configuration.
+type Config struct {
+	NodeName    string
+	TrustDomain string
+	// ExemptNamespaces: non-Sandbox pods in these namespaces keep full
+	// connectivity.
+	ExemptNamespaces []string
+	// NodeInterfaces are added to the uplinks found from the routes.
+	NodeInterfaces []string
+}
+
+// Reconciler computes and applies the node's state. Not safe for concurrent
+// use; one goroutine calls Reconcile.
+type Reconciler struct {
+	Config
+	Table     Table
+	Resolver  Resolver
+	Health    Health
+	Listeners Listeners
+	Source    Source
+	// Uplinks returns the node's uplink interfaces (from the default routes).
+	Uplinks func() ([]string, error)
+	Ports   *Allocator
+	Log     *slog.Logger
+	Now     func() time.Time
+
+	recovered bool
+	regs      map[string]Registration
+	ifaces    map[string]Interface // pod UID -> resolved interface
+	holdUntil time.Time
+	backoff   time.Duration
+}
+
+// Result says whether some pods could not be resolved yet, so the caller
+// should retry soon.
+type Result struct {
+	Pending int
+	// Changed: a transaction was committed.
+	Changed bool
+}
+
+// ErrRolledBack: a change broke the node's connectivity and was undone.
+var ErrRolledBack = errors.New("change broke node connectivity; rolled back")
+
+// candidate is one pod's wanted entry in the rule set.
+type candidate struct {
+	pod    *corev1.Pod
+	b      sandboxbinding.Binding
+	iface  Interface
+	exempt bool
+}
+
+// Reconcile brings the rule set to the state the caches describe, in one
+// transaction, and checks the node's connectivity around it.
+func (r *Reconciler) Reconcile(ctx context.Context) (Result, error) {
+	var res Result
+	if r.regs == nil {
+		r.regs, r.ifaces = map[string]Registration{}, map[string]Interface{}
+	}
+	now := time.Now
+	if r.Now != nil {
+		now = r.Now
+	}
+	if now().Before(r.holdUntil) {
+		return res, fmt.Errorf("holding changes until %s after a rollback", r.holdUntil.Format(time.RFC3339))
+	}
+
+	cur, err := r.Table.Read()
+	if err != nil {
+		return res, fmt.Errorf("reading the rule set: %w", err)
+	}
+	if !r.recovered {
+		r.recover(cur)
+	}
+
+	uplinks, err := r.Uplinks()
+	if err != nil {
+		return res, fmt.Errorf("finding the node's uplinks: %w", err)
+	}
+	uplinks = append(slices.Clone(uplinks), r.NodeInterfaces...)
+	if len(uplinks) == 0 {
+		// Without the uplink named, the standing drop would cut the node off.
+		return res, errors.New("no uplink interface found; not touching the rule set")
+	}
+
+	cands, pending := r.candidates(ctx, uplinks)
+	res.Pending = pending
+
+	desired := enforce.State{NodeInterfaces: uplinks}
+	regs := map[string]Registration{}
+	for _, c := range cands {
+		if c.exempt {
+			desired.Exempt = append(desired.Exempt, c.iface.Name)
+			continue
+		}
+		p, err := r.Ports.Allocate(string(c.b.PodUID))
+		if err != nil {
+			r.Log.Error("no listener ports; pod left to the standing drop", "pod", podRef(c.pod), "err", err)
+			continue
+		}
+		ip := netip.MustParseAddr(c.b.PodIP)
+		desired.Sandboxes = append(desired.Sandboxes, enforce.Sandbox{
+			Interface: c.iface.Name, PodUID: string(c.b.PodUID), PodIP: ip,
+			TunnelPort: p.Tunnel, DNSPort: p.DNS,
+		})
+		regs[string(c.b.PodUID)] = Registration{Interface: c.iface.Name, PodIP: ip, Binding: c.b,
+			TunnelPort: p.Tunnel, DNSPort: p.DNS}
+	}
+	desired.Normalize()
+	if err := desired.Validate(); err != nil {
+		return res, fmt.Errorf("computed an invalid state: %w", err)
+	}
+
+	// Listeners of registrations that go or change close before the rules change.
+	for uid, old := range r.regs {
+		if n, ok := regs[uid]; !ok || !sameSlot(old, n) {
+			r.Listeners.Remove(old)
+			delete(r.regs, uid)
+		}
+	}
+
+	to := enforce.ElementsOf(desired)
+	if !cur.Exists || !cur.Current || !enforce.Diff(cur.Elements, to).Empty() {
+		if err := r.apply(ctx, cur, to); err != nil {
+			return res, err
+		}
+		res.Changed = true
+		r.Log.Info("rule set applied", "sandboxes", len(desired.Sandboxes), "exempt", len(desired.Exempt),
+			"uplinks", desired.NodeInterfaces)
+	}
+	r.backoff = 0
+
+	// Free the ports of every pod no longer registered.
+	for _, uid := range r.Ports.Pods() {
+		if _, ok := regs[uid]; !ok {
+			r.Ports.Release(uid)
+		}
+	}
+	for uid, n := range regs {
+		if old, ok := r.regs[uid]; !ok || !reflect.DeepEqual(old, n) {
+			r.Listeners.Add(n)
+		}
+	}
+	r.regs = regs
+	return res, nil
+}
+
+// Registrations returns the current registrations.
+func (r *Reconciler) Registrations() []Registration {
+	out := make([]Registration, 0, len(r.regs))
+	for _, reg := range r.regs {
+		out = append(out, reg)
+	}
+	slices.SortFunc(out, func(a, b Registration) int {
+		if a.Interface < b.Interface {
+			return -1
+		}
+		if a.Interface > b.Interface {
+			return 1
+		}
+		return 0
+	})
+	return out
+}
+
+// sameSlot: same pod on the same interface, address and ports.
+func sameSlot(a, b Registration) bool {
+	return a.Interface == b.Interface && a.PodIP == b.PodIP && a.TunnelPort == b.TunnelPort && a.DNSPort == b.DNSPort
+}
+
+// recover seeds the port allocator from the kernel's maps after a restart, so
+// existing registrations keep their ports and their rules keep enforcing.
+func (r *Reconciler) recover(cur enforce.Current) {
+	r.recovered = true
+	if !cur.Exists || !cur.Current {
+		return
+	}
+	for _, s := range enforce.StateOf(cur.Elements).Sandboxes {
+		if s.PodUID == "" {
+			continue
+		}
+		if err := r.Ports.Recover(s.PodUID, Ports{Tunnel: s.TunnelPort, DNS: s.DNSPort}); err != nil {
+			r.Log.Warn("not recovering ports", "interface", s.Interface, "err", err)
+			continue
+		}
+		r.Log.Info("recovered registration", "interface", s.Interface, "podUID", s.PodUID,
+			"tunnelPort", s.TunnelPort, "dnsPort", s.DNSPort)
+	}
+}
+
+// candidates classifies every pod on the node and resolves the interfaces
+// of those that get an entry. Interfaces claimed twice are left out.
+func (r *Reconciler) candidates(ctx context.Context, uplinks []string) ([]candidate, int) {
+	exempt := map[string]bool{}
+	for _, ns := range r.ExemptNamespaces {
+		exempt[ns] = true
+	}
+	var out []candidate
+	pending := 0
+	seen := map[string]bool{}
+	for _, pod := range r.Source.Pods() {
+		if pod.Spec.HostNetwork || pod.Spec.NodeName != r.NodeName {
+			continue
+		}
+		seen[string(pod.UID)] = true
+		var sbx *metav1.ObjectMeta
+		if name := sandboxbinding.SandboxName(pod); name != "" {
+			sbx = r.Source.Sandbox(pod.Namespace, name)
+		}
+		b := sandboxbinding.Compute(pod, sbx, r.TrustDomain)
+		c := candidate{pod: pod, b: b}
+		switch {
+		case b.State == sandboxbinding.NotSandbox && exempt[pod.Namespace]:
+			if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+				continue
+			}
+			c.exempt = true
+		case b.State.HasIdentity() && b.Active && b.PodIP != "":
+		default:
+			// Unclaimed, Ambiguous, not active, not a Sandbox outside the
+			// exempt namespaces: nothing registered, the standing drop applies.
+			continue
+		}
+		iface, err := r.resolve(ctx, pod)
+		if err != nil {
+			if pod.DeletionTimestamp == nil {
+				pending++
+				r.Log.Info("interface not resolved yet", "pod", podRef(pod), "state", b.State, "err", err)
+			}
+			continue
+		}
+		c.iface = iface
+		out = append(out, c)
+	}
+	for uid := range r.ifaces {
+		if !seen[uid] {
+			delete(r.ifaces, uid)
+		}
+	}
+
+	claims := map[string]int{}
+	for _, u := range uplinks {
+		claims[u] = 2 // a pod resolving to an uplink is always a conflict
+	}
+	for _, c := range out {
+		claims[c.iface.Name]++
+	}
+	kept := out[:0]
+	for _, c := range out {
+		if claims[c.iface.Name] > 1 {
+			r.Log.Error("interface claimed twice; left to the standing drop", "pod", podRef(c.pod), "interface", c.iface.Name)
+			delete(r.ifaces, string(c.pod.UID))
+			continue
+		}
+		kept = append(kept, c)
+	}
+	return kept, pending
+}
+
+// resolve returns the pod's interface, re-resolving when the cached one is
+// gone or its name now belongs to another link.
+func (r *Reconciler) resolve(ctx context.Context, pod *corev1.Pod) (Interface, error) {
+	uid := string(pod.UID)
+	if i, ok := r.ifaces[uid]; ok && r.Resolver.Valid(i) {
+		return i, nil
+	}
+	delete(r.ifaces, uid)
+	i, err := r.Resolver.Resolve(ctx, pod)
+	if err != nil {
+		return Interface{}, err
+	}
+	r.ifaces[uid] = i
+	return i, nil
+}
+
+// apply commits the change, checks the node's connectivity, and undoes the
+// change if it broke a node that was healthy before it.
+func (r *Reconciler) apply(ctx context.Context, cur enforce.Current, to enforce.Elements) error {
+	pre := r.Health.Check(ctx)
+	if pre != nil {
+		r.Log.Warn("node connectivity already failing before the change; applying without rollback guard", "err", pre)
+	}
+	if err := r.Table.Apply(cur, to); err != nil {
+		return fmt.Errorf("applying the rule set (nothing changed): %w", err)
+	}
+	if pre != nil {
+		return nil
+	}
+	post := r.Health.Check(ctx)
+	if post == nil {
+		return nil
+	}
+	r.Log.Error("node connectivity lost after the change; rolling back", "err", post)
+	if err := r.rollback(cur); err != nil {
+		r.Log.Error("rollback failed", "err", err)
+		return fmt.Errorf("%w: %v (rollback also failed: %v)", ErrRolledBack, post, err)
+	}
+	if r.backoff == 0 {
+		r.backoff = 10 * time.Second
+	} else if r.backoff < 5*time.Minute {
+		r.backoff *= 2
+	}
+	now := time.Now
+	if r.Now != nil {
+		now = r.Now
+	}
+	r.holdUntil = now().Add(r.backoff)
+	return fmt.Errorf("%w: %v", ErrRolledBack, post)
+}
+
+// rollback returns the table to prev, in one transaction. A table that did
+// not exist is deleted. A table of another shape cannot be restored as it
+// was, and restoring its shape with no elements would drop the uplink, so it
+// is deleted too: node connectivity wins over enforcement here, because a
+// node cut off from its API server loses every pod on it (P0.4 trap 3).
+func (r *Reconciler) rollback(prev enforce.Current) error {
+	if !prev.Exists || !prev.Current {
+		r.Log.Error("rollback deletes the rule set: there is no earlier state to restore")
+		return r.Table.Delete()
+	}
+	now, err := r.Table.Read()
+	if err != nil {
+		return err
+	}
+	return r.Table.Apply(now, prev.Elements)
+}
+
+func podRef(p *corev1.Pod) string { return p.Namespace + "/" + p.Name }

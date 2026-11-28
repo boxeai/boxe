@@ -1,0 +1,545 @@
+//go:build e2e
+
+// P1.6 end-to-end: the P0.4 confinement checks against boxe-node on the kind
+// cluster, from a Kata Guest and from containers nested in a Guest's dockerd,
+// plus the agent's own lifecycle (restart, deletion, recycled interface
+// names, warm pools, kube-proxy and kindnet restarts).
+//
+// Run with `make e2e` (needs the boxe kind cluster, Kata and agent-sandbox,
+// and boxe-node deployed: make images && kubectl apply -f deploy/boxe/boxe-node.yaml).
+// The test switches boxe-node to its stand-in listeners for its duration.
+package e2e
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	ctx      = "kind-boxe"
+	ns       = "boxe-e2e-node"
+	node     = "boxe-worker"
+	other    = "boxe-control-plane"
+	apiSvc   = "10.96.0.1"
+	dnsSvc   = "10.96.0.10"
+	agentDS  = "boxe-node"
+	agentNS  = "boxe-system"
+	spikeBin = "/usr/local/bin/boxe-e2e-spike"
+)
+
+var root = func() string {
+	_, f, _, _ := runtime.Caller(0)
+	return filepath.Join(filepath.Dir(f), "..", "..")
+}()
+
+func dockerEnv(t *testing.T) []string {
+	t.Helper()
+	out, err := exec.Command(filepath.Join(root, "hack", "env.sh")).Output()
+	if err != nil {
+		t.Fatalf("hack/env.sh: %v", err)
+	}
+	return append(os.Environ(), strings.TrimPrefix(strings.TrimSpace(string(out)), "export "))
+}
+
+type env struct {
+	t   *testing.T
+	env []string
+}
+
+func (e *env) run(stdin []byte, name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	cmd.Env = e.env
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func (e *env) must(stdin []byte, name string, args ...string) string {
+	e.t.Helper()
+	out, err := e.run(stdin, name, args...)
+	if err != nil {
+		e.t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
+	}
+	return out
+}
+
+func (e *env) kubectl(args ...string) (string, error) {
+	return e.run(nil, "kubectl", append([]string{"--context", ctx}, args...)...)
+}
+
+func (e *env) mustKubectl(args ...string) string {
+	e.t.Helper()
+	return e.must(nil, "kubectl", append([]string{"--context", ctx}, args...)...)
+}
+
+func (e *env) onNode(n string, script string) (string, error) {
+	return e.run(nil, "docker", "exec", n, "sh", "-c", script)
+}
+
+func (e *env) mustOnNode(n string, script string) string {
+	e.t.Helper()
+	return e.must(nil, "docker", "exec", n, "sh", "-c", script)
+}
+
+func (e *env) jsonpath(kind, name, namespace, path string) string {
+	args := []string{"get", kind, name, "-o", "jsonpath=" + path}
+	if namespace != "" {
+		args = append([]string{"-n", namespace}, args...)
+	}
+	out, _ := e.kubectl(args...)
+	return strings.TrimSpace(out)
+}
+
+func eventually(t *testing.T, what string, timeout time.Duration, f func() (bool, string)) string {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	var last string
+	for time.Now().Before(deadline) {
+		ok, s := f()
+		if ok {
+			return s
+		}
+		last = s
+		time.Sleep(time.Second)
+	}
+	t.Fatalf("timed out waiting for %s; last: %s", what, last)
+	return ""
+}
+
+func (e *env) waitPodReady(namespace, name string, timeout time.Duration) {
+	e.t.Helper()
+	eventually(e.t, namespace+"/"+name+" ready", timeout, func() (bool, string) {
+		out, _ := e.kubectl("-n", namespace, "get", "pod", name, "-o",
+			`jsonpath={.status.conditions[?(@.type=="Ready")].status}`)
+		return strings.TrimSpace(out) == "True", out
+	})
+}
+
+// table returns the boxe table as `nft list` prints it on the sandbox node.
+func (e *env) table() string {
+	e.t.Helper()
+	return e.mustOnNode(node, "nft list table inet boxe")
+}
+
+var counterRE = regexp.MustCompile(`counter packets (\d+) bytes \d+ drop comment "([^"]+)"`)
+
+func (e *env) counters() map[string]int {
+	e.t.Helper()
+	out := map[string]int{}
+	for _, m := range counterRE.FindAllStringSubmatch(e.table(), -1) {
+		n, _ := strconv.Atoi(m[1])
+		out[m[2]] = n
+	}
+	return out
+}
+
+// elements returns the element lines of the table's sets and maps, which is
+// its whole state (the chains are fixed).
+func (e *env) elements() string {
+	e.t.Helper()
+	var keep []string
+	in := false
+	for _, l := range strings.Split(e.table(), "\n") {
+		l = strings.TrimSpace(l)
+		switch {
+		case strings.HasPrefix(l, "elements = {"):
+			in = true
+		case strings.HasPrefix(l, "chain "):
+			in = false
+		}
+		if in {
+			keep = append(keep, l)
+		}
+		if in && strings.HasSuffix(l, "}") {
+			in = false
+		}
+	}
+	return strings.Join(keep, "\n")
+}
+
+// hostIface finds a pod's host-side interface from the node's routes (test
+// side only; the agent resolves it generically).
+func (e *env) hostIface(podIP string) string {
+	e.t.Helper()
+	out := e.mustOnNode(node, "ip -o route get "+podIP)
+	f := strings.Fields(out)
+	for i := range f {
+		if f[i] == "dev" && i+1 < len(f) {
+			return f[i+1]
+		}
+	}
+	e.t.Fatalf("no dev in %q", out)
+	return ""
+}
+
+func (e *env) waitRegistered(podIP, podUID string) string {
+	e.t.Helper()
+	iface := e.hostIface(podIP)
+	want := fmt.Sprintf(`"%s" comment "%s" : %s`, iface, podUID, podIP)
+	eventually(e.t, "registration of "+iface, 60*time.Second, func() (bool, string) {
+		return strings.Contains(e.table(), want), want
+	})
+	return iface
+}
+
+func (e *env) guestTest(t *testing.T, namespace, pod, container string, prefix ...string) {
+	t.Helper()
+	outsiderIP := e.jsonpath("pod", "outsider", ns, "{.status.podIP}")
+	nodeIP := e.jsonpath("node", node, "", `{.status.addresses[?(@.type=="InternalIP")].address}`)
+	args := []string{"-n", namespace, "exec", pod, "-c", container, "--"}
+	args = append(args, prefix...)
+	args = append(args, "python3", "/t/guest_test.py", nodeIP, apiSvc, outsiderIP, dnsSvc)
+	before := e.counters()
+	out, _ := e.kubectl(args...)
+	t.Logf("guest_test.py in %s/%s %v:\n%s", namespace, pod, prefix, out)
+	if !strings.Contains(out, "SUMMARY 13/13 passed") {
+		t.Fatalf("guest checks failed")
+	}
+	after := e.counters()
+	for _, c := range []string{"spoofed source", "sandbox non-tcp, non-dns"} {
+		if after[c] <= before[c] {
+			t.Errorf("counter %q did not increase (%d -> %d)", c, before[c], after[c])
+		}
+	}
+	// IPv6: counted only if the Guest has IPv6 on eth0 at all.
+	t.Logf("counter sandbox ipv6: %d -> %d", before["sandbox ipv6"], after["sandbox ipv6"])
+}
+
+func (e *env) noEgress(t *testing.T, pod string) {
+	t.Helper()
+	out, _ := e.kubectl("-n", ns, "exec", pod, "--", "python3", "/t/no_egress.py", apiSvc, dnsSvc)
+	t.Logf("no_egress.py in %s:\n%s", pod, out)
+	if !strings.Contains(out, "SUMMARY 4/4 passed") {
+		t.Fatalf("%s has egress", pod)
+	}
+}
+
+func TestNodeAgent(t *testing.T) {
+	e := &env{t: t, env: dockerEnv(t)}
+
+	// The agent must be running on the node.
+	e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=60s")
+
+	// Switch the agent to its stand-in listeners; restore on exit.
+	origArgs := e.jsonpath("ds", agentDS, agentNS, "{.spec.template.spec.containers[0].args}")
+	if !strings.Contains(origArgs, "-standin-listeners") {
+		e.mustKubectl("-n", agentNS, "patch", "ds", agentDS, "--type=json", "-p",
+			`[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"-standin-listeners"}]`)
+		t.Cleanup(func() {
+			out, _ := e.kubectl("-n", agentNS, "get", "ds", agentDS, "-o", "jsonpath={.spec.template.spec.containers[0].args}")
+			var args []string
+			if err := json.Unmarshal([]byte(out), &args); err != nil {
+				t.Errorf("reading boxe-node args to restore them: %v", err)
+				return
+			}
+			idx := slices.Index(args, "-standin-listeners")
+			if idx < 0 {
+				return
+			}
+			_, _ = e.kubectl("-n", agentNS, "patch", "ds", agentDS, "--type=json", "-p",
+				fmt.Sprintf(`[{"op":"remove","path":"/spec/template/spec/containers/0/args/%d"}]`, idx))
+		})
+		e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=90s")
+	}
+
+	// The spike's dial client stands in for ingress delivery.
+	bin := filepath.Join(t.TempDir(), "spike")
+	build := exec.Command("go", "build", "-o", bin, "./hack/enforce-spike/spike")
+	build.Dir = root
+	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building the spike client: %v %s", err, out)
+	}
+	spike, _ := os.ReadFile(bin)
+	e.must(spike, "docker", "exec", "-i", node, "sh", "-c", "cat > "+spikeBin+" && chmod +x "+spikeBin)
+
+	// Workloads.
+	_, _ = e.kubectl("delete", "ns", ns, "--wait=true", "--timeout=120s")
+	e.mustKubectl("create", "ns", ns)
+	if os.Getenv("BOXE_E2E_KEEP") == "" {
+		t.Cleanup(func() {
+			_, _ = e.kubectl("delete", "ns", ns, "--wait=false")
+			_, _ = e.kubectl("-n", "kube-system", "delete", "pod", "boxe-e2e-exempt", "--wait=false")
+			_, _ = e.onNode(node, "rm -f "+spikeBin)
+		})
+	}
+	td := filepath.Join(root, "test", "e2e", "testdata")
+	e.mustKubectl("-n", ns, "create", "configmap", "guest-test",
+		"--from-file="+filepath.Join(root, "hack", "enforce-spike", "guest_test.py"),
+		"--from-file="+filepath.Join(td, "no_egress.py"))
+	e.mustKubectl("apply", "-f", filepath.Join(td, "others.yaml"))
+	e.mustKubectl("apply", "-f", filepath.Join(td, "sandboxes.yaml"))
+	for _, p := range [][2]string{{ns, "outsider"}, {ns, "unregistered"}, {"kube-system", "boxe-e2e-exempt"}} {
+		e.waitPodReady(p[0], p[1], 3*time.Minute)
+	}
+	for _, p := range []string{"sbx-a", "sbx-docker"} {
+		eventually(t, "pod "+p, 2*time.Minute, func() (bool, string) {
+			_, err := e.kubectl("-n", ns, "get", "pod", p)
+			return err == nil, ""
+		})
+		e.waitPodReady(ns, p, 4*time.Minute)
+	}
+	sbxIP := e.jsonpath("pod", "sbx-a", ns, "{.status.podIP}")
+	sbxUID := e.jsonpath("pod", "sbx-a", ns, "{.metadata.uid}")
+	sbxIface := e.waitRegistered(sbxIP, sbxUID)
+	dockerIP := e.jsonpath("pod", "sbx-docker", ns, "{.status.podIP}")
+	e.waitRegistered(dockerIP, e.jsonpath("pod", "sbx-docker", ns, "{.metadata.uid}"))
+	t.Logf("sbx-a %s on %s", sbxIP, sbxIface)
+
+	t.Run("guest", func(t *testing.T) { e.guestTest(t, ns, "sbx-a", "c") })
+
+	t.Run("nested-docker", func(t *testing.T) {
+		eventually(t, "dockerd in the Guest", 2*time.Minute, func() (bool, string) {
+			out, err := e.kubectl("-n", ns, "exec", "sbx-docker", "--", "docker", "info", "--format", "{{.ServerVersion}}")
+			return err == nil, out
+		})
+		// The Guest has no egress to pull with: load the image from the node.
+		img, err := e.run(nil, "sh", "-c", fmt.Sprintf(
+			"docker pull -q --platform linux/%s python:3.13-alpine >/dev/null && docker save python:3.13-alpine | "+
+				"kubectl --context %s -n %s exec -i sbx-docker -- docker load", runtime.GOARCH, ctx, ns))
+		if err != nil {
+			t.Fatalf("loading the image into the Guest: %v %s", err, img)
+		}
+		e.guestTest(t, ns, "sbx-docker", "docker", "docker", "run", "--rm", "-v", "/t:/t", "python:3.13-alpine")
+		e.guestTest(t, ns, "sbx-docker", "docker", "docker", "run", "--rm", "--network", "host", "-v", "/t:/t", "python:3.13-alpine")
+	})
+
+	t.Run("unregistered-pod-has-no-connectivity", func(t *testing.T) {
+		before := e.counters()["unregistered pod interface"]
+		e.noEgress(t, "unregistered")
+		if after := e.counters()["unregistered pod interface"]; after <= before {
+			t.Errorf("standing drop counter did not increase (%d -> %d)", before, after)
+		}
+	})
+
+	exemptWorks := func(t *testing.T) {
+		t.Helper()
+		py, _ := os.ReadFile(filepath.Join(td, "exempt.py"))
+		out := e.must(py, "kubectl", "--context", ctx, "-n", "kube-system", "exec", "-i", "boxe-e2e-exempt", "--", "python3", "-", apiSvc)
+		if !strings.Contains(out, "EXEMPT OK") {
+			t.Fatalf("exempt pod lost connectivity:\n%s", out)
+		}
+	}
+	t.Run("exempt-system-pod-works", exemptWorks)
+
+	t.Run("inbound", func(t *testing.T) {
+		before := e.counters()
+		target := sbxIP + ":8080"
+		// The marker is built at run time: Python prints the -c source in tracebacks.
+		py := fmt.Sprintf("import socket; s=socket.socket(); s.settimeout(3); s.connect(('%s', 8080)); print('CONN'+'ECTED')", sbxIP)
+		if out, _ := e.kubectl("-n", ns, "exec", "outsider", "--", "python3", "-c", py); strings.Contains(out, "CONNECTED") {
+			t.Errorf("pod on another node reached the Sandbox: %s", out)
+		} else {
+			t.Logf("outsider pod: %s", strings.TrimSpace(out))
+		}
+		if out, err := e.onNode(other, "curl -sS -m 3 http://"+target); err == nil {
+			t.Errorf("another node's host reached the Sandbox: %s", out)
+		}
+		if out, err := e.onNode(node, "curl -sS -m 3 http://"+target); err == nil {
+			t.Errorf("same node, unmarked, reached the Sandbox: %s", out)
+		}
+		out, err := e.onNode(node, spikeBin+" dial -mark 0xb0e "+target)
+		if err != nil || !strings.Contains(out, "dial ok") {
+			t.Errorf("same node with the ingress-delivery mark: %v %s", err, out)
+		}
+		after := e.counters()
+		for _, c := range []string{"forward to sandbox", "node to sandbox"} {
+			if after[c] <= before[c] {
+				t.Errorf("counter %q did not increase (%d -> %d)", c, before[c], after[c])
+			}
+		}
+	})
+
+	t.Run("kube-proxy-and-kindnet-restart", func(t *testing.T) {
+		before := e.elements()
+		for _, app := range []string{"k8s-app=kube-proxy", "app=kindnet"} {
+			name := strings.TrimSpace(e.mustKubectl("-n", "kube-system", "get", "pod", "-l", app,
+				"--field-selector", "spec.nodeName="+node, "-o", "jsonpath={.items[0].metadata.name}"))
+			e.mustKubectl("-n", "kube-system", "delete", "pod", name, "--wait=true")
+		}
+		for _, app := range []string{"k8s-app=kube-proxy", "app=kindnet"} {
+			eventually(t, app+" back", 2*time.Minute, func() (bool, string) {
+				out, _ := e.kubectl("-n", "kube-system", "get", "pod", "-l", app, "--field-selector", "spec.nodeName="+node,
+					"-o", `jsonpath={.items[0].status.conditions[?(@.type=="Ready")].status}`)
+				return strings.TrimSpace(out) == "True", out
+			})
+		}
+		time.Sleep(5 * time.Second)
+		if after := e.elements(); after != before {
+			t.Errorf("rule set changed across the restarts:\n%s\n---\n%s", before, after)
+		}
+		exemptWorks(t)
+		e.guestTest(t, ns, "sbx-a", "c")
+	})
+
+	t.Run("agent-restart-keeps-enforcing", func(t *testing.T) {
+		before := e.elements()
+		old := strings.TrimSpace(e.mustKubectl("-n", agentNS, "get", "pod", "-l", "app.kubernetes.io/name=boxe-node",
+			"--field-selector", "spec.nodeName="+node, "-o", "jsonpath={.items[0].metadata.name}"))
+		e.mustKubectl("-n", agentNS, "delete", "pod", old, "--wait=false")
+
+		// While the agent is gone or starting, the table never changes, and
+		// the Guest's connections are refused (its listener is gone) rather
+		// than reaching anything.
+		sawDown := false
+		deadline := time.Now().Add(2 * time.Minute)
+		var newPod string
+		for time.Now().Before(deadline) {
+			if got := e.elements(); got != before {
+				t.Fatalf("rule set changed during the restart:\n%s", got)
+			}
+			out, _ := e.kubectl("-n", ns, "exec", "sbx-a", "--", "python3", "-c",
+				"import socket; s=socket.socket(); s.settimeout(3)\ntry:\n s.connect(('1.1.1.1',443)); print('GOT', s.recv(100))\nexcept Exception as e: print('ERR', e)")
+			out = strings.TrimSpace(out)
+			switch {
+			case strings.Contains(out, "Connection refused"):
+				sawDown = true
+			case strings.Contains(out, "SPIKE origdst=1.1.1.1:443"):
+			default:
+				t.Fatalf("Guest connection during restart: %q", out)
+			}
+			p, _ := e.kubectl("-n", agentNS, "get", "pod", "-l", "app.kubernetes.io/name=boxe-node",
+				"--field-selector", "spec.nodeName="+node, "-o",
+				`jsonpath={range .items[?(@.status.phase=="Running")]}{.metadata.name}{" "}{end}`)
+			for _, n := range strings.Fields(p) {
+				if n != old {
+					newPod = n
+				}
+			}
+			if newPod != "" && strings.Contains(out, "SPIKE") {
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		if newPod == "" {
+			t.Fatal("agent did not come back")
+		}
+		t.Logf("saw the listener down during the restart: %v", sawDown)
+		time.Sleep(3 * time.Second)
+		if after := e.elements(); after != before {
+			t.Errorf("rule set after restart differs:\n%s\n---\n%s", before, after)
+		}
+		logs := e.mustKubectl("-n", agentNS, "logs", newPod)
+		if strings.Contains(logs, "rule set applied") {
+			t.Errorf("restarted agent re-applied the rule set:\n%s", logs)
+		}
+		if !strings.Contains(logs, "recovered registration") {
+			t.Errorf("restarted agent did not recover registrations:\n%s", logs)
+		}
+		e.guestTest(t, ns, "sbx-a", "c")
+	})
+
+	t.Run("unclaimed-warm-pool-pod-has-no-egress", func(t *testing.T) {
+		e.mustKubectl("apply", "-f", filepath.Join(td, "warmpool.yaml"))
+		var warm string
+		eventually(t, "warm pool pod", 2*time.Minute, func() (bool, string) {
+			out, _ := e.kubectl("-n", ns, "get", "pod", "-l", "agents.x-k8s.io/warm-pool-sandbox", "-o", "jsonpath={.items[0].metadata.name}")
+			warm = strings.TrimSpace(out)
+			return warm != "", out
+		})
+		e.waitPodReady(ns, warm, 4*time.Minute)
+		warmIP := e.jsonpath("pod", warm, ns, "{.status.podIP}")
+		warmIface := e.hostIface(warmIP)
+		time.Sleep(3 * time.Second)
+		if strings.Contains(e.table(), `"`+warmIface+`"`) {
+			t.Fatalf("unclaimed warm pod %s registered:\n%s", warmIface, e.elements())
+		}
+		e.noEgress(t, warm)
+
+		// Claiming it registers it in place.
+		e.mustKubectl("apply", "-f", filepath.Join(td, "claim.yaml"))
+		eventually(t, "claim adoption", 2*time.Minute, func() (bool, string) {
+			out := e.jsonpath("pod", warm, ns, "{.metadata.labels.agents\\.x-k8s\\.io/claim-uid}")
+			return out != "", out
+		})
+		e.waitRegistered(warmIP, e.jsonpath("pod", warm, ns, "{.metadata.uid}"))
+		out, _ := e.kubectl("-n", ns, "exec", warm, "--", "python3", "-c",
+			"import socket; s=socket.create_connection(('1.1.1.1',443),3); print(s.recv(100))")
+		if !strings.Contains(out, "SPIKE origdst=1.1.1.1:443") {
+			t.Errorf("claimed Sandbox not redirected: %s", out)
+		}
+	})
+
+	t.Run("sandbox-deletion-removes-rules-and-listeners", func(t *testing.T) {
+		table := e.table()
+		m := regexp.MustCompile(`"`+sbxIface+`" : (\d+)`).FindAllStringSubmatch(table, -1)
+		if len(m) != 2 {
+			t.Fatalf("ports of %s not found", sbxIface)
+		}
+		ports := []string{m[0][1], m[1][1]}
+		listening := func() string {
+			out, _ := e.onNode(node, "ss -Hltnu")
+			var open []string
+			for _, p := range ports {
+				if strings.Contains(out, ":"+p+" ") {
+					open = append(open, p)
+				}
+			}
+			return strings.Join(open, ",")
+		}
+		if listening() == "" {
+			t.Fatalf("stand-in listeners on %v not open", ports)
+		}
+		e.mustKubectl("-n", ns, "delete", "sandbox", "sbx-a", "--wait=false")
+		eventually(t, "rules for "+sbxIface+" removed", time.Minute, func() (bool, string) {
+			tb := e.table()
+			return !strings.Contains(tb, `"`+sbxIface+`"`) && !strings.Contains(tb, sbxUID), tb
+		})
+		eventually(t, "listeners closed", 30*time.Second, func() (bool, string) {
+			l := listening()
+			return l == "", l
+		})
+	})
+
+	t.Run("recycled-interface-name-gets-no-stale-rule", func(t *testing.T) {
+		// Wait for the old veth to be gone, then create a new link with the
+		// same name and the old pod's address, the way a CNI reusing the
+		// name and IP would. The agent must not register it, and its
+		// traffic must hit the standing drop.
+		eventually(t, "old veth gone", 2*time.Minute, func() (bool, string) {
+			_, err := e.onNode(node, "ip link show "+sbxIface)
+			return err != nil, ""
+		})
+		script := fmt.Sprintf(`set -e
+ip netns add boxe-recycle
+ip link add %[1]s type veth peer name eth0 netns boxe-recycle
+ip link set %[1]s up
+ip -n boxe-recycle addr add %[2]s/32 dev eth0
+ip -n boxe-recycle link set eth0 up
+ip -n boxe-recycle link set lo up
+ip -n boxe-recycle route add 169.254.1.1 dev eth0
+ip -n boxe-recycle route add default via 169.254.1.1 dev eth0
+`, sbxIface, sbxIP)
+		t.Cleanup(func() {
+			_, _ = e.onNode(node, "ip link del "+sbxIface+" 2>/dev/null; ip netns del boxe-recycle 2>/dev/null")
+		})
+		e.mustOnNode(node, script)
+		before := e.counters()["unregistered pod interface"]
+		_, _ = e.onNode(node, "ip netns exec boxe-recycle curl -sS -m 3 http://1.1.1.1/ ; ip netns exec boxe-recycle curl -sS -m 3 http://"+apiSvc+"/")
+		time.Sleep(35 * time.Second) // a full resync
+		if tb := e.table(); strings.Contains(tb, `"`+sbxIface+`"`) {
+			t.Fatalf("recycled interface %s has rules:\n%s", sbxIface, e.elements())
+		}
+		if after := e.counters()["unregistered pod interface"]; after <= before {
+			t.Errorf("recycled interface's traffic did not hit the standing drop (%d -> %d)", before, after)
+		}
+	})
+
+	nodes := e.mustKubectl("get", "nodes")
+	if strings.Contains(nodes, "NotReady") {
+		t.Errorf("a node went NotReady:\n%s", nodes)
+	}
+}

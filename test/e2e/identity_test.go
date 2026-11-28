@@ -30,8 +30,8 @@ import (
 )
 
 const (
-	ctx       = "kind-boxe"
-	ns        = "boxe-p14-test"
+	idCtx     = "kind-boxe"
+	idNS      = "boxe-p14-test"
 	idA       = "spiffe://boxe.local/ns/boxe-p14-test/sa/peer-a"
 	idB       = "spiffe://boxe.local/ns/boxe-p14-test/sa/peer-b"
 	idC       = "spiffe://boxe.local/ns/boxe-p14-test/sa/intruder"
@@ -60,7 +60,7 @@ func run(t *testing.T, name string, args ...string) string {
 
 func kubectl(t *testing.T, args ...string) string {
 	t.Helper()
-	return run(t, "kubectl", append([]string{"--context", ctx}, args...)...)
+	return run(t, "kubectl", append([]string{"--context", idCtx}, args...)...)
 }
 
 type event struct {
@@ -81,7 +81,7 @@ type event struct {
 
 func logs(t *testing.T, deploy string) []event {
 	t.Helper()
-	out := kubectl(t, "-n", ns, "logs", "deploy/"+deploy, "--tail=-1")
+	out := kubectl(t, "-n", idNS, "logs", "deploy/"+deploy, "--tail=-1")
 	var evs []event
 	sc := bufio.NewScanner(strings.NewReader(out))
 	for sc.Scan() {
@@ -103,7 +103,7 @@ func has(evs []event, f func(event) bool) bool {
 }
 
 // eventually polls cond until it holds or timeout passes.
-func eventually(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+func idEventually(t *testing.T, timeout time.Duration, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for !cond() {
@@ -140,29 +140,29 @@ kind load docker-image boxe/e2e-peer:dev --name boxe >/dev/null`, bin))
 
 	t.Cleanup(func() {
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
-			kubectl(t, "delete", "namespace", ns, "--wait=false")
+			kubectl(t, "delete", "namespace", idNS, "--wait=false")
 		}
 	})
 	kubectl(t, "apply", "-f", filepath.Join(root, "test/e2e/identity/manifest.yaml"))
 	for _, d := range []string{"peer-a", "peer-b", "peer-c"} {
-		kubectl(t, "-n", ns, "rollout", "status", "deploy/"+d, "--timeout=120s")
+		kubectl(t, "-n", idNS, "rollout", "status", "deploy/"+d, "--timeout=120s")
 	}
 
 	// A and B authenticate each other.
-	eventually(t, 90*time.Second, "A calls B and sees B's ID", func() bool {
+	idEventually(t, 90*time.Second, "A calls B and sees B's ID", func() bool {
 		return has(logs(t, "peer-a"), func(e event) bool { return e.Event == "call_ok" && e.PeerID == idB })
 	})
-	eventually(t, 90*time.Second, "B calls A and sees A's ID", func() bool {
+	idEventually(t, 90*time.Second, "B calls A and sees A's ID", func() bool {
 		return has(logs(t, "peer-b"), func(e event) bool { return e.Event == "call_ok" && e.PeerID == idA })
 	})
-	eventually(t, 30*time.Second, "A served B and B served A, each seeing the other's ID", func() bool {
+	idEventually(t, 30*time.Second, "A served B and B served A, each seeing the other's ID", func() bool {
 		return has(logs(t, "peer-a"), func(e event) bool { return e.Event == "served" && e.ClientID == idB }) &&
 			has(logs(t, "peer-b"), func(e event) bool { return e.Event == "served" && e.ClientID == idA })
 	})
 
 	// The certificate's pod identity extension names the caller's node.
 	nodeUID := kubectl(t, "get", "node", "boxe-worker2", "-o", "jsonpath={.metadata.uid}")
-	eventually(t, 30*time.Second, "A's certificate tells B that A runs on boxe-worker2 (node UID "+nodeUID+")", func() bool {
+	idEventually(t, 30*time.Second, "A's certificate tells B that A runs on boxe-worker2 (node UID "+nodeUID+")", func() bool {
 		return has(logs(t, "peer-b"), func(e event) bool {
 			return e.Event == "served" && e.ClientID == idA && e.ClientNode == "boxe-worker2" && e.ClientNodeID == nodeUID
 		})
@@ -170,8 +170,8 @@ kind load docker-image boxe/e2e-peer:dev --name boxe >/dev/null`, bin))
 
 	// A Sandbox's pod never gets a component certificate.
 	kubectl(t, "apply", "-f", filepath.Join(root, "test/e2e/identity/sandbox.yaml"))
-	eventually(t, 90*time.Second, "the Sandbox pod's PodCertificateRequest is Denied with reason SandboxPod", func() bool {
-		out := kubectl(t, "-n", ns, "get", "podcertificaterequests", "-o",
+	idEventually(t, 90*time.Second, "the Sandbox pod's PodCertificateRequest is Denied with reason SandboxPod", func() bool {
+		out := kubectl(t, "-n", idNS, "get", "podcertificaterequests", "-o",
 			`jsonpath={range .items[?(@.spec.podName=="wants-component-cert")]}{.status.conditions[0].type}/{.status.conditions[0].reason}/{.status.certificateChain}{"\n"}{end}`)
 		lines := strings.Fields(out)
 		for _, l := range lines {
@@ -181,22 +181,22 @@ kind load docker-image boxe/e2e-peer:dev --name boxe >/dev/null`, bin))
 		}
 		return len(lines) > 0
 	})
-	if phase := kubectl(t, "-n", ns, "get", "pod", "wants-component-cert", "-o", "jsonpath={.status.phase}"); phase == "Running" {
+	if phase := kubectl(t, "-n", idNS, "get", "pod", "wants-component-cert", "-o", "jsonpath={.status.phase}"); phase == "Running" {
 		t.Fatalf("Sandbox pod is running")
 	}
 
 	// C, another service account, is refused as a client by A and B...
-	eventually(t, 60*time.Second, "C's calls to A and B fail", func() bool {
+	idEventually(t, 60*time.Second, "C's calls to A and B fail", func() bool {
 		c := logs(t, "peer-c")
 		return has(c, func(e event) bool { return e.Event == "call_failed" && strings.HasPrefix(e.Target, "peer-a") }) &&
 			has(c, func(e event) bool { return e.Event == "call_failed" && strings.HasPrefix(e.Target, "peer-b") })
 	})
-	eventually(t, 30*time.Second, "A and B log refusing C's handshake", func() bool {
+	idEventually(t, 30*time.Second, "A and B log refusing C's handshake", func() bool {
 		refusedC := func(e event) bool { return e.Event == "refused" && strings.Contains(e.Err, idC) }
 		return has(logs(t, "peer-a"), refusedC) && has(logs(t, "peer-b"), refusedC)
 	})
 	// ...and as a server by A, which dials C's address expecting B.
-	eventually(t, 30*time.Second, "A refuses C answering in place of B", func() bool {
+	idEventually(t, 30*time.Second, "A refuses C answering in place of B", func() bool {
 		return has(logs(t, "peer-a"), func(e event) bool {
 			return e.Event == "call_failed" && strings.HasPrefix(e.Target, "peer-c") && strings.Contains(e.Err, idC+" is not authorized")
 		})
@@ -228,7 +228,7 @@ kind load docker-image boxe/e2e-peer:dev --name boxe >/dev/null`, bin))
 	}
 	t.Logf("initial serials: %v; waiting for rotation (about 10 minutes)", firstSerial)
 	newSerial := map[string]string{}
-	eventually(t, 16*time.Minute, "A and B load a new certificate without restarting", func() bool {
+	idEventually(t, 16*time.Minute, "A and B load a new certificate without restarting", func() bool {
 		for _, d := range []string{"peer-a", "peer-b"} {
 			for _, e := range logs(t, d) {
 				if e.Event == "rotated" && e.Serial != firstSerial[d] {
@@ -239,7 +239,7 @@ kind load docker-image boxe/e2e-peer:dev --name boxe >/dev/null`, bin))
 		return newSerial["peer-a"] != "" && newSerial["peer-b"] != ""
 	})
 	t.Logf("rotated serials: %v", newSerial)
-	eventually(t, 60*time.Second, "A and B authenticate each other with the rotated certificates", func() bool {
+	idEventually(t, 60*time.Second, "A and B authenticate each other with the rotated certificates", func() bool {
 		a, b := logs(t, "peer-a"), logs(t, "peer-b")
 		return has(a, func(e event) bool {
 			return e.Event == "call_ok" && e.PeerID == idB && e.MySerial == newSerial["peer-a"] && e.PeerSerial == newSerial["peer-b"]
@@ -247,7 +247,7 @@ kind load docker-image boxe/e2e-peer:dev --name boxe >/dev/null`, bin))
 			return e.Event == "call_ok" && e.PeerID == idA && e.MySerial == newSerial["peer-b"] && e.PeerSerial == newSerial["peer-a"]
 		})
 	})
-	restarts := kubectl(t, "-n", ns, "get", "pods", "-o", "jsonpath={range .items[*]}{.metadata.name}={.status.containerStatuses[0].restartCount} {end}")
+	restarts := kubectl(t, "-n", idNS, "get", "pods", "-o", "jsonpath={range .items[*]}{.metadata.name}={.status.containerStatuses[0].restartCount} {end}")
 	for _, f := range strings.Fields(restarts) {
 		if !strings.HasSuffix(f, "=0") {
 			t.Errorf("container restarted: %s", f)
