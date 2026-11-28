@@ -385,7 +385,7 @@ Residual risks, stated plainly:
 
 **Phase 1: host-level egress.** `boxe-node`, `boxe-identity` (certificates only), `boxe-egress` with host verdicts and MITM, the DNS relay, the `EgressPolicy` object, trust bundle delivery, decision logging.
 
-**Phase 2: routes and static credentials.** ate-gress's matching engine as a library, header replacement, the `k8s` provider, Audit mode, `boxectl`.
+**Phase 2: routes and static credentials.** ate-gress's matching engine (copied in), header replacement, the `k8s` provider, Audit mode, `boxectl`.
 
 **Phase 3: AWS.** Sandbox Tokens, the OIDC issuer, the `aws` provider, SigV4 re-signing with body buffering, tested against the simulator.
 
