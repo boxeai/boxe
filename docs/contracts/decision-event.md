@@ -20,7 +20,7 @@ Exactly one event per decision; no decision without an event.
 | Stage | Producer | Emitted for |
 |---|---|---|
 | `connect` | `ext_proc`; Envoy's access log on the `egress` listener when the `ext_proc` is unreachable | Every refused CONNECT ([tunnel to gateway](tunnel-to-gateway.md) steps 2–13, and the `503` Envoy returns without the `ext_proc`). An accepted CONNECT is not a destination decision and emits nothing (it is counted in metrics) |
-| `connection` | Envoy access log on the `mitm_listener` | Every passthrough connection allowed (at the moment it is allowed, not at close); every connection closed at chain selection (TLS with no or uncovered server name, unknown protocol) |
+| `connection` | Envoy access log on the `mitm_listener`, sent over gRPC (`tcp_grpc`) to `boxe-extproc`, which writes the event and names the rule from the logged policy key, server name and port | Every passthrough connection allowed (when its upstream connects, or at the end if it never did; not at close otherwise); every connection closed at chain selection (TLS with no or uncovered server name, unknown protocol) |
 | `request` | `ext_proc`; Envoy's access log when the `ext_proc` is unreachable | Every HTTP request on an inspected TLS or cleartext connection, allowed or denied, including WebSocket handshakes |
 | `dns` | DNS relay | Every query read from a Sandbox's relay listener, answered or refused. Datagrams and connections the listener drops as not the Sandbox's (wrong peer address or arrival interface, not redirected; [node listeners](node-listeners.md)) are not its queries and emit no event |
 
@@ -70,8 +70,8 @@ For `connect` refusals at steps 2–11 the certificate's claims are recorded und
 | `rule.type` | string | with `policy` | `https`, `http` or `tlsPassthrough` |
 | `rule.host` | string | with `policy` | The `hosts` entry that matched, as written (`*.github.com`) |
 | `policy.rejected` | boolean | when the host is denied because a policy is rejected | `true` |
-| `tunnel_id` | string | gateway stages | Gateway-generated identifier of the CONNECT stream, shared by all events inside one tunnel. Never taken from the Guest |
-| `request_id` | string | `request` | Gateway-generated per request. Never the Guest's `x-request-id` |
+| `tunnel_id` | string | gateway stages | Gateway-generated identifier of the CONNECT stream, shared by all events inside one tunnel: Envoy's stream ID of the CONNECT. Never taken from the Guest |
+| `request_id` | string | `request` | Gateway-generated per request: Envoy's stream ID of the inner request. Never the Guest's `x-request-id`, which the gateway drops |
 
 P1.3's decision function must return the policy, rule index, rule type and matched host entry with every allow, so these can be filled. For connection-stage events, which Envoy decides from the xDS-pushed server-name table, P1.9 must make the same identification available to the access log (for example through per-rule matcher actions or metadata).
 
@@ -121,7 +121,7 @@ A closed set, so it can be a metric label. Adding a reason is a contract change.
 | `sandbox_not_claimed` | connect | deny | Step 10 |
 | `binding_ambiguous` | connect | deny | Step 10 |
 | `claim_mismatch` | connect | deny | Step 11 |
-| `policy_unknown` | connect, request, dns | deny | The effective policy could not be determined. The relay answers `SERVFAIL` |
+| `policy_unknown` | connect, connection, request, dns | deny | The effective policy could not be determined. The relay answers `SERVFAIL` |
 | `extproc_unavailable` | connect, request | deny | Envoy could not reach the `ext_proc` or it timed out (emitted by Envoy's access log; `sandbox` omitted, `peer` set when known) |
 | `no_egress_policy` | connect, dns | deny | No Egress Policy selects the Sandbox. The relay answers `NXDOMAIN` |
 | `rule_matched` | connection, request | allow | A rule covers the host and port (and, from phase 2, the route) |

@@ -1,0 +1,191 @@
+package egress
+
+import (
+	"encoding/json"
+	"io"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/samueltorres/boxe/internal/policy"
+)
+
+// Reason is a decision event reason of the gateway stages
+// (docs/contracts/decision-event.md).
+type Reason string
+
+const (
+	ReasonConnectMalformed     Reason = "connect_malformed"
+	ReasonCertificateInvalid   Reason = "certificate_invalid"
+	ReasonIdentityStateUnknown Reason = "identity_state_unknown"
+	ReasonSandboxNotFound      Reason = "sandbox_not_found"
+	ReasonSandboxUIDMismatch   Reason = "sandbox_uid_mismatch"
+	ReasonPodNotFound          Reason = "pod_not_found"
+	ReasonPodUIDMismatch       Reason = "pod_uid_mismatch"
+	ReasonPodNotActive         Reason = "pod_not_active"
+	ReasonSandboxNotClaimed    Reason = "sandbox_not_claimed"
+	ReasonBindingAmbiguous     Reason = "binding_ambiguous"
+	ReasonClaimMismatch        Reason = "claim_mismatch"
+	ReasonPolicyUnknown        Reason = "policy_unknown"
+	ReasonNoEgressPolicy       Reason = "no_egress_policy"
+	ReasonRuleMatched          Reason = "rule_matched"
+	ReasonNotCovered           Reason = "not_covered"
+	ReasonPolicyRejected       Reason = "policy_rejected"
+	ReasonSNIMissing           Reason = "sni_missing"
+	ReasonProtocolUnsupported  Reason = "protocol_unsupported"
+	ReasonHostSNIMismatch      Reason = "host_sni_mismatch"
+	ReasonRequestMalformed     Reason = "request_malformed"
+)
+
+// Stages.
+const (
+	StageConnect    = "connect"
+	StageConnection = "connection"
+	StageRequest    = "request"
+)
+
+// Event is one decision event of a gateway stage, field for field as the
+// contract names them. Absent fields are omitted.
+type Event struct {
+	Time        string            `json:"time"`
+	Level       string            `json:"level"`
+	Msg         string            `json:"msg"`
+	Schema      int               `json:"schema"`
+	Component   string            `json:"component"`
+	Instance    string            `json:"instance"`
+	Stage       string            `json:"stage"`
+	Decision    string            `json:"decision"`
+	Reason      Reason            `json:"reason"`
+	Mode        string            `json:"mode"`
+	Sandbox     *EventSandbox     `json:"sandbox,omitempty"`
+	Peer        *EventPeer        `json:"peer,omitempty"`
+	Verdict     string            `json:"verdict,omitempty"`
+	Policy      *EventPolicy      `json:"policy,omitempty"`
+	Rule        *EventRule        `json:"rule,omitempty"`
+	TunnelID    string            `json:"tunnel_id,omitempty"`
+	RequestID   string            `json:"request_id,omitempty"`
+	Destination *EventDestination `json:"destination,omitempty"`
+	Request     *EventRequest     `json:"request,omitempty"`
+}
+
+// EventSandbox is an authenticated Sandbox. The CONNECT leg also hands it to
+// Envoy (filter state dev.boxe.sandbox, as this JSON) so the later stages
+// report the identity the tunnel was authenticated with.
+type EventSandbox struct {
+	SPIFFEID    string `json:"spiffe_id"`
+	Namespace   string `json:"namespace"`
+	Name        string `json:"name"`
+	SandboxName string `json:"sandbox_name"`
+	SandboxUID  string `json:"sandbox_uid"`
+	PodUID      string `json:"pod_uid"`
+	ClaimUID    string `json:"claim_uid,omitempty"`
+}
+
+// EventPeer is an unverified certificate's claims, for CONNECT refusals at
+// tunnel steps 2 to 11.
+type EventPeer struct {
+	URISAN     string `json:"uri_san,omitempty"`
+	CertSHA256 string `json:"cert_sha256,omitempty"`
+}
+
+// EventPolicy is the Egress Policy whose rule decided.
+type EventPolicy struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+	Rejected  bool   `json:"rejected,omitempty"`
+}
+
+// EventRule is the deciding rule.
+type EventRule struct {
+	Index int    `json:"index"`
+	Type  string `json:"type"`
+	Host  string `json:"host"`
+}
+
+// EventDestination is where the Guest was going.
+type EventDestination struct {
+	Authority string `json:"authority,omitempty"`
+	Host      string `json:"host,omitempty"`
+	Port      int    `json:"port,omitempty"`
+	SNI       string `json:"sni,omitempty"`
+	Transport string `json:"transport,omitempty"`
+}
+
+// EventRequest is one inner HTTP request. Path never has its query.
+type EventRequest struct {
+	Method        string `json:"method,omitempty"`
+	Path          string `json:"path,omitempty"`
+	PathTruncated bool   `json:"path_truncated,omitempty"`
+	QueryPresent  bool   `json:"query_present"`
+	Upgrade       string `json:"upgrade,omitempty"`
+}
+
+// Events writes decision events as JSON lines, one Write per event.
+type Events struct {
+	W        io.Writer
+	Instance string
+	Now      func() time.Time
+
+	mu sync.Mutex
+}
+
+func (e *Events) newEvent(stage, decision string, reason Reason) *Event {
+	return &Event{
+		Level: "INFO", Msg: "boxe.decision", Schema: 1, Component: "egress-gateway",
+		Instance: e.Instance, Stage: stage, Decision: decision, Reason: reason, Mode: "Enforce",
+	}
+}
+
+// Emit stamps the time and writes ev.
+func (e *Events) Emit(ev *Event) {
+	if e == nil || e.W == nil {
+		return
+	}
+	now := time.Now
+	if e.Now != nil {
+		now = e.Now
+	}
+	ev.Time = now().UTC().Format("2006-01-02T15:04:05.000Z07:00")
+	b, err := json.Marshal(ev)
+	if err != nil {
+		return
+	}
+	b = append(b, '\n')
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, _ = e.W.Write(b)
+}
+
+func (ev *Event) setRule(r *policy.RuleRef, rejected bool) {
+	if r == nil {
+		return
+	}
+	ev.Policy = &EventPolicy{Namespace: r.Policy.Namespace, Name: r.Policy.Name, Rejected: rejected}
+	ev.Rule = &EventRule{Index: r.Index, Type: string(r.Kind), Host: r.Host}
+}
+
+const (
+	maxName = 253
+	maxPath = 2048
+)
+
+// guestString makes a Guest-controlled string safe to log: invalid UTF-8
+// becomes U+FFFD and the result is cut to at most max bytes on a rune
+// boundary. It reports whether it cut.
+func guestString(s string, max int) (string, bool) {
+	s = strings.ToValidUTF8(s, "�")
+	if len(s) <= max {
+		return s, false
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut], true
+}
+
+func guestName(s string) string {
+	out, _ := guestString(s, maxName)
+	return out
+}

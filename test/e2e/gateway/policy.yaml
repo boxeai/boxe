@@ -1,0 +1,11 @@
+# EgressPolicy gw-a, as the test starts: one host of each verdict, plus a
+# real external host if the cluster has internet.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: gw-a, namespace: boxe-e2e-gateway}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: gw-a}}
+  rules:
+  - https: {hosts: [gw-https.boxe-e2e-gateway.svc.cluster.local, example.com]}
+  - tlsPassthrough: {hosts: [gw-pass.boxe-e2e-gateway.svc.cluster.local], ports: [443]}
+  - http: {hosts: [gw-plain.boxe-e2e-gateway.svc.cluster.local]}
