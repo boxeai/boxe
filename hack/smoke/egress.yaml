@@ -1,0 +1,38 @@
+# First full-path check: a Kata Sandbox whose traffic goes through boxe-node's
+# Tunnel and the real boxe-egress gateway to the internet. Run hack/smoke/run.sh.
+apiVersion: v1
+kind: Namespace
+metadata: {name: boxe-smoke}
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: smoke, namespace: boxe-smoke}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: smoke}}
+  rules:
+  - https: {hosts: [example.com]}
+  - tlsPassthrough: {hosts: [www.example.org], ports: [443]}
+---
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: smoke, namespace: boxe-smoke}
+spec:
+  podTemplate:
+    metadata:
+      labels: {boxe.dev/profile: smoke}
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      containers:
+      - name: main
+        image: curlimages/curl:8.17.0
+        command: [sleep, infinity]
+        resources: {limits: {memory: 512Mi}}
+        volumeMounts: [{name: trust, mountPath: /trust, readOnly: true}]
+      volumes:
+      - name: trust
+        projected:
+          sources:
+          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}

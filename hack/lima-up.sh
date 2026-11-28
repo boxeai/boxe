@@ -62,5 +62,9 @@ HUGEPAGES="${BOXE_LIMA_HUGEPAGES:-10240}"   # 10240 x 2 MB = 20 GiB, shared by a
 limactl shell "$NAME" sudo sh -c "echo vm.nr_hugepages=$HUGEPAGES > /etc/sysctl.d/90-boxe-hugepages.conf && sysctl -q -p /etc/sysctl.d/90-boxe-hugepages.conf"
 limactl shell "$NAME" grep -E 'HugePages_(Total|Free)' /proc/meminfo
 
+# kind nodes and the pods in them share the VM's inotify limits; the default of
+# 128 instances runs out (envoy --mode validate failed in P1.9). kind recommends these.
+limactl shell "$NAME" sudo sh -c 'printf "fs.inotify.max_user_instances=512\nfs.inotify.max_user_watches=524288\n" > /etc/sysctl.d/91-boxe-inotify.conf && sysctl -q -p /etc/sysctl.d/91-boxe-inotify.conf'
+
 limactl shell "$NAME" test -c /dev/kvm || { echo "/dev/kvm missing in VM $NAME" >&2; exit 1; }
 echo "Lima VM $NAME is running with /dev/kvm. Run: eval \"\$(hack/env.sh)\""

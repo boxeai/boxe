@@ -58,7 +58,7 @@ RAM snapshot and restore, reuse of a VM across Sandboxes, raw TCP and UDP egress
 | Component | Kind | Role |
 |---|---|---|
 | `boxe-node` | DaemonSet on sandbox nodes, privileged, host network | Programs nftables on each Sandbox's host-side interface. Runs the Tunnel and DNS relay for each Sandbox. Delivers ingress to Sandbox ports. Holds Sandbox Certificates in memory. |
-| `boxe-egress` | Deployment, 2+ replicas | Envoy, a Go `ext_proc`, a certificate minter, and an xDS server that pushes each policy's server-name table into Envoy's listener matcher (stock Envoy selects the TLS chain per Sandbox policy and server name; no dynamic module needed, P0.6). Authenticates each connection, applies the Egress Policy, terminates TLS, injects credentials, re-signs SigV4. |
+| `boxe-egress` | Deployment, 2+ replicas | Envoy, `boxe-extproc` (decision engine, the xDS server that pushes each policy's server-name table into Envoy's listener matcher, and the sink for Envoy's access log, from which it writes the decision events for verdicts Envoy makes alone), and `boxe-certminter` (MITM leaf certificates over SDS). Stock Envoy, no dynamic module (P0.6, P1.9). Authenticates each connection, applies the Egress Policy, terminates TLS, injects credentials, re-signs SigV4. |
 | `boxe-ingress` | Deployment, 2+ replicas | Envoy and the same `ext_proc` binary in ingress mode. Authenticates Callers, applies Ingress Rules, forwards to `boxe-node`. |
 | `boxe-identity` | Deployment | Mints Sandbox Certificates and Sandbox Tokens. Serves the OIDC discovery document and JWKS. Holds the signing keys. |
 | `boxe-controller` | Deployment | Validates policies and writes their status. Stamps the creator on new Sandboxes. Publishes trust bundles. |
@@ -150,6 +150,8 @@ This is the least proven part of the design. It has to coexist with the CNI's an
 5. **Decide each request.** Host, port, method and path are matched against the policy. Paths an upstream could read differently from the matcher (encoded slashes, dot segments, empty segments, non-ASCII) are denied, not normalised. This is ate-gress's rule and its code.
 6. **Inject.** If the matched rule has a credential effect, the gateway obtains the credential and applies it (section 6).
 7. **Connect upstream.** The gateway resolves and dials the policed hostname itself. It never connects to the IP address the Guest supplied.
+
+A policy change re-pushes only the internal listener's `filter_chain_matcher`; Envoy applies it in place and open tunnels are kept (measured in P1.9), so every filter chain is fixed and only the matcher depends on policy. Wildcard server names use regex predicates, not Envoy's work-in-progress `domain_matcher`.
 
 Envoy reuses connections to its internal listener, and their filter state belongs to whichever tunnel opened them. Every filter-state value that affects routing or identity (Sandbox identity, policy, dialed authority) must therefore be part of the connection-pool key, or one Sandbox's requests can be routed under another tunnel's state (P0.6).
 
@@ -257,7 +259,7 @@ The gateway attaches a Sandbox Token with the rule's audience in a dedicated hea
 
 ## 7. TLS interception and trust in the Guest
 
-The MITM CA key lives with the certificate minter in `boxe-egress`. Its root is published as a ClusterTrustBundle.
+The MITM CA key lives with the certificate minter in `boxe-egress` (Secret `boxe-egress-mitm-ca`, mounted only into the minter). Its root is published as ClusterTrustBundle `boxe.dev:egress-mitm:primary` under signer `boxe.dev/egress-mitm`.
 
 - The platform mounts a bundle (public roots plus the boxe root) into every Sandbox and sets `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` and similar.
 - A boxe base image also installs it into the system trust store and configures dockerd with it, so `docker pull` and `docker build` work unmodified.
