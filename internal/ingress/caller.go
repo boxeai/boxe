@@ -78,6 +78,9 @@ type Caller struct {
 	Policy ingresspolicy.Caller
 	Event  *EventCaller
 	Header string
+	// stripAuthorization: the Caller authenticated with its Authorization
+	// header (a Person's bearer token), which is then not forwarded.
+	stripAuthorization bool
 }
 
 // sfString is an RFC 8941 sf-string.
@@ -236,4 +239,63 @@ func ResolveSandboxCaller(c Cluster, s *TokenSubject, trustDomain string) (sandb
 		return b, ReasonCallerSandboxUIDMismatch
 	}
 	return b, ""
+}
+
+// sfStringStrict is an RFC 8941 sf-string of s, or false when s holds a
+// byte an sf-string cannot carry (outside 0x20-0x7E).
+func sfStringStrict(s string) (string, bool) {
+	var b strings.Builder
+	b.WriteByte('"')
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c > 0x7e {
+			return "", false
+		}
+		if c == '"' || c == '\\' {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(c)
+	}
+	b.WriteByte('"')
+	return b.String(), true
+}
+
+// PersonCaller is a Person authenticated by the gateway's session cookie
+// or a bearer token. Its boxe-caller value names the issuer, subject and,
+// when derived, username (D2); the email with whether it is verified (D6);
+// and the groups. A member whose value an sf-string cannot carry is left
+// out; issuer and subject are required, so a Person without them in
+// printable ASCII is refused (false).
+func PersonCaller(p *ingresspolicy.Person) (*Caller, bool) {
+	iss, ok1 := sfStringStrict(p.Issuer)
+	sub, ok2 := sfStringStrict(p.Subject)
+	if !ok1 || !ok2 || p.Issuer == "" || p.Subject == "" {
+		return nil, false
+	}
+	h := "kind=person, issuer=" + iss + ", subject=" + sub
+	if v, ok := sfStringStrict(p.Username); ok && p.Username != "" {
+		h += ", username=" + v
+	}
+	if v, ok := sfStringStrict(p.Email); ok && p.Email != "" {
+		h += ", email=" + v
+		if p.EmailVerified {
+			h += ", email-verified=?1"
+		} else {
+			h += ", email-verified=?0"
+		}
+	}
+	var gs []string
+	for _, g := range p.Groups {
+		if v, ok := sfStringStrict(g); ok {
+			gs = append(gs, v)
+		}
+	}
+	if len(gs) > 0 {
+		h += ", groups=(" + strings.Join(gs, " ") + ")"
+	}
+	return &Caller{
+		Policy: ingresspolicy.Caller{Person: p},
+		Event:  &EventCaller{Kind: "person", Issuer: guestName(p.Issuer), Subject: guestName(p.Subject), Username: guestName(p.Username)},
+		Header: h,
+	}, true
 }

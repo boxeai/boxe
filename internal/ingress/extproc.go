@@ -1,6 +1,7 @@
 package ingress
 
 import (
+	"context"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,6 +21,7 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/samueltorres/boxe/internal/ingresspolicy"
+	"github.com/samueltorres/boxe/internal/personauth"
 	"github.com/samueltorres/boxe/internal/sandboxport"
 	"github.com/samueltorres/boxe/internal/sandboxtoken"
 )
@@ -39,12 +42,12 @@ const (
 // access log can tell a refusal from its own ext_proc_error_* failures.
 const deniedDetails = "boxe_denied"
 
-// PersonAuthenticator authenticates People (P4.5) from a request's
-// headers. It returns (nil, nil) when the request carries no Person
-// credential at all.
-type PersonAuthenticator interface {
-	Authenticate(headers map[string][]string) (*ingresspolicy.Person, error)
-}
+// HeaderAuthorization and HeaderCookie are the request headers a Person's
+// credential travels in (P4.5).
+const (
+	HeaderAuthorization = "authorization"
+	HeaderCookie        = "cookie"
+)
 
 // Server is the Ingress Gateway's ext_proc: one gRPC stream per Caller
 // request, request headers only. It authenticates the Caller, resolves the
@@ -67,9 +70,11 @@ type Server struct {
 	// for a refetch.
 	Keys       func() map[string]*rsa.PublicKey
 	UnknownKey func()
-	// People authenticates People. nil until P4.5: a request with no
-	// certificate and no Sandbox Token is refused as unauthenticated.
-	People PersonAuthenticator
+	// People authenticates People and runs the browser login (P4.5). nil
+	// when no issuer is configured: a request with no certificate and no
+	// Sandbox Token is then refused as unauthenticated, and Authorization
+	// and Cookie are never the gateway's.
+	People *personauth.Authenticator
 	Events *Events
 	Log    *slog.Logger
 	Now    func() time.Time
@@ -129,6 +134,16 @@ var statusOf = map[Reason]int{
 	ReasonIngressPolicyInvalid:     403,
 	ReasonPortNotExposed:           403,
 	ReasonSandboxUnreachable:       503,
+	ReasonLoginRequired:            302,
+	ReasonLoginCallback:            302,
+	ReasonSessionStarted:           302,
+	ReasonLoginFailed:              401,
+	ReasonSessionInvalid:           401,
+	ReasonSessionExpired:           401,
+	ReasonPersonTokenInvalid:       401,
+	ReasonPersonTokenExpired:       401,
+	ReasonPersonTokenWrongAudience: 401,
+	ReasonOIDCUnavailable:          503,
 }
 
 // WireNotAllowed is the one reason a Caller is told for every refusal
@@ -174,6 +189,10 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 	ev.Request = &EventRequest{Method: guestName(method), Path: p, PathTruncated: truncated, QueryPresent: query != "" || strings.Contains(rawPath, "?")}
 	host := strings.ToLower(hostOf(authority))
 	ev.Destination = &EventDestination{Host: guestName(host), SNI: guestName(sni)}
+	// creatorView: the Caller is a Person whose derived username equals
+	// the resolved target's creator stamp (D66): only it is told the
+	// precise pre-admission reason.
+	creatorView := false
 	deny := func(r Reason, detail string) *extprocv3.ProcessingResponse {
 		ev.Decision, ev.Reason = "deny", r
 		s.Events.Emit(ev)
@@ -181,7 +200,28 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 			s.Log.Info("ingress request refused", "reason", r, "detail", detail, "request_id", ev.RequestID,
 				"host", ev.Destination.Host)
 		}
-		return refuse(Status(r), WireReason(r))
+		wire := WireReason(r)
+		if creatorView && notAllowed[r] {
+			wire = string(r)
+		}
+		var extra [][2]string
+		if s.People != nil && Status(r) == 401 {
+			extra = append(extra, [2]string{"www-authenticate", `Bearer realm="boxe"`})
+		}
+		return refuse(Status(r), wire, extra...)
+	}
+	// answer is a response the gateway gives itself on the login path.
+	//
+	// DECISION(P4.5): its event has decision deny (nothing was forwarded)
+	// with its own reason (login_required, login_callback,
+	// session_started), so allow keeps meaning "delivered to a Guest".
+	answer := func(r Reason, rep personauth.Reply, detail string) *extprocv3.ProcessingResponse {
+		ev.Decision, ev.Reason = "deny", r
+		s.Events.Emit(ev)
+		if s.Log != nil {
+			s.Log.Debug("ingress login step", "reason", r, "detail", detail, "request_id", ev.RequestID, "host", ev.Destination.Host)
+		}
+		return reply(rep, r)
 	}
 
 	// 1. The request itself.
@@ -192,9 +232,54 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 		return deny(ReasonHostSNIMismatch, "")
 	}
 
+	// 1b. The gateway's own login endpoints (P4.5): the callback on the
+	// login host, and the landing path on any ingress hostname. Both are
+	// answered by the gateway before anything about a target is looked up.
+	if s.People != nil {
+		if host == s.People.LoginHost() {
+			if method != "GET" || path != personauth.CallbackPath {
+				return deny(ReasonHostUnknown, "login host")
+			}
+			q, _ := url.ParseQuery(query)
+			rep, p, err := s.People.Callback(context.Background(), q)
+			switch {
+			case errors.Is(err, personauth.ErrUnavailable):
+				return deny(ReasonOIDCUnavailable, err.Error())
+			case err != nil:
+				return deny(ReasonLoginFailed, err.Error())
+			}
+			if c, ok := PersonCaller(p); ok {
+				ev.Caller = c.Event
+			}
+			return answer(ReasonLoginCallback, rep, "")
+		}
+		if path == personauth.LandingPath {
+			if method != "GET" {
+				return deny(ReasonLoginFailed, "landing: method")
+			}
+			q, _ := url.ParseQuery(query)
+			_, logins, _, _ := personauth.Cookies(hdrs[HeaderCookie])
+			login := ""
+			if len(logins) == 1 {
+				login = logins[0]
+			}
+			rep, p, err := s.People.Landing(host, q, login)
+			if err != nil {
+				return deny(ReasonLoginFailed, err.Error())
+			}
+			if c, ok := PersonCaller(p); ok {
+				ev.Caller = c.Event
+			}
+			return answer(ReasonSessionStarted, rep, "")
+		}
+	}
+
 	// 2. The Caller, before anything about the target is looked up, so an
 	// unauthenticated Caller learns nothing about Sandboxes or ports.
-	caller, r, detail := s.authenticate(attrs, hdrs, ev)
+	caller, r, detail, login := s.authenticate(attrs, hdrs, host, method, rawPath, ev)
+	if login != nil {
+		return answer(ReasonLoginRequired, *login, detail)
+	}
 	if r != "" {
 		return deny(r, detail)
 	}
@@ -222,6 +307,9 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 		return deny(r, "")
 	}
 	ev.Sandbox = eventSandbox(t.Binding)
+	if p := caller.Policy.Person; p != nil && p.Username != "" && p.Username == t.Creator {
+		creatorView = true
+	}
 
 	// 4. The Ingress Rules.
 	d := ingresspolicy.Decide(ingresspolicy.Input{
@@ -273,9 +361,32 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 			remove = append(remove, name)
 		}
 	}
+	set := []*corev3.HeaderValueOption{{
+		Header:       &corev3.HeaderValue{Key: HeaderCaller, RawValue: []byte(caller.Header)},
+		AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
+	}}
+	// A Person's own credential never reaches the Guest, where it could be
+	// replayed (to another Sandbox, or to the API server for a bearer
+	// token): the bearer token it authenticated with, and the gateway's
+	// cookies. Every other Authorization and Cookie passes unchanged (D61).
+	if caller.stripAuthorization {
+		remove = append(remove, HeaderAuthorization)
+	}
+	if s.People != nil {
+		if _, _, rest, found := personauth.Cookies(hdrs[HeaderCookie]); found {
+			if rest == "" {
+				remove = append(remove, HeaderCookie)
+			} else {
+				set = append(set, &corev3.HeaderValueOption{
+					Header:       &corev3.HeaderValue{Key: HeaderCookie, RawValue: []byte(rest)},
+					AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
+				})
+			}
+		}
+	}
 	sort.Strings(remove)
 	if s.Log != nil {
-		s.Log.Debug("ingress request allowed", "request_id", ev.RequestID, "caller", caller.Event.SPIFFEID,
+		s.Log.Debug("ingress request allowed", "request_id", ev.RequestID, "caller", caller.Event.SPIFFEID+caller.Event.Username,
 			"target", t.Binding.SPIFFEID, "port", h.Port, "rule", d.Rule.String())
 	}
 	return &extprocv3.ProcessingResponse{
@@ -284,10 +395,7 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 				ClearRouteCache: true,
 				HeaderMutation: &extprocv3.HeaderMutation{
 					RemoveHeaders: remove,
-					SetHeaders: []*corev3.HeaderValueOption{{
-						Header:       &corev3.HeaderValue{Key: HeaderCaller, RawValue: []byte(caller.Header)},
-						AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
-					}},
+					SetHeaders:    set,
 				},
 			},
 		}},
@@ -308,21 +416,43 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 // to present its own certificate as well, which would then need this
 // revisited).
 //
-// authenticate builds the Caller from exactly one credential: a client
-// certificate (Service), a Sandbox Token (Sandbox), or, from P4.5, a
-// Person's login. Two credentials are refused, never resolved by
-// precedence.
-func (s *Server) authenticate(attrs map[string]string, hdrs map[string][]string, ev *Event) (*Caller, Reason, string) {
+// authenticate builds the Caller from exactly one credential (D61). The
+// gateway's credentials are a client certificate (Service), a Sandbox
+// Token (Sandbox), its own session cookie (Person, P4.5), and a bearer
+// token (Person), the last only when none of the others is present: with
+// one of them, Authorization belongs to the Caller's application and passes
+// unchanged, as does every Cookie but the gateway's. Two of the first
+// three are refused (caller_ambiguous), never resolved by precedence.
+//
+// With People configured and no credential, a browser navigation (GET or
+// HEAD accepting text/html) gets login (a redirect to the issuer) instead
+// of a refusal; so does one whose session cookie is invalid or expired.
+func (s *Server) authenticate(attrs map[string]string, hdrs map[string][]string, host, method, rawPath string, ev *Event) (*Caller, Reason, string, *personauth.Reply) {
 	tokens := hdrs[HeaderSandboxToken]
 	cert, peer, certErr := ParsePeerCert(attrs[AttrPeerCert])
 	hasCert := cert != nil || peer != nil || certErr != nil
+	var sessions []string
+	if s.People != nil {
+		sessions, _, _, _ = personauth.Cookies(hdrs[HeaderCookie])
+	}
+	var present []string
+	if hasCert {
+		present = append(present, "a client certificate")
+	}
+	if len(tokens) > 0 {
+		present = append(present, "a Sandbox Token")
+	}
+	if len(sessions) > 0 {
+		present = append(present, "a session cookie")
+	}
+	if len(present) > 1 {
+		return nil, ReasonCallerAmbiguous, strings.Join(present, " and "), nil
+	}
 	switch {
-	case hasCert && len(tokens) > 0:
-		return nil, ReasonCallerAmbiguous, "a client certificate and a Sandbox Token"
 	case hasCert:
 		ev.Peer = peer
 		if certErr != nil {
-			return nil, ReasonCertificateInvalid, certErr.Error()
+			return nil, ReasonCertificateInvalid, certErr.Error(), nil
 		}
 		var roots *x509.CertPool
 		if s.Roots != nil {
@@ -330,47 +460,114 @@ func (s *Server) authenticate(attrs map[string]string, hdrs map[string][]string,
 		}
 		id, err := AuthenticateService(cert, roots, s.TrustDomain, s.now())
 		if err != nil {
-			return nil, ReasonCertificateInvalid, err.Error()
+			return nil, ReasonCertificateInvalid, err.Error(), nil
 		}
 		ev.Peer = nil
-		return ServiceCaller(id), "", ""
+		return ServiceCaller(id), "", "", nil
 	case len(tokens) > 0:
 		if len(tokens) != 1 {
-			return nil, ReasonTokenInvalid, "more than one Sandbox Token"
+			return nil, ReasonTokenInvalid, "more than one Sandbox Token", nil
 		}
 		var keys map[string]*rsa.PublicKey
 		if s.Keys != nil {
 			keys = s.Keys()
 		}
 		if len(keys) == 0 {
-			return nil, ReasonTokenKeysUnavailable, "the issuer's keys are not loaded"
+			return nil, ReasonTokenKeysUnavailable, "the issuer's keys are not loaded", nil
 		}
 		sub, r, err := VerifyToken(tokens[0], keys, s.Issuer, s.Audience, s.TrustDomain, s.now())
 		if r != "" {
 			if errors.Is(err, sandboxtoken.ErrUnknownKey) && s.UnknownKey != nil {
 				s.UnknownKey()
 			}
-			return nil, r, err.Error()
+			return nil, r, err.Error(), nil
 		}
 		if err := s.Cluster.Ready(); err != nil {
-			return nil, ReasonIdentityStateUnknown, err.Error()
+			return nil, ReasonIdentityStateUnknown, err.Error(), nil
 		}
 		b, r := ResolveSandboxCaller(s.Cluster, sub, s.TrustDomain)
 		if r != "" {
-			return nil, r, sub.SPIFFEID
+			return nil, r, sub.SPIFFEID, nil
 		}
-		return SandboxCaller(b), "", ""
+		return SandboxCaller(b), "", "", nil
+	case len(sessions) > 0:
+		if len(sessions) != 1 {
+			return nil, ReasonSessionInvalid, "more than one session cookie", nil
+		}
+		p, err := s.People.Session(host, sessions[0])
+		if err != nil {
+			r := ReasonSessionInvalid
+			if errors.Is(err, personauth.ErrSessionExpired) {
+				r = ReasonSessionExpired
+			}
+			if browser(method, hdrs) && s.People.Ready() {
+				// The new login's landing replaces the stale cookie (one
+				// Set-Cookie per answer: see personauth.Landing).
+				if rep, lerr := s.People.Login(host, rawPath); lerr == nil {
+					return nil, "", string(r) + ": " + err.Error(), &rep
+				}
+			}
+			return nil, r, err.Error(), nil
+		}
+		c, ok := PersonCaller(p)
+		if !ok {
+			return nil, ReasonSessionInvalid, "issuer or subject not printable ASCII", nil
+		}
+		return c, "", "", nil
 	}
 	if s.People != nil {
-		p, err := s.People.Authenticate(hdrs)
-		if err != nil {
-			return nil, ReasonCallerUnauthenticated, err.Error()
+		if auth := hdrs[HeaderAuthorization]; len(auth) > 0 {
+			scheme, tok, _ := strings.Cut(auth[0], " ")
+			if strings.EqualFold(scheme, "Bearer") || len(auth) > 1 {
+				if len(auth) != 1 {
+					return nil, ReasonPersonTokenInvalid, "more than one Authorization header", nil
+				}
+				p, err := s.People.Bearer(context.Background(), strings.TrimSpace(tok))
+				switch {
+				case errors.Is(err, personauth.ErrUnavailable):
+					return nil, ReasonOIDCUnavailable, err.Error(), nil
+				case errors.Is(err, personauth.ErrTokenExpired):
+					return nil, ReasonPersonTokenExpired, err.Error(), nil
+				case errors.Is(err, personauth.ErrTokenAudience):
+					return nil, ReasonPersonTokenWrongAudience, err.Error(), nil
+				case err != nil:
+					return nil, ReasonPersonTokenInvalid, err.Error(), nil
+				}
+				c, ok := PersonCaller(p)
+				if !ok {
+					return nil, ReasonPersonTokenInvalid, "issuer or subject not printable ASCII", nil
+				}
+				c.stripAuthorization = true
+				return c, "", "", nil
+			}
 		}
-		if p != nil {
-			return &Caller{Policy: ingresspolicy.Caller{Person: p}, Event: &EventCaller{Kind: "person"}}, "", ""
+		// DECISION(P4.5): only a browser navigation (GET or HEAD accepting
+		// text/html) is redirected to login; anything else without a
+		// credential is 401, so a CLI or a script is never handed an HTML
+		// login and a POST is never replayed after one.
+		if browser(method, hdrs) {
+			rep, err := s.People.Login(host, rawPath)
+			if err != nil {
+				return nil, ReasonOIDCUnavailable, err.Error(), nil
+			}
+			return nil, "", "no credential", &rep
 		}
 	}
-	return nil, ReasonCallerUnauthenticated, "no credential"
+	return nil, ReasonCallerUnauthenticated, "no credential", nil
+}
+
+// browser reports whether a request is a browser's navigation, which is
+// sent to login rather than refused: GET or HEAD, accepting text/html.
+func browser(method string, hdrs map[string][]string) bool {
+	if method != "GET" && method != "HEAD" {
+		return false
+	}
+	for _, a := range hdrs["accept"] {
+		if strings.Contains(strings.ToLower(a), "text/html") {
+			return true
+		}
+	}
+	return false
 }
 
 // hostOf is the host part of :authority, without a port.
@@ -388,15 +585,41 @@ func first(h map[string][]string, k string) string {
 	return ""
 }
 
-func refuse(status int, reason string) *extprocv3.ProcessingResponse {
+func refuse(status int, reason string, extra ...[2]string) *extprocv3.ProcessingResponse {
+	set := []*corev3.HeaderValueOption{{
+		Header:       &corev3.HeaderValue{Key: HeaderDenyReason, RawValue: []byte(reason)},
+		AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
+	}}
+	for _, h := range extra {
+		set = append(set, &corev3.HeaderValueOption{Header: &corev3.HeaderValue{Key: h[0], RawValue: []byte(h[1])},
+			AppendAction: corev3.HeaderValueOption_APPEND_IF_EXISTS_OR_ADD})
+	}
 	return &extprocv3.ProcessingResponse{Response: &extprocv3.ProcessingResponse_ImmediateResponse{
 		ImmediateResponse: &extprocv3.ImmediateResponse{
-			Status: &typev3.HttpStatus{Code: typev3.StatusCode(status)},
-			Headers: &extprocv3.HeaderMutation{SetHeaders: []*corev3.HeaderValueOption{{
-				Header:       &corev3.HeaderValue{Key: HeaderDenyReason, RawValue: []byte(reason)},
-				AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
-			}}},
+			Status:  &typev3.HttpStatus{Code: typev3.StatusCode(status)},
+			Headers: &extprocv3.HeaderMutation{SetHeaders: set},
 			Body:    []byte(string(reason) + "\n"),
+			Details: deniedDetails,
+		},
+	}}
+}
+
+// reply is a login step's own answer (a redirect): its headers, Set-Cookie
+// appended one per cookie; login_required also carries boxe-deny-reason.
+func reply(rep personauth.Reply, r Reason) *extprocv3.ProcessingResponse {
+	var set []*corev3.HeaderValueOption
+	if r == ReasonLoginRequired {
+		set = append(set, &corev3.HeaderValueOption{Header: &corev3.HeaderValue{Key: HeaderDenyReason, RawValue: []byte(r)},
+			AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD})
+	}
+	for _, h := range rep.Headers {
+		set = append(set, &corev3.HeaderValueOption{Header: &corev3.HeaderValue{Key: h[0], RawValue: []byte(h[1])},
+			AppendAction: corev3.HeaderValueOption_APPEND_IF_EXISTS_OR_ADD})
+	}
+	return &extprocv3.ProcessingResponse{Response: &extprocv3.ProcessingResponse_ImmediateResponse{
+		ImmediateResponse: &extprocv3.ImmediateResponse{
+			Status:  &typev3.HttpStatus{Code: typev3.StatusCode(rep.Status)},
+			Headers: &extprocv3.HeaderMutation{SetHeaders: set},
 			Details: deniedDetails,
 		},
 	}}

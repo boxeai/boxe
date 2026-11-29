@@ -78,8 +78,9 @@ The connection log outlives `boxe-extproc` restarts (it is a file Envoy appends 
 | `target.namespace`, `target.sandbox_name`, `target.sandbox_uid`, `target.pod_uid` | string | `delivery` refusals at delivery steps 2–9, each when the request carried it well-formed | The target as the gateway named it. **Unverified**: a refused target is never reported as `sandbox` |
 | `delivery_id` | string | `delivery`; `ingress` allows whose CONNECT got an answer | Node-generated identifier of the CONNECT stream (`d-` and 16 hex digits), also returned to the gateway as `boxe-delivery-id` |
 | `delivery_status` | integer | `ingress` allows whose CONNECT got an answer | The node's `:status` on the CONNECT (`200` delivered; otherwise the node refused, and its `delivery` event says why) |
-| `caller.kind` | string | `ingress`, once the Caller is authenticated | `service` or `sandbox` (`person` from P4.5) |
-| `caller.spiffe_id` | string | with `caller` | The verified Caller: the component certificate's SPIFFE ID, or the Sandbox Token's `sub` |
+| `caller.kind` | string | `ingress`, once the Caller is authenticated; for People also on `login_callback` and `session_started` | `service`, `sandbox` or `person` |
+| `caller.spiffe_id` | string | with `caller`, kinds `service` and `sandbox` | The verified Caller: the component certificate's SPIFFE ID, or the Sandbox Token's `sub` |
+| `caller.issuer`, `caller.subject`, `caller.username` | string | with `caller`, kind `person` (`username` only when derived, D2) | The Person's `iss`, `sub`, and the Kubernetes username derived as the API server would |
 | `caller.namespace`, `caller.sandbox_name`, `caller.sandbox_uid`, `caller.pod_uid` | string | with `caller`, kind `sandbox` | The live calling Sandbox the token resolved to |
 | `peer.uri_san`, `peer.cert_sha256` | string | `ingress` refusals `certificate_invalid` | The refused client certificate, unverified |
 
@@ -171,8 +172,18 @@ A closed set, so it can be a metric label. Adding a reason is a contract change.
 | `host_sni_mismatch` | request, ingress | deny | Inspected request whose `Host` differs from the server name |
 | `request_malformed` | request, ingress | deny | No `Host`, or a CONNECT or other request the gateway never forwards |
 | `host_unknown` | ingress | deny | The hostname is not one of the [scheme](ingress-gateway.md#hostnames) |
-| `caller_unauthenticated` | ingress | deny | No credential (People are refused this way until P4.5) |
-| `caller_ambiguous` | ingress | deny | More than one credential (a client certificate and a Sandbox Token) |
+| `caller_unauthenticated` | ingress | deny | No credential (and not a browser navigation, with People configured) |
+| `login_required` | ingress | deny | People: a browser navigation without a valid session, answered with `302` to the issuer (nothing forwarded) |
+| `login_callback` | ingress | deny | People: the callback on the login host completed, `302` to the Sandbox hostname's landing path |
+| `session_started` | ingress | deny | People: the landing path set the session cookie, `302` back to the page |
+| `login_failed` | ingress | deny | People: the callback or landing refused (state, code exchange, ID token, nonce, ticket, login binding) |
+| `session_invalid` | ingress | deny | People: a session cookie that does not open for this hostname (another hostname's, forged), or more than one |
+| `session_expired` | ingress | deny | People: a session cookie past its lifetime |
+| `person_token_invalid` | ingress | deny | People: a bearer token that does not verify, or more than one `Authorization` |
+| `person_token_expired` | ingress | deny | People: a bearer token past `exp` |
+| `person_token_wrong_audience` | ingress | deny | People: a bearer token for no configured audience |
+| `oidc_unavailable` | ingress | deny | People: the issuer's discovery document was never loaded |
+| `caller_ambiguous` | ingress | deny | More than one of the gateway's credentials (a client certificate, a Sandbox Token, a session cookie; D61) |
 | `token_invalid` | ingress | deny | A Sandbox Token that does not verify (format, signature, unknown key, issuer, lifetime, claims, a `sub` inconsistent with its Sandbox claim), or more than one |
 | `token_expired` | ingress | deny | A Sandbox Token past `exp` |
 | `token_wrong_audience` | ingress | deny | A Sandbox Token whose `aud` is not the gateway's (`boxe-ingress`) |

@@ -131,6 +131,7 @@ func runInit(ctx context.Context, args []string, log *slog.Logger) error {
 	validity := fs.Duration("ca-validity", 5*365*24*time.Hour, "validity of a newly generated root")
 	domain := fs.String("ingress-domain", ingress.DefaultDomain, "the ingress domain: a new root is name-constrained to it")
 	allowUnconstrained := fs.Bool("allow-unconstrained-ca", false, "accept an existing pool whose active CA is not name-constrained to the ingress domain (D60; rotate it instead)")
+	sessionKey := fs.String("session-key-secret", "", "also create this Secret with a random People session key if it does not exist (never touching an existing one; empty: none)")
 	_ = fs.Parse(args)
 	if err := ingress.ValidateDomain(*domain); err != nil {
 		return err
@@ -173,6 +174,13 @@ func runInit(ctx context.Context, args []string, log *slog.Logger) error {
 		return err
 	}
 	log.Info("ingress serving trust bundle published", "clusterTrustBundle", TrustBundleName, "signer", SignerName)
+	if *sessionKey != "" {
+		created, err := ensureSessionKey(ctx, cs, *ns, *sessionKey)
+		if err != nil {
+			return err
+		}
+		log.Info("People session key Secret ready", "secret", *ns+"/"+*sessionKey, "created", created)
+	}
 	return nil
 }
 
@@ -236,12 +244,20 @@ func runExtProc(ctx context.Context, args []string, log *slog.Logger) error {
 	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "podCertificate credential bundle")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity trust bundle (also the Service Callers' CA)")
 	instance := fs.String("instance", os.Getenv("POD_NAME"), "this pod's name, for decision events")
+	pf := peopleFlags(fs)
 	_ = fs.Parse(args)
 	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
 		return err
 	}
 	if err := ingress.ValidateDomain(*domain); err != nil {
 		return err
+	}
+	people, err := pf.authenticator(fs, *domain, log)
+	if err != nil {
+		return err
+	}
+	if people != nil {
+		go people.Run(ctx)
 	}
 	cfg, err := restConfig(*kubeconfig)
 	if err != nil {
@@ -309,6 +325,7 @@ func runExtProc(ctx context.Context, args []string, log *slog.Logger) error {
 		Roots:      roots.Roots,
 		Keys:       func() map[string]*rsa.PublicKey { return keys.Keys() },
 		UnknownKey: keys.Unknown,
+		People:     people,
 		Events:     events, Log: log,
 	})
 	lis, err := net.Listen("tcp", *listen)
@@ -324,7 +341,8 @@ func runExtProc(ctx context.Context, args []string, log *slog.Logger) error {
 		gs.Stop()
 	}()
 	log.Info("boxe-ingress-extproc serving", "version", version.Version, "listen", *listen, "trust_domain", *trustDomain,
-		"ingress_domain", *domain, "token_issuer", *issuer, "token_audience", *audience)
+		"ingress_domain", *domain, "token_issuer", *issuer, "token_audience", *audience, "oidc_issuer", *pf.issuer,
+		"login_host", pf.loginHostFor(*domain))
 	return gs.Serve(lis)
 }
 
@@ -345,7 +363,11 @@ func runCerts(ctx context.Context, args []string, log *slog.Logger) error {
 	fs.Float64Var(&lim.NewNameRate, "new-name-rate", defaultLimits.NewNameRate, "new names minted per second, sustained (0: no limit)")
 	fs.IntVar(&lim.NewNameBurst, "new-name-burst", defaultLimits.NewNameBurst, "new names that may be minted at once")
 	fs.BoolVar(&lim.AllowUnconstrainedCA, "allow-unconstrained-ca", false, "mint from a serving CA that is not name-constrained to the ingress domain (D60; rotate it instead)")
+	fs.StringVar(&lim.LoginHost, "login-host", "", "also certify this hostname: the People login host, when People are configured (empty: none)")
 	_ = fs.Parse(args)
+	if lim.LoginHost != "" && !inDomain(lim.LoginHost, *domain) {
+		return fmt.Errorf("--login-host %q is not under the ingress domain %q (the serving CA is name-constrained to it)", lim.LoginHost, *domain)
+	}
 	if err := ingress.ValidateDomain(*domain); err != nil {
 		return err
 	}
@@ -411,6 +433,8 @@ type mintLimits struct {
 	NewNameRate          float64
 	NewNameBurst         int
 	AllowUnconstrainedCA bool
+	// LoginHost is certified besides the scheme's hostnames (P4.5).
+	LoginHost string
 }
 
 // DECISION(P4.4b): the defaults admit at most 64 + 1/s x 15 min = 964 new
@@ -452,6 +476,9 @@ func newServingMinter(pool certminter.PoolSource, domain string, lim mintLimits,
 	m := &certminter.Minter{
 		Pool: pool,
 		Allow: func(name string) bool {
+			if lim.LoginHost != "" && name == lim.LoginHost {
+				return true
+			}
 			_, err := ingress.ParseHost(name, domain)
 			return err == nil
 		},
