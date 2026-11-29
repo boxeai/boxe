@@ -83,7 +83,7 @@ For `connect` refusals at steps 2–11 the certificate's claims are recorded und
 | `tunnel_id` | string | gateway stages | Gateway-generated identifier of the CONNECT stream, shared by all events inside one tunnel: Envoy's stream ID of the CONNECT. Never taken from the Guest |
 | `request_id` | string | `request` | Gateway-generated per request: Envoy's stream ID of the inner request. Never the Guest's `x-request-id`, which the gateway drops |
 
-P1.3's decision function must return the policy, rule index, rule type and matched host entry with every allow, so these can be filled. For connection-stage events, which Envoy decides from the xDS-pushed server-name table, the connection log carries the policy key, server name and dialed port, and `boxe-extproc` re-decides them against the compiled policy the key names (kept for 24 hours after its last use, so a connection that outlives a policy change still gets its rule).
+P1.3's decision function must return the policy, rule index, rule type and matched host entry with every allow, so these can be filled. For a request decided by routes (P2.2) the rule is the one whose route matched; on `route_not_matched` and `path_not_canonical` it is the first rule covering the host, with `policy.rejected` absent. For connection-stage events, which Envoy decides from the xDS-pushed server-name table, the connection log carries the policy key, server name and dialed port, and `boxe-extproc` re-decides them against the compiled policy the key names (kept for 24 hours after its last use, so a connection that outlives a policy change still gets its rule).
 
 ### Destination and request
 
@@ -135,13 +135,15 @@ A closed set, so it can be a metric label. Adding a reason is a contract change.
 | `policy_unknown` | connect, connection, request, dns | deny | The effective policy could not be determined. The relay answers `SERVFAIL` |
 | `extproc_unavailable` | connect, request | deny | Envoy could not reach the `ext_proc` or it timed out (emitted by Envoy's access log; `sandbox` omitted, `peer` set when known) |
 | `no_egress_policy` | connect, dns | deny | No Egress Policy selects the Sandbox. The relay answers `NXDOMAIN` |
-| `rule_matched` | connection, request | allow | A rule covers the host and port (and, from phase 2, the route) |
+| `rule_matched` | connection, request | allow | A rule covers the host and port, and for a request a rule of that host allows it: it has no `routes`, or one of its routes matches the method and path (P2.2). `rule` names that rule |
 | `not_covered` | connection, request | deny | No rule covers the host and port for this transport |
 | `policy_rejected` | connection, request, dns | deny | The host is covered only by rejected (conflicting) policies. The relay answers `NXDOMAIN` |
 | `sni_missing` | connection | deny | TLS with no server name |
 | `protocol_unsupported` | connection | deny | Neither TLS nor HTTP |
 | `host_sni_mismatch` | request | deny | Inspected request whose `Host` differs from the server name |
 | `request_malformed` | request | deny | No `Host`, or a CONNECT or other request the gateway never forwards |
+| `route_not_matched` | request | deny | The host is inspected (`verdict: Inspect`) but no route of the rules naming it matches the method and path, including `routes: []`. `rule` is the first rule (policy, then rule order) covering the host |
+| `path_not_canonical` | request | deny | The host's rules have routes and the path is one an upstream could read differently from the matcher: an encoded `/`, `\`, `.`, `;`, `%` or control byte, a malformed escape, a dot segment, an empty segment other than one trailing slash, a byte outside RFC 3986 pchar (non-ASCII, `\`, space), or not starting with `/`. Denied, never normalised. `rule` as for `route_not_matched` |
 | `name_covered` | dns | allow | The name is covered; the relay forwarded it (`dns.rcode` shows the upstream answer, `SERVFAIL` when no upstream gave a valid one) |
 | `name_not_covered` | dns | deny | NXDOMAIN: no rule covers the name |
 | `query_refused` | dns | deny | `REFUSED`: opcode other than `QUERY`, non-`IN` class, zone transfer (`AXFR`, `IXFR`) or other query type the relay refuses (`MAILA`, `MAILB`, `OPT`) |

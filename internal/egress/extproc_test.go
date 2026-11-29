@@ -224,6 +224,19 @@ func hdrs(method, authority, path string) map[string]string {
 	return map[string]string{":method": method, ":authority": authority, ":path": path, "x-request-id": "req-1", "authorization": "Bearer secret-placeholder"}
 }
 
+var messagesRoute = v1alpha1.Route{Methods: []v1alpha1.Method{"POST"}, Paths: []string{"/v1/messages"}}
+
+// withAPIRoutes sets the routes of the world's api.example.com rule; with
+// none, routes: [].
+func withAPIRoutes(routes ...v1alpha1.Route) func(*world) {
+	return func(w *world) {
+		if routes == nil {
+			routes = []v1alpha1.Route{}
+		}
+		w.policies.policies[0].Spec.Rules[0].HTTPS.Routes = routes
+	}
+}
+
 func TestRequests(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -281,6 +294,30 @@ func TestRequests(t *testing.T) {
 				p.Spec.SandboxSelector = metav1.LabelSelector{}
 				w.policies.policies = append(w.policies.policies, p)
 			}, reason: "policy_rejected", fields: map[string]any{"policy.rejected": true, "rule.host": "api.example.com"}},
+		{name: "route matched", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("POST", "api.example.com", "/v1/messages?beta=1"),
+			setup: withAPIRoutes(messagesRoute), allowed: true, reason: "rule_matched",
+			fields: map[string]any{"verdict": "Inspect", "rule.index": 0, "rule.type": "https", "request.path": "/v1/messages", "request.query_present": true}},
+		{name: "route: other path", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("POST", "api.example.com", "/v1/admin"),
+			setup: withAPIRoutes(messagesRoute), reason: "route_not_matched",
+			fields: map[string]any{"verdict": "Inspect", "policy.name": "coding", "rule.index": 0, "rule.type": "https", "rule.host": "api.example.com",
+				"policy.rejected": nil, "request.method": "POST", "request.path": "/v1/admin"}},
+		{name: "route: other method", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("GET", "api.example.com", "/v1/messages"),
+			setup: withAPIRoutes(messagesRoute), reason: "route_not_matched", fields: map[string]any{"verdict": "Inspect"}},
+		{name: "route: allowed path only in the query", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("POST", "api.example.com", "/v1/admin?/v1/messages"),
+			setup: withAPIRoutes(messagesRoute), reason: "route_not_matched"},
+		{name: "route: non-canonical path", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("POST", "api.example.com", "/v1/x/%2E%2E/messages"),
+			setup: withAPIRoutes(messagesRoute), reason: "path_not_canonical",
+			fields: map[string]any{"verdict": "Inspect", "rule.index": 0, "request.path": "/v1/x/%2E%2E/messages"}},
+		{name: "routes: [] allows nothing", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("GET", "api.example.com", "/"),
+			setup: withAPIRoutes(), reason: "route_not_matched"},
+		{name: "cleartext route denial", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("DELETE", "plain.example.com", "/p"),
+			setup: func(w *world) {
+				w.policies.policies[0].Spec.Rules[2].HTTP.Routes = []v1alpha1.Route{{Methods: []v1alpha1.Method{"POST"}}}
+			}, reason: "route_not_matched", fields: map[string]any{"rule.type": "http", "rule.index": 2, "destination.transport": "cleartext"}},
+		{name: "cleartext route, paths omitted", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("POST", "plain.example.com", "/any/path"),
+			setup: func(w *world) {
+				w.policies.policies[0].Spec.Rules[2].HTTP.Routes = []v1alpha1.Route{{Methods: []v1alpha1.Method{"POST"}}}
+			}, allowed: true, reason: "rule_matched"},
 		{name: "no identity in filter state", attrs: func() map[string]string {
 			a := requestAttrs(ChainMITM, "api.example.com", "443")
 			delete(a, "filter_state['dev.boxe.identity']")

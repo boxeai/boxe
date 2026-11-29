@@ -38,6 +38,8 @@ const (
 	ReasonProtocolUnsupported  Reason = "protocol_unsupported"
 	ReasonHostSNIMismatch      Reason = "host_sni_mismatch"
 	ReasonRequestMalformed     Reason = "request_malformed"
+	ReasonRouteNotMatched      Reason = "route_not_matched"
+	ReasonPathNotCanonical     Reason = "path_not_canonical"
 	ReasonExtprocUnavailable   Reason = "extproc_unavailable"
 )
 
