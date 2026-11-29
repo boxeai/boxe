@@ -115,6 +115,9 @@ type Watcher struct {
 	// CRDSettle is how long after a change of the EgressPolicy CRD's
 	// generation policies stay unknown (default defaultCRDSettle).
 	CRDSettle time.Duration
+	// Install is the install the policies are compiled for (the ingress
+	// domain and audience, P4.6); the zero value is policy.DefaultInstall.
+	Install policy.Install
 
 	pods, sandboxes, crd cache.SharedIndexInformer
 	podH, sbxH, crdH     *health
@@ -464,7 +467,7 @@ func (w *Watcher) Policy(namespace string, labels map[string]string) (*policy.Po
 	for _, e := range errs {
 		w.Log.Warn("EgressPolicy selects nothing", "err", e)
 	}
-	p := policy.CompileChecked(selected, invalid)
+	p := policy.CompileInstall(w.Install.OrDefault(), selected, invalid)
 	w.mu.Lock()
 	if w.gen == gen {
 		if w.memo == nil {

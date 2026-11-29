@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    boxe.samueltorres.github.io/schema-revision: "4"
+    boxe.samueltorres.github.io/schema-revision: "5"
     controller-gen.kubebuilder.io/version: v0.23.0
   name: egresspolicies.boxe.samueltorres.github.io
 spec:
@@ -163,7 +163,8 @@ spec:
                                     Content-Length, Transfer-Encoding, Connection, Upgrade and the like)
                                     and the gateway's own (x-request-id, boxe-*, x-envoy-*) are refused,
                                     and so are the SigV4 headers X-Amz-Date, X-Amz-Security-Token and
-                                    X-Amz-Content-Sha256 (Authorization is allowed).
+                                    X-Amz-Content-Sha256 (Authorization is allowed). boxe-sandbox-token
+                                    belongs to the sandboxToken credential (D52).
                                   maxLength: 256
                                   minLength: 1
                                   pattern: ^[!#$%&'*+.^_|~0-9A-Za-z-]+$
@@ -213,11 +214,29 @@ spec:
                               - name
                               - secretRef
                               type: object
+                            sandboxToken:
+                              description: |-
+                                SandboxToken attaches a Sandbox Token naming the calling Sandbox to
+                                the requests the rule allows, for another Sandbox's port behind the
+                                Ingress Gateway (https rules on ingress-domain hostnames only).
+                              properties:
+                                audience:
+                                  description: |-
+                                    Audience is the token's aud. It must equal the install's ingress
+                                    audience (boxe-ingress unless the install changed it); any other
+                                    value makes the policy Invalid.
+                                  maxLength: 256
+                                  minLength: 1
+                                  pattern: ^[!-~]+$
+                                  type: string
+                              required:
+                              - audience
+                              type: object
                           type: object
                           x-kubernetes-validations:
-                          - message: exactly one of the fields in [header awsSigV4]
-                              must be set
-                            rule: (has(self.header)?1:0)+(has(self.awsSigV4)?1:0)
+                          - message: exactly one of the fields in [header awsSigV4
+                              sandboxToken] must be set
+                            rule: (has(self.header)?1:0)+(has(self.awsSigV4)?1:0)+(has(self.sandboxToken)?1:0)
                               == 1
                         hosts:
                           description: Hosts the rule allows, as named by the request's
@@ -338,6 +357,8 @@ spec:
                           && self.allowCleartextCredential)'
                       - message: awsSigV4 is for https rules only
                         rule: '!has(self.credential) || !has(self.credential.awsSigV4)'
+                      - message: sandboxToken is for https rules only
+                        rule: '!has(self.credential) || !has(self.credential.sandboxToken)'
                     https:
                       description: |-
                         HTTPS allows TLS to the hosts. The gateway terminates TLS with a leaf
@@ -419,7 +440,8 @@ spec:
                                     Content-Length, Transfer-Encoding, Connection, Upgrade and the like)
                                     and the gateway's own (x-request-id, boxe-*, x-envoy-*) are refused,
                                     and so are the SigV4 headers X-Amz-Date, X-Amz-Security-Token and
-                                    X-Amz-Content-Sha256 (Authorization is allowed).
+                                    X-Amz-Content-Sha256 (Authorization is allowed). boxe-sandbox-token
+                                    belongs to the sandboxToken credential (D52).
                                   maxLength: 256
                                   minLength: 1
                                   pattern: ^[!#$%&'*+.^_|~0-9A-Za-z-]+$
@@ -469,11 +491,29 @@ spec:
                               - name
                               - secretRef
                               type: object
+                            sandboxToken:
+                              description: |-
+                                SandboxToken attaches a Sandbox Token naming the calling Sandbox to
+                                the requests the rule allows, for another Sandbox's port behind the
+                                Ingress Gateway (https rules on ingress-domain hostnames only).
+                              properties:
+                                audience:
+                                  description: |-
+                                    Audience is the token's aud. It must equal the install's ingress
+                                    audience (boxe-ingress unless the install changed it); any other
+                                    value makes the policy Invalid.
+                                  maxLength: 256
+                                  minLength: 1
+                                  pattern: ^[!-~]+$
+                                  type: string
+                              required:
+                              - audience
+                              type: object
                           type: object
                           x-kubernetes-validations:
-                          - message: exactly one of the fields in [header awsSigV4]
-                              must be set
-                            rule: (has(self.header)?1:0)+(has(self.awsSigV4)?1:0)
+                          - message: exactly one of the fields in [header awsSigV4
+                              sandboxToken] must be set
+                            rule: (has(self.header)?1:0)+(has(self.awsSigV4)?1:0)+(has(self.sandboxToken)?1:0)
                               == 1
                         hosts:
                           description: |-

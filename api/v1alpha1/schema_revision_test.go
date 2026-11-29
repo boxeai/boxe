@@ -82,6 +82,12 @@ var specFields = map[string]specField{
 	"spec.rules[].https.credential.awsSigV4.endpoint":         {4, false},
 	"spec.rules[].https.credential.awsSigV4.endpoint.region":  {4, false},
 	"spec.rules[].https.credential.awsSigV4.endpoint.service": {4, false},
+	// P4.6, widening as revision 4 (pruned, a sandboxToken rule arrives as
+	// an empty credential).
+	"spec.rules[].http.credential.sandboxToken":           {5, true},
+	"spec.rules[].http.credential.sandboxToken.audience":  {5, false},
+	"spec.rules[].https.credential.sandboxToken":          {5, true},
+	"spec.rules[].https.credential.sandboxToken.audience": {5, false},
 }
 
 func crdSpecFields(t *testing.T) (fields []string, annotation string) {

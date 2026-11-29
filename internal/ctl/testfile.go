@@ -65,7 +65,8 @@ type expectation struct {
 	Mode     string `json:"mode,omitempty"`
 	// Credential is the Secret reference injected, "namespace/name[key]" or
 	// "name[key]"; for awsSigV4, "awsSigV4 role <arn>" or "awsSigV4
-	// namespace/name"; or "none" for no credential.
+	// namespace/name"; for sandboxToken, "sandboxToken <audience>"; or
+	// "none" for no credential.
 	Credential string `json:"credential,omitempty"`
 }
 
@@ -173,7 +174,8 @@ func parseTestFile(data []byte, namespace string) ([]string, string, []testCase,
 					pol = ns + "/" + pol
 				}
 				cred := e.Credential
-				if cred != "" && cred != "none" && !strings.Contains(strings.SplitN(cred, "[", 2)[0], "/") {
+				if cred != "" && cred != "none" && !strings.HasPrefix(cred, "sandboxToken ") && !strings.HasPrefix(cred, "awsSigV4 ") &&
+					!strings.Contains(strings.SplitN(cred, "[", 2)[0], "/") {
 					cred = ns + "/" + cred
 				}
 				cases = append(cases, testCase{

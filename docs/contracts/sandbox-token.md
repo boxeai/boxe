@@ -5,7 +5,7 @@ A short-lived JWT naming one Sandbox, minted for the Egress Gateway (to present 
 | Side | Who |
 |---|---|
 | Server | `boxe-identity` (P3.1): signs tokens, serves the discovery document and JWKS |
-| Clients | `boxe-egress` (P2/P3 credential effects), `boxe-credprovider-aws` (P3.3) |
+| Clients | `boxe-egress` (the `sandboxToken` credential, P4.6), `boxe-credprovider-aws` (P3.3) |
 | Relying parties | AWS STS (phase 6), the phase 3 simulator Floci (P3.G), any OIDC verifier |
 | Definition | [`api/proto/boxe/identity/v1/identity.proto`](../../api/proto/boxe/identity/v1/identity.proto), service `boxe.identity.v1.IdentityService`, RPC `MintSandboxToken` |
 | Code | `internal/sandboxtoken` (token, keys, documents), `internal/identity/token.go` (RPC), `internal/identity/issuer.go` (HTTPS) |
@@ -172,6 +172,10 @@ boxe-identity keys retire   --key-id <old> --force   # compromised key: every to
 
 - Tokens signed by the previous key stay valid until they expire, because its public key stays in the JWKS until `retire`, which refuses while any of its tokens could be unexpired. The active key cannot be retired.
 - A key's `kid` never changes; a key that is retired and later re-added would be re-published under the same `kid`.
+
+## The Egress Gateway as client (P4.6)
+
+`boxe-egress` mints for `credential.sandboxToken` rules (audience the install's ingress audience, `boxe-ingress` by default; [ingress gateway](ingress-gateway.md#sandbox-callers-through-the-egress-gateway-p46)): `expiration_seconds` 900, a 4 s deadline (inside its inner `ext_proc`'s 5 s, D53, not the 10 s above), the Sandbox's namespace, name and UID from the tunnel's verified Sandbox Certificate. It checks the response's identity (`spiffe_id`, namespace, name, UID, claim UID) against what it asked and discards any other. It caches successes only, in memory, keyed by Sandbox UID, SPIFFE ID, claim UID and audience, until `expire_time` minus 2 minutes; `SANDBOX_UID_MISMATCH` and `SANDBOX_NOT_FOUND` drop every entry of the UID. It never presents the token anywhere but in `boxe-sandbox-token` to `boxe-ingress`.
 
 ## Known limitations
 

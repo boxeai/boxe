@@ -48,6 +48,19 @@ const (
 	// re-sign it faithfully (400), or its body is over the buffer cap (413).
 	ReasonSigV4Invalid Reason = "sigv4_invalid"
 	ReasonBodyTooLarge Reason = "body_too_large"
+	// P4.6: requests to ingress-domain hostnames. ingress_rate_limited
+	// (429): the Sandbox opened too many new ingress hostnames (D67).
+	// ingress_host_invalid (403): the name is in the ingress domain but
+	// not a hostname of its scheme. ingress_token_required (403): an
+	// ingress hostname allowed by a rule without sandboxToken, or a
+	// sandboxToken rule on another host (neither compiles; a guard).
+	// ingress_unavailable (503, written by Envoy): boxe-ingress could not
+	// be reached or refused the TLS handshake, for example a hostname it
+	// would not certify yet (D60, D67).
+	ReasonIngressRateLimited   Reason = "ingress_rate_limited"
+	ReasonIngressHostInvalid   Reason = "ingress_host_invalid"
+	ReasonIngressTokenRequired Reason = "ingress_token_required"
+	ReasonIngressUnavailable   Reason = "ingress_unavailable"
 )
 
 // Stages.
@@ -151,9 +164,12 @@ type EventCredential struct {
 	// Body is how an awsSigV4 request's body was handled: "stream" (signed
 	// from the headers) or "buffer" (signed over the buffered body).
 	Body string `json:"body,omitempty"`
-	// Cached: the awsSigV4 credentials came from the gateway's cache, not
-	// a provider call.
+	// Cached: the awsSigV4 credentials or the Sandbox Token came from the
+	// gateway's cache, not a provider or boxe-identity call.
 	Cached bool `json:"cached,omitempty"`
+	// Audience is a sandboxToken credential's token audience (never the
+	// token).
+	Audience string `json:"audience,omitempty"`
 }
 
 // EventSecretRef names a Secret key (header), a Secret (awsSigV4 static

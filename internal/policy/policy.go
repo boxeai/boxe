@@ -311,6 +311,8 @@ type Policy struct {
 	audit      map[slotKey]slot
 	byName     map[HostPattern][]legPort
 	rejections []Rejection
+	// install holds the ingress-domain reservation (ingress.go).
+	install Install
 }
 
 type legPort struct {
@@ -357,8 +359,10 @@ type entry struct {
 // select it (see Select). It never fails: problems reject the policies
 // involved, which Rejections reports and which only ever narrow what is
 // allowed.
+//
+// The install is DefaultInstall; CompileInstall names it.
 func Compile(policies []*v1alpha1.EgressPolicy) *Policy {
-	return CompileChecked(policies, nil)
+	return CompileInstall(DefaultInstall(), policies, nil)
 }
 
 // CompileChecked is Compile with problems found before compiling, such as
@@ -366,6 +370,13 @@ func Compile(policies []*v1alpha1.EgressPolicy) *Policy {
 // as Invalid with those messages, and keeps denying the hosts it names, as
 // for any other invalid policy.
 func CompileChecked(policies []*v1alpha1.EgressPolicy, invalid map[PolicyRef][]string) *Policy {
+	return CompileInstall(DefaultInstall(), policies, invalid)
+}
+
+// CompileInstall is CompileChecked for install: its ingress domain and
+// audience decide which sandboxToken rules are valid, and "*" never matches
+// a name in that domain (see Install).
+func CompileInstall(install Install, policies []*v1alpha1.EgressPolicy, invalid map[PolicyRef][]string) *Policy {
 	sorted := make([]*v1alpha1.EgressPolicy, 0, len(policies))
 	for _, p := range policies {
 		if p != nil {
@@ -377,11 +388,11 @@ func CompileChecked(policies []*v1alpha1.EgressPolicy, invalid map[PolicyRef][]s
 	})
 	sorted = slices.CompactFunc(sorted, func(a, b *v1alpha1.EgressPolicy) bool { return refOf(a) == refOf(b) })
 
-	out := &Policy{selected: len(sorted), slots: map[slotKey]slot{}, audit: map[slotKey]slot{}, byName: map[HostPattern][]legPort{}}
+	out := &Policy{selected: len(sorted), slots: map[slotKey]slot{}, audit: map[slotKey]slot{}, byName: map[HostPattern][]legPort{}, install: install}
 	rejected := map[PolicyRef]*Rejection{}
 	var entries []entry
 	for _, p := range sorted {
-		es, errs := expand(p)
+		es, errs := expand(p, install)
 		errs = append(slices.Clone(invalid[refOf(p)]), errs...)
 		entries = append(entries, es...)
 		if len(errs) > 0 {
@@ -522,7 +533,7 @@ const (
 // expand turns a policy into entries, reporting anything the schema should
 // have refused. Entries that fail to parse are dropped; the caller rejects the
 // policy when errs is non-empty.
-func expand(p *v1alpha1.EgressPolicy) (entries []entry, errs []string) {
+func expand(p *v1alpha1.EgressPolicy, install Install) (entries []entry, errs []string) {
 	ref := refOf(p)
 	if len(p.Spec.Rules) == 0 {
 		errs = append(errs, "spec.rules: must not be empty")
@@ -594,12 +605,19 @@ func expand(p *v1alpha1.EgressPolicy) (entries []entry, errs []string) {
 			}
 			nums = append(nums, uint16(n))
 		}
+		var patterns []HostPattern
 		for _, h := range hosts {
 			pattern, err := ParseHostPattern(string(h))
 			if err != nil {
 				errs = append(errs, fmt.Sprintf("%s.hosts: %v", field, err))
 				continue
 			}
+			patterns = append(patterns, pattern)
+		}
+		if len(cerrs) == 0 {
+			errs = append(errs, install.checkIngressHosts(field, cred, patterns)...)
+		}
+		for _, pattern := range patterns {
 			for _, port := range nums {
 				entries = append(entries, entry{
 					key:     slotKey{pattern: pattern, legPort: legPort{leg: leg, port: port}},
@@ -657,14 +675,18 @@ func (p *Policy) decide(in Input) (Decision, slot) {
 	return Decision{Verdict: Deny, Reason: ReasonNoMatchingRule}, slot{}
 }
 
-// candidates are the patterns that could match d, most specific first.
-func candidates(d destination) []HostPattern {
+// candidates are the patterns that could match d, most specific first. "*"
+// is not one for a name in the ingress domain (Install).
+func (p *Policy) candidates(d destination) []HostPattern {
 	if d.name == "" {
 		return []HostPattern{{kind: kindAny}}
 	}
 	c := []HostPattern{{kind: kindExact, name: d.name}}
 	if parent := parentOf(d.name); parent != "" {
 		c = append(c, HostPattern{kind: kindWildcard, name: parent})
+	}
+	if !p.install.anyMatches(d) {
+		return c
 	}
 	return append(c, HostPattern{kind: kindAny})
 }
@@ -674,7 +696,7 @@ func candidates(d destination) []HostPattern {
 // slot.
 func (p *Policy) lookup(d destination, lp legPort) (slot, bool) {
 	for _, m := range []map[slotKey]slot{p.slots, p.audit} {
-		for _, pattern := range candidates(d) {
+		for _, pattern := range p.candidates(d) {
 			if s, ok := m[slotKey{pattern: pattern, legPort: lp}]; ok {
 				return s, true
 			}
@@ -705,7 +727,7 @@ func (p *Policy) DecideName(name string) Decision {
 		return Decision{Verdict: Deny, Reason: ReasonInvalidHost}
 	}
 	var rejected *RuleRef
-	for _, pattern := range candidates(d) {
+	for _, pattern := range p.candidates(d) {
 		for _, lp := range p.byName[pattern] {
 			s, _ := p.lookup(d, lp)
 			if s.verdict != Deny {

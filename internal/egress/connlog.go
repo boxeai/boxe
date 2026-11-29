@@ -42,6 +42,9 @@ import (
 //	src "body_too_large"
 //	                 Envoy refused a buffered awsSigV4 body over the cap
 //	                 and wrote its body_too_large event (counted here)
+//	src "ingress_unavailable"
+//	                 an allowed request to an ingress hostname never reached
+//	                 boxe-ingress; Envoy wrote its event (counted here)
 type ConnLog struct {
 	Path    string
 	Tables  *Tables
@@ -117,6 +120,10 @@ func (c *ConnLog) line(b []byte) {
 		return
 	case r.Src == "body_too_large" && r.Stage == StageRequest:
 		c.Events.Count(r.Stage, "deny", ReasonBodyTooLarge)
+		c.count("counted")
+		return
+	case r.Src == "ingress_unavailable" && r.Stage == StageRequest:
+		c.Events.Count(r.Stage, "deny", ReasonIngressUnavailable)
 		c.count("counted")
 		return
 	case r.Src == "tcp_proxy" && r.Chain == ChainPassthrough:
