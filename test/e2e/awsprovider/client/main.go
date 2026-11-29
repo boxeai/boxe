@@ -308,16 +308,17 @@ type revealed struct {
 
 func fetch(args []string) (*fetchResult, error) {
 	fs := flag.NewFlagSet("fetch", flag.ExitOnError)
-	addr := fs.String("addr", "boxe-credprovider-aws.boxe-system.svc:9443", "provider address")
+	addr := fs.String("addr", "", "provider address (default: the aws provider for a role, the k8s provider for static keys)")
 	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "component credential bundle")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component trust bundle")
 	td := fs.String("trust-domain", "boxe.local", "trust domain")
 	sandbox := fs.String("sandbox", "", "Sandbox SPIFFE ID")
 	name := fs.String("sandbox-name", "", "")
 	uid := fs.String("sandbox-uid", "", "")
-	role := fs.String("role-arn", "", "aws_role reference")
-	secretNS := fs.String("secret-namespace", "", "aws_static_key reference")
-	secretName := fs.String("secret-name", "", "aws_static_key reference")
+	role := fs.String("role-arn", "", "a role: the URI boxe-secret://aws.boxe.dev/role/<arn>")
+	secretNS := fs.String("secret-namespace", "", "static keys: the URI boxe-secret://k8s.boxe.dev/<namespace>/<name>")
+	secretName := fs.String("secret-name", "", "static keys")
+	rawURI := fs.String("uri", "", "the credential URI as is (overrides --role-arn and --secret-*)")
 	verify := fs.String("verify-endpoint", "", "if set, call STS GetCallerIdentity here with the credentials")
 	ca := fs.String("ca", "", "CA bundle for --verify-endpoint")
 	reveal := fs.Bool("reveal", false, "print the credentials themselves (a test's leak scan needs them; never for logging)")
@@ -327,25 +328,34 @@ func fetch(args []string) (*fetchResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	uri := *rawURI
+	if uri == "" && *role != "" {
+		uri = "boxe-secret://aws.boxe.dev/role/" + *role
+	} else if uri == "" {
+		uri = "boxe-secret://k8s.boxe.dev/" + *secretNS + "/" + *secretName
+	}
+	// Static keys are the k8s provider's since P5.9 (D93).
 	serverID, err := credprovider.AWSServerID(*td, "boxe-system")
+	defaultAddr := "boxe-credprovider-aws.boxe-system.svc:9443"
+	if strings.HasPrefix(uri, "boxe-secret://k8s.boxe.dev/") {
+		serverID, err = credprovider.ServerID(*td, "boxe-system")
+		defaultAddr = "boxe-credprovider-k8s.boxe-system.svc:9443"
+	}
 	if err != nil {
 		return nil, err
+	}
+	if *addr == "" {
+		*addr = defaultAddr
 	}
 	conn, err := grpc.NewClient(*addr, grpc.WithTransportCredentials(credentials.NewTLS(src.ClientConfig(tlsconfig.AuthorizeIDs(serverID)))))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = conn.Close() }()
-	ref := &credproviderv1.CredentialReference{}
-	if *role != "" {
-		ref.Kind = &credproviderv1.CredentialReference_AwsRole{AwsRole: &credproviderv1.AWSRoleReference{RoleArn: *role}}
-	} else {
-		ref.Kind = &credproviderv1.CredentialReference_AwsStaticKey{AwsStaticKey: &credproviderv1.AWSStaticKeyReference{Namespace: *secretNS, Name: *secretName}}
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	resp, err := credproviderv1.NewCredentialProviderServiceClient(conn).FetchAWSCredentials(ctx, &credproviderv1.FetchAWSCredentialsRequest{
-		Reference: ref, SandboxSpiffeId: *sandbox, SandboxName: *name, SandboxUid: *uid,
+		Uri: uri, SandboxSpiffeId: *sandbox, SandboxName: *name, SandboxUid: *uid,
 	})
 	st := status.Convert(err)
 	r := &fetchResult{OK: err == nil, Code: st.Code().String(), Details: len(st.Details())}

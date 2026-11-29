@@ -557,19 +557,19 @@ func expand(p *v1alpha1.EgressPolicy, install Install) (entries []entry, errs []
 			ports       []v1alpha1.Port
 			defaultPort uint16
 			apiRoutes   []v1alpha1.Route
-			apiCred     *v1alpha1.Credential
+			apiCred     *v1alpha1.Effects
 			cleartextOK bool
 			set         int
 		)
 		if r := rule.HTTP; r != nil {
 			set++
 			kind, leg, verdict, hosts, ports, defaultPort = KindHTTP, LegCleartext, Inspect, r.Hosts, r.Ports, defaultHTTPPort
-			apiRoutes, apiCred, cleartextOK = r.Routes, r.Credential, r.AllowCleartextCredential
+			apiRoutes, apiCred, cleartextOK = r.Routes, r.Effects, r.AllowCleartextCredential
 		}
 		if r := rule.HTTPS; r != nil {
 			set++
 			kind, leg, verdict, hosts, ports, defaultPort = KindHTTPS, LegTLS, Inspect, r.Hosts, r.Ports, defaultHTTPSPort
-			apiRoutes, apiCred = r.Routes, r.Credential
+			apiRoutes, apiCred = r.Routes, r.Effects
 		}
 		if r := rule.TLSPassthrough; r != nil {
 			set++
@@ -584,7 +584,7 @@ func expand(p *v1alpha1.EgressPolicy, install Install) (entries []entry, errs []
 		for _, e := range rerrs {
 			errs = append(errs, field+"."+e)
 		}
-		cred, cerrs := compileCredential(ref.Namespace, apiCred, kind, cleartextOK)
+		cred, cerrs := compileCredential(install, apiCred, kind, cleartextOK)
 		for _, e := range cerrs {
 			errs = append(errs, field+"."+e)
 		}

@@ -16,7 +16,7 @@ tests:
     rule: 0
     host: api.anthropic.com
     template: /v1/messages
-    credential: anthropic[api-key]
+    credential: x-api-key=boxe-secret://k8s.boxe.dev/research/anthropic/api-key
   - POST https://api.anthropic.com/v1/messages/count_tokens?beta=true
   deny:
   # Another path, or another method, on the same host.
@@ -37,7 +37,7 @@ tests:
   allow:
   - request: GET https://api.github.com/repos/acme/widget
     template: /repos/acme/*
-    credential: github-readonly[token]
+    credential: authorization=boxe-secret://k8s.boxe.dev/research/github-readonly/token
   - GET https://api.github.com/repos/Acme/widget/pulls?state=open
   - HEAD https://api.github.com/repos/acme/widget/contents/README.md
   deny:

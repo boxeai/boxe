@@ -8,6 +8,8 @@
 # what the Guest may ask, the token narrows what GitHub would do.
 #   kubectl -n research create secret generic github-readonly --from-literal=token="$GITHUB_TOKEN"
 #   kubectl -n research label secret github-readonly boxe.dev/credential=true
+# and research's Sandboxes need an admin's grant of namespace research (D91,
+# docs/operator-guide.md#granting-a-namespace).
 #
 # Paths are listed one depth at a time on purpose: a "**" path would send the
 # token on every path below it (lint BX306, D59). caseInsensitive because
@@ -37,8 +39,8 @@ spec:
         - /repos/acme/*/commits/*
         - /repos/acme/*/contents/*
         caseInsensitive: true
-      credential:
-        header:
-          name: Authorization
+      effects:
+        replaceHeaders:
+        - header: Authorization
           prefix: "Bearer "
-          secretRef: {name: github-readonly, key: token}
+          credentialUri: boxe-secret://k8s.boxe.dev/research/github-readonly/token

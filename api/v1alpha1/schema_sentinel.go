@@ -40,10 +40,16 @@ var WideningFields = []string{
 	"spec.rules[].http.routes[].paths",
 	"spec.rules[].https.routes",
 	"spec.rules[].https.routes[].paths",
-	"spec.rules[].http.credential",
-	"spec.rules[].https.credential",
-	"spec.rules[].https.credential.awsSigV4",
-	"spec.rules[].https.credential.sandboxToken",
+	"spec.rules[].http.effects",
+	"spec.rules[].http.effects.replaceHeaders",
+	"spec.rules[].http.effects.replaceHeaders[].credentialUri",
+	"spec.rules[].http.effects.replaceHeaders[].sandboxJwt",
+	"spec.rules[].https.effects",
+	"spec.rules[].https.effects.replaceHeaders",
+	"spec.rules[].https.effects.replaceHeaders[].credentialUri",
+	"spec.rules[].https.effects.replaceHeaders[].sandboxJwt",
+	"spec.rules[].https.effects.resignAwsSigV4",
+	"spec.rules[].https.effects.sandboxToken",
 }
 
 // SchemaSentinel is the schema sentinel as the install manifests write it.
@@ -52,13 +58,19 @@ var WideningFields = []string{
 // positions it knows (an older gateway under a newer sentinel still passes),
 // so a later revision adds rules, or fields to existing values, and never
 // reorders or changes what is here. A field that is a new kind of an
-// existing union (a new credential kind) goes in a new rule.
+// existing union (a new effect kind) goes in a new rule.
+//
+// Revision 6 (P5.9, D95) changed v1alpha1 in place, before any release:
+// credential became effects, and the rules below restarted from it. No
+// gateway built for revision 5 or earlier exists to check the old ones.
 func SchemaSentinel() *EgressPolicy {
 	route := []Route{{Methods: []Method{"GET"}, Paths: []string{"/boxe-schema-sentinel"}, CaseInsensitive: true}}
-	cred := func() *Credential {
-		return &Credential{Header: &HeaderCredential{
-			Name: "x-boxe-schema-sentinel", Prefix: "Sentinel ",
-			SecretRef: SecretKeyRef{Name: SchemaSentinelName, Key: "never-read"},
+	// Both kinds of replaceHeaders entry, so the sentinel sets credentialUri
+	// and sandboxJwt at every position.
+	replace := func() *Effects {
+		return &Effects{ReplaceHeaders: []ReplaceHeader{
+			{Header: "x-boxe-schema-sentinel", Prefix: "Sentinel ", CredentialURI: "boxe-secret://sentinel.invalid/never/read"},
+			{Header: "x-boxe-schema-sentinel-jwt", Prefix: "Sentinel ", SandboxJWT: &SandboxJWT{Audiences: []string{"boxe-schema-sentinel"}, ExpirationSeconds: 300}},
 		}}
 	}
 	return &EgressPolicy{
@@ -83,26 +95,22 @@ func SchemaSentinel() *EgressPolicy {
 			Rules: []EgressRule{
 				{HTTP: &HTTPRule{
 					Hosts: []HostPattern{SchemaSentinelHost}, Routes: route,
-					Credential: cred(), AllowCleartextCredential: true,
+					Effects: replace(), AllowCleartextCredential: true,
 				}},
 				{HTTPS: &HTTPSRule{
 					Hosts: []HostPattern{SchemaSentinelHost}, Routes: route,
-					Credential: cred(),
+					Effects: replace(),
 				}},
-				// Revision 4 (P3.4): awsSigV4, a new credential kind, so a
-				// new rule (appended, never reordered).
 				{HTTPS: &HTTPSRule{
 					Hosts: []HostPattern{SchemaSentinelHost}, Routes: route,
-					Credential: &Credential{AWSSigV4: &AWSSigV4Credential{
-						RoleARN:  "arn:aws:iam::000000000000:role/boxe-schema-sentinel",
-						Endpoint: &AWSEndpoint{Region: "sentinel", Service: "sentinel"},
+					Effects: &Effects{ResignAWSSigV4: &ResignAWSSigV4{
+						CredentialURI: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::000000000000:role/boxe-schema-sentinel",
+						Endpoint:      &AWSEndpoint{Region: "sentinel", Service: "sentinel"},
 					}},
 				}},
-				// Revision 5 (P4.6): sandboxToken, a new credential kind, so a
-				// new rule (appended, never reordered).
 				{HTTPS: &HTTPSRule{
 					Hosts: []HostPattern{SchemaSentinelHost}, Routes: route,
-					Credential: &Credential{SandboxToken: &SandboxTokenCredential{Audience: "boxe-schema-sentinel"}},
+					Effects: &Effects{SandboxToken: &SandboxTokenEffect{Audience: "boxe-schema-sentinel"}},
 				}},
 			},
 		},

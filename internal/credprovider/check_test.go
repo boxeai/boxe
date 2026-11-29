@@ -107,7 +107,7 @@ func TestHTTPStatus(t *testing.T) {
 		credproviderv1.FailureReason_REQUEST_INVALID:           403,
 		credproviderv1.FailureReason_SANDBOX_ID_INVALID:        403,
 		credproviderv1.FailureReason_REFERENCE_UNSUPPORTED:     403,
-		credproviderv1.FailureReason_NAMESPACE_MISMATCH:        403,
+		credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED:     403,
 		credproviderv1.FailureReason_SECRET_NOT_ENABLED:        403,
 		credproviderv1.FailureReason_SECRET_NOT_FOUND:          403,
 		credproviderv1.FailureReason_KEY_NOT_FOUND:             403,
@@ -125,7 +125,7 @@ func TestHTTPStatus(t *testing.T) {
 		t.Fatalf("table covers %d reasons, contract has %d", len(want), len(reasonCode))
 	}
 	for reason, code := range want {
-		err := Refuse(reason, "x").Status(nil)
+		err := Refuse(reason, "x").Status("")
 		if got := HTTPStatus(err); got != code {
 			t.Errorf("%s: HTTPStatus = %d, want %d", reason, got, code)
 		}
@@ -147,27 +147,6 @@ func TestHTTPStatus(t *testing.T) {
 		}
 		if Reason(err) != credproviderv1.FailureReason_FAILURE_REASON_UNSPECIFIED {
 			t.Errorf("Reason(%v) not unspecified", err)
-		}
-	}
-}
-
-func TestCheckReference(t *testing.T) {
-	good := &credproviderv1.SecretKeyReference{Namespace: "research", Name: "anthropic", Key: "api-key"}
-	if r := CheckReference(good); r != nil {
-		t.Fatal(r)
-	}
-	for _, ref := range []*credproviderv1.SecretKeyReference{
-		nil,
-		{Name: "anthropic", Key: "api-key"},
-		{Namespace: "research", Key: "api-key"},
-		{Namespace: "research", Name: "anthropic"},
-		{Namespace: "Research", Name: "anthropic", Key: "api-key"},
-		{Namespace: "research", Name: "../x", Key: "api-key"},
-		{Namespace: "research", Name: "anthropic", Key: "a/b"},
-		{Namespace: "research", Name: "anthropic", Key: ".."},
-	} {
-		if r := CheckReference(ref); r == nil || r.Reason != credproviderv1.FailureReason_REQUEST_INVALID {
-			t.Errorf("CheckReference(%v) = %v", ref, r)
 		}
 	}
 }

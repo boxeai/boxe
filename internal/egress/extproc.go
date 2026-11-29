@@ -399,10 +399,7 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 			}
 			mutation.SetHeaders = []*corev3.HeaderValueOption{set}
 		case policy.CredentialAWSSigV4:
-			ev.Credential = &EventCredential{Type: c.Type.String(), SecretRef: &EventSecretRef{RoleARN: c.RoleARN}}
-			if c.RoleARN == "" {
-				ev.Credential.SecretRef = &EventSecretRef{Namespace: c.Secret.Namespace, Name: c.Secret.Name}
-			}
+			ev.Credential = &EventCredential{Type: c.Type.String(), CredentialURI: c.URI, Provider: ProviderOf(c.URI)}
 			// Signing is the last mutation: the signature covers the
 			// request as it leaves, with x-request-id (the only other
 			// change) already gone.
@@ -415,15 +412,12 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 			}
 			pending = p
 		default:
-			ev.Credential = &EventCredential{Type: c.Type.String(), Header: c.Header,
-				SecretRef: &EventSecretRef{Namespace: c.Secret.Namespace, Name: c.Secret.Name, Key: c.Secret.Key}}
-			set, status, reason := s.credential(ctx, c, ev, st)
+			ev.Credential = eventReplaceHeaders(c)
+			set, status, reason := s.replaceHeaders(ctx, c, ev, st)
 			if status != 0 {
 				return denyStatus(status, reason), nil
 			}
-			if set != nil {
-				mutation.SetHeaders = []*corev3.HeaderValueOption{set}
-			}
+			mutation.SetHeaders = set
 		}
 	}
 	resp := &extprocv3.ProcessingResponse{
@@ -454,26 +448,104 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 	return resp, nil
 }
 
-// credential applies a header credential to an allowed request (P2.4,
-// docs/architecture.md section 6). It returns the header to overwrite; or
-// nil and status 0 for a request that does not carry the header, which is
-// forwarded as it is with nothing injected; or a non-zero status and the
+// eventReplaceHeaders is a replaceHeaders effect as the event names it:
+// each entry's URI and provider, or its token's audience and lifetime.
+func eventReplaceHeaders(c *policy.Credential) *EventCredential {
+	ec := &EventCredential{Type: c.Type.String(), Headers: map[string]*EventHeader{}}
+	for _, h := range c.Headers {
+		if h.IsJWT() {
+			ec.Headers[h.Header] = &EventHeader{Audience: h.JWTAudience, ExpirationSeconds: h.JWTExpirationSeconds}
+		} else {
+			ec.Headers[h.Header] = &EventHeader{CredentialURI: h.URI, Provider: ProviderOf(h.URI)}
+		}
+	}
+	return ec
+}
+
+// replaceHeaders applies a replaceHeaders effect to an allowed request (D92,
+// docs/architecture.md section 6). In order, each step before the next:
+//
+//  1. every entry whose header the request carries more than once refuses
+//     the request (HEADER_REPEATED, D54), before any fetch;
+//  2. entries whose header the request does not carry are skipped: nothing
+//     to replace, so no Placeholder, no injection and no fetch;
+//  3. each present entry, in header order, gets its credential: a
+//     credentialUri from the provider its host names (an unregistered host
+//     is credential_provider_unknown, a provider that does not serve
+//     FetchSecret credential_refused, both without a call), the value
+//     re-checked with CheckValue; a sandboxJwt from the token cache or
+//     boxe-identity. The first failure refuses the request; later entries
+//     are not fetched;
+//  4. the request's headers, every value replaced, must stay within
+//     Envoy's limit (HEADER_TOO_LARGE).
+//
+// It returns the headers to overwrite (none for a request that carries no
+// entry's header, which is forwarded as it is), or a non-zero status and the
 // reason to refuse with, after which the request is never forwarded. The
-// Guest's value is never read, and the secret is never logged, counted or
+// Guest's values are never read, and no credential is logged, counted or
 // put in the event.
-func (s *Server) credential(ctx context.Context, c *policy.Credential, ev *Event, st headerStats) (*corev3.HeaderValueOption, int, Reason) {
-	switch st.count[c.Header] {
-	case 0:
-		// Nothing to replace: no Placeholder, no injection, no call.
-		return nil, 0, ""
-	case 1:
-	default:
-		// Which of several values an upstream reads is its choice; refuse
-		// rather than depend on how Envoy overwrites a repeated header.
-		ev.Credential.Failure = failureHeaderRepeated
-		s.CredentialMetrics.count(failureHeaderRepeated)
+func (s *Server) replaceHeaders(ctx context.Context, c *policy.Credential, ev *Event, st headerStats) ([]*corev3.HeaderValueOption, int, Reason) {
+	for _, h := range c.Headers {
+		if st.count[h.Header] > 1 {
+			// Which of several values an upstream reads is its choice;
+			// refuse rather than depend on how Envoy overwrites a repeated
+			// header.
+			ev.Credential.Headers[h.Header].Failure = failureHeaderRepeated
+			ev.Credential.Failure = failureHeaderRepeated
+			s.CredentialMetrics.count(failureHeaderRepeated)
+			return nil, 403, ReasonCredentialRefused
+		}
+	}
+	var set []*corev3.HeaderValueOption
+	total := st.bytes
+	for _, h := range c.Headers {
+		if st.count[h.Header] == 0 {
+			continue
+		}
+		eh := ev.Credential.Headers[h.Header]
+		var value []byte
+		var code int
+		var reason Reason
+		if h.IsJWT() {
+			value, code, reason = s.sandboxJWT(ctx, h, ev, eh)
+		} else {
+			value, code, reason = s.fetchSecret(ctx, h, ev, eh)
+		}
+		if code != 0 {
+			return nil, code, reason
+		}
+		// The Guest's value is replaced: only its length is used, to keep
+		// the request within Envoy's header limit.
+		total += len(h.Prefix) + len(value) - st.valueBytes[h.Header]
+		raw := make([]byte, 0, len(h.Prefix)+len(value))
+		raw = append(append(raw, h.Prefix...), value...)
+		set = append(set, &corev3.HeaderValueOption{
+			Header:       &corev3.HeaderValue{Key: h.Header, RawValue: raw},
+			AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
+		})
+		eh.Injected = true
+	}
+	if total > MaxRequestHeaderBytes {
+		ev.Credential.Failure = failureHeaderTooLarge
+		for _, eh := range ev.Credential.Headers {
+			if eh.Injected {
+				eh.Injected, eh.Failure = false, failureHeaderTooLarge
+			}
+		}
+		s.CredentialMetrics.count(failureHeaderTooLarge)
+		s.Log.Info("credentials not applied: request headers would exceed Envoy's limit; request refused",
+			"credential", c.String(), "tunnel_id", ev.TunnelID, "request_id", ev.RequestID)
 		return nil, 403, ReasonCredentialRefused
 	}
+	if len(set) > 0 {
+		ev.Credential.Injected = true
+	}
+	return set, 0, ""
+}
+
+// fetchSecret is one credentialUri entry: one FetchSecret call to the
+// provider the URI names, the value re-checked before it is written.
+func (s *Server) fetchSecret(ctx context.Context, h policy.HeaderEffect, ev *Event, eh *EventHeader) ([]byte, int, Reason) {
 	sbx := ""
 	if ev.Sandbox != nil {
 		sbx = ev.Sandbox.SPIFFEID
@@ -484,57 +556,41 @@ func (s *Server) credential(ctx context.Context, c *policy.Credential, ev *Event
 		err = errNoProvider
 	} else {
 		start := time.Now()
-		value, err = s.Credentials.Fetch(ctx, c.Secret, sbx)
-		outcome := "ok"
-		if err != nil {
-			outcome = strconv.Itoa(credprovider.HTTPStatus(err))
+		value, err = s.Credentials.Fetch(ctx, h.URI, sbx)
+		if !errors.Is(err, errProviderUnknown) && !errors.Is(err, errProviderRPC) {
+			outcome := "ok"
+			if err != nil {
+				outcome = strconv.Itoa(credprovider.HTTPStatus(err))
+			}
+			s.CredentialMetrics.observe(outcome, time.Since(start))
 		}
-		s.CredentialMetrics.observe(outcome, time.Since(start))
 	}
 	if err == nil {
 		// The provider checks the value (D13); so does the gateway, which
-		// writes it into a header.
+		// writes it into a header. Never trimmed.
 		if r := credprovider.CheckValue(value); r != nil {
-			err = r.Status(nil)
+			err = r.Status(h.URI)
 		}
 	}
 	if err != nil {
 		failure := failureOf(err)
-		ev.Credential.Failure = failure
+		eh.Failure, ev.Credential.Failure = failure, failure
 		s.CredentialMetrics.count(failure)
-		code := credprovider.HTTPStatus(err)
+		code, reason := refusalOf(err)
 		level := slog.LevelInfo
-		if failure == credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY.String() || failure == failureProviderNotConfig {
-			// A deployment fault, not a policy outcome.
+		if failure == credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY.String() || failure == failureProviderNotConfig || failure == failureProviderNotRegistr {
+			// A deployment fault, or a policy naming a provider the
+			// install does not have: not a fact about this request alone.
 			level = slog.LevelError
 		}
-		// The reference and the reason only: never the value, and not the
-		// error text either, which a provider other than ours might fill.
+		// The URI and the reason only: never the value, and not the error
+		// text either, which a provider other than ours might fill.
 		s.Log.Log(ctx, level, "credential not applied; request refused", "failure", failure, "grpc_code", grpcCode(err).String(),
-			"secret_ref", c.Secret.String(), "header", c.Header, "status", code, "tunnel_id", ev.TunnelID, "request_id", ev.RequestID)
-		if code == 403 {
-			return nil, 403, ReasonCredentialRefused
-		}
-		return nil, 503, ReasonCredentialUnavailable
+			"credential_uri", h.URI, "header", h.Header, "status", code, "tunnel_id", ev.TunnelID, "request_id", ev.RequestID)
+		return nil, code, reason
 	}
-	n := len(c.Prefix) + len(value)
-	// The Guest's value is replaced: only its length is used, to keep the
-	// request within Envoy's header limit.
-	if st.bytes-st.valueBytes[c.Header]+n > MaxRequestHeaderBytes {
-		ev.Credential.Failure = failureHeaderTooLarge
-		s.CredentialMetrics.count(failureHeaderTooLarge)
-		s.Log.Info("credential not applied: request headers would exceed Envoy's limit; request refused",
-			"secret_ref", c.Secret.String(), "header", c.Header, "tunnel_id", ev.TunnelID, "request_id", ev.RequestID)
-		return nil, 403, ReasonCredentialRefused
-	}
-	raw := make([]byte, 0, n)
-	raw = append(append(raw, c.Prefix...), value...)
 	s.CredentialMetrics.count("ok")
-	ev.Credential.Injected = true
-	return &corev3.HeaderValueOption{
-		Header:       &corev3.HeaderValue{Key: c.Header, RawValue: raw},
-		AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
-	}, 0, ""
+	return value, 0, ""
 }
 
 // forwardAudited lets an Audit would-deny request through to host, as the

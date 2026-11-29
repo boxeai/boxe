@@ -11,12 +11,12 @@ spec:
     http: {hosts: [a.example.net]}
   - https:
       hosts: [b.example.net]
-      credential:
-        header: {name: Host, prefix: " Bearer", secretRef: {name: b, key: k}}
+      effects:
+        replaceHeaders: [{header: Host, prefix: " Bearer", credentialUri: "boxe-secret://k8s.boxe.dev/v/b/k"}]
   - http:
       hosts: [c.example.net]
-      credential:
-        header: {name: Authorization, secretRef: {name: c, key: k}}
+      effects:
+        replaceHeaders: [{header: Authorization, credentialUri: "boxe-secret://k8s.boxe.dev/v/c/k"}]
   - https:
       hosts: [10.0.0.1]
 ---

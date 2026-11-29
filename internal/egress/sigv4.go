@@ -169,7 +169,7 @@ func (s *Server) awsCredentials(ctx context.Context, c *policy.Credential, ev *E
 		s.Log.Error("SigV4 request refused: the tunnel carries no Sandbox identity", "tunnel_id", ev.TunnelID, "request_id", ev.RequestID)
 		return AWSCredentials{}, 503, ReasonCredentialUnavailable
 	}
-	r := AWSRequest{RoleARN: c.RoleARN, Secret: c.Secret,
+	r := AWSRequest{URI: c.URI,
 		SandboxSPIFFEID: sbx.SPIFFEID, SandboxName: sbx.SandboxName, SandboxUID: sbx.SandboxUID}
 	if creds, ok := s.AWSCache.get(r, s.now()); ok {
 		ev.Credential.Cached = true
@@ -182,39 +182,38 @@ func (s *Server) awsCredentials(ctx context.Context, c *policy.Credential, ev *E
 	} else {
 		start := time.Now()
 		creds, err = s.Credentials.FetchAWS(ctx, r)
-		outcome := "ok"
-		if err != nil {
-			outcome = strconv.Itoa(credprovider.HTTPStatus(err))
+		if !errors.Is(err, errProviderUnknown) && !errors.Is(err, errProviderRPC) {
+			outcome := "ok"
+			if err != nil {
+				outcome = strconv.Itoa(credprovider.HTTPStatus(err))
+			}
+			s.CredentialMetrics.observe(outcome, time.Since(start))
 		}
-		s.CredentialMetrics.observe(outcome, time.Since(start))
 	}
 	if err == nil {
 		if verr := creds.Keys.Validate(); verr != nil {
 			// The gateway's own check of what it signs with, as CheckValue
 			// for header values: a provider bug, refused as VALUE_INVALID.
-			err = credprovider.Refuse(credproviderv1.FailureReason_VALUE_INVALID, "served AWS credentials cannot sign").AWSStatus(nil)
+			err = credprovider.Refuse(credproviderv1.FailureReason_VALUE_INVALID, "served AWS credentials cannot sign").Status(c.URI)
 		}
 	}
 	if err != nil {
 		failure := failureOf(err)
 		ev.Credential.Failure = failure
 		s.CredentialMetrics.count(failure)
-		code := credprovider.HTTPStatus(err)
+		code, reason := refusalOf(err)
 		if code == 403 {
 			s.AWSCache.evict(r, sandboxRefusal(err))
 		}
 		level := slog.LevelInfo
-		if failure == credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY.String() || failure == failureProviderNotConfig {
+		if failure == credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY.String() || failure == failureProviderNotConfig || failure == failureProviderNotRegistr {
 			level = slog.LevelError
 		}
-		// The reference and the reason only: never the credentials, and not
-		// the provider's message either.
+		// The URI and the reason only: never the credentials, and not the
+		// provider's message either.
 		s.Log.Log(ctx, level, "AWS credentials not obtained; request refused", "failure", failure, "grpc_code", grpcCode(err).String(),
 			"credential", c.String(), "status", code, "tunnel_id", ev.TunnelID, "request_id", ev.RequestID)
-		if code == 403 {
-			return AWSCredentials{}, 403, ReasonCredentialRefused
-		}
-		return AWSCredentials{}, 503, ReasonCredentialUnavailable
+		return AWSCredentials{}, code, reason
 	}
 	s.CredentialMetrics.count("ok")
 	s.AWSCache.put(r, creds, s.now())

@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/samueltorres/boxe/internal/credentialuri"
 	"github.com/samueltorres/boxe/internal/policyschema"
 )
 
@@ -58,6 +59,10 @@ func TestCRDSchema(t *testing.T) {
 	}
 	ctx := context.Background()
 
+	// HDR is a policy with one https rule replacing the headers given.
+	HDR := func(entries string) string {
+		return `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {replaceHeaders: [` + entries + `]}}}]}`
+	}
 	cases := []struct {
 		name string
 		spec string
@@ -92,77 +97,91 @@ rules: [{https: {hosts: [a.example.com]}}]`},
 		{name: "port too large", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], ports: [65536]}}]}`, reject: "should be less than or equal to 65535"},
 		{name: "duplicate host", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b, a.b]}}]}`, reject: "Duplicate value"},
 
-		// Credentials (P2.4).
-		{name: "header credential", spec: `
+		// Effects (P2.4, rewritten by P5.9: D90, D92-D94).
+		{name: "replaceHeaders", spec: `
 sandboxSelector: {}
 rules:
 - https:
     hosts: [api.github.com]
-    credential: {header: {name: Authorization, prefix: "Bearer ", secretRef: {name: github-readonly, key: token}}}
+    effects:
+      replaceHeaders:
+      - {header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.dev/shared/github-readonly/token"}
 - https:
     hosts: [api.anthropic.com]
-    credential: {header: {name: x-api-key, secretRef: {name: anthropic, key: api-key}}}`},
-		{name: "http credential with opt-in", spec: `
+    effects:
+      replaceHeaders:
+      - {header: x-api-key, credentialUri: "boxe-secret://vault.example.com/kv/team-a/anthropic"}
+      - {header: x-caller, prefix: "Bearer ", sandboxJwt: {audiences: ["https://api.anthropic.com"], expirationSeconds: 900}}`},
+		{name: "http effects with opt-in", spec: `
 sandboxSelector: {}
 rules:
 - http:
     hosts: [plain.example.com]
     allowCleartextCredential: true
-    credential: {header: {name: x-api-key, secretRef: {name: s, key: k}}}`},
-		{name: "http credential without opt-in", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], credential: {header: {name: x-api-key, secretRef: {name: s, key: k}}}}}]}`,
+    effects: {replaceHeaders: [{header: x-api-key, credentialUri: "URI"}]}`},
+		{name: "http effects without opt-in", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], effects: {replaceHeaders: [{header: x-api-key, credentialUri: "URI"}]}}}]}`,
 			reject: "set allowCleartextCredential: true"},
-		{name: "http credential with opt-in false", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], allowCleartextCredential: false, credential: {header: {name: x-api-key, secretRef: {name: s, key: k}}}}}]}`,
+		{name: "http effects with opt-in false", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], allowCleartextCredential: false, effects: {replaceHeaders: [{header: x-api-key, credentialUri: "URI"}]}}}]}`,
 			reject: "set allowCleartextCredential: true"},
-		{name: "empty credential", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {}}}]}`, reject: "exactly one of the fields in [header awsSigV4 sandboxToken] must be set"},
-		{name: "credential on passthrough", spec: `{sandboxSelector: {}, rules: [{tlsPassthrough: {hosts: [a.b], ports: [443], credential: {header: {name: x, secretRef: {name: s, key: k}}}}}]}`,
+		{name: "empty effects", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {}}}]}`, reject: "exactly one of the fields in [replaceHeaders resignAwsSigV4 sandboxToken] must be set"},
+		{name: "empty replaceHeaders", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {replaceHeaders: []}}}]}`, reject: "replaceHeaders"},
+		{name: "nine headers", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {replaceHeaders: [` + strings.TrimSuffix(strings.Repeat(`{header: x, credentialUri: "URI"},`, 9), ",") + `]}}}]}`, reject: "must have at most 8 items"},
+		{name: "the same header twice", spec: HDR(`{header: X-Api-Key, credentialUri: "URI"}, {header: x-api-key, sandboxJwt: {audiences: [a], expirationSeconds: 300}}`), reject: "each header may be replaced by one entry only"},
+		{name: "effects on passthrough", spec: `{sandboxSelector: {}, rules: [{tlsPassthrough: {hosts: [a.b], ports: [443], effects: {replaceHeaders: [{header: x, credentialUri: "URI"}]}}}]}`,
 			reject: "unknown field"},
-		{name: "secretRef namespace", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: s, key: k, namespace: other}}}}}]}`,
+		{name: "old credential field", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: s, key: k}}}}}]}`,
 			reject: "unknown field"},
-		{name: "missing secretRef", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x}}}}]}`, reject: "secretRef: Required value"},
-		{name: "missing header name", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {secretRef: {name: s, key: k}}}}}]}`, reject: "name: Required value"},
-		{name: "header name with colon", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: ":authority", secretRef: {name: s, key: k}}}}}]}`, reject: "header.name"},
-		{name: "header name with space", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: "x key", secretRef: {name: s, key: k}}}}}]}`, reject: "header.name"},
-		{name: "prefix with LF", spec: "{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, prefix: \"Bearer\\n\", secretRef: {name: s, key: k}}}}}]}", reject: "header.prefix"},
-		{name: "prefix with CR", spec: "{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, prefix: \"a\\rb\", secretRef: {name: s, key: k}}}}}]}", reject: "header.prefix"},
-		{name: "prefix with tab", spec: "{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, prefix: \"a\\tb\", secretRef: {name: s, key: k}}}}}]}", reject: "header.prefix"},
-		{name: "prefix non-ASCII", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, prefix: "Bé ", secretRef: {name: s, key: k}}}}}]}`, reject: "header.prefix"},
-		{name: "prefix leading space", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, prefix: " Bearer", secretRef: {name: s, key: k}}}}}]}`, reject: "header.prefix"},
-		{name: "prefix too long", spec: fmt.Sprintf(`{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, prefix: %q, secretRef: {name: s, key: k}}}}}]}`, strings.Repeat("a", 1025)), reject: "header.prefix"},
-		{name: "reserved header host", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: Host, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
-		{name: "reserved header content-length", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: content-length, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
-		{name: "reserved header boxe-", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: Boxe-Deny-Reason, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
-		{name: "bad secret name", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: Bad_Name, key: k}}}}}]}`, reject: "secretRef.name"},
-		{name: "awsSigV4 role", spec: `
+		{name: "neither credentialUri nor sandboxJwt", spec: HDR(`{header: x}`), reject: "exactly one of the fields in [credentialUri sandboxJwt] must be set"},
+		{name: "both credentialUri and sandboxJwt", spec: HDR(`{header: x, credentialUri: "URI", sandboxJwt: {audiences: [a], expirationSeconds: 300}}`), reject: "exactly one of the fields in [credentialUri sandboxJwt] must be set"},
+		{name: "missing header", spec: HDR(`{credentialUri: "URI"}`), reject: "header: Required value"},
+		{name: "header name with colon", spec: HDR(`{header: ":authority", credentialUri: "URI"}`), reject: "header"},
+		{name: "header name with space", spec: HDR(`{header: "x key", credentialUri: "URI"}`), reject: "header"},
+		{name: "prefix with LF", spec: HDR(`{header: x, prefix: "Bearer\n", credentialUri: "URI"}`), reject: "prefix"},
+		{name: "prefix with CR", spec: HDR(`{header: x, prefix: "a\rb", credentialUri: "URI"}`), reject: "prefix"},
+		{name: "prefix with tab", spec: HDR(`{header: x, prefix: "a\tb", credentialUri: "URI"}`), reject: "prefix"},
+		{name: "prefix non-ASCII", spec: HDR(`{header: x, prefix: "Bé ", credentialUri: "URI"}`), reject: "prefix"},
+		{name: "prefix leading space", spec: HDR(`{header: x, prefix: " Bearer", credentialUri: "URI"}`), reject: "prefix"},
+		{name: "prefix too long", spec: HDR(fmt.Sprintf(`{header: x, prefix: %q, credentialUri: "URI"}`, strings.Repeat("a", 1025))), reject: "prefix"},
+		{name: "reserved header host", spec: HDR(`{header: Host, credentialUri: "URI"}`), reject: "cannot carry a credential"},
+		{name: "reserved header content-length", spec: HDR(`{header: content-length, credentialUri: "URI"}`), reject: "cannot carry a credential"},
+		{name: "reserved header boxe-", spec: HDR(`{header: Boxe-Deny-Reason, credentialUri: "URI"}`), reject: "cannot carry a credential"},
+		{name: "reserved header boxe-sandbox-token", spec: HDR(`{header: Boxe-Sandbox-Token, credentialUri: "URI"}`), reject: "cannot carry a credential"},
+		{name: "reserved header x-amz-date", spec: HDR(`{header: X-Amz-Date, credentialUri: "URI"}`), reject: "cannot carry a credential"},
+		{name: "reserved header x-amz-security-token", spec: HDR(`{header: x-amz-security-token, credentialUri: "URI"}`), reject: "cannot carry a credential"},
+		{name: "reserved header x-amz-content-sha256", spec: HDR(`{header: X-Amz-Content-Sha256, credentialUri: "URI"}`), reject: "cannot carry a credential"},
+		{name: "Authorization is not reserved", spec: HDR(`{header: Authorization, credentialUri: "URI"}`)},
+		// D94: sandboxJwt.
+		{name: "sandboxJwt without lifetime", spec: HDR(`{header: x, sandboxJwt: {audiences: [a]}}`), reject: "expirationSeconds: Required value"},
+		{name: "sandboxJwt lifetime too short", spec: HDR(`{header: x, sandboxJwt: {audiences: [a], expirationSeconds: 299}}`), reject: "greater than or equal to 300"},
+		{name: "sandboxJwt lifetime too long", spec: HDR(`{header: x, sandboxJwt: {audiences: [a], expirationSeconds: 3601}}`), reject: "less than or equal to 3600"},
+		{name: "sandboxJwt lifetime 3600", spec: HDR(`{header: x, sandboxJwt: {audiences: [a], expirationSeconds: 3600}}`)},
+		{name: "sandboxJwt without audiences", spec: HDR(`{header: x, sandboxJwt: {expirationSeconds: 300}}`), reject: "audiences: Required value"},
+		{name: "sandboxJwt no audience", spec: HDR(`{header: x, sandboxJwt: {audiences: [], expirationSeconds: 300}}`), reject: "audiences"},
+		{name: "sandboxJwt two audiences", spec: HDR(`{header: x, sandboxJwt: {audiences: [a, b], expirationSeconds: 300}}`), reject: "must have at most 1 item"},
+		{name: "sandboxJwt audience with space", spec: HDR(`{header: x, sandboxJwt: {audiences: ["a b"], expirationSeconds: 300}}`), reject: "audiences"},
+		{name: "sandboxJwt unknown field", spec: HDR(`{header: x, sandboxJwt: {audiences: [a], expirationSeconds: 300, subject: s}}`), reject: "unknown field"},
+		// D93: resignAwsSigV4.
+		{name: "resignAwsSigV4", spec: `
 sandboxSelector: {}
 rules:
 - https:
     hosts: ["*.s3.eu-west-1.amazonaws.com", sts.eu-west-1.amazonaws.com]
-    credential: {awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/research-sandbox"}}
+    effects: {resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox"}}
 - https:
     hosts: [store.example.com]
-    credential: {awsSigV4: {secretRef: {name: minio-keys}, endpoint: {region: us-east-1, service: s3}}}`},
-		{name: "awsSigV4 on http", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], allowCleartextCredential: true, credential: {awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r"}}}}]}`,
-			reject: "awsSigV4 is for https rules only"},
-		{name: "header and awsSigV4", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: s, key: k}}, awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r"}}}}]}`,
-			reject: "exactly one of the fields in [header awsSigV4 sandboxToken] must be set"},
-		{name: "awsSigV4 role and secretRef", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r", secretRef: {name: s}}}}}]}`,
-			reject: "exactly one of the fields in [roleArn secretRef] must be set"},
-		{name: "awsSigV4 empty", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {}}}}]}`,
-			reject: "exactly one of the fields in [roleArn secretRef] must be set"},
-		{name: "awsSigV4 user ARN", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {roleArn: "arn:aws:iam::123456789012:user/bob"}}}}]}`,
-			reject: "roleArn"},
-		{name: "awsSigV4 secretRef key", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {secretRef: {name: s, key: k}}}}}]}`,
+    effects: {resignAwsSigV4: {credentialUri: "boxe-secret://k8s.boxe.dev/team/minio-keys", endpoint: {region: us-east-1, service: s3}}}`},
+		{name: "resignAwsSigV4 on http", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], allowCleartextCredential: true, effects: {resignAwsSigV4: {credentialUri: "URI"}}}}]}`,
+			reject: "resignAwsSigV4 is for https rules only"},
+		{name: "replaceHeaders and resignAwsSigV4", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {replaceHeaders: [{header: x, credentialUri: "URI"}], resignAwsSigV4: {credentialUri: "URI"}}}}]}`,
+			reject: "exactly one of the fields in [replaceHeaders resignAwsSigV4 sandboxToken] must be set"},
+		{name: "resignAwsSigV4 without URI", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {}}}}]}`,
+			reject: "credentialUri: Required value"},
+		{name: "resignAwsSigV4 roleArn", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r"}}}}]}`,
 			reject: "unknown field"},
-		{name: "awsSigV4 secretRef namespace", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {secretRef: {name: s, namespace: other}}}}}]}`,
-			reject: "unknown field"},
-		{name: "awsSigV4 endpoint without service", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r", endpoint: {region: us-east-1}}}}}]}`,
+		{name: "resignAwsSigV4 endpoint without service", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {credentialUri: "URI", endpoint: {region: us-east-1}}}}}]}`,
 			reject: "service: Required value"},
-		{name: "awsSigV4 endpoint upper case", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r", endpoint: {region: US-EAST-1, service: s3}}}}}]}`,
+		{name: "resignAwsSigV4 endpoint upper case", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {credentialUri: "URI", endpoint: {region: US-EAST-1, service: s3}}}}}]}`,
 			reject: "endpoint.region"},
-		{name: "reserved header x-amz-date", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: X-Amz-Date, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
-		{name: "reserved header x-amz-security-token", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x-amz-security-token, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
-		{name: "reserved header x-amz-content-sha256", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: X-Amz-Content-Sha256, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
-		{name: "Authorization is not reserved", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: Authorization, secretRef: {name: s, key: k}}}}}]}`},
 		// P4.6: sandboxToken. The audience and the hosts' domain are the
 		// install's, checked by the compiler, not the schema.
 		{name: "sandboxToken", spec: `
@@ -170,27 +189,48 @@ sandboxSelector: {}
 rules:
 - https:
     hosts: [8080-b.research.sandboxes.internal, "*.direct.research.sandboxes.internal"]
-    credential: {sandboxToken: {audience: boxe-ingress}}`},
-		{name: "sandboxToken on http", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], allowCleartextCredential: true, credential: {sandboxToken: {audience: boxe-ingress}}}}]}`,
+    effects: {sandboxToken: {audience: boxe-ingress}}`},
+		{name: "sandboxToken on http", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], allowCleartextCredential: true, effects: {sandboxToken: {audience: boxe-ingress}}}}]}`,
 			reject: "sandboxToken is for https rules only"},
-		{name: "sandboxToken on passthrough", spec: `{sandboxSelector: {}, rules: [{tlsPassthrough: {hosts: [a.b], ports: [443], credential: {sandboxToken: {audience: boxe-ingress}}}}]}`,
-			reject: "unknown field"},
-		{name: "sandboxToken without audience", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {sandboxToken: {}}}}]}`,
+		{name: "sandboxToken without audience", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {sandboxToken: {}}}}]}`,
 			reject: "audience: Required value"},
-		{name: "sandboxToken empty audience", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {sandboxToken: {audience: ""}}}}]}`,
+		{name: "sandboxToken empty audience", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {sandboxToken: {audience: ""}}}}]}`,
 			reject: "audience"},
-		{name: "sandboxToken audience with space", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {sandboxToken: {audience: "boxe ingress"}}}}]}`,
+		{name: "sandboxToken audience with space", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {sandboxToken: {audience: "boxe ingress"}}}}]}`,
 			reject: "audience"},
-		{name: "sandboxToken audience too long", spec: fmt.Sprintf(`{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {sandboxToken: {audience: %q}}}}]}`, strings.Repeat("a", 257)),
+		{name: "sandboxToken audience too long", spec: fmt.Sprintf(`{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {sandboxToken: {audience: %q}}}}]}`, strings.Repeat("a", 257)),
 			reject: "audience"},
-		{name: "sandboxToken unknown field", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {sandboxToken: {audience: boxe-ingress, expirationSeconds: 60}}}}]}`,
+		{name: "sandboxToken unknown field", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {sandboxToken: {audience: boxe-ingress, expirationSeconds: 60}}}}]}`,
 			reject: "unknown field"},
-		{name: "sandboxToken and header", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: s, key: k}}, sandboxToken: {audience: boxe-ingress}}}}]}`,
-			reject: "exactly one of the fields in [header awsSigV4 sandboxToken] must be set"},
-		{name: "sandboxToken and awsSigV4", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r"}, sandboxToken: {audience: boxe-ingress}}}}]}`,
-			reject: "exactly one of the fields in [header awsSigV4 sandboxToken] must be set"},
-		{name: "reserved header boxe-sandbox-token", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: Boxe-Sandbox-Token, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
-		{name: "bad secret key", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: s, key: "a/b"}}}}}]}`, reject: "secretRef.key"},
+		{name: "sandboxToken and replaceHeaders", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {replaceHeaders: [{header: x, credentialUri: "URI"}], sandboxToken: {audience: boxe-ingress}}}}]}`,
+			reject: "exactly one of the fields in [replaceHeaders resignAwsSigV4 sandboxToken] must be set"},
+		{name: "sandboxToken and resignAwsSigV4", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {credentialUri: "URI"}, sandboxToken: {audience: boxe-ingress}}}}]}`,
+			reject: "exactly one of the fields in [replaceHeaders resignAwsSigV4 sandboxToken] must be set"},
+	}
+	// D90: the credential URI grammar, as internal/credentialuri.Parse
+	// (Substrate's rejection list, and boxe's own). Every effect that takes
+	// a URI has the same pattern.
+	for _, uri := range []string{
+		"https://k8s.boxe.dev/ns/name/key",
+		"boxe-secret://k8s.boxe.dev/provider",
+		"boxe-secret://k8s.boxe.dev//provider/secret",
+		"boxe-secret://k8s.boxe.dev/provider/secret/",
+		"boxe-secret://k8s.boxe.dev:443/provider/secret",
+		"boxe-secret://k8s.boxe.dev/provider/sec%2Fret",
+		"boxe-secret://k8s.boxe.dev/provider/sec%2Dret",
+		"boxe-secret://user@k8s.boxe.dev/a/b",
+		"boxe-secret://k8s.boxe.dev/a/b?x=1",
+		"boxe-secret://k8s.boxe.dev/a/b?",
+		"boxe-secret://k8s.boxe.dev/a/b#f",
+		"boxe-secret://K8s.boxe.dev/a/b",
+		"boxe-secret://k8s_boxe.dev/a/b",
+		"boxe-secret://k8s.boxe.dev/a/../b",
+		"boxe-secret://k8s.boxe.dev/a/b c",
+		"boxe-secret://k8s.boxe.dev/a/" + strings.Repeat("b", 4096),
+	} {
+		cases = append(cases,
+			struct{ name, spec, reject string }{name: fmt.Sprintf("credentialUri %q", uri), spec: HDR(fmt.Sprintf(`{header: x, credentialUri: %q}`, uri)), reject: "credentialUri"},
+			struct{ name, spec, reject string }{name: fmt.Sprintf("resignAwsSigV4 credentialUri %q", uri), spec: fmt.Sprintf(`{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {credentialUri: %q}}}}]}`, uri), reject: "credentialUri"})
 	}
 	for _, host := range []string{
 		"", "Api.example.com", "example.com.", ".example.com", "example..com", "-a.example.com", "a-.example.com",
@@ -218,7 +258,7 @@ rules:
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var spec map[string]any
-			if err := yaml.Unmarshal([]byte(tc.spec), &spec); err != nil {
+			if err := yaml.Unmarshal([]byte(strings.ReplaceAll(tc.spec, `"URI"`, `"boxe-secret://k8s.boxe.dev/team/s/k"`)), &spec); err != nil {
 				t.Fatal(err)
 			}
 			obj := &unstructured.Unstructured{Object: map[string]any{"spec": spec}}
@@ -281,4 +321,30 @@ rules:
 			t.Fatalf("enforcementMode defaulted to %q", mode)
 		}
 	})
+}
+
+// TestCredentialURIPattern holds the CRD's credentialUri pattern, at every
+// place it appears, to internal/credentialuri.Pattern, which Parse and its
+// tests share (D90).
+func TestCredentialURIPattern(t *testing.T) {
+	b, err := os.ReadFile("../../deploy/crd/boxe.samueltorres.github.io_egresspolicies.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, line := range strings.Split(string(b), "\n") {
+		l := strings.TrimSpace(line)
+		if !strings.HasPrefix(l, "pattern: ^boxe-secret://") {
+			continue
+		}
+		n++
+		if got := strings.TrimPrefix(l, "pattern: "); got != credentialuri.Pattern {
+			t.Errorf("CRD pattern %s\nwant %s", got, credentialuri.Pattern)
+		}
+	}
+	// replaceHeaders[].credentialUri and resignAwsSigV4.credentialUri, on
+	// http and https rules.
+	if n != 4 {
+		t.Errorf("%d credentialUri patterns in the CRD, want 4", n)
+	}
 }

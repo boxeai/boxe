@@ -32,7 +32,16 @@ const SchemaRevisionAnnotation = "boxe.samueltorres.github.io/schema-revision"
 //	   (P4.6 follows P3.4): pruned, it reaches the gateway as an empty
 //	   credential, and a gateway built for it must not decide on a CRD
 //	   that cannot hold it
-const SchemaRevision = 5
+//	6  P5.9 (D95): credential replaced in place by effects (replaceHeaders
+//	   with credentialUri or sandboxJwt, resignAwsSigV4, sandboxToken), with
+//	   no compatibility fields: v1alpha1 is unreleased. effects is widening
+//	   as credential was (D51); each union member (replaceHeaders, its
+//	   credentialUri and sandboxJwt, resignAwsSigV4, sandboxToken) is
+//	   counted widening as P3.4 counted awsSigV4: pruned, it leaves an
+//	   empty union, which the compiler refuses, and a gateway built for it
+//	   must not decide on a CRD that cannot hold it. D82's non-pruning
+//	   schema takes revision 7
+const SchemaRevision = 6
 
 // SchemaOutdated and SchemaSentinelInvalid were Accepted reasons while the
 // CRD skew guard denied everything (D25, D80). D81 retired them: a status

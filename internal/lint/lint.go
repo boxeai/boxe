@@ -92,7 +92,7 @@ var (
 	CleartextCredential = Check{"BX301", "cleartext-credential", Warning,
 		"A credential is on an http rule: the gateway sends the real secret to the upstream without TLS."}
 	CredentialLabel = Check{"BX302", "credential-secret-label", Info,
-		"The Secret a credential names is served only if it carries the label boxe.dev/credential: \"true\", which cannot be checked offline (D11)."}
+		"The Secret a k8s.boxe.dev URI names is served only if the grant table lets the Sandbox's namespace read its namespace (D91) and it carries the label boxe.dev/credential: \"true\" (D11); neither can be checked offline."}
 	CredentialHeader = Check{"BX304", "credential-header", Error,
 		"A credential's header name or prefix fails the compiler's checks: not an HTTP token, a reserved header, or a prefix outside printable ASCII (D52)."}
 	CredentialMismatch = Check{"BX305", "credential-mismatch", Error,
@@ -101,6 +101,10 @@ var (
 		"A credential is on a rule that allows no request (routes: []): it is never injected."}
 	CredentialEveryPath = Check{"BX306", "credential-every-path", Warning,
 		"A credential is on a rule whose routes are omitted or have a ** path: the credential is sent on every path, and any endpoint that reflects request headers shows it to the Guest (D59). TRACE and CONNECT never get it."}
+	CredentialURI = Check{"BX307", "credential-uri", Error,
+		"A credential URI names a bundled provider (k8s.boxe.dev, aws.boxe.dev) with a path it refuses, or an RPC it does not serve: every request the rule allows gets 403 (D90, D93)."}
+	CredentialProvider = Check{"BX308", "credential-provider", Info,
+		"A credential URI names a provider other than the bundled ones, which must be registered in boxe-system/boxe-install; not checkable offline (D90)."}
 )
 
 // Checks lists every check, in code order.
@@ -109,6 +113,7 @@ var Checks = []Check{
 	AuditSwitch, AuditInert, AuditWildcard, AuditNoWouldDeny,
 	SpecificShadows, RoutesAddNothing, EmptyRoutes,
 	CleartextCredential, CredentialLabel, CredentialUnused, CredentialHeader, CredentialMismatch, CredentialEveryPath,
+	CredentialURI, CredentialProvider,
 }
 
 // Finding is one thing lint found.

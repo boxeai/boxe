@@ -1,27 +1,48 @@
 package policy
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/samueltorres/boxe/internal/credentialuri"
 )
 
-// withCred sets a header credential on an http or https rule; on http it
+// k8sURI is the k8s.boxe.dev URI of a key of a Secret in the test
+// namespace.
+func k8sURI(secret, key string) string { return credentialuri.K8s(ns, secret, key) }
+
+// withCred sets a replaceHeaders effect with one credentialUri entry, a key
+// of a Secret in the test namespace, on an http or https rule; on http it
 // also opts in to cleartext.
 func withCred(rule v1alpha1.EgressRule, header, prefix, secret, key string) v1alpha1.EgressRule {
-	c := &v1alpha1.Credential{Header: &v1alpha1.HeaderCredential{Name: header, Prefix: prefix,
-		SecretRef: v1alpha1.SecretKeyRef{Name: secret, Key: key}}}
+	return withHeaders(rule, v1alpha1.ReplaceHeader{Header: header, Prefix: prefix, CredentialURI: k8sURI(secret, key)})
+}
+
+// withHeaders sets a replaceHeaders effect with the entries given.
+func withHeaders(rule v1alpha1.EgressRule, hs ...v1alpha1.ReplaceHeader) v1alpha1.EgressRule {
+	return withEffects(rule, &v1alpha1.Effects{ReplaceHeaders: hs})
+}
+
+// withEffects sets effects on an http or https rule; on http it also opts
+// in to cleartext.
+func withEffects(rule v1alpha1.EgressRule, e *v1alpha1.Effects) v1alpha1.EgressRule {
 	switch {
 	case rule.HTTP != nil:
-		rule.HTTP.Credential, rule.HTTP.AllowCleartextCredential = c, true
+		rule.HTTP.Effects, rule.HTTP.AllowCleartextCredential = e, true
 	case rule.HTTPS != nil:
-		rule.HTTPS.Credential = c
+		rule.HTTPS.Effects = e
 	default:
-		panic("credential on a rule that has none")
+		panic("effects on a rule that has none")
 	}
 	return rule
+}
+
+// jwt is a sandboxJwt entry.
+func jwt(header, aud string, seconds int64) v1alpha1.ReplaceHeader {
+	return v1alpha1.ReplaceHeader{Header: header, Prefix: "Bearer ", SandboxJWT: &v1alpha1.SandboxJWT{Audiences: []string{aud}, ExpirationSeconds: seconds}}
 }
 
 func credOf(t *testing.T, p *Policy, r Request) *Credential {
@@ -45,12 +66,12 @@ func TestCredentialOnAllowedRequests(t *testing.T) {
 	})
 	mustAccept(t, p)
 
-	want := &Credential{Header: "x-api-key", Secret: SecretRef{Namespace: ns, Name: "anthropic", Key: "api-key"}}
-	if got := credOf(t, p, req(tls("api.example.com", 443), "POST", "/v1/messages")); got == nil || *got != *want {
-		t.Errorf("api.example.com POST: credential %v, want %v (header name lower-cased, namespace from the policy)", got, want)
+	want := &Credential{Headers: []HeaderEffect{{Header: "x-api-key", URI: k8sURI("anthropic", "api-key")}}}
+	if got := credOf(t, p, req(tls("api.example.com", 443), "POST", "/v1/messages")); !Same(got, want) {
+		t.Errorf("api.example.com POST: credential %v, want %v (header name lower-cased)", got, want)
 	}
 	// The union of routes: the second policy's rule carries the same effect.
-	if got := credOf(t, p, req(tls("api.example.com", 443), "GET", "/v1/models")); got == nil || *got != *want {
+	if got := credOf(t, p, req(tls("api.example.com", 443), "GET", "/v1/models")); !Same(got, want) {
 		t.Errorf("api.example.com GET (policy b): credential %v, want %v", got, want)
 	}
 	// A route denial has no credential.
@@ -59,7 +80,7 @@ func TestCredentialOnAllowedRequests(t *testing.T) {
 	}
 	// The most specific pattern decides: the wildcard's credential is not
 	// applied to api.example.com, and is to another name under it.
-	if got := credOf(t, p, req(tls("other.example.com", 443), "GET", "/")); got == nil || got.Secret.Name != "wild" || got.Prefix != "Bearer " {
+	if got := credOf(t, p, req(tls("other.example.com", 443), "GET", "/")); got == nil || got.Headers[0].URI != k8sURI("wild", "token") || got.Headers[0].Prefix != "Bearer " {
 		t.Errorf("other.example.com: credential %v", got)
 	}
 	// A rule without a credential gives none, even under a wildcard that
@@ -68,7 +89,7 @@ func TestCredentialOnAllowedRequests(t *testing.T) {
 		t.Errorf("plain.example.com: credential %v, want none", got)
 	}
 	// Cleartext, opted in.
-	if got := credOf(t, p, req(plain("cleartext.example.com", 80), "GET", "/")); got == nil || got.Secret.Name != "clear" {
+	if got := credOf(t, p, req(plain("cleartext.example.com", 80), "GET", "/")); got == nil || got.Headers[0].URI != k8sURI("clear", "k") {
 		t.Errorf("cleartext: credential %v", got)
 	}
 	// The same host on the other leg, or on another port, has no rule.
@@ -121,7 +142,7 @@ func TestCredentialRoutesOmittedRule(t *testing.T) {
 	})
 	mustAccept(t, p)
 	for _, path := range []string{"/a", "/b", "/%2e%2e/x"} {
-		if got := credOf(t, p, req(tls("h.example.com", 443), "GET", path)); got == nil || got.Secret.Name != "s" {
+		if got := credOf(t, p, req(tls("h.example.com", 443), "GET", path)); got == nil || got.Headers[0].URI != k8sURI("s", "k") {
 			t.Errorf("%s: credential %v", path, got)
 		}
 	}
@@ -180,7 +201,7 @@ func TestCredentialConflicts(t *testing.T) {
 				pol("b", withCred(httpsRule("api.example.com"), "x-api-key", "", "two", "k")),
 			},
 			rejected: []string{"a", "b"},
-			message:  "api.example.com:443 is named with different credentials: credential header x-api-key from research/one[k] on https rule research/a rules[0], credential header x-api-key from research/two[k] on https rule research/b rules[0]; give every rule naming it the same credential",
+			message:  "api.example.com:443 is named with different credentials: credential replaceHeaders x-api-key from boxe-secret://k8s.boxe.dev/research/one/k on https rule research/a rules[0], credential replaceHeaders x-api-key from boxe-secret://k8s.boxe.dev/research/two/k on https rule research/b rules[0]; give every rule naming it the same credential",
 		},
 		{
 			name: "different keys in one policy",
@@ -213,7 +234,7 @@ func TestCredentialConflicts(t *testing.T) {
 				pol("b", withRoutes(httpsRule("api.example.com"), rt("GET", "-"))),
 			},
 			rejected: []string{"a", "b"},
-			message: "api.example.com:443 is named with different credentials: credential header x-api-key from research/s[k] on https rule research/a rules[0], none on https rule research/b rules[0]; " +
+			message: "api.example.com:443 is named with different credentials: credential replaceHeaders x-api-key from boxe-secret://k8s.boxe.dev/research/s/k on https rule research/a rules[0], none on https rule research/b rules[0]; " +
 				"give every rule naming it the same credential, for example by putting the credential on the team-wide rule too, or by excluding those Sandboxes from the team-wide policy's sandboxSelector with a NotIn expression",
 		},
 		{
@@ -229,6 +250,45 @@ func TestCredentialConflicts(t *testing.T) {
 			policies: []*v1alpha1.EgressPolicy{
 				pol("a", withCred(httpsRule("api.example.com"), "X-Api-Key", "", "s", "k")),
 				pol("b", withCred(withRoutes(httpsRule("api.example.com"), rt("GET", "/x")), "x-api-key", "", "s", "k")),
+			},
+		},
+		{
+			name: "one header versus two",
+			policies: []*v1alpha1.EgressPolicy{
+				pol("a", withCred(httpsRule("api.example.com"), "x-api-key", "", "s", "k")),
+				pol("b", withHeaders(httpsRule("api.example.com"), v1alpha1.ReplaceHeader{Header: "x-api-key", CredentialURI: k8sURI("s", "k")}, jwt("x-caller", "https://api.example.com", 900))),
+			},
+			rejected: []string{"a", "b"},
+		},
+		{
+			name: "two sandboxJwt lifetimes",
+			policies: []*v1alpha1.EgressPolicy{
+				pol("a", withHeaders(httpsRule("api.example.com"), jwt("authorization", "https://api.example.com", 900))),
+				pol("b", withHeaders(httpsRule("api.example.com"), jwt("authorization", "https://api.example.com", 600))),
+			},
+			rejected: []string{"a", "b"},
+		},
+		{
+			name: "two sandboxJwt audiences",
+			policies: []*v1alpha1.EgressPolicy{
+				pol("a", withHeaders(httpsRule("api.example.com"), jwt("authorization", "https://api.example.com", 900))),
+				pol("b", withHeaders(httpsRule("api.example.com"), jwt("authorization", "https://other.example.com", 900))),
+			},
+			rejected: []string{"a", "b"},
+		},
+		{
+			name: "a provider URI versus a sandboxJwt on one header",
+			policies: []*v1alpha1.EgressPolicy{
+				pol("a", withCred(httpsRule("api.example.com"), "authorization", "Bearer ", "s", "k")),
+				pol("b", withHeaders(httpsRule("api.example.com"), jwt("authorization", "https://api.example.com", 900))),
+			},
+			rejected: []string{"a", "b"},
+		},
+		{
+			name: "the same headers in another order: same effects",
+			policies: []*v1alpha1.EgressPolicy{
+				pol("a", withHeaders(httpsRule("api.example.com"), v1alpha1.ReplaceHeader{Header: "x-api-key", CredentialURI: k8sURI("s", "k")}, jwt("x-caller", "https://api.example.com", 900))),
+				pol("b", withHeaders(withRoutes(httpsRule("api.example.com"), rt("GET", "/x")), jwt("X-Caller", "https://api.example.com", 900), v1alpha1.ReplaceHeader{Header: "X-Api-Key", CredentialURI: k8sURI("s", "k")})),
 			},
 		},
 		{
@@ -283,10 +343,14 @@ func TestCredentialConflicts(t *testing.T) {
 }
 
 func TestInvalidCredentialsReject(t *testing.T) {
-	bad := func(mut func(*v1alpha1.HeaderCredential)) v1alpha1.EgressRule {
+	bad := func(mut func(*v1alpha1.ReplaceHeader)) v1alpha1.EgressRule {
 		r := withCred(httpsRule("api.example.com"), "x-api-key", "", "s", "k")
-		mut(r.HTTPS.Credential.Header)
+		mut(&r.HTTPS.Effects.ReplaceHeaders[0])
 		return r
+	}
+	nine := make([]v1alpha1.ReplaceHeader, 9)
+	for i := range nine {
+		nine[i] = v1alpha1.ReplaceHeader{Header: fmt.Sprintf("x-h%d", i), CredentialURI: k8sURI("s", "k")}
 	}
 	cases := []struct {
 		name string
@@ -300,29 +364,50 @@ func TestInvalidCredentialsReject(t *testing.T) {
 		}(), "allowCleartextCredential"},
 		{"no kind", func() v1alpha1.EgressRule {
 			r := httpsRule("a.example.com")
-			r.HTTPS.Credential = &v1alpha1.Credential{}
+			r.HTTPS.Effects = &v1alpha1.Effects{}
 			return r
-		}(), "exactly one of header"},
-		{"empty header name", bad(func(h *v1alpha1.HeaderCredential) { h.Name = "" }), "header.name"},
-		{"header name with space", bad(func(h *v1alpha1.HeaderCredential) { h.Name = "x key" }), "header.name"},
-		{"pseudo-header", bad(func(h *v1alpha1.HeaderCredential) { h.Name = ":authority" }), "header.name"},
-		{"host", bad(func(h *v1alpha1.HeaderCredential) { h.Name = "Host" }), "reserved"},
-		{"content-length", bad(func(h *v1alpha1.HeaderCredential) { h.Name = "content-length" }), "reserved"},
-		{"transfer-encoding", bad(func(h *v1alpha1.HeaderCredential) { h.Name = "Transfer-Encoding" }), "reserved"},
-		{"x-request-id", bad(func(h *v1alpha1.HeaderCredential) { h.Name = "x-request-id" }), "reserved"},
-		{"boxe header", bad(func(h *v1alpha1.HeaderCredential) { h.Name = "boxe-deny-reason" }), "reserved"},
-		{"envoy header", bad(func(h *v1alpha1.HeaderCredential) { h.Name = "x-envoy-original-path" }), "reserved"},
-		{"prefix LF", bad(func(h *v1alpha1.HeaderCredential) { h.Prefix = "Bearer\n" }), "header.prefix"},
-		{"prefix CR", bad(func(h *v1alpha1.HeaderCredential) { h.Prefix = "a\rb" }), "header.prefix"},
-		{"prefix tab", bad(func(h *v1alpha1.HeaderCredential) { h.Prefix = "a\tb" }), "header.prefix"},
-		{"prefix NUL", bad(func(h *v1alpha1.HeaderCredential) { h.Prefix = "a\x00" }), "header.prefix"},
-		{"prefix DEL", bad(func(h *v1alpha1.HeaderCredential) { h.Prefix = "a\x7f" }), "header.prefix"},
-		{"prefix non-ASCII", bad(func(h *v1alpha1.HeaderCredential) { h.Prefix = "Bé " }), "header.prefix"},
-		{"prefix leading space", bad(func(h *v1alpha1.HeaderCredential) { h.Prefix = " Bearer" }), "header.prefix"},
-		{"prefix too long", bad(func(h *v1alpha1.HeaderCredential) { h.Prefix = strings.Repeat("a", MaxPrefixBytes+1) }), "header.prefix"},
-		{"secret name", bad(func(h *v1alpha1.HeaderCredential) { h.SecretRef.Name = "Bad_Name" }), "secretRef.name"},
-		{"secret key", bad(func(h *v1alpha1.HeaderCredential) { h.SecretRef.Key = "a/b" }), "secretRef.key"},
-		{"empty secret key", bad(func(h *v1alpha1.HeaderCredential) { h.SecretRef.Key = "" }), "secretRef.key"},
+		}(), "exactly one of replaceHeaders"},
+		{"replaceHeaders empty", withEffects(httpsRule("api.example.com"), &v1alpha1.Effects{ReplaceHeaders: []v1alpha1.ReplaceHeader{}}), "1 to 8 entries"},
+		{"nine headers", withHeaders(httpsRule("api.example.com"), nine...), "1 to 8 entries"},
+		{"the same header twice", withHeaders(httpsRule("api.example.com"),
+			v1alpha1.ReplaceHeader{Header: "X-Api-Key", CredentialURI: k8sURI("s", "k")}, jwt("x-api-key", "aud", 300)), "replaced by another entry too"},
+		{"neither URI nor JWT", bad(func(h *v1alpha1.ReplaceHeader) { h.CredentialURI = "" }), "exactly one of credentialUri, sandboxJwt"},
+		{"both URI and JWT", bad(func(h *v1alpha1.ReplaceHeader) { h.SandboxJWT = jwt("x", "aud", 300).SandboxJWT }), "exactly one of credentialUri, sandboxJwt"},
+		{"bad URI", bad(func(h *v1alpha1.ReplaceHeader) { h.CredentialURI = "boxe-secret://k8s.boxe.dev/a/b/" }), "credentialUri"},
+		{"URI of another scheme", bad(func(h *v1alpha1.ReplaceHeader) { h.CredentialURI = "ate-secret://k8s.io/default/a/b/c" }), "credentialUri"},
+		{"URI with a query", bad(func(h *v1alpha1.ReplaceHeader) { h.CredentialURI = "boxe-secret://k8s.boxe.dev/a/b/c?x" }), "credentialUri"},
+		{"sandboxJwt two audiences", withHeaders(httpsRule("api.example.com"), v1alpha1.ReplaceHeader{Header: "x", SandboxJWT: &v1alpha1.SandboxJWT{Audiences: []string{"a", "b"}, ExpirationSeconds: 300}}), "exactly one audience"},
+		{"sandboxJwt no audience", withHeaders(httpsRule("api.example.com"), v1alpha1.ReplaceHeader{Header: "x", SandboxJWT: &v1alpha1.SandboxJWT{ExpirationSeconds: 300}}), "exactly one audience"},
+		{"sandboxJwt audience with a space", withHeaders(httpsRule("api.example.com"), jwt("x", "a b", 300)), "printable ASCII"},
+		{"sandboxJwt ingress audience", withHeaders(httpsRule("api.example.com"), jwt("x", DefaultIngressAudience, 300)), "reserved for the sandboxToken effect"},
+		{"sandboxJwt ingress audience, other case", withHeaders(httpsRule("api.example.com"), jwt("x", "Boxe-Ingress", 300)), "reserved for the sandboxToken effect"},
+		{"sandboxJwt STS audience", withHeaders(httpsRule("api.example.com"), jwt("x", "sts.amazonaws.com", 300)), "reserved for the aws provider"},
+		{"sandboxJwt lifetime 299", withHeaders(httpsRule("api.example.com"), jwt("x", "aud", 299)), "300 to 3600"},
+		{"sandboxJwt lifetime 3601", withHeaders(httpsRule("api.example.com"), jwt("x", "aud", 3601)), "300 to 3600"},
+		{"sandboxJwt no lifetime", withHeaders(httpsRule("api.example.com"), jwt("x", "aud", 0)), "300 to 3600"},
+		{"sandboxJwt on http without opt-in", func() v1alpha1.EgressRule {
+			r := withHeaders(httpRule("a.example.com"), jwt("x", "aud", 300))
+			r.HTTP.AllowCleartextCredential = false
+			return r
+		}(), "allowCleartextCredential"},
+		{"empty header name", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "" }), "replaceHeaders[0].header"},
+		{"header name with space", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "x key" }), "replaceHeaders[0].header"},
+		{"pseudo-header", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = ":authority" }), "replaceHeaders[0].header"},
+		{"host", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "Host" }), "reserved"},
+		{"content-length", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "content-length" }), "reserved"},
+		{"transfer-encoding", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "Transfer-Encoding" }), "reserved"},
+		{"x-request-id", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "x-request-id" }), "reserved"},
+		{"boxe header", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "boxe-deny-reason" }), "reserved"},
+		{"boxe-sandbox-token (D52)", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "Boxe-Sandbox-Token" }), "reserved"},
+		{"envoy header", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "x-envoy-original-path" }), "reserved"},
+		{"prefix LF", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = "Bearer\n" }), "replaceHeaders[0].prefix"},
+		{"prefix CR", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = "a\rb" }), "replaceHeaders[0].prefix"},
+		{"prefix tab", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = "a\tb" }), "replaceHeaders[0].prefix"},
+		{"prefix NUL", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = "a\x00" }), "replaceHeaders[0].prefix"},
+		{"prefix DEL", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = "a\x7f" }), "replaceHeaders[0].prefix"},
+		{"prefix non-ASCII", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = "Bé " }), "replaceHeaders[0].prefix"},
+		{"prefix leading space", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = " Bearer" }), "replaceHeaders[0].prefix"},
+		{"prefix too long", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = strings.Repeat("a", MaxPrefixBytes+1) }), "replaceHeaders[0].prefix"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -358,6 +443,66 @@ func TestCRDReservedHeaders(t *testing.T) {
 	for _, p := range []string{"startsWith('boxe-')", "startsWith('x-envoy-')"} {
 		if !strings.Contains(crd, p) {
 			t.Errorf("CRD schema lacks %s", p)
+		}
+	}
+}
+
+// TestReplaceHeadersCompile (D92, D94): several headers on one rule, sorted
+// by header whatever the order written; a credentialUri and a sandboxJwt
+// mixed; the URI kept as written for the gateway to route; and the
+// sandboxJwt audience checked against the install it is compiled for.
+func TestReplaceHeadersCompile(t *testing.T) {
+	p := Compile([]*v1alpha1.EgressPolicy{pol("a", withHeaders(httpsRule("api.example.com"),
+		jwt("X-Caller", "https://api.example.com", 900),
+		v1alpha1.ReplaceHeader{Header: "Authorization", Prefix: "Bearer ", CredentialURI: "boxe-secret://vault.example.com/kv/team/openai"},
+	))})
+	mustAccept(t, p)
+	got := credOf(t, p, req(tls("api.example.com", 443), "GET", "/"))
+	want := &Credential{Type: CredentialReplaceHeaders, Headers: []HeaderEffect{
+		{Header: "authorization", Prefix: "Bearer ", URI: "boxe-secret://vault.example.com/kv/team/openai"},
+		{Header: "x-caller", Prefix: "Bearer ", JWTAudience: "https://api.example.com", JWTExpirationSeconds: 900},
+	}}
+	if !Same(got, want) {
+		t.Fatalf("credential %+v, want %+v", got, want)
+	}
+	if got.Headers[1].IsJWT() != true || got.Headers[0].IsJWT() {
+		t.Error("IsJWT")
+	}
+	if s := got.String(); s != "replaceHeaders authorization from boxe-secret://vault.example.com/kv/team/openai, x-caller from a Sandbox Token (audience https://api.example.com, 900s)" {
+		t.Errorf("String() = %q", s)
+	}
+	// The reservation follows the install: another install's ingress
+	// audience is an ordinary audience here, and this one's is refused.
+	in := Install{IngressDomain: "sb.example.org", IngressAudience: "my-ingress"}
+	for aud, ok := range map[string]bool{DefaultIngressAudience: true, "my-ingress": false, "MY-INGRESS": false, "sts.amazonaws.com": false} {
+		c := CompileInstall(in, []*v1alpha1.EgressPolicy{pol("a", withHeaders(httpsRule("api.example.com"), jwt("x", aud, 300)))}, nil)
+		if accepted := len(c.Rejections()) == 0; accepted != ok {
+			t.Errorf("audience %q under install %+v: accepted %v, want %v (%v)", aud, in, accepted, ok, c.Rejections())
+		}
+	}
+	// A sandboxJwt rule may not name an ingress-domain host: that domain is
+	// reached only through sandboxToken rules.
+	c := Compile([]*v1alpha1.EgressPolicy{pol("a", withHeaders(httpsRule("8080-b.research.sandboxes.internal"), jwt("x", "aud", 300)))})
+	if rs := c.Rejections(); len(rs) != 1 || !strings.Contains(rs[0].Message, "effects.sandboxToken") {
+		t.Errorf("sandboxJwt on an ingress hostname: %+v", rs)
+	}
+}
+
+// TestOneEffectKindPerRule (D92): replaceHeaders, resignAwsSigV4 and
+// sandboxToken never combine on one rule.
+func TestOneEffectKindPerRule(t *testing.T) {
+	rh := []v1alpha1.ReplaceHeader{{Header: "x", CredentialURI: k8sURI("s", "k")}}
+	aws := &v1alpha1.ResignAWSSigV4{CredentialURI: credentialuri.AWSRole("arn:aws:iam::123456789012:role/r")}
+	st := &v1alpha1.SandboxTokenEffect{Audience: DefaultIngressAudience}
+	for name, e := range map[string]*v1alpha1.Effects{
+		"replaceHeaders and resignAwsSigV4": {ReplaceHeaders: rh, ResignAWSSigV4: aws},
+		"replaceHeaders and sandboxToken":   {ReplaceHeaders: rh, SandboxToken: st},
+		"resignAwsSigV4 and sandboxToken":   {ResignAWSSigV4: aws, SandboxToken: st},
+		"all three":                         {ReplaceHeaders: rh, ResignAWSSigV4: aws, SandboxToken: st},
+	} {
+		p := Compile([]*v1alpha1.EgressPolicy{pol("a", withEffects(httpsRule("8080-b.research.sandboxes.internal"), e))})
+		if rs := p.Rejections(); len(rs) != 1 || !strings.Contains(rs[0].Message, "exactly one of replaceHeaders, resignAwsSigV4, sandboxToken") {
+			t.Errorf("%s: %+v", name, rs)
 		}
 	}
 }

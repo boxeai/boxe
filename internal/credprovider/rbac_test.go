@@ -12,10 +12,10 @@ import (
 )
 
 // TestOnlyTheProviderReadsTeamSecrets checks every manifest boxe installs:
-// the only rules that let anyone read Secrets outside the install namespace
-// are the ClusterRoles of boxe-credprovider-k8s and boxe-credprovider-aws
-// (static keys), each allowing get and nothing else, each bound to its own
-// service account and nothing else.
+// the only rule that lets anyone read Secrets outside the install namespace
+// is boxe-credprovider-k8s's ClusterRole, allowing get and nothing else,
+// bound to its own service account and nothing else. Since P5.9 (D93) the
+// aws provider reads no Kubernetes object.
 // Every other Secret read in boxe is a Role in the install namespace limited
 // by resourceNames to the component's own CA Secret. The e2e test
 // (test/e2e/credprovider_test.go) checks the same against the live cluster
@@ -59,7 +59,7 @@ func TestOnlyTheProviderReadsTeamSecrets(t *testing.T) {
 						continue
 					}
 					clusterReaders = append(clusterReaders, r.Name)
-					if r.Name != ServiceAccount && r.Name != AWSServiceAccount {
+					if r.Name != ServiceAccount {
 						t.Errorf("%s: ClusterRole %s reads Secrets: %+v", file, r.Name, rule)
 						continue
 					}
@@ -94,10 +94,10 @@ func TestOnlyTheProviderReadsTeamSecrets(t *testing.T) {
 		}
 	}
 	slices.Sort(clusterReaders)
-	if !slices.Equal(clusterReaders, []string{AWSServiceAccount, ServiceAccount}) {
-		t.Fatalf("ClusterRoles reading Secrets: %v, want only %s and %s", clusterReaders, AWSServiceAccount, ServiceAccount)
+	if !slices.Equal(clusterReaders, []string{ServiceAccount}) {
+		t.Fatalf("ClusterRoles reading Secrets: %v, want only %s", clusterReaders, ServiceAccount)
 	}
-	for _, provider := range []string{ServiceAccount, AWSServiceAccount} {
+	for _, provider := range []string{ServiceAccount} {
 		bound := 0
 		for _, crb := range bindings {
 			if crb.RoleRef.Kind != "ClusterRole" || crb.RoleRef.Name != provider {
@@ -126,4 +126,63 @@ func readsSecrets(r rbacv1.PolicyRule) bool {
 	res := slices.Contains(r.Resources, "secrets") || slices.Contains(r.Resources, "*")
 	verb := slices.ContainsFunc(r.Verbs, func(v string) bool { return v == "get" || v == "list" || v == "watch" || v == "*" })
 	return group && res && verb
+}
+
+// TestGrantTableWritableByNoOne (D91): no manifest lets any boxe service
+// account, or anyone it binds, write ConfigMaps in boxe-system, where the
+// grant table lives; the k8s provider may only get, list and watch that one
+// ConfigMap by name; and the install does not ship the table, so applying
+// the manifests never overwrites an admin's grants.
+func TestGrantTableWritableByNoOne(t *testing.T) {
+	files, err := filepath.Glob("../../deploy/boxe/*.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, file := range files {
+		b, _ := os.ReadFile(file)
+		for _, doc := range strings.Split(string(b), "\n---\n") {
+			var m struct {
+				Kind     string `json:"kind"`
+				Metadata struct {
+					Name, Namespace string
+				} `json:"metadata"`
+				Rules []rbacv1.PolicyRule `json:"rules"`
+			}
+			if err := yaml.Unmarshal([]byte(doc), &m); err != nil {
+				t.Fatal(err)
+			}
+			if m.Kind == "ConfigMap" && m.Metadata.Name == GrantsConfigMap {
+				t.Errorf("%s ships the grant table: kubectl apply would reset an admin's grants", file)
+			}
+			if m.Kind != "Role" && m.Kind != "ClusterRole" {
+				continue
+			}
+			for _, r := range m.Rules {
+				cm := (slices.Contains(r.APIGroups, "") || slices.Contains(r.APIGroups, "*")) && (slices.Contains(r.Resources, "configmaps") || slices.Contains(r.Resources, "*"))
+				if !cm {
+					continue
+				}
+				for _, v := range r.Verbs {
+					switch v {
+					case "get", "list", "watch":
+					default:
+						if m.Kind == "ClusterRole" || m.Metadata.Namespace == "boxe-system" {
+							t.Errorf("%s: %s %s may %s ConfigMaps: %+v", file, m.Kind, m.Metadata.Name, v, r)
+						}
+					}
+				}
+				if slices.Contains(r.ResourceNames, GrantsConfigMap) {
+					found = true
+					if m.Kind != "Role" || m.Metadata.Name != "boxe-credprovider-k8s-grants" || !slices.Equal(r.ResourceNames, []string{GrantsConfigMap}) ||
+						!slices.Equal(r.Verbs, []string{"get", "list", "watch"}) {
+						t.Errorf("%s: %s %s on the grant table: %+v", file, m.Kind, m.Metadata.Name, r)
+					}
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("no Role lets the k8s provider read the grant table")
+	}
 }

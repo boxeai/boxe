@@ -33,7 +33,7 @@ func TestCompare(t *testing.T) {
 	}{
 		{"credential appears, routes and verdict unchanged",
 			`{sandboxSelector: {}, rules: [{https: {hosts: ["*.example.com"]}}]}`,
-			`{sandboxSelector: {}, enforcementMode: Audit, rules: [{https: {hosts: [api.example.com], credential: {header: {name: x-api-key, secretRef: {name: s, key: k}}}}}]}`,
+			`{sandboxSelector: {}, enforcementMode: Audit, rules: [{https: {hosts: [api.example.com], effects: {replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/research/s/k"}]}}}]}`,
 			"api.example.com", "changes the credential injected"},
 		{"same pattern, both any",
 			`{sandboxSelector: {}, rules: [{https: {hosts: [a.example.com]}}]}`,
@@ -59,7 +59,7 @@ func TestCompare(t *testing.T) {
 		// is rejected before the switch too: nothing changes.
 		{"already conflicting",
 			`{sandboxSelector: {}, rules: [{https: {hosts: [a.example.com]}}]}`,
-			`{sandboxSelector: {}, enforcementMode: Audit, rules: [{https: {hosts: [a.example.com], credential: {header: {name: x-api-key, secretRef: {name: s, key: k}}}}}]}`,
+			`{sandboxSelector: {}, enforcementMode: Audit, rules: [{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/research/s/k"}]}}}]}`,
 			"a.example.com", "unchanged"},
 		{"routes: [] replaces any",
 			`{sandboxSelector: {}, rules: [{https: {hosts: ["*"]}}]}`,

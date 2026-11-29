@@ -1,9 +1,10 @@
 // Package credprovider is the Credential Provider contract,
 // docs/contracts/credential-provider.md: the pure checks every provider runs
-// (who may call, which Sandbox namespace may use which reference, what a
-// servable value looks like), the refusal statuses, the gateway's mapping of
-// a refusal to an HTTP status, and the Kubernetes Secrets provider that
-// cmd/boxe-credprovider-k8s serves.
+// (who may call, what a servable value looks like), the refusal statuses,
+// the gateway's mapping of a refusal to an HTTP status, the Kubernetes
+// Secrets provider that cmd/boxe-credprovider-k8s serves (k8s.boxe.dev,
+// with its grant table, D91) and the AWS role provider that
+// cmd/boxe-credprovider-aws serves (aws.boxe.dev).
 package credprovider
 
 import (
@@ -24,9 +25,10 @@ const (
 	ErrorDomain = "credprovider.boxe.dev"
 
 	// EnabledLabel, set to "true" on a Secret, offers it for injection. A
-	// Secret without it is refused with SECRET_NOT_ENABLED even in the
-	// Sandbox's own namespace, so that writing an Egress Policy does not by
-	// itself give access to every Secret in the namespace.
+	// Secret without it is refused with SECRET_NOT_ENABLED even in a
+	// namespace the grant table grants, so that neither writing an Egress
+	// Policy nor an admin's grant by itself gives access to every Secret in
+	// a namespace (D11, D91).
 	EnabledLabel = "boxe.dev/credential"
 
 	// MaxValueBytes is the longest value served.
@@ -111,7 +113,7 @@ var reasonCode = map[credproviderv1.FailureReason]codes.Code{
 	credproviderv1.FailureReason_REQUEST_INVALID:           codes.InvalidArgument,
 	credproviderv1.FailureReason_SANDBOX_ID_INVALID:        codes.InvalidArgument,
 	credproviderv1.FailureReason_REFERENCE_UNSUPPORTED:     codes.InvalidArgument,
-	credproviderv1.FailureReason_NAMESPACE_MISMATCH:        codes.PermissionDenied,
+	credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED:     codes.PermissionDenied,
 	credproviderv1.FailureReason_SECRET_NOT_ENABLED:        codes.PermissionDenied,
 	credproviderv1.FailureReason_SECRET_NOT_FOUND:          codes.NotFound,
 	credproviderv1.FailureReason_KEY_NOT_FOUND:             codes.NotFound,
@@ -136,25 +138,11 @@ func Refuse(reason credproviderv1.FailureReason, format string, args ...any) *Re
 }
 
 // Status returns the refusal as the contract's gRPC status: the code, the
-// message and exactly one ErrorInfo whose metadata is the reference's
-// namespace, name and key (empty when the request had none) and nothing else.
-func (r *Refusal) Status(ref *credproviderv1.SecretKeyReference) error {
-	return r.status(map[string]string{
-		"namespace": ref.GetNamespace(),
-		"name":      ref.GetName(),
-		"key":       ref.GetKey(),
-	})
-}
-
-// AWSStatus is Status for FetchAWSCredentials: the ErrorInfo metadata is
-// exactly role_arn (of an aws_role reference), namespace and name (of an
-// aws_static_key reference), each empty when the request had none.
-func (r *Refusal) AWSStatus(ref *credproviderv1.CredentialReference) error {
-	return r.status(map[string]string{
-		"role_arn":  ref.GetAwsRole().GetRoleArn(),
-		"namespace": ref.GetAwsStaticKey().GetNamespace(),
-		"name":      ref.GetAwsStaticKey().GetName(),
-	})
+// message and exactly one ErrorInfo whose metadata is exactly the request's
+// credential URI (empty when it had none) and nothing else. The URI names
+// the credential, never its value.
+func (r *Refusal) Status(uri string) error {
+	return r.status(map[string]string{"uri": uri})
 }
 
 func (r *Refusal) status(md map[string]string) error {
@@ -168,23 +156,6 @@ func (r *Refusal) status(md map[string]string) error {
 		return st.Err()
 	}
 	return withInfo.Err()
-}
-
-// CheckReference validates a Secret key reference's fields.
-func CheckReference(ref *credproviderv1.SecretKeyReference) *Refusal {
-	bad := func(what string) *Refusal {
-		return Refuse(credproviderv1.FailureReason_REQUEST_INVALID, "%s", what)
-	}
-	if len(validation.IsDNS1123Label(ref.GetNamespace())) != 0 {
-		return bad("reference namespace is not a DNS-1123 label")
-	}
-	if len(validation.IsDNS1123Subdomain(ref.GetName())) != 0 {
-		return bad("reference name is not a DNS-1123 subdomain")
-	}
-	if len(validation.IsConfigMapKey(ref.GetKey())) != 0 {
-		return bad("reference key is not a valid Secret key")
-	}
-	return nil
 }
 
 // CheckValue decides whether v may be served: non-empty, at most
@@ -210,7 +181,7 @@ func CheckValue(v []byte) *Refusal {
 	return nil
 }
 
-// HTTPStatus is what the gateway answers the Guest when FetchCredential
+// HTTPStatus is what the gateway answers the Guest when a provider call
 // fails with err: 403 when the reference cannot be served for this Sandbox
 // (INVALID_ARGUMENT, PERMISSION_DENIED, NOT_FOUND, FAILED_PRECONDITION), 503
 // for everything else (UNAVAILABLE, DEADLINE_EXCEEDED, UNAUTHENTICATED,

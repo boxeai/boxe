@@ -44,6 +44,10 @@ const (
 	// P2.4: the allowing rule's credential could not be applied.
 	ReasonCredentialRefused     Reason = "credential_refused"
 	ReasonCredentialUnavailable Reason = "credential_unavailable"
+	// ReasonCredentialProviderUnknown (P5.9, D90): the allowing rule's
+	// credential URI names no provider in the install's registry. 403, no
+	// call is made.
+	ReasonCredentialProviderUnknown Reason = "credential_provider_unknown"
 	// P3.4: an awsSigV4 rule allowed the request, but the gateway cannot
 	// re-sign it faithfully (400), or its body is over the buffer cap (413).
 	ReasonSigV4Invalid Reason = "sigv4_invalid"
@@ -148,37 +152,50 @@ type EventRequest struct {
 	Upgrade       string `json:"upgrade,omitempty"`
 }
 
-// EventCredential is the allowing rule's credential effect: its reference,
-// never its value.
+// EventCredential is the allowing rule's effects: what they name, never a
+// value (docs/contracts/decision-event.md, Credentials).
 type EventCredential struct {
-	Type      string          `json:"type"`
-	SecretRef *EventSecretRef `json:"secret_ref,omitempty"`
-	Header    string          `json:"header,omitempty"`
-	Injected  bool            `json:"injected"`
-	// Failure is why it was not applied, on credential_refused and
-	// credential_unavailable: the provider's FailureReason name or one of
-	// the gateway's own (HEADER_REPEATED, HEADER_TOO_LARGE, PROVIDER_ERROR,
-	// PROVIDER_NOT_CONFIGURED; for awsSigV4 also SIGV4_*, BODY_TOO_LARGE,
-	// SANDBOX_IDENTITY_MISSING).
+	// Type is replaceHeaders, resignAwsSigV4 or sandboxToken.
+	Type string `json:"type"`
+	// CredentialURI and Provider are a resignAwsSigV4 effect's URI and the
+	// provider its host names.
+	CredentialURI string `json:"credential_uri,omitempty"`
+	Provider      string `json:"provider,omitempty"`
+	// Headers are a replaceHeaders effect's entries, by lower-cased header
+	// name.
+	Headers map[string]*EventHeader `json:"headers,omitempty"`
+	// Header is the header a sandboxToken effect writes.
+	Header string `json:"header,omitempty"`
+	// Injected: some credential was applied.
+	Injected bool `json:"injected"`
+	// Failure is why it was not applied, on credential_refused,
+	// credential_unavailable, credential_provider_unknown, sigv4_invalid and
+	// body_too_large: a provider's or boxe-identity's FailureReason name, or
+	// one of the gateway's own.
 	Failure string `json:"failure,omitempty"`
-	// Body is how an awsSigV4 request's body was handled: "stream" (signed
-	// from the headers) or "buffer" (signed over the buffered body).
+	// Body is how a resignAwsSigV4 request's body was handled: "stream"
+	// (signed from the headers) or "buffer" (signed over the buffered body).
 	Body string `json:"body,omitempty"`
-	// Cached: the awsSigV4 credentials or the Sandbox Token came from the
+	// Cached: the AWS credentials or the Sandbox Token came from the
 	// gateway's cache, not a provider or boxe-identity call.
 	Cached bool `json:"cached,omitempty"`
-	// Audience is a sandboxToken credential's token audience (never the
-	// token).
+	// Audience is a sandboxToken effect's token audience (never the token).
 	Audience string `json:"audience,omitempty"`
 }
 
-// EventSecretRef names a Secret key (header), a Secret (awsSigV4 static
-// keys) or a role (awsSigV4).
-type EventSecretRef struct {
-	Namespace string `json:"namespace,omitempty"`
-	Name      string `json:"name,omitempty"`
-	Key       string `json:"key,omitempty"`
-	RoleARN   string `json:"role_arn,omitempty"`
+// EventHeader is one replaceHeaders entry: a credentialUri and its
+// provider, or a sandboxJwt's audience and lifetime.
+type EventHeader struct {
+	CredentialURI     string `json:"credential_uri,omitempty"`
+	Provider          string `json:"provider,omitempty"`
+	Audience          string `json:"audience,omitempty"`
+	ExpirationSeconds int64  `json:"expiration_seconds,omitempty"`
+	// Injected: the header was in the request and was replaced.
+	Injected bool `json:"injected"`
+	// Cached: a sandboxJwt came from the gateway's token cache.
+	Cached bool `json:"cached,omitempty"`
+	// Failure is why this entry refused the request.
+	Failure string `json:"failure,omitempty"`
 }
 
 // Events writes the gateway's decision events as JSON lines, one Write per

@@ -3,21 +3,24 @@
 # AWS_REGION=eu-west-1. The gateway re-signs each request these rules allow
 # with credentials for the Sandbox (docs/architecture.md section 6):
 #
-#   - roleArn: the role the Sandbox assumes with its Sandbox Token
-#     (AssumeRoleWithWebIdentity). The role's trust policy decides which
-#     Sandboxes may: audience sts.amazonaws.com and a sub condition such as
+#   - boxe-secret://aws.boxe.dev/role/<role ARN>: the role the Sandbox
+#     assumes with its Sandbox Token (AssumeRoleWithWebIdentity). The role's
+#     trust policy decides which Sandboxes may: audience sts.amazonaws.com
+#     and a sub condition such as
 #     spiffe://<trust-domain>/ns/research/sandbox/*. CloudTrail shows the
 #     claim's name as the session name.
-#   - secretRef: fixed keys (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY) from a
-#     Secret in this namespace labelled boxe.dev/credential: "true", for an
-#     S3-compatible store without STS; endpoint names the scope it expects.
+#   - boxe-secret://k8s.boxe.dev/<namespace>/<secret>: fixed keys
+#     (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY) from a Secret labelled
+#     boxe.dev/credential: "true", for an S3-compatible store without STS,
+#     in a namespace an admin granted this one (docs/operator-guide.md);
+#     endpoint names the scope it expects.
 #
 # Use regional hostnames (bucket.s3.eu-west-1.amazonaws.com,
 # sts.eu-west-1.amazonaws.com): the gateway reads region and service from the
 # Guest's signature and checks them against the hostname, and the global S3
 # endpoint (s3.amazonaws.com) accepts only us-east-1 (decision D10). Every
-# rule naming one host pattern and port must give the same credential (or
-# none): a header credential and awsSigV4 on the same host and port conflict.
+# rule naming one host pattern and port must give the same effects (or
+# none): replaceHeaders and resignAwsSigV4 on the same host and port conflict.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
@@ -28,25 +31,25 @@ spec:
   # One bucket, virtual-hosted, read and write.
   - https:
       hosts: [research-data.s3.eu-west-1.amazonaws.com]
-      credential:
-        awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/research-sandbox"}
+      effects:
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox"}
   # The same role for STS (GetCallerIdentity) and DynamoDB in the region.
   - https:
       hosts: [sts.eu-west-1.amazonaws.com, dynamodb.eu-west-1.amazonaws.com]
-      credential:
-        awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/research-sandbox"}
+      effects:
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox"}
   # Path-style S3 limited to one bucket by its routes.
   - https:
       hosts: [s3.eu-west-1.amazonaws.com]
       routes:
       - methods: [GET, HEAD, PUT, POST, DELETE]
         paths: [/research-data, /research-data/**]
-      credential:
-        awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/research-sandbox"}
+      effects:
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox"}
   # An S3-compatible store with static keys.
   - https:
       hosts: [store.example.com]
-      credential:
-        awsSigV4:
-          secretRef: {name: store-keys}
+      effects:
+        resignAwsSigV4:
+          credentialUri: "boxe-secret://k8s.boxe.dev/research/store-keys"
           endpoint: {region: us-east-1, service: s3}

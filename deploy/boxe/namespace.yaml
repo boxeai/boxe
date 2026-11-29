@@ -24,6 +24,23 @@ data:
   trustDomain: boxe.local
   ingressDomain: sandboxes.internal
   ingressAudience: boxe-ingress
+  # The Credential Provider registry (D90): the host of a credential URI
+  # (boxe-secret://<name>/<path>) picks the provider registered under that
+  # name. boxe-egress dials its address over mTLS, accepts the server only
+  # as its spiffeId (a component of boxe-system), and calls it only with an
+  # RPC it lists; a URI naming no provider here is refused with 403
+  # credential_provider_unknown. A third-party provider (Vault, a cloud
+  # secret manager) is registered by adding an entry
+  # (docs/operator-guide.md).
+  credentialProviders: |
+    - name: k8s.boxe.dev
+      address: boxe-credprovider-k8s.boxe-system.svc:9443
+      spiffeId: spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-k8s
+      rpcs: [FetchSecret, FetchAWSCredentials]
+    - name: aws.boxe.dev
+      address: boxe-credprovider-aws.boxe-system.svc:9443
+      spiffeId: spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-aws
+      rpcs: [FetchAWSCredentials]
 ---
 # Any authenticated user may read the published settings, and nothing else
 # in boxe-system: get on that one ConfigMap, by name.

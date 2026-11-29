@@ -368,7 +368,7 @@ func TestPolicyCacheSentinel(t *testing.T) {
 	denied("sentinel deleted")
 	fw.Add(next(sentinel()))
 	waitUntil(t, 10*time.Second, "sentinel re-added: routes enforced", func() (bool, string) { return routesEnforced(w) })
-	for _, f := range []string{"spec.rules[].https.routes", "spec.rules[].http.credential"} {
+	for _, f := range []string{"spec.rules[].https.routes", "spec.rules[].http.effects", "spec.rules[].https.effects.replaceHeaders[].sandboxJwt"} {
 		fw.Modify(next(pruned(sentinel(), f)))
 		denied("pruned watch event of " + f)
 		fw.Modify(next(sentinel()))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -11,8 +12,8 @@ import (
 	"google.golang.org/grpc/status"
 
 	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
+	"github.com/samueltorres/boxe/internal/credentialuri"
 	"github.com/samueltorres/boxe/internal/credprovider"
-	"github.com/samueltorres/boxe/internal/policy"
 )
 
 // InnerExtprocTimeout is the message_timeout (and gRPC timeout) of the
@@ -46,39 +47,84 @@ func CheckCredentialTimeout(d time.Duration) error {
 // credential is written is refused instead (D13).
 const MaxRequestHeaderBytes = 60 * 1024
 
-// Credentials turns a rule's secret reference and the Sandbox's SPIFFE ID
-// into a credential value. Each reference kind goes to its own provider
-// (D15): Secret keys to boxe-credprovider-k8s (Fetch), AWS roles and static
-// AWS keys to boxe-credprovider-aws (FetchAWS, P3.4, D34). A refusal
-// is a gRPC status as docs/contracts/credential-provider.md describes, read
-// with credprovider.HTTPStatus and credprovider.Reason. A value is never
-// cached (D12): each injected request is one call, so a rotated, deleted or
-// unlabelled Secret takes effect on the next request.
+// Credentials resolves a rule's credential URI, for the Sandbox's SPIFFE
+// ID, into a credential: at the provider the URI's host names in the
+// install's registry (D90). Fetch is FetchSecret, FetchAWS
+// FetchAWSCredentials. A refusal is a gRPC status as
+// docs/contracts/credential-provider.md describes, read with
+// credprovider.HTTPStatus and credprovider.Reason, or one of the gateway's
+// own routing refusals (errProviderUnknown, errProviderRPC). A secret is
+// never cached (D12): each injected request is one call, so a rotated,
+// deleted or unlabelled Secret, or a revoked grant, takes effect on the
+// next request.
 type Credentials interface {
-	Fetch(ctx context.Context, ref policy.SecretRef, sandboxSPIFFEID string) ([]byte, error)
+	Fetch(ctx context.Context, uri, sandboxSPIFFEID string) ([]byte, error)
 	// FetchAWS returns AWS credentials for the Sandbox. The gateway may
-	// cache role credentials (AWSCache); the provider's answer is never
+	// cache those that expire (AWSCache); the provider's answer is never
 	// logged.
 	FetchAWS(ctx context.Context, r AWSRequest) (AWSCredentials, error)
 }
 
-// ProviderCredentials calls boxe-credprovider-k8s and boxe-credprovider-aws
-// over gRPC. A nil client refuses its kind with 503 (PROVIDER_NOT_CONFIGURED).
+// Provider is one registered Credential Provider, dialled and pinned to its
+// SPIFFE ID (cmd/boxe-extproc builds the client from the registry).
+type Provider struct {
+	Name   string
+	Client credproviderv1.CredentialProviderServiceClient
+	// RPCs are the RPCs the registry says it serves.
+	RPCs []string
+}
+
+// ProviderCredentials calls the registered providers over gRPC.
 type ProviderCredentials struct {
-	SecretKeys credproviderv1.CredentialProviderServiceClient
-	// Timeout bounds each FetchCredential call (default CredentialTimeout).
+	// Providers are the registry, by name (the URI host).
+	Providers map[string]*Provider
+	// Timeout bounds each FetchSecret call (default CredentialTimeout).
 	Timeout time.Duration
-	// AWS is boxe-credprovider-aws.
-	AWS credproviderv1.CredentialProviderServiceClient
 	// AWSTimeout bounds each FetchAWSCredentials call (default
 	// AWSCredentialTimeout).
 	AWSTimeout time.Duration
 }
 
-// Fetch implements Credentials.
-func (p *ProviderCredentials) Fetch(ctx context.Context, ref policy.SecretRef, sandboxSPIFFEID string) ([]byte, error) {
-	if p == nil || p.SecretKeys == nil {
-		return nil, errNoProvider
+// The registry's RPC names (installsettings.RPCFetchSecret and
+// RPCFetchAWSCredentials).
+const (
+	rpcFetchSecret         = "FetchSecret"
+	rpcFetchAWSCredentials = "FetchAWSCredentials"
+)
+
+// route is the provider a URI's host names, if it is registered and
+// declares rpc. A URI the gateway cannot parse names no provider: the
+// compiler refuses such a rule, so this is a guard.
+func (p *ProviderCredentials) route(uri, rpc string) (*Provider, error) {
+	host := ProviderOf(uri)
+	if p == nil || host == "" {
+		return nil, errProviderUnknown
+	}
+	pr, ok := p.Providers[host]
+	if !ok || pr == nil || pr.Client == nil {
+		return nil, errProviderUnknown
+	}
+	if !slices.Contains(pr.RPCs, rpc) {
+		return nil, errProviderRPC
+	}
+	return pr, nil
+}
+
+// ProviderOf is a credential URI's provider (its host), or "" when it does
+// not parse.
+func ProviderOf(uri string) string {
+	u, err := credentialuri.Parse(uri)
+	if err != nil {
+		return ""
+	}
+	return u.Provider
+}
+
+// Fetch implements Credentials: one FetchSecret call to the URI's provider.
+func (p *ProviderCredentials) Fetch(ctx context.Context, uri, sandboxSPIFFEID string) ([]byte, error) {
+	pr, err := p.route(uri, rpcFetchSecret)
+	if err != nil {
+		return nil, err
 	}
 	timeout := p.Timeout
 	if timeout <= 0 {
@@ -86,42 +132,66 @@ func (p *ProviderCredentials) Fetch(ctx context.Context, ref policy.SecretRef, s
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	resp, err := p.SecretKeys.FetchCredential(ctx, &credproviderv1.FetchCredentialRequest{
-		Reference: &credproviderv1.CredentialReference{Kind: &credproviderv1.CredentialReference_SecretKey{
-			SecretKey: &credproviderv1.SecretKeyReference{Namespace: ref.Namespace, Name: ref.Name, Key: ref.Key},
-		}},
-		SandboxSpiffeId: sandboxSPIFFEID,
-	})
+	resp, err := pr.Client.FetchSecret(ctx, &credproviderv1.FetchSecretRequest{Uri: uri, SandboxSpiffeId: sandboxSPIFFEID})
 	if err != nil {
 		return nil, err
 	}
-	return resp.GetValue(), nil
+	return resp.GetOpaqueBytes(), nil
 }
 
-// errNoProvider: the gateway runs without a Credential Provider. Unavailable,
+// errNoProvider: the gateway runs with no Credentials at all. Unavailable,
 // so 503.
 var errNoProvider = status.Error(codes.Unavailable, "no credential provider configured")
+
+// errProviderUnknown: the URI's host is no registered provider (D90).
+// Refused, 403, with its own decision reason, credential_provider_unknown.
+var errProviderUnknown = status.Error(codes.FailedPrecondition, "the credential URI names no registered provider")
+
+// errProviderRPC: the provider is registered but does not declare the RPC
+// the effect needs (a FetchSecret URI on an AWS-only provider, say). 403.
+var errProviderRPC = status.Error(codes.FailedPrecondition, "the credential URI's provider does not serve this RPC")
 
 // Gateway-side credential failures, reported in credential.failure beside
 // the providers' FailureReason names.
 const (
-	failureHeaderRepeated    = "HEADER_REPEATED"
-	failureHeaderTooLarge    = "HEADER_TOO_LARGE"
-	failureProviderError     = "PROVIDER_ERROR"
-	failureProviderNotConfig = "PROVIDER_NOT_CONFIGURED"
+	failureHeaderRepeated     = "HEADER_REPEATED"
+	failureHeaderTooLarge     = "HEADER_TOO_LARGE"
+	failureProviderError      = "PROVIDER_ERROR"
+	failureProviderNotConfig  = "PROVIDER_NOT_CONFIGURED"
+	failureProviderNotRegistr = "PROVIDER_NOT_REGISTERED"
+	failureProviderRPC        = "PROVIDER_RPC_NOT_SERVED"
 )
 
-// failureOf names a Fetch error for the decision event and the metric: the
-// provider's FailureReason, or PROVIDER_ERROR when the error carries none
-// (transport failures, the client's own deadline).
+// failureOf names a provider error for the decision event and the metric:
+// the provider's FailureReason, one of the gateway's routing refusals, or
+// PROVIDER_ERROR when the error carries none (transport failures, the
+// client's own deadline).
 func failureOf(err error) string {
-	if errors.Is(err, errNoProvider) {
+	switch {
+	case errors.Is(err, errNoProvider):
 		return failureProviderNotConfig
+	case errors.Is(err, errProviderUnknown):
+		return failureProviderNotRegistr
+	case errors.Is(err, errProviderRPC):
+		return failureProviderRPC
 	}
 	if r := credprovider.Reason(err); r != credproviderv1.FailureReason_FAILURE_REASON_UNSPECIFIED {
 		return r.String()
 	}
 	return failureProviderError
+}
+
+// refusalOf is the status and reason the Guest gets for a provider error:
+// credential_provider_unknown for an unregistered provider, else 403
+// credential_refused or 503 credential_unavailable by HTTPStatus.
+func refusalOf(err error) (int, Reason) {
+	if errors.Is(err, errProviderUnknown) {
+		return 403, ReasonCredentialProviderUnknown
+	}
+	if credprovider.HTTPStatus(err) == 403 {
+		return 403, ReasonCredentialRefused
+	}
+	return 503, ReasonCredentialUnavailable
 }
 
 // CredentialMetrics counts credential fetches by result: "ok", a provider
@@ -142,7 +212,7 @@ func NewCredentialMetrics(reg prometheus.Registerer) *CredentialMetrics {
 	m := &CredentialMetrics{
 		Fetches: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "boxe_credential_fetches_total",
-			Help: "Credential Provider calls by the Egress Gateway, by result: ok, the provider's FailureReason (CALLER_NOT_EGRESS_GATEWAY is a deployment fault), PROVIDER_ERROR or PROVIDER_NOT_CONFIGURED; and requests refused before a call (HEADER_REPEATED) or after one (HEADER_TOO_LARGE).",
+			Help: "Credential Provider and token calls by the Egress Gateway, by result: ok, the provider's or boxe-identity's FailureReason (CALLER_NOT_EGRESS_GATEWAY is a deployment fault), PROVIDER_ERROR or PROVIDER_NOT_CONFIGURED; and requests refused before a call (HEADER_REPEATED, PROVIDER_NOT_REGISTERED, PROVIDER_RPC_NOT_SERVED) or after one (HEADER_TOO_LARGE).",
 		}, []string{"result"}),
 		Latency: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "boxe_credential_fetch_duration_seconds",

@@ -3,62 +3,80 @@ package policy
 import (
 	"errors"
 	"fmt"
-	"regexp"
+	"slices"
 	"strings"
 
-	"k8s.io/apimachinery/pkg/util/validation"
-
 	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/samueltorres/boxe/internal/credentialuri"
 )
 
-// CredentialType is the kind of a credential effect.
+// CredentialType is the kind of a rule's effects (D92): one kind per rule.
 type CredentialType uint8
 
 const (
-	// CredentialHeader overwrites one header with prefix + a Secret key
-	// (P2.4). It is the zero value.
-	CredentialHeader CredentialType = iota
-	// CredentialAWSSigV4 re-signs an AWS SigV4 request (P3.4).
+	// CredentialReplaceHeaders replaces one or more headers, each with a
+	// prefix and a credential: a provider's secret (credentialUri) or a
+	// Sandbox Token for an upstream (sandboxJwt). It is the zero value.
+	CredentialReplaceHeaders CredentialType = iota
+	// CredentialAWSSigV4 re-signs an AWS SigV4 request (P3.4, D93).
 	CredentialAWSSigV4
 	// CredentialSandboxToken attaches a Sandbox Token naming the calling
-	// Sandbox in SandboxTokenHeader (P4.6).
+	// Sandbox in SandboxTokenHeader, for another Sandbox (P4.6).
 	CredentialSandboxToken
 )
 
 func (t CredentialType) String() string {
 	switch t {
 	case CredentialAWSSigV4:
-		return "awsSigV4"
+		return "resignAwsSigV4"
 	case CredentialSandboxToken:
 		return "sandboxToken"
 	}
-	return "header"
+	return "replaceHeaders"
 }
 
-// Credential is a compiled credential effect (P2.4, P3.4). Two effects are
-// the same exactly when their Credentials are equal (==), so a header
-// credential never equals an awsSigV4 one.
+// Credential is a rule's compiled effects. Two rules' effects are the same
+// exactly when Same says so; the order of replaceHeaders entries is not
+// significant (Headers is sorted).
 type Credential struct {
 	Type CredentialType
-	// Header is the header to overwrite, lower-cased (HTTP field names are
-	// case-insensitive and Envoy hands them over lower-cased). Header only.
-	Header string
-	// Prefix is written before the secret value. Header only.
-	Prefix string
-	// Secret is the Secret key, in the namespace of the policy that names
-	// it (decision D15: secretRef has no namespace of its own). For an
-	// awsSigV4 static-key reference Key is empty: the provider reads the
-	// fixed keys AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (D37).
-	Secret SecretRef
-	// RoleARN is the role of an awsSigV4 role reference; empty for static
-	// keys.
-	RoleARN string
-	// Endpoint is an awsSigV4 rule's expected scope at a custom endpoint;
-	// the zero value is none (the hostname is checked).
+	// Headers are the replaceHeaders entries, sorted by header.
+	// replaceHeaders only.
+	Headers []HeaderEffect
+	// URI is a resignAwsSigV4 effect's credentialUri.
+	URI string
+	// Endpoint is a resignAwsSigV4 rule's expected scope at a custom
+	// endpoint; the zero value is none (the hostname is checked).
 	Endpoint AWSEndpoint
 	// Audience is a sandboxToken rule's token audience, which the
 	// compiler holds to the install's ingress audience (D65).
 	Audience string
+}
+
+// HeaderEffect is one replaceHeaders entry. Exactly one of URI and the JWT
+// fields is set.
+type HeaderEffect struct {
+	// Header is the header to replace, lower-cased (HTTP field names are
+	// case-insensitive and Envoy hands them over lower-cased).
+	Header string
+	// Prefix is written before the credential.
+	Prefix string
+	// URI is the credentialUri, or "" for a sandboxJwt entry.
+	URI string
+	// JWTAudience and JWTExpirationSeconds are a sandboxJwt entry's token
+	// audience and lifetime (D94).
+	JWTAudience          string
+	JWTExpirationSeconds int64
+}
+
+// IsJWT reports whether the entry puts a Sandbox Token in the header.
+func (h HeaderEffect) IsJWT() bool { return h.URI == "" }
+
+func (h HeaderEffect) String() string {
+	if h.IsJWT() {
+		return fmt.Sprintf("%s from a Sandbox Token (audience %s, %ds)", h.Header, h.JWTAudience, h.JWTExpirationSeconds)
+	}
+	return fmt.Sprintf("%s from %s", h.Header, h.URI)
 }
 
 // AWSEndpoint is a SigV4 credential scope (region and signing name).
@@ -69,45 +87,41 @@ type AWSEndpoint struct {
 // IsZero reports whether no endpoint is set.
 func (e AWSEndpoint) IsZero() bool { return e == AWSEndpoint{} }
 
-// SecretRef names one key of a Secret.
-type SecretRef struct {
-	Namespace, Name, Key string
-}
-
-func (r SecretRef) String() string { return r.Namespace + "/" + r.Name + "[" + r.Key + "]" }
-
 func (c *Credential) String() string {
 	if c == nil {
 		return "no credential"
 	}
-	if c.Type == CredentialSandboxToken {
+	switch c.Type {
+	case CredentialSandboxToken:
 		return "sandboxToken audience " + c.Audience
-	}
-	if c.Type == CredentialAWSSigV4 {
-		var s string
-		if c.RoleARN != "" {
-			s = "awsSigV4 role " + c.RoleARN
-		} else {
-			s = "awsSigV4 static keys from " + c.Secret.Namespace + "/" + c.Secret.Name
-		}
+	case CredentialAWSSigV4:
+		s := "resignAwsSigV4 from " + c.URI
 		if !c.Endpoint.IsZero() {
 			s += fmt.Sprintf(" (endpoint %s/%s)", c.Endpoint.Region, c.Endpoint.Service)
 		}
 		return s
 	}
-	return fmt.Sprintf("header %s from %s", c.Header, c.Secret)
+	parts := make([]string, len(c.Headers))
+	for i, h := range c.Headers {
+		parts[i] = h.String()
+	}
+	return "replaceHeaders " + strings.Join(parts, ", ")
 }
 
-// sameCredential reports whether a and b are the same effect; nil is "no
-// credential", which differs from every credential.
-func sameCredential(a, b *Credential) bool {
+// Same reports whether a and b are the same effects; nil is "no
+// credential", which differs from every effect.
+func Same(a, b *Credential) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return *a == *b
+	return a.Type == b.Type && a.URI == b.URI && a.Endpoint == b.Endpoint && a.Audience == b.Audience &&
+		slices.Equal(a.Headers, b.Headers)
 }
 
-// MaxPrefixBytes is the longest credential.header.prefix. With the longest
+// sameCredential is Same.
+func sameCredential(a, b *Credential) bool { return Same(a, b) }
+
+// MaxPrefixBytes is the longest replaceHeaders prefix. With the longest
 // value a provider serves (16384 bytes) the header stays far below Envoy's
 // 60 KiB request header limit; the gateway still checks the whole request.
 const MaxPrefixBytes = 1024
@@ -123,6 +137,21 @@ var reservedHeaders = map[string]bool{
 	"x-amz-date": true, "x-amz-security-token": true, "x-amz-content-sha256": true,
 	// SandboxTokenHeader (P4.6, D52) is reserved by the boxe- prefix.
 }
+
+// MaxReplaceHeaders is the most headers one rule replaces.
+const MaxReplaceHeaders = 8
+
+// MinJWTSeconds and MaxJWTSeconds bound a sandboxJwt lifetime (D94), as
+// MintSandboxToken does.
+const (
+	MinJWTSeconds = 300
+	MaxJWTSeconds = 3600
+)
+
+// STSAudience is the aws provider's token audience (D29). A sandboxJwt may
+// not name it: an upstream given such a token could assume, at AWS STS,
+// every role whose trust policy admits the Sandbox.
+const STSAudience = "sts.amazonaws.com"
 
 // CheckHeaderName reports why name cannot carry a credential, or nil.
 func CheckHeaderName(name string) error {
@@ -167,64 +196,115 @@ func CheckPrefix(p string) error {
 	return nil
 }
 
-// compileCredential re-checks what the CRD schema checks. field is the
-// rule's path, for messages.
-func compileCredential(ns string, c *v1alpha1.Credential, kind RuleKind, cleartextOK bool) (*Credential, []string) {
-	if c == nil {
+// compileCredential re-checks what the CRD schema checks, and holds a
+// sandboxJwt's audience to the install's reservations. Messages are
+// relative to the rule.
+func compileCredential(install Install, e *v1alpha1.Effects, kind RuleKind, cleartextOK bool) (*Credential, []string) {
+	if e == nil {
 		return nil, nil
 	}
 	if kind == KindHTTP && !cleartextOK {
-		return nil, []string{"credential: a credential on an http rule crosses cleartext: set allowCleartextCredential: true to accept that"}
+		return nil, []string{"effects: a credential on an http rule crosses cleartext: set allowCleartextCredential: true to accept that"}
 	}
 	set := 0
-	for _, k := range []bool{c.Header != nil, c.AWSSigV4 != nil, c.SandboxToken != nil} {
+	for _, k := range []bool{e.ReplaceHeaders != nil, e.ResignAWSSigV4 != nil, e.SandboxToken != nil} {
 		if k {
 			set++
 		}
 	}
 	if set != 1 {
-		return nil, []string{"credential: exactly one of header, awsSigV4, sandboxToken must be set"}
+		return nil, []string{"effects: exactly one of replaceHeaders, resignAwsSigV4, sandboxToken must be set"}
 	}
-	if c.SandboxToken != nil {
+	switch {
+	case e.SandboxToken != nil:
 		if kind != KindHTTPS {
-			return nil, []string{"credential.sandboxToken: is for https rules only"}
+			return nil, []string{"effects.sandboxToken: is for https rules only"}
 		}
-		a := c.SandboxToken.Audience
+		a := e.SandboxToken.Audience
 		if err := CheckAudience(a); err != nil {
-			return nil, []string{"credential.sandboxToken.audience: " + err.Error()}
+			return nil, []string{"effects.sandboxToken.audience: " + err.Error()}
 		}
 		// The install's audience and the hosts' domain are checked with
 		// the rule's hosts (Install.checkIngressHosts).
 		return &Credential{Type: CredentialSandboxToken, Audience: a}, nil
-	}
-	if c.AWSSigV4 != nil {
+	case e.ResignAWSSigV4 != nil:
 		if kind != KindHTTPS {
-			return nil, []string{"credential.awsSigV4: is for https rules only"}
+			return nil, []string{"effects.resignAwsSigV4: is for https rules only"}
 		}
-		return compileAWSSigV4(ns, c.AWSSigV4)
+		return compileAWSSigV4(e.ResignAWSSigV4)
 	}
-	h := c.Header
+	return compileReplaceHeaders(install, e.ReplaceHeaders)
+}
+
+func compileReplaceHeaders(install Install, rs []v1alpha1.ReplaceHeader) (*Credential, []string) {
 	var errs []string
-	if err := CheckHeaderName(h.Name); err != nil {
-		errs = append(errs, "credential.header.name: "+err.Error())
+	if len(rs) == 0 || len(rs) > MaxReplaceHeaders {
+		errs = append(errs, fmt.Sprintf("effects.replaceHeaders: must have 1 to %d entries", MaxReplaceHeaders))
 	}
-	if err := CheckPrefix(h.Prefix); err != nil {
-		errs = append(errs, "credential.header.prefix: "+err.Error())
-	}
-	if len(validation.IsDNS1123Subdomain(h.SecretRef.Name)) != 0 {
-		errs = append(errs, "credential.header.secretRef.name: must be a DNS-1123 subdomain")
-	}
-	if len(validation.IsConfigMapKey(h.SecretRef.Key)) != 0 {
-		errs = append(errs, "credential.header.secretRef.key: must be a valid Secret key")
+	c := &Credential{Type: CredentialReplaceHeaders}
+	seen := map[string]bool{}
+	for i, r := range rs {
+		field := fmt.Sprintf("effects.replaceHeaders[%d]", i)
+		h := HeaderEffect{Header: strings.ToLower(r.Header), Prefix: r.Prefix}
+		if err := CheckHeaderName(r.Header); err != nil {
+			errs = append(errs, field+".header: "+err.Error())
+		} else if seen[h.Header] {
+			errs = append(errs, fmt.Sprintf("%s.header: %s is replaced by another entry too", field, h.Header))
+		}
+		seen[h.Header] = true
+		if err := CheckPrefix(r.Prefix); err != nil {
+			errs = append(errs, field+".prefix: "+err.Error())
+		}
+		switch {
+		case (r.CredentialURI != "") == (r.SandboxJWT != nil):
+			errs = append(errs, field+": exactly one of credentialUri, sandboxJwt must be set")
+		case r.CredentialURI != "":
+			if _, err := credentialuri.Parse(r.CredentialURI); err != nil {
+				errs = append(errs, field+".credentialUri: "+err.Error())
+			}
+			h.URI = r.CredentialURI
+		default:
+			j := r.SandboxJWT
+			if len(j.Audiences) != 1 {
+				errs = append(errs, field+".sandboxJwt.audiences: must have exactly one audience (a Sandbox Token has one aud)")
+			} else {
+				h.JWTAudience = j.Audiences[0]
+				if err := install.CheckJWTAudience(h.JWTAudience); err != nil {
+					errs = append(errs, field+".sandboxJwt.audiences: "+err.Error())
+				}
+			}
+			if j.ExpirationSeconds < MinJWTSeconds || j.ExpirationSeconds > MaxJWTSeconds {
+				errs = append(errs, fmt.Sprintf("%s.sandboxJwt.expirationSeconds: must be %d to %d", field, MinJWTSeconds, MaxJWTSeconds))
+			}
+			h.JWTExpirationSeconds = j.ExpirationSeconds
+		}
+		c.Headers = append(c.Headers, h)
 	}
 	if len(errs) > 0 {
 		return nil, errs
 	}
-	return &Credential{
-		Header: strings.ToLower(h.Name),
-		Prefix: h.Prefix,
-		Secret: SecretRef{Namespace: ns, Name: h.SecretRef.Name, Key: h.SecretRef.Key},
-	}, nil
+	slices.SortFunc(c.Headers, func(a, b HeaderEffect) int { return strings.Compare(a.Header, b.Header) })
+	return c, nil
+}
+
+// CheckJWTAudience reports why a sandboxJwt may not name audience a under
+// this install, or nil (D94). Beyond CheckAudience, two audiences are
+// reserved, compared without regard to case: the install's ingress
+// audience, which boxe-ingress accepts from the sandboxToken effect only
+// (D65), so that no upstream receives a token it could present to another
+// Sandbox; and sts.amazonaws.com, the aws provider's (D29), so that no
+// upstream receives a token it could exchange for the Sandbox's roles.
+func (in Install) CheckJWTAudience(a string) error {
+	if err := CheckAudience(a); err != nil {
+		return err
+	}
+	if in.IngressAudience != "" && strings.EqualFold(a, in.IngressAudience) {
+		return fmt.Errorf("%q is the install's ingress audience, reserved for the sandboxToken effect", a)
+	}
+	if strings.EqualFold(a, STSAudience) {
+		return fmt.Errorf("%q is reserved for the aws provider's role exchange", a)
+	}
+	return nil
 }
 
 // CheckAudience reports why a is not a token audience the schema allows, or
@@ -242,21 +322,9 @@ func CheckAudience(a string) error {
 	return nil
 }
 
-// roleARNRe is the shape of an IAM role ARN, as the aws provider checks it
-// (internal/credprovider) and the CRD schema refuses others.
-var roleARNRe = regexp.MustCompile(`^arn:aws(-[a-z]+)*:iam::[0-9]{12}:role(/[A-Za-z0-9+=,.@_-]+)+$`)
-
 // CheckRoleARN reports why arn cannot name a role, or nil: at most 2048
 // characters, the role name (after the last "/") at most 64.
-func CheckRoleARN(arn string) error {
-	if len(arn) > 2048 || !roleARNRe.MatchString(arn) {
-		return errors.New("must be an IAM role ARN, arn:<partition>:iam::<12 digits>:role/<path/name>, at most 2048 characters")
-	}
-	if len(arn[strings.LastIndexByte(arn, '/')+1:]) > 64 {
-		return errors.New("the role name must be at most 64 characters")
-	}
-	return nil
-}
+func CheckRoleARN(arn string) error { return credentialuri.CheckRoleARN(arn) }
 
 // isScopeName is a SigV4 scope region or service: 1 to 64 of [a-z0-9-], as
 // internal/sigv4 parses them.
@@ -273,29 +341,18 @@ func isScopeName(s string) bool {
 	return true
 }
 
-func compileAWSSigV4(ns string, a *v1alpha1.AWSSigV4Credential) (*Credential, []string) {
+func compileAWSSigV4(a *v1alpha1.ResignAWSSigV4) (*Credential, []string) {
 	var errs []string
-	c := &Credential{Type: CredentialAWSSigV4}
-	switch {
-	case (a.RoleARN != "") == (a.SecretRef != nil):
-		errs = append(errs, "credential.awsSigV4: exactly one of roleArn, secretRef must be set")
-	case a.RoleARN != "":
-		if err := CheckRoleARN(a.RoleARN); err != nil {
-			errs = append(errs, "credential.awsSigV4.roleArn: "+err.Error())
-		}
-		c.RoleARN = a.RoleARN
-	default:
-		if len(validation.IsDNS1123Subdomain(a.SecretRef.Name)) != 0 {
-			errs = append(errs, "credential.awsSigV4.secretRef.name: must be a DNS-1123 subdomain")
-		}
-		c.Secret = SecretRef{Namespace: ns, Name: a.SecretRef.Name}
+	c := &Credential{Type: CredentialAWSSigV4, URI: a.CredentialURI}
+	if _, err := credentialuri.Parse(a.CredentialURI); err != nil {
+		errs = append(errs, "effects.resignAwsSigV4.credentialUri: "+err.Error())
 	}
 	if e := a.Endpoint; e != nil {
 		if !isScopeName(e.Region) {
-			errs = append(errs, "credential.awsSigV4.endpoint.region: must be 1 to 64 of [a-z0-9-]")
+			errs = append(errs, "effects.resignAwsSigV4.endpoint.region: must be 1 to 64 of [a-z0-9-]")
 		}
 		if !isScopeName(e.Service) {
-			errs = append(errs, "credential.awsSigV4.endpoint.service: must be 1 to 64 of [a-z0-9-]")
+			errs = append(errs, "effects.resignAwsSigV4.endpoint.service: must be 1 to 64 of [a-z0-9-]")
 		}
 		c.Endpoint = AWSEndpoint{Region: e.Region, Service: e.Service}
 	}

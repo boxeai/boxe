@@ -1,14 +1,19 @@
 // Command boxe-credprovider-k8s is the Kubernetes Secrets Credential
-// Provider: FetchCredential, to docs/contracts/credential-provider.md. It
-// serves a key of a Secret to the Egress Gateway, only for a Sandbox in the
-// Secret's own namespace and only from a Secret labelled
+// Provider, registered as k8s.boxe.dev, to
+// docs/contracts/credential-provider.md: FetchSecret serves a key of a
+// Secret (boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>), and
+// FetchAWSCredentials static AWS keys (.../<namespace>/<secret>), to the
+// Egress Gateway, only for a Sandbox whose namespace the grant table grants
+// the Secret's namespace (D91), and only from a Secret labelled
 // boxe.dev/credential=true. It is the only component with Secret read access
 // on this path.
 //
 //	boxe-credprovider-k8s run      serve gRPC with mTLS on the component
 //	                               certificate. Each call is one direct GET of
 //	                               the Secret, so a rotated Secret is served
-//	                               on the next call without a restart.
+//	                               on the next call without a restart. The
+//	                               grant table (ConfigMap --grants-configmap)
+//	                               is watched and applied live.
 //	boxe-credprovider-k8s version
 package main
 
@@ -80,6 +85,7 @@ func run(ctx context.Context, args []string) error {
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
 	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "podCertificate credential bundle")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity ClusterTrustBundle projection")
+	grantsCM := fs.String("grants-configmap", credprovider.GrantsConfigMap, "the grant table: a ConfigMap in --namespace, watched live; absent grants nothing")
 	_ = fs.Parse(args)
 	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
 		return err
@@ -107,7 +113,11 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("loading component certificate: %w", err)
 	}
-	srv, err := credprovider.NewK8sServer(*trustDomain, *namespace, cs, slog.Default())
+	// Default deny: until the first LIST of the grant table is in, every
+	// fetch is refused as unavailable, and /readyz fails.
+	grants := &credprovider.Grants{}
+	credprovider.WatchGrants(ctx, cs, *namespace, *grantsCM, grants, slog.Default())
+	srv, err := credprovider.NewK8sServer(*trustDomain, *namespace, cs, grants, slog.Default())
 	if err != nil {
 		return err
 	}
@@ -127,6 +137,10 @@ func run(ctx context.Context, args []string) error {
 	health := &http.Server{Addr: *healthListen, ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/readyz" {
 			http.NotFound(w, r)
+			return
+		}
+		if !grants.Ready() {
+			http.Error(w, "grant table not loaded", http.StatusServiceUnavailable)
 			return
 		}
 		_, _ = w.Write([]byte("ok\n"))
