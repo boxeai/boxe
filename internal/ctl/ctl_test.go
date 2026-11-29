@@ -170,9 +170,10 @@ func TestExplain(t *testing.T) {
 		// D17.
 		{[]string{"-n", "t", "-l", "app=x", "TRACE", "https://api.example.com/v1/x"},
 			[]string{"decision      deny", `method "TRACE" not supported by routes`}},
-		// A credential, with the D11 reminder.
+		// A credential, with the D11 and D91 reminder.
 		{[]string{"-n", "u", "-l", "role=human", "GET", "http://c.example.org/"},
-			[]string{"credential    u/c[token] (header authorization from Secret u/c[token])", `boxe.dev/credential: "true"`}},
+			[]string{"credential    authorization=boxe-secret://k8s.boxe.dev/u/c/token (replaces header authorization from boxe-secret://k8s.boxe.dev/u/c/token (each only when the request carries it))",
+				`boxe.dev/credential: "true"`, "grant table"}},
 		// D59: TRACE never gets past a credential rule, routes or not.
 		{[]string{"-n", "u", "-l", "role=human", "TRACE", "http://c.example.org/"},
 			[]string{"decision      deny", "never allowed on a host whose rules carry a credential", "credential    none"}},
@@ -199,7 +200,7 @@ func TestExplain(t *testing.T) {
 	// JSON carries the same fields.
 	code, out, _ := runCmd(t, "", "explain", "-o", "json", "-f", "../lint/testdata/mixed.yaml", "-n", "u", "-l", "role=human", "GET", "http://c.example.org/")
 	var e explanation
-	if code != ExitOK || json.Unmarshal([]byte(out), &e) != nil || e.Credential != "u/c[token]" || e.Rule == nil || *e.Rule != 2 || e.decision.Host != "c.example.org" {
+	if code != ExitOK || json.Unmarshal([]byte(out), &e) != nil || e.Credential != "authorization=boxe-secret://k8s.boxe.dev/u/c/token" || e.Rule == nil || *e.Rule != 2 || e.decision.Host != "c.example.org" {
 		t.Errorf("json: exit %d %+v\n%s", code, e, out)
 	}
 	// An invalid set is refused.
@@ -271,7 +272,7 @@ func TestAmendments(t *testing.T) {
 		t.Errorf("credential on switch: exit %d\n%s", code, out)
 	}
 	// version names the schema revision.
-	if code, out, _ := runCmd(t, "", "version"); code != ExitOK || !strings.Contains(out, "schema revision 5") {
+	if code, out, _ := runCmd(t, "", "version"); code != ExitOK || !strings.Contains(out, "schema revision 6") {
 		t.Errorf("version: %q", out)
 	}
 	// -n sets the default namespace of the groups as well as the

@@ -258,7 +258,7 @@ filter_chains:
                 method: "%REQ(:METHOD)%"
                 path: "%REQ_WITHOUT_QUERY(:PATH):2048%"
                 query_present: "%FILTER_STATE(dev.boxe.log.query_present:TYPED)%"
-              credential: {type: awsSigV4, injected: false, failure: BODY_TOO_LARGE, body: buffer}
+              credential: {type: resignAwsSigV4, injected: false, failure: BODY_TOO_LARGE, body: buffer}
       - name: envoy.access_loggers.file
         filter: *body_too_large
         typed_config:
@@ -323,7 +323,7 @@ filter_chains:
             timeout: 5s
           failure_mode_allow: false
           status_on_error: {code: ServiceUnavailable}
-          # 5 s: a request with a credential waits for one FetchCredential call
+          # 5 s: a request with a credential waits for one FetchSecret call
           # (boxe-extproc bounds it at 4 s, P2.4) or FetchAWSCredentials call
           # (4.5 s, P3.4).
           message_timeout: 5s

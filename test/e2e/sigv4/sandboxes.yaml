@@ -19,8 +19,8 @@ spec:
   rules:
   - https:
       hosts: ["*.s3.us-east-1.amazonaws.com", s3.us-east-1.amazonaws.com, sts.us-east-1.amazonaws.com, dynamodb.us-east-1.amazonaws.com]
-      credential:
-        awsSigV4: {roleArn: "arn:aws:iam::000000000000:role/sv-agent"}
+      effects:
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::000000000000:role/sv-agent"}
 ---
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
@@ -34,13 +34,13 @@ spec:
       routes:
       - methods: [GET, HEAD, PUT, POST, DELETE]
         paths: [/sv-one, /sv-one/**]
-      credential:
-        awsSigV4: {secretRef: {name: sv-static}}
+      effects:
+        resignAwsSigV4: {credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-sigv4/sv-static"}
   # 1: a role whose trust policy does not admit this Sandbox.
   - https:
       hosts: [sts.us-east-1.amazonaws.com]
-      credential:
-        awsSigV4: {roleArn: "arn:aws:iam::000000000000:role/sv-agent"}
+      effects:
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::000000000000:role/sv-agent"}
 ---
 apiVersion: v1
 kind: ConfigMap

@@ -1,6 +1,7 @@
 package installsettings
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -85,8 +86,26 @@ func TestPublishedSettings(t *testing.T) {
 	if cm.Immutable == nil || !*cm.Immutable {
 		t.Error("the ConfigMap is not immutable: an edit would reach only the pods that restart")
 	}
-	if want := (Settings{TrustDomain: "boxe.local", IngressDomain: policy.DefaultIngressDomain, IngressAudience: policy.DefaultIngressAudience, SandboxRuntimeClasses: "kata-qemu"}); s != want {
-		t.Errorf("settings %+v, want %+v", s, want)
+	if s.TrustDomain != "boxe.local" || s.IngressDomain != policy.DefaultIngressDomain || s.IngressAudience != policy.DefaultIngressAudience || s.SandboxRuntimeClasses != "kata-qemu" {
+		t.Errorf("settings %+v, want this build's defaults", s)
+	}
+	// The registry holds the bundled providers, each pinned to its own
+	// service account and serving exactly its RPCs (D90, D93).
+	ps, err := s.Providers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"k8s.boxe.dev": "boxe-credprovider-k8s.boxe-system.svc:9443 spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-k8s [FetchSecret FetchAWSCredentials]",
+		"aws.boxe.dev": "boxe-credprovider-aws.boxe-system.svc:9443 spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-aws [FetchAWSCredentials]",
+	}
+	if len(ps) != len(want) {
+		t.Errorf("registry %+v, want the two bundled providers", ps)
+	}
+	for _, p := range ps {
+		if got := fmt.Sprintf("%s %s %v", p.Address, p.SPIFFEID, p.RPCs); got != want[p.Name] {
+			t.Errorf("provider %s: %s, want %s", p.Name, got, want[p.Name])
+		}
 	}
 }
 
@@ -145,6 +164,8 @@ var settingFlags = map[string]string{
 	"ingress-audience":        EnvIngressAudience,
 	"token-audience":          EnvIngressAudience,
 	"sandbox-runtime-classes": EnvSandboxRuntimeClasses,
+	// P5.9: the provider registry, read by the gateway.
+	"credential-providers": EnvCredentialProviders,
 }
 
 var flagRE = regexp.MustCompile(`^--?([a-z-]+)=(.*)$`)
@@ -154,7 +175,7 @@ var flagRE = regexp.MustCompile(`^--?([a-z-]+)=(.*)$`)
 // left to a flag's default would not follow the ConfigMap.
 var required = map[string][]string{
 	"boxe/boxe-controller:dev run":        {"trust-domain", "ingress-domain", "ingress-audience"},
-	"boxe/boxe-extproc:dev run":           {"trust-domain", "ingress-domain", "ingress-audience"},
+	"boxe/boxe-extproc:dev run":           {"trust-domain", "ingress-domain", "ingress-audience", "credential-providers"},
 	"boxe/boxe-certminter:dev run":        {"trust-domain"},
 	"boxe/boxe-credprovider-aws:dev run":  {"trust-domain"},
 	"boxe/boxe-credprovider-k8s:dev run":  {"trust-domain"},

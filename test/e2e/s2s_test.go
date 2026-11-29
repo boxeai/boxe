@@ -220,8 +220,8 @@ func s2sExpectedSchedule(seconds, every, gapAt, gap float64) []float64 {
 
 func TestSandboxToSandbox(t *testing.T) {
 	if got := strings.TrimSpace(dlKubectl(t, "get", "crd", "egresspolicies.boxe.samueltorres.github.io",
-		"-o", `jsonpath={.metadata.annotations.boxe\.samueltorres\.github\.io/schema-revision}`)); got != "5" {
-		t.Fatalf("EgressPolicy CRD schema revision %q, want 5: apply deploy/crd from this tree", got)
+		"-o", `jsonpath={.metadata.annotations.boxe\.samueltorres\.github\.io/schema-revision}`)); got != "6" {
+		t.Fatalf("EgressPolicy CRD schema revision %q, want 6: apply deploy/crd from this tree", got)
 	}
 
 	// Cluster DNS: the ingress domain is the boxe-ingress Service, for the
@@ -254,7 +254,7 @@ func TestSandboxToSandbox(t *testing.T) {
 	dlKubectl(t, "create", "namespace", s2sNS)
 	dlKubectl(t, "-n", s2sNS, "create", "configmap", "s2s-agent", "--from-file=agent.py="+filepath.Join(dlRoot, "test/e2e/s2s/agent.py"))
 	dlKubectl(t, "apply", "-f", "test/e2e/s2s/manifests.yaml")
-	if got := dlKubectl(t, "-n", s2sNS, "get", "egresspolicy", "s2s-a", "-o", "jsonpath={.spec.rules[0].https.credential.sandboxToken.audience}"); got != "boxe-ingress" {
+	if got := dlKubectl(t, "-n", s2sNS, "get", "egresspolicy", "s2s-a", "-o", "jsonpath={.spec.rules[0].https.effects.sandboxToken.audience}"); got != "boxe-ingress" {
 		t.Fatalf("sandboxToken not stored as written (%q): is the CRD current?", got)
 	}
 	podA, podB := s2sClaimPod(t, "s2s-a"), s2sClaimPod(t, "s2s-b")
@@ -552,7 +552,7 @@ spec:
   rules:
   - https:
       hosts: ["*.`+s2sNS+`.`+s2sDomain+`"]
-      credential: {sandboxToken: {audience: boxe-ingress}}
+      effects: {sandboxToken: {audience: boxe-ingress}}
 `)
 		defer func() { _, _ = dlTry("-n", s2sNS, "delete", "egresspolicy", "s2s-a-any", "--ignore-not-found") }()
 		dlEventually(t, time.Minute, "the wildcard name resolves in A", func() (bool, string) {

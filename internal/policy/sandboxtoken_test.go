@@ -16,14 +16,7 @@ const (
 // withToken sets a sandboxToken credential on an https (or, for the
 // negative cases, http) rule.
 func withToken(rule v1alpha1.EgressRule, audience string) v1alpha1.EgressRule {
-	c := &v1alpha1.Credential{SandboxToken: &v1alpha1.SandboxTokenCredential{Audience: audience}}
-	switch {
-	case rule.HTTP != nil:
-		rule.HTTP.Credential, rule.HTTP.AllowCleartextCredential = c, true
-	case rule.HTTPS != nil:
-		rule.HTTPS.Credential = c
-	}
-	return rule
+	return withEffects(rule, &v1alpha1.Effects{SandboxToken: &v1alpha1.SandboxTokenEffect{Audience: audience}})
 }
 
 func TestSandboxTokenCompiles(t *testing.T) {
@@ -34,7 +27,7 @@ func TestSandboxTokenCompiles(t *testing.T) {
 	mustAccept(t, p)
 	want := Credential{Type: CredentialSandboxToken, Audience: DefaultIngressAudience}
 	for _, h := range []string{ingB, ingDirect, "9000-x.other.sandboxes.internal", "8080-B.Research.Sandboxes.Internal."} {
-		if got := credOf(t, p, req(tls(h, 443), "GET", "/")); got == nil || *got != want {
+		if got := credOf(t, p, req(tls(h, 443), "GET", "/")); !Same(got, &want) {
 			t.Errorf("%s: %+v, want %+v", h, got, want)
 		}
 	}
@@ -61,7 +54,7 @@ func TestSandboxTokenCompiles(t *testing.T) {
 // rule https; anything else rejects the policy, which keeps denying.
 func TestSandboxTokenInvalid(t *testing.T) {
 	headerAndToken := withCred(httpsRule(ingB), "x-api-key", "", "s", "k")
-	headerAndToken.HTTPS.Credential.SandboxToken = &v1alpha1.SandboxTokenCredential{Audience: DefaultIngressAudience}
+	headerAndToken.HTTPS.Effects.SandboxToken = &v1alpha1.SandboxTokenEffect{Audience: DefaultIngressAudience}
 	cases := []struct {
 		name string
 		rule v1alpha1.EgressRule
@@ -79,12 +72,13 @@ func TestSandboxTokenInvalid(t *testing.T) {
 		{"the domain itself", withToken(httpsRule("sandboxes.internal"), DefaultIngressAudience), "matches no hostname of the ingress scheme"},
 		{"one label below the domain", withToken(httpsRule("8080-b.sandboxes.internal"), DefaultIngressAudience), "matches no hostname of the ingress scheme"},
 		{"on an http rule", withToken(httpRule(ingB), DefaultIngressAudience), "https rules only"},
-		{"header and sandboxToken on one rule", headerAndToken, "exactly one of header, awsSigV4, sandboxToken"},
+		{"header and sandboxToken on one rule", headerAndToken, "exactly one of replaceHeaders, resignAwsSigV4, sandboxToken"},
 		// The ingress domain is reserved for sandboxToken rules.
-		{"an https rule without a credential", httpsRule(ingB), "reached only through an https rule with credential.sandboxToken"},
+		{"an https rule without a credential", httpsRule(ingB), "reached only through an https rule with effects.sandboxToken"},
 		{"an https wildcard without a credential", httpsRule("*.research.sandboxes.internal"), "reached only through"},
 		{"an https rule with a header credential", withCred(httpsRule(ingB), "authorization", "Bearer ", "s", "k"), "reached only through"},
 		{"an https rule with awsSigV4", withAWS(httpsRule(ingB), role(testRole)), "reached only through"},
+		{"an https rule with a sandboxJwt", withHeaders(httpsRule(ingB), jwt("authorization", "https://x.example.com", 900)), "reached only through"},
 		{"an http rule", httpRule(ingB), "reached only through"},
 		{"a passthrough rule", passRule(ingB, 443), "reached only through"},
 		{"a passthrough wildcard", passRule("*.research.sandboxes.internal", 443), "reached only through"},

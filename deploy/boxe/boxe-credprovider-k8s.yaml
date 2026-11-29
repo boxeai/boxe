@@ -1,6 +1,9 @@
-# boxe-credprovider-k8s: the Kubernetes Secrets Credential Provider (P2.3).
-# Serves FetchCredential to the Egress Gateway over gRPC with mTLS. See
-# cmd/boxe-credprovider-k8s and docs/contracts/credential-provider.md.
+# boxe-credprovider-k8s: the Kubernetes Secrets Credential Provider (P2.3),
+# registered as k8s.boxe.dev in boxe-install's credentialProviders (D90).
+# Serves FetchSecret (boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>)
+# and FetchAWSCredentials for static keys (.../<namespace>/<secret>, D93) to
+# the Egress Gateway over gRPC with mTLS. See cmd/boxe-credprovider-k8s and
+# docs/contracts/credential-provider.md.
 #
 # Its server certificate is a component certificate from boxe-podcert
 # (spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-k8s). It admits any
@@ -12,10 +15,20 @@
 # name, cluster-wide (Teams are namespaces created after install, and RBAC
 # cannot narrow by label). No list and no watch, which would return every
 # Secret's data; each call is one direct GET, which is also why a rotated
-# Secret is served without a restart. The provider itself serves only Secrets
-# labelled boxe.dev/credential=true, and only to a Sandbox of the Secret's own
-# namespace. internal/credprovider/rbac_test.go and test/e2e/credprovider_test.go
-# check that no other boxe service account can read Team Secrets.
+# Secret is served without a restart. The provider itself serves a Secret only
+# to a Sandbox whose namespace its grant table grants the Secret's namespace
+# (D91), and only if it is labelled boxe.dev/credential=true (D11).
+# internal/credprovider/rbac_test.go and test/e2e/credprovider_test.go check
+# that no other boxe service account can read Team Secrets.
+#
+# The grant table is ConfigMap boxe-system/boxe-credprovider-k8s-grants, one
+# key per Sandbox namespace whose value lists the namespaces it may read. It
+# is not installed here: absent, it grants nothing (default deny, not even a
+# Sandbox's own namespace), and kubectl apply of these manifests can never
+# overwrite an admin's grants. Only cluster admins can write in boxe-system;
+# the provider may only get, list and watch that one ConfigMap by name, and
+# applies every change without a restart (docs/operator-guide.md, Granting a
+# namespace).
 #
 # Two layers decide who may fetch (D14, D55 as amended). The NetworkPolicy
 # below admits port 9443 only from pods in boxe-system labelled
@@ -43,6 +56,23 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata: {name: boxe-credprovider-k8s}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-credprovider-k8s}
+subjects: [{kind: ServiceAccount, name: boxe-credprovider-k8s, namespace: boxe-system}]
+---
+# The grant table, read-only, by name (a watch by name needs the
+# metadata.name field selector, which the provider always sends).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: boxe-credprovider-k8s-grants, namespace: boxe-system}
+rules:
+- apiGroups: [""]
+  resources: [configmaps]
+  resourceNames: [boxe-credprovider-k8s-grants]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: boxe-credprovider-k8s-grants, namespace: boxe-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-credprovider-k8s-grants}
 subjects: [{kind: ServiceAccount, name: boxe-credprovider-k8s, namespace: boxe-system}]
 ---
 apiVersion: v1
@@ -78,6 +108,7 @@ spec:
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
         - --listen=:9443
         - --health-listen=:8081
+        - --grants-configmap=boxe-credprovider-k8s-grants
         ports:
         - {name: grpc, containerPort: 9443}
         - {name: health, containerPort: 8081}

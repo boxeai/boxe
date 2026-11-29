@@ -18,8 +18,8 @@ spec:
       routes:
       - methods: [POST]
         paths: [/v1/messages]
-      credential:
-        header: {name: x-api-key, secretRef: {name: gate2-model, key: api-key}}
+      effects:
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-model/api-key"}]
   # 1: a read-only Git host: fetch and clone, never push.
   - https:
       hosts: [git-host.boxe-e2e-gate2.svc.cluster.local]
@@ -28,8 +28,8 @@ spec:
         paths: [/repo.git/info/refs]
       - methods: [POST]
         paths: [/repo.git/git-upload-pack]
-      credential:
-        header: {name: Authorization, prefix: "Bearer ", secretRef: {name: gate2-git, key: token}}
+      effects:
+        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-git/token"}]
   # 2: the model API's host again, through a passthrough rule on 8443.
   - tlsPassthrough:
       hosts: [model-api.boxe-e2e-gate2.svc.cluster.local]
@@ -43,33 +43,33 @@ spec:
   - https:
       hosts: [model-unlabelled.boxe-e2e-gate2.svc.cluster.local]
       routes: [{methods: [POST], paths: [/v1/messages]}]
-      credential:
-        header: {name: x-api-key, secretRef: {name: gate2-unlabelled, key: api-key}}
+      effects:
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-unlabelled/api-key"}]
   # 6-9: every other credential failure the gateway or provider reports.
   - https:
       hosts: [model-missing.boxe-e2e-gate2.svc.cluster.local]
-      credential:
-        header: {name: x-api-key, secretRef: {name: gate2-nosuch, key: api-key}}
+      effects:
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-nosuch/api-key"}]
   - https:
       hosts: [model-nokey.boxe-e2e-gate2.svc.cluster.local]
-      credential:
-        header: {name: x-api-key, secretRef: {name: gate2-model, key: nokey}}
+      effects:
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-model/nokey"}]
   - https:
       hosts: [model-badvalue.boxe-e2e-gate2.svc.cluster.local]
-      credential:
-        header: {name: x-api-key, secretRef: {name: gate2-badvalue, key: api-key}}
+      effects:
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-badvalue/api-key"}]
   - https:
       hosts: [model-big.boxe-e2e-gate2.svc.cluster.local]
-      credential:
-        header: {name: x-api-key, secretRef: {name: gate2-long, key: api-key}}
+      effects:
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-long/api-key"}]
   # 10: a credential rule with routes omitted, on an upstream that echoes
   # TRACE: TRACE and CONNECT never get a credential (D59). The suite sends
   # no other credentialed request here: this upstream would echo the secret,
   # the residual risk architecture section 11 states.
   - https:
       hosts: [cred-echo.boxe-e2e-gate2.svc.cluster.local]
-      credential:
-        header: {name: x-api-key, secretRef: {name: gate2-model, key: api-key}}
+      effects:
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-model/api-key"}]
 ---
 # Audit (D43): a would-deny request on the model API's Audit host reaches the
 # upstream without the secret; a route-matched one carries it.
@@ -83,8 +83,8 @@ spec:
   - https:
       hosts: [model-audit.boxe-e2e-gate2.svc.cluster.local]
       routes: [{methods: [POST], paths: [/v1/messages]}]
-      credential:
-        header: {name: x-api-key, secretRef: {name: gate2-model, key: api-key}}
+      effects:
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-model/api-key"}]
 ---
 apiVersion: agents.x-k8s.io/v1beta1
 kind: Sandbox

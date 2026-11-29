@@ -27,13 +27,17 @@ spec:
   rules:
   - http:
       allowCleartextCredential: true
-      credential:
-        header:
-          name: x-boxe-schema-sentinel
+      effects:
+        replaceHeaders:
+        - credentialUri: boxe-secret://sentinel.invalid/never/read
+          header: x-boxe-schema-sentinel
           prefix: 'Sentinel '
-          secretRef:
-            key: never-read
-            name: boxe-schema-sentinel
+        - header: x-boxe-schema-sentinel-jwt
+          prefix: 'Sentinel '
+          sandboxJwt:
+            audiences:
+            - boxe-schema-sentinel
+            expirationSeconds: 300
       hosts:
       - sentinel.invalid
       routes:
@@ -43,13 +47,17 @@ spec:
         paths:
         - /boxe-schema-sentinel
   - https:
-      credential:
-        header:
-          name: x-boxe-schema-sentinel
+      effects:
+        replaceHeaders:
+        - credentialUri: boxe-secret://sentinel.invalid/never/read
+          header: x-boxe-schema-sentinel
           prefix: 'Sentinel '
-          secretRef:
-            key: never-read
-            name: boxe-schema-sentinel
+        - header: x-boxe-schema-sentinel-jwt
+          prefix: 'Sentinel '
+          sandboxJwt:
+            audiences:
+            - boxe-schema-sentinel
+            expirationSeconds: 300
       hosts:
       - sentinel.invalid
       routes:
@@ -59,12 +67,12 @@ spec:
         paths:
         - /boxe-schema-sentinel
   - https:
-      credential:
-        awsSigV4:
+      effects:
+        resignAwsSigV4:
+          credentialUri: boxe-secret://aws.boxe.dev/role/arn:aws:iam::000000000000:role/boxe-schema-sentinel
           endpoint:
             region: sentinel
             service: sentinel
-          roleArn: arn:aws:iam::000000000000:role/boxe-schema-sentinel
       hosts:
       - sentinel.invalid
       routes:
@@ -74,7 +82,7 @@ spec:
         paths:
         - /boxe-schema-sentinel
   - https:
-      credential:
+      effects:
         sandboxToken:
           audience: boxe-schema-sentinel
       hosts:

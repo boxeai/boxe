@@ -125,7 +125,7 @@ spec:
         paths: [/echo, /sse, /ws, /.well-known/agent.json]
       - methods: [POST]
         paths: [/a2a]
-      credential:
+      effects:
         sandboxToken: {audience: boxe-ingress}
 ---
 apiVersion: boxe.samueltorres.github.io/v1alpha1

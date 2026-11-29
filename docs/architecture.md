@@ -148,7 +148,7 @@ This is the least proven part of the design. It has to coexist with the CNI's an
    - Cleartext HTTP covered by an `http` rule: decide each request.
    - Anything else, including TLS with no server name: close.
 5. **Decide each request.** Host, port, method and path are matched against the policy. Paths an upstream could read differently from the matcher (encoded slashes, dot segments, empty segments, non-ASCII) are denied, not normalised. This is ate-gress's rule and its code.
-6. **Inject.** If the matched rule has a credential effect, the gateway obtains the credential and applies it (section 6).
+6. **Inject.** If the matched rule has an effect, the gateway obtains the credential and applies it (section 6).
 7. **Connect upstream.** The gateway resolves and dials the policed hostname itself. It never connects to the IP address the Guest supplied.
 
 Upstream TLS session resumption is off on the re-origination cluster (`max_session_keys: 0`): Envoy keeps one session cache per cluster, not per server name, so a CDN that shares ticket keys across names resumed one name's session for another and every later connection to the second name failed (P1.G). Any future upstream cluster with automatic SNI needs the same.
@@ -179,28 +179,28 @@ spec:
       routes:
       - methods: [POST]
         paths: [/v1/messages, /v1/messages/count_tokens]
-      credential:
-        header:
-          name: x-api-key
-          secretRef: {name: anthropic, key: api-key}
+      effects:
+        replaceHeaders:
+        - header: x-api-key
+          credentialUri: boxe-secret://k8s.boxe.dev/research/anthropic/api-key
   - https:
       hosts: [api.github.com]
       routes:
       - methods: [GET, HEAD]
         paths: [/repos/acme/*, /repos/acme/*/pulls, /repos/acme/*/contents/*]
-      credential:
-        header:
-          name: Authorization
+      effects:
+        replaceHeaders:
+        - header: Authorization
           prefix: "Bearer "
-          secretRef: {name: github-readonly, key: token}
+          credentialUri: boxe-secret://k8s.boxe.dev/research/github-readonly/token
   - https:
       hosts: ["*.s3.eu-west-1.amazonaws.com", sts.eu-west-1.amazonaws.com]
-      credential:
-        awsSigV4:
-          roleArn: arn:aws:iam::123456789012:role/research-sandbox
+      effects:
+        resignAwsSigV4:
+          credentialUri: boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox
   - https:
       hosts: ["*.research.sandboxes.internal"]
-      credential:
+      effects:
         sandboxToken: {audience: boxe-ingress}
   - https:
       hosts: [pypi.org, files.pythonhosted.org]
@@ -224,17 +224,18 @@ Semantics:
   - Applying an Audit policy has side effects before it is enforced: a rule that conflicts with an Enforce policy's rule rejects that Enforce policy too, and an Audit policy that is rejected (broken or conflicting) denies the hosts it names, even where an Enforce wildcard would otherwise allow them.
 - `boxe-controller` writes each policy's `Accepted` condition: `True`, or `False` with `Invalid` or `Conflict` (rejected for some running Sandbox it selects), and a message saying what is wrong. The status is reporting only; the gateway rejects and denies by itself. `Accepted=True` means no conflict among the Sandboxes running now: one that starts later can still reject the policy. The condition can be stale while the controller cannot trust its caches; `boxe_egress_policy_status_syncs_total{result="unready"}` growing is the signal.
 - *For the user's review (D81):* `boxe-controller` writes status only from a trusted state: the CRD's schema revision is current, its last EgressPolicy LIST passed the sentinel gate and the cached sentinel is intact. Otherwise it writes nothing, not even to report the skew, and the conditions go stale; the gauges `boxe_egress_policy_crd_schema_outdated` and `boxe_egress_policy_schema_sentinel_invalid` and its log say why. The reason: an API server stores every write, a status write included, as it decodes the stored object, so a write under an older schema stores the policy pruned for good. Every status write is a JSON patch whose first op tests `/spec` against the spec as served in the trusted LIST, so the API server itself refuses (422) a write the controller has not yet seen to be unsafe. The former reasons `SchemaOutdated` and `SchemaSentinelInvalid` are retired. Writes by anyone else during a skew window still prune; D82 (proposed) would cover them.
-- `secretRef` can only name a Secret in the policy's own namespace, and only one labelled `boxe.dev/credential: "true"`: being allowed to write policy does not make every Secret in the namespace injectable (decision D11, for the user's review).
+- *For the user's review (D90, D91, D11):* a rule names a credential by URI, `boxe-secret://<provider>/<path>`, never a Secret object. The k8s provider serves a Secret only after two checks: the grant table (ConfigMap `boxe-system/boxe-credprovider-k8s-grants`, default deny, not shipped by the install, watched live) must let the Sandbox's namespace read the Secret's namespace, and the Secret must carry the label `boxe.dev/credential: "true"`. Being allowed to write policy reaches no Secret, not even one in the policy's own namespace.
+- `effects` holds exactly one of `replaceHeaders`, `resignAwsSigV4` and `sandboxToken` (P5.9 a, D92).
 - Policy changes take effect within seconds on new requests. The gateway caches policy briefly and denies if it cannot determine the policy.
 - Who may write policy is decided by Kubernetes RBAC on the namespace.
 
 **CRD skew guard** (*for the user's review*, P2.2, D25, amended by D80). An API server holding an older EgressPolicy CRD prunes the fields it does not know. If one of them is a field whose absence allows more, such as `routes` or `paths`, the stored policy allows more than was written, and nothing downstream can tell. So:
 
 - **API rule:** a field whose absence allows more is never added to an already released API version. It ships in a new version.
-- **Revision marker:** until v1alpha1 is released, the CRD carries a schema-revision annotation (`boxe.samueltorres.github.io/schema-revision`). The revision is bumped with every such field, and a unit test holds the bump to a golden list of fields.
+- **Revision marker:** until v1alpha1 is released, the CRD carries a schema-revision annotation (`boxe.samueltorres.github.io/schema-revision`). The schema is at revision 6 (ADR 0006 changed `credential` to `effects` in place, D95); D82's non-pruning schema targets revision 7. The revision is bumped with every such field, and a unit test holds the bump to a golden list of fields.
 - **Older CRD:** `boxe-extproc` reads that one CRD (RBAC by name). While its revision is missing, unreadable or lower than its own, every policy is undeterminable and everything is denied, as for any unknown policy state.
 - **CRD changes:** on every change of the CRD's generation, the gateway re-opens its EgressPolicy watch, because objects already watched were decoded under the old schema.
-- **Schema sentinel and the LIST gate** (D80): trust in the EgressPolicy cache rests on data decoded in the same response, not on time. The install creates one EgressPolicy, `boxe-system/boxe-schema-sentinel`, that sets every field whose absence allows more at every schema path where it exists (`routes`, their `paths` and `credential`, on `http` and `https`, and the selector's `matchLabels` and `matchExpressions`) to fixed values defined in Go (`v1alpha1.SchemaSentinel`). Every EgressPolicy LIST the gateway makes is one unpaged request (no `limit`, no `continue`, no streamed WatchList), and is trusted only if the sentinel in it is intact; otherwise nothing of it enters the cache, every policy is undeterminable and the gateway lists again with its backoff. This covers the first LIST, the LIST after a CRD change and relists after a watch expires. One response comes from one decoder, so an API server still decoding under the old schema prunes the sentinel along with every policy, whatever the resource version. The sentinel in the cache must also stay intact, which catches its deletion or a pruned watch event. A missing sentinel denies all egress until it is re-applied; it has no self-healing. The sentinel is never a policy: the gateway, `boxe-controller` and `boxectl` drop it by namespace and name, and its selector, which requires one key both to exist and not to exist, matches no Sandbox. Only the fields a gateway build knows are checked, so an older gateway runs under a newer sentinel, whose rules are append-only.
+- **Schema sentinel and the LIST gate** (D80): trust in the EgressPolicy cache rests on data decoded in the same response, not on time. The install creates one EgressPolicy, `boxe-system/boxe-schema-sentinel`, that sets every field whose absence allows more at every schema path where it exists (`routes`, their `paths` and `effects`, on `http` and `https`, and the selector's `matchLabels` and `matchExpressions`) to fixed values defined in Go (`v1alpha1.SchemaSentinel`). Every EgressPolicy LIST the gateway makes is one unpaged request (no `limit`, no `continue`, no streamed WatchList), and is trusted only if the sentinel in it is intact; otherwise nothing of it enters the cache, every policy is undeterminable and the gateway lists again with its backoff. This covers the first LIST, the LIST after a CRD change and relists after a watch expires. One response comes from one decoder, so an API server still decoding under the old schema prunes the sentinel along with every policy, whatever the resource version. The sentinel in the cache must also stay intact, which catches its deletion or a pruned watch event. A missing sentinel denies all egress until it is re-applied; it has no self-healing. The sentinel is never a policy: the gateway, `boxe-controller` and `boxectl` drop it by namespace and name, and its selector, which requires one key both to exist and not to exist, matches no Sandbox. Only the fields a gateway build knows are checked, so an older gateway runs under a newer sentinel, whose rules are append-only.
 - **Install order:** the CRDs, then the sentinel (`deploy/boxe/schema-sentinel.yaml`, generated by `make generate`), then the gateway and the rest. Until the sentinel is listed intact the gateway denies all egress, so a different order only delays egress.
 - **Newer CRD:** a policy holding fields the gateway does not know, written under a newer CRD, is rejected as Invalid and keeps denying its hosts.
 
@@ -242,21 +243,23 @@ Because host verdicts, routes and credentials live in one object, a passthrough 
 
 ## 6. Credentials
 
-The Guest sends a Placeholder wherever a real credential belongs. The gateway never reads a secret store. It calls a Credential Provider over mTLS with the secret reference and the Sandbox's SPIFFE ID, and the provider decides whether to answer. Every failure denies the request.
+The Guest sends a Placeholder wherever a real credential belongs. The gateway never reads a secret store. It calls a Credential Provider over mTLS with a credential URI and the Sandbox's SPIFFE ID, and the provider decides whether to answer. Every failure denies the request.
 
-The `k8s` provider keeps no copy of any Secret: it reads the Secret once per call, so a rotated, deleted or unlabelled Secret takes effect on the next request.
+A rule names a credential as `boxe-secret://<provider>/<path>` (D90). The host selects a provider from the registry, the `credentialProviders` key of `boxe-system/boxe-install`: each entry has a name, an address, a SPIFFE ID and the RPCs it serves (`FetchSecret`, `FetchAWSCredentials`). The gateway dials each provider over mTLS and pins its SPIFFE ID, which must be a component identity in `boxe-system`, so no Team can present it. A host with no registered provider gets 403 with reason `credential_provider_unknown` and no call; a provider that does not serve the needed RPC gets 403 `credential_refused`. The compiler checks only the URI grammar, so a policy never becomes Invalid because of the install's registry; `boxectl lint` checks the bundled providers' path shapes (BX307) and flags other providers (BX308). The provider alone interprets the path (P5.9 i, j).
+
+The bundled `k8s` provider (`k8s.boxe.dev`, path `<namespace>/<secret>/<key>`) keeps no copy of any Secret: it reads the Secret once per call, so a rotated, deleted or unlabelled Secret takes effect on the next request. It decides access in two steps (D91). First the grant table, ConfigMap `boxe-system/boxe-credprovider-k8s-grants`: one key per Sandbox namespace, whose value lists the Secret namespaces it may read. It grants nothing by default, is not shipped by the install, and is watched, so a change needs no restart (P5.9 k). Then the Secret must carry the label `boxe.dev/credential: "true"` (D11).
 
 ### Header replacement
 
-The gateway overwrites the named header with `prefix + secret` on requests that matched the rule and carry that header. The Guest's value is discarded unread. This covers bearer tokens, API-key headers and Basic authentication.
+The effect `replaceHeaders` (1 to 8 entries, each `{header, prefix, credentialUri | sandboxJwt}`, each header named once, D92) overwrites each named header with `prefix + secret` on requests that matched the rule and carry that header. Entries whose header is absent are skipped. The Guest's value is discarded unread. This covers bearer tokens, API-key headers and Basic authentication.
 
 *For the user's review (P2.4, D50–D57):*
 
 - The credential is the one of the rule that allowed the request, after routes: a denied request never causes a provider call. A request without the header is forwarded with nothing injected. A request carrying the header more than once is refused (403); a repeated header that Envoy's codec has already joined into one value (`Authorization` is one of those) reaches the gateway once and is replaced whole.
-- Every rule naming the same host pattern, leg and port must give the same credential or none at all; a credential on one and none on another is a conflict too, and rejects every policy involved. The usual case is a team-wide policy allowing a host without a credential and a per-agent policy adding one: put the credential on the team-wide rule too, or exclude the per-agent Sandboxes from the team-wide policy's `sandboxSelector` with `NotIn`; the conflict message names both fixes.
-- `http` rules accept a credential only with `allowCleartextCredential: true`.
+- Every rule naming the same host pattern, leg and port must give the same effects or none at all (the order of `replaceHeaders` entries does not matter); a credential on one and none on another is a conflict too, and rejects every policy involved. The usual case is a team-wide policy allowing a host without a credential and a per-agent policy adding one: put the credential on the team-wide rule too, or exclude the per-agent Sandboxes from the team-wide policy's `sandboxSelector` with `NotIn`; the conflict message names both fixes.
+- `http` rules accept an effect only with `allowCleartextCredential: true`.
 - The header name is an HTTP field name, matched without regard to case; headers that frame or route the request (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade` and the like) and the gateway's own (`x-request-id`, `boxe-*`, `x-envoy-*`) are refused at admission. `prefix` is at most 1024 bytes of printable ASCII, spaces allowed but not leading. The request is refused if its headers would exceed Envoy's 60 KiB limit once the credential is written.
-- Provider refusals of the reference give 403 `credential_refused`; an unavailable provider, a timeout (4 s) or a refused gateway give 503 `credential_unavailable`. The request is not forwarded either way, and the provider's reason is in the decision event.
+- Provider refusals of the URI give 403 `credential_refused`; an unavailable provider, a timeout (4 s) or a refused gateway give 503 `credential_unavailable`. The request is not forwarded either way, and the provider's reason is in the decision event.
 - The gateway keeps no copy of a value.
 - *For the user's review (P2.G, D59):* the gateway does not inspect or rewrite responses: an allowed route whose response reflects request headers shows the secret to the Guest. Give credential rules routes, and allow only routes that do not reflect; `TRACE` and `CONNECT` never receive a credential (a credential slot refuses them with `route_not_matched`, even on a rule with routes omitted, which otherwise allows any method). Audit forwards a would-deny request without the credential (D43). `boxectl lint` warns (BX306) on a credential whose routes are omitted or reach every path below a `**`.
 - Two layers decide who may call the provider: a NetworkPolicy admits its gRPC port only from `boxe-system` pods labelled `boxe.dev/credential-client: "true"` (set on `boxe-egress`), and the RPC refuses every identity but `boxe-egress`'s. A CNI that does not enforce NetworkPolicy leaves only the RPC check, which is enough on its own (D55).
@@ -268,23 +271,23 @@ Setup, once per install: register the boxe token issuer as an IAM OIDC provider.
 Per request:
 
 1. The Guest's AWS SDK signs with placeholder keys that the platform sets in its environment.
-2. The gateway matches an `awsSigV4` rule. It reads region and service from the credential scope in the Guest's `Authorization` header and checks them against the hostname.
-3. The gateway asks the `aws` provider (`FetchAWSCredentials`, `docs/contracts/credential-provider.md`) for credentials for (Sandbox, role), passing the Sandbox's name and UID from its certificate. The provider mints a Sandbox Token with audience `sts.amazonaws.com` from `boxe-identity`, calls `AssumeRoleWithWebIdentity` with the identity name (the claim's name, as people know it) as the session name, refusing names that are not valid session names rather than truncating them (D36), and caches the result per (Sandbox UID, role) until shortly before expiry; a re-created Sandbox never receives its predecessor's credentials, and a failed refresh denies rather than serving credentials close to expiry. A trust-policy change reaches a Sandbox at its next refresh, at most 55 minutes later by default (D38). For S3-compatible stores without STS there is a static-key mode: a labelled Secret in the Sandbox's own namespace with fixed keys `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, under the same namespace rule as the `k8s` provider (P3.3).
+2. The gateway matches a `resignAwsSigV4` rule. It reads region and service from the credential scope in the Guest's `Authorization` header and checks them against the hostname.
+3. The gateway asks the provider the rule's URI names, `boxe-secret://aws.boxe.dev/role/<role-arn>` for the role flow (D93), for credentials (`FetchAWSCredentials`, `docs/contracts/credential-provider.md`), passing the Sandbox's name and UID from its certificate. The provider mints a Sandbox Token with audience `sts.amazonaws.com` from `boxe-identity`, calls `AssumeRoleWithWebIdentity` with the identity name (the claim's name, as people know it) as the session name, refusing names that are not valid session names rather than truncating them (D36), and caches the result per (Sandbox UID, role) until shortly before expiry; a re-created Sandbox never receives its predecessor's credentials, and a failed refresh denies rather than serving credentials close to expiry. A trust-policy change reaches a Sandbox at its next refresh, at most 55 minutes later by default (D38). For S3-compatible stores without STS there is a static-key mode: a `k8s.boxe.dev` URI, `boxe-secret://k8s.boxe.dev/<namespace>/<secret>`, naming a Secret with fixed keys `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (P3.3, P5.9 g). The `k8s` provider serves it, under the same grant table and label as any k8s credential, so `boxe-credprovider-aws` reads no Kubernetes object: it has no RBAC and no service account token.
 4. The gateway strips the Guest's signature and re-signs as the last step, after all other header changes.
 
 Because AWS itself checks the token's `sub` against the role's trust policy, a policy that names another Team's role gets nothing. CloudTrail shows the Sandbox as the session name.
 
-Region and service are read from the Guest's credential scope and checked against the hostname (standard, FIPS, dual-stack, S3 virtual-hosted and path-style, STS, VPC endpoints); a custom endpoint (S3-compatible store, simulator, private DNS) needs the rule to name the expected region and service, so `credential.awsSigV4` carries an optional endpoint scope. The signer is `internal/sigv4`, pure, checked against AWS's published test suite and against the Go, Python and JavaScript SDKs (P3.2).
+Region and service are read from the Guest's credential scope and checked against the hostname (standard, FIPS, dual-stack, S3 virtual-hosted and path-style, STS, VPC endpoints); a custom endpoint (S3-compatible store, simulator, private DNS) needs the rule to name the expected region and service, so `resignAwsSigV4` carries an optional `endpoint` scope. The signer is `internal/sigv4`, pure, checked against AWS's published test suite and against the Go, Python and JavaScript SDKs (P3.2).
 
 The role flow is shown against the Floci simulator, which verifies the Sandbox Token against boxe's JWKS and evaluates the trust policy's `sub`; AWS's own trust-policy evaluation, its OIDC fetch rules and the public issuer URL are not, and are carried to phase 6 (`docs/findings/P3.G.md`). `ROLE_DENIED` covers both a trust-policy refusal and a refused token; the provider's log (`detail`) tells them apart.
 
 SigV4 refusals have their own reasons: `sigv4_invalid` (400, any request the signer cannot re-sign faithfully) and `body_too_large` (413, a buffered body above `--sigv4-body-limit`, default 1 MiB). The gateway caches role credentials only, by (role, SPIFFE ID, Sandbox UID), until expiry minus 5 minutes, and a refusal evicts them. As for every credential, TRACE and CONNECT are refused before any credential is fetched (D59). Envoy v1.39.5 ignores ext_proc mode overrides when `allowed_override_modes` is set, so it is not set; as a backstop the headers phase strips the Guest's `Authorization`, `X-Amz-Date` and `X-Amz-Security-Token`, so a request whose body phase never runs leaves unsigned (P3.4).
 
-Install settings (P5.6): the trust domain, ingress domain and ingress audience live in one immutable ConfigMap, `boxe-system/boxe-install`, applied with the namespace before anything else. Every component takes them as required environment variables from it, so a missing key keeps pods from starting and components cannot disagree; any authenticated user may `get` it (and only it), which is how `boxectl` builds SPIFFE IDs and hostnames.
+Install settings (P5.6): the trust domain, ingress domain, ingress audience and the credential provider registry (`credentialProviders`, D90) live in one immutable ConfigMap, `boxe-system/boxe-install`, applied with the namespace before anything else. Every component takes them as required environment variables from it (the gateway takes the registry as a flag, with no default; `[]` is an install with no provider), so a missing key keeps pods from starting and components cannot disagree; any authenticated user may `get` it (and only it), which is how `boxectl` builds SPIFFE IDs and hostnames.
 
 IngressPolicy status (P5.6): boxe-controller writes `Accepted` from the gateway's own decode and validation, under the same D81 guard as EgressPolicy (an intact IngressPolicy schema sentinel in an unpaged LIST, and every write a JSON patch testing `/spec`). boxe-ingress decides only from the same trusted state (P5.7): while the IngressPolicy LIST or cached sentinel is not intact, or a watch opened under an older CRD generation, every resolved request is refused (`ingress_policy_untrusted` in the event, the uniform `403 not_allowed` on the wire, D66) and readiness fails. Both gateways and boxe-controller share one implementation of this guard, `policyschema.Watch`. Install order: namespace and settings, CRDs, both schema sentinels, then the components.
 
-Sandbox Tokens (P4.6): an https rule may carry `credential.sandboxToken: {audience}`, only for hosts in the ingress domain and only with the install's ingress audience. boxe-egress strips any `boxe-sandbox-token` the Guest sent, on every request to every destination, mints a 15-minute token from boxe-identity (cached per Sandbox until 2 minutes before expiry, successes only), attaches exactly one, and sends the request to the boxe-ingress Service trusting only the ingress serving CA, with no client certificate (D61). The ingress domain is reserved: any other rule naming it is Invalid and `*` never matches a name in it, so a Guest reaches another Sandbox only through a token rule. New ingress-domain hostnames are limited per Sandbox (rate 0.1/s, burst 16, per egress replica; refused `429 ingress_rate_limited`, D67). WebSockets (HTTP/1.1) and SSE pass through both gateways without buffering.
+Sandbox Tokens (P4.6): an https rule may carry the effect `sandboxToken: {audience}`, only for hosts in the ingress domain and only with the install's ingress audience. boxe-egress strips any `boxe-sandbox-token` the Guest sent, on every request to every destination, mints a 15-minute token from boxe-identity (cached per Sandbox until 2 minutes before expiry, successes only), attaches exactly one, and sends the request to the boxe-ingress Service trusting only the ingress serving CA, with no client certificate (D61). The ingress domain is reserved: any other rule naming it is Invalid and `*` never matches a name in it, so a Guest reaches another Sandbox only through a token rule. New ingress-domain hostnames are limited per Sandbox (rate 0.1/s, burst 16, per egress replica; refused `429 ingress_rate_limited`, D67). WebSockets (HTTP/1.1) and SSE pass through both gateways without buffering.
 
 Body handling:
 
@@ -300,7 +303,9 @@ Not supported in v1: presigned URLs generated inside the Guest, SigV4A (multi-re
 
 ### Sandbox Token
 
-The gateway attaches a Sandbox Token with the rule's audience in a dedicated header. Used for sandbox-to-sandbox calls and for any outside party that accepts OIDC tokens.
+The gateway attaches a Sandbox Token with the rule's audience in a dedicated header, for sandbox-to-sandbox calls (effect `sandboxToken`).
+
+For an outside party that accepts OIDC tokens, a `replaceHeaders` entry may instead set `sandboxJwt: {audiences, expirationSeconds}` (D94). The gateway then replaces that header with a token for the calling Sandbox. `audiences` holds exactly one value (P5.9 c); the lifetime is 300 to 3600 s. The install's ingress audience and `sts.amazonaws.com` are reserved and refused (P5.9 d), and a `sandboxJwt` rule can never name an ingress hostname. Tokens are cached per Sandbox, audience and lifetime until a third of the lifetime is left (P5.9 f).
 
 ## 7. TLS interception and trust in the Guest
 
@@ -402,12 +407,12 @@ The adversary is the Guest: arbitrary code with root in the VM, possibly steered
 | Reach the network without the gateway | Rules on the host end of the pod's interface; standing drop for unregistered interfaces. |
 | Reach metadata, kubelet, Kubernetes API, other pods | All TCP is redirected to the gateway; no service account token in the Guest. |
 | Impersonate another Sandbox | Identity comes from the arrival interface and a certificate the Guest never holds. Unique-ID check on every connection. |
-| Steal a credential | Credentials exist only in the gateway and providers. Injection only on requests that matched a rule for that host, and only from Secrets their owner labelled `boxe.dev/credential: "true"`; subject to the reflecting-upstream residual risk below (*for the user's review*, P2.G). |
+| Steal a credential | Credentials exist only in the gateway and providers. Injection only on requests that matched a rule for that host, and only from Secrets their owner labelled `boxe.dev/credential: "true"` in a namespace an admin granted the Sandbox's (D91); subject to the reflecting-upstream residual risk below (*for the user's review*, P2.G). |
 | Send a credential to the wrong place | The gateway dials the policed hostname itself; injection is bound to the rule's hosts. |
 | Use an allowed credential beyond intent | Method and path rules; IAM role scoping; ambiguous paths denied. |
 | Exfiltrate over DNS | The relay answers only names the policy covers. |
 | Reach another Sandbox directly | No pod-to-pod path; ingress default deny. |
-| Use another Team's secrets or roles | Secret references are namespace-bound; AWS checks the token's `sub`. |
+| Use another Team's secrets or roles | The k8s provider's default-deny grant table and the Secret label bind credential URIs to granted namespaces (D91); AWS checks the token's `sub`. |
 | Tamper with policy | The Guest has no Kubernetes credentials. |
 
 Residual risks, stated plainly:

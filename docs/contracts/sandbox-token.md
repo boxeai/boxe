@@ -5,7 +5,7 @@ A short-lived JWT naming one Sandbox, minted for the Egress Gateway (to present 
 | Side | Who |
 |---|---|
 | Server | `boxe-identity` (P3.1): signs tokens, serves the discovery document and JWKS |
-| Clients | `boxe-egress` (the `sandboxToken` credential, P4.6), `boxe-credprovider-aws` (P3.3) |
+| Clients | `boxe-egress` (the `sandboxToken` effect, P4.6, and `replaceHeaders` entries with `sandboxJwt`, P5.9), `boxe-credprovider-aws` (P3.3) |
 | Relying parties | AWS STS (phase 6), the phase 3 simulator Floci (P3.G), any OIDC verifier |
 | Definition | [`api/proto/boxe/identity/v1/identity.proto`](../../api/proto/boxe/identity/v1/identity.proto), service `boxe.identity.v1.IdentityService`, RPC `MintSandboxToken` |
 | Code | `internal/sandboxtoken` (token, keys, documents), `internal/identity/token.go` (RPC), `internal/identity/issuer.go` (HTTPS) |
@@ -175,7 +175,19 @@ boxe-identity keys retire   --key-id <old> --force   # compromised key: every to
 
 ## The Egress Gateway as client (P4.6)
 
-`boxe-egress` mints for `credential.sandboxToken` rules (audience the install's ingress audience, `boxe-ingress` by default; [ingress gateway](ingress-gateway.md#sandbox-callers-through-the-egress-gateway-p46)): `expiration_seconds` 900, a 4 s deadline (inside its inner `ext_proc`'s 5 s, D53, not the 10 s above), the Sandbox's namespace, name and UID from the tunnel's verified Sandbox Certificate. It checks the response's identity (`spiffe_id`, namespace, name, UID, claim UID) against what it asked and discards any other. It caches successes only, in memory, keyed by Sandbox UID, SPIFFE ID, claim UID and audience, until `expire_time` minus 2 minutes; `SANDBOX_UID_MISMATCH` and `SANDBOX_NOT_FOUND` drop every entry of the UID. It never presents the token anywhere but in `boxe-sandbox-token` to `boxe-ingress`.
+`boxe-egress` mints for `effects.sandboxToken` rules (audience the install's ingress audience, `boxe-ingress` by default; [ingress gateway](ingress-gateway.md#sandbox-callers-through-the-egress-gateway-p46)): `expiration_seconds` 900, a 4 s deadline (inside its inner `ext_proc`'s 5 s, D53, not the 10 s above), the Sandbox's namespace, name and UID from the tunnel's verified Sandbox Certificate. It checks the response's identity (`spiffe_id`, namespace, name, UID, claim UID) against what it asked and discards any other. It caches successes only, in memory, keyed by Sandbox UID, SPIFFE ID, claim UID and audience, until `expire_time` minus 2 minutes; `SANDBOX_UID_MISMATCH` and `SANDBOX_NOT_FOUND` drop every entry of the UID. It never presents the token anywhere but in `boxe-sandbox-token` to `boxe-ingress`.
+
+### `sandboxJwt` (P5.9, D94)
+
+A `replaceHeaders` entry may set `sandboxJwt: {audiences, expirationSeconds}` instead of a `credentialUri`. The gateway then puts the entry's prefix and a Sandbox Token for the calling Sandbox into the header, for any upstream that trusts the boxe issuer and verifies as [above](#verifying). No Credential Provider is involved.
+
+- The mint is as for `sandboxToken`: the Sandbox's namespace, name and UID from the tunnel's verified Sandbox Certificate, the response's identity checked and any other discarded, the 4 s deadline. It is made only for a request that carries the entry's header (a request without it gets nothing, and nothing is minted).
+- `audience` is the rule's one audience. `audiences` must list exactly one value: DECISION(P5.9), `MintSandboxToken` mints a single-string `aud` (D29), and a token valid for several relying parties widens what a leaked one is good for. `expiration_seconds` is the rule's `expirationSeconds`, 300 to 3600, with no default.
+- The compiler refuses, case-insensitively, the install's ingress audience (reserved for `sandboxToken`, D65: an upstream holding such a token could present it to another Sandbox) and `sts.amazonaws.com` (the aws provider's, D29: an upstream holding such a token could assume, at AWS STS, every role whose trust policy admits the Sandbox). DECISION(P5.9) for the second.
+- Cache: successes only, in memory, keyed by Sandbox UID, SPIFFE ID, claim UID, audience and lifetime. A token is reused until a third of its lifetime is left, as Substrate does, so the upstream always gets a token with at least that long to live (300 s of a 900 s lifetime). Concurrent requests that need the same token share one mint. Refusals are never cached; `SANDBOX_UID_MISMATCH` and `SANDBOX_NOT_FOUND` drop every entry of the UID.
+- Refusals answer as for `sandboxToken`: 403 `credential_refused` when the Sandbox cannot have a token now, 503 `credential_unavailable` otherwise, with `boxe-identity`'s reason in `credential.headers.<h>.failure`.
+
+**No change to `boxe-identity`.** `MintSandboxToken` already takes one audience of 1 to 256 printable characters and a lifetime of 300 to 3600 seconds, which is everything `sandboxJwt` needs; its checks, its callers and its limits are unchanged.
 
 ## Known limitations
 

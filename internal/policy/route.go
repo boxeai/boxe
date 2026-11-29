@@ -201,7 +201,7 @@ func (p *Policy) DecideRequest(r Request) Decision {
 	}
 	// TRACE echoes the request, credential included, and CONNECT opens a
 	// tunnel: neither is ever allowed on a credential slot, whatever the
-	// credential's type (header or awsSigV4), even by a rule without
+	// credential.s type (replaceHeaders or resignAwsSigV4), even by a rule without
 	// routes, which otherwise allows any method (D17, narrowed by D59). D50
 	// makes every rule of a slot agree on the credential, so the first
 	// rule's decides. A route denial, before any provider call.

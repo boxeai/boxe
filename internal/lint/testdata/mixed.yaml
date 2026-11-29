@@ -77,8 +77,8 @@ spec:
   - http:
       hosts: [c.example.org]
       allowCleartextCredential: true
-      credential:
-        header: {name: Authorization, secretRef: {name: c, key: token}}
+      effects:
+        replaceHeaders: [{header: Authorization, credentialUri: "boxe-secret://k8s.boxe.dev/u/c/token"}]
 ---
 # D50: the same host with and without a credential, overlapping selectors.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
@@ -89,8 +89,8 @@ spec:
   rules:
   - https:
       hosts: [a.example.org]
-      credential:
-        header: {name: x-api-key, secretRef: {name: a, key: key}}
+      effects:
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/u/a/key"}]
 ---
 # Audit on a wildcard with routes omitted (D40); routes: [] with a
 # credential on an exact host (D21).
@@ -113,8 +113,8 @@ spec:
   - https:
       hosts: [closed.example.com]
       routes: []
-      credential:
-        header: {name: x-api-key, secretRef: {name: closed, key: key}}
+      effects:
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/w/closed/key"}]
 ---
 # Same-pattern switch: Audit routes would add to Enforce's (widens).
 apiVersion: boxe.samueltorres.github.io/v1alpha1
@@ -171,8 +171,8 @@ spec:
   rules:
   - https:
       hosts: [api.example.com]
-      credential:
-        header: {name: x-api-key, secretRef: {name: api, key: key}}
+      effects:
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/cred/api/key"}]
   # Proven unchanged: the same pattern, routes omitted on both, no credential.
   - https:
       hosts: [same2.example.com]
@@ -210,3 +210,29 @@ spec:
   rules:
   - https: {hosts: [x.example.com]}
   - tlsPassthrough: {hosts: [x.example.com], ports: [443]}
+---
+# Credential URIs (D90, D93): shapes the bundled providers refuse, and a
+# third-party provider.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: uris, namespace: p}
+spec:
+  sandboxSelector: {}
+  rules:
+  - https:
+      hosts: [uris.example.com]
+      routes: [{methods: [GET], paths: [/v1]}]
+      effects:
+        replaceHeaders:
+        - {header: x-a, credentialUri: "boxe-secret://k8s.boxe.dev/p/only-two"}
+        - {header: x-b, credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/r"}
+        - {header: x-c, credentialUri: "boxe-secret://vault.example.com/kv/team/key"}
+  - https:
+      hosts: [s3a.example.com]
+      effects: {resignAwsSigV4: {credentialUri: "boxe-secret://k8s.boxe.dev/p/keys/extra"}}
+  - https:
+      hosts: [s3b.example.com]
+      effects: {resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/not-an-arn"}}
+  - https:
+      hosts: [s3c.example.com]
+      effects: {resignAwsSigV4: {credentialUri: "boxe-secret://k8s.boxe.dev/shared/minio"}}

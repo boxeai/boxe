@@ -15,13 +15,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"k8s.io/client-go/kubernetes"
 
 	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
 	identityv1 "github.com/samueltorres/boxe/api/proto/boxe/identity/v1"
+	"github.com/samueltorres/boxe/internal/credentialuri"
 	"github.com/samueltorres/boxe/internal/spiffeid"
 )
 
@@ -31,11 +29,13 @@ const (
 	STSAudience = "sts.amazonaws.com"
 
 	// StaticAccessKeyIDKey and StaticSecretAccessKeyKey are the Secret data
-	// keys of an aws_static_key reference.
+	// keys of static AWS keys, which the k8s provider serves for a
+	// k8s.boxe.dev/<namespace>/<secret> URI (D93).
 	// DECISION(P3.3): fixed key names (the AWS environment variable names),
 	// not chosen by the reference, and no session token: static keys are for
 	// S3-compatible stores, and a reference that names arbitrary keys would
-	// widen what a policy can pull out of a labelled Secret.
+	// widen what a policy can pull out of a labelled Secret. Kept by P5.9: a
+	// static-key URI names a Secret, never a key.
 	StaticAccessKeyIDKey     = "AWS_ACCESS_KEY_ID"
 	StaticSecretAccessKeyKey = "AWS_SECRET_ACCESS_KEY"
 
@@ -98,19 +98,18 @@ type TokenMinter interface {
 	MintSandboxToken(ctx context.Context, in *identityv1.MintSandboxTokenRequest, opts ...grpc.CallOption) (*identityv1.MintSandboxTokenResponse, error)
 }
 
-// AWSServer implements FetchAWSCredentials (docs/contracts/credential-provider.md):
-// role references through a Sandbox Token and AssumeRoleWithWebIdentity,
-// static keys from a labelled Secret in the Sandbox's own namespace.
+// AWSServer implements FetchAWSCredentials (docs/contracts/credential-provider.md)
+// for URIs of provider aws.boxe.dev, role/<role ARN> (D93): through a
+// Sandbox Token and AssumeRoleWithWebIdentity. It reads no Kubernetes
+// object: static keys are the k8s provider's.
 type AWSServer struct {
 	credproviderv1.UnimplementedCredentialProviderServiceServer
 
 	trustDomain string
 	gateway     spiffeid.ID
-	client      kubernetes.Interface
 	minter      TokenMinter
 	sts         STS
 	cfg         AWSConfig
-	readTimeout time.Duration
 	log         *slog.Logger
 
 	flights singleflight.Group
@@ -130,8 +129,8 @@ type cacheEntry struct {
 }
 
 // NewAWSServer returns the aws provider for trustDomain, answering only the
-// Egress Gateway of installNamespace. client must be a direct API client.
-func NewAWSServer(trustDomain, installNamespace string, client kubernetes.Interface, minter TokenMinter, sts STS, cfg AWSConfig, log *slog.Logger) (*AWSServer, error) {
+// Egress Gateway of installNamespace.
+func NewAWSServer(trustDomain, installNamespace string, minter TokenMinter, sts STS, cfg AWSConfig, log *slog.Logger) (*AWSServer, error) {
 	gw, err := GatewayID(trustDomain, installNamespace)
 	if err != nil {
 		return nil, err
@@ -146,31 +145,29 @@ func NewAWSServer(trustDomain, installNamespace string, client kubernetes.Interf
 	if log == nil {
 		log = slog.Default()
 	}
-	return &AWSServer{trustDomain: trustDomain, gateway: gw, client: client, minter: minter, sts: sts, cfg: cfg,
-		readTimeout: DefaultReadTimeout, log: log, cache: map[cacheKey]*cacheEntry{}}, nil
+	return &AWSServer{trustDomain: trustDomain, gateway: gw, minter: minter, sts: sts, cfg: cfg,
+		log: log, cache: map[cacheKey]*cacheEntry{}}, nil
 }
 
-// FetchCredential is not served here: after the caller check, every request
-// is refused as REFERENCE_UNSUPPORTED.
-func (s *AWSServer) FetchCredential(ctx context.Context, req *credproviderv1.FetchCredentialRequest) (*credproviderv1.FetchCredentialResponse, error) {
+// FetchSecret is not served here: after the caller check, every request is
+// refused as REFERENCE_UNSUPPORTED, reading nothing.
+func (s *AWSServer) FetchSecret(ctx context.Context, req *credproviderv1.FetchSecretRequest) (*credproviderv1.FetchSecretResponse, error) {
 	r := callerIs(ctx, s.gateway)
 	if r == nil {
 		r = Refuse(credproviderv1.FailureReason_REFERENCE_UNSUPPORTED, "this provider serves only FetchAWSCredentials")
 	}
-	return nil, r.Status(req.GetReference().GetSecretKey())
+	return nil, r.Status(req.GetUri())
 }
 
 // FetchAWSCredentials runs the contract's checks in order and serves on
 // success. Only references, identities and outcomes are logged.
 func (s *AWSServer) FetchAWSCredentials(ctx context.Context, req *credproviderv1.FetchAWSCredentialsRequest) (*credproviderv1.FetchAWSCredentialsResponse, error) {
-	ref := req.GetReference()
 	creds, source, r := s.fetch(ctx, req)
 	log := s.log.With("sandbox_spiffe_id", req.GetSandboxSpiffeId(), "sandbox_name", req.GetSandboxName(),
-		"sandbox_uid", req.GetSandboxUid(), "role_arn", ref.GetAwsRole().GetRoleArn(),
-		"secret_namespace", ref.GetAwsStaticKey().GetNamespace(), "secret_name", ref.GetAwsStaticKey().GetName())
+		"sandbox_uid", req.GetSandboxUid(), "uri", req.GetUri())
 	if r != nil {
 		log.Info("refused credential", "code", r.Code.String(), "reason", r.Reason.String(), "detail", r.Msg)
-		return nil, r.AWSStatus(ref)
+		return nil, r.Status(req.GetUri())
 	}
 	resp := &credproviderv1.FetchAWSCredentialsResponse{
 		AccessKeyId: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey, SessionToken: creds.SessionToken,
@@ -184,7 +181,6 @@ func (s *AWSServer) FetchAWSCredentials(ctx context.Context, req *credproviderv1
 }
 
 var (
-	roleARNRe     = regexp.MustCompile(`^arn:aws(-[a-z]+)*:iam::[0-9]{12}:role(/[A-Za-z0-9+=,.@_-]+)+$`)
 	sandboxUIDRe  = regexp.MustCompile(`^[A-Za-z0-9-]{1,128}$`)
 	sessionNameRe = regexp.MustCompile(`^[A-Za-z0-9+=,.@_-]{2,64}$`)
 	// Static keys (decision D37): letters, digits, '_' and '-', as AWS's own
@@ -194,48 +190,30 @@ var (
 	accessKeyIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 )
 
-// checkRoleARN validates an IAM role ARN: the shape, at most 2048
-// characters, a role name of at most 64.
-func checkRoleARN(arn string) bool {
-	if len(arn) > 2048 || !roleARNRe.MatchString(arn) {
-		return false
-	}
-	return len(arn[strings.LastIndexByte(arn, '/')+1:]) <= 64
-}
-
 func (s *AWSServer) fetch(ctx context.Context, req *credproviderv1.FetchAWSCredentialsRequest) (AWSCredentials, string, *Refusal) {
 	// 1: the caller is the Egress Gateway. Nothing else is looked at first.
 	if r := callerIs(ctx, s.gateway); r != nil {
 		return AWSCredentials{}, "", r
 	}
-	// 2: the reference.
-	ref := req.GetReference()
-	if ref == nil || ref.GetKind() == nil {
-		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_REQUEST_INVALID, "reference is missing")
+	// 2: the URI: aws.boxe.dev, role/<role ARN>.
+	if req.GetUri() == "" {
+		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_REQUEST_INVALID, "uri is missing")
 	}
-	role, static := ref.GetAwsRole(), ref.GetAwsStaticKey()
-	switch {
-	case role != nil:
-		if !checkRoleARN(role.GetRoleArn()) {
-			return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_REQUEST_INVALID, "role_arn is not an IAM role ARN")
-		}
-	case static != nil:
-		if len(validation.IsDNS1123Label(static.GetNamespace())) != 0 {
-			return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_REQUEST_INVALID, "reference namespace is not a DNS-1123 label")
-		}
-		if len(validation.IsDNS1123Subdomain(static.GetName())) != 0 {
-			return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_REQUEST_INVALID, "reference name is not a DNS-1123 subdomain")
-		}
-	default:
-		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_REFERENCE_UNSUPPORTED, "this provider serves only aws_role and aws_static_key references")
+	u, err := credentialuri.Parse(req.GetUri())
+	if err != nil {
+		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_REQUEST_INVALID, "uri %v", err)
+	}
+	if u.Provider != credentialuri.ProviderAWS {
+		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_REFERENCE_UNSUPPORTED, "uri names provider %s; this provider is %s", u.Provider, credentialuri.ProviderAWS)
+	}
+	roleARN, err := credentialuri.ParseAWSRole(u)
+	if err != nil {
+		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_REQUEST_INVALID, "uri %v", err)
 	}
 	// 3: the Sandbox identity.
 	sbxNS, kind, idName, err := SandboxIDName(s.trustDomain, req.GetSandboxSpiffeId())
 	if err != nil {
 		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_SANDBOX_ID_INVALID, "sandbox_spiffe_id: %v", err)
-	}
-	if static != nil {
-		return s.static(ctx, static, sbxNS)
 	}
 	if len(validation.IsDNS1123Subdomain(req.GetSandboxName())) != 0 {
 		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_SANDBOX_ID_INVALID, "sandbox_name is not a DNS-1123 subdomain")
@@ -258,7 +236,7 @@ func (s *AWSServer) fetch(ctx context.Context, req *credproviderv1.FetchAWSCrede
 		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_SESSION_NAME_INVALID,
 			"identity name %q is not a valid STS RoleSessionName (2 to 64 characters)", idName)
 	}
-	return s.role(ctx, role.GetRoleArn(), req.GetSandboxSpiffeId(), sbxNS, req.GetSandboxName(), req.GetSandboxUid())
+	return s.role(ctx, roleARN, req.GetSandboxSpiffeId(), sbxNS, req.GetSandboxName(), req.GetSandboxUid())
 }
 
 // role serves role credentials from the cache, or obtains new ones.
@@ -475,55 +453,4 @@ func (s *AWSServer) mintRefusal(err error, uid string) *Refusal {
 		// fault), UNAVAILABLE after retries, INTERNAL, transport failures.
 		return Refuse(credproviderv1.FailureReason_DEPENDENCY_UNAVAILABLE, "the identity service cannot mint a Sandbox Token: %s %s", st.Code(), reason)
 	}
-}
-
-// static serves a key pair from a labelled Secret in the Sandbox's own
-// namespace, read afresh on every call, by the k8s provider's rules.
-func (s *AWSServer) static(ctx context.Context, ref *credproviderv1.AWSStaticKeyReference, sbxNS string) (AWSCredentials, string, *Refusal) {
-	// 4: the Team boundary, before anything is read.
-	if ref.GetNamespace() != sbxNS {
-		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_NAMESPACE_MISMATCH,
-			"Secret namespace %q is not the Sandbox's namespace %q", ref.GetNamespace(), sbxNS)
-	}
-	// 5: the live Secret.
-	getCtx, cancel := context.WithTimeout(ctx, s.readTimeout)
-	defer cancel()
-	sec, err := s.client.CoreV1().Secrets(ref.GetNamespace()).Get(getCtx, ref.GetName(), metav1.GetOptions{})
-	switch {
-	case err == nil:
-	case apierrors.IsNotFound(err):
-		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_SECRET_NOT_FOUND, "Secret %s/%s not found", ref.GetNamespace(), ref.GetName())
-	case errors.Is(err, context.DeadlineExceeded) || errors.Is(getCtx.Err(), context.DeadlineExceeded) || apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err):
-		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_DEPENDENCY_TIMEOUT, "reading Secret %s/%s timed out", ref.GetNamespace(), ref.GetName())
-	default:
-		s.log.Error("reading Secret", "secret_namespace", ref.GetNamespace(), "secret_name", ref.GetName(), "err", err)
-		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_DEPENDENCY_UNAVAILABLE, "cannot read Secret %s/%s", ref.GetNamespace(), ref.GetName())
-	}
-	// 6: the owner offered it.
-	if sec.Labels[EnabledLabel] != "true" {
-		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_SECRET_NOT_ENABLED,
-			"Secret %s/%s does not carry label %s=true", ref.GetNamespace(), ref.GetName(), EnabledLabel)
-	}
-	// 7 to 10: both keys, each value.
-	var c AWSCredentials
-	for _, k := range []string{StaticAccessKeyIDKey, StaticSecretAccessKeyKey} {
-		v, ok := sec.Data[k]
-		if !ok {
-			return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_KEY_NOT_FOUND, "Secret %s/%s has no key %q", ref.GetNamespace(), ref.GetName(), k)
-		}
-		if r := CheckValue(v); r != nil {
-			r.Msg = "Secret " + ref.GetNamespace() + "/" + ref.GetName() + " key " + k + ": " + r.Msg
-			return AWSCredentials{}, "", r
-		}
-		if k == StaticAccessKeyIDKey {
-			if !accessKeyIDRe.MatchString(string(v)) {
-				return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_VALUE_INVALID,
-					"Secret %s/%s key %s: an access key ID is 1 to 128 letters, digits, '_' or '-'", ref.GetNamespace(), ref.GetName(), k)
-			}
-			c.AccessKeyID = string(v)
-		} else {
-			c.SecretAccessKey = string(v)
-		}
-	}
-	return c, "secret " + sec.ResourceVersion, nil
 }

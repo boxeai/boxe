@@ -35,7 +35,7 @@ tests:
     host: api.anthropic.com     # the host pattern that decided
     template: /v1/messages
     mode: Enforce               # or Audit
-    credential: anthropic[api-key]   # Secret name[key], or none
+    credential: x-api-key=boxe-secret://k8s.boxe.dev/research/anthropic/api-key   # or none
   - request: TLS pinned.example.com:443   # a connection, for tlsPassthrough
     verdict: Passthrough
   deny:
@@ -46,19 +46,19 @@ tests:
     reason: NoMatchingRoute
 ```
 
-`-n` replaces the file's `namespace`, for its groups and its policies. An `allow` with a `credential` means the policy names that Secret for the request; the cluster still answers 403 `credential_refused` if the Secret lacks the label `boxe.dev/credential: "true"` (D11), which no offline check can see.
+`-n` replaces the file's `namespace`, for its groups and its policies. `credential` is the effects the gateway would apply, written as `boxectl explain` prints them: for `replaceHeaders`, `<header>=<credentialUri>` or `<header>=sandboxJwt:<audience>` for each entry, comma-separated in header order with the header lower-cased; `resignAwsSigV4 <credentialUri>`; `sandboxToken <audience>`; or `none`. An `allow` with a `credential` means the policy names that credential for the request; the cluster still answers 403 if the provider refuses it: for a `k8s.boxe.dev` URI, when the grant table does not grant the Sandbox's namespace the Secret's (D91) or the Secret lacks the label `boxe.dev/credential: "true"` (D11), which no offline check can see; for any other host, when it is not registered in the install (`credential_provider_unknown`, D90).
 
 `http://` URLs are the cleartext leg and `https://` the TLS leg; the URL's port is the port the Guest dials. Paths are sent as written, so odd ones can be tried. Reasons are `internal/policy`'s: `Allowed`; for deny `NoPolicy`, `NoMatchingRule`, `PolicyRejected`, `NoServerName`, `InvalidHost`, `InvalidInput`, `NoMatchingRoute`, `PathNotCanonical`; for audit the last two.
 
 ## explain
 
-Prints the decision, verdict and reason, the deciding rule and host pattern, the mode, the matched template, the credential reference the gateway would inject, the selected and rejected policies, and notes: a method routes cannot name (D17), less specific patterns that add nothing (D19), Audit rules an Enforce rule shadowed (D41), would-deny requests (D43), the reminder that the Secret needs the label `boxe.dev/credential: "true"` (D11), "query ignored for matching" on any request with a query (D58), and that `TRACE` and `CONNECT` never pass a rule with a credential (D59).
+Prints the decision, verdict and reason, the deciding rule and host pattern, the mode, the matched template, the effects the gateway would apply (each credential URI or `sandboxJwt` audience), the selected and rejected policies, and notes: a method routes cannot name (D17), less specific patterns that add nothing (D19), Audit rules an Enforce rule shadowed (D41), would-deny requests (D43), what the provider needs beyond the policy (for `k8s.boxe.dev`, the label `boxe.dev/credential: "true"` and a grant of the Secret's namespace, D11, D91; for another host, its registration, D90), "query ignored for matching" on any request with a query (D58), and that `TRACE` and `CONNECT` never pass a rule with a credential (D59).
 
 Routes never see the query. For Git over smart HTTP, a read-only rule (`GET /<repo>/info/refs`, `POST /<repo>/git-upload-pack`) also allows `GET /<repo>/info/refs?service=git-receive-pack`, with the credential. That request is a read of ref names and object IDs, which may be more than a clone lists: `receive.hideRefs` differs from `uploadpack.hideRefs`, and the advertisement carries `.have` lines and its own capabilities. The push is still denied, at `POST /<repo>/git-receive-pack` (P2.G).
 
 ## lint
 
-`boxectl lint --list` prints every check with its code and severity. Conflicts and shadowing are found for every pair of policies that can select one Sandbox (same namespace, selectors not mutually exclusive); each finding names the labels of such a Sandbox. A policy whose selector nothing satisfies gets a `selects-nothing` warning and its own rules are still checked. There is no per-finding suppression: `--fail-on warning` fails on a deliberate cleartext credential or on the Audit host-discovery recipe. `credential-every-path` (BX306, a warning) flags a credential on a rule whose routes are omitted, omit `paths`, or use a `**` path: the credential is sent on every path, and any endpoint that reflects request headers shows it to the Guest (D59). See [decisions D46-D49](decisions/P2.6.md).
+`boxectl lint --list` prints every check with its code and severity. Conflicts and shadowing are found for every pair of policies that can select one Sandbox (same namespace, selectors not mutually exclusive); each finding names the labels of such a Sandbox. A policy whose selector nothing satisfies gets a `selects-nothing` warning and its own rules are still checked. There is no per-finding suppression: `--fail-on warning` fails on a deliberate cleartext credential or on the Audit host-discovery recipe. `credential-every-path` (BX306, a warning) flags a credential on a rule whose routes are omitted, omit `paths`, or use a `**` path: the credential is sent on every path, and any endpoint that reflects request headers shows it to the Guest (D59). `credential-uri` (BX307, an error) flags a URI of a bundled provider that it would refuse: a `k8s.boxe.dev` path other than `<namespace>/<secret>/<key>` for `replaceHeaders` or `<namespace>/<secret>` for `resignAwsSigV4`, an `aws.boxe.dev` path other than `role/<role ARN>`, or an `aws.boxe.dev` URI on `replaceHeaders` (that provider serves only `FetchAWSCredentials`). `credential-provider` (BX308, info) notes a URI of any other provider, which must be registered in the install (D90). `credential-secret-label` (BX302, info) reminds that a `k8s.boxe.dev` Secret needs both an admin's grant of its namespace (D91) and its label (D11). See [decisions D46-D49](decisions/P2.6.md).
 
 ## sandbox
 

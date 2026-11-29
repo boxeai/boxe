@@ -1,16 +1,22 @@
-// The boxe Credential Provider contract: FetchCredential.
+// The boxe Credential Provider contract: FetchSecret and FetchAWSCredentials.
 //
 // The wire contract, including every check and every failure, is
 // docs/contracts/credential-provider.md. Keep the two in step.
 //
-// Server: a Credential Provider: boxe-credprovider-k8s (P2.3) serves
-// FetchCredential, boxe-credprovider-aws (P3.3) serves FetchAWSCredentials.
-// Client:
-// the Egress Gateway's ext_proc (P2.4). Transport: gRPC over mTLS with
-// component certificates (docs/contracts/component-certificate.md); a
-// provider answers only the Egress Gateway's SPIFFE ID. Shaped after Agent
-// Substrate's substrate.credprovider.v1, with a typed reference in place of a
-// URI and a stable reason on every refusal.
+// Server: a Credential Provider registered in the install's provider
+// registry (boxe-system/boxe-install, key credentialProviders, D90). The
+// bundled ones: boxe-credprovider-k8s (k8s.boxe.dev) serves FetchSecret, and
+// FetchAWSCredentials for static keys; boxe-credprovider-aws (aws.boxe.dev)
+// serves FetchAWSCredentials for roles. Client: the Egress Gateway's
+// ext_proc. Transport: gRPC over mTLS with component certificates
+// (docs/contracts/component-certificate.md); a provider answers only the
+// Egress Gateway's SPIFFE ID, and the gateway accepts a provider only by the
+// SPIFFE ID the registry gives it.
+//
+// Shaped after Agent Substrate's substrate.credprovider.v1 (D96): a request
+// is a credential URI and the verified Sandbox's SPIFFE ID, a response is
+// opaque bytes, so a Substrate provider ports with a rename. boxe adds a
+// stable reason on every refusal and fixed value checks.
 syntax = "proto3";
 
 package boxe.credprovider.v1;
@@ -19,41 +25,41 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1;credproviderv1";
 
-// CredentialProviderService turns a secret reference plus a Sandbox identity into a
-// real credential for the Egress Gateway. Only providers touch secret stores;
-// the gateway never does.
+// CredentialProviderService turns a credential URI plus a Sandbox identity
+// into a real credential for the Egress Gateway. Only providers touch secret
+// stores; the gateway never does. A provider serves the RPCs the registry
+// lists for it; called with another, it runs its caller check and then
+// refuses with INVALID_ARGUMENT / REFERENCE_UNSUPPORTED, reading nothing.
 service CredentialProviderService {
-  // FetchCredential returns the credential named by reference, on behalf of
+  // FetchSecret resolves a credential URI to its secret bytes, on behalf of
   // the Sandbox named by sandbox_spiffe_id, after checking that the caller is
-  // the Egress Gateway and that the Sandbox's Team may use the reference.
-  // Every call reads the store afresh: a rotated secret is served on the next
-  // call.
+  // the Egress Gateway and that the Sandbox may have the credential (the
+  // provider's own default-deny policy decides). Every call reads the store
+  // afresh: a rotated secret is served on the next call.
   //
   // Every refusal carries a gRPC status code and exactly one
-  // google.rpc.ErrorInfo detail with domain "credprovider.boxe.dev" and reason
-  // set to the name of a FailureReason value. The (code, reason) pair is
-  // distinct for every failure. The code alone tells the gateway whether to
-  // answer the Guest 403 or 503 (see the contract).
-  rpc FetchCredential(FetchCredentialRequest) returns (FetchCredentialResponse);
+  // google.rpc.ErrorInfo detail with domain "credprovider.boxe.dev", reason
+  // the name of a FailureReason value and metadata exactly {"uri": <the
+  // request's uri>}. The code alone tells the gateway whether to answer the
+  // Guest 403 or 503 (see the contract).
+  rpc FetchSecret(FetchSecretRequest) returns (FetchSecretResponse);
 
-  // A separate RPC rather than a oneof in FetchCredentialResponse, so the
-  // Secret-value path (value, P2.4) keeps its exact shape and no client can
-  // mistake one answer for the other.
-  //
-  // FetchAWSCredentials returns AWS credentials (access key ID, secret
-  // access key, and for role references a session token and expiry) named by
-  // an aws_role or aws_static_key reference, on behalf of one Sandbox, for
-  // the gateway to re-sign a SigV4 request with. Served by
-  // boxe-credprovider-aws. Same caller rule, same error shape as
-  // FetchCredential. Role credentials are cached per (Sandbox UID, role ARN)
-  // and refreshed before expiry; static keys are read afresh on every call.
+  // FetchAWSCredentials resolves a credential URI to AWS credentials (access
+  // key ID, secret access key, and for a role a session token and expiry),
+  // on behalf of one Sandbox, for the gateway to re-sign a SigV4 request
+  // with. Same caller rule and error shape as FetchSecret. A separate RPC
+  // rather than a oneof in FetchSecretResponse, so no client can mistake one
+  // answer for the other.
   rpc FetchAWSCredentials(FetchAWSCredentialsRequest) returns (FetchAWSCredentialsResponse);
 }
 
-message FetchCredentialRequest {
-  // What to fetch. Required. A provider refuses a kind it does not serve with
-  // INVALID_ARGUMENT / REFERENCE_UNSUPPORTED.
-  CredentialReference reference = 1;
+// FetchSecretRequest asks a provider to resolve one credential URI. As
+// Substrate's FetchSecretRequest, with the Sandbox in place of the actor.
+message FetchSecretRequest {
+  // The credential URI, boxe-secret://<provider>/<path>, exactly as the
+  // Egress Policy rule wrote it (credentialUri). The host is the provider's
+  // registered name; the path is the provider's to interpret. Required.
+  string uri = 1;
 
   // The SPIFFE ID of the Sandbox on whose behalf the credential is fetched,
   // taken by the gateway from the verified Sandbox Certificate of the
@@ -64,63 +70,32 @@ message FetchCredentialRequest {
   string sandbox_spiffe_id = 2;
 }
 
-// CredentialReference names one credential in one store. Exactly one kind is
-// set. secret_key is for FetchCredential; aws_role and aws_static_key are
-// for FetchAWSCredentials. Each RPC refuses the other's kinds with
-// INVALID_ARGUMENT / REFERENCE_UNSUPPORTED.
-message CredentialReference {
-  oneof kind {
-    // A key of a Kubernetes Secret. Served by boxe-credprovider-k8s.
-    SecretKeyReference secret_key = 1;
-    // An IAM role assumed with the Sandbox's Sandbox Token. Served by
-    // boxe-credprovider-aws.
-    AWSRoleReference aws_role = 2;
-    // A static AWS key pair in a Kubernetes Secret, for S3-compatible
-    // endpoints. Served by boxe-credprovider-aws.
-    AWSStaticKeyReference aws_static_key = 3;
-  }
-}
-
-// AWSRoleReference is an Egress Policy's credential.awsSigV4.roleArn. There
-// is no namespace rule and no opt-in label: the role's IAM trust policy,
-// matched by STS against the Sandbox Token's sub, decides which Sandboxes
-// may assume it.
-message AWSRoleReference {
-  // The role's ARN: arn:<partition>:iam::<12-digit account>:role/<path/name>.
-  // Required.
-  string role_arn = 1;
-}
-
-// AWSStaticKeyReference is an Egress Policy's credential.awsSigV4.secretRef,
-// resolved to the policy's namespace by the gateway. The Secret obeys the
-// same rules as a SecretKeyReference's: the Sandbox's own namespace, label
-// boxe.dev/credential: "true". It holds the keys AWS_ACCESS_KEY_ID and
-// AWS_SECRET_ACCESS_KEY.
-message AWSStaticKeyReference {
-  // Namespace of the Secret: the namespace of the Egress Policy whose rule
-  // named it. Required, a DNS-1123 label. Must equal the namespace in
-  // sandbox_spiffe_id.
-  string namespace = 1;
-
-  // metadata.name of the Secret. Required, a DNS-1123 subdomain.
-  string name = 2;
+// FetchSecretResponse carries the resolved credential.
+message FetchSecretResponse {
+  // The credential bytes, unmodified. Never logged, never copied into an
+  // error, event or metric by either side. Always 1 to 16384 bytes of
+  // printable ASCII (0x20-0x7E) with no leading or trailing space; the
+  // gateway checks again and refuses anything else (never trims it).
+  bytes opaque_bytes = 1 [debug_redact = true];
 }
 
 message FetchAWSCredentialsRequest {
-  // What to fetch: aws_role or aws_static_key. Required.
-  CredentialReference reference = 1;
+  // The credential URI of a resignAwsSigV4 effect: for the aws provider
+  // boxe-secret://aws.boxe.dev/role/<role ARN>; for the k8s provider's
+  // static keys boxe-secret://k8s.boxe.dev/<namespace>/<secret>. Required.
+  string uri = 1;
 
-  // As FetchCredentialRequest.sandbox_spiffe_id. Required.
+  // As FetchSecretRequest.sandbox_spiffe_id. Required.
   string sandbox_spiffe_id = 2;
 
   // The Sandbox's metadata.name, from the identity extension of the same
-  // verified Sandbox Certificate. Required for aws_role: it names the
-  // Sandbox to MintSandboxToken and is the STS RoleSessionName.
+  // verified Sandbox Certificate. Required for a role: it names the Sandbox
+  // to MintSandboxToken.
   string sandbox_name = 3;
 
   // The Sandbox's metadata.uid, from the same identity extension. Required
-  // for aws_role: it keys the credential cache, so a re-created Sandbox of
-  // the same name never gets its predecessor's credentials.
+  // for a role: it keys the credential cache, so a re-created Sandbox of the
+  // same name never gets its predecessor's credentials.
   string sandbox_uid = 4;
 }
 
@@ -141,50 +116,33 @@ message FetchAWSCredentialsResponse {
   google.protobuf.Timestamp expire_time = 4;
 }
 
-// SecretKeyReference is an Egress Policy's secretRef, resolved to the
-// policy's namespace by the gateway.
-message SecretKeyReference {
-  // Namespace of the Secret: the namespace of the Egress Policy whose rule
-  // named it. Required, a DNS-1123 label. Must equal the namespace in
-  // sandbox_spiffe_id.
-  string namespace = 1;
-
-  // metadata.name of the Secret. Required, a DNS-1123 subdomain.
-  string name = 2;
-
-  // The key in the Secret's data. Required, a valid Secret key.
-  string key = 3;
-}
-
-message FetchCredentialResponse {
-  // The credential: the Secret key's bytes, unmodified. Never logged, never
-  // copied into an error, event or metric by either side. Always 1 to 16384
-  // bytes of printable ASCII (0x20-0x7E) with no leading or trailing space.
-  bytes value = 1 [debug_redact = true];
-}
-
-// FailureReason names every way FetchCredential can refuse. The value name
-// (for example "SECRET_NOT_FOUND") is the google.rpc.ErrorInfo reason.
+// FailureReason names every way a provider can refuse. The value name (for
+// example "SECRET_NOT_FOUND") is the google.rpc.ErrorInfo reason.
 // docs/contracts/credential-provider.md gives the gRPC code that goes with
 // each.
 enum FailureReason {
+  // NAMESPACE_MISMATCH (5) was the P2.3 rule "the Secret is in the
+  // Sandbox's own namespace"; the grant table replaced it (D91).
+  reserved 5;
+  reserved "NAMESPACE_MISMATCH";
+
   FAILURE_REASON_UNSPECIFIED = 0;
 
   // UNAUTHENTICATED: the caller's verified certificate is not the Egress
   // Gateway's. A deployment fault, not a fact about the request.
   CALLER_NOT_EGRESS_GATEWAY = 1;
 
-  // INVALID_ARGUMENT: the request is empty, the reference has no kind, or a
-  // reference field is not a valid Kubernetes name or Secret key.
+  // INVALID_ARGUMENT: the request is empty, or the URI is not a credential
+  // URI this provider can parse (bad syntax, wrong path shape, a path
+  // segment that is not a valid Kubernetes name or Secret key).
   REQUEST_INVALID = 2;
   // INVALID_ARGUMENT: sandbox_spiffe_id is not a Sandbox SPIFFE ID in this
   // provider's trust domain.
   SANDBOX_ID_INVALID = 3;
-  // INVALID_ARGUMENT: the reference is of a kind this provider does not serve.
+  // INVALID_ARGUMENT: the URI names another provider, or this provider does
+  // not serve this RPC.
   REFERENCE_UNSUPPORTED = 4;
 
-  // PERMISSION_DENIED: the reference's namespace is not the Sandbox's.
-  NAMESPACE_MISMATCH = 5;
   // PERMISSION_DENIED: the Secret exists but does not carry the label
   // boxe.dev/credential: "true", so its owner has not offered it for
   // injection.
@@ -206,7 +164,7 @@ enum FailureReason {
 
   // UNAVAILABLE: the store could not be read (API server unreachable, or any
   // error other than not-found, including the provider's own access being
-  // refused). Retry.
+  // refused), or the provider's own access policy is not loaded yet. Retry.
   DEPENDENCY_UNAVAILABLE = 12;
   // DEADLINE_EXCEEDED: the store did not answer within the call's deadline.
   DEPENDENCY_TIMEOUT = 13;
@@ -225,4 +183,10 @@ enum FailureReason {
   // trust policy does not admit this Sandbox, the role does not exist, or
   // the token was rejected.
   ROLE_DENIED = 17;
+
+  // PERMISSION_DENIED: the provider's grant table does not let the
+  // Sandbox's namespace read Secrets in the URI's namespace (D91). Refused
+  // before any Secret is read. The table grants nothing by default, not even
+  // the Sandbox's own namespace.
+  NAMESPACE_NOT_GRANTED = 18;
 }

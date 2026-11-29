@@ -71,6 +71,38 @@ type TokenRequest struct {
 	// anything else is discarded.
 	SPIFFEID, ClaimUID string
 	Audience           string
+	// Lifetime is the token's expiration_seconds, and Margin how long
+	// before its expiry a cached token stops being reused. Zero values are
+	// the sandboxToken effect's TokenLifetime and TokenCacheMargin; a
+	// sandboxJwt sets its rule's lifetime and a third of it (D94).
+	Lifetime, Margin time.Duration
+}
+
+func (r TokenRequest) lifetime() time.Duration {
+	if r.Lifetime > 0 {
+		return r.Lifetime
+	}
+	return TokenLifetime
+}
+
+func (r TokenRequest) margin() time.Duration {
+	if r.Margin > 0 {
+		return r.Margin
+	}
+	return TokenCacheMargin
+}
+
+// JWTRequest is the token request of a sandboxJwt entry for the Sandbox: its
+// audience and lifetime, reused until a third of the lifetime is left, as
+// Substrate does (D94), so an upstream always gets a token with at least
+// that long to live.
+func JWTRequest(sbx *EventSandbox, h policy.HeaderEffect) TokenRequest {
+	life := time.Duration(h.JWTExpirationSeconds) * time.Second
+	return TokenRequest{
+		Namespace: sbx.Namespace, SandboxName: sbx.SandboxName, SandboxUID: sbx.SandboxUID,
+		SPIFFEID: sbx.SPIFFEID, ClaimUID: sbx.ClaimUID, Audience: h.JWTAudience,
+		Lifetime: life, Margin: life / 3,
+	}
 }
 
 // Token is a minted Sandbox Token. String redacts it.
@@ -83,10 +115,11 @@ func (Token) String() string   { return "Token{REDACTED}" }
 func (Token) GoString() string { return "Token{REDACTED}" }
 
 // Tokens mints Sandbox Tokens and caches them in memory, successes only,
-// keyed by the Sandbox's UID, SPIFFE ID and claim UID and the audience: a
-// re-created Sandbox (new UID) or a re-created claim (new claim UID) never
-// meets its predecessor's token. An entry lapses at expire_time minus
-// TokenCacheMargin. A refusal is never cached (D30: POD_NOT_RUNNING denies
+// keyed by the Sandbox's UID, SPIFFE ID and claim UID, the audience and the
+// lifetime: a re-created Sandbox (new UID) or a re-created claim (new claim
+// UID) never meets its predecessor's token. An entry lapses at expire_time
+// minus the request's margin (TokenCacheMargin for sandboxToken, a third of
+// the lifetime for sandboxJwt). A refusal is never cached (D30: POD_NOT_RUNNING denies
 // and the next request asks again); SANDBOX_UID_MISMATCH and
 // SANDBOX_NOT_FOUND drop every entry of the Sandbox UID.
 type Tokens struct {
@@ -153,7 +186,7 @@ func (t *Tokens) Get(ctx context.Context, r TokenRequest) (Token, bool, error) {
 func (t *Tokens) mint(ctx context.Context, r TokenRequest) (Token, error) {
 	resp, err := t.Minter.MintSandboxToken(ctx, &identityv1.MintSandboxTokenRequest{
 		Namespace: r.Namespace, SandboxName: r.SandboxName, SandboxUid: r.SandboxUID,
-		Audience: r.Audience, ExpirationSeconds: int64(TokenLifetime / time.Second),
+		Audience: r.Audience, ExpirationSeconds: int64(r.lifetime() / time.Second),
 	})
 	if err != nil {
 		return Token{}, err
@@ -179,7 +212,7 @@ func (t *Tokens) cached(r TokenRequest) (Token, bool) {
 	if !ok {
 		return Token{}, false
 	}
-	if !t.now().Before(tok.Expire.Add(-TokenCacheMargin)) {
+	if !t.now().Before(tok.Expire.Add(-r.margin())) {
 		delete(t.entries, r)
 		return Token{}, false
 	}
@@ -188,7 +221,7 @@ func (t *Tokens) cached(r TokenRequest) (Token, bool) {
 
 func (t *Tokens) put(r TokenRequest, tok Token) {
 	now := t.now()
-	if !now.Before(tok.Expire.Add(-TokenCacheMargin)) {
+	if !now.Before(tok.Expire.Add(-r.margin())) {
 		return
 	}
 	t.mu.Lock()
@@ -202,7 +235,7 @@ func (t *Tokens) put(r TokenRequest, tok Token) {
 	}
 	if len(t.entries) >= max {
 		for k, e := range t.entries {
-			if !now.Before(e.Expire.Add(-TokenCacheMargin)) {
+			if !now.Before(e.Expire.Add(-k.margin())) {
 				delete(t.entries, k)
 			}
 		}
@@ -332,4 +365,49 @@ func (s *Server) sandboxToken(ctx context.Context, c *policy.Credential, ev *Eve
 		Header:       &corev3.HeaderValue{Key: policy.SandboxTokenHeader, RawValue: []byte(tok.Value)},
 		AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
 	}, 0, ""
+}
+
+// sandboxJWT is one sandboxJwt entry (D94): a Sandbox Token for the calling
+// Sandbox, its rule's audience and lifetime, from the cache or
+// boxe-identity, for any upstream that trusts the boxe issuer. No provider
+// is involved. It returns the token (the header's value after the prefix),
+// or a non-zero status and the reason to refuse with: 403
+// credential_refused when the Sandbox cannot have a token now, 503
+// credential_unavailable otherwise, as for sandboxToken.
+func (s *Server) sandboxJWT(ctx context.Context, h policy.HeaderEffect, ev *Event, eh *EventHeader) ([]byte, int, Reason) {
+	sbx := ev.Sandbox
+	if sbx == nil || sbx.SandboxUID == "" || sbx.SandboxName == "" || sbx.Namespace == "" || sbx.SPIFFEID == "" {
+		eh.Failure, ev.Credential.Failure = failureSandboxIdentity, failureSandboxIdentity
+		s.CredentialMetrics.count(failureSandboxIdentity)
+		return nil, 503, ReasonCredentialUnavailable
+	}
+	start := time.Now()
+	tok, cached, err := s.Tokens.Get(ctx, JWTRequest(sbx, h))
+	if !cached {
+		outcome := "ok"
+		if err != nil {
+			code, _ := tokenStatus(err)
+			outcome = strconv.Itoa(code)
+		}
+		s.CredentialMetrics.observe(outcome, time.Since(start))
+	}
+	if err != nil {
+		failure := tokenFailure(err)
+		eh.Failure, ev.Credential.Failure = failure, failure
+		s.CredentialMetrics.count(failure)
+		code, reason := tokenStatus(err)
+		level := slog.LevelInfo
+		if failure == identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER.String() || failure == failureProviderNotConfig {
+			level = slog.LevelError
+		}
+		s.Log.Log(ctx, level, "Sandbox Token not applied; request refused", "failure", failure, "grpc_code", grpcCode(err).String(),
+			"header", h.Header, "audience", h.JWTAudience, "spiffe_id", sbx.SPIFFEID, "status", code, "tunnel_id", ev.TunnelID, "request_id", ev.RequestID)
+		return nil, code, reason
+	}
+	eh.Cached = cached
+	if cached {
+		ev.Credential.Cached = true
+	}
+	s.CredentialMetrics.count("ok")
+	return []byte(tok.Value), 0, ""
 }

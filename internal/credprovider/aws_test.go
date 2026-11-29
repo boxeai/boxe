@@ -31,6 +31,7 @@ import (
 
 	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
 	identityv1 "github.com/samueltorres/boxe/api/proto/boxe/identity/v1"
+	"github.com/samueltorres/boxe/internal/credentialuri"
 	"github.com/samueltorres/boxe/internal/spiffeid"
 )
 
@@ -145,7 +146,6 @@ func peerCtxID(u *url.URL) context.Context {
 
 type awsFixture struct {
 	srv    *AWSServer
-	client *fake.Clientset
 	minter *fakeMinter
 	sts    *fakeSTS
 	clock  *clock
@@ -153,16 +153,16 @@ type awsFixture struct {
 	gw     context.Context
 }
 
-func newAWSFixture(t *testing.T, objs ...runtime.Object) *awsFixture {
+func newAWSFixture(t *testing.T) *awsFixture {
 	t.Helper()
 	c := newClock()
-	f := &awsFixture{client: fake.NewClientset(objs...), minter: &fakeMinter{}, clock: c, logs: &syncBuffer{},
+	f := &awsFixture{minter: &fakeMinter{}, clock: c, logs: &syncBuffer{},
 		sts: &fakeSTS{now: c.Now, lifetime: time.Hour, trusted: "spiffe://boxe.local/ns/research/"}}
 	f.minter.set(team, "build-7", directUID, directID)
 	f.minter.set(team, "coding-x1", "uid-coding-x1", alice) // Claimed by "alice"
 	f.minter.set("other-team", "bob-box", "uid-bob", "spiffe://boxe.local/ns/other-team/direct/bob-box")
 	var err error
-	f.srv, err = NewAWSServer(td, installN, f.client, f.minter, f.sts, AWSConfig{Now: c.Now}, slog.New(slog.NewJSONHandler(f.logs, nil)))
+	f.srv, err = NewAWSServer(td, installN, f.minter, f.sts, AWSConfig{Now: c.Now}, slog.New(slog.NewJSONHandler(f.logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,18 +172,31 @@ func newAWSFixture(t *testing.T, objs ...runtime.Object) *awsFixture {
 
 func roleReq(spiffe, name, uid, arn string) *credproviderv1.FetchAWSCredentialsRequest {
 	return &credproviderv1.FetchAWSCredentialsRequest{
-		SandboxSpiffeId: spiffe, SandboxName: name, SandboxUid: uid,
-		Reference: &credproviderv1.CredentialReference{Kind: &credproviderv1.CredentialReference_AwsRole{
-			AwsRole: &credproviderv1.AWSRoleReference{RoleArn: arn}}},
+		SandboxSpiffeId: spiffe, SandboxName: name, SandboxUid: uid, Uri: credentialuri.AWSRole(arn),
 	}
 }
 
+// staticReq is a FetchAWSCredentials for static keys, k8s.boxe.dev/<ns>/<name>,
+// which the k8s provider serves (D93).
 func staticReq(spiffe, ns, name string) *credproviderv1.FetchAWSCredentialsRequest {
 	return &credproviderv1.FetchAWSCredentialsRequest{
-		SandboxSpiffeId: spiffe, SandboxName: "build-7", SandboxUid: directUID,
-		Reference: &credproviderv1.CredentialReference{Kind: &credproviderv1.CredentialReference_AwsStaticKey{
-			AwsStaticKey: &credproviderv1.AWSStaticKeyReference{Namespace: ns, Name: name}}},
+		SandboxSpiffeId: spiffe, SandboxName: "build-7", SandboxUid: directUID, Uri: credentialuri.K8s(ns, name),
 	}
+}
+
+// newStatic is the k8s provider for static keys, called directly (peerCtx
+// stands in for the mTLS peer), its grant table granting research its own
+// namespace.
+func newStatic(t *testing.T, logs *syncBuffer, objs ...runtime.Object) (*K8sServer, *fake.Clientset) {
+	t.Helper()
+	c := fake.NewClientset(objs...)
+	g := &Grants{}
+	g.Set(map[string][]string{team: {team}}, "1")
+	srv, err := NewK8sServer(td, installN, c, g, slog.New(slog.NewJSONHandler(logs, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv, c
 }
 
 func assertAWSRefused(t *testing.T, err error, code codes.Code, reason credproviderv1.FailureReason) {
@@ -199,8 +212,8 @@ func assertAWSRefused(t *testing.T, err error, code codes.Code, reason credprovi
 	if !ok || info.Domain != ErrorDomain || info.Reason != reason.String() || Reason(err) != reason {
 		t.Fatalf("details %v, want one ErrorInfo %s/%s", st.Details(), ErrorDomain, reason)
 	}
-	if _, has := info.Metadata["role_arn"]; len(info.Metadata) != 3 || !has {
-		t.Fatalf("ErrorInfo metadata %v, want role_arn, namespace, name", info.Metadata)
+	if _, has := info.Metadata["uri"]; len(info.Metadata) != 1 || !has {
+		t.Fatalf("ErrorInfo metadata %v, want exactly uri", info.Metadata)
 	}
 }
 
@@ -357,13 +370,9 @@ func TestAWSIdentityMismatch(t *testing.T) {
 }
 
 func TestAWSChecks(t *testing.T) {
-	f := newAWSFixture(t,
-		secret(team, "s3-keys", true, map[string]string{StaticAccessKeyIDKey: staticKey, StaticSecretAccessKeyKey: staticSec}))
+	f := newAWSFixture(t)
 	long := strings.Repeat("a", 65)
 	f.minter.set(team, long, "uid-long", "spiffe://boxe.local/ns/research/direct/"+long)
-	secretKeyRef := &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: directID, SandboxName: "build-7", SandboxUid: directUID,
-		Reference: &credproviderv1.CredentialReference{Kind: &credproviderv1.CredentialReference_SecretKey{
-			SecretKey: &credproviderv1.SecretKeyReference{Namespace: team, Name: "s3-keys", Key: StaticAccessKeyIDKey}}}}
 	for name, c := range map[string]struct {
 		ctx    context.Context
 		req    *credproviderv1.FetchAWSCredentialsRequest
@@ -376,15 +385,14 @@ func TestAWSChecks(t *testing.T) {
 		"egress elsewhere":       {peerCtx("team", GatewayServiceAccount), roleReq(directID, "build-7", directUID, roleARN), codes.Unauthenticated, credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY},
 		"gateway, other domain":  {peerCtxID(spiffeid.MustComponent("other.td", installN, GatewayServiceAccount).URL()), roleReq(directID, "build-7", directUID, roleARN), codes.Unauthenticated, credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY},
 		"bad caller, bad req":    {peerCtx(team, "intruder"), &credproviderv1.FetchAWSCredentialsRequest{}, codes.Unauthenticated, credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY},
-		"no reference":           {f.gw, &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: directID}, codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
-		"empty reference":        {f.gw, &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: directID, Reference: &credproviderv1.CredentialReference{}}, codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
-		"secret_key kind":        {f.gw, secretKeyRef, codes.InvalidArgument, credproviderv1.FailureReason_REFERENCE_UNSUPPORTED},
+		"no URI":                 {f.gw, &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: directID}, codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
+		"malformed URI":          {f.gw, &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: directID, Uri: credentialuri.AWSRole(roleARN) + "?x"}, codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
+		"a k8s URI":              {f.gw, staticReq(directID, team, "s3-keys"), codes.InvalidArgument, credproviderv1.FailureReason_REFERENCE_UNSUPPORTED},
+		"not role/":              {f.gw, &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: directID, SandboxName: "build-7", SandboxUid: directUID, Uri: "boxe-secret://aws.boxe.dev/user/" + roleARN}, codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
 		"not a role ARN":         {f.gw, roleReq(directID, "build-7", directUID, "arn:aws:iam::000000000000:user/bob"), codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
 		"ARN short account":      {f.gw, roleReq(directID, "build-7", directUID, "arn:aws:iam::0000:role/r"), codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
 		"ARN role name too long": {f.gw, roleReq(directID, "build-7", directUID, "arn:aws:iam::000000000000:role/"+long), codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
 		"empty ARN":              {f.gw, roleReq(directID, "build-7", directUID, ""), codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
-		"static bad namespace":   {f.gw, staticReq(directID, "Research", "s3-keys"), codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
-		"static bad name":        {f.gw, staticReq(directID, team, "S3_keys"), codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
 		"component SPIFFE ID":    {f.gw, roleReq("spiffe://boxe.local/ns/boxe-system/sa/boxe-egress", "build-7", directUID, roleARN), codes.InvalidArgument, credproviderv1.FailureReason_SANDBOX_ID_INVALID},
 		"other trust domain":     {f.gw, roleReq("spiffe://evil.td/ns/research/direct/build-7", "build-7", directUID, roleARN), codes.InvalidArgument, credproviderv1.FailureReason_SANDBOX_ID_INVALID},
 		"no sandbox name":        {f.gw, roleReq(directID, "", directUID, roleARN), codes.InvalidArgument, credproviderv1.FailureReason_SANDBOX_ID_INVALID},
@@ -395,25 +403,28 @@ func TestAWSChecks(t *testing.T) {
 		"Sandbox not live":       {f.gw, roleReq("spiffe://boxe.local/ns/research/direct/gone", "gone", "uid-gone", roleARN), codes.FailedPrecondition, credproviderv1.FailureReason_SANDBOX_NOT_ELIGIBLE},
 	} {
 		t.Run(name, func(t *testing.T) {
-			mints, sts, reads := f.minter.n(), f.sts.count(), secretReads(f.client)
+			mints, sts := f.minter.n(), f.sts.count()
 			_, err := f.srv.FetchAWSCredentials(c.ctx, c.req)
 			assertAWSRefused(t, err, c.code, c.reason)
 			// Nothing is minted, exchanged or read before the checks that
 			// precede those steps pass.
 			if c.reason != credproviderv1.FailureReason_ROLE_DENIED && c.reason != credproviderv1.FailureReason_SANDBOX_NOT_ELIGIBLE {
-				if f.minter.n() != mints || f.sts.count() != sts || secretReads(f.client) != reads {
-					t.Fatalf("minted, called STS or read a Secret before refusing")
+				if f.minter.n() != mints || f.sts.count() != sts {
+					t.Fatalf("minted or called STS before refusing")
 				}
 			}
 		})
 	}
-	// FetchCredential is refused on the aws provider, caller first.
-	_, err := f.srv.FetchCredential(peerCtx(team, "intruder"), req(alice, team, "s3-keys", StaticAccessKeyIDKey))
+	// FetchSecret is refused on the aws provider, caller first.
+	mints, sts := f.minter.n(), f.sts.count()
+	_, err := f.srv.FetchSecret(peerCtx(team, "intruder"), req(alice, team, "s3-keys", StaticAccessKeyIDKey))
 	assertRefused(t, err, codes.Unauthenticated, credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY)
-	_, err = f.srv.FetchCredential(f.gw, req(alice, team, "s3-keys", StaticAccessKeyIDKey))
+	_, err = f.srv.FetchSecret(f.gw, req(alice, team, "s3-keys", StaticAccessKeyIDKey))
 	assertRefused(t, err, codes.InvalidArgument, credproviderv1.FailureReason_REFERENCE_UNSUPPORTED)
-	if secretReads(f.client) != 0 {
-		t.Fatal("FetchCredential read a Secret")
+	_, err = f.srv.FetchSecret(f.gw, &credproviderv1.FetchSecretRequest{SandboxSpiffeId: alice, Uri: credentialuri.AWSRole(roleARN)})
+	assertRefused(t, err, codes.InvalidArgument, credproviderv1.FailureReason_REFERENCE_UNSUPPORTED)
+	if f.minter.n() != mints || f.sts.count() != sts {
+		t.Fatal("FetchSecret minted or called STS")
 	}
 	// HTTP mapping: caller refusal is a deployment fault.
 	_, err = f.srv.FetchAWSCredentials(peerCtx(installN, "boxe-node"), roleReq(directID, "build-7", directUID, roleARN))
@@ -422,20 +433,27 @@ func TestAWSChecks(t *testing.T) {
 	}
 }
 
-// The k8s provider refuses FetchAWSCredentials, caller first.
-func TestK8sRefusesAWS(t *testing.T) {
-	srv, err := NewK8sServer(td, installN, fake.NewClientset(), slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = srv.FetchAWSCredentials(peerCtx(team, "intruder"), roleReq(directID, "build-7", directUID, roleARN))
+// The k8s provider refuses an aws.boxe.dev URI on FetchAWSCredentials,
+// caller first, reading nothing (each provider serves its own URIs, D93).
+func TestK8sRefusesAWSRole(t *testing.T) {
+	srv, c := newStatic(t, &syncBuffer{})
+	_, err := srv.FetchAWSCredentials(peerCtx(team, "intruder"), roleReq(directID, "build-7", directUID, roleARN))
 	assertAWSRefused(t, err, codes.Unauthenticated, credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY)
 	_, err = srv.FetchAWSCredentials(peerCtx(installN, GatewayServiceAccount), roleReq(directID, "build-7", directUID, roleARN))
 	assertAWSRefused(t, err, codes.InvalidArgument, credproviderv1.FailureReason_REFERENCE_UNSUPPORTED)
+	// A three-segment k8s URI is a Secret key, not static keys.
+	_, err = srv.FetchAWSCredentials(peerCtx(installN, GatewayServiceAccount), &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: directID, Uri: credentialuri.K8s(team, "s3-keys", "x")})
+	assertAWSRefused(t, err, codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID)
+	if secretReads(c) != 0 {
+		t.Fatal("read a Secret")
+	}
 }
 
+// TestAWSStatic: static AWS keys (P3.3's rules, served by the k8s provider
+// since P5.9, D93).
 func TestAWSStatic(t *testing.T) {
-	f := newAWSFixture(t,
+	gw := peerCtx(installN, GatewayServiceAccount)
+	srv, client := newStatic(t, &syncBuffer{},
 		secret(team, "s3-keys", true, map[string]string{StaticAccessKeyIDKey: staticKey, StaticSecretAccessKeyKey: staticSec}),
 		secret(team, "not-offered", false, map[string]string{StaticAccessKeyIDKey: staticKey, StaticSecretAccessKeyKey: staticSec}),
 		secret(team, "no-secret", true, map[string]string{StaticAccessKeyIDKey: staticKey}),
@@ -445,7 +463,7 @@ func TestAWSStatic(t *testing.T) {
 		secret(team, "bad-id", true, map[string]string{StaticAccessKeyIDKey: "AKIA/x", StaticSecretAccessKeyKey: staticSec}),
 		secret("other-team", "s3-keys", true, map[string]string{StaticAccessKeyIDKey: "AKIAOTHER", StaticSecretAccessKeyKey: "other"}),
 	)
-	resp, err := f.srv.FetchAWSCredentials(f.gw, staticReq(directID, team, "s3-keys"))
+	resp, err := srv.FetchAWSCredentials(gw, staticReq(directID, team, "s3-keys"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,49 +471,57 @@ func TestAWSStatic(t *testing.T) {
 		t.Fatal("static response")
 	}
 	// Read afresh: a rotated Secret is served on the next call.
-	sec, _ := f.client.CoreV1().Secrets(team).Get(context.Background(), "s3-keys", metav1.GetOptions{})
+	sec, _ := client.CoreV1().Secrets(team).Get(context.Background(), "s3-keys", metav1.GetOptions{})
 	sec.Data[StaticSecretAccessKeyKey] = []byte("rotated-secret")
-	if _, err := f.client.CoreV1().Secrets(team).Update(context.Background(), sec, metav1.UpdateOptions{}); err != nil {
+	if _, err := client.CoreV1().Secrets(team).Update(context.Background(), sec, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	resp, err = f.srv.FetchAWSCredentials(f.gw, staticReq(alice, team, "s3-keys"))
+	resp, err = srv.FetchAWSCredentials(gw, staticReq(alice, team, "s3-keys"))
 	if err != nil || resp.SecretAccessKey != "rotated-secret" {
 		t.Fatalf("rotated Secret not served: %v", err)
-	}
-	if f.minter.n() != 0 || f.sts.count() != 0 {
-		t.Fatal("static mode minted a token or called STS")
 	}
 	for name, c := range map[string]struct {
 		req    *credproviderv1.FetchAWSCredentialsRequest
 		code   codes.Code
 		reason credproviderv1.FailureReason
 	}{
-		"other namespace's Secret": {staticReq(directID, "other-team", "s3-keys"), codes.PermissionDenied, credproviderv1.FailureReason_NAMESPACE_MISMATCH},
-		"other Sandbox's Secret":   {staticReq("spiffe://boxe.local/ns/other-team/direct/bob-box", team, "s3-keys"), codes.PermissionDenied, credproviderv1.FailureReason_NAMESPACE_MISMATCH},
-		"missing Secret":           {staticReq(directID, team, "nope"), codes.NotFound, credproviderv1.FailureReason_SECRET_NOT_FOUND},
-		"unlabelled Secret":        {staticReq(directID, team, "not-offered"), codes.PermissionDenied, credproviderv1.FailureReason_SECRET_NOT_ENABLED},
-		"no secret key":            {staticReq(directID, team, "no-secret"), codes.NotFound, credproviderv1.FailureReason_KEY_NOT_FOUND},
-		"no access key ID":         {staticReq(directID, team, "no-id"), codes.NotFound, credproviderv1.FailureReason_KEY_NOT_FOUND},
-		"trailing newline":         {staticReq(directID, team, "newline"), codes.FailedPrecondition, credproviderv1.FailureReason_VALUE_INVALID},
-		"empty value":              {staticReq(directID, team, "empty"), codes.FailedPrecondition, credproviderv1.FailureReason_VALUE_EMPTY},
-		"bad access key ID":        {staticReq(directID, team, "bad-id"), codes.FailedPrecondition, credproviderv1.FailureReason_VALUE_INVALID},
+		"ungranted namespace": {staticReq(directID, "other-team", "s3-keys"), codes.PermissionDenied, credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED},
+		"ungranted Sandbox":   {staticReq("spiffe://boxe.local/ns/other-team/direct/bob-box", team, "s3-keys"), codes.PermissionDenied, credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED},
+		"bad namespace":       {staticReq(directID, "Research", "s3-keys"), codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
+		"bad name":            {staticReq(directID, team, "S3_keys"), codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
+		"another caller":      {staticReq(directID, team, "s3-keys"), codes.Unauthenticated, credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY},
+		"missing Secret":      {staticReq(directID, team, "nope"), codes.NotFound, credproviderv1.FailureReason_SECRET_NOT_FOUND},
+		"unlabelled Secret":   {staticReq(directID, team, "not-offered"), codes.PermissionDenied, credproviderv1.FailureReason_SECRET_NOT_ENABLED},
+		"no secret key":       {staticReq(directID, team, "no-secret"), codes.NotFound, credproviderv1.FailureReason_KEY_NOT_FOUND},
+		"no access key ID":    {staticReq(directID, team, "no-id"), codes.NotFound, credproviderv1.FailureReason_KEY_NOT_FOUND},
+		"trailing newline":    {staticReq(directID, team, "newline"), codes.FailedPrecondition, credproviderv1.FailureReason_VALUE_INVALID},
+		"empty value":         {staticReq(directID, team, "empty"), codes.FailedPrecondition, credproviderv1.FailureReason_VALUE_EMPTY},
+		"bad access key ID":   {staticReq(directID, team, "bad-id"), codes.FailedPrecondition, credproviderv1.FailureReason_VALUE_INVALID},
 	} {
 		t.Run(name, func(t *testing.T) {
-			reads := secretReads(f.client)
-			_, err := f.srv.FetchAWSCredentials(f.gw, c.req)
-			assertAWSRefused(t, err, c.code, c.reason)
-			if c.reason == credproviderv1.FailureReason_NAMESPACE_MISMATCH && secretReads(f.client) != reads {
-				t.Fatal("read a Secret across the Team boundary")
+			reads := secretReads(client)
+			ctx := gw
+			if c.reason == credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY {
+				ctx = peerCtx(installN, AWSServiceAccount)
 			}
-			if HTTPStatus(err) != 403 {
+			_, err := srv.FetchAWSCredentials(ctx, c.req)
+			assertAWSRefused(t, err, c.code, c.reason)
+			if c.code != codes.NotFound && c.code != codes.FailedPrecondition && c.reason != credproviderv1.FailureReason_SECRET_NOT_ENABLED && secretReads(client) != reads {
+				t.Fatal("read a Secret before refusing")
+			}
+			if want := 403; c.code == codes.Unauthenticated {
+				if HTTPStatus(err) != 503 {
+					t.Fatalf("HTTPStatus %d", HTTPStatus(err))
+				}
+			} else if HTTPStatus(err) != want {
 				t.Fatalf("HTTPStatus %d", HTTPStatus(err))
 			}
 		})
 	}
-	f.client.PrependReactor("get", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+	client.PrependReactor("get", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, errors.New("connection refused")
 	})
-	_, err = f.srv.FetchAWSCredentials(f.gw, staticReq(directID, team, "s3-keys"))
+	_, err = srv.FetchAWSCredentials(gw, staticReq(directID, team, "s3-keys"))
 	assertAWSRefused(t, err, codes.Unavailable, credproviderv1.FailureReason_DEPENDENCY_UNAVAILABLE)
 }
 
@@ -578,12 +604,17 @@ func TestAWSSingleFlight(t *testing.T) {
 // Neither the logs nor any error carry a credential or the Sandbox Token,
 // and no way of printing AWSCredentials shows its fields.
 func TestAWSRedaction(t *testing.T) {
-	f := newAWSFixture(t,
+	f := newAWSFixture(t)
+	static, _ := newStatic(t, f.logs,
 		secret(team, "s3-keys", true, map[string]string{StaticAccessKeyIDKey: staticKey, StaticSecretAccessKeyKey: staticSec}),
 		secret(team, "newline", true, map[string]string{StaticAccessKeyIDKey: staticKey, StaticSecretAccessKeyKey: staticSec + "\n"}))
 	var errs []string
 	call := func(r *credproviderv1.FetchAWSCredentialsRequest) {
-		if _, err := f.srv.FetchAWSCredentials(f.gw, r); err != nil {
+		srv := credproviderv1.CredentialProviderServiceServer(f.srv)
+		if strings.HasPrefix(r.Uri, "boxe-secret://k8s.boxe.dev/") {
+			srv = static
+		}
+		if _, err := srv.FetchAWSCredentials(f.gw, r); err != nil {
 			errs = append(errs, err.Error(), fmt.Sprintf("%+v", status.Convert(err).Proto()))
 		}
 	}
@@ -636,13 +667,14 @@ func TestAWSRedaction(t *testing.T) {
 // '_' and '-', as S3-compatible stores issue them (D37).
 func TestAWSDecisionsD36D37(t *testing.T) {
 	long := strings.Repeat("c", 70)
-	f := newAWSFixture(t,
+	f := newAWSFixture(t)
+	static, _ := newStatic(t, f.logs,
 		secret(team, "s3-underscore", true, map[string]string{StaticAccessKeyIDKey: "tid_AKIA-store_1", StaticSecretAccessKeyKey: staticSec}))
 	claimed := "spiffe://boxe.local/ns/" + team + "/sandbox/" + long
 	f.minter.set(team, "coding-x9", "uid-coding-x9", claimed)
 	_, err := f.srv.FetchAWSCredentials(f.gw, roleReq(claimed, "coding-x9", "uid-coding-x9", roleARN))
 	assertAWSRefused(t, err, codes.FailedPrecondition, credproviderv1.FailureReason_SESSION_NAME_INVALID)
-	resp, err := f.srv.FetchAWSCredentials(f.gw, staticReq(directID, team, "s3-underscore"))
+	resp, err := static.FetchAWSCredentials(f.gw, staticReq(directID, team, "s3-underscore"))
 	if err != nil || resp.AccessKeyId != "tid_AKIA-store_1" {
 		t.Fatalf("static key ID with '_' and '-': %v, %v", resp, err)
 	}

@@ -33,5 +33,5 @@ spec:
         paths: [/v1/review]
       - methods: [GET]
         paths: [/healthz]
-      credential:
+      effects:
         sandboxToken: {audience: boxe-ingress}

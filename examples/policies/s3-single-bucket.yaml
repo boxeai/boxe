@@ -1,7 +1,8 @@
 # Cookbook: one S3 bucket, as a per-Team IAM role
 # (docs/policy-cookbook.md#one-s3-bucket). The Guest's AWS SDK signs with
 # Placeholder keys; the gateway strips that signature and re-signs as the
-# role, with credentials boxe-credprovider-aws gets by AssumeRoleWithWebIdentity
+# role named by the URI boxe-secret://aws.boxe.dev/role/<role ARN> (D93),
+# with credentials boxe-credprovider-aws gets by AssumeRoleWithWebIdentity
 # with the Sandbox's own Sandbox Token (docs/architecture.md section 6).
 #
 # What decides access, in order:
@@ -35,13 +36,13 @@ spec:
       hosts: [research-data.s3.eu-west-1.amazonaws.com]
       routes:
       - methods: [GET, HEAD, PUT, POST, DELETE]
-      credential:
-        awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/research-sandbox"}
+      effects:
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox"}
   # Path-style: the bucket is the first path segment.
   - https:
       hosts: [s3.eu-west-1.amazonaws.com]
       routes:
       - methods: [GET, HEAD, PUT, POST, DELETE]
         paths: [/research-data, /research-data/, /research-data/**]
-      credential:
-        awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/research-sandbox"}
+      effects:
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox"}

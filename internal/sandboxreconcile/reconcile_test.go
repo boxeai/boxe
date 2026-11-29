@@ -329,8 +329,8 @@ func TestReady(t *testing.T) {
 	yes := true
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: sbxName, UID: podUID,
-			Labels:      map[string]string{"boxe.dev/profile": "coding", sandboxbinding.LabelClaimUID: claimUID},
-			Annotations: map[string]string{sandboxbinding.AnnotationClaimName: name, AnnotationCreator: "alice"},
+			Labels:          map[string]string{"boxe.dev/profile": "coding", sandboxbinding.LabelClaimUID: claimUID},
+			Annotations:     map[string]string{sandboxbinding.AnnotationClaimName: name, AnnotationCreator: "alice"},
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: sbxName, UID: sbxUID, Controller: &yes}}},
 		Spec:   corev1.PodSpec{NodeName: "boxe-worker", Containers: []corev1.Container{{Name: "main", Ports: []corev1.ContainerPort{{ContainerPort: 8080}}}}},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.0.0.5"},

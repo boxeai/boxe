@@ -1,20 +1,17 @@
-// Command boxe-credprovider-aws is the AWS Credential Provider:
-// FetchAWSCredentials, to docs/contracts/credential-provider.md. It serves
-// the Egress Gateway, and nobody else, AWS credentials for one Sandbox:
+// Command boxe-credprovider-aws is the AWS Credential Provider, registered
+// as aws.boxe.dev: FetchAWSCredentials, to
+// docs/contracts/credential-provider.md. It serves the Egress Gateway, and
+// nobody else, AWS credentials for one Sandbox: for a URI
+// boxe-secret://aws.boxe.dev/role/<role ARN>, it mints a Sandbox Token
+// (audience sts.amazonaws.com) from boxe-identity and exchanges it with STS
+// AssumeRoleWithWebIdentity, the identity name as the session name. The
+// role's trust policy decides which Sandboxes may assume it. Credentials are
+// cached in memory per (Sandbox UID, role ARN) and refreshed before they
+// expire. It reads no Kubernetes object: static keys are served by
+// boxe-credprovider-k8s (D93).
 //
-//   - for an aws_role reference, it mints a Sandbox Token (audience
-//     sts.amazonaws.com) from boxe-identity and exchanges it with STS
-//     AssumeRoleWithWebIdentity, the Sandbox name as the session name. The
-//     role's trust policy decides which Sandboxes may assume it. Credentials
-//     are cached in memory per (Sandbox UID, role ARN) and refreshed before
-//     they expire;
-//
-//   - for an aws_static_key reference, it reads AWS_ACCESS_KEY_ID and
-//     AWS_SECRET_ACCESS_KEY from a Secret labelled boxe.dev/credential=true
-//     in the Sandbox's own namespace, afresh on every call.
-//
-//     boxe-credprovider-aws run      serve gRPC with mTLS on the component certificate
-//     boxe-credprovider-aws version
+//	boxe-credprovider-aws run      serve gRPC with mTLS on the component certificate
+//	boxe-credprovider-aws version
 //
 // Credentials and tokens are never logged: only references, identities and
 // outcomes.
@@ -36,9 +33,6 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 
 	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
 	identityv1 "github.com/samueltorres/boxe/api/proto/boxe/identity/v1"
@@ -82,7 +76,6 @@ func run(ctx context.Context, args []string) error {
 	if ns == "" {
 		ns = "boxe-system"
 	}
-	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file; empty means in-cluster")
 	namespace := fs.String("namespace", ns, "install namespace: of the Egress Gateway's and boxe-identity's SPIFFE IDs")
 	trustDomain := fs.String("trust-domain", "boxe.local", "SPIFFE trust domain")
 	listen := fs.String("listen", ":9443", "gRPC listen address")
@@ -103,20 +96,6 @@ func run(ctx context.Context, args []string) error {
 		*identityAddr = "boxe-identity." + *namespace + ".svc:9443"
 	}
 
-	var cfg *rest.Config
-	var err error
-	if *kubeconfig == "" {
-		cfg, err = rest.InClusterConfig()
-	} else {
-		cfg, err = clientcmd.BuildConfigFromFlags("", *kubeconfig)
-	}
-	if err != nil {
-		return err
-	}
-	cs, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		return err
-	}
 	src, err := tlsconfig.NewSource(*cred, *trust, tlsconfig.WithOnRotate(func(leaf *x509.Certificate) {
 		id, _ := spiffeid.FromCertificate(leaf)
 		slog.Info("component certificate loaded", "id", id.String(), "serial", leaf.SerialNumber.Text(16),
@@ -139,7 +118,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	srv, err := credprovider.NewAWSServer(*trustDomain, *namespace, cs, identityv1.NewIdentityServiceClient(idConn), sts,
+	srv, err := credprovider.NewAWSServer(*trustDomain, *namespace, identityv1.NewIdentityServiceClient(idConn), sts,
 		credprovider.AWSConfig{TokenLifetime: *tokenLifetime, RefreshBefore: *refreshBefore}, slog.Default())
 	if err != nil {
 		return err

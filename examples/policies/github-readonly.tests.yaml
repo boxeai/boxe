@@ -11,7 +11,7 @@ tests:
   allow:
   - request: GET https://api.github.com/repos/acme/widget
     template: /repos/acme/*
-    credential: github-readonly[token]
+    credential: authorization=boxe-secret://k8s.boxe.dev/research/github-readonly/token
   - GET https://api.github.com/repos/acme/widget/pulls?state=open
   - GET https://api.github.com/repos/acme/widget/pulls/42/files
   - GET https://api.github.com/repos/Acme/Widget/issues/7

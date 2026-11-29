@@ -8,17 +8,19 @@
 // and checks, against the real API server and real component certificates:
 //
 //   - a stand-in for the Egress Gateway (service account boxe-egress) is
-//     served a labelled Secret key for a Sandbox of the Secret's namespace;
+//     served a labelled Secret key (by URI, FetchSecret) for a Sandbox whose
+//     namespace the grant table grants the Secret's (D91);
 //   - another component (intruder) is refused as not the gateway;
 //   - a Sandbox of one namespace is refused another namespace's Secret, both
-//     ways;
+//     ways, before any read (NAMESPACE_NOT_GRANTED), and its own namespace
+//     once its grant is removed, live, without a provider restart;
 //   - missing Secret, missing key, empty value, control characters and an
 //     unlabelled Secret each get their own reason;
 //   - a rotated Secret is served on the next call, with no provider restart;
-//   - of every service account in boxe-system, only the provider (and
-//     boxe-credprovider-aws, for static keys) can read a Team Secret, and
-//     only get, not list or watch; the gateway, which was just served the
-//     value through the provider, cannot read it.
+//   - of every service account in boxe-system, only the provider can read a
+//     Team Secret (boxe-credprovider-aws no longer can: static keys are this
+//     provider's since P5.9), and only get, not list or watch; the gateway,
+//     which was just served the value through the provider, cannot read it.
 //
 // Namespaces boxe-e2e-cred and boxe-e2e-cred-other are deleted afterwards
 // (BOXE_E2E_KEEP=1 keeps them).
@@ -165,6 +167,9 @@ func TestCredentialProvider(t *testing.T) {
 	cpKubectl(t, "-n", cpInstallNS, "wait", "pod/"+cpGateway, "pod/"+cpIntruder, "--for=condition=Ready", "--timeout=120s")
 	cpKubectl(t, "-n", cpNS, "wait", "pod/intruder", "--for=condition=Ready", "--timeout=120s")
 
+	// D91: each Sandbox namespace its own, nothing more.
+	e2eGrant(t, cpNS, cpNS)
+	e2eGrant(t, cpOtherNS, cpOtherNS)
 	gw := func(sandbox, ns, name, key string) cpResult {
 		return cpFetch(t, cpInstallNS, cpGateway, sandbox, ns, name, key)
 	}
@@ -181,7 +186,7 @@ func TestCredentialProvider(t *testing.T) {
 		time.Sleep(3 * time.Second)
 	}
 
-	t.Run("gateway is served its Sandbox's own Secret", func(t *testing.T) {
+	t.Run("gateway is served a Secret of a granted namespace", func(t *testing.T) {
 		cpServed(t, gw(cpSandbox, cpNS, "anthropic", "api-key"), "e2e-first-value")
 		cpServed(t, gw(cpOtherSbx, cpOtherNS, "anthropic", "api-key"), "e2e-other-team")
 	})
@@ -195,9 +200,26 @@ func TestCredentialProvider(t *testing.T) {
 	t.Run("RPC: a labelled pod that is not the gateway is refused", func(t *testing.T) {
 		cpRefused(t, cpFetch(t, cpInstallNS, cpIntruder, cpSandbox, cpNS, "anthropic", "api-key"), "Unauthenticated", "CALLER_NOT_EGRESS_GATEWAY", 503)
 	})
-	t.Run("Secret in another Sandbox's namespace", func(t *testing.T) {
-		cpRefused(t, gw(cpSandbox, cpOtherNS, "anthropic", "api-key"), "PermissionDenied", "NAMESPACE_MISMATCH", 403)
-		cpRefused(t, gw(cpOtherSbx, cpNS, "anthropic", "api-key"), "PermissionDenied", "NAMESPACE_MISMATCH", 403)
+	t.Run("Secret in an ungranted namespace", func(t *testing.T) {
+		cpRefused(t, gw(cpSandbox, cpOtherNS, "anthropic", "api-key"), "PermissionDenied", "NAMESPACE_NOT_GRANTED", 403)
+		cpRefused(t, gw(cpOtherSbx, cpNS, "anthropic", "api-key"), "PermissionDenied", "NAMESPACE_NOT_GRANTED", 403)
+	})
+	t.Run("a URI the provider cannot serve", func(t *testing.T) {
+		for uri, reason := range map[string]string{
+			"boxe-secret://vault.example.com/" + cpNS + "/anthropic/api-key": "REFERENCE_UNSUPPORTED",
+			"boxe-secret://k8s.boxe.dev/" + cpNS + "/anthropic":              "REQUEST_INVALID",
+			"boxe-secret://k8s.boxe.dev/" + cpNS + "/anthropic/api-key?x":    "REQUEST_INVALID",
+		} {
+			out := cpKubectl(t, "-n", cpInstallNS, "exec", cpGateway, "--", "/app", "call", "--sandbox="+cpSandbox, "--uri="+uri)
+			var r cpResult
+			if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &r); err != nil {
+				t.Fatal(err)
+			}
+			cpRefused(t, r, "InvalidArgument", reason, 403)
+			if r.Metadata["uri"] != uri || len(r.Metadata) != 1 {
+				t.Errorf("ErrorInfo metadata %v, want exactly the URI", r.Metadata)
+			}
+		}
 	})
 	for name, c := range map[string]struct{ secret, key, code, reason string }{
 		"missing Secret":    {"nope", "api-key", "NotFound", "SECRET_NOT_FOUND"},
@@ -212,11 +234,21 @@ func TestCredentialProvider(t *testing.T) {
 		})
 	}
 
-	t.Run("rotated Secret is served without restart", func(t *testing.T) {
+	t.Run("rotated Secret and a revoked grant apply without restart", func(t *testing.T) {
 		cpKubectl(t, "-n", cpNS, "patch", "secret", "anthropic", "--type=merge", "-p", `{"stringData":{"api-key":"e2e-rotated-value"}}`)
 		// Both replicas, so ask several times.
 		for range 4 {
 			cpServed(t, gw(cpSandbox, cpNS, "anthropic", "api-key"), "e2e-rotated-value")
+		}
+		// The grant table is watched (D91): revoking other-team's grant of
+		// its own namespace refuses it at once, on both replicas.
+		e2eRevoke(t, cpOtherNS)
+		for range 4 {
+			cpRefused(t, gw(cpOtherSbx, cpOtherNS, "anthropic", "api-key"), "PermissionDenied", "NAMESPACE_NOT_GRANTED", 403)
+		}
+		e2eRegrant(t, cpOtherNS, cpOtherNS)
+		for range 4 {
+			cpServed(t, gw(cpOtherSbx, cpOtherNS, "anthropic", "api-key"), "e2e-other-team")
 		}
 		if after := cpProviderPods(t); after != podsBefore {
 			t.Fatalf("provider pods changed:\nbefore %s\nafter  %s", podsBefore, after)
@@ -241,8 +273,9 @@ func TestCredentialProvider(t *testing.T) {
 		for _, sa := range sas {
 			for _, verb := range []string{"get", "list", "watch"} {
 				for _, ns := range []string{cpNS, cpOtherNS} {
-					// boxe-credprovider-aws reads static AWS keys by the same rules (P3.3).
-					want := (sa == cpProvider || sa == "boxe-credprovider-aws") && verb == "get"
+					// Since P5.9 static AWS keys are this provider's (D93):
+					// boxe-credprovider-aws reads no Secret.
+					want := sa == cpProvider && verb == "get"
 					if got := can(sa, verb, ns); got != want {
 						t.Errorf("%s can %s secrets in %s: %v, want %v", sa, verb, ns, got, want)
 					}
@@ -268,7 +301,7 @@ func TestCredentialProvider(t *testing.T) {
 			t.Errorf("provider log contains the value %q", v)
 		}
 	}
-	if !strings.Contains(logs, `"reason":"NAMESPACE_MISMATCH"`) || !strings.Contains(logs, `"served credential"`) {
+	if !strings.Contains(logs, `"reason":"NAMESPACE_NOT_GRANTED"`) || !strings.Contains(logs, `"served credential"`) {
 		t.Errorf("provider log lacks the decisions:\n%s", logs)
 	}
 }

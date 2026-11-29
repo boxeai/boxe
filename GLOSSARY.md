@@ -45,10 +45,14 @@ A worthless credential value the Guest sends where a real one belongs, which the
 _Avoid_: Phantom credential, dummy key
 
 **Credential Provider**:
-A service that turns a secret reference plus a Sandbox identity into a real credential for the Egress Gateway. A policy may only reference secrets owned by its own Team. Registered by a cluster-scoped `CredentialProvider` object (ADR 0008, from P8.3).
+A service that turns a credential URI (`boxe-secret://<provider>/<path>`) plus a Sandbox identity into a real credential for the Egress Gateway, registered with the install under the URI's host. It decides by its own default-deny policy whether the Sandbox may have the credential; for Kubernetes Secrets, a Credential Grant and the Secret's opt-in label. Registered in `boxe-install` today; by a cluster-scoped `CredentialProvider` object from P8.3 (ADR 0008).
+
+**Credential URI**:
+How an Egress Policy names a credential: `boxe-secret://<provider>/<path>`. The host picks the registered Credential Provider, which alone interprets the path.
+_Avoid_: Secret reference, secretRef
 
 **Credential Grant**:
-An admin's grant letting the Sandboxes of one Team read the labelled Secrets of named Teams through the `k8s` Credential Provider. Nothing is granted by default.
+An admin's grant letting the Sandboxes of one Team read the labelled Secrets of named Teams through the `k8s` Credential Provider. Nothing is granted by default, not even a Team's own namespace. Today a key of ConfigMap `boxe-system/boxe-credprovider-k8s-grants` (D91).
 _Avoid_: Binding, permission
 
 ### Ingress

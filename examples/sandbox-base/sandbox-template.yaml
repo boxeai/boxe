@@ -63,7 +63,7 @@ spec:
         - {name: CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE, value: /etc/boxe/trust/ca-bundle.pem}
         # AWS (P3.4): Placeholder keys, so AWS SDKs and the CLI sign their
         # requests; the gateway strips that signature and re-signs with
-        # short-lived credentials for this Sandbox on hosts an awsSigV4 rule
+        # short-lived credentials for this Sandbox on hosts a resignAwsSigV4 rule
         # names (aws-egress-policy.yaml). They are not credentials: AWS
         # refuses them anywhere else. Never test/test (simulators accept it).
         # Set the region the rules' regional hostnames name: the gateway
