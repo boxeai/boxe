@@ -50,6 +50,22 @@ var specFields = map[string]specField{
 	"spec.rules[].https.routes[].methods":              {2, false},
 	"spec.rules[].https.routes[].paths":                {2, true},
 	"spec.rules[].https.routes[].caseInsensitive":      {2, false},
+	// absent: rules that disagree on a credential stop conflicting (D51)
+	"spec.rules[].http.credential":                        {3, true},
+	"spec.rules[].http.credential.header":                 {3, false},
+	"spec.rules[].http.credential.header.name":            {3, false},
+	"spec.rules[].http.credential.header.prefix":          {3, false},
+	"spec.rules[].http.credential.header.secretRef":       {3, false},
+	"spec.rules[].http.credential.header.secretRef.name":  {3, false},
+	"spec.rules[].http.credential.header.secretRef.key":   {3, false},
+	"spec.rules[].http.allowCleartextCredential":          {3, false}, // absent: a credential is refused
+	"spec.rules[].https.credential":                       {3, true},
+	"spec.rules[].https.credential.header":                {3, false},
+	"spec.rules[].https.credential.header.name":           {3, false},
+	"spec.rules[].https.credential.header.prefix":         {3, false},
+	"spec.rules[].https.credential.header.secretRef":      {3, false},
+	"spec.rules[].https.credential.header.secretRef.name": {3, false},
+	"spec.rules[].https.credential.header.secretRef.key":  {3, false},
 }
 
 func crdSpecFields(t *testing.T) (fields []string, annotation string) {

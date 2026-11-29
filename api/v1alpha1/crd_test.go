@@ -90,6 +90,45 @@ rules: [{https: {hosts: [a.example.com]}}]`},
 		{name: "port zero", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], ports: [0]}}]}`, reject: "should be greater than or equal to 1"},
 		{name: "port too large", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], ports: [65536]}}]}`, reject: "should be less than or equal to 65535"},
 		{name: "duplicate host", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b, a.b]}}]}`, reject: "Duplicate value"},
+
+		// Credentials (P2.4).
+		{name: "header credential", spec: `
+sandboxSelector: {}
+rules:
+- https:
+    hosts: [api.github.com]
+    credential: {header: {name: Authorization, prefix: "Bearer ", secretRef: {name: github-readonly, key: token}}}
+- https:
+    hosts: [api.anthropic.com]
+    credential: {header: {name: x-api-key, secretRef: {name: anthropic, key: api-key}}}`},
+		{name: "http credential with opt-in", spec: `
+sandboxSelector: {}
+rules:
+- http:
+    hosts: [plain.example.com]
+    allowCleartextCredential: true
+    credential: {header: {name: x-api-key, secretRef: {name: s, key: k}}}`},
+		{name: "http credential without opt-in", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], credential: {header: {name: x-api-key, secretRef: {name: s, key: k}}}}}]}`,
+			reject: "set allowCleartextCredential: true"},
+		{name: "http credential with opt-in false", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], allowCleartextCredential: false, credential: {header: {name: x-api-key, secretRef: {name: s, key: k}}}}}]}`,
+			reject: "set allowCleartextCredential: true"},
+		{name: "empty credential", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {}}}]}`, reject: "exactly one of the fields in [header] must be set"},
+		{name: "credential on passthrough", spec: `{sandboxSelector: {}, rules: [{tlsPassthrough: {hosts: [a.b], ports: [443], credential: {header: {name: x, secretRef: {name: s, key: k}}}}}]}`,
+			reject: "unknown field"},
+		{name: "secretRef namespace", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: s, key: k, namespace: other}}}}}]}`,
+			reject: "unknown field"},
+		{name: "missing secretRef", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x}}}}]}`, reject: "secretRef: Required value"},
+		{name: "missing header name", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {secretRef: {name: s, key: k}}}}}]}`, reject: "name: Required value"},
+		{name: "header name with colon", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: ":authority", secretRef: {name: s, key: k}}}}}]}`, reject: "header.name"},
+		{name: "header name with space", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: "x key", secretRef: {name: s, key: k}}}}}]}`, reject: "header.name"},
+		{name: "prefix with LF", spec: "{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, prefix: \"Bearer\\n\", secretRef: {name: s, key: k}}}}}]}", reject: "header.prefix"},
+		{name: "prefix with CR", spec: "{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, prefix: \"a\\rb\", secretRef: {name: s, key: k}}}}}]}", reject: "header.prefix"},
+		{name: "prefix with tab", spec: "{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, prefix: \"a\\tb\", secretRef: {name: s, key: k}}}}}]}", reject: "header.prefix"},
+		{name: "prefix non-ASCII", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, prefix: "Bé ", secretRef: {name: s, key: k}}}}}]}`, reject: "header.prefix"},
+		{name: "prefix leading space", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, prefix: " Bearer", secretRef: {name: s, key: k}}}}}]}`, reject: "header.prefix"},
+		{name: "prefix too long", spec: fmt.Sprintf(`{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, prefix: %q, secretRef: {name: s, key: k}}}}}]}`, strings.Repeat("a", 1025)), reject: "header.prefix"},
+		{name: "bad secret name", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: Bad_Name, key: k}}}}}]}`, reject: "secretRef.name"},
+		{name: "bad secret key", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: s, key: "a/b"}}}}}]}`, reject: "secretRef.key"},
 	}
 	for _, host := range []string{
 		"", "Api.example.com", "example.com.", ".example.com", "example..com", "-a.example.com", "a-.example.com",
@@ -125,13 +164,13 @@ rules: [{https: {hosts: [a.example.com]}}]`},
 			obj.SetKind("EgressPolicy")
 			obj.SetNamespace("default")
 			obj.SetName(fmt.Sprintf("case-%d", i))
-			err := c.Create(ctx, obj)
+			err := c.Create(ctx, obj, client.FieldValidation("Strict"))
 			switch {
 			case tc.reject == "" && err != nil:
 				t.Fatalf("rejected: %v", err)
 			case tc.reject != "" && err == nil:
 				t.Fatalf("accepted, want rejection containing %q", tc.reject)
-			case tc.reject != "" && (!apierrors.IsInvalid(err) || !strings.Contains(err.Error(), tc.reject)):
+			case tc.reject != "" && (!(apierrors.IsInvalid(err) || apierrors.IsBadRequest(err)) || !strings.Contains(err.Error(), tc.reject)):
 				t.Fatalf("error = %v, want Invalid containing %q", err, tc.reject)
 			}
 		})
