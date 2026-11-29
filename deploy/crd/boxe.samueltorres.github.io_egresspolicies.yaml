@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    boxe.samueltorres.github.io/schema-revision: "2"
+    boxe.samueltorres.github.io/schema-revision: "3"
     controller-gen.kubebuilder.io/version: v0.23.0
   name: egresspolicies.boxe.samueltorres.github.io
 spec:
@@ -81,6 +81,79 @@ spec:
                       description: HTTP allows cleartext HTTP to the hosts; each request
                         is decided.
                       properties:
+                        allowCleartextCredential:
+                          description: |-
+                            AllowCleartextCredential accepts a Credential on this http rule, which
+                            the gateway then sends to the upstream without TLS. Without it a rule
+                            with a credential is refused.
+                          type: boolean
+                        credential:
+                          description: |-
+                            Credential is applied by the gateway to the requests this rule
+                            allows. See Credential.
+                          properties:
+                            header:
+                              description: Header replaces one request header with
+                                Prefix plus the secret.
+                              properties:
+                                name:
+                                  description: |-
+                                    Name is the header to overwrite, an HTTP field name, matched without
+                                    regard to case. Headers that frame or route the request (Host,
+                                    Content-Length, Transfer-Encoding, Connection, Upgrade and the like)
+                                    and the gateway's own (x-request-id, boxe-*, x-envoy-*) are refused.
+                                  maxLength: 256
+                                  minLength: 1
+                                  pattern: ^[!#$%&'*+.^_|~0-9A-Za-z-]+$
+                                  type: string
+                                  x-kubernetes-validations:
+                                  - message: this header frames or routes the request,
+                                      or belongs to the gateway, and cannot carry
+                                      a credential
+                                    rule: '!(self.lowerAscii() in [''host'', ''content-length'',
+                                      ''transfer-encoding'', ''connection'', ''keep-alive'',
+                                      ''proxy-connection'', ''proxy-authorization'',
+                                      ''te'', ''trailer'', ''upgrade'', ''expect'',
+                                      ''http2-settings'', ''x-request-id'']) && !self.lowerAscii().startsWith(''boxe-'')
+                                      && !self.lowerAscii().startsWith(''x-envoy-'')'
+                                prefix:
+                                  description: |-
+                                    Prefix is written before the secret, for example "Bearer ". Printable
+                                    ASCII and spaces only, with no leading space.
+                                  maxLength: 1024
+                                  pattern: ^([!-~][ -~]*)?$
+                                  type: string
+                                secretRef:
+                                  description: |-
+                                    SecretRef names the Secret key. The Secret is always in the policy's
+                                    own namespace, and is served only if it carries the label
+                                    boxe.dev/credential: "true".
+                                  properties:
+                                    key:
+                                      description: Key in the Secret's data.
+                                      maxLength: 253
+                                      minLength: 1
+                                      pattern: ^[-._a-zA-Z0-9]+$
+                                      type: string
+                                    name:
+                                      description: Name of the Secret.
+                                      maxLength: 253
+                                      minLength: 1
+                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                      type: string
+                                  required:
+                                  - key
+                                  - name
+                                  type: object
+                              required:
+                              - name
+                              - secretRef
+                              type: object
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one of the fields in [header] must be
+                              set
+                            rule: (has(self.header)?1:0) == 1
                         hosts:
                           description: Hosts the rule allows, as named by the request's
                             Host header.
@@ -193,11 +266,83 @@ spec:
                       required:
                       - hosts
                       type: object
+                      x-kubernetes-validations:
+                      - message: 'a credential on an http rule crosses cleartext:
+                          set allowCleartextCredential: true to accept that'
+                        rule: '!has(self.credential) || (has(self.allowCleartextCredential)
+                          && self.allowCleartextCredential)'
                     https:
                       description: |-
                         HTTPS allows TLS to the hosts. The gateway terminates TLS with a leaf
                         it mints for the server name and decides each request (Inspect).
                       properties:
+                        credential:
+                          description: |-
+                            Credential is applied by the gateway to the requests this rule
+                            allows. See Credential.
+                          properties:
+                            header:
+                              description: Header replaces one request header with
+                                Prefix plus the secret.
+                              properties:
+                                name:
+                                  description: |-
+                                    Name is the header to overwrite, an HTTP field name, matched without
+                                    regard to case. Headers that frame or route the request (Host,
+                                    Content-Length, Transfer-Encoding, Connection, Upgrade and the like)
+                                    and the gateway's own (x-request-id, boxe-*, x-envoy-*) are refused.
+                                  maxLength: 256
+                                  minLength: 1
+                                  pattern: ^[!#$%&'*+.^_|~0-9A-Za-z-]+$
+                                  type: string
+                                  x-kubernetes-validations:
+                                  - message: this header frames or routes the request,
+                                      or belongs to the gateway, and cannot carry
+                                      a credential
+                                    rule: '!(self.lowerAscii() in [''host'', ''content-length'',
+                                      ''transfer-encoding'', ''connection'', ''keep-alive'',
+                                      ''proxy-connection'', ''proxy-authorization'',
+                                      ''te'', ''trailer'', ''upgrade'', ''expect'',
+                                      ''http2-settings'', ''x-request-id'']) && !self.lowerAscii().startsWith(''boxe-'')
+                                      && !self.lowerAscii().startsWith(''x-envoy-'')'
+                                prefix:
+                                  description: |-
+                                    Prefix is written before the secret, for example "Bearer ". Printable
+                                    ASCII and spaces only, with no leading space.
+                                  maxLength: 1024
+                                  pattern: ^([!-~][ -~]*)?$
+                                  type: string
+                                secretRef:
+                                  description: |-
+                                    SecretRef names the Secret key. The Secret is always in the policy's
+                                    own namespace, and is served only if it carries the label
+                                    boxe.dev/credential: "true".
+                                  properties:
+                                    key:
+                                      description: Key in the Secret's data.
+                                      maxLength: 253
+                                      minLength: 1
+                                      pattern: ^[-._a-zA-Z0-9]+$
+                                      type: string
+                                    name:
+                                      description: Name of the Secret.
+                                      maxLength: 253
+                                      minLength: 1
+                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                                      type: string
+                                  required:
+                                  - key
+                                  - name
+                                  type: object
+                              required:
+                              - name
+                              - secretRef
+                              type: object
+                          type: object
+                          x-kubernetes-validations:
+                          - message: exactly one of the fields in [header] must be
+                              set
+                            rule: (has(self.header)?1:0) == 1
                         hosts:
                           description: |-
                             Hosts the rule allows, as named by the TLS server name and by each

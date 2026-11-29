@@ -1,6 +1,7 @@
 package egress
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -19,8 +20,9 @@ func TestCheckSchemaRevision(t *testing.T) {
 		crd  *metav1.ObjectMeta
 		ok   bool
 	}{
-		{"current", meta(map[string]string{key: "2"}), true},
-		{"newer", meta(map[string]string{key: "3"}), true},
+		{"current", meta(map[string]string{key: strconv.Itoa(v1alpha1.SchemaRevision)}), true},
+		{"newer", meta(map[string]string{key: strconv.Itoa(v1alpha1.SchemaRevision + 1)}), true},
+		{"previous", meta(map[string]string{key: strconv.Itoa(v1alpha1.SchemaRevision - 1)}), false},
 		{"older", meta(map[string]string{key: "1"}), false},
 		{"missing", meta(nil), false},
 		{"empty", meta(map[string]string{key: ""}), false},

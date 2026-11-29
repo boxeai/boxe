@@ -16,7 +16,7 @@ import (
 // +kubebuilder:printcolumn:name="Mode",type=string,JSONPath=`.spec.enforcementMode`
 // +kubebuilder:printcolumn:name="Accepted",type=string,JSONPath=`.status.conditions[?(@.type=="Accepted")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
-// +kubebuilder:metadata:annotations="boxe.samueltorres.github.io/schema-revision=2"
+// +kubebuilder:metadata:annotations="boxe.samueltorres.github.io/schema-revision=3"
 type EgressPolicy struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -82,7 +82,10 @@ type EgressRule struct {
 	TLSPassthrough *TLSPassthroughRule `json:"tlsPassthrough,omitempty"`
 }
 
-// HTTPRule allows cleartext HTTP. Phase 2 adds a credential effect here.
+// HTTPRule allows cleartext HTTP. A credential on it crosses the network in
+// cleartext from the gateway to the upstream, so it is accepted only with
+// AllowCleartextCredential set.
+// +kubebuilder:validation:XValidation:rule="!has(self.credential) || (has(self.allowCleartextCredential) && self.allowCleartextCredential)",message="a credential on an http rule crosses cleartext: set allowCleartextCredential: true to accept that"
 type HTTPRule struct {
 	// Hosts the rule allows, as named by the request's Host header.
 	// +required
@@ -108,10 +111,19 @@ type HTTPRule struct {
 	// +kubebuilder:validation:MaxItems=32
 	// +listType=atomic
 	Routes []Route `json:"routes"`
+	// Credential is applied by the gateway to the requests this rule
+	// allows. See Credential.
+	// +optional
+	Credential *Credential `json:"credential,omitempty"`
+	// AllowCleartextCredential accepts a Credential on this http rule, which
+	// the gateway then sends to the upstream without TLS. Without it a rule
+	// with a credential is refused.
+	// +optional
+	AllowCleartextCredential bool `json:"allowCleartextCredential,omitempty"`
 }
 
-// HTTPSRule allows TLS that the gateway terminates and inspects. Phase 2 adds
-// a credential effect here.
+// HTTPSRule allows TLS that the gateway terminates and inspects, and may
+// carry a credential effect.
 type HTTPSRule struct {
 	// Hosts the rule allows, as named by the TLS server name and by each
 	// inner request's :authority or Host.
@@ -138,6 +150,10 @@ type HTTPSRule struct {
 	// +kubebuilder:validation:MaxItems=32
 	// +listType=atomic
 	Routes []Route `json:"routes"`
+	// Credential is applied by the gateway to the requests this rule
+	// allows. See Credential.
+	// +optional
+	Credential *Credential `json:"credential,omitempty"`
 }
 
 // TLSPassthroughRule allows opaque TLS by server name. It has no default
@@ -199,6 +215,63 @@ type Route struct {
 	// repository names are.
 	// +optional
 	CaseInsensitive bool `json:"caseInsensitive,omitempty"`
+}
+
+// Credential is what the gateway does to a request a rule allows, with a
+// secret the Guest never sees. Exactly one kind is set.
+//
+// Every rule naming the same host pattern and port on a leg, across every
+// policy selecting a Sandbox, must give the same credential, or all none:
+// otherwise every policy involved is rejected and keeps denying its hosts.
+// +kubebuilder:validation:ExactlyOneOf=header
+type Credential struct {
+	// Header replaces one request header with Prefix plus the secret.
+	// +optional
+	Header *HeaderCredential `json:"header,omitempty"`
+}
+
+// HeaderCredential overwrites the named header with Prefix followed by the
+// value of a Secret key, on requests that the rule allowed and that carry
+// the header. The Guest sends a Placeholder in it, which is discarded unread;
+// a request without the header gets nothing injected.
+type HeaderCredential struct {
+	// Name is the header to overwrite, an HTTP field name, matched without
+	// regard to case. Headers that frame or route the request (Host,
+	// Content-Length, Transfer-Encoding, Connection, Upgrade and the like)
+	// and the gateway's own (x-request-id, boxe-*, x-envoy-*) are refused.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	// +kubebuilder:validation:Pattern=`^[!#$%&'*+.^_|~0-9A-Za-z-]+$`
+	// +kubebuilder:validation:XValidation:rule="!(self.lowerAscii() in ['host', 'content-length', 'transfer-encoding', 'connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'te', 'trailer', 'upgrade', 'expect', 'http2-settings', 'x-request-id']) && !self.lowerAscii().startsWith('boxe-') && !self.lowerAscii().startsWith('x-envoy-')",message="this header frames or routes the request, or belongs to the gateway, and cannot carry a credential"
+	Name string `json:"name"`
+	// Prefix is written before the secret, for example "Bearer ". Printable
+	// ASCII and spaces only, with no leading space.
+	// +optional
+	// +kubebuilder:validation:MaxLength=1024
+	// +kubebuilder:validation:Pattern=`^([!-~][ -~]*)?$`
+	Prefix string `json:"prefix,omitempty"`
+	// SecretRef names the Secret key. The Secret is always in the policy's
+	// own namespace, and is served only if it carries the label
+	// boxe.dev/credential: "true".
+	// +required
+	SecretRef SecretKeyRef `json:"secretRef"`
+}
+
+// SecretKeyRef names one key of a Secret in the policy's own namespace.
+type SecretKeyRef struct {
+	// Name of the Secret.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	Name string `json:"name"`
+	// Key in the Secret's data.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[-._a-zA-Z0-9]+$`
+	Key string `json:"key"`
 }
 
 // Method is an HTTP request method a route allows.

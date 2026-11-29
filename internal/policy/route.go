@@ -139,6 +139,7 @@ func parseMethod(m string) (methodSet, bool) {
 type alt struct {
 	rule   RuleRef
 	routes *routes
+	cred   *Credential
 }
 
 // Request is what DecideRequest needs to know about one HTTP request on an
@@ -190,8 +191,10 @@ func (p *Policy) DecideRequest(r Request) Decision {
 	}
 	for _, a := range s.alts {
 		if a.routes == nil {
+			// This rule allows the request, so only its own credential
+			// applies (D20; D50 makes every rule of a slot agree anyway).
 			rule := a.rule
-			return Decision{Verdict: Inspect, Reason: ReasonAllowed, Rule: &rule, Audit: s.isAudit}
+			return Decision{Verdict: Inspect, Reason: ReasonAllowed, Rule: &rule, Credential: a.cred, Audit: s.isAudit}
 		}
 	}
 	first := s.alts[0].rule
@@ -212,7 +215,7 @@ func (p *Policy) DecideRequest(r Request) Decision {
 			for i := range a.routes.list {
 				if pattern, ok := a.routes.list[i].match(m, path); ok {
 					rule := a.rule
-					return Decision{Verdict: Inspect, Reason: ReasonAllowed, Rule: &rule, Pattern: pattern, Audit: s.isAudit}
+					return Decision{Verdict: Inspect, Reason: ReasonAllowed, Rule: &rule, Pattern: pattern, Credential: a.cred, Audit: s.isAudit}
 				}
 			}
 		}

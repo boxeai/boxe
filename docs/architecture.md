@@ -246,6 +246,16 @@ The `k8s` provider keeps no copy of any Secret: it reads the Secret once per cal
 
 The gateway overwrites the named header with `prefix + secret` on requests that matched the rule and carry that header. The Guest's value is discarded unread. This covers bearer tokens, API-key headers and Basic authentication.
 
+*For the user's review (P2.4, D50–D57):*
+
+- The credential is the one of the rule that allowed the request, after routes: a denied request never causes a provider call. A request without the header is forwarded with nothing injected. A request carrying the header more than once is refused (403); a repeated header that Envoy's codec has already joined into one value (`Authorization` is one of those) reaches the gateway once and is replaced whole.
+- Every rule naming the same host pattern, leg and port must give the same credential or none at all; a credential on one and none on another is a conflict too, and rejects every policy involved. The usual case is a team-wide policy allowing a host without a credential and a per-agent policy adding one: put the credential on the team-wide rule too, or exclude the per-agent Sandboxes from the team-wide policy's `sandboxSelector` with `NotIn`; the conflict message names both fixes.
+- `http` rules accept a credential only with `allowCleartextCredential: true`.
+- The header name is an HTTP field name, matched without regard to case; headers that frame or route the request (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade` and the like) and the gateway's own (`x-request-id`, `boxe-*`, `x-envoy-*`) are refused at admission. `prefix` is at most 1024 bytes of printable ASCII, spaces allowed but not leading. The request is refused if its headers would exceed Envoy's 60 KiB limit once the credential is written.
+- Provider refusals of the reference give 403 `credential_refused`; an unavailable provider, a timeout (4 s) or a refused gateway give 503 `credential_unavailable`. The request is not forwarded either way, and the provider's reason is in the decision event.
+- The gateway keeps no copy of a value.
+- Two layers decide who may call the provider: a NetworkPolicy admits its gRPC port only from `boxe-system` pods labelled `boxe.dev/credential-client: "true"` (set on `boxe-egress`), and the RPC refuses every identity but `boxe-egress`'s. A CNI that does not enforce NetworkPolicy leaves only the RPC check, which is enough on its own (D55).
+
 ### AWS SigV4
 
 Setup, once per install: register the boxe token issuer as an IAM OIDC provider. Per Team: create a role whose trust policy accepts that provider with audience `sts.amazonaws.com` and a `sub` condition such as `spiffe://<trust-domain>/ns/research/sandbox/*`. This is the same shape as IRSA, with the Sandbox's SPIFFE ID in place of a service account.
