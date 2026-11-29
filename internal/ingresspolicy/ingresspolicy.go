@@ -27,17 +27,20 @@
 //     such a policy may have selected the target, the reason is
 //     PolicyInvalid.
 //
-// Decisions the architecture leaves open, taken here (each marked
-// DECISION(P4.1) where it is implemented):
+// Decisions, ruled in docs/decisions/README.md (D2, D5-D8) and marked
+// DECISION(P4.1) where they are implemented:
 //
 //   - Each from entry names exactly one kind, and each kind matches exactly
 //     one Caller kind: creator, groups and emails match People only,
 //     spiffeIDs Services only, sandboxes Sandboxes only. A Sandbox is never
 //     matched by SPIFFE ID, so a Sandbox in another namespace can never be
-//     allowed.
+//     allowed. (D5, D7)
+//   - An empty sandboxSelector or sandboxes selector means every Sandbox in
+//     the namespace, as in EgressPolicy and NetworkPolicy. (D8)
 //   - creator compares the Kubernetes username stamped at admission with
-//     the Username the gateway derives for the Person.
-//   - An email matches only when the login says it is verified.
+//     the Username the gateway derives for the Person. (D2)
+//   - An email matches only when the login says it is verified, and is
+//     compared byte for byte. (D6)
 //   - Only labels with the prefix boxe.dev/ are seen, on the target and on a
 //     calling Sandbox, whatever the inputs carry.
 package ingresspolicy
@@ -326,7 +329,7 @@ func matches(from v1alpha1.CallerSelector, policyNamespace string, in Input, cal
 	c := in.Caller
 	switch {
 	case from.Creator != nil:
-		// DECISION(P4.1): creator matches People only, by exact equality of
+		// DECISION(P4.1), ruled D2: creator matches People only, by exact equality of
 		// the Kubernetes username stamped on the target with the Person's
 		// derived Username. No stamp, or no derivable Username, matches
 		// nobody. Options were: Kubernetes username (chosen, it is what
@@ -343,7 +346,7 @@ func matches(from v1alpha1.CallerSelector, policyNamespace string, in Input, cal
 		}
 		return SelectorGroups, false
 	case from.Emails != nil:
-		// DECISION(P4.1): an email matches only when the login marks it
+		// DECISION(P4.1), ruled D6: an email matches only when the login marks it
 		// verified, and compares exactly (no case folding). Options were:
 		// require email_verified (chosen), trust the email claim as is.
 		if c.Person == nil || !c.Person.EmailVerified || c.Person.Email == "" {
@@ -351,7 +354,7 @@ func matches(from v1alpha1.CallerSelector, policyNamespace string, in Input, cal
 		}
 		return SelectorEmails, slices.Contains(from.Emails, v1alpha1.Email(c.Person.Email))
 	case from.SPIFFEIDs != nil:
-		// DECISION(P4.1): spiffeIDs matches Services only. A Sandbox Caller's
+		// DECISION(P4.1), ruled D5: spiffeIDs matches Services only. A Sandbox Caller's
 		// SPIFFE ID is never compared, so Sandboxes are allowed only by the
 		// same-namespace sandboxes selector. Options were: Services only
 		// (chosen), also Sandbox SPIFFE IDs (would allow cross-namespace

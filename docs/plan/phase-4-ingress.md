@@ -32,7 +32,15 @@ Done when:
 - Tokens with the wrong audience, an expired token, and a token for a deleted Sandbox are refused.
 - Unknown Sandbox, unknown port and policy unknown all return a denial without contacting any node.
 
+## P4.4 notes from decisions D5 and D8
+
+- Build a Service Caller only from an mTLS component certificate and a Sandbox Caller only from a Sandbox Token resolved to a live Sandbox; a Sandbox Certificate is never accepted as a Service.
+- Deny Sandbox Callers and targets without an identity (`Unclaimed`, `Ambiguous`) before calling the engine; pass only the binding's selection labels.
+
 ## P4.5 Ingress gateway: People
+
+From D6: pass the `email` claim through unchanged; `EmailVerified` is true only for JSON boolean `true`; document that on a provider without `email_verified` the `emails` kind matches nobody, and offer an install-level setting to declare an issuer's emails verified if needed.
+
 
 Deliver: OIDC login for browsers (redirect flow with a session cookie scoped so one Sandbox's pages cannot read another's) and bearer tokens for CLIs, against a configurable issuer. The test cluster runs a small OIDC provider.
 
