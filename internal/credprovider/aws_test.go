@@ -221,12 +221,13 @@ func TestAWSRoleServed(t *testing.T) {
 	if got := f.sts.calls[0]; got != roleARN+"|build-7|"+tokenText+"."+directUID {
 		t.Fatalf("STS call %q: want the role, the Sandbox name as session name, the minted token", got)
 	}
-	// A Claimed Sandbox: the session name is the Sandbox's name, not the claim's.
+	// A Claimed Sandbox: the session name is the claim's name (the identity
+	// name), not the warm pool's generated Sandbox name (decision D36).
 	if _, err := f.srv.FetchAWSCredentials(f.gw, roleReq(alice, "coding-x1", "uid-coding-x1", roleARN)); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.sts.calls[1]; !strings.HasPrefix(got, roleARN+"|coding-x1|") {
-		t.Fatalf("STS call %q", got)
+	if got := f.sts.calls[1]; !strings.HasPrefix(got, roleARN+"|alice|") {
+		t.Fatalf("STS call %q: want the claim name alice as the session name", got)
 	}
 }
 
@@ -626,5 +627,23 @@ func TestAWSRedaction(t *testing.T) {
 		if opts, ok := fd.ByName(protoreflect.Name(n)).Options().(*descriptorpb.FieldOptions); !ok || !opts.GetDebugRedact() {
 			t.Errorf("%s is not debug_redact", n)
 		}
+	}
+}
+
+// TestAWSDecisionsD36D37 pins two rulings: the STS session name is the
+// identity name, so a Claimed Sandbox with a short generated name but an
+// over-long claim name is refused (D36); a static access key ID may contain
+// '_' and '-', as S3-compatible stores issue them (D37).
+func TestAWSDecisionsD36D37(t *testing.T) {
+	long := strings.Repeat("c", 70)
+	f := newAWSFixture(t,
+		secret(team, "s3-underscore", true, map[string]string{StaticAccessKeyIDKey: "tid_AKIA-store_1", StaticSecretAccessKeyKey: staticSec}))
+	claimed := "spiffe://boxe.local/ns/" + team + "/sandbox/" + long
+	f.minter.set(team, "coding-x9", "uid-coding-x9", claimed)
+	_, err := f.srv.FetchAWSCredentials(f.gw, roleReq(claimed, "coding-x9", "uid-coding-x9", roleARN))
+	assertAWSRefused(t, err, codes.FailedPrecondition, credproviderv1.FailureReason_SESSION_NAME_INVALID)
+	resp, err := f.srv.FetchAWSCredentials(f.gw, staticReq(directID, team, "s3-underscore"))
+	if err != nil || resp.AccessKeyId != "tid_AKIA-store_1" {
+		t.Fatalf("static key ID with '_' and '-': %v, %v", resp, err)
 	}
 }
