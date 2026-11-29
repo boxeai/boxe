@@ -58,7 +58,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P4.1 | IngressPolicy API and engine | P3.G | done (D5–D8 decided) |
 | P4.2 | Creator stamping | P3.G | done (D2–D4 decided; D4 follow-up e2e open) |
 | P4.3 | Node agent: ingress delivery | P3.G | done (D26–D27 decided; open-streams gauge follow-up) |
-| P4.4 | Ingress gateway: Services and Sandboxes | P4.1, P4.3 | done (D39, D60–D65 decided; D60 minting bounds open) |
+| P4.4 | Ingress gateway: Services and Sandboxes | P4.1, P4.3 | done (D39, D60–D66 decided; D60 and D66 follow-ups in progress) |
 | P4.5 | Ingress gateway: People | P4.2, P4.4 | todo |
 | P4.6 | Sandbox Token effect; streaming and WebSockets | P4.4 | todo |
 | P4.G | Phase 4 gate | P4.5, P4.6 | todo |
