@@ -1,0 +1,233 @@
+package nodeagent
+
+import (
+	"io"
+	"log/slog"
+	"maps"
+	"sync"
+	"time"
+
+	kclock "k8s.io/utils/clock"
+
+	"github.com/samueltorres/boxe/internal/policy"
+)
+
+// D97's timings.
+const (
+	// NarrowingDebounce: the comparison runs once policies have been quiet
+	// this long.
+	NarrowingDebounce = time.Second
+	// NarrowingWindow: the tunnels opened this long after a narrowing are
+	// reset as well, because a gateway replica can admit on a stale view for
+	// up to the measured 83 s (P5.2 finding 4).
+	NarrowingWindow = 90 * time.Second
+)
+
+// Reasons given to Narrowing.Reset, as logged.
+const (
+	ReasonPolicyNarrowed       = "egress policy narrowed"
+	ReasonPolicyNarrowedWindow = "egress policy narrowed: tunnels opened within the window"
+)
+
+// Narrowing resets a Sandbox's tunnels when its Egress Policy narrows (D97).
+// It keeps each registration's compiled slots (policy.Policy.Slots) and,
+// NarrowingDebounce after the last change of any EgressPolicy or of the
+// registration's selection labels, compares them with the current ones. A
+// change that is not policy.Additive resets every tunnel of that Sandbox at
+// once (t0), and at t0 + NarrowingWindow the tunnels opened since t0. An
+// additive change resets nothing.
+//
+// While a Sandbox's policy cannot be determined (not synced, or the node is
+// stale, D98) its last known slots are kept and nothing is compared; the
+// comparison runs against them once it can be. Narrowing implements
+// Listeners.
+type Narrowing struct {
+	// Slots returns the current slots of a Sandbox's effective policy; an
+	// error means the policy cannot be determined.
+	Slots func(namespace string, selectionLabels map[string]string) ([]policy.Slot, error)
+	// Install is the install the policies are compiled for.
+	Install policy.Install
+	// Reset resets the tunnels of the registration with pod UID podUID
+	// accepted at or after since (all, for the zero time) and returns how
+	// many (tunnel.Tunnel.ResetStreams).
+	Reset func(podUID string, since time.Time, why string) int
+	// OnReset, if set, counts the tunnels reset, by phase: "narrowed" at
+	// t0, "window" at t0 + NarrowingWindow.
+	OnReset func(phase string, n int)
+	Clock   kclock.WithDelayedExecution
+	Log     *slog.Logger
+
+	mu       sync.Mutex
+	sbx      map[string]*tracked // pod UID
+	debounce kclock.Timer
+	closed   bool
+	work     sync.WaitGroup
+}
+
+type tracked struct {
+	reg     Registration
+	slots   []policy.Slot
+	known   bool
+	windows []kclock.Timer
+}
+
+func (n *Narrowing) clk() kclock.WithDelayedExecution {
+	if n.Clock == nil {
+		return kclock.RealClock{}
+	}
+	return n.Clock
+}
+
+func (n *Narrowing) log() *slog.Logger {
+	if n.Log == nil {
+		return slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	return n.Log
+}
+
+// Add tracks a registration. A new one takes its current slots as its
+// baseline; a known one whose selection labels changed is compared after
+// the debounce.
+func (n *Narrowing) Add(reg Registration) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.closed {
+		return
+	}
+	if n.sbx == nil {
+		n.sbx = map[string]*tracked{}
+	}
+	if s, ok := n.sbx[reg.PodUID()]; ok {
+		labelsChanged := s.reg.Binding.Namespace != reg.Binding.Namespace ||
+			!maps.Equal(s.reg.Binding.SelectionLabels, reg.Binding.SelectionLabels)
+		s.reg = reg
+		if labelsChanged {
+			n.changedLocked()
+		}
+		return
+	}
+	s := &tracked{reg: reg}
+	if slots, err := n.Slots(reg.Binding.Namespace, reg.Binding.SelectionLabels); err == nil {
+		s.slots, s.known = slots, true
+	}
+	n.sbx[reg.PodUID()] = s
+}
+
+// Remove stops tracking a registration and cancels its pending window.
+func (n *Narrowing) Remove(reg Registration) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if s, ok := n.sbx[reg.PodUID()]; ok {
+		for _, w := range s.windows {
+			w.Stop()
+		}
+		delete(n.sbx, reg.PodUID())
+	}
+}
+
+// Changed is called for every EgressPolicy change, and when the node's view
+// becomes fresh again (D98): the comparison runs NarrowingDebounce after the
+// last call.
+func (n *Narrowing) Changed() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.changedLocked()
+}
+
+func (n *Narrowing) changedLocked() {
+	if n.closed {
+		return
+	}
+	if n.debounce != nil {
+		n.debounce.Stop()
+	}
+	n.debounce = n.clk().AfterFunc(NarrowingDebounce, n.async(n.compare))
+}
+
+// async runs f on its own goroutine, tracked by n.work: a fake clock runs
+// timer callbacks under its own lock, which f must be free to take.
+func (n *Narrowing) async(f func()) func() {
+	return func() {
+		n.work.Add(1)
+		go func() { defer n.work.Done(); f() }()
+	}
+}
+
+// wait waits for the work timers have started (tests).
+func (n *Narrowing) wait() { n.work.Wait() }
+
+// Close cancels every timer.
+func (n *Narrowing) Close() {
+	n.mu.Lock()
+	n.closed = true
+	if n.debounce != nil {
+		n.debounce.Stop()
+	}
+	for _, s := range n.sbx {
+		for _, w := range s.windows {
+			w.Stop()
+		}
+	}
+	n.sbx = nil
+	n.mu.Unlock()
+	n.work.Wait()
+}
+
+func (n *Narrowing) compare() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.closed {
+		return
+	}
+	for uid, s := range n.sbx {
+		slots, err := n.Slots(s.reg.Binding.Namespace, s.reg.Binding.SelectionLabels)
+		if err != nil {
+			continue // unknown: keep the baseline
+		}
+		if !s.known {
+			s.slots, s.known = slots, true
+			continue
+		}
+		additive := policy.Additive(n.Install, s.slots, slots)
+		s.slots = slots
+		if additive {
+			continue
+		}
+		t0 := n.clk().Now()
+		log := n.log().With("pod", s.reg.Binding.Namespace+"/"+s.reg.Binding.PodName, "podUID", uid)
+		count := n.Reset(uid, time.Time{}, ReasonPolicyNarrowed)
+		log.Warn("egress policy narrowed; the Sandbox's tunnels are reset", "reset", count,
+			"windowEnds", t0.Add(NarrowingWindow).UTC().Format(time.RFC3339))
+		n.counted("narrowed", count)
+		var w kclock.Timer
+		w = n.clk().AfterFunc(NarrowingWindow, n.async(func() { n.window(uid, t0, w) }))
+		s.windows = append(s.windows, w)
+	}
+}
+
+// window is t0 + NarrowingWindow for one narrowing of uid's policy.
+func (n *Narrowing) window(uid string, t0 time.Time, w kclock.Timer) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	s, ok := n.sbx[uid]
+	if n.closed || !ok {
+		return
+	}
+	for i, x := range s.windows {
+		if x == w {
+			s.windows = append(s.windows[:i], s.windows[i+1:]...)
+			break
+		}
+	}
+	count := n.Reset(uid, t0, ReasonPolicyNarrowedWindow)
+	n.log().Warn("egress policy narrowing window ended; tunnels opened within it are reset",
+		"pod", s.reg.Binding.Namespace+"/"+s.reg.Binding.PodName, "podUID", uid, "reset", count,
+		"narrowedAt", t0.UTC().Format(time.RFC3339))
+	n.counted("window", count)
+}
+
+func (n *Narrowing) counted(phase string, count int) {
+	if n.OnReset != nil {
+		n.OnReset(phase, count)
+	}
+}

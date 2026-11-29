@@ -146,7 +146,29 @@ func run(o options, log *slog.Logger) error {
 	if err := install.Validate(); err != nil {
 		return err
 	}
-	policies, err := startPolicyCache(ctx, cfg, install, log)
+	tunnels, ic, err := startTunnel(ctx, o, cs, log)
+	if err != nil {
+		return err
+	}
+	defer tunnels.Close()
+	reg := decisionlog.NewRegistry()
+	nodeMetrics := nodeagent.NewMetrics(reg)
+	// D97: the Tunnel resets a Sandbox's tunnels when its policy narrows.
+	narrowing := &nodeagent.Narrowing{
+		Install: install, Reset: tunnels.ResetStreams, OnReset: nodeMetrics.OnReset,
+		Log: log.With("component", "narrowing"),
+	}
+	defer narrowing.Close()
+	policies, err := startPolicyCache(ctx, cfg, install, log, func(pc *nodeagent.PolicyCache) {
+		narrowing.Slots = func(ns string, labels map[string]string) ([]policy.Slot, error) {
+			p, err := pc.Policy(ns, labels)
+			if err != nil {
+				return nil, err
+			}
+			return p.Slots(), nil
+		}
+		pc.OnChange = narrowing.Changed
+	})
 	if err != nil {
 		return err
 	}
@@ -158,7 +180,6 @@ func run(o options, log *slog.Logger) error {
 		log.Error("DNS relay has no upstream resolvers; covered names get SERVFAIL")
 	}
 	log.Info("DNS relay upstreams", "upstreams", upstreams)
-	reg := decisionlog.NewRegistry()
 	relayMetrics := decisionlog.NewMetrics(reg, "dns-relay")
 	events := &dnsrelay.Events{W: os.Stdout, Instance: o.instance, Node: o.nodeName, Metrics: relayMetrics}
 	if o.eventRate > 0 {
@@ -171,18 +192,15 @@ func run(o options, log *slog.Logger) error {
 		Events: events,
 	})
 	defer relay.Close()
-	tunnels, ic, err := startTunnel(ctx, o, cs, log)
-	if err != nil {
-		return err
-	}
-	defer tunnels.Close()
 	deliv, err := startDelivery(ctx, o, pr, ic,
 		&deliverySource{WatchHealth: watches, pods: podInf.Lister(), sandboxes: sbxInf.Lister()},
 		reg, relayMetrics.ForComponent(reg, "ingress-delivery"), log)
 	if err != nil {
 		return err
 	}
-	listeners := fanout{relay, tunnels, deliv}
+	// The Tunnel before the narrowing tracker: a narrowing resets tunnels
+	// the Tunnel already knows.
+	listeners := fanout{relay, tunnels, narrowing, deliv}
 	health := &nodeagent.APIHealth{
 		Endpoints: (&apiEndpoints{cs: cs, cfg: cfg, timeout: o.healthTimeout, log: log}).get,
 		Ready: func(ctx context.Context) error {
@@ -316,7 +334,11 @@ func dnsUpstreams(o options) ([]netip.AddrPort, error) {
 // returns the cache the DNS relay reads. It does not wait for the sync:
 // confinement must not depend on EgressPolicies being readable, and until
 // they are, the relay denies.
-func startPolicyCache(ctx context.Context, cfg *rest.Config, install policy.Install, log *slog.Logger) (*nodeagent.PolicyCache, error) {
+//
+// hook is called with the cache before the informer starts, to install its
+// consumers.
+func startPolicyCache(ctx context.Context, cfg *rest.Config, install policy.Install, log *slog.Logger,
+	hook func(*nodeagent.PolicyCache)) (*nodeagent.PolicyCache, error) {
 	scheme := runtime.NewScheme()
 	if err := v1alpha1.AddToScheme(scheme); err != nil {
 		return nil, err
@@ -381,6 +403,7 @@ func startPolicyCache(ctx context.Context, cfg *rest.Config, install policy.Inst
 		}
 		return out, nil
 	}
+	hook(pc)
 	go inf.Run(ctx.Done())
 	go func() {
 		if cache.WaitForCacheSync(ctx.Done(), inf.HasSynced) {

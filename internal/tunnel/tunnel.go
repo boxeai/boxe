@@ -196,6 +196,25 @@ func (t *Tunnel) Remove(reg nodeagent.Registration) {
 	}
 }
 
+// ResetStreams resets, with a TCP RST, every open tunnel of the
+// registration with pod UID podUID that was accepted at or after since
+// (every one, for the zero time), and returns how many (D97: its policy
+// narrowed). The Sandbox keeps its certificate and new tunnels are made as
+// before: the gateway decides each of them.
+func (t *Tunnel) ResetStreams(podUID string, since time.Time, why string) int {
+	t.mu.Lock()
+	s := t.sandboxes[podUID]
+	t.mu.Unlock()
+	if s == nil {
+		return 0
+	}
+	n := s.resetSince(since)
+	if n > 0 {
+		s.log.Warn("open tunnels reset", "count", n, "why", why)
+	}
+	return n
+}
+
 // Close stops every registration.
 func (t *Tunnel) Close() {
 	t.mu.Lock()

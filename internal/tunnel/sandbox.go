@@ -116,6 +116,25 @@ func (s *sandbox) revoke(why string) {
 	}
 }
 
+// resetSince resets, with a TCP RST, every open tunnel accepted at or after
+// since (every one, for the zero time), and returns how many. Egress is not
+// stopped: the certificate and gateway connections are kept.
+func (s *sandbox) resetSince(since time.Time) int {
+	s.mu.Lock()
+	var hit []*stream
+	for st := range s.streams {
+		if !st.opened.Before(since) {
+			hit = append(hit, st)
+			delete(s.streams, st)
+		}
+	}
+	s.mu.Unlock()
+	for _, st := range hit {
+		st.reset()
+	}
+	return len(hit)
+}
+
 // current returns the credential new tunnels use, or nil when there is none
 // or egress is stopped.
 func (s *sandbox) current() *credential {
@@ -336,7 +355,7 @@ func (s *sandbox) handle(c *net.TCPConn) {
 		return
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	st := &stream{s: s, guest: c, authority: authority, cred: cred, ctx: ctx, cancel: cancel}
+	st := &stream{s: s, guest: c, authority: authority, cred: cred, ctx: ctx, cancel: cancel, opened: s.t.now()}
 	if !s.track(st) {
 		st.reset()
 		return
