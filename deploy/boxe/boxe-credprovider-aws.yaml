@@ -1,5 +1,7 @@
-# boxe-credprovider-aws: the AWS Credential Provider (P3.3). Serves
-# FetchAWSCredentials to the Egress Gateway over gRPC with mTLS. See
+# boxe-credprovider-aws: the AWS Credential Provider (P3.3), registered as
+# aws.boxe.dev in boxe-install's credentialProviders (D90). Serves
+# FetchAWSCredentials for boxe-secret://aws.boxe.dev/role/<role ARN> to the
+# Egress Gateway over gRPC with mTLS. See
 # cmd/boxe-credprovider-aws and docs/contracts/credential-provider.md.
 #
 # Its server certificate is a component certificate from boxe-podcert
@@ -9,16 +11,13 @@
 # caller but boxe-egress with UNAUTHENTICATED / CALLER_NOT_EGRESS_GATEWAY,
 # before reading anything.
 #
-# Role references: it mints a Sandbox Token (audience sts.amazonaws.com) from
-# boxe-identity and calls STS AssumeRoleWithWebIdentity at --sts-endpoint,
-# verified against the system roots or --sts-ca-file. That needs no
-# Kubernetes access at all; the role's trust policy decides.
-#
-# Static-key references: like boxe-credprovider-k8s, get on secrets by name,
-# cluster-wide, and nothing else (no list or watch); the provider itself
-# serves only Secrets labelled boxe.dev/credential=true, and only to a
-# Sandbox of the Secret's own namespace. internal/credprovider/rbac_test.go
-# checks that these two providers are the only readers of Team Secrets.
+# It mints a Sandbox Token (audience sts.amazonaws.com) from boxe-identity
+# and calls STS AssumeRoleWithWebIdentity at --sts-endpoint, verified against
+# the system roots or --sts-ca-file. That needs no Kubernetes access at all,
+# so it has no RBAC and no service account token: the role's trust policy
+# decides. Static AWS keys are boxe-credprovider-k8s's (D93), under its grant
+# table. internal/credprovider/rbac_test.go checks that boxe-credprovider-k8s
+# is the only reader of Team Secrets.
 #
 # Two layers decide who may fetch (D14, D55 as amended), as for
 # boxe-credprovider-k8s: the NetworkPolicy below admits port 9443 only from
@@ -30,21 +29,7 @@
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: boxe-credprovider-aws, namespace: boxe-system}
-automountServiceAccountToken: true
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata: {name: boxe-credprovider-aws}
-rules:
-- apiGroups: [""]
-  resources: [secrets]
-  verbs: [get]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata: {name: boxe-credprovider-aws}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-credprovider-aws}
-subjects: [{kind: ServiceAccount, name: boxe-credprovider-aws, namespace: boxe-system}]
+automountServiceAccountToken: false
 ---
 apiVersion: v1
 kind: Service

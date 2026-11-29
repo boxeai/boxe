@@ -36,6 +36,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
+	"github.com/samueltorres/boxe/internal/credentialuri"
 	"github.com/samueltorres/boxe/internal/localca"
 	"github.com/samueltorres/boxe/internal/spiffeid"
 	"github.com/samueltorres/boxe/internal/tlsconfig"
@@ -110,6 +111,7 @@ func componentCred(t *testing.T, dir string, ca *localca.CA, ns, sa string) stri
 
 type fixture struct {
 	client *fake.Clientset
+	grants *Grants
 	logs   *syncBuffer
 	addr   string
 	dir    string
@@ -118,10 +120,12 @@ type fixture struct {
 }
 
 // newFixture serves a K8sServer over real mTLS exactly as
-// cmd/boxe-credprovider-k8s does.
+// cmd/boxe-credprovider-k8s does. Its grant table grants research its own
+// namespace and nothing else (a test that needs another table sets it).
 func newFixture(t *testing.T, objs ...runtime.Object) *fixture {
 	t.Helper()
-	f := &fixture{client: fake.NewClientset(objs...), logs: &syncBuffer{}, dir: t.TempDir()}
+	f := &fixture{client: fake.NewClientset(objs...), grants: &Grants{}, logs: &syncBuffer{}, dir: t.TempDir()}
+	f.grants.Set(map[string][]string{team: {team}}, "1")
 	var err error
 	f.ca, err = localca.GenerateCA("component-test", localca.KeyTypeECDSAP256, 24*time.Hour)
 	if err != nil {
@@ -135,7 +139,7 @@ func newFixture(t *testing.T, objs ...runtime.Object) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := NewK8sServer(td, installN, f.client, slog.New(slog.NewJSONHandler(f.logs, nil)))
+	srv, err := NewK8sServer(td, installN, f.client, f.grants, slog.New(slog.NewJSONHandler(f.logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +167,7 @@ func (f *fixture) clientConfig(t *testing.T, ns, sa string) *tls.Config {
 	return src.ClientConfig(tlsconfig.AuthorizeIDs(id))
 }
 
-func (f *fixture) call(t *testing.T, cfg *tls.Config, req *credproviderv1.FetchCredentialRequest) (*credproviderv1.FetchCredentialResponse, error) {
+func (f *fixture) call(t *testing.T, cfg *tls.Config, req *credproviderv1.FetchSecretRequest) (*credproviderv1.FetchSecretResponse, error) {
 	t.Helper()
 	conn, err := grpc.NewClient(f.addr, grpc.WithTransportCredentials(credentials.NewTLS(cfg)))
 	if err != nil {
@@ -172,16 +176,24 @@ func (f *fixture) call(t *testing.T, cfg *tls.Config, req *credproviderv1.FetchC
 	defer func() { _ = conn.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return credproviderv1.NewCredentialProviderServiceClient(conn).FetchCredential(ctx, req)
+	return credproviderv1.NewCredentialProviderServiceClient(conn).FetchSecret(ctx, req)
 }
 
-func req(sandbox, ns, name, key string) *credproviderv1.FetchCredentialRequest {
-	return &credproviderv1.FetchCredentialRequest{
-		SandboxSpiffeId: sandbox,
-		Reference: &credproviderv1.CredentialReference{Kind: &credproviderv1.CredentialReference_SecretKey{
-			SecretKey: &credproviderv1.SecretKeyReference{Namespace: ns, Name: name, Key: key},
-		}},
+func (f *fixture) callAWS(t *testing.T, cfg *tls.Config, req *credproviderv1.FetchAWSCredentialsRequest) (*credproviderv1.FetchAWSCredentialsResponse, error) {
+	t.Helper()
+	conn, err := grpc.NewClient(f.addr, grpc.WithTransportCredentials(credentials.NewTLS(cfg)))
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer func() { _ = conn.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return credproviderv1.NewCredentialProviderServiceClient(conn).FetchAWSCredentials(ctx, req)
+}
+
+// req is a FetchSecret for k8s.boxe.dev/<ns>/<name>/<key>.
+func req(sandbox, ns, name, key string) *credproviderv1.FetchSecretRequest {
+	return &credproviderv1.FetchSecretRequest{SandboxSpiffeId: sandbox, Uri: credentialuri.K8s(ns, name, key)}
 }
 
 func assertRefused(t *testing.T, err error, code codes.Code, reason credproviderv1.FailureReason) {
@@ -199,7 +211,7 @@ func assertRefused(t *testing.T, err error, code codes.Code, reason credprovider
 	if len(infos) != 1 || len(st.Details()) != 1 || infos[0].Domain != ErrorDomain || infos[0].Reason != reason.String() {
 		t.Fatalf("details %v, want one ErrorInfo %s/%s", st.Details(), ErrorDomain, reason)
 	}
-	if len(infos[0].Metadata) != 3 {
+	if _, ok := infos[0].Metadata["uri"]; !ok || len(infos[0].Metadata) != 1 {
 		t.Fatalf("ErrorInfo metadata %v", infos[0].Metadata)
 	}
 }
@@ -215,7 +227,7 @@ func secretReads(c *fake.Clientset) int {
 	return n
 }
 
-func TestFetchCredential(t *testing.T) {
+func TestFetchSecret(t *testing.T) {
 	f := newFixture(t,
 		secret(team, "anthropic", true, map[string]string{"api-key": secret1, "empty": "", "newline": "tok\n", "nul": "a\x00b", "tab": "a\tb"}),
 		secret(team, "not-offered", false, map[string]string{"api-key": "sk-not-offered"}),
@@ -223,18 +235,18 @@ func TestFetchCredential(t *testing.T) {
 	)
 	gw := f.clientConfig(t, installN, GatewayServiceAccount)
 
-	t.Run("served to the gateway for the Sandbox's own namespace", func(t *testing.T) {
+	t.Run("served to the gateway for a granted namespace", func(t *testing.T) {
 		resp, err := f.call(t, gw, req(alice, team, "anthropic", "api-key"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if string(resp.Value) != secret1 {
-			t.Fatalf("value %q", resp.Value)
+		if string(resp.OpaqueBytes) != secret1 {
+			t.Fatalf("value %q", resp.OpaqueBytes)
 		}
 		// A direct Sandbox in the same namespace too.
 		resp, err = f.call(t, gw, req("spiffe://boxe.local/ns/research/direct/build-7", team, "anthropic", "api-key"))
-		if err != nil || string(resp.Value) != secret1 {
-			t.Fatalf("direct: %v %q", err, resp.GetValue())
+		if err != nil || string(resp.OpaqueBytes) != secret1 {
+			t.Fatalf("direct: %v %q", err, resp.GetOpaqueBytes())
 		}
 	})
 
@@ -277,20 +289,24 @@ func TestFetchCredential(t *testing.T) {
 		}
 	})
 
-	t.Run("another Team's Secret", func(t *testing.T) {
+	t.Run("an ungranted namespace: refused before any read", func(t *testing.T) {
 		before := secretReads(f.client)
 		_, err := f.call(t, gw, req(alice, "other-team", "anthropic", "api-key"))
-		assertRefused(t, err, codes.PermissionDenied, credproviderv1.FailureReason_NAMESPACE_MISMATCH)
-		// The other way round: a Sandbox of other-team asking for research's.
+		assertRefused(t, err, codes.PermissionDenied, credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED)
+		// The other way round: a Sandbox of other-team, which the table
+		// grants nothing, asking for research's.
 		_, err = f.call(t, gw, req("spiffe://boxe.local/ns/other-team/sandbox/bob", team, "anthropic", "api-key"))
-		assertRefused(t, err, codes.PermissionDenied, credproviderv1.FailureReason_NAMESPACE_MISMATCH)
+		assertRefused(t, err, codes.PermissionDenied, credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED)
+		// Nor its own namespace: a grant is never implied.
+		_, err = f.call(t, gw, req("spiffe://boxe.local/ns/other-team/sandbox/bob", "other-team", "anthropic", "api-key"))
+		assertRefused(t, err, codes.PermissionDenied, credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED)
 		if n := secretReads(f.client) - before; n != 0 {
-			t.Fatalf("%d Secret reads across the Team boundary", n)
+			t.Fatalf("%d Secret reads for ungranted namespaces", n)
 		}
 	})
 
 	for name, c := range map[string]struct {
-		r      *credproviderv1.FetchCredentialRequest
+		r      *credproviderv1.FetchSecretRequest
 		code   codes.Code
 		reason credproviderv1.FailureReason
 	}{
@@ -304,9 +320,12 @@ func TestFetchCredential(t *testing.T) {
 		"component as Sandbox": {req("spiffe://boxe.local/ns/research/sa/default", team, "anthropic", "api-key"), codes.InvalidArgument, credproviderv1.FailureReason_SANDBOX_ID_INVALID},
 		"other trust domain":   {req("spiffe://evil.example/ns/research/sandbox/alice", team, "anthropic", "api-key"), codes.InvalidArgument, credproviderv1.FailureReason_SANDBOX_ID_INVALID},
 		"no Sandbox ID":        {req("", team, "anthropic", "api-key"), codes.InvalidArgument, credproviderv1.FailureReason_SANDBOX_ID_INVALID},
-		"no reference":         {&credproviderv1.FetchCredentialRequest{SandboxSpiffeId: alice}, codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
-		"empty reference":      {&credproviderv1.FetchCredentialRequest{SandboxSpiffeId: alice, Reference: &credproviderv1.CredentialReference{}}, codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
-		"bad key":              {req(alice, team, "anthropic", "a/b"), codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
+		"no URI":               {&credproviderv1.FetchSecretRequest{SandboxSpiffeId: alice}, codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
+		"malformed URI":        {&credproviderv1.FetchSecretRequest{SandboxSpiffeId: alice, Uri: "boxe-secret://k8s.boxe.dev/research/anthropic/api-key?x"}, codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
+		"another scheme":       {&credproviderv1.FetchSecretRequest{SandboxSpiffeId: alice, Uri: "ate-secret://k8s.boxe.dev/research/anthropic/api-key"}, codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
+		"another provider":     {&credproviderv1.FetchSecretRequest{SandboxSpiffeId: alice, Uri: "boxe-secret://vault.example.com/research/anthropic/api-key"}, codes.InvalidArgument, credproviderv1.FailureReason_REFERENCE_UNSUPPORTED},
+		"two segments":         {&credproviderv1.FetchSecretRequest{SandboxSpiffeId: alice, Uri: "boxe-secret://k8s.boxe.dev/research/anthropic"}, codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
+		"bad key":              {req(alice, team, "anthropic", "a:b"), codes.InvalidArgument, credproviderv1.FailureReason_REQUEST_INVALID},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := f.call(t, gw, c.r)
@@ -325,8 +344,8 @@ func TestFetchCredential(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp, err := f.call(t, gw, req(alice, team, "anthropic", "api-key"))
-		if err != nil || string(resp.Value) != "sk-ant-rotated" {
-			t.Fatalf("after rotation: %v %q", err, resp.GetValue())
+		if err != nil || string(resp.OpaqueBytes) != "sk-ant-rotated" {
+			t.Fatalf("after rotation: %v %q", err, resp.GetOpaqueBytes())
 		}
 		// Rotated to an invalid value: refused, the old value is not served.
 		s.Data["api-key"] = []byte("sk-ant-rotated\n")
@@ -350,7 +369,7 @@ func TestFetchCredential(t *testing.T) {
 			t.Errorf("log contains secret value %q", v)
 		}
 	}
-	if !strings.Contains(logs, `"secret_name":"anthropic"`) || !strings.Contains(logs, `"reason":"SECRET_NOT_FOUND"`) {
+	if !strings.Contains(logs, `"uri":"boxe-secret://k8s.boxe.dev/research/anthropic/api-key"`) || !strings.Contains(logs, `"reason":"SECRET_NOT_FOUND"`) {
 		t.Errorf("log lacks the references and reasons:\n%s", logs)
 	}
 }
@@ -386,10 +405,156 @@ func TestStoreFailures(t *testing.T) {
 // Without a TLS peer (a call that did not come through the mTLS server) the
 // caller is refused.
 func TestNoPeer(t *testing.T) {
-	srv, err := NewK8sServer(td, installN, fake.NewClientset(), slog.New(slog.DiscardHandler))
+	srv, err := NewK8sServer(td, installN, fake.NewClientset(), &Grants{}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = srv.FetchCredential(context.Background(), req(alice, team, "anthropic", "api-key"))
+	_, err = srv.FetchSecret(context.Background(), req(alice, team, "anthropic", "api-key"))
 	assertRefused(t, err, codes.Unauthenticated, credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY)
+}
+
+// TestGrantTable (D91): the grant table decides which namespaces a
+// Sandbox's namespace may read, before any read; it grants nothing by
+// default, not even the Sandbox's own namespace; the opt-in label is still
+// required in a granted namespace; and the provider follows the ConfigMap
+// live, without a restart.
+func TestGrantTable(t *testing.T) {
+	f := newFixture(t,
+		secret("shared-keys", "openai", true, map[string]string{"key": "sk-shared"}),
+		secret("shared-keys", "unlabelled", false, map[string]string{"key": "sk-unlabelled"}),
+		secret(team, "own", true, map[string]string{"key": "sk-own"}),
+	)
+	gw := f.clientConfig(t, installN, GatewayServiceAccount)
+	shared := req(alice, "shared-keys", "openai", "key")
+
+	t.Run("not loaded: unavailable, nothing read", func(t *testing.T) {
+		f.grants.table.Store(nil)
+		before := secretReads(f.client)
+		_, err := f.call(t, gw, shared)
+		assertRefused(t, err, codes.Unavailable, credproviderv1.FailureReason_DEPENDENCY_UNAVAILABLE)
+		if secretReads(f.client) != before {
+			t.Error("a Secret was read without a grant table")
+		}
+	})
+
+	t.Run("empty table: default deny, own namespace included", func(t *testing.T) {
+		f.grants.Set(nil, "")
+		before := secretReads(f.client)
+		for _, r := range []*credproviderv1.FetchSecretRequest{shared, req(alice, team, "own", "key")} {
+			_, err := f.call(t, gw, r)
+			assertRefused(t, err, codes.PermissionDenied, credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED)
+		}
+		if secretReads(f.client) != before {
+			t.Error("a Secret was read without a grant")
+		}
+	})
+
+	t.Run("a grant opens a shared namespace, not the Sandbox's own", func(t *testing.T) {
+		f.grants.Set(map[string][]string{team: {"shared-keys"}}, "2")
+		resp, err := f.call(t, gw, shared)
+		if err != nil || string(resp.OpaqueBytes) != "sk-shared" {
+			t.Fatalf("%v %q", err, resp.GetOpaqueBytes())
+		}
+		_, err = f.call(t, gw, req(alice, team, "own", "key"))
+		assertRefused(t, err, codes.PermissionDenied, credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED)
+		// Another namespace's Sandbox gets nothing from research's grant.
+		_, err = f.call(t, gw, req("spiffe://boxe.local/ns/other-team/sandbox/bob", "shared-keys", "openai", "key"))
+		assertRefused(t, err, codes.PermissionDenied, credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED)
+	})
+
+	t.Run("the label is still required in a granted namespace", func(t *testing.T) {
+		f.grants.Set(map[string][]string{team: {"shared-keys"}}, "3")
+		_, err := f.call(t, gw, req(alice, "shared-keys", "unlabelled", "key"))
+		assertRefused(t, err, codes.PermissionDenied, credproviderv1.FailureReason_SECRET_NOT_ENABLED)
+	})
+
+	t.Run("static AWS keys follow the same grant", func(t *testing.T) {
+		if _, err := f.client.CoreV1().Secrets("shared-keys").Create(context.Background(),
+			secret("shared-keys", "minio", true, map[string]string{StaticAccessKeyIDKey: "AKIASHARED", StaticSecretAccessKeyKey: "shared-secret"}), metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		awsReq := &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: alice, Uri: credentialuri.K8s("shared-keys", "minio")}
+		resp, err := f.callAWS(t, gw, awsReq)
+		if err != nil || resp.AccessKeyId != "AKIASHARED" || resp.SecretAccessKey != "shared-secret" || resp.SessionToken != "" || resp.ExpireTime != nil {
+			t.Fatalf("%v %v", err, resp.GetAccessKeyId())
+		}
+		f.grants.Set(nil, "4")
+		_, err = f.callAWS(t, gw, awsReq)
+		assertRefused(t, err, codes.PermissionDenied, credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED)
+	})
+}
+
+// TestGrantTableLive: WatchGrants follows the ConfigMap: an absent one
+// grants nothing, a created or edited one takes effect without a restart,
+// a removed key or a deleted ConfigMap revokes at once, and a malformed
+// entry grants nothing while the others stay in force.
+func TestGrantTableLive(t *testing.T) {
+	client := fake.NewClientset()
+	g := &Grants{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	WatchGrants(ctx, client, installN, GrantsConfigMap, g, slog.New(slog.DiscardHandler))
+	wait := func(what string, cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for !cond() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out: %s", what)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	allowed := func(sbx, ns string) bool { a, _ := g.Allowed(sbx, ns); return a }
+	wait("ready with no ConfigMap", g.Ready)
+	if allowed(team, team) {
+		t.Fatal("no ConfigMap grants the own namespace")
+	}
+	cms := client.CoreV1().ConfigMaps(installN)
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: installN, Name: GrantsConfigMap},
+		Data: map[string]string{team: "- shared-keys\n", "other-team": "[other-team]", "Bad_Key": "- x", "broken": "not: a list"}}
+	if _, err := cms.Create(ctx, cm, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	wait("the created grant applies", func() bool { return allowed(team, "shared-keys") })
+	if !allowed("other-team", "other-team") || allowed(team, team) || allowed("broken", "x") {
+		t.Errorf("table %v", g.Snapshot())
+	}
+	// An unrelated ConfigMap in the namespace changes nothing.
+	if _, err := cms.Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: installN, Name: "unrelated"},
+		Data: map[string]string{team: "- " + team}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	cm.Data = map[string]string{"other-team": "[other-team]"}
+	if _, err := cms.Update(ctx, cm, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	wait("the removed key is revoked", func() bool { return !allowed(team, "shared-keys") })
+	if allowed(team, team) {
+		t.Error("an unrelated ConfigMap granted something")
+	}
+	if err := cms.Delete(ctx, GrantsConfigMap, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	wait("a deleted ConfigMap grants nothing", func() bool { return !allowed("other-team", "other-team") })
+}
+
+func TestParseGrants(t *testing.T) {
+	got, errs := ParseGrants(&corev1.ConfigMap{Data: map[string]string{
+		"team-a": "- shared\n- team-a\n- shared\n",
+		"team-b": "[]",
+		"team-c": "- Not_A_Namespace",
+		"team-d": "shared",
+		"team_e": "- shared",
+		"team-f": "",
+		"team-g": "- shared\nextra: 1",
+	}})
+	if len(got) != 3 || len(got["team-a"]) != 2 || got["team-a"][0] != "shared" || len(got["team-b"]) != 0 || len(got["team-f"]) != 0 {
+		t.Errorf("grants %v", got)
+	}
+	if len(errs) != 4 {
+		t.Errorf("errors %v, want team-c, team-d, team_e and team-g refused", errs)
+	}
+	if g, e := ParseGrants(nil); len(g) != 0 || e != nil {
+		t.Errorf("nil ConfigMap: %v %v", g, e)
+	}
 }

@@ -13,6 +13,7 @@
 #   kubectl -n research create secret generic github-git \
 #     --from-literal=basic-auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64)"
 #   kubectl -n research label secret github-git boxe.dev/credential=true
+# (and an admin's grant of namespace research to research's Sandboxes, D91)
 # and the Guest sends a Placeholder Authorization header on every request,
 # for example: git config --global http.https://github.com/.extraHeader "Authorization: Basic placeholder"
 #
@@ -34,8 +35,8 @@ spec:
         paths: [/acme/*/info/refs]
       - methods: [POST]
         paths: [/acme/*/git-upload-pack]
-      credential:
-        header:
-          name: Authorization
+      effects:
+        replaceHeaders:
+        - header: Authorization
           prefix: "Basic "
-          secretRef: {name: github-git, key: basic-auth}
+          credentialUri: boxe-secret://k8s.boxe.dev/research/github-git/basic-auth

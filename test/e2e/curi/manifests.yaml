@@ -1,0 +1,123 @@
+# P5.9 e2e (test/e2e/curi_test.go): credential URIs, the grant table and
+# sandboxJwt, from inside a Kata Guest. The Sandbox lives in boxe-e2e-curi;
+# the shared Secrets in boxe-e2e-curi-shared, which the test grants
+# boxe-e2e-curi (D91). Every rule is cleartext (opted in), so the run needs
+# no upstream CA and no boxe-egress restart; TestCredentials covers the TLS
+# leg with the same code.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: cu-main, namespace: boxe-e2e-curi}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-curi}}
+  rules:
+  # 0: a Secret of another namespace, shared through a grant.
+  - http:
+      hosts: [cu-shared.boxe-e2e-curi.svc.cluster.local]
+      allowCleartextCredential: true
+      effects:
+        replaceHeaders:
+        - {header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-curi-shared/cu-shared/key"}
+  # 1: an unlabelled Secret in the granted namespace.
+  - http:
+      hosts: [cu-unlabelled.boxe-e2e-curi.svc.cluster.local]
+      allowCleartextCredential: true
+      effects:
+        replaceHeaders:
+        - {header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-curi-shared/cu-unlabelled/key"}
+  # 2: a provider no install registers.
+  - http:
+      hosts: [cu-unknown.boxe-e2e-curi.svc.cluster.local]
+      allowCleartextCredential: true
+      effects:
+        replaceHeaders:
+        - {header: x-api-key, credentialUri: "boxe-secret://nobody.example.com/kv/cu/key"}
+  # 3: two headers, two credentials, one request.
+  - http:
+      hosts: [cu-two.boxe-e2e-curi.svc.cluster.local]
+      allowCleartextCredential: true
+      effects:
+        replaceHeaders:
+        - {header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-curi-shared/cu-shared/token"}
+        - {header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-curi-shared/cu-shared/key"}
+  # 4: a Sandbox Token for an upstream that trusts the boxe issuer (D94),
+  # beside a provider's secret.
+  - http:
+      hosts: [cu-jwt.boxe-e2e-curi.svc.cluster.local]
+      allowCleartextCredential: true
+      effects:
+        replaceHeaders:
+        - {header: x-caller, prefix: "Bearer ", sandboxJwt: {audiences: ["https://cu-jwt.example"], expirationSeconds: 600}}
+        - {header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-curi-shared/cu-shared/key"}
+---
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: cu-guest, namespace: boxe-e2e-curi}
+spec:
+  podTemplate:
+    metadata:
+      labels: {boxe.dev/profile: e2e-curi}
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.dev/not-enforcing, operator: Exists}
+      terminationGracePeriodSeconds: 0
+      automountServiceAccountToken: false
+      containers:
+      - name: c
+        image: python:3.13-alpine
+        command: [sleep, infinity]
+        resources: {limits: {memory: 512Mi}}
+        volumeMounts: [{name: t, mountPath: /t, readOnly: true}]
+      volumes:
+      - {name: t, configMap: {name: cu-scripts}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: cu-origin, namespace: boxe-e2e-curi, labels: {app: cu-origin}}
+spec:
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+  tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+  terminationGracePeriodSeconds: 0
+  automountServiceAccountToken: false
+  containers:
+  - name: origin
+    image: python:3.13-alpine
+    command: [python3, -u, /t/origin.py, "https://boxe-identity-issuer.boxe-system.svc", "https://cu-jwt.example", /issuer/issuer-ca.pem]
+    resources: {limits: {memory: 128Mi}}
+    readinessProbe: {tcpSocket: {port: 8080}, periodSeconds: 2}
+    volumeMounts:
+    - {name: t, mountPath: /t, readOnly: true}
+    - {name: issuer-ca, mountPath: /issuer, readOnly: true}
+  volumes:
+  - {name: t, configMap: {name: cu-scripts}}
+  - name: issuer-ca
+    projected:
+      sources:
+      - clusterTrustBundle: {signerName: boxe.dev/token-issuer, labelSelector: {}, path: issuer-ca.pem}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: cu-shared, namespace: boxe-e2e-curi}
+spec: {selector: {app: cu-origin}, ports: [{name: http, port: 80, targetPort: 8080}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: cu-unlabelled, namespace: boxe-e2e-curi}
+spec: {selector: {app: cu-origin}, ports: [{name: http, port: 80, targetPort: 8080}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: cu-unknown, namespace: boxe-e2e-curi}
+spec: {selector: {app: cu-origin}, ports: [{name: http, port: 80, targetPort: 8080}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: cu-two, namespace: boxe-e2e-curi}
+spec: {selector: {app: cu-origin}, ports: [{name: http, port: 80, targetPort: 8080}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: cu-jwt, namespace: boxe-e2e-curi}
+spec: {selector: {app: cu-origin}, ports: [{name: http, port: 80, targetPort: 8080}]}

@@ -29,5 +29,5 @@ spec:
         paths: [/.well-known/agent.json, /.well-known/agent-card.json]
       - methods: [POST]
         paths: [/, /a2a]
-      credential:
+      effects:
         sandboxToken: {audience: boxe-ingress}

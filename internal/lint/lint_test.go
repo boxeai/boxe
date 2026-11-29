@@ -51,8 +51,8 @@ func TestRun(t *testing.T) {
 		{Schema, "v/broken", "spec.rules[2].http", []string{"allowCleartextCredential"}},
 		{Schema, "v/broken", "spec.rules[3].https.hosts[0]", []string{"IP literals"}},
 		// D52, with the compiler's own checks.
-		{CredentialHeader, "v/broken", "spec.rules[1].https.credential.header.name", []string{"reserved"}},
-		{CredentialHeader, "v/broken", "spec.rules[1].https.credential.header.prefix", []string{"space"}},
+		{CredentialHeader, "v/broken", "spec.rules[1].https.effects.replaceHeaders[0].header", []string{"reserved"}},
+		{CredentialHeader, "v/broken", "spec.rules[1].https.effects.replaceHeaders[0].prefix", []string{"space"}},
 		{Compile, "v/badselector", "spec.sandboxSelector", []string{"Near"}},
 		// D42/D44: conflicts by selector overlap, naming both policies,
 		// across modes too.
@@ -96,9 +96,18 @@ func TestRun(t *testing.T) {
 		{Conflict, "n2/nobody", "", []string{"with itself", "x.example.com:443"}},
 		{EmptyRoutes, "w/closed", "spec.rules[0].https.routes", []string{"closed.example.com"}},
 		// Credentials.
-		{CleartextCredential, "u/nulls", "spec.rules[2].http.credential", []string{"cleartext"}},
-		{CredentialLabel, "u/keyed", "spec.rules[0].https.credential.header.secretRef", []string{`boxe.dev/credential: "true"`, "u/a"}},
-		{CredentialUnused, "w/closed", "spec.rules[0].https.credential", nil},
+		{CleartextCredential, "u/nulls", "spec.rules[2].http.effects", []string{"cleartext"}},
+		{CredentialLabel, "u/keyed", "spec.rules[0].https.effects.replaceHeaders[0].credentialUri", []string{`boxe.dev/credential: "true"`, "u/a", "grant table", "D91"}},
+		{CredentialUnused, "w/closed", "spec.rules[0].https.effects", nil},
+		{CredentialEveryPath, "u/keyed", "spec.rules[0].https.effects", []string{"routes are omitted"}},
+		// D90, D93: the bundled providers' path shapes, and a provider
+		// that must be registered.
+		{CredentialURI, "p/uris", "spec.rules[0].https.effects.replaceHeaders[0].credentialUri", []string{"<namespace>/<secret>/<key>"}},
+		{CredentialURI, "p/uris", "spec.rules[0].https.effects.replaceHeaders[1].credentialUri", []string{"serves only FetchAWSCredentials"}},
+		{CredentialURI, "p/uris", "spec.rules[1].https.effects.resignAwsSigV4.credentialUri", []string{"<namespace>/<secret>"}},
+		{CredentialURI, "p/uris", "spec.rules[2].https.effects.resignAwsSigV4.credentialUri", []string{"role ARN"}},
+		{CredentialProvider, "p/uris", "spec.rules[0].https.effects.replaceHeaders[2].credentialUri", []string{"vault.example.com", "credential_provider_unknown"}},
+		{CredentialLabel, "p/uris", "spec.rules[3].https.effects.resignAwsSigV4.credentialUri", []string{"AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY", "shared"}},
 	}
 	for _, w := range wants {
 		if !find(fs, w) {

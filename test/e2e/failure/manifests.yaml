@@ -23,32 +23,34 @@ spec:
   # 2: passthrough.
   - tlsPassthrough: {hosts: [www.example.org], ports: [443]}
   # Rules 3 to 5 are the suite's only credential configuration (with the
-  # Secrets fm-token and fm-static, created by the test): convert them here
+  # Secrets fm-token and fm-static and the grant of boxe-e2e-failure to
+  # itself, D91, created by the test): convert them here
   # when the credential API changes (ADR 0006, P5.9). On a cluster whose
   # EgressPolicy CRD is another schema revision than this tree's, the test
   # leaves out everything between the fm:effects markers and skips the
   # cases that need it.
   # fm:effects-begin
-  # 3: a header credential (boxe-credprovider-k8s).
+  # 3: a replaceHeaders credential (boxe-credprovider-k8s).
   - https:
       hosts: [www.example.com]
       routes:
       - methods: [GET]
         paths: [/fm, /fm/**]
-      credential:
-        header: {name: Authorization, prefix: "Bearer ", secretRef: {name: fm-token, key: token}}
-  # 4: AWS SigV4 with static keys (boxe-credprovider-aws reads the Secret).
+      effects:
+        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-failure/fm-token/token"}]
+  # 4: AWS SigV4 with static keys (boxe-credprovider-k8s reads the Secret
+  # since P5.9, D93).
   - https:
       hosts: [s3.us-east-1.amazonaws.com]
       routes:
       - methods: [GET]
         paths: [/fm-none, /fm-none/**]
-      credential:
-        awsSigV4: {secretRef: {name: fm-static}}
+      effects:
+        resignAwsSigV4: {credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-failure/fm-static"}
   # 5: this Sandbox's own port 8080, through both gateways.
   - https:
       hosts: [8080-fm-a.direct.boxe-e2e-failure.sandboxes.internal]
-      credential: {sandboxToken: {audience: boxe-ingress}}
+      effects: {sandboxToken: {audience: boxe-ingress}}
   # fm:effects-end
 ---
 apiVersion: boxe.samueltorres.github.io/v1alpha1

@@ -24,8 +24,8 @@ spec:
   rules:
   - https:
       hosts: ["*.s3.us-east-1.amazonaws.com", sts.us-east-1.amazonaws.com]
-      credential:
-        awsSigV4: {roleArn: "arn:aws:iam::000000000000:role/g3-agent"}
+      effects:
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::000000000000:role/g3-agent"}
 ---
 apiVersion: v1
 kind: ConfigMap

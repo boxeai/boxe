@@ -20,9 +20,12 @@
 //     Sandbox as the session; a second call is served from the cache;
 //   - Sandbox awp-b in boxe-e2e-awsp-other naming the same role is refused
 //     by Floci (the trust policy's sub condition): ROLE_DENIED;
-//   - a static-key reference in the Sandbox's own namespace is served, and
-//     GetCallerIdentity with it names the static user; one in another
-//     namespace is refused before any read;
+//   - static keys (a k8s.boxe.dev URI, served by boxe-credprovider-k8s
+//     since P5.9, D93) in a namespace the grant table grants are served, and
+//     GetCallerIdentity with them names the static user; another
+//     namespace's are refused before any read (NAMESPACE_NOT_GRANTED); a URI
+//     sent to the provider of the other kind is refused
+//     (REFERENCE_UNSUPPORTED);
 //   - a Team pod without the client label cannot reach the provider (its
 //     NetworkPolicy, D55); a labelled boxe-system pod with another component
 //     identity is refused as not the Egress Gateway (the RPC check);
@@ -217,7 +220,7 @@ func awpRefused(t *testing.T, r awpResult, code, reason string, httpStatus int) 
 	if r.OK {
 		t.Fatalf("served, want %s/%s", code, reason)
 	}
-	if r.Code != code || r.Reason != reason || r.Domain != "credprovider.boxe.dev" || r.Details != 1 || r.HTTPStatus != httpStatus || len(r.Metadata) != 3 {
+	if r.Code != code || r.Reason != reason || r.Domain != "credprovider.boxe.dev" || r.Details != 1 || r.HTTPStatus != httpStatus || len(r.Metadata) != 1 || r.Metadata["uri"] == "" {
 		t.Fatalf("refused with %s/%s (domain %q, %d details, HTTP %d, metadata %v), want %s/%s HTTP %d",
 			r.Code, r.Reason, r.Domain, r.Details, r.HTTPStatus, r.Metadata, code, reason, httpStatus)
 	}
@@ -383,18 +386,27 @@ stringData: {AWS_ACCESS_KEY_ID: %q, AWS_SECRET_ACCESS_KEY: %q}
 			return r.OK || r.Reason != "SANDBOX_NOT_ELIGIBLE"
 		})
 		awpRefused(t, r, "PermissionDenied", "ROLE_DENIED", 403)
-		if r.Metadata["role_arn"] != setup.RoleARN || !strings.Contains(r.Message, "AccessDenied") {
+		if r.Metadata["uri"] != "boxe-secret://aws.boxe.dev/role/"+setup.RoleARN || !strings.Contains(r.Message, "AccessDenied") {
 			t.Fatalf("refusal %+v: want the simulator's AccessDenied for the role", r)
 		}
 	})
-	t.Run("static keys from the Sandbox's own namespace", func(t *testing.T) {
+	t.Run("static keys from a granted namespace", func(t *testing.T) {
+		e2eGrant(t, awpNS, awpNS)
 		r := gw("--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--secret-namespace="+awpNS, "--secret-name=awp-s3")
 		if !r.OK || !r.HasSecret || r.HasSession || r.Expire != "" || r.CallerARN != setup.StaticUserARN {
 			t.Fatalf("static keys: %+v, want caller %s", r, setup.StaticUserARN)
 		}
 		// Another namespace's Secret, though it exists and is labelled.
 		r = gw("--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--secret-namespace="+awpOtherNS, "--secret-name=awp-s3")
-		awpRefused(t, r, "PermissionDenied", "NAMESPACE_MISMATCH", 403)
+		awpRefused(t, r, "PermissionDenied", "NAMESPACE_NOT_GRANTED", 403)
+		// Each provider serves its own URIs: the wrong kind is refused,
+		// reading nothing.
+		r = gw("--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--uri=boxe-secret://k8s.boxe.dev/"+awpNS+"/awp-s3",
+			"--addr=boxe-credprovider-aws.boxe-system.svc:9443")
+		awpRefused(t, r, "InvalidArgument", "REFERENCE_UNSUPPORTED", 403)
+		r = gw("--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--uri=boxe-secret://aws.boxe.dev/role/"+setup.RoleARN,
+			"--addr=boxe-credprovider-k8s.boxe-system.svc:9443")
+		awpRefused(t, r, "InvalidArgument", "REFERENCE_UNSUPPORTED", 403)
 	})
 	t.Run("NetworkPolicy: an unlabelled Team pod cannot connect", func(t *testing.T) {
 		r := awpFetch(t, awpNS, "intruder", "--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--role-arn="+setup.RoleARN)
@@ -438,7 +450,7 @@ stringData: {AWS_ACCESS_KEY_ID: %q, AWS_SECRET_ACCESS_KEY: %q}
 			t.Errorf("provider log contains %.4s...", s)
 		}
 	}
-	for _, s := range []string{`"source":"cache"`, `"source":"sts"`, `"reason":"ROLE_DENIED"`, `"reason":"CALLER_NOT_EGRESS_GATEWAY"`, `"reason":"NAMESPACE_MISMATCH"`} {
+	for _, s := range []string{`"source":"cache"`, `"source":"sts"`, `"reason":"ROLE_DENIED"`, `"reason":"CALLER_NOT_EGRESS_GATEWAY"`} {
 		if !strings.Contains(logs, s) {
 			t.Errorf("provider log lacks %s:\n%s", s, logs)
 		}

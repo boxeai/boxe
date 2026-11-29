@@ -61,13 +61,16 @@ sandbox-base-image:
 
 # The namespace and the install settings. boxe-install is immutable, so a
 # tree whose settings differ from the cluster's (P5.10 added
-# sandboxRuntimeClasses) replaces it: delete and create, the ConfigMap only
+# sandboxRuntimeClasses, P5.9 credentialProviders) replaces it: delete and create, the ConfigMap only
 # (the selector keeps the namespace out). While it is missing the
 # boxe-sandbox-pod policy refuses every pod, so this is one command. A
 # kubelet keeps its copy of an immutable ConfigMap while a pod on its node
 # references it, so a pod started after the replace could still get the old
 # copy ("couldn't find key"): the kind nodes' kubelets are restarted, which
 # drops the cache and leaves running pods alone.
+# P5.9 removed boxe-credprovider-aws's ClusterRole (static AWS keys are
+# boxe-credprovider-k8s's, D93); kubectl apply does not delete it.
+PRUNE_RBAC = kubectl --context $(CTX) delete clusterrolebinding,clusterrole boxe-credprovider-aws --ignore-not-found
 SETTINGS := deploy/boxe/namespace.yaml
 SETTINGS_CM := -l app.kubernetes.io/part-of=boxe
 APPLY_SETTINGS = kubectl --context $(CTX) apply -f $(SETTINGS) 2>/dev/null || \
@@ -82,6 +85,7 @@ APPLY_SETTINGS = kubectl --context $(CTX) apply -f $(SETTINGS) 2>/dev/null || \
 SENTINEL := deploy/boxe/schema-sentinel.yaml deploy/boxe/ingress-schema-sentinel.yaml
 deploy:
 	$(APPLY_SETTINGS)
+	$(PRUNE_RBAC)
 	kubectl --context $(CTX) apply --server-side -f deploy/crd/
 	kubectl --context $(CTX) wait --for=condition=Established crd --all --timeout=60s
 	kubectl --context $(CTX) apply $(addprefix -f ,$(SENTINEL))
@@ -97,10 +101,13 @@ e2e:
 # and every other e2e suite in one go test run. boxe-identity and
 # boxe-podcert are not restarted by default (they hold the CAs' signers; add
 # them to GATE_RESTART for a full redeploy).
-GATE_RESTART ?= ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress
+# The Credential Providers hold no CA signer and run this tree's images
+# (P5.9 changed their API), so they are restarted too.
+GATE_RESTART ?= ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws
 gate: images sandbox-base-image
 	hack/public-roots.sh
 	$(APPLY_SETTINGS)
+	$(PRUNE_RBAC)
 	# The gate owns the shared cluster for its run (callers hold the cluster
 	# lock): force the CRDs to this tree's version, even over a newer one
 	# another branch applied, and recreate the init Jobs, whose templates are
@@ -112,7 +119,7 @@ gate: images sandbox-base-image
 	kubectl --context $(CTX) apply -f deploy/boxe/
 	CTX=$(CTX) hack/prune-netpol.sh
 	kubectl --context $(CTX) -n boxe-system rollout restart $(GATE_RESTART)
-	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-identity deploy/boxe-podcert; do \
+	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-identity deploy/boxe-podcert deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do \
 	  kubectl --context $(CTX) -n boxe-system rollout status $$d --timeout=300s || exit 1; done
 	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 150m
 

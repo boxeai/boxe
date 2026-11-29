@@ -163,7 +163,7 @@ spec:
   rules:
   - https:
       hosts: ["*.boxe-e2e-gate4.sandboxes.internal"]
-      credential: {sandboxToken: {audience: boxe-ingress}}
+      effects: {sandboxToken: {audience: boxe-ingress}}
 ---
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
@@ -176,7 +176,7 @@ spec:
       routes:
       - methods: [GET]
         paths: [/echo]
-      credential: {sandboxToken: {audience: boxe-ingress}}
+      effects: {sandboxToken: {audience: boxe-ingress}}
 ---
 # B needs no egress; this policy only makes its Tunnel's refusals the
 # gateway's 403 not_covered, like A's and C's (with no policy at all, the

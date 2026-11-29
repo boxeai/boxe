@@ -40,6 +40,8 @@ import (
 
 const (
 	testRoleARN     = "arn:aws:iam::123456789012:role/research-sandbox"
+	testRoleURI     = "boxe-secret://aws.boxe.dev/role/" + testRoleARN
+	testStaticURI   = "boxe-secret://k8s.boxe.dev/research/minio"
 	testAccessKey   = "ASIAREALKEY0000001"
 	testSecretKey   = "real/secret+key-9f2c1e7d0a"
 	testSessionTok  = "IQoJb3JpZ2luX2VjEREAL-SESSION-TOKEN-7a1b"
@@ -63,14 +65,14 @@ func newAWSHarness(t *testing.T) *credHarness {
 	h := newCredHarness(t)
 	h.creds.aws = realCreds
 	rules := &h.w.policies.policies[0].Spec.Rules
-	roleCred := &v1alpha1.Credential{AWSSigV4: &v1alpha1.AWSSigV4Credential{RoleARN: testRoleARN}}
+	roleCred := &v1alpha1.Effects{ResignAWSSigV4: &v1alpha1.ResignAWSSigV4{CredentialURI: testRoleURI}}
 	aws := httpsRule(nil, "*.s3.us-east-1.amazonaws.com", "s3.us-east-1.amazonaws.com", "sts.us-east-1.amazonaws.com", "dynamodb.us-east-1.amazonaws.com")
-	aws.HTTPS.Credential = roleCred
+	aws.HTTPS.Effects = roleCred
 	store := httpsRule(nil, "store.example.com")
-	store.HTTPS.Credential = &v1alpha1.Credential{AWSSigV4: &v1alpha1.AWSSigV4Credential{
-		SecretRef: &v1alpha1.SecretRef{Name: "minio"}, Endpoint: &v1alpha1.AWSEndpoint{Region: "us-east-1", Service: "s3"}}}
+	store.HTTPS.Effects = &v1alpha1.Effects{ResignAWSSigV4: &v1alpha1.ResignAWSSigV4{
+		CredentialURI: testStaticURI, Endpoint: &v1alpha1.AWSEndpoint{Region: "us-east-1", Service: "s3"}}}
 	any := httpsRule(nil, "*")
-	any.HTTPS.Credential = roleCred
+	any.HTTPS.Effects = roleCred
 	*rules = append(*rules, aws, store, any)
 	h.srv.AWSCache = &AWSCache{}
 	return h
@@ -355,8 +357,8 @@ func TestSigV4SDKRoundTrip(t *testing.T) {
 				if len(sent) == 2 {
 					body = "buffer"
 				}
-				expectFields(t, evs[0], map[string]any{"decision": "allow", "reason": "rule_matched", "credential.type": "awsSigV4",
-					"credential.injected": true, "credential.body": body, "credential.secret_ref.role_arn": testRoleARN, "credential.failure": nil})
+				expectFields(t, evs[0], map[string]any{"decision": "allow", "reason": "rule_matched", "credential.type": "resignAwsSigV4",
+					"credential.injected": true, "credential.body": body, "credential.credential_uri": testRoleURI, "credential.provider": "aws.boxe.dev", "credential.failure": nil})
 				if len(h.creds.awsCalls) != 1 {
 					t.Fatalf("%d provider calls", len(h.creds.awsCalls))
 				}
@@ -409,7 +411,7 @@ func TestSigV4Request(t *testing.T) {
 		if want := "authorization: " + r.Header.Get("Authorization"); auth != want {
 			t.Fatalf("Authorization\n got %s\nwant %s", auth, want)
 		}
-		want := AWSRequest{RoleARN: testRoleARN, SandboxSPIFFEID: testSandboxID, SandboxName: testSandboxName, SandboxUID: testSandboxUID}
+		want := AWSRequest{URI: testRoleURI, SandboxSPIFFEID: testSandboxID, SandboxName: testSandboxName, SandboxUID: testSandboxUID}
 		if len(h.creds.awsCalls) != 1 || h.creds.awsCalls[0] != want {
 			t.Fatalf("provider calls %+v, want %+v (Sandbox from the tunnel's certificate)", h.creds.awsCalls, want)
 		}
@@ -454,12 +456,12 @@ func TestSigV4Request(t *testing.T) {
 		if sent := h.run(t, g); sent[0].GetImmediateResponse() != nil {
 			t.Fatalf("refused %v", sent[0])
 		}
-		want := AWSRequest{Secret: policy.SecretRef{Namespace: "research", Name: "minio"}, SandboxSPIFFEID: testSandboxID, SandboxName: testSandboxName, SandboxUID: testSandboxUID}
+		want := AWSRequest{URI: testStaticURI, SandboxSPIFFEID: testSandboxID, SandboxName: testSandboxName, SandboxUID: testSandboxUID}
 		if h.creds.awsCalls[0] != want {
 			t.Fatalf("call %+v, want %+v", h.creds.awsCalls[0], want)
 		}
-		expectFields(t, h.events(t)[0], map[string]any{"credential.secret_ref.namespace": "research", "credential.secret_ref.name": "minio",
-			"credential.secret_ref.key": nil, "credential.secret_ref.role_arn": nil})
+		expectFields(t, h.events(t)[0], map[string]any{"credential.credential_uri": testStaticURI, "credential.provider": "k8s.boxe.dev",
+			"credential.headers": nil})
 		g = guestSign(t, "GET", "https://store.example.com/bk/key", "s3", "eu-west-1", sigv4.EmptySHA256, nil)
 		h.expectRefused(t, g, 400, "sigv4_invalid", "SIGV4_HOST_MISMATCH")
 	})
@@ -632,10 +634,36 @@ func TestSigV4Request(t *testing.T) {
 			}
 		})
 	}
-	t.Run("no aws provider configured: 503", func(t *testing.T) {
+	t.Run("aws provider not registered: 403 credential_provider_unknown (D90)", func(t *testing.T) {
 		h := newAWSHarness(t)
 		h.srv.Credentials = &ProviderCredentials{}
-		h.expectRefused(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil), 503, "credential_unavailable", "PROVIDER_NOT_CONFIGURED")
+		h.expectRefused(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil), 403, "credential_provider_unknown", "PROVIDER_NOT_REGISTERED")
+	})
+	t.Run("a provider that does not serve FetchAWSCredentials: 403, no call (D93)", func(t *testing.T) {
+		h := newAWSHarness(t)
+		p, cs := registry()
+		p.Providers["aws.boxe.dev"].RPCs = []string{"FetchSecret"}
+		h.srv.Credentials = p
+		h.expectRefused(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil), 403, "credential_refused", "PROVIDER_RPC_NOT_SERVED")
+		if cs["aws.boxe.dev"].awsReq != nil {
+			t.Error("the provider was called")
+		}
+	})
+	t.Run("a role URI goes to the aws provider, static keys to the k8s one (D93)", func(t *testing.T) {
+		h := newAWSHarness(t)
+		p, cs := registry()
+		cs["aws.boxe.dev"].awsResp = &credproviderv1.FetchAWSCredentialsResponse{AccessKeyId: "AKIAROLE", SecretAccessKey: testSecretKey, SessionToken: testSessionTok}
+		cs["k8s.boxe.dev"].awsResp = &credproviderv1.FetchAWSCredentialsResponse{AccessKeyId: "AKIASTATIC", SecretAccessKey: testSecretKey}
+		h.srv.Credentials = p
+		h.run(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil))
+		if r := cs["aws.boxe.dev"].awsReq; r.GetUri() != testRoleURI || r.GetSandboxUid() != testSandboxUID || cs["k8s.boxe.dev"].awsReq != nil {
+			t.Fatalf("role request %v", r)
+		}
+		h.run(t, guestSign(t, "GET", "https://store.example.com/bk/k", "s3", "us-east-1", sigv4.EmptySHA256, nil))
+		if r := cs["k8s.boxe.dev"].awsReq; r.GetUri() != testStaticURI {
+			t.Fatalf("static request %v", r)
+		}
+		h.events(t)
 	})
 	t.Run("a tunnel without a Sandbox identity: 503, no call", func(t *testing.T) {
 		h := newAWSHarness(t)
@@ -647,7 +675,7 @@ func TestSigV4Request(t *testing.T) {
 }
 
 func awsRefusal(reason credproviderv1.FailureReason) error {
-	return credprovider.Refuse(reason, "refused").AWSStatus(&credproviderv1.CredentialReference{})
+	return credprovider.Refuse(reason, "refused").Status(testRoleURI)
 }
 
 // expectRefused runs g and requires a refusal with status and reason, the
@@ -665,7 +693,7 @@ func (h *credHarness) expectRefused(t *testing.T, g guestRequest, code int, reas
 	if len(evs) != 1 {
 		t.Fatalf("%d events", len(evs))
 	}
-	expectFields(t, evs[0], map[string]any{"decision": "deny", "reason": reason, "verdict": "Inspect", "credential.type": "awsSigV4",
+	expectFields(t, evs[0], map[string]any{"decision": "deny", "reason": reason, "verdict": "Inspect", "credential.type": "resignAwsSigV4",
 		"credential.injected": false, "credential.failure": failure})
 	h.noLeakAWS(t, sent, evs, testSecretKey, testSessionTok)
 }
@@ -730,9 +758,9 @@ func TestSigV4Cache(t *testing.T) {
 	// A refusal is never cached, and a refusal about the Sandbox drops its
 	// cached credentials: the next request calls (and is refused) again.
 	h.creds.awsErr = awsRefusal(credproviderv1.FailureReason_SANDBOX_NOT_ELIGIBLE)
-	r := AWSRequest{RoleARN: testRoleARN + "-other", SandboxSPIFFEID: testSandboxID, SandboxName: testSandboxName, SandboxUID: testSandboxUID}
+	r := AWSRequest{URI: testRoleURI + "-other", SandboxSPIFFEID: testSandboxID, SandboxName: testSandboxName, SandboxUID: testSandboxUID}
 	ev := &Event{Credential: &EventCredential{}, Sandbox: &EventSandbox{SPIFFEID: testSandboxID, SandboxName: testSandboxName, SandboxUID: testSandboxUID}}
-	if _, st, _ := h.srv.awsCredentials(context.Background(), &policy.Credential{Type: policy.CredentialAWSSigV4, RoleARN: r.RoleARN}, ev); st != 403 {
+	if _, st, _ := h.srv.awsCredentials(context.Background(), &policy.Credential{Type: policy.CredentialAWSSigV4, URI: r.URI}, ev); st != 403 {
 		t.Fatalf("status %d", st)
 	}
 	if h.srv.AWSCache.Len() != 0 {
@@ -744,8 +772,10 @@ func TestSigV4Cache(t *testing.T) {
 	}
 	h.events(t)
 
-	// Static keys: never cached.
+	// Static keys (no expiry, as the k8s provider serves them): never
+	// cached.
 	h.creds.awsErr = nil
+	h.creds.aws.Expire = time.Time{}
 	for range 2 {
 		h.run(t, guestSign(t, "GET", "https://store.example.com/bk/k", "s3", "us-east-1", sigv4.EmptySHA256, nil))
 	}
@@ -756,7 +786,7 @@ func TestSigV4Cache(t *testing.T) {
 
 func TestAWSCacheKeys(t *testing.T) {
 	c := &AWSCache{Max: 2}
-	base := AWSRequest{RoleARN: testRoleARN, SandboxSPIFFEID: testSandboxID, SandboxName: testSandboxName, SandboxUID: "uid-1"}
+	base := AWSRequest{URI: testRoleURI, SandboxSPIFFEID: testSandboxID, SandboxName: testSandboxName, SandboxUID: "uid-1"}
 	c.put(base, realCreds, now)
 	if _, ok := c.get(base, now); !ok {
 		t.Fatal("miss")
@@ -772,7 +802,7 @@ func TestAWSCacheKeys(t *testing.T) {
 		t.Fatal("another SPIFFE ID hit")
 	}
 	otherRole := base
-	otherRole.RoleARN += "-2"
+	otherRole.URI += "-2"
 	if _, ok := c.get(otherRole, now); ok {
 		t.Fatal("another role hit")
 	}

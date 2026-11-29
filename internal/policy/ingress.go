@@ -123,10 +123,10 @@ func (in Install) checkIngressHosts(field string, cred *Credential, patterns []H
 	var errs []string
 	if cred != nil && cred.Type == CredentialSandboxToken {
 		if in.IngressDomain == "" {
-			errs = append(errs, field+".credential.sandboxToken: this install has no ingress domain")
+			errs = append(errs, field+".effects.sandboxToken: this install has no ingress domain")
 		}
 		if in.IngressAudience == "" || cred.Audience != in.IngressAudience {
-			errs = append(errs, fmt.Sprintf("%s.credential.sandboxToken.audience: %q is not this install's ingress audience %q", field, cred.Audience, in.IngressAudience))
+			errs = append(errs, fmt.Sprintf("%s.effects.sandboxToken.audience: %q is not this install's ingress audience %q", field, cred.Audience, in.IngressAudience))
 		}
 		for _, p := range patterns {
 			switch {
@@ -142,7 +142,7 @@ func (in Install) checkIngressHosts(field string, cred *Credential, patterns []H
 	}
 	for _, p := range patterns {
 		if in.inIngressDomain(p) {
-			errs = append(errs, fmt.Sprintf("%s.hosts: %s is in the ingress domain %s, which is reached only through an https rule with credential.sandboxToken", field, p, in.IngressDomain))
+			errs = append(errs, fmt.Sprintf("%s.hosts: %s is in the ingress domain %s, which is reached only through an https rule with effects.sandboxToken", field, p, in.IngressDomain))
 		}
 	}
 	return errs

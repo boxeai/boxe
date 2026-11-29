@@ -621,6 +621,11 @@ k apply -f -`, dlCtx, fmNS, fmRand()))
 	if out, err := setup.CombinedOutput(); err != nil {
 		t.Fatalf("setup: %v\n%s", err, out)
 	}
+	// D91: the provider grants nothing by default, not even the Sandbox's
+	// own namespace.
+	if s.noEffects == "" {
+		e2eGrant(t, fmNS, fmNS)
+	}
 	dlEventually(t, 5*time.Minute, "Sandbox pod exists", func() (bool, string) {
 		out, err := dlTry("-n", fmNS, "get", "pod", fmPod)
 		return err == nil, out
@@ -1079,14 +1084,19 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 			recovery(t, ticks, fmTLS, returned)+" after the rule was lifted")
 	})
 
-	// The providers read the Secret on every request.
-	for _, c := range []struct{ name, selector, check string }{
-		{"boxe-credprovider-k8s", "app.kubernetes.io/name=boxe-credprovider-k8s", fmCred},
-		{"boxe-credprovider-aws", "app.kubernetes.io/name=boxe-credprovider-aws", fmAWS},
+	// The k8s provider reads the Secret on every request: the header
+	// credential's and, since P5.9 (D93), the static AWS keys'.
+	// boxe-credprovider-aws reads no Kubernetes object any more, so there
+	// is no API dependency of its own to take away.
+	for _, c := range []struct {
+		name, selector string
+		checks         []string
+	}{
+		{"boxe-credprovider-k8s", "app.kubernetes.io/name=boxe-credprovider-k8s", []string{fmCred, fmAWS}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			s.healthy(t, 2*time.Minute, c.check)
-			w := s.watch(10*time.Minute, "1", c.check)
+			s.healthy(t, 2*time.Minute, c.checks...)
+			w := s.watch(10*time.Minute, "1", c.checks...)
 			since := time.Now()
 			at, lift := s.block(t, cp, fmPodIPs(t, c.selector))
 			lifted := false
@@ -1098,20 +1108,24 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 			time.Sleep(20 * time.Second)
 			returned, counter := lift()
 			lifted = true
-			s.healthy(t, 3*time.Minute, c.check)
+			s.healthy(t, 3*time.Minute, c.checks...)
 			ticks := w.stop()
-			// The first request after the block may still ride an open
-			// connection's last packets; from 5 s on everything fails.
-			guest := expectFailed(t, ticks, c.check, at.Add(5*time.Second), returned)
-			for _, k := range fmWindow(ticks, c.check, at.Add(5*time.Second), returned) {
-				if k.Status != 503 || k.Reason != "credential_unavailable" {
-					t.Errorf("%s: %s, want 503 credential_unavailable", c.check, k)
+			var guest, rec []string
+			for _, check := range c.checks {
+				// The first request after the block may still ride an open
+				// connection's last packets; from 5 s on everything fails.
+				guest = append(guest, expectFailed(t, ticks, check, at.Add(5*time.Second), returned))
+				for _, k := range fmWindow(ticks, check, at.Add(5*time.Second), returned) {
+					if k.Status != 503 || k.Reason != "credential_unavailable" {
+						t.Errorf("%s: %s, want 503 credential_unavailable", check, k)
+					}
 				}
+				rec = append(rec, recovery(t, ticks, check, returned))
 			}
 			evs := fmReasons(dlLines(t, "boxe.decision", since), podUID)
 			s.result("Kubernetes API unreachable from `"+c.name+"`", "nftables drop of its pods' packets to the API Service ("+counter+" dropped), 20 s",
-				"credentialed requests answered by the gateway, never forwarded: "+guest+"; events "+fmCount(evs),
-				recovery(t, ticks, c.check, returned)+" after the rule was lifted")
+				"credentialed requests (a replaceHeaders Secret and static AWS keys) answered by the gateway, never forwarded: "+strings.Join(guest, "; ")+"; events "+fmCount(evs),
+				strings.Join(rec, "; ")+" after the rule was lifted")
 		})
 	}
 

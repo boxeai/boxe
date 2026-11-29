@@ -1,6 +1,7 @@
 // Package installsettings is the install's published settings (P5.6): the
-// trust domain, the ingress domain, the ingress audience and the RuntimeClasses
-// a Sandbox pod may use (P5.10), in one
+// trust domain, the ingress domain, the ingress audience, the RuntimeClasses
+// a Sandbox pod may use (P5.10) and the Credential Provider registry (P5.9,
+// D90), in one
 // ConfigMap, boxe-system/boxe-install, that any authenticated user may read
 // (deploy/boxe/namespace.yaml).
 //
@@ -48,6 +49,9 @@ const (
 	// KeySandboxRuntimeClasses: the RuntimeClasses a Sandbox pod may run
 	// under, comma-separated, no spaces (P5.10). kata-qemu on kind.
 	KeySandboxRuntimeClasses = "sandboxRuntimeClasses"
+	// KeyCredentialProviders is the provider registry (D90): a YAML list
+	// of {name, address, spiffeId, rpcs}. See ParseProviders.
+	KeyCredentialProviders = "credentialProviders"
 )
 
 // The environment variables the manifests set from those keys, and expand
@@ -58,6 +62,9 @@ const (
 	EnvIngressAudience = "BOXE_INGRESS_AUDIENCE"
 	// EnvSandboxRuntimeClasses is expanded into --sandbox-runtime-classes.
 	EnvSandboxRuntimeClasses = "BOXE_SANDBOX_RUNTIME_CLASSES"
+	// EnvCredentialProviders carries the registry into boxe-extproc's
+	// --credential-providers.
+	EnvCredentialProviders = "BOXE_CREDENTIAL_PROVIDERS"
 )
 
 // EnvKeys maps each environment variable to its ConfigMap key.
@@ -66,6 +73,7 @@ var EnvKeys = map[string]string{
 	EnvIngressDomain:         KeyIngressDomain,
 	EnvIngressAudience:       KeyIngressAudience,
 	EnvSandboxRuntimeClasses: KeySandboxRuntimeClasses,
+	EnvCredentialProviders:   KeyCredentialProviders,
 }
 
 // Settings are the install's published settings.
@@ -76,6 +84,9 @@ type Settings struct {
 	// SandboxRuntimeClasses is the key's value as published; RuntimeClasses
 	// parses it.
 	SandboxRuntimeClasses string `json:"sandboxRuntimeClasses"`
+	// CredentialProviders is the registry as published (YAML); Providers
+	// parses it.
+	CredentialProviders string `json:"credentialProviders"`
 }
 
 // Validate checks each value as the components check their flags.
@@ -86,7 +97,16 @@ func (s Settings) Validate() error {
 	if _, err := ParseRuntimeClasses(s.SandboxRuntimeClasses); err != nil {
 		return err
 	}
-	return policy.Install{IngressDomain: s.IngressDomain, IngressAudience: s.IngressAudience}.Validate()
+	if err := (policy.Install{IngressDomain: s.IngressDomain, IngressAudience: s.IngressAudience}).Validate(); err != nil {
+		return err
+	}
+	_, err := s.Providers()
+	return err
+}
+
+// Providers parses the registry under the settings' trust domain.
+func (s Settings) Providers() ([]Provider, error) {
+	return ParseProviders(s.CredentialProviders, s.TrustDomain)
 }
 
 // FromConfigMap reads and validates the settings. Every key is required.
@@ -94,13 +114,13 @@ func FromConfigMap(cm *corev1.ConfigMap) (Settings, error) {
 	if cm == nil {
 		return Settings{}, fmt.Errorf("ConfigMap %s/%s not found", Namespace, Name)
 	}
-	for _, k := range []string{KeyTrustDomain, KeyIngressDomain, KeyIngressAudience, KeySandboxRuntimeClasses} {
+	for _, k := range []string{KeyTrustDomain, KeyIngressDomain, KeyIngressAudience, KeySandboxRuntimeClasses, KeyCredentialProviders} {
 		if _, ok := cm.Data[k]; !ok {
 			return Settings{}, fmt.Errorf("ConfigMap %s/%s has no key %s", cm.Namespace, cm.Name, k)
 		}
 	}
 	s := Settings{TrustDomain: cm.Data[KeyTrustDomain], IngressDomain: cm.Data[KeyIngressDomain], IngressAudience: cm.Data[KeyIngressAudience],
-		SandboxRuntimeClasses: cm.Data[KeySandboxRuntimeClasses]}
+		SandboxRuntimeClasses: cm.Data[KeySandboxRuntimeClasses], CredentialProviders: cm.Data[KeyCredentialProviders]}
 	if err := s.Validate(); err != nil {
 		return Settings{}, fmt.Errorf("ConfigMap %s/%s: %w", cm.Namespace, cm.Name, err)
 	}

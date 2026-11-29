@@ -66,7 +66,7 @@ func samplePolicy() *policy.Policy {
 // verdict, Enforce and Audit (P4.6): "*" decides no ingress name.
 func ingressSamplePolicy() *policy.Policy {
 	tok := func(r v1alpha1.EgressRule) v1alpha1.EgressRule {
-		r.HTTPS.Credential = &v1alpha1.Credential{SandboxToken: &v1alpha1.SandboxTokenCredential{Audience: policy.DefaultIngressAudience}}
+		r.HTTPS.Effects = &v1alpha1.Effects{SandboxToken: &v1alpha1.SandboxTokenEffect{Audience: policy.DefaultIngressAudience}}
 		return r
 	}
 	a := egressPolicy("team", "audit", tok(httpsRule(nil, "*.audit.sandboxes.internal")), passRule([]v1alpha1.Port{7443}, "*"))

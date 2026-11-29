@@ -8,7 +8,6 @@ import (
 
 	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
 	"github.com/samueltorres/boxe/internal/credprovider"
-	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/sigv4"
 )
 
@@ -35,10 +34,8 @@ func CheckAWSCredentialTimeout(d time.Duration) error {
 // Sandbox Certificate of the tunnel the request came in on (D35), never
 // from anything the Guest sent.
 type AWSRequest struct {
-	// RoleARN, or else Secret (Namespace and Name; Key unused), from the
-	// allowing rule.
-	RoleARN string
-	Secret  policy.SecretRef
+	// URI is the allowing rule's resignAwsSigV4 credentialUri.
+	URI string
 	// SandboxSPIFFEID, SandboxName and SandboxUID come from the identity
 	// extension of the tunnel's Sandbox Certificate.
 	SandboxSPIFFEID, SandboxName, SandboxUID string
@@ -55,11 +52,12 @@ type AWSCredentials struct {
 func (AWSCredentials) String() string   { return "AWSCredentials{REDACTED}" }
 func (AWSCredentials) GoString() string { return "AWSCredentials{REDACTED}" }
 
-// FetchAWS implements Credentials: one FetchAWSCredentials call to
-// boxe-credprovider-aws.
+// FetchAWS implements Credentials: one FetchAWSCredentials call to the
+// URI's provider.
 func (p *ProviderCredentials) FetchAWS(ctx context.Context, r AWSRequest) (AWSCredentials, error) {
-	if p == nil || p.AWS == nil {
-		return AWSCredentials{}, errNoProvider
+	pr, err := p.route(r.URI, rpcFetchAWSCredentials)
+	if err != nil {
+		return AWSCredentials{}, err
 	}
 	timeout := p.AWSTimeout
 	if timeout <= 0 {
@@ -67,15 +65,8 @@ func (p *ProviderCredentials) FetchAWS(ctx context.Context, r AWSRequest) (AWSCr
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	ref := &credproviderv1.CredentialReference{}
-	if r.RoleARN != "" {
-		ref.Kind = &credproviderv1.CredentialReference_AwsRole{AwsRole: &credproviderv1.AWSRoleReference{RoleArn: r.RoleARN}}
-	} else {
-		ref.Kind = &credproviderv1.CredentialReference_AwsStaticKey{AwsStaticKey: &credproviderv1.AWSStaticKeyReference{
-			Namespace: r.Secret.Namespace, Name: r.Secret.Name}}
-	}
-	resp, err := p.AWS.FetchAWSCredentials(ctx, &credproviderv1.FetchAWSCredentialsRequest{
-		Reference: ref, SandboxSpiffeId: r.SandboxSPIFFEID, SandboxName: r.SandboxName, SandboxUid: r.SandboxUID,
+	resp, err := pr.Client.FetchAWSCredentials(ctx, &credproviderv1.FetchAWSCredentialsRequest{
+		Uri: r.URI, SandboxSpiffeId: r.SandboxSPIFFEID, SandboxName: r.SandboxName, SandboxUid: r.SandboxUID,
 	})
 	if err != nil {
 		return AWSCredentials{}, err
@@ -97,14 +88,14 @@ const AWSCacheMargin = 5 * time.Minute
 // credentials are used but not cached.
 const defaultAWSCacheEntries = 10000
 
-// AWSCache holds role credentials the aws provider served, in memory only,
-// keyed by the full reference plus the Sandbox's SPIFFE ID and UID (the
-// credential provider contract): a re-created Sandbox (same SPIFFE ID, new
-// UID) never meets its predecessor's entry. It holds successes only; an
+// AWSCache holds expiring (role) credentials a provider served, in memory
+// only, keyed by the credential URI plus the Sandbox's SPIFFE ID and UID
+// (the credential provider contract): a re-created Sandbox (same SPIFFE ID,
+// new UID) never meets its predecessor's entry. It holds successes only; an
 // entry lapses at expire_time minus AWSCacheMargin and is dropped by a
 // provider refusal for its key (D38). Static keys (no expire_time) are never
-// cached, so a rotated or unlabelled Secret takes effect on the next request,
-// as for header credentials (D12, D57).
+// cached, so a rotated or unlabelled Secret, or a revoked grant, takes
+// effect on the next request, as for replaceHeaders (D12, D57).
 type AWSCache struct {
 	// Max caps the entries (default 10000).
 	Max int
@@ -114,8 +105,7 @@ type AWSCache struct {
 }
 
 type awsCacheKey struct {
-	roleARN, secretNS, secretName string
-	spiffeID, sandboxUID          string
+	uri, spiffeID, sandboxUID string
 }
 
 type awsCacheEntry struct {
@@ -124,8 +114,7 @@ type awsCacheEntry struct {
 }
 
 func keyOf(r AWSRequest) awsCacheKey {
-	return awsCacheKey{roleARN: r.RoleARN, secretNS: r.Secret.Namespace, secretName: r.Secret.Name,
-		spiffeID: r.SandboxSPIFFEID, sandboxUID: r.SandboxUID}
+	return awsCacheKey{uri: r.URI, spiffeID: r.SandboxSPIFFEID, sandboxUID: r.SandboxUID}
 }
 
 // get returns the cached credentials for r if they have not lapsed at now.
@@ -147,9 +136,9 @@ func (c *AWSCache) get(r AWSRequest, now time.Time) (AWSCredentials, bool) {
 	return e.creds, true
 }
 
-// put caches role credentials that outlive the margin.
+// put caches expiring credentials that outlive the margin.
 func (c *AWSCache) put(r AWSRequest, creds AWSCredentials, now time.Time) {
-	if c == nil || r.RoleARN == "" || creds.Expire.IsZero() {
+	if c == nil || creds.Expire.IsZero() {
 		return
 	}
 	lapse := creds.Expire.Add(-AWSCacheMargin)

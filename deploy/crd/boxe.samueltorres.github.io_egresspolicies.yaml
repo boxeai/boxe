@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    boxe.samueltorres.github.io/schema-revision: "5"
+    boxe.samueltorres.github.io/schema-revision: "6"
     controller-gen.kubebuilder.io/version: v0.23.0
   name: egresspolicies.boxe.samueltorres.github.io
 spec:
@@ -83,21 +83,138 @@ spec:
                       properties:
                         allowCleartextCredential:
                           description: |-
-                            AllowCleartextCredential accepts a Credential on this http rule, which
-                            the gateway then sends to the upstream without TLS. Without it a rule
-                            with a credential is refused.
+                            AllowCleartextCredential accepts Effects on this http rule, whose
+                            credentials the gateway then sends to the upstream without TLS.
+                            Without it a rule with effects is refused.
                           type: boolean
-                        credential:
+                        effects:
                           description: |-
-                            Credential is applied by the gateway to the requests this rule
-                            allows. See Credential.
+                            Effects are applied by the gateway to the requests this rule allows.
+                            See Effects.
                           properties:
-                            awsSigV4:
+                            replaceHeaders:
                               description: |-
-                                AWSSigV4 re-signs the AWS Signature Version 4 requests the rule
+                                ReplaceHeaders replaces each named header, on requests that carry it,
+                                with Prefix plus a credential: the secret a credentialUri names, or a
+                                Sandbox Token minted for the calling Sandbox (sandboxJwt). The Guest
+                                sends a Placeholder in the header, which is discarded unread; a
+                                request without the header gets nothing for it, and no credential is
+                                fetched. A request carrying one of the headers more than once is
+                                refused. Never on TRACE or CONNECT.
+                              items:
+                                description: |-
+                                  ReplaceHeader replaces one request header with Prefix followed by a
+                                  credential. Exactly one of CredentialURI and SandboxJWT is set.
+                                properties:
+                                  credentialUri:
+                                    description: |-
+                                      CredentialURI names the credential: boxe-secret://<provider>/<path>
+                                      (D90). The host picks the Credential Provider registered under that
+                                      name in the install, and that provider decides, by its own policy,
+                                      whether the calling Sandbox may have it. For the bundled Kubernetes
+                                      provider: boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>,
+                                      served only if an admin granted the Sandbox's namespace that
+                                      namespace and the Secret carries the label boxe.dev/credential:
+                                      "true". A URI naming no registered provider is refused (403).
+                                    maxLength: 4096
+                                    pattern: ^boxe-secret://[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(/([.]*[A-Za-z0-9_~!$&'()*+,;=:@-][A-Za-z0-9._~!$&'()*+,;=:@-]*|[.][.][.]+)){2,}$
+                                    type: string
+                                  header:
+                                    description: |-
+                                      Header is the header to replace, an HTTP field name, matched without
+                                      regard to case. Headers that frame or route the request (Host,
+                                      Content-Length, Transfer-Encoding, Connection, Upgrade and the like)
+                                      and the gateway's own (x-request-id, boxe-*, x-envoy-*) are refused,
+                                      and so are the SigV4 headers X-Amz-Date, X-Amz-Security-Token and
+                                      X-Amz-Content-Sha256 (Authorization is allowed). boxe-sandbox-token
+                                      belongs to the sandboxToken effect (D52).
+                                    maxLength: 256
+                                    minLength: 1
+                                    pattern: ^[!#$%&'*+.^_|~0-9A-Za-z-]+$
+                                    type: string
+                                    x-kubernetes-validations:
+                                    - message: this header frames or routes the request,
+                                        or belongs to the gateway, and cannot carry
+                                        a credential
+                                      rule: '!(self.lowerAscii() in [''host'', ''content-length'',
+                                        ''transfer-encoding'', ''connection'', ''keep-alive'',
+                                        ''proxy-connection'', ''proxy-authorization'',
+                                        ''te'', ''trailer'', ''upgrade'', ''expect'',
+                                        ''http2-settings'', ''x-request-id'', ''x-amz-date'',
+                                        ''x-amz-security-token'', ''x-amz-content-sha256''])
+                                        && !self.lowerAscii().startsWith(''boxe-'')
+                                        && !self.lowerAscii().startsWith(''x-envoy-'')'
+                                  prefix:
+                                    description: |-
+                                      Prefix is written before the credential, for example "Bearer ".
+                                      Printable ASCII and spaces only, with no leading space.
+                                    maxLength: 1024
+                                    pattern: ^([!-~][ -~]*)?$
+                                    type: string
+                                  sandboxJwt:
+                                    description: |-
+                                      SandboxJWT puts a Sandbox Token naming the calling Sandbox in the
+                                      header (D94), for any upstream that trusts the boxe issuer.
+                                    properties:
+                                      audiences:
+                                        description: |-
+                                          Audiences is the token's aud: exactly one value, the one the upstream
+                                          checks (boxe-identity mints a single-string aud). The install's
+                                          ingress audience (reserved for sandboxToken) and sts.amazonaws.com
+                                          (reserved for the aws provider's role exchange) are refused.
+                                        items:
+                                          maxLength: 256
+                                          minLength: 1
+                                          pattern: ^[!-~]+$
+                                          type: string
+                                        maxItems: 1
+                                        minItems: 1
+                                        type: array
+                                        x-kubernetes-list-type: set
+                                      expirationSeconds:
+                                        description: |-
+                                          ExpirationSeconds is the token's lifetime, 300 to 3600, with no
+                                          default.
+                                        format: int64
+                                        maximum: 3600
+                                        minimum: 300
+                                        type: integer
+                                    required:
+                                    - audiences
+                                    - expirationSeconds
+                                    type: object
+                                required:
+                                - header
+                                type: object
+                                x-kubernetes-validations:
+                                - message: exactly one of the fields in [credentialUri
+                                    sandboxJwt] must be set
+                                  rule: (has(self.credentialUri)?1:0)+(has(self.sandboxJwt)?1:0)
+                                    == 1
+                              maxItems: 8
+                              minItems: 1
+                              type: array
+                              x-kubernetes-list-type: atomic
+                              x-kubernetes-validations:
+                              - message: each header may be replaced by one entry
+                                  only
+                                rule: self.all(x, self.exists_one(y, y.header.lowerAscii()
+                                  == x.header.lowerAscii()))
+                            resignAwsSigV4:
+                              description: |-
+                                ResignAWSSigV4 re-signs the AWS Signature Version 4 requests the rule
                                 allows, which the Guest signed with Placeholder keys, with real
                                 credentials for the Sandbox (https rules only).
                               properties:
+                                credentialUri:
+                                  description: |-
+                                    CredentialURI names the AWS credentials. For a role, the role's trust
+                                    policy decides which Sandboxes may assume it, by the token's sub (the
+                                    Sandbox's SPIFFE ID); the session name is the Sandbox's identity
+                                    name. The provider must serve FetchAWSCredentials.
+                                  maxLength: 4096
+                                  pattern: ^boxe-secret://[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(/([.]*[A-Za-z0-9_~!$&'()*+,;=:@-][A-Za-z0-9._~!$&'()*+,;=:@-]*|[.][.][.]+)){2,}$
+                                  type: string
                                 endpoint:
                                   description: |-
                                     Endpoint is the credential scope expected at a host that is not an
@@ -121,98 +238,8 @@ spec:
                                   - region
                                   - service
                                   type: object
-                                roleArn:
-                                  description: |-
-                                    RoleARN is the IAM role to assume with AssumeRoleWithWebIdentity. Its
-                                    trust policy decides which Sandboxes may assume it, by the token's
-                                    sub (the Sandbox's SPIFFE ID); the session name is the Sandbox's
-                                    identity name.
-                                  maxLength: 2048
-                                  pattern: ^arn:aws(-[a-z]+)*:iam::[0-9]{12}:role(/[A-Za-z0-9+=,.@_-]+)+$
-                                  type: string
-                                secretRef:
-                                  description: |-
-                                    SecretRef names a Secret in the policy's own namespace holding the
-                                    keys AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. It is served only if
-                                    it carries the label boxe.dev/credential: "true", and only to
-                                    Sandboxes of that namespace.
-                                  properties:
-                                    name:
-                                      description: Name of the Secret.
-                                      maxLength: 253
-                                      minLength: 1
-                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
-                                      type: string
-                                  required:
-                                  - name
-                                  type: object
-                              type: object
-                              x-kubernetes-validations:
-                              - message: exactly one of the fields in [roleArn secretRef]
-                                  must be set
-                                rule: (has(self.roleArn)?1:0)+(has(self.secretRef)?1:0)
-                                  == 1
-                            header:
-                              description: Header replaces one request header with
-                                Prefix plus the secret.
-                              properties:
-                                name:
-                                  description: |-
-                                    Name is the header to overwrite, an HTTP field name, matched without
-                                    regard to case. Headers that frame or route the request (Host,
-                                    Content-Length, Transfer-Encoding, Connection, Upgrade and the like)
-                                    and the gateway's own (x-request-id, boxe-*, x-envoy-*) are refused,
-                                    and so are the SigV4 headers X-Amz-Date, X-Amz-Security-Token and
-                                    X-Amz-Content-Sha256 (Authorization is allowed). boxe-sandbox-token
-                                    belongs to the sandboxToken credential (D52).
-                                  maxLength: 256
-                                  minLength: 1
-                                  pattern: ^[!#$%&'*+.^_|~0-9A-Za-z-]+$
-                                  type: string
-                                  x-kubernetes-validations:
-                                  - message: this header frames or routes the request,
-                                      or belongs to the gateway, and cannot carry
-                                      a credential
-                                    rule: '!(self.lowerAscii() in [''host'', ''content-length'',
-                                      ''transfer-encoding'', ''connection'', ''keep-alive'',
-                                      ''proxy-connection'', ''proxy-authorization'',
-                                      ''te'', ''trailer'', ''upgrade'', ''expect'',
-                                      ''http2-settings'', ''x-request-id'', ''x-amz-date'',
-                                      ''x-amz-security-token'', ''x-amz-content-sha256''])
-                                      && !self.lowerAscii().startsWith(''boxe-'')
-                                      && !self.lowerAscii().startsWith(''x-envoy-'')'
-                                prefix:
-                                  description: |-
-                                    Prefix is written before the secret, for example "Bearer ". Printable
-                                    ASCII and spaces only, with no leading space.
-                                  maxLength: 1024
-                                  pattern: ^([!-~][ -~]*)?$
-                                  type: string
-                                secretRef:
-                                  description: |-
-                                    SecretRef names the Secret key. The Secret is always in the policy's
-                                    own namespace, and is served only if it carries the label
-                                    boxe.dev/credential: "true".
-                                  properties:
-                                    key:
-                                      description: Key in the Secret's data.
-                                      maxLength: 253
-                                      minLength: 1
-                                      pattern: ^[-._a-zA-Z0-9]+$
-                                      type: string
-                                    name:
-                                      description: Name of the Secret.
-                                      maxLength: 253
-                                      minLength: 1
-                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
-                                      type: string
-                                  required:
-                                  - key
-                                  - name
-                                  type: object
                               required:
-                              - name
-                              - secretRef
+                              - credentialUri
                               type: object
                             sandboxToken:
                               description: |-
@@ -234,9 +261,9 @@ spec:
                               type: object
                           type: object
                           x-kubernetes-validations:
-                          - message: exactly one of the fields in [header awsSigV4
-                              sandboxToken] must be set
-                            rule: (has(self.header)?1:0)+(has(self.awsSigV4)?1:0)+(has(self.sandboxToken)?1:0)
+                          - message: exactly one of the fields in [replaceHeaders
+                              resignAwsSigV4 sandboxToken] must be set
+                            rule: (has(self.replaceHeaders)?1:0)+(has(self.resignAwsSigV4)?1:0)+(has(self.sandboxToken)?1:0)
                               == 1
                         hosts:
                           description: Hosts the rule allows, as named by the request's
@@ -353,28 +380,145 @@ spec:
                       x-kubernetes-validations:
                       - message: 'a credential on an http rule crosses cleartext:
                           set allowCleartextCredential: true to accept that'
-                        rule: '!has(self.credential) || (has(self.allowCleartextCredential)
+                        rule: '!has(self.effects) || (has(self.allowCleartextCredential)
                           && self.allowCleartextCredential)'
-                      - message: awsSigV4 is for https rules only
-                        rule: '!has(self.credential) || !has(self.credential.awsSigV4)'
+                      - message: resignAwsSigV4 is for https rules only
+                        rule: '!has(self.effects) || !has(self.effects.resignAwsSigV4)'
                       - message: sandboxToken is for https rules only
-                        rule: '!has(self.credential) || !has(self.credential.sandboxToken)'
+                        rule: '!has(self.effects) || !has(self.effects.sandboxToken)'
                     https:
                       description: |-
                         HTTPS allows TLS to the hosts. The gateway terminates TLS with a leaf
                         it mints for the server name and decides each request (Inspect).
                       properties:
-                        credential:
+                        effects:
                           description: |-
-                            Credential is applied by the gateway to the requests this rule
-                            allows. See Credential.
+                            Effects are applied by the gateway to the requests this rule allows.
+                            See Effects.
                           properties:
-                            awsSigV4:
+                            replaceHeaders:
                               description: |-
-                                AWSSigV4 re-signs the AWS Signature Version 4 requests the rule
+                                ReplaceHeaders replaces each named header, on requests that carry it,
+                                with Prefix plus a credential: the secret a credentialUri names, or a
+                                Sandbox Token minted for the calling Sandbox (sandboxJwt). The Guest
+                                sends a Placeholder in the header, which is discarded unread; a
+                                request without the header gets nothing for it, and no credential is
+                                fetched. A request carrying one of the headers more than once is
+                                refused. Never on TRACE or CONNECT.
+                              items:
+                                description: |-
+                                  ReplaceHeader replaces one request header with Prefix followed by a
+                                  credential. Exactly one of CredentialURI and SandboxJWT is set.
+                                properties:
+                                  credentialUri:
+                                    description: |-
+                                      CredentialURI names the credential: boxe-secret://<provider>/<path>
+                                      (D90). The host picks the Credential Provider registered under that
+                                      name in the install, and that provider decides, by its own policy,
+                                      whether the calling Sandbox may have it. For the bundled Kubernetes
+                                      provider: boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>,
+                                      served only if an admin granted the Sandbox's namespace that
+                                      namespace and the Secret carries the label boxe.dev/credential:
+                                      "true". A URI naming no registered provider is refused (403).
+                                    maxLength: 4096
+                                    pattern: ^boxe-secret://[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(/([.]*[A-Za-z0-9_~!$&'()*+,;=:@-][A-Za-z0-9._~!$&'()*+,;=:@-]*|[.][.][.]+)){2,}$
+                                    type: string
+                                  header:
+                                    description: |-
+                                      Header is the header to replace, an HTTP field name, matched without
+                                      regard to case. Headers that frame or route the request (Host,
+                                      Content-Length, Transfer-Encoding, Connection, Upgrade and the like)
+                                      and the gateway's own (x-request-id, boxe-*, x-envoy-*) are refused,
+                                      and so are the SigV4 headers X-Amz-Date, X-Amz-Security-Token and
+                                      X-Amz-Content-Sha256 (Authorization is allowed). boxe-sandbox-token
+                                      belongs to the sandboxToken effect (D52).
+                                    maxLength: 256
+                                    minLength: 1
+                                    pattern: ^[!#$%&'*+.^_|~0-9A-Za-z-]+$
+                                    type: string
+                                    x-kubernetes-validations:
+                                    - message: this header frames or routes the request,
+                                        or belongs to the gateway, and cannot carry
+                                        a credential
+                                      rule: '!(self.lowerAscii() in [''host'', ''content-length'',
+                                        ''transfer-encoding'', ''connection'', ''keep-alive'',
+                                        ''proxy-connection'', ''proxy-authorization'',
+                                        ''te'', ''trailer'', ''upgrade'', ''expect'',
+                                        ''http2-settings'', ''x-request-id'', ''x-amz-date'',
+                                        ''x-amz-security-token'', ''x-amz-content-sha256''])
+                                        && !self.lowerAscii().startsWith(''boxe-'')
+                                        && !self.lowerAscii().startsWith(''x-envoy-'')'
+                                  prefix:
+                                    description: |-
+                                      Prefix is written before the credential, for example "Bearer ".
+                                      Printable ASCII and spaces only, with no leading space.
+                                    maxLength: 1024
+                                    pattern: ^([!-~][ -~]*)?$
+                                    type: string
+                                  sandboxJwt:
+                                    description: |-
+                                      SandboxJWT puts a Sandbox Token naming the calling Sandbox in the
+                                      header (D94), for any upstream that trusts the boxe issuer.
+                                    properties:
+                                      audiences:
+                                        description: |-
+                                          Audiences is the token's aud: exactly one value, the one the upstream
+                                          checks (boxe-identity mints a single-string aud). The install's
+                                          ingress audience (reserved for sandboxToken) and sts.amazonaws.com
+                                          (reserved for the aws provider's role exchange) are refused.
+                                        items:
+                                          maxLength: 256
+                                          minLength: 1
+                                          pattern: ^[!-~]+$
+                                          type: string
+                                        maxItems: 1
+                                        minItems: 1
+                                        type: array
+                                        x-kubernetes-list-type: set
+                                      expirationSeconds:
+                                        description: |-
+                                          ExpirationSeconds is the token's lifetime, 300 to 3600, with no
+                                          default.
+                                        format: int64
+                                        maximum: 3600
+                                        minimum: 300
+                                        type: integer
+                                    required:
+                                    - audiences
+                                    - expirationSeconds
+                                    type: object
+                                required:
+                                - header
+                                type: object
+                                x-kubernetes-validations:
+                                - message: exactly one of the fields in [credentialUri
+                                    sandboxJwt] must be set
+                                  rule: (has(self.credentialUri)?1:0)+(has(self.sandboxJwt)?1:0)
+                                    == 1
+                              maxItems: 8
+                              minItems: 1
+                              type: array
+                              x-kubernetes-list-type: atomic
+                              x-kubernetes-validations:
+                              - message: each header may be replaced by one entry
+                                  only
+                                rule: self.all(x, self.exists_one(y, y.header.lowerAscii()
+                                  == x.header.lowerAscii()))
+                            resignAwsSigV4:
+                              description: |-
+                                ResignAWSSigV4 re-signs the AWS Signature Version 4 requests the rule
                                 allows, which the Guest signed with Placeholder keys, with real
                                 credentials for the Sandbox (https rules only).
                               properties:
+                                credentialUri:
+                                  description: |-
+                                    CredentialURI names the AWS credentials. For a role, the role's trust
+                                    policy decides which Sandboxes may assume it, by the token's sub (the
+                                    Sandbox's SPIFFE ID); the session name is the Sandbox's identity
+                                    name. The provider must serve FetchAWSCredentials.
+                                  maxLength: 4096
+                                  pattern: ^boxe-secret://[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(/([.]*[A-Za-z0-9_~!$&'()*+,;=:@-][A-Za-z0-9._~!$&'()*+,;=:@-]*|[.][.][.]+)){2,}$
+                                  type: string
                                 endpoint:
                                   description: |-
                                     Endpoint is the credential scope expected at a host that is not an
@@ -398,98 +542,8 @@ spec:
                                   - region
                                   - service
                                   type: object
-                                roleArn:
-                                  description: |-
-                                    RoleARN is the IAM role to assume with AssumeRoleWithWebIdentity. Its
-                                    trust policy decides which Sandboxes may assume it, by the token's
-                                    sub (the Sandbox's SPIFFE ID); the session name is the Sandbox's
-                                    identity name.
-                                  maxLength: 2048
-                                  pattern: ^arn:aws(-[a-z]+)*:iam::[0-9]{12}:role(/[A-Za-z0-9+=,.@_-]+)+$
-                                  type: string
-                                secretRef:
-                                  description: |-
-                                    SecretRef names a Secret in the policy's own namespace holding the
-                                    keys AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. It is served only if
-                                    it carries the label boxe.dev/credential: "true", and only to
-                                    Sandboxes of that namespace.
-                                  properties:
-                                    name:
-                                      description: Name of the Secret.
-                                      maxLength: 253
-                                      minLength: 1
-                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
-                                      type: string
-                                  required:
-                                  - name
-                                  type: object
-                              type: object
-                              x-kubernetes-validations:
-                              - message: exactly one of the fields in [roleArn secretRef]
-                                  must be set
-                                rule: (has(self.roleArn)?1:0)+(has(self.secretRef)?1:0)
-                                  == 1
-                            header:
-                              description: Header replaces one request header with
-                                Prefix plus the secret.
-                              properties:
-                                name:
-                                  description: |-
-                                    Name is the header to overwrite, an HTTP field name, matched without
-                                    regard to case. Headers that frame or route the request (Host,
-                                    Content-Length, Transfer-Encoding, Connection, Upgrade and the like)
-                                    and the gateway's own (x-request-id, boxe-*, x-envoy-*) are refused,
-                                    and so are the SigV4 headers X-Amz-Date, X-Amz-Security-Token and
-                                    X-Amz-Content-Sha256 (Authorization is allowed). boxe-sandbox-token
-                                    belongs to the sandboxToken credential (D52).
-                                  maxLength: 256
-                                  minLength: 1
-                                  pattern: ^[!#$%&'*+.^_|~0-9A-Za-z-]+$
-                                  type: string
-                                  x-kubernetes-validations:
-                                  - message: this header frames or routes the request,
-                                      or belongs to the gateway, and cannot carry
-                                      a credential
-                                    rule: '!(self.lowerAscii() in [''host'', ''content-length'',
-                                      ''transfer-encoding'', ''connection'', ''keep-alive'',
-                                      ''proxy-connection'', ''proxy-authorization'',
-                                      ''te'', ''trailer'', ''upgrade'', ''expect'',
-                                      ''http2-settings'', ''x-request-id'', ''x-amz-date'',
-                                      ''x-amz-security-token'', ''x-amz-content-sha256''])
-                                      && !self.lowerAscii().startsWith(''boxe-'')
-                                      && !self.lowerAscii().startsWith(''x-envoy-'')'
-                                prefix:
-                                  description: |-
-                                    Prefix is written before the secret, for example "Bearer ". Printable
-                                    ASCII and spaces only, with no leading space.
-                                  maxLength: 1024
-                                  pattern: ^([!-~][ -~]*)?$
-                                  type: string
-                                secretRef:
-                                  description: |-
-                                    SecretRef names the Secret key. The Secret is always in the policy's
-                                    own namespace, and is served only if it carries the label
-                                    boxe.dev/credential: "true".
-                                  properties:
-                                    key:
-                                      description: Key in the Secret's data.
-                                      maxLength: 253
-                                      minLength: 1
-                                      pattern: ^[-._a-zA-Z0-9]+$
-                                      type: string
-                                    name:
-                                      description: Name of the Secret.
-                                      maxLength: 253
-                                      minLength: 1
-                                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
-                                      type: string
-                                  required:
-                                  - key
-                                  - name
-                                  type: object
                               required:
-                              - name
-                              - secretRef
+                              - credentialUri
                               type: object
                             sandboxToken:
                               description: |-
@@ -511,9 +565,9 @@ spec:
                               type: object
                           type: object
                           x-kubernetes-validations:
-                          - message: exactly one of the fields in [header awsSigV4
-                              sandboxToken] must be set
-                            rule: (has(self.header)?1:0)+(has(self.awsSigV4)?1:0)+(has(self.sandboxToken)?1:0)
+                          - message: exactly one of the fields in [replaceHeaders
+                              resignAwsSigV4 sandboxToken] must be set
+                            rule: (has(self.replaceHeaders)?1:0)+(has(self.resignAwsSigV4)?1:0)+(has(self.sandboxToken)?1:0)
                               == 1
                         hosts:
                           description: |-

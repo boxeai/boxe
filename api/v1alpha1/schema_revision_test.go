@@ -53,50 +53,45 @@ var specFields = map[string]specField{
 	"spec.rules[].https.routes[].methods":              {2, false},
 	"spec.rules[].https.routes[].paths":                {2, true},
 	"spec.rules[].https.routes[].caseInsensitive":      {2, false},
-	// absent: rules that disagree on a credential stop conflicting (D51)
-	"spec.rules[].http.credential":                        {3, true},
-	"spec.rules[].http.credential.header":                 {3, false},
-	"spec.rules[].http.credential.header.name":            {3, false},
-	"spec.rules[].http.credential.header.prefix":          {3, false},
-	"spec.rules[].http.credential.header.secretRef":       {3, false},
-	"spec.rules[].http.credential.header.secretRef.name":  {3, false},
-	"spec.rules[].http.credential.header.secretRef.key":   {3, false},
-	"spec.rules[].http.allowCleartextCredential":          {3, false}, // absent: a credential is refused
-	"spec.rules[].https.credential":                       {3, true},
-	"spec.rules[].https.credential.header":                {3, false},
-	"spec.rules[].https.credential.header.name":           {3, false},
-	"spec.rules[].https.credential.header.prefix":         {3, false},
-	"spec.rules[].https.credential.header.secretRef":      {3, false},
-	"spec.rules[].https.credential.header.secretRef.name": {3, false},
-	"spec.rules[].https.credential.header.secretRef.key":  {3, false},
-	// DECISION(P3.4): counted as widening (see SchemaRevision), so the
-	// gateway decides nothing on a CRD that would prune it. On http rules
-	// it is not (P2.G): the CRD refuses awsSigV4 there ("awsSigV4 is for
-	// https rules only") and the compiler rejects it, so no stored http rule
-	// carries one, and pruned it leaves an empty credential, which is
-	// rejected too. The sentinel cannot set it there either.
-	"spec.rules[].http.credential.awsSigV4":                   {4, false},
-	"spec.rules[].http.credential.awsSigV4.roleArn":           {4, false},
-	"spec.rules[].http.credential.awsSigV4.secretRef":         {4, false},
-	"spec.rules[].http.credential.awsSigV4.secretRef.name":    {4, false},
-	"spec.rules[].http.credential.awsSigV4.endpoint":          {4, false}, // absent: the hostname is checked, which allows less
-	"spec.rules[].http.credential.awsSigV4.endpoint.region":   {4, false},
-	"spec.rules[].http.credential.awsSigV4.endpoint.service":  {4, false},
-	"spec.rules[].https.credential.awsSigV4":                  {4, true},
-	"spec.rules[].https.credential.awsSigV4.roleArn":          {4, false},
-	"spec.rules[].https.credential.awsSigV4.secretRef":        {4, false},
-	"spec.rules[].https.credential.awsSigV4.secretRef.name":   {4, false},
-	"spec.rules[].https.credential.awsSigV4.endpoint":         {4, false},
-	"spec.rules[].https.credential.awsSigV4.endpoint.region":  {4, false},
-	"spec.rules[].https.credential.awsSigV4.endpoint.service": {4, false},
-	// P4.6, widening as revision 4 (pruned, a sandboxToken rule arrives as
-	// an empty credential). Not on http rules, as awsSigV4 above: the CRD
-	// refuses it there ("sandboxToken is for https rules only"), so no
-	// stored http rule carries one and the sentinel cannot set it.
-	"spec.rules[].http.credential.sandboxToken":           {5, false},
-	"spec.rules[].http.credential.sandboxToken.audience":  {5, false},
-	"spec.rules[].https.credential.sandboxToken":          {5, true},
-	"spec.rules[].https.credential.sandboxToken.audience": {5, false},
+	"spec.rules[].http.allowCleartextCredential":       {3, false}, // absent: effects are refused
+	// Revision 6 (P5.9, D95): effects replaced credential in place. effects
+	// is widening as credential was (D51: pruned, rules that disagree on
+	// effects stop conflicting). Each union member is counted widening as
+	// P3.4 counted awsSigV4: pruned, it leaves an empty union, which the
+	// compiler rejects, and a gateway built for it must not decide on a CRD
+	// that cannot hold it. resignAwsSigV4 and sandboxToken on http rules are
+	// not (P2.G): the CRD refuses them there and the compiler rejects them,
+	// so no stored http rule carries one, and the sentinel cannot set them.
+	"spec.rules[].http.effects":                                                {6, true},
+	"spec.rules[].http.effects.replaceHeaders":                                 {6, true},
+	"spec.rules[].http.effects.replaceHeaders[].header":                        {6, false},
+	"spec.rules[].http.effects.replaceHeaders[].prefix":                        {6, false},
+	"spec.rules[].http.effects.replaceHeaders[].credentialUri":                 {6, true},
+	"spec.rules[].http.effects.replaceHeaders[].sandboxJwt":                    {6, true},
+	"spec.rules[].http.effects.replaceHeaders[].sandboxJwt.audiences":          {6, false}, // required
+	"spec.rules[].http.effects.replaceHeaders[].sandboxJwt.expirationSeconds":  {6, false}, // required
+	"spec.rules[].http.effects.resignAwsSigV4":                                 {6, false},
+	"spec.rules[].http.effects.resignAwsSigV4.credentialUri":                   {6, false},
+	"spec.rules[].http.effects.resignAwsSigV4.endpoint":                        {6, false}, // absent: the hostname is checked, which allows less
+	"spec.rules[].http.effects.resignAwsSigV4.endpoint.region":                 {6, false},
+	"spec.rules[].http.effects.resignAwsSigV4.endpoint.service":                {6, false},
+	"spec.rules[].http.effects.sandboxToken":                                   {6, false},
+	"spec.rules[].http.effects.sandboxToken.audience":                          {6, false},
+	"spec.rules[].https.effects":                                               {6, true},
+	"spec.rules[].https.effects.replaceHeaders":                                {6, true},
+	"spec.rules[].https.effects.replaceHeaders[].header":                       {6, false},
+	"spec.rules[].https.effects.replaceHeaders[].prefix":                       {6, false},
+	"spec.rules[].https.effects.replaceHeaders[].credentialUri":                {6, true},
+	"spec.rules[].https.effects.replaceHeaders[].sandboxJwt":                   {6, true},
+	"spec.rules[].https.effects.replaceHeaders[].sandboxJwt.audiences":         {6, false},
+	"spec.rules[].https.effects.replaceHeaders[].sandboxJwt.expirationSeconds": {6, false},
+	"spec.rules[].https.effects.resignAwsSigV4":                                {6, true},
+	"spec.rules[].https.effects.resignAwsSigV4.credentialUri":                  {6, false}, // required
+	"spec.rules[].https.effects.resignAwsSigV4.endpoint":                       {6, false},
+	"spec.rules[].https.effects.resignAwsSigV4.endpoint.region":                {6, false},
+	"spec.rules[].https.effects.resignAwsSigV4.endpoint.service":               {6, false},
+	"spec.rules[].https.effects.sandboxToken":                                  {6, true},
+	"spec.rules[].https.effects.sandboxToken.audience":                         {6, false},
 }
 
 func crdSpecFields(t *testing.T) (fields []string, annotation string) {

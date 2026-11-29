@@ -28,16 +28,23 @@ import (
 const testSecret = "sk-REAL-9f2c1e7d"
 
 type fetchCall struct {
-	ref policy.SecretRef
+	uri string
 	id  string
 }
 
-// fakeCredentials answers every Fetch with value or err, every FetchAWS
-// with aws or awsErr, and records calls.
+// The URIs of the credential harness's rules.
+const (
+	apiURI   = "boxe-secret://k8s.boxe.dev/research/anthropic/api-key"
+	clearURI = "boxe-secret://k8s.boxe.dev/research/clear/k"
+)
+
+// fakeCredentials answers every Fetch with values[uri], or else value, or
+// err; every FetchAWS with aws or awsErr; and records calls.
 type fakeCredentials struct {
-	value []byte
-	err   error
-	calls []fetchCall
+	value  []byte
+	values map[string][]byte
+	err    error
+	calls  []fetchCall
 
 	aws      AWSCredentials
 	awsErr   error
@@ -52,9 +59,15 @@ func (f *fakeCredentials) FetchAWS(_ context.Context, r AWSRequest) (AWSCredenti
 	return f.aws, nil
 }
 
-func (f *fakeCredentials) Fetch(_ context.Context, ref policy.SecretRef, id string) ([]byte, error) {
-	f.calls = append(f.calls, fetchCall{ref, id})
-	return f.value, f.err
+func (f *fakeCredentials) Fetch(_ context.Context, uri, id string) ([]byte, error) {
+	f.calls = append(f.calls, fetchCall{uri, id})
+	if f.err != nil {
+		return nil, f.err
+	}
+	if v, ok := f.values[uri]; ok {
+		return v, nil
+	}
+	return f.value, nil
 }
 
 type credHarness struct {
@@ -65,17 +78,20 @@ type credHarness struct {
 	log     *bytes.Buffer
 }
 
+// replace is a replaceHeaders effect.
+func replace(hs ...v1alpha1.ReplaceHeader) *v1alpha1.Effects {
+	return &v1alpha1.Effects{ReplaceHeaders: hs}
+}
+
 // newCredHarness gives the world's api.example.com rule (index 0) the
-// credential Authorization: "Bearer " + secret anthropic/api-key, and its
-// plain.example.com rule (index 2) x-api-key from clear/k.
+// effect Authorization: "Bearer " + apiURI, and its plain.example.com rule
+// (index 2) x-api-key from clearURI.
 func newCredHarness(t *testing.T) *credHarness {
 	t.Helper()
 	h := newHarness(t, true)
 	rules := h.w.policies.policies[0].Spec.Rules
-	rules[0].HTTPS.Credential = &v1alpha1.Credential{Header: &v1alpha1.HeaderCredential{Name: "Authorization", Prefix: "Bearer ",
-		SecretRef: v1alpha1.SecretKeyRef{Name: "anthropic", Key: "api-key"}}}
-	rules[2].HTTP.Credential = &v1alpha1.Credential{Header: &v1alpha1.HeaderCredential{Name: "x-api-key",
-		SecretRef: v1alpha1.SecretKeyRef{Name: "clear", Key: "k"}}}
+	rules[0].HTTPS.Effects = replace(v1alpha1.ReplaceHeader{Header: "Authorization", Prefix: "Bearer ", CredentialURI: apiURI})
+	rules[2].HTTP.Effects = replace(v1alpha1.ReplaceHeader{Header: "x-api-key", CredentialURI: clearURI})
 	rules[2].HTTP.AllowCleartextCredential = true
 	reg := prometheus.NewRegistry()
 	ch := &credHarness{harness: h, creds: &fakeCredentials{value: []byte(testSecret)}, log: &bytes.Buffer{},
@@ -126,14 +142,15 @@ func TestCredentialInjected(t *testing.T) {
 	if rm := resp.GetRequestHeaders().GetResponse().GetHeaderMutation().GetRemoveHeaders(); len(rm) != 2 || rm[0] != "x-request-id" || rm[1] != "boxe-sandbox-token" {
 		t.Fatalf("remove headers %v", rm)
 	}
-	want := fetchCall{policy.SecretRef{Namespace: "research", Name: "anthropic", Key: "api-key"}, "spiffe://boxe.local/ns/research/direct/build-7"}
+	want := fetchCall{apiURI, "spiffe://boxe.local/ns/research/direct/build-7"}
 	if len(h.creds.calls) != 1 || h.creds.calls[0] != want {
 		t.Fatalf("fetch calls %+v, want %+v", h.creds.calls, want)
 	}
 	evs := h.events(t)
-	expectFields(t, evs[0], map[string]any{"decision": "allow", "reason": "rule_matched", "credential.type": "header",
-		"credential.header": "authorization", "credential.injected": true, "credential.failure": nil,
-		"credential.secret_ref.namespace": "research", "credential.secret_ref.name": "anthropic", "credential.secret_ref.key": "api-key"})
+	expectFields(t, evs[0], map[string]any{"decision": "allow", "reason": "rule_matched", "credential.type": "replaceHeaders",
+		"credential.injected": true, "credential.failure": nil,
+		"credential.headers.authorization.credential_uri": apiURI, "credential.headers.authorization.provider": "k8s.boxe.dev",
+		"credential.headers.authorization.injected": true})
 	h.noLeak(t, resp, evs)
 	if n := testutil.CollectAndCount(h.metrics.Latency, "boxe_credential_fetch_duration_seconds"); n != 1 {
 		t.Fatalf("latency series %d, want 1", n)
@@ -151,7 +168,7 @@ func TestCredentialCleartext(t *testing.T) {
 	if sets := setHeaders(resp); len(sets) != 1 || sets[0].GetHeader().GetKey() != "x-api-key" || string(sets[0].GetHeader().GetRawValue()) != testSecret {
 		t.Fatalf("set headers %v (%v)", sets, resp)
 	}
-	if h.creds.calls[0].ref.Name != "clear" {
+	if h.creds.calls[0].uri != clearURI {
 		t.Fatalf("calls %+v", h.creds.calls)
 	}
 }
@@ -208,7 +225,7 @@ func TestCredentialNotApplied(t *testing.T) {
 		{name: "conflicting credentials", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("GET", "api.example.com", "/"),
 			setup: func(w *world) {
 				r := httpsRule(nil, "api.example.com")
-				r.HTTPS.Credential = &v1alpha1.Credential{Header: &v1alpha1.HeaderCredential{Name: "authorization", SecretRef: v1alpha1.SecretKeyRef{Name: "other", Key: "k"}}}
+				r.HTTPS.Effects = replace(v1alpha1.ReplaceHeader{Header: "authorization", CredentialURI: "boxe-secret://k8s.boxe.dev/research/other/k"})
 				w.policies.policies[0].Spec.Rules = append(w.policies.policies[0].Spec.Rules, r)
 			}, reason: "policy_rejected"},
 		{name: "policy unknown", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("GET", "api.example.com", "/"),
@@ -233,7 +250,7 @@ func TestCredentialNotApplied(t *testing.T) {
 			want := map[string]any{"reason": tc.reason}
 			if tc.credEv {
 				want["credential.injected"] = false
-				want["credential.type"] = "header"
+				want["credential.type"] = "replaceHeaders"
 			} else {
 				want["credential"] = nil
 			}
@@ -272,8 +289,7 @@ func TestCredentialAuditWouldDeny(t *testing.T) {
 }
 
 func refusal(reason credproviderv1.FailureReason) error {
-	return credprovider.Refuse(reason, "refused for %s", "research/anthropic[api-key]").Status(
-		&credproviderv1.SecretKeyReference{Namespace: "research", Name: "anthropic", Key: "api-key"})
+	return credprovider.Refuse(reason, "refused for %s", apiURI).Status(apiURI)
 }
 
 func TestCredentialFailures(t *testing.T) {
@@ -292,7 +308,9 @@ func TestCredentialFailures(t *testing.T) {
 		{name: "secret not found", err: refusal(credproviderv1.FailureReason_SECRET_NOT_FOUND), status: 403, reason: ReasonCredentialRefused, failure: "SECRET_NOT_FOUND"},
 		{name: "key not found", err: refusal(credproviderv1.FailureReason_KEY_NOT_FOUND), status: 403, reason: ReasonCredentialRefused, failure: "KEY_NOT_FOUND"},
 		{name: "not labelled", err: refusal(credproviderv1.FailureReason_SECRET_NOT_ENABLED), status: 403, reason: ReasonCredentialRefused, failure: "SECRET_NOT_ENABLED"},
-		{name: "namespace mismatch", err: refusal(credproviderv1.FailureReason_NAMESPACE_MISMATCH), status: 403, reason: ReasonCredentialRefused, failure: "NAMESPACE_MISMATCH"},
+		{name: "namespace not granted", err: refusal(credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED), status: 403, reason: ReasonCredentialRefused, failure: "NAMESPACE_NOT_GRANTED"},
+		{name: "provider not registered", err: errProviderUnknown, status: 403, reason: ReasonCredentialProviderUnknown, failure: "PROVIDER_NOT_REGISTERED"},
+		{name: "provider does not serve FetchSecret", err: errProviderRPC, status: 403, reason: ReasonCredentialRefused, failure: "PROVIDER_RPC_NOT_SERVED"},
 		{name: "value empty", err: refusal(credproviderv1.FailureReason_VALUE_EMPTY), status: 403, reason: ReasonCredentialRefused, failure: "VALUE_EMPTY"},
 		{name: "value invalid", err: refusal(credproviderv1.FailureReason_VALUE_INVALID), status: 403, reason: ReasonCredentialRefused, failure: "VALUE_INVALID"},
 		{name: "value too large", err: refusal(credproviderv1.FailureReason_VALUE_TOO_LARGE), status: 403, reason: ReasonCredentialRefused, failure: "VALUE_TOO_LARGE"},
@@ -362,8 +380,9 @@ func TestCredentialFailures(t *testing.T) {
 				t.Fatalf("%d events", len(evs))
 			}
 			expectFields(t, evs[0], map[string]any{"decision": "deny", "reason": string(tc.reason), "verdict": "Inspect",
-				"policy.name": "coding", "rule.index": 0, "credential.type": "header", "credential.injected": false,
-				"credential.failure": tc.failure, "credential.secret_ref.name": "anthropic"})
+				"policy.name": "coding", "rule.index": 0, "credential.type": "replaceHeaders", "credential.injected": false,
+				"credential.failure": tc.failure, "credential.headers.authorization.failure": tc.failure,
+				"credential.headers.authorization.credential_uri": apiURI})
 			h.noLeak(t, resp, evs)
 			if got := testutil.ToFloat64(h.metrics.Fetches.WithLabelValues(tc.failure)); got != 1 {
 				t.Fatalf("metric for %s = %v", tc.failure, got)
@@ -375,17 +394,18 @@ func TestCredentialFailures(t *testing.T) {
 	}
 }
 
-// ProviderCredentials sends the reference and the Sandbox ID, bounded by
-// its timeout.
+// fakeProviderClient is one provider's client: it records the request and
+// its deadline.
 type fakeProviderClient struct {
-	credproviderv1.CredentialProviderServiceClient // FetchAWSCredentials is not used here
-	req                                            *credproviderv1.FetchCredentialRequest
-	deadline                                       time.Duration
-	resp                                           *credproviderv1.FetchCredentialResponse
-	err                                            error
+	req      *credproviderv1.FetchSecretRequest
+	awsReq   *credproviderv1.FetchAWSCredentialsRequest
+	deadline time.Duration
+	resp     *credproviderv1.FetchSecretResponse
+	awsResp  *credproviderv1.FetchAWSCredentialsResponse
+	err      error
 }
 
-func (f *fakeProviderClient) FetchCredential(ctx context.Context, in *credproviderv1.FetchCredentialRequest, _ ...grpc.CallOption) (*credproviderv1.FetchCredentialResponse, error) {
+func (f *fakeProviderClient) FetchSecret(ctx context.Context, in *credproviderv1.FetchSecretRequest, _ ...grpc.CallOption) (*credproviderv1.FetchSecretResponse, error) {
 	f.req = in
 	if d, ok := ctx.Deadline(); ok {
 		f.deadline = time.Until(d)
@@ -393,31 +413,223 @@ func (f *fakeProviderClient) FetchCredential(ctx context.Context, in *credprovid
 	return f.resp, f.err
 }
 
-// FetchAWSCredentials (P3.3) is never called by header injection.
-func (f *fakeProviderClient) FetchAWSCredentials(context.Context, *credproviderv1.FetchAWSCredentialsRequest, ...grpc.CallOption) (*credproviderv1.FetchAWSCredentialsResponse, error) {
-	return nil, errors.New("not used")
+func (f *fakeProviderClient) FetchAWSCredentials(ctx context.Context, in *credproviderv1.FetchAWSCredentialsRequest, _ ...grpc.CallOption) (*credproviderv1.FetchAWSCredentialsResponse, error) {
+	f.awsReq = in
+	if d, ok := ctx.Deadline(); ok {
+		f.deadline = time.Until(d)
+	}
+	return f.awsResp, f.err
 }
 
-func TestProviderCredentials(t *testing.T) {
-	c := &fakeProviderClient{resp: &credproviderv1.FetchCredentialResponse{Value: []byte(testSecret)}}
-	p := &ProviderCredentials{SecretKeys: c}
-	v, err := p.Fetch(context.Background(), policy.SecretRef{Namespace: "research", Name: "anthropic", Key: "api-key"}, "spiffe://boxe.local/ns/research/sandbox/a")
+// registry is a k8s provider serving both RPCs, an aws provider serving
+// FetchAWSCredentials and a third-party provider serving FetchSecret.
+func registry() (*ProviderCredentials, map[string]*fakeProviderClient) {
+	cs := map[string]*fakeProviderClient{
+		"k8s.boxe.dev":      {resp: &credproviderv1.FetchSecretResponse{OpaqueBytes: []byte(testSecret)}},
+		"aws.boxe.dev":      {},
+		"vault.example.com": {resp: &credproviderv1.FetchSecretResponse{OpaqueBytes: []byte("vault-" + testSecret)}},
+	}
+	return &ProviderCredentials{Providers: map[string]*Provider{
+		"k8s.boxe.dev":      {Name: "k8s.boxe.dev", Client: cs["k8s.boxe.dev"], RPCs: []string{"FetchSecret", "FetchAWSCredentials"}},
+		"aws.boxe.dev":      {Name: "aws.boxe.dev", Client: cs["aws.boxe.dev"], RPCs: []string{"FetchAWSCredentials"}},
+		"vault.example.com": {Name: "vault.example.com", Client: cs["vault.example.com"], RPCs: []string{"FetchSecret"}},
+	}}, cs
+}
+
+// TestProviderRouting (D90, D93): each URI goes to the provider its host
+// names, and only with an RPC that provider declares; a host the registry
+// does not have, or an RPC its provider does not serve, is refused without
+// any call.
+func TestProviderRouting(t *testing.T) {
+	p, cs := registry()
+	const sbx = "spiffe://boxe.local/ns/research/sandbox/a"
+	v, err := p.Fetch(context.Background(), apiURI, sbx)
 	if err != nil || string(v) != testSecret {
 		t.Fatalf("%q %v", v, err)
 	}
-	sk := c.req.GetReference().GetSecretKey()
-	if sk.GetNamespace() != "research" || sk.GetName() != "anthropic" || sk.GetKey() != "api-key" || c.req.GetSandboxSpiffeId() != "spiffe://boxe.local/ns/research/sandbox/a" {
-		t.Fatalf("request %v", c.req)
+	if r := cs["k8s.boxe.dev"].req; r.GetUri() != apiURI || r.GetSandboxSpiffeId() != sbx {
+		t.Fatalf("request %v", r)
 	}
-	if c.deadline <= 0 || c.deadline > CredentialTimeout {
-		t.Fatalf("deadline %v", c.deadline)
+	if d := cs["k8s.boxe.dev"].deadline; d <= 0 || d > CredentialTimeout {
+		t.Fatalf("deadline %v", d)
 	}
-	c.err = refusal(credproviderv1.FailureReason_KEY_NOT_FOUND)
-	if _, err := p.Fetch(context.Background(), policy.SecretRef{}, ""); credprovider.HTTPStatus(err) != 403 || failureOf(err) != "KEY_NOT_FOUND" {
+	vault := "boxe-secret://vault.example.com/kv/team/openai"
+	if v, err := p.Fetch(context.Background(), vault, sbx); err != nil || string(v) != "vault-"+testSecret || cs["vault.example.com"].req.GetUri() != vault {
+		t.Fatalf("third-party provider: %q %v", v, err)
+	}
+	calls := func() int {
+		n := 0
+		for _, c := range cs {
+			if c.req != nil || c.awsReq != nil {
+				n++
+			}
+			c.req, c.awsReq = nil, nil
+		}
+		return n
+	}
+	calls()
+	for name, c := range map[string]struct {
+		uri, rpc string
+		want     error
+	}{
+		"unregistered host":                  {"boxe-secret://evil.example.com/a/b", "FetchSecret", errProviderUnknown},
+		"unregistered host, AWS":             {"boxe-secret://evil.example.com/a/b", "FetchAWSCredentials", errProviderUnknown},
+		"a host that differs in a label":     {"boxe-secret://k8s.boxe.dev.evil.com/research/a/b", "FetchSecret", errProviderUnknown},
+		"not a URI":                          {"k8s.boxe.dev/research/a/b", "FetchSecret", errProviderUnknown},
+		"aws provider asked for FetchSecret": {credentialuriAWS, "FetchSecret", errProviderRPC},
+		"vault asked for AWS credentials":    {vault, "FetchAWSCredentials", errProviderRPC},
+	} {
+		var err error
+		if c.rpc == "FetchSecret" {
+			_, err = p.Fetch(context.Background(), c.uri, sbx)
+		} else {
+			_, err = p.FetchAWS(context.Background(), AWSRequest{URI: c.uri, SandboxSPIFFEID: sbx})
+		}
+		if !errors.Is(err, c.want) || credprovider.HTTPStatus(err) != 403 {
+			t.Errorf("%s: %v, want %v (403)", name, err, c.want)
+		}
+		if n := calls(); n != 0 {
+			t.Errorf("%s: %d provider calls", name, n)
+		}
+	}
+	if code, reason := refusalOf(errProviderUnknown); code != 403 || reason != ReasonCredentialProviderUnknown {
+		t.Errorf("unknown provider: %d %s", code, reason)
+	}
+	if code, reason := refusalOf(errProviderRPC); code != 403 || reason != ReasonCredentialRefused {
+		t.Errorf("wrong RPC: %d %s", code, reason)
+	}
+	cs["k8s.boxe.dev"].err = refusal(credproviderv1.FailureReason_KEY_NOT_FOUND)
+	if _, err := p.Fetch(context.Background(), apiURI, sbx); credprovider.HTTPStatus(err) != 403 || failureOf(err) != "KEY_NOT_FOUND" {
 		t.Fatalf("refusal: %v", err)
 	}
 	var none *ProviderCredentials
-	if _, err := none.Fetch(context.Background(), policy.SecretRef{}, ""); credprovider.HTTPStatus(err) != 503 || failureOf(err) != failureProviderNotConfig {
-		t.Fatalf("no client: %v", err)
+	if _, err := none.Fetch(context.Background(), apiURI, ""); !errors.Is(err, errProviderUnknown) {
+		t.Fatalf("no registry: %v", err)
 	}
+}
+
+const credentialuriAWS = "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/r"
+
+// TestUnregisteredProviderEvent: through the gateway, a rule naming a
+// provider the registry lacks gets 403 credential_provider_unknown, its own
+// decision reason, and nothing is called or forwarded.
+func TestUnregisteredProviderEvent(t *testing.T) {
+	h := newCredHarness(t)
+	p, cs := registry()
+	h.srv.Credentials = p
+	h.w.policies.policies[0].Spec.Rules[0].HTTPS.Effects = replace(v1alpha1.ReplaceHeader{Header: "authorization", CredentialURI: "boxe-secret://nobody.example.com/a/b"})
+	resp := h.srv.handle(context.Background(), requestAttrs(ChainMITM, "api.example.com", "443"), hdrs("GET", "api.example.com", "/"))
+	ir := resp.GetImmediateResponse()
+	if ir == nil || ir.GetStatus().GetCode() != 403 || string(ir.GetHeaders().GetSetHeaders()[0].GetHeader().GetRawValue()) != "credential_provider_unknown" {
+		t.Fatalf("response %v", resp)
+	}
+	for n, c := range cs {
+		if c.req != nil {
+			t.Errorf("provider %s called", n)
+		}
+	}
+	expectFields(t, h.events(t)[0], map[string]any{"decision": "deny", "reason": "credential_provider_unknown",
+		"credential.failure": "PROVIDER_NOT_REGISTERED", "credential.headers.authorization.provider": "nobody.example.com"})
+	if got := testutil.ToFloat64(h.metrics.Fetches.WithLabelValues("PROVIDER_NOT_REGISTERED")); got != 1 {
+		t.Fatalf("metric %v", got)
+	}
+}
+
+// TestReplaceHeadersSeveral (D92): two headers on one rule, each replaced
+// with its own credential in one request, only those the request carries,
+// repeats refused before any fetch, and the header limit counted over all of
+// them.
+func TestReplaceHeadersSeveral(t *testing.T) {
+	const keyURI = "boxe-secret://vault.example.com/kv/api-key"
+	setup := func(t *testing.T) *credHarness {
+		h := newCredHarness(t)
+		h.w.policies.policies[0].Spec.Rules[0].HTTPS.Effects = replace(
+			v1alpha1.ReplaceHeader{Header: "X-Api-Key", CredentialURI: keyURI},
+			v1alpha1.ReplaceHeader{Header: "Authorization", Prefix: "Bearer ", CredentialURI: apiURI},
+		)
+		h.creds.values = map[string][]byte{keyURI: []byte("key-" + testSecret)}
+		return h
+	}
+	t.Run("both present", func(t *testing.T) {
+		h := setup(t)
+		hd := hdrs("GET", "api.example.com", "/")
+		hd["x-api-key"] = "placeholder"
+		resp := h.srv.handle(context.Background(), requestAttrs(ChainMITM, "api.example.com", "443"), hd)
+		got := map[string]string{}
+		for _, s := range setHeaders(resp) {
+			got[s.GetHeader().GetKey()] = string(s.GetHeader().GetRawValue())
+		}
+		if len(got) != 2 || got["authorization"] != "Bearer "+testSecret || got["x-api-key"] != "key-"+testSecret {
+			t.Fatalf("set headers %v (%v)", got, resp)
+		}
+		if len(h.creds.calls) != 2 || h.creds.calls[0].uri != apiURI || h.creds.calls[1].uri != keyURI {
+			t.Fatalf("calls %+v, want both, in header order", h.creds.calls)
+		}
+		evs := h.events(t)
+		expectFields(t, evs[0], map[string]any{"decision": "allow", "credential.injected": true,
+			"credential.headers.authorization.injected": true, "credential.headers.x-api-key.injected": true,
+			"credential.headers.x-api-key.provider": "vault.example.com"})
+		h.noLeak(t, resp, evs)
+	})
+	t.Run("one present: only it is fetched", func(t *testing.T) {
+		h := setup(t)
+		resp := h.srv.handle(context.Background(), requestAttrs(ChainMITM, "api.example.com", "443"), hdrs("GET", "api.example.com", "/"))
+		if sets := setHeaders(resp); len(sets) != 1 || sets[0].GetHeader().GetKey() != "authorization" {
+			t.Fatalf("set headers %v", sets)
+		}
+		if len(h.creds.calls) != 1 || h.creds.calls[0].uri != apiURI {
+			t.Fatalf("calls %+v", h.creds.calls)
+		}
+		expectFields(t, h.events(t)[0], map[string]any{"credential.headers.authorization.injected": true, "credential.headers.x-api-key.injected": false})
+	})
+	t.Run("a repeat of either refuses before any fetch", func(t *testing.T) {
+		h := setup(t)
+		st := headerStats{}
+		for k, v := range hdrs("GET", "api.example.com", "/") {
+			st.add(k, v)
+		}
+		st.add("x-api-key", "a")
+		st.add("X-Api-Key", "b")
+		_, code, reason := h.srv.replaceHeaders(context.Background(), mustCompiled(t, h), &Event{Credential: eventReplaceHeaders(mustCompiled(t, h))}, st)
+		if code != 403 || reason != ReasonCredentialRefused || len(h.creds.calls) != 0 {
+			t.Fatalf("%d %s, calls %+v", code, reason, h.creds.calls)
+		}
+	})
+	t.Run("the first refusal stops the rest", func(t *testing.T) {
+		h := setup(t)
+		h.creds.err = refusal(credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED)
+		hd := hdrs("GET", "api.example.com", "/")
+		hd["x-api-key"] = "placeholder"
+		resp := h.srv.handle(context.Background(), requestAttrs(ChainMITM, "api.example.com", "443"), hd)
+		if ir := resp.GetImmediateResponse(); ir == nil || ir.GetStatus().GetCode() != 403 || len(h.creds.calls) != 1 {
+			t.Fatalf("%v, calls %+v", resp, h.creds.calls)
+		}
+	})
+	t.Run("the header limit counts every replaced value", func(t *testing.T) {
+		h := setup(t)
+		// Each value is servable, and the request fits with either one
+		// alone; with both it does not.
+		v := strings.Repeat("v", credprovider.MaxValueBytes)
+		h.creds.values = map[string][]byte{keyURI: []byte(v), apiURI: []byte(v)}
+		hd := hdrs("GET", "api.example.com", "/")
+		hd["x-api-key"] = "p"
+		hd["x-pad"] = strings.Repeat("p", MaxRequestHeaderBytes-2*len(v)+100)
+		resp := h.srv.handle(context.Background(), requestAttrs(ChainMITM, "api.example.com", "443"), hd)
+		if ir := resp.GetImmediateResponse(); ir == nil || ir.GetStatus().GetCode() != 403 {
+			t.Fatalf("%v", resp)
+		}
+		expectFields(t, h.events(t)[0], map[string]any{"credential.failure": "HEADER_TOO_LARGE", "credential.injected": false,
+			"credential.headers.authorization.injected": false})
+	})
+}
+
+// mustCompiled is the credential of the harness's api.example.com rule.
+func mustCompiled(t *testing.T, h *credHarness) *policy.Credential {
+	t.Helper()
+	p := policy.Compile(h.w.policies.policies)
+	d := p.DecideRequest(policy.Request{Input: policy.Input{Leg: policy.LegTLS, Host: "api.example.com", Port: 443}, Method: "GET", Path: "/"})
+	if d.Credential == nil {
+		t.Fatalf("no credential: %+v %v", d, p.Rejections())
+	}
+	return d.Credential
 }

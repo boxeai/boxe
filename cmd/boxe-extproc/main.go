@@ -6,13 +6,16 @@
 //   - ext_proc (egress mode): authenticates each CONNECT (tunnel steps 2 to
 //     13 against watch caches of Pods, Sandboxes and EgressPolicies) and
 //     decides each inner HTTP request on the inspected and cleartext legs,
-//     and writes the allowing rule's header credential, fetched from
-//     boxe-credprovider-k8s for each request (P2.4; never cached), or
-//     re-signs an awsSigV4 rule's request with credentials from
-//     boxe-credprovider-aws (P3.4; role credentials cached until 5 minutes
-//     before they expire), buffering the body only for a request without a
-//     payload hash header, up to --sigv4-body-limit, or attaches a
-//     sandboxToken rule's Sandbox Token, minted by boxe-identity (P4.6;
+//     and applies the allowing rule's effects: replaceHeaders writes each
+//     header the request carries with a credential fetched, for each
+//     request, from the Credential Provider its credentialUri names in the
+//     install's registry (--credential-providers, D90; never cached), or a
+//     sandboxJwt Sandbox Token minted by boxe-identity (D94; reused until a
+//     third of its lifetime is left); resignAwsSigV4 re-signs the request
+//     with credentials from the provider its URI names (P3.4, D93; expiring
+//     credentials cached until 5 minutes before they expire), buffering the
+//     body only for a request without a payload hash header, up to
+//     --sigv4-body-limit; sandboxToken attaches a Sandbox Token (P4.6;
 //     cached until 2 minutes before it expires) and sends the request to
 //     boxe-ingress, within the per-Sandbox limit on new ingress hostnames
 //     (D67); any boxe-sandbox-token the Guest sent is removed from every
@@ -60,6 +63,7 @@ import (
 	"github.com/samueltorres/boxe/internal/credprovider"
 	"github.com/samueltorres/boxe/internal/decisionlog"
 	"github.com/samueltorres/boxe/internal/egress"
+	"github.com/samueltorres/boxe/internal/installsettings"
 	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/spiffeid"
 	"github.com/samueltorres/boxe/internal/tlsconfig"
@@ -109,9 +113,11 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity trust bundle")
 	instance := fs.String("instance", os.Getenv("POD_NAME"), "this pod's name, for decision events")
 	recent := fs.Duration("recent-tables", 15*time.Minute, "how long a handed-out policy table stays in Envoy without a live Sandbox using it")
-	credProvider := fs.String("credential-provider", "boxe-credprovider-k8s."+ns+".svc:9443", "address of boxe-credprovider-k8s, which serves secretRef credentials (empty: none, and every request needing a credential is refused with 503)")
-	credTimeout := fs.Duration("credential-timeout", egress.CredentialTimeout, "deadline of one credential fetch; at most the inner ext_proc's message_timeout ("+egress.InnerExtprocTimeout.String()+") less "+egress.CredentialMargin.String())
-	awsProvider := fs.String("aws-credential-provider", "boxe-credprovider-aws."+ns+".svc:9443", "address of boxe-credprovider-aws, which serves awsSigV4 credentials (empty: none, and every awsSigV4 request is refused with 503)")
+	// Required, no default: the install's registry (boxe-install key
+	// credentialProviders, D90), so no gateway can run with providers of
+	// its own choosing.
+	credProviders := fs.String("credential-providers", "", "the Credential Provider registry, as published in boxe-install's credentialProviders (required; [] for none)")
+	credTimeout := fs.Duration("credential-timeout", egress.CredentialTimeout, "deadline of one FetchSecret call; at most the inner ext_proc's message_timeout ("+egress.InnerExtprocTimeout.String()+") less "+egress.CredentialMargin.String())
 	awsTimeout := fs.Duration("aws-credential-timeout", egress.AWSCredentialTimeout, "deadline of one FetchAWSCredentials call; above the aws provider's own "+credprovider.AWSFetchBound.String()+" bound and at most the inner ext_proc's message_timeout less "+egress.CredentialMargin.String())
 	bodyLimit := fs.Int("sigv4-body-limit", egress.DefaultSigV4BodyLimit, "largest request body buffered to sign a SigV4 request without a payload hash header (bytes); larger ones get 413")
 	// P4.6: Sandbox to Sandbox. One install setting shared with boxe-ingress
@@ -147,6 +153,13 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
 		return err
+	}
+	if *installNS != installsettings.Namespace {
+		return fmt.Errorf("--namespace %q: the provider registry pins providers in %s", *installNS, installsettings.Namespace)
+	}
+	registry, err := installsettings.ParseProviders(*credProviders, *trustDomain)
+	if err != nil {
+		return fmt.Errorf("--credential-providers: %w", err)
 	}
 	self, err := spiffeid.Component(*trustDomain, *installNS, "boxe-egress")
 	if err != nil {
@@ -232,44 +245,31 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		// A buffered SigV4 body arrives in one ext_proc message.
 		grpc.MaxRecvMsgSize(*bodyLimit+1<<20),
 	)
-	// The Credential Provider: mTLS with the component certificate, the
-	// server required to be boxe-credprovider-k8s. No value is cached
-	// (decision D12): each injected request is one call.
-	pc := &egress.ProviderCredentials{Timeout: *credTimeout, AWSTimeout: *awsTimeout}
-	if *credProvider != "" {
-		providerID, err := credprovider.ServerID(*trustDomain, *installNS)
-		if err != nil {
-			return err
-		}
-		cc, err := grpc.NewClient(*credProvider, grpc.WithTransportCredentials(credentials.NewTLS(src.ClientConfig(tlsconfig.AuthorizeIDs(providerID)))))
-		if err != nil {
-			return fmt.Errorf("credential provider client: %w", err)
-		}
-		defer cc.Close()
-		pc.SecretKeys = credproviderv1.NewCredentialProviderServiceClient(cc)
-		log.Info("credential provider", "address", *credProvider, "peer", providerID.String(), "timeout", credTimeout.String())
-	} else {
-		log.Warn("no credential provider: requests that need a header credential are refused")
-	}
-	// The aws provider, pinned to its own SPIFFE ID: the Sandbox name and
-	// UID the gateway sends it come only from the tunnel's verified Sandbox
+	// The Credential Providers of the registry: each over mTLS with the
+	// component certificate, the server required to be exactly the SPIFFE
+	// ID the registry gives it. No secret is cached (decision D12): each
+	// injected request is one call. The Sandbox SPIFFE ID, name and UID the
+	// gateway sends come only from the tunnel's verified Sandbox
 	// Certificate (D35).
-	if *awsProvider != "" {
-		awsID, err := credprovider.AWSServerID(*trustDomain, *installNS)
+	pc := &egress.ProviderCredentials{Timeout: *credTimeout, AWSTimeout: *awsTimeout, Providers: map[string]*egress.Provider{}}
+	for _, p := range registry {
+		id, err := spiffeid.Parse(p.SPIFFEID)
 		if err != nil {
 			return err
 		}
-		cc, err := grpc.NewClient(*awsProvider, grpc.WithTransportCredentials(credentials.NewTLS(src.ClientConfig(tlsconfig.AuthorizeIDs(awsID)))))
+		cc, err := grpc.NewClient(p.Address, grpc.WithTransportCredentials(credentials.NewTLS(src.ClientConfig(tlsconfig.AuthorizeIDs(id)))))
 		if err != nil {
-			return fmt.Errorf("aws credential provider client: %w", err)
+			return fmt.Errorf("credential provider %s: %w", p.Name, err)
 		}
 		defer cc.Close()
-		pc.AWS = credproviderv1.NewCredentialProviderServiceClient(cc)
-		log.Info("aws credential provider", "address", *awsProvider, "peer", awsID.String(), "timeout", awsTimeout.String(),
-			"sigv4_body_limit", *bodyLimit)
-	} else {
-		log.Warn("no aws credential provider: awsSigV4 requests are refused")
+		pc.Providers[p.Name] = &egress.Provider{Name: p.Name, Client: credproviderv1.NewCredentialProviderServiceClient(cc), RPCs: p.RPCs}
+		log.Info("credential provider", "name", p.Name, "address", p.Address, "peer", id.String(), "rpcs", p.RPCs,
+			"timeout", credTimeout.String(), "aws_timeout", awsTimeout.String())
 	}
+	if len(registry) == 0 {
+		log.Warn("no credential provider registered: every request needing a credentialUri is refused")
+	}
+	log.Info("sigv4", "body_limit", *bodyLimit)
 	creds := egress.Credentials(pc)
 	// boxe-identity, pinned to its own SPIFFE ID, for the Sandbox Tokens
 	// of sandboxToken rules (boxe-egress is an allowed minter). The Sandbox

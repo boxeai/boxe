@@ -46,7 +46,7 @@ func TestCheckSentinel(t *testing.T) {
 	newer := Sentinel()
 	rules := newer.Object["spec"].(map[string]any)["rules"].([]any)
 	rules[1].(map[string]any)["https"].(map[string]any)["routes"].([]any)[0].(map[string]any)["headers"] = []any{"x"}
-	newer.Object["spec"].(map[string]any)["rules"] = append(rules, map[string]any{"https": map[string]any{"hosts": []any{"sentinel.invalid"}, "futureCredential": map[string]any{"a": "b"}}})
+	newer.Object["spec"].(map[string]any)["rules"] = append(rules, map[string]any{"https": map[string]any{"hosts": []any{"sentinel.invalid"}, "futureEffect": map[string]any{"a": "b"}}})
 	if err := CheckSentinel(newer); err != nil {
 		t.Errorf("newer sentinel: %v", err)
 	}
@@ -58,8 +58,16 @@ func TestCheckSentinel(t *testing.T) {
 		"route method pruned": func(o map[string]any) {
 			delete(o["spec"].(map[string]any)["rules"].([]any)[1].(map[string]any)["https"].(map[string]any)["routes"].([]any)[0].(map[string]any), "methods")
 		},
-		"credential header pruned": func(o map[string]any) {
-			delete(o["spec"].(map[string]any)["rules"].([]any)[1].(map[string]any)["https"].(map[string]any)["credential"].(map[string]any), "header")
+		"replaceHeaders pruned": func(o map[string]any) {
+			delete(o["spec"].(map[string]any)["rules"].([]any)[1].(map[string]any)["https"].(map[string]any)["effects"].(map[string]any), "replaceHeaders")
+		},
+		"sandboxJwt pruned": func(o map[string]any) {
+			hs := o["spec"].(map[string]any)["rules"].([]any)[1].(map[string]any)["https"].(map[string]any)["effects"].(map[string]any)["replaceHeaders"].([]any)
+			delete(hs[1].(map[string]any), "sandboxJwt")
+		},
+		"credentialUri altered": func(o map[string]any) {
+			hs := o["spec"].(map[string]any)["rules"].([]any)[0].(map[string]any)["http"].(map[string]any)["effects"].(map[string]any)["replaceHeaders"].([]any)
+			hs[0].(map[string]any)["credentialUri"] = "boxe-secret://other/a/b"
 		},
 		"rules reordered": func(o map[string]any) {
 			r := o["spec"].(map[string]any)["rules"].([]any)

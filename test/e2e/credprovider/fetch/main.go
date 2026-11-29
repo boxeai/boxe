@@ -76,6 +76,7 @@ func call(args []string) (*result, error) {
 	ns := fs.String("namespace", "", "Secret namespace")
 	name := fs.String("name", "", "Secret name")
 	key := fs.String("key", "", "Secret key")
+	rawURI := fs.String("uri", "", "the credential URI as is (overrides --namespace, --name and --key)")
 	_ = fs.Parse(args)
 
 	src, err := tlsconfig.NewSource(*cred, *trust)
@@ -93,11 +94,12 @@ func call(args []string) (*result, error) {
 	defer func() { _ = conn.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	resp, err := credproviderv1.NewCredentialProviderServiceClient(conn).FetchCredential(ctx, &credproviderv1.FetchCredentialRequest{
-		SandboxSpiffeId: *sandbox,
-		Reference: &credproviderv1.CredentialReference{Kind: &credproviderv1.CredentialReference_SecretKey{
-			SecretKey: &credproviderv1.SecretKeyReference{Namespace: *ns, Name: *name, Key: *key},
-		}},
+	uri := *rawURI
+	if uri == "" {
+		uri = "boxe-secret://k8s.boxe.dev/" + *ns + "/" + *name + "/" + *key
+	}
+	resp, err := credproviderv1.NewCredentialProviderServiceClient(conn).FetchSecret(ctx, &credproviderv1.FetchSecretRequest{
+		SandboxSpiffeId: *sandbox, Uri: uri,
 	})
 	st := status.Convert(err)
 	r := &result{OK: err == nil, Code: st.Code().String(), Details: len(st.Details())}
@@ -111,7 +113,7 @@ func call(args []string) (*result, error) {
 		}
 		return r, nil
 	}
-	sum := sha256.Sum256(resp.Value)
-	r.ValueSHA256, r.ValueLen = hex.EncodeToString(sum[:]), len(resp.Value)
+	sum := sha256.Sum256(resp.GetOpaqueBytes())
+	r.ValueSHA256, r.ValueLen = hex.EncodeToString(sum[:]), len(resp.GetOpaqueBytes())
 	return r, nil
 }

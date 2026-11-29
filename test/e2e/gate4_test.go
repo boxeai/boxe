@@ -174,8 +174,8 @@ func g4Rand(t *testing.T) string {
 func TestGatePhase4(t *testing.T) {
 	e := &env{t: t, env: dockerEnv(t)}
 	if got := strings.TrimSpace(dlKubectl(t, "get", "crd", "egresspolicies.boxe.samueltorres.github.io",
-		"-o", `jsonpath={.metadata.annotations.boxe\.samueltorres\.github\.io/schema-revision}`)); got != "5" {
-		t.Fatalf("EgressPolicy CRD schema revision %q, want 5: apply deploy/crd from this tree", got)
+		"-o", `jsonpath={.metadata.annotations.boxe\.samueltorres\.github\.io/schema-revision}`)); got != "6" {
+		t.Fatalf("EgressPolicy CRD schema revision %q, want 6: apply deploy/crd from this tree", got)
 	}
 	run := g4Rand(t)
 	bName := "g4-b-" + run

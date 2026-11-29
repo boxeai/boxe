@@ -193,6 +193,9 @@ func TestThreatMatrix(t *testing.T) {
 		"--from-file=upstream.py="+filepath.Join(dlRoot, "test/e2e/threat/upstream.py"))
 	dlKubectl(t, "-n", tmNS, "create", "secret", "generic", "tm-secret", "--from-literal=api-key="+secret)
 	dlKubectl(t, "-n", tmNS, "label", "secret", "tm-secret", "boxe.dev/credential=true")
+	// D91: the k8s provider grants nothing by default, not even a Sandbox's
+	// own namespace.
+	e2eGrant(t, tmNS, tmNS)
 
 	tmpl, err := os.ReadFile(filepath.Join(dlRoot, "test/e2e/threat/manifests.yaml"))
 	if err != nil {
