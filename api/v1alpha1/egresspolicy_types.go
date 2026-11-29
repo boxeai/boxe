@@ -240,6 +240,7 @@ type HeaderCredential struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=256
 	// +kubebuilder:validation:Pattern=`^[!#$%&'*+.^_|~0-9A-Za-z-]+$`
+	// +kubebuilder:validation:XValidation:rule="!(self.lowerAscii() in ['host', 'content-length', 'transfer-encoding', 'connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'te', 'trailer', 'upgrade', 'expect', 'http2-settings', 'x-request-id']) && !self.lowerAscii().startsWith('boxe-') && !self.lowerAscii().startsWith('x-envoy-')",message="this header frames or routes the request, or belongs to the gateway, and cannot carry a credential"
 	Name string `json:"name"`
 	// Prefix is written before the secret, for example "Bearer ". Printable
 	// ASCII and spaces only, with no leading space.

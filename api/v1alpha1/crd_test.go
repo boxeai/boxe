@@ -127,6 +127,9 @@ rules:
 		{name: "prefix non-ASCII", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, prefix: "Bé ", secretRef: {name: s, key: k}}}}}]}`, reject: "header.prefix"},
 		{name: "prefix leading space", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, prefix: " Bearer", secretRef: {name: s, key: k}}}}}]}`, reject: "header.prefix"},
 		{name: "prefix too long", spec: fmt.Sprintf(`{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, prefix: %q, secretRef: {name: s, key: k}}}}}]}`, strings.Repeat("a", 1025)), reject: "header.prefix"},
+		{name: "reserved header host", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: Host, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
+		{name: "reserved header content-length", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: content-length, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
+		{name: "reserved header boxe-", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: Boxe-Deny-Reason, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
 		{name: "bad secret name", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: Bad_Name, key: k}}}}}]}`, reject: "secretRef.name"},
 		{name: "bad secret key", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: s, key: "a/b"}}}}}]}`, reject: "secretRef.key"},
 	}

@@ -20,7 +20,9 @@
 //     No policy selected means every destination is denied, DNS included.
 //   - Two rules that name the same pattern and port on the TLS leg, one https
 //     and one tlsPassthrough, conflict. Every policy holding such a rule is
-//     rejected (phase 2 adds differing credential effects as a conflict).
+//     rejected. So do two rules naming the same pattern, leg and port with
+//     different credential effects, one with a credential and one without
+//     included (P2.4, decision D50).
 //   - A policy that is rejected, for a conflict or because it holds something
 //     the engine cannot compile, allows nothing and keeps denying its hosts:
 //     each pattern and port it names becomes a deny at that pattern's
@@ -214,6 +216,9 @@ type Decision struct {
 	// PathError is pathmatch.Canonicalize's error, with
 	// ReasonPathNotCanonical.
 	PathError error
+	// Credential is the allowing rule's credential effect (DecideRequest,
+	// on allow only), or nil when it has none.
+	Credential *Credential
 }
 
 // Rejection says why one policy was rejected for this Sandbox. Reason is
@@ -228,18 +233,24 @@ type Rejection struct {
 }
 
 // Conflict is one host pattern and port that rules of the Sandbox's policies
-// name with different verdicts.
+// name with different verdicts, or with different credential effects.
 type Conflict struct {
 	Host string
 	Port uint16
-	// Rules are every rule naming Host and Port on the TLS leg, sorted.
+	// Rules are every rule naming Host and Port on the leg, sorted.
 	Rules []RuleRef
+	// Credentials is true when the rules agree on the verdict and differ in
+	// their credential effects.
+	Credentials bool
 }
 
 func (c Conflict) String() string {
 	parts := make([]string, len(c.Rules))
 	for i, r := range c.Rules {
 		parts[i] = fmt.Sprintf("%s (%s rules[%d])", r.Kind, r.Policy, r.Index)
+	}
+	if c.Credentials {
+		return fmt.Sprintf("%s:%d is named with different credentials by %s", c.Host, c.Port, strings.Join(parts, ", "))
 	}
 	return fmt.Sprintf("%s:%d is named by %s", c.Host, c.Port, strings.Join(parts, ", "))
 }
@@ -282,8 +293,9 @@ type entry struct {
 	verdict Verdict
 	// routes of an http or https rule; nil allows any request.
 	routes *routes
-	// Phase 2: the credential effect goes here, and differing effects on
-	// one key are a conflict like differing verdicts.
+	// cred is the rule's credential effect, nil for none. Differing
+	// effects on one key are a conflict like differing verdicts.
+	cred *Credential
 }
 
 // Compile builds the effective policy of a Sandbox from the policies that
@@ -334,19 +346,28 @@ func CompileChecked(policies []*v1alpha1.EgressPolicy, invalid map[PolicyRef][]s
 	for _, k := range keys {
 		var verdicts []Verdict
 		var rules []RuleRef
+		var creds []*Credential
 		for _, e := range byKey[k] {
 			if r, ok := rejected[e.rule.Policy]; ok && r.Reason == v1alpha1.ReasonInvalid {
 				continue
 			}
 			verdicts = append(verdicts, e.verdict)
 			rules = append(rules, e.rule)
+			creds = append(creds, e.cred)
+		}
+		credConflict := false
+		for _, c := range creds {
+			if !sameCredential(c, creds[0]) {
+				credConflict = true
+			}
 		}
 		slices.Sort(verdicts)
-		if len(slices.Compact(verdicts)) < 2 {
+		verdictConflict := len(slices.Compact(verdicts)) >= 2
+		if !verdictConflict && !credConflict {
 			continue
 		}
 		slices.SortFunc(rules, compareRuleRef)
-		c := Conflict{Host: k.pattern.String(), Port: k.port, Rules: rules}
+		c := Conflict{Host: k.pattern.String(), Port: k.port, Rules: rules, Credentials: !verdictConflict}
 		for _, r := range rules {
 			rej, ok := rejected[r.Policy]
 			if !ok {
@@ -374,7 +395,7 @@ func CompileChecked(policies []*v1alpha1.EgressPolicy, invalid map[PolicyRef][]s
 				s, found = slot{verdict: e.verdict, reason: ReasonAllowed, rule: e.rule}, true
 			}
 			if s.verdict == Inspect {
-				s.alts = append(s.alts, alt{rule: e.rule, routes: e.routes})
+				s.alts = append(s.alts, alt{rule: e.rule, routes: e.routes, cred: e.cred})
 			}
 		}
 		if s.verdict == Deny {
@@ -425,17 +446,19 @@ func expand(p *v1alpha1.EgressPolicy) (entries []entry, errs []string) {
 			ports       []v1alpha1.Port
 			defaultPort uint16
 			apiRoutes   []v1alpha1.Route
+			apiCred     *v1alpha1.Credential
+			cleartextOK bool
 			set         int
 		)
 		if r := rule.HTTP; r != nil {
 			set++
 			kind, leg, verdict, hosts, ports, defaultPort = KindHTTP, LegCleartext, Inspect, r.Hosts, r.Ports, defaultHTTPPort
-			apiRoutes = r.Routes
+			apiRoutes, apiCred, cleartextOK = r.Routes, r.Credential, r.AllowCleartextCredential
 		}
 		if r := rule.HTTPS; r != nil {
 			set++
 			kind, leg, verdict, hosts, ports, defaultPort = KindHTTPS, LegTLS, Inspect, r.Hosts, r.Ports, defaultHTTPSPort
-			apiRoutes = r.Routes
+			apiRoutes, apiCred = r.Routes, r.Credential
 		}
 		if r := rule.TLSPassthrough; r != nil {
 			set++
@@ -448,6 +471,10 @@ func expand(p *v1alpha1.EgressPolicy) (entries []entry, errs []string) {
 		field := fmt.Sprintf("spec.rules[%d].%s", i, kind)
 		rts, rerrs := compileRoutes(apiRoutes)
 		for _, e := range rerrs {
+			errs = append(errs, field+"."+e)
+		}
+		cred, cerrs := compileCredential(ref.Namespace, apiCred, kind, cleartextOK)
+		for _, e := range cerrs {
 			errs = append(errs, field+"."+e)
 		}
 		if len(hosts) == 0 {
@@ -479,6 +506,7 @@ func expand(p *v1alpha1.EgressPolicy) (entries []entry, errs []string) {
 					rule:    RuleRef{Policy: ref, Index: i, Kind: kind, Host: pattern.String(), Port: port},
 					verdict: verdict,
 					routes:  rts,
+					cred:    cred,
 				})
 			}
 		}
