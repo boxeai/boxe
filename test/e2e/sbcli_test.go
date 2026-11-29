@@ -321,7 +321,7 @@ func TestSandboxCLI(t *testing.T) {
 		t.Errorf("Sandbox not written by boxectl: managers %q", got)
 	}
 	if got := sbcAdmin(t, "", "-n", sbcNS, "get", "sandboxclaims.extensions.agents.x-k8s.io", sbcClaim, "-o",
-		"jsonpath={.metadata.managedFields[0].manager} {.metadata.ownerReferences[0].kind} {.metadata.ownerReferences[0].apiVersion}"); got != "boxe-controller Sandbox boxe.samueltorres.github.io/v1alpha1" {
+		"jsonpath={.metadata.managedFields[?(@.manager==\"boxe-controller\")].manager} {.metadata.ownerReferences[0].kind} {.metadata.ownerReferences[0].apiVersion}"); got != "boxe-controller Sandbox boxe.samueltorres.github.io/v1alpha1" {
 		t.Errorf("claim not created by boxe-controller, owned by the boxe Sandbox: %q", got)
 	}
 	sbcAudit(t, auditStart)

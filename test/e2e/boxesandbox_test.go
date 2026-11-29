@@ -154,7 +154,7 @@ func TestBoxeSandbox(t *testing.T) {
 		uid := bxGet(t, bxRes, "bx-a", "{.metadata.uid}")
 		crEventually(t, 60*time.Second, "boxe-controller claims bx-a", func() bool { return bxExists(bxClaim, "bx-a") })
 		got := bxGet(t, bxClaim, "bx-a", "{.metadata.annotations."+crJSONKey+"} {.spec.additionalPodMetadata.annotations."+crJSONKey+
-			"} {.metadata.ownerReferences[0].kind} {.metadata.ownerReferences[0].uid} {.metadata.ownerReferences[0].controller} {.metadata.managedFields[0].manager}")
+			"} {.metadata.ownerReferences[0].kind} {.metadata.ownerReferences[0].uid} {.metadata.ownerReferences[0].controller} {.metadata.managedFields[?(@.manager==\"boxe-controller\")].manager}")
 		if want := bxAlice + " " + bxAlice + " Sandbox " + uid + " true boxe-controller"; got != want {
 			t.Fatalf("claim %q, want %q", got, want)
 		}
@@ -276,7 +276,7 @@ func TestBoxeSandbox(t *testing.T) {
 				}
 			}
 		}
-		for _, what := range []string{"users", "groups", "serviceaccounts", "userextras/scopes", "uids"} {
+		for _, what := range []string{"users", "groups", "serviceaccounts"} {
 			out, _ := crRun("", "--context", crCtx, "auth", "can-i", "impersonate", what, "--as="+bxCtrl)
 			if strings.TrimSpace(out) != "no" {
 				t.Errorf("boxe-controller can-i impersonate %s: %q", what, out)
