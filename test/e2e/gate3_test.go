@@ -420,7 +420,7 @@ us-east-1.amazonaws.com:53 {
 		})
 		served := g3ProviderLines(t, since.Add(-time.Minute), "served credential", alice.pod)
 		if len(served) == 0 || !slices.ContainsFunc(served, func(m map[string]any) bool {
-			return m["source"] == "sts" && m["role_arn"] == g3RoleARN && m["sandbox_spiffe_id"] == aliceID
+			return m["source"] == "sts" && m["uri"] == "boxe-secret://aws.boxe.dev/role/"+g3RoleARN && m["sandbox_spiffe_id"] == aliceID
 		}) {
 			t.Fatalf("the provider logged no credentials from STS for alice: %v", served)
 		}
@@ -456,7 +456,7 @@ us-east-1.amazonaws.com:53 {
 		refused := g3ProviderLines(t, t0.Add(-time.Minute), "refused credential", mallory.pod)
 		var stsSaid []string
 		for _, m := range refused {
-			if msg, _ := m["detail"].(string); m["reason"] == "ROLE_DENIED" && m["sandbox_spiffe_id"] == malloryID && m["role_arn"] == g3RoleARN {
+			if msg, _ := m["detail"].(string); m["reason"] == "ROLE_DENIED" && m["sandbox_spiffe_id"] == malloryID && m["uri"] == "boxe-secret://aws.boxe.dev/role/"+g3RoleARN {
 				stsSaid = append(stsSaid, msg)
 			}
 		}

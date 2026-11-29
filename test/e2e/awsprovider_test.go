@@ -220,7 +220,7 @@ func awpRefused(t *testing.T, r awpResult, code, reason string, httpStatus int) 
 	if r.OK {
 		t.Fatalf("served, want %s/%s", code, reason)
 	}
-	if r.Code != code || r.Reason != reason || r.Domain != "credprovider.boxe.dev" || r.Details != 1 || r.HTTPStatus != httpStatus || len(r.Metadata) != 3 {
+	if r.Code != code || r.Reason != reason || r.Domain != "credprovider.boxe.dev" || r.Details != 1 || r.HTTPStatus != httpStatus || len(r.Metadata) != 1 || r.Metadata["uri"] == "" {
 		t.Fatalf("refused with %s/%s (domain %q, %d details, HTTP %d, metadata %v), want %s/%s HTTP %d",
 			r.Code, r.Reason, r.Domain, r.Details, r.HTTPStatus, r.Metadata, code, reason, httpStatus)
 	}
