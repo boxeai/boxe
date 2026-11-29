@@ -180,7 +180,11 @@ var (
 	roleARNRe     = regexp.MustCompile(`^arn:aws(-[a-z]+)*:iam::[0-9]{12}:role(/[A-Za-z0-9+=,.@_-]+)+$`)
 	sandboxUIDRe  = regexp.MustCompile(`^[A-Za-z0-9-]{1,128}$`)
 	sessionNameRe = regexp.MustCompile(`^[A-Za-z0-9+=,.@_-]{2,64}$`)
-	accessKeyIDRe = regexp.MustCompile(`^[A-Za-z0-9]{1,128}$`)
+	// Static keys (decision D37): letters, digits, '_' and '-', as AWS's own
+	// IAM pattern and S3-compatible stores allow; none of them can change the
+	// structure of a SigV4 Credential= field. STS-issued IDs are checked
+	// against the same pattern.
+	accessKeyIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 )
 
 // checkRoleARN validates an IAM role ARN: the shape, at most 2048
@@ -237,13 +241,15 @@ func (s *AWSServer) fetch(ctx context.Context, req *credproviderv1.FetchAWSCrede
 		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_SANDBOX_MISMATCH,
 			"sandbox_name %q is not the Direct Sandbox %q of sandbox_spiffe_id", req.GetSandboxName(), idName)
 	}
-	// 4: the session name.
-	// DECISION(P3.3): a Sandbox name that is not a valid RoleSessionName
-	// (longer than 64 characters) is refused, not truncated: a truncated
-	// name could name another Sandbox in CloudTrail.
-	if !sessionNameRe.MatchString(req.GetSandboxName()) {
+	// 4: the session name is the identity name (the claim's name, or a Direct
+	// Sandbox's own name: the last segment of the SPIFFE ID), so CloudTrail
+	// shows the name people know rather than a warm pool's generated one
+	// (decision D36). One that is not a valid RoleSessionName (2 to 64
+	// characters) is refused, not truncated: a truncated name could equal
+	// another claim's real name.
+	if !sessionNameRe.MatchString(idName) {
 		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_SESSION_NAME_INVALID,
-			"Sandbox name is not a valid STS RoleSessionName (2 to 64 characters)")
+			"identity name %q is not a valid STS RoleSessionName (2 to 64 characters)", idName)
 	}
 	return s.role(ctx, role.GetRoleArn(), req.GetSandboxSpiffeId(), sbxNS, req.GetSandboxName(), req.GetSandboxUid())
 }
@@ -398,7 +404,12 @@ func (s *AWSServer) assume(ctx context.Context, roleARN, spiffeID, ns, name, uid
 		return AWSCredentials{}, Refuse(credproviderv1.FailureReason_SANDBOX_MISMATCH,
 			"the identity service names this Sandbox %s, not %s", id.GetSpiffeId(), spiffeID)
 	}
-	res, err := s.sts.AssumeRoleWithWebIdentity(ctx, roleARN, name, tok.GetToken())
+	// The session name is the identity name (D36), checked in fetch.
+	_, _, sessionName, err := SandboxIDName(s.trustDomain, spiffeID)
+	if err != nil {
+		return AWSCredentials{}, Refuse(credproviderv1.FailureReason_SANDBOX_MISMATCH, "sandbox_spiffe_id: %v", err)
+	}
+	res, err := s.sts.AssumeRoleWithWebIdentity(ctx, roleARN, sessionName, tok.GetToken())
 	tok.Token = ""
 	if err != nil {
 		var se *STSError
@@ -500,7 +511,7 @@ func (s *AWSServer) static(ctx context.Context, ref *credproviderv1.AWSStaticKey
 		if k == StaticAccessKeyIDKey {
 			if !accessKeyIDRe.MatchString(string(v)) {
 				return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_VALUE_INVALID,
-					"Secret %s/%s key %s: an access key ID is 1 to 128 letters and digits", ref.GetNamespace(), ref.GetName(), k)
+					"Secret %s/%s key %s: an access key ID is 1 to 128 letters, digits, '_' or '-'", ref.GetNamespace(), ref.GetName(), k)
 			}
 			c.AccessKeyID = string(v)
 		} else {

@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"golang.org/x/net/http2"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -194,6 +196,7 @@ type harness struct {
 	events *syncBuffer
 	addr   string
 	fails  chan struct{}
+	open   prometheus.Gauge
 }
 
 // pemBundle writes a kubelet-style credential bundle for cert.
@@ -236,6 +239,7 @@ func newHarness(t *testing.T) *harness {
 
 	pod, sbx := sandboxPod()
 	h := &harness{t: t, ca: ca, guest: newGuest(t), events: &syncBuffer{}, fails: make(chan struct{}, 16),
+		open: prometheus.NewGauge(prometheus.GaugeOpts{Name: "open"}),
 		src: &fakeSource{pods: map[string]*corev1.Pod{testNS + "/" + sbxName: pod},
 			sandboxes: map[string]*metav1.ObjectMeta{testNS + "/" + sbxName: sbx}}}
 	h.d = New(Config{
@@ -244,6 +248,7 @@ func newHarness(t *testing.T) *harness {
 		Source:    h.src, Events: &Events{W: h.events, Instance: "boxe-node-x"},
 		Dial:            h.guest.dial,
 		HandshakeFailed: func() { h.fails <- struct{}{} },
+		OpenStreams:     h.open,
 	})
 	h.d.Add(registration(pod, sbx))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -373,6 +378,9 @@ func TestDeliversToTheSandboxPort(t *testing.T) {
 	if n, err := g.Read(buf); err != io.EOF {
 		t.Fatalf("Guest after END_STREAM: %d %v, want EOF", n, err)
 	}
+	if got := testutil.ToFloat64(h.open); got != 1 {
+		t.Fatalf("open streams %v while delivered, want 1", got)
+	}
 	if _, err := g.Write([]byte("pong")); err != nil {
 		t.Fatal(err)
 	}
@@ -380,6 +388,13 @@ func TestDeliversToTheSandboxPort(t *testing.T) {
 	got, err := io.ReadAll(resp.Body)
 	if err != nil || string(got) != "pong" {
 		t.Fatalf("Caller read %q %v", got, err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for testutil.ToFloat64(h.open) != 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := testutil.ToFloat64(h.open); got != 0 {
+		t.Fatalf("open streams %v after the stream ended, want 0", got)
 	}
 
 	evs := h.events.events(t)

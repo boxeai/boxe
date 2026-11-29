@@ -31,12 +31,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/net/http2"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/samueltorres/boxe/internal/nodeagent"
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
+	"github.com/samueltorres/boxe/internal/sandboxport"
 	"github.com/samueltorres/boxe/internal/tlsconfig"
 )
 
@@ -88,6 +90,10 @@ type Config struct {
 	Dial func(ctx context.Context, addr netip.AddrPort) (net.Conn, error)
 	// HandshakeFailed, if set, counts TLS handshakes that failed.
 	HandshakeFailed func()
+	// OpenStreams, if set, is the number of delivered streams open now
+	// (D27: the gateway owns the only idle limit, so this gauge is how an
+	// operator sees streams the gateway left open).
+	OpenStreams prometheus.Gauge
 }
 
 // Delivery is the listener's state: the registrations and the connections
@@ -213,12 +219,18 @@ func (d *Delivery) track(reg nodeagent.Registration, c *delivered) bool {
 		d.conns[reg.PodUID()] = m
 	}
 	m[c] = struct{}{}
+	if d.cfg.OpenStreams != nil {
+		d.cfg.OpenStreams.Inc()
+	}
 	return true
 }
 
 func (d *Delivery) untrack(podUID string, c *delivered) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.cfg.OpenStreams != nil {
+		d.cfg.OpenStreams.Dec()
+	}
 	if m := d.conns[podUID]; m != nil {
 		delete(m, c)
 		if len(m) == 0 {
@@ -367,28 +379,10 @@ func (d *Delivery) check(t Target) (reg nodeagent.Registration, b sandboxbinding
 		reg.Binding.ClaimUID != b.ClaimUID {
 		return reg, b, http.StatusServiceUnavailable, ReasonSandboxNotRegistered
 	}
-	if !exposes(pod, t.Port) {
+	if !sandboxport.Exposes(pod, t.Port) {
 		return reg, b, http.StatusForbidden, ReasonPortNotExposed
 	}
 	return reg, b, http.StatusOK, ReasonAccepted
-}
-
-// exposes reports whether one of the pod's containers declares port as a TCP
-// containerPort.
-//
-// DECISION(P4.3): a port is known only if the Sandbox's pod template declares
-// it (spec.containers[].ports, protocol TCP). The template is set by whoever
-// may create Sandboxes or SandboxTemplates, never by a claimer, so a claim
-// cannot widen it. Init and ephemeral containers do not count.
-func exposes(pod *corev1.Pod, port uint16) bool {
-	for _, c := range pod.Spec.Containers {
-		for _, p := range c.Ports {
-			if p.ContainerPort == int32(port) && (p.Protocol == "" || p.Protocol == corev1.ProtocolTCP) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // ServeHTTP handles one CONNECT stream.
