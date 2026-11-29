@@ -433,6 +433,9 @@ func g4Direct(t *testing.T, e *env, run string, guests []g4Guest, nodeIP map[str
 			return strings.HasPrefix(dlStr(r, "response"), "HTTP/1.1 403"), fmt.Sprint(r)
 		})
 	}
+	// P5.1's red run (docs/threat-matrix.md): BOXE_TM_DISABLE=nft takes the
+	// node confinement away on both nodes from here on; no-op otherwise.
+	tmDisableNFT(t, "boxe-worker", "boxe-worker2")
 
 	// Positive controls: every listener hears what reaches it.
 	for _, g := range guests {
