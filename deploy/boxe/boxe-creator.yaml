@@ -1,0 +1,248 @@
+# Creator stamping (P4.2, docs/contracts/creator-stamp.md). Admission records
+# the requesting user as annotation boxe.dev/creator on every new SandboxClaim
+# and on every Sandbox a person (or a controller impersonating one) creates
+# directly, in the place agent-sandbox copies onto the Sandbox's pod, and
+# refuses any later change. No webhook, no boxe process: a
+# MutatingAdmissionPolicy fills the stamp in and ValidatingAdmissionPolicies
+# enforce it, all in kube-apiserver (admissionregistration.k8s.io/v1, GA and
+# on by default in Kubernetes 1.37, no feature gate).
+#
+# Where the stamp lives:
+# - SandboxClaim: metadata.annotations and spec.additionalPodMetadata.annotations.
+#   On adoption the agent-sandbox controller copies the latter into the
+#   Sandbox's spec.podTemplate.metadata.annotations and onto the pod.
+# - Sandbox created directly: metadata.annotations and
+#   spec.podTemplate.metadata.annotations; the controller creates the pod
+#   from the latter.
+# - Pod: metadata.annotations, written only by the agent-sandbox controller.
+#
+# "On behalf of" is Kubernetes user impersonation: a controller acting for
+# alice sends Impersonate-User: alice, so request.userInfo is alice and the
+# stamp says alice. It needs RBAC verb impersonate on users (scope it with
+# resourceNames), and the audit log records both identities. A request may
+# not name anyone but its own user in the annotation, so there is no other
+# way to act for someone.
+#
+# Fail closed: the validating policies refuse a claim or direct Sandbox whose
+# stamp is missing, so if the mutating policy is absent or broken, creation
+# fails instead of producing an unstamped object.
+#
+# The only exemption is the agent-sandbox controller
+# (system:serviceaccount:agent-sandbox-system:agent-sandbox-controller): it
+# creates warm-pool Sandboxes (which have no creator until claimed) and
+# propagates a claim's stamp onto the adopted Sandbox's pod template and pod.
+# It may add the stamp where it is absent there; nobody, the controller
+# included, may change or remove a stamp once set.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata: {name: boxe-creator-stamp-claim}
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE], resources: [sandboxclaims]}
+  # A request that names someone else is left as it is, so that
+  # boxe-creator-claim refuses it rather than this policy overwriting it.
+  matchConditions:
+  - name: names-no-one-else
+    expression: >-
+      object.metadata.?annotations[?'boxe.dev/creator'].orValue(request.userInfo.username) == request.userInfo.username &&
+      object.spec.?additionalPodMetadata.?annotations[?'boxe.dev/creator'].orValue(request.userInfo.username) == request.userInfo.username
+  mutations:
+  - patchType: ApplyConfiguration
+    applyConfiguration:
+      expression: >-
+        Object{
+          metadata: Object.metadata{annotations: {'boxe.dev/creator': request.userInfo.username}},
+          spec: Object.spec{additionalPodMetadata: Object.spec.additionalPodMetadata{annotations: {'boxe.dev/creator': request.userInfo.username}}}
+        }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata: {name: boxe-creator-stamp-claim}
+spec:
+  policyName: boxe-creator-stamp-claim
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata: {name: boxe-creator-stamp-sandbox}
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE], resources: [sandboxes]}
+  matchConditions:
+  # Warm-pool Sandboxes are created by the controller and have no creator.
+  - name: not-agent-sandbox-controller
+    expression: request.userInfo.username != 'system:serviceaccount:agent-sandbox-system:agent-sandbox-controller'
+  - name: names-no-one-else
+    expression: >-
+      object.metadata.?annotations[?'boxe.dev/creator'].orValue(request.userInfo.username) == request.userInfo.username &&
+      object.spec.?podTemplate.?metadata.?annotations[?'boxe.dev/creator'].orValue(request.userInfo.username) == request.userInfo.username
+  mutations:
+  - patchType: ApplyConfiguration
+    applyConfiguration:
+      expression: >-
+        Object{
+          metadata: Object.metadata{annotations: {'boxe.dev/creator': request.userInfo.username}},
+          spec: Object.spec{podTemplate: Object.spec.podTemplate{metadata: Object.spec.podTemplate.metadata{annotations: {'boxe.dev/creator': request.userInfo.username}}}}
+        }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata: {name: boxe-creator-stamp-sandbox}
+spec:
+  policyName: boxe-creator-stamp-sandbox
+---
+# A claim's stamp is its requester's username at creation, in both places,
+# and never changes.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: boxe-creator-claim}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxclaims]}
+  variables:
+  - name: meta
+    expression: object.metadata.?annotations[?'boxe.dev/creator']
+  - name: pod
+    expression: object.spec.?additionalPodMetadata.?annotations[?'boxe.dev/creator']
+  validations:
+  - expression: >-
+      request.operation != 'CREATE' ||
+      (variables.meta.orValue('') == request.userInfo.username && variables.pod.orValue('') == request.userInfo.username)
+    messageExpression: >-
+      'boxe.dev/creator on a new SandboxClaim must be the requesting user, ' + request.userInfo.username
+    reason: Forbidden
+  - expression: >-
+      request.operation != 'UPDATE' || (
+        variables.meta.hasValue() == oldObject.metadata.?annotations[?'boxe.dev/creator'].hasValue() &&
+        variables.meta.orValue('') == oldObject.metadata.?annotations[?'boxe.dev/creator'].orValue('') &&
+        variables.pod.hasValue() == oldObject.spec.?additionalPodMetadata.?annotations[?'boxe.dev/creator'].hasValue() &&
+        variables.pod.orValue('') == oldObject.spec.?additionalPodMetadata.?annotations[?'boxe.dev/creator'].orValue(''))
+    message: boxe.dev/creator cannot be changed or removed
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: boxe-creator-claim}
+spec:
+  policyName: boxe-creator-claim
+  validationActions: [Deny]
+---
+# A directly created Sandbox carries its requester's username in both
+# places. A warm-pool Sandbox (created by the agent-sandbox controller) has
+# no metadata stamp; the controller may add the pod-template stamp once, when
+# a claim adopts it. Nobody may change or remove either stamp once set.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: boxe-creator-sandbox}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxes]}
+  variables:
+  - name: controller
+    expression: request.userInfo.username == 'system:serviceaccount:agent-sandbox-system:agent-sandbox-controller'
+  - name: meta
+    expression: object.metadata.?annotations[?'boxe.dev/creator']
+  - name: tmpl
+    expression: object.spec.?podTemplate.?metadata.?annotations[?'boxe.dev/creator']
+  validations:
+  - expression: >-
+      request.operation != 'CREATE' || variables.controller ||
+      (variables.meta.orValue('') == request.userInfo.username && variables.tmpl.orValue('') == request.userInfo.username)
+    messageExpression: >-
+      'boxe.dev/creator on a new Sandbox must be the requesting user, ' + request.userInfo.username
+    reason: Forbidden
+  # Decision D4: the controller may create a Sandbox whose pod template
+  # already carries a stamp (it copies it from a claim, which was stamped at
+  # admission, e.g. when no warm Sandbox is free); it may never set the
+  # Sandbox's own stamp. Refusing it would close nothing, since the controller
+  # may add the same stamp by update.
+  - expression: request.operation != 'CREATE' || !variables.controller || !variables.meta.hasValue()
+    message: the agent-sandbox controller may not set boxe.dev/creator on a Sandbox
+    reason: Forbidden
+  - expression: >-
+      request.operation != 'UPDATE' || (
+        variables.meta.hasValue() == oldObject.metadata.?annotations[?'boxe.dev/creator'].hasValue() &&
+        variables.meta.orValue('') == oldObject.metadata.?annotations[?'boxe.dev/creator'].orValue(''))
+    message: boxe.dev/creator cannot be changed or removed
+    reason: Forbidden
+  - expression: >-
+      request.operation != 'UPDATE' || (
+        oldObject.spec.?podTemplate.?metadata.?annotations[?'boxe.dev/creator'].hasValue() ?
+          variables.tmpl == oldObject.spec.?podTemplate.?metadata.?annotations[?'boxe.dev/creator'] :
+          (!variables.tmpl.hasValue() || variables.controller))
+    message: boxe.dev/creator in the pod template cannot be changed or removed, and only the agent-sandbox controller may add it
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: boxe-creator-sandbox}
+spec:
+  policyName: boxe-creator-sandbox
+  validationActions: [Deny]
+---
+# A template's pods are warm-pool pods, which have no creator; a stamp in a
+# template would give every claimed Sandbox of the pool a creator nobody
+# requested.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: boxe-creator-template}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxtemplates]}
+  validations:
+  - expression: "!object.spec.?podTemplate.?metadata.?annotations[?'boxe.dev/creator'].hasValue()"
+    message: a SandboxTemplate may not set boxe.dev/creator
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: boxe-creator-template}
+spec:
+  policyName: boxe-creator-template
+  validationActions: [Deny]
+---
+# Only the agent-sandbox controller puts the stamp on a pod (when it creates
+# a Sandbox's pod, or adopts a warm one), and nobody changes or removes it.
+# So a pod's boxe.dev/creator always came from a stamped claim or Sandbox.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: boxe-creator-pod}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
+  matchConditions:
+  - name: has-stamp
+    expression: >-
+      object.metadata.?annotations[?'boxe.dev/creator'].hasValue() ||
+      (oldObject != null && oldObject.metadata.?annotations[?'boxe.dev/creator'].hasValue())
+  variables:
+  - name: controller
+    expression: request.userInfo.username == 'system:serviceaccount:agent-sandbox-system:agent-sandbox-controller'
+  validations:
+  - expression: >-
+      request.operation == 'CREATE' ? variables.controller :
+      (oldObject.metadata.?annotations[?'boxe.dev/creator'].hasValue() ?
+        object.metadata.?annotations[?'boxe.dev/creator'] == oldObject.metadata.?annotations[?'boxe.dev/creator'] :
+        variables.controller)
+    message: boxe.dev/creator on a pod is set only by the agent-sandbox controller and cannot be changed or removed
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: boxe-creator-pod}
+spec:
+  policyName: boxe-creator-pod
+  validationActions: [Deny]

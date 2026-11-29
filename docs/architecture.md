@@ -61,7 +61,7 @@ RAM snapshot and restore, reuse of a VM across Sandboxes, raw TCP and UDP egress
 | `boxe-egress` | Deployment, 2+ replicas | Envoy, `boxe-extproc` (decision engine, the xDS server that pushes each policy's server-name table into Envoy's listener matcher, and the reader of Envoy's per-connection log file, from which it writes the decision events for verdicts Envoy makes alone and resumes after a restart without losing any), and `boxe-certminter` (MITM leaf certificates over SDS). Stock Envoy, no dynamic module (P0.6, P1.9). Authenticates each connection, applies the Egress Policy, terminates TLS, injects credentials, re-signs SigV4. |
 | `boxe-ingress` | Deployment, 2+ replicas | Envoy and the same `ext_proc` binary in ingress mode. Authenticates Callers, applies Ingress Rules, forwards to `boxe-node`. |
 | `boxe-identity` | Deployment | Mints Sandbox Certificates and Sandbox Tokens. Serves the OIDC discovery document and JWKS. Holds the signing keys. |
-| `boxe-controller` | Deployment | Validates policies and writes their status. Stamps the creator on new Sandboxes. Publishes trust bundles. |
+| `boxe-controller` | Deployment | Validates policies and writes their status. (The creator stamp is applied by admission policies in the API server, not by this controller, P4.2.) Publishes trust bundles. |
 | Credential Providers | Deployments | `k8s`: reads Kubernetes Secrets. `aws`: exchanges a Sandbox Token for temporary role credentials. Only providers touch secret stores. |
 | podcert signer | Deployment | Signs component certificates through the Kubernetes PodCertificate API. Forked from Substrate's `podcertcontroller`. |
 | `boxectl` | CLI | Tests, explains and lints policy files offline, using the gateway's own decision code. Grown from `ategressctl`. |
@@ -171,7 +171,7 @@ metadata:
   namespace: research
 spec:
   sandboxSelector:
-    matchLabels: {boxe/profile: coding}
+    matchLabels: {boxe.dev/profile: coding}
   enforcementMode: Enforce          # or Audit: allow, and record what would be denied
   rules:
   - https:
@@ -293,19 +293,19 @@ metadata:
   namespace: research
 spec:
   sandboxSelector:
-    matchLabels: {boxe/profile: coding}
+    matchLabels: {boxe.dev/profile: coding}
   rules:
   - ports: [8080]
     from:
     - creator: {}                              # whoever created the Sandbox
     - groups: [research-team]                  # OIDC group
-    - sandboxes: {matchLabels: {boxe/profile: coding}}
+    - sandboxes: {matchLabels: {boxe.dev/profile: coding}}
   - ports: [9000]
     from:
     - spiffeIDs: ["spiffe://<trust-domain>/ns/ci/sa/runner"]
 ```
 
-The creator is stamped on the Sandbox at admission from the request's user, and cannot be changed afterwards.
+The creator is stamped at admission as annotation `boxe.dev/creator` (the API server's username of the requester) on the `SandboxClaim`, or on a Sandbox created directly, and agent-sandbox propagates it to the Sandbox's pod; it is not on an adopted Sandbox's own metadata. Admission policies inside the API server (no webhook) forbid forging, changing or removing it; only the agent-sandbox controller may add it where none exists (`docs/contracts/creator-stamp.md`, P4.2).
 
 ### Sandbox to sandbox
 
@@ -330,7 +330,7 @@ There is no direct pod-to-pod path. This is the intended transport for A2A betwe
 - No Kubernetes service account token is mounted.
 - Persistent workspaces and stop/start use agent-sandbox's PVC-based suspend. RAM snapshot is later work; the identity rules in section 3 already allow for it.
 
-Sandboxes are created with ordinary agent-sandbox `SandboxTemplate` and `SandboxClaim` objects. There is no boxe wrapper. Policies select Sandboxes by labels set in the template (`boxe.dev/*`); a claim can only add labels in agent-sandbox's allowlisted domain (`sandbox.users.io` by default) and cannot choose its policy. RBAC gives ordinary users `SandboxClaim` create only; creating `Sandbox` or `SandboxTemplate` objects, which would choose labels freely, is reserved for platform admins and team leads. The Guest cannot change any of it.
+Sandboxes are created with ordinary agent-sandbox `SandboxTemplate` and `SandboxClaim` objects. There is no boxe wrapper. Policies select Sandboxes by labels set in the template (`boxe.dev/*`); a claim can only add labels in agent-sandbox's allowlisted domain (`sandbox.users.io` by default) and cannot choose its policy. Controllers that create claims or Sandboxes for a user must impersonate that user (RBAC `impersonate` on `users`, scoped by name), so the stamp records the user and the audit log both identities. RBAC gives ordinary users `SandboxClaim` create only; creating `Sandbox` or `SandboxTemplate` objects, which would choose labels freely, is reserved for platform admins and team leads. The Guest cannot change any of it.
 
 ## 10. Observability
 
@@ -375,7 +375,7 @@ Residual risks, stated plainly:
 | Environment | Used for | Notes |
 |---|---|---|
 | kind on a Linux VM with nested virtualisation | All development and testing through phase 4 | On Apple Silicon (M3 or later) the VM is Lima with `--nested-virt`; Docker Desktop's VM has no `/dev/kvm`. arm64, so images are built for both architectures. PodCertificate feature gates are switched on in the kind config. |
-| AWS simulator in the cluster | The SigV4 path in phase 3 | An S3-compatible store checks re-signed requests. A simulated STS exercises the role-assumption call but does not verify the token or the role's trust policy. |
+| AWS simulator in the cluster (Floci) | The SigV4 path in phase 3 | Checks re-signed requests against keys it issued, verifies Sandbox Tokens against the issuer's JWKS in `AssumeRoleWithWebIdentity`, evaluates the role's `sub` and `aud` conditions, and enforces the role's policy. It is not AWS: phase 6 covers AWS's own trust-policy evaluation and OIDC fetch rules. |
 | EKS and a real AWS account | Pre-production check | Verifies what the local setup cannot: coexistence with the VPC CNI's rules, nested virtualisation on EC2, PodCertificates on EKS 1.37, and AWS accepting Sandbox Tokens from the public issuer. |
 
 **Phase 0: prove the risky assumptions, on kind.** Nothing else starts until these hold. Results are in `docs/findings/P0.*.md`.
