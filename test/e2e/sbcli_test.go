@@ -286,12 +286,12 @@ func TestSandboxCLI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("node kernel: %v %s", err, nodeKernel)
 	}
-	script := fmt.Sprintf(`echo "kernel=$(uname -r)"
-echo "host=$(hostname)"
-if wget -q -T 15 -O - http://%s/; then echo allowed=ok; else echo allowed=failed; fi
-if wget -q -T 10 -O - http://example.com/ >/dev/null 2>&1; then echo denied=reached; else echo denied=refused; fi
-exit
-`, sbcOrigin)
+	// One line: on a Kata pod, an exec's shell reading piped stdin runs only
+	// its first line before stdin's end stops it (kubectl exec -i behaves the
+	// same).
+	script := fmt.Sprintf(`echo "kernel=$(uname -r)"; echo "host=$(hostname)"; `+
+		`if wget -q -T 15 -O - http://%s/; then echo allowed=ok; else echo allowed=failed; fi; `+
+		`if wget -q -T 10 -O - http://example.com/ >/dev/null 2>&1; then echo denied=reached; else echo denied=refused; fi; exit`+"\n", sbcOrigin)
 	r = sbcBoxectl(t, bin, kc, script, "sandbox", "shell", sbcClaim)
 	if r.code != 0 {
 		t.Fatalf("shell: exit %d", r.code)
