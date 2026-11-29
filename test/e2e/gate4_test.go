@@ -233,9 +233,22 @@ func TestGatePhase4(t *testing.T) {
 			t.Fatalf("%s holds no certificate", g4CTB)
 		}
 		args := dlKubectl(t, "-n", dlInstallNS, "get", "deploy", "boxe-ingress", "-o", `jsonpath={.spec.template.spec.containers[?(@.name=="certs")].args}`)
-		for _, want := range []string{"--max-leaves=1024", "--new-name-rate=1", "--new-name-burst=64", "--ingress-domain=" + g4Domain} {
+		for _, want := range []string{"--max-leaves=1024", "--new-name-rate=1", "--new-name-burst=64"} {
 			if !strings.Contains(args, `"`+want+`"`) {
 				t.Errorf("certs container args %s lack %s", args, want)
+			}
+		}
+		// The ingress domain comes from the install settings (P5.6): the
+		// flag expands BOXE_INGRESS_DOMAIN, which is boxe-install's
+		// ingressDomain.
+		if !strings.Contains(args, `"--ingress-domain=`+g4Domain+`"`) {
+			envRef := dlKubectl(t, "-n", dlInstallNS, "get", "deploy", "boxe-ingress", "-o",
+				`jsonpath={.spec.template.spec.containers[?(@.name=="certs")].env[?(@.name=="BOXE_INGRESS_DOMAIN")].valueFrom.configMapKeyRef}`)
+			domain := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "configmap", "boxe-install", "-o", "jsonpath={.data.ingressDomain}"))
+			if !strings.Contains(args, `"--ingress-domain=$(BOXE_INGRESS_DOMAIN)"`) || !strings.Contains(envRef, `"name":"boxe-install"`) ||
+				!strings.Contains(envRef, `"key":"ingressDomain"`) || domain != g4Domain {
+				t.Errorf("certs container args %s, BOXE_INGRESS_DOMAIN from %s, boxe-install ingressDomain %q: want the ingress domain %s",
+					args, envRef, domain, g4Domain)
 			}
 		}
 		if strings.Contains(args, "allow-unconstrained-ca") {
