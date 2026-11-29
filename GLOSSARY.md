@@ -42,7 +42,11 @@ A worthless credential value the Guest sends where a real one belongs, which the
 _Avoid_: Phantom credential, dummy key
 
 **Credential Provider**:
-A service that turns a secret reference plus a Sandbox identity into a real credential for the Egress Gateway. A policy may only reference secrets owned by its own Team.
+A service that turns a credential URI (`boxe-secret://<provider>/<path>`) plus a Sandbox identity into a real credential for the Egress Gateway, registered with the install under the URI's host. It decides by its own default-deny policy whether the Sandbox may have the credential; for Kubernetes Secrets, an admin's grant of the Secret's namespace to the Sandbox's and the Secret's opt-in label.
+
+**Credential URI**:
+How an Egress Policy names a credential: `boxe-secret://<provider>/<path>`. The host picks the registered Credential Provider, which alone interprets the path.
+_Avoid_: Secret reference, secretRef
 
 ### Ingress
 
