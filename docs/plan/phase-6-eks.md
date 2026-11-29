@@ -10,6 +10,8 @@ Done when a Kata pod runs dockerd on a sandbox node and PodCertificates are serv
 
 ## P6.2 Suite on EKS
 
+Decide the ingress limit for external clients together with D60's public-trust question once the listener's exposure and source-IP preservation are known (D67): if per-hostname minting survives on the external path, a per-source limit on new names is required before the hostname scheme is called stable.
+
 The gate's VM-RAM secret scan finds Guest memory through QEMU's `/dev/hugepages` mapping; with Cloud Hypervisor it needs another way to locate Guest RAM.
 
 Done when the full end-to-end suite and the threat-model matrix pass on EKS, with particular attention to the P0.4 checks under the VPC CNI. Any difference from kind is written up in `docs/findings/P6.2.md`.
