@@ -102,14 +102,18 @@ type testCase struct {
 }
 
 // parseTestFile reads a test file and returns its policy paths, its default
-// namespace and its cases.
-func parseTestFile(data []byte) ([]string, string, []testCase, error) {
+// namespace and its cases. namespace, when set (-n), replaces the file's
+// default namespace, for groups and policies alike.
+func parseTestFile(data []byte, namespace string) ([]string, string, []testCase, error) {
 	var f testFile
 	if err := yaml.UnmarshalStrict(data, &f); err != nil {
 		return nil, "", nil, err
 	}
 	if len(f.Tests) == 0 {
 		return nil, "", nil, errors.New("no tests: the file needs a tests list")
+	}
+	if namespace != "" {
+		f.Namespace = namespace
 	}
 	defNS := f.Namespace
 	if defNS == "" {

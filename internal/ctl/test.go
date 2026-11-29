@@ -51,7 +51,8 @@ whose decision is not the expected one.
 Each group of cases names a Sandbox by namespace and labels; its requests are
 decided against the policies that select it, as the Egress Gateway would.
 The policies are those the test file lists under "policies", relative to the
-test file, unless -f is given. If the API server or the compiler would refuse
+test file, unless -f is given. -n replaces the file's default namespace,
+for its groups and its policies. If the API server or the compiler would refuse
 a policy, the file fails and none of its cases are run.
 
 --as-enforce decides every case as if every Audit policy were Enforce, as
@@ -116,7 +117,7 @@ func runTestFile(file string, c *common, stdin []byte, asEnforce bool) (testFile
 	if err != nil {
 		return testFileReport{}, err
 	}
-	listed, ns, cases, err := parseTestFile(data)
+	listed, ns, cases, err := parseTestFile(data, c.namespace)
 	if err != nil {
 		return testFileReport{}, err
 	}
@@ -131,9 +132,6 @@ func runTestFile(file string, c *common, stdin []byte, asEnforce bool) (testFile
 	}
 	if len(paths) == 0 {
 		return testFileReport{}, errors.New("no policies: name them under \"policies\" in the test file, or with -f")
-	}
-	if c.namespace != "" {
-		ns = c.namespace
 	}
 	l, err := load(paths, bytesReader(stdin), ns)
 	if err != nil {

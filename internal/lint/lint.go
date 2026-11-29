@@ -21,6 +21,7 @@ package lint
 import (
 	"cmp"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -71,7 +72,9 @@ var (
 	Conflict = Check{"BX003", "conflict", Error,
 		"Two rules that can apply to one Sandbox name a host and port with different verdicts or credentials, in any mode: both policies are rejected for that Sandbox and deny their hosts."}
 	ExplicitNull = Check{"BX004", "explicit-null", Error,
-		"routes: null or paths: null is dropped by the API server and reads as omitted: any request, or any path (D18)."}
+		"An explicit null under spec is dropped by the API server and reads as omitted: on routes, paths or a selector's matchLabels or matchExpressions that allows more (an error, D18); elsewhere a warning."}
+	SelectsNothing = Check{"BX005", "selects-nothing", Warning,
+		"The policy's sandboxSelector can match no label set (for example a=b with a NotIn [b]): it selects no Sandbox. Its own rules are still checked (D48)."}
 	AuditSwitch = Check{"BX101", "audit-switch-changes", Error,
 		"An Audit rule has no effect: an Enforce rule decides its host and port instead, and switching the policy to Enforce changes those decisions (D41)."}
 	AuditInert = Check{"BX102", "audit-shadowed", Warning,
@@ -85,7 +88,7 @@ var (
 	RoutesAddNothing = Check{"BX202", "routes-add-nothing", Warning,
 		"A rule's routes add nothing: another rule naming the same pattern, leg and port has routes omitted and allows every request."}
 	EmptyRoutes = Check{"BX203", "empty-routes", Warning,
-		"routes: [] allows no request: the host is still Inspected and each request gets 403 (D21). An error on \"*\" or a wildcard host, which Inspects every matching name."}
+		"routes: [] allows no request: the host is still Inspected and each request gets 403 (D21). An error on \"*\" or a wildcard host in Enforce, which Inspects every matching name; in Audit that is the discovery recipe, reported as audit-wildcard."}
 	CleartextCredential = Check{"BX301", "cleartext-credential", Warning,
 		"A credential is on an http rule: the gateway sends the real secret to the upstream without TLS."}
 	CredentialLabel = Check{"BX302", "credential-secret-label", Info,
@@ -100,7 +103,7 @@ var (
 
 // Checks lists every check, in code order.
 var Checks = []Check{
-	Schema, Compile, Conflict, ExplicitNull,
+	Schema, Compile, Conflict, ExplicitNull, SelectsNothing,
 	AuditSwitch, AuditInert, AuditWildcard, AuditNoWouldDeny,
 	SpecificShadows, RoutesAddNothing, EmptyRoutes,
 	CleartextCredential, CredentialLabel, CredentialUnused, CredentialHeader, CredentialMismatch,
@@ -225,8 +228,15 @@ func Run(set *policyfile.Set) []Finding {
 				l.add(Compile, a, "spec.sandboxSelector", "%v", err)
 				continue
 			}
-			if overlap {
-				l.pair(a, b, witness)
+			switch {
+			case overlap:
+				l.pair(a, b, witness, "")
+			case a == b:
+				// D48 as amended: say so, and still check the policy
+				// against itself, as a cluster compiles it for any
+				// Sandbox it would select after an edit.
+				l.add(SelectsNothing, a, "spec.sandboxSelector", "selects no Sandbox: no label set satisfies every requirement of this selector, so the policy has no effect")
+				l.pair(a, a, nil, "a Sandbox it would select (none can)")
 			}
 		}
 	}
@@ -241,13 +251,23 @@ func (l *linter) sorted() []Finding {
 	return l.findings
 }
 
+var (
+	nullRoutes = regexp.MustCompile(`^spec\.rules\[\d+\]\.https?\.routes$`)
+	nullPaths  = regexp.MustCompile(`^spec\.rules\[\d+\]\.https?\.routes\[\d+\]\.paths$`)
+)
+
 func (l *linter) nulls(d *policyfile.Document) {
 	for _, f := range d.Nulls {
-		what := "routes: null reads as routes omitted, which allows any request"
-		if strings.HasSuffix(f, ".paths") {
-			what = "paths: null reads as paths omitted, which allows any path for the route's methods"
+		switch {
+		case nullRoutes.MatchString(f):
+			l.add(ExplicitNull, d, f, "routes: null reads as routes omitted, which allows any request; remove the key to mean that, or write routes: [] to allow no request")
+		case nullPaths.MatchString(f):
+			l.add(ExplicitNull, d, f, "paths: null reads as paths omitted, which allows any path for the route's methods; remove the key to mean that")
+		case f == "spec.sandboxSelector.matchLabels" || f == "spec.sandboxSelector.matchExpressions":
+			l.add(ExplicitNull, d, f, "an explicit null is dropped and reads as no constraint: the selector then selects more Sandboxes than this field suggests, possibly every Sandbox in the namespace; remove the key, or write the labels meant")
+		default:
+			l.add(ExplicitNull.withSeverity(Warning), d, f, "an explicit null is dropped by the API server and reads as the field omitted; remove the key")
 		}
-		l.add(ExplicitNull, d, f, "%s; remove the key to mean that, or write routes: [] to allow no request", what)
 	}
 }
 
@@ -266,7 +286,12 @@ func (l *linter) rules(d *policyfile.Document) {
 				wild = h.String()
 			}
 		}
-		if r.kind != policy.KindTLSPassthrough && r.routes != nil && len(r.routes) == 0 {
+		emptyRoutes := r.kind != policy.KindTLSPassthrough && r.routes != nil && len(r.routes) == 0
+		if audit && wild != "" && emptyRoutes {
+			// The documented host-discovery recipe (architecture section
+			// 5): one warning, not an error (D47 as amended).
+			l.add(AuditWildcard, d, field+".hosts", "host-discovery recipe: Audit rule on %q with routes: []: every request to a matching name that no Enforce rule decides is forwarded and recorded as would-deny, an open door for the Sandboxes this policy selects; it does not show pinned-TLS clients or passthrough traffic. Remove it once the hosts are known (D40, D21)", wild)
+		} else if emptyRoutes {
 			if wild != "" {
 				l.add(EmptyRoutes.withSeverity(Error), d, field+".routes",
 					"routes: [] on %q allows no request, yet every name it matches is Inspected and resolved: the Guest can open TLS to any such name and learn it exists (D21)%s",
@@ -277,15 +302,14 @@ func (l *linter) rules(d *policyfile.Document) {
 			}
 		}
 		if audit {
-			if wild != "" {
-				sev := AuditWildcard
-				l.add(sev, d, field+".hosts", "Audit rule on %q: every request to a matching name that no Enforce rule decides is forwarded and recorded as would-deny, an open door for the Sandboxes this policy selects (D40)", wild)
+			if wild != "" && !emptyRoutes {
+				l.add(AuditWildcard, d, field+".hosts", "Audit rule on %q: every request to a matching name that no Enforce rule decides is forwarded and recorded as would-deny, an open door for the Sandboxes this policy selects (D40)", wild)
 			}
 			switch {
 			case r.kind == policy.KindTLSPassthrough:
-				l.add(AuditNoWouldDeny, d, field, "tlsPassthrough is never inspected, so this rule never produces a would-deny: Audit and Enforce decide it the same")
+				l.add(AuditNoWouldDeny, d, field, "tlsPassthrough is never inspected, so this rule never produces a would-deny: Audit forwards nothing that Enforce would deny")
 			case r.routes == nil:
-				l.add(AuditNoWouldDeny, d, field, "routes omitted allows every request, so this rule never produces a would-deny: Audit and Enforce decide it the same")
+				l.add(AuditNoWouldDeny, d, field, "routes omitted allows every request, so this rule never produces a would-deny: Audit forwards nothing that Enforce would deny")
 			}
 		}
 		l.credential(d, i, r)
@@ -306,11 +330,14 @@ func (c Check) withSeverity(s Severity) Check {
 
 // pair runs the checks that need two policies that select a common Sandbox
 // (labelled witness); a and b may be the same policy.
-func (l *linter) pair(a, b *policyfile.Document, witness map[string]string) {
+func (l *linter) pair(a, b *policyfile.Document, witness map[string]string, sandbox string) {
 	compiled := policy.Compile([]*v1alpha1.EgressPolicy{a.Policy, b.Policy})
-	sandbox := "Sandboxes in " + a.Policy.Namespace + " labelled " + FormatLabels(witness)
-	if len(witness) == 0 {
+	switch {
+	case sandbox != "":
+	case len(witness) == 0:
 		sandbox = "every Sandbox in " + a.Policy.Namespace
+	default:
+		sandbox = "Sandboxes in " + a.Policy.Namespace + " labelled " + FormatLabels(witness)
 	}
 	conflicted := false
 	for _, rej := range compiled.Rejections() {
@@ -370,65 +397,30 @@ func (l *linter) auditShadow(a, e *policyfile.Document, compiled *policy.Policy,
 				s.Only, s.Rule.Port, s.By, sandbox)
 			continue
 		}
-		dir, detail := switchEffect(a, e, s, switched)
-		if dir == "unchanged" {
-			l.add(AuditInert, a, field, "no effect in Audit; switching to Enforce changes nothing for %s:%d (unchanged: %s). Enforce rule %s decides it for %s (D41)",
-				s.Rule.Host, s.Rule.Port, detail, s.By, sandbox)
+		pattern, err := policy.ParseHostPattern(s.Rule.Host)
+		if err != nil {
+			continue // the compiler accepted it, so it parses
+		}
+		leg := policy.LegTLS
+		if s.Rule.Kind == policy.KindHTTP {
+			leg = policy.LegCleartext
+		}
+		change := policy.Compare(compiled, switched, pattern, leg, s.Rule.Port)
+		if change.Same() {
+			l.add(AuditInert, a, field, "no effect in Audit; switching to Enforce changes nothing for %s:%d: verdict, routes and credential are the same before and after. Enforce rule %s decides it for %s (D41)",
+				s.Rule.Host, s.Rule.Port, s.By, sandbox)
 			continue
 		}
-		l.add(AuditSwitch, a, field, "no effect in Audit; switching to Enforce changes decisions for %s:%d: it %s (%s). Enforce rule %s decides it now, for %s (D41)",
-			s.Rule.Host, s.Rule.Port, dir, detail, s.By, sandbox)
-	}
-}
-
-// switchEffect says how switching the Audit rule of s to Enforce changes
-// the decisions for its pattern and port: "narrows", "widens", "narrows and
-// widens" or "unchanged", and why.
-func switchEffect(a, e *policyfile.Document, s policy.Shadow, switched *policy.Policy) (string, string) {
-	for _, rej := range switched.Rejections() {
-		for _, c := range rej.Conflicts {
-			if involves(c.Rules, a.Ref()) && involves(c.Rules, e.Ref()) {
-				return "narrows", fmt.Sprintf("the two policies then conflict on %s:%d and both deny the hosts they name", c.Host, c.Port)
+		detail := "for " + strings.Join(change.Names, ", ")
+		for _, rej := range switched.Rejections() {
+			if rej.Policy == a.Ref() || rej.Policy == e.Ref() {
+				detail += "; the switched set rejects " + rej.Policy.String() + ": " + rej.Message
+				break
 			}
 		}
-		if rej.Policy == a.Ref() || rej.Policy == e.Ref() {
-			return "narrows", "a policy is then rejected: " + rej.Message
-		}
+		l.add(AuditSwitch, a, field, "no effect in Audit; switching to Enforce changes decisions for %s:%d: it %s (%s). Enforce rule %s decides it now, for %s (D41)",
+			s.Rule.Host, s.Rule.Port, change, detail, s.By, sandbox)
 	}
-	ar := ruleInfos(a.Policy)[s.Rule.Index]
-	er := ruleInfos(e.Policy)[s.By.Index]
-	if s.Rule.Host == s.By.Host {
-		// Same pattern: the switched rule's routes add to the Enforce
-		// rule's (D19).
-		switch {
-		case er.kind == policy.KindTLSPassthrough:
-			return "unchanged", "both are tlsPassthrough"
-		case er.routes == nil:
-			return "unchanged", s.By.String() + " already allows every request"
-		case ar.routes == nil:
-			return "widens", "its routes are omitted and would allow every request on " + s.Rule.Host
-		case len(ar.routes) == 0:
-			return "unchanged", "its routes: [] add no request"
-		}
-		return "widens", "its routes would add to those of " + s.By.String()
-	}
-	// The switched rule names a more specific pattern and would decide its
-	// names alone, in place of the Enforce rule.
-	switch {
-	case er.kind == policy.KindTLSPassthrough && ar.kind == policy.KindTLSPassthrough:
-		return "unchanged", "both are tlsPassthrough"
-	case er.kind == policy.KindTLSPassthrough:
-		return "narrows", "connections to " + s.Rule.Host + " would be Inspected and their requests matched, instead of passed through"
-	case ar.kind == policy.KindTLSPassthrough:
-		return "widens", "connections to " + s.Rule.Host + " would be passed through uninspected"
-	case er.routes == nil && ar.routes == nil:
-		return "unchanged", "both allow every request"
-	case ar.routes == nil:
-		return "widens", "its routes are omitted and would allow every request, where " + s.By.String() + " has routes"
-	case er.routes == nil:
-		return "narrows", "its routes would replace " + s.By.String() + ", which allows every request"
-	}
-	return "narrows and widens", "its routes would replace those of " + s.By.String()
 }
 
 // AsEnforce returns p in Enforce mode: the policy as it would be after

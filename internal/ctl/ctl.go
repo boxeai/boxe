@@ -86,7 +86,7 @@ func Run(args []string, env Env) int {
 	case "lint":
 		err = runLint(rest, env)
 	case "version":
-		fmt.Fprintln(env.Stdout, env.Version)
+		fmt.Fprintf(env.Stdout, "%s (EgressPolicy %s, schema revision %d)\n", env.Version, v1alpha1.GroupVersion, v1alpha1.SchemaRevision)
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(env.Stdout, usage)
 	default:

@@ -27,7 +27,7 @@ type want struct {
 
 func find(fs []Finding, w want) bool {
 	for _, f := range fs {
-		if f.Code != w.check.Code || f.Policy != w.policy || !strings.HasPrefix(f.Field, w.field) {
+		if f.Code != w.check.Code || f.Severity != w.check.Severity || f.Policy != w.policy || !strings.HasPrefix(f.Field, w.field) {
 			continue
 		}
 		ok := true
@@ -66,7 +66,11 @@ func TestRun(t *testing.T) {
 		{ExplicitNull, "u/nulls", "spec.rules[0].https.routes", []string{"routes: null"}},
 		{ExplicitNull, "u/nulls", "spec.rules[1].https.routes[0].paths", []string{"paths: null"}},
 		// D41: covered Audit rules, and what switching does.
-		{AuditSwitch, "t/trial", "spec.rules[0].https", []string{"no effect in Audit; switching to Enforce changes decisions for www.example.com:443", "narrows and widens"}},
+		{AuditSwitch, "t/trial", "spec.rules[0].https", []string{"no effect in Audit; switching to Enforce changes decisions for www.example.com:443", "it narrows"}},
+		// D47 as amended: verdict and routes unchanged, but the switch
+		// starts injecting a Secret.
+		{AuditSwitch, "cred/keyed-trial", "spec.rules[0].https", []string{"changes decisions for api.example.com:443", "changes the credential injected"}},
+		{AuditInert, "cred/keyed-trial", "spec.rules[1].https", []string{"changes nothing for same2.example.com:443"}},
 		{AuditSwitch, "x/same-audit", "spec.rules[0].https", []string{"same.example.com:443", "widens"}},
 		{AuditInert, "t/trial", "spec.rules[1].https", []string{"for api.example.com:443", "unchanged"}},
 		// D40.
@@ -79,7 +83,17 @@ func TestRun(t *testing.T) {
 		{SpecificShadows, "t/team", "spec.rules[0].https.hosts", []string{"git.example.com", "t/other rules[0]", "app=x"}},
 		{RoutesAddNothing, "t/team", "spec.rules[3].https.routes", []string{"t/team rules[2]"}},
 		// D21, stronger on a wildcard.
-		{EmptyRoutes.withSeverity(Error), "t/trial", "spec.rules[1].https.routes", []string{`"*"`}},
+		{EmptyRoutes.withSeverity(Error), "z/probe", "spec.rules[0].https.routes", []string{`"*.probe.example.com"`}},
+		// In Audit it is the discovery recipe: one warning.
+		{AuditWildcard, "t/trial", "spec.rules[1].https.hosts", []string{"host-discovery recipe"}},
+		// D47: nulls on the selector are errors, elsewhere warnings.
+		{ExplicitNull, "n1/nullsel", "spec.sandboxSelector.matchLabels", []string{"no constraint"}},
+		{ExplicitNull, "n1/nullsel", "spec.sandboxSelector.matchExpressions", []string{"no constraint"}},
+		{ExplicitNull.withSeverity(Warning), "n1/nullsel", "spec.rules[0].https.ports", nil},
+		// D48 as amended: an unsatisfiable selector, its own conflict
+		// still reported.
+		{SelectsNothing, "n2/nobody", "spec.sandboxSelector", []string{"selects no Sandbox"}},
+		{Conflict, "n2/nobody", "", []string{"with itself", "x.example.com:443"}},
 		{EmptyRoutes, "w/closed", "spec.rules[0].https.routes", []string{"closed.example.com"}},
 		// Credentials.
 		{CleartextCredential, "u/nulls", "spec.rules[2].http.credential", []string{"cleartext"}},
@@ -94,8 +108,8 @@ func TestRun(t *testing.T) {
 	codes := map[string]bool{}
 	for _, f := range fs {
 		codes[f.Code] = true
-		if f.Code == EmptyRoutes.Code && strings.Contains(f.Message, `"*"`) && f.Severity != Error {
-			t.Errorf("routes: [] on a wildcard must be an error: %s", f)
+		if f.Policy == "t/trial" && f.Code == EmptyRoutes.Code {
+			t.Errorf("the Audit discovery recipe is one audit-wildcard warning, not empty-routes: %s", f)
 		}
 		// pinned (app In ci) and other (app NotIn ci) cannot select one
 		// Sandbox.
@@ -118,5 +132,14 @@ func TestRunClean(t *testing.T) {
 		if f.Severity != Info {
 			t.Errorf("example policy: %s", f)
 		}
+	}
+}
+
+// TestDiscoveryRecipe: the Audit discovery recipe passes lint by default
+// and fails --fail-on warning (D47 as amended).
+func TestDiscoveryRecipe(t *testing.T) {
+	fs := run(t, "testdata/discovery.yaml")
+	if len(fs) != 1 || fs[0].Code != AuditWildcard.Code || fs[0].Severity != Warning {
+		t.Errorf("want one %s warning, got %v", AuditWildcard.Code, fs)
 	}
 }

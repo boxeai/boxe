@@ -19,6 +19,20 @@ func write(t *testing.T, name, data string) string {
 
 const head = "apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: EgressPolicy\n"
 
+// An unquoted y is a YAML bool; the API server refuses it as a namespace,
+// so it is an error and never replaced by the default.
+func TestNonStringNamespace(t *testing.T) {
+	p := write(t, "p.yaml", head+"metadata: {name: a, namespace: y}\nspec: {sandboxSelector: {}, rules: [{https: {hosts: [a.b]}}]}\n")
+	set, err := Load([]string{p}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := set.Documents[0]
+	if d.DefaultNamespace || len(d.Invalid) == 0 || d.Invalid[0].Field != "metadata.namespace" {
+		t.Errorf("got namespace %q default %v invalid %v", d.Policy.Namespace, d.DefaultNamespace, d.Invalid)
+	}
+}
+
 func TestLoad(t *testing.T) {
 	p := write(t, "p.yaml", head+`metadata: {name: a}
 spec:

@@ -231,3 +231,35 @@ func TestLintExit(t *testing.T) {
 func squash(s string) string {
 	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return r == ' ' }), " ")
 }
+
+// TestAmendments covers the decider's D46-D49 follow-ups.
+func TestAmendments(t *testing.T) {
+	// The Audit discovery recipe: exit 0 by default, 1 with --fail-on
+	// warning (D47).
+	if code, out, _ := runCmd(t, "", "lint", "-f", "../lint/testdata/discovery.yaml"); code != ExitOK {
+		t.Errorf("discovery recipe: exit %d\n%s", code, out)
+	}
+	if code, out, _ := runCmd(t, "", "lint", "--fail-on", "warning", "-f", "../lint/testdata/discovery.yaml"); code != ExitFailed {
+		t.Errorf("discovery recipe, --fail-on warning: exit %d\n%s", code, out)
+	}
+	// The credential-on-switch case exits non-zero (D47).
+	code, out, _ := runCmd(t, "", "lint", "-f", "../lint/testdata/mixed.yaml")
+	if code != ExitFailed || !strings.Contains(out, "cred/keyed-trial: spec.rules[0].https: error BX101") {
+		t.Errorf("credential on switch: exit %d\n%s", code, out)
+	}
+	// version names the schema revision.
+	if code, out, _ := runCmd(t, "", "version"); code != ExitOK || !strings.Contains(out, "schema revision 3") {
+		t.Errorf("version: %q", out)
+	}
+	// -n sets the default namespace of the groups as well as the
+	// policies.
+	dir := t.TempDir()
+	writeFile(t, dir, "p.yaml", "apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: p}\nspec: {sandboxSelector: {}, rules: [{https: {hosts: [x.example.com]}}]}\n")
+	f := writeFile(t, dir, "t.tests.yaml", "policies: [p.yaml]\nnamespace: one\ntests: [{labels: {}, allow: [{request: GET https://x.example.com/, policy: two/p}]}]\n")
+	if code, out, _ := runCmd(t, "", "test", f); code != ExitFailed {
+		t.Errorf("without -n the policy is in one, the group too, and policy two/p is not it: exit %d\n%s", code, out)
+	}
+	if code, out, _ := runCmd(t, "", "test", "-n", "two", f); code != ExitOK {
+		t.Errorf("-n two: exit %d\n%s", code, out)
+	}
+}

@@ -1,0 +1,11 @@
+# The host-discovery recipe (architecture section 5): one warning only.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: discover, namespace: d}
+spec:
+  sandboxSelector: {matchLabels: {app: new}}
+  enforcementMode: Audit
+  rules:
+  - https:
+      hosts: ["*"]
+      routes: []

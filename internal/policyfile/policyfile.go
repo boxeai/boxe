@@ -55,9 +55,10 @@ type Document struct {
 	// Invalid lists what the API server would refuse the manifest for. A
 	// policy with any is not one a cluster can hold.
 	Invalid []FieldError
-	// Nulls are the routes and paths fields written as an explicit null.
-	// The API server drops them, so each reads as omitted: any request, or
-	// any path (D18).
+	// Nulls are the fields under spec written as an explicit null. The API
+	// server drops them, so each reads as omitted: for routes and paths any
+	// request or path (D18), for a selector's matchLabels or
+	// matchExpressions no constraint.
 	Nulls []string
 }
 
@@ -287,19 +288,30 @@ func (s *Set) loadObject(file string, index int, obj any, lenient bool) error {
 		meta = map[string]any{}
 		m["metadata"] = meta
 	}
-	if ns, _ := meta["namespace"].(string); ns == "" {
+	var typeErrs []FieldError
+	for _, k := range []string{"name", "namespace"} {
+		if v, ok := meta[k]; ok && v != nil {
+			if _, isString := v.(string); !isString {
+				// YAML reads an unquoted y, no or 123 as a bool or number;
+				// the API server refuses it. Never default over it.
+				typeErrs = append(typeErrs, FieldError{Field: "metadata." + k, Message: fmt.Sprintf("must be a string, not %v (quote it)", v)})
+				meta[k] = fmt.Sprint(v)
+			}
+		}
+	}
+	if ns, ok := meta["namespace"].(string); !ok || ns == "" {
 		meta["namespace"] = s.namespace
 		doc.DefaultNamespace = true
 	}
 	// Explicit nulls first: the API server drops them before it validates,
 	// so after this they read as omitted.
-	doc.Nulls = routeNulls(m)
+	doc.Nulls = specNulls(m)
 	dropNulls(m)
 	invalid, err := validate(m)
 	if err != nil {
 		return err
 	}
-	doc.Invalid = invalid
+	doc.Invalid = append(typeErrs, invalid...)
 
 	// Unknown fields were pruned by validate (and reported). Decode what is
 	// left strictly: a field the CRD knows and the Go type does not would be
@@ -325,34 +337,32 @@ func (s *Set) loadObject(file string, index int, obj any, lenient bool) error {
 	return nil
 }
 
-// routeNulls finds spec.rules[i].<kind>.routes and
-// spec.rules[i].<kind>.routes[j].paths written as null.
-func routeNulls(m map[string]any) []string {
-	spec, _ := m["spec"].(map[string]any)
-	rules, _ := spec["rules"].([]any)
+// specNulls lists, sorted, every field under spec written as an explicit
+// null, as a field path (spec.rules[0].https.routes).
+func specNulls(m map[string]any) []string {
 	var out []string
-	for i, r := range rules {
-		rule, _ := r.(map[string]any)
-		for _, kind := range []string{"http", "https", "tlsPassthrough"} {
-			body, _ := rule[kind].(map[string]any)
-			if body == nil {
-				continue
-			}
-			field := fmt.Sprintf("spec.rules[%d].%s.routes", i, kind)
-			routes, present := body["routes"]
-			if present && routes == nil {
-				out = append(out, field)
-				continue
-			}
-			list, _ := routes.([]any)
-			for j, rt := range list {
-				route, _ := rt.(map[string]any)
-				if paths, present := route["paths"]; present && paths == nil {
-					out = append(out, fmt.Sprintf("%s[%d].paths", field, j))
+	var walk func(v any, path string)
+	walk = func(v any, path string) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, e := range v {
+				p := path + "." + k
+				if e == nil {
+					out = append(out, p)
+					continue
 				}
+				walk(e, p)
+			}
+		case []any:
+			for i, e := range v {
+				walk(e, fmt.Sprintf("%s[%d]", path, i))
 			}
 		}
 	}
+	if spec, ok := m["spec"]; ok && spec != nil {
+		walk(spec, "spec")
+	}
+	slices.Sort(out)
 	return out
 }
 
