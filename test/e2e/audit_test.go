@@ -125,8 +125,8 @@ type auCase struct {
 	status, reason string
 	// event is the decision event: decision, reason, mode, would_deny.
 	decision, evReason, mode string
-	wouldDeny               bool
-	policy                  string
+	wouldDeny                bool
+	policy                   string
 }
 
 func TestAudit(t *testing.T) {
