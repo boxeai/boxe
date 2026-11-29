@@ -212,6 +212,7 @@ Derived in-process from the same records, labelled only by bounded fields, never
 | `boxe_egress_connection_log_lag_bytes` | | Connection log not yet turned into events |
 | `boxe_egress_connection_rule_unrecovered_total` | | Allowed connections whose policy key had expired, so `policy` and `rule` are omitted |
 | `boxe_credential_fetches_total` | `result`: `ok`, a provider `FailureReason` name, `PROVIDER_ERROR`, `PROVIDER_NOT_CONFIGURED`, `HEADER_REPEATED`, `HEADER_TOO_LARGE` | Credential Provider calls by `boxe-extproc`, and the requests refused before (`HEADER_REPEATED`) or after (`HEADER_TOO_LARGE`) a call. `CALLER_NOT_EGRESS_GATEWAY` is its own series: a deployment fault, also logged at error level (D14) |
+| `boxe_credential_fetch_duration_seconds` | `outcome`: `ok`, `403`, `503` | Histogram of Credential Provider call durations (D57) |
 | `boxe_egress_policies` (`boxe-controller`, `:9091/metrics`) | `state` (`accepted`, `rejected`), `reason` (`Accepted`, `Conflict`, `Invalid`, `SchemaOutdated`), `mode` | Gauge: EgressPolicies by their Accepted condition (P2.5, D44) |
 | `boxe_egress_policy_crd_schema_outdated` (`boxe-controller`) | | Gauge: 1 while the EgressPolicy CRD skew guard denies everything (D25), else 0 |
 

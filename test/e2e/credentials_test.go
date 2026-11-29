@@ -558,8 +558,21 @@ spec:
 		corpus.WriteString(dlKubectl(t, "-n", hcNS, "get", "events", "-o", "json"))
 		corpus.WriteString(dlKubectl(t, "-n", dlInstallNS, "get", "events", "-o", "json"))
 		all := corpus.String()
-		if !strings.Contains(all, "boxe_credential_fetches_total") || !strings.Contains(all, `result="SECRET_NOT_ENABLED"`) {
-			t.Errorf("credential fetch metrics missing")
+		// The scan covers every outcome this test caused (D56): each one is
+		// in the metrics, and its events, logs and responses are in the
+		// corpus.
+		for _, result := range []string{"ok", "SECRET_NOT_ENABLED", "SECRET_NOT_FOUND", "KEY_NOT_FOUND", "VALUE_INVALID", "HEADER_REPEATED", "PROVIDER_ERROR"} {
+			if !strings.Contains(all, `boxe_credential_fetches_total{result="`+result+`"}`) {
+				t.Errorf("no boxe_credential_fetches_total for %s", result)
+			}
+		}
+		for _, reason := range []string{"credential_refused", "credential_unavailable"} {
+			if !strings.Contains(all, reason) {
+				t.Errorf("the scanned corpus holds no %s", reason)
+			}
+		}
+		if !strings.Contains(all, "boxe_credential_fetch_duration_seconds_bucket") {
+			t.Errorf("no fetch-latency histogram")
 		}
 		for name, v := range secrets {
 			if strings.Contains(all, v) {

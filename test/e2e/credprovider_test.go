@@ -45,6 +45,7 @@ const (
 	cpOtherNS   = "boxe-e2e-cred-other"
 	cpInstallNS = "boxe-system"
 	cpGateway   = "boxe-e2e-cred-gateway"
+	cpIntruder  = "boxe-e2e-cred-intruder"
 	cpSandbox   = "spiffe://boxe.local/ns/" + cpNS + "/sandbox/alice"
 	cpOtherSbx  = "spiffe://boxe.local/ns/" + cpOtherNS + "/sandbox/bob"
 	cpProvider  = "boxe-credprovider-k8s"
@@ -155,11 +156,12 @@ func TestCredentialProvider(t *testing.T) {
 		if os.Getenv("BOXE_E2E_KEEP") != "" {
 			return
 		}
-		_, _ = cpTry("kubectl", "--context", cpCtx, "-n", cpInstallNS, "delete", "pod", cpGateway, "--ignore-not-found", "--wait=false")
+		_, _ = cpTry("kubectl", "--context", cpCtx, "-n", cpInstallNS, "delete", "pod", cpGateway, cpIntruder, "--ignore-not-found", "--wait=false")
+		_, _ = cpTry("kubectl", "--context", cpCtx, "-n", cpInstallNS, "delete", "serviceaccount", cpIntruder, "--ignore-not-found")
 		_, _ = cpTry("kubectl", "--context", cpCtx, "delete", "namespace", cpNS, cpOtherNS, "--ignore-not-found", "--wait=false")
 	})
 	cpKubectl(t, "apply", "-f", "test/e2e/credprovider/clients.yaml")
-	cpKubectl(t, "-n", cpInstallNS, "wait", "pod/"+cpGateway, "--for=condition=Ready", "--timeout=120s")
+	cpKubectl(t, "-n", cpInstallNS, "wait", "pod/"+cpGateway, "pod/"+cpIntruder, "--for=condition=Ready", "--timeout=120s")
 	cpKubectl(t, "-n", cpNS, "wait", "pod/intruder", "--for=condition=Ready", "--timeout=120s")
 
 	gw := func(sandbox, ns, name, key string) cpResult {
@@ -182,8 +184,15 @@ func TestCredentialProvider(t *testing.T) {
 		cpServed(t, gw(cpSandbox, cpNS, "anthropic", "api-key"), "e2e-first-value")
 		cpServed(t, gw(cpOtherSbx, cpOtherNS, "anthropic", "api-key"), "e2e-other-team")
 	})
-	t.Run("caller is not the gateway", func(t *testing.T) {
-		cpRefused(t, cpFetch(t, cpNS, "intruder", cpSandbox, cpNS, "anthropic", "api-key"), "Unauthenticated", "CALLER_NOT_EGRESS_GATEWAY", 503)
+	// D55: each layer on its own.
+	t.Run("NetworkPolicy: an unlabelled pod cannot connect", func(t *testing.T) {
+		r := cpFetch(t, cpNS, "intruder", cpSandbox, cpNS, "anthropic", "api-key")
+		if r.OK || r.Reason != "" || r.Domain != "" || (r.Code != "Unavailable" && r.Code != "DeadlineExceeded") {
+			t.Fatalf("want a connection failure with no provider answer, got %+v", r)
+		}
+	})
+	t.Run("RPC: a labelled pod that is not the gateway is refused", func(t *testing.T) {
+		cpRefused(t, cpFetch(t, cpInstallNS, cpIntruder, cpSandbox, cpNS, "anthropic", "api-key"), "Unauthenticated", "CALLER_NOT_EGRESS_GATEWAY", 503)
 	})
 	t.Run("Secret in another Sandbox's namespace", func(t *testing.T) {
 		cpRefused(t, gw(cpSandbox, cpOtherNS, "anthropic", "api-key"), "PermissionDenied", "NAMESPACE_MISMATCH", 403)
