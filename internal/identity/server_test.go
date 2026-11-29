@@ -327,6 +327,38 @@ func TestNewServerNeedsRuntimeClasses(t *testing.T) {
 	}
 }
 
+// TestSetLifetime: the test-only knob (P5.2) shortens the leaf's lifetime,
+// keeps the backdate and the 90% refresh, and refuses to lengthen it past
+// the profile's hour or shorten it below a minute.
+func TestSetLifetime(t *testing.T) {
+	f := defaultFixture(t)
+	for _, bad := range []time.Duration{0, 59 * time.Second, Lifetime + time.Second, 2 * time.Hour} {
+		if err := f.srv.SetLifetime(bad); err == nil {
+			t.Errorf("SetLifetime(%s) accepted", bad)
+		}
+	}
+	if err := f.srv.SetLifetime(3 * time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	key := p256(t)
+	req := request(t, func(r *identityv1.MintSandboxCertificateRequest) { r.CertificateSigningRequest = csrFor(t, key, nil) })
+	resp, err := f.srv.MintSandboxCertificate(nodeCtx(t), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(resp.CertificateChain[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := f.now.Truncate(time.Second)
+	if !leaf.NotBefore.Equal(now.Add(-Backdate)) || !leaf.NotAfter.Equal(now.Add(3*time.Minute)) {
+		t.Errorf("validity %s..%s, want issue time %s -60s / +3m", leaf.NotBefore, leaf.NotAfter, now)
+	}
+	if want := leaf.NotBefore.Add(leaf.NotAfter.Sub(leaf.NotBefore) * 9 / 10); !resp.RefreshAfter.AsTime().Equal(want) {
+		t.Errorf("refresh_after %v, want %v", resp.RefreshAfter.AsTime(), want)
+	}
+}
+
 func TestIssueDirect(t *testing.T) {
 	f := defaultFixture(t)
 	key := p256(t)

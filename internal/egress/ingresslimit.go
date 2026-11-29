@@ -151,6 +151,10 @@ func (l *IngressLimiter) sweepLocked(now time.Time, rate, burst float64, window 
 	l.Metrics.setSandboxes(len(l.sandboxes))
 }
 
+// IngressHostResults are the result label values of
+// boxe_egress_ingress_hosts_total.
+var IngressHostResults = []string{"repeat", "new", "rate_limited", "refused"}
+
 // IngressLimitMetrics counts the limiter's answers.
 type IngressLimitMetrics struct {
 	Checks    *prometheus.CounterVec
@@ -169,6 +173,11 @@ func NewIngressLimitMetrics(reg prometheus.Registerer) *IngressLimitMetrics {
 			Name: "boxe_egress_ingress_limiter_sandboxes",
 			Help: "Sandboxes the new-ingress-hostname limit currently tracks on this replica.",
 		}),
+	}
+	// Every result exists from the start, at 0, so increase() over a
+	// replica's first refusal is not lost (an alert, P5.2).
+	for _, r := range IngressHostResults {
+		m.Checks.WithLabelValues(r)
 	}
 	reg.MustRegister(m.Checks, m.Sandboxes)
 	return m
