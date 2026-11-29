@@ -107,7 +107,10 @@ e2e:
 # so they run the new images, then run the gate suite (test/e2e/gate_test.go)
 # and every other e2e suite in one go test run. boxe-identity and
 # boxe-podcert are not restarted by default (they hold the CAs' signers; add
-# them to GATE_RESTART for a full redeploy).
+# them to GATE_RESTART for a full redeploy). GATE_RUN narrows the go test run
+# (-run), e.g. GATE_RUN=TestTunnel to prove a fresh cluster; the verdict is
+# the run without it.
+GATE_RUN ?=
 GATE_RESTART ?= ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress
 gate: images sandbox-base-image
 	hack/public-roots.sh
@@ -125,7 +128,7 @@ gate: images sandbox-base-image
 	kubectl --context $(CTX) -n boxe-system rollout restart $(GATE_RESTART)
 	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-identity deploy/boxe-podcert; do \
 	  kubectl --context $(CTX) -n boxe-system rollout status $$d --timeout=300s || exit 1; done
-	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 150m
+	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 150m $(if $(GATE_RUN),-run '$(GATE_RUN)')
 
 vm-up:
 	hack/lima-up.sh
