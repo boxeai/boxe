@@ -33,6 +33,10 @@ type PolicyCache struct {
 	// contents (Changed, Synced) and when a failing watch recovers, outside
 	// the lock: boxe-node's D97 comparison (Narrowing.Changed).
 	OnChange func()
+	// Stale, if set, is boxe-node's freshness (D98): while it returns an
+	// error no policy can be determined, and the DNS relay answers
+	// SERVFAIL for every name.
+	Stale func() error
 
 	mu       sync.Mutex
 	synced   bool
@@ -91,6 +95,11 @@ func (c *PolicyCache) WatchOK() {
 // given selection labels: policy.CompileInstall of policy.Select over the
 // cache.
 func (c *PolicyCache) Policy(namespace string, labels map[string]string) (*policy.Policy, error) {
+	if c.Stale != nil {
+		if err := c.Stale(); err != nil {
+			return nil, errors.Join(ErrPolicyUnknown, err)
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.synced {

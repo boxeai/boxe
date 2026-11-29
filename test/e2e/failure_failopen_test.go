@@ -354,6 +354,16 @@ func (s *fmSuite) nodeStale(t *testing.T) {
 	if _, failed, broke := fmBroke(heldTicks); broke && failed.at.Before(returned) {
 		t.Errorf("the held tunnel broke while boxe-node was stale: %s at %.1f s", failed, failed.at.Sub(at).Seconds())
 	}
+	// The rest of D98's diagnosis (docs/findings/P5.11.md): which of the
+	// old error signals fired, and when, beside the new one.
+	logs := s.nodeAgentLog(t, at)
+	count := func(msg string) int { return strings.Count(logs, msg) }
+	t.Logf("boxe-node log during the partition: %d stale, %d fresh again, %d heartbeat failures, %d \"watch ended with error\", %d \"EgressPolicy watch failing\", %d i/o timeouts",
+		count("view of the API is stale"), count("fresh again"), count("API heartbeat failed"), count("watch ended with error"),
+		count("EgressPolicy watch failing"), count("i/o timeout"))
+	if count("view of the API is stale") == 0 {
+		t.Errorf("boxe-node logged no stale transition")
+	}
 	recS, recD := recovery(t, ticks, fmSelfC, returned), recovery(t, ticks, fmDNS, returned)
 	for check, rec := range map[string]string{fmSelfC: recS, fmDNS: recD} {
 		if ok, found := fmFirstOK(ticks, check, returned); found && ok.After(returned.Add(fmFreshWithin)) {

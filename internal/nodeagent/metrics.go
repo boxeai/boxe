@@ -11,6 +11,8 @@ type Metrics struct {
 	PolicyResets *prometheus.CounterVec
 	// Narrowings counts the narrowings detected.
 	Narrowings prometheus.Counter
+	// APIStale is 1 while boxe-node's view of the API is stale (D98).
+	APIStale prometheus.Gauge
 }
 
 // NewMetrics registers boxe-node's metrics on reg, every label value
@@ -25,11 +27,17 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "boxe_node_policy_narrowings_total",
 			Help: "Narrowings of a Sandbox's Egress Policy detected by boxe-node (D97).",
 		}),
+		APIStale: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "boxe_node_api_stale",
+			Help: "1 while boxe-node cannot prove its view of the API fresh (D98: a watch not established, or no successful heartbeat, for 30 s); its DNS relay then answers SERVFAIL and ingress delivery refuses.",
+		}),
 	}
+	// Stale until proven fresh.
+	m.APIStale.Set(1)
 	for _, p := range []string{"narrowed", "window"} {
 		m.PolicyResets.WithLabelValues(p)
 	}
-	reg.MustRegister(m.PolicyResets, m.Narrowings)
+	reg.MustRegister(m.PolicyResets, m.Narrowings, m.APIStale)
 	return m
 }
 
@@ -39,4 +47,13 @@ func (m *Metrics) OnReset(phase string, n int) {
 		m.Narrowings.Inc()
 	}
 	m.PolicyResets.WithLabelValues(phase).Add(float64(n))
+}
+
+// SetStale sets boxe_node_api_stale.
+func (m *Metrics) SetStale(stale bool) {
+	v := 0.0
+	if stale {
+		v = 1
+	}
+	m.APIStale.Set(v)
 }

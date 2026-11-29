@@ -97,3 +97,18 @@ func TestPolicyCacheOnChange(t *testing.T) {
 		t.Fatalf("OnChange called %d times, want 3", calls)
 	}
 }
+
+// D98: while boxe-node is stale no policy can be determined, so the relay
+// answers SERVFAIL for every name; the memo is not consulted.
+func TestPolicyCacheStale(t *testing.T) {
+	stale := errors.New("stale")
+	c := &PolicyCache{List: func(string) ([]*v1alpha1.EgressPolicy, error) { return nil, nil }}
+	c.Synced()
+	if _, err := c.Policy("team", nil); err != nil {
+		t.Fatal(err) // memoized now
+	}
+	c.Stale = func() error { return stale }
+	if _, err := c.Policy("team", nil); !errors.Is(err, ErrPolicyUnknown) || !errors.Is(err, stale) {
+		t.Fatalf("Policy while stale = %v", err)
+	}
+}
