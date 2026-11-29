@@ -10,6 +10,8 @@ Done when a Kata pod runs dockerd on a sandbox node and PodCertificates are serv
 
 ## P6.2 Suite on EKS
 
+The gate's VM-RAM secret scan finds Guest memory through QEMU's `/dev/hugepages` mapping; with Cloud Hypervisor it needs another way to locate Guest RAM.
+
 Done when the full end-to-end suite and the threat-model matrix pass on EKS, with particular attention to the P0.4 checks under the VPC CNI. Any difference from kind is written up in `docs/findings/P6.2.md`.
 
 ## P6.3 Real IRSA-style flow

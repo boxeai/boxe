@@ -151,6 +151,8 @@ This is the least proven part of the design. It has to coexist with the CNI's an
 6. **Inject.** If the matched rule has a credential effect, the gateway obtains the credential and applies it (section 6).
 7. **Connect upstream.** The gateway resolves and dials the policed hostname itself. It never connects to the IP address the Guest supplied.
 
+Upstream TLS session resumption is off on the re-origination cluster (`max_session_keys: 0`): Envoy keeps one session cache per cluster, not per server name, so a CDN that shares ticket keys across names resumed one name's session for another and every later connection to the second name failed (P1.G). Any future upstream cluster with automatic SNI needs the same.
+
 A policy change re-pushes only the internal listener's `filter_chain_matcher`; Envoy applies it in place and open tunnels are kept (measured in P1.9), so every filter chain is fixed and only the matcher depends on policy. Wildcard server names use regex predicates, not Envoy's work-in-progress `domain_matcher`.
 
 Envoy reuses connections to its internal listener, and their filter state belongs to whichever tunnel opened them. Every filter-state value that affects routing or identity (Sandbox identity, policy, dialed authority) must therefore be part of the connection-pool key, or one Sandbox's requests can be routed under another tunnel's state (P0.6).
