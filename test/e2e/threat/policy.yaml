@@ -1,6 +1,7 @@
 # P5.1 threat matrix (test/e2e/threat_test.go): tm-a's EgressPolicy. Every
 # credential setting of the suite is here (and the Secret tm-secret, which
-# the test creates), so a change of the credential API (ADR 0006, P5.9)
+# the test creates, and the grant of namespace boxe-e2e-threat to itself,
+# which it adds through e2eGrant, D91), so a change of the credential API
 # touches this file only.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
@@ -22,12 +23,12 @@ spec:
       routes:
       - methods: [GET]
         paths: [/ok, /echo]
-      credential:
-        header: {name: x-api-key, secretRef: {name: tm-secret, key: api-key}}
+      effects:
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-threat/tm-secret/api-key"}]
   # 2: the same upstream and credential with routes omitted, where only D59
   # keeps TRACE and CONNECT from carrying the credential.
   - http:
       hosts: [tm-echo-any.boxe-e2e-threat.svc.cluster.local]
       allowCleartextCredential: true
-      credential:
-        header: {name: x-api-key, secretRef: {name: tm-secret, key: api-key}}
+      effects:
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-threat/tm-secret/api-key"}]
