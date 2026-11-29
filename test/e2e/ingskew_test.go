@@ -368,10 +368,17 @@ func TestIngressCRDSkew(t *testing.T) {
 	window := func(t *testing.T, what string, d time.Duration) {
 		t.Helper()
 		before := untrustedSeen()
-		eventually(t, what+": a refusal ingress_policy_untrusted", 3*time.Minute, func() (bool, string) {
+		// Each replica sees the change at its own time: until it has, it
+		// decides from the policies as last listed intact (isk-allowed may
+		// still get a 200 there; isk-other never does).
+		seen := map[string]bool{}
+		eventually(t, what+": every replica refuses ingress_policy_untrusted", 3*time.Minute, func() (bool, string) {
 			for _, a := range addrs {
 				if r := iskGet(e, "isk-other", a); r.Status == 200 {
 					t.Fatalf("%s: isk-other admitted by %s: %+v", what, a, r)
+				}
+				if seen[a] {
+					continue
 				}
 				r := iskGet(e, "isk-allowed", a)
 				if r.Status == 403 && r.Reason == "not_allowed" {
@@ -379,10 +386,10 @@ func TestIngressCRDSkew(t *testing.T) {
 					if got != "ingress_policy_untrusted" {
 						t.Fatalf("%s: isk-allowed refused at %s with event %q, want ingress_policy_untrusted", what, a, got)
 					}
-					return true, ""
+					seen[a] = true
 				}
 			}
-			return false, ""
+			return len(seen) == len(addrs), fmt.Sprint(seen)
 		})
 		start := time.Now()
 		for i := 0; time.Since(start) < d; i++ {
@@ -435,6 +442,14 @@ func TestIngressCRDSkew(t *testing.T) {
 	}
 
 	t.Run("selector-stripped", func(t *testing.T) {
+		// Restored at the end of this subtest too, so that a failure here
+		// does not leave the next one under the stripped CRD.
+		t.Cleanup(func() {
+			if err := applyCRD(crdFile); err != nil {
+				t.Errorf("restoring the IngressPolicy CRD: %v", err)
+			}
+			_, _ = e.kubectl("wait", "--for=condition=Established", "crd/"+iskCRD, "--timeout=60s")
+		})
 		if err := applyCRD(strippedCRD); err != nil {
 			t.Fatal(err)
 		}
