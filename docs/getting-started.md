@@ -33,7 +33,7 @@ kubectl -n research create secret generic anthropic --from-literal=api-key="$ANT
 kubectl -n research label secret anthropic boxe.dev/credential=true
 ```
 
-Only Secrets with the label `boxe.dev/credential: "true"` can be injected (decision D11): being allowed to write a policy does not make every Secret in the namespace injectable.
+Only Secrets with the label `boxe.dev/credential: "true"`, in a namespace an admin granted to the Sandbox's (D91), can be injected (decision D11): being allowed to write a policy does not make any Secret injectable.
 
 The policy names the key by URI, `boxe-secret://k8s.boxe.dev/research/anthropic/api-key` (D90), and the Kubernetes Credential Provider serves it only to Sandboxes of a namespace an admin has granted `research`. Nothing is granted by default, not even a Team's own namespace (D91). As a cluster admin, grant it once:
 
