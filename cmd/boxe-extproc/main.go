@@ -99,8 +99,13 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	instance := fs.String("instance", os.Getenv("POD_NAME"), "this pod's name, for decision events")
 	recent := fs.Duration("recent-tables", 15*time.Minute, "how long a handed-out policy table stays in Envoy without a live Sandbox using it")
 	credProvider := fs.String("credential-provider", "boxe-credprovider-k8s."+ns+".svc:9443", "address of boxe-credprovider-k8s, which serves secretRef credentials (empty: none, and every request needing a credential is refused with 503)")
-	credTimeout := fs.Duration("credential-timeout", egress.CredentialTimeout, "deadline of one credential fetch; must stay under the inner ext_proc's message_timeout (5s)")
+	credTimeout := fs.Duration("credential-timeout", egress.CredentialTimeout, "deadline of one credential fetch; at most the inner ext_proc's message_timeout ("+egress.InnerExtprocTimeout.String()+") less "+egress.CredentialMargin.String())
 	_ = fs.Parse(args)
+	// The gateway's deadline must fire before Envoy's, so the Guest gets the
+	// gateway's 503 with an event (D53).
+	if err := egress.CheckCredentialTimeout(*credTimeout); err != nil {
+		return err
+	}
 	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
 		return err
 	}

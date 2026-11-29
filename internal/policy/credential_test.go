@@ -142,7 +142,7 @@ func TestCredentialConflicts(t *testing.T) {
 				pol("b", withCred(httpsRule("api.example.com"), "x-api-key", "", "two", "k")),
 			},
 			rejected: []string{"a", "b"},
-			message:  "api.example.com:443 is named with different credentials by https (research/a rules[0]), https (research/b rules[0])",
+			message:  "api.example.com:443 is named with different credentials: credential header x-api-key from research/one[k] on https rule research/a rules[0], credential header x-api-key from research/two[k] on https rule research/b rules[0]; give every rule naming it the same credential",
 		},
 		{
 			name: "different keys in one policy",
@@ -175,6 +175,8 @@ func TestCredentialConflicts(t *testing.T) {
 				pol("b", withRoutes(httpsRule("api.example.com"), rt("GET", "-"))),
 			},
 			rejected: []string{"a", "b"},
+			message: "api.example.com:443 is named with different credentials: credential header x-api-key from research/s[k] on https rule research/a rules[0], none on https rule research/b rules[0]; " +
+				"give every rule naming it the same credential, for example by putting the credential on the team-wide rule too, or by excluding those Sandboxes from the team-wide policy's sandboxSelector with a NotIn expression",
 		},
 		{
 			name: "cleartext leg",

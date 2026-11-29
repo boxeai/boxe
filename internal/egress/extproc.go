@@ -371,7 +371,13 @@ func (s *Server) credential(ctx context.Context, c *policy.Credential, ev *Event
 	if s.Credentials == nil {
 		err = errNoProvider
 	} else {
+		start := time.Now()
 		value, err = s.Credentials.Fetch(ctx, c.Secret, sbx)
+		outcome := "ok"
+		if err != nil {
+			outcome = strconv.Itoa(credprovider.HTTPStatus(err))
+		}
+		s.CredentialMetrics.observe(outcome, time.Since(start))
 	}
 	if err == nil {
 		// The provider checks the value (D13); so does the gateway, which

@@ -3,6 +3,7 @@ package egress
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -14,11 +15,30 @@ import (
 	"github.com/samueltorres/boxe/internal/policy"
 )
 
+// InnerExtprocTimeout is the message_timeout (and gRPC timeout) of the
+// ext_proc on the inner listeners, in mitm_listener.yaml; TestListenerTimeouts
+// holds the file to it.
+const InnerExtprocTimeout = 5 * time.Second
+
+// CredentialMargin is how much sooner than InnerExtprocTimeout a credential
+// fetch must give up, so the gateway, not Envoy, answers the Guest (D53).
+const CredentialMargin = 500 * time.Millisecond
+
 // CredentialTimeout bounds one FetchCredential call (P2.4, decision D53).
-// It sits inside the inner ext_proc's 5 s message timeout, and above the k8s
+// It sits inside the inner ext_proc's message timeout, and above the k8s
 // provider's own 3 s bound on its Secret read, so a slow API server is
 // reported by the provider as DEPENDENCY_TIMEOUT.
-const CredentialTimeout = 4 * time.Second
+const CredentialTimeout = InnerExtprocTimeout - 1*time.Second
+
+// CheckCredentialTimeout refuses a credential deadline that is not positive
+// or not at least CredentialMargin below InnerExtprocTimeout.
+func CheckCredentialTimeout(d time.Duration) error {
+	if d <= 0 || d > InnerExtprocTimeout-CredentialMargin {
+		return fmt.Errorf("credential timeout %s must be positive and at most %s (the inner ext_proc's %s message timeout less %s)",
+			d, InnerExtprocTimeout-CredentialMargin, InnerExtprocTimeout, CredentialMargin)
+	}
+	return nil
+}
 
 // MaxRequestHeaderBytes is Envoy's request header limit on the inner
 // listeners (max_request_headers_kb, default 60 KiB, counted as the sum of
@@ -99,21 +119,39 @@ func failureOf(err error) string {
 // from a closed set.
 type CredentialMetrics struct {
 	Fetches *prometheus.CounterVec
+	// Latency is the duration of each provider call, by the status the
+	// gateway answers with: ok, 403 or 503 (D57: with no cache, this is
+	// the cost every injected request pays).
+	Latency *prometheus.HistogramVec
 }
 
-// NewCredentialMetrics registers boxe_credential_fetches_total with reg.
+// NewCredentialMetrics registers boxe_credential_fetches_total and
+// boxe_credential_fetch_duration_seconds with reg.
 func NewCredentialMetrics(reg prometheus.Registerer) *CredentialMetrics {
-	m := &CredentialMetrics{Fetches: prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "boxe_credential_fetches_total",
-		Help: "Credential Provider calls by the Egress Gateway, by result: ok, the provider's FailureReason (CALLER_NOT_EGRESS_GATEWAY is a deployment fault), PROVIDER_ERROR or PROVIDER_NOT_CONFIGURED; and requests refused before a call (HEADER_REPEATED) or after one (HEADER_TOO_LARGE).",
-	}, []string{"result"})}
-	reg.MustRegister(m.Fetches)
+	m := &CredentialMetrics{
+		Fetches: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "boxe_credential_fetches_total",
+			Help: "Credential Provider calls by the Egress Gateway, by result: ok, the provider's FailureReason (CALLER_NOT_EGRESS_GATEWAY is a deployment fault), PROVIDER_ERROR or PROVIDER_NOT_CONFIGURED; and requests refused before a call (HEADER_REPEATED) or after one (HEADER_TOO_LARGE).",
+		}, []string{"result"}),
+		Latency: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "boxe_credential_fetch_duration_seconds",
+			Help:    "Duration of Credential Provider calls by the Egress Gateway, by outcome: ok, 403 (refused) or 503 (unavailable).",
+			Buckets: []float64{.001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2, 4},
+		}, []string{"outcome"}),
+	}
+	reg.MustRegister(m.Fetches, m.Latency)
 	return m
 }
 
 func (m *CredentialMetrics) count(result string) {
 	if m != nil {
 		m.Fetches.WithLabelValues(result).Inc()
+	}
+}
+
+func (m *CredentialMetrics) observe(outcome string, d time.Duration) {
+	if m != nil {
+		m.Latency.WithLabelValues(outcome).Observe(d.Seconds())
 	}
 }
 

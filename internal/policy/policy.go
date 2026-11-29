@@ -267,6 +267,9 @@ type Conflict struct {
 	// Credentials is true when the rules agree on the verdict and differ in
 	// their credential effects.
 	Credentials bool
+	// RuleCredentials, with Credentials, is each rule's effect (nil for
+	// none), aligned with Rules.
+	RuleCredentials []*Credential
 }
 
 func (c Conflict) String() string {
@@ -275,7 +278,23 @@ func (c Conflict) String() string {
 		parts[i] = fmt.Sprintf("%s (%s rules[%d])", r.Kind, r.Policy, r.Index)
 	}
 	if c.Credentials {
-		return fmt.Sprintf("%s:%d is named with different credentials by %s", c.Host, c.Port, strings.Join(parts, ", "))
+		none := false
+		for i, r := range c.Rules {
+			cr := "none"
+			if i < len(c.RuleCredentials) && c.RuleCredentials[i] != nil {
+				cr = "credential " + c.RuleCredentials[i].String()
+			} else {
+				none = true
+			}
+			parts[i] = fmt.Sprintf("%s on %s rule %s rules[%d]", cr, r.Kind, r.Policy, r.Index)
+		}
+		msg := fmt.Sprintf("%s:%d is named with different credentials: %s; give every rule naming it the same credential", c.Host, c.Port, strings.Join(parts, ", "))
+		if none {
+			// The usual cause: a team-wide policy without the credential
+			// and a per-agent policy with it (D50).
+			msg += ", for example by putting the credential on the team-wide rule too, or by excluding those Sandboxes from the team-wide policy's sandboxSelector with a NotIn expression"
+		}
+		return msg
 	}
 	return fmt.Sprintf("%s:%d is named by %s", c.Host, c.Port, strings.Join(parts, ", "))
 }
@@ -402,8 +421,20 @@ func CompileChecked(policies []*v1alpha1.EgressPolicy, invalid map[PolicyRef][]s
 		if !verdictConflict && !credConflict {
 			continue
 		}
-		slices.SortFunc(rules, compareRuleRef)
+		order := make([]int, len(rules))
+		for i := range order {
+			order[i] = i
+		}
+		slices.SortStableFunc(order, func(a, b int) int { return compareRuleRef(rules[a], rules[b]) })
+		sortedRules, sortedCreds := make([]RuleRef, len(order)), make([]*Credential, len(order))
+		for i, j := range order {
+			sortedRules[i], sortedCreds[i] = rules[j], creds[j]
+		}
+		rules = sortedRules
 		c := Conflict{Host: k.pattern.String(), Port: k.port, Rules: rules, Credentials: !verdictConflict}
+		if c.Credentials {
+			c.RuleCredentials = sortedCreds
+		}
 		for _, r := range rules {
 			rej, ok := rejected[r.Policy]
 			if !ok {
