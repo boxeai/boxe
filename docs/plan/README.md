@@ -86,7 +86,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P6.1 | EKS cluster and node groups | P5.1 | todo |
 | P6.2 | Suite on EKS | P6.1 | todo |
 | P6.3 | Real IRSA-style flow | P6.2 | todo |
-| P8.1 | The boxe `Sandbox` and its reconciler (ADR 0008, D100, D101) | P5.5 | todo |
+| P8.1 | The boxe `Sandbox` and its reconciler (ADR 0008, D100, D105, D106) | P5.5 | todo |
 | P8.2 | Per-Sandbox selection label `boxe.dev/sandbox` (D102) | P5.10 | todo |
 | P8.3 | `CredentialProvider` and `CredentialGrant` CRDs (D103, D104) | P5.9 | todo |
 
