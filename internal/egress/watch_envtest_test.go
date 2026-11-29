@@ -26,6 +26,7 @@ import (
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/samueltorres/boxe/internal/policyschema"
 	"github.com/samueltorres/boxe/internal/policystatus"
 )
 
@@ -72,11 +73,27 @@ func TestWatcherCRDSkewGuard(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
+	// The schema sentinel, as the install manifests create it (D80).
+	if err := c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.SchemaSentinelNamespace}}); err != nil {
+		t.Fatal(err)
+	}
+	sentinelManifest, err := os.ReadFile("../../deploy/boxe/schema-sentinel.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	createSentinel := func() {
+		t.Helper()
+		u := mustUnstructured(t, string(sentinelManifest))
+		if err := c.Create(ctx, u, client.FieldValidation("Strict")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	createSentinel()
+
 	w, err := NewWatcher(cfg, "boxe.local", slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.CRDSettle = 300 * time.Millisecond
 	w.Run(ctx)
 
 	const ns = "team"
@@ -136,6 +153,17 @@ spec:
 			fmt.Sprintf("%s; state %v %v", fmt_(d, err), serr, st.SchemaErr)
 	}
 	waitFor("allowed under the current CRD", allowed)
+
+	// The sentinel deleted: policies unknown; re-created: decided again.
+	if err := c.Delete(ctx, mustUnstructured(t, string(sentinelManifest))); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("sentinel deleted: policies unknown", func() (bool, string) {
+		_, err := w.Policy(ns, labels)
+		return errors.Is(err, ErrPolicyUnknown) && errors.Is(err, policyschema.ErrSentinel), fmt.Sprint(err)
+	})
+	createSentinel()
+	waitFor("sentinel re-created: allowed", allowed)
 
 	crdKey := types.NamespacedName{Name: v1alpha1.EgressPolicyCRDName}
 	setAnnotation := func(value *string) {
@@ -254,7 +282,7 @@ spec:
 		Log:     slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)),
 		Source: func() (policystatus.Input, error) {
 			st, err := w.PolicyState()
-			return policystatus.Input{SchemaErr: st.SchemaErr, Policies: st.Policies, Invalid: st.Invalid}, err
+			return policystatus.Input{SchemaErr: st.SchemaErr, SentinelErr: st.SentinelErr, Policies: st.Policies, Invalid: st.Invalid}, err
 		},
 		Patch: func(ctx context.Context, r policy.PolicyRef, patch []byte) error {
 			_, err := dc.Resource(policyGVR).Namespace(r.Namespace).Patch(ctx, r.Name, types.MergePatchType, patch, metav1.PatchOptions{}, "status")

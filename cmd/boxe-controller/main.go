@@ -109,7 +109,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 			if err != nil {
 				return policystatus.Input{}, err
 			}
-			in := policystatus.Input{SchemaErr: st.SchemaErr, Policies: st.Policies, Invalid: st.Invalid}
+			in := policystatus.Input{SchemaErr: st.SchemaErr, SentinelErr: st.SentinelErr, Policies: st.Policies, Invalid: st.Invalid}
 			for _, s := range st.Selections {
 				in.Selections = append(in.Selections, policystatus.Selection{Namespace: s.Namespace, Labels: s.Labels})
 			}

@@ -28,7 +28,12 @@ type Input struct {
 	// SchemaErr is the CRD skew guard's verdict (non-nil: the gateway
 	// decides no policy).
 	SchemaErr error
-	Policies  []*v1alpha1.EgressPolicy
+	// SentinelErr is the LIST gate's verdict on the schema sentinel
+	// (non-nil: the gateway decides no policy, D80).
+	SentinelErr error
+	// Policies are every EgressPolicy but the schema sentinel, which gets
+	// no status.
+	Policies []*v1alpha1.EgressPolicy
 	// Invalid holds problems found before compiling, such as fields this
 	// build does not know.
 	Invalid    map[policy.PolicyRef][]string
@@ -122,6 +127,9 @@ func Compute(in Input) map[policy.PolicyRef]Status {
 		case in.SchemaErr != nil:
 			st = Status{Reason: v1alpha1.ReasonSchemaOutdated, Mode: mode, Message: "boxe-egress decides no EgressPolicy, so every Sandbox's egress is denied: " +
 				in.SchemaErr.Error() + ". Apply the EgressPolicy CRD of this boxe release."}
+		case in.SentinelErr != nil:
+			st = Status{Reason: v1alpha1.ReasonSchemaSentinelInvalid, Mode: mode, Message: "boxe-egress decides no EgressPolicy, so every Sandbox's egress is denied: " +
+				in.SentinelErr.Error() + ". Apply deploy/boxe/schema-sentinel.yaml of this boxe release."}
 		case len(own) > 0:
 			st = Status{Reason: v1alpha1.ReasonInvalid, Mode: mode, Message: "invalid: " + strings.Join(own, "; ") + "." + consequence}
 		case len(conflicts[ref]) > 0:

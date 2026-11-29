@@ -25,6 +25,7 @@ import (
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/samueltorres/boxe/internal/policyschema"
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
 )
 
@@ -61,14 +62,25 @@ func (h *health) report(err error) {
 	}
 }
 
-func (h *health) ready() error {
-	if !h.synced.Load() {
-		return fmt.Errorf("%s cache not synced", h.name)
-	}
+// failingErr is the error of the last list or watch call, nil if it
+// succeeded.
+func (h *health) failingErr() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.failing != nil {
-		return fmt.Errorf("%s watch failing: %w", h.name, h.failing)
+	return h.failing
+}
+
+// ready says why the cache cannot be trusted, the failing call first (it
+// names a LIST the gate refused).
+func (h *health) ready() error {
+	h.mu.Lock()
+	failing := h.failing
+	h.mu.Unlock()
+	if failing != nil {
+		return fmt.Errorf("%s watch failing: %w", h.name, failing)
+	}
+	if !h.synced.Load() {
+		return fmt.Errorf("%s cache not synced", h.name)
 	}
 	return nil
 }
@@ -106,20 +118,21 @@ func reportingListWatch(lw cache.ListerWatcherWithContext, h *health) *cache.Lis
 // guard, schema.go): a watch opened under one schema can keep delivering
 // objects the API server decoded, and pruned, under it after the CRD
 // changes. So every change of the CRD's generation replaces the EgressPolicy
-// watch with a new one, and policies are unknown until it has synced and
-// CRDSettle has passed (the API server swaps its own storage for the CRD
-// asynchronously).
+// watch with a new one. Every LIST of it passes the LIST gate
+// (internal/policyschema, D80): one unpaged response whose schema sentinel
+// is intact, or nothing of it enters the cache, policies are unknown and the
+// reflector lists again with its backoff. The sentinel in the cache must
+// also stay intact.
 type Watcher struct {
 	TrustDomain string
 	Log         *slog.Logger
-	// CRDSettle is how long after a change of the EgressPolicy CRD's
-	// generation policies stay unknown (default defaultCRDSettle).
-	CRDSettle time.Duration
 
 	pods, sandboxes, crd cache.SharedIndexInformer
 	podH, sbxH, crdH     *health
 	onChange             func()
-	newPolicyInformer    func(*health) cache.SharedIndexInformer
+	// policyLW lists and watches EgressPolicies, unstructured, in all
+	// namespaces.
+	policyLW cache.ListerWatcherWithContext
 
 	pmu   sync.Mutex
 	ctx   context.Context
@@ -131,17 +144,20 @@ type Watcher struct {
 	gen  uint64 // bumped with every change, which clears memo
 }
 
-const defaultCRDSettle = 5 * time.Second
-
 // policyWatch is the EgressPolicy watch opened for one generation of the CRD.
 type policyWatch struct {
 	inf    cache.SharedIndexInformer
 	h      *health
 	crdGen int64
-	// trustFrom is when its objects can be trusted to have been decoded
-	// under that generation's schema.
-	trustFrom time.Time
-	cancel    context.CancelFunc
+	cancel context.CancelFunc
+	// rejected is the last LIST the gate refused, until a LIST is trusted:
+	// for boxe-controller's report only (PolicyState), never decided from.
+	rejected atomic.Pointer[rejectedList]
+}
+
+type rejectedList struct {
+	items []unstructured.Unstructured
+	err   error
 }
 
 // NewWatcher builds the informers. onChange is called (from informer
@@ -182,15 +198,13 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, onChange
 			return []string{string(m.UID)}, nil
 		}})
 	w.sandboxes = cache.NewSharedIndexInformer(reportingListWatch(metaLW(SandboxGVR), w.sbxH), &metav1.PartialObjectMetadata{}, 0, nsIdx)
-	w.newPolicyInformer = func(h *health) cache.SharedIndexInformer {
-		return cache.NewSharedIndexInformer(reportingListWatch(&cache.ListWatch{
-			ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
-				return dc.Resource(policyGVR).Namespace(metav1.NamespaceAll).List(ctx, o)
-			},
-			WatchFuncWithContext: func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
-				return dc.Resource(policyGVR).Namespace(metav1.NamespaceAll).Watch(ctx, o)
-			},
-		}, h), &unstructured.Unstructured{}, 0, nsIdx)
+	w.policyLW = &cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			return dc.Resource(policyGVR).Namespace(metav1.NamespaceAll).List(ctx, o)
+		},
+		WatchFuncWithContext: func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+			return dc.Resource(policyGVR).Namespace(metav1.NamespaceAll).Watch(ctx, o)
+		},
 	}
 	// The one EgressPolicy CRD, metadata only, for its schema revision. The
 	// field selector makes list and watch name it, so RBAC grants them by
@@ -269,26 +283,23 @@ func (w *Watcher) crdChanged() {
 	if w.ctx == nil || (w.polW != nil && w.polW.crdGen == crd.Generation) {
 		return
 	}
-	trustFrom := time.Now()
 	if w.polW != nil {
 		w.polW.cancel()
-		settle := w.CRDSettle
-		if settle == 0 {
-			settle = defaultCRDSettle
-		}
-		trustFrom = trustFrom.Add(settle)
-		w.Log.Info("EgressPolicy CRD changed; re-opening the EgressPolicy watch", "generation", crd.Generation, "settle", settle)
+		w.Log.Info("EgressPolicy CRD changed; re-opening the EgressPolicy watch", "generation", crd.Generation)
 	}
 	w.nPolW++
-	h := &health{name: fmt.Sprintf("EgressPolicy (CRD generation %d)", crd.Generation), log: w.Log}
-	inf := w.newPolicyInformer(h)
+	pw := &policyWatch{crdGen: crd.Generation}
+	pw.h = &health{name: fmt.Sprintf("EgressPolicy (CRD generation %d)", crd.Generation), log: w.Log}
+	h := pw.h
+	inf := w.newPolicyInformer(pw)
 	if err := w.handle(inf, h); err != nil {
 		w.Log.Error("EgressPolicy watch not opened", "err", err)
 		w.polW = nil
 		return
 	}
 	ctx, cancel := context.WithCancel(w.ctx)
-	w.polW = &policyWatch{inf: inf, h: h, crdGen: crd.Generation, trustFrom: trustFrom, cancel: cancel}
+	pw.inf, pw.cancel = inf, cancel
+	w.polW = pw
 	go inf.RunWithContext(ctx)
 	go func() {
 		if cache.WaitForCacheSync(ctx.Done(), inf.HasSynced) {
@@ -297,10 +308,43 @@ func (w *Watcher) crdChanged() {
 			w.changed()
 		}
 	}()
-	if wait := time.Until(trustFrom); wait > 0 {
-		time.AfterFunc(wait, w.changed)
-	}
 	go w.changed()
+}
+
+// newPolicyInformer is the EgressPolicy informer of pw, its LISTs gated
+// (policyschema.ListWatch): a refused LIST is a list error, which marks pw.h
+// failing until a LIST is trusted. WatchList stays off for it.
+func (w *Watcher) newPolicyInformer(pw *policyWatch) cache.SharedIndexInformer {
+	gated := policyschema.ListWatch(w.policyLW,
+		func(l *unstructured.UnstructuredList, err error) {
+			rj := &rejectedList{err: err}
+			if l != nil {
+				rj.items = l.Items
+			}
+			pw.rejected.Store(rj)
+			w.changed()
+		},
+		func() { pw.rejected.Store(nil) })
+	lw := cache.ToListWatcherWithWatchListSemantics(reportingListWatch(gated, pw.h), gated)
+	return cache.NewSharedIndexInformer(lw, &unstructured.Unstructured{}, 0,
+		cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
+}
+
+// cachedSentinel checks the schema sentinel as pw's cache holds it now: a
+// delete or a pruned watch event after a trusted LIST.
+func (pw *policyWatch) cachedSentinel() error {
+	obj, ok, err := pw.inf.GetStore().GetByKey(v1alpha1.SchemaSentinelNamespace + "/" + v1alpha1.SchemaSentinelName)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return policyschema.CheckSentinel(nil)
+	}
+	u, isU := obj.(*unstructured.Unstructured)
+	if !isU {
+		return fmt.Errorf("%w: unexpected %T in the EgressPolicy cache", policyschema.ErrSentinel, obj)
+	}
+	return policyschema.CheckSentinel(u)
 }
 
 func (w *Watcher) policyWatch() *policyWatch {
@@ -341,8 +385,10 @@ func (w *Watcher) Run(ctx context.Context) {
 func (w *Watcher) Ready() error { return errors.Join(w.podH.ready(), w.sbxH.ready()) }
 
 // PoliciesReady reports whether the EgressPolicy cache can be trusted: the
-// watch is healthy and the cluster's EgressPolicy CRD carries a schema
-// revision at least v1alpha1.SchemaRevision (the CRD skew guard, schema.go).
+// cluster's EgressPolicy CRD carries a schema revision at least
+// v1alpha1.SchemaRevision, the watch was opened under the CRD's generation,
+// is synced from a LIST the gate trusted and is healthy, and the schema
+// sentinel in it is intact (the CRD skew guard, schema.go).
 func (w *Watcher) PoliciesReady() error {
 	_, err := w.readyPolicyWatch()
 	return err
@@ -366,10 +412,11 @@ func (w *Watcher) readyPolicyWatch() (*policyWatch, error) {
 		return nil, errors.New("EgressPolicy watch not open")
 	case pw.crdGen != crd.Generation:
 		return nil, fmt.Errorf("EgressPolicy watch opened under CRD generation %d, CRD is at %d", pw.crdGen, crd.Generation)
-	case time.Now().Before(pw.trustFrom):
-		return nil, errors.New("EgressPolicy CRD changed; settling")
 	}
 	if err := pw.h.ready(); err != nil {
+		return nil, err
+	}
+	if err := pw.cachedSentinel(); err != nil {
 		return nil, err
 	}
 	return pw, nil
@@ -452,6 +499,10 @@ func (w *Watcher) Policy(namespace string, labels map[string]string) (*policy.Po
 		u, ok := o.(*unstructured.Unstructured)
 		if !ok {
 			return nil, fmt.Errorf("%w: unexpected %T in the EgressPolicy cache", ErrPolicyUnknown, o)
+		}
+		if policyschema.IsSentinel(u.GetNamespace(), u.GetName()) {
+			// Never a policy, whatever it selects.
+			continue
 		}
 		p, problems := decodePolicy(u)
 		if len(problems) > 0 {

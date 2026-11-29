@@ -16,6 +16,7 @@ import (
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/samueltorres/boxe/internal/policyschema"
 )
 
 func pol(ns, name string, labels map[string]string, rules ...v1alpha1.EgressRule) *v1alpha1.EgressPolicy {
@@ -205,6 +206,33 @@ func TestControllerSync(t *testing.T) {
 	c.Sync(context.Background())
 	if testutil.ToFloat64(m.SchemaOutdated) != 1 || testutil.ToFloat64(m.Policies.WithLabelValues("rejected", "SchemaOutdated", "Enforce")) != 3 {
 		t.Errorf("schema skew metrics")
+	}
+
+	// The schema sentinel missing or pruned (D80): the gauge, and every
+	// policy rejected; the sentinel itself gets no status.
+	in.SchemaErr = nil
+	in.SentinelErr = errors.New("EgressPolicy schema sentinel missing or pruned: spec.rules[0].http.routes absent")
+	sentinel := v1alpha1.SchemaSentinel()
+	in.Policies = append(in.Policies, sentinel)
+	c.Sync(context.Background())
+	if testutil.ToFloat64(m.SentinelInvalid) != 1 || testutil.ToFloat64(m.SchemaOutdated) != 0 ||
+		testutil.ToFloat64(m.Policies.WithLabelValues("rejected", v1alpha1.ReasonSchemaSentinelInvalid, "Enforce")) != 3 {
+		t.Errorf("sentinel metrics")
+	}
+	if _, ok := log.patches[ref(sentinel.Namespace, sentinel.Name)]; ok {
+		t.Errorf("a status was written to the sentinel")
+	}
+	for _, p := range in.Policies {
+		r := ref(p.Namespace, p.Name)
+		if st := Compute(in)[r]; !policyschema.IsSentinel(r.Namespace, r.Name) && (st.Accepted || st.Reason != v1alpha1.ReasonSchemaSentinelInvalid || !strings.Contains(st.Message, "routes absent")) {
+			t.Errorf("%v: %+v", r, st)
+		}
+	}
+	in.SentinelErr = nil
+	in.Policies = in.Policies[:len(in.Policies)-1]
+	c.Sync(context.Background())
+	if testutil.ToFloat64(m.SentinelInvalid) != 0 {
+		t.Errorf("sentinel gauge not cleared")
 	}
 
 	// A failed write leaves the controller unready; an unreadable source too.

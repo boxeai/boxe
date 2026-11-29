@@ -29,11 +29,13 @@ lint:
 	@test -z "$$(gofmt -l $$(git ls-files '*.go'))" || { gofmt -l $$(git ls-files '*.go'); echo "gofmt needed"; exit 1; }
 	go vet ./...
 
-# Deepcopy code in api/ and the CRDs in deploy/crd/ are generated; commit the output.
+# Deepcopy code in api/, the CRDs in deploy/crd/ and the EgressPolicy schema
+# sentinel's manifest (D80) are generated; commit the output.
 CONTROLLER_GEN := go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.23.0
 generate:
 	$(CONTROLLER_GEN) object paths=./api/...
 	$(CONTROLLER_GEN) crd paths=./api/... output:crd:artifacts:config=deploy/crd
+	go run ./hack/schema-sentinel deploy/boxe/schema-sentinel.yaml
 
 # Lint the gRPC contracts under api/proto and regenerate their Go code (committed).
 BUF := go run github.com/bufbuild/buf/cmd/buf@v1.75.0
@@ -51,9 +53,14 @@ sandbox-base-image:
 	@eval "$$(hack/env.sh)"; docker build -q --platform linux/$(ARCH) -t boxe/sandbox-base:dev images/sandbox-base >/dev/null && \
 	  kind load docker-image boxe/sandbox-base:dev --name boxe >/dev/null && echo "image boxe/sandbox-base:dev loaded"
 
+# Install order (D80): the CRDs, then the schema sentinel, then the rest.
+# boxe-egress denies all egress until the sentinel is listed intact.
+SENTINEL := deploy/boxe/schema-sentinel.yaml
 deploy:
 	kubectl --context $(CTX) apply -f deploy/boxe/namespace.yaml
 	kubectl --context $(CTX) apply --server-side -f deploy/crd/
+	kubectl --context $(CTX) wait --for=condition=Established crd --all --timeout=60s
+	kubectl --context $(CTX) apply -f $(SENTINEL)
 	kubectl --context $(CTX) apply -f deploy/boxe/
 	kubectl --context $(CTX) -n boxe-system rollout restart daemonset,deployment >/dev/null 2>&1 || true
 
@@ -75,6 +82,8 @@ gate: images sandbox-base-image
 	# another branch applied, and recreate the init Jobs, whose templates are
 	# immutable. The Jobs are idempotent: they never overwrite an existing CA.
 	kubectl --context $(CTX) apply --server-side --force-conflicts -f deploy/crd/
+	kubectl --context $(CTX) wait --for=condition=Established crd --all --timeout=60s
+	kubectl --context $(CTX) apply -f $(SENTINEL)
 	kubectl --context $(CTX) -n boxe-system delete job boxe-podcert-init boxe-identity-init boxe-egress-init boxe-ingress-init --ignore-not-found --wait=true
 	kubectl --context $(CTX) apply -f deploy/boxe/
 	kubectl --context $(CTX) -n boxe-system rollout restart $(GATE_RESTART)

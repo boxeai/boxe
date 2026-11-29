@@ -31,6 +31,7 @@ import (
 	"github.com/samueltorres/boxe/internal/lint"
 	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/policyfile"
+	"github.com/samueltorres/boxe/internal/policyschema"
 )
 
 // Exit codes, part of the command's interface.
@@ -190,11 +191,23 @@ type loaded struct {
 	invalid []lint.Finding
 }
 
+// load reads the policies in paths. The EgressPolicy schema sentinel (D80)
+// is dropped, as the gateway drops it: it is not a policy, so it is neither
+// linted nor decided from, and a directory of install manifests lints clean.
 func load(paths []string, stdin io.Reader, namespace string) (*loaded, error) {
 	set, err := policyfile.Load(paths, stdin, namespace)
 	if err != nil {
 		return nil, err
 	}
+	docs := set.Documents[:0]
+	for _, d := range set.Documents {
+		if policyschema.IsSentinel(d.Policy.Namespace, d.Policy.Name) {
+			set.Skipped++
+			continue
+		}
+		docs = append(docs, d)
+	}
+	set.Documents = docs
 	invalid, _ := lint.Validate(set)
 	return &loaded{set: set, invalid: invalid}, nil
 }

@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/samueltorres/boxe/internal/policyschema"
 )
 
 // envtestVersion is the kube-apiserver the CRD is checked against. The
@@ -178,6 +179,31 @@ rules:
 			}
 		})
 	}
+
+	// The schema sentinel (D80) is stored as written: the LIST gate finds
+	// it intact when read back.
+	t.Run("schema sentinel", func(t *testing.T) {
+		ns := &unstructured.Unstructured{}
+		ns.SetAPIVersion("v1")
+		ns.SetKind("Namespace")
+		ns.SetName(v1alpha1.SchemaSentinelNamespace)
+		if err := c.Create(ctx, ns); err != nil {
+			t.Fatal(err)
+		}
+		s := policyschema.Sentinel()
+		delete(s.Object, "status")
+		if err := c.Create(ctx, s, client.FieldValidation("Strict")); err != nil {
+			t.Fatalf("the sentinel is rejected: %v", err)
+		}
+		got := &unstructured.Unstructured{}
+		got.SetGroupVersionKind(s.GroupVersionKind())
+		if err := c.Get(ctx, client.ObjectKeyFromObject(s), got); err != nil {
+			t.Fatal(err)
+		}
+		if err := policyschema.CheckSentinel(got); err != nil {
+			t.Fatalf("the sentinel as stored: %v", err)
+		}
+	})
 
 	t.Run("typed round trip and defaults", func(t *testing.T) {
 		p := &v1alpha1.EgressPolicy{}

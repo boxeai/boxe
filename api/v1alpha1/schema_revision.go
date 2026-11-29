@@ -31,3 +31,9 @@ const SchemaRevision = 3
 // SchemaRevision, or none: boxe-egress then decides no policy and denies all
 // egress (D25). boxe-controller reports it; it does not enforce it.
 const ReasonSchemaOutdated = "SchemaOutdated"
+
+// ReasonSchemaSentinelInvalid is the Accepted condition's reason on every
+// policy while the EgressPolicy schema sentinel (SchemaSentinel) is missing,
+// or pruned in what the API server serves: boxe-egress then trusts no
+// EgressPolicy LIST and denies all egress (D80). boxe-controller reports it.
+const ReasonSchemaSentinelInvalid = "SchemaSentinelInvalid"

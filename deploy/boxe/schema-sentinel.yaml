@@ -1,0 +1,68 @@
+# The EgressPolicy schema sentinel (docs/architecture.md section 5, decision
+# D80). Generated from api/v1alpha1/schema_sentinel.go by make generate: do
+# not edit.
+#
+# It is not a policy: it selects no Sandbox, and boxe ignores it as one. It
+# sets every EgressPolicy field whose absence allows more, so that an API
+# server serving EgressPolicies under an older schema prunes them from it in
+# the same response as from every policy. boxe-egress trusts an EgressPolicy
+# LIST only while the sentinel in it is intact, and denies all egress while
+# it is missing or pruned: apply it after the CRD and before the gateway, and
+# never delete it.
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata:
+  annotations:
+    boxe.samueltorres.github.io/description: 'boxe''s EgressPolicy schema sentinel
+      (D80), not a policy: it selects no Sandbox. boxe-egress denies all egress while
+      it is missing or pruned. Do not edit or delete it.'
+  labels:
+    app.kubernetes.io/component: schema-sentinel
+    app.kubernetes.io/part-of: boxe
+  name: boxe-schema-sentinel
+  namespace: boxe-system
+spec:
+  enforcementMode: Enforce
+  rules:
+  - http:
+      allowCleartextCredential: true
+      credential:
+        header:
+          name: x-boxe-schema-sentinel
+          prefix: 'Sentinel '
+          secretRef:
+            key: never-read
+            name: boxe-schema-sentinel
+      hosts:
+      - sentinel.invalid
+      routes:
+      - caseInsensitive: true
+        methods:
+        - GET
+        paths:
+        - /boxe-schema-sentinel
+  - https:
+      credential:
+        header:
+          name: x-boxe-schema-sentinel
+          prefix: 'Sentinel '
+          secretRef:
+            key: never-read
+            name: boxe-schema-sentinel
+      hosts:
+      - sentinel.invalid
+      routes:
+      - caseInsensitive: true
+        methods:
+        - GET
+        paths:
+        - /boxe-schema-sentinel
+  sandboxSelector:
+    matchExpressions:
+    - key: boxe.samueltorres.github.io/schema-sentinel
+      operator: Exists
+    - key: boxe.samueltorres.github.io/schema-sentinel
+      operator: DoesNotExist
+    matchLabels:
+      boxe.samueltorres.github.io/schema-sentinel: never

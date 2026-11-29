@@ -202,6 +202,23 @@ func TestExplain(t *testing.T) {
 	}
 }
 
+// TestSentinelIgnored: boxectl drops the schema sentinel (D80), so the
+// install manifests lint clean and no decision comes from it.
+func TestSentinelIgnored(t *testing.T) {
+	const sentinel = "../../deploy/boxe/schema-sentinel.yaml"
+	if code, out, errOut := runCmd(t, "", "lint", "--fail-on", "info", "-f", sentinel); code != ExitOK || !strings.Contains(out, "0 policies") {
+		t.Errorf("lint of the sentinel: exit %d\n%s%s", code, out, errOut)
+	}
+	if code, out, errOut := runCmd(t, "", "lint", "--fail-on", "info", "-f", sentinel, "-f", "../../examples/policies/coding-agent.yaml"); code == ExitUsage || strings.Contains(out, "boxe-schema-sentinel") {
+		t.Errorf("lint with the sentinel: exit %d\n%s%s", code, out, errOut)
+	}
+	code, out, errOut := runCmd(t, "", "explain", "-f", sentinel, "-n", "boxe-system", "-l", "boxe.samueltorres.github.io/schema-sentinel=never",
+		"GET", "http://sentinel.invalid/boxe-schema-sentinel")
+	if code != ExitOK || !strings.Contains(out, "NoPolicy") || strings.Contains(out, "boxe-schema-sentinel ") {
+		t.Errorf("explain with the sentinel: exit %d\n%s%s", code, out, errOut)
+	}
+}
+
 func TestLintExit(t *testing.T) {
 	if code, out, _ := runCmd(t, "", "lint", "-f", "../lint/testdata/mixed.yaml"); code != ExitFailed || !strings.Contains(out, "BX101") {
 		t.Errorf("lint mixed: exit %d\n%s", code, out)

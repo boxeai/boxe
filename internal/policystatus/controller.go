@@ -13,6 +13,7 @@ import (
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/samueltorres/boxe/internal/policyschema"
 )
 
 // Source reads the current Input (egress.Watcher.PolicyState, adapted). It
@@ -33,6 +34,10 @@ type Metrics struct {
 	// EgressPolicy CRD's schema revision is missing, unreadable or older
 	// than this build's (the gateway then denies all egress), else 0.
 	SchemaOutdated prometheus.Gauge
+	// SentinelInvalid: boxe_egress_policy_schema_sentinel_invalid, 1 while
+	// the EgressPolicy schema sentinel is missing or pruned (the gateway
+	// then denies all egress, D80), else 0.
+	SentinelInvalid prometheus.Gauge
 	// Writes: boxe_egress_policy_status_writes_total{result}.
 	Writes *prometheus.CounterVec
 	// Syncs: boxe_egress_policy_status_syncs_total{result}: rounds that
@@ -51,6 +56,10 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "boxe_egress_policy_crd_schema_outdated",
 			Help: "1 while the EgressPolicy CRD's schema revision is missing, unreadable or older than boxe's: boxe-egress then decides no policy and denies all egress.",
 		}),
+		SentinelInvalid: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "boxe_egress_policy_schema_sentinel_invalid",
+			Help: "1 while the EgressPolicy schema sentinel (boxe-system/boxe-schema-sentinel) is missing or pruned: boxe-egress then trusts no EgressPolicy LIST and denies all egress.",
+		}),
 		Writes: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "boxe_egress_policy_status_writes_total",
 			Help: "EgressPolicy status patches, by result (ok, error).",
@@ -65,7 +74,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m.Writes.WithLabelValues("error")
 	m.Syncs.WithLabelValues("ok")
 	m.Syncs.WithLabelValues("unready")
-	reg.MustRegister(m.Policies, m.SchemaOutdated, m.Writes, m.Syncs)
+	reg.MustRegister(m.Policies, m.SchemaOutdated, m.SentinelInvalid, m.Writes, m.Syncs)
 	return m
 }
 
@@ -75,7 +84,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 func (m *Metrics) zeroPolicies() {
 	for _, mode := range []v1alpha1.EnforcementMode{v1alpha1.EnforcementModeEnforce, v1alpha1.EnforcementModeAudit} {
 		m.Policies.WithLabelValues("accepted", v1alpha1.ReasonAccepted, string(mode))
-		for _, r := range []string{v1alpha1.ReasonConflict, v1alpha1.ReasonInvalid, v1alpha1.ReasonSchemaOutdated} {
+		for _, r := range []string{v1alpha1.ReasonConflict, v1alpha1.ReasonInvalid, v1alpha1.ReasonSchemaOutdated, v1alpha1.ReasonSchemaSentinelInvalid} {
 			m.Policies.WithLabelValues("rejected", r, string(mode))
 		}
 	}
@@ -141,8 +150,16 @@ func (c *Controller) Sync(ctx context.Context) {
 	} else {
 		c.Metrics.SchemaOutdated.Set(0)
 	}
+	if in.SentinelErr != nil {
+		c.Metrics.SentinelInvalid.Set(1)
+	} else {
+		c.Metrics.SentinelInvalid.Set(0)
+	}
 	failed := false
 	for _, p := range in.Policies {
+		if p == nil || policyschema.IsSentinel(p.Namespace, p.Name) {
+			continue
+		}
 		ref := policy.PolicyRef{Namespace: p.Namespace, Name: p.Name}
 		st, ok := statuses[ref]
 		if !ok {
