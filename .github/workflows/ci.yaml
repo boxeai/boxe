@@ -10,5 +10,5 @@ jobs:
     - uses: actions/checkout@v5
     - uses: actions/setup-go@v6
       with: {go-version-file: go.mod}
-    - run: make lint test build
+    - run: make lint test policy-test build
     - run: cd hack/envoy-spike && go vet ./...
