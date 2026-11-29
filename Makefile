@@ -61,7 +61,12 @@ GATE_RESTART ?= ds/boxe-node deploy/boxe-egress
 gate: images sandbox-base-image
 	hack/public-roots.sh
 	kubectl --context $(CTX) apply -f deploy/boxe/namespace.yaml
-	kubectl --context $(CTX) apply --server-side -f deploy/crd/
+	# The gate owns the shared cluster for its run (callers hold the cluster
+	# lock): force the CRDs to this tree's version, even over a newer one
+	# another branch applied, and recreate the init Jobs, whose templates are
+	# immutable. The Jobs are idempotent: they never overwrite an existing CA.
+	kubectl --context $(CTX) apply --server-side --force-conflicts -f deploy/crd/
+	kubectl --context $(CTX) -n boxe-system delete job boxe-podcert-init boxe-identity-init boxe-egress-init --ignore-not-found --wait=true
 	kubectl --context $(CTX) apply -f deploy/boxe/
 	kubectl --context $(CTX) -n boxe-system rollout restart $(GATE_RESTART)
 	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-identity deploy/boxe-podcert; do \
