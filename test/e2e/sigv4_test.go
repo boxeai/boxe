@@ -535,12 +535,11 @@ try:
 except urllib.error.HTTPError as e:
     print(e.code, e.headers.get("boxe-deny-reason"))
 EOF`)
-		if strings.TrimSpace(out) != "403 credential_refused" {
+		if strings.TrimSpace(out) != "403 route_not_matched" {
 			t.Fatalf("TRACE: %q", out)
 		}
 		svWaitEvents(t, t0, "sv-one.s3.us-east-1.amazonaws.com", "/trace", "the TRACE refusal", func(evs []map[string]any) bool {
-			return svAll(evs, map[string]string{"decision": "deny", "reason": "credential_refused", "credential.failure": "METHOD_REFUSED",
-				"credential.injected": "false"})
+			return svAll(evs, map[string]string{"decision": "deny", "reason": "route_not_matched", "credential.type": ""})
 		})
 		if after := svProviderCalls(t); after != before {
 			t.Fatalf("the provider answered %d calls during TRACE", after-before)

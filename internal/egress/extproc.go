@@ -366,13 +366,6 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 	// The credential of the rule that allowed the request (D19, D20), only
 	// now that it is allowed.
 	if c := rd.Credential; c != nil && !rd.WouldDeny {
-		if credentialMethodRefused(method) {
-			// D59: a reflecting upstream would echo the credential back.
-			// One check for every credential type, before any provider call.
-			ev.Credential = &EventCredential{Type: c.Type.String(), Failure: failureMethodRefused}
-			s.CredentialMetrics.count(failureMethodRefused)
-			return denyStatus(403, ReasonCredentialRefused), nil
-		}
 		switch c.Type {
 		case policy.CredentialAWSSigV4:
 			ev.Credential = &EventCredential{Type: c.Type.String(), SecretRef: &EventSecretRef{RoleARN: c.RoleARN}}

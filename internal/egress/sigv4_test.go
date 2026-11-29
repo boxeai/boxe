@@ -523,20 +523,15 @@ func TestSigV4Request(t *testing.T) {
 			}
 		})
 	}
-	t.Run("TRACE on an awsSigV4 host: 403 before any provider call (D59)", func(t *testing.T) {
-		h := newAWSHarness(t)
-		h.expectRefused(t, guestSign(t, "TRACE", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil), 403, "credential_refused", "METHOD_REFUSED")
-		if len(h.creds.awsCalls) != 0 {
-			t.Fatal("provider called for TRACE")
+	t.Run("TRACE and CONNECT-like methods on an awsSigV4 host: route denial, no provider call (D59)", func(t *testing.T) {
+		for _, m := range []string{"TRACE", "trace"} {
+			h := newAWSHarness(t)
+			sent := h.run(t, guestSign(t, m, bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil))
+			if ir := sent[0].GetImmediateResponse(); ir.GetStatus().GetCode() != 403 || len(h.creds.awsCalls) != 0 {
+				t.Fatalf("%s: %v, %d calls", m, sent, len(h.creds.awsCalls))
+			}
+			expectFields(t, h.events(t)[0], map[string]any{"decision": "deny", "reason": "route_not_matched", "credential": nil})
 		}
-	})
-	t.Run("TRACE on a header-credential host: 403 before any provider call (D59)", func(t *testing.T) {
-		h := newAWSHarness(t)
-		resp := h.srv.handle(context.Background(), requestAttrs(ChainMITM, "api.example.com", "443"), hdrs("TRACE", "api.example.com", "/v1/x"))
-		if ir := resp.GetImmediateResponse(); ir.GetStatus().GetCode() != 403 || len(h.creds.calls) != 0 {
-			t.Fatalf("response %v, %d calls", resp, len(h.creds.calls))
-		}
-		expectFields(t, h.events(t)[0], map[string]any{"reason": "credential_refused", "credential.type": "header", "credential.failure": "METHOD_REFUSED"})
 	})
 	t.Run("the Guest signed x-request-id, which the gateway removes", func(t *testing.T) {
 		h := newAWSHarness(t)

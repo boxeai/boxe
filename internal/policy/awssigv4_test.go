@@ -185,3 +185,39 @@ func TestAWSSampleCompiles(t *testing.T) {
 		t.Errorf("path-style other bucket: %v", d.Verdict)
 	}
 }
+
+// TestCredentialSlotRefusesTrace (D59): on a slot whose rules carry a
+// credential, header or awsSigV4, TRACE and CONNECT are a route denial in
+// any case, even on a rule without routes; in Audit a would-deny with no
+// credential. Slots without a credential are unaffected.
+func TestCredentialSlotRefusesTrace(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rule v1alpha1.EgressRule
+	}{
+		{"awsSigV4", withAWS(httpsRule("a.example.com"), role(testRole))},
+		{"header", withCred(httpsRule("a.example.com"), "authorization", "Bearer ", "s", "k")},
+	} {
+		for _, audit := range []bool{false, true} {
+			p := pol("a", tc.rule)
+			if audit {
+				p.Spec.EnforcementMode = v1alpha1.EnforcementModeAudit
+			}
+			c := Compile([]*v1alpha1.EgressPolicy{p})
+			mustAccept(t, c)
+			for _, m := range []string{"TRACE", "trace", "CONNECT", "Connect"} {
+				d := c.DecideRequest(req(tls("a.example.com", 443), m, "/"))
+				if d.Credential != nil || d.Reason != ReasonNoMatchingRoute || (audit && !d.WouldDeny) || (!audit && d.Verdict != Deny) {
+					t.Errorf("%s audit=%v %s: %+v", tc.name, audit, m, d)
+				}
+			}
+			if d := c.DecideRequest(req(tls("a.example.com", 443), "GET", "/")); d.Verdict != Inspect || d.Credential == nil {
+				t.Errorf("%s audit=%v GET: %+v", tc.name, audit, d)
+			}
+		}
+	}
+	plain := Compile([]*v1alpha1.EgressPolicy{pol("a", httpsRule("a.example.com"))})
+	if d := plain.DecideRequest(req(tls("a.example.com", 443), "TRACE", "/")); d.Verdict != Inspect {
+		t.Errorf("TRACE without a credential: %+v", d)
+	}
+}
