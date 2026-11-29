@@ -356,13 +356,13 @@ func TestRequests(t *testing.T) {
 		{name: "audit: Host differs from the server name stays denied", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("GET", "plain.example.com", "/"),
 			setup: inAudit(nil), reason: "host_sni_mismatch", fields: map[string]any{"would_deny": nil}},
 		{name: "audit: an Enforce policy on the host takes precedence", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("GET", "api.example.com", "/v1/messages"),
-			setup: withEnforce(inAudit(nil), v1alpha1.EgressRule{HTTPS: &v1alpha1.HTTPSRule{Hosts: hosts("api.example.com"), Routes: []v1alpha1.Route{messagesRoute}}}),
+			setup:  withEnforce(inAudit(nil), v1alpha1.EgressRule{HTTPS: &v1alpha1.HTTPSRule{Hosts: hosts("api.example.com"), Routes: []v1alpha1.Route{messagesRoute}}}),
 			reason: "route_not_matched", fields: map[string]any{"mode": "Enforce", "would_deny": nil, "policy.name": "zz-enforce"}},
 		{name: "audit: an Enforce wildcard takes precedence over an Audit exact name", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("GET", "api.example.com", "/"),
-			setup: withEnforce(inAudit(nil), v1alpha1.EgressRule{HTTPS: &v1alpha1.HTTPSRule{Hosts: hosts("*.example.com"), Routes: []v1alpha1.Route{}}}),
+			setup:  withEnforce(inAudit(nil), v1alpha1.EgressRule{HTTPS: &v1alpha1.HTTPSRule{Hosts: hosts("*.example.com"), Routes: []v1alpha1.Route{}}}),
 			reason: "route_not_matched", fields: map[string]any{"mode": "Enforce", "rule.host": "*.example.com"}},
 		{name: "audit: a rejected Audit policy denies", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("GET", "api.example.com", "/"),
-			setup: withEnforce(inAudit(nil), passRule([]v1alpha1.Port{443}, "api.example.com")),
+			setup:  withEnforce(inAudit(nil), passRule([]v1alpha1.Port{443}, "api.example.com")),
 			reason: "policy_rejected", fields: map[string]any{"policy.rejected": true, "would_deny": nil}},
 		{name: "no identity in filter state", attrs: func() map[string]string {
 			a := requestAttrs(ChainMITM, "api.example.com", "443")
