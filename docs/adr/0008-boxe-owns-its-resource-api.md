@@ -20,7 +20,7 @@ ADR 0005 rejected a boxe `Sandbox` CRD for two reasons: a second name for identi
   - **Front door:** `boxectl sandbox create` writes a boxe Sandbox instead of a claim. A directly written `SandboxClaim` keeps working.
   - **Swappable backend:** agent-sandbox becomes a backend behind this object, reached only through the reconciler and `internal/sandboxbinding`. Replacing it later means a new reconciler and binding adapter, not a new API. `SandboxTemplate` remains agent-sandbox's for now; a boxe template kind comes when a second backend does.
 
-- **D101: The creator is the person who wrote the boxe Sandbox.**
+- **D101: The creator is the person who wrote the boxe Sandbox.** *Amended by D105 ([`docs/decisions/P8.1.md`](../decisions/P8.1.md)): no impersonation. `boxe-controller` creates the claim as itself, copying the stamp from the boxe Sandbox, and only it may write another creator, on a claim owned by a same-named boxe Sandbox. The text below is the original decision.*
   - **Stamping:** the creator-stamp admission policies (`docs/contracts/creator-stamp.md`) stamp and protect `boxe.dev/creator` on the boxe Sandbox exactly as on a claim.
   - **Impersonation:** `boxe-controller` creates the claim by impersonating that creator, as the architecture already requires of controllers that create claims for a user. The claim's stamp is therefore the user's, admission is unchanged, and the audit log shows both identities.
   - **Privilege cost:** `boxe-controller` gains `impersonate` on users. The architecture today scopes impersonation by name; no name list fits here, so a compromised `boxe-controller` could create claims as any user. This is a new privilege, accepted for the user's review.
@@ -62,7 +62,7 @@ A unit test holds each new kind to this rule over its whole schema, so these kin
 ## Consequences
 
 - Platforms on boxe use five kinds: `Sandbox`, `EgressPolicy`, `IngressPolicy`, `CredentialProvider` and `CredentialGrant`. Admins also own agent-sandbox templates and warm pools.
-- `boxe-controller` becomes the Sandbox reconciler and holds `impersonate` on users (D101).
+- `boxe-controller` becomes the Sandbox reconciler and a trusted propagator of the creator stamp, with no `impersonate` (D105).
 - P5.9 builds the ConfigMap registry and grant table first. P8.3 moves both to CRDs in place, since v1alpha1 is unreleased; this needs no migration.
 - The architecture document, glossary, contracts and `docs/boxectl.md` change with each package, not ahead of it.
-- Open for P8.1: kind name. Two `Sandbox` kinds in different groups make a bare `kubectl get sandboxes` ambiguous. Either keep `Sandbox` and document the full resource name, or choose another kind name.
+- Kind name (D106): `Sandbox`, shortName `box`, category `boxe`; docs and scripts use the full resource name `sandboxes.boxe.samueltorres.github.io`, never a bare `sandboxes`.
