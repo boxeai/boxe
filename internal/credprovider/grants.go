@@ -64,6 +64,9 @@ type GrantEntryError struct {
 
 func (e GrantEntryError) Error() string { return fmt.Sprintf("grant %q: %v", e.Key, e.Err) }
 
+// DECISION(P5.9): a malformed entry grants nothing, the others stay in
+// force; the install does not ship the ConfigMap (docs/decisions/P5.9.md k).
+//
 // ParseGrants reads the table from cm (nil: no ConfigMap, nothing granted).
 // A malformed entry (a key that is not a DNS-1123 label, a value that is not
 // a list of DNS-1123 labels) grants nothing and is reported; every other

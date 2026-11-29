@@ -11,6 +11,10 @@ import (
 )
 
 // CredentialType is the kind of a rule's effects (D92): one kind per rule.
+//
+// DECISION(P5.9): never two kinds on one rule (docs/decisions/P5.9.md a):
+// re-signing covers what a header replacement writes, and a sandboxToken
+// request reaches another Sandbox, which must never receive a secret.
 type CredentialType uint8
 
 const (
@@ -287,6 +291,10 @@ func compileReplaceHeaders(install Install, rs []v1alpha1.ReplaceHeader) (*Crede
 	return c, nil
 }
 
+// DECISION(P5.9): exactly one audience (MintSandboxToken mints one, D29),
+// and sts.amazonaws.com reserved beyond the ADR (docs/decisions/P5.9.md c,
+// d).
+//
 // CheckJWTAudience reports why a sandboxJwt may not name audience a under
 // this install, or nil (D94). Beyond CheckAudience, two audiences are
 // reserved, compared without regard to case: the install's ingress

@@ -11,7 +11,8 @@
 // decide what an unusual URI means: a segment holds only RFC 3986 pchar
 // characters without "%" (letters, digits and -._~!$&'()*+,;=:@), and is
 // never "." or "..". The CRD schema checks the same grammar (Pattern), and
-// TestPatternMatchesParse holds the two together.
+// TestPatternMatchesParse holds the two together. DECISION(P5.9): the
+// stricter segment rules (docs/decisions/P5.9.md j).
 package credentialuri
 
 import (
