@@ -351,6 +351,7 @@ func TestCredentialFailures(t *testing.T) {
 // ProviderCredentials sends the reference and the Sandbox ID, bounded by
 // its timeout.
 type fakeProviderClient struct {
+	credproviderv1.CredentialProviderServiceClient // FetchAWSCredentials is not used here
 	req      *credproviderv1.FetchCredentialRequest
 	deadline time.Duration
 	resp     *credproviderv1.FetchCredentialResponse

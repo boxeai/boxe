@@ -1,0 +1,27 @@
+# Two direct Sandboxes: awp-a in the namespace the role's trust policy
+# admits, awp-b in another. The test deletes and re-creates awp-a.
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: awp-a, namespace: boxe-e2e-awsp}
+spec:
+  podTemplate:
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {kubernetes.io/hostname: boxe-worker}
+      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      terminationGracePeriodSeconds: 0
+      containers:
+      - {name: main, image: python:3.13-alpine, command: [sleep, "3600"], resources: {limits: {memory: 256Mi}}}
+---
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: awp-b, namespace: boxe-e2e-awsp-other}
+spec:
+  podTemplate:
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {kubernetes.io/hostname: boxe-worker}
+      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      terminationGracePeriodSeconds: 0
+      containers:
+      - {name: main, image: python:3.13-alpine, command: [sleep, "3600"], resources: {limits: {memory: 256Mi}}}

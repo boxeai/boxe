@@ -264,7 +264,7 @@ Per request:
 
 1. The Guest's AWS SDK signs with placeholder keys that the platform sets in its environment.
 2. The gateway matches an `awsSigV4` rule. It reads region and service from the credential scope in the Guest's `Authorization` header and checks them against the hostname.
-3. The gateway asks the `aws` provider for credentials for (Sandbox, role). The provider gets a Sandbox Token from `boxe-identity`, calls `AssumeRoleWithWebIdentity` with the Sandbox name as the session name, and caches the result until shortly before expiry.
+3. The gateway asks the `aws` provider (`FetchAWSCredentials`, `docs/contracts/credential-provider.md`) for credentials for (Sandbox, role), passing the Sandbox's name and UID from its certificate. The provider mints a Sandbox Token with audience `sts.amazonaws.com` from `boxe-identity`, calls `AssumeRoleWithWebIdentity` with the Sandbox name as the session name, and caches the result per (Sandbox UID, role) until shortly before expiry; a re-created Sandbox never receives its predecessor's credentials, and a failed refresh denies rather than serving credentials close to expiry. For S3-compatible stores without STS there is a static-key mode: a labelled Secret in the Sandbox's own namespace with fixed keys `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, under the same namespace rule as the `k8s` provider (P3.3).
 4. The gateway strips the Guest's signature and re-signs as the last step, after all other header changes.
 
 Because AWS itself checks the token's `sub` against the role's trust policy, a policy that names another Team's role gets nothing. CloudTrail shows the Sandbox as the session name.

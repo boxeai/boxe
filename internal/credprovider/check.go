@@ -36,6 +36,11 @@ const (
 	// provider in the install namespace (docs/contracts/component-certificate.md).
 	GatewayServiceAccount = "boxe-egress"
 	ServiceAccount        = "boxe-credprovider-k8s"
+
+	// AWSServiceAccount names the aws provider in the install namespace. It
+	// is also one of the two identities boxe-identity lets mint Sandbox
+	// Tokens (docs/contracts/sandbox-token.md).
+	AWSServiceAccount = "boxe-credprovider-aws"
 )
 
 // GatewayID is the only SPIFFE ID a provider answers.
@@ -46,6 +51,11 @@ func GatewayID(trustDomain, installNamespace string) (spiffeid.ID, error) {
 // ServerID is the SPIFFE ID the gateway must see on boxe-credprovider-k8s.
 func ServerID(trustDomain, installNamespace string) (spiffeid.ID, error) {
 	return spiffeid.Component(trustDomain, installNamespace, ServiceAccount)
+}
+
+// AWSServerID is the SPIFFE ID the gateway must see on boxe-credprovider-aws.
+func AWSServerID(trustDomain, installNamespace string) (spiffeid.ID, error) {
+	return spiffeid.Component(trustDomain, installNamespace, AWSServiceAccount)
 }
 
 // SandboxNamespace returns the namespace of a Sandbox SPIFFE ID in
@@ -73,6 +83,18 @@ func SandboxNamespace(trustDomain, raw string) (string, error) {
 	return seg[1], nil
 }
 
+// SandboxIDName returns the namespace, the kind ("sandbox" for a Claimed
+// Sandbox, "direct" for a Direct one) and the last segment (claim name or
+// Sandbox name) of a Sandbox SPIFFE ID, after SandboxNamespace's checks.
+func SandboxIDName(trustDomain, raw string) (ns, kind, name string, err error) {
+	if ns, err = SandboxNamespace(trustDomain, raw); err != nil {
+		return "", "", "", err
+	}
+	id, _ := spiffeid.Parse(raw)
+	seg := strings.Split(strings.TrimPrefix(id.Path, "/"), "/")
+	return ns, seg[2], seg[3], nil
+}
+
 // Refusal is a failed check: a gRPC code, a FailureReason and a message safe
 // to log. A message never holds a secret value.
 type Refusal struct {
@@ -98,6 +120,10 @@ var reasonCode = map[credproviderv1.FailureReason]codes.Code{
 	credproviderv1.FailureReason_VALUE_TOO_LARGE:           codes.FailedPrecondition,
 	credproviderv1.FailureReason_DEPENDENCY_UNAVAILABLE:    codes.Unavailable,
 	credproviderv1.FailureReason_DEPENDENCY_TIMEOUT:        codes.DeadlineExceeded,
+	credproviderv1.FailureReason_SANDBOX_MISMATCH:          codes.PermissionDenied,
+	credproviderv1.FailureReason_SANDBOX_NOT_ELIGIBLE:      codes.FailedPrecondition,
+	credproviderv1.FailureReason_SESSION_NAME_INVALID:      codes.FailedPrecondition,
+	credproviderv1.FailureReason_ROLE_DENIED:               codes.PermissionDenied,
 }
 
 // Refuse builds the refusal for reason with the contract's code.
@@ -113,15 +139,30 @@ func Refuse(reason credproviderv1.FailureReason, format string, args ...any) *Re
 // message and exactly one ErrorInfo whose metadata is the reference's
 // namespace, name and key (empty when the request had none) and nothing else.
 func (r *Refusal) Status(ref *credproviderv1.SecretKeyReference) error {
+	return r.status(map[string]string{
+		"namespace": ref.GetNamespace(),
+		"name":      ref.GetName(),
+		"key":       ref.GetKey(),
+	})
+}
+
+// AWSStatus is Status for FetchAWSCredentials: the ErrorInfo metadata is
+// exactly role_arn (of an aws_role reference), namespace and name (of an
+// aws_static_key reference), each empty when the request had none.
+func (r *Refusal) AWSStatus(ref *credproviderv1.CredentialReference) error {
+	return r.status(map[string]string{
+		"role_arn":  ref.GetAwsRole().GetRoleArn(),
+		"namespace": ref.GetAwsStaticKey().GetNamespace(),
+		"name":      ref.GetAwsStaticKey().GetName(),
+	})
+}
+
+func (r *Refusal) status(md map[string]string) error {
 	st := status.New(r.Code, r.Msg)
 	withInfo, err := st.WithDetails(&errdetails.ErrorInfo{
-		Domain: ErrorDomain,
-		Reason: r.Reason.String(),
-		Metadata: map[string]string{
-			"namespace": ref.GetNamespace(),
-			"name":      ref.GetName(),
-			"key":       ref.GetKey(),
-		},
+		Domain:   ErrorDomain,
+		Reason:   r.Reason.String(),
+		Metadata: md,
 	})
 	if err != nil {
 		return st.Err()
