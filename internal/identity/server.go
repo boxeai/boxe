@@ -81,6 +81,11 @@ type Server struct {
 	sandboxes   metadata.Interface
 	pools       PoolSource
 	now         func() time.Time
+
+	// Sandbox Tokens (token.go); nil tokenKeys refuses every token.
+	tokenMinters []spiffeid.ID
+	issuer       string
+	tokenKeys    TokenKeySource
 }
 
 // NewServer returns a server for the given trust domain and install
@@ -90,9 +95,18 @@ func NewServer(trustDomain, installNamespace string, pods kubernetes.Interface, 
 	if err != nil {
 		return nil, err
 	}
+	var minters []spiffeid.ID
+	for _, sa := range TokenMinterServiceAccounts {
+		id, err := spiffeid.Component(trustDomain, installNamespace, sa)
+		if err != nil {
+			return nil, err
+		}
+		minters = append(minters, id)
+	}
 	return &Server{
 		trustDomain: trustDomain, nodeAgent: nodeAgent,
 		pods: pods, sandboxes: sandboxes, pools: pools, now: time.Now,
+		tokenMinters: minters,
 	}, nil
 }
 
@@ -112,14 +126,20 @@ func refuse(code codes.Code, reason identityv1.FailureReason, format string, arg
 // message and exactly one ErrorInfo whose metadata is the request's pod
 // namespace and name and nothing else.
 func (r *refusal) status(req *identityv1.MintSandboxCertificateRequest) error {
+	return r.statusWith(map[string]string{
+		"pod_namespace": req.GetPodNamespace(),
+		"pod_name":      req.GetPodName(),
+	})
+}
+
+// statusWith returns the refusal as a gRPC status with exactly one ErrorInfo
+// carrying metadata.
+func (r *refusal) statusWith(metadata map[string]string) error {
 	st := status.New(r.code, r.msg)
 	withInfo, err := st.WithDetails(&errdetails.ErrorInfo{
-		Domain: ErrorDomain,
-		Reason: r.reason.String(),
-		Metadata: map[string]string{
-			"pod_namespace": req.GetPodNamespace(),
-			"pod_name":      req.GetPodName(),
-		},
+		Domain:   ErrorDomain,
+		Reason:   r.reason.String(),
+		Metadata: metadata,
 	})
 	if err != nil {
 		// Cannot happen for an ErrorInfo; the bare code still tells the

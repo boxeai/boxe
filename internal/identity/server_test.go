@@ -666,9 +666,9 @@ func TestChecks(t *testing.T) {
 		})
 		seen[c.reason.String()] = true
 	}
-	// Every FailureReason is exercised.
+	// Every FailureReason MintSandboxCertificate can return is exercised.
 	for name, v := range identityv1.FailureReason_value {
-		if v != 0 && !seen[name] {
+		if v != 0 && !seen[name] && !tokenOnlyReasons[name] {
 			t.Errorf("no test for %s", name)
 		}
 	}

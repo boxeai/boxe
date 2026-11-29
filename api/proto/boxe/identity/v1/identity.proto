@@ -1,12 +1,17 @@
-// The boxe identity service: Sandbox Certificates for the node agent's Tunnel.
+// The boxe identity service: Sandbox Certificates for the node agent's Tunnel,
+// and Sandbox Tokens for the Egress Gateway and the aws Credential Provider.
 //
-// The wire contract, including every check and every failure, is
-// docs/contracts/identity-service.md. The certificate this returns is
-// specified in docs/contracts/sandbox-certificate.md. Keep the three in step.
+// The wire contracts, including every check and every failure, are
+// docs/contracts/identity-service.md (MintSandboxCertificate) and
+// docs/contracts/sandbox-token.md (MintSandboxToken, the token and its
+// issuer). The certificate is specified in
+// docs/contracts/sandbox-certificate.md. Keep them in step.
 //
-// Server: boxe-identity (P1.5). Client: boxe-node (P1.7). Transport: gRPC
-// over mTLS with component certificates (docs/contracts/component-certificate.md);
-// the server accepts only boxe-node's SPIFFE ID.
+// Server: boxe-identity (P1.5, P3.1). Clients: boxe-node (P1.7) for
+// certificates; boxe-egress and boxe-credprovider-aws (P3.3) for tokens.
+// Transport: gRPC over mTLS with component certificates
+// (docs/contracts/component-certificate.md); each RPC admits only its own
+// callers' SPIFFE IDs.
 syntax = "proto3";
 
 package boxe.identity.v1;
@@ -15,8 +20,7 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/samueltorres/boxe/api/proto/boxe/identity/v1;identityv1";
 
-// IdentityService issues Sandbox Certificates. Sandbox Tokens (phase 3) will
-// be a separate RPC on this service.
+// IdentityService issues Sandbox Certificates and Sandbox Tokens.
 service IdentityService {
   // MintSandboxCertificate signs a one-hour Sandbox Certificate for the
   // Sandbox whose pod is named in the request, after checking that the caller
@@ -30,6 +34,57 @@ service IdentityService {
   // to the name of a FailureReason value. The (code, reason) pair is distinct
   // for every failure.
   rpc MintSandboxCertificate(MintSandboxCertificateRequest) returns (MintSandboxCertificateResponse);
+
+  // MintSandboxToken signs a Sandbox Token (an RS256 JWT, 5 to 60 minutes)
+  // naming the Sandbox in the request, for the audience in the request, after
+  // checking that the caller is boxe-egress or boxe-credprovider-aws, that the
+  // live Sandbox has the request's UID, that it has an identity (claimed, or
+  // created without a claim) and that its pod is running. Everything in the
+  // token but the audience and lifetime comes from the live objects.
+  //
+  // Refusals have the same shape as MintSandboxCertificate's, with ErrorInfo
+  // metadata namespace and sandbox_name.
+  rpc MintSandboxToken(MintSandboxTokenRequest) returns (MintSandboxTokenResponse);
+}
+
+message MintSandboxTokenRequest {
+  // Namespace of the Sandbox. Required. DNS-1123 label.
+  string namespace = 1;
+
+  // metadata.name of the Sandbox object (not the claim's name). Required.
+  // DNS-1123 subdomain.
+  string sandbox_name = 2;
+
+  // metadata.uid of the Sandbox as the caller knows it (from the Sandbox
+  // Certificate's identity extension). Required. Refused with ABORTED /
+  // SANDBOX_UID_MISMATCH if the live Sandbox has another UID, so a token is
+  // never minted for a re-created Sandbox of the same name.
+  string sandbox_uid = 3;
+
+  // The token's aud claim, verbatim. Required. 1 to 256 bytes of printable
+  // ASCII, no spaces. Chosen by the policy rule (for example
+  // "sts.amazonaws.com").
+  string audience = 4;
+
+  // Requested lifetime in seconds. Required, 300 to 3600 inclusive.
+  int64 expiration_seconds = 5;
+}
+
+message MintSandboxTokenResponse {
+  // The signed JWT, compact serialisation. A bearer credential: never logged,
+  // never sent to the Guest.
+  string token = 1;
+
+  // The identity the token names: spiffe_id equals sub; pod_uid is the pod
+  // that was running when the token was minted (not a claim of the token).
+  SandboxIdentity identity = 2;
+
+  // The token's iat and exp claims.
+  google.protobuf.Timestamp issued_at = 3;
+  google.protobuf.Timestamp expire_time = 4;
+
+  // The kid of the key that signed it.
+  string key_id = 5;
 }
 
 message MintSandboxCertificateRequest {
@@ -98,9 +153,11 @@ message SandboxIdentity {
   string claim_uid = 7;
 }
 
-// FailureReason names every way MintSandboxCertificate can refuse. The value
-// name (for example "POD_UID_MISMATCH") is the google.rpc.ErrorInfo reason.
-// docs/contracts/identity-service.md gives the gRPC code that goes with each.
+// FailureReason names every way MintSandboxCertificate and MintSandboxToken
+// can refuse. The value name (for example "POD_UID_MISMATCH") is the
+// google.rpc.ErrorInfo reason. docs/contracts/identity-service.md and
+// docs/contracts/sandbox-token.md give the gRPC code that goes with each, and
+// which RPC uses which.
 enum FailureReason {
   FAILURE_REASON_UNSPECIFIED = 0;
 
@@ -118,10 +175,13 @@ enum FailureReason {
   // PERMISSION_DENIED: the caller's SPIFFE ID is not boxe-node's.
   CALLER_NOT_NODE_AGENT = 5;
 
-  // NOT_FOUND: no pod with this namespace and name.
+  // NOT_FOUND: no pod with this namespace and name (for MintSandboxToken: the
+  // Sandbox has no pod, for example while suspended).
   POD_NOT_FOUND = 6;
   // NOT_FOUND: the pod exists but is not a Sandbox's pod (no Sandbox
   // controller owner of the same name and UID), or that Sandbox does not exist.
+  // For MintSandboxToken: no Sandbox with this namespace and name, or its pod
+  // is not that Sandbox's pod.
   SANDBOX_NOT_FOUND = 7;
 
   // PERMISSION_DENIED: the pod is not scheduled to the caller's node (or not
@@ -144,4 +204,15 @@ enum FailureReason {
   DEPENDENCY_UNAVAILABLE = 13;
   // INTERNAL: signing failed for any other reason.
   SIGNING_FAILED = 14;
+
+  // MintSandboxToken only, from here on.
+
+  // PERMISSION_DENIED: the caller's SPIFFE ID is neither boxe-egress's nor
+  // boxe-credprovider-aws's.
+  CALLER_NOT_TOKEN_MINTER = 15;
+  // ABORTED: the live Sandbox's UID differs from sandbox_uid.
+  SANDBOX_UID_MISMATCH = 16;
+  // FAILED_PRECONDITION: the Sandbox's pod is not in phase Running, or is
+  // terminating.
+  POD_NOT_RUNNING = 17;
 }
