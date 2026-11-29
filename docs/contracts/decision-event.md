@@ -107,14 +107,17 @@ P1.3's decision function must return the policy, rule index, rule type and match
 | `dns.transport` | string | `dns` | `udp` or `tcp` |
 | `dns.rcode` | string | `dns` | The rcode returned to the Guest (`NOERROR`, `NXDOMAIN`, `REFUSED`, `SERVFAIL`, `FORMERR`; an upstream's other rcodes as `NOTIMP`, `YXDOMAIN` and so on, or `RCODE<n>`). Omitted when the relay sent nothing: a message too short for a header, or with the response bit set |
 
-### Credentials (reserved for phase 2 and 3)
+### Credentials
+
+Present on a `request` event when the request was allowed by the policy and the allowing rule carries a credential effect (P2.4 for `header`; phase 3 adds the other types). Absent on every request the policy denies, so a route denial never names a Secret.
 
 | Field | Type | Value |
 |---|---|---|
 | `credential.type` | string | `header`, `awsSigV4` or `sandboxToken` |
-| `credential.secret_ref` | object | `{namespace, name, key}` of the Secret reference, or the role ARN for `awsSigV4`, or the audience for `sandboxToken` |
-| `credential.header` | string | The header name written |
-| `credential.injected` | boolean | Whether the credential was applied |
+| `credential.secret_ref` | object | `{namespace, name, key}` of the Secret reference, or the role ARN for `awsSigV4`, or the audience for `sandboxToken`. For `header`, `namespace` is always the policy's own |
+| `credential.header` | string | The header name written, lower-cased |
+| `credential.injected` | boolean | Whether the credential was applied. `false` on an allowed request that did not carry the header (nothing to replace, so nothing injected and no provider call), and on `credential_refused` and `credential_unavailable` |
+| `credential.failure` | string | With `credential_refused` and `credential_unavailable` only. The provider's `FailureReason` name ([credential provider](credential-provider.md), for example `SECRET_NOT_ENABLED` or `VALUE_INVALID`, also when the gateway's own check of a served value refuses it), or the gateway's own: `HEADER_REPEATED` (the request carries the header more than once), `HEADER_TOO_LARGE` (the request's headers would pass Envoy's 60 KiB limit once the credential is written), `PROVIDER_ERROR` (an error with no `FailureReason`: transport failure, the gateway's own deadline), `PROVIDER_NOT_CONFIGURED` |
 
 ## Reasons
 
@@ -146,6 +149,8 @@ A closed set, so it can be a metric label. Adding a reason is a contract change.
 | `request_malformed` | request | deny | No `Host`, or a CONNECT or other request the gateway never forwards |
 | `route_not_matched` | request | deny | The host is inspected (`verdict: Inspect`) but no route of the rules naming it matches the method and path, including `routes: []`. `rule` is the first rule (policy, then rule order) covering the host |
 | `path_not_canonical` | request | deny | The host's rules have routes and the path is one an upstream could read differently from the matcher: an encoded `/`, `\`, `.`, `;`, `%` or control byte, a malformed escape, a dot segment, an empty segment other than one trailing slash, a byte outside RFC 3986 pchar (non-ASCII, `\`, space), or not starting with `/`. Denied, never normalised. `rule` as for `route_not_matched` |
+| `credential_refused` | request | deny | The policy allowed the request but its rule's credential cannot be served for this Sandbox: the provider refused it (not found, not permitted, invalid value: a 403 code) or the gateway did (`HEADER_REPEATED`, `HEADER_TOO_LARGE`). The Guest gets 403 and the request is not forwarded. `verdict: Inspect`, `rule` is the allowing rule, `credential.failure` says why (P2.4) |
+| `credential_unavailable` | request | deny | As `credential_refused`, for a provider that is unavailable, timed out, refused the gateway as caller (`CALLER_NOT_EGRESS_GATEWAY`, a deployment fault) or is not configured. The Guest gets 503 and the request is not forwarded |
 | `name_covered` | dns | allow | The name is covered; the relay forwarded it (`dns.rcode` shows the upstream answer, `SERVFAIL` when no upstream gave a valid one) |
 | `name_not_covered` | dns | deny | NXDOMAIN: no rule covers the name |
 | `query_refused` | dns | deny | `REFUSED`: opcode other than `QUERY`, non-`IN` class, zone transfer (`AXFR`, `IXFR`) or other query type the relay refuses (`MAILA`, `MAILB`, `OPT`) |
@@ -194,6 +199,7 @@ Derived in-process from the same records, labelled only by bounded fields, never
 | `boxe_egress_connection_records_total` | `result`: `event`, `counted`, `ignored`, `malformed` | Records read from Envoy's connection log |
 | `boxe_egress_connection_log_lag_bytes` | | Connection log not yet turned into events |
 | `boxe_egress_connection_rule_unrecovered_total` | | Allowed connections whose policy key had expired, so `policy` and `rule` are omitted |
+| `boxe_credential_fetches_total` | `result`: `ok`, a provider `FailureReason` name, `PROVIDER_ERROR`, `PROVIDER_NOT_CONFIGURED`, `HEADER_REPEATED`, `HEADER_TOO_LARGE` | Credential Provider calls by `boxe-extproc`, and the requests refused before (`HEADER_REPEATED`) or after (`HEADER_TOO_LARGE`) a call. `CALLER_NOT_EGRESS_GATEWAY` is its own series: a deployment fault, also logged at error level (D14) |
 
 ## Example
 

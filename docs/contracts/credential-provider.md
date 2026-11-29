@@ -15,7 +15,7 @@ The gateway never reads a secret store. It sends the provider the rule's secret 
 - Both sides present [component certificates](component-certificate.md) and verify the peer against the component trust bundle. The server requires a client certificate; a handshake without one, or with one that does not chain, fails before any RPC (the client sees `UNAVAILABLE` from its own stack).
 - The handshake admits any component certificate in the trust domain; which caller may fetch is decided by check 1, so a wrong caller gets `CALLER_NOT_EGRESS_GATEWAY` rather than an opaque handshake failure. Nothing is read from any store before check 1 passes.
 - The client accepts the server only if its SPIFFE ID is exactly `spiffe://<td>/ns/<install-ns>/sa/boxe-credprovider-k8s`.
-- Client deadline: 5 seconds per call (**provisional**; P2.4 may tighten it). The server bounds its own store read at 3 seconds inside that.
+- Client deadline: 4 seconds per call (P2.4, D53), inside the inner `ext_proc`'s 5-second message timeout. The server bounds its own store read at 3 seconds inside that, so a slow API server shows as `DEPENDENCY_TIMEOUT`.
 
 ## Request
 
@@ -86,4 +86,5 @@ Each failure has a distinct `reason`. The code alone tells the gateway what to a
 ## Notes
 
 - A caller other than the Egress Gateway gets `UNAUTHENTICATED`, not the `PERMISSION_DENIED` the identity service uses for `CALLER_NOT_NODE_AGENT`. This is deliberate: the gateway maps by code alone, and a refused gateway is a deployment fault (503), not a policy denial (403). The identity service is unchanged.
-- The gateway does not cache `value` by default. Any cache it adds is memory-only, keyed by the full reference plus the Sandbox namespace, holds successes only and lives no longer than the policy cache.
+- The gateway does not cache `value` by default. Any cache it adds is memory-only, keyed by the full reference plus the Sandbox namespace, holds successes only and lives no longer than the policy cache. As built in P2.4 it has none: every injected request is one call.
+- The gateway calls only for a request that the policy allowed, whose allowing rule has a credential and that carries the credential's header; it re-checks a served value with the same rules (`CheckValue`) before writing it, and answers `credential_refused` (403) or `credential_unavailable` (503) by `HTTPStatus`, with the `reason` in the decision event's `credential.failure` ([decision event](decision-event.md)).

@@ -154,7 +154,11 @@ func TestCredentialNotApplied(t *testing.T) {
 		allowed bool
 	}{
 		{name: "header absent", attrs: requestAttrs(ChainMITM, "api.example.com", "443"),
-			hdrs: func() map[string]string { m := hdrs("GET", "api.example.com", "/"); delete(m, "authorization"); return m }(),
+			hdrs: func() map[string]string {
+				m := hdrs("GET", "api.example.com", "/")
+				delete(m, "authorization")
+				return m
+			}(),
 			reason: "rule_matched", credEv: true, allowed: true},
 		{name: "other header only", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("GET", "plain.example.com", "/"),
 			reason: "rule_matched", credEv: true, allowed: true},
