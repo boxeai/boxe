@@ -124,7 +124,7 @@ Every decision is one structured log line (`"msg":"boxe.decision"`) at the gatew
 ```sh
 for p in $(kubectl -n boxe-system get pods -l app.kubernetes.io/name=boxe-egress -o name); do
   kubectl -n boxe-system logs "$p" -c extproc --since=10m
-done | grep '"boxe.decision"' | grep '"sandbox/agent-1"\|"name":"agent-1"' | grep '"stage":"request"'
+done | grep '"boxe.decision"' | grep '/ns/research/sandbox/agent-1"' | grep '"stage":"request"'
 ```
 
 The allowed request has `"reason":"rule_matched"`, `"policy":{"namespace":"research","name":"model-api"}`, `"credential":{"type":"header",...,"injected":true}` and the Secret's reference, never its value. The `/v1/models` request from step 6 is there too, with `"reason":"route_not_matched"`. [The operator guide](operator-guide.md#decision-events) explains the fields.
