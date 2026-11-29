@@ -307,7 +307,7 @@ Each exposed port has a hostname of the form `<port>-<sandbox>.<namespace>.<ingr
 
 | Caller | Authenticated by |
 |---|---|
-| Person | The organisation's OIDC login (browser flow or bearer token) |
+| Person | The organisation's OIDC login: a browser flow through one login host (`login.<ingress-domain>`) that sets a host-only `__Host-` session cookie per Sandbox hostname, or a bearer token for CLIs. The username is derived as the API server would (D2); a Person's credential is never forwarded to the Guest (P4.5) |
 | Service | mTLS with its component SPIFFE certificate |
 | Sandbox | A Sandbox Token attached by the Egress Gateway |
 
@@ -396,6 +396,7 @@ Residual risks, stated plainly:
 - **An upstream that echoes credentials in responses** would show them to the Guest. Responses are not rewritten.
 - **WebSocket frames and passthrough TLS are opaque.**
 - **`boxe-node` is privileged and trusted with every Sandbox on its node.** A compromise of a sandbox node exposes those Sandboxes' certificates (one hour) but no stored secrets.
+- **The ingress domain is one browser site.** A page served by Sandbox A can make a browser send a request carrying B's session cookie to B (cross-site request forgery between Sandboxes, SameSite=Lax limits it to top-level navigations). Phase 6 should register the ingress domain as a public suffix.
 - **Template authors are trusted.** Whoever can write a `SandboxTemplate` or a `Sandbox` in a namespace can select any policy in it. Claimers cannot.
 - **Kata, the kernel, the hypervisor and Envoy are trusted.**
 

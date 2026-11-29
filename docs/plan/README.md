@@ -16,7 +16,7 @@ Phase files hold the detail. Load only the phase you are working on.
 
 ## Status
 
-Blocked 2026-11-29: the Lima VM disk is full (96 of 96 GB), mostly about 640 stale `import-…` image references per kind node left by repeated `kind load`. `crictl rmi --prune` does not remove them; `ctr -n k8s.io images rm` does, and needs the user (the safety check blocks agents from it). Follow-up task: load images through a local registry (kind's documented pattern) so nothing accumulates in the nodes.
+Was blocked 2026-11-29, now cleared (see `docs/findings/overnight-incidents.md`): the Lima VM disk was full (96 of 96 GB), mostly about 640 stale `import-…` image references per kind node left by repeated `kind load`. `crictl rmi --prune` does not remove them; `ctr -n k8s.io images rm` does, and needs the user (the safety check blocks agents from it). Follow-up task: load images through a local registry (kind's documented pattern) so nothing accumulates in the nodes.
 
 Last full `make gate` on main: 2026-11-29, commit 1be9aa0 (phases 1–2 so far, P3.1, P3.2, P4.1–P4.3), 15 e2e suites passed in 871 s.
 
@@ -61,7 +61,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P4.2 | Creator stamping | P3.G | done (D2–D4 decided; empty-pool claims are cold-created, `docs/findings/P4.2-followup.md`) |
 | P4.3 | Node agent: ingress delivery | P3.G | done (D26–D27 decided; open-streams gauge follow-up) |
 | P4.4 | Ingress gateway: Services and Sandboxes | P4.1, P4.3 | done (D39, D60–D67 decided; D60, D66 applied; D67 lands in P4.6) |
-| P4.5 | Ingress gateway: People | P4.2, P4.4 | todo |
+| P4.5 | Ingress gateway: People | P4.2, P4.4 | done (`docs/findings/P4.5.md`; open points: cross-Sandbox CSRF, session key rotation) |
 | P4.6 | Sandbox Token effect; streaming and WebSockets | P4.4 | todo |
 | P4.G | Phase 4 gate | P4.5, P4.6 | todo |
 | P5.1 | Threat-model test matrix | P4.G | todo |
