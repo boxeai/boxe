@@ -1,0 +1,118 @@
+# The boxe website. See site/README.md. Structure and module mounts derived
+# from site/hugo.yaml in Agent Substrate (Apache-2.0).
+
+# The deploy workflow overrides baseURL with the GitHub Pages URL.
+baseURL: 'https://samueltorres.github.io/boxe/'
+locale: 'en-US'
+title: 'boxe'
+
+enableRobotsTXT: true
+
+# Last-modified dates would come from the stub pages under content/, not the
+# docs they include, so they are left off.
+enableGitInfo: false
+
+disableKinds:
+  - taxonomy
+  - term
+
+security:
+  node:
+    permissions:
+      allowRead: ["*"]
+
+menu:
+  main:
+    - name: "GitHub"
+      weight: 99
+      pre: "<i class='fab fa-github pe-2'></i>"
+      url: "https://github.com/samueltorres/boxe"
+
+markup:
+  goldmark:
+    renderer:
+      unsafe: true
+    parser:
+      attribute:
+        block: true
+      # Match GitHub's heading IDs so anchors in docs/ keep working.
+      autoHeadingIDType: github
+  highlight:
+    guessSyntax: true
+    style: github-dark
+  tableOfContents:
+    startLevel: 2
+    endLevel: 3
+    ordered: false
+
+params:
+  github_repo: "https://github.com/samueltorres/boxe"
+  github_project_repo: "https://github.com/samueltorres/boxe"
+  github_subdir: "site"
+  github_branch: "main"
+
+  copyright:
+    authors: "Samuel Torres"
+    from_year: 2026
+
+  # Directories under the repository root that are mounted as static files at
+  # the same path, so relative image links in included docs resolve on the site.
+  repo_static_dirs:
+    - "docs/assets"
+
+  offlineSearch: true
+
+  ui:
+    navbar_logo: true
+    sidebar_menu_compact: true
+    sidebar_menu_foldable: true
+    sidebar_search_disable: true
+    breadcrumb_disable: false
+    showLightDarkModeMenu: true
+    feedback:
+      enable: false
+
+  links:
+    developer:
+      - name: "GitHub"
+        url: "https://github.com/samueltorres/boxe"
+        icon: "fab fa-github"
+
+module:
+  proxy: direct
+  hugoVersion:
+    extended: true
+    min: 0.163.3
+  mounts:
+    - source: content
+      target: content
+    - source: layouts
+      target: layouts
+    - source: static
+      target: static
+    - source: assets
+      target: assets
+    # Docs are rendered straight from the repository rather than copied. Each
+    # matched file is available to the include-file shortcode as
+    # repo/<path from the repository root>. Keep the exclusions in step with
+    # notOnSite in tools/site-content.
+    - source: ../docs
+      target: assets/repo/docs
+      files:
+        - "**.md"
+        - "!plan/**"
+        - "!findings/**"
+        - "!decisions/**"
+    - source: ../GLOSSARY.md
+      target: assets/repo/GLOSSARY.md
+    # The navbar logo, inlined by Docsy.
+    - source: ../docs/assets/boxe-mark.svg
+      target: assets/icons/logo.svg
+    - source: ../docs/assets/boxe-logo.svg
+      target: assets/icons/boxe-logo.svg
+    # Keep in sync with params.repo_static_dirs.
+    - source: ../docs/assets
+      target: static/docs/assets
+  imports:
+    - path: github.com/google/docsy
+      disable: false

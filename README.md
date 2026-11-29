@@ -10,3 +10,4 @@ Status: design only. Nothing is built yet.
 - [Glossary](GLOSSARY.md)
 - [Decision records](docs/adr/)
 - [Implementation plan](docs/plan/README.md)
+- [Website](site/README.md): the docs as a site, built with `hack/site.sh serve`

@@ -1,0 +1,31 @@
+# Tests for egress-policy.yaml. Run them with:
+#
+#   boxectl test examples/quickstart/egress-policy.tests.yaml
+policies: [egress-policy.yaml]
+namespace: quickstart
+
+tests:
+- name: example.com, read-only
+  labels: {boxe.dev/profile: quickstart}
+  allow:
+  - request: GET https://example.com/
+    credential: none
+  deny:
+  - request: POST https://example.com/
+    reason: NoMatchingRoute
+  - request: GET http://example.com/
+    reason: NoMatchingRule
+  - request: GET https://www.google.com/
+    reason: NoMatchingRule
+
+- name: www.example.org is passed through, never inspected
+  labels: {boxe.dev/profile: quickstart}
+  allow:
+  - request: TLS www.example.org:443
+    verdict: Passthrough
+
+- name: a Sandbox the policy does not select has no egress
+  labels: {}
+  deny:
+  - request: GET https://example.com/
+    reason: NoPolicy

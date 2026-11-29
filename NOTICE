@@ -11,6 +11,12 @@ file keeps its original licence header and names its source.
     and internal/localjwtauthority/thumbprint.go.
   - internal/sandboxtoken/jwks.go, from internal/localjwtauthority/jwks.go,
     internal/actoridjwt/issuer.go and cmd/ate-idp-server/internal/server/server.go.
+  - tools/site-content/main.go, from tools/site-content/main.go.
+  - hack/site.sh and .github/workflows/site.yaml, from the files of the same names.
+  - site/hugo.yaml, site/package.json and site/package-lock.json, from site/.
+  - site/layouts/_shortcodes/include-file.html, site/layouts/_partials/repo-doc.html,
+    site/layouts/_partials/rewrite-repo-links.html and
+    site/layouts/_markup/render-blockquote.html, from site/layouts/, unchanged.
 
 - ate-gress (https://github.com/ate-tooling/ate-gress), MIT License,
   Copyright (c) 2026 Samuel Torres.

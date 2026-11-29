@@ -1,0 +1,117 @@
+{{/* The home page body, used by content/_index.md. */ -}}
+{{ $docs := "docs/" | relURL -}}
+<div class="bx-home">
+
+<section class="bx-hero">
+  <div class="bx-hero__inner">
+    <div class="bx-hero__text">
+      <p class="bx-eyebrow">Agent sandboxes on Kubernetes</p>
+      <h1 class="bx-hero__title">Real root inside.<br><span>Nothing leaves unchecked.</span></h1>
+      <p class="bx-hero__lead">
+        boxe runs untrusted agent workloads in Kata microVMs. The Guest can be root,
+        run Docker and build images. Everything it sends out is authenticated,
+        policed and given its credentials outside the VM, and real credentials
+        never enter it.
+      </p>
+      <div class="bx-hero__cta">
+        <a class="bx-btn bx-btn--primary" href="{{ "docs/get-started/quickstart/" | relURL }}">Run it on kind</a>
+        <a class="bx-btn bx-btn--ghost" href="{{ "docs/get-started/overview/" | relURL }}">How it works</a>
+      </div>
+      <p class="bx-hero__status"><span class="bx-dot" aria-hidden="true"></span>Pre-release: under active implementation, tested on kind. Not for production yet.</p>
+    </div>
+    <div class="bx-hero__art">
+      {{ with resources.Get "icons/logo.svg" }}<img src="{{ .RelPermalink }}" alt="The boxe mascot: a cardboard sandbox wearing boxing gloves" width="320" height="320">{{ end }}
+    </div>
+  </div>
+</section>
+
+<section class="bx-section">
+  <div class="bx-container">
+    <div class="bx-grid bx-grid--4">
+      <div class="bx-card">
+        <div class="bx-card__icon"><i class="fa-solid fa-cube" aria-hidden="true"></i></div>
+        <h3>A microVM per Sandbox</h3>
+        <p>Each Sandbox is a Kata pod with its own kernel. Stock Kata and stock agent-sandbox, no forks. The Guest is assumed hostile, always.</p>
+      </div>
+      <div class="bx-card">
+        <div class="bx-card__icon"><i class="fa-solid fa-route" aria-hidden="true"></i></div>
+        <h3>Host, method and path rules</h3>
+        <p>An EgressPolicy names hosts, and the methods and paths allowed on each. Paths an upstream could read differently are denied, not normalised.</p>
+      </div>
+      <div class="bx-card">
+        <div class="bx-card__icon"><i class="fa-solid fa-key" aria-hidden="true"></i></div>
+        <h3>Credentials stay outside</h3>
+        <p>The Egress Gateway injects headers from Kubernetes Secrets and re-signs AWS SigV4 with per-Sandbox role credentials. The Guest only holds placeholders.</p>
+      </div>
+      <div class="bx-card">
+        <div class="bx-card__icon"><i class="fa-solid fa-id-badge" aria-hidden="true"></i></div>
+        <h3>Identity per Sandbox</h3>
+        <p>Every connection carries a Sandbox Certificate held on the node, never in the VM. Ingress and sandbox-to-sandbox calls are authenticated too.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="bx-section bx-section--band">
+  <div class="bx-container">
+    <h2 class="bx-section__title">The path of one request</h2>
+    <p class="bx-section__lead">The Guest dials whatever it likes. Every packet leaves the VM onto the node, where boxe enforces at the host end of the pod's veth, the one place the Guest cannot reach.</p>
+    <ol class="bx-flow">
+      <li><span class="bx-flow__n">1</span><strong>Guest</strong><span>opens a connection or asks DNS. It runs as root in its microVM.</span></li>
+      <li><span class="bx-flow__n">2</span><strong>nftables</strong><span>on the node sends TCP to the Sandbox's Tunnel and port 53 to its DNS relay. Everything else is dropped.</span></li>
+      <li><span class="bx-flow__n">3</span><strong>Tunnel</strong><span>opens an mTLS CONNECT to the gateway with the Sandbox Certificate.</span></li>
+      <li><span class="bx-flow__n">4</span><strong>Egress Gateway</strong><span>authenticates, terminates TLS, decides the method and path, and injects the credential.</span></li>
+      <li><span class="bx-flow__n">5</span><strong>Upstream</strong><span>is dialed by name from the policy, never the IP address the Guest supplied.</span></li>
+    </ol>
+    <p class="bx-section__more"><a href="{{ "docs/concepts/architecture/#5-egress" | relURL }}">Read the egress design <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a></p>
+  </div>
+</section>
+
+<section class="bx-section">
+  <div class="bx-container bx-split">
+    <div class="bx-split__text">
+      <h2 class="bx-section__title">Check a policy before you ship it</h2>
+      <p><code>boxectl</code> decides requests offline, with the same code the Egress Gateway runs. It shows which rule decided, which route matched and which Secret would be injected. Test files make the decisions you expect part of CI.</p>
+      <ul class="bx-checks">
+        <li><code>boxectl explain</code>: why one request is allowed or denied</li>
+        <li><code>boxectl test</code>: assert allow, deny and audit cases</li>
+        <li><code>boxectl lint</code>: conflicts, shadowing and risky credentials</li>
+      </ul>
+      <p><a href="{{ "docs/guides/egress-policy/" | relURL }}">Write your first EgressPolicy <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a></p>
+    </div>
+    <div class="bx-split__code">
+<div class="bx-term"><div class="bx-term__bar"><span></span><span></span><span></span></div><pre><code><span class="bx-prompt">$</span> boxectl explain -f coding-agent.yaml -n research \
+    -l boxe.dev/profile=coding \
+    POST https://api.anthropic.com/v1/messages
+request       POST https://api.anthropic.com/v1/messages
+sandbox       research {boxe.dev/profile=coding}
+decision      <span class="bx-ok">allow</span>
+verdict       Inspect
+rule          research/coding-agent rules[0].https
+template      /v1/messages
+credential    research/anthropic[api-key]
+              (header x-api-key)
+
+<span class="bx-prompt">$</span> boxectl explain ... GET https://api.anthropic.com/v1/models
+decision      <span class="bx-no">deny</span>
+reason        NoMatchingRoute</code></pre></div>
+    </div>
+  </div>
+</section>
+
+<section class="bx-section bx-section--band">
+  <div class="bx-container">
+    <h2 class="bx-section__title">Built from proven parts</h2>
+    <div class="bx-grid bx-grid--3 bx-built">
+      <a class="bx-built__item" href="https://github.com/kubernetes-sigs/agent-sandbox" target="_blank" rel="noopener"><strong>agent-sandbox</strong><span>Sandbox lifecycle: templates, claims, warm pools. Used unmodified.</span></a>
+      <a class="bx-built__item" href="https://github.com/kata-containers/kata-containers" target="_blank" rel="noopener"><strong>Kata Containers</strong><span>The microVM, as an ordinary RuntimeClass. Used unmodified.</span></a>
+      <a class="bx-built__item" href="https://github.com/agent-substrate/substrate" target="_blank" rel="noopener"><strong>Agent Substrate</strong><span>The security model: identity outside the sandbox, a node-side tunnel, MITM with credential injection.</span></a>
+    </div>
+    <div class="bx-hero__cta bx-center">
+      <a class="bx-btn bx-btn--primary" href="{{ $docs }}">Read the docs</a>
+      <a class="bx-btn bx-btn--ghost" href="https://github.com/samueltorres/boxe" target="_blank" rel="noopener"><i class="fab fa-github" aria-hidden="true"></i> GitHub</a>
+    </div>
+  </div>
+</section>
+
+</div>
