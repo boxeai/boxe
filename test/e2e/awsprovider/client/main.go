@@ -296,6 +296,14 @@ type fetchResult struct {
 	Expire      string            `json:"expire_time,omitempty"`
 	CallerARN   string            `json:"caller_arn,omitempty"`
 	CallerError string            `json:"caller_error,omitempty"`
+	// With --reveal only, for a leak scan that must know what to look for.
+	Revealed *revealed `json:"revealed,omitempty"`
+}
+
+type revealed struct {
+	AccessKeyID     string `json:"access_key_id"`
+	SecretAccessKey string `json:"secret_access_key"`
+	SessionToken    string `json:"session_token"`
 }
 
 func fetch(args []string) (*fetchResult, error) {
@@ -312,6 +320,7 @@ func fetch(args []string) (*fetchResult, error) {
 	secretName := fs.String("secret-name", "", "aws_static_key reference")
 	verify := fs.String("verify-endpoint", "", "if set, call STS GetCallerIdentity here with the credentials")
 	ca := fs.String("ca", "", "CA bundle for --verify-endpoint")
+	reveal := fs.Bool("reveal", false, "print the credentials themselves (a test's leak scan needs them; never for logging)")
 	_ = fs.Parse(args)
 
 	src, err := tlsconfig.NewSource(*cred, *trust)
@@ -355,6 +364,9 @@ func fetch(args []string) (*fetchResult, error) {
 	r.HasSecret, r.HasSession = resp.GetSecretAccessKey() != "", resp.GetSessionToken() != ""
 	if resp.GetExpireTime() != nil {
 		r.Expire = resp.GetExpireTime().AsTime().UTC().Format(time.RFC3339)
+	}
+	if *reveal {
+		r.Revealed = &revealed{resp.GetAccessKeyId(), resp.GetSecretAccessKey(), resp.GetSessionToken()}
 	}
 	if *verify != "" {
 		c, err := newAWSClient(*verify, *ca)

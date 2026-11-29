@@ -115,6 +115,11 @@ func (s *Server) awsSigV4(ctx context.Context, c *policy.Credential, ev *Event, 
 	in, err := sigv4.Parse(req, opts)
 	if err != nil {
 		failure := sigv4Failure(err)
+		if failure == "SIGV4_NO_AUTHORIZATION" && presigned(req.Path) {
+			// Query-string authentication carries no Authorization header;
+			// name it for what it is (not supported in v1).
+			failure = "SIGV4_PRESIGNED"
+		}
 		ev.Credential.Failure = failure
 		s.CredentialMetrics.count(failure)
 		// The error's text may quote Guest-sent values; only the closed
@@ -335,4 +340,17 @@ func (st *headerStats) contentLength() (int64, bool) {
 	}
 	n, err := strconv.ParseInt(v, 10, 64)
 	return n, err == nil
+}
+
+// presigned reports whether a request target carries SigV4 query-string
+// authentication.
+func presigned(target string) bool {
+	_, q, _ := strings.Cut(target, "?")
+	for _, kv := range strings.Split(q, "&") {
+		k, _, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(k, "X-Amz-Signature") || strings.EqualFold(k, "X-Amz-Credential") {
+			return true
+		}
+	}
+	return false
 }

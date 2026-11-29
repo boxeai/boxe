@@ -501,6 +501,10 @@ func TestSigV4Request(t *testing.T) {
 		{"chunk-signed upload", mod(setHeader("x-amz-content-sha256", "STREAMING-AWS4-HMAC-SHA256-PAYLOAD")), "SIGV4_STREAMING_SIGNED"},
 		{"bad payload hash", mod(setHeader("x-amz-content-sha256", "nope")), "SIGV4_PAYLOAD_HASH"},
 		{"presigned", mod(func(g *guestRequest) { g.path += "?X-Amz-Signature=abc" }), "SIGV4_PRESIGNED"},
+		{"presigned URL (no Authorization)", mod(func(g *guestRequest) {
+			g.path += "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=" + placeholderKey + "%2F20261128%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Signature=abc"
+			g.headers = slices.DeleteFunc(g.headers, func(x sigv4.Header) bool { return x.Name == "authorization" })
+		}), "SIGV4_PRESIGNED"},
 		{"raw + in the query (D9)", mod(func(g *guestRequest) { g.path += "?a=b+c" }), "SIGV4_PATH"},
 		{"signed header missing", mod(func(g *guestRequest) {
 			g.headers = slices.DeleteFunc(g.headers, func(x sigv4.Header) bool { return x.Name == "x-amz-content-sha256" })
