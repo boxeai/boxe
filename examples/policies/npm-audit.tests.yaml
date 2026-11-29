@@ -1,0 +1,45 @@
+# Tests for npm-audit.yaml. Run them with:
+#
+#   boxectl test examples/policies/npm-audit.tests.yaml
+#
+# The last group decides as if the policy were switched to Enforce; running
+# the whole file with --as-enforce shows what else the switch would change.
+policies:
+- npm-audit.yaml
+namespace: research
+
+tests:
+- name: in Audit, listed packages are allowed and the rest is recorded
+  labels: {boxe.dev/profile: web}
+  allow:
+  - request: GET https://registry.npmjs.org/react
+    mode: Audit
+    template: /react
+  - GET https://registry.npmjs.org/@types/react/-/react-18.3.1.tgz
+  audit:
+  # Forwarded, but logged as would-deny with the reason Enforce would give.
+  - request: GET https://registry.npmjs.org/left-pad
+    reason: NoMatchingRoute
+    mode: Audit
+  - request: PUT https://registry.npmjs.org/react
+    reason: NoMatchingRoute
+  - request: GET https://registry.npmjs.org/react/../left-pad
+    reason: PathNotCanonical
+  deny:
+  # Audit relaxes requests, never hosts.
+  - request: GET https://registry.yarnpkg.com/react
+    reason: NoMatchingRule
+  - request: TLS evil.example.com
+    reason: NoMatchingRule
+
+- name: after switching to Enforce
+  labels: {boxe.dev/profile: web}
+  asEnforce: true
+  allow:
+  - request: GET https://registry.npmjs.org/react/-/react-18.3.1.tgz
+    mode: Enforce
+  deny:
+  - request: GET https://registry.npmjs.org/left-pad
+    reason: NoMatchingRoute
+  - request: GET https://registry.npmjs.org/react/../left-pad
+    reason: PathNotCanonical

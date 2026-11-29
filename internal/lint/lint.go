@@ -90,6 +90,10 @@ var (
 		"A credential is on an http rule: the gateway sends the real secret to the upstream without TLS."}
 	CredentialLabel = Check{"BX302", "credential-secret-label", Info,
 		"The Secret a credential names is served only if it carries the label boxe.dev/credential: \"true\", which cannot be checked offline (D11)."}
+	CredentialHeader = Check{"BX304", "credential-header", Error,
+		"A credential's header name or prefix fails the compiler's checks: not an HTTP token, a reserved header, or a prefix outside printable ASCII (D52)."}
+	CredentialMismatch = Check{"BX305", "credential-mismatch", Error,
+		"One rule has a credential and another none, on one host pattern, leg and port of policies that can select one Sandbox: both are rejected for it (D50)."}
 	CredentialUnused = Check{"BX303", "credential-unused", Warning,
 		"A credential is on a rule that allows no request (routes: []): it is never injected."}
 )
@@ -99,7 +103,7 @@ var Checks = []Check{
 	Schema, Compile, Conflict, ExplicitNull,
 	AuditSwitch, AuditInert, AuditWildcard, AuditNoWouldDeny,
 	SpecificShadows, RoutesAddNothing, EmptyRoutes,
-	CleartextCredential, CredentialLabel, CredentialUnused,
+	CleartextCredential, CredentialLabel, CredentialUnused, CredentialHeader, CredentialMismatch,
 }
 
 // Finding is one thing lint found.
@@ -176,6 +180,7 @@ func newLinter(set *policyfile.Set) *linter {
 func (l *linter) validate() []*policyfile.Document {
 	var ok []*policyfile.Document
 	for _, d := range l.set.Documents {
+		l.headerChecks(d)
 		if len(d.Invalid) > 0 {
 			for _, e := range d.Invalid {
 				l.add(Schema, d, e.Field, "%s", e.Message)
@@ -323,6 +328,9 @@ func (l *linter) pair(a, b *policyfile.Document, witness map[string]string) {
 			if other != rej.Policy {
 				with = "with " + other.String()
 			}
+			if c.Credentials && l.credentialMismatch(d, c, sandbox) {
+				continue
+			}
 			l.add(Conflict, d, "", "conflicts %s for %s: %s; both are rejected for those Sandboxes and deny the hosts they name", with, sandbox, c)
 		}
 	}
@@ -455,7 +463,9 @@ func (l *linter) slotChecks(a, b *policyfile.Document, sandbox string) {
 			}
 		}
 	}
-	mode := func(d *policyfile.Document) bool { return d.Policy.Spec.EnforcementMode == v1alpha1.EnforcementModeAudit }
+	mode := func(d *policyfile.Document) bool {
+		return d.Policy.Spec.EnforcementMode == v1alpha1.EnforcementModeAudit
+	}
 	ref := func(e ent) string {
 		return fmt.Sprintf("%s rules[%d].%s %s:%d", e.d.Ref(), e.idx, e.r.kind, e.host, e.port)
 	}
@@ -520,4 +530,28 @@ func hostList(hs []policy.HostPattern) string {
 		out[i] = h.String()
 	}
 	return strings.Join(out, ", ")
+}
+
+// credentialMismatch reports conflict c as D50's case when some of its rules
+// have a credential and others none, and says so.
+func (l *linter) credentialMismatch(d *policyfile.Document, c policy.Conflict, sandbox string) bool {
+	var with, without []policy.RuleRef
+	for _, r := range c.Rules {
+		doc := l.set.Document(r.Policy)
+		if doc == nil || r.Index >= len(doc.Policy.Spec.Rules) {
+			return false
+		}
+		if ruleInfos(doc.Policy)[r.Index].cred != nil {
+			with = append(with, r)
+		} else {
+			without = append(without, r)
+		}
+	}
+	if len(with) == 0 || len(without) == 0 {
+		return false
+	}
+	short := func(r policy.RuleRef) string { return fmt.Sprintf("%s rules[%d].%s", r.Policy, r.Index, r.Kind) }
+	l.add(CredentialMismatch, d, "", "%s:%d for %s: credential on rule %s, none on rule %s; both policies are rejected for those Sandboxes and deny the hosts they name. Fix: put the same credential on rule %s as well, or exclude those Sandboxes from the selector of %s with a NotIn expression (D50)",
+		c.Host, c.Port, sandbox, short(with[0]), short(without[0]), short(without[0]), without[0].Policy)
+	return true
 }

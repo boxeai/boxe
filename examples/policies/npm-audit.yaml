@@ -1,0 +1,21 @@
+# Trying out routes in Audit before enforcing them: Sandboxes labelled
+# boxe.dev/profile: web may fetch the npm packages listed; any other request
+# to registry.npmjs.org is still forwarded, and logged as would-deny with
+# its reason. Hosts not named here stay denied: Audit never opens a host.
+# Tests: npm-audit.tests.yaml, including the decisions after switching to
+# Enforce (asEnforce).
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata:
+  name: npm-audit
+  namespace: research
+spec:
+  sandboxSelector:
+    matchLabels: {boxe.dev/profile: web}
+  enforcementMode: Audit
+  rules:
+  - https:
+      hosts: [registry.npmjs.org]
+      routes:
+      - methods: [GET, HEAD]
+        paths: [/react, /react/**, /@types/react, /@types/react/**]

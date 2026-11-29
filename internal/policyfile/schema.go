@@ -53,6 +53,11 @@ var loadChecker = sync.OnceValues(func() (*checker, error) {
 		return nil, fmt.Errorf("embedded CRD: %w", err)
 	}
 	var props *apiextensions.JSONSchemaProps
+	// The internal type hoists a schema shared by every version to
+	// Spec.Validation.
+	if internal.Spec.Validation != nil {
+		props = internal.Spec.Validation.OpenAPIV3Schema
+	}
 	for _, v := range internal.Spec.Versions {
 		if v.Name == v1alpha1.GroupVersion.Version && v.Schema != nil {
 			props = v.Schema.OpenAPIV3Schema
