@@ -1,10 +1,10 @@
 # Ingress delivery
 
-The connection from the Ingress Gateway to `boxe-node` on a Sandbox's node, and from there to the Sandbox's port: one mTLS HTTP/2 CONNECT stream per Caller connection, authenticated by the gateway's component certificate. It is the only way a new connection reaches a Sandbox ([node listeners](node-listeners.md#ingress-delivery-mark)).
+The connection from the Ingress Gateway to `boxe-node` on a Sandbox's node, and from there to the Sandbox's port: one mTLS HTTP/2 CONNECT stream per forwarded Caller request (P4.4; see [ingress gateway](ingress-gateway.md)), authenticated by the gateway's component certificate. It is the only way a new connection reaches a Sandbox ([node listeners](node-listeners.md#ingress-delivery-mark)).
 
 | Side | Who | Role |
 |---|---|---|
-| Client | `boxe-ingress` (P4.4): Envoy, after the `ext_proc` in ingress mode allowed the Caller | Opens a CONNECT naming the target Sandbox and port, on the node the Sandbox's pod runs on |
+| Client | `boxe-ingress` (P4.4): Envoy, after its `ext_proc` (`boxe-ingress-extproc run`) allowed the Caller | Opens a CONNECT naming the target Sandbox and port, on the node the Sandbox's pod runs on |
 | Server | Ingress delivery in `boxe-node` (P4.3, `internal/delivery`) | Verifies the gateway and the target against its own node's live objects, dials the pod's port from a marked socket, splices the stream |
 
 The gateway decides who may reach what (architecture section 8); the node decides only whether the named Sandbox is a live, bound Sandbox on this node and the port one it declares. The node never reads the bytes inside the stream, so Caller identity headers and everything else of the Caller's protocol are the gateway's business.
@@ -14,8 +14,8 @@ The gateway decides who may reach what (architecture section 8); the node decide
 The same shape as the [tunnel to the egress gateway](tunnel-to-gateway.md), in the other direction, for the same reasons:
 
 - **Any TCP protocol.** A CONNECT stream carries bytes, so HTTP/1.1, HTTP/2, server-sent events, WebSocket upgrades (P4.6) and anything else the Guest serves pass unchanged; the node needs no HTTP parser and has nothing to strip or rewrite.
-- **One connection, many streams.** The gateway keeps a few long-lived mTLS connections per node and multiplexes Caller connections on them, with per-stream flow control; each stream is its own decision.
-- **Envoy can be the client with no code.** `tcp_proxy` with `tunneling_config` sends a classic CONNECT with `hostname` and `headers_to_add`, both formatter strings that can take the `ext_proc`'s dynamic metadata, so P4.4's routing decision becomes the request below. (P4.4 confirms this on the pinned Envoy.)
+- **One connection, many streams.** The gateway keeps a few long-lived mTLS connections per node and multiplexes forwarded requests on them, with per-stream flow control; each stream is its own decision.
+- **Envoy can be the client with no code.** `tcp_proxy` with `tunneling_config` sends a classic CONNECT with `hostname` and `headers_to_add`, both formatter strings that can take the `ext_proc`'s dynamic metadata, so P4.4's routing decision becomes the request below. Confirmed on Envoy v1.39.5 (P4.4): the HTTP connection manager routes an allowed request to an internal listener whose `tcp_proxy` (`tunneling_config` with `propagate_response_headers`) opens the CONNECT; the node's address comes from the `ext_proc` as `envoy.upstream.dynamic_host` through a dynamic forward proxy cluster, and the node is verified by its exact SPIFFE ID. The response headers, `boxe-delivery-id` included, are readable in that `tcp_proxy`'s access log as `%FILTER_STATE(envoy.tcp_proxy.propagate_response_headers:TYPED)%`.
 - **Identity on the request, not the connection.** The target is named per stream, so one gateway connection serves every Sandbox on the node, and nothing about one stream can leak into another.
 
 An HTTP reverse proxy on the node was rejected (it would parse and could rewrite Caller traffic, and needs special cases for upgrades and streaming); a per-Sandbox port on the node was rejected (it repeats the Tunnel's port allocation for no gain and still needs the identity check).
@@ -37,7 +37,7 @@ Until `boxe-node` has loaded its own component certificate every handshake fails
 
 ## The CONNECT request
 
-One HTTP/2 request per Caller connection:
+One HTTP/2 request per forwarded Caller request. The gateway sends exactly one HTTP/1.1 request inside it (its internal connection carries one request and is keyed by the request ID), so a stream never carries a second request or a second Caller:
 
 | Field | Value |
 |---|---|
@@ -69,19 +69,19 @@ In this order; the first failure decides. Step 1 is the handshake; the rest run 
 | 11 | The port is declared as a TCP `containerPort` of one of the pod's containers (`spec.containers[].ports`; init and ephemeral containers do not count) | `403`, `port_not_exposed` |
 | 12 | A TCP connection to the registration's pod IP and the port, from a socket with `SO_MARK` `0x0b0e`, opens within 10 seconds | `502`, `sandbox_unreachable` |
 
-Step 11 is a decision of P4.3 (see the [P4.3 finding](../findings/P4.3.md)): the pod template is written by whoever may create Sandboxes or SandboxTemplates, never by a claimer, so a claim cannot open a port. The gateway's own "unknown port" check (P4.4) should use the same definition so that the two agree.
+Step 11 is a decision of P4.3 (see the [P4.3 finding](../findings/P4.3.md)): the pod template is written by whoever may create Sandboxes or SandboxTemplates, never by a claimer, so a claim cannot open a port. The gateway's own "unknown port" check (P4.4) uses the same function, `sandboxport.Exposes` (D26), so the two agree.
 
 Only after step 12 does the node answer. A Sandbox whose registration goes, or changes its pod IP or identity, between the checks and the dial is refused with `sandbox_not_registered` and the new connection reset.
 
 ### Refusal responses
 
-A refusal is a final response on the stream: the status above, header `boxe-deny-reason: <reason>`, header `boxe-delivery-id: <id>`, an empty body, then end of stream. No connection to the Sandbox is attempted except at step 12. Each refusal emits one [decision event](decision-event.md) (stage `delivery`). The gateway does not retry a refusal on the node; it answers its Caller (P4.4 maps the node's refusals to its own responses).
+A refusal is a final response on the stream: the status above, header `boxe-deny-reason: <reason>`, header `boxe-delivery-id: <id>`, an empty body, then end of stream. No connection to the Sandbox is attempted except at step 12. Each refusal emits one [decision event](decision-event.md) (stage `delivery`). The gateway does not retry a refusal on the node (`max_connect_attempts: 1`); it answers its Caller `502` with `boxe-deny-reason: delivery_failed` for every refusal and for a node it cannot reach, and records the node's status and `delivery_id` in its own event.
 
 ### Success
 
 `:status 200` with `boxe-delivery-id`, no body framing; from then on DATA frames carry the bytes between the Caller and the Guest. The node emits one decision event (`delivery_accepted`) when it answers.
 
-The Guest sees a TCP connection from the node's address. It learns who the Caller is only from what the gateway puts inside the stream (P4.4's verified-Caller header).
+The Guest sees a TCP connection from the node's address. It learns who the Caller is only from what the gateway puts inside the stream: the `boxe-caller` header ([ingress gateway](ingress-gateway.md#what-the-guest-receives)).
 
 ## Stream ends
 
@@ -94,7 +94,7 @@ The Guest sees a TCP connection from the node's address. It learns who the Calle
 | Registration removed (Sandbox deleted, pod gone, identity lost) or replaced with another pod IP or identity | Every connection delivered under it is reset, both sides |
 | `boxe-node` stops | Every delivered connection is reset |
 
-There is no idle limit on a stream at the node: the gateway's stream idle timeout bounds it (P4.4), as the egress gateway's bounds tunnels.
+There is no idle limit on a stream at the node (D27). The Ingress Gateway owns the one idle limit: **3600 s** with no bytes in either direction, set explicitly on both of its legs, the Caller-facing `stream_idle_timeout` and the delivery leg's `tcp_proxy` `idle_timeout` (`deploy/boxe/boxe-ingress.yaml`, per install; change both together). Past it the gateway resets the stream, which the node sees as `RST_STREAM` and turns into a TCP reset towards the Guest. `boxe-node` reports the streams it holds open as the gauge `boxe_ingress_delivery_open_streams` on its `/metrics`.
 
 ## Decision events
 

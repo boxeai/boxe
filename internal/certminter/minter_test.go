@@ -72,3 +72,13 @@ func TestMintRefuses(t *testing.T) {
 		t.Error("minted without a CA")
 	}
 }
+
+func TestMintAllow(t *testing.T) {
+	m := &Minter{Pool: fixedPool{newPool(t)}, Allow: func(n string) bool { return n == "ok.example.com" }}
+	if _, err := m.Mint("ok.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Mint("other.example.com"); !errors.Is(err, ErrNameRefused) {
+		t.Fatalf("not refused: %v", err)
+	}
+}
