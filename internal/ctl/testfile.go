@@ -64,7 +64,8 @@ type expectation struct {
 	Template string `json:"template,omitempty"`
 	Mode     string `json:"mode,omitempty"`
 	// Credential is the Secret reference injected, "namespace/name[key]" or
-	// "name[key]", or "none" for no credential.
+	// "name[key]"; for awsSigV4, "awsSigV4 role <arn>" or "awsSigV4
+	// namespace/name"; or "none" for no credential.
 	Credential string `json:"credential,omitempty"`
 }
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	listenerv3 "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/samueltorres/boxe/internal/policy"
 )
@@ -32,6 +33,11 @@ type Tables struct {
 	// using it. Retain is how long a compiled policy stays known by key.
 	Recent, Retain time.Duration
 	Now            func() time.Time
+	// BodyLimit, when set, replaces the template's
+	// per_connection_buffer_limit_bytes: the cap on a body Envoy buffers
+	// for SigV4 signing (Server.SigV4BodyLimit must equal it). Fixed for
+	// the process's life, so it never changes a pushed listener.
+	BodyLimit uint32
 
 	mu       sync.Mutex
 	live     map[string]Table
@@ -216,6 +222,9 @@ func (t *Tables) rebuildLocked() {
 		tables = append(tables, all[k])
 	}
 	l, err := BuildListener(tables)
+	if err == nil && t.BodyLimit > 0 {
+		l.PerConnectionBufferLimitBytes = wrapperspb.UInt32(t.BodyLimit)
+	}
 	if err != nil {
 		// The template is checked at startup and the tables are generated,
 		// so this is a bug; keep the last good snapshot (new keys then

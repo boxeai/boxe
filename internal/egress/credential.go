@@ -48,20 +48,31 @@ const MaxRequestHeaderBytes = 60 * 1024
 
 // Credentials turns a rule's secret reference and the Sandbox's SPIFFE ID
 // into a credential value. Each reference kind goes to its own provider
-// (D15): today only Secret keys, served by boxe-credprovider-k8s. A refusal
+// (D15): Secret keys to boxe-credprovider-k8s (Fetch), AWS roles and static
+// AWS keys to boxe-credprovider-aws (FetchAWS, P3.4, D34). A refusal
 // is a gRPC status as docs/contracts/credential-provider.md describes, read
 // with credprovider.HTTPStatus and credprovider.Reason. A value is never
 // cached (D12): each injected request is one call, so a rotated, deleted or
 // unlabelled Secret takes effect on the next request.
 type Credentials interface {
 	Fetch(ctx context.Context, ref policy.SecretRef, sandboxSPIFFEID string) ([]byte, error)
+	// FetchAWS returns AWS credentials for the Sandbox. The gateway may
+	// cache role credentials (AWSCache); the provider's answer is never
+	// logged.
+	FetchAWS(ctx context.Context, r AWSRequest) (AWSCredentials, error)
 }
 
-// ProviderCredentials calls boxe-credprovider-k8s over gRPC.
+// ProviderCredentials calls boxe-credprovider-k8s and boxe-credprovider-aws
+// over gRPC. A nil client refuses its kind with 503 (PROVIDER_NOT_CONFIGURED).
 type ProviderCredentials struct {
 	SecretKeys credproviderv1.CredentialProviderServiceClient
-	// Timeout bounds each call (default CredentialTimeout).
+	// Timeout bounds each FetchCredential call (default CredentialTimeout).
 	Timeout time.Duration
+	// AWS is boxe-credprovider-aws.
+	AWS credproviderv1.CredentialProviderServiceClient
+	// AWSTimeout bounds each FetchAWSCredentials call (default
+	// AWSCredentialTimeout).
+	AWSTimeout time.Duration
 }
 
 // Fetch implements Credentials.

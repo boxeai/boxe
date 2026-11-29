@@ -23,8 +23,9 @@
 //   - a static-key reference in the Sandbox's own namespace is served, and
 //     GetCallerIdentity with it names the static user; one in another
 //     namespace is refused before any read;
-//   - a caller with another component identity is refused as not the
-//     Egress Gateway;
+//   - a Team pod without the client label cannot reach the provider (its
+//     NetworkPolicy, D55); a labelled boxe-system pod with another component
+//     identity is refused as not the Egress Gateway (the RPC check);
 //   - awp-a deleted and re-created (same name and SPIFFE ID, new UID) gets
 //     new credentials, never its predecessor's cached ones;
 //   - the provider's log holds no credential and no token.
@@ -64,6 +65,7 @@ const (
 	awpSimNS     = "boxe-e2e-awsp-sim"
 	awpInstallNS = "boxe-system"
 	awpGateway   = "boxe-e2e-awsp-gateway"
+	awpIntruder  = "boxe-e2e-awsp-intruder"
 	awpProvider  = "boxe-credprovider-aws"
 	awpSimHost   = "floci." + awpSimNS + ".svc"
 	awpEndpoint  = "https://" + awpSimHost
@@ -236,7 +238,8 @@ func TestAWSProvider(t *testing.T) {
 		if os.Getenv("BOXE_E2E_KEEP") != "" {
 			return
 		}
-		_, _ = awpTry("kubectl", "--context", awpCtx, "-n", awpInstallNS, "delete", "pod", awpGateway, "--ignore-not-found", "--wait=false")
+		_, _ = awpTry("kubectl", "--context", awpCtx, "-n", awpInstallNS, "delete", "pod", awpGateway, awpIntruder, "--ignore-not-found", "--wait=false")
+		_, _ = awpTry("kubectl", "--context", awpCtx, "-n", awpInstallNS, "delete", "serviceaccount", awpIntruder, "--ignore-not-found")
 		_, _ = awpTry("kubectl", "--context", awpCtx, "-n", awpInstallNS, "delete", "configmap", "awp-sim-ca", "--ignore-not-found")
 		_, _ = awpTry("kubectl", "--context", awpCtx, "replace", "-f", "deploy/boxe/boxe-credprovider-aws.yaml")
 		_, _ = awpTry("kubectl", "--context", awpCtx, "delete", "namespace", awpNS, awpOtherNS, awpSimNS, "--ignore-not-found", "--wait=false")
@@ -285,6 +288,7 @@ data:
 	awpKubectl(t, "-n", awpSimNS, "rollout", "status", "deploy/floci", "--timeout=300s")
 	awpKubectl(t, "-n", awpInstallNS, "wait", "pod/"+awpGateway, "--for=condition=Ready", "--timeout=120s")
 	awpKubectl(t, "-n", awpNS, "wait", "pod/intruder", "--for=condition=Ready", "--timeout=120s")
+	awpKubectl(t, "-n", awpInstallNS, "wait", "pod/"+awpIntruder, "--for=condition=Ready", "--timeout=120s")
 
 	// Simulator setup, from the gateway stand-in (which has the CA).
 	var setup struct {
@@ -392,10 +396,16 @@ stringData: {AWS_ACCESS_KEY_ID: %q, AWS_SECRET_ACCESS_KEY: %q}
 		r = gw("--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--secret-namespace="+awpOtherNS, "--secret-name=awp-s3")
 		awpRefused(t, r, "PermissionDenied", "NAMESPACE_MISMATCH", 403)
 	})
-	t.Run("a caller that is not the Egress Gateway", func(t *testing.T) {
+	t.Run("NetworkPolicy: an unlabelled Team pod cannot connect", func(t *testing.T) {
 		r := awpFetch(t, awpNS, "intruder", "--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--role-arn="+setup.RoleARN)
+		if r.OK || r.Reason != "" || r.Domain != "" || (r.Code != "Unavailable" && r.Code != "DeadlineExceeded") {
+			t.Fatalf("want a connection failure with no provider answer, got %+v", r)
+		}
+	})
+	t.Run("RPC: a labelled pod that is not the Egress Gateway", func(t *testing.T) {
+		r := awpFetch(t, awpInstallNS, awpIntruder, "--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--role-arn="+setup.RoleARN)
 		awpRefused(t, r, "Unauthenticated", "CALLER_NOT_EGRESS_GATEWAY", 503)
-		r = awpFetch(t, awpNS, "intruder", "--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--secret-namespace="+awpNS, "--secret-name=awp-s3")
+		r = awpFetch(t, awpInstallNS, awpIntruder, "--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--secret-namespace="+awpNS, "--secret-name=awp-s3")
 		awpRefused(t, r, "Unauthenticated", "CALLER_NOT_EGRESS_GATEWAY", 503)
 	})
 

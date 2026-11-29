@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/samueltorres/boxe/internal/credprovider"
 	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
+	"github.com/samueltorres/boxe/internal/sigv4"
 )
 
 // MetadataNamespace is the dynamic-metadata namespace Envoy accepts from the
@@ -55,6 +58,13 @@ type Server struct {
 	Credentials Credentials
 	// CredentialMetrics counts credential fetches by result.
 	CredentialMetrics *CredentialMetrics
+	// AWSCache holds role credentials between requests (P3.4); nil caches
+	// nothing.
+	AWSCache *AWSCache
+	// SigV4BodyLimit caps a body buffered for signing (default
+	// DefaultSigV4BodyLimit). It must equal the inner listener's
+	// per_connection_buffer_limit_bytes (Tables.BodyLimit).
+	SigV4BodyLimit int
 }
 
 func (s *Server) now() time.Time {
@@ -64,9 +74,16 @@ func (s *Server) now() time.Time {
 	return time.Now()
 }
 
-// Process answers the request headers and nothing else: every processing
-// mode but request headers is off.
+// Process answers the request headers, and the buffered body of an
+// awsSigV4 request whose headers asked for it (mode override): every other
+// processing mode is off.
 func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error {
+	var pending *pendingSign
+	defer func() {
+		if pending != nil {
+			s.abandoned(pending)
+		}
+	}()
 	for {
 		req, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
@@ -75,13 +92,26 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 		if err != nil {
 			return err
 		}
-		h, ok := req.GetRequest().(*extprocv3.ProcessingRequest_RequestHeaders)
-		if !ok {
-			// Not configured; answering anything but headers would be a bug
-			// in the Envoy config. Fail the stream so Envoy denies.
+		var resp *extprocv3.ProcessingResponse
+		switch r := req.GetRequest().(type) {
+		case *extprocv3.ProcessingRequest_RequestHeaders:
+			if pending != nil {
+				return errors.New("request headers while a body is pending")
+			}
+			h := r.RequestHeaders
+			resp, pending = s.handleHeaders(stream.Context(), attributes(req), headerMap(h), headerStatsOf(h), headerList(h), h.GetEndOfStream())
+		case *extprocv3.ProcessingRequest_RequestBody:
+			if pending == nil {
+				// Asked for by no headers response: a bug in the Envoy
+				// config. Fail the stream so Envoy denies.
+				return errors.New("unexpected ext_proc body message")
+			}
+			resp, pending = s.signBody(stream.Context(), pending, r.RequestBody), nil
+		default:
+			// Not configured; answering anything else would be a bug in the
+			// Envoy config. Fail the stream so Envoy denies.
 			return errors.New("unexpected ext_proc message")
 		}
-		resp := s.handleHeaders(stream.Context(), attributes(req), headerMap(h.RequestHeaders), headerStatsOf(h.RequestHeaders))
 		if err := stream.Send(resp); err != nil {
 			return err
 		}
@@ -98,48 +128,69 @@ type headerStats struct {
 	// bytes is the sum of every name's and value's length, as Envoy counts
 	// against max_request_headers_kb.
 	bytes int
+	// contentLen is the (first) Content-Length value.
+	contentLen string
 }
 
-func (st *headerStats) add(name string, valueLen int) {
+func (st *headerStats) add(name, value string) {
 	if st.count == nil {
 		st.count, st.valueBytes = map[string]int{}, map[string]int{}
 	}
 	name = strings.ToLower(name)
+	if name == "content-length" && st.count[name] == 0 {
+		st.contentLen = value
+	}
 	st.count[name]++
-	st.valueBytes[name] += valueLen
-	st.bytes += len(name) + valueLen
+	st.valueBytes[name] += len(value)
+	st.bytes += len(name) + len(value)
+}
+
+func headerValue(kv *corev3.HeaderValue) string {
+	if len(kv.GetRawValue()) > 0 {
+		return string(kv.GetRawValue())
+	}
+	return kv.GetValue()
 }
 
 func headerStatsOf(h *extprocv3.HttpHeaders) headerStats {
 	var st headerStats
 	for _, kv := range h.GetHeaders().GetHeaders() {
-		v := len(kv.GetValue())
-		if len(kv.GetRawValue()) > 0 {
-			v = len(kv.GetRawValue())
-		}
-		st.add(kv.GetKey(), v)
+		st.add(kv.GetKey(), headerValue(kv))
 	}
 	return st
 }
 
-// handle is handleHeaders for headers that each occur once.
-func (s *Server) handle(ctx context.Context, attrs map[string]string, hdrs map[string]string) *extprocv3.ProcessingResponse {
-	var st headerStats
-	for k, v := range hdrs {
-		st.add(k, len(v))
+// headerList is every header field in the order received, repeats kept.
+func headerList(h *extprocv3.HttpHeaders) []sigv4.Header {
+	var out []sigv4.Header
+	for _, kv := range h.GetHeaders().GetHeaders() {
+		out = append(out, sigv4.Header{Name: strings.ToLower(kv.GetKey()), Value: headerValue(kv)})
 	}
-	return s.handleHeaders(ctx, attrs, hdrs, st)
+	return out
 }
 
-func (s *Server) handleHeaders(ctx context.Context, attrs map[string]string, hdrs map[string]string, st headerStats) *extprocv3.ProcessingResponse {
+// handle is handleHeaders for headers that each occur once, sorted by
+// name, with a body to follow.
+func (s *Server) handle(ctx context.Context, attrs map[string]string, hdrs map[string]string) *extprocv3.ProcessingResponse {
+	var st headerStats
+	var list []sigv4.Header
+	for _, k := range slices.Sorted(maps.Keys(hdrs)) {
+		st.add(k, hdrs[k])
+		list = append(list, sigv4.Header{Name: k, Value: hdrs[k]})
+	}
+	resp, _ := s.handleHeaders(ctx, attrs, hdrs, st, list, false)
+	return resp
+}
+
+func (s *Server) handleHeaders(ctx context.Context, attrs map[string]string, hdrs map[string]string, st headerStats, list []sigv4.Header, eos bool) (*extprocv3.ProcessingResponse, *pendingSign) {
 	switch chain := attrs["xds.filter_chain_name"]; chain {
 	case ChainConnect:
-		return s.connect(ctx, attrs, hdrs)
+		return s.connect(ctx, attrs, hdrs), nil
 	case ChainMITM, ChainCleartext:
-		return s.request(ctx, chain, attrs, hdrs, st)
+		return s.request(ctx, chain, attrs, hdrs, st, list, eos)
 	default:
 		s.Log.Error("ext_proc called from an unknown filter chain; refusing", "chain", chain)
-		return refuse(403, ReasonRequestMalformed)
+		return refuse(403, ReasonRequestMalformed), nil
 	}
 }
 
@@ -205,7 +256,7 @@ func (s *Server) connect(ctx context.Context, attrs, hdrs map[string]string) *ex
 // request decides one HTTP request inside an inspected TLS connection
 // (ChainMITM) or a cleartext one: its Host against the policy and, for TLS,
 // against the server name.
-func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[string]string, st headerStats) *extprocv3.ProcessingResponse {
+func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[string]string, st headerStats, list []sigv4.Header, eos bool) (*extprocv3.ProcessingResponse, *pendingSign) {
 	tls := chain == ChainMITM
 	ev := s.Events.newEvent(StageRequest, "deny", ReasonRequestMalformed)
 	ev.TunnelID = attrs["filter_state['dev.boxe.tunnel_id']"]
@@ -244,12 +295,12 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 	norm := strings.ToLower(strings.TrimSuffix(host, "."))
 	ev.Destination.Host = guestName(norm)
 	if method == "" || method == "CONNECT" || host == "" || !portOK {
-		return deny(ReasonRequestMalformed)
+		return deny(ReasonRequestMalformed), nil
 	}
 	pol, err := s.policyOf(ev.Sandbox, attrs["filter_state['dev.boxe.identity']"])
 	if err != nil {
 		s.Log.Info("request refused: policy unknown", "err", err, "tunnel_id", ev.TunnelID)
-		return deny(ReasonPolicyUnknown)
+		return deny(ReasonPolicyUnknown), nil
 	}
 	leg := policy.LegCleartext
 	if tls {
@@ -259,19 +310,19 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 	ev.Verdict = d.Verdict.String()
 	ev.setMode(d.Audit)
 	if tls && norm != strings.TrimSuffix(sni, ".") {
-		return deny(ReasonHostSNIMismatch)
+		return deny(ReasonHostSNIMismatch), nil
 	}
 	switch {
 	case d.Verdict == policy.Inspect:
 	case d.Reason == policy.ReasonPolicyRejected:
 		ev.setRule(d.Rule, true)
-		return deny(ReasonPolicyRejected)
+		return deny(ReasonPolicyRejected), nil
 	case d.Reason == policy.ReasonInvalidHost || d.Reason == policy.ReasonNoServerName:
-		return deny(ReasonRequestMalformed)
+		return deny(ReasonRequestMalformed), nil
 	default:
 		// No rule, or the host is now a passthrough host: either way no
 		// rule lets this request be inspected.
-		return deny(ReasonNotCovered)
+		return deny(ReasonNotCovered), nil
 	}
 	// The host is inspected; its rules' routes decide the request. The
 	// event keeps the host verdict (Inspect) and names, on a route denial,
@@ -291,42 +342,60 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 		}
 		ev.setRule(rd.Rule, false)
 		s.Events.Emit(ev)
-		return forwardAudited(norm)
+		return forwardAudited(norm), nil
 	case rd.WouldDeny:
 		// Any other would-deny shape is a bug in the engine: deny.
 		s.Log.Error("request decision is an unexpected would-deny; refusing", "reason", rd.Reason, "tunnel_id", ev.TunnelID)
-		return deny(ReasonNotCovered)
+		return deny(ReasonNotCovered), nil
 	case rd.Verdict == policy.Inspect:
 	case rd.Reason == policy.ReasonPathNotCanonical:
 		ev.setRule(rd.Rule, false)
-		return deny(ReasonPathNotCanonical)
+		return deny(ReasonPathNotCanonical), nil
 	case rd.Reason == policy.ReasonNoMatchingRoute:
 		ev.setRule(rd.Rule, false)
-		return deny(ReasonRouteNotMatched)
+		return deny(ReasonRouteNotMatched), nil
 	default:
 		// Decide said Inspect and DecideRequest disagrees on the host,
 		// which one immutable Policy cannot do: deny.
 		s.Log.Error("request decision disagrees with the host decision; refusing", "reason", rd.Reason, "tunnel_id", ev.TunnelID)
-		return deny(ReasonNotCovered)
+		return deny(ReasonNotCovered), nil
 	}
 	ev.setRule(rd.Rule, false)
 	mutation := &extprocv3.HeaderMutation{RemoveHeaders: []string{"x-request-id"}}
+	var pending *pendingSign
 	// The credential of the rule that allowed the request (D19, D20), only
 	// now that it is allowed.
 	if c := rd.Credential; c != nil && !rd.WouldDeny {
-		ev.Credential = &EventCredential{Type: "header", Header: c.Header,
-			SecretRef: &EventSecretRef{Namespace: c.Secret.Namespace, Name: c.Secret.Name, Key: c.Secret.Key}}
-		set, status, reason := s.credential(ctx, c, ev, st)
-		if status != 0 {
-			return denyStatus(status, reason)
-		}
-		if set != nil {
-			mutation.SetHeaders = []*corev3.HeaderValueOption{set}
+		switch c.Type {
+		case policy.CredentialAWSSigV4:
+			ev.Credential = &EventCredential{Type: c.Type.String(), SecretRef: &EventSecretRef{RoleARN: c.RoleARN}}
+			if c.RoleARN == "" {
+				ev.Credential.SecretRef = &EventSecretRef{Namespace: c.Secret.Namespace, Name: c.Secret.Name}
+			}
+			// Signing is the last mutation: the signature covers the
+			// request as it leaves, with x-request-id (the only other
+			// change) already gone.
+			m, p, status, reason := s.awsSigV4(ctx, c, ev, sigv4Request(hdrs, list), eos, st)
+			if status != 0 {
+				return denyStatus(status, reason), nil
+			}
+			if m != nil {
+				signMutation(m, mutation)
+			}
+			pending = p
+		default:
+			ev.Credential = &EventCredential{Type: c.Type.String(), Header: c.Header,
+				SecretRef: &EventSecretRef{Namespace: c.Secret.Namespace, Name: c.Secret.Name, Key: c.Secret.Key}}
+			set, status, reason := s.credential(ctx, c, ev, st)
+			if status != 0 {
+				return denyStatus(status, reason), nil
+			}
+			if set != nil {
+				mutation.SetHeaders = []*corev3.HeaderValueOption{set}
+			}
 		}
 	}
-	ev.Decision, ev.Reason = "allow", ReasonRuleMatched
-	s.Events.Emit(ev)
-	return &extprocv3.ProcessingResponse{
+	resp := &extprocv3.ProcessingResponse{
 		// The route matches on dev.boxe.egress:host, so it must be
 		// recomputed now that the metadata is set. Envoy clears the route
 		// cache only for a response that mutates headers; removing Envoy's
@@ -340,6 +409,18 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 		}},
 		DynamicMetadata: egressMetadata(map[string]any{"host": norm}),
 	}
+	if pending != nil {
+		// The body is signed when it arrives (signBody), which also writes
+		// the event.
+		resp.ModeOverride = bufferedBodyMode
+		// Fail closed should Envoy not honour the override: the Guest's
+		// signature does not leave with the headers.
+		mutation.RemoveHeaders = append(mutation.RemoveHeaders, "authorization", "x-amz-date", "x-amz-security-token")
+		return resp, pending
+	}
+	ev.Decision, ev.Reason = "allow", ReasonRuleMatched
+	s.Events.Emit(ev)
+	return resp, nil
 }
 
 // credential applies a header credential to an allowed request (P2.4,

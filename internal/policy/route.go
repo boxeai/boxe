@@ -13,6 +13,7 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/pathmatch"
@@ -189,14 +190,6 @@ func (p *Policy) DecideRequest(r Request) Decision {
 		// An Inspect slot always has its rules; fail closed if not.
 		return Decision{Verdict: Deny, Reason: ReasonNoMatchingRoute}
 	}
-	for _, a := range s.alts {
-		if a.routes == nil {
-			// This rule allows the request, so only its own credential
-			// applies (D20; D50 makes every rule of a slot agree anyway).
-			rule := a.rule
-			return Decision{Verdict: Inspect, Reason: ReasonAllowed, Rule: &rule, Credential: a.cred, Audit: s.isAudit}
-		}
-	}
 	first := s.alts[0].rule
 	deny := func(reason Reason, err error) Decision {
 		if s.isAudit {
@@ -205,6 +198,22 @@ func (p *Policy) DecideRequest(r Request) Decision {
 			return Decision{Verdict: Inspect, Reason: reason, Rule: &first, PathError: err, Audit: true, WouldDeny: true}
 		}
 		return Decision{Verdict: Deny, Reason: reason, Rule: &first, PathError: err}
+	}
+	// D59: a credential is never applied to TRACE or CONNECT, whatever its
+	// type: a reflecting upstream would echo it back. D50 makes every rule
+	// of a slot agree on the credential, so the first rule's decides.
+	// DECISION(P3.4): written here, with phase 2's semantics (route denial,
+	// any case, before any provider call), until their D59 change lands.
+	if s.alts[0].cred != nil && (strings.EqualFold(r.Method, "TRACE") || strings.EqualFold(r.Method, "CONNECT")) {
+		return deny(ReasonNoMatchingRoute, nil)
+	}
+	for _, a := range s.alts {
+		if a.routes == nil {
+			// This rule allows the request, so only its own credential
+			// applies (D20; D50 makes every rule of a slot agree anyway).
+			rule := a.rule
+			return Decision{Verdict: Inspect, Reason: ReasonAllowed, Rule: &rule, Credential: a.cred, Audit: s.isAudit}
+		}
 	}
 	path, err := pathmatch.Canonicalize(r.Path)
 	if err != nil {

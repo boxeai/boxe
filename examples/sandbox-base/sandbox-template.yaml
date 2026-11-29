@@ -61,6 +61,20 @@ spec:
         - {name: DENO_CERT, value: /etc/boxe/trust/ca-bundle.pem}
         - {name: GRPC_DEFAULT_SSL_ROOTS_FILE_PATH, value: /etc/boxe/trust/ca-bundle.pem}
         - {name: CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE, value: /etc/boxe/trust/ca-bundle.pem}
+        # AWS (P3.4): Placeholder keys, so AWS SDKs and the CLI sign their
+        # requests; the gateway strips that signature and re-signs with
+        # short-lived credentials for this Sandbox on hosts an awsSigV4 rule
+        # names (aws-egress-policy.yaml). They are not credentials: AWS
+        # refuses them anywhere else. Never test/test (simulators accept it).
+        # Set the region the rules' regional hostnames name: the gateway
+        # checks the Guest's credential scope against the hostname, and the
+        # global S3 endpoint accepts only us-east-1 (D10).
+        - {name: AWS_ACCESS_KEY_ID, value: AKIABOXEPLACEHOLDER}
+        - {name: AWS_SECRET_ACCESS_KEY, value: boxe-placeholder-not-a-secret}
+        - {name: AWS_REGION, value: eu-west-1}
+        - {name: AWS_DEFAULT_REGION, value: eu-west-1}
+        - {name: AWS_STS_REGIONAL_ENDPOINTS, value: regional}
+        - {name: AWS_EC2_METADATA_DISABLED, value: "true"}
         # Kata sizes the VM from the memory limit; it must always be set.
         resources: {limits: {memory: 2Gi}}
         readinessProbe:

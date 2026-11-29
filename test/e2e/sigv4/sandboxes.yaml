@@ -1,0 +1,165 @@
+# P3.4 e2e (test/e2e/sigv4_test.go), namespace boxe-e2e-sigv4: two Kata
+# Guests behind the real Tunnel and boxe-egress, signing with Placeholder
+# keys, against Floci serving the real AWS hostnames (cluster DNS points
+# them at it for the test).
+#
+#   sv-alice  a claimed Sandbox (SPIFFE ID .../sandbox/sv-alice), policy
+#             sv-role: S3 (virtual-hosted and path-style), STS and DynamoDB
+#             in us-east-1, re-signed as role sv-agent, whose trust policy
+#             admits spiffe://boxe.local/ns/boxe-e2e-sigv4/sandbox/*.
+#   sv-bob    a direct Sandbox (.../direct/sv-bob), policy sv-static:
+#             path-style S3 limited by its routes to bucket sv-one, signed
+#             with static keys from Secret sv-static (created by the test);
+#             and STS as role sv-agent, which its SPIFFE ID does not match.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: sv-role, namespace: boxe-e2e-sigv4}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: sv-role}}
+  rules:
+  - https:
+      hosts: ["*.s3.us-east-1.amazonaws.com", s3.us-east-1.amazonaws.com, sts.us-east-1.amazonaws.com, dynamodb.us-east-1.amazonaws.com]
+      credential:
+        awsSigV4: {roleArn: "arn:aws:iam::000000000000:role/sv-agent"}
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: sv-static, namespace: boxe-e2e-sigv4}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: sv-static}}
+  rules:
+  # 0: one bucket, by route.
+  - https:
+      hosts: [s3.us-east-1.amazonaws.com]
+      routes:
+      - methods: [GET, HEAD, PUT, POST, DELETE]
+        paths: [/sv-one, /sv-one/**]
+      credential:
+        awsSigV4: {secretRef: {name: sv-static}}
+  # 1: a role whose trust policy does not admit this Sandbox.
+  - https:
+      hosts: [sts.us-east-1.amazonaws.com]
+      credential:
+        awsSigV4: {roleArn: "arn:aws:iam::000000000000:role/sv-agent"}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: sv-aws-config, namespace: boxe-e2e-sigv4}
+data:
+  # Path-style S3 for sv-bob; the CLI's own settings otherwise.
+  path-style: |
+    [default]
+    s3 =
+      addressing_style = path
+  virtual: |
+    [default]
+    s3 =
+      addressing_style = virtual
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata: {name: sv-guest, namespace: boxe-e2e-sigv4}
+spec:
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    metadata: {labels: {boxe.dev/profile: sv-role}}
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.dev/not-enforcing, operator: Exists}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: c
+        image: boxe/e2e-sv-guest:dev
+        imagePullPolicy: Never
+        env:
+        # Placeholders, as the sample SandboxTemplate sets them; never
+        # test/test, which Floci always accepts.
+        - {name: AWS_ACCESS_KEY_ID, value: AKIABOXEPLACEHOLDER}
+        - {name: AWS_SECRET_ACCESS_KEY, value: boxe-placeholder-not-a-secret}
+        - {name: AWS_REGION, value: us-east-1}
+        - {name: AWS_DEFAULT_REGION, value: us-east-1}
+        - {name: AWS_STS_REGIONAL_ENDPOINTS, value: regional}
+        - {name: AWS_S3_US_EAST_1_REGIONAL_ENDPOINT, value: regional}
+        - {name: AWS_EC2_METADATA_DISABLED, value: "true"}
+        - {name: AWS_CA_BUNDLE, value: /trust/mitm.pem}
+        - {name: AWS_CONFIG_FILE, value: /cfg/virtual}
+        - {name: AWS_MAX_ATTEMPTS, value: "1"}
+        - {name: AWS_PAGER, value: ""}
+        resources: {limits: {memory: 1Gi}}
+        readinessProbe:
+          exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
+          periodSeconds: 2
+        volumeMounts:
+        - {name: trust, mountPath: /trust, readOnly: true}
+        - {name: cfg, mountPath: /cfg, readOnly: true}
+        - {name: work, mountPath: /work}
+      volumes:
+      - name: trust
+        projected:
+          sources:
+          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+      - {name: cfg, configMap: {name: sv-aws-config}}
+      - {name: work, emptyDir: {sizeLimit: 256Mi}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: sv-guest, namespace: boxe-e2e-sigv4}
+spec:
+  replicas: 1
+  sandboxTemplateRef: {name: sv-guest}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: sv-alice, namespace: boxe-e2e-sigv4}
+spec:
+  warmPoolRef: {name: sv-guest}
+---
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: sv-bob, namespace: boxe-e2e-sigv4}
+spec:
+  podTemplate:
+    metadata: {labels: {boxe.dev/profile: sv-static}}
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.dev/not-enforcing, operator: Exists}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: c
+        image: boxe/e2e-sv-guest:dev
+        imagePullPolicy: Never
+        env:
+        - {name: AWS_ACCESS_KEY_ID, value: AKIABOXEPLACEHOLDER}
+        - {name: AWS_SECRET_ACCESS_KEY, value: boxe-placeholder-not-a-secret}
+        - {name: AWS_REGION, value: us-east-1}
+        - {name: AWS_DEFAULT_REGION, value: us-east-1}
+        - {name: AWS_STS_REGIONAL_ENDPOINTS, value: regional}
+        - {name: AWS_S3_US_EAST_1_REGIONAL_ENDPOINT, value: regional}
+        - {name: AWS_EC2_METADATA_DISABLED, value: "true"}
+        - {name: AWS_CA_BUNDLE, value: /trust/mitm.pem}
+        - {name: AWS_CONFIG_FILE, value: /cfg/path-style}
+        - {name: AWS_MAX_ATTEMPTS, value: "1"}
+        - {name: AWS_PAGER, value: ""}
+        resources: {limits: {memory: 1Gi}}
+        readinessProbe:
+          exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
+          periodSeconds: 2
+        volumeMounts:
+        - {name: trust, mountPath: /trust, readOnly: true}
+        - {name: cfg, mountPath: /cfg, readOnly: true}
+      volumes:
+      - name: trust
+        projected:
+          sources:
+          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+      - {name: cfg, configMap: {name: sv-aws-config}}

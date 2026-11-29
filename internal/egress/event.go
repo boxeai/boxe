@@ -44,6 +44,10 @@ const (
 	// P2.4: the allowing rule's credential could not be applied.
 	ReasonCredentialRefused     Reason = "credential_refused"
 	ReasonCredentialUnavailable Reason = "credential_unavailable"
+	// P3.4: an awsSigV4 rule allowed the request, but the gateway cannot
+	// re-sign it faithfully (400), or its body is over the buffer cap (413).
+	ReasonSigV4Invalid Reason = "sigv4_invalid"
+	ReasonBodyTooLarge Reason = "body_too_large"
 )
 
 // Stages.
@@ -141,15 +145,24 @@ type EventCredential struct {
 	// Failure is why it was not applied, on credential_refused and
 	// credential_unavailable: the provider's FailureReason name or one of
 	// the gateway's own (HEADER_REPEATED, HEADER_TOO_LARGE, PROVIDER_ERROR,
-	// PROVIDER_NOT_CONFIGURED).
+	// PROVIDER_NOT_CONFIGURED; for awsSigV4 also SIGV4_*, BODY_TOO_LARGE,
+	// SANDBOX_IDENTITY_MISSING).
 	Failure string `json:"failure,omitempty"`
+	// Body is how an awsSigV4 request's body was handled: "stream" (signed
+	// from the headers) or "buffer" (signed over the buffered body).
+	Body string `json:"body,omitempty"`
+	// Cached: the awsSigV4 credentials came from the gateway's cache, not
+	// a provider call.
+	Cached bool `json:"cached,omitempty"`
 }
 
-// EventSecretRef names a Secret key.
+// EventSecretRef names a Secret key (header), a Secret (awsSigV4 static
+// keys) or a role (awsSigV4).
 type EventSecretRef struct {
-	Namespace string `json:"namespace"`
-	Name      string `json:"name"`
-	Key       string `json:"key"`
+	Namespace string `json:"namespace,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Key       string `json:"key,omitempty"`
+	RoleARN   string `json:"role_arn,omitempty"`
 }
 
 // Events writes the gateway's decision events as JSON lines, one Write per

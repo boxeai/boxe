@@ -149,6 +149,14 @@ Why (Sandbox UID, role) and not the name: a Sandbox deleted and re-created with 
 
 As for `FetchCredential`, except that the `ErrorInfo` metadata is exactly `role_arn` (of an `aws_role` reference), `namespace` and `name` (of an `aws_static_key` reference), each empty when the request had none. A message names the reference, the Sandbox and the STS error code, never a credential or token.
 
+### The gateway's side (P3.4)
+
+- `boxe-extproc` calls only for a request an `awsSigV4` rule allowed and whose signature `internal/sigv4` parsed and checked against the host (a refusal there is 400 `sigv4_invalid`, no call), and, when the body must be buffered, whose `Content-Length` is within the cap (else 413, no call).
+- It dials `--aws-credential-provider` and accepts only `spiffe://<td>/ns/<install-ns>/sa/boxe-credprovider-aws`. `sandbox_spiffe_id`, `sandbox_name` and `sandbox_uid` come from the tunnel's verified Sandbox Certificate (the CONNECT leg's identity, carried in Envoy filter state), never from the request (D35).
+- Deadline `--aws-credential-timeout`, 4.5 s by default: strictly above the provider's 4 s fetch bound (`credprovider.AWSFetchBound`) and at most the 5 s inner `ext_proc` timeout less 500 ms (D53); `boxe-extproc` refuses to start otherwise.
+- Cache: role credentials only, in memory, keyed by (role ARN, Sandbox SPIFFE ID, Sandbox UID), until `expire_time` minus 5 minutes; successes only; a 403 refusal drops the key's entry, and one about the Sandbox (`SANDBOX_NOT_ELIGIBLE`, `SANDBOX_MISMATCH`, `SANDBOX_ID_INVALID`, `SESSION_NAME_INVALID`) every entry of its UID (D38). Static keys are never cached, so a rotated or unlabelled Secret takes effect on the next request. The gateway re-checks served keys (`sigv4.Credentials.Validate`; refused as `VALUE_INVALID`).
+- Refusals map by `HTTPStatus` exactly as for `FetchCredential` (403 `credential_refused`, 503 `credential_unavailable`), with the reason in `credential.failure`. The keys are used only to sign; they appear in no log, event, metric or response to the Guest (the session token goes upstream in `X-Amz-Security-Token`).
+
 ### Configuration
 
 | Flag | Default | Meaning |

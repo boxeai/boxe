@@ -16,7 +16,7 @@ import (
 // +kubebuilder:printcolumn:name="Mode",type=string,JSONPath=`.spec.enforcementMode`
 // +kubebuilder:printcolumn:name="Accepted",type=string,JSONPath=`.status.conditions[?(@.type=="Accepted")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
-// +kubebuilder:metadata:annotations="boxe.samueltorres.github.io/schema-revision=3"
+// +kubebuilder:metadata:annotations="boxe.samueltorres.github.io/schema-revision=4"
 type EgressPolicy struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -86,6 +86,7 @@ type EgressRule struct {
 // cleartext from the gateway to the upstream, so it is accepted only with
 // AllowCleartextCredential set.
 // +kubebuilder:validation:XValidation:rule="!has(self.credential) || (has(self.allowCleartextCredential) && self.allowCleartextCredential)",message="a credential on an http rule crosses cleartext: set allowCleartextCredential: true to accept that"
+// +kubebuilder:validation:XValidation:rule="!has(self.credential) || !has(self.credential.awsSigV4)",message="awsSigV4 is for https rules only"
 type HTTPRule struct {
 	// Hosts the rule allows, as named by the request's Host header.
 	// +required
@@ -223,11 +224,80 @@ type Route struct {
 // Every rule naming the same host pattern and port on a leg, across every
 // policy selecting a Sandbox, must give the same credential, or all none:
 // otherwise every policy involved is rejected and keeps denying its hosts.
-// +kubebuilder:validation:ExactlyOneOf=header
+// A header credential and an awsSigV4 credential are different credentials,
+// so the rules of one host pattern and port never mix them.
+// +kubebuilder:validation:ExactlyOneOf=header;awsSigV4
 type Credential struct {
 	// Header replaces one request header with Prefix plus the secret.
 	// +optional
 	Header *HeaderCredential `json:"header,omitempty"`
+	// AWSSigV4 re-signs the AWS Signature Version 4 requests the rule
+	// allows, which the Guest signed with Placeholder keys, with real
+	// credentials for the Sandbox (https rules only).
+	// +optional
+	AWSSigV4 *AWSSigV4Credential `json:"awsSigV4,omitempty"`
+}
+
+// AWSSigV4Credential re-signs requests with the credentials of an IAM role
+// the Sandbox assumes with its Sandbox Token (RoleARN), or with fixed keys
+// from a Secret (SecretRef, for S3-compatible stores without STS). Exactly
+// one of the two is set.
+//
+// The region and service come from the credential scope of the Guest's own
+// signature and must belong to the hostname: use regional hostnames such as
+// bucket.s3.eu-west-1.amazonaws.com and set AWS_REGION in the Guest. The
+// global S3 endpoint (s3.amazonaws.com) accepts only us-east-1. A host that
+// is not an AWS endpoint (an S3-compatible store, a private DNS name) needs
+// Endpoint. Requests the gateway cannot re-sign faithfully (SigV4A,
+// chunk-signed uploads, presigned URLs, a raw "+" in the query) are refused
+// with 400.
+// +kubebuilder:validation:ExactlyOneOf=roleArn;secretRef
+type AWSSigV4Credential struct {
+	// RoleARN is the IAM role to assume with AssumeRoleWithWebIdentity. Its
+	// trust policy decides which Sandboxes may assume it, by the token's
+	// sub (the Sandbox's SPIFFE ID); the session name is the Sandbox's
+	// identity name.
+	// +optional
+	// +kubebuilder:validation:MaxLength=2048
+	// +kubebuilder:validation:Pattern=`^arn:aws(-[a-z]+)*:iam::[0-9]{12}:role(/[A-Za-z0-9+=,.@_-]+)+$`
+	RoleARN string `json:"roleArn,omitempty"`
+	// SecretRef names a Secret in the policy's own namespace holding the
+	// keys AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. It is served only if
+	// it carries the label boxe.dev/credential: "true", and only to
+	// Sandboxes of that namespace.
+	// +optional
+	SecretRef *SecretRef `json:"secretRef,omitempty"`
+	// Endpoint is the credential scope expected at a host that is not an
+	// AWS endpoint. When set, the Guest's scope must equal it exactly and
+	// the hostname is not checked against AWS's endpoint names.
+	// +optional
+	Endpoint *AWSEndpoint `json:"endpoint,omitempty"`
+}
+
+// SecretRef names a Secret in the policy's own namespace.
+type SecretRef struct {
+	// Name of the Secret.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	Name string `json:"name"`
+}
+
+// AWSEndpoint is a SigV4 credential scope's region and service.
+type AWSEndpoint struct {
+	// Region, for example us-east-1.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[a-z0-9-]+$`
+	Region string `json:"region"`
+	// Service is the signing name, for example s3.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=64
+	// +kubebuilder:validation:Pattern=`^[a-z0-9-]+$`
+	Service string `json:"service"`
 }
 
 // HeaderCredential overwrites the named header with Prefix followed by the
@@ -238,12 +308,14 @@ type HeaderCredential struct {
 	// Name is the header to overwrite, an HTTP field name, matched without
 	// regard to case. Headers that frame or route the request (Host,
 	// Content-Length, Transfer-Encoding, Connection, Upgrade and the like)
-	// and the gateway's own (x-request-id, boxe-*, x-envoy-*) are refused.
+	// and the gateway's own (x-request-id, boxe-*, x-envoy-*) are refused,
+	// and so are the SigV4 headers X-Amz-Date, X-Amz-Security-Token and
+	// X-Amz-Content-Sha256 (Authorization is allowed).
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=256
 	// +kubebuilder:validation:Pattern=`^[!#$%&'*+.^_|~0-9A-Za-z-]+$`
-	// +kubebuilder:validation:XValidation:rule="!(self.lowerAscii() in ['host', 'content-length', 'transfer-encoding', 'connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'te', 'trailer', 'upgrade', 'expect', 'http2-settings', 'x-request-id']) && !self.lowerAscii().startsWith('boxe-') && !self.lowerAscii().startsWith('x-envoy-')",message="this header frames or routes the request, or belongs to the gateway, and cannot carry a credential"
+	// +kubebuilder:validation:XValidation:rule="!(self.lowerAscii() in ['host', 'content-length', 'transfer-encoding', 'connection', 'keep-alive', 'proxy-connection', 'proxy-authorization', 'te', 'trailer', 'upgrade', 'expect', 'http2-settings', 'x-request-id', 'x-amz-date', 'x-amz-security-token', 'x-amz-content-sha256']) && !self.lowerAscii().startsWith('boxe-') && !self.lowerAscii().startsWith('x-envoy-')",message="this header frames or routes the request, or belongs to the gateway, and cannot carry a credential"
 	Name string `json:"name"`
 	// Prefix is written before the secret, for example "Bearer ". Printable
 	// ASCII and spaces only, with no leading space.
