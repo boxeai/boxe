@@ -91,18 +91,18 @@ Since a token cannot be revoked (sandbox-token.md), step 4 is what stops a token
 
 A Guest reaches another Sandbox only through its own Egress Gateway. Code: `internal/policy/ingress.go`, `internal/egress/sandboxtoken.go`, `internal/egress/ingresslimit.go`.
 
-**The rule.** An `https` rule with `credential.sandboxToken: {audience}`:
+**The rule.** An `https` rule with `effects.sandboxToken: {audience}`:
 
 ```yaml
 - https:
     hosts: [8080-b.research.sandboxes.internal, "*.direct.research.sandboxes.internal"]
-    credential: {sandboxToken: {audience: boxe-ingress}}
+    effects: {sandboxToken: {audience: boxe-ingress}}
 ```
 
 - `audience` must equal the install's ingress audience (`--ingress-audience` on `boxe-extproc`, `boxe-controller` and `boxe-node`, equal to this gateway's `--token-audience`, D65); any other value makes the policy `Invalid`.
 - Every host pattern must lie in the ingress domain (`--ingress-domain`, equal to this gateway's): an exact name at least two labels below it, or `*.<parent>` with `<parent>` at least one label below it. A wildcard covers one label, so `*.<ns>.<domain>` reaches claimed Sandboxes only; Direct Sandboxes need `*.direct.<ns>.<domain>` or their exact names (D39).
-- The ingress domain is reserved: any other rule (no credential, another credential, `http`, `tlsPassthrough`) naming a pattern in it is `Invalid`, and `*` never matches a name in it, on any leg and in DNS. So an ingress hostname is reached through a `sandboxToken` rule or not at all, and never by passthrough.
-- `sandboxToken` is a credential like the others: D50 conflicts, Audit (no token on a would-deny request, D43), and D59: TRACE and CONNECT on its slots are refused (`route_not_matched`) before anything is minted. `boxe-sandbox-token` is reserved from header credentials (D52). Widening field: schema revision 5.
+- The ingress domain is reserved: any other rule (no effects, other effects such as a `sandboxJwt`, `http`, `tlsPassthrough`) naming a pattern in it is `Invalid`, and `*` never matches a name in it, on any leg and in DNS. So an ingress hostname is reached through a `sandboxToken` rule or not at all, and never by passthrough.
+- `sandboxToken` is an effect like the others, and never combines with another on one rule (D92): D50 conflicts, Audit (no token on a would-deny request, D43), and D59: TRACE and CONNECT on its slots are refused (`route_not_matched`) before anything is minted. `boxe-sandbox-token` is reserved from header credentials (D52). Widening field: schema revision 5.
 
 **On every request** the Egress Gateway forwards, to every destination and leg, any `boxe-sandbox-token` the Guest sent is removed (the ext_proc's mutation, and again on every route but the ingress one). On a request a `sandboxToken` rule allows, in order:
 

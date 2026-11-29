@@ -115,7 +115,7 @@ How to read one:
 - `sandbox` names the Sandbox: SPIFFE ID, namespace, identity name (the claim), Sandbox and pod UIDs.
 - `policy` and `rule` name the rule that decided (`rule.index` into `spec.rules`, `rule.host` as written). On `route_not_matched` and `path_not_canonical` the rule is the first one covering the host.
 - `mode: Audit` with `would_deny: true` is a request an Audit policy forwarded although no route allowed it; `reason` is what Enforce would have said, and no credential was injected.
-- `credential` is on allowed requests of credential rules: `type`, `secret_ref` (or `role_arn`), `injected`, and on failures `credential.failure` with the provider's or gateway's reason (`SECRET_NOT_ENABLED` for an unlabelled Secret, for example).
+- `credential` is on allowed requests of rules with effects: `type` (`replaceHeaders`, `resignAwsSigV4`, `sandboxToken`), for `replaceHeaders` one entry per header under `credential.headers.<header>` (its `credential_uri` and `provider`, or its `sandboxJwt` `audience`, and whether it was `injected`), for `resignAwsSigV4` the `credential_uri`, then `injected`, and on failures `credential.failure` with the provider's or gateway's reason (`NAMESPACE_NOT_GRANTED` for a namespace the grant table does not grant, `SECRET_NOT_ENABLED` for an unlabelled Secret, `PROVIDER_NOT_REGISTERED` for a URI naming no registered provider).
 - `tunnel_id` joins one tunnel's `connect`, `connection` and `request` events; `delivery_id` joins an `ingress` allow to the node's `delivery` event.
 
 The common reasons when something does not work:
@@ -127,7 +127,8 @@ The common reasons when something does not work:
 | `route_not_matched`, `path_not_canonical` | The host is allowed, the method and path are not | the rule's `routes`; `boxectl explain` |
 | `policy_rejected` | Only rejected (conflicting) policies cover the host | the policies' `Accepted` condition and its message |
 | `policy_unknown` | The gateway cannot determine the policy: everything is denied | the CRD skew guard gauges below, boxe-egress's log |
-| `credential_refused` | The provider refused the Secret (403): missing, unlabelled, bad value | `credential.failure` |
+| `credential_refused` | The provider refused the credential (403): namespace not granted, missing, unlabelled, bad value | `credential.failure`; for `NAMESPACE_NOT_GRANTED`, [the grant table](#granting-a-namespace) |
+| `credential_provider_unknown` | The rule's `credentialUri` names a provider the install has not registered (403, no call) | `credential.headers.<h>.provider`; [registering a provider](#registering-a-third-party-credential-provider) |
 | `credential_unavailable` | The provider was unavailable or timed out (503) | `boxe-credprovider-k8s`, `boxe_credential_fetches_total` |
 | `sigv4_invalid`, `body_too_large` | An AWS request the gateway cannot re-sign, or a body over `--sigv4-body-limit` (1 MiB) | `credential.failure` |
 | `ingress_rate_limited` | The Sandbox opened too many new ingress hostnames (D67) | the caller's behaviour |
@@ -182,7 +183,7 @@ kubectl apply -k deploy/
 
 This order matters because of the CRD skew guard (architecture section 5, decisions D25 and D80):
 
-- **The schema-revision rule.** Some EgressPolicy fields allow more when absent: `routes`, `paths`, `credential`, the selector's `matchLabels`. An API server holding an older CRD silently prunes fields it does not know, so a policy written with `routes` would be stored, and enforced, as one that allows every request. So a field like that is never added to a released API version, and until v1alpha1 is released the EgressPolicy CRD carries the annotation `boxe.samueltorres.github.io/schema-revision` (5 today; `boxectl version` prints the revision it was built against). boxe-extproc reads the CRD and, while its revision is missing, unreadable or lower than its own, decides no policy and denies all egress.
+- **The schema-revision rule.** Some EgressPolicy fields allow more when absent: `routes`, `paths`, `effects`, the selector's `matchLabels`. An API server holding an older CRD silently prunes fields it does not know, so a policy written with `routes` would be stored, and enforced, as one that allows every request. So a field like that is never added to a released API version, and until v1alpha1 is released the EgressPolicy CRD carries the annotation `boxe.samueltorres.github.io/schema-revision` (6 today; `boxectl version` prints the revision it was built against). boxe-extproc reads the CRD and, while its revision is missing, unreadable or lower than its own, decides no policy and denies all egress.
 - **The schema sentinel.** `boxe-system/boxe-schema-sentinel` (an EgressPolicy and an IngressPolicy) sets every such field. boxe-egress trusts an EgressPolicy LIST only if the sentinel in that same response is intact, and relists on every CRD change, so a LIST decoded under an old schema is never trusted. A missing sentinel denies all egress until it is re-applied; it does not heal itself. The kustomization applies the sentinels first; never delete them.
 
 So new components on an old CRD deny all egress until the CRD is updated (fail closed), which is why the CRDs go first. During the upgrade, watch `boxe_egress_policy_crd_schema_outdated` and `boxe_egress_policy_schema_sentinel_invalid` on boxe-controller return to 0.
@@ -200,8 +201,57 @@ Other things to know when upgrading:
 - **Init Jobs.** A changed Job template cannot be applied over the old Job: delete the four init Jobs first (`kubectl -n boxe-system delete job boxe-podcert-init boxe-identity-init boxe-egress-init boxe-ingress-init`). They never overwrite an existing CA or key, so re-running them is safe.
 - **Restarts.** Most configuration is read at start. After applying, `kubectl -n boxe-system rollout restart` the Deployments and DaemonSet whose images or configuration changed, and wait for `rollout status`. boxe-egress keeps open tunnels across a policy change, not across a restart.
 - **The install settings** cannot change in an upgrade: the ConfigMap is immutable. Changing one means deleting and recreating `boxe-install`, restarting every component, and for the trust domain new CAs ([install guide](install.md#1-the-namespace-and-the-install-settings)). That has not been exercised.
+- **Credentials since P5.9 (ADR 0006).** The API changed in place (schema revision 6, D95): every policy's `credential` must be rewritten as `effects` with credential URIs ([policy cookbook](policy-cookbook.md)). An install upgraded from an earlier build also needs a [grant](#granting-a-namespace) for each namespace that used credentials: the old rule (a Sandbox reads its own namespace's labelled Secrets) is gone, and until the grant exists those requests are refused with 403 `credential_refused`, `NAMESPACE_NOT_GRANTED`. `boxe-install` gains the key `credentialProviders`, which `boxe-egress` requires: recreate the ConfigMap (`hack/install-settings.sh` does it when the keys differ). `boxe-credprovider-aws` lost its ClusterRole (static AWS keys moved to `boxe-credprovider-k8s`, D93); `kubectl apply` does not delete it, so delete `clusterrole,clusterrolebinding boxe-credprovider-aws` (the same script does).
 - **agent-sandbox upgrades** must keep propagating a claim's creator stamp to the Sandbox's pod (D3); `TestCreatorStamp`'s propagation check is the test to re-run.
 - **Running Sandboxes** keep the trust bundle and certificates they have; Sandboxes do not need recreating for a boxe upgrade unless the MITM root changed.
+
+## Granting a namespace
+
+The Kubernetes Credential Provider (`k8s.boxe.dev`) serves a Secret to a Sandbox only if its grant table lets the Sandbox's namespace read the Secret's namespace (D91), and only if the Secret carries the label `boxe.dev/credential: "true"` (D11). The table is ConfigMap `boxe-system/boxe-credprovider-k8s-grants`: one data key per Sandbox namespace, whose value is a YAML list of the namespaces it may read.
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: boxe-credprovider-k8s-grants, namespace: boxe-system}
+data:
+  research: |
+    - research
+    - shared-keys
+  billing: "[billing]"
+```
+
+- **Default deny.** Nothing is granted unless listed, not even a Sandbox's own namespace. The install does not create the ConfigMap; while it is absent, nothing is granted. Because the install does not ship it, re-applying `deploy/boxe` never resets your grants.
+- **Grant, change, revoke** one namespace at a time with a merge patch on its key, which leaves every other key alone:
+
+  ```sh
+  kubectl -n boxe-system create configmap boxe-credprovider-k8s-grants 2>/dev/null || true
+  kubectl -n boxe-system patch configmap boxe-credprovider-k8s-grants --type merge -p '{"data":{"research":"[research, shared-keys]"}}'
+  kubectl -n boxe-system patch configmap boxe-credprovider-k8s-grants --type merge -p '{"data":{"research":null}}'   # revoke
+  ```
+
+- **Live.** The provider watches the ConfigMap and applies each change from the next request, without a restart. Each load is logged: `kubectl -n boxe-system logs deploy/boxe-credprovider-k8s | grep 'grant table loaded'` shows the `resource_version` and the grants. Deleting the ConfigMap revokes everything.
+- **Malformed entries grant nothing.** A key that is not a namespace name, or a value that is not a YAML list of namespace names, grants nothing and is logged at error level (`grant table entry refused`); the other entries stay in force.
+- **A grant is per namespace.** It makes every labelled Secret of the granted namespace available to every policy of the grantee. Put organisation-wide keys in a namespace of their own and grant that.
+- **Who can edit.** Only cluster admins: nothing in the install lets anyone else write ConfigMaps in `boxe-system`, and the provider may only read this one. Give Teams no write access to `boxe-system`.
+- A request refused for want of a grant is `403 credential_refused` with `credential.failure` `NAMESPACE_NOT_GRANTED`, before any Secret is read. Static AWS keys (`resignAwsSigV4` with a `k8s.boxe.dev` URI) follow the same table; AWS roles (`aws.boxe.dev`) do not, their trust policy decides.
+
+## Registering a third-party Credential Provider
+
+A Credential Provider for another store (Vault, a cloud secret manager) plugs in with no gateway or API change (D90, D96).
+
+1. **Implement** `boxe.credprovider.v1.CredentialProviderService` ([`credprovider.proto`](../api/proto/boxe/credprovider/v1/credprovider.proto), [contract](contracts/credential-provider.md)): `FetchSecret` for `replaceHeaders` URIs, `FetchAWSCredentials` for `resignAwsSigV4` URIs, or both; refuse the other with `INVALID_ARGUMENT` / `REFERENCE_UNSUPPORTED`. Your URIs are `boxe-secret://<your name>/<your path>`; you interpret the path. Answer only the caller `spiffe://<trust-domain>/ns/boxe-system/sa/boxe-egress` (`UNAUTHENTICATED` / `CALLER_NOT_EGRESS_GATEWAY` otherwise), check before reading anything that the Sandbox in `sandbox_spiffe_id` may have the credential (default deny), serve 1 to 16384 bytes of printable ASCII and never trim, and put exactly one `ErrorInfo` (domain `credprovider.boxe.dev`, a `FailureReason` name, metadata `{uri}`) on every refusal; the gateway answers 403 or 503 by its code. A Substrate provider ports by renaming its package, `ate-secret` to `boxe-secret` and `actor_spiffe_id` to `sandbox_spiffe_id`.
+2. **Run it in `boxe-system`** under its own service account, with a component certificate: a projected `podCertificate` volume with `signerName: boxe.dev/component-identity`, and the `clusterTrustBundle` of the same signer to verify the gateway, as `deploy/boxe/boxe-credprovider-k8s.yaml` does. Serve gRPC over TLS 1.3, requiring a client certificate. Add a NetworkPolicy that admits its gRPC port only from pods labelled `boxe.dev/credential-client: "true"` (which only boxe-egress carries, D55), as the bundled providers' do.
+3. **Register it** in `boxe-install`'s `credentialProviders`:
+
+   ```yaml
+   - name: vault.example.com
+     address: vault-provider.boxe-system.svc:9443
+     spiffeId: spiffe://boxe.local/ns/boxe-system/sa/vault-provider
+     rpcs: [FetchSecret]
+   ```
+
+   The SPIFFE ID must be a component of `boxe-system` in the install's trust domain (DECISION(P5.9)). `boxe-install` is immutable: edit `deploy/boxe/namespace.yaml`, then delete and recreate the ConfigMap (`hack/install-settings.sh` does both when it differs) and restart boxe-egress, which reads the registry at start and refuses to start with an invalid one: `kubectl -n boxe-system rollout restart deploy/boxe-egress`.
+4. **Use it.** Policies name `boxe-secret://vault.example.com/...`. Until it is registered, such requests get `403 credential_provider_unknown`; while it is registered but unreachable, `503 credential_unavailable`. `boxectl lint` notes every URI of a provider other than the bundled ones (BX308), since it cannot see the registry.
 
 ## Required DNS for the ingress domain
 

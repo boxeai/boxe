@@ -54,11 +54,13 @@ An `https` rule with no `ports` covers port 443 only. Cleartext HTTP is a separa
 
 ## 3. Inject a credential
 
-The key lives in a Kubernetes Secret in the policy's namespace. Label the Secret so it can be injected. Being allowed to write a policy does not make every Secret in the namespace injectable:
+A rule names a credential by URI, `boxe-secret://<provider>/<path>` (D90). The host picks the Credential Provider registered in the install; that provider decides whether the Sandbox may have it. For the bundled Kubernetes provider the URI is `boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>`, and two things must hold besides the policy: an admin has granted the Sandbox's namespace the Secret's namespace (nothing is granted by default, not even the Sandbox's own namespace, D91), and the Secret's owner has labelled it (D11). Being allowed to write a policy is not enough:
 
 ```shell
 kubectl -n research create secret generic anthropic --from-literal=api-key=...
 kubectl -n research label secret anthropic boxe.dev/credential=true
+# An admin, once per Sandbox namespace (docs/operator-guide.md#granting-a-namespace):
+kubectl -n boxe-system patch configmap boxe-credprovider-k8s-grants --type merge -p '{"data":{"research":"[research]"}}'
 ```
 
 Then name it on the rule:
@@ -69,18 +71,18 @@ Then name it on the rule:
       routes:
       - methods: [POST]
         paths: [/v1/messages, /v1/messages/count_tokens]
-      credential:
-        header:
-          name: x-api-key
-          secretRef: {name: anthropic, key: api-key}
+      effects:
+        replaceHeaders:
+        - header: x-api-key
+          credentialUri: boxe-secret://k8s.boxe.dev/research/anthropic/api-key
 ```
 
-The gateway replaces the `x-api-key` header, if the request carries it, with the Secret's value, only on requests the routes allowed. The Guest can send any placeholder. It never sees the key. A `prefix` such as `"Bearer "` covers `Authorization` headers.
+The gateway replaces the `x-api-key` header, if the request carries it, with the Secret's value, only on requests the routes allowed. The Guest can send any placeholder. It never sees the key. A `prefix` such as `"Bearer "` covers `Authorization` headers. `replaceHeaders` takes up to eight entries, each replacing its own header; an entry may set `sandboxJwt: {audiences: [<aud>], expirationSeconds: <300-3600>}` instead of `credentialUri`, to send a Sandbox Token naming the Sandbox to an upstream that trusts the boxe issuer (D94).
 
 > [!WARNING]
 > A credential on a rule with no `routes`, no `paths` or a `**` path is sent on every path of that host. Any endpoint that reflects request headers then shows it to the Guest. `boxectl lint` flags this as `credential-every-path`.
 
-For AWS, a rule's `awsSigV4` credential re-signs each request with short-lived credentials for a role bound to that Sandbox. See [AWS SigV4](../architecture.md#aws-sigv4) and [`examples/sandbox-base/aws-egress-policy.yaml`](../../examples/sandbox-base/aws-egress-policy.yaml).
+For AWS, a rule's `resignAwsSigV4` effect re-signs each request: `credentialUri: boxe-secret://aws.boxe.dev/role/<role ARN>` uses short-lived credentials for a role bound to that Sandbox, `boxe-secret://k8s.boxe.dev/<namespace>/<secret>` fixed keys from a Secret (D93). A rule has one kind of effect: `replaceHeaders`, `resignAwsSigV4` or `sandboxToken`. See [AWS SigV4](../architecture.md#aws-sigv4) and [`examples/sandbox-base/aws-egress-policy.yaml`](../../examples/sandbox-base/aws-egress-policy.yaml).
 
 ## 4. Pass a pinned host through
 
@@ -92,7 +94,7 @@ A client that pins its server's certificate fails against the gateway's minted o
       ports: [443]
 ```
 
-One host and port cannot be both `https` and `tlsPassthrough`, or carry two different credentials, across the policies that select one Sandbox. Both policies are rejected and the host is denied.
+One host and port cannot be both `https` and `tlsPassthrough`, or carry two different effects, across the policies that select one Sandbox. Both policies are rejected and the host is denied.
 
 ## 5. Explain one request
 
@@ -111,7 +113,7 @@ rule          research/coding-agent rules[0].https api.anthropic.com:443
 host pattern  api.anthropic.com
 mode          Enforce
 template      /v1/messages
-credential    research/anthropic[api-key] (header x-api-key from Secret research/anthropic[api-key])
+credential    x-api-key=boxe-secret://k8s.boxe.dev/research/anthropic/api-key (replaces header x-api-key from boxe-secret://k8s.boxe.dev/research/anthropic/api-key (each only when the request carries it))
 ```
 
 Change the request to `GET https://api.anthropic.com/v1/models` and the decision is `deny`, reason `NoMatchingRoute`. Use `TLS <host>:<port>` instead of a method and URL to see how a connection is classified.
@@ -129,7 +131,7 @@ tests:
   allow:
   - request: POST https://api.anthropic.com/v1/messages
     template: /v1/messages
-    credential: anthropic[api-key]
+    credential: x-api-key=boxe-secret://k8s.boxe.dev/research/anthropic/api-key
   deny:
   - request: GET https://api.anthropic.com/v1/models
     reason: NoMatchingRoute

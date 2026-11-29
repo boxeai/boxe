@@ -19,7 +19,7 @@ boxe takes the opposite approach. The Guest is assumed hostile at all times, and
 - **Each Sandbox is a Kata microVM** with its own kernel, created through [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox). Neither project is forked.
 - **The node enforces.** On the host end of the pod's veth, the one place the Guest cannot reach, `boxe-node` sends every TCP connection to the Sandbox's Tunnel and every DNS query to its relay, and drops everything else. See [ADR 0001](../adr/0001-enforce-on-the-node-with-stock-kata.md).
 - **A shared Egress Gateway decides.** The Tunnel carries each connection to `boxe-egress` under the Sandbox's own certificate. The gateway applies the Team's EgressPolicy (host, method and path), terminates TLS, and injects the credential the matching rule names.
-- **Credentials stay out of the Guest.** Header credentials come from Kubernetes Secrets through a Credential Provider. AWS requests are re-signed with short-lived credentials for a role bound to that one Sandbox. The Guest holds only placeholders.
+- **Credentials stay out of the Guest.** A rule names a credential by URI (`boxe-secret://<provider>/<path>`); the Credential Provider registered for that host decides, by its own default-deny policy, whether this Sandbox may have it. The bundled one serves Kubernetes Secrets that an admin's grant and the Secret's own label both allow; other stores plug in as providers. AWS requests are re-signed with short-lived credentials for a role bound to that one Sandbox. The Guest holds only placeholders.
 
 ## How one request leaves a Sandbox
 

@@ -35,6 +35,15 @@ kubectl -n research label secret anthropic boxe.dev/credential=true
 
 Only Secrets with the label `boxe.dev/credential: "true"` can be injected (decision D11): being allowed to write a policy does not make every Secret in the namespace injectable.
 
+The policy names the key by URI, `boxe-secret://k8s.boxe.dev/research/anthropic/api-key` (D90), and the Kubernetes Credential Provider serves it only to Sandboxes of a namespace an admin has granted `research`. Nothing is granted by default, not even a Team's own namespace (D91). As a cluster admin, grant it once:
+
+```sh
+kubectl -n boxe-system create configmap boxe-credprovider-k8s-grants 2>/dev/null || true
+kubectl -n boxe-system patch configmap boxe-credprovider-k8s-grants --type merge -p '{"data":{"research":"[research]"}}'
+```
+
+The provider applies it at once, without a restart. Without it, the request in step 6 gets `403 credential_refused` and the decision event names `NAMESPACE_NOT_GRANTED`. [The operator guide](operator-guide.md#granting-a-namespace) has the format.
+
 ## 3. The Egress Policy
 
 [`examples/policies/model-api.yaml`](../examples/policies/model-api.yaml) lets Sandboxes labelled `boxe.dev/profile: model-agent` send `POST /v1/messages` and `POST /v1/messages/count_tokens` to `api.anthropic.com`, with the `x-api-key` header replaced by the Secret's value. Everything else is denied, including other paths on the same host. Check it offline first; `boxectl` decides with the gateway's own code:
@@ -127,7 +136,7 @@ for p in $(kubectl -n boxe-system get pods -l app.kubernetes.io/name=boxe-egress
 done | grep '"boxe.decision"' | grep '/ns/research/sandbox/agent-1"' | grep '"stage":"request"'
 ```
 
-The allowed request has `"reason":"rule_matched"`, `"policy":{"namespace":"research","name":"model-api"}`, `"credential":{"type":"header",...,"injected":true}` and the Secret's reference, never its value. The `/v1/models` request from step 6 is there too, with `"reason":"route_not_matched"`. [The operator guide](operator-guide.md#decision-events) explains the fields.
+The allowed request has `"reason":"rule_matched"`, `"policy":{"namespace":"research","name":"model-api"}`, `"credential":{"type":"replaceHeaders","headers":{"x-api-key":{"credential_uri":"boxe-secret://k8s.boxe.dev/research/anthropic/api-key","provider":"k8s.boxe.dev","injected":true}},"injected":true}`: the key's URI, never its value. The `/v1/models` request from step 6 is there too, with `"reason":"route_not_matched"`. [The operator guide](operator-guide.md#decision-events) explains the fields.
 
 Delete the Sandbox when you are done:
 
@@ -135,7 +144,7 @@ Delete the Sandbox when you are done:
 boxectl sandbox delete agent-1 -n research
 ```
 
-The warm pool starts a fresh VM for the next claim; nothing of `agent-1` is reused. To remove everything from this guide: `kubectl delete -f examples/getting-started/model-agent.yaml -f examples/policies/model-api.yaml`, then `kubectl delete -f examples/getting-started/team.yaml` (which deletes the namespace and the Secret).
+The warm pool starts a fresh VM for the next claim; nothing of `agent-1` is reused. To remove everything from this guide: `kubectl delete -f examples/getting-started/model-agent.yaml -f examples/policies/model-api.yaml`, then `kubectl delete -f examples/getting-started/team.yaml` (which deletes the namespace and the Secret), and remove the grant: `kubectl -n boxe-system patch configmap boxe-credprovider-k8s-grants --type merge -p '{"data":{"research":null}}'`.
 
 ## Where next
 

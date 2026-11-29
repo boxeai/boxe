@@ -27,14 +27,21 @@ System pods that run on sandbox nodes must be in a namespace boxe-node exempts. 
 
 ## 1. The namespace and the install settings
 
-The install's settings are three values in one immutable ConfigMap, `boxe-system/boxe-install`, in [`deploy/boxe/namespace.yaml`](../deploy/boxe/namespace.yaml):
+The install's settings are four values in one immutable ConfigMap, `boxe-system/boxe-install`, in [`deploy/boxe/namespace.yaml`](../deploy/boxe/namespace.yaml):
 
 ```yaml
 data:
   trustDomain: boxe.local              # SPIFFE trust domain of every component and Sandbox
   ingressDomain: sandboxes.internal    # Sandboxes are https://<port>-<sandbox>.<namespace>.<ingressDomain>/
   ingressAudience: boxe-ingress        # audience of the Sandbox Tokens boxe-egress attaches for boxe-ingress
+  credentialProviders: |               # the Credential Provider registry (D90): URI host -> address, SPIFFE ID, RPCs
+    - {name: k8s.boxe.dev, address: boxe-credprovider-k8s.boxe-system.svc:9443,
+       spiffeId: spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-k8s, rpcs: [FetchSecret, FetchAWSCredentials]}
+    - {name: aws.boxe.dev, address: boxe-credprovider-aws.boxe-system.svc:9443,
+       spiffeId: spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-aws, rpcs: [FetchAWSCredentials]}
 ```
+
+`credentialProviders` lists the providers a credential URI (`boxe-secret://<provider>/<path>`) may name; boxe-egress pins each to its SPIFFE ID, which must be in this trust domain and in `boxe-system`, so change it with `trustDomain` ([registering a provider](operator-guide.md#registering-a-third-party-credential-provider)). The bundled Kubernetes provider grants nothing until an admin fills its grant table ([granting a namespace](operator-guide.md#granting-a-namespace)).
 
 These are the values to choose before installing. Every component reads them as required environment variables (a missing key keeps the pods from starting), any authenticated user may read them, and `boxectl sandbox` uses them to name SPIFFE IDs and hostnames. They are hard to change later: the ConfigMap is immutable, a new trust domain needs new CAs, and a new ingress domain needs a new ingress serving CA (its root is name-constrained to the domain).
 
