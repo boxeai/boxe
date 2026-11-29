@@ -36,7 +36,7 @@ Done when:
 
 Deliver: OIDC login for browsers (redirect flow with a session cookie scoped so one Sandbox's pages cannot read another's) and bearer tokens for CLIs, against a configurable issuer. The test cluster runs a small OIDC provider.
 
-Done when a Person in an allowed group reaches the port, a Person outside it gets 403, an unauthenticated browser is redirected to login, and a cookie issued for Sandbox A's hostname is not sent to or accepted for Sandbox B's.
+Done when a Person in an allowed group reaches the port, a Person outside it gets 403, an unauthenticated browser is redirected to login, and a cookie issued for Sandbox A's hostname is not sent to or accepted for Sandbox B's; and (D2) a claim created through the API server by OIDC user A is reachable by A through the gateway under `creator: {}` and not by B, which is the real check that the gateway's username claim and prefix match the API server's. Configuration: one issuer, `usernameClaim`, explicit `usernamePrefix`.
 
 ## P4.6 Sandbox Token effect; streaming and WebSockets
 
@@ -47,9 +47,13 @@ Done when:
 - Server-sent events stream through both gateways for at least ten minutes without buffering.
 - A WebSocket connection passes both gateways when its handshake is allowed and is refused when not.
 
+## P4.2 follow-up (D4)
+
+One e2e case: a claim against a template whose warm pool is empty or exhausted gets a Sandbox, its pod carries the claimer's stamp, and the Sandbox's own metadata has none; record in a finding whether agent-sandbox creates or adopts in that case.
+
 ## P4.G Gate
 
-Done when `make e2e` shows:
+Done when `make e2e` shows (also, per D3, on the pinned agent-sandbox version and re-run on every upgrade: a claimed pod's stamp equals its claim's; it survives suspend and resume; an unclaimed warm pod has none; deleting a claim deletes its Sandbox, so no later claim inherits a stamp):
 - Sandbox A calls Sandbox B over HTTPS and B sees A as the verified Caller; with B's rule removed the call is denied; with A's egress rule removed the name does not resolve.
 - No direct pod-to-pod path between two Sandboxes exists on the same node or across nodes.
 - A two-agent A2A exchange with streaming responses works between two Sandboxes.

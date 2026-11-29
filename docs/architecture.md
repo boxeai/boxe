@@ -61,7 +61,7 @@ RAM snapshot and restore, reuse of a VM across Sandboxes, raw TCP and UDP egress
 | `boxe-egress` | Deployment, 2+ replicas | Envoy, `boxe-extproc` (decision engine, the xDS server that pushes each policy's server-name table into Envoy's listener matcher, and the reader of Envoy's per-connection log file, from which it writes the decision events for verdicts Envoy makes alone and resumes after a restart without losing any), and `boxe-certminter` (MITM leaf certificates over SDS). Stock Envoy, no dynamic module (P0.6, P1.9). Authenticates each connection, applies the Egress Policy, terminates TLS, injects credentials, re-signs SigV4. |
 | `boxe-ingress` | Deployment, 2+ replicas | Envoy and the same `ext_proc` binary in ingress mode. Authenticates Callers, applies Ingress Rules, forwards to `boxe-node`. |
 | `boxe-identity` | Deployment | Mints Sandbox Certificates and Sandbox Tokens. Serves the OIDC discovery document and JWKS. Holds the signing keys. |
-| `boxe-controller` | Deployment | Validates policies and writes their status. Stamps the creator on new Sandboxes. Publishes trust bundles. |
+| `boxe-controller` | Deployment | Validates policies and writes their status. (The creator stamp is applied by admission policies in the API server, not by this controller, P4.2.) Publishes trust bundles. |
 | Credential Providers | Deployments | `k8s`: reads Kubernetes Secrets. `aws`: exchanges a Sandbox Token for temporary role credentials. Only providers touch secret stores. |
 | podcert signer | Deployment | Signs component certificates through the Kubernetes PodCertificate API. Forked from Substrate's `podcertcontroller`. |
 | `boxectl` | CLI | Tests, explains and lints policy files offline, using the gateway's own decision code. Grown from `ategressctl`. |
@@ -171,7 +171,7 @@ metadata:
   namespace: research
 spec:
   sandboxSelector:
-    matchLabels: {boxe/profile: coding}
+    matchLabels: {boxe.dev/profile: coding}
   enforcementMode: Enforce          # or Audit: allow, and record what would be denied
   rules:
   - https:
@@ -293,13 +293,13 @@ metadata:
   namespace: research
 spec:
   sandboxSelector:
-    matchLabels: {boxe/profile: coding}
+    matchLabels: {boxe.dev/profile: coding}
   rules:
   - ports: [8080]
     from:
     - creator: {}                              # whoever created the Sandbox
     - groups: [research-team]                  # OIDC group
-    - sandboxes: {matchLabels: {boxe/profile: coding}}
+    - sandboxes: {matchLabels: {boxe.dev/profile: coding}}
   - ports: [9000]
     from:
     - spiffeIDs: ["spiffe://<trust-domain>/ns/ci/sa/runner"]

@@ -52,8 +52,8 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P3.3 | `aws` provider | P3.1 | todo |
 | P3.4 | SigV4 effect in the gateway | P3.2, P3.3 | todo |
 | P3.G | Phase 3 gate, against the simulator | P3.4 | todo |
-| P4.1 | IngressPolicy API and engine | P3.G | todo |
-| P4.2 | Creator stamping | P3.G | done (decisions D2–D4 pending) |
+| P4.1 | IngressPolicy API and engine | P3.G | done (decisions D5–D8 pending) |
+| P4.2 | Creator stamping | P3.G | done (D2–D4 decided; D4 follow-up e2e open) |
 | P4.3 | Node agent: ingress delivery | P3.G | todo |
 | P4.4 | Ingress gateway: Services and Sandboxes | P4.1, P4.3 | todo |
 | P4.5 | Ingress gateway: People | P4.2, P4.4 | todo |
