@@ -286,26 +286,28 @@ func TestSandboxCLI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("node kernel: %v %s", err, nodeKernel)
 	}
-	// One line: on a Kata pod, an exec's shell reading piped stdin runs only
-	// its first line before stdin's end stops it (kubectl exec -i behaves the
-	// same).
-	script := fmt.Sprintf(`echo "kernel=$(uname -r)"; echo "host=$(hostname)"; `+
-		`if wget -q -T 15 -O - http://%s/; then echo allowed=ok; else echo allowed=failed; fi; `+
-		`if wget -q -T 10 -O - http://example.com/ >/dev/null 2>&1; then echo denied=reached; else echo denied=refused; fi; exit`+"\n", sbcOrigin)
-	r = sbcBoxectl(t, bin, kc, script, "sandbox", "shell", sbcClaim)
+	// shell reaches the Guest: its kernel is Kata's, not the node's, and its
+	// host name is the pod's. One command only: on a Kata pod, once piped
+	// stdin ends the exec's output after the running command is lost
+	// (kubectl exec -i does the same), so the network checks use exec.
+	r = sbcBoxectl(t, bin, kc, `echo "kernel=$(uname -r) host=$(hostname)"`+"\n", "sandbox", "shell", sbcClaim)
 	if r.code != 0 {
 		t.Fatalf("shell: exit %d", r.code)
 	}
-	if strings.Contains(r.out, "kernel="+strings.TrimSpace(nodeKernel)+"\n") || !strings.Contains(r.out, "kernel=") {
+	if !strings.Contains(r.out, "kernel=") || strings.Contains(r.out, "kernel="+strings.TrimSpace(nodeKernel)+" ") {
 		t.Errorf("shell ran on the node's kernel %s, not in the Guest", strings.TrimSpace(nodeKernel))
 	}
 	if !strings.Contains(r.out, "host="+s.Pod) {
 		t.Errorf("shell is not in pod %s", s.Pod)
 	}
-	if !strings.Contains(r.out, "BOXE-SBC-ORIGIN") || !strings.Contains(r.out, "allowed=ok") {
-		t.Errorf("the allowed host did not answer from the Guest")
+	// From the Guest, the allowed host answers and a host no rule allows
+	// does not.
+	r = sbcBoxectl(t, bin, kc, "", "sandbox", "exec", sbcClaim, "--", "wget", "-q", "-T", "15", "-O", "-", "http://"+sbcOrigin+"/")
+	if r.code != 0 || !strings.Contains(r.out, "BOXE-SBC-ORIGIN") {
+		t.Errorf("the allowed host did not answer from the Guest: exit %d", r.code)
 	}
-	if !strings.Contains(r.out, "denied=refused") {
+	r = sbcBoxectl(t, bin, kc, "", "sandbox", "exec", sbcClaim, "--", "wget", "-q", "-T", "10", "-O", "-", "http://example.com/")
+	if r.code == 0 {
 		t.Errorf("a host no rule allows answered")
 	}
 	// exec passes the command's exit code.
