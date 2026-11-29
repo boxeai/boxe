@@ -109,7 +109,20 @@ const (
 	failureHeaderTooLarge    = "HEADER_TOO_LARGE"
 	failureProviderError     = "PROVIDER_ERROR"
 	failureProviderNotConfig = "PROVIDER_NOT_CONFIGURED"
+	// failureMethodRefused: TRACE or CONNECT on a rule with a credential
+	// (D59).
+	failureMethodRefused = "METHOD_REFUSED"
 )
+
+// credentialMethodRefused reports whether a credential is never applied to
+// a request with this method (D59): TRACE, which a reflecting upstream
+// answers with the request's headers, and CONNECT. Shared by every
+// credential type.
+// DECISION(P3.4): implemented here until phase 2's D59 change lands on main;
+// the failure name METHOD_REFUSED is provisional.
+func credentialMethodRefused(method string) bool {
+	return method == "TRACE" || method == "CONNECT"
+}
 
 // failureOf names a Fetch error for the decision event and the metric: the
 // provider's FailureReason, or PROVIDER_ERROR when the error carries none

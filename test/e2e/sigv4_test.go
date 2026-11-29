@@ -519,6 +519,34 @@ aws dynamodb put-item --table-name sv-table --item file:///work/big.json 2>&1`)
 		})
 	})
 
+	t.Run("TRACE to an awsSigV4 host: 403, no FetchAWSCredentials call (D59)", func(t *testing.T) {
+		t0 := time.Now().Add(-time.Second)
+		before := svProviderCalls(t)
+		out := svMustSh(t, alicePod, `python3 - <<'EOF'
+import ssl, urllib.request, botocore.session
+from botocore.awsrequest import AWSRequest
+from botocore.auth import SigV4Auth
+r = AWSRequest(method="TRACE", url="https://sv-one.s3.us-east-1.amazonaws.com/trace", headers={"x-amz-content-sha256": "UNSIGNED-PAYLOAD"})
+SigV4Auth(botocore.session.get_session().get_credentials(), "s3", "us-east-1").add_auth(r)
+try:
+    urllib.request.urlopen(urllib.request.Request(r.url, method="TRACE", headers=dict(r.headers.items())),
+                           context=ssl.create_default_context(cafile="/trust/mitm.pem"))
+    print("200")
+except urllib.error.HTTPError as e:
+    print(e.code, e.headers.get("boxe-deny-reason"))
+EOF`)
+		if strings.TrimSpace(out) != "403 credential_refused" {
+			t.Fatalf("TRACE: %q", out)
+		}
+		svWaitEvents(t, t0, "sv-one.s3.us-east-1.amazonaws.com", "/trace", "the TRACE refusal", func(evs []map[string]any) bool {
+			return svAll(evs, map[string]string{"decision": "deny", "reason": "credential_refused", "credential.failure": "METHOD_REFUSED",
+				"credential.injected": "false"})
+		})
+		if after := svProviderCalls(t); after != before {
+			t.Fatalf("the provider answered %d calls during TRACE", after-before)
+		}
+	})
+
 	t.Run("a signature the gateway cannot re-sign faithfully: 400 sigv4_invalid", func(t *testing.T) {
 		t0 := time.Now().Add(-time.Second)
 		// A presigned URL made in the Guest, and a raw '+' in the query (D9).
@@ -654,4 +682,16 @@ spec:
 		"{name: sim-ca, mountPath: /var/run/sim-ca, readOnly: true}") + "---\n" +
 		pod(svGateway, dlInstallNS, "boxe-egress", `app: boxe-e2e-sv-client, boxe.dev/credential-client: "true"`, id,
 			"{name: id, mountPath: /var/run/boxe-id, readOnly: true}")
+}
+
+// svProviderCalls counts the FetchAWSCredentials calls the aws provider
+// has logged (one line per call, served or refused).
+func svProviderCalls(t *testing.T) int {
+	t.Helper()
+	n := 0
+	for _, p := range dlPods(t, "app.kubernetes.io/name=boxe-credprovider-aws") {
+		out, _ := dlTry("-n", dlInstallNS, "logs", p, "-c", "server", "--tail=-1")
+		n += strings.Count(out, `"msg":"served credential"`) + strings.Count(out, `"msg":"refused credential"`)
+	}
+	return n
 }
