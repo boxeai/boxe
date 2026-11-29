@@ -11,6 +11,7 @@
 # A target is a func Fuzz* in a *_test.go file under api/, cmd/ or internal/
 # (hack/ holds other modules). A crash leaves its input in the package's
 # testdata/fuzz/<Name>/; commit it as a regression once the bug is fixed.
+# FUZZLOGDIR, if set, also gets each target's output in <pkg>-<Name>.log.
 # The exit status is non-zero if any target failed; the rest still run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -43,11 +44,57 @@ if [ ${#selected[@]} -eq 0 ]; then
   exit 1
 fi
 
+# Killed (INT, TERM, HUP), the run stops: the current go test and its
+# workers are killed and no further target starts. It also stops before
+# the next target, or within seconds during one, once the process that
+# started it has gone.
+parent=$PPID
+child=
+# killtree sends TERM to a process and all its descendants (go test, the
+# test binary, its fuzz workers), children first.
+killtree() {
+  local c
+  for c in $(pgrep -P "$1" 2>/dev/null); do killtree "$c"; done
+  kill -TERM "$1" 2>/dev/null || true
+}
+stop() {
+  trap - INT TERM HUP
+  if [ -n "$child" ]; then
+    killtree "$child"
+    wait "$child" 2>/dev/null || true
+  fi
+  echo "fuzz run stopped" >&2
+  exit 130
+}
+trap stop INT TERM HUP
+# The watchdog stops the run within seconds of the parent's death, even
+# one that could not signal (SIGKILL).
+( while kill -0 "$parent" 2>/dev/null; do sleep 5; done; kill -TERM $$ 2>/dev/null ) &
+watchdog=$!
+trap 'kill $watchdog 2>/dev/null || true' EXIT
+
 failed=()
 for t in "${selected[@]}"; do
+  if ! kill -0 "$parent" 2>/dev/null || [ "$(ps -o ppid= -p $$ | tr -d ' ')" != "$parent" ]; then
+    echo "parent $parent is gone; not starting $t" >&2
+    exit 130
+  fi
   pkg=${t%%:*} name=${t##*:}
-  echo "=== fuzz $pkg $name ($FUZZTIME, $FUZZPARALLEL workers)"
-  if ! go test "./$pkg" -run '^$' -fuzz "^${name}\$" -fuzztime "$FUZZTIME" -parallel "$FUZZPARALLEL"; then
+  log=/dev/null
+  if [ -n "${FUZZLOGDIR:-}" ]; then
+    mkdir -p "$FUZZLOGDIR"
+    log=$FUZZLOGDIR/$(echo "$t" | tr '/:' '--').log
+  fi
+  echo "=== fuzz $pkg $name ($FUZZTIME, $FUZZPARALLEL workers) start $(date -u +%FT%TZ)" | tee "$log"
+  # In the background and waited for, so a signal is handled at once.
+  go test "./$pkg" -run '^$' -fuzz "^${name}\$" -fuzztime "$FUZZTIME" -parallel "$FUZZPARALLEL" \
+    > >(tee -a "$log") 2>&1 &
+  child=$!
+  rc=0
+  wait "$child" || rc=$?
+  child=
+  echo "=== exit $rc end $(date -u +%FT%TZ)" | tee -a "$log"
+  if [ "$rc" -ne 0 ]; then
     failed+=("$t")
   fi
 done
