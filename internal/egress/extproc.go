@@ -65,7 +65,19 @@ type Server struct {
 	// DefaultSigV4BodyLimit). It must equal the inner listener's
 	// per_connection_buffer_limit_bytes (Tables.BodyLimit).
 	SigV4BodyLimit int
+	// Tokens mints and caches the Sandbox Tokens of sandboxToken rules
+	// (P4.6). Nil refuses every request that needs one with 503.
+	Tokens *Tokens
+	// IngressLimiter is the per-Sandbox limit on new ingress hostnames
+	// (D67); nil limits nothing.
+	IngressLimiter *IngressLimiter
 }
+
+// stripGuestHeaders are removed from every request the gateway forwards, to
+// every destination: Envoy's own x-request-id (generated for this request)
+// and any boxe-sandbox-token the Guest sent (P4.6, D61), so the only token
+// that ever leaves is the one the gateway attaches.
+var stripGuestHeaders = []string{"x-request-id", policy.SandboxTokenHeader}
 
 func (s *Server) now() time.Time {
 	if s.Now != nil {
@@ -342,7 +354,7 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 		}
 		ev.setRule(rd.Rule, false)
 		s.Events.Emit(ev)
-		return forwardAudited(norm), nil
+		return forwardAudited(norm, pol.IsIngressName(norm)), nil
 	case rd.WouldDeny:
 		// Any other would-deny shape is a bug in the engine: deny.
 		s.Log.Error("request decision is an unexpected would-deny; refusing", "reason", rd.Reason, "tunnel_id", ev.TunnelID)
@@ -361,12 +373,31 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 		return deny(ReasonNotCovered), nil
 	}
 	ev.setRule(rd.Rule, false)
-	mutation := &extprocv3.HeaderMutation{RemoveHeaders: []string{"x-request-id"}}
+	mutation := &extprocv3.HeaderMutation{RemoveHeaders: slices.Clone(stripGuestHeaders)}
 	var pending *pendingSign
+	ingressHost := pol.IsIngressName(norm)
+	if c := rd.Credential; ingressHost && (c == nil || c.Type != policy.CredentialSandboxToken) {
+		// The compiler reserves the ingress domain for sandboxToken rules
+		// and "*" never matches it, so this cannot happen; never send a
+		// request to boxe-ingress without the Sandbox's token.
+		s.Log.Error("ingress hostname allowed without a sandboxToken credential; refusing", "host", ev.Destination.Host, "tunnel_id", ev.TunnelID)
+		return deny(ReasonIngressTokenRequired), nil
+	}
+	if c := rd.Credential; c != nil && c.Type == policy.CredentialSandboxToken && !ingressHost {
+		s.Log.Error("sandboxToken credential on a hostname outside the ingress domain; refusing", "host", ev.Destination.Host, "tunnel_id", ev.TunnelID)
+		return deny(ReasonIngressTokenRequired), nil
+	}
 	// The credential of the rule that allowed the request (D19, D20), only
 	// now that it is allowed.
 	if c := rd.Credential; c != nil && !rd.WouldDeny {
 		switch c.Type {
+		case policy.CredentialSandboxToken:
+			ev.Credential = &EventCredential{Type: c.Type.String(), Header: policy.SandboxTokenHeader, Audience: c.Audience}
+			set, status, reason := s.sandboxToken(ctx, c, ev, norm, pol.Install().IngressDomain, st)
+			if status != 0 {
+				return denyStatus(status, reason), nil
+			}
+			mutation.SetHeaders = []*corev3.HeaderValueOption{set}
 		case policy.CredentialAWSSigV4:
 			ev.Credential = &EventCredential{Type: c.Type.String(), SecretRef: &EventSecretRef{RoleARN: c.RoleARN}}
 			if c.RoleARN == "" {
@@ -407,7 +438,7 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 				HeaderMutation:  mutation,
 			},
 		}},
-		DynamicMetadata: egressMetadata(map[string]any{"host": norm}),
+		DynamicMetadata: forwardMetadata(norm, ingressHost),
 	}
 	if pending != nil {
 		// The body is signed when it arrives (signBody), which also writes
@@ -509,16 +540,27 @@ func (s *Server) credential(ctx context.Context, c *policy.Credential, ev *Event
 // forwardAudited lets an Audit would-deny request through to host, as the
 // allow path does, and adds nothing else: no credential is injected on a
 // request no route allowed.
-func forwardAudited(norm string) *extprocv3.ProcessingResponse {
+func forwardAudited(norm string, ingressHost bool) *extprocv3.ProcessingResponse {
 	return &extprocv3.ProcessingResponse{
 		Response: &extprocv3.ProcessingResponse_RequestHeaders{RequestHeaders: &extprocv3.HeadersResponse{
 			Response: &extprocv3.CommonResponse{
 				ClearRouteCache: true,
-				HeaderMutation:  &extprocv3.HeaderMutation{RemoveHeaders: []string{"x-request-id"}},
+				HeaderMutation:  &extprocv3.HeaderMutation{RemoveHeaders: slices.Clone(stripGuestHeaders)},
 			},
 		}},
-		DynamicMetadata: egressMetadata(map[string]any{"host": norm}),
+		DynamicMetadata: forwardMetadata(norm, ingressHost),
 	}
+}
+
+// forwardMetadata is an allowed request's dynamic metadata: the host to
+// dial and, for an ingress hostname, ingress, which routes it to the
+// Ingress Gateway (cluster egress_ingress) instead of the forward proxy.
+func forwardMetadata(norm string, ingressHost bool) *structpb.Struct {
+	m := map[string]any{"host": norm}
+	if ingressHost {
+		m["ingress"] = true
+	}
+	return egressMetadata(m)
 }
 
 // policyOf is the live effective policy of the tunnel's Sandbox: the same
@@ -566,17 +608,30 @@ func parsePort(s string) (uint16, bool) {
 }
 
 func refuse(status int, reason Reason) *extprocv3.ProcessingResponse {
+	set := []*corev3.HeaderValueOption{{
+		Header:       &corev3.HeaderValue{Key: DenyReasonHeader, RawValue: []byte(reason)},
+		AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
+	}}
+	if status == 429 {
+		// The D67 limit refills one new hostname per 1/rate seconds.
+		set = append(set, &corev3.HeaderValueOption{
+			Header:       &corev3.HeaderValue{Key: "retry-after", RawValue: []byte(retryAfter)},
+			AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
+		})
+	}
 	return &extprocv3.ProcessingResponse{Response: &extprocv3.ProcessingResponse_ImmediateResponse{
 		ImmediateResponse: &extprocv3.ImmediateResponse{
-			Status: &typev3.HttpStatus{Code: typev3.StatusCode(status)},
-			Headers: &extprocv3.HeaderMutation{SetHeaders: []*corev3.HeaderValueOption{{
-				Header:       &corev3.HeaderValue{Key: DenyReasonHeader, RawValue: []byte(reason)},
-				AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
-			}}},
+			Status:  &typev3.HttpStatus{Code: typev3.StatusCode(status)},
+			Headers: &extprocv3.HeaderMutation{SetHeaders: set},
 			Details: deniedDetails,
 		},
 	}}
 }
+
+// DECISION(P4.6): the D67 refusal is 429, not 503 (docs/decisions/P4.6.md f).
+// retryAfter is the Retry-After of an ingress_rate_limited refusal, the
+// default limit's refill interval.
+const retryAfter = "10"
 
 func egressMetadata(fields map[string]any) *structpb.Struct {
 	inner, err := structpb.NewStruct(fields)

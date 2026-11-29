@@ -28,7 +28,11 @@ const SchemaRevisionAnnotation = "boxe.samueltorres.github.io/schema-revision"
 //	   widening, conservatively: pruned, an awsSigV4 rule would reach the
 //	   gateway as an empty credential (invalid, so denied today), and a
 //	   gateway built for it must not decide on a CRD that cannot hold it
-const SchemaRevision = 4
+//	5  P4.6: credential.sandboxToken on https rules. Widening as revision 4
+//	   (P4.6 follows P3.4): pruned, it reaches the gateway as an empty
+//	   credential, and a gateway built for it must not decide on a CRD
+//	   that cannot hold it
+const SchemaRevision = 5
 
 // ReasonSchemaOutdated is the Accepted condition's reason on every policy
 // while the cluster's EgressPolicy CRD has a schema revision lower than

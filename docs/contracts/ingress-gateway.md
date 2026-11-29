@@ -87,6 +87,36 @@ A Sandbox Token is accepted when, in order:
 
 Since a token cannot be revoked (sandbox-token.md), step 4 is what stops a token outliving its Sandbox. The Egress Gateway must strip any `boxe-sandbox-token` the Guest sends and attach its own (P4.6); the Ingress Gateway never forwards one.
 
+## Sandbox Callers through the Egress Gateway (P4.6)
+
+A Guest reaches another Sandbox only through its own Egress Gateway. Code: `internal/policy/ingress.go`, `internal/egress/sandboxtoken.go`, `internal/egress/ingresslimit.go`.
+
+**The rule.** An `https` rule with `credential.sandboxToken: {audience}`:
+
+```yaml
+- https:
+    hosts: [8080-b.research.sandboxes.internal, "*.direct.research.sandboxes.internal"]
+    credential: {sandboxToken: {audience: boxe-ingress}}
+```
+
+- `audience` must equal the install's ingress audience (`--ingress-audience` on `boxe-extproc`, `boxe-controller` and `boxe-node`, equal to this gateway's `--token-audience`, D65); any other value makes the policy `Invalid`.
+- Every host pattern must lie in the ingress domain (`--ingress-domain`, equal to this gateway's): an exact name at least two labels below it, or `*.<parent>` with `<parent>` at least one label below it. A wildcard covers one label, so `*.<ns>.<domain>` reaches claimed Sandboxes only; Direct Sandboxes need `*.direct.<ns>.<domain>` or their exact names (D39).
+- The ingress domain is reserved: any other rule (no credential, another credential, `http`, `tlsPassthrough`) naming a pattern in it is `Invalid`, and `*` never matches a name in it, on any leg and in DNS. So an ingress hostname is reached through a `sandboxToken` rule or not at all, and never by passthrough.
+- `sandboxToken` is a credential like the others: D50 conflicts, Audit (no token on a would-deny request, D43), and D59: TRACE and CONNECT on its slots are refused (`route_not_matched`) before anything is minted. `boxe-sandbox-token` is reserved from header credentials (D52). Widening field: schema revision 5.
+
+**On every request** the Egress Gateway forwards, to every destination and leg, any `boxe-sandbox-token` the Guest sent is removed (the ext_proc's mutation, and again on every route but the ingress one). On a request a `sandboxToken` rule allows, in order:
+
+1. The host must be a hostname of the scheme (`ingress.ParseHost`, syntax only): else `403 ingress_host_invalid`.
+2. **New-hostname limit (D67)**, per Sandbox (by Sandbox UID) and **per gateway replica**: a token bucket of **16**, refilled at **one new hostname per 10 s** (`--ingress-new-host-burst`, `--ingress-new-host-rate`). A hostname is new when this Sandbox has not opened it on this replica in the last 15 minutes (each use refreshes it, so a hostname in use is never new); repeats spend nothing. Past it: `429 ingress_rate_limited`, `Retry-After: 10`, an event naming the Sandbox, `boxe_egress_ingress_hosts_total{result="rate_limited"}`; nothing is minted and no connection to this gateway is made, and whether the target exists is never asked. At most 16 + 0.1 × 900 = 106 new names per Sandbox per 15 minutes per egress replica, against this gateway's 964 per replica (D60).
+3. **The token**, minted by `boxe-identity` (`MintSandboxToken`, audience the rule's, lifetime 15 minutes) for the Sandbox named by the tunnel's verified Sandbox Certificate, and cached in memory by Sandbox UID, SPIFFE ID, claim UID and audience until 2 minutes before it expires. Successes only: every refusal denies (403 `credential_refused` for `NOT_FOUND`, `ABORTED`, `FAILED_PRECONDITION`, for example `POD_NOT_RUNNING`, D30; 503 `credential_unavailable` otherwise) and the next request asks again. A token naming another identity than asked is discarded (503, `TOKEN_IDENTITY_MISMATCH`).
+4. It is set as `boxe-sandbox-token`, exactly once, and the request goes to this gateway's Service (`boxe-ingress.<install-ns>.svc:443`, cluster `egress_ingress`), whatever the hostname resolves to: TLS with the hostname as SNI and its SAN checked, trusting only the ingress serving CA (ClusterTrustBundle signer `boxe.dev/ingress-serving`), HTTP/1.1, and **no client certificate** (D61: the token is the only credential, so a lost token fails as `caller_unauthenticated`).
+
+The token never reaches the Guest: not in a response (this gateway does not echo it), not in the target's request (removed with every `boxe-` header), not in events, logs or metrics. When this gateway cannot be reached or refuses the handshake (for example a cold hostname its minter will not certify yet, D60), the calling Guest gets `503 ingress_unavailable` with an event (`stage: request`, written by Envoy), the same whether or not the target exists.
+
+**DNS.** The calling Guest's DNS relay answers an ingress hostname only when its policy has a `sandboxToken` rule covering it; what the name resolves to is the install's business (the e2e points the zone at this gateway's Service), since the Egress Gateway never dials it.
+
+**Streams.** WebSocket upgrades (HTTP/1.1) pass both gateways: the handshake is one request, decided like any other (routes, token, Ingress Rules), and the upgraded stream is one delivery CONNECT (D63). Server-sent events and other streamed responses are not buffered by either gateway (response processing is off in both `ext_proc`s, route timeouts are `0s`). A quiet stream is cut only by the one idle limit, 3600 s (D27; the Tunnel's CONNECT leg has the same).
+
 ## People
 
 Configured per install on `boxe-ingress-extproc run` (`--oidc-*`, below); without `--oidc-issuer` People are off and a request with no certificate and no Sandbox Token is `401 caller_unauthenticated`, as in P4.4. Code: `internal/personauth`.
@@ -192,9 +222,10 @@ One [decision event](decision-event.md) per request decided, stage `ingress`, co
 
 `boxe-ingress-extproc` serves `:9091/metrics`: `boxe_decisions_total{component="ingress-gateway"}` and the event counters, `boxe_ingress_token_keys` (issuer keys loaded), `boxe_ingress_token_key_fetch_errors_total`, `boxe_ingress_delivery_records_total{result}` and `boxe_ingress_delivery_log_lag_bytes`. Envoy's stats are on `:15021/stats/prometheus`.
 
-## Known limitations (P4.4)
+## Known limitations (P4.4, P4.6)
 
-- HTTP/1.1 to the Guest only; WebSocket upgrades and Guests serving h2c are P4.6.
+- HTTP/1.1 to the Guest only (Guests serving h2c are not supported); WebSocket upgrades only over HTTP/1.1 (no RFC 8441 extended CONNECT).
+- The D67 limit is per Egress Gateway replica: a Guest whose tunnels land on several replicas gets each replica's budget.
 - One CONNECT per forwarded request: a Caller's keep-alive connection is not mirrored to the Guest.
 - The serving-certificate minter certifies any syntactically valid hostname under the domain, within the minting limits above; during a sustained flood of new names, a hostname a replica has not yet certified can be refused until the flood stops (the limits are existence-blind).
 - Nothing listening yet on a declared port is still `502 delivery_failed` for every Caller: D64's optional distinct reason is not added (DECISION(P4.5)).

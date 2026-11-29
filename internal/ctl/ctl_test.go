@@ -248,7 +248,7 @@ func TestAmendments(t *testing.T) {
 		t.Errorf("credential on switch: exit %d\n%s", code, out)
 	}
 	// version names the schema revision.
-	if code, out, _ := runCmd(t, "", "version"); code != ExitOK || !strings.Contains(out, "schema revision 4") {
+	if code, out, _ := runCmd(t, "", "version"); code != ExitOK || !strings.Contains(out, "schema revision 5") {
 		t.Errorf("version: %q", out)
 	}
 	// -n sets the default namespace of the groups as well as the

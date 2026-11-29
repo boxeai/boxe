@@ -62,6 +62,26 @@ func samplePolicy() *policy.Policy {
 	})
 }
 
+// ingressSamplePolicy has sandboxToken rules beside "*" slots of every
+// verdict, Enforce and Audit (P4.6): "*" decides no ingress name.
+func ingressSamplePolicy() *policy.Policy {
+	tok := func(r v1alpha1.EgressRule) v1alpha1.EgressRule {
+		r.HTTPS.Credential = &v1alpha1.Credential{SandboxToken: &v1alpha1.SandboxTokenCredential{Audience: policy.DefaultIngressAudience}}
+		return r
+	}
+	a := egressPolicy("team", "audit", tok(httpsRule(nil, "*.audit.sandboxes.internal")), passRule([]v1alpha1.Port{7443}, "*"))
+	a.Spec.EnforcementMode = v1alpha1.EnforcementModeAudit
+	return policy.Compile([]*v1alpha1.EgressPolicy{
+		egressPolicy("team", "a",
+			tok(httpsRule(nil, "8080-b.research.sandboxes.internal", "*.direct.research.sandboxes.internal")),
+			httpsRule(nil, "*"),
+			passRule([]v1alpha1.Port{8443}, "*"),
+			tok(httpsRule([]v1alpha1.Port{8443}, "*.research.sandboxes.internal")),
+		),
+		a,
+	})
+}
+
 // auditSamplePolicy mixes Audit and Enforce slots: Audit exact names under
 // Enforce wildcards (shadowed), an Audit wildcard over an Enforce exact
 // name, an Audit "*" on its own port, and an Audit passthrough beside an
@@ -86,7 +106,7 @@ func auditSamplePolicy() *policy.Policy {
 }
 
 func TestTableMatchesDecide(t *testing.T) {
-	for name, p := range map[string]*policy.Policy{"sample": samplePolicy(), "audit": auditSamplePolicy()} {
+	for name, p := range map[string]*policy.Policy{"sample": samplePolicy(), "audit": auditSamplePolicy(), "ingress": ingressSamplePolicy()} {
 		t.Run(name, func(t *testing.T) { tableMatchesDecide(t, p) })
 	}
 }
@@ -99,6 +119,10 @@ func tableMatchesDecide(t *testing.T, p *policy.Policy) {
 		"other.org", "1.2.3.4", "01.2.3.4", "1.2.3", "a..b", "-a.example.com", "a-.svc.example.com", "x", "123",
 		"a_b.svc.example.com", "ä.svc.example.com", "a.svc.example.com\x00", "",
 		"pinned2.example.com", "q.example.net", "x.audit.example.org", "y.audit.example.org", "e.example.com",
+		// P4.6: the ingress domain, which "*" never matches.
+		"sandboxes.internal", "x.sandboxes.internal", "8080-b.research.sandboxes.internal", "8080-c.research.sandboxes.internal",
+		"8080-b.direct.research.sandboxes.internal", "8080-d.direct.research.sandboxes.internal", "a.b.c.sandboxes.internal",
+		"xsandboxes.internal", "sandboxes.internal.example.com", "9000-x.audit.sandboxes.internal",
 	}
 	rng := rand.New(rand.NewPCG(1, 2))
 	alphabet := "ab1-.X_"
@@ -108,7 +132,8 @@ func tableMatchesDecide(t *testing.T, p *policy.Policy) {
 		for range n {
 			b.WriteByte(alphabet[rng.IntN(len(alphabet))])
 		}
-		names = append(names, b.String(), b.String()+".svc.example.com", b.String()+".pass.example.com", b.String()+".audit.example.org")
+		names = append(names, b.String(), b.String()+".svc.example.com", b.String()+".pass.example.com", b.String()+".audit.example.org",
+			b.String()+".research.sandboxes.internal", b.String()+".sandboxes.internal")
 	}
 	for _, port := range []uint16{443, 8443, 9443, 7443, 80, 1} {
 		for _, name := range names {

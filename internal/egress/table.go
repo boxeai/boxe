@@ -39,8 +39,9 @@ type Table struct {
 }
 
 // PortTable is the table for one dialed port, looked up in this order:
-// Exact by the whole server name, then Wildcards by regular expression (at
-// most one can match), then Any. Nothing matched is deny_tls.
+// Exact by the whole server name, then Wildcards by regular expression, in
+// order (at most one of the policy's own can match; the ingress-domain
+// exclusion comes last), then Any. Nothing matched is deny_tls.
 type PortTable struct {
 	Port      uint16
 	Exact     map[string]string
@@ -76,6 +77,11 @@ const (
 	// without one (Envoy's ServerNameInput gives no value for the latter).
 	SNIPresent = `.+`
 )
+
+// IngressDomainRegex matches the ingress domain and every name under it.
+func IngressDomainRegex(domain string) string {
+	return `(?:` + label + `\.)*` + regexp.QuoteMeta(domain)
+}
 
 // wildcardRegex is the expression of "*.<parent>".
 func wildcardRegex(parent string) string {
@@ -117,6 +123,17 @@ func NewTable(p *policy.Policy) Table {
 			pt.Wildcards = append(pt.Wildcards, RegexEntry{Pattern: s.Pattern.String(), Regex: wildcardRegex(parent), Chain: chain})
 		} else if s.Pattern.IsAny() {
 			pt.Any = chain
+		}
+	}
+	// "*" never matches a name in the ingress domain (policy.Install): on a
+	// port with a "*" slot, such names that no exact or wildcard entry
+	// claims are denied ahead of it. Envoy's matcher list takes the first
+	// match, so the entry goes after the policy's own wildcards.
+	domain := p.Install().IngressDomain
+	fmt.Fprintf(h, "ingress\x00%s\n", domain)
+	for _, pt := range byPort {
+		if pt.Any != "" && domain != "" {
+			pt.Wildcards = append(pt.Wildcards, RegexEntry{Pattern: "ingress domain " + domain, Regex: IngressDomainRegex(domain), Chain: ChainDenyTLS})
 		}
 	}
 	t := Table{Key: "p-" + hex.EncodeToString(h.Sum(nil))[:32]}

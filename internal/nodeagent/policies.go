@@ -25,6 +25,10 @@ type PolicyCache struct {
 	// List returns the cached EgressPolicies in a namespace.
 	List func(namespace string) ([]*v1alpha1.EgressPolicy, error)
 	Log  *slog.Logger
+	// Install is the install the policies are compiled for (P4.6): the
+	// DNS relay must answer an ingress hostname exactly when the Egress
+	// Gateway would allow it. The zero value is policy.DefaultInstall.
+	Install policy.Install
 
 	mu       sync.Mutex
 	synced   bool
@@ -68,7 +72,8 @@ func (c *PolicyCache) WatchOK() {
 }
 
 // Policy returns the effective policy of a Sandbox in namespace with the
-// given selection labels: policy.Compile of policy.Select over the cache.
+// given selection labels: policy.CompileInstall of policy.Select over the
+// cache.
 func (c *PolicyCache) Policy(namespace string, labels map[string]string) (*policy.Policy, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -92,7 +97,7 @@ func (c *PolicyCache) Policy(namespace string, labels map[string]string) (*polic
 			c.Log.Warn("EgressPolicy selects nothing", "err", e)
 		}
 	}
-	p := policy.Compile(selected)
+	p := policy.CompileInstall(c.Install.OrDefault(), selected, nil)
 	if c.memo == nil {
 		c.memo = map[string]*policy.Policy{}
 	}
