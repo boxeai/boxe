@@ -12,7 +12,9 @@
 #            (docs/contracts/ingress-delivery.md), mTLS with this pod's
 #            component certificate, the node required to be boxe-node.
 #   extproc  `boxe-ingress-extproc run` on 127.0.0.1:9001: authenticates the
-#            Caller (component certificate or Sandbox Token), resolves the
+#            Caller (component certificate, Sandbox Token or, with an OIDC
+#            issuer configured, a Person's session cookie or bearer token,
+#            and the browser login), resolves the
 #            target from the hostname, decides with ingresspolicy.Decide and,
 #            on allow, strips the Caller's identity headers and sets
 #            boxe-caller. Follows Envoy's delivery log (emptyDir log) to write
@@ -40,7 +42,8 @@
 # ClusterTrustBundle boxe.dev:ingress-serving:primary, signer
 # boxe.dev/ingress-serving, for Callers to trust. Only the certs container
 # mounts the Secret; the running gateway's service account has no Secret or
-# ClusterTrustBundle permission at all.
+# ClusterTrustBundle permission at all. The same Job creates Secret
+# boxe-ingress-session-key (P4.5), mounted only by the extproc container.
 #
 # Timeouts (D27, docs/contracts/ingress-delivery.md "Stream ends"): the
 # Caller-facing stream idle timeout and the delivery leg's tcp_proxy idle
@@ -111,7 +114,7 @@ rules:
   verbs: [create]
 - apiGroups: [""]
   resources: [secrets]
-  resourceNames: [boxe-ingress-serving-ca]
+  resourceNames: [boxe-ingress-serving-ca, boxe-ingress-session-key]
   verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -142,7 +145,10 @@ spec:
         # The root is name-constrained to the ingress domain (D60); an
         # existing pool whose active CA is not is refused, never rewritten:
         # rotate it (docs/contracts/ingress-gateway.md).
-        args: [init, --namespace=boxe-system, --ca-secret=boxe-ingress-serving-ca, --ingress-domain=sandboxes.internal]
+        # It also creates the People session key (P4.5), 32 random bytes,
+        # if absent; never overwritten (rotating it logs every Person out).
+        args: [init, --namespace=boxe-system, --ca-secret=boxe-ingress-serving-ca, --ingress-domain=sandboxes.internal,
+               --session-key-secret=boxe-ingress-session-key]
         resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
 ---
@@ -199,6 +205,18 @@ spec:
                --token-issuer-ca=/var/run/boxe-ingress/issuer-ca/issuer-ca.pem,
                --listen=127.0.0.1:9001, --health-listen=:8081, --metrics-listen=:9091,
                --delivery-log=/var/run/boxe-ingress/log/delivery.log]
+        # People (P4.5) are off until an install names its one OIDC issuer,
+        # the API server's (D2), with the same username claim and an
+        # explicit prefix (never defaulted), e.g.:
+        #   --oidc-issuer=https://idp.example.com --oidc-client-id=boxe
+        #   --oidc-client-secret-file=/var/run/boxe-ingress/oidc/client-secret
+        #   --oidc-ca=/var/run/boxe-ingress/oidc/ca.pem
+        #   --oidc-username-claim=email --oidc-username-prefix=oidc:
+        #   --oidc-groups-claim=groups [--oidc-audiences=boxe,boxe-cli]
+        #   [--oidc-emails-verified] [--session-ttl=30m]
+        # plus --login-host on the certs container (default here
+        # login.<ingress-domain>; register https://<it>/callback at the
+        # issuer). The session key below seals the session cookies.
         env:
         - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
         - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
@@ -217,6 +235,7 @@ spec:
         - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
         - {name: issuer-ca, mountPath: /var/run/boxe-ingress/issuer-ca, readOnly: true}
         - {name: log, mountPath: /var/run/boxe-ingress/log}
+        - {name: session-key, mountPath: /var/run/boxe-ingress/session-key, readOnly: true}
       - name: certs
         image: boxe/boxe-ingress-extproc:dev
         imagePullPolicy: Never
@@ -267,6 +286,13 @@ spec:
               signerName: boxe.dev/token-issuer
               labelSelector: {}
               path: issuer-ca.pem
+      # The People session key (P4.5), only the extproc container mounts
+      # it. Optional: without People configured it is never read.
+      - name: session-key
+        secret:
+          secretName: boxe-ingress-session-key
+          optional: true
+          items: [{key: key, path: key}]
       # Only the certs container mounts it.
       - name: serving-ca
         secret:
@@ -379,6 +405,11 @@ data:
               # A delivery that failed after the allow (the node refused it,
               # or it could not be reached; the node's own event says why)
               # becomes 502 delivery_failed.
+              # DECISION(P4.5): D64 allows one distinct reason for "nothing
+              # listening yet" (admitted Callers, declared ports); not
+              # added: every delivery failure stays delivery_failed for
+              # every Caller, the conservative reading, until a Caller
+              # needs to tell a starting Guest from a broken one.
               local_reply_config:
                 mappers:
                 - filter: {response_flag_filter: {flags: [UC, UF, URX, UH]}}

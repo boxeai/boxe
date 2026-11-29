@@ -1,14 +1,14 @@
 # Ingress gateway
 
-What a Caller sends to reach a Sandbox's port through `boxe-ingress`, how it is authenticated, what the Guest receives, and every refusal. Built in P4.4 for Services and Sandboxes; People are P4.5.
+What a Caller sends to reach a Sandbox's port through `boxe-ingress`, how it is authenticated, what the Guest receives, and every refusal. Built in P4.4 for Services and Sandboxes; People in P4.5.
 
 | Side | Who | Role |
 |---|---|---|
-| Client | A Caller: a Service (a pod with a component certificate) or another Sandbox (through the Egress Gateway, which attaches its Sandbox Token, P4.6) | Sends HTTPS to the Sandbox's hostname |
+| Client | A Caller: a Person (a browser with the gateway's session cookie, or a CLI with a bearer token from the install's OIDC issuer), a Service (a pod with a component certificate) or another Sandbox (through the Egress Gateway, which attaches its Sandbox Token, P4.6) | Sends HTTPS to the Sandbox's hostname |
 | Server | `boxe-ingress` (`deploy/boxe/boxe-ingress.yaml`): Envoy, with `boxe-ingress-extproc run` as its `ext_proc` and `boxe-ingress-extproc certs` as its certificate minter | Authenticates, decides ([ingress decision](ingress-decision.md)), delivers ([ingress delivery](ingress-delivery.md)) |
 | Receiver | The Guest's server on the Sandbox port | Gets the request with one verified-Caller header |
 
-Code: `internal/ingress`, `cmd/boxe-ingress-extproc`.
+Code: `internal/ingress`, `internal/personauth` (People), `cmd/boxe-ingress-extproc`.
 
 ## Hostnames
 
@@ -70,13 +70,13 @@ The limits are existence-blind, like the name filter: they cannot prefer hostnam
 
 ## Callers
 
-Each request is authenticated by exactly one credential. Two of them is a refusal, never resolved by precedence.
+Each request is authenticated by exactly one credential (D61). The gateway's credentials are a client certificate, a `boxe-sandbox-token` header, its own session cookie `__Host-boxe-session` (only with People configured), and a bearer token in `Authorization`, the last only when none of the other three is present. Two of the first three is a refusal (`caller_ambiguous`), never resolved by precedence. With a certificate, a Sandbox Token or a session cookie, `Authorization` belongs to the Caller's application and passes unchanged, whatever it holds (an issuer's token included); every `Cookie` except the gateway's two passes unchanged too.
 
 | Caller | Credential | Verified | Becomes |
 |---|---|---|---|
 | Service | The TLS client certificate | Chains to the component trust bundle (again, in the `ext_proc`, from the leaf Envoy verified), valid now, `clientAuth`, and its one URI SAN is exactly `spiffe://<td>/ns/<namespace>/sa/<service-account>` of this trust domain | `Caller.Service{SPIFFEID}` |
 | Sandbox | Header `boxe-sandbox-token`, exactly once: a [Sandbox Token](sandbox-token.md) | See below | `Caller.Sandbox{...}` from the live Sandbox |
-| Person | (P4.5) | — | Refused `caller_unauthenticated` until P4.5 implements the seam (`ingress.PersonAuthenticator`) |
+| Person | The gateway's session cookie `__Host-boxe-session`, or `Authorization: Bearer <token>` when no other credential is present | See [People](#people) | `Caller.Person{...}`, the username derived as the API server would (D2) |
 
 A Sandbox Token is accepted when, in order:
 
@@ -87,6 +87,55 @@ A Sandbox Token is accepted when, in order:
 
 Since a token cannot be revoked (sandbox-token.md), step 4 is what stops a token outliving its Sandbox. The Egress Gateway must strip any `boxe-sandbox-token` the Guest sends and attach its own (P4.6); the Ingress Gateway never forwards one.
 
+## People
+
+Configured per install on `boxe-ingress-extproc run` (`--oidc-*`, below); without `--oidc-issuer` People are off and a request with no certificate and no Sandbox Token is `401 caller_unauthenticated`, as in P4.4. Code: `internal/personauth`.
+
+| Flag | Meaning |
+|---|---|
+| `--oidc-issuer` | The one issuer (D2), `https://`: the API server's issuer for the same People. Discovery is fetched at start and retried every 5 s; until it loads every Person is `503 oidc_unavailable` (Services and Sandboxes are unaffected, and readiness does not wait for it). Keys are fetched from its `jwks_uri` and refetched on an unknown `kid` |
+| `--oidc-client-id`, `--oidc-client-secret-file` | The gateway's client at the issuer (browser login); an ID token from the login must name the client ID in `aud` |
+| `--oidc-audiences` | A bearer token's `aud` must contain one of these (default: the client ID). An ID token (client ID) or a JWT access token for a CLI audience |
+| `--oidc-ca` | CA bundle for the issuer's HTTPS certificate |
+| `--oidc-username-claim`, `--oidc-username-prefix` | The API server's `claimMappings.username` `claim` and `prefix`. Both required, the prefix given explicitly (`""` for none; never defaulted, so `<issuer>#` is written out); a prefix starting with `system:` is refused at start |
+| `--oidc-groups-claim` | Groups for `groups:` entries, an array of strings or one string, compared as written (no prefix) |
+| `--oidc-emails-verified` | D6's install-level setting for an issuer that never sends `email_verified`: its emails count as verified when the claim is absent |
+| `--oidc-scopes` | Requested at login (default `openid,email,profile`; `openid` always) |
+| `--login-host` | The login host (default `login.<ingress-domain>`, and it must be under that domain); `https://<it>/callback` is the one redirect URI to register at the issuer. Also passed to `certs`, which then certifies that name |
+| `--session-key` | 32 bytes from Secret `boxe-ingress-session-key` (created by Job `boxe-ingress-init`, never overwritten; mounted only by the extproc container). Seals state, tickets and session cookies (AES-256-GCM, bound to purpose and hostname). Shared by the replicas. Rotate by deleting the Secret, re-running the Job and restarting: every Person logs in again |
+| `--session-ttl` | Session cookie lifetime, default 30 minutes, never past the ID token's `exp` |
+
+### Username and claims (D2, D6)
+
+From a verified token: `Issuer` and `Subject` are `iss` and `sub`. `Username` is prefix + the username claim, when that claim is a non-empty JSON string, and not when:
+
+- the claim is `email` and the email is not verified: `email_verified` must be JSON `true` (a string `"true"` is not). When it is absent the API server accepts the email (k8s.io/apiserver `oidc.go`: "if the email_verified claim is present … it must be true"), the gateway does not unless `--oidc-emails-verified` (DECISION(P4.5): the mismatch can only refuse a Person, never name one the API server would not);
+- the result starts with `system:` (never derived, so it matches no stamp).
+
+`Email` is the `email` claim unchanged, `EmailVerified` the same rule as above; on a provider without `email_verified` and without `--oidc-emails-verified`, `emails:` entries match nobody. The decision event records the derived username (`caller.username`).
+
+### Browser login
+
+A request with no credential that is a browser navigation (`GET` or `HEAD` with `Accept` containing `text/html`) is answered with a login instead of `401`. Every step is answered by the gateway itself, before anything about a target is looked up, so it reveals nothing about Sandboxes:
+
+| # | Request | Gateway answers |
+|---|---|---|
+| 1 | `GET https://<host><path>`, no credential | `302` to the issuer's `authorization_endpoint` (`response_type=code`, `client_id`, `redirect_uri=https://<login-host>/callback`, `scope`, `state`, `nonce`, `code_challenge` and `code_challenge_method=S256`), `Set-Cookie: __Host-boxe-login=<b>` (10 minutes), `boxe-deny-reason: login_required`. `state` is sealed for the login host and holds the hostname, the return path, the nonce, the PKCE verifier, the hash of `b` and an expiry (10 minutes) |
+| 2 | The issuer redirects to `https://<login-host>/callback?code&state` | State opens and is fresh; the code is exchanged at the token endpoint with the verifier and the client's secret; the ID token verifies (signature, `iss`, `exp`, `nbf`, `aud` the client ID) and its `nonce` equals the state's. `302` to `https://<host>/.boxe/oidc/session?ticket=<t>`, the ticket sealed for `<host>` only, valid 60 s, holding the session |
+| 3 | `GET https://<host>/.boxe/oidc/session?ticket` with `__Host-boxe-login` | The ticket opens for this hostname, is fresh, and the login cookie's hash matches (login CSRF: only the browser that started the login finishes it). `302` to the return path, `Set-Cookie: __Host-boxe-session=<sealed>; Path=/; Max-Age=<ttl>; Secure; HttpOnly; SameSite=Lax`. The login cookie is left to lapse: every answer sets at most one cookie, because Envoy keeps only the last `Set-Cookie` of an `ext_proc` immediate response |
+
+Any failure at 2 or 3 is `401 login_failed`; other paths on the login host are `404 host_unknown`. The path `/.boxe/oidc/session` is the gateway's on every ingress hostname and never reaches a Guest.
+
+**One cookie per hostname.** Cookies carry no `Domain` attribute, and the `__Host-` prefix makes the browser refuse one that does, so a cookie is sent only to the exact hostname that set it (D39: `x.direct.<ns>.<domain>` is under `<ns>.<domain>`, so a `Domain` cookie would leak between them). The sealed value is bound to its hostname, so a cookie copied to another hostname, another Sandbox's or another port of the same Sandbox, is `401 session_invalid`. A session past its lifetime is `401 session_expired`. A browser navigation with an invalid or expired cookie gets the login again; its landing replaces the cookie. More than one `__Host-boxe-session` is `session_invalid`.
+
+### Bearer tokens
+
+With no other credential, `Authorization: Bearer <jwt>` from the issuer: signature, `iss`, `exp`, `nbf`, and `aud` containing one of `--oidc-audiences`. Wrong audience `person_token_wrong_audience`, expired `person_token_expired`, anything else (and two `Authorization` headers) `person_token_invalid`; all `401` with `WWW-Authenticate: Bearer realm="boxe"`. Any other scheme (`Basic`) is not the gateway's: the request is unauthenticated.
+
+### A Person's credential never reaches the Guest
+
+The bearer token a Person authenticated with is removed (it could be replayed against another Sandbox, or the API server). The `__Host-boxe-session` and `__Host-boxe-login` cookies are removed from `Cookie` for every Caller, the rest of the header is re-joined in order (`; `), and `Cookie` is removed when nothing is left; a request carrying neither has its `Cookie` untouched.
+
 ## What the gateway checks, on every request
 
 In this order; the first failure decides and nothing after it runs. Every refusal is answered by the gateway itself: **no node is contacted**.
@@ -95,7 +144,7 @@ In this order; the first failure decides and nothing after it runs. Every refusa
 |---|---|---|
 | 1 | A method other than `CONNECT`, exactly one `:authority` | `400`, `request_malformed` |
 | 2 | `:authority`'s host equals the SNI | `421`, `host_sni_mismatch` |
-| 3 | The Caller, above. Before anything about the target is looked up, so an unauthenticated Caller learns nothing about which Sandboxes or ports exist | `401` (`caller_unauthenticated`, `caller_ambiguous`, `certificate_invalid`, `token_invalid`, `token_expired`, `token_wrong_audience`), `503` (`token_keys_unavailable`), `403` (`caller_sandbox_*`) |
+| 3 | The Caller, above (People: the login steps answer here). Before anything about the target is looked up, so an unauthenticated Caller learns nothing about which Sandboxes or ports exist | `401` (`caller_unauthenticated`, `caller_ambiguous`, `certificate_invalid`, `token_invalid`, `token_expired`, `token_wrong_audience`, `session_invalid`, `session_expired`, `person_token_invalid`, `person_token_expired`, `person_token_wrong_audience`, `login_failed`), `302` (`login_required`), `503` (`token_keys_unavailable`, `oidc_unavailable`), `403` (`caller_sandbox_*`) |
 | 4 | The hostname parses. By its syntax and the configured domain alone (`ingress.ParseHost`, a pure function): no cache is read | `404`, `host_unknown` |
 | 5 | The Pod, Sandbox and Node caches are synced and their watches not failing | `503`, `identity_state_unknown` |
 | 6 | The IngressPolicy cache is synced and its watch not failing. Before the target is looked up (D66), so a `503` never depends on whether the target exists | `503`, `policy_unknown` |
@@ -104,7 +153,7 @@ In this order; the first failure decides and nothing after it runs. Every refusa
 | 9 | The port is a TCP `containerPort` of the target pod's containers (`sandboxport.Exposes`, the function `boxe-node` uses, D26). After the decision, so it tells nothing to a Caller the rules do not admit; a port a rule names but the template does not declare is refused | `403`, `port_not_exposed` |
 | 10 | The pod's node has an IPv4 `InternalIP` | `503`, `sandbox_unreachable` |
 
-**One answer before admission (D66).** For a well-formed hostname and an authenticated Caller, every refusal at steps 7 and 8 is the same response, byte for byte apart from `x-request-id`: `403`, `boxe-deny-reason: not_allowed`, body `not_allowed` and a newline. Whether the Sandbox exists, has an identity, or has a policy, and whether that policy is invalid or simply does not admit the Caller, cannot be told apart on the wire. The decision event, the log line and the metrics keep the precise reason. Each of these paths reads only the in-memory caches (none does I/O another does not), and none is delayed artificially. Only a Caller admitted on the port (step 8 passed) learns `port_not_exposed` or `sandbox_unreachable` (D62).
+**One answer before admission (D66).** For a well-formed hostname and an authenticated Caller, every refusal at steps 7 and 8 is the same response, byte for byte apart from `x-request-id`: `403`, `boxe-deny-reason: not_allowed`, body `not_allowed` and a newline. Whether the Sandbox exists, has an identity, or has a policy, and whether that policy is invalid or simply does not admit the Caller, cannot be told apart on the wire. The decision event, the log line and the metrics keep the precise reason. Each of these paths reads only the in-memory caches (none does I/O another does not), and none is delayed artificially. Only a Caller admitted on the port (step 8 passed) learns `port_not_exposed` or `sandbox_unreachable` (D62). One exception (D66): a Person whose derived username equals the resolved target's creator stamp gets the precise reason (`no_ingress_policy`, `caller_not_allowed`, `ingress_policy_invalid`) in `boxe-deny-reason` and the body, so a creator can see why their own Sandbox refuses them; refusals before a target resolved (`sandbox_not_found` and the other step-7 reasons) stay `not_allowed` for everyone. The Caller who sees it already knows the Sandbox exists: they created it.
 
 Then the request is forwarded: one HTTP/2 CONNECT to `boxe-node:9444` on that node ([ingress delivery](ingress-delivery.md)), carrying this one request as HTTP/1.1 to the Guest's port. If the node refuses the CONNECT or cannot be reached, the Caller gets `502`, `delivery_failed` (the node's own decision event says why; the gateway does not retry).
 
@@ -119,10 +168,11 @@ Refusals carry `boxe-deny-reason: <reason>` and a body of the reason and a newli
   |---|---|
   | Service | `kind=service, spiffe-id="spiffe://boxe.local/ns/ci/sa/runner"` |
   | Sandbox | `kind=sandbox, spiffe-id="spiffe://boxe.local/ns/research/sandbox/alice-1", sandbox-uid="7307c1a2-..."` |
+  | Person | `kind=person, issuer="https://idp.example.com", subject="alice-id", username="oidc:alice@example.com", email="alice@example.com", email-verified=?1, groups=("team-a" "research")` |
 
-  Members may be added (P4.5 adds `kind=person`); a Guest must ignore members it does not know.
+  For a Person, `username` is present only when derived (D2), `email` and `email-verified` only with an email; a value an sf-string cannot carry (outside 0x20–0x7E) leaves its member (or its group) out, and a Person whose `iss` or `sub` cannot be carried is refused. Members may be added; a Guest must ignore members it does not know.
 - **Removed before forwarding** (case-insensitive): every header whose name starts with `boxe-` or `x-boxe-` (so every `boxe-` header the Guest sees is the gateway's, and a Sandbox Token never reaches a Guest, where it could be replayed), `x-auth-request-*`, `x-remote-*`, `x-ssl-client-*`, `x-forwarded-client-*`, and `x-forwarded-client-cert`, `x-forwarded-user`, `x-forwarded-email`, `x-forwarded-groups`, `x-forwarded-preferred-username`, `x-forwarded-access-token`, `x-client-cert`, `x-client-verify`, `x-spiffe-id`, `x-user`, `x-email`, `x-userinfo`, `remote-user`, `x-authenticated-user`, `x-authenticated-userid`, `x-jwt-payload`, `x-jwt-claims`, the `x-amzn-oidc-*` and `x-goog-authenticated-user-*` pair, and `x-ms-client-principal*` (`ingress.Stripped`). The Caller's `x-request-id` is replaced by the gateway's; `x-forwarded-for` is the address the gateway saw (Envoy `use_remote_address`).
-- Everything else, `Authorization` and `Cookie` included, passes unchanged: it belongs to the Caller's protocol with the Guest's application. (P4.5 decides what happens to a Person's own login credential.)
+- Everything else, `Authorization` and `Cookie` included, passes unchanged: it belongs to the Caller's protocol with the Guest's application, except a Person's own credential ([above](#a-persons-credential-never-reaches-the-guest)).
 
 A Guest that makes its own decisions trusts `boxe-caller` only, and only because nothing else can reach its port (architecture section 8).
 
@@ -147,4 +197,7 @@ One [decision event](decision-event.md) per request decided, stage `ingress`, co
 - HTTP/1.1 to the Guest only; WebSocket upgrades and Guests serving h2c are P4.6.
 - One CONNECT per forwarded request: a Caller's keep-alive connection is not mirrored to the Guest.
 - The serving-certificate minter certifies any syntactically valid hostname under the domain, within the minting limits above; during a sustained flood of new names, a hostname a replica has not yet certified can be refused until the flood stops (the limits are existence-blind).
-- People (P4.5) are refused.
+- Nothing listening yet on a declared port is still `502 delivery_failed` for every Caller: D64's optional distinct reason is not added (DECISION(P4.5)).
+- **Same-site requests between Sandboxes.** Every ingress hostname is one site (`<ingress-domain>` is not a public suffix), so `SameSite=Lax` does not stop a page served by Sandbox A from making a browser send B's session cookie on a same-site subresource request to B (CSRF against B's application; reading the answer still needs B's CORS consent). Host-only cookies keep A's pages from reading B's cookie. Phase 6 should register the ingress domain as a (private) public suffix, so each hostname is its own site.
+- People's groups and username are read at login: a session is as stale as its age (at most `--session-ttl`, 30 minutes by default).
+- The test cluster's issuer (`hack/oidc-up.sh`, `internal/personauth/oidctest`) logs a browser in by `login_hint` with no password; it is for tests only.

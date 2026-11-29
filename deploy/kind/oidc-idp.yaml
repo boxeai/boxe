@@ -1,0 +1,56 @@
+# The kind test cluster's OIDC provider (P4.5), installed by
+# hack/oidc-up.sh: test/e2e/people/oidc's `idp` (internal/personauth/oidctest,
+# static users, test only) in namespace boxe-test-oidc, on the control
+# plane, behind a Service with a fixed ClusterIP so that one issuer URL,
+# https://10.96.250.10, is reachable alike from pods (the gateway, the e2e's
+# browser) and from kube-apiserver, which runs on the control plane's host
+# network and resolves no cluster DNS names. Its material (CA, serving leaf
+# for that IP, signing key, client secret, users) is Secret oidc-idp, made
+# once by the script and never replaced; the API server trusts the CA
+# through deploy/kind/oidc-authentication.yaml.
+apiVersion: v1
+kind: Namespace
+metadata: {name: boxe-test-oidc}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: oidc-idp, namespace: boxe-test-oidc}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: oidc-idp}}
+  template:
+    metadata: {labels: {app: oidc-idp}}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: idp
+        image: boxe/e2e-oidc:dev
+        imagePullPolicy: Never
+        args: [idp, -dir, /var/run/oidc, -listen, ":8443"]
+        ports: [{name: https, containerPort: 8443}]
+        readinessProbe:
+          tcpSocket: {port: https}
+          periodSeconds: 5
+        resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        volumeMounts: [{name: material, mountPath: /var/run/oidc, readOnly: true}]
+      volumes:
+      - name: material
+        secret:
+          secretName: oidc-idp
+          items:
+          - {key: config.json, path: config.json}
+          - {key: signing.pem, path: signing.pem}
+          - {key: tls.crt, path: tls.crt}
+          - {key: tls.key, path: tls.key}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: oidc-idp, namespace: boxe-test-oidc}
+spec:
+  clusterIP: 10.96.250.10
+  selector: {app: oidc-idp}
+  ports: [{name: https, port: 443, targetPort: https}]

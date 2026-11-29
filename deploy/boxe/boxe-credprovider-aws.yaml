@@ -19,6 +19,14 @@
 # serves only Secrets labelled boxe.dev/credential=true, and only to a
 # Sandbox of the Secret's own namespace. internal/credprovider/rbac_test.go
 # checks that these two providers are the only readers of Team Secrets.
+#
+# Two layers decide who may fetch (D14, D55 as amended), as for
+# boxe-credprovider-k8s: the NetworkPolicy below admits port 9443 only from
+# pods in boxe-system labelled boxe.dev/credential-client: "true", which the
+# boxe-egress pod template sets, and the RPC refuses every caller but
+# boxe-egress's component identity with UNAUTHENTICATED /
+# CALLER_NOT_EGRESS_GATEWAY. A CNI that does not enforce NetworkPolicy leaves
+# only the RPC check, which is enough on its own.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: boxe-credprovider-aws, namespace: boxe-system}
@@ -94,3 +102,17 @@ spec:
               signerName: boxe.dev/component-identity
               labelSelector: {}
               path: ca.pem
+---
+# Only labelled boxe-system pods reach the gRPC port; the health port (kubelet
+# readiness probes, which carry no credential) stays open.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: boxe-credprovider-aws, namespace: boxe-system}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: boxe-credprovider-aws}}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {boxe.dev/credential-client: "true"}}
+    ports: [{protocol: TCP, port: 9443}]
+  - ports: [{protocol: TCP, port: 8081}]

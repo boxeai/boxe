@@ -39,6 +39,9 @@ import (
 //	src "extproc_unavailable"
 //	                 Envoy wrote an extproc_unavailable event on its stdout
 //	                 (counted here, not re-emitted)
+//	src "body_too_large"
+//	                 Envoy refused a buffered awsSigV4 body over the cap
+//	                 and wrote its body_too_large event (counted here)
 type ConnLog struct {
 	Path    string
 	Tables  *Tables
@@ -110,6 +113,10 @@ func (c *ConnLog) line(b []byte) {
 	switch {
 	case r.Src == "extproc_unavailable" && (r.Stage == StageConnect || r.Stage == StageRequest):
 		c.Events.Count(r.Stage, "deny", ReasonExtprocUnavailable)
+		c.count("counted")
+		return
+	case r.Src == "body_too_large" && r.Stage == StageRequest:
+		c.Events.Count(r.Stage, "deny", ReasonBodyTooLarge)
 		c.count("counted")
 		return
 	case r.Src == "tcp_proxy" && r.Chain == ChainPassthrough:

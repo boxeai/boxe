@@ -199,17 +199,17 @@ func (p *Policy) DecideRequest(r Request) Decision {
 		}
 		return Decision{Verdict: Deny, Reason: reason, Rule: &first, PathError: err}
 	}
+	// TRACE echoes the request, credential included, and CONNECT opens a
+	// tunnel: neither is ever allowed on a credential slot, whatever the
+	// credential's type (header or awsSigV4), even by a rule without
+	// routes, which otherwise allows any method (D17, narrowed by D59). D50
+	// makes every rule of a slot agree on the credential, so the first
+	// rule's decides. A route denial, before any provider call.
+	if s.alts[0].cred != nil && neverCredentialed(r.Method) {
+		return deny(ReasonNoMatchingRoute, nil)
+	}
 	for _, a := range s.alts {
 		if a.routes == nil {
-			if a.cred != nil && neverCredentialed(r.Method) {
-				// TRACE echoes the request, credential included, and
-				// CONNECT opens a tunnel: neither is ever allowed on a
-				// credential slot, even by a rule without routes, which
-				// otherwise allows any method (D17, narrowed by D59). D50
-				// gives every rule of the slot the same credential, so no
-				// other rule of it can allow the request either.
-				return deny(ReasonNoMatchingRoute, nil)
-			}
 			// This rule allows the request, so only its own credential
 			// applies (D20; D50 makes every rule of a slot agree anyway).
 			rule := a.rule

@@ -42,6 +42,7 @@ var WideningFields = []string{
 	"spec.rules[].https.routes[].paths",
 	"spec.rules[].http.credential",
 	"spec.rules[].https.credential",
+	"spec.rules[].https.credential.awsSigV4",
 }
 
 // SchemaSentinel is the schema sentinel as the install manifests write it.
@@ -86,6 +87,15 @@ func SchemaSentinel() *EgressPolicy {
 				{HTTPS: &HTTPSRule{
 					Hosts: []HostPattern{SchemaSentinelHost}, Routes: route,
 					Credential: cred(),
+				}},
+				// Revision 4 (P3.4): awsSigV4, a new credential kind, so a
+				// new rule (appended, never reordered).
+				{HTTPS: &HTTPSRule{
+					Hosts: []HostPattern{SchemaSentinelHost}, Routes: route,
+					Credential: &Credential{AWSSigV4: &AWSSigV4Credential{
+						RoleARN:  "arn:aws:iam::000000000000:role/boxe-schema-sentinel",
+						Endpoint: &AWSEndpoint{Region: "sentinel", Service: "sentinel"},
+					}},
 				}},
 			},
 		},

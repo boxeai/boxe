@@ -78,8 +78,9 @@ The connection log outlives `boxe-extproc` restarts (it is a file Envoy appends 
 | `target.namespace`, `target.sandbox_name`, `target.sandbox_uid`, `target.pod_uid` | string | `delivery` refusals at delivery steps 2–9, each when the request carried it well-formed | The target as the gateway named it. **Unverified**: a refused target is never reported as `sandbox` |
 | `delivery_id` | string | `delivery`; `ingress` allows whose CONNECT got an answer | Node-generated identifier of the CONNECT stream (`d-` and 16 hex digits), also returned to the gateway as `boxe-delivery-id` |
 | `delivery_status` | integer | `ingress` allows whose CONNECT got an answer | The node's `:status` on the CONNECT (`200` delivered; otherwise the node refused, and its `delivery` event says why) |
-| `caller.kind` | string | `ingress`, once the Caller is authenticated | `service` or `sandbox` (`person` from P4.5) |
-| `caller.spiffe_id` | string | with `caller` | The verified Caller: the component certificate's SPIFFE ID, or the Sandbox Token's `sub` |
+| `caller.kind` | string | `ingress`, once the Caller is authenticated; for People also on `login_callback` and `session_started` | `service`, `sandbox` or `person` |
+| `caller.spiffe_id` | string | with `caller`, kinds `service` and `sandbox` | The verified Caller: the component certificate's SPIFFE ID, or the Sandbox Token's `sub` |
+| `caller.issuer`, `caller.subject`, `caller.username` | string | with `caller`, kind `person` (`username` only when derived, D2) | The Person's `iss`, `sub`, and the Kubernetes username derived as the API server would |
 | `caller.namespace`, `caller.sandbox_name`, `caller.sandbox_uid`, `caller.pod_uid` | string | with `caller`, kind `sandbox` | The live calling Sandbox the token resolved to |
 | `peer.uri_san`, `peer.cert_sha256` | string | `ingress` refusals `certificate_invalid` | The refused client certificate, unverified |
 
@@ -129,10 +130,12 @@ Present on a `request` event when the request was allowed by the policy and the 
 | Field | Type | Value |
 |---|---|---|
 | `credential.type` | string | `header`, `awsSigV4` or `sandboxToken` |
-| `credential.secret_ref` | object | `{namespace, name, key}` of the Secret reference, or the role ARN for `awsSigV4`, or the audience for `sandboxToken`. For `header`, `namespace` is always the policy's own |
+| `credential.secret_ref` | object | `{namespace, name, key}` of the Secret reference; for `awsSigV4`, `{role_arn}` for a role or `{namespace, name}` for static keys (P3.4); or the audience for `sandboxToken`. `namespace` is always the policy's own |
 | `credential.header` | string | The header name written, lower-cased |
 | `credential.injected` | boolean | Whether the credential was applied. `false` on an allowed request that did not carry the header (nothing to replace, so nothing injected and no provider call), and on `credential_refused` and `credential_unavailable` |
-| `credential.failure` | string | With `credential_refused` and `credential_unavailable` only. The provider's `FailureReason` name ([credential provider](credential-provider.md), for example `SECRET_NOT_ENABLED` or `VALUE_INVALID`, also when the gateway's own check of a served value refuses it), or the gateway's own: `HEADER_REPEATED` (the request carries the header more than once), `HEADER_TOO_LARGE` (the request's headers would pass Envoy's 60 KiB limit once the credential is written), `PROVIDER_ERROR` (an error with no `FailureReason`: transport failure, the gateway's own deadline), `PROVIDER_NOT_CONFIGURED` |
+| `credential.body` | string | `awsSigV4` only, once the Guest's signature parsed: `stream` (a payload hash header: signed from the headers, body not read) or `buffer` (no payload hash: signed over the buffered body) |
+| `credential.cached` | boolean | `awsSigV4` only, and only `true`: the role credentials came from the gateway's cache, without a provider call |
+| `credential.failure` | string | With `credential_refused`, `credential_unavailable`, `sigv4_invalid` and `body_too_large` only. For `awsSigV4` also the gateway's `SIGV4_NO_AUTHORIZATION`, `SIGV4_SIGV4A`, `SIGV4_ALGORITHM`, `SIGV4_MALFORMED_AUTHORIZATION`, `SIGV4_STREAMING_SIGNED`, `SIGV4_PAYLOAD_HASH`, `SIGV4_PRESIGNED`, `SIGV4_HEADER`, `SIGV4_PATH` (including a raw `+` in the query, D9), `SIGV4_HOST_MISMATCH` (D10), `SIGV4_INVALID`, `BODY_TOO_LARGE`, `SANDBOX_IDENTITY_MISSING`. The provider's `FailureReason` name ([credential provider](credential-provider.md), for example `SECRET_NOT_ENABLED` or `VALUE_INVALID`, also when the gateway's own check of a served value refuses it), or the gateway's own: `HEADER_REPEATED` (the request carries the header more than once), `HEADER_TOO_LARGE` (the request's headers would pass Envoy's 60 KiB limit once the credential is written), `PROVIDER_ERROR` (an error with no `FailureReason`: transport failure, the gateway's own deadline), `PROVIDER_NOT_CONFIGURED` |
 
 ## Reasons
 
@@ -171,8 +174,18 @@ A closed set, so it can be a metric label. Adding a reason is a contract change.
 | `host_sni_mismatch` | request, ingress | deny | Inspected request whose `Host` differs from the server name |
 | `request_malformed` | request, ingress | deny | No `Host`, or a CONNECT or other request the gateway never forwards |
 | `host_unknown` | ingress | deny | The hostname is not one of the [scheme](ingress-gateway.md#hostnames) |
-| `caller_unauthenticated` | ingress | deny | No credential (People are refused this way until P4.5) |
-| `caller_ambiguous` | ingress | deny | More than one credential (a client certificate and a Sandbox Token) |
+| `caller_unauthenticated` | ingress | deny | No credential (and not a browser navigation, with People configured) |
+| `login_required` | ingress | deny | People: a browser navigation without a valid session, answered with `302` to the issuer (nothing forwarded) |
+| `login_callback` | ingress | deny | People: the callback on the login host completed, `302` to the Sandbox hostname's landing path |
+| `session_started` | ingress | deny | People: the landing path set the session cookie, `302` back to the page |
+| `login_failed` | ingress | deny | People: the callback or landing refused (state, code exchange, ID token, nonce, ticket, login binding) |
+| `session_invalid` | ingress | deny | People: a session cookie that does not open for this hostname (another hostname's, forged), or more than one |
+| `session_expired` | ingress | deny | People: a session cookie past its lifetime |
+| `person_token_invalid` | ingress | deny | People: a bearer token that does not verify, or more than one `Authorization` |
+| `person_token_expired` | ingress | deny | People: a bearer token past `exp` |
+| `person_token_wrong_audience` | ingress | deny | People: a bearer token for no configured audience |
+| `oidc_unavailable` | ingress | deny | People: the issuer's discovery document was never loaded |
+| `caller_ambiguous` | ingress | deny | More than one of the gateway's credentials (a client certificate, a Sandbox Token, a session cookie; D61) |
 | `token_invalid` | ingress | deny | A Sandbox Token that does not verify (format, signature, unknown key, issuer, lifetime, claims, a `sub` inconsistent with its Sandbox claim), or more than one |
 | `token_expired` | ingress | deny | A Sandbox Token past `exp` |
 | `token_wrong_audience` | ingress | deny | A Sandbox Token whose `aud` is not the gateway's (`boxe-ingress`) |
@@ -187,6 +200,8 @@ A closed set, so it can be a metric label. Adding a reason is a contract change.
 | `path_not_canonical` | request | deny (allow, with `would_deny`, in Audit) | The host's rules have routes and the path is one an upstream could read differently from the matcher: an encoded `/`, `\`, `.`, `;`, `%` or control byte, a malformed escape, a dot segment, an empty segment other than one trailing slash, a byte outside RFC 3986 pchar (non-ASCII, `\`, space), or not starting with `/`. Denied, never normalised. `rule` as for `route_not_matched` |
 | `credential_refused` | request | deny | The policy allowed the request but its rule's credential cannot be served for this Sandbox: the provider refused it (not found, not permitted, invalid value: a 403 code) or the gateway did (`HEADER_REPEATED`, `HEADER_TOO_LARGE`). The Guest gets 403 and the request is not forwarded. `verdict: Inspect`, `rule` is the allowing rule, `credential.failure` says why (P2.4) |
 | `credential_unavailable` | request | deny | As `credential_refused`, for a provider that is unavailable, timed out, refused the gateway as caller (`CALLER_NOT_EGRESS_GATEWAY`, a deployment fault) or is not configured. The Guest gets 503 and the request is not forwarded |
+| `sigv4_invalid` | request | deny | An `awsSigV4` rule allowed the request but the gateway cannot re-sign it faithfully: `internal/sigv4` refused the Guest's signature (missing or malformed `Authorization`, SigV4A, chunk-signed upload, presigned URL, raw `+` in the query, a credential scope that does not belong to the host or the rule's endpoint). The Guest gets 400 and nothing is forwarded or fetched; `credential.failure` names the rule (P3.4) |
+| `body_too_large` | request | deny | An `awsSigV4` request without a payload hash header whose body passes the buffer cap (`--sigv4-body-limit`, 1 MiB by default): 413, not forwarded. Written by `boxe-extproc` when `Content-Length` says so before any provider call, otherwise by Envoy's access log when its buffer overflows (then without `sandbox`, like `extproc_unavailable`) (P3.4) |
 | `name_covered` | dns | allow | The name is covered; the relay forwarded it (`dns.rcode` shows the upstream answer, `SERVFAIL` when no upstream gave a valid one) |
 | `name_not_covered` | dns | deny | NXDOMAIN: no rule covers the name |
 | `query_refused` | dns | deny | `REFUSED`: opcode other than `QUERY`, non-`IN` class, zone transfer (`AXFR`, `IXFR`) or other query type the relay refuses (`MAILA`, `MAILB`, `OPT`) |
@@ -235,7 +250,7 @@ Derived in-process from the same records, labelled only by bounded fields, never
 | `boxe_egress_connection_records_total` | `result`: `event`, `counted`, `ignored`, `malformed` | Records read from Envoy's connection log |
 | `boxe_egress_connection_log_lag_bytes` | | Connection log not yet turned into events |
 | `boxe_egress_connection_rule_unrecovered_total` | | Allowed connections whose policy key had expired, so `policy` and `rule` are omitted |
-| `boxe_credential_fetches_total` | `result`: `ok`, a provider `FailureReason` name, `PROVIDER_ERROR`, `PROVIDER_NOT_CONFIGURED`, `HEADER_REPEATED`, `HEADER_TOO_LARGE` | Credential Provider calls by `boxe-extproc`, and the requests refused before (`HEADER_REPEATED`) or after (`HEADER_TOO_LARGE`) a call. `CALLER_NOT_EGRESS_GATEWAY` is its own series: a deployment fault, also logged at error level (D14) |
+| `boxe_credential_fetches_total` | `result`: `ok`, a provider `FailureReason` name, `PROVIDER_ERROR`, `PROVIDER_NOT_CONFIGURED`, `HEADER_REPEATED`, `HEADER_TOO_LARGE`, and for `awsSigV4` the gateway's `SIGV4_*`, `BODY_TOO_LARGE`, `SANDBOX_IDENTITY_MISSING` (a cache hit is no call and is not counted) | Credential Provider calls by `boxe-extproc`, and the requests refused before (`HEADER_REPEATED`) or after (`HEADER_TOO_LARGE`) a call. `CALLER_NOT_EGRESS_GATEWAY` is its own series: a deployment fault, also logged at error level (D14) |
 | `boxe_credential_fetch_duration_seconds` | `outcome`: `ok`, `403`, `503` | Histogram of Credential Provider call durations (D57) |
 | `boxe_egress_policies` (`boxe-controller`, `:9091/metrics`) | `state` (`accepted`, `rejected`), `reason` (`Accepted`, `Conflict`, `Invalid`), `mode` | Gauge: EgressPolicies by their Accepted condition (P2.5, D44), as of the last trusted round (D81) |
 | `boxe_egress_policy_crd_schema_outdated` (`boxe-controller`) | | Gauge: 1 while the EgressPolicy CRD's schema revision is outdated, missing or unreadable (D25): the gateway denies everything and the controller writes no status (D81), else 0 |

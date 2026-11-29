@@ -43,6 +43,12 @@ const (
 	IdentityErrorDomain = "identity.boxe.dev"
 )
 
+// AWSFetchBound is the aws provider's default bound on one fetch (token,
+// then STS). The gateway's FetchAWSCredentials deadline must be strictly
+// above it (and at most 4.5 s inside its 5 s ext_proc timeout, D53), so the
+// gateway sees the provider's own refusal rather than its own timeout.
+const AWSFetchBound = 4 * time.Second
+
 // AWSConfig tunes the aws provider. Zero values take the defaults.
 type AWSConfig struct {
 	// TokenLifetime is the Sandbox Token's expiration_seconds: it only has to
@@ -77,7 +83,7 @@ func (c *AWSConfig) defaults() {
 		c.MinValidity = time.Minute
 	}
 	if c.CallTimeout == 0 {
-		c.CallTimeout = 4 * time.Second
+		c.CallTimeout = AWSFetchBound
 	}
 	if c.MaxCacheEntries == 0 {
 		c.MaxCacheEntries = 10000

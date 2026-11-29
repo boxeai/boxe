@@ -1,0 +1,6 @@
+# Created by OIDC user alice with her own token (test/e2e/people_test.go).
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: pp-a, namespace: boxe-e2e-people}
+spec:
+  warmPoolRef: {name: pp-a}

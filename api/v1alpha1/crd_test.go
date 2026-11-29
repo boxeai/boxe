@@ -113,7 +113,7 @@ rules:
 			reject: "set allowCleartextCredential: true"},
 		{name: "http credential with opt-in false", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], allowCleartextCredential: false, credential: {header: {name: x-api-key, secretRef: {name: s, key: k}}}}}]}`,
 			reject: "set allowCleartextCredential: true"},
-		{name: "empty credential", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {}}}]}`, reject: "exactly one of the fields in [header] must be set"},
+		{name: "empty credential", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {}}}]}`, reject: "exactly one of the fields in [header awsSigV4] must be set"},
 		{name: "credential on passthrough", spec: `{sandboxSelector: {}, rules: [{tlsPassthrough: {hosts: [a.b], ports: [443], credential: {header: {name: x, secretRef: {name: s, key: k}}}}}]}`,
 			reject: "unknown field"},
 		{name: "secretRef namespace", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: s, key: k, namespace: other}}}}}]}`,
@@ -132,6 +132,37 @@ rules:
 		{name: "reserved header content-length", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: content-length, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
 		{name: "reserved header boxe-", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: Boxe-Deny-Reason, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
 		{name: "bad secret name", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: Bad_Name, key: k}}}}}]}`, reject: "secretRef.name"},
+		{name: "awsSigV4 role", spec: `
+sandboxSelector: {}
+rules:
+- https:
+    hosts: ["*.s3.eu-west-1.amazonaws.com", sts.eu-west-1.amazonaws.com]
+    credential: {awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/research-sandbox"}}
+- https:
+    hosts: [store.example.com]
+    credential: {awsSigV4: {secretRef: {name: minio-keys}, endpoint: {region: us-east-1, service: s3}}}`},
+		{name: "awsSigV4 on http", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], allowCleartextCredential: true, credential: {awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r"}}}}]}`,
+			reject: "awsSigV4 is for https rules only"},
+		{name: "header and awsSigV4", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: s, key: k}}, awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r"}}}}]}`,
+			reject: "exactly one of the fields in [header awsSigV4] must be set"},
+		{name: "awsSigV4 role and secretRef", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r", secretRef: {name: s}}}}}]}`,
+			reject: "exactly one of the fields in [roleArn secretRef] must be set"},
+		{name: "awsSigV4 empty", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {}}}}]}`,
+			reject: "exactly one of the fields in [roleArn secretRef] must be set"},
+		{name: "awsSigV4 user ARN", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {roleArn: "arn:aws:iam::123456789012:user/bob"}}}}]}`,
+			reject: "roleArn"},
+		{name: "awsSigV4 secretRef key", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {secretRef: {name: s, key: k}}}}}]}`,
+			reject: "unknown field"},
+		{name: "awsSigV4 secretRef namespace", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {secretRef: {name: s, namespace: other}}}}}]}`,
+			reject: "unknown field"},
+		{name: "awsSigV4 endpoint without service", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r", endpoint: {region: us-east-1}}}}}]}`,
+			reject: "service: Required value"},
+		{name: "awsSigV4 endpoint upper case", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r", endpoint: {region: US-EAST-1, service: s3}}}}}]}`,
+			reject: "endpoint.region"},
+		{name: "reserved header x-amz-date", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: X-Amz-Date, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
+		{name: "reserved header x-amz-security-token", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x-amz-security-token, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
+		{name: "reserved header x-amz-content-sha256", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: X-Amz-Content-Sha256, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
+		{name: "Authorization is not reserved", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: Authorization, secretRef: {name: s, key: k}}}}}]}`},
 		{name: "bad secret key", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: s, key: "a/b"}}}}}]}`, reject: "secretRef.key"},
 	}
 	for _, host := range []string{

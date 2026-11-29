@@ -58,6 +58,21 @@ spec:
         - GET
         paths:
         - /boxe-schema-sentinel
+  - https:
+      credential:
+        awsSigV4:
+          endpoint:
+            region: sentinel
+            service: sentinel
+          roleArn: arn:aws:iam::000000000000:role/boxe-schema-sentinel
+      hosts:
+      - sentinel.invalid
+      routes:
+      - caseInsensitive: true
+        methods:
+        - GET
+        paths:
+        - /boxe-schema-sentinel
   sandboxSelector:
     matchExpressions:
     - key: boxe.samueltorres.github.io/schema-sentinel

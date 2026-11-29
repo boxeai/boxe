@@ -210,7 +210,9 @@ spec:
         imagePullPolicy: Never
         args: [run, --namespace=boxe-system, --trust-domain=boxe.local, --listen=127.0.0.1:9001, --health-listen=:8081,
                --metrics-listen=:9091, --connection-log=/var/run/boxe-egress/connlog/connections.log,
-               --credential-provider=boxe-credprovider-k8s.boxe-system.svc:9443]
+               --credential-provider=boxe-credprovider-k8s.boxe-system.svc:9443,
+               --aws-credential-provider=boxe-credprovider-aws.boxe-system.svc:9443,
+               --sigv4-body-limit=1048576]
         env:
         - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
         - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}

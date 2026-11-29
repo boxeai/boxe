@@ -40,7 +40,16 @@ func docs(t *testing.T, file, kind string) []string {
 // (kubelet probes), and the label is on boxe-egress's pods and is not a
 // selector of any Service, so a pod carrying it receives nothing.
 func TestProviderNetworkPolicy(t *testing.T) {
-	nps := docs(t, "../../deploy/boxe/boxe-credprovider-k8s.yaml", "NetworkPolicy")
+	for _, p := range []struct{ file, name string }{
+		{"../../deploy/boxe/boxe-credprovider-k8s.yaml", ServiceAccount},
+		{"../../deploy/boxe/boxe-credprovider-aws.yaml", AWSServiceAccount},
+	} {
+		t.Run(p.name, func(t *testing.T) { checkProviderNetworkPolicy(t, p.file, p.name) })
+	}
+}
+
+func checkProviderNetworkPolicy(t *testing.T, file, name string) {
+	nps := docs(t, file, "NetworkPolicy")
 	if len(nps) != 1 {
 		t.Fatalf("%d NetworkPolicies, want 1", len(nps))
 	}
@@ -48,7 +57,17 @@ func TestProviderNetworkPolicy(t *testing.T) {
 	if err := yaml.UnmarshalStrict([]byte(nps[0]), &np); err != nil {
 		t.Fatal(err)
 	}
-	if np.Namespace != "boxe-system" || np.Spec.PodSelector.MatchLabels["app.kubernetes.io/name"] != ServiceAccount ||
+	// The pods the policy selects are the provider's own.
+	for _, d := range docs(t, file, "Deployment") {
+		var dep appsv1.Deployment
+		if err := yaml.Unmarshal([]byte(d), &dep); err != nil {
+			t.Fatal(err)
+		}
+		if dep.Spec.Template.Labels["app.kubernetes.io/name"] != name {
+			t.Errorf("Deployment %s's pods are not selected by the NetworkPolicy", dep.Name)
+		}
+	}
+	if np.Namespace != "boxe-system" || np.Spec.PodSelector.MatchLabels["app.kubernetes.io/name"] != name ||
 		len(np.Spec.PolicyTypes) != 1 || np.Spec.PolicyTypes[0] != networkingv1.PolicyTypeIngress {
 		t.Fatalf("policy %+v", np)
 	}
@@ -88,7 +107,7 @@ func TestProviderNetworkPolicy(t *testing.T) {
 	if !found {
 		t.Error("boxe-egress's pod template lacks the client label")
 	}
-	for _, f := range []string{"../../deploy/boxe/boxe-egress.yaml", "../../deploy/boxe/boxe-credprovider-k8s.yaml"} {
+	for _, f := range []string{"../../deploy/boxe/boxe-egress.yaml", file} {
 		for _, d := range docs(t, f, "Service") {
 			if strings.Contains(d, ClientLabel) {
 				t.Errorf("%s: a Service selects on %s", f, ClientLabel)

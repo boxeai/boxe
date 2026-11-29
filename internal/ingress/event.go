@@ -53,6 +53,18 @@ const (
 	ReasonPortNotExposed           Reason = "port_not_exposed"
 	ReasonSandboxUnreachable       Reason = "sandbox_unreachable"
 	ReasonExtprocUnavailable       Reason = "extproc_unavailable"
+
+	// People (P4.5).
+	ReasonLoginRequired            Reason = "login_required"
+	ReasonLoginCallback            Reason = "login_callback"
+	ReasonSessionStarted           Reason = "session_started"
+	ReasonLoginFailed              Reason = "login_failed"
+	ReasonSessionInvalid           Reason = "session_invalid"
+	ReasonSessionExpired           Reason = "session_expired"
+	ReasonPersonTokenInvalid       Reason = "person_token_invalid"
+	ReasonPersonTokenExpired       Reason = "person_token_expired"
+	ReasonPersonTokenWrongAudience Reason = "person_token_wrong_audience"
+	ReasonOIDCUnavailable          Reason = "oidc_unavailable"
 )
 
 // Reasons lists every Reason, for metrics and tests.
@@ -62,7 +74,10 @@ var Reasons = []Reason{ReasonRuleMatched, ReasonRequestMalformed, ReasonHostSNIM
 	ReasonCallerSandboxUIDMismatch, ReasonCallerSandboxNoIdentity, ReasonIdentityStateUnknown,
 	ReasonSandboxNotFound, ReasonSandboxNotClaimed, ReasonBindingAmbiguous, ReasonPodNotActive,
 	ReasonPolicyUnknown, ReasonNoIngressPolicy, ReasonCallerNotAllowed, ReasonIngressPolicyInvalid,
-	ReasonPortNotExposed, ReasonSandboxUnreachable, ReasonExtprocUnavailable}
+	ReasonPortNotExposed, ReasonSandboxUnreachable, ReasonExtprocUnavailable,
+	ReasonLoginRequired, ReasonLoginCallback, ReasonSessionStarted, ReasonLoginFailed, ReasonSessionInvalid,
+	ReasonSessionExpired, ReasonPersonTokenInvalid, ReasonPersonTokenExpired, ReasonPersonTokenWrongAudience,
+	ReasonOIDCUnavailable}
 
 // Event is one decision event of stage ingress, field for field as the
 // contract names them. Absent fields are omitted.
@@ -96,7 +111,12 @@ type Event struct {
 // EventCaller is the verified Caller.
 type EventCaller struct {
 	Kind     string `json:"kind"`
-	SPIFFEID string `json:"spiffe_id"`
+	SPIFFEID string `json:"spiffe_id,omitempty"`
+	// For a Person: the token's iss and sub, and the username derived as
+	// the API server would (D2), when there is one.
+	Issuer   string `json:"issuer,omitempty"`
+	Subject  string `json:"subject,omitempty"`
+	Username string `json:"username,omitempty"`
 	// For a Sandbox Caller, the live calling Sandbox.
 	Namespace   string `json:"namespace,omitempty"`
 	SandboxName string `json:"sandbox_name,omitempty"`

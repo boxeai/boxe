@@ -69,6 +69,26 @@ var specFields = map[string]specField{
 	"spec.rules[].https.credential.header.secretRef":      {3, false},
 	"spec.rules[].https.credential.header.secretRef.name": {3, false},
 	"spec.rules[].https.credential.header.secretRef.key":  {3, false},
+	// DECISION(P3.4): counted as widening (see SchemaRevision), so the
+	// gateway decides nothing on a CRD that would prune it. On http rules
+	// it is not (P2.G): the CRD refuses awsSigV4 there ("awsSigV4 is for
+	// https rules only") and the compiler rejects it, so no stored http rule
+	// carries one, and pruned it leaves an empty credential, which is
+	// rejected too. The sentinel cannot set it there either.
+	"spec.rules[].http.credential.awsSigV4":                   {4, false},
+	"spec.rules[].http.credential.awsSigV4.roleArn":           {4, false},
+	"spec.rules[].http.credential.awsSigV4.secretRef":         {4, false},
+	"spec.rules[].http.credential.awsSigV4.secretRef.name":    {4, false},
+	"spec.rules[].http.credential.awsSigV4.endpoint":          {4, false}, // absent: the hostname is checked, which allows less
+	"spec.rules[].http.credential.awsSigV4.endpoint.region":   {4, false},
+	"spec.rules[].http.credential.awsSigV4.endpoint.service":  {4, false},
+	"spec.rules[].https.credential.awsSigV4":                  {4, true},
+	"spec.rules[].https.credential.awsSigV4.roleArn":          {4, false},
+	"spec.rules[].https.credential.awsSigV4.secretRef":        {4, false},
+	"spec.rules[].https.credential.awsSigV4.secretRef.name":   {4, false},
+	"spec.rules[].https.credential.awsSigV4.endpoint":         {4, false},
+	"spec.rules[].https.credential.awsSigV4.endpoint.region":  {4, false},
+	"spec.rules[].https.credential.awsSigV4.endpoint.service": {4, false},
 }
 
 func crdSpecFields(t *testing.T) (fields []string, annotation string) {

@@ -276,6 +276,8 @@ Because AWS itself checks the token's `sub` against the role's trust policy, a p
 
 Region and service are read from the Guest's credential scope and checked against the hostname (standard, FIPS, dual-stack, S3 virtual-hosted and path-style, STS, VPC endpoints); a custom endpoint (S3-compatible store, simulator, private DNS) needs the rule to name the expected region and service, so `credential.awsSigV4` carries an optional endpoint scope. The signer is `internal/sigv4`, pure, checked against AWS's published test suite and against the Go, Python and JavaScript SDKs (P3.2).
 
+SigV4 refusals have their own reasons: `sigv4_invalid` (400, any request the signer cannot re-sign faithfully) and `body_too_large` (413, a buffered body above `--sigv4-body-limit`, default 1 MiB). The gateway caches role credentials only, by (role, SPIFFE ID, Sandbox UID), until expiry minus 5 minutes, and a refusal evicts them. As for every credential, TRACE and CONNECT are refused before any credential is fetched (D59). Envoy v1.39.5 ignores ext_proc mode overrides when `allowed_override_modes` is set, so it is not set; as a backstop the headers phase strips the Guest's `Authorization`, `X-Amz-Date` and `X-Amz-Security-Token`, so a request whose body phase never runs leaves unsigned (P3.4).
+
 Body handling:
 
 | Request | What the gateway does |
@@ -310,7 +312,7 @@ Each exposed port has a hostname of the form `<port>-<sandbox>.<namespace>.<ingr
 
 | Caller | Authenticated by |
 |---|---|
-| Person | The organisation's OIDC login (browser flow or bearer token) |
+| Person | The organisation's OIDC login: a browser flow through one login host (`login.<ingress-domain>`) that sets a host-only `__Host-` session cookie per Sandbox hostname, or a bearer token for CLIs. The username is derived as the API server would (D2); a Person's credential is never forwarded to the Guest (P4.5) |
 | Service | mTLS with its component SPIFFE certificate |
 | Sandbox | A Sandbox Token attached by the Egress Gateway |
 
@@ -400,6 +402,7 @@ Residual risks, stated plainly:
 - **Routes do not see the query string** (*for the user's review*, P2.G, D58): operations that differ only in the query (`?action=`, S3 `?acl`/`?delete`, GraphQL over GET) cannot be allowed one without the other.
 - **WebSocket frames and passthrough TLS are opaque.**
 - **`boxe-node` is privileged and trusted with every Sandbox on its node.** A compromise of a sandbox node exposes those Sandboxes' certificates (one hour) but no stored secrets.
+- **The ingress domain is one browser site.** A page served by Sandbox A can make a browser send a request carrying B's session cookie to B (cross-site request forgery between Sandboxes, SameSite=Lax limits it to top-level navigations). Phase 6 should register the ingress domain as a public suffix.
 - **Template authors are trusted.** Whoever can write a `SandboxTemplate` or a `Sandbox` in a namespace can select any policy in it. Claimers cannot.
 - **Kata, the kernel, the hypervisor and Envoy are trusted.**
 
