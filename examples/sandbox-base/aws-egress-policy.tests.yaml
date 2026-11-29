@@ -1,0 +1,32 @@
+# Tests for aws-egress-policy.yaml. Run them with:
+#
+#   boxectl test examples/sandbox-base/aws-egress-policy.tests.yaml
+#
+# docs/boxectl.md describes the format.
+policies:
+- aws-egress-policy.yaml
+namespace: research
+
+tests:
+- name: one bucket and the regional STS and DynamoDB, re-signed as the role
+  labels: {boxe.dev/profile: sandbox-base}
+  allow:
+  - request: PUT https://research-data.s3.eu-west-1.amazonaws.com/results/run-1.json
+    rule: 0
+    credential: awsSigV4 role arn:aws:iam::123456789012:role/research-sandbox
+  - request: POST https://sts.eu-west-1.amazonaws.com/
+    rule: 1
+    credential: awsSigV4 role arn:aws:iam::123456789012:role/research-sandbox
+  - request: GET https://s3.eu-west-1.amazonaws.com/research-data/results/run-1.json
+    rule: 2
+  - request: GET https://store.example.com/bucket/key
+    credential: awsSigV4 research/store-keys
+  deny:
+  # Another bucket, virtual-hosted (no rule) or path-style (no route).
+  - request: GET https://other-bucket.s3.eu-west-1.amazonaws.com/k
+    reason: NoMatchingRule
+  - request: GET https://s3.eu-west-1.amazonaws.com/other-bucket/k
+    reason: NoMatchingRoute
+  # The global endpoint is not named: use regional hostnames (D10).
+  - request: GET https://research-data.s3.amazonaws.com/k
+    reason: NoMatchingRule
