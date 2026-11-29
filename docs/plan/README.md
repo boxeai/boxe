@@ -13,6 +13,7 @@ Phase files hold the detail. Load only the phase you are working on.
 | 4 | [phase-4-ingress.md](phase-4-ingress.md) | Authenticated ingress and sandbox-to-sandbox calls |
 | 5 | [phase-5-hardening.md](phase-5-hardening.md) | Every threat-model row has a test; failure modes verified |
 | 6 | [phase-6-eks.md](phase-6-eks.md) | The same suite passes on EKS with real AWS |
+| 8 | [phase-8-resource-api.md](phase-8-resource-api.md) | Platforms build on boxe's own CRDs, not agent-sandbox's (ADR 0008) |
 
 ## Status
 
@@ -85,6 +86,9 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P6.1 | EKS cluster and node groups | P5.1 | todo |
 | P6.2 | Suite on EKS | P6.1 | todo |
 | P6.3 | Real IRSA-style flow | P6.2 | todo |
+| P8.1 | The boxe `Sandbox` and its reconciler (ADR 0008, D100, D101) | P5.5 | todo |
+| P8.2 | Per-Sandbox selection label `boxe.dev/sandbox` (D102) | P5.10 | todo |
+| P8.3 | `CredentialProvider` and `CredentialGrant` CRDs (D103, D104) | P5.9 | todo |
 
 ## Layout the packages assume
 

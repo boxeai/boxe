@@ -42,7 +42,11 @@ A worthless credential value the Guest sends where a real one belongs, which the
 _Avoid_: Phantom credential, dummy key
 
 **Credential Provider**:
-A service that turns a secret reference plus a Sandbox identity into a real credential for the Egress Gateway. A policy may only reference secrets owned by its own Team.
+A service that turns a secret reference plus a Sandbox identity into a real credential for the Egress Gateway. A policy may only reference secrets owned by its own Team. Registered by a cluster-scoped `CredentialProvider` object (ADR 0008, from P8.3).
+
+**Credential Grant**:
+An admin's grant letting the Sandboxes of one Team read the labelled Secrets of named Teams through the `k8s` Credential Provider. Nothing is granted by default.
+_Avoid_: Binding, permission
 
 ### Ingress
 
