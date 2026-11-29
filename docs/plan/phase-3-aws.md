@@ -41,6 +41,8 @@ Done when:
 
 ## P3.4 SigV4 effect in the gateway
 
+From P3.3: fill `sandbox_name` and `sandbox_uid` in `FetchAWSCredentials` from the Sandbox Certificate's extension, and cache credentials in the gateway for no longer than `expire_time` minus a margin. P3.G can reuse `test/e2e/awsprovider/sim.yaml` and its seeded-deployer bootstrap for Floci.
+
 From decisions D9 and D10: map every `sigv4.Parse` error (including a raw `+` in the query) to 400 with the reason in the decision event; `credential.awsSigV4` carries an optional endpoint scope (region, service) for custom endpoints; rule docs and the sample template use regional S3 hostnames and set `AWS_REGION`.
 
 
