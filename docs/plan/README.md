@@ -18,7 +18,7 @@ Phase files hold the detail. Load only the phase you are working on.
 
 Was blocked 2026-11-29, now cleared (see `docs/findings/overnight-incidents.md`): the Lima VM disk was full (96 of 96 GB), mostly about 640 stale `import-…` image references per kind node left by repeated `kind load`. `crictl rmi --prune` does not remove them; `ctr -n k8s.io images rm` does, and needs the user (the safety check blocks agents from it). Follow-up task: load images through a local registry (kind's documented pattern) so nothing accumulates in the nodes.
 
-Last full `make gate` on main: 2026-11-29, commit 1be9aa0 (phases 1–2 so far, P3.1, P3.2, P4.1–P4.3), 15 e2e suites passed in 871 s.
+Last full `make gate` on main: 2026-11-29, commit 774ccc4 (phases 1–2, P3.1–P3.4, P4.1–P4.5), 21 e2e suites passed in 1608 s; VM disk at 30% afterwards (image loads keep accumulating, see the registry task).
 
 
 Update this table when a package changes state: `todo`, `doing`, `done`, `blocked` (with a pointer to the finding).
@@ -55,7 +55,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P3.1 | Sandbox Tokens and the issuer | P2.G | done (D28–D33 decided, follow-ups done) |
 | P3.2 | SigV4 signer library | P2.G | done (D9 applied, D10 decided) |
 | P3.3 | `aws` provider | P3.1 | done (D34–D38 decided; D36, D37 applied) |
-| P3.4 | SigV4 effect in the gateway | P3.2, P3.3 | done (final cluster run pending: VM disk full; `docs/decisions/P3.4.md`) |
+| P3.4 | SigV4 effect in the gateway | P3.2, P3.3 | done (`docs/decisions/P3.4.md`; TestSigV4 passes in make gate) |
 | P3.G | Phase 3 gate, against the simulator | P3.4 | todo |
 | P4.1 | IngressPolicy API and engine | P3.G | done (D5–D8 decided) |
 | P4.2 | Creator stamping | P3.G | done (D2–D4 decided; empty-pool claims are cold-created, `docs/findings/P4.2-followup.md`) |
