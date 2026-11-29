@@ -4,6 +4,7 @@
 package boxex509
 
 import (
+	"bytes"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -82,7 +83,8 @@ func (p ComponentPodIdentity) Extension() (pkix.Extension, error) {
 
 // ComponentPodIdentityFromCertificate decodes and checks the extension of a
 // component certificate. It fails if the extension is missing, duplicated,
-// of an unknown version, has an empty field or trailing bytes, or names a
+// of an unknown version, has an empty field or trailing bytes, is not in
+// the canonical DER form (UTF8Strings only), or names a
 // namespace or service account other than the certificate's SPIFFE ID; the
 // contract says a verifier then treats the caller as unauthenticated.
 func ComponentPodIdentityFromCertificate(cert *x509.Certificate) (*ComponentPodIdentity, error) {
@@ -109,6 +111,11 @@ func ComponentPodIdentityFromCertificate(cert *x509.Certificate) (*ComponentPodI
 	}
 	if err := p.validate(); err != nil {
 		return nil, err
+	}
+	// Only the DER Extension produces: asn1.Unmarshal also takes other
+	// string types (PrintableString, IA5String, ...) for a string field.
+	if again, err := asn1.Marshal(*p); err != nil || !bytes.Equal(again, found[0].Value) {
+		return nil, errors.New("component pod identity: not in canonical DER form")
 	}
 	id, err := spiffeid.FromCertificate(cert)
 	if err != nil {

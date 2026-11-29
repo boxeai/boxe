@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/samueltorres/boxe/internal/version.Version=$(VERSION)
 CTX := kind-boxe
 
-.PHONY: build test lint generate proto images sandbox-base-image deploy e2e gate cluster-up cluster-down vm-up vm-down
+.PHONY: build test lint fuzz generate proto images sandbox-base-image deploy e2e gate cluster-up cluster-down vm-up vm-down
 
 build:
 	@mkdir -p $(OUT)
@@ -15,6 +15,11 @@ build:
 
 test:
 	go test ./...
+
+# Every native fuzz target, FUZZTIME each (hack/fuzz.sh; FUZZ=pattern narrows).
+FUZZTIME ?= 60s
+fuzz:
+	FUZZTIME=$(FUZZTIME) hack/fuzz.sh $(FUZZ)
 
 lint:
 	@test -z "$$(gofmt -l $$(git ls-files '*.go'))" || { gofmt -l $$(git ls-files '*.go'); echo "gofmt needed"; exit 1; }

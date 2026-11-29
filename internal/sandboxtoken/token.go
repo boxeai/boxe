@@ -112,7 +112,12 @@ func (p *Pool) Sign(c *Claims) (token, kid string, err error) {
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
-// Verify checks a token strictly, as boxe's own verifiers do: header typ JWT,
+// strict decodes only the canonical spelling b64 produces: non-zero padding
+// bits would give one signature several accepted token strings.
+var strict = base64.RawURLEncoding.Strict()
+
+// Verify checks a token strictly, as boxe's own verifiers do: canonical
+// base64url parts (no padding bits set); header typ JWT,
 // alg RS256 and a kid naming one of keys; the signature; iss equal to issuer;
 // aud equal to audience; nbf <= now < exp; exp - iat within the lifetime
 // bounds; sub and the Sandbox claim present. keys maps kid to public key.
@@ -121,7 +126,7 @@ func Verify(token string, keys map[string]*rsa.PublicKey, issuer, audience strin
 	if len(parts) != 3 {
 		return nil, errors.New("not a compact JWS")
 	}
-	hb, err := base64.RawURLEncoding.DecodeString(parts[0])
+	hb, err := strict.DecodeString(parts[0])
 	if err != nil {
 		return nil, errors.New("header is not base64url")
 	}
@@ -136,7 +141,7 @@ func Verify(token string, keys map[string]*rsa.PublicKey, issuer, audience strin
 	if !ok || pub == nil {
 		return nil, fmt.Errorf("unknown kid %q", h.KeyID)
 	}
-	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	sig, err := strict.DecodeString(parts[2])
 	if err != nil {
 		return nil, errors.New("signature is not base64url")
 	}
@@ -144,7 +149,7 @@ func Verify(token string, keys map[string]*rsa.PublicKey, issuer, audience strin
 	if err := rsa.VerifyPKCS1v15(pub, crypto.SHA256, sum[:], sig); err != nil {
 		return nil, errors.New("signature does not verify")
 	}
-	bb, err := base64.RawURLEncoding.DecodeString(parts[1])
+	bb, err := strict.DecodeString(parts[1])
 	if err != nil {
 		return nil, errors.New("payload is not base64url")
 	}
