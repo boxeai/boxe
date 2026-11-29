@@ -170,6 +170,10 @@ func (s *sandbox) certificates() {
 			backoff = minBackoff
 			s.log.Info("sandbox certificate installed", "serial", cred.serial,
 				"notAfter", cred.notAfter.UTC().Format(time.RFC3339), "refreshAfter", cred.refreshAfter.UTC().Format(time.RFC3339))
+			if f := s.t.cfg.OnIssued; f != nil {
+				f(Issued{Namespace: reg.Binding.Namespace, PodName: reg.Binding.PodName, PodUID: string(reg.Binding.PodUID),
+					NodeName: reg.Binding.NodeName, SPIFFEID: cred.spiffeID, Serial: cred.serial, NotAfter: cred.notAfter})
+			}
 			if !s.sleepUntil(cred.refreshAfter) {
 				return
 			}

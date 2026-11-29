@@ -166,7 +166,7 @@ func run(o options, log *slog.Logger) error {
 		Events: events,
 	})
 	defer relay.Close()
-	tunnels, ic, err := startTunnel(ctx, o, log)
+	tunnels, ic, err := startTunnel(ctx, o, cs, log)
 	if err != nil {
 		return err
 	}

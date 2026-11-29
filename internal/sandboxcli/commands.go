@@ -1,0 +1,426 @@
+package sandboxcli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	authorizationv1 "k8s.io/api/authorization/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/samueltorres/boxe/internal/ingresspolicy"
+	"github.com/samueltorres/boxe/internal/policy"
+)
+
+const defaultTimeout = 5 * time.Minute
+
+// createFlags defines create's flags. TestCreateFlagSet lists them: none
+// may set labels, annotations, a policy or anything else the claim's pod
+// would carry.
+func createFlags(env Env) (f *flags, template *string, noWait *bool, timeout *time.Duration) {
+	f = newFlags(env, "create", "<name> --template <template> [-n <namespace>] [--no-wait] [--timeout <duration>]").withOutput()
+	template = f.fs.String("template", "", "the SandboxTemplate to claim from (required): it decides the Sandbox's labels and so its policies.")
+	noWait = f.fs.Bool("no-wait", false, "return once the claim is created, without waiting for the Sandbox.")
+	timeout = f.fs.Duration("timeout", defaultTimeout, "how long to wait for the Sandbox to be bound and its certificate issued.")
+	return f, template, noWait, timeout
+}
+
+func runCreate(args []string, env Env) error {
+	f, template, noWait, timeout := createFlags(env)
+	pos, after, err := f.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(after) > 0 {
+		return errUsage{"create takes no command"}
+	}
+	name, err := oneName(pos, "claim name")
+	if err != nil {
+		return err
+	}
+	if *template == "" {
+		return errUsage{"--template is required"}
+	}
+	if *timeout <= 0 {
+		return errUsage{"--timeout must be positive"}
+	}
+	c, ns, err := f.connect(env)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := background()
+	defer cancel()
+
+	pool, err := resolvePool(ctx, c, ns, *template)
+	if err != nil {
+		return err
+	}
+	claim := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": claimGVR.GroupVersion().String(),
+		"kind":       "SandboxClaim",
+		"metadata":   map[string]any{"name": name, "namespace": ns},
+		"spec":       map[string]any{"warmPoolRef": map[string]any{"name": pool}},
+	}}
+	if _, err := c.Dynamic.Resource(claimGVR).Namespace(ns).Create(ctx, claim, metav1.CreateOptions{FieldManager: "boxectl"}); err != nil {
+		return refused(err, ns, name)
+	}
+	fmt.Fprintf(env.Stderr, "SandboxClaim %s/%s created from template %s (warm pool %s)\n", ns, name, *template, pool)
+	if *noWait {
+		return nil
+	}
+
+	fmt.Fprintf(env.Stderr, "waiting up to %s for the Sandbox to be bound and its certificate issued\n", *timeout)
+	wctx, wcancel := context.WithTimeout(ctx, *timeout)
+	defer wcancel()
+	var last Summary
+	for {
+		o, err := c.gather(wctx, ns, name)
+		switch {
+		case err == nil:
+			last = Summarize(o, *f.ingressDomain, env.Now())
+			if last.Bound && last.Certificate.Issued {
+				return printSummary(env, f, last)
+			}
+			if last.Bound && isPermanentAPI(o.eventsErr) {
+				_ = printSummary(env, f, last)
+				return fmt.Errorf("cannot confirm the certificate was issued: reading Events in %s: %v (use --no-wait, or ask for list on events)", ns, shortErr(o.eventsErr))
+			}
+		case apierrors.IsNotFound(err):
+			return fmt.Errorf("SandboxClaim %s/%s disappeared while waiting", ns, name)
+		case wctx.Err() == nil && isPermanentAPI(err):
+			return fmt.Errorf("reading SandboxClaim %s/%s: %v", ns, name, shortErr(err))
+		}
+		select {
+		case <-wctx.Done():
+			if ctx.Err() != nil {
+				return errors.New("interrupted; the claim stays")
+			}
+			if last.Name != "" {
+				_ = printSummary(env, f, last)
+			}
+			return fmt.Errorf("timed out after %s waiting for %s; the claim stays (boxectl sandbox delete %s -n %s removes it)",
+				*timeout, pending(last), name, ns)
+		case <-time.After(env.PollInterval):
+		}
+	}
+}
+
+// pending names what create is still waiting for.
+func pending(s Summary) string {
+	switch {
+	case s.Name == "":
+		return "the claim to be readable"
+	case !s.Bound:
+		return "the claim to be bound to a Sandbox"
+	default:
+		return "boxe-node to record the Sandbox Certificate"
+	}
+}
+
+func isPermanentAPI(err error) bool {
+	return apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err)
+}
+
+// resolvePool finds the SandboxWarmPool a claim for template names: in this
+// agent-sandbox version a claim refers to a warm pool, which refers to its
+// template.
+//
+// DECISION(P5.5): --template names the SandboxTemplate, the object an
+// admin makes per kind of Sandbox. The claim names the one warm pool in the
+// namespace that serves it; when several do, the one named after the
+// template, else create refuses rather than guess.
+func resolvePool(ctx context.Context, c *Clients, ns, template string) (string, error) {
+	if _, err := c.Dynamic.Resource(templateGVR).Namespace(ns).Get(ctx, template, metav1.GetOptions{}); err != nil {
+		if apierrors.IsNotFound(err) {
+			return "", fmt.Errorf("SandboxTemplate %q does not exist in namespace %s (boxectl sandbox templates -n %s lists the ones you can claim)", template, ns, ns)
+		}
+		return "", fmt.Errorf("reading SandboxTemplate %q in %s: %v", template, ns, shortErr(err))
+	}
+	l, err := c.Dynamic.Resource(poolGVR).Namespace(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return "", fmt.Errorf("reading SandboxWarmPools in %s: %v", ns, shortErr(err))
+	}
+	var pools []string
+	for i := range l.Items {
+		if poolTemplate(&l.Items[i]) == template {
+			pools = append(pools, l.Items[i].GetName())
+		}
+	}
+	sort.Strings(pools)
+	switch {
+	case len(pools) == 0:
+		return "", fmt.Errorf("SandboxTemplate %q in %s is not claimable: no SandboxWarmPool serves it", template, ns)
+	case len(pools) == 1:
+		return pools[0], nil
+	case slices.Contains(pools, template):
+		return template, nil
+	}
+	return "", fmt.Errorf("SandboxTemplate %q in %s is served by several warm pools (%s) and none is named after it", template, ns, strings.Join(pools, ", "))
+}
+
+// refused explains a refused create with the API server's own reason.
+func refused(err error, ns, name string) error {
+	msg := err.Error()
+	if s, ok := err.(apierrors.APIStatus); ok && s.Status().Message != "" {
+		msg = s.Status().Message
+	}
+	switch {
+	case apierrors.IsAlreadyExists(err):
+		return fmt.Errorf("a SandboxClaim named %q already exists in %s", name, ns)
+	case strings.Contains(msg, "ValidatingAdmissionPolicy") || strings.Contains(msg, "MutatingAdmissionPolicy") ||
+		strings.Contains(msg, "admission webhook") || strings.Contains(msg, "denied request") || strings.Contains(msg, "denied the request"):
+		return fmt.Errorf("admission refused the claim: %s", msg)
+	case apierrors.IsForbidden(err):
+		return fmt.Errorf("not allowed to create SandboxClaims in %s: %s", ns, msg)
+	case apierrors.IsInvalid(err):
+		return fmt.Errorf("the API server refused the claim as invalid: %s", msg)
+	}
+	return fmt.Errorf("creating SandboxClaim %s/%s: %s", ns, name, msg)
+}
+
+func runGet(args []string, env Env) error {
+	f := newFlags(env, "get", "<name> [-n <namespace>] [-o text|json]").withOutput()
+	pos, after, err := f.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(after) > 0 {
+		return errUsage{"get takes no command"}
+	}
+	name, err := oneName(pos, "claim name")
+	if err != nil {
+		return err
+	}
+	c, ns, err := f.connect(env)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := background()
+	defer cancel()
+	o, err := c.gather(ctx, ns, name)
+	if err != nil {
+		return claimErr(err, ns, name)
+	}
+	return printSummary(env, f, Summarize(o, *f.ingressDomain, env.Now()))
+}
+
+func claimErr(err error, ns, name string) error {
+	if apierrors.IsNotFound(err) {
+		return fmt.Errorf("no SandboxClaim %q in namespace %s", name, ns)
+	}
+	return fmt.Errorf("reading SandboxClaim %s/%s: %v", ns, name, shortErr(err))
+}
+
+func runList(args []string, env Env) error {
+	f := newFlags(env, "list", "[-n <namespace>] [-o text|json]").withOutput()
+	pos, after, err := f.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 || len(after) > 0 {
+		return errUsage{"list takes no arguments"}
+	}
+	c, ns, err := f.connect(env)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := background()
+	defer cancel()
+	l, err := c.Dynamic.Resource(claimGVR).Namespace(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("listing SandboxClaims in %s: %v", ns, shortErr(err))
+	}
+	claims := make([]*unstructured.Unstructured, len(l.Items))
+	for i := range l.Items {
+		claims[i] = &l.Items[i]
+	}
+	sort.Slice(claims, func(i, j int) bool { return claims[i].GetName() < claims[j].GetName() })
+	var out []Summary
+	if len(claims) > 0 {
+		d := c.namespaceData(ctx, ns, claims)
+		for _, u := range claims {
+			out = append(out, Summarize(d.observe(u), *f.ingressDomain, env.Now()))
+		}
+	}
+	if f.json() {
+		if out == nil {
+			out = []Summary{}
+		}
+		return writeJSON(env.Stdout, out)
+	}
+	printList(env.Stdout, ns, out)
+	return nil
+}
+
+func runDelete(args []string, env Env) error {
+	f := newFlags(env, "delete", "<name> [-n <namespace>] [--no-wait] [--timeout <duration>]")
+	noWait := f.fs.Bool("no-wait", false, "return once the deletion is accepted.")
+	timeout := f.fs.Duration("timeout", 2*time.Minute, "how long to wait for the claim to be gone.")
+	pos, after, err := f.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(after) > 0 {
+		return errUsage{"delete takes no command"}
+	}
+	name, err := oneName(pos, "claim name")
+	if err != nil {
+		return err
+	}
+	if *timeout <= 0 {
+		return errUsage{"--timeout must be positive"}
+	}
+	c, ns, err := f.connect(env)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := background()
+	defer cancel()
+	bg := metav1.DeletePropagationBackground
+	if err := c.Dynamic.Resource(claimGVR).Namespace(ns).Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: &bg}); err != nil {
+		if apierrors.IsNotFound(err) {
+			return fmt.Errorf("no SandboxClaim %q in namespace %s", name, ns)
+		}
+		return fmt.Errorf("deleting SandboxClaim %s/%s: %v", ns, name, shortErr(err))
+	}
+	if !*noWait {
+		wctx, wcancel := context.WithTimeout(ctx, *timeout)
+		defer wcancel()
+		for {
+			_, err := c.Dynamic.Resource(claimGVR).Namespace(ns).Get(wctx, name, metav1.GetOptions{})
+			if apierrors.IsNotFound(err) {
+				break
+			}
+			select {
+			case <-wctx.Done():
+				return fmt.Errorf("timed out after %s waiting for SandboxClaim %s/%s to be gone", *timeout, ns, name)
+			case <-time.After(env.PollInterval):
+			}
+		}
+	}
+	fmt.Fprintf(env.Stdout, "SandboxClaim %s/%s deleted\n", ns, name)
+	return nil
+}
+
+// TemplateSummary is one claimable template in templates' output.
+type TemplateSummary struct {
+	Name            string            `json:"name"`
+	WarmPools       []string          `json:"warmPools"`
+	Labels          map[string]string `json:"labels"`
+	Ports           []int32           `json:"ports"`
+	EgressPolicies  []PolicyStatus    `json:"egressPolicies"`
+	IngressPolicies []PolicyStatus    `json:"ingressPolicies"`
+	Warnings        []string          `json:"warnings"`
+}
+
+// Templates is templates' output.
+type Templates struct {
+	Namespace string `json:"namespace"`
+	// CanClaim is whether the API server says you may create SandboxClaims
+	// here; nil when it could not be asked.
+	CanClaim  *bool             `json:"canClaim,omitempty"`
+	Templates []TemplateSummary `json:"templates"`
+	Warnings  []string          `json:"warnings"`
+}
+
+func runTemplates(args []string, env Env) error {
+	f := newFlags(env, "templates", "[-n <namespace>] [-o text|json]").withOutput()
+	pos, after, err := f.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 || len(after) > 0 {
+		return errUsage{"templates takes no arguments"}
+	}
+	c, ns, err := f.connect(env)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := background()
+	defer cancel()
+	tl, err := c.Dynamic.Resource(templateGVR).Namespace(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("listing SandboxTemplates in %s: %v", ns, shortErr(err))
+	}
+	pl, err := c.Dynamic.Resource(poolGVR).Namespace(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("listing SandboxWarmPools in %s: %v", ns, shortErr(err))
+	}
+	out := Templates{Namespace: ns, Templates: []TemplateSummary{}, Warnings: []string{}}
+	if r, err := c.Kube.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authorizationv1.SelfSubjectAccessReview{
+		Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authorizationv1.ResourceAttributes{
+			Namespace: ns, Verb: "create", Group: claimGVR.Group, Resource: claimGVR.Resource,
+		}},
+	}, metav1.CreateOptions{}); err == nil {
+		ok := r.Status.Allowed
+		out.CanClaim = &ok
+	}
+	egress, egressErr := listTyped[v1alpha1.EgressPolicy](ctx, c, egressGVR, ns)
+	ingressPols, ingressErr := listTyped[v1alpha1.IngressPolicy](ctx, c, ingressGVR, ns)
+	if egressErr != nil {
+		out.Warnings = append(out.Warnings, fmt.Sprintf(warnEgressUnreadable, ns, egressErr))
+	}
+	if ingressErr != nil {
+		out.Warnings = append(out.Warnings, fmt.Sprintf(warnIngressUnreadable, ns, ingressErr))
+	}
+	pools := map[string][]string{}
+	for i := range pl.Items {
+		t := poolTemplate(&pl.Items[i])
+		pools[t] = append(pools[t], pl.Items[i].GetName())
+	}
+	for i := range tl.Items {
+		t := readTemplate(&tl.Items[i])
+		if len(pools[t.Name]) == 0 {
+			continue // not claimable: no warm pool serves it
+		}
+		ts := TemplateSummary{Name: t.Name, WarmPools: pools[t.Name], Labels: selectionOnly(t.Labels), Ports: t.Ports,
+			EgressPolicies: []PolicyStatus{}, IngressPolicies: []PolicyStatus{}, Warnings: []string{}}
+		sort.Strings(ts.WarmPools)
+		if ts.Ports == nil {
+			ts.Ports = []int32{}
+		}
+		if egressErr == nil {
+			sel, errs := policy.Select(egress, ns, ts.Labels)
+			for _, err := range errs {
+				ts.Warnings = append(ts.Warnings, err.Error())
+			}
+			for _, p := range sel {
+				ps := egressStatus(p)
+				ts.EgressPolicies = append(ts.EgressPolicies, ps)
+				if ps.Accepted == string(metav1.ConditionFalse) {
+					ts.Warnings = append(ts.Warnings, fmt.Sprintf(warnEgressNotAccepted, p.Name, reasonText(ps)))
+				}
+			}
+			if len(sel) == 0 {
+				ts.Warnings = append(ts.Warnings, warnNoEgress)
+			}
+		}
+		if ingressErr == nil {
+			sel, invalid := ingresspolicy.Select(ingressPols, ns, ts.Labels)
+			for i, p := range sel {
+				ps := ingressStatus(p, invalid[i])
+				ts.IngressPolicies = append(ts.IngressPolicies, ps)
+				if ps.Accepted != string(metav1.ConditionTrue) {
+					ts.Warnings = append(ts.Warnings, fmt.Sprintf(warnIngressNotAccept, p.Name, reasonText(ps)))
+				}
+			}
+			if len(sel) == 0 && len(ts.Ports) > 0 {
+				ts.Warnings = append(ts.Warnings, warnNoIngress)
+			}
+		}
+		out.Templates = append(out.Templates, ts)
+	}
+	sort.Slice(out.Templates, func(i, j int) bool { return out.Templates[i].Name < out.Templates[j].Name })
+	if f.json() {
+		return writeJSON(env.Stdout, out)
+	}
+	printTemplates(env.Stdout, out)
+	return nil
+}

@@ -90,6 +90,21 @@ type Config struct {
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// Now is the clock (default time.Now).
 	Now func() time.Time
+	// OnIssued, if set, is called after each certificate is checked and
+	// installed for new tunnels (first issue and every renewal), from the
+	// registration's own goroutine. It must not block; boxe-node records it
+	// for boxectl (internal/certrecord). It is a report only: nothing in the
+	// Tunnel depends on it.
+	OnIssued func(Issued)
+}
+
+// Issued describes one installed Sandbox Certificate, without its key or
+// any certificate bytes.
+type Issued struct {
+	Namespace, PodName, PodUID, NodeName string
+	SPIFFEID                             string
+	Serial                               string
+	NotAfter                             time.Time
 }
 
 // Tunnel runs one Sandbox tunnel per registration. It implements
