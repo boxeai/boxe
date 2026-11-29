@@ -18,9 +18,13 @@ bucket, prefix = sys.argv[1], sys.argv[2]
 sent = {}
 
 
+def text(v):
+    return v.decode() if isinstance(v, bytes) else (v or "")
+
+
 def record(request, **_):
-    sent["sha256"] = request.headers.get("x-amz-content-sha256", "")
-    sent["expect"] = request.headers.get("Expect", "")
+    sent["sha256"] = text(request.headers.get("x-amz-content-sha256", ""))
+    sent["expect"] = text(request.headers.get("Expect", ""))
 
 
 def out(op, fn):

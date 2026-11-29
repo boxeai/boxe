@@ -515,9 +515,10 @@ aws dynamodb put-item --table-name sv-table --item file:///work/big.json 2>&1`)
 
 	t.Run("sv-bob: a role whose trust policy does not match its SPIFFE ID gets nothing", func(t *testing.T) {
 		t0 := time.Now().Add(-time.Second)
-		out, err := svSh(t, svBob, "aws sts get-caller-identity 2>&1")
-		if err == nil || !strings.Contains(out, "403") {
-			t.Fatalf("want a 403: %v %q", err, out)
+		// The gateway's 403 has an empty body, which the CLI reports as an
+		// unparsable response; the event says why.
+		if out, err := svSh(t, svBob, "aws sts get-caller-identity 2>&1"); err == nil || strings.Contains(out, "assumed-role") {
+			t.Fatalf("want a refusal: %v %q", err, out)
 		}
 		svWaitEvents(t, t0, "sts.us-east-1.amazonaws.com", "/", "ROLE_DENIED", func(evs []map[string]any) bool {
 			return svAll(evs, map[string]string{"decision": "deny", "reason": "credential_refused", "credential.failure": "ROLE_DENIED",
