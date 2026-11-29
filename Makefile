@@ -7,7 +7,7 @@ VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/samueltorres/boxe/internal/version.Version=$(VERSION)
 CTX := kind-boxe
 
-.PHONY: build test lint generate proto images sandbox-base-image deploy e2e cluster-up cluster-down vm-up vm-down
+.PHONY: build test lint generate proto images sandbox-base-image deploy e2e gate cluster-up cluster-down vm-up vm-down
 
 build:
 	@mkdir -p $(OUT)
@@ -50,6 +50,23 @@ deploy:
 
 e2e:
 	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 40m
+
+# The phase 1 verdict (P1.G): build and load every image (the base image
+# too), publish the public roots, apply the manifests, restart GATE_RESTART
+# so they run the new images, then run the gate suite (test/e2e/gate_test.go)
+# and every other e2e suite in one go test run. boxe-identity and
+# boxe-podcert are not restarted by default (they hold the CAs' signers; add
+# them to GATE_RESTART for a full redeploy).
+GATE_RESTART ?= ds/boxe-node deploy/boxe-egress
+gate: images sandbox-base-image
+	hack/public-roots.sh
+	kubectl --context $(CTX) apply -f deploy/boxe/namespace.yaml
+	kubectl --context $(CTX) apply --server-side -f deploy/crd/
+	kubectl --context $(CTX) apply -f deploy/boxe/
+	kubectl --context $(CTX) -n boxe-system rollout restart $(GATE_RESTART)
+	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-identity deploy/boxe-podcert; do \
+	  kubectl --context $(CTX) -n boxe-system rollout status $$d --timeout=300s || exit 1; done
+	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 150m
 
 vm-up:
 	hack/lima-up.sh

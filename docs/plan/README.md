@@ -39,8 +39,8 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P1.9 | Egress gateway | P1.3, P1.5 | done |
 | P1.10 | Trust bundle and base image | P1.9 | done |
 | P1.11 | Decision log and metrics | P1.9 | done |
-| P1.G | Phase 1 gate: end-to-end suite | P1.7–P1.11 | todo |
-| P2.1 | Importable matcher | P1.G | todo |
+| P1.G | Phase 1 gate: end-to-end suite (`make gate`, `docs/findings/P1.G.md`) | P1.7–P1.11 | passed 2026-11-29, awaiting the user's sign-off |
+| P2.1 | Importable matcher | P1.G | done (started before P1.G, by decision; copied, see ADR 0004) |
 | P2.2 | Routes in the policy | P2.1 | todo |
 | P2.3 | Credential Provider contract and `k8s` provider | P1.G | done |
 | P2.4 | Header replacement | P2.2, P2.3 | todo |
@@ -53,7 +53,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P3.4 | SigV4 effect in the gateway | P3.2, P3.3 | todo |
 | P3.G | Phase 3 gate, against the simulator | P3.4 | todo |
 | P4.1 | IngressPolicy API and engine | P3.G | todo |
-| P4.2 | Creator stamping | P3.G | todo |
+| P4.2 | Creator stamping | P3.G | done (decisions D2–D4 pending) |
 | P4.3 | Node agent: ingress delivery | P3.G | todo |
 | P4.4 | Ingress gateway: Services and Sandboxes | P4.1, P4.3 | todo |
 | P4.5 | Ingress gateway: People | P4.2, P4.4 | todo |

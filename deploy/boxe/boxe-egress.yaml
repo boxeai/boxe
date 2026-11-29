@@ -648,6 +648,14 @@ data:
           name: envoy.transport_sockets.tls
           typed_config:
             "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+            # No session resumption (P1.G): Envoy keeps one session cache
+            # per cluster, not per server name, so a session from one
+            # upstream name is offered to the next. A CDN that shares ticket
+            # keys across names (Cloudflare: example.com, example.org)
+            # resumes it, the resumed peer certificate fails
+            # auto_san_validation for the new name, and every later
+            # connection to that name on the replica fails (503).
+            max_session_keys: 0
             common_tls_context:
               validation_context:
                 trusted_ca: {filename: /var/run/boxe-egress/upstream-ca/ca.pem}

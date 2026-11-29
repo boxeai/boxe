@@ -151,6 +151,8 @@ This is the least proven part of the design. It has to coexist with the CNI's an
 6. **Inject.** If the matched rule has a credential effect, the gateway obtains the credential and applies it (section 6).
 7. **Connect upstream.** The gateway resolves and dials the policed hostname itself. It never connects to the IP address the Guest supplied.
 
+Upstream TLS session resumption is off on the re-origination cluster (`max_session_keys: 0`): Envoy keeps one session cache per cluster, not per server name, so a CDN that shares ticket keys across names resumed one name's session for another and every later connection to the second name failed (P1.G). Any future upstream cluster with automatic SNI needs the same.
+
 A policy change re-pushes only the internal listener's `filter_chain_matcher`; Envoy applies it in place and open tunnels are kept (measured in P1.9), so every filter chain is fixed and only the matcher depends on policy. Wildcard server names use regex predicates, not Envoy's work-in-progress `domain_matcher`.
 
 Envoy reuses connections to its internal listener, and their filter state belongs to whichever tunnel opened them. Every filter-state value that affects routing or identity (Sandbox identity, policy, dialed authority) must therefore be part of the connection-pool key, or one Sandbox's requests can be routed under another tunnel's state (P0.6).
@@ -303,7 +305,7 @@ spec:
     - spiffeIDs: ["spiffe://<trust-domain>/ns/ci/sa/runner"]
 ```
 
-The creator is stamped on the Sandbox at admission from the request's user, and cannot be changed afterwards.
+The creator is stamped at admission as annotation `boxe.dev/creator` (the API server's username of the requester) on the `SandboxClaim`, or on a Sandbox created directly, and agent-sandbox propagates it to the Sandbox's pod; it is not on an adopted Sandbox's own metadata. Admission policies inside the API server (no webhook) forbid forging, changing or removing it; only the agent-sandbox controller may add it where none exists (`docs/contracts/creator-stamp.md`, P4.2).
 
 ### Sandbox to sandbox
 
@@ -328,7 +330,7 @@ There is no direct pod-to-pod path. This is the intended transport for A2A betwe
 - No Kubernetes service account token is mounted.
 - Persistent workspaces and stop/start use agent-sandbox's PVC-based suspend. RAM snapshot is later work; the identity rules in section 3 already allow for it.
 
-Sandboxes are created with ordinary agent-sandbox `SandboxTemplate` and `SandboxClaim` objects. There is no boxe wrapper. Policies select Sandboxes by labels set in the template (`boxe.dev/*`); a claim can only add labels in agent-sandbox's allowlisted domain (`sandbox.users.io` by default) and cannot choose its policy. RBAC gives ordinary users `SandboxClaim` create only; creating `Sandbox` or `SandboxTemplate` objects, which would choose labels freely, is reserved for platform admins and team leads. The Guest cannot change any of it.
+Sandboxes are created with ordinary agent-sandbox `SandboxTemplate` and `SandboxClaim` objects. There is no boxe wrapper. Policies select Sandboxes by labels set in the template (`boxe.dev/*`); a claim can only add labels in agent-sandbox's allowlisted domain (`sandbox.users.io` by default) and cannot choose its policy. Controllers that create claims or Sandboxes for a user must impersonate that user (RBAC `impersonate` on `users`, scoped by name), so the stamp records the user and the audit log both identities. RBAC gives ordinary users `SandboxClaim` create only; creating `Sandbox` or `SandboxTemplate` objects, which would choose labels freely, is reserved for platform admins and team leads. The Guest cannot change any of it.
 
 ## 10. Observability
 
@@ -373,7 +375,7 @@ Residual risks, stated plainly:
 | Environment | Used for | Notes |
 |---|---|---|
 | kind on a Linux VM with nested virtualisation | All development and testing through phase 4 | On Apple Silicon (M3 or later) the VM is Lima with `--nested-virt`; Docker Desktop's VM has no `/dev/kvm`. arm64, so images are built for both architectures. PodCertificate feature gates are switched on in the kind config. |
-| AWS simulator in the cluster | The SigV4 path in phase 3 | An S3-compatible store checks re-signed requests. A simulated STS exercises the role-assumption call but does not verify the token or the role's trust policy. |
+| AWS simulator in the cluster (Floci) | The SigV4 path in phase 3 | Checks re-signed requests against keys it issued, verifies Sandbox Tokens against the issuer's JWKS in `AssumeRoleWithWebIdentity`, evaluates the role's `sub` and `aud` conditions, and enforces the role's policy. It is not AWS: phase 6 covers AWS's own trust-policy evaluation and OIDC fetch rules. |
 | EKS and a real AWS account | Pre-production check | Verifies what the local setup cannot: coexistence with the VPC CNI's rules, nested virtualisation on EC2, PodCertificates on EKS 1.37, and AWS accepting Sandbox Tokens from the public issuer. |
 
 **Phase 0: prove the risky assumptions, on kind.** Nothing else starts until these hold. Results are in `docs/findings/P0.*.md`.
@@ -385,7 +387,7 @@ Residual risks, stated plainly:
 
 **Phase 1: host-level egress.** `boxe-node`, `boxe-identity` (certificates only), `boxe-egress` with host verdicts and MITM, the DNS relay, the `EgressPolicy` object, trust bundle delivery, decision logging.
 
-**Phase 2: routes and static credentials.** ate-gress's matching engine as a library, header replacement, the `k8s` provider, Audit mode, `boxectl`.
+**Phase 2: routes and static credentials.** ate-gress's matching engine (copied in), header replacement, the `k8s` provider, Audit mode, `boxectl`.
 
 **Phase 3: AWS.** Sandbox Tokens, the OIDC issuer, the `aws` provider, SigV4 re-signing with body buffering, tested against the simulator.
 
