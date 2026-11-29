@@ -22,6 +22,7 @@ import (
 
 	"github.com/samueltorres/boxe/internal/ingresspolicy"
 	"github.com/samueltorres/boxe/internal/personauth"
+	"github.com/samueltorres/boxe/internal/policyschema"
 	"github.com/samueltorres/boxe/internal/sandboxport"
 	"github.com/samueltorres/boxe/internal/sandboxtoken"
 )
@@ -132,6 +133,7 @@ var statusOf = map[Reason]int{
 	ReasonNoIngressPolicy:          403,
 	ReasonCallerNotAllowed:         403,
 	ReasonIngressPolicyInvalid:     403,
+	ReasonIngressPolicyUntrusted:   403,
 	ReasonPortNotExposed:           403,
 	ReasonSandboxUnreachable:       503,
 	ReasonLoginRequired:            302,
@@ -157,6 +159,7 @@ const WireNotAllowed = "not_allowed"
 var notAllowed = map[Reason]bool{
 	ReasonSandboxNotFound: true, ReasonSandboxNotClaimed: true, ReasonBindingAmbiguous: true, ReasonPodNotActive: true,
 	ReasonNoIngressPolicy: true, ReasonCallerNotAllowed: true, ReasonIngressPolicyInvalid: true,
+	ReasonIngressPolicyUntrusted: true,
 }
 
 // WireReason is the reason a refusal carries in boxe-deny-reason and its
@@ -296,8 +299,13 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 	if err := s.Cluster.Ready(); err != nil {
 		return deny(ReasonIdentityStateUnknown, err.Error())
 	}
-	if err := s.Policies.PoliciesReady(); err != nil {
-		return deny(ReasonPolicyUnknown, err.Error())
+	// An IngressPolicy cache that cannot be read is policy_unknown here. One
+	// that can be read but is not shown to be decoded under the CRD's
+	// current schema (P5.7) refuses at step 8 instead, as
+	// ingress_policy_untrusted, so that the Caller gets D66's one answer.
+	policyErr := s.Policies.PoliciesReady()
+	if policyErr != nil && !errors.Is(policyErr, policyschema.ErrUntrusted) {
+		return deny(ReasonPolicyUnknown, policyErr.Error())
 	}
 	// From here to admission every refusal is WireNotAllowed to the Caller
 	// (D66), and each path only reads the in-memory caches: none does I/O
@@ -311,9 +319,23 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 		creatorView = true
 	}
 
-	// 4. The Ingress Rules.
+	// 4. The Ingress Rules, only from a trusted IngressPolicy cache.
+	//
+	// DECISION(P5.7): an untrusted cache refuses every decision with the
+	// one answer before admission (403 not_allowed, D66), event reason
+	// ingress_policy_untrusted; the creator of the target, like for the
+	// other step-8 reasons, is told the precise reason. A cache that
+	// stops being readable between step 6 and here is refused the same way,
+	// never with a 503 that would depend on the target existing.
+	if policyErr != nil {
+		return deny(ReasonIngressPolicyUntrusted, policyErr.Error())
+	}
+	policies, err := s.Policies.Policies(h.Namespace)
+	if err != nil {
+		return deny(ReasonIngressPolicyUntrusted, err.Error())
+	}
 	d := ingresspolicy.Decide(ingresspolicy.Input{
-		Policies: s.Policies.Policies(h.Namespace),
+		Policies: policies,
 		Target: ingresspolicy.Target{Namespace: t.Binding.Namespace, Name: t.Binding.SandboxName,
 			UID: string(t.Binding.SandboxUID), Labels: t.Binding.SelectionLabels, Creator: t.Creator},
 		Port: h.Port, Caller: caller.Policy,

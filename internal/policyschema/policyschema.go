@@ -5,11 +5,14 @@
 // response comes from one decoder, so an intact sentinel shows that the
 // response was not decoded, and pruned, under an older schema.
 //
-// boxe-egress (and through it boxe-controller) watches EgressPolicies
-// through ListWatch; boxe-controller watches IngressPolicies through
-// Ingress.ListWatch (P5.6), whose sentinel sets every IngressPolicy field. It is a package of its own so that every component that
-// caches EgressPolicies, such as boxe-node's DNS relay, gates its LISTs the
-// same way.
+// Watch (watch.go) is the whole guard over one policy kind: the CRD watched
+// by name, a policy watch per CRD generation, every LIST through the gate and
+// the cached sentinel held intact. boxe-egress (and through it
+// boxe-controller) watches EgressPolicies through Egress; boxe-controller
+// (P5.6) and boxe-ingress (P5.7) watch IngressPolicies through Ingress, whose
+// sentinel sets every IngressPolicy field. It is a package of its own so
+// that every component that caches policies, such as boxe-node's DNS relay,
+// gates its LISTs the same way, from one copy of the trust logic.
 package policyschema
 
 import (
@@ -30,13 +33,28 @@ import (
 	"github.com/samueltorres/boxe/api/v1alpha1"
 )
 
+// ErrUntrusted marks every error that says a policy cache is readable but
+// not shown to be decoded under the CRD's current schema (P5.7): a LIST the
+// gate refused, a cached sentinel that is not intact, a watch opened under
+// an older CRD generation, a CRD that is gone. Both sentinel errors are
+// ErrUntrusted. It is not set for a cache that is merely not synced or whose
+// watch fails for another reason.
+var ErrUntrusted = errors.New("policy schema untrusted")
+
+// untrusted is an error that is also ErrUntrusted.
+type untrusted struct{ msg string }
+
+func (e *untrusted) Error() string        { return e.msg }
+func (e *untrusted) Is(target error) bool { return target == ErrUntrusted }
+
 // ErrSentinel marks every refusal of the EgressPolicy sentinel check: the
-// sentinel is missing, or a widening field in it is absent or altered.
-var ErrSentinel = errors.New("EgressPolicy schema sentinel missing or pruned")
+// sentinel is missing, or a widening field in it is absent or altered. It is
+// ErrUntrusted.
+var ErrSentinel error = &untrusted{"EgressPolicy schema sentinel missing or pruned"}
 
 // ErrIngressSentinel marks every refusal of the IngressPolicy sentinel
-// check (P5.6).
-var ErrIngressSentinel = errors.New("IngressPolicy schema sentinel missing or pruned")
+// check (P5.6). It is ErrUntrusted.
+var ErrIngressSentinel error = &untrusted{"IngressPolicy schema sentinel missing or pruned"}
 
 // Schema is one kind's schema sentinel: where it lives, the fields its
 // check holds intact, and the error that marks a refusal.

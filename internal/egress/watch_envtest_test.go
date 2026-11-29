@@ -252,9 +252,7 @@ spec:
 	})
 	// A watch opened before the CRD changed keeps delivering objects decoded
 	// (and pruned) under the old schema: the Watcher must have replaced it.
-	w.pmu.Lock()
-	reopened := w.nPolW
-	w.pmu.Unlock()
+	reopened := w.pol.Opened()
 	if reopened < 2 {
 		t.Fatalf("EgressPolicy watch opened %d times; want it re-opened after the CRD's generation changed", reopened)
 	}

@@ -50,9 +50,13 @@ const (
 	ReasonNoIngressPolicy          Reason = "no_ingress_policy"
 	ReasonCallerNotAllowed         Reason = "caller_not_allowed"
 	ReasonIngressPolicyInvalid     Reason = "ingress_policy_invalid"
-	ReasonPortNotExposed           Reason = "port_not_exposed"
-	ReasonSandboxUnreachable       Reason = "sandbox_unreachable"
-	ReasonExtprocUnavailable       Reason = "extproc_unavailable"
+	// ReasonIngressPolicyUntrusted: the IngressPolicy cache is not shown to
+	// be decoded under the CRD's current schema (P5.7, the CRD skew guard):
+	// every policy decision is refused.
+	ReasonIngressPolicyUntrusted Reason = "ingress_policy_untrusted"
+	ReasonPortNotExposed         Reason = "port_not_exposed"
+	ReasonSandboxUnreachable     Reason = "sandbox_unreachable"
+	ReasonExtprocUnavailable     Reason = "extproc_unavailable"
 
 	// People (P4.5).
 	ReasonLoginRequired            Reason = "login_required"
@@ -74,7 +78,7 @@ var Reasons = []Reason{ReasonRuleMatched, ReasonRequestMalformed, ReasonHostSNIM
 	ReasonCallerSandboxUIDMismatch, ReasonCallerSandboxNoIdentity, ReasonIdentityStateUnknown,
 	ReasonSandboxNotFound, ReasonSandboxNotClaimed, ReasonBindingAmbiguous, ReasonPodNotActive,
 	ReasonPolicyUnknown, ReasonNoIngressPolicy, ReasonCallerNotAllowed, ReasonIngressPolicyInvalid,
-	ReasonPortNotExposed, ReasonSandboxUnreachable, ReasonExtprocUnavailable,
+	ReasonIngressPolicyUntrusted, ReasonPortNotExposed, ReasonSandboxUnreachable, ReasonExtprocUnavailable,
 	ReasonLoginRequired, ReasonLoginCallback, ReasonSessionStarted, ReasonLoginFailed, ReasonSessionInvalid,
 	ReasonSessionExpired, ReasonPersonTokenInvalid, ReasonPersonTokenExpired, ReasonPersonTokenWrongAudience,
 	ReasonOIDCUnavailable}

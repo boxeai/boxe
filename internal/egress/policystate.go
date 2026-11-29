@@ -2,7 +2,6 @@ package egress
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -55,36 +54,30 @@ type Selection struct {
 // policies are read from the last refused LIST, with SentinelErr set, so
 // that boxe-controller can say the gateway decides none of them.
 func (w *Watcher) PolicyState() (PolicyState, error) {
-	if err := errors.Join(w.Ready(), w.crdH.ready()); err != nil {
+	if err := w.Ready(); err != nil {
 		return PolicyState{}, err
 	}
-	crd, err := w.crdMeta()
+	crd, err := w.pol.CRD()
 	if err != nil {
 		return PolicyState{}, err
 	}
-	if crd == nil {
-		return PolicyState{}, fmt.Errorf("CRD %s not found", v1alpha1.EgressPolicyCRDName)
-	}
-	pw := w.policyWatch()
-	switch {
-	case pw == nil:
-		return PolicyState{}, errors.New("EgressPolicy watch not open")
-	case pw.crdGen != crd.Generation:
-		return PolicyState{}, fmt.Errorf("EgressPolicy watch opened under CRD generation %d, CRD is at %d", pw.crdGen, crd.Generation)
+	pw, err := w.pol.Current()
+	if err != nil {
+		return PolicyState{}, err
 	}
 	st := PolicyState{SchemaErr: checkSchemaRevision(crd), Invalid: map[policy.PolicyRef][]string{}, Specs: map[policy.PolicyRef]json.RawMessage{}}
 	var objs []*unstructured.Unstructured
-	if rj := pw.rejected.Load(); rj != nil && errors.Is(pw.h.failingErr(), policyschema.ErrSentinel) {
-		st.SentinelErr = rj.err
-		for i := range rj.items {
-			objs = append(objs, &rj.items[i])
+	if rj := pw.Refused(); rj != nil {
+		st.SentinelErr = rj.Err
+		for i := range rj.Items {
+			objs = append(objs, &rj.Items[i])
 		}
 	} else {
-		if err := pw.h.ready(); err != nil {
+		if err := pw.Healthy(); err != nil {
 			return PolicyState{}, err
 		}
-		st.SentinelErr = pw.cachedSentinel()
-		for _, o := range pw.inf.GetStore().List() {
+		st.SentinelErr = pw.Sentinel()
+		for _, o := range pw.Indexer().List() {
 			u, ok := o.(*unstructured.Unstructured)
 			if !ok {
 				return PolicyState{}, fmt.Errorf("unexpected %T in the EgressPolicy cache", o)

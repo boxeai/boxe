@@ -7,16 +7,18 @@
 # stripped schema prunes them from it in the same response as from every
 # policy. boxe-controller writes IngressPolicy status only from a LIST whose
 # sentinel is intact, and writes none while it is missing or pruned: a status
-# write stores the whole policy as the API server decodes it. Never delete
-# it. The Ingress Gateway does not read it.
+# write stores the whole policy as the API server decodes it. boxe-ingress
+# decides only from such a LIST (P5.7), and refuses every request while it is
+# missing or pruned. Never delete it.
 ---
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: IngressPolicy
 metadata:
   annotations:
     boxe.samueltorres.github.io/description: 'boxe''s IngressPolicy schema sentinel
-      (P5.6), not a policy: it selects no Sandbox. boxe-controller writes no IngressPolicy
-      status while it is missing or pruned. Do not edit or delete it.'
+      (P5.6), not a policy: it selects no Sandbox. While it is missing or pruned boxe-ingress
+      refuses every request and boxe-controller writes no IngressPolicy status. Do
+      not edit or delete it.'
   labels:
     app.kubernetes.io/component: schema-sentinel
     app.kubernetes.io/part-of: boxe
