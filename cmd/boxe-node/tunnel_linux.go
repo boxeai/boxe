@@ -25,18 +25,18 @@ import (
 // bundles are loaded in the background: until they are, every certificate
 // request fails as UNAVAILABLE and is retried, so every Tunnel listener
 // resets its connections (fail closed) while confinement runs regardless.
-func startTunnel(ctx context.Context, o options, log *slog.Logger) (*tunnel.Tunnel, error) {
+func startTunnel(ctx context.Context, o options, log *slog.Logger) (*tunnel.Tunnel, *identityClient, error) {
 	identityID, err := spiffeid.Component(o.trustDomain, o.installNamespace, "boxe-identity")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	gatewayID, err := spiffeid.Component(o.trustDomain, o.installNamespace, "boxe-egress")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if o.egressGatewayID != "" {
 		if gatewayID, err = spiffeid.Parse(o.egressGatewayID); err != nil {
-			return nil, fmt.Errorf("-egress-gateway-id: %w", err)
+			return nil, nil, fmt.Errorf("-egress-gateway-id: %w", err)
 		}
 		log.Warn("egress gateway identity overridden", "gatewayID", gatewayID.String())
 	}
@@ -52,7 +52,7 @@ func startTunnel(ctx context.Context, o options, log *slog.Logger) (*tunnel.Tunn
 		SandboxRoots: ic.sandboxRoots,
 		Issuer:       ic,
 		Log:          log.With("component", "tunnel"),
-	}), nil
+	}), ic, nil
 }
 
 // identityClient is the identity service client over boxe-node's own
