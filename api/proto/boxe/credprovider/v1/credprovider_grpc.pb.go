@@ -3,7 +3,9 @@
 // The wire contract, including every check and every failure, is
 // docs/contracts/credential-provider.md. Keep the two in step.
 //
-// Server: a Credential Provider, boxe-credprovider-k8s first (P2.3). Client:
+// Server: a Credential Provider: boxe-credprovider-k8s (P2.3) serves
+// FetchCredential, boxe-credprovider-aws (P3.3) serves FetchAWSCredentials.
+// Client:
 // the Egress Gateway's ext_proc (P2.4). Transport: gRPC over mTLS with
 // component certificates (docs/contracts/component-certificate.md); a
 // provider answers only the Egress Gateway's SPIFFE ID. Shaped after Agent
@@ -31,7 +33,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	CredentialProviderService_FetchCredential_FullMethodName = "/boxe.credprovider.v1.CredentialProviderService/FetchCredential"
+	CredentialProviderService_FetchCredential_FullMethodName     = "/boxe.credprovider.v1.CredentialProviderService/FetchCredential"
+	CredentialProviderService_FetchAWSCredentials_FullMethodName = "/boxe.credprovider.v1.CredentialProviderService/FetchAWSCredentials"
 )
 
 // CredentialProviderServiceClient is the client API for CredentialProviderService service.
@@ -54,6 +57,18 @@ type CredentialProviderServiceClient interface {
 	// distinct for every failure. The code alone tells the gateway whether to
 	// answer the Guest 403 or 503 (see the contract).
 	FetchCredential(ctx context.Context, in *FetchCredentialRequest, opts ...grpc.CallOption) (*FetchCredentialResponse, error)
+	// A separate RPC rather than a oneof in FetchCredentialResponse, so the
+	// Secret-value path (value, P2.4) keeps its exact shape and no client can
+	// mistake one answer for the other.
+	//
+	// FetchAWSCredentials returns AWS credentials (access key ID, secret
+	// access key, and for role references a session token and expiry) named by
+	// an aws_role or aws_static_key reference, on behalf of one Sandbox, for
+	// the gateway to re-sign a SigV4 request with. Served by
+	// boxe-credprovider-aws. Same caller rule, same error shape as
+	// FetchCredential. Role credentials are cached per (Sandbox UID, role ARN)
+	// and refreshed before expiry; static keys are read afresh on every call.
+	FetchAWSCredentials(ctx context.Context, in *FetchAWSCredentialsRequest, opts ...grpc.CallOption) (*FetchAWSCredentialsResponse, error)
 }
 
 type credentialProviderServiceClient struct {
@@ -68,6 +83,16 @@ func (c *credentialProviderServiceClient) FetchCredential(ctx context.Context, i
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FetchCredentialResponse)
 	err := c.cc.Invoke(ctx, CredentialProviderService_FetchCredential_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *credentialProviderServiceClient) FetchAWSCredentials(ctx context.Context, in *FetchAWSCredentialsRequest, opts ...grpc.CallOption) (*FetchAWSCredentialsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FetchAWSCredentialsResponse)
+	err := c.cc.Invoke(ctx, CredentialProviderService_FetchAWSCredentials_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -94,6 +119,18 @@ type CredentialProviderServiceServer interface {
 	// distinct for every failure. The code alone tells the gateway whether to
 	// answer the Guest 403 or 503 (see the contract).
 	FetchCredential(context.Context, *FetchCredentialRequest) (*FetchCredentialResponse, error)
+	// A separate RPC rather than a oneof in FetchCredentialResponse, so the
+	// Secret-value path (value, P2.4) keeps its exact shape and no client can
+	// mistake one answer for the other.
+	//
+	// FetchAWSCredentials returns AWS credentials (access key ID, secret
+	// access key, and for role references a session token and expiry) named by
+	// an aws_role or aws_static_key reference, on behalf of one Sandbox, for
+	// the gateway to re-sign a SigV4 request with. Served by
+	// boxe-credprovider-aws. Same caller rule, same error shape as
+	// FetchCredential. Role credentials are cached per (Sandbox UID, role ARN)
+	// and refreshed before expiry; static keys are read afresh on every call.
+	FetchAWSCredentials(context.Context, *FetchAWSCredentialsRequest) (*FetchAWSCredentialsResponse, error)
 	mustEmbedUnimplementedCredentialProviderServiceServer()
 }
 
@@ -106,6 +143,9 @@ type UnimplementedCredentialProviderServiceServer struct{}
 
 func (UnimplementedCredentialProviderServiceServer) FetchCredential(context.Context, *FetchCredentialRequest) (*FetchCredentialResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method FetchCredential not implemented")
+}
+func (UnimplementedCredentialProviderServiceServer) FetchAWSCredentials(context.Context, *FetchAWSCredentialsRequest) (*FetchAWSCredentialsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method FetchAWSCredentials not implemented")
 }
 func (UnimplementedCredentialProviderServiceServer) mustEmbedUnimplementedCredentialProviderServiceServer() {
 }
@@ -147,6 +187,24 @@ func _CredentialProviderService_FetchCredential_Handler(srv interface{}, ctx con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CredentialProviderService_FetchAWSCredentials_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FetchAWSCredentialsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CredentialProviderServiceServer).FetchAWSCredentials(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CredentialProviderService_FetchAWSCredentials_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CredentialProviderServiceServer).FetchAWSCredentials(ctx, req.(*FetchAWSCredentialsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // CredentialProviderService_ServiceDesc is the grpc.ServiceDesc for CredentialProviderService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -157,6 +215,10 @@ var CredentialProviderService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FetchCredential",
 			Handler:    _CredentialProviderService_FetchCredential_Handler,
+		},
+		{
+			MethodName: "FetchAWSCredentials",
+			Handler:    _CredentialProviderService_FetchAWSCredentials_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

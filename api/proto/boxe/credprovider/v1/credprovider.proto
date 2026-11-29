@@ -3,7 +3,9 @@
 // The wire contract, including every check and every failure, is
 // docs/contracts/credential-provider.md. Keep the two in step.
 //
-// Server: a Credential Provider, boxe-credprovider-k8s first (P2.3). Client:
+// Server: a Credential Provider: boxe-credprovider-k8s (P2.3) serves
+// FetchCredential, boxe-credprovider-aws (P3.3) serves FetchAWSCredentials.
+// Client:
 // the Egress Gateway's ext_proc (P2.4). Transport: gRPC over mTLS with
 // component certificates (docs/contracts/component-certificate.md); a
 // provider answers only the Egress Gateway's SPIFFE ID. Shaped after Agent
@@ -12,6 +14,8 @@
 syntax = "proto3";
 
 package boxe.credprovider.v1;
+
+import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1;credproviderv1";
 
@@ -31,6 +35,19 @@ service CredentialProviderService {
   // distinct for every failure. The code alone tells the gateway whether to
   // answer the Guest 403 or 503 (see the contract).
   rpc FetchCredential(FetchCredentialRequest) returns (FetchCredentialResponse);
+
+  // A separate RPC rather than a oneof in FetchCredentialResponse, so the
+  // Secret-value path (value, P2.4) keeps its exact shape and no client can
+  // mistake one answer for the other.
+  //
+  // FetchAWSCredentials returns AWS credentials (access key ID, secret
+  // access key, and for role references a session token and expiry) named by
+  // an aws_role or aws_static_key reference, on behalf of one Sandbox, for
+  // the gateway to re-sign a SigV4 request with. Served by
+  // boxe-credprovider-aws. Same caller rule, same error shape as
+  // FetchCredential. Role credentials are cached per (Sandbox UID, role ARN)
+  // and refreshed before expiry; static keys are read afresh on every call.
+  rpc FetchAWSCredentials(FetchAWSCredentialsRequest) returns (FetchAWSCredentialsResponse);
 }
 
 message FetchCredentialRequest {
@@ -48,12 +65,80 @@ message FetchCredentialRequest {
 }
 
 // CredentialReference names one credential in one store. Exactly one kind is
-// set. Later providers (aws, P3.3) add their own kinds.
+// set. secret_key is for FetchCredential; aws_role and aws_static_key are
+// for FetchAWSCredentials. Each RPC refuses the other's kinds with
+// INVALID_ARGUMENT / REFERENCE_UNSUPPORTED.
 message CredentialReference {
   oneof kind {
     // A key of a Kubernetes Secret. Served by boxe-credprovider-k8s.
     SecretKeyReference secret_key = 1;
+    // An IAM role assumed with the Sandbox's Sandbox Token. Served by
+    // boxe-credprovider-aws.
+    AWSRoleReference aws_role = 2;
+    // A static AWS key pair in a Kubernetes Secret, for S3-compatible
+    // endpoints. Served by boxe-credprovider-aws.
+    AWSStaticKeyReference aws_static_key = 3;
   }
+}
+
+// AWSRoleReference is an Egress Policy's credential.awsSigV4.roleArn. There
+// is no namespace rule and no opt-in label: the role's IAM trust policy,
+// matched by STS against the Sandbox Token's sub, decides which Sandboxes
+// may assume it.
+message AWSRoleReference {
+  // The role's ARN: arn:<partition>:iam::<12-digit account>:role/<path/name>.
+  // Required.
+  string role_arn = 1;
+}
+
+// AWSStaticKeyReference is an Egress Policy's credential.awsSigV4.secretRef,
+// resolved to the policy's namespace by the gateway. The Secret obeys the
+// same rules as a SecretKeyReference's: the Sandbox's own namespace, label
+// boxe.dev/credential: "true". It holds the keys AWS_ACCESS_KEY_ID and
+// AWS_SECRET_ACCESS_KEY.
+message AWSStaticKeyReference {
+  // Namespace of the Secret: the namespace of the Egress Policy whose rule
+  // named it. Required, a DNS-1123 label. Must equal the namespace in
+  // sandbox_spiffe_id.
+  string namespace = 1;
+
+  // metadata.name of the Secret. Required, a DNS-1123 subdomain.
+  string name = 2;
+}
+
+message FetchAWSCredentialsRequest {
+  // What to fetch: aws_role or aws_static_key. Required.
+  CredentialReference reference = 1;
+
+  // As FetchCredentialRequest.sandbox_spiffe_id. Required.
+  string sandbox_spiffe_id = 2;
+
+  // The Sandbox's metadata.name, from the identity extension of the same
+  // verified Sandbox Certificate. Required for aws_role: it names the
+  // Sandbox to MintSandboxToken and is the STS RoleSessionName.
+  string sandbox_name = 3;
+
+  // The Sandbox's metadata.uid, from the same identity extension. Required
+  // for aws_role: it keys the credential cache, so a re-created Sandbox of
+  // the same name never gets its predecessor's credentials.
+  string sandbox_uid = 4;
+}
+
+message FetchAWSCredentialsResponse {
+  // The access key ID. Never logged by either side.
+  string access_key_id = 1 [debug_redact = true];
+
+  // The secret access key. Never logged, never copied into an error, event
+  // or metric by either side.
+  string secret_access_key = 2 [debug_redact = true];
+
+  // The session token, for role credentials; empty for static keys. Same
+  // handling as secret_access_key.
+  string session_token = 3 [debug_redact = true];
+
+  // When role credentials expire, as STS reported it. Unset for static keys.
+  // The provider never returns credentials that expire within a minute.
+  google.protobuf.Timestamp expire_time = 4;
 }
 
 // SecretKeyReference is an Egress Policy's secretRef, resolved to the
@@ -125,4 +210,19 @@ enum FailureReason {
   DEPENDENCY_UNAVAILABLE = 12;
   // DEADLINE_EXCEEDED: the store did not answer within the call's deadline.
   DEPENDENCY_TIMEOUT = 13;
+
+  // PERMISSION_DENIED: the Sandbox the identity service (or STS) knows by
+  // this name and UID is not the one in sandbox_spiffe_id.
+  SANDBOX_MISMATCH = 14;
+  // FAILED_PRECONDITION: the identity service refused a Sandbox Token for
+  // this Sandbox: not found, UID stale, pod not running, not claimed.
+  // Never cached; asked again on the next call.
+  SANDBOX_NOT_ELIGIBLE = 15;
+  // FAILED_PRECONDITION: the Sandbox name is not a valid STS
+  // RoleSessionName (longer than 64 characters).
+  SESSION_NAME_INVALID = 16;
+  // PERMISSION_DENIED: STS refused AssumeRoleWithWebIdentity: the role's
+  // trust policy does not admit this Sandbox, the role does not exist, or
+  // the token was rejected.
+  ROLE_DENIED = 17;
 }

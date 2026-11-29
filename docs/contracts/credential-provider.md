@@ -1,11 +1,13 @@
-# Credential Provider: `FetchCredential`
+# Credential Provider: `FetchCredential` and `FetchAWSCredentials`
 
 | Side | Who |
 |---|---|
-| Server | A Credential Provider: `boxe-credprovider-k8s` (P2.3); `boxe-credprovider-aws` adds its own reference kind (P3.3) |
-| Client | `boxe-egress`'s `ext_proc`, for a request that matched a rule with a credential (P2.4) |
+| Server | A Credential Provider: `boxe-credprovider-k8s` serves `FetchCredential` (P2.3); `boxe-credprovider-aws` serves `FetchAWSCredentials` (P3.3, [below](#fetchawscredentials)) |
+| Client | `boxe-egress`'s `ext_proc`, for a request that matched a rule with a credential (P2.4, P3.4) |
 | Definition | [`api/proto/boxe/credprovider/v1/credprovider.proto`](../../api/proto/boxe/credprovider/v1/credprovider.proto), service `boxe.credprovider.v1.CredentialProviderService` |
-| Code | `internal/credprovider`: the checks, the refusal statuses, `HTTPStatus` for the gateway |
+| Code | `internal/credprovider`: the checks, the refusal statuses, `HTTPStatus` for the gateway; `k8s.go`, `aws.go` (with `sts.go`) for the two providers |
+
+Each provider serves one RPC. Called with the other, it runs the caller check and then refuses every request with `INVALID_ARGUMENT` / `REFERENCE_UNSUPPORTED`, reading nothing.
 
 The gateway never reads a secret store. It sends the provider the rule's secret reference and the Sandbox's SPIFFE ID; the provider decides whether to answer. Every failure denies the request.
 
@@ -69,9 +71,9 @@ Each failure has a distinct `reason`. The code alone tells the gateway what to a
 | Code | Reasons | Gateway answers the Guest |
 |---|---|---|
 | `INVALID_ARGUMENT` | `REQUEST_INVALID`, `SANDBOX_ID_INVALID`, `REFERENCE_UNSUPPORTED` | 403 |
-| `PERMISSION_DENIED` | `NAMESPACE_MISMATCH`, `SECRET_NOT_ENABLED` | 403 |
+| `PERMISSION_DENIED` | `NAMESPACE_MISMATCH`, `SECRET_NOT_ENABLED`, and for AWS `SANDBOX_MISMATCH`, `ROLE_DENIED` | 403 |
 | `NOT_FOUND` | `SECRET_NOT_FOUND`, `KEY_NOT_FOUND` | 403 |
-| `FAILED_PRECONDITION` | `VALUE_EMPTY`, `VALUE_INVALID`, `VALUE_TOO_LARGE` | 403 |
+| `FAILED_PRECONDITION` | `VALUE_EMPTY`, `VALUE_INVALID`, `VALUE_TOO_LARGE`, and for AWS `SANDBOX_NOT_ELIGIBLE`, `SESSION_NAME_INVALID` | 403 |
 | `UNAUTHENTICATED` | `CALLER_NOT_EGRESS_GATEWAY` (a deployment fault) | 503 |
 | `UNAVAILABLE` | `DEPENDENCY_UNAVAILABLE`, and transport failures | 503 |
 | `DEADLINE_EXCEEDED` | `DEPENDENCY_TIMEOUT`, and the client's own deadline | 503 |
@@ -81,9 +83,81 @@ Each failure has a distinct `reason`. The code alone tells the gateway what to a
 
 ## RBAC
 
-`boxe-credprovider-k8s` has `get` on `secrets` cluster-wide, and nothing else: no `list` or `watch`, which would return every Secret's data, and no other resource. Teams are namespaces created after install and RBAC cannot narrow by label, so the grant cannot be smaller; the provider's own checks 4 and 6 narrow it. No other boxe service account can read a Secret outside the install namespace, and those in it read only their own CA Secret by name (`internal/credprovider/rbac_test.go`, `test/e2e/credprovider_test.go`). In particular `boxe-egress` has no Secret access at all.
+`boxe-credprovider-k8s` has `get` on `secrets` cluster-wide, and nothing else: no `list` or `watch`, which would return every Secret's data, and no other resource. Teams are namespaces created after install and RBAC cannot narrow by label, so the grant cannot be smaller; the provider's own checks 4 and 6 narrow it. No other boxe service account but `boxe-credprovider-aws` (same grant, for static AWS keys) can read a Secret outside the install namespace, and those in it read only their own CA Secret by name (`internal/credprovider/rbac_test.go`, `test/e2e/credprovider_test.go`). In particular `boxe-egress` has no Secret access at all.
 
 ## Notes
 
 - A caller other than the Egress Gateway gets `UNAUTHENTICATED`, not the `PERMISSION_DENIED` the identity service uses for `CALLER_NOT_NODE_AGENT`. This is deliberate: the gateway maps by code alone, and a refused gateway is a deployment fault (503), not a policy denial (403). The identity service is unchanged.
 - The gateway does not cache `value` by default. Any cache it adds is memory-only, keyed by the full reference plus the Sandbox namespace, holds successes only and lives no longer than the policy cache.
+
+## FetchAWSCredentials
+
+AWS credentials for one Sandbox, for the gateway to re-sign a SigV4 request with (P3.4). Served by `boxe-credprovider-aws` at `boxe-credprovider-aws.boxe-system.svc:9443`; the gateway accepts the server only as `spiffe://<td>/ns/<install-ns>/sa/boxe-credprovider-aws`. Transport, caller rule, client deadline and error shape are those of `FetchCredential` above, except the `ErrorInfo` metadata (below).
+
+### Request
+
+| Field | Type | Rules |
+|---|---|---|
+| `reference` | `CredentialReference` | Required; the kind is `aws_role` or `aws_static_key` |
+| `reference.aws_role.role_arn` | string | `arn:<partition>:iam::<12 digits>:role/<path/name>`, at most 2048 characters, name at most 64. The rule's `credential.awsSigV4.roleArn` |
+| `reference.aws_static_key.namespace` | string | DNS-1123 label. The namespace of the Egress Policy whose rule names the Secret |
+| `reference.aws_static_key.name` | string | DNS-1123 subdomain. The rule's static-key `secretRef.name` |
+| `sandbox_spiffe_id` | string | Required, as for `FetchCredential` |
+| `sandbox_name` | string | Required for `aws_role`. DNS-1123 subdomain. The Sandbox's `metadata.name`, from the identity extension of the same verified Sandbox Certificate (not anything the Guest sent). Names the Sandbox to `MintSandboxToken` and is the STS `RoleSessionName` |
+| `sandbox_uid` | string | Required for `aws_role`. 1 to 128 characters of `[A-Za-z0-9-]`. The Sandbox's `metadata.uid`, from the same extension. Keys the cache |
+
+### Response
+
+| Field | Type | Meaning |
+|---|---|---|
+| `access_key_id` | string | Letters and digits, 1 to 128 |
+| `secret_access_key` | string | Printable ASCII, as `FetchCredential`'s `value` |
+| `session_token` | string | Role credentials only; empty for static keys |
+| `expire_time` | Timestamp | Role credentials only: the expiry STS reported. Never within a minute of the answer. Unset for static keys |
+
+All three strings are `debug_redact`; as for `value`, neither side may log, print or wrap a response. The provider's own type for them (`credprovider.AWSCredentials`) prints as `AWSCredentials{REDACTED}` in every format. A gateway that caches them must drop them before `expire_time` and no later than its policy cache, keyed by the full reference plus the Sandbox's SPIFFE ID and UID.
+
+### Checks, in order
+
+| # | Check | On failure |
+|---|---|---|
+| 1 | The caller is `boxe-egress`, as `FetchCredential`'s check 1 | `UNAUTHENTICATED`, `CALLER_NOT_EGRESS_GATEWAY` |
+| 2 | `reference` has a kind; it is `aws_role` or `aws_static_key`; its fields are well-formed | `INVALID_ARGUMENT`, `REQUEST_INVALID`; `secret_key`: `INVALID_ARGUMENT`, `REFERENCE_UNSUPPORTED` |
+| 3 | `sandbox_spiffe_id` is a Sandbox SPIFFE ID in the trust domain; for `aws_role`, `sandbox_name` and `sandbox_uid` are well-formed, and a Direct SPIFFE ID names `sandbox_name` | `INVALID_ARGUMENT`, `SANDBOX_ID_INVALID`; Direct name differs: `PERMISSION_DENIED`, `SANDBOX_MISMATCH` |
+
+`aws_static_key` then runs `FetchCredential`'s checks 4 to 10 on the Secret: same namespace as the Sandbox (`NAMESPACE_MISMATCH`, before any read), one direct GET (`SECRET_NOT_FOUND`, `DEPENDENCY_TIMEOUT`, `DEPENDENCY_UNAVAILABLE`), label `boxe.dev/credential: "true"` (`SECRET_NOT_ENABLED`), keys `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` both present (`KEY_NOT_FOUND`), each value servable (`VALUE_EMPTY`, `VALUE_TOO_LARGE`, `VALUE_INVALID`), and the access key ID letters and digits only (`VALUE_INVALID`). Nothing is cached: a rotated Secret is served on the next call.
+
+`aws_role` has no namespace rule and no label: the role's IAM trust policy, matched by STS against the token's `sub` (the Sandbox's SPIFFE ID), decides which Sandboxes may assume it. It continues:
+
+| # | Check | On failure |
+|---|---|---|
+| 4 | `sandbox_name` is a valid `RoleSessionName` (2 to 64 of `[A-Za-z0-9+=,.@_-]`); never truncated | `FAILED_PRECONDITION`, `SESSION_NAME_INVALID` |
+| 5 | Cache: an entry for (`sandbox_uid`, `role_arn`) obtained for this SPIFFE ID, namespace and name, with more than the refresh margin (5 minutes) left, is served. An entry for the same key under another SPIFFE ID or name is dropped | — |
+| 6 | `MintSandboxToken` for (namespace, `sandbox_name`, `sandbox_uid`), audience `sts.amazonaws.com` (one string, D29), lifetime 10 minutes. `UNAVAILABLE` is retried twice within the call (200 ms, 600 ms) | `NOT_FOUND`, `ABORTED` (stale UID), `FAILED_PRECONDITION` (`POD_NOT_RUNNING`, not claimed, ambiguous): `FAILED_PRECONDITION`, `SANDBOX_NOT_ELIGIBLE`, never cached (D30); `NOT_FOUND` and `ABORTED` also drop every entry for the UID. `INVALID_ARGUMENT`: `REQUEST_INVALID`. `DEADLINE_EXCEEDED`: `DEPENDENCY_TIMEOUT`. Anything else (`PERMISSION_DENIED` for a provider that may not mint, `UNAVAILABLE` after the retries, `INTERNAL`): `UNAVAILABLE`, `DEPENDENCY_UNAVAILABLE` (D33) |
+| 7 | The token's `identity` names exactly this SPIFFE ID, namespace, name and UID; otherwise the token is discarded and the UID's entries dropped | `PERMISSION_DENIED`, `SANDBOX_MISMATCH` |
+| 8 | `AssumeRoleWithWebIdentity` at the configured STS endpoint: `RoleArn`, `RoleSessionName` = `sandbox_name`, the token, `DurationSeconds` (default 3600). Unsigned, no redirects followed | STS error `Throttling`, `IDPCommunicationError`, 429 or 5xx: `UNAVAILABLE`, `DEPENDENCY_UNAVAILABLE`; any other STS error (`AccessDenied`, `InvalidIdentityToken`, ...): `PERMISSION_DENIED`, `ROLE_DENIED`, with the STS code and message; transport: `DEPENDENCY_UNAVAILABLE`; timeout: `DEPENDENCY_TIMEOUT` |
+| 9 | If STS returns `SubjectFromWebIdentityToken`, it equals the SPIFFE ID | `PERMISSION_DENIED`, `SANDBOX_MISMATCH` |
+| 10 | The credentials are well-formed and valid for at least a minute | `UNAVAILABLE`, `DEPENDENCY_UNAVAILABLE` |
+
+Then the credentials are cached (if they outlive the refresh margin) and served. Concurrent calls for the same Sandbox and role share one STS call. One fetch (steps 6 to 10) is bounded at 4.5 seconds inside the gateway's 5.
+
+Why (Sandbox UID, role) and not the name: a Sandbox deleted and re-created with the same name has the same SPIFFE ID but a new UID, so it misses its predecessor's entry and gets a token, and credentials, of its own. The old UID's entry is only ever served to a request carrying the old UID, which the gateway takes from the old Sandbox's own certificate; it lapses at the refresh margin, is dropped when the identity service reports the UID stale, and is swept every minute.
+
+### Errors
+
+As for `FetchCredential`, except that the `ErrorInfo` metadata is exactly `role_arn` (of an `aws_role` reference), `namespace` and `name` (of an `aws_static_key` reference), each empty when the request had none. A message names the reference, the Sandbox and the STS error code, never a credential or token.
+
+### Configuration
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--sts-endpoint` | `https://sts.amazonaws.com` | STS endpoint, `https` only: a regional endpoint, or a simulator (P3.G) |
+| `--sts-ca-file` | empty (system roots) | PEM roots that replace the system roots for the STS endpoint, re-read at most every minute; the hostname is checked |
+| `--sts-duration` | `1h` | `DurationSeconds`, 15 minutes to 12 hours; the role's maximum session duration caps it |
+| `--token-lifetime` | `10m` | The Sandbox Token's lifetime, 5 to 60 minutes |
+| `--refresh-before` | `5m` | Cached role credentials with less than this left are refreshed on the next call |
+| `--identity-addr` | `boxe-identity.<ns>.svc:9443` | The identity service |
+
+### RBAC
+
+`boxe-credprovider-aws` has `get` on `secrets` cluster-wide (static keys), and nothing else, for the same reason as `boxe-credprovider-k8s`. Role mode needs no Kubernetes access: it reads the Sandbox only through `MintSandboxToken`, which `boxe-identity` allows exactly `boxe-egress` and `boxe-credprovider-aws` to call.
