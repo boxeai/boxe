@@ -16,8 +16,8 @@
 // Modified for boxe: the file-polling RefreshingPool is dropped (boxe keeps
 // pool state in a Secret that the signer watches; see secret.go), the active
 // CA is exposed so a signer can cap leaf lifetimes at the root's expiry, the
-// pre-ActiveForSigning fallback is removed, and a trust-bundle PEM helper is
-// added.
+// pre-ActiveForSigning fallback is removed, and a trust-bundle PEM helper and
+// name-constrained roots (GenerateConstrainedCA) are added.
 
 // Package localca implements a pool of local CAs whose state is serialised
 // into a Kubernetes Secret.
@@ -48,6 +48,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
+	"strings"
 	"time"
 )
 
@@ -194,6 +196,52 @@ const (
 
 // GenerateCA creates a self-signed CA with its own freshly generated key.
 func GenerateCA(id string, keyType KeyType, validity time.Duration) (*CA, error) {
+	return generateCA(id, keyType, validity, nil)
+}
+
+// GenerateConstrainedCA is GenerateCA with critical X.509 name constraints
+// on the root: the only permitted DNS subtree is dnsDomain (the domain and
+// every name under it), and every IPv4 and IPv6 address is excluded, so a
+// leaf it signs for any other name, or for an IP address, fails
+// verification in clients that enforce constraints on trust anchors (Go,
+// OpenSSL, BoringSSL).
+func GenerateConstrainedCA(id string, keyType KeyType, validity time.Duration, dnsDomain string) (*CA, error) {
+	if dnsDomain == "" || strings.HasPrefix(dnsDomain, ".") || strings.HasSuffix(dnsDomain, ".") {
+		return nil, fmt.Errorf("name constraint %q: want a DNS domain", dnsDomain)
+	}
+	return generateCA(id, keyType, validity, func(t *x509.Certificate) {
+		t.PermittedDNSDomainsCritical = true
+		t.PermittedDNSDomains = []string{dnsDomain}
+		t.ExcludedIPRanges = allIPs()
+	})
+}
+
+func allIPs() []*net.IPNet {
+	return []*net.IPNet{{IP: net.IPv4zero.To4(), Mask: net.CIDRMask(0, 32)}, {IP: net.IPv6zero, Mask: net.CIDRMask(0, 128)}}
+}
+
+// NameConstrainedTo reports whether the CA's root carries exactly the name
+// constraints GenerateConstrainedCA sets for dnsDomain: critical, the one
+// permitted DNS subtree dnsDomain, and every IP address excluded.
+func (ca *CA) NameConstrainedTo(dnsDomain string) bool {
+	r := ca.RootCertificate
+	if !r.PermittedDNSDomainsCritical || len(r.PermittedDNSDomains) != 1 || !strings.EqualFold(r.PermittedDNSDomains[0], dnsDomain) {
+		return false
+	}
+	v4, v6 := false, false
+	for _, n := range r.ExcludedIPRanges {
+		ones, bits := n.Mask.Size()
+		switch {
+		case ones == 0 && bits == 32:
+			v4 = true
+		case ones == 0 && bits == 128:
+			v6 = true
+		}
+	}
+	return v4 && v6
+}
+
+func generateCA(id string, keyType KeyType, validity time.Duration, constrain func(*x509.Certificate)) (*CA, error) {
 	var priv crypto.Signer
 	switch keyType {
 	case KeyTypeED25519:
@@ -226,6 +274,9 @@ func GenerateCA(id string, keyType KeyType, validity time.Duration) (*CA, error)
 		BasicConstraintsValid: true,
 		MaxPathLenZero:        true,
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+	}
+	if constrain != nil {
+		constrain(template)
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, priv.Public(), priv)
 	if err != nil {

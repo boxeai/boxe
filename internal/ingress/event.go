@@ -21,7 +21,8 @@ const Component = "ingress-gateway"
 const Stage = "ingress"
 
 // Reason is a decision event reason of stage ingress. The set is closed
-// (docs/contracts/decision-event.md); every refusal also carries it in the
+// (docs/contracts/decision-event.md); every refusal also carries it, in its
+// wire form (WireReason: not_allowed before admission, D66), in the
 // boxe-deny-reason response header.
 type Reason string
 

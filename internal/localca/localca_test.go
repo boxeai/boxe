@@ -112,3 +112,47 @@ func TestEnsureSecretNeverRegenerates(t *testing.T) {
 		t.Fatal("invalid existing Secret was overwritten")
 	}
 }
+
+func TestConstrainedCA(t *testing.T) {
+	ca, err := GenerateConstrainedCA("c", KeyTypeECDSAP256, time.Hour, "sandboxes.internal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Marshal(&Pool{CAs: []*CA{ca}, ActiveForSigning: "c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := Unmarshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := p.Active()
+	if !got.NameConstrainedTo("sandboxes.internal") || got.NameConstrainedTo("other.internal") {
+		t.Fatalf("constraints %v %v", got.RootCertificate.PermittedDNSDomains, got.RootCertificate.ExcludedIPRanges)
+	}
+	plain, _ := GenerateCA("p", KeyTypeECDSAP256, time.Hour)
+	if plain.NameConstrainedTo("sandboxes.internal") {
+		t.Fatal("an unconstrained CA reported constrained")
+	}
+	for _, d := range []string{"", ".x.internal", "x.internal."} {
+		if _, err := GenerateConstrainedCA("c", KeyTypeECDSAP256, time.Hour, d); err == nil {
+			t.Errorf("domain %q accepted", d)
+		}
+	}
+	// EnsureSecretWith generates only when the Secret is missing.
+	ctx := context.Background()
+	cs := fake.NewClientset()
+	calls := 0
+	gen := func() (*CA, error) {
+		calls++
+		return GenerateConstrainedCA("c", KeyTypeECDSAP256, time.Hour, "sandboxes.internal")
+	}
+	p1, created, err := EnsureSecretWith(ctx, cs, "boxe-system", "ca", gen)
+	if err != nil || !created {
+		t.Fatal(created, err)
+	}
+	p2, created, err := EnsureSecretWith(ctx, cs, "boxe-system", "ca", gen)
+	if err != nil || created || calls != 1 || p1.CAs[0].RootCertificate.Equal(p2.CAs[0].RootCertificate) == false {
+		t.Fatalf("second call: created=%v calls=%d err=%v", created, calls, err)
+	}
+}
