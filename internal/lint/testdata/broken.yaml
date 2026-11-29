@@ -1,0 +1,32 @@
+# Schema errors: an unknown field, two kinds in one rule, a reserved header,
+# a bad prefix, an http credential without the opt-in, a bad host.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: broken, namespace: v}
+spec:
+  sandboxSelector: {}
+  rulez: []
+  rules:
+  - https: {hosts: [a.example.net]}
+    http: {hosts: [a.example.net]}
+  - https:
+      hosts: [b.example.net]
+      credential:
+        header: {name: Host, prefix: " Bearer", secretRef: {name: b, key: k}}
+  - http:
+      hosts: [c.example.net]
+      credential:
+        header: {name: Authorization, secretRef: {name: c, key: k}}
+  - https:
+      hosts: [10.0.0.1]
+---
+# Passes the schema, which does not enumerate selector operators; the
+# compiler cannot parse the selector.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: badselector, namespace: v}
+spec:
+  sandboxSelector:
+    matchExpressions: [{key: app, operator: Near, values: [x]}]
+  rules:
+  - https: {hosts: [d.example.net]}

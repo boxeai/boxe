@@ -20,6 +20,13 @@ file keeps its original licence header and names its source.
     methodSet, parseMethod, hostPolicy.match) and internal/policy/policy.go
     (Snapshot.Decide), adapted to boxe's EgressPolicy.
   - internal/policy/schema_test.go, from internal/policy/schema_test.go.
+  - internal/policyfile/policyfile.go, from internal/policyfile/policyfile.go,
+    adapted to namespaced EgressPolicies and the API server's validators.
+  - internal/lint/lint.go, from internal/lint/lint.go (Severity, Check,
+    Finding, Run), with boxe's own checks.
+  - internal/ctl/ctl.go, test.go, explain.go, lint.go and testfile.go, from
+    internal/ctl/ of the same names (boxectl, from ategressctl and its
+    test-file format), adapted to Sandboxes named by namespace and labels.
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
