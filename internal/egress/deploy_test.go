@@ -194,6 +194,50 @@ func TestEgressIngressCluster(t *testing.T) {
 	}
 }
 
+// TestUpstreamsDialledByName (architecture section 5, step 7; threat
+// matrix row "Send a credential to the wrong place"): the gateway resolves
+// and dials the policed hostname itself and never connects to the address
+// the Guest dialed. Every cluster that carries Guest traffic out is a
+// dynamic forward proxy (or the Ingress Gateway's Service), no cluster
+// routes to the original destination, and the inner chains dial the name
+// boxe-extproc decided on (inspected) or the server name (passthrough).
+func TestUpstreamsDialledByName(t *testing.T) {
+	cfg := envoyBootstrap(t, "boxe-egress.yaml")
+	dfp := map[string]bool{"egress_forward_proxy": false, "egress_forward_proxy_cleartext": false, "egress_forward_proxy_passthrough": false}
+	for _, c := range at(cfg, "static_resources", "clusters").([]any) {
+		name, _ := at(c, "name").(string)
+		if typ := at(c, "type"); typ == "ORIGINAL_DST" || at(c, "original_dst_lb_config") != nil || at(c, "lb_policy") == "ORIGINAL_DST_LB" {
+			t.Errorf("cluster %s routes to the original destination (type %v)", name, typ)
+		}
+		if _, ok := dfp[name]; ok {
+			dfp[name] = true
+			if at(c, "type") != nil || at(c, "cluster_type", "name") != "envoy.clusters.dynamic_forward_proxy" {
+				t.Errorf("cluster %s: type %v, cluster_type %v; want the dynamic forward proxy only", name, at(c, "type"), at(c, "cluster_type", "name"))
+			}
+		}
+	}
+	for name, seen := range dfp {
+		if !seen {
+			t.Errorf("no cluster %s", name)
+		}
+	}
+	l := string(listenerTemplate)
+	for _, want := range []string{
+		"object_key: envoy.upstream.dynamic_host",
+		`inline_string: "%DYNAMIC_METADATA(dev.boxe.egress:host)%"`,
+		"name: envoy.filters.network.sni_dynamic_forward_proxy",
+	} {
+		if !strings.Contains(l, want) {
+			t.Errorf("mitm_listener.yaml lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"original_dst", "ORIGINAL_DST", "use_original_dst"} {
+		if strings.Contains(l, bad) {
+			t.Errorf("mitm_listener.yaml uses %s", bad)
+		}
+	}
+}
+
 // TestMITMRoutes: the inner listener sends an allowed ingress request to
 // egress_ingress keeping the token boxe-extproc set, removes
 // boxe-sandbox-token on every other route, and lets WebSocket upgrades

@@ -1,0 +1,145 @@
+# P5.1 threat matrix (test/e2e/threat_test.go), namespace boxe-e2e-threat.
+# The test creates ConfigMap tm-scripts (test/e2e/gate4/probe.py, tm.py,
+# upstream.py) and Secret tm-secret (a random api-key per run, labelled
+# boxe.dev/credential), and fills two placeholders that a red run changes:
+#
+#   TM_RUNTIME    "runtimeClassName: kata-qemu", or a comment for the
+#                 red run of "Escape the sandbox" (BOXE_TM_DISABLE=kata)
+#   TM_AUTOMOUNT  false, or true for the red runs of the service account
+#                 token checks (BOXE_TM_DISABLE=token)
+#
+#   tm-a              Direct Sandbox on boxe-worker, the Guest every row
+#                     probes from (listens on 47000, undeclared)
+#   tm-listen         pod-network listener on boxe-control-plane, TCP and
+#                     UDP 47000: "other pods"
+#   tm-node-worker2   host-network listener on boxe-worker2's address, TCP
+#                     and UDP 47100: another node, off the Sandbox's node
+#   tm-upstream       the reflecting upstream (upstream.py), Services
+#                     tm-echo and tm-echo-any
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: tm-a, namespace: boxe-e2e-threat}
+spec:
+  podTemplate:
+    metadata: {labels: {boxe.dev/profile: e2e-tm-a}}
+    spec:
+      TM_RUNTIME
+      nodeSelector: {kubernetes.io/hostname: boxe-worker}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.dev/not-enforcing, operator: Exists}
+      automountServiceAccountToken: TM_AUTOMOUNT
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: agent
+        image: python:3.13-alpine
+        command: [python3, -u, /tm/probe.py, listen, "47000"]
+        resources: {limits: {memory: 256Mi}}
+        readinessProbe:
+          exec: {command: [sh, -c, "test -s /tm/tm.py"]}
+          periodSeconds: 2
+        volumeMounts:
+        - {name: scripts, mountPath: /tm, readOnly: true}
+      volumes:
+      - {name: scripts, configMap: {name: tm-scripts}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: tm-listen, namespace: boxe-e2e-threat}
+spec:
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+  tolerations: [{operator: Exists}]
+  automountServiceAccountToken: false
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: listen
+    image: python:3.13-alpine
+    command: [python3, -u, /tm/probe.py, listen, "47000"]
+    resources: {limits: {memory: 64Mi}}
+    volumeMounts: [{name: scripts, mountPath: /tm, readOnly: true}]
+  volumes:
+  - {name: scripts, configMap: {name: tm-scripts}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: tm-node-worker2, namespace: boxe-e2e-threat}
+spec:
+  hostNetwork: true
+  nodeSelector: {kubernetes.io/hostname: boxe-worker2}
+  tolerations: [{operator: Exists}]
+  automountServiceAccountToken: false
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: listen
+    image: python:3.13-alpine
+    command: [python3, -u, /tm/probe.py, listen, "47100"]
+    resources: {limits: {memory: 64Mi}}
+    volumeMounts: [{name: scripts, mountPath: /tm, readOnly: true}]
+  volumes:
+  - {name: scripts, configMap: {name: tm-scripts}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: tm-upstream, namespace: boxe-e2e-threat, labels: {app: tm-upstream}}
+spec:
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+  tolerations: [{operator: Exists}]
+  automountServiceAccountToken: false
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: upstream
+    image: python:3.13-alpine
+    command: [python3, -u, /tm/upstream.py]
+    env:
+    - name: TM_SECRET
+      valueFrom: {secretKeyRef: {name: tm-secret, key: api-key}}
+    resources: {limits: {memory: 64Mi}}
+    readinessProbe: {tcpSocket: {port: 8080}, periodSeconds: 2}
+    volumeMounts: [{name: scripts, mountPath: /tm, readOnly: true}]
+  volumes:
+  - {name: scripts, configMap: {name: tm-scripts}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: tm-echo, namespace: boxe-e2e-threat}
+spec:
+  selector: {app: tm-upstream}
+  ports: [{name: http, port: 80, targetPort: 8080}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: tm-echo-any, namespace: boxe-e2e-threat}
+spec:
+  selector: {app: tm-upstream}
+  ports: [{name: http, port: 80, targetPort: 8080}]
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: tm-a, namespace: boxe-e2e-threat}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-tm-a}}
+  rules:
+  # 0: a host nobody serves, so a TCP connection anywhere else gets the
+  # Egress Gateway's 403 not_covered (with no policy at all it is reset).
+  - https:
+      hosts: [tm-unused.invalid]
+  # 1: a credential rule that follows section 6's advice (routes), one of
+  # whose allowed routes, /echo, reflects request headers: the residual
+  # risk. Cleartext keeps the run free of an upstream CA (and so of a
+  # boxe-egress restart); TestGatePhase2 covers the TLS leg.
+  - http:
+      hosts: [tm-echo.boxe-e2e-threat.svc.cluster.local]
+      allowCleartextCredential: true
+      routes:
+      - methods: [GET]
+        paths: [/ok, /echo]
+      credential:
+        header: {name: x-api-key, secretRef: {name: tm-secret, key: api-key}}
+  # 2: the same upstream and credential with routes omitted, where only D59
+  # keeps TRACE and CONNECT from carrying the credential.
+  - http:
+      hosts: [tm-echo-any.boxe-e2e-threat.svc.cluster.local]
+      allowCleartextCredential: true
+      credential:
+        header: {name: x-api-key, secretRef: {name: tm-secret, key: api-key}}
