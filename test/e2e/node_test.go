@@ -48,11 +48,11 @@ var root = func() string {
 
 func dockerEnv(t *testing.T) []string {
 	t.Helper()
-	out, err := exec.Command(filepath.Join(root, "hack", "env.sh")).Output()
+	e, err := vmEnv()
 	if err != nil {
-		t.Fatalf("hack/env.sh: %v", err)
+		t.Fatal(err)
 	}
-	return append(os.Environ(), strings.TrimPrefix(strings.TrimSpace(string(out)), "export "))
+	return e
 }
 
 type env struct {

@@ -148,13 +148,12 @@ current-context: alice
 
 // sbcDocker runs a command on a kind node (the Lima VM's Docker).
 func sbcDocker(node string, args ...string) (string, error) {
-	cmd := exec.Command(filepath.Join(root, "hack", "env.sh"))
-	envOut, err := cmd.Output()
+	e, err := vmEnv()
 	if err != nil {
 		return "", err
 	}
 	d := exec.Command("docker", append([]string{"exec", node}, args...)...)
-	d.Env = append(os.Environ(), strings.TrimPrefix(strings.TrimSpace(string(envOut)), "export "))
+	d.Env = e
 	out, err := d.CombinedOutput()
 	return string(out), err
 }

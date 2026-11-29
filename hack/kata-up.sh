@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Install Kata Containers on the boxe kind cluster's sandbox nodes. Idempotent.
+# Install Kata Containers on the boxe kind cluster (of the Lima VM $VM)'s sandbox nodes. Idempotent.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+eval "$("$ROOT/hack/env.sh")"  # VM: which VM's cluster (its KUBECONFIG)
 CTX=kind-boxe
 KATA_VERSION="${KATA_VERSION:-4.4.0}"
 helm --kube-context "$CTX" upgrade --install kata-deploy \

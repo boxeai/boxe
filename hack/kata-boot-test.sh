@@ -4,6 +4,7 @@
 # Usage: hack/kata-boot-test.sh [N] [node] [runtimeclass]
 # CPU=<limit> and MEM=<limit> set container limits, which Kata adds to the VM size.
 set -euo pipefail
+eval "$("$(dirname "$0")/env.sh")"  # VM: which VM's cluster (its KUBECONFIG)
 N="${1:-4}"; NODE="${2:-boxe-worker}"; RC="${3:-kata-qemu-runtime-rs}"
 CTX=kind-boxe; NS=boxe-boottest
 k() { kubectl --context "$CTX" -n "$NS" "$@"; }

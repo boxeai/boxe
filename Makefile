@@ -7,6 +7,17 @@ IMAGE_CMDS := $(filter-out boxectl,$(CMDS))
 OUT := bin/linux_$(ARCH)
 VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/samueltorres/boxe/internal/version.Version=$(VERSION)
+# VM picks the Lima VM, so two gates can run at once, one per VM. Every VM
+# holds a kind cluster named boxe, context kind-boxe; a VM other than boxe
+# keeps it in its own kubeconfig, ~/.kube/boxe-$(VM).config (hack/env.sh), and
+# its own cluster lock, /tmp/boxe-cluster-$(VM).lock (hack/cluster-lock.sh).
+VM ?= boxe
+export VM
+ifneq ($(VM),boxe)
+export KUBECONFIG := $(HOME)/.kube/boxe-$(VM).config
+else ifneq ($(findstring /.kube/boxe-,$(KUBECONFIG)),)
+$(error VM=boxe but KUBECONFIG=$(KUBECONFIG) is another VM's; unset one of them)
+endif
 CTX := kind-boxe
 
 .PHONY: build test policy-test lint fuzz generate proto images sandbox-base-image deploy e2e gate cluster-up cluster-down vm-up vm-down
@@ -100,9 +111,12 @@ e2e:
 # so they run the new images, then run the gate suite (test/e2e/gate_test.go)
 # and every other e2e suite in one go test run. boxe-identity and
 # boxe-podcert are not restarted by default (they hold the CAs' signers; add
-# them to GATE_RESTART for a full redeploy).
+# them to GATE_RESTART for a full redeploy). GATE_RUN narrows the go test run
+# (-run), e.g. GATE_RUN=TestTunnel to prove a fresh cluster; the verdict is
+# the run without it.
 # The Credential Providers hold no CA signer and run this tree's images
 # (P5.9 changed their API), so they are restarted too.
+GATE_RUN ?=
 GATE_RESTART ?= ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws
 gate: images sandbox-base-image
 	hack/public-roots.sh
@@ -121,13 +135,13 @@ gate: images sandbox-base-image
 	kubectl --context $(CTX) -n boxe-system rollout restart $(GATE_RESTART)
 	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-identity deploy/boxe-podcert deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do \
 	  kubectl --context $(CTX) -n boxe-system rollout status $$d --timeout=300s || exit 1; done
-	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 150m
+	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 150m $(if $(GATE_RUN),-run '$(GATE_RUN)')
 
 vm-up:
 	hack/lima-up.sh
 
 vm-down:
-	limactl stop boxe
+	limactl stop $(VM)
 
 cluster-up: vm-up
 	hack/kind-up.sh
