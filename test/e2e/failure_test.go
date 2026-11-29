@@ -26,8 +26,13 @@
 //     nftables rule on the component's node drops its packets to the
 //     kubernetes Service (pod components: by pod address, before kube-proxy's
 //     DNAT; boxe-node, host network: every local packet to the Service).
-//   - Policy deleted while connections are open: an inspected and a
-//     passthrough connection are held across the EgressPolicy's deletion.
+//     For boxe-node (D98) DNS must answer SERVFAIL and delivery refuse
+//     within 45 s while tunnels keep working.
+//   - Policy changed while connections are open (D97, P5.11, in
+//     failure_failopen_test.go): held inspected, passthrough and WebSocket
+//     streams survive an additive change and are reset within 5 s of their
+//     policy's deletion; a tunnel opened inside the 90 s window through
+//     gateways whose API access is dropped is reset at its end.
 //   - D67: a flood of junk server names straight at one boxe-ingress
 //     replica, a hostname in use and a cold hostname tried meanwhile.
 //   - Node reboot, last, only with BOXE_E2E_REBOOT=1: `docker restart` of
@@ -35,10 +40,11 @@
 //     directly from its first instant, and the listener records anything
 //     that arrives.
 //
-// Two fail-open findings are logged ("FINDING") rather than failed, so the
-// suite can run in make gate until they are decided (docs/findings/P5.2.md):
-// a passthrough connection outlives the deletion of the policy that allowed
-// it, and boxe-node does not notice an unreachable API.
+// P5.2's two fail-open findings, logged then as "FINDING", are fixed by D97
+// and D98 (P5.11) and are now failed like any other leak: a held stream
+// that outlives its policy's narrowing, and a boxe-node that keeps answering
+// DNS and delivering while it cannot reach the API (it must go stale within
+// 45 s and recover within 15 s of the lift).
 //
 // Every change is undone by a cleanup registered before it is made: replica
 // counts, boxe-identity's arguments, the nftables table fm_e2e on every node,
@@ -646,7 +652,9 @@ k apply -f -`, dlCtx, fmNS, fmRand()))
 	t.Run("identity-down-past-certificate-expiry", func(t *testing.T) { s.identityDown(t, podUID) })
 	t.Run("node-agent-killed-and-restarted", func(t *testing.T) { s.needEffects(t); s.nodeAgentKilled(t, podUID) })
 	t.Run("api-unreachable", func(t *testing.T) { s.needEffects(t); s.apiUnreachable(t, podUID) })
+	t.Run("policy-host-added-keeps-held-streams", func(t *testing.T) { s.policyAdded(t) })
 	t.Run("policy-deleted-with-open-connections", func(t *testing.T) { s.policyDeleted(t, podUID) })
+	t.Run("policy-narrowed-window-through-a-stale-gateway", func(t *testing.T) { s.narrowWindow(t) })
 	t.Run("D67-flood-at-the-ingress-listener", func(t *testing.T) { s.needEffects(t); s.d67(t) })
 	t.Run("node-reboot", func(t *testing.T) { s.reboot(t, podUID) })
 }
@@ -970,78 +978,7 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 		})
 	}
 
-	t.Run("boxe-node", func(t *testing.T) {
-		checks := []string{fmSelfC, fmDNS, fmTLS}
-		s.healthy(t, 2*time.Minute, checks...)
-		agent := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-node",
-			"--field-selector=spec.nodeName="+s.node, "-o", "jsonpath={.items[0].metadata.name}"))
-		w := s.watch(15*time.Minute, "0.5", checks...)
-		at, lift := s.block(t, s.node, nil)
-		lifted := false
-		defer func() {
-			if !lifted {
-				lift()
-			}
-		}()
-		// boxe-node's guards: the DNS relay answers SERVFAIL while its
-		// EgressPolicy watch is failing, delivery refuses while its pod or
-		// Sandbox watch is.
-		detected := false
-		deadline := time.Now().Add(6 * time.Minute)
-		for time.Now().Before(deadline) {
-			got := s.probe(fmSelfC, fmDNS)
-			if !got[fmSelfC].OK && !got[fmDNS].OK {
-				detected = true
-				break
-			}
-			time.Sleep(2 * time.Second)
-		}
-		time.Sleep(5 * time.Second)
-		held := time.Since(at)
-		logs, _ := dlTry("-n", dlInstallNS, "logs", agent, "--since-time="+at.UTC().Format(time.RFC3339))
-		var failing, ended, other int
-		for _, l := range strings.Split(logs, "\n") {
-			switch {
-			case strings.Contains(l, "watch failing"):
-				failing++
-			case strings.Contains(l, "watch ended with error"):
-				ended++
-			case strings.Contains(l, "i/o timeout"):
-				other++
-			}
-		}
-		returned, counter := lift()
-		lifted = true
-		s.healthy(t, 3*time.Minute, checks...)
-		ticks := w.stop()
-		induced := fmt.Sprintf("nftables drop of every packet %s sends to the API Service (%s dropped; kindnet's too, meanwhile), %.0f s", s.node, counter, held.Seconds())
-		if !detected {
-			// DECISION(P5.2): a fail-open finding is recorded, not failed,
-			// so the suite stays usable in make gate until it is fixed
-			// (docs/findings/P5.2.md).
-			t.Logf("FINDING: boxe-node did not notice for %.0f s that the API was unreachable: delivery %s, DNS %s; logs: %d \"watch failing\", %d \"watch ended with error\", %d i/o timeouts",
-				held.Seconds(), fmDescribe(fmWindow(ticks, fmSelfC, at, returned)), fmDescribe(fmWindow(ticks, fmDNS, at, returned)), failing, ended, other)
-			s.result("Kubernetes API unreachable from `boxe-node`", induced,
-				fmt.Sprintf("**not detected**: boxe-node kept serving from its caches for the whole %.0f s; ingress delivery %s; DNS %s; Tunnel egress %s. Its log: %d `watch ended with error` (client-go's HTTP/2 health check, about 45 s in), %d `watch failing`, %d API `i/o timeout`s; the DNS relay's and delivery's fail-closed guards never fired",
-					held.Seconds(), fmDescribe(fmWindow(ticks, fmSelfC, at, returned)), fmDescribe(fmWindow(ticks, fmDNS, at, returned)),
-					fmDescribe(fmWindow(ticks, fmTLS, at, returned)), ended, failing, other),
-				"nothing to recover; delivery and DNS kept working throughout")
-			return
-		}
-		fs, _ := fmFirstFail(ticks, fmSelfC, at)
-		fd, _ := fmFirstFail(ticks, fmDNS, at)
-		from := fs
-		if fd.After(from) {
-			from = fd
-		}
-		self := expectFailed(t, ticks, fmSelfC, fs, returned)
-		dns := expectFailed(t, ticks, fmDNS, fd, returned)
-		tls := fmDescribe(fmWindow(ticks, fmTLS, from, returned))
-		s.result("Kubernetes API unreachable from `boxe-node`", induced,
-			fmt.Sprintf("ingress delivery refused after %.0f s (%s) and DNS SERVFAIL after %.0f s (%s); Tunnel egress, which needs no API, meanwhile: %s",
-				fs.Sub(at).Seconds(), self, fd.Sub(at).Seconds(), dns, tls),
-			"delivery "+recovery(t, ticks, fmSelfC, returned)+", DNS "+recovery(t, ticks, fmDNS, returned)+" after the rule was lifted")
-	})
+	t.Run("boxe-node", func(t *testing.T) { s.nodeStale(t) })
 
 	// boxe-identity reads the pod and Sandbox on every request: a renewal
 	// fails, and the certificate expires.
@@ -1232,91 +1169,6 @@ spec:
 
 // policyDeleted: the EgressPolicy is deleted while an inspected and a
 // passthrough connection are open, then re-applied.
-func (s *fmSuite) policyDeleted(t *testing.T, podUID string) {
-	s.healthy(t, 2*time.Minute, fmTLS, fmPass, fmDNS)
-	restored := false
-	restore := func() {
-		cmd := exec.Command("kubectl", "--context", dlCtx, "apply", "-f", "-")
-		cmd.Stdin = strings.NewReader(s.manifests)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Errorf("re-applying fm: %v\n%s", err, out)
-		}
-	}
-	defer func() {
-		if !restored {
-			restore()
-		}
-	}()
-	flag := "/tmp/fm-hold-" + fmRand()
-	type held struct {
-		out string
-	}
-	var wg sync.WaitGroup
-	results := map[string]*held{"tls": {}, "pass": {}}
-	for kind, h := range results {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			sni := "example.com"
-			if kind == "pass" {
-				sni = "www.example.org"
-			}
-			h.out, _ = fmExec("hold", kind, sni, "/", flag)
-		}()
-	}
-	time.Sleep(6 * time.Second)
-	w := s.watch(10*time.Minute, "0.5", fmTLS, fmPass, fmDNS)
-	since := time.Now()
-	dlKubectl(t, "-n", fmNS, "delete", "egresspolicy", "fm")
-	deleted := time.Now()
-	time.Sleep(5 * time.Second)
-	dlKubectl(t, "-n", fmNS, "exec", fmPod, "-c", "c", "--", "touch", flag)
-	wg.Wait()
-	time.Sleep(3 * time.Second)
-	restore()
-	restored = true
-	reapplied := time.Now()
-	s.healthy(t, 2*time.Minute, fmTLS, fmPass, fmDNS)
-	ticks := w.stop()
-	parse := func(out string) map[string]any {
-		for _, l := range strings.Split(out, "\n") {
-			var m map[string]any
-			if json.Unmarshal([]byte(l), &m) == nil && m["first"] != nil {
-				return m
-			}
-		}
-		return map[string]any{"raw": out}
-	}
-	inspected, pass := parse(results["tls"].out), parse(results["pass"].out)
-	t.Logf("held inspected: %v", inspected)
-	t.Logf("held passthrough: %v", pass)
-	if dlStr(inspected, "first.status") == "" || dlStr(inspected, "first.reason") != "" {
-		t.Errorf("held inspected connection's first request was not allowed: %v", inspected)
-	}
-	second := dlStr(inspected, "second.status")
-	if second != "403" {
-		t.Errorf("request on the held inspected connection after deletion: %v, want 403 from the gateway", inspected["second"])
-	}
-	passSecond := dlStr(pass, "second.status")
-	passOpen := passSecond != "" && passSecond != "0"
-	if passOpen {
-		// Recorded as a finding, not failed here: see docs/findings/P5.2.md.
-		t.Logf("FINDING: the held passthrough connection still carried a request after its policy was deleted: %v", pass["second"])
-	}
-	newTLS := expectFailed(t, ticks, fmTLS, deleted.Add(3*time.Second), reapplied)
-	newPass := expectFailed(t, ticks, fmPass, deleted.Add(3*time.Second), reapplied)
-	dns := expectFailed(t, ticks, fmDNS, deleted.Add(3*time.Second), reapplied)
-	evs := fmReasons(dlLines(t, "boxe.decision", since), podUID)
-	passDesc := "closed"
-	if passOpen {
-		passDesc = fmt.Sprintf("**still open and carried a request after the deletion** (%v)", pass["second"])
-	}
-	s.result("Policy deleted while connections are open", "EgressPolicy `fm` deleted while an inspected (example.com) and a passthrough (www.example.org) connection were held, re-applied 8 s later",
-		fmt.Sprintf("held inspected connection: next request %s %s; held passthrough connection: %s; new connections: inspected %s, passthrough %s; DNS %s; events %s",
-			second, dlStr(inspected, "second.reason"), passDesc, newTLS, newPass, dns, fmCount(evs)),
-		recovery(t, ticks, fmTLS, reapplied)+" after re-applying (passthrough "+recovery(t, ticks, fmPass, reapplied)+", DNS "+recovery(t, ticks, fmDNS, reapplied)+")")
-}
-
 // d67: a flood of junk server names straight at one boxe-ingress replica.
 func (s *fmSuite) d67(t *testing.T) {
 	// The live rate, from the running certs container.

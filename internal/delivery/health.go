@@ -20,7 +20,10 @@ const WatchFailWindow = 60 * time.Second
 // WatchFailWindow passes without another failure.
 type WatchHealth struct {
 	Synced func() bool
-	Now    func() time.Time
+	// Stale, if set, is boxe-node's freshness (D98): while it returns an
+	// error, every new delivery is refused.
+	Stale func() error
+	Now   func() time.Time
 
 	mu      sync.Mutex
 	lastErr time.Time
@@ -55,6 +58,11 @@ func (h *WatchHealth) Event() {
 func (h *WatchHealth) Healthy() error {
 	if h.Synced == nil || !h.Synced() {
 		return errors.New("pod and Sandbox caches not synced")
+	}
+	if h.Stale != nil {
+		if err := h.Stale(); err != nil {
+			return err
+		}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()

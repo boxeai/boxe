@@ -1,5 +1,6 @@
-# Alert rules for boxe's serving-certificate minting limits (D60, D67, P5.2),
-# as a Prometheus Operator PrometheusRule. Optional: it is not in
+# Alert rules for boxe's serving-certificate minting limits (D60, D67, P5.2)
+# and boxe-node's API freshness (D98, P5.11), as a Prometheus Operator
+# PrometheusRule. Optional: it is not in
 # deploy/kustomization.yaml, because the PrometheusRule CRD exists only where
 # the Prometheus Operator is installed (kind has none). Apply it there with
 #
@@ -7,8 +8,9 @@
 #
 # or copy spec.groups into a plain Prometheus rule file. Scrape targets are
 # the install's job: these rules expect boxe-ingress's certs container
-# (:9092/metrics) and boxe-egress's extproc container (:9091/metrics) to be
-# scraped with a pod label, as the Operator's PodMonitor and the usual
+# (:9092/metrics), boxe-egress's extproc container (:9091/metrics) and
+# boxe-node (the node's address, :9465/metrics) to be scraped with a pod
+# label, as the Operator's PodMonitor and the usual
 # kubernetes_sd relabelling give.
 #
 # Each alert links its runbook in docs/operator-guide.md. Every metric and
@@ -80,3 +82,22 @@ spec:
           5 minutes by the per-Sandbox new-hostname limit (D67). The decision events with reason ingress_rate_limited
           name the Sandbox.
         runbook_url: docs/operator-guide.md#runbook-ingress-minting-limits
+  - name: boxe-node
+    rules:
+    # D98: boxe-node cannot prove its view of the API fresh (a watch not
+    # established, or no successful GET of its own Node, for 30 s). Its DNS
+    # relay answers SERVFAIL for every name and ingress delivery refuses, for
+    # every Sandbox on that node; Tunnel egress keeps working. The gauge is 1
+    # from start-up until the first proof, normally a second or two: the 1m
+    # keeps a restart from paging.
+    - alert: BoxeNodeAPIStale
+      expr: max by (pod) (boxe_node_api_stale) == 1
+      for: 1m
+      labels: {severity: critical}
+      annotations:
+        summary: boxe-node {{ $labels.pod }} cannot reach the Kubernetes API (stale)
+        description: >-
+          boxe-node {{ $labels.pod }} has had no established watch or no successful heartbeat for at least 30 s. Every
+          Sandbox on its node gets SERVFAIL for every DNS name and no ingress delivery until the node reaches the API
+          again; the rule set and Tunnel egress are unchanged.
+        runbook_url: docs/operator-guide.md#runbook-boxe-node-api-stale

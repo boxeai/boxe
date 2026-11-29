@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -25,10 +26,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
 	"k8s.io/apimachinery/pkg/watch"
-	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
+	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/metadata"
-	"k8s.io/client-go/metadata/metadatainformer"
+	"k8s.io/client-go/metadata/metadatalister"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
@@ -38,6 +39,7 @@ import (
 	"github.com/samueltorres/boxe/internal/delivery"
 	"github.com/samueltorres/boxe/internal/dnsrelay"
 	"github.com/samueltorres/boxe/internal/enforce"
+	"github.com/samueltorres/boxe/internal/freshness"
 	"github.com/samueltorres/boxe/internal/installsettings"
 	"github.com/samueltorres/boxe/internal/nodeagent"
 	"github.com/samueltorres/boxe/internal/podnet"
@@ -110,35 +112,66 @@ func run(o options, log *slog.Logger) error {
 		UpdateFunc: func(any, any) { watches.Event() },
 		DeleteFunc: func(any) { watches.Event() },
 	}
-	pods := informers.NewSharedInformerFactoryWithOptions(cs, 0, informers.WithTweakListOptions(func(lo *metav1.ListOptions) {
+	// D98: freshness from positive proof. Every informer's watch is
+	// wrapped, and the node's own Node is read every 10 s; while either
+	// proof is 30 s old the DNS relay answers SERVFAIL and delivery
+	// refuses. The rule set and the Tunnel are untouched.
+	reg := decisionlog.NewRegistry()
+	nodeMetrics := nodeagent.NewMetrics(reg)
+	fresh := freshness.New(nil, log.With("component", "freshness"))
+	var policiesRef atomic.Pointer[nodeagent.PolicyCache]
+	fresh.OnChange = func(stale bool) {
+		nodeMetrics.SetStale(stale)
+		if p := policiesRef.Load(); p != nil && !stale {
+			// The D97 comparison runs against the re-listed policies.
+			p.Changed()
+		}
+	}
+	podLW := cache.NewFilteredListWatchFromClient(cs.CoreV1().RESTClient(), "pods", metav1.NamespaceAll, func(lo *metav1.ListOptions) {
 		lo.FieldSelector = "spec.nodeName=" + o.nodeName
-	}))
-	podInf := pods.Core().V1().Pods()
-	if _, err := podInf.Informer().AddEventHandler(handler); err != nil {
+	})
+	nsIdx := cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}
+	podInf := cache.NewSharedIndexInformer(fresh.Watch("pods").Wrap(podLW), &corev1.Pod{}, 0, nsIdx)
+	podLister := corelisters.NewPodLister(podInf.GetIndexer())
+	if _, err := podInf.AddEventHandler(handler); err != nil {
 		return err
 	}
-	if _, err := podInf.Informer().AddEventHandler(onEvent); err != nil {
+	if _, err := podInf.AddEventHandler(onEvent); err != nil {
 		return err
 	}
-	if err := podInf.Informer().SetWatchErrorHandlerWithContext(watches.Failed); err != nil {
+	if err := podInf.SetWatchErrorHandlerWithContext(watches.Failed); err != nil {
 		return err
 	}
-	sbxFactory := metadatainformer.NewSharedInformerFactory(mc, 0)
-	sbxInf := sbxFactory.ForResource(sandboxGVR)
-	if _, err := sbxInf.Informer().AddEventHandler(handler); err != nil {
+	sbxLW := &cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, lo metav1.ListOptions) (runtime.Object, error) {
+			return mc.Resource(sandboxGVR).Namespace(metav1.NamespaceAll).List(ctx, lo)
+		},
+		WatchFuncWithContext: func(ctx context.Context, lo metav1.ListOptions) (watch.Interface, error) {
+			return mc.Resource(sandboxGVR).Namespace(metav1.NamespaceAll).Watch(ctx, lo)
+		},
+	}
+	sbxInf := cache.NewSharedIndexInformer(fresh.Watch("sandboxes").Wrap(sbxLW), &metav1.PartialObjectMetadata{}, 0, nsIdx)
+	sbxLister := metadatalister.NewRuntimeObjectShim(metadatalister.New(sbxInf.GetIndexer(), sandboxGVR))
+	if _, err := sbxInf.AddEventHandler(handler); err != nil {
 		return err
 	}
-	if _, err := sbxInf.Informer().AddEventHandler(onEvent); err != nil {
+	if _, err := sbxInf.AddEventHandler(onEvent); err != nil {
 		return err
 	}
-	if err := sbxInf.Informer().SetWatchErrorHandlerWithContext(watches.Failed); err != nil {
+	if err := sbxInf.SetWatchErrorHandlerWithContext(watches.Failed); err != nil {
 		return err
 	}
-	watches.Synced = func() bool { return podInf.Informer().HasSynced() && sbxInf.Informer().HasSynced() }
-	pods.Start(ctx.Done())
-	sbxFactory.Start(ctx.Done())
+	policyWatch := fresh.Watch("egresspolicies")
+	watches.Synced = func() bool { return podInf.HasSynced() && sbxInf.HasSynced() }
+	watches.Stale = fresh.Err
+	go podInf.Run(ctx.Done())
+	go sbxInf.Run(ctx.Done())
+	go fresh.Run(ctx, func(ctx context.Context) error {
+		_, err := cs.CoreV1().Nodes().Get(ctx, o.nodeName, metav1.GetOptions{})
+		return err
+	})
 	log.Info("waiting for caches; the rule set is not touched until they sync")
-	if !cache.WaitForCacheSync(ctx.Done(), podInf.Informer().HasSynced, sbxInf.Informer().HasSynced) {
+	if !cache.WaitForCacheSync(ctx.Done(), podInf.HasSynced, sbxInf.HasSynced) {
 		return ctx.Err()
 	}
 
@@ -146,7 +179,29 @@ func run(o options, log *slog.Logger) error {
 	if err := install.Validate(); err != nil {
 		return err
 	}
-	policies, err := startPolicyCache(ctx, cfg, install, log)
+	tunnels, ic, err := startTunnel(ctx, o, cs, log)
+	if err != nil {
+		return err
+	}
+	defer tunnels.Close()
+	// D97: the Tunnel resets a Sandbox's tunnels when its policy narrows.
+	narrowing := &nodeagent.Narrowing{
+		Install: install, Reset: tunnels.ResetStreams, OnReset: nodeMetrics.OnReset,
+		Log: log.With("component", "narrowing"),
+	}
+	defer narrowing.Close()
+	policies, err := startPolicyCache(ctx, cfg, install, log, policyWatch, func(pc *nodeagent.PolicyCache) {
+		pc.Stale = fresh.Err
+		narrowing.Slots = func(ns string, labels map[string]string) ([]policy.Slot, error) {
+			p, err := pc.Policy(ns, labels)
+			if err != nil {
+				return nil, err
+			}
+			return p.Slots(), nil
+		}
+		pc.OnChange = narrowing.Changed
+		policiesRef.Store(pc)
+	})
 	if err != nil {
 		return err
 	}
@@ -158,7 +213,6 @@ func run(o options, log *slog.Logger) error {
 		log.Error("DNS relay has no upstream resolvers; covered names get SERVFAIL")
 	}
 	log.Info("DNS relay upstreams", "upstreams", upstreams)
-	reg := decisionlog.NewRegistry()
 	relayMetrics := decisionlog.NewMetrics(reg, "dns-relay")
 	events := &dnsrelay.Events{W: os.Stdout, Instance: o.instance, Node: o.nodeName, Metrics: relayMetrics}
 	if o.eventRate > 0 {
@@ -171,18 +225,15 @@ func run(o options, log *slog.Logger) error {
 		Events: events,
 	})
 	defer relay.Close()
-	tunnels, ic, err := startTunnel(ctx, o, cs, log)
-	if err != nil {
-		return err
-	}
-	defer tunnels.Close()
 	deliv, err := startDelivery(ctx, o, pr, ic,
-		&deliverySource{WatchHealth: watches, pods: podInf.Lister(), sandboxes: sbxInf.Lister()},
+		&deliverySource{WatchHealth: watches, pods: podLister, sandboxes: sbxLister},
 		reg, relayMetrics.ForComponent(reg, "ingress-delivery"), log)
 	if err != nil {
 		return err
 	}
-	listeners := fanout{relay, tunnels, deliv}
+	// The Tunnel before the narrowing tracker: a narrowing resets tunnels
+	// the Tunnel already knows.
+	listeners := fanout{relay, tunnels, narrowing, deliv}
 	health := &nodeagent.APIHealth{
 		Endpoints: (&apiEndpoints{cs: cs, cfg: cfg, timeout: o.healthTimeout, log: log}).get,
 		Ready: func(ctx context.Context) error {
@@ -203,7 +254,7 @@ func run(o options, log *slog.Logger) error {
 		Resolver:  &podnet.Resolver{CRI: cri, Timeout: 5 * time.Second},
 		Health:    health,
 		Listeners: listeners,
-		Source:    &informerSource{pods: podInf.Lister(), sandboxes: sbxInf.Lister()},
+		Source:    &informerSource{pods: podLister, sandboxes: sbxLister},
 		Uplinks:   podnet.Uplinks,
 		Ports:     nodeagent.NewAllocator(pr, nil),
 		Log:       log,
@@ -316,7 +367,11 @@ func dnsUpstreams(o options) ([]netip.AddrPort, error) {
 // returns the cache the DNS relay reads. It does not wait for the sync:
 // confinement must not depend on EgressPolicies being readable, and until
 // they are, the relay denies.
-func startPolicyCache(ctx context.Context, cfg *rest.Config, install policy.Install, log *slog.Logger) (*nodeagent.PolicyCache, error) {
+//
+// hook is called with the cache before the informer starts, to install its
+// consumers.
+func startPolicyCache(ctx context.Context, cfg *rest.Config, install policy.Install, log *slog.Logger,
+	fw *freshness.Watch, hook func(*nodeagent.PolicyCache)) (*nodeagent.PolicyCache, error) {
 	scheme := runtime.NewScheme()
 	if err := v1alpha1.AddToScheme(scheme); err != nil {
 		return nil, err
@@ -350,7 +405,7 @@ func startPolicyCache(ctx context.Context, cfg *rest.Config, install policy.Inst
 			return w, err
 		},
 	}
-	inf := cache.NewSharedIndexInformer(lw, &v1alpha1.EgressPolicy{}, 0,
+	inf := cache.NewSharedIndexInformer(fw.Wrap(lw), &v1alpha1.EgressPolicy{}, 0,
 		cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
 	if err := inf.SetWatchErrorHandler(func(r *cache.Reflector, err error) {
 		pc.WatchFailed(err)
@@ -381,6 +436,7 @@ func startPolicyCache(ctx context.Context, cfg *rest.Config, install policy.Inst
 		}
 		return out, nil
 	}
+	hook(pc)
 	go inf.Run(ctx.Done())
 	go func() {
 		if cache.WaitForCacheSync(ctx.Done(), inf.HasSynced) {

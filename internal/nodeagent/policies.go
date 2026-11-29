@@ -29,6 +29,14 @@ type PolicyCache struct {
 	// DNS relay must answer an ingress hostname exactly when the Egress
 	// Gateway would allow it. The zero value is policy.DefaultInstall.
 	Install policy.Install
+	// OnChange, if set, is called after every change of the cache's
+	// contents (Changed, Synced) and when a failing watch recovers, outside
+	// the lock: boxe-node's D97 comparison (Narrowing.Changed).
+	OnChange func()
+	// Stale, if set, is boxe-node's freshness (D98): while it returns an
+	// error no policy can be determined, and the DNS relay answers
+	// SERVFAIL for every name.
+	Stale func() error
 
 	mu       sync.Mutex
 	synced   bool
@@ -39,15 +47,23 @@ type PolicyCache struct {
 // Changed is called for every EgressPolicy add, update and delete.
 func (c *PolicyCache) Changed() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.memo = nil
+	c.mu.Unlock()
+	c.changed()
+}
+
+func (c *PolicyCache) changed() {
+	if c.OnChange != nil {
+		c.OnChange()
+	}
 }
 
 // Synced is called once the informer has synced.
 func (c *PolicyCache) Synced() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.synced, c.memo = true, nil
+	c.mu.Unlock()
+	c.changed()
 }
 
 // WatchFailed is called when a list or watch fails: policies are unknown
@@ -64,17 +80,26 @@ func (c *PolicyCache) WatchFailed(err error) {
 // WatchOK is called when a list or watch call succeeds.
 func (c *PolicyCache) WatchOK() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.watchErr != nil && c.Log != nil {
+	recovered := c.watchErr != nil
+	if recovered && c.Log != nil {
 		c.Log.Info("EgressPolicy watch recovered")
 	}
 	c.watchErr = nil
+	c.mu.Unlock()
+	if recovered {
+		c.changed()
+	}
 }
 
 // Policy returns the effective policy of a Sandbox in namespace with the
 // given selection labels: policy.CompileInstall of policy.Select over the
 // cache.
 func (c *PolicyCache) Policy(namespace string, labels map[string]string) (*policy.Policy, error) {
+	if c.Stale != nil {
+		if err := c.Stale(); err != nil {
+			return nil, errors.Join(ErrPolicyUnknown, err)
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.synced {

@@ -143,7 +143,7 @@ All on plain HTTP `/metrics`, labelled only by bounded values (never a host, pat
 | Component | Port | Metrics |
 |---|---|---|
 | `boxe-egress`, container `extproc` | 9091 | `boxe_decisions_total{component,stage,decision,reason,verdict,mode}`, `boxe_decision_events_suppressed_total`, `boxe_decision_event_summaries_total`, `boxe_decision_event_write_errors_total`, `boxe_egress_connection_records_total{result}`, `boxe_egress_connection_log_lag_bytes`, `boxe_egress_connection_rule_unrecovered_total`, `boxe_credential_fetches_total{result}`, `boxe_credential_fetch_duration_seconds{outcome}`, `boxe_egress_ingress_hosts_total{result}`, `boxe_egress_ingress_limiter_sandboxes` |
-| `boxe-node` (the node's address) | 9465 | `boxe_decisions_total` for `dns-relay` and `ingress-delivery`, the event counters, `boxe_ingress_delivery_open_streams`, `boxe_ingress_delivery_handshake_failures_total` |
+| `boxe-node` (the node's address) | 9465 | `boxe_decisions_total` for `dns-relay` and `ingress-delivery`, the event counters, `boxe_ingress_delivery_open_streams`, `boxe_ingress_delivery_handshake_failures_total`, `boxe_node_api_stale` (D98), `boxe_node_policy_narrowings_total` and `boxe_node_tunnel_policy_resets_total{phase}` (D97) |
 | `boxe-ingress`, container `extproc` | 9091 | `boxe_decisions_total` for `ingress-gateway`, the event counters, `boxe_ingress_delivery_records_total{result}`, `boxe_ingress_delivery_log_lag_bytes`, `boxe_ingress_token_keys`, `boxe_ingress_token_key_fetch_errors_total` |
 | `boxe-ingress`, container `certs` | 9092 | `boxe_ingress_certs_mints_total`, `boxe_ingress_certs_cache_hits_total`, `boxe_ingress_certs_refusals_total{reason}`, `boxe_ingress_certs_live_leaves`, `boxe_ingress_certs_max_leaves` and `boxe_ingress_certs_new_name_rate` (the configured `--max-leaves` and `--new-name-rate`) |
 | `boxe-controller` | 9091 | `boxe_egress_policies{state,reason,mode}`, `boxe_egress_policy_crd_schema_outdated`, `boxe_egress_policy_schema_sentinel_invalid`, `boxe_egress_policy_status_writes_total{result}`, `boxe_egress_policy_status_syncs_total{result}`, `boxe_ingress_policies`, `boxe_ingress_policy_schema_sentinel_invalid`, `boxe_ingress_policy_status_writes_total`, `boxe_ingress_policy_status_syncs_total` |
@@ -152,7 +152,7 @@ All on plain HTTP `/metrics`, labelled only by bounded values (never a host, pat
 
 ### Alerts
 
-boxe ships one set of alert rules, for the Ingress Gateway's minting limits: [`deploy/monitoring/prometheus-rules.yaml`](../deploy/monitoring/prometheus-rules.yaml), a Prometheus Operator `PrometheusRule`. It is not part of `kubectl apply -k deploy/` (the CRD exists only where the Operator is installed); apply it yourself, or copy its `spec.groups` into a Prometheus rule file. The rules expect the metrics ports above to be scraped with a `pod` label. Its runbook is [below](#runbook-ingress-minting-limits), and `deploy/monitoring/rules_test.go` holds every metric and label value in it to the code.
+boxe ships one set of alert rules, for the Ingress Gateway's minting limits and boxe-node's API freshness: [`deploy/monitoring/prometheus-rules.yaml`](../deploy/monitoring/prometheus-rules.yaml), a Prometheus Operator `PrometheusRule`. It is not part of `kubectl apply -k deploy/` (the CRD exists only where the Operator is installed); apply it yourself, or copy its `spec.groups` into a Prometheus rule file. The rules expect the metrics ports above to be scraped with a `pod` label. Its runbooks are [below](#runbook-ingress-minting-limits) and [after it](#runbook-boxe-node-api-stale), and `deploy/monitoring/rules_test.go` holds every metric and label value in it to the code.
 
 | Alert | Fires when | Severity |
 |---|---|---|
@@ -160,6 +160,7 @@ boxe ships one set of alert rules, for the Ingress Gateway's minting limits: [`d
 | `BoxeIngressLeafCapReached` | a replica refused a new hostname for `cap_reached` | critical |
 | `BoxeIngressLiveLeavesNearCap` | a replica's `boxe_ingress_certs_live_leaves` is above 80% of `boxe_ingress_certs_max_leaves` for 5 minutes | warning |
 | `BoxeEgressSandboxCyclingIngressHostnames` | a `boxe-egress` replica refused a Sandbox's new ingress hostnames (`ingress_rate_limited`, D67) for 5 minutes | warning |
+| `BoxeNodeAPIStale` | a `boxe-node` has been stale (`boxe_node_api_stale == 1`, D98) for 1 minute | critical |
 
 **No other alert rules ship.** These are the other conditions the contracts name as worth alerting on, with the metric that shows each:
 
@@ -210,6 +211,25 @@ Raise them as a pair, on the `certs` container's arguments in `deploy/boxe/boxe-
 3. **The limits are per replica.** A Service spreads connections, so a hostname in use is usually minted on every replica; more replicas add room for Callers, not for distinct names. Size each replica for every hostname in use.
 4. **Keep the egress limit.** `--ingress-new-host-rate` and `--ingress-new-host-burst` on boxe-egress (D67) bound what each Sandbox can spend; they do not need raising with these, unless one Sandbox legitimately opens more than 106 new peers in 15 minutes.
 5. **Check afterwards** that `boxe_ingress_certs_max_leaves` and `boxe_ingress_certs_new_name_rate` show the new values on every replica, and that the `certs` container stays well under its memory limit (`kubectl top pod`) with `boxe_ingress_certs_live_leaves` at its usual level.
+
+### Runbook: boxe-node API stale
+
+`boxe-node` judges its own view of the API from positive proof (D98): each of its three watches (pods on its node, Sandboxes, EgressPolicies) must be established, and a GET of its own Node object, every 10 s with a 5 s timeout, must succeed. When a watch has not been established for 30 s, or no heartbeat has succeeded for 30 s, it is **stale**: `boxe_node_api_stale` is 1, its log says `boxe-node's view of the API is stale` with the reason, and until it is fresh again:
+
+- its DNS relay answers SERVFAIL for every name, for every Sandbox on the node (decision events with reason `policy_unknown`);
+- ingress delivery refuses every new stream to that node's Sandboxes;
+- the rule set is untouched and the Tunnel keeps carrying old and new connections, because the Egress Gateway decides each one.
+
+It is fresh again once every watch is re-established and a heartbeat has succeeded since it went stale; the log says `fresh again`. On recovery it compares each Sandbox's policy with the one it last knew and resets the tunnels of any whose policy narrowed meanwhile (D97).
+
+**`BoxeNodeAPIStale`.** The node cannot reach the API, or the API does not answer it.
+
+1. Find the node: the alert's `pod` is that node's `boxe-node`. Read its log for the reason (`no successful heartbeat`, or `no established <name> watch`) and for `API heartbeat failed` errors.
+2. If every `boxe-node` is stale, the API server is down or unreachable from the sandbox nodes: fix that; Sandboxes get no DNS until it returns.
+3. If one node is stale, check that node's path to the `kubernetes` Service (`kubectl get --raw /readyz` from a pod on it, the CNI and kube-proxy there) and that `boxe-node` may still GET its own Node (its ClusterRole).
+4. If the heartbeat succeeds but a watch is not established, an informer cannot list or watch (RBAC, or an EgressPolicy CRD it cannot read): the log names it.
+
+Nothing has to be restarted afterwards: DNS and delivery come back within a few seconds of the API answering.
 
 ## Upgrades
 

@@ -78,3 +78,37 @@ func TestPolicyCache(t *testing.T) {
 		t.Fatalf("list failing: %v", err)
 	}
 }
+
+// OnChange (D97's comparison) is called for every change of the cache, on
+// sync and when a failing watch recovers, never with the lock held.
+func TestPolicyCacheOnChange(t *testing.T) {
+	c := &PolicyCache{List: func(string) ([]*v1alpha1.EgressPolicy, error) { return nil, nil }}
+	calls := 0
+	c.OnChange = func() {
+		calls++
+		_, _ = c.Policy("team", nil) // takes the lock
+	}
+	c.Synced()
+	c.Changed()
+	c.WatchOK() // not failing: no call
+	c.WatchFailed(errors.New("down"))
+	c.WatchOK()
+	if calls != 3 {
+		t.Fatalf("OnChange called %d times, want 3", calls)
+	}
+}
+
+// D98: while boxe-node is stale no policy can be determined, so the relay
+// answers SERVFAIL for every name; the memo is not consulted.
+func TestPolicyCacheStale(t *testing.T) {
+	stale := errors.New("stale")
+	c := &PolicyCache{List: func(string) ([]*v1alpha1.EgressPolicy, error) { return nil, nil }}
+	c.Synced()
+	if _, err := c.Policy("team", nil); err != nil {
+		t.Fatal(err) // memoized now
+	}
+	c.Stale = func() error { return stale }
+	if _, err := c.Policy("team", nil); !errors.Is(err, ErrPolicyUnknown) || !errors.Is(err, stale) {
+		t.Fatalf("Policy while stale = %v", err)
+	}
+}

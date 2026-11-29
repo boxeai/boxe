@@ -13,6 +13,7 @@ import (
 
 	"github.com/samueltorres/boxe/internal/certminter"
 	"github.com/samueltorres/boxe/internal/egress"
+	"github.com/samueltorres/boxe/internal/nodeagent"
 )
 
 type rule struct {
@@ -53,6 +54,7 @@ func codeMetrics(t *testing.T) map[string]family {
 	reg := prometheus.NewRegistry()
 	certminter.NewMetrics(reg, certminter.IngressMetricsPrefix)
 	egress.NewIngressLimitMetrics(reg)
+	nodeagent.NewMetrics(reg)
 	mfs, err := reg.Gather()
 	if err != nil {
 		t.Fatal(err)
@@ -111,8 +113,8 @@ func TestRulesNameOnlyMetricsAndLabelsInTheCode(t *testing.T) {
 			})
 		}
 	}
-	// The conditions P5.2 asks for each have an alert.
-	for _, want := range []string{"BoxeIngressNewNamesRateLimited", "BoxeIngressLeafCapReached", "BoxeIngressLiveLeavesNearCap"} {
+	// The conditions P5.2 and D98 ask for each have an alert.
+	for _, want := range []string{"BoxeIngressNewNamesRateLimited", "BoxeIngressLeafCapReached", "BoxeIngressLiveLeavesNearCap", "BoxeNodeAPIStale"} {
 		if !slices.Contains(alerts, want) {
 			t.Errorf("no alert %s", want)
 		}
