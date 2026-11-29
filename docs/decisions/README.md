@@ -4,3 +4,4 @@ The user authorised, on 2026-11-29, that decisions the plan leaves open while th
 
 | ID | Raised by | Question | Ruling | Status |
 |---|---|---|---|---|
+| D1 | boxe-ed session (P3.G simulator) | Which AWS simulator backs phase 3? | Floci (`floci/floci`, pinned by digest): it really verifies `AssumeRoleWithWebIdentity` against the issuer's JWKS and the trust policy's `sub`. Consequences: Sandbox Tokens are RS256 with a `kid`; the issuer is HTTPS on a CA Floci trusts; STS endpoint and CA configurable in P3.3; test placeholder keys are never `test`/`test`. Adopted as researched by that session (`docs/findings/P3.G-simulator.md`) | adopted |
