@@ -67,7 +67,13 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
 	metricsListen := fs.String("metrics-listen", ":9091", "plain HTTP /metrics listen address (empty: none)")
 	resync := fs.Duration("resync", 30*time.Second, "how often every policy's status is recomputed without a change")
+	ingressDomain := fs.String("ingress-domain", policy.DefaultIngressDomain, "the install's ingress domain, reserved for sandboxToken rules (equal to boxe-ingress's and boxe-egress's)")
+	ingressAudience := fs.String("ingress-audience", policy.DefaultIngressAudience, "the only audience a sandboxToken rule may name (boxe-ingress's --token-audience)")
 	_ = fs.Parse(args)
+	install := policy.Install{IngressDomain: *ingressDomain, IngressAudience: *ingressAudience}
+	if err := install.Validate(); err != nil {
+		return err
+	}
 	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
 		return err
 	}
@@ -97,6 +103,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	watcher.Install = install
 	watcher.Run(ctx)
 
 	reg := decisionlog.NewRegistry()
@@ -109,7 +116,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 			if err != nil {
 				return policystatus.Input{}, err
 			}
-			in := policystatus.Input{SchemaErr: st.SchemaErr, Policies: st.Policies, Invalid: st.Invalid}
+			in := policystatus.Input{SchemaErr: st.SchemaErr, Policies: st.Policies, Invalid: st.Invalid, Install: install}
 			for _, s := range st.Selections {
 				in.Selections = append(in.Selections, policystatus.Selection{Namespace: s.Namespace, Labels: s.Labels})
 			}

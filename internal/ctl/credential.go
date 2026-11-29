@@ -12,6 +12,9 @@ func credentialOf(d policy.Decision) string {
 	if d.Credential == nil || d.WouldDeny || d.Verdict != policy.Inspect || d.Reason != policy.ReasonAllowed {
 		return ""
 	}
+	if d.Credential.Type == policy.CredentialSandboxToken {
+		return "sandboxToken " + d.Credential.Audience
+	}
 	if d.Credential.Type == policy.CredentialAWSSigV4 {
 		if d.Credential.RoleARN != "" {
 			return "awsSigV4 role " + d.Credential.RoleARN
@@ -24,6 +27,10 @@ func credentialOf(d policy.Decision) string {
 // credentialText describes the effect for explain, and reminds that the
 // Secret must carry the label the provider requires (D11).
 func credentialText(c *policy.Credential) (string, string) {
+	if c.Type == policy.CredentialSandboxToken {
+		return "attaches a Sandbox Token naming this Sandbox, audience " + c.Audience + ", in header " + policy.SandboxTokenHeader,
+			"the target Sandbox's IngressPolicy must admit this Sandbox on the port (sandboxes: by label, same namespace only); boxectl does not check ingress rules"
+	}
 	if c.Type == policy.CredentialAWSSigV4 {
 		if c.RoleARN != "" {
 			return "re-signs with AWS SigV4 as role " + c.RoleARN,

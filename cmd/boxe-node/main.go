@@ -18,6 +18,8 @@ import (
 	"flag"
 	"strings"
 	"time"
+
+	"github.com/samueltorres/boxe/internal/policy"
 )
 
 type options struct {
@@ -48,6 +50,8 @@ type options struct {
 	eventSummaryEvery time.Duration
 	deliveryListen    string
 	ingressGatewayID  string
+	ingressDomain     string
+	ingressAudience   string
 }
 
 func parseFlags(getenv func(string) string) options {
@@ -80,6 +84,11 @@ func parseFlags(getenv func(string) string) options {
 	flag.StringVar(&o.deliveryListen, "ingress-delivery-listen", defaultDeliveryListen(getenv("HOST_IP")),
 		"IPv4:PORT the ingress delivery listener binds, outside the listener port range (default $HOST_IP:9444, or :9444; empty: no ingress delivery)")
 	flag.StringVar(&o.ingressGatewayID, "ingress-gateway-id", "", "SPIFFE ID the only accepted ingress delivery client must carry (default spiffe://<trust-domain>/ns/<install-namespace>/sa/boxe-ingress)")
+	// P4.6: the DNS relay compiles policies as the Egress Gateway does, so
+	// it answers an ingress hostname exactly when a sandboxToken rule
+	// covers it.
+	flag.StringVar(&o.ingressDomain, "ingress-domain", policy.DefaultIngressDomain, "the install's ingress domain, reserved for sandboxToken rules (equal to boxe-egress's)")
+	flag.StringVar(&o.ingressAudience, "ingress-audience", policy.DefaultIngressAudience, "the only audience a sandboxToken rule may name (equal to boxe-egress's)")
 	flag.Parse()
 	return o
 }

@@ -40,6 +40,7 @@ import (
 	"github.com/samueltorres/boxe/internal/enforce"
 	"github.com/samueltorres/boxe/internal/nodeagent"
 	"github.com/samueltorres/boxe/internal/podnet"
+	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/version"
 )
 
@@ -136,7 +137,11 @@ func run(o options, log *slog.Logger) error {
 		return ctx.Err()
 	}
 
-	policies, err := startPolicyCache(ctx, cfg, log)
+	install := policy.Install{IngressDomain: o.ingressDomain, IngressAudience: o.ingressAudience}
+	if err := install.Validate(); err != nil {
+		return err
+	}
+	policies, err := startPolicyCache(ctx, cfg, install, log)
 	if err != nil {
 		return err
 	}
@@ -305,7 +310,7 @@ func dnsUpstreams(o options) ([]netip.AddrPort, error) {
 // returns the cache the DNS relay reads. It does not wait for the sync:
 // confinement must not depend on EgressPolicies being readable, and until
 // they are, the relay denies.
-func startPolicyCache(ctx context.Context, cfg *rest.Config, log *slog.Logger) (*nodeagent.PolicyCache, error) {
+func startPolicyCache(ctx context.Context, cfg *rest.Config, install policy.Install, log *slog.Logger) (*nodeagent.PolicyCache, error) {
 	scheme := runtime.NewScheme()
 	if err := v1alpha1.AddToScheme(scheme); err != nil {
 		return nil, err
@@ -318,7 +323,7 @@ func startPolicyCache(ctx context.Context, cfg *rest.Config, log *slog.Logger) (
 	if err != nil {
 		return nil, err
 	}
-	pc := &nodeagent.PolicyCache{Log: log}
+	pc := &nodeagent.PolicyCache{Log: log, Install: install}
 	inner := cache.NewListWatchFromClient(client, "egresspolicies", metav1.NamespaceAll, fields.Everything())
 	report := func(err error) {
 		if err != nil {

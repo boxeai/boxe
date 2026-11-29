@@ -182,6 +182,11 @@ spec:
         imagePullPolicy: Never
         args:
         - -exempt-namespaces=kube-system,local-path-storage
+        # The install's ingress settings, equal to boxe-egress's (P4.6): the
+        # DNS relay answers an ingress hostname only where a sandboxToken
+        # rule covers it.
+        - -ingress-domain=sandboxes.internal
+        - -ingress-audience=boxe-ingress
         - -metrics-listen=:9465
         # /metrics on the node's address: boxe_decisions_total and the event
         # counters of the DNS relay (docs/contracts/decision-event.md).

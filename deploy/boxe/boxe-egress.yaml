@@ -33,6 +33,16 @@
 # Re-origination trusts the public roots of the Envoy image plus every key of
 # the optional ConfigMap boxe-egress-upstream-ca (PEM), concatenated at pod
 # start: restart boxe-egress after changing it.
+#
+# Sandbox to Sandbox (P4.6): a request to an ingress hostname that a
+# sandboxToken rule allows goes to the Service boxe-ingress (cluster
+# egress_ingress), never to the name's DNS answer, verified against the
+# ingress serving CA only (ClusterTrustBundle signer boxe.dev/ingress-serving,
+# so the pod starts only once boxe-ingress-init published it), with no client
+# certificate (D61), carrying the Sandbox Token boxe-extproc minted from
+# boxe-identity. --ingress-domain and --ingress-audience must equal
+# boxe-ingress's --ingress-domain and --token-audience (D65), and boxe-node's
+# and boxe-controller's.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: boxe-egress, namespace: boxe-system}
@@ -203,6 +213,7 @@ spec:
         - {name: envoy-config, mountPath: /etc/envoy, readOnly: true}
         - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
         - {name: upstream-ca, mountPath: /var/run/boxe-egress/upstream-ca, readOnly: true}
+        - {name: ingress-ca, mountPath: /var/run/boxe-egress/ingress-ca, readOnly: true}
         - {name: connlog, mountPath: /var/run/boxe-egress/connlog}
         - {name: tmp, mountPath: /tmp}
       - name: extproc
@@ -212,7 +223,10 @@ spec:
                --metrics-listen=:9091, --connection-log=/var/run/boxe-egress/connlog/connections.log,
                --credential-provider=boxe-credprovider-k8s.boxe-system.svc:9443,
                --aws-credential-provider=boxe-credprovider-aws.boxe-system.svc:9443,
-               --sigv4-body-limit=1048576]
+               --sigv4-body-limit=1048576,
+               --identity-addr=boxe-identity.boxe-system.svc:9443,
+               --ingress-domain=sandboxes.internal, --ingress-audience=boxe-ingress,
+               --ingress-new-host-rate=0.1, --ingress-new-host-burst=16]
         env:
         - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
         - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
@@ -273,6 +287,15 @@ spec:
         configMap: {name: boxe-egress-upstream-ca, optional: true}
       - name: upstream-ca
         emptyDir: {sizeLimit: 2Mi}
+      # The only CA egress_ingress trusts: boxe-ingress's serving CA, itself
+      # name-constrained to the ingress domain (D60). Envoy only.
+      - name: ingress-ca
+        projected:
+          sources:
+          - clusterTrustBundle:
+              signerName: boxe.dev/ingress-serving
+              labelSelector: {}
+              path: ca.pem
       - name: tmp
         emptyDir: {sizeLimit: 16Mi}
       # Envoy's connection log and boxe-extproc's offset in it. Outlives
@@ -673,6 +696,43 @@ data:
               validation_context:
                 trusted_ca: {filename: /var/run/boxe-egress/upstream-ca/ca.pem}
 
+      # Sandbox to Sandbox (P4.6): the Ingress Gateway, by its Service name,
+      # whatever the request's hostname resolves to. TLS with SNI and SAN
+      # check from the hostname (auto_sni, auto_san_validation), trusting
+      # only the ingress serving CA; no client certificate (D61: the Sandbox
+      # Token is the only credential, so a lost token fails as
+      # unauthenticated). HTTP/1.1: one request, a WebSocket upgrade or a
+      # streamed response per stream; the ingress side opens one delivery
+      # CONNECT per request (D63). No timeouts beyond connect: streams
+      # (SSE, WebSocket) last as long as the Guest's leg (D27).
+      - name: egress_ingress
+        type: STRICT_DNS
+        dns_lookup_family: V4_ONLY
+        connect_timeout: 5s
+        circuit_breakers:
+          thresholds:
+          - {priority: DEFAULT, max_connections: 65536, max_pending_requests: 65536, max_requests: 65536}
+        load_assignment:
+          cluster_name: egress_ingress
+          endpoints:
+          - lb_endpoints:
+            - endpoint: {address: {socket_address: {address: boxe-ingress.boxe-system.svc.cluster.local, port_value: 443}}}
+        typed_extension_protocol_options:
+          envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+            "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+            upstream_http_protocol_options: {auto_sni: true, auto_san_validation: true}
+            explicit_http_config: {http_protocol_options: {}}
+        transport_socket:
+          name: envoy.transport_sockets.tls
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+            max_session_keys: 0
+            common_tls_context:
+              alpn_protocols: ["http/1.1"]
+              validation_context_sds_secret_config:
+                name: ingress_serving_bundle
+                sds_config: {resource_api_version: V3, path_config_source: {path: /etc/envoy/ingress-serving-bundle.yaml}}
+
       - name: egress_forward_proxy_cleartext
         lb_policy: CLUSTER_PROVIDED
         connect_timeout: 5s
@@ -717,6 +777,13 @@ data:
       validation_context:
         trusted_ca: {filename: /var/run/boxe-id/ca.pem}
         watched_directory: {path: /var/run/boxe-id}
+  ingress-serving-bundle.yaml: |
+    resources:
+    - "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret
+      name: ingress_serving_bundle
+      validation_context:
+        trusted_ca: {filename: /var/run/boxe-egress/ingress-ca/ca.pem}
+        watched_directory: {path: /var/run/boxe-egress/ingress-ca}
   sandbox-identity-bundle.yaml: |
     resources:
     - "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret

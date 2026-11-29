@@ -141,9 +141,15 @@ func representatives(before, after *Policy, pattern HostPattern, leg Leg, port u
 	names = slices.Compact(names)
 	var out []destination
 	for _, n := range names {
-		if d, ok := normalizeHost(n); ok && pattern.matches(d) {
-			out = append(out, d)
+		d, ok := normalizeHost(n)
+		if !ok || !pattern.matches(d) {
+			continue
 		}
+		if pattern.kind == kindAny && (!before.Install().anyMatches(d) || !after.Install().anyMatches(d)) {
+			// "*" decides no name in the ingress domain.
+			continue
+		}
+		out = append(out, d)
 	}
 	if pattern.kind == kindAny {
 		d, _ := normalizeHost("192.0.2.1")

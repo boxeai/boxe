@@ -11,7 +11,12 @@
 //     re-signs an awsSigV4 rule's request with credentials from
 //     boxe-credprovider-aws (P3.4; role credentials cached until 5 minutes
 //     before they expire), buffering the body only for a request without a
-//     payload hash header, up to --sigv4-body-limit;
+//     payload hash header, up to --sigv4-body-limit, or attaches a
+//     sandboxToken rule's Sandbox Token, minted by boxe-identity (P4.6;
+//     cached until 2 minutes before it expires) and sends the request to
+//     boxe-ingress, within the per-Sandbox limit on new ingress hostnames
+//     (D67); any boxe-sandbox-token the Guest sent is removed from every
+//     request;
 //   - LDS: the internal listener mitm_listener, whose filter_chain_matcher
 //     holds every live policy's server-name table (P0.6: stock Envoy picks
 //     the chain itself, so the table must be pushed);
@@ -51,9 +56,11 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
+	identityv1 "github.com/samueltorres/boxe/api/proto/boxe/identity/v1"
 	"github.com/samueltorres/boxe/internal/credprovider"
 	"github.com/samueltorres/boxe/internal/decisionlog"
 	"github.com/samueltorres/boxe/internal/egress"
+	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/spiffeid"
 	"github.com/samueltorres/boxe/internal/tlsconfig"
 	"github.com/samueltorres/boxe/internal/version"
@@ -107,7 +114,25 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	awsProvider := fs.String("aws-credential-provider", "boxe-credprovider-aws."+ns+".svc:9443", "address of boxe-credprovider-aws, which serves awsSigV4 credentials (empty: none, and every awsSigV4 request is refused with 503)")
 	awsTimeout := fs.Duration("aws-credential-timeout", egress.AWSCredentialTimeout, "deadline of one FetchAWSCredentials call; above the aws provider's own "+credprovider.AWSFetchBound.String()+" bound and at most the inner ext_proc's message_timeout less "+egress.CredentialMargin.String())
 	bodyLimit := fs.Int("sigv4-body-limit", egress.DefaultSigV4BodyLimit, "largest request body buffered to sign a SigV4 request without a payload hash header (bytes); larger ones get 413")
+	// P4.6: Sandbox to Sandbox. One install setting shared with boxe-ingress
+	// (D65): its --ingress-domain and --token-audience.
+	ingressDomain := fs.String("ingress-domain", policy.DefaultIngressDomain, "the install's ingress domain (boxe-ingress's --ingress-domain): reserved for sandboxToken rules, and requests to it go to boxe-ingress only")
+	ingressAudience := fs.String("ingress-audience", policy.DefaultIngressAudience, "the only audience a sandboxToken rule may name (boxe-ingress's --token-audience)")
+	identityAddr := fs.String("identity-addr", "boxe-identity."+ns+".svc:9443", "address of boxe-identity, which mints the Sandbox Tokens of sandboxToken rules (empty: none, and every such request is refused with 503)")
+	tokenTimeout := fs.Duration("token-timeout", egress.CredentialTimeout, "deadline of one MintSandboxToken call; at most the inner ext_proc's message_timeout less "+egress.CredentialMargin.String())
+	newHostRate := fs.Float64("ingress-new-host-rate", egress.DefaultIngressNewHostRate, "new ingress hostnames per second each Sandbox may open on this replica (D67)")
+	newHostBurst := fs.Int("ingress-new-host-burst", egress.DefaultIngressNewHostBurst, "new ingress hostnames a Sandbox may open at once on this replica (D67)")
 	_ = fs.Parse(args)
+	install := policy.Install{IngressDomain: *ingressDomain, IngressAudience: *ingressAudience}
+	if err := install.Validate(); err != nil {
+		return err
+	}
+	if err := egress.CheckCredentialTimeout(*tokenTimeout); err != nil {
+		return fmt.Errorf("--token-timeout: %w", err)
+	}
+	if *newHostRate <= 0 || *newHostBurst < 1 {
+		return fmt.Errorf("--ingress-new-host-rate %v and --ingress-new-host-burst %d must be positive", *newHostRate, *newHostBurst)
+	}
 	// The gateway's deadline must fire before Envoy's, so the Guest gets the
 	// gateway's 503 with an event (D53); the aws one must also outlast the
 	// provider's own bound, so the Guest gets the provider's reason.
@@ -164,6 +189,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	watcher.Install = install
 	watcher.Run(ctx)
 	go egress.RunLive(ctx, watcher, tables, poke, 200*time.Millisecond)
 	go tables.Run(ctx, time.Minute)
@@ -245,11 +271,36 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		log.Warn("no aws credential provider: awsSigV4 requests are refused")
 	}
 	creds := egress.Credentials(pc)
+	// boxe-identity, pinned to its own SPIFFE ID, for the Sandbox Tokens
+	// of sandboxToken rules (boxe-egress is an allowed minter). The Sandbox
+	// named in every mint comes only from the tunnel's verified Sandbox
+	// Certificate.
+	tokens := &egress.Tokens{Timeout: *tokenTimeout}
+	if *identityAddr != "" {
+		identityID, err := spiffeid.Component(*trustDomain, *installNS, "boxe-identity")
+		if err != nil {
+			return err
+		}
+		cc, err := grpc.NewClient(*identityAddr, grpc.WithTransportCredentials(credentials.NewTLS(src.ClientConfig(tlsconfig.AuthorizeIDs(identityID)))))
+		if err != nil {
+			return fmt.Errorf("identity client: %w", err)
+		}
+		defer cc.Close()
+		tokens.Minter = identityv1.NewIdentityServiceClient(cc)
+		log.Info("token minter", "address", *identityAddr, "peer", identityID.String(), "timeout", tokenTimeout.String(),
+			"ingress_domain", install.IngressDomain, "audience", install.IngressAudience,
+			"new_host_rate", *newHostRate, "new_host_burst", *newHostBurst)
+	} else {
+		log.Warn("no token minter: requests that need a Sandbox Token are refused")
+	}
 	extprocv3.RegisterExternalProcessorServer(gs, &egress.Server{
 		Auth:   &egress.Authenticator{TrustDomain: *trustDomain, Cluster: watcher, Policies: watcher},
 		Tables: tables, Events: events, Log: log,
 		Credentials: creds, CredentialMetrics: egress.NewCredentialMetrics(reg),
 		AWSCache: &egress.AWSCache{}, SigV4BodyLimit: *bodyLimit,
+		Tokens: tokens,
+		IngressLimiter: &egress.IngressLimiter{Rate: *newHostRate, Burst: *newHostBurst,
+			Metrics: egress.NewIngressLimitMetrics(reg)},
 	})
 	lds.RegisterListenerDiscoveryServiceServer(gs, &egress.LDS{Tables: tables, Log: log})
 
