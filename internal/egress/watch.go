@@ -28,8 +28,8 @@ import (
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
 )
 
-// SandboxGVR is agent-sandbox's Sandbox.
-var SandboxGVR = schema.GroupVersionResource{Group: "agents.x-k8s.io", Version: "v1beta1", Resource: "sandboxes"}
+// SandboxGVR is agent-sandbox's Sandbox, as internal/sandboxbinding names it.
+var SandboxGVR = sandboxbinding.SandboxGVR
 
 var podGVR = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
 

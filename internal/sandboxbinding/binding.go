@@ -51,6 +51,20 @@ const (
 
 	// SelectionLabelPrefix is the only label prefix Egress Policies select on.
 	SelectionLabelPrefix = "boxe.dev/"
+
+	// Version is the agent-sandbox API version boxe reads and writes, as
+	// deploy/agent-sandbox installs it.
+	Version = "v1beta1"
+)
+
+// The agent-sandbox resources. They are named here and nowhere else in
+// boxe, so that agent-sandbox stays a backend reached only through this
+// package and the boxe Sandbox reconciler (ADR 0008, D100).
+var (
+	SandboxGVR  = schema.GroupVersionResource{Group: SandboxGroup, Version: Version, Resource: "sandboxes"}
+	ClaimGVR    = schema.GroupVersionResource{Group: ExtensionsGroup, Version: Version, Resource: "sandboxclaims"}
+	TemplateGVR = schema.GroupVersionResource{Group: ExtensionsGroup, Version: Version, Resource: "sandboxtemplates"}
+	WarmPoolGVR = schema.GroupVersionResource{Group: ExtensionsGroup, Version: Version, Resource: "sandboxwarmpools"}
 )
 
 // Binding is the result of the algorithm for one pod. The identity fields

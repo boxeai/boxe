@@ -18,13 +18,13 @@ import (
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
 )
 
-// The resources boxectl sandbox reads and writes. agent-sandbox v1beta1, as
-// deploy/agent-sandbox installs it.
+// The resources boxectl sandbox reads and writes: the boxe Sandbox and the
+// policies, and agent-sandbox's kinds as internal/sandboxbinding names them.
 var (
-	claimGVR    = schema.GroupVersionResource{Group: sandboxbinding.ExtensionsGroup, Version: "v1beta1", Resource: "sandboxclaims"}
-	templateGVR = schema.GroupVersionResource{Group: sandboxbinding.ExtensionsGroup, Version: "v1beta1", Resource: "sandboxtemplates"}
-	poolGVR     = schema.GroupVersionResource{Group: sandboxbinding.ExtensionsGroup, Version: "v1beta1", Resource: "sandboxwarmpools"}
-	sandboxGVR  = schema.GroupVersionResource{Group: sandboxbinding.SandboxGroup, Version: "v1beta1", Resource: "sandboxes"}
+	claimGVR    = sandboxbinding.ClaimGVR
+	templateGVR = sandboxbinding.TemplateGVR
+	poolGVR     = sandboxbinding.WarmPoolGVR
+	sandboxGVR  = sandboxbinding.SandboxGVR
 	egressGVR   = v1alpha1.GroupVersion.WithResource("egresspolicies")
 	ingressGVR  = v1alpha1.GroupVersion.WithResource("ingresspolicies")
 )
@@ -36,12 +36,13 @@ const annotationCreator = "boxe.dev/creator"
 // ListKinds maps each resource to its list kind, for the fake dynamic
 // client in tests.
 var ListKinds = map[schema.GroupVersionResource]string{
-	claimGVR:    "SandboxClaimList",
-	templateGVR: "SandboxTemplateList",
-	poolGVR:     "SandboxWarmPoolList",
-	sandboxGVR:  "SandboxList",
-	egressGVR:   "EgressPolicyList",
-	ingressGVR:  "IngressPolicyList",
+	claimGVR:       "SandboxClaimList",
+	templateGVR:    "SandboxTemplateList",
+	poolGVR:        "SandboxWarmPoolList",
+	sandboxGVR:     "SandboxList",
+	BoxeSandboxGVR: "SandboxList",
+	egressGVR:      "EgressPolicyList",
+	ingressGVR:     "IngressPolicyList",
 }
 
 func readClaim(u *unstructured.Unstructured) claimInfo {

@@ -329,7 +329,7 @@ us-east-1.amazonaws.com:53 {
 			return err == nil && uid != "" && g.pod != "" && !strings.Contains(g.pod, " "), out
 		})
 		dlKubectl(t, "-n", g3NS, "wait", "pod/"+g.pod, "--for=condition=Ready", "--timeout=300s")
-		g.uid = strings.TrimSpace(dlKubectl(t, "-n", g3NS, "get", "sandbox", g.pod, "-o", "jsonpath={.metadata.uid}"))
+		g.uid = strings.TrimSpace(dlKubectl(t, "-n", g3NS, "get", "sandboxes.agents.x-k8s.io", g.pod, "-o", "jsonpath={.metadata.uid}"))
 		t.Logf("%s is Sandbox %s (%s)", g.claim, g.pod, g.uid)
 	}
 	alice, mallory := *guests[g3Alice], *guests[g3Mallory]

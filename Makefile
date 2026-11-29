@@ -126,6 +126,7 @@ cluster-up: vm-up
 	hack/kind-up.sh
 	hack/kata-up.sh
 	hack/agent-sandbox-up.sh
+	hack/audit-up.sh
 
 cluster-down:
 	hack/kind-down.sh

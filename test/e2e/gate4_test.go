@@ -281,7 +281,7 @@ func TestGatePhase4(t *testing.T) {
 	}
 	guest := func(name string) g4Guest {
 		e.waitPodReady(g4NS, name, 6*time.Minute)
-		g := g4Guest{name: name, pod: name, podUID: g4Get(t, "pod", name, "{.metadata.uid}"), sbxUID: g4Get(t, "sandbox", name, "{.metadata.uid}"),
+		g := g4Guest{name: name, pod: name, podUID: g4Get(t, "pod", name, "{.metadata.uid}"), sbxUID: g4Get(t, "sandboxes.agents.x-k8s.io", name, "{.metadata.uid}"),
 			ip: g4Get(t, "pod", name, "{.status.podIP}"), node: g4Get(t, "pod", name, "{.spec.nodeName}"),
 			spiffe: "spiffe://boxe.local/ns/" + g4NS + "/direct/" + name}
 		t.Logf("Sandbox %s: pod %s, %s on %s", name, g.podUID, g.ip, g.node)
@@ -352,8 +352,8 @@ func g4D3(t *testing.T) {
 		})
 	}()
 	stamps := func(sbx string) (meta, tmpl, pod string) {
-		return g4Get(t, "sandbox", sbx, "{.metadata.annotations."+g4Key+"}"),
-			g4Get(t, "sandbox", sbx, "{.spec.podTemplate.metadata.annotations."+g4Key+"}"),
+		return g4Get(t, "sandboxes.agents.x-k8s.io", sbx, "{.metadata.annotations."+g4Key+"}"),
+			g4Get(t, "sandboxes.agents.x-k8s.io", sbx, "{.spec.podTemplate.metadata.annotations."+g4Key+"}"),
 			g4Get(t, "pod", sbx, "{.metadata.annotations."+g4Key+"}")
 	}
 	warmUnstamped := func(what string) {
@@ -390,7 +390,7 @@ func g4D3(t *testing.T) {
 		if claimMeta != user || claimPod != user || tm != user || p != claimMeta {
 			t.Fatalf("claim by %s: pod stamp %q, claim's %q", user, p, claimMeta)
 		}
-		return sbx, g4Get(t, "sandbox", sbx, "{.metadata.uid}"), g4Get(t, "pod", sbx, "{.metadata.uid}")
+		return sbx, g4Get(t, "sandboxes.agents.x-k8s.io", sbx, "{.metadata.uid}"), g4Get(t, "pod", sbx, "{.metadata.uid}")
 	}
 
 	warmUnstamped("before any claim")
@@ -399,7 +399,7 @@ func g4D3(t *testing.T) {
 		t.Fatalf("delete as alice: %v\n%s", err, out)
 	}
 	dlEventually(t, 3*time.Minute, "alice's Sandbox "+sbx1+" and its pod are deleted", func() (bool, string) {
-		s := g4Get(t, "sandbox", sbx1, "{.metadata.uid}")
+		s := g4Get(t, "sandboxes.agents.x-k8s.io", sbx1, "{.metadata.uid}")
 		p := g4Get(t, "pod", sbx1, "{.metadata.uid}")
 		return s != sbxUID1 && p != podUID1, "sandbox " + s + " pod " + p
 	})
@@ -409,7 +409,7 @@ func g4D3(t *testing.T) {
 	if sbxUID2 == sbxUID1 || podUID2 == podUID1 {
 		t.Fatalf("bob's claim got alice's Sandbox %s (%s)", sbx2, sbxUID2)
 	}
-	list := dlKubectl(t, "-n", g4NS, "get", "pods,sandboxes", "-o",
+	list := dlKubectl(t, "-n", g4NS, "get", "pods,sandboxes.agents.x-k8s.io", "-o",
 		`jsonpath={range .items[*]}{.kind}/{.metadata.name}={.metadata.annotations.boxe\.dev/creator}{.spec.podTemplate.metadata.annotations.boxe\.dev/creator}{"\n"}{end}`)
 	t.Logf("stamps after bob's claim:\n%s", list)
 	if strings.Contains(list, "alice") {

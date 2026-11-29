@@ -186,7 +186,7 @@ kind load docker-image boxe/e2e-mint:dev --name boxe >/dev/null`, bin))
 		sidKubectl(t, "-n", sidNS, "wait", "pod/"+p, "--for=condition=Ready", "--timeout=300s")
 	}
 	aUID := sidJSONPath(t, sidNS, "pod", "id-direct-a", "{.metadata.uid}")
-	aSbxUID := sidJSONPath(t, sidNS, "sandbox", "id-direct-a", "{.metadata.uid}")
+	aSbxUID := sidJSONPath(t, sidNS, "sandboxes.agents.x-k8s.io", "id-direct-a", "{.metadata.uid}")
 	bUID := sidJSONPath(t, sidNS, "pod", "id-direct-b", "{.metadata.uid}")
 	if n := sidJSONPath(t, sidNS, "pod", "id-direct-b", "{.spec.nodeName}"); n == sidNode {
 		t.Fatalf("id-direct-b is on %s", n)
@@ -231,7 +231,7 @@ kind load docker-image boxe/e2e-mint:dev --name boxe >/dev/null`, bin))
 		claimUID = sidJSONPath(t, sidNS, "sandboxclaim", "id-alice", "{.metadata.uid}")
 		return claimUID != "" && sidJSONPath(t, sidNS, "pod", warm, `{.metadata.labels.agents\.x-k8s\.io/claim-uid}`) == claimUID
 	})
-	sbxUID := sidJSONPath(t, sidNS, "sandbox", warm, "{.metadata.uid}")
+	sbxUID := sidJSONPath(t, sidNS, "sandboxes.agents.x-k8s.io", warm, "{.metadata.uid}")
 	t.Run("claimed Sandbox on the caller's node", func(t *testing.T) {
 		sidIssued(t, node(sidNS, warm, warmUID), "spiffe://boxe.local/ns/"+sidNS+"/sandbox/id-alice", warmUID, sbxUID, "id-alice", claimUID)
 	})

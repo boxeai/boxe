@@ -371,7 +371,7 @@ func igIdentity(t *testing.T, e *env, pod, claim string) igSandbox {
 	if err := json.Unmarshal([]byte(out), &p); err != nil {
 		t.Fatal(err)
 	}
-	sbxUID := strings.TrimSpace(e.mustKubectl("-n", igNS, "get", "sandbox", pod, "-o", "jsonpath={.metadata.uid}"))
+	sbxUID := strings.TrimSpace(e.mustKubectl("-n", igNS, "get", "sandboxes.agents.x-k8s.io", pod, "-o", "jsonpath={.metadata.uid}"))
 	s := igSandbox{labels: p.Labels, claim: sandboxtoken.SandboxClaim{Namespace: igNS, SandboxName: pod, SandboxUID: sbxUID}}
 	if claim != "" {
 		s.claim.ClaimName, s.claim.ClaimUID = claim, p.Labels["agents.x-k8s.io/claim-uid"]
@@ -724,7 +724,7 @@ spec:
 		// A token for a Sandbox that is then deleted, and one re-created
 		// under the same name (new UID).
 		tok := igSign(t, pool, direct, "boxe-ingress", time.Now())
-		e.mustKubectl("-n", igNS, "delete", "sandbox", "ig-direct", "--wait=true", "--timeout=120s")
+		e.mustKubectl("-n", igNS, "delete", "sandboxes.agents.x-k8s.io", "ig-direct", "--wait=true", "--timeout=120s")
 		eventually(t, "deleted Sandbox refused", 30*time.Second, func() (bool, string) {
 			r = anonGet(tok)
 			return r.Reason == "caller_sandbox_not_found", fmt.Sprintf("%+v", r)

@@ -31,7 +31,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
@@ -69,7 +68,7 @@ const (
 )
 
 // SandboxGVR is the agent-sandbox Sandbox resource read for each request.
-var SandboxGVR = schema.GroupVersionResource{Group: sandboxbinding.SandboxGroup, Version: "v1beta1", Resource: "sandboxes"}
+var SandboxGVR = sandboxbinding.SandboxGVR
 
 // PoolSource yields the current Sandbox CA pool, or nil when none is loaded.
 type PoolSource interface {

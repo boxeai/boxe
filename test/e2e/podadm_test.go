@@ -161,7 +161,7 @@ func paSandboxRefusal(t *testing.T, ns, name string) string {
 	t.Helper()
 	var found string
 	dlEventually(t, 2*time.Minute, "Sandbox "+name+" reports its pod refused by "+paPolicy, func() (bool, string) {
-		status, _ := dlTry("-n", ns, "get", "sandbox", name, "-o", `jsonpath={range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}`)
+		status, _ := dlTry("-n", ns, "get", "sandboxes.agents.x-k8s.io", name, "-o", `jsonpath={range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}`)
 		events, _ := dlTry("-n", ns, "get", "events", "--field-selector", "involvedObject.name="+name, "-o", `jsonpath={range .items[*]}{.reason}: {.message}{"\n"}{end}`)
 		for _, l := range strings.Split(status+"\n"+events, "\n") {
 			if strings.Contains(l, paPolicy) {

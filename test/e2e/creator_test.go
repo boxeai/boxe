@@ -167,8 +167,8 @@ func crClaimStamps(t *testing.T, name string) (meta, pod string) {
 // pod's.
 func crSandboxStamps(t *testing.T, name string) (meta, tmpl, pod string) {
 	t.Helper()
-	return crGet(t, "sandbox", name, "{.metadata.annotations."+crJSONKey+"}"),
-		crGet(t, "sandbox", name, "{.spec.podTemplate.metadata.annotations."+crJSONKey+"}"),
+	return crGet(t, "sandboxes.agents.x-k8s.io", name, "{.metadata.annotations."+crJSONKey+"}"),
+		crGet(t, "sandboxes.agents.x-k8s.io", name, "{.spec.podTemplate.metadata.annotations."+crJSONKey+"}"),
 		crGet(t, "pod", name, "{.metadata.annotations."+crJSONKey+"}")
 }
 
@@ -302,7 +302,7 @@ func TestCreatorStamp(t *testing.T) {
 		if r := crGet(t, "sandboxwarmpool", "cr-empty", "{.spec.replicas}"); r != "0" {
 			t.Fatalf("cr-empty replicas %q, want 0", r)
 		}
-		before := crMust(t, crAdmin, "", "get", "sandboxes", "-o", `jsonpath={range .items[*]}{.metadata.name}{" "}{end}`)
+		before := crMust(t, crAdmin, "", "get", "sandboxes.agents.x-k8s.io", "-o", `jsonpath={range .items[*]}{.metadata.name}{" "}{end}`)
 		crMust(t, "bob", crClaimFrom("cr-empty", "cr-bob-empty", "", ""), "create", "-f", "-")
 		if m, p := crClaimStamps(t, "cr-bob-empty"); m != "bob" || p != "bob" {
 			t.Fatalf("claim stamps %q %q, want bob", m, p)
@@ -317,7 +317,7 @@ func TestCreatorStamp(t *testing.T) {
 		// What the controller did, for the finding: owners and creation
 		// times of the claim, the Sandbox and its pod.
 		owners := `{range .metadata.ownerReferences[*]}{.kind}/{.name}(controller={.controller}) {end}`
-		for _, o := range [][2]string{{"sandboxclaim", "cr-bob-empty"}, {"sandbox", sbx}, {"pod", sbx}} {
+		for _, o := range [][2]string{{"sandboxclaim", "cr-bob-empty"}, {"sandboxes.agents.x-k8s.io", sbx}, {"pod", sbx}} {
 			t.Logf("%s %s: created %s, owners [%s], labels %s", o[0], o[1],
 				crGet(t, o[0], o[1], "{.metadata.creationTimestamp}"), strings.TrimSpace(crGet(t, o[0], o[1], owners)),
 				crGet(t, o[0], o[1], "{.metadata.labels}"))
@@ -362,10 +362,10 @@ func TestCreatorStamp(t *testing.T) {
 		crRefused(t, "boxe-creator-pod", out, err)
 		out, err = crAs(crAdmin, "", "annotate", "pod", aliceSbx, crKey+"-")
 		crRefused(t, "boxe-creator-pod", out, err)
-		out, err = crAs(crAdmin, "", "patch", "sandbox", aliceSbx, "--type=merge",
+		out, err = crAs(crAdmin, "", "patch", "sandboxes.agents.x-k8s.io", aliceSbx, "--type=merge",
 			"-p", `{"spec":{"podTemplate":{"metadata":{"annotations":{"boxe.dev/creator":"bob"}}}}}`)
 		crRefused(t, "boxe-creator-sandbox", out, err)
-		out, err = crAs(crAdmin, "", "annotate", "sandbox", aliceSbx, crKey+"=alice")
+		out, err = crAs(crAdmin, "", "annotate", "sandboxes.agents.x-k8s.io", aliceSbx, crKey+"=alice")
 		crRefused(t, "boxe-creator-sandbox", out, err)
 		crMust(t, "alice", "", "annotate", "pod", aliceSbx, "e2e=unrelated")
 		if _, tm, p := crSandboxStamps(t, aliceSbx); tm != "alice" || p != "alice" {
@@ -396,7 +396,7 @@ spec:
 			w = strings.TrimSpace(out)
 			return err == nil && w != ""
 		})
-		out, err = crAs(crAdmin, "", "patch", "sandbox", w, "--type=merge",
+		out, err = crAs(crAdmin, "", "patch", "sandboxes.agents.x-k8s.io", w, "--type=merge",
 			"-p", `{"spec":{"podTemplate":{"metadata":{"annotations":{"boxe.dev/creator":"alice"}}}}}`)
 		crRefused(t, "boxe-creator-sandbox", out, err)
 		out, err = crAs(crAdmin, "", "annotate", "pod", w, crKey+"=alice")
@@ -411,7 +411,7 @@ spec:
 		if m, tm, p := crSandboxStamps(t, "cr-carol"); m != "carol" || tm != "carol" || p != "carol" {
 			t.Fatalf("Sandbox cr-carol stamps %q %q %q, want carol", m, tm, p)
 		}
-		out, err = crAs("carol", "", "annotate", "sandbox", "cr-carol", crKey+"=bob", "--overwrite")
+		out, err = crAs("carol", "", "annotate", "sandboxes.agents.x-k8s.io", "cr-carol", crKey+"=bob", "--overwrite")
 		crRefused(t, "boxe-creator-sandbox", out, err)
 	})
 
@@ -458,12 +458,12 @@ spec:
 
 	t.Run("stamp survives suspend and resume", func(t *testing.T) {
 		oldUID := crGet(t, "pod", aliceSbx, "{.metadata.uid}")
-		crMust(t, crAdmin, "", "patch", "sandbox", aliceSbx, "--type=merge", "-p", `{"spec":{"operatingMode":"Suspended"}}`)
+		crMust(t, crAdmin, "", "patch", "sandboxes.agents.x-k8s.io", aliceSbx, "--type=merge", "-p", `{"spec":{"operatingMode":"Suspended"}}`)
 		crEventually(t, 2*time.Minute, "pod "+aliceSbx+" is gone", func() bool {
 			out, err := crAs(crAdmin, "", "get", "pod", aliceSbx, "-o", "jsonpath={.metadata.uid}")
 			return err != nil || out != oldUID
 		})
-		crMust(t, crAdmin, "", "patch", "sandbox", aliceSbx, "--type=merge", "-p", `{"spec":{"operatingMode":"Running"}}`)
+		crMust(t, crAdmin, "", "patch", "sandboxes.agents.x-k8s.io", aliceSbx, "--type=merge", "-p", `{"spec":{"operatingMode":"Running"}}`)
 		crEventually(t, 5*time.Minute, "a new pod "+aliceSbx+" exists", func() bool {
 			out, err := crAs(crAdmin, "", "get", "pod", aliceSbx, "-o", "jsonpath={.metadata.uid}")
 			return err == nil && out != "" && out != oldUID

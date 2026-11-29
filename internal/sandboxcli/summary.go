@@ -22,8 +22,15 @@ import (
 // Summary is what get, list and create print for one claim. It reports what
 // the cluster's objects say; it decides nothing.
 type Summary struct {
+	// Kind is what the summary is of: Sandbox, a boxe Sandbox, read from
+	// the status boxe-controller writes; or SandboxClaim, a claim written
+	// directly, which boxectl reads and summarizes itself.
+	Kind      string `json:"kind"`
 	Name      string `json:"name"`
 	Namespace string `json:"namespace"`
+	// Phase and Conditions are a boxe Sandbox's.
+	Phase      string             `json:"phase,omitempty"`
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 	// Template and WarmPool are what the claim was made from.
 	Template string `json:"template,omitempty"`
 	WarmPool string `json:"warmPool,omitempty"`
@@ -153,7 +160,7 @@ const (
 // expired.
 func Summarize(o observed, st site, now time.Time) Summary {
 	s := Summary{
-		Name: o.claim.Name, Namespace: o.claim.Namespace, WarmPool: o.claim.WarmPool, Template: o.claim.Template,
+		Kind: KindClaim, Name: o.claim.Name, Namespace: o.claim.Namespace, WarmPool: o.claim.WarmPool, Template: o.claim.Template,
 		Creator: o.claim.Creator, Sandbox: o.claim.SandboxName, Labels: map[string]string{},
 		EgressPolicies: []PolicyStatus{}, IngressPolicies: []PolicyStatus{}, Hostnames: []Hostname{}, Warnings: []string{},
 	}

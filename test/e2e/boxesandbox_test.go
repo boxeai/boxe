@@ -1,0 +1,373 @@
+//go:build e2e
+
+// P8.1 end-to-end: the boxe Sandbox's admission and reconciler on kind
+// (ADR 0008, D100, D105, D106, D108). Users are impersonated by kubectl
+// --as; the Sandbox that reaches its Guest, with a real user's own
+// credentials and the audit log, is TestSandboxCLI's. It shows every
+// negative case of P8.1's "Done when":
+//
+//   - a boxe Sandbox is stamped with its requester; one naming another
+//     creator is refused, and its stamp cannot be changed or removed,
+//     cluster-admin included;
+//   - its claim is boxe-controller's, owned by it, with the same stamp;
+//   - a user without boxe Sandbox create gets nothing;
+//   - a name of more than 63 characters is refused, and the spec has no
+//     field for labels, annotations or a policy;
+//   - an ordinary user's claim naming another creator is refused, even with
+//     a forged ownerReference to a boxe Sandbox, and so is her own claim
+//     with that ownerReference (D108);
+//   - boxe-controller is refused when the claim lacks that ownerReference,
+//     the names differ, a stamp is missing or the stamps differ, and any
+//     other service account using its branch is refused;
+//   - a pre-existing same-named claim is not adopted and survives the boxe
+//     Sandbox's deletion;
+//   - a boxe Sandbox with a missing or empty stamp (the stamp policies
+//     unbound for the test) gets no claim;
+//   - boxe-controller's ClusterRole has no impersonate rule, and it may not
+//     impersonate;
+//   - while boxe-controller cannot read the boxe Sandbox it writes no claim,
+//     and a refused claim create leaves a Failed status and no claim (its
+//     RBAC narrowed for the test, then restored).
+//
+// The test changes cluster-wide objects for a while (the stamp policy
+// bindings, boxe-controller's ClusterRole) and restores them: run it only
+// while holding the cluster lock. BOXE_E2E_KEEP=1 keeps the namespace.
+//
+//	go test -tags e2e ./test/e2e/ -run BoxeSandbox -count=1 -v
+package e2e
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	bxNS    = "boxe-e2e-boxesandbox"
+	bxRes   = "sandboxes.boxe.samueltorres.github.io"
+	bxClaim = "sandboxclaims.extensions.agents.x-k8s.io"
+	bxCtrl  = "system:serviceaccount:boxe-system:boxe-controller"
+	bxAlice = "bx-alice"
+)
+
+func bxAs(user, stdin string, args ...string) (string, error) {
+	a := []string{"--context", crCtx, "-n", bxNS}
+	if user != "" {
+		a = append(a, "--as="+user)
+	}
+	return crRun(stdin, append(a, args...)...)
+}
+
+func bxMust(t *testing.T, user, stdin string, args ...string) string {
+	t.Helper()
+	out, err := bxAs(user, stdin, args...)
+	if err != nil {
+		t.Fatalf("as %q: kubectl %s: %v\n%s", user, strings.Join(args, " "), err, out)
+	}
+	return out
+}
+
+func bxBox(name, creator string) string {
+	s := fmt.Sprintf("apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: Sandbox\nmetadata:\n  name: %s\n", name)
+	if creator != "-" {
+		s += fmt.Sprintf("  annotations: {%s: %q}\n", crKey, creator)
+	}
+	return s + "spec: {template: bx-tmpl}\n"
+}
+
+// bxClaimYAML is a claim named name with the two stamps ("-" leaves one
+// out) and, when ownerUID is set, a controller ownerReference to boxe
+// Sandbox owner.
+func bxClaimYAML(name, meta, pod, owner, ownerUID string) string {
+	s := fmt.Sprintf("apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxClaim\nmetadata:\n  name: %s\n", name)
+	if meta != "-" {
+		s += fmt.Sprintf("  annotations: {%s: %q}\n", crKey, meta)
+	}
+	if ownerUID != "" {
+		s += fmt.Sprintf("  ownerReferences: [{apiVersion: boxe.samueltorres.github.io/v1alpha1, kind: Sandbox, name: %s, uid: %s, controller: true, blockOwnerDeletion: true}]\n", owner, ownerUID)
+	}
+	s += "spec:\n  warmPoolRef: {name: bx-tmpl}\n"
+	if pod != "-" {
+		s += fmt.Sprintf("  additionalPodMetadata: {annotations: {%s: %q}}\n", crKey, pod)
+	}
+	return s
+}
+
+func bxGet(t *testing.T, res, name, path string) string {
+	t.Helper()
+	out, _ := bxAs("", "", "get", res, name, "-o", "jsonpath="+path)
+	return strings.TrimSpace(out)
+}
+
+func bxExists(res, name string) bool {
+	out, err := bxAs("", "", "get", res, name, "-o", "name")
+	return err == nil && strings.TrimSpace(out) != ""
+}
+
+// bxClaimed waits for the boxe Sandbox's Claimed condition to have reason.
+func bxClaimed(t *testing.T, name, reason string) {
+	t.Helper()
+	crEventually(t, 90*time.Second, "Sandbox "+name+" Claimed reason "+reason, func() bool {
+		return bxGet(t, bxRes, name, `{.status.conditions[?(@.type=="Claimed")].reason}`) == reason
+	})
+}
+
+// bxNoClaim checks that no claim named name appears for a while.
+func bxNoClaim(t *testing.T, name string) {
+	t.Helper()
+	for range 8 {
+		if bxExists(bxClaim, name) {
+			t.Fatalf("a SandboxClaim %s exists", name)
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
+func TestBoxeSandbox(t *testing.T) {
+	for _, pre := range [][]string{
+		{"get", "crd", bxRes},
+		{"get", "validatingadmissionpolicy", "boxe-creator-boxe-sandbox"},
+		{"get", "mutatingadmissionpolicy", "boxe-creator-stamp-boxe-sandbox"},
+	} {
+		if out, err := crRun("", append([]string{"--context", crCtx}, pre...)...); err != nil {
+			t.Fatalf("this build's deploy/crd and deploy/boxe are not applied: %s", out)
+		}
+	}
+	crRun("", "--context", crCtx, "-n", "boxe-system", "rollout", "status", "deploy/boxe-controller", "--timeout=120s")
+	t.Cleanup(func() {
+		if os.Getenv("BOXE_E2E_KEEP") == "" {
+			_, _ = crRun("", "--context", crCtx, "delete", "namespace", bxNS, "--ignore-not-found", "--wait=false")
+		}
+	})
+	if out, err := crRun("", "--context", crCtx, "apply", "-f", "test/e2e/boxesandbox/objects.yaml"); err != nil {
+		t.Fatalf("apply: %v\n%s", err, out)
+	}
+
+	t.Run("stamped-and-claimed", func(t *testing.T) {
+		bxMust(t, bxAlice, bxBox("bx-a", "-"), "create", "-f", "-")
+		if got := bxGet(t, bxRes, "bx-a", "{.metadata.annotations."+crJSONKey+"}"); got != bxAlice {
+			t.Fatalf("stamp %q", got)
+		}
+		uid := bxGet(t, bxRes, "bx-a", "{.metadata.uid}")
+		crEventually(t, 60*time.Second, "boxe-controller claims bx-a", func() bool { return bxExists(bxClaim, "bx-a") })
+		got := bxGet(t, bxClaim, "bx-a", "{.metadata.annotations."+crJSONKey+"} {.spec.additionalPodMetadata.annotations."+crJSONKey+
+			"} {.metadata.ownerReferences[0].kind} {.metadata.ownerReferences[0].uid} {.metadata.ownerReferences[0].controller} {.metadata.managedFields[0].manager}")
+		if want := bxAlice + " " + bxAlice + " Sandbox " + uid + " true boxe-controller"; got != want {
+			t.Fatalf("claim %q, want %q", got, want)
+		}
+		bxClaimed(t, "bx-a", "Claimed")
+		// The stamp cannot be changed or removed, cluster-admin included.
+		for _, args := range [][]string{
+			{"annotate", bxRes, "bx-a", crKey + "=bob", "--overwrite"},
+			{"annotate", bxRes, "bx-a", crKey + "-"},
+			{"annotate", bxRes, "bx-a", crKey + "=", "--overwrite"},
+		} {
+			out, err := bxAs("", "", args...)
+			crRefused(t, "boxe-creator-boxe-sandbox", out, err)
+		}
+		out, err := bxAs(bxAlice, "", "annotate", bxRes, "bx-a", crKey+"=bob", "--overwrite")
+		if err == nil {
+			t.Fatalf("alice changed her stamp: %s", out)
+		}
+		bxMust(t, "", "", "label", bxRes, "bx-a", "unrelated=yes")
+	})
+
+	t.Run("naming-another-creator", func(t *testing.T) {
+		out, err := bxAs(bxAlice, bxBox("bx-forged", "bob"), "create", "-f", "-")
+		crRefused(t, "boxe-creator-boxe-sandbox", out, err)
+		out, err = bxAs(bxAlice, bxBox("bx-empty-own", ""), "create", "-f", "-")
+		crRefused(t, "boxe-creator-boxe-sandbox", out, err)
+	})
+
+	t.Run("no-create-right", func(t *testing.T) {
+		out, err := bxAs("bx-bob", bxBox("bx-bob", "-"), "create", "-f", "-")
+		if err == nil || !strings.Contains(out, "forbidden") {
+			t.Fatalf("bob created a Sandbox: %v %s", err, out)
+		}
+		if bxExists(bxRes, "bx-bob") || bxExists(bxClaim, "bx-bob") {
+			t.Fatal("bob got something")
+		}
+	})
+
+	t.Run("name-and-spec", func(t *testing.T) {
+		long := strings.Repeat("a", 64)
+		out, err := bxAs(bxAlice, bxBox(long, "-"), "create", "-f", "-")
+		if err == nil || !strings.Contains(out, "at most 63 characters") {
+			t.Fatalf("a 64-character name: %v %s", err, out)
+		}
+		for _, field := range []string{"labels: {boxe.dev/profile: admin}", "annotations: {boxe.dev/creator: bob}", "policy: admin", "sandboxSelector: {}"} {
+			y := strings.Replace(bxBox("bx-spec", "-"), "spec: {template: bx-tmpl}", "spec: {template: bx-tmpl, "+field+"}", 1)
+			out, err := bxAs(bxAlice, y, "create", "--validate=strict", "-f", "-")
+			if err == nil || !strings.Contains(out, "unknown field") {
+				t.Fatalf("spec field %s: %v %s", field, err, out)
+			}
+		}
+	})
+
+	uid := bxGet(t, bxRes, "bx-a", "{.metadata.uid}")
+	t.Run("ordinary-user-claims", func(t *testing.T) {
+		for _, y := range []string{
+			bxClaimYAML("bx-a2", "bob", "bob", "bx-a2", uid),
+			bxClaimYAML("bx-a2", bxAlice, bxAlice, "bx-a2", uid),
+			bxClaimYAML("bx-a2", "bob", "bob", "", ""),
+		} {
+			out, err := bxAs(bxAlice, y, "create", "--dry-run=server", "-f", "-")
+			crRefused(t, "boxe-creator-claim", out, err)
+		}
+	})
+
+	t.Run("controller-branch", func(t *testing.T) {
+		// The shape boxe-controller uses is admitted (dry run).
+		if out, err := bxAs(bxCtrl, bxClaimYAML("bx-a2", bxAlice, bxAlice, "bx-a2", uid), "create", "--dry-run=server", "-f", "-"); err != nil {
+			t.Fatalf("the controller's shape refused: %v %s", err, out)
+		}
+		for name, y := range map[string]string{
+			"no-ownerReference":  bxClaimYAML("bx-a2", bxAlice, bxAlice, "", ""),
+			"names-differ":       bxClaimYAML("bx-a2", bxAlice, bxAlice, "bx-a", uid),
+			"meta-stamp-missing": bxClaimYAML("bx-a2", "-", bxAlice, "bx-a2", uid),
+			"pod-stamp-missing":  bxClaimYAML("bx-a2", bxAlice, "-", "bx-a2", uid),
+			"stamps-empty":       bxClaimYAML("bx-a2", "", "", "bx-a2", uid),
+			"stamps-differ":      bxClaimYAML("bx-a2", bxAlice, "bob", "bx-a2", uid),
+		} {
+			out, err := bxAs(bxCtrl, y, "create", "--dry-run=server", "-f", "-")
+			if err == nil || !strings.Contains(out, "ValidatingAdmissionPolicy 'boxe-creator-claim'") {
+				t.Errorf("%s: not refused by boxe-creator-claim: %v %s", name, err, out)
+			}
+		}
+		// Any other service account using that branch is refused.
+		out, err := bxAs("system:serviceaccount:"+bxNS+":bx-portal", bxClaimYAML("bx-a2", bxAlice, bxAlice, "bx-a2", uid), "create", "--dry-run=server", "-f", "-")
+		crRefused(t, "boxe-creator-claim", out, err)
+	})
+
+	t.Run("never-adopts", func(t *testing.T) {
+		bxMust(t, bxAlice, bxClaimYAML("bx-pre", "-", "-", "", ""), "create", "-f", "-")
+		claimUID := bxGet(t, bxClaim, "bx-pre", "{.metadata.uid}")
+		bxMust(t, bxAlice, bxBox("bx-pre", "-"), "create", "-f", "-")
+		bxClaimed(t, "bx-pre", "ClaimNotOwned")
+		if got := bxGet(t, bxRes, "bx-pre", "{.status.phase}"); got != "Failed" {
+			t.Errorf("phase %q", got)
+		}
+		if got := bxGet(t, bxClaim, "bx-pre", "{.metadata.uid} {.metadata.ownerReferences}"); got != claimUID {
+			t.Fatalf("claim changed: %q", got)
+		}
+		bxMust(t, bxAlice, "", "delete", bxRes, "bx-pre", "--wait=true", "--timeout=60s")
+		time.Sleep(10 * time.Second)
+		if got := bxGet(t, bxClaim, "bx-pre", "{.metadata.uid}"); got != claimUID {
+			t.Fatalf("the pre-existing claim did not survive the Sandbox's deletion: %q", got)
+		}
+	})
+
+	t.Run("controller-cannot-impersonate", func(t *testing.T) {
+		var role struct {
+			Rules []struct {
+				Verbs, Resources, APIGroups []string
+			} `json:"rules"`
+		}
+		if err := json.Unmarshal([]byte(bxMust(t, "", "", "get", "clusterrole", "boxe-controller", "-o", "json")), &role); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range role.Rules {
+			for _, v := range r.Verbs {
+				if v == "impersonate" || v == "*" {
+					t.Errorf("rule %+v grants %s", r, v)
+				}
+			}
+		}
+		for _, what := range []string{"users", "groups", "serviceaccounts", "userextras/scopes", "uids"} {
+			out, _ := crRun("", "--context", crCtx, "auth", "can-i", "impersonate", what, "--as="+bxCtrl)
+			if strings.TrimSpace(out) != "no" {
+				t.Errorf("boxe-controller can-i impersonate %s: %q", what, out)
+			}
+		}
+	})
+
+	t.Run("missing-or-empty-stamp", func(t *testing.T) {
+		// Sandboxes created while the stamp policies are not in force,
+		// as if made before they were installed.
+		restore := func() {
+			_, _ = crRun("", "--context", crCtx, "apply", "-f", "deploy/boxe/boxe-creator.yaml")
+		}
+		t.Cleanup(restore)
+		bxMust(t, "", "", "delete", "mutatingadmissionpolicybinding", "boxe-creator-stamp-boxe-sandbox")
+		bxMust(t, "", "", "delete", "validatingadmissionpolicybinding", "boxe-creator-boxe-sandbox")
+		crEventually(t, 60*time.Second, "the stamp policies are out of force", func() bool {
+			out, err := bxAs(bxAlice, bxBox("bx-probe", ""), "create", "--dry-run=server", "-o", "jsonpath={.metadata.annotations}", "-f", "-")
+			return err == nil && strings.Contains(out, `"boxe.dev/creator":""`)
+		})
+		bxMust(t, bxAlice, bxBox("bx-nostamp", "-"), "create", "-f", "-")
+		bxMust(t, bxAlice, bxBox("bx-emptystamp", ""), "create", "-f", "-")
+		restore()
+		for _, n := range []string{"bx-nostamp", "bx-emptystamp"} {
+			bxClaimed(t, n, "NoCreator")
+			bxNoClaim(t, n)
+		}
+		crEventually(t, 60*time.Second, "the stamp policies are back in force", func() bool {
+			out, err := bxAs(bxAlice, bxBox("bx-probe", "bob"), "create", "--dry-run=server", "-f", "-")
+			return err != nil && strings.Contains(out, "boxe-creator-boxe-sandbox")
+		})
+	})
+
+	t.Run("fail-closed-controller", func(t *testing.T) {
+		orig := bxMust(t, "", "", "get", "clusterrole", "boxe-controller", "-o", "json")
+		restore := func() {
+			var o map[string]any
+			_ = json.Unmarshal([]byte(orig), &o)
+			md := o["metadata"].(map[string]any)
+			delete(md, "resourceVersion")
+			b, _ := json.Marshal(o)
+			if out, err := crRun(string(b), "--context", crCtx, "replace", "-f", "-"); err != nil {
+				t.Errorf("restoring boxe-controller's ClusterRole: %v %s", err, out)
+			}
+		}
+		t.Cleanup(restore)
+		// without removes verb from the rule on resource in group.
+		without := func(group, resource, verb string) {
+			var o map[string]any
+			_ = json.Unmarshal([]byte(orig), &o)
+			for _, r := range o["rules"].([]any) {
+				rule := r.(map[string]any)
+				gs, _ := json.Marshal(rule["apiGroups"])
+				rs, _ := json.Marshal(rule["resources"])
+				if string(gs) != `["`+group+`"]` || string(rs) != `["`+resource+`"]` {
+					continue
+				}
+				var keep []any
+				for _, v := range rule["verbs"].([]any) {
+					if v != verb {
+						keep = append(keep, v)
+					}
+				}
+				rule["verbs"] = keep
+			}
+			delete(o["metadata"].(map[string]any), "resourceVersion")
+			b, _ := json.Marshal(o)
+			bxMust(t, "", string(b), "replace", "-f", "-")
+			crEventually(t, 30*time.Second, "boxe-controller lost "+verb+" "+resource, func() bool {
+				out, _ := crRun("", "--context", crCtx, "auth", "can-i", verb, resource+"."+group, "-n", bxNS, "--as="+bxCtrl)
+				return strings.TrimSpace(out) == "no"
+			})
+		}
+
+		// It cannot read the Sandbox's stamp: no claim.
+		without("boxe.samueltorres.github.io", "sandboxes", "get")
+		bxMust(t, bxAlice, bxBox("bx-unread", "-"), "create", "-f", "-")
+		bxClaimed(t, "bx-unread", "SandboxUnreadable")
+		bxNoClaim(t, "bx-unread")
+		bxMust(t, bxAlice, "", "delete", bxRes, "bx-unread", "--wait=false")
+		restore()
+
+		// Its claim create is refused: no claim, and a Failed status with
+		// the API server's reason.
+		without("extensions.agents.x-k8s.io", "sandboxclaims", "create")
+		bxMust(t, bxAlice, bxBox("bx-refused", "-"), "create", "-f", "-")
+		bxClaimed(t, "bx-refused", "ClaimRefused")
+		bxNoClaim(t, "bx-refused")
+		if got := bxGet(t, bxRes, "bx-refused", `{.status.phase} {.status.conditions[?(@.type=="Claimed")].message}`); !strings.HasPrefix(got, "Failed ") || !strings.Contains(got, "forbidden") {
+			t.Errorf("status %q", got)
+		}
+		restore()
+	})
+}

@@ -10,3 +10,8 @@ import _ "embed"
 //
 //go:embed boxe.samueltorres.github.io_egresspolicies.yaml
 var EgressPolicies []byte
+
+// Sandboxes is the boxe Sandbox CustomResourceDefinition manifest (P8.1).
+//
+//go:embed boxe.samueltorres.github.io_sandboxes.yaml
+var Sandboxes []byte

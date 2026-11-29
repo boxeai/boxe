@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -85,42 +86,55 @@ func TestCreateFlagSet(t *testing.T) {
 	}
 }
 
-// The claim create writes names only the warm pool: no labels, no
-// annotations (the creator stamp is the API server's), no pod metadata.
-func TestCreateWritesOnlyTheTemplatesClaim(t *testing.T) {
-	o := standard(t)
-	// The claim does not exist yet; the fake API server gives it its UID,
-	// and the pod, Sandbox and record already wait for that UID.
-	o.dyn = slices.DeleteFunc(o.dyn, func(r runtime.Object) bool {
-		u, ok := r.(*unstructured.Unstructured)
-		return ok && u.GetKind() == "SandboxClaim"
-	})
-	w := newWorld(t, o)
-	var created *unstructured.Unstructured
-	w.dyn.PrependReactor("create", "sandboxclaims", func(a clienttesting.Action) (bool, runtime.Object, error) {
+// fakeController answers a boxe Sandbox create the way boxe-controller
+// would, at once: with status st (nil: no status, as before it reports).
+func fakeController(w *world, st *v1alpha1.SandboxStatus, created **unstructured.Unstructured) {
+	w.dyn.PrependReactor("create", "sandboxes", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		if a.GetResource() != BoxeSandboxGVR {
+			return false, nil, nil
+		}
 		u := a.(clienttesting.CreateAction).GetObject().(*unstructured.Unstructured)
-		created = u.DeepCopy()
-		u.SetUID(claimUID)
+		if created != nil {
+			*created = u.DeepCopy()
+		}
+		if st != nil {
+			m, _ := runtime.DefaultUnstructuredConverter.ToUnstructured(st)
+			u.Object["status"] = m
+		}
 		return false, nil, nil
 	})
-	code, out, errOut := w.run("", "create", testClaim, "--template", "coding", "-n", testNS)
+}
+
+// create writes a boxe Sandbox naming only the template: no labels, no
+// annotations (the creator stamp is the API server's), no pod metadata,
+// and never a claim.
+func TestCreateWritesOnlyTheTemplatesSandbox(t *testing.T) {
+	w := newWorld(t, standard(t))
+	st := readyStatus(t)
+	var created *unstructured.Unstructured
+	fakeController(w, &st, &created)
+	w.dyn.PrependReactor("create", "sandboxclaims", func(clienttesting.Action) (bool, runtime.Object, error) {
+		t.Error("boxectl created a SandboxClaim")
+		return true, nil, errorString("no")
+	})
+	code, out, errOut := w.run("", "create", "x", "--template", "coding", "-n", testNS)
 	if code != ExitOK {
 		t.Fatalf("exit %d\n%s%s", code, out, errOut)
 	}
 	if created == nil {
-		t.Fatal("no claim created")
+		t.Fatal("no Sandbox created")
 	}
 	want := map[string]any{
-		"apiVersion": "extensions.agents.x-k8s.io/v1beta1", "kind": "SandboxClaim",
-		"metadata": map[string]any{"name": testClaim, "namespace": testNS},
-		"spec":     map[string]any{"warmPoolRef": map[string]any{"name": "coding"}},
+		"apiVersion": "boxe.samueltorres.github.io/v1alpha1", "kind": "Sandbox",
+		"metadata": map[string]any{"name": "x", "namespace": testNS},
+		"spec":     map[string]any{"template": "coding"},
 	}
 	gotJSON, _ := json.Marshal(created.Object)
 	wantJSON, _ := json.Marshal(want)
 	if string(gotJSON) != string(wantJSON) {
-		t.Fatalf("claim %s\nwant  %s", gotJSON, wantJSON)
+		t.Fatalf("Sandbox %s\nwant    %s", gotJSON, wantJSON)
 	}
-	for _, s := range []string{"spiffe://boxe.local/ns/research/sandbox/alice-coding", "issued, serial ab12",
+	for _, s := range []string{"Phase:        Ready", "spiffe://boxe.local/ns/research/sandbox/alice-coding", "issued, serial ab12",
 		"https://8080-alice-coding.research.sandboxes.internal/", "coding-agent"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("summary lacks %q:\n%s", s, out)
@@ -128,6 +142,61 @@ func TestCreateWritesOnlyTheTemplatesClaim(t *testing.T) {
 	}
 	if strings.Contains(out, "Warnings:") {
 		t.Errorf("healthy Sandbox warned:\n%s", out)
+	}
+}
+
+// get, list and exec read a boxe Sandbox's status, and need no rights on
+// claims.
+func TestBoxeSandboxReadFromStatus(t *testing.T) {
+	o := standard(t)
+	o.dyn = append(o.dyn, boxeObj(t, readyStatus(t)))
+	w := newWorld(t, o)
+	w.dyn.PrependReactor("*", "sandboxclaims", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(claimGVR.GroupResource(), "", errorString("no rights on claims"))
+	})
+	s := getSummary(t, w)
+	if s.Kind != KindBoxeSandbox || s.Phase != "Ready" || !s.Bound || !s.Certificate.Issued || len(s.Warnings) != 0 ||
+		s.SPIFFEID != "spiffe://boxe.local/ns/research/sandbox/alice-coding" || len(s.EgressPolicies) != 1 || len(s.IngressPolicies) != 1 {
+		t.Fatalf("%+v", s)
+	}
+	code, out, errOut := w.run("", "list")
+	if code != ExitOK || !strings.Contains(out, "alice-coding") || strings.Count(strings.TrimSpace(out), "\n") != 1 {
+		t.Fatalf("list: exit %d\n%s%s", code, out, errOut)
+	}
+	if code, _, errOut := w.run("", "exec", testClaim, "--", "true"); code != ExitOK || w.exec.runs[0].pod != sbxName {
+		t.Fatalf("exec: exit %d %s %+v", code, errOut, w.exec.runs)
+	}
+}
+
+// A status that has expired since it was written, is for an older
+// generation, or is missing, is not shown as wired.
+func TestBoxeSandboxStatusOnlyTakesAway(t *testing.T) {
+	st := readyStatus(t)
+	past := metav1.NewTime(testNow.Add(-time.Minute))
+	st.Certificate.NotAfter = &past
+	w := newWorld(t, worldOpts{dyn: []runtime.Object{boxeObj(t, st)}})
+	s := getSummary(t, w)
+	if s.Certificate.Issued || !hasWarning(s, prefixOf(warnCertExpired)) || ready(s) {
+		t.Fatalf("expired: %+v", s)
+	}
+	u := boxeObj(t, readyStatus(t))
+	u.SetGeneration(2)
+	s = getSummary(t, newWorld(t, worldOpts{dyn: []runtime.Object{u}}))
+	if s.Certificate.Issued || !hasWarning(s, prefixOf(warnStale)) || ready(s) {
+		t.Fatalf("stale: %+v", s)
+	}
+	s = getSummary(t, newWorld(t, worldOpts{dyn: []runtime.Object{boxeObj(t, v1alpha1.SandboxStatus{})}}))
+	if s.Bound || !hasWarning(s, warnNotReported) {
+		t.Fatalf("unreported: %+v", s)
+	}
+	// exec refuses a pod the status names that is no longer the Sandbox's.
+	o := standard(t)
+	bad := readyStatus(t)
+	bad.PodUID = "other"
+	o.dyn = append(o.dyn, boxeObj(t, bad))
+	w = newWorld(t, o)
+	if code, _, errOut := w.run("", "exec", testClaim, "--", "true"); code != ExitFailed || !strings.Contains(errOut, "no longer its pod") || len(w.exec.runs) != 0 {
+		t.Fatalf("exec: exit %d %s", code, errOut)
 	}
 }
 
@@ -302,28 +371,28 @@ func TestCreateFailsWhenTheTemplateDoesNotExist(t *testing.T) {
 
 func TestCreateFailsWhenAdmissionRefuses(t *testing.T) {
 	w := newWorld(t, standard(t))
-	msg := `sandboxclaims.extensions.agents.x-k8s.io "x" is forbidden: ValidatingAdmissionPolicy 'boxe-creator-claim' with binding 'boxe-creator-claim' denied request: the creator stamp must name the requester`
-	w.dyn.PrependReactor("create", "sandboxclaims", func(clienttesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewInvalid(schema.GroupKind{Group: "extensions.agents.x-k8s.io", Kind: "SandboxClaim"}, "x",
+	msg := `sandboxes.boxe.samueltorres.github.io "x" is forbidden: ValidatingAdmissionPolicy 'boxe-creator-boxe-sandbox' with binding 'boxe-creator-boxe-sandbox' denied request: the creator stamp must name the requester`
+	w.dyn.PrependReactor("create", "sandboxes", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewInvalid(schema.GroupKind{Group: "boxe.samueltorres.github.io", Kind: "Sandbox"}, "x",
 			field.ErrorList{field.Forbidden(field.NewPath("metadata"), msg)})
 	})
 	code, _, errOut := w.run("", "create", "x", "--template", "coding")
-	if code != ExitFailed || !strings.Contains(errOut, "admission refused the claim:") || !strings.Contains(errOut, "boxe-creator-claim") {
+	if code != ExitFailed || !strings.Contains(errOut, "admission refused the Sandbox:") || !strings.Contains(errOut, "boxe-creator-boxe-sandbox") {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	w.dyn.PrependReactor("create", "sandboxclaims", func(clienttesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "extensions.agents.x-k8s.io", Resource: "sandboxclaims"}, "x",
-			errorString(`User "bob" cannot create resource "sandboxclaims"`))
+	w.dyn.PrependReactor("create", "sandboxes", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(BoxeSandboxGVR.GroupResource(), "x",
+			errorString(`User "bob" cannot create resource "sandboxes"`))
 	})
 	code, _, errOut = w.run("", "create", "x", "--template", "coding")
-	if code != ExitFailed || !strings.Contains(errOut, "not allowed to create SandboxClaims in research") {
+	if code != ExitFailed || !strings.Contains(errOut, "not allowed to create Sandboxes (sandboxes.boxe.samueltorres.github.io) in research") {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	w.dyn.PrependReactor("create", "sandboxclaims", func(clienttesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewAlreadyExists(schema.GroupResource{Resource: "sandboxclaims"}, "x")
+	w.dyn.PrependReactor("create", "sandboxes", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewAlreadyExists(BoxeSandboxGVR.GroupResource(), "x")
 	})
 	code, _, errOut = w.run("", "create", "x", "--template", "coding")
-	if code != ExitFailed || !strings.Contains(errOut, `a SandboxClaim named "x" already exists`) {
+	if code != ExitFailed || !strings.Contains(errOut, `a Sandbox named "x" already exists`) {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 }
@@ -333,31 +402,37 @@ type errorString string
 func (e errorString) Error() string { return string(e) }
 
 func TestCreateFailsWhenTheWaitTimesOut(t *testing.T) {
-	// Never bound.
+	// boxe-controller never reports.
 	w := newWorld(t, worldOpts{dyn: []runtime.Object{templateObj("coding", coding()), poolObj("coding", "coding")}})
 	code, _, errOut := w.run("", "create", "x", "--template", "coding", "--timeout", "50ms")
-	if code != ExitFailed || !strings.Contains(errOut, "timed out after 50ms waiting for the claim to be bound to a Sandbox") ||
+	if code != ExitFailed || !strings.Contains(errOut, "timed out after 50ms waiting for boxe-controller to report on the Sandbox") ||
 		!strings.Contains(errOut, "boxectl sandbox delete x -n research") {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 	// Bound, but no certificate recorded.
-	o := standard(t)
-	o.dyn = slices.DeleteFunc(o.dyn, func(r runtime.Object) bool {
-		u, ok := r.(*unstructured.Unstructured)
-		return ok && u.GetKind() == "SandboxClaim"
-	})
-	o.kube = []runtime.Object{boundPodObj(8080)}
-	w = newWorld(t, o)
-	w.dyn.PrependReactor("create", "sandboxclaims", func(a clienttesting.Action) (bool, runtime.Object, error) {
-		a.(clienttesting.CreateAction).GetObject().(*unstructured.Unstructured).SetUID(claimUID)
-		return false, nil, nil
-	})
+	w = newWorld(t, standard(t))
+	st := readyStatus(t)
+	st.Phase, st.Certificate = v1alpha1.SandboxPending, &v1alpha1.SandboxCertificate{Known: true}
+	st.Warnings = []string{fmt.Sprintf(warnCertNotIssued, sbxName)}
+	fakeController(w, &st, nil)
 	code, out, errOut := w.run("", "create", testClaim, "--template", "coding", "--timeout", "50ms")
 	if code != ExitFailed || !strings.Contains(errOut, "waiting for boxe-node to record the Sandbox Certificate") {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 	if !strings.Contains(out, "boxe-node has not recorded a Sandbox Certificate") {
 		t.Errorf("timeout did not print the summary with its warning:\n%s", out)
+	}
+}
+
+// A Claimed condition False is final: create stops waiting and says why.
+func TestCreateFailsWhenNoClaimIsMade(t *testing.T) {
+	w := newWorld(t, standard(t))
+	st := v1alpha1.SandboxStatus{Phase: v1alpha1.SandboxFailed, Conditions: []metav1.Condition{{Type: v1alpha1.ConditionClaimed,
+		Status: metav1.ConditionFalse, Reason: v1alpha1.ReasonClaimNotOwned, Message: "a SandboxClaim named x exists", LastTransitionTime: metav1.NewTime(testNow)}}}
+	fakeController(w, &st, nil)
+	code, _, errOut := w.run("", "create", "x", "--template", "coding", "--timeout", "1m")
+	if code != ExitFailed || !strings.Contains(errOut, "boxe-controller made no claim for Sandbox research/x (ClaimNotOwned)") {
+		t.Fatalf("exit %d: %s", code, errOut)
 	}
 }
 
@@ -391,7 +466,7 @@ func TestUsageErrorsNeverConnect(t *testing.T) {
 func TestGetNotFound(t *testing.T) {
 	w := newWorld(t, standard(t))
 	code, _, errOut := w.run("", "get", "nosuch")
-	if code != ExitFailed || !strings.Contains(errOut, `no SandboxClaim "nosuch" in namespace research`) {
+	if code != ExitFailed || !strings.Contains(errOut, `no Sandbox or SandboxClaim "nosuch" in namespace research`) {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 }
@@ -406,7 +481,7 @@ func TestDeleteRemovesTheClaim(t *testing.T) {
 		t.Fatalf("claim still there: %v", err)
 	}
 	code, _, errOut = w.run("", "delete", testClaim)
-	if code != ExitFailed || !strings.Contains(errOut, "no SandboxClaim") {
+	if code != ExitFailed || !strings.Contains(errOut, "no Sandbox or SandboxClaim") {
 		t.Fatalf("second delete: exit %d: %s", code, errOut)
 	}
 }

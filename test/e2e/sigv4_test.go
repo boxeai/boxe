@@ -357,7 +357,7 @@ stringData: {AWS_ACCESS_KEY_ID: %[2]q, AWS_SECRET_ACCESS_KEY: %[3]q}
 		return err == nil && uid != "" && alicePod != "" && !strings.Contains(alicePod, " "), out
 	})
 	dlKubectl(t, "-n", svNS, "wait", "pod/"+alicePod, "pod/"+svBob, "--for=condition=Ready", "--timeout=300s")
-	aliceUID := strings.TrimSpace(dlKubectl(t, "-n", svNS, "get", "sandbox", alicePod, "-o", "jsonpath={.metadata.uid}"))
+	aliceUID := strings.TrimSpace(dlKubectl(t, "-n", svNS, "get", "sandboxes.agents.x-k8s.io", alicePod, "-o", "jsonpath={.metadata.uid}"))
 	t.Logf("sv-alice is Sandbox %s (%s)", alicePod, aliceUID)
 
 	sessionARN := "arn:aws:sts::000000000000:assumed-role/" + svRole + "/" + svAlice

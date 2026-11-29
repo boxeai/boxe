@@ -1,11 +1,12 @@
 # Creator stamp
 
-Who created a Sandbox, recorded at admission from the request's user and never changed afterwards (architecture section 8). IngressPolicy's `creator: {}` Caller matches it. Built in P4.2 against agent-sandbox v1.0.12 on Kubernetes 1.37.
+Who created a Sandbox, recorded at admission from the request's user and never changed afterwards (architecture section 8). IngressPolicy's `creator: {}` Caller matches it. Built in P4.2 against agent-sandbox v1.0.12 on Kubernetes 1.37; the boxe `Sandbox` and `boxe-controller`'s copy added in P8.1 (D105, D108).
 
 | Side | Who | What it does with this contract |
 |---|---|---|
 | Producer | kube-apiserver, by the admission policies in [`deploy/boxe/boxe-creator.yaml`](../../deploy/boxe/boxe-creator.yaml) | Writes the stamp on create and refuses every change |
-| Propagator | agent-sandbox controller | Copies a claim's stamp onto the adopted Sandbox's pod template and pod, and a direct Sandbox's onto its pod. boxe does not write these |
+| Propagator | `boxe-controller` (P8.1, D105) | Copies a boxe Sandbox's stamp onto the claim it creates for it, as itself, in both of the claim's places |
+| Propagator | agent-sandbox controller | Copies a claim's stamp onto the adopted agent-sandbox Sandbox's pod template and pod, and a direct agent-sandbox Sandbox's onto its pod. boxe does not write these |
 | Consumer | `internal/ingresspolicy` (P4.1) | Matches `creator` against the stamp |
 | Consumer | `boxe-ingress` (P4.4, P4.5) | Reads the stamp of the target Sandbox's pod |
 
@@ -15,8 +16,10 @@ Annotation `boxe.dev/creator`. Its value is `request.userInfo.username` of the r
 
 | Object | Where | Written by | When |
 |---|---|---|---|
-| `SandboxClaim` | `metadata.annotations` | admission | CREATE |
-| `SandboxClaim` | `spec.additionalPodMetadata.annotations` | admission | CREATE |
+| boxe `Sandbox` | `metadata.annotations` | admission | CREATE |
+| `SandboxClaim` written directly | `metadata.annotations` | admission | CREATE |
+| `SandboxClaim` written directly | `spec.additionalPodMetadata.annotations` | admission | CREATE |
+| `SandboxClaim` of a boxe Sandbox | both places above | `boxe-controller`, copied from the boxe Sandbox | CREATE |
 | `Sandbox` created directly | `metadata.annotations` | admission | CREATE |
 | `Sandbox` created directly | `spec.podTemplate.metadata.annotations` | admission | CREATE |
 | `Sandbox` adopted by a claim | `spec.podTemplate.metadata.annotations` | agent-sandbox controller, from the claim's `additionalPodMetadata` | adoption |
@@ -26,12 +29,15 @@ A Sandbox adopted by a claim has no stamp in its own `metadata.annotations`: the
 
 ## Rules admission enforces
 
-`R` is the request's username, `C` is `system:serviceaccount:agent-sandbox-system:agent-sandbox-controller`.
+`R` is the request's username, `C` is `system:serviceaccount:agent-sandbox-system:agent-sandbox-controller`, `B` is `system:serviceaccount:boxe-system:boxe-controller`. In this table a bare `Sandbox` is agent-sandbox's.
 
 | Object, operation | Rule | Policy |
 |---|---|---|
-| `SandboxClaim` CREATE | Both stamps equal `R`. If the request leaves them out they are filled in with `R`; if it names anyone else it is refused, not overwritten | `boxe-creator-stamp-claim` (mutating), `boxe-creator-claim` |
-| `SandboxClaim` UPDATE | Both stamps unchanged (presence and value), for every user | `boxe-creator-claim` |
+| boxe `Sandbox` CREATE | `metadata` stamp equals `R`; filled in when left out, refused when it names anyone else | `boxe-creator-stamp-boxe-sandbox` (mutating), `boxe-creator-boxe-sandbox` |
+| boxe `Sandbox` UPDATE | Stamp unchanged (presence and value), for every user | `boxe-creator-boxe-sandbox` |
+| `SandboxClaim` CREATE by anyone but `B` | Both stamps equal `R`. If the request leaves them out they are filled in with `R`; if it names anyone else it is refused, not overwritten. No ownerReference to a boxe Sandbox (D108) | `boxe-creator-stamp-claim` (mutating), `boxe-creator-claim` |
+| `SandboxClaim` CREATE by `B` | Not filled in. Both stamps present, non-empty and equal; exactly one controller ownerReference, to a boxe Sandbox (`boxe.samueltorres.github.io`, kind `Sandbox`) named as the claim, with a UID. Admission cannot read that Sandbox, so `B` is trusted to copy its stamp (D105) | `boxe-creator-claim` |
+| `SandboxClaim` UPDATE | Both stamps unchanged (presence and value), for every user. No ownerReference to a boxe Sandbox may be added (removing one is allowed) | `boxe-creator-claim` |
 | `Sandbox` CREATE by anyone but `C` | Both stamps equal `R`, filled in or refused as for a claim | `boxe-creator-stamp-sandbox` (mutating), `boxe-creator-sandbox` |
 | `Sandbox` CREATE by `C` | No `metadata` stamp. A pod-template stamp is allowed (copied from a claim) | `boxe-creator-sandbox` |
 | `Sandbox` UPDATE | `metadata` stamp unchanged, for every user. Pod-template stamp unchanged once set; while absent, only `C` may add it | `boxe-creator-sandbox` |
@@ -44,6 +50,8 @@ All policies are `failurePolicy: Fail`. The validating policies refuse a missing
 Re-applying a manifest without the annotation, with `kubectl apply` or server-side apply, keeps the stamp: admission-added fields are not owned by the applier's field manager.
 
 ## Acting on someone's behalf
+
+A platform creates boxe Sandboxes. As itself, the stamp names the platform; for the stamp to name a user, it impersonates that user as below, on the boxe Sandbox. `boxe-controller` never impersonates: it creates the claim as itself and copies the boxe Sandbox's stamp, the one writer admission lets name someone else (D105). Its ClusterRole has no `impersonate` rule.
 
 A controller that creates claims or Sandboxes for a user (a portal, a CI system) uses Kubernetes user impersonation: it sends `Impersonate-User: <user>` (`kubectl --as`, client-go `rest.ImpersonationConfig`). The API server authorizes the impersonation, then authorizes and admits the request as that user, so the stamp names the user and the request can do only what the user's own RBAC allows. Without impersonation the stamp names the controller's own service account, and it cannot name anyone else.
 
@@ -63,3 +71,4 @@ For a pod in state `Claimed` or `Direct` per [Sandbox binding](sandbox-binding.m
 - **Mapping a Person to the stamp (decision D2).** `boxe-ingress` derives, from the Person's token, the string the API server would compute: the same issuer, username claim and an explicitly configured username prefix (no defaulting, so a prefix like `<issuer>#` must be written out), and compares it byte for byte with the stamp. A missing or non-string claim, an unverified email when the claim is `email` (`email_verified` not JSON `true`; absent counts as unverified unless the install declares the issuer's emails verified, stricter than the API server, which accepts it absent), or a mapped name starting with `system:` matches nothing. Built in P4.5 (`internal/personauth`, [ingress gateway](ingress-gateway.md#username-and-claims-d2-d6)). No OIDC subject is stored in the stamp and there is no mapping table. Revisit if people authenticate to the API server by something other than the organisation's OIDC (EKS IAM in phase 6), or with a CEL username expression a claim-plus-prefix pair cannot reproduce.
 - **The agent-sandbox controller is trusted to propagate (decision D3)**, and is the only exemption. It may add a stamp where absent on a Sandbox's pod template and on a pod; it can never change one. Consumers read the stamp only from a pod the binding resolves to `Claimed` or `Direct`, and do not cross-check the claim: the controller is already the trusted source of every object Sandbox identity rests on. Revisit if agent-sandbox ever serves one Sandbox or pod to a second claim (the immutable stamp would keep the previous creator), or if the propagation test fails after an agent-sandbox upgrade. Being able to create pods or service-account tokens in `agent-sandbox-system` is equivalent to being the controller and is platform-admin only.
 - **A request that names someone else is refused**, not silently overwritten, so a forging client learns it failed.
+- **`boxe-controller` is trusted to propagate (D105).** It may write a creator other than its own only on a claim of the shape above; a compromised `boxe-controller` can create a claim naming anyone, which is no wider than constrained impersonation and gains nothing outside claims. Its own checks: it copies the stamp read live from the boxe Sandbox, makes no claim while it cannot read it or it is missing or empty, never adopts a claim it did not create for that Sandbox's UID, and reports `CreatorMismatch` for one whose stamps differ. A claim it forgets to stamp is refused, never stamped with its own name (`boxe-creator-stamp-claim` skips it).

@@ -1,9 +1,10 @@
 # Objects for the boxectl sandbox e2e test (test/e2e/sbcli_test.go),
 # namespace boxe-e2e-sbcli. User sbc-alice (a client certificate the test
 # has the API server's CSR signer issue) gets what boxectl sandbox needs and
-# no more: claims (create, read, delete), read access to templates, pools,
-# Sandboxes, pods, Events and policies, and pods/exec. She cannot create
-# Sandboxes, templates or Events, or impersonate anyone.
+# no more (P8.1, D105): boxe Sandboxes (create, read, delete), read access to
+# templates, pools, pods and policies, and pods/exec. She has no rights at
+# all on SandboxClaims or agent-sandbox Sandboxes, and cannot create
+# templates or Events, or impersonate anyone.
 #
 # The template is an admin's: it sets the boxe.dev/ label the policies
 # select on. The EgressPolicy allows plain HTTP to the origin only; the
@@ -16,14 +17,11 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: sbc-user, namespace: boxe-e2e-sbcli}
 rules:
-- apiGroups: [extensions.agents.x-k8s.io]
-  resources: [sandboxclaims]
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [sandboxes]
   verbs: [get, list, watch, create, delete]
 - apiGroups: [extensions.agents.x-k8s.io]
   resources: [sandboxtemplates, sandboxwarmpools]
-  verbs: [get, list]
-- apiGroups: [agents.x-k8s.io]
-  resources: [sandboxes]
   verbs: [get, list]
 - apiGroups: [""]
   resources: [pods, events]

@@ -341,8 +341,8 @@ stringData: {AWS_ACCESS_KEY_ID: %q, AWS_SECRET_ACCESS_KEY: %q}
 	awpEventually(t, 5*time.Minute, "Sandboxes awp-a and awp-b are running", func() bool {
 		return running(awpNS, "awp-a") && running(awpOtherNS, "awp-b")
 	})
-	aUID := awpJSONPath(awpNS, "sandbox", "awp-a", "{.metadata.uid}")
-	bUID := awpJSONPath(awpOtherNS, "sandbox", "awp-b", "{.metadata.uid}")
+	aUID := awpJSONPath(awpNS, "sandboxes.agents.x-k8s.io", "awp-a", "{.metadata.uid}")
+	bUID := awpJSONPath(awpOtherNS, "sandboxes.agents.x-k8s.io", "awp-b", "{.metadata.uid}")
 	aID := "spiffe://boxe.local/ns/" + awpNS + "/direct/awp-a"
 	bID := "spiffe://boxe.local/ns/" + awpOtherNS + "/direct/awp-b"
 	gw := func(args ...string) awpResult { return awpFetch(t, awpInstallNS, awpGateway, args...) }
@@ -410,11 +410,11 @@ stringData: {AWS_ACCESS_KEY_ID: %q, AWS_SECRET_ACCESS_KEY: %q}
 	})
 
 	// Delete and re-create awp-a: same name and SPIFFE ID, new UID.
-	awpKubectl(t, "-n", awpNS, "delete", "sandbox", "awp-a", "--wait=true", "--timeout=120s")
+	awpKubectl(t, "-n", awpNS, "delete", "sandboxes.agents.x-k8s.io", "awp-a", "--wait=true", "--timeout=120s")
 	awpKubectl(t, "apply", "-f", "test/e2e/awsprovider/sandboxes.yaml")
 	var newUID string
 	awpEventually(t, time.Minute, "awp-a is re-created with a new UID", func() bool {
-		newUID = awpJSONPath(awpNS, "sandbox", "awp-a", "{.metadata.uid}")
+		newUID = awpJSONPath(awpNS, "sandboxes.agents.x-k8s.io", "awp-a", "{.metadata.uid}")
 		return newUID != "" && newUID != aUID
 	})
 	t.Run("a re-created Sandbox gets new credentials, not its predecessor's", func(t *testing.T) {
