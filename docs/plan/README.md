@@ -13,6 +13,7 @@ Phase files hold the detail. Load only the phase you are working on.
 | 4 | [phase-4-ingress.md](phase-4-ingress.md) | Authenticated ingress and sandbox-to-sandbox calls |
 | 5 | [phase-5-hardening.md](phase-5-hardening.md) | Every threat-model row has a test; failure modes verified |
 | 6 | [phase-6-eks.md](phase-6-eks.md) | The same suite passes on EKS with real AWS |
+| 8 | [phase-8-resource-api.md](phase-8-resource-api.md) | Platforms build on boxe's own CRDs, not agent-sandbox's (ADR 0008) |
 
 ## Status
 
@@ -78,12 +79,16 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P5.8 | Rotation and operability gaps from P5.4 | P5.4 | todo: overlapping rotation for the Sandbox CA, token issuer serving CA, component CA, egress MITM CA, ingress serving CA and people-session key (only Sandbox Token signing keys rotate today); ship alert rules (none ship); `boxectl test`/`lint` `--ingress-domain`; offline tests for IngressPolicy |
 | P5.9 | Credential URIs and pluggable providers (ADR 0006, D90–D96) | P5.7 | doing |
 | P5.10 | Sandbox pod admission policy | P5.1 | done (`docs/decisions/P5.10.md`, `docs/findings/P5.10.md`; TestSandboxPodAdmission on kind). Still open from P5.1: `boxe-node`'s nftables shape check compares rule counts, not rules; and a pod with a controller owner reference to a pod-less Sandbox could take its identity (P5.10 finding 3; suggested: only the agent-sandbox controller may create pods with Sandbox owners) |
+| P5.11 | Fail-open fixes from P5.2 (D97, D98) | P5.2 | todo: the Tunnel resets a Sandbox's streams when its policy narrows (D97); boxe-node detects an unreachable API by positive freshness proof and fails DNS and delivery closed while stale (D98); re-run the node reboot with `BOXE_E2E_REBOOT=1` ([rulings](../decisions/P5.2-fail-open.md)) |
 | P5.5 | `boxectl sandbox` (ADR 0005) | P4.G | done (TestSandboxCLI on kind; the guide line moves to P5.4; decisions in code `DECISION(P5.5)`) |
 | P5.6 | IngressPolicy status and published install settings | P5.5 | done (`docs/findings/P5.6.md`; TestIngressPolicyStatus on kind; decisions `DECISION(P5.6)`) |
 | P5.7 | Ingress Gateway CRD skew guard | P5.6 | done (`docs/decisions/P5.7.md`; TestIngressCRDSkew on kind). The egress watch moved onto the shared `policyschema.Watch`: `TestRoutes/crd-skew` still to run live in the next full gate |
 | P6.1 | EKS cluster and node groups | P5.1 | todo |
 | P6.2 | Suite on EKS | P6.1 | todo |
 | P6.3 | Real IRSA-style flow | P6.2 | todo |
+| P8.1 | The boxe `Sandbox` and its reconciler (ADR 0008, D100, D101) | P5.5 | todo |
+| P8.2 | Per-Sandbox selection label `boxe.dev/sandbox` (D102) | P5.10 | todo |
+| P8.3 | `CredentialProvider` and `CredentialGrant` CRDs (D103, D104) | P5.9 | todo |
 
 ## Layout the packages assume
 
