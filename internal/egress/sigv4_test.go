@@ -328,10 +328,11 @@ func TestSigV4SDKRoundTrip(t *testing.T) {
 					if !proto.Equal(sent[0].GetModeOverride(), &extprocfilterv3.ProcessingMode{RequestBodyMode: extprocfilterv3.ProcessingMode_BUFFERED}) {
 						t.Fatalf("mode override %v", sent[0].GetModeOverride())
 					}
-					// The headers response only removes x-request-id; the
-					// signature comes with the body.
-					if hm := sent[0].GetRequestHeaders().GetResponse().GetHeaderMutation(); len(hm.GetSetHeaders()) != 0 {
-						t.Fatalf("headers response sets %v", hm.GetSetHeaders())
+					// The headers response sets nothing and removes the
+					// Guest's signature; the new one comes with the body.
+					hm := sent[0].GetRequestHeaders().GetResponse().GetHeaderMutation()
+					if len(hm.GetSetHeaders()) != 0 || !slices.Contains(hm.GetRemoveHeaders(), "authorization") {
+						t.Fatalf("headers response %v", hm)
 					}
 					modes["buffer"]++
 				default:
@@ -835,8 +836,8 @@ func TestListenerBodyBuffering(t *testing.T) {
 					continue
 				}
 				n++
-				if !ep.GetAllowModeOverride() || len(ep.GetAllowedOverrideModes()) != 1 || !proto.Equal(ep.GetAllowedOverrideModes()[0], bufferedBodyMode) {
-					t.Errorf("%s: override %v %v", fc.GetName(), ep.GetAllowModeOverride(), ep.GetAllowedOverrideModes())
+				if !ep.GetAllowModeOverride() {
+					t.Errorf("%s: mode override not allowed", fc.GetName())
 				}
 				if pm := ep.GetProcessingMode(); pm.GetRequestBodyMode() != extprocfilterv3.ProcessingMode_NONE {
 					t.Errorf("%s: request bodies sent by default", fc.GetName())

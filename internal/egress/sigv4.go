@@ -73,9 +73,8 @@ type pendingSign struct {
 	limit int
 }
 
-// bufferedBodyMode is the one mode override the gateway sends, and the
-// one the inner ext_proc filters allow (allowed_override_modes): the
-// request body, buffered whole. Every other mode is left as configured.
+// bufferedBodyMode is the one mode override the gateway sends: the request
+// body, buffered whole. Every other mode is left as configured.
 var bufferedBodyMode = &extprocfilterv3.ProcessingMode{RequestBodyMode: extprocfilterv3.ProcessingMode_BUFFERED}
 
 func (s *Server) bodyLimit() int {

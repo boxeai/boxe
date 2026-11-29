@@ -355,9 +355,15 @@ stringData: {AWS_ACCESS_KEY_ID: %[2]q, AWS_SECRET_ACCESS_KEY: %[3]q}
 	sessionARN := "arn:aws:sts::000000000000:assumed-role/" + svRole + "/" + svAlice
 	since := time.Now().Add(-2 * time.Second)
 	var identity string
-	dlEventually(t, 3*time.Minute, "STS through the gateway (DNS and policy settled)", func() (bool, string) {
+	dlEventually(t, svSTSWait(), "STS through the gateway (DNS and policy settled)", func() (bool, string) {
 		out, err := svSh(t, alicePod, "aws sts get-caller-identity --query Arn --output text 2>&1")
 		identity = strings.TrimSpace(out)
+		if err != nil {
+			for _, ev := range svEvents(t, since, "sts.us-east-1.amazonaws.com", "/") {
+				b, _ := json.Marshal(ev)
+				t.Logf("event: %s", b)
+			}
+		}
 		return err == nil, fmt.Sprintf("%v: %s", err, out)
 	})
 
@@ -693,4 +699,13 @@ func svProviderCalls(t *testing.T) int {
 		n += strings.Count(out, `"msg":"served credential"`) + strings.Count(out, `"msg":"refused credential"`)
 	}
 	return n
+}
+
+// svSTSWait bounds the first request's wait (DNS and policy settling);
+// short in debug mode.
+func svSTSWait() time.Duration {
+	if os.Getenv("BOXE_E2E_SV_DEBUG") != "" {
+		return 45 * time.Second
+	}
+	return 3 * time.Minute
 }

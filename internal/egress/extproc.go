@@ -413,6 +413,9 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 		// The body is signed when it arrives (signBody), which also writes
 		// the event.
 		resp.ModeOverride = bufferedBodyMode
+		// Fail closed should Envoy not honour the override: the Guest's
+		// signature does not leave with the headers.
+		mutation.RemoveHeaders = append(mutation.RemoveHeaders, "authorization", "x-amz-date", "x-amz-security-token")
 		return resp, pending
 	}
 	ev.Decision, ev.Reason = "allow", ReasonRuleMatched

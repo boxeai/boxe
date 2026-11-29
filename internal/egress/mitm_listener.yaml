@@ -244,10 +244,13 @@ filter_chains:
           # (4.5 s, P3.4).
           message_timeout: 5s
           # Headers only, except an awsSigV4 request without a payload hash
-          # header: its headers response asks for the whole body (BUFFERED),
-          # the only override allowed, and is signed when it arrives (P3.4).
+          # header: its headers response asks for the whole body (BUFFERED)
+          # and is signed when it arrives (P3.4). No allowed_override_modes:
+          # Envoy v1.39.5 ignored the override with it set (seen on kind),
+          # and forwarded the request without its body phase. The headers
+          # response also removes the Guest's signature, so a request whose
+          # override were ignored reaches the upstream unsigned.
           allow_mode_override: true
-          allowed_override_modes: [{request_body_mode: BUFFERED}]
           route_cache_action: DEFAULT
           request_attributes:
           - xds.filter_chain_name
