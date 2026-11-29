@@ -2,19 +2,28 @@
 # packaged as image boxe/<name>:dev and loaded into the kind cluster.
 ARCH ?= $(shell go env GOARCH)
 CMDS := $(notdir $(wildcard cmd/*))
+# boxectl is a workstation and CI tool: built, never packaged as an image.
+IMAGE_CMDS := $(filter-out boxectl,$(CMDS))
 OUT := bin/linux_$(ARCH)
 VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/samueltorres/boxe/internal/version.Version=$(VERSION)
 CTX := kind-boxe
 
-.PHONY: build test lint generate proto images sandbox-base-image deploy e2e gate cluster-up cluster-down vm-up vm-down
+.PHONY: build test policy-test lint generate proto images sandbox-base-image deploy e2e gate cluster-up cluster-down vm-up vm-down
 
 build:
 	@mkdir -p $(OUT)
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -ldflags '$(LDFLAGS)' -o $(OUT)/ $(addprefix ./cmd/,$(CMDS))
 
+# go test runs internal/ctl's TestExamples: every example policy under
+# examples/ has a passing <name>.tests.yaml and lints clean. policy-test is
+# the same check through the boxectl binary.
 test:
 	go test ./...
+
+policy-test:
+	go run ./cmd/boxectl test examples/policies/*.tests.yaml
+	go run ./cmd/boxectl lint --fail-on warning -f examples/
 
 lint:
 	@test -z "$$(gofmt -l $$(git ls-files '*.go'))" || { gofmt -l $$(git ls-files '*.go'); echo "gofmt needed"; exit 1; }
@@ -33,7 +42,7 @@ proto:
 	$(BUF) generate
 
 images: build
-	@eval "$$(hack/env.sh)"; for c in $(CMDS); do \
+	@eval "$$(hack/env.sh)"; for c in $(IMAGE_CMDS); do \
 	  docker build -q --build-arg CMD=$$c -t boxe/$$c:dev -f Dockerfile $(OUT) >/dev/null && \
 	  kind load docker-image boxe/$$c:dev --name boxe >/dev/null && echo "image boxe/$$c:dev loaded"; done
 

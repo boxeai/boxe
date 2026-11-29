@@ -164,10 +164,13 @@ func TestIngressDelivery(t *testing.T) {
 	gw := func(t *testing.T, tg idlTarget) idlResult {
 		t.Helper()
 		var r idlResult
-		// The registration may trail the pod's readiness by a reconcile.
+		// The registration may trail the pod's readiness by a reconcile, and
+		// the Guest's http.server may not be listening yet when the pod is
+		// Ready (Sandboxes have exec probes only): both are startup lag and are
+		// retried within the window; anything else is the result.
 		eventually(t, "delivery to "+tg.name, 30*time.Second, func() (bool, string) {
 			r = idlProbe(t, e, idlClient, agentNS, "pod", tg, get)
-			return r.Reason != "sandbox_not_registered", fmt.Sprintf("%+v", r)
+			return r.Reason != "sandbox_not_registered" && r.Reason != "sandbox_unreachable", fmt.Sprintf("%+v", r)
 		})
 		return r
 	}

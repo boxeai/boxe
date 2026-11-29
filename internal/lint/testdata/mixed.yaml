@@ -1,0 +1,212 @@
+# Policies for lint_test.go; each document triggers the checks its name says.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: team, namespace: t}
+spec:
+  sandboxSelector: {}
+  rules:
+  - https:
+      hosts: ["*.example.com"]
+      routes: [{methods: [GET]}]
+  - https:
+      hosts: [api.example.com]
+      routes: [{methods: [GET], paths: [/v1/**]}]
+  - https:
+      hosts: [git.example.com]
+  - https:
+      hosts: [git.example.com]
+      routes: [{methods: [POST]}]
+---
+# Audit, under the Enforce wildcard: D41.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: trial, namespace: t}
+spec:
+  sandboxSelector: {matchLabels: {app: web}}
+  enforcementMode: Audit
+  rules:
+  - https:
+      hosts: [www.example.com]
+      routes: [{methods: [GET], paths: [/static/**]}]
+  - https:
+      hosts: ["*"]
+      routes: []
+  - tlsPassthrough:
+      hosts: [pinned.other.org]
+      ports: [443]
+---
+# Conflicts with team on git.example.com (passthrough vs https), across a
+# selector that overlaps team's empty one.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: pinned, namespace: t}
+spec:
+  sandboxSelector:
+    matchExpressions: [{key: app, operator: In, values: [ci]}]
+  rules:
+  - tlsPassthrough:
+      hosts: [git.example.com]
+      ports: [443]
+---
+# Disjoint from pinned (app NotIn ci): no conflict reported with it.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: other, namespace: t}
+spec:
+  sandboxSelector:
+    matchExpressions: [{key: app, operator: NotIn, values: [ci]}, {key: app, operator: Exists}]
+  rules:
+  - https:
+      hosts: [git.example.com]
+      ports: [443]
+      routes: [{methods: [GET]}]
+---
+# Explicit nulls (D18) and a cleartext credential.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: nulls, namespace: u}
+spec:
+  sandboxSelector: {}
+  rules:
+  - https:
+      hosts: [a.example.org]
+      routes: null
+  - https:
+      hosts: [b.example.org]
+      routes: [{methods: [GET], paths: null}]
+  - http:
+      hosts: [c.example.org]
+      allowCleartextCredential: true
+      credential:
+        header: {name: Authorization, secretRef: {name: c, key: token}}
+---
+# D50: the same host with and without a credential, overlapping selectors.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: keyed, namespace: u}
+spec:
+  sandboxSelector: {matchLabels: {role: bot}}
+  rules:
+  - https:
+      hosts: [a.example.org]
+      credential:
+        header: {name: x-api-key, secretRef: {name: a, key: key}}
+---
+# Audit on a wildcard with routes omitted (D40); routes: [] with a
+# credential on an exact host (D21).
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: cdn, namespace: w}
+spec:
+  sandboxSelector: {}
+  enforcementMode: Audit
+  rules:
+  - https:
+      hosts: ["*.cdn.example.com"]
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: closed, namespace: w}
+spec:
+  sandboxSelector: {}
+  rules:
+  - https:
+      hosts: [closed.example.com]
+      routes: []
+      credential:
+        header: {name: x-api-key, secretRef: {name: closed, key: key}}
+---
+# Same-pattern switch: Audit routes would add to Enforce's (widens).
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: same-enforce, namespace: x}
+spec:
+  sandboxSelector: {}
+  rules:
+  - https:
+      hosts: [same.example.com]
+      routes: [{methods: [GET]}]
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: same-audit, namespace: x}
+spec:
+  sandboxSelector: {}
+  enforcementMode: Audit
+  rules:
+  - https:
+      hosts: [same.example.com]
+      routes: [{methods: [POST]}]
+---
+# An Audit passthrough on the Enforce https host: a conflict across modes
+# (D42).
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: same-pass, namespace: x}
+spec:
+  sandboxSelector: {}
+  enforcementMode: Audit
+  rules:
+  - tlsPassthrough:
+      hosts: [same.example.com]
+      ports: [443]
+---
+# D47 as amended: both routes omitted, so verdict and routes stay the same,
+# but switching the Audit rule to Enforce starts injecting its Secret.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: wide, namespace: cred}
+spec:
+  sandboxSelector: {}
+  rules:
+  - https:
+      hosts: ["*.example.com", same2.example.com]
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: keyed-trial, namespace: cred}
+spec:
+  sandboxSelector: {}
+  enforcementMode: Audit
+  rules:
+  - https:
+      hosts: [api.example.com]
+      credential:
+        header: {name: x-api-key, secretRef: {name: api, key: key}}
+  # Proven unchanged: the same pattern, routes omitted on both, no credential.
+  - https:
+      hosts: [same2.example.com]
+---
+# routes: [] on a wildcard in Enforce stays an error (D21, D47).
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: probe, namespace: z}
+spec:
+  sandboxSelector: {}
+  rules:
+  - https:
+      hosts: ["*.probe.example.com"]
+      routes: []
+---
+# Explicit nulls on the selector (errors) and elsewhere under spec (warning).
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: nullsel, namespace: n1}
+spec:
+  sandboxSelector: {matchLabels: null, matchExpressions: null}
+  rules:
+  - https:
+      hosts: [n.example.com]
+      ports: null
+---
+# D48 as amended: a selector nothing satisfies, whose own rules conflict.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: nobody, namespace: n2}
+spec:
+  sandboxSelector:
+    matchLabels: {a: b}
+    matchExpressions: [{key: a, operator: NotIn, values: [b]}]
+  rules:
+  - https: {hosts: [x.example.com]}
+  - tlsPassthrough: {hosts: [x.example.com], ports: [443]}
