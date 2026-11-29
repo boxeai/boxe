@@ -207,6 +207,12 @@ kind load docker-image %[1]s --name boxe >/dev/null`, svImage))
 		t.Fatalf("CoreDNS already serves us-east-1.amazonaws.com (a previous run not cleaned up?):\n%s", corefile)
 	}
 	t.Cleanup(func() {
+		if os.Getenv("BOXE_E2E_SV_DEBUG") != "" {
+			// Leave everything in place for inspection; the original
+			// Corefile is printed to restore by hand.
+			t.Logf("BOXE_E2E_SV_DEBUG: nothing restored; original Corefile:\n%s", corefile)
+			return
+		}
 		svSetCorefile(t, corefile)
 		_, _ = dlTry("-n", dlInstallNS, "delete", "pod", svGateway, "--ignore-not-found", "--wait=false")
 		_, _ = dlTry("-n", dlInstallNS, "delete", "configmap", "sv-sim-ca", "--ignore-not-found")
@@ -337,10 +343,10 @@ stringData: {AWS_ACCESS_KEY_ID: %[2]q, AWS_SECRET_ACCESS_KEY: %[3]q}
 	var alicePod string
 	dlEventually(t, 5*time.Minute, "claim sv-alice is bound to a running pod", func() (bool, string) {
 		uid := strings.TrimSpace(dlKubectl(t, "-n", svNS, "get", "sandboxclaim", svAlice, "-o", "jsonpath={.metadata.uid}"))
-		out, _ := dlTry("-n", svNS, "get", "pods", "-l", "agents.x-k8s.io/claim-uid="+uid, "--field-selector=status.phase=Running",
-			"-o", "jsonpath={.items[0].metadata.name}")
+		out, err := dlTry("-n", svNS, "get", "pods", "-l", "agents.x-k8s.io/claim-uid="+uid, "--field-selector=status.phase=Running",
+			"-o", "jsonpath={.items[*].metadata.name}")
 		alicePod = strings.TrimSpace(out)
-		return uid != "" && alicePod != "", out
+		return err == nil && uid != "" && alicePod != "" && !strings.Contains(alicePod, " "), out
 	})
 	dlKubectl(t, "-n", svNS, "wait", "pod/"+alicePod, "pod/"+svBob, "--for=condition=Ready", "--timeout=300s")
 	aliceUID := strings.TrimSpace(dlKubectl(t, "-n", svNS, "get", "sandbox", alicePod, "-o", "jsonpath={.metadata.uid}"))
@@ -350,9 +356,9 @@ stringData: {AWS_ACCESS_KEY_ID: %[2]q, AWS_SECRET_ACCESS_KEY: %[3]q}
 	since := time.Now().Add(-2 * time.Second)
 	var identity string
 	dlEventually(t, 3*time.Minute, "STS through the gateway (DNS and policy settled)", func() (bool, string) {
-		out, err := svSh(t, alicePod, "aws sts get-caller-identity --query Arn --output text")
+		out, err := svSh(t, alicePod, "aws sts get-caller-identity --query Arn --output text 2>&1")
 		identity = strings.TrimSpace(out)
-		return err == nil, out
+		return err == nil, fmt.Sprintf("%v: %s", err, out)
 	})
 
 	t.Run("STS GetCallerIdentity (query protocol): the role, with the claim's name as the session (D36)", func(t *testing.T) {
