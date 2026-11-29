@@ -292,7 +292,7 @@ func TestCRDReservedHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	crd := string(b)
+	crd := strings.ReplaceAll(string(b), "''", "'") // YAML doubles single quotes
 	for h := range reservedHeaders {
 		if !strings.Contains(crd, "'"+h+"'") {
 			t.Errorf("reserved header %q is not refused by the CRD schema", h)
