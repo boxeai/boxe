@@ -273,6 +273,8 @@ Region and service are read from the Guest's credential scope and checked agains
 
 SigV4 refusals have their own reasons: `sigv4_invalid` (400, any request the signer cannot re-sign faithfully) and `body_too_large` (413, a buffered body above `--sigv4-body-limit`, default 1 MiB). The gateway caches role credentials only, by (role, SPIFFE ID, Sandbox UID), until expiry minus 5 minutes, and a refusal evicts them. As for every credential, TRACE and CONNECT are refused before any credential is fetched (D59). Envoy v1.39.5 ignores ext_proc mode overrides when `allowed_override_modes` is set, so it is not set; as a backstop the headers phase strips the Guest's `Authorization`, `X-Amz-Date` and `X-Amz-Security-Token`, so a request whose body phase never runs leaves unsigned (P3.4).
 
+Sandbox Tokens (P4.6): an https rule may carry `credential.sandboxToken: {audience}`, only for hosts in the ingress domain and only with the install's ingress audience. boxe-egress strips any `boxe-sandbox-token` the Guest sent, on every request to every destination, mints a 15-minute token from boxe-identity (cached per Sandbox until 2 minutes before expiry, successes only), attaches exactly one, and sends the request to the boxe-ingress Service trusting only the ingress serving CA, with no client certificate (D61). The ingress domain is reserved: any other rule naming it is Invalid and `*` never matches a name in it, so a Guest reaches another Sandbox only through a token rule. New ingress-domain hostnames are limited per Sandbox (rate 0.1/s, burst 16, per egress replica; refused `429 ingress_rate_limited`, D67). WebSockets (HTTP/1.1) and SSE pass through both gateways without buffering.
+
 Body handling:
 
 | Request | What the gateway does |

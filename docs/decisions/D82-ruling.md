@@ -1,5 +1,7 @@
 # D82 ruling: third-party writes to an EgressPolicy during a CRD skew window
 
+Note: P4.6 has since taken SchemaRevision 5 for `sandboxToken`, so the non-pruning schema becomes revision 6 (and the CRD guard refuses going below 6).
+
 Status: **decided by a Fable decider on 2026-11-29, conditional on a proof not yet run; awaiting the user's review. Not built.** The question and the original proposal (option A) are in `docs/decisions/P2.2.md` on the phase 2 branch. The phase 2 session marked it "proposed, awaiting the user"; on 2026-11-29 the user asked for a Fable decider to rule on A against the alternatives below.
 
 ## Ruling

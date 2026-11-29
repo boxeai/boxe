@@ -18,7 +18,6 @@ Phase files hold the detail. Load only the phase you are working on.
 
 Paused 2026-11-29 08:41 UTC at the user's request (Lima VM stopped). To resume: `make cluster-up` (restarts the VM and re-applies the node fixes), then `hack/oidc-up.sh` if TestPeople is to run. Work in flight, each on its own worktree and branch, unmerged:
 
-- P4.6 (sandbox-to-sandbox, Sandbox Token effect): `../boxe-wt-p4.6`, branch `p4.6-a2a`; code in progress, manifests and e2e not finished.
 - P2.G (phase 2 session): branch `worktree-agent-a3c8982860a39e756` at 4fd55e5, main merged, `make gate` still to run.
 
 Then: P3.G, P4.G, P5.1, P5.2, P5.4, and the local image registry task. Decisions taken overnight are in `docs/decisions/`; things for the user to review are in `docs/findings/overnight-incidents.md`.
@@ -70,7 +69,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P4.3 | Node agent: ingress delivery | P3.G | done (D26–D27 decided; open-streams gauge follow-up) |
 | P4.4 | Ingress gateway: Services and Sandboxes | P4.1, P4.3 | done (D39, D60–D67 decided; D60, D66 applied; D67 lands in P4.6) |
 | P4.5 | Ingress gateway: People | P4.2, P4.4 | done (`docs/findings/P4.5.md`; open points: cross-Sandbox CSRF, session key rotation) |
-| P4.6 | Sandbox Token effect; streaming and WebSockets | P4.4 | todo |
+| P4.6 | Sandbox Token effect; streaming and WebSockets | P4.4 | done (`docs/decisions/P4.6.md`, `docs/findings/P4.6.md`; TestSandboxToSandbox on kind, 630 s SSE) |
 | P4.G | Phase 4 gate | P4.5, P4.6 | todo |
 | P5.1 | Threat-model test matrix | P4.G | todo |
 | P5.2 | Failure modes | P4.G | todo |
