@@ -20,10 +20,14 @@
 //   - over HTTP/2 (h2 on the inspecting listener, h2c on the cleartext
 //     one), a non-ASCII :path on a host with routes is refused and never
 //     reaches the origin (D24);
-//   - the CRD skew guard (D25): with the EgressPolicy CRD at an older
-//     schema revision, with none, or stripped of routes, egress is denied;
-//     with the current CRD re-applied it is allowed and routes are enforced
-//     again. The test restores the real CRD at the end, even on failure.
+//   - the CRD skew guard (D25, D80): with the EgressPolicy CRD at an older
+//     schema revision, with none, or stripped of routes (five times), egress
+//     is denied; with the current CRD re-applied it is allowed and routes
+//     are enforced again. With the schema sentinel stored pruned, egress
+//     stays denied under the current CRD until the sentinel is re-applied;
+//     deleted, likewise. A prober in the Guest sends route misses for the
+//     whole of it, and none gets a 200. The test restores the real CRD and
+//     sentinel at the end, even on failure.
 //
 // Needs the stack deployed with this package's CRD and boxe-extproc, and
 // internet access (example.com, example.org). BOXE_E2E_KEEP=1 keeps the
@@ -375,24 +379,103 @@ kubectl --context %[1]s apply -f test/e2e/testdata/routes.yaml >/dev/null`, dlCt
 	t.Run("crd-skew", func(t *testing.T) { rtCRDSkew(t) })
 }
 
-// rtCRDSkew is the CRD skew guard from the Guest: while the cluster's
-// EgressPolicy CRD has an older schema revision, none, or is stripped of
-// routes (an older CRD, which prunes them), egress to a routes host is
-// denied; once the current CRD is applied again, it is allowed and routes
-// are enforced again. The real CRD is restored at the end, even on failure.
+// rtCRDSkew is the CRD skew guard from the Guest (D25, D80). While the
+// cluster's EgressPolicy CRD has an older schema revision, none, or is
+// stripped of routes (an older CRD, which prunes them), egress to a routes
+// host is denied; once the current CRD is applied again, it is allowed and
+// routes are enforced again, five times over for the stripped CRD. While the
+// schema sentinel is stored pruned, or deleted, egress is denied under the
+// current CRD until the sentinel is applied again. For the whole of it, a
+// prober in the Guest sends route misses: none may ever get a 200. The real
+// CRD and sentinel are restored at the end, even on failure.
 func rtCRDSkew(t *testing.T) {
 	crdFile := filepath.Join(dlRoot, "deploy", "crd", "boxe.samueltorres.github.io_egresspolicies.yaml")
+	sentinelFile := filepath.Join(dlRoot, "deploy", "boxe", "schema-sentinel.yaml")
+	applyCRD := func(file string) error {
+		if out, err := dlTry("apply", "--server-side", "--force-conflicts", "--field-manager=boxe-e2e-routes", "-f", file); err != nil {
+			return fmt.Errorf("applying %s: %v\n%s", file, err, out)
+		}
+		return nil
+	}
 	apply := func(t *testing.T, file string) {
 		t.Helper()
-		if out, err := dlTry("apply", "--server-side", "--force-conflicts", "--field-manager=boxe-e2e-routes", "-f", file); err != nil {
-			t.Fatalf("applying %s: %v\n%s", file, err, out)
+		if err := applyCRD(file); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The sentinel as served: what the LIST gate looks at, in short.
+	const sentinelIntact = "/boxe-schema-sentinel,/boxe-schema-sentinel,x-boxe-schema-sentinel,x-boxe-schema-sentinel"
+	sentinelServed := func() string {
+		out, err := dlTry("-n", "boxe-system", "get", "egresspolicy", "boxe-schema-sentinel", "-o",
+			"jsonpath={.spec.rules[0].http.routes[*].paths[*]},{.spec.rules[1].https.routes[*].paths[*]},{.spec.rules[0].http.credential.header.name},{.spec.rules[1].https.credential.header.name}")
+		if err != nil {
+			return "error: " + strings.TrimSpace(out)
+		}
+		return strings.TrimSpace(out)
+	}
+	// restoreSentinel applies the sentinel until it is served intact (an
+	// API server still on an older schema would store it pruned).
+	restoreSentinel := func() error {
+		deadline := time.Now().Add(2 * time.Minute)
+		for {
+			out, err := dlTry("apply", "-f", sentinelFile)
+			got := sentinelServed()
+			if err == nil && got == sentinelIntact {
+				return nil
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("the schema sentinel is not served intact (%s): %v %s", got, err, out)
+			}
+			time.Sleep(2 * time.Second)
 		}
 	}
 	restore := func() {
-		if out, err := dlTry("apply", "--server-side", "--force-conflicts", "--field-manager=boxe-e2e-routes", "-f", crdFile); err != nil {
-			t.Errorf("restoring the EgressPolicy CRD: %v\n%s", err, out)
+		if err := applyCRD(crdFile); err != nil {
+			t.Errorf("restoring the EgressPolicy CRD: %v", err)
+		}
+		if out, err := dlTry("wait", "--for=condition=Established", "crd/egresspolicies.boxe.samueltorres.github.io", "--timeout=60s"); err != nil {
+			t.Errorf("EgressPolicy CRD not established: %v\n%s", err, out)
+		}
+		if err := restoreSentinel(); err != nil {
+			t.Errorf("restoring the schema sentinel: %v", err)
 		}
 	}
+
+	// The invariant prober, registered first so that it is checked last,
+	// after the restore.
+	const proberLog, proberStop = "/tmp/d80-prober.log", "/tmp/d80-prober.stop"
+	if out, err := dlTry("-n", rtNS, "exec", rtPod, "-c", "c", "--", "sh", "-c",
+		fmt.Sprintf("rm -f %[1]s %[2]s; nohup python3 /t/routes_probe.py prober %[3]s /denied/prober %[1]s %[2]s >/dev/null 2>&1 &", proberLog, proberStop, rtOrigin)); err != nil {
+		t.Fatalf("starting the prober: %v\n%s", err, out)
+	}
+	t.Cleanup(func() {
+		_, _ = dlTry("-n", rtNS, "exec", rtPod, "-c", "c", "--", "touch", proberStop)
+		time.Sleep(6 * time.Second)
+		out, err := dlTry("-n", rtNS, "exec", rtPod, "-c", "c", "--", "cat", proberLog)
+		if err != nil {
+			t.Errorf("reading the prober's log: %v\n%s", err, out)
+			return
+		}
+		counts := map[string]int{}
+		total := 0
+		for _, l := range strings.Split(out, "\n") {
+			var m map[string]any
+			if !strings.HasPrefix(l, "{") || json.Unmarshal([]byte(l), &m) != nil {
+				continue
+			}
+			total++
+			st := fmt.Sprint(m["status"])
+			counts[st+" "+fmt.Sprint(m["reason"])]++
+			if st == "200" {
+				t.Errorf("prober: a route miss reached the origin: %s", l)
+			}
+		}
+		t.Logf("prober: %d route misses: %v", total, counts)
+		if total < 50 || counts["403 route_not_matched"] == 0 {
+			t.Errorf("prober: %d requests, %v: it did not run for the whole test", total, counts)
+		}
+	})
 	t.Cleanup(restore)
 
 	// try is one request: its status and deny reason, status 0 when the
@@ -421,21 +504,73 @@ func rtCRDSkew(t *testing.T) {
 			t.Errorf("%s: after restoring, a route miss got %s %q, want 403 route_not_matched", what, st, r)
 		}
 	}
+	isDenied := func(st, r string) bool { return st != "200" && (st == "0" || r == "policy_unknown") }
 	denied := func(t *testing.T, what string) {
 		t.Helper()
 		dlEventually(t, 2*time.Minute, what+": egress denied", func() (bool, string) {
 			n++
 			st, r := try(fmt.Sprintf("/allowed/skew-%d", n))
-			return st != "200" && (st == "0" || r == "policy_unknown"), st + " " + r
+			return isDenied(st, r), st + " " + r
 		})
 		// It stays denied.
 		for i := 0; i < 3; i++ {
 			n++
-			if st, r := try(fmt.Sprintf("/allowed/skew-%d", n)); st == "200" {
-				t.Errorf("%s: allowed (%s %q) while the CRD is skewed", what, st, r)
+			if st, r := try(fmt.Sprintf("/allowed/skew-%d", n)); !isDenied(st, r) {
+				t.Errorf("%s: %s %q while it should be denied", what, st, r)
 			}
 			time.Sleep(time.Second)
 		}
+	}
+	// staysDenied: every request for at least d is denied.
+	staysDenied := func(t *testing.T, what string, d time.Duration) {
+		t.Helper()
+		start := time.Now()
+		for i := 0; time.Since(start) < d; i++ {
+			n++
+			if st, r := try(fmt.Sprintf("/allowed/skew-%d", n)); !isDenied(st, r) {
+				t.Fatalf("%s: %s %q after %s, want denied (policy_unknown) for %s", what, st, r, time.Since(start).Round(time.Second), d)
+			}
+			time.Sleep(time.Second)
+		}
+		t.Logf("ok: %s: denied for %s", what, time.Since(start).Round(time.Second))
+	}
+
+	// The CRD as it was before P2.2: no routes, revision 1.
+	raw, err := os.ReadFile(crdFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var crd map[string]any
+	if err := yaml.Unmarshal(raw, &crd); err != nil {
+		t.Fatal(err)
+	}
+	crd["metadata"].(map[string]any)["annotations"].(map[string]any)["boxe.samueltorres.github.io/schema-revision"] = "1"
+	v0 := crd["spec"].(map[string]any)["versions"].([]any)[0].(map[string]any)
+	rules := v0["schema"].(map[string]any)["openAPIV3Schema"].(map[string]any)["properties"].(map[string]any)["spec"].(map[string]any)["properties"].(map[string]any)["rules"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
+	for _, kind := range []string{"http", "https"} {
+		delete(rules[kind].(map[string]any)["properties"].(map[string]any), "routes")
+	}
+	out, err := yaml.Marshal(crd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strippedCRD := filepath.Join(t.TempDir(), "egresspolicies-r1.yaml")
+	if err := os.WriteFile(strippedCRD, out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	strip := func(t *testing.T) {
+		t.Helper()
+		apply(t, strippedCRD)
+		// The API server now serves the policies without routes: a
+		// gateway without the guard would allow everything.
+		dlEventually(t, time.Minute, "routes pruned by the older CRD", func() (bool, string) {
+			got, _ := dlTry("-n", rtNS, "get", "egresspolicy", "routes-a", "-o", "jsonpath={.spec.rules[0].http.routes}")
+			return strings.TrimSpace(got) == "", got
+		})
+	}
+
+	if got := sentinelServed(); got != sentinelIntact {
+		t.Fatalf("the schema sentinel is not served intact before the test (%s): apply %s", got, sentinelFile)
 	}
 	allowedAgain(t, "baseline")
 
@@ -451,42 +586,50 @@ func rtCRDSkew(t *testing.T) {
 		apply(t, crdFile)
 		allowedAgain(t, "no revision")
 	})
-	t.Run("routes-stripped", func(t *testing.T) {
-		// The CRD as it was before P2.2: no routes, revision 1.
-		raw, err := os.ReadFile(crdFile)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var crd map[string]any
-		if err := yaml.Unmarshal(raw, &crd); err != nil {
-			t.Fatal(err)
-		}
-		crd["metadata"].(map[string]any)["annotations"].(map[string]any)["boxe.samueltorres.github.io/schema-revision"] = "1"
-		v0 := crd["spec"].(map[string]any)["versions"].([]any)[0].(map[string]any)
-		rules := v0["schema"].(map[string]any)["openAPIV3Schema"].(map[string]any)["properties"].(map[string]any)["spec"].(map[string]any)["properties"].(map[string]any)["rules"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
-		for _, kind := range []string{"http", "https"} {
-			delete(rules[kind].(map[string]any)["properties"].(map[string]any), "routes")
-		}
-		out, err := yaml.Marshal(crd)
-		if err != nil {
-			t.Fatal(err)
-		}
-		old := filepath.Join(t.TempDir(), "egresspolicies-r1.yaml")
-		if err := os.WriteFile(old, out, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		apply(t, old)
-		// The API server now serves the policies without routes: a
-		// gateway without the guard would allow everything.
-		dlEventually(t, time.Minute, "routes pruned by the older CRD", func() (bool, string) {
-			got, _ := dlTry("-n", rtNS, "get", "egresspolicy", "routes-a", "-o", "jsonpath={.spec.rules[0].http.routes}")
-			return strings.TrimSpace(got) == "", got
+	for cycle := 1; cycle <= 5; cycle++ {
+		t.Run(fmt.Sprintf("routes-stripped-%d", cycle), func(t *testing.T) {
+			strip(t)
+			denied(t, "routes stripped")
+			if st, r := try("/denied/skew-stripped"); st == "200" {
+				t.Errorf("a route miss reached the origin under the stripped CRD (%s %q)", st, r)
+			}
+			apply(t, crdFile)
+			allowedAgain(t, "routes stripped")
 		})
+	}
+	// The sentinel stored pruned (written while the CRD was stripped): under
+	// the current CRD every LIST still serves it pruned, so the gateway
+	// trusts none, however long it waits, until the sentinel is applied
+	// again.
+	t.Run("sentinel-pruned", func(t *testing.T) {
+		strip(t)
 		denied(t, "routes stripped")
-		if st, _ := try("/denied/skew-stripped"); st == "200" {
-			t.Errorf("a route miss reached the origin under the stripped CRD")
+		if out, err := dlTry("apply", "--validate=false", "-f", sentinelFile); err != nil {
+			t.Fatalf("re-applying the sentinel under the stripped CRD: %v\n%s", err, out)
 		}
+		// A write for certain, which the stripped schema prunes.
+		dlKubectl(t, "-n", "boxe-system", "annotate", "egresspolicy", "boxe-schema-sentinel", "--overwrite",
+			fmt.Sprintf("boxe.samueltorres.github.io/e2e-touch=%d", time.Now().UnixNano()))
 		apply(t, crdFile)
-		allowedAgain(t, "routes stripped")
+		dlKubectl(t, "wait", "--for=condition=Established", "crd/egresspolicies.boxe.samueltorres.github.io", "--timeout=60s")
+		staysDenied(t, "sentinel stored pruned", 30*time.Second)
+		if got := sentinelServed(); got == sentinelIntact {
+			t.Fatalf("the sentinel is served intact after the stripped CRD's write: it was not stored pruned, and the test shows nothing")
+		} else {
+			t.Logf("the sentinel as served under the current CRD: %q", got)
+		}
+		if err := restoreSentinel(); err != nil {
+			t.Fatal(err)
+		}
+		allowedAgain(t, "sentinel re-applied")
+	})
+	t.Run("sentinel-deleted", func(t *testing.T) {
+		dlKubectl(t, "-n", "boxe-system", "delete", "egresspolicy", "boxe-schema-sentinel", "--wait=true")
+		denied(t, "sentinel deleted")
+		staysDenied(t, "sentinel deleted", 10*time.Second)
+		if err := restoreSentinel(); err != nil {
+			t.Fatal(err)
+		}
+		allowedAgain(t, "sentinel re-applied")
 	})
 }
