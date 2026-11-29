@@ -23,6 +23,10 @@
 #   serving CA (published as ClusterTrustBundle boxe.dev:token-issuer:primary,
 #   signer boxe.dev/token-issuer; the issuer's HTTPS handshake fails until it
 #   loads). Rotate token keys with `boxe-identity keys` (see the contract).
+# - /readyz gates on the Sandbox CA only (D33). A missing or unusable token
+#   key pool or issuer serving CA is logged as an error at most once a minute
+#   and shows as boxe_identity_token_ready{component="key_pool"|"issuer_ca"} 0
+#   on /metrics, port metrics (9091).
 #
 # The issuer's HTTPS serving certificate is not the component certificate:
 # relying parties (go-oidc, the phase 3 simulator, AWS) verify the issuer by
@@ -193,10 +197,12 @@ spec:
         - --issuer-ca-secret=boxe-identity-issuer-ca
         - --issuer=https://boxe-identity-issuer.boxe-system.svc
         - --issuer-listen=:8443
+        - --metrics-listen=:9091
         ports:
         - {name: grpc, containerPort: 9443}
         - {name: issuer, containerPort: 8443}
         - {name: health, containerPort: 8081}
+        - {name: metrics, containerPort: 9091}
         readinessProbe:
           httpGet: {path: /readyz, port: health}
           periodSeconds: 5

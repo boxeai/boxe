@@ -22,7 +22,11 @@
 //	                     the requests that need it are refused with
 //	                     UNAVAILABLE / DEPENDENCY_UNAVAILABLE (the issuer
 //	                     answers 503, or fails the handshake without a
-//	                     serving CA).
+//	                     serving CA). /readyz gates on the Sandbox CA
+//	                     only; while the token key pool or issuer serving
+//	                     CA is unusable an error is logged once a minute and
+//	                     boxe_identity_token_ready{component} on
+//	                     -metrics-listen is 0.
 //	boxe-identity keys list|add|activate|retire
 //	                     rotate the token signing keys in their Secret, from
 //	                     an operator's kubeconfig (see docs/contracts/sandbox-token.md).
@@ -45,6 +49,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -54,6 +60,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	identityv1 "github.com/samueltorres/boxe/api/proto/boxe/identity/v1"
+	"github.com/samueltorres/boxe/internal/decisionlog"
 	"github.com/samueltorres/boxe/internal/identity"
 	"github.com/samueltorres/boxe/internal/localca"
 	"github.com/samueltorres/boxe/internal/sandboxtoken"
@@ -173,6 +180,8 @@ func runServer(ctx context.Context, args []string) error {
 	trustDomain := fs.String("trust-domain", "boxe.local", "SPIFFE trust domain")
 	listen := fs.String("listen", ":9443", "gRPC listen address")
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
+	metricsListen := fs.String("metrics-listen", ":9091", "plain HTTP /metrics listen address (empty: none)")
+	healthInterval := fs.Duration("token-health-interval", 10*time.Second, "how often the token key pool and issuer serving CA are checked for boxe_identity_token_ready and the degraded-state log")
 	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "podCertificate credential bundle")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity ClusterTrustBundle projection")
 	bundleResync := fs.Duration("bundle-resync", 5*time.Minute, "how often the ClusterTrustBundles are reconciled without a pool change")
@@ -221,6 +230,18 @@ func runServer(ctx context.Context, args []string) error {
 	go identity.RunIssuerTrustBundle(ctx, cs, issuerPools, *bundleResync)
 	tokenKeys := sandboxtoken.NewSecretWatcher(cs, c.namespace, c.tokenSecret)
 	go tokenKeys.Run(ctx)
+
+	// The token side does not gate /readyz (D33); its degraded state is an
+	// error log line, at most once a minute per component, and gauge
+	// boxe_identity_token_ready{component="key_pool|issuer_ca"}.
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	tokenHealth, err := identity.NewTokenHealth(tokenKeys, issuerPools, reg, slog.Default())
+	if err != nil {
+		return err
+	}
+	go tokenHealth.Run(ctx, *healthInterval)
+	decisionlog.Serve(ctx, *metricsListen, reg, slog.Default())
 
 	srv, err := identity.NewServer(*trustDomain, c.namespace, cs, mc, pools)
 	if err != nil {
@@ -287,7 +308,7 @@ func runServer(ctx context.Context, args []string) error {
 	}()
 
 	slog.Info("boxe-identity serving", "version", version.Version, "listen", *listen, "secret", c.namespace+"/"+c.secret, "trust_domain", *trustDomain,
-		"issuer", *issuer, "issuer_listen", *issuerListen, "issuer_dns_names", dnsNames)
+		"issuer", *issuer, "issuer_listen", *issuerListen, "issuer_dns_names", dnsNames, "metrics_listen", *metricsListen)
 	return gs.Serve(lis)
 }
 

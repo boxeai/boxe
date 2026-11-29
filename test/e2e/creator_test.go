@@ -10,6 +10,9 @@
 //   - a claim made by alice records alice, on the claim and, after
 //     adoption, on the Sandbox's pod template and its pod (also after
 //     suspend and resume); an unclaimed warm-pool pod records nobody;
+//   - a claim by bob against an empty warm pool (replicas 0) is served by a
+//     Sandbox the controller makes for it (D4): its pod template and pod
+//     record bob, its own metadata nobody (docs/findings/P4.2-followup.md);
 //   - a claim or Sandbox that names anyone but its requester is refused;
 //   - every update that alters or removes the stamp, on the claim, the
 //     Sandbox or the pod, is refused, cluster-admin included, while other
@@ -117,11 +120,16 @@ func crEventually(t *testing.T, timeout time.Duration, what string, cond func() 
 }
 
 func crClaim(name, metaCreator, podCreator string) string {
+	return crClaimFrom("cr-warm", name, metaCreator, podCreator)
+}
+
+// crClaimFrom is crClaim against warm pool pool.
+func crClaimFrom(pool, name, metaCreator, podCreator string) string {
 	s := fmt.Sprintf("apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxClaim\nmetadata:\n  name: %s\n", name)
 	if metaCreator != "" {
 		s += fmt.Sprintf("  annotations: {%s: %q}\n", crKey, metaCreator)
 	}
-	s += "spec:\n  warmPoolRef: {name: cr-warm}\n"
+	s += fmt.Sprintf("spec:\n  warmPoolRef: {name: %s}\n", pool)
 	if podCreator != "" {
 		s += fmt.Sprintf("  additionalPodMetadata: {annotations: {%s: %q}}\n", crKey, podCreator)
 	}
@@ -286,6 +294,37 @@ func TestCreatorStamp(t *testing.T) {
 	if aliceSbx == "" {
 		t.Fatal("no adopted Sandbox for alice")
 	}
+
+	// D4: with no warm Sandbox free, the controller serves the claim with a
+	// Sandbox it makes at claim time, stamped on the pod template only.
+	t.Run("claim against an empty warm pool records bob on the pod only", func(t *testing.T) {
+		if r := crGet(t, "sandboxwarmpool", "cr-empty", "{.spec.replicas}"); r != "0" {
+			t.Fatalf("cr-empty replicas %q, want 0", r)
+		}
+		before := crMust(t, crAdmin, "", "get", "sandboxes", "-o", `jsonpath={range .items[*]}{.metadata.name}{" "}{end}`)
+		crMust(t, "bob", crClaimFrom("cr-empty", "cr-bob-empty", "", ""), "create", "-f", "-")
+		if m, p := crClaimStamps(t, "cr-bob-empty"); m != "bob" || p != "bob" {
+			t.Fatalf("claim stamps %q %q, want bob", m, p)
+		}
+		sbx := crAdopted(t, "cr-bob-empty")
+		if strings.Contains(" "+before, " "+sbx+" ") {
+			t.Fatalf("Sandbox %s existed before the claim (Sandboxes then: %s)", sbx, before)
+		}
+		if m, tm, p := crSandboxStamps(t, sbx); m != "" || tm != "bob" || p != "bob" {
+			t.Fatalf("Sandbox %s stamps meta %q template %q pod %q, want \"\", bob, bob", sbx, m, tm, p)
+		}
+		// What the controller did, for the finding: owners and creation
+		// times of the claim, the Sandbox and its pod.
+		owners := `{range .metadata.ownerReferences[*]}{.kind}/{.name}(controller={.controller}) {end}`
+		for _, o := range [][2]string{{"sandboxclaim", "cr-bob-empty"}, {"sandbox", sbx}, {"pod", sbx}} {
+			t.Logf("%s %s: created %s, owners [%s], labels %s", o[0], o[1],
+				crGet(t, o[0], o[1], "{.metadata.creationTimestamp}"), strings.TrimSpace(crGet(t, o[0], o[1], owners)),
+				crGet(t, o[0], o[1], "{.metadata.labels}"))
+		}
+		if r := crGet(t, "sandboxwarmpool", "cr-empty", "{.status.replicas}"); r != "" && r != "0" {
+			t.Logf("cr-empty status.replicas %q", r)
+		}
+	})
 
 	t.Run("claim stating its requester is accepted", func(t *testing.T) {
 		crMust(t, "bob", crClaim("cr-bob", "bob", "bob"), "create", "-f", "-", "--dry-run=server")

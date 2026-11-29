@@ -131,6 +131,29 @@ var statusOf = map[Reason]int{
 	ReasonSandboxUnreachable:       503,
 }
 
+// WireNotAllowed is the one reason a Caller is told for every refusal
+// between its authentication and its admission (D66): whether the hostname
+// names a live Sandbox, whether that Sandbox has an identity, and whether a
+// policy exists or admits the Caller are not distinguishable on the wire.
+// The decision event, log line and metrics keep the precise Reason.
+const WireNotAllowed = "not_allowed"
+
+// notAllowed are the reasons sent to the Caller as WireNotAllowed.
+var notAllowed = map[Reason]bool{
+	ReasonSandboxNotFound: true, ReasonSandboxNotClaimed: true, ReasonBindingAmbiguous: true, ReasonPodNotActive: true,
+	ReasonNoIngressPolicy: true, ReasonCallerNotAllowed: true, ReasonIngressPolicyInvalid: true,
+}
+
+// WireReason is the reason a refusal carries in boxe-deny-reason and its
+// body: r itself, except WireNotAllowed for the pre-admission target and
+// policy refusals (D66).
+func WireReason(r Reason) string {
+	if notAllowed[r] {
+		return WireNotAllowed
+	}
+	return string(r)
+}
+
 // Status is the HTTP status of a refusal.
 func Status(r Reason) int {
 	if s, ok := statusOf[r]; ok {
@@ -158,7 +181,7 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 			s.Log.Info("ingress request refused", "reason", r, "detail", detail, "request_id", ev.RequestID,
 				"host", ev.Destination.Host)
 		}
-		return refuse(Status(r), r)
+		return refuse(Status(r), WireReason(r))
 	}
 
 	// 1. The request itself.
@@ -183,9 +206,17 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 		return deny(ReasonHostUnknown, "")
 	}
 	ev.Destination.Port = int(h.Port)
+	// Both caches before the target is looked up (D66): a 503 never depends
+	// on whether the target exists.
 	if err := s.Cluster.Ready(); err != nil {
 		return deny(ReasonIdentityStateUnknown, err.Error())
 	}
+	if err := s.Policies.PoliciesReady(); err != nil {
+		return deny(ReasonPolicyUnknown, err.Error())
+	}
+	// From here to admission every refusal is WireNotAllowed to the Caller
+	// (D66), and each path only reads the in-memory caches: none does I/O
+	// another does not.
 	t, r := ResolveTarget(s.Cluster, h, s.TrustDomain)
 	if r != "" {
 		return deny(r, "")
@@ -193,9 +224,6 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 	ev.Sandbox = eventSandbox(t.Binding)
 
 	// 4. The Ingress Rules.
-	if err := s.Policies.PoliciesReady(); err != nil {
-		return deny(ReasonPolicyUnknown, err.Error())
-	}
 	d := ingresspolicy.Decide(ingresspolicy.Input{
 		Policies: s.Policies.Policies(h.Namespace),
 		Target: ingresspolicy.Target{Namespace: t.Binding.Namespace, Name: t.Binding.SandboxName,
@@ -360,7 +388,7 @@ func first(h map[string][]string, k string) string {
 	return ""
 }
 
-func refuse(status int, reason Reason) *extprocv3.ProcessingResponse {
+func refuse(status int, reason string) *extprocv3.ProcessingResponse {
 	return &extprocv3.ProcessingResponse{Response: &extprocv3.ProcessingResponse_ImmediateResponse{
 		ImmediateResponse: &extprocv3.ImmediateResponse{
 			Status: &typev3.HttpStatus{Code: typev3.StatusCode(status)},
