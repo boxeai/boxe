@@ -465,8 +465,10 @@ func TestSandboxToSandbox(t *testing.T) {
 		if s2sNum(m, "status") != 200 || m["ended"] != true || dlStr(m, "err") != "" || len(evs) != len(want) {
 			t.Fatalf("sse: status %v ended %v err %q, %d events (want %d)", m["status"], m["ended"], dlStr(m, "err"), len(evs), len(want))
 		}
-		if s2sNum(m, "elapsed") < seconds {
-			t.Fatalf("stream lasted %.0f s, want %.0f", s2sNum(m, "elapsed"), seconds)
+		// Each Guest keeps its own clock: allow a second of drift between
+		// B's schedule and A's measurement.
+		if s2sNum(m, "elapsed") < want[len(want)-1]-1 {
+			t.Fatalf("stream lasted %.1f s, want %.0f", s2sNum(m, "elapsed"), want[len(want)-1])
 		}
 		if h := s2sNum(m, "headers_at"); h < 0 || h > 5 {
 			t.Fatalf("response headers after %.1f s: held back", h)
