@@ -169,7 +169,7 @@ func (s *AWSServer) FetchAWSCredentials(ctx context.Context, req *credproviderv1
 		"sandbox_uid", req.GetSandboxUid(), "role_arn", ref.GetAwsRole().GetRoleArn(),
 		"secret_namespace", ref.GetAwsStaticKey().GetNamespace(), "secret_name", ref.GetAwsStaticKey().GetName())
 	if r != nil {
-		log.Info("refused credential", "code", r.Code.String(), "reason", r.Reason.String(), "msg", r.Msg)
+		log.Info("refused credential", "code", r.Code.String(), "reason", r.Reason.String(), "detail", r.Msg)
 		return nil, r.AWSStatus(ref)
 	}
 	resp := &credproviderv1.FetchAWSCredentialsResponse{

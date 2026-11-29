@@ -160,8 +160,8 @@ func g3WaitEvents(t *testing.T, since time.Time, host, spiffe, what string, cond
 }
 
 // g3ProviderLines are the aws provider's log lines (JSON) with msg for the
-// Sandbox named sandboxName since t0. A refusal line carries a second "msg"
-// key (the refusal's text), which is the one a decoded map keeps.
+// Sandbox named sandboxName since t0. A refusal line carries the refusal's
+// text under "detail".
 func g3ProviderLines(t *testing.T, since time.Time, msg, sandboxName string) []map[string]any {
 	t.Helper()
 	var out []map[string]any
@@ -456,7 +456,7 @@ us-east-1.amazonaws.com:53 {
 		refused := g3ProviderLines(t, t0.Add(-time.Minute), "refused credential", mallory.pod)
 		var stsSaid []string
 		for _, m := range refused {
-			if msg, _ := m["msg"].(string); m["reason"] == "ROLE_DENIED" && m["sandbox_spiffe_id"] == malloryID && m["role_arn"] == g3RoleARN {
+			if msg, _ := m["detail"].(string); m["reason"] == "ROLE_DENIED" && m["sandbox_spiffe_id"] == malloryID && m["role_arn"] == g3RoleARN {
 				stsSaid = append(stsSaid, msg)
 			}
 		}

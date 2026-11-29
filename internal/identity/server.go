@@ -155,7 +155,7 @@ func (s *Server) MintSandboxCertificate(ctx context.Context, req *identityv1.Min
 	resp, node, r := s.mint(ctx, req)
 	log := slog.With("pod_namespace", req.GetPodNamespace(), "pod_name", req.GetPodName(), "caller_node", node)
 	if r != nil {
-		log.Info("refused Sandbox Certificate", "code", r.code.String(), "reason", r.reason.String(), "msg", r.msg)
+		log.Info("refused Sandbox Certificate", "code", r.code.String(), "reason", r.reason.String(), "detail", r.msg)
 		return nil, r.status(req)
 	}
 	log.Info("issued Sandbox Certificate", "spiffe_id", resp.Identity.SpiffeId, "pod_uid", resp.Identity.PodUid,

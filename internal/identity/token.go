@@ -50,7 +50,7 @@ func (s *Server) MintSandboxToken(ctx context.Context, req *identityv1.MintSandb
 	log := slog.With("namespace", req.GetNamespace(), "sandbox_name", req.GetSandboxName(), "sandbox_uid", req.GetSandboxUid(),
 		"audience", req.GetAudience(), "caller", caller)
 	if r != nil {
-		log.Info("refused Sandbox Token", "code", r.code.String(), "reason", r.reason.String(), "msg", r.msg)
+		log.Info("refused Sandbox Token", "code", r.code.String(), "reason", r.reason.String(), "detail", r.msg)
 		return nil, r.statusWith(map[string]string{
 			"namespace":    req.GetNamespace(),
 			"sandbox_name": req.GetSandboxName(),
@@ -186,7 +186,7 @@ func validAudience(a string) bool {
 // published keys before returning it.
 func (s *Server) signToken(b sandboxbinding.Binding, req *identityv1.MintSandboxTokenRequest) (*identityv1.MintSandboxTokenResponse, *refusal) {
 	failed := func(msg string, err error) *refusal {
-		slog.Error("signing Sandbox Token", "msg", msg, "err", err)
+		slog.Error("signing Sandbox Token", "detail", msg, "err", err)
 		return refuse(codes.Internal, identityv1.FailureReason_SIGNING_FAILED, "signing failed")
 	}
 	var pool *sandboxtoken.Pool

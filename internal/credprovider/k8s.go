@@ -54,7 +54,7 @@ func (s *K8sServer) FetchCredential(ctx context.Context, req *credproviderv1.Fet
 	log := s.log.With("sandbox_spiffe_id", req.GetSandboxSpiffeId(),
 		"secret_namespace", ref.GetNamespace(), "secret_name", ref.GetName(), "secret_key", ref.GetKey())
 	if r != nil {
-		log.Info("refused credential", "code", r.Code.String(), "reason", r.Reason.String(), "msg", r.Msg)
+		log.Info("refused credential", "code", r.Code.String(), "reason", r.Reason.String(), "detail", r.Msg)
 		return nil, r.Status(ref)
 	}
 	log.Info("served credential", "resource_version", rv)
