@@ -179,6 +179,10 @@ func explain(l *loaded, sb sandbox, req request, asEnforce bool) explanation {
 				if s.Rejected {
 					by = "rejected rule"
 				}
+				if s.Only != "" {
+					note("Audit rule %s is shadowed here: %s %s names the more specific %s and decides it in either mode (D41)", s.Rule, by, s.By, s.Only)
+					continue
+				}
 				note("Audit rule %s is shadowed here: %s %s decided instead; switching its policy to Enforce can change this decision (D41)", s.Rule, by, s.By)
 			}
 		}

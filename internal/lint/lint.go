@@ -308,7 +308,10 @@ func (c Check) withSeverity(s Severity) Check {
 // (labelled witness); a and b may be the same policy.
 func (l *linter) pair(a, b *policyfile.Document, witness map[string]string) {
 	compiled := policy.Compile([]*v1alpha1.EgressPolicy{a.Policy, b.Policy})
-	sandbox := "Sandboxes labelled " + FormatLabels(witness)
+	sandbox := "Sandboxes in " + a.Policy.Namespace + " labelled " + FormatLabels(witness)
+	if len(witness) == 0 {
+		sandbox = "every Sandbox in " + a.Policy.Namespace
+	}
 	conflicted := false
 	for _, rej := range compiled.Rejections() {
 		if rej.Reason != v1alpha1.ReasonConflict {
@@ -369,12 +372,12 @@ func (l *linter) auditShadow(a, e *policyfile.Document, compiled *policy.Policy,
 		}
 		dir, detail := switchEffect(a, e, s, switched)
 		if dir == "unchanged" {
-			l.add(AuditInert, a, field, "no effect in Audit: Enforce rule %s decides %s:%d for %s; switching to Enforce changes nothing there (%s)",
-				s.By, s.Rule.Host, s.Rule.Port, sandbox, detail)
+			l.add(AuditInert, a, field, "no effect in Audit; switching to Enforce changes nothing for %s:%d (unchanged: %s). Enforce rule %s decides it for %s (D41)",
+				s.Rule.Host, s.Rule.Port, detail, s.By, sandbox)
 			continue
 		}
-		l.add(AuditSwitch, a, field, "no effect in Audit: Enforce rule %s decides %s:%d for %s; switching to Enforce changes decisions for %s:%d: it %s (%s)",
-			s.By, s.Rule.Host, s.Rule.Port, sandbox, s.Rule.Host, s.Rule.Port, dir, detail)
+		l.add(AuditSwitch, a, field, "no effect in Audit; switching to Enforce changes decisions for %s:%d: it %s (%s). Enforce rule %s decides it now, for %s (D41)",
+			s.Rule.Host, s.Rule.Port, dir, detail, s.By, sandbox)
 	}
 }
 
@@ -477,6 +480,9 @@ func (l *linter) slotChecks(a, b *policyfile.Document, sandbox string) {
 		for _, s := range ents {
 			if mode(w.d) != mode(s.d) || w.r.leg != s.r.leg || w.port != s.port {
 				continue
+			}
+			if a != b && w.d == s.d {
+				continue // one policy alone: reported when it is paired with itself
 			}
 			field := fmt.Sprintf("spec.rules[%d].%s", w.idx, w.r.kind)
 			if s.host == w.host {

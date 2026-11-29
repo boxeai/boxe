@@ -1,0 +1,233 @@
+package ctl
+
+import (
+	"bytes"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func runCmd(t *testing.T, stdin string, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	code := Run(args, Env{Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errOut, Version: "test"})
+	return code, out.String(), errOut.String()
+}
+
+// TestExamples is the CI check that every example policy in the repo has a
+// test file next to it (<name>.tests.yaml) that passes, and lints with no
+// error or warning.
+func TestExamples(t *testing.T) {
+	root := "../../examples"
+	var policies, tests []string
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || filepath.Ext(p) != ".yaml" {
+			return err
+		}
+		if strings.HasSuffix(p, ".tests.yaml") {
+			tests = append(tests, p)
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(data), "kind: EgressPolicy") {
+			policies = append(policies, p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(policies) == 0 {
+		t.Fatal("no example policies found")
+	}
+	for _, p := range policies {
+		tf := strings.TrimSuffix(p, ".yaml") + ".tests.yaml"
+		if _, err := os.Stat(tf); err != nil {
+			t.Errorf("example policy %s has no test file %s", p, tf)
+		}
+	}
+	code, out, errOut := runCmd(t, "", append([]string{"test"}, tests...)...)
+	if code != ExitOK {
+		t.Errorf("boxectl test examples: exit %d\n%s%s", code, out, errOut)
+	}
+	code, out, errOut = runCmd(t, "", "lint", "--fail-on", "warning", "-f", root)
+	if code != ExitOK {
+		t.Errorf("boxectl lint examples: exit %d\n%s%s", code, out, errOut)
+	}
+}
+
+func writeFile(t *testing.T, dir, name, data string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestTestMismatch(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "p.yaml", `apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: p, namespace: ns}
+spec:
+  sandboxSelector: {matchLabels: {app: a}}
+  enforcementMode: Audit
+  rules:
+  - https:
+      hosts: [x.example.com]
+      routes: [{methods: [GET]}]
+`)
+	good := writeFile(t, dir, "good.tests.yaml", `policies: [p.yaml]
+tests:
+- namespace: ns
+  labels: {app: a}
+  allow: [GET https://x.example.com/]
+  audit: [{request: POST https://x.example.com/, reason: NoMatchingRoute, policy: p, rule: 0, mode: Audit}]
+`)
+	if code, out, _ := runCmd(t, "", "test", good); code != ExitOK {
+		t.Fatalf("good: exit %d\n%s", code, out)
+	}
+	// The same file as if the policy were Enforce: the audit case fails.
+	code, out, _ := runCmd(t, "", "test", "--as-enforce", good)
+	if code != ExitFailed || !strings.Contains(out, "want decision audit, got deny") {
+		t.Errorf("--as-enforce: exit %d\n%s", code, out)
+	}
+	bad := writeFile(t, dir, "bad.tests.yaml", `policies: [p.yaml]
+tests:
+- namespace: ns
+  labels: {app: a}
+  allow: [{request: GET https://x.example.com/, verdict: Passthrough}]
+  deny: [GET https://y.example.com/]
+- namespace: ns
+  labels: {app: b}
+  allow: [GET https://x.example.com/]
+`)
+	code, out, _ = runCmd(t, "", "test", "-o", "json", bad)
+	if code != ExitFailed {
+		t.Fatalf("bad: exit %d\n%s", code, out)
+	}
+	var report testReport
+	if err := json.Unmarshal([]byte(out), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Passed != 1 || report.Failed != 2 {
+		t.Errorf("passed %d failed %d, want 1 and 2\n%s", report.Passed, report.Failed, out)
+	}
+	// A test file that makes no sense is a usage error.
+	for name, data := range map[string]string{
+		"unknown field": "policies: [p.yaml]\ntests: [{labels: {}, alow: [GET https://a.b/]}]\n",
+		"bad reason":    "policies: [p.yaml]\ntests: [{labels: {}, deny: [{request: GET https://a.b/, reason: Nope}]}]\n",
+		"no labels":     "policies: [p.yaml]\ntests: [{deny: [GET https://a.b/]}]\n",
+		"audit on TLS":  "policies: [p.yaml]\ntests: [{labels: {}, audit: [TLS a.b]}]\n",
+		"bad request":   "policies: [p.yaml]\ntests: [{labels: {}, deny: [GET a.b]}]\n",
+	} {
+		f := writeFile(t, dir, "x.tests.yaml", data)
+		if code, _, _ := runCmd(t, "", "test", f); code != ExitUsage {
+			t.Errorf("%s: exit %d, want %d", name, code, ExitUsage)
+		}
+	}
+	// A policy the API server would refuse fails the file, unrun.
+	writeFile(t, dir, "p.yaml", "apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: p, namespace: ns}\nspec: {sandboxSelector: {}, rules: [{https: {hosts: [x.example.com], extra: 1}}]}\n")
+	code, out, _ = runCmd(t, "", "test", good)
+	if code != ExitFailed || !strings.Contains(out, "not run") || !strings.Contains(out, "unknown field") {
+		t.Errorf("invalid policy: exit %d\n%s", code, out)
+	}
+}
+
+func TestExplain(t *testing.T) {
+	ex := func(args ...string) string {
+		t.Helper()
+		code, out, errOut := runCmd(t, "", append([]string{"explain", "-f", "../lint/testdata/mixed.yaml"}, args...)...)
+		if code != ExitOK {
+			t.Fatalf("explain %v: exit %d\n%s%s", args, code, out, errOut)
+		}
+		return out
+	}
+	cases := []struct {
+		args []string
+		want []string
+	}{
+		// D19: the deciding pattern, and a less specific one that adds
+		// nothing.
+		{[]string{"-n", "t", "-l", "app=web", "GET", "https://api.example.com/v1/x"},
+			[]string{"decision      allow", "host pattern  api.example.com", "template      /v1/**", "*.example.com:443 also matches api.example.com but adds nothing"}},
+		// D41: an Enforce rule decided and an Audit rule was shadowed.
+		{[]string{"-n", "t", "-l", "app=web", "GET", "https://www.example.com/static/a"},
+			[]string{"host pattern  *.example.com", "mode          Enforce", "Audit rule t/trial rules[0].https www.example.com:443 is shadowed here", "switching its policy to Enforce can change this decision"}},
+		// The same request as if Audit were Enforce.
+		{[]string{"-n", "t", "-l", "app=web", "--as-enforce", "GET", "https://www.example.com/x"},
+			[]string{"every Audit policy as Enforce", "decision      deny", "host pattern  www.example.com"}},
+		// An Audit would-deny.
+		{[]string{"-n", "t", "-l", "app=web", "GET", "https://anything.org/"},
+			[]string{"decision      audit", "mode          Audit", "Enforce would deny it with NoMatchingRoute"}},
+		// D17.
+		{[]string{"-n", "t", "-l", "app=x", "TRACE", "https://api.example.com/v1/x"},
+			[]string{"decision      deny", `method "TRACE" not supported by routes`}},
+		// A credential, with the D11 reminder.
+		{[]string{"-n", "u", "-l", "role=human", "GET", "http://c.example.org/"},
+			[]string{"credential    u/c[token] (header authorization from Secret u/c[token])", `boxe.dev/credential: "true"`}},
+		// Rejected policies for this Sandbox.
+		{[]string{"-n", "u", "-l", "role=bot", "GET", "https://a.example.org/"},
+			[]string{"decision      deny", "PolicyRejected", "Rejected for this Sandbox", "u/keyed"}},
+		// tlsPassthrough is decided as a connection.
+		{[]string{"-n", "t", "-l", "app=web", "TLS", "pinned.other.org:443"},
+			[]string{"verdict       Passthrough"}},
+		{[]string{"-n", "t", "-l", "app=web", "GET", "https://pinned.other.org/"},
+			[]string{"decision      deny", "the host is tlsPassthrough"}},
+	}
+	for _, c := range cases {
+		out := squash(ex(c.args...))
+		for _, w := range c.want {
+			if !strings.Contains(out, squash(w)) {
+				t.Errorf("explain %v: missing %q in\n%s", c.args, w, out)
+			}
+		}
+	}
+	// JSON carries the same fields.
+	code, out, _ := runCmd(t, "", "explain", "-o", "json", "-f", "../lint/testdata/mixed.yaml", "-n", "u", "-l", "role=human", "GET", "http://c.example.org/")
+	var e explanation
+	if code != ExitOK || json.Unmarshal([]byte(out), &e) != nil || e.Credential != "u/c[token]" || e.Rule == nil || *e.Rule != 2 || e.decision.Host != "c.example.org" {
+		t.Errorf("json: exit %d %+v\n%s", code, e, out)
+	}
+	// An invalid set is refused.
+	if code, _, _ := runCmd(t, "", "explain", "-f", "../lint/testdata/broken.yaml", "GET", "https://a.example.net/"); code != ExitFailed {
+		t.Errorf("explain over an invalid set: exit %d", code)
+	}
+}
+
+func TestLintExit(t *testing.T) {
+	if code, out, _ := runCmd(t, "", "lint", "-f", "../lint/testdata/mixed.yaml"); code != ExitFailed || !strings.Contains(out, "BX101") {
+		t.Errorf("lint mixed: exit %d\n%s", code, out)
+	}
+	if code, _, _ := runCmd(t, "", "lint", "--fail-on", "never", "-f", "../lint/testdata/mixed.yaml"); code != ExitOK {
+		t.Errorf("--fail-on never: exit %d", code)
+	}
+	if code, out, _ := runCmd(t, "", "lint", "--list"); code != ExitOK || !strings.Contains(out, "audit-switch-changes") {
+		t.Errorf("--list: exit %d\n%s", code, out)
+	}
+	data, err := os.ReadFile("../../examples/policies/coding-agent.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := runCmd(t, string(data), "lint", "-f", "-"); code != ExitOK || !strings.Contains(out, "BX302") {
+		t.Errorf("lint from stdin: exit %d\n%s", code, out)
+	}
+	for _, args := range [][]string{{"lint"}, {"nope"}, {"explain", "-f", "x", "GET"}, {"test"}, {"lint", "-o", "yaml", "-f", "x"}} {
+		if code, _, _ := runCmd(t, "", args...); code != ExitUsage {
+			t.Errorf("%v: exit %d, want %d", args, code, ExitUsage)
+		}
+	}
+}
+
+// squash collapses runs of spaces, so that checks do not depend on column
+// widths.
+func squash(s string) string {
+	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return r == ' ' }), " ")
+}

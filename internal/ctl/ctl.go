@@ -327,7 +327,7 @@ type decision struct {
 	// index in spec.rules; Host the host pattern that decided (D19).
 	Policy   string `json:"policy,omitempty"`
 	Rule     *int   `json:"rule,omitempty"`
-	Host     string `json:"host,omitempty"`
+	Host     string `json:"hostPattern,omitempty"`
 	Template string `json:"template,omitempty"`
 	Mode     string `json:"mode,omitempty"`
 	// Credential is the secret reference the gateway would inject, on an
