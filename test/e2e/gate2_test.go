@@ -606,15 +606,14 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 				return n
 			}
 			before := fetches()
-			for _, spec := range []map[string]any{
-				g2Req(credEcho, "TRACE", "/trace/cred-echo", ph),
-				g2Req(credEcho, "trace", "/trace/cred-echo-lower", ph),
-			} {
-				m := spec["method"].(string)
-				g2Decided(t, since, credEcho, m, spec["target"].(string), map[string]string{"decision": "deny", "reason": "route_not_matched",
-					"verdict": "Inspect", "rule.index": "10", "credential.type": ""}, func() {
-					denied(t, g2HTTP(t, spec), "route_not_matched")
-				})
+			g2Decided(t, since, credEcho, "TRACE", "/trace/cred-echo", map[string]string{"decision": "deny", "reason": "route_not_matched",
+				"verdict": "Inspect", "rule.index": "10", "credential.type": ""}, func() {
+				denied(t, g2HTTP(t, g2Req(credEcho, "TRACE", "/trace/cred-echo", ph)), "route_not_matched")
+			})
+			// Envoy's codec refuses a lower-case method itself (400); the
+			// gateway would refuse it too (unit tests).
+			if r := g2HTTP(t, g2Req(credEcho, "trace", "/trace/cred-echo-lower", ph)); r.Status != 400 && r.Status != 403 {
+				t.Errorf("lower-case trace: %s", r)
 			}
 			r := g2HTTP(t, g2Req(credEcho, "CONNECT", echo+":443", ph))
 			if r.Status != 403 || len(g2Leaks(r.raw)) != 0 {
