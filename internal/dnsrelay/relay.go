@@ -479,6 +479,9 @@ func (s *server) handle(raw []byte, transport string) []byte {
 
 	ev.Decision, ev.Reason = "allow", ReasonNameCovered
 	ev.setRule(d.Rule, false)
+	if d.Audit {
+		ev.Mode = "Audit"
+	}
 	resp, rcode, err := s.forward(qr, transport)
 	if err != nil {
 		s.log.Warn("dns relay: no valid upstream answer", "qname", ev.DNS.QName, "err", err)

@@ -169,6 +169,10 @@ type Request struct {
 //   - ReasonNoMatchingRoute: no route matched the method and path. A method
 //     outside the supported set never matches.
 //
+// On a slot decided by Audit rules (see the package doc), those two
+// denials are allowed instead: Verdict Inspect, the same Reason, Audit and
+// WouldDeny set. Every other denial stands in Audit too.
+//
 // A destination whose slot is Passthrough is denied with
 // ReasonNoMatchingRule: no rule lets a request to it be inspected. Rule is
 // the matching rule on allow, and the first rule of the slot (in policy and
@@ -190,23 +194,31 @@ func (p *Policy) DecideRequest(r Request) Decision {
 			// This rule allows the request, so only its own credential
 			// applies (D20; D50 makes every rule of a slot agree anyway).
 			rule := a.rule
-			return Decision{Verdict: Inspect, Reason: ReasonAllowed, Rule: &rule, Credential: a.cred}
+			return Decision{Verdict: Inspect, Reason: ReasonAllowed, Rule: &rule, Credential: a.cred, Audit: s.isAudit}
 		}
 	}
 	first := s.alts[0].rule
+	deny := func(reason Reason, err error) Decision {
+		if s.isAudit {
+			// The slot's rules are all in Audit: allow, and say why it
+			// would have been denied.
+			return Decision{Verdict: Inspect, Reason: reason, Rule: &first, PathError: err, Audit: true, WouldDeny: true}
+		}
+		return Decision{Verdict: Deny, Reason: reason, Rule: &first, PathError: err}
+	}
 	path, err := pathmatch.Canonicalize(r.Path)
 	if err != nil {
-		return Decision{Verdict: Deny, Reason: ReasonPathNotCanonical, Rule: &first, PathError: err}
+		return deny(ReasonPathNotCanonical, err)
 	}
 	if m, ok := parseMethod(r.Method); ok {
 		for _, a := range s.alts {
 			for i := range a.routes.list {
 				if pattern, ok := a.routes.list[i].match(m, path); ok {
 					rule := a.rule
-					return Decision{Verdict: Inspect, Reason: ReasonAllowed, Rule: &rule, Pattern: pattern, Credential: a.cred}
+					return Decision{Verdict: Inspect, Reason: ReasonAllowed, Rule: &rule, Pattern: pattern, Credential: a.cred, Audit: s.isAudit}
 				}
 			}
 		}
 	}
-	return Decision{Verdict: Deny, Reason: ReasonNoMatchingRoute, Rule: &first}
+	return deny(ReasonNoMatchingRoute, nil)
 }

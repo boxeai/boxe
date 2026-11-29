@@ -62,14 +62,43 @@ func samplePolicy() *policy.Policy {
 	})
 }
 
+// auditSamplePolicy mixes Audit and Enforce slots: Audit exact names under
+// Enforce wildcards (shadowed), an Audit wildcard over an Enforce exact
+// name, an Audit "*" on its own port, and an Audit passthrough beside an
+// Enforce "*" (shadowed).
+func auditSamplePolicy() *policy.Policy {
+	a := egressPolicy("team", "audit",
+		passRule([]v1alpha1.Port{443}, "a.svc.example.com", "pinned2.example.com"),
+		httpsRule(nil, "*.pass.example.com", "*.audit.example.org"),
+		passRule([]v1alpha1.Port{9443}, "q.example.net"),
+		httpsRule([]v1alpha1.Port{7443}, "*"),
+	)
+	a.Spec.EnforcementMode = v1alpha1.EnforcementModeAudit
+	return policy.Compile([]*v1alpha1.EgressPolicy{
+		a,
+		egressPolicy("team", "enforce",
+			httpsRule(nil, "*.svc.example.com", "x.audit.example.org"),
+			passRule([]v1alpha1.Port{443}, "q.pass.example.com"),
+			passRule([]v1alpha1.Port{9443}, "*"),
+			httpsRule([]v1alpha1.Port{7443}, "e.example.com"),
+		),
+	})
+}
+
 func TestTableMatchesDecide(t *testing.T) {
-	p := samplePolicy()
+	for name, p := range map[string]*policy.Policy{"sample": samplePolicy(), "audit": auditSamplePolicy()} {
+		t.Run(name, func(t *testing.T) { tableMatchesDecide(t, p) })
+	}
+}
+
+func tableMatchesDecide(t *testing.T, p *policy.Policy) {
 	table := NewTable(p)
 	names := []string{
 		"api.example.com", "API.example.com", "api.example.com.", "a.svc.example.com", "x.svc.example.com",
 		"a.b.svc.example.com", "svc.example.com", "pinned.example.com", "q.pass.example.com", "plain.example.com",
 		"other.org", "1.2.3.4", "01.2.3.4", "1.2.3", "a..b", "-a.example.com", "a-.svc.example.com", "x", "123",
 		"a_b.svc.example.com", "ä.svc.example.com", "a.svc.example.com\x00", "",
+		"pinned2.example.com", "q.example.net", "x.audit.example.org", "y.audit.example.org", "e.example.com",
 	}
 	rng := rand.New(rand.NewPCG(1, 2))
 	alphabet := "ab1-.X_"
@@ -79,9 +108,9 @@ func TestTableMatchesDecide(t *testing.T) {
 		for range n {
 			b.WriteByte(alphabet[rng.IntN(len(alphabet))])
 		}
-		names = append(names, b.String(), b.String()+".svc.example.com", b.String()+".pass.example.com")
+		names = append(names, b.String(), b.String()+".svc.example.com", b.String()+".pass.example.com", b.String()+".audit.example.org")
 	}
-	for _, port := range []uint16{443, 8443, 9443, 80, 1} {
+	for _, port := range []uint16{443, 8443, 9443, 7443, 80, 1} {
 		for _, name := range names {
 			got := table.Lookup(name, port)
 			d := p.Decide(policy.Input{Leg: policy.LegTLS, Host: name, Port: port})
@@ -123,6 +152,14 @@ func TestTableKey(t *testing.T) {
 	f := NewTable(policy.Compile([]*v1alpha1.EgressPolicy{egressPolicy("team", "a", httpsRule(nil, "z.example.com"), httpRule("x.example.com"))}))
 	if e.Key == f.Key {
 		t.Fatalf("rule index not in the key")
+	}
+	// Switching a policy to Audit changes the key: connection events carry
+	// the mode.
+	g := egressPolicy("team", "a", httpsRule(nil, "z.example.com"))
+	h := egressPolicy("team", "a", httpsRule(nil, "z.example.com"))
+	h.Spec.EnforcementMode = v1alpha1.EnforcementModeAudit
+	if NewTable(policy.Compile([]*v1alpha1.EgressPolicy{g})).Key == NewTable(policy.Compile([]*v1alpha1.EgressPolicy{h})).Key {
+		t.Fatalf("mode not in the key")
 	}
 }
 

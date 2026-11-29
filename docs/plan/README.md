@@ -44,7 +44,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P2.2 | Routes in the policy | P2.1 | done |
 | P2.3 | Credential Provider contract and `k8s` provider | P1.G | done |
 | P2.4 | Header replacement | P2.2, P2.3 | todo |
-| P2.5 | Audit mode and rejected-policy status | P2.2 | todo |
+| P2.5 | Audit mode and rejected-policy status | P2.2 | done (D40–D45 decided) |
 | P2.6 | `boxectl` | P2.2 | todo |
 | P2.G | Phase 2 gate | P2.4–P2.6 | todo |
 | P3.1 | Sandbox Tokens and the issuer | P2.G | done (D28–D33 pending) |

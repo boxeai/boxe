@@ -213,6 +213,34 @@ func TestCredentialNotApplied(t *testing.T) {
 	}
 }
 
+// D43: an Audit policy's would-deny request (a route miss) is forwarded,
+// but no credential is fetched or injected; a request its route matches is
+// injected as in Enforce.
+func TestCredentialAuditWouldDeny(t *testing.T) {
+	for _, path := range []string{"/v1/admin", "/v1/x/%2e%2e/messages"} {
+		h := newCredHarness(t)
+		h.w.policies.policies[0].Spec.EnforcementMode = v1alpha1.EnforcementModeAudit
+		withAPIRoutes(messagesRoute)(h.w)
+		resp := h.srv.handle(context.Background(), requestAttrs(ChainMITM, "api.example.com", "443"), hdrs("POST", "api.example.com", path))
+		if resp.GetImmediateResponse() != nil {
+			t.Fatalf("%s: refused in Audit: %v", path, resp)
+		}
+		if len(setHeaders(resp)) != 0 || len(h.creds.calls) != 0 {
+			t.Fatalf("%s: would-deny request got a credential: sets %v, calls %+v", path, setHeaders(resp), h.creds.calls)
+		}
+		evs := h.events(t)
+		expectFields(t, evs[0], map[string]any{"decision": "allow", "would_deny": true, "mode": "Audit", "credential": nil})
+		h.noLeak(t, resp, evs)
+	}
+	h := newCredHarness(t)
+	h.w.policies.policies[0].Spec.EnforcementMode = v1alpha1.EnforcementModeAudit
+	withAPIRoutes(messagesRoute)(h.w)
+	resp := h.srv.handle(context.Background(), requestAttrs(ChainMITM, "api.example.com", "443"), hdrs("POST", "api.example.com", "/v1/messages"))
+	if sets := setHeaders(resp); len(sets) != 1 || string(sets[0].GetHeader().GetRawValue()) != "Bearer "+testSecret {
+		t.Fatalf("Audit, matched route: sets %v", sets)
+	}
+}
+
 func refusal(reason credproviderv1.FailureReason) error {
 	return credprovider.Refuse(reason, "refused for %s", "research/anthropic[api-key]").Status(
 		&credproviderv1.SecretKeyReference{Namespace: "research", Name: "anthropic", Key: "api-key"})

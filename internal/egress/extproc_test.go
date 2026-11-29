@@ -237,6 +237,26 @@ func withAPIRoutes(routes ...v1alpha1.Route) func(*world) {
 	}
 }
 
+// inAudit puts the world's policy in Audit, after setup.
+func inAudit(setup func(*world)) func(*world) {
+	return func(w *world) {
+		if setup != nil {
+			setup(w)
+		}
+		w.policies.policies[0].Spec.EnforcementMode = v1alpha1.EnforcementModeAudit
+	}
+}
+
+// withEnforce adds an Enforce policy selecting the Sandbox, after setup.
+func withEnforce(setup func(*world), rules ...v1alpha1.EgressRule) func(*world) {
+	return func(w *world) {
+		setup(w)
+		p := egressPolicy("research", "zz-enforce", rules...)
+		p.Spec.SandboxSelector = metav1.LabelSelector{}
+		w.policies.policies = append(w.policies.policies, p)
+	}
+}
+
 func TestRequests(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -318,6 +338,32 @@ func TestRequests(t *testing.T) {
 			setup: func(w *world) {
 				w.policies.policies[0].Spec.Rules[2].HTTP.Routes = []v1alpha1.Route{{Methods: []v1alpha1.Method{"POST"}}}
 			}, allowed: true, reason: "rule_matched"},
+		// Audit (P2.5).
+		{name: "audit: route matched", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("POST", "api.example.com", "/v1/messages"),
+			setup: inAudit(withAPIRoutes(messagesRoute)), allowed: true, reason: "rule_matched",
+			fields: map[string]any{"mode": "Audit", "would_deny": nil, "verdict": "Inspect", "rule.index": 0}},
+		{name: "audit: route miss is allowed and would deny", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("POST", "api.example.com", "/v1/admin"),
+			setup: inAudit(withAPIRoutes(messagesRoute)), allowed: true, reason: "route_not_matched",
+			fields: map[string]any{"mode": "Audit", "would_deny": true, "verdict": "Inspect", "policy.name": "coding", "rule.index": 0, "rule.host": "api.example.com"}},
+		{name: "audit: non-canonical path is allowed and would deny", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("POST", "api.example.com", "/v1/%2e%2e/messages"),
+			setup: inAudit(withAPIRoutes(messagesRoute)), allowed: true, reason: "path_not_canonical",
+			fields: map[string]any{"mode": "Audit", "would_deny": true}},
+		{name: "audit: routes: [] would deny", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("GET", "plain.example.com", "/p"),
+			setup: inAudit(func(w *world) { w.policies.policies[0].Spec.Rules[2].HTTP.Routes = []v1alpha1.Route{} }), allowed: true, reason: "route_not_matched",
+			fields: map[string]any{"mode": "Audit", "would_deny": true, "rule.type": "http"}},
+		{name: "audit: unnamed host stays denied", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("GET", "other.example.com", "/"),
+			setup: inAudit(nil), reason: "not_covered", fields: map[string]any{"mode": "Enforce", "would_deny": nil}},
+		{name: "audit: Host differs from the server name stays denied", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("GET", "plain.example.com", "/"),
+			setup: inAudit(nil), reason: "host_sni_mismatch", fields: map[string]any{"would_deny": nil}},
+		{name: "audit: an Enforce policy on the host takes precedence", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("GET", "api.example.com", "/v1/messages"),
+			setup:  withEnforce(inAudit(nil), v1alpha1.EgressRule{HTTPS: &v1alpha1.HTTPSRule{Hosts: hosts("api.example.com"), Routes: []v1alpha1.Route{messagesRoute}}}),
+			reason: "route_not_matched", fields: map[string]any{"mode": "Enforce", "would_deny": nil, "policy.name": "zz-enforce"}},
+		{name: "audit: an Enforce wildcard takes precedence over an Audit exact name", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("GET", "api.example.com", "/"),
+			setup:  withEnforce(inAudit(nil), v1alpha1.EgressRule{HTTPS: &v1alpha1.HTTPSRule{Hosts: hosts("*.example.com"), Routes: []v1alpha1.Route{}}}),
+			reason: "route_not_matched", fields: map[string]any{"mode": "Enforce", "rule.host": "*.example.com"}},
+		{name: "audit: a rejected Audit policy denies", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("GET", "api.example.com", "/"),
+			setup:  withEnforce(inAudit(nil), passRule([]v1alpha1.Port{443}, "api.example.com")),
+			reason: "policy_rejected", fields: map[string]any{"policy.rejected": true, "would_deny": nil}},
 		{name: "no identity in filter state", attrs: func() map[string]string {
 			a := requestAttrs(ChainMITM, "api.example.com", "443")
 			delete(a, "filter_state['dev.boxe.identity']")

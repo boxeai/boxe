@@ -175,3 +175,25 @@ metadata: {name: cred-nokey, namespace: boxe-e2e-creds}
 spec:
   selector: {app: cred-origin}
   ports: [{name: https, port: 443, targetPort: 8443}]
+---
+# An Audit policy (P2.5, D43): a route miss on its credential host is
+# forwarded as a would-deny, with nothing injected.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: cr-audit, namespace: boxe-e2e-creds}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: creds-e2e}}
+  enforcementMode: Audit
+  rules:
+  - https:
+      hosts: [cred-audit.boxe-e2e-creds.svc.cluster.local]
+      routes: [{methods: [GET], paths: [/ok/**]}]
+      credential:
+        header: {name: Authorization, prefix: "Bearer ", secretRef: {name: cr-token, key: token}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: cred-audit, namespace: boxe-e2e-creds}
+spec:
+  selector: {app: cred-origin}
+  ports: [{name: https, port: 443, targetPort: 8443}]

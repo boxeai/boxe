@@ -17,6 +17,8 @@
 //     and a value with a trailing newline each get 403 with the provider's
 //     reason in the decision event, and are not forwarded; a repeated
 //     credential header too;
+//   - an Audit policy's would-deny request (a route miss) is forwarded with
+//     the Placeholder unchanged; its matched routes are injected (D43);
 //   - the provider down gives 503, and the request is not forwarded;
 //   - a rotated Secret is injected from the next request on, and a Secret
 //     whose label is removed stops being injected at once (no cache, D12);
@@ -239,7 +241,7 @@ func TestCredentials(t *testing.T) {
 		"badvalue":   hcRandom("boxe-e2e-badvalue-"),
 	}
 	var names []string
-	for _, s := range []string{"cred-origin", "cred-other", "cred-unlabelled", "cred-missing", "cred-badvalue", "cred-nokey"} {
+	for _, s := range []string{"cred-origin", "cred-other", "cred-unlabelled", "cred-missing", "cred-badvalue", "cred-nokey", "cred-audit"} {
 		names = append(names, hcHost(s))
 	}
 	pki := t.TempDir()
@@ -367,6 +369,25 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 				"verdict": "Inspect", "credential.injected": "false", "credential.failure": c.failure})
 		})
 	}
+
+	t.Run("Audit: a would-deny route miss is forwarded without the secret (D43)", func(t *testing.T) {
+		audit := hcHost("cred-audit")
+		r := hcProbe(t, "tls", audit, 443, "GET", "/miss/audit", "Authorization: Bearer placeholder-audit")
+		if r.Status != 200 {
+			t.Fatalf("response %s", r.raw)
+		}
+		seen := hcOrigin(t, "/miss/audit")
+		if len(seen) != 1 || strings.Join(seen[0].Headers["authorization"], "|") != "Bearer placeholder-audit" {
+			t.Fatalf("origin saw %+v, want the Placeholder unchanged", seen)
+		}
+		hcExpect(t, hcEvent(t, since, audit, "/miss/audit"), map[string]string{"decision": "allow", "would_deny": "true",
+			"mode": "Audit", "reason": "route_not_matched", "credential.type": ""})
+		r = hcProbe(t, "tls", audit, 443, "GET", "/ok/audit", "Authorization: Bearer placeholder-audit-ok")
+		seen = hcOrigin(t, "/ok/audit")
+		if r.Status != 200 || len(seen) != 1 || strings.Join(seen[0].Headers["authorization"], "|") != "Bearer "+secrets["token"] {
+			t.Fatalf("Audit, matched route: %s, origin saw %+v", r.raw, seen)
+		}
+	})
 
 	t.Run("a repeated credential header: 403, not forwarded", func(t *testing.T) {
 		r := hcProbe(t, "tls", origin, 443, "GET", "/ok/repeated", "Authorization: Bearer a", "Authorization: Bearer b")

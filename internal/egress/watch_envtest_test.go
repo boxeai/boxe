@@ -2,9 +2,11 @@ package egress
 
 import (
 	"bytes"
+
 	"context"
 	"errors"
 	"fmt"
+	"github.com/prometheus/client_golang/prometheus"
 	"log/slog"
 	"os"
 	"strconv"
@@ -13,15 +15,18 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/yaml"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/samueltorres/boxe/internal/policystatus"
 )
 
 // TestWatcherCRDSkewGuard runs the Watcher against a real kube-apiserver
@@ -34,7 +39,20 @@ func TestWatcherCRDSkewGuard(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a kube-apiserver")
 	}
-	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/crd"}, ErrorIfCRDPathMissing: true}
+	// agent-sandbox's Sandbox, schemaless: the Watcher reads its metadata
+	// only, and boxe-controller's PolicyState needs its cache synced.
+	sandboxCRD := &apiextensionsv1.CustomResourceDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: "sandboxes.agents.x-k8s.io"},
+		Spec: apiextensionsv1.CustomResourceDefinitionSpec{
+			Group: "agents.x-k8s.io", Scope: apiextensionsv1.NamespaceScoped,
+			Names: apiextensionsv1.CustomResourceDefinitionNames{Plural: "sandboxes", Singular: "sandbox", Kind: "Sandbox", ListKind: "SandboxList"},
+			Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{Name: "v1beta1", Served: true, Storage: true,
+				Schema: &apiextensionsv1.CustomResourceValidation{OpenAPIV3Schema: &apiextensionsv1.JSONSchemaProps{
+					Type: "object", XPreserveUnknownFields: ptrTrue()}}}},
+		},
+	}
+	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/crd"}, ErrorIfCRDPathMissing: true,
+		CRDs: []*apiextensionsv1.CustomResourceDefinition{sandboxCRD}}
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		dir, err := envtest.SetupEnvtestDefaultBinaryAssetsDirectory()
 		if err != nil {
@@ -112,7 +130,10 @@ spec:
 	}
 	unknown := func() (bool, string) {
 		d, err := decide()
-		return errors.Is(err, ErrPolicyUnknown) && w.PoliciesReady() != nil, fmt_(d, err)
+		// boxe-controller still sees the policies, and the skew.
+		st, serr := w.PolicyState()
+		return errors.Is(err, ErrPolicyUnknown) && w.PoliciesReady() != nil && serr == nil && st.SchemaErr != nil && len(st.Policies) == 1,
+			fmt.Sprintf("%s; state %v %v", fmt_(d, err), serr, st.SchemaErr)
 	}
 	waitFor("allowed under the current CRD", allowed)
 
@@ -220,6 +241,45 @@ spec:
 			strings.Contains(rej[0].Message, "futureField") && d.Verdict == policy.Deny && d.Reason == policy.ReasonPolicyRejected
 		return ok, fmt.Sprintf("%s, rejections %+v", fmt_(d, nil), rej)
 	})
+
+	// boxe-controller's status round over the same caches (P2.5): b is
+	// Invalid with the unknown field named, a is Accepted, and the
+	// conditions are written to the status subresource.
+	dc, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl := &policystatus.Controller{
+		Metrics: policystatus.NewMetrics(prometheus.NewRegistry()),
+		Log:     slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)),
+		Source: func() (policystatus.Input, error) {
+			st, err := w.PolicyState()
+			return policystatus.Input{SchemaErr: st.SchemaErr, Policies: st.Policies, Invalid: st.Invalid}, err
+		},
+		Patch: func(ctx context.Context, r policy.PolicyRef, patch []byte) error {
+			_, err := dc.Resource(policyGVR).Namespace(r.Namespace).Patch(ctx, r.Name, types.MergePatchType, patch, metav1.PatchOptions{}, "status")
+			return err
+		},
+	}
+	waitFor("conditions written", func() (bool, string) {
+		ctrl.Sync(ctx)
+		cond := func(name string) (string, string, string) {
+			u, err := dc.Resource(policyGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
+			if err != nil {
+				return "", "", err.Error()
+			}
+			conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
+			if len(conds) != 1 {
+				return "", "", fmt.Sprint(conds)
+			}
+			c := conds[0].(map[string]any)
+			return fmt.Sprint(c["status"]), fmt.Sprint(c["reason"]), fmt.Sprint(c["message"])
+		}
+		as, ar, _ := cond("a")
+		bs, br, bm := cond("b")
+		return as == "True" && ar == "Accepted" && bs == "False" && br == "Invalid" && strings.Contains(bm, "futureField"),
+			fmt.Sprintf("a %s/%s, b %s/%s %s", as, ar, bs, br, bm)
+	})
 }
 
 func mustUnstructured(t *testing.T, manifest string) *unstructured.Unstructured {
@@ -237,3 +297,5 @@ func fmt_(d policy.Decision, err error) string {
 	}
 	return d.Verdict.String() + "/" + string(d.Reason)
 }
+
+func ptrTrue() *bool { b := true; return &b }

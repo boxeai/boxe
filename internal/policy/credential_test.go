@@ -81,6 +81,23 @@ func TestCredentialOnAllowedRequests(t *testing.T) {
 	}
 }
 
+// D43: a would-deny decision of an Audit policy carries no credential.
+func TestCredentialAuditWouldDeny(t *testing.T) {
+	p := pol("audit", withCred(withRoutes(httpsRule("api.example.com"), rt("POST", "/v1/messages")), "x-api-key", "", "s", "k"))
+	p.Spec.EnforcementMode = v1alpha1.EnforcementModeAudit
+	c := Compile([]*v1alpha1.EgressPolicy{p})
+	mustAccept(t, c)
+	for _, path := range []string{"/v1/other", "/v1/%2e%2e/x"} {
+		d := c.DecideRequest(req(tls("api.example.com", 443), "POST", path))
+		if !d.WouldDeny || d.Credential != nil {
+			t.Errorf("%s: would-deny %v credential %v", path, d.WouldDeny, d.Credential)
+		}
+	}
+	if d := c.DecideRequest(req(tls("api.example.com", 443), "POST", "/v1/messages")); d.WouldDeny || d.Credential == nil {
+		t.Errorf("matched route in Audit: would-deny %v credential %v", d.WouldDeny, d.Credential)
+	}
+}
+
 func TestCredentialPassthroughNeverCarries(t *testing.T) {
 	p := Compile([]*v1alpha1.EgressPolicy{pol("a",
 		withCred(httpsRule("api.example.com"), "x-api-key", "", "s", "k"),
