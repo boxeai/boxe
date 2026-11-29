@@ -61,22 +61,24 @@ Since a token cannot be revoked (sandbox-token.md), step 4 is what stops a token
 
 In this order; the first failure decides and nothing after it runs. Every refusal is answered by the gateway itself: **no node is contacted**.
 
-| # | Check | Refusal |
+| # | Check | Refusal (the Caller sees) |
 |---|---|---|
 | 1 | A method other than `CONNECT`, exactly one `:authority` | `400`, `request_malformed` |
 | 2 | `:authority`'s host equals the SNI | `421`, `host_sni_mismatch` |
 | 3 | The Caller, above. Before anything about the target is looked up, so an unauthenticated Caller learns nothing about which Sandboxes or ports exist | `401` (`caller_unauthenticated`, `caller_ambiguous`, `certificate_invalid`, `token_invalid`, `token_expired`, `token_wrong_audience`), `503` (`token_keys_unavailable`), `403` (`caller_sandbox_*`) |
-| 4 | The hostname parses | `404`, `host_unknown` |
+| 4 | The hostname parses. By its syntax and the configured domain alone (`ingress.ParseHost`, a pure function): no cache is read | `404`, `host_unknown` |
 | 5 | The Pod, Sandbox and Node caches are synced and their watches not failing | `503`, `identity_state_unknown` |
-| 6 | The hostname resolves to one live pod whose binding is `Claimed` (claimed form) or `Direct` (direct form) with that identity name. Unclaimed and Ambiguous targets are refused here, before any policy is read (D8) | `403`: `sandbox_not_found`, `sandbox_not_claimed`, `binding_ambiguous`, `pod_not_active` |
-| 7 | The IngressPolicy cache is synced and its watch not failing | `503`, `policy_unknown` |
-| 8 | `ingresspolicy.Decide` allows the Caller on the port, with the target's selection labels and creator stamp | `403`: `no_ingress_policy`, `caller_not_allowed`, `ingress_policy_invalid` |
+| 6 | The IngressPolicy cache is synced and its watch not failing. Before the target is looked up (D66), so a `503` never depends on whether the target exists | `503`, `policy_unknown` |
+| 7 | The hostname resolves to one live pod whose binding is `Claimed` (claimed form) or `Direct` (direct form) with that identity name. Unclaimed and Ambiguous targets are refused here, before any policy is read (D8) | `403`, `not_allowed` (event: `sandbox_not_found`, `sandbox_not_claimed`, `binding_ambiguous`, `pod_not_active`) |
+| 8 | `ingresspolicy.Decide` allows the Caller on the port, with the target's selection labels and creator stamp | `403`, `not_allowed` (event: `no_ingress_policy`, `caller_not_allowed`, `ingress_policy_invalid`) |
 | 9 | The port is a TCP `containerPort` of the target pod's containers (`sandboxport.Exposes`, the function `boxe-node` uses, D26). After the decision, so it tells nothing to a Caller the rules do not admit; a port a rule names but the template does not declare is refused | `403`, `port_not_exposed` |
 | 10 | The pod's node has an IPv4 `InternalIP` | `503`, `sandbox_unreachable` |
 
+**One answer before admission (D66).** For a well-formed hostname and an authenticated Caller, every refusal at steps 7 and 8 is the same response, byte for byte apart from `x-request-id`: `403`, `boxe-deny-reason: not_allowed`, body `not_allowed` and a newline. Whether the Sandbox exists, has an identity, or has a policy, and whether that policy is invalid or simply does not admit the Caller, cannot be told apart on the wire. The decision event, the log line and the metrics keep the precise reason. Each of these paths reads only the in-memory caches (none does I/O another does not), and none is delayed artificially. Only a Caller admitted on the port (step 8 passed) learns `port_not_exposed` or `sandbox_unreachable` (D62).
+
 Then the request is forwarded: one HTTP/2 CONNECT to `boxe-node:9444` on that node ([ingress delivery](ingress-delivery.md)), carrying this one request as HTTP/1.1 to the Guest's port. If the node refuses the CONNECT or cannot be reached, the Caller gets `502`, `delivery_failed` (the node's own decision event says why; the gateway does not retry).
 
-Refusals carry `boxe-deny-reason: <reason>` and a body of the reason and a newline. Every response, refusals included, carries `x-request-id`: the gateway's request ID, also in the decision event. If the `ext_proc` is unreachable Envoy answers `503` (`extproc_unavailable` in its own event).
+Refusals carry `boxe-deny-reason: <reason>` and a body of the reason and a newline, where the reason is the wire reason of the table above (`not_allowed` for steps 7 and 8; the event's reason otherwise). Every response, refusals included, carries `x-request-id`: the gateway's request ID, also in the decision event. If the `ext_proc` is unreachable Envoy answers `503` (`extproc_unavailable` in its own event).
 
 ## What the Guest receives
 

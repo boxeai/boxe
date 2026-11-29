@@ -1,14 +1,18 @@
 package ingress
 
 import (
+	"bytes"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
 
 	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
+	"google.golang.org/protobuf/proto"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
@@ -112,17 +116,27 @@ func (h *harness) handle(r req) *extprocv3.ProcessingResponse {
 	return h.s.Handle(r.attrs, r.hdrs)
 }
 
-// refused asserts an immediate refusal with reason and exactly one deny
-// event carrying it.
+// refused asserts an immediate refusal with reason's wire form (D66) and
+// exactly one deny event carrying the precise reason.
 func (h *harness) refused(r req, reason Reason) map[string]any {
+	h.t.Helper()
+	ev, _ := h.refusedResponse(r, reason)
+	return ev
+}
+
+// refusedResponse is refused, also returning the immediate response.
+func (h *harness) refusedResponse(r req, reason Reason) (map[string]any, *extprocv3.ImmediateResponse) {
 	h.t.Helper()
 	resp := h.handle(r)
 	im := resp.GetImmediateResponse()
 	if im == nil {
 		h.t.Fatalf("want refusal %s, got %v", reason, resp)
 	}
-	if got := string(im.GetHeaders().GetSetHeaders()[0].GetHeader().GetRawValue()); got != string(reason) {
-		h.t.Fatalf("refused with %s, want %s", got, reason)
+	if got := string(im.GetHeaders().GetSetHeaders()[0].GetHeader().GetRawValue()); got != WireReason(reason) {
+		h.t.Fatalf("refused with %s, want %s (%s)", got, WireReason(reason), reason)
+	}
+	if got := string(im.GetBody()); got != WireReason(reason)+"\n" {
+		h.t.Fatalf("body %q for %s", got, reason)
 	}
 	if int(im.GetStatus().GetCode()) != Status(reason) {
 		h.t.Fatalf("status %d for %s", im.GetStatus().GetCode(), reason)
@@ -135,7 +149,7 @@ func (h *harness) refused(r req, reason Reason) map[string]any {
 		evs[0]["component"] != "ingress-gateway" {
 		h.t.Fatalf("events %v, want one deny %s", evs, reason)
 	}
-	return evs[0]
+	return evs[0], im
 }
 
 // allowed asserts an allow and returns the header mutation and metadata.
@@ -394,5 +408,143 @@ func TestDeliveryLogEmitsAllowWithDeliveryID(t *testing.T) {
 	l.Line([]byte(`{"src":"extproc_unavailable"}`))
 	if evs := h.out.events(t); len(evs) != 0 {
 		t.Fatalf("events %v", evs)
+	}
+}
+
+// countingCluster counts every read of the watch caches.
+type countingCluster struct {
+	Cluster
+	n int
+}
+
+func (c *countingCluster) Ready() error { c.n++; return c.Cluster.Ready() }
+func (c *countingCluster) Pod(ns, name string) *corev1.Pod {
+	c.n++
+	return c.Cluster.Pod(ns, name)
+}
+func (c *countingCluster) PodsByClaimName(ns, claim string) []*corev1.Pod {
+	c.n++
+	return c.Cluster.PodsByClaimName(ns, claim)
+}
+func (c *countingCluster) Sandbox(ns, name string) *metav1.ObjectMeta {
+	c.n++
+	return c.Cluster.Sandbox(ns, name)
+}
+func (c *countingCluster) NodeAddress(name string) (netip.Addr, bool) {
+	c.n++
+	return c.Cluster.NodeAddress(name)
+}
+
+type countingPolicies struct {
+	inner Policies
+	n     int
+}
+
+func (p *countingPolicies) PoliciesReady() error { p.n++; return p.inner.PoliciesReady() }
+func (p *countingPolicies) Policies(ns string) []*v1alpha1.IngressPolicy {
+	p.n++
+	return p.inner.Policies(ns)
+}
+
+// D66: host_unknown depends on the hostname's syntax alone. ParseHost is a
+// pure function of the name and the domain; a refused hostname reads no
+// cache, and the same name refuses the same with every cache down or empty.
+func TestHostUnknownReadsNoClusterState(t *testing.T) {
+	h := newHarness(t)
+	cc, cp := &countingCluster{Cluster: h.c}, &countingPolicies{inner: h.pol}
+	h.s.Cluster, h.s.Policies = cc, cp
+	for _, host := range []string{"example.com", "8080-alice-1.research.other.internal", "08080-alice-1.research.sandboxes.internal",
+		"8080-alice-1.x.y.research.sandboxes.internal", "alice-1.research.sandboxes.internal"} {
+		h.refused(h.asService(h.request(host), runnerID), ReasonHostUnknown)
+	}
+	if cc.n != 0 || cp.n != 0 {
+		t.Fatalf("host_unknown read the caches: cluster %d, policies %d", cc.n, cp.n)
+	}
+	h.c.ready, h.pol.ready = errFake, errFake
+	h.c.pods, h.pol.list = nil, nil
+	h.refused(h.asService(h.request("example.com"), runnerID), ReasonHostUnknown)
+	if _, err := ParseHost(webHost, domain); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// D66: every refusal between authentication and admission is the same
+// response on the wire; the event keeps the precise reason.
+func TestPreAdmissionRefusalsIdentical(t *testing.T) {
+	h := newHarness(t)
+	h.c.add("pool-abcde", "sbx-w", "", "", "pool", map[string]string{"boxe.dev/profile": "coding"}, 8080)
+	p := h.c.add("odd", "sbx-o", "", "", "", nil, 8080)
+	p.Annotations["agents.x-k8s.io/claim-name"] = "odd-claim"
+	h.c.add("gone", "sbx-g", "gone-1", "claim-g", "", map[string]string{"boxe.dev/profile": "coding"}, 8080)
+	h.c.pods[teamNS+"/gone"].DeletionTimestamp = &metav1.Time{Time: h.now}
+	h.c.add("plain", "sbx-p", "plain-1", "claim-p", "", map[string]string{"boxe.dev/profile": "plain"}, 8080)
+	h.c.add("broken", "sbx-x", "broken-1", "claim-x", "", map[string]string{"boxe.dev/profile": "broken"}, 8080)
+	h.pol.list = append(h.pol.list, &v1alpha1.IngressPolicy{
+		ObjectMeta: metav1.ObjectMeta{Namespace: teamNS, Name: "broken"},
+		Spec: v1alpha1.IngressPolicySpec{
+			SandboxSelector: v1alpha1.SandboxLabelSelector{MatchLabels: map[string]string{"boxe.dev/profile": "broken"}},
+			Rules:           []v1alpha1.IngressRule{{Ports: []v1alpha1.Port{8080}}},
+		},
+	})
+	svc := func(host string) req { return h.asService(h.request(host), runnerID) }
+	cases := []struct {
+		host   string
+		reason Reason
+	}{
+		{"8080-nobody.research.sandboxes.internal", ReasonSandboxNotFound},
+		{"8080-pool-abcde.direct.research.sandboxes.internal", ReasonSandboxNotClaimed},
+		{"8080-odd-claim.research.sandboxes.internal", ReasonBindingAmbiguous},
+		{"8080-gone-1.research.sandboxes.internal", ReasonPodNotActive},
+		{"8080-plain-1.research.sandboxes.internal", ReasonNoIngressPolicy},
+		{"9000-alice-1.research.sandboxes.internal", ReasonCallerNotAllowed},
+		{"8080-broken-1.research.sandboxes.internal", ReasonIngressPolicyInvalid},
+	}
+	var want []byte
+	for _, c := range cases {
+		ev, im := h.refusedResponse(svc(c.host), c.reason)
+		if ev["reason"] != string(c.reason) {
+			t.Fatalf("%s: event reason %v", c.host, ev["reason"])
+		}
+		if im.GetStatus().GetCode() != 403 || WireReason(c.reason) != WireNotAllowed {
+			t.Fatalf("%s: %v", c.host, im)
+		}
+		b, err := proto.MarshalOptions{Deterministic: true}.Marshal(im)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want == nil {
+			want = b
+		} else if !bytes.Equal(b, want) {
+			t.Fatalf("%s (%s): response differs from %s's", c.host, c.reason, cases[0].reason)
+		}
+	}
+	if len(notAllowed) != len(cases) {
+		t.Fatalf("%d not_allowed reasons, %d tested", len(notAllowed), len(cases))
+	}
+	// After admission, the reasons stay distinct (D62).
+	for _, r := range []Reason{ReasonPortNotExposed, ReasonSandboxUnreachable, ReasonPolicyUnknown, ReasonIdentityStateUnknown, ReasonHostUnknown} {
+		if WireReason(r) != string(r) {
+			t.Fatalf("%s sent as %s", r, WireReason(r))
+		}
+	}
+}
+
+// D66: with the policy cache down, an existing and a missing target get the
+// same 503.
+func TestPolicyUnknownIndependentOfTarget(t *testing.T) {
+	h := newHarness(t)
+	h.pol.ready = errFake
+	svc := func(host string) req { return h.asService(h.request(host), runnerID) }
+	_, a := h.refusedResponse(svc(webHost), ReasonPolicyUnknown)
+	_, b := h.refusedResponse(svc("8080-nobody.research.sandboxes.internal"), ReasonPolicyUnknown)
+	if a.GetStatus().GetCode() != 503 || !proto.Equal(a, b) {
+		t.Fatalf("existing %v, missing %v", a, b)
+	}
+	// And the identity caches down: the same for both, too.
+	h.c.ready = errFake
+	_, a = h.refusedResponse(svc(webHost), ReasonIdentityStateUnknown)
+	_, b = h.refusedResponse(svc("8080-nobody.research.sandboxes.internal"), ReasonIdentityStateUnknown)
+	if !proto.Equal(a, b) {
+		t.Fatalf("existing %v, missing %v", a, b)
 	}
 }
