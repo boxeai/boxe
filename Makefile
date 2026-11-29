@@ -63,12 +63,18 @@ sandbox-base-image:
 # tree whose settings differ from the cluster's (P5.10 added
 # sandboxRuntimeClasses) replaces it: delete and create, the ConfigMap only
 # (the selector keeps the namespace out). While it is missing the
-# boxe-sandbox-pod policy refuses every pod, so this is one command.
+# boxe-sandbox-pod policy refuses every pod, so this is one command. A
+# kubelet keeps its copy of an immutable ConfigMap while a pod on its node
+# references it, so a pod started after the replace could still get the old
+# copy ("couldn't find key"): the kind nodes' kubelets are restarted, which
+# drops the cache and leaves running pods alone.
 SETTINGS := deploy/boxe/namespace.yaml
 SETTINGS_CM := -l app.kubernetes.io/part-of=boxe
 APPLY_SETTINGS = kubectl --context $(CTX) apply -f $(SETTINGS) 2>/dev/null || \
 	{ kubectl create --dry-run=client -o yaml -f $(SETTINGS) $(SETTINGS_CM) | kubectl --context $(CTX) replace --force -f - && \
-	  kubectl --context $(CTX) apply -f $(SETTINGS); }
+	  kubectl --context $(CTX) apply -f $(SETTINGS) && \
+	  eval "$$(hack/env.sh)" && for n in $$(kind get nodes --name boxe); do docker exec $$n systemctl restart kubelet; done && \
+	  kubectl --context $(CTX) wait --for=condition=Ready node --all --timeout=180s; }
 
 # Install order (D80, P5.7): the CRDs, then the schema sentinels, then the
 # rest. boxe-egress denies all egress, and boxe-ingress refuses all ingress,

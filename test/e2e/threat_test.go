@@ -225,7 +225,7 @@ func TestThreatMatrix(t *testing.T) {
 		if err == nil || !strings.Contains(out, paDenied) || !strings.Contains(out, want) {
 			t.Errorf("admission did not refuse tm-a's pod with %q: %v %s", want, err, out)
 		}
-		paBypass(t)
+		paBypass(t, tmNS)
 	}
 	if out, err := g4Kubectl(manifests, "apply", "-f", "-"); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)

@@ -131,10 +131,10 @@ func paRequireInstalled(t *testing.T) {
 // runs that show the layers under admission. The cleanup that puts it back
 // is registered before the binding is deleted, and waits until a runc
 // Sandbox pod is refused again.
-func paBypass(t *testing.T) {
+func paBypass(t *testing.T, ns string) {
 	t.Helper()
 	paRequireInstalled(t)
-	probe := paSandboxPod(t, paSandbox("pa-bypass-probe", paExecProbe, "      runtimeClassName: kata-qemu\n", ""), "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08")
+	probe := strings.Replace(paSandboxPod(t, paSandbox("pa-bypass-probe", paExecProbe, "      runtimeClassName: kata-qemu\n", ""), "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08"), "namespace: "+paNS, "namespace: "+ns, 1)
 	t.Cleanup(func() {
 		if out, err := g4Kubectl("", "apply", "-f", filepath.Join(dlRoot, "deploy/boxe/boxe-sandbox-pod.yaml")); err != nil {
 			t.Errorf("RESTORE FAILED: re-apply deploy/boxe/boxe-sandbox-pod.yaml by hand: %v\n%s", err, out)

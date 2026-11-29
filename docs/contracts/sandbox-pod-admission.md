@@ -36,7 +36,7 @@ Each refusal is `Forbidden` and names the policy, `ValidatingAdmissionPolicy 'bo
 | `hostNetwork`, `hostPID` and `hostIPC` are false | `a Sandbox pod may not share the node's namespaces (boxe-node does not confine a host-network pod): <fields>` |
 | No `hostPath` volume | `a Sandbox pod may not mount hostPath volumes (the node's files in the Guest): <volumes>` |
 
-agent-sandbox reports the refusal on the Sandbox (its status or Events), and the Sandbox gets no pod.
+agent-sandbox (v1.0.12) reports the refusal on the Sandbox as condition `Ready=False`, reason `ReconcilerError`, with message `Error seen: pods "<name>" is forbidden: ValidatingAdmissionPolicy 'boxe-sandbox-pod' …`, and the Sandbox gets no pod.
 
 Not checked, on purpose: `privileged` (granted inside the VM only, [section 9](../architecture.md#9-running-anything-in-the-guest)); `hostPort` (it opens a node port into the pod, which boxe-node's rules on the pod's interface still decide); ephemeral containers (they cannot have probes or hooks).
 
