@@ -417,7 +417,7 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 		if p := gwProbeRun(t, "--cert=/work/recreate-old"); p.ConnectStatus != 200 {
 			t.Fatalf("before deletion: %+v", p)
 		}
-		gwKubectl(t, "-n", gwNS, "delete", "sandbox", "gw-recreate", "--wait=true")
+		gwKubectl(t, "-n", gwNS, "delete", "sandboxes.agents.x-k8s.io", "gw-recreate", "--wait=true")
 		gwEventually(t, 2*time.Minute, "pod gw-recreate gone", func() (bool, string) {
 			out, err := gwKubectlTry("-n", gwNS, "get", "pod", "gw-recreate")
 			return err != nil, out

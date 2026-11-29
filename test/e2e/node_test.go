@@ -511,7 +511,7 @@ func TestNodeAgent(t *testing.T) {
 		if listening() == "" {
 			t.Fatalf("listeners on %v not open", ports)
 		}
-		e.mustKubectl("-n", ns, "delete", "sandbox", "sbx-a", "--wait=false")
+		e.mustKubectl("-n", ns, "delete", "sandboxes.agents.x-k8s.io", "sbx-a", "--wait=false")
 		eventually(t, "rules for "+sbxIface+" removed", time.Minute, func() (bool, string) {
 			tb := e.table()
 			return !strings.Contains(tb, `"`+sbxIface+`"`) && !strings.Contains(tb, sbxUID), tb

@@ -152,7 +152,7 @@ func TestIngressDelivery(t *testing.T) {
 
 	target := func(n, name string, port int) idlTarget {
 		return idlTarget{node: n, namespace: idlNS, name: name, port: port,
-			sandboxUID: e.jsonpath("sandbox", name, idlNS, "{.metadata.uid}"),
+			sandboxUID: e.jsonpath("sandboxes.agents.x-k8s.io", name, idlNS, "{.metadata.uid}"),
 			podUID:     e.jsonpath("pod", name, idlNS, "{.metadata.uid}")}
 	}
 	a := target(node, "idl-a", 8080)
@@ -284,7 +284,7 @@ func TestIngressDelivery(t *testing.T) {
 	})
 
 	t.Run("deleted-sandbox-refused", func(t *testing.T) {
-		e.mustKubectl("-n", idlNS, "delete", "sandbox", "idl-far", "--wait=false")
+		e.mustKubectl("-n", idlNS, "delete", "sandboxes.agents.x-k8s.io", "idl-far", "--wait=false")
 		eventually(t, "delivery to the deleted Sandbox refused", 90*time.Second, func() (bool, string) {
 			r := idlProbe(t, e, idlClient, agentNS, "pod", far, get)
 			if r.Handshake == "ok" && r.Status >= 400 && !strings.Contains(r.Body, marker) {

@@ -18,7 +18,7 @@ All three must compute the same result from the same objects. The algorithm belo
 | Pod | `v1` `Pod` | `metadata.namespace`, `.name`, `.uid`, `.labels`, `.annotations`, `.ownerReferences`, `.deletionTimestamp`; `spec.nodeName`; `status.phase`, `status.podIP` |
 | Sandbox | `agents.x-k8s.io/v1beta1` `Sandbox` | `metadata.namespace`, `.name`, `.uid`, `.ownerReferences` |
 
-`SandboxClaim` and `SandboxWarmPool` objects (`extensions.agents.x-k8s.io/v1beta1`) are not read: their names and UIDs come from the Sandbox's owner references. `SandboxTemplate` is not read.
+`SandboxClaim` and `SandboxWarmPool` objects (`extensions.agents.x-k8s.io/v1beta1`) are not read: their names and UIDs come from the Sandbox's owner references. `SandboxTemplate` is not read. In this contract "Sandbox" is the agent-sandbox Sandbox. Since P8.1 the agent-sandbox resources are named only in `internal/sandboxbinding` (`SandboxGVR`, `ClaimGVR`, `TemplateGVR`, `WarmPoolGVR`); every other package reaches them through it, and only the boxe Sandbox reconciler writes them (ADR 0008, D100).
 
 The agent-sandbox keys this contract relies on:
 

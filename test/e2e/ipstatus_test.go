@@ -228,12 +228,24 @@ func TestIngressPolicyStatus(t *testing.T) {
 		Hostnames []struct{ Host string } `json:"hostnames"`
 		Warnings  []string                `json:"warnings"`
 	}
-	code, out, _ := boxectl("sandbox", "get", ipsClaim, "-o", "json")
-	if code != 0 {
-		t.Fatalf("get: exit %d", code)
-	}
-	if err := json.Unmarshal([]byte(out), &s); err != nil {
-		t.Fatal(err)
+	// create wrote a boxe Sandbox (P8.1); get reads its status, once
+	// boxe-controller has written it with both policies.
+	var out string
+	deadline := time.Now().Add(time.Minute)
+	for {
+		var code int
+		code, out, _ = boxectl("sandbox", "get", ipsClaim, "-o", "json")
+		if code != 0 {
+			t.Fatalf("get: exit %d", code)
+		}
+		s.IngressPolicies = nil
+		if err := json.Unmarshal([]byte(out), &s); err != nil {
+			t.Fatal(err)
+		}
+		if len(s.IngressPolicies) == 2 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(2 * time.Second)
 	}
 	if want := "spiffe://" + td + "/ns/" + ipsNS + "/sandbox/" + ipsClaim; s.SPIFFEID != want || strings.Contains(out, "<trust-domain>") {
 		t.Errorf("SPIFFE ID %s, want %s", s.SPIFFEID, want)
@@ -256,7 +268,7 @@ func TestIngressPolicyStatus(t *testing.T) {
 			t.Errorf("settings warning: %s", w)
 		}
 	}
-	code, out, _ = boxectl("sandbox", "get", ipsClaim)
+	code, out, _ := boxectl("sandbox", "get", ipsClaim)
 	if code != 0 || strings.Contains(out, "(computed)") || !strings.Contains(out, "SPIFFE ID:    spiffe://"+td+"/ns/"+ipsNS+"/sandbox/"+ipsClaim) {
 		t.Errorf("get (text): exit %d", code)
 	}

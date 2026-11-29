@@ -170,7 +170,7 @@ func tunSandboxOf(t *testing.T, e *env, name string) tunSandbox {
 	t.Helper()
 	return tunSandbox{
 		name: name, podUID: e.jsonpath("pod", name, tunNS, "{.metadata.uid}"),
-		sandboxUID: e.jsonpath("sandbox", name, tunNS, "{.metadata.uid}"),
+		sandboxUID: e.jsonpath("sandboxes.agents.x-k8s.io", name, tunNS, "{.metadata.uid}"),
 		spiffeID:   "spiffe://boxe.local/ns/" + tunNS + "/direct/" + name,
 	}
 }

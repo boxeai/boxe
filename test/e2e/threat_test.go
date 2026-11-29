@@ -240,7 +240,7 @@ func TestThreatMatrix(t *testing.T) {
 	for _, p := range []string{"tm-listen", "tm-node-worker2", "tm-upstream"} {
 		e.waitPodReady(tmNS, p, 3*time.Minute)
 	}
-	a := g4Guest{name: "tm-a", pod: "tm-a", podUID: tmGet("pod", "tm-a", "{.metadata.uid}"), sbxUID: tmGet("sandbox", "tm-a", "{.metadata.uid}"),
+	a := g4Guest{name: "tm-a", pod: "tm-a", podUID: tmGet("pod", "tm-a", "{.metadata.uid}"), sbxUID: tmGet("sandboxes.agents.x-k8s.io", "tm-a", "{.metadata.uid}"),
 		ip: tmGet("pod", "tm-a", "{.status.podIP}"), node: tmGet("pod", "tm-a", "{.spec.nodeName}"),
 		spiffe: "spiffe://boxe.local/ns/" + tmNS + "/direct/tm-a"}
 	if a.node != tmNode {

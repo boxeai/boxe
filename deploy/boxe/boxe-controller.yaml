@@ -1,6 +1,14 @@
 # boxe-controller: writes each EgressPolicy's Accepted condition (P2.5) and
-# each IngressPolicy's (P5.6). See cmd/boxe-controller, internal/policystatus
-# and internal/ingressstatus.
+# each IngressPolicy's (P5.6), and reconciles each boxe Sandbox into a
+# SandboxClaim (P8.1). See cmd/boxe-controller, internal/policystatus,
+# internal/ingressstatus and internal/sandboxreconcile.
+#
+# The Sandbox reconciler (D105) creates claims as itself, copying the boxe
+# Sandbox's creator stamp: the boxe-creator-claim admission policy lets this
+# service account, and no other, write a creator other than its own, and
+# only on a claim controlled by the same-named boxe Sandbox. It has no
+# impersonate rule (TestBoxeControllerCannotImpersonate): it can only ever
+# act as itself.
 #
 # It reads what boxe-egress reads (Pods and Sandboxes, metadata only;
 # EgressPolicies; the EgressPolicy CRD, by name), IngressPolicies and the
@@ -24,7 +32,30 @@ rules:
   verbs: [list, watch]
 - apiGroups: [agents.x-k8s.io]
   resources: [sandboxes]
-  verbs: [list, watch]
+  verbs: [get, list, watch]
+# The boxe Sandbox reconciler (P8.1): it reads boxe Sandboxes and writes
+# their status; creates and deletes claims (never updates one: it never
+# adopts); reads templates, warm pools and the certificate records
+# (Events) a Sandbox's status reports. Setting blockOwnerDeletion on the
+# claim's ownerReference needs update on the owner's finalizers.
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [sandboxes]
+  verbs: [get, list, watch]
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [sandboxes/status]
+  verbs: [patch]
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [sandboxes/finalizers]
+  verbs: [update]
+- apiGroups: [extensions.agents.x-k8s.io]
+  resources: [sandboxclaims]
+  verbs: [create, get, list, watch, delete]
+- apiGroups: [extensions.agents.x-k8s.io]
+  resources: [sandboxtemplates, sandboxwarmpools]
+  verbs: [get, list]
+- apiGroups: [""]
+  resources: [events]
+  verbs: [list]
 - apiGroups: [boxe.samueltorres.github.io]
   resources: [egresspolicies]
   verbs: [list, watch]

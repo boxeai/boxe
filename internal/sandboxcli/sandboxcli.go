@@ -1,19 +1,22 @@
-// Package sandboxcli implements boxectl sandbox (ADR 0005, P5.5): creating,
-// inspecting, entering and deleting Sandboxes on the user's own kubeconfig.
+// Package sandboxcli implements boxectl sandbox (ADR 0005, P5.5; ADR 0008,
+// P8.1): creating, inspecting, entering and deleting Sandboxes on the user's
+// own kubeconfig.
 //
-// create writes an ordinary agent-sandbox SandboxClaim, as the user, from a
-// named SandboxTemplate, and waits until boxe has wired the Sandbox: bound to
-// a pod with an identity, and a Sandbox Certificate recorded by boxe-node
-// (internal/certrecord). get, list and create print the same summary: the
-// SPIFFE ID, the Egress and Ingress Policies that select the Sandbox with
-// their Accepted condition, ingress hostnames for its declared ports, and
-// warnings. The summary reports what the cluster's objects say; the
-// gateways and the node still enforce on their own.
+// create writes a boxe Sandbox (sandboxes.boxe.samueltorres.github.io), as
+// the user, naming a SandboxTemplate, and waits until boxe-controller reports
+// it wired: its claim bound to a pod with an identity, and a Sandbox
+// Certificate recorded by boxe-node (internal/certrecord). get, list and
+// create print the same summary: the SPIFFE ID, the Egress and Ingress
+// Policies that select the Sandbox with their Accepted condition, ingress
+// hostnames for its declared ports, and warnings. For a boxe Sandbox the
+// summary is its status; for a SandboxClaim written directly (still
+// supported) boxectl computes it from the cluster's objects. Either way it
+// reports; the gateways and the node still enforce on their own.
 //
-// Nothing here sets labels or a policy: a claim names a template, and the
+// Nothing here sets labels or a policy: a Sandbox names a template, and the
 // template (an admin's or team lead's object) decides the labels policies
-// select on. Nothing here impersonates: the claim's creator stamp and the
-// audit log name the person running boxectl.
+// select on. Nothing here impersonates: the creator stamp and the audit log
+// name the person running boxectl.
 package sandboxcli
 
 import (
@@ -68,6 +71,10 @@ get, list and templates take -o text|json and --ingress-domain.
 The trust domain and the ingress domain come from the install's published
 settings (ConfigMap boxe-system/boxe-install, readable by any authenticated
 user); --ingress-domain overrides the ingress domain.
+
+create writes a boxe Sandbox (sandboxes.boxe.samueltorres.github.io), which
+boxe-controller turns into a SandboxClaim. get, list, delete, shell and exec
+also take the name of a SandboxClaim written directly.
 
 A Sandbox's labels and policies come from its template; no flag sets them.
 

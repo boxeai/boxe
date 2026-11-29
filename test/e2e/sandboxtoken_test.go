@@ -200,7 +200,7 @@ kind load docker-image boxe/e2e-token:dev --name boxe >/dev/null`, bin))
 
 	running := func(pod string) bool { return stkJSONPath(stkNS, "pod", pod, "{.status.phase}") == "Running" }
 	stkEventually(t, 5*time.Minute, "pod tok-direct is running", func() bool { return running("tok-direct") })
-	directUID := stkJSONPath(stkNS, "sandbox", "tok-direct", "{.metadata.uid}")
+	directUID := stkJSONPath(stkNS, "sandboxes.agents.x-k8s.io", "tok-direct", "{.metadata.uid}")
 	directID := "spiffe://boxe.local/ns/" + stkNS + "/direct/tok-direct"
 
 	egress := func(name, uid string, secs int) stkResult {
@@ -236,7 +236,7 @@ kind load docker-image boxe/e2e-token:dev --name boxe >/dev/null`, bin))
 		warm = strings.TrimSpace(out)
 		return err == nil && warm != ""
 	})
-	warmUID := stkJSONPath(stkNS, "sandbox", warm, "{.metadata.uid}")
+	warmUID := stkJSONPath(stkNS, "sandboxes.agents.x-k8s.io", warm, "{.metadata.uid}")
 	t.Run("unclaimed warm-pool Sandbox", func(t *testing.T) {
 		stkRefused(t, egress(warm, warmUID, 900), "FailedPrecondition", "SANDBOX_NOT_CLAIMED", warm)
 	})
@@ -252,14 +252,14 @@ kind load docker-image boxe/e2e-token:dev --name boxe >/dev/null`, bin))
 
 	// Delete and re-create the direct Sandbox: same name and SPIFFE ID, new
 	// UID. The old UID is never minted for again.
-	stkKubectl(t, "-n", stkNS, "delete", "sandbox", "tok-direct", "--wait=true", "--timeout=120s")
+	stkKubectl(t, "-n", stkNS, "delete", "sandboxes.agents.x-k8s.io", "tok-direct", "--wait=true", "--timeout=120s")
 	t.Run("deleted Sandbox", func(t *testing.T) {
 		stkRefused(t, egress("tok-direct", directUID, 900), "NotFound", "SANDBOX_NOT_FOUND", "tok-direct")
 	})
 	stkKubectl(t, "apply", "-f", "test/e2e/sandboxtoken/direct.yaml")
 	var newUID string
 	stkEventually(t, time.Minute, "tok-direct is re-created with a new UID", func() bool {
-		newUID = stkJSONPath(stkNS, "sandbox", "tok-direct", "{.metadata.uid}")
+		newUID = stkJSONPath(stkNS, "sandboxes.agents.x-k8s.io", "tok-direct", "{.metadata.uid}")
 		return newUID != "" && newUID != directUID
 	})
 	t.Run("re-created Sandbox: the old UID is refused", func(t *testing.T) {

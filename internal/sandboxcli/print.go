@@ -39,6 +39,9 @@ func orDash(s string) string {
 func writeSummary(w io.Writer, s Summary) {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintf(tw, "Sandbox:\t%s/%s\n", s.Namespace, s.Name)
+	if s.Phase != "" {
+		fmt.Fprintf(tw, "Phase:\t%s\n", s.Phase)
+	}
 	fmt.Fprintf(tw, "Template:\t%s (warm pool %s)\n", orDash(s.Template), orDash(s.WarmPool))
 	fmt.Fprintf(tw, "Creator:\t%s\n", orDash(s.Creator))
 	if s.Bound {
@@ -157,8 +160,8 @@ func policyNames(ps []PolicyStatus) string {
 }
 
 func printTemplates(w io.Writer, t Templates) {
-	if t.CanClaim != nil && !*t.CanClaim {
-		fmt.Fprintf(w, "You may not create SandboxClaims in namespace %s.\n\n", t.Namespace)
+	if t.CanCreate != nil && !*t.CanCreate {
+		fmt.Fprintf(w, "You may not create Sandboxes (sandboxes.boxe.samueltorres.github.io) in namespace %s.\n\n", t.Namespace)
 	}
 	if len(t.Templates) == 0 {
 		fmt.Fprintf(w, "No claimable SandboxTemplates in namespace %s.\n", t.Namespace)

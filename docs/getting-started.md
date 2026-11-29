@@ -17,7 +17,7 @@ Steps 1 to 4 are for a platform admin or team lead: they set up a Team and say w
 
 ## 1. A Team namespace
 
-A Team is a namespace; policies and Secrets belong to it. [`examples/getting-started/team.yaml`](../examples/getting-started/team.yaml) creates namespace `research` and a Role `sandbox-user` with what `boxectl sandbox` needs (claims, read access to templates, Sandboxes, pods, events and policies, and `pods/exec`), and nothing that would let a member choose labels or read Secrets:
+A Team is a namespace; policies and Secrets belong to it. [`examples/getting-started/team.yaml`](../examples/getting-started/team.yaml) creates namespace `research` and a Role `sandbox-user` with what `boxectl sandbox` needs (boxe Sandboxes, read access to templates, pods, events and policies, and `pods/exec`; no rights on SandboxClaims, which `boxe-controller` makes), and nothing that would let a member choose labels or read Secrets:
 
 ```sh
 kubectl apply -f examples/getting-started/team.yaml
@@ -77,7 +77,7 @@ boxectl sandbox templates -n research
 boxectl sandbox create agent-1 --template model-agent -n research
 ```
 
-`create` writes a SandboxClaim as you (the claim's creator stamp names you) and waits until boxe has wired the Sandbox: bound to a VM and its Sandbox Certificate issued. Then it prints the Sandbox's SPIFFE ID (`spiffe://<trust-domain>/ns/research/sandbox/agent-1`), the policies that select it with their `Accepted` condition, and any warnings. `create` has no flag for labels or policies: those come from the template.
+`create` writes a boxe Sandbox (`sandboxes.boxe.samueltorres.github.io`) as you (its creator stamp names you); `boxe-controller` makes its SandboxClaim, and `create` waits until boxe has wired the Sandbox: bound to a VM and its Sandbox Certificate issued. Then it prints the Sandbox's SPIFFE ID (`spiffe://<trust-domain>/ns/research/sandbox/agent-1`), the policies that select it with their `Accepted` condition, and any warnings. `create` has no flag for labels or policies: those come from the template.
 
 ```sh
 boxectl sandbox get agent-1 -n research

@@ -216,6 +216,7 @@ func newWorld(t *testing.T, o worldOpts) *world {
 	w.kube = kubefake.NewClientset(kube...)
 	// The fake tracker would file a preset Sandbox under the guessed
 	// resource "sandboxs"; create it under its real one.
+	// So would a boxe Sandbox, of the same kind in another group.
 	var preset, sandboxes []runtime.Object
 	for _, obj := range o.dyn {
 		if u, ok := obj.(*unstructured.Unstructured); ok && u.GetKind() == "Sandbox" {
@@ -227,7 +228,11 @@ func newWorld(t *testing.T, o worldOpts) *world {
 	w.dyn = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), ListKinds, preset...)
 	for _, obj := range sandboxes {
 		u := obj.(*unstructured.Unstructured)
-		if _, err := w.dyn.Resource(sandboxGVR).Namespace(u.GetNamespace()).Create(context.Background(), u, metav1.CreateOptions{}); err != nil {
+		gvr := sandboxGVR
+		if u.GetAPIVersion() == v1alpha1.GroupVersion.String() {
+			gvr = BoxeSandboxGVR
+		}
+		if _, err := w.dyn.Resource(gvr).Namespace(u.GetNamespace()).Create(context.Background(), u, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -304,3 +309,30 @@ func (w *world) deleteAll(gvrName string) {
 }
 
 var _ clienttesting.Action
+
+// boxeObj is a boxe Sandbox named testClaim with status st.
+func boxeObj(t *testing.T, st v1alpha1.SandboxStatus) *unstructured.Unstructured {
+	t.Helper()
+	sb := &v1alpha1.Sandbox{ObjectMeta: metav1.ObjectMeta{Namespace: testNS, Name: testClaim, UID: "boxe-uid-1",
+		Annotations: map[string]string{annotationCreator: "alice"}},
+		Spec: v1alpha1.SandboxSpec{Template: "coding"}, Status: st}
+	return toU(t, sb, v1alpha1.GroupVersion.String(), "Sandbox")
+}
+
+// readyStatus is the status boxe-controller writes for the standard
+// world's claim.
+func readyStatus(t *testing.T) v1alpha1.SandboxStatus {
+	t.Helper()
+	w := newWorld(t, standard(t))
+	s, err := ClaimSummary(context.Background(), &Clients{Kube: w.kube, Dynamic: w.dyn}, testNS, testClaim, testTD, "sandboxes.internal", testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := StatusFromSummary(s)
+	st.Phase, st.ClaimUID = v1alpha1.SandboxReady, claimUID
+	st.Conditions = []metav1.Condition{
+		{Type: v1alpha1.ConditionClaimed, Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonClaimed, LastTransitionTime: metav1.NewTime(testNow)},
+		{Type: v1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonReady, LastTransitionTime: metav1.NewTime(testNow)},
+	}
+	return st
+}

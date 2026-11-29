@@ -7,8 +7,11 @@ A platform for running untrusted agent workloads in microVMs on Kubernetes, wher
 ### Workloads
 
 **Sandbox**:
-One microVM with one identity, living from creation to deletion, named after the claim that owns it. The identity belongs to the Sandbox, never to the pod or VM instance that currently hosts it.
-_Avoid_: Actor, worker, agent, session
+One microVM with one identity, living from creation to deletion. The object is the boxe `Sandbox` (`sandboxes.boxe.samueltorres.github.io`, shortName `box`), named after its identity; `boxe-controller` backs it with a same-named claim. The identity belongs to the Sandbox, never to the pod or VM instance that currently hosts it.
+_Avoid_: Actor, worker, agent, session, box (except as the kubectl short name)
+
+**agent-sandbox Sandbox**:
+agent-sandbox's own `Sandbox` object (`sandboxes.agents.x-k8s.io`), the backend that runs a Sandbox's pod. Always written out in full; a bare "Sandbox" means the boxe one.
 
 **Guest**:
 Everything running inside a Sandbox's microVM. Always assumed hostile, with real root; nothing in the Guest is an enforcement point.

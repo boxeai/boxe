@@ -4,3 +4,7 @@ bin/
 /client
 __pycache__/
 *.pyc
+
+# Binaries built at the repo root by `go build ./cmd/...`
+/boxe-controller
+/boxe-identity

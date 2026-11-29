@@ -60,8 +60,8 @@ type Policies interface {
 	Policies(namespace string) ([]*v1alpha1.IngressPolicy, error)
 }
 
-// SandboxGVR is agent-sandbox's Sandbox.
-var SandboxGVR = schema.GroupVersionResource{Group: "agents.x-k8s.io", Version: "v1beta1", Resource: "sandboxes"}
+// SandboxGVR is agent-sandbox's Sandbox, as internal/sandboxbinding names it.
+var SandboxGVR = sandboxbinding.SandboxGVR
 
 // PolicyGVR is IngressPolicy.
 var PolicyGVR = v1alpha1.GroupVersion.WithResource("ingresspolicies")

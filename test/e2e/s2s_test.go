@@ -258,7 +258,7 @@ func TestSandboxToSandbox(t *testing.T) {
 		t.Fatalf("sandboxToken not stored as written (%q): is the CRD current?", got)
 	}
 	podA, podB := s2sClaimPod(t, "s2s-a"), s2sClaimPod(t, "s2s-b")
-	uidA := strings.TrimSpace(dlKubectl(t, "-n", s2sNS, "get", "sandbox", podA, "-o", "jsonpath={.metadata.uid}"))
+	uidA := strings.TrimSpace(dlKubectl(t, "-n", s2sNS, "get", "sandboxes.agents.x-k8s.io", podA, "-o", "jsonpath={.metadata.uid}"))
 	t.Logf("A is Sandbox %s (%s), B is %s", podA, uidA, podB)
 	dlEventually(t, 2*time.Minute, "EgressPolicy s2s-a accepted", func() (bool, string) {
 		out, _ := dlTry("-n", s2sNS, "get", "egresspolicy", "s2s-a", "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)

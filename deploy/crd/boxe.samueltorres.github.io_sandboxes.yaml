@@ -1,0 +1,348 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: sandboxes.boxe.samueltorres.github.io
+spec:
+  group: boxe.samueltorres.github.io
+  names:
+    categories:
+    - boxe
+    kind: Sandbox
+    listKind: SandboxList
+    plural: sandboxes
+    shortNames:
+    - box
+    singular: sandbox
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.template
+      name: Template
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.spiffeID
+      name: SPIFFE ID
+      priority: 1
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Sandbox is a boxe Sandbox (ADR 0008, D100): one microVM with one
+          identity, made from a template an admin wrote. boxe-controller reconciles
+          it into an agent-sandbox SandboxClaim of the same name, owned by it and
+          created as boxe-controller with the creator stamp copied from this object
+          (D105); deleting the Sandbox deletes the claim.
+
+          Nothing in the spec sets labels, annotations or a policy: the template
+          alone decides which policies can select the Sandbox. The name is the
+          identity name (the last segment of the SPIFFE ID and the first label of
+          every ingress hostname), so it is a DNS label of at most 63 characters.
+
+          The status reports what the claim, the agent-sandbox Sandbox, its pod,
+          the selecting policies and boxe-node's certificate record say. It never
+          decides: the gateways and boxe-node enforce from their own reads.
+
+          Kind name D106: shortName box, category boxe; never shortName sandbox,
+          which agent-sandbox registers. Scripts and docs use the full resource
+          name sandboxes.boxe.samueltorres.github.io.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              SandboxSpec is what the Sandbox is made from. It is immutable: a
+              different template is a different Sandbox.
+
+              D107: v1alpha1 has no lifetime fields. Every field's absence must allow
+              less (ADR 0008), and an absent expiry would mean "lives for ever".
+            properties:
+              template:
+                description: |-
+                  Template names the SandboxTemplate, in the Sandbox's namespace, the
+                  Sandbox is made from. It decides the Sandbox's labels, and so the
+                  policies that select it.
+                maxLength: 253
+                minLength: 1
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                type: string
+            required:
+            - template
+            type: object
+            x-kubernetes-validations:
+            - message: a Sandbox's spec cannot be changed; delete it and create another
+              rule: self == oldSelf
+          status:
+            description: |-
+              SandboxStatus is what boxe-controller last observed. It reports; it never
+              decides.
+            properties:
+              agentSandbox:
+                description: AgentSandbox is the agent-sandbox Sandbox the claim is
+                  bound to.
+                type: string
+              binding:
+                description: |-
+                  Binding is the pod's binding state (docs/contracts/sandbox-binding.md),
+                  or NotBound.
+                type: string
+              certificate:
+                description: |-
+                  SandboxCertificate is what boxe-node recorded about the Sandbox
+                  Certificate (internal/certrecord).
+                properties:
+                  issued:
+                    description: |-
+                      Issued: a record for the current pod whose certificate had not
+                      expired when the status was written.
+                    type: boolean
+                  known:
+                    description: 'Known: the record could be read.'
+                    type: boolean
+                  notAfter:
+                    format: date-time
+                    type: string
+                  recordedAt:
+                    format: date-time
+                    type: string
+                  serial:
+                    type: string
+                type: object
+              claimUID:
+                description: ClaimUID is the UID of the SandboxClaim this Sandbox
+                  controls.
+                type: string
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              creator:
+                description: Creator is the creator stamp (boxe.dev/creator) the claim
+                  carries.
+                type: string
+              egressPolicies:
+                description: EgressPolicies are the EgressPolicies that select the
+                  Sandbox.
+                items:
+                  description: SandboxPolicyStatus is one selecting policy and its
+                    Accepted condition.
+                  properties:
+                    accepted:
+                      description: Accepted is True, False or Unknown.
+                      type: string
+                    message:
+                      type: string
+                    mode:
+                      type: string
+                    name:
+                      type: string
+                    ports:
+                      description: Ports are, for an IngressPolicy, the ports its
+                        rules open.
+                      items:
+                        format: int32
+                        type: integer
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    reason:
+                      type: string
+                    source:
+                      description: Source is status (the policy's own status) or computed.
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+              hostnames:
+                description: Hostnames are the ingress hostnames of the declared TCP
+                  ports.
+                items:
+                  description: SandboxHostname is one declared port's ingress hostname.
+                  properties:
+                    host:
+                      type: string
+                    openedBy:
+                      description: OpenedBy names the IngressPolicies whose rules
+                        open the port.
+                      items:
+                        type: string
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    port:
+                      format: int32
+                      type: integer
+                  required:
+                  - host
+                  - port
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+              ingressPolicies:
+                description: IngressPolicies are the IngressPolicies that select the
+                  Sandbox.
+                items:
+                  description: SandboxPolicyStatus is one selecting policy and its
+                    Accepted condition.
+                  properties:
+                    accepted:
+                      description: Accepted is True, False or Unknown.
+                      type: string
+                    message:
+                      type: string
+                    mode:
+                      type: string
+                    name:
+                      type: string
+                    ports:
+                      description: Ports are, for an IngressPolicy, the ports its
+                        rules open.
+                      items:
+                        format: int32
+                        type: integer
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    reason:
+                      type: string
+                    source:
+                      description: Source is status (the policy's own status) or computed.
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+              labels:
+                additionalProperties:
+                  type: string
+                description: |-
+                  Labels are the boxe.dev/ labels policies select on: the pod's once
+                  bound, the template's before.
+                type: object
+              node:
+                type: string
+              observedGeneration:
+                description: ObservedGeneration is the generation this status is for.
+                format: int64
+                type: integer
+              phase:
+                description: |-
+                  SandboxPhase summarises the Sandbox's state for people. Read the
+                  conditions for the reason.
+                enum:
+                - Pending
+                - Ready
+                - Failed
+                type: string
+              pod:
+                type: string
+              podPhase:
+                type: string
+              podUID:
+                type: string
+              spiffeID:
+                description: |-
+                  SPIFFEID is the one boxe-node recorded for the pod's certificate,
+                  else the one the Sandbox will get.
+                type: string
+              warmPool:
+                description: WarmPool is the SandboxWarmPool the claim names.
+                type: string
+              warnings:
+                description: |-
+                  Warnings say what keeps the Sandbox from working as its creator
+                  probably expects.
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: atomic
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: 'a Sandbox name is its identity name: a DNS label (lower-case letters,
+            digits and ''-'') of at most 63 characters'
+          rule: size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
+    served: true
+    storage: true
+    subresources:
+      status: {}

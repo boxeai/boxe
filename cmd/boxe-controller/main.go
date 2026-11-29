@@ -12,11 +12,19 @@
 // never reads the status, and denies by itself. It reads no Secret (D11)
 // and needs no component certificate: it talks only to the API server.
 //
+// It is also the boxe Sandbox reconciler (P8.1, internal/sandboxreconcile):
+// each boxe Sandbox becomes a same-named SandboxClaim, created as
+// boxe-controller with the Sandbox's creator stamp copied onto it and a
+// controller ownerReference to the Sandbox (D105, no impersonation), and the
+// Sandbox's status reports what its claim, pod, policies and certificate
+// record say. It never adopts a claim it did not create.
+//
 // Metrics on -metrics-listen: boxe_egress_policies{state,reason,mode},
 // boxe_egress_policy_crd_schema_outdated, and the status write and sync
 // counters (internal/policystatus); boxe_ingress_policies{state,reason},
 // boxe_ingress_policy_schema_sentinel_invalid and the IngressPolicy status
-// write and sync counters (internal/ingressstatus).
+// write and sync counters (internal/ingressstatus);
+// boxe_sandbox_reconciles_total{result} (internal/sandboxreconcile).
 package main
 
 import (
@@ -34,6 +42,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
@@ -44,6 +53,7 @@ import (
 	"github.com/samueltorres/boxe/internal/ingressstatus"
 	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/policystatus"
+	"github.com/samueltorres/boxe/internal/sandboxreconcile"
 	"github.com/samueltorres/boxe/internal/spiffeid"
 	"github.com/samueltorres/boxe/internal/version"
 )
@@ -161,10 +171,21 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	go ic.Run(ctx, ipoke, 500*time.Millisecond, *resync)
 
+	// boxe Sandboxes (P8.1).
+	kube, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	sc := &sandboxreconcile.Controller{Workers: 2, R: &sandboxreconcile.Reconciler{
+		Dynamic: dc, Kube: kube, TrustDomain: *trustDomain, IngressDomain: *ingressDomain, Resync: *resync,
+		Log: log, Metrics: sandboxreconcile.NewMetrics(reg),
+	}}
+	go sc.Run(ctx)
+
 	decisionlog.Serve(ctx, *metricsListen, reg, log)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if err := errors.Join(c.Ready(), ic.Ready()); err != nil {
+		if err := errors.Join(c.Ready(), ic.Ready(), sc.Ready()); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}

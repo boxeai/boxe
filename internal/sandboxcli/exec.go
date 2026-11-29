@@ -9,10 +9,14 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/remotecommand"
 	utilexec "k8s.io/client-go/util/exec"
 
 	"golang.org/x/term"
+
+	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/samueltorres/boxe/internal/sandboxbinding"
 )
 
 // Terminal is the local terminal, for shell's TTY.
@@ -155,8 +159,16 @@ func execIn(f *flags, env Env, name, container string, command []string, stdin, 
 	return fmt.Errorf("exec in pod %s/%s: %v", ns, pod.Name, shortErr(err))
 }
 
-// boundPod is the claim's live pod with an identity.
+// boundPod is the Sandbox's live pod with an identity: a boxe Sandbox's
+// from its status, re-checked against the pod itself; else a direct claim's.
 func boundPod(ctx context.Context, c *Clients, ns, name string) (*corev1.Pod, error) {
+	sb, err := c.getBoxe(ctx, ns, name)
+	switch {
+	case err == nil:
+		return boxePod(ctx, c, sb)
+	case !noBoxe(err):
+		return nil, fmt.Errorf("reading Sandbox %s/%s: %v", ns, name, shortErr(err))
+	}
 	o, err := c.gather(ctx, ns, name)
 	if err != nil {
 		return nil, claimErr(err, ns, name)
@@ -172,6 +184,27 @@ func boundPod(ctx context.Context, c *Clients, ns, name string) (*corev1.Pod, er
 		}
 	}
 	return nil, fmt.Errorf("SandboxClaim %s/%s: pod %s not found", ns, name, s.Pod)
+}
+
+// boxePod is the pod a boxe Sandbox's status names, when that pod is still
+// the one: same UID, labelled with the claim's UID and annotated with its
+// name, as the binding requires of a Claimed pod. The user needs no rights
+// on claims for it.
+func boxePod(ctx context.Context, c *Clients, sb *v1alpha1.Sandbox) (*corev1.Pod, error) {
+	ns, name, st := sb.Namespace, sb.Name, sb.Status
+	s := SummaryOfSandbox(sb, time.Now())
+	if !s.Bound || st.ClaimUID == "" || st.PodUID == "" {
+		return nil, fmt.Errorf("Sandbox %s/%s is not bound to a running Sandbox (state %s)", ns, name, s.State)
+	}
+	p, err := c.Kube.CoreV1().Pods(ns).Get(ctx, st.Pod, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("Sandbox %s/%s: reading pod %s: %v", ns, name, st.Pod, shortErr(err))
+	}
+	if string(p.UID) != st.PodUID || p.Labels[sandboxbinding.LabelClaimUID] != st.ClaimUID ||
+		p.Annotations[sandboxbinding.AnnotationClaimName] != name || p.DeletionTimestamp != nil {
+		return nil, fmt.Errorf("Sandbox %s/%s: pod %s is no longer its pod; try again once boxe-controller has reported", ns, name, st.Pod)
+	}
+	return p, nil
 }
 
 func defaultContainer(p *corev1.Pod) string {
