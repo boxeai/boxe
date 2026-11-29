@@ -165,3 +165,24 @@ func TestLimiterForgetsIdleBuckets(t *testing.T) {
 		t.Fatal("full bucket kept")
 	}
 }
+
+func TestForComponentSharesARegistry(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	relay := NewMetrics(reg, "dns-relay")
+	deliv := relay.ForComponent(reg, "ingress-delivery")
+	deliv.decision(Meta{Stage: "delivery", Decision: "deny", Reason: "pod_not_on_node", Mode: "Enforce"})
+	relay.decision(Meta{Stage: "dns", Decision: "allow", Reason: "name_covered", Mode: "Enforce"})
+	if got := testutil.ToFloat64(relay.Decisions.WithLabelValues("ingress-delivery", "delivery", "deny", "pod_not_on_node", "", "Enforce")); got != 1 {
+		t.Fatalf("delivery decisions %v", got)
+	}
+	if got := testutil.ToFloat64(relay.Decisions.WithLabelValues("dns-relay", "dns", "allow", "name_covered", "", "Enforce")); got != 1 {
+		t.Fatalf("relay decisions %v", got)
+	}
+	deliv.Summaries.Inc()
+	if testutil.ToFloat64(relay.Summaries) != 0 || testutil.ToFloat64(deliv.Summaries) != 1 {
+		t.Fatal("summaries not per component")
+	}
+	if _, err := reg.Gather(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -1,0 +1,284 @@
+//go:build e2e
+
+// P3.1 end-to-end: MintSandboxToken and the issuer on the kind cluster.
+//
+// It needs boxe-podcert and boxe-identity deployed (images loaded; kubectl
+// apply -f deploy/boxe/boxe-identity.yaml). It builds the test client
+// (test/e2e/sandboxtoken/client) and runs it on boxe-control-plane:
+//
+//   - as boxe-egress (an allowed minter), which gets tokens for a direct and
+//     a claimed Sandbox and validates each with github.com/coreos/go-oidc from
+//     the issuer URL https://boxe-identity-issuer.boxe-system.svc alone,
+//     trusting only the published boxe.dev/token-issuer bundle; and is refused
+//     for an unclaimed warm-pool Sandbox, for a stale UID after the Sandbox
+//     is deleted and re-created, for a Sandbox that does not exist, and for
+//     lifetimes outside 5 to 60 minutes;
+//   - as boxe-node and as an unrelated service account, both refused as not
+//     a token minter.
+//
+// Sandboxes live in namespace boxe-e2e-token, deleted afterwards
+// (BOXE_E2E_KEEP=1 keeps it).
+//
+//	go test -tags e2e ./test/e2e/ -run SandboxToken -count=1 -v
+package e2e
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	stkCtx       = "kind-boxe"
+	stkNS        = "boxe-e2e-token"
+	stkInstallNS = "boxe-system"
+	stkEgress    = "boxe-e2e-token-egress"
+	stkNodeAgent = "boxe-e2e-token-node"
+	stkIntruder  = "intruder"
+	stkIssuer    = "https://boxe-identity-issuer.boxe-system.svc"
+	stkAudience  = "sts.amazonaws.com"
+)
+
+var stkRoot = func() string {
+	_, f, _, _ := runtime.Caller(0)
+	return filepath.Join(filepath.Dir(f), "..", "..")
+}()
+
+func stkTry(name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	cmd.Dir = stkRoot
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func stkRun(t *testing.T, name string, args ...string) string {
+	t.Helper()
+	out, err := stkTry(name, args...)
+	if err != nil {
+		t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
+	}
+	return out
+}
+
+func stkKubectl(t *testing.T, args ...string) string {
+	t.Helper()
+	return stkRun(t, "kubectl", append([]string{"--context", stkCtx}, args...)...)
+}
+
+func stkJSONPath(namespace, kind, name, path string) string {
+	out, _ := stkTry("kubectl", "--context", stkCtx, "-n", namespace, "get", kind, name, "-o", "jsonpath="+path)
+	return strings.TrimSpace(out)
+}
+
+func stkEventually(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out after %s waiting for: %s", timeout, what)
+		}
+		time.Sleep(3 * time.Second)
+	}
+	t.Logf("ok: %s", what)
+}
+
+// stkResult is the JSON line test/e2e/sandboxtoken/client prints.
+type stkResult struct {
+	OK           bool              `json:"ok"`
+	Code         string            `json:"code"`
+	Reason       string            `json:"reason"`
+	Domain       string            `json:"domain"`
+	Metadata     map[string]string `json:"metadata"`
+	Details      int               `json:"details"`
+	Message      string            `json:"message"`
+	SPIFFEID     string            `json:"spiffe_id"`
+	SandboxUID   string            `json:"sandbox_uid"`
+	KeyID        string            `json:"kid"`
+	OIDCVerified bool              `json:"oidc_verified"`
+	OIDCError    string            `json:"oidc_error"`
+	Header       map[string]any    `json:"header"`
+	Claims       struct {
+		Iss     string `json:"iss"`
+		Sub     string `json:"sub"`
+		Aud     string `json:"aud"`
+		Sandbox struct {
+			Namespace   string `json:"namespace"`
+			SandboxName string `json:"sandboxName"`
+			SandboxUID  string `json:"sandboxUID"`
+			ClaimName   string `json:"claimName"`
+			ClaimUID    string `json:"claimUID"`
+		} `json:"sandbox.boxe.dev"`
+	} `json:"claims"`
+	Lifetime int64 `json:"lifetime"`
+}
+
+func stkMint(t *testing.T, clientNS, clientPod, name, uid string, expiration int) stkResult {
+	t.Helper()
+	out := stkKubectl(t, "-n", clientNS, "exec", clientPod, "--", "/app", "call",
+		"--namespace="+stkNS, "--sandbox-name="+name, "--sandbox-uid="+uid,
+		"--audience="+stkAudience, "--expiration="+strconv.Itoa(expiration))
+	var r stkResult
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &r); err != nil {
+		t.Fatalf("client output %q: %v", out, err)
+	}
+	t.Logf("%s/%s -> %s/%s: ok=%v code=%s reason=%s spiffe=%s kid=%s oidc=%v %s", clientNS, clientPod, stkNS, name,
+		r.OK, r.Code, r.Reason, r.SPIFFEID, r.KeyID, r.OIDCVerified, r.OIDCError)
+	return r
+}
+
+func stkRefused(t *testing.T, r stkResult, code, reason, name string) {
+	t.Helper()
+	if r.OK {
+		t.Fatalf("minted, want %s/%s", code, reason)
+	}
+	if r.Code != code || r.Reason != reason || r.Domain != "identity.boxe.dev" || r.Details != 1 {
+		t.Fatalf("refused with %s/%s (domain %q, %d details), want %s/%s", r.Code, r.Reason, r.Domain, r.Details, code, reason)
+	}
+	if len(r.Metadata) != 2 || r.Metadata["namespace"] != stkNS || r.Metadata["sandbox_name"] != name {
+		t.Fatalf("ErrorInfo metadata %v", r.Metadata)
+	}
+}
+
+func stkIssued(t *testing.T, r stkResult, spiffeID, name, uid, claimName, claimUID string, lifetime int64) {
+	t.Helper()
+	if !r.OK || !r.OIDCVerified {
+		t.Fatalf("not minted and validated by go-oidc: %+v", r)
+	}
+	if r.Header["alg"] != "RS256" || r.Header["typ"] != "JWT" || r.Header["kid"] != r.KeyID || r.KeyID == "" {
+		t.Fatalf("header %v (kid %s)", r.Header, r.KeyID)
+	}
+	c := r.Claims
+	if c.Iss != stkIssuer || c.Sub != spiffeID || c.Aud != stkAudience || r.Lifetime != lifetime || r.SPIFFEID != spiffeID {
+		t.Fatalf("claims %+v lifetime %d", c, r.Lifetime)
+	}
+	if c.Sandbox.Namespace != stkNS || c.Sandbox.SandboxName != name || c.Sandbox.SandboxUID != uid || r.SandboxUID != uid ||
+		c.Sandbox.ClaimName != claimName || c.Sandbox.ClaimUID != claimUID {
+		t.Fatalf("Sandbox claim %+v, want %s/%s claim %s/%s", c.Sandbox, name, uid, claimName, claimUID)
+	}
+}
+
+func TestSandboxToken(t *testing.T) {
+	bin := t.TempDir()
+	build := exec.Command("go", "build", "-o", filepath.Join(bin, "e2e-token"), "./test/e2e/sandboxtoken/client")
+	build.Dir = stkRoot
+	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building client: %v\n%s", err, out)
+	}
+	stkRun(t, "bash", "-c", fmt.Sprintf(`set -e; eval "$(hack/env.sh)"
+docker build -q --build-arg CMD=e2e-token -t boxe/e2e-token:dev -f Dockerfile %s >/dev/null
+kind load docker-image boxe/e2e-token:dev --name boxe >/dev/null`, bin))
+
+	stkKubectl(t, "-n", stkInstallNS, "rollout", "status", "deploy/boxe-podcert", "--timeout=60s")
+	stkKubectl(t, "-n", stkInstallNS, "rollout", "status", "deploy/boxe-identity", "--timeout=60s")
+	// The issuer serving CA is published for relying parties.
+	stkEventually(t, time.Minute, "ClusterTrustBundle boxe.dev:token-issuer:primary is published", func() bool {
+		out, err := stkTry("kubectl", "--context", stkCtx, "get", "clustertrustbundle", "boxe.dev:token-issuer:primary", "-o", "jsonpath={.spec.signerName}")
+		return err == nil && out == "boxe.dev/token-issuer"
+	})
+
+	t.Cleanup(func() {
+		if os.Getenv("BOXE_E2E_KEEP") != "" {
+			return
+		}
+		_, _ = stkTry("kubectl", "--context", stkCtx, "-n", stkInstallNS, "delete", "pod", stkEgress, stkNodeAgent, "--ignore-not-found", "--wait=false")
+		_, _ = stkTry("kubectl", "--context", stkCtx, "delete", "namespace", stkNS, "--ignore-not-found", "--wait=false")
+	})
+	stkKubectl(t, "apply", "-f", "test/e2e/sandboxtoken/clients.yaml")
+	stkKubectl(t, "apply", "-f", "test/e2e/sandboxtoken/direct.yaml", "-f", "test/e2e/sandboxtoken/pool.yaml")
+	for _, p := range []string{stkEgress, stkNodeAgent} {
+		stkKubectl(t, "-n", stkInstallNS, "wait", "pod/"+p, "--for=condition=Ready", "--timeout=120s")
+	}
+	stkKubectl(t, "-n", stkNS, "wait", "pod/"+stkIntruder, "--for=condition=Ready", "--timeout=120s")
+
+	running := func(pod string) bool { return stkJSONPath(stkNS, "pod", pod, "{.status.phase}") == "Running" }
+	stkEventually(t, 5*time.Minute, "pod tok-direct is running", func() bool { return running("tok-direct") })
+	directUID := stkJSONPath(stkNS, "sandbox", "tok-direct", "{.metadata.uid}")
+	directID := "spiffe://boxe.local/ns/" + stkNS + "/direct/tok-direct"
+
+	egress := func(name, uid string, secs int) stkResult { return stkMint(t, stkInstallNS, stkEgress, name, uid, secs) }
+
+	t.Run("egress gateway mints for a direct Sandbox; go-oidc validates from the issuer URL", func(t *testing.T) {
+		stkIssued(t, egress("tok-direct", directUID, 900), directID, "tok-direct", directUID, "", "", 900)
+	})
+	t.Run("lifetimes 5 and 60 minutes", func(t *testing.T) {
+		stkIssued(t, egress("tok-direct", directUID, 300), directID, "tok-direct", directUID, "", "", 300)
+		stkIssued(t, egress("tok-direct", directUID, 3600), directID, "tok-direct", directUID, "", "", 3600)
+	})
+	t.Run("lifetimes outside 5 to 60 minutes", func(t *testing.T) {
+		stkRefused(t, egress("tok-direct", directUID, 299), "InvalidArgument", "REQUEST_INVALID", "tok-direct")
+		stkRefused(t, egress("tok-direct", directUID, 3601), "InvalidArgument", "REQUEST_INVALID", "tok-direct")
+	})
+	t.Run("boxe-node may not mint", func(t *testing.T) {
+		stkRefused(t, stkMint(t, stkInstallNS, stkNodeAgent, "tok-direct", directUID, 900), "PermissionDenied", "CALLER_NOT_TOKEN_MINTER", "tok-direct")
+	})
+	t.Run("another service account may not mint", func(t *testing.T) {
+		stkRefused(t, stkMint(t, stkNS, stkIntruder, "tok-direct", directUID, 900), "PermissionDenied", "CALLER_NOT_TOKEN_MINTER", "tok-direct")
+	})
+	t.Run("no such Sandbox", func(t *testing.T) {
+		stkRefused(t, egress("tok-nope", directUID, 900), "NotFound", "SANDBOX_NOT_FOUND", "tok-nope")
+	})
+
+	// The warm pool's Sandbox, unclaimed, then claimed.
+	var warm string
+	stkEventually(t, 5*time.Minute, "a warm-pool pod is running", func() bool {
+		out, err := stkTry("kubectl", "--context", stkCtx, "-n", stkNS, "get", "pods", "-l", "agents.x-k8s.io/warm-pool-sandbox",
+			"--field-selector=status.phase=Running", "-o", "jsonpath={.items[0].metadata.name}")
+		warm = strings.TrimSpace(out)
+		return err == nil && warm != ""
+	})
+	warmUID := stkJSONPath(stkNS, "sandbox", warm, "{.metadata.uid}")
+	t.Run("unclaimed warm-pool Sandbox", func(t *testing.T) {
+		stkRefused(t, egress(warm, warmUID, 900), "FailedPrecondition", "SANDBOX_NOT_CLAIMED", warm)
+	})
+	stkKubectl(t, "apply", "-f", "test/e2e/sandboxtoken/claim.yaml")
+	var claimUID string
+	stkEventually(t, 2*time.Minute, "claim tok-alice adopts "+warm, func() bool {
+		claimUID = stkJSONPath(stkNS, "sandboxclaim", "tok-alice", "{.metadata.uid}")
+		return claimUID != "" && stkJSONPath(stkNS, "pod", warm, `{.metadata.labels.agents\.x-k8s\.io/claim-uid}`) == claimUID
+	})
+	t.Run("claimed Sandbox", func(t *testing.T) {
+		stkIssued(t, egress(warm, warmUID, 900), "spiffe://boxe.local/ns/"+stkNS+"/sandbox/tok-alice", warm, warmUID, "tok-alice", claimUID, 900)
+	})
+
+	// Delete and re-create the direct Sandbox: same name and SPIFFE ID, new
+	// UID. The old UID is never minted for again.
+	stkKubectl(t, "-n", stkNS, "delete", "sandbox", "tok-direct", "--wait=true", "--timeout=120s")
+	t.Run("deleted Sandbox", func(t *testing.T) {
+		stkRefused(t, egress("tok-direct", directUID, 900), "NotFound", "SANDBOX_NOT_FOUND", "tok-direct")
+	})
+	stkKubectl(t, "apply", "-f", "test/e2e/sandboxtoken/direct.yaml")
+	var newUID string
+	stkEventually(t, time.Minute, "tok-direct is re-created with a new UID", func() bool {
+		newUID = stkJSONPath(stkNS, "sandbox", "tok-direct", "{.metadata.uid}")
+		return newUID != "" && newUID != directUID
+	})
+	t.Run("re-created Sandbox: the old UID is refused", func(t *testing.T) {
+		stkRefused(t, egress("tok-direct", directUID, 900), "Aborted", "SANDBOX_UID_MISMATCH", "tok-direct")
+	})
+	t.Run("re-created Sandbox: refused until its pod runs, then minted for its new UID", func(t *testing.T) {
+		sawNotRunning := false
+		stkEventually(t, 5*time.Minute, "a token for the new tok-direct", func() bool {
+			r := egress("tok-direct", newUID, 900)
+			if r.OK {
+				stkIssued(t, r, directID, "tok-direct", newUID, "", "", 900)
+				return true
+			}
+			switch r.Reason {
+			case "POD_NOT_RUNNING", "POD_NOT_FOUND", "SANDBOX_NOT_FOUND":
+				sawNotRunning = sawNotRunning || r.Reason == "POD_NOT_RUNNING"
+				return false
+			}
+			t.Fatalf("unexpected refusal %s/%s", r.Code, r.Reason)
+			return false
+		})
+		t.Logf("saw POD_NOT_RUNNING before the pod ran: %v", sawNotRunning)
+	})
+}

@@ -12,12 +12,19 @@
 # (-egress-gateway, default boxe-egress.boxe-system.svc:8443) as an mTLS
 # HTTP/2 CONNECT. Sandbox keys and certificates live only in this process's
 # memory.
+# Ingress delivery (P4.3) listens on the node's address ($HOST_IP:9444,
+# -ingress-delivery-listen) for mTLS HTTP/2 CONNECTs from the Ingress Gateway
+# only (spiffe://boxe.local/ns/boxe-system/sa/boxe-ingress), checks the named
+# Sandbox against this node's objects and registrations, and dials its pod
+# port from a socket marked 0x0b0e, the only mark the rule set's output chain
+# admits towards a Sandbox (docs/contracts/ingress-delivery.md).
 #
 # Privileges, and why each is needed:
 # - hostNetwork: the rule set and the listeners live in the node's root
 #   network namespace, where each Sandbox's host-side veth is.
 # - root (uid 0) with only NET_ADMIN and SYS_ADMIN: NET_ADMIN to program
-#   nftables and read links over netlink; SYS_ADMIN for setns(2) into each
+#   nftables and read links over netlink, and to set SO_MARK on ingress
+#   delivery sockets; SYS_ADMIN for setns(2) into each
 #   pod's network namespace to read its eth0's peer index. Root because
 #   capabilities added to a non-root container are not effective.
 # - /run/containerd/containerd.sock: the CRI, for each pod's network namespace path.
@@ -142,11 +149,14 @@ spec:
         # Sandboxes cannot reach it: their TCP goes to their Tunnel.
         ports:
         - {name: metrics, containerPort: 9465}
+        - {name: ingress-deliv, containerPort: 9444}
         env:
         - name: NODE_NAME
           valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
         - name: POD_NAME
           valueFrom: {fieldRef: {fieldPath: metadata.name}}
+        - name: HOST_IP
+          valueFrom: {fieldRef: {fieldPath: status.hostIP}}
         resources:
           requests: {cpu: 20m, memory: 32Mi}
           limits: {memory: 256Mi}
