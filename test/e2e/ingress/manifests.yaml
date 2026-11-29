@@ -1,0 +1,208 @@
+# Ingress Gateway e2e (test/e2e/ingress_test.go), namespace boxe-e2e-ingress.
+# ConfigMap ig-echo (echo.py) and Secret ig-issuer are created by the test.
+#
+#   ig-web     template and warm pool of one on boxe-worker: echo.py on 8080,
+#              the only declared port. Claims ig-target (the target) and
+#              ig-caller (a Sandbox Caller) adopt from it; it refills, so an
+#              unclaimed warm Sandbox exists too.
+#   ig-direct  Direct Sandbox on boxe-worker2, profile e2e-ingress-direct:
+#              the direct hostname form, delivery to the other node, and a
+#              Sandbox Caller the rules do not admit.
+#   ig-web     IngressPolicy: Service ig-service on 8080 and 9090 (9090 is
+#              named but declared by no template), Sandboxes of profile
+#              e2e-ingress on 8080.
+#   ig-service, ig-other  Callers with component certificates
+#   ig-anon    a Caller with no certificate (Sandbox Tokens)
+#   ig-issuer  the test Sandbox Token issuer (HTTPS)
+apiVersion: v1
+kind: Namespace
+metadata: {name: boxe-e2e-ingress}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata: {name: ig-web, namespace: boxe-e2e-ingress}
+spec:
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    metadata: {labels: {boxe.dev/profile: e2e-ingress}}
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {kubernetes.io/hostname: boxe-worker}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.dev/not-enforcing, operator: Exists}
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: web
+        image: python:3.13-alpine
+        command: [python3, /echo/echo.py]
+        ports: [{containerPort: 8080}]
+        resources: {limits: {memory: 256Mi}}
+        volumeMounts: [{name: echo, mountPath: /echo}]
+      volumes:
+      - {name: echo, configMap: {name: ig-echo}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: ig-web, namespace: boxe-e2e-ingress}
+spec:
+  replicas: 1
+  sandboxTemplateRef: {name: ig-web}
+---
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: ig-direct, namespace: boxe-e2e-ingress}
+spec:
+  podTemplate:
+    metadata: {labels: {boxe.dev/profile: e2e-ingress-direct}}
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {kubernetes.io/hostname: boxe-worker2}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.dev/not-enforcing, operator: Exists}
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: web
+        image: python:3.13-alpine
+        command: [python3, /echo/echo.py]
+        ports: [{containerPort: 8080}]
+        resources: {limits: {memory: 256Mi}}
+        volumeMounts: [{name: echo, mountPath: /echo}]
+      volumes:
+      - {name: echo, configMap: {name: ig-echo}}
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: IngressPolicy
+metadata: {name: ig-web, namespace: boxe-e2e-ingress}
+spec:
+  sandboxSelector: {}
+  rules:
+  - ports: [8080, 9090]
+    from:
+    - spiffeIDs: ["spiffe://boxe.local/ns/boxe-e2e-ingress/sa/ig-service"]
+  - ports: [8080]
+    from:
+    - sandboxes: {matchLabels: {boxe.dev/profile: e2e-ingress}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: ig-service, namespace: boxe-e2e-ingress}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: ig-other, namespace: boxe-e2e-ingress}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: ig-service, namespace: boxe-e2e-ingress}
+spec:
+  serviceAccountName: ig-service
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+  tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+  terminationGracePeriodSeconds: 1
+  securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+  containers:
+  - name: client
+    image: boxe/e2e-ingress-client:dev
+    imagePullPolicy: Never
+    args: [serve]
+    resources: {limits: {memory: 64Mi}}
+    securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+    volumeMounts:
+    - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
+    - {name: ingress-ca, mountPath: /var/run/ingress-ca, readOnly: true}
+  volumes:
+  - name: id
+    projected:
+      sources:
+      - podCertificate:
+          signerName: boxe.dev/component-identity
+          keyType: ECDSAP256
+          credentialBundlePath: credentialbundle.pem
+  - name: ingress-ca
+    projected:
+      sources:
+      - clusterTrustBundle: {signerName: boxe.dev/ingress-serving, labelSelector: {}, path: ca.pem}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: ig-other, namespace: boxe-e2e-ingress}
+spec:
+  serviceAccountName: ig-other
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+  tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+  terminationGracePeriodSeconds: 1
+  securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+  containers:
+  - name: client
+    image: boxe/e2e-ingress-client:dev
+    imagePullPolicy: Never
+    args: [serve]
+    resources: {limits: {memory: 64Mi}}
+    securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+    volumeMounts:
+    - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
+    - {name: ingress-ca, mountPath: /var/run/ingress-ca, readOnly: true}
+  volumes:
+  - name: id
+    projected:
+      sources:
+      - podCertificate:
+          signerName: boxe.dev/component-identity
+          keyType: ECDSAP256
+          credentialBundlePath: credentialbundle.pem
+  - name: ingress-ca
+    projected:
+      sources:
+      - clusterTrustBundle: {signerName: boxe.dev/ingress-serving, labelSelector: {}, path: ca.pem}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: ig-anon, namespace: boxe-e2e-ingress}
+spec:
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+  tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+  terminationGracePeriodSeconds: 1
+  securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+  containers:
+  - name: client
+    image: boxe/e2e-ingress-client:dev
+    imagePullPolicy: Never
+    args: [serve]
+    resources: {limits: {memory: 64Mi}}
+    securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+    volumeMounts:
+    - {name: ingress-ca, mountPath: /var/run/ingress-ca, readOnly: true}
+  volumes:
+  - name: ingress-ca
+    projected:
+      sources:
+      - clusterTrustBundle: {signerName: boxe.dev/ingress-serving, labelSelector: {}, path: ca.pem}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: ig-issuer, namespace: boxe-e2e-ingress, labels: {app: ig-issuer}}
+spec:
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+  tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+  terminationGracePeriodSeconds: 1
+  securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+  containers:
+  - name: issuer
+    image: boxe/e2e-ingress-client:dev
+    imagePullPolicy: Never
+    args: [issuer, -dir, /var/run/issuer, -listen, ":8443"]
+    ports: [{name: https, containerPort: 8443}]
+    resources: {limits: {memory: 64Mi}}
+    securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+    volumeMounts: [{name: issuer, mountPath: /var/run/issuer, readOnly: true}]
+  volumes:
+  - {name: issuer, secret: {secretName: ig-issuer}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: ig-issuer, namespace: boxe-e2e-ingress}
+spec:
+  selector: {app: ig-issuer}
+  ports: [{name: https, port: 443, targetPort: https}]

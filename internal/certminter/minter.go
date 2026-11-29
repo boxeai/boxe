@@ -53,6 +53,9 @@ type PoolSource interface {
 type Minter struct {
 	Pool PoolSource
 	Now  func() time.Time
+	// Allow, if set, must accept a name before it is certified (the Ingress
+	// Gateway certifies only names of its own hostname scheme).
+	Allow func(name string) bool
 
 	mu    sync.Mutex
 	cache map[string]*Leaf
@@ -72,6 +75,9 @@ var ErrNameRefused = errors.New("server name refused")
 func (m *Minter) Mint(name string) (*Leaf, error) {
 	if !isDNSName(name) {
 		return nil, fmt.Errorf("%w: %q is not a DNS name", ErrNameRefused, name)
+	}
+	if m.Allow != nil && !m.Allow(name) {
+		return nil, fmt.Errorf("%w: %q is not allowed", ErrNameRefused, name)
 	}
 	now := m.now()
 	m.mu.Lock()

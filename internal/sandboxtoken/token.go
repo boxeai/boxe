@@ -112,6 +112,13 @@ func (p *Pool) Sign(c *Claims) (token, kid string, err error) {
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
+// Errors Verify wraps for the two refusals a relying party reports apart.
+var (
+	ErrAudience   = errors.New("wrong audience")
+	ErrExpired    = errors.New("expired")
+	ErrUnknownKey = errors.New("unknown kid")
+)
+
 // Verify checks a token strictly, as boxe's own verifiers do: header typ JWT,
 // alg RS256 and a kid naming one of keys; the signature; iss equal to issuer;
 // aud equal to audience; nbf <= now < exp; exp - iat within the lifetime
@@ -134,7 +141,7 @@ func Verify(token string, keys map[string]*rsa.PublicKey, issuer, audience strin
 	}
 	pub, ok := keys[h.KeyID]
 	if !ok || pub == nil {
-		return nil, fmt.Errorf("unknown kid %q", h.KeyID)
+		return nil, fmt.Errorf("%w %q", ErrUnknownKey, h.KeyID)
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
@@ -161,11 +168,11 @@ func Verify(token string, keys map[string]*rsa.PublicKey, issuer, audience strin
 	case c.Issuer != issuer:
 		return nil, fmt.Errorf("iss %q, want %q", c.Issuer, issuer)
 	case c.Audience != audience:
-		return nil, fmt.Errorf("aud %q, want %q", c.Audience, audience)
+		return nil, fmt.Errorf("%w: aud %q, want %q", ErrAudience, c.Audience, audience)
 	case now.Before(c.NotBefore):
 		return nil, errors.New("not yet valid")
 	case !now.Before(c.Expiry):
-		return nil, errors.New("expired")
+		return nil, ErrExpired
 	case c.Expiry.Sub(c.IssuedAt) < MinLifetime || c.Expiry.Sub(c.IssuedAt) > MaxLifetime:
 		return nil, errors.New("lifetime out of bounds")
 	case c.Subject == "" || c.ID == "" || c.Sandbox.Namespace == "" || c.Sandbox.SandboxName == "" || c.Sandbox.SandboxUID == "":

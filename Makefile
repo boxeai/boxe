@@ -66,7 +66,7 @@ e2e:
 # and every other e2e suite in one go test run. boxe-identity and
 # boxe-podcert are not restarted by default (they hold the CAs' signers; add
 # them to GATE_RESTART for a full redeploy).
-GATE_RESTART ?= ds/boxe-node deploy/boxe-egress deploy/boxe-controller
+GATE_RESTART ?= ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress
 gate: images sandbox-base-image
 	hack/public-roots.sh
 	kubectl --context $(CTX) apply -f deploy/boxe/namespace.yaml
@@ -75,10 +75,10 @@ gate: images sandbox-base-image
 	# another branch applied, and recreate the init Jobs, whose templates are
 	# immutable. The Jobs are idempotent: they never overwrite an existing CA.
 	kubectl --context $(CTX) apply --server-side --force-conflicts -f deploy/crd/
-	kubectl --context $(CTX) -n boxe-system delete job boxe-podcert-init boxe-identity-init boxe-egress-init --ignore-not-found --wait=true
+	kubectl --context $(CTX) -n boxe-system delete job boxe-podcert-init boxe-identity-init boxe-egress-init boxe-ingress-init --ignore-not-found --wait=true
 	kubectl --context $(CTX) apply -f deploy/boxe/
 	kubectl --context $(CTX) -n boxe-system rollout restart $(GATE_RESTART)
-	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-identity deploy/boxe-podcert; do \
+	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-identity deploy/boxe-podcert; do \
 	  kubectl --context $(CTX) -n boxe-system rollout status $$d --timeout=300s || exit 1; done
 	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 150m
 

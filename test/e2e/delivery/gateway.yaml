@@ -1,12 +1,9 @@
 # The stand-in Ingress Gateway for test/e2e/delivery_test.go: service account
 # boxe-ingress in boxe-system on the control plane, so its podCertificate
 # carries spiffe://boxe.local/ns/boxe-system/sa/boxe-ingress, the only client
-# identity boxe-node's delivery listener accepts. The test creates and
-# deletes both; P4.4's boxe-ingress will own this service account.
-apiVersion: v1
-kind: ServiceAccount
-metadata: {name: boxe-ingress, namespace: boxe-system, labels: {boxe.dev/e2e: delivery}}
----
+# identity boxe-node's delivery listener accepts. The service account belongs
+# to deploy/boxe/boxe-ingress.yaml (P4.4); the test creates and deletes only
+# the pod.
 apiVersion: v1
 kind: Pod
 metadata: {name: boxe-e2e-idl-client, namespace: boxe-system, labels: {boxe.dev/e2e: delivery}}
