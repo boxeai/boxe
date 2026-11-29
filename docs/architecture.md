@@ -64,7 +64,7 @@ RAM snapshot and restore, reuse of a VM across Sandboxes, raw TCP and UDP egress
 | `boxe-controller` | Deployment | Validates policies and writes their status. (The creator stamp is applied by admission policies in the API server, not by this controller, P4.2.) Publishes trust bundles. |
 | Credential Providers | Deployments | `k8s`: reads Kubernetes Secrets. `aws`: exchanges a Sandbox Token for temporary role credentials. Only providers touch secret stores. |
 | podcert signer | Deployment | Signs component certificates through the Kubernetes PodCertificate API. Forked from Substrate's `podcertcontroller`. |
-| `boxectl` | CLI | Tests, explains and lints policy files offline, using the gateway's own decision code. Grown from `ategressctl`. |
+| `boxectl` | CLI | Tests, explains and lints policy files offline, using the gateway's own decision code. Grown from `ategressctl`. Its `sandbox` commands create, inspect and delete Sandboxes on the user's own kubeconfig (ADR 0005). |
 
 Everything is Go except the Envoy binaries.
 
@@ -360,7 +360,7 @@ There is no direct pod-to-pod path. This is the intended transport for A2A betwe
 - No Kubernetes service account token is mounted.
 - Persistent workspaces and stop/start use agent-sandbox's PVC-based suspend. RAM snapshot is later work; the identity rules in section 3 already allow for it.
 
-Sandboxes are created with ordinary agent-sandbox `SandboxTemplate` and `SandboxClaim` objects. There is no boxe wrapper. Policies select Sandboxes by labels set in the template (`boxe.dev/*`); a claim can only add labels in agent-sandbox's allowlisted domain (`sandbox.users.io` by default) and cannot choose its policy. Controllers that create claims or Sandboxes for a user must impersonate that user (RBAC `impersonate` on `users`, scoped by name), so the stamp records the user and the audit log both identities. RBAC gives ordinary users `SandboxClaim` create only; creating `Sandbox` or `SandboxTemplate` objects, which would choose labels freely, is reserved for platform admins and team leads. The Guest cannot change any of it.
+Sandboxes are created with ordinary agent-sandbox `SandboxTemplate` and `SandboxClaim` objects. There is no boxe wrapper object; the easy path is `boxectl sandbox create`, which writes a claim from a named template as the user and waits until boxe has wired the Sandbox, then prints its identity, the policies that select it and its ingress hostnames (ADR 0005). Policies select Sandboxes by labels set in the template (`boxe.dev/*`); a claim can only add labels in agent-sandbox's allowlisted domain (`sandbox.users.io` by default) and cannot choose its policy. Controllers that create claims or Sandboxes for a user must impersonate that user (RBAC `impersonate` on `users`, scoped by name), so the stamp records the user and the audit log both identities. RBAC gives ordinary users `SandboxClaim` create only; creating `Sandbox` or `SandboxTemplate` objects, which would choose labels freely, is reserved for platform admins and team leads. The Guest cannot change any of it.
 
 ## 10. Observability
 

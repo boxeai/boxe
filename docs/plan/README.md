@@ -77,6 +77,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P5.2 | Failure modes | P4.G | todo |
 | P5.3 | Fuzzing | P4.G | todo |
 | P5.4 | Install and user docs | P4.G | todo |
+| P5.5 | `boxectl sandbox` (ADR 0005) | P4.G | todo |
 | P6.1 | EKS cluster and node groups | P5.1 | todo |
 | P6.2 | Suite on EKS | P6.1 | todo |
 | P6.3 | Real IRSA-style flow | P6.2 | todo |
