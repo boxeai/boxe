@@ -354,7 +354,7 @@ Sandbox A calls `https://8080-b.research.sandboxes.internal/`:
 4. `boxe-ingress` validates the token and checks B's Ingress Rules for A.
 5. `boxe-node` delivers to B's port.
 
-There is no direct pod-to-pod path. This is the intended transport for A2A between agents: A2A is HTTP with server-sent events, which both gateways pass.
+There is no direct pod-to-pod path. It is enforced at each Sandbox's interface on the node: all Sandbox TCP is redirected to its Tunnel (so a connection to another pod or a node gets the Egress Gateway's `not_covered` 403), and other UDP and ICMP are dropped; `TestGatePhase4` probes it on one node and across nodes. A Sandbox that no Egress Policy selects has its connections reset at the gateway. This is the intended transport for A2A between agents: A2A is HTTP with server-sent events, which both gateways pass.
 
 ## 9. Running anything in the Guest
 

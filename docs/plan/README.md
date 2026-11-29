@@ -70,7 +70,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P4.4 | Ingress gateway: Services and Sandboxes | P4.1, P4.3 | done (D39, D60–D67 decided; D60, D66 applied; D67 lands in P4.6) |
 | P4.5 | Ingress gateway: People | P4.2, P4.4 | done (`docs/findings/P4.5.md`; open points: cross-Sandbox CSRF, session key rotation) |
 | P4.6 | Sandbox Token effect; streaming and WebSockets | P4.4 | done (`docs/decisions/P4.6.md`, `docs/findings/P4.6.md`; TestSandboxToSandbox on kind, 630 s SSE) |
-| P4.G | Phase 4 gate | P4.5, P4.6 | todo |
+| P4.G | Phase 4 gate | P4.5, P4.6 | passed 2026-11-29 (`make gate`, 25 suites, `docs/findings/P4.G.md`); awaiting the user's sign-off of phase 4 |
 | P5.1 | Threat-model test matrix | P4.G | todo |
 | P5.2 | Failure modes | P4.G | todo |
 | P5.3 | Fuzzing | P4.G | code done (`docs/findings/P5.3.md`; 25 targets, two fixes); the hour-per-target runs are deferred to the end of the project by the user: `make fuzz FUZZTIME=1h` |
