@@ -16,6 +16,9 @@ Phase files hold the detail. Load only the phase you are working on.
 
 ## Status
 
+Last full `make gate` on main: 2026-11-29, commit 1be9aa0 (phases 1–2 so far, P3.1, P3.2, P4.1–P4.3), 15 e2e suites passed in 871 s.
+
+
 Update this table when a package changes state: `todo`, `doing`, `done`, `blocked` (with a pointer to the finding).
 
 | ID | Package | Depends on | Status |
@@ -47,7 +50,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P2.5 | Audit mode and rejected-policy status | P2.2 | done (D40–D45 decided) |
 | P2.6 | `boxectl` | P2.2 | todo |
 | P2.G | Phase 2 gate | P2.4–P2.6 | todo |
-| P3.1 | Sandbox Tokens and the issuer | P2.G | done (D28–D33 pending) |
+| P3.1 | Sandbox Tokens and the issuer | P2.G | done (D28–D33 decided; D31/D33 follow-ups open) |
 | P3.2 | SigV4 signer library | P2.G | done (D9 applied, D10 decided) |
 | P3.3 | `aws` provider | P3.1 | todo |
 | P3.4 | SigV4 effect in the gateway | P3.2, P3.3 | todo |

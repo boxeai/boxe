@@ -17,7 +17,8 @@
 //     host they name is denied (policy_rejected), nothing of them reached
 //     the origin, and boxe-controller wrote Accepted=False, reason
 //     Conflict, with a message naming the host, port and both rules; the
-//     other policies are Accepted;
+//     other policies are Accepted, and the Audit policy's message names
+//     exactly the rules the Enforce policy decides instead (D41, amended);
 //   - metrics: boxe-controller's boxe_egress_policies counts the rejected
 //     policies by reason and mode, and boxe-extproc's boxe_decisions_total
 //     grew by each of the Guest's decisions, by reason and mode, including
@@ -178,8 +179,20 @@ kubectl --context %[1]s apply -f test/e2e/testdata/audit.yaml >/dev/null`, dlCtx
 				t.Errorf("%s: message %q does not say what is wrong", name, m)
 			}
 		}
-		if _, _, m := auCondition(t, "audit-a"); !strings.Contains(m, "Audit") {
-			t.Errorf("audit-a: message %q", m)
+		// D41 as amended: the Audit rules the Enforce policy decides instead
+		// are named, and only those.
+		_, _, m := auCondition(t, "audit-a")
+		for _, s := range []string{
+			"For 1 Sandbox running now",
+			"rules[1].http " + auShared + ":80 is decided by Enforce rule " + auNS + "/enforce-e rules[0].http " + auShared + ":80",
+			"rules[2].http " + auWild + ":80 is decided by Enforce rule " + auNS + "/enforce-e rules[1].http *.sub." + auNS + ".svc.cluster.local:80",
+		} {
+			if !strings.Contains(m, s) {
+				t.Errorf("audit-a: message %q lacks %q", m, s)
+			}
+		}
+		if strings.Contains(m, auOnly) {
+			t.Errorf("audit-a: an unshadowed rule is reported: %q", m)
 		}
 	})
 

@@ -203,7 +203,9 @@ kind load docker-image boxe/e2e-token:dev --name boxe >/dev/null`, bin))
 	directUID := stkJSONPath(stkNS, "sandbox", "tok-direct", "{.metadata.uid}")
 	directID := "spiffe://boxe.local/ns/" + stkNS + "/direct/tok-direct"
 
-	egress := func(name, uid string, secs int) stkResult { return stkMint(t, stkInstallNS, stkEgress, name, uid, secs) }
+	egress := func(name, uid string, secs int) stkResult {
+		return stkMint(t, stkInstallNS, stkEgress, name, uid, secs)
+	}
 
 	t.Run("egress gateway mints for a direct Sandbox; go-oidc validates from the issuer URL", func(t *testing.T) {
 		stkIssued(t, egress("tok-direct", directUID, 900), directID, "tok-direct", directUID, "", "", 900)

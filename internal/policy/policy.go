@@ -314,6 +314,9 @@ type slot struct {
 	alts []alt
 	// isAudit marks a slot of Policy.audit.
 	isAudit bool
+	// rules are the accepted rules naming the key, in policy then rule
+	// order (for an Audit slot, every Audit rule; see ShadowedAudit).
+	rules []RuleRef
 }
 
 // entry is one (pattern, port) of one rule.
@@ -464,6 +467,7 @@ func resolve(entries []entry, rejected map[PolicyRef]*Rejection) slot {
 		if !found {
 			s, found = slot{verdict: e.verdict, reason: ReasonAllowed, rule: e.rule}, true
 		}
+		s.rules = append(s.rules, e.rule)
 		if s.verdict == Inspect {
 			s.alts = append(s.alts, alt{rule: e.rule, routes: e.routes, cred: e.cred})
 		}

@@ -2,6 +2,7 @@ package policy
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 )
 
@@ -67,16 +68,91 @@ func (p HostPattern) WildcardParent() (string, bool) { return p.name, p.kind == 
 // enforcingCovers reports whether an enforcing slot on k's leg and port
 // matches every name k's pattern matches.
 func (p *Policy) enforcingCovers(k slotKey) bool {
-	covering := []HostPattern{k.pattern, {kind: kindAny}}
+	_, ok := p.coveringSlot(k)
+	return ok
+}
+
+// coveringSlot is the most specific enforcing slot on k's leg and port
+// that matches every name k's pattern matches.
+func (p *Policy) coveringSlot(k slotKey) (slot, bool) {
+	covering := []HostPattern{k.pattern}
 	if k.pattern.kind == kindExact {
 		if parent := parentOf(k.pattern.name); parent != "" {
 			covering = append(covering, HostPattern{kind: kindWildcard, name: parent})
 		}
 	}
+	covering = append(covering, HostPattern{kind: kindAny})
 	for _, c := range covering {
-		if _, ok := p.slots[slotKey{pattern: c, legPort: k.legPort}]; ok {
-			return true
+		if s, ok := p.slots[slotKey{pattern: c, legPort: k.legPort}]; ok {
+			return s, true
 		}
 	}
-	return false
+	return slot{}, false
+}
+
+// Shadow is an Audit rule's host pattern and port that an enforcing rule
+// decides instead (D41): the Audit rule has no effect there, neither its
+// host verdict nor its routes.
+type Shadow struct {
+	// Rule is the Audit rule, with the pattern and port shadowed.
+	Rule RuleRef
+	// By is the enforcing rule that decides instead.
+	By RuleRef
+	// Rejected: By belongs to a rejected policy, which denies.
+	Rejected bool
+	// Only is set when By decides only some of the names Rule.Host
+	// matches: By.Host's. Empty when By decides all of them.
+	Only string
+}
+
+func (s Shadow) String() string {
+	by := "Enforce rule " + s.By.String()
+	if s.Rejected {
+		by = "rejected rule " + s.By.String() + ", which denies"
+	}
+	r := s.Rule
+	what := fmt.Sprintf("rules[%d].%s %s:%d", r.Index, r.Kind, r.Host, r.Port)
+	if s.Only != "" {
+		return fmt.Sprintf("%s is decided for %s by %s", what, s.Only, by)
+	}
+	return fmt.Sprintf("%s is decided by %s", what, by)
+}
+
+// ShadowedAudit lists, sorted, every Audit rule's pattern and port that an
+// enforcing slot decides instead, wholly (it covers the pattern) or for
+// some names (an exact name under an Audit "*.name", any pattern under an
+// Audit "*"). boxe-controller reports them in the Audit policy's
+// condition so that an inert Audit rule is never silent.
+func (p *Policy) ShadowedAudit() []Shadow {
+	if p == nil {
+		return nil
+	}
+	var out []Shadow
+	add := func(as slot, by slot, only string) {
+		for _, r := range as.rules {
+			out = append(out, Shadow{Rule: r, By: by.rule, Rejected: by.reason == ReasonPolicyRejected, Only: only})
+		}
+	}
+	for k, as := range p.audit {
+		if cs, ok := p.coveringSlot(k); ok {
+			add(as, cs, "")
+			continue
+		}
+		// Partly: enforcing slots on the same leg and port for names the
+		// Audit pattern also matches.
+		for ek, es := range p.slots {
+			if ek.legPort != k.legPort || ek.pattern == k.pattern {
+				continue
+			}
+			switch {
+			case k.pattern.kind == kindWildcard && ek.pattern.kind == kindExact && parentOf(ek.pattern.name) == k.pattern.name,
+				k.pattern.kind == kindAny:
+				add(as, es, ek.pattern.String())
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b Shadow) int {
+		return cmp.Or(compareRuleRef(a.Rule, b.Rule), cmp.Compare(a.Only, b.Only), compareRuleRef(a.By, b.By))
+	})
+	return out
 }
