@@ -1,0 +1,123 @@
+# Objects for the boxectl sandbox e2e test (test/e2e/sbcli_test.go),
+# namespace boxe-e2e-sbcli. User sbc-alice (a client certificate the test
+# has the API server's CSR signer issue) gets what boxectl sandbox needs and
+# no more: claims (create, read, delete), read access to templates, pools,
+# Sandboxes, pods, Events and policies, and pods/exec. She cannot create
+# Sandboxes, templates or Events, or impersonate anyone.
+#
+# The template is an admin's: it sets the boxe.dev/ label the policies
+# select on. The EgressPolicy allows plain HTTP to the origin only; the
+# IngressPolicy opens the declared port to the creator.
+apiVersion: v1
+kind: Namespace
+metadata: {name: boxe-e2e-sbcli}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: sbc-user, namespace: boxe-e2e-sbcli}
+rules:
+- apiGroups: [extensions.agents.x-k8s.io]
+  resources: [sandboxclaims]
+  verbs: [get, list, watch, create, delete]
+- apiGroups: [extensions.agents.x-k8s.io]
+  resources: [sandboxtemplates, sandboxwarmpools]
+  verbs: [get, list]
+- apiGroups: [agents.x-k8s.io]
+  resources: [sandboxes]
+  verbs: [get, list]
+- apiGroups: [""]
+  resources: [pods, events]
+  verbs: [get, list]
+- apiGroups: [""]
+  resources: [pods/exec]
+  verbs: [create, get]
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [egresspolicies, ingresspolicies]
+  verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: sbc-user, namespace: boxe-e2e-sbcli}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sbc-user}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: User, name: sbc-alice}]
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata: {name: sbc-tmpl, namespace: boxe-e2e-sbcli}
+spec:
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    metadata:
+      labels: {boxe.dev/profile: sbc-e2e}
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.dev/not-enforcing, operator: Exists}
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: main
+        image: python:3.13-alpine
+        command: [sleep, infinity]
+        ports: [{containerPort: 8080}]
+        resources: {limits: {memory: 256Mi}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: sbc-tmpl, namespace: boxe-e2e-sbcli}
+spec:
+  replicas: 1
+  sandboxTemplateRef: {name: sbc-tmpl}
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: sbc, namespace: boxe-e2e-sbcli}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: sbc-e2e}}
+  rules:
+  - http: {hosts: [sbc-origin.boxe-e2e-sbcli.svc.cluster.local]}
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: IngressPolicy
+metadata: {name: sbc, namespace: boxe-e2e-sbcli}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: sbc-e2e}}
+  rules:
+  - ports: [8080]
+    from: [{creator: {}}]
+---
+# Answers every GET with BOXE-SBC-ORIGIN.
+apiVersion: v1
+kind: Pod
+metadata: {name: sbc-origin, namespace: boxe-e2e-sbcli, labels: {app: sbc-origin}}
+spec:
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+  tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: origin
+    image: python:3.13-alpine
+    command:
+    - python3
+    - -u
+    - -c
+    - |
+      import http.server
+      class H(http.server.BaseHTTPRequestHandler):
+          def do_GET(self):
+              b = b"BOXE-SBC-ORIGIN\n"
+              self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers()
+              self.wfile.write(b)
+          def log_message(self, *a):
+              pass
+      http.server.ThreadingHTTPServer(("", 8080), H).serve_forever()
+    resources: {limits: {memory: 64Mi}}
+    readinessProbe: {tcpSocket: {port: 8080}, periodSeconds: 2}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: sbc-origin, namespace: boxe-e2e-sbcli}
+spec:
+  selector: {app: sbc-origin}
+  ports: [{name: http, port: 80, targetPort: 8080}]
