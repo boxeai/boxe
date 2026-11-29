@@ -1,11 +1,16 @@
-# boxe-identity: the identity service (P1.5). Issues Sandbox Certificates to
-# boxe-node over gRPC with mTLS, from its own Sandbox CA. See
-# cmd/boxe-identity, docs/contracts/identity-service.md and
+# boxe-identity: the identity service (P1.5, P3.1). Issues Sandbox
+# Certificates to boxe-node over gRPC with mTLS, from its own Sandbox CA, and
+# Sandbox Tokens (RS256 JWTs) to boxe-egress and boxe-credprovider-aws. Serves
+# the token issuer's OIDC discovery document and JWKS over HTTPS on its own
+# port and Service (boxe-identity-issuer, port 443). See cmd/boxe-identity,
+# docs/contracts/identity-service.md, docs/contracts/sandbox-token.md and
 # docs/contracts/sandbox-certificate.md.
 #
 # Install order is handled by the objects themselves:
 # - Job boxe-identity-init runs `boxe-identity init`, which creates the Sandbox
-#   CA pool Secret boxe-identity-ca if it does not exist and never touches an
+#   CA pool Secret boxe-identity-ca, the token signing key pool Secret
+#   boxe-identity-token-keys and the issuer serving CA pool Secret
+#   boxe-identity-issuer-ca if they do not exist, and never touches an
 #   existing one. It has its own service account: the server cannot create
 #   Secrets.
 # - Deployment boxe-identity refuses every request with UNAVAILABLE /
@@ -13,7 +18,19 @@
 #   pool, then signs and publishes ClusterTrustBundle
 #   boxe.dev:sandbox-identity:primary (signer boxe.dev/sandbox-identity) for
 #   boxe-egress. It watches the Secret, so a rotated pool is used without a
-#   restart.
+#   restart. Likewise for the token keys (MintSandboxToken refuses with
+#   UNAVAILABLE and the issuer answers 503 until they load) and the issuer
+#   serving CA (published as ClusterTrustBundle boxe.dev:token-issuer:primary,
+#   signer boxe.dev/token-issuer; the issuer's HTTPS handshake fails until it
+#   loads). Rotate token keys with `boxe-identity keys` (see the contract).
+#
+# The issuer's HTTPS serving certificate is not the component certificate:
+# relying parties (go-oidc, the phase 3 simulator, AWS) verify the issuer by
+# DNS name, and component certificates carry only a SPIFFE URI. boxe-identity
+# issues it in memory from the issuer serving CA for
+# boxe-identity-issuer.boxe-system.svc[.cluster.local]. A pod that must reach
+# the issuer mounts the CA with a clusterTrustBundle projection, signerName
+# boxe.dev/token-issuer (Floci: FLOCI_TLS_EXTRA_CA_PATH at that file).
 #
 # Its own server certificate is a component certificate from boxe-podcert
 # (spiffe://boxe.local/ns/boxe-system/sa/boxe-identity). It admits callers
@@ -54,6 +71,15 @@ rules:
   resources: [clustertrustbundles]
   resourceNames: ["boxe.dev:sandbox-identity:primary"]
   verbs: [get, update]
+# The same for the issuer serving CA's bundle.
+- apiGroups: [certificates.k8s.io]
+  resources: [signers]
+  resourceNames: [boxe.dev/token-issuer]
+  verbs: [attest]
+- apiGroups: [certificates.k8s.io]
+  resources: [clustertrustbundles]
+  resourceNames: ["boxe.dev:token-issuer:primary"]
+  verbs: [get, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -61,15 +87,16 @@ metadata: {name: boxe-identity}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-identity}
 subjects: [{kind: ServiceAccount, name: boxe-identity, namespace: boxe-system}]
 ---
-# The server reads only its own CA Secret (an informer field-selected on its
-# name, as P1.4 found sufficient).
+# The server reads only its own Secrets (informers field-selected on their
+# names, as P1.4 found sufficient). It cannot write them: key rotation is an
+# operator action.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: boxe-identity, namespace: boxe-system}
 rules:
 - apiGroups: [""]
   resources: [secrets]
-  resourceNames: [boxe-identity-ca]
+  resourceNames: [boxe-identity-ca, boxe-identity-token-keys, boxe-identity-issuer-ca]
   verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -89,7 +116,7 @@ rules:
   verbs: [create]
 - apiGroups: [""]
   resources: [secrets]
-  resourceNames: [boxe-identity-ca]
+  resourceNames: [boxe-identity-ca, boxe-identity-token-keys, boxe-identity-issuer-ca]
   verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -117,7 +144,8 @@ spec:
       - name: init
         image: boxe/boxe-identity:dev
         imagePullPolicy: Never
-        args: [init, --namespace=boxe-system, --ca-secret=boxe-identity-ca]
+        args: [init, --namespace=boxe-system, --ca-secret=boxe-identity-ca, --token-key-secret=boxe-identity-token-keys, --issuer-ca-secret=boxe-identity-issuer-ca]
+        # A 4096-bit RSA key is generated on first install.
         resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
 ---
@@ -127,6 +155,15 @@ metadata: {name: boxe-identity, namespace: boxe-system}
 spec:
   selector: {app.kubernetes.io/name: boxe-identity}
   ports: [{name: grpc, port: 9443, targetPort: grpc, appProtocol: grpc}]
+---
+# The Sandbox Token issuer, https://boxe-identity-issuer.boxe-system.svc: the
+# discovery document and JWKS only. Public data, no client authentication.
+apiVersion: v1
+kind: Service
+metadata: {name: boxe-identity-issuer, namespace: boxe-system}
+spec:
+  selector: {app.kubernetes.io/name: boxe-identity}
+  ports: [{name: https, port: 443, targetPort: issuer, appProtocol: https}]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -152,8 +189,13 @@ spec:
         - --trust-domain=boxe.local
         - --listen=:9443
         - --health-listen=:8081
+        - --token-key-secret=boxe-identity-token-keys
+        - --issuer-ca-secret=boxe-identity-issuer-ca
+        - --issuer=https://boxe-identity-issuer.boxe-system.svc
+        - --issuer-listen=:8443
         ports:
         - {name: grpc, containerPort: 9443}
+        - {name: issuer, containerPort: 8443}
         - {name: health, containerPort: 8081}
         readinessProbe:
           httpGet: {path: /readyz, port: health}

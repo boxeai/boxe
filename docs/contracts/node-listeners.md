@@ -7,7 +7,7 @@ How a Sandbox's traffic reaches its own Tunnel and DNS relay on the node, and ho
 | Producer | Discovery and nftables (P1.6) | Resolves each Sandbox's host-side interface, allocates its ports, programs the maps, removes them when the Sandbox goes |
 | Consumer | Tunnel (P1.7) | Listens on the Sandbox's Tunnel port |
 | Consumer | DNS relay (P1.8) | Listens on the Sandbox's DNS port |
-| Consumer | Ingress delivery (P4.3) | Marks its sockets so the output rule admits them |
+| Consumer | Ingress delivery (P4.3) | Delivers only to registered Sandboxes, at the registration's `podIP`, from sockets with the ingress-delivery mark; resets its delivered connections when the registration goes or changes ([ingress delivery](ingress-delivery.md)) |
 
 ## Registration
 
@@ -55,7 +55,9 @@ Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule` (Q38). `bo
 
 ## Ingress-delivery mark
 
-- `0x0b0e` (decimal 2830), set with `SO_MARK` on sockets `boxe-node` opens towards a Sandbox for ingress delivery (P4.3).
+- `0x0b0e` (decimal 2830), set with `SO_MARK` on sockets `boxe-node` opens towards a Sandbox for ingress delivery (P4.3, [ingress delivery](ingress-delivery.md)). Setting it needs `CAP_NET_ADMIN`, which `boxe-node` has.
 - The output chain admits new connections to a Sandbox interface only with this mark; replies to redirected connections are admitted by conntrack state.
 - No other boxe socket uses this mark. The Tunnel's and relay's upstream sockets carry no mark.
+- The rule admits the mark towards any Sandbox interface; which Sandbox and port a marked socket may reach is decided by ingress delivery's checks, not by the rule. Anything else on the node with `CAP_NET_ADMIN` could set the mark too: the node itself is trusted (architecture section 11).
+- The delivery listener itself (default `$HOST_IP:9444`) is outside the listener port range, so the input chain's listener-range drop does not apply to it; it is protected by mTLS, not by the rule set. A Sandbox cannot reach it: every TCP connection from a Sandbox interface is redirected to its own Tunnel.
 - The value must not collide with marks the node's CNI and kube-proxy use (kube-proxy: `0x4000`, `0x8000`); P6 re-checks this on the AWS VPC CNI.

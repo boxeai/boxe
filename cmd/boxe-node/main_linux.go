@@ -35,6 +35,7 @@ import (
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/decisionlog"
+	"github.com/samueltorres/boxe/internal/delivery"
 	"github.com/samueltorres/boxe/internal/dnsrelay"
 	"github.com/samueltorres/boxe/internal/enforce"
 	"github.com/samueltorres/boxe/internal/nodeagent"
@@ -97,6 +98,12 @@ func run(o options, log *slog.Logger) error {
 		DeleteFunc: func(any) { poke() },
 	}
 
+	watches := &delivery.WatchHealth{}
+	onEvent := cache.ResourceEventHandlerFuncs{
+		AddFunc:    func(any) { watches.Event() },
+		UpdateFunc: func(any, any) { watches.Event() },
+		DeleteFunc: func(any) { watches.Event() },
+	}
 	pods := informers.NewSharedInformerFactoryWithOptions(cs, 0, informers.WithTweakListOptions(func(lo *metav1.ListOptions) {
 		lo.FieldSelector = "spec.nodeName=" + o.nodeName
 	}))
@@ -104,11 +111,24 @@ func run(o options, log *slog.Logger) error {
 	if _, err := podInf.Informer().AddEventHandler(handler); err != nil {
 		return err
 	}
+	if _, err := podInf.Informer().AddEventHandler(onEvent); err != nil {
+		return err
+	}
+	if err := podInf.Informer().SetWatchErrorHandlerWithContext(watches.Failed); err != nil {
+		return err
+	}
 	sbxFactory := metadatainformer.NewSharedInformerFactory(mc, 0)
 	sbxInf := sbxFactory.ForResource(sandboxGVR)
 	if _, err := sbxInf.Informer().AddEventHandler(handler); err != nil {
 		return err
 	}
+	if _, err := sbxInf.Informer().AddEventHandler(onEvent); err != nil {
+		return err
+	}
+	if err := sbxInf.Informer().SetWatchErrorHandlerWithContext(watches.Failed); err != nil {
+		return err
+	}
+	watches.Synced = func() bool { return podInf.Informer().HasSynced() && sbxInf.Informer().HasSynced() }
 	pods.Start(ctx.Done())
 	sbxFactory.Start(ctx.Done())
 	log.Info("waiting for caches; the rule set is not touched until they sync")
@@ -129,7 +149,8 @@ func run(o options, log *slog.Logger) error {
 	}
 	log.Info("DNS relay upstreams", "upstreams", upstreams)
 	reg := decisionlog.NewRegistry()
-	events := &dnsrelay.Events{W: os.Stdout, Instance: o.instance, Node: o.nodeName, Metrics: decisionlog.NewMetrics(reg, "dns-relay")}
+	relayMetrics := decisionlog.NewMetrics(reg, "dns-relay")
+	events := &dnsrelay.Events{W: os.Stdout, Instance: o.instance, Node: o.nodeName, Metrics: relayMetrics}
 	if o.eventRate > 0 {
 		events.Limiter = &decisionlog.Limiter{Rate: o.eventRate, Burst: o.eventBurst, MaxKeys: 4096}
 	}
@@ -140,12 +161,18 @@ func run(o options, log *slog.Logger) error {
 		Events: events,
 	})
 	defer relay.Close()
-	tunnels, err := startTunnel(ctx, o, log)
+	tunnels, ic, err := startTunnel(ctx, o, log)
 	if err != nil {
 		return err
 	}
 	defer tunnels.Close()
-	listeners := fanout{relay, tunnels}
+	deliv, err := startDelivery(ctx, o, pr, ic,
+		&deliverySource{WatchHealth: watches, pods: podInf.Lister(), sandboxes: sbxInf.Lister()},
+		reg, relayMetrics.ForComponent(reg, "ingress-delivery"), log)
+	if err != nil {
+		return err
+	}
+	listeners := fanout{relay, tunnels, deliv}
 	health := &nodeagent.APIHealth{
 		Endpoints: (&apiEndpoints{cs: cs, cfg: cfg, timeout: o.healthTimeout, log: log}).get,
 		Ready: func(ctx context.Context) error {

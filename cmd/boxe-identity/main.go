@@ -1,19 +1,31 @@
 // Command boxe-identity is the identity service: MintSandboxCertificate, to
-// docs/contracts/identity-service.md. It issues Sandbox Certificates
+// docs/contracts/identity-service.md, and MintSandboxToken with its OIDC
+// issuer, to docs/contracts/sandbox-token.md. It issues Sandbox Certificates
 // (docs/contracts/sandbox-certificate.md) from its own Sandbox CA to boxe-node,
 // for the Sandboxes on boxe-node's own node, and publishes the Sandbox CA as
-// ClusterTrustBundle boxe.dev:sandbox-identity:primary.
+// ClusterTrustBundle boxe.dev:sandbox-identity:primary. It signs Sandbox
+// Tokens (RS256) for boxe-egress and boxe-credprovider-aws, and serves the
+// discovery document and JWKS over HTTPS on a separate port, with a serving
+// certificate from its own issuer serving CA, published as ClusterTrustBundle
+// boxe.dev:token-issuer:primary.
 //
 // Subcommands:
 //
-//	boxe-identity init   create the Sandbox CA pool Secret if it does not
-//	                     exist; never touches an existing one. Run once at
-//	                     install (the manifest runs it as a Job).
-//	boxe-identity run    serve gRPC with mTLS on the component certificate.
-//	                     The CA pool is read from the Secret through an
-//	                     informer, so a rotated pool is used without a restart;
-//	                     until a valid pool is loaded every request is refused
-//	                     with UNAVAILABLE / DEPENDENCY_UNAVAILABLE.
+//	boxe-identity init   create the Sandbox CA pool, token key pool and
+//	                     issuer serving CA pool Secrets if they do not exist;
+//	                     never touches an existing one. Run once at install
+//	                     (the manifest runs it as a Job).
+//	boxe-identity run    serve gRPC with mTLS on the component certificate,
+//	                     and the issuer over HTTPS. Every pool is read from
+//	                     its Secret through an informer, so a rotated pool is
+//	                     used without a restart; until a valid pool is loaded
+//	                     the requests that need it are refused with
+//	                     UNAVAILABLE / DEPENDENCY_UNAVAILABLE (the issuer
+//	                     answers 503, or fails the handshake without a
+//	                     serving CA).
+//	boxe-identity keys list|add|activate|retire
+//	                     rotate the token signing keys in their Secret, from
+//	                     an operator's kubeconfig (see docs/contracts/sandbox-token.md).
 package main
 
 import (
@@ -25,13 +37,17 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
@@ -40,6 +56,7 @@ import (
 	identityv1 "github.com/samueltorres/boxe/api/proto/boxe/identity/v1"
 	"github.com/samueltorres/boxe/internal/identity"
 	"github.com/samueltorres/boxe/internal/localca"
+	"github.com/samueltorres/boxe/internal/sandboxtoken"
 	"github.com/samueltorres/boxe/internal/spiffeid"
 	"github.com/samueltorres/boxe/internal/tlsconfig"
 	"github.com/samueltorres/boxe/internal/version"
@@ -59,6 +76,8 @@ func main() {
 		err = runInit(ctx, os.Args[2:])
 	case "run":
 		err = runServer(ctx, os.Args[2:])
+	case "keys":
+		err = runKeys(ctx, os.Args[2:])
 	case "version":
 		fmt.Println(version.Version)
 	default:
@@ -71,14 +90,17 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: boxe-identity init|run|version [flags]")
+	fmt.Fprintln(os.Stderr, "usage: boxe-identity init|run|keys|version [flags]")
 	os.Exit(2)
 }
 
 type common struct {
-	kubeconfig string
-	namespace  string
-	secret     string
+	kubeconfig  string
+	kubecontext string
+	namespace   string
+	secret      string
+	tokenSecret string
+	issuerCA    string
 }
 
 func (c *common) register(fs *flag.FlagSet) {
@@ -88,14 +110,20 @@ func (c *common) register(fs *flag.FlagSet) {
 	}
 	fs.StringVar(&c.kubeconfig, "kubeconfig", "", "kubeconfig file; empty means in-cluster")
 	fs.StringVar(&c.namespace, "namespace", ns, "install namespace: of the CA pool Secret and of boxe-node's SPIFFE ID")
+	fs.StringVar(&c.kubecontext, "context", "", "kubeconfig context; empty means the current one")
 	fs.StringVar(&c.secret, "ca-secret", "boxe-identity-ca", "name of the Sandbox CA pool Secret")
+	fs.StringVar(&c.tokenSecret, "token-key-secret", "boxe-identity-token-keys", "name of the token signing key pool Secret")
+	fs.StringVar(&c.issuerCA, "issuer-ca-secret", "boxe-identity-issuer-ca", "name of the issuer serving CA pool Secret")
 }
 
 func (c *common) config() (*rest.Config, error) {
-	if c.kubeconfig == "" {
+	if c.kubeconfig == "" && c.kubecontext == "" {
 		return rest.InClusterConfig()
 	}
-	return clientcmd.BuildConfigFromFlags("", c.kubeconfig)
+	rules := clientcmd.NewDefaultClientConfigLoadingRules()
+	rules.ExplicitPath = c.kubeconfig
+	return clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules,
+		&clientcmd.ConfigOverrides{CurrentContext: c.kubecontext}).ClientConfig()
 }
 
 func runInit(ctx context.Context, args []string) error {
@@ -121,6 +149,20 @@ func runInit(ctx context.Context, args []string) error {
 	active, _ := pool.Active()
 	slog.Info("Sandbox CA pool Secret ready", "secret", c.namespace+"/"+c.secret, "created", created,
 		"active", active.ID, "rootNotAfter", active.RootCertificate.NotAfter.UTC().Format(time.RFC3339), "cas", len(pool.CAs))
+
+	issuerPool, created, err := localca.EnsureSecret(ctx, cs, c.namespace, c.issuerCA, "token-issuer-"+time.Now().UTC().Format("20060102"), *validity)
+	if err != nil {
+		return err
+	}
+	active, _ = issuerPool.Active()
+	slog.Info("issuer serving CA pool Secret ready", "secret", c.namespace+"/"+c.issuerCA, "created", created,
+		"active", active.ID, "rootNotAfter", active.RootCertificate.NotAfter.UTC().Format(time.RFC3339), "cas", len(issuerPool.CAs))
+
+	keys, created, err := sandboxtoken.EnsureSecret(ctx, cs, c.namespace, c.tokenSecret, sandboxtoken.KeyBits)
+	if err != nil {
+		return err
+	}
+	slog.Info("token key pool Secret ready", "secret", c.namespace+"/"+c.tokenSecret, "created", created, "active", keys.Active, "keys", len(keys.Keys))
 	return nil
 }
 
@@ -133,9 +175,19 @@ func runServer(ctx context.Context, args []string) error {
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
 	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "podCertificate credential bundle")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity ClusterTrustBundle projection")
-	bundleResync := fs.Duration("bundle-resync", 5*time.Minute, "how often the ClusterTrustBundle is reconciled without a pool change")
+	bundleResync := fs.Duration("bundle-resync", 5*time.Minute, "how often the ClusterTrustBundles are reconciled without a pool change")
+	issuer := fs.String("issuer", "https://boxe-identity-issuer."+c.namespace+".svc", "Sandbox Token issuer URL, https://<host>[:port]: the iss claim, and where the discovery document is served")
+	issuerListen := fs.String("issuer-listen", ":8443", "HTTPS listen address of the issuer (discovery document and JWKS)")
+	issuerNames := fs.String("issuer-dns-names", "", "comma-separated DNS names of the issuer serving certificate; empty means the issuer's host and boxe-identity-issuer.<namespace>.svc[.cluster.local]")
 	_ = fs.Parse(args)
 	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
+		return err
+	}
+	if err := sandboxtoken.ValidateIssuer(*issuer); err != nil {
+		return err
+	}
+	dnsNames, err := servingNames(*issuer, *issuerNames, c.namespace)
+	if err != nil {
 		return err
 	}
 
@@ -164,10 +216,37 @@ func runServer(ctx context.Context, args []string) error {
 	go pools.Run(ctx)
 	go identity.RunTrustBundle(ctx, cs, pools, *bundleResync)
 
+	issuerPools := localca.NewSecretWatcher(cs, c.namespace, c.issuerCA)
+	go issuerPools.Run(ctx)
+	go identity.RunIssuerTrustBundle(ctx, cs, issuerPools, *bundleResync)
+	tokenKeys := sandboxtoken.NewSecretWatcher(cs, c.namespace, c.tokenSecret)
+	go tokenKeys.Run(ctx)
+
 	srv, err := identity.NewServer(*trustDomain, c.namespace, cs, mc, pools)
 	if err != nil {
 		return err
 	}
+	if err := srv.EnableTokens(*issuer, tokenKeys); err != nil {
+		return err
+	}
+	servingCerts, err := identity.NewServingCertificates(issuerPools, dnsNames)
+	if err != nil {
+		return err
+	}
+	issuerHandler, err := identity.IssuerHandler(*issuer, tokenKeys)
+	if err != nil {
+		return err
+	}
+	issuerSrv := &http.Server{
+		Addr: *issuerListen, Handler: issuerHandler, TLSConfig: identity.IssuerTLSConfig(servingCerts),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second,
+		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
+	}
+	go func() {
+		if err := issuerSrv.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("issuer server", "err", err)
+		}
+	}()
 	// The handshake admits any component of the trust domain whose
 	// certificate chains to the component bundle; MintSandboxCertificate
 	// itself refuses every caller but boxe-node with PERMISSION_DENIED /
@@ -203,9 +282,38 @@ func runServer(ctx context.Context, args []string) error {
 	go func() {
 		<-ctx.Done()
 		_ = health.Close()
+		_ = issuerSrv.Close()
 		gs.GracefulStop()
 	}()
 
-	slog.Info("boxe-identity serving", "version", version.Version, "listen", *listen, "secret", c.namespace+"/"+c.secret, "trust_domain", *trustDomain)
+	slog.Info("boxe-identity serving", "version", version.Version, "listen", *listen, "secret", c.namespace+"/"+c.secret, "trust_domain", *trustDomain,
+		"issuer", *issuer, "issuer_listen", *issuerListen, "issuer_dns_names", dnsNames)
 	return gs.Serve(lis)
+}
+
+// servingNames returns the issuer serving certificate's DNS names: the flag's
+// list, or by default the issuer's host and the in-cluster names of the
+// boxe-identity-issuer Service.
+func servingNames(issuer, flagValue, namespace string) ([]string, error) {
+	var names []string
+	if flagValue != "" {
+		names = strings.Split(flagValue, ",")
+	} else {
+		u, err := url.Parse(issuer)
+		if err != nil {
+			return nil, err
+		}
+		names = []string{u.Hostname(), "boxe-identity-issuer." + namespace + ".svc", "boxe-identity-issuer." + namespace + ".svc.cluster.local"}
+	}
+	var out []string
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		if len(validation.IsDNS1123Subdomain(n)) != 0 {
+			return nil, fmt.Errorf("issuer DNS name %q is not a DNS name", n)
+		}
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out, nil
 }

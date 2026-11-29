@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
 	identityv1 "github.com/samueltorres/boxe/api/proto/boxe/identity/v1"
@@ -138,6 +139,38 @@ func TestOverMTLS(t *testing.T) {
 	t.Run("another component", func(t *testing.T) {
 		_, req, err := call(t, client(t, "boxe-egress"))
 		assertRefused(t, err, codes.PermissionDenied, identityv1.FailureReason_CALLER_NOT_NODE_AGENT, req)
+	})
+	t.Run("Sandbox Tokens over mTLS", func(t *testing.T) {
+		running := directPod()
+		running.Status.Phase = corev1.PodRunning
+		if err := f.pods.Tracker().Update(corev1.SchemeGroupVersion.WithResource("pods"), running, ns); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.srv.EnableTokens(testIssuer, newTokenKeys(t, tokenKey(t, 0))); err != nil {
+			t.Fatal(err)
+		}
+		mintToken := func(t *testing.T, sa string) (*identityv1.MintSandboxTokenResponse, *identityv1.MintSandboxTokenRequest, error) {
+			conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(client(t, sa))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.Close() }()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			req := tokenRequest(func(r *identityv1.MintSandboxTokenRequest) { r.SandboxName, r.SandboxUid = direct, directUID })
+			resp, err := identityv1.NewIdentityServiceClient(conn).MintSandboxToken(ctx, req)
+			return resp, req, err
+		}
+		for _, sa := range []string{"boxe-egress", "boxe-credprovider-aws"} {
+			resp, _, err := mintToken(t, sa)
+			if err != nil || resp.Identity.SpiffeId != "spiffe://boxe.local/ns/research/direct/build-7" {
+				t.Fatalf("%s: %v %v", sa, resp, err)
+			}
+		}
+		for _, sa := range []string{"boxe-node", "boxe-controller"} {
+			_, req, err := mintToken(t, sa)
+			assertTokenRefused(t, err, codes.PermissionDenied, identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER, req)
+		}
 	})
 	t.Run("no client certificate", func(t *testing.T) {
 		_, _, err := call(t, &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true}) //nolint:gosec // test

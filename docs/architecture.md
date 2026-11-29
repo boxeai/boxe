@@ -94,7 +94,7 @@ Rules that hold everywhere:
 - **The Egress Gateway checks the Sandbox's unique ID and pod unique ID from the certificate against the live Sandbox on every connection.** Substrate documents this check but does not implement it, so a stale certificate stays usable for up to an hour after an actor moves. boxe treats the check as mandatory.
 - An unclaimed warm-pool VM has no identity and no egress. It gains both when a claim binds it to a named Sandbox.
 
-**Sandbox Tokens.** `boxe-identity` also mints short-lived JWTs (5 to 60 minutes) with `sub` set to the Sandbox's SPIFFE ID and an audience chosen by the policy rule that asks for one. Only the Egress Gateway and the AWS Credential Provider may request them. The issuer's discovery document and JWKS are published at a public HTTPS URL (an S3 bucket behind CloudFront), which is what lets AWS and other parties verify them.
+**Sandbox Tokens.** `boxe-identity` also mints short-lived JWTs (5 to 60 minutes, RS256 with a `kid`) with `sub` set to the Sandbox's SPIFFE ID, a claim with the Sandbox's UIDs, and an audience chosen by the policy rule that asks for one. Only the Egress Gateway and the AWS Credential Provider (`boxe-credprovider-aws`) may request them, naming the Sandbox by UID, so a re-created Sandbox is refused (`docs/contracts/sandbox-token.md`, P3.1). Signing keys rotate with add, activate and retire; locally the issuer is `https://boxe-identity-issuer.boxe-system.svc`, served by `boxe-identity` on its own port with its own serving CA (signer `boxe.dev/token-issuer`). The issuer's discovery document and JWKS are published at a public HTTPS URL (an S3 bucket behind CloudFront), which is what lets AWS and other parties verify them.
 
 ## 4. Confinement on the node
 
@@ -303,7 +303,7 @@ Each exposed port has a hostname of the form `<port>-<sandbox>.<namespace>.<ingr
 | Service | mTLS with its component SPIFFE certificate |
 | Sandbox | A Sandbox Token attached by the Egress Gateway |
 
-Path: the gateway authenticates the Caller, checks the target Sandbox's Ingress Rules, and forwards over mTLS to `boxe-node` on the Sandbox's node, which accepts only the Ingress Gateway and delivers to the Sandbox's port. The gateway strips any caller-supplied identity headers and sets one header naming the verified Caller, so applications in the Guest can make their own decisions.
+Path: the gateway authenticates the Caller, checks the target Sandbox's Ingress Rules, and forwards over mTLS (HTTP/2 CONNECT to `boxe-node:9444`, `docs/contracts/ingress-delivery.md`) to `boxe-node` on the Sandbox's node, which accepts only the Ingress Gateway, re-checks the live binding and UIDs, and delivers from a marked socket to the Sandbox's port. Only TCP ports the Sandbox's pod template declares can be reached, checked by both the gateway and the node (D26); the gateway owns the one idle limit on delivered connections (D27). Each delivery is a decision event in the node's `delivery` stage. The gateway strips any caller-supplied identity headers and sets one header naming the verified Caller, so applications in the Guest can make their own decisions.
 
 Ingress Rules are default deny and live in a namespaced `IngressPolicy` that selects Sandboxes by label:
 

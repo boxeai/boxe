@@ -6,7 +6,10 @@
 // EgressPolicies and runs each Sandbox's DNS relay against its effective
 // policy (P1.8); and it runs each Sandbox's Tunnel, which holds the
 // Sandbox's certificate from boxe-identity and carries every TCP connection
-// to the egress gateway as an mTLS HTTP/2 CONNECT (P1.7).
+// to the egress gateway as an mTLS HTTP/2 CONNECT (P1.7). Ingress delivery
+// (P4.3) listens on the node's address for the Ingress Gateway only and
+// delivers each of its CONNECT streams to a named Sandbox's port, from a
+// socket carrying the ingress-delivery mark.
 package main
 
 import (
@@ -41,6 +44,8 @@ type options struct {
 	eventRate         float64
 	eventBurst        int
 	eventSummaryEvery time.Duration
+	deliveryListen    string
+	ingressGatewayID  string
 }
 
 func parseFlags(getenv func(string) string) options {
@@ -70,6 +75,9 @@ func parseFlags(getenv func(string) string) options {
 	flag.Float64Var(&o.eventRate, "event-rate", 100, "decision events per second each Sandbox may write before they are suppressed into summaries (0: no limit)")
 	flag.IntVar(&o.eventBurst, "event-burst", 1000, "decision events a Sandbox may write at once")
 	flag.DurationVar(&o.eventSummaryEvery, "event-summary-interval", 10*time.Second, "how often suppressed events are summarised")
+	flag.StringVar(&o.deliveryListen, "ingress-delivery-listen", defaultDeliveryListen(getenv("HOST_IP")),
+		"IPv4:PORT the ingress delivery listener binds, outside the listener port range (default $HOST_IP:9444, or :9444; empty: no ingress delivery)")
+	flag.StringVar(&o.ingressGatewayID, "ingress-gateway-id", "", "SPIFFE ID the only accepted ingress delivery client must carry (default spiffe://<trust-domain>/ns/<install-namespace>/sa/boxe-ingress)")
 	flag.Parse()
 	return o
 }
@@ -82,4 +90,11 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+func defaultDeliveryListen(hostIP string) string {
+	if hostIP == "" {
+		return ":9444"
+	}
+	return hostIP + ":9444"
 }

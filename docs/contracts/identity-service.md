@@ -1,5 +1,7 @@
 # Identity service: `MintSandboxCertificate`
 
+The service also has `MintSandboxToken` (P3.1), for the Egress Gateway and the `aws` Credential Provider; its contract, the token and the issuer are in [sandbox-token.md](sandbox-token.md). This document covers the certificate RPC.
+
 | Side | Who |
 |---|---|
 | Server | `boxe-identity` (P1.5) |
@@ -100,4 +102,4 @@ Renewal and refusal ([tunnel to gateway](tunnel-to-gateway.md#certificate-lifecy
 
 ## Trust bundle publication
 
-`boxe-identity` publishes the Sandbox CA certificate as described in [sandbox-certificate.md](sandbox-certificate.md#sandbox-ca-and-trust-bundle). It needs `get`, on pods and on `sandboxes.agents.x-k8s.io` cluster-wide, `attest` on `signers` with resource name `boxe.dev/sandbox-identity`, `create` on ClusterTrustBundles (create cannot be limited by name) and `get`/`update` on its own bundle `boxe.dev:sandbox-identity:primary`, and `get`/`list`/`watch` on its CA Secret `boxe-identity-ca` in the install namespace. A separate init service account may `create` that Secret. Nothing else.
+`boxe-identity` publishes the Sandbox CA certificate as described in [sandbox-certificate.md](sandbox-certificate.md#sandbox-ca-and-trust-bundle), and the issuer serving CA as described in [sandbox-token.md](sandbox-token.md#serving-certificate). It needs `get`, on pods and on `sandboxes.agents.x-k8s.io` cluster-wide, `attest` on `signers` with resource names `boxe.dev/sandbox-identity` and `boxe.dev/token-issuer`, `create` on ClusterTrustBundles (create cannot be limited by name) and `get`/`update` on its own bundles `boxe.dev:sandbox-identity:primary` and `boxe.dev:token-issuer:primary`, and `get`/`list`/`watch` on its Secrets `boxe-identity-ca`, `boxe-identity-token-keys` and `boxe-identity-issuer-ca` in the install namespace. A separate init service account may `create` Secrets and `get` those three. Nothing else; in particular `boxe-identity` cannot write its own key material (token key rotation is an operator action).
