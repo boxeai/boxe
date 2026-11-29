@@ -17,10 +17,15 @@
 # namespace. internal/credprovider/rbac_test.go and test/e2e/credprovider_test.go
 # check that no other boxe service account can read Team Secrets.
 #
-# Recommended in production (D14, D55): a NetworkPolicy admitting only the
-# boxe-egress pods to port 9443. It is not shipped here because the P2.3 e2e
-# deliberately reaches the provider from other pods to show the RPC's own
-# CALLER_NOT_EGRESS_GATEWAY refusal, which must hold without it.
+# Two layers decide who may fetch (D14, D55 as amended). The NetworkPolicy
+# below admits port 9443 only from pods in boxe-system labelled
+# boxe.dev/credential-client: "true", which the boxe-egress pod template sets
+# (a dedicated label: app.kubernetes.io/name: boxe-egress is the gateway
+# Service's selector, so a pod carrying it would receive tunnels). The RPC
+# then refuses every caller but boxe-egress's component identity with
+# UNAUTHENTICATED / CALLER_NOT_EGRESS_GATEWAY. A CNI that does not enforce
+# NetworkPolicy leaves only the RPC check, which is enough on its own; the
+# NetworkPolicy narrows who can reach the provider at all.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: boxe-credprovider-k8s, namespace: boxe-system}
@@ -91,3 +96,17 @@ spec:
               signerName: boxe.dev/component-identity
               labelSelector: {}
               path: ca.pem
+---
+# Only labelled boxe-system pods reach the gRPC port; the health port (kubelet
+# readiness probes, which carry no credential) stays open.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: boxe-credprovider-k8s, namespace: boxe-system}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: boxe-credprovider-k8s}}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector: {matchLabels: {boxe.dev/credential-client: "true"}}
+    ports: [{protocol: TCP, port: 9443}]
+  - ports: [{protocol: TCP, port: 8081}]

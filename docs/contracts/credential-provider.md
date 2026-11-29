@@ -16,6 +16,7 @@ The gateway never reads a secret store. It sends the provider the rule's secret 
 - gRPC over TLS 1.3. `boxe-credprovider-k8s` listens at `boxe-credprovider-k8s.boxe-system.svc:9443`.
 - Both sides present [component certificates](component-certificate.md) and verify the peer against the component trust bundle. The server requires a client certificate; a handshake without one, or with one that does not chain, fails before any RPC (the client sees `UNAVAILABLE` from its own stack).
 - The handshake admits any component certificate in the trust domain; which caller may fetch is decided by check 1, so a wrong caller gets `CALLER_NOT_EGRESS_GATEWAY` rather than an opaque handshake failure. Nothing is read from any store before check 1 passes.
+- A NetworkPolicy admits the gRPC port only from `boxe-system` pods labelled `boxe.dev/credential-client: "true"`, which only `boxe-egress` carries (D55). It is a second layer: without NetworkPolicy enforcement, check 1 alone keeps every other caller out.
 - The client accepts the server only if its SPIFFE ID is exactly `spiffe://<td>/ns/<install-ns>/sa/boxe-credprovider-k8s`.
 - Client deadline: 4 seconds per call (P2.4, D53), inside the inner `ext_proc`'s 5-second message timeout. The server bounds its own store read at 3 seconds inside that, so a slow API server shows as `DEPENDENCY_TIMEOUT`.
 

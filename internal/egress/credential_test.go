@@ -122,6 +122,9 @@ func TestCredentialInjected(t *testing.T) {
 		"credential.header": "authorization", "credential.injected": true, "credential.failure": nil,
 		"credential.secret_ref.namespace": "research", "credential.secret_ref.name": "anthropic", "credential.secret_ref.key": "api-key"})
 	h.noLeak(t, resp, evs)
+	if n := testutil.CollectAndCount(h.metrics.Latency, "boxe_credential_fetch_duration_seconds"); n != 1 {
+		t.Fatalf("latency series %d, want 1", n)
+	}
 	if got := testutil.ToFloat64(h.metrics.Fetches.WithLabelValues("ok")); got != 1 {
 		t.Fatalf("ok fetches %v", got)
 	}
@@ -348,10 +351,11 @@ func TestCredentialFailures(t *testing.T) {
 // ProviderCredentials sends the reference and the Sandbox ID, bounded by
 // its timeout.
 type fakeProviderClient struct {
-	req      *credproviderv1.FetchCredentialRequest
-	deadline time.Duration
-	resp     *credproviderv1.FetchCredentialResponse
-	err      error
+	credproviderv1.CredentialProviderServiceClient // FetchAWSCredentials is not used here
+	req                                            *credproviderv1.FetchCredentialRequest
+	deadline                                       time.Duration
+	resp                                           *credproviderv1.FetchCredentialResponse
+	err                                            error
 }
 
 func (f *fakeProviderClient) FetchCredential(ctx context.Context, in *credproviderv1.FetchCredentialRequest, _ ...grpc.CallOption) (*credproviderv1.FetchCredentialResponse, error) {

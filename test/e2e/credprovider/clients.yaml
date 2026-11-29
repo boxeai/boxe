@@ -5,8 +5,12 @@
 # boxe-e2e-cred-gateway stands in for the Egress Gateway: it runs in the
 # install namespace under the boxe-egress service account, so its component
 # certificate carries spiffe://boxe.local/ns/boxe-system/sa/boxe-egress.
-# intruder runs in the Team namespace under another service account; its
-# certificate is valid but is not the gateway's.
+# It carries boxe.dev/credential-client, which the provider's NetworkPolicy
+# requires. intruder runs in the Team namespace under another service account
+# without the label: the NetworkPolicy keeps it from connecting.
+# boxe-e2e-cred-intruder has the label in boxe-system but its own service
+# account: its certificate is valid but is not the gateway's, so the RPC
+# refuses it.
 #
 # The Secret values are test values, not credentials.
 apiVersion: v1
@@ -48,7 +52,7 @@ stringData: {api-key: e2e-other-team}
 ---
 apiVersion: v1
 kind: Pod
-metadata: {name: boxe-e2e-cred-gateway, namespace: boxe-system, labels: {app: boxe-e2e-cred-client}}
+metadata: {name: boxe-e2e-cred-gateway, namespace: boxe-system, labels: {app: boxe-e2e-cred-client, boxe.dev/credential-client: "true"}}
 spec:
   serviceAccountName: boxe-egress
   nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
@@ -76,6 +80,45 @@ spec:
           labelSelector: {}
           path: ca.pem
 ---
+# The NetworkPolicy layer's negative: carries the client label in boxe-system,
+# so it reaches the gRPC port, but runs under its own service account, so the
+# RPC refuses it as not the gateway (D55: each layer on its own).
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: boxe-e2e-cred-intruder, namespace: boxe-system}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: boxe-e2e-cred-intruder, namespace: boxe-system, labels: {app: boxe-e2e-cred-client, boxe.dev/credential-client: "true"}}
+spec:
+  serviceAccountName: boxe-e2e-cred-intruder
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+  tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+  terminationGracePeriodSeconds: 1
+  securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+  containers:
+  - name: client
+    image: boxe/e2e-fetch:dev
+    imagePullPolicy: Never
+    args: [serve]
+    resources: {limits: {memory: 64Mi}}
+    securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+    volumeMounts: [{name: id, mountPath: /var/run/boxe-id, readOnly: true}]
+  volumes:
+  - name: id
+    projected:
+      sources:
+      - podCertificate:
+          signerName: boxe.dev/component-identity
+          keyType: ECDSAP256
+          credentialBundlePath: credentialbundle.pem
+      - clusterTrustBundle:
+          signerName: boxe.dev/component-identity
+          labelSelector: {}
+          path: ca.pem
+---
+# The RPC layer's negative is above; this one is the NetworkPolicy's: no
+# client label, in a Team namespace, so it cannot connect at all.
 apiVersion: v1
 kind: Pod
 metadata: {name: intruder, namespace: boxe-e2e-cred}
