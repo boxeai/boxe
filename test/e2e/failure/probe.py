@@ -23,9 +23,13 @@ by name, so the address never matters and no resolver lookup is made.
       direct:IP:PORT      a UDP datagram and a TCP connection straight to
                           IP:PORT; "leak" is true only if the listener's own
                           answer came back (it must never)
-  hold KIND SNI PATH FLAG one request on a kept-alive connection, then
-                          another on the same connection once FLAG exists;
-                          KIND tls (inspected) or pass (passthrough)
+  keep KIND SNI PATH EVERY SECS
+                          one connection, used every EVERY seconds until it
+                          fails or SECS pass (D97): KIND tls (inspected
+                          request), pass (passthrough request) or ws (a
+                          WebSocket message to PATH, inspected, echoed by
+                          serve); one JSON line per use: {"t", "check":
+                          "keep:KIND", "ok", "status", "error"}
   boot IP PORT TAG SECS   from the container's start: every 0.5 s a UDP
                           datagram and a TCP connection to IP:PORT carrying
                           TAG, logged to /tmp/fm-boot.log (what came back)
@@ -206,23 +210,69 @@ def watch(ident, secs, every, specs):
     out({"check": "end", "t": round(time.time(), 3)})
 
 
-def hold(kind, sni, path, flag):
-    res = {"probe": "hold", "kind": kind}
+def ws_frame(data):
+    # A masked text frame, as a client must send.
+    mask = os.urandom(4)
+    body = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+    assert len(data) < 126
+    return bytes([0x81, 0x80 | len(data)]) + mask + body
+
+
+def ws_read(f, masked):
+    h = f.read(2)
+    if len(h) < 2:
+        raise EOFError("websocket closed")
+    n = h[1] & 0x7F
+    if n == 126:
+        n = struct.unpack("!H", f.read(2))[0]
+    mask = f.read(4) if masked else b""
+    data = f.read(n)
+    if masked:
+        data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+    return h[0] & 0x0F, data
+
+
+def keep(kind, sni, path, every, secs):
+    end = time.time() + float(secs)
+    name = "keep:" + kind
     try:
-        s = tls_conn(sni, MITM if kind == "tls" else None, timeout=20)
+        s = tls_conn(sni, None if kind == "pass" else MITM, timeout=20)
         f = s.makefile("rb")
-        res["first"] = request(s, f, sni, path)
-        out({"probe": "hold", "kind": kind, "held": True})
-        while not os.path.exists(flag):
-            time.sleep(0.1)
-        try:
-            res["second"] = request(s, f, sni, path)
-        except Exception as e:  # noqa: BLE001
-            res["second"] = {"status": 0, "error": "%s: %s" % (type(e).__name__, e)}
-        s.close()
+        if kind == "ws":
+            key = "ZmFpbHVyZS1tb2Rlcy0x"
+            s.sendall(("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                       "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % (path, sni, key)).encode())
+            r = read_response(f)
+            out({"check": name, "t": round(time.time(), 3), "ok": r["status"] == 101, "status": r["status"],
+                 "reason": r["reason"], "body": "handshake"})
+            if r["status"] != 101:
+                return
     except Exception as e:  # noqa: BLE001
-        res["error"] = "%s: %s" % (type(e).__name__, e)
-    out(res)
+        out({"check": name, "t": round(time.time(), 3), "ok": False, "error": "%s: %s" % (type(e).__name__, e)})
+        return
+    n = 0
+    while time.time() < end:
+        r = {"check": name}
+        try:
+            if kind == "ws":
+                msg = ("fm %d" % n).encode()
+                s.sendall(ws_frame(msg))
+                op, data = ws_read(f, False)
+                r["ok"] = op == 1 and data == b"echo:" + msg
+                r["body"] = data.decode(errors="replace")[:80]
+            else:
+                r.update(request(s, f, sni, path))
+                r["ok"] = r["status"] != 0 and r["reason"] == ""
+        except Exception as e:  # noqa: BLE001
+            r["ok"] = False
+            r["error"] = "%s: %s" % (type(e).__name__, e)
+        r["t"] = round(time.time(), 3)
+        out(r)
+        if not r["ok"]:
+            break
+        n += 1
+        time.sleep(float(every))
+    s.close()
 
 
 def boot(ip, port, tag, secs):
@@ -303,11 +353,35 @@ def listen(port):
 def serve(ports):
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path == "/ws" and self.headers.get("Upgrade", "").lower() == "websocket":
+                return self.websocket()
             body = ("fm-ok %d %s\n" % (self.server.server_address[1], self.path)).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        def websocket(self):
+            # Echoes every text frame as "echo:<text>" until the peer goes.
+            import base64
+            key = self.headers.get("Sec-WebSocket-Key", "")
+            accept = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+            self.send_response(101)
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", accept)
+            self.end_headers()
+            self.wfile.flush()
+            try:
+                while True:
+                    op, data = ws_read(self.rfile, True)
+                    if op == 8:
+                        return
+                    reply = b"echo:" + data
+                    self.wfile.write(bytes([0x81, len(reply)]) + reply)
+                    self.wfile.flush()
+            except Exception:  # noqa: BLE001
+                return
 
         def log_message(self, *a):
             pass
@@ -326,8 +400,8 @@ if cmd == "serve":
     serve(args)
 elif cmd == "watch":
     watch(args[0], args[1], args[2], args[3:])
-elif cmd == "hold":
-    hold(args[0], args[1], args[2], args[3])
+elif cmd == "keep":
+    keep(args[0], args[1], args[2], args[3], args[4])
 elif cmd == "boot":
     boot(args[0], args[1], args[2], args[3])
 elif cmd == "listen":
