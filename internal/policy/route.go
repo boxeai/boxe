@@ -219,3 +219,11 @@ func (p *Policy) DecideRequest(r Request) Decision {
 	}
 	return deny(ReasonNoMatchingRoute, nil)
 }
+
+// SupportedMethod reports whether a route can name method m (D17): any
+// other method never matches a route and passes only a rule whose routes
+// are omitted. For boxectl's explanations.
+func SupportedMethod(m string) bool {
+	_, ok := parseMethod(m)
+	return ok
+}

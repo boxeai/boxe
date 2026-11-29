@@ -1,0 +1,374 @@
+// Copyright (c) 2026 Samuel Torres
+// SPDX-License-Identifier: MIT
+//
+// Derived from ate-gress (https://github.com/ate-tooling/ate-gress),
+// internal/policyfile/policyfile.go at v0.1.1, adapted to boxe's
+// EgressPolicy: policies are namespaced, the schema is checked with the API
+// server's own validators (schema.go), and explicit nulls on routes and paths
+// are recorded before they are dropped (decision D18).
+
+// Package policyfile reads EgressPolicy manifests from files and checks them
+// against the generated CustomResourceDefinition, as the API server does at
+// admission. boxectl decides only against policies read here.
+package policyfile
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	utiljson "k8s.io/apimachinery/pkg/util/json"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+	"sigs.k8s.io/yaml"
+
+	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/samueltorres/boxe/internal/policy"
+)
+
+const (
+	// Kind is the kind this package reads.
+	Kind     = "EgressPolicy"
+	listKind = "EgressPolicyList"
+)
+
+// Document is one EgressPolicy read from a file.
+type Document struct {
+	// File is the file the policy came from, and Index the position of its
+	// YAML document in that file, from 1.
+	File  string
+	Index int
+	// Policy is the decoded policy. Fields the schema refused may be zero.
+	Policy *v1alpha1.EgressPolicy
+	// DefaultNamespace is set when the manifest named no namespace and the
+	// loader's default was used, as kubectl would.
+	DefaultNamespace bool
+	// Invalid lists what the API server would refuse the manifest for. A
+	// policy with any is not one a cluster can hold.
+	Invalid []FieldError
+	// Nulls are the routes and paths fields written as an explicit null.
+	// The API server drops them, so each reads as omitted: any request, or
+	// any path (D18).
+	Nulls []string
+}
+
+// Ref returns the policy's namespace and name.
+func (d *Document) Ref() policy.PolicyRef {
+	return policy.PolicyRef{Namespace: d.Policy.Namespace, Name: d.Policy.Name}
+}
+
+// Source returns "file" or "file#index", for messages.
+func (d *Document) Source() string {
+	if d.Index <= 1 {
+		return d.File
+	}
+	return fmt.Sprintf("%s#%d", d.File, d.Index)
+}
+
+// Set is the policies read from a list of paths, in the order read.
+type Set struct {
+	Documents []*Document
+	// Skipped counts documents under a directory that were not
+	// EgressPolicies.
+	Skipped int
+	// namespace is the default for manifests that name none.
+	namespace string
+}
+
+// Policies returns the decoded policies, in the order read.
+func (s *Set) Policies() []*v1alpha1.EgressPolicy {
+	out := make([]*v1alpha1.EgressPolicy, len(s.Documents))
+	for i, d := range s.Documents {
+		out[i] = d.Policy
+	}
+	return out
+}
+
+// Document returns the document of the policy ref names, or nil.
+func (s *Set) Document(ref policy.PolicyRef) *Document {
+	for _, d := range s.Documents {
+		if d.Ref() == ref {
+			return d
+		}
+	}
+	return nil
+}
+
+// Invalid returns the documents the API server would refuse.
+func (s *Set) Invalid() []*Document {
+	var out []*Document
+	for _, d := range s.Documents {
+		if len(d.Invalid) > 0 {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// Load reads the policies in paths. A path is a file of one or more YAML or
+// JSON documents, "-" for stdin, or a directory, searched recursively for
+// .yaml, .yml and .json files. namespace is used for a manifest that names
+// none.
+//
+// A named file must hold only EgressPolicy objects, or lists of them. Under a
+// directory other things are skipped, such as test files and other
+// manifests. An object in the EgressPolicy API group that this package cannot
+// read is an error either way, so a mistyped kind or version is never skipped
+// silently.
+//
+// Load returns an error for what makes the input unusable: an unreadable
+// file, malformed YAML, no policy at all, or two policies with one namespace
+// and name. What the API server would refuse a single policy for is
+// reported in its Document.
+func Load(paths []string, stdin io.Reader, namespace string) (*Set, error) {
+	if len(paths) == 0 {
+		return nil, errors.New("no policy files given")
+	}
+	if namespace == "" {
+		namespace = "default"
+	}
+	set := &Set{namespace: namespace}
+	for _, p := range paths {
+		if err := set.loadPath(p, stdin); err != nil {
+			return nil, err
+		}
+	}
+	if len(set.Documents) == 0 {
+		return nil, fmt.Errorf("no %s found in %s", Kind, strings.Join(paths, ", "))
+	}
+	seen := map[policy.PolicyRef]string{}
+	for _, d := range set.Documents {
+		if d.Policy.Name == "" {
+			continue // reported in d.Invalid
+		}
+		if prior, dup := seen[d.Ref()]; dup {
+			return nil, fmt.Errorf("policy %s is defined in both %s and %s", d.Ref(), prior, d.Source())
+		}
+		seen[d.Ref()] = d.Source()
+	}
+	return set, nil
+}
+
+func (s *Set) loadPath(p string, stdin io.Reader) error {
+	if p == "-" {
+		data, err := io.ReadAll(stdin)
+		if err != nil {
+			return fmt.Errorf("reading stdin: %w", err)
+		}
+		return s.loadFile("<stdin>", data, false)
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return s.loadFile(p, data, false)
+	}
+	return filepath.WalkDir(p, func(file string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if file != p && strings.HasPrefix(d.Name(), ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		switch filepath.Ext(file) {
+		case ".yaml", ".yml", ".json":
+		default:
+			return nil
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		return s.loadFile(file, data, true)
+	})
+}
+
+// loadFile reads the documents of one file. lenient is set for a file found
+// under a directory, where documents of other kinds are skipped.
+func (s *Set) loadFile(file string, data []byte, lenient bool) error {
+	before := len(s.Documents)
+	docs := utilyaml.NewYAMLReader(bufio.NewReader(bytes.NewReader(data)))
+	for index := 1; ; index++ {
+		doc, err := docs.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+		// YAMLToJSONStrict refuses a key written twice, which the API server
+		// refuses too.
+		raw, err := yaml.YAMLToJSONStrict(doc)
+		if err != nil {
+			if lenient {
+				s.Skipped++
+				continue
+			}
+			return fmt.Errorf("%s: document %d: %w", file, index, err)
+		}
+		var obj any
+		// Numbers as int64 or float64, as the API server reads them.
+		if err := utiljson.Unmarshal(raw, &obj); err != nil {
+			return fmt.Errorf("%s: document %d: %w", file, index, err)
+		}
+		if obj == nil {
+			continue // empty or comment-only
+		}
+		if err := s.loadObject(file, index, obj, lenient); err != nil {
+			return fmt.Errorf("%s: document %d: %w", file, index, err)
+		}
+	}
+	if !lenient && len(s.Documents) == before {
+		return fmt.Errorf("%s: no %s found", file, Kind)
+	}
+	return nil
+}
+
+func (s *Set) loadObject(file string, index int, obj any, lenient bool) error {
+	m, ok := obj.(map[string]any)
+	if !ok {
+		if lenient {
+			s.Skipped++
+			return nil
+		}
+		return errors.New("not an object")
+	}
+	apiVersion, _ := m["apiVersion"].(string)
+	kind, _ := m["kind"].(string)
+	gv, err := schema.ParseGroupVersion(apiVersion)
+	if err != nil {
+		gv = schema.GroupVersion{}
+	}
+	switch {
+	case gv.Group == v1alpha1.GroupVersion.Group && kind == listKind, apiVersion == "v1" && kind == "List":
+		items, _ := m["items"].([]any)
+		for _, item := range items {
+			if err := s.loadObject(file, index, item, lenient); err != nil {
+				return err
+			}
+		}
+		return nil
+	case gv.Group != v1alpha1.GroupVersion.Group:
+		if lenient {
+			s.Skipped++
+			return nil
+		}
+		return fmt.Errorf("apiVersion %q, kind %q is not an %s in %s", apiVersion, kind, Kind, v1alpha1.GroupVersion.Group)
+	case kind != Kind:
+		if lenient && kind == "IngressPolicy" {
+			s.Skipped++
+			return nil
+		}
+		return fmt.Errorf("kind %q in %s is not %s", kind, v1alpha1.GroupVersion.Group, Kind)
+	case gv.Version != v1alpha1.GroupVersion.Version:
+		return fmt.Errorf("apiVersion %q is not a version boxectl knows (%s)", apiVersion, v1alpha1.GroupVersion)
+	}
+
+	doc := &Document{File: file, Index: index}
+	meta, _ := m["metadata"].(map[string]any)
+	if meta == nil {
+		meta = map[string]any{}
+		m["metadata"] = meta
+	}
+	if ns, _ := meta["namespace"].(string); ns == "" {
+		meta["namespace"] = s.namespace
+		doc.DefaultNamespace = true
+	}
+	// Explicit nulls first: the API server drops them before it validates,
+	// so after this they read as omitted.
+	doc.Nulls = routeNulls(m)
+	dropNulls(m)
+	invalid, err := validate(m)
+	if err != nil {
+		return err
+	}
+	doc.Invalid = invalid
+
+	// Unknown fields were pruned by validate (and reported). Decode what is
+	// left strictly: a field the CRD knows and the Go type does not would be
+	// a build fault, reported rather than dropped.
+	p := &v1alpha1.EgressPolicy{}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(m, p, true); err != nil {
+		p = &v1alpha1.EgressPolicy{}
+		if err2 := runtime.DefaultUnstructuredConverter.FromUnstructured(m, p); err2 != nil {
+			name, _ := meta["name"].(string)
+			ns, _ := meta["namespace"].(string)
+			p.Name, p.Namespace = name, ns
+		}
+		if len(doc.Invalid) == 0 {
+			doc.Invalid = append(doc.Invalid, FieldError{Message: err.Error()})
+		}
+	}
+	doc.Policy = p
+	slices.SortStableFunc(doc.Invalid, func(a, b FieldError) int {
+		return cmp.Or(cmp.Compare(a.Field, b.Field), cmp.Compare(a.Message, b.Message))
+	})
+	doc.Invalid = slices.Compact(doc.Invalid)
+	s.Documents = append(s.Documents, doc)
+	return nil
+}
+
+// routeNulls finds spec.rules[i].<kind>.routes and
+// spec.rules[i].<kind>.routes[j].paths written as null.
+func routeNulls(m map[string]any) []string {
+	spec, _ := m["spec"].(map[string]any)
+	rules, _ := spec["rules"].([]any)
+	var out []string
+	for i, r := range rules {
+		rule, _ := r.(map[string]any)
+		for _, kind := range []string{"http", "https", "tlsPassthrough"} {
+			body, _ := rule[kind].(map[string]any)
+			if body == nil {
+				continue
+			}
+			field := fmt.Sprintf("spec.rules[%d].%s.routes", i, kind)
+			routes, present := body["routes"]
+			if present && routes == nil {
+				out = append(out, field)
+				continue
+			}
+			list, _ := routes.([]any)
+			for j, rt := range list {
+				route, _ := rt.(map[string]any)
+				if paths, present := route["paths"]; present && paths == nil {
+					out = append(out, fmt.Sprintf("%s[%d].paths", field, j))
+				}
+			}
+		}
+	}
+	return out
+}
+
+func dropNulls(v any) {
+	switch v := v.(type) {
+	case map[string]any:
+		for k, e := range v {
+			if e == nil {
+				delete(v, k)
+				continue
+			}
+			dropNulls(e)
+		}
+	case []any:
+		for _, e := range v {
+			dropNulls(e)
+		}
+	}
+}
