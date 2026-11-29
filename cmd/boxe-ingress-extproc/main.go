@@ -413,11 +413,14 @@ type mintLimits struct {
 	AllowUnconstrainedCA bool
 }
 
-// DECISION(P4.4b): the defaults admit at most 64 + 2/s x 15 min = 1864 new
-// names per leaf lifetime per replica, under the 2048 cap, so with the
+// DECISION(P4.4b): the defaults admit at most 64 + 1/s x 15 min = 964 new
+// names per leaf lifetime per replica, under the 1024 cap, so with the
 // defaults a flood is held by the rate and the cap is the backstop for a
-// raised rate; 2048 leaves keep Envoy well inside its memory limit.
-var defaultLimits = mintLimits{MaxLeaves: 2048, NewNameRate: 2, NewNameBurst: 64}
+// raised rate. Each live leaf holds an SDS stream here: the unbounded
+// minter was OOM-killed at its 128Mi limit after about 2600 junk names on
+// kind (docs/findings/P4.4b.md); 1024 is under that, and the limit is
+// now 256Mi.
+var defaultLimits = mintLimits{MaxLeaves: 1024, NewNameRate: 1, NewNameBurst: 64}
 
 func checkConstrained(p *localca.Pool, domain string) error {
 	if p == nil {

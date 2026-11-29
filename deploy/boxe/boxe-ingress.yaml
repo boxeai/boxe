@@ -220,13 +220,13 @@ spec:
       - name: certs
         image: boxe/boxe-ingress-extproc:dev
         imagePullPolicy: Never
-        # Minting bounds (D60), per replica: at most 2048 names with a live
-        # leaf, new names at 2/s sustained with bursts of 64. /metrics on
+        # Minting bounds (D60), per replica: at most 1024 names with a live
+        # leaf, new names at 1/s sustained with bursts of 64. /metrics on
         # :9092: boxe_ingress_certs_{mints_total,cache_hits_total,
         # refusals_total{reason},live_leaves}.
         args: [certs, --namespace=boxe-system, --trust-domain=boxe.local, --ingress-domain=sandboxes.internal,
                --listen=127.0.0.1:9002, --health-listen=:8082, --metrics-listen=:9092,
-               --max-leaves=2048, --new-name-rate=2, --new-name-burst=64]
+               --max-leaves=1024, --new-name-rate=1, --new-name-burst=64]
         env:
         - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
         ports:
@@ -235,7 +235,10 @@ spec:
         readinessProbe:
           httpGet: {path: /readyz, port: certs-health}
           periodSeconds: 5
-        resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+        # 256Mi: each live leaf holds an SDS stream (tens of KiB); the
+        # unbounded minter of P4.4 was OOM-killed at 128Mi after about 2600
+        # junk names.
+        resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 256Mi}}
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
         volumeMounts:
         - {name: id, mountPath: /var/run/boxe-id, readOnly: true}

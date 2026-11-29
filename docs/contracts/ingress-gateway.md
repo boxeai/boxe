@@ -57,8 +57,8 @@ Per replica, in `boxe-ingress-extproc certs` (`internal/certminter`):
 
 | Item | Value |
 |---|---|
-| Live leaves | At most `--max-leaves` (default 2048) names hold an unexpired leaf. Past it a **new** name is refused (`cap_reached`): no leaf is evicted, because Envoy keeps every leaf it was served until its resource TTL whatever the minter forgets, so eviction would not bound Envoy's memory and would let a flood push out hostnames in use |
-| New names | Token bucket, `--new-name-rate` (default 2/s) and `--new-name-burst` (default 64). Past it: `rate_limited`. The defaults admit at most 64 + 2 × 900 = 1864 names per leaf lifetime, under the cap |
+| Live leaves | At most `--max-leaves` (default 1024) names hold an unexpired leaf. Past it a **new** name is refused (`cap_reached`): no leaf is evicted, because Envoy keeps every leaf it was served until its resource TTL whatever the minter forgets, so eviction would not bound Envoy's memory and would let a flood push out hostnames in use |
+| New names | Token bucket, `--new-name-rate` (default 1/s) and `--new-name-burst` (default 64). Past it: `rate_limited`. The defaults admit at most 64 + 1 × 900 = 964 names per leaf lifetime, under the cap. Each live leaf holds one SDS stream open to the minter; refused names hold none |
 | Renewals and hits | A name that still holds a live leaf is not a new name: a cache hit, or a re-mint once two thirds of the leaf's life remain no longer, is never rate limited or capped |
 | Concurrency | No lock is held across key generation or signing; mints of different names run in parallel, requests for the same name share one mint, and each name on an SDS stream is answered as soon as it is ready. Leaves signed within an hour share one P-256 serving key (rotated hourly), so a mint is one signature |
 | Cache | Map plus list in mint order: O(1) lookup; expired leaves dropped from the old end |
