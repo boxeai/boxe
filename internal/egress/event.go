@@ -41,6 +41,9 @@ const (
 	ReasonRouteNotMatched      Reason = "route_not_matched"
 	ReasonPathNotCanonical     Reason = "path_not_canonical"
 	ReasonExtprocUnavailable   Reason = "extproc_unavailable"
+	// P2.4: the allowing rule's credential could not be applied.
+	ReasonCredentialRefused     Reason = "credential_refused"
+	ReasonCredentialUnavailable Reason = "credential_unavailable"
 )
 
 // Stages.
@@ -72,6 +75,7 @@ type Event struct {
 	RequestID   string            `json:"request_id,omitempty"`
 	Destination *EventDestination `json:"destination,omitempty"`
 	Request     *EventRequest     `json:"request,omitempty"`
+	Credential  *EventCredential  `json:"credential,omitempty"`
 }
 
 // EventSandbox is an authenticated Sandbox. The CONNECT leg also hands it to
@@ -124,6 +128,27 @@ type EventRequest struct {
 	PathTruncated bool   `json:"path_truncated,omitempty"`
 	QueryPresent  bool   `json:"query_present"`
 	Upgrade       string `json:"upgrade,omitempty"`
+}
+
+// EventCredential is the allowing rule's credential effect: its reference,
+// never its value.
+type EventCredential struct {
+	Type      string          `json:"type"`
+	SecretRef *EventSecretRef `json:"secret_ref,omitempty"`
+	Header    string          `json:"header,omitempty"`
+	Injected  bool            `json:"injected"`
+	// Failure is why it was not applied, on credential_refused and
+	// credential_unavailable: the provider's FailureReason name or one of
+	// the gateway's own (HEADER_REPEATED, HEADER_TOO_LARGE, PROVIDER_ERROR,
+	// PROVIDER_NOT_CONFIGURED).
+	Failure string `json:"failure,omitempty"`
+}
+
+// EventSecretRef names a Secret key.
+type EventSecretRef struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+	Key       string `json:"key"`
 }
 
 // Events writes the gateway's decision events as JSON lines, one Write per
