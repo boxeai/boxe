@@ -55,8 +55,9 @@ type AWSConfig struct {
 	// MinValidity: credentials (fresh from STS) with less than this left are
 	// not served at all. Default 1 minute.
 	MinValidity time.Duration
-	// CallTimeout bounds one fetch (token, then STS), inside the gateway's 5
-	// second deadline. Default 4.5 seconds.
+	// CallTimeout bounds one fetch (token, then STS). It must be strictly
+	// below the gateway's credential-call deadline, which is itself at most
+	// 4.5 s inside the 5 s ext_proc timeout (P2.4, D53). Default 4 seconds.
 	CallTimeout time.Duration
 	// MaxCacheEntries caps the cache; beyond it, new credentials are served
 	// but not cached. Default 10000.
@@ -76,7 +77,7 @@ func (c *AWSConfig) defaults() {
 		c.MinValidity = time.Minute
 	}
 	if c.CallTimeout == 0 {
-		c.CallTimeout = 4500 * time.Millisecond
+		c.CallTimeout = 4 * time.Second
 	}
 	if c.MaxCacheEntries == 0 {
 		c.MaxCacheEntries = 10000

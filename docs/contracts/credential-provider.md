@@ -139,7 +139,7 @@ All three strings are `debug_redact`; as for `value`, neither side may log, prin
 | 9 | If STS returns `SubjectFromWebIdentityToken`, it equals the SPIFFE ID | `PERMISSION_DENIED`, `SANDBOX_MISMATCH` |
 | 10 | The credentials are well-formed and valid for at least a minute | `UNAVAILABLE`, `DEPENDENCY_UNAVAILABLE` |
 
-Then the credentials are cached (if they outlive the refresh margin) and served. Concurrent calls for the same Sandbox and role share one STS call. One fetch (steps 6 to 10) is bounded at 4.5 seconds inside the gateway's 5.
+Then the credentials are cached (if they outlive the refresh margin) and served. Concurrent calls for the same Sandbox and role share one STS call. One fetch (steps 6 to 10) is bounded at 4 seconds, strictly below the gateway's credential-call deadline (at most 4.5 s inside its 5 s ext_proc timeout, decision D53), so the gateway sees the provider's own refusal rather than its own timeout.
 
 Why (Sandbox UID, role) and not the name: a Sandbox deleted and re-created with the same name has the same SPIFFE ID but a new UID, so it misses its predecessor's entry and gets a token, and credentials, of its own. The old UID's entry is only ever served to a request carrying the old UID, which the gateway takes from the old Sandbox's own certificate; it lapses at the refresh margin, is dropped when the identity service reports the UID stale, and is swept every minute.
 

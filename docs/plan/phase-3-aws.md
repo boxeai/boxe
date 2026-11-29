@@ -41,6 +41,8 @@ Done when:
 
 ## P3.4 SigV4 effect in the gateway
 
+From the phase 2 session (P2.4, decisions D52, D53, D55): the gateway's credential-call deadline for the aws provider is above the provider's own 4 s bound and at most 4.5 s; the aws provider ships the same NetworkPolicy as the `k8s` provider (port 9443 only from `boxe-system` pods labelled `boxe.dev/credential-client: "true"`, which `boxe-egress` carries), with its e2e test clients adapted; the headers the `awsSigV4` effect owns (`Authorization`, `X-Amz-Date`, `X-Amz-Security-Token`, `X-Amz-Content-Sha256`) go on the reserved-header list.
+
 From P3.3: fill `sandbox_name` and `sandbox_uid` in `FetchAWSCredentials` from the Sandbox Certificate's extension, and cache credentials in the gateway for no longer than `expire_time` minus a margin. P3.G can reuse `test/e2e/awsprovider/sim.yaml` and its seeded-deployer bootstrap for Floci.
 
 From decisions D9 and D10: map every `sigv4.Parse` error (including a raw `+` in the query) to 400 with the reason in the decision event; `credential.awsSigV4` carries an optional endpoint scope (region, service) for custom endpoints; rule docs and the sample template use regional S3 hostnames and set `AWS_REGION`.

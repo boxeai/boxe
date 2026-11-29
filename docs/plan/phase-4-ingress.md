@@ -48,6 +48,9 @@ Done when a Person in an allowed group reaches the port, a Person outside it get
 
 ## P4.6 Sandbox Token effect; streaming and WebSockets
 
+From D52 (phase 2): the header the Sandbox Token effect owns (`boxe-sandbox-token`) goes on the reserved-header list, so no other credential effect can set it.
+
+
 Deliver: `credential.sandboxToken` (`audience`) on egress rules; WebSocket upgrades allowed on both gateways with policy on the handshake.
 
 Done when:
