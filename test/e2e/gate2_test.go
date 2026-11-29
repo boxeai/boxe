@@ -285,6 +285,9 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 	hcSecretIn(t, g2NS, "gate2-unlabelled", "api-key", g2Secrets["unlabelled"], false)
 	hcSecretIn(t, g2NS, "gate2-badvalue", "api-key", g2Secrets["badvalue"]+"\n", true)
 	hcSecretIn(t, g2NS, "gate2-long", "api-key", g2Secrets["long"], true)
+	// D91: the provider grants nothing by default, not even the Sandbox's
+	// own namespace.
+	e2eGrant(t, g2NS, g2NS)
 	dlKubectl(t, "-n", dlInstallNS, "rollout", "restart", "deploy/boxe-egress")
 	dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deploy/boxe-egress", "--timeout=180s")
 	dlKubectl(t, "apply", "-f", "test/e2e/testdata/gate2.yaml")
@@ -332,8 +335,8 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 	t.Run("1-model-api-with-a-placeholder-key", func(t *testing.T) {
 		t.Run("placeholder: 200, the upstream got the real key", func(t *testing.T) {
 			g2Decided(t, since, model, "POST", "/v1/messages", map[string]string{"decision": "allow", "reason": "rule_matched", "verdict": "Inspect",
-				"policy.name": "g2-main", "rule.index": "0", "credential.type": "header", "credential.header": "x-api-key", "credential.injected": "true",
-				"credential.secret_ref.name": "gate2-model", "credential.secret_ref.key": "api-key", "credential.secret_ref.namespace": g2NS}, func() {
+				"policy.name": "g2-main", "rule.index": "0", "credential.type": "replaceHeaders", "credential.injected": "true",
+				"credential.headers.x-api-key.injected": "true", "credential.headers.x-api-key.credential_uri": "boxe-secret://k8s.boxe.dev/" + g2NS + "/gate2-model/api-key"}, func() {
 				r := g2HTTP(t, g2With(g2Req(model, "POST", "/v1/messages?case=python", ph, "content-type: application/json"), "body", msg))
 				if r.Status != 200 || !strings.Contains(r.Body, "BOXE-GATE2-MODEL-OK") {
 					t.Errorf("response %s", r)
@@ -642,7 +645,7 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 				t.Errorf("TRACE on the Audit host: secret in the response")
 			}
 			g2Decided(t, since, audit, "POST", "/v1/messages", map[string]string{"decision": "allow", "reason": "rule_matched", "mode": "Audit",
-				"would_deny": "", "credential.injected": "true", "credential.secret_ref.name": "gate2-model"}, func() {
+				"would_deny": "", "credential.injected": "true", "credential.headers.x-api-key.credential_uri": "boxe-secret://k8s.boxe.dev/" + g2NS + "/gate2-model/api-key"}, func() {
 				r = g2HTTP(t, g2With(g2Req(audit, "POST", "/v1/messages?case=audit", ph), "body", msg))
 			})
 			if r.Status != 200 || !strings.Contains(r.Body, "BOXE-GATE2-MODEL-OK") {
@@ -653,7 +656,7 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 		t.Run("an unlabelled Secret in the same namespace is not injected (D11)", func(t *testing.T) {
 			host := g2Host("model-unlabelled")
 			g2Decided(t, since, host, "POST", "/v1/messages", map[string]string{"decision": "deny", "reason": "credential_refused",
-				"credential.failure": "SECRET_NOT_ENABLED", "credential.injected": "false", "credential.secret_ref.name": "gate2-unlabelled"}, func() {
+				"credential.failure": "SECRET_NOT_ENABLED", "credential.injected": "false", "credential.headers.x-api-key.credential_uri": "boxe-secret://k8s.boxe.dev/" + g2NS + "/gate2-unlabelled/api-key"}, func() {
 				denied(t, g2HTTP(t, g2Req(host, "POST", "/v1/messages", ph)), "credential_refused")
 			})
 			notReached(t, "gate2-api", func(s g2Seen) bool { return s.Host == host })

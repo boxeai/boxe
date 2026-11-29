@@ -408,7 +408,7 @@ func rtCRDSkew(t *testing.T) {
 	const sentinelIntact = "/boxe-schema-sentinel,/boxe-schema-sentinel,x-boxe-schema-sentinel,x-boxe-schema-sentinel"
 	sentinelServed := func() string {
 		out, err := dlTry("-n", "boxe-system", "get", "egresspolicy", "boxe-schema-sentinel", "-o",
-			"jsonpath={.spec.rules[0].http.routes[*].paths[*]},{.spec.rules[1].https.routes[*].paths[*]},{.spec.rules[0].http.credential.header.name},{.spec.rules[1].https.credential.header.name}")
+			"jsonpath={.spec.rules[0].http.routes[*].paths[*]},{.spec.rules[1].https.routes[*].paths[*]},{.spec.rules[0].http.effects.replaceHeaders[0].header},{.spec.rules[1].https.effects.replaceHeaders[0].header}")
 		if err != nil {
 			return "error: " + strings.TrimSpace(out)
 		}

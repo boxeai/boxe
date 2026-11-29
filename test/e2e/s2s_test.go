@@ -254,7 +254,7 @@ func TestSandboxToSandbox(t *testing.T) {
 	dlKubectl(t, "create", "namespace", s2sNS)
 	dlKubectl(t, "-n", s2sNS, "create", "configmap", "s2s-agent", "--from-file=agent.py="+filepath.Join(dlRoot, "test/e2e/s2s/agent.py"))
 	dlKubectl(t, "apply", "-f", "test/e2e/s2s/manifests.yaml")
-	if got := dlKubectl(t, "-n", s2sNS, "get", "egresspolicy", "s2s-a", "-o", "jsonpath={.spec.rules[0].https.credential.sandboxToken.audience}"); got != "boxe-ingress" {
+	if got := dlKubectl(t, "-n", s2sNS, "get", "egresspolicy", "s2s-a", "-o", "jsonpath={.spec.rules[0].https.effects.sandboxToken.audience}"); got != "boxe-ingress" {
 		t.Fatalf("sandboxToken not stored as written (%q): is the CRD current?", got)
 	}
 	podA, podB := s2sClaimPod(t, "s2s-a"), s2sClaimPod(t, "s2s-b")

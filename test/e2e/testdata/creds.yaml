@@ -17,14 +17,14 @@ spec:
       routes:
       - methods: [GET, POST]
         paths: [/ok, /ok/**]
-      credential:
-        header: {name: Authorization, prefix: "Bearer ", secretRef: {name: cr-token, key: token}}
+      effects:
+        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-creds/cr-token/token"}]
   # 1: cleartext, opted in, x-api-key: <cr-key/key>.
   - http:
       hosts: [cred-origin.boxe-e2e-creds.svc.cluster.local]
       allowCleartextCredential: true
-      credential:
-        header: {name: x-api-key, secretRef: {name: cr-key, key: key}}
+      effects:
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-creds/cr-key/key"}]
   # 2: another allowed host, no credential.
   - https:
       hosts: [cred-other.boxe-e2e-creds.svc.cluster.local]
@@ -35,23 +35,23 @@ spec:
   # 4: a Secret in the same namespace without boxe.dev/credential (D11).
   - https:
       hosts: [cred-unlabelled.boxe-e2e-creds.svc.cluster.local]
-      credential:
-        header: {name: Authorization, prefix: "Bearer ", secretRef: {name: cr-unlabelled, key: token}}
+      effects:
+        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-creds/cr-unlabelled/token"}]
   # 5: no such Secret.
   - https:
       hosts: [cred-missing.boxe-e2e-creds.svc.cluster.local]
-      credential:
-        header: {name: Authorization, secretRef: {name: cr-nosuch, key: token}}
+      effects:
+        replaceHeaders: [{header: Authorization, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-creds/cr-nosuch/token"}]
   # 6: a value with a trailing newline.
   - https:
       hosts: [cred-badvalue.boxe-e2e-creds.svc.cluster.local]
-      credential:
-        header: {name: Authorization, secretRef: {name: cr-badvalue, key: token}}
+      effects:
+        replaceHeaders: [{header: Authorization, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-creds/cr-badvalue/token"}]
   # 7: no such key.
   - https:
       hosts: [cred-nokey.boxe-e2e-creds.svc.cluster.local]
-      credential:
-        header: {name: Authorization, secretRef: {name: cr-token, key: nokey}}
+      effects:
+        replaceHeaders: [{header: Authorization, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-creds/cr-token/nokey"}]
 ---
 apiVersion: agents.x-k8s.io/v1beta1
 kind: Sandbox
@@ -188,8 +188,8 @@ spec:
   - https:
       hosts: [cred-audit.boxe-e2e-creds.svc.cluster.local]
       routes: [{methods: [GET], paths: [/ok/**]}]
-      credential:
-        header: {name: Authorization, prefix: "Bearer ", secretRef: {name: cr-token, key: token}}
+      effects:
+        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-creds/cr-token/token"}]
 ---
 apiVersion: v1
 kind: Service

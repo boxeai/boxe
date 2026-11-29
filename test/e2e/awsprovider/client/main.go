@@ -337,7 +337,9 @@ func fetch(args []string) (*fetchResult, error) {
 	// Static keys are the k8s provider's since P5.9 (D93).
 	serverID, err := credprovider.AWSServerID(*td, "boxe-system")
 	defaultAddr := "boxe-credprovider-aws.boxe-system.svc:9443"
-	if strings.HasPrefix(uri, "boxe-secret://k8s.boxe.dev/") {
+	// The server is pinned by the address when one is given (to send a URI
+	// to the provider of the other kind), else by the URI's provider.
+	if (*addr == "" && strings.HasPrefix(uri, "boxe-secret://k8s.boxe.dev/")) || strings.HasPrefix(*addr, "boxe-credprovider-k8s.") {
 		serverID, err = credprovider.ServerID(*td, "boxe-system")
 		defaultAddr = "boxe-credprovider-k8s.boxe-system.svc:9443"
 	}

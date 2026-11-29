@@ -415,7 +415,7 @@ us-east-1.amazonaws.com:53 {
 			t.Fatalf("caller %q, want %q", identity, want)
 		}
 		g3WaitEvents(t, since, "sts.us-east-1.amazonaws.com", aliceID, "alice's STS call re-signed with the role", func(evs []map[string]any) bool {
-			return svAny(evs, map[string]string{"decision": "allow", "credential.type": "awsSigV4", "credential.secret_ref.role_arn": g3RoleARN,
+			return svAny(evs, map[string]string{"decision": "allow", "credential.type": "resignAwsSigV4", "credential.credential_uri": "boxe-secret://aws.boxe.dev/role/" + g3RoleARN, "credential.provider": "aws.boxe.dev",
 				"credential.injected": "true"})
 		})
 		served := g3ProviderLines(t, since.Add(-time.Minute), "served credential", alice.pod)
@@ -429,7 +429,7 @@ us-east-1.amazonaws.com:53 {
 			t.Fatalf("S3 with the role: %v %q", err, out)
 		}
 		g3WaitEvents(t, since, g3Bucket+".s3.us-east-1.amazonaws.com", aliceID, "virtual-hosted S3 re-signed with the role", func(evs []map[string]any) bool {
-			return svAll(evs, map[string]string{"decision": "allow", "credential.secret_ref.role_arn": g3RoleARN, "credential.injected": "true"})
+			return svAll(evs, map[string]string{"decision": "allow", "credential.credential_uri": "boxe-secret://aws.boxe.dev/role/" + g3RoleARN, "credential.injected": "true"})
 		})
 	})
 
@@ -445,7 +445,7 @@ us-east-1.amazonaws.com:53 {
 		for _, host := range []string{"sts.us-east-1.amazonaws.com", g3Bucket + ".s3.us-east-1.amazonaws.com"} {
 			g3WaitEvents(t, t0, host, malloryID, "mallory denied at "+host, func(evs []map[string]any) bool {
 				return svAll(evs, map[string]string{"decision": "deny", "reason": "credential_refused", "credential.failure": "ROLE_DENIED",
-					"credential.injected": "false", "credential.secret_ref.role_arn": g3RoleARN})
+					"credential.injected": "false", "credential.credential_uri": "boxe-secret://aws.boxe.dev/role/" + g3RoleARN})
 			})
 		}
 		if got, err := g3Sh(alice.pod, g3NS, "aws s3 ls s3://"+g3Bucket+"/"); err != nil || strings.Contains(got, "mallory") || !strings.Contains(got, "alice.txt") {

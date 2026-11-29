@@ -342,9 +342,11 @@ kind: Secret
 metadata: {name: sv-static, namespace: %[1]s, labels: {boxe.dev/credential: "true"}}
 stringData: {AWS_ACCESS_KEY_ID: %[2]q, AWS_SECRET_ACCESS_KEY: %[3]q}
 `, svNS, setup.StaticKeyID, setup.StaticSecret))
+	// D91, D93: static keys are the k8s provider's, under its grant table.
+	e2eGrant(t, svNS, svNS)
 	dlKubectl(t, "apply", "-f", "test/e2e/sigv4/sandboxes.yaml")
-	if got := dlKubectl(t, "-n", svNS, "get", "egresspolicy", "sv-role", "-o", "jsonpath={.spec.rules[0].https.credential.awsSigV4.roleArn}"); got != svRoleARN {
-		t.Fatalf("awsSigV4 not stored as written (%q): is the CRD current?", got)
+	if got := dlKubectl(t, "-n", svNS, "get", "egresspolicy", "sv-role", "-o", "jsonpath={.spec.rules[0].https.effects.resignAwsSigV4.credentialUri}"); got != "boxe-secret://aws.boxe.dev/role/"+svRoleARN {
+		t.Fatalf("resignAwsSigV4 not stored as written (%q): is the CRD current?", got)
 	}
 
 	// sv-alice: the claim adopts the warm pool's Sandbox.
@@ -380,8 +382,8 @@ stringData: {AWS_ACCESS_KEY_ID: %[2]q, AWS_SECRET_ACCESS_KEY: %[3]q}
 			t.Fatalf("caller %q, want %q (session name is the claim name, not the Sandbox's %s)", identity, sessionARN, alicePod)
 		}
 		svWaitEvents(t, since, "sts.us-east-1.amazonaws.com", "/", "STS allowed and signed over its buffered body", func(evs []map[string]any) bool {
-			return svAny(evs, map[string]string{"decision": "allow", "reason": "rule_matched", "credential.type": "awsSigV4",
-				"credential.secret_ref.role_arn": svRoleARN, "credential.injected": "true", "credential.body": "buffer"})
+			return svAny(evs, map[string]string{"decision": "allow", "reason": "rule_matched", "credential.type": "resignAwsSigV4",
+				"credential.credential_uri": "boxe-secret://aws.boxe.dev/role/" + svRoleARN, "credential.injected": "true", "credential.body": "buffer"})
 		})
 	})
 
@@ -503,7 +505,7 @@ aws dynamodb put-item --table-name sv-table --item file:///work/big.json 2>&1`)
 			t.Fatalf("list %q", got)
 		}
 		svWaitEvents(t, since, "s3.us-east-1.amazonaws.com", "/sv-one", "path-style requests signed with the static keys", func(evs []map[string]any) bool {
-			return svAll(evs, map[string]string{"decision": "allow", "credential.secret_ref.name": "sv-static", "credential.secret_ref.namespace": svNS,
+			return svAll(evs, map[string]string{"decision": "allow", "credential.credential_uri": "boxe-secret://k8s.boxe.dev/" + svNS + "/sv-static", "credential.provider": "k8s.boxe.dev",
 				"credential.injected": "true", "policy.name": "sv-static"})
 		})
 		t0 := time.Now().Add(-time.Second)
