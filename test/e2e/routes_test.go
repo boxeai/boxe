@@ -1,0 +1,254 @@
+//go:build e2e
+
+// P2.2 end-to-end: routes in the Egress Policy, decided by boxe-egress for
+// requests sent from inside a Kata Guest through boxe-node's Tunnel
+// (testdata/routes.yaml, testdata/routes_probe.py). Two policies select the
+// Sandbox; an origin on the control plane answers and logs every request
+// that reaches it. The test shows, from the Guest:
+//
+//   - allowed requests reach the origin: literals, "*", "**", one trailing
+//     slash, caseInsensitive, HEAD, a route with paths omitted, a route of
+//     the second policy (the union), a query string that names a denied path;
+//   - every other request gets the gateway's 403 with boxe-deny-reason
+//     (route_not_matched, or path_not_canonical for encoded "/", "\", ".",
+//     ";", dot segments, empty segments, non-ASCII), on cleartext and on an
+//     inspected TLS host, including a host whose rules say routes: [];
+//   - each request has exactly one decision event with that reason, the
+//     host verdict Inspect and the rule that covers the host;
+//   - none of the denied requests reached the origin.
+//
+// Needs the stack deployed with this package's CRD and boxe-extproc, and
+// internet access (example.com, example.org). BOXE_E2E_KEEP=1 keeps the
+// namespace.
+//
+//	go test -tags e2e ./test/e2e/ -run Routes -count=1 -v
+package e2e
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	rtNS     = "boxe-e2e-routes"
+	rtPod    = "routes-guest"
+	rtOrigin = "route-origin." + rtNS + ".svc.cluster.local"
+	rtAny    = "route-any." + rtNS + ".svc.cluster.local"
+)
+
+func rtProbe(t *testing.T, mode, host, method, target string) map[string]any {
+	t.Helper()
+	out, err := dlTry("-n", rtNS, "exec", rtPod, "-c", "c", "--", "python3", "/t/routes_probe.py", mode, host, method, target)
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "{") {
+			var m map[string]any
+			if json.Unmarshal([]byte(l), &m) == nil {
+				return m
+			}
+		}
+	}
+	t.Fatalf("probe %s %s %s %s: %v\n%s", mode, host, method, target, err, out)
+	return nil
+}
+
+type rtCase struct {
+	mode, host, method, target string
+	// reason is "" for an allowed request, else the deny reason the
+	// gateway must return and log.
+	reason string
+}
+
+func TestRoutes(t *testing.T) {
+	dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deploy/boxe-egress", "--timeout=120s")
+	t.Cleanup(func() {
+		if os.Getenv("BOXE_E2E_KEEP") == "" {
+			_, _ = dlTry("delete", "namespace", rtNS, "--ignore-not-found", "--wait=false")
+		}
+	})
+	setup := exec.Command("bash", "-c", fmt.Sprintf(`set -e
+kubectl --context %[1]s create namespace %[2]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
+kubectl --context %[1]s -n %[2]s create configmap routes-probe --from-file=routes_probe.py=test/e2e/testdata/routes_probe.py --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
+kubectl --context %[1]s apply -f test/e2e/testdata/routes.yaml >/dev/null`, dlCtx, rtNS))
+	setup.Dir = dlRoot
+	if out, err := setup.CombinedOutput(); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	// An API server with an older CRD prunes routes, and the rules would
+	// then allow everything: check they were stored as written.
+	if got := dlKubectl(t, "-n", rtNS, "get", "egresspolicy", "routes-a", "-o", "jsonpath={.spec.rules[2].https.routes}"); strings.TrimSpace(got) != "[]" {
+		t.Fatalf("routes: [] was not stored as written (%q): is the CRD current?", got)
+	}
+	if got := dlKubectl(t, "-n", rtNS, "get", "egresspolicy", "routes-a", "-o", "jsonpath={.spec.rules[0].http.routes[2].caseInsensitive}"); strings.TrimSpace(got) != "true" {
+		t.Fatalf("routes not stored as written (%q): is the CRD current?", got)
+	}
+
+	dlEventually(t, 5*time.Minute, "Sandbox pod exists", func() (bool, string) {
+		out, err := dlTry("-n", rtNS, "get", "pod", rtPod)
+		return err == nil, out
+	})
+	dlKubectl(t, "-n", rtNS, "wait", "pod/"+rtPod, "pod/route-origin", "--for=condition=Ready", "--timeout=300s")
+	dlEventually(t, 2*time.Minute, "first request through the gateway", func() (bool, string) {
+		out, err := dlTry("-n", rtNS, "exec", rtPod, "-c", "c", "--", "python3", "/t/routes_probe.py", "http", rtOrigin, "GET", "/allowed/warmup")
+		return err == nil && strings.Contains(out, "BOXE-ROUTE-ORIGIN"), out
+	})
+	since := time.Now().Add(-time.Second)
+
+	cases := []rtCase{
+		// Allowed, by template form.
+		{"http", rtOrigin, "GET", "/allowed/one", ""},
+		{"http", rtOrigin, "HEAD", "/allowed/head", ""},
+		{"http", rtOrigin, "GET", "/files/a/b/c", ""},
+		{"http", rtOrigin, "GET", "/dir/", ""},
+		{"http", rtOrigin, "POST", "/v1/messages", ""},
+		{"http", rtOrigin, "GET", "/REPOS/acme/widgets", ""},
+		{"http", rtOrigin, "GET", "/files/%41ok", ""},
+		// The query string is not matched.
+		{"http", rtOrigin, "GET", "/allowed/q?next=/denied/x", ""},
+		{"http", rtOrigin, "GET", "/denied/q?/allowed/x", "route_not_matched"},
+		// Union across policies: routes-b's DELETE /union.
+		{"http", rtOrigin, "DELETE", "/union", ""},
+		{"http", rtOrigin, "DELETE", "/allowed/del", "route_not_matched"},
+		// Route misses.
+		{"http", rtOrigin, "GET", "/denied/two", "route_not_matched"},
+		{"http", rtOrigin, "POST", "/allowed/three", "route_not_matched"},
+		{"http", rtOrigin, "GET", "/allowed/four/five", "route_not_matched"},
+		{"http", rtOrigin, "GET", "/allowed/", "route_not_matched"},
+		{"http", rtOrigin, "GET", "/dir", "route_not_matched"},
+		{"http", rtOrigin, "POST", "/v1/messages/x", "route_not_matched"},
+		{"http", rtOrigin, "GET", "/repos/acme/widgets/pulls", "route_not_matched"},
+		{"http", rtOrigin, "TRACE", "/allowed/trace", "route_not_matched"},
+		// Non-canonical paths, all under /files/**, which would otherwise
+		// match.
+		{"http", rtOrigin, "GET", "/files/a%2Fb", "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files/a%2fb", "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files/a%5Cb", "path_not_canonical"},
+		{"http", rtOrigin, "GET", `/files/a\x5cb`, "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files/%2E%2E/denied", "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files/a%2Eb", "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files/a%3Bb", "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files/a/../../denied", "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files/./a", "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files/..;/denied", "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files//a", "path_not_canonical"},
+		{"http", rtOrigin, "GET", `/files/caf\xc3\xa9`, "path_not_canonical"},
+		// A route with paths omitted: any path for its method, still
+		// canonical.
+		{"http", rtAny, "PUT", "/any/path/at/all", ""},
+		{"http", rtAny, "GET", "/any/path", "route_not_matched"},
+		{"http", rtAny, "PUT", "/any/../path", "path_not_canonical"},
+		// An inspected TLS host with a route, and one with routes: [].
+		{"tls", "example.com", "GET", "/routes/ok", ""},
+		{"tls", "example.com", "GET", "/routes/no", "route_not_matched"},
+		{"tls", "example.com", "POST", "/routes/ok", "route_not_matched"},
+		{"tls", "example.com", "GET", "/routes/%2E%2E/ok", "path_not_canonical"},
+		{"tls", "example.org", "GET", "/", "route_not_matched"},
+	}
+
+	t.Run("responses", func(t *testing.T) {
+		for _, c := range cases {
+			r := rtProbe(t, c.mode, c.host, c.method, c.target)
+			status, reason, body := fmt.Sprint(r["status"]), fmt.Sprint(r["reason"]), fmt.Sprint(r["body"])
+			switch {
+			case c.reason != "":
+				if status != "403" || reason != c.reason {
+					t.Errorf("%s %s %s %s: got %s %q, want 403 %s", c.mode, c.host, c.method, c.target, status, reason, c.reason)
+				}
+			case c.host == "example.com":
+				// The real origin's answer, whatever it is, and no gateway
+				// refusal.
+				if status == "0" || reason != "" {
+					t.Errorf("%s %s %s %s: got %s %q, want the origin's answer", c.mode, c.host, c.method, c.target, status, reason)
+				}
+			default:
+				if status != "200" || reason != "" || (c.method != "HEAD" && !strings.Contains(body, "BOXE-ROUTE-ORIGIN")) {
+					t.Errorf("%s %s %s %s: got %s %q %q, want the origin's 200", c.mode, c.host, c.method, c.target, status, reason, body)
+				}
+			}
+		}
+	})
+
+	t.Run("events", func(t *testing.T) {
+		type key struct{ host, method, path string }
+		var evs []map[string]any
+		want := len(cases)
+		dlEventually(t, time.Minute, "one request event per probe", func() (bool, string) {
+			evs = nil
+			for _, ev := range dlLines(t, "boxe.decision", since) {
+				if dlStr(ev, "stage") == "request" && dlStr(ev, "sandbox.namespace") == rtNS {
+					evs = append(evs, ev)
+				}
+			}
+			return len(evs) >= want, fmt.Sprintf("%d events", len(evs))
+		})
+		byKey := map[key][]map[string]any{}
+		for _, ev := range evs {
+			k := key{dlStr(ev, "destination.host"), dlStr(ev, "request.method"), dlStr(ev, "request.path")}
+			byKey[k] = append(byKey[k], ev)
+		}
+		for _, c := range cases {
+			path, _, _ := strings.Cut(c.target, "?")
+			path = strings.ReplaceAll(strings.ReplaceAll(path, `\x5c`, `\`), `\xc3\xa9`, "é")
+			got := byKey[key{c.host, c.method, path}]
+			if len(got) != 1 {
+				t.Errorf("%s %s %s: %d events, want 1", c.host, c.method, path, len(got))
+				continue
+			}
+			ev := got[0]
+			decision, reason := "allow", "rule_matched"
+			if c.reason != "" {
+				decision, reason = "deny", c.reason
+			}
+			if dlStr(ev, "decision") != decision || dlStr(ev, "reason") != reason || dlStr(ev, "verdict") != "Inspect" {
+				t.Errorf("%s %s %s: event %s/%s verdict %s, want %s/%s Inspect", c.host, c.method, path,
+					dlStr(ev, "decision"), dlStr(ev, "reason"), dlStr(ev, "verdict"), decision, reason)
+			}
+			if dlStr(ev, "policy.name") == "" || dlStr(ev, "rule.index") == "" || dlStr(ev, "rule.host") != c.host || dlStr(ev, "policy.rejected") != "" {
+				t.Errorf("%s %s %s: event names no rule for the host: %v", c.host, c.method, path, ev)
+			}
+			if wantQ := strings.Contains(c.target, "?"); dlStr(ev, "request.query_present") != fmt.Sprint(wantQ) {
+				t.Errorf("%s %s %s: query_present %s", c.host, c.method, path, dlStr(ev, "request.query_present"))
+			}
+		}
+		// The union: routes-b's rule allowed DELETE /union; routes-a's first
+		// rule is named on the route misses.
+		if ev := byKey[key{rtOrigin, "DELETE", "/union"}]; len(ev) == 1 && (dlStr(ev[0], "policy.name") != "routes-b" || dlStr(ev[0], "rule.index") != "0") {
+			t.Errorf("DELETE /union decided by %s rules[%s], want routes-b rules[0]", dlStr(ev[0], "policy.name"), dlStr(ev[0], "rule.index"))
+		}
+		if ev := byKey[key{rtOrigin, "GET", "/denied/two"}]; len(ev) == 1 && (dlStr(ev[0], "policy.name") != "routes-a" || dlStr(ev[0], "rule.index") != "0") {
+			t.Errorf("route miss names %s rules[%s], want routes-a rules[0]", dlStr(ev[0], "policy.name"), dlStr(ev[0], "rule.index"))
+		}
+		if ev := byKey[key{"example.org", "GET", "/"}]; len(ev) == 1 && dlStr(ev[0], "rule.index") != "2" {
+			t.Errorf("routes: [] miss names rules[%s], want rules[2]", dlStr(ev[0], "rule.index"))
+		}
+	})
+
+	t.Run("origin-saw-only-allowed", func(t *testing.T) {
+		want := map[string]bool{}
+		for _, c := range cases {
+			if c.reason == "" && c.mode == "http" {
+				want["REQUEST "+c.method+" "+c.target+" HTTP/1.1"] = true
+			}
+		}
+		seen := map[string]bool{}
+		for _, l := range strings.Split(dlKubectl(t, "-n", rtNS, "logs", "route-origin"), "\n") {
+			l = strings.TrimSpace(l)
+			if l == "" || strings.Contains(l, "/allowed/warmup") {
+				continue
+			}
+			if !want[l] {
+				t.Errorf("the origin saw a request the policy denies: %s", l)
+			}
+			seen[l] = true
+		}
+		for l := range want {
+			if !seen[l] {
+				t.Errorf("the origin never saw allowed %s", l)
+			}
+		}
+	})
+}

@@ -1,0 +1,123 @@
+# P2.2 e2e (test/e2e/routes_test.go), namespace boxe-e2e-routes: one Kata
+# Sandbox behind the real Tunnel and boxe-egress, two policies selecting it
+# (their routes add up), and an origin on the control plane that answers
+# every request and logs its request line, so the test can show which
+# requests reached it.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: routes-a, namespace: boxe-e2e-routes}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: routes-e2e}}
+  rules:
+  - http:
+      hosts: [route-origin.boxe-e2e-routes.svc.cluster.local]
+      routes:
+      - methods: [GET, HEAD]
+        paths: [/allowed/*, /files/**, /dir/]
+      - methods: [POST]
+        paths: [/v1/messages]
+      - methods: [GET]
+        paths: [/repos/Acme/*]
+        caseInsensitive: true
+  - https:
+      hosts: [example.com]
+      routes:
+      - methods: [GET]
+        paths: [/routes/ok]
+  - https:
+      hosts: [example.org]
+      routes: []
+  - http:
+      hosts: [route-any.boxe-e2e-routes.svc.cluster.local]
+      routes:
+      - methods: [PUT]
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: routes-b, namespace: boxe-e2e-routes}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: routes-e2e}}
+  rules:
+  - http:
+      hosts: [route-origin.boxe-e2e-routes.svc.cluster.local]
+      routes:
+      - methods: [DELETE]
+        paths: [/union]
+---
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: routes-guest, namespace: boxe-e2e-routes}
+spec:
+  podTemplate:
+    metadata:
+      labels: {boxe.dev/profile: routes-e2e}
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.dev/not-enforcing, operator: Exists}
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: c
+        image: python:3.13-alpine
+        command: [sleep, infinity]
+        resources: {limits: {memory: 512Mi}}
+        volumeMounts:
+        - {name: t, mountPath: /t, readOnly: true}
+        - {name: trust, mountPath: /trust, readOnly: true}
+      volumes:
+      - {name: t, configMap: {name: routes-probe}}
+      - name: trust
+        projected:
+          sources:
+          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+---
+# Answers "200 BOXE-ROUTE-ORIGIN" to every method and logs each request line.
+apiVersion: v1
+kind: Pod
+metadata: {name: route-origin, namespace: boxe-e2e-routes, labels: {app: route-origin}}
+spec:
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+  tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: origin
+    image: python:3.13-alpine
+    command:
+    - python3
+    - -u
+    - -c
+    - |
+      import http.server
+      class H(http.server.BaseHTTPRequestHandler):
+          protocol_version = "HTTP/1.1"
+          def answer(self):
+              print("REQUEST", self.requestline, flush=True)
+              n = int(self.headers.get("Content-Length") or 0)
+              if n:
+                  self.rfile.read(n)
+              b = b"BOXE-ROUTE-ORIGIN\n"
+              self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers()
+              if self.command != "HEAD":
+                  self.wfile.write(b)
+          do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = answer
+          def log_message(self, *a):
+              pass
+      http.server.ThreadingHTTPServer(("", 8080), H).serve_forever()
+    resources: {limits: {memory: 128Mi}}
+    readinessProbe: {tcpSocket: {port: 8080}, periodSeconds: 2}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: route-origin, namespace: boxe-e2e-routes}
+spec:
+  selector: {app: route-origin}
+  ports: [{port: 80, targetPort: 8080}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: route-any, namespace: boxe-e2e-routes}
+spec:
+  selector: {app: route-origin}
+  ports: [{port: 80, targetPort: 8080}]
