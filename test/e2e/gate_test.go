@@ -313,13 +313,36 @@ func TestGate(t *testing.T) {
 
 	_, _ = e.kubectl("delete", "ns", gateNS, "--wait=true", "--timeout=180s")
 	_, _ = e.kubectl("-n", "kube-system", "delete", "pod", "boxe-e2e-gate-exempt", "--wait=true", "--timeout=60s")
+	// Both Guests go on one sandbox node, picked here: gate-a's warm pool
+	// refills after the claim, possibly on another node, so placing gate-b
+	// by affinity to sandbox-base pods is not enough.
+	nodes := strings.Fields(e.mustKubectl("get", "nodes", "-l", "boxe.dev/sandbox-node=true",
+		"--sort-by=.metadata.name", "-o", "jsonpath={.items[*].metadata.name}"))
+	if len(nodes) == 0 {
+		t.Fatal("no node labelled boxe.dev/sandbox-node=true")
+	}
+	gnode := nodes[0]
 	e.mustKubectl("create", "ns", gateNS)
+	// Registered before anything can fail: leftover Guests hold sandbox-node
+	// memory and starve every later suite in the run.
+	if os.Getenv("BOXE_E2E_KEEP") == "" {
+		t.Cleanup(func() {
+			_, _ = e.kubectl("delete", "ns", gateNS, "--wait=false")
+			_, _ = e.kubectl("-n", "kube-system", "delete", "pod", "boxe-e2e-gate-exempt", "--wait=false")
+			_, _ = e.onNode(gnode, "rm -f "+gateNodeScan+" "+gateNodeSpike)
+		})
+	}
 	td := filepath.Join(root, "test", "e2e", "testdata")
 	e.mustKubectl("-n", gateNS, "apply", "-f", filepath.Join(root, "examples", "sandbox-base", "sandbox-template.yaml"))
 	// The cluster's rule for test Sandboxes: tolerate the startup taint too.
 	e.mustKubectl("-n", gateNS, "patch", "sandboxtemplate", "sandbox-base", "--type=json", "-p",
-		`[{"op":"add","path":"/spec/podTemplate/spec/tolerations/-","value":{"key":"boxe.dev/not-enforcing","operator":"Exists","effect":"NoSchedule"}}]`)
-	e.mustKubectl("apply", "-f", filepath.Join(td, "gate.yaml"))
+		`[{"op":"add","path":"/spec/podTemplate/spec/tolerations/-","value":{"key":"boxe.dev/not-enforcing","operator":"Exists","effect":"NoSchedule"}},`+
+			`{"op":"add","path":"/spec/podTemplate/spec/nodeSelector/kubernetes.io~1hostname","value":"`+gnode+`"}]`)
+	gateYAML, err := os.ReadFile(filepath.Join(td, "gate.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.must([]byte(strings.ReplaceAll(string(gateYAML), "GATE_NODE", gnode)), "kubectl", "--context", ctx, "apply", "-f", "-")
 
 	guest := func(claim, container string) gateGuest {
 		uid := eventually(t, "claim "+claim, time.Minute, func() (bool, string) {
@@ -337,18 +360,10 @@ func TestGate(t *testing.T) {
 	}
 	a, b := guest("gate-a", "main"), guest("gate-b", "main")
 	e.waitPodReady(gateNS, "gate-origin", 3*time.Minute)
-	if a.node != b.node {
-		t.Fatalf("gate-a on %s, gate-b on %s: want one node", a.node, b.node)
+	if a.node != gnode || b.node != gnode {
+		t.Fatalf("gate-a on %s, gate-b on %s: want both on %s", a.node, b.node, gnode)
 	}
-	gnode := a.node
 	t.Logf("gate-a %s (%s), gate-b %s (%s), on %s", a.pod, a.ip, b.pod, b.ip, gnode)
-	if os.Getenv("BOXE_E2E_KEEP") == "" {
-		t.Cleanup(func() {
-			_, _ = e.kubectl("delete", "ns", gateNS, "--wait=false")
-			_, _ = e.kubectl("-n", "kube-system", "delete", "pod", "boxe-e2e-gate-exempt", "--wait=false")
-			_, _ = e.onNode(gnode, "rm -f "+gateNodeScan+" "+gateNodeSpike)
-		})
-	}
 
 	probePy, _ := os.ReadFile(filepath.Join(td, "gate_probe.py"))
 	confinePy, _ := os.ReadFile(filepath.Join(td, "gate_confine.py"))
