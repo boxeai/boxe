@@ -130,7 +130,9 @@ func TestVerify(t *testing.T) {
 	// Same kid, other key.
 	forged := map[string]*rsa.PublicKey{p.Active: &other.Keys[0].SigningKey.PublicKey}
 	parts := strings.Split(tok, ".")
-	hdr := func(h string) string { return base64.RawURLEncoding.EncodeToString([]byte(h)) + "." + parts[1] + "." + parts[2] }
+	hdr := func(h string) string {
+		return base64.RawURLEncoding.EncodeToString([]byte(h)) + "." + parts[1] + "." + parts[2]
+	}
 	tampered := parts[0] + "." + base64.RawURLEncoding.EncodeToString([]byte(`{"iss":"x"}`)) + "." + parts[2]
 	cases := map[string]struct {
 		tok      string
