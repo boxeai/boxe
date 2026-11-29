@@ -4,7 +4,7 @@ One structured log record per enforcement decision. The record is what audit, me
 
 | Side | Who |
 |---|---|
-| Producers | `boxe-egress` (P1.9, P1.11): `boxe-extproc` for the decisions it makes and for those Envoy makes alone (chain selection, read from Envoy's connection log); Envoy's stdout access log only for `extproc_unavailable`. The DNS relay in `boxe-node` (P1.8, P1.11) |
+| Producers | `boxe-egress` (P1.9, P1.11): `boxe-extproc` for the decisions it makes and for those Envoy makes alone (chain selection, read from Envoy's connection log); Envoy's stdout access log only for `extproc_unavailable`. The DNS relay in `boxe-node` (P1.8, P1.11). Ingress delivery in `boxe-node` (P4.3) |
 | Consumers | Log pipeline (stdout, collected by the cluster); Prometheus metrics derived in-process from the same records (P1.11); the e2e suite, which asserts on them (P1.G) |
 
 ## Format
@@ -23,6 +23,9 @@ Exactly one event per decision; no decision without an event (see [What "exactly
 | `connection` | `boxe-extproc`, from Envoy's connection log: `mitm_listener`'s listener access log (one record per connection, at its close) and the passthrough chain's `tcp_proxy` log (when the upstream connects), appended to a file on the pod's `emptyDir`. It names the rule from the logged policy key, server name and port | Every TLS connection inside a tunnel, by the chain Envoy selected for it: inspected (allow, verdict `Inspect`), passthrough (allow, when its upstream connects, or at the end if it never did; not at close otherwise), closed at chain selection (TLS with no or uncovered server name, unknown protocol, unknown policy key). A cleartext HTTP connection makes no destination decision of its own (no host is known before its requests) and emits nothing; its requests do |
 | `request` | `ext_proc`; Envoy's access log when the `ext_proc` is unreachable | Every HTTP request on an inspected TLS or cleartext connection, allowed or denied, including WebSocket handshakes |
 | `dns` | DNS relay | Every query read from a Sandbox's relay listener, answered or refused. Datagrams and connections the listener drops as not the Sandbox's (wrong peer address or arrival interface, not redirected; [node listeners](node-listeners.md)) are not its queries and emit no event |
+| `delivery` | Ingress delivery in `boxe-node` | Every CONNECT stream from the Ingress Gateway on the node's delivery listener, delivered or refused ([ingress delivery](ingress-delivery.md) steps 2–12). TLS handshake failures on that listener (any client but the gateway) are not decisions: they appear only in `boxe_ingress_delivery_handshake_failures_total` |
+
+A `delivery` event is the node's own decision, separate from the gateway's ingress decision for the same Caller connection (P4.4): one Caller connection that the gateway forwards yields the gateway's event and one `delivery` event, joined on `delivery_id`, which the node returns in the `boxe-delivery-id` response header. A stream the gateway refuses never reaches a node and has no `delivery` event.
 
 Requests Envoy's HTTP codec rejects before any filter runs (a non-ASCII request-target in HTTP/1, an invalid `:path` in HTTP/2, malformed framing) never reach the `ext_proc` and are not policy decisions. They produce no `request` event and appear only in Envoy's access log and its metrics. They are still refused, with a 400, a stream reset or a closed connection, and never forwarded (D24).
 
@@ -48,9 +51,9 @@ The connection log outlives `boxe-extproc` restarts (it is a file Envoy appends 
 | `level` | string | `INFO` |
 | `msg` | string | `boxe.decision` |
 | `schema` | integer | `1` |
-| `component` | string | `egress-gateway` or `dns-relay` |
+| `component` | string | `egress-gateway`, `dns-relay` or `ingress-delivery` |
 | `instance` | string | Emitting pod's name |
-| `stage` | string | `connect`, `connection`, `request` or `dns` |
+| `stage` | string | `connect`, `connection`, `request`, `dns` or `delivery` |
 | `decision` | string | `allow` or `deny`: what actually happened |
 | `reason` | string | One value from the [reason table](#reasons) |
 | `mode` | string | `Enforce` (phase 1 always). From phase 2, `Audit` for a policy in Audit mode |
@@ -60,7 +63,7 @@ The connection log outlives `boxe-extproc` restarts (it is a file Envoy appends 
 
 | Field | Type | Present | Value |
 |---|---|---|---|
-| `sandbox.spiffe_id` | string | when the Sandbox is authenticated: every stage, except `connect` refusals at tunnel steps 2–11 | Sandbox SPIFFE ID |
+| `sandbox.spiffe_id` | string | when the Sandbox is authenticated: every stage, except `connect` refusals at tunnel steps 2–11 and `delivery` refusals at delivery steps 2–9 | Sandbox SPIFFE ID. For `delivery`, the target Sandbox as verified against the node's live objects |
 | `sandbox.namespace` | string | with `sandbox` | Namespace (the Team) |
 | `sandbox.name` | string | with `sandbox` | Identity name: claim name, or Sandbox name if no claim |
 | `sandbox.sandbox_name`, `sandbox.sandbox_uid` | string | with `sandbox` | Sandbox object name and UID |
@@ -68,7 +71,10 @@ The connection log outlives `boxe-extproc` restarts (it is a file Envoy appends 
 | `sandbox.claim_uid` | string | with `sandbox`, if claimed | Claim UID |
 | `peer.uri_san` | string | `connect` refusals at steps 2–11 | The URI SAN as presented. **Unverified**: from a certificate that chained but has not passed, or failed, the later checks |
 | `peer.cert_sha256` | string | `connect` refusals at steps 2–11 | Hex SHA-256 of the leaf's DER |
-| `node` | string | `dns` | The relay's node name |
+| `node` | string | `dns`, `delivery` | The relay's or the delivering node's name |
+| `peer.spiffe_id` | string | `delivery` | The verified SPIFFE ID of the delivery listener's client (the Ingress Gateway) |
+| `target.namespace`, `target.sandbox_name`, `target.sandbox_uid`, `target.pod_uid` | string | `delivery` refusals at delivery steps 2–9, each when the request carried it well-formed | The target as the gateway named it. **Unverified**: a refused target is never reported as `sandbox` |
+| `delivery_id` | string | `delivery` | Node-generated identifier of the CONNECT stream (`d-` and 16 hex digits), also returned to the gateway as `boxe-delivery-id` |
 
 For `connect` refusals at steps 2–11 the certificate's claims are recorded under `peer` and `sandbox` is omitted: a refused certificate is never reported as an authenticated identity. The DNS relay knows the Sandbox from the listener's registration and always sets `sandbox`.
 
@@ -91,9 +97,9 @@ P1.3's decision function must return the policy, rule index, rule type and match
 
 | Field | Type | Present | Value |
 |---|---|---|---|
-| `destination.authority` | string | gateway stages | The CONNECT `:authority` (the IP and port the Guest dialed) |
+| `destination.authority` | string | gateway stages, `delivery` | The CONNECT `:authority`: the IP and port the Guest dialed; for `delivery`, `<podUID>:<port>` as the gateway sent it |
 | `destination.host` | string | `connection`, `request`, `dns` | The name decided on: TLS server name, HTTP `Host` without port, or DNS query name, lower-cased, without a trailing dot |
-| `destination.port` | integer | gateway stages | The dialed port. Envoy's `extproc_unavailable` CONNECT event has it only when `:authority` is a canonical IPv4 `a.b.c.d:port` |
+| `destination.port` | integer | gateway stages, `delivery` (when well-formed) | The dialed port; for `delivery`, the Sandbox port. Envoy's `extproc_unavailable` CONNECT event has it only when `:authority` is a canonical IPv4 `a.b.c.d:port` |
 | `destination.sni` | string | TLS connections | The server name from the ClientHello, when there was one |
 | `destination.transport` | string | `connection`, `request` | `tls` or `cleartext` |
 | `request.method` | string | `request` | HTTP method |
@@ -123,16 +129,22 @@ A closed set, so it can be a metric label. Adding a reason is a contract change.
 | Reason | Stage | Decision | Meaning |
 |---|---|---|---|
 | `connect_accepted` | connect | allow | Tunnel steps 2–13 passed: the tunnel is open, its inner connection is decided next |
+| `delivery_accepted` | delivery | allow | [Delivery](ingress-delivery.md) steps 2–12 passed: the node is connected to the Sandbox's port |
+| `delivery_malformed` | delivery | deny | Delivery step 2 |
+| `pod_not_on_node` | delivery | deny | Delivery step 4: no such pod on this node |
+| `sandbox_not_registered` | delivery | deny | Delivery step 10, or the registration changed before the dial |
+| `port_not_exposed` | delivery | deny | Delivery step 11: not a declared TCP `containerPort` |
+| `sandbox_unreachable` | delivery | deny | Delivery step 12: the Guest's port refused or did not answer |
 | `connect_malformed` | connect | deny | Tunnel step 2 |
 | `certificate_invalid` | connect | deny | Step 3 |
-| `identity_state_unknown` | connect | deny | Step 4 |
-| `sandbox_not_found` | connect | deny | Steps 5, 10 |
-| `sandbox_uid_mismatch` | connect | deny | Step 6 |
+| `identity_state_unknown` | connect, delivery | deny | Step 4; for `delivery`, the same check in [delivery](ingress-delivery.md) order |
+| `sandbox_not_found` | connect, delivery | deny | Steps 5, 10; for `delivery`, the same check in [delivery](ingress-delivery.md) order |
+| `sandbox_uid_mismatch` | connect, delivery | deny | Step 6; for `delivery`, the same check in [delivery](ingress-delivery.md) order |
 | `pod_not_found` | connect | deny | Step 7 |
-| `pod_uid_mismatch` | connect | deny | Step 8 |
-| `pod_not_active` | connect | deny | Step 9 |
-| `sandbox_not_claimed` | connect | deny | Step 10 |
-| `binding_ambiguous` | connect | deny | Step 10 |
+| `pod_uid_mismatch` | connect, delivery | deny | Step 8; for `delivery`, the same check in [delivery](ingress-delivery.md) order |
+| `pod_not_active` | connect, delivery | deny | Step 9; for `delivery`, the same check in [delivery](ingress-delivery.md) order |
+| `sandbox_not_claimed` | connect, delivery | deny | Step 10; for `delivery`, the same check in [delivery](ingress-delivery.md) order |
+| `binding_ambiguous` | connect, delivery | deny | Step 10; for `delivery`, the same check in [delivery](ingress-delivery.md) order |
 | `claim_mismatch` | connect | deny | Step 11 |
 | `policy_unknown` | connect, connection, request, dns | deny | The effective policy could not be determined. The relay answers `SERVFAIL` |
 | `extproc_unavailable` | connect, request | deny | Envoy could not reach the `ext_proc` or it timed out (emitted by Envoy's access log; `sandbox` omitted, `peer` set when known) |
@@ -166,7 +178,7 @@ Guest-controlled strings (`destination.host`, `request.path`, `dns.qname`, `peer
 
 ## Event budget
 
-A Guest decides how many decisions it causes (P1.8: every DNS query is an event), so each producer process gives every Sandbox a token bucket of events: `-event-rate` per second sustained (default 100) with a burst of `-event-burst` (default 1000), on `boxe-extproc` and `boxe-node` alike. Events with no authenticated Sandbox (CONNECT refusals at steps 2–11) share one bucket; past 65536 (gateway) or 4096 (relay) Sandboxes, new ones share an overflow bucket.
+A Guest decides how many decisions it causes (P1.8: every DNS query is an event), so each producer process gives every Sandbox a token bucket of events: `-event-rate` per second sustained (default 100) with a burst of `-event-burst` (default 1000), on `boxe-extproc` and `boxe-node` alike. Events with no authenticated Sandbox (CONNECT refusals at steps 2–11, delivery refusals at steps 2–9) share one bucket; ingress delivery has its own buckets, separate from the relay's in the same `boxe-node`; past 65536 (gateway) or 4096 (relay) Sandboxes, new ones share an overflow bucket.
 
 - Allows and denies spend the same budget; nothing is sampled or preferred, so a flood of denials cannot keep later allows from being logged indefinitely, and the reverse.
 - A decision whose bucket is empty is still made and enforced and still counted in `boxe_decisions_total`; its event is not written. It is counted in `boxe_decision_events_suppressed_total` and in the Sandbox's next summary, so a suppressed deny is never silent.
@@ -183,7 +195,7 @@ The budget bounds log volume per Sandbox and producer instance, not decisions: a
 
 ## Metrics
 
-Derived in-process from the same records, labelled only by bounded fields, never by host, path, name or Sandbox. `boxe-extproc` serves them on `:9091/metrics`, `boxe-node` on `:9465/metrics` (the node's address); Envoy's own stats stay on `:15021/stats/prometheus`.
+Derived in-process from the same records, labelled only by bounded fields, never by host, path, name or Sandbox. `boxe-extproc` serves them on `:9091/metrics`, `boxe-node` on `:9465/metrics` (the node's address; DNS relay and ingress delivery share `boxe_decisions_total`, told apart by `component`); Envoy's own stats stay on `:15021/stats/prometheus`.
 
 | Metric | Labels | Counts |
 |---|---|---|

@@ -57,6 +57,31 @@ func NewMetrics(reg prometheus.Registerer, component string) *Metrics {
 	return m
 }
 
+// ForComponent returns the counters of another component in the same
+// process (boxe-node's DNS relay and ingress delivery): the decision and
+// suppression counters are shared, since a registry holds each metric once,
+// and the summary and write-error counters are registered with reg for
+// component.
+func (m *Metrics) ForComponent(reg prometheus.Registerer, component string) *Metrics {
+	n := &Metrics{
+		component:  component,
+		Decisions:  m.Decisions,
+		Suppressed: m.Suppressed,
+		Summaries: prometheus.NewCounter(prometheus.CounterOpts{
+			Name:        "boxe_decision_event_summaries_total",
+			Help:        "boxe.decision.suppressed summary events written.",
+			ConstLabels: prometheus.Labels{"component": component},
+		}),
+		WriteErrors: prometheus.NewCounter(prometheus.CounterOpts{
+			Name:        "boxe_decision_event_write_errors_total",
+			Help:        "Decision events that could not be encoded or written to stdout.",
+			ConstLabels: prometheus.Labels{"component": component},
+		}),
+	}
+	reg.MustRegister(n.Summaries, n.WriteErrors)
+	return n
+}
+
 func (m *Metrics) decision(d Meta) {
 	m.Decisions.WithLabelValues(m.component, d.Stage, d.Decision, d.Reason, d.Verdict, d.Mode).Inc()
 }
