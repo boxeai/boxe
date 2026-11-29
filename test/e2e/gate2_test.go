@@ -702,9 +702,9 @@ spec:
   - http:
       hosts: [%s]
       allowCleartextCredential: true
-      credential:
-        header: {name: x-api-key, secretRef: {name: gate2-model, key: api-key}}
-`, g2NS, echo)
+      effects:
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/%s/gate2-model/api-key"}]
+`, g2NS, echo, g2NS)
 			f := filepath.Join(t.TempDir(), "conflict.yaml")
 			if err := os.WriteFile(f, []byte(doc), 0o600); err != nil {
 				t.Fatal(err)

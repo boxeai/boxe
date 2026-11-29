@@ -552,7 +552,7 @@ spec:
   rules:
   - https:
       hosts: ["*.`+s2sNS+`.`+s2sDomain+`"]
-      credential: {sandboxToken: {audience: boxe-ingress}}
+      effects: {sandboxToken: {audience: boxe-ingress}}
 `)
 		defer func() { _, _ = dlTry("-n", s2sNS, "delete", "egresspolicy", "s2s-a-any", "--ignore-not-found") }()
 		dlEventually(t, time.Minute, "the wildcard name resolves in A", func() (bool, string) {
