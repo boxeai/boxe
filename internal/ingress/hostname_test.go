@@ -5,14 +5,14 @@ import "testing"
 func TestParseHost(t *testing.T) {
 	const d = "sandboxes.internal"
 	good := map[string]Host{
-		"8080-alice-1.research.sandboxes.internal":        {Port: 8080, Name: "alice-1", Namespace: "research"},
-		"8080-ALICE-1.Research.Sandboxes.Internal":        {Port: 8080, Name: "alice-1", Namespace: "research"},
-		"1-a.b.sandboxes.internal":                        {Port: 1, Name: "a", Namespace: "b"},
-		"65535-x.y.sandboxes.internal":                    {Port: 65535, Name: "x", Namespace: "y"},
-		"80-80-x.y.sandboxes.internal":                    {Port: 80, Name: "80-x", Namespace: "y"},
-		"8080-agent.direct.research.sandboxes.internal":   {Port: 8080, Name: "agent", Namespace: "research", Direct: true},
-		"8080-agent.direct.sandboxes.internal":            {Port: 8080, Name: "agent", Namespace: "direct"},
-		"8080-agent.direct.direct.sandboxes.internal":     {Port: 8080, Name: "agent", Namespace: "direct", Direct: true},
+		"8080-alice-1.research.sandboxes.internal":      {Port: 8080, Name: "alice-1", Namespace: "research"},
+		"8080-ALICE-1.Research.Sandboxes.Internal":      {Port: 8080, Name: "alice-1", Namespace: "research"},
+		"1-a.b.sandboxes.internal":                      {Port: 1, Name: "a", Namespace: "b"},
+		"65535-x.y.sandboxes.internal":                  {Port: 65535, Name: "x", Namespace: "y"},
+		"80-80-x.y.sandboxes.internal":                  {Port: 80, Name: "80-x", Namespace: "y"},
+		"8080-agent.direct.research.sandboxes.internal": {Port: 8080, Name: "agent", Namespace: "research", Direct: true},
+		"8080-agent.direct.sandboxes.internal":          {Port: 8080, Name: "agent", Namespace: "direct"},
+		"8080-agent.direct.direct.sandboxes.internal":   {Port: 8080, Name: "agent", Namespace: "direct", Direct: true},
 	}
 	for in, want := range good {
 		got, err := ParseHost(in, d)
