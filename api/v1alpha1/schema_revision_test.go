@@ -1,7 +1,9 @@
 package v1alpha1_test
 
 import (
+	"errors"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/samueltorres/boxe/internal/policyschema"
 )
 
 // specField is one field of the EgressPolicy spec schema: the revision that
@@ -151,5 +154,44 @@ func TestSchemaRevision(t *testing.T) {
 	}
 	if newestWidening != v1alpha1.SchemaRevision {
 		t.Errorf("SchemaRevision is %d but the newest field whose absence allows more is revision %d: a revision is bumped only for such a field", v1alpha1.SchemaRevision, newestWidening)
+	}
+
+	// The schema sentinel (D80) checks exactly the widening fields, and
+	// sets each: the LIST gate refuses it with any one of them pruned.
+	var widening []string
+	for f, sf := range specFields {
+		if sf.widens {
+			widening = append(widening, f)
+		}
+	}
+	slices.Sort(widening)
+	if got := slices.Sorted(slices.Values(v1alpha1.WideningFields)); !slices.Equal(got, widening) {
+		t.Errorf("v1alpha1.WideningFields = %v, want the golden widening fields %v", got, widening)
+	}
+	if err := policyschema.CheckSentinel(policyschema.Sentinel()); err != nil {
+		t.Errorf("the sentinel fails its own check: %v", err)
+	}
+	for _, f := range widening {
+		s := policyschema.Sentinel()
+		policyschema.PruneField(s.Object, f)
+		if !errors.Is(policyschema.CheckSentinel(s), policyschema.ErrSentinel) {
+			t.Errorf("SchemaSentinel does not set %s: the LIST gate would not see it pruned", f)
+		}
+	}
+}
+
+// TestSentinelManifest holds the install manifest of the sentinel to
+// v1alpha1.SchemaSentinel (make generate writes it).
+func TestSentinelManifest(t *testing.T) {
+	b, err := os.ReadFile("../../deploy/boxe/schema-sentinel.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := &v1alpha1.EgressPolicy{}
+	if err := yaml.UnmarshalStrict(b, got); err != nil {
+		t.Fatal(err)
+	}
+	if want := v1alpha1.SchemaSentinel(); !reflect.DeepEqual(got, want) {
+		t.Errorf("deploy/boxe/schema-sentinel.yaml differs from v1alpha1.SchemaSentinel: run make generate\ngot  %+v\nwant %+v", got, want)
 	}
 }

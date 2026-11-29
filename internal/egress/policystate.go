@@ -1,17 +1,18 @@
 package egress
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
-	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/samueltorres/boxe/internal/policyschema"
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
 )
 
@@ -25,8 +26,16 @@ type PolicyState struct {
 	// missing, unreadable or older than v1alpha1.SchemaRevision: boxe-egress
 	// then decides no policy (D25).
 	SchemaErr error
-	// Policies are every EgressPolicy, decoded as the gateway decodes them.
+	// SentinelErr is non-nil while the schema sentinel is missing or pruned
+	// (D80): boxe-egress then decides no policy. Policies are then those of
+	// the LIST the gate refused, when it refused one, for the report only.
+	SentinelErr error
+	// Policies are every EgressPolicy but the schema sentinel, decoded as
+	// the gateway decodes them.
 	Policies []*v1alpha1.EgressPolicy
+	// Specs holds each policy's spec exactly as served, for the guard of
+	// boxe-controller's status writes (D81).
+	Specs map[policy.PolicyRef]json.RawMessage
 	// Invalid holds, per policy, the fields this build does not know.
 	Invalid map[policy.PolicyRef][]string
 	// Selections are the distinct namespace and selection labels of every
@@ -42,7 +51,9 @@ type Selection struct {
 }
 
 // PolicyState reads the caches. It fails while a cache cannot be trusted,
-// which includes the settle time after a CRD change.
+// except for the schema sentinel: while the LIST gate refuses the LISTs, the
+// policies are read from the last refused LIST, with SentinelErr set, so
+// that boxe-controller can say the gateway decides none of them.
 func (w *Watcher) PolicyState() (PolicyState, error) {
 	if err := errors.Join(w.Ready(), w.crdH.ready()); err != nil {
 		return PolicyState{}, err
@@ -60,21 +71,40 @@ func (w *Watcher) PolicyState() (PolicyState, error) {
 		return PolicyState{}, errors.New("EgressPolicy watch not open")
 	case pw.crdGen != crd.Generation:
 		return PolicyState{}, fmt.Errorf("EgressPolicy watch opened under CRD generation %d, CRD is at %d", pw.crdGen, crd.Generation)
-	case time.Now().Before(pw.trustFrom):
-		return PolicyState{}, errors.New("EgressPolicy CRD changed; settling")
 	}
-	if err := pw.h.ready(); err != nil {
-		return PolicyState{}, err
+	st := PolicyState{SchemaErr: checkSchemaRevision(crd), Invalid: map[policy.PolicyRef][]string{}, Specs: map[policy.PolicyRef]json.RawMessage{}}
+	var objs []*unstructured.Unstructured
+	if rj := pw.rejected.Load(); rj != nil && errors.Is(pw.h.failingErr(), policyschema.ErrSentinel) {
+		st.SentinelErr = rj.err
+		for i := range rj.items {
+			objs = append(objs, &rj.items[i])
+		}
+	} else {
+		if err := pw.h.ready(); err != nil {
+			return PolicyState{}, err
+		}
+		st.SentinelErr = pw.cachedSentinel()
+		for _, o := range pw.inf.GetStore().List() {
+			u, ok := o.(*unstructured.Unstructured)
+			if !ok {
+				return PolicyState{}, fmt.Errorf("unexpected %T in the EgressPolicy cache", o)
+			}
+			objs = append(objs, u)
+		}
 	}
-	st := PolicyState{SchemaErr: checkSchemaRevision(crd), Invalid: map[policy.PolicyRef][]string{}}
-	for _, o := range pw.inf.GetStore().List() {
-		u, ok := o.(*unstructured.Unstructured)
-		if !ok {
-			return PolicyState{}, fmt.Errorf("unexpected %T in the EgressPolicy cache", o)
+	for _, u := range objs {
+		if policyschema.IsSentinel(u.GetNamespace(), u.GetName()) {
+			continue
 		}
 		p, problems := decodePolicy(u)
+		ref := policy.PolicyRef{Namespace: u.GetNamespace(), Name: u.GetName()}
 		if len(problems) > 0 {
-			st.Invalid[policy.PolicyRef{Namespace: p.Namespace, Name: p.Name}] = problems
+			st.Invalid[ref] = problems
+		}
+		if spec, ok := u.Object["spec"]; ok {
+			if b, err := json.Marshal(spec); err == nil {
+				st.Specs[ref] = b
+			}
 		}
 		st.Policies = append(st.Policies, p)
 	}

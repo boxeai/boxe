@@ -26,8 +26,9 @@ const SchemaRevisionAnnotation = "boxe.samueltorres.github.io/schema-revision"
 //	   hosts their conflict denies would be allowed)
 const SchemaRevision = 3
 
-// ReasonSchemaOutdated is the Accepted condition's reason on every policy
-// while the cluster's EgressPolicy CRD has a schema revision lower than
-// SchemaRevision, or none: boxe-egress then decides no policy and denies all
-// egress (D25). boxe-controller reports it; it does not enforce it.
-const ReasonSchemaOutdated = "SchemaOutdated"
+// SchemaOutdated and SchemaSentinelInvalid were Accepted reasons while the
+// CRD skew guard denied everything (D25, D80). D81 retired them: a status
+// write under an older schema stores the policy pruned, so boxe-controller
+// writes no status then, and reports the skew by its gauges
+// boxe_egress_policy_crd_schema_outdated and
+// boxe_egress_policy_schema_sentinel_invalid.

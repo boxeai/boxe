@@ -31,6 +31,9 @@ _Avoid_: Proxy, PEP, router
 **Egress Policy**:
 A Team-owned set of allow rules for a Sandbox's outbound traffic. Anything unmatched is denied; a Sandbox with no Egress Policy has no egress at all, including DNS.
 
+**Schema sentinel**:
+The one EgressPolicy the install creates (`boxe-system/boxe-schema-sentinel`) that sets every field whose absence allows more. It is never an Egress Policy; the Egress Gateway trusts an EgressPolicy LIST only while the sentinel in it is intact (D80).
+
 **Verdict**:
 What an Egress Policy says about a destination: Inspect (TLS terminated, requests matched and credentials injected), Passthrough (opaque TLS allowed by server name, no injection), or Deny.
 

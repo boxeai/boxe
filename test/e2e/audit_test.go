@@ -23,10 +23,11 @@
 //     policies by reason and mode, and boxe-extproc's boxe_decisions_total
 //     grew by each of the Guest's decisions, by reason and mode, including
 //     the Audit allow series for route_not_matched and path_not_canonical;
-//   - the CRD skew guard reported (D25): with the CRD at an older schema
-//     revision every policy is Accepted=False, SchemaOutdated,
-//     boxe_egress_policy_crd_schema_outdated is 1, and the Audit policy
-//     allows nothing from the Guest; restoring the CRD restores all three.
+//   - the CRD skew guard reported (D25, D81): with the CRD at an older
+//     schema revision boxe_egress_policy_crd_schema_outdated is 1, the
+//     Audit policy allows nothing from the Guest, and boxe-controller
+//     writes no status (every condition is left as it was); restoring the
+//     CRD sets the gauge to 0 and Audit allows again.
 //
 // Needs the stack deployed with this package's CRD, boxe-extproc and
 // boxe-controller. BOXE_E2E_KEEP=1 keeps the namespace.
@@ -349,28 +350,42 @@ kubectl --context %[1]s apply -f test/e2e/testdata/audit.yaml >/dev/null`, dlCtx
 			}
 		}
 		t.Cleanup(restore)
+		names := []string{"audit-a", "enforce-e", "rej-a"}
+		before := map[string]string{}
+		for _, name := range names {
+			st, r, m := auCondition(t, name)
+			before[name] = st + "/" + r + " " + m
+		}
+		writesBefore := auControllerMetrics(t)[`boxe_egress_policy_status_writes_total{result="ok"}`]
 		dlKubectl(t, "annotate", "crd", "egresspolicies.boxe.samueltorres.github.io", "--overwrite", "boxe.samueltorres.github.io/schema-revision=1")
-		for _, name := range []string{"audit-a", "enforce-e", "rej-a"} {
-			dlEventually(t, 2*time.Minute, name+" SchemaOutdated", func() (bool, string) {
-				st, r, m := auCondition(t, name)
-				return st == "False" && r == "SchemaOutdated" && strings.Contains(m, "schema revision 1"), st + "/" + r + " " + m
-			})
-		}
-		if v := auControllerMetrics(t)["boxe_egress_policy_crd_schema_outdated"]; v != 1 {
-			t.Errorf("boxe_egress_policy_crd_schema_outdated = %v under skew", v)
-		}
+		dlEventually(t, 2*time.Minute, "boxe_egress_policy_crd_schema_outdated is 1 under skew", func() (bool, string) {
+			v := auControllerMetrics(t)["boxe_egress_policy_crd_schema_outdated"]
+			return v == 1, fmt.Sprint(v)
+		})
 		dlEventually(t, 2*time.Minute, "the Audit policy allows nothing under skew", func() (bool, string) {
 			st, r, _ := auTry(auOnly, "POST", "/skew")
 			return st != "200" && (st == "0" || r == "policy_unknown"), st + " " + r
 		})
+		// D81: no status is written from an untrusted state.
+		time.Sleep(5 * time.Second)
+		for _, name := range names {
+			st, r, m := auCondition(t, name)
+			if got := st + "/" + r + " " + m; got != before[name] {
+				t.Errorf("%s: condition written under skew: %s, was %s", name, got, before[name])
+			}
+		}
+		if v := auControllerMetrics(t)[`boxe_egress_policy_status_writes_total{result="ok"}`]; v != writesBefore {
+			t.Errorf("status writes under skew: %v, was %v", v, writesBefore)
+		}
 		restore()
 		dlEventually(t, 2*time.Minute, "audit-a Accepted again", func() (bool, string) {
 			st, r, m := auCondition(t, "audit-a")
 			return st == "True" && r == "Accepted", st + "/" + r + " " + m
 		})
-		if v := auControllerMetrics(t)["boxe_egress_policy_crd_schema_outdated"]; v != 0 {
-			t.Errorf("boxe_egress_policy_crd_schema_outdated = %v after restoring", v)
-		}
+		dlEventually(t, 2*time.Minute, "boxe_egress_policy_crd_schema_outdated is 0 after restoring", func() (bool, string) {
+			v := auControllerMetrics(t)["boxe_egress_policy_crd_schema_outdated"]
+			return v == 0, fmt.Sprint(v)
+		})
 		dlEventually(t, 2*time.Minute, "Audit allows again", func() (bool, string) {
 			st, r, _ := auTry(auOnly, "POST", "/after-skew")
 			return st == "200", st + " " + r
