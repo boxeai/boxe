@@ -490,7 +490,7 @@ func TestFailureModes(t *testing.T) {
 		"deploy/boxe-credprovider-k8s", "deploy/boxe-credprovider-aws", "deploy/boxe-podcert", "ds/boxe-node"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=180s")
 	}
-	if out, _ := dlTry("get", "namespace", fmNS); strings.Contains(out, fmNS) {
+	if _, err := dlTry("get", "namespace", fmNS); err == nil {
 		t.Fatalf("namespace %s exists (a previous run not cleaned up?)", fmNS)
 	}
 	s.apiIP = strings.TrimSpace(dlKubectl(t, "-n", "default", "get", "svc", "kubernetes", "-o", "jsonpath={.spec.clusterIP}"))
