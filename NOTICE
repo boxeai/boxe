@@ -7,6 +7,10 @@ file keeps its original licence header and names its source.
 - Agent Substrate (https://github.com/agent-substrate/substrate), Apache License 2.0.
   Derived files:
   - internal/localca/localca.go, from internal/localca/localca.go.
+  - internal/sandboxtoken/keys.go, from internal/localjwtauthority/localjwtauthority.go
+    and internal/localjwtauthority/thumbprint.go.
+  - internal/sandboxtoken/jwks.go, from internal/localjwtauthority/jwks.go,
+    internal/actoridjwt/issuer.go and cmd/ate-idp-server/internal/server/server.go.
 
 - ate-gress (https://github.com/ate-tooling/ate-gress), MIT License,
   Copyright (c) 2026 Samuel Torres.

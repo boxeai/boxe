@@ -8,6 +8,7 @@ The wire and data contracts between boxe components. Each one names its producer
 | [Component certificate](component-certificate.md): SPIFFE IDs and the pod identity extension on PodCertificates | `boxe-podcert` | every component, `boxe-identity` in particular | P1.4, P1.5, P1.7, P1.9 |
 | [Sandbox Certificate](sandbox-certificate.md): the certificate profile and its identity extension | `boxe-identity` | Tunnel (`boxe-node`), `boxe-egress` | P1.5, P1.7, P1.9 |
 | [Identity service](identity-service.md): `MintSandboxCertificate` | `boxe-identity` (server) | `boxe-node` (client) | P1.5, P1.7 |
+| [Sandbox Token](sandbox-token.md): `MintSandboxToken`, the token, the issuer's discovery document, JWKS and serving CA, key rotation | `boxe-identity` | `boxe-egress`, `boxe-credprovider-aws`, OIDC relying parties (AWS STS, the simulator) | P3.1, P3.3, P3.4, P3.G |
 | [Node listeners](node-listeners.md): per-Sandbox ports, redirects and the ingress-delivery mark | `boxe-node` discovery and nftables | Tunnel, DNS relay, ingress delivery | P1.6, P1.7, P1.8, P4.3 |
 | [Tunnel to gateway](tunnel-to-gateway.md): the mTLS HTTP/2 CONNECT and what the gateway verifies | Tunnel (`boxe-node`) | `boxe-egress` | P1.7, P1.9 |
 | [Decision event](decision-event.md): one structured log record per decision | `boxe-egress`, DNS relay | log pipeline, metrics, the e2e suite | P1.8, P1.9, P1.11, P1.G |
@@ -24,6 +25,7 @@ Every contract uses these. Each is a flag on every component that needs it, with
 | Install namespace | `boxe-system` | Namespace of every boxe component, so part of their SPIFFE IDs |
 | Identity service address | `boxe-identity.boxe-system.svc:9443` | gRPC, [identity service](identity-service.md) |
 | Egress gateway address | `boxe-egress.boxe-system.svc:8443` | Tunnel CONNECTs, [tunnel to gateway](tunnel-to-gateway.md) |
+| Sandbox Token issuer | `https://boxe-identity-issuer.boxe-system.svc` | `iss` of every Sandbox Token and where its discovery document is served, [Sandbox Token](sandbox-token.md#issuer) |
 
 `boxe-node` runs with host networking, so it resolves these names with `dnsPolicy: ClusterFirstWithHostNet`.
 

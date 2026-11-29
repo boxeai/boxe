@@ -21,12 +21,18 @@ type WatchedPool interface {
 // equal to the Sandbox CA pool's roots, on every pool change and every resync,
 // until ctx is done.
 func RunTrustBundle(ctx context.Context, cs kubernetes.Interface, pools WatchedPool, resync time.Duration) {
+	runBundle(ctx, pools, resync, TrustBundleName, func(pool *localca.Pool) error { return EnsureTrustBundle(ctx, cs, pool) })
+}
+
+// runBundle calls ensure with the current pool on every pool change and
+// every resync, until ctx is done.
+func runBundle(ctx context.Context, pools WatchedPool, resync time.Duration, name string, ensure func(*localca.Pool) error) {
 	t := time.NewTicker(resync)
 	defer t.Stop()
 	for {
 		if pool := pools.Current(); pool != nil {
-			if err := EnsureTrustBundle(ctx, cs, pool); err != nil {
-				slog.Error("reconciling ClusterTrustBundle", "name", TrustBundleName, "err", err)
+			if err := ensure(pool); err != nil {
+				slog.Error("reconciling ClusterTrustBundle", "name", name, "err", err)
 			}
 		}
 		select {
