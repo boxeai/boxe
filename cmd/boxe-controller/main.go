@@ -1,0 +1,147 @@
+// Command boxe-controller writes the status of every EgressPolicy (P2.5): an
+// Accepted condition, True when the policy is in force for every Sandbox it
+// selects, False with the reason (Conflict, Invalid, SchemaOutdated) and a
+// message saying what is wrong when it is not.
+//
+// It reads the same watch caches boxe-extproc decides from (Pods and
+// Sandboxes, metadata only; EgressPolicies; the EgressPolicy CRD, by name)
+// and compiles each live Sandbox's policies with internal/policy, so the
+// condition says what the gateway does. It is reporting only: the gateway
+// never reads the status, and denies by itself. It reads no Secret (D11)
+// and needs no component certificate: it talks only to the API server.
+//
+// Metrics on -metrics-listen: boxe_egress_policies{state,reason,mode},
+// boxe_egress_policy_crd_schema_outdated, and the status write and sync
+// counters (internal/policystatus).
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+
+	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/samueltorres/boxe/internal/decisionlog"
+	"github.com/samueltorres/boxe/internal/egress"
+	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/samueltorres/boxe/internal/policystatus"
+	"github.com/samueltorres/boxe/internal/spiffeid"
+	"github.com/samueltorres/boxe/internal/version"
+)
+
+func main() {
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	slog.SetDefault(log)
+	if len(os.Args) < 2 || os.Args[1] != "run" {
+		if len(os.Args) == 2 && os.Args[1] == "version" {
+			fmt.Println(version.Version)
+			return
+		}
+		fmt.Fprintln(os.Stderr, "usage: boxe-controller run|version [flags]")
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[2:], log); err != nil {
+		log.Error("boxe-controller failed", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, log *slog.Logger) error {
+	fs := flag.NewFlagSet("run", flag.ExitOnError)
+	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file; empty means in-cluster")
+	trustDomain := fs.String("trust-domain", "boxe.local", "SPIFFE trust domain")
+	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
+	metricsListen := fs.String("metrics-listen", ":9091", "plain HTTP /metrics listen address (empty: none)")
+	resync := fs.Duration("resync", 30*time.Second, "how often every policy's status is recomputed without a change")
+	_ = fs.Parse(args)
+	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
+		return err
+	}
+	var (
+		cfg *rest.Config
+		err error
+	)
+	if *kubeconfig == "" {
+		cfg, err = rest.InClusterConfig()
+	} else {
+		cfg, err = clientcmd.BuildConfigFromFlags("", *kubeconfig)
+	}
+	if err != nil {
+		return err
+	}
+	dc, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	poke := make(chan struct{}, 1)
+	watcher, err := egress.NewWatcher(cfg, *trustDomain, log, func() {
+		select {
+		case poke <- struct{}{}:
+		default:
+		}
+	})
+	if err != nil {
+		return err
+	}
+	watcher.Run(ctx)
+
+	reg := decisionlog.NewRegistry()
+	gvr := v1alpha1.GroupVersion.WithResource("egresspolicies")
+	c := &policystatus.Controller{
+		Metrics: policystatus.NewMetrics(reg),
+		Log:     log,
+		Source: func() (policystatus.Input, error) {
+			st, err := watcher.PolicyState()
+			if err != nil {
+				return policystatus.Input{}, err
+			}
+			in := policystatus.Input{SchemaErr: st.SchemaErr, Policies: st.Policies, Invalid: st.Invalid}
+			for _, s := range st.Selections {
+				in.Selections = append(in.Selections, policystatus.Selection{Namespace: s.Namespace, Labels: s.Labels})
+			}
+			return in, nil
+		},
+		Patch: func(ctx context.Context, r policy.PolicyRef, patch []byte) error {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			_, err := dc.Resource(gvr).Namespace(r.Namespace).Patch(ctx, r.Name, types.MergePatchType, patch, metav1.PatchOptions{FieldManager: "boxe-controller"}, "status")
+			return err
+		},
+	}
+	decisionlog.Serve(ctx, *metricsListen, reg, log)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+		if err := c.Ready(); err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("ok\n"))
+	})
+	health := &http.Server{Addr: *healthListen, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		<-ctx.Done()
+		_ = health.Close()
+	}()
+	go func() {
+		if err := health.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Error("health server", "err", err)
+		}
+	}()
+	log.Info("boxe-controller started", "version", version.Version)
+	c.Run(ctx, poke, 500*time.Millisecond, *resync)
+	return nil
+}

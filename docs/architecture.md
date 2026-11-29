@@ -172,7 +172,7 @@ metadata:
 spec:
   sandboxSelector:
     matchLabels: {boxe.dev/profile: coding}
-  enforcementMode: Enforce          # or Audit: allow, and record what would be denied
+  enforcementMode: Enforce          # or Audit: allow, and record, route denials on the hosts this policy names
   rules:
   - https:
       hosts: [api.anthropic.com]
@@ -217,6 +217,11 @@ Semantics:
 - `routes` omitted means any method and path. `paths` omitted means any path.
 - *For the user's review (P2.2, D16–D21):* a route's `methods` is required, from `GET HEAD POST PUT PATCH DELETE OPTIONS` (case-sensitive; any other method matches no route). `routes: []` allows no request: the host is still Inspected and each request gets 403. The most specific host pattern decides, as for host verdicts; the routes add up across the rules, of any policy, that name that pattern, leg and port, and a less specific pattern's routes add nothing.
 - If two rules that apply to the same Sandbox name the same host and port with different credential effects, or one as `https` and another as `tlsPassthrough`, both policies are marked rejected and the host is denied. A rejected policy fails closed: it allows nothing and keeps denying its hosts.
+- *For the user's review (P2.5, D40–D45):* `enforcementMode: Audit` relaxes requests, not hosts. An Audit policy's hosts get the verdicts they would get enforced; a request on them that no route allows is forwarded, without any credential, and logged as would-deny with its reason. Hosts no rule names stay denied. Enforce policies, and rejected policies of either mode, decide first wherever they name any matching pattern on the leg and port, even a less specific one; Audit rules decide only where none does, and an Audit rule shadowed that way is named in its policy's condition, never silently inert. A rejected Audit policy denies its hosts like any rejected policy.
+  - To discover which hosts a Sandbox needs, an Audit rule with `hosts: ["*"]` and `routes: []` forwards and records every request to any name not otherwise decided, on the rule's ports. That is an open door for the Sandboxes it selects, visible as such in the policy and in every would-deny event, and it shows only inspected and cleartext traffic: a client that pins its server's certificate fails against the minted leaf, and passthrough traffic is never seen as requests.
+  - Switching an Audit policy to Enforce can change decisions Audit never showed: where an Enforce rule at a less specific pattern decided over one of its rules, the switched rule, now more specific, decides instead.
+  - Applying an Audit policy has side effects before it is enforced: a rule that conflicts with an Enforce policy's rule rejects that Enforce policy too, and an Audit policy that is rejected (broken or conflicting) denies the hosts it names, even where an Enforce wildcard would otherwise allow them.
+- `boxe-controller` writes each policy's `Accepted` condition: `True`, or `False` with `Invalid`, `Conflict` (rejected for some running Sandbox it selects) or `SchemaOutdated` (the CRD skew guard below is denying everything), and a message saying what is wrong. The status is reporting only; the gateway rejects and denies by itself. `Accepted=True` means no conflict among the Sandboxes running now: one that starts later can still reject the policy. The condition can be stale while the controller cannot trust its caches; `boxe_egress_policy_status_syncs_total{result="unready"}` growing is the signal.
 - `secretRef` can only name a Secret in the policy's own namespace, and only one labelled `boxe.dev/credential: "true"`: being allowed to write policy does not make every Secret in the namespace injectable (decision D11, for the user's review).
 - Policy changes take effect within seconds on new requests. The gateway caches policy briefly and denies if it cannot determine the policy.
 - Who may write policy is decided by Kubernetes RBAC on the namespace.
@@ -350,7 +355,8 @@ Sandboxes are created with ordinary agent-sandbox `SandboxTemplate` and `Sandbox
 - Every decision is logged as exactly one structured event (`docs/contracts/decision-event.md`): accepted and refused tunnels, each inspected or passthrough connection, each request, each DNS query, and later credential injections (reference only, never the value) and ingress decisions. Each carries the Sandbox identity, the rule that decided, host, method and path. Events from both gateway replicas are read together.
 - A Guest cannot flood the log: each Sandbox has an event budget (100 per second, burst 1000). Beyond it decisions are still enforced and counted, and the suppressed events are replaced by periodic summaries with counts, so no deny disappears silently.
 - Metrics: `boxe_decisions_total` by component, stage, decision and reason (never hostnames or Sandbox names as labels), plus suppression and log-health counters, on `boxe-extproc` and `boxe-node`.
-- Policies have an Audit mode that allows and records what would have been denied, for rolling out a policy before enforcing it.
+- Policies have an Audit mode that allows and records what would have been denied, for rolling out a policy before enforcing it (route denials on the hosts it names, section 5).
+- `boxe-controller` exports the number of policies by accepted or rejected state, reason and mode (`boxe_egress_policies`), and whether the CRD skew guard is denying everything (`boxe_egress_policy_crd_schema_outdated`).
 - Metrics per decision and reason, as in ate-gress.
 
 ## 11. Threat model

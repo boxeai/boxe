@@ -41,8 +41,8 @@
 //     they apply to different legs.
 //   - A policy whose rules the CRD schema should have refused (an older or
 //     bypassed schema) is rejected as Invalid rather than partly applied.
-//   - enforcementMode is accepted and stored but not acted on; every policy
-//     is enforced until P2.5 defines Audit.
+//   - enforcementMode is read by Audit (below); an unknown mode rejects the
+//     policy as Invalid.
 //   - Server names and hosts are lowercased (ASCII only) and lose one
 //     trailing dot before matching; anything that is then neither a valid
 //     name nor an IP literal is denied.
@@ -62,6 +62,23 @@
 //     the path is not checked: nothing it could say would be matched.
 //   - A route that does not compile rejects its policy as Invalid, which
 //     then keeps denying its hosts like any rejected policy.
+//
+// Audit (P2.5, decisions D40-D44 in docs/decisions/P2.5.md):
+//
+//   - An accepted Audit policy's rules give the same host verdicts as if it
+//     were enforced. What Audit relaxes is the request: a request on a slot
+//     decided by Audit rules that no route allows is allowed, with
+//     WouldDeny and the deny reason (NoMatchingRoute, PathNotCanonical).
+//     Hosts no rule names stay denied: Audit never opens a host.
+//   - Precedence: the rules of Enforce policies, and every rule of a
+//     rejected policy whatever its mode, decide first. Only where none of
+//     them names any matching pattern (exact, "*.name" or "*") on the leg
+//     and port do the accepted Audit policies decide, most specific pattern
+//     first among themselves. So an Audit rule never changes a decision an
+//     Enforce or rejected rule makes, even one at a less specific pattern
+//     (D19's slot rule is applied to each group, Enforce first).
+//   - A rejected Audit policy is never Audit-allow: it denies its hosts like
+//     a rejected Enforce policy. Conflicts are found across all modes.
 package policy
 
 import (
@@ -214,6 +231,14 @@ type Decision struct {
 	// PathError is pathmatch.Canonicalize's error, with
 	// ReasonPathNotCanonical.
 	PathError error
+	// Audit is set when the deciding rule belongs to an accepted Audit
+	// policy: the decision event's mode is then Audit.
+	Audit bool
+	// WouldDeny is set, with Audit, on a request DecideRequest allows only
+	// because its rules are in Audit: Verdict is Inspect and Reason is the
+	// reason it would have been denied. Nothing that requires a matching
+	// route, such as injecting a credential, applies to it.
+	WouldDeny bool
 }
 
 // Rejection says why one policy was rejected for this Sandbox. Reason is
@@ -248,8 +273,12 @@ func (c Conflict) String() string {
 // a nil *Policy deny everything. A Policy is immutable and safe for
 // concurrent use.
 type Policy struct {
-	selected   int
+	selected int
+	// slots are decided by Enforce policies and by rejected policies of
+	// either mode; audit by accepted Audit policies, consulted only where no
+	// slot matches at any specificity.
 	slots      map[slotKey]slot
+	audit      map[slotKey]slot
 	byName     map[HostPattern][]legPort
 	rejections []Rejection
 }
@@ -272,6 +301,11 @@ type slot struct {
 	// alts are, for an Inspect slot, every rule naming the key, in policy
 	// then rule order (rule is alts[0].rule). Their routes add up.
 	alts []alt
+	// isAudit marks a slot of Policy.audit.
+	isAudit bool
+	// rules are the accepted rules naming the key, in policy then rule
+	// order (for an Audit slot, every Audit rule; see ShadowedAudit).
+	rules []RuleRef
 }
 
 // entry is one (pattern, port) of one rule.
@@ -282,6 +316,8 @@ type entry struct {
 	verdict Verdict
 	// routes of an http or https rule; nil allows any request.
 	routes *routes
+	// audit: the rule's policy is in Audit mode.
+	audit bool
 	// Phase 2: the credential effect goes here, and differing effects on
 	// one key are a conflict like differing verdicts.
 }
@@ -310,7 +346,7 @@ func CompileChecked(policies []*v1alpha1.EgressPolicy, invalid map[PolicyRef][]s
 	})
 	sorted = slices.CompactFunc(sorted, func(a, b *v1alpha1.EgressPolicy) bool { return refOf(a) == refOf(b) })
 
-	out := &Policy{selected: len(sorted), slots: map[slotKey]slot{}, byName: map[HostPattern][]legPort{}}
+	out := &Policy{selected: len(sorted), slots: map[slotKey]slot{}, audit: map[slotKey]slot{}, byName: map[HostPattern][]legPort{}}
 	rejected := map[PolicyRef]*Rejection{}
 	var entries []entry
 	for _, p := range sorted {
@@ -359,28 +395,26 @@ func CompileChecked(policies []*v1alpha1.EgressPolicy, invalid map[PolicyRef][]s
 		}
 	}
 
-	// Resolve each key: a rejected policy's entry denies; otherwise the first
-	// allowing entry in policy order decides the verdict, and for Inspect
-	// every entry's routes add up.
+	// Resolve each key, separately for the enforcing entries (Enforce
+	// policies, and rejected policies of any mode) and for the accepted
+	// Audit policies' entries.
 	for _, k := range keys {
-		var s slot
-		found := false
+		var enforcing, auditing []entry
 		for _, e := range byKey[k] {
-			if _, ok := rejected[e.rule.Policy]; ok {
-				s, found = slot{verdict: Deny, reason: ReasonPolicyRejected, rule: e.rule}, true
-				break
-			}
-			if !found {
-				s, found = slot{verdict: e.verdict, reason: ReasonAllowed, rule: e.rule}, true
-			}
-			if s.verdict == Inspect {
-				s.alts = append(s.alts, alt{rule: e.rule, routes: e.routes})
+			if _, ok := rejected[e.rule.Policy]; ok || !e.audit {
+				enforcing = append(enforcing, e)
+			} else {
+				auditing = append(auditing, e)
 			}
 		}
-		if s.verdict == Deny {
-			s.alts = nil
+		if len(enforcing) > 0 {
+			out.slots[k] = resolve(enforcing, rejected)
 		}
-		out.slots[k] = s
+		if len(auditing) > 0 {
+			s := resolve(auditing, rejected)
+			s.isAudit = true
+			out.audit[k] = s
+		}
 		out.byName[k.pattern] = append(out.byName[k.pattern], k.legPort)
 	}
 
@@ -396,6 +430,31 @@ func CompileChecked(policies []*v1alpha1.EgressPolicy, invalid map[PolicyRef][]s
 	}
 	slices.SortFunc(out.rejections, func(a, b Rejection) int { return comparePolicyRef(a.Policy, b.Policy) })
 	return out
+}
+
+// resolve is one key's slot from its entries, in policy then rule order: a
+// rejected policy's entry denies; otherwise the first entry decides the
+// verdict, and for Inspect every entry's routes add up.
+func resolve(entries []entry, rejected map[PolicyRef]*Rejection) slot {
+	var s slot
+	found := false
+	for _, e := range entries {
+		if _, ok := rejected[e.rule.Policy]; ok {
+			s, found = slot{verdict: Deny, reason: ReasonPolicyRejected, rule: e.rule}, true
+			break
+		}
+		if !found {
+			s, found = slot{verdict: e.verdict, reason: ReasonAllowed, rule: e.rule}, true
+		}
+		s.rules = append(s.rules, e.rule)
+		if s.verdict == Inspect {
+			s.alts = append(s.alts, alt{rule: e.rule, routes: e.routes})
+		}
+	}
+	if s.verdict == Deny {
+		s.alts = nil
+	}
+	return s
 }
 
 func refOf(p *v1alpha1.EgressPolicy) PolicyRef {
@@ -415,6 +474,16 @@ func expand(p *v1alpha1.EgressPolicy) (entries []entry, errs []string) {
 	ref := refOf(p)
 	if len(p.Spec.Rules) == 0 {
 		errs = append(errs, "spec.rules: must not be empty")
+	}
+	var audit bool
+	switch p.Spec.EnforcementMode {
+	case "", v1alpha1.EnforcementModeEnforce:
+	case v1alpha1.EnforcementModeAudit:
+		audit = true
+	default:
+		// A mode this build does not know is neither: reject, which denies
+		// its hosts, rather than guess.
+		errs = append(errs, fmt.Sprintf("spec.enforcementMode: %q is not Enforce or Audit", p.Spec.EnforcementMode))
 	}
 	for i, rule := range p.Spec.Rules {
 		var (
@@ -479,6 +548,7 @@ func expand(p *v1alpha1.EgressPolicy) (entries []entry, errs []string) {
 					rule:    RuleRef{Policy: ref, Index: i, Kind: kind, Host: pattern.String(), Port: port},
 					verdict: verdict,
 					routes:  rts,
+					audit:   audit,
 				})
 			}
 		}
@@ -523,7 +593,7 @@ func (p *Policy) decide(in Input) (Decision, slot) {
 	}
 	if s, ok := p.lookup(d, legPort{leg: in.Leg, port: in.Port}); ok {
 		rule := s.rule
-		return Decision{Verdict: s.verdict, Reason: s.reason, Rule: &rule}, s
+		return Decision{Verdict: s.verdict, Reason: s.reason, Rule: &rule, Audit: s.isAudit}, s
 	}
 	return Decision{Verdict: Deny, Reason: ReasonNoMatchingRule}, slot{}
 }
@@ -540,10 +610,15 @@ func candidates(d destination) []HostPattern {
 	return append(c, HostPattern{kind: kindAny})
 }
 
+// lookup finds the slot deciding d on lp: the most specific enforcing slot,
+// and only when there is none at any specificity, the most specific Audit
+// slot.
 func (p *Policy) lookup(d destination, lp legPort) (slot, bool) {
-	for _, pattern := range candidates(d) {
-		if s, ok := p.slots[slotKey{pattern: pattern, legPort: lp}]; ok {
-			return s, true
+	for _, m := range []map[slotKey]slot{p.slots, p.audit} {
+		for _, pattern := range candidates(d) {
+			if s, ok := m[slotKey{pattern: pattern, legPort: lp}]; ok {
+				return s, true
+			}
 		}
 	}
 	return slot{}, false
@@ -576,7 +651,7 @@ func (p *Policy) DecideName(name string) Decision {
 			s, _ := p.lookup(d, lp)
 			if s.verdict != Deny {
 				rule := s.rule
-				return Decision{Verdict: s.verdict, Reason: ReasonAllowed, Rule: &rule}
+				return Decision{Verdict: s.verdict, Reason: ReasonAllowed, Rule: &rule, Audit: s.isAudit}
 			}
 			if s.reason == ReasonPolicyRejected && rejected == nil {
 				rule := s.rule
@@ -600,9 +675,9 @@ func (p *Policy) DNSPatterns() []string {
 		return nil
 	}
 	seen := map[string]bool{}
-	for k, s := range p.slots {
-		if s.verdict != Deny {
-			seen[k.pattern.String()] = true
+	for _, s := range p.Slots() {
+		if s.Verdict != Deny {
+			seen[s.Pattern.String()] = true
 		}
 	}
 	out := make([]string, 0, len(seen))

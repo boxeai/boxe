@@ -1,0 +1,74 @@
+# boxe-controller: writes each EgressPolicy's Accepted condition (P2.5). See
+# cmd/boxe-controller and internal/policystatus.
+#
+# It reads what boxe-egress reads (Pods and Sandboxes, metadata only;
+# EgressPolicies; the EgressPolicy CRD, by name) and writes only the status
+# subresource of EgressPolicies. It reads no Secret (D11) and holds no
+# component certificate: it talks only to the API server. One replica,
+# Recreate: the status it writes is reporting only (the gateway never reads
+# it), so a gap during a restart costs nothing but freshness.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: boxe-controller, namespace: boxe-system}
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: boxe-controller}
+rules:
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [list, watch]
+- apiGroups: [agents.x-k8s.io]
+  resources: [sandboxes]
+  verbs: [list, watch]
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [egresspolicies]
+  verbs: [list, watch]
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [egresspolicies/status]
+  verbs: [patch]
+# The CRD skew guard's annotation, reported as a condition and a metric
+# (D25): that one CRD, by name, as for boxe-egress.
+- apiGroups: [apiextensions.k8s.io]
+  resources: [customresourcedefinitions]
+  resourceNames: [egresspolicies.boxe.samueltorres.github.io]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: boxe-controller}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-controller}
+subjects: [{kind: ServiceAccount, name: boxe-controller, namespace: boxe-system}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: boxe-controller, namespace: boxe-system}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: boxe-controller}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: boxe-controller}}
+    spec:
+      serviceAccountName: boxe-controller
+      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: controller
+        image: boxe/boxe-controller:dev
+        imagePullPolicy: Never
+        args:
+        - run
+        - --trust-domain=boxe.local
+        - --health-listen=:8081
+        - --metrics-listen=:9091
+        ports:
+        - {name: health, containerPort: 8081}
+        - {name: metrics, containerPort: 9091}
+        readinessProbe:
+          httpGet: {path: /readyz, port: health}
+          periodSeconds: 5
+        resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 256Mi}}
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}

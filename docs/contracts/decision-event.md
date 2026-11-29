@@ -56,8 +56,8 @@ The connection log outlives `boxe-extproc` restarts (it is a file Envoy appends 
 | `stage` | string | `connect`, `connection`, `request`, `dns` or `delivery` |
 | `decision` | string | `allow` or `deny`: what actually happened |
 | `reason` | string | One value from the [reason table](#reasons) |
-| `mode` | string | `Enforce` (phase 1 always). From phase 2, `Audit` for a policy in Audit mode |
-| `would_deny` | boolean | Only with `mode: Audit`: `true` when the policy would have denied. `decision` is then `allow` and `reason` is the deny reason |
+| `mode` | string | `Audit` when the deciding rule belongs to an accepted Audit policy (P2.5, D40–D41): an allowed connection, request or DNS answer, or a would-deny request. `Enforce` otherwise, including every denial |
+| `would_deny` | boolean | Only on a `request` event with `mode: Audit`, and only `true`: no route of the Audit rules deciding the host allowed the request, so Enforce would have denied it. `decision` is then `allow`, `reason` is the deny reason (`route_not_matched` or `path_not_canonical`) and `rule` is as for that reason. No credential is applied to such a request (D43). Absent otherwise |
 
 ### Identity
 
@@ -156,8 +156,8 @@ A closed set, so it can be a metric label. Adding a reason is a contract change.
 | `protocol_unsupported` | connection | deny | Neither TLS nor HTTP |
 | `host_sni_mismatch` | request | deny | Inspected request whose `Host` differs from the server name |
 | `request_malformed` | request | deny | No `Host`, or a CONNECT or other request the gateway never forwards |
-| `route_not_matched` | request | deny | The host is inspected (`verdict: Inspect`) but no route of the rules naming it matches the method and path, including `routes: []`. `rule` is the first rule (policy, then rule order) covering the host |
-| `path_not_canonical` | request | deny | The host's rules have routes and the path is one an upstream could read differently from the matcher: an encoded `/`, `\`, `.`, `;`, `%` or control byte, a malformed escape, a dot segment, an empty segment other than one trailing slash, a byte outside RFC 3986 pchar (non-ASCII, `\`, space), or not starting with `/`. Denied, never normalised. `rule` as for `route_not_matched` |
+| `route_not_matched` | request | deny (allow, with `would_deny`, in Audit) | The host is inspected (`verdict: Inspect`) but no route of the rules naming it matches the method and path, including `routes: []`. `rule` is the first rule (policy, then rule order) covering the host |
+| `path_not_canonical` | request | deny (allow, with `would_deny`, in Audit) | The host's rules have routes and the path is one an upstream could read differently from the matcher: an encoded `/`, `\`, `.`, `;`, `%` or control byte, a malformed escape, a dot segment, an empty segment other than one trailing slash, a byte outside RFC 3986 pchar (non-ASCII, `\`, space), or not starting with `/`. Denied, never normalised. `rule` as for `route_not_matched` |
 | `name_covered` | dns | allow | The name is covered; the relay forwarded it (`dns.rcode` shows the upstream answer, `SERVFAIL` when no upstream gave a valid one) |
 | `name_not_covered` | dns | deny | NXDOMAIN: no rule covers the name |
 | `query_refused` | dns | deny | `REFUSED`: opcode other than `QUERY`, non-`IN` class, zone transfer (`AXFR`, `IXFR`) or other query type the relay refuses (`MAILA`, `MAILB`, `OPT`) |
@@ -206,6 +206,10 @@ Derived in-process from the same records, labelled only by bounded fields, never
 | `boxe_egress_connection_records_total` | `result`: `event`, `counted`, `ignored`, `malformed` | Records read from Envoy's connection log |
 | `boxe_egress_connection_log_lag_bytes` | | Connection log not yet turned into events |
 | `boxe_egress_connection_rule_unrecovered_total` | | Allowed connections whose policy key had expired, so `policy` and `rule` are omitted |
+| `boxe_egress_policies` (`boxe-controller`, `:9091/metrics`) | `state` (`accepted`, `rejected`), `reason` (`Accepted`, `Conflict`, `Invalid`, `SchemaOutdated`), `mode` | Gauge: EgressPolicies by their Accepted condition (P2.5, D44) |
+| `boxe_egress_policy_crd_schema_outdated` (`boxe-controller`) | | Gauge: 1 while the EgressPolicy CRD skew guard denies everything (D25), else 0 |
+
+An Audit would-deny is counted in `boxe_decisions_total` as `decision="allow"`, `mode="Audit"`, with its deny reason.
 
 ## Example
 

@@ -103,8 +103,8 @@ func NewTable(p *policy.Policy) Table {
 		if s.Leg != policy.LegTLS {
 			continue
 		}
-		fmt.Fprintf(h, "%d\x00%s\x00%s\x00%s\x00%s\x00%d\x00%s\x00%s\n", s.Port, s.Pattern, s.Verdict, s.Reason,
-			s.Rule.Policy, s.Rule.Index, s.Rule.Kind, s.Rule.Host)
+		fmt.Fprintf(h, "%d\x00%s\x00%s\x00%s\x00%s\x00%d\x00%s\x00%s\x00%t\n", s.Port, s.Pattern, s.Verdict, s.Reason,
+			s.Rule.Policy, s.Rule.Index, s.Rule.Kind, s.Rule.Host, s.Audit)
 		pt := byPort[s.Port]
 		if pt == nil {
 			pt = &PortTable{Port: s.Port, Exact: map[string]string{}}

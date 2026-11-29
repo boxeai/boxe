@@ -185,6 +185,7 @@ func (c *ConnLog) event(r connRecord) *Event {
 		ev.Decision, ev.Reason, ev.Verdict = "allow", ReasonRuleMatched, want.String()
 		if ok && d.Verdict == want {
 			ev.setRule(d.Rule, false)
+			ev.setMode(d.Audit)
 		} else {
 			if c.Metrics != nil {
 				c.Metrics.RuleUnrecovered.Inc()

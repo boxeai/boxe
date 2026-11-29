@@ -63,6 +63,7 @@ type Event struct {
 	Decision    string            `json:"decision"`
 	Reason      Reason            `json:"reason"`
 	Mode        string            `json:"mode"`
+	WouldDeny   bool              `json:"would_deny,omitempty"`
 	Sandbox     *EventSandbox     `json:"sandbox,omitempty"`
 	Peer        *EventPeer        `json:"peer,omitempty"`
 	Verdict     string            `json:"verdict,omitempty"`
@@ -197,6 +198,21 @@ func (ev *Event) meta() decisionlog.Meta {
 		m.Key, m.Sandbox = ev.Sandbox.PodUID, ev.Sandbox
 	}
 	return m
+}
+
+// Modes of a decision event.
+const (
+	ModeEnforce = "Enforce"
+	ModeAudit   = "Audit"
+)
+
+// setMode records that an Audit policy's rule decided.
+func (ev *Event) setMode(audit bool) {
+	if audit {
+		ev.Mode = ModeAudit
+	} else {
+		ev.Mode = ModeEnforce
+	}
 }
 
 func (ev *Event) setRule(r *policy.RuleRef, rejected bool) {

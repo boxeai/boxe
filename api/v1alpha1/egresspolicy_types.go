@@ -36,9 +36,12 @@ type EgressPolicySpec struct {
 	// +required
 	SandboxSelector metav1.LabelSelector `json:"sandboxSelector"`
 
-	// EnforcementMode is Enforce (deny what no rule allows) or Audit (allow,
-	// and record what would be denied). Audit behaviour arrives in phase 2;
-	// until then every policy is enforced.
+	// EnforcementMode is Enforce (deny what no rule allows) or Audit. Audit
+	// relaxes requests, not hosts: a request on the policy's hosts that no
+	// route allows is forwarded, without any credential, and logged as
+	// would-deny. Hosts no rule names stay denied, Enforce policies naming a
+	// matching host pattern on the same port decide instead, and a rejected
+	// Audit policy denies its hosts like any rejected policy.
 	// +optional
 	// +kubebuilder:default=Enforce
 	EnforcementMode EnforcementMode `json:"enforcementMode,omitempty"`

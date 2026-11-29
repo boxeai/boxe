@@ -206,6 +206,7 @@ func (s *Server) request(chain string, attrs, hdrs map[string]string) *extprocv3
 	}
 	d := pol.Decide(policy.Input{Leg: leg, Host: host, Port: port})
 	ev.Verdict = d.Verdict.String()
+	ev.setMode(d.Audit)
 	if tls && norm != strings.TrimSuffix(sni, ".") {
 		return deny(ReasonHostSNIMismatch)
 	}
@@ -225,7 +226,25 @@ func (s *Server) request(chain string, attrs, hdrs map[string]string) *extprocv3
 	// event keeps the host verdict (Inspect) and names, on a route denial,
 	// the first rule covering the host.
 	rd := pol.DecideRequest(policy.Request{Input: policy.Input{Leg: leg, Host: host, Port: port}, Method: method, Path: rawPath})
+	ev.setMode(rd.Audit)
 	switch {
+	case rd.WouldDeny && rd.Verdict == policy.Inspect && rd.Audit &&
+		(rd.Reason == policy.ReasonNoMatchingRoute || rd.Reason == policy.ReasonPathNotCanonical):
+		// Audit (D40): the request is allowed, and the event says what it
+		// would have been denied for. Nothing a matched route grants, such
+		// as a credential, applies to it.
+		ev.Decision, ev.WouldDeny = "allow", true
+		ev.Reason = ReasonRouteNotMatched
+		if rd.Reason == policy.ReasonPathNotCanonical {
+			ev.Reason = ReasonPathNotCanonical
+		}
+		ev.setRule(rd.Rule, false)
+		s.Events.Emit(ev)
+		return forwardAudited(norm)
+	case rd.WouldDeny:
+		// Any other would-deny shape is a bug in the engine: deny.
+		s.Log.Error("request decision is an unexpected would-deny; refusing", "reason", rd.Reason, "tunnel_id", ev.TunnelID)
+		return deny(ReasonNotCovered)
 	case rd.Verdict == policy.Inspect:
 	case rd.Reason == policy.ReasonPathNotCanonical:
 		ev.setRule(rd.Rule, false)
@@ -248,6 +267,21 @@ func (s *Server) request(chain string, attrs, hdrs map[string]string) *extprocv3
 		// cache only for a response that mutates headers; removing Envoy's
 		// own x-request-id (generated for this request, never the Guest's)
 		// is that mutation, and keeps it from the upstream.
+		Response: &extprocv3.ProcessingResponse_RequestHeaders{RequestHeaders: &extprocv3.HeadersResponse{
+			Response: &extprocv3.CommonResponse{
+				ClearRouteCache: true,
+				HeaderMutation:  &extprocv3.HeaderMutation{RemoveHeaders: []string{"x-request-id"}},
+			},
+		}},
+		DynamicMetadata: egressMetadata(map[string]any{"host": norm}),
+	}
+}
+
+// forwardAudited lets an Audit would-deny request through to host, as the
+// allow path does, and adds nothing else: no credential is injected on a
+// request no route allowed.
+func forwardAudited(norm string) *extprocv3.ProcessingResponse {
+	return &extprocv3.ProcessingResponse{
 		Response: &extprocv3.ProcessingResponse_RequestHeaders{RequestHeaders: &extprocv3.HeadersResponse{
 			Response: &extprocv3.CommonResponse{
 				ClearRouteCache: true,

@@ -1,0 +1,158 @@
+# P2.5 e2e (test/e2e/audit_test.go), namespace boxe-e2e-audit: one Kata
+# Sandbox behind the real Tunnel and boxe-egress, selected by an Audit
+# policy, an Enforce policy that shares one of its hosts and names a
+# wildcard over another, and two policies that conflict (one of them Audit),
+# so both are rejected. One origin on the control plane answers every
+# request on port 80 and logs its request line; it is also
+# wild.sub.boxe-e2e-audit.svc.cluster.local (hostname and subdomain).
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: audit-a, namespace: boxe-e2e-audit}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: audit-e2e}}
+  enforcementMode: Audit
+  rules:
+  - http:
+      hosts: [audit-only.boxe-e2e-audit.svc.cluster.local]
+      routes: [{methods: [GET], paths: [/ok]}]
+  - http:
+      hosts: [shared.boxe-e2e-audit.svc.cluster.local]
+      routes: [{methods: [GET], paths: [/audit]}]
+  - http:
+      hosts: [wild.sub.boxe-e2e-audit.svc.cluster.local]
+      routes: [{methods: [GET], paths: [/exact]}]
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: enforce-e, namespace: boxe-e2e-audit}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: audit-e2e}}
+  rules:
+  - http:
+      hosts: [shared.boxe-e2e-audit.svc.cluster.local]
+      routes: [{methods: [GET], paths: [/enforce]}]
+  - http:
+      hosts: ["*.sub.boxe-e2e-audit.svc.cluster.local"]
+      routes: [{methods: [GET], paths: [/wild]}]
+---
+# rej-a and rej-b name conflict.example.test:443 as https and as
+# tlsPassthrough: both are rejected, and keep denying every host they name.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: rej-a, namespace: boxe-e2e-audit}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: audit-e2e}}
+  rules:
+  - http:
+      hosts: [rej-enforce.boxe-e2e-audit.svc.cluster.local]
+  - https:
+      hosts: [conflict.example.test]
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: rej-b, namespace: boxe-e2e-audit}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: audit-e2e}}
+  enforcementMode: Audit
+  rules:
+  - tlsPassthrough:
+      hosts: [conflict.example.test]
+      ports: [443]
+  - http:
+      hosts: [rej-audit.boxe-e2e-audit.svc.cluster.local]
+---
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: audit-guest, namespace: boxe-e2e-audit}
+spec:
+  podTemplate:
+    metadata:
+      labels: {boxe.dev/profile: audit-e2e}
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.dev/not-enforcing, operator: Exists}
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: c
+        image: python:3.13-alpine
+        command: [sleep, infinity]
+        resources: {limits: {memory: 512Mi}}
+        volumeMounts:
+        - {name: t, mountPath: /t, readOnly: true}
+      volumes:
+      - {name: t, configMap: {name: audit-probe}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: audit-origin, namespace: boxe-e2e-audit, labels: {app: audit-origin}}
+spec:
+  hostname: wild
+  subdomain: sub
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+  tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: origin
+    image: python:3.13-alpine
+    command:
+    - python3
+    - -u
+    - -c
+    - |
+      import http.server
+      class H(http.server.BaseHTTPRequestHandler):
+          protocol_version = "HTTP/1.1"
+          def answer(self):
+              print("REQUEST", self.headers.get("Host"), self.requestline, flush=True)
+              n = int(self.headers.get("Content-Length") or 0)
+              if n:
+                  self.rfile.read(n)
+              b = b"BOXE-AUDIT-ORIGIN\n"
+              self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers()
+              if self.command != "HEAD":
+                  self.wfile.write(b)
+          do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = answer
+          def log_message(self, *a):
+              pass
+      http.server.ThreadingHTTPServer(("", 80), H).serve_forever()
+    resources: {limits: {memory: 128Mi}}
+    readinessProbe: {tcpSocket: {port: 80}, periodSeconds: 2}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: sub, namespace: boxe-e2e-audit}
+spec:
+  clusterIP: None
+  selector: {app: audit-origin}
+  ports: [{port: 80}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: audit-only, namespace: boxe-e2e-audit}
+spec:
+  selector: {app: audit-origin}
+  ports: [{port: 80}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: shared, namespace: boxe-e2e-audit}
+spec:
+  selector: {app: audit-origin}
+  ports: [{port: 80}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: rej-enforce, namespace: boxe-e2e-audit}
+spec:
+  selector: {app: audit-origin}
+  ports: [{port: 80}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: rej-audit, namespace: boxe-e2e-audit}
+spec:
+  selector: {app: audit-origin}
+  ports: [{port: 80}]
