@@ -215,6 +215,7 @@ Semantics:
 
 - `hosts` entries are an exact name, `*.name` (exactly one label), or `*`.
 - `routes` omitted means any method and path. `paths` omitted means any path.
+- *For the user's review (P2.G, D58):* routes match the method and path, never the query string. Routes therefore cannot tell apart operations that differ only in the query: `?action=` style APIs, S3 subresources such as `?acl` or `?delete`, GraphQL over GET, or Git's `info/refs?service=git-receive-pack` from `?service=git-upload-pack`. A read-only Git rule still denies push, because the write is `POST /<repo>/git-receive-pack`; the receive-pack advertisement it allows is a read of ref names and object IDs, which may be more than a clone lists (`receive.hideRefs` differs from `uploadpack.hideRefs`, and it carries `.have` lines and its own capabilities). Query constraints are on the roadmap (section 13).
 - *For the user's review (P2.2, D16–D21):* a route's `methods` is required, from `GET HEAD POST PUT PATCH DELETE OPTIONS` (case-sensitive; any other method matches no route). `routes: []` allows no request: the host is still Inspected and each request gets 403. The most specific host pattern decides, as for host verdicts; the routes add up across the rules, of any policy, that name that pattern, leg and port, and a less specific pattern's routes add nothing.
 - If two rules that apply to the same Sandbox name the same host and port with different credential effects, or one as `https` and another as `tlsPassthrough`, both policies are marked rejected and the host is denied. A rejected policy fails closed: it allows nothing and keeps denying its hosts.
 - *For the user's review (P2.5, D40–D45):* `enforcementMode: Audit` relaxes requests, not hosts. An Audit policy's hosts get the verdicts they would get enforced; a request on them that no route allows is forwarded, without any credential, and logged as would-deny with its reason. Hosts no rule names stay denied. Enforce policies, and rejected policies of either mode, decide first wherever they name any matching pattern on the leg and port, even a less specific one; Audit rules decide only where none does, and an Audit rule shadowed that way is named in its policy's condition, never silently inert. A rejected Audit policy denies its hosts like any rejected policy.
@@ -254,6 +255,7 @@ The gateway overwrites the named header with `prefix + secret` on requests that 
 - The header name is an HTTP field name, matched without regard to case; headers that frame or route the request (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade` and the like) and the gateway's own (`x-request-id`, `boxe-*`, `x-envoy-*`) are refused at admission. `prefix` is at most 1024 bytes of printable ASCII, spaces allowed but not leading. The request is refused if its headers would exceed Envoy's 60 KiB limit once the credential is written.
 - Provider refusals of the reference give 403 `credential_refused`; an unavailable provider, a timeout (4 s) or a refused gateway give 503 `credential_unavailable`. The request is not forwarded either way, and the provider's reason is in the decision event.
 - The gateway keeps no copy of a value.
+- *For the user's review (P2.G, D59):* the gateway does not inspect or rewrite responses: an allowed route whose response reflects request headers shows the secret to the Guest. Give credential rules routes, and allow only routes that do not reflect; `TRACE` and `CONNECT` never receive a credential (a credential slot refuses them with `route_not_matched`, even on a rule with routes omitted, which otherwise allows any method). Audit forwards a would-deny request without the credential (D43). `boxectl lint` warns (BX306) on a credential whose routes are omitted or reach every path below a `**`.
 - Two layers decide who may call the provider: a NetworkPolicy admits its gRPC port only from `boxe-system` pods labelled `boxe.dev/credential-client: "true"` (set on `boxe-egress`), and the RPC refuses every identity but `boxe-egress`'s. A CNI that does not enforce NetworkPolicy leaves only the RPC check, which is enough on its own (D55).
 
 ### AWS SigV4
@@ -379,7 +381,7 @@ The adversary is the Guest: arbitrary code with root in the VM, possibly steered
 | Reach the network without the gateway | Rules on the host end of the pod's interface; standing drop for unregistered interfaces. |
 | Reach metadata, kubelet, Kubernetes API, other pods | All TCP is redirected to the gateway; no service account token in the Guest. |
 | Impersonate another Sandbox | Identity comes from the arrival interface and a certificate the Guest never holds. Unique-ID check on every connection. |
-| Steal a credential | Credentials exist only in the gateway and providers. Injection only on requests that matched a rule for that host, and only from Secrets their owner labelled `boxe.dev/credential: "true"`. |
+| Steal a credential | Credentials exist only in the gateway and providers. Injection only on requests that matched a rule for that host, and only from Secrets their owner labelled `boxe.dev/credential: "true"`; subject to the reflecting-upstream residual risk below (*for the user's review*, P2.G). |
 | Send a credential to the wrong place | The gateway dials the policed hostname itself; injection is bound to the rule's hosts. |
 | Use an allowed credential beyond intent | Method and path rules; IAM role scoping; ambiguous paths denied. |
 | Exfiltrate over DNS | The relay answers only names the policy covers. |
@@ -391,7 +393,8 @@ Residual risks, stated plainly:
 
 - **Allowed destinations are exfiltration channels.** A Guest that may `POST` to an API can send data there. Route rules narrow this; they do not remove it.
 - **Wildcard host rules allow DNS tunnelling** to that domain's name servers.
-- **An upstream that echoes credentials in responses** would show them to the Guest. Responses are not rewritten.
+- **An upstream that echoes credentials in responses** would show them to the Guest. Responses are not rewritten. *For the user's review (P2.G, D59):* `TRACE` and `CONNECT` never receive a credential; give credential rules routes and allow only routes whose responses do not reflect request headers.
+- **Routes do not see the query string** (*for the user's review*, P2.G, D58): operations that differ only in the query (`?action=`, S3 `?acl`/`?delete`, GraphQL over GET) cannot be allowed one without the other.
 - **WebSocket frames and passthrough TLS are opaque.**
 - **`boxe-node` is privileged and trusted with every Sandbox on its node.** A compromise of a sandbox node exposes those Sandboxes' certificates (one hour) but no stored secrets.
 - **Template authors are trusted.** Whoever can write a `SandboxTemplate` or a `Sandbox` in a namespace can select any policy in it. Claimers cannot.
@@ -435,6 +438,7 @@ Ordered by how soon they pay off.
 | Turn denied requests into proposed policy rules for a person to approve | OpenShell policy advisor | The decision log already holds what this needs. |
 | Refreshing credentials: OAuth refresh, GitHub App installation tokens, token exchange | OpenShell providers, Substrate #1661 | New Credential Providers; no gateway change. |
 | Protocol-aware rules for MCP and GraphQL | OpenShell | Needs request bodies and a parser per protocol. |
+| Query constraints on routes | P2.G (D58) | *For the user's review.* A field whose absence allows more: after v1alpha1 is released it ships only in a new API version (D25), so the cheap moment is before release. |
 | A2A between Sandboxes as a documented pattern | | Transport exists in v1. |
 | Egress rate and bandwidth limits, quotas | Substrate | |
 | Hostname-bound raw TCP (SSH, databases) | agent-sandbox #1045 discussion | No inspection or injection possible. |
