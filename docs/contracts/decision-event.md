@@ -65,7 +65,7 @@ The connection log outlives `boxe-extproc` restarts (it is a file Envoy appends 
 
 | Field | Type | Present | Value |
 |---|---|---|---|
-| `sandbox.spiffe_id` | string | when the Sandbox is authenticated: every stage, except `connect` refusals at tunnel steps 2–11 and `delivery` refusals at delivery steps 2–9; for `ingress`, once the target resolved (gateway step 6) | Sandbox SPIFFE ID. For `delivery`, the target Sandbox as verified against the node's live objects; for `ingress`, the target Sandbox as resolved from the gateway's caches |
+| `sandbox.spiffe_id` | string | when the Sandbox is authenticated: every stage, except `connect` refusals at tunnel steps 2–11 and `delivery` refusals at delivery steps 2–9; for `ingress`, once the target resolved (gateway step 7) | Sandbox SPIFFE ID. For `delivery`, the target Sandbox as verified against the node's live objects; for `ingress`, the target Sandbox as resolved from the gateway's caches |
 | `sandbox.namespace` | string | with `sandbox` | Namespace (the Team) |
 | `sandbox.name` | string | with `sandbox` | Identity name: claim name, or Sandbox name if no claim |
 | `sandbox.sandbox_name`, `sandbox.sandbox_uid` | string | with `sandbox` | Sandbox object name and UID |
@@ -139,6 +139,8 @@ Present on a `request` event when the request was allowed by the policy and the 
 ## Reasons
 
 A closed set, so it can be a metric label. Adding a reason is a contract change.
+
+**Wire reason and event reason differ for `ingress` (D66).** The gateway answers every refusal between Caller authentication and admission (`sandbox_not_found`, `sandbox_not_claimed`, `binding_ambiguous`, `pod_not_active`, `no_ingress_policy`, `caller_not_allowed`, `ingress_policy_invalid`) with `boxe-deny-reason: not_allowed` ([ingress gateway](ingress-gateway.md#what-the-gateway-checks-on-every-request)); the event, log line and `boxe_decisions_total` carry the precise reason below. `not_allowed` is a wire reason only, never an event reason. For every other stage and reason, the `boxe-deny-reason` a client sees is the event's reason.
 
 | Reason | Stage | Decision | Meaning |
 |---|---|---|---|

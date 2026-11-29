@@ -50,15 +50,15 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P2.5 | Audit mode and rejected-policy status | P2.2 | done (D40–D45 decided) |
 | P2.6 | `boxectl` | P2.2 | done (D46–D49 decided) |
 | P2.G | Phase 2 gate | P2.4–P2.6 | todo |
-| P3.1 | Sandbox Tokens and the issuer | P2.G | done (D28–D33 decided; D31/D33 follow-ups open) |
+| P3.1 | Sandbox Tokens and the issuer | P2.G | done (D28–D33 decided, follow-ups done) |
 | P3.2 | SigV4 signer library | P2.G | done (D9 applied, D10 decided) |
 | P3.3 | `aws` provider | P3.1 | done (D34–D38 decided; D36, D37 applied) |
 | P3.4 | SigV4 effect in the gateway | P3.2, P3.3 | todo |
 | P3.G | Phase 3 gate, against the simulator | P3.4 | todo |
 | P4.1 | IngressPolicy API and engine | P3.G | done (D5–D8 decided) |
-| P4.2 | Creator stamping | P3.G | done (D2–D4 decided; D4 follow-up e2e open) |
+| P4.2 | Creator stamping | P3.G | done (D2–D4 decided; empty-pool claims are cold-created, `docs/findings/P4.2-followup.md`) |
 | P4.3 | Node agent: ingress delivery | P3.G | done (D26–D27 decided; open-streams gauge follow-up) |
-| P4.4 | Ingress gateway: Services and Sandboxes | P4.1, P4.3 | done (D39, D60–D66 decided; D60 and D66 follow-ups in progress) |
+| P4.4 | Ingress gateway: Services and Sandboxes | P4.1, P4.3 | done (D39, D60–D67 decided; D60, D66 applied; D67 lands in P4.6) |
 | P4.5 | Ingress gateway: People | P4.2, P4.4 | todo |
 | P4.6 | Sandbox Token effect; streaming and WebSockets | P4.4 | todo |
 | P4.G | Phase 4 gate | P4.5, P4.6 | todo |

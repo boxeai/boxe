@@ -44,6 +44,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/yaml"
 
+	"github.com/samueltorres/boxe/internal/ingress"
 	"github.com/samueltorres/boxe/internal/sandboxtoken"
 )
 
@@ -595,10 +596,12 @@ spec:
 
 	// Every refusal below must leave boxe-node's delivery events silent.
 	deliveriesBefore := len(igDeliveryEvents(t, e))
+	// reason is the event's; the Caller sees the wire form (D66: not_allowed
+	// for every refusal between authentication and admission).
 	refused := func(t *testing.T, r igResult, status int, reason string) {
 		t.Helper()
-		if r.Status != status || r.Reason != reason {
-			t.Fatalf("got %d %q (%s), want %d %s", r.Status, r.Reason, r.Err, status, reason)
+		if wire := ingress.WireReason(ingress.Reason(reason)); r.Status != status || r.Reason != wire {
+			t.Fatalf("got %d %q (%s), want %d %s (%s)", r.Status, r.Reason, r.Err, status, wire, reason)
 		}
 		ev := igIngressEvent(t, e, r.Headers["x-request-id"])
 		if ev["decision"] != "deny" || ev["reason"] != reason || ev["delivery_id"] != nil {
