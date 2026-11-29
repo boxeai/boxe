@@ -25,7 +25,7 @@ Then: P3.G, P4.G, P5.1, P5.2, P5.4, and the local image registry task. Decisions
 
 Was blocked 2026-11-29, now cleared (see `docs/findings/overnight-incidents.md`): the Lima VM disk was full (96 of 96 GB), mostly about 640 stale `import-…` image references per kind node left by repeated `kind load`. `crictl rmi --prune` does not remove them; `ctr -n k8s.io images rm` does, and needs the user (the safety check blocks agents from it). Follow-up task: load images through a local registry (kind's documented pattern) so nothing accumulates in the nodes.
 
-Last full `make gate`: 2026-11-29, commit 7a57477 (main 9308dd7, with P3.1–P3.4, P4.1–P4.6 and P5.5, plus phase 2 incl. D80/D81 and P2.G), 24 e2e suites passed in 1921 s. Before that, on main at 774ccc4: 21 suites in 1608 s; VM disk at 30% afterwards (image loads keep accumulating, see the registry task).
+Last full `make gate` on main: 2026-11-29, 0e680d4–639938a (P3.G, P5.4, P5.7, the log-key fix): every suite passed except TestTunnel, whose Docker Guest timed out becoming ready (4 min) late in the run; rerun alone it passed in 35 s. Its wait for that Guest is now 8 min. 2362 s; disk 75% after.
 
 
 Update this table when a package changes state: `todo`, `doing`, `done`, `blocked` (with a pointer to the finding).
