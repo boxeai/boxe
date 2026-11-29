@@ -11,8 +11,9 @@
 //     the second policy (the union), a query string that names a denied path;
 //   - every other request gets the gateway's 403 with boxe-deny-reason
 //     (route_not_matched, or path_not_canonical for encoded "/", "\", ".",
-//     ";", dot segments, empty segments, non-ASCII), on cleartext and on an
-//     inspected TLS host, including a host whose rules say routes: [];
+//     ";", dot segments, empty segments), on cleartext and on an inspected
+//     TLS host, including a host whose rules say routes: []; non-ASCII
+//     never gets that far: Envoy's HTTP/1 codec refuses it;
 //   - each request has exactly one decision event with that reason, the
 //     host verdict Inspect and the rule that covers the host;
 //   - none of the denied requests reached the origin.
@@ -55,6 +56,10 @@ func rtProbe(t *testing.T, mode, host, method, target string) map[string]any {
 	t.Fatalf("probe %s %s %s %s: %v\n%s", mode, host, method, target, err, out)
 	return nil
 }
+
+// rtCodec marks a request Envoy's codec refuses: no request event, no
+// boxe-deny-reason, a 400 or a closed connection, nothing at the origin.
+const rtCodec = "codec"
 
 type rtCase struct {
 	mode, host, method, target string
@@ -135,7 +140,11 @@ kubectl --context %[1]s apply -f test/e2e/testdata/routes.yaml >/dev/null`, dlCt
 		{"http", rtOrigin, "GET", "/files/./a", "path_not_canonical"},
 		{"http", rtOrigin, "GET", "/files/..;/denied", "path_not_canonical"},
 		{"http", rtOrigin, "GET", "/files//a", "path_not_canonical"},
-		{"http", rtOrigin, "GET", `/files/caf\xc3\xa9`, "path_not_canonical"},
+		// Non-ASCII in the request-target: Envoy's HTTP/1 codec refuses it
+		// before any filter runs (internal/policy's tests cover the
+		// matcher's own refusal).
+		{"http", rtOrigin, "GET", `/files/caf\xc3\xa9`, rtCodec},
+		{"tls", "example.com", "GET", `/routes/ok\xc3\xa9`, rtCodec},
 		// A route with paths omitted: any path for its method, still
 		// canonical.
 		{"http", rtAny, "PUT", "/any/path/at/all", ""},
@@ -154,6 +163,10 @@ kubectl --context %[1]s apply -f test/e2e/testdata/routes.yaml >/dev/null`, dlCt
 			r := rtProbe(t, c.mode, c.host, c.method, c.target)
 			status, reason, body := fmt.Sprint(r["status"]), fmt.Sprint(r["reason"]), fmt.Sprint(r["body"])
 			switch {
+			case c.reason == rtCodec:
+				if (status != "400" && status != "0") || reason != "" {
+					t.Errorf("%s %s %s %s: got %s %q, want Envoy's 400 or a close", c.mode, c.host, c.method, c.target, status, reason)
+				}
 			case c.reason != "":
 				if status != "403" || reason != c.reason {
 					t.Errorf("%s %s %s %s: got %s %q, want 403 %s", c.mode, c.host, c.method, c.target, status, reason, c.reason)
@@ -175,7 +188,12 @@ kubectl --context %[1]s apply -f test/e2e/testdata/routes.yaml >/dev/null`, dlCt
 	t.Run("events", func(t *testing.T) {
 		type key struct{ host, method, path string }
 		var evs []map[string]any
-		want := len(cases)
+		want := 0
+		for _, c := range cases {
+			if c.reason != rtCodec {
+				want++
+			}
+		}
 		dlEventually(t, time.Minute, "one request event per probe", func() (bool, string) {
 			evs = nil
 			for _, ev := range dlLines(t, "boxe.decision", since) {
@@ -194,6 +212,12 @@ kubectl --context %[1]s apply -f test/e2e/testdata/routes.yaml >/dev/null`, dlCt
 			path, _, _ := strings.Cut(c.target, "?")
 			path = strings.ReplaceAll(strings.ReplaceAll(path, `\x5c`, `\`), `\xc3\xa9`, "é")
 			got := byKey[key{c.host, c.method, path}]
+			if c.reason == rtCodec {
+				if len(got) != 0 {
+					t.Errorf("%s %s %s: refused by the codec, but has %d request events", c.host, c.method, path, len(got))
+				}
+				continue
+			}
 			if len(got) != 1 {
 				t.Errorf("%s %s %s: %d events, want 1", c.host, c.method, path, len(got))
 				continue
