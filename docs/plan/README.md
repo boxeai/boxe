@@ -42,7 +42,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P1.G | Phase 1 gate: end-to-end suite (`make gate`, `docs/findings/P1.G.md`) | P1.7–P1.11 | passed 2026-11-29, awaiting the user's sign-off |
 | P2.1 | Importable matcher | P1.G | done (started before P1.G, by decision; copied, see ADR 0004) |
 | P2.2 | Routes in the policy | P2.1 | done |
-| P2.3 | Credential Provider contract and `k8s` provider | P1.G | todo |
+| P2.3 | Credential Provider contract and `k8s` provider | P1.G | done |
 | P2.4 | Header replacement | P2.2, P2.3 | todo |
 | P2.5 | Audit mode and rejected-policy status | P2.2 | todo |
 | P2.6 | `boxectl` | P2.2 | todo |

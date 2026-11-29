@@ -61,5 +61,6 @@ All in the install namespace (default `boxe-system`).
 | `boxe-identity` | `boxe-identity` | `spiffe://<td>/ns/boxe-system/sa/boxe-identity` |
 | `boxe-egress` (Envoy, `ext_proc`, minter, xDS) | `boxe-egress` | `spiffe://<td>/ns/boxe-system/sa/boxe-egress` |
 | `boxe-controller` | `boxe-controller` | `spiffe://<td>/ns/boxe-system/sa/boxe-controller` |
+| `boxe-credprovider-k8s` | `boxe-credprovider-k8s` | `spiffe://<td>/ns/boxe-system/sa/boxe-credprovider-k8s` |
 
 Peers are authorised by exact SPIFFE ID match, never by prefix, and never by DNS name (component certificates carry none). A client verifies the server's SPIFFE ID as well as the server verifying the client's.

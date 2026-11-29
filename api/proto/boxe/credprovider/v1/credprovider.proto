@@ -1,0 +1,128 @@
+// The boxe Credential Provider contract: FetchCredential.
+//
+// The wire contract, including every check and every failure, is
+// docs/contracts/credential-provider.md. Keep the two in step.
+//
+// Server: a Credential Provider, boxe-credprovider-k8s first (P2.3). Client:
+// the Egress Gateway's ext_proc (P2.4). Transport: gRPC over mTLS with
+// component certificates (docs/contracts/component-certificate.md); a
+// provider answers only the Egress Gateway's SPIFFE ID. Shaped after Agent
+// Substrate's substrate.credprovider.v1, with a typed reference in place of a
+// URI and a stable reason on every refusal.
+syntax = "proto3";
+
+package boxe.credprovider.v1;
+
+option go_package = "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1;credproviderv1";
+
+// CredentialProviderService turns a secret reference plus a Sandbox identity into a
+// real credential for the Egress Gateway. Only providers touch secret stores;
+// the gateway never does.
+service CredentialProviderService {
+  // FetchCredential returns the credential named by reference, on behalf of
+  // the Sandbox named by sandbox_spiffe_id, after checking that the caller is
+  // the Egress Gateway and that the Sandbox's Team may use the reference.
+  // Every call reads the store afresh: a rotated secret is served on the next
+  // call.
+  //
+  // Every refusal carries a gRPC status code and exactly one
+  // google.rpc.ErrorInfo detail with domain "credprovider.boxe.dev" and reason
+  // set to the name of a FailureReason value. The (code, reason) pair is
+  // distinct for every failure. The code alone tells the gateway whether to
+  // answer the Guest 403 or 503 (see the contract).
+  rpc FetchCredential(FetchCredentialRequest) returns (FetchCredentialResponse);
+}
+
+message FetchCredentialRequest {
+  // What to fetch. Required. A provider refuses a kind it does not serve with
+  // INVALID_ARGUMENT / REFERENCE_UNSUPPORTED.
+  CredentialReference reference = 1;
+
+  // The SPIFFE ID of the Sandbox on whose behalf the credential is fetched,
+  // taken by the gateway from the verified Sandbox Certificate of the
+  // connection the request arrived on. Required:
+  // spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim name> or
+  // spiffe://<trust-domain>/ns/<namespace>/direct/<Sandbox name>, in the
+  // provider's trust domain.
+  string sandbox_spiffe_id = 2;
+}
+
+// CredentialReference names one credential in one store. Exactly one kind is
+// set. Later providers (aws, P3.3) add their own kinds.
+message CredentialReference {
+  oneof kind {
+    // A key of a Kubernetes Secret. Served by boxe-credprovider-k8s.
+    SecretKeyReference secret_key = 1;
+  }
+}
+
+// SecretKeyReference is an Egress Policy's secretRef, resolved to the
+// policy's namespace by the gateway.
+message SecretKeyReference {
+  // Namespace of the Secret: the namespace of the Egress Policy whose rule
+  // named it. Required, a DNS-1123 label. Must equal the namespace in
+  // sandbox_spiffe_id.
+  string namespace = 1;
+
+  // metadata.name of the Secret. Required, a DNS-1123 subdomain.
+  string name = 2;
+
+  // The key in the Secret's data. Required, a valid Secret key.
+  string key = 3;
+}
+
+message FetchCredentialResponse {
+  // The credential: the Secret key's bytes, unmodified. Never logged, never
+  // copied into an error, event or metric by either side. Always 1 to 16384
+  // bytes of printable ASCII (0x20-0x7E) with no leading or trailing space.
+  bytes value = 1 [debug_redact = true];
+}
+
+// FailureReason names every way FetchCredential can refuse. The value name
+// (for example "SECRET_NOT_FOUND") is the google.rpc.ErrorInfo reason.
+// docs/contracts/credential-provider.md gives the gRPC code that goes with
+// each.
+enum FailureReason {
+  FAILURE_REASON_UNSPECIFIED = 0;
+
+  // UNAUTHENTICATED: the caller's verified certificate is not the Egress
+  // Gateway's. A deployment fault, not a fact about the request.
+  CALLER_NOT_EGRESS_GATEWAY = 1;
+
+  // INVALID_ARGUMENT: the request is empty, the reference has no kind, or a
+  // reference field is not a valid Kubernetes name or Secret key.
+  REQUEST_INVALID = 2;
+  // INVALID_ARGUMENT: sandbox_spiffe_id is not a Sandbox SPIFFE ID in this
+  // provider's trust domain.
+  SANDBOX_ID_INVALID = 3;
+  // INVALID_ARGUMENT: the reference is of a kind this provider does not serve.
+  REFERENCE_UNSUPPORTED = 4;
+
+  // PERMISSION_DENIED: the reference's namespace is not the Sandbox's.
+  NAMESPACE_MISMATCH = 5;
+  // PERMISSION_DENIED: the Secret exists but does not carry the label
+  // boxe.dev/credential: "true", so its owner has not offered it for
+  // injection.
+  SECRET_NOT_ENABLED = 6;
+
+  // NOT_FOUND: no Secret with this namespace and name.
+  SECRET_NOT_FOUND = 7;
+  // NOT_FOUND: the Secret has no such key in its data.
+  KEY_NOT_FOUND = 8;
+
+  // FAILED_PRECONDITION: the key's value is empty.
+  VALUE_EMPTY = 9;
+  // FAILED_PRECONDITION: the value holds a control character (including tab,
+  // CR and LF, so a trailing newline), a byte outside printable ASCII, or a
+  // leading or trailing space.
+  VALUE_INVALID = 10;
+  // FAILED_PRECONDITION: the value is longer than 16384 bytes.
+  VALUE_TOO_LARGE = 11;
+
+  // UNAVAILABLE: the store could not be read (API server unreachable, or any
+  // error other than not-found, including the provider's own access being
+  // refused). Retry.
+  DEPENDENCY_UNAVAILABLE = 12;
+  // DEADLINE_EXCEEDED: the store did not answer within the call's deadline.
+  DEPENDENCY_TIMEOUT = 13;
+}

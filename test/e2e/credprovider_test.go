@@ -1,0 +1,263 @@
+//go:build e2e
+
+// P2.3 end-to-end: the k8s Credential Provider on the kind cluster.
+//
+// It needs boxe-podcert deployed. It builds and loads the provider image and
+// the test client (test/e2e/credprovider/fetch), applies
+// deploy/boxe/boxe-credprovider-k8s.yaml and test/e2e/credprovider/clients.yaml,
+// and checks, against the real API server and real component certificates:
+//
+//   - a stand-in for the Egress Gateway (service account boxe-egress) is
+//     served a labelled Secret key for a Sandbox of the Secret's namespace;
+//   - another component (intruder) is refused as not the gateway;
+//   - a Sandbox of one namespace is refused another namespace's Secret, both
+//     ways;
+//   - missing Secret, missing key, empty value, control characters and an
+//     unlabelled Secret each get their own reason;
+//   - a rotated Secret is served on the next call, with no provider restart;
+//   - of every service account in boxe-system, only the provider can read a
+//     Team Secret, and it can only get, not list or watch; the gateway, which
+//     was just served the value through the provider, cannot read it.
+//
+// Namespaces boxe-e2e-cred and boxe-e2e-cred-other are deleted afterwards
+// (BOXE_E2E_KEEP=1 keeps them).
+//
+//	go test -tags e2e ./test/e2e/ -run CredentialProvider -count=1 -v
+package e2e
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	cpCtx       = "kind-boxe"
+	cpNS        = "boxe-e2e-cred"
+	cpOtherNS   = "boxe-e2e-cred-other"
+	cpInstallNS = "boxe-system"
+	cpGateway   = "boxe-e2e-cred-gateway"
+	cpSandbox   = "spiffe://boxe.local/ns/" + cpNS + "/sandbox/alice"
+	cpOtherSbx  = "spiffe://boxe.local/ns/" + cpOtherNS + "/sandbox/bob"
+	cpProvider  = "boxe-credprovider-k8s"
+)
+
+var cpRoot = func() string {
+	_, f, _, _ := runtime.Caller(0)
+	return filepath.Join(filepath.Dir(f), "..", "..")
+}()
+
+func cpTry(name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	cmd.Dir = cpRoot
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func cpRun(t *testing.T, name string, args ...string) string {
+	t.Helper()
+	out, err := cpTry(name, args...)
+	if err != nil {
+		t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
+	}
+	return out
+}
+
+func cpKubectl(t *testing.T, args ...string) string {
+	t.Helper()
+	return cpRun(t, "kubectl", append([]string{"--context", cpCtx}, args...)...)
+}
+
+// cpBuildImage builds ./<pkg> for linux and loads it into kind as boxe/<name>:dev.
+func cpBuildImage(t *testing.T, pkg, name string) {
+	t.Helper()
+	bin := t.TempDir()
+	build := exec.Command("go", "build", "-o", filepath.Join(bin, name), "./"+pkg)
+	build.Dir = cpRoot
+	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building %s: %v\n%s", pkg, err, out)
+	}
+	cpRun(t, "bash", "-c", fmt.Sprintf(`set -e; eval "$(hack/env.sh)"
+docker build -q --build-arg CMD=%[1]s -t boxe/%[1]s:dev -f Dockerfile %[2]s >/dev/null
+kind load docker-image boxe/%[1]s:dev --name boxe >/dev/null`, name, bin))
+}
+
+type cpResult struct {
+	OK          bool              `json:"ok"`
+	Code        string            `json:"code"`
+	Reason      string            `json:"reason"`
+	Domain      string            `json:"domain"`
+	Metadata    map[string]string `json:"metadata"`
+	Details     int               `json:"details"`
+	Message     string            `json:"message"`
+	HTTPStatus  int               `json:"http_status"`
+	ValueSHA256 string            `json:"value_sha256"`
+	ValueLen    int               `json:"value_len"`
+}
+
+func cpFetch(t *testing.T, clientNS, clientPod, sandbox, ns, name, key string) cpResult {
+	t.Helper()
+	out := cpKubectl(t, "-n", clientNS, "exec", clientPod, "--", "/app", "call",
+		"--sandbox="+sandbox, "--namespace="+ns, "--name="+name, "--key="+key)
+	var r cpResult
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &r); err != nil {
+		t.Fatalf("client output %q: %v", out, err)
+	}
+	t.Logf("%s/%s as %s -> %s/%s[%s]: %+v", clientNS, clientPod, sandbox, ns, name, key, r)
+	return r
+}
+
+func cpServed(t *testing.T, r cpResult, value string) {
+	t.Helper()
+	sum := sha256.Sum256([]byte(value))
+	if !r.OK || r.ValueSHA256 != hex.EncodeToString(sum[:]) || r.ValueLen != len(value) {
+		t.Fatalf("not served the expected value: %+v", r)
+	}
+}
+
+func cpRefused(t *testing.T, r cpResult, code, reason string, httpStatus int) {
+	t.Helper()
+	if r.OK {
+		t.Fatalf("served, want %s/%s: %+v", code, reason, r)
+	}
+	if r.Code != code || r.Reason != reason || r.Domain != "credprovider.boxe.dev" || r.Details != 1 || r.HTTPStatus != httpStatus {
+		t.Fatalf("refused with %s/%s (domain %q, %d details, HTTP %d), want %s/%s HTTP %d",
+			r.Code, r.Reason, r.Domain, r.Details, r.HTTPStatus, code, reason, httpStatus)
+	}
+}
+
+// cpProviderPods returns "name uid restarts" for each provider pod.
+func cpProviderPods(t *testing.T) string {
+	t.Helper()
+	return cpKubectl(t, "-n", cpInstallNS, "get", "pods", "-l", "app.kubernetes.io/name="+cpProvider,
+		"-o", `jsonpath={range .items[*]}{.metadata.name} {.metadata.uid} {.status.containerStatuses[0].restartCount}{"\n"}{end}`)
+}
+
+func TestCredentialProvider(t *testing.T) {
+	cpBuildImage(t, "cmd/boxe-credprovider-k8s", cpProvider)
+	cpBuildImage(t, "test/e2e/credprovider/fetch", "e2e-fetch")
+
+	cpKubectl(t, "-n", cpInstallNS, "rollout", "status", "deploy/boxe-podcert", "--timeout=60s")
+	cpKubectl(t, "apply", "-f", "deploy/boxe/boxe-credprovider-k8s.yaml")
+	cpKubectl(t, "-n", cpInstallNS, "rollout", "restart", "deploy/"+cpProvider)
+	cpKubectl(t, "-n", cpInstallNS, "rollout", "status", "deploy/"+cpProvider, "--timeout=120s")
+
+	t.Cleanup(func() {
+		if os.Getenv("BOXE_E2E_KEEP") != "" {
+			return
+		}
+		_, _ = cpTry("kubectl", "--context", cpCtx, "-n", cpInstallNS, "delete", "pod", cpGateway, "--ignore-not-found", "--wait=false")
+		_, _ = cpTry("kubectl", "--context", cpCtx, "delete", "namespace", cpNS, cpOtherNS, "--ignore-not-found", "--wait=false")
+	})
+	cpKubectl(t, "apply", "-f", "test/e2e/credprovider/clients.yaml")
+	cpKubectl(t, "-n", cpInstallNS, "wait", "pod/"+cpGateway, "--for=condition=Ready", "--timeout=120s")
+	cpKubectl(t, "-n", cpNS, "wait", "pod/intruder", "--for=condition=Ready", "--timeout=120s")
+
+	gw := func(sandbox, ns, name, key string) cpResult {
+		return cpFetch(t, cpInstallNS, cpGateway, sandbox, ns, name, key)
+	}
+	// Wait for the restart's old pods to be gone.
+	var podsBefore string
+	for deadline := time.Now().Add(2 * time.Minute); ; {
+		podsBefore = cpProviderPods(t)
+		if len(strings.Split(strings.TrimSpace(podsBefore), "\n")) == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("provider pods: %s", podsBefore)
+		}
+		time.Sleep(3 * time.Second)
+	}
+
+	t.Run("gateway is served its Sandbox's own Secret", func(t *testing.T) {
+		cpServed(t, gw(cpSandbox, cpNS, "anthropic", "api-key"), "e2e-first-value")
+		cpServed(t, gw(cpOtherSbx, cpOtherNS, "anthropic", "api-key"), "e2e-other-team")
+	})
+	t.Run("caller is not the gateway", func(t *testing.T) {
+		cpRefused(t, cpFetch(t, cpNS, "intruder", cpSandbox, cpNS, "anthropic", "api-key"), "Unauthenticated", "CALLER_NOT_EGRESS_GATEWAY", 503)
+	})
+	t.Run("Secret in another Sandbox's namespace", func(t *testing.T) {
+		cpRefused(t, gw(cpSandbox, cpOtherNS, "anthropic", "api-key"), "PermissionDenied", "NAMESPACE_MISMATCH", 403)
+		cpRefused(t, gw(cpOtherSbx, cpNS, "anthropic", "api-key"), "PermissionDenied", "NAMESPACE_MISMATCH", 403)
+	})
+	for name, c := range map[string]struct{ secret, key, code, reason string }{
+		"missing Secret":    {"nope", "api-key", "NotFound", "SECRET_NOT_FOUND"},
+		"missing key":       {"anthropic", "nope", "NotFound", "KEY_NOT_FOUND"},
+		"empty value":       {"anthropic", "empty", "FailedPrecondition", "VALUE_EMPTY"},
+		"trailing newline":  {"anthropic", "newline", "FailedPrecondition", "VALUE_INVALID"},
+		"control character": {"anthropic", "control", "FailedPrecondition", "VALUE_INVALID"},
+		"unlabelled Secret": {"unlabelled", "api-key", "PermissionDenied", "SECRET_NOT_ENABLED"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cpRefused(t, gw(cpSandbox, cpNS, c.secret, c.key), c.code, c.reason, 403)
+		})
+	}
+
+	t.Run("rotated Secret is served without restart", func(t *testing.T) {
+		cpKubectl(t, "-n", cpNS, "patch", "secret", "anthropic", "--type=merge", "-p", `{"stringData":{"api-key":"e2e-rotated-value"}}`)
+		// Both replicas, so ask several times.
+		for range 4 {
+			cpServed(t, gw(cpSandbox, cpNS, "anthropic", "api-key"), "e2e-rotated-value")
+		}
+		if after := cpProviderPods(t); after != podsBefore {
+			t.Fatalf("provider pods changed:\nbefore %s\nafter  %s", podsBefore, after)
+		}
+		for _, line := range strings.Split(strings.TrimSpace(podsBefore), "\n") {
+			if f := strings.Fields(line); len(f) != 3 || f[2] != "0" {
+				t.Fatalf("provider pod restarted: %q", line)
+			}
+		}
+	})
+
+	t.Run("only the provider can read Team Secrets", func(t *testing.T) {
+		sas := strings.Fields(cpKubectl(t, "-n", cpInstallNS, "get", "serviceaccounts", "-o", "jsonpath={.items[*].metadata.name}"))
+		if len(sas) < 3 {
+			t.Fatalf("service accounts in %s: %v", cpInstallNS, sas)
+		}
+		can := func(sa, verb, ns string) bool {
+			out, _ := cpTry("kubectl", "--context", cpCtx, "auth", "can-i", verb, "secrets", "-n", ns,
+				"--as=system:serviceaccount:"+cpInstallNS+":"+sa)
+			return strings.TrimSpace(out) == "yes"
+		}
+		for _, sa := range sas {
+			for _, verb := range []string{"get", "list", "watch"} {
+				for _, ns := range []string{cpNS, cpOtherNS} {
+					want := sa == cpProvider && verb == "get"
+					if got := can(sa, verb, ns); got != want {
+						t.Errorf("%s can %s secrets in %s: %v, want %v", sa, verb, ns, got, want)
+					}
+				}
+			}
+		}
+		// The gateway, which the provider just served, holds no Secret access.
+		if can("boxe-egress", "get", cpNS) || can("boxe-egress", "get", cpInstallNS) {
+			t.Error("boxe-egress can read Secrets")
+		}
+		// The Team's own intruder service account cannot either.
+		out, _ := cpTry("kubectl", "--context", cpCtx, "auth", "can-i", "get", "secrets", "-n", cpNS, "--as=system:serviceaccount:"+cpNS+":intruder")
+		if strings.TrimSpace(out) == "yes" {
+			t.Error("a Team service account can read Secrets")
+		}
+	})
+
+	// The provider logs references, never values.
+	time.Sleep(time.Second)
+	logs := cpKubectl(t, "-n", cpInstallNS, "logs", "-l", "app.kubernetes.io/name="+cpProvider, "--tail=-1", "--prefix")
+	for _, v := range []string{"e2e-first-value", "e2e-rotated-value", "e2e-other-team", "e2e-unlabelled", "e2e-value"} {
+		if strings.Contains(logs, v) {
+			t.Errorf("provider log contains the value %q", v)
+		}
+	}
+	if !strings.Contains(logs, `"reason":"NAMESPACE_MISMATCH"`) || !strings.Contains(logs, `"served credential"`) {
+		t.Errorf("provider log lacks the decisions:\n%s", logs)
+	}
+}
