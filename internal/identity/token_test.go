@@ -73,7 +73,9 @@ func tokenKey(t *testing.T, i int) *sandboxtoken.Key {
 }
 
 // tokenKeys is a TokenKeySource whose pool a test can swap.
-type tokenKeys struct{ p atomic.Pointer[sandboxtoken.Pool] }
+type tokenKeys struct {
+	p atomic.Pointer[sandboxtoken.Pool]
+}
 
 func (s *tokenKeys) Current() *sandboxtoken.Pool { return s.p.Load() }
 
@@ -215,7 +217,9 @@ func TestMintSandboxTokenChecks(t *testing.T) {
 	as := func(uris ...string) func(t *testing.T) context.Context {
 		return func(t *testing.T) context.Context { return asCaller(callerCert(t, uris, nil)) }
 	}
-	req := func(m func(*identityv1.MintSandboxTokenRequest)) *identityv1.MintSandboxTokenRequest { return tokenRequest(m) }
+	req := func(m func(*identityv1.MintSandboxTokenRequest)) *identityv1.MintSandboxTokenRequest {
+		return tokenRequest(m)
+	}
 	setPod := func(p *corev1.Pod) func(t *testing.T, f *fixture, _ *tokenKeys) {
 		return func(t *testing.T, f *fixture, _ *tokenKeys) {
 			if err := f.pods.Tracker().Update(corev1.SchemeGroupVersion.WithResource("pods"), p, p.Namespace); err != nil {

@@ -14,6 +14,8 @@ Done when:
 - A standard OIDC library validates a token using only the issuer URL.
 - Rotating keys keeps tokens signed by the previous key valid until they expire.
 
+P3.1 follow-ups (D31, D33): state in `sandbox-token.md`'s known limitations that the retire wait assumes the server has loaded the activation (confirm via its `token key pool loaded` log); expose the token-side degraded state (missing key pool or issuer CA) as an error log and a metric without changing `/readyz`.
+
 ## P3.2 SigV4 signer library
 
 Deliver: `internal/sigv4`, pure: parse a signed request's credential scope and signed headers; decide the body mode; re-sign a request with given credentials.
@@ -50,7 +52,10 @@ Done when:
 - `Expect: 100-continue` uploads complete.
 - The temporary credentials appear in no log or response.
 
-## P3.G Gate, against the simulator
+## P3.G Gate
+
+Also (D33): assert a successful `MintSandboxToken` and a 200 from both issuer documents directly, not via readiness.
+, against the simulator
 
 Deliver: Floci (`floci/floci`, pinned by digest; see `docs/findings/P3.G-simulator.md` for the version and settings) in the kind cluster as the S3-compatible store and the STS. It serves the real AWS hostnames on a test-CA certificate, with cluster DNS for those names. Signature checks, S3 auth and IAM enforcement are on. Setup creates an admin key, registers the boxe issuer as an IAM OIDC provider, and creates the role (trust policy on `sub` and `aud`) and the buckets.
 
