@@ -16,7 +16,14 @@
 //     never gets that far: Envoy's HTTP/1 codec refuses it;
 //   - each request has exactly one decision event with that reason, the
 //     host verdict Inspect and the rule that covers the host;
-//   - none of the denied requests reached the origin.
+//   - none of the denied requests reached the origin;
+//   - over HTTP/2 (h2 on the inspecting listener, h2c on the cleartext
+//     one), a non-ASCII :path on a host with routes is refused and never
+//     reaches the origin (D24);
+//   - the CRD skew guard (D25): with the EgressPolicy CRD at an older
+//     schema revision, with none, or stripped of routes, egress is denied;
+//     with the current CRD re-applied it is allowed and routes are enforced
+//     again. The test restores the real CRD at the end, even on failure.
 //
 // Needs the stack deployed with this package's CRD and boxe-extproc, and
 // internet access (example.com, example.org). BOXE_E2E_KEEP=1 keeps the

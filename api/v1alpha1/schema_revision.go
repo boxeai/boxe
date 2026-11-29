@@ -15,7 +15,7 @@ const SchemaRevisionAnnotation = "boxe.samueltorres.github.io/schema-revision"
 // holding an older CRD prunes such a field and the policy then allows more
 // than was written. boxe-extproc refuses to decide any policy while the
 // cluster's CRD carries a lower revision, or none (docs/architecture.md
-// section 5).
+// section 5; decision D25).
 //
 // Revisions:
 //

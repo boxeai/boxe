@@ -215,10 +215,19 @@ Semantics:
 
 - `hosts` entries are an exact name, `*.name` (exactly one label), or `*`.
 - `routes` omitted means any method and path. `paths` omitted means any path.
+- *For the user's review (P2.2, D16–D21):* a route's `methods` is required, from `GET HEAD POST PUT PATCH DELETE OPTIONS` (case-sensitive; any other method matches no route). `routes: []` allows no request: the host is still Inspected and each request gets 403. The most specific host pattern decides, as for host verdicts; the routes add up across the rules, of any policy, that name that pattern, leg and port, and a less specific pattern's routes add nothing.
 - If two rules that apply to the same Sandbox name the same host and port with different credential effects, or one as `https` and another as `tlsPassthrough`, both policies are marked rejected and the host is denied. A rejected policy fails closed: it allows nothing and keeps denying its hosts.
 - `secretRef` can only name a Secret in the policy's own namespace.
 - Policy changes take effect within seconds on new requests. The gateway caches policy briefly and denies if it cannot determine the policy.
 - Who may write policy is decided by Kubernetes RBAC on the namespace.
+
+**CRD skew guard** (*for the user's review*, P2.2, D25). An API server holding an older EgressPolicy CRD prunes the fields it does not know. If one of them is a field whose absence allows more, such as `routes` or `paths`, the stored policy allows more than was written, and nothing downstream can tell. So:
+
+- **API rule:** a field whose absence allows more is never added to an already released API version. It ships in a new version.
+- **Revision marker:** until v1alpha1 is released, the CRD carries a schema-revision annotation (`boxe.samueltorres.github.io/schema-revision`). The revision is bumped with every such field, and a unit test holds the bump to a golden list of fields.
+- **Older CRD:** `boxe-extproc` reads that one CRD (RBAC by name). While its revision is missing, unreadable or lower than its own, every policy is undeterminable and everything is denied, as for any unknown policy state.
+- **CRD changes:** on every change of the CRD's generation, the gateway re-opens its EgressPolicy watch, because objects already watched were decoded under the old schema.
+- **Newer CRD:** a policy holding fields the gateway does not know, written under a newer CRD, is rejected as Invalid and keeps denying its hosts.
 
 Because host verdicts, routes and credentials live in one object, a passthrough rule cannot silently take a host away from the route rules, which is the gap ate-gress's ADR 0001 describes for Substrate. See [ADR 0004](adr/0004-one-combined-egress-policy.md).
 
