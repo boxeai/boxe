@@ -22,3 +22,9 @@ const SchemaRevisionAnnotation = "boxe.samueltorres.github.io/schema-revision"
 //	1  P1.3: hosts, ports, the three rule kinds
 //	2  P2.2: routes on http and https rules, and their paths
 const SchemaRevision = 2
+
+// ReasonSchemaOutdated is the Accepted condition's reason on every policy
+// while the cluster's EgressPolicy CRD has a schema revision lower than
+// SchemaRevision, or none: boxe-egress then decides no policy and denies all
+// egress (D25). boxe-controller reports it; it does not enforce it.
+const ReasonSchemaOutdated = "SchemaOutdated"

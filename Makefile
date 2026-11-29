@@ -57,14 +57,14 @@ e2e:
 # and every other e2e suite in one go test run. boxe-identity and
 # boxe-podcert are not restarted by default (they hold the CAs' signers; add
 # them to GATE_RESTART for a full redeploy).
-GATE_RESTART ?= ds/boxe-node deploy/boxe-egress
+GATE_RESTART ?= ds/boxe-node deploy/boxe-egress deploy/boxe-controller
 gate: images sandbox-base-image
 	hack/public-roots.sh
 	kubectl --context $(CTX) apply -f deploy/boxe/namespace.yaml
 	kubectl --context $(CTX) apply --server-side -f deploy/crd/
 	kubectl --context $(CTX) apply -f deploy/boxe/
 	kubectl --context $(CTX) -n boxe-system rollout restart $(GATE_RESTART)
-	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-identity deploy/boxe-podcert; do \
+	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-identity deploy/boxe-podcert; do \
 	  kubectl --context $(CTX) -n boxe-system rollout status $$d --timeout=300s || exit 1; done
 	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 150m
 
