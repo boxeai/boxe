@@ -1,8 +1,11 @@
 package policy
 
 import (
+	"os"
 	"strings"
 	"testing"
+
+	"sigs.k8s.io/yaml"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
 )
@@ -158,5 +161,27 @@ func TestSigV4HeadersReserved(t *testing.T) {
 	}
 	for _, h := range []string{"Authorization", "x-amz-target", "x-amz-meta-x"} {
 		mustAccept(t, Compile([]*v1alpha1.EgressPolicy{pol("a", withCred(httpsRule("a.example.com"), h, "", "s", "k"))}))
+	}
+}
+
+// TestAWSSampleCompiles: the sample policy (examples/sandbox-base) is
+// accepted and gives each regional host its rule's credential.
+func TestAWSSampleCompiles(t *testing.T) {
+	b, err := os.ReadFile("../../examples/sandbox-base/aws-egress-policy.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p v1alpha1.EgressPolicy
+	if err := yaml.UnmarshalStrict(b, &p); err != nil {
+		t.Fatal(err)
+	}
+	p.Namespace = ns
+	c := Compile([]*v1alpha1.EgressPolicy{&p})
+	mustAccept(t, c)
+	if got := credOf(t, c, req(tls("research-data.s3.eu-west-1.amazonaws.com", 443), "PUT", "/k")); got == nil || got.Type != CredentialAWSSigV4 || got.RoleARN == "" {
+		t.Errorf("bucket: %v", got)
+	}
+	if d := c.DecideRequest(req(tls("s3.eu-west-1.amazonaws.com", 443), "GET", "/other-bucket/k")); d.Verdict != Deny {
+		t.Errorf("path-style other bucket: %v", d.Verdict)
 	}
 }
