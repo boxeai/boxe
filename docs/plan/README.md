@@ -16,6 +16,15 @@ Phase files hold the detail. Load only the phase you are working on.
 
 ## Status
 
+Paused 2026-11-29 08:41 UTC at the user's request (Lima VM stopped). To resume: `make cluster-up` (restarts the VM and re-applies the node fixes), then `hack/oidc-up.sh` if TestPeople is to run. Work in flight, each on its own worktree and branch, unmerged:
+
+- P4.6 (sandbox-to-sandbox, Sandbox Token effect): `../boxe-wt-p4.6`, branch `p4.6-a2a`; code in progress, manifests and e2e not finished.
+- P5.3 (fuzzing): `../boxe-wt-p5.3-fuzz`, branch `p5.3-fuzz`; fuzz targets, `hack/fuzz.sh` and the nightly workflow written but uncommitted; the hour-per-target runs were stopped part-way and must be rerun.
+- P2.G (phase 2 session): branch `worktree-agent-a3c8982860a39e756` at 4fd55e5, main merged, `make gate` still to run.
+
+Then: P3.G, P4.G, P5.1, P5.2, P5.4, and the local image registry task. Decisions taken overnight are in `docs/decisions/`; things for the user to review are in `docs/findings/overnight-incidents.md`.
+
+
 Was blocked 2026-11-29, now cleared (see `docs/findings/overnight-incidents.md`): the Lima VM disk was full (96 of 96 GB), mostly about 640 stale `import-…` image references per kind node left by repeated `kind load`. `crictl rmi --prune` does not remove them; `ctr -n k8s.io images rm` does, and needs the user (the safety check blocks agents from it). Follow-up task: load images through a local registry (kind's documented pattern) so nothing accumulates in the nodes.
 
 Last full `make gate` on main: 2026-11-29, commit 774ccc4 (phases 1–2, P3.1–P3.4, P4.1–P4.5), 21 e2e suites passed in 1608 s; VM disk at 30% afterwards (image loads keep accumulating, see the registry task).
