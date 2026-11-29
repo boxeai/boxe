@@ -211,7 +211,14 @@ func TestTunnel(t *testing.T) {
 			_, err := e.kubectl("-n", tunNS, "get", "pod", p)
 			return err == nil, ""
 		})
-		e.waitPodReady(tunNS, p, 4*time.Minute)
+		// The Docker Guest (a 2 GiB VM running dockerd) can take several
+		// minutes to become ready late in a full gate run, after many Kata
+		// suites; 4 minutes timed out once on 2026-11-29 and passed alone in 35 s.
+		wait := 4 * time.Minute
+		if p == "tun-docker" {
+			wait = 8 * time.Minute
+		}
+		e.waitPodReady(tunNS, p, wait)
 	}
 	a, b, d := tunSandboxOf(t, e, "tun-a"), tunSandboxOf(t, e, "tun-b"), tunSandboxOf(t, e, "tun-docker")
 	agent := e.agentPod(tunNode)

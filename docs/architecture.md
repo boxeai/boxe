@@ -123,7 +123,7 @@ Consequences:
 - The instance metadata service, the kubelet, the Kubernetes API and other pods are all unreachable: every TCP connection goes to the gateway, which has no rule for them.
 - Docker containers nested in the Guest reach the network through the Guest's own interface, so they are confined identically.
 - Kubernetes NetworkPolicy is not relied on for any of this. Sandbox templates set agent-sandbox's `networkPolicyManagement: Unmanaged`.
-- The kubelet cannot open connections into a Sandbox, so Sandbox pods may only use exec probes; admission rejects HTTP, TCP and gRPC probes on them.
+- The kubelet cannot open connections into a Sandbox, so Sandbox pods may only use exec probes. Nothing enforces that yet, nor the Kata RuntimeClass or the absent service account token: today they rest on trusted template authors. An admission policy for all three is package P5.10 (`docs/findings/P5.1.md`).
 - An unclaimed warm-pool pod is not registered, so the standing drop leaves it with no egress; it is registered, in place, when the `agents.x-k8s.io/claim-uid` label appears on it.
 - Deleting `boxe-node` leaves its rules enforcing; uninstalling removes table `inet boxe` from each node explicitly.
 - The listener port range is closed to every non-Sandbox interface (the node itself, other pods, other nodes); a Sandbox reaches only its own listeners, and only by redirection (P1.6b).
@@ -413,7 +413,7 @@ Residual risks, stated plainly:
 - **WebSocket frames and passthrough TLS are opaque.**
 - **`boxe-node` is privileged and trusted with every Sandbox on its node.** A compromise of a sandbox node exposes those Sandboxes' certificates (one hour) but no stored secrets.
 - **The ingress domain is one browser site.** A page served by Sandbox A can make a browser send a request carrying B's session cookie to B (cross-site request forgery between Sandboxes, SameSite=Lax limits it to top-level navigations). Phase 6 should register the ingress domain as a public suffix.
-- **Template authors are trusted.** Whoever can write a `SandboxTemplate` or a `Sandbox` in a namespace can select any policy in it. Claimers cannot.
+- **Template authors are trusted.** A template decides the VM (the RuntimeClass), whether a service account token is mounted, and the probes, until P5.10's admission policy enforces them; see `docs/threat-matrix.md` for each threat row's test. Whoever can write a `SandboxTemplate` or a `Sandbox` in a namespace can select any policy in it. Claimers cannot.
 - **Kata, the kernel, the hypervisor and Envoy are trusted.**
 
 ## 12. Build phases

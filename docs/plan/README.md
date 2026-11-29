@@ -25,7 +25,7 @@ Then: P3.G, P4.G, P5.1, P5.2, P5.4, and the local image registry task. Decisions
 
 Was blocked 2026-11-29, now cleared (see `docs/findings/overnight-incidents.md`): the Lima VM disk was full (96 of 96 GB), mostly about 640 stale `import-…` image references per kind node left by repeated `kind load`. `crictl rmi --prune` does not remove them; `ctr -n k8s.io images rm` does, and needs the user (the safety check blocks agents from it). Follow-up task: load images through a local registry (kind's documented pattern) so nothing accumulates in the nodes.
 
-Last full `make gate`: 2026-11-29, commit 7a57477 (main 9308dd7, with P3.1–P3.4, P4.1–P4.6 and P5.5, plus phase 2 incl. D80/D81 and P2.G), 24 e2e suites passed in 1921 s. Before that, on main at 774ccc4: 21 suites in 1608 s; VM disk at 30% afterwards (image loads keep accumulating, see the registry task).
+Last full `make gate` on main: 2026-11-29, 0e680d4–639938a (P3.G, P5.4, P5.7, the log-key fix): every suite passed except TestTunnel, whose Docker Guest timed out becoming ready (4 min) late in the run; rerun alone it passed in 35 s. Its wait for that Guest is now 8 min. 2362 s; disk 75% after.
 
 
 Update this table when a package changes state: `todo`, `doing`, `done`, `blocked` (with a pointer to the finding).
@@ -71,12 +71,13 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P4.5 | Ingress gateway: People | P4.2, P4.4 | done (`docs/findings/P4.5.md`; open points: cross-Sandbox CSRF, session key rotation) |
 | P4.6 | Sandbox Token effect; streaming and WebSockets | P4.4 | done (`docs/decisions/P4.6.md`, `docs/findings/P4.6.md`; TestSandboxToSandbox on kind, 630 s SSE) |
 | P4.G | Phase 4 gate | P4.5, P4.6 | passed 2026-11-29 (`make gate`, 25 suites, `docs/findings/P4.G.md`); signed off by the user 2026-11-29 |
-| P5.1 | Threat-model test matrix | P4.G | todo |
+| P5.1 | Threat-model test matrix | P4.G | done (`docs/threat-matrix.md`, `docs/findings/P5.1.md`; 11 rows, each red-run once; AWS `sub` half of row 10 not red-run live) |
 | P5.2 | Failure modes | P4.G | todo |
 | P5.3 | Fuzzing | P4.G | code done (`docs/findings/P5.3.md`; 25 targets, two fixes); the hour-per-target runs are deferred to the end of the project by the user: `make fuzz FUZZTIME=1h` |
 | P5.4 | Install and user docs | P4.G | docs done (`docs/install.md`, `getting-started.md`, `policy-cookbook.md`, `operator-guide.md`); guide run as written on the existing kind cluster, not a fresh one: the fresh-cluster run is deferred to the end with the fuzz runs (it needs a second cluster or a rebuild) |
 | P5.8 | Rotation and operability gaps from P5.4 | P5.4 | todo: overlapping rotation for the Sandbox CA, token issuer serving CA, component CA, egress MITM CA, ingress serving CA and people-session key (only Sandbox Token signing keys rotate today); ship alert rules (none ship); `boxectl test`/`lint` `--ingress-domain`; offline tests for IngressPolicy |
 | P5.9 | Credential URIs and pluggable providers (ADR 0006, D90–D96) | P5.7 | doing |
+| P5.10 | Sandbox pod admission policy | P5.1 | todo: a ValidatingAdmissionPolicy on Sandbox pods (`boxe.dev/sandbox` pods, or by template) requiring an allowed RuntimeClass from an install setting in `boxe-install`, `automountServiceAccountToken: false` and exec probes only. P5.1 found none exists: a runc Sandbox was admitted, certified and given egress (`docs/findings/P5.1.md` gap 1). Also: `boxe-node`'s nftables shape check compares rule counts, not rules (gap 2) |
 | P5.5 | `boxectl sandbox` (ADR 0005) | P4.G | done (TestSandboxCLI on kind; the guide line moves to P5.4; decisions in code `DECISION(P5.5)`) |
 | P5.6 | IngressPolicy status and published install settings | P5.5 | done (`docs/findings/P5.6.md`; TestIngressPolicyStatus on kind; decisions `DECISION(P5.6)`) |
 | P5.7 | Ingress Gateway CRD skew guard | P5.6 | done (`docs/decisions/P5.7.md`; TestIngressCRDSkew on kind). The egress watch moved onto the shared `policyschema.Watch`: `TestRoutes/crd-skew` still to run live in the next full gate |
