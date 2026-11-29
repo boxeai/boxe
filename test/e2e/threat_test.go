@@ -203,6 +203,9 @@ func TestThreatMatrix(t *testing.T) {
 	if out, err := g4Kubectl(manifests, "apply", "-f", "-"); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
+	if out, err := g4Kubectl("", "apply", "-f", "test/e2e/threat/policy.yaml"); err != nil {
+		t.Fatalf("apply policy: %v\n%s", err, out)
+	}
 	e.waitPodReady(tmNS, "tm-a", 6*time.Minute)
 	for _, p := range []string{"tm-listen", "tm-node-worker2", "tm-upstream"} {
 		e.waitPodReady(tmNS, p, 3*time.Minute)

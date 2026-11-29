@@ -16,6 +16,10 @@
 #                     and UDP 47100: another node, off the Sandbox's node
 #   tm-upstream       the reflecting upstream (upstream.py), Services
 #                     tm-echo and tm-echo-any
+#
+# The EgressPolicy, and with it every credential setting of the suite, is
+# in policy.yaml (one file to convert when the credential API changes,
+# ADR 0006 / P5.9).
 apiVersion: agents.x-k8s.io/v1beta1
 kind: Sandbox
 metadata: {name: tm-a, namespace: boxe-e2e-threat}
@@ -113,33 +117,3 @@ metadata: {name: tm-echo-any, namespace: boxe-e2e-threat}
 spec:
   selector: {app: tm-upstream}
   ports: [{name: http, port: 80, targetPort: 8080}]
----
-apiVersion: boxe.samueltorres.github.io/v1alpha1
-kind: EgressPolicy
-metadata: {name: tm-a, namespace: boxe-e2e-threat}
-spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-tm-a}}
-  rules:
-  # 0: a host nobody serves, so a TCP connection anywhere else gets the
-  # Egress Gateway's 403 not_covered (with no policy at all it is reset).
-  - https:
-      hosts: [tm-unused.invalid]
-  # 1: a credential rule that follows section 6's advice (routes), one of
-  # whose allowed routes, /echo, reflects request headers: the residual
-  # risk. Cleartext keeps the run free of an upstream CA (and so of a
-  # boxe-egress restart); TestGatePhase2 covers the TLS leg.
-  - http:
-      hosts: [tm-echo.boxe-e2e-threat.svc.cluster.local]
-      allowCleartextCredential: true
-      routes:
-      - methods: [GET]
-        paths: [/ok, /echo]
-      credential:
-        header: {name: x-api-key, secretRef: {name: tm-secret, key: api-key}}
-  # 2: the same upstream and credential with routes omitted, where only D59
-  # keeps TRACE and CONNECT from carrying the credential.
-  - http:
-      hosts: [tm-echo-any.boxe-e2e-threat.svc.cluster.local]
-      allowCleartextCredential: true
-      credential:
-        header: {name: x-api-key, secretRef: {name: tm-secret, key: api-key}}
