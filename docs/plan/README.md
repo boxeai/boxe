@@ -16,6 +16,9 @@ Phase files hold the detail. Load only the phase you are working on.
 
 ## Status
 
+Last full `make gate` on main: 2026-11-29, commit 1be9aa0 (phases 1–2 so far, P3.1, P3.2, P4.1–P4.3), 15 e2e suites passed in 871 s.
+
+
 Update this table when a package changes state: `todo`, `doing`, `done`, `blocked` (with a pointer to the finding).
 
 | ID | Package | Depends on | Status |
