@@ -62,6 +62,7 @@ spec:
       labels: {boxe.dev/profile: creds-e2e}
     spec:
       runtimeClassName: kata-qemu
+      automountServiceAccountToken: false
       nodeSelector: {boxe.dev/sandbox-node: "true"}
       tolerations:
       - {key: boxe.dev/sandbox-node, operator: Exists}

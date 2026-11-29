@@ -123,7 +123,7 @@ Consequences:
 - The instance metadata service, the kubelet, the Kubernetes API and other pods are all unreachable: every TCP connection goes to the gateway, which has no rule for them.
 - Docker containers nested in the Guest reach the network through the Guest's own interface, so they are confined identically.
 - Kubernetes NetworkPolicy is not relied on for any of this. Sandbox templates set agent-sandbox's `networkPolicyManagement: Unmanaged`.
-- The kubelet cannot open connections into a Sandbox, so Sandbox pods may only use exec probes. Nothing enforces that yet, nor the Kata RuntimeClass or the absent service account token: today they rest on trusted template authors. An admission policy for all three is package P5.10 (`docs/findings/P5.1.md`).
+- The kubelet cannot open connections into a Sandbox, so Sandbox pods may only use exec probes. The `boxe-sandbox-pod` admission policy enforces it on every pod that is, or claims to be, a Sandbox's: an allowed RuntimeClass (`sandboxRuntimeClasses` in `boxe-install`, default `kata-qemu`), `automountServiceAccountToken: false` and no projected token or pod-certificate volume, exec-only probes and exec or sleep hooks, and no host namespaces or hostPath. boxe-node also refuses to register, and boxe-identity to certify, a Sandbox pod off the allowed RuntimeClasses (P5.10). The policy reads its parameter from `boxe-install` and denies when it is missing, so a missing `boxe-install` blocks all pod creation in the cluster (`docs/decisions/P5.10.md`, for review).
 - An unclaimed warm-pool pod is not registered, so the standing drop leaves it with no egress; it is registered, in place, when the `agents.x-k8s.io/claim-uid` label appears on it.
 - Deleting `boxe-node` leaves its rules enforcing; uninstalling removes table `inet boxe` from each node explicitly.
 - The listener port range is closed to every non-Sandbox interface (the node itself, other pods, other nodes); a Sandbox reaches only its own listeners, and only by redirection (P1.6b).
@@ -377,7 +377,7 @@ Sandboxes are created with ordinary agent-sandbox `SandboxTemplate` and `Sandbox
 
 ## 10. Observability
 
-No alert rules ship yet; `docs/operator-guide.md` lists the gauges and counters the contracts say to alert on (P5.8). DNS for the ingress domain is the install's job (`docs/install.md`).
+Optional Prometheus alert rules ship in `deploy/monitoring/prometheus-rules.yaml` for the ingress minting limits (P5.2), checked against the code by a test; `docs/operator-guide.md` has the runbook and lists the other gauges and counters to alert on (P5.8). DNS for the ingress domain is the install's job (`docs/install.md`).
 
 - Every decision is logged as exactly one structured event (`docs/contracts/decision-event.md`): accepted and refused tunnels, each inspected or passthrough connection, each request, each DNS query, and later credential injections (reference only, never the value) and ingress decisions. Each carries the Sandbox identity, the rule that decided, host, method and path. Events from both gateway replicas are read together.
 - A Guest cannot flood the log: each Sandbox has an event budget (100 per second, burst 1000). Beyond it decisions are still enforced and counted, and the suppressed events are replaced by periodic summaries with counts, so no deny disappears silently.
@@ -413,7 +413,7 @@ Residual risks, stated plainly:
 - **WebSocket frames and passthrough TLS are opaque.**
 - **`boxe-node` is privileged and trusted with every Sandbox on its node.** A compromise of a sandbox node exposes those Sandboxes' certificates (one hour) but no stored secrets.
 - **The ingress domain is one browser site.** A page served by Sandbox A can make a browser send a request carrying B's session cookie to B (cross-site request forgery between Sandboxes, SameSite=Lax limits it to top-level navigations). Phase 6 should register the ingress domain as a public suffix.
-- **Template authors are trusted.** A template decides the VM (the RuntimeClass), whether a service account token is mounted, and the probes, until P5.10's admission policy enforces them; see `docs/threat-matrix.md` for each threat row's test. Whoever can write a `SandboxTemplate` or a `Sandbox` in a namespace can select any policy in it. Claimers cannot.
+- **Template authors are trusted.** Since P5.10 the VM, the service account token and the probes are enforced at admission, so a template author now decides only labels (and so policies); see `docs/threat-matrix.md` for each threat row's test. Whoever can write a `SandboxTemplate` or a `Sandbox` in a namespace can select any policy in it. Claimers cannot.
 - **Kata, the kernel, the hypervisor and Envoy are trusted.**
 
 ## 12. Build phases

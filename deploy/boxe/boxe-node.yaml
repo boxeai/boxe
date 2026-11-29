@@ -190,6 +190,9 @@ spec:
         - -metrics-listen=:9465
         # The install's trust domain (deploy/boxe/namespace.yaml, P5.6).
         - -trust-domain=$(BOXE_TRUST_DOMAIN)
+        # P5.10: a Sandbox pod on any other RuntimeClass is not registered
+        # (the standing drop applies) and gets no Tunnel or certificate.
+        - -sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
         # /metrics on the node's address: boxe_decisions_total and the event
         # counters of the DNS relay (docs/contracts/decision-event.md).
         # Sandboxes cannot reach it: their TCP goes to their Tunnel.
@@ -200,6 +203,7 @@ spec:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
         - {name: BOXE_INGRESS_AUDIENCE, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressAudience}}}
+        - {name: BOXE_SANDBOX_RUNTIME_CLASSES, valueFrom: {configMapKeyRef: {name: boxe-install, key: sandboxRuntimeClasses}}}
         - name: NODE_NAME
           valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
         - name: POD_NAME

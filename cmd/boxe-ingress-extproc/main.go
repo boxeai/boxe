@@ -400,7 +400,7 @@ func runCerts(ctx context.Context, args []string, log *slog.Logger) error {
 		return err
 	}
 	reg := decisionlog.NewRegistry()
-	minter := newServingMinter(pool, *domain, lim, certminter.NewMetrics(reg, "boxe_ingress_certs"))
+	minter := newServingMinter(pool, *domain, lim, certminter.NewMetrics(reg, certminter.IngressMetricsPrefix))
 	decisionlog.Serve(ctx, *metricsListen, reg, log)
 	gs := grpc.NewServer(creds)
 	secretv3.RegisterSecretDiscoveryServiceServer(gs, &certminter.SDS{Minter: minter, Log: log})
@@ -485,6 +485,7 @@ func newServingMinter(pool certminter.PoolSource, domain string, lim mintLimits,
 		MaxLeaves: lim.MaxLeaves, NewNameRate: lim.NewNameRate, NewNameBurst: lim.NewNameBurst,
 		Metrics: metrics,
 	}
+	metrics.SetLimits(lim.MaxLeaves, lim.NewNameRate)
 	if !lim.AllowUnconstrainedCA {
 		m.RequireNameConstraint = domain
 	}

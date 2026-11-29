@@ -35,6 +35,7 @@ import (
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	metadatafake "k8s.io/client-go/metadata/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/utils/ptr"
 
 	identityv1 "github.com/samueltorres/boxe/api/proto/boxe/identity/v1"
 	"github.com/samueltorres/boxe/internal/boxex509"
@@ -82,7 +83,7 @@ func claimedPod(mutate ...func(*corev1.Pod)) *corev1.Pod {
 				APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: podName, UID: sbxUID, Controller: &yes,
 			}},
 		},
-		Spec:   corev1.PodSpec{NodeName: myNode},
+		Spec:   corev1.PodSpec{NodeName: myNode, RuntimeClassName: ptr.To("kata-qemu")},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.244.1.7"},
 	}
 	for _, m := range mutate {
@@ -99,7 +100,7 @@ func directPod() *corev1.Pod {
 				APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: direct, UID: "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08", Controller: &yes,
 			}},
 		},
-		Spec:   corev1.PodSpec{NodeName: myNode},
+		Spec:   corev1.PodSpec{NodeName: myNode, RuntimeClassName: ptr.To("kata-clh")},
 		Status: corev1.PodStatus{Phase: corev1.PodPending},
 	}
 }
@@ -139,7 +140,7 @@ func newFixture(t *testing.T, pods []runtime.Object, sandboxes []runtime.Object)
 		pool: newPool(t, localca.KeyTypeECDSAP256, 24*time.Hour),
 		now:  time.Now().UTC(),
 	}
-	srv, err := NewServer(td, installN, f.pods, f.sbx, staticPool{f.pool})
+	srv, err := NewServer(td, installN, f.pods, f.sbx, staticPool{f.pool}, []string{"kata-qemu", "kata-clh"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,6 +316,46 @@ func TestIssueClaimed(t *testing.T) {
 	}
 	if !slices.Equal(verbs, []string{"get pods", "get sandboxes"}) {
 		t.Fatalf("API calls %v, want one get of the pod and one of the Sandbox", verbs)
+	}
+}
+
+// TestNewServerNeedsRuntimeClasses: with no allowed RuntimeClass the
+// server would refuse every certificate, so it does not start (P5.10).
+func TestNewServerNeedsRuntimeClasses(t *testing.T) {
+	if _, err := NewServer(td, installN, k8sfake.NewClientset(), metadatafake.NewSimpleMetadataClient(sandboxScheme()), staticPool{}, nil); err == nil {
+		t.Fatal("NewServer accepted an empty RuntimeClass set")
+	}
+}
+
+// TestSetLifetime: the test-only knob (P5.2) shortens the leaf's lifetime,
+// keeps the backdate and the 90% refresh, and refuses to lengthen it past
+// the profile's hour or shorten it below a minute.
+func TestSetLifetime(t *testing.T) {
+	f := defaultFixture(t)
+	for _, bad := range []time.Duration{0, 59 * time.Second, Lifetime + time.Second, 2 * time.Hour} {
+		if err := f.srv.SetLifetime(bad); err == nil {
+			t.Errorf("SetLifetime(%s) accepted", bad)
+		}
+	}
+	if err := f.srv.SetLifetime(3 * time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	key := p256(t)
+	req := request(t, func(r *identityv1.MintSandboxCertificateRequest) { r.CertificateSigningRequest = csrFor(t, key, nil) })
+	resp, err := f.srv.MintSandboxCertificate(nodeCtx(t), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(resp.CertificateChain[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := f.now.Truncate(time.Second)
+	if !leaf.NotBefore.Equal(now.Add(-Backdate)) || !leaf.NotAfter.Equal(now.Add(3*time.Minute)) {
+		t.Errorf("validity %s..%s, want issue time %s -60s / +3m", leaf.NotBefore, leaf.NotAfter, now)
+	}
+	if want := leaf.NotBefore.Add(leaf.NotAfter.Sub(leaf.NotBefore) * 9 / 10); !resp.RefreshAfter.AsTime().Equal(want) {
+		t.Errorf("refresh_after %v, want %v", resp.RefreshAfter.AsTime(), want)
 	}
 }
 
@@ -635,7 +676,17 @@ func TestChecks(t *testing.T) {
 			code: codes.FailedPrecondition, reason: identityv1.FailureReason_BINDING_AMBIGUOUS},
 		{name: "claim and warm pool owners", setup: setSandbox(sandbox(podName, sbxUID, claimOwner, poolOwner)), code: codes.FailedPrecondition, reason: identityv1.FailureReason_BINDING_AMBIGUOUS},
 
-		// 12. Signing.
+		// 12. An allowed RuntimeClass (P5.10).
+		{name: "runc: no RuntimeClass", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = nil })),
+			code: codes.PermissionDenied, reason: identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED},
+		{name: "RuntimeClass outside the install's set", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = ptr.To("gvisor") })),
+			code: codes.PermissionDenied, reason: identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED},
+		{name: "empty RuntimeClass", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = ptr.To("") })),
+			code: codes.PermissionDenied, reason: identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED},
+		{name: "not a Sandbox and runc: not-found first", setup: setPod(claimedPod(func(p *corev1.Pod) { p.OwnerReferences = nil; p.Spec.RuntimeClassName = nil })),
+			code: codes.NotFound, reason: identityv1.FailureReason_SANDBOX_NOT_FOUND},
+
+		// 13. Signing.
 		{name: "CA not loaded", setup: setPool(nil), code: codes.Unavailable, reason: identityv1.FailureReason_DEPENDENCY_UNAVAILABLE},
 		{name: "CA pool with no active CA", setup: setPool(&localca.Pool{}), code: codes.Unavailable, reason: identityv1.FailureReason_DEPENDENCY_UNAVAILABLE},
 		{name: "CA expires before the leaf", setup: func(t *testing.T, f *fixture) { setPool(newPool(t, localca.KeyTypeECDSAP256, 30*time.Minute))(t, f) },

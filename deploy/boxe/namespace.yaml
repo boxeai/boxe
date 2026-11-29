@@ -3,12 +3,19 @@ kind: Namespace
 metadata: {name: boxe-system}
 ---
 # The install's published settings (P5.6, internal/installsettings): the one
-# source of truth for the trust domain, the ingress domain and the ingress
-# audience. Every boxe component that takes one of them reads it here, as an
+# source of truth for the trust domain, the ingress domain, the ingress
+# audience, the Sandbox RuntimeClasses (P5.10) and the Credential Provider
+# registry (P5.9, D90). Every boxe component that takes one of them reads it here, as an
 # environment variable from this ConfigMap expanded into its flag
 # ($(BOXE_TRUST_DOMAIN) and so on), so no component can disagree with it or
 # with another; a missing ConfigMap or key keeps the pods from starting.
 # boxectl reads it to name SPIFFE IDs and ingress hostnames.
+#
+# sandboxRuntimeClasses: comma-separated, no spaces. The admission policy
+# boxe-sandbox-pod (boxe-sandbox-pod.yaml) reads this ConfigMap as its
+# parameter and refuses a Sandbox pod on any other RuntimeClass (or none);
+# boxe-node and boxe-identity read the same key and refuse to register or
+# certify one. kata-qemu on kind; Kata with Cloud Hypervisor on EKS.
 #
 # Immutable: to change a value, delete and recreate it, then restart every
 # boxe component (a new trust domain also means new CAs). Applied first, with
@@ -24,6 +31,7 @@ data:
   trustDomain: boxe.local
   ingressDomain: sandboxes.internal
   ingressAudience: boxe-ingress
+  sandboxRuntimeClasses: kata-qemu
   # The Credential Provider registry (D90): the host of a credential URI
   # (boxe-secret://<name>/<path>) picks the provider registered under that
   # name. boxe-egress dials its address over mTLS, accepts the server only

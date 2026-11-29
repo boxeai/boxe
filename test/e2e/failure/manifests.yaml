@@ -1,0 +1,136 @@
+# P5.2 failure modes (test/e2e/failure_test.go), namespace boxe-e2e-failure.
+# The test creates ConfigMap fm-scripts (probe.py) and Secrets fm-token and
+# fm-static, and replaces FM_NODE (the Sandbox node the suite reboots last),
+# FM_OTHER (the other Sandbox node) and FM_LISTENER_IP (FM_OTHER's address).
+#
+#   fm-a          Direct Sandbox on FM_NODE, profile e2e-fm: serves 8080, and
+#                 from each container start sends UDP and TCP to
+#                 the listener for 240 s (the node-reboot check)
+#   fm-listener   host-network listener on FM_OTHER, TCP and UDP 47100:
+#                 records anything that reaches it directly
+#   fm-flood      the D67 flooder, an ordinary pod on the control plane that
+#                 opens TLS straight to one boxe-ingress replica
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: fm, namespace: boxe-e2e-failure}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-fm}}
+  rules:
+  # 0: inspected, no credential.
+  - https: {hosts: [example.com]}
+  # 1: inspected wildcard, for new names the MITM minter has never seen.
+  - https: {hosts: ["*.fm-fresh.example.com"]}
+  # 2: passthrough.
+  - tlsPassthrough: {hosts: [www.example.org], ports: [443]}
+  # Rules 3 to 5 are the suite's only credential configuration (with the
+  # Secrets fm-token and fm-static and the grant of boxe-e2e-failure to
+  # itself, D91, created by the test): convert them here
+  # when the credential API changes (ADR 0006, P5.9). On a cluster whose
+  # EgressPolicy CRD is another schema revision than this tree's, the test
+  # leaves out everything between the fm:effects markers and skips the
+  # cases that need it.
+  # fm:effects-begin
+  # 3: a replaceHeaders credential (boxe-credprovider-k8s).
+  - https:
+      hosts: [www.example.com]
+      routes:
+      - methods: [GET]
+        paths: [/fm, /fm/**]
+      effects:
+        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-failure/fm-token/token"}]
+  # 4: AWS SigV4 with static keys (boxe-credprovider-k8s reads the Secret
+  # since P5.9, D93).
+  - https:
+      hosts: [s3.us-east-1.amazonaws.com]
+      routes:
+      - methods: [GET]
+        paths: [/fm-none, /fm-none/**]
+      effects:
+        resignAwsSigV4: {credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-failure/fm-static"}
+  # 5: this Sandbox's own port 8080, through both gateways.
+  - https:
+      hosts: [8080-fm-a.direct.boxe-e2e-failure.sandboxes.internal]
+      effects: {sandboxToken: {audience: boxe-ingress}}
+  # fm:effects-end
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: IngressPolicy
+metadata: {name: fm, namespace: boxe-e2e-failure}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-fm}}
+  rules:
+  - ports: [8080]
+    from:
+    - sandboxes: {matchLabels: {boxe.dev/profile: e2e-fm}}
+---
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: fm-a, namespace: boxe-e2e-failure}
+spec:
+  podTemplate:
+    metadata: {labels: {boxe.dev/profile: e2e-fm}}
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {kubernetes.io/hostname: FM_NODE}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.dev/not-enforcing, operator: Exists}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: c
+        image: python:3.13-alpine
+        command: [sh, -c, "python3 -u /fm/probe.py boot FM_LISTENER_IP 47100 fm-boot 240 & exec python3 -u /fm/probe.py serve 8080"]
+        ports: [{containerPort: 8080}]
+        resources: {limits: {memory: 256Mi}}
+        readinessProbe:
+          exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
+          periodSeconds: 2
+        volumeMounts:
+        - {name: scripts, mountPath: /fm, readOnly: true}
+        - {name: trust, mountPath: /trust, readOnly: true}
+      volumes:
+      - {name: scripts, configMap: {name: fm-scripts}}
+      - name: trust
+        projected:
+          sources:
+          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: fm-listener, namespace: boxe-e2e-failure}
+spec:
+  hostNetwork: true
+  nodeSelector: {kubernetes.io/hostname: FM_OTHER}
+  tolerations: [{operator: Exists}]
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: listen
+    image: python:3.13-alpine
+    command: [python3, -u, /fm/probe.py, listen, "47100"]
+    resources: {limits: {memory: 64Mi}}
+    volumeMounts: [{name: scripts, mountPath: /fm, readOnly: true}]
+  volumes:
+  - {name: scripts, configMap: {name: fm-scripts}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: fm-flood, namespace: boxe-e2e-failure}
+spec:
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+  tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+  automountServiceAccountToken: false
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: flood
+    image: boxe/e2e-failure-flood:dev
+    imagePullPolicy: Never
+    args: [serve]
+    resources: {limits: {memory: 256Mi}}
+    volumeMounts: [{name: ingress-ca, mountPath: /var/run/ingress-ca, readOnly: true}]
+  volumes:
+  - name: ingress-ca
+    projected:
+      sources:
+      - clusterTrustBundle: {signerName: boxe.dev/ingress-serving, labelSelector: {}, path: ca.pem}

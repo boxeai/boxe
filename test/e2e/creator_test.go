@@ -147,6 +147,7 @@ func crSandbox(name, metaCreator, podCreator string) string {
 	}
 	s += `    spec:
       runtimeClassName: kata-qemu
+      automountServiceAccountToken: false
       tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 0
       containers:
@@ -377,6 +378,10 @@ func TestCreatorStamp(t *testing.T) {
 kind: Pod
 metadata: {name: cr-planted, annotations: {%s: alice}}
 spec:
+  # Otherwise a Sandbox pod as boxe-sandbox-pod requires, so that only
+  # boxe-creator-pod refuses it.
+  runtimeClassName: kata-qemu
+  automountServiceAccountToken: false
   containers: [{name: main, image: python:3.13-alpine, resources: {limits: {memory: 64Mi}}}]
 `, crKey)
 		out, err := crAs(crAdmin, pod, "create", "-f", "-", "--dry-run=server")

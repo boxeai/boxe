@@ -201,7 +201,7 @@ type worldOpts struct {
 
 func settingsCM(data map[string]string) *corev1.ConfigMap {
 	if data == nil {
-		data = map[string]string{"trustDomain": testTD, "ingressDomain": "sandboxes.internal", "ingressAudience": "boxe-ingress", "credentialProviders": "[]"}
+		data = map[string]string{"trustDomain": testTD, "ingressDomain": "sandboxes.internal", "ingressAudience": "boxe-ingress", "sandboxRuntimeClasses": "kata-qemu", "credentialProviders": "[]"}
 	}
 	return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "boxe-system", Name: "boxe-install"}, Data: data}
 }

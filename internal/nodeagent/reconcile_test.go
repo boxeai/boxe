@@ -14,6 +14,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 
 	"github.com/samueltorres/boxe/internal/enforce"
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
@@ -135,6 +136,7 @@ func (w *world) sandbox(ns, name, uid, ip, iface string, index int, owners ...me
 	return w.pod(ns, name, uid, ip, iface, index, func(p *corev1.Pod) {
 		p.OwnerReferences = []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox",
 			Name: name, UID: sbxUID, Controller: &yes}}
+		p.Spec.RuntimeClassName = ptr.To("kata-qemu")
 		if len(owners) > 0 {
 			p.Labels = map[string]string{sandboxbinding.LabelWarmPoolSandbox: "x"}
 		}
@@ -158,7 +160,7 @@ func newRig(w *world, table *fakeTable) *rig {
 	g := &rig{table: table, health: &fakeHealth{}, lis: &fakeListeners{}, now: time.Unix(1000, 0)}
 	g.Reconciler = &Reconciler{
 		Config: Config{NodeName: "boxe-worker", TrustDomain: "boxe.local",
-			ExemptNamespaces: []string{"kube-system"}},
+			ExemptNamespaces: []string{"kube-system"}, SandboxRuntimeClasses: []string{"kata-qemu"}},
 		Table: table, Resolver: w.res, Health: g.health, Listeners: g.lis, Source: w.src,
 		Uplinks: func() ([]string, error) { return []string{"eth0"}, nil },
 		Ports:   NewAllocator(PortRange{Min: 20000, Max: 20099}, func() time.Time { return g.now }),
@@ -222,6 +224,48 @@ func TestClassification(t *testing.T) {
 	// Nothing changed: no transaction.
 	if res := mustReconcile(t, g); res.Changed || g.table.applies != 1 {
 		t.Fatalf("idempotence: %+v applies=%d", res, g.table.applies)
+	}
+}
+
+// TestRuntimeClassNotAllowed (P5.10): a Direct Sandbox pod under no
+// RuntimeClass (runc) or one outside the install's set is not registered,
+// so the standing drop applies and no Tunnel or certificate is asked for;
+// the refusal is logged once per pod with its reason. A pod whose
+// RuntimeClass is allowed is registered beside it, and with an empty set
+// none is.
+func TestRuntimeClassNotAllowed(t *testing.T) {
+	w := newWorld()
+	w.sandbox("team", "vm", "vm", "10.244.1.10", "vethvm", 10)
+	w.sandbox("team", "runc", "runc", "10.244.1.11", "vethrunc", 11).Spec.RuntimeClassName = nil
+	w.sandbox("team", "other", "other", "10.244.1.12", "vethother", 12).Spec.RuntimeClassName = ptr.To("gvisor")
+	g := newRig(w, &fakeTable{})
+	var logs strings.Builder
+	g.Log = slog.New(slog.NewTextHandler(&logs, nil))
+
+	mustReconcile(t, g)
+	if got := sandboxesOf(g.table.state()); got != "vethvm=vm@10.244.1.10:20000/20001" {
+		t.Fatalf("sandboxes %s, want only the VM", got)
+	}
+	if !slices.Equal(g.lis.log, []string{"add vm vethvm 20000/20001"}) {
+		t.Fatalf("listeners %v", g.lis.log)
+	}
+	mustReconcile(t, g)
+	for _, pod := range []string{"team/runc", "team/other"} {
+		if n := strings.Count(logs.String(), "pod="+pod+" "); n != 1 {
+			t.Errorf("%s: refusal logged %d times, want once:\n%s", pod, n, logs.String())
+		}
+	}
+	if !strings.Contains(logs.String(), "reason="+ReasonRuntimeClassNotAllowed) || !strings.Contains(logs.String(), "runtimeClass=gvisor") {
+		t.Errorf("log lacks the reason or the RuntimeClass:\n%s", logs.String())
+	}
+
+	w2 := newWorld()
+	w2.sandbox("team", "vm", "vm", "10.244.1.10", "vethvm", 10)
+	g2 := newRig(w2, &fakeTable{})
+	g2.SandboxRuntimeClasses = nil
+	mustReconcile(t, g2)
+	if got := sandboxesOf(g2.table.state()); got != "" {
+		t.Errorf("empty allowed set registered %s", got)
 	}
 }
 

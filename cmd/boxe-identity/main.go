@@ -62,6 +62,7 @@ import (
 	identityv1 "github.com/samueltorres/boxe/api/proto/boxe/identity/v1"
 	"github.com/samueltorres/boxe/internal/decisionlog"
 	"github.com/samueltorres/boxe/internal/identity"
+	"github.com/samueltorres/boxe/internal/installsettings"
 	"github.com/samueltorres/boxe/internal/localca"
 	"github.com/samueltorres/boxe/internal/sandboxtoken"
 	"github.com/samueltorres/boxe/internal/spiffeid"
@@ -178,6 +179,7 @@ func runServer(ctx context.Context, args []string) error {
 	var c common
 	c.register(fs)
 	trustDomain := fs.String("trust-domain", "boxe.local", "SPIFFE trust domain")
+	runtimeClasses := fs.String("sandbox-runtime-classes", "", "the install's sandboxRuntimeClasses (comma-separated, required): a Sandbox pod under any other RuntimeClass is refused a certificate")
 	listen := fs.String("listen", ":9443", "gRPC listen address")
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
 	metricsListen := fs.String("metrics-listen", ":9091", "plain HTTP /metrics listen address (empty: none)")
@@ -188,12 +190,20 @@ func runServer(ctx context.Context, args []string) error {
 	issuer := fs.String("issuer", "https://boxe-identity-issuer."+c.namespace+".svc", "Sandbox Token issuer URL, https://<host>[:port]: the iss claim, and where the discovery document is served")
 	issuerListen := fs.String("issuer-listen", ":8443", "HTTPS listen address of the issuer (discovery document and JWKS)")
 	issuerNames := fs.String("issuer-dns-names", "", "comma-separated DNS names of the issuer serving certificate; empty means the issuer's host and boxe-identity-issuer.<namespace>.svc[.cluster.local]")
+	// Test only (P5.2): the failure-mode suite needs a Sandbox Certificate
+	// to expire while boxe-identity is down. It can only shorten the
+	// profile's hour, never lengthen it.
+	certLifetime := fs.Duration("sandbox-certificate-lifetime", identity.Lifetime, "lifetime of issued Sandbox Certificates; for tests only, 1m to 60m (the contract's lifetime is 60m)")
 	_ = fs.Parse(args)
 	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
 		return err
 	}
 	if err := sandboxtoken.ValidateIssuer(*issuer); err != nil {
 		return err
+	}
+	allowedRC, err := installsettings.ParseRuntimeClasses(*runtimeClasses)
+	if err != nil {
+		return fmt.Errorf("--sandbox-runtime-classes: %w", err)
 	}
 	dnsNames, err := servingNames(*issuer, *issuerNames, c.namespace)
 	if err != nil {
@@ -243,9 +253,15 @@ func runServer(ctx context.Context, args []string) error {
 	go tokenHealth.Run(ctx, *healthInterval)
 	decisionlog.Serve(ctx, *metricsListen, reg, slog.Default())
 
-	srv, err := identity.NewServer(*trustDomain, c.namespace, cs, mc, pools)
+	srv, err := identity.NewServer(*trustDomain, c.namespace, cs, mc, pools, allowedRC)
 	if err != nil {
 		return err
+	}
+	if err := srv.SetLifetime(*certLifetime); err != nil {
+		return err
+	}
+	if *certLifetime != identity.Lifetime {
+		slog.Warn("Sandbox Certificates are issued with a shortened test lifetime", "lifetime", certLifetime.String())
 	}
 	if err := srv.EnableTokens(*issuer, tokenKeys); err != nil {
 		return err
@@ -308,7 +324,7 @@ func runServer(ctx context.Context, args []string) error {
 	}()
 
 	slog.Info("boxe-identity serving", "version", version.Version, "listen", *listen, "secret", c.namespace+"/"+c.secret, "trust_domain", *trustDomain,
-		"issuer", *issuer, "issuer_listen", *issuerListen, "issuer_dns_names", dnsNames, "metrics_listen", *metricsListen)
+		"issuer", *issuer, "issuer_listen", *issuerListen, "issuer_dns_names", dnsNames, "metrics_listen", *metricsListen, "sandbox_runtime_classes", allowedRC)
 	return gs.Serve(lis)
 }
 

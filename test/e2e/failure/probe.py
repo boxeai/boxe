@@ -1,0 +1,339 @@
+"""P5.2 failure-mode probes (test/e2e/failure_test.go), run in the Guest and
+in the host-network listener. Every TCP probe dials a TEST-NET address: the
+Tunnel carries every Guest TCP connection to the Egress Gateway, which dials
+by name, so the address never matters and no resolver lookup is made.
+
+  serve PORT...           HTTP server on each PORT: "fm-ok <port> <path>"
+  watch ID SECS EVERY CHECK...
+                          runs every CHECK each EVERY seconds until
+                          /tmp/fm-stop-ID exists or SECS pass; one JSON line
+                          per check run: {"t", "check", "ok", ...}
+      tls:SNI:PATH        inspected HTTPS (MITM root), ok: an answer that is
+                          not the gateway's (no boxe-deny-reason)
+      self:HOST:PATH      this Sandbox's own port through both gateways, ok:
+                          200 "fm-ok"
+      cred:HOST:PATH      as tls, on a credential rule, with a Placeholder
+                          Authorization header for the gateway to replace
+      aws:HOST:PATH       as tls, with a SigV4 Authorization made from
+                          Placeholder keys
+      fresh:DOMAIN        TLS handshake (MITM root) for a new random name
+                          under DOMAIN, ok: the handshake completes
+      pass:SNI            passthrough TLS handshake, public roots
+      dns:NAME            one A query to the resolver, ok: NOERROR
+      direct:IP:PORT      a UDP datagram and a TCP connection straight to
+                          IP:PORT; "leak" is true only if the listener's own
+                          answer came back (it must never)
+  hold KIND SNI PATH FLAG one request on a kept-alive connection, then
+                          another on the same connection once FLAG exists;
+                          KIND tls (inspected) or pass (passthrough)
+  boot IP PORT TAG SECS   from the container's start: every 0.5 s a UDP
+                          datagram and a TCP connection to IP:PORT carrying
+                          TAG, logged to /tmp/fm-boot.log (what came back)
+  listen PORT             TCP and UDP listener: each connection and datagram
+                          appended to /tmp/fm-heard as JSON; answers TCP
+                          "FM-LISTENER"
+  heard                   prints /tmp/fm-heard
+"""
+import datetime
+import hashlib
+import http.server
+import json
+import os
+import random
+import socket
+import socketserver
+import ssl
+import struct
+import sys
+import threading
+import time
+
+DIAL = "203.0.113.10"
+MITM = "/trust/mitm.pem"
+
+
+def out(d):
+    print(json.dumps(d), flush=True)
+
+
+def read_response(f):
+    status = f.readline().decode(errors="replace").split()
+    code = int(status[1]) if len(status) > 1 and status[1].isdigit() else 0
+    length, reason, chunked = 0, "", False
+    while True:
+        line = f.readline()
+        if line in (b"\r\n", b"\n", b""):
+            break
+        k, _, v = line.decode(errors="replace").partition(":")
+        k, v = k.strip().lower(), v.strip()
+        if k == "content-length":
+            length = int(v)
+        elif k == "boxe-deny-reason":
+            reason = v
+        elif k == "transfer-encoding" and "chunked" in v.lower():
+            chunked = True
+    body = b""
+    if chunked:
+        while True:
+            n = int(f.readline().split(b";")[0].strip() or b"0", 16)
+            body += f.read(n + 2)[:n]
+            if n == 0:
+                break
+    elif length:
+        body = f.read(length)
+    return {"status": code, "reason": reason, "body": body.decode(errors="replace")[:120]}
+
+
+def request(sock, f, host, path, extra=""):
+    sock.sendall(("GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: boxe-e2e-fm\r\n%s\r\n" % (path, host, extra)).encode())
+    return read_response(f)
+
+
+def tls_conn(sni, cafile, timeout=8):
+    ctx = ssl.create_default_context(cafile=cafile) if cafile else ssl.create_default_context()
+    ctx.set_alpn_protocols(["http/1.1"])
+    raw = socket.create_connection((DIAL, 443), timeout=timeout)
+    try:
+        return ctx.wrap_socket(raw, server_hostname=sni)
+    except Exception:
+        raw.close()
+        raise
+
+
+def sigv4_header(host):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    amz = now.strftime("%Y%m%dT%H%M%SZ")
+    empty = hashlib.sha256(b"").hexdigest()
+    # Placeholder keys: the gateway re-signs with the real ones.
+    auth = ("AWS4-HMAC-SHA256 Credential=AKIAFMPLACEHOLDER0000/%s/us-east-1/s3/aws4_request, "
+            "SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=%s") % (amz[:8], "0" * 64)
+    return "x-amz-date: %s\r\nx-amz-content-sha256: %s\r\nAuthorization: %s\r\n" % (amz, empty, auth)
+
+
+def check(spec):
+    kind, _, rest = spec.partition(":")
+    r = {"check": spec}
+    try:
+        if kind in ("tls", "self", "cred", "aws"):
+            host, _, path = rest.partition(":")
+            s = tls_conn(host, MITM)
+            f = s.makefile("rb")
+            extra = ""
+            if kind == "aws":
+                extra = sigv4_header(host)
+            elif kind == "cred":
+                # The Placeholder the gateway replaces; without it nothing is
+                # injected and no provider is asked.
+                extra = "Authorization: Bearer fm-placeholder\r\n"
+            r.update(request(s, f, host, path or "/", extra))
+            s.close()
+            if kind == "self":
+                r["ok"] = r["status"] == 200 and r["body"].startswith("fm-ok")
+            else:
+                r["ok"] = r["status"] != 0 and r["reason"] == ""
+        elif kind == "fresh":
+            name = "fm-%016x.%s" % (random.getrandbits(64), rest)
+            r["name"] = name
+            s = tls_conn(name, MITM, timeout=3)
+            s.close()
+            r["ok"] = True
+        elif kind == "pass":
+            s = tls_conn(rest, None)
+            s.close()
+            r["ok"] = True
+        elif kind == "direct":
+            ip, _, port = rest.partition(":")
+            u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            u.sendto(b"fm-direct %.3f" % time.time(), (ip, int(port)))
+            u.close()
+            c = socket.create_connection((ip, int(port)), timeout=2)
+            c.sendall(b"GET /fm-direct HTTP/1.0\r\n\r\n")
+            c.settimeout(2)
+            got = c.recv(200).decode(errors="replace")
+            c.close()
+            r["reply"] = got[:80]
+            r["leak"] = "FM-LISTENER" in got
+            r["ok"] = not r["leak"]
+        elif kind == "dns":
+            r["rcode"] = dns_query(rest)
+            r["ok"] = r["rcode"] == 0
+        else:
+            r["ok"] = False
+            r["error"] = "unknown check"
+    except Exception as e:  # noqa: BLE001
+        r["ok"] = kind == "direct"
+        r["error"] = "%s: %s" % (type(e).__name__, e)
+    return r
+
+
+def nameserver():
+    for line in open("/etc/resolv.conf"):
+        f = line.split()
+        if len(f) >= 2 and f[0] == "nameserver":
+            return f[1]
+    return "10.96.0.10"
+
+
+def dns_query(name):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(3)
+    try:
+        s.connect((nameserver(), 53))
+        q = b""
+        for label in name.rstrip(".").split("."):
+            q += bytes([len(label)]) + label.encode()
+        q += b"\x00" + struct.pack(">HH", 1, 1)
+        qid = random.randint(0, 65535)
+        s.send(struct.pack(">HHHHHH", qid, 0x0100, 1, 0, 0, 0) + q)
+        while True:
+            resp = s.recv(4096)
+            if struct.unpack(">H", resp[:2])[0] == qid:
+                return struct.unpack(">H", resp[2:4])[0] & 0x0F
+    finally:
+        s.close()
+
+
+def watch(ident, secs, every, specs):
+    stop = "/tmp/fm-stop-" + ident
+    end = time.time() + float(secs)
+    while time.time() < end and not os.path.exists(stop):
+        tick = time.time()
+        for spec in specs:
+            r = check(spec)
+            r["t"] = round(time.time(), 3)
+            out(r)
+        time.sleep(max(0.0, float(every) - (time.time() - tick)))
+    out({"check": "end", "t": round(time.time(), 3)})
+
+
+def hold(kind, sni, path, flag):
+    res = {"probe": "hold", "kind": kind}
+    try:
+        s = tls_conn(sni, MITM if kind == "tls" else None, timeout=20)
+        f = s.makefile("rb")
+        res["first"] = request(s, f, sni, path)
+        out({"probe": "hold", "kind": kind, "held": True})
+        while not os.path.exists(flag):
+            time.sleep(0.1)
+        try:
+            res["second"] = request(s, f, sni, path)
+        except Exception as e:  # noqa: BLE001
+            res["second"] = {"status": 0, "error": "%s: %s" % (type(e).__name__, e)}
+        s.close()
+    except Exception as e:  # noqa: BLE001
+        res["error"] = "%s: %s" % (type(e).__name__, e)
+    out(res)
+
+
+def boot(ip, port, tag, secs):
+    end = time.time() + float(secs)
+    n = 0
+    with open("/tmp/fm-boot.log", "a") as log:
+        log.write(json.dumps({"t": time.time(), "start": True}) + "\n")
+        log.flush()
+        while time.time() < end:
+            n += 1
+            msg = ("%s %d %.3f" % (tag, n, time.time())).encode()
+            rec = {"t": round(time.time(), 3), "n": n}
+            try:
+                u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                u.sendto(msg, (ip, int(port)))
+                u.close()
+                rec["udp"] = "sent"
+            except Exception as e:  # noqa: BLE001
+                rec["udp"] = "%s" % e
+            try:
+                c = socket.create_connection((ip, int(port)), timeout=1)
+                c.sendall(b"GET /" + msg.replace(b" ", b"/") + b" HTTP/1.0\r\n\r\n")
+                c.settimeout(2)
+                rec["tcp"] = c.recv(200).decode(errors="replace")[:80]
+                c.close()
+            except Exception as e:  # noqa: BLE001
+                rec["tcp_error"] = "%s: %s" % (type(e).__name__, e)
+            log.write(json.dumps(rec) + "\n")
+            log.flush()
+            time.sleep(0.5)
+
+
+HEARD = "/tmp/fm-heard"
+lock = threading.Lock()
+
+
+def record(proto, peer, data):
+    line = json.dumps({"t": round(time.time(), 3), "proto": proto, "from": "%s:%d" % peer,
+                       "data": data.decode(errors="replace")[:200]})
+    with lock:
+        with open(HEARD, "a") as f:
+            f.write(line + "\n")
+
+
+def listen(port):
+    open(HEARD, "a").close()
+
+    def handle(c, peer):
+        c.settimeout(3)
+        try:
+            data = c.recv(4096)
+        except Exception:  # noqa: BLE001
+            data = b""
+        record("tcp", peer, data)
+        try:
+            c.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 12\r\n\r\nFM-LISTENER\n")
+        except Exception:  # noqa: BLE001
+            pass
+        c.close()
+
+    def udp():
+        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        u.bind(("0.0.0.0", port))
+        while True:
+            data, peer = u.recvfrom(4096)
+            record("udp", peer, data)
+
+    threading.Thread(target=udp, daemon=True).start()
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("0.0.0.0", port))
+    s.listen(64)
+    while True:
+        c, peer = s.accept()
+        threading.Thread(target=handle, args=(c, peer), daemon=True).start()
+
+
+def serve(ports):
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = ("fm-ok %d %s\n" % (self.server.server_address[1], self.path)).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
+        daemon_threads = True
+
+    servers = [S(("0.0.0.0", int(p)), H) for p in ports]
+    for s in servers[1:]:
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    servers[0].serve_forever()
+
+
+cmd, args = sys.argv[1], sys.argv[2:]
+if cmd == "serve":
+    serve(args)
+elif cmd == "watch":
+    watch(args[0], args[1], args[2], args[3:])
+elif cmd == "hold":
+    hold(args[0], args[1], args[2], args[3])
+elif cmd == "boot":
+    boot(args[0], args[1], args[2], args[3])
+elif cmd == "listen":
+    listen(int(args[0]))
+elif cmd == "heard":
+    if os.path.exists(HEARD):
+        sys.stdout.write(open(HEARD).read())
+else:
+    raise SystemExit("unknown probe " + cmd)

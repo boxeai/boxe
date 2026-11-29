@@ -34,6 +34,11 @@ MUTATIONS=(
   "dns-coverage|internal/dnsrelay/relay.go|./internal/dnsrelay|^Test|the DNS relay's coverage decision: every name is answered"
   "ingress-default-deny|internal/ingresspolicy/ingresspolicy.go|./internal/ingresspolicy|^Test|ingress default deny: a Sandbox no IngressPolicy selects admits every Caller"
   "trace-connect|internal/policy/route.go|./internal/policy|^TestCredentialSlotRefusesTraceAndConnect$|D59: TRACE and CONNECT refused on a credential slot even with routes omitted"
+  "pod-runtime-class|deploy/boxe/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|P5.10: admission's allowed-RuntimeClass rule on Sandbox pods"
+  "pod-token|deploy/boxe/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|P5.10: admission's automountServiceAccountToken: false rule on Sandbox pods"
+  "pod-probes|deploy/boxe/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|P5.10: admission's exec-only probe rule on Sandbox pods"
+  "node-runtime-class|internal/nodeagent/reconcile.go|./internal/nodeagent|^TestRuntimeClassNotAllowed$|P5.10: boxe-node's refusal to register a Sandbox pod off the allowed RuntimeClasses"
+  "identity-runtime-class|internal/identity/server.go|./internal/identity|^TestChecks$|P5.10: boxe-identity's refusal to certify a Sandbox pod off the allowed RuntimeClasses"
 )
 
 # old and new text of each mutation (literal; old must occur exactly once).
@@ -76,6 +81,21 @@ old_new() {
     NEW=$'\treturn Decision{Allowed: true, Reason: ReasonAllowed, Rule: &RuleRef{}}\n}' ;;
   trace-connect)
     OLD=$'\tif s.alts[0].cred != nil && neverCredentialed(r.Method) {'
+    NEW=$'\tif false {' ;;
+  pod-runtime-class)
+    OLD=$'  - expression: variables.runtimeClass != \'\' && variables.runtimeClass in variables.allowed\n'
+    NEW=$'  - expression: "true"\n' ;;
+  pod-token)
+    OLD=$'  - expression: object.spec.?automountServiceAccountToken.orValue(true) == false\n'
+    NEW=$'  - expression: "true"\n' ;;
+  pod-probes)
+    OLD=$'  - expression: size(variables.badProbes) == 0\n'
+    NEW=$'  - expression: "true"\n' ;;
+  node-runtime-class)
+    OLD=$'\t\tcase b.State.HasIdentity() && !sandboxpod.RuntimeClassAllowed(pod, r.SandboxRuntimeClasses):'
+    NEW=$'\t\tcase false:' ;;
+  identity-runtime-class)
+    OLD=$'\tif !sandboxpod.RuntimeClassAllowed(pod, s.runtimeClasses) {'
     NEW=$'\tif false {' ;;
   *) echo "unknown mutation $1" >&2; return 1 ;;
   esac

@@ -1,5 +1,6 @@
-# A Sandbox whose pod asks for a component certificate. boxe-podcert must deny
-# the request (reason SandboxPod), so the pod never starts.
+# A Sandbox whose pod asks for a component certificate. Admission
+# (boxe-sandbox-pod, P5.10) refuses the pod, so it is never created; under
+# that, boxe-podcert would deny the request (reason SandboxPod).
 apiVersion: agents.x-k8s.io/v1beta1
 kind: Sandbox
 metadata: {name: wants-component-cert, namespace: boxe-p14-test}
@@ -7,6 +8,7 @@ spec:
   podTemplate:
     spec:
       runtimeClassName: kata-qemu
+      automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/hostname: boxe-worker2}
       tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
       containers:

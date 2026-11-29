@@ -86,7 +86,7 @@ func TestPublishedSettings(t *testing.T) {
 	if cm.Immutable == nil || !*cm.Immutable {
 		t.Error("the ConfigMap is not immutable: an edit would reach only the pods that restart")
 	}
-	if s.TrustDomain != "boxe.local" || s.IngressDomain != policy.DefaultIngressDomain || s.IngressAudience != policy.DefaultIngressAudience {
+	if s.TrustDomain != "boxe.local" || s.IngressDomain != policy.DefaultIngressDomain || s.IngressAudience != policy.DefaultIngressAudience || s.SandboxRuntimeClasses != "kata-qemu" {
 		t.Errorf("settings %+v, want this build's defaults", s)
 	}
 	// The registry holds the bundled providers, each pinned to its own
@@ -159,10 +159,11 @@ func TestSettingsReadableByAnyone(t *testing.T) {
 // settingFlags are the flags that take a published setting, and the
 // environment variable each must be given from.
 var settingFlags = map[string]string{
-	"trust-domain":     EnvTrustDomain,
-	"ingress-domain":   EnvIngressDomain,
-	"ingress-audience": EnvIngressAudience,
-	"token-audience":   EnvIngressAudience,
+	"trust-domain":            EnvTrustDomain,
+	"ingress-domain":          EnvIngressDomain,
+	"ingress-audience":        EnvIngressAudience,
+	"token-audience":          EnvIngressAudience,
+	"sandbox-runtime-classes": EnvSandboxRuntimeClasses,
 	// P5.9: the provider registry, read by the gateway.
 	"credential-providers": EnvCredentialProviders,
 }
@@ -178,9 +179,9 @@ var required = map[string][]string{
 	"boxe/boxe-certminter:dev run":        {"trust-domain"},
 	"boxe/boxe-credprovider-aws:dev run":  {"trust-domain"},
 	"boxe/boxe-credprovider-k8s:dev run":  {"trust-domain"},
-	"boxe/boxe-identity:dev run":          {"trust-domain"},
+	"boxe/boxe-identity:dev run":          {"trust-domain", "sandbox-runtime-classes"},
 	"boxe/boxe-podcert:dev run":           {"trust-domain"},
-	"boxe/boxe-node:dev ":                 {"trust-domain", "ingress-domain", "ingress-audience"},
+	"boxe/boxe-node:dev ":                 {"trust-domain", "ingress-domain", "ingress-audience", "sandbox-runtime-classes"},
 	"boxe/boxe-ingress-extproc:dev init":  {"ingress-domain"},
 	"boxe/boxe-ingress-extproc:dev run":   {"trust-domain", "ingress-domain", "token-audience"},
 	"boxe/boxe-ingress-extproc:dev certs": {"trust-domain", "ingress-domain"},

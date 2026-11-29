@@ -27,13 +27,14 @@ System pods that run on sandbox nodes must be in a namespace boxe-node exempts. 
 
 ## 1. The namespace and the install settings
 
-The install's settings are four values in one immutable ConfigMap, `boxe-system/boxe-install`, in [`deploy/boxe/namespace.yaml`](../deploy/boxe/namespace.yaml):
+The install's settings are five values in one immutable ConfigMap, `boxe-system/boxe-install`, in [`deploy/boxe/namespace.yaml`](../deploy/boxe/namespace.yaml):
 
 ```yaml
 data:
   trustDomain: boxe.local              # SPIFFE trust domain of every component and Sandbox
   ingressDomain: sandboxes.internal    # Sandboxes are https://<port>-<sandbox>.<namespace>.<ingressDomain>/
   ingressAudience: boxe-ingress        # audience of the Sandbox Tokens boxe-egress attaches for boxe-ingress
+  sandboxRuntimeClasses: kata-qemu     # the RuntimeClasses a Sandbox pod may run under, comma-separated
   credentialProviders: |               # the Credential Provider registry (D90): URI host -> address, SPIFFE ID, RPCs
     - {name: k8s.boxe.dev, address: boxe-credprovider-k8s.boxe-system.svc:9443,
        spiffeId: spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-k8s, rpcs: [FetchSecret, FetchAWSCredentials]}
@@ -48,6 +49,7 @@ These are the values to choose before installing. Every component reads them as 
 - **Trust domain.** If you choose anything other than `boxe.local`, also change the three literal SPIFFE IDs in the Envoy configurations, which cannot read environment variables: `deploy/boxe/boxe-egress.yaml` (one, `.../sa/boxe-egress`) and `deploy/boxe/boxe-ingress.yaml` (two, `.../sa/boxe-node` and `.../sa/boxe-ingress`). `go test ./internal/installsettings/ -run TestEnvoyTrustDomain` fails until they agree. Find them with `grep -n 'spiffe://' deploy/boxe/boxe-egress.yaml deploy/boxe/boxe-ingress.yaml | grep matcher`.
 - **Ingress domain.** It must be a domain you control the DNS of ([DNS](#dns-for-the-ingress-domain)). Policies name hostnames under it (`*.research.sandboxes.internal` in the examples). `boxectl test` and `boxectl lint` decide with the default `sandboxes.internal` and have no flag for another domain, so example policies for another domain cannot be tested offline yet.
 - **Audience.** Policies with a `sandboxToken` credential must name exactly this audience.
+- **Sandbox RuntimeClasses.** The Kata RuntimeClasses Sandboxes may use, comma-separated with no spaces (`kata-qemu` on kind; your Cloud Hypervisor class on EKS). The admission policy `boxe-sandbox-pod` reads this ConfigMap as its parameter and refuses any Sandbox pod on another RuntimeClass, with a service account token, with a non-exec probe or hook, in a host namespace or with a hostPath volume ([contract](contracts/sandbox-pod-admission.md)); boxe-node and boxe-identity refuse to register or certify one on another RuntimeClass. While this ConfigMap does not exist the policy refuses **every** pod in the cluster, so recreate it at once when you replace it (`kubectl create --dry-run=client -f deploy/boxe/namespace.yaml -l app.kubernetes.io/part-of=boxe -o yaml | kubectl replace --force -f -` deletes and creates it, and only it: `replace` has no selector, so the ConfigMap is picked out first, and a bare `replace --force` of the file would delete the namespace), and delete the `boxe-sandbox-pod` binding before you delete the ConfigMap for good. After replacing it, a kubelet that still runs a pod referencing the old ConfigMap keeps the old copy cached and hands it to new pods on that node (`couldn't find key sandboxRuntimeClasses`): delete, rather than roll, the pods that read it, or restart the kubelets.
 
 Then:
 

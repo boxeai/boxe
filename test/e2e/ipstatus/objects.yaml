@@ -51,6 +51,7 @@ spec:
       labels: {boxe.dev/profile: ips-e2e}
     spec:
       runtimeClassName: kata-qemu
+      automountServiceAccountToken: false
       nodeSelector: {boxe.dev/ips-e2e-never: "true"}
       terminationGracePeriodSeconds: 0
       containers:

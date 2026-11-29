@@ -52,6 +52,7 @@ type options struct {
 	ingressGatewayID  string
 	ingressDomain     string
 	ingressAudience   string
+	runtimeClasses    string
 }
 
 func parseFlags(getenv func(string) string) options {
@@ -89,6 +90,7 @@ func parseFlags(getenv func(string) string) options {
 	// covers it.
 	flag.StringVar(&o.ingressDomain, "ingress-domain", policy.DefaultIngressDomain, "the install's ingress domain, reserved for sandboxToken rules (equal to boxe-egress's)")
 	flag.StringVar(&o.ingressAudience, "ingress-audience", policy.DefaultIngressAudience, "the only audience a sandboxToken rule may name (equal to boxe-egress's)")
+	flag.StringVar(&o.runtimeClasses, "sandbox-runtime-classes", "", "the install's sandboxRuntimeClasses (comma-separated, required): a Sandbox pod under any other RuntimeClass is not registered, so the standing drop applies")
 	flag.Parse()
 	return o
 }
