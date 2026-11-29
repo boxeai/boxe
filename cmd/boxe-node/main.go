@@ -6,7 +6,9 @@
 // EgressPolicies and runs each Sandbox's DNS relay against its effective
 // policy (P1.8); and it runs each Sandbox's Tunnel, which holds the
 // Sandbox's certificate from boxe-identity and carries every TCP connection
-// to the egress gateway as an mTLS HTTP/2 CONNECT (P1.7). Ingress delivery
+// to the egress gateway as an mTLS HTTP/2 CONNECT (P1.7); each installed
+// certificate is recorded as an Event for boxectl sandbox
+// (internal/certrecord, P5.5). Ingress delivery
 // (P4.3) listens on the node's address for the Ingress Gateway only and
 // delivers each of its CONNECT streams to a named Sandbox's port, from a
 // socket carrying the ingress-delivery mark.

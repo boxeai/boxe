@@ -54,6 +54,10 @@ Usage:
   boxectl explain  -f <policies>... [-n <namespace>] [-l k=v,...] [--as-enforce] TLS <host>[:<port>]
   boxectl lint     -f <policies>... [--fail-on error|warning|info|never] [--list]
   boxectl version
+  boxectl sandbox  create|get|list|delete|shell|exec|templates ...  (boxectl sandbox help)
+
+Only the sandbox commands use a cluster, through your own kubeconfig; the
+others never read one.
 
 -f names a file of YAML or JSON documents, a directory (searched recursively),
 or - for stdin, and may be repeated. -n is the namespace of manifests that
@@ -68,6 +72,9 @@ type Env struct {
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 	Version        string
+	// Sandbox runs "boxectl sandbox" with the arguments after it and returns
+	// its exit code (internal/sandboxcli). Only it may reach a cluster.
+	Sandbox func(args []string) int
 }
 
 // Run runs boxectl with args, the command line after the program name, and
@@ -85,6 +92,12 @@ func Run(args []string, env Env) int {
 		err = runExplain(rest, env)
 	case "lint":
 		err = runLint(rest, env)
+	case "sandbox":
+		if env.Sandbox == nil {
+			fmt.Fprintln(env.Stderr, "boxectl: the sandbox commands are not built in")
+			return ExitUsage
+		}
+		return env.Sandbox(rest)
 	case "version":
 		fmt.Fprintf(env.Stdout, "%s (EgressPolicy %s, schema revision %d)\n", env.Version, v1alpha1.GroupVersion, v1alpha1.SchemaRevision)
 	case "help", "-h", "-help", "--help":

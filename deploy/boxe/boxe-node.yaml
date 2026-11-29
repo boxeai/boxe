@@ -59,6 +59,45 @@ rules:
 - apiGroups: [""]
   resources: [nodes]
   verbs: [get, patch]
+# The certificate record (internal/certrecord): one Event per installed
+# Sandbox Certificate, read by boxectl sandbox. Create only.
+- apiGroups: [events.k8s.io]
+  resources: [events]
+  verbs: [create]
+---
+# Only boxe-node, on its own node, may write Events reported as
+# boxe.dev/boxe-node, and only create them: boxectl trusts such an Event as
+# the record that the node holds a Sandbox Certificate for the pod it
+# regards. Requests to core/v1 events are matched too (matchPolicy
+# Equivalent). The record is a report; nothing enforces on it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: boxe-node-certificate-events}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Equivalent
+    resourceRules:
+    - {apiGroups: [events.k8s.io], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [events]}
+  matchConditions:
+  - name: reported-as-boxe-node
+    expression: >-
+      object.?reportingController.orValue('') == 'boxe.dev/boxe-node' ||
+      (request.operation == 'UPDATE' && oldObject.?reportingController.orValue('') == 'boxe.dev/boxe-node')
+  validations:
+  - expression: >-
+      request.operation == 'CREATE' &&
+      request.userInfo.username == 'system:serviceaccount:boxe-system:boxe-node' &&
+      has(request.userInfo.extra) && 'authentication.kubernetes.io/node-name' in request.userInfo.extra &&
+      request.userInfo.extra['authentication.kubernetes.io/node-name'] == [object.?reportingInstance.orValue('')]
+    message: only boxe-node may write Events reported as boxe.dev/boxe-node, naming its own node, and only create them
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: boxe-node-certificate-events}
+spec:
+  policyName: boxe-node-certificate-events
+  validationActions: [Deny]
 ---
 # boxe-node may change only the not-enforcing taint, and only on its own
 # node: the node its pod-bound service account token names

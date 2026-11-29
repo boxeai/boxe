@@ -14,8 +14,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 
 	identityv1 "github.com/samueltorres/boxe/api/proto/boxe/identity/v1"
+	"github.com/samueltorres/boxe/internal/certrecord"
 	"github.com/samueltorres/boxe/internal/spiffeid"
 	"github.com/samueltorres/boxe/internal/tlsconfig"
 	"github.com/samueltorres/boxe/internal/tunnel"
@@ -25,7 +28,7 @@ import (
 // bundles are loaded in the background: until they are, every certificate
 // request fails as UNAVAILABLE and is retried, so every Tunnel listener
 // resets its connections (fail closed) while confinement runs regardless.
-func startTunnel(ctx context.Context, o options, log *slog.Logger) (*tunnel.Tunnel, *identityClient, error) {
+func startTunnel(ctx context.Context, o options, cs kubernetes.Interface, log *slog.Logger) (*tunnel.Tunnel, *identityClient, error) {
 	identityID, err := spiffeid.Component(o.trustDomain, o.installNamespace, "boxe-identity")
 	if err != nil {
 		return nil, nil, err
@@ -52,7 +55,39 @@ func startTunnel(ctx context.Context, o options, log *slog.Logger) (*tunnel.Tunn
 		SandboxRoots: ic.sandboxRoots,
 		Issuer:       ic,
 		Log:          log.With("component", "tunnel"),
+		OnIssued:     recordIssued(ctx, cs, log.With("component", "certrecord")),
 	}), ic, nil
+}
+
+// recordIssued returns the Tunnel's OnIssued hook: it writes the
+// certificate record (internal/certrecord) for boxectl from one goroutine,
+// dropping records when the API server falls behind rather than delaying a
+// Tunnel. The record is a report; nothing enforces on it.
+func recordIssued(ctx context.Context, cs kubernetes.Interface, log *slog.Logger) func(tunnel.Issued) {
+	queue := make(chan certrecord.Issued, 256)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case r := <-queue:
+				wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				if err := certrecord.Write(wctx, cs, r, time.Now()); err != nil {
+					log.Warn("certificate record not written", "pod", r.Namespace+"/"+r.PodName, "serial", r.Serial, "err", err)
+				}
+				cancel()
+			}
+		}
+	}()
+	return func(i tunnel.Issued) {
+		r := certrecord.Issued{Namespace: i.Namespace, PodName: i.PodName, PodUID: types.UID(i.PodUID),
+			NodeName: i.NodeName, SPIFFEID: i.SPIFFEID, Serial: i.Serial, NotAfter: i.NotAfter}
+		select {
+		case queue <- r:
+		default:
+			log.Warn("certificate record dropped: queue full", "pod", i.Namespace+"/"+i.PodName, "serial", i.Serial)
+		}
+	}
 }
 
 // identityClient is the identity service client over boxe-node's own
