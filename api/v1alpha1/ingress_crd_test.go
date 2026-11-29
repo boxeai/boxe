@@ -15,6 +15,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/samueltorres/boxe/internal/policyschema"
 )
 
 // TestIngressPolicyCRDSchema applies the generated CRDs to a real
@@ -184,6 +185,32 @@ rules:
 		}
 		if f := got.Spec.Rules[0].From; len(f) != 2 || f[0].Creator == nil || len(f[1].Groups) != 1 {
 			t.Fatalf("round trip lost from entries: %+v", f)
+		}
+	})
+
+	// The IngressPolicy schema sentinel (P5.6) is accepted under strict
+	// validation and stored as written: the LIST gate finds it intact when
+	// read back.
+	t.Run("ingress schema sentinel", func(t *testing.T) {
+		ns := &unstructured.Unstructured{}
+		ns.SetAPIVersion("v1")
+		ns.SetKind("Namespace")
+		ns.SetName(v1alpha1.IngressSchemaSentinelNamespace)
+		if err := c.Create(ctx, ns); err != nil && !apierrors.IsAlreadyExists(err) {
+			t.Fatal(err)
+		}
+		s := policyschema.Ingress.Sentinel()
+		delete(s.Object, "status")
+		if err := c.Create(ctx, s, client.FieldValidation("Strict")); err != nil {
+			t.Fatalf("the sentinel is rejected: %v", err)
+		}
+		got := &unstructured.Unstructured{}
+		got.SetGroupVersionKind(s.GroupVersionKind())
+		if err := c.Get(ctx, client.ObjectKeyFromObject(s), got); err != nil {
+			t.Fatal(err)
+		}
+		if err := policyschema.Ingress.CheckSentinel(got); err != nil {
+			t.Fatalf("the sentinel as stored: %v", err)
 		}
 	})
 

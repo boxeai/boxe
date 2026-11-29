@@ -35,12 +35,13 @@ lint:
 	go vet ./...
 
 # Deepcopy code in api/, the CRDs in deploy/crd/ and the EgressPolicy schema
-# sentinel's manifest (D80) are generated; commit the output.
+# and IngressPolicy schema sentinels' manifests (D80, P5.6) are generated;
+# commit the output.
 CONTROLLER_GEN := go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.23.0
 generate:
 	$(CONTROLLER_GEN) object paths=./api/...
 	$(CONTROLLER_GEN) crd paths=./api/... output:crd:artifacts:config=deploy/crd
-	go run ./hack/schema-sentinel deploy/boxe/schema-sentinel.yaml
+	go run ./hack/schema-sentinel deploy/boxe/schema-sentinel.yaml deploy/boxe/ingress-schema-sentinel.yaml
 
 # Lint the gRPC contracts under api/proto and regenerate their Go code (committed).
 BUF := go run github.com/bufbuild/buf/cmd/buf@v1.75.0

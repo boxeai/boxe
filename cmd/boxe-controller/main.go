@@ -1,7 +1,9 @@
 // Command boxe-controller writes the status of every EgressPolicy (P2.5): an
 // Accepted condition, True when the policy is in force for every Sandbox it
-// selects, False with the reason (Conflict, Invalid, SchemaOutdated) and a
-// message saying what is wrong when it is not.
+// selects, False with the reason (Conflict, Invalid) and a message saying
+// what is wrong when it is not. It also writes every IngressPolicy's
+// Accepted condition (P5.6): True, or False with reason Invalid and the
+// Ingress Gateway's own validation error (internal/ingressstatus).
 //
 // It reads the same watch caches boxe-extproc decides from (Pods and
 // Sandboxes, metadata only; EgressPolicies; the EgressPolicy CRD, by name)
@@ -12,11 +14,14 @@
 //
 // Metrics on -metrics-listen: boxe_egress_policies{state,reason,mode},
 // boxe_egress_policy_crd_schema_outdated, and the status write and sync
-// counters (internal/policystatus).
+// counters (internal/policystatus); boxe_ingress_policies{state,reason},
+// boxe_ingress_policy_schema_sentinel_invalid and the IngressPolicy status
+// write and sync counters (internal/ingressstatus).
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -35,6 +40,8 @@ import (
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/decisionlog"
 	"github.com/samueltorres/boxe/internal/egress"
+	"github.com/samueltorres/boxe/internal/ingresspolicy"
+	"github.com/samueltorres/boxe/internal/ingressstatus"
 	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/policystatus"
 	"github.com/samueltorres/boxe/internal/spiffeid"
@@ -129,10 +136,35 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 			return err
 		},
 	}
+	// IngressPolicy status (P5.6), from its own gated watch.
+	ipoke := make(chan struct{}, 1)
+	iwatcher, err := ingressstatus.NewWatcher(cfg, log, func() {
+		select {
+		case ipoke <- struct{}{}:
+		default:
+		}
+	})
+	if err != nil {
+		return err
+	}
+	iwatcher.Run(ctx)
+	ic := &ingressstatus.Controller{
+		Metrics: ingressstatus.NewMetrics(reg),
+		Log:     log,
+		Source:  iwatcher.State,
+		Patch: func(ctx context.Context, r ingresspolicy.PolicyRef, patch []byte) error {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			_, err := dc.Resource(ingressstatus.PolicyGVR).Namespace(r.Namespace).Patch(ctx, r.Name, types.JSONPatchType, patch, metav1.PatchOptions{FieldManager: "boxe-controller"}, "status")
+			return err
+		},
+	}
+	go ic.Run(ctx, ipoke, 500*time.Millisecond, *resync)
+
 	decisionlog.Serve(ctx, *metricsListen, reg, log)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if err := c.Ready(); err != nil {
+		if err := errors.Join(c.Ready(), ic.Ready()); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}

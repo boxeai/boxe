@@ -1,7 +1,10 @@
-// Command schema-sentinel writes the EgressPolicy schema sentinel's install
-// manifest (deploy/boxe/schema-sentinel.yaml) from v1alpha1.SchemaSentinel.
-// `make generate` runs it; TestSentinelManifest holds the file to the Go
-// definition.
+// Command schema-sentinel writes the install manifests of the schema
+// sentinels: the EgressPolicy one (deploy/boxe/schema-sentinel.yaml, D80)
+// from v1alpha1.SchemaSentinel, and the IngressPolicy one
+// (deploy/boxe/ingress-schema-sentinel.yaml, P5.6) from
+// v1alpha1.IngressSchemaSentinel. `make generate` runs it;
+// TestSentinelManifest and TestIngressSentinelManifest hold the files to the
+// Go definitions.
 package main
 
 import (
@@ -13,7 +16,7 @@ import (
 	"github.com/samueltorres/boxe/internal/policyschema"
 )
 
-const header = `# The EgressPolicy schema sentinel (docs/architecture.md section 5, decision
+const egressHeader = `# The EgressPolicy schema sentinel (docs/architecture.md section 5, decision
 # D80). Generated from api/v1alpha1/schema_sentinel.go by make generate: do
 # not edit.
 #
@@ -26,21 +29,40 @@ const header = `# The EgressPolicy schema sentinel (docs/architecture.md section
 # never delete it.
 `
 
+const ingressHeader = `# The IngressPolicy schema sentinel (P5.6, D81 applied to IngressPolicy).
+# Generated from api/v1alpha1/ingress_schema_sentinel.go by make generate: do
+# not edit.
+#
+# It is not a policy: it selects no Sandbox. It sets every IngressPolicy
+# field, so that an API server serving IngressPolicies under an older or
+# stripped schema prunes them from it in the same response as from every
+# policy. boxe-controller writes IngressPolicy status only from a LIST whose
+# sentinel is intact, and writes none while it is missing or pruned: a status
+# write stores the whole policy as the API server decodes it. Never delete
+# it. The Ingress Gateway does not read it.
+`
+
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: schema-sentinel <output.yaml>")
+	if len(os.Args) != 3 {
+		fmt.Fprintln(os.Stderr, "usage: schema-sentinel <egress-sentinel.yaml> <ingress-sentinel.yaml>")
 		os.Exit(2)
 	}
-	u := policyschema.Sentinel()
-	delete(u.Object, "status")
-	delete(u.Object["metadata"].(map[string]any), "creationTimestamp")
-	b, err := yaml.Marshal(u.Object)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-	if err := os.WriteFile(os.Args[1], append([]byte(header+"---\n"), b...), 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	for _, f := range []struct {
+		s      *policyschema.Schema
+		header string
+		out    string
+	}{{policyschema.Egress, egressHeader, os.Args[1]}, {policyschema.Ingress, ingressHeader, os.Args[2]}} {
+		u := f.s.Sentinel()
+		delete(u.Object, "status")
+		delete(u.Object["metadata"].(map[string]any), "creationTimestamp")
+		b, err := yaml.Marshal(u.Object)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if err := os.WriteFile(f.out, append([]byte(f.header+"---\n"), b...), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	}
 }

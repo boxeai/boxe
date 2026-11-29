@@ -6,7 +6,8 @@
 // response was not decoded, and pruned, under an older schema.
 //
 // boxe-egress (and through it boxe-controller) watches EgressPolicies
-// through ListWatch. It is a package of its own so that every component that
+// through ListWatch; boxe-controller watches IngressPolicies through
+// Ingress.ListWatch (P5.6), whose sentinel sets every IngressPolicy field. It is a package of its own so that every component that
 // caches EgressPolicies, such as boxe-node's DNS relay, gates its LISTs the
 // same way.
 package policyschema
@@ -29,44 +30,100 @@ import (
 	"github.com/samueltorres/boxe/api/v1alpha1"
 )
 
-// ErrSentinel marks every refusal of the sentinel check: the sentinel is
-// missing, or a widening field in it is absent or altered.
+// ErrSentinel marks every refusal of the EgressPolicy sentinel check: the
+// sentinel is missing, or a widening field in it is absent or altered.
 var ErrSentinel = errors.New("EgressPolicy schema sentinel missing or pruned")
 
-// IsSentinel says whether namespace/name is the schema sentinel, which is
-// never a policy.
-func IsSentinel(namespace, name string) bool {
-	return namespace == v1alpha1.SchemaSentinelNamespace && name == v1alpha1.SchemaSentinelName
+// ErrIngressSentinel marks every refusal of the IngressPolicy sentinel
+// check (P5.6).
+var ErrIngressSentinel = errors.New("IngressPolicy schema sentinel missing or pruned")
+
+// Schema is one kind's schema sentinel: where it lives, the fields its
+// check holds intact, and the error that marks a refusal.
+type Schema struct {
+	// Kind names the policy kind in errors.
+	Kind            string
+	Namespace, Name string
+	// Fields are the fields CheckSentinel holds intact, in the path syntax
+	// of v1alpha1.WideningFields.
+	Fields func() []string
+	// Err marks every refusal.
+	Err error
+
+	object func() any
+	once   sync.Once
+	want   map[string]any
 }
 
-var want = sync.OnceValue(func() map[string]any {
-	obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(v1alpha1.SchemaSentinel())
-	if err != nil {
-		panic(err)
-	}
-	return normalize(obj).(map[string]any)
-})
+// Egress is the EgressPolicy schema sentinel (D80): the widening fields.
+var Egress = &Schema{
+	Kind: "EgressPolicy", Namespace: v1alpha1.SchemaSentinelNamespace, Name: v1alpha1.SchemaSentinelName,
+	Fields: func() []string { return v1alpha1.WideningFields }, Err: ErrSentinel,
+	object: func() any { return v1alpha1.SchemaSentinel() },
+}
+
+// Ingress is the IngressPolicy schema sentinel (P5.6): every field of the
+// spec, so that boxe-controller writes IngressPolicy status only from a LIST
+// decoded under a schema that knows them all.
+var Ingress = &Schema{
+	Kind: "IngressPolicy", Namespace: v1alpha1.IngressSchemaSentinelNamespace, Name: v1alpha1.IngressSchemaSentinelName,
+	Fields: func() []string { return v1alpha1.IngressSentinelFields }, Err: ErrIngressSentinel,
+	object: func() any { return v1alpha1.IngressSchemaSentinel() },
+}
+
+func (s *Schema) wanted() map[string]any {
+	s.once.Do(func() {
+		obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(s.object())
+		if err != nil {
+			panic(err)
+		}
+		s.want = normalize(obj).(map[string]any)
+	})
+	return s.want
+}
+
+// IsSentinel says whether namespace/name is the EgressPolicy schema
+// sentinel, which is never a policy.
+func IsSentinel(namespace, name string) bool { return Egress.IsSentinel(namespace, name) }
 
 // Sentinel is v1alpha1.SchemaSentinel as an unstructured object, a fresh
 // copy.
-func Sentinel() *unstructured.Unstructured {
-	return &unstructured.Unstructured{Object: runtime.DeepCopyJSON(want())}
+func Sentinel() *unstructured.Unstructured { return Egress.Sentinel() }
+
+// CheckSentinel is Egress.CheckSentinel.
+func CheckSentinel(u *unstructured.Unstructured) error { return Egress.CheckSentinel(u) }
+
+// CheckList is Egress.CheckList.
+func CheckList(obj runtime.Object) error { return Egress.CheckList(obj) }
+
+// ListWatch is Egress.ListWatch.
+func ListWatch(lw cache.ListerWatcherWithContext, onReject func(*unstructured.UnstructuredList, error), onAccept func()) cache.ListerWatcherWithContext {
+	return Egress.ListWatch(lw, onReject, onAccept)
+}
+
+// IsSentinel says whether namespace/name is this schema's sentinel.
+func (s *Schema) IsSentinel(namespace, name string) bool {
+	return namespace == s.Namespace && name == s.Name
+}
+
+// Sentinel is the sentinel as an unstructured object, a fresh copy.
+func (s *Schema) Sentinel() *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: runtime.DeepCopyJSON(s.wanted())}
 }
 
 // CheckSentinel checks the sentinel as served (nil when it is missing):
-// every widening field this build knows must be present where
-// v1alpha1.SchemaSentinel sets it, holding at least what it sets there.
-// What a newer sentinel adds is not checked, so an older gateway under a
-// newer sentinel still trusts it.
-func CheckSentinel(u *unstructured.Unstructured) error {
+// every field of s.Fields must be present where the sentinel sets it,
+// holding at least what it sets there. What a newer sentinel adds is not
+// checked, so an older component under a newer sentinel still trusts it.
+func (s *Schema) CheckSentinel(u *unstructured.Unstructured) error {
 	if u == nil {
-		return fmt.Errorf("%w: %s/%s not found", ErrSentinel, v1alpha1.SchemaSentinelNamespace, v1alpha1.SchemaSentinelName)
+		return fmt.Errorf("%w: %s/%s not found", s.Err, s.Namespace, s.Name)
 	}
 	got := normalize(u.Object)
 	var bad []string
-	for _, f := range v1alpha1.WideningFields {
+	for _, f := range s.Fields() {
 		found := false
-		for _, at := range instances(want(), parseField(f), nil) {
+		for _, at := range instances(s.wanted(), parseField(f), nil) {
 			found = true
 			v, ok := lookup(got, at.path)
 			if !ok {
@@ -76,34 +133,34 @@ func CheckSentinel(u *unstructured.Unstructured) error {
 			}
 		}
 		if !found {
-			// v1alpha1.SchemaSentinel does not set it: a build bug
-			// (TestSchemaRevision), which must not pass silently.
+			// The sentinel does not set it: a build bug (TestSchemaRevision,
+			// TestIngressSentinelFields), which must not pass silently.
 			bad = append(bad, f+" not set in this build's sentinel")
 		}
 	}
 	if len(bad) > 0 {
-		return fmt.Errorf("%w: %s", ErrSentinel, strings.Join(bad, ", "))
+		return fmt.Errorf("%w: %s", s.Err, strings.Join(bad, ", "))
 	}
 	return nil
 }
 
 // CheckList checks one LIST response: unpaged, and holding an intact
 // sentinel.
-func CheckList(obj runtime.Object) error {
+func (s *Schema) CheckList(obj runtime.Object) error {
 	l, ok := obj.(*unstructured.UnstructuredList)
 	if !ok {
-		return fmt.Errorf("%w: unexpected %T for an EgressPolicy LIST", ErrSentinel, obj)
+		return fmt.Errorf("%w: unexpected %T for an %s LIST", s.Err, obj, s.Kind)
 	}
 	if l.GetContinue() != "" {
-		return fmt.Errorf("%w: the LIST was paged", ErrSentinel)
+		return fmt.Errorf("%w: the LIST was paged", s.Err)
 	}
-	var s *unstructured.Unstructured
+	var found *unstructured.Unstructured
 	for i := range l.Items {
-		if IsSentinel(l.Items[i].GetNamespace(), l.Items[i].GetName()) {
-			s = &l.Items[i]
+		if s.IsSentinel(l.Items[i].GetNamespace(), l.Items[i].GetName()) {
+			found = &l.Items[i]
 		}
 	}
-	return CheckSentinel(s)
+	return s.CheckSentinel(found)
 }
 
 // ListWatch gates lw's LISTs: each is one unpaged request (Limit and
@@ -117,11 +174,12 @@ func CheckList(obj runtime.Object) error {
 // The result does not support WatchList (a LIST streamed as watch events,
 // client-go's WatchListClient): such a LIST is not one response, so it is
 // never served through this gate.
-func ListWatch(lw cache.ListerWatcherWithContext, onReject func(*unstructured.UnstructuredList, error), onAccept func()) cache.ListerWatcherWithContext {
-	return &gated{lw: lw, onReject: onReject, onAccept: onAccept}
+func (s *Schema) ListWatch(lw cache.ListerWatcherWithContext, onReject func(*unstructured.UnstructuredList, error), onAccept func()) cache.ListerWatcherWithContext {
+	return &gated{s: s, lw: lw, onReject: onReject, onAccept: onAccept}
 }
 
 type gated struct {
+	s        *Schema
 	lw       cache.ListerWatcherWithContext
 	onReject func(*unstructured.UnstructuredList, error)
 	onAccept func()
@@ -133,7 +191,7 @@ func (g *gated) ListWithContext(ctx context.Context, o metav1.ListOptions) (runt
 	if err != nil {
 		return nil, err
 	}
-	if err := CheckList(obj); err != nil {
+	if err := g.s.CheckList(obj); err != nil {
 		if g.onReject != nil {
 			l, _ := obj.(*unstructured.UnstructuredList)
 			g.onReject(l, err)
@@ -148,7 +206,7 @@ func (g *gated) ListWithContext(ctx context.Context, o metav1.ListOptions) (runt
 
 func (g *gated) WatchWithContext(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
 	if o.SendInitialEvents != nil && *o.SendInitialEvents {
-		return nil, fmt.Errorf("%w: a streamed LIST cannot be gated", ErrSentinel)
+		return nil, fmt.Errorf("%w: a streamed LIST cannot be gated", g.s.Err)
 	}
 	return g.lw.WatchWithContext(ctx, o)
 }
