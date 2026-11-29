@@ -120,6 +120,12 @@ func hcBash(t *testing.T, script string) {
 // a command line.
 func hcSecret(t *testing.T, name, key, value string, labelled bool) {
 	t.Helper()
+	hcSecretIn(t, hcNS, name, key, value, labelled)
+}
+
+// hcSecretIn is hcSecret in namespace ns.
+func hcSecretIn(t *testing.T, ns, name, key, value string, labelled bool) {
+	t.Helper()
 	f := filepath.Join(t.TempDir(), key)
 	if err := os.WriteFile(f, []byte(value), 0o600); err != nil {
 		t.Fatal(err)
@@ -129,7 +135,7 @@ func hcSecret(t *testing.T, name, key, value string, labelled bool) {
 		label = fmt.Sprintf(" | kubectl --context %s label --local -f - boxe.dev/credential=true -o yaml", dlCtx)
 	}
 	hcBash(t, fmt.Sprintf(`kubectl --context %[1]s -n %[2]s create secret generic %[3]s --from-file=%[4]s=%[5]s --dry-run=client -o yaml%[6]s | kubectl --context %[1]s apply -f - >/dev/null`,
-		dlCtx, hcNS, name, key, f, label))
+		dlCtx, ns, name, key, f, label))
 }
 
 type hcResult struct {

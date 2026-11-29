@@ -91,10 +91,18 @@ type gateGuest struct {
 	uid       string
 	ip        string
 	node      string
+	ns        string // the pod's namespace; gateNS when empty
+}
+
+func (g gateGuest) namespace() string {
+	if g.ns == "" {
+		return gateNS
+	}
+	return g.ns
 }
 
 func (g gateGuest) sh(stdin []byte, script string) (string, error) {
-	args := []string{"--context", ctx, "-n", gateNS, "exec", g.pod, "-c", g.container}
+	args := []string{"--context", ctx, "-n", g.namespace(), "exec", g.pod, "-c", g.container}
 	if stdin != nil {
 		args = append(args, "-i")
 	}
@@ -1088,15 +1096,7 @@ func gateSecretScan(t *testing.T, e *env, gs ...gateGuest) {
 		gs[i].e = e
 	}
 	node := gs[0].node
-	bin := filepath.Join(t.TempDir(), "scan")
-	build := exec.Command("go", "build", "-o", bin, "./test/e2e/gate/scan")
-	build.Dir = root
-	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("building the scanner: %v %s", err, out)
-	}
-	scanner, _ := os.ReadFile(bin)
-	e.must(scanner, "docker", "exec", "-i", node, "sh", "-c", "cat > "+gateNodeScan+" && chmod +x "+gateNodeScan)
+	scanner := gateInstallScanner(t, e, node)
 
 	// Realistic state: tunnels have carried inspected and passthrough
 	// traffic from the Guest and a nested container, dockerd runs with a
@@ -1118,19 +1118,7 @@ func gateSecretScan(t *testing.T, e *env, gs ...gateGuest) {
 	t.Logf("%d needles from: %s", len(s.needles), strings.Join(s.sources, "; "))
 
 	var hits []gateHit
-	scan := func(label string, needles []gatescan.Needle, run func(stdin []byte) (string, error)) gatescan.Report {
-		in, _ := json.Marshal(needles)
-		start := time.Now()
-		out, err := run(in)
-		if err != nil {
-			t.Fatalf("%s scan: %v\n%s", label, err, gateTail(out))
-		}
-		var r gatescan.Report
-		if err := json.Unmarshal([]byte(out[strings.Index(out, "{"):]), &r); err != nil {
-			t.Fatalf("%s scan output: %v\n%s", label, err, gateTail(out))
-		}
-		t.Logf("%s scan in %s: %d files (%d bytes), %d processes, %d bytes of memory, %d of environments; %d read errors %v",
-			label, time.Since(start).Round(time.Second), r.Stats.Files, r.Stats.FileBytes, r.Stats.Procs, r.Stats.MemBytes, r.Stats.EnvBytes, r.Stats.Errors, r.Stats.ErrorSamp)
+	scan := func(label string, r gatescan.Report) gatescan.Report {
 		for _, f := range r.Findings {
 			hits = append(hits, s.classify(label, f))
 		}
@@ -1151,14 +1139,7 @@ func gateSecretScan(t *testing.T, e *env, gs ...gateGuest) {
 			ns = append(ns, gatescan.Needles("canary-"+c.which+" "+g.claim, []byte(c.v))...)
 		}
 		// From the node: the VM's RAM, through its QEMU process.
-		sandboxID := strings.TrimSpace(e.mustOnNode(node, "crictl pods --namespace "+gateNS+" --name '^"+g.pod+"$' --state ready -q"))
-		qemu := strings.TrimSpace(e.mustOnNode(node, "pgrep -f '^/opt/kata/bin/qemu-system-[a-z0-9_]* -name sandbox-"+sandboxID+"'"))
-		if sandboxID == "" || qemu == "" || strings.Contains(qemu, "\n") {
-			t.Fatalf("QEMU of %s: sandbox %q pid %q", g.pod, sandboxID, qemu)
-		}
-		vm := scan(g.claim+" VM RAM (node, QEMU pid "+qemu+")", ns, func(in []byte) (string, error) {
-			return e.run(in, "docker", "exec", "-i", node, gateNodeScan, "scan", "-pids", qemu, "-no-env")
-		})
+		vm := scan(gateScanVM(t, e, g, ns))
 		if vm.Stats.MemBytes < 1<<30 {
 			t.Errorf("%s: only %d bytes of QEMU memory read", g.claim, vm.Stats.MemBytes)
 		}
@@ -1169,26 +1150,7 @@ func gateSecretScan(t *testing.T, e *env, gs ...gateGuest) {
 		}
 		// From inside the Guest, as root: the filesystem, every process's
 		// environment, command line and memory.
-		g.copy(t, scanner, gateGuestScan)
-		g.must(t, nil, "chmod +x "+gateGuestScan)
-		// kubectl exec -i hangs on large output (P1.10): the needles go in
-		// by one exec, the scan runs detached, the report comes back by
-		// another exec.
-		in := scan(g.claim+" Guest (in-VM, root)", ns, func(in []byte) (string, error) {
-			g.copy(t, in, gateDir+"/needles.json")
-			g.must(t, nil, "rm -f "+gateDir+"/scan.rc")
-			g.must(t, nil, "(setsid sh -c '"+gateGuestScan+" scan -fs / -exclude /proc,/sys,"+gateGuestScan+","+gateDir+" -procs <"+gateDir+
-				"/needles.json >"+gateDir+"/report.json 2>"+gateDir+"/scan.err; echo $? >"+gateDir+"/scan.rc' >/dev/null 2>&1 &)")
-			rc := eventually(t, g.claim+" in-Guest scan", 20*time.Minute, func() (bool, string) {
-				out, err := g.sh(nil, "cat "+gateDir+"/scan.rc")
-				return err == nil && strings.TrimSpace(out) != "", strings.TrimSpace(out)
-			})
-			if rc != "0" {
-				out, _ := g.sh(nil, "cat "+gateDir+"/scan.err")
-				return out, fmt.Errorf("scanner exited %s", rc)
-			}
-			return g.sh(nil, "cat "+gateDir+"/report.json")
-		})
+		in := scan(gateScanInGuest(t, g, scanner, ns))
 		for _, c := range [][2]string{{"env", "env"}, {"file", "fs"}, {"file", "mem"}} {
 			if !canaryHit(in, g.claim, c[0], c[1]) {
 				t.Errorf("%s in-Guest scan did not find the %s canary in %s: the scan is blind", g.claim, c[0], c[1])
@@ -1221,6 +1183,84 @@ func gateSecretScan(t *testing.T, e *env, gs ...gateGuest) {
 			t.Errorf("%s: %s (%s %s) at %v", h.scan, h.class, h.f.Kind, gateShort(h.f.ID), h.f.Where)
 		}
 	}
+}
+
+// gateInstallScanner builds test/e2e/gate/scan for Linux, installs it on
+// node and returns the binary, for copying into Guests.
+func gateInstallScanner(t *testing.T, e *env, node string) []byte {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "scan")
+	build := exec.Command("go", "build", "-o", bin, "./test/e2e/gate/scan")
+	build.Dir = root
+	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building the scanner: %v %s", err, out)
+	}
+	scanner, _ := os.ReadFile(bin)
+	e.must(scanner, "docker", "exec", "-i", node, "sh", "-c", "cat > "+gateNodeScan+" && chmod +x "+gateNodeScan)
+	return scanner
+}
+
+// gateRunScan runs one scan with the needles on its stdin and returns its
+// report, labelled for the log.
+func gateRunScan(t *testing.T, label string, needles []gatescan.Needle, run func(stdin []byte) (string, error)) gatescan.Report {
+	t.Helper()
+	in, _ := json.Marshal(needles)
+	start := time.Now()
+	out, err := run(in)
+	if err != nil {
+		t.Fatalf("%s scan: %v\n%s", label, err, gateTail(out))
+	}
+	var r gatescan.Report
+	if i := strings.Index(out, "{"); i < 0 || json.Unmarshal([]byte(out[i:]), &r) != nil {
+		t.Fatalf("%s scan output:\n%s", label, gateTail(out))
+	}
+	t.Logf("%s scan in %s: %d files (%d bytes), %d processes, %d bytes of memory, %d of environments; %d read errors %v",
+		label, time.Since(start).Round(time.Second), r.Stats.Files, r.Stats.FileBytes, r.Stats.Procs, r.Stats.MemBytes, r.Stats.EnvBytes, r.Stats.Errors, r.Stats.ErrorSamp)
+	return r
+}
+
+// gateScanVM scans g's whole VM RAM from its node, through its QEMU
+// process (gateInstallScanner must have run for that node).
+func gateScanVM(t *testing.T, e *env, g gateGuest, needles []gatescan.Needle) (string, gatescan.Report) {
+	t.Helper()
+	sandboxID := strings.TrimSpace(e.mustOnNode(g.node, "crictl pods --namespace "+g.namespace()+" --name '^"+g.pod+"$' --state ready -q"))
+	qemu := strings.TrimSpace(e.mustOnNode(g.node, "pgrep -f '^/opt/kata/bin/qemu-system-[a-z0-9_]* -name sandbox-"+sandboxID+"'"))
+	if sandboxID == "" || qemu == "" || strings.Contains(qemu, "\n") {
+		t.Fatalf("QEMU of %s: sandbox %q pid %q", g.pod, sandboxID, qemu)
+	}
+	label := g.claim + " VM RAM (node, QEMU pid " + qemu + ")"
+	return label, gateRunScan(t, label, needles, func(in []byte) (string, error) {
+		return e.run(in, "docker", "exec", "-i", g.node, gateNodeScan, "scan", "-pids", qemu, "-no-env")
+	})
+}
+
+// gateScanInGuest scans g from inside, as root: the filesystem, every
+// process's environment, command line and memory.
+func gateScanInGuest(t *testing.T, g gateGuest, scanner []byte, needles []gatescan.Needle) (string, gatescan.Report) {
+	t.Helper()
+	g.must(t, nil, "mkdir -p "+gateDir)
+	g.copy(t, scanner, gateGuestScan)
+	g.must(t, nil, "chmod +x "+gateGuestScan)
+	label := g.claim + " Guest (in-VM, root)"
+	// kubectl exec -i hangs on large output (P1.10): the needles go in by
+	// one exec, the scan runs detached, the report comes back by another
+	// exec.
+	return label, gateRunScan(t, label, needles, func(in []byte) (string, error) {
+		g.copy(t, in, gateDir+"/needles.json")
+		g.must(t, nil, "rm -f "+gateDir+"/scan.rc")
+		g.must(t, nil, "(setsid sh -c '"+gateGuestScan+" scan -fs / -exclude /proc,/sys,"+gateGuestScan+","+gateDir+" -procs <"+gateDir+
+			"/needles.json >"+gateDir+"/report.json 2>"+gateDir+"/scan.err; echo $? >"+gateDir+"/scan.rc' >/dev/null 2>&1 &)")
+		rc := eventually(t, g.claim+" in-Guest scan", 20*time.Minute, func() (bool, string) {
+			out, err := g.sh(nil, "cat "+gateDir+"/scan.rc")
+			return err == nil && strings.TrimSpace(out) != "", strings.TrimSpace(out)
+		})
+		if rc != "0" {
+			out, _ := g.sh(nil, "cat "+gateDir+"/scan.err")
+			return out, fmt.Errorf("scanner exited %s", rc)
+		}
+		return g.sh(nil, "cat "+gateDir+"/report.json")
+	})
 }
 
 func gateShort(id string) string {

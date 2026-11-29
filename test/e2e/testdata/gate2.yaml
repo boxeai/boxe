@@ -1,0 +1,244 @@
+# P2.G e2e (test/e2e/gate2_test.go), namespace boxe-e2e-gate2: one Kata
+# Sandbox from the boxe base image (git, curl, Python; dockerd off) behind
+# the real Tunnel and boxe-egress, and two upstreams on the control plane
+# (testdata/gate2_upstream.py): "api", the model API and Git host that
+# require the real credential, and "echo", another allowed host that echoes
+# everything back. Their TLS certificate comes from the test's CA, which
+# boxe-egress trusts through boxe-egress-upstream-ca. The test creates the
+# Secrets (random values per run), the TLS Secret and the scripts ConfigMap.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: g2-main, namespace: boxe-e2e-gate2}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: gate2}}
+  rules:
+  # 0: the model API: one route, the real key in x-api-key.
+  - https:
+      hosts: [model-api.boxe-e2e-gate2.svc.cluster.local]
+      routes:
+      - methods: [POST]
+        paths: [/v1/messages]
+      credential:
+        header: {name: x-api-key, secretRef: {name: gate2-model, key: api-key}}
+  # 1: a read-only Git host: fetch and clone, never push.
+  - https:
+      hosts: [git-host.boxe-e2e-gate2.svc.cluster.local]
+      routes:
+      - methods: [GET]
+        paths: [/repo.git/info/refs]
+      - methods: [POST]
+        paths: [/repo.git/git-upload-pack]
+      credential:
+        header: {name: Authorization, prefix: "Bearer ", secretRef: {name: gate2-git, key: token}}
+  # 2: the model API's host again, through a passthrough rule on 8443.
+  - tlsPassthrough:
+      hosts: [model-api.boxe-e2e-gate2.svc.cluster.local]
+      ports: [8443]
+  # 3, 4: another allowed host, inspected and cleartext, no credential.
+  - https:
+      hosts: [echo-host.boxe-e2e-gate2.svc.cluster.local]
+  - http:
+      hosts: [echo-host.boxe-e2e-gate2.svc.cluster.local]
+  # 5: a Secret in the same namespace without boxe.dev/credential (D11).
+  - https:
+      hosts: [model-unlabelled.boxe-e2e-gate2.svc.cluster.local]
+      routes: [{methods: [POST], paths: [/v1/messages]}]
+      credential:
+        header: {name: x-api-key, secretRef: {name: gate2-unlabelled, key: api-key}}
+  # 6-9: every other credential failure the gateway or provider reports.
+  - https:
+      hosts: [model-missing.boxe-e2e-gate2.svc.cluster.local]
+      credential:
+        header: {name: x-api-key, secretRef: {name: gate2-nosuch, key: api-key}}
+  - https:
+      hosts: [model-nokey.boxe-e2e-gate2.svc.cluster.local]
+      credential:
+        header: {name: x-api-key, secretRef: {name: gate2-model, key: nokey}}
+  - https:
+      hosts: [model-badvalue.boxe-e2e-gate2.svc.cluster.local]
+      credential:
+        header: {name: x-api-key, secretRef: {name: gate2-badvalue, key: api-key}}
+  - https:
+      hosts: [model-big.boxe-e2e-gate2.svc.cluster.local]
+      credential:
+        header: {name: x-api-key, secretRef: {name: gate2-long, key: api-key}}
+---
+# Audit (D43): a would-deny request on the model API's Audit host reaches the
+# upstream without the secret; a route-matched one carries it.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: g2-audit, namespace: boxe-e2e-gate2}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: gate2}}
+  enforcementMode: Audit
+  rules:
+  - https:
+      hosts: [model-audit.boxe-e2e-gate2.svc.cluster.local]
+      routes: [{methods: [POST], paths: [/v1/messages]}]
+      credential:
+        header: {name: x-api-key, secretRef: {name: gate2-model, key: api-key}}
+---
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: gate2-guest, namespace: boxe-e2e-gate2}
+spec:
+  podTemplate:
+    metadata:
+      labels: {boxe.dev/profile: gate2}
+    spec:
+      runtimeClassName: kata-qemu
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.dev/not-enforcing, operator: Exists}
+      terminationGracePeriodSeconds: 0
+      initContainers:
+      - name: trust
+        image: boxe/sandbox-base:dev
+        command: [sh, -ec]
+        args:
+        - |
+          cat /etc/boxe/trust-src/public-roots.pem /etc/boxe/trust-src/boxe-mitm.pem >/etc/boxe/trust/ca-bundle.pem
+          cp /etc/boxe/trust-src/boxe-mitm.pem /etc/boxe/trust/boxe-mitm.pem
+        resources: {limits: {memory: 64Mi}}
+        volumeMounts:
+        - {name: trust-src, mountPath: /etc/boxe/trust-src, readOnly: true}
+        - {name: trust, mountPath: /etc/boxe/trust}
+      containers:
+      - name: main
+        image: boxe/sandbox-base:dev
+        env:
+        - {name: BOXE_DOCKER, value: "off"}
+        - {name: SSL_CERT_FILE, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: CURL_CA_BUNDLE, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: GIT_SSL_CAINFO, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: GIT_TERMINAL_PROMPT, value: "0"}
+        # The Placeholders the platform gives the Guest.
+        - {name: ANTHROPIC_API_KEY, value: placeholder-model-env}
+        - {name: GIT_TOKEN, value: placeholder-git-env}
+        resources: {limits: {memory: 1Gi}}
+        volumeMounts:
+        - {name: trust, mountPath: /etc/boxe/trust, readOnly: true}
+        - {name: t, mountPath: /t, readOnly: true}
+      volumes:
+      - {name: t, configMap: {name: gate2-scripts}}
+      - name: trust-src
+        projected:
+          sources:
+          - clusterTrustBundle: {signerName: boxe.dev/public-roots, labelSelector: {}, path: public-roots.pem}
+          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: boxe-mitm.pem}
+      - name: trust
+        emptyDir: {sizeLimit: 8Mi}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: gate2-api, namespace: boxe-e2e-gate2, labels: {app: gate2-api}}
+spec:
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+  tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: upstream
+    image: boxe/sandbox-base:dev
+    command: [python3, -u, /t/gate2_upstream.py, api]
+    resources: {limits: {memory: 256Mi}}
+    readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
+    volumeMounts:
+    - {name: t, mountPath: /t, readOnly: true}
+    - {name: tls, mountPath: /tls, readOnly: true}
+    - {name: model, mountPath: /secrets/model, readOnly: true}
+    - {name: git, mountPath: /secrets/git, readOnly: true}
+  volumes:
+  - {name: t, configMap: {name: gate2-scripts}}
+  - {name: tls, secret: {secretName: gate2-upstream-tls}}
+  - {name: model, secret: {secretName: gate2-model}}
+  - {name: git, secret: {secretName: gate2-git}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: gate2-echo, namespace: boxe-e2e-gate2, labels: {app: gate2-echo}}
+spec:
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+  tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: upstream
+    image: boxe/sandbox-base:dev
+    command: [python3, -u, /t/gate2_upstream.py, echo]
+    resources: {limits: {memory: 128Mi}}
+    readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
+    volumeMounts:
+    - {name: t, mountPath: /t, readOnly: true}
+    - {name: tls, mountPath: /tls, readOnly: true}
+  volumes:
+  - {name: t, configMap: {name: gate2-scripts}}
+  - {name: tls, secret: {secretName: gate2-upstream-tls}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: model-api, namespace: boxe-e2e-gate2}
+spec:
+  selector: {app: gate2-api}
+  ports:
+  - {name: https, port: 443, targetPort: 8443}
+  - {name: pass, port: 8443, targetPort: 8443}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: git-host, namespace: boxe-e2e-gate2}
+spec:
+  selector: {app: gate2-api}
+  ports: [{name: https, port: 443, targetPort: 8443}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: model-audit, namespace: boxe-e2e-gate2}
+spec:
+  selector: {app: gate2-api}
+  ports: [{name: https, port: 443, targetPort: 8443}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: model-unlabelled, namespace: boxe-e2e-gate2}
+spec:
+  selector: {app: gate2-api}
+  ports: [{name: https, port: 443, targetPort: 8443}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: model-missing, namespace: boxe-e2e-gate2}
+spec:
+  selector: {app: gate2-api}
+  ports: [{name: https, port: 443, targetPort: 8443}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: model-nokey, namespace: boxe-e2e-gate2}
+spec:
+  selector: {app: gate2-api}
+  ports: [{name: https, port: 443, targetPort: 8443}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: model-badvalue, namespace: boxe-e2e-gate2}
+spec:
+  selector: {app: gate2-api}
+  ports: [{name: https, port: 443, targetPort: 8443}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: model-big, namespace: boxe-e2e-gate2}
+spec:
+  selector: {app: gate2-api}
+  ports: [{name: https, port: 443, targetPort: 8443}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: echo-host, namespace: boxe-e2e-gate2}
+spec:
+  selector: {app: gate2-echo}
+  ports:
+  - {name: https, port: 443, targetPort: 8443}
+  - {name: http, port: 80, targetPort: 8080}
