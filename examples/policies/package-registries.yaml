@@ -1,0 +1,37 @@
+# Cookbook: package registries, download only
+# (docs/policy-cookbook.md#package-registries). pip, npm and Go modules may
+# fetch any package, by GET and HEAD, with no credential; nothing can be
+# published. Each ecosystem fetches from more than one host: the index and
+# the file host for PyPI, the module proxy and the checksum database for Go.
+#
+# Anything else these tools do needs its own route: npm audit POSTs to
+# registry.npmjs.org/-/npm/v1/security/advisories/bulk, and go get of a
+# module the proxy does not serve falls back to the module's own host
+# (set GOPROXY=https://proxy.golang.org to stop that, GOFLAGS=-mod=mod as you
+# need). Packages are code you run inside the Guest: these rules decide
+# where it may come from, not what it does once there.
+# Tests: package-registries.tests.yaml.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata:
+  name: package-registries
+  namespace: research
+spec:
+  sandboxSelector:
+    matchLabels: {boxe.dev/profile: builder}
+  rules:
+  # PyPI: the simple index and the files.
+  - https:
+      hosts: [pypi.org, files.pythonhosted.org]
+      routes:
+      - methods: [GET, HEAD]
+  # npm.
+  - https:
+      hosts: [registry.npmjs.org]
+      routes:
+      - methods: [GET, HEAD]
+  # Go modules: the proxy and the checksum database.
+  - https:
+      hosts: [proxy.golang.org, sum.golang.org]
+      routes:
+      - methods: [GET, HEAD]

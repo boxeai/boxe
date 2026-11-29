@@ -1,0 +1,23 @@
+# Cookbook: the target half of sandbox-to-sandbox.yaml. An IngressPolicy:
+# Sandboxes labelled boxe.dev/profile: reviewer (the target's template sets
+# the label, and its pod template declares containerPort 8080) admit, on
+# port 8080, calling Sandboxes of this namespace labelled
+# boxe.dev/profile: reviewer-client, and the person who created the target.
+# Everyone else gets 403 not_allowed.
+#
+# boxectl checks EgressPolicies only; check this one with
+#   kubectl apply --dry-run=server -f examples/policies/sandbox-to-sandbox-ingress.yaml
+# and, once applied, its Accepted condition (boxectl sandbox get shows it).
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: IngressPolicy
+metadata:
+  name: reviewer
+  namespace: research
+spec:
+  sandboxSelector:
+    matchLabels: {boxe.dev/profile: reviewer}
+  rules:
+  - ports: [8080]
+    from:
+    - sandboxes: {matchLabels: {boxe.dev/profile: reviewer-client}}
+    - creator: {}

@@ -1,0 +1,84 @@
+# Getting started (docs/getting-started.md), step 4: the template members
+# claim Sandboxes from, and a warm pool serving it. A platform admin's or team
+# lead's object: its pod label boxe.dev/profile: model-agent is what
+# examples/policies/model-api.yaml selects, and a claim cannot change it.
+#
+# Built from examples/sandbox-base/sandbox-template.yaml (why each piece is
+# there: docs/findings/P1.10.md), with dockerd off to start faster, and the
+# Placeholder the model API's client sends: ANTHROPIC_API_KEY is not a key,
+# the Egress Gateway replaces it with the Secret's value on the routes
+# model-api.yaml allows. Replace boxe/sandbox-base:dev with your build of
+# images/sandbox-base.
+#
+# Needs the ClusterTrustBundles for both signers: boxe.dev/egress-mitm
+# (published by Job boxe-egress-init) and boxe.dev/public-roots
+# (hack/public-roots.sh).
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: model-agent
+  namespace: research
+spec:
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    metadata:
+      labels:
+        boxe.dev/profile: model-agent
+    spec:
+      runtimeClassName: kata-qemu
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists, effect: NoSchedule}
+      initContainers:
+      - name: trust
+        image: boxe/sandbox-base:dev
+        command: [sh, -ec]
+        args:
+        - |
+          cat /etc/boxe/trust-src/public-roots.pem /etc/boxe/trust-src/boxe-mitm.pem >/etc/boxe/trust/ca-bundle.pem
+          cp /etc/boxe/trust-src/boxe-mitm.pem /etc/boxe/trust/boxe-mitm.pem
+        resources: {limits: {memory: 64Mi}}
+        volumeMounts:
+        - {name: trust-src, mountPath: /etc/boxe/trust-src, readOnly: true}
+        - {name: trust, mountPath: /etc/boxe/trust}
+      containers:
+      - name: main
+        image: boxe/sandbox-base:dev
+        env:
+        - {name: BOXE_DOCKER, value: "off"}
+        - {name: ANTHROPIC_API_KEY, value: placeholder-not-a-key}
+        - {name: SSL_CERT_FILE, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: NODE_EXTRA_CA_CERTS, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: REQUESTS_CA_BUNDLE, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: CURL_CA_BUNDLE, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: GIT_SSL_CAINFO, value: /etc/boxe/trust/ca-bundle.pem}
+        - {name: PIP_CERT, value: /etc/boxe/trust/ca-bundle.pem}
+        # Kata sizes the VM from the memory limit; it must always be set.
+        resources: {limits: {memory: 1Gi}}
+        readinessProbe:
+          exec: {command: [boxe-guest-ready]}
+          periodSeconds: 5
+          failureThreshold: 60
+        volumeMounts:
+        - {name: trust, mountPath: /etc/boxe/trust, readOnly: true}
+      volumes:
+      - name: trust-src
+        projected:
+          sources:
+          - clusterTrustBundle: {signerName: boxe.dev/public-roots, labelSelector: {}, path: public-roots.pem}
+          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: boxe-mitm.pem}
+      - name: trust
+        emptyDir: {sizeLimit: 8Mi}
+---
+# One warm VM, so a claim binds in seconds. boxectl sandbox create --template
+# model-agent picks the pool that serves the template.
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: model-agent
+  namespace: research
+spec:
+  replicas: 1
+  sandboxTemplateRef: {name: model-agent}

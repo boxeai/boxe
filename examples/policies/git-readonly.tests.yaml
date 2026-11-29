@@ -1,0 +1,37 @@
+# Tests for git-readonly.yaml. Run them with:
+#
+#   boxectl test examples/policies/git-readonly.tests.yaml
+policies:
+- git-readonly.yaml
+namespace: research
+
+tests:
+- name: clone and fetch, never push
+  labels: {boxe.dev/profile: git-reader}
+  allow:
+  # git clone https://github.com/acme/widget.git
+  - request: GET https://github.com/acme/widget.git/info/refs?service=git-upload-pack
+    template: /acme/*/info/refs
+    credential: github-git[basic-auth]
+  - request: POST https://github.com/acme/widget.git/git-upload-pack
+    template: /acme/*/git-upload-pack
+    credential: github-git[basic-auth]
+  # The same repository without .git.
+  - GET https://github.com/acme/widget/info/refs?service=git-upload-pack
+  # The query is not matched (D58): the receive-pack ref advertisement is
+  # allowed, as a read.
+  - request: GET https://github.com/acme/widget.git/info/refs?service=git-receive-pack
+    credential: github-git[basic-auth]
+  deny:
+  # git push: its POST is denied, and gets no token.
+  - request: POST https://github.com/acme/widget.git/git-receive-pack
+    reason: NoMatchingRoute
+    credential: none
+  # Another organisation, and the web pages.
+  - request: GET https://github.com/other/widget.git/info/refs?service=git-upload-pack
+    reason: NoMatchingRoute
+  - request: GET https://github.com/acme/widget
+    reason: NoMatchingRoute
+  # LFS and raw content are other hosts or paths, not named here.
+  - request: GET https://raw.githubusercontent.com/acme/widget/main/README.md
+    reason: NoMatchingRule
