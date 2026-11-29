@@ -32,11 +32,41 @@ The port in the hostname is the Sandbox port. The port of the URL (`:443`) only 
 | Address | Service `boxe-ingress.<install-ns>.svc`, port 443 (Envoy `:8443`), two replicas |
 | TLS | 1.2 or 1.3. ALPN `h2` and `http/1.1`. Session resumption off (every handshake is full) |
 | SNI | Required, and must be a hostname of the scheme: the gateway mints its leaf for exactly that name. Without one, or with any other, the handshake fails |
-| Server certificate | One leaf per hostname, minted on demand (Envoy's on-demand certificate selector, delta SDS from `boxe-ingress-extproc certs`): P-256, 15 minutes, `serverAuth`, DNS SAN the hostname. Issued by the **ingress serving CA**, Secret `boxe-ingress-serving-ca`, created by Job `boxe-ingress-init` (never overwritten) and published as ClusterTrustBundle `boxe.dev:ingress-serving:primary`, signer `boxe.dev/ingress-serving`. Callers trust it with a `clusterTrustBundle` projection of that signer |
+| Server certificate | One leaf per hostname, minted on demand (Envoy's on-demand certificate selector, delta SDS from `boxe-ingress-extproc certs`): P-256, 15 minutes, `serverAuth`, DNS SAN the hostname. Issued by the **ingress serving CA**, Secret `boxe-ingress-serving-ca`, created by Job `boxe-ingress-init` (never overwritten) and published as ClusterTrustBundle `boxe.dev:ingress-serving:primary`, signer `boxe.dev/ingress-serving`. Callers trust it with a `clusterTrustBundle` projection of that signer. The CA's root is **name-constrained** to the ingress domain (below). Minting is bounded (below) |
 | Client certificate | Optional. If presented it must chain to the component trust bundle (signer `boxe.dev/component-identity`) or the handshake fails: a Sandbox Certificate, or any other CA's certificate, never gets as far as HTTP |
 | `Host` / `:authority` | Its host part must equal the SNI (`421`, `host_sni_mismatch`), so a connection made for one Sandbox never carries a request for another (HTTP/2 coalescing included) |
 
 Why a leaf per hostname and not a wildcard: a certificate wildcard covers exactly one label, and the scheme has two (`<port>-<sandbox>` and `<namespace>`) or three below the domain, so `*.<ingress-domain>` matches no hostname of it, and per-namespace wildcards (`*.<ns>.<domain>`, `*.direct.<ns>.<domain>`) would need a certificate per namespace anyway. With a public CA in production the same Envoy listener can take per-namespace wildcards from files instead (phase 6). The minter certifies a name by its syntax alone, never by whether the Sandbox exists, so a TLS handshake reveals nothing about Sandboxes.
+
+### Serving CA name constraint (D60)
+
+`boxe-ingress-extproc init --ingress-domain=<domain>` creates the root with a critical X.509 Name Constraints extension: the only permitted DNS subtree is `<ingress-domain>` (the domain and every name under it), and all of `0.0.0.0/0` and `::/0` are excluded. A leaf the CA signs for any other name or for an IP address fails verification in every client that enforces constraints on trust anchors (Go, OpenSSL, BoringSSL; RFC 5280 leaves it optional for trust anchors, so a Caller on another TLS stack should check). Trusting the bundle therefore never lets the serving CA vouch for a host outside the ingress domain, even if its key leaks.
+
+An existing Secret is never overwritten, so a pool whose **active** CA is not constrained to exactly `<ingress-domain>` (one made before P4.4b, or for another domain) is refused:
+
+| Who | With an unconstrained active CA |
+|---|---|
+| `init` | Exits with an error naming the CA and the domain; the trust bundle is not republished |
+| `certs` | Refuses to start; if a reloaded pool is unconstrained, refuses every mint (`ca_unconstrained`) and reports not ready |
+
+`--allow-unconstrained-ca` on both overrides this (logged as a warning); it is for a deliberate, temporary exception, not the default. Rotation for an install made before P4.4b (no released install exists; dev clusters only): delete Secret `boxe-ingress-serving-ca`, re-run Job `boxe-ingress-init` (it creates a constrained pool and replaces the ClusterTrustBundle's roots), then `kubectl rollout restart deploy/boxe-ingress`, so Envoy drops leaves of the old CA; Callers pick up the new root with their bundle projection. A rotation that keeps the old root trusted while leaves age out (the pool's add/switch/remove steps, `internal/localca`) is not automated.
+
+### Minting limits (D60)
+
+Per replica, in `boxe-ingress-extproc certs` (`internal/certminter`):
+
+| Item | Value |
+|---|---|
+| Live leaves | At most `--max-leaves` (default 2048) names hold an unexpired leaf. Past it a **new** name is refused (`cap_reached`): no leaf is evicted, because Envoy keeps every leaf it was served until its resource TTL whatever the minter forgets, so eviction would not bound Envoy's memory and would let a flood push out hostnames in use |
+| New names | Token bucket, `--new-name-rate` (default 2/s) and `--new-name-burst` (default 64). Past it: `rate_limited`. The defaults admit at most 64 + 2 × 900 = 1864 names per leaf lifetime, under the cap |
+| Renewals and hits | A name that still holds a live leaf is not a new name: a cache hit, or a re-mint once two thirds of the leaf's life remain no longer, is never rate limited or capped |
+| Concurrency | No lock is held across key generation or signing; mints of different names run in parallel, requests for the same name share one mint, and each name on an SDS stream is answered as soon as it is ready. Leaves signed within an hour share one P-256 serving key (rotated hourly), so a mint is one signature |
+| Cache | Map plus list in mint order: O(1) lookup; expired leaves dropped from the old end |
+| Refused name | Envoy is sent the name as removed and fails that handshake. Refusals a Caller can cause at will (`not_dns_name`, `not_allowed`, `rate_limited`, `cap_reached`) are counted, logged only at debug |
+
+`certs` serves `:9092/metrics`: `boxe_ingress_certs_mints_total`, `boxe_ingress_certs_cache_hits_total`, `boxe_ingress_certs_refusals_total{reason}` (`not_dns_name`, `not_allowed`, `rate_limited`, `cap_reached`, `no_ca`, `ca_unconstrained`, `error`) and `boxe_ingress_certs_live_leaves`.
+
+The limits are existence-blind, like the name filter: they cannot prefer hostnames of live Sandboxes without telling an unauthenticated client which exist. So while a flood keeps the new-name bucket empty, a hostname **not yet seen** by that replica (or idle past its leaf's expiry) can be refused like any junk name and its Caller must retry; hostnames in use keep their leaves and renewals. When the flood stops, a new name succeeds within `1/rate` seconds.
 
 ## Callers
 
@@ -116,5 +146,5 @@ One [decision event](decision-event.md) per request decided, stage `ingress`, co
 
 - HTTP/1.1 to the Guest only; WebSocket upgrades and Guests serving h2c are P4.6.
 - One CONNECT per forwarded request: a Caller's keep-alive connection is not mirrored to the Guest.
-- The serving-certificate minter certifies any syntactically valid hostname under the domain; the leaf cache is bounded by the 15-minute lifetime and Envoy's SDS stream limit, not by Sandbox existence.
+- The serving-certificate minter certifies any syntactically valid hostname under the domain, within the minting limits above; during a sustained flood of new names, a hostname a replica has not yet certified can be refused until the flood stops (the limits are existence-blind).
 - People (P4.5) are refused.

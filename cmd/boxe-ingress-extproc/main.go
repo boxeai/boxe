@@ -5,7 +5,9 @@
 // Subcommands:
 //
 //	init    create the ingress serving CA pool Secret if it does not exist
-//	        (never touching an existing one) and publish its roots as
+//	        (never touching an existing one), its root name-constrained to
+//	        the ingress domain, refuse an existing pool whose active CA is
+//	        not (unless --allow-unconstrained-ca), and publish its roots as
 //	        ClusterTrustBundle boxe.dev:ingress-serving:primary, signer
 //	        boxe.dev/ingress-serving, for Callers to trust. Run as a Job.
 //	run     the ext_proc: authenticates each Caller request (Service by
@@ -15,7 +17,10 @@
 //	        Envoy the delivery target. Follows Envoy's delivery log and writes
 //	        the allow events with the node's delivery_id; serves metrics.
 //	certs   delta SDS for Envoy's on-demand serving certificate: one leaf per
-//	        ingress hostname, from the serving CA mounted as a file.
+//	        ingress hostname, from the serving CA mounted as a file, within
+//	        the D60 bounds (a cap on live leaves, a rate on new names);
+//	        refuses to run with a CA not name-constrained to the ingress
+//	        domain; serves metrics.
 //
 // Both servers speak gRPC with mTLS over the pod's component certificate and
 // accept only the Envoy in the same pod (spiffe://<td>/ns/<ns>/sa/boxe-ingress).
@@ -124,7 +129,12 @@ func runInit(ctx context.Context, args []string, log *slog.Logger) error {
 	ns := fs.String("namespace", "boxe-system", "namespace of the serving CA pool Secret")
 	secret := fs.String("ca-secret", "boxe-ingress-serving-ca", "name of the serving CA pool Secret")
 	validity := fs.Duration("ca-validity", 5*365*24*time.Hour, "validity of a newly generated root")
+	domain := fs.String("ingress-domain", ingress.DefaultDomain, "the ingress domain: a new root is name-constrained to it")
+	allowUnconstrained := fs.Bool("allow-unconstrained-ca", false, "accept an existing pool whose active CA is not name-constrained to the ingress domain (D60; rotate it instead)")
 	_ = fs.Parse(args)
+	if err := ingress.ValidateDomain(*domain); err != nil {
+		return err
+	}
 	cfg, err := restConfig(*kubeconfig)
 	if err != nil {
 		return err
@@ -134,12 +144,29 @@ func runInit(ctx context.Context, args []string, log *slog.Logger) error {
 		return err
 	}
 	caID := "ingress-serving-" + time.Now().UTC().Format("20060102")
-	pool, created, err := localca.EnsureSecret(ctx, cs, *ns, *secret, caID, *validity)
+	pool, created, err := localca.EnsureSecretWith(ctx, cs, *ns, *secret, func() (*localca.CA, error) {
+		return localca.GenerateConstrainedCA(caID, localca.KeyTypeECDSAP256, *validity, *domain)
+	})
 	if err != nil {
 		return err
 	}
 	active, _ := pool.Active()
+	// DECISION(P4.4b): an existing Secret is never overwritten, so a pool
+	// made before the serving CA was name-constrained (D60) is refused
+	// here, and by the certs container, until it is rotated (delete the
+	// Secret and run this Job again, then restart boxe-ingress;
+	// docs/contracts/ingress-gateway.md) or --allow-unconstrained-ca says
+	// otherwise.
+	if !active.NameConstrainedTo(*domain) {
+		if !*allowUnconstrained {
+			return fmt.Errorf("existing serving CA %q in Secret %s/%s is not name-constrained to %q: rotate it (delete the Secret, run init again, restart boxe-ingress) or pass --allow-unconstrained-ca",
+				active.ID, *ns, *secret, *domain)
+		}
+		log.Warn("the serving CA is not name-constrained to the ingress domain; allowed by --allow-unconstrained-ca",
+			"secret", *ns+"/"+*secret, "active", active.ID, "ingress_domain", *domain)
+	}
 	log.Info("ingress serving CA pool Secret ready", "secret", *ns+"/"+*secret, "created", created, "active", active.ID,
+		"name_constrained_to", *domain, "constrained", active.NameConstrainedTo(*domain),
 		"rootNotAfter", active.RootCertificate.NotAfter.UTC().Format(time.RFC3339), "cas", len(pool.CAs))
 	if err := localca.EnsureClusterTrustBundle(ctx, cs, TrustBundleName, SignerName,
 		map[string]string{"app.kubernetes.io/part-of": "boxe", "boxe.dev/trust-bundle": "ingress-serving"}, pool); err != nil {
@@ -312,6 +339,12 @@ func runCerts(ctx context.Context, args []string, log *slog.Logger) error {
 	reload := fs.Duration("ca-reload", 30*time.Second, "how often the pool file is re-read")
 	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "podCertificate credential bundle")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity trust bundle")
+	metricsListen := fs.String("metrics-listen", ":9092", "plain HTTP /metrics listen address (empty: none)")
+	var lim mintLimits
+	fs.IntVar(&lim.MaxLeaves, "max-leaves", defaultLimits.MaxLeaves, "names that may hold a live leaf at once; past it new names are refused (0: no cap)")
+	fs.Float64Var(&lim.NewNameRate, "new-name-rate", defaultLimits.NewNameRate, "new names minted per second, sustained (0: no limit)")
+	fs.IntVar(&lim.NewNameBurst, "new-name-burst", defaultLimits.NewNameBurst, "new names that may be minted at once")
+	fs.BoolVar(&lim.AllowUnconstrainedCA, "allow-unconstrained-ca", false, "mint from a serving CA that is not name-constrained to the ingress domain (D60; rotate it instead)")
 	_ = fs.Parse(args)
 	if err := ingress.ValidateDomain(*domain); err != nil {
 		return err
@@ -319,6 +352,12 @@ func runCerts(ctx context.Context, args []string, log *slog.Logger) error {
 	pool := &certminter.FilePool{Path: *poolFile}
 	if err := pool.Reload(); err != nil {
 		return fmt.Errorf("loading the serving CA pool: %w", err)
+	}
+	if err := checkConstrained(pool.Current(), *domain); err != nil {
+		if !lim.AllowUnconstrainedCA {
+			return fmt.Errorf("refusing to mint: %w (pass --allow-unconstrained-ca to run anyway)", err)
+		}
+		log.Warn("minting from a serving CA that is not name-constrained; allowed by --allow-unconstrained-ca", "err", err)
 	}
 	go func() {
 		t := time.NewTicker(*reload)
@@ -338,35 +377,86 @@ func runCerts(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	reg := decisionlog.NewRegistry()
+	minter := newServingMinter(pool, *domain, lim, certminter.NewMetrics(reg, "boxe_ingress_certs"))
+	decisionlog.Serve(ctx, *metricsListen, reg, log)
 	gs := grpc.NewServer(creds)
-	// DECISION(P4.4): one leaf per hostname, minted on demand, instead of a
-	// wildcard: a certificate wildcard covers one label and the scheme puts
-	// two or three below the domain, so no single wildcard covers it, and
-	// per-namespace wildcards would need issuing per namespace anyway. With a
-	// public CA (phase 6) per-namespace wildcards from files are the option.
-	//
-	// Only names of the hostname scheme, by syntax alone: whether the
-	// Sandbox exists is decided per request after the Caller is
-	// authenticated, so the handshake reveals nothing.
-	allow := func(name string) bool {
-		_, err := ingress.ParseHost(name, *domain)
-		return err == nil
-	}
-	secretv3.RegisterSecretDiscoveryServiceServer(gs, &certminter.SDS{Minter: &certminter.Minter{Pool: pool, Allow: allow}, Log: log})
+	secretv3.RegisterSecretDiscoveryServiceServer(gs, &certminter.SDS{Minter: minter, Log: log})
 	lis, err := net.Listen("tcp", *listen)
 	if err != nil {
 		return err
 	}
 	serveHealth(ctx, *healthListen, func() error {
-		if pool.Current() == nil {
+		p := pool.Current()
+		if p == nil {
 			return errors.New("serving CA not loaded")
 		}
-		return nil
+		if lim.AllowUnconstrainedCA {
+			return nil
+		}
+		return checkConstrained(p, *domain)
 	}, log)
 	go func() {
 		<-ctx.Done()
 		gs.Stop()
 	}()
-	log.Info("boxe-ingress-extproc certs serving", "version", version.Version, "listen", *listen, "ingress_domain", *domain)
+	log.Info("boxe-ingress-extproc certs serving", "version", version.Version, "listen", *listen, "ingress_domain", *domain,
+		"max_leaves", lim.MaxLeaves, "new_name_rate", lim.NewNameRate, "new_name_burst", lim.NewNameBurst)
 	return gs.Serve(lis)
+}
+
+// mintLimits are the serving minter's bounds (D60).
+type mintLimits struct {
+	MaxLeaves            int
+	NewNameRate          float64
+	NewNameBurst         int
+	AllowUnconstrainedCA bool
+}
+
+// DECISION(P4.4b): the defaults admit at most 64 + 2/s x 15 min = 1864 new
+// names per leaf lifetime per replica, under the 2048 cap, so with the
+// defaults a flood is held by the rate and the cap is the backstop for a
+// raised rate; 2048 leaves keep Envoy well inside its memory limit.
+var defaultLimits = mintLimits{MaxLeaves: 2048, NewNameRate: 2, NewNameBurst: 64}
+
+func checkConstrained(p *localca.Pool, domain string) error {
+	if p == nil {
+		return errors.New("serving CA not loaded")
+	}
+	ca, err := p.Active()
+	if err != nil {
+		return err
+	}
+	if !ca.NameConstrainedTo(domain) {
+		return fmt.Errorf("%w: CA %q, domain %q", certminter.ErrCAUnconstrained, ca.ID, domain)
+	}
+	return nil
+}
+
+// newServingMinter is the certs container's minter.
+//
+// DECISION(P4.4): one leaf per hostname, minted on demand, instead of a
+// wildcard: a certificate wildcard covers one label and the scheme puts
+// two or three below the domain, so no single wildcard covers it, and
+// per-namespace wildcards would need issuing per namespace anyway. With a
+// public CA (phase 6) per-namespace wildcards from files are the option.
+//
+// Only names of the hostname scheme, by syntax alone: whether the
+// Sandbox exists is decided per request after the Caller is
+// authenticated, so the handshake reveals nothing. For the same reason
+// the bounds cannot prefer names of live Sandboxes.
+func newServingMinter(pool certminter.PoolSource, domain string, lim mintLimits, metrics *certminter.Metrics) *certminter.Minter {
+	m := &certminter.Minter{
+		Pool: pool,
+		Allow: func(name string) bool {
+			_, err := ingress.ParseHost(name, domain)
+			return err == nil
+		},
+		MaxLeaves: lim.MaxLeaves, NewNameRate: lim.NewNameRate, NewNameBurst: lim.NewNameBurst,
+		Metrics: metrics,
+	}
+	if !lim.AllowUnconstrainedCA {
+		m.RequireNameConstraint = domain
+	}
+	return m
 }
