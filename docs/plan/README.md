@@ -58,7 +58,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P2.4 | Header replacement | P2.2, P2.3 | done (D50–D57 decided, applied) |
 | P2.5 | Audit mode and rejected-policy status | P2.2 | done (D40–D45 decided) |
 | P2.6 | `boxectl` | P2.2 | done (D46–D49 decided) |
-| P2.G | Phase 2 gate | P2.4–P2.6 | done, `make gate` passed (24 suites); awaiting the user's sign-off of phase 2 ([findings](../findings/P2.G.md)). Open residual: D82, ruled, not built |
+| P2.G | Phase 2 gate | P2.4–P2.6 | done, `make gate` passed (24 suites, [findings](../findings/P2.G.md)); signed off by the user 2026-11-29. Open residual: D82, ruled, not built |
 | P3.1 | Sandbox Tokens and the issuer | P2.G | done (D28–D33 decided, follow-ups done) |
 | P3.2 | SigV4 signer library | P2.G | done (D9 applied, D10 decided) |
 | P3.3 | `aws` provider | P3.1 | done (D34–D38 decided; D36, D37 applied) |
@@ -70,7 +70,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P4.4 | Ingress gateway: Services and Sandboxes | P4.1, P4.3 | done (D39, D60–D67 decided; D60, D66 applied; D67 lands in P4.6) |
 | P4.5 | Ingress gateway: People | P4.2, P4.4 | done (`docs/findings/P4.5.md`; open points: cross-Sandbox CSRF, session key rotation) |
 | P4.6 | Sandbox Token effect; streaming and WebSockets | P4.4 | done (`docs/decisions/P4.6.md`, `docs/findings/P4.6.md`; TestSandboxToSandbox on kind, 630 s SSE) |
-| P4.G | Phase 4 gate | P4.5, P4.6 | passed 2026-11-29 (`make gate`, 25 suites, `docs/findings/P4.G.md`); awaiting the user's sign-off of phase 4 |
+| P4.G | Phase 4 gate | P4.5, P4.6 | passed 2026-11-29 (`make gate`, 25 suites, `docs/findings/P4.G.md`); signed off by the user 2026-11-29 |
 | P5.1 | Threat-model test matrix | P4.G | todo |
 | P5.2 | Failure modes | P4.G | todo |
 | P5.3 | Fuzzing | P4.G | code done (`docs/findings/P5.3.md`; 25 targets, two fixes); the hour-per-target runs are deferred to the end of the project by the user: `make fuzz FUZZTIME=1h` |
