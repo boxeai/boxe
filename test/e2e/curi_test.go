@@ -177,7 +177,7 @@ kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file
 		if after := cpProviderPods(t); after != before {
 			t.Fatalf("provider pods changed:\nbefore %s\nafter  %s", before, after)
 		}
-		e2eGrant(t, cuNS, cuSharedNS)
+		e2eRegrant(t, cuNS, cuSharedNS)
 		r = cuProbe(t, shared, "/shared/regranted", "X-Api-Key: placeholder-again")
 		if r.Status != 200 || len(cuOrigin(t, "/shared/regranted")) != 1 {
 			t.Fatalf("granted again: %s", r.raw)

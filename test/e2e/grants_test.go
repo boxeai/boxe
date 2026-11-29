@@ -31,6 +31,15 @@ func e2eGrant(t *testing.T, sandboxNS string, secretNSs ...string) {
 	t.Cleanup(func() { e2eRevokeTry(sandboxNS) })
 }
 
+// e2eRegrant is e2eGrant without a cleanup of its own: for a subtest that
+// restores a grant its parent made (and whose cleanup removes it), so the
+// grant outlives the subtest.
+func e2eRegrant(t *testing.T, sandboxNS string, secretNSs ...string) {
+	t.Helper()
+	list, _ := json.Marshal(secretNSs)
+	e2eGrantPatch(t, sandboxNS, string(list))
+}
+
 // e2eRevoke removes sandboxNS's grant now (no wait for the cleanup) and
 // waits until every provider pod has loaded the change.
 func e2eRevoke(t *testing.T, sandboxNS string) {

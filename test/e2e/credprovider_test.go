@@ -246,7 +246,7 @@ func TestCredentialProvider(t *testing.T) {
 		for range 4 {
 			cpRefused(t, gw(cpOtherSbx, cpOtherNS, "anthropic", "api-key"), "PermissionDenied", "NAMESPACE_NOT_GRANTED", 403)
 		}
-		e2eGrant(t, cpOtherNS, cpOtherNS)
+		e2eRegrant(t, cpOtherNS, cpOtherNS)
 		for range 4 {
 			cpServed(t, gw(cpOtherSbx, cpOtherNS, "anthropic", "api-key"), "e2e-other-team")
 		}
