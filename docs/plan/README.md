@@ -78,7 +78,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P5.8 | Rotation and operability gaps from P5.4 | P5.4 | todo: overlapping rotation for the Sandbox CA, token issuer serving CA, component CA, egress MITM CA, ingress serving CA and people-session key (only Sandbox Token signing keys rotate today); ship alert rules (none ship); `boxectl test`/`lint` `--ingress-domain`; offline tests for IngressPolicy |
 | P5.5 | `boxectl sandbox` (ADR 0005) | P4.G | done (TestSandboxCLI on kind; the guide line moves to P5.4; decisions in code `DECISION(P5.5)`) |
 | P5.6 | IngressPolicy status and published install settings | P5.5 | done (`docs/findings/P5.6.md`; TestIngressPolicyStatus on kind; decisions `DECISION(P5.6)`) |
-| P5.7 | Ingress Gateway CRD skew guard | P5.6 | todo: `internal/ingress/watch.go` lists and watches IngressPolicies with no sentinel check or re-open on CRD change, so a stripped IngressPolicy CRD (selector `matchLabels`/`matchExpressions` pruned) would make boxe-ingress admit more than written. Adopt `policyschema.Ingress.ListWatch` and the IngressPolicy sentinel as boxe-extproc does for EgressPolicy (D80), with an e2e strip test; fold into D82's option B if adopted |
+| P5.7 | Ingress Gateway CRD skew guard | P5.6 | done (`docs/decisions/P5.7.md`; TestIngressCRDSkew on kind). The egress watch moved onto the shared `policyschema.Watch`: `TestRoutes/crd-skew` still to run live in the next full gate |
 | P6.1 | EKS cluster and node groups | P5.1 | todo |
 | P6.2 | Suite on EKS | P6.1 | todo |
 | P6.3 | Real IRSA-style flow | P6.2 | todo |
