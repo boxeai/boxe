@@ -1,0 +1,3 @@
+go test fuzz v1
+[]byte("0K\x02\x01\x01\x13\vboxe-system\f\tboxe-node\f\x06sa-uid\f\vboxe-node-x\f\apod-uid\f\x06node-1\f\bnode-uid")
+string("spiffe://boxe.local/ns/boxe-system/sa/boxe-node")

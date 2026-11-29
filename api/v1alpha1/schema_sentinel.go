@@ -43,6 +43,7 @@ var WideningFields = []string{
 	"spec.rules[].http.credential",
 	"spec.rules[].https.credential",
 	"spec.rules[].https.credential.awsSigV4",
+	"spec.rules[].https.credential.sandboxToken",
 }
 
 // SchemaSentinel is the schema sentinel as the install manifests write it.
@@ -96,6 +97,12 @@ func SchemaSentinel() *EgressPolicy {
 						RoleARN:  "arn:aws:iam::000000000000:role/boxe-schema-sentinel",
 						Endpoint: &AWSEndpoint{Region: "sentinel", Service: "sentinel"},
 					}},
+				}},
+				// Revision 5 (P4.6): sandboxToken, a new credential kind, so a
+				// new rule (appended, never reordered).
+				{HTTPS: &HTTPSRule{
+					Hosts: []HostPattern{SchemaSentinelHost}, Routes: route,
+					Credential: &Credential{SandboxToken: &SandboxTokenCredential{Audience: "boxe-schema-sentinel"}},
 				}},
 			},
 		},

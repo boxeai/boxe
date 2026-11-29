@@ -114,7 +114,68 @@ filter_chains:
           "@type": type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation
           mutations: [{remove: x-request-id}]
       upgrade_configs: [{upgrade_type: websocket}]
+      # An allowed request to an ingress hostname that boxe-ingress could
+      # not take: unreachable, or the TLS handshake refused, for example a
+      # hostname its minter would not certify yet (D60). The same 503 for
+      # every such failure, whether or not the target exists (D67).
+      local_reply_config:
+        mappers:
+        - filter: &ingress_failed
+            and_filter:
+              filters:
+              - response_flag_filter: {flags: [UF, URX, UH]}
+              - metadata_filter:
+                  matcher:
+                    filter: dev.boxe.egress
+                    path: [{key: ingress}]
+                    value: {bool_match: true}
+          status_code: 503
+          headers_to_add: [{header: {key: boxe-deny-reason, value: ingress_unavailable}, append_action: OVERWRITE_IF_EXISTS_OR_ADD}]
+          body: {inline_string: "ingress_unavailable\n"}
       access_log:
+      # That failure's decision event (P4.6). The request's allow event,
+      # same request_id, was written by boxe-extproc when it attached the
+      # token; this one says it never reached boxe-ingress.
+      - name: envoy.access_loggers.stdout
+        filter: *ingress_failed
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+          log_format:
+            omit_empty_values: true
+            formatters:
+            - name: envoy.formatter.req_without_query
+              typed_config: {"@type": type.googleapis.com/envoy.extensions.formatter.req_without_query.v3.ReqWithoutQuery}
+            json_format:
+              time: "%START_TIME(%Y-%m-%dT%H:%M:%S.%3fZ)%"
+              level: INFO
+              msg: boxe.decision
+              schema: 1
+              component: egress-gateway
+              instance: "%ENVIRONMENT(POD_NAME)%"
+              stage: request
+              decision: deny
+              reason: ingress_unavailable
+              mode: Enforce
+              verdict: Inspect
+              tunnel_id: "%FILTER_STATE(dev.boxe.tunnel_id:PLAIN)%"
+              request_id: "%STREAM_ID%"
+              destination:
+                authority: "%FILTER_STATE(dev.boxe.connect.authority:PLAIN)%"
+                host: "%DYNAMIC_METADATA(dev.boxe.egress:host)%"
+                port: "%FILTER_STATE(envoy.upstream.dynamic_port:TYPED)%"
+                sni: "%REQUESTED_SERVER_NAME%"
+                transport: tls
+              request:
+                method: "%REQ(:METHOD)%"
+                path: "%REQ_WITHOUT_QUERY(:PATH):2048%"
+                query_present: "%FILTER_STATE(dev.boxe.log.query_present:TYPED)%"
+              upstream_failure: "%UPSTREAM_TRANSPORT_FAILURE_REASON%"
+      - name: envoy.access_loggers.file
+        filter: *ingress_failed
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+          path: /var/run/boxe-egress/connlog/connections.log
+          log_format: {json_format: {src: ingress_unavailable, stage: request}}
       - name: envoy.access_loggers.stdout
         filter: &extproc_failed
           extension_filter:
@@ -209,14 +270,37 @@ filter_chains:
         - name: all
           domains: ["*"]
           routes:
-          # Only a request boxe-extproc allowed has dev.boxe.egress:host.
+          # An allowed request to an ingress hostname (P4.6): to boxe-ingress
+          # itself, never to whatever the name resolves to, verified by the
+          # ingress serving CA and with no client certificate (D61). The
+          # Sandbox Token boxe-extproc set is kept: this route removes only
+          # x-request-id (the Guest's own boxe-sandbox-token went in the
+          # ext_proc's mutation). WebSocket upgrades and streamed responses
+          # (SSE) pass; the handshake was decided like any request.
           - match:
               prefix: "/"
               dynamic_metadata:
               - filter: dev.boxe.egress
                 path: [{key: host}]
                 value: {present_match: true}
+              - filter: dev.boxe.egress
+                path: [{key: ingress}]
+                value: {bool_match: true}
             request_headers_to_remove: [x-request-id]
+            route:
+              cluster: egress_ingress
+              timeout: 0s
+              upgrade_configs: [{upgrade_type: websocket}]
+          # Only a request boxe-extproc allowed has dev.boxe.egress:host.
+          # boxe-sandbox-token is removed again here, a backstop: no other
+          # destination ever gets one.
+          - match:
+              prefix: "/"
+              dynamic_metadata:
+              - filter: dev.boxe.egress
+                path: [{key: host}]
+                value: {present_match: true}
+            request_headers_to_remove: [x-request-id, boxe-sandbox-token]
             route:
               cluster: egress_forward_proxy
               timeout: 0s
@@ -349,7 +433,7 @@ filter_chains:
               - filter: dev.boxe.egress
                 path: [{key: host}]
                 value: {present_match: true}
-            request_headers_to_remove: [x-request-id]
+            request_headers_to_remove: [x-request-id, boxe-sandbox-token]
             route:
               cluster: egress_forward_proxy_cleartext
               timeout: 0s

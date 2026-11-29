@@ -113,7 +113,7 @@ rules:
 			reject: "set allowCleartextCredential: true"},
 		{name: "http credential with opt-in false", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], allowCleartextCredential: false, credential: {header: {name: x-api-key, secretRef: {name: s, key: k}}}}}]}`,
 			reject: "set allowCleartextCredential: true"},
-		{name: "empty credential", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {}}}]}`, reject: "exactly one of the fields in [header awsSigV4] must be set"},
+		{name: "empty credential", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {}}}]}`, reject: "exactly one of the fields in [header awsSigV4 sandboxToken] must be set"},
 		{name: "credential on passthrough", spec: `{sandboxSelector: {}, rules: [{tlsPassthrough: {hosts: [a.b], ports: [443], credential: {header: {name: x, secretRef: {name: s, key: k}}}}}]}`,
 			reject: "unknown field"},
 		{name: "secretRef namespace", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: s, key: k, namespace: other}}}}}]}`,
@@ -144,7 +144,7 @@ rules:
 		{name: "awsSigV4 on http", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], allowCleartextCredential: true, credential: {awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r"}}}}]}`,
 			reject: "awsSigV4 is for https rules only"},
 		{name: "header and awsSigV4", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: s, key: k}}, awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r"}}}}]}`,
-			reject: "exactly one of the fields in [header awsSigV4] must be set"},
+			reject: "exactly one of the fields in [header awsSigV4 sandboxToken] must be set"},
 		{name: "awsSigV4 role and secretRef", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r", secretRef: {name: s}}}}}]}`,
 			reject: "exactly one of the fields in [roleArn secretRef] must be set"},
 		{name: "awsSigV4 empty", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {}}}}]}`,
@@ -163,6 +163,33 @@ rules:
 		{name: "reserved header x-amz-security-token", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x-amz-security-token, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
 		{name: "reserved header x-amz-content-sha256", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: X-Amz-Content-Sha256, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
 		{name: "Authorization is not reserved", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: Authorization, secretRef: {name: s, key: k}}}}}]}`},
+		// P4.6: sandboxToken. The audience and the hosts' domain are the
+		// install's, checked by the compiler, not the schema.
+		{name: "sandboxToken", spec: `
+sandboxSelector: {}
+rules:
+- https:
+    hosts: [8080-b.research.sandboxes.internal, "*.direct.research.sandboxes.internal"]
+    credential: {sandboxToken: {audience: boxe-ingress}}`},
+		{name: "sandboxToken on http", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], allowCleartextCredential: true, credential: {sandboxToken: {audience: boxe-ingress}}}}]}`,
+			reject: "sandboxToken is for https rules only"},
+		{name: "sandboxToken on passthrough", spec: `{sandboxSelector: {}, rules: [{tlsPassthrough: {hosts: [a.b], ports: [443], credential: {sandboxToken: {audience: boxe-ingress}}}}]}`,
+			reject: "unknown field"},
+		{name: "sandboxToken without audience", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {sandboxToken: {}}}}]}`,
+			reject: "audience: Required value"},
+		{name: "sandboxToken empty audience", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {sandboxToken: {audience: ""}}}}]}`,
+			reject: "audience"},
+		{name: "sandboxToken audience with space", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {sandboxToken: {audience: "boxe ingress"}}}}]}`,
+			reject: "audience"},
+		{name: "sandboxToken audience too long", spec: fmt.Sprintf(`{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {sandboxToken: {audience: %q}}}}]}`, strings.Repeat("a", 257)),
+			reject: "audience"},
+		{name: "sandboxToken unknown field", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {sandboxToken: {audience: boxe-ingress, expirationSeconds: 60}}}}]}`,
+			reject: "unknown field"},
+		{name: "sandboxToken and header", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: s, key: k}}, sandboxToken: {audience: boxe-ingress}}}}]}`,
+			reject: "exactly one of the fields in [header awsSigV4 sandboxToken] must be set"},
+		{name: "sandboxToken and awsSigV4", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {awsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r"}, sandboxToken: {audience: boxe-ingress}}}}]}`,
+			reject: "exactly one of the fields in [header awsSigV4 sandboxToken] must be set"},
+		{name: "reserved header boxe-sandbox-token", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: Boxe-Sandbox-Token, secretRef: {name: s, key: k}}}}}]}`, reject: "cannot carry a credential"},
 		{name: "bad secret key", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: s, key: "a/b"}}}}}]}`, reject: "secretRef.key"},
 	}
 	for _, host := range []string{

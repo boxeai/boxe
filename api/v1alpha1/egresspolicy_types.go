@@ -16,7 +16,7 @@ import (
 // +kubebuilder:printcolumn:name="Mode",type=string,JSONPath=`.spec.enforcementMode`
 // +kubebuilder:printcolumn:name="Accepted",type=string,JSONPath=`.status.conditions[?(@.type=="Accepted")].status`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
-// +kubebuilder:metadata:annotations="boxe.samueltorres.github.io/schema-revision=4"
+// +kubebuilder:metadata:annotations="boxe.samueltorres.github.io/schema-revision=5"
 type EgressPolicy struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -87,6 +87,7 @@ type EgressRule struct {
 // AllowCleartextCredential set.
 // +kubebuilder:validation:XValidation:rule="!has(self.credential) || (has(self.allowCleartextCredential) && self.allowCleartextCredential)",message="a credential on an http rule crosses cleartext: set allowCleartextCredential: true to accept that"
 // +kubebuilder:validation:XValidation:rule="!has(self.credential) || !has(self.credential.awsSigV4)",message="awsSigV4 is for https rules only"
+// +kubebuilder:validation:XValidation:rule="!has(self.credential) || !has(self.credential.sandboxToken)",message="sandboxToken is for https rules only"
 type HTTPRule struct {
 	// Hosts the rule allows, as named by the request's Host header.
 	// +required
@@ -224,9 +225,10 @@ type Route struct {
 // Every rule naming the same host pattern and port on a leg, across every
 // policy selecting a Sandbox, must give the same credential, or all none:
 // otherwise every policy involved is rejected and keeps denying its hosts.
-// A header credential and an awsSigV4 credential are different credentials,
-// so the rules of one host pattern and port never mix them.
-// +kubebuilder:validation:ExactlyOneOf=header;awsSigV4
+// A header credential, an awsSigV4 credential and a sandboxToken credential
+// are different credentials, so the rules of one host pattern and port never
+// mix them.
+// +kubebuilder:validation:ExactlyOneOf=header;awsSigV4;sandboxToken
 type Credential struct {
 	// Header replaces one request header with Prefix plus the secret.
 	// +optional
@@ -236,6 +238,34 @@ type Credential struct {
 	// credentials for the Sandbox (https rules only).
 	// +optional
 	AWSSigV4 *AWSSigV4Credential `json:"awsSigV4,omitempty"`
+	// SandboxToken attaches a Sandbox Token naming the calling Sandbox to
+	// the requests the rule allows, for another Sandbox's port behind the
+	// Ingress Gateway (https rules on ingress-domain hostnames only).
+	// +optional
+	SandboxToken *SandboxTokenCredential `json:"sandboxToken,omitempty"`
+}
+
+// SandboxTokenCredential attaches, in header boxe-sandbox-token, a Sandbox
+// Token naming the calling Sandbox, minted by boxe-identity for the
+// audience, to every request the rule allows (never on TRACE or CONNECT).
+// Any boxe-sandbox-token the Guest sends is removed first, on every
+// request to every destination. The rule's hosts must all be hostnames of
+// the install's ingress domain (<port>-<claim>.<namespace>.<domain>, or
+// <port>-<name>.direct.<namespace>.<domain> for a Direct Sandbox; a
+// wildcard covers one label, so "*.<namespace>.<domain>" never covers the
+// direct form, which a rule must name explicitly), and every hostname of
+// the ingress domain is reached only through such a rule. The gateway
+// delivers these requests to the Ingress Gateway only, and limits how many
+// new ingress hostnames a Sandbox opens.
+type SandboxTokenCredential struct {
+	// Audience is the token's aud. It must equal the install's ingress
+	// audience (boxe-ingress unless the install changed it); any other
+	// value makes the policy Invalid.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	// +kubebuilder:validation:Pattern=`^[!-~]+$`
+	Audience string `json:"audience"`
 }
 
 // AWSSigV4Credential re-signs requests with the credentials of an IAM role
@@ -310,7 +340,8 @@ type HeaderCredential struct {
 	// Content-Length, Transfer-Encoding, Connection, Upgrade and the like)
 	// and the gateway's own (x-request-id, boxe-*, x-envoy-*) are refused,
 	// and so are the SigV4 headers X-Amz-Date, X-Amz-Security-Token and
-	// X-Amz-Content-Sha256 (Authorization is allowed).
+	// X-Amz-Content-Sha256 (Authorization is allowed). boxe-sandbox-token
+	// belongs to the sandboxToken credential (D52).
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=256

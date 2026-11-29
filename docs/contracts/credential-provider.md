@@ -3,7 +3,7 @@
 | Side | Who |
 |---|---|
 | Server | A Credential Provider: `boxe-credprovider-k8s` serves `FetchCredential` (P2.3); `boxe-credprovider-aws` serves `FetchAWSCredentials` (P3.3, [below](#fetchawscredentials)) |
-| Client | `boxe-egress`'s `ext_proc`, for a request that matched a rule with a credential (P2.4, P3.4) |
+| Client | `boxe-egress`'s `ext_proc`, for a request that matched a rule with a `header` or `awsSigV4` credential (P2.4, P3.4). A `sandboxToken` credential (P4.6) calls no provider: the gateway mints from `boxe-identity` itself ([sandbox token](sandbox-token.md#the-egress-gateway-as-client-p46)) |
 | Definition | [`api/proto/boxe/credprovider/v1/credprovider.proto`](../../api/proto/boxe/credprovider/v1/credprovider.proto), service `boxe.credprovider.v1.CredentialProviderService` |
 | Code | `internal/credprovider`: the checks, the refusal statuses, `HTTPStatus` for the gateway; `k8s.go`, `aws.go` (with `sts.go`) for the two providers |
 

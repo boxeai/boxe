@@ -73,6 +73,18 @@ spec:
         - GET
         paths:
         - /boxe-schema-sentinel
+  - https:
+      credential:
+        sandboxToken:
+          audience: boxe-schema-sentinel
+      hosts:
+      - sentinel.invalid
+      routes:
+      - caseInsensitive: true
+        methods:
+        - GET
+        paths:
+        - /boxe-schema-sentinel
   sandboxSelector:
     matchExpressions:
     - key: boxe.samueltorres.github.io/schema-sentinel

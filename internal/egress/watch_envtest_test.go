@@ -191,7 +191,7 @@ spec:
 	for _, tc := range []struct {
 		name  string
 		value *string
-	}{{"older revision", str("1")}, {"revision 3, which prunes credential.awsSigV4 (P3.4)", str("3")}, {"missing", nil}, {"unreadable", str("two")}} {
+	}{{"older revision", str("1")}, {"revision 3, which prunes credential.awsSigV4 (P3.4)", str("3")}, {"revision 4, which prunes credential.sandboxToken (P4.6)", str("4")}, {"missing", nil}, {"unreadable", str("two")}} {
 		setAnnotation(tc.value)
 		waitFor(tc.name+": policies unknown", unknown)
 		setAnnotation(str(strconv.Itoa(v1alpha1.SchemaRevision)))

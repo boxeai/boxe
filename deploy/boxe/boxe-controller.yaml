@@ -64,6 +64,10 @@ spec:
         - --trust-domain=boxe.local
         - --health-listen=:8081
         - --metrics-listen=:9091
+        # The install's ingress settings, equal to boxe-egress's and
+        # boxe-ingress's (P4.6): which sandboxToken rules are valid.
+        - --ingress-domain=sandboxes.internal
+        - --ingress-audience=boxe-ingress
         ports:
         - {name: health, containerPort: 8081}
         - {name: metrics, containerPort: 9091}

@@ -390,6 +390,10 @@ data:
               # Envoy's 5-minute default would cut quiet streams (SSE).
               stream_idle_timeout: 3600s
               request_headers_timeout: 10s
+              # P4.6: WebSocket upgrades (HTTP/1.1) pass, decided on the
+              # handshake like any request; the upgraded stream is one
+              # delivery CONNECT (D63) under the same idle limit (D27).
+              upgrade_configs: [{upgrade_type: websocket}]
               common_http_protocol_options: {idle_timeout: 300s}
               http2_protocol_options:
                 max_concurrent_streams: 100
@@ -474,6 +478,7 @@ data:
                     route:
                       cluster: delivery_internal
                       timeout: 0s
+                      upgrade_configs: [{upgrade_type: websocket}]
               http_filters:
               # The leaf Envoy verified in the handshake, for the ext_proc.
               # Filter state, not a header: the Caller cannot set it.

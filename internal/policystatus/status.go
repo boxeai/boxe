@@ -48,6 +48,9 @@ type Input struct {
 	// build does not know.
 	Invalid    map[policy.PolicyRef][]string
 	Selections []Selection
+	// Install is the install the policies are compiled for (P4.6); the
+	// zero value is policy.DefaultInstall.
+	Install policy.Install
 }
 
 // Status is one policy's Accepted condition.
@@ -88,7 +91,7 @@ func Compute(in Input) map[policy.PolicyRef]Status {
 	shadowSandboxes := map[policy.PolicyRef]int{}
 	for _, sel := range in.Selections {
 		selected, _ := policy.Select(byNS[sel.Namespace], sel.Namespace, sel.Labels)
-		compiled := policy.CompileChecked(selected, in.Invalid)
+		compiled := policy.CompileInstall(in.Install.OrDefault(), selected, in.Invalid)
 		counted := map[policy.PolicyRef]bool{}
 		for _, s := range compiled.ShadowedAudit() {
 			r := s.Rule.Policy
@@ -125,7 +128,7 @@ func Compute(in Input) map[policy.PolicyRef]Status {
 		st := Status{Accepted: true, Reason: v1alpha1.ReasonAccepted, Mode: mode}
 		_, selErrs := policy.Select([]*v1alpha1.EgressPolicy{p}, p.Namespace, nil)
 		var own []string
-		for _, r := range policy.CompileChecked([]*v1alpha1.EgressPolicy{p}, in.Invalid).Rejections() {
+		for _, r := range policy.CompileInstall(in.Install.OrDefault(), []*v1alpha1.EgressPolicy{p}, in.Invalid).Rejections() {
 			if r.Reason == v1alpha1.ReasonInvalid {
 				own = append(own, r.Message)
 			}

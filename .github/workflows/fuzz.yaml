@@ -1,0 +1,57 @@
+name: fuzz
+# Nightly, every native fuzz target (hack/fuzz.sh -list) for FUZZTIME, each
+# in its own job. The generated corpus is cached per target, so each night
+# starts from the last; a failing input is uploaded as an artifact (add it
+# to the package's testdata/fuzz/ as the regression once fixed).
+on:
+  schedule:
+  - cron: '17 2 * * *'
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: time per target (go test -fuzztime)
+        default: 10m
+permissions: {contents: read}
+jobs:
+  targets:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.list.outputs.targets }}
+    steps:
+    - uses: actions/checkout@v5
+    - id: list
+      run: echo "targets=$(hack/fuzz.sh -list-json)" >> "$GITHUB_OUTPUT"
+  fuzz:
+    needs: targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.targets.outputs.targets) }}
+    env:
+      FUZZTIME: ${{ inputs.fuzztime || '10m' }}
+      FUZZPARALLEL: 2
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/setup-go@v6
+      with: {go-version-file: go.mod}
+    - id: name
+      run: echo "slug=$(echo '${{ matrix.target }}' | tr '/:' '--')" >> "$GITHUB_OUTPUT"
+    - id: cachedir
+      run: echo "dir=$(go env GOCACHE)/fuzz" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v4
+      with:
+        path: ${{ steps.cachedir.outputs.dir }}
+        key: fuzz-${{ steps.name.outputs.slug }}-${{ github.run_id }}
+        restore-keys: fuzz-${{ steps.name.outputs.slug }}-
+    - run: hack/fuzz.sh '${{ matrix.target }}'
+    - if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: fuzz-failure-${{ steps.name.outputs.slug }}
+        path: |
+          api/**/testdata/fuzz/
+          cmd/**/testdata/fuzz/
+          internal/**/testdata/fuzz/
+        if-no-files-found: ignore

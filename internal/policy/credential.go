@@ -20,11 +20,17 @@ const (
 	CredentialHeader CredentialType = iota
 	// CredentialAWSSigV4 re-signs an AWS SigV4 request (P3.4).
 	CredentialAWSSigV4
+	// CredentialSandboxToken attaches a Sandbox Token naming the calling
+	// Sandbox in SandboxTokenHeader (P4.6).
+	CredentialSandboxToken
 )
 
 func (t CredentialType) String() string {
-	if t == CredentialAWSSigV4 {
+	switch t {
+	case CredentialAWSSigV4:
 		return "awsSigV4"
+	case CredentialSandboxToken:
+		return "sandboxToken"
 	}
 	return "header"
 }
@@ -50,6 +56,9 @@ type Credential struct {
 	// Endpoint is an awsSigV4 rule's expected scope at a custom endpoint;
 	// the zero value is none (the hostname is checked).
 	Endpoint AWSEndpoint
+	// Audience is a sandboxToken rule's token audience, which the
+	// compiler holds to the install's ingress audience (D65).
+	Audience string
 }
 
 // AWSEndpoint is a SigV4 credential scope (region and signing name).
@@ -70,6 +79,9 @@ func (r SecretRef) String() string { return r.Namespace + "/" + r.Name + "[" + r
 func (c *Credential) String() string {
 	if c == nil {
 		return "no credential"
+	}
+	if c.Type == CredentialSandboxToken {
+		return "sandboxToken audience " + c.Audience
 	}
 	if c.Type == CredentialAWSSigV4 {
 		var s string
@@ -109,6 +121,7 @@ var reservedHeaders = map[string]bool{
 	// The SigV4 headers the gateway writes when it re-signs (P3.4).
 	// Authorization is not reserved: most header credentials go there.
 	"x-amz-date": true, "x-amz-security-token": true, "x-amz-content-sha256": true,
+	// SandboxTokenHeader (P4.6, D52) is reserved by the boxe- prefix.
 }
 
 // CheckHeaderName reports why name cannot carry a credential, or nil.
@@ -163,8 +176,26 @@ func compileCredential(ns string, c *v1alpha1.Credential, kind RuleKind, clearte
 	if kind == KindHTTP && !cleartextOK {
 		return nil, []string{"credential: a credential on an http rule crosses cleartext: set allowCleartextCredential: true to accept that"}
 	}
-	if (c.Header == nil) == (c.AWSSigV4 == nil) {
-		return nil, []string{"credential: exactly one of header, awsSigV4 must be set"}
+	set := 0
+	for _, k := range []bool{c.Header != nil, c.AWSSigV4 != nil, c.SandboxToken != nil} {
+		if k {
+			set++
+		}
+	}
+	if set != 1 {
+		return nil, []string{"credential: exactly one of header, awsSigV4, sandboxToken must be set"}
+	}
+	if c.SandboxToken != nil {
+		if kind != KindHTTPS {
+			return nil, []string{"credential.sandboxToken: is for https rules only"}
+		}
+		a := c.SandboxToken.Audience
+		if err := CheckAudience(a); err != nil {
+			return nil, []string{"credential.sandboxToken.audience: " + err.Error()}
+		}
+		// The install's audience and the hosts' domain are checked with
+		// the rule's hosts (Install.checkIngressHosts).
+		return &Credential{Type: CredentialSandboxToken, Audience: a}, nil
 	}
 	if c.AWSSigV4 != nil {
 		if kind != KindHTTPS {
@@ -194,6 +225,21 @@ func compileCredential(ns string, c *v1alpha1.Credential, kind RuleKind, clearte
 		Prefix: h.Prefix,
 		Secret: SecretRef{Namespace: ns, Name: h.SecretRef.Name, Key: h.SecretRef.Key},
 	}, nil
+}
+
+// CheckAudience reports why a is not a token audience the schema allows, or
+// nil: 1 to 256 bytes of printable ASCII without spaces (0x21-0x7E), as
+// MintSandboxToken requires.
+func CheckAudience(a string) error {
+	if a == "" || len(a) > 256 {
+		return errors.New("must be 1 to 256 characters")
+	}
+	for i := 0; i < len(a); i++ {
+		if a[i] < 0x21 || a[i] > 0x7e {
+			return errors.New("must be printable ASCII without spaces")
+		}
+	}
+	return nil
 }
 
 // roleARNRe is the shape of an IAM role ARN, as the aws provider checks it
