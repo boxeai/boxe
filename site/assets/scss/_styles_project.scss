@@ -1,0 +1,345 @@
+// boxe styles on top of Docsy. Colors come from _variables_project.scss.
+
+:root {
+  --bx-ink: #{$boxe-ink};
+  --bx-ink-soft: #{$boxe-ink-soft};
+  --bx-paper: #{$boxe-paper};
+  --bx-cream: #{$boxe-cream};
+  --bx-sand: #{$boxe-sand};
+  --bx-tan: #{$boxe-tan};
+  --bx-red: #{$boxe-red};
+  --bx-surface: #fff;
+  --bx-border: #e8d9c4;
+  --bx-text: #2b1b11;
+  --bx-muted: #6e5848;
+}
+
+[data-bs-theme="dark"] {
+  --bx-paper: #17110d;
+  --bx-cream: #211812;
+  --bx-surface: #1d1510;
+  --bx-border: #3a2a1f;
+  --bx-text: #f4e6d4;
+  --bx-muted: #c3ab95;
+  --bx-ink-soft: #e9cfae;
+}
+
+// Navbar: ink brown, logo on a sand disc so the dark strokes read.
+.td-navbar {
+  background: $boxe-ink !important;
+  .navbar-brand {
+    font-family: $headings-font-family;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    font-size: 1.35rem;
+    svg {
+      width: 2.1rem;
+      height: 2.1rem;
+      background: $boxe-sand;
+      border-radius: 50%;
+      padding: 2px;
+      margin-right: 0.5rem;
+    }
+  }
+}
+
+h1, h2, h3, .td-content h1, .td-content h2 { letter-spacing: -0.015em; }
+
+// Docs pages.
+.td-content {
+  > h1 { font-weight: 800; }
+  table { font-size: 0.92rem; }
+  pre { border-radius: 8px; }
+  code { font-size: 0.88em; }
+}
+
+// GitHub-style alerts, from _markup/render-blockquote.html.
+.alert-heading { font-weight: 600; margin-bottom: 0.25rem; }
+
+// ---------------------------------------------------------------- home
+.bx-home {
+  background: var(--bx-paper);
+  color: var(--bx-text);
+  font-size: 1.05rem;
+  a { text-decoration: none; }
+}
+
+.bx-container, .bx-hero__inner {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+
+.bx-hero {
+  padding: 4.5rem 0 3.5rem;
+  background:
+    radial-gradient(1200px 400px at 80% 110%, rgba($boxe-sand, 0.55), transparent 70%),
+    var(--bx-paper);
+  border-bottom: 1px solid var(--bx-border);
+}
+[data-bs-theme="dark"] .bx-hero {
+  background: radial-gradient(1200px 400px at 80% 110%, rgba($boxe-tan, 0.16), transparent 70%), var(--bx-paper);
+}
+
+.bx-hero__inner {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 2.5rem;
+  align-items: center;
+}
+
+.bx-eyebrow {
+  font-family: $font-family-monospace;
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--bx-red);
+  margin-bottom: 0.75rem;
+}
+
+.bx-hero__title {
+  font-family: $headings-font-family;
+  font-weight: 800;
+  font-size: clamp(2.4rem, 5.5vw, 4rem);
+  line-height: 1.02;
+  letter-spacing: -0.03em;
+  color: var(--bx-text);
+  margin-bottom: 1.25rem;
+  span { color: var(--bx-red); }
+}
+
+.bx-hero__lead {
+  font-size: 1.15rem;
+  line-height: 1.6;
+  color: var(--bx-muted);
+  max-width: 38rem;
+}
+
+.bx-hero__cta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 1.75rem 0 1.25rem;
+  &.bx-center { justify-content: center; margin-top: 2.5rem; }
+}
+
+.bx-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.7rem 1.3rem;
+  border-radius: 999px;
+  font-weight: 600;
+  border: 2px solid var(--bx-ink);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  &:hover { transform: translateY(-1px); box-shadow: 0 3px 0 var(--bx-ink); }
+}
+.bx-btn--primary { background: var(--bx-red); border-color: var(--bx-ink); color: #fff !important; }
+.bx-btn--ghost { background: transparent; color: var(--bx-text) !important; }
+[data-bs-theme="dark"] .bx-btn { border-color: var(--bx-cream); }
+[data-bs-theme="dark"] .bx-btn--ghost { border-color: var(--bx-muted); }
+[data-bs-theme="dark"] .bx-btn:hover { box-shadow: 0 3px 0 #000; }
+
+.bx-hero__status {
+  font-size: 0.88rem;
+  color: var(--bx-muted);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.bx-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: $boxe-tan;
+  box-shadow: 0 0 0 4px rgba($boxe-tan, 0.25);
+}
+
+.bx-hero__art {
+  display: flex;
+  justify-content: center;
+  img {
+    width: 100%;
+    max-width: 340px;
+    height: auto;
+    background: $boxe-sand;
+    border: 3px solid $boxe-ink;
+    border-radius: 50%;
+    padding: 1.25rem;
+    box-shadow: 8px 8px 0 $boxe-ink;
+  }
+}
+
+.bx-section { padding: 4rem 0; }
+.bx-section--band {
+  background: var(--bx-cream);
+  border-top: 1px solid var(--bx-border);
+  border-bottom: 1px solid var(--bx-border);
+}
+.bx-section__title {
+  font-family: $headings-font-family;
+  font-weight: 800;
+  font-size: clamp(1.7rem, 3vw, 2.3rem);
+  color: var(--bx-text);
+  margin-bottom: 0.75rem;
+}
+.bx-section__lead { color: var(--bx-muted); max-width: 46rem; margin-bottom: 2rem; }
+.bx-section__more { margin-top: 1.5rem; font-weight: 600; }
+
+.bx-grid { display: grid; gap: 1.25rem; }
+.bx-grid--4 { grid-template-columns: repeat(4, 1fr); }
+.bx-grid--3 { grid-template-columns: repeat(3, 1fr); }
+
+.bx-card {
+  background: var(--bx-surface);
+  border: 2px solid var(--bx-ink);
+  border-radius: 14px;
+  padding: 1.4rem;
+  box-shadow: 4px 4px 0 var(--bx-ink);
+  h3 { font-size: 1.12rem; font-weight: 700; margin: 0.9rem 0 0.5rem; color: var(--bx-text); }
+  p { font-size: 0.95rem; line-height: 1.55; color: var(--bx-muted); margin: 0; }
+}
+[data-bs-theme="dark"] .bx-card { border-color: var(--bx-border); box-shadow: 4px 4px 0 #000; }
+
+.bx-card__icon {
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: $boxe-sand;
+  color: $boxe-ink;
+  border: 2px solid $boxe-ink;
+  font-size: 1.05rem;
+}
+
+// The request path, as numbered steps joined by a line.
+.bx-flow {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 1rem;
+  position: relative;
+  li {
+    position: relative;
+    background: var(--bx-surface);
+    border: 1px solid var(--bx-border);
+    border-radius: 12px;
+    padding: 1.1rem 1rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    strong { font-size: 1rem; color: var(--bx-text); }
+    span:last-child { font-size: 0.88rem; line-height: 1.5; color: var(--bx-muted); }
+  }
+  li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    top: 1.9rem;
+    right: -1rem;
+    width: 1rem;
+    border-top: 2px dashed $boxe-tan;
+  }
+}
+.bx-flow__n {
+  font-family: $font-family-monospace;
+  font-size: 0.78rem;
+  font-weight: 500;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--bx-red);
+  color: #fff;
+  margin-bottom: 0.25rem;
+}
+
+.bx-split {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  gap: 2.5rem;
+  align-items: center;
+  p { color: var(--bx-muted); line-height: 1.6; }
+  a { font-weight: 600; }
+}
+.bx-checks {
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0 1.25rem;
+  li { padding: 0.3rem 0 0.3rem 1.6rem; position: relative; color: var(--bx-text); }
+  li::before { content: "✓"; position: absolute; left: 0; color: var(--bx-red); font-weight: 700; }
+}
+
+.bx-term {
+  background: #1c130d;
+  border: 2px solid $boxe-ink;
+  border-radius: 12px;
+  box-shadow: 6px 6px 0 $boxe-ink;
+  overflow: hidden;
+  pre {
+    margin: 0;
+    padding: 1.1rem 1.25rem;
+    background: transparent;
+    color: #f4e6d4;
+    font-size: 0.8rem;
+    line-height: 1.55;
+    overflow-x: auto;
+  }
+  code { background: none; color: inherit; padding: 0; font-size: inherit; }
+}
+[data-bs-theme="dark"] .bx-term { border-color: var(--bx-border); box-shadow: 6px 6px 0 #000; }
+.bx-term__bar {
+  display: flex;
+  gap: 0.4rem;
+  padding: 0.6rem 0.8rem;
+  background: #2a1d14;
+  span { width: 0.65rem; height: 0.65rem; border-radius: 50%; background: #5a3a27; }
+  span:first-child { background: $boxe-red; }
+  span:nth-child(2) { background: $boxe-sand; }
+}
+.bx-prompt { color: $boxe-tan; }
+.bx-ok { color: #7fd39a; font-weight: 600; }
+.bx-no { color: #ff8a8e; font-weight: 600; }
+
+.bx-built__item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 1.2rem 1.3rem;
+  border-radius: 12px;
+  border: 1px solid var(--bx-border);
+  background: var(--bx-surface);
+  transition: border-color 0.12s ease;
+  strong { color: var(--bx-text); font-size: 1.05rem; }
+  span { color: var(--bx-muted); font-size: 0.92rem; line-height: 1.5; }
+  &:hover { border-color: var(--bx-red); }
+}
+
+@media (max-width: 991px) {
+  .bx-grid--4 { grid-template-columns: repeat(2, 1fr); }
+  .bx-flow { grid-template-columns: 1fr; li::after { display: none; } }
+  .bx-split { grid-template-columns: 1fr; }
+}
+@media (max-width: 767px) {
+  .bx-hero { padding: 2.5rem 0; }
+  .bx-hero__inner { grid-template-columns: 1fr; }
+  .bx-hero__art { order: -1; img { width: 180px; } }
+  .bx-grid--4, .bx-grid--3 { grid-template-columns: 1fr; }
+  .bx-section { padding: 2.75rem 0; }
+}
+
+// Docsy pads the home page's containers and fixes the navbar over the top of
+// the page: let the home sections run edge to edge, below the navbar.
+.td-home {
+  .td-outer, .td-main, .td-main > .container-fluid { padding-left: 0; padding-right: 0; }
+  .bx-hero { padding-top: calc(4.5rem + 4rem); }
+}
+@media (max-width: 767px) {
+  .td-home .bx-hero { padding-top: 8rem; }
+}
+
+// The right rail's page links (_partials/page-meta-links.html).
+.bx-meta-links a { display: block; font-size: 0.9rem; margin-bottom: 0.35rem; }

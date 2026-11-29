@@ -1,0 +1,27 @@
+// Docsy theme variables. The palette is taken from the logo
+// (docs/assets/boxe-logo.svg): cardboard ink, sand, and the gloves' red.
+
+$boxe-ink: #3b2417;
+$boxe-ink-soft: #5a3a27;
+$boxe-tan: #d49a5c;
+$boxe-sand: #f7d99b;
+$boxe-cream: #f4e6d4;
+$boxe-paper: #fbf5ec;
+$boxe-red: #e5484d;
+$boxe-red-dark: #c23a3f;
+
+$primary: $boxe-ink;
+$secondary: $boxe-red;
+$info: #4f7ea8;
+$success: #3f8a5a;
+$warning: $boxe-tan;
+$danger: $boxe-red-dark;
+$dark: $boxe-ink;
+$link-color: #b23c2f;
+$link-color-dark: #f19a8f;
+
+$td-enable-google-fonts: true;
+$google_font_family: "Bricolage+Grotesque:500,700,800|Inter:400,500,600|JetBrains+Mono:400,500";
+$font-family-sans-serif: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+$font-family-monospace: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+$headings-font-family: "Bricolage Grotesque", "Inter", system-ui, sans-serif;

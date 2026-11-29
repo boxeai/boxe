@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 16 256 256" role="img" aria-labelledby="t">
+  <title id="t">boxe: a little cardboard sandbox wearing boxing gloves</title>
+  <g stroke="#3B2417" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <!-- sand -->
+    <path d="M22 222 C40 196 80 190 128 190 C176 190 216 196 234 222 C236 230 230 234 222 234 L34 234 C26 234 20 230 22 222 Z" fill="#F7D99B"/>
+    <!-- back flaps (ears) -->
+    <path d="M76 98 L50 62 C47 57 50 53 56 54 L106 62 L112 98 Z" fill="#D49A5C"/>
+    <path d="M180 98 L206 62 C209 57 206 53 200 54 L150 62 L144 98 Z" fill="#D49A5C"/>
+    <!-- body -->
+    <rect x="66" y="94" width="124" height="116" rx="16" fill="#EDB97C"/>
+    <!-- tape -->
+    <path d="M112 94 L144 94 L144 120 Q128 128 112 120 Z" fill="#F4D3A6"/>
+  </g>
+  <!-- sand on the box -->
+  <path d="M69 196 Q96 186 128 192 Q160 186 187 196 L187 198 Q187 207 178 207 L78 207 Q69 207 69 198 Z" fill="#F7D99B"/>
+  <g fill="#E0B868">
+    <circle cx="60" cy="214" r="3"/><circle cx="92" cy="222" r="2.5"/><circle cx="196" cy="218" r="3"/>
+    <circle cx="164" cy="226" r="2.5"/><circle cx="214" cy="226" r="2"/><circle cx="42" cy="226" r="2"/>
+  </g>
+  <!-- face -->
+  <g fill="#3B2417">
+    <ellipse cx="106" cy="148" rx="9" ry="11"/>
+    <ellipse cx="150" cy="148" rx="9" ry="11"/>
+  </g>
+  <g fill="#fff">
+    <circle cx="109" cy="144" r="3.5"/><circle cx="153" cy="144" r="3.5"/>
+  </g>
+  <g fill="#F49A9A" opacity=".8">
+    <ellipse cx="90" cy="168" rx="9" ry="5.5"/><ellipse cx="166" cy="168" rx="9" ry="5.5"/>
+  </g>
+  <path d="M119 165 Q128 174 137 165" fill="none" stroke="#3B2417" stroke-width="5" stroke-linecap="round"/>
+  <!-- gloves -->
+  <g stroke="#3B2417" stroke-width="6" stroke-linejoin="round">
+    <g transform="rotate(-14 52 150)">
+      <rect x="36" y="168" width="34" height="24" rx="8" fill="#FFFFFF"/>
+      <path d="M26 148 C24 120 40 108 56 108 C74 108 82 124 80 146 C79 160 72 170 54 170 C36 170 27 162 26 148 Z" fill="#E5484D"/>
+      <path d="M72 140 C84 136 92 144 88 154 C85 162 76 162 70 158" fill="#E5484D"/>
+      <path d="M38 124 Q44 116 54 116" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".7"/>
+    </g>
+    <g transform="translate(256 0) scale(-1 1) rotate(-14 52 150)">
+      <rect x="36" y="168" width="34" height="24" rx="8" fill="#FFFFFF"/>
+      <path d="M26 148 C24 120 40 108 56 108 C74 108 82 124 80 146 C79 160 72 170 54 170 C36 170 27 162 26 148 Z" fill="#E5484D"/>
+      <path d="M72 140 C84 136 92 144 88 154 C85 162 76 162 70 158" fill="#E5484D"/>
+      <path d="M38 124 Q44 116 54 116" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".7"/>
+    </g>
+  </g>
+</svg>

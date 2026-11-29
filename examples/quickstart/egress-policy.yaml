@@ -1,0 +1,16 @@
+# The quickstart's EgressPolicy: GET and HEAD to example.com, intercepted,
+# and www.example.org passed through. Tests: egress-policy.tests.yaml.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: quickstart, namespace: quickstart}
+spec:
+  sandboxSelector:
+    matchLabels: {boxe.dev/profile: quickstart}
+  rules:
+  - https:
+      hosts: [example.com]
+      routes:
+      - methods: [GET, HEAD]
+  - tlsPassthrough:
+      hosts: [www.example.org]
+      ports: [443]

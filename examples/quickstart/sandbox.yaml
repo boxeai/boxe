@@ -1,0 +1,46 @@
+# The quickstart's Team namespace, a SandboxTemplate with curl, and a warm
+# pool of one (docs/get-started/quickstart.md). The EgressPolicy that selects
+# these Sandboxes is egress-policy.yaml.
+#
+#   kubectl --context kind-boxe apply -f examples/quickstart/
+apiVersion: v1
+kind: Namespace
+metadata: {name: quickstart}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata: {name: curl, namespace: quickstart}
+spec:
+  # boxe confines the Guest on the node; agent-sandbox's NetworkPolicy would
+  # only get in the way of the Tunnel and DNS relay.
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    metadata:
+      # The label the EgressPolicy below selects on. Only the template sets it.
+      labels: {boxe.dev/profile: quickstart}
+    spec:
+      runtimeClassName: kata-qemu
+      automountServiceAccountToken: false
+      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists, effect: NoSchedule}
+      containers:
+      - name: main
+        image: curlimages/curl:8.17.0
+        command: [sleep, infinity]
+        # Kata sizes the VM from the memory limit; it must always be set.
+        resources: {limits: {memory: 512Mi}}
+        volumeMounts: [{name: trust, mountPath: /trust, readOnly: true}]
+      volumes:
+      # The Egress Gateway's MITM root, so curl trusts the intercepted leg.
+      - name: trust
+        projected:
+          sources:
+          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: curl, namespace: quickstart}
+spec:
+  replicas: 1
+  sandboxTemplateRef: {name: curl}
