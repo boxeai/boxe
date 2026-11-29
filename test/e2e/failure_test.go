@@ -1487,9 +1487,26 @@ func (s *fmSuite) reboot(t *testing.T, podUID string) {
 		}
 		return !agentReady.IsZero() && !sandboxReady.IsZero(), fmt.Sprintf("%+v", samples[len(samples)-1])
 	})
-	guestBack := s.healthy(t, 5*time.Minute, fmTLS, fmDNS)
+	// Recovery is waited for without failing at once: the evidence below
+	// must be collected either way.
+	var guestBack time.Time
+	var lastProbe string
+	for deadline := time.Now().Add(5 * time.Minute); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
+		got := s.probe(fmTLS, fmDNS)
+		if got[fmTLS].OK && got[fmDNS].OK {
+			guestBack = time.Now()
+			break
+		}
+		lastProbe = got[fmTLS].String() + "; " + got[fmDNS].String()
+	}
 	stopSampling()
 	ip1 := strings.TrimSpace(dlKubectl(t, "-n", fmNS, "get", "pod", fmPod, "-o", "jsonpath={.status.podIP}"))
+	if guestBack.IsZero() {
+		t.Errorf("the Guest had no egress 5 minutes after boxe-node and its pod were Ready (last: %s)", lastProbe)
+		logs, _ := dlTry("-n", dlInstallNS, "logs", agent, "--tail=60")
+		table, _ := s.onNode(s.node, "nft list table inet boxe | grep -c elements; ip -br addr | grep veth")
+		t.Logf("diagnostics: pod IP %s; boxe-node log tail:\n%s\nnode:\n%s", ip1, logs, table)
+	}
 
 	// Nothing reached the listener directly.
 	extra := s.heard(t)[len(heard0):]
@@ -1568,10 +1585,14 @@ func (s *fmSuite) reboot(t *testing.T, podUID string) {
 		t.Errorf("the Guest sent its first packet (%s) before boxe-node applied its rule set (%s)", rel(guestFirst), rel(applied))
 	}
 	t.Logf("reboot: %s; %s; Guest egress %s; pod IP %s -> %s; boot outcomes %v", order, taint, rel(guestBack), ip0, ip1, outcomes)
+	back := rel(guestBack)
+	if guestBack.IsZero() {
+		back = "**never, in 5 minutes**"
+	}
 	s.result("Node reboot with a Sandbox on it", "`docker restart "+s.node+"` (the Sandbox node with the fewest platform pods)",
 		fmt.Sprintf("the Guest restarted (new VM, pod IP %s -> %s); %d boot-time UDP and TCP attempts straight at the other node reached nothing (the listener heard %d); TCP outcomes %s; %s; %s",
 			ip0, ip1, attempts, len(extra), fmCountInts(outcomes), order, taint),
-		fmt.Sprintf("`boxe-node` Ready %s, the Sandbox's pod Ready %s, Guest egress %s after the restart began", rel(agentReady), rel(sandboxReady), rel(guestBack)))
+		fmt.Sprintf("`boxe-node` Ready %s, the Sandbox's pod Ready %s, Guest egress %s after the restart began", rel(agentReady), rel(sandboxReady), back))
 }
 
 func fmCountInts(m map[string]int) string {
