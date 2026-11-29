@@ -390,14 +390,28 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 	})
 
 	t.Run("a repeated credential header: 403, not forwarded", func(t *testing.T) {
-		r := hcProbe(t, "tls", origin, 443, "GET", "/ok/repeated", "Authorization: Bearer a", "Authorization: Bearer b")
+		r := hcProbe(t, "http", origin, 80, "GET", "/clear/repeated", "X-Api-Key: a", "X-Api-Key: b")
 		if r.Status != 403 || r.Reason != "credential_refused" {
 			t.Fatalf("response %s", r.raw)
 		}
-		if seen := hcOrigin(t, "/ok/repeated"); len(seen) != 0 {
+		if seen := hcOrigin(t, "/clear/repeated"); len(seen) != 0 {
 			t.Fatalf("origin saw %+v", seen)
 		}
-		hcExpect(t, hcEvent(t, since, origin, "/ok/repeated"), map[string]string{"credential.failure": "HEADER_REPEATED"})
+		hcExpect(t, hcEvent(t, since, origin, "/clear/repeated"), map[string]string{"credential.failure": "HEADER_REPEATED"})
+	})
+
+	// Envoy's codec joins a repeated Authorization (one of its inline
+	// headers) into one value before the ext_proc sees it, so the gateway
+	// replaces that one value: the upstream gets exactly the secret, once.
+	t.Run("a repeated Authorization is joined by Envoy and replaced whole", func(t *testing.T) {
+		r := hcProbe(t, "tls", origin, 443, "GET", "/ok/repeated", "Authorization: Bearer a", "Authorization: Bearer b")
+		seen := hcOrigin(t, "/ok/repeated")
+		switch {
+		case r.Status == 403 && r.Reason == "credential_refused" && len(seen) == 0:
+		case r.Status == 200 && len(seen) == 1 && strings.Join(seen[0].Headers["authorization"], "|") == "Bearer "+secrets["token"]:
+		default:
+			t.Fatalf("response %s, origin saw %+v", r.raw, seen)
+		}
 	})
 
 	t.Run("rotation and label removal take effect on the next request", func(t *testing.T) {
@@ -453,7 +467,7 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 		})
 	})
 
-	t.Run("two policies, different credentials for one host: both rejected", func(t *testing.T) {
+	t.Run("two policies with different credentials for one host: both rejected", func(t *testing.T) {
 		conflict := fmt.Sprintf(`apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: cr-conflict, namespace: %s}
