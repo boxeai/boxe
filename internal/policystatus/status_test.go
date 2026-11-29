@@ -44,6 +44,9 @@ func TestCompute(t *testing.T) {
 	build := map[string]string{"boxe.dev/profile": "build"}
 	auditP := pol("team", "audit", coding, https("a.example.com"))
 	auditP.Spec.EnforcementMode = v1alpha1.EnforcementModeAudit
+	// Shadowed by team/ok's api.example.com for the coding Sandbox.
+	shadowed := pol("team", "audit-shadowed", coding, https("free.example.com"), https("api.example.com"))
+	shadowed.Spec.EnforcementMode = v1alpha1.EnforcementModeAudit
 	badRoute := pol("team", "bad-route", coding, https("ok.example.com"),
 		https("b.example.com", v1alpha1.Route{Methods: []v1alpha1.Method{"GET"}}, v1alpha1.Route{Methods: []v1alpha1.Method{"GET"}, Paths: []string{"/a/**/b"}}))
 	badSel := pol("team", "bad-selector", nil, https("s.example.com"))
@@ -52,6 +55,7 @@ func TestCompute(t *testing.T) {
 		Policies: []*v1alpha1.EgressPolicy{
 			pol("team", "ok", coding, https("api.example.com")),
 			auditP,
+			shadowed,
 			badRoute,
 			// conflict-a and conflict-b conflict where both select a Sandbox:
 			// only the coding Sandbox; build selects conflict-b alone.
@@ -82,7 +86,14 @@ func TestCompute(t *testing.T) {
 		}
 	}
 	check("ok", true, "Accepted", "valid")
-	check("audit", true, "Accepted", "Audit", "Enforce policy")
+	check("audit", true, "Accepted", "Audit", "No Enforce or rejected rule decides any of its hosts")
+	// D41 as amended: a shadowed Audit rule is named, never silently inert.
+	check("audit-shadowed", true, "Accepted", "For 1 Sandbox running now",
+		"rules[1].https api.example.com:443 is decided by Enforce rule team/ok rules[0].https api.example.com:443",
+		"Switching this policy to Enforce")
+	if m := got[ref("team", "audit-shadowed")].Message; strings.Contains(m, "free.example.com") {
+		t.Errorf("an unshadowed rule is reported: %s", m)
+	}
 	if got[ref("team", "audit")].Mode != v1alpha1.EnforcementModeAudit || got[ref("team", "ok")].Mode != v1alpha1.EnforcementModeEnforce {
 		t.Errorf("modes %+v", got)
 	}

@@ -46,6 +46,10 @@ type Status struct {
 // maxMessage bounds a condition message (the API allows 32768 bytes).
 const maxMessage = 8192
 
+// acceptedSentence opens every Accepted message. Conflicts are per Sandbox,
+// so it speaks of the Sandboxes running now.
+const acceptedSentence = "The policy is valid and conflicts with no other policy for the Sandboxes running now."
+
 // consequence ends every rejection message.
 const consequence = " A rejected policy allows nothing and keeps denying the hosts it names, in either mode, until it is fixed or deleted."
 
@@ -63,9 +67,25 @@ func Compute(in Input) map[policy.PolicyRef]Status {
 	// and how many Sandboxes reject it.
 	conflicts := map[policy.PolicyRef][]string{}
 	conflictSandboxes := map[policy.PolicyRef]int{}
+	// Audit rules an enforcing rule decides instead (D41, amended), the
+	// same way.
+	shadows := map[policy.PolicyRef][]string{}
+	shadowSandboxes := map[policy.PolicyRef]int{}
 	for _, sel := range in.Selections {
 		selected, _ := policy.Select(byNS[sel.Namespace], sel.Namespace, sel.Labels)
-		for _, r := range policy.CompileChecked(selected, in.Invalid).Rejections() {
+		compiled := policy.CompileChecked(selected, in.Invalid)
+		counted := map[policy.PolicyRef]bool{}
+		for _, s := range compiled.ShadowedAudit() {
+			r := s.Rule.Policy
+			if !counted[r] {
+				counted[r] = true
+				shadowSandboxes[r]++
+			}
+			if m := s.String(); !slices.Contains(shadows[r], m) {
+				shadows[r] = append(shadows[r], m)
+			}
+		}
+		for _, r := range compiled.Rejections() {
 			if r.Reason != v1alpha1.ReasonConflict {
 				continue
 			}
@@ -108,10 +128,16 @@ func Compute(in Input) map[policy.PolicyRef]Status {
 			n := conflictSandboxes[ref]
 			st = Status{Reason: v1alpha1.ReasonConflict, Mode: mode, Message: fmt.Sprintf("rejected for %d Sandbox%s it selects: conflicting rules: %s.%s",
 				n, map[bool]string{true: "", false: "es"}[n == 1], strings.Join(conflicts[ref], "; "), consequence)}
+		case mode == v1alpha1.EnforcementModeAudit && len(shadows[ref]) > 0:
+			n := shadowSandboxes[ref]
+			st.Message = fmt.Sprintf("%s Audit: a request on its hosts that no route allows is allowed and logged as would-deny. "+
+				"For %d Sandbox%s running now, these rules have no effect, because an enforcing rule decides instead: %s. "+
+				"Switching this policy to Enforce can change those decisions.",
+				acceptedSentence, n, map[bool]string{true: "", false: "es"}[n == 1], strings.Join(shadows[ref], "; "))
 		case mode == v1alpha1.EnforcementModeAudit:
-			st.Message = "The policy is valid and conflicts with no other policy selecting the same Sandboxes. Audit: a request on its hosts that no route allows is allowed and logged as would-deny; wherever an Enforce policy names a matching host pattern on the same port, the Enforce policy decides and this one has no effect."
+			st.Message = acceptedSentence + " Audit: a request on its hosts that no route allows is allowed and logged as would-deny. No Enforce or rejected rule decides any of its hosts for the Sandboxes running now."
 		default:
-			st.Message = "The policy is valid and conflicts with no other policy selecting the same Sandboxes."
+			st.Message = acceptedSentence
 		}
 		if len(st.Message) > maxMessage {
 			st.Message = st.Message[:maxMessage-3] + "..."
