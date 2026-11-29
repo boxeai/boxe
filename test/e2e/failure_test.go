@@ -65,6 +65,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/samueltorres/boxe/api/v1alpha1"
 )
 
 const (
@@ -125,6 +127,18 @@ type fmSuite struct {
 	rows     []string
 	// manifests is test/e2e/failure/manifests.yaml as applied.
 	manifests string
+	// noEffects: the cluster's EgressPolicy CRD is not this tree's schema
+	// revision, so the policy's credential and sandboxToken rules are left
+	// out and the cases that need them skipped.
+	noEffects string
+}
+
+// needEffects skips a case that needs the credential or sandboxToken rules
+// when they were left out.
+func (s *fmSuite) needEffects(t *testing.T) {
+	if s.noEffects != "" {
+		t.Skip(s.noEffects)
+	}
 }
 
 func (s *fmSuite) result(failure, induced, guest, recovery string) {
@@ -586,6 +600,14 @@ kind load docker-image boxe/e2e-failure-flood:dev --name boxe >/dev/null`, bin))
 		t.Fatal(err)
 	}
 	m := strings.NewReplacer("FM_NODE", s.node, "FM_OTHER", s.other, "FM_LISTENER_IP", s.listenIP).Replace(string(manifests))
+	crdRev := strings.TrimSpace(dlKubectl(t, "get", "crd", "egresspolicies.boxe.samueltorres.github.io", "-o",
+		`jsonpath={.metadata.annotations.boxe\.samueltorres\.github\.io/schema-revision}`))
+	if crdRev != strconv.Itoa(v1alpha1.SchemaRevision) {
+		s.noEffects = fmt.Sprintf("the cluster's EgressPolicy CRD is schema revision %s, this tree's is %d: credential and sandboxToken rules left out", crdRev, v1alpha1.SchemaRevision)
+		t.Logf("%s", s.noEffects)
+		b, e := strings.Index(m, "  # fm:effects-begin"), strings.Index(m, "  # fm:effects-end\n")
+		m = m[:b] + m[e+len("  # fm:effects-end\n"):]
+	}
 	s.manifests = m
 	setup := exec.Command("bash", "-c", fmt.Sprintf(`set -e
 k() { kubectl --context %[1]s "$@"; }
@@ -594,7 +616,7 @@ k -n %[2]s create configmap fm-scripts --from-file=probe.py=test/e2e/failure/pro
 k -n %[2]s create secret generic fm-token --from-literal=token=fm-%[3]s >/dev/null
 k -n %[2]s create secret generic fm-static --from-literal=AWS_ACCESS_KEY_ID=AKIAFMTEST%[3]s --from-literal=AWS_SECRET_ACCESS_KEY=fm%[3]s%[3]s%[3]s%[3]s >/dev/null
 k -n %[2]s label secret fm-token fm-static boxe.dev/credential=true >/dev/null
-k apply -f - >/dev/null`, dlCtx, fmNS, fmRand()))
+k apply -f -`, dlCtx, fmNS, fmRand()))
 	setup.Dir, setup.Stdin = dlRoot, strings.NewReader(m)
 	if out, err := setup.CombinedOutput(); err != nil {
 		t.Fatalf("setup: %v\n%s", err, out)
@@ -606,18 +628,21 @@ k apply -f - >/dev/null`, dlCtx, fmNS, fmRand()))
 	dlKubectl(t, "-n", fmNS, "wait", "pod/"+fmPod, "pod/fm-listener", "pod/fm-flood", "--for=condition=Ready", "--timeout=300s")
 	podUID := strings.TrimSpace(dlKubectl(t, "-n", fmNS, "get", "pod", fmPod, "-o", "jsonpath={.metadata.uid}"))
 	all := []string{fmTLS, fmFresh, fmPass, fmCred, fmAWS, fmSelfC, fmDNS}
+	if s.noEffects != "" {
+		all = []string{fmTLS, fmFresh, fmPass, fmDNS}
+	}
 	s.healthy(t, 3*time.Minute, all...)
 	s.measureOffset(t)
 
 	t.Run("egress-gateway-down", func(t *testing.T) { s.egressDown(t, podUID) })
 	t.Run("ext_proc-down", func(t *testing.T) { s.componentKilled(t, podUID, "extproc", fmTLS) })
 	t.Run("certificate-minter-down", func(t *testing.T) { s.componentKilled(t, podUID, "certminter", fmFresh) })
-	t.Run("credential-provider-down", func(t *testing.T) { s.providerDown(t, podUID) })
+	t.Run("credential-provider-down", func(t *testing.T) { s.needEffects(t); s.providerDown(t, podUID) })
 	t.Run("identity-down-past-certificate-expiry", func(t *testing.T) { s.identityDown(t, podUID) })
-	t.Run("node-agent-killed-and-restarted", func(t *testing.T) { s.nodeAgentKilled(t, podUID) })
-	t.Run("api-unreachable", func(t *testing.T) { s.apiUnreachable(t, podUID) })
+	t.Run("node-agent-killed-and-restarted", func(t *testing.T) { s.needEffects(t); s.nodeAgentKilled(t, podUID) })
+	t.Run("api-unreachable", func(t *testing.T) { s.needEffects(t); s.apiUnreachable(t, podUID) })
 	t.Run("policy-deleted-with-open-connections", func(t *testing.T) { s.policyDeleted(t, podUID) })
-	t.Run("D67-flood-at-the-ingress-listener", func(t *testing.T) { s.d67(t) })
+	t.Run("D67-flood-at-the-ingress-listener", func(t *testing.T) { s.needEffects(t); s.d67(t) })
 	t.Run("node-reboot", func(t *testing.T) { s.reboot(t, podUID) })
 }
 

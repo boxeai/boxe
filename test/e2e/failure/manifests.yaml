@@ -22,9 +22,13 @@ spec:
   - https: {hosts: ["*.fm-fresh.example.com"]}
   # 2: passthrough.
   - tlsPassthrough: {hosts: [www.example.org], ports: [443]}
-  # Rules 3 and 4 are the suite's only credential configuration (and the
+  # Rules 3 to 5 are the suite's only credential configuration (with the
   # Secrets fm-token and fm-static, created by the test): convert them here
-  # when the credential API changes (ADR 0006, P5.9).
+  # when the credential API changes (ADR 0006, P5.9). On a cluster whose
+  # EgressPolicy CRD is another schema revision than this tree's, the test
+  # leaves out everything between the fm:effects markers and skips the
+  # cases that need it.
+  # fm:effects-begin
   # 3: a header credential (boxe-credprovider-k8s).
   - https:
       hosts: [www.example.com]
@@ -45,6 +49,7 @@ spec:
   - https:
       hosts: [8080-fm-a.direct.boxe-e2e-failure.sandboxes.internal]
       credential: {sandboxToken: {audience: boxe-ingress}}
+  # fm:effects-end
 ---
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: IngressPolicy
