@@ -191,7 +191,7 @@ kubectl --context %[1]s apply -f test/e2e/testdata/audit.yaml >/dev/null`, dlCtx
 				t.Errorf("audit-a: message %q lacks %q", m, s)
 			}
 		}
-		if strings.Contains(m, "rules[0].http") {
+		if strings.Contains(m, auOnly) {
 			t.Errorf("audit-a: an unshadowed rule is reported: %q", m)
 		}
 	})
