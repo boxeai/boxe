@@ -1,0 +1,96 @@
+# boxe-credprovider-aws: the AWS Credential Provider (P3.3). Serves
+# FetchAWSCredentials to the Egress Gateway over gRPC with mTLS. See
+# cmd/boxe-credprovider-aws and docs/contracts/credential-provider.md.
+#
+# Its server certificate is a component certificate from boxe-podcert
+# (spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-aws), which is also
+# what boxe-identity lets mint Sandbox Tokens. It admits any component
+# certificate that chains to the component trust bundle and refuses every
+# caller but boxe-egress with UNAUTHENTICATED / CALLER_NOT_EGRESS_GATEWAY,
+# before reading anything.
+#
+# Role references: it mints a Sandbox Token (audience sts.amazonaws.com) from
+# boxe-identity and calls STS AssumeRoleWithWebIdentity at --sts-endpoint,
+# verified against the system roots or --sts-ca-file. That needs no
+# Kubernetes access at all; the role's trust policy decides.
+#
+# Static-key references: like boxe-credprovider-k8s, get on secrets by name,
+# cluster-wide, and nothing else (no list or watch); the provider itself
+# serves only Secrets labelled boxe.dev/credential=true, and only to a
+# Sandbox of the Secret's own namespace. internal/credprovider/rbac_test.go
+# checks that these two providers are the only readers of Team Secrets.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: boxe-credprovider-aws, namespace: boxe-system}
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: boxe-credprovider-aws}
+rules:
+- apiGroups: [""]
+  resources: [secrets]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: boxe-credprovider-aws}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-credprovider-aws}
+subjects: [{kind: ServiceAccount, name: boxe-credprovider-aws, namespace: boxe-system}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: boxe-credprovider-aws, namespace: boxe-system}
+spec:
+  selector: {app.kubernetes.io/name: boxe-credprovider-aws}
+  ports: [{name: grpc, port: 9443, targetPort: grpc, appProtocol: grpc}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: boxe-credprovider-aws, namespace: boxe-system}
+spec:
+  # One replica: role credentials are cached in memory per replica, so more
+  # replicas mean more STS calls, not wrong answers.
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: boxe-credprovider-aws}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: boxe-credprovider-aws}}
+    spec:
+      serviceAccountName: boxe-credprovider-aws
+      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: server
+        image: boxe/boxe-credprovider-aws:dev
+        imagePullPolicy: Never
+        args:
+        - run
+        - --namespace=boxe-system
+        - --trust-domain=boxe.local
+        - --listen=:9443
+        - --health-listen=:8081
+        - --identity-addr=boxe-identity.boxe-system.svc:9443
+        # A simulator (P3.G) sets its own endpoint and --sts-ca-file.
+        - --sts-endpoint=https://sts.amazonaws.com
+        ports:
+        - {name: grpc, containerPort: 9443}
+        - {name: health, containerPort: 8081}
+        readinessProbe:
+          httpGet: {path: /readyz, port: health}
+          periodSeconds: 5
+        resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        volumeMounts: [{name: id, mountPath: /var/run/boxe-id, readOnly: true}]
+      volumes:
+      - name: id
+        projected:
+          sources:
+          - podCertificate:
+              signerName: boxe.dev/component-identity
+              keyType: ECDSAP256
+              credentialBundlePath: credentialbundle.pem
+          - clusterTrustBundle:
+              signerName: boxe.dev/component-identity
+              labelSelector: {}
+              path: ca.pem

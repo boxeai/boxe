@@ -1,0 +1,68 @@
+# Floci, the phase 3 AWS simulator (docs/findings/P3.G-simulator.md), for the
+# aws Credential Provider e2e test (test/e2e/awsprovider_test.go). Pinned by
+# digest. Signature checks and IAM enforcement are on. It serves HTTPS on a
+# certificate from a CA the test generates (Secret awp-floci-tls, created by
+# the test), and trusts the boxe issuer's serving CA (the published
+# boxe.dev/token-issuer bundle) to fetch the discovery document and JWKS.
+# Bootstrap is through Floci's seeded deployer principal under a key ID of
+# our own; the test's setup deletes that key at once. Floci's built-in
+# test/test key is never used.
+apiVersion: v1
+kind: Namespace
+metadata: {name: boxe-e2e-awsp-sim}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: floci, namespace: boxe-e2e-awsp-sim}
+spec:
+  selector: {app: floci}
+  ports: [{name: https, port: 443, targetPort: 4566}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: floci, namespace: boxe-e2e-awsp-sim}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: floci}}
+  template:
+    metadata: {labels: {app: floci}}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+      - name: floci
+        # floci/floci:nightly-11272026, the first build with external-issuer
+        # verification (#9217).
+        image: floci/floci@sha256:d97aa8fb96b530e626dca9ceff53f34bdc12dce7b2a56d88dd3c123f8a42b5b0
+        imagePullPolicy: IfNotPresent
+        env:
+        - {name: QUARKUS_HTTP_HOST, value: 0.0.0.0}
+        - {name: FLOCI_SECURITY_ALLOW_UNSAFE_NETWORK_EXPOSURE, value: "true"}
+        - {name: FLOCI_PORT, value: "4566"}
+        - {name: FLOCI_TLS_ENABLED, value: "true"}
+        - {name: FLOCI_TLS_CERT_PATH, value: /certs/tls/tls.crt}
+        - {name: FLOCI_TLS_KEY_PATH, value: /certs/tls/tls.key}
+        - {name: FLOCI_TLS_EXTRA_CA_PATH, value: /certs/issuer/issuer-ca.pem}
+        - {name: FLOCI_AUTH_VALIDATE_SIGNATURES, value: "true"}
+        - {name: FLOCI_SERVICES_S3_ENFORCE_AUTH, value: "true"}
+        - {name: FLOCI_SERVICES_IAM_ENFORCEMENT_ENABLED, value: "true"}
+        - {name: FLOCI_SECURITY_ALLOW_PRIVATE_JWT_TARGETS, value: "true"}
+        - {name: FLOCI_SERVICES_IAM_SEED_DEPLOYER_PRINCIPAL, value: "true"}
+        - {name: FLOCI_SERVICES_IAM_SEED_DEPLOYER_ACCESS_KEY_ID, value: AKIABOXEE2EDEPLOYER1}
+        ports: [{containerPort: 4566}]
+        readinessProbe:
+          tcpSocket: {port: 4566}
+          periodSeconds: 2
+        resources: {requests: {cpu: 50m, memory: 256Mi}, limits: {memory: 1Gi}}
+        volumeMounts:
+        - {name: tls, mountPath: /certs/tls, readOnly: true}
+        - {name: issuer, mountPath: /certs/issuer, readOnly: true}
+      volumes:
+      - name: tls
+        secret: {secretName: awp-floci-tls}
+      - name: issuer
+        projected:
+          sources:
+          - clusterTrustBundle: {signerName: boxe.dev/token-issuer, labelSelector: {}, path: issuer-ca.pem}

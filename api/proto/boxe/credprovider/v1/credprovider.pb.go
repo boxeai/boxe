@@ -3,7 +3,9 @@
 // The wire contract, including every check and every failure, is
 // docs/contracts/credential-provider.md. Keep the two in step.
 //
-// Server: a Credential Provider, boxe-credprovider-k8s first (P2.3). Client:
+// Server: a Credential Provider: boxe-credprovider-k8s (P2.3) serves
+// FetchCredential, boxe-credprovider-aws (P3.3) serves FetchAWSCredentials.
+// Client:
 // the Egress Gateway's ext_proc (P2.4). Transport: gRPC over mTLS with
 // component certificates (docs/contracts/component-certificate.md); a
 // provider answers only the Egress Gateway's SPIFFE ID. Shaped after Agent
@@ -21,6 +23,7 @@ package credproviderv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -76,6 +79,20 @@ const (
 	FailureReason_DEPENDENCY_UNAVAILABLE FailureReason = 12
 	// DEADLINE_EXCEEDED: the store did not answer within the call's deadline.
 	FailureReason_DEPENDENCY_TIMEOUT FailureReason = 13
+	// PERMISSION_DENIED: the Sandbox the identity service (or STS) knows by
+	// this name and UID is not the one in sandbox_spiffe_id.
+	FailureReason_SANDBOX_MISMATCH FailureReason = 14
+	// FAILED_PRECONDITION: the identity service refused a Sandbox Token for
+	// this Sandbox: not found, UID stale, pod not running, not claimed.
+	// Never cached; asked again on the next call.
+	FailureReason_SANDBOX_NOT_ELIGIBLE FailureReason = 15
+	// FAILED_PRECONDITION: the Sandbox name is not a valid STS
+	// RoleSessionName (longer than 64 characters).
+	FailureReason_SESSION_NAME_INVALID FailureReason = 16
+	// PERMISSION_DENIED: STS refused AssumeRoleWithWebIdentity: the role's
+	// trust policy does not admit this Sandbox, the role does not exist, or
+	// the token was rejected.
+	FailureReason_ROLE_DENIED FailureReason = 17
 )
 
 // Enum value maps for FailureReason.
@@ -95,6 +112,10 @@ var (
 		11: "VALUE_TOO_LARGE",
 		12: "DEPENDENCY_UNAVAILABLE",
 		13: "DEPENDENCY_TIMEOUT",
+		14: "SANDBOX_MISMATCH",
+		15: "SANDBOX_NOT_ELIGIBLE",
+		16: "SESSION_NAME_INVALID",
+		17: "ROLE_DENIED",
 	}
 	FailureReason_value = map[string]int32{
 		"FAILURE_REASON_UNSPECIFIED": 0,
@@ -111,6 +132,10 @@ var (
 		"VALUE_TOO_LARGE":            11,
 		"DEPENDENCY_UNAVAILABLE":     12,
 		"DEPENDENCY_TIMEOUT":         13,
+		"SANDBOX_MISMATCH":           14,
+		"SANDBOX_NOT_ELIGIBLE":       15,
+		"SESSION_NAME_INVALID":       16,
+		"ROLE_DENIED":                17,
 	}
 )
 
@@ -202,12 +227,16 @@ func (x *FetchCredentialRequest) GetSandboxSpiffeId() string {
 }
 
 // CredentialReference names one credential in one store. Exactly one kind is
-// set. Later providers (aws, P3.3) add their own kinds.
+// set. secret_key is for FetchCredential; aws_role and aws_static_key are
+// for FetchAWSCredentials. Each RPC refuses the other's kinds with
+// INVALID_ARGUMENT / REFERENCE_UNSUPPORTED.
 type CredentialReference struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Kind:
 	//
 	//	*CredentialReference_SecretKey
+	//	*CredentialReference_AwsRole
+	//	*CredentialReference_AwsStaticKey
 	Kind          isCredentialReference_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -259,6 +288,24 @@ func (x *CredentialReference) GetSecretKey() *SecretKeyReference {
 	return nil
 }
 
+func (x *CredentialReference) GetAwsRole() *AWSRoleReference {
+	if x != nil {
+		if x, ok := x.Kind.(*CredentialReference_AwsRole); ok {
+			return x.AwsRole
+		}
+	}
+	return nil
+}
+
+func (x *CredentialReference) GetAwsStaticKey() *AWSStaticKeyReference {
+	if x != nil {
+		if x, ok := x.Kind.(*CredentialReference_AwsStaticKey); ok {
+			return x.AwsStaticKey
+		}
+	}
+	return nil
+}
+
 type isCredentialReference_Kind interface {
 	isCredentialReference_Kind()
 }
@@ -268,7 +315,285 @@ type CredentialReference_SecretKey struct {
 	SecretKey *SecretKeyReference `protobuf:"bytes,1,opt,name=secret_key,json=secretKey,proto3,oneof"`
 }
 
+type CredentialReference_AwsRole struct {
+	// An IAM role assumed with the Sandbox's Sandbox Token. Served by
+	// boxe-credprovider-aws.
+	AwsRole *AWSRoleReference `protobuf:"bytes,2,opt,name=aws_role,json=awsRole,proto3,oneof"`
+}
+
+type CredentialReference_AwsStaticKey struct {
+	// A static AWS key pair in a Kubernetes Secret, for S3-compatible
+	// endpoints. Served by boxe-credprovider-aws.
+	AwsStaticKey *AWSStaticKeyReference `protobuf:"bytes,3,opt,name=aws_static_key,json=awsStaticKey,proto3,oneof"`
+}
+
 func (*CredentialReference_SecretKey) isCredentialReference_Kind() {}
+
+func (*CredentialReference_AwsRole) isCredentialReference_Kind() {}
+
+func (*CredentialReference_AwsStaticKey) isCredentialReference_Kind() {}
+
+// AWSRoleReference is an Egress Policy's credential.awsSigV4.roleArn. There
+// is no namespace rule and no opt-in label: the role's IAM trust policy,
+// matched by STS against the Sandbox Token's sub, decides which Sandboxes
+// may assume it.
+type AWSRoleReference struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The role's ARN: arn:<partition>:iam::<12-digit account>:role/<path/name>.
+	// Required.
+	RoleArn       string `protobuf:"bytes,1,opt,name=role_arn,json=roleArn,proto3" json:"role_arn,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AWSRoleReference) Reset() {
+	*x = AWSRoleReference{}
+	mi := &file_boxe_credprovider_v1_credprovider_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AWSRoleReference) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AWSRoleReference) ProtoMessage() {}
+
+func (x *AWSRoleReference) ProtoReflect() protoreflect.Message {
+	mi := &file_boxe_credprovider_v1_credprovider_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AWSRoleReference.ProtoReflect.Descriptor instead.
+func (*AWSRoleReference) Descriptor() ([]byte, []int) {
+	return file_boxe_credprovider_v1_credprovider_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *AWSRoleReference) GetRoleArn() string {
+	if x != nil {
+		return x.RoleArn
+	}
+	return ""
+}
+
+// AWSStaticKeyReference is an Egress Policy's credential.awsSigV4.secretRef,
+// resolved to the policy's namespace by the gateway. The Secret obeys the
+// same rules as a SecretKeyReference's: the Sandbox's own namespace, label
+// boxe.dev/credential: "true". It holds the keys AWS_ACCESS_KEY_ID and
+// AWS_SECRET_ACCESS_KEY.
+type AWSStaticKeyReference struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Namespace of the Secret: the namespace of the Egress Policy whose rule
+	// named it. Required, a DNS-1123 label. Must equal the namespace in
+	// sandbox_spiffe_id.
+	Namespace string `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	// metadata.name of the Secret. Required, a DNS-1123 subdomain.
+	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AWSStaticKeyReference) Reset() {
+	*x = AWSStaticKeyReference{}
+	mi := &file_boxe_credprovider_v1_credprovider_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AWSStaticKeyReference) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AWSStaticKeyReference) ProtoMessage() {}
+
+func (x *AWSStaticKeyReference) ProtoReflect() protoreflect.Message {
+	mi := &file_boxe_credprovider_v1_credprovider_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AWSStaticKeyReference.ProtoReflect.Descriptor instead.
+func (*AWSStaticKeyReference) Descriptor() ([]byte, []int) {
+	return file_boxe_credprovider_v1_credprovider_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *AWSStaticKeyReference) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *AWSStaticKeyReference) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type FetchAWSCredentialsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// What to fetch: aws_role or aws_static_key. Required.
+	Reference *CredentialReference `protobuf:"bytes,1,opt,name=reference,proto3" json:"reference,omitempty"`
+	// As FetchCredentialRequest.sandbox_spiffe_id. Required.
+	SandboxSpiffeId string `protobuf:"bytes,2,opt,name=sandbox_spiffe_id,json=sandboxSpiffeId,proto3" json:"sandbox_spiffe_id,omitempty"`
+	// The Sandbox's metadata.name, from the identity extension of the same
+	// verified Sandbox Certificate. Required for aws_role: it names the
+	// Sandbox to MintSandboxToken and is the STS RoleSessionName.
+	SandboxName string `protobuf:"bytes,3,opt,name=sandbox_name,json=sandboxName,proto3" json:"sandbox_name,omitempty"`
+	// The Sandbox's metadata.uid, from the same identity extension. Required
+	// for aws_role: it keys the credential cache, so a re-created Sandbox of
+	// the same name never gets its predecessor's credentials.
+	SandboxUid    string `protobuf:"bytes,4,opt,name=sandbox_uid,json=sandboxUid,proto3" json:"sandbox_uid,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FetchAWSCredentialsRequest) Reset() {
+	*x = FetchAWSCredentialsRequest{}
+	mi := &file_boxe_credprovider_v1_credprovider_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FetchAWSCredentialsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FetchAWSCredentialsRequest) ProtoMessage() {}
+
+func (x *FetchAWSCredentialsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_boxe_credprovider_v1_credprovider_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FetchAWSCredentialsRequest.ProtoReflect.Descriptor instead.
+func (*FetchAWSCredentialsRequest) Descriptor() ([]byte, []int) {
+	return file_boxe_credprovider_v1_credprovider_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *FetchAWSCredentialsRequest) GetReference() *CredentialReference {
+	if x != nil {
+		return x.Reference
+	}
+	return nil
+}
+
+func (x *FetchAWSCredentialsRequest) GetSandboxSpiffeId() string {
+	if x != nil {
+		return x.SandboxSpiffeId
+	}
+	return ""
+}
+
+func (x *FetchAWSCredentialsRequest) GetSandboxName() string {
+	if x != nil {
+		return x.SandboxName
+	}
+	return ""
+}
+
+func (x *FetchAWSCredentialsRequest) GetSandboxUid() string {
+	if x != nil {
+		return x.SandboxUid
+	}
+	return ""
+}
+
+type FetchAWSCredentialsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The access key ID. Never logged by either side.
+	AccessKeyId string `protobuf:"bytes,1,opt,name=access_key_id,json=accessKeyId,proto3" json:"access_key_id,omitempty"`
+	// The secret access key. Never logged, never copied into an error, event
+	// or metric by either side.
+	SecretAccessKey string `protobuf:"bytes,2,opt,name=secret_access_key,json=secretAccessKey,proto3" json:"secret_access_key,omitempty"`
+	// The session token, for role credentials; empty for static keys. Same
+	// handling as secret_access_key.
+	SessionToken string `protobuf:"bytes,3,opt,name=session_token,json=sessionToken,proto3" json:"session_token,omitempty"`
+	// When role credentials expire, as STS reported it. Unset for static keys.
+	// The provider never returns credentials that expire within a minute.
+	ExpireTime    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=expire_time,json=expireTime,proto3" json:"expire_time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FetchAWSCredentialsResponse) Reset() {
+	*x = FetchAWSCredentialsResponse{}
+	mi := &file_boxe_credprovider_v1_credprovider_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FetchAWSCredentialsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FetchAWSCredentialsResponse) ProtoMessage() {}
+
+func (x *FetchAWSCredentialsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_boxe_credprovider_v1_credprovider_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FetchAWSCredentialsResponse.ProtoReflect.Descriptor instead.
+func (*FetchAWSCredentialsResponse) Descriptor() ([]byte, []int) {
+	return file_boxe_credprovider_v1_credprovider_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *FetchAWSCredentialsResponse) GetAccessKeyId() string {
+	if x != nil {
+		return x.AccessKeyId
+	}
+	return ""
+}
+
+func (x *FetchAWSCredentialsResponse) GetSecretAccessKey() string {
+	if x != nil {
+		return x.SecretAccessKey
+	}
+	return ""
+}
+
+func (x *FetchAWSCredentialsResponse) GetSessionToken() string {
+	if x != nil {
+		return x.SessionToken
+	}
+	return ""
+}
+
+func (x *FetchAWSCredentialsResponse) GetExpireTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpireTime
+	}
+	return nil
+}
 
 // SecretKeyReference is an Egress Policy's secretRef, resolved to the
 // policy's namespace by the gateway.
@@ -288,7 +613,7 @@ type SecretKeyReference struct {
 
 func (x *SecretKeyReference) Reset() {
 	*x = SecretKeyReference{}
-	mi := &file_boxe_credprovider_v1_credprovider_proto_msgTypes[2]
+	mi := &file_boxe_credprovider_v1_credprovider_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -300,7 +625,7 @@ func (x *SecretKeyReference) String() string {
 func (*SecretKeyReference) ProtoMessage() {}
 
 func (x *SecretKeyReference) ProtoReflect() protoreflect.Message {
-	mi := &file_boxe_credprovider_v1_credprovider_proto_msgTypes[2]
+	mi := &file_boxe_credprovider_v1_credprovider_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -313,7 +638,7 @@ func (x *SecretKeyReference) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecretKeyReference.ProtoReflect.Descriptor instead.
 func (*SecretKeyReference) Descriptor() ([]byte, []int) {
-	return file_boxe_credprovider_v1_credprovider_proto_rawDescGZIP(), []int{2}
+	return file_boxe_credprovider_v1_credprovider_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *SecretKeyReference) GetNamespace() string {
@@ -349,7 +674,7 @@ type FetchCredentialResponse struct {
 
 func (x *FetchCredentialResponse) Reset() {
 	*x = FetchCredentialResponse{}
-	mi := &file_boxe_credprovider_v1_credprovider_proto_msgTypes[3]
+	mi := &file_boxe_credprovider_v1_credprovider_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -361,7 +686,7 @@ func (x *FetchCredentialResponse) String() string {
 func (*FetchCredentialResponse) ProtoMessage() {}
 
 func (x *FetchCredentialResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_boxe_credprovider_v1_credprovider_proto_msgTypes[3]
+	mi := &file_boxe_credprovider_v1_credprovider_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -374,7 +699,7 @@ func (x *FetchCredentialResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchCredentialResponse.ProtoReflect.Descriptor instead.
 func (*FetchCredentialResponse) Descriptor() ([]byte, []int) {
-	return file_boxe_credprovider_v1_credprovider_proto_rawDescGZIP(), []int{3}
+	return file_boxe_credprovider_v1_credprovider_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *FetchCredentialResponse) GetValue() []byte {
@@ -388,20 +713,39 @@ var File_boxe_credprovider_v1_credprovider_proto protoreflect.FileDescriptor
 
 const file_boxe_credprovider_v1_credprovider_proto_rawDesc = "" +
 	"\n" +
-	"'boxe/credprovider/v1/credprovider.proto\x12\x14boxe.credprovider.v1\"\x8d\x01\n" +
+	"'boxe/credprovider/v1/credprovider.proto\x12\x14boxe.credprovider.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x8d\x01\n" +
 	"\x16FetchCredentialRequest\x12G\n" +
 	"\treference\x18\x01 \x01(\v2).boxe.credprovider.v1.CredentialReferenceR\treference\x12*\n" +
-	"\x11sandbox_spiffe_id\x18\x02 \x01(\tR\x0fsandboxSpiffeId\"h\n" +
+	"\x11sandbox_spiffe_id\x18\x02 \x01(\tR\x0fsandboxSpiffeId\"\x82\x02\n" +
 	"\x13CredentialReference\x12I\n" +
 	"\n" +
-	"secret_key\x18\x01 \x01(\v2(.boxe.credprovider.v1.SecretKeyReferenceH\x00R\tsecretKeyB\x06\n" +
-	"\x04kind\"X\n" +
+	"secret_key\x18\x01 \x01(\v2(.boxe.credprovider.v1.SecretKeyReferenceH\x00R\tsecretKey\x12C\n" +
+	"\baws_role\x18\x02 \x01(\v2&.boxe.credprovider.v1.AWSRoleReferenceH\x00R\aawsRole\x12S\n" +
+	"\x0eaws_static_key\x18\x03 \x01(\v2+.boxe.credprovider.v1.AWSStaticKeyReferenceH\x00R\fawsStaticKeyB\x06\n" +
+	"\x04kind\"-\n" +
+	"\x10AWSRoleReference\x12\x19\n" +
+	"\brole_arn\x18\x01 \x01(\tR\aroleArn\"I\n" +
+	"\x15AWSStaticKeyReference\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"\xd5\x01\n" +
+	"\x1aFetchAWSCredentialsRequest\x12G\n" +
+	"\treference\x18\x01 \x01(\v2).boxe.credprovider.v1.CredentialReferenceR\treference\x12*\n" +
+	"\x11sandbox_spiffe_id\x18\x02 \x01(\tR\x0fsandboxSpiffeId\x12!\n" +
+	"\fsandbox_name\x18\x03 \x01(\tR\vsandboxName\x12\x1f\n" +
+	"\vsandbox_uid\x18\x04 \x01(\tR\n" +
+	"sandboxUid\"\xde\x01\n" +
+	"\x1bFetchAWSCredentialsResponse\x12'\n" +
+	"\raccess_key_id\x18\x01 \x01(\tB\x03\x80\x01\x01R\vaccessKeyId\x12/\n" +
+	"\x11secret_access_key\x18\x02 \x01(\tB\x03\x80\x01\x01R\x0fsecretAccessKey\x12(\n" +
+	"\rsession_token\x18\x03 \x01(\tB\x03\x80\x01\x01R\fsessionToken\x12;\n" +
+	"\vexpire_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"expireTime\"X\n" +
 	"\x12SecretKeyReference\x12\x1c\n" +
 	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
 	"\x03key\x18\x03 \x01(\tR\x03key\"4\n" +
 	"\x17FetchCredentialResponse\x12\x19\n" +
-	"\x05value\x18\x01 \x01(\fB\x03\x80\x01\x01R\x05value*\xdc\x02\n" +
+	"\x05value\x18\x01 \x01(\fB\x03\x80\x01\x01R\x05value*\xb7\x03\n" +
 	"\rFailureReason\x12\x1e\n" +
 	"\x1aFAILURE_REASON_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19CALLER_NOT_EGRESS_GATEWAY\x10\x01\x12\x13\n" +
@@ -417,9 +761,14 @@ const file_boxe_credprovider_v1_credprovider_proto_rawDesc = "" +
 	"\x12\x13\n" +
 	"\x0fVALUE_TOO_LARGE\x10\v\x12\x1a\n" +
 	"\x16DEPENDENCY_UNAVAILABLE\x10\f\x12\x16\n" +
-	"\x12DEPENDENCY_TIMEOUT\x10\r2\x8b\x01\n" +
+	"\x12DEPENDENCY_TIMEOUT\x10\r\x12\x14\n" +
+	"\x10SANDBOX_MISMATCH\x10\x0e\x12\x18\n" +
+	"\x14SANDBOX_NOT_ELIGIBLE\x10\x0f\x12\x18\n" +
+	"\x14SESSION_NAME_INVALID\x10\x10\x12\x0f\n" +
+	"\vROLE_DENIED\x10\x112\x87\x02\n" +
 	"\x19CredentialProviderService\x12n\n" +
-	"\x0fFetchCredential\x12,.boxe.credprovider.v1.FetchCredentialRequest\x1a-.boxe.credprovider.v1.FetchCredentialResponseBLZJgithub.com/samueltorres/boxe/api/proto/boxe/credprovider/v1;credproviderv1b\x06proto3"
+	"\x0fFetchCredential\x12,.boxe.credprovider.v1.FetchCredentialRequest\x1a-.boxe.credprovider.v1.FetchCredentialResponse\x12z\n" +
+	"\x13FetchAWSCredentials\x120.boxe.credprovider.v1.FetchAWSCredentialsRequest\x1a1.boxe.credprovider.v1.FetchAWSCredentialsResponseBLZJgithub.com/samueltorres/boxe/api/proto/boxe/credprovider/v1;credproviderv1b\x06proto3"
 
 var (
 	file_boxe_credprovider_v1_credprovider_proto_rawDescOnce sync.Once
@@ -434,24 +783,35 @@ func file_boxe_credprovider_v1_credprovider_proto_rawDescGZIP() []byte {
 }
 
 var file_boxe_credprovider_v1_credprovider_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_boxe_credprovider_v1_credprovider_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_boxe_credprovider_v1_credprovider_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_boxe_credprovider_v1_credprovider_proto_goTypes = []any{
-	(FailureReason)(0),              // 0: boxe.credprovider.v1.FailureReason
-	(*FetchCredentialRequest)(nil),  // 1: boxe.credprovider.v1.FetchCredentialRequest
-	(*CredentialReference)(nil),     // 2: boxe.credprovider.v1.CredentialReference
-	(*SecretKeyReference)(nil),      // 3: boxe.credprovider.v1.SecretKeyReference
-	(*FetchCredentialResponse)(nil), // 4: boxe.credprovider.v1.FetchCredentialResponse
+	(FailureReason)(0),                  // 0: boxe.credprovider.v1.FailureReason
+	(*FetchCredentialRequest)(nil),      // 1: boxe.credprovider.v1.FetchCredentialRequest
+	(*CredentialReference)(nil),         // 2: boxe.credprovider.v1.CredentialReference
+	(*AWSRoleReference)(nil),            // 3: boxe.credprovider.v1.AWSRoleReference
+	(*AWSStaticKeyReference)(nil),       // 4: boxe.credprovider.v1.AWSStaticKeyReference
+	(*FetchAWSCredentialsRequest)(nil),  // 5: boxe.credprovider.v1.FetchAWSCredentialsRequest
+	(*FetchAWSCredentialsResponse)(nil), // 6: boxe.credprovider.v1.FetchAWSCredentialsResponse
+	(*SecretKeyReference)(nil),          // 7: boxe.credprovider.v1.SecretKeyReference
+	(*FetchCredentialResponse)(nil),     // 8: boxe.credprovider.v1.FetchCredentialResponse
+	(*timestamppb.Timestamp)(nil),       // 9: google.protobuf.Timestamp
 }
 var file_boxe_credprovider_v1_credprovider_proto_depIdxs = []int32{
 	2, // 0: boxe.credprovider.v1.FetchCredentialRequest.reference:type_name -> boxe.credprovider.v1.CredentialReference
-	3, // 1: boxe.credprovider.v1.CredentialReference.secret_key:type_name -> boxe.credprovider.v1.SecretKeyReference
-	1, // 2: boxe.credprovider.v1.CredentialProviderService.FetchCredential:input_type -> boxe.credprovider.v1.FetchCredentialRequest
-	4, // 3: boxe.credprovider.v1.CredentialProviderService.FetchCredential:output_type -> boxe.credprovider.v1.FetchCredentialResponse
-	3, // [3:4] is the sub-list for method output_type
-	2, // [2:3] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	7, // 1: boxe.credprovider.v1.CredentialReference.secret_key:type_name -> boxe.credprovider.v1.SecretKeyReference
+	3, // 2: boxe.credprovider.v1.CredentialReference.aws_role:type_name -> boxe.credprovider.v1.AWSRoleReference
+	4, // 3: boxe.credprovider.v1.CredentialReference.aws_static_key:type_name -> boxe.credprovider.v1.AWSStaticKeyReference
+	2, // 4: boxe.credprovider.v1.FetchAWSCredentialsRequest.reference:type_name -> boxe.credprovider.v1.CredentialReference
+	9, // 5: boxe.credprovider.v1.FetchAWSCredentialsResponse.expire_time:type_name -> google.protobuf.Timestamp
+	1, // 6: boxe.credprovider.v1.CredentialProviderService.FetchCredential:input_type -> boxe.credprovider.v1.FetchCredentialRequest
+	5, // 7: boxe.credprovider.v1.CredentialProviderService.FetchAWSCredentials:input_type -> boxe.credprovider.v1.FetchAWSCredentialsRequest
+	8, // 8: boxe.credprovider.v1.CredentialProviderService.FetchCredential:output_type -> boxe.credprovider.v1.FetchCredentialResponse
+	6, // 9: boxe.credprovider.v1.CredentialProviderService.FetchAWSCredentials:output_type -> boxe.credprovider.v1.FetchAWSCredentialsResponse
+	8, // [8:10] is the sub-list for method output_type
+	6, // [6:8] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_boxe_credprovider_v1_credprovider_proto_init() }
@@ -461,6 +821,8 @@ func file_boxe_credprovider_v1_credprovider_proto_init() {
 	}
 	file_boxe_credprovider_v1_credprovider_proto_msgTypes[1].OneofWrappers = []any{
 		(*CredentialReference_SecretKey)(nil),
+		(*CredentialReference_AwsRole)(nil),
+		(*CredentialReference_AwsStaticKey)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -468,7 +830,7 @@ func file_boxe_credprovider_v1_credprovider_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_boxe_credprovider_v1_credprovider_proto_rawDesc), len(file_boxe_credprovider_v1_credprovider_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   4,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
