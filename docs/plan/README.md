@@ -18,14 +18,14 @@ Phase files hold the detail. Load only the phase you are working on.
 
 Paused 2026-11-29 08:41 UTC at the user's request (Lima VM stopped). To resume: `make cluster-up` (restarts the VM and re-applies the node fixes), then `hack/oidc-up.sh` if TestPeople is to run. Work in flight, each on its own worktree and branch, unmerged:
 
-- P2.G (phase 2 session): branch `worktree-agent-a3c8982860a39e756` at 4fd55e5, main merged, `make gate` still to run.
+- P2.G (phase 2 session): `make gate` passed at `7a57477` (main plus phase 2); merging to main.
 
 Then: P3.G, P4.G, P5.1, P5.2, P5.4, and the local image registry task. Decisions taken overnight are in `docs/decisions/`; things for the user to review are in `docs/findings/overnight-incidents.md`.
 
 
 Was blocked 2026-11-29, now cleared (see `docs/findings/overnight-incidents.md`): the Lima VM disk was full (96 of 96 GB), mostly about 640 stale `import-…` image references per kind node left by repeated `kind load`. `crictl rmi --prune` does not remove them; `ctr -n k8s.io images rm` does, and needs the user (the safety check blocks agents from it). Follow-up task: load images through a local registry (kind's documented pattern) so nothing accumulates in the nodes.
 
-Last full `make gate` on main: 2026-11-29, commit 774ccc4 (phases 1–2, P3.1–P3.4, P4.1–P4.5), 21 e2e suites passed in 1608 s; VM disk at 30% afterwards (image loads keep accumulating, see the registry task).
+Last full `make gate`: 2026-11-29, commit 7a57477 (main 9308dd7, with P3.1–P3.4, P4.1–P4.6 and P5.5, plus phase 2 incl. D80/D81 and P2.G), 24 e2e suites passed in 1921 s. Before that, on main at 774ccc4: 21 suites in 1608 s; VM disk at 30% afterwards (image loads keep accumulating, see the registry task).
 
 
 Update this table when a package changes state: `todo`, `doing`, `done`, `blocked` (with a pointer to the finding).
@@ -58,7 +58,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P2.4 | Header replacement | P2.2, P2.3 | done (D50–D57 decided, applied) |
 | P2.5 | Audit mode and rejected-policy status | P2.2 | done (D40–D45 decided) |
 | P2.6 | `boxectl` | P2.2 | done (D46–D49 decided) |
-| P2.G | Phase 2 gate | P2.4–P2.6 | todo |
+| P2.G | Phase 2 gate | P2.4–P2.6 | done, `make gate` passed (24 suites); awaiting the user's sign-off of phase 2 ([findings](../findings/P2.G.md)). Open residual: D82, ruled, not built |
 | P3.1 | Sandbox Tokens and the issuer | P2.G | done (D28–D33 decided, follow-ups done) |
 | P3.2 | SigV4 signer library | P2.G | done (D9 applied, D10 decided) |
 | P3.3 | `aws` provider | P3.1 | done (D34–D38 decided; D36, D37 applied) |
