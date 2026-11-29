@@ -238,6 +238,10 @@ func (c Credentials) String() string {
 
 func (c Credentials) GoString() string { return c.String() }
 
+// Validate reports why c cannot sign (Sign and SignBody check the same), or
+// nil. The error never contains the secret or the session token.
+func (c Credentials) Validate() error { return c.validate() }
+
 func (c Credentials) validate() error {
 	if !isAccessKeyID(c.AccessKeyID) {
 		return errorf(ErrCredentials, "missing or invalid access key ID")

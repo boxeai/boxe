@@ -3,6 +3,7 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -10,18 +11,54 @@ import (
 	"github.com/samueltorres/boxe/api/v1alpha1"
 )
 
-// Credential is a compiled credential effect (P2.4). Two effects are the
-// same exactly when their Credentials are equal (==).
+// CredentialType is the kind of a credential effect.
+type CredentialType uint8
+
+const (
+	// CredentialHeader overwrites one header with prefix + a Secret key
+	// (P2.4). It is the zero value.
+	CredentialHeader CredentialType = iota
+	// CredentialAWSSigV4 re-signs an AWS SigV4 request (P3.4).
+	CredentialAWSSigV4
+)
+
+func (t CredentialType) String() string {
+	if t == CredentialAWSSigV4 {
+		return "awsSigV4"
+	}
+	return "header"
+}
+
+// Credential is a compiled credential effect (P2.4, P3.4). Two effects are
+// the same exactly when their Credentials are equal (==), so a header
+// credential never equals an awsSigV4 one.
 type Credential struct {
+	Type CredentialType
 	// Header is the header to overwrite, lower-cased (HTTP field names are
-	// case-insensitive and Envoy hands them over lower-cased).
+	// case-insensitive and Envoy hands them over lower-cased). Header only.
 	Header string
-	// Prefix is written before the secret value.
+	// Prefix is written before the secret value. Header only.
 	Prefix string
 	// Secret is the Secret key, in the namespace of the policy that names
-	// it (decision D15: secretRef has no namespace of its own).
+	// it (decision D15: secretRef has no namespace of its own). For an
+	// awsSigV4 static-key reference Key is empty: the provider reads the
+	// fixed keys AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (D37).
 	Secret SecretRef
+	// RoleARN is the role of an awsSigV4 role reference; empty for static
+	// keys.
+	RoleARN string
+	// Endpoint is an awsSigV4 rule's expected scope at a custom endpoint;
+	// the zero value is none (the hostname is checked).
+	Endpoint AWSEndpoint
 }
+
+// AWSEndpoint is a SigV4 credential scope (region and signing name).
+type AWSEndpoint struct {
+	Region, Service string
+}
+
+// IsZero reports whether no endpoint is set.
+func (e AWSEndpoint) IsZero() bool { return e == AWSEndpoint{} }
 
 // SecretRef names one key of a Secret.
 type SecretRef struct {
@@ -33,6 +70,18 @@ func (r SecretRef) String() string { return r.Namespace + "/" + r.Name + "[" + r
 func (c *Credential) String() string {
 	if c == nil {
 		return "no credential"
+	}
+	if c.Type == CredentialAWSSigV4 {
+		var s string
+		if c.RoleARN != "" {
+			s = "awsSigV4 role " + c.RoleARN
+		} else {
+			s = "awsSigV4 static keys from " + c.Secret.Namespace + "/" + c.Secret.Name
+		}
+		if !c.Endpoint.IsZero() {
+			s += fmt.Sprintf(" (endpoint %s/%s)", c.Endpoint.Region, c.Endpoint.Service)
+		}
+		return s
 	}
 	return fmt.Sprintf("header %s from %s", c.Header, c.Secret)
 }
@@ -57,6 +106,9 @@ var reservedHeaders = map[string]bool{
 	"host": true, "content-length": true, "transfer-encoding": true, "connection": true,
 	"keep-alive": true, "proxy-connection": true, "proxy-authorization": true, "te": true,
 	"trailer": true, "upgrade": true, "expect": true, "http2-settings": true, "x-request-id": true,
+	// The SigV4 headers the gateway writes when it re-signs (P3.4).
+	// Authorization is not reserved: most header credentials go there.
+	"x-amz-date": true, "x-amz-security-token": true, "x-amz-content-sha256": true,
 }
 
 // CheckHeaderName reports why name cannot carry a credential, or nil.
@@ -111,10 +163,16 @@ func compileCredential(ns string, c *v1alpha1.Credential, kind RuleKind, clearte
 	if kind == KindHTTP && !cleartextOK {
 		return nil, []string{"credential: a credential on an http rule crosses cleartext: set allowCleartextCredential: true to accept that"}
 	}
-	h := c.Header
-	if h == nil {
-		return nil, []string{"credential: exactly one of header must be set"}
+	if (c.Header == nil) == (c.AWSSigV4 == nil) {
+		return nil, []string{"credential: exactly one of header, awsSigV4 must be set"}
 	}
+	if c.AWSSigV4 != nil {
+		if kind != KindHTTPS {
+			return nil, []string{"credential.awsSigV4: is for https rules only"}
+		}
+		return compileAWSSigV4(ns, c.AWSSigV4)
+	}
+	h := c.Header
 	var errs []string
 	if err := CheckHeaderName(h.Name); err != nil {
 		errs = append(errs, "credential.header.name: "+err.Error())
@@ -136,4 +194,67 @@ func compileCredential(ns string, c *v1alpha1.Credential, kind RuleKind, clearte
 		Prefix: h.Prefix,
 		Secret: SecretRef{Namespace: ns, Name: h.SecretRef.Name, Key: h.SecretRef.Key},
 	}, nil
+}
+
+// roleARNRe is the shape of an IAM role ARN, as the aws provider checks it
+// (internal/credprovider) and the CRD schema refuses others.
+var roleARNRe = regexp.MustCompile(`^arn:aws(-[a-z]+)*:iam::[0-9]{12}:role(/[A-Za-z0-9+=,.@_-]+)+$`)
+
+// CheckRoleARN reports why arn cannot name a role, or nil: at most 2048
+// characters, the role name (after the last "/") at most 64.
+func CheckRoleARN(arn string) error {
+	if len(arn) > 2048 || !roleARNRe.MatchString(arn) {
+		return errors.New("must be an IAM role ARN, arn:<partition>:iam::<12 digits>:role/<path/name>, at most 2048 characters")
+	}
+	if len(arn[strings.LastIndexByte(arn, '/')+1:]) > 64 {
+		return errors.New("the role name must be at most 64 characters")
+	}
+	return nil
+}
+
+// isScopeName is a SigV4 scope region or service: 1 to 64 of [a-z0-9-], as
+// internal/sigv4 parses them.
+func isScopeName(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func compileAWSSigV4(ns string, a *v1alpha1.AWSSigV4Credential) (*Credential, []string) {
+	var errs []string
+	c := &Credential{Type: CredentialAWSSigV4}
+	switch {
+	case (a.RoleARN != "") == (a.SecretRef != nil):
+		errs = append(errs, "credential.awsSigV4: exactly one of roleArn, secretRef must be set")
+	case a.RoleARN != "":
+		if err := CheckRoleARN(a.RoleARN); err != nil {
+			errs = append(errs, "credential.awsSigV4.roleArn: "+err.Error())
+		}
+		c.RoleARN = a.RoleARN
+	default:
+		if len(validation.IsDNS1123Subdomain(a.SecretRef.Name)) != 0 {
+			errs = append(errs, "credential.awsSigV4.secretRef.name: must be a DNS-1123 subdomain")
+		}
+		c.Secret = SecretRef{Namespace: ns, Name: a.SecretRef.Name}
+	}
+	if e := a.Endpoint; e != nil {
+		if !isScopeName(e.Region) {
+			errs = append(errs, "credential.awsSigV4.endpoint.region: must be 1 to 64 of [a-z0-9-]")
+		}
+		if !isScopeName(e.Service) {
+			errs = append(errs, "credential.awsSigV4.endpoint.service: must be 1 to 64 of [a-z0-9-]")
+		}
+		c.Endpoint = AWSEndpoint{Region: e.Region, Service: e.Service}
+	}
+	if len(errs) > 0 {
+		return nil, errs
+	}
+	return c, nil
 }

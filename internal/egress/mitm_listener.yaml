@@ -37,6 +37,12 @@
 name: mitm_listener
 stat_prefix: mitm
 internal_listener: {}
+# The cap on a request body buffered for SigV4 signing (P3.4): the
+# ext_proc's mode override buffers the body in Envoy, which answers 413
+# (request_payload_too_large) above this. boxe-extproc sets it from
+# --sigv4-body-limit and refuses a Content-Length above it itself. Streaming
+# bodies are not limited by it (flow control).
+per_connection_buffer_limit_bytes: 1048576
 # Both inspectors wait for client bytes; a server-speaks-first protocol would
 # wait forever. After a second the listener goes on with what it has, and
 # such a connection matches deny_protocol_unsupported.
@@ -151,6 +157,53 @@ filter_chains:
           "@type": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
           path: /var/run/boxe-egress/connlog/connections.log
           log_format: {json_format: {src: extproc_unavailable, stage: request}}
+      # An awsSigV4 request whose buffered body passed the cap: Envoy's own
+      # 413, written as the request's decision event (P3.4).
+      - name: envoy.access_loggers.stdout
+        filter: &body_too_large
+          extension_filter:
+            name: envoy.access_loggers.extension_filters.cel
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.access_loggers.filters.cel.v3.ExpressionFilter
+              expression: "response.code_details == 'request_payload_too_large'"
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+          log_format:
+            omit_empty_values: true
+            formatters:
+            - name: envoy.formatter.req_without_query
+              typed_config: {"@type": type.googleapis.com/envoy.extensions.formatter.req_without_query.v3.ReqWithoutQuery}
+            json_format:
+              time: "%START_TIME(%Y-%m-%dT%H:%M:%S.%3fZ)%"
+              level: INFO
+              msg: boxe.decision
+              schema: 1
+              component: egress-gateway
+              instance: "%ENVIRONMENT(POD_NAME)%"
+              stage: request
+              decision: deny
+              reason: body_too_large
+              mode: Enforce
+              verdict: Inspect
+              tunnel_id: "%FILTER_STATE(dev.boxe.tunnel_id:PLAIN)%"
+              request_id: "%STREAM_ID%"
+              destination:
+                authority: "%FILTER_STATE(dev.boxe.connect.authority:PLAIN)%"
+                host: "%DYNAMIC_METADATA(dev.boxe.egress:host)%"
+                port: "%FILTER_STATE(envoy.upstream.dynamic_port:TYPED)%"
+                sni: "%REQUESTED_SERVER_NAME%"
+                transport: tls
+              request:
+                method: "%REQ(:METHOD)%"
+                path: "%REQ_WITHOUT_QUERY(:PATH):2048%"
+                query_present: "%FILTER_STATE(dev.boxe.log.query_present:TYPED)%"
+              credential: {type: awsSigV4, injected: false, failure: BODY_TOO_LARGE, body: buffer}
+      - name: envoy.access_loggers.file
+        filter: *body_too_large
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+          path: /var/run/boxe-egress/connlog/connections.log
+          log_format: {json_format: {src: body_too_large, stage: request}}
       route_config: &inner_routes
         virtual_hosts:
         - name: all
@@ -187,8 +240,14 @@ filter_chains:
           failure_mode_allow: false
           status_on_error: {code: ServiceUnavailable}
           # 5 s: a request with a credential waits for one FetchCredential call
-          # (boxe-extproc bounds it at 4 s, P2.4).
+          # (boxe-extproc bounds it at 4 s, P2.4) or FetchAWSCredentials call
+          # (4.5 s, P3.4).
           message_timeout: 5s
+          # Headers only, except an awsSigV4 request without a payload hash
+          # header: its headers response asks for the whole body (BUFFERED),
+          # the only override allowed, and is signed when it arrives (P3.4).
+          allow_mode_override: true
+          allowed_override_modes: [{request_body_mode: BUFFERED}]
           route_cache_action: DEFAULT
           request_attributes:
           - xds.filter_chain_name

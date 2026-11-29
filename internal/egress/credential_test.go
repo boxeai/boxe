@@ -32,11 +32,24 @@ type fetchCall struct {
 	id  string
 }
 
-// fakeCredentials answers every Fetch with value or err, and records calls.
+// fakeCredentials answers every Fetch with value or err, every FetchAWS
+// with aws or awsErr, and records calls.
 type fakeCredentials struct {
 	value []byte
 	err   error
 	calls []fetchCall
+
+	aws      AWSCredentials
+	awsErr   error
+	awsCalls []AWSRequest
+}
+
+func (f *fakeCredentials) FetchAWS(_ context.Context, r AWSRequest) (AWSCredentials, error) {
+	f.awsCalls = append(f.awsCalls, r)
+	if f.awsErr != nil {
+		return AWSCredentials{}, f.awsErr
+	}
+	return f.aws, nil
 }
 
 func (f *fakeCredentials) Fetch(_ context.Context, ref policy.SecretRef, id string) ([]byte, error) {

@@ -7,7 +7,11 @@
 //     13 against watch caches of Pods, Sandboxes and EgressPolicies) and
 //     decides each inner HTTP request on the inspected and cleartext legs,
 //     and writes the allowing rule's header credential, fetched from
-//     boxe-credprovider-k8s for each request (P2.4; never cached);
+//     boxe-credprovider-k8s for each request (P2.4; never cached), or
+//     re-signs an awsSigV4 rule's request with credentials from
+//     boxe-credprovider-aws (P3.4; role credentials cached until 5 minutes
+//     before they expire), buffering the body only for a request without a
+//     payload hash header, up to --sigv4-body-limit;
 //   - LDS: the internal listener mitm_listener, whose filter_chain_matcher
 //     holds every live policy's server-name table (P0.6: stock Envoy picks
 //     the chain itself, so the table must be pushed);
@@ -100,11 +104,21 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	recent := fs.Duration("recent-tables", 15*time.Minute, "how long a handed-out policy table stays in Envoy without a live Sandbox using it")
 	credProvider := fs.String("credential-provider", "boxe-credprovider-k8s."+ns+".svc:9443", "address of boxe-credprovider-k8s, which serves secretRef credentials (empty: none, and every request needing a credential is refused with 503)")
 	credTimeout := fs.Duration("credential-timeout", egress.CredentialTimeout, "deadline of one credential fetch; at most the inner ext_proc's message_timeout ("+egress.InnerExtprocTimeout.String()+") less "+egress.CredentialMargin.String())
+	awsProvider := fs.String("aws-credential-provider", "boxe-credprovider-aws."+ns+".svc:9443", "address of boxe-credprovider-aws, which serves awsSigV4 credentials (empty: none, and every awsSigV4 request is refused with 503)")
+	awsTimeout := fs.Duration("aws-credential-timeout", egress.AWSCredentialTimeout, "deadline of one FetchAWSCredentials call; above the aws provider's own "+credprovider.AWSFetchBound.String()+" bound and at most the inner ext_proc's message_timeout less "+egress.CredentialMargin.String())
+	bodyLimit := fs.Int("sigv4-body-limit", egress.DefaultSigV4BodyLimit, "largest request body buffered to sign a SigV4 request without a payload hash header (bytes); larger ones get 413")
 	_ = fs.Parse(args)
 	// The gateway's deadline must fire before Envoy's, so the Guest gets the
-	// gateway's 503 with an event (D53).
+	// gateway's 503 with an event (D53); the aws one must also outlast the
+	// provider's own bound, so the Guest gets the provider's reason.
 	if err := egress.CheckCredentialTimeout(*credTimeout); err != nil {
 		return err
+	}
+	if err := egress.CheckAWSCredentialTimeout(*awsTimeout); err != nil {
+		return err
+	}
+	if *bodyLimit < 1024 || *bodyLimit > 64<<20 {
+		return fmt.Errorf("--sigv4-body-limit %d must be 1 KiB to 64 MiB", *bodyLimit)
 	}
 	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
 		return err
@@ -139,7 +153,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	// Retain: a compiled policy stays known for a day after its last use,
 	// so an inspected connection's event at its close (possibly long after
 	// a policy change) still names its rule.
-	tables := &egress.Tables{Log: log, Recent: *recent, Retain: 24 * time.Hour}
+	tables := &egress.Tables{Log: log, Recent: *recent, Retain: 24 * time.Hour, BodyLimit: uint32(*bodyLimit)}
 	poke := make(chan struct{}, 1)
 	watcher, err := egress.NewWatcher(cfg, *trustDomain, log, func() {
 		select {
@@ -189,11 +203,13 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	gs := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(src.ServerConfig(tlsconfig.AuthorizeIDs(self)))),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second, PermitWithoutStream: true}),
+		// A buffered SigV4 body arrives in one ext_proc message.
+		grpc.MaxRecvMsgSize(*bodyLimit+1<<20),
 	)
 	// The Credential Provider: mTLS with the component certificate, the
 	// server required to be boxe-credprovider-k8s. No value is cached
 	// (decision D12): each injected request is one call.
-	var creds egress.Credentials
+	pc := &egress.ProviderCredentials{Timeout: *credTimeout, AWSTimeout: *awsTimeout}
 	if *credProvider != "" {
 		providerID, err := credprovider.ServerID(*trustDomain, *installNS)
 		if err != nil {
@@ -204,15 +220,36 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 			return fmt.Errorf("credential provider client: %w", err)
 		}
 		defer cc.Close()
-		creds = &egress.ProviderCredentials{SecretKeys: credproviderv1.NewCredentialProviderServiceClient(cc), Timeout: *credTimeout}
+		pc.SecretKeys = credproviderv1.NewCredentialProviderServiceClient(cc)
 		log.Info("credential provider", "address", *credProvider, "peer", providerID.String(), "timeout", credTimeout.String())
 	} else {
-		log.Warn("no credential provider: requests that need a credential are refused")
+		log.Warn("no credential provider: requests that need a header credential are refused")
 	}
+	// The aws provider, pinned to its own SPIFFE ID: the Sandbox name and
+	// UID the gateway sends it come only from the tunnel's verified Sandbox
+	// Certificate (D35).
+	if *awsProvider != "" {
+		awsID, err := credprovider.AWSServerID(*trustDomain, *installNS)
+		if err != nil {
+			return err
+		}
+		cc, err := grpc.NewClient(*awsProvider, grpc.WithTransportCredentials(credentials.NewTLS(src.ClientConfig(tlsconfig.AuthorizeIDs(awsID)))))
+		if err != nil {
+			return fmt.Errorf("aws credential provider client: %w", err)
+		}
+		defer cc.Close()
+		pc.AWS = credproviderv1.NewCredentialProviderServiceClient(cc)
+		log.Info("aws credential provider", "address", *awsProvider, "peer", awsID.String(), "timeout", awsTimeout.String(),
+			"sigv4_body_limit", *bodyLimit)
+	} else {
+		log.Warn("no aws credential provider: awsSigV4 requests are refused")
+	}
+	creds := egress.Credentials(pc)
 	extprocv3.RegisterExternalProcessorServer(gs, &egress.Server{
 		Auth:   &egress.Authenticator{TrustDomain: *trustDomain, Cluster: watcher, Policies: watcher},
 		Tables: tables, Events: events, Log: log,
 		Credentials: creds, CredentialMetrics: egress.NewCredentialMetrics(reg),
+		AWSCache: &egress.AWSCache{}, SigV4BodyLimit: *bodyLimit,
 	})
 	lds.RegisterListenerDiscoveryServiceServer(gs, &egress.LDS{Tables: tables, Log: log})
 

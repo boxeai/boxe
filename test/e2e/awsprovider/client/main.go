@@ -9,7 +9,8 @@
 //	               deletes the deployer's key and user, then, as the admin,
 //	               registers the boxe issuer as an OIDC provider, creates the
 //	               role with its trust policy, and creates a user whose key
-//	               pair the static-key test serves. Floci's built-in test/test
+//	               pair the static-key test serves; with --policy, both get
+//	               that inline permission policy. Floci's built-in test/test
 //	               key is never used. Prints one JSON line with the role ARN
 //	               and the static key pair (a simulator key, which the test
 //	               puts in a Secret without logging it).
@@ -176,6 +177,7 @@ func setup(args []string) (*setupResult, error) {
 	issuer := fs.String("issuer", "https://boxe-identity-issuer.boxe-system.svc", "boxe issuer URL")
 	role := fs.String("role", "", "role name")
 	sub := fs.String("sub", "", "trust policy StringLike pattern for <issuer host>:sub")
+	perms := fs.String("policy", "", "if set, an inline IAM permission policy (JSON) given to the role and the static user")
 	_ = fs.Parse(args)
 	c, err := newAWSClient(*endpoint, *ca)
 	if err != nil {
@@ -242,10 +244,20 @@ func setup(args []string) (*setupResult, error) {
 		return nil, err
 	}
 	r.RoleARN = cr.ARN
+	if *perms != "" {
+		if err := c.iam(ctx, adm, nil, "PutRolePolicy", "RoleName", *role, "PolicyName", "boxe-e2e", "PolicyDocument", *perms); err != nil {
+			return nil, err
+		}
+	}
 
 	const static = "boxe-e2e-awsp-static"
 	if err := c.iam(ctx, adm, nil, "CreateUser", "UserName", static); err != nil {
 		return nil, err
+	}
+	if *perms != "" {
+		if err := c.iam(ctx, adm, nil, "PutUserPolicy", "UserName", static, "PolicyName", "boxe-e2e", "PolicyDocument", *perms); err != nil {
+			return nil, err
+		}
 	}
 	var sk accessKey
 	if err := c.iam(ctx, adm, &sk, "CreateAccessKey", "UserName", static); err != nil {

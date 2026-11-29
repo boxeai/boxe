@@ -24,7 +24,11 @@ const SchemaRevisionAnnotation = "boxe.samueltorres.github.io/schema-revision"
 //	3  P2.4: credential on http and https rules (decision D51: with it
 //	   pruned, rules that disagree on a credential no longer conflict, so
 //	   hosts their conflict denies would be allowed)
-const SchemaRevision = 3
+//	4  P3.4: credential.awsSigV4 on https rules. DECISION(P3.4): treated as
+//	   widening, conservatively: pruned, an awsSigV4 rule would reach the
+//	   gateway as an empty credential (invalid, so denied today), and a
+//	   gateway built for it must not decide on a CRD that cannot hold it
+const SchemaRevision = 4
 
 // ReasonSchemaOutdated is the Accepted condition's reason on every policy
 // while the cluster's EgressPolicy CRD has a schema revision lower than
