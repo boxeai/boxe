@@ -59,12 +59,29 @@ sandbox-base-image:
 	@eval "$$(hack/env.sh)"; docker build -q --platform linux/$(ARCH) -t boxe/sandbox-base:dev images/sandbox-base >/dev/null && \
 	  kind load docker-image boxe/sandbox-base:dev --name boxe >/dev/null && echo "image boxe/sandbox-base:dev loaded"
 
+# The namespace and the install settings. boxe-install is immutable, so a
+# tree whose settings differ from the cluster's (P5.10 added
+# sandboxRuntimeClasses) replaces it: delete and create, the ConfigMap only
+# (the selector keeps the namespace out). While it is missing the
+# boxe-sandbox-pod policy refuses every pod, so this is one command. A
+# kubelet keeps its copy of an immutable ConfigMap while a pod on its node
+# references it, so a pod started after the replace could still get the old
+# copy ("couldn't find key"): the kind nodes' kubelets are restarted, which
+# drops the cache and leaves running pods alone.
+SETTINGS := deploy/boxe/namespace.yaml
+SETTINGS_CM := -l app.kubernetes.io/part-of=boxe
+APPLY_SETTINGS = kubectl --context $(CTX) apply -f $(SETTINGS) 2>/dev/null || \
+	{ kubectl create --dry-run=client -o yaml -f $(SETTINGS) $(SETTINGS_CM) | kubectl --context $(CTX) replace --force -f - && \
+	  kubectl --context $(CTX) apply -f $(SETTINGS) && \
+	  eval "$$(hack/env.sh)" && for n in $$(kind get nodes --name boxe); do docker exec $$n systemctl restart kubelet; done && \
+	  kubectl --context $(CTX) wait --for=condition=Ready node --all --timeout=180s; }
+
 # Install order (D80, P5.7): the CRDs, then the schema sentinels, then the
 # rest. boxe-egress denies all egress, and boxe-ingress refuses all ingress,
 # until its sentinel is listed intact.
 SENTINEL := deploy/boxe/schema-sentinel.yaml deploy/boxe/ingress-schema-sentinel.yaml
 deploy:
-	kubectl --context $(CTX) apply -f deploy/boxe/namespace.yaml
+	$(APPLY_SETTINGS)
 	kubectl --context $(CTX) apply --server-side -f deploy/crd/
 	kubectl --context $(CTX) wait --for=condition=Established crd --all --timeout=60s
 	kubectl --context $(CTX) apply $(addprefix -f ,$(SENTINEL))
@@ -83,7 +100,7 @@ e2e:
 GATE_RESTART ?= ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress
 gate: images sandbox-base-image
 	hack/public-roots.sh
-	kubectl --context $(CTX) apply -f deploy/boxe/namespace.yaml
+	$(APPLY_SETTINGS)
 	# The gate owns the shared cluster for its run (callers hold the cluster
 	# lock): force the CRDs to this tree's version, even over a newer one
 	# another branch applied, and recreate the init Jobs, whose templates are

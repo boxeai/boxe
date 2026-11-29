@@ -69,6 +69,7 @@ spec:
   podTemplate:
     spec:
       runtimeClassName: kata-qemu
+      automountServiceAccountToken: false
       tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 0
       containers:
@@ -91,6 +92,7 @@ spec:
   podTemplate:
     spec:
       runtimeClassName: kata-qemu
+      automountServiceAccountToken: false
       tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 0
       containers:

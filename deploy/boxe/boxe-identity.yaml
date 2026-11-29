@@ -189,11 +189,14 @@ spec:
         # The install settings (deploy/boxe/namespace.yaml, P5.6).
         env:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
+        - {name: BOXE_SANDBOX_RUNTIME_CLASSES, valueFrom: {configMapKeyRef: {name: boxe-install, key: sandboxRuntimeClasses}}}
         args:
         - run
         - --namespace=boxe-system
         - --ca-secret=boxe-identity-ca
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
+        # P5.10: refuses a certificate to a Sandbox pod on any other RuntimeClass.
+        - --sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
         - --listen=:9443
         - --health-listen=:8081
         - --token-key-secret=boxe-identity-token-keys

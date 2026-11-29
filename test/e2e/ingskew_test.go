@@ -71,6 +71,7 @@ spec:
     metadata: {labels: {boxe.dev/profile: e2e-ingskew}}
     spec:
       runtimeClassName: kata-qemu
+      automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/hostname: boxe-worker}
       tolerations:
       - {key: boxe.dev/sandbox-node, operator: Exists}

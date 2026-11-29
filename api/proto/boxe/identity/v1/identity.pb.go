@@ -91,6 +91,10 @@ const (
 	// FAILED_PRECONDITION: the Sandbox's pod is not in phase Running, or is
 	// terminating.
 	FailureReason_POD_NOT_RUNNING FailureReason = 17
+	// PERMISSION_DENIED: the Sandbox's pod does not run under one of the
+	// install's sandboxRuntimeClasses (boxe-system/boxe-install), so it may not
+	// be a VM. Final for this pod UID: runtimeClassName cannot change.
+	FailureReason_RUNTIME_CLASS_NOT_ALLOWED FailureReason = 18
 )
 
 // Enum value maps for FailureReason.
@@ -114,6 +118,7 @@ var (
 		15: "CALLER_NOT_TOKEN_MINTER",
 		16: "SANDBOX_UID_MISMATCH",
 		17: "POD_NOT_RUNNING",
+		18: "RUNTIME_CLASS_NOT_ALLOWED",
 	}
 	FailureReason_value = map[string]int32{
 		"FAILURE_REASON_UNSPECIFIED": 0,
@@ -134,6 +139,7 @@ var (
 		"CALLER_NOT_TOKEN_MINTER":    15,
 		"SANDBOX_UID_MISMATCH":       16,
 		"POD_NOT_RUNNING":            17,
+		"RUNTIME_CLASS_NOT_ALLOWED":  18,
 	}
 )
 
@@ -640,7 +646,7 @@ const file_boxe_identity_v1_identity_proto_rawDesc = "" +
 	"\apod_uid\x18\x05 \x01(\tR\x06podUid\x12\x1d\n" +
 	"\n" +
 	"claim_name\x18\x06 \x01(\tR\tclaimName\x12\x1b\n" +
-	"\tclaim_uid\x18\a \x01(\tR\bclaimUid*\xc3\x03\n" +
+	"\tclaim_uid\x18\a \x01(\tR\bclaimUid*\xe2\x03\n" +
 	"\rFailureReason\x12\x1e\n" +
 	"\x1aFAILURE_REASON_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fREQUEST_INVALID\x10\x01\x12\x0f\n" +
@@ -660,7 +666,8 @@ const file_boxe_identity_v1_identity_proto_rawDesc = "" +
 	"\x0eSIGNING_FAILED\x10\x0e\x12\x1b\n" +
 	"\x17CALLER_NOT_TOKEN_MINTER\x10\x0f\x12\x18\n" +
 	"\x14SANDBOX_UID_MISMATCH\x10\x10\x12\x13\n" +
-	"\x0fPOD_NOT_RUNNING\x10\x112\xf9\x01\n" +
+	"\x0fPOD_NOT_RUNNING\x10\x11\x12\x1d\n" +
+	"\x19RUNTIME_CLASS_NOT_ALLOWED\x10\x122\xf9\x01\n" +
 	"\x0fIdentityService\x12{\n" +
 	"\x16MintSandboxCertificate\x12/.boxe.identity.v1.MintSandboxCertificateRequest\x1a0.boxe.identity.v1.MintSandboxCertificateResponse\x12i\n" +
 	"\x10MintSandboxToken\x12).boxe.identity.v1.MintSandboxTokenRequest\x1a*.boxe.identity.v1.MintSandboxTokenResponseBDZBgithub.com/samueltorres/boxe/api/proto/boxe/identity/v1;identityv1b\x06proto3"

@@ -10,6 +10,12 @@ metadata: {name: boxe-system}
 # with another; a missing ConfigMap or key keeps the pods from starting.
 # boxectl reads it to name SPIFFE IDs and ingress hostnames.
 #
+# sandboxRuntimeClasses: comma-separated, no spaces. The admission policy
+# boxe-sandbox-pod (boxe-sandbox-pod.yaml) reads this ConfigMap as its
+# parameter and refuses a Sandbox pod on any other RuntimeClass (or none);
+# boxe-node and boxe-identity read the same key and refuse to register or
+# certify one. kata-qemu on kind; Kata with Cloud Hypervisor on EKS.
+#
 # Immutable: to change a value, delete and recreate it, then restart every
 # boxe component (a new trust domain also means new CAs). Applied first, with
 # the namespace, so it exists before anything that reads it.
@@ -24,6 +30,7 @@ data:
   trustDomain: boxe.local
   ingressDomain: sandboxes.internal
   ingressAudience: boxe-ingress
+  sandboxRuntimeClasses: kata-qemu
 ---
 # Any authenticated user may read the published settings, and nothing else
 # in boxe-system: get on that one ConfigMap, by name.

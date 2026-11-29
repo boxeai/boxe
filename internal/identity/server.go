@@ -15,10 +15,12 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/big"
 	"net/url"
+	"slices"
 	"time"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -39,6 +41,7 @@ import (
 	"github.com/samueltorres/boxe/internal/localca"
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
 	"github.com/samueltorres/boxe/internal/sandboxcert"
+	"github.com/samueltorres/boxe/internal/sandboxpod"
 	"github.com/samueltorres/boxe/internal/spiffeid"
 )
 
@@ -81,6 +84,8 @@ type Server struct {
 	sandboxes   metadata.Interface
 	pools       PoolSource
 	now         func() time.Time
+	// runtimeClasses: the install's sandboxRuntimeClasses (P5.10).
+	runtimeClasses []string
 
 	// Sandbox Tokens (token.go); nil tokenKeys refuses every token.
 	tokenMinters []spiffeid.ID
@@ -90,7 +95,12 @@ type Server struct {
 
 // NewServer returns a server for the given trust domain and install
 // namespace. pods and sandboxes must be direct API clients, not caches.
-func NewServer(trustDomain, installNamespace string, pods kubernetes.Interface, sandboxes metadata.Interface, pools PoolSource) (*Server, error) {
+// runtimeClasses are the install's sandboxRuntimeClasses: a Sandbox pod on
+// any other RuntimeClass is refused a certificate. At least one is required.
+func NewServer(trustDomain, installNamespace string, pods kubernetes.Interface, sandboxes metadata.Interface, pools PoolSource, runtimeClasses []string) (*Server, error) {
+	if len(runtimeClasses) == 0 {
+		return nil, errors.New("no sandbox runtime classes: every Sandbox Certificate would be refused")
+	}
 	nodeAgent, err := spiffeid.Component(trustDomain, installNamespace, "boxe-node")
 	if err != nil {
 		return nil, err
@@ -106,7 +116,7 @@ func NewServer(trustDomain, installNamespace string, pods kubernetes.Interface, 
 	return &Server{
 		trustDomain: trustDomain, nodeAgent: nodeAgent,
 		pods: pods, sandboxes: sandboxes, pools: pools, now: time.Now,
-		tokenMinters: minters,
+		tokenMinters: minters, runtimeClasses: slices.Clone(runtimeClasses),
 	}, nil
 }
 
@@ -233,7 +243,13 @@ func (s *Server) mint(ctx context.Context, req *identityv1.MintSandboxCertificat
 	default: // Ambiguous, and any state added later.
 		return nil, node, refuse(codes.FailedPrecondition, identityv1.FailureReason_BINDING_AMBIGUOUS, "Sandbox binding is ambiguous")
 	}
-	// 12: sign.
+	// 12: an allowed RuntimeClass (P5.10). Admission (boxe-sandbox-pod)
+	// refuses such a pod; this holds if the policy is missing or bypassed.
+	if !sandboxpod.RuntimeClassAllowed(pod, s.runtimeClasses) {
+		return nil, node, refuse(codes.PermissionDenied, identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED,
+			"pod runs under RuntimeClass %q, not one of the install's sandboxRuntimeClasses", sandboxpod.RuntimeClass(pod))
+	}
+	// 13: sign.
 	resp, r := s.sign(b, key)
 	return resp, node, r
 }

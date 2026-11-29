@@ -168,21 +168,25 @@ kind load docker-image boxe/e2e-peer:dev --name boxe >/dev/null`, bin))
 		})
 	})
 
-	// A Sandbox's pod never gets a component certificate.
+	// A Sandbox's pod never gets a component certificate. Since P5.10 it
+	// does not get as far as asking: admission (boxe-sandbox-pod) refuses a
+	// Sandbox pod with a podCertificate volume, so the pod is never
+	// created. boxe-podcert's own refusal (reason SandboxPod) is the layer
+	// under it, held by internal/podcert's tests; reaching it live needs the
+	// policy bypassed (paBypass).
+	sbx, err := os.ReadFile(filepath.Join(root, "test/e2e/identity/sandbox.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := paDryRun(paSandboxPod(t, string(sbx), "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08")); err == nil ||
+		!strings.Contains(out, paDenied) || !strings.Contains(out, "may not have a projected podCertificate volume") {
+		t.Fatalf("the Sandbox's pod with a podCertificate volume was not refused at admission: %v\n%s", err, out)
+	}
 	kubectl(t, "apply", "-f", filepath.Join(root, "test/e2e/identity/sandbox.yaml"))
-	idEventually(t, 90*time.Second, "the Sandbox pod's PodCertificateRequest is Denied with reason SandboxPod", func() bool {
-		out := kubectl(t, "-n", idNS, "get", "podcertificaterequests", "-o",
-			`jsonpath={range .items[?(@.spec.podName=="wants-component-cert")]}{.status.conditions[0].type}/{.status.conditions[0].reason}/{.status.certificateChain}{"\n"}{end}`)
-		lines := strings.Fields(out)
-		for _, l := range lines {
-			if l != "Denied/SandboxPod/" {
-				t.Fatalf("Sandbox pod's request: %q", l)
-			}
-		}
-		return len(lines) > 0
-	})
-	if phase := kubectl(t, "-n", idNS, "get", "pod", "wants-component-cert", "-o", "jsonpath={.status.phase}"); phase == "Running" {
-		t.Fatalf("Sandbox pod is running")
+	t.Logf("wants-component-cert: %s", paSandboxRefusal(t, idNS, "wants-component-cert"))
+	if out := kubectl(t, "-n", idNS, "get", "podcertificaterequests", "-o",
+		`jsonpath={range .items[?(@.spec.podName=="wants-component-cert")]}{.metadata.name}{"\n"}{end}`); strings.TrimSpace(out) != "" {
+		t.Fatalf("a PodCertificateRequest exists for the Sandbox's pod: %s", out)
 	}
 
 	// C, another service account, is refused as a client by A and B...

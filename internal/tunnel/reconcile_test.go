@@ -84,7 +84,7 @@ func TestReconcileInterfaceSwap(t *testing.T) {
 	for _, seen := range []bool{true, false} {
 		t.Run(fmt.Sprintf("deletion seen %v", seen), func(t *testing.T) {
 			h := newHarness(t)
-			yes := true
+			yes, kata := true, "kata-qemu"
 			src := &pods{sandboxes: map[string]*metav1.ObjectMeta{}}
 			lk := links{}
 			addPod := func(name, uid string, index int) {
@@ -94,7 +94,7 @@ func TestReconcileInterfaceSwap(t *testing.T) {
 					ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: name, UID: types.UID(uid),
 						OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox",
 							Name: name, UID: sbxUID, Controller: &yes}}},
-					Spec:   corev1.PodSpec{NodeName: "n"},
+					Spec:   corev1.PodSpec{NodeName: "n", RuntimeClassName: &kata},
 					Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "127.0.0.1"},
 				})
 				lk[types.UID(uid)] = nodeagent.Interface{Name: "vethx", Index: index}
@@ -103,7 +103,7 @@ func TestReconcileInterfaceSwap(t *testing.T) {
 			rec := &recorder{Tunnel: h.tun}
 			base := 41000 + time.Now().Nanosecond()%5000
 			r := &nodeagent.Reconciler{
-				Config: nodeagent.Config{NodeName: "n", TrustDomain: td},
+				Config: nodeagent.Config{NodeName: "n", TrustDomain: td, SandboxRuntimeClasses: []string{kata}},
 				Table:  &memTable{}, Resolver: lk, Health: healthy{}, Listeners: rec, Source: src,
 				Uplinks: func() ([]string, error) { return []string{"eth0"}, nil },
 				Ports:   nodeagent.NewAllocator(nodeagent.PortRange{Min: uint16(base), Max: uint16(base + 99)}, nil),
