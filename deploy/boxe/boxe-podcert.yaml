@@ -133,11 +133,14 @@ spec:
       - name: signer
         image: boxe/boxe-podcert:dev
         imagePullPolicy: Never
+        # The install settings (deploy/boxe/namespace.yaml, P5.6).
+        env:
+        - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         args:
         - run
         - --namespace=boxe-system
         - --ca-secret=boxe-podcert-ca
-        - --trust-domain=boxe.local
+        - --trust-domain=$(BOXE_TRUST_DOMAIN)
         - --max-lifetime=24h
         - --refresh-fraction=0.5
         resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}

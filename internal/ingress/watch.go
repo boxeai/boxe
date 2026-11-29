@@ -23,6 +23,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/samueltorres/boxe/internal/ingresspolicy"
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
 )
 
@@ -393,8 +394,8 @@ func (w *Watcher) Policies(namespace string) []*v1alpha1.IngressPolicy {
 // ConvertPolicy converts strictly (unknown fields are an error); a policy
 // that does not convert becomes one that allows nothing.
 func ConvertPolicy(u *unstructured.Unstructured) *v1alpha1.IngressPolicy {
-	p := &v1alpha1.IngressPolicy{}
-	if err := runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(u.Object, p, true); err != nil {
+	p, err := ingresspolicy.Decode(u.Object)
+	if err != nil {
 		bad := &v1alpha1.IngressPolicy{ObjectMeta: metav1.ObjectMeta{Name: u.GetName(), Namespace: u.GetNamespace(), UID: u.GetUID()}}
 		bad.Spec.SandboxSelector.MatchLabels = map[string]string{"!unconvertible": "!"}
 		return bad

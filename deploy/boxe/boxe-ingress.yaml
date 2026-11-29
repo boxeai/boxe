@@ -142,12 +142,15 @@ spec:
       - name: init
         image: boxe/boxe-ingress-extproc:dev
         imagePullPolicy: Never
+        # The install settings (deploy/boxe/namespace.yaml, P5.6).
+        env:
+        - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
         # The root is name-constrained to the ingress domain (D60); an
         # existing pool whose active CA is not is refused, never rewritten:
         # rotate it (docs/contracts/ingress-gateway.md).
         # It also creates the People session key (P4.5), 32 random bytes,
         # if absent; never overwritten (rotating it logs every Person out).
-        args: [init, --namespace=boxe-system, --ca-secret=boxe-ingress-serving-ca, --ingress-domain=sandboxes.internal,
+        args: [init, --namespace=boxe-system, --ca-secret=boxe-ingress-serving-ca, --ingress-domain=$(BOXE_INGRESS_DOMAIN),
                --session-key-secret=boxe-ingress-session-key]
         resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
@@ -200,8 +203,8 @@ spec:
       - name: extproc
         image: boxe/boxe-ingress-extproc:dev
         imagePullPolicy: Never
-        args: [run, --namespace=boxe-system, --trust-domain=boxe.local, --ingress-domain=sandboxes.internal,
-               --token-issuer=https://boxe-identity-issuer.boxe-system.svc, --token-audience=boxe-ingress,
+        args: [run, --namespace=boxe-system, --trust-domain=$(BOXE_TRUST_DOMAIN), --ingress-domain=$(BOXE_INGRESS_DOMAIN),
+               --token-issuer=https://boxe-identity-issuer.boxe-system.svc, --token-audience=$(BOXE_INGRESS_AUDIENCE),
                --token-issuer-ca=/var/run/boxe-ingress/issuer-ca/issuer-ca.pem,
                --listen=127.0.0.1:9001, --health-listen=:8081, --metrics-listen=:9091,
                --delivery-log=/var/run/boxe-ingress/log/delivery.log]
@@ -218,6 +221,9 @@ spec:
         # login.<ingress-domain>; register https://<it>/callback at the
         # issuer). The session key below seals the session cookies.
         env:
+        - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
+        - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
+        - {name: BOXE_INGRESS_AUDIENCE, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressAudience}}}
         - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
         - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
         # /metrics: boxe_decisions_total{component="ingress-gateway"}, the
@@ -243,10 +249,12 @@ spec:
         # leaf, new names at 1/s sustained with bursts of 64. /metrics on
         # :9092: boxe_ingress_certs_{mints_total,cache_hits_total,
         # refusals_total{reason},live_leaves}.
-        args: [certs, --namespace=boxe-system, --trust-domain=boxe.local, --ingress-domain=sandboxes.internal,
+        args: [certs, --namespace=boxe-system, --trust-domain=$(BOXE_TRUST_DOMAIN), --ingress-domain=$(BOXE_INGRESS_DOMAIN),
                --listen=127.0.0.1:9002, --health-listen=:8082, --metrics-listen=:9092,
                --max-leaves=1024, --new-name-rate=1, --new-name-burst=64]
         env:
+        - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
+        - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
         - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
         ports:
         - {name: certs-health, containerPort: 8082}

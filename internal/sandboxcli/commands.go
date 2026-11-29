@@ -80,11 +80,12 @@ func runCreate(args []string, env Env) error {
 	wctx, wcancel := context.WithTimeout(ctx, *timeout)
 	defer wcancel()
 	var last Summary
+	st := f.site(ctx, c)
 	for {
 		o, err := c.gather(wctx, ns, name)
 		switch {
 		case err == nil:
-			last = Summarize(o, *f.ingressDomain, env.Now())
+			last = Summarize(o, st, env.Now())
 			if last.Bound && last.Certificate.Issued {
 				return printSummary(env, f, last)
 			}
@@ -208,7 +209,7 @@ func runGet(args []string, env Env) error {
 	if err != nil {
 		return claimErr(err, ns, name)
 	}
-	return printSummary(env, f, Summarize(o, *f.ingressDomain, env.Now()))
+	return printSummary(env, f, Summarize(o, f.site(ctx, c), env.Now()))
 }
 
 func claimErr(err error, ns, name string) error {
@@ -245,8 +246,9 @@ func runList(args []string, env Env) error {
 	var out []Summary
 	if len(claims) > 0 {
 		d := c.namespaceData(ctx, ns, claims)
+		st := f.site(ctx, c)
 		for _, u := range claims {
-			out = append(out, Summarize(d.observe(u), *f.ingressDomain, env.Now()))
+			out = append(out, Summarize(d.observe(u), st, env.Now()))
 		}
 	}
 	if f.json() {

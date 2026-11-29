@@ -192,12 +192,28 @@ func (f *fakeExec) Exec(_ context.Context, ns, pod, container string, command []
 type worldOpts struct {
 	dyn  []runtime.Object
 	kube []runtime.Object
+	// settings is the published boxe-install ConfigMap's data; nil means
+	// the test install's (testTD, sandboxes.internal); noSettings leaves
+	// the ConfigMap out.
+	settings   map[string]string
+	noSettings bool
+}
+
+func settingsCM(data map[string]string) *corev1.ConfigMap {
+	if data == nil {
+		data = map[string]string{"trustDomain": testTD, "ingressDomain": "sandboxes.internal", "ingressAudience": "boxe-ingress"}
+	}
+	return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "boxe-system", Name: "boxe-install"}, Data: data}
 }
 
 func newWorld(t *testing.T, o worldOpts) *world {
 	t.Helper()
 	w := &world{t: t, exec: &fakeExec{}}
-	w.kube = kubefake.NewClientset(o.kube...)
+	kube := o.kube
+	if !o.noSettings {
+		kube = append(append([]runtime.Object(nil), kube...), settingsCM(o.settings))
+	}
+	w.kube = kubefake.NewClientset(kube...)
 	// The fake tracker would file a preset Sandbox under the guessed
 	// resource "sandboxs"; create it under its real one.
 	var preset, sandboxes []runtime.Object

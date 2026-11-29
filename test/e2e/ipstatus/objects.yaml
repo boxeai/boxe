@@ -1,0 +1,90 @@
+# Objects for the IngressPolicy status e2e test (test/e2e/ipstatus_test.go),
+# namespace boxe-e2e-ipstatus. ips-user is an ordinary user (a
+# ServiceAccount's token, no impersonation) with what boxectl sandbox get
+# needs in this namespace and nothing in boxe-system: the published settings
+# reach it only through boxe-install-reader (system:authenticated).
+#
+# The template's pods can never be scheduled (no node has the label), so
+# the claim stays unbound and no Guest is started: the test reads status
+# and names only.
+apiVersion: v1
+kind: Namespace
+metadata: {name: boxe-e2e-ipstatus}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: ips-user, namespace: boxe-e2e-ipstatus}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: ips-user, namespace: boxe-e2e-ipstatus}
+rules:
+- apiGroups: [extensions.agents.x-k8s.io]
+  resources: [sandboxclaims]
+  verbs: [get, list, create, delete]
+- apiGroups: [extensions.agents.x-k8s.io]
+  resources: [sandboxtemplates, sandboxwarmpools]
+  verbs: [get, list]
+- apiGroups: [agents.x-k8s.io]
+  resources: [sandboxes]
+  verbs: [get, list]
+- apiGroups: [""]
+  resources: [pods, events]
+  verbs: [get, list]
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [egresspolicies, ingresspolicies]
+  verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: ips-user, namespace: boxe-e2e-ipstatus}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ips-user}
+subjects: [{kind: ServiceAccount, name: ips-user, namespace: boxe-e2e-ipstatus}]
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata: {name: ips-tmpl, namespace: boxe-e2e-ipstatus}
+spec:
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    metadata:
+      labels: {boxe.dev/profile: ips-e2e}
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {boxe.dev/ips-e2e-never: "true"}
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: main
+        image: python:3.13-alpine
+        command: [sleep, infinity]
+        ports: [{containerPort: 8080}]
+        resources: {limits: {memory: 128Mi}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: ips-tmpl, namespace: boxe-e2e-ipstatus}
+spec:
+  replicas: 0
+  sandboxTemplateRef: {name: ips-tmpl}
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: IngressPolicy
+metadata: {name: ips-good, namespace: boxe-e2e-ipstatus}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: ips-e2e}}
+  rules:
+  - ports: [8080]
+    from: [{creator: {}}]
+---
+# Accepted by the CRD (label values have no pattern there) and refused by
+# the Ingress Gateway: the selector does not parse. A policy whose selector
+# does not parse counts as selecting every Sandbox of its namespace, and
+# allows nothing.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: IngressPolicy
+metadata: {name: ips-bad, namespace: boxe-e2e-ipstatus}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: "not a value!"}}
+  rules:
+  - ports: [8080]
+    from: [{creator: {}}]

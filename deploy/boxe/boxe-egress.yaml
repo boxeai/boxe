@@ -219,15 +219,18 @@ spec:
       - name: extproc
         image: boxe/boxe-extproc:dev
         imagePullPolicy: Never
-        args: [run, --namespace=boxe-system, --trust-domain=boxe.local, --listen=127.0.0.1:9001, --health-listen=:8081,
+        args: [run, --namespace=boxe-system, --trust-domain=$(BOXE_TRUST_DOMAIN), --listen=127.0.0.1:9001, --health-listen=:8081,
                --metrics-listen=:9091, --connection-log=/var/run/boxe-egress/connlog/connections.log,
                --credential-provider=boxe-credprovider-k8s.boxe-system.svc:9443,
                --aws-credential-provider=boxe-credprovider-aws.boxe-system.svc:9443,
                --sigv4-body-limit=1048576,
                --identity-addr=boxe-identity.boxe-system.svc:9443,
-               --ingress-domain=sandboxes.internal, --ingress-audience=boxe-ingress,
+               --ingress-domain=$(BOXE_INGRESS_DOMAIN), --ingress-audience=$(BOXE_INGRESS_AUDIENCE),
                --ingress-new-host-rate=0.1, --ingress-new-host-burst=16]
         env:
+        - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
+        - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
+        - {name: BOXE_INGRESS_AUDIENCE, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressAudience}}}
         - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
         - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
         # /metrics: boxe_decisions_total and the event and connection-log
@@ -247,8 +250,9 @@ spec:
       - name: certminter
         image: boxe/boxe-certminter:dev
         imagePullPolicy: Never
-        args: [run, --namespace=boxe-system, --trust-domain=boxe.local, --listen=127.0.0.1:9002, --health-listen=:8082]
+        args: [run, --namespace=boxe-system, --trust-domain=$(BOXE_TRUST_DOMAIN), --listen=127.0.0.1:9002, --health-listen=:8082]
         env:
+        - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
         ports: [{name: minter-health, containerPort: 8082}]
         readinessProbe:

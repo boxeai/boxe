@@ -1,9 +1,12 @@
-# boxe-controller: writes each EgressPolicy's Accepted condition (P2.5). See
-# cmd/boxe-controller and internal/policystatus.
+# boxe-controller: writes each EgressPolicy's Accepted condition (P2.5) and
+# each IngressPolicy's (P5.6). See cmd/boxe-controller, internal/policystatus
+# and internal/ingressstatus.
 #
 # It reads what boxe-egress reads (Pods and Sandboxes, metadata only;
-# EgressPolicies; the EgressPolicy CRD, by name) and writes only the status
-# subresource of EgressPolicies. It reads no Secret (D11) and holds no
+# EgressPolicies; the EgressPolicy CRD, by name), IngressPolicies and the
+# IngressPolicy CRD (by name, for its generation: the watch is re-opened on
+# every schema change), and writes only the status subresource of both
+# policy kinds. It reads no Secret (D11) and holds no
 # component certificate: it talks only to the API server. One replica,
 # Recreate: the status it writes is reporting only (the gateway never reads
 # it), so a gap during a restart costs nothing but freshness.
@@ -28,11 +31,18 @@ rules:
 - apiGroups: [boxe.samueltorres.github.io]
   resources: [egresspolicies/status]
   verbs: [patch]
-# The CRD skew guard's annotation, reported as a condition and a metric
-# (D25): that one CRD, by name, as for boxe-egress.
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [ingresspolicies]
+  verbs: [list, watch]
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [ingresspolicies/status]
+  verbs: [patch]
+# The CRD skew guard (D25): the EgressPolicy CRD's annotation, reported by a
+# metric, and both CRDs' generations, on whose change the policy watches are
+# re-opened. Those two CRDs, by name.
 - apiGroups: [apiextensions.k8s.io]
   resources: [customresourcedefinitions]
-  resourceNames: [egresspolicies.boxe.samueltorres.github.io]
+  resourceNames: [egresspolicies.boxe.samueltorres.github.io, ingresspolicies.boxe.samueltorres.github.io]
   verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -59,15 +69,20 @@ spec:
       - name: controller
         image: boxe/boxe-controller:dev
         imagePullPolicy: Never
+        # The install settings (deploy/boxe/namespace.yaml, P5.6).
+        env:
+        - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
+        - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
+        - {name: BOXE_INGRESS_AUDIENCE, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressAudience}}}
         args:
         - run
-        - --trust-domain=boxe.local
+        - --trust-domain=$(BOXE_TRUST_DOMAIN)
         - --health-listen=:8081
         - --metrics-listen=:9091
         # The install's ingress settings, equal to boxe-egress's and
         # boxe-ingress's (P4.6): which sandboxToken rules are valid.
-        - --ingress-domain=sandboxes.internal
-        - --ingress-audience=boxe-ingress
+        - --ingress-domain=$(BOXE_INGRESS_DOMAIN)
+        - --ingress-audience=$(BOXE_INGRESS_AUDIENCE)
         ports:
         - {name: health, containerPort: 8081}
         - {name: metrics, containerPort: 9091}

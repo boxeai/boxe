@@ -1,3 +1,43 @@
 apiVersion: v1
 kind: Namespace
 metadata: {name: boxe-system}
+---
+# The install's published settings (P5.6, internal/installsettings): the one
+# source of truth for the trust domain, the ingress domain and the ingress
+# audience. Every boxe component that takes one of them reads it here, as an
+# environment variable from this ConfigMap expanded into its flag
+# ($(BOXE_TRUST_DOMAIN) and so on), so no component can disagree with it or
+# with another; a missing ConfigMap or key keeps the pods from starting.
+# boxectl reads it to name SPIFFE IDs and ingress hostnames.
+#
+# Immutable: to change a value, delete and recreate it, then restart every
+# boxe component (a new trust domain also means new CAs). Applied first, with
+# the namespace, so it exists before anything that reads it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: boxe-install
+  namespace: boxe-system
+  labels: {app.kubernetes.io/part-of: boxe}
+immutable: true
+data:
+  trustDomain: boxe.local
+  ingressDomain: sandboxes.internal
+  ingressAudience: boxe-ingress
+---
+# Any authenticated user may read the published settings, and nothing else
+# in boxe-system: get on that one ConfigMap, by name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: boxe-install-reader, namespace: boxe-system}
+rules:
+- apiGroups: [""]
+  resources: [configmaps]
+  resourceNames: [boxe-install]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: boxe-install-reader, namespace: boxe-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-install-reader}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}]
