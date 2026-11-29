@@ -51,7 +51,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P1.9 | Egress gateway | P1.3, P1.5 | done |
 | P1.10 | Trust bundle and base image | P1.9 | done |
 | P1.11 | Decision log and metrics | P1.9 | done |
-| P1.G | Phase 1 gate: end-to-end suite (`make gate`, `docs/findings/P1.G.md`) | P1.7–P1.11 | passed 2026-11-29, awaiting the user's sign-off |
+| P1.G | Phase 1 gate: end-to-end suite (`make gate`, `docs/findings/P1.G.md`) | P1.7–P1.11 | done (passed 2026-11-29; signed off by the user 2026-11-29) |
 | P2.1 | Importable matcher | P1.G | done (started before P1.G, by decision; copied, see ADR 0004) |
 | P2.2 | Routes in the policy | P2.1 | done; follow-ups D80 and D81 applied; D82 ruled (see `docs/decisions/D82-ruling.md`), not built, awaiting the user's review |
 | P2.3 | Credential Provider contract and `k8s` provider | P1.G | done |
