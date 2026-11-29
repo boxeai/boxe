@@ -298,7 +298,7 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 		hcExpect(t, hcEvent(t, since, origin, "/ok/inject"), hcMerge(ref, map[string]string{"decision": "allow", "reason": "rule_matched",
 			"rule.index": "0", "credential.injected": "true", "credential.headers.authorization.injected": "true",
 			"credential.headers.authorization.credential_uri": "boxe-secret://k8s.boxe.dev/" + hcNS + "/cr-token/token",
-			"credential.headers.authorization.provider": "k8s.boxe.dev", "credential.failure": ""}))
+			"credential.headers.authorization.provider":       "k8s.boxe.dev", "credential.failure": ""}))
 	})
 
 	t.Run("cleartext, opted in", func(t *testing.T) {
