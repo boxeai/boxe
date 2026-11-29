@@ -25,6 +25,12 @@ const SecretKey = "pool.json"
 // regenerated. If it does not, a pool with one freshly generated CA is created.
 // created reports whether this call created it.
 func EnsureSecret(ctx context.Context, cs kubernetes.Interface, namespace, name, caID string, validity time.Duration) (pool *Pool, created bool, err error) {
+	return EnsureSecretWith(ctx, cs, namespace, name, func() (*CA, error) { return GenerateCA(caID, KeyTypeECDSAP256, validity) })
+}
+
+// EnsureSecretWith is EnsureSecret with the pool's first CA made by
+// generate, called only when the Secret does not exist.
+func EnsureSecretWith(ctx context.Context, cs kubernetes.Interface, namespace, name string, generate func() (*CA, error)) (pool *Pool, created bool, err error) {
 	api := cs.CoreV1().Secrets(namespace)
 	existing, err := api.Get(ctx, name, metav1.GetOptions{})
 	switch {
@@ -38,7 +44,7 @@ func EnsureSecret(ctx context.Context, cs kubernetes.Interface, namespace, name,
 		return nil, false, fmt.Errorf("reading Secret %s/%s: %w", namespace, name, err)
 	}
 
-	ca, err := GenerateCA(caID, KeyTypeECDSAP256, validity)
+	ca, err := generate()
 	if err != nil {
 		return nil, false, err
 	}
@@ -59,7 +65,7 @@ func EnsureSecret(ctx context.Context, cs kubernetes.Interface, namespace, name,
 	if _, err := api.Create(ctx, secret, metav1.CreateOptions{}); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			// Someone else won the race; use theirs.
-			return EnsureSecret(ctx, cs, namespace, name, caID, validity)
+			return EnsureSecretWith(ctx, cs, namespace, name, generate)
 		}
 		return nil, false, fmt.Errorf("creating Secret %s/%s: %w", namespace, name, err)
 	}

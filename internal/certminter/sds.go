@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -33,14 +34,36 @@ type SDS struct {
 	nonce atomic.Uint64
 }
 
-// DeltaSecrets is one delta SDS stream. Requests are answered in order, one
-// response per request that subscribes to something.
+// DeltaSecrets is one delta SDS stream. Each subscribed name is minted on
+// its own goroutine and answered in its own response as soon as it is
+// ready, so a slow mint never holds up another name on the same stream.
 func (s *SDS) DeltaSecrets(stream secretv3.SecretDiscoveryService_DeltaSecretsServer) error {
+	var (
+		wg      sync.WaitGroup
+		sendMu  sync.Mutex
+		sendErr error
+	)
+	send := func(resp *discovery.DeltaDiscoveryResponse) {
+		sendMu.Lock()
+		defer sendMu.Unlock()
+		if sendErr != nil {
+			return
+		}
+		resp.Nonce = strconv.FormatUint(s.nonce.Add(1), 10)
+		sendErr = stream.Send(resp)
+	}
+	defer wg.Wait()
 	for {
 		req, err := stream.Recv()
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
+		if err != nil {
+			return err
+		}
+		sendMu.Lock()
+		err = sendErr
+		sendMu.Unlock()
 		if err != nil {
 			return err
 		}
@@ -51,29 +74,37 @@ func (s *SDS) DeltaSecrets(stream secretv3.SecretDiscoveryService_DeltaSecretsSe
 			s.Log.Error("envoy rejected a minted secret", "err", d.GetMessage(), "nonce", req.GetResponseNonce())
 			continue
 		}
-		names := req.GetResourceNamesSubscribe()
-		if len(names) == 0 {
-			continue
-		}
-		resp := &discovery.DeltaDiscoveryResponse{TypeUrl: SecretTypeURL}
-		for _, name := range names {
-			leaf, err := s.Minter.Mint(name)
-			if err != nil {
-				// Envoy fails the waiting handshake for a removed name.
-				s.Log.Warn("mint refused", "name", name, "err", err)
-				resp.RemovedResources = append(resp.RemovedResources, name)
-				continue
-			}
-			res, err := resource(leaf)
-			if err != nil {
-				return err
-			}
-			resp.Resources = append(resp.Resources, res)
-			s.Log.Info("leaf served", "name", name, "serial", leaf.Serial, "not_after", leaf.NotAfter.UTC().Format(time.RFC3339))
-		}
-		resp.Nonce = strconv.FormatUint(s.nonce.Add(1), 10)
-		if err := stream.Send(resp); err != nil {
-			return err
+		for _, name := range req.GetResourceNamesSubscribe() {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				resp := &discovery.DeltaDiscoveryResponse{TypeUrl: SecretTypeURL}
+				leaf, err := s.Minter.Mint(name)
+				if err != nil {
+					// Envoy fails the waiting handshake for a removed name.
+					// Refusals a Caller can cause at will (a junk or new name
+					// past the bounds) are counted, not logged, so a flood of
+					// them cannot flood the log either.
+					if errors.Is(err, ErrNameRefused) || errors.Is(err, ErrRateLimited) || errors.Is(err, ErrCapReached) {
+						s.Log.Debug("mint refused", "name", name, "err", err)
+					} else {
+						s.Log.Warn("mint refused", "name", name, "err", err)
+					}
+					resp.RemovedResources = []string{name}
+					send(resp)
+					return
+				}
+				res, err := resource(leaf)
+				if err != nil {
+					s.Log.Error("encoding a minted secret", "name", name, "err", err)
+					resp.RemovedResources = []string{name}
+					send(resp)
+					return
+				}
+				resp.Resources = []*discovery.Resource{res}
+				s.Log.Info("leaf served", "name", name, "serial", leaf.Serial, "not_after", leaf.NotAfter.UTC().Format(time.RFC3339))
+				send(resp)
+			}()
 		}
 	}
 }
