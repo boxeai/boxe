@@ -74,6 +74,14 @@ var svNames = []string{"s3.us-east-1.amazonaws.com", "*.s3.us-east-1.amazonaws.c
 
 func svCerts(t *testing.T) (caPEM, certPEM, keyPEM string) {
 	t.Helper()
+	return svSimCerts(t, svSimHost, svNames)
+}
+
+// svSimCerts returns a test CA and a serving leaf for a simulator named cn
+// that also serves names, all PEM: RSA, PKCS#8, which Floci's TLS stack
+// reads.
+func svSimCerts(t *testing.T, cn string, names []string) (caPEM, certPEM, keyPEM string) {
+	t.Helper()
 	caKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -91,8 +99,8 @@ func svCerts(t *testing.T) (caPEM, certPEM, keyPEM string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leafTmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: svSimHost},
-		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour), DNSNames: svNames,
+	leafTmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: cn},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour), DNSNames: names,
 		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, ca, &key.PublicKey, caKey)
 	if err != nil {

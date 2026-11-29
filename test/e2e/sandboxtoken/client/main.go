@@ -9,6 +9,13 @@
 //	               issuer's serving CA from the published
 //	               boxe.dev/token-issuer bundle is the only root trusted), and
 //	               print one JSON line. The token itself is never printed.
+//	               With --sts-endpoint (the phase 3 gate, D33), it also
+//	               fetches the issuer's discovery document and JWKS directly
+//	               and records their statuses, and presents the token to
+//	               STS AssumeRoleWithWebIdentity as minted, with its
+//	               signature altered, and re-signed by a foreign key under
+//	               the same kid (exchange.go). Only outcomes are printed,
+//	               never the token or any credential.
 package main
 
 import (
@@ -57,6 +64,10 @@ type result struct {
 	Header       map[string]any  `json:"header,omitempty"`
 	Claims       json.RawMessage `json:"claims,omitempty"`
 	Lifetime     int64           `json:"lifetime,omitempty"`
+
+	// With --sts-endpoint only.
+	Documents *documents          `json:"documents,omitempty"`
+	Exchanges map[string]exchange `json:"exchanges,omitempty"`
 }
 
 func main() {
@@ -94,6 +105,10 @@ func call(args []string) (*result, error) {
 	uid := fs.String("sandbox-uid", "", "")
 	audience := fs.String("audience", "sts.amazonaws.com", "")
 	expiration := fs.Int64("expiration", 900, "seconds")
+	stsEndpoint := fs.String("sts-endpoint", "", "if set, check the issuer documents and present the token to STS here")
+	stsCA := fs.String("sts-ca", "", "CA bundle for --sts-endpoint")
+	roleARN := fs.String("role-arn", "", "role for AssumeRoleWithWebIdentity")
+	session := fs.String("session-name", "", "RoleSessionName for AssumeRoleWithWebIdentity")
 	_ = fs.Parse(args)
 
 	src, err := tlsconfig.NewSource(*cred, *trust)
@@ -127,6 +142,11 @@ func call(args []string) (*result, error) {
 		r.OIDCError = verr.Error()
 	} else {
 		r.OIDCVerified = true
+	}
+	if *stsEndpoint != "" {
+		if err := exchanges(ctx, r, resp.Token, *issuer, *issuerCA, *stsEndpoint, *stsCA, *roleARN, *session); err != nil {
+			return nil, err
+		}
 	}
 	return r, nil
 }
