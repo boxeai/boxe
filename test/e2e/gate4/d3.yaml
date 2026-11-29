@@ -1,0 +1,40 @@
+# P4.G's D3 checks (test/e2e/gate4_test.go), namespace boxe-e2e-gate4: users
+# alice and bob may claim from warm pool g4-warm (one warm Sandbox).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: g4-claimer, namespace: boxe-e2e-gate4}
+rules:
+- apiGroups: [extensions.agents.x-k8s.io]
+  resources: [sandboxclaims]
+  verbs: [get, list, create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: g4-claimer, namespace: boxe-e2e-gate4}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: g4-claimer}
+subjects:
+- {apiGroup: rbac.authorization.k8s.io, kind: User, name: alice}
+- {apiGroup: rbac.authorization.k8s.io, kind: User, name: bob}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata: {name: g4-warm, namespace: boxe-e2e-gate4}
+spec:
+  networkPolicyManagement: Unmanaged
+  podTemplate:
+    spec:
+      runtimeClassName: kata-qemu
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.dev/not-enforcing, operator: Exists}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 0
+      containers:
+      - {name: main, image: python:3.13-alpine, command: [sleep, "3600"], resources: {limits: {memory: 128Mi}}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: g4-warm, namespace: boxe-e2e-gate4}
+spec:
+  replicas: 1
+  sandboxTemplateRef: {name: g4-warm}

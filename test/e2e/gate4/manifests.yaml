@@ -1,0 +1,230 @@
+# P4.G gate (test/e2e/gate4_test.go), namespace boxe-e2e-gate4. ConfigMap
+# g4-scripts (probe.py, and agent.py from test/e2e/s2s) is created by the
+# test, which also replaces G4_B with B's per-run name, so B's ingress
+# hostname is one no boxe-ingress replica has certified before.
+#
+#   g4-a   Direct Sandbox on boxe-worker, profile e2e-g4-flood: the D67
+#          flooder, with a wildcard sandboxToken rule over the namespace's
+#          ingress names
+#   G4_B   Direct Sandbox on boxe-worker (A's node), profile e2e-g4-target
+#   g4-c   Direct Sandbox on boxe-worker2, profile e2e-g4-caller: reaches
+#          B's port 8080 through both gateways
+#   g4-node-worker, g4-node-worker2   host-network listeners on each
+#          Sandbox node's own address
+#
+# Every Sandbox Guest listens on TCP and UDP 47000 (undeclared) besides
+# agent.py on 8080, so a direct packet that arrived would be recorded.
+# Sandbox A.
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: g4-a, namespace: boxe-e2e-gate4}
+spec:
+  podTemplate:
+    metadata: {labels: {boxe.dev/profile: e2e-g4-flood}}
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {kubernetes.io/hostname: boxe-worker}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.dev/not-enforcing, operator: Exists}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: agent
+        image: python:3.13-alpine
+        command: [sh, -c, "python3 -u /g4/probe.py listen 47000 & exec python3 -u /g4/agent.py serve"]
+        ports: [{containerPort: 8080}]
+        resources: {limits: {memory: 256Mi}}
+        readinessProbe:
+          exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
+          periodSeconds: 2
+        volumeMounts:
+        - {name: scripts, mountPath: /g4, readOnly: true}
+        - {name: trust, mountPath: /trust, readOnly: true}
+      volumes:
+      - {name: scripts, configMap: {name: g4-scripts}}
+      - name: trust
+        projected:
+          sources:
+          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+---
+# Sandbox B, on A's node.
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: G4_B, namespace: boxe-e2e-gate4}
+spec:
+  podTemplate:
+    metadata: {labels: {boxe.dev/profile: e2e-g4-target}}
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {kubernetes.io/hostname: boxe-worker}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.dev/not-enforcing, operator: Exists}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: agent
+        image: python:3.13-alpine
+        command: [sh, -c, "python3 -u /g4/probe.py listen 47000 & exec python3 -u /g4/agent.py serve"]
+        ports: [{containerPort: 8080}]
+        resources: {limits: {memory: 256Mi}}
+        readinessProbe:
+          exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
+          periodSeconds: 2
+        volumeMounts:
+        - {name: scripts, mountPath: /g4, readOnly: true}
+        - {name: trust, mountPath: /trust, readOnly: true}
+      volumes:
+      - {name: scripts, configMap: {name: g4-scripts}}
+      - name: trust
+        projected:
+          sources:
+          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+---
+# Sandbox C, on the other node.
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: g4-c, namespace: boxe-e2e-gate4}
+spec:
+  podTemplate:
+    metadata: {labels: {boxe.dev/profile: e2e-g4-caller}}
+    spec:
+      runtimeClassName: kata-qemu
+      nodeSelector: {kubernetes.io/hostname: boxe-worker2}
+      tolerations:
+      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.dev/not-enforcing, operator: Exists}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 0
+      containers:
+      - name: agent
+        image: python:3.13-alpine
+        command: [sh, -c, "python3 -u /g4/probe.py listen 47000 & exec python3 -u /g4/agent.py serve"]
+        ports: [{containerPort: 8080}]
+        resources: {limits: {memory: 256Mi}}
+        readinessProbe:
+          exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
+          periodSeconds: 2
+        volumeMounts:
+        - {name: scripts, mountPath: /g4, readOnly: true}
+        - {name: trust, mountPath: /trust, readOnly: true}
+      volumes:
+      - {name: scripts, configMap: {name: g4-scripts}}
+      - name: trust
+        projected:
+          sources:
+          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+---
+# Listener on boxe-worker's own address (host network), TCP and UDP 47000.
+apiVersion: v1
+kind: Pod
+metadata: {name: g4-node-worker, namespace: boxe-e2e-gate4}
+spec:
+  hostNetwork: true
+  nodeSelector: {kubernetes.io/hostname: boxe-worker}
+  tolerations: [{operator: Exists}]
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: listen
+    image: python:3.13-alpine
+    command: [python3, -u, /g4/probe.py, listen, "47000"]
+    resources: {limits: {memory: 64Mi}}
+    volumeMounts: [{name: scripts, mountPath: /g4, readOnly: true}]
+  volumes:
+  - {name: scripts, configMap: {name: g4-scripts}}
+---
+# Listener on boxe-worker2's own address (host network), TCP and UDP 47000.
+apiVersion: v1
+kind: Pod
+metadata: {name: g4-node-worker2, namespace: boxe-e2e-gate4}
+spec:
+  hostNetwork: true
+  nodeSelector: {kubernetes.io/hostname: boxe-worker2}
+  tolerations: [{operator: Exists}]
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: listen
+    image: python:3.13-alpine
+    command: [python3, -u, /g4/probe.py, listen, "47000"]
+    resources: {limits: {memory: 64Mi}}
+    volumeMounts: [{name: scripts, mountPath: /g4, readOnly: true}]
+  volumes:
+  - {name: scripts, configMap: {name: g4-scripts}}
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: g4-flood, namespace: boxe-e2e-gate4}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-g4-flood}}
+  rules:
+  - https:
+      hosts: ["*.boxe-e2e-gate4.sandboxes.internal"]
+      credential: {sandboxToken: {audience: boxe-ingress}}
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: g4-caller, namespace: boxe-e2e-gate4}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-g4-caller}}
+  rules:
+  - https:
+      hosts: [8080-G4_B.direct.boxe-e2e-gate4.sandboxes.internal]
+      routes:
+      - methods: [GET]
+        paths: [/echo]
+      credential: {sandboxToken: {audience: boxe-ingress}}
+---
+# B needs no egress; this policy only makes its Tunnel's refusals the
+# gateway's 403 not_covered, like A's and C's (with no policy at all, the
+# Egress Gateway resets the connection).
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: g4-target, namespace: boxe-e2e-gate4}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-g4-target}}
+  rules:
+  - https:
+      hosts: [g4-unused.invalid]
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: IngressPolicy
+metadata: {name: g4-target, namespace: boxe-e2e-gate4}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-g4-target}}
+  rules:
+  - ports: [8080]
+    from:
+    - sandboxes: {matchLabels: {boxe.dev/profile: e2e-g4-caller}}
+---
+# Shell access is RBAC alone: g4-dev may exec (binding g4-exec, which the test
+# removes and restores), g4-viewer may only read pods, as may g4-dev.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: g4-exec, namespace: boxe-e2e-gate4}
+rules:
+- {apiGroups: [""], resources: [pods], verbs: [get, list]}
+- {apiGroups: [""], resources: [pods/exec], verbs: [create, get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: g4-view, namespace: boxe-e2e-gate4}
+rules:
+- {apiGroups: [""], resources: [pods], verbs: [get, list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: g4-exec, namespace: boxe-e2e-gate4}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: g4-exec}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: User, name: g4-dev}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: g4-view, namespace: boxe-e2e-gate4}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: g4-view}
+subjects:
+- {apiGroup: rbac.authorization.k8s.io, kind: User, name: g4-viewer}
+- {apiGroup: rbac.authorization.k8s.io, kind: User, name: g4-dev}
