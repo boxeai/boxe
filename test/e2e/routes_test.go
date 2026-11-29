@@ -574,27 +574,104 @@ func rtCRDSkew(t *testing.T) {
 	}
 	allowedAgain(t, "baseline")
 
+	// D81: across every skew window the stored policies, their conditions
+	// and boxe-controller's status writes stay as they were; the gauge says
+	// what is wrong instead.
+	type snapshot struct {
+		specs, conds map[string]string
+		writes       float64
+	}
+	snap := func(t *testing.T) snapshot {
+		t.Helper()
+		var list struct {
+			Items []struct {
+				Metadata struct {
+					Name string `json:"name"`
+				} `json:"metadata"`
+				Spec   map[string]any `json:"spec"`
+				Status struct {
+					Conditions []map[string]any `json:"conditions"`
+				} `json:"status"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal([]byte(dlKubectl(t, "-n", rtNS, "get", "egresspolicy", "-o", "json")), &list); err != nil {
+			t.Fatal(err)
+		}
+		s := snapshot{specs: map[string]string{}, conds: map[string]string{}}
+		for _, it := range list.Items {
+			b, _ := json.Marshal(it.Spec)
+			s.specs[it.Metadata.Name] = string(b)
+			b, _ = json.Marshal(it.Status.Conditions)
+			s.conds[it.Metadata.Name] = string(b)
+		}
+		s.writes = auControllerMetrics(t)[`boxe_egress_policy_status_writes_total{result="ok"}`]
+		return s
+	}
+	baseline := snap(t)
+	if len(baseline.specs) == 0 {
+		t.Fatal("no policies to watch")
+	}
+	gauge := func(t *testing.T, name string, want float64) {
+		t.Helper()
+		dlEventually(t, 2*time.Minute, fmt.Sprintf("%s is %v", name, want), func() (bool, string) {
+			v := auControllerMetrics(t)[name]
+			return v == want, fmt.Sprint(v)
+		})
+	}
+	unchanged := func(t *testing.T, what string, before snapshot) {
+		t.Helper()
+		after := snap(t)
+		for name, spec := range baseline.specs {
+			if after.specs[name] != spec {
+				t.Errorf("%s: %s's stored spec changed:\n%s\nwas\n%s", what, name, after.specs[name], spec)
+			}
+		}
+		for name, c := range before.conds {
+			if after.conds[name] != c {
+				t.Errorf("%s: %s's condition changed across the window:\n%s\nwas\n%s", what, name, after.conds[name], c)
+			}
+		}
+		if after.writes != before.writes {
+			t.Errorf("%s: boxe_egress_policy_status_writes_total{ok} went from %v to %v across the window", what, before.writes, after.writes)
+		}
+	}
+	const outdated = "boxe_egress_policy_crd_schema_outdated"
+
 	t.Run("older-revision", func(t *testing.T) {
+		before := snap(t)
 		dlKubectl(t, "annotate", "crd", "egresspolicies.boxe.samueltorres.github.io", "--overwrite", "boxe.samueltorres.github.io/schema-revision=1")
 		denied(t, "revision 1")
+		gauge(t, outdated, 1)
 		apply(t, crdFile)
 		allowedAgain(t, "revision 1")
+		gauge(t, outdated, 0)
+		unchanged(t, "revision 1", before)
 	})
 	t.Run("no-revision", func(t *testing.T) {
+		before := snap(t)
 		dlKubectl(t, "annotate", "crd", "egresspolicies.boxe.samueltorres.github.io", "boxe.samueltorres.github.io/schema-revision-")
 		denied(t, "no revision")
+		gauge(t, outdated, 1)
 		apply(t, crdFile)
 		allowedAgain(t, "no revision")
+		gauge(t, outdated, 0)
+		unchanged(t, "no revision", before)
 	})
 	for cycle := 1; cycle <= 5; cycle++ {
 		t.Run(fmt.Sprintf("routes-stripped-%d", cycle), func(t *testing.T) {
+			before := snap(t)
 			strip(t)
 			denied(t, "routes stripped")
+			gauge(t, outdated, 1)
 			if st, r := try("/denied/skew-stripped"); st == "200" {
 				t.Errorf("a route miss reached the origin under the stripped CRD (%s %q)", st, r)
 			}
+			// Long enough for boxe-controller to have written, before D81.
+			time.Sleep(5 * time.Second)
 			apply(t, crdFile)
 			allowedAgain(t, "routes stripped")
+			gauge(t, outdated, 0)
+			unchanged(t, "routes stripped", before)
 		})
 	}
 	// The sentinel stored pruned (written while the CRD was stripped): under
@@ -602,6 +679,7 @@ func rtCRDSkew(t *testing.T) {
 	// trusts none, however long it waits, until the sentinel is applied
 	// again.
 	t.Run("sentinel-pruned", func(t *testing.T) {
+		before := snap(t)
 		strip(t)
 		denied(t, "routes stripped")
 		if out, err := dlTry("apply", "--validate=false", "-f", sentinelFile); err != nil {
@@ -622,14 +700,20 @@ func rtCRDSkew(t *testing.T) {
 			t.Fatal(err)
 		}
 		allowedAgain(t, "sentinel re-applied")
+		gauge(t, "boxe_egress_policy_schema_sentinel_invalid", 0)
+		unchanged(t, "sentinel stored pruned", before)
 	})
 	t.Run("sentinel-deleted", func(t *testing.T) {
+		before := snap(t)
 		dlKubectl(t, "-n", "boxe-system", "delete", "egresspolicy", "boxe-schema-sentinel", "--wait=true")
 		denied(t, "sentinel deleted")
 		staysDenied(t, "sentinel deleted", 10*time.Second)
+		gauge(t, "boxe_egress_policy_schema_sentinel_invalid", 1)
 		if err := restoreSentinel(); err != nil {
 			t.Fatal(err)
 		}
 		allowedAgain(t, "sentinel re-applied")
+		gauge(t, "boxe_egress_policy_schema_sentinel_invalid", 0)
+		unchanged(t, "sentinel deleted", before)
 	})
 }

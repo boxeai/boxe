@@ -109,7 +109,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 			if err != nil {
 				return policystatus.Input{}, err
 			}
-			in := policystatus.Input{SchemaErr: st.SchemaErr, SentinelErr: st.SentinelErr, Policies: st.Policies, Invalid: st.Invalid}
+			in := policystatus.Input{SchemaErr: st.SchemaErr, SentinelErr: st.SentinelErr, Policies: st.Policies, Specs: st.Specs, Invalid: st.Invalid}
 			for _, s := range st.Selections {
 				in.Selections = append(in.Selections, policystatus.Selection{Namespace: s.Namespace, Labels: s.Labels})
 			}
@@ -118,7 +118,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		Patch: func(ctx context.Context, r policy.PolicyRef, patch []byte) error {
 			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
-			_, err := dc.Resource(gvr).Namespace(r.Namespace).Patch(ctx, r.Name, types.MergePatchType, patch, metav1.PatchOptions{FieldManager: "boxe-controller"}, "status")
+			_, err := dc.Resource(gvr).Namespace(r.Namespace).Patch(ctx, r.Name, types.JSONPatchType, patch, metav1.PatchOptions{FieldManager: "boxe-controller"}, "status")
 			return err
 		},
 	}

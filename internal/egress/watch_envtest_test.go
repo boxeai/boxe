@@ -282,10 +282,10 @@ spec:
 		Log:     slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)),
 		Source: func() (policystatus.Input, error) {
 			st, err := w.PolicyState()
-			return policystatus.Input{SchemaErr: st.SchemaErr, SentinelErr: st.SentinelErr, Policies: st.Policies, Invalid: st.Invalid}, err
+			return policystatus.Input{SchemaErr: st.SchemaErr, SentinelErr: st.SentinelErr, Policies: st.Policies, Specs: st.Specs, Invalid: st.Invalid}, err
 		},
 		Patch: func(ctx context.Context, r policy.PolicyRef, patch []byte) error {
-			_, err := dc.Resource(policyGVR).Namespace(r.Namespace).Patch(ctx, r.Name, types.MergePatchType, patch, metav1.PatchOptions{}, "status")
+			_, err := dc.Resource(policyGVR).Namespace(r.Namespace).Patch(ctx, r.Name, types.JSONPatchType, patch, metav1.PatchOptions{}, "status")
 			return err
 		},
 	}

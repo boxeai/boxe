@@ -20,7 +20,10 @@ import (
 // fails while the caches cannot be trusted.
 type Source func() (Input, error)
 
-// Patcher writes a merge patch to an EgressPolicy's status subresource.
+// Patcher writes a JSON patch (application/json-patch+json) to an
+// EgressPolicy's status subresource. Its first op tests /spec (D81): the
+// API server must refuse it, and the Patcher return an error, when the
+// policy as that API server decodes it differs.
 type Patcher func(ctx context.Context, ref policy.PolicyRef, patch []byte) error
 
 // Metrics are boxe-controller's gauges and counters. Labels are bounded:
@@ -84,7 +87,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 func (m *Metrics) zeroPolicies() {
 	for _, mode := range []v1alpha1.EnforcementMode{v1alpha1.EnforcementModeEnforce, v1alpha1.EnforcementModeAudit} {
 		m.Policies.WithLabelValues("accepted", v1alpha1.ReasonAccepted, string(mode))
-		for _, r := range []string{v1alpha1.ReasonConflict, v1alpha1.ReasonInvalid, v1alpha1.ReasonSchemaOutdated, v1alpha1.ReasonSchemaSentinelInvalid} {
+		for _, r := range []string{v1alpha1.ReasonConflict, v1alpha1.ReasonInvalid} {
 			m.Policies.WithLabelValues("rejected", r, string(mode))
 		}
 	}
@@ -142,9 +145,6 @@ func (c *Controller) Sync(ctx context.Context) {
 		return
 	}
 	c.Metrics.Syncs.WithLabelValues("ok").Inc()
-	statuses := Compute(in)
-	c.Metrics.Policies.Reset()
-	c.Metrics.zeroPolicies()
 	if in.SchemaErr != nil {
 		c.Metrics.SchemaOutdated.Set(1)
 	} else {
@@ -155,6 +155,19 @@ func (c *Controller) Sync(ctx context.Context) {
 	} else {
 		c.Metrics.SentinelInvalid.Set(0)
 	}
+	if in.SchemaErr != nil || in.SentinelErr != nil {
+		// D81: the API server stores every write as it decodes the object,
+		// and under an older schema that prunes the policy for good. So no
+		// status is written from an untrusted state, not even to report it:
+		// the conditions go stale and the gauges and this log say why.
+		c.synced.Store(true)
+		c.Log.Warn("EgressPolicy status not written: the EgressPolicy schema is not trusted, and a write now would store pruned policies",
+			"schema", errString(in.SchemaErr), "sentinel", errString(in.SentinelErr))
+		return
+	}
+	statuses := Compute(in)
+	c.Metrics.Policies.Reset()
+	c.Metrics.zeroPolicies()
 	failed := false
 	for _, p := range in.Policies {
 		if p == nil || policyschema.IsSentinel(p.Namespace, p.Name) {
@@ -170,8 +183,13 @@ func (c *Controller) Sync(ctx context.Context) {
 			state = "rejected"
 		}
 		c.Metrics.Policies.WithLabelValues(state, st.Reason, string(st.Mode)).Inc()
-		patch, changed := c.patchFor(p, st)
+		patch, changed := c.patchFor(p, st, in.Specs[ref])
 		if !changed {
+			continue
+		}
+		if patch == nil {
+			failed = true
+			c.Log.Warn("EgressPolicy status not written: no spec as served to guard the write", "namespace", ref.Namespace, "name", ref.Name)
 			continue
 		}
 		if err := c.Patch(ctx, ref, patch); err != nil {
@@ -191,9 +209,13 @@ func (c *Controller) Sync(ctx context.Context) {
 	c.synced.Store(!failed)
 }
 
-// patchFor is the status merge patch for p, and whether it changes
-// anything. lastTransitionTime moves only when the condition's status does.
-func (c *Controller) patchFor(p *v1alpha1.EgressPolicy, st Status) ([]byte, bool) {
+// patchFor is the status patch for p, and whether it changes anything.
+// lastTransitionTime moves only when the condition's status does. The patch
+// is a JSON patch whose first op tests /spec against spec, the policy's spec
+// as served (D81), so the API server refuses the write if it decodes the
+// policy differently now, such as pruned by an older schema. With no spec
+// the patch is nil: the write is not made.
+func (c *Controller) patchFor(p *v1alpha1.EgressPolicy, st Status, spec json.RawMessage) ([]byte, bool) {
 	status := metav1.ConditionTrue
 	if !st.Accepted {
 		status = metav1.ConditionFalse
@@ -220,12 +242,25 @@ func (c *Controller) patchFor(p *v1alpha1.EgressPolicy, st Status) ([]byte, bool
 	if old != nil && old.Status == want.Status && !old.LastTransitionTime.IsZero() {
 		want.LastTransitionTime = old.LastTransitionTime
 	}
-	b, err := json.Marshal(map[string]any{"status": map[string]any{
-		"observedGeneration": p.Generation,
-		"conditions":         []metav1.Condition{want},
-	}})
+	if len(spec) == 0 {
+		return nil, true
+	}
+	b, err := json.Marshal([]map[string]any{
+		{"op": "test", "path": "/spec", "value": spec},
+		{"op": "add", "path": "/status", "value": map[string]any{
+			"observedGeneration": p.Generation,
+			"conditions":         []metav1.Condition{want},
+		}},
+	})
 	if err != nil {
-		return nil, false
+		return nil, true
 	}
 	return b, true
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }

@@ -9,6 +9,7 @@
 package policystatus
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -30,10 +31,19 @@ type Input struct {
 	SchemaErr error
 	// SentinelErr is the LIST gate's verdict on the schema sentinel
 	// (non-nil: the gateway decides no policy, D80).
+	//
+	// While either is set the controller writes no status (D81): every
+	// write stores the policy as the API server decodes it, which under an
+	// older schema is pruned.
 	SentinelErr error
 	// Policies are every EgressPolicy but the schema sentinel, which gets
 	// no status.
 	Policies []*v1alpha1.EgressPolicy
+	// Specs is each policy's spec exactly as served in the trusted LIST
+	// (the unstructured object, unknown fields included). Every status
+	// write is guarded by a JSON-patch test of /spec against it (D81); a
+	// policy without one is not written.
+	Specs map[policy.PolicyRef]json.RawMessage
 	// Invalid holds problems found before compiling, such as fields this
 	// build does not know.
 	Invalid    map[policy.PolicyRef][]string
@@ -124,12 +134,6 @@ func Compute(in Input) map[policy.PolicyRef]Status {
 			own = append(own, e.Error()+" (it selects no Sandbox)")
 		}
 		switch {
-		case in.SchemaErr != nil:
-			st = Status{Reason: v1alpha1.ReasonSchemaOutdated, Mode: mode, Message: "boxe-egress decides no EgressPolicy, so every Sandbox's egress is denied: " +
-				in.SchemaErr.Error() + ". Apply the EgressPolicy CRD of this boxe release."}
-		case in.SentinelErr != nil:
-			st = Status{Reason: v1alpha1.ReasonSchemaSentinelInvalid, Mode: mode, Message: "boxe-egress decides no EgressPolicy, so every Sandbox's egress is denied: " +
-				in.SentinelErr.Error() + ". Apply deploy/boxe/schema-sentinel.yaml of this boxe release."}
 		case len(own) > 0:
 			st = Status{Reason: v1alpha1.ReasonInvalid, Mode: mode, Message: "invalid: " + strings.Join(own, "; ") + "." + consequence}
 		case len(conflicts[ref]) > 0:

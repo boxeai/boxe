@@ -1,6 +1,7 @@
 package egress
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -32,6 +33,9 @@ type PolicyState struct {
 	// Policies are every EgressPolicy but the schema sentinel, decoded as
 	// the gateway decodes them.
 	Policies []*v1alpha1.EgressPolicy
+	// Specs holds each policy's spec exactly as served, for the guard of
+	// boxe-controller's status writes (D81).
+	Specs map[policy.PolicyRef]json.RawMessage
 	// Invalid holds, per policy, the fields this build does not know.
 	Invalid map[policy.PolicyRef][]string
 	// Selections are the distinct namespace and selection labels of every
@@ -68,7 +72,7 @@ func (w *Watcher) PolicyState() (PolicyState, error) {
 	case pw.crdGen != crd.Generation:
 		return PolicyState{}, fmt.Errorf("EgressPolicy watch opened under CRD generation %d, CRD is at %d", pw.crdGen, crd.Generation)
 	}
-	st := PolicyState{SchemaErr: checkSchemaRevision(crd), Invalid: map[policy.PolicyRef][]string{}}
+	st := PolicyState{SchemaErr: checkSchemaRevision(crd), Invalid: map[policy.PolicyRef][]string{}, Specs: map[policy.PolicyRef]json.RawMessage{}}
 	var objs []*unstructured.Unstructured
 	if rj := pw.rejected.Load(); rj != nil && errors.Is(pw.h.failingErr(), policyschema.ErrSentinel) {
 		st.SentinelErr = rj.err
@@ -93,8 +97,14 @@ func (w *Watcher) PolicyState() (PolicyState, error) {
 			continue
 		}
 		p, problems := decodePolicy(u)
+		ref := policy.PolicyRef{Namespace: u.GetNamespace(), Name: u.GetName()}
 		if len(problems) > 0 {
-			st.Invalid[policy.PolicyRef{Namespace: p.Namespace, Name: p.Name}] = problems
+			st.Invalid[ref] = problems
+		}
+		if spec, ok := u.Object["spec"]; ok {
+			if b, err := json.Marshal(spec); err == nil {
+				st.Specs[ref] = b
+			}
 		}
 		st.Policies = append(st.Policies, p)
 	}
