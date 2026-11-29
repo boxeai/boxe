@@ -19,7 +19,6 @@ Phase files hold the detail. Load only the phase you are working on.
 Paused 2026-11-29 08:41 UTC at the user's request (Lima VM stopped). To resume: `make cluster-up` (restarts the VM and re-applies the node fixes), then `hack/oidc-up.sh` if TestPeople is to run. Work in flight, each on its own worktree and branch, unmerged:
 
 - P4.6 (sandbox-to-sandbox, Sandbox Token effect): `../boxe-wt-p4.6`, branch `p4.6-a2a`; code in progress, manifests and e2e not finished.
-- P5.3 (fuzzing): `../boxe-wt-p5.3-fuzz`, branch `p5.3-fuzz`; fuzz targets, `hack/fuzz.sh` and the nightly workflow written but uncommitted; the hour-per-target runs were stopped part-way and must be rerun.
 - P2.G (phase 2 session): branch `worktree-agent-a3c8982860a39e756` at 4fd55e5, main merged, `make gate` still to run.
 
 Then: P3.G, P4.G, P5.1, P5.2, P5.4, and the local image registry task. Decisions taken overnight are in `docs/decisions/`; things for the user to review are in `docs/findings/overnight-incidents.md`.
@@ -75,7 +74,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P4.G | Phase 4 gate | P4.5, P4.6 | todo |
 | P5.1 | Threat-model test matrix | P4.G | todo |
 | P5.2 | Failure modes | P4.G | todo |
-| P5.3 | Fuzzing | P4.G | todo |
+| P5.3 | Fuzzing | P4.G | code done (`docs/findings/P5.3.md`; 25 targets, two fixes); the hour-per-target runs are deferred to the end of the project by the user: `make fuzz FUZZTIME=1h` |
 | P5.4 | Install and user docs | P4.G | todo |
 | P5.5 | `boxectl sandbox` (ADR 0005) | P4.G | todo |
 | P6.1 | EKS cluster and node groups | P5.1 | todo |
