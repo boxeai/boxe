@@ -61,7 +61,7 @@ RAM snapshot and restore, reuse of a VM across Sandboxes, raw TCP and UDP egress
 | `boxe-egress` | Deployment, 2+ replicas | Envoy, `boxe-extproc` (decision engine, the xDS server that pushes each policy's server-name table into Envoy's listener matcher, and the reader of Envoy's per-connection log file, from which it writes the decision events for verdicts Envoy makes alone and resumes after a restart without losing any), and `boxe-certminter` (MITM leaf certificates over SDS). Stock Envoy, no dynamic module (P0.6, P1.9). Authenticates each connection, applies the Egress Policy, terminates TLS, injects credentials, re-signs SigV4. |
 | `boxe-ingress` | Deployment, 2+ replicas | Envoy and the same `ext_proc` binary in ingress mode. Authenticates Callers, applies Ingress Rules, forwards to `boxe-node`. |
 | `boxe-identity` | Deployment | Mints Sandbox Certificates and Sandbox Tokens. Serves the OIDC discovery document and JWKS. Holds the signing keys. |
-| `boxe-controller` | Deployment | Validates policies and writes their status. Stamps the creator on new Sandboxes. Publishes trust bundles. |
+| `boxe-controller` | Deployment | Validates policies and writes their status. (The creator stamp is applied by admission policies in the API server, not by this controller, P4.2.) Publishes trust bundles. |
 | Credential Providers | Deployments | `k8s`: reads Kubernetes Secrets. `aws`: exchanges a Sandbox Token for temporary role credentials. Only providers touch secret stores. |
 | podcert signer | Deployment | Signs component certificates through the Kubernetes PodCertificate API. Forked from Substrate's `podcertcontroller`. |
 | `boxectl` | CLI | Tests, explains and lints policy files offline, using the gateway's own decision code. Grown from `ategressctl`. |
@@ -171,7 +171,7 @@ metadata:
   namespace: research
 spec:
   sandboxSelector:
-    matchLabels: {boxe/profile: coding}
+    matchLabels: {boxe.dev/profile: coding}
   enforcementMode: Enforce          # or Audit: allow, and record what would be denied
   rules:
   - https:
@@ -216,7 +216,7 @@ Semantics:
 - `hosts` entries are an exact name, `*.name` (exactly one label), or `*`.
 - `routes` omitted means any method and path. `paths` omitted means any path.
 - If two rules that apply to the same Sandbox name the same host and port with different credential effects, or one as `https` and another as `tlsPassthrough`, both policies are marked rejected and the host is denied. A rejected policy fails closed: it allows nothing and keeps denying its hosts.
-- `secretRef` can only name a Secret in the policy's own namespace, and only one labelled `boxe.dev/credential: "true"`: being allowed to write policy does not make every Secret in the namespace injectable (decision D5, for the user's review).
+- `secretRef` can only name a Secret in the policy's own namespace, and only one labelled `boxe.dev/credential: "true"`: being allowed to write policy does not make every Secret in the namespace injectable (decision D11, for the user's review).
 - Policy changes take effect within seconds on new requests. The gateway caches policy briefly and denies if it cannot determine the policy.
 - Who may write policy is decided by Kubernetes RBAC on the namespace.
 
@@ -245,11 +245,13 @@ Per request:
 
 Because AWS itself checks the token's `sub` against the role's trust policy, a policy that names another Team's role gets nothing. CloudTrail shows the Sandbox as the session name.
 
+Region and service are read from the Guest's credential scope and checked against the hostname (standard, FIPS, dual-stack, S3 virtual-hosted and path-style, STS, VPC endpoints); a custom endpoint (S3-compatible store, simulator, private DNS) needs the rule to name the expected region and service, so `credential.awsSigV4` carries an optional endpoint scope. The signer is `internal/sigv4`, pure, checked against AWS's published test suite and against the Go, Python and JavaScript SDKs (P3.2).
+
 Body handling:
 
 | Request | What the gateway does |
 |---|---|
-| Carries `x-amz-content-sha256` with a hash or `UNSIGNED-PAYLOAD` (S3) | Re-signs from headers and streams the body |
+| Carries `x-amz-content-sha256` with a hash, `UNSIGNED-PAYLOAD` or `STREAMING-UNSIGNED-PAYLOAD-TRAILER` (S3; the JavaScript SDK sends a hash on every request) | Re-signs from headers and streams the body |
 | No hash header (most other services) | Buffers the body up to a size cap, hashes it, re-signs |
 | Chunk-signed streaming upload (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`) | Rejects (v1) |
 
@@ -295,13 +297,13 @@ metadata:
   namespace: research
 spec:
   sandboxSelector:
-    matchLabels: {boxe/profile: coding}
+    matchLabels: {boxe.dev/profile: coding}
   rules:
   - ports: [8080]
     from:
     - creator: {}                              # whoever created the Sandbox
     - groups: [research-team]                  # OIDC group
-    - sandboxes: {matchLabels: {boxe/profile: coding}}
+    - sandboxes: {matchLabels: {boxe.dev/profile: coding}}
   - ports: [9000]
     from:
     - spiffeIDs: ["spiffe://<trust-domain>/ns/ci/sa/runner"]

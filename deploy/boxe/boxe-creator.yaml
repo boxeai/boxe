@@ -160,9 +160,11 @@ spec:
     messageExpression: >-
       'boxe.dev/creator on a new Sandbox must be the requesting user, ' + request.userInfo.username
     reason: Forbidden
-  # DECISION(P4.2): the controller may create a Sandbox whose pod template
-  # already carries a stamp (it would have copied it from a claim, which was
-  # stamped at admission); it may never set the Sandbox's own stamp.
+  # Decision D4: the controller may create a Sandbox whose pod template
+  # already carries a stamp (it copies it from a claim, which was stamped at
+  # admission, e.g. when no warm Sandbox is free); it may never set the
+  # Sandbox's own stamp. Refusing it would close nothing, since the controller
+  # may add the same stamp by update.
   - expression: request.operation != 'CREATE' || !variables.controller || !variables.meta.hasValue()
     message: the agent-sandbox controller may not set boxe.dev/creator on a Sandbox
     reason: Forbidden

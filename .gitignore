@@ -1,4 +1,3 @@
 bin/
-
-# Agent worktrees
-.claude/worktrees/
+.DS_Store
+.claude/
