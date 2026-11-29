@@ -16,6 +16,7 @@ set -euo pipefail
 CACERT_DATE=2026-11-05
 CACERT_SHA256=427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285
 CTX=${BOXE_CONTEXT:-kind-boxe}
+[ "${1:-}" = --print ] || eval "$("$(dirname "$0")/env.sh")"  # VM: which VM's cluster
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

@@ -26,13 +26,16 @@
 # taint. restore waits until every chain lists exactly as before "open"
 # (nft -s, no counters or handles) and the taint is gone, and fails loudly
 # otherwise. The snapshot is kept in $TM_NFT_STATE (default
-# ${TMPDIR:-/tmp}/boxe-threat-nft), one file per node; "open" refuses a node
+# ${TMPDIR:-/tmp}/boxe-threat-nft, boxe-threat-nft-$VM on a VM other than
+# boxe), one file per node; "open" refuses a node
 # that already has one (an earlier run not restored).
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 eval "$(hack/env.sh)"
 CTX=${CTX:-kind-boxe}
-STATE=${TM_NFT_STATE:-${TMPDIR:-/tmp}/boxe-threat-nft}
+vm=${VM:-${BOXE_LIMA_NAME:-boxe}}
+[ "$vm" = boxe ] && vm= || vm=-$vm
+STATE=${TM_NFT_STATE:-${TMPDIR:-/tmp}/boxe-threat-nft$vm}
 CHAINS=(ingress_from_pods pod_interface redirect_sandboxes input_from_sandboxes forward_sandboxes output_to_sandboxes)
 mkdir -p "$STATE"
 

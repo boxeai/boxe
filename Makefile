@@ -7,6 +7,17 @@ IMAGE_CMDS := $(filter-out boxectl,$(CMDS))
 OUT := bin/linux_$(ARCH)
 VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/samueltorres/boxe/internal/version.Version=$(VERSION)
+# VM picks the Lima VM, so two gates can run at once, one per VM. Every VM
+# holds a kind cluster named boxe, context kind-boxe; a VM other than boxe
+# keeps it in its own kubeconfig, ~/.kube/boxe-$(VM).config (hack/env.sh), and
+# its own cluster lock, /tmp/boxe-cluster-$(VM).lock (hack/cluster-lock.sh).
+VM ?= boxe
+export VM
+ifneq ($(VM),boxe)
+export KUBECONFIG := $(HOME)/.kube/boxe-$(VM).config
+else ifneq ($(findstring /.kube/boxe-,$(KUBECONFIG)),)
+$(error VM=boxe but KUBECONFIG=$(KUBECONFIG) is another VM's; unset one of them)
+endif
 CTX := kind-boxe
 
 .PHONY: build test policy-test lint fuzz generate proto images sandbox-base-image deploy e2e gate cluster-up cluster-down vm-up vm-down
@@ -120,7 +131,7 @@ vm-up:
 	hack/lima-up.sh
 
 vm-down:
-	limactl stop boxe
+	limactl stop $(VM)
 
 cluster-up: vm-up
 	hack/kind-up.sh

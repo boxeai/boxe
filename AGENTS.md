@@ -18,6 +18,7 @@ Design-stage repo. Read these before working:
 ## Environment
 
 - The test cluster is kind, named `boxe`, on the Lima VM `boxe`: `make cluster-up`, then `hack/kata-up.sh`. Set `DOCKER_HOST` with `eval "$(hack/env.sh)"` and always pass `--context kind-boxe` to kubectl.
+- A second VM, `boxe2` (7 CPUs, 20 GiB), lets two gates run at once. `VM=<name>` picks the VM for `make` and every `hack/` script and e2e test (default `boxe`). Each VM has its own kind cluster named `boxe`, context `kind-boxe`. A VM other than `boxe` keeps its kubeconfig in `~/.kube/boxe-$VM.config`, which `eval "$(VM=boxe2 hack/env.sh)"` exports together with `VM`. Each VM has its own cluster lock (`hack/cluster-lock.sh path`): `/tmp/boxe-cluster.lock` for `boxe`, `/tmp/boxe-cluster-boxe2.lock` for `boxe2`. To run a gate on boxe2: `VM=boxe2 hack/cluster-lock.sh run <label> make gate VM=boxe2`. Bring boxe2 up with `make cluster-up VM=boxe2`.
 - Sandboxes use RuntimeClass `kata-qemu` locally (see `docs/findings/P0.2.md` for why), and must always set a memory limit.
 - Docker Desktop hosts an unrelated kind cluster named `substrate`. Leave it and the default Docker context alone.
 - Local images are arm64; release images are built for arm64 and amd64.

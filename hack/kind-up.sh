@@ -1,14 +1,31 @@
 #!/usr/bin/env bash
-# Create (or reuse) the kind cluster "boxe" on the boxe Lima VM. Idempotent.
+# Create (or reuse) the kind cluster "boxe" on the Lima VM $VM (default boxe).
+# Idempotent. On a VM other than boxe the kubeconfig is ~/.kube/boxe-$VM.config
+# (hack/env.sh), and the API server gets a fixed host port: Lima forwards it to
+# the Mac, where a random one could collide with another VM's.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 eval "$("$ROOT/hack/env.sh")"
+VM="${VM:-${BOXE_LIMA_NAME:-boxe}}"
 CLUSTER=boxe
 CONTEXT="kind-$CLUSTER"
 
 if ! kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
-  kind create cluster --config "$ROOT/deploy/kind/cluster.yaml" --wait 180s
+  config="$ROOT/deploy/kind/cluster.yaml"
+  if [ "$VM" != boxe ]; then
+    # boxeN gets 16440+N; any other name must set BOXE_KIND_API_PORT.
+    port="${BOXE_KIND_API_PORT:-}"
+    if [ -z "$port" ] && [[ "$VM" =~ ^boxe([0-9]+)$ ]]; then port=$(( 16440 + BASH_REMATCH[1] )); fi
+    [ -n "$port" ] || { echo "set BOXE_KIND_API_PORT for VM $VM" >&2; exit 1; }
+    mkdir -p "$(dirname "$KUBECONFIG")"
+    config="$(mktemp)"
+    trap 'rm -f "$config"' EXIT
+    { cat "$ROOT/deploy/kind/cluster.yaml"; printf 'networking:\n  apiServerAddress: 127.0.0.1\n  apiServerPort: %s\n' "$port"; } > "$config"
+  fi
+  kind create cluster --config "$config" --wait 180s
 fi
+# A VM's own kubeconfig file, rewritten if it went missing.
+[ "$VM" = boxe ] || kind export kubeconfig --name "$CLUSTER" >/dev/null
 
 # Sandbox nodes need three things kind's node image lacks for Kata:
 # - /dev/kvm usable by the VMM;
