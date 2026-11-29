@@ -39,16 +39,14 @@ spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
       enableServiceLinks: false
-      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      # On gate-a's node: two Sandboxes behind one boxe-node. The test
+      # replaces GATE_NODE with the sandbox node it picked and pins gate-a's
+      # template there too. (A podAffinity on sandbox-base pods also matched
+      # the warm pool's refill, which can land on another node.)
+      nodeSelector: {boxe.dev/sandbox-node: "true", kubernetes.io/hostname: GATE_NODE}
       tolerations:
       - {key: boxe.dev/sandbox-node, operator: Exists, effect: NoSchedule}
       - {key: boxe.dev/not-enforcing, operator: Exists, effect: NoSchedule}
-      # On gate-a's node: two Sandboxes behind one boxe-node.
-      affinity:
-        podAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-          - labelSelector: {matchLabels: {boxe.dev/profile: sandbox-base}}
-            topologyKey: kubernetes.io/hostname
       terminationGracePeriodSeconds: 0
       initContainers:
       - name: trust
