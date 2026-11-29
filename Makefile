@@ -67,7 +67,8 @@ sandbox-base-image:
 SETTINGS := deploy/boxe/namespace.yaml
 SETTINGS_CM := -l app.kubernetes.io/part-of=boxe
 APPLY_SETTINGS = kubectl --context $(CTX) apply -f $(SETTINGS) 2>/dev/null || \
-	{ kubectl --context $(CTX) replace --force -f $(SETTINGS) $(SETTINGS_CM) && kubectl --context $(CTX) apply -f $(SETTINGS); }
+	{ kubectl create --dry-run=client -o yaml -f $(SETTINGS) $(SETTINGS_CM) | kubectl --context $(CTX) replace --force -f - && \
+	  kubectl --context $(CTX) apply -f $(SETTINGS); }
 
 # Install order (D80, P5.7): the CRDs, then the schema sentinels, then the
 # rest. boxe-egress denies all egress, and boxe-ingress refuses all ingress,
