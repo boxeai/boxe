@@ -1,6 +1,7 @@
 package sigv4
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 )
@@ -159,15 +160,17 @@ var presignParams = map[string]bool{
 // then encoded value. Repeated keys are kept, empty parameters dropped, a key
 // without '=' gets an empty value.
 //
-// DECISION(P3.2): a literal '+' in the query is a plus sign, not a space, so
-// it canonicalises to %2B. The SDKs never send a raw '+' (they encode spaces
-// as %20 and pluses as %2B), botocore signs it raw and Go's url.ParseQuery
-// reads it as a space; there is no single right answer for hand-made
-// requests, and this choice matches the AWS reference implementation
-// (aws-c-auth). Options: treat '+' as space; reject a raw '+'.
+// A raw '+' in the query is refused (decision D9): aws-c-auth reads it as a
+// plus, botocore signs it raw and Go's url.ParseQuery reads a space, so no
+// re-signing could be faithful to every client, and anything else in the
+// gateway that parses the query could disagree with AWS. The SDKs never send
+// one: they encode a space as %20 and a plus as %2B.
 func canonicalQuery(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
+	}
+	if strings.ContainsRune(raw, '+') {
+		return "", fmt.Errorf("%w: raw '+' in the query is ambiguous; send a space as %%20 and a plus as %%2B", ErrPath)
 	}
 	var params []queryParam
 	for p := range strings.SplitSeq(raw, "&") {

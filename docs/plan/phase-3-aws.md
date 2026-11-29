@@ -39,6 +39,9 @@ Done when:
 
 ## P3.4 SigV4 effect in the gateway
 
+From decisions D9 and D10: map every `sigv4.Parse` error (including a raw `+` in the query) to 400 with the reason in the decision event; `credential.awsSigV4` carries an optional endpoint scope (region, service) for custom endpoints; rule docs and the sample template use regional S3 hostnames and set `AWS_REGION`.
+
+
 Deliver: `credential.awsSigV4` (`roleArn`, or a static-key `secretRef`) in the API and the gateway; body buffering only for requests that need it, with a size cap; placeholder AWS variables set in the sample template.
 
 Done when:

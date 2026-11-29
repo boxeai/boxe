@@ -2,6 +2,7 @@ package sigv4
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -24,9 +25,9 @@ func TestCanonicalQuery(t *testing.T) {
 		{"delete=&x", "delete=&x="},
 		{"a=1&&b=2&", "a=1&b=2"},
 		// Encoding is normalised: unreserved characters decoded, the rest
-		// uppercase %XX, a raw '+' is a plus, a space only as %20.
+		// uppercase %XX, a space only as %20 (a raw '+' is refused, D9).
 		{"k=%7e%2fv", "k=~%2Fv"},
-		{"k=a+b&k2=a%20b", "k=a%2Bb&k2=a%20b"},
+		{"k=a%2Bb&k2=a%20b", "k=a%2Bb&k2=a%20b"},
 		{"k=a b", "k=a%20b"},
 		{"%E1%88%B4=1&Z=2", "%E1%88%B4=1&Z=2"},
 		{"ሴ=1", "%E1%88%B4=1"},
@@ -99,5 +100,15 @@ func TestQueryRequestsAgainstGoSDK(t *testing.T) {
 				t.Fatalf("Authorization\n got: %s\nwant: %s", got, want)
 			}
 		})
+	}
+}
+
+// TestRawPlusRefused pins decision D9: a raw '+' anywhere in the query is an
+// error, never a guess.
+func TestRawPlusRefused(t *testing.T) {
+	for _, raw := range []string{"k=a+b", "a+b=1", "+", "x=1&k=+"} {
+		if got, err := canonicalQuery(raw); !errors.Is(err, ErrPath) {
+			t.Errorf("canonicalQuery(%q) = %q, %v; want ErrPath", raw, got, err)
+		}
 	}
 }

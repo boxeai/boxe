@@ -107,6 +107,8 @@ func FuzzCanonical(f *testing.F) {
 		}
 		if q, err := canonicalQuery(query); err == nil && !canonicalAlphabet(q, "%=&") {
 			t.Fatalf("canonicalQuery(%q) = %q", query, q)
+		} else if err == nil && strings.ContainsRune(query, '+') {
+			t.Fatalf("canonicalQuery accepted a raw '+' in %q (D9)", query)
 		}
 	})
 }
