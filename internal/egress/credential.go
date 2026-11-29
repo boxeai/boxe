@@ -25,7 +25,7 @@ const InnerExtprocTimeout = 5 * time.Second
 // fetch must give up, so the gateway, not Envoy, answers the Guest (D53).
 const CredentialMargin = 500 * time.Millisecond
 
-// CredentialTimeout bounds one FetchCredential call (P2.4, decision D53).
+// CredentialTimeout bounds one FetchSecret call (P2.4, decision D53).
 // It sits inside the inner ext_proc's message timeout, and above the k8s
 // provider's own 3 s bound on its Secret read, so a slow API server is
 // reported by the provider as DEPENDENCY_TIMEOUT.
