@@ -30,9 +30,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"sigs.k8s.io/yaml"
 )
 
 const (
@@ -251,12 +255,97 @@ kubectl --context %[1]s apply -f test/e2e/testdata/routes.yaml >/dev/null`, dlCt
 		}
 	})
 
+	// HTTP/2: the inspecting listener offers h2 and the cleartext one takes
+	// h2c. A non-ASCII :path on a host with routes must be refused (the
+	// gateway's 403 path_not_canonical, or Envoy's codec resetting the
+	// stream or the connection) and never reach the origin.
+	var h2Allowed []string
+	t.Run("http2", func(t *testing.T) {
+		bin := filepath.Join(t.TempDir(), "h2probe")
+		build := exec.Command("go", "build", "-o", bin, "./test/e2e/routes/h2probe")
+		build.Dir = dlRoot
+		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("building h2probe: %v\n%s", err, out)
+		}
+		copyIn := exec.Command("kubectl", "--context", dlCtx, "-n", rtNS, "exec", "-i", rtPod, "-c", "c", "--",
+			"sh", "-c", "cat >/tmp/h2probe && chmod +x /tmp/h2probe")
+		f, err := os.Open(bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		copyIn.Stdin = f
+		if out, err := copyIn.CombinedOutput(); err != nil {
+			t.Fatalf("copying h2probe: %v\n%s", err, out)
+		}
+		h2 := func(mode, host, method, path string) map[string]any {
+			out, _ := dlTry("-n", rtNS, "exec", rtPod, "-c", "c", "--", "/tmp/h2probe", mode, host, method, path)
+			for _, l := range strings.Split(out, "\n") {
+				var m map[string]any
+				if strings.HasPrefix(l, "{") && json.Unmarshal([]byte(l), &m) == nil {
+					return m
+				}
+			}
+			t.Fatalf("h2probe %s %s %s %s: %s", mode, host, method, path, out)
+			return nil
+		}
+		refused := func(r map[string]any) bool {
+			st := fmt.Sprint(r["status"])
+			if st == "403" {
+				return r["reason"] == "path_not_canonical"
+			}
+			return st == "0" && (r["rst"] != nil || r["goaway"] != nil || r["error"] != nil)
+		}
+		for _, c := range []struct {
+			mode, host, path string
+			allowed          bool
+		}{
+			{"tls", "example.com", "/routes/ok", true},
+			{"tls", "example.com", "/routes/no", false},
+			{"tls", "example.com", `/routes/ok\xc3\xa9`, false},
+			{"tls", "example.com", `/routes/caf\xc3\xa9`, false},
+			{"h2c", rtOrigin, "/files/h2ok", true},
+			{"h2c", rtOrigin, `/files/caf\xc3\xa9`, false},
+			{"h2c", rtOrigin, `/files/\xff`, false},
+		} {
+			r := h2(c.mode, c.host, "GET", c.path)
+			if c.mode == "tls" && r["protocol"] != "h2" {
+				t.Errorf("%s %s: protocol %v, want h2: %v", c.host, c.path, r["protocol"], r)
+				continue
+			}
+			switch {
+			case c.allowed && c.host == "example.com":
+				if st := fmt.Sprint(r["status"]); st == "0" || r["reason"] != "" {
+					t.Errorf("h2 %s %s: want the origin's answer, got %v", c.host, c.path, r)
+				}
+			case c.allowed:
+				if fmt.Sprint(r["status"]) != "200" || !strings.Contains(fmt.Sprint(r["body"]), "BOXE-ROUTE-ORIGIN") {
+					t.Errorf("h2c %s %s: want the origin's 200, got %v", c.host, c.path, r)
+				}
+				h2Allowed = append(h2Allowed, "REQUEST GET "+c.path+" HTTP/1.1")
+			case c.path == "/routes/no":
+				if fmt.Sprint(r["status"]) != "403" || r["reason"] != "route_not_matched" {
+					t.Errorf("h2 %s %s: want 403 route_not_matched, got %v", c.host, c.path, r)
+				}
+			default:
+				if !refused(r) {
+					t.Errorf("%s %s %s: want 403 path_not_canonical or a reset, got %v", c.mode, c.host, c.path, r)
+				}
+				t.Logf("%s %s %s refused: %v", c.mode, c.host, c.path, r)
+			}
+		}
+	})
+
 	t.Run("origin-saw-only-allowed", func(t *testing.T) {
 		want := map[string]bool{}
 		for _, c := range cases {
 			if c.reason == "" && c.mode == "http" {
 				want["REQUEST "+c.method+" "+c.target+" HTTP/1.1"] = true
 			}
+		}
+		for _, l := range h2Allowed {
+			want[l] = true
 		}
 		seen := map[string]bool{}
 		for _, l := range strings.Split(dlKubectl(t, "-n", rtNS, "logs", "route-origin"), "\n") {
@@ -274,5 +363,123 @@ kubectl --context %[1]s apply -f test/e2e/testdata/routes.yaml >/dev/null`, dlCt
 				t.Errorf("the origin never saw allowed %s", l)
 			}
 		}
+	})
+
+	t.Run("crd-skew", func(t *testing.T) { rtCRDSkew(t) })
+}
+
+// rtCRDSkew is the CRD skew guard from the Guest: while the cluster's
+// EgressPolicy CRD has an older schema revision, none, or is stripped of
+// routes (an older CRD, which prunes them), egress to a routes host is
+// denied; once the current CRD is applied again, it is allowed and routes
+// are enforced again. The real CRD is restored at the end, even on failure.
+func rtCRDSkew(t *testing.T) {
+	crdFile := filepath.Join(dlRoot, "deploy", "crd", "boxe.samueltorres.github.io_egresspolicies.yaml")
+	apply := func(t *testing.T, file string) {
+		t.Helper()
+		if out, err := dlTry("apply", "--server-side", "--force-conflicts", "--field-manager=boxe-e2e-routes", "-f", file); err != nil {
+			t.Fatalf("applying %s: %v\n%s", file, err, out)
+		}
+	}
+	restore := func() {
+		if out, err := dlTry("apply", "--server-side", "--force-conflicts", "--field-manager=boxe-e2e-routes", "-f", crdFile); err != nil {
+			t.Errorf("restoring the EgressPolicy CRD: %v\n%s", err, out)
+		}
+	}
+	t.Cleanup(restore)
+
+	// try is one request: its status and deny reason, status 0 when the
+	// gateway gave no answer (the Tunnel's CONNECT refused, or no ready
+	// gateway).
+	try := func(target string) (string, string) {
+		out, _ := dlTry("-n", rtNS, "exec", rtPod, "-c", "c", "--", "python3", "/t/routes_probe.py", "http", rtOrigin, "GET", target)
+		for _, l := range strings.Split(out, "\n") {
+			var m map[string]any
+			if strings.HasPrefix(l, "{") && json.Unmarshal([]byte(l), &m) == nil {
+				return fmt.Sprint(m["status"]), fmt.Sprint(m["reason"])
+			}
+		}
+		return "0", ""
+	}
+	n := 0
+	allowedAgain := func(t *testing.T, what string) {
+		t.Helper()
+		dlEventually(t, 3*time.Minute, what+": allowed again", func() (bool, string) {
+			n++
+			st, r := try(fmt.Sprintf("/allowed/skew-%d", n))
+			return st == "200", st + " " + r
+		})
+		// Routes are enforced again, not pruned away.
+		if st, r := try("/denied/skew-after"); st != "403" || r != "route_not_matched" {
+			t.Errorf("%s: after restoring, a route miss got %s %q, want 403 route_not_matched", what, st, r)
+		}
+	}
+	denied := func(t *testing.T, what string) {
+		t.Helper()
+		dlEventually(t, 2*time.Minute, what+": egress denied", func() (bool, string) {
+			n++
+			st, r := try(fmt.Sprintf("/allowed/skew-%d", n))
+			return st != "200" && (st == "0" || r == "policy_unknown"), st + " " + r
+		})
+		// It stays denied.
+		for i := 0; i < 3; i++ {
+			n++
+			if st, r := try(fmt.Sprintf("/allowed/skew-%d", n)); st == "200" {
+				t.Errorf("%s: allowed (%s %q) while the CRD is skewed", what, st, r)
+			}
+			time.Sleep(time.Second)
+		}
+	}
+	allowedAgain(t, "baseline")
+
+	t.Run("older-revision", func(t *testing.T) {
+		dlKubectl(t, "annotate", "crd", "egresspolicies.boxe.samueltorres.github.io", "--overwrite", "boxe.samueltorres.github.io/schema-revision=1")
+		denied(t, "revision 1")
+		apply(t, crdFile)
+		allowedAgain(t, "revision 1")
+	})
+	t.Run("no-revision", func(t *testing.T) {
+		dlKubectl(t, "annotate", "crd", "egresspolicies.boxe.samueltorres.github.io", "boxe.samueltorres.github.io/schema-revision-")
+		denied(t, "no revision")
+		apply(t, crdFile)
+		allowedAgain(t, "no revision")
+	})
+	t.Run("routes-stripped", func(t *testing.T) {
+		// The CRD as it was before P2.2: no routes, revision 1.
+		raw, err := os.ReadFile(crdFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var crd map[string]any
+		if err := yaml.Unmarshal(raw, &crd); err != nil {
+			t.Fatal(err)
+		}
+		crd["metadata"].(map[string]any)["annotations"].(map[string]any)["boxe.samueltorres.github.io/schema-revision"] = "1"
+		v0 := crd["spec"].(map[string]any)["versions"].([]any)[0].(map[string]any)
+		rules := v0["schema"].(map[string]any)["openAPIV3Schema"].(map[string]any)["properties"].(map[string]any)["spec"].(map[string]any)["properties"].(map[string]any)["rules"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
+		for _, kind := range []string{"http", "https"} {
+			delete(rules[kind].(map[string]any)["properties"].(map[string]any), "routes")
+		}
+		out, err := yaml.Marshal(crd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := filepath.Join(t.TempDir(), "egresspolicies-r1.yaml")
+		if err := os.WriteFile(old, out, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		apply(t, old)
+		// The API server now serves the policies without routes: a
+		// gateway without the guard would allow everything.
+		dlEventually(t, time.Minute, "routes pruned by the older CRD", func() (bool, string) {
+			got, _ := dlTry("-n", rtNS, "get", "egresspolicy", "routes-a", "-o", "jsonpath={.spec.rules[0].http.routes}")
+			return strings.TrimSpace(got) == "", got
+		})
+		denied(t, "routes stripped")
+		if st, _ := try("/denied/skew-stripped"); st == "200" {
+			t.Errorf("a route miss reached the origin under the stripped CRD")
+		}
+		apply(t, crdFile)
+		allowedAgain(t, "routes stripped")
 	})
 }
