@@ -246,6 +246,15 @@ The `k8s` provider keeps no copy of any Secret: it reads the Secret once per cal
 
 The gateway overwrites the named header with `prefix + secret` on requests that matched the rule and carry that header. The Guest's value is discarded unread. This covers bearer tokens, API-key headers and Basic authentication.
 
+*For the user's review (P2.4, D50–D57):*
+
+- The credential is the one of the rule that allowed the request, after routes: a denied request never causes a provider call. A request without the header is forwarded with nothing injected. A request carrying the header more than once is refused (403).
+- Every rule naming the same host pattern, leg and port must give the same credential or none at all; a credential on one and none on another is a conflict too, and rejects every policy involved.
+- `http` rules accept a credential only with `allowCleartextCredential: true`.
+- The header name is an HTTP field name, matched without regard to case; headers that frame or route the request (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade` and the like) and the gateway's own (`x-request-id`, `boxe-*`, `x-envoy-*`) are refused at admission. `prefix` is at most 1024 bytes of printable ASCII, spaces allowed but not leading. The request is refused if its headers would exceed Envoy's 60 KiB limit once the credential is written.
+- Provider refusals of the reference give 403 `credential_refused`; an unavailable provider, a timeout (4 s) or a refused gateway give 503 `credential_unavailable`. The request is not forwarded either way, and the provider's reason is in the decision event.
+- The gateway keeps no copy of a value.
+
 ### AWS SigV4
 
 Setup, once per install: register the boxe token issuer as an IAM OIDC provider. Per Team: create a role whose trust policy accepts that provider with audience `sts.amazonaws.com` and a `sub` condition such as `spiffe://<trust-domain>/ns/research/sandbox/*`. This is the same shape as IRSA, with the Sandbox's SPIFFE ID in place of a service account.

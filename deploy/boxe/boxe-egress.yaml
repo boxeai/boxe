@@ -207,7 +207,8 @@ spec:
         image: boxe/boxe-extproc:dev
         imagePullPolicy: Never
         args: [run, --namespace=boxe-system, --trust-domain=boxe.local, --listen=127.0.0.1:9001, --health-listen=:8081,
-               --metrics-listen=:9091, --connection-log=/var/run/boxe-egress/connlog/connections.log]
+               --metrics-listen=:9091, --connection-log=/var/run/boxe-egress/connlog/connections.log,
+               --credential-provider=boxe-credprovider-k8s.boxe-system.svc:9443]
         env:
         - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
         - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}

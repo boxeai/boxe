@@ -21,7 +21,10 @@ const SchemaRevisionAnnotation = "boxe.samueltorres.github.io/schema-revision"
 //
 //	1  P1.3: hosts, ports, the three rule kinds
 //	2  P2.2: routes on http and https rules, and their paths
-const SchemaRevision = 2
+//	3  P2.4: credential on http and https rules (decision D51: with it
+//	   pruned, rules that disagree on a credential no longer conflict, so
+//	   hosts their conflict denies would be allowed)
+const SchemaRevision = 3
 
 // ReasonSchemaOutdated is the Accepted condition's reason on every policy
 // while the cluster's EgressPolicy CRD has a schema revision lower than

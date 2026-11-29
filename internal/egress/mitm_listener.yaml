@@ -183,10 +183,12 @@ filter_chains:
           "@type": type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor
           grpc_service:
             envoy_grpc: {cluster_name: boxe_extproc}
-            timeout: 2s
+            timeout: 5s
           failure_mode_allow: false
           status_on_error: {code: ServiceUnavailable}
-          message_timeout: 2s
+          # 5 s: a request with a credential waits for one FetchCredential call
+          # (boxe-extproc bounds it at 4 s, P2.4).
+          message_timeout: 5s
           route_cache_action: DEFAULT
           request_attributes:
           - xds.filter_chain_name

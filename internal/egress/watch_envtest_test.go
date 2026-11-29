@@ -9,6 +9,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -165,10 +166,10 @@ spec:
 	}{{"older revision", str("1")}, {"missing", nil}, {"unreadable", str("two")}} {
 		setAnnotation(tc.value)
 		waitFor(tc.name+": policies unknown", unknown)
-		setAnnotation(str("2"))
+		setAnnotation(str(strconv.Itoa(v1alpha1.SchemaRevision)))
 		waitFor(tc.name+": allowed again once current", allowed)
 	}
-	setAnnotation(str("3"))
+	setAnnotation(str(strconv.Itoa(v1alpha1.SchemaRevision + 1)))
 	waitFor("a newer revision is accepted", allowed)
 
 	// A newer CRD: add a field this build does not know, and a policy

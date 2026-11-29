@@ -16,6 +16,8 @@ import (
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
+	"github.com/samueltorres/boxe/internal/credprovider"
 	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
 )
@@ -48,6 +50,11 @@ type Server struct {
 	// TableWait bounds how long a CONNECT waits for Envoy to acknowledge a
 	// listener holding its table (default tableWait).
 	TableWait time.Duration
+	// Credentials serves the credential effects of rules (P2.4). Nil
+	// refuses every request that needs one with 503.
+	Credentials Credentials
+	// CredentialMetrics counts credential fetches by result.
+	CredentialMetrics *CredentialMetrics
 }
 
 func (s *Server) now() time.Time {
@@ -74,19 +81,62 @@ func (s *Server) Process(stream extprocv3.ExternalProcessor_ProcessServer) error
 			// in the Envoy config. Fail the stream so Envoy denies.
 			return errors.New("unexpected ext_proc message")
 		}
-		resp := s.handle(stream.Context(), attributes(req), headerMap(h.RequestHeaders))
+		resp := s.handleHeaders(stream.Context(), attributes(req), headerMap(h.RequestHeaders), headerStatsOf(h.RequestHeaders))
 		if err := stream.Send(resp); err != nil {
 			return err
 		}
 	}
 }
 
+// headerStats is what the credential step needs to know about the request's
+// headers beyond their first values.
+type headerStats struct {
+	// count is how many times each (lower-cased) name occurs.
+	count map[string]int
+	// valueBytes is the length of each name's values, summed.
+	valueBytes map[string]int
+	// bytes is the sum of every name's and value's length, as Envoy counts
+	// against max_request_headers_kb.
+	bytes int
+}
+
+func (st *headerStats) add(name string, valueLen int) {
+	if st.count == nil {
+		st.count, st.valueBytes = map[string]int{}, map[string]int{}
+	}
+	name = strings.ToLower(name)
+	st.count[name]++
+	st.valueBytes[name] += valueLen
+	st.bytes += len(name) + valueLen
+}
+
+func headerStatsOf(h *extprocv3.HttpHeaders) headerStats {
+	var st headerStats
+	for _, kv := range h.GetHeaders().GetHeaders() {
+		v := len(kv.GetValue())
+		if len(kv.GetRawValue()) > 0 {
+			v = len(kv.GetRawValue())
+		}
+		st.add(kv.GetKey(), v)
+	}
+	return st
+}
+
+// handle is handleHeaders for headers that each occur once.
 func (s *Server) handle(ctx context.Context, attrs map[string]string, hdrs map[string]string) *extprocv3.ProcessingResponse {
+	var st headerStats
+	for k, v := range hdrs {
+		st.add(k, len(v))
+	}
+	return s.handleHeaders(ctx, attrs, hdrs, st)
+}
+
+func (s *Server) handleHeaders(ctx context.Context, attrs map[string]string, hdrs map[string]string, st headerStats) *extprocv3.ProcessingResponse {
 	switch chain := attrs["xds.filter_chain_name"]; chain {
 	case ChainConnect:
 		return s.connect(ctx, attrs, hdrs)
 	case ChainMITM, ChainCleartext:
-		return s.request(chain, attrs, hdrs)
+		return s.request(ctx, chain, attrs, hdrs, st)
 	default:
 		s.Log.Error("ext_proc called from an unknown filter chain; refusing", "chain", chain)
 		return refuse(403, ReasonRequestMalformed)
@@ -155,7 +205,7 @@ func (s *Server) connect(ctx context.Context, attrs, hdrs map[string]string) *ex
 // request decides one HTTP request inside an inspected TLS connection
 // (ChainMITM) or a cleartext one: its Host against the policy and, for TLS,
 // against the server name.
-func (s *Server) request(chain string, attrs, hdrs map[string]string) *extprocv3.ProcessingResponse {
+func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[string]string, st headerStats) *extprocv3.ProcessingResponse {
 	tls := chain == ChainMITM
 	ev := s.Events.newEvent(StageRequest, "deny", ReasonRequestMalformed)
 	ev.TunnelID = attrs["filter_state['dev.boxe.tunnel_id']"]
@@ -180,14 +230,15 @@ func (s *Server) request(chain string, attrs, hdrs map[string]string) *extprocv3
 	if up := hdrs["upgrade"]; up != "" {
 		ev.Request.Upgrade = guestName(strings.ToLower(up))
 	}
-	deny := func(reason Reason) *extprocv3.ProcessingResponse {
+	denyStatus := func(status int, reason Reason) *extprocv3.ProcessingResponse {
 		ev.Reason = reason
 		if ev.Verdict == "" {
 			ev.Verdict = policy.Deny.String()
 		}
 		s.Events.Emit(ev)
-		return refuse(403, reason)
+		return refuse(status, reason)
 	}
+	deny := func(reason Reason) *extprocv3.ProcessingResponse { return denyStatus(403, reason) }
 
 	host := hostOf(hdrs[":authority"])
 	norm := strings.ToLower(strings.TrimSuffix(host, "."))
@@ -258,8 +309,22 @@ func (s *Server) request(chain string, attrs, hdrs map[string]string) *extprocv3
 		s.Log.Error("request decision disagrees with the host decision; refusing", "reason", rd.Reason, "tunnel_id", ev.TunnelID)
 		return deny(ReasonNotCovered)
 	}
-	ev.Decision, ev.Reason = "allow", ReasonRuleMatched
 	ev.setRule(rd.Rule, false)
+	mutation := &extprocv3.HeaderMutation{RemoveHeaders: []string{"x-request-id"}}
+	// The credential of the rule that allowed the request (D19, D20), only
+	// now that it is allowed.
+	if c := rd.Credential; c != nil && !rd.WouldDeny {
+		ev.Credential = &EventCredential{Type: "header", Header: c.Header,
+			SecretRef: &EventSecretRef{Namespace: c.Secret.Namespace, Name: c.Secret.Name, Key: c.Secret.Key}}
+		set, status, reason := s.credential(ctx, c, ev, st)
+		if status != 0 {
+			return denyStatus(status, reason)
+		}
+		if set != nil {
+			mutation.SetHeaders = []*corev3.HeaderValueOption{set}
+		}
+	}
+	ev.Decision, ev.Reason = "allow", ReasonRuleMatched
 	s.Events.Emit(ev)
 	return &extprocv3.ProcessingResponse{
 		// The route matches on dev.boxe.egress:host, so it must be
@@ -270,11 +335,88 @@ func (s *Server) request(chain string, attrs, hdrs map[string]string) *extprocv3
 		Response: &extprocv3.ProcessingResponse_RequestHeaders{RequestHeaders: &extprocv3.HeadersResponse{
 			Response: &extprocv3.CommonResponse{
 				ClearRouteCache: true,
-				HeaderMutation:  &extprocv3.HeaderMutation{RemoveHeaders: []string{"x-request-id"}},
+				HeaderMutation:  mutation,
 			},
 		}},
 		DynamicMetadata: egressMetadata(map[string]any{"host": norm}),
 	}
+}
+
+// credential applies a header credential to an allowed request (P2.4,
+// docs/architecture.md section 6). It returns the header to overwrite; or
+// nil and status 0 for a request that does not carry the header, which is
+// forwarded as it is with nothing injected; or a non-zero status and the
+// reason to refuse with, after which the request is never forwarded. The
+// Guest's value is never read, and the secret is never logged, counted or
+// put in the event.
+func (s *Server) credential(ctx context.Context, c *policy.Credential, ev *Event, st headerStats) (*corev3.HeaderValueOption, int, Reason) {
+	switch st.count[c.Header] {
+	case 0:
+		// Nothing to replace: no Placeholder, no injection, no call.
+		return nil, 0, ""
+	case 1:
+	default:
+		// Which of several values an upstream reads is its choice; refuse
+		// rather than depend on how Envoy overwrites a repeated header.
+		ev.Credential.Failure = failureHeaderRepeated
+		s.CredentialMetrics.count(failureHeaderRepeated)
+		return nil, 403, ReasonCredentialRefused
+	}
+	sbx := ""
+	if ev.Sandbox != nil {
+		sbx = ev.Sandbox.SPIFFEID
+	}
+	var value []byte
+	var err error
+	if s.Credentials == nil {
+		err = errNoProvider
+	} else {
+		value, err = s.Credentials.Fetch(ctx, c.Secret, sbx)
+	}
+	if err == nil {
+		// The provider checks the value (D13); so does the gateway, which
+		// writes it into a header.
+		if r := credprovider.CheckValue(value); r != nil {
+			err = r.Status(nil)
+		}
+	}
+	if err != nil {
+		failure := failureOf(err)
+		ev.Credential.Failure = failure
+		s.CredentialMetrics.count(failure)
+		code := credprovider.HTTPStatus(err)
+		level := slog.LevelInfo
+		if failure == credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY.String() || failure == failureProviderNotConfig {
+			// A deployment fault, not a policy outcome.
+			level = slog.LevelError
+		}
+		// The reference and the reason only: never the value, and not the
+		// error text either, which a provider other than ours might fill.
+		s.Log.Log(ctx, level, "credential not applied; request refused", "failure", failure, "grpc_code", grpcCode(err).String(),
+			"secret_ref", c.Secret.String(), "header", c.Header, "status", code, "tunnel_id", ev.TunnelID, "request_id", ev.RequestID)
+		if code == 403 {
+			return nil, 403, ReasonCredentialRefused
+		}
+		return nil, 503, ReasonCredentialUnavailable
+	}
+	n := len(c.Prefix) + len(value)
+	// The Guest's value is replaced: only its length is used, to keep the
+	// request within Envoy's header limit.
+	if st.bytes-st.valueBytes[c.Header]+n > MaxRequestHeaderBytes {
+		ev.Credential.Failure = failureHeaderTooLarge
+		s.CredentialMetrics.count(failureHeaderTooLarge)
+		s.Log.Info("credential not applied: request headers would exceed Envoy's limit; request refused",
+			"secret_ref", c.Secret.String(), "header", c.Header, "tunnel_id", ev.TunnelID, "request_id", ev.RequestID)
+		return nil, 403, ReasonCredentialRefused
+	}
+	raw := make([]byte, 0, n)
+	raw = append(append(raw, c.Prefix...), value...)
+	s.CredentialMetrics.count("ok")
+	ev.Credential.Injected = true
+	return &corev3.HeaderValueOption{
+		Header:       &corev3.HeaderValue{Key: c.Header, RawValue: raw},
+		AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
+	}, 0, ""
 }
 
 // forwardAudited lets an Audit would-deny request through to host, as the
