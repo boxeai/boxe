@@ -271,6 +271,8 @@ Because AWS itself checks the token's `sub` against the role's trust policy, a p
 
 Region and service are read from the Guest's credential scope and checked against the hostname (standard, FIPS, dual-stack, S3 virtual-hosted and path-style, STS, VPC endpoints); a custom endpoint (S3-compatible store, simulator, private DNS) needs the rule to name the expected region and service, so `credential.awsSigV4` carries an optional endpoint scope. The signer is `internal/sigv4`, pure, checked against AWS's published test suite and against the Go, Python and JavaScript SDKs (P3.2).
 
+SigV4 refusals have their own reasons: `sigv4_invalid` (400, any request the signer cannot re-sign faithfully) and `body_too_large` (413, a buffered body above `--sigv4-body-limit`, default 1 MiB). The gateway caches role credentials only, by (role, SPIFFE ID, Sandbox UID), until expiry minus 5 minutes, and a refusal evicts them. As for every credential, TRACE and CONNECT are refused before any credential is fetched (D59). Envoy v1.39.5 ignores ext_proc mode overrides when `allowed_override_modes` is set, so it is not set; as a backstop the headers phase strips the Guest's `Authorization`, `X-Amz-Date` and `X-Amz-Security-Token`, so a request whose body phase never runs leaves unsigned (P3.4).
+
 Body handling:
 
 | Request | What the gateway does |
