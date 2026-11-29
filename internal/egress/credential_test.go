@@ -362,6 +362,11 @@ func (f *fakeProviderClient) FetchCredential(ctx context.Context, in *credprovid
 	return f.resp, f.err
 }
 
+// FetchAWSCredentials (P3.3) is never called by header injection.
+func (f *fakeProviderClient) FetchAWSCredentials(context.Context, *credproviderv1.FetchAWSCredentialsRequest, ...grpc.CallOption) (*credproviderv1.FetchAWSCredentialsResponse, error) {
+	return nil, errors.New("not used")
+}
+
 func TestProviderCredentials(t *testing.T) {
 	c := &fakeProviderClient{resp: &credproviderv1.FetchCredentialResponse{Value: []byte(testSecret)}}
 	p := &ProviderCredentials{SecretKeys: c}

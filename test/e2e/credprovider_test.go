@@ -15,9 +15,10 @@
 //   - missing Secret, missing key, empty value, control characters and an
 //     unlabelled Secret each get their own reason;
 //   - a rotated Secret is served on the next call, with no provider restart;
-//   - of every service account in boxe-system, only the provider can read a
-//     Team Secret, and it can only get, not list or watch; the gateway, which
-//     was just served the value through the provider, cannot read it.
+//   - of every service account in boxe-system, only the provider (and
+//     boxe-credprovider-aws, for static keys) can read a Team Secret, and
+//     only get, not list or watch; the gateway, which was just served the
+//     value through the provider, cannot read it.
 //
 // Namespaces boxe-e2e-cred and boxe-e2e-cred-other are deleted afterwards
 // (BOXE_E2E_KEEP=1 keeps them).
@@ -231,7 +232,8 @@ func TestCredentialProvider(t *testing.T) {
 		for _, sa := range sas {
 			for _, verb := range []string{"get", "list", "watch"} {
 				for _, ns := range []string{cpNS, cpOtherNS} {
-					want := sa == cpProvider && verb == "get"
+					// boxe-credprovider-aws reads static AWS keys by the same rules (P3.3).
+					want := (sa == cpProvider || sa == "boxe-credprovider-aws") && verb == "get"
 					if got := can(sa, verb, ns); got != want {
 						t.Errorf("%s can %s secrets in %s: %v, want %v", sa, verb, ns, got, want)
 					}

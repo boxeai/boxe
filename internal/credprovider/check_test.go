@@ -116,6 +116,10 @@ func TestHTTPStatus(t *testing.T) {
 		credproviderv1.FailureReason_VALUE_TOO_LARGE:           403,
 		credproviderv1.FailureReason_DEPENDENCY_UNAVAILABLE:    503,
 		credproviderv1.FailureReason_DEPENDENCY_TIMEOUT:        503,
+		credproviderv1.FailureReason_SANDBOX_MISMATCH:          403,
+		credproviderv1.FailureReason_SANDBOX_NOT_ELIGIBLE:      403,
+		credproviderv1.FailureReason_SESSION_NAME_INVALID:      403,
+		credproviderv1.FailureReason_ROLE_DENIED:               403,
 	}
 	if len(want) != len(reasonCode) {
 		t.Fatalf("table covers %d reasons, contract has %d", len(want), len(reasonCode))

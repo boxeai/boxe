@@ -133,7 +133,21 @@ func HandshakeAuthorizer(trustDomain string) tlsconfig.Authorizer {
 // server must be built on tlsconfig.Source.ServerConfig, which fails any
 // handshake whose client certificate does not chain to the component trust
 // bundle.
-func (s *K8sServer) caller(ctx context.Context) *Refusal {
+func (s *K8sServer) caller(ctx context.Context) *Refusal { return callerIs(ctx, s.gateway) }
+
+// FetchAWSCredentials is not served here: after the caller check, every
+// request is refused as REFERENCE_UNSUPPORTED (boxe-credprovider-aws serves
+// it).
+func (s *K8sServer) FetchAWSCredentials(ctx context.Context, req *credproviderv1.FetchAWSCredentialsRequest) (*credproviderv1.FetchAWSCredentialsResponse, error) {
+	r := s.caller(ctx)
+	if r == nil {
+		r = Refuse(credproviderv1.FailureReason_REFERENCE_UNSUPPORTED, "this provider serves only Kubernetes Secret key references")
+	}
+	return nil, r.AWSStatus(req.GetReference())
+}
+
+// callerIs checks that the verified peer is exactly want.
+func callerIs(ctx context.Context, want spiffeid.ID) *Refusal {
 	no := Refuse(credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY, "caller is not the Egress Gateway")
 	p, ok := peer.FromContext(ctx)
 	if !ok {
@@ -146,7 +160,7 @@ func (s *K8sServer) caller(ctx context.Context) *Refusal {
 		return no
 	}
 	id, err := spiffeid.FromCertificate(info.State.PeerCertificates[0])
-	if err != nil || id != s.gateway {
+	if err != nil || id != want {
 		return no
 	}
 	return nil

@@ -12,9 +12,10 @@ import (
 )
 
 // TestOnlyTheProviderReadsTeamSecrets checks every manifest boxe installs:
-// the only rule that lets anyone read Secrets outside the install namespace
-// is boxe-credprovider-k8s's ClusterRole, which allows get and nothing else,
-// and is bound to boxe-credprovider-k8s's service account and nothing else.
+// the only rules that let anyone read Secrets outside the install namespace
+// are the ClusterRoles of boxe-credprovider-k8s and boxe-credprovider-aws
+// (static keys), each allowing get and nothing else, each bound to its own
+// service account and nothing else.
 // Every other Secret read in boxe is a Role in the install namespace limited
 // by resourceNames to the component's own CA Secret. The e2e test
 // (test/e2e/credprovider_test.go) checks the same against the live cluster
@@ -58,7 +59,7 @@ func TestOnlyTheProviderReadsTeamSecrets(t *testing.T) {
 						continue
 					}
 					clusterReaders = append(clusterReaders, r.Name)
-					if r.Name != ServiceAccount {
+					if r.Name != ServiceAccount && r.Name != AWSServiceAccount {
 						t.Errorf("%s: ClusterRole %s reads Secrets: %+v", file, r.Name, rule)
 						continue
 					}
@@ -92,26 +93,29 @@ func TestOnlyTheProviderReadsTeamSecrets(t *testing.T) {
 			}
 		}
 	}
-	if !slices.Equal(clusterReaders, []string{ServiceAccount}) {
-		t.Fatalf("ClusterRoles reading Secrets: %v, want only %s", clusterReaders, ServiceAccount)
+	slices.Sort(clusterReaders)
+	if !slices.Equal(clusterReaders, []string{AWSServiceAccount, ServiceAccount}) {
+		t.Fatalf("ClusterRoles reading Secrets: %v, want only %s and %s", clusterReaders, AWSServiceAccount, ServiceAccount)
 	}
-	bound := 0
-	for _, crb := range bindings {
-		if crb.RoleRef.Kind != "ClusterRole" || crb.RoleRef.Name != ServiceAccount {
-			continue
+	for _, provider := range []string{ServiceAccount, AWSServiceAccount} {
+		bound := 0
+		for _, crb := range bindings {
+			if crb.RoleRef.Kind != "ClusterRole" || crb.RoleRef.Name != provider {
+				continue
+			}
+			bound++
+			if len(crb.Subjects) != 1 || crb.Subjects[0].Kind != "ServiceAccount" ||
+				crb.Subjects[0].Name != provider || crb.Subjects[0].Namespace != "boxe-system" {
+				t.Errorf("ClusterRoleBinding %s binds %s's role to %+v", crb.Name, provider, crb.Subjects)
+			}
 		}
-		bound++
-		if len(crb.Subjects) != 1 || crb.Subjects[0].Kind != "ServiceAccount" ||
-			crb.Subjects[0].Name != ServiceAccount || crb.Subjects[0].Namespace != "boxe-system" {
-			t.Errorf("ClusterRoleBinding %s binds the provider's role to %+v", crb.Name, crb.Subjects)
+		if bound != 1 {
+			t.Errorf("%d bindings of %s's ClusterRole, want 1", bound, provider)
 		}
-	}
-	if bound != 1 {
-		t.Errorf("%d bindings of the provider's ClusterRole, want 1", bound)
-	}
-	for _, rb := range roleBindings {
-		if rb.RoleRef.Kind == "ClusterRole" && rb.RoleRef.Name == ServiceAccount {
-			t.Errorf("RoleBinding %s/%s reuses the provider's ClusterRole", rb.Namespace, rb.Name)
+		for _, rb := range roleBindings {
+			if rb.RoleRef.Kind == "ClusterRole" && rb.RoleRef.Name == provider {
+				t.Errorf("RoleBinding %s/%s reuses %s's ClusterRole", rb.Namespace, rb.Name, provider)
+			}
 		}
 	}
 }
