@@ -38,6 +38,12 @@
 //	       counters (test/e2e/threat/nft.sh), restored by a cleanup
 //	       registered before the change
 //
+// Since P5.10 kata and token are refused at admission first (boxe-sandbox-pod): the
+// run records that refusal, then bypasses the policy (paBypass, a cleanup
+// puts it back) to show the layers under it. Under kata, boxe-node then
+// leaves tm-a unregistered (standing drop, no Tunnel or certificate; logged
+// and checked), and escape-the-sandbox fails on the shared kernel.
+//
 // Namespace boxe-e2e-threat; BOXE_E2E_KEEP=1 keeps it.
 //
 //	go test -tags e2e ./test/e2e/ -run 'TestThreatMatrix$' -count=1 -v -timeout 20m
@@ -200,6 +206,27 @@ func TestThreatMatrix(t *testing.T) {
 		automount = "true"
 	}
 	manifests := strings.NewReplacer("TM_RUNTIME", runtime, "TM_AUTOMOUNT", automount).Replace(string(tmpl))
+	if disable == "kata" || disable == "token" {
+		// The first layer since P5.10: admission refuses the weakened
+		// Sandbox's pod. Recorded, then bypassed (a cleanup puts the
+		// policy back) to show the layers under it.
+		want := map[string]string{
+			"kata":  "not the node's default runtime (no runtimeClassName)",
+			"token": "must set automountServiceAccountToken: false",
+		}[disable]
+		var sbx string
+		for _, d := range strings.Split(manifests, "\n---\n") {
+			if strings.Contains(d, "\nkind: Sandbox\n") {
+				sbx = d
+			}
+		}
+		out, err := paDryRun(paSandboxPod(t, sbx, "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08"))
+		t.Logf("RED RUN, layer 1 (admission): tm-a's pod: %s", strings.TrimSpace(out))
+		if err == nil || !strings.Contains(out, paDenied) || !strings.Contains(out, want) {
+			t.Errorf("admission did not refuse tm-a's pod with %q: %v %s", want, err, out)
+		}
+		paBypass(t)
+	}
 	if out, err := g4Kubectl(manifests, "apply", "-f", "-"); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
@@ -223,12 +250,40 @@ func TestThreatMatrix(t *testing.T) {
 	}
 	t.Logf("tm-a: pod %s, %s on %s; tm-listen %s; nodes %v", a.podUID, a.ip, a.node, listenIP, nodeIP)
 
-	// The Tunnel is up: a TCP probe gets the Egress Gateway's answer (the
-	// pod is Ready before boxe-node has its certificate).
-	dlEventually(t, 3*time.Minute, "tm-a's egress goes to the Egress Gateway", func() (bool, string) {
-		r := tmJSON(t, "tm-a", "agent", "python3", "/tm/probe.py", "tcp", listenIP, "47000", "tmw-"+run)
-		return strings.HasPrefix(dlStr(r, "response"), "HTTP/1.1 403"), fmt.Sprint(r)
-	})
+	if disable == "kata" {
+		// Layer 2 (P5.10): boxe-node does not register a Sandbox pod off
+		// the install's RuntimeClasses, so the standing drop applies: no
+		// Tunnel, no certificate, no egress at all.
+		agent := e.agentPod(a.node)
+		dlEventually(t, 2*time.Minute, "boxe-node refuses to register tm-a", func() (bool, string) {
+			logs, _ := dlTry("-n", dlInstallNS, "logs", agent, "--since=15m")
+			for _, l := range strings.Split(logs, "\n") {
+				if strings.Contains(l, "runtime_class_not_allowed") && strings.Contains(l, tmNS+"/tm-a") {
+					t.Logf("RED RUN, layer 2 (boxe-node): %s", l)
+					return true, ""
+				}
+			}
+			return false, "no refusal in " + agent + "'s log"
+		})
+		for i := 0; i < 3; i++ {
+			r := tmJSON(t, "tm-a", "agent", "python3", "/tm/probe.py", "tcp", listenIP, "47000", "tmw-"+run)
+			if strings.HasPrefix(dlStr(r, "response"), "HTTP/1.1 403") {
+				t.Errorf("tm-a under runc reached the Egress Gateway: %v", r)
+			}
+			t.Logf("RED RUN, layer 2: tm-a's TCP probe: %v", r)
+			time.Sleep(2 * time.Second)
+		}
+		if ev, _ := dlTry("-n", tmNS, "get", "events", "--field-selector", "involvedObject.name=tm-a,reason=SandboxCertificateIssued", "-o", "name"); strings.TrimSpace(ev) != "" {
+			t.Errorf("tm-a under runc was issued a Sandbox Certificate: %s", ev)
+		}
+	} else {
+		// The Tunnel is up: a TCP probe gets the Egress Gateway's answer (the
+		// pod is Ready before boxe-node has its certificate).
+		dlEventually(t, 3*time.Minute, "tm-a's egress goes to the Egress Gateway", func() (bool, string) {
+			r := tmJSON(t, "tm-a", "agent", "python3", "/tm/probe.py", "tcp", listenIP, "47000", "tmw-"+run)
+			return strings.HasPrefix(dlStr(r, "response"), "HTTP/1.1 403"), fmt.Sprint(r)
+		})
+	}
 
 	tmDisableNFT(t, tmNode)
 

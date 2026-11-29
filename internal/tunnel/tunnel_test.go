@@ -762,6 +762,7 @@ func TestClassify(t *testing.T) {
 		{tunneltest.Refusal(codes.Unauthenticated, identityv1.FailureReason_CALLER_IDENTITY_MISSING), retryBackoff},
 		{tunneltest.Refusal(codes.PermissionDenied, identityv1.FailureReason_CALLER_NOT_NODE_AGENT), retryBackoff},
 		{tunneltest.Refusal(codes.PermissionDenied, identityv1.FailureReason_POD_NOT_ON_CALLER_NODE), final},
+		{tunneltest.Refusal(codes.PermissionDenied, identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED), final},
 		{tunneltest.Refusal(codes.NotFound, identityv1.FailureReason_POD_NOT_FOUND), final},
 		{tunneltest.Refusal(codes.NotFound, identityv1.FailureReason_SANDBOX_NOT_FOUND), final},
 		{tunneltest.Refusal(codes.Aborted, identityv1.FailureReason_POD_UID_MISMATCH), final},

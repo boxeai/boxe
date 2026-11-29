@@ -38,6 +38,7 @@ import (
 	"github.com/samueltorres/boxe/internal/delivery"
 	"github.com/samueltorres/boxe/internal/dnsrelay"
 	"github.com/samueltorres/boxe/internal/enforce"
+	"github.com/samueltorres/boxe/internal/installsettings"
 	"github.com/samueltorres/boxe/internal/nodeagent"
 	"github.com/samueltorres/boxe/internal/podnet"
 	"github.com/samueltorres/boxe/internal/policy"
@@ -64,9 +65,13 @@ func run(o options, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	runtimeClasses, err := installsettings.ParseRuntimeClasses(o.runtimeClasses)
+	if err != nil {
+		return fmt.Errorf("-sandbox-runtime-classes: %w", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	log.Info("boxe-node starting", "version", version.Version, "node", o.nodeName)
+	log.Info("boxe-node starting", "version", version.Version, "node", o.nodeName, "sandbox_runtime_classes", runtimeClasses)
 
 	cfg, err := clientcmd.BuildConfigFromFlags("", o.kubeconfig)
 	if err != nil {
@@ -191,6 +196,7 @@ func run(o options, log *slog.Logger) error {
 		Config: nodeagent.Config{
 			NodeName: o.nodeName, TrustDomain: o.trustDomain,
 			ExemptNamespaces: splitList(o.exemptNamespaces), NodeInterfaces: splitList(o.nodeInterfaces),
+			SandboxRuntimeClasses: runtimeClasses,
 		},
 		Table:     table,
 		Taint:     &nodeagent.NodeTaint{Client: cs, Node: o.nodeName},

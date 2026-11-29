@@ -18,6 +18,7 @@ import (
 
 	"github.com/samueltorres/boxe/internal/enforce"
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
+	"github.com/samueltorres/boxe/internal/sandboxpod"
 )
 
 // Registration is what the Tunnel and DNS relay get for one Sandbox pod,
@@ -98,6 +99,11 @@ type Config struct {
 	ExemptNamespaces []string
 	// NodeInterfaces are added to the uplinks found from the routes.
 	NodeInterfaces []string
+	// SandboxRuntimeClasses: the install's sandboxRuntimeClasses (P5.10). A
+	// Sandbox pod on any other RuntimeClass, or none, is not registered:
+	// the standing drop applies and it gets no Tunnel or certificate. Empty
+	// registers no Sandbox at all.
+	SandboxRuntimeClasses []string
 }
 
 // Reconciler computes and applies the node's state. Not safe for concurrent
@@ -122,6 +128,9 @@ type Reconciler struct {
 	recovered bool
 	regs      map[string]Registration
 	ifaces    map[string]Interface // pod UID -> resolved interface
+	// refusedRC: pod UIDs refused for their RuntimeClass at the last
+	// reconcile, so the refusal is logged once per pod.
+	refusedRC map[string]bool
 	holdUntil time.Time
 	backoff   time.Duration
 }
@@ -133,6 +142,10 @@ type Result struct {
 	// Changed: a transaction was committed.
 	Changed bool
 }
+
+// ReasonRuntimeClassNotAllowed is the log reason for a Sandbox pod left
+// unregistered because of its RuntimeClass (P5.10).
+const ReasonRuntimeClassNotAllowed = "runtime_class_not_allowed"
 
 // ErrRolledBack: a change broke the node's connectivity and was undone.
 var ErrRolledBack = errors.New("change broke node connectivity; rolled back")
@@ -346,6 +359,7 @@ func (r *Reconciler) candidates(ctx context.Context, uplinks []string) ([]candid
 	var out []candidate
 	pending := 0
 	seen := map[string]bool{}
+	refused := map[string]bool{}
 	for _, pod := range r.Source.Pods() {
 		if pod.Spec.HostNetwork || pod.Spec.NodeName != r.NodeName {
 			continue
@@ -363,6 +377,16 @@ func (r *Reconciler) candidates(ctx context.Context, uplinks []string) ([]candid
 				continue
 			}
 			c.exempt = true
+		case b.State.HasIdentity() && !sandboxpod.RuntimeClassAllowed(pod, r.SandboxRuntimeClasses):
+			// Admission (boxe-sandbox-pod) refuses such a pod; this holds
+			// when the policy is missing or bypassed. Not a VM, so no
+			// registration: the standing drop applies.
+			if !r.refusedRC[string(pod.UID)] {
+				r.Log.Error("Sandbox pod not registered: RuntimeClass not allowed", "reason", ReasonRuntimeClassNotAllowed,
+					"pod", podRef(pod), "runtimeClass", sandboxpod.RuntimeClass(pod), "allowed", r.SandboxRuntimeClasses)
+			}
+			refused[string(pod.UID)] = true
+			continue
 		case b.State.HasIdentity() && b.Active && b.PodIP != "":
 		default:
 			// Unclaimed, Ambiguous, not active, not a Sandbox outside the
@@ -385,6 +409,7 @@ func (r *Reconciler) candidates(ctx context.Context, uplinks []string) ([]candid
 			delete(r.ifaces, uid)
 		}
 	}
+	r.refusedRC = refused
 
 	claims := map[string]int{}
 	for _, u := range uplinks {

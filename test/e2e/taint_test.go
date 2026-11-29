@@ -109,6 +109,7 @@ spec:
   podTemplate:
     spec:
       runtimeClassName: kata-qemu
+      automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/hostname: %s}
       tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 0

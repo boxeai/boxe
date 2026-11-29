@@ -27,6 +27,7 @@ spec:
     metadata: {labels: {boxe.dev/profile: e2e-ingress}}
     spec:
       runtimeClassName: kata-qemu
+      automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/hostname: boxe-worker}
       tolerations:
       - {key: boxe.dev/sandbox-node, operator: Exists}
@@ -57,6 +58,7 @@ spec:
     metadata: {labels: {boxe.dev/profile: e2e-ingress-direct}}
     spec:
       runtimeClassName: kata-qemu
+      automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/hostname: boxe-worker2}
       tolerations:
       - {key: boxe.dev/sandbox-node, operator: Exists}

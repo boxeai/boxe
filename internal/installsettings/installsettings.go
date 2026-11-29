@@ -1,5 +1,6 @@
 // Package installsettings is the install's published settings (P5.6): the
-// trust domain, the ingress domain and the ingress audience, in one
+// trust domain, the ingress domain, the ingress audience and the RuntimeClasses
+// a Sandbox pod may use (P5.10), in one
 // ConfigMap, boxe-system/boxe-install, that any authenticated user may read
 // (deploy/boxe/namespace.yaml).
 //
@@ -13,14 +14,20 @@
 // component, as changing the trust domain needs anyway.
 //
 // boxectl reads it to name a Sandbox's SPIFFE ID and ingress hostnames.
+// The Sandbox pod admission policy (deploy/boxe/boxe-sandbox-pod.yaml) reads
+// it too, as its parameter object (paramRef), so the set it enforces is the
+// one boxe-node and boxe-identity check.
 package installsettings
 
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/samueltorres/boxe/internal/policy"
@@ -38,6 +45,9 @@ const (
 	KeyTrustDomain     = "trustDomain"
 	KeyIngressDomain   = "ingressDomain"
 	KeyIngressAudience = "ingressAudience"
+	// KeySandboxRuntimeClasses: the RuntimeClasses a Sandbox pod may run
+	// under, comma-separated, no spaces (P5.10). kata-qemu on kind.
+	KeySandboxRuntimeClasses = "sandboxRuntimeClasses"
 )
 
 // The environment variables the manifests set from those keys, and expand
@@ -46,13 +56,16 @@ const (
 	EnvTrustDomain     = "BOXE_TRUST_DOMAIN"
 	EnvIngressDomain   = "BOXE_INGRESS_DOMAIN"
 	EnvIngressAudience = "BOXE_INGRESS_AUDIENCE"
+	// EnvSandboxRuntimeClasses is expanded into --sandbox-runtime-classes.
+	EnvSandboxRuntimeClasses = "BOXE_SANDBOX_RUNTIME_CLASSES"
 )
 
 // EnvKeys maps each environment variable to its ConfigMap key.
 var EnvKeys = map[string]string{
-	EnvTrustDomain:     KeyTrustDomain,
-	EnvIngressDomain:   KeyIngressDomain,
-	EnvIngressAudience: KeyIngressAudience,
+	EnvTrustDomain:           KeyTrustDomain,
+	EnvIngressDomain:         KeyIngressDomain,
+	EnvIngressAudience:       KeyIngressAudience,
+	EnvSandboxRuntimeClasses: KeySandboxRuntimeClasses,
 }
 
 // Settings are the install's published settings.
@@ -60,11 +73,17 @@ type Settings struct {
 	TrustDomain     string `json:"trustDomain"`
 	IngressDomain   string `json:"ingressDomain"`
 	IngressAudience string `json:"ingressAudience"`
+	// SandboxRuntimeClasses is the key's value as published; RuntimeClasses
+	// parses it.
+	SandboxRuntimeClasses string `json:"sandboxRuntimeClasses"`
 }
 
 // Validate checks each value as the components check their flags.
 func (s Settings) Validate() error {
 	if err := spiffeid.ValidateTrustDomain(s.TrustDomain); err != nil {
+		return err
+	}
+	if _, err := ParseRuntimeClasses(s.SandboxRuntimeClasses); err != nil {
 		return err
 	}
 	return policy.Install{IngressDomain: s.IngressDomain, IngressAudience: s.IngressAudience}.Validate()
@@ -75,12 +94,13 @@ func FromConfigMap(cm *corev1.ConfigMap) (Settings, error) {
 	if cm == nil {
 		return Settings{}, fmt.Errorf("ConfigMap %s/%s not found", Namespace, Name)
 	}
-	for _, k := range []string{KeyTrustDomain, KeyIngressDomain, KeyIngressAudience} {
+	for _, k := range []string{KeyTrustDomain, KeyIngressDomain, KeyIngressAudience, KeySandboxRuntimeClasses} {
 		if _, ok := cm.Data[k]; !ok {
 			return Settings{}, fmt.Errorf("ConfigMap %s/%s has no key %s", cm.Namespace, cm.Name, k)
 		}
 	}
-	s := Settings{TrustDomain: cm.Data[KeyTrustDomain], IngressDomain: cm.Data[KeyIngressDomain], IngressAudience: cm.Data[KeyIngressAudience]}
+	s := Settings{TrustDomain: cm.Data[KeyTrustDomain], IngressDomain: cm.Data[KeyIngressDomain], IngressAudience: cm.Data[KeyIngressAudience],
+		SandboxRuntimeClasses: cm.Data[KeySandboxRuntimeClasses]}
 	if err := s.Validate(); err != nil {
 		return Settings{}, fmt.Errorf("ConfigMap %s/%s: %w", cm.Namespace, cm.Name, err)
 	}
@@ -94,4 +114,30 @@ func Read(ctx context.Context, kube kubernetes.Interface) (Settings, error) {
 		return Settings{}, err
 	}
 	return FromConfigMap(cm)
+}
+
+// RuntimeClasses returns the parsed set; call it on validated Settings.
+func (s Settings) RuntimeClasses() []string {
+	rc, _ := ParseRuntimeClasses(s.SandboxRuntimeClasses)
+	return rc
+}
+
+// ParseRuntimeClasses parses a sandboxRuntimeClasses value: one or more
+// RuntimeClass names (DNS-1123 subdomains), comma-separated, no spaces, no
+// repeats. The admission policy splits the value on commas and compares
+// exactly, so this is the only form that means the same to both.
+func ParseRuntimeClasses(v string) ([]string, error) {
+	if v == "" {
+		return nil, fmt.Errorf("sandbox runtime classes: empty (at least one RuntimeClass is required)")
+	}
+	names := strings.Split(v, ",")
+	for i, n := range names {
+		if errs := validation.IsDNS1123Subdomain(n); len(errs) != 0 {
+			return nil, fmt.Errorf("sandbox runtime classes: %q is not a RuntimeClass name: %s", n, strings.Join(errs, "; "))
+		}
+		if slices.Contains(names[:i], n) {
+			return nil, fmt.Errorf("sandbox runtime classes: %q listed twice", n)
+		}
+	}
+	return names, nil
 }

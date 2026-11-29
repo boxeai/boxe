@@ -8,6 +8,7 @@ spec:
     metadata: {labels: {app: sbx-a, boxe.dev/profile: e2e}}
     spec:
       runtimeClassName: kata-qemu
+      automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/hostname: boxe-worker}
       tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 0
@@ -27,6 +28,7 @@ spec:
   podTemplate:
     spec:
       runtimeClassName: kata-qemu
+      automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/hostname: boxe-worker}
       tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 0

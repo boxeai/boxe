@@ -215,4 +215,11 @@ enum FailureReason {
   // FAILED_PRECONDITION: the Sandbox's pod is not in phase Running, or is
   // terminating.
   POD_NOT_RUNNING = 17;
+
+  // MintSandboxCertificate, added in P5.10.
+
+  // PERMISSION_DENIED: the Sandbox's pod does not run under one of the
+  // install's sandboxRuntimeClasses (boxe-system/boxe-install), so it may not
+  // be a VM. Final for this pod UID: runtimeClassName cannot change.
+  RUNTIME_CLASS_NOT_ALLOWED = 18;
 }
