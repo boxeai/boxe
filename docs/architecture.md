@@ -305,7 +305,7 @@ spec:
     - spiffeIDs: ["spiffe://<trust-domain>/ns/ci/sa/runner"]
 ```
 
-The creator is stamped on the Sandbox at admission from the request's user, and cannot be changed afterwards.
+The creator is stamped at admission as annotation `boxe.dev/creator` (the API server's username of the requester) on the `SandboxClaim`, or on a Sandbox created directly, and agent-sandbox propagates it to the Sandbox's pod; it is not on an adopted Sandbox's own metadata. Admission policies inside the API server (no webhook) forbid forging, changing or removing it; only the agent-sandbox controller may add it where none exists (`docs/contracts/creator-stamp.md`, P4.2).
 
 ### Sandbox to sandbox
 
@@ -330,7 +330,7 @@ There is no direct pod-to-pod path. This is the intended transport for A2A betwe
 - No Kubernetes service account token is mounted.
 - Persistent workspaces and stop/start use agent-sandbox's PVC-based suspend. RAM snapshot is later work; the identity rules in section 3 already allow for it.
 
-Sandboxes are created with ordinary agent-sandbox `SandboxTemplate` and `SandboxClaim` objects. There is no boxe wrapper. Policies select Sandboxes by labels set in the template (`boxe.dev/*`); a claim can only add labels in agent-sandbox's allowlisted domain (`sandbox.users.io` by default) and cannot choose its policy. RBAC gives ordinary users `SandboxClaim` create only; creating `Sandbox` or `SandboxTemplate` objects, which would choose labels freely, is reserved for platform admins and team leads. The Guest cannot change any of it.
+Sandboxes are created with ordinary agent-sandbox `SandboxTemplate` and `SandboxClaim` objects. There is no boxe wrapper. Policies select Sandboxes by labels set in the template (`boxe.dev/*`); a claim can only add labels in agent-sandbox's allowlisted domain (`sandbox.users.io` by default) and cannot choose its policy. Controllers that create claims or Sandboxes for a user must impersonate that user (RBAC `impersonate` on `users`, scoped by name), so the stamp records the user and the audit log both identities. RBAC gives ordinary users `SandboxClaim` create only; creating `Sandbox` or `SandboxTemplate` objects, which would choose labels freely, is reserved for platform admins and team leads. The Guest cannot change any of it.
 
 ## 10. Observability
 
