@@ -295,7 +295,11 @@ func TestBoxeSandbox(t *testing.T) {
 		bxMust(t, "", "", "delete", "validatingadmissionpolicybinding", "boxe-creator-boxe-sandbox")
 		crEventually(t, 60*time.Second, "the stamp policies are out of force", func() bool {
 			out, err := bxAs(bxAlice, bxBox("bx-probe", ""), "create", "--dry-run=server", "-o", "jsonpath={.metadata.annotations}", "-f", "-")
-			return err == nil && strings.Contains(out, `"boxe.dev/creator":""`)
+			if err != nil || !strings.Contains(out, `"boxe.dev/creator":""`) {
+				return false
+			}
+			out, err = bxAs(bxAlice, bxBox("bx-probe", "-"), "create", "--dry-run=server", "-o", "jsonpath={.metadata.annotations}", "-f", "-")
+			return err == nil && !strings.Contains(out, "boxe.dev/creator")
 		})
 		bxMust(t, bxAlice, bxBox("bx-nostamp", "-"), "create", "-f", "-")
 		bxMust(t, bxAlice, bxBox("bx-emptystamp", ""), "create", "-f", "-")
@@ -306,7 +310,11 @@ func TestBoxeSandbox(t *testing.T) {
 		}
 		crEventually(t, 60*time.Second, "the stamp policies are back in force", func() bool {
 			out, err := bxAs(bxAlice, bxBox("bx-probe", "bob"), "create", "--dry-run=server", "-f", "-")
-			return err != nil && strings.Contains(out, "boxe-creator-boxe-sandbox")
+			if err == nil || !strings.Contains(out, "boxe-creator-boxe-sandbox") {
+				return false
+			}
+			out, err = bxAs(bxAlice, bxBox("bx-probe", "-"), "create", "--dry-run=server", "-o", "jsonpath={.metadata.annotations}", "-f", "-")
+			return err == nil && strings.Contains(out, `"boxe.dev/creator":"`+bxAlice+`"`)
 		})
 	})
 
