@@ -5,7 +5,7 @@
 #   gate-a  the sample template (examples/sandbox-base, applied by the test),
 #           dockerd inside; policy gate-a: example.com Inspect,
 #           www.example.org Passthrough
-#   gate-b  template gate-b below (Python, the same joined trust bundle);
+#   gate-b  template gate-b in gate-b.yaml (Python, the same joined trust bundle);
 #           policy gate-b: example.org Inspect, www.example.net Passthrough
 # and an origin on the control plane that answers BOXE-GATE-ORIGIN to
 # anything that reaches it, for the confinement probes.
@@ -28,53 +28,6 @@ spec:
   - tlsPassthrough: {hosts: [www.example.net], ports: [443]}
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: gate-b, namespace: boxe-e2e-gate}
-spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata:
-      labels: {boxe.dev/profile: gate-b}
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      enableServiceLinks: false
-      # On gate-a's node: two Sandboxes behind one boxe-node. The test
-      # replaces GATE_NODE with the sandbox node it picked and pins gate-a's
-      # template there too. (A podAffinity on sandbox-base pods also matched
-      # the warm pool's refill, which can land on another node.)
-      nodeSelector: {boxe.dev/sandbox-node: "true", kubernetes.io/hostname: GATE_NODE}
-      tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists, effect: NoSchedule}
-      - {key: boxe.dev/not-enforcing, operator: Exists, effect: NoSchedule}
-      terminationGracePeriodSeconds: 0
-      initContainers:
-      - name: trust
-        image: python:3.13-alpine
-        command: [sh, -ec, 'cat /trust-src/public-roots.pem /trust-src/boxe-mitm.pem >/trust/ca-bundle.pem']
-        resources: {limits: {memory: 64Mi}}
-        volumeMounts:
-        - {name: trust-src, mountPath: /trust-src, readOnly: true}
-        - {name: trust, mountPath: /trust}
-      containers:
-      - name: main
-        image: python:3.13-alpine
-        command: [sleep, infinity]
-        env:
-        - {name: SSL_CERT_FILE, value: /etc/boxe/trust/ca-bundle.pem}
-        resources: {limits: {memory: 512Mi}}
-        volumeMounts:
-        - {name: trust, mountPath: /etc/boxe/trust, readOnly: true}
-      volumes:
-      - name: trust-src
-        projected:
-          sources:
-          - clusterTrustBundle: {signerName: boxe.dev/public-roots, labelSelector: {}, path: public-roots.pem}
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: boxe-mitm.pem}
-      - name: trust
-        emptyDir: {sizeLimit: 8Mi}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxWarmPool
 metadata: {name: sandbox-base, namespace: boxe-e2e-gate}
 spec:
@@ -82,23 +35,10 @@ spec:
   sandboxTemplateRef: {name: sandbox-base}
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: gate-b, namespace: boxe-e2e-gate}
-spec:
-  replicas: 1
-  sandboxTemplateRef: {name: gate-b}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxClaim
 metadata: {name: gate-a, namespace: boxe-e2e-gate}
 spec:
   warmPoolRef: {name: sandbox-base}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: gate-b, namespace: boxe-e2e-gate}
-spec:
-  warmPoolRef: {name: gate-b}
 ---
 # Answers "200 BOXE-GATE-ORIGIN" to every GET and logs each request line to
 # stdout. Anything from a Guest that reached it directly would show here.

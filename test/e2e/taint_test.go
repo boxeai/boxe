@@ -244,11 +244,16 @@ func TestNodeStartupTaint(t *testing.T) {
 	})
 
 	t.Run("deleted-table-brings-the-taint-back", func(t *testing.T) {
-		uid := e.jsonpath("pod", "taint-fresh", taintNS, "{.metadata.uid}")
-		eventually(t, "taint-fresh registered", time.Minute, func() (bool, string) {
-			out, _ := e.onNode(taintNode, "nft list table inet boxe")
-			return strings.Contains(out, uid), ""
-		})
+		// Both Sandboxes registered before the snapshot: the previous subtest
+		// waits only for taint-reapplied to be scheduled, and its later
+		// registration would otherwise show up as a difference.
+		for _, name := range []string{"taint-fresh", "taint-reapplied"} {
+			uid := e.jsonpath("pod", name, taintNS, "{.metadata.uid}")
+			eventually(t, name+" registered", 2*time.Minute, func() (bool, string) {
+				out, _ := e.onNode(taintNode, "nft list table inet boxe")
+				return uid != "" && strings.Contains(out, uid), ""
+			})
+		}
 		before := elementsOf(e.mustOnNode(taintNode, "nft list table inet boxe"))
 		mark := w.mark()
 		agent := e.agentPod(taintNode)
