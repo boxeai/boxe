@@ -375,6 +375,8 @@ Sandboxes are created with ordinary agent-sandbox `SandboxTemplate` and `Sandbox
 
 ## 10. Observability
 
+No alert rules ship yet; `docs/operator-guide.md` lists the gauges and counters the contracts say to alert on (P5.8). DNS for the ingress domain is the install's job (`docs/install.md`).
+
 - Every decision is logged as exactly one structured event (`docs/contracts/decision-event.md`): accepted and refused tunnels, each inspected or passthrough connection, each request, each DNS query, and later credential injections (reference only, never the value) and ingress decisions. Each carries the Sandbox identity, the rule that decided, host, method and path. Events from both gateway replicas are read together.
 - A Guest cannot flood the log: each Sandbox has an event budget (100 per second, burst 1000). Beyond it decisions are still enforced and counted, and the suppressed events are replaced by periodic summaries with counts, so no deny disappears silently.
 - Metrics: `boxe_decisions_total` by component, stage, decision and reason (never hostnames or Sandbox names as labels), plus suppression and log-health counters, on `boxe-extproc` and `boxe-node`.

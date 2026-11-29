@@ -74,7 +74,8 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P5.1 | Threat-model test matrix | P4.G | todo |
 | P5.2 | Failure modes | P4.G | todo |
 | P5.3 | Fuzzing | P4.G | code done (`docs/findings/P5.3.md`; 25 targets, two fixes); the hour-per-target runs are deferred to the end of the project by the user: `make fuzz FUZZTIME=1h` |
-| P5.4 | Install and user docs | P4.G | todo |
+| P5.4 | Install and user docs | P4.G | docs done (`docs/install.md`, `getting-started.md`, `policy-cookbook.md`, `operator-guide.md`); guide run as written on the existing kind cluster, not a fresh one: the fresh-cluster run is deferred to the end with the fuzz runs (it needs a second cluster or a rebuild) |
+| P5.8 | Rotation and operability gaps from P5.4 | P5.4 | todo: overlapping rotation for the Sandbox CA, token issuer serving CA, component CA, egress MITM CA, ingress serving CA and people-session key (only Sandbox Token signing keys rotate today); ship alert rules (none ship); `boxectl test`/`lint` `--ingress-domain`; offline tests for IngressPolicy |
 | P5.5 | `boxectl sandbox` (ADR 0005) | P4.G | done (TestSandboxCLI on kind; the guide line moves to P5.4; decisions in code `DECISION(P5.5)`) |
 | P5.6 | IngressPolicy status and published install settings | P5.5 | done (`docs/findings/P5.6.md`; TestIngressPolicyStatus on kind; decisions `DECISION(P5.6)`) |
 | P5.7 | Ingress Gateway CRD skew guard | P5.6 | todo: `internal/ingress/watch.go` lists and watches IngressPolicies with no sentinel check or re-open on CRD change, so a stripped IngressPolicy CRD (selector `matchLabels`/`matchExpressions` pruned) would make boxe-ingress admit more than written. Adopt `policyschema.Ingress.ListWatch` and the IngressPolicy sentinel as boxe-extproc does for EgressPolicy (D80), with an e2e strip test; fold into D82's option B if adopted |
