@@ -25,3 +25,8 @@ Done when:
 - A Sandbox in another namespace naming the same role is refused by AWS.
 - CloudTrail shows the Sandbox name as the session name.
 - Key rotation on the issuer is exercised once with AWS still accepting tokens.
+
+
+## Carried from P3.G
+
+The real-AWS gate must show what the simulator could not (`docs/findings/P3.G.md`): AWS's own trust-policy evaluation, its OIDC provider fetch rules (TLS trust, JWKS caching, algorithms), the public issuer URL, CloudTrail records of the role sessions, and real credential lifetimes.

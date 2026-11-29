@@ -63,7 +63,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P3.2 | SigV4 signer library | P2.G | done (D9 applied, D10 decided) |
 | P3.3 | `aws` provider | P3.1 | done (D34–D38 decided; D36, D37 applied) |
 | P3.4 | SigV4 effect in the gateway | P3.2, P3.3 | done (`docs/decisions/P3.4.md`; TestSigV4 passes in make gate) |
-| P3.G | Phase 3 gate, against the simulator | P3.4 | todo |
+| P3.G | Phase 3 gate, against the simulator | P3.4 | passed 2026-11-29 (`make gate`, 27 suites, `docs/findings/P3.G.md`); awaiting the user's sign-off of phase 3 |
 | P4.1 | IngressPolicy API and engine | P3.G | done (D5–D8 decided) |
 | P4.2 | Creator stamping | P3.G | done (D2–D4 decided; empty-pool claims are cold-created, `docs/findings/P4.2-followup.md`) |
 | P4.3 | Node agent: ingress delivery | P3.G | done (D26–D27 decided; open-streams gauge follow-up) |
