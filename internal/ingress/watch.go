@@ -16,7 +16,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
-	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/ingresspolicy"
+	"github.com/samueltorres/boxe/internal/policyschema"
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
 )
 
@@ -44,13 +44,20 @@ type Cluster interface {
 	NodeAddress(name string) (netip.Addr, bool)
 }
 
-// Policies is the IngressPolicy cache.
+// Policies is the IngressPolicy cache, under the CRD skew guard (P5.7).
 type Policies interface {
-	// PoliciesReady is nil when the cache is synced and its watch is not
-	// failing.
+	// PoliciesReady is nil when policies can be decided from the cache: it
+	// is synced from a LIST the gate trusted, its watch was opened under the
+	// IngressPolicy CRD's current generation and is not failing, and the
+	// schema sentinel in it is intact. An error that is
+	// policyschema.ErrUntrusted says the cache is not shown to be decoded
+	// under the current schema (ingress_policy_untrusted); any other says it
+	// cannot be read (policy_unknown).
 	PoliciesReady() error
-	// Policies returns every IngressPolicy in namespace.
-	Policies(namespace string) []*v1alpha1.IngressPolicy
+	// Policies returns every IngressPolicy in namespace but the schema
+	// sentinel, or PoliciesReady's error: nothing is ever decided from an
+	// untrusted cache.
+	Policies(namespace string) ([]*v1alpha1.IngressPolicy, error)
 }
 
 // SandboxGVR is agent-sandbox's Sandbox.
@@ -123,15 +130,24 @@ func reporting(list func(context.Context, metav1.ListOptions) (runtime.Object, e
 // the watch delivery latency while healthy; a failing list or watch makes
 // its cache unready at once and every decision depending on it is refused
 // until a call succeeds again.
+//
+// IngressPolicies are watched under the CRD skew guard, as boxe-egress
+// watches EgressPolicies (D25, D80; policyschema.Watch, the one copy of
+// that logic): the IngressPolicy CRD by name, a new IngressPolicy watch on
+// every change of its generation, every LIST through the gate (one unpaged
+// response holding an intact IngressPolicy schema sentinel) and the cached
+// sentinel held intact. Until all of that holds, no IngressPolicy is read.
 type Watcher struct {
 	TrustDomain string
 	Log         *slog.Logger
 
-	pods, sandboxes, nodes, policies cache.SharedIndexInformer
-	podH, sbxH, nodeH, polH          *health
+	pods, sandboxes, nodes cache.SharedIndexInformer
+	podH, sbxH, nodeH      *health
+	pol                    *policyschema.Watch
 
-	mu   sync.Mutex
-	memo map[types.UID]convertedPolicy
+	mu        sync.Mutex
+	memo      map[types.UID]convertedPolicy
+	memoCache *policyschema.Cache
 }
 
 type convertedPolicy struct {
@@ -149,14 +165,10 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger) (*Watche
 	if err != nil {
 		return nil, err
 	}
-	dc, err := dynamic.NewForConfig(cfg)
-	if err != nil {
-		return nil, err
-	}
 	w := &Watcher{
 		TrustDomain: trustDomain, Log: log,
 		podH: &health{name: "Pod", log: log}, sbxH: &health{name: "Sandbox", log: log},
-		nodeH: &health{name: "Node", log: log}, polH: &health{name: "IngressPolicy", log: log},
+		nodeH: &health{name: "Node", log: log},
 	}
 	nsIdx := cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}
 	w.pods = cache.NewSharedIndexInformer(reporting(
@@ -199,14 +211,15 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger) (*Watche
 		return nil, err
 	}
 	// IngressPolicies unstructured, so that a field this build does not know
-	// is seen (and the policy refused) rather than dropped.
-	w.policies = cache.NewSharedIndexInformer(reporting(
-		func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
-			return dc.Resource(PolicyGVR).Namespace(metav1.NamespaceAll).List(ctx, o)
-		},
-		func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
-			return dc.Resource(PolicyGVR).Namespace(metav1.NamespaceAll).Watch(ctx, o)
-		}, w.polH), &unstructured.Unstructured{}, 0, nsIdx)
+	// is seen (and the policy refused) rather than dropped; the CRD by name,
+	// so RBAC grants it by resourceName.
+	crdLW, policyLW, err := policyschema.ClientListWatches(cfg, PolicyGVR, v1alpha1.IngressPolicyCRDName)
+	if err != nil {
+		return nil, err
+	}
+	if err := w.watchPolicies(crdLW, policyLW); err != nil {
+		return nil, err
+	}
 	for _, x := range w.all() {
 		h := x.h
 		if err := x.inf.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *cache.Reflector, err error) {
@@ -219,6 +232,20 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger) (*Watche
 	return w, nil
 }
 
+// watchPolicies sets the IngressPolicy side from these list-watches, under
+// the CRD skew guard.
+func (w *Watcher) watchPolicies(crdLW, policyLW cache.ListerWatcherWithContext) error {
+	pol, err := policyschema.NewWatch(policyschema.WatchConfig{
+		Schema: policyschema.Ingress, CRDName: v1alpha1.IngressPolicyCRDName, CRD: crdLW, Policies: policyLW,
+		Indexers: cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}, Log: w.Log,
+	})
+	if err != nil {
+		return err
+	}
+	w.pol = pol
+	return nil
+}
+
 func (w *Watcher) all() []struct {
 	inf cache.SharedIndexInformer
 	h   *health
@@ -226,12 +253,13 @@ func (w *Watcher) all() []struct {
 	return []struct {
 		inf cache.SharedIndexInformer
 		h   *health
-	}{{w.pods, w.podH}, {w.sandboxes, w.sbxH}, {w.nodes, w.nodeH}, {w.policies, w.polH}}
+	}{{w.pods, w.podH}, {w.sandboxes, w.sbxH}, {w.nodes, w.nodeH}}
 }
 
 // Run starts the informers; each cache reports synced once its first list
-// is in.
+// is in. The IngressPolicy watch opens once the CRD has been seen.
 func (w *Watcher) Run(ctx context.Context) {
+	w.pol.Run(ctx)
 	for _, x := range w.all() {
 		inf, h := x.inf, x.h
 		go inf.RunWithContext(ctx)
@@ -277,7 +305,10 @@ func (w *Watcher) Ready() error {
 }
 
 // PoliciesReady implements Policies.
-func (w *Watcher) PoliciesReady() error { return w.polH.ready() }
+func (w *Watcher) PoliciesReady() error {
+	_, err := w.pol.Trusted()
+	return err
+}
 
 // Pod implements Cluster.
 func (w *Watcher) Pod(namespace, name string) *corev1.Pod {
@@ -361,20 +392,32 @@ func InternalIP(n *corev1.Node) (netip.Addr, bool) {
 // build's IngressPolicy (an unknown field, a wrong type) is replaced by one
 // that fails validation and whose selector cannot be parsed, so it allows
 // nothing and makes its namespace's denials PolicyInvalid.
-func (w *Watcher) Policies(namespace string) []*v1alpha1.IngressPolicy {
-	objs, err := w.policies.GetIndexer().ByIndex(cache.NamespaceIndex, namespace)
+//
+// The schema sentinel is never a policy, whatever it selects. Conversions
+// are memoised per object version within one IngressPolicy watch: a new
+// watch (a CRD change) may serve the same version decoded under another
+// schema, so it starts a new memo.
+func (w *Watcher) Policies(namespace string) ([]*v1alpha1.IngressPolicy, error) {
+	c, err := w.pol.Trusted()
 	if err != nil {
-		return nil
+		return nil, err
+	}
+	objs, err := c.Indexer().ByIndex(cache.NamespaceIndex, namespace)
+	if err != nil {
+		return nil, err
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.memo == nil {
-		w.memo = map[types.UID]convertedPolicy{}
+	if w.memo == nil || w.memoCache != c {
+		w.memo, w.memoCache = map[types.UID]convertedPolicy{}, c
 	}
 	out := make([]*v1alpha1.IngressPolicy, 0, len(objs))
 	for _, o := range objs {
 		u, ok := o.(*unstructured.Unstructured)
 		if !ok {
+			return nil, fmt.Errorf("unexpected %T in the IngressPolicy cache", o)
+		}
+		if policyschema.Ingress.IsSentinel(u.GetNamespace(), u.GetName()) {
 			continue
 		}
 		if c, ok := w.memo[u.GetUID()]; ok && c.rv == u.GetResourceVersion() {
@@ -388,7 +431,7 @@ func (w *Watcher) Policies(namespace string) []*v1alpha1.IngressPolicy {
 		w.memo[u.GetUID()] = convertedPolicy{rv: u.GetResourceVersion(), p: p}
 		out = append(out, p)
 	}
-	return out
+	return out, nil
 }
 
 // ConvertPolicy converts strictly (unknown fields are an error); a policy

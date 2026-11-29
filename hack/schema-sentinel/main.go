@@ -38,8 +38,9 @@ const ingressHeader = `# The IngressPolicy schema sentinel (P5.6, D81 applied to
 # stripped schema prunes them from it in the same response as from every
 # policy. boxe-controller writes IngressPolicy status only from a LIST whose
 # sentinel is intact, and writes none while it is missing or pruned: a status
-# write stores the whole policy as the API server decodes it. Never delete
-# it. The Ingress Gateway does not read it.
+# write stores the whole policy as the API server decodes it. boxe-ingress
+# decides only from such a LIST (P5.7), and refuses every request while it is
+# missing or pruned. Never delete it.
 `
 
 func main() {

@@ -112,3 +112,19 @@ func TestCheckList(t *testing.T) {
 		t.Errorf("not a list: %v", err)
 	}
 }
+
+// TestErrUntrusted: both sentinel errors, wrapped or not, are ErrUntrusted
+// and stay distinct from each other; a plain error is not.
+func TestErrUntrusted(t *testing.T) {
+	for _, err := range []error{ErrSentinel, ErrIngressSentinel, CheckSentinel(nil), Ingress.CheckSentinel(nil)} {
+		if !errors.Is(err, ErrUntrusted) {
+			t.Errorf("%v is not ErrUntrusted", err)
+		}
+	}
+	if errors.Is(ErrSentinel, ErrIngressSentinel) || errors.Is(Ingress.CheckSentinel(nil), ErrSentinel) {
+		t.Error("the two sentinel errors are not distinct")
+	}
+	if errors.Is(errors.New("IngressPolicy cache not synced"), ErrUntrusted) {
+		t.Error("a plain error is ErrUntrusted")
+	}
+}

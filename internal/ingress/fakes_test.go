@@ -122,14 +122,17 @@ type fakePolicies struct {
 }
 
 func (f *fakePolicies) PoliciesReady() error { return f.ready }
-func (f *fakePolicies) Policies(ns string) []*v1alpha1.IngressPolicy {
+func (f *fakePolicies) Policies(ns string) ([]*v1alpha1.IngressPolicy, error) {
+	if f.ready != nil {
+		return nil, f.ready
+	}
 	var out []*v1alpha1.IngressPolicy
 	for _, p := range f.list {
 		if p.Namespace == ns {
 			out = append(out, p)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // syncBuffer collects event lines.

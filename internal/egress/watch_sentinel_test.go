@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/cache"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/policy"
@@ -145,21 +146,33 @@ func newSentinelTestWatcher(t *testing.T, lw *fakePolicyLW) *Watcher {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.policyLW = lw
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	if err := w.crd.GetStore().Add(&metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{
-		Name: v1alpha1.EgressPolicyCRDName, Generation: 1,
+	crd := &metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{
+		Name: v1alpha1.EgressPolicyCRDName, Generation: 1, ResourceVersion: "1",
 		Annotations: map[string]string{v1alpha1.SchemaRevisionAnnotation: strconv.Itoa(v1alpha1.SchemaRevision)},
-	}}); err != nil {
+	}}
+	if err := w.watchPolicies(staticCRDLW(crd), lw); err != nil {
 		t.Fatal(err)
 	}
-	w.crdH.synced.Store(true)
-	w.pmu.Lock()
-	w.ctx = ctx
-	w.pmu.Unlock()
-	w.crdChanged()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	w.pol.Run(ctx)
 	return w
+}
+
+// staticCRDLW serves one CRD, metadata only, and a watch that delivers
+// nothing.
+func staticCRDLW(crd *metav1.PartialObjectMetadata) cache.ListerWatcherWithContext {
+	return &cache.ListWatch{
+		ListWithContextFunc: func(context.Context, metav1.ListOptions) (runtime.Object, error) {
+			return &metav1.PartialObjectMetadataList{ListMeta: metav1.ListMeta{ResourceVersion: "1"}, Items: []metav1.PartialObjectMetadata{*crd.DeepCopy()}}, nil
+		},
+		WatchFuncWithContext: func(_ context.Context, o metav1.ListOptions) (watch.Interface, error) {
+			if o.SendInitialEvents != nil && *o.SendInitialEvents {
+				return nil, fmt.Errorf("WatchList not supported")
+			}
+			return watch.NewFake(), nil
+		},
+	}
 }
 
 // routeMiss decides a request no route allows, on the https host.

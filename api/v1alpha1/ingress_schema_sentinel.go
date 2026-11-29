@@ -31,7 +31,7 @@ import (
 // selects no Sandbox. Its sandboxes selector matches no Sandbox either. The
 // install manifests create it (deploy/boxe/ingress-schema-sentinel.yaml,
 // written from IngressSchemaSentinel by `make generate`). The Ingress
-// Gateway does not read it (yet).
+// Gateway decides only from a LIST holding it intact (P5.7).
 const (
 	IngressSchemaSentinelNamespace = SchemaSentinelNamespace
 	IngressSchemaSentinelName      = SchemaSentinelName
@@ -90,7 +90,7 @@ func IngressSchemaSentinel() *IngressPolicy {
 			Labels: map[string]string{"app.kubernetes.io/part-of": "boxe", "app.kubernetes.io/component": "schema-sentinel"},
 			Annotations: map[string]string{
 				"boxe.samueltorres.github.io/description": "boxe's IngressPolicy schema sentinel (P5.6), not a policy: it selects no Sandbox. " +
-					"boxe-controller writes no IngressPolicy status while it is missing or pruned. Do not edit or delete it.",
+					"While it is missing or pruned boxe-ingress refuses every request and boxe-controller writes no IngressPolicy status. Do not edit or delete it.",
 			},
 		},
 		Spec: IngressPolicySpec{

@@ -18,7 +18,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
-	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
@@ -130,37 +129,16 @@ type Watcher struct {
 	// domain and audience, P4.6); the zero value is policy.DefaultInstall.
 	Install policy.Install
 
-	pods, sandboxes, crd cache.SharedIndexInformer
-	podH, sbxH, crdH     *health
-	onChange             func()
-	// policyLW lists and watches EgressPolicies, unstructured, in all
-	// namespaces.
-	policyLW cache.ListerWatcherWithContext
-
-	pmu   sync.Mutex
-	ctx   context.Context
-	polW  *policyWatch
-	nPolW int
+	pods, sandboxes cache.SharedIndexInformer
+	podH, sbxH      *health
+	onChange        func()
+	// pol is the EgressPolicy CRD and the EgressPolicy watch under the CRD
+	// skew guard (policyschema.Watch).
+	pol *policyschema.Watch
 
 	mu   sync.Mutex
 	memo map[string]*policy.Policy
 	gen  uint64 // bumped with every change, which clears memo
-}
-
-// policyWatch is the EgressPolicy watch opened for one generation of the CRD.
-type policyWatch struct {
-	inf    cache.SharedIndexInformer
-	h      *health
-	crdGen int64
-	cancel context.CancelFunc
-	// rejected is the last LIST the gate refused, until a LIST is trusted:
-	// for boxe-controller's report only (PolicyState), never decided from.
-	rejected atomic.Pointer[rejectedList]
-}
-
-type rejectedList struct {
-	items []unstructured.Unstructured
-	err   error
 }
 
 // NewWatcher builds the informers. onChange is called (from informer
@@ -170,16 +148,9 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, onChange
 	if err != nil {
 		return nil, err
 	}
-	// EgressPolicies are watched unstructured, so that fields this build
-	// does not know are seen (decodePolicy) rather than dropped.
-	dc, err := dynamic.NewForConfig(cfg)
-	if err != nil {
-		return nil, err
-	}
 	w := &Watcher{
 		TrustDomain: trustDomain, Log: log, onChange: onChange,
 		podH: &health{name: "Pod", log: log}, sbxH: &health{name: "Sandbox", log: log},
-		crdH: &health{name: "EgressPolicy CRD", log: log},
 	}
 	metaLW := func(gvr schema.GroupVersionResource) cache.ListerWatcherWithContext {
 		return &cache.ListWatch{
@@ -201,41 +172,36 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, onChange
 			return []string{string(m.UID)}, nil
 		}})
 	w.sandboxes = cache.NewSharedIndexInformer(reportingListWatch(metaLW(SandboxGVR), w.sbxH), &metav1.PartialObjectMetadata{}, 0, nsIdx)
-	w.policyLW = &cache.ListWatch{
-		ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
-			return dc.Resource(policyGVR).Namespace(metav1.NamespaceAll).List(ctx, o)
-		},
-		WatchFuncWithContext: func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
-			return dc.Resource(policyGVR).Namespace(metav1.NamespaceAll).Watch(ctx, o)
-		},
+	// EgressPolicies are watched unstructured, so that fields this build
+	// does not know are seen (decodePolicy) rather than dropped; the CRD by
+	// name, so RBAC grants it by resourceName.
+	crdLW, policyLW, err := policyschema.ClientListWatches(cfg, policyGVR, v1alpha1.EgressPolicyCRDName)
+	if err != nil {
+		return nil, err
 	}
-	// The one EgressPolicy CRD, metadata only, for its schema revision. The
-	// field selector makes list and watch name it, so RBAC grants them by
-	// resourceName.
-	crdName := func(o *metav1.ListOptions) { o.FieldSelector = "metadata.name=" + v1alpha1.EgressPolicyCRDName }
-	w.crd = cache.NewSharedIndexInformer(reportingListWatch(&cache.ListWatch{
-		ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
-			crdName(&o)
-			return mc.Resource(crdGVR).List(ctx, o)
-		},
-		WatchFuncWithContext: func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
-			crdName(&o)
-			return mc.Resource(crdGVR).Watch(ctx, o)
-		},
-	}, w.crdH), &metav1.PartialObjectMetadata{}, 0, cache.Indexers{})
+	if err := w.watchPolicies(crdLW, policyLW); err != nil {
+		return nil, err
+	}
 	for _, x := range w.informers() {
 		if err := w.handle(x.inf, x.h); err != nil {
 			return nil, err
 		}
 	}
-	if _, err := w.crd.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    func(any) { w.crdChanged() },
-		UpdateFunc: func(any, any) { w.crdChanged() },
-		DeleteFunc: func(any) { w.crdChanged() },
-	}); err != nil {
-		return nil, err
-	}
 	return w, nil
+}
+
+// watchPolicies sets the EgressPolicy side: the CRD and the policies, from
+// these list-watches, under the CRD skew guard.
+func (w *Watcher) watchPolicies(crdLW, policyLW cache.ListerWatcherWithContext) error {
+	pol, err := policyschema.NewWatch(policyschema.WatchConfig{
+		Schema: policyschema.Egress, CRDName: v1alpha1.EgressPolicyCRDName, CRD: crdLW, Policies: policyLW,
+		Indexers: cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}, Log: w.Log, OnChange: w.changed,
+	})
+	if err != nil {
+		return err
+	}
+	w.pol = pol
+	return nil
 }
 
 // handle wires an informer's errors to h and its changes to changed.
@@ -261,99 +227,7 @@ func (w *Watcher) informers() []struct {
 	return []struct {
 		inf cache.SharedIndexInformer
 		h   *health
-	}{{w.pods, w.podH}, {w.sandboxes, w.sbxH}, {w.crd, w.crdH}}
-}
-
-// crdMeta is the EgressPolicy CRD as last watched, or nil when it does not
-// exist.
-func (w *Watcher) crdMeta() (*metav1.ObjectMeta, error) {
-	obj, ok, err := w.crd.GetStore().GetByKey(v1alpha1.EgressPolicyCRDName)
-	if err != nil || !ok {
-		return nil, err
-	}
-	return metaOf(obj)
-}
-
-// crdChanged opens a new EgressPolicy watch when the CRD's generation
-// differs from the one the current watch was opened under.
-func (w *Watcher) crdChanged() {
-	crd, err := w.crdMeta()
-	if err != nil || crd == nil {
-		return
-	}
-	w.pmu.Lock()
-	defer w.pmu.Unlock()
-	if w.ctx == nil || (w.polW != nil && w.polW.crdGen == crd.Generation) {
-		return
-	}
-	if w.polW != nil {
-		w.polW.cancel()
-		w.Log.Info("EgressPolicy CRD changed; re-opening the EgressPolicy watch", "generation", crd.Generation)
-	}
-	w.nPolW++
-	pw := &policyWatch{crdGen: crd.Generation}
-	pw.h = &health{name: fmt.Sprintf("EgressPolicy (CRD generation %d)", crd.Generation), log: w.Log}
-	h := pw.h
-	inf := w.newPolicyInformer(pw)
-	if err := w.handle(inf, h); err != nil {
-		w.Log.Error("EgressPolicy watch not opened", "err", err)
-		w.polW = nil
-		return
-	}
-	ctx, cancel := context.WithCancel(w.ctx)
-	pw.inf, pw.cancel = inf, cancel
-	w.polW = pw
-	go inf.RunWithContext(ctx)
-	go func() {
-		if cache.WaitForCacheSync(ctx.Done(), inf.HasSynced) {
-			h.synced.Store(true)
-			w.Log.Info("cache synced", "cache", h.name)
-			w.changed()
-		}
-	}()
-	go w.changed()
-}
-
-// newPolicyInformer is the EgressPolicy informer of pw, its LISTs gated
-// (policyschema.ListWatch): a refused LIST is a list error, which marks pw.h
-// failing until a LIST is trusted. WatchList stays off for it.
-func (w *Watcher) newPolicyInformer(pw *policyWatch) cache.SharedIndexInformer {
-	gated := policyschema.ListWatch(w.policyLW,
-		func(l *unstructured.UnstructuredList, err error) {
-			rj := &rejectedList{err: err}
-			if l != nil {
-				rj.items = l.Items
-			}
-			pw.rejected.Store(rj)
-			w.changed()
-		},
-		func() { pw.rejected.Store(nil) })
-	lw := cache.ToListWatcherWithWatchListSemantics(reportingListWatch(gated, pw.h), gated)
-	return cache.NewSharedIndexInformer(lw, &unstructured.Unstructured{}, 0,
-		cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
-}
-
-// cachedSentinel checks the schema sentinel as pw's cache holds it now: a
-// delete or a pruned watch event after a trusted LIST.
-func (pw *policyWatch) cachedSentinel() error {
-	obj, ok, err := pw.inf.GetStore().GetByKey(v1alpha1.SchemaSentinelNamespace + "/" + v1alpha1.SchemaSentinelName)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return policyschema.CheckSentinel(nil)
-	}
-	u, isU := obj.(*unstructured.Unstructured)
-	if !isU {
-		return fmt.Errorf("%w: unexpected %T in the EgressPolicy cache", policyschema.ErrSentinel, obj)
-	}
-	return policyschema.CheckSentinel(u)
-}
-
-func (w *Watcher) policyWatch() *policyWatch {
-	w.pmu.Lock()
-	defer w.pmu.Unlock()
-	return w.polW
+	}{{w.pods, w.podH}, {w.sandboxes, w.sbxH}}
 }
 
 func (w *Watcher) changed() {
@@ -369,9 +243,7 @@ func (w *Watcher) changed() {
 // Run starts the informers and marks each synced once it is. The
 // EgressPolicy watch starts once the CRD has been seen.
 func (w *Watcher) Run(ctx context.Context) {
-	w.pmu.Lock()
-	w.ctx = ctx
-	w.pmu.Unlock()
+	w.pol.Run(ctx)
 	for _, x := range w.informers() {
 		go x.inf.RunWithContext(ctx)
 		go func() {
@@ -397,32 +269,16 @@ func (w *Watcher) PoliciesReady() error {
 	return err
 }
 
-// readyPolicyWatch is the EgressPolicy watch, if policies can be decided.
-func (w *Watcher) readyPolicyWatch() (*policyWatch, error) {
-	if err := w.crdH.ready(); err != nil {
-		return nil, err
-	}
-	crd, err := w.crdMeta()
+// readyPolicyWatch is the EgressPolicy cache, if policies can be decided.
+func (w *Watcher) readyPolicyWatch() (*policyschema.Cache, error) {
+	crd, err := w.pol.CRD()
 	if err != nil {
 		return nil, err
 	}
 	if err := checkSchemaRevision(crd); err != nil {
 		return nil, err
 	}
-	pw := w.policyWatch()
-	switch {
-	case pw == nil:
-		return nil, errors.New("EgressPolicy watch not open")
-	case pw.crdGen != crd.Generation:
-		return nil, fmt.Errorf("EgressPolicy watch opened under CRD generation %d, CRD is at %d", pw.crdGen, crd.Generation)
-	}
-	if err := pw.h.ready(); err != nil {
-		return nil, err
-	}
-	if err := pw.cachedSentinel(); err != nil {
-		return nil, err
-	}
-	return pw, nil
+	return w.pol.Trusted()
 }
 
 // Sandbox implements Cluster.
@@ -492,7 +348,7 @@ func (w *Watcher) Policy(namespace string, labels map[string]string) (*policy.Po
 	// computed from the older cache, memoised.
 	gen := w.gen
 	w.mu.Unlock()
-	objs, err := pw.inf.GetIndexer().ByIndex(cache.NamespaceIndex, namespace)
+	objs, err := pw.Indexer().ByIndex(cache.NamespaceIndex, namespace)
 	if err != nil {
 		return nil, errors.Join(ErrPolicyUnknown, err)
 	}

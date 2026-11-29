@@ -59,14 +59,15 @@ sandbox-base-image:
 	@eval "$$(hack/env.sh)"; docker build -q --platform linux/$(ARCH) -t boxe/sandbox-base:dev images/sandbox-base >/dev/null && \
 	  kind load docker-image boxe/sandbox-base:dev --name boxe >/dev/null && echo "image boxe/sandbox-base:dev loaded"
 
-# Install order (D80): the CRDs, then the schema sentinel, then the rest.
-# boxe-egress denies all egress until the sentinel is listed intact.
-SENTINEL := deploy/boxe/schema-sentinel.yaml
+# Install order (D80, P5.7): the CRDs, then the schema sentinels, then the
+# rest. boxe-egress denies all egress, and boxe-ingress refuses all ingress,
+# until its sentinel is listed intact.
+SENTINEL := deploy/boxe/schema-sentinel.yaml deploy/boxe/ingress-schema-sentinel.yaml
 deploy:
 	kubectl --context $(CTX) apply -f deploy/boxe/namespace.yaml
 	kubectl --context $(CTX) apply --server-side -f deploy/crd/
 	kubectl --context $(CTX) wait --for=condition=Established crd --all --timeout=60s
-	kubectl --context $(CTX) apply -f $(SENTINEL)
+	kubectl --context $(CTX) apply $(addprefix -f ,$(SENTINEL))
 	kubectl --context $(CTX) apply -f deploy/boxe/
 	kubectl --context $(CTX) -n boxe-system rollout restart daemonset,deployment >/dev/null 2>&1 || true
 
@@ -89,7 +90,7 @@ gate: images sandbox-base-image
 	# immutable. The Jobs are idempotent: they never overwrite an existing CA.
 	kubectl --context $(CTX) apply --server-side --force-conflicts -f deploy/crd/
 	kubectl --context $(CTX) wait --for=condition=Established crd --all --timeout=60s
-	kubectl --context $(CTX) apply -f $(SENTINEL)
+	kubectl --context $(CTX) apply $(addprefix -f ,$(SENTINEL))
 	kubectl --context $(CTX) -n boxe-system delete job boxe-podcert-init boxe-identity-init boxe-egress-init boxe-ingress-init --ignore-not-found --wait=true
 	kubectl --context $(CTX) apply -f deploy/boxe/
 	CTX=$(CTX) hack/prune-netpol.sh
