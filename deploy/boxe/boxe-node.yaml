@@ -185,9 +185,11 @@ spec:
         # The install's ingress settings, equal to boxe-egress's (P4.6): the
         # DNS relay answers an ingress hostname only where a sandboxToken
         # rule covers it.
-        - -ingress-domain=sandboxes.internal
-        - -ingress-audience=boxe-ingress
+        - -ingress-domain=$(BOXE_INGRESS_DOMAIN)
+        - -ingress-audience=$(BOXE_INGRESS_AUDIENCE)
         - -metrics-listen=:9465
+        # The install's trust domain (deploy/boxe/namespace.yaml, P5.6).
+        - -trust-domain=$(BOXE_TRUST_DOMAIN)
         # /metrics on the node's address: boxe_decisions_total and the event
         # counters of the DNS relay (docs/contracts/decision-event.md).
         # Sandboxes cannot reach it: their TCP goes to their Tunnel.
@@ -195,6 +197,9 @@ spec:
         - {name: metrics, containerPort: 9465}
         - {name: ingress-deliv, containerPort: 9444}
         env:
+        - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
+        - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
+        - {name: BOXE_INGRESS_AUDIENCE, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressAudience}}}
         - name: NODE_NAME
           valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
         - name: POD_NAME

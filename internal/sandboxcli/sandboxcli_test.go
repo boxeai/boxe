@@ -255,8 +255,8 @@ func TestWarnCertificateNotIssued(t *testing.T) {
 			if !hasWarning(s, want) {
 				t.Fatalf("warnings %v, want %q", s.Warnings, want)
 			}
-			if name != "expired" && !strings.Contains(s.SPIFFEID, unknownTrustDomain) {
-				t.Errorf("SPIFFE ID %s taken from a record that is not valid", s.SPIFFEID)
+			if want := "spiffe://" + testTD + "/ns/" + testNS + "/sandbox/" + testClaim; s.SPIFFEID != want {
+				t.Errorf("SPIFFE ID %s, want the expected %s", s.SPIFFEID, want)
 			}
 		})
 	}
@@ -494,9 +494,6 @@ func TestList(t *testing.T) {
 
 // The hostnames and the domain check are the Ingress Gateway's own.
 func TestIngressDefaults(t *testing.T) {
-	if defaultIngressDomain != ingress.DefaultDomain {
-		t.Fatalf("default domain %q, gateway's %q", defaultIngressDomain, ingress.DefaultDomain)
-	}
 	h := ingress.Host{Port: 8080, Name: "alice-coding", Namespace: "research"}
 	if got := hostname(8080, "alice-coding", "research", "x.example"); got != h.String("x.example") {
 		t.Fatalf("hostname %q, gateway's %q", got, h.String("x.example"))

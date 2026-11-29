@@ -114,13 +114,15 @@ func envoyBootstrap(t *testing.T, manifest string) map[string]any {
 
 // TestInstallIngressSettings (D65): the ingress domain and audience are one
 // install setting, so every component that reads them is given the same
-// values: boxe-ingress's --ingress-domain and --token-audience.
+// values. Since P5.6 that is the published ConfigMap boxe-install, through
+// the same environment variables (internal/installsettings holds every
+// manifest to it; TestInstallSettingsSourced).
 func TestInstallIngressSettings(t *testing.T) {
 	ing := containerArgs(t, "boxe-ingress.yaml", "extproc")
 	domain, ok1 := flagValue(ing, "--ingress-domain")
 	audience, ok2 := flagValue(ing, "--token-audience")
-	if !ok1 || !ok2 || domain != policy.DefaultIngressDomain || audience != policy.DefaultIngressAudience {
-		t.Fatalf("boxe-ingress: domain %q audience %q", domain, audience)
+	if !ok1 || !ok2 || domain != "$(BOXE_INGRESS_DOMAIN)" || audience != "$(BOXE_INGRESS_AUDIENCE)" {
+		t.Fatalf("boxe-ingress: domain %q audience %q, want them from boxe-install", domain, audience)
 	}
 	for _, c := range []struct{ manifest, container, prefix string }{
 		{"boxe-egress.yaml", "extproc", "--"},

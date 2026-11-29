@@ -31,10 +31,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-// defaultIngressDomain is ingress.DefaultDomain (TestIngressDefaults keeps
-// them equal without boxectl linking the gateway).
-const defaultIngressDomain = "sandboxes.internal"
-
 // validateDomain is ingress.ValidateDomain.
 func validateDomain(d string) error {
 	if errs := validation.IsDNS1123Subdomain(d); len(errs) > 0 {
@@ -68,6 +64,10 @@ Usage:
 Every command takes --kubeconfig, --context and -n (client-go's usual rules
 otherwise: $KUBECONFIG, ~/.kube/config, the context's namespace). create,
 get, list and templates take -o text|json and --ingress-domain.
+
+The trust domain and the ingress domain come from the install's published
+settings (ConfigMap boxe-system/boxe-install, readable by any authenticated
+user); --ingress-domain overrides the ingress domain.
 
 A Sandbox's labels and policies come from its template; no flag sets them.
 
@@ -190,14 +190,13 @@ func newFlags(env Env, name, synopsis string) *flags {
 
 // withOutput adds -o and --ingress-domain.
 func (f *flags) withOutput() *flags {
-	o, d := "text", defaultIngressDomain
+	o, d := "text", ""
 	f.output, f.ingressDomain = &o, &d
 	f.fs.StringVar(f.output, "o", "text", "output `format`: text or json.")
 	f.fs.StringVar(f.output, "output", "text", "output `format`, as -o.")
-	// DECISION(P5.5): the ingress domain is not published anywhere a
-	// client can read it, so hostnames are formed under --ingress-domain,
-	// whose default is boxe-ingress's own default.
-	f.fs.StringVar(f.ingressDomain, "ingress-domain", defaultIngressDomain, "ingress `domain` the hostnames are under (as boxe-ingress's --ingress-domain).")
+	// P5.6: the ingress domain is published (boxe-system/boxe-install);
+	// the flag only overrides it.
+	f.fs.StringVar(f.ingressDomain, "ingress-domain", "", "ingress `domain` the hostnames are under, overriding the install's published one (boxe-system/boxe-install).")
 	return f
 }
 
@@ -232,7 +231,7 @@ func (f *flags) parse(args []string) (positional, after []string, err error) {
 	if f.output != nil && *f.output != "text" && *f.output != "json" {
 		return nil, nil, errUsage{fmt.Sprintf("-o %q: the output format is text or json", *f.output)}
 	}
-	if f.ingressDomain != nil {
+	if f.ingressDomain != nil && *f.ingressDomain != "" {
 		if err := validateDomain(*f.ingressDomain); err != nil {
 			return nil, nil, errUsage{"--ingress-domain: " + err.Error()}
 		}

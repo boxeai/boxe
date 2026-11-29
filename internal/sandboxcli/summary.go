@@ -41,8 +41,8 @@ type Summary struct {
 	PodPhase string `json:"podPhase,omitempty"`
 
 	// SPIFFEID is the one in boxe-node's certificate record when there is
-	// one, else the expected one with the trust domain left as
-	// <trust-domain> (boxectl does not know the install's trust domain).
+	// one, else the expected one under the install's published trust domain
+	// (<trust-domain> when the settings cannot be read).
 	SPIFFEID    string      `json:"spiffeID"`
 	Certificate Certificate `json:"certificate"`
 
@@ -129,8 +129,6 @@ type templateInfo struct {
 	Ports  []int32
 }
 
-const unknownTrustDomain = "<trust-domain>"
-
 // Warning texts. Tests match on these prefixes.
 const (
 	warnNotBound          = "the claim is not bound to a Sandbox yet"
@@ -150,9 +148,10 @@ const (
 	warnPodNotActive      = "pod %s is not running (phase %s)"
 )
 
-// Summarize builds the summary. ingressDomain names the hostnames; now
-// decides whether the recorded certificate has expired.
-func Summarize(o observed, ingressDomain string, now time.Time) Summary {
+// Summarize builds the summary. st names the trust domain and the
+// hostnames' domain; now decides whether the recorded certificate has
+// expired.
+func Summarize(o observed, st site, now time.Time) Summary {
 	s := Summary{
 		Name: o.claim.Name, Namespace: o.claim.Namespace, WarmPool: o.claim.WarmPool, Template: o.claim.Template,
 		Creator: o.claim.Creator, Sandbox: o.claim.SandboxName, Labels: map[string]string{},
@@ -162,13 +161,15 @@ func Summarize(o observed, ingressDomain string, now time.Time) Summary {
 		s.Template = o.template.Name
 	}
 	warn := func(f string, a ...any) { s.Warnings = append(s.Warnings, fmt.Sprintf(f, a...)) }
+	s.Warnings = append(s.Warnings, st.Warnings...)
+	trustDomain := st.trustDomain()
 
 	// Binding: the one live pod in state Claimed for this claim.
 	var bound []sandboxbinding.Binding
 	var boundPods []*corev1.Pod
 	var other *sandboxbinding.Binding
 	for _, p := range o.pods {
-		b := sandboxbinding.Compute(p, o.sandboxes[sandboxbinding.SandboxName(p)], unknownTrustDomain)
+		b := sandboxbinding.Compute(p, o.sandboxes[sandboxbinding.SandboxName(p)], trustDomain)
 		if b.State == sandboxbinding.Claimed && b.ClaimName == o.claim.Name && string(b.ClaimUID) == o.claim.UID {
 			if b.Active {
 				bound = append(bound, b)
@@ -180,7 +181,8 @@ func Summarize(o observed, ingressDomain string, now time.Time) Summary {
 			other = &b
 		}
 	}
-	s.SPIFFEID = "spiffe://" + unknownTrustDomain + "/ns/" + o.claim.Namespace + "/sandbox/" + o.claim.Name
+	expected := "spiffe://" + trustDomain + "/ns/" + o.claim.Namespace + "/sandbox/" + o.claim.Name
+	s.SPIFFEID = expected
 	var pod *corev1.Pod
 	switch {
 	case len(bound) == 1:
@@ -227,8 +229,9 @@ func Summarize(o observed, ingressDomain string, now time.Time) Summary {
 			s.Certificate.Serial, s.Certificate.NotAfter, s.Certificate.At = rec.Serial, &na, &at
 			wantSuffix := "/ns/" + o.claim.Namespace + "/sandbox/" + o.claim.Name
 			switch {
-			case !strings.HasPrefix(rec.SPIFFEID, "spiffe://") || !strings.HasSuffix(rec.SPIFFEID, wantSuffix) ||
-				strings.Contains(strings.TrimSuffix(strings.TrimPrefix(rec.SPIFFEID, "spiffe://"), wantSuffix), "/"):
+			case st.TrustDomain != "" && rec.SPIFFEID != expected,
+				!strings.HasPrefix(rec.SPIFFEID, "spiffe://") || !strings.HasSuffix(rec.SPIFFEID, wantSuffix) ||
+					strings.Contains(strings.TrimSuffix(strings.TrimPrefix(rec.SPIFFEID, "spiffe://"), wantSuffix), "/"):
 				warn(warnSPIFFEMismatch, rec.SPIFFEID)
 			case !now.Before(rec.NotAfter):
 				s.SPIFFEID = rec.SPIFFEID
@@ -294,7 +297,7 @@ func Summarize(o observed, ingressDomain string, now time.Time) Summary {
 		}
 	}
 	for _, port := range ports {
-		h := Hostname{Port: port, Host: hostname(port, o.claim.Name, o.claim.Namespace, ingressDomain), OpenedBy: opened[port]}
+		h := Hostname{Port: port, Host: hostname(port, o.claim.Name, o.claim.Namespace, st.ingressDomain()), OpenedBy: opened[port]}
 		if h.OpenedBy == nil {
 			h.OpenedBy = []string{}
 			if o.ingressErr == nil && len(s.IngressPolicies) > 0 {
@@ -334,14 +337,16 @@ func egressStatus(p *v1alpha1.EgressPolicy) PolicyStatus {
 	return ps
 }
 
-// ingressStatus reads the Accepted condition when one is written for the
-// policy's generation.
+// ingressStatus reads the Accepted condition boxe-controller writes (P5.6)
+// for the policy's current generation, Source "status". Only while there is
+// none for that generation (no status yet, or not yet for this generation)
+// does boxectl report the result of ingresspolicy.Validate, the check the
+// Ingress Gateway applies before using a policy, marked Source "computed".
 //
-// DECISION(P5.5): no component writes IngressPolicy status yet, although
-// its type documents an Accepted condition. Without one, boxectl reports
-// the result of ingresspolicy.Validate, the check the Ingress Gateway
-// applies before using a policy, marked Source "computed", so a refused
-// policy still warns and a good one does not warn on every Sandbox.
+// DECISION(P5.6): a written True is not shown when boxectl's own
+// validation refuses the policy: the refusal is shown, computed. That
+// allows less: a policy is never presented as open when this build would
+// refuse it.
 func ingressStatus(p *v1alpha1.IngressPolicy, invalid error) PolicyStatus {
 	ps := PolicyStatus{Name: p.Name, Source: "status"}
 	seen := map[int32]bool{}

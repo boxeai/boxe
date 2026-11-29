@@ -161,7 +161,8 @@ func boundPod(ctx context.Context, c *Clients, ns, name string) (*corev1.Pod, er
 	if err != nil {
 		return nil, claimErr(err, ns, name)
 	}
-	s := Summarize(o, defaultIngressDomain, time.Now())
+	// Only the binding is read here: no trust domain or hostnames needed.
+	s := Summarize(o, site{}, time.Now())
 	if !s.Bound {
 		return nil, fmt.Errorf("SandboxClaim %s/%s is not bound to a running Sandbox (state %s)", ns, name, s.State)
 	}

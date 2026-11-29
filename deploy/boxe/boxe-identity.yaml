@@ -186,11 +186,14 @@ spec:
       - name: server
         image: boxe/boxe-identity:dev
         imagePullPolicy: Never
+        # The install settings (deploy/boxe/namespace.yaml, P5.6).
+        env:
+        - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         args:
         - run
         - --namespace=boxe-system
         - --ca-secret=boxe-identity-ca
-        - --trust-domain=boxe.local
+        - --trust-domain=$(BOXE_TRUST_DOMAIN)
         - --listen=:9443
         - --health-listen=:8081
         - --token-key-secret=boxe-identity-token-keys
