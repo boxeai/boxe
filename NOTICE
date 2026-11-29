@@ -34,3 +34,6 @@ file keeps its original licence header and names its source.
   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
+
+- aws-c-auth SigV4 test suite (https://github.com/awslabs/aws-c-auth, tests/aws-signing-test-suite/v4 at commit f556deac), Apache License 2.0.
+  Unmodified test data in internal/sigv4/testdata/aws-sig-v4-test-suite/, with its LICENSE and NOTICE alongside.

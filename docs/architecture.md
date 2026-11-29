@@ -243,11 +243,13 @@ Per request:
 
 Because AWS itself checks the token's `sub` against the role's trust policy, a policy that names another Team's role gets nothing. CloudTrail shows the Sandbox as the session name.
 
+Region and service are read from the Guest's credential scope and checked against the hostname (standard, FIPS, dual-stack, S3 virtual-hosted and path-style, STS, VPC endpoints); a custom endpoint (S3-compatible store, simulator, private DNS) needs the rule to name the expected region and service, so `credential.awsSigV4` carries an optional endpoint scope. The signer is `internal/sigv4`, pure, checked against AWS's published test suite and against the Go, Python and JavaScript SDKs (P3.2).
+
 Body handling:
 
 | Request | What the gateway does |
 |---|---|
-| Carries `x-amz-content-sha256` with a hash or `UNSIGNED-PAYLOAD` (S3) | Re-signs from headers and streams the body |
+| Carries `x-amz-content-sha256` with a hash, `UNSIGNED-PAYLOAD` or `STREAMING-UNSIGNED-PAYLOAD-TRAILER` (S3; the JavaScript SDK sends a hash on every request) | Re-signs from headers and streams the body |
 | No hash header (most other services) | Buffers the body up to a size cap, hashes it, re-signs |
 | Chunk-signed streaming upload (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`) | Rejects (v1) |
 
