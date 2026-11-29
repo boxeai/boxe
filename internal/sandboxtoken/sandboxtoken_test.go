@@ -377,3 +377,31 @@ func TestMarshalRoundTripAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestParseJWKSRoundTrip(t *testing.T) {
+	k, err := GenerateKey(2048, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := NewPool(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := p.JWKS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := ParseJWKS(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keys[k.ID]; got == nil || got.N.Cmp(k.SigningKey.N) != 0 || got.E != k.SigningKey.E {
+		t.Fatalf("keys %v", keys)
+	}
+	for _, bad := range []string{`{}`, `{"keys":[]}`, `{"keys":[{"kty":"EC","kid":"a"}]}`, `not json`,
+		`{"keys":[{"kty":"RSA","kid":"a","n":"AQAB","e":"AQAB"}]}`} {
+		if _, err := ParseJWKS([]byte(bad)); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}

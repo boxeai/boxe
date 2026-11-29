@@ -6,7 +6,7 @@ How the Ingress Gateway decides whether a verified Caller may reach a port of a 
 |---|---|---|
 | Source | Team (writes `IngressPolicy`), creator stamping (P4.2, writes `Target.Creator`) | Says who may reach what |
 | Engine | `internal/ingresspolicy` (P4.1) | Decides; no I/O |
-| Consumer | `boxe-extproc` in ingress mode (P4.4 Services and Sandboxes, P4.5 People) | Authenticates the Caller, resolves the target, builds the `Input`, forwards only on `Allowed` |
+| Consumer | `boxe-ingress-extproc` (`internal/ingress`; P4.4 Services and Sandboxes, P4.5 People) | Authenticates the Caller, resolves the target, builds the `Input`, forwards only on `Allowed` ([ingress gateway](ingress-gateway.md)) |
 | Consumer | policy controller (later) | Calls `Validate` per policy and writes the `Accepted` condition |
 
 ## Inputs
@@ -68,7 +68,7 @@ How the Ingress Gateway decides whether a verified Caller may reach a port of a 
 | `PolicyInvalid` | no | As `NoMatchingRule`, and a policy that may select the target (its selector matches, or cannot be parsed) failed validation |
 | `InvalidInput` | no | Port 0, a target without namespace or name, or a Caller that is not exactly one well-formed kind |
 
-P4.4 adds its own denials before the engine runs (unknown Sandbox, unknown port, policy cache not synced, Caller not authenticated); those are gateway reasons, not engine reasons, and must not contact any node.
+P4.4 adds its own denials (Caller not authenticated, unknown Sandbox, a target without an identity, policy cache not synced, all before the engine runs; and unknown port, after it, so the port check tells nothing to a Caller the rules do not admit); those are gateway reasons, not engine reasons ([ingress gateway](ingress-gateway.md#what-the-gateway-checks-on-every-request)), and none contacts a node.
 
 ## Example
 

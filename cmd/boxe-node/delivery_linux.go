@@ -74,7 +74,11 @@ func startDelivery(ctx context.Context, o options, pr nodeagent.PortRange, ic *i
 		Name: "boxe_ingress_delivery_handshake_failures_total",
 		Help: "TLS handshakes on the ingress delivery listener that failed (wrong or no client certificate, wrong ALPN, timeout).",
 	})
-	reg.MustRegister(failures)
+	open := prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "boxe_ingress_delivery_open_streams",
+		Help: "Delivered ingress streams open now. The node has no idle limit of its own; the Ingress Gateway's stream idle timeout bounds them (D27).",
+	})
+	reg.MustRegister(failures, open)
 	events := &delivery.Events{W: os.Stdout, Instance: o.instance, Metrics: metrics}
 	if o.eventRate > 0 {
 		events.Limiter = &decisionlog.Limiter{Rate: o.eventRate, Burst: o.eventBurst, MaxKeys: 4096}
@@ -85,7 +89,7 @@ func startDelivery(ctx context.Context, o options, pr nodeagent.PortRange, ic *i
 		NodeName: o.nodeName, TrustDomain: o.trustDomain,
 		ServerTLS: ic.serverTLS(tlsconfig.AuthorizeIDs(ingressID)),
 		Source:    src, Events: events, Log: log.With("component", "ingress-delivery"),
-		HandshakeFailed: failures.Inc,
+		HandshakeFailed: failures.Inc, OpenStreams: open,
 	})
 	ln, err := net.Listen("tcp4", ap.String())
 	if err != nil {

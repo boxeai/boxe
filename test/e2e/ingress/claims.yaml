@@ -1,0 +1,12 @@
+# The target and the Sandbox Caller, both adopted from warm pool ig-web.
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: ig-target, namespace: boxe-e2e-ingress}
+spec:
+  warmPoolRef: {name: ig-web}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: ig-caller, namespace: boxe-e2e-ingress}
+spec:
+  warmPoolRef: {name: ig-web}
