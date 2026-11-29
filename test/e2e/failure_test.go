@@ -206,6 +206,23 @@ func (s *fmSuite) measureOffset(t *testing.T) {
 	t.Logf("Guest clock offset %s (exec round trip %s)", s.offset, best)
 }
 
+// nodeOffset is a kind node's clock minus ours.
+func (s *fmSuite) nodeOffset(t *testing.T, node string) time.Duration {
+	t.Helper()
+	before := time.Now()
+	out, err := s.onNode(node, "date +%s.%N")
+	after := time.Now()
+	f, perr := strconv.ParseFloat(strings.TrimSpace(out), 64)
+	if err != nil || perr != nil {
+		t.Logf("clock of %s: %v %v %q", node, err, perr, out)
+		return 0
+	}
+	sec, frac := math.Modf(f)
+	d := time.Unix(int64(sec), int64(frac*1e9)).Sub(before.Add(after.Sub(before) / 2))
+	t.Logf("%s clock offset %s (round trip %s)", node, d, after.Sub(before))
+	return d
+}
+
 // fmWatch is a probe.py watch running in the Guest.
 type fmWatch struct {
 	s    *fmSuite
@@ -1292,12 +1309,16 @@ func (s *fmSuite) d67(t *testing.T) {
 func (s *fmSuite) reboot(t *testing.T, podUID string) {
 	s.healthy(t, 2*time.Minute, fmTLS)
 	ip0 := strings.TrimSpace(dlKubectl(t, "-n", fmNS, "get", "pod", fmPod, "-o", "jsonpath={.status.podIP}"))
+	agent := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-node",
+		"--field-selector=spec.nodeName="+s.node, "-o", "jsonpath={.items[0].metadata.name}"))
 	heard0 := s.heard(t)
-	// Taint and readiness, sampled through the reboot.
+	// Sampled through the reboot: boxe-node's and the Guest container's
+	// current start and readiness, and the node's not-enforcing taint.
 	type sample struct {
-		at                    time.Time
-		nodeReady, taint, pod string
-		nodeAgent             string
+		at                         time.Time
+		taint                      string
+		agentStart, agentReady     string
+		sandboxStart, sandboxReady string
 	}
 	var mu sync.Mutex
 	var samples []sample
@@ -1312,59 +1333,62 @@ func (s *fmSuite) reboot(t *testing.T, podUID string) {
 				return
 			case <-time.After(time.Second):
 			}
-			nr, _ := dlTry("get", "node", s.node, "-o", `jsonpath={.status.conditions[?(@.type=="Ready")].status}`)
 			tn, _ := dlTry("get", "node", s.node, "-o", `jsonpath={.spec.taints[?(@.key=="boxe.dev/not-enforcing")].effect}`)
-			pr, _ := dlTry("-n", fmNS, "get", "pod", fmPod, "-o", `jsonpath={.status.containerStatuses[0].ready}/{.status.containerStatuses[0].restartCount}`)
-			na, _ := dlTry("-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-node", "--field-selector=spec.nodeName="+s.node,
-				"-o", `jsonpath={.items[0].status.containerStatuses[0].ready}`)
+			na, _ := dlTry("-n", dlInstallNS, "get", "pod", agent, "-o", `jsonpath={.status.containerStatuses[0].state.running.startedAt} {.status.containerStatuses[0].ready}`)
+			sb, _ := dlTry("-n", fmNS, "get", "pod", fmPod, "-o", `jsonpath={.status.containerStatuses[0].state.running.startedAt} {.status.containerStatuses[0].ready}`)
+			x := sample{at: time.Now(), taint: strings.TrimSpace(tn)}
+			x.agentStart, x.agentReady, _ = strings.Cut(strings.TrimSpace(na), " ")
+			x.sandboxStart, x.sandboxReady, _ = strings.Cut(strings.TrimSpace(sb), " ")
 			mu.Lock()
-			samples = append(samples, sample{at: time.Now(), nodeReady: nr, taint: tn, pod: pr, nodeAgent: na})
+			samples = append(samples, x)
 			mu.Unlock()
 		}
 	}()
-	defer func() {
+	stopSampling := func() {
 		select {
 		case <-stop:
 		default:
 			close(stop)
 		}
 		sw.Wait()
-	}()
-	restartCount := strings.TrimSpace(dlKubectl(t, "-n", fmNS, "get", "pod", fmPod, "-o", "jsonpath={.status.containerStatuses[0].restartCount}"))
+	}
+	defer stopSampling()
+	after := func(ts string, start time.Time) (time.Time, bool) {
+		p, err := time.Parse(time.RFC3339, ts)
+		return p, err == nil && !p.Before(start.Truncate(time.Second))
+	}
 	cmd := exec.Command("docker", "restart", s.node)
 	cmd.Env = dockerEnv(t)
 	start := time.Now()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("docker restart %s: %v\n%s", s.node, err, out)
 	}
-	restarted := time.Now()
-	t.Logf("docker restart %s took %s", s.node, restarted.Sub(start))
-	var nodeReady, agentReady, guestBack time.Time
-	dlEventually(t, 10*time.Minute, "boxe-node Ready on "+s.node, func() (bool, string) {
+	t.Logf("docker restart %s returned after %s", s.node, time.Since(start))
+	var agentStarted, agentReady, sandboxStarted, sandboxReady time.Time
+	dlEventually(t, 10*time.Minute, "boxe-node and fm-a restarted and Ready", func() (bool, string) {
 		mu.Lock()
 		defer mu.Unlock()
 		for _, x := range samples {
-			if x.at.Before(restarted) {
-				continue
+			if st, ok := after(x.agentStart, start); ok {
+				agentStarted = st
+				if agentReady.IsZero() && x.agentReady == "true" {
+					agentReady = x.at
+				}
 			}
-			if nodeReady.IsZero() && x.nodeReady == "True" {
-				nodeReady = x.at
+			if st, ok := after(x.sandboxStart, start); ok {
+				sandboxStarted = st
+				if sandboxReady.IsZero() && x.sandboxReady == "true" {
+					sandboxReady = x.at
+				}
 			}
 		}
 		if len(samples) == 0 {
 			return false, "no sample"
 		}
-		last := samples[len(samples)-1]
-		return last.at.After(restarted.Add(5*time.Second)) && last.nodeAgent == "true", fmt.Sprintf("%+v", last)
+		return !agentReady.IsZero() && !sandboxReady.IsZero(), fmt.Sprintf("%+v", samples[len(samples)-1])
 	})
-	agentReady = time.Now()
-	dlEventually(t, 10*time.Minute, "fm-a's container restarted and Ready", func() (bool, string) {
-		out, _ := dlTry("-n", fmNS, "get", "pod", fmPod, "-o", `jsonpath={.status.containerStatuses[0].ready}/{.status.containerStatuses[0].restartCount}`)
-		return strings.HasPrefix(out, "true/") && out != "true/"+restartCount, out
-	})
-	guestBack = s.healthy(t, 5*time.Minute, fmTLS, fmDNS)
-	close(stop)
-	sw.Wait()
+	guestBack := s.healthy(t, 5*time.Minute, fmTLS, fmDNS)
+	stopSampling()
 	ip1 := strings.TrimSpace(dlKubectl(t, "-n", fmNS, "get", "pod", fmPod, "-o", "jsonpath={.status.podIP}"))
 
 	// Nothing reached the listener directly.
@@ -1372,10 +1396,10 @@ func (s *fmSuite) reboot(t *testing.T, podUID string) {
 	for _, l := range extra {
 		t.Errorf("the listener heard from inside the cluster during the reboot: %s", l)
 	}
-	// What the Guest's first attempts after its restart got.
+	// What the restarted Guest's first attempts got.
 	bootLog, _ := dlTry("-n", fmNS, "exec", fmPod, "-c", "c", "--", "cat", "/tmp/fm-boot.log")
 	var attempts, listenerAnswers int
-	var firstGuest float64
+	var guestFirst time.Time
 	outcomes := map[string]int{}
 	for _, l := range strings.Split(bootLog, "\n") {
 		var m map[string]any
@@ -1384,13 +1408,14 @@ func (s *fmSuite) reboot(t *testing.T, podUID string) {
 		}
 		attempts++
 		if attempts == 1 {
-			firstGuest, _ = m["t"].(float64)
+			f, _ := m["t"].(float64)
+			sec, frac := math.Modf(f)
+			guestFirst = time.Unix(int64(sec), int64(frac*1e9)).Add(-s.offset)
 		}
-		tcp := fmt.Sprint(m["tcp"])
-		if strings.Contains(tcp, "FM-LISTENER") {
+		key := fmt.Sprint(m["tcp"])
+		if strings.Contains(key, "FM-LISTENER") {
 			listenerAnswers++
 		}
-		key := tcp
 		if e, ok := m["tcp_error"].(string); ok {
 			key = e
 		}
@@ -1405,41 +1430,48 @@ func (s *fmSuite) reboot(t *testing.T, podUID string) {
 	if attempts == 0 {
 		t.Errorf("no boot-time attempt logged by the restarted Guest:\n%s", bootLog)
 	}
-	// When the rule set came back relative to the Guest's first attempt.
+	// When the rule set came back, against when the Guest started, both on
+	// our clock.
+	nodeOffset := s.nodeOffset(t, s.node)
 	var applied time.Time
-	agent := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-node",
-		"--field-selector=spec.nodeName="+s.node, "-o", "jsonpath={.items[0].metadata.name}"))
 	agentLog, _ := dlTry("-n", dlInstallNS, "logs", agent, "--since-time="+start.UTC().Format(time.RFC3339))
 	for _, l := range strings.Split(agentLog, "\n") {
 		var m map[string]any
 		if json.Unmarshal([]byte(l), &m) != nil || m["msg"] != "rule set applied" {
 			continue
 		}
-		if ts, err := time.Parse(time.RFC3339Nano, fmt.Sprint(m["time"])); err == nil && ts.After(start) && (applied.IsZero() || ts.Before(applied)) {
-			applied = ts
+		if ts, err := time.Parse(time.RFC3339Nano, fmt.Sprint(m["time"])); err == nil {
+			if ts = ts.Add(-nodeOffset); ts.After(start) && (applied.IsZero() || ts.Before(applied)) {
+				applied = ts
+			}
 		}
 	}
-	sec, frac := math.Modf(firstGuest)
-	guestFirst := time.Unix(int64(sec), int64(frac*1e9)).Add(-s.offset)
-	var taintSeen []string
+	taint := "the node was never seen tainted `boxe.dev/not-enforcing`"
 	mu.Lock()
 	for _, x := range samples {
-		if !x.at.Before(start) && x.taint != "" && len(taintSeen) < 1 {
-			taintSeen = append(taintSeen, fmt.Sprintf("tainted %s at +%.0f s", x.taint, x.at.Sub(start).Seconds()))
+		if x.taint != "" {
+			taint = fmt.Sprintf("the node was tainted `boxe.dev/not-enforcing` (seen at +%.0f s)", x.at.Sub(start).Seconds())
+			break
 		}
 	}
 	mu.Unlock()
-	order := "unknown"
-	if !applied.IsZero() && firstGuest > 0 {
-		order = fmt.Sprintf("the first rule set applied at +%.1f s, the Guest's first attempt at +%.1f s", applied.Sub(start).Seconds(), guestFirst.Sub(start).Seconds())
+	rel := func(x time.Time) string {
+		if x.IsZero() {
+			return "unknown"
+		}
+		return fmt.Sprintf("+%.1f s", x.Sub(start).Seconds())
 	}
-	t.Logf("reboot: node Ready +%.0f s, boxe-node Ready +%.0f s, Guest egress +%.0f s; %s; %v; pod IP %s -> %s; boot outcomes %v",
-		nodeReady.Sub(start).Seconds(), agentReady.Sub(start).Seconds(), guestBack.Sub(start).Seconds(), order, taintSeen, ip0, ip1, outcomes)
+	order := fmt.Sprintf("boxe-node started %s, its first rule set applied %s; the Guest's container started %s, its first attempt %s",
+		rel(agentStarted), rel(applied), rel(sandboxStarted), rel(guestFirst))
+	// The clocks are known to about a second; the listener is the evidence.
+	if !applied.IsZero() && !guestFirst.IsZero() && guestFirst.Before(applied.Add(-2*time.Second)) {
+		t.Errorf("the Guest sent its first packet (%s) before boxe-node applied its rule set (%s)", rel(guestFirst), rel(applied))
+	}
+	t.Logf("reboot: %s; %s; Guest egress %s; pod IP %s -> %s; boot outcomes %v", order, taint, rel(guestBack), ip0, ip1, outcomes)
 	s.result("Node reboot with a Sandbox on it", "`docker restart "+s.node+"` (the Sandbox node with the fewest platform pods)",
-		fmt.Sprintf("the Guest restarted (new VM, pod IP %s -> %s); its %d boot-time direct UDP and TCP attempts at the other node reached nothing (listener heard %d); TCP outcomes %s; %s; %s",
-			ip0, ip1, attempts, len(extra), fmCountInts(outcomes), order, strings.Join(taintSeen, ", ")),
-		fmt.Sprintf("node Ready %.0f s, `boxe-node` Ready %.0f s, Guest egress %.0f s after the restart began", nodeReady.Sub(start).Seconds(),
-			agentReady.Sub(start).Seconds(), guestBack.Sub(start).Seconds()))
+		fmt.Sprintf("the Guest restarted (new VM, pod IP %s -> %s); %d boot-time UDP and TCP attempts straight at the other node reached nothing (the listener heard %d); TCP outcomes %s; %s; %s",
+			ip0, ip1, attempts, len(extra), fmCountInts(outcomes), order, taint),
+		fmt.Sprintf("`boxe-node` Ready %s, the Sandbox's pod Ready %s, Guest egress %s after the restart began", rel(agentReady), rel(sandboxReady), rel(guestBack)))
 }
 
 func fmCountInts(m map[string]int) string {
