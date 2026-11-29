@@ -6,7 +6,7 @@ Read architecture sections 3 (Sandbox Tokens) and 6 (AWS SigV4).
 
 ## P3.1 Sandbox Tokens and the issuer
 
-Deliver: `MintSandboxToken` on `boxe-identity`; signing keys with rotation (add, activate, retire); the OIDC discovery document and JWKS served over HTTPS at a configurable issuer URL.
+Deliver: `MintSandboxToken` on `boxe-identity` (RS256 with a `kid`: the simulator verifies only RS256); signing keys with rotation (add, activate, retire); the OIDC discovery document and JWKS served over HTTPS at a configurable issuer URL.
 
 Done when:
 - Tokens carry `iss`, `sub` (the Sandbox's SPIFFE ID), `aud` (from the request), `exp` within 5 to 60 minutes, and a claim with the Sandbox unique ID.
@@ -35,7 +35,7 @@ Done when:
 - Role credentials are cached per (Sandbox unique ID, role) and refreshed before expiry.
 - A re-created Sandbox with the same name never receives its predecessor's cached credentials.
 - Static keys obey the same namespace rule as P2.3.
-- The STS endpoint is configurable, for the simulator.
+- The STS endpoint and its CA are configurable, for the simulator.
 
 ## P3.4 SigV4 effect in the gateway
 
@@ -49,11 +49,12 @@ Done when:
 
 ## P3.G Gate, against the simulator
 
-Deliver: an S3-compatible store and a simulated STS in the kind cluster.
+Deliver: Floci (`floci/floci`, pinned by digest; see `docs/findings/P3.G-simulator.md` for the version and settings) in the kind cluster as the S3-compatible store and the STS. It serves the real AWS hostnames on a test-CA certificate, with cluster DNS for those names. Signature checks, S3 auth and IAM enforcement are on. Setup creates an admin key, registers the boxe issuer as an IAM OIDC provider, and creates the role (trust policy on `sub` and `aud`) and the buckets.
 
-Done when `make e2e` shows, from a Guest using unmodified AWS SDKs and the AWS CLI with placeholder keys:
-- S3 put, get, list, multipart upload of a file larger than the buffer cap, and delete succeed against the store, which is configured to accept only the real keys.
-- A JSON-protocol call (for example STS `GetCallerIdentity` or a DynamoDB-style API on the simulator) succeeds.
+Done when `make e2e` shows, from a Guest using unmodified AWS SDKs and the AWS CLI with placeholder keys (never `test`/`test`, which Floci always accepts):
+- S3 put, get, list, multipart upload of a file larger than the buffer cap, and delete succeed against the store, which accepts only keys it issued. Virtual-hosted addressing is used.
+- A JSON-protocol call (DynamoDB) and a query-protocol call (STS `GetCallerIdentity`) succeed.
 - A route rule limits a Sandbox to one bucket.
-- The role flow calls the simulated STS with a token whose `sub` is the Sandbox's SPIFFE ID.
-- The finding `docs/findings/P3.G.md` lists what the simulator cannot verify: token signature and trust-policy checks by AWS.
+- The role flow: the `aws` provider calls `AssumeRoleWithWebIdentity` with a Sandbox Token, and the simulator accepts it after verifying it against the boxe issuer's JWKS. `GetCallerIdentity` from the Guest shows the role and the Sandbox's session name.
+- Negative: a Sandbox whose SPIFFE ID the role's trust policy does not match gets no credentials, and its request is denied.
+- The finding `docs/findings/P3.G.md` lists what the simulator cannot verify: AWS's own trust-policy evaluation and OIDC fetch rules, and the public issuer URL.
