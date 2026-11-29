@@ -144,14 +144,23 @@ All on plain HTTP `/metrics`, labelled only by bounded values (never a host, pat
 | `boxe-egress`, container `extproc` | 9091 | `boxe_decisions_total{component,stage,decision,reason,verdict,mode}`, `boxe_decision_events_suppressed_total`, `boxe_decision_event_summaries_total`, `boxe_decision_event_write_errors_total`, `boxe_egress_connection_records_total{result}`, `boxe_egress_connection_log_lag_bytes`, `boxe_egress_connection_rule_unrecovered_total`, `boxe_credential_fetches_total{result}`, `boxe_credential_fetch_duration_seconds{outcome}`, `boxe_egress_ingress_hosts_total{result}`, `boxe_egress_ingress_limiter_sandboxes` |
 | `boxe-node` (the node's address) | 9465 | `boxe_decisions_total` for `dns-relay` and `ingress-delivery`, the event counters, `boxe_ingress_delivery_open_streams`, `boxe_ingress_delivery_handshake_failures_total` |
 | `boxe-ingress`, container `extproc` | 9091 | `boxe_decisions_total` for `ingress-gateway`, the event counters, `boxe_ingress_delivery_records_total{result}`, `boxe_ingress_delivery_log_lag_bytes`, `boxe_ingress_token_keys`, `boxe_ingress_token_key_fetch_errors_total` |
-| `boxe-ingress`, container `certs` | 9092 | `boxe_ingress_certs_mints_total`, `boxe_ingress_certs_cache_hits_total`, `boxe_ingress_certs_refusals_total{reason}`, `boxe_ingress_certs_live_leaves` |
+| `boxe-ingress`, container `certs` | 9092 | `boxe_ingress_certs_mints_total`, `boxe_ingress_certs_cache_hits_total`, `boxe_ingress_certs_refusals_total{reason}`, `boxe_ingress_certs_live_leaves`, `boxe_ingress_certs_max_leaves` and `boxe_ingress_certs_new_name_rate` (the configured `--max-leaves` and `--new-name-rate`) |
 | `boxe-controller` | 9091 | `boxe_egress_policies{state,reason,mode}`, `boxe_egress_policy_crd_schema_outdated`, `boxe_egress_policy_schema_sentinel_invalid`, `boxe_egress_policy_status_writes_total{result}`, `boxe_egress_policy_status_syncs_total{result}`, `boxe_ingress_policies`, `boxe_ingress_policy_schema_sentinel_invalid`, `boxe_ingress_policy_status_writes_total`, `boxe_ingress_policy_status_syncs_total` |
 | `boxe-identity` | 9091 | `boxe_identity_token_ready{component="key_pool"\|"issuer_ca"}` |
 | Envoy, both gateways | 15021 | Envoy's own stats, at `/stats/prometheus` |
 
 ### Alerts
 
-**boxe ships no alert rules** (no PrometheusRule or other alerting configuration exists in this repository). These are the conditions the contracts name as worth alerting on, with the metric that shows each:
+boxe ships one set of alert rules, for the Ingress Gateway's minting limits: [`deploy/monitoring/prometheus-rules.yaml`](../deploy/monitoring/prometheus-rules.yaml), a Prometheus Operator `PrometheusRule`. It is not part of `kubectl apply -k deploy/` (the CRD exists only where the Operator is installed); apply it yourself, or copy its `spec.groups` into a Prometheus rule file. The rules expect the metrics ports above to be scraped with a `pod` label. Its runbook is [below](#runbook-ingress-minting-limits), and `deploy/monitoring/rules_test.go` holds every metric and label value in it to the code.
+
+| Alert | Fires when | Severity |
+|---|---|---|
+| `BoxeIngressNewNamesRateLimited` | a `boxe-ingress` replica refused new hostnames for `rate_limited` in every 5-minute window for 10 minutes | warning |
+| `BoxeIngressLeafCapReached` | a replica refused a new hostname for `cap_reached` | critical |
+| `BoxeIngressLiveLeavesNearCap` | a replica's `boxe_ingress_certs_live_leaves` is above 80% of `boxe_ingress_certs_max_leaves` for 5 minutes | warning |
+| `BoxeEgressSandboxCyclingIngressHostnames` | a `boxe-egress` replica refused a Sandbox's new ingress hostnames (`ingress_rate_limited`, D67) for 5 minutes | warning |
+
+**No other alert rules ship.** These are the other conditions the contracts name as worth alerting on, with the metric that shows each:
 
 | Condition | Expression | Why |
 |---|---|---|
@@ -165,8 +174,41 @@ All on plain HTTP `/metrics`, labelled only by bounded values (never a host, pat
 | Credential Provider failing | `rate(boxe_decisions_total{reason="credential_unavailable"}[5m]) > 0` | credentialed requests get 503 |
 | ext_proc down | `rate(boxe_decisions_total{reason="extproc_unavailable"}[5m]) > 0` | that gateway pod denies everything |
 | Decision log falling behind | `boxe_egress_connection_log_lag_bytes`, `boxe_ingress_delivery_log_lag_bytes` growing; `boxe_decision_event_write_errors_total` increasing | events are late or lost |
-| Ingress minting limits | `boxe_ingress_certs_refusals_total{reason=~"rate_limited\|cap_reached"}` increasing; `boxe_ingress_certs_live_leaves` near `--max-leaves` (1024) | new hostnames are refused during a flood (D60). The alerts and runbook for these are P5.2 work, not done |
 | A sandbox node not enforcing | the node keeps the taint `boxe.dev/not-enforcing` | no metric; `kubectl get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints[*].key` |
+
+### Runbook: ingress minting limits
+
+`boxe-ingress` mints a 15-minute serving leaf per exact hostname, on the first TLS handshake that names it, before any Caller is authenticated (D60). Each replica bounds that with two limits on its `certs` container:
+
+- `--new-name-rate` (1 per second) and `--new-name-burst` (64): new names, those holding no live leaf on this replica, spend a token. Past it the name is refused `rate_limited`.
+- `--max-leaves` (1024): past it every new name is refused `cap_reached` until a leaf expires.
+
+A renewal, or a hostname that already holds a leaf, spends nothing and is never refused. A refused hostname gets no certificate: the Caller's TLS handshake fails (Envoy resets it), and no request is made. The limits cannot tell a junk name from a live Sandbox's hostname (they never ask whether it exists, D66, D67), so **during a flood a hostname this replica has not certified yet is refused like the junk**, while hostnames already in use are unaffected. Once the flood stops, a new hostname gets a leaf within 1/rate seconds (one second by default); P5.2 measured it on kind (`docs/findings/P5.2.md`).
+
+**`BoxeIngressNewNamesRateLimited`.** Someone is opening TLS to the listener with new server names faster than the rate, without a break for 10 minutes.
+
+1. Find which replicas: the alert's `pod`. Read `boxe_ingress_certs_refusals_total` and `boxe_ingress_certs_mints_total` on each (`kubectl -n boxe-system get --raw /api/v1/namespaces/boxe-system/pods/<pod>:9092/proxy/metrics`). Refusals in the thousands per minute are a flood. A few per minute, with mints at the rate, is a legitimate load above `--new-name-rate`.
+2. Is it a Guest? A Guest can reach the listener only through boxe-egress, which limits each Sandbox's new ingress hostnames (D67) before anything reaches boxe-ingress. If `BoxeEgressSandboxCyclingIngressHostnames` fires too, the decision events name the Sandbox: `reason":"ingress_rate_limited"` in every `boxe-egress` pod's `extproc` log (see [Decision events](#decision-events)). Deal with that Sandbox (its policy's wildcard `sandboxToken` rule, or the Sandbox itself).
+3. Otherwise the source is outside boxe: whatever can reach the `boxe-ingress` Service or its external address. boxe has no per-source limit for it (phase 6). Block the source where it enters (your load balancer, firewall or NetworkPolicy); the minter has nothing to say about who sent a server name, and its refusals are logged only at debug level, so they cannot flood the log.
+4. If it is legitimate, raise the limits (below).
+
+While it fires, Callers of hostnames in use are fine. Tell people whose new Sandbox's hostname fails its TLS handshake to retry once the flood is handled; nothing has to be restarted afterwards.
+
+**`BoxeIngressLeafCapReached`.** With the defaults the rate holds a flood under the cap (64 + 1 × 900 s = 964 names per leaf lifetime, under 1024), so reaching the cap means the rate was raised without the cap, or a legitimate load needs more live hostnames than the cap. New hostnames on that replica fail their handshake until leaves expire, at most 15 minutes. If it is a flood, handle it as above; the cap is the backstop that keeps the minter's and Envoy's memory bounded, so do not lift it to get through a flood. If it is legitimate, raise both limits together (below).
+
+**`BoxeIngressLiveLeavesNearCap`.** Over 80% of the cap is in use for 5 minutes, before any refusal. Check `boxe_ingress_certs_mints_total` for a step (a flood that the rate is holding, which will stop short of the cap with the defaults) against a steady climb (real growth: plan the raise below).
+
+**`BoxeEgressSandboxCyclingIngressHostnames`.** One Sandbox opened more than 16 new ingress hostnames, then more than one per 10 s, through one egress replica (D67): it gets `429 ingress_rate_limited` and nothing reaches boxe-ingress. The events name it. An agent talking to a handful of peers never meets this; a Guest enumerating hostnames does.
+
+#### Raising `--new-name-rate` and `--max-leaves` together
+
+Raise them as a pair, on the `certs` container's arguments in `deploy/boxe/boxe-ingress.yaml` (or your overlay), then `kubectl -n boxe-system rollout restart deploy/boxe-ingress`. Restarting drops every replica's leaves, so each hostname is minted again on its first handshake, which spends the new burst.
+
+1. **Size the cap from the rate.** Keep `--new-name-burst + --new-name-rate × 900 < --max-leaves` (900 s is the leaf lifetime). Then the rate holds any flood below the cap, and the cap only ever stops a load the rate let through, as with the defaults. For example `--new-name-rate=4` needs `--max-leaves` above 64 + 3600 = 3664, say 4096.
+2. **Raise the memory limit with the cap.** Every live leaf holds an SDS stream in `certs` and a leaf in Envoy. The unbounded minter was OOM-killed at 128Mi after about 2600 names (P4.4b), about 50 KiB a name; budget at least 64 MiB plus 100 KiB per leaf for `certs` (256Mi covers the default 1024 with room); for 4096, about 512Mi. Envoy's memory per leaf has not been measured: watch the `envoy` container's use after the raise and keep its limit (512Mi) well above it.
+3. **The limits are per replica.** A Service spreads connections, so a hostname in use is usually minted on every replica; more replicas add room for Callers, not for distinct names. Size each replica for every hostname in use.
+4. **Keep the egress limit.** `--ingress-new-host-rate` and `--ingress-new-host-burst` on boxe-egress (D67) bound what each Sandbox can spend; they do not need raising with these, unless one Sandbox legitimately opens more than 106 new peers in 15 minutes.
+5. **Check afterwards** that `boxe_ingress_certs_max_leaves` and `boxe_ingress_certs_new_name_rate` show the new values on every replica, and that the `certs` container stays well under its memory limit (`kubectl top pod`) with `boxe_ingress_certs_live_leaves` at its usual level.
 
 ## Upgrades
 

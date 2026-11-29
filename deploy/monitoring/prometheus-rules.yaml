@@ -1,0 +1,82 @@
+# Alert rules for boxe's serving-certificate minting limits (D60, D67, P5.2),
+# as a Prometheus Operator PrometheusRule. Optional: it is not in
+# deploy/kustomization.yaml, because the PrometheusRule CRD exists only where
+# the Prometheus Operator is installed (kind has none). Apply it there with
+#
+#   kubectl apply -f deploy/monitoring/prometheus-rules.yaml
+#
+# or copy spec.groups into a plain Prometheus rule file. Scrape targets are
+# the install's job: these rules expect boxe-ingress's certs container
+# (:9092/metrics) and boxe-egress's extproc container (:9091/metrics) to be
+# scraped with a pod label, as the Operator's PodMonitor and the usual
+# kubernetes_sd relabelling give.
+#
+# Each alert links its runbook in docs/operator-guide.md. Every metric and
+# label value named here is checked against the code by
+# deploy/monitoring/rules_test.go.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: boxe-ingress-minting
+  namespace: boxe-system
+  labels: {app.kubernetes.io/part-of: boxe}
+spec:
+  groups:
+  - name: boxe-ingress-minting
+    rules:
+    # New hostnames refused by the new-name rate on a replica, for 10
+    # minutes without a break. A short burst of new names (64 by default)
+    # passes; a refusal that lasts is either a flood of junk server names at
+    # the listener or a legitimate load above --new-name-rate.
+    - alert: BoxeIngressNewNamesRateLimited
+      expr: sum by (namespace, pod) (increase(boxe_ingress_certs_refusals_total{reason="rate_limited"}[5m])) > 0
+      for: 10m
+      labels: {severity: warning}
+      annotations:
+        summary: boxe-ingress {{ $labels.pod }} is refusing new hostnames (rate_limited)
+        description: >-
+          The serving minter of {{ $labels.pod }} refused {{ $value | humanize }} new server names in the last 5 minutes
+          because the new-name rate is spent. Hostnames already in use keep working; a hostname this replica has not
+          certified fails its TLS handshake until the flood stops.
+        runbook_url: docs/operator-guide.md#runbook-ingress-minting-limits
+    # A new hostname refused because the replica holds --max-leaves live
+    # leaves. With the defaults the rate holds a flood below the cap, so
+    # reaching it means the rate was raised without the cap, or a load
+    # above the cap is legitimate.
+    - alert: BoxeIngressLeafCapReached
+      expr: sum by (namespace, pod) (increase(boxe_ingress_certs_refusals_total{reason="cap_reached"}[5m])) > 0
+      for: 1m
+      labels: {severity: critical}
+      annotations:
+        summary: boxe-ingress {{ $labels.pod }} has reached its live-leaf cap (cap_reached)
+        description: >-
+          The serving minter of {{ $labels.pod }} refused {{ $value | humanize }} new server names in the last 5 minutes
+          because --max-leaves names already hold a live leaf. New hostnames on this replica fail their TLS handshake
+          until leaves expire (15 minutes after they were minted).
+        runbook_url: docs/operator-guide.md#runbook-ingress-minting-limits
+    # Live leaves above 80% of the cap for 5 minutes: the next step is
+    # cap_reached.
+    - alert: BoxeIngressLiveLeavesNearCap
+      expr: (boxe_ingress_certs_live_leaves / (boxe_ingress_certs_max_leaves > 0)) > 0.8
+      for: 5m
+      labels: {severity: warning}
+      annotations:
+        summary: boxe-ingress {{ $labels.pod }} holds over 80% of its live-leaf cap
+        description: >-
+          {{ $labels.pod }} holds live leaves for {{ $value | humanizePercentage }} of --max-leaves names. Past the cap
+          every new hostname on this replica is refused (cap_reached).
+        runbook_url: docs/operator-guide.md#runbook-ingress-minting-limits
+    # A Guest opening new ingress hostnames faster than D67's per-Sandbox
+    # limit at the Egress Gateway (16, then one per 10 s). The decision
+    # events (reason ingress_rate_limited) name the Sandbox.
+    - alert: BoxeEgressSandboxCyclingIngressHostnames
+      expr: sum by (namespace, pod) (increase(boxe_egress_ingress_hosts_total{result="rate_limited"}[5m])) > 0
+      for: 5m
+      labels: {severity: warning}
+      annotations:
+        summary: a Sandbox behind boxe-egress {{ $labels.pod }} is cycling ingress hostnames (ingress_rate_limited)
+        description: >-
+          {{ $value | humanize }} requests to new ingress-domain hostnames were refused at {{ $labels.pod }} in the last
+          5 minutes by the per-Sandbox new-hostname limit (D67). The decision events with reason ingress_rate_limited
+          name the Sandbox.
+        runbook_url: docs/operator-guide.md#runbook-ingress-minting-limits
