@@ -291,6 +291,14 @@ type entry struct {
 // involved, which Rejections reports and which only ever narrow what is
 // allowed.
 func Compile(policies []*v1alpha1.EgressPolicy) *Policy {
+	return CompileChecked(policies, nil)
+}
+
+// CompileChecked is Compile with problems found before compiling, such as
+// fields the decoder did not know: each policy named in invalid is rejected
+// as Invalid with those messages, and keeps denying the hosts it names, as
+// for any other invalid policy.
+func CompileChecked(policies []*v1alpha1.EgressPolicy, invalid map[PolicyRef][]string) *Policy {
 	sorted := make([]*v1alpha1.EgressPolicy, 0, len(policies))
 	for _, p := range policies {
 		if p != nil {
@@ -307,6 +315,7 @@ func Compile(policies []*v1alpha1.EgressPolicy) *Policy {
 	var entries []entry
 	for _, p := range sorted {
 		es, errs := expand(p)
+		errs = append(slices.Clone(invalid[refOf(p)]), errs...)
 		entries = append(entries, es...)
 		if len(errs) > 0 {
 			rejected[refOf(p)] = &Rejection{Policy: refOf(p), Reason: v1alpha1.ReasonInvalid, Message: strings.Join(errs, "; ")}
