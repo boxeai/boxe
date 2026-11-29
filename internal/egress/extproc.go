@@ -221,8 +221,26 @@ func (s *Server) request(chain string, attrs, hdrs map[string]string) *extprocv3
 		// rule lets this request be inspected.
 		return deny(ReasonNotCovered)
 	}
+	// The host is inspected; its rules' routes decide the request. The
+	// event keeps the host verdict (Inspect) and names, on a route denial,
+	// the first rule covering the host.
+	rd := pol.DecideRequest(policy.Request{Input: policy.Input{Leg: leg, Host: host, Port: port}, Method: method, Path: rawPath})
+	switch {
+	case rd.Verdict == policy.Inspect:
+	case rd.Reason == policy.ReasonPathNotCanonical:
+		ev.setRule(rd.Rule, false)
+		return deny(ReasonPathNotCanonical)
+	case rd.Reason == policy.ReasonNoMatchingRoute:
+		ev.setRule(rd.Rule, false)
+		return deny(ReasonRouteNotMatched)
+	default:
+		// Decide said Inspect and DecideRequest disagrees on the host,
+		// which one immutable Policy cannot do: deny.
+		s.Log.Error("request decision disagrees with the host decision; refusing", "reason", rd.Reason, "tunnel_id", ev.TunnelID)
+		return deny(ReasonNotCovered)
+	}
 	ev.Decision, ev.Reason = "allow", ReasonRuleMatched
-	ev.setRule(d.Rule, false)
+	ev.setRule(rd.Rule, false)
 	s.Events.Emit(ev)
 	return &extprocv3.ProcessingResponse{
 		// The route matches on dev.boxe.egress:host, so it must be

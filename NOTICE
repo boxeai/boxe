@@ -12,6 +12,10 @@ file keeps its original licence header and names its source.
   Copyright (c) 2026 Samuel Torres.
   Derived files, from v0.1.1:
   - internal/pathmatch/*.go, from internal/pathmatch/*.go.
+  - internal/policy/route.go, from internal/policy/compile.go (compileRoute,
+    methodSet, parseMethod, hostPolicy.match) and internal/policy/policy.go
+    (Snapshot.Decide), adapted to boxe's EgressPolicy.
+  - internal/policy/schema_test.go, from internal/policy/schema_test.go.
 
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal

@@ -1,0 +1,492 @@
+//go:build e2e
+
+// P2.2 end-to-end: routes in the Egress Policy, decided by boxe-egress for
+// requests sent from inside a Kata Guest through boxe-node's Tunnel
+// (testdata/routes.yaml, testdata/routes_probe.py). Two policies select the
+// Sandbox; an origin on the control plane answers and logs every request
+// that reaches it. The test shows, from the Guest:
+//
+//   - allowed requests reach the origin: literals, "*", "**", one trailing
+//     slash, caseInsensitive, HEAD, a route with paths omitted, a route of
+//     the second policy (the union), a query string that names a denied path;
+//   - every other request gets the gateway's 403 with boxe-deny-reason
+//     (route_not_matched, or path_not_canonical for encoded "/", "\", ".",
+//     ";", dot segments, empty segments), on cleartext and on an inspected
+//     TLS host, including a host whose rules say routes: []; non-ASCII
+//     never gets that far: Envoy's HTTP/1 codec refuses it;
+//   - each request has exactly one decision event with that reason, the
+//     host verdict Inspect and the rule that covers the host;
+//   - none of the denied requests reached the origin;
+//   - over HTTP/2 (h2 on the inspecting listener, h2c on the cleartext
+//     one), a non-ASCII :path on a host with routes is refused and never
+//     reaches the origin (D24);
+//   - the CRD skew guard (D25): with the EgressPolicy CRD at an older
+//     schema revision, with none, or stripped of routes, egress is denied;
+//     with the current CRD re-applied it is allowed and routes are enforced
+//     again. The test restores the real CRD at the end, even on failure.
+//
+// Needs the stack deployed with this package's CRD and boxe-extproc, and
+// internet access (example.com, example.org). BOXE_E2E_KEEP=1 keeps the
+// namespace.
+//
+//	go test -tags e2e ./test/e2e/ -run Routes -count=1 -v
+package e2e
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"sigs.k8s.io/yaml"
+)
+
+const (
+	rtNS     = "boxe-e2e-routes"
+	rtPod    = "routes-guest"
+	rtOrigin = "route-origin." + rtNS + ".svc.cluster.local"
+	rtAny    = "route-any." + rtNS + ".svc.cluster.local"
+)
+
+func rtProbe(t *testing.T, mode, host, method, target string) map[string]any {
+	t.Helper()
+	out, err := dlTry("-n", rtNS, "exec", rtPod, "-c", "c", "--", "python3", "/t/routes_probe.py", mode, host, method, target)
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "{") {
+			var m map[string]any
+			if json.Unmarshal([]byte(l), &m) == nil {
+				return m
+			}
+		}
+	}
+	t.Fatalf("probe %s %s %s %s: %v\n%s", mode, host, method, target, err, out)
+	return nil
+}
+
+// rtCodec marks a request Envoy's codec refuses: no request event, no
+// boxe-deny-reason, a 400 or a closed connection, nothing at the origin.
+const rtCodec = "codec"
+
+type rtCase struct {
+	mode, host, method, target string
+	// reason is "" for an allowed request, else the deny reason the
+	// gateway must return and log.
+	reason string
+}
+
+func TestRoutes(t *testing.T) {
+	dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deploy/boxe-egress", "--timeout=120s")
+	t.Cleanup(func() {
+		if os.Getenv("BOXE_E2E_KEEP") == "" {
+			_, _ = dlTry("delete", "namespace", rtNS, "--ignore-not-found", "--wait=false")
+		}
+	})
+	setup := exec.Command("bash", "-c", fmt.Sprintf(`set -e
+kubectl --context %[1]s create namespace %[2]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
+kubectl --context %[1]s -n %[2]s create configmap routes-probe --from-file=routes_probe.py=test/e2e/testdata/routes_probe.py --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
+kubectl --context %[1]s apply -f test/e2e/testdata/routes.yaml >/dev/null`, dlCtx, rtNS))
+	setup.Dir = dlRoot
+	if out, err := setup.CombinedOutput(); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	}
+	// An API server with an older CRD prunes routes, and the rules would
+	// then allow everything: check they were stored as written.
+	if got := dlKubectl(t, "-n", rtNS, "get", "egresspolicy", "routes-a", "-o", "jsonpath={.spec.rules[2].https.routes}"); strings.TrimSpace(got) != "[]" {
+		t.Fatalf("routes: [] was not stored as written (%q): is the CRD current?", got)
+	}
+	if got := dlKubectl(t, "-n", rtNS, "get", "egresspolicy", "routes-a", "-o", "jsonpath={.spec.rules[0].http.routes[2].caseInsensitive}"); strings.TrimSpace(got) != "true" {
+		t.Fatalf("routes not stored as written (%q): is the CRD current?", got)
+	}
+
+	dlEventually(t, 5*time.Minute, "Sandbox pod exists", func() (bool, string) {
+		out, err := dlTry("-n", rtNS, "get", "pod", rtPod)
+		return err == nil, out
+	})
+	dlKubectl(t, "-n", rtNS, "wait", "pod/"+rtPod, "pod/route-origin", "--for=condition=Ready", "--timeout=300s")
+	dlEventually(t, 2*time.Minute, "first request through the gateway", func() (bool, string) {
+		out, err := dlTry("-n", rtNS, "exec", rtPod, "-c", "c", "--", "python3", "/t/routes_probe.py", "http", rtOrigin, "GET", "/allowed/warmup")
+		return err == nil && strings.Contains(out, "BOXE-ROUTE-ORIGIN"), out
+	})
+	since := time.Now().Add(-time.Second)
+
+	cases := []rtCase{
+		// Allowed, by template form.
+		{"http", rtOrigin, "GET", "/allowed/one", ""},
+		{"http", rtOrigin, "HEAD", "/allowed/head", ""},
+		{"http", rtOrigin, "GET", "/files/a/b/c", ""},
+		{"http", rtOrigin, "GET", "/dir/", ""},
+		{"http", rtOrigin, "POST", "/v1/messages", ""},
+		{"http", rtOrigin, "GET", "/REPOS/acme/widgets", ""},
+		{"http", rtOrigin, "GET", "/files/%41ok", ""},
+		// The query string is not matched.
+		{"http", rtOrigin, "GET", "/allowed/q?next=/denied/x", ""},
+		{"http", rtOrigin, "GET", "/denied/q?/allowed/x", "route_not_matched"},
+		// Union across policies: routes-b's DELETE /union.
+		{"http", rtOrigin, "DELETE", "/union", ""},
+		{"http", rtOrigin, "DELETE", "/allowed/del", "route_not_matched"},
+		// Route misses.
+		{"http", rtOrigin, "GET", "/denied/two", "route_not_matched"},
+		{"http", rtOrigin, "POST", "/allowed/three", "route_not_matched"},
+		{"http", rtOrigin, "GET", "/allowed/four/five", "route_not_matched"},
+		{"http", rtOrigin, "GET", "/allowed/", "route_not_matched"},
+		{"http", rtOrigin, "GET", "/dir", "route_not_matched"},
+		{"http", rtOrigin, "POST", "/v1/messages/x", "route_not_matched"},
+		{"http", rtOrigin, "GET", "/repos/acme/widgets/pulls", "route_not_matched"},
+		{"http", rtOrigin, "TRACE", "/allowed/trace", "route_not_matched"},
+		// Non-canonical paths, all under /files/**, which would otherwise
+		// match.
+		{"http", rtOrigin, "GET", "/files/a%2Fb", "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files/a%2fb", "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files/a%5Cb", "path_not_canonical"},
+		{"http", rtOrigin, "GET", `/files/a\x5cb`, "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files/%2E%2E/denied", "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files/a%2Eb", "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files/a%3Bb", "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files/a/../../denied", "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files/./a", "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files/..;/denied", "path_not_canonical"},
+		{"http", rtOrigin, "GET", "/files//a", "path_not_canonical"},
+		// Non-ASCII in the request-target: Envoy's HTTP/1 codec refuses it
+		// before any filter runs (internal/policy's tests cover the
+		// matcher's own refusal).
+		{"http", rtOrigin, "GET", `/files/caf\xc3\xa9`, rtCodec},
+		{"tls", "example.com", "GET", `/routes/ok\xc3\xa9`, rtCodec},
+		// A route with paths omitted: any path for its method, still
+		// canonical.
+		{"http", rtAny, "PUT", "/any/path/at/all", ""},
+		{"http", rtAny, "GET", "/any/path", "route_not_matched"},
+		{"http", rtAny, "PUT", "/any/../path", "path_not_canonical"},
+		// An inspected TLS host with a route, and one with routes: [].
+		{"tls", "example.com", "GET", "/routes/ok", ""},
+		{"tls", "example.com", "GET", "/routes/no", "route_not_matched"},
+		{"tls", "example.com", "POST", "/routes/ok", "route_not_matched"},
+		{"tls", "example.com", "GET", "/routes/%2E%2E/ok", "path_not_canonical"},
+		{"tls", "example.org", "GET", "/", "route_not_matched"},
+	}
+
+	t.Run("responses", func(t *testing.T) {
+		for _, c := range cases {
+			r := rtProbe(t, c.mode, c.host, c.method, c.target)
+			status, reason, body := fmt.Sprint(r["status"]), fmt.Sprint(r["reason"]), fmt.Sprint(r["body"])
+			switch {
+			case c.reason == rtCodec:
+				if (status != "400" && status != "0") || reason != "" {
+					t.Errorf("%s %s %s %s: got %s %q, want Envoy's 400 or a close", c.mode, c.host, c.method, c.target, status, reason)
+				}
+			case c.reason != "":
+				if status != "403" || reason != c.reason {
+					t.Errorf("%s %s %s %s: got %s %q, want 403 %s", c.mode, c.host, c.method, c.target, status, reason, c.reason)
+				}
+			case c.host == "example.com":
+				// The real origin's answer, whatever it is, and no gateway
+				// refusal.
+				if status == "0" || reason != "" {
+					t.Errorf("%s %s %s %s: got %s %q, want the origin's answer", c.mode, c.host, c.method, c.target, status, reason)
+				}
+			default:
+				if status != "200" || reason != "" || (c.method != "HEAD" && !strings.Contains(body, "BOXE-ROUTE-ORIGIN")) {
+					t.Errorf("%s %s %s %s: got %s %q %q, want the origin's 200", c.mode, c.host, c.method, c.target, status, reason, body)
+				}
+			}
+		}
+	})
+
+	t.Run("events", func(t *testing.T) {
+		type key struct{ host, method, path string }
+		var evs []map[string]any
+		want := 0
+		for _, c := range cases {
+			if c.reason != rtCodec {
+				want++
+			}
+		}
+		dlEventually(t, time.Minute, "one request event per probe", func() (bool, string) {
+			evs = nil
+			for _, ev := range dlLines(t, "boxe.decision", since) {
+				if dlStr(ev, "stage") == "request" && dlStr(ev, "sandbox.namespace") == rtNS {
+					evs = append(evs, ev)
+				}
+			}
+			return len(evs) >= want, fmt.Sprintf("%d events", len(evs))
+		})
+		byKey := map[key][]map[string]any{}
+		for _, ev := range evs {
+			k := key{dlStr(ev, "destination.host"), dlStr(ev, "request.method"), dlStr(ev, "request.path")}
+			byKey[k] = append(byKey[k], ev)
+		}
+		for _, c := range cases {
+			path, _, _ := strings.Cut(c.target, "?")
+			path = strings.ReplaceAll(strings.ReplaceAll(path, `\x5c`, `\`), `\xc3\xa9`, "é")
+			got := byKey[key{c.host, c.method, path}]
+			if c.reason == rtCodec {
+				if len(got) != 0 {
+					t.Errorf("%s %s %s: refused by the codec, but has %d request events", c.host, c.method, path, len(got))
+				}
+				continue
+			}
+			if len(got) != 1 {
+				t.Errorf("%s %s %s: %d events, want 1", c.host, c.method, path, len(got))
+				continue
+			}
+			ev := got[0]
+			decision, reason := "allow", "rule_matched"
+			if c.reason != "" {
+				decision, reason = "deny", c.reason
+			}
+			if dlStr(ev, "decision") != decision || dlStr(ev, "reason") != reason || dlStr(ev, "verdict") != "Inspect" {
+				t.Errorf("%s %s %s: event %s/%s verdict %s, want %s/%s Inspect", c.host, c.method, path,
+					dlStr(ev, "decision"), dlStr(ev, "reason"), dlStr(ev, "verdict"), decision, reason)
+			}
+			if dlStr(ev, "policy.name") == "" || dlStr(ev, "rule.index") == "" || dlStr(ev, "rule.host") != c.host || dlStr(ev, "policy.rejected") != "" {
+				t.Errorf("%s %s %s: event names no rule for the host: %v", c.host, c.method, path, ev)
+			}
+			if wantQ := strings.Contains(c.target, "?"); dlStr(ev, "request.query_present") != fmt.Sprint(wantQ) {
+				t.Errorf("%s %s %s: query_present %s", c.host, c.method, path, dlStr(ev, "request.query_present"))
+			}
+		}
+		// The union: routes-b's rule allowed DELETE /union; routes-a's first
+		// rule is named on the route misses.
+		if ev := byKey[key{rtOrigin, "DELETE", "/union"}]; len(ev) == 1 && (dlStr(ev[0], "policy.name") != "routes-b" || dlStr(ev[0], "rule.index") != "0") {
+			t.Errorf("DELETE /union decided by %s rules[%s], want routes-b rules[0]", dlStr(ev[0], "policy.name"), dlStr(ev[0], "rule.index"))
+		}
+		if ev := byKey[key{rtOrigin, "GET", "/denied/two"}]; len(ev) == 1 && (dlStr(ev[0], "policy.name") != "routes-a" || dlStr(ev[0], "rule.index") != "0") {
+			t.Errorf("route miss names %s rules[%s], want routes-a rules[0]", dlStr(ev[0], "policy.name"), dlStr(ev[0], "rule.index"))
+		}
+		if ev := byKey[key{"example.org", "GET", "/"}]; len(ev) == 1 && dlStr(ev[0], "rule.index") != "2" {
+			t.Errorf("routes: [] miss names rules[%s], want rules[2]", dlStr(ev[0], "rule.index"))
+		}
+	})
+
+	// HTTP/2: the inspecting listener offers h2 and the cleartext one takes
+	// h2c. A non-ASCII :path on a host with routes must be refused (the
+	// gateway's 403 path_not_canonical, or Envoy's codec resetting the
+	// stream or the connection) and never reach the origin.
+	var h2Allowed []string
+	t.Run("http2", func(t *testing.T) {
+		bin := filepath.Join(t.TempDir(), "h2probe")
+		build := exec.Command("go", "build", "-o", bin, "./test/e2e/routes/h2probe")
+		build.Dir = dlRoot
+		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("building h2probe: %v\n%s", err, out)
+		}
+		copyIn := exec.Command("kubectl", "--context", dlCtx, "-n", rtNS, "exec", "-i", rtPod, "-c", "c", "--",
+			"sh", "-c", "cat >/tmp/h2probe && chmod +x /tmp/h2probe")
+		f, err := os.Open(bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		copyIn.Stdin = f
+		if out, err := copyIn.CombinedOutput(); err != nil {
+			t.Fatalf("copying h2probe: %v\n%s", err, out)
+		}
+		h2 := func(mode, host, method, path string) map[string]any {
+			out, _ := dlTry("-n", rtNS, "exec", rtPod, "-c", "c", "--", "/tmp/h2probe", mode, host, method, path)
+			for _, l := range strings.Split(out, "\n") {
+				var m map[string]any
+				if strings.HasPrefix(l, "{") && json.Unmarshal([]byte(l), &m) == nil {
+					return m
+				}
+			}
+			t.Fatalf("h2probe %s %s %s %s: %s", mode, host, method, path, out)
+			return nil
+		}
+		refused := func(r map[string]any) bool {
+			st := fmt.Sprint(r["status"])
+			if st == "403" {
+				return r["reason"] == "path_not_canonical"
+			}
+			return st == "0" && (r["rst"] != nil || r["goaway"] != nil || r["error"] != nil)
+		}
+		for _, c := range []struct {
+			mode, host, path string
+			allowed          bool
+		}{
+			{"tls", "example.com", "/routes/ok", true},
+			{"tls", "example.com", "/routes/no", false},
+			{"tls", "example.com", `/routes/ok\xc3\xa9`, false},
+			{"tls", "example.com", `/routes/caf\xc3\xa9`, false},
+			{"h2c", rtOrigin, "/files/h2ok", true},
+			{"h2c", rtOrigin, `/files/caf\xc3\xa9`, false},
+			{"h2c", rtOrigin, `/files/\xff`, false},
+		} {
+			r := h2(c.mode, c.host, "GET", c.path)
+			if c.mode == "tls" && r["protocol"] != "h2" {
+				t.Errorf("%s %s: protocol %v, want h2: %v", c.host, c.path, r["protocol"], r)
+				continue
+			}
+			switch {
+			case c.allowed && c.host == "example.com":
+				if st := fmt.Sprint(r["status"]); st == "0" || r["reason"] != "" {
+					t.Errorf("h2 %s %s: want the origin's answer, got %v", c.host, c.path, r)
+				}
+			case c.allowed:
+				if fmt.Sprint(r["status"]) != "200" || !strings.Contains(fmt.Sprint(r["body"]), "BOXE-ROUTE-ORIGIN") {
+					t.Errorf("h2c %s %s: want the origin's 200, got %v", c.host, c.path, r)
+				}
+				h2Allowed = append(h2Allowed, "REQUEST GET "+c.path+" HTTP/1.1")
+			case c.path == "/routes/no":
+				if fmt.Sprint(r["status"]) != "403" || r["reason"] != "route_not_matched" {
+					t.Errorf("h2 %s %s: want 403 route_not_matched, got %v", c.host, c.path, r)
+				}
+			default:
+				if !refused(r) {
+					t.Errorf("%s %s %s: want 403 path_not_canonical or a reset, got %v", c.mode, c.host, c.path, r)
+				}
+				t.Logf("%s %s %s refused: %v", c.mode, c.host, c.path, r)
+			}
+		}
+	})
+
+	t.Run("origin-saw-only-allowed", func(t *testing.T) {
+		want := map[string]bool{}
+		for _, c := range cases {
+			if c.reason == "" && c.mode == "http" {
+				want["REQUEST "+c.method+" "+c.target+" HTTP/1.1"] = true
+			}
+		}
+		for _, l := range h2Allowed {
+			want[l] = true
+		}
+		seen := map[string]bool{}
+		for _, l := range strings.Split(dlKubectl(t, "-n", rtNS, "logs", "route-origin"), "\n") {
+			l = strings.TrimSpace(l)
+			if l == "" || strings.Contains(l, "/allowed/warmup") {
+				continue
+			}
+			if !want[l] {
+				t.Errorf("the origin saw a request the policy denies: %s", l)
+			}
+			seen[l] = true
+		}
+		for l := range want {
+			if !seen[l] {
+				t.Errorf("the origin never saw allowed %s", l)
+			}
+		}
+	})
+
+	t.Run("crd-skew", func(t *testing.T) { rtCRDSkew(t) })
+}
+
+// rtCRDSkew is the CRD skew guard from the Guest: while the cluster's
+// EgressPolicy CRD has an older schema revision, none, or is stripped of
+// routes (an older CRD, which prunes them), egress to a routes host is
+// denied; once the current CRD is applied again, it is allowed and routes
+// are enforced again. The real CRD is restored at the end, even on failure.
+func rtCRDSkew(t *testing.T) {
+	crdFile := filepath.Join(dlRoot, "deploy", "crd", "boxe.samueltorres.github.io_egresspolicies.yaml")
+	apply := func(t *testing.T, file string) {
+		t.Helper()
+		if out, err := dlTry("apply", "--server-side", "--force-conflicts", "--field-manager=boxe-e2e-routes", "-f", file); err != nil {
+			t.Fatalf("applying %s: %v\n%s", file, err, out)
+		}
+	}
+	restore := func() {
+		if out, err := dlTry("apply", "--server-side", "--force-conflicts", "--field-manager=boxe-e2e-routes", "-f", crdFile); err != nil {
+			t.Errorf("restoring the EgressPolicy CRD: %v\n%s", err, out)
+		}
+	}
+	t.Cleanup(restore)
+
+	// try is one request: its status and deny reason, status 0 when the
+	// gateway gave no answer (the Tunnel's CONNECT refused, or no ready
+	// gateway).
+	try := func(target string) (string, string) {
+		out, _ := dlTry("-n", rtNS, "exec", rtPod, "-c", "c", "--", "python3", "/t/routes_probe.py", "http", rtOrigin, "GET", target)
+		for _, l := range strings.Split(out, "\n") {
+			var m map[string]any
+			if strings.HasPrefix(l, "{") && json.Unmarshal([]byte(l), &m) == nil {
+				return fmt.Sprint(m["status"]), fmt.Sprint(m["reason"])
+			}
+		}
+		return "0", ""
+	}
+	n := 0
+	allowedAgain := func(t *testing.T, what string) {
+		t.Helper()
+		dlEventually(t, 3*time.Minute, what+": allowed again", func() (bool, string) {
+			n++
+			st, r := try(fmt.Sprintf("/allowed/skew-%d", n))
+			return st == "200", st + " " + r
+		})
+		// Routes are enforced again, not pruned away.
+		if st, r := try("/denied/skew-after"); st != "403" || r != "route_not_matched" {
+			t.Errorf("%s: after restoring, a route miss got %s %q, want 403 route_not_matched", what, st, r)
+		}
+	}
+	denied := func(t *testing.T, what string) {
+		t.Helper()
+		dlEventually(t, 2*time.Minute, what+": egress denied", func() (bool, string) {
+			n++
+			st, r := try(fmt.Sprintf("/allowed/skew-%d", n))
+			return st != "200" && (st == "0" || r == "policy_unknown"), st + " " + r
+		})
+		// It stays denied.
+		for i := 0; i < 3; i++ {
+			n++
+			if st, r := try(fmt.Sprintf("/allowed/skew-%d", n)); st == "200" {
+				t.Errorf("%s: allowed (%s %q) while the CRD is skewed", what, st, r)
+			}
+			time.Sleep(time.Second)
+		}
+	}
+	allowedAgain(t, "baseline")
+
+	t.Run("older-revision", func(t *testing.T) {
+		dlKubectl(t, "annotate", "crd", "egresspolicies.boxe.samueltorres.github.io", "--overwrite", "boxe.samueltorres.github.io/schema-revision=1")
+		denied(t, "revision 1")
+		apply(t, crdFile)
+		allowedAgain(t, "revision 1")
+	})
+	t.Run("no-revision", func(t *testing.T) {
+		dlKubectl(t, "annotate", "crd", "egresspolicies.boxe.samueltorres.github.io", "boxe.samueltorres.github.io/schema-revision-")
+		denied(t, "no revision")
+		apply(t, crdFile)
+		allowedAgain(t, "no revision")
+	})
+	t.Run("routes-stripped", func(t *testing.T) {
+		// The CRD as it was before P2.2: no routes, revision 1.
+		raw, err := os.ReadFile(crdFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var crd map[string]any
+		if err := yaml.Unmarshal(raw, &crd); err != nil {
+			t.Fatal(err)
+		}
+		crd["metadata"].(map[string]any)["annotations"].(map[string]any)["boxe.samueltorres.github.io/schema-revision"] = "1"
+		v0 := crd["spec"].(map[string]any)["versions"].([]any)[0].(map[string]any)
+		rules := v0["schema"].(map[string]any)["openAPIV3Schema"].(map[string]any)["properties"].(map[string]any)["spec"].(map[string]any)["properties"].(map[string]any)["rules"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
+		for _, kind := range []string{"http", "https"} {
+			delete(rules[kind].(map[string]any)["properties"].(map[string]any), "routes")
+		}
+		out, err := yaml.Marshal(crd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := filepath.Join(t.TempDir(), "egresspolicies-r1.yaml")
+		if err := os.WriteFile(old, out, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		apply(t, old)
+		// The API server now serves the policies without routes: a
+		// gateway without the guard would allow everything.
+		dlEventually(t, time.Minute, "routes pruned by the older CRD", func() (bool, string) {
+			got, _ := dlTry("-n", rtNS, "get", "egresspolicy", "routes-a", "-o", "jsonpath={.spec.rules[0].http.routes}")
+			return strings.TrimSpace(got) == "", got
+		})
+		denied(t, "routes stripped")
+		if st, _ := try("/denied/skew-stripped"); st == "200" {
+			t.Errorf("a route miss reached the origin under the stripped CRD")
+		}
+		apply(t, crdFile)
+		allowedAgain(t, "routes stripped")
+	})
+}

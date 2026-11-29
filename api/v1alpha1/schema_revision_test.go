@@ -1,0 +1,139 @@
+package v1alpha1_test
+
+import (
+	"os"
+	"slices"
+	"strconv"
+	"testing"
+
+	"sigs.k8s.io/yaml"
+
+	"github.com/samueltorres/boxe/api/v1alpha1"
+)
+
+// specField is one field of the EgressPolicy spec schema: the revision that
+// added it, and whether its absence allows more (an API server with an older
+// CRD prunes it, and the policy then allows more than was written).
+type specField struct {
+	rev    int
+	widens bool
+}
+
+// specFields lists every field of the generated EgressPolicy spec schema.
+// Adding a field to the API fails TestSchemaRevision until it is listed
+// here. If its absence allows more, set widens and give it a new revision,
+// SchemaRevision bumped to match; and see docs/architecture.md section 5: such
+// a field belongs in a new API version, never in a released one.
+var specFields = map[string]specField{
+	"spec.enforcementMode":                             {1, false}, // absent: Enforce
+	"spec.rules":                                       {1, false}, // required
+	"spec.rules[].http":                                {1, false}, // exactly one kind
+	"spec.rules[].http.hosts":                          {1, false},
+	"spec.rules[].http.ports":                          {1, false}, // absent: 80
+	"spec.rules[].https":                               {1, false},
+	"spec.rules[].https.hosts":                         {1, false},
+	"spec.rules[].https.ports":                         {1, false}, // absent: 443
+	"spec.rules[].tlsPassthrough":                      {1, false},
+	"spec.rules[].tlsPassthrough.hosts":                {1, false},
+	"spec.rules[].tlsPassthrough.ports":                {1, false}, // required
+	"spec.sandboxSelector":                             {1, false}, // required
+	"spec.sandboxSelector.matchExpressions":            {1, true},  // absent: selects more Sandboxes
+	"spec.sandboxSelector.matchExpressions[].key":      {1, false},
+	"spec.sandboxSelector.matchExpressions[].operator": {1, false},
+	"spec.sandboxSelector.matchExpressions[].values":   {1, false},
+	"spec.sandboxSelector.matchLabels":                 {1, true}, // absent: selects more Sandboxes
+	"spec.rules[].http.routes":                         {2, true}, // absent: any request
+	"spec.rules[].http.routes[].methods":               {2, false},
+	"spec.rules[].http.routes[].paths":                 {2, true}, // absent: any path
+	"spec.rules[].http.routes[].caseInsensitive":       {2, false},
+	"spec.rules[].https.routes":                        {2, true},
+	"spec.rules[].https.routes[].methods":              {2, false},
+	"spec.rules[].https.routes[].paths":                {2, true},
+	"spec.rules[].https.routes[].caseInsensitive":      {2, false},
+}
+
+func crdSpecFields(t *testing.T) (fields []string, annotation string) {
+	t.Helper()
+	b, err := os.ReadFile("../../deploy/crd/boxe.samueltorres.github.io_egresspolicies.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var crd struct {
+		Metadata struct {
+			Name        string            `json:"name"`
+			Annotations map[string]string `json:"annotations"`
+		} `json:"metadata"`
+		Spec struct {
+			Versions []struct {
+				Name   string `json:"name"`
+				Schema struct {
+					OpenAPIV3Schema schemaNode `json:"openAPIV3Schema"`
+				} `json:"schema"`
+			} `json:"versions"`
+		} `json:"spec"`
+	}
+	if err := yaml.Unmarshal(b, &crd); err != nil {
+		t.Fatal(err)
+	}
+	if crd.Metadata.Name != v1alpha1.EgressPolicyCRDName {
+		t.Fatalf("CRD name %q, want %q", crd.Metadata.Name, v1alpha1.EgressPolicyCRDName)
+	}
+	if len(crd.Spec.Versions) != 1 || crd.Spec.Versions[0].Name != "v1alpha1" {
+		t.Fatalf("want exactly the v1alpha1 version, got %d", len(crd.Spec.Versions))
+	}
+	spec, ok := crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["spec"]
+	if !ok {
+		t.Fatal("schema has no spec")
+	}
+	var walk func(path string, n schemaNode)
+	walk = func(path string, n schemaNode) {
+		if n.Items != nil {
+			walk(path+"[]", *n.Items)
+			return
+		}
+		for k, c := range n.Properties {
+			fields = append(fields, path+"."+k)
+			walk(path+"."+k, c)
+		}
+	}
+	walk("spec", spec)
+	slices.Sort(fields)
+	return fields, crd.Metadata.Annotations[v1alpha1.SchemaRevisionAnnotation]
+}
+
+type schemaNode struct {
+	Properties map[string]schemaNode `json:"properties"`
+	Items      *schemaNode           `json:"items"`
+}
+
+// TestSchemaRevision holds the CRD's schema-revision annotation to
+// SchemaRevision, and SchemaRevision to the newest field whose absence
+// allows more.
+func TestSchemaRevision(t *testing.T) {
+	fields, annotation := crdSpecFields(t)
+	if annotation != strconv.Itoa(v1alpha1.SchemaRevision) {
+		t.Errorf("CRD annotation %s = %q, want %d; run make generate", v1alpha1.SchemaRevisionAnnotation, annotation, v1alpha1.SchemaRevision)
+	}
+	newestWidening := 0
+	for _, f := range fields {
+		sf, ok := specFields[f]
+		if !ok {
+			t.Errorf("CRD field %s is not in specFields: list it with the revision that adds it; if its absence allows more, mark it widens and bump SchemaRevision", f)
+			continue
+		}
+		if sf.rev < 1 || sf.rev > v1alpha1.SchemaRevision {
+			t.Errorf("%s: revision %d outside 1..%d", f, sf.rev, v1alpha1.SchemaRevision)
+		}
+		if sf.widens {
+			newestWidening = max(newestWidening, sf.rev)
+		}
+	}
+	for f := range specFields {
+		if !slices.Contains(fields, f) {
+			t.Errorf("specFields lists %s, which the CRD does not have", f)
+		}
+	}
+	if newestWidening != v1alpha1.SchemaRevision {
+		t.Errorf("SchemaRevision is %d but the newest field whose absence allows more is revision %d: a revision is bumped only for such a field", v1alpha1.SchemaRevision, newestWidening)
+	}
+}

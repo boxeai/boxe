@@ -46,6 +46,22 @@
 //   - Server names and hosts are lowercased (ASCII only) and lose one
 //     trailing dot before matching; anything that is then neither a valid
 //     name nor an IP literal is denied.
+//
+// Routes (P2.2, DecideRequest in route.go, ported from ate-gress):
+//
+//   - An http or https rule with routes omitted allows any request; a route
+//     with paths omitted allows any path for its methods; routes: [] allows
+//     no request. Connections are still decided by host alone: a host whose
+//     rules allow no request is still Inspected, and each request denied.
+//   - The routes of every accepted rule naming the most specific matching
+//     pattern on the leg and port add up, across rules and policies. A less
+//     specific pattern's rules add nothing, as for host verdicts.
+//   - Where every rule of the slot has routes, the path must pass
+//     pathmatch.Canonicalize or the request is denied, not normalised. The
+//     query string is never matched. Where some rule allows any request,
+//     the path is not checked: nothing it could say would be matched.
+//   - A route that does not compile rejects its policy as Invalid, which
+//     then keeps denying its hosts like any rejected policy.
 package policy
 
 import (
@@ -166,6 +182,13 @@ const (
 	ReasonInvalidHost Reason = "InvalidHost"
 	// ReasonInvalidInput: an unknown leg, or port 0.
 	ReasonInvalidInput Reason = "InvalidInput"
+	// ReasonNoMatchingRoute: the host is inspected but no route of its rules
+	// allows the request's method and path (DecideRequest).
+	ReasonNoMatchingRoute Reason = "NoMatchingRoute"
+	// ReasonPathNotCanonical: the host's rules have routes and the request's
+	// path is one an upstream could read differently from the matcher
+	// (DecideRequest).
+	ReasonPathNotCanonical Reason = "PathNotCanonical"
 )
 
 // Input is what the verdict depends on.
@@ -185,6 +208,12 @@ type Decision struct {
 	Reason  Reason
 	// Rule is the deciding rule, or nil when no rule matched.
 	Rule *RuleRef
+	// Pattern is the path template that allowed a request (DecideRequest),
+	// or "" when the rule's route has no paths or the rule has no routes.
+	Pattern string
+	// PathError is pathmatch.Canonicalize's error, with
+	// ReasonPathNotCanonical.
+	PathError error
 }
 
 // Rejection says why one policy was rejected for this Sandbox. Reason is
@@ -240,6 +269,9 @@ type slot struct {
 	verdict Verdict
 	reason  Reason
 	rule    RuleRef
+	// alts are, for an Inspect slot, every rule naming the key, in policy
+	// then rule order (rule is alts[0].rule). Their routes add up.
+	alts []alt
 }
 
 // entry is one (pattern, port) of one rule.
@@ -248,6 +280,8 @@ type entry struct {
 	rule RuleRef
 	// verdict the rule would give if its policy is accepted.
 	verdict Verdict
+	// routes of an http or https rule; nil allows any request.
+	routes *routes
 	// Phase 2: the credential effect goes here, and differing effects on
 	// one key are a conflict like differing verdicts.
 }
@@ -257,6 +291,14 @@ type entry struct {
 // involved, which Rejections reports and which only ever narrow what is
 // allowed.
 func Compile(policies []*v1alpha1.EgressPolicy) *Policy {
+	return CompileChecked(policies, nil)
+}
+
+// CompileChecked is Compile with problems found before compiling, such as
+// fields the decoder did not know: each policy named in invalid is rejected
+// as Invalid with those messages, and keeps denying the hosts it names, as
+// for any other invalid policy.
+func CompileChecked(policies []*v1alpha1.EgressPolicy, invalid map[PolicyRef][]string) *Policy {
 	sorted := make([]*v1alpha1.EgressPolicy, 0, len(policies))
 	for _, p := range policies {
 		if p != nil {
@@ -273,6 +315,7 @@ func Compile(policies []*v1alpha1.EgressPolicy) *Policy {
 	var entries []entry
 	for _, p := range sorted {
 		es, errs := expand(p)
+		errs = append(slices.Clone(invalid[refOf(p)]), errs...)
 		entries = append(entries, es...)
 		if len(errs) > 0 {
 			rejected[refOf(p)] = &Rejection{Policy: refOf(p), Reason: v1alpha1.ReasonInvalid, Message: strings.Join(errs, "; ")}
@@ -317,7 +360,8 @@ func Compile(policies []*v1alpha1.EgressPolicy) *Policy {
 	}
 
 	// Resolve each key: a rejected policy's entry denies; otherwise the first
-	// allowing entry in policy order decides.
+	// allowing entry in policy order decides the verdict, and for Inspect
+	// every entry's routes add up.
 	for _, k := range keys {
 		var s slot
 		found := false
@@ -329,6 +373,12 @@ func Compile(policies []*v1alpha1.EgressPolicy) *Policy {
 			if !found {
 				s, found = slot{verdict: e.verdict, reason: ReasonAllowed, rule: e.rule}, true
 			}
+			if s.verdict == Inspect {
+				s.alts = append(s.alts, alt{rule: e.rule, routes: e.routes})
+			}
+		}
+		if s.verdict == Deny {
+			s.alts = nil
 		}
 		out.slots[k] = s
 		out.byName[k.pattern] = append(out.byName[k.pattern], k.legPort)
@@ -374,15 +424,18 @@ func expand(p *v1alpha1.EgressPolicy) (entries []entry, errs []string) {
 			hosts       []v1alpha1.HostPattern
 			ports       []v1alpha1.Port
 			defaultPort uint16
+			apiRoutes   []v1alpha1.Route
 			set         int
 		)
 		if r := rule.HTTP; r != nil {
 			set++
 			kind, leg, verdict, hosts, ports, defaultPort = KindHTTP, LegCleartext, Inspect, r.Hosts, r.Ports, defaultHTTPPort
+			apiRoutes = r.Routes
 		}
 		if r := rule.HTTPS; r != nil {
 			set++
 			kind, leg, verdict, hosts, ports, defaultPort = KindHTTPS, LegTLS, Inspect, r.Hosts, r.Ports, defaultHTTPSPort
+			apiRoutes = r.Routes
 		}
 		if r := rule.TLSPassthrough; r != nil {
 			set++
@@ -393,6 +446,10 @@ func expand(p *v1alpha1.EgressPolicy) (entries []entry, errs []string) {
 			continue
 		}
 		field := fmt.Sprintf("spec.rules[%d].%s", i, kind)
+		rts, rerrs := compileRoutes(apiRoutes)
+		for _, e := range rerrs {
+			errs = append(errs, field+"."+e)
+		}
 		if len(hosts) == 0 {
 			errs = append(errs, field+".hosts: must not be empty")
 		}
@@ -421,6 +478,7 @@ func expand(p *v1alpha1.EgressPolicy) (entries []entry, errs []string) {
 					key:     slotKey{pattern: pattern, legPort: legPort{leg: leg, port: port}},
 					rule:    RuleRef{Policy: ref, Index: i, Kind: kind, Host: pattern.String(), Port: port},
 					verdict: verdict,
+					routes:  rts,
 				})
 			}
 		}
@@ -440,26 +498,34 @@ func (p *Policy) Rejections() []Rejection {
 	return slices.Clone(p.rejections)
 }
 
-// Decide returns the Verdict for in and the rule that decided it.
+// Decide returns the Verdict for in and the rule that decided it. It decides
+// the destination only: an Inspect verdict says requests to it are decided
+// one by one, by DecideRequest, against the routes of its rules.
 func (p *Policy) Decide(in Input) Decision {
+	d, _ := p.decide(in)
+	return d
+}
+
+// decide is Decide, also returning the slot that decided (zero when none).
+func (p *Policy) decide(in Input) (Decision, slot) {
 	if !p.Selected() {
-		return Decision{Verdict: Deny, Reason: ReasonNoPolicy}
+		return Decision{Verdict: Deny, Reason: ReasonNoPolicy}, slot{}
 	}
 	if (in.Leg != LegCleartext && in.Leg != LegTLS) || in.Port == 0 {
-		return Decision{Verdict: Deny, Reason: ReasonInvalidInput}
+		return Decision{Verdict: Deny, Reason: ReasonInvalidInput}, slot{}
 	}
 	if in.Host == "" {
-		return Decision{Verdict: Deny, Reason: ReasonNoServerName}
+		return Decision{Verdict: Deny, Reason: ReasonNoServerName}, slot{}
 	}
 	d, ok := normalizeHost(in.Host)
 	if !ok {
-		return Decision{Verdict: Deny, Reason: ReasonInvalidHost}
+		return Decision{Verdict: Deny, Reason: ReasonInvalidHost}, slot{}
 	}
 	if s, ok := p.lookup(d, legPort{leg: in.Leg, port: in.Port}); ok {
 		rule := s.rule
-		return Decision{Verdict: s.verdict, Reason: s.reason, Rule: &rule}
+		return Decision{Verdict: s.verdict, Reason: s.reason, Rule: &rule}, s
 	}
-	return Decision{Verdict: Deny, Reason: ReasonNoMatchingRule}
+	return Decision{Verdict: Deny, Reason: ReasonNoMatchingRule}, slot{}
 }
 
 // candidates are the patterns that could match d, most specific first.

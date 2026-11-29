@@ -14,11 +14,11 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/runtime/serializer"
 	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
@@ -101,16 +101,47 @@ func reportingListWatch(lw cache.ListerWatcherWithContext, h *health) *cache.Lis
 // succeeds. A connection that dies silently is detected by client-go's
 // HTTP/2 health check (ping after 30 s idle, 15 s timeout), so the worst
 // case before failing closed is about 45 s plus the delivery latency.
+//
+// EgressPolicies are watched per generation of their CRD (the CRD skew
+// guard, schema.go): a watch opened under one schema can keep delivering
+// objects the API server decoded, and pruned, under it after the CRD
+// changes. So every change of the CRD's generation replaces the EgressPolicy
+// watch with a new one, and policies are unknown until it has synced and
+// CRDSettle has passed (the API server swaps its own storage for the CRD
+// asynchronously).
 type Watcher struct {
 	TrustDomain string
 	Log         *slog.Logger
+	// CRDSettle is how long after a change of the EgressPolicy CRD's
+	// generation policies stay unknown (default defaultCRDSettle).
+	CRDSettle time.Duration
 
-	pods, sandboxes, policies cache.SharedIndexInformer
-	podH, sbxH, polH          *health
-	onChange                  func()
+	pods, sandboxes, crd cache.SharedIndexInformer
+	podH, sbxH, crdH     *health
+	onChange             func()
+	newPolicyInformer    func(*health) cache.SharedIndexInformer
+
+	pmu   sync.Mutex
+	ctx   context.Context
+	polW  *policyWatch
+	nPolW int
 
 	mu   sync.Mutex
 	memo map[string]*policy.Policy
+	gen  uint64 // bumped with every change, which clears memo
+}
+
+const defaultCRDSettle = 5 * time.Second
+
+// policyWatch is the EgressPolicy watch opened for one generation of the CRD.
+type policyWatch struct {
+	inf    cache.SharedIndexInformer
+	h      *health
+	crdGen int64
+	// trustFrom is when its objects can be trusted to have been decoded
+	// under that generation's schema.
+	trustFrom time.Time
+	cancel    context.CancelFunc
 }
 
 // NewWatcher builds the informers. onChange is called (from informer
@@ -120,21 +151,16 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, onChange
 	if err != nil {
 		return nil, err
 	}
-	scheme := runtime.NewScheme()
-	if err := v1alpha1.AddToScheme(scheme); err != nil {
-		return nil, err
-	}
-	rc := rest.CopyConfig(cfg)
-	rc.GroupVersion = &v1alpha1.GroupVersion
-	rc.APIPath = "/apis"
-	rc.NegotiatedSerializer = serializer.NewCodecFactory(scheme).WithoutConversion()
-	pc, err := rest.RESTClientFor(rc)
+	// EgressPolicies are watched unstructured, so that fields this build
+	// does not know are seen (decodePolicy) rather than dropped.
+	dc, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
 	w := &Watcher{
 		TrustDomain: trustDomain, Log: log, onChange: onChange,
-		podH: &health{name: "Pod", log: log}, sbxH: &health{name: "Sandbox", log: log}, polH: &health{name: "EgressPolicy", log: log},
+		podH: &health{name: "Pod", log: log}, sbxH: &health{name: "Sandbox", log: log},
+		crdH: &health{name: "EgressPolicy CRD", log: log},
 	}
 	metaLW := func(gvr schema.GroupVersionResource) cache.ListerWatcherWithContext {
 		return &cache.ListWatch{
@@ -156,46 +182,150 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, onChange
 			return []string{string(m.UID)}, nil
 		}})
 	w.sandboxes = cache.NewSharedIndexInformer(reportingListWatch(metaLW(SandboxGVR), w.sbxH), &metav1.PartialObjectMetadata{}, 0, nsIdx)
-	w.policies = cache.NewSharedIndexInformer(
-		reportingListWatch(cache.ToListerWatcherWithContext(cache.NewListWatchFromClient(pc, "egresspolicies", metav1.NamespaceAll, fields.Everything())), w.polH),
-		&v1alpha1.EgressPolicy{}, 0, nsIdx)
-	for _, x := range []struct {
-		inf cache.SharedIndexInformer
-		h   *health
-	}{{w.pods, w.podH}, {w.sandboxes, w.sbxH}, {w.policies, w.polH}} {
-		h := x.h
-		if err := x.inf.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *cache.Reflector, err error) {
-			h.report(err)
-			cache.DefaultWatchErrorHandler(ctx, r, err)
-		}); err != nil {
-			return nil, err
-		}
-		if _, err := x.inf.AddEventHandler(cache.ResourceEventHandlerFuncs{
-			AddFunc:    func(any) { w.changed() },
-			UpdateFunc: func(any, any) { w.changed() },
-			DeleteFunc: func(any) { w.changed() },
-		}); err != nil {
+	w.newPolicyInformer = func(h *health) cache.SharedIndexInformer {
+		return cache.NewSharedIndexInformer(reportingListWatch(&cache.ListWatch{
+			ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+				return dc.Resource(policyGVR).Namespace(metav1.NamespaceAll).List(ctx, o)
+			},
+			WatchFuncWithContext: func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+				return dc.Resource(policyGVR).Namespace(metav1.NamespaceAll).Watch(ctx, o)
+			},
+		}, h), &unstructured.Unstructured{}, 0, nsIdx)
+	}
+	// The one EgressPolicy CRD, metadata only, for its schema revision. The
+	// field selector makes list and watch name it, so RBAC grants them by
+	// resourceName.
+	crdName := func(o *metav1.ListOptions) { o.FieldSelector = "metadata.name=" + v1alpha1.EgressPolicyCRDName }
+	w.crd = cache.NewSharedIndexInformer(reportingListWatch(&cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			crdName(&o)
+			return mc.Resource(crdGVR).List(ctx, o)
+		},
+		WatchFuncWithContext: func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+			crdName(&o)
+			return mc.Resource(crdGVR).Watch(ctx, o)
+		},
+	}, w.crdH), &metav1.PartialObjectMetadata{}, 0, cache.Indexers{})
+	for _, x := range w.informers() {
+		if err := w.handle(x.inf, x.h); err != nil {
 			return nil, err
 		}
 	}
+	if _, err := w.crd.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    func(any) { w.crdChanged() },
+		UpdateFunc: func(any, any) { w.crdChanged() },
+		DeleteFunc: func(any) { w.crdChanged() },
+	}); err != nil {
+		return nil, err
+	}
 	return w, nil
+}
+
+// handle wires an informer's errors to h and its changes to changed.
+func (w *Watcher) handle(inf cache.SharedIndexInformer, h *health) error {
+	if err := inf.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *cache.Reflector, err error) {
+		h.report(err)
+		cache.DefaultWatchErrorHandler(ctx, r, err)
+	}); err != nil {
+		return err
+	}
+	_, err := inf.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    func(any) { w.changed() },
+		UpdateFunc: func(any, any) { w.changed() },
+		DeleteFunc: func(any) { w.changed() },
+	})
+	return err
+}
+
+func (w *Watcher) informers() []struct {
+	inf cache.SharedIndexInformer
+	h   *health
+} {
+	return []struct {
+		inf cache.SharedIndexInformer
+		h   *health
+	}{{w.pods, w.podH}, {w.sandboxes, w.sbxH}, {w.crd, w.crdH}}
+}
+
+// crdMeta is the EgressPolicy CRD as last watched, or nil when it does not
+// exist.
+func (w *Watcher) crdMeta() (*metav1.ObjectMeta, error) {
+	obj, ok, err := w.crd.GetStore().GetByKey(v1alpha1.EgressPolicyCRDName)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return metaOf(obj)
+}
+
+// crdChanged opens a new EgressPolicy watch when the CRD's generation
+// differs from the one the current watch was opened under.
+func (w *Watcher) crdChanged() {
+	crd, err := w.crdMeta()
+	if err != nil || crd == nil {
+		return
+	}
+	w.pmu.Lock()
+	defer w.pmu.Unlock()
+	if w.ctx == nil || (w.polW != nil && w.polW.crdGen == crd.Generation) {
+		return
+	}
+	trustFrom := time.Now()
+	if w.polW != nil {
+		w.polW.cancel()
+		settle := w.CRDSettle
+		if settle == 0 {
+			settle = defaultCRDSettle
+		}
+		trustFrom = trustFrom.Add(settle)
+		w.Log.Info("EgressPolicy CRD changed; re-opening the EgressPolicy watch", "generation", crd.Generation, "settle", settle)
+	}
+	w.nPolW++
+	h := &health{name: fmt.Sprintf("EgressPolicy (CRD generation %d)", crd.Generation), log: w.Log}
+	inf := w.newPolicyInformer(h)
+	if err := w.handle(inf, h); err != nil {
+		w.Log.Error("EgressPolicy watch not opened", "err", err)
+		w.polW = nil
+		return
+	}
+	ctx, cancel := context.WithCancel(w.ctx)
+	w.polW = &policyWatch{inf: inf, h: h, crdGen: crd.Generation, trustFrom: trustFrom, cancel: cancel}
+	go inf.RunWithContext(ctx)
+	go func() {
+		if cache.WaitForCacheSync(ctx.Done(), inf.HasSynced) {
+			h.synced.Store(true)
+			w.Log.Info("cache synced", "cache", h.name)
+			w.changed()
+		}
+	}()
+	if wait := time.Until(trustFrom); wait > 0 {
+		time.AfterFunc(wait, w.changed)
+	}
+	go w.changed()
+}
+
+func (w *Watcher) policyWatch() *policyWatch {
+	w.pmu.Lock()
+	defer w.pmu.Unlock()
+	return w.polW
 }
 
 func (w *Watcher) changed() {
 	w.mu.Lock()
 	w.memo = nil
+	w.gen++
 	w.mu.Unlock()
 	if w.onChange != nil {
 		w.onChange()
 	}
 }
 
-// Run starts the informers and marks each synced once it is.
+// Run starts the informers and marks each synced once it is. The
+// EgressPolicy watch starts once the CRD has been seen.
 func (w *Watcher) Run(ctx context.Context) {
-	for _, x := range []struct {
-		inf cache.SharedIndexInformer
-		h   *health
-	}{{w.pods, w.podH}, {w.sandboxes, w.sbxH}, {w.policies, w.polH}} {
+	w.pmu.Lock()
+	w.ctx = ctx
+	w.pmu.Unlock()
+	for _, x := range w.informers() {
 		go x.inf.RunWithContext(ctx)
 		go func() {
 			if cache.WaitForCacheSync(ctx.Done(), x.inf.HasSynced) {
@@ -210,8 +340,40 @@ func (w *Watcher) Run(ctx context.Context) {
 // Ready implements Cluster.
 func (w *Watcher) Ready() error { return errors.Join(w.podH.ready(), w.sbxH.ready()) }
 
-// PoliciesReady reports whether the EgressPolicy cache can be trusted.
-func (w *Watcher) PoliciesReady() error { return w.polH.ready() }
+// PoliciesReady reports whether the EgressPolicy cache can be trusted: the
+// watch is healthy and the cluster's EgressPolicy CRD carries a schema
+// revision at least v1alpha1.SchemaRevision (the CRD skew guard, schema.go).
+func (w *Watcher) PoliciesReady() error {
+	_, err := w.readyPolicyWatch()
+	return err
+}
+
+// readyPolicyWatch is the EgressPolicy watch, if policies can be decided.
+func (w *Watcher) readyPolicyWatch() (*policyWatch, error) {
+	if err := w.crdH.ready(); err != nil {
+		return nil, err
+	}
+	crd, err := w.crdMeta()
+	if err != nil {
+		return nil, err
+	}
+	if err := checkSchemaRevision(crd); err != nil {
+		return nil, err
+	}
+	pw := w.policyWatch()
+	switch {
+	case pw == nil:
+		return nil, errors.New("EgressPolicy watch not open")
+	case pw.crdGen != crd.Generation:
+		return nil, fmt.Errorf("EgressPolicy watch opened under CRD generation %d, CRD is at %d", pw.crdGen, crd.Generation)
+	case time.Now().Before(pw.trustFrom):
+		return nil, errors.New("EgressPolicy CRD changed; settling")
+	}
+	if err := pw.h.ready(); err != nil {
+		return nil, err
+	}
+	return pw, nil
+}
 
 // Sandbox implements Cluster.
 func (w *Watcher) Sandbox(namespace, name string) (*metav1.ObjectMeta, bool) {
@@ -266,7 +428,8 @@ func metaOf(obj any) (*metav1.ObjectMeta, error) {
 // whose selector does not parse selects nothing (and is logged), as in
 // policy.Select.
 func (w *Watcher) Policy(namespace string, labels map[string]string) (*policy.Policy, error) {
-	if err := w.polH.ready(); err != nil {
+	pw, err := w.readyPolicyWatch()
+	if err != nil {
 		return nil, errors.Join(ErrPolicyUnknown, err)
 	}
 	key := memoKey(namespace, labels)
@@ -275,16 +438,25 @@ func (w *Watcher) Policy(namespace string, labels map[string]string) (*policy.Po
 		w.mu.Unlock()
 		return p, nil
 	}
+	// A change delivered while this compiles must not leave the result,
+	// computed from the older cache, memoised.
+	gen := w.gen
 	w.mu.Unlock()
-	objs, err := w.policies.GetIndexer().ByIndex(cache.NamespaceIndex, namespace)
+	objs, err := pw.inf.GetIndexer().ByIndex(cache.NamespaceIndex, namespace)
 	if err != nil {
 		return nil, errors.Join(ErrPolicyUnknown, err)
 	}
 	all := make([]*v1alpha1.EgressPolicy, 0, len(objs))
+	invalid := map[policy.PolicyRef][]string{}
 	for _, o := range objs {
-		p, ok := o.(*v1alpha1.EgressPolicy)
+		u, ok := o.(*unstructured.Unstructured)
 		if !ok {
 			return nil, fmt.Errorf("%w: unexpected %T in the EgressPolicy cache", ErrPolicyUnknown, o)
+		}
+		p, problems := decodePolicy(u)
+		if len(problems) > 0 {
+			w.Log.Warn("EgressPolicy rejected: it holds what this gateway cannot decode", "namespace", p.Namespace, "name", p.Name, "problems", problems)
+			invalid[policy.PolicyRef{Namespace: p.Namespace, Name: p.Name}] = problems
 		}
 		all = append(all, p)
 	}
@@ -292,12 +464,14 @@ func (w *Watcher) Policy(namespace string, labels map[string]string) (*policy.Po
 	for _, e := range errs {
 		w.Log.Warn("EgressPolicy selects nothing", "err", e)
 	}
-	p := policy.Compile(selected)
+	p := policy.CompileChecked(selected, invalid)
 	w.mu.Lock()
-	if w.memo == nil {
-		w.memo = map[string]*policy.Policy{}
+	if w.gen == gen {
+		if w.memo == nil {
+			w.memo = map[string]*policy.Policy{}
+		}
+		w.memo[key] = p
 	}
-	w.memo[key] = p
 	w.mu.Unlock()
 	return p, nil
 }

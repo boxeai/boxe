@@ -3,6 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
+    boxe.samueltorres.github.io/schema-revision: "2"
     controller-gen.kubebuilder.io/version: v0.23.0
   name: egresspolicies.boxe.samueltorres.github.io
 spec:
@@ -111,6 +112,81 @@ spec:
                           minItems: 1
                           type: array
                           x-kubernetes-list-type: set
+                        routes:
+                          description: |-
+                            Routes are the requests the rule allows on its hosts. Omitted (or
+                            null), the rule allows any method and path; an empty list allows no
+                            request at all. Across every rule and policy that names the same host
+                            pattern and port, the routes add up: a request is allowed when any of
+                            them matches it.
+
+                            The field has no omitempty on purpose: an empty list must reach the
+                            API server as [] and not be dropped into "any request".
+                          items:
+                            description: |-
+                              Route allows the requests whose method is one of Methods and whose path
+                              matches one of Paths. Paths are checked first: on a host with routes, a
+                              request path an upstream could read differently from the matcher (an
+                              encoded "/", "\", "." or ";", a dot segment, an empty segment other than
+                              one trailing slash, a byte outside RFC 3986 pchar such as non-ASCII) is
+                              denied, never normalised. The query string is not matched.
+                            properties:
+                              caseInsensitive:
+                                description: |-
+                                  CaseInsensitive matches the literal segments of Paths ASCII
+                                  case-insensitively, for upstreams such as GitHub whose account and
+                                  repository names are.
+                                type: boolean
+                              methods:
+                                description: Methods the route allows. HTTP methods
+                                  are case-sensitive.
+                                items:
+                                  description: Method is an HTTP request method a
+                                    route allows.
+                                  enum:
+                                  - GET
+                                  - HEAD
+                                  - POST
+                                  - PUT
+                                  - PATCH
+                                  - DELETE
+                                  - OPTIONS
+                                  type: string
+                                maxItems: 7
+                                minItems: 1
+                                type: array
+                                x-kubernetes-list-type: set
+                              paths:
+                                description: |-
+                                  Paths are path templates. Omitted (or null), the route allows any
+                                  path. Each segment is a literal, "*" (exactly one segment), or "**"
+                                  (one or more segments, last only). A template may end in "/" to match
+                                  that one trailing slash: "/v2/" matches "/v2/" only, and "*" and "**"
+                                  never match the empty segment it leaves. Literals may not contain "%".
+
+                                  The pattern below is the whole template grammar (ate-gress v0.1.1), as
+                                  an OpenAPI pattern rather than CEL so that it costs nothing against the
+                                  CEL budget: "/"; or segments that are each "*" or a literal, optionally
+                                  followed by one trailing "/"; or such segments followed by a last "**".
+                                  A literal is pchar without "*" or "%", and is not "." or "..": it is
+                                  either three or more dots, or has a non-dot character. Nor is it empty,
+                                  ".", or ".." before its first ";", since servlet containers strip
+                                  ;path-parameters before resolving dot segments. No omitempty, as for
+                                  routes: an empty list is refused, not read as "any path".
+                                items:
+                                  maxLength: 1024
+                                  pattern: ^(/|(/(([.]*[A-Za-z0-9_~!$&'()+,=:@-][A-Za-z0-9_~!$&'()+,=:@.-]*|[.][.][.]+)(;[A-Za-z0-9_~!$&'()+,;=:@.-]*)?|[*]))+/?|(/(([.]*[A-Za-z0-9_~!$&'()+,=:@-][A-Za-z0-9_~!$&'()+,=:@.-]*|[.][.][.]+)(;[A-Za-z0-9_~!$&'()+,;=:@.-]*)?|[*]))*/[*][*])$
+                                  type: string
+                                maxItems: 32
+                                minItems: 1
+                                type: array
+                                x-kubernetes-list-type: set
+                            required:
+                            - methods
+                            type: object
+                          maxItems: 32
+                          type: array
+                          x-kubernetes-list-type: atomic
                       required:
                       - hosts
                       type: object
@@ -154,6 +230,81 @@ spec:
                           minItems: 1
                           type: array
                           x-kubernetes-list-type: set
+                        routes:
+                          description: |-
+                            Routes are the requests the rule allows on its hosts. Omitted (or
+                            null), the rule allows any method and path; an empty list allows no
+                            request at all. Across every rule and policy that names the same host
+                            pattern and port, the routes add up: a request is allowed when any of
+                            them matches it.
+
+                            The field has no omitempty on purpose: an empty list must reach the
+                            API server as [] and not be dropped into "any request".
+                          items:
+                            description: |-
+                              Route allows the requests whose method is one of Methods and whose path
+                              matches one of Paths. Paths are checked first: on a host with routes, a
+                              request path an upstream could read differently from the matcher (an
+                              encoded "/", "\", "." or ";", a dot segment, an empty segment other than
+                              one trailing slash, a byte outside RFC 3986 pchar such as non-ASCII) is
+                              denied, never normalised. The query string is not matched.
+                            properties:
+                              caseInsensitive:
+                                description: |-
+                                  CaseInsensitive matches the literal segments of Paths ASCII
+                                  case-insensitively, for upstreams such as GitHub whose account and
+                                  repository names are.
+                                type: boolean
+                              methods:
+                                description: Methods the route allows. HTTP methods
+                                  are case-sensitive.
+                                items:
+                                  description: Method is an HTTP request method a
+                                    route allows.
+                                  enum:
+                                  - GET
+                                  - HEAD
+                                  - POST
+                                  - PUT
+                                  - PATCH
+                                  - DELETE
+                                  - OPTIONS
+                                  type: string
+                                maxItems: 7
+                                minItems: 1
+                                type: array
+                                x-kubernetes-list-type: set
+                              paths:
+                                description: |-
+                                  Paths are path templates. Omitted (or null), the route allows any
+                                  path. Each segment is a literal, "*" (exactly one segment), or "**"
+                                  (one or more segments, last only). A template may end in "/" to match
+                                  that one trailing slash: "/v2/" matches "/v2/" only, and "*" and "**"
+                                  never match the empty segment it leaves. Literals may not contain "%".
+
+                                  The pattern below is the whole template grammar (ate-gress v0.1.1), as
+                                  an OpenAPI pattern rather than CEL so that it costs nothing against the
+                                  CEL budget: "/"; or segments that are each "*" or a literal, optionally
+                                  followed by one trailing "/"; or such segments followed by a last "**".
+                                  A literal is pchar without "*" or "%", and is not "." or "..": it is
+                                  either three or more dots, or has a non-dot character. Nor is it empty,
+                                  ".", or ".." before its first ";", since servlet containers strip
+                                  ;path-parameters before resolving dot segments. No omitempty, as for
+                                  routes: an empty list is refused, not read as "any path".
+                                items:
+                                  maxLength: 1024
+                                  pattern: ^(/|(/(([.]*[A-Za-z0-9_~!$&'()+,=:@-][A-Za-z0-9_~!$&'()+,=:@.-]*|[.][.][.]+)(;[A-Za-z0-9_~!$&'()+,;=:@.-]*)?|[*]))+/?|(/(([.]*[A-Za-z0-9_~!$&'()+,=:@-][A-Za-z0-9_~!$&'()+,=:@.-]*|[.][.][.]+)(;[A-Za-z0-9_~!$&'()+,;=:@.-]*)?|[*]))*/[*][*])$
+                                  type: string
+                                maxItems: 32
+                                minItems: 1
+                                type: array
+                                x-kubernetes-list-type: set
+                            required:
+                            - methods
+                            type: object
+                          maxItems: 32
+                          type: array
+                          x-kubernetes-list-type: atomic
                       required:
                       - hosts
                       type: object
