@@ -12,7 +12,8 @@ by name, so the address never matters and no resolver lookup is made.
                           not the gateway's (no boxe-deny-reason)
       self:HOST:PATH      this Sandbox's own port through both gateways, ok:
                           200 "fm-ok"
-      cred:HOST:PATH      as tls, on a credential rule
+      cred:HOST:PATH      as tls, on a credential rule, with a Placeholder
+                          Authorization header for the gateway to replace
       aws:HOST:PATH       as tls, with a SigV4 Authorization made from
                           Placeholder keys
       fresh:DOMAIN        TLS handshake (MITM root) for a new random name
@@ -117,7 +118,13 @@ def check(spec):
             host, _, path = rest.partition(":")
             s = tls_conn(host, MITM)
             f = s.makefile("rb")
-            extra = sigv4_header(host) if kind == "aws" else ""
+            extra = ""
+            if kind == "aws":
+                extra = sigv4_header(host)
+            elif kind == "cred":
+                # The Placeholder the gateway replaces; without it nothing is
+                # injected and no provider is asked.
+                extra = "Authorization: Bearer fm-placeholder\r\n"
             r.update(request(s, f, host, path or "/", extra))
             s.close()
             if kind == "self":
@@ -127,7 +134,7 @@ def check(spec):
         elif kind == "fresh":
             name = "fm-%016x.%s" % (random.getrandbits(64), rest)
             r["name"] = name
-            s = tls_conn(name, MITM)
+            s = tls_conn(name, MITM, timeout=3)
             s.close()
             r["ok"] = True
         elif kind == "pass":

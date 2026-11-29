@@ -721,6 +721,15 @@ func (s *fmSuite) providerDown(t *testing.T, podUID string) {
 		}
 	}
 	other := fmDescribe(fmWindow(ticks, fmTLS, gone, up))
+	injected := 0
+	for _, ev := range dlLines(t, "boxe.decision", since) {
+		if dlStr(ev, "sandbox.pod_uid") == podUID && dlStr(ev, "credential.injected") == "true" {
+			injected++
+		}
+	}
+	if injected == 0 {
+		t.Errorf("no credential injected for fm-a before or after the outage: the check does not exercise the provider")
+	}
 	evs := fmReasons(dlLines(t, "boxe.decision", since), podUID)
 	s.result("Credential Provider down", "`boxe-credprovider-k8s` scaled to 0, then back to "+replicas,
 		"credentialed requests answered by the gateway, never forwarded: "+guest+"; uncredentialed host meanwhile: "+other+"; events "+fmCount(evs),
