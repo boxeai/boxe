@@ -22,6 +22,9 @@ spec:
   - https: {hosts: ["*.fm-fresh.example.com"]}
   # 2: passthrough.
   - tlsPassthrough: {hosts: [www.example.org], ports: [443]}
+  # Rules 3 and 4 are the suite's only credential configuration (and the
+  # Secrets fm-token and fm-static, created by the test): convert them here
+  # when the credential API changes (ADR 0006, P5.9).
   # 3: a header credential (boxe-credprovider-k8s).
   - https:
       hosts: [www.example.com]
