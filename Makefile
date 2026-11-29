@@ -77,6 +77,7 @@ gate: images sandbox-base-image
 	kubectl --context $(CTX) apply --server-side --force-conflicts -f deploy/crd/
 	kubectl --context $(CTX) -n boxe-system delete job boxe-podcert-init boxe-identity-init boxe-egress-init boxe-ingress-init --ignore-not-found --wait=true
 	kubectl --context $(CTX) apply -f deploy/boxe/
+	CTX=$(CTX) hack/prune-netpol.sh
 	kubectl --context $(CTX) -n boxe-system rollout restart $(GATE_RESTART)
 	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-identity deploy/boxe-podcert; do \
 	  kubectl --context $(CTX) -n boxe-system rollout status $$d --timeout=300s || exit 1; done
