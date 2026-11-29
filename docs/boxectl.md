@@ -1,6 +1,6 @@
 # boxectl
 
-`boxectl` checks EgressPolicy files offline, with `internal/policy`, the code the Egress Gateway decides with. It needs no cluster. Build it with `go build ./cmd/boxectl`.
+`boxectl` checks EgressPolicy files offline, with `internal/policy`, the code the Egress Gateway decides with: `test`, `explain` and `lint` need no cluster. Its `sandbox` commands create and inspect Sandboxes on your own kubeconfig ([below](#sandbox)). Build it with `go build ./cmd/boxectl`.
 
 ```
 boxectl test    [-f <policies>]... [--as-enforce] <test file>...
@@ -59,3 +59,17 @@ Routes never see the query. For Git over smart HTTP, a read-only rule (`GET /<re
 ## lint
 
 `boxectl lint --list` prints every check with its code and severity. Conflicts and shadowing are found for every pair of policies that can select one Sandbox (same namespace, selectors not mutually exclusive); each finding names the labels of such a Sandbox. A policy whose selector nothing satisfies gets a `selects-nothing` warning and its own rules are still checked. There is no per-finding suppression: `--fail-on warning` fails on a deliberate cleartext credential or on the Audit host-discovery recipe. `credential-every-path` (BX306, a warning) flags a credential on a rule whose routes are omitted, omit `paths`, or use a `**` path: the credential is sent on every path, and any endpoint that reflects request headers shows it to the Guest (D59). See [decisions D46-D49](decisions/P2.6.md).
+
+## sandbox
+
+```
+boxectl sandbox create    <name> --template <template> [-n <namespace>] [--no-wait] [--timeout <duration>]
+boxectl sandbox get       <name> [-n <namespace>]
+boxectl sandbox list      [-n <namespace>]
+boxectl sandbox delete    <name> [-n <namespace>] [--no-wait] [--timeout <duration>]
+boxectl sandbox shell     <name> [-n <namespace>] [-c <container>]
+boxectl sandbox exec      <name> [-n <namespace>] [-c <container>] [-i] [-t] -- <command> [args...]
+boxectl sandbox templates [-n <namespace>]
+```
+
+ADR 0005, P5.5. Every command takes `--kubeconfig`, `--context` and `-n`, and acts as you: `create` writes a SandboxClaim from a template, so its creator stamp names you, and waits until the Sandbox is bound and its Sandbox Certificate issued. `create`, `get` and `list` print the Sandbox's SPIFFE ID, the Egress and Ingress Policies that select it with their `Accepted` condition, its ingress hostnames and warnings; `templates` lists the templates you can claim from and the policies each would get. No flag sets labels or a policy: they come from the template. The trust domain and ingress domain come from ConfigMap `boxe-system/boxe-install`. `exec -i` with piped stdin loses output after the first command in a Kata Guest (docs/findings/P5.5.md); use `shell`, or pass the command as arguments. [The getting-started guide](getting-started.md) walks through them.

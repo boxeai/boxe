@@ -1,0 +1,51 @@
+# Tests for model-api.yaml. Run them with:
+#
+#   boxectl test examples/policies/model-api.tests.yaml
+policies:
+- model-api.yaml
+namespace: research
+
+tests:
+- name: the Messages API, with the real key injected
+  labels: {boxe.dev/profile: model-agent}
+  allow:
+  - request: POST https://api.anthropic.com/v1/messages
+    policy: model-api
+    rule: 0
+    host: api.anthropic.com
+    template: /v1/messages
+    credential: anthropic[api-key]
+  # Routes never see the query (D58).
+  - request: POST https://api.anthropic.com/v1/messages/count_tokens?beta=true
+    credential: anthropic[api-key]
+  deny:
+  # Every other path or method on the host is refused, and gets no key.
+  - request: GET https://api.anthropic.com/v1/models
+    reason: NoMatchingRoute
+    credential: none
+  - request: GET https://api.anthropic.com/v1/messages
+    reason: NoMatchingRoute
+  - request: POST https://api.anthropic.com/v1/messages/batches
+    reason: NoMatchingRoute
+  # D59: TRACE never reaches a credential rule.
+  - request: TRACE https://api.anthropic.com/v1/messages
+    reason: NoMatchingRoute
+  # Paths an upstream could read differently are refused, not normalised.
+  - request: POST https://api.anthropic.com/v1/messages/../models
+    reason: PathNotCanonical
+  - request: POST https://api.anthropic.com/v1//messages
+    reason: PathNotCanonical
+  # Cleartext and other ports are other legs, which no rule covers.
+  - request: POST http://api.anthropic.com/v1/messages
+    reason: NoMatchingRule
+  - request: POST https://api.anthropic.com:8443/v1/messages
+    reason: NoMatchingRule
+  # Any other host.
+  - request: GET https://example.com/
+    reason: NoMatchingRule
+
+- name: a Sandbox from another template gets nothing
+  labels: {boxe.dev/profile: web}
+  deny:
+  - request: POST https://api.anthropic.com/v1/messages
+    reason: NoPolicy

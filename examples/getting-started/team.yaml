@@ -1,0 +1,35 @@
+# Getting started (docs/getting-started.md), step 1: a Team namespace and the
+# Role its members need for boxectl sandbox (docs/architecture.md section 9):
+# claims (create, read, delete), read access to templates, warm pools,
+# Sandboxes, pods, Events and both policy kinds, and pods/exec for shell and
+# exec. Nothing here lets a member create a Sandbox or a SandboxTemplate,
+# which would choose labels, and so policies, freely; or read Secrets.
+#
+# Bind it to each member, by the username the API server gives them:
+#   kubectl -n research create rolebinding sandbox-user-alice --role=sandbox-user --user=alice@example.com
+apiVersion: v1
+kind: Namespace
+metadata: {name: research}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: sandbox-user, namespace: research}
+rules:
+- apiGroups: [extensions.agents.x-k8s.io]
+  resources: [sandboxclaims]
+  verbs: [get, list, watch, create, delete]
+- apiGroups: [extensions.agents.x-k8s.io]
+  resources: [sandboxtemplates, sandboxwarmpools]
+  verbs: [get, list]
+- apiGroups: [agents.x-k8s.io]
+  resources: [sandboxes]
+  verbs: [get, list]
+- apiGroups: [""]
+  resources: [pods, events]
+  verbs: [get, list]
+- apiGroups: [""]
+  resources: [pods/exec]
+  verbs: [create, get]
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [egresspolicies, ingresspolicies]
+  verbs: [get, list]

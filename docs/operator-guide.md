@@ -1,0 +1,215 @@
+# Operator guide
+
+For whoever runs a boxe install: rotating its keys and CAs, reading its decision events and metrics, upgrading it, and the DNS it needs. Install first with [the install guide](install.md). Wire formats are in [`docs/contracts/`](contracts/README.md), which win over this guide on detail.
+
+Commands assume `kubectl` is pointed at the cluster and run from a checkout of this repository. boxe's components run in namespace `boxe-system`.
+
+## Keys and CAs
+
+boxe holds every key in a Secret in `boxe-system`, created once by an init Job that never overwrites an existing Secret. The CA Secrets hold a `localca` pool: several CAs, one active for signing, all published as trusted, so the code can rotate without restarts by adding a CA, waiting, switching, waiting and removing the old one (`internal/localca`). **Only the Sandbox Token signing keys have a command for that today.** For every other key below, what exists is stated plainly, including where nothing does.
+
+| Key or CA | Secret | Signs | Trusted by | Rotation today |
+|---|---|---|---|---|
+| Sandbox Token signing keys | `boxe-identity-token-keys` | Sandbox Tokens (RS256) | boxe-ingress, boxe-credprovider-aws's relying parties (AWS STS), anyone reading the JWKS | **Supported**: `boxe-identity keys` |
+| Sandbox CA | `boxe-identity-ca` | Sandbox Certificates (1 hour) | boxe-egress, as its only client CA (ClusterTrustBundle `boxe.dev:sandbox-identity:primary`) | No command; no overlapping rotation |
+| Token issuer serving CA | `boxe-identity-issuer-ca` | the issuer's HTTPS leaf (24 hours) | boxe-ingress, the simulator, relying parties (`boxe.dev:token-issuer:primary`) | No command; no overlapping rotation |
+| Component CA | `boxe-podcert-ca` | every component's PodCertificate (24 hours) | every component (`boxe.dev:component-identity:primary`) | No command; no overlapping rotation |
+| Ingress serving CA | `boxe-ingress-serving-ca` | per-hostname ingress leaves (15 minutes) | every Caller (`boxe.dev:ingress-serving:primary`) | Replace only (outage for Callers), below |
+| People session key | `boxe-ingress-session-key` | People's login state and session cookies | boxe-ingress itself | Replace only (everyone logs in again), below |
+| Egress MITM CA | `boxe-egress-mitm-ca` | leaves the Guest sees on inspected TLS (15 minutes) | every Guest (`boxe.dev:egress-mitm:primary`, read once when the Sandbox starts) | No command; replacing breaks running Sandboxes, below |
+
+An init Job's pod template is immutable, so "re-run the Job" below means delete it and apply the components again, which re-creates it:
+
+```sh
+kubectl -n boxe-system delete job <job> --wait=true
+kubectl apply -k deploy/      # or your overlay
+```
+
+The Jobs are idempotent: each creates only the Secrets that are missing.
+
+### Sandbox Token signing keys
+
+`boxe-identity keys` edits the pool in Secret `boxe-identity-token-keys`, from a kubeconfig that may update that Secret. boxe-identity itself cannot write it, and picks up every change without a restart. Run it from the repository (`go run ./cmd/boxe-identity keys ...`) or from the `boxe/boxe-identity` image; it takes `--context`, `--kubeconfig` and `--namespace` (default `boxe-system`). The contract is [sandbox-token.md, Signing keys and rotation](contracts/sandbox-token.md#signing-keys-and-rotation).
+
+```sh
+go run ./cmd/boxe-identity keys list
+go run ./cmd/boxe-identity keys add                          # new key: in the JWKS, not signing
+# wait until every relying party has refetched the JWKS: at least 60 s, its max-age
+go run ./cmd/boxe-identity keys activate --key-id <new kid>  # signs from now on
+kubectl -n boxe-system logs deploy/boxe-identity | grep 'token key pool loaded'
+# every replica must log the pool with "active":"<new kid>" before the wait below starts
+go run ./cmd/boxe-identity keys retire --key-id <old kid>    # refused until SignedUntil + 60 min + 60 s
+```
+
+- `list` shows each key's state and, for a key that no longer signs, when it may be retired.
+- Tokens signed by the old key keep verifying until `retire`, which refuses while any of them could be unexpired. The active key cannot be retired.
+- **A compromised key:** `add`, `activate` the new key, then `retire --key-id <old> --force`. Every token the old key signed stops verifying at once, so Sandbox-to-Sandbox calls in flight fail until their callers get new tokens (boxe-egress caches a token until 2 minutes before it expires; a refused one is not cached).
+- boxe-ingress refetches the JWKS every minute and when a token names an unknown `kid`; `boxe_ingress_token_keys` on its extproc's `:9091/metrics` is the number of keys it holds.
+- **Gap:** when the issuer is published at a public URL for AWS (phase 6), the copy must hold the new key before `activate`, and may drop the old key only after `retire`. Nothing automates that copy yet.
+
+### Sandbox CA, token issuer serving CA, component CA
+
+No command rotates these, and no procedure has been tested. The pool format, boxe-identity's and boxe-podcert's Secret watchers and the trust-bundle publishers all handle a pool with several CAs ([sandbox-certificate.md](contracts/sandbox-certificate.md#sandbox-ca-and-trust-bundle) and [sandbox-token.md](contracts/sandbox-token.md#serving-certificate) describe the intended order: publish the new root alongside the old, wait for verifiers to load it, switch issuing, remove the old root after its last certificate expires: 61 minutes for the Sandbox CA, 24 hours for the issuer and component CAs). What is missing is a tool that adds a CA to a pool Secret or switches the active one; editing the pool's JSON by hand is not a supported operation.
+
+Deleting the Secret and re-running the init Job is not a rotation: the new pool holds only the new root, which replaces the old one in the published ClusterTrustBundle, and everything the old root signed stops verifying at once:
+
+- Sandbox CA: every Sandbox's egress fails until boxe-node renews its certificate (at 90% of its hour, so up to about 54 minutes).
+- Component CA: mTLS between every pair of components fails until each pod's kubelet fetches a new PodCertificate.
+
+Each CA's root is valid for 5 years by default (`--ca-validity` on the init commands).
+
+### Ingress serving CA
+
+Rotation that keeps the old root trusted while its leaves age out is not automated (`docs/contracts/ingress-gateway.md`, D60). Replacing it is documented and costs Callers a window of failed handshakes:
+
+```sh
+kubectl -n boxe-system delete secret boxe-ingress-serving-ca
+kubectl -n boxe-system delete job boxe-ingress-init --wait=true
+kubectl apply -k deploy/                                 # re-creates the Job: a new root, name-constrained to the ingress domain
+kubectl -n boxe-system rollout restart deploy/boxe-ingress   # Envoy drops leaves of the old CA
+```
+
+The Job republishes ClusterTrustBundle `boxe.dev:ingress-serving:primary` with the new root only. Callers that project it pick it up when the kubelet refreshes the projection; boxe-egress verifies boxe-ingress against the same bundle, so Sandbox-to-Sandbox calls fail until then too. Callers outside the cluster need the new root distributed by hand. Changing the ingress domain needs the same replacement, since the root is constrained to the domain, and boxe refuses (`ca_unconstrained`) to mint from a CA constrained to another domain unless `--allow-unconstrained-ca` is set.
+
+### People session key
+
+One 32-byte key seals login state, tickets and session cookies. There is no two-key overlap, so rotating it logs every Person out (P4.5):
+
+```sh
+kubectl -n boxe-system delete secret boxe-ingress-session-key
+kubectl -n boxe-system delete job boxe-ingress-init --wait=true
+kubectl apply -k deploy/
+kubectl -n boxe-system rollout restart deploy/boxe-ingress
+```
+
+The Job leaves the existing serving CA alone. Sessions last 30 minutes by default (`--session-ttl`), so a leaked key's sessions also lapse on their own; the restart makes the old key useless at once.
+
+### Egress MITM CA
+
+No command rotates it, and replacing it breaks running Sandboxes: each Guest reads its trust bundle once, when it starts (architecture section 7), so a Guest started under the old root refuses every leaf minted from a new one.
+
+What the code does: `boxe-certminter` in each boxe-egress pod re-reads the pool from its mounted Secret every 30 seconds (`--ca-reload`) and mints from the active CA, and Job `boxe-egress-init` (`boxe-certminter init`) publishes every root of the pool as `boxe.dev:egress-mitm:primary` ("run as a Job at install and after a hand rotation of the pool"). A non-disruptive rotation would add a new CA to the pool inactive, re-run the Job so new Sandboxes trust both roots, recreate the running Sandboxes, switch the active CA, and later remove the old one. There is no tool for the pool edits, and this has not been tested. If the key leaks, the only path available is to delete the Secret, re-run the Job, and recreate every Sandbox.
+
+## Decision events
+
+Every enforcement decision is exactly one JSON line with `"msg":"boxe.decision"` on the stdout of the component that made it ([decision-event.md](contracts/decision-event.md)). No event ever holds a header value, a query string, a body, a credential, a token or a key; credentials appear as their Secret reference.
+
+| Component (`component`) | Where | Stages |
+|---|---|---|
+| `egress-gateway` | container `extproc` of each `boxe-egress` pod; `extproc_unavailable` from container `envoy` | `connect` (each tunnel), `connection` (each TLS connection in it), `request` (each HTTP request) |
+| `dns-relay` | each `boxe-node` pod | `dns` (each query) |
+| `ingress-delivery` | each `boxe-node` pod | `delivery` (each delivery to a Sandbox port) |
+| `ingress-gateway` | container `extproc` of each `boxe-ingress` pod; `extproc_unavailable` from container `envoy` | `ingress` (each Caller request) |
+
+Each decision is written by the one replica that made it, so read every replica: `kubectl logs deploy/boxe-egress` picks a single pod and misses decisions. For example, every denied request of a Sandbox in the last hour:
+
+```sh
+for p in $(kubectl -n boxe-system get pods -l app.kubernetes.io/name=boxe-egress -o name); do
+  kubectl -n boxe-system logs "$p" -c extproc --since=1h
+done | grep '"boxe.decision"' | grep '/ns/research/sandbox/agent-1"' | grep '"decision":"deny"'
+```
+
+How to read one:
+
+- `decision` is what happened (`allow` or `deny`); `reason` says why, from a closed set listed in the contract's [reason table](contracts/decision-event.md#reasons). The same reason is in the `boxe-deny-reason` response header the Guest gets, except at boxe-ingress, which answers every refusal between authenticating the Caller and admitting it with `not_allowed` on the wire (D66): the precise reason (`caller_not_allowed`, `sandbox_not_found`, ...) is only in the event, joined by `x-request-id`.
+- `sandbox` names the Sandbox: SPIFFE ID, namespace, identity name (the claim), Sandbox and pod UIDs.
+- `policy` and `rule` name the rule that decided (`rule.index` into `spec.rules`, `rule.host` as written). On `route_not_matched` and `path_not_canonical` the rule is the first one covering the host.
+- `mode: Audit` with `would_deny: true` is a request an Audit policy forwarded although no route allowed it; `reason` is what Enforce would have said, and no credential was injected.
+- `credential` is on allowed requests of credential rules: `type`, `secret_ref` (or `role_arn`), `injected`, and on failures `credential.failure` with the provider's or gateway's reason (`SECRET_NOT_ENABLED` for an unlabelled Secret, for example).
+- `tunnel_id` joins one tunnel's `connect`, `connection` and `request` events; `delivery_id` joins an `ingress` allow to the node's `delivery` event.
+
+The common reasons when something does not work:
+
+| Reason | Meaning | Look at |
+|---|---|---|
+| `no_egress_policy` | No Egress Policy selects the Sandbox | the template's labels and the policies' selectors (`boxectl sandbox get` warns) |
+| `not_covered`, `name_not_covered` | No rule covers the host and port (request), or the name (DNS: NXDOMAIN) | add the host; mind the port and `http` versus `https` |
+| `route_not_matched`, `path_not_canonical` | The host is allowed, the method and path are not | the rule's `routes`; `boxectl explain` |
+| `policy_rejected` | Only rejected (conflicting) policies cover the host | the policies' `Accepted` condition and its message |
+| `policy_unknown` | The gateway cannot determine the policy: everything is denied | the CRD skew guard gauges below, boxe-egress's log |
+| `credential_refused` | The provider refused the Secret (403): missing, unlabelled, bad value | `credential.failure` |
+| `credential_unavailable` | The provider was unavailable or timed out (503) | `boxe-credprovider-k8s`, `boxe_credential_fetches_total` |
+| `sigv4_invalid`, `body_too_large` | An AWS request the gateway cannot re-sign, or a body over `--sigv4-body-limit` (1 MiB) | `credential.failure` |
+| `ingress_rate_limited` | The Sandbox opened too many new ingress hostnames (D67) | the caller's behaviour |
+| `extproc_unavailable` | Envoy could not reach its ext_proc: everything on that pod is denied | the extproc container |
+
+**Event budget.** Each Sandbox may write 100 events per second, burst 1000, per producer process (`-event-rate`, `-event-burst`). Past it, decisions are still made, enforced and counted, and a `"msg":"boxe.decision.suppressed"` summary with counts by stage, decision and reason is written every 10 seconds, so no denial disappears silently. `-event-rate=0` lifts the limit.
+
+## Metrics
+
+All on plain HTTP `/metrics`, labelled only by bounded values (never a host, path or Sandbox name):
+
+| Component | Port | Metrics |
+|---|---|---|
+| `boxe-egress`, container `extproc` | 9091 | `boxe_decisions_total{component,stage,decision,reason,verdict,mode}`, `boxe_decision_events_suppressed_total`, `boxe_decision_event_summaries_total`, `boxe_decision_event_write_errors_total`, `boxe_egress_connection_records_total{result}`, `boxe_egress_connection_log_lag_bytes`, `boxe_egress_connection_rule_unrecovered_total`, `boxe_credential_fetches_total{result}`, `boxe_credential_fetch_duration_seconds{outcome}`, `boxe_egress_ingress_hosts_total{result}`, `boxe_egress_ingress_limiter_sandboxes` |
+| `boxe-node` (the node's address) | 9465 | `boxe_decisions_total` for `dns-relay` and `ingress-delivery`, the event counters, `boxe_ingress_delivery_open_streams`, `boxe_ingress_delivery_handshake_failures_total` |
+| `boxe-ingress`, container `extproc` | 9091 | `boxe_decisions_total` for `ingress-gateway`, the event counters, `boxe_ingress_delivery_records_total{result}`, `boxe_ingress_delivery_log_lag_bytes`, `boxe_ingress_token_keys`, `boxe_ingress_token_key_fetch_errors_total` |
+| `boxe-ingress`, container `certs` | 9092 | `boxe_ingress_certs_mints_total`, `boxe_ingress_certs_cache_hits_total`, `boxe_ingress_certs_refusals_total{reason}`, `boxe_ingress_certs_live_leaves` |
+| `boxe-controller` | 9091 | `boxe_egress_policies{state,reason,mode}`, `boxe_egress_policy_crd_schema_outdated`, `boxe_egress_policy_schema_sentinel_invalid`, `boxe_egress_policy_status_writes_total{result}`, `boxe_egress_policy_status_syncs_total{result}`, `boxe_ingress_policies`, `boxe_ingress_policy_schema_sentinel_invalid`, `boxe_ingress_policy_status_writes_total`, `boxe_ingress_policy_status_syncs_total` |
+| `boxe-identity` | 9091 | `boxe_identity_token_ready{component="key_pool"\|"issuer_ca"}` |
+| Envoy, both gateways | 15021 | Envoy's own stats, at `/stats/prometheus` |
+
+### Alerts
+
+**boxe ships no alert rules** (no PrometheusRule or other alerting configuration exists in this repository). These are the conditions the contracts name as worth alerting on, with the metric that shows each:
+
+| Condition | Expression | Why |
+|---|---|---|
+| CRD skew guard denying all egress | `boxe_egress_policy_crd_schema_outdated == 1` or `boxe_egress_policy_schema_sentinel_invalid == 1` | boxe-egress denies everything and boxe-controller writes no status ([upgrades](#upgrades)) |
+| IngressPolicy sentinel missing or pruned | `boxe_ingress_policy_schema_sentinel_invalid == 1` | boxe-controller stops writing IngressPolicy status. boxe-ingress does not check the sentinel yet (P5.7), so this is also the only signal of a stripped IngressPolicy CRD |
+| Token side of boxe-identity degraded | `boxe_identity_token_ready == 0` | Sandbox Tokens cannot be minted (no Sandbox-to-Sandbox, no AWS); boxe-identity stays ready on purpose (D33) |
+| boxe-ingress holds no token keys | `boxe_ingress_token_keys == 0` | every Sandbox Caller is refused |
+| Rejected policies | `boxe_egress_policies{state="rejected"} > 0` | a rejected policy allows nothing and denies its hosts |
+| Status cannot be trusted | `rate(boxe_egress_policy_status_syncs_total{result="unready"}[10m]) > 0` | `Accepted` conditions are going stale |
+| Gateway caller misconfigured | `boxe_credential_fetches_total{result="CALLER_NOT_EGRESS_GATEWAY"}` increasing | a deployment fault: the provider refuses the gateway |
+| Credential Provider failing | `rate(boxe_decisions_total{reason="credential_unavailable"}[5m]) > 0` | credentialed requests get 503 |
+| ext_proc down | `rate(boxe_decisions_total{reason="extproc_unavailable"}[5m]) > 0` | that gateway pod denies everything |
+| Decision log falling behind | `boxe_egress_connection_log_lag_bytes`, `boxe_ingress_delivery_log_lag_bytes` growing; `boxe_decision_event_write_errors_total` increasing | events are late or lost |
+| Ingress minting limits | `boxe_ingress_certs_refusals_total{reason=~"rate_limited\|cap_reached"}` increasing; `boxe_ingress_certs_live_leaves` near `--max-leaves` (1024) | new hostnames are refused during a flood (D60). The alerts and runbook for these are P5.2 work, not done |
+| A sandbox node not enforcing | the node keeps the taint `boxe.dev/not-enforcing` | no metric; `kubectl get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints[*].key` |
+
+## Upgrades
+
+An upgrade applies the same three steps as the install, from the new tree: `kubectl apply -f deploy/boxe/namespace.yaml` (a no-op unless the settings changed, and they cannot change in place), the CRDs, then `kubectl apply -k deploy/`.
+
+**Apply the new CRDs first, server-side, and wait until they are Established, before the new components:**
+
+```sh
+kubectl apply --server-side -f deploy/crd/
+kubectl wait --for=condition=Established crd/egresspolicies.boxe.samueltorres.github.io crd/ingresspolicies.boxe.samueltorres.github.io --timeout=60s
+kubectl apply -k deploy/
+```
+
+This order matters because of the CRD skew guard (architecture section 5, decisions D25 and D80):
+
+- **The schema-revision rule.** Some EgressPolicy fields allow more when absent: `routes`, `paths`, `credential`, the selector's `matchLabels`. An API server holding an older CRD silently prunes fields it does not know, so a policy written with `routes` would be stored, and enforced, as one that allows every request. So a field like that is never added to a released API version, and until v1alpha1 is released the EgressPolicy CRD carries the annotation `boxe.samueltorres.github.io/schema-revision` (5 today; `boxectl version` prints the revision it was built against). boxe-extproc reads the CRD and, while its revision is missing, unreadable or lower than its own, decides no policy and denies all egress.
+- **The schema sentinel.** `boxe-system/boxe-schema-sentinel` (an EgressPolicy and an IngressPolicy) sets every such field. boxe-egress trusts an EgressPolicy LIST only if the sentinel in that same response is intact, and relists on every CRD change, so a LIST decoded under an old schema is never trusted. A missing sentinel denies all egress until it is re-applied; it does not heal itself. The kustomization applies the sentinels first; never delete them.
+
+So new components on an old CRD deny all egress until the CRD is updated (fail closed), which is why the CRDs go first. During the upgrade, watch `boxe_egress_policy_crd_schema_outdated` and `boxe_egress_policy_schema_sentinel_invalid` on boxe-controller return to 0.
+
+**Never apply an older CRD**, not to roll back, not from an older checkout, not from another branch:
+
+- An older CRD prunes, on every write, the fields it does not know. boxe-controller does not write status then (D81), but any other write to an EgressPolicy during that window, a `kubectl apply` or `edit`, another controller, stores it pruned, permanently. Re-applying the newer CRD later does not bring the fields back; the policy has to be re-applied from its source. D82, which would guard such writes, is decided but not built.
+- The IngressPolicy CRD has no schema revision, and boxe-ingress does not yet check its sentinel or re-open its watch on a CRD change (P5.7). An IngressPolicy CRD older than, or stripped of, the selector fields would make boxe-ingress admit Callers to every Sandbox in a namespace. Only boxe-controller notices (`boxe_ingress_policy_schema_sentinel_invalid`).
+- `make gate` force-applies this tree's CRDs (`--force-conflicts`) on the shared test cluster; that is for the test cluster only.
+
+**To roll back, roll back the components and keep the newer CRDs.** An older boxe-extproc accepts a CRD whose revision is higher than its own, and checks only the sentinel fields it knows (the sentinel's rules are append-only). A policy that uses a field the older gateway does not know is rejected as Invalid and keeps denying its hosts.
+
+Other things to know when upgrading:
+
+- **Init Jobs.** A changed Job template cannot be applied over the old Job: delete the four init Jobs first (`kubectl -n boxe-system delete job boxe-podcert-init boxe-identity-init boxe-egress-init boxe-ingress-init`). They never overwrite an existing CA or key, so re-running them is safe.
+- **Restarts.** Most configuration is read at start. After applying, `kubectl -n boxe-system rollout restart` the Deployments and DaemonSet whose images or configuration changed, and wait for `rollout status`. boxe-egress keeps open tunnels across a policy change, not across a restart.
+- **The install settings** cannot change in an upgrade: the ConfigMap is immutable. Changing one means deleting and recreating `boxe-install`, restarting every component, and for the trust domain new CAs ([install guide](install.md#1-the-namespace-and-the-install-settings)). That has not been exercised.
+- **agent-sandbox upgrades** must keep propagating a claim's creator stamp to the Sandbox's pod (D3); `TestCreatorStamp`'s propagation check is the test to re-run.
+- **Running Sandboxes** keep the trust bundle and certificates they have; Sandboxes do not need recreating for a boxe upgrade unless the MITM root changed.
+
+## Required DNS for the ingress domain
+
+The cluster's DNS must answer for the ingress domain, for Guests calling other Sandboxes, and your organisation's DNS needs a wildcard record for People and Services outside the cluster. The [install guide](install.md#dns-for-the-ingress-domain) has both, with the CoreDNS block the end-to-end suite uses.
+
+## Known limitations operators meet
+
+- **Piped stdin into a Kata exec loses output.** With non-TTY stdin, an exec into a Kata pod loses all output after the first command once stdin ends; `kubectl exec -i` and `boxectl sandbox exec -i` behave the same, interactive TTY shells (`boxectl sandbox shell`) do not (docs/findings/P5.5.md). Pass scripts as arguments (`exec <name> -- sh -c '...'`) instead of piping them.
+- **Cross-Sandbox request forgery.** The ingress domain is one browser site, so a page served by one Sandbox can make a browser send a request with another Sandbox's session cookie to it (`SameSite=Lax` limits it to top-level navigations). Until the domain is on the public suffix list (phase 6), it is a residual risk (architecture section 11).
+- **boxe-node is privileged and trusted with every Sandbox on its node**, and holds their certificates (one hour) in memory. Deleting it leaves its nftables rules enforcing; `nft delete table inet boxe` on the node removes them.
+- **Template authors are trusted.** Whoever can write a SandboxTemplate or a Sandbox in a namespace can select any policy in it. Give users `SandboxClaim` create only.

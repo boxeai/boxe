@@ -1,0 +1,41 @@
+# Cookbook: Git over smart HTTP, read-only (docs/policy-cookbook.md#git-over-smart-http-read-only).
+# git clone and git fetch of the acme organisation's repositories on
+# github.com, with a token injected; git push is denied at its POST.
+#
+# Routes never see the query string (D58), so the GET /<repo>/info/refs route
+# also allows ?service=git-receive-pack, with the token: that is a read of
+# ref names and object IDs, which may be more than a clone lists
+# (receive.hideRefs differs from uploadpack.hideRefs, and it carries .have
+# lines). The push itself, POST /<repo>/git-receive-pack, is denied.
+#
+# GitHub takes HTTP Basic with the user x-access-token and the token as the
+# password, so the Secret holds base64("x-access-token:<token>"):
+#   kubectl -n research create secret generic github-git \
+#     --from-literal=basic-auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64)"
+#   kubectl -n research label secret github-git boxe.dev/credential=true
+# and the Guest sends a Placeholder Authorization header on every request,
+# for example: git config --global http.https://github.com/.extraHeader "Authorization: Basic placeholder"
+#
+# "*" is one path segment, so it matches both widget and widget.git.
+# Tests: git-readonly.tests.yaml.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata:
+  name: git-readonly
+  namespace: research
+spec:
+  sandboxSelector:
+    matchLabels: {boxe.dev/profile: git-reader}
+  rules:
+  - https:
+      hosts: [github.com]
+      routes:
+      - methods: [GET]
+        paths: [/acme/*/info/refs]
+      - methods: [POST]
+        paths: [/acme/*/git-upload-pack]
+      credential:
+        header:
+          name: Authorization
+          prefix: "Basic "
+          secretRef: {name: github-git, key: basic-auth}
