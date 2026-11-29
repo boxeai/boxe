@@ -216,7 +216,7 @@ Semantics:
 - `hosts` entries are an exact name, `*.name` (exactly one label), or `*`.
 - `routes` omitted means any method and path. `paths` omitted means any path.
 - If two rules that apply to the same Sandbox name the same host and port with different credential effects, or one as `https` and another as `tlsPassthrough`, both policies are marked rejected and the host is denied. A rejected policy fails closed: it allows nothing and keeps denying its hosts.
-- `secretRef` can only name a Secret in the policy's own namespace.
+- `secretRef` can only name a Secret in the policy's own namespace, and only one labelled `boxe.dev/credential: "true"`: being allowed to write policy does not make every Secret in the namespace injectable (decision D5, for the user's review).
 - Policy changes take effect within seconds on new requests. The gateway caches policy briefly and denies if it cannot determine the policy.
 - Who may write policy is decided by Kubernetes RBAC on the namespace.
 
@@ -225,6 +225,8 @@ Because host verdicts, routes and credentials live in one object, a passthrough 
 ## 6. Credentials
 
 The Guest sends a Placeholder wherever a real credential belongs. The gateway never reads a secret store. It calls a Credential Provider over mTLS with the secret reference and the Sandbox's SPIFFE ID, and the provider decides whether to answer. Every failure denies the request.
+
+The `k8s` provider keeps no copy of any Secret: it reads the Secret once per call, so a rotated, deleted or unlabelled Secret takes effect on the next request.
 
 ### Header replacement
 
@@ -350,7 +352,7 @@ The adversary is the Guest: arbitrary code with root in the VM, possibly steered
 | Reach the network without the gateway | Rules on the host end of the pod's interface; standing drop for unregistered interfaces. |
 | Reach metadata, kubelet, Kubernetes API, other pods | All TCP is redirected to the gateway; no service account token in the Guest. |
 | Impersonate another Sandbox | Identity comes from the arrival interface and a certificate the Guest never holds. Unique-ID check on every connection. |
-| Steal a credential | Credentials exist only in the gateway and providers. Injection only on requests that matched a rule for that host. |
+| Steal a credential | Credentials exist only in the gateway and providers. Injection only on requests that matched a rule for that host, and only from Secrets their owner labelled `boxe.dev/credential: "true"`. |
 | Send a credential to the wrong place | The gateway dials the policed hostname itself; injection is bound to the rule's hosts. |
 | Use an allowed credential beyond intent | Method and path rules; IAM role scoping; ambiguous paths denied. |
 | Exfiltrate over DNS | The relay answers only names the policy covers. |

@@ -58,7 +58,7 @@ The provider keeps no copy of any Secret. Each call is one GET, so a rotated Sec
 
 ## Errors
 
-Every refusal is a gRPC status with the code above, a message safe to log (it names the reference, never the value), and exactly one `google.rpc.ErrorInfo` detail with:
+Every refusal is a gRPC status with the code above, a message safe to log (it names the reference, never the value, and never names an offending byte or its position), and exactly one `google.rpc.ErrorInfo` detail with:
 
 - `domain`: `credprovider.boxe.dev`
 - `reason`: the `FailureReason` value name from the proto, for example `KEY_NOT_FOUND`
@@ -82,3 +82,8 @@ Each failure has a distinct `reason`. The code alone tells the gateway what to a
 ## RBAC
 
 `boxe-credprovider-k8s` has `get` on `secrets` cluster-wide, and nothing else: no `list` or `watch`, which would return every Secret's data, and no other resource. Teams are namespaces created after install and RBAC cannot narrow by label, so the grant cannot be smaller; the provider's own checks 4 and 6 narrow it. No other boxe service account can read a Secret outside the install namespace, and those in it read only their own CA Secret by name (`internal/credprovider/rbac_test.go`, `test/e2e/credprovider_test.go`). In particular `boxe-egress` has no Secret access at all.
+
+## Notes
+
+- A caller other than the Egress Gateway gets `UNAUTHENTICATED`, not the `PERMISSION_DENIED` the identity service uses for `CALLER_NOT_NODE_AGENT`. This is deliberate: the gateway maps by code alone, and a refused gateway is a deployment fault (503), not a policy denial (403). The identity service is unchanged.
+- The gateway does not cache `value` by default. Any cache it adds is memory-only, keyed by the full reference plus the Sandbox namespace, holds successes only and lives no longer than the policy cache.
