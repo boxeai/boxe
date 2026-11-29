@@ -242,6 +242,8 @@ func (s *fmSuite) watch(max time.Duration, every string, checks ...string) *fmWa
 }
 
 func (w *fmWatch) stop() []fmTick {
+	// The tick that saw the recovery the caller just checked.
+	time.Sleep(3 * time.Second)
 	_, _ = dlTry("-n", fmNS, "exec", fmPod, "-c", "c", "--", "touch", "/tmp/fm-stop-"+w.id)
 	select {
 	case <-w.done:
@@ -422,12 +424,13 @@ func fmNodes(t *testing.T) []string {
 // block was made and a function that lifts it.
 func (s *fmSuite) block(t *testing.T, node string, ips []string) (time.Time, func() (time.Time, string)) {
 	t.Helper()
-	rule := fmt.Sprintf("type filter hook output priority -300; policy accept; ip daddr %s tcp dport 443 counter drop", s.apiIP)
+	hook, match := "output", fmt.Sprintf("ip daddr %s tcp dport 443", s.apiIP)
 	if len(ips) > 0 {
-		rule = fmt.Sprintf("type filter hook prerouting priority -300; policy accept; ip saddr { %s } ip daddr %s tcp dport 443 counter drop",
-			strings.Join(ips, ", "), s.apiIP)
+		hook, match = "prerouting", fmt.Sprintf("ip saddr { %s } ip daddr %s tcp dport 443", strings.Join(ips, ", "), s.apiIP)
 	}
-	s.mustOnNode(t, node, fmt.Sprintf("nft add table ip %[1]s && nft add chain ip %[1]s c '{ %[2]s }'", fmTable, rule))
+	rule := match + " counter drop"
+	s.mustOnNode(t, node, fmt.Sprintf("nft add table ip %[1]s && nft add chain ip %[1]s c '{ type filter hook %[2]s priority -300; policy accept; }' && nft add rule ip %[1]s c %[3]s",
+		fmTable, hook, rule))
 	at := time.Now()
 	t.Logf("API blocked on %s for %v: %s", node, ips, rule)
 	lift := func() (time.Time, string) {
