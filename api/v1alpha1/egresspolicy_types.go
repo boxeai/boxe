@@ -78,8 +78,7 @@ type EgressRule struct {
 	TLSPassthrough *TLSPassthroughRule `json:"tlsPassthrough,omitempty"`
 }
 
-// HTTPRule allows cleartext HTTP. Phase 2 adds routes and a credential
-// effect here.
+// HTTPRule allows cleartext HTTP. Phase 2 adds a credential effect here.
 type HTTPRule struct {
 	// Hosts the rule allows, as named by the request's Host header.
 	// +required
@@ -93,10 +92,22 @@ type HTTPRule struct {
 	// +kubebuilder:validation:MaxItems=16
 	// +listType=set
 	Ports []Port `json:"ports,omitempty"`
+	// Routes are the requests the rule allows on its hosts. Omitted (or
+	// null), the rule allows any method and path; an empty list allows no
+	// request at all. Across every rule and policy that names the same host
+	// pattern and port, the routes add up: a request is allowed when any of
+	// them matches it.
+	//
+	// The field has no omitempty on purpose: an empty list must reach the
+	// API server as [] and not be dropped into "any request".
+	// +optional
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=atomic
+	Routes []Route `json:"routes"`
 }
 
 // HTTPSRule allows TLS that the gateway terminates and inspects. Phase 2 adds
-// routes and a credential effect here.
+// a credential effect here.
 type HTTPSRule struct {
 	// Hosts the rule allows, as named by the TLS server name and by each
 	// inner request's :authority or Host.
@@ -111,6 +122,18 @@ type HTTPSRule struct {
 	// +kubebuilder:validation:MaxItems=16
 	// +listType=set
 	Ports []Port `json:"ports,omitempty"`
+	// Routes are the requests the rule allows on its hosts. Omitted (or
+	// null), the rule allows any method and path; an empty list allows no
+	// request at all. Across every rule and policy that names the same host
+	// pattern and port, the routes add up: a request is allowed when any of
+	// them matches it.
+	//
+	// The field has no omitempty on purpose: an empty list must reach the
+	// API server as [] and not be dropped into "any request".
+	// +optional
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=atomic
+	Routes []Route `json:"routes"`
 }
 
 // TLSPassthroughRule allows opaque TLS by server name. It has no default
@@ -129,6 +152,54 @@ type TLSPassthroughRule struct {
 	// +listType=set
 	Ports []Port `json:"ports"`
 }
+
+// Route allows the requests whose method is one of Methods and whose path
+// matches one of Paths. Paths are checked first: on a host with routes, a
+// request path an upstream could read differently from the matcher (an
+// encoded "/", "\", "." or ";", a dot segment, an empty segment other than
+// one trailing slash, a byte outside RFC 3986 pchar such as non-ASCII) is
+// denied, never normalised. The query string is not matched.
+type Route struct {
+	// Methods the route allows. HTTP methods are case-sensitive.
+	// +required
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=7
+	// +listType=set
+	Methods []Method `json:"methods"`
+
+	// Paths are path templates. Omitted (or null), the route allows any
+	// path. Each segment is a literal, "*" (exactly one segment), or "**"
+	// (one or more segments, last only). A template may end in "/" to match
+	// that one trailing slash: "/v2/" matches "/v2/" only, and "*" and "**"
+	// never match the empty segment it leaves. Literals may not contain "%".
+	//
+	// The pattern below is the whole template grammar (ate-gress v0.1.1), as
+	// an OpenAPI pattern rather than CEL so that it costs nothing against the
+	// CEL budget: "/"; or segments that are each "*" or a literal, optionally
+	// followed by one trailing "/"; or such segments followed by a last "**".
+	// A literal is pchar without "*" or "%", and is not "." or "..": it is
+	// either three or more dots, or has a non-dot character. Nor is it empty,
+	// ".", or ".." before its first ";", since servlet containers strip
+	// ;path-parameters before resolving dot segments. No omitempty, as for
+	// routes: an empty list is refused, not read as "any path".
+	// +optional
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=32
+	// +kubebuilder:validation:items:MaxLength=1024
+	// +kubebuilder:validation:items:Pattern=`^(/|(/(([.]*[A-Za-z0-9_~!$&'()+,=:@-][A-Za-z0-9_~!$&'()+,=:@.-]*|[.][.][.]+)(;[A-Za-z0-9_~!$&'()+,;=:@.-]*)?|[*]))+/?|(/(([.]*[A-Za-z0-9_~!$&'()+,=:@-][A-Za-z0-9_~!$&'()+,=:@.-]*|[.][.][.]+)(;[A-Za-z0-9_~!$&'()+,;=:@.-]*)?|[*]))*/[*][*])$`
+	// +listType=set
+	Paths []string `json:"paths"`
+
+	// CaseInsensitive matches the literal segments of Paths ASCII
+	// case-insensitively, for upstreams such as GitHub whose account and
+	// repository names are.
+	// +optional
+	CaseInsensitive bool `json:"caseInsensitive,omitempty"`
+}
+
+// Method is an HTTP request method a route allows.
+// +kubebuilder:validation:Enum=GET;HEAD;POST;PUT;PATCH;DELETE;OPTIONS
+type Method string
 
 // HostPattern is an exact DNS name, "*.name" (any one leftmost label, so
 // "*.example.com" matches "api.example.com" but neither "example.com" nor
