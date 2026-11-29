@@ -99,6 +99,8 @@ var (
 		"One rule has a credential and another none, on one host pattern, leg and port of policies that can select one Sandbox: both are rejected for it (D50)."}
 	CredentialUnused = Check{"BX303", "credential-unused", Warning,
 		"A credential is on a rule that allows no request (routes: []): it is never injected."}
+	CredentialEveryPath = Check{"BX306", "credential-every-path", Warning,
+		"A credential is on a rule whose routes are omitted or have a ** path: the credential is sent on every path, and any endpoint that reflects request headers shows it to the Guest (D59). TRACE and CONNECT never get it."}
 )
 
 // Checks lists every check, in code order.
@@ -106,7 +108,7 @@ var Checks = []Check{
 	Schema, Compile, Conflict, ExplicitNull, SelectsNothing,
 	AuditSwitch, AuditInert, AuditWildcard, AuditNoWouldDeny,
 	SpecificShadows, RoutesAddNothing, EmptyRoutes,
-	CleartextCredential, CredentialLabel, CredentialUnused, CredentialHeader, CredentialMismatch,
+	CleartextCredential, CredentialLabel, CredentialUnused, CredentialHeader, CredentialMismatch, CredentialEveryPath,
 }
 
 // Finding is one thing lint found.

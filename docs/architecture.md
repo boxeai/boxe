@@ -187,7 +187,7 @@ spec:
       hosts: [api.github.com]
       routes:
       - methods: [GET, HEAD]
-        paths: [/repos/acme/*, /repos/acme/*/**]
+        paths: [/repos/acme/*, /repos/acme/*/pulls, /repos/acme/*/contents/*]
       credential:
         header:
           name: Authorization

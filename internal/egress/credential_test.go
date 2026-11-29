@@ -174,6 +174,20 @@ func TestCredentialNotApplied(t *testing.T) {
 		{name: "passthrough host", attrs: requestAttrs(ChainMITM, "pinned.example.com", "443"), hdrs: hdrs("GET", "pinned.example.com", "/"), reason: "not_covered"},
 		{name: "route denied", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("GET", "api.example.com", "/v1/admin"),
 			setup: withAPIRoutes(messagesRoute), reason: "route_not_matched"},
+		// D59: a credential rule without routes allows any method but
+		// TRACE (and CONNECT, refused earlier as request_malformed).
+		{name: "TRACE on a credential rule without routes", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("TRACE", "api.example.com", "/"),
+			reason: "route_not_matched"},
+		{name: "trace, lower case", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("trace", "api.example.com", "/"),
+			reason: "route_not_matched"},
+		{name: "cleartext TRACE on a credential rule", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("TRACE", "plain.example.com", "/"),
+			reason: "route_not_matched"},
+		{name: "CONNECT", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("CONNECT", "api.example.com", "/"),
+			reason: "request_malformed"},
+		{name: "TRACE to a host without credential", attrs: requestAttrs(ChainMITM, "other.example.com", "443"), hdrs: hdrs("TRACE", "other.example.com", "/"),
+			setup: func(w *world) {
+				w.policies.policies[0].Spec.Rules = append(w.policies.policies[0].Spec.Rules, httpsRule(nil, "other.example.com"))
+			}, reason: "rule_matched", allowed: true},
 		{name: "routes: []", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("POST", "api.example.com", "/v1/messages"),
 			setup: withAPIRoutes(), reason: "route_not_matched"},
 		{name: "path not canonical", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("POST", "api.example.com", "/v1/x/%2e%2e/messages"),

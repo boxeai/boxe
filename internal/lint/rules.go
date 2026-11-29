@@ -2,6 +2,7 @@ package lint
 
 import (
 	"fmt"
+	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -78,8 +79,30 @@ func (l *linter) credential(d *policyfile.Document, i int, r ruleInfo) {
 	if r.routes != nil && len(r.routes) == 0 {
 		l.add(CredentialUnused, d, field, "routes: [] allows no request, so this credential is never injected")
 	}
+	if why := everyPath(r.routes); why != "" {
+		l.add(CredentialEveryPath, d, field, "%s: the credential is sent on every path; any endpoint that reflects request headers shows it to the Guest (D59)", why)
+	}
 	l.add(CredentialLabel, d, field+".header.secretRef", "Secret %s/%s (key %s) is injected only if it carries the label boxe.dev/credential: \"true\"; without it every request this rule allows gets 403 credential_refused. Not checkable offline (D11)",
 		d.Policy.Namespace, h.SecretRef.Name, h.SecretRef.Key)
+}
+
+// everyPath says why a credential rule's routes reach every path: routes
+// omitted, a route with paths omitted, or a path with "**". "" otherwise.
+func everyPath(routes []v1alpha1.Route) string {
+	if routes == nil {
+		return "routes are omitted"
+	}
+	for i, rt := range routes {
+		if rt.Paths == nil {
+			return fmt.Sprintf("routes[%d] omits paths", i)
+		}
+		for _, p := range rt.Paths {
+			if strings.Contains(string(p), "**") {
+				return fmt.Sprintf("routes[%d] has the path %q", i, p)
+			}
+		}
+	}
+	return ""
 }
 
 // headerChecks runs the compiler's own header-name and prefix checks (D52)

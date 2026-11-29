@@ -28,7 +28,7 @@ spec:
       hosts: [api.github.com]
       routes:
       - methods: [GET, HEAD]
-        paths: [/repos/acme/*, /repos/acme/*/**]
+        paths: [/repos/acme/*, /repos/acme/*/pulls, /repos/acme/*/contents/*]
         caseInsensitive: true
       credential:
         header:

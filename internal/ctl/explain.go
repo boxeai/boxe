@@ -155,8 +155,14 @@ func explain(l *loaded, sb sandbox, req request, asEnforce bool) explanation {
 	}
 	note := func(format string, args ...any) { ex.Notes = append(ex.Notes, fmt.Sprintf(format, args...)) }
 
+	if !req.Conn && strings.Contains(req.Path, "?") {
+		note("query ignored for matching: routes match the method and path only (P2.2), so requests that differ only in the query are decided alike (D58)")
+	}
 	if !req.Conn && !policy.SupportedMethod(req.Method) {
 		note("method %q not supported by routes: no route can name it, so only a rule with routes omitted allows it (D17)", req.Method)
+	}
+	if !req.Conn && (strings.EqualFold(req.Method, "TRACE") || strings.EqualFold(req.Method, "CONNECT")) {
+		note("%s is never allowed on a host whose rules carry a credential, even with routes omitted (D59)", strings.ToUpper(req.Method))
 	}
 	if d.Rule != nil {
 		ex.RuleRef = d.Rule.String()

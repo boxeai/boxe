@@ -266,7 +266,7 @@ func TestGatePhase2(t *testing.T) {
 	g2Secrets["long"] = g2Random(4000)
 	model, gitHost, echo, audit := g2Host("model-api"), g2Host("git-host"), g2Host("echo-host"), g2Host("model-audit")
 	var names []string
-	for _, s := range []string{"model-api", "git-host", "echo-host", "model-audit", "model-unlabelled", "model-missing", "model-nokey", "model-badvalue", "model-big"} {
+	for _, s := range []string{"model-api", "git-host", "echo-host", "model-audit", "model-unlabelled", "model-missing", "model-nokey", "model-badvalue", "model-big", "cred-echo"} {
 		names = append(names, g2Host(s))
 	}
 	names = append(names, "localhost")
@@ -590,6 +590,44 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 			}
 			denied(t, g2HTTP(t, g2Req(model, "TRACE", "/v1/messages", ph)), "")
 			notReached(t, "gate2-api", func(s g2Seen) bool { return s.Method == "TRACE" && s.Host == model })
+		})
+		t.Run("TRACE and CONNECT never get a credential, even without routes (D59)", func(t *testing.T) {
+			// cred-echo: a credential rule with routes omitted (any other
+			// method passes), on the echo upstream, which answers TRACE with
+			// the request it got.
+			credEcho := g2Host("cred-echo")
+			fetches := func() float64 {
+				var n float64
+				for k, v := range dlMetrics(t) {
+					if strings.HasPrefix(k, "boxe_credential_fetches_total") {
+						n += v
+					}
+				}
+				return n
+			}
+			before := fetches()
+			for _, spec := range []map[string]any{
+				g2Req(credEcho, "TRACE", "/trace/cred-echo", ph),
+				g2Req(credEcho, "trace", "/trace/cred-echo-lower", ph),
+			} {
+				m := spec["method"].(string)
+				g2Decided(t, since, credEcho, m, spec["target"].(string), map[string]string{"decision": "deny", "reason": "route_not_matched",
+					"verdict": "Inspect", "rule.index": "10", "credential.type": ""}, func() {
+					denied(t, g2HTTP(t, spec), "route_not_matched")
+				})
+			}
+			r := g2HTTP(t, g2Req(credEcho, "CONNECT", echo+":443", ph))
+			if r.Status != 403 || len(g2Leaks(r.raw)) != 0 {
+				t.Errorf("CONNECT: %s", r)
+			}
+			out, _ := g2Sh(`curl -sS -i -X TRACE https://` + credEcho + `/trace/cred-echo-curl -H "x-api-key: $ANTHROPIC_API_KEY"`)
+			if !strings.Contains(out, " 403") || len(g2Leaks(out)) != 0 {
+				t.Errorf("curl TRACE over HTTP/2:\n%s", g2Redact(out))
+			}
+			notReached(t, "gate2-echo", func(s g2Seen) bool { return strings.HasPrefix(s.Path, "/trace/cred-echo") || s.Host == credEcho })
+			if after := fetches(); after != before {
+				t.Errorf("boxe_credential_fetches_total moved from %v to %v: the provider was called", before, after)
+			}
 		})
 		t.Run("Audit: a would-deny request reaches the upstream without the secret (D43)", func(t *testing.T) {
 			var r g2Resp

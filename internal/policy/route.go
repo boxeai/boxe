@@ -13,6 +13,7 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/pathmatch"
@@ -189,14 +190,6 @@ func (p *Policy) DecideRequest(r Request) Decision {
 		// An Inspect slot always has its rules; fail closed if not.
 		return Decision{Verdict: Deny, Reason: ReasonNoMatchingRoute}
 	}
-	for _, a := range s.alts {
-		if a.routes == nil {
-			// This rule allows the request, so only its own credential
-			// applies (D20; D50 makes every rule of a slot agree anyway).
-			rule := a.rule
-			return Decision{Verdict: Inspect, Reason: ReasonAllowed, Rule: &rule, Credential: a.cred, Audit: s.isAudit}
-		}
-	}
 	first := s.alts[0].rule
 	deny := func(reason Reason, err error) Decision {
 		if s.isAudit {
@@ -205,6 +198,23 @@ func (p *Policy) DecideRequest(r Request) Decision {
 			return Decision{Verdict: Inspect, Reason: reason, Rule: &first, PathError: err, Audit: true, WouldDeny: true}
 		}
 		return Decision{Verdict: Deny, Reason: reason, Rule: &first, PathError: err}
+	}
+	for _, a := range s.alts {
+		if a.routes == nil {
+			if a.cred != nil && neverCredentialed(r.Method) {
+				// TRACE echoes the request, credential included, and
+				// CONNECT opens a tunnel: neither is ever allowed on a
+				// credential slot, even by a rule without routes, which
+				// otherwise allows any method (D17, narrowed by D59). D50
+				// gives every rule of the slot the same credential, so no
+				// other rule of it can allow the request either.
+				return deny(ReasonNoMatchingRoute, nil)
+			}
+			// This rule allows the request, so only its own credential
+			// applies (D20; D50 makes every rule of a slot agree anyway).
+			rule := a.rule
+			return Decision{Verdict: Inspect, Reason: ReasonAllowed, Rule: &rule, Credential: a.cred, Audit: s.isAudit}
+		}
 	}
 	path, err := pathmatch.Canonicalize(r.Path)
 	if err != nil {
@@ -221,6 +231,14 @@ func (p *Policy) DecideRequest(r Request) Decision {
 		}
 	}
 	return deny(ReasonNoMatchingRoute, nil)
+}
+
+// neverCredentialed reports whether a credential slot refuses method m:
+// TRACE and CONNECT, in any case (methods are case-sensitive, an upstream
+// may not be). Neither is in the route method set (D17), so only a rule
+// without routes could otherwise allow them.
+func neverCredentialed(m string) bool {
+	return strings.EqualFold(m, "TRACE") || strings.EqualFold(m, "CONNECT")
 }
 
 // SupportedMethod reports whether a route can name method m (D17): any

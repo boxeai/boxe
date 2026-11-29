@@ -127,6 +127,44 @@ func TestCredentialRoutesOmittedRule(t *testing.T) {
 	}
 }
 
+// D59: TRACE and CONNECT never pass a credential slot, even through a rule
+// whose routes are omitted (which allows any other method, D17); a rule
+// without a credential still passes them; in Audit they are would-deny,
+// forwarded without the credential (D43).
+func TestCredentialSlotRefusesTraceAndConnect(t *testing.T) {
+	p := Compile([]*v1alpha1.EgressPolicy{pol("a",
+		withCred(httpsRule("cred.example.com"), "x-api-key", "", "s", "k"),
+		withCred(httpRule("cred.example.com"), "x-api-key", "", "s", "k"),
+		httpsRule("open.example.com"),
+	)})
+	mustAccept(t, p)
+	for _, in := range []Input{tls("cred.example.com", 443), plain("cred.example.com", 80)} {
+		for _, m := range []string{"TRACE", "CONNECT", "trace", "Connect"} {
+			d := p.DecideRequest(req(in, m, "/"))
+			if d.Verdict != Deny || d.Reason != ReasonNoMatchingRoute || d.Credential != nil || d.Rule == nil {
+				t.Errorf("%s %+v: %v/%s rule %v credential %v, want a route denial without a credential", m, in, d.Verdict, d.Reason, d.Rule, d.Credential)
+			}
+		}
+		for _, m := range []string{"GET", "PROPFIND", "TRACK"} {
+			if got := credOf(t, p, req(in, m, "/")); got == nil {
+				t.Errorf("%s %+v: no credential", m, in)
+			}
+		}
+	}
+	for _, m := range []string{"TRACE", "CONNECT"} {
+		if d := p.DecideRequest(req(tls("open.example.com", 443), m, "/")); d.Verdict != Inspect || d.Credential != nil {
+			t.Errorf("%s to a host without a credential: %v/%s", m, d.Verdict, d.Reason)
+		}
+	}
+	a := pol("audit", withCred(httpsRule("cred.example.com"), "x-api-key", "", "s", "k"))
+	a.Spec.EnforcementMode = v1alpha1.EnforcementModeAudit
+	c := Compile([]*v1alpha1.EgressPolicy{a})
+	mustAccept(t, c)
+	if d := c.DecideRequest(req(tls("cred.example.com", 443), "TRACE", "/")); !d.WouldDeny || d.Credential != nil || d.Reason != ReasonNoMatchingRoute {
+		t.Errorf("Audit TRACE: would-deny %v reason %s credential %v", d.WouldDeny, d.Reason, d.Credential)
+	}
+}
+
 func TestCredentialConflicts(t *testing.T) {
 	cases := []struct {
 		name     string

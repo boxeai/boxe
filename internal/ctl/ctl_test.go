@@ -173,6 +173,12 @@ func TestExplain(t *testing.T) {
 		// A credential, with the D11 reminder.
 		{[]string{"-n", "u", "-l", "role=human", "GET", "http://c.example.org/"},
 			[]string{"credential    u/c[token] (header authorization from Secret u/c[token])", `boxe.dev/credential: "true"`}},
+		// D59: TRACE never gets past a credential rule, routes or not.
+		{[]string{"-n", "u", "-l", "role=human", "TRACE", "http://c.example.org/"},
+			[]string{"decision      deny", "never allowed on a host whose rules carry a credential", "credential    none"}},
+		// The query is not matched (P2.2, D58).
+		{[]string{"-n", "t", "-l", "app=web", "GET", "https://api.example.com/v1/x?service=git-receive-pack"},
+			[]string{"decision      allow", "query ignored for matching"}},
 		// Rejected policies for this Sandbox.
 		{[]string{"-n", "u", "-l", "role=bot", "GET", "https://a.example.org/"},
 			[]string{"decision      deny", "PolicyRejected", "Rejected for this Sandbox", "u/keyed"}},
