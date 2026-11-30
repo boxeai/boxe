@@ -16,7 +16,7 @@ import (
 	"github.com/samueltorres/boxe/internal/policyschema"
 )
 
-const egressHeader = `# The EgressPolicy schema sentinel (docs/architecture.md section 5, decision
+const egressHeader = `# The EgressPolicy schema sentinel (docs/dev/architecture.md section 7, decision
 # D80). Generated from api/v1alpha1/schema_sentinel.go by make generate: do
 # not edit.
 #

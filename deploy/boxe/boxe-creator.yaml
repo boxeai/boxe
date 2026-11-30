@@ -1,4 +1,4 @@
-# Creator stamping (P4.2, docs/contracts/creator-stamp.md). Admission records
+# Creator stamping (P4.2, docs/dev/contracts/creator-stamp.md). Admission records
 # the requesting user as annotation boxe.dev/creator on every new SandboxClaim
 # and on every Sandbox a person (or a controller impersonating one) creates
 # directly, in the place agent-sandbox copies onto the Sandbox's pod, and

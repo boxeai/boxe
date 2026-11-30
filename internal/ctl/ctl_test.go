@@ -216,7 +216,7 @@ func TestSentinelIgnored(t *testing.T) {
 	if code, out, errOut := runCmd(t, "", "lint", "--fail-on", "info", "-f", sentinel); code != ExitOK || !strings.Contains(out, "0 policies") {
 		t.Errorf("lint of the sentinel: exit %d\n%s%s", code, out, errOut)
 	}
-	if code, out, errOut := runCmd(t, "", "lint", "--fail-on", "info", "-f", sentinel, "-f", "../../examples/policies/coding-agent.yaml"); code == ExitUsage || strings.Contains(out, "boxe-schema-sentinel") {
+	if code, out, errOut := runCmd(t, "", "lint", "--fail-on", "info", "-f", sentinel, "-f", "../../examples/egress-policies/coding-agent.yaml"); code == ExitUsage || strings.Contains(out, "boxe-schema-sentinel") {
 		t.Errorf("lint with the sentinel: exit %d\n%s%s", code, out, errOut)
 	}
 	code, out, errOut := runCmd(t, "", "explain", "-f", sentinel, "-n", "boxe-system", "-l", "boxe.samueltorres.github.io/schema-sentinel=never",
@@ -236,7 +236,7 @@ func TestLintExit(t *testing.T) {
 	if code, out, _ := runCmd(t, "", "lint", "--list"); code != ExitOK || !strings.Contains(out, "audit-switch-changes") {
 		t.Errorf("--list: exit %d\n%s", code, out)
 	}
-	data, err := os.ReadFile("../../examples/policies/coding-agent.yaml")
+	data, err := os.ReadFile("../../examples/egress-policies/coding-agent.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

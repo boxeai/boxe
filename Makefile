@@ -33,7 +33,7 @@ test:
 	go test ./...
 
 policy-test:
-	go run ./cmd/boxectl test examples/policies/*.tests.yaml
+	go run ./cmd/boxectl test $$(find examples -name '*.tests.yaml' | sort)
 	go run ./cmd/boxectl lint --fail-on warning -f examples/
 
 # Every native fuzz target, FUZZTIME each (hack/fuzz.sh; FUZZ=pattern narrows).
@@ -63,8 +63,9 @@ proto:
 	$(BUF) lint
 	$(BUF) generate
 
-# The console page (ADR 0007): web/console built with Vite into
-# internal/console/ui/dist, which is committed and embedded in boxectl.
+# The console page (docs/dev/design-decisions.md, "The console is a local
+# web UI"): web/console built with Vite into internal/console/ui/dist,
+# which is committed and embedded in boxectl.
 console-ui:
 	cd web/console && npm ci && npm run build
 

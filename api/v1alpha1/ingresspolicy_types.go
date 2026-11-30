@@ -11,7 +11,7 @@ import (
 // on the ports and by the Callers some rule names. When several policies
 // select one Sandbox, its Ingress Rules are the union of their rules
 // (internal/ingresspolicy implements the semantics,
-// docs/contracts/ingress-decision.md describes them).
+// docs/dev/contracts/ingress-decision.md describes them).
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
@@ -34,7 +34,7 @@ type IngressPolicySpec struct {
 	// SandboxSelector selects the target Sandboxes in the policy's namespace
 	// by label. Only keys with the prefix boxe.dev/ are allowed: those are
 	// the labels a SandboxTemplate sets and a SandboxClaim cannot choose
-	// (docs/contracts/sandbox-binding.md). An empty selector selects every
+	// (docs/dev/contracts/sandbox-binding.md). An empty selector selects every
 	// Sandbox in the namespace.
 	// +required
 	SandboxSelector SandboxLabelSelector `json:"sandboxSelector"`
@@ -105,7 +105,7 @@ type CallerSelector struct {
 // SandboxLabelSelector is a Kubernetes label selector (same fields, same
 // meaning as metav1.LabelSelector) restricted to keys with the prefix
 // boxe.dev/: the labels a SandboxTemplate sets and a SandboxClaim cannot
-// choose (docs/contracts/sandbox-binding.md). It is bounded so the API
+// choose (docs/dev/contracts/sandbox-binding.md). It is bounded so the API
 // server can validate it. The requirements are ANDed; an empty selector
 // matches every Sandbox.
 type SandboxLabelSelector struct {

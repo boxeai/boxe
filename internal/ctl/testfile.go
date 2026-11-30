@@ -24,7 +24,7 @@ import (
 )
 
 // testFile is a test file: the requests a policy set must allow, deny and
-// audit, grouped by the Sandbox that sends them. docs/boxectl.md describes
+// audit, grouped by the Sandbox that sends them. docs/reference/boxectl.md describes
 // the format.
 type testFile struct {
 	// Policies are the policy files, relative to the test file; -f on the

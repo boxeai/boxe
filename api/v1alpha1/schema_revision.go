@@ -16,7 +16,7 @@ const SchemaRevisionAnnotation = "boxe.samueltorres.github.io/schema-revision"
 // then allows more than was written. From revision 7 the schema is
 // non-pruning (D82), but a gateway built for a field must still not decide
 // on a CRD that cannot validate it. boxe-extproc refuses to decide any policy while the
-// cluster's CRD carries a lower revision, or none (docs/architecture.md
+// cluster's CRD carries a lower revision, or none (docs/dev/architecture.md
 // section 5; decision D25).
 //
 // Revisions:

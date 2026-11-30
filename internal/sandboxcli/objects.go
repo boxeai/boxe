@@ -31,7 +31,7 @@ var (
 	ingressGVR  = v1alpha1.GroupVersion.WithResource("ingresspolicies")
 )
 
-// annotationCreator is the creator stamp (docs/contracts/creator-stamp.md),
+// annotationCreator is the creator stamp (docs/dev/contracts/creator-stamp.md),
 // ingress.AnnotationCreator.
 const annotationCreator = "boxe.dev/creator"
 

@@ -40,7 +40,7 @@ const TrustBundleName = "boxe.dev:component-identity:primary"
 const (
 	// MinLifetime is the shortest certificate kube-apiserver accepts.
 	MinLifetime = time.Hour
-	// MaxLifetime is the contract's cap (docs/contracts/component-certificate.md).
+	// MaxLifetime is the contract's cap (docs/dev/contracts/component-certificate.md).
 	MaxLifetime = 24 * time.Hour
 	// MinRefreshDelay is how long after notBefore beginRefreshAt must at
 	// least be, as kube-apiserver validates it.

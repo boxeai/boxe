@@ -76,7 +76,7 @@ func startDelivery(ctx context.Context, o options, pr nodeagent.PortRange, ic *i
 	})
 	open := prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "boxe_ingress_delivery_open_streams",
-		Help: "Delivered ingress streams open now. The node has no idle limit of its own; the Ingress Gateway's stream idle timeout bounds them (D27).",
+		Help: "Delivered ingress streams open now. The node has no idle limit of its own; the Ingress Gateway's stream idle timeout bounds them.",
 	})
 	reg.MustRegister(failures, open)
 	events := &delivery.Events{W: os.Stdout, Instance: o.instance, Metrics: metrics}

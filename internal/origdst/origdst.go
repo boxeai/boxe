@@ -1,6 +1,6 @@
 // Package origdst reads the original destination of a TCP connection that
 // nftables redirected to a boxe-node listener (SO_ORIGINAL_DST), as
-// docs/contracts/node-listeners.md describes.
+// docs/dev/contracts/node-listeners.md describes.
 package origdst
 
 import "errors"

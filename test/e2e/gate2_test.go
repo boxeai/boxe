@@ -1,7 +1,6 @@
 //go:build e2e
 
-// P2.G, the phase 2 gate: every "Done when" line of P2.G in
-// docs/plan/phase-2-routes-and-credentials.md, from inside a Kata Guest (the
+// P2.G, the phase 2 gate: every "Done when" line of P2.G, from inside a Kata Guest (the
 // boxe base image, with its own git, curl and Python) through boxe-node's
 // Tunnel, the real boxe-egress and boxe-credprovider-k8s, against upstreams
 // on the control plane that require the real credential

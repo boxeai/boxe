@@ -14,7 +14,7 @@ import (
 const Component = "ingress-delivery"
 
 // Reason is a decision event reason of stage delivery
-// (docs/contracts/decision-event.md).
+// (docs/dev/contracts/decision-event.md).
 type Reason string
 
 const (

@@ -11,7 +11,7 @@ import (
 )
 
 // Request headers that name the target Sandbox
-// (docs/contracts/ingress-delivery.md). HTTP/2 carries them lower-case.
+// (docs/dev/contracts/ingress-delivery.md). HTTP/2 carries them lower-case.
 const (
 	HeaderNamespace  = "boxe-sandbox-namespace"
 	HeaderName       = "boxe-sandbox-name"

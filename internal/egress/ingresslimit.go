@@ -167,7 +167,7 @@ func NewIngressLimitMetrics(reg prometheus.Registerer) *IngressLimitMetrics {
 	m := &IngressLimitMetrics{
 		Checks: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "boxe_egress_ingress_hosts_total",
-			Help: "Requests to ingress-domain hostnames checked by the per-Sandbox new-hostname limit (D67), by result: repeat (opened within the window), new (admitted, one token spent), rate_limited (refused), refused (no Sandbox, or too many tracked).",
+			Help: "Requests to ingress-domain hostnames checked by the per-Sandbox new-hostname limit, by result: repeat (opened within the window), new (admitted, one token spent), rate_limited (refused), refused (no Sandbox, or too many tracked).",
 		}, []string{"result"}),
 		Sandboxes: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "boxe_egress_ingress_limiter_sandboxes",

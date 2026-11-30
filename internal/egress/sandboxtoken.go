@@ -22,7 +22,7 @@ import (
 )
 
 // TokenMinter is the MintSandboxToken half of
-// identityv1.IdentityServiceClient (docs/contracts/sandbox-token.md):
+// identityv1.IdentityServiceClient (docs/dev/contracts/sandbox-token.md):
 // boxe-egress is one of the two components allowed to mint.
 type TokenMinter interface {
 	MintSandboxToken(ctx context.Context, in *identityv1.MintSandboxTokenRequest, opts ...grpc.CallOption) (*identityv1.MintSandboxTokenResponse, error)
@@ -305,7 +305,7 @@ func tokenStatus(err error) (int, Reason) {
 }
 
 // sandboxToken applies a sandboxToken credential to an allowed request to
-// an ingress hostname (P4.6, docs/contracts/ingress-gateway.md). In order,
+// an ingress hostname (P4.6, docs/dev/contracts/ingress-gateway.md). In order,
 // each step before the next: the hostname must be one of the ingress
 // scheme (by syntax alone, never whether its Sandbox exists); the D67 limit
 // on new hostnames; the token, from the cache or boxe-identity; the
@@ -323,7 +323,7 @@ func (s *Server) sandboxToken(ctx context.Context, c *policy.Credential, ev *Eve
 		return nil, 503, ReasonCredentialUnavailable
 	}
 	if !s.IngressLimiter.Allow(sbx.SandboxUID, host) {
-		s.Log.Info("request refused: too many new ingress hostnames for this Sandbox (D67)", "spiffe_id", sbx.SPIFFEID,
+		s.Log.Info("request refused: too many new ingress hostnames for this Sandbox", "spiffe_id", sbx.SPIFFEID,
 			"sandbox_uid", sbx.SandboxUID, "host", ev.Destination.Host, "tunnel_id", ev.TunnelID, "request_id", ev.RequestID)
 		return nil, 429, ReasonIngressRateLimited
 	}

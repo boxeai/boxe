@@ -1,0 +1,196 @@
+---
+title: Developer guide
+weight: 1
+description: How the repository is laid out, how to run the local cluster and the tests, and the rules every change follows.
+---
+
+# Developer guide
+
+This page is for people changing boxe. To use boxe, start at [the overview](../overview.md).
+
+Read these first:
+
+- [`GLOSSARY.md`](../../GLOSSARY.md): the project's vocabulary. Use its terms in code, docs and commit messages.
+- [Architecture](architecture.md): how boxe works inside, and the rules each component keeps.
+- [Design decisions](design-decisions.md): the choices that look odd without their reason.
+- [Roadmap](roadmap.md): what is not built yet, and the open questions.
+- [Contracts](contracts/README.md): the wire formats between components, field by field.
+
+## Working rules
+
+- **Fail closed.** Any error, timeout or unknown state in an enforcement path denies. A cache that cannot be trusted, a provider that does not answer, a policy that cannot be decoded: each one denies.
+- **Prove security claims from inside a Guest.** A confinement or credential property is done when an end-to-end test running in a Kata pod on kind shows it, including the negative case (the request that must be refused is refused).
+- **Real credentials never enter the Guest or the logs.** Log secret references (credential URIs), never values. Examples and tests use Placeholders.
+- **The architecture wins.** Code follows [the architecture](architecture.md). If you find mid-work that the design is wrong or cannot be built, stop and report it to the user with what you found. Do not work around it; the design changes by decision, with the user.
+- **Docs change with the code.** A change updates every doc it affects (user guides, reference, architecture, contracts) in the same commit.
+- **Reasons go in the commit message**, or, for a lasting choice, in [design-decisions.md](design-decisions.md). Docs describe the current state only.
+- **Open work lives in [roadmap.md](roadmap.md)**, nowhere else. When you finish an item, remove it there.
+
+## Repository layout
+
+One Go module, `github.com/samueltorres/boxe`. Everything is Go except Envoy and the console's web page.
+
+```
+api/v1alpha1/         CRD types: Sandbox, SandboxClass, EgressPolicy, IngressPolicy
+api/proto/            gRPC contracts between components (buf; generated code committed)
+cmd/<binary>/         boxe-node, boxe-extproc, boxe-certminter, boxe-ingress-extproc,
+                      boxe-identity, boxe-controller, boxe-podcert,
+                      boxe-credprovider-k8s, boxe-credprovider-aws, boxectl
+internal/<package>/   one package per concern; pure decision code kept free of I/O
+deploy/crd/           generated CRDs
+deploy/boxe/          the install: namespace and settings, components, admission policies,
+                      schema sentinels
+deploy/kind/          the kind cluster config, test OIDC provider, audit policy
+deploy/kata/          kata-deploy values
+deploy/agent-sandbox/ the pinned agent-sandbox release
+deploy/monitoring/    optional Prometheus alert rules, checked against the code
+hack/                 cluster and environment scripts, code generators, fuzz and mutation runners
+test/e2e/             end-to-end suites that run Guests in Kata pods on kind
+images/sandbox-base/  the Guest base image
+web/console/          the console's React app (built output committed in internal/console/ui/dist)
+site/, tools/site-content/   the Hugo website
+docs/                 user docs; docs/dev/ for developers
+examples/             runnable examples, each EgressPolicy with its offline tests
+```
+
+Code copied from other projects keeps its licence header and is listed in [`NOTICE`](../../NOTICE).
+
+## Local environment
+
+boxe is developed on a kind cluster inside a Lima VM, because Kata needs `/dev/kvm` and Docker Desktop's VM has none. On Apple Silicon the VM runs with nested virtualisation.
+
+### Bring up a cluster
+
+```sh
+make cluster-up              # Lima VM, kind cluster, Kata, agent-sandbox, API server audit log
+eval "$(hack/env.sh)"        # DOCKER_HOST for the VM's Docker
+make deploy                  # or `make gate`, which also builds and loads the images
+kubectl --context kind-boxe get nodes
+```
+
+`make cluster-up` runs `hack/lima-up.sh`, `hack/kind-up.sh`, `hack/kata-up.sh`, `hack/agent-sandbox-up.sh` and `hack/audit-up.sh`. Each script is idempotent, so `make cluster-up` also restarts a stopped VM and re-applies the node fixes. `hack/kata-up.sh` can be run alone to reinstall Kata.
+
+Always pass `--context kind-boxe` to `kubectl`.
+
+### Two VMs
+
+There are two VMs, so that two gates can run at once:
+
+| VM | Size | kubeconfig | Cluster lock |
+|---|---|---|---|
+| `boxe` (default) | 8 CPUs, 28 GiB | your default kubeconfig | `/tmp/boxe-cluster.lock` |
+| `boxe2` | 7 CPUs, 20 GiB | `~/.kube/boxe-boxe2.config` | `/tmp/boxe-cluster-boxe2.lock` |
+
+`VM=<name>` picks the VM for `make`, every `hack/` script and the e2e tests. Each VM has its own kind cluster named `boxe` with context `kind-boxe`. A VM other than `boxe` keeps its kubeconfig in `~/.kube/boxe-$VM.config`; `eval "$(VM=boxe2 hack/env.sh)"` exports it together with `VM`, so a shell set up for `boxe2` stays on `boxe2`.
+
+```sh
+make cluster-up VM=boxe2
+eval "$(VM=boxe2 hack/env.sh)"
+```
+
+### Cluster locks
+
+Whoever owns a cluster (a gate, a long e2e run) holds that VM's lock. `hack/cluster-lock.sh` manages it:
+
+```sh
+hack/cluster-lock.sh status                              # owner, or "free"
+hack/cluster-lock.sh path                                # this VM's lock path
+hack/cluster-lock.sh run my-change make gate             # take the lock, run, release
+VM=boxe2 hack/cluster-lock.sh run my-change make gate VM=boxe2
+```
+
+A held lock fails at once with status 75, unless `BOXE_LOCK_WAIT` gives seconds to wait. Several sessions may share one machine: stop your own processes by PID, never by pattern (`pkill 'make gate'` would kill another session's gate).
+
+### Cluster facts
+
+- **RuntimeClass `kata-qemu`.** Locally Sandboxes run on Kata's Go runtime with QEMU and huge-page-backed Guest memory, because kata-deploy ships Cloud Hypervisor for amd64 only and the Rust runtime cannot use huge pages.
+- **Every Sandbox sets a memory limit.** Kata sizes the VM from it.
+- **Leave the `substrate` cluster alone.** Docker Desktop hosts an unrelated kind cluster named `substrate`. Do not touch it or the default Docker context.
+- **Images are arm64 locally.** Release images are built for arm64 and amd64.
+- **Docker in the Guest** needs a block-backed filesystem for `/var/lib/docker`, since overlayfs cannot sit on virtio-fs; the base image loop-mounts an ext4 image from an emptyDir.
+
+## Make targets
+
+| Target | What it does |
+|---|---|
+| `make build` | Builds every binary under `cmd/` for `linux/$(ARCH)` into `bin/linux_$(ARCH)/`. |
+| `make test` | `go test ./...`: unit tests, envtest suites, and the example check (every example policy passes its tests and lints clean). |
+| `make policy-test` | The same example check through the `boxectl` binary: `boxectl test` and `boxectl lint --fail-on warning`. |
+| `make lint` | `gofmt` check and `go vet`. |
+| `make generate` | Deepcopy code, the CRDs in `deploy/crd/`, the non-pruning markers on the policy CRDs (`hack/crd-preserve`) and both schema sentinel manifests (`hack/schema-sentinel`). Commit the output. |
+| `make proto` | `buf lint` and regenerate the gRPC code (committed). |
+| `make console-ui` | Builds `web/console` with Vite into `internal/console/ui/dist` (committed and embedded, so `go build` needs no Node). A test fails when the recorded source hash is stale. |
+| `make images` | Builds each component image `boxe/<name>:dev` and loads it into kind. |
+| `make sandbox-base-image` | Builds and loads the Guest base image `boxe/sandbox-base:dev`. |
+| `make deploy` | Applies the install in order: settings, CRDs, schema sentinels, components; then restarts the components. |
+| `make e2e` | Runs the e2e suites against the current deployment (40 min timeout). |
+| `make gate` | The full verdict on a change; see below. |
+| `make fuzz` | Every native fuzz target for `FUZZTIME` each (default `60s`); `FUZZ=<pattern>` narrows. |
+| `make cluster-up` / `cluster-down` | Create or delete the VM's kind cluster (and start the VM). |
+| `make vm-up` / `vm-down` | Start or stop the Lima VM only. |
+
+CI (`.github/workflows/ci.yaml`) runs `make lint test policy-test build` on every pull request. A nightly workflow fuzzes every target for 10 minutes each.
+
+`boxe-install` is immutable. When a tree's settings differ from the cluster's, `make deploy` and `make gate` replace it and restart the kind nodes' kubelets, because a kubelet keeps its cached copy of an immutable ConfigMap while a pod on its node uses it.
+
+## Testing
+
+Test in layers, cheapest first. A security property is not done until the last layer shows it.
+
+| Layer | Where | Run with |
+|---|---|---|
+| Unit | `*_test.go` beside the code. Decision code (`internal/policy`, `internal/ingresspolicy`, `internal/sigv4`, `internal/pathmatch`, `internal/sandboxrender`...) has no I/O and is tested directly. | `go test ./internal/...` |
+| envtest | `*_envtest_test.go` and `api/v1alpha1/crd_test.go`: the CRDs, admission policies, watches and status writes against a real kube-apiserver 1.37.0. The binaries download once into setup-envtest's cache unless `KUBEBUILDER_ASSETS` is set; `-short` skips the CRD schema test. | `go test ./...` |
+| Offline policy tests | Every EgressPolicy under `examples/` has a `<name>.tests.yaml` that `boxectl test` passes, using the gateway's own decision code. | `make policy-test` |
+| Mutation runs | `hack/threat-mutations.sh` removes one mitigation at a time in a scratch copy and requires its guarding tests to fail. | `hack/threat-mutations.sh [-list] [ID...]` |
+| Kernel rules | `hack/nft-test.sh` runs `internal/enforce`'s nftables tests in a throwaway network namespace on a kind node. | `hack/nft-test.sh [NODE]` |
+| e2e | `test/e2e/`, build tag `e2e`: Guests in Kata pods on kind, each security claim with its negative case. | `make e2e`, or `go test -tags e2e ./test/e2e/ -run <Suite> -count=1 -v` |
+| Fuzz | 25 native Go fuzz targets (matcher, signer, decoders, parsers). A crash leaves its input in the package's `testdata/fuzz/<Name>/`; commit it as a regression once fixed. | `make fuzz FUZZTIME=10m FUZZ=pathmatch` |
+
+### The gate
+
+`make gate` is the verdict on a change. Hold the cluster lock while it runs. It:
+
+1. builds and loads every component image and the Guest base image;
+2. publishes the public roots (`hack/public-roots.sh`);
+3. applies the install settings, forces the CRDs to this tree's version, applies both schema sentinels, re-creates the CA init Jobs (they never overwrite an existing CA), applies `deploy/boxe/` and deletes NetworkPolicies this tree does not define (`hack/prune-netpol.sh`);
+4. restarts `GATE_RESTART` (every component but `boxe-identity` and `boxe-podcert`, which hold the CA signers) and waits for every rollout;
+5. runs every e2e suite in one `go test` run (150 min timeout).
+
+`GATE_RUN=<regexp>` narrows the run (`-run`); the verdict is the run without it. A full gate takes a bit over an hour.
+
+### e2e switches
+
+| Variable | Effect |
+|---|---|
+| `BOXE_E2E_KEEP=1` | Keep the test namespaces and Sandboxes after the run, for debugging. |
+| `BOXE_E2E_REBOOT=1` | Run the node-reboot failure case (restarts a Sandbox node's container). Run it on a quiet cluster. |
+| `BOXE_E2E_ROTATION=1` | Also exercise CA rotation in `TestComponentIdentity`. |
+| `BOXE_E2E_S2S_SSE_SECONDS=<n>` | Length of the long server-sent-events stream between Sandboxes (at least 20). |
+| `BOXE_TM_DISABLE=kata\|token\|nft` | Run `TestThreatMatrix` with one mitigation removed, to show its rows fail without it. |
+| `BOXE_E2E_GATE_REPORT=<dir>` | Write the gate suite's report there. |
+
+Two suites need extra cluster setup, done once per cluster:
+
+- **People tests** (`TestPeople`, OIDC login at the Ingress Gateway): `hack/oidc-up.sh` deploys a test OIDC provider and makes the API server trust it. `hack/oidc-up.sh --down` restores the API server.
+- **Audit-log checks** (`TestBoxeSandbox`, `TestSandboxCLI`): `hack/audit-up.sh` (part of `make cluster-up`) turns on the API server audit log for writes to Sandboxes and SandboxClaims, at metadata level. `--down` removes it.
+
+## Docs and the website
+
+User docs live in `docs/`, developer docs in `docs/dev/`. Every page under `docs/` starts with front matter (`title`, `weight`, `description`) and then `# <Title>`. Link between files with relative Markdown links.
+
+The website is Hugo with the Docsy theme, published to GitHub Pages. No Markdown is copied into `site/content/`: `tools/site-content` generates a stub per doc from its `sources` table, and the stub renders the file in place. A new doc under `docs/` must be in that table or set `docsite: false`, or the generator fails.
+
+```sh
+(cd site && npm ci)
+hack/site.sh serve      # http://localhost:1313/boxe/, live reload
+hack/site.sh build      # production build into site/public
+hack/site.sh content    # regenerate the stubs only
+```
+
+You need Hugo extended, Go and npm. See [`site/README.md`](../../site/README.md).
+
+## Reference code on this machine
+
+- `/Users/samuel/src/github.com/agent-substrate/substrate` (Apache-2.0): the source of forked pieces (the local CA, the token keys and JWKS, the website tooling) and the model for the podcert signer. Keep licence headers and record each fork in [`NOTICE`](../../NOTICE).
+- `/Users/samuel/src/github.com/ate-tooling/ate-gress` (MIT): the path matcher, policy engine and `ategressctl`, from which boxe copies `internal/pathmatch`, route compilation and the `boxectl` test-file format. A fix in either copy is carried to the other by hand. Changing that repository needs the user's go-ahead.

@@ -1,9 +1,8 @@
-# Sandbox pod admission (P5.10, docs/contracts/sandbox-pod-admission.md).
+# Sandbox pod admission (P5.10, docs/dev/contracts/sandbox-pod-admission.md).
 # Every pod that is, or claims to be, a Sandbox's pod must be a Kata VM with
 # no Kubernetes credentials that the kubelet never connects into. The threat
-# table (docs/architecture.md section 11, docs/threat-matrix.md rows 1, 3 and
-# 11) rests on these fields; before this policy they rested on trusted
-# template authors (docs/findings/P5.1.md, finding 1).
+# table (docs/security.md rows 1, 3 and 11) rests on these fields; before
+# this policy they rested on trusted template authors.
 #
 # Which pods: any pod with an owner reference into agent-sandbox's API groups
 # (agents.x-k8s.io, extensions.agents.x-k8s.io; controller or not), any label
@@ -15,7 +14,7 @@
 # pass for one. boxe.dev/ labels alone do not make a pod a Sandbox's:
 # components and their clients carry them (boxe.dev/credential-client), and a
 # pod without the owner reference is NotSandbox to boxe (no identity, no
-# egress, docs/contracts/sandbox-binding.md).
+# egress, docs/dev/contracts/sandbox-binding.md).
 #
 # On UPDATE the policy applies only when the update makes a pod claim to be a
 # Sandbox's: the fields it checks cannot change on a pod, so an update of a
@@ -34,7 +33,7 @@
 # - automountServiceAccountToken: false on the pod, and no projected
 #   serviceAccountToken source in any volume, mounted or not.
 # - No projected podCertificate source: it would put a private key in the
-#   Guest (docs/architecture.md section 2; the podcert signer refuses too).
+#   Guest (docs/dev/architecture.md section 2; the podcert signer refuses too).
 # - Every probe (liveness, readiness, startup) and lifecycle hook (postStart,
 #   preStop) of every container and init container is exec (hooks: exec or
 #   sleep). The kubelet cannot open connections into a Sandbox (section 4).

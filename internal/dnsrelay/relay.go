@@ -1,5 +1,5 @@
 // Package dnsrelay is the per-Sandbox DNS relay in boxe-node (P1.8). Each
-// Sandbox registration (docs/contracts/node-listeners.md) gets a UDP and a
+// Sandbox registration (docs/dev/contracts/node-listeners.md) gets a UDP and a
 // TCP listener on its DNS port; nftables redirects every port-53 packet the
 // Sandbox sends there, whatever address it was sent to.
 //
@@ -24,7 +24,7 @@
 //     and the Guest retries over TCP.
 //
 // Every query read from a listener produces exactly one decision event
-// (docs/contracts/decision-event.md, stage dns), allowed or denied.
+// (docs/dev/contracts/decision-event.md, stage dns), allowed or denied.
 //
 // The design follows Agent Substrate's internal/atunnel/dns (NXDOMAIN with
 // a TTL-0 root SOA, transaction ID rewriting, response validation); the code

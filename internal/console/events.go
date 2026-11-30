@@ -16,7 +16,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-// The decision-event producers (docs/contracts/decision-event.md) and the
+// The decision-event producers (docs/dev/contracts/decision-event.md) and the
 // containers whose stdout carries their events.
 var producers = map[string][]string{
 	"boxe-egress":  {"extproc", "envoy"},

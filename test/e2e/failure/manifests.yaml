@@ -25,7 +25,7 @@ spec:
   # Rules 3 to 5 are the suite's only credential configuration (with the
   # Secrets fm-token and fm-static and the grant of boxe-e2e-failure to
   # itself, D91, created by the test): convert them here
-  # when the credential API changes (ADR 0006, P5.9). On a cluster whose
+  # when the credential API changes (P5.9). On a cluster whose
   # EgressPolicy CRD is another schema revision than this tree's, the test
   # leaves out everything between the fm:effects markers and skips the
   # cases that need it.

@@ -11,7 +11,7 @@
 # reads it. The sentinels below are EgressPolicy and IngressPolicy objects,
 # which the API server can only take once the CRDs are Established; and CRDs
 # are applied server-side, from this tree's deploy/crd only (an older CRD
-# must never be applied, docs/operator-guide.md#upgrades).
+# must never be applied, docs/guides/operations.md#upgrades-and-the-crd-skew-guard).
 #
 # The manifests under deploy/boxe are the source: tests in this repository
 # hold them to the install settings and to each other. This file only lists

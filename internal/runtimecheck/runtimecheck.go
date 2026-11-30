@@ -3,8 +3,7 @@
 //
 // A SandboxClass at level Privileged renders privileged: true. Under Kata
 // that is root over the Guest only while the CRI runtime's handler sets
-// privileged_without_host_devices = true (kata-deploy does,
-// docs/findings/P0.2.md); without it the runtime hands the node's devices
+// privileged_without_host_devices = true (kata-deploy does); without it the runtime hands the node's devices
 // to the VM. The setting is containerd's, per runtime handler, and
 // containerd reports its effective CRI configuration, drop-in files merged,
 // in the verbose CRI Status: info["config"] is JSON whose

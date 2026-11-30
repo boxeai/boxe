@@ -1,6 +1,9 @@
 # The quickstart's EgressPolicy, for every Sandbox of class quickstart: GET
-# and HEAD to example.com, intercepted,
-# and www.example.org passed through. Tests: egress-policy.tests.yaml.
+# and HEAD to example.com, inspected, and www.example.org passed through
+# unopened. Everything else is denied. Walkthrough: docs/quickstart.md.
+#
+#   boxectl test examples/quickstart/egress-policy.tests.yaml
+#   kubectl --context kind-boxe apply -f examples/quickstart/egress-policy.yaml
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: quickstart, namespace: quickstart}

@@ -4,7 +4,8 @@
 // for a Verdict per connection and per inner request; the DNS relay (P1.8)
 // asks it which names to answer.
 //
-// Semantics (docs/architecture.md section 5, ADR 0004):
+// Semantics (docs/dev/architecture.md section 6; docs/dev/design-decisions.md,
+// "One EgressPolicy holds hosts, routes and credentials"):
 //
 //   - A hosts entry is an exact name, "*.name" (exactly one leftmost label) or
 //     "*". A destination named by an IP literal is matched by "*" only.
@@ -65,7 +66,8 @@
 //   - A route that does not compile rejects its policy as Invalid, which
 //     then keeps denying its hosts like any rejected policy.
 //
-// Audit (P2.5, decisions D40-D44 in docs/decisions/P2.5.md):
+// Audit (P2.5, decisions D40-D44; docs/reference/egresspolicy.md, "Audit
+// mode"):
 //
 //   - An accepted Audit policy's rules give the same host verdicts as if it
 //     were enforced. What Audit relaxes is the request: a request on a slot

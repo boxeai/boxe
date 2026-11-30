@@ -1,5 +1,5 @@
 // Package enforce programs boxe's node confinement rule set (the P0.4 rule
-// set, docs/findings/P0.4.md) as nftables table "inet boxe" in the node's root
+// set, docs/dev/architecture.md section 4) as nftables table "inet boxe" in the node's root
 // network namespace, and reads it back.
 //
 // The rule set's chains are fixed; everything that varies per node lives in
@@ -21,7 +21,7 @@ import (
 const TableName = "boxe"
 
 // IngressDeliveryMark is the socket mark that lets the node open a new
-// connection to a Sandbox (docs/contracts/node-listeners.md).
+// connection to a Sandbox (docs/dev/contracts/node-listeners.md).
 const IngressDeliveryMark = 0x0b0e
 
 // RulesetVersion names the shape of the chains. It is stored in the comment
@@ -37,7 +37,7 @@ const RulesetVersion = "boxe-ruleset/v2"
 type PortRange struct{ Min, Max uint16 }
 
 // DefaultListenerPorts is the contract's default listener range
-// (docs/contracts/node-listeners.md).
+// (docs/dev/contracts/node-listeners.md).
 var DefaultListenerPorts = PortRange{Min: 20000, Max: 29999}
 
 // Valid reports whether the range is non-empty and excludes port 0.

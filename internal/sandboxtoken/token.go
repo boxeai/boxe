@@ -27,7 +27,7 @@ const (
 )
 
 // SandboxClaim is the value of the ClaimSandbox claim. Field meanings are
-// those of docs/contracts/sandbox-binding.md.
+// those of docs/dev/contracts/sandbox-binding.md.
 type SandboxClaim struct {
 	Namespace   string `json:"namespace"`
 	SandboxName string `json:"sandboxName"`

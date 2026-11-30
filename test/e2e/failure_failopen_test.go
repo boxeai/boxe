@@ -1,6 +1,7 @@
 //go:build e2e
 
-// P5.11, the fail-open fixes (D97, D98, docs/decisions/P5.2-fail-open.md),
+// P5.11, the fail-open fixes (D97, D98; docs/dev/design-decisions.md,
+// "Narrowing a policy resets the Sandbox's tunnels; stale nodes fail closed"),
 // as cases of TestFailureModes:
 //
 //   - policy-deleted-with-open-connections (D97): held inspected, passthrough
@@ -360,7 +361,7 @@ func (s *fmSuite) nodeStale(t *testing.T) {
 	if _, failed, broke := fmBroke(heldTicks); broke && failed.at.Before(returned) {
 		t.Errorf("the held tunnel broke while boxe-node was stale: %s at %.1f s", failed, failed.at.Sub(at).Seconds())
 	}
-	// The rest of D98's diagnosis (docs/findings/P5.11.md): which of the
+	// The rest of D98's diagnosis: which of the
 	// old error signals fired, and when, beside the new one.
 	logs := s.nodeAgentLog(t, at)
 	count := func(msg string) int { return strings.Count(logs, msg) }

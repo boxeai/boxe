@@ -43,7 +43,7 @@ current-context: c
 		built.Add(1)
 		return sandboxcli.KubeClients(c)
 	}
-	examples := "../../examples/policies"
+	examples := "../../examples/egress-policies"
 	tests, _ := filepath.Glob(filepath.Join(examples, "*.tests.yaml"))
 	if len(tests) == 0 {
 		t.Fatal("no example tests")

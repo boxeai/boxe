@@ -1,5 +1,5 @@
-# SandboxClass admission and RBAC (P8.4, D113, D117,
-# docs/decisions/Q188-sandbox-api-ruling.md).
+# SandboxClass admission and RBAC (P8.4, D113, D117; docs/dev/architecture.md
+# section 11).
 #
 # boxe-sandbox-class-use: creating a boxe Sandbox of class x in namespace n
 # needs the verb use on sandboxclasses, resource name x, in namespace n,

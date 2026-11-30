@@ -1,0 +1,19 @@
+# SandboxClass agent-uid: like agent, for an image built to run as another
+# user. Security level NonRoot with the class's own UID and GID: container
+# main runs as 10001:10001 and the pod's fsGroup is 10001, so the disk and
+# the CA bundle stay readable. Neither may be 0, both are refused at levels
+# Root and Privileged, and no capability comes with them. Left out, both
+# are 1000.
+#
+#   kubectl apply -f examples/sandbox-classes/custom-uid.yaml
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: agent-uid}
+spec:
+  runtimeClassName: kata-qemu
+  image:
+    default: python:3.13-alpine
+  resources:
+    default: {cpu: 500m, memory: 512Mi}
+  security: {runAsUser: 10001, runAsGroup: 10001}
+  labels: {boxe.dev/profile: coding-agent}

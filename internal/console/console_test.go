@@ -35,7 +35,7 @@ import (
 	"github.com/samueltorres/boxe/internal/sandboxcli"
 )
 
-// --- the guard (ADR 0007) ---
+// --- the guard (docs/dev/design-decisions.md, "The console is a local web UI") ---
 
 func guarded(t *testing.T) (http.Handler, string, string) {
 	t.Helper()

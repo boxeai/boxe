@@ -72,39 +72,39 @@ var (
 	Conflict = Check{"BX003", "conflict", Error,
 		"Two rules that can apply to one Sandbox name a host and port with different verdicts or credentials, in any mode: both policies are rejected for that Sandbox and deny their hosts."}
 	ExplicitNull = Check{"BX004", "explicit-null", Error,
-		"An explicit null under spec is dropped by the API server and reads as omitted: on routes, paths or a selector's matchLabels or matchExpressions that allows more (an error, D18); elsewhere a warning."}
+		"An explicit null under spec is dropped by the API server and reads as omitted: on routes, paths or a selector's matchLabels or matchExpressions that allows more (an error); elsewhere a warning."}
 	SelectsNothing = Check{"BX005", "selects-nothing", Warning,
-		"The policy's sandboxSelector can match no label set (for example a=b with a NotIn [b]): it selects no Sandbox. Its own rules are still checked (D48)."}
+		"The policy's sandboxSelector can match no label set (for example a=b with a NotIn [b]): it selects no Sandbox. Its own rules are still checked."}
 	AuditSwitch = Check{"BX101", "audit-switch-changes", Error,
-		"An Audit rule has no effect: an Enforce rule decides its host and port instead, and switching the policy to Enforce changes those decisions (D41)."}
+		"An Audit rule has no effect: an Enforce rule decides its host and port instead, and switching the policy to Enforce changes those decisions."}
 	AuditInert = Check{"BX102", "audit-shadowed", Warning,
-		"An Audit rule has no effect on some or all of its names: an Enforce rule decides them instead (D41)."}
+		"An Audit rule has no effect on some or all of its names: an Enforce rule decides them instead."}
 	AuditWildcard = Check{"BX103", "audit-wildcard", Warning,
-		"An Audit rule names \"*\" or a wildcard host: every request to those names is forwarded, without any route allowing it (D40)."}
+		"An Audit rule names \"*\" or a wildcard host: every request to those names is forwarded, without any route allowing it."}
 	AuditNoWouldDeny = Check{"BX104", "audit-never-would-deny", Info,
-		"An Audit rule can never produce a would-deny: it is tlsPassthrough, or its routes are omitted, so Audit changes nothing about it (D40)."}
+		"An Audit rule can never produce a would-deny: it is tlsPassthrough, or its routes are omitted, so Audit changes nothing about it."}
 	SpecificShadows = Check{"BX201", "shadowed-by-specific", Warning,
-		"A wildcard rule does not apply to a name a more specific pattern names on the same leg and port: there, that pattern's rules decide alone (D19)."}
+		"A wildcard rule does not apply to a name a more specific pattern names on the same leg and port: there, that pattern's rules decide alone."}
 	RoutesAddNothing = Check{"BX202", "routes-add-nothing", Warning,
 		"A rule's routes add nothing: another rule naming the same pattern, leg and port has routes omitted and allows every request."}
 	EmptyRoutes = Check{"BX203", "empty-routes", Warning,
-		"routes: [] allows no request: the host is still Inspected and each request gets 403 (D21). An error on \"*\" or a wildcard host in Enforce, which Inspects every matching name; in Audit that is the discovery recipe, reported as audit-wildcard."}
+		"routes: [] allows no request: the host is still Inspected and each request gets 403. An error on \"*\" or a wildcard host in Enforce, which Inspects every matching name; in Audit that is the discovery recipe, reported as audit-wildcard."}
 	CleartextCredential = Check{"BX301", "cleartext-credential", Warning,
 		"A credential is on an http rule: the gateway sends the real secret to the upstream without TLS."}
 	CredentialLabel = Check{"BX302", "credential-secret-label", Info,
-		"The Secret a k8s.boxe.dev URI names is served only if the grant table lets the Sandbox's namespace read its namespace (D91) and it carries the label boxe.dev/credential: \"true\" (D11); neither can be checked offline."}
+		"The Secret a k8s.boxe.dev URI names is served only if the grant table lets the Sandbox's namespace read its namespace and it carries the label boxe.dev/credential: \"true\"; neither can be checked offline."}
 	CredentialHeader = Check{"BX304", "credential-header", Error,
-		"A credential's header name or prefix fails the compiler's checks: not an HTTP token, a reserved header, or a prefix outside printable ASCII (D52)."}
+		"A credential's header name or prefix fails the compiler's checks: not an HTTP token, a reserved header, or a prefix outside printable ASCII."}
 	CredentialMismatch = Check{"BX305", "credential-mismatch", Error,
-		"One rule has a credential and another none, on one host pattern, leg and port of policies that can select one Sandbox: both are rejected for it (D50)."}
+		"One rule has a credential and another none, on one host pattern, leg and port of policies that can select one Sandbox: both are rejected for it."}
 	CredentialUnused = Check{"BX303", "credential-unused", Warning,
 		"A credential is on a rule that allows no request (routes: []): it is never injected."}
 	CredentialEveryPath = Check{"BX306", "credential-every-path", Warning,
-		"A credential is on a rule whose routes are omitted or have a ** path: the credential is sent on every path, and any endpoint that reflects request headers shows it to the Guest (D59). TRACE and CONNECT never get it."}
+		"A credential is on a rule whose routes are omitted or have a ** path: the credential is sent on every path, and any endpoint that reflects request headers shows it to the Guest. TRACE and CONNECT never get it."}
 	CredentialURI = Check{"BX307", "credential-uri", Error,
-		"A credential URI names a bundled provider (k8s.boxe.dev, aws.boxe.dev) with a path it refuses, or an RPC it does not serve: every request the rule allows gets 403 (D90, D93)."}
+		"A credential URI names a bundled provider (k8s.boxe.dev, aws.boxe.dev) with a path it refuses, or an RPC it does not serve: every request the rule allows gets 403."}
 	CredentialProvider = Check{"BX308", "credential-provider", Info,
-		"A credential URI names a provider other than the bundled ones, which must be registered in boxe-system/boxe-install; not checkable offline (D90)."}
+		"A credential URI names a provider other than the bundled ones, which must be registered in boxe-system/boxe-install; not checkable offline."}
 )
 
 // Checks lists every check, in code order.
@@ -297,20 +297,20 @@ func (l *linter) rules(d *policyfile.Document) {
 		if audit && wild != "" && emptyRoutes {
 			// The documented host-discovery recipe (architecture section
 			// 5): one warning, not an error (D47 as amended).
-			l.add(AuditWildcard, d, field+".hosts", "host-discovery recipe: Audit rule on %q with routes: []: every request to a matching name that no Enforce rule decides is forwarded and recorded as would-deny, an open door for the Sandboxes this policy selects; it does not show pinned-TLS clients or passthrough traffic. Remove it once the hosts are known (D40, D21)", wild)
+			l.add(AuditWildcard, d, field+".hosts", "host-discovery recipe: Audit rule on %q with routes: []: every request to a matching name that no Enforce rule decides is forwarded and recorded as would-deny, an open door for the Sandboxes this policy selects; it does not show pinned-TLS clients or passthrough traffic. Remove it once the hosts are known", wild)
 		} else if emptyRoutes {
 			if wild != "" {
 				l.add(EmptyRoutes.withSeverity(Error), d, field+".routes",
-					"routes: [] on %q allows no request, yet every name it matches is Inspected and resolved: the Guest can open TLS to any such name and learn it exists (D21)%s",
+					"routes: [] on %q allows no request, yet every name it matches is Inspected and resolved: the Guest can open TLS to any such name and learn it exists%s",
 					wild, auditNote(audit))
 			} else {
-				l.add(EmptyRoutes, d, field+".routes", "routes: [] allows no request: %s is still Inspected and each request gets 403 route_not_matched (D21)%s",
+				l.add(EmptyRoutes, d, field+".routes", "routes: [] allows no request: %s is still Inspected and each request gets 403 route_not_matched%s",
 					hostList(r.hosts), auditNote(audit))
 			}
 		}
 		if audit {
 			if wild != "" && !emptyRoutes {
-				l.add(AuditWildcard, d, field+".hosts", "Audit rule on %q: every request to a matching name that no Enforce rule decides is forwarded and recorded as would-deny, an open door for the Sandboxes this policy selects (D40)", wild)
+				l.add(AuditWildcard, d, field+".hosts", "Audit rule on %q: every request to a matching name that no Enforce rule decides is forwarded and recorded as would-deny, an open door for the Sandboxes this policy selects", wild)
 			}
 			switch {
 			case r.kind == policy.KindTLSPassthrough:
@@ -414,7 +414,7 @@ func (l *linter) auditShadow(a, e *policyfile.Document, compiled *policy.Policy,
 		}
 		change := policy.Compare(compiled, switched, pattern, leg, s.Rule.Port)
 		if change.Same() {
-			l.add(AuditInert, a, field, "no effect in Audit; switching to Enforce changes nothing for %s:%d: verdict, routes and credential are the same before and after. Enforce rule %s decides it for %s (D41)",
+			l.add(AuditInert, a, field, "no effect in Audit; switching to Enforce changes nothing for %s:%d: verdict, routes and credential are the same before and after. Enforce rule %s decides it for %s",
 				s.Rule.Host, s.Rule.Port, s.By, sandbox)
 			continue
 		}
@@ -425,7 +425,7 @@ func (l *linter) auditShadow(a, e *policyfile.Document, compiled *policy.Policy,
 				break
 			}
 		}
-		l.add(AuditSwitch, a, field, "no effect in Audit; switching to Enforce changes decisions for %s:%d: it %s (%s). Enforce rule %s decides it now, for %s (D41)",
+		l.add(AuditSwitch, a, field, "no effect in Audit; switching to Enforce changes decisions for %s:%d: it %s (%s). Enforce rule %s decides it now, for %s",
 			s.Rule.Host, s.Rule.Port, change, detail, s.By, sandbox)
 	}
 }
@@ -504,7 +504,7 @@ func (l *linter) slotChecks(a, b *policyfile.Document, sandbox string) {
 			case w.r.routes == nil:
 				what = "its allowing every request does not apply there"
 			}
-			l.add(SpecificShadows, w.d, field+".hosts", "%s is not decided by %s:%d%s: %s names the more specific pattern and decides alone; %s (D19)",
+			l.add(SpecificShadows, w.d, field+".hosts", "%s is not decided by %s:%d%s: %s names the more specific pattern and decides alone; %s",
 				s.host, w.host, w.port, where, ref(s), what)
 		}
 	}
@@ -556,7 +556,7 @@ func (l *linter) credentialMismatch(d *policyfile.Document, c policy.Conflict, s
 		return false
 	}
 	short := func(r policy.RuleRef) string { return fmt.Sprintf("%s rules[%d].%s", r.Policy, r.Index, r.Kind) }
-	l.add(CredentialMismatch, d, "", "%s:%d for %s: credential on rule %s, none on rule %s; both policies are rejected for those Sandboxes and deny the hosts they name. Fix: put the same credential on rule %s as well, or exclude those Sandboxes from the selector of %s with a NotIn expression (D50)",
+	l.add(CredentialMismatch, d, "", "%s:%d for %s: credential on rule %s, none on rule %s; both policies are rejected for those Sandboxes and deny the hosts they name. Fix: put the same credential on rule %s as well, or exclude those Sandboxes from the selector of %s with a NotIn expression",
 		c.Host, c.Port, sandbox, short(with[0]), short(without[0]), short(without[0]), without[0].Policy)
 	return true
 }

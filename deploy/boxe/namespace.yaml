@@ -44,7 +44,7 @@ data:
   # RPC it lists; a URI naming no provider here is refused with 403
   # credential_provider_unknown. A third-party provider (Vault, a cloud
   # secret manager) is registered by adding an entry
-  # (docs/operator-guide.md).
+  # (docs/guides/operations.md).
   credentialProviders: |
     - name: k8s.boxe.dev
       address: boxe-credprovider-k8s.boxe-system.svc:9443

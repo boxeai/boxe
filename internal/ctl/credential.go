@@ -84,9 +84,9 @@ func reminder(uri string, aws bool) string {
 		if aws {
 			hold = " hold AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY and"
 		}
-		return fmt.Sprintf("Secret %s/%s must%s carry the label boxe.dev/credential: \"true\", and the grant table (boxe-system/boxe-credprovider-k8s-grants) must grant this Sandbox's namespace namespace %s, or the provider refuses it; boxectl cannot check that offline (D11, D91)", ns, name, hold, ns)
+		return fmt.Sprintf("Secret %s/%s must%s carry the label boxe.dev/credential: \"true\", and the grant table (boxe-system/boxe-credprovider-k8s-grants) must grant this Sandbox's namespace namespace %s, or the provider refuses it; boxectl cannot check that offline", ns, name, hold, ns)
 	case credentialuri.ProviderAWS:
 		return "the role's trust policy must admit this Sandbox's SPIFFE ID as sub with audience sts.amazonaws.com; boxectl cannot check that offline"
 	}
-	return fmt.Sprintf("provider %s must be registered in boxe-system/boxe-install and decides by its own policy; boxectl cannot check that offline (D90)", u.Provider)
+	return fmt.Sprintf("provider %s must be registered in boxe-system/boxe-install and decides by its own policy; boxectl cannot check that offline", u.Provider)
 }

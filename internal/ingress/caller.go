@@ -19,7 +19,7 @@ import (
 	"github.com/samueltorres/boxe/internal/tlsconfig"
 )
 
-// Headers the gateway owns (docs/contracts/ingress-gateway.md).
+// Headers the gateway owns (docs/dev/contracts/ingress-gateway.md).
 const (
 	// HeaderSandboxToken carries a Sandbox Caller's Sandbox Token, attached
 	// by the Egress Gateway (P4.6). Never forwarded to the Guest.

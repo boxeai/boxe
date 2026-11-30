@@ -1,7 +1,7 @@
 // The boxe Credential Provider contract: FetchSecret and FetchAWSCredentials.
 //
 // The wire contract, including every check and every failure, is
-// docs/contracts/credential-provider.md. Keep the two in step.
+// docs/dev/contracts/credential-provider.md. Keep the two in step.
 //
 // Server: a Credential Provider registered in the install's provider
 // registry (boxe-system/boxe-install, key credentialProviders, D90). The
@@ -9,7 +9,7 @@
 // FetchAWSCredentials for static keys; boxe-credprovider-aws (aws.boxe.dev)
 // serves FetchAWSCredentials for roles. Client: the Egress Gateway's
 // ext_proc. Transport: gRPC over mTLS with component certificates
-// (docs/contracts/component-certificate.md); a provider answers only the
+// (docs/dev/contracts/component-certificate.md); a provider answers only the
 // Egress Gateway's SPIFFE ID, and the gateway accepts a provider only by the
 // SPIFFE ID the registry gives it.
 //
@@ -44,7 +44,7 @@ const (
 
 // FailureReason names every way a provider can refuse. The value name (for
 // example "SECRET_NOT_FOUND") is the google.rpc.ErrorInfo reason.
-// docs/contracts/credential-provider.md gives the gRPC code that goes with
+// docs/dev/contracts/credential-provider.md gives the gRPC code that goes with
 // each.
 type FailureReason int32
 

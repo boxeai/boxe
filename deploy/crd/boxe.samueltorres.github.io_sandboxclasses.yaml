@@ -38,20 +38,20 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          SandboxClass is what a Sandbox is made from (D112, docs/decisions/Q188-sandbox-api-ruling.md):
+          SandboxClass is what a Sandbox is made from:
           a cluster-scoped, admin-only, fully typed description of one kind of
           microVM. It fixes the RuntimeClass, the image the Sandbox may run, its
           size, its security level, the labels policies select it on and where it
-          may be placed. The TCP ports are the Sandbox's own (Q216). It holds no pod template
+          may be placed. The TCP ports are the Sandbox's own. It holds no pod template
           and no driver configuration: boxe-controller renders the pod from these
           fields (internal/sandboxrender), and the rules that protect the node
-          (P5.10) stay fixed whatever a class says.
+          stay fixed whatever a class says.
 
           A namespace may make Sandboxes of a class only where RBAC grants the verb
-          use on sandboxclasses, resource name the class, in that namespace (D113,
-          the admission policy boxe-sandbox-class-use).
+          use on sandboxclasses, resource name the class, in that namespace (the
+          admission policy boxe-sandbox-class-use).
 
-          Every field is shaped so that its absence allows less (ADR 0008): see
+          Every field is shaped so that its absence allows less: see
           sandboxClassFields in sandboxclass_crd_test.go for each one's absent
           meaning.
 
@@ -76,7 +76,7 @@ spec:
           metadata:
             type: object
           spec:
-            description: SandboxClassSpec is the class's typed fields (D114, D123).
+            description: SandboxClassSpec is the class's typed fields.
             properties:
               disk:
                 description: Disk is one ephemeral volume (emptyDir) mounted in container
@@ -114,7 +114,7 @@ spec:
                 description: |-
                   Env is set in container main of every Sandbox of the class, after
                   boxe's own trust variables. Literal values: no $(VAR) expansion. A
-                  Sandbox cannot override a name set here (D115).
+                  Sandbox cannot override a name set here.
                 items:
                   description: |-
                     EnvVar is a literal environment variable: no $(VAR) expansion and no
@@ -282,8 +282,8 @@ spec:
                       cpu:
                         description: |-
                           Quantity is a resource quantity written as a string ("500m", "2Gi").
-                          DECISION(P8.4): a string, not resource.Quantity, so the schema is a plain
-                          typed string (no int-or-string) and CEL's quantity() reads it directly.
+                          It is a plain string, not resource.Quantity (no int-or-string), so CEL's
+                          quantity() reads it directly.
                         maxLength: 32
                         minLength: 1
                         type: string
@@ -293,8 +293,8 @@ spec:
                       memory:
                         description: |-
                           Quantity is a resource quantity written as a string ("500m", "2Gi").
-                          DECISION(P8.4): a string, not resource.Quantity, so the schema is a plain
-                          typed string (no int-or-string) and CEL's quantity() reads it directly.
+                          It is a plain string, not resource.Quantity (no int-or-string), so CEL's
+                          quantity() reads it directly.
                         maxLength: 32
                         minLength: 1
                         type: string
@@ -318,8 +318,8 @@ spec:
                       cpu:
                         description: |-
                           Quantity is a resource quantity written as a string ("500m", "2Gi").
-                          DECISION(P8.4): a string, not resource.Quantity, so the schema is a plain
-                          typed string (no int-or-string) and CEL's quantity() reads it directly.
+                          It is a plain string, not resource.Quantity (no int-or-string), so CEL's
+                          quantity() reads it directly.
                         maxLength: 32
                         minLength: 1
                         type: string
@@ -329,8 +329,8 @@ spec:
                       memory:
                         description: |-
                           Quantity is a resource quantity written as a string ("500m", "2Gi").
-                          DECISION(P8.4): a string, not resource.Quantity, so the schema is a plain
-                          typed string (no int-or-string) and CEL's quantity() reads it directly.
+                          It is a plain string, not resource.Quantity (no int-or-string), so CEL's
+                          quantity() reads it directly.
                         maxLength: 32
                         minLength: 1
                         type: string
@@ -364,7 +364,7 @@ spec:
                 type: string
               security:
                 description: |-
-                  Security is the level the Guest's agent code runs at (D123). Absent
+                  Security is the level the Guest's agent code runs at. Absent
                   means level NonRoot.
                 properties:
                   addCapabilities:
@@ -431,7 +431,7 @@ spec:
                   runAsGroup:
                     description: |-
                       RunAsGroup is the GID container main runs as at level NonRoot, and
-                      the pod's runAsGroup and fsGroup (Q215). 1000 when absent; 0 is
+                      the pod's runAsGroup and fsGroup. 1000 when absent; 0 is
                       refused.
                     format: int64
                     type: integer
@@ -442,7 +442,7 @@ spec:
                   runAsUser:
                     description: |-
                       RunAsUser is the UID container main runs as at level NonRoot, and
-                      the pod's runAsUser (Q215). 1000 when absent; 0 (root) is refused.
+                      the pod's runAsUser. 1000 when absent; 0 (root) is refused.
                       No capability comes with it: SETUID and SETGID stay dropped.
                     format: int64
                     type: integer

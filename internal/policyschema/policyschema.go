@@ -1,5 +1,5 @@
 // Package policyschema is the LIST gate of the CRD skew guard
-// (docs/architecture.md section 5, decision D80): an EgressPolicy LIST is
+// (docs/dev/architecture.md section 7, decision D80): an EgressPolicy LIST is
 // trusted only when it is one unpaged response whose schema sentinel
 // (v1alpha1.SchemaSentinel) has every widening field intact. One unpaged
 // response comes from one decoder, so an intact sentinel shows that the

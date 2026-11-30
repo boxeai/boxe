@@ -1,0 +1,28 @@
+# SandboxClass agent: a coding agent (opencode, Claude Code, a Python
+# harness) with nothing extra. Security level NonRoot, the default: UID
+# 1000, no capabilities, no privilege escalation, seccomp RuntimeDefault.
+# Any image may be chosen; the boxe base image is the default. See
+# docs/guides/sandboxes.md.
+#
+#   kubectl apply -f examples/sandbox-classes/agent.yaml
+#   boxectl sandbox create my-agent --class agent -n agents
+#   boxectl sandbox create my-agent --class agent -n agents \
+#     --image ghcr.io/acme/opencode:1.4 --env MODEL=sonnet --memory 2Gi --port 8080
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: agent}
+spec:
+  runtimeClassName: kata-qemu
+  image:
+    default: boxe/sandbox-base:dev
+    # Any image. Leave allowed out to run the default image only.
+    allowed: ["*"]
+  resources:
+    default: {cpu: "1", memory: 1Gi}
+    max: {cpu: "4", memory: 8Gi}
+  # dockerd never starts as UID 1000; this says so.
+  env:
+  - {name: BOXE_DOCKER, value: "off"}
+  # boxe sets boxe.dev/class: agent itself; class labels like this one
+  # group several classes under one policy.
+  labels: {boxe.dev/profile: coding-agent}

@@ -1,9 +1,9 @@
 //go:build e2e
 
 // P5.1, the threat-model test matrix: the rows of the threat table in
-// docs/architecture.md section 11 that no other suite proves from a Guest
+// docs/security.md that no other suite proves from a Guest
 // in the form P5.1 asks for, plus the reflecting-allowed-route residual risk
-// (P2.G, D59). docs/threat-matrix.md maps every row and every residual risk
+// (P2.G, D59). docs/security.md maps every row and every residual risk
 // to its test (here or in another suite) and records each red run. Subtests
 // are named after the rows:
 //
@@ -29,7 +29,7 @@
 //     upstream through a rule with routes omitted, are refused without a
 //     credential fetch and never reach the upstream.
 //
-// Red runs (docs/threat-matrix.md): BOXE_TM_DISABLE removes one mitigation
+// Red runs (docs/security.md): BOXE_TM_DISABLE removes one mitigation
 // for the whole run, so the subtests that depend on it must fail:
 //
 //	kata   the Sandbox has no runtimeClassName (runc, no VM)

@@ -97,7 +97,7 @@ func TestRulesNameOnlyMetricsAndLabelsInTheCode(t *testing.T) {
 		t.Fatalf("%s %s, want a monitoring.coreos.com/v1 PrometheusRule", pr.APIVersion, pr.Kind)
 	}
 	code := codeMetrics(t)
-	guide, err := os.ReadFile("../../docs/operator-guide.md")
+	guide, err := os.ReadFile("../../docs/guides/operations.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestRulesNameOnlyMetricsAndLabelsInTheCode(t *testing.T) {
 			})
 		}
 	}
-	// The conditions P5.2 and D98 ask for each have an alert.
+	// The minting limits and boxe-node freshness each have an alert.
 	for _, want := range []string{"BoxeIngressNewNamesRateLimited", "BoxeIngressLeafCapReached", "BoxeIngressLiveLeavesNearCap", "BoxeNodeAPIStale"} {
 		if !slices.Contains(alerts, want) {
 			t.Errorf("no alert %s", want)
@@ -136,8 +136,8 @@ func ruleProblems(r rule, code map[string]family, anchors map[string]bool) []str
 		errorf("summary or description missing")
 	}
 	runbook := r.Annotations["runbook_url"]
-	if file, anchor, ok := strings.Cut(runbook, "#"); !ok || file != "docs/operator-guide.md" || !anchors[anchor] {
-		errorf("runbook_url %q is not a heading of docs/operator-guide.md", runbook)
+	if file, anchor, ok := strings.Cut(runbook, "#"); !ok || file != "docs/guides/operations.md" || !anchors[anchor] {
+		errorf("runbook_url %q is not a heading of docs/guides/operations.md", runbook)
 	}
 	sels := selectorRe.FindAllStringSubmatch(r.Expr, -1)
 	if len(sels) == 0 {
@@ -207,7 +207,7 @@ func TestRuleChecksCatchMistakes(t *testing.T) {
 	code := codeMetrics(t)
 	anchors := map[string]bool{"runbook-ingress-minting-limits": true}
 	base := rule{Alert: "X", Labels: map[string]string{"severity": "warning"},
-		Annotations: map[string]string{"summary": "s", "description": "d", "runbook_url": "docs/operator-guide.md#runbook-ingress-minting-limits"}}
+		Annotations: map[string]string{"summary": "s", "description": "d", "runbook_url": "docs/guides/operations.md#runbook-ingress-minting-limits"}}
 	for _, expr := range []string{
 		`increase(boxe_ingress_certs_refusal_total{reason="rate_limited"}[5m]) > 0`,
 		`increase(boxe_ingress_certs_refusals_total{cause="rate_limited"}[5m]) > 0`,

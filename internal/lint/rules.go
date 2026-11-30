@@ -83,7 +83,7 @@ func (l *linter) credential(d *policyfile.Document, i int, r ruleInfo) {
 				headerList(r.cred.ReplaceHeaders), hostList(r.hosts))
 		}
 		if why := everyPath(r.routes); why != "" {
-			l.add(CredentialEveryPath, d, field, "%s: the credential is sent on every path; any endpoint that reflects request headers shows it to the Guest (D59)", why)
+			l.add(CredentialEveryPath, d, field, "%s: the credential is sent on every path; any endpoint that reflects request headers shows it to the Guest", why)
 		}
 	}
 	for j, h := range r.cred.ReplaceHeaders {
@@ -123,7 +123,7 @@ func (l *linter) uri(d *policyfile.Document, field, raw string, aws bool) {
 			}
 			ns, name, key = ref.Namespace, ref.Name, ref.Key
 		}
-		l.add(CredentialLabel, d, field, "Secret %s/%s (%s) is served only if the grant table lets the Sandbox's namespace read namespace %s (D91: nothing is granted by default, not even the policy's own namespace) and the Secret carries the label boxe.dev/credential: \"true\" (D11); without either every request this rule allows gets 403 credential_refused. Not checkable offline",
+		l.add(CredentialLabel, d, field, "Secret %s/%s (%s) is served only if the grant table lets the Sandbox's namespace read namespace %s (nothing is granted by default, not even the policy's own namespace) and the Secret carries the label boxe.dev/credential: \"true\"; without either every request this rule allows gets 403 credential_refused. Not checkable offline",
 			ns, name, key, ns)
 	case credentialuri.ProviderAWS:
 		if !aws {
@@ -134,7 +134,7 @@ func (l *linter) uri(d *policyfile.Document, field, raw string, aws bool) {
 			l.add(CredentialURI, d, field, "%s: %v; the provider refuses it (REQUEST_INVALID)", raw, err)
 		}
 	default:
-		l.add(CredentialProvider, d, field, "provider %s must be registered in boxe-system/boxe-install (credentialProviders), or every request this rule allows gets 403 credential_provider_unknown. Not checkable offline (D90)", u.Provider)
+		l.add(CredentialProvider, d, field, "provider %s must be registered in boxe-system/boxe-install (credentialProviders), or every request this rule allows gets 403 credential_provider_unknown. Not checkable offline", u.Provider)
 	}
 }
 
@@ -183,10 +183,10 @@ func (l *linter) headerChecks(d *policyfile.Document) {
 		for j, h := range e.ReplaceHeaders {
 			field := fmt.Sprintf("spec.rules[%d].%s.effects.replaceHeaders[%d]", i, kind, j)
 			if err := policy.CheckHeaderName(h.Header); err != nil {
-				l.add(CredentialHeader, d, field+".header", "%q cannot carry a credential: %v (D52)", h.Header, err)
+				l.add(CredentialHeader, d, field+".header", "%q cannot carry a credential: %v", h.Header, err)
 			}
 			if err := policy.CheckPrefix(h.Prefix); err != nil {
-				l.add(CredentialHeader, d, field+".prefix", "%v (D52)", err)
+				l.add(CredentialHeader, d, field+".prefix", "%v", err)
 			}
 		}
 	}

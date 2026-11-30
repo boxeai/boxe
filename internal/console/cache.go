@@ -73,7 +73,7 @@ func (r *resource) list() []any {
 
 // Cache holds what the console shows, watched with the user's credentials.
 // Secrets are watched as metadata only: the console never reads a Secret's
-// data (ADR 0007).
+// data (docs/dev/design-decisions.md, "The console is a local web UI").
 type Cache struct {
 	// Namespaces is the scope: empty for every namespace.
 	Namespaces []string

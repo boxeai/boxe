@@ -1,6 +1,6 @@
 // Package nodeagent is boxe-node's discovery and enforcement loop: it turns
 // the pods on its node and their Sandboxes into the enforce rule set and the
-// per-Sandbox registrations of docs/contracts/node-listeners.md.
+// per-Sandbox registrations of docs/dev/contracts/node-listeners.md.
 package nodeagent
 
 import (
@@ -22,7 +22,7 @@ import (
 )
 
 // Registration is what the Tunnel and DNS relay get for one Sandbox pod,
-// keyed by pod UID (docs/contracts/node-listeners.md).
+// keyed by pod UID (docs/dev/contracts/node-listeners.md).
 type Registration struct {
 	Interface  string
 	PodIP      netip.Addr

@@ -1,4 +1,4 @@
-# Floci, the phase 3 AWS simulator (docs/findings/P3.G-simulator.md), for the
+# Floci, the phase 3 AWS simulator, for the
 # aws Credential Provider e2e test (test/e2e/awsprovider_test.go). Pinned by
 # digest. Signature checks and IAM enforcement are on. It serves HTTPS on a
 # certificate from a CA the test generates (Secret awp-floci-tls, created by
