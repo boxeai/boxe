@@ -9,6 +9,11 @@
 //     capabilities (CapEff 0) and no_new_privs, cannot mount, and its pod
 //     has no service account token; a Root class's runs as UID 0 with its
 //     added capability (NET_ADMIN) and without SYS_ADMIN;
+//   - a NonRoot class with runAsUser and runAsGroup (Q215) runs as that
+//     UID and GID, still with CapEff 0 and no_new_privs, cannot change its
+//     UID (SETUID dropped), and its disk is writable through fsGroup;
+//   - a Sandbox's pod declares the Sandbox's own ports and no others
+//     (Q216): sc-nr asks for 8080, sc-r for none;
 //   - a Privileged class runs Docker in the Guest: dockerd answers and a
 //     nested container runs (boxe-node registered the privileged pod, as
 //     kind's Kata handler sets privileged_without_host_devices);
@@ -106,13 +111,13 @@ func TestSandboxClass(t *testing.T) {
 			return
 		}
 		_, _ = crRun("", "--context", crCtx, "delete", "namespace", scNS, "--ignore-not-found", "--wait=false")
-		_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.samueltorres.github.io", "sc-nonroot", "sc-root", "sc-docker", "sc-locked", "--ignore-not-found")
+		_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.samueltorres.github.io", "sc-nonroot", "sc-root", "sc-docker", "sc-locked", "sc-uid", "--ignore-not-found")
 	})
 	if out, err := crRun("", "--context", crCtx, "apply", "-f", "test/e2e/sbclass/objects.yaml"); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
 	scMust(t, "", "", "wait", "--for=condition=Ready", "pod/sc-origin", "--timeout=3m")
-	for _, c := range []string{"sc-nonroot", "sc-root", "sc-docker", "sc-locked"} {
+	for _, c := range []string{"sc-nonroot", "sc-root", "sc-docker", "sc-locked", "sc-uid"} {
 		crEventually(t, time.Minute, "class "+c+" Accepted", func() bool {
 			out, _ := crRun("", "--context", crCtx, "get", "sandboxclasses.boxe.samueltorres.github.io", c, "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)
 			return strings.TrimSpace(out) == "True"
@@ -171,8 +176,9 @@ spec:
 		crRefused(t, "boxe-class-label", out, err)
 	})
 
-	// Three running Guests, created together (cold starts in parallel).
-	scMust(t, "", scBox("sc-nr", "{className: sc-nonroot, args: [sleep, infinity]}"), "create", "-f", "-")
+	// Four running Guests, created together (cold starts in parallel).
+	scMust(t, "", scBox("sc-nr", "{className: sc-nonroot, ports: [8080], args: [sleep, infinity]}"), "create", "-f", "-")
+	scMust(t, "", scBox("sc-id", "{className: sc-uid, args: [sleep, infinity]}"), "create", "-f", "-")
 	scMust(t, "", scBox("sc-r", "{className: sc-root, args: [sleep, infinity]}"), "create", "-f", "-")
 	scMust(t, "", scBox("sc-d", "{className: sc-docker}"), "create", "-f", "-")
 
@@ -239,12 +245,41 @@ spec:
 		if uid != 0 || caps&(1<<netAdmin) == 0 || caps&(1<<sysAdmin) != 0 {
 			t.Errorf("Root Guest uid %d CapEff %s: want 0, NET_ADMIN, no SYS_ADMIN", uid, capHex)
 		}
+		// No ports asked for, none declared (Q216).
+		if got := strings.TrimSpace(scMust(t, "", "", "get", "pod", pod, "-o", "jsonpath={.spec.containers[0].ports}")); got != "" {
+			t.Errorf("sc-r declares ports %s, asked for none", got)
+		}
 		// Same profile label, other class: no policy selects it.
 		if got := scGet("sc-r", "{.status.egressPolicies}"); got != "" {
 			t.Errorf("sc-r selected by %s", got)
 		}
 		if out, err := scExec(pod, "wget", "-q", "-T", "10", "-O", "-", "http://sc-origin."+scNS+".svc.cluster.local/"); err == nil {
 			t.Errorf("a Sandbox no policy selects reached the origin: %s", out)
+		}
+	})
+
+	// Q215: the class's own UID and GID, and nothing more.
+	t.Run("nonroot-uid", func(t *testing.T) {
+		pod := scReady(t, "sc-id")
+		out, err := scExec(pod, "sh", "-c", `echo "uid=$(id -u) gid=$(id -g)"; awk '/^(CapPrm|CapEff|NoNewPrivs):/ {print $1 $2}' /proc/self/status; `+
+			`touch /work/f && stat -c 'disk=%g' /work/f; `+
+			`python3 -c 'import os; os.setuid(0)' 2>&1 | tail -1`)
+		if err != nil {
+			t.Fatalf("exec: %v %s", err, out)
+		}
+		t.Logf("NonRoot 4242:4343 Guest: %s", out)
+		for _, want := range []string{"uid=4242 gid=4343", "CapPrm:0000000000000000", "CapEff:0000000000000000", "NoNewPrivs:1", "disk=4343", "PermissionError"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("Guest lacks %q: %s", want, out)
+			}
+		}
+		got := strings.TrimSpace(scMust(t, "", "", "get", "pod", pod, "-o",
+			`jsonpath={.spec.securityContext.runAsUser} {.spec.securityContext.runAsGroup} {.spec.securityContext.fsGroup} {.spec.containers[0].securityContext.capabilities.drop}`))
+		if got != `4242 4343 4343 ["ALL"]` {
+			t.Errorf("pod %q", got)
+		}
+		if out, err := scExec(pod, "sh", "-c", "test -s \"$SSL_CERT_FILE\" && echo trust-ok"); !strings.Contains(out, "trust-ok") {
+			t.Errorf("trust bundle unreadable as 4242: %v %s", err, out)
 		}
 	})
 
@@ -272,7 +307,7 @@ spec:
 	t.Run("class-change", func(t *testing.T) {
 		uid := scGet("sc-nr", "{.metadata.uid}")
 		before := strings.TrimSpace(scMust(t, "", "", "get", "sandboxtemplates.extensions.agents.x-k8s.io", "boxe-"+uid, "-o", "jsonpath={.metadata.resourceVersion}"))
-		if out, err := crRun("", "--context", crCtx, "patch", "sandboxclasses.boxe.samueltorres.github.io", "sc-nonroot", "--type=merge", "-p", `{"spec":{"ports":[9090]}}`); err != nil {
+		if out, err := crRun("", "--context", crCtx, "patch", "sandboxclasses.boxe.samueltorres.github.io", "sc-nonroot", "--type=merge", "-p", `{"spec":{"env":[{"name":"SC_CHANGED","value":"1"}]}}`); err != nil {
 			t.Fatalf("patch class: %v %s", err, out)
 		}
 		time.Sleep(5 * time.Second)

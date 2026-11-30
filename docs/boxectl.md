@@ -64,7 +64,7 @@ Routes never see the query. For Git over smart HTTP, a read-only rule (`GET /<re
 
 ```
 boxectl sandbox create    <name> --class <class> [--image <ref>] [--env NAME=VALUE]... [--cpu <q>] [--memory <q>]
-                          [--entrypoint <cmd>] [-n <namespace>] [--no-wait] [--timeout <duration>] [-- args...]
+                          [--port <n>]... [--entrypoint <cmd>] [-n <namespace>] [--no-wait] [--timeout <duration>] [-- args...]
 boxectl sandbox get       <name> [-n <namespace>]
 boxectl sandbox list      [-n <namespace>]
 boxectl sandbox delete    <name> [-n <namespace>] [--no-wait] [--timeout <duration>]
@@ -75,21 +75,22 @@ boxectl sandbox classes   [-n <namespace>]
 
 ADR 0005, P5.5; ADR 0008, P8.1, P8.4. Every command takes `--kubeconfig`, `--context` and `-n`, and acts as you, never impersonating. `create`, `get`, `list` and `classes` take `-o text|json`.
 
-**create** writes a boxe Sandbox (`sandboxes.boxe.samueltorres.github.io`, addressed by explicit group, version and resource) of a SandboxClass, so its creator stamp names you. You need `create` on boxe Sandboxes and the verb `use` on the class in the namespace (D113); you need no rights on SandboxClaims or templates. The class decides the Sandbox's labels, and so its policies, its ports and its security level; no flag sets them. The flags choose only what the class lets a Sandbox choose (D115):
+**create** writes a boxe Sandbox (`sandboxes.boxe.samueltorres.github.io`, addressed by explicit group, version and resource) of a SandboxClass, so its creator stamp names you. You need `create` on boxe Sandboxes and the verb `use` on the class in the namespace (D113); you need no rights on SandboxClaims or templates. The class decides the Sandbox's labels, and so its policies, and its security level; no flag sets them. The flags choose only what the class lets a Sandbox choose (D115):
 
 - `--image`: an image other than the class's default, which the class's `image.allowed` must allow (`ImageNotAllowed`).
 - `--env NAME=VALUE`, repeatable: a variable to add. A name the class or boxe already sets is refused (`EnvNotAllowed`): env only adds (provisional).
 - `--cpu`, `--memory`: a size other than the class's default, at most its max, or its default when it sets no max (`ResourcesNotAllowed`).
+- `--port <n>`, repeatable, at most 16: a TCP port the Sandbox declares (Q216). Ingress reaches only declared ports, and only as an IngressPolicy allows; with none, nothing can connect to the Sandbox.
 - `-- args...`: replace the image's CMD. `--entrypoint <cmd>` replaces its ENTRYPOINT, as `docker run` does, so an image's own entrypoint (`boxe-guest-init` in the base image) keeps running unless you ask otherwise (provisional). Both are literal: no `$(VAR)` expansion.
 
 Before writing, `create` reads the class and makes the checks `boxe-controller` makes, so a missing class, a class that is not `Accepted` or a choice outside its bounds fails at once with the reason. When it cannot read the class it leaves the decision to `boxe-controller`. `boxe-controller` then renders the class into the Sandbox's backend objects and makes the SandboxClaim. `create` waits until the Sandbox's status says it is bound and its Sandbox Certificate issued, or stops at once with the reason when `boxe-controller` made no claim (condition `Claimed` False, reason as in [the operator guide](operator-guide.md)). The Sandbox starts cold, in a few seconds; class-made Sandboxes have no warm pool yet (provisional, until `SandboxPool`).
 
 ```
 boxectl sandbox create my-agent --class agent -n agents
-boxectl sandbox create my-agent --class agent -n agents --image ghcr.io/acme/opencode:1.4 --env MODEL=sonnet --memory 2Gi -- serve --port 8080
+boxectl sandbox create my-agent --class agent -n agents --image ghcr.io/acme/opencode:1.4 --env MODEL=sonnet --memory 2Gi --port 8080 -- serve --port 8080
 ```
 
-**classes** lists the SandboxClasses you may use in the namespace: those for which the API server says you have the verb `use` (a `SelfSubjectAccessReview` per class). For each it prints the level and RuntimeClass, the default image and which others are allowed, the default and maximum size, the disk, the labels its Sandboxes get (the class's, plus `boxe.dev/class: <class>`), its ports, the env names it fixes, its `Accepted` condition, and the Egress and Ingress Policies of the namespace that would select its Sandboxes, with warnings (no Egress Policy, a class not accepted). It says so when you may not create Sandboxes in the namespace at all. When the API server cannot be asked, every class is listed with a warning.
+**classes** lists the SandboxClasses you may use in the namespace: those for which the API server says you have the verb `use` (a `SelfSubjectAccessReview` per class). For each it prints the level and RuntimeClass, the default image and which others are allowed, the default and maximum size, the disk, the labels its Sandboxes get (the class's, plus `boxe.dev/class: <class>`), the UID and GID at level `NonRoot`, the env names it fixes, its `Accepted` condition, and the Egress and Ingress Policies of the namespace that would select its Sandboxes, with warnings (no Egress Policy, a class not accepted). It says so when you may not create Sandboxes in the namespace at all. When the API server cannot be asked, every class is listed with a warning.
 
 **get** and **list** print the Sandbox's phase, class, creator, SPIFFE ID, labels, the Egress and Ingress Policies that select it with their `Accepted` condition, its ingress hostnames and warnings: for a boxe Sandbox, its status as `boxe-controller` wrote it, shown as not wired when it is for an older generation or its certificate has since expired. `get`, `list`, `delete`, `shell` and `exec` also take the name of a SandboxClaim written directly, and summarize it from the cluster's objects as before, with its template and warm pool in place of a class (D109). `delete` waits until the Sandbox and its claim are gone.
 

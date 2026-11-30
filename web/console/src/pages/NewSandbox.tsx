@@ -16,6 +16,7 @@ const REFUSAL: Record<string, string> = {
   ImageNotAllowed: "The class doesn't allow that image",
   ResourcesNotAllowed: "That size is outside the class's bounds",
   EnvNotAllowed: "A variable can't be set",
+  PortsNotAllowed: "Check the ports",
   ClassNotFound: "That class doesn't exist",
   ClassNotAccepted: "The class isn't accepted",
   AlreadyExists: "That name is taken",
@@ -32,6 +33,16 @@ const QUANTITY = /^([0-9]+(\.[0-9]+)?|\.[0-9]+)(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)
 // keep running unless someone means otherwise.
 const argsOf = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);
 
+/** The ports field: numbers separated by commas or spaces (Q216). */
+const portsOf = (text: string) => text.split(/[\s,]+/).filter(Boolean);
+function portsProblem(text: string): string {
+  const ps = portsOf(text);
+  if (ps.some((p) => !/^[0-9]+$/.test(p) || +p < 1 || +p > 65535)) return "Each port is a number from 1 to 65535.";
+  if (new Set(ps.map(Number)).size !== ps.length) return "A port is listed twice.";
+  if (ps.length > 16) return "At most 16 ports.";
+  return "";
+}
+
 const shq = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''") + "'");
 
 export function NewSandbox() {
@@ -45,6 +56,7 @@ export function NewSandbox() {
   const [cpu, setCpu] = useState("");
   const [memory, setMemory] = useState("");
   const [args, setArgs] = useState("");
+  const [portsText, setPortsText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<ApiError | string>();
   useEffect(() => { prefill.newClass = undefined; }, []);
@@ -57,7 +69,9 @@ export function NewSandbox() {
   useEffect(() => { setErr(undefined); }, [ns, cn]);
 
   const can = perm(session, ns, "createSandbox");
-  const room = 63 - Math.max(0, ...(cur?.ports || []).map((p) => String(p).length + 1));
+  const portsErr = portsProblem(portsText);
+  const ports = portsErr ? [] : portsOf(portsText).map(Number);
+  const room = 63 - Math.max(0, ...ports.map((p) => String(p).length + 1));
   const nameProblem = !name ? "Enter a name."
     : !DNS_LABEL.test(name) ? "Use lowercase letters, numbers and hyphens. Start and end with a letter or number."
     : name.length > room ? `Keep it to ${room} characters so its web address fits.` : "";
@@ -70,7 +84,7 @@ export function NewSandbox() {
   const envWarns = envRows.map((e) => envClash(cur, e.name));
   const qErr = (v: string) => (v.trim() && !QUANTITY.test(v.trim()) ? "Write a quantity, like 2, 500m, 4Gi." : "");
   const fieldErr = err instanceof ApiError ? err.field : undefined;
-  const blocked = !!nameProblem || !can.allowed || !cur || busy || cur.accepted === "False" || envErrs.some(Boolean) || !!qErr(cpu) || !!qErr(memory);
+  const blocked = !!nameProblem || !can.allowed || !cur || busy || cur.accepted === "False" || envErrs.some(Boolean) || !!qErr(cpu) || !!qErr(memory) || !!portsErr;
 
   const req: CreateSandbox | undefined = cur ? {
     namespace: ns, name, className: cur.name,
@@ -78,6 +92,7 @@ export function NewSandbox() {
     ...(envRows.some((e) => e.name) ? { env: envRows.filter((e) => e.name) } : {}),
     ...(cpu.trim() ? { cpu: cpu.trim() } : {}),
     ...(memory.trim() ? { memory: memory.trim() } : {}),
+    ...(ports.length ? { ports } : {}),
     ...(argsOf(args).length ? { args: argsOf(args) } : {}),
   } : undefined;
 
@@ -95,13 +110,13 @@ export function NewSandbox() {
   const reach = (pols.data || []).filter((p) => want.has(p.object.metadata.name));
   const cli = req ? ["boxectl sandbox create", name || "<name>", "--class", req.className, "-n", ns,
     ...(req.image ? ["--image", shq(req.image)] : []), ...(req.env || []).flatMap((e) => ["--env", shq(e.name + "=" + e.value)]),
-    ...(req.cpu ? ["--cpu", req.cpu] : []), ...(req.memory ? ["--memory", req.memory] : []), ...(req.args ? ["--", ...req.args.map(shq)] : [])].join(" ") : "";
+    ...(req.cpu ? ["--cpu", req.cpu] : []), ...(req.memory ? ["--memory", req.memory] : []), ...(req.ports || []).flatMap((p) => ["--port", String(p)]), ...(req.args ? ["--", ...req.args.map(shq)] : [])].join(" ") : "";
   const at = (f: string) => (fieldErr === f && err instanceof ApiError ? <span className="err" role="alert">{err.message}</span> : null);
   const admission = err instanceof ApiError && err.message.startsWith("admission refused");
 
   return (
     <>
-      <div className="head"><div><h1>New Sandbox</h1><p>Pick a class and a name. The class decides what the Sandbox can reach and how it runs; you can change its image, variables and size within the class's bounds.</p></div></div>
+      <div className="head"><div><h1>New Sandbox</h1><p>Pick a class and a name. The class decides what the Sandbox can reach and how it runs; you can change its image, variables and size within the class's bounds, and choose the ports it serves.</p></div></div>
       <div className="grid2">
         <section className="card"><div className="card-body">
           <form className="form" onSubmit={(e) => { e.preventDefault(); void create(); }}>
@@ -118,7 +133,7 @@ export function NewSandbox() {
                   <label className="choice" key={c.name}>
                     <input type="radio" name="cls" value={c.name} checked={c.name === cur?.name} onChange={() => setCn(c.name)} />
                     <b>{c.name}</b><span className="row" style={{ gap: 6 }}>{c.accepted === "False" && <span className="tag off" title={c.acceptedMessage}>Not accepted</span>}<LevelBadge c={c} /></span>
-                    <span className="sub">{c.cpu} vCPU, {c.memory}{c.disk ? ", disk " + c.disk.split(" ")[0] : ""}{c.ports.length ? ", serves port " + c.ports.join(", ") : ""}. Image <span className="mono">{c.image}</span>{anyImage(c) ? " or any other" : defaultOnly(c) ? " only" : ""}.</span>
+                    <span className="sub">{c.cpu} vCPU, {c.memory}{c.disk ? ", disk " + c.disk.split(" ")[0] : ""}. Image <span className="mono">{c.image}</span>{anyImage(c) ? " or any other" : defaultOnly(c) ? " only" : ""}.</span>
                   </label>
                 ))}</div>
               )}
@@ -168,6 +183,13 @@ export function NewSandbox() {
                 <span className="hint">Values are inside the VM, where boxe assumes they are read. Put placeholders here and real credentials in an Egress Policy.{cur.env.length ? " The class sets " + cur.env.join(", ") + "." : ""}</span>
                 {at("env")}
               </fieldset>
+              <div className="field"><label htmlFor="newPorts">Ports</label>
+                <input className="input mono" id="newPorts" value={portsText} placeholder="8080" spellCheck={false} autoComplete="off" aria-invalid={!!portsErr || fieldErr === "ports"}
+                  onChange={(e) => setPortsText(e.target.value)} />
+                {portsErr ? <span className="err">{portsErr}</span>
+                  : <span className="hint">The TCP ports it serves, separated by commas. Only these can be reached through the ingress gateway, and only as an Ingress Policy allows. Leave empty and nothing can connect to it.</span>}
+                {at("ports")}
+              </div>
               <div className="field"><label htmlFor="newArgs">Arguments</label>
                 <textarea className="input mono" id="newArgs" rows={3} value={args} spellCheck={false} placeholder={"sleep\ninfinity"} onChange={(e) => setArgs(e.target.value)} />
                 <span className="hint">One per line, taken as written. They replace the image's default command (its CMD). Leave empty to keep it.</span>

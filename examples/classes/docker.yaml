@@ -25,5 +25,4 @@ spec:
   security: {level: Privileged}
   disk: {mountPath: /var/lib/boxe/docker-store, size: 20Gi}
   readyCommand: [boxe-guest-ready]
-  ports: [8080]
   labels: {boxe.dev/profile: coding-agent}

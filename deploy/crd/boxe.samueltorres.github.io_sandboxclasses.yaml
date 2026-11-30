@@ -41,8 +41,8 @@ spec:
           SandboxClass is what a Sandbox is made from (D112, docs/decisions/Q188-sandbox-api-ruling.md):
           a cluster-scoped, admin-only, fully typed description of one kind of
           microVM. It fixes the RuntimeClass, the image the Sandbox may run, its
-          size, its security level, the labels policies select it on, the TCP
-          ports it declares and where it may be placed. It holds no pod template
+          size, its security level, the labels policies select it on and where it
+          may be placed. The TCP ports are the Sandbox's own (Q216). It holds no pod template
           and no driver configuration: boxe-controller renders the pod from these
           fields (internal/sandboxrender), and the rules that protect the node
           (P5.10) stay fixed whatever a class says.
@@ -260,19 +260,6 @@ spec:
                         and none may be boxe.dev/not-enforcing
                       rule: self.all(t, has(t.key) && t.key != '' && t.key != 'boxe.dev/not-enforcing')
                 type: object
-              ports:
-                description: |-
-                  Ports are the TCP ports the pod declares. Ingress delivers only to a
-                  declared port (D26); none means no port can be reached.
-                items:
-                  description: Port is a TCP port number.
-                  format: int32
-                  maximum: 65535
-                  minimum: 1
-                  type: integer
-                maxItems: 16
-                type: array
-                x-kubernetes-list-type: set
               readyCommand:
                 description: ReadyCommand is container main's exec readiness probe.
                 items:
@@ -441,11 +428,36 @@ spec:
                     - Root
                     - Privileged
                     type: string
+                  runAsGroup:
+                    description: |-
+                      RunAsGroup is the GID container main runs as at level NonRoot, and
+                      the pod's runAsGroup and fsGroup (Q215). 1000 when absent; 0 is
+                      refused.
+                    format: int64
+                    type: integer
+                    x-kubernetes-validations:
+                    - message: security.runAsGroup must be 1 to 2147483647 (0 is root's
+                        group)
+                      rule: self >= 1 && self <= 2147483647
+                  runAsUser:
+                    description: |-
+                      RunAsUser is the UID container main runs as at level NonRoot, and
+                      the pod's runAsUser (Q215). 1000 when absent; 0 (root) is refused.
+                      No capability comes with it: SETUID and SETGID stay dropped.
+                    format: int64
+                    type: integer
+                    x-kubernetes-validations:
+                    - message: security.runAsUser must be 1 to 2147483647 (0 is root)
+                      rule: self >= 1 && self <= 2147483647
                 type: object
                 x-kubernetes-validations:
                 - message: security.addCapabilities is allowed only at level Root
                   rule: '!has(self.addCapabilities) || size(self.addCapabilities)
                     == 0 || (has(self.level) && self.level == ''Root'')'
+                - message: security.runAsUser and security.runAsGroup are allowed
+                    only at level NonRoot
+                  rule: (!has(self.runAsUser) && !has(self.runAsGroup)) || !has(self.level)
+                    || self.level == 'NonRoot'
             required:
             - image
             - resources

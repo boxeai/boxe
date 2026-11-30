@@ -270,9 +270,9 @@ Other things to know when upgrading:
 
 ## Sandbox classes
 
-Every Sandbox is made from a SandboxClass (`sandboxclasses.boxe.samueltorres.github.io`, shortName `boxclass`): a cluster-scoped, typed description of one kind of microVM that only platform admins write (D112, [Q188](decisions/Q188-sandbox-api-ruling.md)). A Sandbox names its class in `spec.className` and may choose, inside the class's bounds, an image, a command, arguments, added environment variables and a size. Everything else comes from the class: the RuntimeClass, the labels and so the policies, the ports, the security level and the placement. boxe-controller renders the class and the Sandbox's choices into the pod (`internal/sandboxrender`); no class field reaches a rule that protects the node.
+Every Sandbox is made from a SandboxClass (`sandboxclasses.boxe.samueltorres.github.io`, shortName `boxclass`): a cluster-scoped, typed description of one kind of microVM that only platform admins write (D112, [Q188](decisions/Q188-sandbox-api-ruling.md)). A Sandbox names its class in `spec.className` and may choose, inside the class's bounds, an image, a command, arguments, added environment variables and a size. It also declares its own TCP ports (Q216). Everything else comes from the class: the RuntimeClass, the labels and so the policies, the security level and the user it runs as, and the placement. boxe-controller renders the class and the Sandbox's choices into the pod (`internal/sandboxrender`); no class field reaches a rule that protects the node.
 
-The install ships no class, so no Sandbox can be made until you write one. The examples are in [`examples/classes/`](../examples/classes/): `agent.yaml` (a small agent at level `NonRoot`), `docker.yaml` (Docker in the Guest at level `Privileged`), `locked.yaml` (`python-locked`, locked down on purpose), `grants.yaml`, `sandboxes.yaml` and `agent-egress-policy.yaml`.
+The install ships no class, so no Sandbox can be made until you write one. The examples are in [`examples/classes/`](../examples/classes/): `agent.yaml` (a small agent at level `NonRoot`), `docker.yaml` (Docker in the Guest at level `Privileged`), `locked.yaml` (`python-locked`, locked down on purpose), `uid.yaml` (`agent-uid`, NonRoot as UID 10001), `grants.yaml`, `sandboxes.yaml` and `agent-egress-policy.yaml`.
 
 ### Writing a class
 
@@ -289,7 +289,6 @@ spec:
     default: {cpu: "1", memory: 1Gi} # required; requests equal limits, and Kata sizes the VM from them
     max: {cpu: "4", memory: 8Gi}     # optional; absent: a Sandbox may ask for the default or less
   env: [{name: BOXE_DOCKER, value: "off"}]
-  ports: [8080]
   labels: {boxe.dev/profile: coding-agent}
 ```
 
@@ -301,12 +300,13 @@ Every field is shaped so that leaving it out allows less (ADR 0008):
 | `image.default`, `image.allowed` | The default image, and the others a Sandbox may name: exactly `["*"]` for any image, otherwise each entry an exact repository (no tag or digest: any tag or digest of it) or a prefix ending in `/`. Compared as literal strings: `python` does not allow `docker.io/library/python`, and `ghcr.io/acme` would not end in `/`, so it allows only that repository | Only the default runs |
 | `resources.default`, `resources.max` | The size of every Sandbox, and the most one may ask for. Each `max` value must be at least the default | The maximum is the default |
 | `labels` | Up to 8 pod labels for policies to select, each key under `boxe.dev/`. `boxe.dev/class` and `boxe.dev/sandbox` are refused: boxe sets them | Only `boxe.dev/class` and `boxe.dev/sandbox` |
-| `ports` | The TCP ports the pod declares. Ingress delivers only to a declared port (D26), and a Sandbox cannot add one | No port can be reached |
 | `env` | Literal variables set in container `main`. A Sandbox cannot override one (D115), and none may be a trust variable boxe sets (`SSL_CERT_FILE`, `CURL_CA_BUNDLE` and the rest) | Nothing added |
 | `disk` | One emptyDir of `size` at `mountPath`, not under `/etc/boxe`, `/proc`, `/sys` or `/dev` | No volume |
-| `security` | The level, below | Level `NonRoot` |
+| `security` | The level, below. At `NonRoot`, `runAsUser` and `runAsGroup` choose the UID and GID (Q215): never 0, refused at the other levels, and no capability comes with them; the GID is also the pod's `fsGroup` | Level `NonRoot`, UID and GID 1000 |
 | `readyCommand` | Container `main`'s exec readiness probe (every 5 s, up to 60 failures) | No probe |
 | `placement.nodeSelector`, `placement.tolerations` | Narrow where the Sandboxes run, on top of boxe's own `boxe.dev/sandbox-node: "true"` selector and toleration. The selector may not set `boxe.dev/sandbox-node`; each toleration must name a key (no wildcard) and none may be `boxe.dev/not-enforcing` | boxe's own only |
+
+Ports are not a class field: each Sandbox declares its own (`spec.ports`, `boxectl sandbox create --port`, Q216), and an IngressPolicy decides who reaches them. A namespace-wide IngressPolicy opens its ports on every Sandbox in the namespace that declared them.
 
 There is no pod template, no annotation, no volume other than `disk`, no `imagePullSecrets` and no GPU. Image pulls use the nodes' credentials, also under `allowed: ["*"]` (provisional, open point 9).
 
@@ -480,4 +480,4 @@ The cluster's DNS must answer for the ingress domain, for Guests calling other S
 - **Piped stdin into a Kata exec loses output.** With non-TTY stdin, an exec into a Kata pod loses all output after the first command once stdin ends; `kubectl exec -i` and `boxectl sandbox exec -i` behave the same, interactive TTY shells (`boxectl sandbox shell`) do not (docs/findings/P5.5.md). Pass scripts as arguments (`exec <name> -- sh -c '...'`) instead of piping them.
 - **Cross-Sandbox request forgery.** The ingress domain is one browser site, so a page served by one Sandbox can make a browser send a request with another Sandbox's session cookie to it (`SameSite=Lax` limits it to top-level navigations). Until the domain is on the public suffix list (phase 6), it is a residual risk (architecture section 11).
 - **boxe-node is privileged and trusted with every Sandbox on its node**, and holds their certificates (one hour) in memory. Deleting it leaves its nftables rules enforcing; `nft delete table inet boxe` on the node removes them.
-- **Class authors are trusted** to choose policies: a class's labels decide which policies select its Sandboxes, so only platform admins write classes. A Sandbox's creator chooses only a class the `use` grant allows, and within it an image, command, env and size; nothing that selects a policy. Whoever can write a SandboxTemplate or an agent-sandbox Sandbox in a namespace (the escape hatch) can still choose labels other than `boxe.dev/class` and `boxe.dev/sandbox`, and so any policy in it: keep that to admins. Neither decides the VM, the service account token or the probes: the `boxe-sandbox-pod` admission policy refuses a Sandbox pod off `sandboxRuntimeClasses`, with a token, with a non-exec probe or hook, in a host namespace or with a hostPath ([contract](contracts/sandbox-pod-admission.md), P5.10).
+- **Class authors are trusted** to choose policies: a class's labels decide which policies select its Sandboxes, so only platform admins write classes. A Sandbox's creator chooses only a class the `use` grant allows, and within it an image, command, env and size, and the ports it declares (Q216): nothing that selects a policy, but its own ports decide where an IngressPolicy that selects it can deliver. Whoever can write a SandboxTemplate or an agent-sandbox Sandbox in a namespace (the escape hatch) can still choose labels other than `boxe.dev/class` and `boxe.dev/sandbox`, and so any policy in it: keep that to admins. Neither decides the VM, the service account token or the probes: the `boxe-sandbox-pod` admission policy refuses a Sandbox pod off `sandboxRuntimeClasses`, with a token, with a non-exec probe or hook, in a host namespace or with a hostPath ([contract](contracts/sandbox-pod-admission.md), P5.10).

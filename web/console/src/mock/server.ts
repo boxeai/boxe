@@ -243,8 +243,8 @@ function classes(ns: string | null): ClassList {
     if (c.accepted === "False") warnings.push(`the class is not accepted (RuntimeClassNotAllowed): ${c.acceptedMessage}; boxe-controller makes no Sandbox of it`);
     eg.filter((p) => p.accepted === "False").forEach((p) => warnings.push(`EgressPolicy ${p.name} is not Accepted (Conflict): it allows nothing`));
     if (!eg.length) warnings.push("no EgressPolicy selects Sandboxes of this class: they have no egress at all, not even DNS");
-    if (c.ports.length && !ing.length) warnings.push("no IngressPolicy selects Sandboxes of this class: nobody can reach their ports");
-    return { ...c, egressPolicies: eg, ingressPolicies: ing, warnings };
+    const { samplePorts: _p, ...rest } = c;
+    return { ...rest, egressPolicies: eg, ingressPolicies: ing, warnings };
   }).sort((a, b) => a.name.localeCompare(b.name));
   return { namespace: ns, canCreate: ns !== "ci", classes: out, warnings: [] };
 }
@@ -270,6 +270,9 @@ function createSandbox(r: CreateSandbox): MockSandbox {
     if (!(qty(want) > 0)) throw new HttpError(422, `ResourcesNotAllowed: resources.${k} "${want}" must be a quantity above zero`, "ResourcesNotAllowed", "resources");
     if (qty(want) > qty(max)) throw new HttpError(422, `ResourcesNotAllowed: resources.${k} ${want} is above SandboxClass ${c.name}'s ${k} ${max}, ${max === def ? "its default, as it sets no max" : "its max"}`, "ResourcesNotAllowed", "resources");
   }
+  const ps = r.ports || [];
+  if (ps.length > 16 || ps.some((p) => !(Number.isInteger(p) && p > 0 && p < 65536)) || new Set(ps).size !== ps.length)
+    throw new HttpError(422, "PortsNotAllowed: ports are 1 to 16 distinct TCP ports, 1 to 65535", "PortsNotAllowed", "ports");
   for (const e of r.env || []) {
     if (TRUST_VARS.includes(e.name)) throw new HttpError(422, `EnvNotAllowed: env ${e.name} is set by boxe (the trust bundle); a Sandbox's env only adds names`, "EnvNotAllowed", "env");
     if (c.env.includes(e.name)) throw new HttpError(422, `EnvNotAllowed: env ${e.name} is set by SandboxClass ${c.name}; a Sandbox's env only adds names`, "EnvNotAllowed", "env");
@@ -278,7 +281,7 @@ function createSandbox(r: CreateSandbox): MockSandbox {
     throw new HttpError(403, `admission refused the Sandbox: sandboxes.boxe.samueltorres.github.io "${r.name}" is forbidden: ValidatingAdmissionPolicy 'boxe-sandbox-class-use' with binding 'boxe-sandbox-class-use' denied request: ${ME} may not use SandboxClass ${c.name} in namespace ${r.namespace}`, "Forbidden");
   }
   return { namespace: r.namespace, name: r.name, class: c.name, profile: c.labels["boxe.dev/profile"] || "", state: "Starting", creator: ME, createdAt: new Date().toISOString(), requests: 0, blocked: 0,
-    node: "sbx-2", pod: c.name + "-" + r5(), podUID: uuid(), sandboxName: "boxe-" + r5(), readyAt: Date.now() + 6000, ports: c.ports.slice(), uid: uuid(), image: r.image };
+    node: "sbx-2", pod: c.name + "-" + r5(), podUID: uuid(), sandboxName: "boxe-" + r5(), readyAt: Date.now() + 6000, ports: (r.ports || []).slice(), uid: uuid(), image: r.image };
 }
 
 
@@ -314,10 +317,14 @@ function checkIngress(o: IngressPolicy): CheckResult {
   if (!o.metadata.name) invalid.push({ field: "metadata.name", message: "Required: give the policy a name." });
   const declared = new Set([
     ...TEMPLATES.filter((t) => t.namespace === o.metadata.namespace && selects(o.spec.sandboxSelector, { "boxe.dev/profile": t.profile })).flatMap((t) => t.ports),
-    ...CLASSES.filter((c) => selects(o.spec.sandboxSelector, c.labels)).flatMap((c) => c.ports)]);
+    // Q216: a class-made Sandbox's ports are its own.
+    ...SANDBOXES.filter((s) => s.namespace === o.metadata.namespace && s.class).flatMap((s) => {
+      const c = CLASSES.find((x) => x.name === s.class);
+      return c && selects(o.spec.sandboxSelector, c.labels) ? s.ports : [];
+    })]);
   o.spec.rules.forEach((r, i) => {
     if (!r.ports.length || r.ports.some((n) => !(n > 0 && n < 65536))) invalid.push({ field: `spec.rules[${i}].ports`, message: "Enter one or more ports, 1 to 65535." });
-    r.ports.filter((n) => n > 0 && !declared.has(n)).forEach((n) => findings.push({ code: "port-undeclared", severity: "warning", message: `Port ${n} isn't declared by any class or template it selects, so connections to it are refused anyway.` }));
+    r.ports.filter((n) => n > 0 && !declared.has(n)).forEach((n) => findings.push({ code: "port-undeclared", severity: "warning", message: `Port ${n} isn't declared by any Sandbox or template it selects, so connections to it are refused anyway.` }));
     if (!r.from.length) invalid.push({ field: `spec.rules[${i}].from`, message: "Add at least one kind of caller." });
     r.from.forEach((f, j) => {
       if (f.groups && !f.groups.length) invalid.push({ field: `spec.rules[${i}].from[${j}].groups`, message: "Name at least one group." });

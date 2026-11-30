@@ -428,12 +428,11 @@ func (a *API) checkIngress(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		// DECISION(P8.4): a class's ports count too, so a policy written
-		// before any Sandbox of the class exists is not warned about. The
-		// boxe.dev/sandbox label is per Sandbox and absent here, so a
-		// policy selecting one Sandbox by name is checked against the
-		// rendered templates above only.
-		for _, c := range a.classLabelsAndPorts(r) {
+		// Q216: a boxe Sandbox's ports are its own, so its spec counts,
+		// also before its template is rendered. The boxe.dev/sandbox label
+		// is per Sandbox and absent here, so a policy selecting one Sandbox
+		// by name is checked against the rendered templates above only.
+		for _, c := range a.boxeSandboxPorts(r, p.Namespace) {
 			if sel, _ := ingresspolicy.Select([]*v1alpha1.IngressPolicy{p}, p.Namespace, c.labels); len(sel) == 1 {
 				for _, port := range c.ports {
 					declared[port] = true
@@ -444,7 +443,7 @@ func (a *API) checkIngress(w http.ResponseWriter, r *http.Request) {
 			for _, port := range rule.Ports {
 				if !declared[int32(port)] {
 					out.Findings = append(out.Findings, finding{"port-not-declared", "warning",
-						fmt.Sprintf("port %d is not declared by any SandboxClass or template this policy selects, so connections to it are refused", port)})
+						fmt.Sprintf("port %d is not declared by any Sandbox or template this policy selects, so connections to it are refused", port)})
 				}
 			}
 		}

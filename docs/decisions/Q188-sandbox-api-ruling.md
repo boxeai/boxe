@@ -76,7 +76,7 @@ What the two agree on, and boxe copies: the workload is described by typed field
 - **The trade-off, for the user.** Writing `allowed: ["*"]` costs one line per class, once, and no image ever needs allow-listing after that. In return, a class that loses the field for any reason falls back to its default image instead of opening to every image.
 
 **Decider's additions to the draft, for review.**
-- **`ports`.** Ingress delivers only to TCP ports the pod declares (D26). Without a field, no class-made Sandbox could ever be reached.
+- **`ports`.** Ingress delivers only to TCP ports the pod declares (D26). Without a field, no class-made Sandbox could ever be reached. *Amended by the user on 2026-11-30 (Q216): ports moved to the Sandbox's `spec.ports`; see [P8.4.md](P8.4.md).*
 - **`readyCommand`.** The base image's `boxe-guest-ready` exec probe exists today. Exec is the only probe kind P5.10 allows, so the field cannot express a forbidden one.
 - **`placement.nodeSelector` only narrows.** boxe always sets `boxe.dev/sandbox-node: "true"` and its toleration. A class cannot remove or override them.
 - **`boxe.dev/class: <name>` is set on every class-made pod**, by the renderer. Policies can select a class with no admin-written label. `labels` stays for grouping several classes under one policy.
@@ -149,7 +149,7 @@ So a Docker class is `level: Privileged` plus `disk` plus enough memory, with an
 **Why these five fields.** They are the intersection of what OpenShell lets a caller set and what Substrate puts in its template's container. None can choose a policy: policies select on pod labels, and none of the five touches labels.
 
 **Rejected.**
-- **Per-Sandbox ports.** A declared port is half of the ingress gate (D26). The creator would widen it.
+- **Per-Sandbox ports.** A declared port is half of the ingress gate (D26). The creator would widen it. *Overturned by the user on 2026-11-30 (Q216): the creator declares the Sandbox's ports, and the IngressPolicy still decides who reaches them; see [P8.4.md](P8.4.md).*
 - **Env from Secrets.** Neither project supports it. Real credentials never enter the Guest; placeholders plus policy is the pattern.
 - **Size as t-shirt classes only.** Works, but multiplies classes. `resources.max` is absent by default, so a class that says nothing allows no resizing.
 

@@ -4,6 +4,12 @@
 # would run the default image only. resources.max is left out, so a Sandbox
 # may ask for the default size or less, never more. Level Root adds one
 # capability (ptrace, for debuggers) to the runtime's default set.
+#
+# A NonRoot class may instead pick its UID and GID (Q215), for an image
+# built for another user; neither may be 0, and no capability comes with
+# them:
+#
+#   security: {runAsUser: 10001, runAsGroup: 10001}
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: python-locked}

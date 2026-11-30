@@ -25,7 +25,8 @@
 // variables, networkPolicyManagement Unmanaged, requests equal to limits.
 //
 // The security level (D123) decides what agent code may do to its own
-// Guest, never to the node: NonRoot (UID 1000, no capabilities), Root (UID 0,
+// Guest, never to the node: NonRoot (the class's UID and GID, 1000 when
+// absent, Q215; no capabilities), Root (UID 0,
 // the runtime's default capabilities plus the class's additions) or
 // Privileged (privileged: true inside the VM, which is safe only while the
 // Kata runtime sets privileged_without_host_devices; boxe-node checks that,
@@ -78,9 +79,12 @@ const (
 	VolumeDisk     = "disk"
 	TrustDir       = "/etc/boxe/trust"
 	TrustBundle    = TrustDir + "/ca-bundle.pem"
-	// NonRootUID is the UID and GID of level NonRoot.
-	// DECISION(P8.4): fixed at 1000 (open point 6).
+	// NonRootUID is the UID and GID of level NonRoot when the class sets
+	// neither security.runAsUser nor security.runAsGroup (Q215), and the
+	// trust init container's at every level.
 	NonRootUID int64 = 1000
+	// MaxID is the largest UID or GID a class may set.
+	MaxID int64 = 2147483647
 )
 
 // The ClusterTrustBundle signers the trust init container joins.
@@ -133,6 +137,41 @@ type Resolved struct {
 	CPU    resource.Quantity
 	Memory resource.Quantity
 	Level  v1alpha1.SecurityLevel
+	// UID and GID are level NonRoot's (Q215); unused at the other levels.
+	UID, GID int64
+}
+
+// IDs are the UID and GID of the class's level NonRoot: its runAsUser and
+// runAsGroup, NonRootUID for each one absent (Q215).
+func IDs(c *v1alpha1.SandboxClass) (uid, gid int64) {
+	uid, gid = NonRootUID, NonRootUID
+	if sec := c.Spec.Security; sec != nil {
+		if sec.RunAsUser != nil {
+			uid = *sec.RunAsUser
+		}
+		if sec.RunAsGroup != nil {
+			gid = *sec.RunAsGroup
+		}
+	}
+	return uid, gid
+}
+
+// ValidatePorts checks a Sandbox's ports as the CRD's schema does: TCP
+// ports 1-65535, at most 16, each once (Q216).
+func ValidatePorts(ports []v1alpha1.Port) error {
+	var errs []error
+	if len(ports) > 16 {
+		errs = append(errs, fmt.Errorf("ports has %d entries, at most 16", len(ports)))
+	}
+	for i, p := range ports {
+		if p < 1 || p > 65535 {
+			errs = append(errs, fmt.Errorf("ports[%d] %d is not a TCP port", i, p))
+		}
+		if slices.Contains(ports[:i], p) {
+			errs = append(errs, fmt.Errorf("ports lists %d twice", p))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Level is the class's security level: NonRoot when absent.
@@ -223,17 +262,6 @@ func ValidateClass(c *v1alpha1.SandboxClass, s Settings) error {
 			add("label %s value %q: %s", k, v, strings.Join(errs, "; "))
 		}
 	}
-	if len(sp.Ports) > 16 {
-		add("ports has %d entries, at most 16", len(sp.Ports))
-	}
-	for i, p := range sp.Ports {
-		if p < 1 || p > 65535 {
-			add("ports[%d] %d is not a TCP port", i, p)
-		}
-		if slices.Contains(sp.Ports[:i], p) {
-			add("ports lists %d twice", p)
-		}
-	}
 	if err := validateEnv("env", sp.Env); err != nil {
 		errs = append(errs, err)
 	}
@@ -258,6 +286,20 @@ func ValidateClass(c *v1alpha1.SandboxClass, s Settings) error {
 		}
 		if len(sec.AddCapabilities) > 0 && sec.Level != v1alpha1.SecurityRoot {
 			add("security.addCapabilities is allowed only at level Root")
+		}
+		for _, id := range []struct {
+			name string
+			v    *int64
+		}{{"runAsUser", sec.RunAsUser}, {"runAsGroup", sec.RunAsGroup}} {
+			if id.v == nil {
+				continue
+			}
+			if *id.v < 1 || *id.v > MaxID {
+				add("security.%s %d must be 1 to %d (0 is root)", id.name, *id.v, MaxID)
+			}
+			if sec.Level != "" && sec.Level != v1alpha1.SecurityNonRoot {
+				add("security.%s is allowed only at level NonRoot", id.name)
+			}
 		}
 		for i, cp := range sec.AddCapabilities {
 			if !slices.Contains(v1alpha1.Capabilities, cp) {
@@ -414,6 +456,7 @@ func ImageAllowed(img v1alpha1.ClassImage, image string) bool {
 // gets, or the refusal. The class must already be valid (ValidateClass).
 func Resolve(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox) (Resolved, *Refusal) {
 	r := Resolved{Image: c.Spec.Image.Default, Level: Level(c)}
+	r.UID, r.GID = IDs(c)
 	if img := sb.Spec.Image; img != "" {
 		if err := installsettings.ValidateImage(img); err != nil {
 			return r, refuse(v1alpha1.ReasonImageNotAllowed, "image: %v", err)
@@ -483,6 +526,9 @@ func Resolve(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox) (Resolved, *Refusal
 	if len(sb.Spec.Command) > 64 || len(sb.Spec.Args) > 64 {
 		return r, refuse(v1alpha1.ReasonClassNotAccepted, "command and args are at most 64 items each")
 	}
+	if err := ValidatePorts(sb.Spec.Ports); err != nil {
+		return r, refuse(v1alpha1.ReasonPortsNotAllowed, "%s", oneLine(err))
+	}
 	return r, nil
 }
 
@@ -502,8 +548,9 @@ func maxOf(c *v1alpha1.SandboxClass, cpu bool) *v1alpha1.Quantity {
 func literal(s string) string { return strings.ReplaceAll(s, "$", "$$") }
 
 // Render returns the pod template for Sandbox sb of class c, or why there
-// is none: ClassNotAccepted, ImageNotAllowed, ResourcesNotAllowed or
-// EnvNotAllowed.
+// is none: ClassNotAccepted, ImageNotAllowed, ResourcesNotAllowed,
+// EnvNotAllowed or PortsNotAllowed. The pod declares the Sandbox's own
+// ports (Q216).
 func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.PodTemplateSpec, *Refusal) {
 	if err := ValidateClass(c, s); err != nil {
 		return corev1.PodTemplateSpec{}, refuse(v1alpha1.ReasonClassNotAccepted, "SandboxClass %s is not accepted: %v", c.Name, oneLine(err))
@@ -542,7 +589,7 @@ func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.
 		Image:           r.Image,
 		Env:             env,
 		Resources:       corev1.ResourceRequirements{Requests: res, Limits: res.DeepCopy()},
-		SecurityContext: mainSecurity(r.Level, sp.Security),
+		SecurityContext: mainSecurity(r, sp.Security),
 		VolumeMounts:    []corev1.VolumeMount{{Name: VolumeTrust, MountPath: TrustDir, ReadOnly: true}},
 	}
 	for _, a := range sb.Spec.Command {
@@ -551,7 +598,7 @@ func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.
 	for _, a := range sb.Spec.Args {
 		main.Args = append(main.Args, literal(string(a)))
 	}
-	for _, p := range sp.Ports {
+	for _, p := range sb.Spec.Ports {
 		main.Ports = append(main.Ports, corev1.ContainerPort{ContainerPort: int32(p), Protocol: corev1.ProtocolTCP})
 	}
 	if len(sp.ReadyCommand) > 0 {
@@ -582,7 +629,7 @@ func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.
 		Args:    []string{literal(trustScript)},
 		// The init container is the same at every level: it only copies
 		// two public files.
-		SecurityContext: nonRoot(),
+		SecurityContext: nonRoot(NonRootUID, NonRootUID),
 		Resources:       corev1.ResourceRequirements{Requests: initRes, Limits: initRes.DeepCopy()},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: VolumeTrustSrc, MountPath: "/etc/boxe/trust-src", ReadOnly: true},
@@ -604,21 +651,21 @@ func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.
 		},
 	}
 	if r.Level == v1alpha1.SecurityNonRoot {
-		pod.Spec.SecurityContext = &corev1.PodSecurityContext{RunAsNonRoot: ptr(true), RunAsUser: ptr(NonRootUID), RunAsGroup: ptr(NonRootUID),
-			FSGroup: ptr(NonRootUID), SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
+		pod.Spec.SecurityContext = &corev1.PodSecurityContext{RunAsNonRoot: ptr(true), RunAsUser: ptr(r.UID), RunAsGroup: ptr(r.GID),
+			FSGroup: ptr(r.GID), SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
 	}
 	return pod, nil
 }
 
-func nonRoot() *corev1.SecurityContext {
-	return &corev1.SecurityContext{RunAsNonRoot: ptr(true), RunAsUser: ptr(NonRootUID), RunAsGroup: ptr(NonRootUID),
+func nonRoot(uid, gid int64) *corev1.SecurityContext {
+	return &corev1.SecurityContext{RunAsNonRoot: ptr(true), RunAsUser: ptr(uid), RunAsGroup: ptr(gid),
 		AllowPrivilegeEscalation: ptr(false), Privileged: ptr(false), Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 		SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
 }
 
-// mainSecurity is container main's security context at level l (D123).
-func mainSecurity(l v1alpha1.SecurityLevel, sec *v1alpha1.ClassSecurity) *corev1.SecurityContext {
-	switch l {
+// mainSecurity is container main's security context at r's level (D123).
+func mainSecurity(r Resolved, sec *v1alpha1.ClassSecurity) *corev1.SecurityContext {
+	switch r.Level {
 	case v1alpha1.SecurityRoot:
 		sc := &corev1.SecurityContext{RunAsNonRoot: ptr(false), RunAsUser: ptr(int64(0)), RunAsGroup: ptr(int64(0)), Privileged: ptr(false),
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
@@ -634,7 +681,9 @@ func mainSecurity(l v1alpha1.SecurityLevel, sec *v1alpha1.ClassSecurity) *corev1
 		return &corev1.SecurityContext{RunAsNonRoot: ptr(false), RunAsUser: ptr(int64(0)), RunAsGroup: ptr(int64(0)), Privileged: ptr(true),
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined}}
 	}
-	return nonRoot()
+	// Q215: the class's IDs, still with every capability dropped (SETUID
+	// and SETGID included) and no privilege escalation.
+	return nonRoot(r.UID, r.GID)
 }
 
 func oneLine(err error) string { return strings.ReplaceAll(err.Error(), "\n", "; ") }

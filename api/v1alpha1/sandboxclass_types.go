@@ -10,8 +10,8 @@ import (
 // SandboxClass is what a Sandbox is made from (D112, docs/decisions/Q188-sandbox-api-ruling.md):
 // a cluster-scoped, admin-only, fully typed description of one kind of
 // microVM. It fixes the RuntimeClass, the image the Sandbox may run, its
-// size, its security level, the labels policies select it on, the TCP
-// ports it declares and where it may be placed. It holds no pod template
+// size, its security level, the labels policies select it on and where it
+// may be placed. The TCP ports are the Sandbox's own (Q216). It holds no pod template
 // and no driver configuration: boxe-controller renders the pod from these
 // fields (internal/sandboxrender), and the rules that protect the node
 // (P5.10) stay fixed whatever a class says.
@@ -67,12 +67,6 @@ type SandboxClassSpec struct {
 	// +kubebuilder:validation:MaxProperties=8
 	// +kubebuilder:validation:XValidation:rule="self.all(k, k.startsWith('boxe.dev/') && k != 'boxe.dev/sandbox' && k != 'boxe.dev/class')",message="a class label key must start with boxe.dev/, and may not be boxe.dev/sandbox or boxe.dev/class (boxe sets those)"
 	Labels map[string]LabelValue `json:"labels,omitempty"`
-	// Ports are the TCP ports the pod declares. Ingress delivers only to a
-	// declared port (D26); none means no port can be reached.
-	// +optional
-	// +kubebuilder:validation:MaxItems=16
-	// +listType=set
-	Ports []Port `json:"ports,omitempty"`
 	// Env is set in container main of every Sandbox of the class, after
 	// boxe's own trust variables. Literal values: no $(VAR) expansion. A
 	// Sandbox cannot override a name set here (D115).
@@ -212,8 +206,9 @@ type SecurityLevel string
 
 // The security levels.
 const (
-	// SecurityNonRoot: UID and GID 1000, no capabilities, no privilege
-	// escalation, seccomp RuntimeDefault.
+	// SecurityNonRoot: the class's runAsUser and runAsGroup (1000 when
+	// absent), no capabilities, no privilege escalation, seccomp
+	// RuntimeDefault.
 	SecurityNonRoot SecurityLevel = "NonRoot"
 	// SecurityRoot: UID 0 with the runtime's default capabilities plus
 	// addCapabilities, seccomp RuntimeDefault; not privileged.
@@ -226,6 +221,7 @@ const (
 // ClassSecurity is the class's security level.
 //
 // +kubebuilder:validation:XValidation:rule="!has(self.addCapabilities) || size(self.addCapabilities) == 0 || (has(self.level) && self.level == 'Root')",message="security.addCapabilities is allowed only at level Root"
+// +kubebuilder:validation:XValidation:rule="(!has(self.runAsUser) && !has(self.runAsGroup)) || !has(self.level) || self.level == 'NonRoot'",message="security.runAsUser and security.runAsGroup are allowed only at level NonRoot"
 type ClassSecurity struct {
 	// Level is NonRoot when absent.
 	// +optional
@@ -237,6 +233,18 @@ type ClassSecurity struct {
 	// +kubebuilder:validation:MaxItems=41
 	// +listType=set
 	AddCapabilities []Capability `json:"addCapabilities,omitempty"`
+	// RunAsUser is the UID container main runs as at level NonRoot, and
+	// the pod's runAsUser (Q215). 1000 when absent; 0 (root) is refused.
+	// No capability comes with it: SETUID and SETGID stay dropped.
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="self >= 1 && self <= 2147483647",message="security.runAsUser must be 1 to 2147483647 (0 is root)"
+	RunAsUser *int64 `json:"runAsUser,omitempty"`
+	// RunAsGroup is the GID container main runs as at level NonRoot, and
+	// the pod's runAsGroup and fsGroup (Q215). 1000 when absent; 0 is
+	// refused.
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="self >= 1 && self <= 2147483647",message="security.runAsGroup must be 1 to 2147483647 (0 is root's group)"
+	RunAsGroup *int64 `json:"runAsGroup,omitempty"`
 }
 
 // Capability is a Linux capability name without CAP_. ALL is not one.

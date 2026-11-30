@@ -1,14 +1,16 @@
 # Sandboxes of the example classes, as a platform writes them (boxectl
 # sandbox create writes the same). A Sandbox names a class and, inside its
-# bounds, may choose image, command, args, env and resources; nothing else
-# (no labels, ports, security or policy). The spec is immutable.
+# bounds, may choose image, command, args, env and resources, and declares
+# its own TCP ports (Q216); nothing else (no labels, security or policy).
+# The spec is immutable.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: Sandbox
 metadata: {name: alice-agent, namespace: agents}
 spec: {className: agent}
 ---
-# An opencode agent: another image (agent allows any), a model variable and
-# more memory (up to the class's 8Gi).
+# An opencode agent: another image (agent allows any), a model variable,
+# more memory (up to the class's 8Gi), and port 8080, which ingress can
+# then reach as far as an IngressPolicy allows (D26).
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: Sandbox
 metadata: {name: alice-opencode, namespace: agents}
@@ -19,6 +21,7 @@ spec:
   env:
   - {name: MODEL, value: sonnet}
   resources: {memory: 2Gi}
+  ports: [8080]
 ---
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: Sandbox

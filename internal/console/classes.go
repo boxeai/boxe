@@ -77,28 +77,40 @@ func templatePorts(t *unstructured.Unstructured) []int32 {
 	return out
 }
 
-// classPorts is what a class's Sandboxes' pods carry: labels and ports.
-type classPorts struct {
+// sandboxPorts is what a boxe Sandbox's pod carries: labels and ports.
+type sandboxPorts struct {
 	labels map[string]string
 	ports  []int32
 }
 
-// classLabelsAndPorts is, for each SandboxClass the user can read, the
-// labels its Sandboxes' pods carry and the ports they declare. An
-// unreadable list gives none.
-func (a *API) classLabelsAndPorts(r *http.Request) []classPorts {
+// boxeSandboxPorts is, for each boxe Sandbox in ns, the labels its pod
+// carries (its class's, read with the user's credentials) and the ports it
+// declares, which are its own (Q216). A Sandbox whose class cannot be read
+// is left out.
+func (a *API) boxeSandboxPorts(r *http.Request, ns string) []sandboxPorts {
 	l, err := a.Clients.Dynamic.Resource(sandboxcli.ClassGVR).List(r.Context(), metav1.ListOptions{})
 	if err != nil {
 		return nil
 	}
-	var out []classPorts
+	labels := map[string]map[string]string{}
 	for i := range l.Items {
 		var cl v1alpha1.SandboxClass
 		if runtime.DefaultUnstructuredConverter.FromUnstructured(l.Items[i].Object, &cl) != nil {
 			continue
 		}
-		s := sandboxcli.SummarizeClass(&cl)
-		out = append(out, classPorts{s.Labels, s.Ports})
+		labels[cl.Name] = sandboxcli.SummarizeClass(&cl).Labels
+	}
+	var out []sandboxPorts
+	for _, sb := range a.Cache.Boxes(ns) {
+		ls, ok := labels[sb.Spec.ClassName]
+		if !ok {
+			continue
+		}
+		sp := sandboxPorts{labels: ls}
+		for _, p := range sb.Spec.Ports {
+			sp.ports = append(sp.ports, int32(p))
+		}
+		out = append(out, sp)
 	}
 	return out
 }

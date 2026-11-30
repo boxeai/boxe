@@ -251,7 +251,7 @@ func TestSandboxCLI(t *testing.T) {
 
 	// create, as sbc-alice, waits for the Sandbox and prints its summary.
 	// The python image's CMD would exit; the args after -- replace it.
-	r = sbcBoxectl(t, bin, kc, "", "sandbox", "create", sbcClaim, "--class", sbcClass, "--timeout", "6m", "--", "sleep", "infinity")
+	r = sbcBoxectl(t, bin, kc, "", "sandbox", "create", sbcClaim, "--class", sbcClass, "--port", "8080", "--timeout", "6m", "--", "sleep", "infinity")
 	if r.code != 0 {
 		t.Fatalf("create: exit %d", r.code)
 	}

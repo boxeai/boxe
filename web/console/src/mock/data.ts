@@ -77,19 +77,20 @@ export const INGRESS: IngressPolicy[] = [
 ];
 
 /** A SandboxClass as the mock holds it: the cluster-wide part, and the Teams granted use (D113). */
-export type MockClass = Omit<SandboxClass, "egressPolicies" | "ingressPolicies" | "warnings"> & { useIn: string[] };
+export type MockClass = Omit<SandboxClass, "egressPolicies" | "ingressPolicies" | "warnings"> & { useIn: string[]; samplePorts?: number[] };
 
 const cls = (c: Partial<MockClass> & Pick<MockClass, "name" | "image" | "cpu" | "memory" | "useIn">): MockClass => ({
   runtimeClassName: "kata-qemu", level: "NonRoot", addCapabilities: [], allowedImages: ["*"], maxCPU: c.cpu, maxMemory: c.memory,
-  ports: [], env: [], accepted: "True", ...c, labels: { ...(c.labels || {}), "boxe.dev/class": c.name },
+  runAsUser: (c.level || "NonRoot") === "NonRoot" ? 1000 : undefined, runAsGroup: (c.level || "NonRoot") === "NonRoot" ? 1000 : undefined,
+  env: [], accepted: "True", ...c, labels: { ...(c.labels || {}), "boxe.dev/class": c.name },
 });
 export const CLASSES: MockClass[] = [
   cls({ name: "agent", image: "boxe/sandbox-base:dev", cpu: "1", memory: "1Gi", maxCPU: "4", maxMemory: "8Gi", labels: { "boxe.dev/profile": "coding" },
-    ports: [8080], env: ["BOXE_DOCKER"], useIn: ["research", "platform", "data"] }),
+    samplePorts: [8080], env: ["BOXE_DOCKER"], useIn: ["research", "platform", "data"] }),
   cls({ name: "docker", image: "boxe/sandbox-base:dev", cpu: "2", memory: "2Gi", maxCPU: "8", maxMemory: "16Gi", level: "Privileged",
     disk: "20Gi at /var/lib/boxe/docker-store", labels: { "boxe.dev/profile": "ci-runner" }, env: ["BOXE_DOCKER"], useIn: ["research", "ci"] }),
   cls({ name: "locked", image: "ghcr.io/acme/notebook:2026.11", allowedImages: [], cpu: "4", memory: "8Gi", labels: { "boxe.dev/profile": "notebook" },
-    ports: [8888], useIn: ["data"] }),
+    runAsUser: 1001, runAsGroup: 100, samplePorts: [8888], useIn: ["data"] }),
   cls({ name: "net-lab", image: "boxe/sandbox-base:dev", allowedImages: ["ghcr.io/acme/", "docker.io/library/alpine"], cpu: "1", memory: "1Gi",
     level: "Root", addCapabilities: ["NET_ADMIN", "NET_RAW"], accepted: "False",
     acceptedMessage: "runtimeClassName kata-fc is not one of the install's sandboxRuntimeClasses (kata-qemu)", runtimeClassName: "kata-fc", useIn: ["research"] }),
@@ -135,7 +136,7 @@ function makeSandboxes(): MockSandbox[] {
     const t = TEMPLATES.find((x) => x.namespace === ns && x.name === kind);
     const profile = c ? c.labels["boxe.dev/profile"] || "" : t!.profile;
     out.push({ namespace: ns, name, ...(c ? { class: kind } : { template: kind }), profile, state, detail, creator, createdAt: new Date(Date.now() - ageMin * 60000).toISOString(), requests: req, blocked,
-      node: "sbx-" + (1 + ((R() * 3) | 0)), pod: kind + "-" + r5(), podUID: uuid(), sandboxName: kind + "-" + r5(), ports: (c ? c.ports : t!.ports).slice(), uid: uuid() });
+      node: "sbx-" + (1 + ((R() * 3) | 0)), pod: kind + "-" + r5(), podUID: uuid(), sandboxName: kind + "-" + r5(), ports: (c ? c.samplePorts || [] : t!.ports).slice(), uid: uuid() });
   };
   add("research", "agent", "review-bot", ME, 134, "Running", 212, 4);
   add("research", "agent", "coding-agent-3", "jon.park", 38, "Running", 96, 2);

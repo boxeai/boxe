@@ -12,8 +12,8 @@
 //   - its claim is boxe-controller's, owned by it, with the same stamp;
 //   - a user without boxe Sandbox create gets nothing;
 //   - a name of more than 63 characters is refused, and the spec has no
-//     field for labels, annotations, a policy, a template, ports or
-//     security;
+//     field for labels, annotations, a policy, a template or security,
+//     and its ports are TCP port numbers (Q216);
 //   - the claim names the rendered empty pool boxe-<uid>, and the template
 //     and pool are the Sandbox's (P8.4);
 //   - an ordinary user's claim naming another creator is refused, even with
@@ -221,12 +221,22 @@ func TestBoxeSandbox(t *testing.T) {
 			t.Fatalf("a 64-character name: %v %s", err, out)
 		}
 		for _, field := range []string{"labels: {boxe.dev/profile: admin}", "annotations: {boxe.dev/creator: bob}", "policy: admin", "sandboxSelector: {}",
-			"template: bx-tmpl", "ports: [22]", "security: {level: Privileged}"} {
+			"template: bx-tmpl", "security: {level: Privileged}"} {
 			y := strings.Replace(bxBox("bx-spec", "-"), "spec: {className: bx-e2e}", "spec: {className: bx-e2e, "+field+"}", 1)
 			out, err := bxAs(bxAlice, y, "create", "--validate=strict", "-f", "-")
 			if err == nil || !strings.Contains(out, "unknown field") {
 				t.Fatalf("spec field %s: %v %s", field, err, out)
 			}
+		}
+		// Q216: ports are the Sandbox's own, TCP port numbers only: no
+		// hostPort or anything else a container port could carry.
+		y := strings.Replace(bxBox("bx-spec", "-"), "spec: {className: bx-e2e}", "spec: {className: bx-e2e, ports: [{containerPort: 22, hostPort: 22}]}", 1)
+		if out, err := bxAs(bxAlice, y, "create", "--dry-run=server", "--validate=strict", "-f", "-"); err == nil || !strings.Contains(out, "spec.ports[0]") {
+			t.Fatalf("a ports object: %v %s", err, out)
+		}
+		y = strings.Replace(bxBox("bx-spec", "-"), "spec: {className: bx-e2e}", "spec: {className: bx-e2e, ports: [22, 8080]}", 1)
+		if out, err := bxAs(bxAlice, y, "create", "--dry-run=server", "--validate=strict", "-f", "-"); err != nil {
+			t.Fatalf("ports [22, 8080] refused: %v %s", err, out)
 		}
 	})
 

@@ -100,8 +100,7 @@ func sandboxObj() *unstructured.Unstructured {
 
 func coding() map[string]string { return map[string]string{"boxe.dev/profile": "coding"} }
 
-// classObj is SandboxClass name: label boxe.dev/profile: profile, port
-// 8080, image python:3.13-alpine or anything under ghcr.io/acme/, 1 CPU and
+// classObj is SandboxClass name: label boxe.dev/profile: profile, image python:3.13-alpine or anything under ghcr.io/acme/, 1 CPU and
 // 256Mi by default and at most 1Gi, env MODE fixed; Accepted.
 func classObj(name, profile string) *unstructured.Unstructured {
 	q := v1alpha1.Quantity("1Gi")
@@ -110,7 +109,6 @@ func classObj(name, profile string) *unstructured.Unstructured {
 			Image:     v1alpha1.ClassImage{Default: "python:3.13-alpine", Allowed: []v1alpha1.ImagePattern{"ghcr.io/acme/"}},
 			Resources: v1alpha1.ClassResources{Default: v1alpha1.Resources{CPU: "1", Memory: "256Mi"}, Max: &v1alpha1.ResourcesMax{Memory: &q}},
 			Labels:    map[string]v1alpha1.LabelValue{"boxe.dev/profile": v1alpha1.LabelValue(profile)},
-			Ports:     []v1alpha1.Port{8080},
 			Env:       []v1alpha1.EnvVar{{Name: "MODE", Value: "agent"}}},
 		Status: v1alpha1.SandboxClassStatus{ObservedGeneration: 1, Conditions: []metav1.Condition{{Type: v1alpha1.ConditionAccepted,
 			Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonAccepted, ObservedGeneration: 1, LastTransitionTime: metav1.NewTime(testNow)}}}}

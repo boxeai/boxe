@@ -53,7 +53,6 @@ spec:
   image: {default: "python:3.13-alpine"}
   resources: {default: {cpu: 250m, memory: 128Mi}}
   labels: {boxe.dev/profile: ips-e2e}
-  ports: [8080]
   placement:
     nodeSelector: {boxe.dev/ips-e2e-never: "true"}
 ---

@@ -55,7 +55,18 @@ spec:
   image: {default: "python:3.13-alpine", allowed: ["*"]}
   resources: {default: {cpu: 500m, memory: 256Mi}, max: {memory: 512Mi}}
   labels: {boxe.dev/profile: sc-e2e}
-  ports: [8080]
+---
+# Q215: a NonRoot class with its own UID and GID; the disk is owned by the
+# GID (fsGroup).
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: sc-uid}
+spec:
+  runtimeClassName: kata-qemu
+  image: {default: "python:3.13-alpine"}
+  resources: {default: {cpu: 250m, memory: 256Mi}}
+  security: {runAsUser: 4242, runAsGroup: 4343}
+  disk: {mountPath: /work, size: 64Mi}
 ---
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: SandboxClass

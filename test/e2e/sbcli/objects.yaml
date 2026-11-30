@@ -48,7 +48,6 @@ spec:
   image: {default: "python:3.13-alpine"}
   resources: {default: {cpu: 500m, memory: 256Mi}}
   labels: {boxe.dev/profile: sbc-e2e}
-  ports: [8080]
 ---
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy

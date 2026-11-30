@@ -17,8 +17,10 @@
 //     (P8.4);
 //
 //   - a Sandbox created through the console from that class is a boxe
-//     Sandbox (P8.1, as boxectl sandbox create writes) naming the class,
-//     and becomes bound with its certificate issued;
+//     Sandbox (P8.1, as boxectl sandbox create writes) naming the class
+//     and declaring its own port 8080 (Q216), and becomes bound with its
+//     certificate issued; the pod declares that port, and the Ingress
+//     check counts it as declared, and not 9090;
 //
 //   - an EgressPolicy applied through the console allows GET /allowed on
 //     the origin and not GET /blocked;
@@ -245,7 +247,7 @@ func TestConsole(t *testing.T) {
 
 	// The Sandbox, through the console, until bound with its certificate.
 	// The python image's CMD exits at once, so the Sandbox sleeps instead.
-	c.must("POST", "/api/sandboxes", map[string]any{"namespace": conNS, "name": conClaim, "className": conClass, "args": []string{"sleep", "infinity"}}, 201)
+	c.must("POST", "/api/sandboxes", map[string]any{"namespace": conNS, "name": conClaim, "className": conClass, "ports": []int{8080}, "args": []string{"sleep", "infinity"}}, 201)
 	var sb struct {
 		Kind        string `json:"kind"`
 		Class       string `json:"class"`
@@ -269,6 +271,22 @@ func TestConsole(t *testing.T) {
 	}
 	if out := sbcAdmin(t, "", "-n", conNS, "get", "sandboxes.boxe.samueltorres.github.io/"+conClaim, "-o", "jsonpath={.spec}"); !strings.Contains(out, `"className":"`+conClass+`"`) || strings.Contains(out, "template") {
 		t.Errorf("the boxe Sandbox's spec: %s", out)
+	}
+	if out := sbcAdmin(t, "", "-n", conNS, "get", "pod", sb.Pod, "-o", "jsonpath={.spec.containers[0].ports[*].containerPort}"); strings.TrimSpace(out) != "8080" {
+		t.Errorf("the pod declares ports %q, want the Sandbox's 8080", out)
+	}
+	for _, c2 := range []struct {
+		port int
+		want bool
+	}{{8080, false}, {9090, true}} {
+		out := c.must("POST", "/api/ingresspolicies/check", map[string]any{"object": map[string]any{
+			"metadata": map[string]any{"name": "con-in", "namespace": conNS},
+			"spec": map[string]any{"sandboxSelector": map[string]any{"matchLabels": map[string]any{"boxe.dev/class": conClass}},
+				"rules": []any{map[string]any{"ports": []int{c2.port}, "from": []any{map[string]any{"creator": map[string]any{}}}}}},
+		}}, 200)
+		if got := strings.Contains(string(out), "port-not-declared"); got != c2.want {
+			t.Errorf("Ingress check of port %d: port-not-declared %v, want %v: %s", c2.port, got, c2.want, out)
+		}
 	}
 	if len(sb.EgressPolicies) != 1 || sb.EgressPolicies[0].Name != "con" || sb.EgressPolicies[0].Accepted != "True" {
 		t.Errorf("selecting policies: %+v", sb.EgressPolicies)

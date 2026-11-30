@@ -14,10 +14,11 @@ import (
 // copied from this object (D105, D120). Deleting the Sandbox deletes all
 // three.
 //
-// Nothing in the spec sets labels, annotations, ports, security or a
-// policy: the class alone decides which policies can select the Sandbox
-// (its labels and boxe.dev/class). The spec may choose an image, command,
-// args, env and size, each inside the class's bounds (D115); a Sandbox
+// Nothing in the spec sets labels, annotations, security or a policy: the
+// class alone decides which policies can select the Sandbox (its labels and
+// boxe.dev/class). The spec may choose an image, command, args, env and
+// size, each inside the class's bounds (D115), and the TCP ports it
+// declares (Q216); a Sandbox
 // outside them gets no backend objects and condition Claimed False with the
 // reason. The name is the identity name (the last segment of the SPIFFE ID
 // and the first label of every ingress hostname), so it is a DNS label of
@@ -54,7 +55,8 @@ type Sandbox struct {
 //
 // D107, D118: v1alpha1 has no lifetime fields. Every field's absence must
 // allow less (ADR 0008): an absent image or size is the class's default,
-// and an absent command, args or env is the image's own and the class's.
+// an absent command, args or env is the image's own and the class's, and
+// absent ports are none.
 //
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="a Sandbox's spec cannot be changed; delete it and create another"
 type SandboxSpec struct {
@@ -97,6 +99,13 @@ type SandboxSpec struct {
 	// sets no max), else the Sandbox is refused (ResourcesNotAllowed).
 	// +optional
 	Resources *ResourcesMax `json:"resources,omitempty"`
+	// Ports are the TCP ports the Sandbox's pod declares (Q216). Ingress
+	// delivers only to a declared port (D26), and an IngressPolicy still
+	// decides who may reach it; absent, no port can be reached.
+	// +optional
+	// +kubebuilder:validation:MaxItems=16
+	// +listType=set
+	Ports []Port `json:"ports,omitempty"`
 }
 
 // SandboxPhase summarises the Sandbox's state for people. Read the
@@ -132,6 +141,7 @@ const (
 	ReasonImageNotAllowed     = "ImageNotAllowed"
 	ReasonResourcesNotAllowed = "ResourcesNotAllowed"
 	ReasonEnvNotAllowed       = "EnvNotAllowed"
+	ReasonPortsNotAllowed     = "PortsNotAllowed"
 	ReasonBackendNotOwned     = "BackendNotOwned"
 	ReasonBackendRefused      = "BackendRefused"
 	ReasonClaimNotOwned       = "ClaimNotOwned"
