@@ -447,22 +447,57 @@ func fmNodes(t *testing.T) []string {
 // block drops packets to the kubernetes Service on node: from the given pod
 // addresses (prerouting, before kube-proxy's DNAT), or every locally sent
 // one when ips is empty (boxe-node, host network). It returns when the
-// block was made and a function that lifts it.
+// block was made and a function that lifts it. The lift's time is taken
+// just before the rule is deleted: from then on the part may be back, so a
+// window that must fail closed ends there, and recovery is timed from it.
 func (s *fmSuite) block(t *testing.T, node string, ips []string) (time.Time, func() (time.Time, string)) {
+	t.Helper()
+	return s.blockRules(t, node, ips, false)
+}
+
+// blockBoth is block for pod addresses, in both directions: the pods'
+// packets to the API Service, and the API server's packets to the pods
+// (output, by the API endpoint's port; the API server is host network on
+// node). With one direction dropped the API server's watch events still
+// reach the pods (only their acknowledgements are lost), so their caches
+// stay current until the HTTP/2 health check ends the watch; with both,
+// nothing new reaches them and they decide on their last view.
+func (s *fmSuite) blockBoth(t *testing.T, node string, ips []string) (time.Time, func() (time.Time, string)) {
+	t.Helper()
+	return s.blockRules(t, node, ips, true)
+}
+
+func (s *fmSuite) blockRules(t *testing.T, node string, ips []string, both bool) (time.Time, func() (time.Time, string)) {
 	t.Helper()
 	hook, match := "output", fmt.Sprintf("ip daddr %s tcp dport 443", s.apiIP)
 	if len(ips) > 0 {
 		hook, match = "prerouting", fmt.Sprintf("ip saddr { %s } ip daddr %s tcp dport 443", strings.Join(ips, ", "), s.apiIP)
 	}
 	rule := match + " counter drop"
-	s.mustOnNode(t, node, fmt.Sprintf("nft add table ip %[1]s && nft add chain ip %[1]s c '{ type filter hook %[2]s priority -300; policy accept; }' && nft add rule ip %[1]s c %[3]s",
-		fmTable, hook, rule))
+	script := fmt.Sprintf("nft add table ip %[1]s && nft add chain ip %[1]s c '{ type filter hook %[2]s priority -300; policy accept; }' && nft add rule ip %[1]s c %[3]s",
+		fmTable, hook, rule)
+	if both {
+		if len(ips) == 0 {
+			t.Fatal("blockBoth needs pod addresses")
+		}
+		ports := strings.Fields(dlKubectl(t, "-n", "default", "get", "endpointslice", "-l", "kubernetes.io/service-name=kubernetes",
+			"-o", "jsonpath={.items[*].ports[*].port}"))
+		if len(ports) == 0 {
+			t.Fatal("no API endpoint port")
+		}
+		back := fmt.Sprintf("ip daddr { %s } tcp sport { %s } counter drop", strings.Join(ips, ", "), strings.Join(ports, ", "))
+		script += fmt.Sprintf(" && nft add chain ip %[1]s back '{ type filter hook output priority -300; policy accept; }' && nft add rule ip %[1]s back %[2]s", fmTable, back)
+		rule += "; and " + back
+	}
+	s.mustOnNode(t, node, script)
 	at := time.Now()
 	t.Logf("API blocked on %s for %v: %s", node, ips, rule)
 	lift := func() (time.Time, string) {
-		counter, _ := s.onNode(node, "nft list table ip "+fmTable+" | grep -o 'packets [0-9]* bytes [0-9]*'")
+		counter, _ := s.onNode(node, "nft list table ip "+fmTable+" | grep -o 'packets [0-9]* bytes [0-9]*' | paste -sd' ' -")
+		lifting := time.Now()
 		s.mustOnNode(t, node, "nft delete table ip "+fmTable)
-		return time.Now(), strings.TrimSpace(counter)
+		t.Logf("API block on %s lifted (the delete took %.2f s)", node, time.Since(lifting).Seconds())
+		return lifting, strings.TrimSpace(counter)
 	}
 	return at, lift
 }
@@ -654,7 +689,7 @@ k apply -f -`, dlCtx, fmNS, fmRand()))
 	t.Run("api-unreachable", func(t *testing.T) { s.needEffects(t); s.apiUnreachable(t, podUID) })
 	t.Run("policy-host-added-keeps-held-streams", func(t *testing.T) { s.policyAdded(t) })
 	t.Run("policy-deleted-with-open-connections", func(t *testing.T) { s.policyDeleted(t, podUID) })
-	t.Run("policy-narrowed-window-through-a-stale-gateway", func(t *testing.T) { s.narrowWindow(t) })
+	t.Run("policy-narrowed-window-through-a-stale-gateway", func(t *testing.T) { s.narrowWindow(t, podUID) })
 	t.Run("D67-flood-at-the-ingress-listener", func(t *testing.T) { s.needEffects(t); s.d67(t) })
 	t.Run("node-reboot", func(t *testing.T) { s.reboot(t, podUID) })
 }
