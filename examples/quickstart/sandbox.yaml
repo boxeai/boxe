@@ -1,46 +1,44 @@
-# The quickstart's Team namespace, a SandboxTemplate with curl, and a warm
-# pool of one (docs/get-started/quickstart.md). The EgressPolicy that selects
-# these Sandboxes is egress-policy.yaml.
+# The quickstart's Team namespace, a SandboxClass with curl, and the grant
+# that lets the namespace use it (docs/get-started/quickstart.md). The
+# EgressPolicy that selects these Sandboxes is egress-policy.yaml.
 #
 #   kubectl --context kind-boxe apply -f examples/quickstart/
+#   boxectl sandbox create demo --class quickstart -n quickstart -- sleep infinity
 apiVersion: v1
 kind: Namespace
 metadata: {name: quickstart}
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: curl, namespace: quickstart}
+# A platform admin's object, cluster-scoped. boxe renders the pod: Kata
+# (kata-qemu), no service account token, UID 1000 with no capabilities
+# (level NonRoot, security left out), and the Egress Gateway's MITM root
+# joined with the public roots at /etc/boxe/trust/ca-bundle.pem, which
+# CURL_CA_BUNDLE and the other trust variables name, so curl trusts the
+# intercepted leg with no flag. Every pod gets the label
+# boxe.dev/class: quickstart, which egress-policy.yaml selects.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: quickstart}
 spec:
-  # boxe confines the Guest on the node; agent-sandbox's NetworkPolicy would
-  # only get in the way of the Tunnel and DNS relay.
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata:
-      # The label the EgressPolicy below selects on. Only the template sets it.
-      labels: {boxe.dev/profile: quickstart}
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      nodeSelector: {boxe.dev/sandbox-node: "true"}
-      tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists, effect: NoSchedule}
-      containers:
-      - name: main
-        image: curlimages/curl:8.17.0
-        command: [sleep, infinity]
-        # Kata sizes the VM from the memory limit; it must always be set.
-        resources: {limits: {memory: 512Mi}}
-        volumeMounts: [{name: trust, mountPath: /trust, readOnly: true}]
-      volumes:
-      # The Egress Gateway's MITM root, so curl trusts the intercepted leg.
-      - name: trust
-        projected:
-          sources:
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+  runtimeClassName: kata-qemu
+  image:
+    default: curlimages/curl:8.17.0
+    allowed: ["*"]
+  # Kata sizes the VM from the memory limit.
+  resources:
+    default: {cpu: 500m, memory: 512Mi}
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: curl, namespace: quickstart}
-spec:
-  replicas: 1
-  sandboxTemplateRef: {name: curl}
+# Members of quickstart may make Sandboxes of class quickstart (D113).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: use-quickstart, namespace: quickstart}
+rules:
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [sandboxclasses]
+  resourceNames: [quickstart]
+  verbs: [use]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: use-quickstart, namespace: quickstart}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: use-quickstart}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}]

@@ -15,3 +15,8 @@ var EgressPolicies []byte
 //
 //go:embed boxe.samueltorres.github.io_sandboxes.yaml
 var Sandboxes []byte
+
+// SandboxClasses is the SandboxClass CustomResourceDefinition manifest (P8.4).
+//
+//go:embed boxe.samueltorres.github.io_sandboxclasses.yaml
+var SandboxClasses []byte

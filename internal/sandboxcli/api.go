@@ -7,7 +7,6 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
@@ -51,35 +50,6 @@ func (c *Clients) Get(ctx context.Context, ns, name string, st Site, now time.Ti
 		return Summary{}, &APIError{Err: err, Message: claimErr(err, ns, name).Error()}
 	}
 	return Summarize(o, st, now), nil
-}
-
-// CreateSandbox writes a boxe Sandbox for template as the user, as boxectl
-// sandbox create does, and returns the warm pool the template resolves to.
-// It does not wait for the Sandbox. Errors are written for a person.
-func (c *Clients) CreateSandbox(ctx context.Context, ns, name, template string) (string, error) {
-	return c.createSandbox(ctx, ns, name, template)
-}
-
-func (c *Clients) createSandbox(ctx context.Context, ns, name, template string) (string, error) {
-	// The same check boxe-controller makes before it claims, so a typo
-	// fails here, with the reason, rather than as a Failed status.
-	pool, err := resolvePool(ctx, c, ns, template)
-	if err != nil {
-		return "", err
-	}
-	// P8.1: a boxe Sandbox, never a claim. Only the template is set: no
-	// labels, annotations (the creator stamp is the API server's) or pod
-	// metadata, and the spec has no field for them.
-	sb := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": BoxeSandboxGVR.GroupVersion().String(),
-		"kind":       KindBoxeSandbox,
-		"metadata":   map[string]any{"name": name, "namespace": ns},
-		"spec":       map[string]any{"template": template},
-	}}
-	if _, err := c.Dynamic.Resource(BoxeSandboxGVR).Namespace(ns).Create(ctx, sb, metav1.CreateOptions{FieldManager: "boxectl"}); err != nil {
-		return "", &APIError{Err: err, Message: refused(err, ns, name).Error()}
-	}
-	return pool, nil
 }
 
 // DeleteSandbox deletes the boxe Sandbox of that name, or else a SandboxClaim

@@ -3,7 +3,8 @@
 // own kubeconfig.
 //
 // create writes a boxe Sandbox (sandboxes.boxe.samueltorres.github.io), as
-// the user, naming a SandboxTemplate, and waits until boxe-controller reports
+// the user, naming a SandboxClass and, inside its bounds, an image, env,
+// command and size (P8.4, D115), and waits until boxe-controller reports
 // it wired: its claim bound to a pod with an identity, and a Sandbox
 // Certificate recorded by boxe-node (internal/certrecord). get, list and
 // create print the same summary: the SPIFFE ID, the Egress and Ingress
@@ -13,8 +14,8 @@
 // supported) boxectl computes it from the cluster's objects. Either way it
 // reports; the gateways and the node still enforce on their own.
 //
-// Nothing here sets labels or a policy: a Sandbox names a template, and the
-// template (an admin's or team lead's object) decides the labels policies
+// Nothing here sets labels, ports, security or a policy: a Sandbox names a
+// class, and the class (an admin's object) decides the labels policies
 // select on. Nothing here impersonates: the creator stamp and the audit log
 // name the person running boxectl.
 package sandboxcli
@@ -56,27 +57,32 @@ const (
 const Usage = `boxectl sandbox creates and inspects Sandboxes on your own kubeconfig.
 
 Usage:
-  boxectl sandbox create    <name> --template <template> [-n <namespace>] [--no-wait] [--timeout <duration>]
+  boxectl sandbox create    <name> --class <class> [--image <ref>] [--env NAME=VALUE]... [--cpu <q>] [--memory <q>]
+                            [--entrypoint <cmd>] [-n <namespace>] [--no-wait] [--timeout <duration>] [-- args...]
   boxectl sandbox get       <name> [-n <namespace>]
   boxectl sandbox list      [-n <namespace>]
   boxectl sandbox delete    <name> [-n <namespace>] [--no-wait] [--timeout <duration>]
   boxectl sandbox shell     <name> [-n <namespace>] [-c <container>]
   boxectl sandbox exec      <name> [-n <namespace>] [-c <container>] [-i] [-t] -- <command> [args...]
-  boxectl sandbox templates [-n <namespace>]
+  boxectl sandbox classes   [-n <namespace>]
 
 Every command takes --kubeconfig, --context and -n (client-go's usual rules
 otherwise: $KUBECONFIG, ~/.kube/config, the context's namespace). create,
-get, list and templates take -o text|json and --ingress-domain.
+get, list and classes take -o text|json and --ingress-domain.
 
 The trust domain and the ingress domain come from the install's published
 settings (ConfigMap boxe-system/boxe-install, readable by any authenticated
 user); --ingress-domain overrides the ingress domain.
 
-create writes a boxe Sandbox (sandboxes.boxe.samueltorres.github.io), which
-boxe-controller turns into a SandboxClaim. get, list, delete, shell and exec
-also take the name of a SandboxClaim written directly.
+create writes a boxe Sandbox (sandboxes.boxe.samueltorres.github.io) of a
+SandboxClass, which boxe-controller renders and turns into a SandboxClaim.
+classes lists the classes you may use in the namespace (RBAC verb use) and
+the policies each would get. get, list, delete, shell and exec also take the
+name of a SandboxClaim written directly.
 
-A Sandbox's labels and policies come from its template; no flag sets them.
+A Sandbox's labels, ports, security level and policies come from its class;
+no flag sets them. --image, --env, --cpu and --memory must stay inside the
+class's bounds, and the arguments after -- replace the image's CMD.
 
 Exit codes: 0 done; 1 the command failed (not found, refused, timed out),
 or exec's command exited non-zero (its own code); 2 bad usage.
@@ -142,8 +148,8 @@ func Run(args []string, env Env) int {
 		err = runShell(rest, env)
 	case "exec":
 		err = runExec(rest, env)
-	case "templates":
-		err = runTemplates(rest, env)
+	case "classes":
+		err = runClasses(rest, env)
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(env.Stdout, Usage)
 		return ExitOK

@@ -42,6 +42,7 @@ import (
 	"github.com/samueltorres/boxe/internal/installsettings"
 	"github.com/samueltorres/boxe/internal/nodeagent"
 	"github.com/samueltorres/boxe/internal/podnet"
+	"github.com/samueltorres/boxe/internal/runtimecheck"
 	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
 	"github.com/samueltorres/boxe/internal/version"
@@ -248,6 +249,10 @@ func run(o options, log *slog.Logger) error {
 			NodeName: o.nodeName, TrustDomain: o.trustDomain,
 			ExemptNamespaces: splitList(o.exemptNamespaces), NodeInterfaces: splitList(o.nodeInterfaces),
 			SandboxRuntimeClasses: runtimeClasses,
+			// P8.4: a privileged Sandbox pod is registered only when the
+			// CRI runtime's handler for its RuntimeClass sets
+			// privileged_without_host_devices.
+			PrivilegedSafe: (&runtimecheck.Checker{CRI: cri, Kube: cs, TTL: time.Minute}).Safe,
 		},
 		Table:     table,
 		Taint:     &nodeagent.NodeTaint{Client: cs, Node: o.nodeName},

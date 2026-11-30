@@ -30,7 +30,7 @@ type Controller struct {
 // Ready reports whether the informers have synced.
 func (c *Controller) Ready() error {
 	if !c.synced.Load() {
-		return errors.New("the boxe Sandbox and SandboxClaim watches have not synced")
+		return errors.New("the boxe Sandbox, SandboxClaim and SandboxClass watches have not synced")
 	}
 	return nil
 }
@@ -45,6 +45,21 @@ func (c *Controller) Run(ctx context.Context) {
 	f := dynamicinformer.NewDynamicSharedInformerFactory(c.R.Dynamic, 10*time.Minute)
 	boxes := f.ForResource(sandboxcli.BoxeSandboxGVR).Informer()
 	claims := f.ForResource(sandboxbinding.ClaimGVR).Informer()
+	classes := f.ForResource(ClassGVR).Informer()
+	cq := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
+	go func() {
+		<-ctx.Done()
+		cq.ShutDown()
+	}()
+	enqueueClass := func(obj any) {
+		if d, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+			obj = d.Obj
+		}
+		if m, err := metaOf(obj); err == nil {
+			cq.Add(m.GetName())
+		}
+	}
+	_, _ = classes.AddEventHandler(cache.ResourceEventHandlerFuncs{AddFunc: enqueueClass, UpdateFunc: func(_, n any) { enqueueClass(n) }})
 	enqueue := func(obj any) {
 		if d, ok := obj.(cache.DeletedFinalStateUnknown); ok {
 			obj = d.Obj
@@ -59,10 +74,14 @@ func (c *Controller) Run(ctx context.Context) {
 	// unowned claim going away lets the Sandbox claim.
 	_, _ = claims.AddEventHandler(h)
 	f.Start(ctx.Done())
-	if !cache.WaitForCacheSync(ctx.Done(), boxes.HasSynced, claims.HasSynced) {
+	if !cache.WaitForCacheSync(ctx.Done(), boxes.HasSynced, claims.HasSynced, classes.HasSynced) {
 		return
 	}
 	c.synced.Store(true)
+	go func() {
+		for c.workClass(ctx, cq) {
+		}
+	}()
 	workers := max(c.Workers, 1)
 	for range workers {
 		go func() {
@@ -91,6 +110,27 @@ func (c *Controller) work(ctx context.Context, q workqueue.TypedRateLimitingInte
 	if after > 0 {
 		q.AddAfter(key, after)
 	}
+	return true
+}
+
+// workClass writes one SandboxClass's Accepted condition. A class is
+// looked at again every resync, so a change to the install's settings
+// reaches its condition after a restart.
+func (c *Controller) workClass(ctx context.Context, q workqueue.TypedRateLimitingInterface[string]) bool {
+	name, quit := q.Get()
+	if quit {
+		return false
+	}
+	defer q.Done(name)
+	rctx, cancel := context.WithTimeout(ctx, time.Minute)
+	err := c.R.ReconcileClass(rctx, name)
+	cancel()
+	if err != nil {
+		c.R.Log.Warn("SandboxClass status not written", "class", name, "err", err)
+		q.AddRateLimited(name)
+		return true
+	}
+	q.Forget(name)
 	return true
 }
 

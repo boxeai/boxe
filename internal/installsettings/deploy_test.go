@@ -86,7 +86,7 @@ func TestPublishedSettings(t *testing.T) {
 	if cm.Immutable == nil || !*cm.Immutable {
 		t.Error("the ConfigMap is not immutable: an edit would reach only the pods that restart")
 	}
-	if s.TrustDomain != "boxe.local" || s.IngressDomain != policy.DefaultIngressDomain || s.IngressAudience != policy.DefaultIngressAudience || s.SandboxRuntimeClasses != "kata-qemu" {
+	if s.TrustDomain != "boxe.local" || s.IngressDomain != policy.DefaultIngressDomain || s.IngressAudience != policy.DefaultIngressAudience || s.SandboxRuntimeClasses != "kata-qemu" || s.SandboxInitImage != "boxe/sandbox-base:dev" {
 		t.Errorf("settings %+v, want this build's defaults", s)
 	}
 	// The registry holds the bundled providers, each pinned to its own
@@ -166,6 +166,9 @@ var settingFlags = map[string]string{
 	"sandbox-runtime-classes": EnvSandboxRuntimeClasses,
 	// P5.9: the provider registry, read by the gateway.
 	"credential-providers": EnvCredentialProviders,
+	// P8.4: the trust init image and the RuntimeClasses, read by the
+	// Sandbox renderer in boxe-controller.
+	"sandbox-init-image": EnvSandboxInitImage,
 }
 
 var flagRE = regexp.MustCompile(`^--?([a-z-]+)=(.*)$`)
@@ -174,7 +177,7 @@ var flagRE = regexp.MustCompile(`^--?([a-z-]+)=(.*)$`)
 // when it takes none), the setting flags its process reads. A component
 // left to a flag's default would not follow the ConfigMap.
 var required = map[string][]string{
-	"boxe/boxe-controller:dev run":        {"trust-domain", "ingress-domain", "ingress-audience"},
+	"boxe/boxe-controller:dev run":        {"trust-domain", "ingress-domain", "ingress-audience", "sandbox-runtime-classes", "sandbox-init-image"},
 	"boxe/boxe-extproc:dev run":           {"trust-domain", "ingress-domain", "ingress-audience", "credential-providers"},
 	"boxe/boxe-certminter:dev run":        {"trust-domain"},
 	"boxe/boxe-credprovider-aws:dev run":  {"trust-domain"},

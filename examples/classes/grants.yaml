@@ -1,0 +1,23 @@
+# Who may make Sandboxes of which class, per Team namespace (D113): the verb
+# use on sandboxclasses, by resource name, in the namespace. The admission
+# policy boxe-sandbox-class-use asks the authorizer at create, as the user,
+# with their live groups. No grant, no Sandbox. A ClusterRoleBinding to a
+# ClusterRole like these grants the class in every namespace; a rule with no
+# resourceNames grants every class.
+#
+# Team agents may use agent and docker; its members are the group
+# team-agents (bind users the same way with kind: User).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: sandbox-classes, namespace: agents}
+rules:
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [sandboxclasses]
+  resourceNames: [agent, docker]
+  verbs: [use]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: sandbox-classes, namespace: agents}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sandbox-classes}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: team-agents}]

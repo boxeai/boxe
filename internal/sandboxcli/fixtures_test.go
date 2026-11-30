@@ -100,6 +100,30 @@ func sandboxObj() *unstructured.Unstructured {
 
 func coding() map[string]string { return map[string]string{"boxe.dev/profile": "coding"} }
 
+// classObj is SandboxClass name: label boxe.dev/profile: profile, port
+// 8080, image python:3.13-alpine or anything under ghcr.io/acme/, 1 CPU and
+// 256Mi by default and at most 1Gi, env MODE fixed; Accepted.
+func classObj(name, profile string) *unstructured.Unstructured {
+	q := v1alpha1.Quantity("1Gi")
+	c := &v1alpha1.SandboxClass{ObjectMeta: metav1.ObjectMeta{Name: name, Generation: 1},
+		Spec: v1alpha1.SandboxClassSpec{RuntimeClassName: "kata-qemu",
+			Image:     v1alpha1.ClassImage{Default: "python:3.13-alpine", Allowed: []v1alpha1.ImagePattern{"ghcr.io/acme/"}},
+			Resources: v1alpha1.ClassResources{Default: v1alpha1.Resources{CPU: "1", Memory: "256Mi"}, Max: &v1alpha1.ResourcesMax{Memory: &q}},
+			Labels:    map[string]v1alpha1.LabelValue{"boxe.dev/profile": v1alpha1.LabelValue(profile)},
+			Ports:     []v1alpha1.Port{8080},
+			Env:       []v1alpha1.EnvVar{{Name: "MODE", Value: "agent"}}},
+		Status: v1alpha1.SandboxClassStatus{ObservedGeneration: 1, Conditions: []metav1.Condition{{Type: v1alpha1.ConditionAccepted,
+			Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonAccepted, ObservedGeneration: 1, LastTransitionTime: metav1.NewTime(testNow)}}}}
+	m, err := runtime.DefaultUnstructuredConverter.ToUnstructured(c)
+	if err != nil {
+		panic(err)
+	}
+	u := &unstructured.Unstructured{Object: m}
+	u.SetAPIVersion(v1alpha1.GroupVersion.String())
+	u.SetKind("SandboxClass")
+	return u
+}
+
 // boundPodObj is the claim's pod in binding state Claimed.
 func boundPodObj(ports ...int32) *corev1.Pod {
 	yes := true
@@ -201,7 +225,7 @@ type worldOpts struct {
 
 func settingsCM(data map[string]string) *corev1.ConfigMap {
 	if data == nil {
-		data = map[string]string{"trustDomain": testTD, "ingressDomain": "sandboxes.internal", "ingressAudience": "boxe-ingress", "sandboxRuntimeClasses": "kata-qemu", "credentialProviders": "[]"}
+		data = map[string]string{"trustDomain": testTD, "ingressDomain": "sandboxes.internal", "ingressAudience": "boxe-ingress", "sandboxRuntimeClasses": "kata-qemu", "credentialProviders": "[]", "sandboxInitImage": "boxe/sandbox-base:dev"}
 	}
 	return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "boxe-system", Name: "boxe-install"}, Data: data}
 }
@@ -247,6 +271,7 @@ func standard(t *testing.T) worldOpts {
 		dyn: []runtime.Object{
 			templateObj("coding", coding(), 8080),
 			poolObj("coding", "coding"),
+			classObj("coding", "coding"),
 			claimObj(testClaim, claimUID, "coding"),
 			sandboxObj(),
 			toU(t, egressPol("coding", coding(), acceptedCond(metav1.ConditionTrue, v1alpha1.ReasonAccepted, "", 1)), v1alpha1.GroupVersion.String(), "EgressPolicy"),
@@ -315,7 +340,7 @@ func boxeObj(t *testing.T, st v1alpha1.SandboxStatus) *unstructured.Unstructured
 	t.Helper()
 	sb := &v1alpha1.Sandbox{ObjectMeta: metav1.ObjectMeta{Namespace: testNS, Name: testClaim, UID: "boxe-uid-1",
 		Annotations: map[string]string{annotationCreator: "alice"}},
-		Spec: v1alpha1.SandboxSpec{Template: "coding"}, Status: st}
+		Spec: v1alpha1.SandboxSpec{ClassName: "coding"}, Status: st}
 	return toU(t, sb, v1alpha1.GroupVersion.String(), "Sandbox")
 }
 

@@ -64,6 +64,11 @@ rules:
 - apiGroups: [events.k8s.io]
   resources: [events]
   verbs: [create]
+# P8.4: a privileged Sandbox pod's RuntimeClass names the CRI handler whose
+# privileged_without_host_devices boxe-node checks before registering it.
+- apiGroups: [node.k8s.io]
+  resources: [runtimeclasses]
+  verbs: [get]
 ---
 # Only boxe-node, on its own node, may write Events reported as
 # boxe.dev/boxe-node, and only create them: boxectl trusts such an Event as

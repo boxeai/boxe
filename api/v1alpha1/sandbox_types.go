@@ -6,15 +6,22 @@ import (
 )
 
 // Sandbox is a boxe Sandbox (ADR 0008, D100): one microVM with one
-// identity, made from a template an admin wrote. boxe-controller reconciles
-// it into an agent-sandbox SandboxClaim of the same name, owned by it and
-// created as boxe-controller with the creator stamp copied from this object
-// (D105); deleting the Sandbox deletes the claim.
+// identity, made from a SandboxClass an admin wrote (D112). boxe-controller
+// renders the class and the Sandbox's few choices into an agent-sandbox
+// SandboxTemplate and an empty SandboxWarmPool, both named
+// boxe-<Sandbox UID> and owned by it, then a SandboxClaim of the Sandbox's
+// name naming that pool, created as boxe-controller with the creator stamp
+// copied from this object (D105, D120). Deleting the Sandbox deletes all
+// three.
 //
-// Nothing in the spec sets labels, annotations or a policy: the template
-// alone decides which policies can select the Sandbox. The name is the
-// identity name (the last segment of the SPIFFE ID and the first label of
-// every ingress hostname), so it is a DNS label of at most 63 characters.
+// Nothing in the spec sets labels, annotations, ports, security or a
+// policy: the class alone decides which policies can select the Sandbox
+// (its labels and boxe.dev/class). The spec may choose an image, command,
+// args, env and size, each inside the class's bounds (D115); a Sandbox
+// outside them gets no backend objects and condition Claimed False with the
+// reason. The name is the identity name (the last segment of the SPIFFE ID
+// and the first label of every ingress hostname), so it is a DNS label of
+// at most 63 characters.
 //
 // The status reports what the claim, the agent-sandbox Sandbox, its pod,
 // the selecting policies and boxe-node's certificate record say. It never
@@ -28,7 +35,7 @@ import (
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,shortName=box,categories=boxe
 // +kubebuilder:validation:XValidation:rule="size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="a Sandbox name is its identity name: a DNS label (lower-case letters, digits and '-') of at most 63 characters"
-// +kubebuilder:printcolumn:name="Template",type=string,JSONPath=`.spec.template`
+// +kubebuilder:printcolumn:name="Class",type=string,JSONPath=`.spec.className`
 // +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 // +kubebuilder:printcolumn:name="SPIFFE ID",type=string,JSONPath=`.status.spiffeID`,priority=1
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
@@ -42,22 +49,54 @@ type Sandbox struct {
 	Status SandboxStatus `json:"status,omitempty"`
 }
 
-// SandboxSpec is what the Sandbox is made from. It is immutable: a
-// different template is a different Sandbox.
+// SandboxSpec is what the Sandbox is made from (D115). It is immutable
+// (D111, D116): a different class or image is a different Sandbox.
 //
-// D107: v1alpha1 has no lifetime fields. Every field's absence must allow
-// less (ADR 0008), and an absent expiry would mean "lives for ever".
+// D107, D118: v1alpha1 has no lifetime fields. Every field's absence must
+// allow less (ADR 0008): an absent image or size is the class's default,
+// and an absent command, args or env is the image's own and the class's.
 //
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="a Sandbox's spec cannot be changed; delete it and create another"
 type SandboxSpec struct {
-	// Template names the SandboxTemplate, in the Sandbox's namespace, the
-	// Sandbox is made from. It decides the Sandbox's labels, and so the
-	// policies that select it.
+	// ClassName names the SandboxClass the Sandbox is made from. The
+	// requester needs the verb use on that class in the Sandbox's
+	// namespace (D113).
 	// +required
 	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=253
-	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
-	Template string `json:"template"`
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	ClassName string `json:"className"`
+	// Image replaces the class's default image. It must equal the default
+	// or match the class's image.allowed, else the Sandbox is refused
+	// (ImageNotAllowed).
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=512
+	// +kubebuilder:validation:Pattern=`^[^\s]+$`
+	Image string `json:"image,omitempty"`
+	// Command replaces the image's ENTRYPOINT. Literal: no $(VAR)
+	// expansion.
+	// +optional
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	Command []CommandArg `json:"command,omitempty"`
+	// Args replaces the image's CMD. Literal: no $(VAR) expansion.
+	// +optional
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	Args []CommandArg `json:"args,omitempty"`
+	// Env adds variables to container main. A name the class or boxe
+	// already sets is refused (EnvNotAllowed): env only adds.
+	// +optional
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=map
+	// +listMapKey=name
+	Env []EnvVar `json:"env,omitempty"`
+	// Resources replaces the class's default size. Each value set must be
+	// above zero and at most the class's max (its default when the class
+	// sets no max), else the Sandbox is refused (ResourcesNotAllowed).
+	// +optional
+	Resources *ResourcesMax `json:"resources,omitempty"`
 }
 
 // SandboxPhase summarises the Sandbox's state for people. Read the
@@ -88,8 +127,13 @@ const (
 	ReasonClaimed             = "Claimed"
 	ReasonNoCreator           = "NoCreator"
 	ReasonSandboxUnreadable   = "SandboxUnreadable"
-	ReasonTemplateNotFound    = "TemplateNotFound"
-	ReasonTemplateUnclaimable = "TemplateUnclaimable"
+	ReasonClassNotFound       = "ClassNotFound"
+	ReasonClassNotAccepted    = "ClassNotAccepted"
+	ReasonImageNotAllowed     = "ImageNotAllowed"
+	ReasonResourcesNotAllowed = "ResourcesNotAllowed"
+	ReasonEnvNotAllowed       = "EnvNotAllowed"
+	ReasonBackendNotOwned     = "BackendNotOwned"
+	ReasonBackendRefused      = "BackendRefused"
 	ReasonClaimNotOwned       = "ClaimNotOwned"
 	ReasonCreatorMismatch     = "CreatorMismatch"
 	ReasonClaimRefused        = "ClaimRefused"
@@ -106,10 +150,16 @@ type SandboxStatus struct {
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 	// +optional
 	Phase SandboxPhase `json:"phase,omitempty"`
+	// Class is the SandboxClass as boxe-controller last read it to render
+	// the Sandbox's backend objects (D116). A later change to the class
+	// does not change a Sandbox already rendered.
+	// +optional
+	Class *SandboxClassRef `json:"class,omitempty"`
 	// Creator is the creator stamp (boxe.dev/creator) the claim carries.
 	// +optional
 	Creator string `json:"creator,omitempty"`
-	// WarmPool is the SandboxWarmPool the claim names.
+	// WarmPool is the SandboxWarmPool the claim names: boxe-<Sandbox UID>,
+	// rendered by boxe-controller, with no replicas.
 	// +optional
 	WarmPool string `json:"warmPool,omitempty"`
 	// ClaimUID is the UID of the SandboxClaim this Sandbox controls.
@@ -137,7 +187,7 @@ type SandboxStatus struct {
 	// +optional
 	Certificate *SandboxCertificate `json:"certificate,omitempty"`
 	// Labels are the boxe.dev/ labels policies select on: the pod's once
-	// bound, the template's before.
+	// bound, the rendered template's before.
 	// +optional
 	Labels map[string]string `json:"labels,omitempty"`
 	// EgressPolicies are the EgressPolicies that select the Sandbox.
@@ -161,6 +211,16 @@ type SandboxStatus struct {
 	// +listType=map
 	// +listMapKey=type
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// SandboxClassRef is one read of a SandboxClass.
+type SandboxClassRef struct {
+	// +required
+	Name string `json:"name"`
+	// +optional
+	UID string `json:"uid,omitempty"`
+	// +optional
+	Generation int64 `json:"generation,omitempty"`
 }
 
 // SandboxCertificate is what boxe-node recorded about the Sandbox

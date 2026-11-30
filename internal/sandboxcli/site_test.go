@@ -13,7 +13,7 @@ import (
 	"github.com/samueltorres/boxe/api/v1alpha1"
 )
 
-var otherInstall = map[string]string{"trustDomain": "example.org", "ingressDomain": "sb.example.org", "ingressAudience": "boxe-ingress", "sandboxRuntimeClasses": "kata-qemu", "credentialProviders": "[]"}
+var otherInstall = map[string]string{"trustDomain": "example.org", "ingressDomain": "sb.example.org", "ingressAudience": "boxe-ingress", "sandboxRuntimeClasses": "kata-qemu", "credentialProviders": "[]", "sandboxInitImage": "boxe/sandbox-base:dev"}
 
 // The SPIFFE ID and the hostnames come from the published settings, not
 // from defaults (P5.6).

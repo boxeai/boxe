@@ -91,12 +91,66 @@ func TestSandboxCRDNames(t *testing.T) {
 	}
 }
 
-// sandboxSpecFields is every field of the Sandbox's spec, with why its absence
-// allows less (ADR 0008's rule). A field added to the spec fails
-// TestSandboxSchemaNoWidening until it is listed here, with a reason, and is
-// required.
-var sandboxSpecFields = map[string]string{
-	"spec.template": "required: without a template there is no claim",
+// noWidenField is one schema field and why its absence allows less (ADR
+// 0008's rule).
+type noWidenField struct {
+	required bool
+	absent   string
+}
+
+// sandboxSpecFields is every field of the Sandbox's spec, with whether it is
+// required and, if not, what its absence means (D115). A field added to the
+// spec fails TestSandboxSchemaNoWidening until it is listed here.
+var sandboxSpecFields = map[string]noWidenField{
+	"spec.className":        {required: true},
+	"spec.image":            {absent: "the class's default image, which is inside every bound"},
+	"spec.command":          {absent: "the image's ENTRYPOINT: grants nothing (the Guest is hostile and already chooses what runs)"},
+	"spec.args":             {absent: "the image's CMD: grants nothing"},
+	"spec.env":              {absent: "the class's env and boxe's only: grants nothing"},
+	"spec.env[].name":       {required: true},
+	"spec.env[].value":      {absent: "the empty string"},
+	"spec.resources":        {absent: "the class's default size"},
+	"spec.resources.cpu":    {absent: "the class's default CPU"},
+	"spec.resources.memory": {absent: "the class's default memory"},
+}
+
+// walkSpec holds a schema to ADR 0008's rule: every field is listed in
+// fields, required exactly when listed so, with no default, no unknown
+// fields, no free-form map and nothing but plain typed fields; lists only
+// where listed.
+func walkSpec(t *testing.T, fields map[string]noWidenField, path string, s apiextensionsv1.JSONSchemaProps, seen *[]string) {
+	t.Helper()
+	if s.XPreserveUnknownFields != nil && *s.XPreserveUnknownFields {
+		t.Errorf("%s keeps unknown fields", path)
+	}
+	if s.AdditionalProperties != nil && path != "spec.labels" && path != "spec.placement.nodeSelector" {
+		t.Errorf("%s is a free-form map", path)
+	}
+	if s.XEmbeddedResource || s.XIntOrString || len(s.AnyOf) > 0 || len(s.OneOf) > 0 || len(s.AllOf) > 0 {
+		t.Errorf("%s is not a plain typed field", path)
+	}
+	if s.Default != nil {
+		t.Errorf("%s has a default", path)
+	}
+	if s.Items != nil && s.Items.Schema != nil {
+		walkSpec(t, fields, path+"[]", *s.Items.Schema, seen)
+	}
+	for name, p := range s.Properties {
+		fp := path + "." + name
+		*seen = append(*seen, fp)
+		f, ok := fields[fp]
+		if !ok {
+			t.Errorf("%s is not listed: say what its absence means, and that it allows less", fp)
+			continue
+		}
+		if req := slices.Contains(s.Required, name); req != f.required {
+			t.Errorf("%s: required %v, listed %v", fp, req, f.required)
+		}
+		if !f.required && f.absent == "" {
+			t.Errorf("%s is optional with no absent meaning", fp)
+		}
+		walkSpec(t, fields, fp, p, seen)
+	}
 }
 
 // TestSandboxSchemaNoWidening holds the whole Sandbox schema to ADR 0008's
@@ -104,9 +158,10 @@ var sandboxSpecFields = map[string]string{
 //
 //   - the top level is apiVersion, kind, metadata, spec and status, and spec
 //     is required;
-//   - every spec field is listed in sandboxSpecFields and required, and nothing in
-//     spec keeps unknown fields or takes free-form maps, so a spec cannot
-//     carry labels, annotations, a policy or anything that is not listed;
+//   - every spec field is listed in sandboxSpecFields, required as listed
+//     and, if optional, with its absent meaning; nothing in spec keeps
+//     unknown fields or takes free-form maps, so a spec cannot carry labels,
+//     annotations, ports, security, a policy or anything that is not listed;
 //   - status is a subresource, so the writer of a Sandbox cannot set it, and
 //     it is reporting only: nothing in boxe enforces on it (the gateways and
 //     boxe-node never read the boxe Sandbox at all).
@@ -131,54 +186,26 @@ func TestSandboxSchemaNoWidening(t *testing.T) {
 	if root.XPreserveUnknownFields != nil && *root.XPreserveUnknownFields {
 		t.Fatal("the top level keeps unknown fields")
 	}
-	var seen []string
-	var walk func(path string, s apiextensionsv1.JSONSchemaProps)
-	walk = func(path string, s apiextensionsv1.JSONSchemaProps) {
-		if s.XPreserveUnknownFields != nil && *s.XPreserveUnknownFields {
-			t.Errorf("%s keeps unknown fields", path)
-		}
-		if s.AdditionalProperties != nil {
-			t.Errorf("%s is a free-form map", path)
-		}
-		if s.XEmbeddedResource || s.XIntOrString || len(s.AnyOf) > 0 || len(s.OneOf) > 0 || len(s.AllOf) > 0 {
-			t.Errorf("%s is not a plain typed field", path)
-		}
-		if s.Items != nil {
-			t.Errorf("%s is a list; lists need a decision on what an empty one allows", path)
-		}
-		if s.Default != nil {
-			t.Errorf("%s has a default", path)
-		}
-		for name, p := range s.Properties {
-			fp := path + "." + name
-			seen = append(seen, fp)
-			if _, ok := sandboxSpecFields[fp]; !ok {
-				t.Errorf("%s is not in sandboxSpecFields: say why its absence allows less, and require it", fp)
-			}
-			if !slices.Contains(s.Required, name) {
-				t.Errorf("%s is optional: its absence must not allow more, so every spec field is required", fp)
-			}
-			walk(fp, p)
-		}
-	}
 	spec := root.Properties["spec"]
 	if spec.Type != "object" {
 		t.Fatalf("spec type %q", spec.Type)
 	}
-	walk("spec", spec)
+	var seen []string
+	walkSpec(t, sandboxSpecFields, "spec", spec, &seen)
 	for fp := range sandboxSpecFields {
 		if !slices.Contains(seen, fp) {
 			t.Errorf("sandboxSpecFields lists %s, which the schema does not have", fp)
 		}
 	}
-	for _, forbidden := range []string{"labels", "annotations", "policy", "policies", "sandboxSelector", "podTemplate", "additionalPodMetadata", "env", "lifecycle"} {
+	for _, forbidden := range []string{"labels", "annotations", "policy", "policies", "sandboxSelector", "podTemplate", "additionalPodMetadata",
+		"lifecycle", "ports", "security", "securityContext", "volumes", "template", "runtimeClassName", "nodeSelector", "tolerations", "valueFrom"} {
 		for _, fp := range seen {
 			if strings.EqualFold(fp[strings.LastIndexByte(fp, '.')+1:], forbidden) {
 				t.Errorf("spec field %s could set %s", fp, forbidden)
 			}
 		}
 	}
-	// Status: types only, never a free-form map except the reported labels.
+	// Status: types only, never a field that keeps unknown fields.
 	var statusWalk func(path string, s apiextensionsv1.JSONSchemaProps)
 	statusWalk = func(path string, s apiextensionsv1.JSONSchemaProps) {
 		if s.XPreserveUnknownFields != nil && *s.XPreserveUnknownFields {
@@ -195,9 +222,10 @@ func TestSandboxSchemaNoWidening(t *testing.T) {
 }
 
 // TestSandboxCRDSchema applies the CRD to a real kube-apiserver: the name is
-// a DNS label of at most 63 characters, the template is required and
-// well-formed, the spec has no field for labels, annotations or a policy
-// (strict field validation refuses them as unknown), and it cannot change.
+// a DNS label of at most 63 characters, the class is required and
+// well-formed, the spec has no field for labels, annotations, ports,
+// security or a policy (strict field validation refuses them as unknown),
+// and it cannot change.
 func TestSandboxCRDSchema(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a kube-apiserver")
@@ -231,18 +259,29 @@ func TestSandboxCRDSchema(t *testing.T) {
 	cases := []struct {
 		name, obj, spec, reject string
 	}{
-		{name: "ok", obj: "ok", spec: "{template: coding}"},
-		{name: "63 characters", obj: strings.Repeat("b", 63), spec: "{template: coding}"},
-		{name: "64 characters", obj: long, spec: "{template: coding}", reject: "at most 63 characters"},
-		{name: "dotted name", obj: "a.b", spec: "{template: coding}", reject: "a DNS label"},
-		{name: "no template", obj: "nt", spec: "{}", reject: "spec.template: Required value"},
-		{name: "empty template", obj: "et", spec: "{template: ''}", reject: "spec.template"},
-		{name: "bad template", obj: "bt", spec: "{template: 'A B'}", reject: "spec.template"},
-		{name: "labels", obj: "l", spec: "{template: coding, labels: {boxe.dev/profile: x}}", reject: `unknown field "spec.labels"`},
-		{name: "annotations", obj: "a", spec: "{template: coding, annotations: {boxe.dev/creator: x}}", reject: `unknown field "spec.annotations"`},
-		{name: "policy", obj: "p", spec: "{template: coding, policy: x}", reject: `unknown field "spec.policy"`},
-		{name: "pod metadata", obj: "pm", spec: "{template: coding, additionalPodMetadata: {labels: {boxe.dev/profile: x}}}", reject: `unknown field "spec.additionalPodMetadata"`},
-		{name: "lifetime", obj: "lt", spec: "{template: coding, lifecycle: {shutdownTime: '2030-01-01T00:00:00Z'}}", reject: `unknown field "spec.lifecycle"`},
+		{name: "ok", obj: "ok", spec: "{className: agent}"},
+		{name: "63 characters", obj: strings.Repeat("b", 63), spec: "{className: agent}"},
+		{name: "64 characters", obj: long, spec: "{className: agent}", reject: "at most 63 characters"},
+		{name: "dotted name", obj: "a.b", spec: "{className: agent}", reject: "a DNS label"},
+		{name: "every field", obj: "all", spec: "{className: agent, image: 'ghcr.io/acme/opencode:1.4', command: [sh, -c], args: ['echo $(HOME)'], env: [{name: MODEL, value: sonnet}, {name: EMPTY}], resources: {cpu: 500m, memory: 2Gi}}"},
+		{name: "no class", obj: "nc", spec: "{}", reject: "spec.className: Required value"},
+		{name: "empty class", obj: "ec", spec: "{className: ''}", reject: "spec.className"},
+		{name: "dotted class", obj: "dc", spec: "{className: a.b}", reject: "spec.className"},
+		{name: "image with a space", obj: "is", spec: "{className: agent, image: 'a b'}", reject: "spec.image"},
+		{name: "empty image", obj: "ie", spec: "{className: agent, image: ''}", reject: "spec.image"},
+		{name: "env name with =", obj: "en", spec: "{className: agent, env: [{name: 'A=B'}]}", reject: "spec.env[0].name"},
+		{name: "env repeated", obj: "er", spec: "{className: agent, env: [{name: A}, {name: A}]}", reject: "Duplicate value"},
+		{name: "env from a secret", obj: "es", spec: "{className: agent, env: [{name: A, valueFrom: {secretKeyRef: {name: s, key: k}}}]}", reject: `unknown field "spec.env[0].valueFrom"`},
+		{name: "zero memory", obj: "zm", spec: "{className: agent, resources: {memory: '0'}}", reject: "memory must be above zero"},
+		{name: "not a quantity", obj: "nq", spec: "{className: agent, resources: {cpu: lots}}", reject: "not a resource quantity"},
+		{name: "template", obj: "t", spec: "{className: agent, template: coding}", reject: `unknown field "spec.template"`},
+		{name: "labels", obj: "l", spec: "{className: agent, labels: {boxe.dev/profile: x}}", reject: `unknown field "spec.labels"`},
+		{name: "annotations", obj: "a", spec: "{className: agent, annotations: {boxe.dev/creator: x}}", reject: `unknown field "spec.annotations"`},
+		{name: "policy", obj: "p", spec: "{className: agent, policy: x}", reject: `unknown field "spec.policy"`},
+		{name: "ports", obj: "po", spec: "{className: agent, ports: [22]}", reject: `unknown field "spec.ports"`},
+		{name: "security", obj: "se", spec: "{className: agent, security: {level: Privileged}}", reject: `unknown field "spec.security"`},
+		{name: "pod metadata", obj: "pm", spec: "{className: agent, additionalPodMetadata: {labels: {boxe.dev/profile: x}}}", reject: `unknown field "spec.additionalPodMetadata"`},
+		{name: "lifetime", obj: "lt", spec: "{className: agent, lifecycle: {shutdownTime: '2030-01-01T00:00:00Z'}}", reject: `unknown field "spec.lifecycle"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -264,10 +303,10 @@ func TestSandboxCRDSchema(t *testing.T) {
 		if err := c.Get(ctx, client.ObjectKey{Namespace: "default", Name: "ok"}, u); err != nil {
 			t.Fatal(err)
 		}
-		_ = unstructured.SetNestedField(u.Object, "other", "spec", "template")
+		_ = unstructured.SetNestedField(u.Object, "other", "spec", "className")
 		err := c.Update(ctx, u)
 		if err == nil || !strings.Contains(err.Error(), "spec cannot be changed") {
-			t.Fatalf("template changed: %v", err)
+			t.Fatalf("class changed: %v", err)
 		}
 	})
 }

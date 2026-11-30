@@ -41,6 +41,7 @@ var ListKinds = map[schema.GroupVersionResource]string{
 	poolGVR:        "SandboxWarmPoolList",
 	sandboxGVR:     "SandboxList",
 	BoxeSandboxGVR: "SandboxList",
+	ClassGVR:       "SandboxClassList",
 	egressGVR:      "EgressPolicyList",
 	ingressGVR:     "IngressPolicyList",
 }

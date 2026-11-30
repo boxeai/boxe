@@ -16,9 +16,9 @@ func cm(data map[string]string) *corev1.ConfigMap {
 }
 
 func TestFromConfigMap(t *testing.T) {
-	good := map[string]string{KeyTrustDomain: "example.org", KeyIngressDomain: "sb.example.org", KeyIngressAudience: "boxe-ingress", KeySandboxRuntimeClasses: "kata-qemu,kata-clh", KeyCredentialProviders: "[]"}
+	good := map[string]string{KeyTrustDomain: "example.org", KeyIngressDomain: "sb.example.org", KeyIngressAudience: "boxe-ingress", KeySandboxRuntimeClasses: "kata-qemu,kata-clh", KeyCredentialProviders: "[]", KeySandboxInitImage: "boxe/sandbox-base:dev"}
 	s, err := FromConfigMap(cm(good))
-	if err != nil || s != (Settings{TrustDomain: "example.org", IngressDomain: "sb.example.org", IngressAudience: "boxe-ingress", SandboxRuntimeClasses: "kata-qemu,kata-clh", CredentialProviders: "[]"}) {
+	if err != nil || s != (Settings{TrustDomain: "example.org", IngressDomain: "sb.example.org", IngressAudience: "boxe-ingress", SandboxRuntimeClasses: "kata-qemu,kata-clh", CredentialProviders: "[]", SandboxInitImage: "boxe/sandbox-base:dev"}) {
 		t.Fatalf("%+v %v", s, err)
 	}
 	if rc := s.RuntimeClasses(); len(rc) != 2 || rc[0] != "kata-qemu" || rc[1] != "kata-clh" {
@@ -53,6 +53,9 @@ func TestFromConfigMap(t *testing.T) {
 		"no registry":              {map[string]string{KeyTrustDomain: "a", KeyIngressDomain: "a.b", KeyIngressAudience: "x"}, "no key credentialProviders"},
 		"empty registry":           {with(KeyCredentialProviders, ""), "empty"},
 		"bad registry":             {with(KeyCredentialProviders, "- name: X"), "credentialProviders[0]"},
+		"no init image":            {map[string]string{KeyTrustDomain: "a", KeyIngressDomain: "a.b", KeyIngressAudience: "x"}, "no key sandboxInitImage"},
+		"empty init image":         {with(KeySandboxInitImage, ""), "sandbox init image"},
+		"spaced init image":        {with(KeySandboxInitImage, "boxe/x y"), "whitespace"},
 	} {
 		// Every case but the one about it has a valid set, so each fails
 		// for its own reason.
@@ -61,6 +64,9 @@ func TestFromConfigMap(t *testing.T) {
 		}
 		if _, ok := tc.data[KeyCredentialProviders]; !ok && name != "no registry" {
 			tc.data[KeyCredentialProviders] = "[]"
+		}
+		if _, ok := tc.data[KeySandboxInitImage]; !ok && name != "no init image" {
+			tc.data[KeySandboxInitImage] = "boxe/sandbox-base:dev"
 		}
 		if _, err := FromConfigMap(cm(tc.data)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want an error containing %q", name, err, tc.want)
@@ -72,7 +78,7 @@ func TestFromConfigMap(t *testing.T) {
 }
 
 func TestRead(t *testing.T) {
-	kube := fake.NewClientset(cm(map[string]string{KeyTrustDomain: "example.org", KeyIngressDomain: "sb.example.org", KeyIngressAudience: "aud", KeySandboxRuntimeClasses: "kata-qemu", KeyCredentialProviders: "[]"}))
+	kube := fake.NewClientset(cm(map[string]string{KeyTrustDomain: "example.org", KeyIngressDomain: "sb.example.org", KeyIngressAudience: "aud", KeySandboxRuntimeClasses: "kata-qemu", KeyCredentialProviders: "[]", KeySandboxInitImage: "i"}))
 	s, err := Read(context.Background(), kube)
 	if err != nil || s.TrustDomain != "example.org" || s.IngressDomain != "sb.example.org" || s.IngressAudience != "aud" {
 		t.Fatalf("%+v %v", s, err)

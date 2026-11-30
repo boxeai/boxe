@@ -1,0 +1,33 @@
+# SandboxClass agent: a small coding agent (opencode, Claude Code, a Python
+# harness) with nothing extra. Level NonRoot (security absent): UID 1000,
+# no capabilities, no privilege escalation, seccomp RuntimeDefault. Any
+# image (allowed: ["*"]); the base image by default, with dockerd off.
+#
+# A platform admin applies it (classes are cluster-scoped and admin-only),
+# grants use on it per Team namespace (grants.yaml), and writes the policies
+# that select boxe.dev/class: agent (agent-egress-policy.yaml). A Sandbox is
+# then:
+#
+#   boxectl sandbox create my-agent --class agent -n agents
+#   boxectl sandbox create my-agent --class agent -n agents \
+#     --image ghcr.io/acme/opencode:1.4 --env MODEL=sonnet --memory 2Gi
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: agent}
+spec:
+  runtimeClassName: kata-qemu
+  image:
+    default: boxe/sandbox-base:dev
+    # Any image. Leave allowed out to run the default image only.
+    allowed: ["*"]
+  resources:
+    default: {cpu: "1", memory: 1Gi}
+    max: {cpu: "4", memory: 8Gi}
+  # boxe-guest-init starts no dockerd as UID 1000 anyway; this says so.
+  env:
+  - {name: BOXE_DOCKER, value: "off"}
+  # Ingress delivers only to declared ports (D26).
+  ports: [8080]
+  # boxe.dev/class: agent is set by boxe; labels group several classes
+  # under one policy.
+  labels: {boxe.dev/profile: coding-agent}

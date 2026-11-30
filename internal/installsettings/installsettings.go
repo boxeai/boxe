@@ -1,7 +1,8 @@
 // Package installsettings is the install's published settings (P5.6): the
 // trust domain, the ingress domain, the ingress audience, the RuntimeClasses
-// a Sandbox pod may use (P5.10) and the Credential Provider registry (P5.9,
-// D90), in one
+// a Sandbox pod may use (P5.10), the Credential Provider registry (P5.9,
+// D90) and the image of class-made Sandboxes' trust init container (P8.4),
+// in one
 // ConfigMap, boxe-system/boxe-install, that any authenticated user may read
 // (deploy/boxe/namespace.yaml).
 //
@@ -52,6 +53,12 @@ const (
 	// KeyCredentialProviders is the provider registry (D90): a YAML list
 	// of {name, address, spiffeId, rpcs}. See ParseProviders.
 	KeyCredentialProviders = "credentialProviders"
+	// KeySandboxInitImage is the image of the trust init container
+	// boxe-controller renders into every class-made Sandbox pod (P8.4,
+	// D114): a boxe-shipped image with sh, cat and cp, run as UID 1000.
+	// DECISION(P8.4): a required install key (open point 10), replaced
+	// with the ConfigMap on upgrade like sandboxRuntimeClasses.
+	KeySandboxInitImage = "sandboxInitImage"
 )
 
 // The environment variables the manifests set from those keys, and expand
@@ -65,6 +72,9 @@ const (
 	// EnvCredentialProviders carries the registry into boxe-extproc's
 	// --credential-providers.
 	EnvCredentialProviders = "BOXE_CREDENTIAL_PROVIDERS"
+	// EnvSandboxInitImage is expanded into boxe-controller's
+	// --sandbox-init-image.
+	EnvSandboxInitImage = "BOXE_SANDBOX_INIT_IMAGE"
 )
 
 // EnvKeys maps each environment variable to its ConfigMap key.
@@ -74,6 +84,7 @@ var EnvKeys = map[string]string{
 	EnvIngressAudience:       KeyIngressAudience,
 	EnvSandboxRuntimeClasses: KeySandboxRuntimeClasses,
 	EnvCredentialProviders:   KeyCredentialProviders,
+	EnvSandboxInitImage:      KeySandboxInitImage,
 }
 
 // Settings are the install's published settings.
@@ -87,6 +98,8 @@ type Settings struct {
 	// CredentialProviders is the registry as published (YAML); Providers
 	// parses it.
 	CredentialProviders string `json:"credentialProviders"`
+	// SandboxInitImage is the trust init container's image (P8.4).
+	SandboxInitImage string `json:"sandboxInitImage"`
 }
 
 // Validate checks each value as the components check their flags.
@@ -96,6 +109,9 @@ func (s Settings) Validate() error {
 	}
 	if _, err := ParseRuntimeClasses(s.SandboxRuntimeClasses); err != nil {
 		return err
+	}
+	if err := ValidateImage(s.SandboxInitImage); err != nil {
+		return fmt.Errorf("sandbox init image: %w", err)
 	}
 	if err := (policy.Install{IngressDomain: s.IngressDomain, IngressAudience: s.IngressAudience}).Validate(); err != nil {
 		return err
@@ -114,13 +130,14 @@ func FromConfigMap(cm *corev1.ConfigMap) (Settings, error) {
 	if cm == nil {
 		return Settings{}, fmt.Errorf("ConfigMap %s/%s not found", Namespace, Name)
 	}
-	for _, k := range []string{KeyTrustDomain, KeyIngressDomain, KeyIngressAudience, KeySandboxRuntimeClasses, KeyCredentialProviders} {
+	for _, k := range []string{KeyTrustDomain, KeyIngressDomain, KeyIngressAudience, KeySandboxRuntimeClasses, KeyCredentialProviders, KeySandboxInitImage} {
 		if _, ok := cm.Data[k]; !ok {
 			return Settings{}, fmt.Errorf("ConfigMap %s/%s has no key %s", cm.Namespace, cm.Name, k)
 		}
 	}
 	s := Settings{TrustDomain: cm.Data[KeyTrustDomain], IngressDomain: cm.Data[KeyIngressDomain], IngressAudience: cm.Data[KeyIngressAudience],
-		SandboxRuntimeClasses: cm.Data[KeySandboxRuntimeClasses], CredentialProviders: cm.Data[KeyCredentialProviders]}
+		SandboxRuntimeClasses: cm.Data[KeySandboxRuntimeClasses], CredentialProviders: cm.Data[KeyCredentialProviders],
+		SandboxInitImage: cm.Data[KeySandboxInitImage]}
 	if err := s.Validate(); err != nil {
 		return Settings{}, fmt.Errorf("ConfigMap %s/%s: %w", cm.Namespace, cm.Name, err)
 	}
@@ -160,4 +177,19 @@ func ParseRuntimeClasses(v string) ([]string, error) {
 		}
 	}
 	return names, nil
+}
+
+// ValidateImage checks an image reference as boxe takes one from an
+// install setting or a flag: 1-512 bytes, no whitespace or control
+// characters. The kubelet and the registry check the rest.
+func ValidateImage(v string) error {
+	if v == "" || len(v) > 512 {
+		return fmt.Errorf("image %q: want 1-512 bytes", v)
+	}
+	for _, r := range v {
+		if r <= ' ' || r == 0x7f {
+			return fmt.Errorf("image %q: holds whitespace or a control character", v)
+		}
+	}
+	return nil
 }

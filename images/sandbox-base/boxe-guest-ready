@@ -1,5 +1,6 @@
 #!/bin/sh
-# Exec readiness probe: the trust bundle is mounted and, unless BOXE_DOCKER=off,
-# dockerd answers.
+# Exec readiness probe: the trust bundle is mounted and, unless BOXE_DOCKER=off
+# or not running as root, dockerd answers.
 [ -s /etc/boxe/trust/ca-bundle.pem ] || { echo "no trust bundle" >&2; exit 1; }
-[ "${BOXE_DOCKER:-on}" = off ] || docker info >/dev/null
+# Not root (level NonRoot): boxe-guest-init starts no dockerd.
+[ "${BOXE_DOCKER:-on}" = off ] || [ "$(id -u)" != 0 ] || docker info >/dev/null
