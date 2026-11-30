@@ -40,6 +40,15 @@ if [ "${1:-}" = gc ]; then
   # garbage-collect fails on it; there is nothing to collect then.
   if docker exec "$NAME" test -d /var/lib/registry/docker/registry/v2/repositories; then
     docker exec "$NAME" registry garbage-collect --delete-untagged /etc/distribution/config.yml >/dev/null 2>&1
+    # The running registry caches blob descriptors in memory and garbage
+    # collection does not clear that cache: it would keep answering HEAD for
+    # deleted blobs, docker push would skip them, and nodes would then fail
+    # to pull with "short read". Restart it so the cache starts empty.
+    docker restart "$NAME" >/dev/null
+    for _ in $(seq 1 30); do
+      docker exec "$NAME" wget -q -O /dev/null http://127.0.0.1:5000/v2/ 2>/dev/null && break
+      sleep 1
+    done
   fi
   echo "registry $NAME: garbage collected ($(docker exec "$NAME" du -sh /var/lib/registry | cut -f1) stored)"
   # On the nodes, superseded builds of the registry's images that no
