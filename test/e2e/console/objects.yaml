@@ -1,38 +1,33 @@
 # Objects for the console e2e test (test/e2e/console_test.go), namespace
-# boxe-e2e-console. The template is an admin's, with a warm pool; the
-# origin answers GET /allowed and GET /blocked. The test writes the
-# EgressPolicy itself, through the console API.
+# boxe-e2e-console. The SandboxClass is an admin's, and the Role grants
+# its use in the namespace; the origin answers GET /allowed and GET
+# /blocked. The test writes the EgressPolicy and the Sandbox itself,
+# through the console API.
 apiVersion: v1
 kind: Namespace
 metadata: {name: boxe-e2e-console}
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: con-tmpl, namespace: boxe-e2e-console}
+# The class the console's Sandbox is made from (P8.4). Cluster-scoped, so
+# deleting the namespace does not delete it: the test deletes it.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: con-e2e}
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata:
-      labels: {boxe.dev/profile: con-e2e}
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      nodeSelector: {boxe.dev/sandbox-node: "true"}
-      tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: main
-        image: python:3.13-alpine
-        command: [sleep, infinity]
-        resources: {limits: {memory: 256Mi}}
+  runtimeClassName: kata-qemu
+  image: {default: "python:3.13-alpine", allowed: ["*"]}
+  resources: {default: {cpu: 500m, memory: 256Mi}}
+  labels: {boxe.dev/profile: con-e2e}
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: con-tmpl, namespace: boxe-e2e-console}
-spec:
-  replicas: 1
-  sandboxTemplateRef: {name: con-tmpl}
+# The use grant on the class in this namespace (D113). The test binds it
+# to the user the console runs as.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: con-e2e-use, namespace: boxe-e2e-console}
+rules:
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [sandboxclasses]
+  resourceNames: [con-e2e]
+  verbs: [use]
 ---
 # Answers every GET with BOXE-CON-ORIGIN and the path.
 apiVersion: v1

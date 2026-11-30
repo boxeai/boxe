@@ -5,13 +5,13 @@
 // console asks boxectl, which uses the gateway's own code.
 
 import type {
-  CheckResult, Credentials, DecisionEvent, Effects, EgressPolicy, Explanation, IngressPolicy, LabelSelector, Overview, PolicyItem, RenderResult,
-  SandboxList, SandboxSummary, Session, TemplateItem, TemplateSpec, WarmPool,
+  CheckResult, ClassList, CreateSandbox, Credentials, DecisionEvent, Effects, EgressPolicy, Explanation, IngressPolicy, LabelSelector, Overview, PolicyItem,
+  SandboxClass, SandboxList, SandboxSummary, Session, WarmPool,
 } from "../api/types";
 import { toYAML } from "../lib/format";
 import { awsRoleOf, k8sSecretOf, parseURI } from "../lib/policy";
 import {
-  EGRESS, FOREIGN_TEMPLATE, INGRESS, INGRESS_DOMAIN, ME, MOCK_MARKER, pick, r5, REJECTED, SANDBOXES, SECRETS, GRANTS, statusOf, TEAMS, TEMPLATES, TRAFFIC, TRUST, uuid, type MockSandbox,
+  CLASSES, EGRESS, INGRESS, INGRESS_DOMAIN, ME, MOCK_MARKER, pick, r5, REJECTED, SANDBOXES, SECRETS, GRANTS, statusOf, TEAMS, TEMPLATES, TRAFFIC, TRUST, uuid, type MockSandbox,
 } from "./data";
 
 const deny = (reason: string) => ({ allowed: false, reason });
@@ -19,9 +19,9 @@ const ok = { allowed: true };
 
 function session(): Session {
   const can: Session["can"] = {};
-  for (const t of TEAMS) can[t] = { createSandbox: ok, deleteSandbox: ok, exec: ok, writeEgressPolicy: ok, writeIngressPolicy: ok, writeTemplate: ok, readEvents: ok };
-  can.platform = { ...can.platform!, writeTemplate: deny("sandboxtemplates.extensions.agents.x-k8s.io is forbidden: User \"maria.lopes\" cannot create resource \"sandboxtemplates\" in the namespace \"platform\""), writeEgressPolicy: deny("egresspolicies.boxe.samueltorres.github.io is forbidden in platform") };
-  can.ci = { ...can.ci!, createSandbox: deny("sandboxclaims.extensions.agents.x-k8s.io is forbidden in ci"), deleteSandbox: deny("sandboxclaims.extensions.agents.x-k8s.io is forbidden in ci"), exec: deny("pods/exec is forbidden in ci"), writeTemplate: deny("forbidden in ci"), writeEgressPolicy: deny("forbidden in ci"), writeIngressPolicy: deny("forbidden in ci") };
+  for (const t of TEAMS) can[t] = { createSandbox: ok, deleteSandbox: ok, exec: ok, writeEgressPolicy: ok, writeIngressPolicy: ok, readEvents: ok };
+  can.platform = { ...can.platform!, writeEgressPolicy: deny("egresspolicies.boxe.samueltorres.github.io is forbidden in platform") };
+  can.ci = { ...can.ci!, createSandbox: deny("sandboxes.boxe.samueltorres.github.io is forbidden in ci"), deleteSandbox: deny("sandboxes.boxe.samueltorres.github.io is forbidden in ci"), exec: deny("pods/exec is forbidden in ci"), writeEgressPolicy: deny("forbidden in ci"), writeIngressPolicy: deny("forbidden in ci") };
   return { user: { username: ME, groups: ["research-team", "system:authenticated"] }, context: "kind-boxe", server: "https://127.0.0.1:6443", version: "v0.7.0-mock (" + MOCK_MARKER + ")",
     trustDomain: TRUST, ingressDomain: INGRESS_DOMAIN, ingressAudience: "boxe-ingress", namespaces: TEAMS, can, warnings: [] };
 }
@@ -35,7 +35,12 @@ function selects(sel: LabelSelector | undefined, labels: Record<string, string>)
   return Object.entries(sel?.matchLabels || {}).every(([k, v]) => labels[k] === v) && (sel?.matchExpressions || []).every((e) =>
     e.operator === "In" ? (e.values || []).includes(labels[e.key] || "") : e.operator === "NotIn" ? !(e.values || []).includes(labels[e.key] || "") : e.operator === "Exists" ? e.key in labels : !(e.key in labels));
 }
-const labelsOf = (s: MockSandbox) => ({ "boxe.dev/profile": s.profile });
+const classOf = (name?: string) => CLASSES.find((c) => c.name === name);
+/** A class-made Sandbox carries its class's labels and boxe.dev/sandbox; a direct claim its template's. */
+const labelsOf = (s: MockSandbox): Record<string, string> => {
+  const c = classOf(s.class);
+  return c ? { ...c.labels, "boxe.dev/sandbox": s.name } : { "boxe.dev/profile": s.profile };
+};
 const tick = (s: MockSandbox) => { if (s.state === "Starting" && s.readyAt && Date.now() > s.readyAt) { s.state = "Running"; s.detail = undefined; } };
 
 // ---------- a tiny decider for the mock's sample answers ----------
@@ -225,38 +230,57 @@ class FakeEventSource extends EventTarget {
 
 // ---------- the rest of the API ----------
 
-const tplLabels = (t: TemplateSpec) => ({ "boxe.dev/profile": t.profile });
 const egressFor = (ns: string, labels: Record<string, string>) => EGRESS.filter((p) => p.metadata.namespace === ns && selects(p.spec.sandboxSelector, labels)).map(statusOf);
 const ingressFor = (ns: string, labels: Record<string, string>) => INGRESS.filter((p) => p.metadata.namespace === ns && selects(p.spec.sandboxSelector, labels))
   .map((p) => ({ name: p.metadata.name, accepted: "True" as const, source: "computed" as const, ports: [...new Set(p.spec.rules.flatMap((r) => r.ports))] }));
 
-function renderObjects(t: TemplateSpec) {
-  const template = { apiVersion: "extensions.agents.x-k8s.io/v1beta1", kind: "SandboxTemplate", metadata: { name: t.name || "<name>", namespace: t.namespace, annotations: { "boxe.dev/console-spec": "{…}", ...(t.description ? { "boxe.dev/description": t.description } : {}) } },
-    spec: { networkPolicyManagement: "Unmanaged", podTemplate: { metadata: { labels: { "boxe.dev/profile": t.profile || "<profile>" } }, spec: {
-      runtimeClassName: "kata-qemu", automountServiceAccountToken: false, enableServiceLinks: false, nodeSelector: { "boxe.dev/sandbox-node": "true" },
-      tolerations: [{ key: "boxe.dev/sandbox-node", operator: "Exists", effect: "NoSchedule" }],
-      containers: [{ name: "main", image: t.image, ...(t.docker ? { securityContext: { privileged: true } } : {}), ports: (t.ports || []).map((p) => ({ containerPort: p, protocol: "TCP" })),
-        env: [{ name: "SSL_CERT_FILE", value: "/etc/boxe/trust/ca-bundle.pem" }, ...(t.aws ? [{ name: "AWS_REGION", value: t.aws.region }, { name: "AWS_ACCESS_KEY_ID", value: "AKIABOXEPLACEHOLDER" }] : []), ...(t.env || [])],
-        resources: { limits: { memory: t.memory, cpu: t.cpu } }, readinessProbe: { exec: { command: t.readiness }, periodSeconds: 5 } }],
-    } } } };
-  const warmPool = { apiVersion: "extensions.agents.x-k8s.io/v1beta1", kind: "SandboxWarmPool", metadata: { name: t.name || "<name>", namespace: t.namespace }, spec: { replicas: t.warmPool, sandboxTemplateRef: { name: t.name || "<name>" } } };
-  return { template, warmPool };
+/** GET /api/classes: the classes usable in ns, as sandboxcli.ListClasses summarizes them. */
+function classes(ns: string | null): ClassList {
+  if (!ns) throw new HttpError(422, "choose a team: which SandboxClasses you may use depends on the namespace", "Invalid");
+  const out: SandboxClass[] = CLASSES.filter((c) => c.useIn.includes(ns)).map(({ useIn: _u, ...c }) => {
+    const eg = egressFor(ns, c.labels), ing = ingressFor(ns, c.labels);
+    const warnings: string[] = [];
+    if (c.accepted === "False") warnings.push(`the class is not accepted (RuntimeClassNotAllowed): ${c.acceptedMessage}; boxe-controller makes no Sandbox of it`);
+    eg.filter((p) => p.accepted === "False").forEach((p) => warnings.push(`EgressPolicy ${p.name} is not Accepted (Conflict): it allows nothing`));
+    if (!eg.length) warnings.push("no EgressPolicy selects Sandboxes of this class: they have no egress at all, not even DNS");
+    if (c.ports.length && !ing.length) warnings.push("no IngressPolicy selects Sandboxes of this class: nobody can reach their ports");
+    return { ...c, egressPolicies: eg, ingressPolicies: ing, warnings };
+  }).sort((a, b) => a.name.localeCompare(b.name));
+  return { namespace: ns, canCreate: ns !== "ci", classes: out, warnings: [] };
 }
 
-function templateItem(t: TemplateSpec, foreign = false): TemplateItem {
-  const { template, warmPool } = renderObjects(t);
-  const run = SANDBOXES.filter((s) => s.namespace === t.namespace && s.template === t.name && s.state === "Running").length;
-  return { spec: foreign ? null : t, template, warmPool: foreign ? null : warmPool, running: run, ready: Math.min(t.warmPool, Math.max(0, t.warmPool - 1)),
-    egressPolicies: egressFor(t.namespace, tplLabels(t)), ingressPolicies: ingressFor(t.namespace, tplLabels(t)) };
-}
-function allTemplates(ns: string | null): TemplateItem[] {
-  const items = TEMPLATES.filter(inNs(ns)).map((t) => templateItem(t));
-  if (!ns || ns === FOREIGN_TEMPLATE.ns) {
-    const base = TEMPLATES.find((t) => t.name === "ci-runner")!;
-    items.push(templateItem({ ...base, name: FOREIGN_TEMPLATE.name, description: "" }, true));
+const QSUF: Record<string, number> = { m: 1e-3, "": 1, k: 1e3, M: 1e6, G: 1e9, T: 1e12, Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4 };
+const qty = (v: string) => { const m = v.match(/^([0-9.]+)([a-zA-Z]*)$/); return m && m[2]! in QSUF ? Number(m[1]) * QSUF[m[2]!]! : NaN; };
+const TRUST_VARS = ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "PIP_CERT", "AWS_CA_BUNDLE", "CARGO_HTTP_CAINFO", "DENO_CERT", "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH", "CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE"];
+
+/** The precheck sandboxcli.CreateSandbox makes, and the use grant admission checks (D113). */
+function createSandbox(r: CreateSandbox): MockSandbox {
+  if (!r.name || !DNS1123.test(r.name)) throw new HttpError(422, "the name: a lowercase RFC 1123 label must consist of lower case alphanumeric characters or '-'", "Invalid", "name");
+  if (!r.namespace || !r.className) throw new HttpError(422, "choose a team and a class", "Invalid", "className");
+  if (SANDBOXES.some((s) => s.namespace === r.namespace && s.name === r.name)) throw new HttpError(409, `a Sandbox named "${r.name}" already exists in ${r.namespace}`, "AlreadyExists");
+  const c = classOf(r.className);
+  if (!c) throw new HttpError(422, `SandboxClass "${r.className}" does not exist (boxectl sandbox classes -n ${r.namespace} lists the ones you may use)`, "ClassNotFound", "className");
+  if (c.accepted === "False") throw new HttpError(422, `SandboxClass ${c.name} is not accepted (RuntimeClassNotAllowed): ${c.acceptedMessage}`, "ClassNotAccepted", "className");
+  if (r.image && r.image !== c.image && !(c.allowedImages[0] === "*" || c.allowedImages.some((e) => (e.endsWith("/") ? r.image!.startsWith(e) : r.image!.replace(/[:@].*$/, "") === e)))) {
+    const allowed = c.allowedImages.length ? `its default image ${c.image} and ${c.allowedImages.join(", ")}` : `only its default image ${c.image}`;
+    throw new HttpError(422, `ImageNotAllowed: image ${r.image} is not allowed by SandboxClass ${c.name}, which allows ${allowed}`, "ImageNotAllowed", "image");
   }
-  return items;
+  for (const [k, want, max, def] of [["cpu", r.cpu, c.maxCPU, c.cpu], ["memory", r.memory, c.maxMemory, c.memory]] as const) {
+    if (!want) continue;
+    if (!(qty(want) > 0)) throw new HttpError(422, `ResourcesNotAllowed: resources.${k} "${want}" must be a quantity above zero`, "ResourcesNotAllowed", "resources");
+    if (qty(want) > qty(max)) throw new HttpError(422, `ResourcesNotAllowed: resources.${k} ${want} is above SandboxClass ${c.name}'s ${k} ${max}, ${max === def ? "its default, as it sets no max" : "its max"}`, "ResourcesNotAllowed", "resources");
+  }
+  for (const e of r.env || []) {
+    if (TRUST_VARS.includes(e.name)) throw new HttpError(422, `EnvNotAllowed: env ${e.name} is set by boxe (the trust bundle); a Sandbox's env only adds names`, "EnvNotAllowed", "env");
+    if (c.env.includes(e.name)) throw new HttpError(422, `EnvNotAllowed: env ${e.name} is set by SandboxClass ${c.name}; a Sandbox's env only adds names`, "EnvNotAllowed", "env");
+  }
+  if (!c.useIn.includes(r.namespace)) {
+    throw new HttpError(403, `admission refused the Sandbox: sandboxes.boxe.samueltorres.github.io "${r.name}" is forbidden: ValidatingAdmissionPolicy 'boxe-sandbox-class-use' with binding 'boxe-sandbox-class-use' denied request: ${ME} may not use SandboxClass ${c.name} in namespace ${r.namespace}`, "Forbidden");
+  }
+  return { namespace: r.namespace, name: r.name, class: c.name, profile: c.labels["boxe.dev/profile"] || "", state: "Starting", creator: ME, createdAt: new Date().toISOString(), requests: 0, blocked: 0,
+    node: "sbx-2", pod: c.name + "-" + r5(), podUID: uuid(), sandboxName: "boxe-" + r5(), readyAt: Date.now() + 6000, ports: c.ports.slice(), uid: uuid(), image: r.image };
 }
+
 
 const DNS1123 = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 function checkEgress(o: EgressPolicy): CheckResult {
@@ -288,11 +312,12 @@ function checkEgress(o: EgressPolicy): CheckResult {
 function checkIngress(o: IngressPolicy): CheckResult {
   const invalid: CheckResult["invalid"] = [], findings: CheckResult["findings"] = [];
   if (!o.metadata.name) invalid.push({ field: "metadata.name", message: "Required: give the policy a name." });
-  const prof = o.spec.sandboxSelector.matchLabels?.["boxe.dev/profile"];
-  const declared = new Set(TEMPLATES.filter((t) => t.namespace === o.metadata.namespace && (!prof || t.profile === prof)).flatMap((t) => t.ports));
+  const declared = new Set([
+    ...TEMPLATES.filter((t) => t.namespace === o.metadata.namespace && selects(o.spec.sandboxSelector, { "boxe.dev/profile": t.profile })).flatMap((t) => t.ports),
+    ...CLASSES.filter((c) => selects(o.spec.sandboxSelector, c.labels)).flatMap((c) => c.ports)]);
   o.spec.rules.forEach((r, i) => {
     if (!r.ports.length || r.ports.some((n) => !(n > 0 && n < 65536))) invalid.push({ field: `spec.rules[${i}].ports`, message: "Enter one or more ports, 1 to 65535." });
-    r.ports.filter((n) => n > 0 && !declared.has(n)).forEach((n) => findings.push({ code: "port-undeclared", severity: "warning", message: `Port ${n} isn't declared by any template it selects, so connections to it are refused anyway.` }));
+    r.ports.filter((n) => n > 0 && !declared.has(n)).forEach((n) => findings.push({ code: "port-undeclared", severity: "warning", message: `Port ${n} isn't declared by any class or template it selects, so connections to it are refused anyway.` }));
     if (!r.from.length) invalid.push({ field: `spec.rules[${i}].from`, message: "Add at least one kind of caller." });
     r.from.forEach((f, j) => {
       if (f.groups && !f.groups.length) invalid.push({ field: `spec.rules[${i}].from[${j}].groups`, message: "Name at least one group." });
@@ -302,25 +327,6 @@ function checkIngress(o: IngressPolicy): CheckResult {
   });
   return { invalid, findings, yaml: toYAML(o) };
 }
-function renderTemplate(t: TemplateSpec): RenderResult {
-  const invalid: RenderResult["invalid"] = [], warnings: RenderResult["warnings"] = [];
-  if (!t.name) invalid.push({ field: "name", message: "Give the template a name." });
-  else if (!DNS1123.test(t.name) || t.name.length > 50) invalid.push({ field: "name", message: "Use lowercase letters, numbers and hyphens, up to 50 characters." });
-  if (!t.profile) invalid.push({ field: "profile", message: "Choose the label that picks this template's policies." });
-  else if (!egressFor(t.namespace, tplLabels(t)).length) warnings.push({ field: "profile", message: `No Egress Policy selects boxe.dev/profile=${t.profile} yet, so Sandboxes from this template won't reach anything, DNS included. Create one before people use it.` });
-  if (!t.image) invalid.push({ field: "image", message: "Enter an image reference." });
-  else if (!/sandbox-base/.test(t.image)) warnings.push({ field: "image", message: "Images not built from boxe's base image don't trust the egress gateway's certificate unless they install /etc/boxe/trust/ca-bundle.pem themselves." });
-  if ((t.ports || []).some((p) => !(p > 0 && p < 65536))) invalid.push({ field: "ports", message: "Ports are numbers from 1 to 65535." });
-  (t.env || []).forEach((e, i) => {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(e.name)) invalid.push({ field: `env[${i}].name`, message: `"${e.name}" isn't a valid variable name.` });
-    else if (/(TOKEN|SECRET|PASSWORD|API_?KEY|PRIVATE|CREDENTIAL)/i.test(e.name) && e.value && !/placeholder/i.test(e.value)) warnings.push({ field: `env[${i}].value`, message: `${e.name} looks like a credential. Anything in a template is inside the VM. Put a placeholder here and add the real value with a header credential in an Egress Policy.` });
-  });
-  if (!(t.readiness || []).length) invalid.push({ field: "readiness", message: "Enter the command that says the Sandbox is ready." });
-  if (!(t.warmPool >= 0 && t.warmPool <= 50)) invalid.push({ field: "warmPool", message: "Keep between 0 and 50 warm." });
-  const { template, warmPool } = renderObjects(t);
-  return { template, warmPool, yaml: toYAML(template) + "\n---\n" + toYAML(warmPool), invalid, warnings };
-}
-
 function overview(ns: string | null): Overview {
   const list = SANDBOXES.filter(inNs(ns));
   list.forEach(tick);
@@ -340,7 +346,7 @@ function overview(ns: string | null): Overview {
     running: running.length, other: list.length - running.length, requests: series.reduce((n, b) => n + b.allowed + b.blocked, 0), blocked: series.reduce((n, b) => n + b.blocked, 0),
     wouldBlock: series.reduce((n, b) => n + b.wouldBlock, 0), since: new Date(now - 60 * 60000).toISOString(),
     policiesRejected: EGRESS.filter(inNs(ns)).filter((p) => REJECTED[p.metadata.namespace + "/" + p.metadata.name]).length, series,
-    mostBlocked: running.filter((s) => s.blocked).sort((a, b) => b.blocked - a.blocked).slice(0, 8).map((s) => ({ namespace: s.namespace, name: s.name, template: s.template, requests: s.requests, blocked: s.blocked })),
+    mostBlocked: running.filter((s) => s.blocked).sort((a, b) => b.blocked - a.blocked).slice(0, 8).map((s) => ({ namespace: s.namespace, name: s.name, class: s.class, template: s.template, requests: s.requests, blocked: s.blocked })),
     attention,
   };
 }
@@ -351,7 +357,7 @@ function sandboxes(q: URLSearchParams): SandboxList {
   rows.forEach(tick);
   const mine = rows.filter((s) => s.creator === ME).length, everyone = rows.length;
   if (q.get("owner") === "me") rows = rows.filter((s) => s.creator === ME);
-  if (q.get("template")) rows = rows.filter((s) => s.template === q.get("template"));
+  if (q.get("class")) rows = rows.filter((s) => s.class === q.get("class"));
   if (q.get("blocked")) rows = rows.filter((s) => s.blocked > 0);
   const text = (q.get("q") || "").toLowerCase();
   if (text) rows = rows.filter((s) => s.name.toLowerCase().includes(text) || s.creator.toLowerCase().includes(text));
@@ -362,7 +368,7 @@ function sandboxes(q: URLSearchParams): SandboxList {
   rows = rows.slice().sort(sort === "oldest" ? (a, b) => a.createdAt.localeCompare(b.createdAt) : sort === "name" ? (a, b) => a.name.localeCompare(b.name)
     : sort === "blocked" ? (a, b) => b.blocked - a.blocked || a.name.localeCompare(b.name) : (a, b) => b.createdAt.localeCompare(a.createdAt));
   const page = Number(q.get("page") || 0), size = Number(q.get("size") || 50);
-  return { items: rows.slice(page * size, (page + 1) * size).map(({ namespace, name, template, state, detail, creator, createdAt, requests, blocked }) => ({ namespace, name, template, state, detail, creator, createdAt, requests, blocked })),
+  return { items: rows.slice(page * size, (page + 1) * size).map(({ namespace, name, class: cl, template, state, detail, creator, createdAt, requests, blocked }) => ({ namespace, name, class: cl, template, state, detail, creator, createdAt, requests, blocked })),
     total: rows.length, counts, mine, everyone };
 }
 
@@ -373,7 +379,9 @@ function summary(s: MockSandbox): SandboxSummary {
   const eg = egressFor(s.namespace, labels), ing = ingressFor(s.namespace, labels);
   const recorded = Date.now() - ((Math.random() * 40) | 0) * 60000;
   return {
-    name: s.name, namespace: s.namespace, template: s.template, warmPool: s.template, creator: s.creator, bound: running || s.state === "Problem" ? s.state !== "Problem" : false,
+    ...(s.class ? { kind: "Sandbox", class: s.class, phase: running ? "Ready" : s.state === "Problem" ? "Failed" : "Pending", template: "boxe-" + s.uid, warmPool: "boxe-" + s.uid }
+      : { kind: "SandboxClaim", template: s.template, warmPool: s.template }),
+    name: s.name, namespace: s.namespace, creator: s.creator, bound: running || s.state === "Problem" ? s.state !== "Problem" : false,
     state: s.state === "Problem" ? "Ambiguous" : running ? "Claimed" : "NotBound", sandbox: s.sandboxName, pod: running ? s.pod : undefined, podUID: running ? s.podUID : undefined,
     node: running ? s.node : undefined, podPhase: running ? "Running" : s.state === "Problem" ? "Failed" : "Pending",
     spiffeID: `spiffe://${TRUST}/ns/${s.namespace}/sandbox/${s.name}`,
@@ -428,7 +436,7 @@ function credentials(ns: string | null): Credentials {
 
 // ---------- routing ----------
 
-class HttpError { constructor(public status: number, public message: string, public reason = "ConsoleError") {} }
+class HttpError { constructor(public status: number, public message: string, public reason = "ConsoleError", public field?: string) {} }
 const nf = (what: string) => new HttpError(404, `There's no ${what}.`, "NotFound");
 const key = (ns: string, name: string) => ns + "/" + name;
 
@@ -445,12 +453,7 @@ function handle(method: string, url: URL, body: unknown): unknown {
   if (a === "sandboxes") {
     if (method === "GET" && !b) return sandboxes(q);
     if (method === "POST" && !b) {
-      const r = body as { namespace: string; name: string; template: string };
-      if (SANDBOXES.some((s) => s.namespace === r.namespace && s.name === r.name)) throw new HttpError(409, `There's already a Sandbox called ${r.name} in ${r.namespace}.`, "AlreadyExists");
-      const t = TEMPLATES.find((x) => x.namespace === r.namespace && x.name === r.template);
-      if (!t) throw nf("template " + r.template);
-      const s: MockSandbox = { namespace: r.namespace, name: r.name, template: t.name, profile: t.profile, state: "Starting", creator: ME, createdAt: new Date().toISOString(), requests: 0, blocked: 0,
-        node: "sbx-2", pod: t.name + "-" + r5(), podUID: uuid(), sandboxName: t.name + "-" + r5(), readyAt: Date.now() + 6000, ports: t.ports.slice() };
+      const s = createSandbox(body as CreateSandbox);
       SANDBOXES.unshift(s);
       return [201, summary(s)];
     }
@@ -459,6 +462,7 @@ function handle(method: string, url: URL, body: unknown): unknown {
     if (method === "GET") return summary(s);
     if (method === "DELETE") { SANDBOXES.splice(SANDBOXES.indexOf(s), 1); return [204, undefined]; }
   }
+  if (method === "GET" && a === "classes") return classes(ns);
   if (method === "GET" && a === "warmpools") return TEMPLATES.filter(inNs(ns)).map((t): WarmPool => ({ namespace: t.namespace, name: t.name, template: t.name, replicas: t.warmPool, ready: Math.max(0, t.warmPool - ((t.name.length % 3))) }));
   if (method === "GET" && a === "events" && b === "recent") {
     const sb = q.get("sandbox"), limit = Number(q.get("limit") || 200);
@@ -497,19 +501,6 @@ function handle(method: string, url: URL, body: unknown): unknown {
     if (method === "PUT") { INGRESS[i] = (body as { object: IngressPolicy }).object; return item(INGRESS[i]!); }
     if (method === "DELETE") { INGRESS.splice(i, 1); return [204, undefined]; }
   }
-  if (a === "templates") {
-    if (method === "GET" && !b) return allTemplates(ns);
-    if (method === "POST" && b === "render") return renderTemplate((body as { spec: TemplateSpec }).spec);
-    if (method === "POST" && !b) {
-      const t = (body as { spec: TemplateSpec }).spec;
-      if (TEMPLATES.some((x) => x.namespace === t.namespace && x.name === t.name)) throw new HttpError(409, `${t.namespace}/${t.name} already exists.`, "AlreadyExists");
-      TEMPLATES.push(t); return [201, templateItem(t)];
-    }
-    const i = TEMPLATES.findIndex((x) => x.namespace === b && x.name === c);
-    if (i < 0) throw nf(`template ${b}/${c}`);
-    if (method === "PUT") { TEMPLATES[i] = (body as { spec: TemplateSpec }).spec; return templateItem(TEMPLATES[i]!); }
-    if (method === "DELETE") { TEMPLATES.splice(i, 1); return [204, undefined]; }
-  }
   if (method === "GET" && a === "credentials") return credentials(ns);
   throw new HttpError(404, `The mock has no ${method} ${url.pathname}.`);
 }
@@ -527,7 +518,7 @@ export function installMock(): void {
       if (Array.isArray(out) && out.length === 2 && typeof out[0] === "number") return out[0] === 204 ? new Response(null, { status: 204 }) : json(out[0], out[1]);
       return json(200, out);
     } catch (e) {
-      if (e instanceof HttpError) return json(e.status, { error: { message: e.message, reason: e.reason } });
+      if (e instanceof HttpError) return json(e.status, { error: { message: e.message, reason: e.reason, ...(e.field ? { field: e.field } : {}) } });
       return json(500, { error: { message: String(e), reason: "ConsoleError" } });
     }
   };

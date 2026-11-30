@@ -417,8 +417,8 @@ func (a *API) checkIngress(w http.ResponseWriter, r *http.Request) {
 	if err := ingresspolicy.Check(in.Object); err != nil {
 		out.Invalid = append(out.Invalid, fieldMessage{"spec", err.Error()})
 	} else if p, err := ingresspolicy.Decode(in.Object); err == nil {
-		// Ports no template the policy selects declares are refused by the
-		// gateway and the node anyway (D26).
+		// Ports no template or class the policy selects declares are
+		// refused by the gateway and the node anyway (D26).
 		declared := map[int32]bool{}
 		for _, t := range a.Cache.Templates(p.Namespace) {
 			labels, _, _ := unstructured.NestedStringMap(t.Object, "spec", "podTemplate", "metadata", "labels")
@@ -428,11 +428,23 @@ func (a *API) checkIngress(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		// DECISION(P8.4): a class's ports count too, so a policy written
+		// before any Sandbox of the class exists is not warned about. The
+		// boxe.dev/sandbox label is per Sandbox and absent here, so a
+		// policy selecting one Sandbox by name is checked against the
+		// rendered templates above only.
+		for _, c := range a.classLabelsAndPorts(r) {
+			if sel, _ := ingresspolicy.Select([]*v1alpha1.IngressPolicy{p}, p.Namespace, c.labels); len(sel) == 1 {
+				for _, port := range c.ports {
+					declared[port] = true
+				}
+			}
+		}
 		for _, rule := range p.Spec.Rules {
 			for _, port := range rule.Ports {
 				if !declared[int32(port)] {
 					out.Findings = append(out.Findings, finding{"port-not-declared", "warning",
-						fmt.Sprintf("port %d is not declared by any template this policy selects, so connections to it are refused", port)})
+						fmt.Sprintf("port %d is not declared by any SandboxClass or template this policy selects, so connections to it are refused", port)})
 				}
 			}
 		}

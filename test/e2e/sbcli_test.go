@@ -13,8 +13,8 @@
 // every "Done when" line of P5.5 that needs a cluster, and those of P8.1
 // that the front door does:
 //
-//   - boxectl sandbox create writes a boxe Sandbox (never a claim) from a
-//     template, as sbc-alice, who has rights on boxe Sandboxes and none on
+//   - boxectl sandbox create writes a boxe Sandbox (never a claim) of a
+//     SandboxClass (P8.4), as sbc-alice, who has rights on boxe Sandboxes and none on
 //     SandboxClaims or agent-sandbox Sandboxes; boxe-controller makes the
 //     claim; create waits until the Sandbox's status says it is bound and
 //     boxe-node has recorded its certificate, then prints its SPIFFE ID, its
@@ -38,8 +38,8 @@
 //     list boxe Sandboxes; what a bare "sandboxes" resolves to is logged,
 //     not relied on (D106);
 //
-//   - create exits non-zero with the reason for a missing template and for
-//     a wait that times out;
+//   - create exits non-zero with the reason for a missing class and for a
+//     wait that times out;
 //
 //   - nobody but boxe-node can write a certificate record, cluster-admin
 //     included, through either Events API.
@@ -70,7 +70,7 @@ const (
 	sbcNS     = "boxe-e2e-sbcli"
 	sbcUser   = "sbc-alice"
 	sbcClaim  = "sbc-a"
-	sbcTmpl   = "sbc-tmpl"
+	sbcClass  = "sbc-e2e"
 	sbcOrigin = "sbc-origin.boxe-e2e-sbcli.svc.cluster.local"
 	sbcCSR    = "boxe-e2e-sbcli-alice"
 )
@@ -207,6 +207,7 @@ func TestSandboxCLI(t *testing.T) {
 			return
 		}
 		_, _ = sbcRun("", "kubectl", "--context", sbcCtx, "delete", "namespace", sbcNS, "--ignore-not-found", "--wait=false")
+		_, _ = sbcRun("", "kubectl", "--context", sbcCtx, "delete", "sandboxclasses.boxe.samueltorres.github.io", sbcClass, "--ignore-not-found")
 	})
 	sbcAdmin(t, "", "apply", "-f", "test/e2e/sbcli/objects.yaml")
 	sbcAdmin(t, "", "-n", sbcNS, "wait", "--for=condition=Ready", "pod/sbc-origin", "--timeout=3m")
@@ -236,20 +237,21 @@ func TestSandboxCLI(t *testing.T) {
 	}
 	auditStart := time.Now().Add(-time.Minute)
 
-	// templates lists the template with the policies its labels get.
-	r := sbcBoxectl(t, bin, kc, "", "sandbox", "templates")
-	if r.code != 0 || !strings.Contains(r.out, "Template:  sbc-tmpl (warm pool sbc-tmpl)") || !strings.Contains(r.out, "boxe.dev/profile=sbc-e2e") {
-		t.Fatalf("templates: exit %d", r.code)
+	// classes lists the class she may use with the policies its labels get.
+	r := sbcBoxectl(t, bin, kc, "", "sandbox", "classes")
+	if r.code != 0 || !strings.Contains(r.out, "Class:     sbc-e2e (NonRoot, RuntimeClass kata-qemu)") || !strings.Contains(r.out, "boxe.dev/class=sbc-e2e,boxe.dev/profile=sbc-e2e") {
+		t.Fatalf("classes: exit %d", r.code)
 	}
 
-	// A template that does not exist: non-zero, with the reason.
-	r = sbcBoxectl(t, bin, kc, "", "sandbox", "create", "sbc-x", "--template", "nosuch")
-	if r.code != 1 || !strings.Contains(r.stderr, `SandboxTemplate "nosuch" does not exist in namespace boxe-e2e-sbcli`) {
-		t.Fatalf("missing template: exit %d", r.code)
+	// A class that does not exist: non-zero, with the reason.
+	r = sbcBoxectl(t, bin, kc, "", "sandbox", "create", "sbc-x", "--class", "nosuch")
+	if r.code != 1 || !strings.Contains(r.stderr, `SandboxClass "nosuch" does not exist`) {
+		t.Fatalf("missing class: exit %d", r.code)
 	}
 
 	// create, as sbc-alice, waits for the Sandbox and prints its summary.
-	r = sbcBoxectl(t, bin, kc, "", "sandbox", "create", sbcClaim, "--template", sbcTmpl, "--timeout", "6m")
+	// The python image's CMD would exit; the args after -- replace it.
+	r = sbcBoxectl(t, bin, kc, "", "sandbox", "create", sbcClaim, "--class", sbcClass, "--timeout", "6m", "--", "sleep", "infinity")
 	if r.code != 0 {
 		t.Fatalf("create: exit %d", r.code)
 	}
@@ -258,6 +260,7 @@ func TestSandboxCLI(t *testing.T) {
 		"SPIFFE ID:    spiffe://boxe.local/ns/" + sbcNS + "/sandbox/" + sbcClaim,
 		"Certificate:  issued, serial",
 		"Creator:      " + sbcUser,
+		"Class:        " + sbcClass,
 		"https://8080-" + sbcClaim + "." + sbcNS + ".sandboxes.internal/",
 	} {
 		if !strings.Contains(r.out, want) {
@@ -410,7 +413,7 @@ message: "Sandbox Certificate installed: spiffeID=spiffe://x/ns/%s/sandbox/%s se
 	}
 
 	// A wait that times out: non-zero, with what it waited for.
-	r = sbcBoxectl(t, bin, kc, "", "sandbox", "create", "sbc-t", "--template", sbcTmpl, "--timeout", "1s")
+	r = sbcBoxectl(t, bin, kc, "", "sandbox", "create", "sbc-t", "--class", sbcClass, "--timeout", "1s", "--", "sleep", "infinity")
 	if r.code != 1 || !strings.Contains(r.stderr, "timed out after 1s waiting for") {
 		t.Fatalf("timeout: exit %d", r.code)
 	}

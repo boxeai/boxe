@@ -11,7 +11,6 @@ import {
   type PolicyForm, type RuleForm,
 } from "../lib/policy";
 import { href } from "../lib/route";
-import { tplInfo } from "./Templates";
 
 export function PolicyEditor({ ns, name }: { ns?: string; name?: string }) {
   const { session, team } = useApp();
@@ -65,9 +64,11 @@ function Editor({ initial }: { initial: PolicyForm }) {
     return () => { live = false; };
   }, [dTry, dobj]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const tpls = useAsync(() => api.templates(d.ns), [d.ns]);
+  // DECISION(P8.4): the profiles offered are the boxe.dev/profile labels of
+  // the classes the user may use in the namespace, which are what set them.
+  const classes = useAsync(() => api.classes(d.ns), [d.ns]);
   const creds = useAsync(() => api.credentials(d.ns), [d.ns]);
-  const profiles = [...new Set((tpls.data || []).map((t) => tplInfo(t).profile).filter(Boolean))].sort();
+  const profiles = [...new Set((classes.data?.classes || []).map((c) => c.labels[PROFILE] || "").filter(Boolean))].sort();
   if (d.profile && !profiles.includes(d.profile)) profiles.unshift(d.profile);
 
   const invalid = check?.invalid || [];
@@ -113,8 +114,8 @@ function Editor({ initial }: { initial: PolicyForm }) {
             </div>
             <fieldset className="field" style={{ border: 0, margin: 0, padding: 0 }}><legend>Applies to</legend>
               <div className="choices">
-                <label className="choice"><input type="radio" name="dSel" checked={d.sel === "profile"} onChange={() => set({ sel: "profile" })} /><b>Sandboxes from one kind of template</b><span />
-                  <span className="sub">Selected by the label {PROFILE}, which templates set.
+                <label className="choice"><input type="radio" name="dSel" checked={d.sel === "profile"} onChange={() => set({ sel: "profile" })} /><b>Sandboxes of one kind</b><span />
+                  <span className="sub">Selected by the label {PROFILE}, which Sandbox Classes set.
                     {d.sel === "profile" && <select className="input" id="dProfile" style={{ marginTop: 8 }} value={d.profile} aria-label="Profile" onChange={(e) => set({ profile: e.target.value })}>
                       <option value="">Choose a profile</option>{profiles.map((x) => <option key={x}>{x}</option>)}</select>}</span></label>
                 <label className="choice"><input type="radio" name="dSel" checked={d.sel === "all"} onChange={() => set({ sel: "all" })} /><b>Every Sandbox in {d.ns}</b><span />

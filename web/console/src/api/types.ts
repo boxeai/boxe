@@ -20,7 +20,6 @@ export type Can = {
   exec: Permission;
   writeEgressPolicy: Permission;
   writeIngressPolicy: Permission;
-  writeTemplate: Permission;
   readEvents: Permission;
 };
 
@@ -53,7 +52,8 @@ export type Overview = {
   since: string;
   policiesRejected: number;
   series: { t: string; allowed: number; blocked: number; wouldBlock: number }[];
-  mostBlocked: { namespace: string; name: string; template: string; requests: number; blocked: number }[];
+  /** class for a boxe Sandbox, template for a claim written directly. */
+  mostBlocked: { namespace: string; name: string; class?: string; template?: string; requests: number; blocked: number }[];
   attention: { kind: AttentionKind; title: string; detail: string; link?: string }[];
 };
 
@@ -62,7 +62,10 @@ export type SandboxState = "Running" | "Starting" | "Problem";
 export type SandboxRow = {
   namespace: string;
   name: string;
-  template: string;
+  /** A boxe Sandbox's SandboxClass (P8.4). */
+  class?: string;
+  /** A SandboxClaim written directly: the template of its warm pool. */
+  template?: string;
   state: SandboxState;
   detail?: string;
   creator: string;
@@ -81,8 +84,14 @@ export type SandboxList = {
 
 /** internal/sandboxcli.Summary, plus createdAt and ports. */
 export type SandboxSummary = {
+  /** "Sandbox" for a boxe Sandbox, "SandboxClaim" for a claim written directly. */
+  kind?: "Sandbox" | "SandboxClaim" | string;
   name: string;
   namespace: string;
+  /** A boxe Sandbox's SandboxClass. */
+  class?: string;
+  phase?: string;
+  /** A direct claim's template; for a boxe Sandbox, the one boxe-controller rendered (boxe-<uid>). */
   template?: string;
   warmPool?: string;
   creator?: string;
@@ -247,43 +256,53 @@ export type CheckResult = {
   yaml: string;
 };
 
-// ---------- Templates ----------
+// ---------- SandboxClasses (P8.4) ----------
 
-export type TemplateSpec = {
+export type SecurityLevel = "NonRoot" | "Root" | "Privileged";
+
+/** internal/sandboxcli.ClassSummary: what a Sandbox of the class gets, in one namespace. */
+export type SandboxClass = {
+  name: string;
+  runtimeClassName: string;
+  level: SecurityLevel | string;
+  addCapabilities: string[];
+  /** The default image. */
+  image: string;
+  /** ["*"] is any image; [] is the default image only. */
+  allowedImages: string[];
+  cpu: string;
+  memory: string;
+  maxCPU: string;
+  maxMemory: string;
+  /** The labels its Sandboxes' pods carry, boxe.dev/class included. */
+  labels: Record<string, string>;
+  ports: number[];
+  /** Names of the variables the class sets; a Sandbox may not set them again. */
+  env: string[];
+  disk?: string;
+  accepted: "True" | "False" | "Unknown";
+  acceptedMessage?: string;
+  egressPolicies: PolicyStatus[];
+  ingressPolicies: PolicyStatus[];
+  warnings: string[];
+};
+
+/** GET /api/classes?namespace=: the classes the user may use there. */
+export type ClassList = { namespace: string; canCreate?: boolean; classes: SandboxClass[]; warnings: string[] };
+
+/** POST /api/sandboxes: internal/sandboxcli.CreateRequest. */
+export type CreateSandbox = {
   namespace: string;
   name: string;
-  description: string;
-  profile: string;
-  image: string;
-  memory: string;
-  cpu: string;
-  ports: number[];
-  docker: boolean;
-  aws?: { region: string };
-  env: { name: string; value: string }[];
-  readiness: string[];
-  warmPool: number;
+  className: string;
+  image?: string;
+  command?: string[];
+  args?: string[];
+  env?: { name: string; value: string }[];
+  cpu?: string;
+  memory?: string;
 };
 
-export type K8sObject = { apiVersion?: string; kind?: string; metadata?: Partial<ObjectMeta>; spec?: Record<string, unknown>; [k: string]: unknown };
-
-export type TemplateItem = {
-  spec: TemplateSpec | null;
-  template: K8sObject;
-  warmPool: K8sObject | null;
-  running: number;
-  ready: number;
-  egressPolicies: PolicyStatus[] | null;
-  ingressPolicies: PolicyStatus[] | null;
-};
-
-export type RenderResult = {
-  template: K8sObject;
-  warmPool: K8sObject;
-  yaml: string;
-  invalid: { field: string; message: string }[];
-  warnings: { field: string; message: string }[];
-};
 
 // ---------- Credentials ----------
 

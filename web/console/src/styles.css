@@ -491,3 +491,10 @@ nav.nav a .count{height:20px;padding:0 6px;border-radius:6px;display:inline-flex
 }
 
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:0s!important;transition:none!important;scroll-behavior:auto!important}}
+
+/* SandboxClass security levels (P8.4): Privileged must not look like the others. */
+.tag.lvl-root{background:var(--amber-soft);border-color:var(--amber-line);color:var(--amber)}
+.tag.lvl-privileged{background:var(--red);border-color:var(--red);color:var(--background);font-weight:600;letter-spacing:.01em}
+.tag.lvl-privileged svg{width:12px;height:12px}
+.envrow{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr) auto;gap:8px;align-items:start}
+@media (max-width:600px){.envrow{grid-template-columns:minmax(0,1fr) auto}.envrow .input:nth-child(2){grid-column:1}}

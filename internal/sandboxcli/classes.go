@@ -82,21 +82,28 @@ func (c *Clients) ReadClass(ctx context.Context, name string) (*v1alpha1.Sandbox
 // fails here with the reason rather than as a Failed status. It only takes
 // away: when the class cannot be read it says nothing, and boxe-controller
 // decides.
-func (c *Clients) precheck(ctx context.Context, r CreateRequest) error {
+func (c *Clients) precheck(ctx context.Context, r CreateRequest) *APIError {
 	cl, err := c.ReadClass(ctx, r.Class)
 	switch {
 	case apierrors.IsNotFound(err):
-		return fmt.Errorf("SandboxClass %q does not exist (boxectl sandbox classes -n %s lists the ones you may use)", r.Class, r.Namespace)
+		return &APIError{Reason: v1alpha1.ReasonClassNotFound, Field: "className",
+			Message: fmt.Sprintf("SandboxClass %q does not exist (boxectl sandbox classes -n %s lists the ones you may use)", r.Class, r.Namespace)}
 	case err != nil:
 		return nil
 	}
 	if cond := meta.FindStatusCondition(cl.Status.Conditions, v1alpha1.ConditionAccepted); cond != nil &&
 		cond.Status == metav1.ConditionFalse && cond.ObservedGeneration == cl.Generation {
-		return fmt.Errorf("SandboxClass %s is not accepted (%s): %s", cl.Name, cond.Reason, cond.Message)
+		return &APIError{Reason: v1alpha1.ReasonClassNotAccepted, Field: "className",
+			Message: fmt.Sprintf("SandboxClass %s is not accepted (%s): %s", cl.Name, cond.Reason, cond.Message)}
 	}
 	sb := &v1alpha1.Sandbox{ObjectMeta: metav1.ObjectMeta{Name: r.Name, Namespace: r.Namespace}, Spec: r.Spec()}
 	if _, ref := sandboxrender.Resolve(cl, sb); ref != nil {
-		return fmt.Errorf("%s: %s", ref.Reason, ref.Message)
+		field := map[string]string{v1alpha1.ReasonImageNotAllowed: "image", v1alpha1.ReasonResourcesNotAllowed: "resources",
+			v1alpha1.ReasonEnvNotAllowed: "env"}[ref.Reason]
+		if field == "" {
+			field = "className"
+		}
+		return &APIError{Reason: ref.Reason, Field: field, Message: ref.Reason + ": " + ref.Message}
 	}
 	return nil
 }
@@ -106,10 +113,10 @@ func (c *Clients) precheck(ctx context.Context, r CreateRequest) error {
 // person.
 func (c *Clients) CreateSandbox(ctx context.Context, r CreateRequest) error {
 	if r.Class == "" {
-		return &APIError{Message: "choose a SandboxClass"}
+		return &APIError{Reason: "Invalid", Field: "className", Message: "choose a SandboxClass"}
 	}
 	if err := c.precheck(ctx, r); err != nil {
-		return &APIError{Message: err.Error()}
+		return err
 	}
 	spec, err := runtime.DefaultUnstructuredConverter.ToUnstructured(ptrTo(r.Spec()))
 	if err != nil {

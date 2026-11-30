@@ -126,6 +126,12 @@ func TestSettingsReadableByAnyone(t *testing.T) {
 	}
 	var role string
 	for _, b := range bindings {
+		// P8.4: every authenticated user may also read SandboxClasses,
+		// and nothing else, through one ClusterRole.
+		if b["kind"] == "ClusterRoleBinding" && at(b, "metadata", "name") == "boxe-sandboxclass-reader" {
+			classReader(t, at(b, "roleRef", "name"))
+			continue
+		}
 		for _, s := range at(b, "subjects").([]any) {
 			if at(s, "kind") == "Group" && at(s, "name") == "system:authenticated" {
 				if b["kind"] != "RoleBinding" || role != "" || at(b, "roleRef", "kind") != "Role" {
@@ -354,4 +360,21 @@ func TestEnvoyTrustDomain(t *testing.T) {
 	if n == 0 {
 		t.Error("no SPIFFE ID in any ConfigMap: the check checks nothing")
 	}
+}
+
+// classReader holds ClusterRole name to read access on SandboxClasses only.
+func classReader(t *testing.T, name any) {
+	t.Helper()
+	for _, d := range manifests(t) {
+		if d.m["kind"] != "ClusterRole" || at(d.m, "metadata", "name") != name {
+			continue
+		}
+		b, _ := yaml.Marshal(at(d.m, "rules"))
+		want := "- apiGroups:\n  - boxe.samueltorres.github.io\n  resources:\n  - sandboxclasses\n  verbs:\n  - get\n  - list\n  - watch\n"
+		if string(b) != want {
+			t.Errorf("ClusterRole %v grants\n%s\nwant\n%s", name, b, want)
+		}
+		return
+	}
+	t.Errorf("ClusterRole %v not found", name)
 }

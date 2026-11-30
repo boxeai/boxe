@@ -4,9 +4,11 @@
 # read boxe Sandboxes. ServiceAccount bx-portal may create claims: it stands
 # for any other service account trying boxe-controller's admission branch.
 #
-# The template's pods can never be scheduled (no node has the label), so no
-# Guest starts: the test is about admission and the reconciler. The
-# Sandbox that does reach its Guest is TestSandboxCLI's.
+# Class bx-e2e's pods can never be scheduled (placement names a node label
+# no node has), so no Guest starts: the test is about admission and the
+# reconciler. alice may use the class here (D113). The template and pool
+# serve the claims the test writes directly. The Sandbox that does reach
+# its Guest is TestSandboxCLI's; classes are TestSandboxClass's.
 apiVersion: v1
 kind: Namespace
 metadata: {name: boxe-e2e-boxesandbox}
@@ -21,6 +23,10 @@ rules:
 - apiGroups: [extensions.agents.x-k8s.io]
   resources: [sandboxclaims]
   verbs: [get, list, create]
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [sandboxclasses]
+  resourceNames: [bx-e2e]
+  verbs: [use]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -59,6 +65,17 @@ kind: RoleBinding
 metadata: {name: bx-portal, namespace: boxe-e2e-boxesandbox}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: bx-portal}
 subjects: [{kind: ServiceAccount, name: bx-portal, namespace: boxe-e2e-boxesandbox}]
+---
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: bx-e2e}
+spec:
+  runtimeClassName: kata-qemu
+  image: {default: "python:3.13-alpine"}
+  resources: {default: {cpu: 250m, memory: 256Mi}}
+  labels: {boxe.dev/profile: bx-e2e}
+  placement:
+    nodeSelector: {boxe.dev/bx-e2e-never: "true"}
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate

@@ -8,7 +8,7 @@ import logo from "./logo.svg";
 const I = {
   overview: <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" /><rect x="9" y="1.5" width="5.5" height="5.5" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" /><rect x="1.5" y="9" width="5.5" height="5.5" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" /><rect x="9" y="9" width="5.5" height="5.5" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>,
   sandboxes: <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5.5 8 2l6 3.5v5L8 14l-6-3.5z M2 5.5 8 9l6-3.5 M8 9v5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg>,
-  templates: <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 2" /></svg>,
+  classes: <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 2" /></svg>,
   policies: <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 13.5 4v4c0 3.2-2.4 5.6-5.5 6.5C4.9 13.6 2.5 11.2 2.5 8V4z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg>,
   ingress: <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M14 8H5 M8 4.5 4.5 8 8 11.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /><rect x="1.5" y="2" width="1.5" height="12" rx=".75" fill="currentColor" /></svg>,
   credentials: <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="8" r="3" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M8.5 8h6 M12.5 8v2.5 M14.5 8v2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>,
@@ -20,7 +20,7 @@ type Tab = keyof typeof I;
 export function tabOf(r: Route): Tab {
   switch (r.page) {
     case "sandboxes": case "sandbox": case "new": return "sandboxes";
-    case "templates": case "template-edit": return "templates";
+    case "classes": return "classes";
     case "policies": case "policy-edit": return "policies";
     case "ingress": case "ingress-edit": return "ingress";
     case "credentials": return "credentials";
@@ -73,7 +73,7 @@ export function Shell({ route, crumbs, children }: { route: Route; crumbs: Crumb
           {nav("overview", "Overview", "#overview")}
           <span className="navh">Workloads</span>
           {nav("sandboxes", "Sandboxes", "#sandboxes")}
-          {nav("templates", "Templates", "#templates")}
+          {nav("classes", "Sandbox Classes", "#classes")}
           <span className="navh">Access</span>
           {nav("policies", "Egress Policies", "#policies", off ? <span className="count">{off} off</span> : null)}
           {nav("ingress", "Ingress Policies", "#ingress")}

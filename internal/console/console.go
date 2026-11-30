@@ -50,7 +50,7 @@ func (n *namespaces) Set(v string) error {
 const usage = `Usage: boxectl console [--kubeconfig <file>] [--context <name>] [-n <namespace>]... [--address 127.0.0.1:0] [--no-browser]
 
 Starts a local web UI for boxe on your own kubeconfig (ADR 0007): Sandboxes,
-templates, Egress and Ingress Policies, credentials and each Sandbox's
+SandboxClasses, Egress and Ingress Policies, credentials and each Sandbox's
 decision events. It acts only as you, listens only on loopback, and stops
 with Ctrl-C.
 

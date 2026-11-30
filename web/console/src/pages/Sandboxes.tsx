@@ -4,14 +4,15 @@ import type { SandboxRow } from "../api/types";
 import { ErrorNote, Pill } from "../components/bits";
 import { perm, prefill, useApp } from "../lib/app";
 import { fmtAge, fmtN, key, plural, shortCreator } from "../lib/format";
+import { useClassesIn } from "../lib/classes";
 import { useAsync, useDebounced } from "../lib/hooks";
 import { href } from "../lib/route";
 
 type Status = "all" | "Running" | "Starting" | "Problem";
-type ListState = { q: string; status: Status; owner: "me" | "all"; tpl: string; blocked: boolean; sort: string; page: number; size: number };
+type ListState = { q: string; status: Status; owner: "me" | "all"; cls: string; blocked: boolean; sort: string; page: number; size: number };
 
 // Kept between visits, as the design does: coming back finds the same list.
-const saved: ListState = { q: "", status: "all", owner: "me", tpl: "", blocked: false, sort: "newest", page: 0, size: 50 };
+const saved: ListState = { q: "", status: "all", owner: "me", cls: "", blocked: false, sort: "newest", page: 0, size: 50 };
 
 const STATUS_LABEL: Record<Status, string> = { all: "All", Running: "Running", Starting: "Starting", Problem: "Problem" };
 
@@ -24,10 +25,10 @@ function Hl({ text, q }: { text: string; q: string }) {
 export function Sandboxes() {
   const { session, team, toast } = useApp();
   const [L, setL] = useState<ListState>(() => {
-    if (prefill.listPreset === "Running") Object.assign(saved, { q: "", tpl: "", owner: "all", status: "Running", blocked: false, page: 0 });
-    if (prefill.listPreset === "blocked") Object.assign(saved, { q: "", tpl: "", owner: "all", status: "all", blocked: true, sort: "blocked", page: 0 });
-    if (prefill.listTemplate) Object.assign(saved, { q: "", tpl: prefill.listTemplate, owner: "all", status: "all", blocked: false, page: 0 });
-    prefill.listPreset = undefined; prefill.listTemplate = undefined;
+    if (prefill.listPreset === "Running") Object.assign(saved, { q: "", cls: "", owner: "all", status: "Running", blocked: false, page: 0 });
+    if (prefill.listPreset === "blocked") Object.assign(saved, { q: "", cls: "", owner: "all", status: "all", blocked: true, sort: "blocked", page: 0 });
+    if (prefill.listClass) Object.assign(saved, { q: "", cls: prefill.listClass, owner: "all", status: "all", blocked: false, page: 0 });
+    prefill.listPreset = undefined; prefill.listClass = undefined;
     return { ...saved };
   });
   const set = (p: Partial<ListState>) => setL((s) => { const n = { ...s, ...p }; Object.assign(saved, n); return n; });
@@ -39,10 +40,10 @@ export function Sandboxes() {
   const search = useRef<HTMLInputElement>(null);
 
   const list = useAsync(() => api.sandboxes({
-    namespace: team, q, state: L.status === "all" ? "" : L.status, template: L.tpl, owner: L.owner,
+    namespace: team, q, state: L.status === "all" ? "" : L.status, class: L.cls, owner: L.owner,
     blocked: L.blocked, sort: L.sort, page: L.page, size: L.size,
-  }), [team, q, L.status, L.tpl, L.owner, L.blocked, L.sort, L.page, L.size], { poll: 15000 });
-  const tpls = useAsync(() => api.templates(team), [team]);
+  }), [team, q, L.status, L.cls, L.owner, L.blocked, L.sort, L.page, L.size], { poll: 15000 });
+  const classes = useClassesIn(team ? [team] : session.namespaces);
   const pools = useAsync(() => api.warmPools(team), [team], { poll: 15000 });
 
   useEffect(() => { setSel(new Set()); setConfirm(false); }, [team]);
@@ -64,16 +65,16 @@ export function Sandboxes() {
   const canDel = (s: SandboxRow) => perm(session, s.namespace, "deleteSandbox");
   const pickable = rows.filter((s) => canDel(s).allowed);
   const allPicked = pickable.length > 0 && pickable.every((s) => sel.has(key(s)));
-  const tplNames = [...new Set((tpls.data || []).map((t) => t.spec?.name || t.template.metadata?.name || "").filter(Boolean))].sort();
+  const clsNames = [...new Set(Object.values(classes.data?.byNs || {}).flat().map((c) => c.name))].sort();
 
   const chips: [string, string][] = [];
   if (L.q) chips.push(["q", `Name or creator contains "${L.q}"`]);
-  if (L.tpl) chips.push(["tpl", "Template is " + L.tpl]);
+  if (L.cls) chips.push(["cls", "Class is " + L.cls]);
   if (L.blocked) chips.push(["blocked", "Has blocked requests"]);
   if (L.status !== "all") chips.push(["status", "Status is " + STATUS_LABEL[L.status]]);
   const unfilter = (k: string) => {
-    if (k === "all") set({ q: "", tpl: "", blocked: false, status: "all", page: 0 });
-    else set({ [k === "q" ? "q" : k === "tpl" ? "tpl" : k === "blocked" ? "blocked" : "status"]: k === "blocked" ? false : k === "status" ? "all" : "", page: 0 } as Partial<ListState>);
+    if (k === "all") set({ q: "", cls: "", blocked: false, status: "all", page: 0 });
+    else set({ [k === "q" ? "q" : k === "cls" ? "cls" : k === "blocked" ? "blocked" : "status"]: k === "blocked" ? false : k === "status" ? "all" : "", page: 0 } as Partial<ListState>);
   };
   const from = total ? L.page * L.size + 1 : 0, to = Math.min(total, L.page * L.size + rows.length);
 
@@ -133,10 +134,10 @@ export function Sandboxes() {
                 onChange={(e) => set({ q: e.target.value, page: 0 })} />
               <kbd aria-hidden="true">/</kbd>
             </div>
-            <label className="sr" htmlFor="fTpl">Template</label>
-            <select className="select narrow" id="fTpl" value={L.tpl} onChange={(e) => set({ tpl: e.target.value, page: 0 })}>
-              <option value="">Any template</option>
-              {(L.tpl && !tplNames.includes(L.tpl) ? [L.tpl, ...tplNames] : tplNames).map((t) => <option key={t} value={t}>{t}</option>)}
+            <label className="sr" htmlFor="fCls">Class</label>
+            <select className="select narrow" id="fCls" value={L.cls} onChange={(e) => set({ cls: e.target.value, page: 0 })}>
+              <option value="">Any class</option>
+              {(L.cls && !clsNames.includes(L.cls) ? [L.cls, ...clsNames] : clsNames).map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
             <label className="check"><input type="checkbox" checked={L.blocked} onChange={(e) => set({ blocked: e.target.checked, page: 0 })} /> Has blocked requests</label>
             <label className="sr" htmlFor="fSort">Sort</label>
@@ -170,7 +171,7 @@ export function Sandboxes() {
                         <input type="checkbox" data-pick={k} aria-label={"Select " + s.name} checked={sel.has(k)} disabled={!p.allowed} title={p.allowed ? undefined : p.text}
                           onChange={(e) => toggle(k, e.target.checked)} />
                       </td>
-                      <td><b className="name"><Hl text={s.name} q={L.q.trim()} /></b><span className="sub">{s.template}</span></td>
+                      <td><b className="name"><Hl text={s.name} q={L.q.trim()} /></b><span className="sub">{s.class ? s.class : s.template ? "template " + s.template : ""}</span></td>
                       {showTeam && <td className="c-team">{s.namespace}</td>}
                       <td><Pill state={s.state} title={s.detail} />{s.detail && s.state !== "Running" && <span className="sub">{s.detail}</span>}</td>
                       <td className="c-num num">{s.state !== "Running" && !s.requests ? <span className="zero">–</span>
@@ -202,15 +203,14 @@ export function Sandboxes() {
         </div>
       </section>
       <section className="card">
-        <div className="card-head"><div><h2>Warm pools</h2><p>VMs started ahead of time, so a new Sandbox from these templates is ready at once. They have no identity or access until claimed.</p></div></div>
+        <div className="card-head"><div><h2>Warm pools</h2><p>VMs started ahead of time from hand-written templates, for claims an admin writes directly. They have no identity or access until claimed. Sandboxes made from a class start cold.</p></div></div>
         <div className="card-body flush wrap">
           {pools.error ? <div className="card-body"><ErrorNote error={pools.error} retry={pools.reload} /></div>
             : !poolRows.length ? <div className="empty">{pools.data ? "No warm pools." : "Loading…"}</div>
-            : <table className="tbl"><thead><tr><th>Template</th>{showTeam && <th>Team</th>}<th>Ready</th><th /></tr></thead>
+            : <table className="tbl"><thead><tr><th>Pool</th><th>Template</th>{showTeam && <th>Team</th>}<th>Ready</th></tr></thead>
               <tbody>{poolRows.map((p) => (
-                <tr key={p.namespace + "/" + p.name}><td><b>{p.template}</b></td>{showTeam && <td>{p.namespace}</td>}
-                  <td className="num">{p.ready} of {p.replicas}{p.ready < p.replicas / 2 && <span className="muted"> (refilling)</span>}</td>
-                  <td style={{ textAlign: "right" }}><a className="btn small" href="#new" onClick={() => { prefill.newTemplate = p.namespace + "/" + p.template; }}>New from {p.template}</a></td></tr>
+                <tr key={p.namespace + "/" + p.name}><td><b>{p.name}</b></td><td>{p.template}</td>{showTeam && <td>{p.namespace}</td>}
+                  <td className="num">{p.ready} of {p.replicas}{p.ready < p.replicas / 2 && <span className="muted"> (refilling)</span>}</td></tr>
               ))}</tbody></table>}
         </div>
       </section>

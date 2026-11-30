@@ -4,9 +4,9 @@
 # needs in this namespace and nothing in boxe-system: the published settings
 # reach it only through boxe-install-reader (system:authenticated).
 #
-# The template's pods can never be scheduled (no node has the label), so
-# the claim stays unbound and no Guest is started: the test reads status
-# and names only.
+# Class ips-e2e's pods can never be scheduled (placement names a label no
+# node has), so the claim stays unbound and no Guest is started: the test
+# reads status and names only. ips-user may use the class here (D113).
 apiVersion: v1
 kind: Namespace
 metadata: {name: boxe-e2e-ipstatus}
@@ -25,9 +25,10 @@ rules:
 - apiGroups: [extensions.agents.x-k8s.io]
   resources: [sandboxclaims]
   verbs: [get, list, create, delete]
-- apiGroups: [extensions.agents.x-k8s.io]
-  resources: [sandboxtemplates, sandboxwarmpools]
-  verbs: [get, list]
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [sandboxclasses]
+  resourceNames: [ips-e2e]
+  verbs: [use]
 - apiGroups: [agents.x-k8s.io]
   resources: [sandboxes]
   verbs: [get, list]
@@ -44,32 +45,17 @@ metadata: {name: ips-user, namespace: boxe-e2e-ipstatus}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ips-user}
 subjects: [{kind: ServiceAccount, name: ips-user, namespace: boxe-e2e-ipstatus}]
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: ips-tmpl, namespace: boxe-e2e-ipstatus}
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: ips-e2e}
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata:
-      labels: {boxe.dev/profile: ips-e2e}
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      nodeSelector: {boxe.dev/ips-e2e-never: "true"}
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: main
-        image: python:3.13-alpine
-        command: [sleep, infinity]
-        ports: [{containerPort: 8080}]
-        resources: {limits: {memory: 128Mi}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: ips-tmpl, namespace: boxe-e2e-ipstatus}
-spec:
-  replicas: 0
-  sandboxTemplateRef: {name: ips-tmpl}
+  runtimeClassName: kata-qemu
+  image: {default: "python:3.13-alpine"}
+  resources: {default: {cpu: 250m, memory: 128Mi}}
+  labels: {boxe.dev/profile: ips-e2e}
+  ports: [8080]
+  placement:
+    nodeSelector: {boxe.dev/ips-e2e-never: "true"}
 ---
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: IngressPolicy

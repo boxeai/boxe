@@ -12,7 +12,10 @@
 //   - its claim is boxe-controller's, owned by it, with the same stamp;
 //   - a user without boxe Sandbox create gets nothing;
 //   - a name of more than 63 characters is refused, and the spec has no
-//     field for labels, annotations or a policy;
+//     field for labels, annotations, a policy, a template, ports or
+//     security;
+//   - the claim names the rendered empty pool boxe-<uid>, and the template
+//     and pool are the Sandbox's (P8.4);
 //   - an ordinary user's claim naming another creator is refused, even with
 //     a forged ownerReference to a boxe Sandbox, and so is her own claim
 //     with that ownerReference (D108);
@@ -75,7 +78,7 @@ func bxBox(name, creator string) string {
 	if creator != "-" {
 		s += fmt.Sprintf("  annotations: {%s: %q}\n", crKey, creator)
 	}
-	return s + "spec: {template: bx-tmpl}\n"
+	return s + "spec: {className: bx-e2e}\n"
 }
 
 // bxClaimYAML is a claim named name with the two stamps ("-" leaves one
@@ -140,6 +143,8 @@ func TestBoxeSandbox(t *testing.T) {
 	t.Cleanup(func() {
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = crRun("", "--context", crCtx, "delete", "namespace", bxNS, "--ignore-not-found", "--wait=false")
+			// Cluster-scoped: the namespace does not take it.
+			_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.samueltorres.github.io", "bx-e2e", "--ignore-not-found")
 		}
 	})
 	if out, err := crRun("", "--context", crCtx, "apply", "-f", "test/e2e/boxesandbox/objects.yaml"); err != nil {
@@ -159,6 +164,23 @@ func TestBoxeSandbox(t *testing.T) {
 			t.Fatalf("claim %q, want %q", got, want)
 		}
 		bxClaimed(t, "bx-a", "Claimed")
+		// P8.4: the claim names the rendered, empty pool boxe-<uid>; the
+		// template and pool are the Sandbox's, made by boxe-controller.
+		if got := bxGet(t, bxClaim, "bx-a", "{.spec.warmPoolRef.name}"); got != "boxe-"+uid {
+			t.Errorf("claim pool %q, want boxe-%s", got, uid)
+		}
+		for _, res := range []string{"sandboxtemplates.extensions.agents.x-k8s.io", "sandboxwarmpools.extensions.agents.x-k8s.io"} {
+			got := bxGet(t, res, "boxe-"+uid, "{.metadata.ownerReferences[0].uid} {.metadata.managedFields[0].manager}")
+			if got != uid+" boxe-controller" {
+				t.Errorf("%s boxe-%s: %q", res, uid, got)
+			}
+		}
+		if got := bxGet(t, "sandboxwarmpools.extensions.agents.x-k8s.io", "boxe-"+uid, "{.spec.replicas}"); got != "0" {
+			t.Errorf("pool replicas %q", got)
+		}
+		if got := bxGet(t, bxRes, "bx-a", "{.status.class.name} {.status.labels.boxe\\.dev/class}"); got != "bx-e2e bx-e2e" {
+			t.Errorf("status class and labels %q", got)
+		}
 		// The stamp cannot be changed or removed, cluster-admin included.
 		for _, args := range [][]string{
 			{"annotate", bxRes, "bx-a", crKey + "=bob", "--overwrite"},
@@ -198,8 +220,9 @@ func TestBoxeSandbox(t *testing.T) {
 		if err == nil || !strings.Contains(out, "at most 63 characters") {
 			t.Fatalf("a 64-character name: %v %s", err, out)
 		}
-		for _, field := range []string{"labels: {boxe.dev/profile: admin}", "annotations: {boxe.dev/creator: bob}", "policy: admin", "sandboxSelector: {}"} {
-			y := strings.Replace(bxBox("bx-spec", "-"), "spec: {template: bx-tmpl}", "spec: {template: bx-tmpl, "+field+"}", 1)
+		for _, field := range []string{"labels: {boxe.dev/profile: admin}", "annotations: {boxe.dev/creator: bob}", "policy: admin", "sandboxSelector: {}",
+			"template: bx-tmpl", "ports: [22]", "security: {level: Privileged}"} {
+			y := strings.Replace(bxBox("bx-spec", "-"), "spec: {className: bx-e2e}", "spec: {className: bx-e2e, "+field+"}", 1)
 			out, err := bxAs(bxAlice, y, "create", "--validate=strict", "-f", "-")
 			if err == nil || !strings.Contains(out, "unknown field") {
 				t.Fatalf("spec field %s: %v %s", field, err, out)
