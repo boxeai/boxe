@@ -7,7 +7,7 @@
 #   hack/registry-up.sh gc     delete untagged manifests and unreferenced blobs
 #                              (run it while nothing pushes: hold the cluster lock)
 #
-# - Container kind-registry (registry:2) in the VM's Docker, on the kind
+# - Container kind-registry (registry:3) in the VM's Docker, on the kind
 #   network, restarted with Docker, storing in the volume kind-registry, so
 #   it keeps its images across VM restarts. Its port is published on the
 #   VM's 127.0.0.1:5001 only, where the VM's Docker pushes to it
@@ -26,20 +26,31 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 eval "$("$ROOT/hack/env.sh")"
 NAME=kind-registry
 PORT=5001
-# registry:2 (2.8.3), the image index.
-IMAGE=registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+# registry:3 (distribution 3), the image index. Not registry:2: its
+# garbage-collect --delete-untagged deletes the platform manifests of a
+# tagged image index, which is what the VM's Docker pushes (containerd image
+# store, with an attestation manifest), so every image broke after a gc.
+IMAGE=registry:3@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
 CERTS_D=/etc/containerd/certs.d
 
 if [ "${1:-}" = gc ]; then
-  docker exec "$NAME" registry garbage-collect --delete-untagged /etc/docker/registry/config.yml >/dev/null
+  docker exec "$NAME" registry garbage-collect --delete-untagged /etc/distribution/config.yml >/dev/null 2>&1
   echo "registry $NAME: garbage collected ($(docker exec "$NAME" du -sh /var/lib/registry | cut -f1) stored)"
   exit 0
 fi
 [ $# -eq 0 ] || { echo "usage: $0 [gc]" >&2; exit 2; }
 
 running="$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null || true)"
+# A registry from another image (an older version of this script) is
+# replaced; the volume, and so the stored images, stay.
+if [ -n "$running" ] && [ "$(docker inspect -f '{{.Config.Image}}' "$NAME")" != "$IMAGE" ]; then
+  docker stop "$NAME" >/dev/null
+  docker container rm "$NAME" >/dev/null
+  running=
+fi
 if [ -z "$running" ]; then
   docker volume create "$NAME" >/dev/null
+  docker pull -q "$IMAGE" >/dev/null
   docker run -d --name "$NAME" --restart=always \
     -p "127.0.0.1:$PORT:5000" \
     -v "$NAME:/var/lib/registry" \
@@ -52,17 +63,28 @@ if [ "$(docker inspect -f '{{json .NetworkSettings.Networks.kind}}' "$NAME")" = 
   docker network connect kind "$NAME"
 fi
 
+restarted=
 for node in $(kind get nodes --name boxe); do
-  # kind's node images read registry hosts from $CERTS_D (config_path); a
-  # node that does not would ignore the mirror and fail every pull.
-  if ! docker exec "$node" containerd config dump 2>/dev/null | grep -q "config_path = '$CERTS_D'\|config_path = \"$CERTS_D\""; then
-    echo "node $node: containerd does not read $CERTS_D (config_path); recreate the cluster with this kind" >&2
-    exit 1
-  fi
   docker exec -i "$node" sh -ec "mkdir -p '$CERTS_D/localhost:$PORT' && cat > '$CERTS_D/localhost:$PORT/hosts.toml'" <<EOF
 [host."http://$NAME:5000"]
 EOF
+  # containerd reads $CERTS_D only with config_path set. deploy/kind/cluster.yaml
+  # sets it at creation (containerdConfigPatches, as kind documents); a node
+  # of an older cluster gets the same lines here and a containerd restart,
+  # which leaves running containers alone.
+  if ! docker exec "$node" sh -c 'containerd config dump 2>/dev/null' | grep -Eq "^ *config_path = ['\"]$CERTS_D['\"]"; then
+    docker exec -i "$node" sh -ec 'cat >> /etc/containerd/config.toml && systemctl restart containerd' <<EOF
+
+# Added by boxe's hack/registry-up.sh (Q213).
+[plugins."io.containerd.grpc.v1.cri".registry]
+  config_path = "$CERTS_D"
+EOF
+    restarted=1
+  fi
 done
+if [ -n "$restarted" ]; then
+  kubectl --context kind-boxe wait --for=condition=Ready node --all --timeout=180s >/dev/null
+fi
 
 kubectl --context kind-boxe apply -f - >/dev/null <<EOF
 apiVersion: v1
