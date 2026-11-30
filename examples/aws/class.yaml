@@ -29,7 +29,7 @@ metadata: {name: data-agent}
 spec:
   runtimeClassName: kata-qemu
   image:
-    default: boxe/sandbox-base:dev
+    default: localhost:5001/boxe/sandbox-base:dev
     allowed: ["*"]
   resources:
     default: {cpu: "1", memory: 1Gi}
