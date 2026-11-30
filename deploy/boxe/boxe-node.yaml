@@ -27,7 +27,14 @@
 #   delivery sockets; SYS_ADMIN for setns(2) into each
 #   pod's network namespace to read its eth0's peer index. Root because
 #   capabilities added to a non-root container are not effective.
-# - /run/containerd/containerd.sock: the CRI, for each pod's network namespace path.
+# - /run/containerd (the directory, not the socket file): the CRI socket, for
+#   each pod's network namespace path. A bind mount of the socket file keeps
+#   the inode it was made with; when containerd restarts after boxe-node
+#   started (kata-deploy restarts it on a node's boot) the file is a new
+#   socket and the old mount points at a deleted one, so boxe-node could
+#   resolve no interface again and every Sandbox on the node stayed behind
+#   the standing drop (P5.2 finding 3, P5.11). The directory follows the
+#   current socket.
 # - /var/run/netns (HostToContainer): the pod network namespaces named there.
 # - get and patch on nodes: the startup taint boxe.dev/not-enforcing:NoSchedule
 #   (Q38). Sandbox nodes join with it; boxe-node removes it from its own node
@@ -221,7 +228,7 @@ spec:
           capabilities: {drop: [ALL], add: [NET_ADMIN, SYS_ADMIN]}
           seccompProfile: {type: RuntimeDefault}
         volumeMounts:
-        - {name: cri, mountPath: /run/containerd/containerd.sock}
+        - {name: cri, mountPath: /run/containerd}
         - {name: netns, mountPath: /var/run/netns, readOnly: true, mountPropagation: HostToContainer}
         - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
       volumes:
@@ -243,6 +250,6 @@ spec:
               labelSelector: {}
               path: sandbox-ca.pem
       - name: cri
-        hostPath: {path: /run/containerd/containerd.sock, type: Socket}
+        hostPath: {path: /run/containerd, type: Directory}
       - name: netns
         hostPath: {path: /var/run/netns, type: Directory}

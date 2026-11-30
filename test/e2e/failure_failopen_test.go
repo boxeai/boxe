@@ -163,9 +163,11 @@ func (s *fmSuite) policyDeleted(t *testing.T, podUID string) {
 		held[name] = fmt.Sprintf("%s after %.1f s", failed, failed.at.Sub(deleted).Seconds())
 	}
 	time.Sleep(3 * time.Second)
+	// Taken before the apply: the policy is back partway through it, so the
+	// window that must fail closed ends here.
+	reapplied := time.Now()
 	s.applyManifests(t, s.manifests)
 	restored = true
-	reapplied := time.Now()
 	s.healthy(t, 2*time.Minute, fmTLS, fmPass, fmDNS)
 	ticks := w.stop()
 	newTLS := expectFailed(t, ticks, fmTLS, deleted.Add(3*time.Second), reapplied)
@@ -233,7 +235,7 @@ func (s *fmSuite) policyAdded(t *testing.T) {
 // on their last view; the policy is deleted, and a passthrough tunnel opened
 // inside the window, which the stale gateways admit, is reset by the Tunnel
 // at t0 + 90 s.
-func (s *fmSuite) narrowWindow(t *testing.T) {
+func (s *fmSuite) narrowWindow(t *testing.T, podUID string) {
 	s.healthy(t, 2*time.Minute, fmTLS, fmPass)
 	restored := false
 	defer func() {
@@ -242,7 +244,7 @@ func (s *fmSuite) narrowWindow(t *testing.T) {
 		}
 	}()
 	since := time.Now()
-	blocked, lift := s.block(t, "boxe-control-plane", fmPodIPs(t, "app.kubernetes.io/name=boxe-egress"))
+	blocked, lift := s.blockBoth(t, "boxe-control-plane", fmPodIPs(t, "app.kubernetes.io/name=boxe-egress"))
 	lifted := false
 	defer func() {
 		if !lifted {
@@ -264,8 +266,8 @@ func (s *fmSuite) narrowWindow(t *testing.T) {
 	t0 := deleted.Add(fmDebounce)
 	switch {
 	case len(ticks) == 0 || !ticks[0].OK:
-		t.Fatalf("the stale gateways did not admit the tunnel opened in the window (%.0f s after the block): %s",
-			deleted.Sub(blocked).Seconds()+5, fmDescribe(ticks))
+		t.Fatalf("the stale gateways did not admit the tunnel opened in the window (%.0f s after the block): %s; gateway events since the deletion %s",
+			deleted.Sub(blocked).Seconds()+5, fmDescribe(ticks), fmCount(fmReasons(dlLines(t, "boxe.decision", deleted), podUID)))
 	case !broke:
 		t.Errorf("the tunnel opened in the window was never reset (fail open): %s", fmDescribe(ticks))
 	case lastOK.at.Before(t0.Add(fmWindow90 - 10*time.Second)):
