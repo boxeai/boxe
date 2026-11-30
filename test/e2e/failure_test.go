@@ -630,7 +630,7 @@ func TestFailureModes(t *testing.T) {
 	}
 	img := exec.Command("bash", "-c", fmt.Sprintf(`set -e
 docker build -q --build-arg CMD=e2e-failure-flood -t boxe/e2e-failure-flood:dev -f Dockerfile %s >/dev/null
-kind load docker-image boxe/e2e-failure-flood:dev --name boxe >/dev/null`, bin))
+hack/image-push.sh boxe/e2e-failure-flood:dev`, bin))
 	img.Dir, img.Env = dlRoot, dockerEnv(t)
 	if out, err := img.CombinedOutput(); err != nil {
 		t.Fatalf("flood image: %v\n%s", err, out)

@@ -337,7 +337,7 @@ func TestEgressGateway(t *testing.T) {
 		}
 		gwRun(t, "bash", "-c", fmt.Sprintf(`set -e; eval "$(hack/env.sh)"
 docker build -q --build-arg CMD=%s -t boxe/%s:dev -f Dockerfile %s >/dev/null
-kind load docker-image boxe/%s:dev --name boxe >/dev/null`, b.name, b.name, bin, b.name))
+hack/image-push.sh boxe/%s:dev`, b.name, b.name, bin, b.name))
 	}
 	for _, d := range []string{"boxe-podcert", "boxe-identity", "boxe-egress"} {
 		gwKubectl(t, "-n", gwInstallNS, "rollout", "status", "deploy/"+d, "--timeout=120s")

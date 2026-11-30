@@ -124,8 +124,8 @@ spec:
   terminationGracePeriodSeconds: 0
   containers:
   - name: flood
-    image: boxe/e2e-failure-flood:dev
-    imagePullPolicy: Never
+    image: localhost:5001/boxe/e2e-failure-flood:dev
+    imagePullPolicy: IfNotPresent
     args: [serve]
     resources: {limits: {memory: 256Mi}}
     volumeMounts: [{name: ingress-ca, mountPath: /var/run/ingress-ca, readOnly: true}]

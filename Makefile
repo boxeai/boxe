@@ -1,5 +1,7 @@
 # Binaries under cmd/ are built for linux/$(ARCH) into bin/linux_$(ARCH)/, each
-# packaged as image boxe/<name>:dev and loaded into the kind cluster.
+# packaged as image boxe/<name>:dev and pushed to the VM's local registry as
+# localhost:5001/boxe/<name>:dev, the name the kind manifests use
+# (hack/registry-up.sh, hack/image-push.sh).
 ARCH ?= $(shell go env GOARCH)
 CMDS := $(notdir $(wildcard cmd/*))
 # boxectl is a workstation and CI tool: built, never packaged as an image.
@@ -20,7 +22,7 @@ $(error VM=boxe but KUBECONFIG=$(KUBECONFIG) is another VM's; unset one of them)
 endif
 CTX := kind-boxe
 
-.PHONY: build test policy-test lint fuzz generate proto console-ui images sandbox-base-image deploy e2e gate cluster-up cluster-down vm-up vm-down
+.PHONY: build test policy-test lint fuzz generate proto console-ui images sandbox-base-image registry-gc deploy e2e gate cluster-up cluster-down vm-up vm-down
 
 build:
 	@mkdir -p $(OUT)
@@ -72,12 +74,19 @@ console-ui:
 images: build
 	@eval "$$(hack/env.sh)"; for c in $(IMAGE_CMDS); do \
 	  docker build -q --build-arg CMD=$$c -t boxe/$$c:dev -f Dockerfile $(OUT) >/dev/null && \
-	  kind load docker-image boxe/$$c:dev --name boxe >/dev/null && echo "image boxe/$$c:dev loaded"; done
+	  hack/image-push.sh boxe/$$c:dev || exit 1; done
 
-# The Guest base image (images/sandbox-base), for linux/$(ARCH), loaded into kind.
+# The Guest base image (images/sandbox-base), for linux/$(ARCH), pushed to
+# the local registry.
 sandbox-base-image:
 	@eval "$$(hack/env.sh)"; docker build -q --platform linux/$(ARCH) -t boxe/sandbox-base:dev images/sandbox-base >/dev/null && \
-	  kind load docker-image boxe/sandbox-base:dev --name boxe >/dev/null && echo "image boxe/sandbox-base:dev loaded"
+	  hack/image-push.sh boxe/sandbox-base:dev
+
+# Drop the registry's superseded :dev builds (hack/registry-up.sh gc). The
+# gate runs it first: its caller holds the cluster lock, so nothing pushes
+# meanwhile.
+registry-gc:
+	hack/registry-up.sh gc
 
 # The namespace and the install settings. boxe-install is immutable, so a
 # tree whose settings differ from the cluster's (P5.10 added
@@ -115,7 +124,7 @@ deploy:
 e2e:
 	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 40m
 
-# The phase 1 verdict (P1.G): build and load every image (the base image
+# The phase 1 verdict (P1.G): build and push every image (the base image
 # too), publish the public roots, apply the manifests, restart GATE_RESTART
 # so they run the new images, then run the gate suite (test/e2e/gate_test.go)
 # and every other e2e suite in one go test run. boxe-identity and
@@ -127,7 +136,7 @@ e2e:
 # (P5.9 changed their API), so they are restarted too.
 GATE_RUN ?=
 GATE_RESTART ?= ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws
-gate: images sandbox-base-image
+gate: registry-gc images sandbox-base-image
 	hack/public-roots.sh
 	$(APPLY_SETTINGS)
 	$(PRUNE_RBAC)

@@ -45,10 +45,6 @@ Everything so far runs on kind, with AWS simulated by Floci. These need a real c
 - **Real IRSA-style flow.** Publish the issuer's discovery document and JWKS at a public HTTPS URL, register it as an IAM OIDC provider, and show: a Guest lists a bucket with credentials AWS issued for its token; a Sandbox in another namespace naming the same role is refused by AWS; CloudTrail shows the Sandbox name as session name; issuer key rotation keeps working. AWS's own trust-policy evaluation and OIDC fetch rules are unproven until then.
 - **Ingress for external Callers.** If per-hostname minting survives on the external path, add a per-source limit on new names before the hostname scheme is called stable.
 
-### Developer tooling
-
-- **Local image registry** for the test VMs, so repeated `kind load` stops filling the nodes' disks.
-
 ## After v1
 
 Roughly in order of how soon they pay off.

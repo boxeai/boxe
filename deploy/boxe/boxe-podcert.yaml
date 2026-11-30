@@ -109,8 +109,8 @@ spec:
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: init
-        image: boxe/boxe-podcert:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/boxe-podcert:dev
+        imagePullPolicy: IfNotPresent
         args: [init, --namespace=boxe-system, --ca-secret=boxe-podcert-ca]
         resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
@@ -131,8 +131,8 @@ spec:
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: signer
-        image: boxe/boxe-podcert:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/boxe-podcert:dev
+        imagePullPolicy: IfNotPresent
         # The install settings (deploy/boxe/namespace.yaml, P5.6).
         env:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}

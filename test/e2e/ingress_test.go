@@ -129,7 +129,7 @@ func igBuildClient(t *testing.T, e *env) {
 	}
 	e.must(nil, "bash", "-c", fmt.Sprintf(`set -e; cd %s
 docker build -q --build-arg CMD=e2e-ingress-client -t boxe/e2e-ingress-client:dev -f Dockerfile %s >/dev/null
-kind load docker-image boxe/e2e-ingress-client:dev --name boxe >/dev/null`, root, bin))
+hack/image-push.sh boxe/e2e-ingress-client:dev`, root, bin))
 }
 
 func igPods(e *env, namespace, selector string) []string {

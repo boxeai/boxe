@@ -31,7 +31,7 @@ data:
   ingressDomain: sandboxes.internal
   ingressAudience: boxe-ingress
   sandboxRuntimeClasses: kata-qemu
-  sandboxInitImage: boxe/sandbox-base:dev
+  sandboxInitImage: localhost:5001/boxe/sandbox-base:dev
   credentialProviders: |
     - name: k8s.boxe.dev
       address: boxe-credprovider-k8s.boxe-system.svc:9443
@@ -55,7 +55,7 @@ Every key is required. There are no built-in defaults: the values above are the 
 | `ingressDomain` | DNS name, lower case, at least two labels | `sandboxes.internal` | The domain of ingress hostnames, `<port>-<sandbox>.<namespace>.<ingressDomain>`. Reserved for `sandboxToken` rules in Egress Policies: the Egress Gateway sends requests for it only to `boxe-ingress`. The ingress serving CA is name-constrained to it. | `boxe-controller`, `boxe-egress`, `boxe-ingress`, `boxe-node` (`--ingress-domain`); `boxectl` |
 | `ingressAudience` | 1 to 256 printable ASCII characters, no spaces | `boxe-ingress` | The audience of the Sandbox Tokens the Ingress Gateway accepts. The only audience a `sandboxToken` rule may name. | `boxe-controller`, `boxe-egress`, `boxe-node` (`--ingress-audience`); `boxe-ingress` (`--token-audience`) |
 | `sandboxRuntimeClasses` | comma-separated RuntimeClass names, no spaces, no repeats, at least one | `kata-qemu` | The only RuntimeClasses a Sandbox pod may run under. A SandboxClass naming another is not accepted; a Sandbox pod under another (or none) is refused at admission, gets no certificate, and is never registered by `boxe-node`. | Admission policy `boxe-sandbox-pod` (live, as its parameter); `boxe-controller`, `boxe-identity`, `boxe-node` (`--sandbox-runtime-classes`) |
-| `sandboxInitImage` | image reference, 1 to 512 bytes, no whitespace | `boxe/sandbox-base:dev` | The image of the trust init container in every class-made Sandbox pod. It joins the trust bundles into `/etc/boxe/trust` as UID 1000. Any image with `sh`, `cat` and `cp`. | `boxe-controller` (`--sandbox-init-image`) |
+| `sandboxInitImage` | image reference, 1 to 512 bytes, no whitespace | `localhost:5001/boxe/sandbox-base:dev` | The image of the trust init container in every class-made Sandbox pod. It joins the trust bundles into `/etc/boxe/trust` as UID 1000. Any image with `sh`, `cat` and `cp`. | `boxe-controller` (`--sandbox-init-image`) |
 | `credentialProviders` | YAML list (see [below](#credential-provider-registry)); `[]` for none | `k8s.boxe.dev` and `aws.boxe.dev` | The Credential Provider registry: which provider serves each credential URI host. | `boxe-egress` (`--credential-providers`) |
 
 ### How components read it

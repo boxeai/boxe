@@ -86,7 +86,7 @@ func TestPublishedSettings(t *testing.T) {
 	if cm.Immutable == nil || !*cm.Immutable {
 		t.Error("the ConfigMap is not immutable: an edit would reach only the pods that restart")
 	}
-	if s.TrustDomain != "boxe.local" || s.IngressDomain != policy.DefaultIngressDomain || s.IngressAudience != policy.DefaultIngressAudience || s.SandboxRuntimeClasses != "kata-qemu" || s.SandboxInitImage != "boxe/sandbox-base:dev" {
+	if s.TrustDomain != "boxe.local" || s.IngressDomain != policy.DefaultIngressDomain || s.IngressAudience != policy.DefaultIngressAudience || s.SandboxRuntimeClasses != "kata-qemu" || s.SandboxInitImage != "localhost:5001/boxe/sandbox-base:dev" {
 		t.Errorf("settings %+v, want this build's defaults", s)
 	}
 	// The registry holds the bundled providers, each pinned to its own
@@ -226,6 +226,8 @@ func TestInstallSettingsSourced(t *testing.T) {
 		for _, c := range containers {
 			name := at(c, "name")
 			image, _ := at(c, "image").(string)
+			// The kind build's registry; required names images without it.
+			image = strings.TrimPrefix(image, "localhost:5001/")
 			var args []string
 			if as, ok := at(c, "args").([]any); ok {
 				for _, a := range as {

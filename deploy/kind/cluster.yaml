@@ -12,6 +12,12 @@ featureGates:
   PodCertificateRequest: true
 runtimeConfig:
   "certificates.k8s.io/v1beta1": "true"
+# Registry hosts come from /etc/containerd/certs.d, where
+# hack/registry-up.sh points localhost:5001 at the VM's local registry.
+containerdConfigPatches:
+- |-
+  [plugins."io.containerd.grpc.v1.cri".registry]
+    config_path = "/etc/containerd/certs.d"
 kubeadmConfigPatches:
 - |
   kind: KubeletConfiguration

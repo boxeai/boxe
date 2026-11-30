@@ -13,8 +13,8 @@ spec:
       tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
       containers:
       - name: main
-        image: boxe/e2e-peer:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/e2e-peer:dev
+        imagePullPolicy: IfNotPresent
         resources: {limits: {memory: 256Mi}}
         volumeMounts: [{name: id, mountPath: /var/run/boxe-id, readOnly: true}]
       volumes:

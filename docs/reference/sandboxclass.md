@@ -200,7 +200,7 @@ A class for Docker in the Guest. The image is built on `images/sandbox-base`, wh
 ```yaml
 spec:
   runtimeClassName: kata-qemu
-  image: {default: boxe/sandbox-base:dev}
+  image: {default: localhost:5001/boxe/sandbox-base:dev}
   resources:
     default: {cpu: "2", memory: 2Gi}
   disk: {mountPath: /var/lib/boxe/docker-store, size: 20Gi}

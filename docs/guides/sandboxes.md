@@ -23,7 +23,7 @@ metadata: {name: agent}               # becomes the label boxe.dev/class: agent
 spec:
   runtimeClassName: kata-qemu         # one of boxe-install's sandboxRuntimeClasses
   image:
-    default: boxe/sandbox-base:dev
+    default: localhost:5001/boxe/sandbox-base:dev
     allowed: ["*"]                    # any image; leave out to allow only the default
   resources:
     default: {cpu: "1", memory: 1Gi}  # requests equal limits; Kata sizes the VM from them
@@ -232,7 +232,7 @@ metadata: {name: docker}
 spec:
   runtimeClassName: kata-qemu
   image:
-    default: boxe/sandbox-base:dev
+    default: localhost:5001/boxe/sandbox-base:dev
     allowed: ["*"]
   resources:
     default: {cpu: "2", memory: 2Gi}

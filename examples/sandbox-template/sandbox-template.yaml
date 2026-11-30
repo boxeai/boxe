@@ -41,7 +41,7 @@ spec:
       - {key: boxe.dev/sandbox-node, operator: Exists, effect: NoSchedule}
       initContainers:
       - name: trust
-        image: boxe/sandbox-base:dev
+        image: localhost:5001/boxe/sandbox-base:dev
         command: [sh, -ec]
         args:
         - |
@@ -53,7 +53,7 @@ spec:
         - {name: trust, mountPath: /etc/boxe/trust}
       containers:
       - name: main
-        image: boxe/sandbox-base:dev
+        image: localhost:5001/boxe/sandbox-base:dev
         # Root and capabilities inside the VM only (the Kata runtime's
         # privileged_without_host_devices); dockerd needs them.
         securityContext: {privileged: true}

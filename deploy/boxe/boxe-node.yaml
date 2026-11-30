@@ -190,8 +190,8 @@ spec:
       - {key: boxe.dev/not-enforcing, operator: Exists, effect: NoSchedule}
       containers:
       - name: boxe-node
-        image: boxe/boxe-node:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/boxe-node:dev
+        imagePullPolicy: IfNotPresent
         args:
         - -exempt-namespaces=kube-system,local-path-storage
         # The install's ingress settings, equal to boxe-egress's (P4.6): the

@@ -2,7 +2,7 @@
 # The kind test cluster's OIDC provider and the API server's trust in it
 # (P4.5, D2). Idempotent.
 #
-#   hack/oidc-up.sh          build and load image boxe/e2e-oidc:dev, create
+#   hack/oidc-up.sh          build and push image boxe/e2e-oidc:dev, create
 #                            the provider's material once (Secret
 #                            boxe-test-oidc/oidc-idp, never replaced), deploy
 #                            deploy/kind/oidc-idp.yaml, write
@@ -68,8 +68,7 @@ fi
 ARCH="$(go env GOARCH)"
 (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -o "$TMP/e2e-oidc" ./test/e2e/people/oidc)
 docker build -q --build-arg CMD=e2e-oidc -t boxe/e2e-oidc:dev -f "$ROOT/Dockerfile" "$TMP" >/dev/null
-kind load docker-image boxe/e2e-oidc:dev --name boxe >/dev/null
-echo "image boxe/e2e-oidc:dev loaded"
+"$ROOT/hack/image-push.sh" boxe/e2e-oidc:dev
 
 # The provider's material, once.
 $K apply -f - >/dev/null <<EOF

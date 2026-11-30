@@ -143,8 +143,8 @@ spec:
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: init
-        image: boxe/boxe-certminter:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/boxe-certminter:dev
+        imagePullPolicy: IfNotPresent
         args: [init, --namespace=boxe-system, --ca-secret=boxe-egress-mitm-ca]
         resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
@@ -218,8 +218,8 @@ spec:
         - {name: connlog, mountPath: /var/run/boxe-egress/connlog}
         - {name: tmp, mountPath: /tmp}
       - name: extproc
-        image: boxe/boxe-extproc:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/boxe-extproc:dev
+        imagePullPolicy: IfNotPresent
         args: [run, --namespace=boxe-system, --trust-domain=$(BOXE_TRUST_DOMAIN), --listen=127.0.0.1:9001, --health-listen=:8081,
                --metrics-listen=:9091, --connection-log=/var/run/boxe-egress/connlog/connections.log,
                --credential-providers=$(BOXE_CREDENTIAL_PROVIDERS),
@@ -251,8 +251,8 @@ spec:
         - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
         - {name: connlog, mountPath: /var/run/boxe-egress/connlog}
       - name: certminter
-        image: boxe/boxe-certminter:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/boxe-certminter:dev
+        imagePullPolicy: IfNotPresent
         args: [run, --namespace=boxe-system, --trust-domain=$(BOXE_TRUST_DOMAIN), --listen=127.0.0.1:9002, --health-listen=:8082]
         env:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}

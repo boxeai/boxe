@@ -8,15 +8,15 @@
 # its variables, UID 1000 at security level NonRoot) and labels it
 # boxe.dev/class: model-agent, which egress-policy.yaml selects. The class
 # says only what differs: image, size and env. ANTHROPIC_API_KEY is a
-# Placeholder, not a key. Replace boxe/sandbox-base:dev with your build of
-# images/sandbox-base.
+# Placeholder, not a key. Replace localhost:5001/boxe/sandbox-base:dev (the
+# local kind build) with your build of images/sandbox-base.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: model-agent}
 spec:
   runtimeClassName: kata-qemu
   image:
-    default: boxe/sandbox-base:dev
+    default: localhost:5001/boxe/sandbox-base:dev
     allowed: ["*"]
   resources:
     default: {cpu: "1", memory: 1Gi}

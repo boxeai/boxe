@@ -36,7 +36,7 @@ data:
   # every Sandbox pod made from a SandboxClass (P8.4): it concatenates the
   # projected trust bundles into /etc/boxe/trust as UID 1000. Any image with
   # sh, cat and cp; boxe's own base image by default.
-  sandboxInitImage: boxe/sandbox-base:dev
+  sandboxInitImage: localhost:5001/boxe/sandbox-base:dev
   # The Credential Provider registry (D90): the host of a credential URI
   # (boxe-secret://<name>/<path>) picks the provider registered under that
   # name. boxe-egress dials its address over mTLS, accepts the server only

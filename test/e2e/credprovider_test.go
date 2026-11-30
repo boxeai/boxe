@@ -80,7 +80,8 @@ func cpKubectl(t *testing.T, args ...string) string {
 	return cpRun(t, "kubectl", append([]string{"--context", cpCtx}, args...)...)
 }
 
-// cpBuildImage builds ./<pkg> for linux and loads it into kind as boxe/<name>:dev.
+// cpBuildImage builds ./<pkg> for linux and pushes it to the local registry
+// as localhost:5001/boxe/<name>:dev (hack/image-push.sh).
 func cpBuildImage(t *testing.T, pkg, name string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -92,7 +93,7 @@ func cpBuildImage(t *testing.T, pkg, name string) {
 	}
 	cpRun(t, "bash", "-c", fmt.Sprintf(`set -e; eval "$(hack/env.sh)"
 docker build -q --build-arg CMD=%[1]s -t boxe/%[1]s:dev -f Dockerfile %[2]s >/dev/null
-kind load docker-image boxe/%[1]s:dev --name boxe >/dev/null`, name, bin))
+hack/image-push.sh boxe/%[1]s:dev`, name, bin))
 }
 
 type cpResult struct {

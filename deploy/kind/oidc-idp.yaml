@@ -27,8 +27,8 @@ spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: idp
-        image: boxe/e2e-oidc:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/e2e-oidc:dev
+        imagePullPolicy: IfNotPresent
         args: [idp, -dir, /var/run/oidc, -listen, ":8443"]
         ports: [{name: https, containerPort: 8443}]
         readinessProbe:

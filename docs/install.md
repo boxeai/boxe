@@ -35,7 +35,7 @@ The install's settings are one immutable ConfigMap, `boxe-system/boxe-install`, 
 | `ingressDomain` | `sandboxes.internal` | A DNS domain you control. Sandbox ports are served at `https://<port>-<sandbox>.<namespace>.<ingressDomain>/` |
 | `ingressAudience` | `boxe-ingress` | The audience of the Sandbox Tokens the Egress Gateway attaches for `boxe-ingress` |
 | `sandboxRuntimeClasses` | `kata-qemu` | The Kata RuntimeClasses Sandbox pods may use, comma-separated with no spaces |
-| `sandboxInitImage` | `boxe/sandbox-base:dev` | The image of the `trust` init container in every Sandbox pod. Any image with `sh`, `cat` and `cp` |
+| `sandboxInitImage` | `localhost:5001/boxe/sandbox-base:dev` | The image of the `trust` init container in every Sandbox pod. Any image with `sh`, `cat` and `cp` |
 | `credentialProviders` | `k8s.boxe.dev` and `aws.boxe.dev` | The Credential Provider registry: URI host, address, SPIFFE ID and RPCs of each provider |
 
 [Install settings](reference/install-settings.md) has the full table, the component flags that matter, and the labels, annotations and taints boxe uses. Any authenticated user may read `boxe-install`; `boxectl` reads it to name SPIFFE IDs and hostnames.
@@ -71,7 +71,7 @@ Until the `EgressPolicy` sentinel is listed intact, `boxe-egress` denies all egr
 
 ### Images and placement
 
-The manifests are the kind build: images `boxe/<name>:dev` with `imagePullPolicy: Never`, and every Deployment and Job pinned to the node `boxe-control-plane`. For another cluster, use an overlay rather than editing `deploy/`. [`examples/install-overlay/kustomization.yaml`](../examples/install-overlay/kustomization.yaml) sets the images from a registry, sets `imagePullPolicy: IfNotPresent` on every container and moves the platform components to another node. Copy it, point its resource at your checkout's `deploy/`, and use it in step 3:
+The manifests are the kind build: images `localhost:5001/boxe/<name>:dev` with `imagePullPolicy: IfNotPresent`, and every Deployment and Job pinned to the node `boxe-control-plane`. `localhost:5001` is the local registry of the kind test VM ([developer guide](dev/README.md#images-and-the-local-registry)); no other cluster can pull these names, and `sandboxInitImage` in the install settings names the same registry, so set it to your build too. For another cluster, use an overlay rather than editing `deploy/`. [`examples/install-overlay/kustomization.yaml`](../examples/install-overlay/kustomization.yaml) sets the images from a registry, sets `imagePullPolicy` on every container (`IfNotPresent`; `Always` for a moving tag) and moves the platform components to another node. Copy it, point its resource at your checkout's `deploy/`, and use it in step 3:
 
 ```shell
 kubectl kustomize my-overlay/ | less    # check what it renders

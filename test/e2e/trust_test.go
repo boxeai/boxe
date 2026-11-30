@@ -12,7 +12,7 @@
 // Uses the real egress path (boxe-node Tunnel, DNS relay, boxe-egress) and
 // real internet hosts (example.com, github.com, Docker Hub, Alpine's CDN,
 // PyPI), so it needs outbound internet from the cluster. It builds
-// boxe/sandbox-base:dev, publishes the public-roots ClusterTrustBundle
+// localhost:5001/boxe/sandbox-base:dev, publishes the public-roots ClusterTrustBundle
 // (hack/public-roots.sh) and runs in namespace boxe-e2e-trust, deleted at the
 // end (BOXE_E2E_KEEP=1 keeps it).
 //

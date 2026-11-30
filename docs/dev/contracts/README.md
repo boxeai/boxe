@@ -44,7 +44,7 @@ Every contract uses these. All components of one install must agree. The values 
 | Ingress domain | `sandboxes.internal` | `boxe-install` `ingressDomain` | Hostnames `<port>-<sandbox>.<namespace>.<ingress-domain>`, [ingress gateway](ingress-gateway.md#hostnames) |
 | Ingress audience | `boxe-ingress` | `boxe-install` `ingressAudience` | `aud` of the Sandbox Tokens the Ingress Gateway accepts, and the only audience a `sandboxToken` rule may name |
 | Sandbox RuntimeClasses | `kata-qemu` | `boxe-install` `sandboxRuntimeClasses` | The RuntimeClasses a Sandbox pod may run under, [Sandbox pod admission](sandbox-pod-admission.md). A `SandboxClass` on any other is not `Accepted` |
-| Sandbox trust init image | `boxe/sandbox-base:dev` | `boxe-install` `sandboxInitImage` | The image of the `trust` init container `boxe-controller` renders into every class-made Sandbox pod |
+| Sandbox trust init image | `localhost:5001/boxe/sandbox-base:dev` | `boxe-install` `sandboxInitImage` | The image of the `trust` init container `boxe-controller` renders into every class-made Sandbox pod |
 | Sandbox Token issuer | `https://boxe-identity-issuer.boxe-system.svc` | flag | `iss` of every Sandbox Token and where its discovery document is served, [Sandbox Token](sandbox-token.md#issuer) |
 
 `boxe-node` runs with host networking, so it resolves these names with `dnsPolicy: ClusterFirstWithHostNet`.

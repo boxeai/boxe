@@ -45,17 +45,19 @@ resources:
 - boxe/boxe-sandbox-pod.yaml
 - boxe/boxe-sandbox-class.yaml
 
-# Where the images come from. The manifests name the local kind build
-# (boxe/<name>:dev, loaded by make images, imagePullPolicy Never). For a
-# registry, set newName and newTag (or digest) here and set imagePullPolicy
-# in an overlay. Envoy is pinned by digest in the manifests and is not listed.
+# Where the images come from. The manifests name the local kind build,
+# localhost:5001/boxe/<name>:dev, which make images pushes to the test VM's
+# own registry (hack/registry-up.sh), with imagePullPolicy
+# IfNotPresent. For your registry, set newName and newTag (or digest) in an
+# overlay (examples/install-overlay); nothing else depends on localhost:5001.
+# Envoy is pinned by digest in the manifests and is not listed.
 images:
-- {name: boxe/boxe-podcert, newTag: dev}
-- {name: boxe/boxe-identity, newTag: dev}
-- {name: boxe/boxe-controller, newTag: dev}
-- {name: boxe/boxe-credprovider-k8s, newTag: dev}
-- {name: boxe/boxe-credprovider-aws, newTag: dev}
-- {name: boxe/boxe-extproc, newTag: dev}
-- {name: boxe/boxe-certminter, newTag: dev}
-- {name: boxe/boxe-ingress-extproc, newTag: dev}
-- {name: boxe/boxe-node, newTag: dev}
+- {name: localhost:5001/boxe/boxe-podcert, newTag: dev}
+- {name: localhost:5001/boxe/boxe-identity, newTag: dev}
+- {name: localhost:5001/boxe/boxe-controller, newTag: dev}
+- {name: localhost:5001/boxe/boxe-credprovider-k8s, newTag: dev}
+- {name: localhost:5001/boxe/boxe-credprovider-aws, newTag: dev}
+- {name: localhost:5001/boxe/boxe-extproc, newTag: dev}
+- {name: localhost:5001/boxe/boxe-certminter, newTag: dev}
+- {name: localhost:5001/boxe/boxe-ingress-extproc, newTag: dev}
+- {name: localhost:5001/boxe/boxe-node, newTag: dev}

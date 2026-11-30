@@ -31,8 +31,8 @@ spec:
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: origin
-        image: boxe/e2e-gw-origin:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/e2e-gw-origin:dev
+        imagePullPolicy: IfNotPresent
         args: [-name=origin]
         resources: {limits: {memory: 64Mi}}
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
@@ -54,8 +54,8 @@ spec:
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: origin
-        image: boxe/e2e-gw-origin:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/e2e-gw-origin:dev
+        imagePullPolicy: IfNotPresent
         args: [-name=attacker]
         resources: {limits: {memory: 64Mi}}
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
@@ -117,8 +117,8 @@ spec:
   securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
   containers:
   - name: client
-    image: boxe/e2e-gw-client:dev
-    imagePullPolicy: Never
+    image: localhost:5001/boxe/e2e-gw-client:dev
+    imagePullPolicy: IfNotPresent
     args: [serve]
     resources: {limits: {memory: 64Mi}}
     securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}

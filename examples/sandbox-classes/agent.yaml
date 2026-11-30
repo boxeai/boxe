@@ -14,7 +14,7 @@ metadata: {name: agent}
 spec:
   runtimeClassName: kata-qemu
   image:
-    default: boxe/sandbox-base:dev
+    default: localhost:5001/boxe/sandbox-base:dev
     # Any image. Leave allowed out to run the default image only.
     allowed: ["*"]
   resources:

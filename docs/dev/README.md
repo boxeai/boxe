@@ -64,11 +64,23 @@ boxe is developed on a kind cluster inside a Lima VM, because Kata needs `/dev/k
 ```sh
 make cluster-up              # Lima VM, kind cluster, Kata, agent-sandbox, API server audit log
 eval "$(hack/env.sh)"        # DOCKER_HOST for the VM's Docker
-make deploy                  # or `make gate`, which also builds and loads the images
+make deploy                  # or `make gate`, which also builds and pushes the images
 kubectl --context kind-boxe get nodes
 ```
 
 `make cluster-up` runs `hack/lima-up.sh`, `hack/kind-up.sh`, `hack/kata-up.sh`, `hack/agent-sandbox-up.sh` and `hack/audit-up.sh`. Each script is idempotent, so `make cluster-up` also restarts a stopped VM and re-applies the node fixes. `hack/kata-up.sh` can be run alone to reinstall Kata.
+
+### Images and the local registry
+
+Each VM runs its own image registry, and the kind nodes pull boxe's images from it. `hack/registry-up.sh` (run by `hack/kind-up.sh`, idempotent, safe on an existing cluster):
+
+- runs container `kind-registry` (`registry:3`, pinned) in the VM's Docker, on the `kind` network, with its store in the Docker volume `kind-registry`, published on the VM's `127.0.0.1:5001` only;
+- points each node's containerd at it: `/etc/containerd/certs.d/localhost:5001/hosts.toml` sends `localhost:5001` to `http://kind-registry:5000`. A cluster created from `deploy/kind/cluster.yaml` reads `certs.d` from the start; on an older node the script turns it on and restarts containerd, which leaves running containers alone;
+- publishes ConfigMap `kube-public/local-registry-hosting`.
+
+Images are built in the VM's Docker as `boxe/<name>:dev`. `hack/image-push.sh boxe/<name>:dev` pushes each as `localhost:5001/boxe/<name>:dev`, the name every manifest, example and e2e suite uses, and pulls it again on every node that already holds that tag, removing that node's previous build unless a container uses it. Pods use `imagePullPolicy: IfNotPresent`, so the next pod started on a node runs the new build; a node without the image pulls it when a pod first needs it. Nothing is copied into a node that does not run it, and nothing accumulates: `kind load`, which this replaces, left an `import-<date>` image reference per load on every node until the VM disk filled.
+
+`make gate` first runs `make registry-gc` (`hack/registry-up.sh gc`), which deletes the superseded `:dev` builds from the registry, the nodes' superseded builds no container uses, and the VM Docker's dangling images; run it only while nothing pushes (hold the cluster lock). Only the kind test VMs use this registry: another cluster names its own registry in an overlay ([install](../install.md#images-and-placement)).
 
 Always pass `--context kind-boxe` to `kubectl`.
 
@@ -120,8 +132,9 @@ A held lock fails at once with status 75, unless `BOXE_LOCK_WAIT` gives seconds 
 | `make generate` | Deepcopy code, the CRDs in `deploy/crd/`, the non-pruning markers on the policy CRDs (`hack/crd-preserve`) and both schema sentinel manifests (`hack/schema-sentinel`). Commit the output. |
 | `make proto` | `buf lint` and regenerate the gRPC code (committed). |
 | `make console-ui` | Builds `web/console` with Vite into `internal/console/ui/dist` (committed and embedded, so `go build` needs no Node). A test fails when the recorded source hash is stale. |
-| `make images` | Builds each component image `boxe/<name>:dev` and loads it into kind. |
-| `make sandbox-base-image` | Builds and loads the Guest base image `boxe/sandbox-base:dev`. |
+| `make images` | Builds each component image `boxe/<name>:dev` and pushes it to the VM's registry as `localhost:5001/boxe/<name>:dev` (`hack/image-push.sh`). |
+| `make sandbox-base-image` | Builds the Guest base image and pushes it as `localhost:5001/boxe/sandbox-base:dev`. |
+| `make registry-gc` | Deletes the registry's superseded builds (`hack/registry-up.sh gc`). |
 | `make deploy` | Applies the install in order: settings, CRDs, schema sentinels, components; then restarts the components. |
 | `make e2e` | Runs the e2e suites against the current deployment (40 min timeout). |
 | `make gate` | The full verdict on a change; see below. |
@@ -151,7 +164,7 @@ Test in layers, cheapest first. A security property is not done until the last l
 
 `make gate` is the verdict on a change. Hold the cluster lock while it runs. It:
 
-1. builds and loads every component image and the Guest base image;
+1. garbage-collects the VM's registry, then builds and pushes every component image and the Guest base image;
 2. publishes the public roots (`hack/public-roots.sh`);
 3. applies the install settings, forces the CRDs to this tree's version, applies both schema sentinels, re-creates the CA init Jobs (they never overwrite an existing CA), applies `deploy/boxe/` and deletes NetworkPolicies this tree does not define (`hack/prune-netpol.sh`);
 4. restarts `GATE_RESTART` (every component but `boxe-identity` and `boxe-podcert`, which hold the CA signers) and waits for every rollout;
