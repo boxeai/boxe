@@ -30,8 +30,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
@@ -125,7 +127,7 @@ type fixture struct {
 func newFixture(t *testing.T, objs ...runtime.Object) *fixture {
 	t.Helper()
 	f := &fixture{client: fake.NewClientset(objs...), grants: &Grants{}, logs: &syncBuffer{}, dir: t.TempDir()}
-	f.grants.Set(map[string][]string{team: {team}}, "1")
+	f.grants.Set(map[string][]string{team: {team}})
 	var err error
 	f.ca, err = localca.GenerateCA("component-test", localca.KeyTypeECDSAP256, 24*time.Hour)
 	if err != nil {
@@ -438,7 +440,7 @@ func TestGrantTable(t *testing.T) {
 	})
 
 	t.Run("empty table: default deny, own namespace included", func(t *testing.T) {
-		f.grants.Set(nil, "")
+		f.grants.Set(nil)
 		before := secretReads(f.client)
 		for _, r := range []*credproviderv1.FetchSecretRequest{shared, req(alice, team, "own", "key")} {
 			_, err := f.call(t, gw, r)
@@ -450,7 +452,7 @@ func TestGrantTable(t *testing.T) {
 	})
 
 	t.Run("a grant opens a shared namespace, not the Sandbox's own", func(t *testing.T) {
-		f.grants.Set(map[string][]string{team: {"shared-keys"}}, "2")
+		f.grants.Set(map[string][]string{team: {"shared-keys"}})
 		resp, err := f.call(t, gw, shared)
 		if err != nil || string(resp.OpaqueBytes) != "sk-shared" {
 			t.Fatalf("%v %q", err, resp.GetOpaqueBytes())
@@ -463,7 +465,7 @@ func TestGrantTable(t *testing.T) {
 	})
 
 	t.Run("the label is still required in a granted namespace", func(t *testing.T) {
-		f.grants.Set(map[string][]string{team: {"shared-keys"}}, "3")
+		f.grants.Set(map[string][]string{team: {"shared-keys"}})
 		_, err := f.call(t, gw, req(alice, "shared-keys", "unlabelled", "key"))
 		assertRefused(t, err, codes.PermissionDenied, credproviderv1.FailureReason_SECRET_NOT_ENABLED)
 	})
@@ -478,22 +480,36 @@ func TestGrantTable(t *testing.T) {
 		if err != nil || resp.AccessKeyId != "AKIASHARED" || resp.SecretAccessKey != "shared-secret" || resp.SessionToken != "" || resp.ExpireTime != nil {
 			t.Fatalf("%v %v", err, resp.GetAccessKeyId())
 		}
-		f.grants.Set(nil, "4")
+		f.grants.Set(nil)
 		_, err = f.callAWS(t, gw, awsReq)
 		assertRefused(t, err, codes.PermissionDenied, credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED)
 	})
 }
 
-// TestGrantTableLive: WatchGrants follows the ConfigMap: an absent one
-// grants nothing, a created or edited one takes effect without a restart,
-// a removed key or a deleted ConfigMap revokes at once, and a malformed
-// entry grants nothing while the others stay in force.
+// grantObj is a CredentialGrant as the API serves it.
+func grantObj(name, sandboxNS string, secretNSs ...string) *unstructured.Unstructured {
+	nss := make([]any, len(secretNSs))
+	for i, ns := range secretNSs {
+		nss[i] = ns
+	}
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "boxe.samueltorres.github.io/v1alpha1", "kind": "CredentialGrant",
+		"metadata": map[string]any{"name": name},
+		"spec":     map[string]any{"sandboxNamespace": sandboxNS, "secretNamespaces": nss},
+	}}
+}
+
+// TestGrantTableLive: WatchGrants follows the CredentialGrants: none grants
+// nothing, a created or edited one takes effect without a restart, a
+// deleted one revokes at once, grants for one namespace add up, and a
+// malformed one grants nothing while the others stay in force.
 func TestGrantTableLive(t *testing.T) {
-	client := fake.NewClientset()
+	scheme := runtime.NewScheme()
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{GrantGVR: "CredentialGrantList"})
 	g := &Grants{}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	WatchGrants(ctx, client, installN, GrantsConfigMap, g, slog.New(slog.DiscardHandler))
+	WatchGrants(ctx, client, g, slog.New(slog.DiscardHandler))
 	wait := func(what string, cond func() bool) {
 		t.Helper()
 		deadline := time.Now().Add(5 * time.Second)
@@ -505,56 +521,66 @@ func TestGrantTableLive(t *testing.T) {
 		}
 	}
 	allowed := func(sbx, ns string) bool { a, _ := g.Allowed(sbx, ns); return a }
-	wait("ready with no ConfigMap", g.Ready)
+	wait("ready with no CredentialGrant", g.Ready)
 	if allowed(team, team) {
-		t.Fatal("no ConfigMap grants the own namespace")
+		t.Fatal("no CredentialGrant grants the own namespace")
 	}
-	cms := client.CoreV1().ConfigMaps(installN)
-	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: installN, Name: GrantsConfigMap},
-		Data: map[string]string{team: "- shared-keys\n", "other-team": "[other-team]", "Bad_Key": "- x", "broken": "not: a list"}}
-	if _, err := cms.Create(ctx, cm, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
+	grants := client.Resource(GrantGVR)
+	bad := grantObj("broken", "broken", "x")
+	bad.Object["spec"].(map[string]any)["allNamespaces"] = true
+	for _, o := range []*unstructured.Unstructured{
+		grantObj("team-shared", team, "shared-keys"), grantObj("other", "other-team", "other-team"),
+		grantObj("bad-namespace", "Bad_NS", "x"), bad,
+	} {
+		if _, err := grants.Create(ctx, o, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	wait("the created grant applies", func() bool { return allowed(team, "shared-keys") })
-	if !allowed("other-team", "other-team") || allowed(team, team) || allowed("broken", "x") {
+	wait("the created grants apply", func() bool { return allowed(team, "shared-keys") && allowed("other-team", "other-team") })
+	if allowed(team, team) || allowed("broken", "x") || allowed("Bad_NS", "x") {
 		t.Errorf("table %v", g.Snapshot())
 	}
-	// An unrelated ConfigMap in the namespace changes nothing.
-	if _, err := cms.Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: installN, Name: "unrelated"},
-		Data: map[string]string{team: "- " + team}}, metav1.CreateOptions{}); err != nil {
+	// A second grant for the same namespace adds to the first.
+	if _, err := grants.Create(ctx, grantObj("team-own", team, team), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	cm.Data = map[string]string{"other-team": "[other-team]"}
-	if _, err := cms.Update(ctx, cm, metav1.UpdateOptions{}); err != nil {
+	wait("grants add up", func() bool { return allowed(team, team) && allowed(team, "shared-keys") })
+	if _, err := grants.Update(ctx, grantObj("team-shared", team, "elsewhere"), metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	wait("the removed key is revoked", func() bool { return !allowed(team, "shared-keys") })
-	if allowed(team, team) {
-		t.Error("an unrelated ConfigMap granted something")
-	}
-	if err := cms.Delete(ctx, GrantsConfigMap, metav1.DeleteOptions{}); err != nil {
+	wait("an edit replaces the grant", func() bool { return !allowed(team, "shared-keys") && allowed(team, "elsewhere") })
+	if err := grants.Delete(ctx, "team-own", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	wait("a deleted ConfigMap grants nothing", func() bool { return !allowed("other-team", "other-team") })
+	wait("a deleted grant is revoked", func() bool { return !allowed(team, team) })
+	if !allowed("other-team", "other-team") {
+		t.Error("deleting one grant revoked another")
+	}
 }
 
 func TestParseGrants(t *testing.T) {
-	got, errs := ParseGrants(&corev1.ConfigMap{Data: map[string]string{
-		"team-a": "- shared\n- team-a\n- shared\n",
-		"team-b": "[]",
-		"team-c": "- Not_A_Namespace",
-		"team-d": "shared",
-		"team_e": "- shared",
-		"team-f": "",
-		"team-g": "- shared\nextra: 1",
-	}})
-	if len(got) != 3 || len(got["team-a"]) != 2 || got["team-a"][0] != "shared" || len(got["team-b"]) != 0 || len(got["team-f"]) != 0 {
+	extra := grantObj("extra-field", "team-h", "shared")
+	extra.Object["spec"].(map[string]any)["namespaceSelector"] = map[string]any{}
+	got, errs := ParseGrants([]*unstructured.Unstructured{
+		grantObj("a1", "team-a", "shared", "team-a"),
+		grantObj("a2", "team-a", "shared", "more"),
+		grantObj("b", "team-b"),
+		grantObj("c", "team-c", "Not_A_Namespace"),
+		grantObj("d", "team_d", "shared"),
+		grantObj("e", "team-e", "shared", "shared"),
+		extra,
+	})
+	if len(got) != 1 || strings.Join(got["team-a"], ",") != "more,shared,team-a" {
 		t.Errorf("grants %v", got)
 	}
-	if len(errs) != 4 {
-		t.Errorf("errors %v, want team-c, team-d, team_e and team-g refused", errs)
+	var names []string
+	for _, e := range errs {
+		names = append(names, e.Name)
+	}
+	if strings.Join(names, ",") != "b,c,d,e,extra-field" {
+		t.Errorf("refused %v, want b, c, d, e and extra-field", errs)
 	}
 	if g, e := ParseGrants(nil); len(g) != 0 || e != nil {
-		t.Errorf("nil ConfigMap: %v %v", g, e)
+		t.Errorf("no grants: %v %v", g, e)
 	}
 }

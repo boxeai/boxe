@@ -48,12 +48,13 @@ func CheckCredentialTimeout(d time.Duration) error {
 const MaxRequestHeaderBytes = 60 * 1024
 
 // Credentials resolves a rule's credential URI, for the Sandbox's SPIFFE
-// ID, into a credential: at the provider the URI's host names in the
-// install's registry (D90). Fetch is FetchSecret, FetchAWS
+// ID, into a credential: at the provider the URI's host names among the
+// CredentialProviders. Fetch is FetchSecret, FetchAWS
 // FetchAWSCredentials. A refusal is a gRPC status as
 // docs/dev/contracts/credential-provider.md describes, read with
 // credprovider.HTTPStatus and credprovider.Reason, or one of the gateway's
-// own routing refusals (errProviderUnknown, errProviderRPC). A secret is
+// own routing refusals (errRegistryNotLoaded, errProviderUnknown,
+// errProviderRPC). A secret is
 // never cached (D12): each injected request is one call, so a rotated,
 // deleted or unlabelled Secret, or a revoked grant, takes effect on the
 // next request.
@@ -66,18 +67,19 @@ type Credentials interface {
 }
 
 // Provider is one registered Credential Provider, dialled and pinned to its
-// SPIFFE ID (cmd/boxe-extproc builds the client from the registry).
+// SPIFFE ID (WatchProviders builds the client from its CredentialProvider).
 type Provider struct {
 	Name   string
 	Client credproviderv1.CredentialProviderServiceClient
-	// RPCs are the RPCs the registry says it serves.
+	// RPCs are the RPCs its CredentialProvider says it serves.
 	RPCs []string
 }
 
 // ProviderCredentials calls the registered providers over gRPC.
 type ProviderCredentials struct {
-	// Providers are the registry, by name (the URI host).
-	Providers map[string]*Provider
+	// Registry is the live registry (WatchProviders). Until it is loaded
+	// every call is refused as unavailable.
+	Registry *ProviderRegistry
 	// Timeout bounds each FetchSecret call (default CredentialTimeout).
 	Timeout time.Duration
 	// AWSTimeout bounds each FetchAWSCredentials call (default
@@ -85,23 +87,26 @@ type ProviderCredentials struct {
 	AWSTimeout time.Duration
 }
 
-// The registry's RPC names (installsettings.RPCFetchSecret and
-// RPCFetchAWSCredentials).
+// The RPC names a CredentialProvider declares (credprovider.RPCFetchSecret
+// and RPCFetchAWSCredentials).
 const (
 	rpcFetchSecret         = "FetchSecret"
 	rpcFetchAWSCredentials = "FetchAWSCredentials"
 )
 
 // route is the provider a URI's host names, if it is registered and
-// declares rpc. A URI the gateway cannot parse names no provider: the
-// compiler refuses such a rule, so this is a guard.
+// declares rpc. Nothing is routed until the registry is loaded. A URI the
+// gateway cannot parse names no provider: the compiler refuses such a
+// rule, so this is a guard.
 func (p *ProviderCredentials) route(uri, rpc string) (*Provider, error) {
-	host := ProviderOf(uri)
-	if p == nil || host == "" {
-		return nil, errProviderUnknown
+	if p == nil {
+		return nil, errRegistryNotLoaded
 	}
-	pr, ok := p.Providers[host]
-	if !ok || pr == nil || pr.Client == nil {
+	pr, loaded := p.Registry.lookup(ProviderOf(uri))
+	if !loaded {
+		return nil, errRegistryNotLoaded
+	}
+	if ProviderOf(uri) == "" || pr == nil || pr.Client == nil {
 		return nil, errProviderUnknown
 	}
 	if !slices.Contains(pr.RPCs, rpc) {
@@ -143,7 +148,11 @@ func (p *ProviderCredentials) Fetch(ctx context.Context, uri, sandboxSPIFFEID st
 // so 503.
 var errNoProvider = status.Error(codes.Unavailable, "no credential provider configured")
 
-// errProviderUnknown: the URI's host is no registered provider (D90).
+// errRegistryNotLoaded: the gateway has not listed the CredentialProviders
+// yet, so it cannot know which provider a URI names. Unavailable, 503.
+var errRegistryNotLoaded = status.Error(codes.Unavailable, "the CredentialProviders are not listed yet")
+
+// errProviderUnknown: the URI's host is no registered provider.
 // Refused, 403, with its own decision reason, credential_provider_unknown.
 var errProviderUnknown = status.Error(codes.FailedPrecondition, "the credential URI names no registered provider")
 
@@ -160,7 +169,14 @@ const (
 	failureProviderNotConfig  = "PROVIDER_NOT_CONFIGURED"
 	failureProviderNotRegistr = "PROVIDER_NOT_REGISTERED"
 	failureProviderRPC        = "PROVIDER_RPC_NOT_SERVED"
+	failureRegistryNotLoaded  = "PROVIDER_REGISTRY_NOT_LOADED"
 )
+
+// calledNoProvider reports whether err is one of the gateway's own routing
+// refusals, made before any call (so no call latency is observed).
+func calledNoProvider(err error) bool {
+	return errors.Is(err, errRegistryNotLoaded) || errors.Is(err, errProviderUnknown) || errors.Is(err, errProviderRPC)
+}
 
 // failureOf names a provider error for the decision event and the metric:
 // the provider's FailureReason, one of the gateway's routing refusals, or
@@ -174,6 +190,8 @@ func failureOf(err error) string {
 		return failureProviderNotRegistr
 	case errors.Is(err, errProviderRPC):
 		return failureProviderRPC
+	case errors.Is(err, errRegistryNotLoaded):
+		return failureRegistryNotLoaded
 	}
 	if r := credprovider.Reason(err); r != credproviderv1.FailureReason_FAILURE_REASON_UNSPECIFIED {
 		return r.String()
@@ -212,7 +230,7 @@ func NewCredentialMetrics(reg prometheus.Registerer) *CredentialMetrics {
 	m := &CredentialMetrics{
 		Fetches: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "boxe_credential_fetches_total",
-			Help: "Credential Provider and token calls by the Egress Gateway, by result: ok, the provider's or boxe-identity's FailureReason (CALLER_NOT_EGRESS_GATEWAY is a deployment fault), PROVIDER_ERROR or PROVIDER_NOT_CONFIGURED; and requests refused before a call (HEADER_REPEATED, PROVIDER_NOT_REGISTERED, PROVIDER_RPC_NOT_SERVED) or after one (HEADER_TOO_LARGE).",
+			Help: "Credential Provider and token calls by the Egress Gateway, by result: ok, the provider's or boxe-identity's FailureReason (CALLER_NOT_EGRESS_GATEWAY is a deployment fault), PROVIDER_ERROR or PROVIDER_NOT_CONFIGURED; and requests refused before a call (HEADER_REPEATED, PROVIDER_REGISTRY_NOT_LOADED, PROVIDER_NOT_REGISTERED, PROVIDER_RPC_NOT_SERVED) or after one (HEADER_TOO_LARGE).",
 		}, []string{"result"}),
 		Latency: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "boxe_credential_fetch_duration_seconds",

@@ -36,13 +36,14 @@ The install's settings are one immutable ConfigMap, `boxe-system/boxe-install`, 
 | `ingressAudience` | `boxe-ingress` | The audience of the Sandbox Tokens the Egress Gateway attaches for `boxe-ingress` |
 | `sandboxRuntimeClasses` | `kata-qemu` | The Kata RuntimeClasses Sandbox pods may use, comma-separated with no spaces |
 | `sandboxInitImage` | `localhost:5001/boxe/sandbox-base:dev` | The image of the `trust` init container in every Sandbox pod. Any image with `sh`, `cat` and `cp` |
-| `credentialProviders` | `k8s.boxe.dev` and `aws.boxe.dev` | The Credential Provider registry: URI host, address, SPIFFE ID and RPCs of each provider |
+
+Credential Providers are not install settings: each is a cluster-scoped CredentialProvider object, and the install registers `k8s.boxe.dev` and `aws.boxe.dev` in [`deploy/boxe/credential-providers.yaml`](../deploy/boxe/credential-providers.yaml). See [Credential Providers](reference/credential-providers.md#credentialprovider).
 
 [Install settings](reference/install-settings.md) has the full table, the component flags that matter, and the labels, annotations and taints boxe uses. Any authenticated user may read `boxe-install`; `boxectl` reads it to name SPIFFE IDs and hostnames.
 
 Two settings need a matching change elsewhere:
 
-- **Trust domain.** Envoy's configuration cannot read environment variables, so if you choose anything other than `boxe.local`, change the literal SPIFFE IDs in `deploy/boxe/boxe-egress.yaml` (one) and `deploy/boxe/boxe-ingress.yaml` (two), and the `spiffeId` of each entry in `credentialProviders`. `go test ./internal/installsettings/` fails until they agree. Find the Envoy ones with `grep -n 'spiffe://' deploy/boxe/boxe-egress.yaml deploy/boxe/boxe-ingress.yaml`.
+- **Trust domain.** Envoy's configuration cannot read environment variables, so if you choose anything other than `boxe.local`, change the literal SPIFFE IDs in `deploy/boxe/boxe-egress.yaml` (one) and `deploy/boxe/boxe-ingress.yaml` (two). CredentialProviders name a service account, not a SPIFFE ID, so they need no change. `go test ./internal/installsettings/` fails until they agree. Find the Envoy ones with `grep -n 'spiffe://' deploy/boxe/boxe-egress.yaml deploy/boxe/boxe-ingress.yaml`.
 - **Ingress domain.** `boxectl test` and `boxectl lint` decide with the default `sandboxes.internal`, so policies for another ingress domain cannot be tested offline.
 
 ## Install
@@ -169,7 +170,7 @@ Apply the same three steps from the new release, CRDs before components, and nev
 
 ```shell
 kubectl delete -k deploy/                 # or your overlay
-kubectl delete -f deploy/crd/             # deletes every Sandbox, SandboxClass and policy
+kubectl delete -f deploy/crd/             # deletes every Sandbox, SandboxClass, policy, CredentialProvider and CredentialGrant
 kubectl delete -f deploy/boxe/namespace.yaml
 ```
 
@@ -181,4 +182,4 @@ nft delete table inet boxe
 
 Deleting `boxe-node` leaves its rules in place on purpose, so a node keeps confining its pods until you remove them. Remove the `boxe.dev/not-enforcing` and `boxe.dev/sandbox-node` taints from nodes you return to general use.
 
-Deleting the namespace deletes every CA and key Secret, and the grant table `boxe-credprovider-k8s-grants`. A reinstall gets new roots, and anything that trusted the old ones stops working.
+Deleting the namespace deletes every CA and key Secret. CredentialGrants and CredentialProviders are cluster-scoped: deleting the CRDs deletes them, deleting the namespace does not. A reinstall gets new roots, and anything that trusted the old ones stops working.

@@ -89,8 +89,8 @@ registry-gc:
 	hack/registry-up.sh gc
 
 # The namespace and the install settings. boxe-install is immutable, so a
-# tree whose settings differ from the cluster's (P5.10 added
-# sandboxRuntimeClasses, P5.9 credentialProviders) replaces it: delete and create, the ConfigMap only
+# tree whose settings differ from the cluster's (a key added or removed, a
+# value changed) replaces it: delete and create, the ConfigMap only
 # (the selector keeps the namespace out). While it is missing the
 # boxe-sandbox-pod policy refuses every pod, so this is one command. A
 # kubelet keeps its copy of an immutable ConfigMap while a pod on its node

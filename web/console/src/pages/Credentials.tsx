@@ -41,7 +41,7 @@ export function CredentialsPage() {
                           : s.visible && !s.exists ? <span className="muted" style={{ fontSize: "var(--s-1)" }}>Create it in Kubernetes</span> : null}</td>
                       </tr>
                       {enableFor === k && <tr><td colSpan={5} style={{ background: "var(--paper-2)" }}>
-                        <p style={{ fontSize: "var(--s-2)", marginBottom: 8 }}>Enabling lets boxe serve this Secret to Sandboxes in every namespace the grant table grants {s.namespace}. Its owner runs:</p>
+                        <p style={{ fontSize: "var(--s-2)", marginBottom: 8 }}>Enabling lets boxe serve this Secret to Sandboxes in every namespace a CredentialGrant grants {s.namespace}. Its owner runs:</p>
                         <Cli text={`kubectl label secret ${s.name} -n ${s.namespace} boxe.dev/credential=true`} /></td></tr>}
                     </Fragment>
                   );
@@ -50,8 +50,8 @@ export function CredentialsPage() {
           </div>
         </section>
         <section className="card">
-          <div className="card-head"><div><h2>Grants</h2><p>The Kubernetes provider's grant table (<span className="mono">boxe-system/boxe-credprovider-k8s-grants</span>, D91): the namespaces whose labelled Secrets each namespace's Sandboxes may read. It grants nothing by default, not even a namespace's own Secrets. Only cluster admins edit it.</p></div></div>
-          {!c.grants.readable ? <div className="empty">You can't read the grant table{c.grants.reason ? ": " + c.grants.reason : ""}. Whether a Secret is granted isn't shown.</div>
+          <div className="card-head"><div><h2>Grants</h2><p>The Kubernetes provider's grant table, from the cluster's <span className="mono">CredentialGrant</span> objects: the namespaces whose labelled Secrets each namespace's Sandboxes may read. Nothing is granted by default, not even a namespace's own Secrets. Only cluster admins write CredentialGrants.</p></div></div>
+          {!c.grants.readable ? <div className="empty">You can't read the CredentialGrants{c.grants.reason ? ": " + c.grants.reason : ""}. Whether a Secret is granted isn't shown.</div>
             : !Object.keys(c.grants.grants).length ? <div className="empty">No namespace {team ? "here " : ""}is granted any Secrets.</div>
             : <div className="card-body flush wrap"><table className="tbl"><thead><tr><th>Sandboxes in</th><th>May read Secrets in</th></tr></thead>
               <tbody>{Object.entries(c.grants.grants).sort(([a], [b]) => a.localeCompare(b)).map(([n, to]) => <tr key={n}><td>{n}</td><td>{to.join(", ") || <span className="muted">Nothing</span>}</td></tr>)}</tbody></table></div>}

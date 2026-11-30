@@ -48,35 +48,30 @@ kubectl -n research label secret anthropic boxe.dev/credential=true
 
 The value must be 1 to 16384 bytes of printable ASCII with no leading or trailing space. It is never trimmed: a value with a trailing newline (from `echo` or a file) is refused, not served shortened.
 
-**2. A cluster admin grants the Sandbox's namespace.** The Credential Grant table is ConfigMap `boxe-system/boxe-credprovider-k8s-grants`: one data key per Sandbox namespace, whose value is a YAML list of the namespaces whose labelled Secrets that namespace's Sandboxes may read.
+**2. A cluster admin grants the Sandbox's namespace.** A CredentialGrant is a cluster-scoped object that lets the Sandboxes of one namespace read the labelled Secrets of the namespaces it lists:
 
 ```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: boxe-credprovider-k8s-grants
-  namespace: boxe-system
-data:
-  research: |
-    - research
-    - shared-keys
-  billing: "[billing]"
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: CredentialGrant
+metadata: {name: research}
+spec:
+  sandboxNamespace: research
+  secretNamespaces: [research, shared-keys]
 ```
 
-Nothing is granted by default, not even a Sandbox's own namespace. The install does not create the ConfigMap, so re-applying the install never resets grants. To grant, change or revoke one namespace without touching the others:
+Nothing is granted by default, not even a Sandbox's own namespace. The install ships no CredentialGrant, so re-applying the install never resets grants. Grant, change and revoke with ordinary `kubectl`:
 
 ```shell
-kubectl -n boxe-system create configmap boxe-credprovider-k8s-grants 2>/dev/null || true
-kubectl -n boxe-system patch configmap boxe-credprovider-k8s-grants --type merge \
-  -p '{"data":{"research":"[research]"}}'
-kubectl -n boxe-system patch configmap boxe-credprovider-k8s-grants --type merge \
-  -p '{"data":{"research":null}}'      # revoke
+kubectl apply -f grant.yaml                  # grant, or change
+kubectl get credentialgrants                 # Sandboxes, Secrets, Accepted
+kubectl delete credentialgrant research      # revoke
 ```
 
-- The provider watches the ConfigMap: a change applies from the next request, without a restart. Deleting the ConfigMap revokes everything.
-- A key that is not a namespace name, or a value that is not a YAML list of namespace names, grants nothing and is logged; the other entries stay in force.
+- Grants add up: a namespace may read every namespace any of its grants lists. Revoke by deleting or editing the grant that lists it.
+- The provider watches CredentialGrants: a change applies from the next request, without a restart. Until the provider has listed them once, every fetch is refused with 503.
+- An invalid grant grants nothing and is logged; the others stay in force. `boxe-controller` marks each one `Accepted` `True` or `False` with the reason.
 - A grant is per namespace, not per Secret: every labelled Secret in a granted namespace is usable by every policy of the grantee. Keep organisation-wide keys in a namespace of their own (`shared-keys` above) and grant that.
-- Only cluster admins can edit it: nothing in the install grants write access to ConfigMaps in `boxe-system`.
+- Only cluster admins can write CredentialGrants: nothing in the install grants anyone else a write.
 
 [`examples/model-agent/credential.yaml`](../../examples/model-agent/credential.yaml) holds both objects, the labelled Secret (with a Placeholder value to replace) and the grant of `research` to itself.
 
@@ -300,47 +295,48 @@ For calls to another Sandbox's port, use the `sandboxToken` effect instead; see 
 
 ## Register another Credential Provider
 
-A provider for another store (Vault, a cloud secret manager) plugs in without any gateway or API change. The registry is the `credentialProviders` key of ConfigMap `boxe-system/boxe-install`; the install's own entries are:
+A provider for another store (Vault, a cloud secret manager) plugs in without any gateway or API change. Each provider is registered by a cluster-scoped CredentialProvider named after the URI host it serves; the install ships two, in [`deploy/boxe/credential-providers.yaml`](../../deploy/boxe/credential-providers.yaml):
 
 ```yaml
-  credentialProviders: |
-    - name: k8s.boxe.dev
-      address: boxe-credprovider-k8s.boxe-system.svc:9443
-      spiffeId: spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-k8s
-      rpcs: [FetchSecret, FetchAWSCredentials]
-    - name: aws.boxe.dev
-      address: boxe-credprovider-aws.boxe-system.svc:9443
-      spiffeId: spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-aws
-      rpcs: [FetchAWSCredentials]
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: CredentialProvider
+metadata: {name: k8s.boxe.dev}
+spec:
+  address: boxe-credprovider-k8s.boxe-system.svc:9443
+  serviceAccount: boxe-credprovider-k8s
+  rpcs: [FetchSecret, FetchAWSCredentials]
 ```
 
 | Field | Rule |
 |---|---|
-| `name` | The URI host the provider serves: a lower-case DNS name, unique |
-| `address` | `<DNS name>:<port>` the gateway dials |
-| `spiffeId` | The SPIFFE ID the provider's server certificate must carry exactly: a component of `boxe-system`, `spiffe://<trust-domain>/ns/boxe-system/sa/<service account>`, so only cluster admins can run a pod that presents it |
-| `rpcs` | `FetchSecret` (for `replaceHeaders`), `FetchAWSCredentials` (for `resignAwsSigV4`), or both |
+| `metadata.name` | The URI host the provider serves: a lower-case DNS name |
+| `spec.address` | `<DNS name>:<port>` the gateway dials |
+| `spec.serviceAccount` | The provider's service account in `boxe-system`. The gateway accepts the server only with the component SPIFFE ID `spiffe://<trust-domain>/ns/boxe-system/sa/<serviceAccount>`, so only cluster admins can run a pod that presents it |
+| `spec.rpcs` | `FetchSecret` (for `replaceHeaders`), `FetchAWSCredentials` (for `resignAwsSigV4`), or both |
 
 To add one:
 
 1. **Implement** `boxe.credprovider.v1.CredentialProviderService` ([`credprovider.proto`](../../api/proto/boxe/credprovider/v1/credprovider.proto)). Answer only the caller `spiffe://<trust-domain>/ns/boxe-system/sa/boxe-egress`; decide, before reading anything, whether the Sandbox in `sandbox_spiffe_id` may have the credential (default deny); serve 1 to 16384 bytes of printable ASCII and never trim; put exactly one `google.rpc.ErrorInfo` (domain `credprovider.boxe.dev`, a `FailureReason` name, metadata `{uri}`) on every refusal. The gateway answers 403 or 503 by the gRPC code. The [credential provider contract](../dev/contracts/credential-provider.md) has the full wire format.
 2. **Run it in `boxe-system`** under its own service account, with a component certificate (a projected `podCertificate` volume with signer `boxe.dev/component-identity`, and that signer's ClusterTrustBundle to verify the gateway), serving gRPC over TLS 1.3 and requiring a client certificate. Add a NetworkPolicy that admits its port only from pods labelled `boxe.dev/credential-client: "true"`. `deploy/boxe/boxe-credprovider-k8s.yaml` shows all of it.
-3. **Register it** by adding an entry to `credentialProviders`:
+3. **Register it** with a CredentialProvider:
 
    ```yaml
-       - name: vault.example.com
-         address: vault-provider.boxe-system.svc:9443
-         spiffeId: spiffe://boxe.local/ns/boxe-system/sa/vault-provider
-         rpcs: [FetchSecret]
+   apiVersion: boxe.samueltorres.github.io/v1alpha1
+   kind: CredentialProvider
+   metadata: {name: vault.example.com}
+   spec:
+     address: vault-provider.boxe-system.svc:9443
+     serviceAccount: vault-provider
+     rpcs: [FetchSecret]
    ```
 
-   `boxe-install` is immutable: delete and recreate it, then restart the boxe components, as [Install settings](../reference/install-settings.md#how-components-read-it) describes. `boxe-egress` reads the registry at start and refuses to start with an invalid one.
-4. **Use it** in policies: `boxe-secret://vault.example.com/<your path>`. Until it is registered, requests get `403 credential_provider_unknown`; while it is unreachable, `503 credential_unavailable`. `boxectl lint` notes every URI of a non-bundled provider (BX308), since it cannot see the registry.
+   `boxe-egress` picks it up without a restart. `kubectl get credentialprovider vault.example.com` shows it `Accepted`, or why not; an invalid one is not registered.
+4. **Use it** in policies: `boxe-secret://vault.example.com/<your path>`. Until it is registered, requests get `403 credential_provider_unknown`; while it is unreachable, `503 credential_unavailable`. `boxectl lint` notes every URI of a non-bundled provider (BX308), since it cannot see the cluster's CredentialProviders.
 
 ## Reference
 
-- [Credential Providers](../reference/credential-providers.md): credential URIs, the registry, the `k8s.boxe.dev` and `aws.boxe.dev` providers (grant table, flags, every refusal), AWS IAM setup, SigV4 re-signing, and the gRPC API for writing a provider.
+- [Credential Providers](../reference/credential-providers.md): credential URIs, CredentialProvider and CredentialGrant, the `k8s.boxe.dev` and `aws.boxe.dev` providers (flags, every refusal), AWS IAM setup, SigV4 re-signing, and the gRPC API for writing a provider.
 - [EgressPolicy API](../reference/egresspolicy.md#effects): `replaceHeaders`, `resignAwsSigV4`, `sandboxJwt` and `sandboxToken`, field by field.
 - [Decision events](../reference/decision-events.md): the `credential` fields and every failure reason.
-- [Install settings](../reference/install-settings.md#credential-provider-registry): `credentialProviders`, the grant table and the other `boxe-install` keys.
+- [Install settings](../reference/install-settings.md): the `boxe-install` keys, labels and flags.
 - [Security](../security.md): what protects credentials, and the residual risks.

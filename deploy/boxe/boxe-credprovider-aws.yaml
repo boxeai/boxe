@@ -1,5 +1,5 @@
 # boxe-credprovider-aws: the AWS Credential Provider (P3.3), registered as
-# aws.boxe.dev in boxe-install's credentialProviders (D90). Serves
+# aws.boxe.dev by the CredentialProvider in credential-providers.yaml. Serves
 # FetchAWSCredentials for boxe-secret://aws.boxe.dev/role/<role ARN> to the
 # Egress Gateway over gRPC with mTLS. See
 # cmd/boxe-credprovider-aws and docs/dev/contracts/credential-provider.md.

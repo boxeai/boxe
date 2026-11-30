@@ -256,11 +256,11 @@ Effects are mutually exclusive because re-signing covers the headers a replaceme
 
 ### Credential URIs
 
-`boxe-secret://<provider>/<path>`. The provider is a name registered in the install's `credentialProviders` ([install settings](./install-settings.md)), and that provider decides, by its own policy, whether the calling Sandbox may have the credential. A URI naming no registered provider is refused with 403. The bundled providers:
+`boxe-secret://<provider>/<path>`. The provider is the name of a CredentialProvider ([Credential Providers](./credential-providers.md#credentialprovider)), and that provider decides, by its own policy, whether the calling Sandbox may have the credential. A URI naming no registered provider is refused with 403; until the gateway has listed the CredentialProviders, every credential is refused with 503. The bundled providers:
 
 | URI | Served by | Served when |
 |---|---|---|
-| `boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>` | Kubernetes provider | The grant ConfigMap `boxe-system/boxe-credprovider-k8s-grants` lets the Sandbox's namespace read `<namespace>`, and the Secret carries the label `boxe.dev/credential: "true"`. |
+| `boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>` | Kubernetes provider | A [CredentialGrant](./credential-providers.md#credentialgrant) lets the Sandbox's namespace read `<namespace>`, and the Secret carries the label `boxe.dev/credential: "true"`. |
 | `boxe-secret://k8s.boxe.dev/<namespace>/<secret>` | Kubernetes provider | As above; for `resignAwsSigV4` only. The Secret holds `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. |
 | `boxe-secret://aws.boxe.dev/role/<role ARN>` | AWS provider | The role's trust policy accepts the Sandbox Token's `sub`, the Sandbox's SPIFFE ID. For `resignAwsSigV4` only. |
 

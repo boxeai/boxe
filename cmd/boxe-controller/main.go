@@ -47,6 +47,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/samueltorres/boxe/internal/credentialstatus"
 	"github.com/samueltorres/boxe/internal/decisionlog"
 	"github.com/samueltorres/boxe/internal/egress"
 	"github.com/samueltorres/boxe/internal/ingresspolicy"
@@ -191,10 +192,14 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	}}
 	go sc.Run(ctx)
 
+	// The Accepted condition of CredentialProviders and CredentialGrants.
+	cs := &credentialstatus.Controller{Dynamic: dc, TrustDomain: *trustDomain, Log: log}
+	go cs.Run(ctx)
+
 	decisionlog.Serve(ctx, *metricsListen, reg, log)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if err := errors.Join(c.Ready(), ic.Ready(), sc.Ready()); err != nil {
+		if err := errors.Join(c.Ready(), ic.Ready(), sc.Ready(), cs.Ready()); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}

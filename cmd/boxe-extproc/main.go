@@ -8,8 +8,8 @@
 //     decides each inner HTTP request on the inspected and cleartext legs,
 //     and applies the allowing rule's effects: replaceHeaders writes each
 //     header the request carries with a credential fetched, for each
-//     request, from the Credential Provider its credentialUri names in the
-//     install's registry (--credential-providers, D90; never cached), or a
+//     request, from the Credential Provider its credentialUri names among the
+//     CredentialProviders (watched live; never cached), or a
 //     sandboxJwt Sandbox Token minted by boxe-identity (D94; reused until a
 //     third of its lifetime is left); resignAwsSigV4 re-signs the request
 //     with credentials from the provider its URI names (P3.4, D93; expiring
@@ -42,6 +42,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -55,6 +56,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
@@ -63,7 +65,6 @@ import (
 	"github.com/samueltorres/boxe/internal/credprovider"
 	"github.com/samueltorres/boxe/internal/decisionlog"
 	"github.com/samueltorres/boxe/internal/egress"
-	"github.com/samueltorres/boxe/internal/installsettings"
 	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/spiffeid"
 	"github.com/samueltorres/boxe/internal/tlsconfig"
@@ -113,10 +114,6 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity trust bundle")
 	instance := fs.String("instance", os.Getenv("POD_NAME"), "this pod's name, for decision events")
 	recent := fs.Duration("recent-tables", 15*time.Minute, "how long a handed-out policy table stays in Envoy without a live Sandbox using it")
-	// Required, no default: the install's registry (boxe-install key
-	// credentialProviders, D90), so no gateway can run with providers of
-	// its own choosing.
-	credProviders := fs.String("credential-providers", "", "the Credential Provider registry, as published in boxe-install's credentialProviders (required; [] for none)")
 	credTimeout := fs.Duration("credential-timeout", egress.CredentialTimeout, "deadline of one FetchSecret call; at most the inner ext_proc's message_timeout ("+egress.InnerExtprocTimeout.String()+") less "+egress.CredentialMargin.String())
 	awsTimeout := fs.Duration("aws-credential-timeout", egress.AWSCredentialTimeout, "deadline of one FetchAWSCredentials call; above the aws provider's own "+credprovider.AWSFetchBound.String()+" bound and at most the inner ext_proc's message_timeout less "+egress.CredentialMargin.String())
 	bodyLimit := fs.Int("sigv4-body-limit", egress.DefaultSigV4BodyLimit, "largest request body buffered to sign a SigV4 request without a payload hash header (bytes); larger ones get 413")
@@ -154,12 +151,8 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
 		return err
 	}
-	if *installNS != installsettings.Namespace {
-		return fmt.Errorf("--namespace %q: the provider registry pins providers in %s", *installNS, installsettings.Namespace)
-	}
-	registry, err := installsettings.ParseProviders(*credProviders, *trustDomain)
-	if err != nil {
-		return fmt.Errorf("--credential-providers: %w", err)
+	if *installNS != credprovider.InstallNamespace {
+		return fmt.Errorf("--namespace %q: CredentialProviders are pinned to service accounts of %s", *installNS, credprovider.InstallNamespace)
 	}
 	self, err := spiffeid.Component(*trustDomain, *installNS, "boxe-egress")
 	if err != nil {
@@ -245,30 +238,28 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		// A buffered SigV4 body arrives in one ext_proc message.
 		grpc.MaxRecvMsgSize(*bodyLimit+1<<20),
 	)
-	// The Credential Providers of the registry: each over mTLS with the
-	// component certificate, the server required to be exactly the SPIFFE
-	// ID the registry gives it. No secret is cached (decision D12): each
-	// injected request is one call. The Sandbox SPIFFE ID, name and UID the
-	// gateway sends come only from the tunnel's verified Sandbox
-	// Certificate (D35).
-	pc := &egress.ProviderCredentials{Timeout: *credTimeout, AWSTimeout: *awsTimeout, Providers: map[string]*egress.Provider{}}
-	for _, p := range registry {
-		id, err := spiffeid.Parse(p.SPIFFEID)
-		if err != nil {
-			return err
-		}
-		cc, err := grpc.NewClient(p.Address, grpc.WithTransportCredentials(credentials.NewTLS(src.ClientConfig(tlsconfig.AuthorizeIDs(id)))))
-		if err != nil {
-			return fmt.Errorf("credential provider %s: %w", p.Name, err)
-		}
-		defer cc.Close()
-		pc.Providers[p.Name] = &egress.Provider{Name: p.Name, Client: credproviderv1.NewCredentialProviderServiceClient(cc), RPCs: p.RPCs}
-		log.Info("credential provider", "name", p.Name, "address", p.Address, "peer", id.String(), "rpcs", p.RPCs,
-			"timeout", credTimeout.String(), "aws_timeout", awsTimeout.String())
+	// The Credential Providers: the cluster's CredentialProviders, watched
+	// live. Each is dialled over mTLS with the component certificate, the
+	// server required to be exactly the component SPIFFE ID of its service
+	// account in boxe-system. No secret is cached: each injected request is
+	// one call. The Sandbox SPIFFE ID, name and UID the gateway sends come
+	// only from the tunnel's verified Sandbox Certificate. Until the first
+	// LIST of CredentialProviders is in, every credential is refused and
+	// /readyz fails.
+	dc, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return err
 	}
-	if len(registry) == 0 {
-		log.Warn("no credential provider registered: every request needing a credentialUri is refused")
-	}
+	providers := &egress.ProviderRegistry{}
+	egress.WatchProviders(ctx, dc, *trustDomain, func(r credprovider.Registration) (credproviderv1.CredentialProviderServiceClient, io.Closer, error) {
+		cc, err := grpc.NewClient(r.Address, grpc.WithTransportCredentials(credentials.NewTLS(src.ClientConfig(tlsconfig.AuthorizeIDs(r.SPIFFEID)))))
+		if err != nil {
+			return nil, nil, err
+		}
+		return credproviderv1.NewCredentialProviderServiceClient(cc), cc, nil
+	}, providers, log)
+	log.Info("credential timeouts", "timeout", credTimeout.String(), "aws_timeout", awsTimeout.String())
+	pc := &egress.ProviderCredentials{Timeout: *credTimeout, AWSTimeout: *awsTimeout, Registry: providers}
 	log.Info("sigv4", "body_limit", *bodyLimit)
 	creds := egress.Credentials(pc)
 	// boxe-identity, pinned to its own SPIFFE ID, for the Sandbox Tokens
@@ -313,7 +304,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 			http.NotFound(w, r)
 			return
 		}
-		if err := errors.Join(watcher.Ready(), watcher.PoliciesReady()); err != nil {
+		if err := errors.Join(watcher.Ready(), watcher.PoliciesReady(), providers.Ready()); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}

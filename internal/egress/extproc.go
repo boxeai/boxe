@@ -557,7 +557,7 @@ func (s *Server) fetchSecret(ctx context.Context, h policy.HeaderEffect, ev *Eve
 	} else {
 		start := time.Now()
 		value, err = s.Credentials.Fetch(ctx, h.URI, sbx)
-		if !errors.Is(err, errProviderUnknown) && !errors.Is(err, errProviderRPC) {
+		if !calledNoProvider(err) {
 			outcome := "ok"
 			if err != nil {
 				outcome = strconv.Itoa(credprovider.HTTPStatus(err))
@@ -578,7 +578,7 @@ func (s *Server) fetchSecret(ctx context.Context, h policy.HeaderEffect, ev *Eve
 		s.CredentialMetrics.count(failure)
 		code, reason := refusalOf(err)
 		level := slog.LevelInfo
-		if failure == credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY.String() || failure == failureProviderNotConfig || failure == failureProviderNotRegistr {
+		if failure == credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY.String() || failure == failureProviderNotConfig || failure == failureProviderNotRegistr || failure == failureRegistryNotLoaded {
 			// A deployment fault, or a policy naming a provider the
 			// install does not have: not a fact about this request alone.
 			level = slog.LevelError

@@ -1,33 +1,34 @@
 //go:build e2e
 
-// The k8s provider's grant table (D91, P5.9): which Sandbox namespaces may
-// read Secrets in which namespaces. It grants nothing by default, not even a
-// Sandbox's own namespace, so every suite whose Sandboxes use a
-// k8s.boxe.dev credential grants its namespace through e2eGrant, which
-// removes the grant when the test ends.
+// The k8s provider's grant table: the cluster's CredentialGrants, which say
+// which Sandbox namespaces may read Secrets in which namespaces. Nothing is
+// granted by default, not even a Sandbox's own namespace, so every suite
+// whose Sandboxes use a k8s.boxe.dev credential grants its namespace
+// through e2eGrant, which removes the grant when the test ends.
 package e2e
 
 import (
 	"encoding/json"
 	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
 )
 
-// e2eGrantsCM is the grant table, boxe-system/boxe-credprovider-k8s-grants.
-const e2eGrantsCM = "boxe-credprovider-k8s-grants"
+// e2eGrantName is the CredentialGrant a suite's helpers own for
+// sandboxNS. Each Sandbox namespace has its own object, so suites that run
+// side by side never overwrite each other's grants.
+func e2eGrantName(sandboxNS string) string { return "e2e-" + sandboxNS }
 
 // e2eGrant lets Sandboxes of sandboxNS read Secrets in secretNSs (each
 // still needs the label boxe.dev/credential: "true"), replacing any grant
-// sandboxNS had, and waits until every boxe-credprovider-k8s pod has
-// loaded it. The grant is removed when t ends. Each Sandbox namespace is
-// its own data key, so suites that run side by side never overwrite each
-// other's grants (a JSON merge patch touches one key).
+// the helpers made for sandboxNS, and waits until every
+// boxe-credprovider-k8s pod has loaded it. The grant is removed when t
+// ends.
 func e2eGrant(t *testing.T, sandboxNS string, secretNSs ...string) {
 	t.Helper()
-	list, _ := json.Marshal(secretNSs)
-	e2eGrantPatch(t, sandboxNS, string(list))
+	e2eGrantApply(t, sandboxNS, secretNSs)
 	t.Cleanup(func() { e2eRevokeTry(sandboxNS) })
 }
 
@@ -36,60 +37,67 @@ func e2eGrant(t *testing.T, sandboxNS string, secretNSs ...string) {
 // grant outlives the subtest.
 func e2eRegrant(t *testing.T, sandboxNS string, secretNSs ...string) {
 	t.Helper()
-	list, _ := json.Marshal(secretNSs)
-	e2eGrantPatch(t, sandboxNS, string(list))
+	e2eGrantApply(t, sandboxNS, secretNSs)
 }
 
-// e2eRevoke removes sandboxNS's grant now (no wait for the cleanup) and
+// e2eRevoke deletes sandboxNS's grant now (no wait for the cleanup) and
 // waits until every provider pod has loaded the change.
 func e2eRevoke(t *testing.T, sandboxNS string) {
 	t.Helper()
-	e2eGrantPatch(t, sandboxNS, "")
+	dlKubectl(t, "delete", "credentialgrant", e2eGrantName(sandboxNS), "--ignore-not-found", "--wait=true")
+	e2eGrantLoaded(t, e2eGrantName(sandboxNS), "")
 }
 
 func e2eRevokeTry(sandboxNS string) {
-	_, _ = dlTry("-n", dlInstallNS, "patch", "configmap", e2eGrantsCM, "--type", "merge",
-		"-p", fmt.Sprintf(`{"data":{%q:null}}`, sandboxNS))
+	_, _ = dlTry("delete", "credentialgrant", e2eGrantName(sandboxNS), "--ignore-not-found")
 }
 
-// e2eGrantPatch sets (value non-empty) or removes sandboxNS's key, then
-// waits for the providers to log the ConfigMap's new resourceVersion.
-func e2eGrantPatch(t *testing.T, sandboxNS, value string) {
+// e2eGrantApply creates or replaces sandboxNS's CredentialGrant, then waits
+// for the providers to log its new resourceVersion.
+func e2eGrantApply(t *testing.T, sandboxNS string, secretNSs []string) {
 	t.Helper()
-	// Created empty if absent; an AlreadyExists is the usual case.
-	_, _ = dlTry("-n", dlInstallNS, "create", "configmap", e2eGrantsCM)
-	v := "null"
-	if value != "" {
-		b, _ := json.Marshal(value)
-		v = string(b)
+	nss, _ := json.Marshal(secretNSs)
+	manifest := fmt.Sprintf(`{"apiVersion":"boxe.samueltorres.github.io/v1alpha1","kind":"CredentialGrant",
+"metadata":{"name":%q},"spec":{"sandboxNamespace":%q,"secretNamespaces":%s}}`, e2eGrantName(sandboxNS), sandboxNS, nss)
+	cmd := exec.Command("kubectl", "--context", dlCtx, "apply", "--server-side", "--force-conflicts", "--field-manager=boxe-e2e",
+		"-f", "-", "-o", "jsonpath={.metadata.resourceVersion}")
+	cmd.Dir, cmd.Stdin = dlRoot, strings.NewReader(manifest)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("applying CredentialGrant %s: %v\n%s", e2eGrantName(sandboxNS), err, out)
 	}
-	rv := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "patch", "configmap", e2eGrantsCM, "--type", "merge",
-		"-p", fmt.Sprintf(`{"data":{%q:%s}}`, sandboxNS, v), "-o", "jsonpath={.metadata.resourceVersion}"))
-	e2eGrantLoaded(t, rv)
+	e2eGrantLoaded(t, e2eGrantName(sandboxNS), strings.TrimSpace(string(out)))
 }
 
-// e2eGrantLoaded waits until every boxe-credprovider-k8s pod logged the
-// grant table at resourceVersion rv or later (the watch is live: no
-// restart). A resourceVersion is opaque, so "or later" is: the pod's last
-// load is rv, or the ConfigMap has moved on since.
-func e2eGrantLoaded(t *testing.T, rv string) {
+// e2eGrantLoaded waits until every boxe-credprovider-k8s pod loaded the
+// change to CredentialGrant name (the watch is live: no restart): the
+// pod's last "grant table loaded" line lists the grant at resourceVersion
+// rv, or, for rv "", does not list it.
+func e2eGrantLoaded(t *testing.T, name, rv string) {
 	t.Helper()
-	dlEventually(t, time.Minute, "grant table "+rv+" loaded by every k8s provider", func() (bool, string) {
-		cur := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "configmap", e2eGrantsCM, "-o", "jsonpath={.metadata.resourceVersion}"))
+	what := "CredentialGrant " + name + " at " + rv
+	if rv == "" {
+		what = "deletion of CredentialGrant " + name
+	}
+	dlEventually(t, time.Minute, what+" loaded by every k8s provider", func() (bool, string) {
 		for _, p := range dlPods(t, "app.kubernetes.io/name=boxe-credprovider-k8s") {
 			out, err := dlTry("-n", dlInstallNS, "logs", p, "-c", "server", "--since=30m")
 			if err != nil {
 				return false, err.Error()
 			}
-			last := ""
+			var last map[string]any
 			for _, l := range strings.Split(out, "\n") {
 				var m map[string]any
 				if json.Unmarshal([]byte(l), &m) == nil && m["msg"] == "grant table loaded" {
-					last, _ = m["resource_version"].(string)
+					last = m
 				}
 			}
-			if last != rv && last != cur {
-				return false, fmt.Sprintf("%s last loaded %q, want %q", p, last, rv)
+			if last == nil {
+				return false, p + " has not loaded the grant table"
+			}
+			versions, _ := last["versions"].(map[string]any)
+			if got, _ := versions[name].(string); got != rv {
+				return false, fmt.Sprintf("%s last loaded %s at %q, want %q", p, name, got, rv)
 			}
 		}
 		return true, ""

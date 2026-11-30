@@ -128,17 +128,29 @@ func readsSecrets(r rbacv1.PolicyRule) bool {
 	return group && res && verb
 }
 
-// TestGrantTableWritableByNoOne (D91): no manifest lets any boxe service
-// account, or anyone it binds, write ConfigMaps in boxe-system, where the
-// grant table lives; the k8s provider may only get, list and watch that one
-// ConfigMap by name; and the install does not ship the table, so applying
-// the manifests never overwrites an admin's grants.
-func TestGrantTableWritableByNoOne(t *testing.T) {
+// credentialReaders are the boxe service accounts that may read each
+// credential kind, and credentialStatusWriters those that may patch its
+// status: nothing else in the install may touch them.
+var (
+	credentialReaders = map[string][]string{
+		"credentialgrants":    {"boxe-controller", ServiceAccount},
+		"credentialproviders": {"boxe-controller", "boxe-egress"},
+	}
+	credentialStatusWriters = []string{"boxe-controller"}
+)
+
+// TestCredentialObjectsWritableByNoOne: no manifest lets any boxe service
+// account, or anyone it binds, write CredentialProviders or
+// CredentialGrants, so only cluster admins can; boxe-controller may patch
+// their status and nothing else; each is read only by the components that
+// use it; and the install ships no CredentialGrant, so applying the
+// manifests never overwrites an admin's grants.
+func TestCredentialObjectsWritableByNoOne(t *testing.T) {
 	files, err := filepath.Glob("../../deploy/boxe/*.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
+	readers := map[string][]string{}
 	for _, file := range files {
 		b, _ := os.ReadFile(file)
 		for _, doc := range strings.Split(string(b), "\n---\n") {
@@ -152,37 +164,48 @@ func TestGrantTableWritableByNoOne(t *testing.T) {
 			if err := yaml.Unmarshal([]byte(doc), &m); err != nil {
 				t.Fatal(err)
 			}
-			if m.Kind == "ConfigMap" && m.Metadata.Name == GrantsConfigMap {
-				t.Errorf("%s ships the grant table: kubectl apply would reset an admin's grants", file)
+			if m.Kind == "CredentialGrant" {
+				t.Errorf("%s ships CredentialGrant %s: kubectl apply would reset an admin's grants", file, m.Metadata.Name)
 			}
 			if m.Kind != "Role" && m.Kind != "ClusterRole" {
 				continue
 			}
 			for _, r := range m.Rules {
-				cm := (slices.Contains(r.APIGroups, "") || slices.Contains(r.APIGroups, "*")) && (slices.Contains(r.Resources, "configmaps") || slices.Contains(r.Resources, "*"))
-				if !cm {
+				if !slices.Contains(r.APIGroups, "boxe.samueltorres.github.io") && !slices.Contains(r.APIGroups, "*") {
 					continue
 				}
-				for _, v := range r.Verbs {
-					switch v {
-					case "get", "list", "watch":
-					default:
-						if m.Kind == "ClusterRole" || m.Metadata.Namespace == "boxe-system" {
-							t.Errorf("%s: %s %s may %s ConfigMaps: %+v", file, m.Kind, m.Metadata.Name, v, r)
+				for _, res := range r.Resources {
+					kind, sub, _ := strings.Cut(res, "/")
+					if res == "*" || (kind != "credentialgrants" && kind != "credentialproviders") {
+						if res == "*" {
+							t.Errorf("%s: %s %s names every boxe resource: %+v", file, m.Kind, m.Metadata.Name, r)
 						}
+						continue
 					}
-				}
-				if slices.Contains(r.ResourceNames, GrantsConfigMap) {
-					found = true
-					if m.Kind != "Role" || m.Metadata.Name != "boxe-credprovider-k8s-grants" || !slices.Equal(r.ResourceNames, []string{GrantsConfigMap}) ||
-						!slices.Equal(r.Verbs, []string{"get", "list", "watch"}) {
-						t.Errorf("%s: %s %s on the grant table: %+v", file, m.Kind, m.Metadata.Name, r)
+					switch {
+					case sub == "status":
+						if !slices.Contains(credentialStatusWriters, m.Metadata.Name) || !slices.Equal(r.Verbs, []string{"patch"}) {
+							t.Errorf("%s: %s %s on %s: %+v, want only boxe-controller's patch", file, m.Kind, m.Metadata.Name, res, r)
+						}
+					case sub != "":
+						t.Errorf("%s: %s %s on %s", file, m.Kind, m.Metadata.Name, res)
+					default:
+						for _, v := range r.Verbs {
+							if v != "get" && v != "list" && v != "watch" {
+								t.Errorf("%s: %s %s may %s %s: %+v", file, m.Kind, m.Metadata.Name, v, res, r)
+							}
+						}
+						readers[kind] = append(readers[kind], m.Metadata.Name)
 					}
 				}
 			}
 		}
 	}
-	if !found {
-		t.Error("no Role lets the k8s provider read the grant table")
+	for kind, want := range credentialReaders {
+		got := readers[kind]
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("roles reading %s: %v, want %v", kind, got, want)
+		}
 	}
 }

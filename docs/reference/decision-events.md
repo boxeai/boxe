@@ -278,8 +278,8 @@ A denied connection is closed; there is no HTTP status.
 | `route_not_matched` | deny (allow with `would_deny` in Audit) | 403 | The host is inspected but no route of its rules matches the method and path, including `routes: []`. Also `TRACE` or `CONNECT` on a host whose rules carry a credential. |
 | `path_not_canonical` | deny (allow with `would_deny` in Audit) | 403 | The host's rules have routes and the path is one an upstream could read differently from the matcher: an encoded `/`, `\`, `.`, `;`, `%` or control byte, a malformed escape, a dot segment, an empty segment other than one trailing slash, a byte outside RFC 3986 `pchar`, or no leading `/`. Denied, never normalised. |
 | `credential_refused` | deny | 403 | The policy allowed the request but its credential cannot be served for this Sandbox: the provider refused (not granted, not found, not labelled, invalid value), `boxe-identity` cannot mint for it, or the gateway refused (see `credential.failure`). Not forwarded. |
-| `credential_provider_unknown` | deny | 403 | The credential URI names no provider in the install's registry. No provider is called. Logged at error level. |
-| `credential_unavailable` | deny | 503 | The provider or `boxe-identity` is unavailable, timed out, not configured, or refused the gateway as caller (a deployment fault). Not forwarded. |
+| `credential_provider_unknown` | deny | 403 | The credential URI names a provider with no valid CredentialProvider. No provider is called. Logged at error level. |
+| `credential_unavailable` | deny | 503 | The provider or `boxe-identity` is unavailable, timed out, not configured, or refused the gateway as caller (a deployment fault), or the gateway has not listed the CredentialProviders yet. Not forwarded. |
 | `sigv4_invalid` | deny | 400 | A `resignAwsSigV4` rule allowed the request but the gateway cannot re-sign it faithfully: missing or malformed `Authorization`, SigV4A, chunk-signed upload, presigned URL, raw `+` in the query, a credential scope that does not match the host. Nothing is fetched or forwarded. |
 | `body_too_large` | deny | 413 | A `resignAwsSigV4` request without a payload hash header whose body is over `--sigv4-body-limit` (1 MiB). Written by Envoy, without `sandbox`, when the size is not known up front. |
 | `ingress_rate_limited` | deny | 429 | A `sandboxToken` rule allowed the request, but the Sandbox opened too many new ingress hostnames on this replica. Sent with `Retry-After: 10`. No token minted. |
@@ -370,13 +370,14 @@ The status answers the Ingress Gateway's delivery stream and appears as `deliver
 
 `credential.failure` (and `credential.headers.<header>.failure`) is one of:
 
-- A Credential Provider's failure reason, for example `NAMESPACE_NOT_GRANTED` (the [grant table](./install-settings.md#kubernetes-credential-provider-grants) does not grant the namespace), `SECRET_NOT_ENABLED` (the Secret lacks `boxe.dev/credential: "true"`) or `VALUE_INVALID`. `CALLER_NOT_EGRESS_GATEWAY` is a deployment fault and is logged at error level.
+- A Credential Provider's failure reason, for example `NAMESPACE_NOT_GRANTED` (no [CredentialGrant](./credential-providers.md#credentialgrant) grants the namespace), `SECRET_NOT_ENABLED` (the Secret lacks `boxe.dev/credential: "true"`) or `VALUE_INVALID`. `CALLER_NOT_EGRESS_GATEWAY` is a deployment fault and is logged at error level.
 - A `boxe-identity` failure reason, for `sandboxToken` and `sandboxJwt`: `POD_NOT_RUNNING`, `SANDBOX_NOT_FOUND`, `SANDBOX_UID_MISMATCH`, `CALLER_NOT_TOKEN_MINTER`, ...
 - The gateway's own:
 
 | Failure | Meaning |
 |---|---|
-| `PROVIDER_NOT_REGISTERED` | The URI's host is not in the provider registry. No call. |
+| `PROVIDER_REGISTRY_NOT_LOADED` | The gateway's first list of CredentialProviders is not in yet (`credential_unavailable`, 503). No call. |
+| `PROVIDER_NOT_REGISTERED` | The URI's host has no valid CredentialProvider. No call. |
 | `PROVIDER_RPC_NOT_SERVED` | The provider does not declare the RPC the effect needs. No call. |
 | `PROVIDER_ERROR` | A failure with no reason: transport error, the gateway's own deadline |
 | `PROVIDER_NOT_CONFIGURED` | No provider or `boxe-identity` address is configured |

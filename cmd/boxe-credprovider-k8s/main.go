@@ -3,8 +3,8 @@
 // docs/dev/contracts/credential-provider.md: FetchSecret serves a key of a
 // Secret (boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>), and
 // FetchAWSCredentials static AWS keys (.../<namespace>/<secret>), to the
-// Egress Gateway, only for a Sandbox whose namespace the grant table grants
-// the Secret's namespace (D91), and only from a Secret labelled
+// Egress Gateway, only for a Sandbox whose namespace a CredentialGrant
+// grants the Secret's namespace, and only from a Secret labelled
 // boxe.dev/credential=true. It is the only component with Secret read access
 // on this path.
 //
@@ -12,8 +12,9 @@
 //	                               certificate. Each call is one direct GET of
 //	                               the Secret, so a rotated Secret is served
 //	                               on the next call without a restart. The
-//	                               grant table (ConfigMap --grants-configmap)
-//	                               is watched and applied live.
+//	                               CredentialGrants are watched and applied
+//	                               live; until their first LIST, every fetch
+//	                               is refused.
 //	boxe-credprovider-k8s version
 package main
 
@@ -33,6 +34,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -85,7 +87,6 @@ func run(ctx context.Context, args []string) error {
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
 	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "podCertificate credential bundle")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity ClusterTrustBundle projection")
-	grantsCM := fs.String("grants-configmap", credprovider.GrantsConfigMap, "the grant table: a ConfigMap in --namespace, watched live; absent grants nothing")
 	_ = fs.Parse(args)
 	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
 		return err
@@ -113,10 +114,14 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("loading component certificate: %w", err)
 	}
-	// Default deny: until the first LIST of the grant table is in, every
+	dc, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	// Default deny: until the first LIST of CredentialGrants is in, every
 	// fetch is refused as unavailable, and /readyz fails.
 	grants := &credprovider.Grants{}
-	credprovider.WatchGrants(ctx, cs, *namespace, *grantsCM, grants, slog.Default())
+	credprovider.WatchGrants(ctx, dc, grants, slog.Default())
 	srv, err := credprovider.NewK8sServer(*trustDomain, *namespace, cs, grants, slog.Default())
 	if err != nil {
 		return err

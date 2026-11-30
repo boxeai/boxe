@@ -20,7 +20,6 @@ import (
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/credentialuri"
-	"github.com/samueltorres/boxe/internal/credprovider"
 	"github.com/samueltorres/boxe/internal/ctl"
 	"github.com/samueltorres/boxe/internal/ingresspolicy"
 	"github.com/samueltorres/boxe/internal/policy"
@@ -654,8 +653,8 @@ func (a *API) attention(ns string) []attention {
 		names := sortedKeys(users)
 		for _, pns := range sortedKeys(ungranted) {
 			out = append(out, attention{"secret-not-granted", "Sandboxes in " + pns + " may not read Secrets in " + secretNS,
-				strings.Join(names, ", ") + " names Secret " + k + ", but the grant table (" + systemNamespace + "/" + credprovider.GrantsConfigMap +
-					") does not grant " + pns + " the namespace " + secretNS + ", so requests that need it are refused (NAMESPACE_NOT_GRANTED). A cluster admin adds the grant.", "#credentials"})
+				strings.Join(names, ", ") + " names Secret " + k + ", but no CredentialGrant grants " + pns + " the namespace " + secretNS +
+					", so requests that need it are refused (NAMESPACE_NOT_GRANTED). A cluster admin adds a CredentialGrant.", "#credentials"})
 		}
 		switch {
 		case !a.secretsVisible(secretNS):

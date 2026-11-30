@@ -636,13 +636,19 @@ func TestSigV4Request(t *testing.T) {
 	}
 	t.Run("aws provider not registered: 403 credential_provider_unknown (D90)", func(t *testing.T) {
 		h := newAWSHarness(t)
-		h.srv.Credentials = &ProviderCredentials{}
+		h.srv.Credentials = &ProviderCredentials{Registry: NewProviderRegistry(nil)}
 		h.expectRefused(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil), 403, "credential_provider_unknown", "PROVIDER_NOT_REGISTERED")
+	})
+	t.Run("CredentialProviders not listed yet: 503, no call", func(t *testing.T) {
+		h := newAWSHarness(t)
+		h.srv.Credentials = &ProviderCredentials{Registry: &ProviderRegistry{}}
+		h.expectRefused(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil), 503, "credential_unavailable", "PROVIDER_REGISTRY_NOT_LOADED")
 	})
 	t.Run("a provider that does not serve FetchAWSCredentials: 403, no call (D93)", func(t *testing.T) {
 		h := newAWSHarness(t)
 		p, cs := registry()
-		p.Providers["aws.boxe.dev"].RPCs = []string{"FetchSecret"}
+		aws, _ := p.Registry.lookup("aws.boxe.dev")
+		aws.RPCs = []string{"FetchSecret"}
 		h.srv.Credentials = p
 		h.expectRefused(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil), 403, "credential_refused", "PROVIDER_RPC_NOT_SERVED")
 		if cs["aws.boxe.dev"].awsReq != nil {

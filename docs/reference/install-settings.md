@@ -1,18 +1,19 @@
 ---
 title: Install settings
 weight: 7
-description: The boxe-install ConfigMap, the credential provider registry and grant table, the component flags an operator sets, and every label, annotation and taint boxe uses.
+description: The boxe-install ConfigMap, the component flags an operator sets, and every label, annotation and taint boxe uses.
 ---
 
 # Install settings
 
-An install of boxe is configured in three places:
+An install of boxe is configured in two places:
 
-- **ConfigMap `boxe-system/boxe-install`**: six install-wide values every component shares. Set once at install time.
-- **ConfigMap `boxe-system/boxe-credprovider-k8s-grants`**: which namespaces' Secrets each Team's Sandboxes may read. Edited live.
+- **ConfigMap `boxe-system/boxe-install`**: five install-wide values every component shares. Set once at install time.
 - **Component flags** in the manifests under [`deploy/boxe/`](../../deploy/boxe/), for the few limits and integrations that differ between installs.
 
 The last section lists every label, annotation and taint boxe sets, reads or requires.
+
+Credential Providers and the Kubernetes provider's grants are not install settings: they are cluster-scoped objects an admin writes and boxe applies live, [CredentialProvider](./credential-providers.md#credentialprovider) and [CredentialGrant](./credential-providers.md#credentialgrant).
 
 ## `boxe-install`
 
@@ -32,15 +33,6 @@ data:
   ingressAudience: boxe-ingress
   sandboxRuntimeClasses: kata-qemu
   sandboxInitImage: localhost:5001/boxe/sandbox-base:dev
-  credentialProviders: |
-    - name: k8s.boxe.dev
-      address: boxe-credprovider-k8s.boxe-system.svc:9443
-      spiffeId: spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-k8s
-      rpcs: [FetchSecret, FetchAWSCredentials]
-    - name: aws.boxe.dev
-      address: boxe-credprovider-aws.boxe-system.svc:9443
-      spiffeId: spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-aws
-      rpcs: [FetchAWSCredentials]
 ```
 
 This is the ConfigMap shipped in [`deploy/boxe/namespace.yaml`](../../deploy/boxe/namespace.yaml). Edit that file before the first install; see [Install](../install.md).
@@ -56,35 +48,15 @@ Every key is required. There are no built-in defaults: the values above are the 
 | `ingressAudience` | 1 to 256 printable ASCII characters, no spaces | `boxe-ingress` | The audience of the Sandbox Tokens the Ingress Gateway accepts. The only audience a `sandboxToken` rule may name. | `boxe-controller`, `boxe-egress`, `boxe-node` (`--ingress-audience`); `boxe-ingress` (`--token-audience`) |
 | `sandboxRuntimeClasses` | comma-separated RuntimeClass names, no spaces, no repeats, at least one | `kata-qemu` | The only RuntimeClasses a Sandbox pod may run under. A SandboxClass naming another is not accepted; a Sandbox pod under another (or none) is refused at admission, gets no certificate, and is never registered by `boxe-node`. | Admission policy `boxe-sandbox-pod` (live, as its parameter); `boxe-controller`, `boxe-identity`, `boxe-node` (`--sandbox-runtime-classes`) |
 | `sandboxInitImage` | image reference, 1 to 512 bytes, no whitespace | `localhost:5001/boxe/sandbox-base:dev` | The image of the trust init container in every class-made Sandbox pod. It joins the trust bundles into `/etc/boxe/trust` as UID 1000. Any image with `sh`, `cat` and `cp`. | `boxe-controller` (`--sandbox-init-image`) |
-| `credentialProviders` | YAML list (see [below](#credential-provider-registry)); `[]` for none | `k8s.boxe.dev` and `aws.boxe.dev` | The Credential Provider registry: which provider serves each credential URI host. | `boxe-egress` (`--credential-providers`) |
 
 ### How components read it
 
 Each manifest sets an environment variable from a key (`valueFrom.configMapKeyRef`) and expands it into a flag, for example `--trust-domain=$(BOXE_TRUST_DOMAIN)`. A component validates its flags at start and exits on a bad value.
 
 - **Read at start.** Components read the values once, when the container starts. Nothing watches the ConfigMap.
-- **Immutable.** To change a value, delete and recreate the ConfigMap, then restart every boxe component. A new trust domain also means new CAs, and every `spiffeId` in `credentialProviders` must change with it.
+- **Immutable.** To change a value, delete and recreate the ConfigMap, then restart every boxe component. A new trust domain also means new CAs.
 - **Missing ConfigMap or key.** New boxe pods do not start (the kubelet cannot resolve the variable). The admission policy `boxe-sandbox-pod` refuses every Sandbox pod outside `kube-system` and `boxe-system`.
 - **`boxectl`** reads the ConfigMap on each command, with the user's own credentials. If it cannot, it warns and shows the trust domain as unknown.
-
-### Credential Provider registry
-
-The `credentialProviders` key maps the host of a credential URI (`boxe-secret://<name>/<path>`) to the provider that serves it: a YAML list of `{name, address, spiffeId, rpcs}`, where `spiffeId` must be a component of `boxe-system` in the install's trust domain. `boxe-egress` reads it at start and refuses to start with an invalid one; the Egress Gateway calls only providers listed here. A URI naming no listed provider gets `403 credential_provider_unknown`.
-
-Every field, its validation and the request-time behaviour are in [Credential Providers](./credential-providers.md#registry).
-
-## Kubernetes Credential Provider grants
-
-The Kubernetes Credential Provider (`k8s.boxe.dev`) serves a Secret to a Sandbox only when the grant table lets the Sandbox's namespace read the Secret's namespace **and** the Secret carries the label `boxe.dev/credential: "true"`. The grant table is ConfigMap `boxe-system/boxe-credprovider-k8s-grants`, one key per Sandbox namespace whose value lists the namespaces it may read:
-
-```yaml
-data:
-  research: |
-    - research
-    - shared-keys
-```
-
-The install does not create it, so nothing is granted by default, not even a Sandbox's own namespace. The provider watches it and applies each change live; only cluster admins can edit it. Its parse rules, how to grant and revoke, and every refusal are in [Credential Providers](./credential-providers.md#the-grant-table).
 
 ## Component flags
 
@@ -135,7 +107,7 @@ A node that keeps `boxe.dev/not-enforcing` is not enforcing: read the logs of th
 
 | Key | Kind | Meaning | Set by | Who may set it | Read by |
 |---|---|---|---|---|---|
-| `boxe.dev/credential` | label, value `"true"`, on a Team Secret | Offers the Secret to the Kubernetes Credential Provider. Without it the provider refuses with `SECRET_NOT_ENABLED`, even in a granted namespace. | The Team. | Anyone who may update Secrets in that namespace. It is one of two locks: the grant table, which only cluster admins edit, is the other. | `boxe-credprovider-k8s`; `boxectl console` |
+| `boxe.dev/credential` | label, value `"true"`, on a Team Secret | Offers the Secret to the Kubernetes Credential Provider. Without it the provider refuses with `SECRET_NOT_ENABLED`, even in a granted namespace. | The Team. | Anyone who may update Secrets in that namespace. It is one of two locks: a CredentialGrant, which only cluster admins write, is the other. | `boxe-credprovider-k8s`; `boxectl console` |
 
 ### On boxe's own objects
 

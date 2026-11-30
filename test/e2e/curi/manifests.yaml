@@ -48,6 +48,13 @@ spec:
         replaceHeaders:
         - {header: x-caller, prefix: "Bearer ", sandboxJwt: {audiences: ["https://cu-jwt.example"], expirationSeconds: 600}}
         - {header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-curi-shared/cu-shared/key"}
+  # 5: a provider the test registers, re-pins and removes while it runs.
+  - http:
+      hosts: [cu-registered.boxe-e2e-curi.svc.cluster.local]
+      allowCleartextCredential: true
+      effects:
+        replaceHeaders:
+        - {header: x-api-key, credentialUri: "boxe-secret://e2e-registered.example.com/kv/cu/key"}
 ---
 apiVersion: agents.x-k8s.io/v1beta1
 kind: Sandbox
@@ -110,6 +117,11 @@ spec: {selector: {app: cu-origin}, ports: [{name: http, port: 80, targetPort: 80
 apiVersion: v1
 kind: Service
 metadata: {name: cu-unknown, namespace: boxe-e2e-curi}
+spec: {selector: {app: cu-origin}, ports: [{name: http, port: 80, targetPort: 8080}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: cu-registered, namespace: boxe-e2e-curi}
 spec: {selector: {app: cu-origin}, ports: [{name: http, port: 80, targetPort: 8080}]}
 ---
 apiVersion: v1
