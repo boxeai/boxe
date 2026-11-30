@@ -5,7 +5,7 @@ Who created a Sandbox, recorded at admission from the request's user and never c
 | Side | Who | What it does with this contract |
 |---|---|---|
 | Producer | kube-apiserver, by the admission policies in [`deploy/boxe/boxe-creator.yaml`](../../deploy/boxe/boxe-creator.yaml) | Writes the stamp on create and refuses every change |
-| Propagator | `boxe-controller` (P8.1, D105) | Copies a boxe Sandbox's stamp onto the claim it creates for it, as itself, in both of the claim's places |
+| Propagator | `boxe-controller` (P8.1, D105) | Copies a boxe Sandbox's stamp onto the claim it creates for it, as itself, in both of the claim's places. The template and warm pool it renders for the Sandbox carry no stamp (P8.4) |
 | Propagator | agent-sandbox controller | Copies a claim's stamp onto the adopted agent-sandbox Sandbox's pod template and pod, and a direct agent-sandbox Sandbox's onto its pod. boxe does not write these |
 | Consumer | `internal/ingresspolicy` (P4.1) | Matches `creator` against the stamp |
 | Consumer | `boxe-ingress` (P4.4, P4.5) | Reads the stamp of the target Sandbox's pod |
@@ -41,7 +41,7 @@ A Sandbox adopted by a claim has no stamp in its own `metadata.annotations`: the
 | `Sandbox` CREATE by anyone but `C` | Both stamps equal `R`, filled in or refused as for a claim | `boxe-creator-stamp-sandbox` (mutating), `boxe-creator-sandbox` |
 | `Sandbox` CREATE by `C` | No `metadata` stamp. A pod-template stamp is allowed (copied from a claim) | `boxe-creator-sandbox` |
 | `Sandbox` UPDATE | `metadata` stamp unchanged, for every user. Pod-template stamp unchanged once set; while absent, only `C` may add it | `boxe-creator-sandbox` |
-| `SandboxTemplate` CREATE, UPDATE | No stamp in `spec.podTemplate.metadata.annotations` | `boxe-creator-template` |
+| `SandboxTemplate` CREATE, UPDATE | No stamp in `spec.podTemplate.metadata.annotations`. This holds for the templates `boxe-controller` renders from a `SandboxClass` too: they carry no stamp, and the stamp still travels on the claim (P8.4, D120) | `boxe-creator-template` |
 | Pod CREATE with a stamp | Only by `C` | `boxe-creator-pod` |
 | Pod UPDATE | Stamp unchanged once set; while absent, only `C` may add it | `boxe-creator-pod` |
 

@@ -2,7 +2,7 @@
 # that lets the namespace use it (docs/get-started/quickstart.md). The
 # EgressPolicy that selects these Sandboxes is egress-policy.yaml.
 #
-#   kubectl --context kind-boxe apply -f examples/quickstart/
+#   kubectl --context kind-boxe apply -f examples/quickstart/sandbox.yaml -f examples/quickstart/egress-policy.yaml
 #   boxectl sandbox create demo --class quickstart -n quickstart -- sleep infinity
 apiVersion: v1
 kind: Namespace

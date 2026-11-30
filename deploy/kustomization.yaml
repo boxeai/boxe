@@ -41,6 +41,7 @@ resources:
 - boxe/boxe-node.yaml
 - boxe/boxe-creator.yaml
 - boxe/boxe-sandbox-pod.yaml
+- boxe/boxe-sandbox-class.yaml
 
 # Where the images come from. The manifests name the local kind build
 # (boxe/<name>:dev, loaded by make images, imagePullPolicy Never). For a

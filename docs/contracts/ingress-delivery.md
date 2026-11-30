@@ -69,7 +69,7 @@ In this order; the first failure decides. Step 1 is the handshake; the rest run 
 | 11 | The port is declared as a TCP `containerPort` of one of the pod's containers (`spec.containers[].ports`; init and ephemeral containers do not count) | `403`, `port_not_exposed` |
 | 12 | A TCP connection to the registration's pod IP and the port, from a socket with `SO_MARK` `0x0b0e`, opens within 10 seconds | `502`, `sandbox_unreachable` |
 
-Step 11 is a decision of P4.3 (see the [P4.3 finding](../findings/P4.3.md)): the pod template is written by whoever may create Sandboxes or SandboxTemplates, never by a claimer, so a claim cannot open a port. The gateway's own "unknown port" check (P4.4) uses the same function, `sandboxport.Exposes` (D26), so the two agree.
+Step 11 is a decision of P4.3 (see the [P4.3 finding](../findings/P4.3.md)): the pod template is written by whoever may create agent-sandbox Sandboxes or SandboxTemplates, never by a claimer, so a claim cannot open a port. For a boxe Sandbox, `boxe-controller` renders it from the `SandboxClass`, whose `ports` are the only ones declared; the boxe Sandbox's spec has no port field (P8.4, D115). The gateway's own "unknown port" check (P4.4) uses the same function, `sandboxport.Exposes` (D26), so the two agree.
 
 Only after step 12 does the node answer. A Sandbox whose registration goes, or changes its pod IP or identity, between the checks and the dial is refused with `sandbox_not_registered` and the new connection reset.
 

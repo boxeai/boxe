@@ -281,6 +281,7 @@ func TestClassRefusals(t *testing.T) {
 		reason string
 	}{
 		{"no class", map[string]any{"className": "coding"}, nil, v1alpha1.ReasonClassNotFound},
+		{"a Sandbox from before P8.4", map[string]any{"template": "coding"}, class(classSpec()), v1alpha1.ReasonClassNotFound},
 		{"runtime class not installed", map[string]any{"className": "coding"}, class(notInstalled), v1alpha1.ReasonClassNotAccepted},
 		{"image outside allowed", map[string]any{"className": "coding", "image": "docker.io/library/python:3"}, class(classSpec()), v1alpha1.ReasonImageNotAllowed},
 		{"memory above max", map[string]any{"className": "coding", "resources": map[string]any{"memory": "2Gi"}}, class(classSpec()), v1alpha1.ReasonResourcesNotAllowed},

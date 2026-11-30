@@ -1,6 +1,6 @@
 # Operator guide
 
-For whoever runs a boxe install: rotating its keys and CAs, reading its decision events and metrics, upgrading it, and the DNS it needs. Install first with [the install guide](install.md). Wire formats are in [`docs/contracts/`](contracts/README.md), which win over this guide on detail.
+For whoever runs a boxe install: rotating its keys and CAs, reading its decision events and metrics, upgrading it, writing the SandboxClasses Sandboxes are made from, and the DNS it needs. Install first with [the install guide](install.md). Wire formats are in [`docs/contracts/`](contracts/README.md), which win over this guide on detail.
 
 Commands assume `kubectl` is pointed at the cluster and run from a checkout of this repository. boxe's components run in namespace `boxe-system`.
 
@@ -122,7 +122,7 @@ The common reasons when something does not work:
 
 | Reason | Meaning | Look at |
 |---|---|---|
-| `no_egress_policy` | No Egress Policy selects the Sandbox | the template's labels and the policies' selectors (`boxectl sandbox get` warns) |
+| `no_egress_policy` | No Egress Policy selects the Sandbox | the class's labels (`boxe.dev/class` and its `labels`) and the policies' selectors (`boxectl sandbox get` and `boxectl sandbox classes` warn) |
 | `not_covered`, `name_not_covered` | No rule covers the host and port (request), or the name (DNS: NXDOMAIN) | add the host; mind the port and `http` versus `https` |
 | `route_not_matched`, `path_not_canonical` | The host is allowed, the method and path are not | the rule's `routes`; `boxectl explain` |
 | `policy_rejected` | Only rejected (conflicting) policies cover the host | the policies' `Accepted` condition and its message |
@@ -146,7 +146,7 @@ All on plain HTTP `/metrics`, labelled only by bounded values (never a host, pat
 | `boxe-node` (the node's address) | 9465 | `boxe_decisions_total` for `dns-relay` and `ingress-delivery`, the event counters, `boxe_ingress_delivery_open_streams`, `boxe_ingress_delivery_handshake_failures_total`, `boxe_node_api_stale` (D98), `boxe_node_policy_narrowings_total` and `boxe_node_tunnel_policy_resets_total{phase}` (D97) |
 | `boxe-ingress`, container `extproc` | 9091 | `boxe_decisions_total` for `ingress-gateway`, the event counters, `boxe_ingress_delivery_records_total{result}`, `boxe_ingress_delivery_log_lag_bytes`, `boxe_ingress_token_keys`, `boxe_ingress_token_key_fetch_errors_total` |
 | `boxe-ingress`, container `certs` | 9092 | `boxe_ingress_certs_mints_total`, `boxe_ingress_certs_cache_hits_total`, `boxe_ingress_certs_refusals_total{reason}`, `boxe_ingress_certs_live_leaves`, `boxe_ingress_certs_max_leaves` and `boxe_ingress_certs_new_name_rate` (the configured `--max-leaves` and `--new-name-rate`) |
-| `boxe-controller` | 9091 | `boxe_egress_policies{state,reason,mode}`, `boxe_egress_policy_crd_schema_outdated`, `boxe_egress_policy_schema_sentinel_invalid`, `boxe_egress_policy_status_writes_total{result}`, `boxe_egress_policy_status_syncs_total{result}`, `boxe_ingress_policies`, `boxe_ingress_policy_schema_sentinel_invalid`, `boxe_ingress_policy_status_writes_total`, `boxe_ingress_policy_status_syncs_total` |
+| `boxe-controller` | 9091 | `boxe_egress_policies{state,reason,mode}`, `boxe_egress_policy_crd_schema_outdated`, `boxe_egress_policy_schema_sentinel_invalid`, `boxe_egress_policy_status_writes_total{result}`, `boxe_egress_policy_status_syncs_total{result}`, `boxe_ingress_policies`, `boxe_ingress_policy_schema_sentinel_invalid`, `boxe_ingress_policy_status_writes_total`, `boxe_ingress_policy_status_syncs_total`, `boxe_sandbox_reconciles_total{result}` (the phase written: `Pending`, `Ready`, `Failed`, or `error`) |
 | `boxe-identity` | 9091 | `boxe_identity_token_ready{component="key_pool"\|"issuer_ca"}` |
 | Envoy, both gateways | 15021 | Envoy's own stats, at `/stats/prometheus` |
 
@@ -239,7 +239,7 @@ An upgrade applies the same three steps as the install, from the new tree: `kube
 
 ```sh
 kubectl apply --server-side -f deploy/crd/
-kubectl wait --for=condition=Established crd/egresspolicies.boxe.samueltorres.github.io crd/ingresspolicies.boxe.samueltorres.github.io --timeout=60s
+kubectl wait --for=condition=Established crd --all --timeout=60s
 kubectl apply -k deploy/
 ```
 
@@ -262,10 +262,166 @@ Other things to know when upgrading:
 
 - **Init Jobs.** A changed Job template cannot be applied over the old Job: delete the four init Jobs first (`kubectl -n boxe-system delete job boxe-podcert-init boxe-identity-init boxe-egress-init boxe-ingress-init`). They never overwrite an existing CA or key, so re-running them is safe.
 - **Restarts.** Most configuration is read at start. After applying, `kubectl -n boxe-system rollout restart` the Deployments and DaemonSet whose images or configuration changed, and wait for `rollout status`. boxe-egress keeps open tunnels across a policy change, not across a restart.
-- **The install settings** cannot change in an upgrade: the ConfigMap is immutable. Changing one means deleting and recreating `boxe-install`, restarting every component, and for the trust domain new CAs ([install guide](install.md#1-the-namespace-and-the-install-settings)). That has not been exercised. While it is missing, the `boxe-sandbox-pod` admission policy refuses every pod in the cluster (it reads the ConfigMap as its parameter and fails closed): replace it in one step, `kubectl create --dry-run=client -f deploy/boxe/namespace.yaml -l app.kubernetes.io/part-of=boxe -o yaml | kubectl replace --force -f -` (the selector picks the ConfigMap out of the file, so the namespace is not replaced). An upgrade from before P5.10 must add `sandboxRuntimeClasses` this way before the new boxe-node and boxe-identity can start. The kubelet keeps an immutable ConfigMap cached while any pod on its node references it, so a rolled pod can start with the old copy and fail with `couldn't find key sandboxRuntimeClasses`: restart the kubelets, which drops the cache and leaves running pods alone (`make deploy` and `make gate` do it on kind). Deleting the pods is not enough: their controllers replace them before the old ones are gone, so the cache is never dropped (found again by P5.9). An upgrade from before P5.9 must add `credentialProviders` the same way.
+- **The install settings** cannot change in an upgrade: the ConfigMap is immutable. Changing one means deleting and recreating `boxe-install`, restarting every component, and for the trust domain new CAs ([install guide](install.md#1-the-namespace-and-the-install-settings)). That has not been exercised. While it is missing, the `boxe-sandbox-pod` admission policy refuses every pod in the cluster (it reads the ConfigMap as its parameter and fails closed): replace it in one step, `kubectl create --dry-run=client -f deploy/boxe/namespace.yaml -l app.kubernetes.io/part-of=boxe -o yaml | kubectl replace --force -f -` (the selector picks the ConfigMap out of the file, so the namespace is not replaced). An upgrade from before P5.10 must add `sandboxRuntimeClasses` this way before the new boxe-node and boxe-identity can start. The kubelet keeps an immutable ConfigMap cached while any pod on its node references it, so a rolled pod can start with the old copy and fail with `couldn't find key sandboxRuntimeClasses`: restart the kubelets, which drops the cache and leaves running pods alone (`make deploy` and `make gate` do it on kind). Deleting the pods is not enough: their controllers replace them before the old ones are gone, so the cache is never dropped (found again by P5.9). An upgrade from before P5.9 must add `credentialProviders` the same way, and one from before P8.4 `sandboxInitImage` (boxe-controller does not start without it; `make deploy` and `make gate` replace the ConfigMap when the keys differ).
 - **Credentials since P5.9 (ADR 0006).** The API changed in place (schema revision 6, D95): every policy's `credential` must be rewritten as `effects` with credential URIs ([policy cookbook](policy-cookbook.md)). An install upgraded from an earlier build also needs a [grant](#granting-a-namespace) for each namespace that used credentials: the old rule (a Sandbox reads its own namespace's labelled Secrets) is gone, and until the grant exists those requests are refused with 403 `credential_refused`, `NAMESPACE_NOT_GRANTED`. `boxe-install` gains the key `credentialProviders`, which `boxe-egress` requires: replace the ConfigMap as above (`make deploy` and `make gate` do it when the keys differ). `boxe-credprovider-aws` lost its ClusterRole (static AWS keys moved to `boxe-credprovider-k8s`, D93); `kubectl apply` does not delete it, so delete `clusterrole,clusterrolebinding boxe-credprovider-aws` (`make deploy` and `make gate` do).
-- **agent-sandbox upgrades** must keep propagating a claim's creator stamp to the Sandbox's pod (D3); `TestCreatorStamp`'s propagation check is the test to re-run.
+- **SandboxClasses since P8.4 (D119).** The boxe Sandbox's spec changed in place: `spec.template` is gone, and `spec.className` is required. boxe-controller cannot render a Sandbox stored before P8.4 (it names no class), so delete those Sandboxes and create them again from a class; their claims go with them. Before that, write the classes, grant `use` on them ([Sandbox classes](#sandbox-classes)), and apply `deploy/` (it now includes `deploy/boxe/boxe-sandbox-class.yaml`). boxe-controller gains create and delete on SandboxTemplates and SandboxWarmPools, read on SandboxClasses and patch on their status, and boxe-node gains get on RuntimeClasses, all in the manifests. Users no longer need to read templates or pools.
+- **agent-sandbox upgrades** must keep propagating a claim's creator stamp to the Sandbox's pod (D3), and copying a template's labels, `boxe.dev/class` included, onto the pod; `TestCreatorStamp`'s propagation check is the test to re-run.
 - **Running Sandboxes** keep the trust bundle and certificates they have; Sandboxes do not need recreating for a boxe upgrade unless the MITM root changed.
+
+## Sandbox classes
+
+Every Sandbox is made from a SandboxClass (`sandboxclasses.boxe.samueltorres.github.io`, shortName `boxclass`): a cluster-scoped, typed description of one kind of microVM that only platform admins write (D112, [Q188](decisions/Q188-sandbox-api-ruling.md)). A Sandbox names its class in `spec.className` and may choose, inside the class's bounds, an image, a command, arguments, added environment variables and a size. Everything else comes from the class: the RuntimeClass, the labels and so the policies, the ports, the security level and the placement. boxe-controller renders the class and the Sandbox's choices into the pod (`internal/sandboxrender`); no class field reaches a rule that protects the node.
+
+The install ships no class, so no Sandbox can be made until you write one. The examples are in [`examples/classes/`](../examples/classes/): `agent.yaml` (a small agent at level `NonRoot`), `docker.yaml` (Docker in the Guest at level `Privileged`), `locked.yaml` (`python-locked`, locked down on purpose), `grants.yaml`, `sandboxes.yaml` and `agent-egress-policy.yaml`.
+
+### Writing a class
+
+```yaml
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: agent}              # a DNS label of at most 63 characters: it becomes a label value
+spec:
+  runtimeClassName: kata-qemu        # required; one of boxe-install's sandboxRuntimeClasses
+  image:
+    default: boxe/sandbox-base:dev   # required; always allowed
+    allowed: ["*"]                   # optional; absent: the default only
+  resources:
+    default: {cpu: "1", memory: 1Gi} # required; requests equal limits, and Kata sizes the VM from them
+    max: {cpu: "4", memory: 8Gi}     # optional; absent: a Sandbox may ask for the default or less
+  env: [{name: BOXE_DOCKER, value: "off"}]
+  ports: [8080]
+  labels: {boxe.dev/profile: coding-agent}
+```
+
+Every field is shaped so that leaving it out allows less (ADR 0008):
+
+| Field | What it does | When absent |
+|---|---|---|
+| `runtimeClassName` | The RuntimeClass of every Sandbox of the class. It must be in `sandboxRuntimeClasses`, or the class is not accepted | Required |
+| `image.default`, `image.allowed` | The default image, and the others a Sandbox may name: exactly `["*"]` for any image, otherwise each entry an exact repository (no tag or digest: any tag or digest of it) or a prefix ending in `/`. Compared as literal strings: `python` does not allow `docker.io/library/python`, and `ghcr.io/acme` would not end in `/`, so it allows only that repository | Only the default runs |
+| `resources.default`, `resources.max` | The size of every Sandbox, and the most one may ask for. Each `max` value must be at least the default | The maximum is the default |
+| `labels` | Up to 8 pod labels for policies to select, each key under `boxe.dev/`. `boxe.dev/class` and `boxe.dev/sandbox` are refused: boxe sets them | Only `boxe.dev/class` and `boxe.dev/sandbox` |
+| `ports` | The TCP ports the pod declares. Ingress delivers only to a declared port (D26), and a Sandbox cannot add one | No port can be reached |
+| `env` | Literal variables set in container `main`. A Sandbox cannot override one (D115), and none may be a trust variable boxe sets (`SSL_CERT_FILE`, `CURL_CA_BUNDLE` and the rest) | Nothing added |
+| `disk` | One emptyDir of `size` at `mountPath`, not under `/etc/boxe`, `/proc`, `/sys` or `/dev` | No volume |
+| `security` | The level, below | Level `NonRoot` |
+| `readyCommand` | Container `main`'s exec readiness probe (every 5 s, up to 60 failures) | No probe |
+| `placement.nodeSelector`, `placement.tolerations` | Narrow where the Sandboxes run, on top of boxe's own `boxe.dev/sandbox-node: "true"` selector and toleration. The selector may not set `boxe.dev/sandbox-node`; each toleration must name a key (no wildcard) and none may be `boxe.dev/not-enforcing` | boxe's own only |
+
+There is no pod template, no annotation, no volume other than `disk`, no `imagePullSecrets` and no GPU. Image pulls use the nodes' credentials, also under `allowed: ["*"]` (provisional, open point 9).
+
+boxe fixes the rest of the pod whatever the class says: no service account token, no host namespaces or `hostPath`, exec-only probes, no pod annotations (so no `io.katacontainers.*` setting), no service links, one container `main`, `networkPolicyManagement: Unmanaged`, and the init container `trust`. That container runs the install's `sandboxInitImage` as UID 1000 and joins the two ClusterTrustBundles into `/etc/boxe/trust/ca-bundle.pem`, which every trust variable in `main` names. The `boxe-sandbox-pod` admission policy checks the rendered pod again, independently ([contract](contracts/sandbox-pod-admission.md)).
+
+boxe-controller reports on each class in its `Accepted` condition: `True` (reason `Accepted`) when it would make Sandboxes of it, `False` (reason `Invalid`) with every problem in the message otherwise, such as a RuntimeClass not in `sandboxRuntimeClasses`:
+
+```sh
+kubectl get sandboxclasses.boxe.samueltorres.github.io
+kubectl get sandboxclasses.boxe.samueltorres.github.io agent -o jsonpath='{.status.conditions[?(@.type=="Accepted")].message}{"\n"}'
+```
+
+The condition only reports: boxe-controller checks the class again each time it renders a Sandbox, and refuses one that does not pass (`ClassNotAccepted`).
+
+### Granting use
+
+A cluster-scoped class would otherwise be open to every namespace. Creating a Sandbox of class `x` in namespace `n` needs the verb `use` on `sandboxclasses`, resource name `x`, in `n` (D113). The admission policy `boxe-sandbox-class-use` asks the API server's authorizer at create, as the requesting user with their live groups, and refuses the Sandbox otherwise. No grant, no Sandbox; nobody is exempt, and `system:masters` passes only because RBAC allows it everything. Keeping the grant is provisional (open point 2).
+
+A Role and RoleBinding in the Team's namespace grant it (`examples/classes/grants.yaml`):
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: sandbox-classes, namespace: agents}
+rules:
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [sandboxclasses]
+  resourceNames: [agent, docker]
+  verbs: [use]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: sandbox-classes, namespace: agents}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sandbox-classes}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: team-agents}]
+```
+
+A ClusterRoleBinding to a ClusterRole with such a rule grants the classes in every namespace; a rule with no `resourceNames` grants every class. `use` is separate from creating Sandboxes (`create` on `sandboxes.boxe.samueltorres.github.io`), which the Team's own Role grants (`examples/getting-started/team.yaml`). Users need no rights on SandboxTemplates, SandboxWarmPools or SandboxClaims.
+
+Every authenticated user may read every class (ClusterRole `boxe-sandboxclass-reader`, bound to `system:authenticated`): a class holds no secret, and reading one grants nothing. `boxectl sandbox classes -n <namespace>` lists the classes the user may use there, with what each gives and the policies that would select its Sandboxes.
+
+### Security levels
+
+`security.level` decides what agent code may do to its own Guest, never to the node (D123). The admin chooses it; a Sandbox cannot set or change it.
+
+| Level | For | Container `main` |
+|---|---|---|
+| `NonRoot` (also when `security` is absent) | A small agent with nothing extra | UID and GID 1000 (pod `fsGroup` 1000), `runAsNonRoot`, `allowPrivilegeEscalation: false`, every capability dropped, seccomp `RuntimeDefault` |
+| `Root` | Agents that install packages or need a few capabilities | UID 0, the runtime's default capabilities plus `security.addCapabilities`, seccomp `RuntimeDefault`, not privileged |
+| `Privileged` | Docker and other nested containers | `privileged: true`, UID 0, seccomp `Unconfined`: every capability and the Guest's own devices |
+
+- **`addCapabilities` only adds,** and only at `Root`: names without `CAP_`, `ALL` refused. There is no drop list; a class that wants fewer capabilities uses `NonRoot` (provisional, open point 5).
+- **`NonRoot` is UID 1000, fixed** (provisional, open point 6). An image whose `USER` is root still starts, as UID 1000. The base image's `boxe-guest-init` then skips the system trust store, the Docker disk and dockerd; the trust variables still point every tool at the bundle.
+- **Docker** needs `Privileged`, `disk` (boxe-guest-init loop-mounts an ext4 image from it at `/var/lib/docker`, because overlayfs cannot sit on virtio-fs), about 2Gi of memory, and an image built on `images/sandbox-base` (`examples/classes/docker.yaml`). Docker at `Root` with added capabilities is untested.
+
+### The Privileged level and `privileged_without_host_devices`
+
+Under Kata, a privileged container is root over the Guest only while the CRI runtime's handler sets `privileged_without_host_devices = true`; without it the runtime hands the node's devices to the VM. kata-deploy sets it (docs/findings/P0.2.md). boxe-node checks it before it registers any privileged Sandbox pod, whether a class rendered it or a hand-written template did (provisional, open point 4):
+
+- It reads the pod's RuntimeClass for its handler, then asks the CRI runtime for its verbose Status. containerd reports its effective configuration there, drop-in files merged, and boxe-node reads `containerd.runtimes.<handler>.privileged_without_host_devices`.
+- **Fail closed.** A runtime that does not report the key (CRI-O, an older containerd), a missing handler, an error, or `false` leave the pod unregistered: the standing drop applies, and it gets no Tunnel and no certificate, as a runc pod would. The Sandbox stays `Pending`.
+- The answer is cached for one minute per RuntimeClass, so a fixed runtime configuration is seen within a minute.
+
+Each refusal is logged once per pod, at error level, with reason `privileged_host_devices` and the cause in `err`:
+
+```sh
+for p in $(kubectl -n boxe-system get pods -l app.kubernetes.io/name=boxe-node -o name); do
+  kubectl -n boxe-system logs "$p"
+done | grep privileged_host_devices
+```
+
+To check a node's setting by hand, run `crictl info` on it and read `config.containerd.runtimes.<handler>.privileged_without_host_devices`; the handler is `kubectl get runtimeclass <name> -o jsonpath='{.handler}'`.
+
+### The `boxe.dev/class` label
+
+boxe-controller sets `boxe.dev/class: <class name>` on every pod it renders, beside the class's `labels`, so a policy can select a class's Sandboxes with no label an admin wrote ([policy cookbook](policy-cookbook.md)). `labels` remains for grouping several classes under one policy.
+
+The admission policy `boxe-class-label` (D117) keeps the label honest: only boxe-controller may set it on a SandboxTemplate, and only agent-sandbox's controller (`system:serviceaccount:agent-sandbox-system:agent-sandbox-controller`) on an agent-sandbox Sandbox or a pod, where it copies the template's labels. Anyone else adding or changing it is refused; an update that leaves it as it was is not checked. If you install agent-sandbox under another namespace or service account, change the policy to match, or agent-sandbox cannot create class-made pods.
+
+### What a Sandbox is made of, and when the class changes
+
+For each Sandbox, boxe-controller creates, in the Sandbox's namespace and owned by it, a SandboxTemplate and a SandboxWarmPool both named `boxe-<Sandbox UID>`, then a SandboxClaim of the Sandbox's own name that names the pool (D120). The pool has no replicas: agent-sandbox creates the Sandbox's pod cold, in a few seconds with the image cached. Deleting the Sandbox deletes all three. boxe never adopts a template, pool or claim it did not create for this Sandbox's UID.
+
+The class is read once, when the backend objects are first rendered (D116), and the Sandbox's `status.class` records its name, UID and generation. A later change to the class, or its deletion, does not touch a running Sandbox; an admin who wants Sandboxes to follow a tightened class deletes them. If someone deletes a Sandbox's template, it is rendered again from the class as it then is, and the Sandbox fails if it no longer fits.
+
+### Troubleshooting a Sandbox
+
+A user without the `use` grant gets nothing to troubleshoot: `boxe-sandbox-class-use` refuses the create (`you may not use SandboxClass <x> in namespace <n>`), and no Sandbox is stored. A stored Sandbox that gets no backend objects, or whose claim is not its own, is phase `Failed` with condition `Claimed` `False`, and the reason says why. `boxectl sandbox create` checks the class's bounds before it writes the Sandbox, and stops with the reason when boxe-controller reports one, so a user of boxectl rarely meets these in a status. To read it:
+
+```sh
+kubectl -n <namespace> get sandboxes.boxe.samueltorres.github.io <name> -o jsonpath='{.status.conditions[?(@.type=="Claimed")].reason}: {.status.conditions[?(@.type=="Claimed")].message}{"\n"}'
+```
+
+| Reason | Meaning | What to do |
+|---|---|---|
+| `ClassNotFound` | No class of that name | Fix `className`, or write the class |
+| `ClassNotAccepted` | The class fails boxe-controller's checks, such as a RuntimeClass not in `sandboxRuntimeClasses`, or the install's `sandboxInitImage` is invalid | The class's `Accepted` message |
+| `ImageNotAllowed` | The image is neither the default nor allowed by `image.allowed` | Another image, or widen the class |
+| `ResourcesNotAllowed` | A size above the class's `max` (or its default, when it sets no max), or not above zero | A smaller size, or raise `max` |
+| `EnvNotAllowed` | The Sandbox sets a variable the class or boxe sets; env only adds names (provisional, open point 8) | Drop the variable, or change the class |
+| `BackendNotOwned` | A SandboxTemplate or SandboxWarmPool named `boxe-<Sandbox UID>` exists and is not this Sandbox's | Delete it, or the Sandbox |
+| `BackendRefused` | The API server refused the template or pool (admission, RBAC, agent-sandbox's CRDs missing); the message is its answer | boxe-controller's RBAC, `boxe-class-label`, agent-sandbox's install |
+| `ClaimNotOwned` | A SandboxClaim of the same name exists and is not this Sandbox's | Delete one of them, or use another name |
+| `CreatorMismatch` | The claim this Sandbox controls does not carry its creator stamp in both places | Delete the Sandbox and create it again; check the creator-stamp policies |
+| `ClaimRefused` | The API server refused the claim; the message is its answer | `boxe-creator-claim`, boxe-controller's RBAC |
+| `NoCreator` | The Sandbox has no `boxe.dev/creator` stamp | Were the creator-stamp policies installed when it was created? |
+| `SandboxUnreadable` | boxe-controller cannot read the Sandbox | boxe-controller's RBAC and log |
+
+A Sandbox that stays `Pending` with `Claimed` `True` was rendered and claimed: look at the pod (`boxectl sandbox get`), at admission (`boxe-sandbox-pod` refusals show on the agent-sandbox Sandbox), and, for a `Privileged` class, at boxe-node's `privileged_host_devices` log above.
+
+### Warm starts and the escape hatch
+
+Class-made Sandboxes start cold. Warm pools return with a namespaced `SandboxPool` kind (D121, not built); until then cold start is provisional (open point 1).
+
+An admin who needs warm starts, or a pod no class can describe, keeps the escape hatch outside boxe's API: a hand-written agent-sandbox SandboxTemplate, a SandboxWarmPool, and SandboxClaims written directly ([`examples/sandbox-base/sandbox-template.yaml`](../examples/sandbox-base/sandbox-template.yaml)). Such pods are still policed by `boxe-sandbox-pod` and by boxe-node's checks, including the privileged one, and `boxectl sandbox get`, `list`, `shell` and `exec` still read direct claims. Whoever writes that template chooses its labels, and so its policies, so give Teams no write access to SandboxTemplates; claim create is opt-in.
 
 ## Granting a namespace
 
@@ -324,4 +480,4 @@ The cluster's DNS must answer for the ingress domain, for Guests calling other S
 - **Piped stdin into a Kata exec loses output.** With non-TTY stdin, an exec into a Kata pod loses all output after the first command once stdin ends; `kubectl exec -i` and `boxectl sandbox exec -i` behave the same, interactive TTY shells (`boxectl sandbox shell`) do not (docs/findings/P5.5.md). Pass scripts as arguments (`exec <name> -- sh -c '...'`) instead of piping them.
 - **Cross-Sandbox request forgery.** The ingress domain is one browser site, so a page served by one Sandbox can make a browser send a request with another Sandbox's session cookie to it (`SameSite=Lax` limits it to top-level navigations). Until the domain is on the public suffix list (phase 6), it is a residual risk (architecture section 11).
 - **boxe-node is privileged and trusted with every Sandbox on its node**, and holds their certificates (one hour) in memory. Deleting it leaves its nftables rules enforcing; `nft delete table inet boxe` on the node removes them.
-- **Template authors are trusted** to choose policies: whoever can write a SandboxTemplate or a Sandbox in a namespace can select any policy in it. Give users `SandboxClaim` create only. They no longer decide the VM, the service account token or the probes: the `boxe-sandbox-pod` admission policy refuses a Sandbox pod off `sandboxRuntimeClasses`, with a token, with a non-exec probe or hook, in a host namespace or with a hostPath ([contract](contracts/sandbox-pod-admission.md), P5.10).
+- **Class authors are trusted** to choose policies: a class's labels decide which policies select its Sandboxes, so only platform admins write classes. A Sandbox's creator chooses only a class the `use` grant allows, and within it an image, command, env and size; nothing that selects a policy. Whoever can write a SandboxTemplate or an agent-sandbox Sandbox in a namespace (the escape hatch) can still choose labels other than `boxe.dev/class` and `boxe.dev/sandbox`, and so any policy in it: keep that to admins. Neither decides the VM, the service account token or the probes: the `boxe-sandbox-pod` admission policy refuses a Sandbox pod off `sandboxRuntimeClasses`, with a token, with a non-exec probe or hook, in a host namespace or with a hostPath ([contract](contracts/sandbox-pod-admission.md), P5.10).

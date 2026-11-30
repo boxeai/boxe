@@ -17,7 +17,8 @@ Status: boxe is under implementation. This path is exercised on kind (`make depl
 | Kubernetes 1.37 with `certificates.k8s.io/v1` PodCertificateRequest and ClusterTrustBundle (and its projection) | Every component's identity is a PodCertificate; trust bundles are projected ClusterTrustBundles (architecture section 3) | Feature gates and `certificates.k8s.io/v1beta1` are on in `deploy/kind/cluster.yaml` |
 | `admissionregistration.k8s.io/v1` MutatingAdmissionPolicy and ValidatingAdmissionPolicy | The creator stamp and boxe-node's limits are admission policies in the API server (`deploy/boxe/boxe-creator.yaml`, `deploy/boxe/boxe-node.yaml`) | GA in 1.37 |
 | A Kata RuntimeClass | Sandboxes are microVMs. The examples use `kata-qemu` (docs/findings/P0.2.md) | `hack/kata-up.sh` (kata-deploy 4.4.0, `deploy/kata/values.yaml`) |
-| agent-sandbox core and extensions | Sandbox lifecycle, templates, claims, warm pools | `hack/agent-sandbox-up.sh` applies `deploy/agent-sandbox/sandbox-with-extensions.yaml` (controller v1.0.12) |
+| For SandboxClasses at level `Privileged`: containerd, with `privileged_without_host_devices = true` on the Kata runtime handler | A privileged container under Kata sees only the Guest's devices only while that is set; boxe-node registers no privileged Sandbox pod on a node whose CRI runtime does not report it ([operator guide](operator-guide.md#the-privileged-level-and-privileged_without_host_devices)) | kata-deploy sets it (docs/findings/P0.2.md) |
+| agent-sandbox core and extensions | The backend of every Sandbox: boxe-controller renders a SandboxTemplate and an empty SandboxWarmPool per Sandbox and creates a SandboxClaim, which agent-sandbox turns into a pod | `hack/agent-sandbox-up.sh` applies `deploy/agent-sandbox/sandbox-with-extensions.yaml` (controller v1.0.12) |
 | Dedicated sandbox nodes, labelled `boxe.dev/sandbox-node=true`, joining with the taints `boxe.dev/sandbox-node=true:NoSchedule` and `boxe.dev/not-enforcing:NoSchedule` | boxe-node runs only there and removes `not-enforcing` once its rule set is enforcing, so no Sandbox lands on a node before its standing drop exists (architecture section 4) | `deploy/kind/cluster.yaml` (JoinConfiguration) and `hack/kind-up.sh` |
 | A node for the gateways and controllers, separate from sandbox nodes | The manifests pin every Deployment and Job to `kubernetes.io/hostname: boxe-control-plane` | The kind control-plane node; elsewhere change it with an overlay ([below](#images-and-placement)) |
 | A CNI that gives each pod a veth whose host end is in the node's root network namespace | Enforcement is on that host end (ADR 0001) | kind's default CNI |
@@ -27,7 +28,7 @@ System pods that run on sandbox nodes must be in a namespace boxe-node exempts. 
 
 ## 1. The namespace and the install settings
 
-The install's settings are five values in one immutable ConfigMap, `boxe-system/boxe-install`, in [`deploy/boxe/namespace.yaml`](../deploy/boxe/namespace.yaml):
+The install's settings are six values in one immutable ConfigMap, `boxe-system/boxe-install`, in [`deploy/boxe/namespace.yaml`](../deploy/boxe/namespace.yaml):
 
 ```yaml
 data:
@@ -35,6 +36,7 @@ data:
   ingressDomain: sandboxes.internal    # Sandboxes are https://<port>-<sandbox>.<namespace>.<ingressDomain>/
   ingressAudience: boxe-ingress        # audience of the Sandbox Tokens boxe-egress attaches for boxe-ingress
   sandboxRuntimeClasses: kata-qemu     # the RuntimeClasses a Sandbox pod may run under, comma-separated
+  sandboxInitImage: boxe/sandbox-base:dev  # the trust init container of every Sandbox pod boxe-controller renders
   credentialProviders: |               # the Credential Provider registry (D90): URI host -> address, SPIFFE ID, RPCs
     - {name: k8s.boxe.dev, address: boxe-credprovider-k8s.boxe-system.svc:9443,
        spiffeId: spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-k8s, rpcs: [FetchSecret, FetchAWSCredentials]}
@@ -49,6 +51,7 @@ These are the values to choose before installing. Every component reads them as 
 - **Trust domain.** If you choose anything other than `boxe.local`, also change the three literal SPIFFE IDs in the Envoy configurations, which cannot read environment variables: `deploy/boxe/boxe-egress.yaml` (one, `.../sa/boxe-egress`) and `deploy/boxe/boxe-ingress.yaml` (two, `.../sa/boxe-node` and `.../sa/boxe-ingress`). `go test ./internal/installsettings/ -run TestEnvoyTrustDomain` fails until they agree. Find them with `grep -n 'spiffe://' deploy/boxe/boxe-egress.yaml deploy/boxe/boxe-ingress.yaml | grep matcher`.
 - **Ingress domain.** It must be a domain you control the DNS of ([DNS](#dns-for-the-ingress-domain)). Policies name hostnames under it (`*.research.sandboxes.internal` in the examples). `boxectl test` and `boxectl lint` decide with the default `sandboxes.internal` and have no flag for another domain, so example policies for another domain cannot be tested offline yet.
 - **Audience.** Policies with a `sandboxToken` credential must name exactly this audience.
+- **Sandbox init image.** The image of container `trust`, which boxe-controller renders into every Sandbox pod made from a SandboxClass. It joins the two projected trust bundles into `/etc/boxe/trust/ca-bundle.pem`, as UID 1000 with a read-only root filesystem, so any image with `sh`, `cat` and `cp` will do; the default is boxe's base image (`make sandbox-base-image` on kind). Required: boxe-controller does not start without it (P8.4). It is a key here, not a flag, so that it has one source (provisional, open point 10 of [Q188](decisions/Q188-sandbox-api-ruling.md)).
 - **Sandbox RuntimeClasses.** The Kata RuntimeClasses Sandboxes may use, comma-separated with no spaces (`kata-qemu` on kind; your Cloud Hypervisor class on EKS). The admission policy `boxe-sandbox-pod` reads this ConfigMap as its parameter and refuses any Sandbox pod on another RuntimeClass, with a service account token, with a non-exec probe or hook, in a host namespace or with a hostPath volume ([contract](contracts/sandbox-pod-admission.md)); boxe-node and boxe-identity refuse to register or certify one on another RuntimeClass. While this ConfigMap does not exist the policy refuses **every** pod in the cluster, so recreate it at once when you replace it (`kubectl create --dry-run=client -f deploy/boxe/namespace.yaml -l app.kubernetes.io/part-of=boxe -o yaml | kubectl replace --force -f -` deletes and creates it, and only it: `replace` has no selector, so the ConfigMap is picked out first, and a bare `replace --force` of the file would delete the namespace), and delete the `boxe-sandbox-pod` binding before you delete the ConfigMap for good. After replacing it, a kubelet that still runs a pod referencing the old ConfigMap keeps the old copy cached and hands it to new pods on that node (`couldn't find key sandboxRuntimeClasses`): delete, rather than roll, the pods that read it, or restart the kubelets.
 
 Then:
@@ -61,10 +64,10 @@ kubectl apply -f deploy/boxe/namespace.yaml
 
 ```sh
 kubectl apply --server-side -f deploy/crd/
-kubectl wait --for=condition=Established crd/egresspolicies.boxe.samueltorres.github.io crd/ingresspolicies.boxe.samueltorres.github.io --timeout=60s
+kubectl wait --for=condition=Established crd --all --timeout=60s
 ```
 
-Only ever apply the CRDs of the tree whose components you install, or a newer one, never an older one ([why](operator-guide.md#upgrades)).
+The CRDs are `egresspolicies`, `ingresspolicies`, `sandboxes` and `sandboxclasses`, all in `boxe.samueltorres.github.io`. Only ever apply the CRDs of the tree whose components you install, or a newer one, never an older one ([why](operator-guide.md#upgrades)).
 
 ## 3. The components
 
@@ -72,9 +75,9 @@ Only ever apply the CRDs of the tree whose components you install, or a newer on
 kubectl apply -k deploy/
 ```
 
-[`deploy/kustomization.yaml`](../deploy/kustomization.yaml) applies, in this order: the EgressPolicy and IngressPolicy schema sentinels (`boxe-system/boxe-schema-sentinel`), then boxe-podcert, boxe-identity, boxe-controller, the two Credential Providers, boxe-egress, boxe-ingress, boxe-node and the creator-stamp admission policies. Each component's init Job creates its CA or key Secret once and never touches an existing one; the Deployments wait for it. Until the EgressPolicy sentinel is listed intact, boxe-egress denies all egress, so a different order only delays egress. Never delete the sentinels.
+[`deploy/kustomization.yaml`](../deploy/kustomization.yaml) applies, in this order: the EgressPolicy and IngressPolicy schema sentinels (`boxe-system/boxe-schema-sentinel`), then boxe-podcert, boxe-identity, boxe-controller, the two Credential Providers, boxe-egress, boxe-ingress, boxe-node, the creator-stamp admission policies, `boxe-sandbox-pod` and [`deploy/boxe/boxe-sandbox-class.yaml`](../deploy/boxe/boxe-sandbox-class.yaml), which holds the admission policy `boxe-sandbox-class-use` (a Sandbox of a class needs the verb `use` on it, D113), the guard `boxe-class-label` on the selection label `boxe.dev/class` (D117), and ClusterRole `boxe-sandboxclass-reader`, bound to `system:authenticated`, so every user may read the classes. Without it, nothing checks `use` and anyone who may create a Sandbox may use every class. Each component's init Job creates its CA or key Secret once and never touches an existing one; the Deployments wait for it. Until the EgressPolicy sentinel is listed intact, boxe-egress denies all egress, so a different order only delays egress. Never delete the sentinels.
 
-`make deploy` runs the same three steps against `kind-boxe` from the plain files.
+`make deploy` runs the same steps against `kind-boxe` from the plain files (`kubectl apply -f deploy/boxe/`).
 
 ### Images and placement
 
@@ -90,7 +93,7 @@ kubectl apply -k my-overlay/
 - **Public roots for Guests.** Sandboxes trust one bundle: Mozilla's roots plus the boxe MITM root. Publish the roots with `BOXE_CONTEXT=<context> hack/public-roots.sh` (ClusterTrustBundle `boxe.dev:public-roots:mozilla`, from a pinned curl.se extract). The MITM root's bundle, `boxe.dev:egress-mitm:primary`, is published by Job `boxe-egress-init`.
 - **People at the Ingress Gateway** are off by default. To let people log in through the organisation's OIDC issuer, add the `--oidc-*` flags to `boxe-ingress-extproc run` in an overlay ([the contract's People section](contracts/ingress-gateway.md#people) lists them; register `https://login.<ingress-domain>/callback` at the issuer).
 - **AWS.** `boxe-credprovider-aws` calls `--sts-endpoint=https://sts.amazonaws.com`. AWS can verify Sandbox Tokens only once the issuer's discovery document and JWKS are at a public HTTPS URL, which is phase 6 work; until then the AWS path works only against the in-cluster simulator (`docs/findings/P3.G-simulator.md`).
-- **Sandbox templates** are Team objects: see [the getting-started guide](getting-started.md) and `examples/sandbox-base/sandbox-template.yaml`.
+- **SandboxClasses** are cluster-scoped, admin-only objects; there is none by default, so no Sandbox can be made until you write one and grant its `use` to the Team namespaces: see [the operator guide](operator-guide.md#sandbox-classes) and `examples/classes/`.
 
 ## Check the install
 

@@ -2,7 +2,7 @@
 
 # boxe
 
-Run untrusted agent workloads in microVMs on Kubernetes. The workload gets real root and can run Docker or any agent harness; everything it sends out is authenticated, policed and credentialed from outside the VM, and real credentials never enter it.
+Run untrusted agent workloads in microVMs on Kubernetes. The workload can get real root and run Docker or any agent harness, as its admin-written SandboxClass allows; everything it sends out is authenticated, policed and credentialed from outside the VM, and real credentials never enter it.
 
 Status: design only. Nothing is built yet.
 

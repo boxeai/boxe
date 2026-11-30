@@ -92,6 +92,8 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P8.1 | The boxe `Sandbox` and its reconciler (ADR 0008, D100, D105, D106) | P5.5 | done (`docs/decisions/P8.1.md`, D107–D111; TestBoxeSandbox and TestSandboxCLI on kind, with the API server audit log from `hack/audit-up.sh`; full gate 2026-11-29: every suite passed except TestFailureModes, whose two failures are not P8.1's: the known P5.2 fail-open finding (held passthrough outlives its policy) and a timing flake in the D67 flood, which passed alone on rerun); merged with P5.9 on 2026-11-29 after unit tests, lint and policy tests only: the combined `make gate` was stopped before its e2e suites and must run next. P8.1's own gate passed every suite but TestFailureModes (P5.2's known passthrough finding, fixed by P5.11, and a D67 flood flake that passed alone) |
 | P8.2 | Per-Sandbox selection label `boxe.dev/sandbox` (D102) | P5.10 | todo |
 | P8.3 | `CredentialProvider` and `CredentialGrant` CRDs (D103, D104) | P5.9 | todo |
+| P8.4 | `SandboxClass` and the typed boxe Sandbox (D112–D123) | P8.1 | built; e2e and gate pending (`docs/decisions/P8.4.md`) |
+| P8.5 | `SandboxPool` for warm starts (D121) | P8.4 | todo |
 
 ## Layout the packages assume
 

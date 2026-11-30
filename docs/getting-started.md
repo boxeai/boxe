@@ -17,7 +17,7 @@ Steps 1 to 4 are for a platform admin or team lead: they set up a Team and say w
 
 ## 1. A Team namespace
 
-A Team is a namespace; policies and Secrets belong to it. [`examples/getting-started/team.yaml`](../examples/getting-started/team.yaml) creates namespace `research` and a Role `sandbox-user` with what `boxectl sandbox` needs (boxe Sandboxes, read access to templates, pods, events and policies, and `pods/exec`; no rights on SandboxClaims, which `boxe-controller` makes), and nothing that would let a member choose labels or read Secrets:
+A Team is a namespace; policies and Secrets belong to it. [`examples/getting-started/team.yaml`](../examples/getting-started/team.yaml) creates namespace `research` and a Role `sandbox-user` with what `boxectl sandbox` needs (boxe Sandboxes, read access to pods, events and policies, and `pods/exec`; no rights on SandboxClaims, which `boxe-controller` makes), and nothing that would let a member choose labels or read Secrets. Which SandboxClasses the namespace may use is a separate grant, in step 4:
 
 ```sh
 kubectl apply -f examples/getting-started/team.yaml
@@ -57,27 +57,27 @@ kubectl -n research get egresspolicy model-api
 
 The last command shows `Accepted` `True` within a few seconds (boxe-controller writes it). The [policy cookbook](policy-cookbook.md) has more policies like this one.
 
-## 4. A template and a warm pool
+## 4. A SandboxClass, and the grant to use it
 
-Policies select Sandboxes by labels, and the labels come from the template, never from the person claiming. [`examples/getting-started/model-agent.yaml`](../examples/getting-started/model-agent.yaml) is a SandboxTemplate `model-agent` on the boxe base image, with label `boxe.dev/profile: model-agent`, the trust bundle for the gateway's TLS interception, and `ANTHROPIC_API_KEY=placeholder-not-a-key` in the environment. It also creates a SandboxWarmPool with one warm VM, so claims bind quickly:
+Policies select Sandboxes by labels, and the labels come from the Sandbox's SandboxClass, never from the person creating it. A class is cluster-scoped and only a platform admin writes it; boxe renders the pod from it (Kata, no service account token, the trust bundle for the gateway's TLS interception and the variables that name it). [`examples/getting-started/model-agent.yaml`](../examples/getting-started/model-agent.yaml) is a SandboxClass `model-agent` on the boxe base image, with label `boxe.dev/profile: model-agent` (which `model-api` selects) and `ANTHROPIC_API_KEY=placeholder-not-a-key` in the environment. Its security level is the default, `NonRoot`: the Guest's processes run as UID 1000 with no capabilities. The file also grants the verb `use` on the class in `research` (D113); without it nobody can make a Sandbox of it there:
 
 ```sh
 kubectl apply -f examples/getting-started/model-agent.yaml
-kubectl -n research get sandboxwarmpool model-agent
+kubectl get sandboxclasses.boxe.samueltorres.github.io model-agent
 ```
 
-Wait until the pool reports one ready Sandbox. The first start pulls the image and boots a VM, which can take a minute or two.
+The class shows `Accepted` `True` within a few seconds (`boxe-controller` writes it). A class whose RuntimeClass is not one of the install's `sandboxRuntimeClasses`, or that is otherwise invalid, shows `False` with the reason, and makes no Sandbox.
 
 ## 5. Create a Sandbox
 
 From here on, as a Team member:
 
 ```sh
-boxectl sandbox templates -n research
-boxectl sandbox create agent-1 --template model-agent -n research
+boxectl sandbox classes -n research
+boxectl sandbox create agent-1 --class model-agent -n research
 ```
 
-`create` writes a boxe Sandbox (`sandboxes.boxe.samueltorres.github.io`) as you (its creator stamp names you); `boxe-controller` makes its SandboxClaim, and `create` waits until boxe has wired the Sandbox: bound to a VM and its Sandbox Certificate issued. Then it prints the Sandbox's SPIFFE ID (`spiffe://<trust-domain>/ns/research/sandbox/agent-1`), the policies that select it with their `Accepted` condition, and any warnings. `create` has no flag for labels or policies: those come from the template.
+`classes` lists the classes you may use in `research`, with the policies each would get. `create` writes a boxe Sandbox (`sandboxes.boxe.samueltorres.github.io`) of class `model-agent` as you (its creator stamp names you); `boxe-controller` renders the class into the Sandbox's pod and makes its SandboxClaim, and `create` waits until boxe has wired the Sandbox: bound to a VM and its Sandbox Certificate issued. Then it prints the Sandbox's SPIFFE ID (`spiffe://<trust-domain>/ns/research/sandbox/agent-1`), the policies that select it with their `Accepted` condition, and any warnings. The Sandbox starts cold: the first start pulls the image and boots a VM, which can take a minute or two; later ones take a few seconds. `create` has no flag for labels, ports, security or policies: those come from the class. It may choose an image, env, a size and the command, inside the class's bounds ([`boxectl`](boxectl.md#sandbox)).
 
 ```sh
 boxectl sandbox get agent-1 -n research
@@ -91,7 +91,7 @@ prints the same summary again. A warning there (no Egress Policy selects the San
 boxectl sandbox shell agent-1 -n research
 ```
 
-opens a shell in the Guest. Inside, with real root in a microVM:
+opens a shell in the Guest. Inside, as UID 1000 in a microVM (the class's level is `NonRoot`):
 
 ```sh
 echo "$ANTHROPIC_API_KEY"
@@ -144,7 +144,7 @@ Delete the Sandbox when you are done:
 boxectl sandbox delete agent-1 -n research
 ```
 
-The warm pool starts a fresh VM for the next claim; nothing of `agent-1` is reused. To remove everything from this guide: `kubectl delete -f examples/getting-started/model-agent.yaml -f examples/policies/model-api.yaml`, then `kubectl delete -f examples/getting-started/team.yaml` (which deletes the namespace and the Secret), and remove the grant: `kubectl -n boxe-system patch configmap boxe-credprovider-k8s-grants --type merge -p '{"data":{"research":null}}'`.
+Its claim and its backend objects go with it; nothing of `agent-1` is reused. To remove everything from this guide: `kubectl delete -f examples/getting-started/model-agent.yaml -f examples/policies/model-api.yaml`, then `kubectl delete -f examples/getting-started/team.yaml` (which deletes the namespace and the Secret), and remove the grant: `kubectl -n boxe-system patch configmap boxe-credprovider-k8s-grants --type merge -p '{"data":{"research":null}}'`.
 
 ## Where next
 

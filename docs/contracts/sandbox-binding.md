@@ -18,7 +18,7 @@ All three must compute the same result from the same objects. The algorithm belo
 | Pod | `v1` `Pod` | `metadata.namespace`, `.name`, `.uid`, `.labels`, `.annotations`, `.ownerReferences`, `.deletionTimestamp`; `spec.nodeName`; `status.phase`, `status.podIP` |
 | Sandbox | `agents.x-k8s.io/v1beta1` `Sandbox` | `metadata.namespace`, `.name`, `.uid`, `.ownerReferences` |
 
-`SandboxClaim` and `SandboxWarmPool` objects (`extensions.agents.x-k8s.io/v1beta1`) are not read: their names and UIDs come from the Sandbox's owner references. `SandboxTemplate` is not read. In this contract "Sandbox" is the agent-sandbox Sandbox. Since P8.1 the agent-sandbox resources are named only in `internal/sandboxbinding` (`SandboxGVR`, `ClaimGVR`, `TemplateGVR`, `WarmPoolGVR`); every other package reaches them through it, and only the boxe Sandbox reconciler writes them (ADR 0008, D100).
+`SandboxClaim` and `SandboxWarmPool` objects (`extensions.agents.x-k8s.io/v1beta1`) are not read: their names and UIDs come from the Sandbox's owner references. `SandboxTemplate` is not read. In this contract "Sandbox" is the agent-sandbox Sandbox. Since P8.1 the agent-sandbox resources are named only in `internal/sandboxbinding` (`SandboxGVR`, `ClaimGVR`, `TemplateGVR`, `WarmPoolGVR`); every other package reaches them through it, and only the boxe Sandbox reconciler writes them (ADR 0008, D100). Since P8.4 `internal/sandboxrender` also names `SandboxTemplate` and `SandboxWarmPool`, which the reconciler renders for each boxe Sandbox (D120); this contract reads neither.
 
 The agent-sandbox keys this contract relies on:
 
@@ -82,7 +82,7 @@ For every state, also:
 
 ### Selection labels
 
-Egress Policies select on `selectionLabels` only. Template authors set `boxe.dev/*` pod labels; claims can add pod labels only in agent-sandbox's allowlisted domain (`sandbox.users.io` by default) and are refused for anything else (P0.3), so a claimer cannot choose a policy. Labels on the Sandbox object and on the claim are not used. A `sandboxSelector` that names any other key therefore never matches; P1.3 should reject such selectors at validation.
+Egress Policies select on `selectionLabels` only. For a boxe Sandbox the `boxe.dev/*` pod labels come from its `SandboxClass`, through the template `boxe-controller` renders: the class's `labels` plus `boxe.dev/class: <class name>`, which boxe sets and the `boxe-class-label` admission policy keeps boxe's (D114, D117). A hand-written template's author sets them directly, but may not set `boxe.dev/class`. Claims can add pod labels only in agent-sandbox's allowlisted domain (`sandbox.users.io` by default) and are refused for anything else (P0.3), so a claimer cannot choose a policy. Labels on the boxe Sandbox, the agent-sandbox Sandbox object and the claim are not used; a boxe Sandbox's spec has no field that reaches the pod's labels (D115). A `sandboxSelector` that names any other key therefore never matches; P1.3 should reject such selectors at validation.
 
 ### Identity across the Sandbox's life
 

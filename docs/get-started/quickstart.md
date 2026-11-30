@@ -6,7 +6,7 @@ description: Bring up boxe on a local kind cluster, create a Sandbox, and watch 
 
 # Quickstart
 
-This brings up boxe on a kind cluster inside a Lima VM, creates a Sandbox from a template, and makes requests from inside the Guest: one the EgressPolicy allows, and some it denies.
+This brings up boxe on a kind cluster inside a Lima VM, creates a Sandbox from a SandboxClass, and makes requests from inside the Guest: one the EgressPolicy allows, and some it denies.
 
 > [!NOTE]
 > The local setup targets macOS on Apple silicon. Kata needs `/dev/kvm`, so kind runs inside a Lima VM with nested virtualisation, and Sandboxes use the RuntimeClass `kata-qemu`. [Finding P0.2](../findings/P0.2.md) explains why.
@@ -39,6 +39,7 @@ Sandbox nodes carry the label `boxe.dev/sandbox-node=true`, the taint of the sam
 
 ```shell
 make images            # build each component and load it into kind
+make sandbox-base-image  # the Guest base image; also every Sandbox pod's trust init container
 hack/public-roots.sh   # publish the public roots Guests trust
 make deploy            # CRDs, then every component, into boxe-system
 ```
@@ -59,12 +60,12 @@ go build -o bin/boxectl ./cmd/boxectl
 
 ## 3. Check the policy offline
 
-The quickstart's EgressPolicy, [`examples/quickstart/egress-policy.yaml`](../../examples/quickstart/egress-policy.yaml), lets Sandboxes labelled `boxe.dev/profile: quickstart` make `GET` and `HEAD` requests to `example.com`, and passes `www.example.org` through without inspecting it:
+The quickstart's EgressPolicy, [`examples/quickstart/egress-policy.yaml`](../../examples/quickstart/egress-policy.yaml), lets every Sandbox of class `quickstart` (label `boxe.dev/class: quickstart`, which boxe sets from the class's name) make `GET` and `HEAD` requests to `example.com`, and passes `www.example.org` through without inspecting it:
 
 ```yaml
 spec:
   sandboxSelector:
-    matchLabels: {boxe.dev/profile: quickstart}
+    matchLabels: {boxe.dev/class: quickstart}
   rules:
   - https:
       hosts: [example.com]
@@ -79,7 +80,7 @@ spec:
 
 ```shell
 bin/boxectl explain -f examples/quickstart/egress-policy.yaml -n quickstart \
-  -l boxe.dev/profile=quickstart POST https://example.com/
+  -l boxe.dev/class=quickstart POST https://example.com/
 ```
 
 ```text
@@ -96,21 +97,22 @@ bin/boxectl test examples/quickstart/egress-policy.tests.yaml
 
 ## 4. Create a Sandbox
 
-Apply the Team namespace, the SandboxTemplate and its warm pool ([`sandbox.yaml`](../../examples/quickstart/sandbox.yaml)) together with the policy:
+Apply the Team namespace, the SandboxClass `quickstart` and the grant to use it ([`sandbox.yaml`](../../examples/quickstart/sandbox.yaml)), then the policy:
 
 ```shell
-kubectl --context kind-boxe apply -f examples/quickstart/
+kubectl --context kind-boxe apply -f examples/quickstart/sandbox.yaml -f examples/quickstart/egress-policy.yaml
+kubectl --context kind-boxe get sandboxclasses.boxe.samueltorres.github.io quickstart
 ```
 
-The template sets the label the policy selects on, runs the Guest under `kata-qemu` with a memory limit (Kata sizes the VM from it), and mounts the Egress Gateway's MITM root at `/trust/mitm.pem`, so `curl` trusts the intercepted leg.
+A SandboxClass is a platform admin's object, cluster-scoped. It names the RuntimeClass (`kata-qemu`), the image (`curlimages/curl`) and the size; Kata sizes the VM from the memory limit. boxe renders the rest of the pod itself: no service account token, UID 1000 with no capabilities (the default security level, `NonRoot`), and the Egress Gateway's MITM root joined with the public roots at `/etc/boxe/trust/ca-bundle.pem`, which `CURL_CA_BUNDLE` and the other trust variables name, so `curl` trusts the intercepted leg with no flag. Every pod of the class gets the label `boxe.dev/class: quickstart`. The class shows `Accepted` `True` once `boxe-controller` has checked it. The Role and RoleBinding grant the verb `use` on the class in `quickstart`; without them nobody can make a Sandbox of it there.
 
-Claim a Sandbox from it, as yourself:
+Create a Sandbox of the class, as yourself. The arguments after `--` replace the image's command, so the Guest stays up:
 
 ```shell
-bin/boxectl sandbox create demo --template curl -n quickstart --context kind-boxe
+bin/boxectl sandbox create demo --class quickstart -n quickstart --context kind-boxe -- sleep infinity
 ```
 
-`create` waits until boxe has wired the Sandbox and prints its summary: its identity, the policies that select it and whether each was accepted. `bin/boxectl sandbox get demo -n quickstart --context kind-boxe` prints it again.
+`create` waits until boxe has wired the Sandbox and prints its summary: its class, its identity, the policies that select it and whether each was accepted. `bin/boxectl sandbox get demo -n quickstart --context kind-boxe` prints it again, and `bin/boxectl sandbox classes -n quickstart --context kind-boxe` lists the classes you may use there.
 
 ## 5. Make requests from the Guest
 
@@ -118,7 +120,7 @@ An allowed request, intercepted by the gateway:
 
 ```shell
 bin/boxectl sandbox exec demo -n quickstart --context kind-boxe -- \
-  curl -sS --cacert /trust/mitm.pem -o /dev/null -w '%{http_code}\n' https://example.com/
+  curl -sS -o /dev/null -w '%{http_code}\n' https://example.com/
 ```
 
 `200`. The certificate the Guest saw was minted by the Egress Gateway for `example.com`.
@@ -127,7 +129,7 @@ A method the rule's routes do not allow:
 
 ```shell
 bin/boxectl sandbox exec demo -n quickstart --context kind-boxe -- \
-  curl -sS --cacert /trust/mitm.pem -X POST -o /dev/null -w '%{http_code}\n' https://example.com/
+  curl -sS -X POST -o /dev/null -w '%{http_code}\n' https://example.com/
 ```
 
 `403`. The gateway answered; the request never left the cluster.
@@ -139,7 +141,7 @@ bin/boxectl sandbox exec demo -n quickstart --context kind-boxe -- \
   curl -sS -m 10 https://www.google.com/
 ```
 
-It fails: the DNS relay answers `NXDOMAIN` for a name no rule covers, and a connection by IP address is closed at the gateway. Root in the Guest changes none of this. There is no route out of the VM except the Tunnel.
+It fails: the DNS relay answers `NXDOMAIN` for a name no rule covers, and a connection by IP address is closed at the gateway. Root in the Guest would change none of this. There is no route out of the VM except the Tunnel.
 
 ## 6. See the decisions
 
@@ -155,7 +157,7 @@ The [decision event contract](../contracts/decision-event.md) describes each fie
 
 ```shell
 bin/boxectl sandbox delete demo -n quickstart --context kind-boxe
-kubectl --context kind-boxe delete namespace quickstart
+kubectl --context kind-boxe delete -f examples/quickstart/sandbox.yaml   # the namespace, the class and the grant
 make cluster-down   # delete the kind cluster
 make vm-down        # stop the Lima VM
 ```
@@ -163,5 +165,5 @@ make vm-down        # stop the Lima VM
 ## Next
 
 - [Write an EgressPolicy](../guides/egress-policy.md): routes, credentials and tests.
-- [`examples/sandbox-base`](../../examples/sandbox-base/sandbox-template.yaml): a full base image with Docker in the Guest and every common trust variable set.
+- [`examples/classes`](../../examples/classes/): SandboxClasses for a small agent, Docker in the Guest (level `Privileged`) and a locked-down class, with their grants and policies.
 - [Architecture](../architecture.md): what each component does and why.

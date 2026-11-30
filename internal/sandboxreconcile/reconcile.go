@@ -293,6 +293,11 @@ func notOwned(kind, name, ns string) *failure {
 
 // readClass reads the SandboxClass live.
 func (r *Reconciler) readClass(ctx context.Context, name string) (*v1alpha1.SandboxClass, *failure, error) {
+	if name == "" {
+		// A Sandbox stored before P8.4 (spec.template, no className).
+		return nil, &failure{v1alpha1.ReasonClassNotFound,
+			"the Sandbox names no SandboxClass (made before P8.4?): delete it and create it again from a class"}, nil
+	}
 	u, err := r.Dynamic.Resource(ClassGVR).Get(ctx, name, metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err):

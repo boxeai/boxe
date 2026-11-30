@@ -6,8 +6,8 @@ What every Sandbox pod must be, and who refuses one that is not. The threat tabl
 |---|---|
 | Producer | The ValidatingAdmissionPolicy `boxe-sandbox-pod` and its binding, in kube-apiserver ([`deploy/boxe/boxe-sandbox-pod.yaml`](../../deploy/boxe/boxe-sandbox-pod.yaml)) |
 | Parameter | ConfigMap `boxe-system/boxe-install`, key `sandboxRuntimeClasses` ([install settings](../install.md#1-the-namespace-and-the-install-settings), `internal/installsettings`) |
-| Second layer | `boxe-node` (registration) and `boxe-identity` (Sandbox Certificates) check the RuntimeClass again, from the same key (`internal/sandboxpod`) |
-| Tests | `internal/sandboxpod` (the policy in an envtest kube-apiserver, and every Sandbox template under `examples/`, `hack/`, `test/e2e/`), `TestSandboxPodAdmission` on kind, `TestThreatMatrix` red modes `kata` and `token` |
+| Second layer | `boxe-node` (registration) and `boxe-identity` (Sandbox Certificates) check the RuntimeClass again, from the same key (`internal/sandboxpod`). `boxe-node` also checks a privileged pod's runtime (P8.4) |
+| Tests | `internal/sandboxpod` (the policy in an envtest kube-apiserver, every Sandbox template under `examples/`, `hack/`, `test/e2e/`, and the pod `boxe-controller` renders for each `SandboxClass` there), `TestSandboxPodAdmission` on kind, `TestThreatMatrix` red modes `kata` and `token` |
 
 ## Which pods
 
@@ -17,7 +17,7 @@ The policy applies to a pod on `CREATE`, and on `UPDATE` when the update makes i
 - a label whose key starts with `agents.x-k8s.io/` (`sandbox-name-hash`, `claim-uid`, `warm-pool-sandbox`, and any later one);
 - an annotation whose key starts with `agents.x-k8s.io/` (`claim-name`), or annotation `boxe.dev/creator`.
 
-agent-sandbox creates every Sandbox's pod (Direct Sandbox, warm pool from a `SandboxTemplate`, adopted by a `SandboxClaim`) with a Sandbox controller owner reference and the `sandbox-name-hash` label, so all are covered. A pod created by hand with any of those markers, to pass for a Sandbox's pod, is held to the same rules. `boxe.dev/*` labels alone do not count: components and their clients carry them (`boxe.dev/credential-client` on `boxe-egress`), and without the Sandbox owner reference a pod is `NotSandbox` to [the binding](sandbox-binding.md), with no identity and no egress.
+agent-sandbox creates every Sandbox's pod (Direct Sandbox, warm pool from a `SandboxTemplate`, adopted by a `SandboxClaim`, and a boxe Sandbox's, from the template `boxe-controller` renders) with a Sandbox controller owner reference and the `sandbox-name-hash` label, so all are covered. A pod created by hand with any of those markers, to pass for a Sandbox's pod, is held to the same rules. `boxe.dev/*` labels alone do not count: components and their clients carry them (`boxe.dev/credential-client` on `boxe-egress`), and without the Sandbox owner reference a pod is `NotSandbox` to [the binding](sandbox-binding.md), with no identity and no egress.
 
 The fields checked cannot change on an existing pod, so an update of a pod that already claimed to be a Sandbox's is not checked; a pod admitted before the policy existed can still be updated (finalizers removed).
 
@@ -38,7 +38,7 @@ Each refusal is `Forbidden` and names the policy, `ValidatingAdmissionPolicy 'bo
 
 agent-sandbox (v1.0.12) reports the refusal on the Sandbox as condition `Ready=False`, reason `ReconcilerError`, with message `Error seen: pods "<name>" is forbidden: ValidatingAdmissionPolicy 'boxe-sandbox-pod' …`, and the Sandbox gets no pod.
 
-Not checked, on purpose: `privileged` (granted inside the VM only, [section 9](../architecture.md#9-running-anything-in-the-guest)); `hostPort` (it opens a node port into the pod, which boxe-node's rules on the pod's interface still decide); ephemeral containers (they cannot have probes or hooks).
+Not checked, on purpose: `privileged` (granted inside the VM only, [section 9](../architecture.md#9-running-anything-in-the-guest); `boxe-node` checks the runtime instead, below); `hostPort` (it opens a node port into the pod, which boxe-node's rules on the pod's interface still decide); ephemeral containers (they cannot have probes or hooks).
 
 ## The parameter
 
@@ -54,4 +54,19 @@ For a pod that admission did not police (the binding deleted or bypassed, or the
 - `boxe-node` does not register a `Claimed` or `Direct` Sandbox pod whose RuntimeClass is not in the set: no rules, no Tunnel, no DNS relay, no certificate request; the standing drop applies. It logs `Sandbox pod not registered: RuntimeClass not allowed` with `reason=runtime_class_not_allowed`, once per pod ([node listeners](node-listeners.md)).
 - `boxe-identity` refuses `MintSandboxCertificate` for such a pod with `PERMISSION_DENIED`, `RUNTIME_CLASS_NOT_ALLOWED` (check 12 of the [identity service](identity-service.md#checks-in-order)).
 
+A privileged Sandbox pod (any container, init or ephemeral one with `privileged: true`) is a confined Guest only while the Kata runtime sets `privileged_without_host_devices = true` (D123). `boxe-node` does not register a `Claimed` or `Direct` Sandbox pod that is privileged unless the CRI runtime's verbose status reports `containerd.runtimes.<handler>.privileged_without_host_devices = true` for the handler of the pod's RuntimeClass (`internal/runtimecheck`, cached for a minute). Any other answer (a runtime that does not report it, an unknown handler, `false`, an error) leaves it unregistered, logged `Sandbox pod not registered: privileged, and its runtime is not known to set privileged_without_host_devices` with `reason=privileged_host_devices`, once per pod. `boxe-identity` does not repeat this check (*provisional*, P8.4).
+
 The other rules (token, probes, host namespaces) have no second layer in boxe: the confinement rows already hold without them (a mounted token cannot reach the API server; the kubelet's probes are dropped), as `TestThreatMatrix`'s `token` red mode shows.
+
+## Pods rendered from a SandboxClass (P8.4)
+
+`boxe-controller` renders the pod of every boxe Sandbox from its `SandboxClass` (`internal/sandboxrender`). The renderer sets every rule above by construction: the class's RuntimeClass, which must be one of `sandboxRuntimeClasses`; `automountServiceAccountToken: false` and no token or pod-certificate volume; exec-only probes (the class's `readyCommand`); no host namespaces and no hostPath. It also sets no pod annotations, boxe's node selector and toleration, and no wildcard or `boxe.dev/not-enforcing` toleration. No security level reaches a rule this policy checks. The policy does not trust the renderer and checks its output like any other pod, so a renderer bug is refused here.
+
+Two more policies, in [`deploy/boxe/boxe-sandbox-class.yaml`](../../deploy/boxe/boxe-sandbox-class.yaml), guard the class path. Neither takes a parameter.
+
+| Policy | Matches | Rule |
+|---|---|---|
+| `boxe-sandbox-class-use` (D113) | CREATE of a boxe `Sandbox` | The requesting user may `use` `sandboxclasses`, resource name `spec.className`, in the Sandbox's namespace, asked of the authorizer with live groups. Refused with `you may not use SandboxClass <class> in namespace <ns>: …` |
+| `boxe-class-label` (D117) | CREATE and UPDATE of `SandboxTemplate`, agent-sandbox `Sandbox` and pods | Adding or changing label `boxe.dev/class` (on the pod template, or a pod's own labels) only by `boxe-controller` on a `SandboxTemplate`, and only by agent-sandbox's controller on an agent-sandbox Sandbox or a pod. An update that leaves it as it was is not checked |
+
+Both are `failurePolicy: Fail`. `TestSandboxClassUse` and `TestClassLabelGuard` (`internal/sandboxreconcile`) run them in an envtest kube-apiserver; the first shows that a namespaced RoleBinding satisfies the `use` check.
