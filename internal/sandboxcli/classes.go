@@ -2,6 +2,7 @@ package sandboxcli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -245,8 +246,8 @@ func (c *Clients) ListClasses(ctx context.Context, ns string) (Classes, error) {
 	if ok, err := c.can(ctx, authorizationv1.ResourceAttributes{Namespace: ns, Verb: "create", Group: BoxeSandboxGVR.Group, Resource: BoxeSandboxGVR.Resource}); err == nil {
 		out.CanCreate = &ok
 	}
-	egress, egressErr := listTyped[v1alpha1.EgressPolicy](ctx, c, egressGVR, ns)
-	ingressPols, ingressErr := listTyped[v1alpha1.IngressPolicy](ctx, c, ingressGVR, ns)
+	egress, egressBad, egressErr := c.listEgress(ctx, ns)
+	ingressPols, ingressBad, ingressErr := c.listIngress(ctx, ns)
 	if egressErr != nil {
 		out.Warnings = append(out.Warnings, fmt.Sprintf(warnEgressUnreadable, ns, egressErr))
 	}
@@ -274,7 +275,7 @@ func (c *Clients) ListClasses(ctx context.Context, ns string) (Classes, error) {
 				s.Warnings = append(s.Warnings, err.Error())
 			}
 			for _, p := range sel {
-				ps := egressStatus(p)
+				ps := egressStatus(p, egressBad[policy.PolicyRef{Namespace: p.Namespace, Name: p.Name}])
 				s.EgressPolicies = append(s.EgressPolicies, ps)
 				if ps.Accepted == string(metav1.ConditionFalse) {
 					s.Warnings = append(s.Warnings, fmt.Sprintf(warnEgressNotAccepted, p.Name, reasonText(ps)))
@@ -287,7 +288,7 @@ func (c *Clients) ListClasses(ctx context.Context, ns string) (Classes, error) {
 		if ingressErr == nil {
 			sel, invalid := ingresspolicy.Select(ingressPols, ns, s.Labels)
 			for i, p := range sel {
-				ps := ingressStatus(p, invalid[i])
+				ps := ingressStatus(p, errors.Join(ingressBad[ingresspolicy.PolicyRef{Namespace: p.Namespace, Name: p.Name}], invalid[i]))
 				s.IngressPolicies = append(s.IngressPolicies, ps)
 				if ps.Accepted != string(metav1.ConditionTrue) {
 					s.Warnings = append(s.Warnings, fmt.Sprintf(warnIngressNotAccept, p.Name, reasonText(ps)))

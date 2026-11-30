@@ -6,10 +6,10 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/samueltorres/boxe/internal/policy"
 )
 
 // The CRD skew guard (docs/architecture.md section 5, decision D25). An API server holding
@@ -47,22 +47,9 @@ func checkSchemaRevision(crd *metav1.ObjectMeta) error {
 	return nil
 }
 
-// decodePolicy turns a watched EgressPolicy into the typed object. Fields this
-// build does not know (from a newer CRD) are problems that reject the policy
-// as Invalid; the fields it does know still name the hosts it keeps denying.
+// decodePolicy is policy.Decode, the decoder every component shares
+// (Q218): fields this build does not know (from a newer CRD, or misspelled)
+// reject the policy as Invalid.
 func decodePolicy(u *unstructured.Unstructured) (*v1alpha1.EgressPolicy, []string) {
-	p := &v1alpha1.EgressPolicy{}
-	err := runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(u.Object, p, true)
-	if err == nil {
-		return p, nil
-	}
-	problems := []string{"fields this gateway does not know: " + err.Error()}
-	p = &v1alpha1.EgressPolicy{}
-	if err2 := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, p); err2 != nil {
-		// Not even the known fields decode: keep only the name, which
-		// rejects the policy (it has no rules).
-		p = &v1alpha1.EgressPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: u.GetNamespace(), Name: u.GetName()}}
-		problems = append(problems, "undecodable: "+err2.Error())
-	}
-	return p, problems
+	return policy.Decode(u)
 }

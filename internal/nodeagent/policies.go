@@ -8,8 +8,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
 	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/samueltorres/boxe/internal/policyschema"
 )
 
 // ErrPolicyUnknown: the EgressPolicy cache cannot be trusted (not synced
@@ -18,12 +20,21 @@ import (
 var ErrPolicyUnknown = errors.New("egress policies unknown")
 
 // PolicyCache computes Sandboxes' effective policies from an EgressPolicy
-// informer cache, for the DNS relay. It memoizes each compiled policy until
-// the next change to any EgressPolicy, so a policy edit is reflected from
-// the first query after the informer delivers it. Safe for concurrent use.
+// informer cache, for the DNS relay and D97's comparison. It memoizes each
+// compiled policy until the next change to any EgressPolicy, so a policy
+// edit is reflected from the first query after the informer delivers it.
+// Safe for concurrent use.
+//
+// The policies are decoded as the Egress Gateway decodes them (Q218):
+// strictly, with policy.Decode, so a policy holding a field this build does
+// not know (a misspelling the API server keeps since D82) is rejected as
+// Invalid here as there. It allows nothing, so the relay answers none of
+// its hosts and it adds no allowing slot, and the hosts it names stay
+// denied for every Sandbox its selector, as decoded, selects. The schema
+// sentinel is dropped, as by the gateway.
 type PolicyCache struct {
-	// List returns the cached EgressPolicies in a namespace.
-	List func(namespace string) ([]*v1alpha1.EgressPolicy, error)
+	// List returns the cached EgressPolicies in a namespace, as served.
+	List func(namespace string) ([]*unstructured.Unstructured, error)
 	Log  *slog.Logger
 	// Install is the install the policies are compiled for (P4.6): the
 	// DNS relay must answer an ingress hostname exactly when the Egress
@@ -112,9 +123,21 @@ func (c *PolicyCache) Policy(namespace string, labels map[string]string) (*polic
 	if p, ok := c.memo[key]; ok {
 		return p, nil
 	}
-	all, err := c.List(namespace)
+	objs, err := c.List(namespace)
 	if err != nil {
 		return nil, errors.Join(ErrPolicyUnknown, err)
+	}
+	served := make([]*unstructured.Unstructured, 0, len(objs))
+	for _, u := range objs {
+		if !policyschema.IsSentinel(u.GetNamespace(), u.GetName()) {
+			served = append(served, u)
+		}
+	}
+	all, invalid := policy.DecodeAll(served)
+	if c.Log != nil {
+		for ref, problems := range invalid {
+			c.Log.Warn("EgressPolicy rejected: it holds what this build cannot decode", "namespace", ref.Namespace, "name", ref.Name, "problems", problems)
+		}
 	}
 	selected, errs := policy.Select(all, namespace, labels)
 	for _, e := range errs {
@@ -122,7 +145,7 @@ func (c *PolicyCache) Policy(namespace string, labels map[string]string) (*polic
 			c.Log.Warn("EgressPolicy selects nothing", "err", e)
 		}
 	}
-	p := policy.CompileInstall(c.Install.OrDefault(), selected, nil)
+	p := policy.CompileInstall(c.Install.OrDefault(), selected, invalid)
 	if c.memo == nil {
 		c.memo = map[string]*policy.Policy{}
 	}

@@ -3,6 +3,7 @@ package console
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -49,25 +50,41 @@ func acceptedOf(conds []metav1.Condition, generation, observed int64) PolicyStat
 }
 
 // egressPolicies are the cluster's EgressPolicies in ns ("" all), without
-// the schema sentinel, which is never a policy.
-func (a *API) egressPolicies(ns string) []*v1alpha1.EgressPolicy {
+// the schema sentinel, which is never a policy, and the problems of each
+// the Egress Gateway rejects as Invalid for a field this build does not
+// know (Q218).
+func (a *API) egressPolicies(ns string) ([]*v1alpha1.EgressPolicy, map[policy.PolicyRef][]string) {
 	var out []*v1alpha1.EgressPolicy
-	for _, p := range a.Cache.EgressPolicies(ns) {
+	all, invalid := a.Cache.EgressPolicies(ns)
+	for _, p := range all {
 		if !policyschema.Egress.IsSentinel(p.Namespace, p.Name) {
 			out = append(out, p)
 		}
 	}
-	return out
+	return out, invalid
 }
 
-func (a *API) ingressPolicies(ns string) []*v1alpha1.IngressPolicy {
+func (a *API) ingressPolicies(ns string) ([]*v1alpha1.IngressPolicy, map[ingresspolicy.PolicyRef]error) {
 	var out []*v1alpha1.IngressPolicy
-	for _, p := range a.Cache.IngressPolicies(ns) {
+	all, invalid := a.Cache.IngressPolicies(ns)
+	for _, p := range all {
 		if !policyschema.Ingress.IsSentinel(p.Namespace, p.Name) {
 			out = append(out, p)
 		}
 	}
-	return out
+	return out, invalid
+}
+
+// undecodable shows a policy the gateway refuses for a field this build
+// does not know (Q218) as Invalid, computed, unless its status already says
+// it is not accepted: a status not yet written, or written True by an older
+// boxe-controller, would present it as open (as boxectl, P5.6).
+func undecodable(st PolicyStatus, problem string) PolicyStatus {
+	if problem == "" || st.Accepted == string(metav1.ConditionFalse) {
+		return st
+	}
+	st.Accepted, st.Reason, st.Message, st.Source = string(metav1.ConditionFalse), v1alpha1.ReasonInvalid, problem, "computed"
+	return st
 }
 
 // runningLabels are the selection labels of each running Sandbox pod, by
@@ -95,8 +112,8 @@ type egressItem struct {
 	Selects int                    `json:"selects"`
 }
 
-func (a *API) egressItem(p *v1alpha1.EgressPolicy, labels map[string][]map[string]string) egressItem {
-	st := acceptedOf(p.Status.Conditions, p.Generation, p.Status.ObservedGeneration)
+func (a *API) egressItem(p *v1alpha1.EgressPolicy, problems []string, labels map[string][]map[string]string) egressItem {
+	st := undecodable(acceptedOf(p.Status.Conditions, p.Generation, p.Status.ObservedGeneration), strings.Join(problems, "; "))
 	st.Name, st.Mode = p.Namespace+"/"+p.Name, string(p.Spec.EnforcementMode)
 	if st.Mode == "" {
 		st.Mode = string(v1alpha1.EnforcementModeEnforce)
@@ -114,7 +131,7 @@ func (a *API) egressItem(p *v1alpha1.EgressPolicy, labels map[string][]map[strin
 func (a *API) listEgress(w http.ResponseWriter, r *http.Request) {
 	ns := a.namespaceParam(r)
 	labels := a.runningLabels(ns)
-	pols := a.egressPolicies(ns)
+	pols, invalid := a.egressPolicies(ns)
 	// ?labels=k=v,...: only the policies that select a Sandbox in ns with
 	// these labels, as the gateway would select them.
 	if raw := r.URL.Query().Get("labels"); raw != "" {
@@ -127,16 +144,17 @@ func (a *API) listEgress(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []egressItem{}
 	for _, p := range pols {
-		out = append(out, a.egressItem(p, labels))
+		out = append(out, a.egressItem(p, invalid[policy.PolicyRef{Namespace: p.Namespace, Name: p.Name}], labels))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (a *API) getEgress(w http.ResponseWriter, r *http.Request) {
 	ns, name := r.PathValue("namespace"), r.PathValue("name")
-	for _, p := range a.egressPolicies(ns) {
+	pols, invalid := a.egressPolicies(ns)
+	for _, p := range pols {
 		if p.Name == name {
-			writeJSON(w, http.StatusOK, a.egressItem(p, a.runningLabels(ns)))
+			writeJSON(w, http.StatusOK, a.egressItem(p, invalid[policy.PolicyRef{Namespace: p.Namespace, Name: p.Name}], a.runningLabels(ns)))
 			return
 		}
 	}
@@ -192,7 +210,8 @@ func (a *API) checkEgress(w http.ResponseWriter, r *http.Request) {
 	if draft.Name == "" {
 		draft.Name = "untitled"
 	}
-	invalid, findings, err := ctl.LintPolicies(withDraft(a.egressPolicies(""), &draft, in.Original))
+	cluster, _ := a.egressPolicies("")
+	invalid, findings, err := ctl.LintPolicies(withDraft(cluster, &draft, in.Original))
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "Invalid", err.Error(), "")
 		return
@@ -294,9 +313,8 @@ func (a *API) writeEgress(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 		func(u *unstructured.Unstructured) {
-			var p v1alpha1.EgressPolicy
-			_ = runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &p)
-			_ = json.NewEncoder(w).Encode(a.egressItem(&p, a.runningLabels(p.Namespace)))
+			p, problems := policy.Decode(u)
+			_ = json.NewEncoder(w).Encode(a.egressItem(p, problems, a.runningLabels(p.Namespace)))
 		})
 }
 
@@ -330,7 +348,23 @@ func (a *API) explain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "Invalid", "choose the Sandbox's team", "namespace")
 		return
 	}
-	policies := a.egressPolicies("")
+	policies, unknown := a.egressPolicies("")
+	// A cluster policy the gateway rejects for a field this build does not
+	// know (Q218) is not seen by the explain, which loads typed policies:
+	// no decision is made, as for any other invalid policy.
+	if len(unknown) > 0 {
+		var msgs []string
+		for _, ref := range slices.SortedFunc(maps.Keys(unknown), func(x, y policy.PolicyRef) int { return strings.Compare(x.String(), y.String()) }) {
+			if policyschema.Egress.IsSentinel(ref.Namespace, ref.Name) {
+				continue
+			}
+			msgs = append(msgs, ref.String()+": "+strings.Join(unknown[ref], "; "))
+		}
+		if len(msgs) > 0 {
+			writeError(w, http.StatusUnprocessableEntity, "Invalid", "cannot decide while a policy is invalid: "+strings.Join(msgs, "; "), "")
+			return
+		}
+	}
 	if in.Draft != nil {
 		if in.Draft.Name == "" {
 			in.Draft.Name = "untitled"
@@ -361,8 +395,11 @@ type ingressItem struct {
 	Selects int                     `json:"selects"`
 }
 
-func (a *API) ingressItem(p *v1alpha1.IngressPolicy, labels map[string][]map[string]string) ingressItem {
+func (a *API) ingressItem(p *v1alpha1.IngressPolicy, invalid error, labels map[string][]map[string]string) ingressItem {
 	st := acceptedOf(p.Status.Conditions, p.Generation, p.Status.ObservedGeneration)
+	if invalid != nil {
+		st = undecodable(st, invalid.Error())
+	}
 	st.Name = p.Namespace + "/" + p.Name
 	for _, rule := range p.Spec.Rules {
 		for _, port := range rule.Ports {
@@ -383,17 +420,19 @@ func (a *API) listIngress(w http.ResponseWriter, r *http.Request) {
 	ns := a.namespaceParam(r)
 	labels := a.runningLabels(ns)
 	out := []ingressItem{}
-	for _, p := range a.ingressPolicies(ns) {
-		out = append(out, a.ingressItem(p, labels))
+	pols, invalid := a.ingressPolicies(ns)
+	for _, p := range pols {
+		out = append(out, a.ingressItem(p, invalid[ingresspolicy.PolicyRef{Namespace: p.Namespace, Name: p.Name}], labels))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 func (a *API) getIngress(w http.ResponseWriter, r *http.Request) {
 	ns, name := r.PathValue("namespace"), r.PathValue("name")
-	for _, p := range a.ingressPolicies(ns) {
+	pols, invalid := a.ingressPolicies(ns)
+	for _, p := range pols {
 		if p.Name == name {
-			writeJSON(w, http.StatusOK, a.ingressItem(p, a.runningLabels(ns)))
+			writeJSON(w, http.StatusOK, a.ingressItem(p, invalid[ingresspolicy.PolicyRef{Namespace: p.Namespace, Name: p.Name}], a.runningLabels(ns)))
 			return
 		}
 	}
@@ -463,7 +502,7 @@ func (a *API) writeIngress(w http.ResponseWriter, r *http.Request) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"object": u.Object})
 				return
 			}
-			_ = json.NewEncoder(w).Encode(a.ingressItem(p, a.runningLabels(p.Namespace)))
+			_ = json.NewEncoder(w).Encode(a.ingressItem(p, nil, a.runningLabels(p.Namespace)))
 		})
 }
 
@@ -494,7 +533,8 @@ type credentialRef struct {
 // sandboxJwt entries and sandboxToken name no credential and are left out.
 func (a *API) credentialRefs(ns string) []credentialRef {
 	var out []credentialRef
-	for _, p := range a.egressPolicies(ns) {
+	pols, _ := a.egressPolicies(ns)
+	for _, p := range pols {
 		for i, rule := range p.Spec.Rules {
 			var e *v1alpha1.Effects
 			switch {
@@ -570,15 +610,21 @@ const credentialLabel = "boxe.dev/credential"
 
 func (a *API) attention(ns string) []attention {
 	out := []attention{}
-	for _, p := range a.egressPolicies(ns) {
-		st := acceptedOf(p.Status.Conditions, p.Generation, p.Status.ObservedGeneration)
+	egressPols, egressInvalid := a.egressPolicies(ns)
+	for _, p := range egressPols {
+		st := undecodable(acceptedOf(p.Status.Conditions, p.Generation, p.Status.ObservedGeneration),
+			strings.Join(egressInvalid[policy.PolicyRef{Namespace: p.Namespace, Name: p.Name}], "; "))
 		if st.Accepted == "False" {
 			out = append(out, attention{"policy-conflict", fmt.Sprintf("EgressPolicy %s/%s allows nothing", p.Namespace, p.Name),
 				st.Reason + ": " + st.Message, "#policies/" + p.Namespace + "/" + p.Name})
 		}
 	}
-	for _, p := range a.ingressPolicies(ns) {
+	ingressPols, ingressInvalid := a.ingressPolicies(ns)
+	for _, p := range ingressPols {
 		st := acceptedOf(p.Status.Conditions, p.Generation, p.Status.ObservedGeneration)
+		if err := ingressInvalid[ingresspolicy.PolicyRef{Namespace: p.Namespace, Name: p.Name}]; err != nil {
+			st = undecodable(st, err.Error())
+		}
 		if st.Accepted == "False" {
 			out = append(out, attention{"policy-conflict", fmt.Sprintf("IngressPolicy %s/%s admits nobody", p.Namespace, p.Name),
 				st.Reason + ": " + st.Message, "#ingress"})
@@ -622,7 +668,7 @@ func (a *API) attention(ns string) []attention {
 				strings.Join(names, ", ") + " uses it. Its owner adds the label boxe.dev/credential: \"true\", or requests that need it are refused.", "#credentials"})
 		}
 	}
-	egress := a.egressPolicies(ns)
+	egress, _ := a.egressPolicies(ns)
 	bare := 0
 	for space, ls := range a.runningLabels(ns) {
 		for _, l := range ls {

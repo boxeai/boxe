@@ -217,12 +217,14 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	egressSentinel, ingressSentinel := false, false
-	for _, p := range a.Cache.EgressPolicies(systemNamespace) {
+	egressPols, _ := a.Cache.EgressPolicies(systemNamespace)
+	for _, p := range egressPols {
 		if policyschema.Egress.IsSentinel(p.Namespace, p.Name) {
 			egressSentinel = true
 		}
 	}
-	for _, p := range a.Cache.IngressPolicies(systemNamespace) {
+	ingressPols, _ := a.Cache.IngressPolicies(systemNamespace)
+	for _, p := range ingressPols {
 		if policyschema.Ingress.IsSentinel(p.Namespace, p.Name) {
 			ingressSentinel = true
 		}

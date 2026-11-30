@@ -10,6 +10,10 @@
 //   - policy-narrowed-window-through-a-stale-gateway (D97): a tunnel opened
 //     inside the 90 s window, admitted by gateways whose API access is
 //     dropped, is reset at the window's end.
+//   - policy-selector-misspelled-with-open-connections (Q218): a policy
+//     re-applied with matchLabels misspelled is Invalid at boxe-node as at
+//     the gateway: the held passthrough stream it allowed is reset, and its
+//     host does not resolve, for the Sandbox it named or any other.
 //   - api-unreachable/boxe-node (D98): boxe-node's API partitioned; DNS
 //     answers SERVFAIL and delivery is refused within 45 s, held and new
 //     tunnels keep working, boxe_node_api_stale is 1, and both recover within
@@ -377,4 +381,98 @@ func (s *fmSuite) nodeStale(t *testing.T) {
 		fmt.Sprintf("stale (D98) after %.1f s (`boxe_node_api_stale` 1); ingress delivery refused after %.1f s (%s); DNS SERVFAIL after %.1f s (%s); new tunnels meanwhile %s; the held tunnel %s",
 			stale.Sub(at).Seconds(), fs.Sub(at).Seconds(), self, fd.Sub(at).Seconds(), dns, fmDescribe(tls), fmDescribe(fmWindow(heldTicks, fmKeepPass, at, returned))),
 		fmt.Sprintf("fresh %.1f s after the lift; delivery %s, DNS %s", fresh.Sub(returned).Seconds(), recS, recD))
+}
+
+// fmTypo is EgressPolicy fm-typo, allowing passthrough to www.example.net
+// for the Sandboxes of profile selector, under the key selectorKey:
+// matchLabels, or a misspelling the API server keeps since D82 (Q218).
+func fmTypo(selectorKey, profile string) string {
+	return `apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: fm-typo, namespace: boxe-e2e-failure}
+spec:
+  sandboxSelector: {` + selectorKey + `: {boxe.dev/profile: ` + profile + `}}
+  rules:
+  - tlsPassthrough: {hosts: [www.example.net], ports: [443]}
+`
+}
+
+const (
+	fmTypoPass = "pass:www.example.net"
+	fmTypoDNS  = "dns:www.example.net"
+)
+
+// policyMisspelled (Q218): EgressPolicy fm-typo, holding the only rule for
+// www.example.net, re-applied with its sandboxSelector's matchLabels
+// misspelled matchLabel. The API server keeps the unknown field (D82); the
+// gateway rejects the policy as Invalid, and so must boxe-node, which read
+// it before through a typed client as an empty selector, selecting every
+// Sandbox. A held passthrough stream it allowed is reset within
+// fmNarrowWithin (D97: valid to Invalid narrows), and www.example.net does
+// not resolve for fm-a, neither while the misspelled selector names fm-a's
+// profile nor while it names another (fm-a outside the intended selection);
+// boxe-controller reports the policy Invalid.
+func (s *fmSuite) policyMisspelled(t *testing.T, podUID string) {
+	s.healthy(t, 2*time.Minute, fmTLS)
+	defer func() {
+		_, _ = dlTry("-n", fmNS, "delete", "egresspolicy", "fm-typo", "--ignore-not-found")
+		removed := time.Now()
+		time.Sleep(time.Until(removed.Add(fmDebounce + fmWindow90 + 5*time.Second)))
+	}()
+	s.applyManifests(t, fmTypo("matchLabels", "e2e-fm"))
+	s.healthy(t, 2*time.Minute, fmTypoPass, fmTypoDNS)
+	// The window of fm-typo's creation (additive, nothing to reset) is
+	// over before the stream is opened.
+	time.Sleep(fmDebounce + 2*time.Second)
+	since := time.Now()
+	k := &fmKeep{s: s, done: make(chan struct{})}
+	go func() {
+		defer close(k.done)
+		k.out, _ = fmExec("keep", "pass", "www.example.net", "/", "1", "60")
+	}()
+	time.Sleep(6 * time.Second)
+	w := s.watch(10*time.Minute, "0.5", fmTypoDNS, fmTypoPass, fmTLS)
+	s.applyManifests(t, fmTypo("matchLabel", "e2e-fm"))
+	misspelled := time.Now()
+
+	ticks := fmOf(k.wait(t, 3*time.Minute), fmKeepPass)
+	lastOK, failed, broke := fmBroke(ticks)
+	switch {
+	case len(ticks) == 0 || !ticks[0].OK:
+		t.Errorf("the held passthrough stream never worked: %s", fmDescribe(ticks))
+	case !broke:
+		t.Errorf("the held passthrough stream outlived its policy turning Invalid (fail open): %s", fmDescribe(ticks))
+	case failed.at.After(misspelled.Add(fmNarrowWithin + time.Second)):
+		t.Errorf("held stream reset %.1f s after the misspelling, want within %s", failed.at.Sub(misspelled).Seconds(), fmNarrowWithin)
+	case lastOK.at.After(misspelled.Add(fmDebounce + time.Second)):
+		t.Errorf("held stream carried data %.1f s after the misspelling", lastOK.at.Sub(misspelled).Seconds())
+	}
+	dlEventually(t, time.Minute, "boxe-controller reports fm-typo Invalid", func() (bool, string) {
+		out, _ := dlTry("-n", fmNS, "get", "egresspolicy", "fm-typo", "-o",
+			`jsonpath={.status.conditions[?(@.type=="Accepted")].status} {.status.conditions[?(@.type=="Accepted")].reason} {.status.conditions[?(@.type=="Accepted")].message}`)
+		return strings.HasPrefix(out, "False Invalid ") && strings.Contains(out, "matchLabel"), out
+	})
+	time.Sleep(10 * time.Second)
+	// fm-a outside the intended selection: the misspelled selector names
+	// another profile.
+	s.applyManifests(t, fmTypo("matchLabel", "e2e-fm-nobody"))
+	elsewhere := time.Now()
+	time.Sleep(10 * time.Second)
+	end := time.Now()
+	ticks = w.stop()
+	dnsOwn := expectFailed(t, ticks, fmTypoDNS, misspelled.Add(3*time.Second), elsewhere)
+	dnsOther := expectFailed(t, ticks, fmTypoDNS, elsewhere, end)
+	pass := expectFailed(t, ticks, fmTypoPass, misspelled.Add(3*time.Second), end)
+	other := fmDescribe(fmWindow(ticks, fmTLS, misspelled, end))
+	logs := s.nodeAgentLog(t, since)
+	if !strings.Contains(logs, "egress policy narrowed") {
+		t.Errorf("boxe-node logged no narrowing")
+	}
+	if !strings.Contains(logs, "EgressPolicy rejected") {
+		t.Errorf("boxe-node logged no rejection of fm-typo")
+	}
+	evs := fmReasons(dlLines(t, "boxe.decision", since), podUID)
+	s.result("Policy selector misspelled while a connection is open", "EgressPolicy `fm-typo` (the only rule for www.example.net) re-applied with `matchLabel` for `matchLabels` while a passthrough connection to it was held, then with the misspelled selector naming another profile",
+		fmt.Sprintf("Invalid at boxe-controller; held stream reset (D97) %.1f s after; DNS for www.example.net %s, outside the intended selection %s; new passthrough %s; example.com %s; events %s",
+			failed.at.Sub(misspelled).Seconds(), dnsOwn, dnsOther, pass, other, fmCount(evs)), "nothing to recover")
 }

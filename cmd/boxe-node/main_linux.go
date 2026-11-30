@@ -20,11 +20,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/serializer"
 	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/metadata"
@@ -373,24 +373,29 @@ func dnsUpstreams(o options) ([]netip.AddrPort, error) {
 // confinement must not depend on EgressPolicies being readable, and until
 // they are, the relay denies.
 //
+// The policies are watched unstructured, not through a typed client, which
+// would drop a field this build does not know: PolicyCache decodes them
+// strictly, as the Egress Gateway does, and rejects such a policy as
+// Invalid (Q218).
+//
 // hook is called with the cache before the informer starts, to install its
 // consumers.
 func startPolicyCache(ctx context.Context, cfg *rest.Config, install policy.Install, log *slog.Logger,
 	fw *freshness.Watch, hook func(*nodeagent.PolicyCache)) (*nodeagent.PolicyCache, error) {
-	scheme := runtime.NewScheme()
-	if err := v1alpha1.AddToScheme(scheme); err != nil {
-		return nil, err
-	}
-	rc := rest.CopyConfig(cfg)
-	rc.GroupVersion = &v1alpha1.GroupVersion
-	rc.APIPath = "/apis"
-	rc.NegotiatedSerializer = serializer.NewCodecFactory(scheme).WithoutConversion()
-	client, err := rest.RESTClientFor(rc)
+	dc, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
+	gvr := v1alpha1.GroupVersion.WithResource("egresspolicies")
 	pc := &nodeagent.PolicyCache{Log: log, Install: install}
-	inner := cache.NewListWatchFromClient(client, "egresspolicies", metav1.NamespaceAll, fields.Everything())
+	inner := &cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			return dc.Resource(gvr).Namespace(metav1.NamespaceAll).List(ctx, o)
+		},
+		WatchFuncWithContext: func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+			return dc.Resource(gvr).Namespace(metav1.NamespaceAll).Watch(ctx, o)
+		},
+	}
 	report := func(err error) {
 		if err != nil {
 			pc.WatchFailed(err)
@@ -410,7 +415,7 @@ func startPolicyCache(ctx context.Context, cfg *rest.Config, install policy.Inst
 			return w, err
 		},
 	}
-	inf := cache.NewSharedIndexInformer(fw.Wrap(lw), &v1alpha1.EgressPolicy{}, 0,
+	inf := cache.NewSharedIndexInformer(fw.Wrap(lw), &unstructured.Unstructured{}, 0,
 		cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
 	if err := inf.SetWatchErrorHandler(func(r *cache.Reflector, err error) {
 		pc.WatchFailed(err)
@@ -426,14 +431,14 @@ func startPolicyCache(ctx context.Context, cfg *rest.Config, install policy.Inst
 		return nil, err
 	}
 	idx := inf.GetIndexer()
-	pc.List = func(ns string) ([]*v1alpha1.EgressPolicy, error) {
+	pc.List = func(ns string) ([]*unstructured.Unstructured, error) {
 		objs, err := idx.ByIndex(cache.NamespaceIndex, ns)
 		if err != nil {
 			return nil, err
 		}
-		out := make([]*v1alpha1.EgressPolicy, 0, len(objs))
+		out := make([]*unstructured.Unstructured, 0, len(objs))
 		for _, o := range objs {
-			p, ok := o.(*v1alpha1.EgressPolicy)
+			p, ok := o.(*unstructured.Unstructured)
 			if !ok {
 				return nil, fmt.Errorf("unexpected %T in the EgressPolicy cache", o)
 			}
