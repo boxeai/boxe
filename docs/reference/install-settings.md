@@ -1,6 +1,6 @@
 ---
 title: Install settings
-weight: 6
+weight: 7
 description: The boxe-install ConfigMap, the credential provider registry and grant table, the component flags an operator sets, and every label, annotation and taint boxe uses.
 ---
 
@@ -69,79 +69,22 @@ Each manifest sets an environment variable from a key (`valueFrom.configMapKeyRe
 
 ### Credential Provider registry
 
-The `credentialProviders` key maps the host of a credential URI (`boxe-secret://<name>/<path>`) to the provider that serves it. The Egress Gateway calls only providers listed here.
+The `credentialProviders` key maps the host of a credential URI (`boxe-secret://<name>/<path>`) to the provider that serves it: a YAML list of `{name, address, spiffeId, rpcs}`, where `spiffeId` must be a component of `boxe-system` in the install's trust domain. `boxe-egress` reads it at start and refuses to start with an invalid one; the Egress Gateway calls only providers listed here. A URI naming no listed provider gets `403 credential_provider_unknown`.
 
-```yaml
-credentialProviders: |
-  - name: k8s.boxe.dev
-    address: boxe-credprovider-k8s.boxe-system.svc:9443
-    spiffeId: spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-k8s
-    rpcs: [FetchSecret, FetchAWSCredentials]
-  - name: vault.example.com                       # a third-party provider
-    address: vault-credprovider.boxe-system.svc:9443
-    spiffeId: spiffe://boxe.local/ns/boxe-system/sa/vault-credprovider
-    rpcs: [FetchSecret]
-```
-
-| Field | Type | Rule |
-|---|---|---|
-| `name` | string | The URI host it serves. A lower-case DNS-1123 subdomain, unique in the list. |
-| `address` | string | `<DNS name>:<port>`. The gateway dials it over mTLS. |
-| `spiffeId` | string | The SPIFFE ID the provider's server certificate must carry exactly. It must be `spiffe://<trustDomain>/ns/boxe-system/sa/<service account>`: a component in the install namespace, where only cluster admins run workloads. |
-| `rpcs` | list | `FetchSecret`, `FetchAWSCredentials`, or both, each once. `replaceHeaders` with a `credentialUri` needs `FetchSecret`; `resignAwsSigV4` needs `FetchAWSCredentials`. |
-
-Unknown fields are refused. An empty value is refused; write `[]` for an install with no provider.
-
-At request time:
-
-- A URI whose host is not in the registry is refused with `403 credential_provider_unknown` (`credential.failure: PROVIDER_NOT_REGISTERED`). No provider is called.
-- A provider that does not list the RPC the effect needs is refused with `403 credential_refused` (`PROVIDER_RPC_NOT_SERVED`). No call is made.
-
-See [Credentials](../guides/credentials.md) for writing credential URIs and adding a provider.
+Every field, its validation and the request-time behaviour are in [Credential Providers](./credential-providers.md#registry).
 
 ## Kubernetes Credential Provider grants
 
-The Kubernetes Credential Provider (`k8s.boxe.dev`, `boxe-credprovider-k8s`) serves a Secret to a Sandbox only when **both** hold:
-
-1. The grant table lets the Sandbox's namespace read the Secret's namespace.
-2. The Secret carries the label `boxe.dev/credential: "true"`.
-
-The grant table is ConfigMap `boxe-system/boxe-credprovider-k8s-grants`. Each key is a Sandbox namespace; its value is a YAML list of the namespaces whose labelled Secrets that namespace's Sandboxes may read.
+The Kubernetes Credential Provider (`k8s.boxe.dev`) serves a Secret to a Sandbox only when the grant table lets the Sandbox's namespace read the Secret's namespace **and** the Secret carries the label `boxe.dev/credential: "true"`. The grant table is ConfigMap `boxe-system/boxe-credprovider-k8s-grants`, one key per Sandbox namespace whose value lists the namespaces it may read:
 
 ```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: boxe-credprovider-k8s-grants
-  namespace: boxe-system
 data:
   research: |
     - research
     - shared-keys
-  billing: "[billing]"
 ```
 
-Here Sandboxes in `research` may read labelled Secrets in `research` and `shared-keys`; Sandboxes in `billing` only in `billing`.
-
-| Behaviour | Detail |
-|---|---|
-| Default deny | The install does not create this ConfigMap. While it is absent, nothing is granted, not even a Sandbox's own namespace. A namespace with no key, or an empty list, is granted nothing. Re-applying the install manifests never touches it. |
-| Live | The provider watches the ConfigMap and applies each change from the next request, without a restart. A deleted ConfigMap grants nothing from that moment. Each load is logged as `grant table loaded`. |
-| Malformed entries | A key that is not a DNS-1123 label, or a value that is not a YAML list of DNS-1123 labels, grants nothing and is logged at error level (`grant table entry refused`). The other entries stay in force. `binaryData` is ignored. |
-| Who may edit it | Only cluster admins: nothing grants Teams access to `boxe-system`. The provider itself may only `get`, `list` and `watch` this one ConfigMap by name. |
-| Not loaded yet | Until the first load, every fetch is refused as unavailable (`503 credential_unavailable`) and the provider is not ready. |
-
-Grant and revoke one namespace with a merge patch on its key:
-
-```sh
-kubectl --context <ctx> -n boxe-system create configmap boxe-credprovider-k8s-grants 2>/dev/null || true
-kubectl --context <ctx> -n boxe-system patch configmap boxe-credprovider-k8s-grants \
-  --type merge -p '{"data":{"research":"[research, shared-keys]"}}'
-kubectl --context <ctx> -n boxe-system patch configmap boxe-credprovider-k8s-grants \
-  --type merge -p '{"data":{"research":null}}'      # revoke
-```
-
-A refused fetch shows in the decision event as `credential_refused` with `credential.failure` `NAMESPACE_NOT_GRANTED` (no grant) or `SECRET_NOT_ENABLED` (no label). See [Decision events](./decision-events.md).
+The install does not create it, so nothing is granted by default, not even a Sandbox's own namespace. The provider watches it and applies each change live; only cluster admins can edit it. Its parse rules, how to grant and revoke, and every refusal are in [Credential Providers](./credential-providers.md#the-grant-table).
 
 ## Component flags
 
@@ -162,7 +105,7 @@ The manifests set every flag an install needs. Most flags take their value from 
 | | `-port-range` | `20000-29999` | Node port range for Tunnel and DNS relay listeners, two per Sandbox. |
 | | `-dns-upstreams` | empty (the node pod's `resolv.conf`) | Resolvers the DNS relay forwards covered names to. |
 | | `-event-rate`, `-event-burst`, `-event-summary-interval` | `100`, `1000`, `10s` | Decision event budget for the DNS relay and ingress delivery, separately. |
-| `boxe-credprovider-aws` | `--sts-endpoint`, `--sts-ca-file` | `https://sts.amazonaws.com` | The STS endpoint, for example a regional one. |
+| `boxe-credprovider-aws` | `--sts-endpoint`, `--sts-ca-file` | `https://sts.amazonaws.com` | The STS endpoint, for example a regional one. Every flag: [Credential Providers](./credential-providers.md#boxe-credprovider-aws-flags). |
 | | `--sts-duration`, `--refresh-before` | `1h`, `5m` | Lifetime asked of `AssumeRoleWithWebIdentity`, and when cached role credentials are renewed. |
 | `boxe-podcert` | `--max-lifetime` | `24h` | Cap on component certificate lifetime (1h to 24h). |
 | `boxe-controller` | `--resync` | `30s` | How often every policy's status is recomputed without a change. |
