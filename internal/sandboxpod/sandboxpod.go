@@ -5,7 +5,8 @@
 // check again, so that a pod admitted without the policy (deleted,
 // bypassed, or created before it) gets no Tunnel and no Sandbox
 // Certificate: its RuntimeClass is one of the install's
-// sandboxRuntimeClasses (internal/installsettings).
+// sandboxRuntimeClasses (internal/installsettings), and it is not in one
+// of the SystemNamespaces, which the policy does not police.
 //
 // The package's tests run the policy itself in a kube-apiserver (envtest).
 package sandboxpod
@@ -14,6 +15,8 @@ import (
 	"slices"
 
 	corev1 "k8s.io/api/core/v1"
+
+	"github.com/samueltorres/boxe/internal/installsettings"
 )
 
 // The admission policy and its binding.
@@ -21,6 +24,21 @@ const (
 	PolicyName  = "boxe-sandbox-pod"
 	BindingName = "boxe-sandbox-pod"
 )
+
+// SystemNamespaces are left out of the admission policy (Q212, decided by
+// the user on 2026-11-30): with boxe-install missing, the policy's
+// parameterNotFoundAction Deny would otherwise refuse the cluster's own pods
+// and boxe's components, which are what restore it. So a Sandbox pod there is
+// not checked at admission, and boxe-node and boxe-identity refuse it
+// outright (InSystemNamespace): no Sandbox runs in these namespaces.
+// deploy/boxe/boxe-sandbox-pod.yaml's namespaceSelector names the same
+// list (TestSystemNamespacesMatchThePolicy).
+var SystemNamespaces = []string{"kube-system", installsettings.Namespace}
+
+// InSystemNamespace reports whether the pod is in one of SystemNamespaces.
+func InSystemNamespace(pod *corev1.Pod) bool {
+	return pod != nil && slices.Contains(SystemNamespaces, pod.Namespace)
+}
 
 // RuntimeClass is the pod's spec.runtimeClassName, or "" when unset.
 func RuntimeClass(pod *corev1.Pod) string {

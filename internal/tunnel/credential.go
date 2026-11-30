@@ -177,8 +177,11 @@ func classify(err error) (outcome, codes.Code, string) {
 	case codes.NotFound, codes.Aborted:
 		return final, st.Code(), reason
 	case codes.PermissionDenied:
-		// RUNTIME_CLASS_NOT_ALLOWED (P5.10): runtimeClassName cannot change.
-		if reason == identityv1.FailureReason_POD_NOT_ON_CALLER_NODE.String() || reason == identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED.String() {
+		// RUNTIME_CLASS_NOT_ALLOWED (P5.10): runtimeClassName cannot change;
+		// SANDBOX_IN_SYSTEM_NAMESPACE (Q212): nor can a namespace.
+		switch reason {
+		case identityv1.FailureReason_POD_NOT_ON_CALLER_NODE.String(), identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED.String(),
+			identityv1.FailureReason_SANDBOX_IN_SYSTEM_NAMESPACE.String():
 			return final, st.Code(), reason
 		}
 		return retryBackoff, st.Code(), reason

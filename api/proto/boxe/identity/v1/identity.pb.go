@@ -95,6 +95,10 @@ const (
 	// install's sandboxRuntimeClasses (boxe-system/boxe-install), so it may not
 	// be a VM. Final for this pod UID: runtimeClassName cannot change.
 	FailureReason_RUNTIME_CLASS_NOT_ALLOWED FailureReason = 18
+	// PERMISSION_DENIED: the Sandbox's pod is in kube-system or the install
+	// namespace, which the boxe-sandbox-pod admission policy does not police;
+	// no Sandbox runs there. Final for this pod UID: a namespace cannot change.
+	FailureReason_SANDBOX_IN_SYSTEM_NAMESPACE FailureReason = 19
 )
 
 // Enum value maps for FailureReason.
@@ -119,27 +123,29 @@ var (
 		16: "SANDBOX_UID_MISMATCH",
 		17: "POD_NOT_RUNNING",
 		18: "RUNTIME_CLASS_NOT_ALLOWED",
+		19: "SANDBOX_IN_SYSTEM_NAMESPACE",
 	}
 	FailureReason_value = map[string]int32{
-		"FAILURE_REASON_UNSPECIFIED": 0,
-		"REQUEST_INVALID":            1,
-		"CSR_INVALID":                2,
-		"KEY_TYPE_UNSUPPORTED":       3,
-		"CALLER_IDENTITY_MISSING":    4,
-		"CALLER_NOT_NODE_AGENT":      5,
-		"POD_NOT_FOUND":              6,
-		"SANDBOX_NOT_FOUND":          7,
-		"POD_NOT_ON_CALLER_NODE":     8,
-		"POD_UID_MISMATCH":           9,
-		"SANDBOX_NOT_CLAIMED":        10,
-		"BINDING_AMBIGUOUS":          11,
-		"POD_NOT_ACTIVE":             12,
-		"DEPENDENCY_UNAVAILABLE":     13,
-		"SIGNING_FAILED":             14,
-		"CALLER_NOT_TOKEN_MINTER":    15,
-		"SANDBOX_UID_MISMATCH":       16,
-		"POD_NOT_RUNNING":            17,
-		"RUNTIME_CLASS_NOT_ALLOWED":  18,
+		"FAILURE_REASON_UNSPECIFIED":  0,
+		"REQUEST_INVALID":             1,
+		"CSR_INVALID":                 2,
+		"KEY_TYPE_UNSUPPORTED":        3,
+		"CALLER_IDENTITY_MISSING":     4,
+		"CALLER_NOT_NODE_AGENT":       5,
+		"POD_NOT_FOUND":               6,
+		"SANDBOX_NOT_FOUND":           7,
+		"POD_NOT_ON_CALLER_NODE":      8,
+		"POD_UID_MISMATCH":            9,
+		"SANDBOX_NOT_CLAIMED":         10,
+		"BINDING_AMBIGUOUS":           11,
+		"POD_NOT_ACTIVE":              12,
+		"DEPENDENCY_UNAVAILABLE":      13,
+		"SIGNING_FAILED":              14,
+		"CALLER_NOT_TOKEN_MINTER":     15,
+		"SANDBOX_UID_MISMATCH":        16,
+		"POD_NOT_RUNNING":             17,
+		"RUNTIME_CLASS_NOT_ALLOWED":   18,
+		"SANDBOX_IN_SYSTEM_NAMESPACE": 19,
 	}
 )
 
@@ -646,7 +652,7 @@ const file_boxe_identity_v1_identity_proto_rawDesc = "" +
 	"\apod_uid\x18\x05 \x01(\tR\x06podUid\x12\x1d\n" +
 	"\n" +
 	"claim_name\x18\x06 \x01(\tR\tclaimName\x12\x1b\n" +
-	"\tclaim_uid\x18\a \x01(\tR\bclaimUid*\xe2\x03\n" +
+	"\tclaim_uid\x18\a \x01(\tR\bclaimUid*\x83\x04\n" +
 	"\rFailureReason\x12\x1e\n" +
 	"\x1aFAILURE_REASON_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fREQUEST_INVALID\x10\x01\x12\x0f\n" +
@@ -667,7 +673,8 @@ const file_boxe_identity_v1_identity_proto_rawDesc = "" +
 	"\x17CALLER_NOT_TOKEN_MINTER\x10\x0f\x12\x18\n" +
 	"\x14SANDBOX_UID_MISMATCH\x10\x10\x12\x13\n" +
 	"\x0fPOD_NOT_RUNNING\x10\x11\x12\x1d\n" +
-	"\x19RUNTIME_CLASS_NOT_ALLOWED\x10\x122\xf9\x01\n" +
+	"\x19RUNTIME_CLASS_NOT_ALLOWED\x10\x12\x12\x1f\n" +
+	"\x1bSANDBOX_IN_SYSTEM_NAMESPACE\x10\x132\xf9\x01\n" +
 	"\x0fIdentityService\x12{\n" +
 	"\x16MintSandboxCertificate\x12/.boxe.identity.v1.MintSandboxCertificateRequest\x1a0.boxe.identity.v1.MintSandboxCertificateResponse\x12i\n" +
 	"\x10MintSandboxToken\x12).boxe.identity.v1.MintSandboxTokenRequest\x1a*.boxe.identity.v1.MintSandboxTokenResponseBDZBgithub.com/samueltorres/boxe/api/proto/boxe/identity/v1;identityv1b\x06proto3"

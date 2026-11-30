@@ -11,7 +11,7 @@ What every Sandbox pod must be, and who refuses one that is not. The threat tabl
 
 ## Which pods
 
-The policy applies to a pod on `CREATE`, and on `UPDATE` when the update makes it claim to be a Sandbox's pod, when it has any of these:
+The policy never applies to a pod in `kube-system` or `boxe-system` (the policy's `namespaceSelector` on `kubernetes.io/metadata.name`, which the API server sets and nobody can change; Q212). Elsewhere it applies to a pod on `CREATE`, and on `UPDATE` when the update makes it claim to be a Sandbox's pod, when it has any of these:
 
 - an owner reference, controller or not, whose `apiVersion` is in group `agents.x-k8s.io` or `extensions.agents.x-k8s.io`;
 - a label whose key starts with `agents.x-k8s.io/` (`sandbox-name-hash`, `claim-uid`, `warm-pool-sandbox`, and any later one);
@@ -45,7 +45,7 @@ Not checked, on purpose: `privileged` (granted inside the VM only, [section 9](.
 The binding reads `boxe-system/boxe-install` by name (`paramRef`, `parameterNotFoundAction: Deny`), the same object `boxe-node` and `boxe-identity` take `sandboxRuntimeClasses` from (as `$(BOXE_SANDBOX_RUNTIME_CLASSES)`, `TestInstallSettingsSourced`). There is no second copy of the set to drift. The value is one or more RuntimeClass names, comma-separated, no spaces, no repeats (`installsettings.ParseRuntimeClasses`; the components refuse to start on anything else).
 
 - Key missing: the set is empty and every Sandbox pod is refused.
-- ConfigMap missing: **every pod in the cluster is refused**, Sandbox or not (`failed to configure binding: no params found for policy binding with Deny parameterNotFoundAction`). The API server resolves the parameter before it evaluates the match conditions. That is the fail-closed choice (`DECISION(P5.10)`, [decisions/P5.10.md](../decisions/P5.10.md)): replace the ConfigMap in one command (`kubectl create --dry-run=client -f deploy/boxe/namespace.yaml -l app.kubernetes.io/part-of=boxe -o yaml | kubectl replace --force -f -`), and delete the binding before deleting the ConfigMap for good.
+- ConfigMap missing: **every pod outside `kube-system` and `boxe-system` is refused**, Sandbox or not (`failed to configure binding: no params found for policy binding with Deny parameterNotFoundAction`). The API server resolves the parameter before it evaluates the match conditions, but after the `namespaceSelector`, which is why the system namespaces are left out by selector (Q212). That is the fail-closed choice (`DECISION(P5.10)`, [decisions/P5.10.md](../decisions/P5.10.md)): replace the ConfigMap in one command (`kubectl create --dry-run=client -f deploy/boxe/namespace.yaml -l app.kubernetes.io/part-of=boxe -o yaml | kubectl replace --force -f -`), and delete the binding before deleting the ConfigMap for good.
 
 ## The second layer
 
@@ -53,6 +53,8 @@ For a pod that admission did not police (the binding deleted or bypassed, or the
 
 - `boxe-node` does not register a `Claimed` or `Direct` Sandbox pod whose RuntimeClass is not in the set: no rules, no Tunnel, no DNS relay, no certificate request; the standing drop applies. It logs `Sandbox pod not registered: RuntimeClass not allowed` with `reason=runtime_class_not_allowed`, once per pod ([node listeners](node-listeners.md)).
 - `boxe-identity` refuses `MintSandboxCertificate` for such a pod with `PERMISSION_DENIED`, `RUNTIME_CLASS_NOT_ALLOWED` (check 12 of the [identity service](identity-service.md#checks-in-order)).
+
+No Sandbox runs in `kube-system` or `boxe-system`, which the policy does not police (Q212). `boxe-node` does not register a `Claimed` or `Direct` Sandbox pod there, whatever its fields, and logs `Sandbox pod not registered: in a system namespace` with `reason=system_namespace`, once per pod. `boxe-identity` refuses it with `PERMISSION_DENIED`, `SANDBOX_IN_SYSTEM_NAMESPACE` (check 12b). A Sandbox lands there only if someone with write access to those namespaces, a cluster admin, creates an agent-sandbox Sandbox, SandboxClaim or boxe Sandbox there, or a pod that names one as its owner; it then gets no rules, no Tunnel and no certificate.
 
 A privileged Sandbox pod (any container, init or ephemeral one with `privileged: true`) is a confined Guest only while the Kata runtime sets `privileged_without_host_devices = true` (D123). `boxe-node` does not register a `Claimed` or `Direct` Sandbox pod that is privileged unless the CRI runtime's verbose status reports `containerd.runtimes.<handler>.privileged_without_host_devices = true` for the handler of the pod's RuntimeClass (`internal/runtimecheck`, cached for a minute). Any other answer (a runtime that does not report it, an unknown handler, `false`, an error) leaves it unregistered, logged `Sandbox pod not registered: privileged, and its runtime is not known to set privileged_without_host_devices` with `reason=privileged_host_devices`, once per pod. `boxe-identity` does not repeat this check (*provisional*, P8.4).
 

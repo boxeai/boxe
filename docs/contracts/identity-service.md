@@ -54,6 +54,7 @@ The server runs these in this order and stops at the first failure. The order ma
 | 10 | GET the Sandbox named by the pod's controller owner reference (not a cache) and compute the [binding](sandbox-binding.md#algorithm); it is not `NotSandbox` | no Sandbox owner, Sandbox not found, or `NotSandbox`: `NOT_FOUND`, `SANDBOX_NOT_FOUND`; any other read error: `UNAVAILABLE`, `DEPENDENCY_UNAVAILABLE` |
 | 11 | Binding state is `Claimed` or `Direct` | `Unclaimed`: `FAILED_PRECONDITION`, `SANDBOX_NOT_CLAIMED`; `Ambiguous`: `FAILED_PRECONDITION`, `BINDING_AMBIGUOUS` |
 | 12 | The pod's `spec.runtimeClassName` is one of the install's `sandboxRuntimeClasses` (P5.10, [Sandbox pod admission](sandbox-pod-admission.md#the-second-layer)); unset is refused | `PERMISSION_DENIED`, `RUNTIME_CLASS_NOT_ALLOWED` |
+| 12b | The pod is not in `kube-system` or the install namespace, which the `boxe-sandbox-pod` admission policy does not police (Q212) | `PERMISSION_DENIED`, `SANDBOX_IN_SYSTEM_NAMESPACE` |
 | 13 | Sign the certificate with every field from the binding and the clock, and the CSR's public key | CA key not loaded: `UNAVAILABLE`, `DEPENDENCY_UNAVAILABLE`; any other error: `INTERNAL`, `SIGNING_FAILED` |
 
 Reads are direct GETs so that a just-started pod is not refused because a cache lags, and a just-deleted Sandbox is not issued for. The gateway re-checks the live objects on every CONNECT regardless.
@@ -75,7 +76,7 @@ Each failure has a distinct `reason`; the code groups them by what the client sh
 | `INVALID_ARGUMENT` | `REQUEST_INVALID`, `CSR_INVALID`, `KEY_TYPE_UNSUPPORTED` | A client bug. Do not retry the same request; no certificate for this pod until the next change |
 | `UNAUTHENTICATED` | `CALLER_IDENTITY_MISSING` | Retry with backoff (the node's own certificate may be rotating); alert |
 | `PERMISSION_DENIED` | `CALLER_NOT_NODE_AGENT` | Retry with backoff; alert (misconfiguration) |
-| `PERMISSION_DENIED` | `POD_NOT_ON_CALLER_NODE`, `RUNTIME_CLASS_NOT_ALLOWED` | Final for this pod UID. Resync the pod (a pod's RuntimeClass cannot change) |
+| `PERMISSION_DENIED` | `POD_NOT_ON_CALLER_NODE`, `RUNTIME_CLASS_NOT_ALLOWED`, `SANDBOX_IN_SYSTEM_NAMESPACE` | Final for this pod UID. Resync the pod (a pod's RuntimeClass and namespace cannot change) |
 | `NOT_FOUND` | `POD_NOT_FOUND`, `SANDBOX_NOT_FOUND` | Final for this pod UID |
 | `ABORTED` | `POD_UID_MISMATCH` | Final for this pod UID; resync, a new pod UID is a new registration |
 | `FAILED_PRECONDITION` | `SANDBOX_NOT_CLAIMED`, `BINDING_AMBIGUOUS`, `POD_NOT_ACTIVE` | Wait for the next change to the pod or Sandbox, then ask again |

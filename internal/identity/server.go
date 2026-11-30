@@ -268,6 +268,13 @@ func (s *Server) mint(ctx context.Context, req *identityv1.MintSandboxCertificat
 		return nil, node, refuse(codes.PermissionDenied, identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED,
 			"pod runs under RuntimeClass %q, not one of the install's sandboxRuntimeClasses", sandboxpod.RuntimeClass(pod))
 	}
+	// 12b: not in a system namespace (Q212). boxe-sandbox-pod does not
+	// police kube-system or the install namespace, so no Sandbox may run
+	// there at all.
+	if sandboxpod.InSystemNamespace(pod) {
+		return nil, node, refuse(codes.PermissionDenied, identityv1.FailureReason_SANDBOX_IN_SYSTEM_NAMESPACE,
+			"pod is in %s, where no Sandbox may run", pod.Namespace)
+	}
 	// 13: sign.
 	resp, r := s.sign(b, key)
 	return resp, node, r

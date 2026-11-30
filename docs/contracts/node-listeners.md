@@ -21,7 +21,7 @@ P1.6 hands each consumer one **registration** per Sandbox pod, and removes it wh
 | `tunnelPort` | TCP port of this Sandbox's Tunnel |
 | `dnsPort` | UDP and TCP port of this Sandbox's DNS relay (same number for both) |
 
-Only a pod whose binding has an identity (`Claimed` or `Direct`), active, with an IPv4 address, gets one; and since P5.10 only when its `spec.runtimeClassName` is one of the install's `sandboxRuntimeClasses` (`-sandbox-runtime-classes`, from `boxe-install`). A Sandbox pod on any other RuntimeClass, or none, gets no registration, so the standing drop applies and no Tunnel or certificate is asked for; `boxe-node` logs `reason=runtime_class_not_allowed` once per pod ([Sandbox pod admission](sandbox-pod-admission.md#the-second-layer)).
+Only a pod whose binding has an identity (`Claimed` or `Direct`), active, with an IPv4 address, gets one; and since P5.10 only when its `spec.runtimeClassName` is one of the install's `sandboxRuntimeClasses` (`-sandbox-runtime-classes`, from `boxe-install`). A Sandbox pod on any other RuntimeClass, or none, gets no registration, so the standing drop applies and no Tunnel or certificate is asked for; `boxe-node` logs `reason=runtime_class_not_allowed` once per pod ([Sandbox pod admission](sandbox-pod-admission.md#the-second-layer)). Nor does a Sandbox pod in `kube-system` or `boxe-system`, whatever its fields (Q212, `reason=system_namespace`).
 
 A registration is keyed by `podUID`. The same interface name with a different `podUID` is a different registration: the old one is removed (listeners closed, certificate discarded) before the new one's rules are installed, so a recycled interface name never inherits a stale identity.
 

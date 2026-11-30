@@ -17,6 +17,10 @@ const (
 	// NarrowingDebounce: the comparison runs once policies have been quiet
 	// this long.
 	NarrowingDebounce = time.Second
+	// NarrowingDebounceMax caps the debounce (Q205): under constant churn the
+	// comparison still runs no later than this after the first change of a
+	// burst.
+	NarrowingDebounceMax = 5 * time.Second
 	// NarrowingWindow: the tunnels opened this long after a narrowing are
 	// reset as well, because a gateway replica can admit on a stale view for
 	// up to the measured 83 s (P5.2 finding 4).
@@ -32,7 +36,8 @@ const (
 // Narrowing resets a Sandbox's tunnels when its Egress Policy narrows (D97).
 // It keeps each registration's compiled slots (policy.Policy.Slots) and,
 // NarrowingDebounce after the last change of any EgressPolicy or of the
-// registration's selection labels, compares them with the current ones. A
+// registration's selection labels, and no later than NarrowingDebounceMax
+// after the first change of a burst, compares them with the current ones. A
 // change that is not policy.Additive resets every tunnel of that Sandbox at
 // once (t0), and at t0 + NarrowingWindow the tunnels opened since t0. An
 // additive change resets nothing.
@@ -60,8 +65,13 @@ type Narrowing struct {
 	mu       sync.Mutex
 	sbx      map[string]*tracked // pod UID
 	debounce kclock.Timer
-	closed   bool
-	work     sync.WaitGroup
+	// burst is when the first change not yet compared arrived (zero: none);
+	// gen numbers the debounce timers, so that only the latest one ends the
+	// burst.
+	burst  time.Time
+	gen    uint64
+	closed bool
+	work   sync.WaitGroup
 }
 
 type tracked struct {
@@ -127,7 +137,8 @@ func (n *Narrowing) Remove(reg Registration) {
 
 // Changed is called for every EgressPolicy change, and when the node's view
 // becomes fresh again (D98): the comparison runs NarrowingDebounce after the
-// last call.
+// last call, or NarrowingDebounceMax after the first call of the burst,
+// whichever is sooner.
 func (n *Narrowing) Changed() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -141,7 +152,14 @@ func (n *Narrowing) changedLocked() {
 	if n.debounce != nil {
 		n.debounce.Stop()
 	}
-	n.debounce = n.clk().AfterFunc(NarrowingDebounce, n.async(n.compare))
+	now := n.clk().Now()
+	if n.burst.IsZero() {
+		n.burst = now
+	}
+	delay := min(NarrowingDebounce, n.burst.Add(NarrowingDebounceMax).Sub(now))
+	n.gen++
+	gen := n.gen
+	n.debounce = n.clk().AfterFunc(max(delay, 0), n.async(func() { n.compare(gen) }))
 }
 
 // async runs f on its own goroutine, tracked by n.work: a fake clock runs
@@ -173,11 +191,17 @@ func (n *Narrowing) Close() {
 	n.work.Wait()
 }
 
-func (n *Narrowing) compare() {
+// compare runs for debounce timer gen. Only the latest timer ends the
+// burst; a change that arrived after it fired started a new timer, which
+// compares again.
+func (n *Narrowing) compare(gen uint64) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.closed {
 		return
+	}
+	if gen == n.gen {
+		n.burst = time.Time{}
 	}
 	for uid, s := range n.sbx {
 		slots, err := n.Slots(s.reg.Binding.Namespace, s.reg.Binding.SelectionLabels)

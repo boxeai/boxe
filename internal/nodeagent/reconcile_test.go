@@ -269,6 +269,37 @@ func TestRuntimeClassNotAllowed(t *testing.T) {
 	}
 }
 
+// TestSystemNamespaceSandboxNotRegistered (Q212): boxe-sandbox-pod does
+// not police kube-system or boxe-system, so a Sandbox pod there, even a
+// well-formed Kata one, is not registered; the refusal is logged once.
+// kube-system's other pods stay exempt.
+func TestSystemNamespaceSandboxNotRegistered(t *testing.T) {
+	w := newWorld()
+	w.sandbox("team", "vm", "vm", "10.244.1.10", "vethvm", 10)
+	w.sandbox("kube-system", "ks", "ks", "10.244.1.11", "vethks", 11)
+	w.sandbox("boxe-system", "bs", "bs", "10.244.1.12", "vethbs", 12)
+	g := newRig(w, &fakeTable{})
+	var logs strings.Builder
+	g.Log = slog.New(slog.NewTextHandler(&logs, nil))
+
+	mustReconcile(t, g)
+	mustReconcile(t, g)
+	if got := sandboxesOf(g.table.state()); got != "vethvm=vm@10.244.1.10:20000/20001" {
+		t.Fatalf("sandboxes %s, want only the Team's", got)
+	}
+	if !slices.Equal(g.lis.log, []string{"add vm vethvm 20000/20001"}) {
+		t.Fatalf("listeners %v", g.lis.log)
+	}
+	for _, pod := range []string{"kube-system/ks", "boxe-system/bs"} {
+		if n := strings.Count(logs.String(), "pod="+pod+" "); n != 1 {
+			t.Errorf("%s: refusal logged %d times, want once:\n%s", pod, n, logs.String())
+		}
+	}
+	if !strings.Contains(logs.String(), "reason="+ReasonSystemNamespace) {
+		t.Errorf("log lacks the reason:\n%s", logs.String())
+	}
+}
+
 // TestPrivilegedNeedsSafeRuntime (P8.4, D123): a privileged Sandbox pod is
 // registered only when the runtime check says its handler sets
 // privileged_without_host_devices; with no check configured, or a check
