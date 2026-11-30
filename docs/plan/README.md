@@ -60,7 +60,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P2.4 | Header replacement | P2.2, P2.3 | done (D50–D57 decided, applied) |
 | P2.5 | Audit mode and rejected-policy status | P2.2 | done (D40–D45 decided) |
 | P2.6 | `boxectl` | P2.2 | done (D46–D49 decided) |
-| P2.G | Phase 2 gate | P2.4–P2.6 | done, `make gate` passed (24 suites, [findings](../findings/P2.G.md)); signed off by the user 2026-11-29. Open residual: D82, ruled, not built |
+| P2.G | Phase 2 gate | P2.4–P2.6 | done, `make gate` passed (24 suites, [findings](../findings/P2.G.md)); signed off by the user 2026-11-29. Open residual: D82, ruled; built in P5.12 |
 | P3.1 | Sandbox Tokens and the issuer | P2.G | done (D28–D33 decided, follow-ups done) |
 | P3.2 | SigV4 signer library | P2.G | done (D9 applied, D10 decided) |
 | P3.3 | `aws` provider | P3.1 | done (D34–D38 decided; D36, D37 applied) |
