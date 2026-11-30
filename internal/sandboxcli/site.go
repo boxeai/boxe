@@ -54,6 +54,14 @@ func (f *flags) site(ctx context.Context, c *Clients) site {
 	if f.ingressDomain != nil {
 		override = *f.ingressDomain
 	}
+	return readSite(ctx, c, override)
+}
+
+// ReadSite reads the install's published settings as the summary uses them,
+// with no override.
+func ReadSite(ctx context.Context, c *Clients) Site { return readSite(ctx, c, "") }
+
+func readSite(ctx context.Context, c *Clients, override string) site {
 	st := site{IngressDomain: override}
 	s, err := installsettings.Read(ctx, c.Kube)
 	if err != nil {
