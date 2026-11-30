@@ -192,7 +192,7 @@ kubectl --context kind-boxe apply -f examples/model-agent/team.yaml -f examples/
 
 ### 2. The key and the grant
 
-[`credential.yaml`](../examples/model-agent/credential.yaml) is a Secret `research/anthropic` with the label `boxe.dev/credential: "true"`, and the CredentialGrant `research` that lets `research`'s Sandboxes read labelled Secrets in `research`. Put your key in as you apply it, so it is never written to a file:
+[`credential.yaml`](../examples/model-agent/credential.yaml) is a Secret `research/anthropic`, and the CredentialGrant `research` that lets `research`'s Sandboxes read the Secrets in `research`. Put your key in as you apply it, so it is never written to a file:
 
 ```shell
 sed "s/REPLACE-ME-with-your-anthropic-api-key/$ANTHROPIC_API_KEY/" examples/model-agent/credential.yaml \

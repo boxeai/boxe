@@ -12,7 +12,6 @@ function pretty(json: string): string {
 export function CredentialsPage() {
   const { session, team } = useApp();
   const cr = useAsync(() => api.credentials(team), [team]);
-  const [enableFor, setEnableFor] = useState<string>();
   const [roleArn, setRoleArn] = useState<string>();
   const c = cr.data;
   const role = c?.roles.find((r) => r.arn === roleArn) || c?.roles[0];
@@ -22,27 +21,23 @@ export function CredentialsPage() {
       <Head title="Credentials" sub="Real credentials never enter a Sandbox. boxe adds them to requests on the way out, only for rules that name them by credential URI (boxe-secret://…). Values are never shown here or logged." />
       {cr.error && !c ? <ErrorNote error={cr.error} retry={cr.reload} /> : !c ? <Loading /> : <>
         <section className="card">
-          <div className="card-head"><div><h2>Secrets</h2><p>Policies name a Kubernetes Secret as <span className="mono">boxe-secret://k8s.boxe.dev/&lt;namespace&gt;/&lt;secret&gt;/&lt;key&gt;</span>. It is served only if a cluster admin granted the Sandbox's namespace the Secret's, and its owner labels it <span className="mono">boxe.dev/credential: "true"</span>. Being able to write policy doesn't make every Secret usable.</p></div></div>
+          <div className="card-head"><div><h2>Secrets</h2><p>Policies name a Kubernetes Secret as <span className="mono">boxe-secret://k8s.boxe.dev/&lt;namespace&gt;/&lt;secret&gt;/&lt;key&gt;</span>. It is served only if a cluster admin granted the Sandbox's namespace the Secret's namespace, with a <span className="mono">CredentialGrant</span>. Being able to write policy doesn't make every Secret usable.</p></div></div>
           <div className="card-body flush wrap">
-            {!c.secrets.length ? <div className="empty">No Secrets are labelled for boxe or named by a policy{team ? " in " + team : ""}.</div> : (
-              <table className="tbl"><thead><tr><th>Secret</th><th>Namespace</th><th>Enabled for boxe</th><th>Used by</th><th /></tr></thead>
+            {!c.secrets.length ? <div className="empty">No Secrets are named by a policy{team ? " in " + team : ""}.</div> : (
+              <table className="tbl"><thead><tr><th>Secret</th><th>Namespace</th><th>Status</th><th>Used by</th><th /></tr></thead>
                 <tbody>{c.secrets.map((s) => {
                   const k = s.namespace + "/" + s.name, used = s.usedBy || [];
                   return (
                     <Fragment key={k}>
                       <tr>
                         <td><span className="redact" aria-hidden="true" style={{ marginRight: 10 }} /><b className="mono">{s.name}</b></td><td>{s.namespace}</td>
-                        <td>{!s.visible ? <span className="muted">Not visible to you</span> : !s.exists ? <span className="pill" style={{ color: "var(--glove)" }}>Missing</span> : s.enabled ? <span className="pill running">Enabled</span> : <span className="pill" style={{ color: "var(--glove)" }}>Not enabled</span>}</td>
+                        <td>{!s.visible ? <span className="muted">Not visible to you</span> : !s.exists ? <span className="pill" style={{ color: "var(--glove)" }}>Missing</span> : <span className="pill running">Exists</span>}</td>
                         <td>{used.length ? used.map((u, i) => (
                           <Fragment key={i}>{i ? <br /> : null}<a href={href.policy(u.policy.split("/")[0] || s.namespace, u.policy.split("/").pop() || u.policy)}>{u.policy}</a> rule {u.rule + 1}, <span className="mono">{u.header}</span> from key <span className="mono">{u.key}</span>
                             {u.granted === false && <span className="red"> (not granted: Sandboxes in {u.policy.split("/")[0]} may not read Secrets in {s.namespace})</span>}</Fragment>
                         )) : <span className="muted">No policy uses it</span>}</td>
-                        <td style={{ textAlign: "right" }}>{s.visible && s.exists && !s.enabled ? <button type="button" className="btn small" aria-expanded={enableFor === k} onClick={() => setEnableFor(enableFor === k ? undefined : k)}>How to enable</button>
-                          : s.visible && !s.exists ? <span className="muted" style={{ fontSize: "var(--s-1)" }}>Create it in Kubernetes</span> : null}</td>
+                        <td style={{ textAlign: "right" }}>{s.visible && !s.exists ? <span className="muted" style={{ fontSize: "var(--s-1)" }}>Create it in Kubernetes</span> : null}</td>
                       </tr>
-                      {enableFor === k && <tr><td colSpan={5} style={{ background: "var(--paper-2)" }}>
-                        <p style={{ fontSize: "var(--s-2)", marginBottom: 8 }}>Enabling lets boxe serve this Secret to Sandboxes in every namespace a CredentialGrant grants {s.namespace}. Its owner runs:</p>
-                        <Cli text={`kubectl label secret ${s.name} -n ${s.namespace} boxe.dev/credential=true`} /></td></tr>}
                     </Fragment>
                   );
                 })}</tbody></table>
@@ -50,7 +45,7 @@ export function CredentialsPage() {
           </div>
         </section>
         <section className="card">
-          <div className="card-head"><div><h2>Grants</h2><p>The Kubernetes provider's grant table, from the cluster's <span className="mono">CredentialGrant</span> objects: the namespaces whose labelled Secrets each namespace's Sandboxes may read. Nothing is granted by default, not even a namespace's own Secrets. Only cluster admins write CredentialGrants.</p></div></div>
+          <div className="card-head"><div><h2>Grants</h2><p>The Kubernetes provider's grant table, from the cluster's <span className="mono">CredentialGrant</span> objects: the namespaces whose Secrets each namespace's Sandboxes may read. Nothing is granted by default, not even a namespace's own Secrets. Only cluster admins write CredentialGrants.</p></div></div>
           {!c.grants.readable ? <div className="empty">You can't read the CredentialGrants{c.grants.reason ? ": " + c.grants.reason : ""}. Whether a Secret is granted isn't shown.</div>
             : !Object.keys(c.grants.grants).length ? <div className="empty">No namespace {team ? "here " : ""}is granted any Secrets.</div>
             : <div className="card-body flush wrap"><table className="tbl"><thead><tr><th>Sandboxes in</th><th>May read Secrets in</th></tr></thead>

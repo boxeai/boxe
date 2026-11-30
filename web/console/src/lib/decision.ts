@@ -67,9 +67,8 @@ const DENY: Record<string, (c: { pol: string; host: string; method: string; e?: 
     : `No policy lets this Sandbox reach ${host || "this host"}.`,
   policy_rejected: ({ host }) => `Two policies disagree about ${host || "this host"}, so both are switched off until someone fixes them.`,
   credential_refused: ({ e }) => {
-    const f = credFailure(e);
-    const why = f === "SECRET_NOT_ENABLED" ? " (its Secret isn't enabled for boxe)" : f === "NAMESPACE_NOT_GRANTED" ? " (this Sandbox's namespace isn't granted the Secret's)" : "";
-    return `Allowed, but the credential isn't usable for this Sandbox${why}, so nothing was sent.`;
+    const f = e?.credential?.failure;
+    return `Allowed, but the credential isn't usable for this Sandbox${f ? ` (${f})` : ""}, so nothing was sent.`;
   },
   credential_provider_unknown: () => "Allowed, but the rule's credential URI names a provider this install doesn't have, so nothing was sent.",
   credential_unavailable: () => "Allowed, but boxe couldn't fetch the credential just now, so nothing was sent.",
@@ -166,12 +165,6 @@ export function whyEvent(e: DecisionEvent): string {
   }
   const f = DENY[e.reason];
   return f ? f({ pol, host, method, e }) : "Blocked.";
-}
-
-/** The failure that refused a credential: the effect's, or the first header's. */
-function credFailure(e?: DecisionEvent): string | undefined {
-  const c = e?.credential;
-  return c?.failure || Object.values(c?.headers || {}).find((h) => h.failure)?.failure;
 }
 
 // ---------- explain ----------

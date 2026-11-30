@@ -23,7 +23,7 @@ export function Policies({ sel }: { sel?: { ns: string; name: string } }) {
   const secretMap = new Map<string, boolean>();
   for (const s of secrets.data?.secrets || []) for (const u of s.usedBy || []) {
     const k = secretKey(u.policy.split("/")[0] || "", s.namespace, s.name);
-    if (u.granted === false || (s.visible && !(s.exists && s.enabled))) secretMap.set(k, false);
+    if (u.granted === false || (s.visible && !s.exists)) secretMap.set(k, false);
     else if (s.visible && u.granted) secretMap.set(k, true);
   }
 

@@ -244,18 +244,14 @@ The Guest sends a Placeholder wherever a real credential belongs. The gateway ne
 A rule names a credential as `boxe-secret://<provider>/<path>`. The host picks a provider from the registry: the cluster's `CredentialProvider` objects, cluster-scoped and written only by cluster admins, each named after the host it serves and giving an address, a service account and the RPCs it serves (`FetchSecret`, `FetchAWSCredentials`). The gateway pins each provider to the component SPIFFE ID of that service account in `boxe-system`, so no Team can present it. `boxe-extproc` watches the CredentialProviders and applies each change without a restart, dialling a provider anew only when its address or service account changes. It validates each object itself with a strict decode, so an object with an unknown field or a bad value is not registered.
 
 - Before the gateway's first LIST of CredentialProviders: 503 `credential_unavailable` for every credential, no call, and `/readyz` fails.
-- A host with no valid CredentialProvider: 403 `credential_provider_unknown`, no call.
-- A provider that does not serve the needed RPC, or refuses: 403 `credential_refused`.
-- An unavailable provider, a timeout (4 s) or a refused gateway: 503 `credential_unavailable`.
+- A host with no valid CredentialProvider, or a provider that does not serve the needed RPC: 500 `credential_provider_unknown`, no call.
+- A provider refusal is a plain gRPC code, mapped as in Agent Substrate: `UNAVAILABLE` or `DEADLINE_EXCEEDED` (including a down provider or the 4 s timeout) is 503 `credential_unavailable`; every other code is 403 `credential_refused`.
 
 The policy compiler checks only the URI grammar, so a policy never turns Invalid because of the registry; `boxectl lint` checks the bundled providers' path shapes. Only the provider interprets the path. Two layers decide who may call a provider: a NetworkPolicy admits its port only from `boxe-system` pods labelled `boxe.dev/credential-client: "true"` (set on `boxe-egress`), and the RPC refuses every identity but `boxe-egress`'s; the RPC check alone suffices where the CNI ignores NetworkPolicy.
 
 ### The k8s provider
 
-`boxe-credprovider-k8s` serves `k8s.boxe.dev`, path `<namespace>/<secret>/<key>`. It keeps no copy: it reads the Secret on every call, so a rotated, deleted or unlabelled Secret takes effect on the next request. It serves a Secret only when both hold:
-
-1. **Grant.** A `CredentialGrant`, cluster-scoped and written only by cluster admins, names a Sandbox namespace and the Secret namespaces it may read; grants add up. Nothing is granted by default, not even a Team's own namespace; the install ships none; the provider watches them, so a change needs no restart, and until its first LIST every fetch is refused as unavailable.
-2. **Label.** The Secret carries `boxe.dev/credential: "true"`.
+`boxe-credprovider-k8s` serves `k8s.boxe.dev`, path `<namespace>/<secret>/<key>`. It keeps no copy: it reads the Secret on every call, so a rotated or deleted Secret takes effect on the next request. It serves a Secret only when a `CredentialGrant`, cluster-scoped and written only by cluster admins, lets the Sandbox's namespace read the Secret's namespace; grants add up. Nothing is granted by default, not even a Team's own namespace; the install ships none; the provider watches them, so a change needs no restart, and until its first LIST every fetch is refused as unavailable. A missing Secret is refused as permission denied, like an ungranted one.
 
 So writing a policy reaches no Secret by itself.
 
@@ -264,8 +260,8 @@ So writing a policy reaches no Secret by itself.
 `replaceHeaders` (1 to 8 entries of `{header, prefix, credentialUri | sandboxJwt}`) overwrites each named header with `prefix + secret` on requests that matched the rule and carry the header; the Guest's value is discarded unread. Inside the gateway:
 
 - The credential is the one of the rule that allowed the request, after routes, so a denied request never causes a provider call.
-- A request carrying the header more than once is refused. `TRACE` and `CONNECT` never receive a credential, even on a rule without routes.
-- The request is refused if its headers would exceed Envoy's 60 KiB limit once written.
+- The header is overwritten: every value the Guest sent for it is replaced. `TRACE` and `CONNECT` never receive a credential, even on a rule without routes.
+- The served value is cleaned as in Agent Substrate: trailing CR and LF are trimmed, and a value that is then empty or holds a control character is refused (503).
 - The gateway does not inspect or rewrite responses and keeps no copy of a value.
 - `http` rules take an effect only with `allowCleartextCredential: true`.
 
@@ -278,7 +274,7 @@ So writing a policy reaches no Secret by itself.
 3. It fetches credentials (`FetchAWSCredentials`) from the provider the URI names, passing the Sandbox's name and UID from its certificate.
 4. It strips the Guest's signature and re-signs as the last step, after every other header change.
 
-For the role flow (`boxe-secret://aws.boxe.dev/role/<role-arn>`), `boxe-credprovider-aws` mints a Sandbox Token with audience `sts.amazonaws.com` and calls `AssumeRoleWithWebIdentity` with the Sandbox's name as session name, refusing names that are not valid session names rather than truncating them. It caches per (Sandbox UID, role) until shortly before expiry, so a re-created Sandbox never receives its predecessor's credentials, and a failed refresh denies rather than serving credentials close to expiry. A trust-policy change reaches a Sandbox at its next refresh, at most 55 minutes later by default. AWS itself checks the token's `sub` against the role's trust policy, so naming another Team's role gets nothing. `ROLE_DENIED` covers both a trust-policy refusal and a refused token; the provider's log tells them apart. The gateway also caches role credentials, by (role, SPIFFE ID, Sandbox UID), until expiry minus 5 minutes, and evicts them on a refusal.
+For the role flow (`boxe-secret://aws.boxe.dev/role/<role-arn>`), `boxe-credprovider-aws` mints a Sandbox Token with audience `sts.amazonaws.com` and calls `AssumeRoleWithWebIdentity` with the Sandbox's name as session name, refusing names that are not valid session names rather than truncating them. It caches per (Sandbox UID, role) until shortly before expiry, so a re-created Sandbox never receives its predecessor's credentials, and a failed refresh denies rather than serving credentials close to expiry. A trust-policy change reaches a Sandbox at its next refresh, at most 55 minutes later by default. AWS itself checks the token's `sub` against the role's trust policy, so naming another Team's role gets nothing. A trust-policy refusal and a refused token are both `PERMISSION_DENIED`; the provider's log tells them apart. The gateway also caches role credentials, by (role, SPIFFE ID, Sandbox UID), until expiry minus 5 minutes, and evicts them on a refusal.
 
 For static keys, a `k8s.boxe.dev` URI names a Secret with keys `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, served by the k8s provider under the same grant and label. So `boxe-credprovider-aws` reads no Kubernetes object and has no RBAC and no service account token.
 

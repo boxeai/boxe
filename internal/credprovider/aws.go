@@ -150,13 +150,13 @@ func NewAWSServer(trustDomain, installNamespace string, minter TokenMinter, sts 
 }
 
 // FetchSecret is not served here: after the caller check, every request is
-// refused as REFERENCE_UNSUPPORTED, reading nothing.
+// refused as INVALID_ARGUMENT, reading nothing.
 func (s *AWSServer) FetchSecret(ctx context.Context, req *credproviderv1.FetchSecretRequest) (*credproviderv1.FetchSecretResponse, error) {
 	r := callerIs(ctx, s.gateway)
 	if r == nil {
-		r = Refuse(credproviderv1.FailureReason_REFERENCE_UNSUPPORTED, "this provider serves only FetchAWSCredentials")
+		r = Refuse(codes.InvalidArgument, "this provider serves only FetchAWSCredentials")
 	}
-	return nil, r.Status(req.GetUri())
+	return nil, r.Status()
 }
 
 // FetchAWSCredentials runs the contract's checks in order and serves on
@@ -166,8 +166,8 @@ func (s *AWSServer) FetchAWSCredentials(ctx context.Context, req *credproviderv1
 	log := s.log.With("sandbox_spiffe_id", req.GetSandboxSpiffeId(), "sandbox_name", req.GetSandboxName(),
 		"sandbox_uid", req.GetSandboxUid(), "uri", req.GetUri())
 	if r != nil {
-		log.Info("refused credential", "code", r.Code.String(), "reason", r.Reason.String(), "detail", r.Msg)
-		return nil, r.Status(req.GetUri())
+		log.Info("refused credential", "code", r.Code.String(), "detail", r.Msg)
+		return nil, r.Status()
 	}
 	resp := &credproviderv1.FetchAWSCredentialsResponse{
 		AccessKeyId: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey, SessionToken: creds.SessionToken,
@@ -197,33 +197,33 @@ func (s *AWSServer) fetch(ctx context.Context, req *credproviderv1.FetchAWSCrede
 	}
 	// 2: the URI: aws.boxe.dev, role/<role ARN>.
 	if req.GetUri() == "" {
-		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_REQUEST_INVALID, "uri is missing")
+		return AWSCredentials{}, "", Refuse(codes.InvalidArgument, "uri is missing")
 	}
 	u, err := credentialuri.Parse(req.GetUri())
 	if err != nil {
-		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_REQUEST_INVALID, "uri %v", err)
+		return AWSCredentials{}, "", Refuse(codes.InvalidArgument, "uri %v", err)
 	}
 	if u.Provider != credentialuri.ProviderAWS {
-		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_REFERENCE_UNSUPPORTED, "uri names provider %s; this provider is %s", u.Provider, credentialuri.ProviderAWS)
+		return AWSCredentials{}, "", Refuse(codes.InvalidArgument, "uri names provider %s; this provider is %s", u.Provider, credentialuri.ProviderAWS)
 	}
 	roleARN, err := credentialuri.ParseAWSRole(u)
 	if err != nil {
-		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_REQUEST_INVALID, "uri %v", err)
+		return AWSCredentials{}, "", Refuse(codes.InvalidArgument, "uri %v", err)
 	}
 	// 3: the Sandbox identity.
 	sbxNS, kind, idName, err := SandboxIDName(s.trustDomain, req.GetSandboxSpiffeId())
 	if err != nil {
-		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_SANDBOX_ID_INVALID, "sandbox_spiffe_id: %v", err)
+		return AWSCredentials{}, "", Refuse(codes.InvalidArgument, "sandbox_spiffe_id: %v", err)
 	}
 	if len(validation.IsDNS1123Subdomain(req.GetSandboxName())) != 0 {
-		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_SANDBOX_ID_INVALID, "sandbox_name is not a DNS-1123 subdomain")
+		return AWSCredentials{}, "", Refuse(codes.InvalidArgument, "sandbox_name is not a DNS-1123 subdomain")
 	}
 	if !sandboxUIDRe.MatchString(req.GetSandboxUid()) {
-		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_SANDBOX_ID_INVALID, "sandbox_uid is not 1 to 128 characters of [A-Za-z0-9-]")
+		return AWSCredentials{}, "", Refuse(codes.InvalidArgument, "sandbox_uid is not 1 to 128 characters of [A-Za-z0-9-]")
 	}
 	// A Direct Sandbox's SPIFFE ID names the Sandbox itself.
 	if kind == "direct" && idName != req.GetSandboxName() {
-		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_SANDBOX_MISMATCH,
+		return AWSCredentials{}, "", Refuse(codes.PermissionDenied,
 			"sandbox_name %q is not the Direct Sandbox %q of sandbox_spiffe_id", req.GetSandboxName(), idName)
 	}
 	// 4: the session name is the identity name (the claim's name, or a Direct
@@ -233,7 +233,7 @@ func (s *AWSServer) fetch(ctx context.Context, req *credproviderv1.FetchAWSCrede
 	// characters) is refused, not truncated: a truncated name could equal
 	// another claim's real name.
 	if !sessionNameRe.MatchString(idName) {
-		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_SESSION_NAME_INVALID,
+		return AWSCredentials{}, "", Refuse(codes.FailedPrecondition,
 			"identity name %q is not a valid STS RoleSessionName (2 to 64 characters)", idName)
 	}
 	return s.role(ctx, roleARN, req.GetSandboxSpiffeId(), sbxNS, req.GetSandboxName(), req.GetSandboxUid())
@@ -270,11 +270,11 @@ func (s *AWSServer) role(ctx context.Context, roleARN, spiffeID, ns, name, uid s
 			if errors.As(res.Err, &r) {
 				return AWSCredentials{}, "", r
 			}
-			return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_DEPENDENCY_UNAVAILABLE, "fetching role credentials failed")
+			return AWSCredentials{}, "", Refuse(codes.Unavailable, "fetching role credentials failed")
 		}
 		return res.Val.(AWSCredentials), "sts", nil
 	case <-ctx.Done():
-		return AWSCredentials{}, "", Refuse(credproviderv1.FailureReason_DEPENDENCY_TIMEOUT, "fetching role credentials timed out")
+		return AWSCredentials{}, "", Refuse(codes.DeadlineExceeded, "fetching role credentials timed out")
 	}
 }
 
@@ -386,13 +386,13 @@ func (s *AWSServer) assume(ctx context.Context, roleARN, spiffeID, ns, name, uid
 		// The live Sandbox by this name and UID is not the one the gateway
 		// saw (for example the claim changed). Discard the token.
 		s.forgetUID(uid)
-		return AWSCredentials{}, Refuse(credproviderv1.FailureReason_SANDBOX_MISMATCH,
+		return AWSCredentials{}, Refuse(codes.PermissionDenied,
 			"the identity service names this Sandbox %s, not %s", id.GetSpiffeId(), spiffeID)
 	}
 	// The session name is the identity name (D36), checked in fetch.
 	_, _, sessionName, err := SandboxIDName(s.trustDomain, spiffeID)
 	if err != nil {
-		return AWSCredentials{}, Refuse(credproviderv1.FailureReason_SANDBOX_MISMATCH, "sandbox_spiffe_id: %v", err)
+		return AWSCredentials{}, Refuse(codes.PermissionDenied, "sandbox_spiffe_id: %v", err)
 	}
 	res, err := s.sts.AssumeRoleWithWebIdentity(ctx, roleARN, sessionName, tok.GetToken())
 	tok.Token = ""
@@ -400,28 +400,28 @@ func (s *AWSServer) assume(ctx context.Context, roleARN, spiffeID, ns, name, uid
 		var se *STSError
 		switch {
 		case errors.As(err, &se) && !se.Transient():
-			return AWSCredentials{}, Refuse(credproviderv1.FailureReason_ROLE_DENIED, "STS refused role %s: %s: %s", roleARN, se.Code, se.Message)
+			return AWSCredentials{}, Refuse(codes.PermissionDenied, "STS refused role %s: %s: %s", roleARN, se.Code, se.Message)
 		case errors.As(err, &se):
-			return AWSCredentials{}, Refuse(credproviderv1.FailureReason_DEPENDENCY_UNAVAILABLE, "STS unavailable for role %s: %s", roleARN, se.Code)
+			return AWSCredentials{}, Refuse(codes.Unavailable, "STS unavailable for role %s: %s", roleARN, se.Code)
 		case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
-			return AWSCredentials{}, Refuse(credproviderv1.FailureReason_DEPENDENCY_TIMEOUT, "STS did not answer in time")
+			return AWSCredentials{}, Refuse(codes.DeadlineExceeded, "STS did not answer in time")
 		default:
 			s.log.Error("calling STS", "role_arn", roleARN, "err", err)
-			return AWSCredentials{}, Refuse(credproviderv1.FailureReason_DEPENDENCY_UNAVAILABLE, "cannot reach STS")
+			return AWSCredentials{}, Refuse(codes.Unavailable, "cannot reach STS")
 		}
 	}
 	c := res.Credentials
 	if res.SubjectFromWebIdentityToken != "" && res.SubjectFromWebIdentityToken != spiffeID {
 		c.clear()
-		return AWSCredentials{}, Refuse(credproviderv1.FailureReason_SANDBOX_MISMATCH, "STS reports subject %s, not %s", res.SubjectFromWebIdentityToken, spiffeID)
+		return AWSCredentials{}, Refuse(codes.PermissionDenied, "STS reports subject %s, not %s", res.SubjectFromWebIdentityToken, spiffeID)
 	}
-	if !accessKeyIDRe.MatchString(c.AccessKeyID) || CheckValue([]byte(c.SecretAccessKey)) != nil || CheckValue([]byte(c.SessionToken)) != nil {
+	if !accessKeyIDRe.MatchString(c.AccessKeyID) || checkAWSValue([]byte(c.SecretAccessKey)) != nil || checkAWSValue([]byte(c.SessionToken)) != nil {
 		c.clear()
-		return AWSCredentials{}, Refuse(credproviderv1.FailureReason_DEPENDENCY_UNAVAILABLE, "STS returned malformed credentials")
+		return AWSCredentials{}, Refuse(codes.Unavailable, "STS returned malformed credentials")
 	}
 	if c.validFor(s.cfg.Now()) < s.cfg.MinValidity {
 		c.clear()
-		return AWSCredentials{}, Refuse(credproviderv1.FailureReason_DEPENDENCY_UNAVAILABLE, "STS returned credentials that expire within %s", s.cfg.MinValidity)
+		return AWSCredentials{}, Refuse(codes.Unavailable, "STS returned credentials that expire within %s", s.cfg.MinValidity)
 	}
 	return c, nil
 }
@@ -443,14 +443,14 @@ func (s *AWSServer) mintRefusal(err error, uid string) *Refusal {
 		if st.Code() != codes.FailedPrecondition {
 			s.forgetUID(uid)
 		}
-		return Refuse(credproviderv1.FailureReason_SANDBOX_NOT_ELIGIBLE, "the identity service refused a Sandbox Token: %s %s", st.Code(), reason)
+		return Refuse(codes.FailedPrecondition, "the identity service refused a Sandbox Token: %s %s", st.Code(), reason)
 	case codes.InvalidArgument:
-		return Refuse(credproviderv1.FailureReason_REQUEST_INVALID, "the identity service refused the token request: %s", reason)
+		return Refuse(codes.InvalidArgument, "the identity service refused the token request: %s", reason)
 	case codes.DeadlineExceeded:
-		return Refuse(credproviderv1.FailureReason_DEPENDENCY_TIMEOUT, "the identity service did not answer in time")
+		return Refuse(codes.DeadlineExceeded, "the identity service did not answer in time")
 	default:
 		// PERMISSION_DENIED (this provider is not a minter: a deployment
 		// fault), UNAVAILABLE after retries, INTERNAL, transport failures.
-		return Refuse(credproviderv1.FailureReason_DEPENDENCY_UNAVAILABLE, "the identity service cannot mint a Sandbox Token: %s %s", st.Code(), reason)
+		return Refuse(codes.Unavailable, "the identity service cannot mint a Sandbox Token: %s %s", st.Code(), reason)
 	}
 }

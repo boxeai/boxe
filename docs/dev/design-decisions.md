@@ -89,12 +89,13 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 
 ## Credentials are named by URI and resolved by pluggable providers
 
-**Decision.** A rule names a credential as `boxe-secret://<provider>/<path>`. The host picks a provider registered with the install; the gateway calls it over mTLS with the URI and the Sandbox's verified SPIFFE ID, and the provider decides by its own default-deny policy. The bundled `k8s` provider requires an admin's grant for the Sandbox's namespace and an opt-in label on the Secret.
+**Decision.** A rule names a credential as `boxe-secret://<provider>/<path>`. The host picks a provider registered with the install; the gateway calls it over mTLS with the URI and the Sandbox's verified SPIFFE ID, and the provider decides by its own default-deny policy. The bundled `k8s` provider requires an admin's grant for the Sandbox's namespace. The provider API, the refusal codes and the gateway's handling of them follow Agent Substrate: a refusal is a plain gRPC code, the gateway answers 403 or 503 by it, and trims trailing CR and LF from a served value.
 
-**Why.** Naming Secrets directly in the API means every new secret store changes the API and the gateway, and the access rule lives invisibly in code. URIs let stores plug in, and make access a visible admin decision. The model and the provider proto mirror Substrate's, so a Substrate provider ports with a rename.
+**Why.** Naming Secrets directly in the API means every new secret store changes the API and the gateway, and the access rule lives invisibly in code. URIs let stores plug in, and make access a visible admin decision. Matching Substrate keeps one model to learn and lets a Substrate provider port with a rename; finer refusal reasons, a per-Secret opt-in label and stricter value checks were each extra surface that the grant and the codes already cover.
 
 **Consequences.**
-- Writing a policy reaches no Secret by itself, not even in its own namespace: it needs the grant and the label.
+- Writing a policy reaches no Secret by itself, not even in its own namespace: it needs the grant. A grant covers every Secret of the granted namespace, so Secrets no Sandbox should use stay out of granted namespaces.
+- A refusal says only 403 or 503 and the provider's message in the gateway's log; there is no stable reason per failure.
 - Vault or a cloud secret manager plugs in as a provider, with no gateway or API change.
 - A URI naming no registered provider fails closed.
 - The registry and the grant table are cluster-scoped, admin-only kinds, `CredentialProvider` and `CredentialGrant`, with an `Accepted` status; until the gateway's first LIST of providers, or the provider's of grants, every credential is refused.
@@ -105,7 +106,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 
 ## The provider registry and the grants are cluster-scoped kinds
 
-**Decision.** A `CredentialProvider` (named after the URI host it serves) registers a provider with its address, its service account in `boxe-system` and its RPCs; a `CredentialGrant` lets one Sandbox namespace read the labelled Secrets of listed namespaces, and grants add up. Both are cluster-scoped, every field required, written only by cluster admins, and carry an `Accepted` condition from `boxe-controller`. The gateway and the k8s provider watch them live and validate each object themselves; until their first LIST is in, every credential is refused.
+**Decision.** A `CredentialProvider` (named after the URI host it serves) registers a provider with its address, its service account in `boxe-system` and its RPCs; a `CredentialGrant` lets one Sandbox namespace read the Secrets of listed namespaces, and grants add up. Both are cluster-scoped, every field required, written only by cluster admins, and carry an `Accepted` condition from `boxe-controller`. The gateway and the k8s provider watch them live and validate each object themselves; until their first LIST is in, every credential is refused.
 
 **Why.** These are cluster decisions about who reaches which secrets, which Kubernetes models as cluster-scoped kinds that RBAC can keep from Teams. A typed object gets schema validation and status, so an admin sees whether a registration or grant is in force, and a change needs no restart. Naming a service account rather than a SPIFFE ID keeps the trust domain out of every registration and makes "a component of `boxe-system`" a property of the shape, not a check.
 

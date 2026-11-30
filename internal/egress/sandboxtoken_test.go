@@ -677,8 +677,8 @@ func TestSandboxJWT(t *testing.T) {
 			t.Fatalf("%s: %v", c.failure, resp)
 		}
 		evs := h.events(t)
-		expectFields(t, evs[0], map[string]any{"reason": string(c.reason), "credential.failure": c.failure,
-			"credential.headers.authorization.failure": c.failure})
+		expectFields(t, evs[0], map[string]any{"reason": string(c.reason), "credential.failure": nil,
+			"credential.headers.authorization.failure": nil})
 		h.noTokenLeak(t, resp, evs)
 	}
 	h.minter.err = nil

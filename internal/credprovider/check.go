@@ -1,6 +1,6 @@
 // Package credprovider is the Credential Provider contract,
 // docs/dev/contracts/credential-provider.md: the pure checks every provider runs
-// (who may call, what a servable value looks like), the refusal statuses,
+// (who may call), the refusal statuses,
 // the gateway's mapping of a refusal to an HTTP status, the Kubernetes
 // Secrets provider that cmd/boxe-credprovider-k8s serves (k8s.boxe.dev,
 // with its grant table, D91) and the AWS role provider that
@@ -11,29 +11,14 @@ import (
 	"fmt"
 	"strings"
 
-	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"k8s.io/apimachinery/pkg/util/validation"
 
-	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
 	"github.com/samueltorres/boxe/internal/spiffeid"
 )
 
 const (
-	// ErrorDomain is the google.rpc.ErrorInfo domain of every refusal.
-	ErrorDomain = "credprovider.boxe.dev"
-
-	// EnabledLabel, set to "true" on a Secret, offers it for injection. A
-	// Secret without it is refused with SECRET_NOT_ENABLED even in a
-	// namespace the grant table grants, so that neither writing an Egress
-	// Policy nor an admin's grant by itself gives access to every Secret in
-	// a namespace (D11, D91).
-	EnabledLabel = "boxe.dev/credential"
-
-	// MaxValueBytes is the longest value served.
-	MaxValueBytes = 16384
-
 	// GatewayServiceAccount and ServiceAccount name the caller and the k8s
 	// provider in the install namespace (docs/dev/contracts/component-certificate.md).
 	GatewayServiceAccount = "boxe-egress"
@@ -97,119 +82,49 @@ func SandboxIDName(trustDomain, raw string) (ns, kind, name string, err error) {
 	return ns, seg[2], seg[3], nil
 }
 
-// Refusal is a failed check: a gRPC code, a FailureReason and a message safe
-// to log. A message never holds a secret value.
+// Refusal is a failed check: a gRPC code and a message safe to log. A
+// message never holds a secret value.
 type Refusal struct {
-	Code   codes.Code
-	Reason credproviderv1.FailureReason
-	Msg    string
+	Code codes.Code
+	Msg  string
 }
 
-func (r *Refusal) Error() string { return r.Code.String() + "/" + r.Reason.String() + ": " + r.Msg }
+func (r *Refusal) Error() string { return r.Code.String() + ": " + r.Msg }
 
-// reasonCode is the contract's code for each reason.
-var reasonCode = map[credproviderv1.FailureReason]codes.Code{
-	credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY: codes.Unauthenticated,
-	credproviderv1.FailureReason_REQUEST_INVALID:           codes.InvalidArgument,
-	credproviderv1.FailureReason_SANDBOX_ID_INVALID:        codes.InvalidArgument,
-	credproviderv1.FailureReason_REFERENCE_UNSUPPORTED:     codes.InvalidArgument,
-	credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED:     codes.PermissionDenied,
-	credproviderv1.FailureReason_SECRET_NOT_ENABLED:        codes.PermissionDenied,
-	credproviderv1.FailureReason_SECRET_NOT_FOUND:          codes.NotFound,
-	credproviderv1.FailureReason_KEY_NOT_FOUND:             codes.NotFound,
-	credproviderv1.FailureReason_VALUE_EMPTY:               codes.FailedPrecondition,
-	credproviderv1.FailureReason_VALUE_INVALID:             codes.FailedPrecondition,
-	credproviderv1.FailureReason_VALUE_TOO_LARGE:           codes.FailedPrecondition,
-	credproviderv1.FailureReason_DEPENDENCY_UNAVAILABLE:    codes.Unavailable,
-	credproviderv1.FailureReason_DEPENDENCY_TIMEOUT:        codes.DeadlineExceeded,
-	credproviderv1.FailureReason_SANDBOX_MISMATCH:          codes.PermissionDenied,
-	credproviderv1.FailureReason_SANDBOX_NOT_ELIGIBLE:      codes.FailedPrecondition,
-	credproviderv1.FailureReason_SESSION_NAME_INVALID:      codes.FailedPrecondition,
-	credproviderv1.FailureReason_ROLE_DENIED:               codes.PermissionDenied,
+// Refuse builds a refusal with code.
+func Refuse(code codes.Code, format string, args ...any) *Refusal {
+	return &Refusal{Code: code, Msg: fmt.Sprintf(format, args...)}
 }
 
-// Refuse builds the refusal for reason with the contract's code.
-func Refuse(reason credproviderv1.FailureReason, format string, args ...any) *Refusal {
-	code, ok := reasonCode[reason]
-	if !ok {
-		code = codes.Internal
-	}
-	return &Refusal{Code: code, Reason: reason, Msg: fmt.Sprintf(format, args...)}
-}
+// Status returns the refusal as a gRPC status error.
+func (r *Refusal) Status() error { return status.Error(r.Code, r.Msg) }
 
-// Status returns the refusal as the contract's gRPC status: the code, the
-// message and exactly one ErrorInfo whose metadata is exactly the request's
-// credential URI (empty when it had none) and nothing else. The URI names
-// the credential, never its value.
-func (r *Refusal) Status(uri string) error {
-	return r.status(map[string]string{"uri": uri})
-}
-
-func (r *Refusal) status(md map[string]string) error {
-	st := status.New(r.Code, r.Msg)
-	withInfo, err := st.WithDetails(&errdetails.ErrorInfo{
-		Domain:   ErrorDomain,
-		Reason:   r.Reason.String(),
-		Metadata: md,
-	})
-	if err != nil {
-		return st.Err()
-	}
-	return withInfo.Err()
-}
-
-// CheckValue decides whether v may be served: non-empty, at most
-// MaxValueBytes, printable ASCII only (no control character of any kind, so
-// no tab and no trailing newline, and nothing above 0x7E), and no leading or
-// trailing space, which an HTTP header would silently trim. The refusal says
-// what is wrong, never where or with which byte.
-func CheckValue(v []byte) *Refusal {
-	switch {
-	case len(v) == 0:
-		return Refuse(credproviderv1.FailureReason_VALUE_EMPTY, "value is empty")
-	case len(v) > MaxValueBytes:
-		return Refuse(credproviderv1.FailureReason_VALUE_TOO_LARGE, "value is longer than %d bytes", MaxValueBytes)
+// checkAWSValue refuses an AWS secret access key or session token the gateway
+// could not sign with: empty, or holding a control character or a byte
+// outside printable ASCII.
+func checkAWSValue(v []byte) error {
+	if len(v) == 0 {
+		return fmt.Errorf("value is empty")
 	}
 	for _, b := range v {
 		if b < 0x20 || b > 0x7e {
-			return Refuse(credproviderv1.FailureReason_VALUE_INVALID, "value contains a control character or a byte outside printable ASCII")
+			return fmt.Errorf("value contains a control character or a byte outside printable ASCII")
 		}
-	}
-	if v[0] == ' ' || v[len(v)-1] == ' ' {
-		return Refuse(credproviderv1.FailureReason_VALUE_INVALID, "value has leading or trailing space")
 	}
 	return nil
 }
 
 // HTTPStatus is what the gateway answers the Guest when a provider call
-// fails with err: 403 when the reference cannot be served for this Sandbox
-// (INVALID_ARGUMENT, PERMISSION_DENIED, NOT_FOUND, FAILED_PRECONDITION), 503
-// for everything else (UNAVAILABLE, DEADLINE_EXCEEDED, UNAUTHENTICATED,
-// transport failures, unknown codes). It never returns a success status: the
-// request is not forwarded either way.
+// fails with err, as Agent Substrate maps it: 403 for NOT_FOUND and
+// PERMISSION_DENIED (retrying cannot succeed), 503 for UNAVAILABLE and
+// DEADLINE_EXCEEDED (retryable, including transport failures and the
+// gateway's own deadline), 403 for every other code. It never returns a
+// success status: the request is not forwarded either way.
 func HTTPStatus(err error) int {
 	switch status.Code(err) {
-	case codes.InvalidArgument, codes.PermissionDenied, codes.NotFound, codes.FailedPrecondition:
-		return 403
-	default:
+	case codes.Unavailable, codes.DeadlineExceeded:
 		return 503
+	default:
+		return 403
 	}
-}
-
-// Reason returns the FailureReason in err's ErrorInfo, or
-// FAILURE_REASON_UNSPECIFIED when err carries none from this domain or one
-// this build does not know.
-func Reason(err error) credproviderv1.FailureReason {
-	st, ok := status.FromError(err)
-	if !ok {
-		return credproviderv1.FailureReason_FAILURE_REASON_UNSPECIFIED
-	}
-	for _, d := range st.Details() {
-		if info, ok := d.(*errdetails.ErrorInfo); ok && info.Domain == ErrorDomain {
-			if v, ok := credproviderv1.FailureReason_value[info.Reason]; ok {
-				return credproviderv1.FailureReason(v)
-			}
-		}
-	}
-	return credproviderv1.FailureReason_FAILURE_REASON_UNSPECIFIED
 }

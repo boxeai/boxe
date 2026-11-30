@@ -168,10 +168,11 @@ type EventCredential struct {
 	Header string `json:"header,omitempty"`
 	// Injected: some credential was applied.
 	Injected bool `json:"injected"`
-	// Failure is why it was not applied, on credential_refused,
-	// credential_unavailable, credential_provider_unknown, sigv4_invalid and
-	// body_too_large: a provider's or boxe-identity's FailureReason name, or
-	// one of the gateway's own.
+	// Failure is why a resignAwsSigV4 or sandboxToken effect was not
+	// applied, when the gateway itself refused: a SigV4 shape refusal, a
+	// header or body limit, a missing Sandbox identity, or boxe-identity's
+	// FailureReason for a sandboxToken. A Credential Provider's refusal is
+	// named by the status alone, as for replaceHeaders.
 	Failure string `json:"failure,omitempty"`
 	// Body is how a resignAwsSigV4 request's body was handled: "stream"
 	// (signed from the headers) or "buffer" (signed over the buffered body).
@@ -194,8 +195,6 @@ type EventHeader struct {
 	Injected bool `json:"injected"`
 	// Cached: a sandboxJwt came from the gateway's token cache.
 	Cached bool `json:"cached,omitempty"`
-	// Failure is why this entry refused the request.
-	Failure string `json:"failure,omitempty"`
 }
 
 // Events writes the gateway's decision events as JSON lines, one Write per

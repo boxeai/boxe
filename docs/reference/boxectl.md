@@ -401,7 +401,7 @@ An expectation is either a request string (`GET https://host/path` or `TLS host:
 | `sandboxToken` | `sandboxToken <audience>` |
 | none, or the request is not allowed | `none` |
 
-The gateway applies a credential only to a request a route allowed, never to a denied or would-deny one. A passing `credential` check means the policy names that credential for the request. The cluster can still answer 403 if the Credential Provider refuses it, which no offline check can see: for a `k8s.boxe.dev` URI, when no CredentialGrant grants the Sandbox's namespace the Secret's namespace or the Secret lacks the label `boxe.dev/credential: "true"`; for any other provider, when no CredentialProvider registers it. See [the credentials guide](../guides/credentials.md).
+The gateway applies a credential only to a request a route allowed, never to a denied or would-deny one. A passing `credential` check means the policy names that credential for the request. The cluster can still answer 403 if the Credential Provider refuses it, which no offline check can see: for a `k8s.boxe.dev` URI, when no CredentialGrant grants the Sandbox's namespace the Secret's namespace; for any other provider, when no CredentialProvider registers it. See [the credentials guide](../guides/credentials.md).
 
 ### What makes a test file invalid (exit 2)
 
@@ -460,7 +460,7 @@ selected      agents/coding-agent (Enforce), agents/npm-audit (Audit)
 
 Notes:
   - host pattern api.anthropic.com decided: it is the most specific pattern naming api.anthropic.com on tls port 443
-  - Secret agents/anthropic must carry the label boxe.dev/credential: "true", and a CredentialGrant must grant this Sandbox's namespace the namespace agents, or the provider refuses it; boxectl cannot check that offline
+  - a CredentialGrant must grant this Sandbox's namespace the namespace agents, or the provider refuses Secret agents/anthropic; boxectl cannot check that offline
 ```
 
 A would-deny under `Audit`:
@@ -573,7 +573,7 @@ Conflicts and shadowing are checked for every pair of policies that can select o
 | BX202 | `routes-add-nothing` | warning | A rule's routes add nothing: another rule naming the same pattern, leg and port omits routes and allows every request. |
 | BX203 | `empty-routes` | warning or error | `routes: []` allows no request: the host is still Inspected and each request gets 403. An error on `*` or a wildcard host in `Enforce`, which Inspects every matching name. |
 | BX301 | `cleartext-credential` | warning | A credential is on an `http` rule: the gateway sends the real secret to the upstream without TLS. |
-| BX302 | `credential-secret-label` | info | The Secret a `k8s.boxe.dev` URI names is served only if a CredentialGrant lets the Sandbox's namespace read its namespace and it carries the label `boxe.dev/credential: "true"`; neither can be checked offline. |
+| BX302 | `credential-secret-grant` | info | The Secret a `k8s.boxe.dev` URI names is served only if a CredentialGrant lets the Sandbox's namespace read its namespace; that cannot be checked offline. |
 | BX303 | `credential-unused` | warning | A credential is on a rule that allows no request (`routes: []`): it is never injected. |
 | BX304 | `credential-header` | error | A credential's header name or prefix fails the compiler's checks: not an HTTP token, a reserved header, or a prefix outside printable ASCII. |
 | BX305 | `credential-mismatch` | error | One rule has a credential and another none, on one host pattern, leg and port of policies that can select one Sandbox: both are rejected for it. |
@@ -596,7 +596,7 @@ kubectl get egresspolicies -n agents -o yaml | boxectl lint -f -
 One line per finding: file (with `#<n>` for the nth document of a multi-document file), policy, field, severity, code and name, and message. Then a summary line.
 
 ```text
-policies/coding-agent.yaml: agents/coding-agent: spec.rules[0].https.effects.replaceHeaders[0].credentialUri: info BX302 (credential-secret-label): Secret agents/anthropic (api-key) is served only if a CredentialGrant lets the Sandbox's namespace read namespace agents (nothing is granted by default, not even the policy's own namespace) and the Secret carries the label boxe.dev/credential: "true"; without either every request this rule allows gets 403 credential_refused. Not checkable offline
+policies/coding-agent.yaml: agents/coding-agent: spec.rules[0].https.effects.replaceHeaders[0].credentialUri: info BX302 (credential-secret-grant): Secret agents/anthropic (api-key) is served only if a CredentialGrant lets the Sandbox's namespace read namespace agents (nothing is granted by default, not even the policy's own namespace); without it every request this rule allows gets 403 credential_refused. Not checkable offline
 
 2 policies: 0 errors, 0 warnings, 1 info
 ```
@@ -618,7 +618,7 @@ With `-o json`, `{"findings": [...], "summary": {"error": n, "warning": n, "info
   "findings": [
     {
       "code": "BX302",
-      "name": "credential-secret-label",
+      "name": "credential-secret-grant",
       "severity": "info",
       "policy": "agents/coding-agent",
       "file": "policies/coding-agent.yaml",

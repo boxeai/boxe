@@ -16,9 +16,9 @@ import (
 	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
 	"github.com/samueltorres/boxe/internal/credprovider"
 	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
@@ -462,22 +462,19 @@ func eventReplaceHeaders(c *policy.Credential) *EventCredential {
 	return ec
 }
 
-// replaceHeaders applies a replaceHeaders effect to an allowed request (D92,
-// docs/dev/architecture.md section 8). In order, each step before the next:
+// replaceHeaders applies a replaceHeaders effect to an allowed request
+// (docs/dev/architecture.md section 8), as Agent Substrate does:
 //
-//  1. every entry whose header the request carries more than once refuses
-//     the request (HEADER_REPEATED, D54), before any fetch;
-//  2. entries whose header the request does not carry are skipped: nothing
-//     to replace, so no Placeholder, no injection and no fetch;
-//  3. each present entry, in header order, gets its credential: a
-//     credentialUri from the provider its host names (an unregistered host
-//     is credential_provider_unknown, a provider that does not serve
-//     FetchSecret credential_refused, both without a call), the value
-//     re-checked with CheckValue; a sandboxJwt from the token cache or
-//     boxe-identity. The first failure refuses the request; later entries
-//     are not fetched;
-//  4. the request's headers, every value replaced, must stay within
-//     Envoy's limit (HEADER_TOO_LARGE).
+//  1. entries whose header the request does not carry are skipped: nothing
+//     to replace, so no injection and no fetch;
+//  2. each present entry, in header order, gets its credential: a
+//     credentialUri from the provider its host names (none registered, or
+//     one that does not serve FetchSecret, is a 500 without a call), the
+//     value passed through SanitizeSecret; a sandboxJwt from the token
+//     cache or boxe-identity. The first failure refuses the request; later
+//     entries are not fetched;
+//  3. each header is overwritten, every value the Guest sent for it
+//     replaced by the prefix and the credential.
 //
 // It returns the headers to overwrite (none for a request that carries no
 // entry's header, which is forwarded as it is), or a non-zero status and the
@@ -485,19 +482,7 @@ func eventReplaceHeaders(c *policy.Credential) *EventCredential {
 // Guest's values are never read, and no credential is logged, counted or
 // put in the event.
 func (s *Server) replaceHeaders(ctx context.Context, c *policy.Credential, ev *Event, st headerStats) ([]*corev3.HeaderValueOption, int, Reason) {
-	for _, h := range c.Headers {
-		if st.count[h.Header] > 1 {
-			// Which of several values an upstream reads is its choice;
-			// refuse rather than depend on how Envoy overwrites a repeated
-			// header.
-			ev.Credential.Headers[h.Header].Failure = failureHeaderRepeated
-			ev.Credential.Failure = failureHeaderRepeated
-			s.CredentialMetrics.count(failureHeaderRepeated)
-			return nil, 403, ReasonCredentialRefused
-		}
-	}
 	var set []*corev3.HeaderValueOption
-	total := st.bytes
 	for _, h := range c.Headers {
 		if st.count[h.Header] == 0 {
 			continue
@@ -509,14 +494,11 @@ func (s *Server) replaceHeaders(ctx context.Context, c *policy.Credential, ev *E
 		if h.IsJWT() {
 			value, code, reason = s.sandboxJWT(ctx, h, ev, eh)
 		} else {
-			value, code, reason = s.fetchSecret(ctx, h, ev, eh)
+			value, code, reason = s.fetchSecret(ctx, h, ev)
 		}
 		if code != 0 {
 			return nil, code, reason
 		}
-		// The Guest's value is replaced: only its length is used, to keep
-		// the request within Envoy's header limit.
-		total += len(h.Prefix) + len(value) - st.valueBytes[h.Header]
 		raw := make([]byte, 0, len(h.Prefix)+len(value))
 		raw = append(append(raw, h.Prefix...), value...)
 		set = append(set, &corev3.HeaderValueOption{
@@ -525,18 +507,6 @@ func (s *Server) replaceHeaders(ctx context.Context, c *policy.Credential, ev *E
 		})
 		eh.Injected = true
 	}
-	if total > MaxRequestHeaderBytes {
-		ev.Credential.Failure = failureHeaderTooLarge
-		for _, eh := range ev.Credential.Headers {
-			if eh.Injected {
-				eh.Injected, eh.Failure = false, failureHeaderTooLarge
-			}
-		}
-		s.CredentialMetrics.count(failureHeaderTooLarge)
-		s.Log.Info("credentials not applied: request headers would exceed Envoy's limit; request refused",
-			"credential", c.String(), "tunnel_id", ev.TunnelID, "request_id", ev.RequestID)
-		return nil, 403, ReasonCredentialRefused
-	}
 	if len(set) > 0 {
 		ev.Credential.Injected = true
 	}
@@ -544,8 +514,9 @@ func (s *Server) replaceHeaders(ctx context.Context, c *policy.Credential, ev *E
 }
 
 // fetchSecret is one credentialUri entry: one FetchSecret call to the
-// provider the URI names, the value re-checked before it is written.
-func (s *Server) fetchSecret(ctx context.Context, h policy.HeaderEffect, ev *Event, eh *EventHeader) ([]byte, int, Reason) {
+// provider the URI names, the value passed through SanitizeSecret before it
+// is written.
+func (s *Server) fetchSecret(ctx context.Context, h policy.HeaderEffect, ev *Event) ([]byte, int, Reason) {
 	sbx := ""
 	if ev.Sandbox != nil {
 		sbx = ev.Sandbox.SPIFFEID
@@ -565,27 +536,26 @@ func (s *Server) fetchSecret(ctx context.Context, h policy.HeaderEffect, ev *Eve
 			s.CredentialMetrics.observe(outcome, time.Since(start))
 		}
 	}
+	var detail string
 	if err == nil {
-		// The provider checks the value (D13); so does the gateway, which
-		// writes it into a header. Never trimmed.
-		if r := credprovider.CheckValue(value); r != nil {
-			err = r.Status(h.URI)
+		var serr error
+		if value, serr = SanitizeSecret(value); serr != nil {
+			err, detail = errUnusableValue, serr.Error()
 		}
+	} else if st, ok := status.FromError(err); ok {
+		detail = st.Message()
 	}
 	if err != nil {
-		failure := failureOf(err)
-		eh.Failure, ev.Credential.Failure = failure, failure
-		s.CredentialMetrics.count(failure)
 		code, reason := refusalOf(err)
+		s.CredentialMetrics.count(strconv.Itoa(code))
 		level := slog.LevelInfo
-		if failure == credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY.String() || failure == failureProviderNotConfig || failure == failureProviderNotRegistr || failure == failureRegistryNotLoaded {
-			// A deployment fault, or a policy naming a provider the
-			// install does not have: not a fact about this request alone.
+		if code != 403 {
+			// A fault of the install, the policy or the provider, not a
+			// fact about this request alone.
 			level = slog.LevelError
 		}
-		// The URI and the reason only: never the value, and not the error
-		// text either, which a provider other than ours might fill.
-		s.Log.Log(ctx, level, "credential not applied; request refused", "failure", failure, "grpc_code", grpcCode(err).String(),
+		// The URI and the provider's message: never the value.
+		s.Log.Log(ctx, level, "credential not applied; request refused", "grpc_code", grpcCode(err).String(), "detail", detail,
 			"credential_uri", h.URI, "header", h.Header, "status", code, "tunnel_id", ev.TunnelID, "request_id", ev.RequestID)
 		return nil, code, reason
 	}

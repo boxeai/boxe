@@ -16,7 +16,7 @@
 //	               puts in a Secret without logging it).
 //	client fetch   call FetchAWSCredentials once with the pod's component
 //	               certificate and print one JSON line: the status and
-//	               ErrorInfo on refusal; on success, a hash of the access key
+//	               message on refusal; on success, a hash of the access key
 //	               ID (never a credential), the expiry, and the ARN that STS
 //	               GetCallerIdentity reports when signed with them.
 package main

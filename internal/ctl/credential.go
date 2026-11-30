@@ -82,9 +82,9 @@ func reminder(uri string, aws bool) string {
 		ns, name := u.Segments[0], u.Segments[1]
 		hold := ""
 		if aws {
-			hold = " hold AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY and"
+			hold = ", and the Secret must hold AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"
 		}
-		return fmt.Sprintf("Secret %s/%s must%s carry the label boxe.dev/credential: \"true\", and a CredentialGrant must grant this Sandbox's namespace the namespace %s, or the provider refuses it; boxectl cannot check that offline", ns, name, hold, ns)
+		return fmt.Sprintf("a CredentialGrant must grant this Sandbox's namespace the namespace %s%s, or the provider refuses Secret %s/%s; boxectl cannot check that offline", ns, hold, ns, name)
 	case credentialuri.ProviderAWS:
 		return "the role's trust policy must admit this Sandbox's SPIFFE ID as sub with audience sts.amazonaws.com; boxectl cannot check that offline"
 	}

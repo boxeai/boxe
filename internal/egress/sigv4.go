@@ -11,8 +11,8 @@ import (
 	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	extprocfilterv3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/ext_proc/v3"
 	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
+	"google.golang.org/grpc/status"
 
-	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
 	"github.com/samueltorres/boxe/internal/credprovider"
 	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/sigv4"
@@ -190,45 +190,36 @@ func (s *Server) awsCredentials(ctx context.Context, c *policy.Credential, ev *E
 			s.CredentialMetrics.observe(outcome, time.Since(start))
 		}
 	}
+	var detail string
 	if err == nil {
 		if verr := creds.Keys.Validate(); verr != nil {
-			// The gateway's own check of what it signs with, as CheckValue
-			// for header values: a provider bug, refused as VALUE_INVALID.
-			err = credprovider.Refuse(credproviderv1.FailureReason_VALUE_INVALID, "served AWS credentials cannot sign").Status(c.URI)
+			// The gateway's own check of what it signs with, as
+			// SanitizeSecret for header values: a provider bug.
+			err, detail = errUnusableValue, verr.Error()
 		}
+	} else if st, ok := status.FromError(err); ok {
+		detail = st.Message()
 	}
 	if err != nil {
-		failure := failureOf(err)
-		ev.Credential.Failure = failure
-		s.CredentialMetrics.count(failure)
 		code, reason := refusalOf(err)
+		s.CredentialMetrics.count(strconv.Itoa(code))
 		if code == 403 {
-			s.AWSCache.evict(r, sandboxRefusal(err))
+			// Whatever the provider refused, nothing cached for this
+			// Sandbox is served again.
+			s.AWSCache.evict(r, true)
 		}
 		level := slog.LevelInfo
-		if failure == credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY.String() || failure == failureProviderNotConfig || failure == failureProviderNotRegistr || failure == failureRegistryNotLoaded {
+		if code != 403 {
 			level = slog.LevelError
 		}
-		// The URI and the reason only: never the credentials, and not the
-		// provider's message either.
-		s.Log.Log(ctx, level, "AWS credentials not obtained; request refused", "failure", failure, "grpc_code", grpcCode(err).String(),
+		// The URI and the provider's message: never the credentials.
+		s.Log.Log(ctx, level, "AWS credentials not obtained; request refused", "grpc_code", grpcCode(err).String(), "detail", detail,
 			"credential", c.String(), "status", code, "tunnel_id", ev.TunnelID, "request_id", ev.RequestID)
 		return AWSCredentials{}, code, reason
 	}
 	s.CredentialMetrics.count("ok")
 	s.AWSCache.put(r, creds, s.now())
 	return creds, 0, ""
-}
-
-// sandboxRefusal reports whether a provider refusal is about the Sandbox
-// rather than the reference, so every cached entry of the Sandbox goes.
-func sandboxRefusal(err error) bool {
-	switch credprovider.Reason(err) {
-	case credproviderv1.FailureReason_SANDBOX_NOT_ELIGIBLE, credproviderv1.FailureReason_SANDBOX_MISMATCH,
-		credproviderv1.FailureReason_SANDBOX_ID_INVALID, credproviderv1.FailureReason_SESSION_NAME_INVALID:
-		return true
-	}
-	return false
 }
 
 // signFailed refuses a request the signer would not sign with valid

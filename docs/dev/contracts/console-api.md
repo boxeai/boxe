@@ -75,7 +75,7 @@ Items: the EgressPolicy and IngressPolicy schema sentinels exist; each boxe Depl
   policiesRejected: number
   series: { t: string; allowed: number; blocked: number; wouldBlock: number }[]   // per minute, last 60
   mostBlocked: { namespace: string; name: string; class?: string; template?: string; requests: number; blocked: number }[]  // top 8; as SandboxRow
-  attention: { kind: "policy-conflict" | "secret-not-enabled" | "secret-not-granted" | "secret-missing" | "no-egress" | "events-unavailable";
+  attention: { kind: "policy-conflict" | "secret-not-granted" | "secret-missing" | "no-egress" | "events-unavailable";
                title: string; detail: string; link?: string }[] }
 ```
 
@@ -177,8 +177,8 @@ Only classes the user may `use` in the namespace are listed (a `SelfSubjectAcces
 
 ```ts
 { secrets: { namespace: string; name: string
-             visible: boolean                       // false: the console cannot see Secrets there; exists, enabled unknown
-             exists: boolean; enabled: boolean
+             visible: boolean                       // false: the console cannot see Secrets there; exists unknown
+             exists: boolean
              usedBy: { policy: string; rule: number; header: string; key: string; uri: string
                        granted?: boolean }[] }[]     // granted: absent when CredentialGrants are unreadable
   roles: { arn: string; namespace: string; usedBy: string[]; trustPolicy: string }[]   // trustPolicy: IAM JSON
@@ -187,7 +187,7 @@ Only classes the user may `use` in the namespace are listed (a `SelfSubjectAcces
   issuer: string; audience: string }
 ```
 
-Credentials are read from the policies' `effects`: every `credentialUri` in a `replaceHeaders` entry or in `resignAwsSigV4`. A `boxe-secret://k8s.boxe.dev/<namespace>/<secret>[/<key>]` URI is a Secret in `secrets`, in the URI's namespace, which need not be the policy's; `policy` is `<namespace>/<name>`. An `aws.boxe.dev/role/<ARN>` URI is a role in `roles`, under the policy's namespace. Any other URI (another provider, or one that does not parse) is in `others`, which the console cannot check. `sandboxJwt` entries and `sandboxToken` name no credential and are not listed.
+Credentials are read from the policies' `effects`: every `credentialUri` in a `replaceHeaders` entry or in `resignAwsSigV4`. A `boxe-secret://k8s.boxe.dev/<namespace>/<secret>[/<key>]` URI is a Secret in `secrets`, in the URI's namespace, which need not be the policy's; `secrets` lists only the Secrets a policy names; `policy` is `<namespace>/<name>`. An `aws.boxe.dev/role/<ARN>` URI is a role in `roles`, under the policy's namespace. Any other URI (another provider, or one that does not parse) is in `others`, which the console cannot check. `sandboxJwt` entries and `sandboxToken` name no credential and are not listed.
 
 `grants` is the k8s provider's grant table ([Credential Provider](credential-provider.md#the-grant-table)): the cluster's CredentialGrants, watched and combined with the provider's own parser (an invalid grant grants nothing), filtered to `namespace` when one is given. With no CredentialGrant it is `readable` with no grants; `readable` is false when the user may not list CredentialGrants, and `reason` says why. `usedBy[].granted` is whether the table grants the policy's namespace the Secret's; the overview's attention list has `secret-not-granted` for each that is not.
 

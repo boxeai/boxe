@@ -13,10 +13,10 @@
 // Egress Gateway's SPIFFE ID, and the gateway accepts a provider only by the
 // SPIFFE ID the registry gives it.
 //
-// Shaped after Agent Substrate's substrate.credprovider.v1 (D96): a request
-// is a credential URI and the verified Sandbox's SPIFFE ID, a response is
-// opaque bytes, so a Substrate provider ports with a rename. boxe adds a
-// stable reason on every refusal and fixed value checks.
+// Shaped after Agent Substrate's substrate.credprovider.v1: a request is a
+// credential URI and the verified Sandbox's SPIFFE ID, a response is opaque
+// bytes, and a refusal is a plain gRPC status code, so a Substrate provider
+// ports with a rename. boxe adds FetchAWSCredentials.
 syntax = "proto3";
 
 package boxe.credprovider.v1;
@@ -29,7 +29,7 @@ option go_package = "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1
 // into a real credential for the Egress Gateway. Only providers touch secret
 // stores; the gateway never does. A provider serves the RPCs the registry
 // lists for it; called with another, it runs its caller check and then
-// refuses with INVALID_ARGUMENT / REFERENCE_UNSUPPORTED, reading nothing.
+// refuses with INVALID_ARGUMENT, reading nothing.
 service CredentialProviderService {
   // FetchSecret resolves a credential URI to its secret bytes, on behalf of
   // the Sandbox named by sandbox_spiffe_id, after checking that the caller is
@@ -37,17 +37,16 @@ service CredentialProviderService {
   // provider's own default-deny policy decides). Every call reads the store
   // afresh: a rotated secret is served on the next call.
   //
-  // Every refusal carries a gRPC status code and exactly one
-  // google.rpc.ErrorInfo detail with domain "credprovider.boxe.dev", reason
-  // the name of a FailureReason value and metadata exactly {"uri": <the
-  // request's uri>}. The code alone tells the gateway whether to answer the
-  // Guest 403 or 503 (see the contract).
+  // A refusal is a gRPC status: NOT_FOUND or PERMISSION_DENIED when the
+  // Sandbox cannot have this credential (the gateway answers 403),
+  // UNAVAILABLE or DEADLINE_EXCEEDED when the store cannot be read now
+  // (503). The gateway answers 403 for any other code.
   rpc FetchSecret(FetchSecretRequest) returns (FetchSecretResponse);
 
   // FetchAWSCredentials resolves a credential URI to AWS credentials (access
   // key ID, secret access key, and for a role a session token and expiry),
   // on behalf of one Sandbox, for the gateway to re-sign a SigV4 request
-  // with. Same caller rule and error shape as FetchSecret. A separate RPC
+  // with. Same caller rule and status codes as FetchSecret. A separate RPC
   // rather than a oneof in FetchSecretResponse, so no client can mistake one
   // answer for the other.
   rpc FetchAWSCredentials(FetchAWSCredentialsRequest) returns (FetchAWSCredentialsResponse);
@@ -73,9 +72,8 @@ message FetchSecretRequest {
 // FetchSecretResponse carries the resolved credential.
 message FetchSecretResponse {
   // The credential bytes, unmodified. Never logged, never copied into an
-  // error, event or metric by either side. Always 1 to 16384 bytes of
-  // printable ASCII (0x20-0x7E) with no leading or trailing space; the
-  // gateway checks again and refuses anything else (never trims it).
+  // error, event or metric by either side. The gateway trims trailing CR and
+  // LF, then refuses an empty value or one holding a control character.
   bytes opaque_bytes = 1 [debug_redact = true];
 }
 
@@ -114,79 +112,4 @@ message FetchAWSCredentialsResponse {
   // When role credentials expire, as STS reported it. Unset for static keys.
   // The provider never returns credentials that expire within a minute.
   google.protobuf.Timestamp expire_time = 4;
-}
-
-// FailureReason names every way a provider can refuse. The value name (for
-// example "SECRET_NOT_FOUND") is the google.rpc.ErrorInfo reason.
-// docs/dev/contracts/credential-provider.md gives the gRPC code that goes with
-// each.
-enum FailureReason {
-  // NAMESPACE_MISMATCH (5) was the P2.3 rule "the Secret is in the
-  // Sandbox's own namespace"; the grant table replaced it (D91).
-  reserved 5;
-  reserved "NAMESPACE_MISMATCH";
-
-  FAILURE_REASON_UNSPECIFIED = 0;
-
-  // UNAUTHENTICATED: the caller's verified certificate is not the Egress
-  // Gateway's. A deployment fault, not a fact about the request.
-  CALLER_NOT_EGRESS_GATEWAY = 1;
-
-  // INVALID_ARGUMENT: the request is empty, or the URI is not a credential
-  // URI this provider can parse (bad syntax, wrong path shape, a path
-  // segment that is not a valid Kubernetes name or Secret key).
-  REQUEST_INVALID = 2;
-  // INVALID_ARGUMENT: sandbox_spiffe_id is not a Sandbox SPIFFE ID in this
-  // provider's trust domain.
-  SANDBOX_ID_INVALID = 3;
-  // INVALID_ARGUMENT: the URI names another provider, or this provider does
-  // not serve this RPC.
-  REFERENCE_UNSUPPORTED = 4;
-
-  // PERMISSION_DENIED: the Secret exists but does not carry the label
-  // boxe.dev/credential: "true", so its owner has not offered it for
-  // injection.
-  SECRET_NOT_ENABLED = 6;
-
-  // NOT_FOUND: no Secret with this namespace and name.
-  SECRET_NOT_FOUND = 7;
-  // NOT_FOUND: the Secret has no such key in its data.
-  KEY_NOT_FOUND = 8;
-
-  // FAILED_PRECONDITION: the key's value is empty.
-  VALUE_EMPTY = 9;
-  // FAILED_PRECONDITION: the value holds a control character (including tab,
-  // CR and LF, so a trailing newline), a byte outside printable ASCII, or a
-  // leading or trailing space.
-  VALUE_INVALID = 10;
-  // FAILED_PRECONDITION: the value is longer than 16384 bytes.
-  VALUE_TOO_LARGE = 11;
-
-  // UNAVAILABLE: the store could not be read (API server unreachable, or any
-  // error other than not-found, including the provider's own access being
-  // refused), or the provider's own access policy is not loaded yet. Retry.
-  DEPENDENCY_UNAVAILABLE = 12;
-  // DEADLINE_EXCEEDED: the store did not answer within the call's deadline.
-  DEPENDENCY_TIMEOUT = 13;
-
-  // PERMISSION_DENIED: the Sandbox the identity service (or STS) knows by
-  // this name and UID is not the one in sandbox_spiffe_id.
-  SANDBOX_MISMATCH = 14;
-  // FAILED_PRECONDITION: the identity service refused a Sandbox Token for
-  // this Sandbox: not found, UID stale, pod not running, not claimed.
-  // Never cached; asked again on the next call.
-  SANDBOX_NOT_ELIGIBLE = 15;
-  // FAILED_PRECONDITION: the Sandbox name is not a valid STS
-  // RoleSessionName (longer than 64 characters).
-  SESSION_NAME_INVALID = 16;
-  // PERMISSION_DENIED: STS refused AssumeRoleWithWebIdentity: the role's
-  // trust policy does not admit this Sandbox, the role does not exist, or
-  // the token was rejected.
-  ROLE_DENIED = 17;
-
-  // PERMISSION_DENIED: the provider's grant table does not let the
-  // Sandbox's namespace read Secrets in the URI's namespace (D91). Refused
-  // before any Secret is read. The table grants nothing by default, not even
-  // the Sandbox's own namespace.
-  NAMESPACE_NOT_GRANTED = 18;
 }

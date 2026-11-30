@@ -5,8 +5,10 @@
 //	fetch serve   block until terminated, so the test can exec into the pod
 //	fetch call    call FetchCredential once with the pod's component
 //	              certificate and print one JSON line: the status code and
-//	              ErrorInfo on refusal, or on success the SHA-256 and length
-//	              of the value (never the value itself).
+//	              the gateway's HTTP status on refusal (with any status
+//	              details, which a provider no longer sends), or on success
+//	              the SHA-256 and length of the value (never the value
+//	              itself).
 package main
 
 import (

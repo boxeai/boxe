@@ -377,7 +377,6 @@ func (s *Server) sandboxToken(ctx context.Context, c *policy.Credential, ev *Eve
 func (s *Server) sandboxJWT(ctx context.Context, h policy.HeaderEffect, ev *Event, eh *EventHeader) ([]byte, int, Reason) {
 	sbx := ev.Sandbox
 	if sbx == nil || sbx.SandboxUID == "" || sbx.SandboxName == "" || sbx.Namespace == "" || sbx.SPIFFEID == "" {
-		eh.Failure, ev.Credential.Failure = failureSandboxIdentity, failureSandboxIdentity
 		s.CredentialMetrics.count(failureSandboxIdentity)
 		return nil, 503, ReasonCredentialUnavailable
 	}
@@ -393,7 +392,6 @@ func (s *Server) sandboxJWT(ctx context.Context, h policy.HeaderEffect, ev *Even
 	}
 	if err != nil {
 		failure := tokenFailure(err)
-		eh.Failure, ev.Credential.Failure = failure, failure
 		s.CredentialMetrics.count(failure)
 		code, reason := tokenStatus(err)
 		level := slog.LevelInfo

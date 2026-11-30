@@ -19,16 +19,17 @@
 //     boxe-e2e-awsp; GetCallerIdentity with them names the role and the
 //     Sandbox as the session; a second call is served from the cache;
 //   - Sandbox awp-b in boxe-e2e-awsp-other naming the same role is refused
-//     by Floci (the trust policy's sub condition): ROLE_DENIED;
+//     by Floci (the trust policy's sub condition): PERMISSION_DENIED;
 //   - static keys (a k8s.boxe.dev URI, served by boxe-credprovider-k8s
 //     since P5.9, D93) in a namespace the grant table grants are served, and
 //     GetCallerIdentity with them names the static user; another
-//     namespace's are refused before any read (NAMESPACE_NOT_GRANTED); a URI
-//     sent to the provider of the other kind is refused
-//     (REFERENCE_UNSUPPORTED);
+//     namespace's are refused before any read (PERMISSION_DENIED); a URI
+//     sent to the provider of the other kind is refused (INVALID_ARGUMENT);
+//     every refusal is a plain gRPC status with no details;
 //   - a Team pod without the client label cannot reach the provider (its
 //     NetworkPolicy, D55); a labelled boxe-system pod with another component
-//     identity is refused as not the Egress Gateway (the RPC check);
+//     identity is refused as not the Egress Gateway (the RPC check,
+//     UNAUTHENTICATED);
 //   - awp-a deleted and re-created (same name and SPIFFE ID, new UID) gets
 //     new credentials, never its predecessor's cached ones;
 //   - the provider's log holds no credential and no token.
@@ -215,14 +216,14 @@ func awpFetch(t *testing.T, clientNS, clientPod string, args ...string) awpResul
 	return r
 }
 
-func awpRefused(t *testing.T, r awpResult, code, reason string, httpStatus int) {
+func awpRefused(t *testing.T, r awpResult, code string, httpStatus int) {
 	t.Helper()
 	if r.OK {
-		t.Fatalf("served, want %s/%s", code, reason)
+		t.Fatalf("served, want %s", code)
 	}
-	if r.Code != code || r.Reason != reason || r.Domain != "credprovider.boxe.dev" || r.Details != 1 || r.HTTPStatus != httpStatus || len(r.Metadata) != 1 || r.Metadata["uri"] == "" {
-		t.Fatalf("refused with %s/%s (domain %q, %d details, HTTP %d, metadata %v), want %s/%s HTTP %d",
-			r.Code, r.Reason, r.Domain, r.Details, r.HTTPStatus, r.Metadata, code, reason, httpStatus)
+	if r.Code != code || r.Details != 0 || r.HTTPStatus != httpStatus {
+		t.Fatalf("refused with %s (%d details, HTTP %d), want %s HTTP %d, no details",
+			r.Code, r.Details, r.HTTPStatus, code, httpStatus)
 	}
 }
 
@@ -331,12 +332,12 @@ data:
 		setup.RoleARN, awpNS, setup.OIDCProviderARN, setup.StaticUserARN)
 	awpApplyStdin(t, fmt.Sprintf(`apiVersion: v1
 kind: Secret
-metadata: {name: awp-s3, namespace: %s, labels: {boxe.dev/credential: "true"}}
+metadata: {name: awp-s3, namespace: %s}
 stringData: {AWS_ACCESS_KEY_ID: %q, AWS_SECRET_ACCESS_KEY: %q}
 ---
 apiVersion: v1
 kind: Secret
-metadata: {name: awp-s3, namespace: %s, labels: {boxe.dev/credential: "true"}}
+metadata: {name: awp-s3, namespace: %s}
 stringData: {AWS_ACCESS_KEY_ID: %q, AWS_SECRET_ACCESS_KEY: %q}
 `, awpNS, setup.StaticKeyID, setup.StaticSecret, awpOtherNS, setup.StaticKeyID, setup.StaticSecret))
 
@@ -360,7 +361,7 @@ stringData: {AWS_ACCESS_KEY_ID: %q, AWS_SECRET_ACCESS_KEY: %q}
 		// for a running pod.
 		awpEventually(t, time.Minute, "credentials for awp-a", func() bool {
 			first = role(aID, "awp-a", aUID)
-			return first.OK || first.Reason != "SANDBOX_NOT_ELIGIBLE"
+			return first.OK || first.Code != "FailedPrecondition"
 		})
 		if !first.OK || !first.HasSecret || !first.HasSession || first.Expire == "" {
 			t.Fatalf("not served role credentials: %+v", first)
@@ -383,10 +384,10 @@ stringData: {AWS_ACCESS_KEY_ID: %q, AWS_SECRET_ACCESS_KEY: %q}
 		var r awpResult
 		awpEventually(t, time.Minute, "an answer for awp-b", func() bool {
 			r = role(bID, "awp-b", bUID)
-			return r.OK || r.Reason != "SANDBOX_NOT_ELIGIBLE"
+			return r.OK || r.Code != "FailedPrecondition"
 		})
-		awpRefused(t, r, "PermissionDenied", "ROLE_DENIED", 403)
-		if r.Metadata["uri"] != "boxe-secret://aws.boxe.dev/role/"+setup.RoleARN || !strings.Contains(r.Message, "AccessDenied") {
+		awpRefused(t, r, "PermissionDenied", 403)
+		if !strings.Contains(r.Message, "STS refused role "+setup.RoleARN) || !strings.Contains(r.Message, "AccessDenied") {
 			t.Fatalf("refusal %+v: want the simulator's AccessDenied for the role", r)
 		}
 	})
@@ -396,29 +397,29 @@ stringData: {AWS_ACCESS_KEY_ID: %q, AWS_SECRET_ACCESS_KEY: %q}
 		if !r.OK || !r.HasSecret || r.HasSession || r.Expire != "" || r.CallerARN != setup.StaticUserARN {
 			t.Fatalf("static keys: %+v, want caller %s", r, setup.StaticUserARN)
 		}
-		// Another namespace's Secret, though it exists and is labelled.
+		// Another namespace's Secret, though it exists.
 		r = gw("--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--secret-namespace="+awpOtherNS, "--secret-name=awp-s3")
-		awpRefused(t, r, "PermissionDenied", "NAMESPACE_NOT_GRANTED", 403)
+		awpRefused(t, r, "PermissionDenied", 403)
 		// Each provider serves its own URIs: the wrong kind is refused,
 		// reading nothing.
 		r = gw("--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--uri=boxe-secret://k8s.boxe.dev/"+awpNS+"/awp-s3",
 			"--addr=boxe-credprovider-aws.boxe-system.svc:9443")
-		awpRefused(t, r, "InvalidArgument", "REFERENCE_UNSUPPORTED", 403)
+		awpRefused(t, r, "InvalidArgument", 403)
 		r = gw("--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--uri=boxe-secret://aws.boxe.dev/role/"+setup.RoleARN,
 			"--addr=boxe-credprovider-k8s.boxe-system.svc:9443")
-		awpRefused(t, r, "InvalidArgument", "REFERENCE_UNSUPPORTED", 403)
+		awpRefused(t, r, "InvalidArgument", 403)
 	})
 	t.Run("NetworkPolicy: an unlabelled Team pod cannot connect", func(t *testing.T) {
 		r := awpFetch(t, awpNS, "intruder", "--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--role-arn="+setup.RoleARN)
-		if r.OK || r.Reason != "" || r.Domain != "" || (r.Code != "Unavailable" && r.Code != "DeadlineExceeded") {
+		if r.OK || (r.Code != "Unavailable" && r.Code != "DeadlineExceeded") {
 			t.Fatalf("want a connection failure with no provider answer, got %+v", r)
 		}
 	})
 	t.Run("RPC: a labelled pod that is not the Egress Gateway", func(t *testing.T) {
 		r := awpFetch(t, awpInstallNS, awpIntruder, "--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--role-arn="+setup.RoleARN)
-		awpRefused(t, r, "Unauthenticated", "CALLER_NOT_EGRESS_GATEWAY", 503)
+		awpRefused(t, r, "Unauthenticated", 403)
 		r = awpFetch(t, awpInstallNS, awpIntruder, "--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--secret-namespace="+awpNS, "--secret-name=awp-s3")
-		awpRefused(t, r, "Unauthenticated", "CALLER_NOT_EGRESS_GATEWAY", 503)
+		awpRefused(t, r, "Unauthenticated", 403)
 	})
 
 	// Delete and re-create awp-a: same name and SPIFFE ID, new UID.
@@ -433,7 +434,7 @@ stringData: {AWS_ACCESS_KEY_ID: %q, AWS_SECRET_ACCESS_KEY: %q}
 		var r awpResult
 		awpEventually(t, 5*time.Minute, "credentials for the new awp-a", func() bool {
 			r = role(aID, "awp-a", newUID)
-			if !r.OK && r.Reason != "SANDBOX_NOT_ELIGIBLE" {
+			if !r.OK && r.Code != "FailedPrecondition" {
 				t.Fatalf("unexpected refusal %+v", r)
 			}
 			return r.OK
@@ -450,7 +451,7 @@ stringData: {AWS_ACCESS_KEY_ID: %q, AWS_SECRET_ACCESS_KEY: %q}
 			t.Errorf("provider log contains %.4s...", s)
 		}
 	}
-	for _, s := range []string{`"source":"cache"`, `"source":"sts"`, `"reason":"ROLE_DENIED"`, `"reason":"CALLER_NOT_EGRESS_GATEWAY"`} {
+	for _, s := range []string{`"source":"cache"`, `"source":"sts"`, `"code":"PermissionDenied"`, `"code":"Unauthenticated"`} {
 		if !strings.Contains(logs, s) {
 			t.Errorf("provider log lacks %s:\n%s", s, logs)
 		}

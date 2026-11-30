@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +17,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
@@ -288,48 +288,40 @@ func TestCredentialAuditWouldDeny(t *testing.T) {
 	}
 }
 
-func refusal(reason credproviderv1.FailureReason) error {
-	return credprovider.Refuse(reason, "refused for %s", apiURI).Status(apiURI)
+func refusal(code codes.Code) error {
+	return credprovider.Refuse(code, "refused for %s", apiURI).Status()
 }
 
+// TestCredentialFailures holds the gateway to Agent Substrate's mapping:
+// NOT_FOUND and PERMISSION_DENIED are 403, UNAVAILABLE and
+// DEADLINE_EXCEEDED 503, any other code 403; no provider for the URI is
+// 500; an unusable served value is 503.
 func TestCredentialFailures(t *testing.T) {
-	big := strings.Repeat("a", credprovider.MaxValueBytes)
 	for _, tc := range []struct {
 		name    string
 		value   string
 		err     error
 		nilProv bool
-		hdrs    func(map[string]string)
-		stream  bool // send through Process with these raw headers
 		status  int
 		reason  Reason
-		failure string
 	}{
-		{name: "secret not found", err: refusal(credproviderv1.FailureReason_SECRET_NOT_FOUND), status: 403, reason: ReasonCredentialRefused, failure: "SECRET_NOT_FOUND"},
-		{name: "key not found", err: refusal(credproviderv1.FailureReason_KEY_NOT_FOUND), status: 403, reason: ReasonCredentialRefused, failure: "KEY_NOT_FOUND"},
-		{name: "not labelled", err: refusal(credproviderv1.FailureReason_SECRET_NOT_ENABLED), status: 403, reason: ReasonCredentialRefused, failure: "SECRET_NOT_ENABLED"},
-		{name: "namespace not granted", err: refusal(credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED), status: 403, reason: ReasonCredentialRefused, failure: "NAMESPACE_NOT_GRANTED"},
-		{name: "provider not registered", err: errProviderUnknown, status: 403, reason: ReasonCredentialProviderUnknown, failure: "PROVIDER_NOT_REGISTERED"},
-		{name: "provider does not serve FetchSecret", err: errProviderRPC, status: 403, reason: ReasonCredentialRefused, failure: "PROVIDER_RPC_NOT_SERVED"},
-		{name: "value empty", err: refusal(credproviderv1.FailureReason_VALUE_EMPTY), status: 403, reason: ReasonCredentialRefused, failure: "VALUE_EMPTY"},
-		{name: "value invalid", err: refusal(credproviderv1.FailureReason_VALUE_INVALID), status: 403, reason: ReasonCredentialRefused, failure: "VALUE_INVALID"},
-		{name: "value too large", err: refusal(credproviderv1.FailureReason_VALUE_TOO_LARGE), status: 403, reason: ReasonCredentialRefused, failure: "VALUE_TOO_LARGE"},
-		{name: "reference unsupported", err: refusal(credproviderv1.FailureReason_REFERENCE_UNSUPPORTED), status: 403, reason: ReasonCredentialRefused, failure: "REFERENCE_UNSUPPORTED"},
-		{name: "dependency unavailable", err: refusal(credproviderv1.FailureReason_DEPENDENCY_UNAVAILABLE), status: 503, reason: ReasonCredentialUnavailable, failure: "DEPENDENCY_UNAVAILABLE"},
-		{name: "dependency timeout", err: refusal(credproviderv1.FailureReason_DEPENDENCY_TIMEOUT), status: 503, reason: ReasonCredentialUnavailable, failure: "DEPENDENCY_TIMEOUT"},
-		{name: "not the gateway", err: refusal(credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY), status: 503, reason: ReasonCredentialUnavailable, failure: "CALLER_NOT_EGRESS_GATEWAY"},
-		{name: "transport failure", err: status.Error(codes.Unavailable, "connection refused"), status: 503, reason: ReasonCredentialUnavailable, failure: "PROVIDER_ERROR"},
-		{name: "client deadline", err: status.Error(codes.DeadlineExceeded, "context deadline exceeded"), status: 503, reason: ReasonCredentialUnavailable, failure: "PROVIDER_ERROR"},
-		{name: "not a status", err: errors.New("boom"), status: 503, reason: ReasonCredentialUnavailable, failure: "PROVIDER_ERROR"},
-		{name: "no provider", nilProv: true, status: 503, reason: ReasonCredentialUnavailable, failure: "PROVIDER_NOT_CONFIGURED"},
-		// A provider that serves a bad value anyway is refused by the gateway.
-		{name: "served value with LF", value: testSecret + "\n", status: 403, reason: ReasonCredentialRefused, failure: "VALUE_INVALID"},
-		{name: "served value empty", value: "", status: 403, reason: ReasonCredentialRefused, failure: "VALUE_EMPTY"},
-		{name: "served value non-ASCII", value: "sk-é", status: 403, reason: ReasonCredentialRefused, failure: "VALUE_INVALID"},
-		{name: "headers over Envoy's limit", value: big, hdrs: func(m map[string]string) {
-			m["x-pad"] = strings.Repeat("p", MaxRequestHeaderBytes-len(big))
-		}, status: 403, reason: ReasonCredentialRefused, failure: "HEADER_TOO_LARGE"},
-		{name: "header repeated", stream: true, status: 403, reason: ReasonCredentialRefused, failure: "HEADER_REPEATED"},
+		{name: "not found", err: refusal(codes.NotFound), status: 403, reason: ReasonCredentialRefused},
+		{name: "permission denied", err: refusal(codes.PermissionDenied), status: 403, reason: ReasonCredentialRefused},
+		{name: "invalid argument", err: refusal(codes.InvalidArgument), status: 403, reason: ReasonCredentialRefused},
+		{name: "failed precondition", err: refusal(codes.FailedPrecondition), status: 403, reason: ReasonCredentialRefused},
+		{name: "not the gateway", err: refusal(codes.Unauthenticated), status: 403, reason: ReasonCredentialRefused},
+		{name: "not a status", err: errors.New("boom"), status: 403, reason: ReasonCredentialRefused},
+		{name: "unavailable", err: refusal(codes.Unavailable), status: 503, reason: ReasonCredentialUnavailable},
+		{name: "deadline", err: refusal(codes.DeadlineExceeded), status: 503, reason: ReasonCredentialUnavailable},
+		{name: "provider not registered", err: errProviderUnknown, status: 500, reason: ReasonCredentialProviderUnknown},
+		{name: "provider does not serve FetchSecret", err: errProviderRPC, status: 500, reason: ReasonCredentialProviderUnknown},
+		{name: "no provider", nilProv: true, status: 500, reason: ReasonCredentialProviderUnknown},
+		// A value the gateway cannot write is refused, retryably.
+		{name: "served value empty", value: "", status: 503, reason: ReasonCredentialUnavailable},
+		{name: "served value only a newline", value: "\r\n", status: 503, reason: ReasonCredentialUnavailable},
+		{name: "served value with an inner LF", value: "a\nb", status: 503, reason: ReasonCredentialUnavailable},
+		{name: "served value with NUL", value: "a\x00b", status: 503, reason: ReasonCredentialUnavailable},
+		{name: "served value with DEL", value: "a\x7fb", status: 503, reason: ReasonCredentialUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newCredHarness(t)
@@ -340,34 +332,7 @@ func TestCredentialFailures(t *testing.T) {
 			if tc.nilProv {
 				h.srv.Credentials = nil
 			}
-			hd := hdrs("GET", "api.example.com", "/v1/x")
-			if tc.hdrs != nil {
-				tc.hdrs(hd)
-			}
-			var resp *extprocv3.ProcessingResponse
-			if tc.stream {
-				var hv []*corev3.HeaderValue
-				for k, v := range hd {
-					hv = append(hv, &corev3.HeaderValue{Key: k, RawValue: []byte(v)})
-				}
-				hv = append(hv, &corev3.HeaderValue{Key: "Authorization", RawValue: []byte("Bearer second-placeholder")})
-				attrs := requestAttrs(ChainMITM, "api.example.com", "443")
-				fields := map[string]any{}
-				for k, v := range attrs {
-					fields[k] = v
-				}
-				st, _ := structpb.NewStruct(fields)
-				fs := &fakeStream{reqs: []*extprocv3.ProcessingRequest{{
-					Request:    &extprocv3.ProcessingRequest_RequestHeaders{RequestHeaders: &extprocv3.HttpHeaders{Headers: &corev3.HeaderMap{Headers: hv}}},
-					Attributes: map[string]*structpb.Struct{"envoy.filters.http.ext_proc": st},
-				}}}
-				if err := h.srv.Process(fs); err != nil {
-					t.Fatal(err)
-				}
-				resp = fs.sent[0]
-			} else {
-				resp = h.srv.handle(context.Background(), requestAttrs(ChainMITM, "api.example.com", "443"), hd)
-			}
+			resp := h.srv.handle(context.Background(), requestAttrs(ChainMITM, "api.example.com", "443"), hdrs("GET", "api.example.com", "/v1/x"))
 			ir := resp.GetImmediateResponse()
 			if ir == nil || int(ir.GetStatus().GetCode()) != tc.status || len(ir.GetBody()) != 0 {
 				t.Fatalf("response %v, want %d", resp, tc.status)
@@ -381,16 +346,66 @@ func TestCredentialFailures(t *testing.T) {
 			}
 			expectFields(t, evs[0], map[string]any{"decision": "deny", "reason": string(tc.reason), "verdict": "Inspect",
 				"policy.name": "coding", "rule.index": 0, "credential.type": "replaceHeaders", "credential.injected": false,
-				"credential.failure": tc.failure, "credential.headers.authorization.failure": tc.failure,
 				"credential.headers.authorization.credential_uri": apiURI})
-			h.noLeak(t, resp, evs)
-			if got := testutil.ToFloat64(h.metrics.Fetches.WithLabelValues(tc.failure)); got != 1 {
-				t.Fatalf("metric for %s = %v", tc.failure, got)
+			if _, has := evs[0]["credential"].(map[string]any)["failure"]; has {
+				t.Fatalf("event names a failure: %v", evs[0]["credential"])
 			}
-			if strings.Contains(h.log.String(), "refused for") || strings.Contains(h.log.String(), "connection refused") {
-				t.Fatalf("the provider's message was logged: %s", h.log.String())
+			h.noLeak(t, resp, evs)
+			if got := testutil.ToFloat64(h.metrics.Fetches.WithLabelValues(strconv.Itoa(tc.status))); got != 1 {
+				t.Fatalf("metric for %d = %v", tc.status, got)
 			}
 		})
+	}
+}
+
+// TestCredentialValueSanitized: as Agent Substrate, the gateway trims
+// trailing CR and LF from a served value and writes the rest.
+func TestCredentialValueSanitized(t *testing.T) {
+	for _, v := range []string{testSecret + "\n", testSecret + "\r\n", testSecret + "\n\n"} {
+		h := newCredHarness(t)
+		h.creds.value = []byte(v)
+		resp := h.srv.handle(context.Background(), requestAttrs(ChainMITM, "api.example.com", "443"), hdrs("GET", "api.example.com", "/v1/x"))
+		if sets := setHeaders(resp); len(sets) != 1 || string(sets[0].GetHeader().GetRawValue()) != "Bearer "+testSecret {
+			t.Fatalf("%q: sets %v", v, sets)
+		}
+	}
+	// Anything but control characters is written as served.
+	if got, err := SanitizeSecret([]byte("sk-é ~\t")); err == nil || got != nil {
+		t.Fatalf("tab: %q %v", got, err)
+	}
+	if got, err := SanitizeSecret([]byte(" sk-é ")); err != nil || string(got) != " sk-é " {
+		t.Fatalf("%q %v", got, err)
+	}
+}
+
+// TestCredentialHeaderRepeated: a header the Guest sent twice is
+// overwritten once, every value replaced.
+func TestCredentialHeaderRepeated(t *testing.T) {
+	h := newCredHarness(t)
+	var hv []*corev3.HeaderValue
+	for k, v := range hdrs("GET", "api.example.com", "/v1/x") {
+		hv = append(hv, &corev3.HeaderValue{Key: k, RawValue: []byte(v)})
+	}
+	hv = append(hv, &corev3.HeaderValue{Key: "Authorization", RawValue: []byte("Bearer second-placeholder")})
+	fields := map[string]any{}
+	for k, v := range requestAttrs(ChainMITM, "api.example.com", "443") {
+		fields[k] = v
+	}
+	st, _ := structpb.NewStruct(fields)
+	fs := &fakeStream{reqs: []*extprocv3.ProcessingRequest{{
+		Request:    &extprocv3.ProcessingRequest_RequestHeaders{RequestHeaders: &extprocv3.HttpHeaders{Headers: &corev3.HeaderMap{Headers: hv}}},
+		Attributes: map[string]*structpb.Struct{"envoy.filters.http.ext_proc": st},
+	}}}
+	if err := h.srv.Process(fs); err != nil {
+		t.Fatal(err)
+	}
+	sets := setHeaders(fs.sent[0])
+	if len(sets) != 1 || string(sets[0].GetHeader().GetRawValue()) != "Bearer "+testSecret ||
+		sets[0].GetAppendAction() != corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD {
+		t.Fatalf("sets %v", sets)
+	}
+	if len(h.creds.calls) != 1 {
+		t.Fatalf("%d fetches", len(h.creds.calls))
 	}
 }
 
@@ -492,14 +507,14 @@ func TestProviderRouting(t *testing.T) {
 			t.Errorf("%s: %d provider calls", name, n)
 		}
 	}
-	if code, reason := refusalOf(errProviderUnknown); code != 403 || reason != ReasonCredentialProviderUnknown {
+	if code, reason := refusalOf(errProviderUnknown); code != 500 || reason != ReasonCredentialProviderUnknown {
 		t.Errorf("unknown provider: %d %s", code, reason)
 	}
-	if code, reason := refusalOf(errProviderRPC); code != 403 || reason != ReasonCredentialRefused {
+	if code, reason := refusalOf(errProviderRPC); code != 500 || reason != ReasonCredentialProviderUnknown {
 		t.Errorf("wrong RPC: %d %s", code, reason)
 	}
-	cs["k8s.boxe.dev"].err = refusal(credproviderv1.FailureReason_KEY_NOT_FOUND)
-	if _, err := p.Fetch(context.Background(), apiURI, sbx); credprovider.HTTPStatus(err) != 403 || failureOf(err) != "KEY_NOT_FOUND" {
+	cs["k8s.boxe.dev"].err = refusal(codes.NotFound)
+	if _, err := p.Fetch(context.Background(), apiURI, sbx); credprovider.HTTPStatus(err) != 403 {
 		t.Fatalf("refusal: %v", err)
 	}
 	var none *ProviderCredentials
@@ -511,8 +526,8 @@ func TestProviderRouting(t *testing.T) {
 const credentialuriAWS = "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/r"
 
 // TestUnregisteredProviderEvent: through the gateway, a rule naming a
-// provider the registry lacks gets 403 credential_provider_unknown, its own
-// decision reason, and nothing is called or forwarded.
+// provider the registry lacks gets 500 credential_provider_unknown, and
+// nothing is called or forwarded.
 func TestUnregisteredProviderEvent(t *testing.T) {
 	h := newCredHarness(t)
 	p, cs := registry()
@@ -520,7 +535,7 @@ func TestUnregisteredProviderEvent(t *testing.T) {
 	h.w.policies.policies[0].Spec.Rules[0].HTTPS.Effects = replace(v1alpha1.ReplaceHeader{Header: "authorization", CredentialURI: "boxe-secret://nobody.example.com/a/b"})
 	resp := h.srv.handle(context.Background(), requestAttrs(ChainMITM, "api.example.com", "443"), hdrs("GET", "api.example.com", "/"))
 	ir := resp.GetImmediateResponse()
-	if ir == nil || ir.GetStatus().GetCode() != 403 || string(ir.GetHeaders().GetSetHeaders()[0].GetHeader().GetRawValue()) != "credential_provider_unknown" {
+	if ir == nil || ir.GetStatus().GetCode() != 500 || string(ir.GetHeaders().GetSetHeaders()[0].GetHeader().GetRawValue()) != "credential_provider_unknown" {
 		t.Fatalf("response %v", resp)
 	}
 	for n, c := range cs {
@@ -529,16 +544,15 @@ func TestUnregisteredProviderEvent(t *testing.T) {
 		}
 	}
 	expectFields(t, h.events(t)[0], map[string]any{"decision": "deny", "reason": "credential_provider_unknown",
-		"credential.failure": "PROVIDER_NOT_REGISTERED", "credential.headers.authorization.provider": "nobody.example.com"})
-	if got := testutil.ToFloat64(h.metrics.Fetches.WithLabelValues("PROVIDER_NOT_REGISTERED")); got != 1 {
+		"credential.headers.authorization.provider": "nobody.example.com"})
+	if got := testutil.ToFloat64(h.metrics.Fetches.WithLabelValues("500")); got != 1 {
 		t.Fatalf("metric %v", got)
 	}
 }
 
 // TestReplaceHeadersSeveral (D92): two headers on one rule, each replaced
 // with its own credential in one request, only those the request carries,
-// repeats refused before any fetch, and the header limit counted over all of
-// them.
+// and the first refusal stops the rest.
 func TestReplaceHeadersSeveral(t *testing.T) {
 	const keyURI = "boxe-secret://vault.example.com/kv/api-key"
 	setup := func(t *testing.T) *credHarness {
@@ -582,44 +596,15 @@ func TestReplaceHeadersSeveral(t *testing.T) {
 		}
 		expectFields(t, h.events(t)[0], map[string]any{"credential.headers.authorization.injected": true, "credential.headers.x-api-key.injected": false})
 	})
-	t.Run("a repeat of either refuses before any fetch", func(t *testing.T) {
-		h := setup(t)
-		st := headerStats{}
-		for k, v := range hdrs("GET", "api.example.com", "/") {
-			st.add(k, v)
-		}
-		st.add("x-api-key", "a")
-		st.add("X-Api-Key", "b")
-		_, code, reason := h.srv.replaceHeaders(context.Background(), mustCompiled(t, h), &Event{Credential: eventReplaceHeaders(mustCompiled(t, h))}, st)
-		if code != 403 || reason != ReasonCredentialRefused || len(h.creds.calls) != 0 {
-			t.Fatalf("%d %s, calls %+v", code, reason, h.creds.calls)
-		}
-	})
 	t.Run("the first refusal stops the rest", func(t *testing.T) {
 		h := setup(t)
-		h.creds.err = refusal(credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED)
+		h.creds.err = refusal(codes.PermissionDenied)
 		hd := hdrs("GET", "api.example.com", "/")
 		hd["x-api-key"] = "placeholder"
 		resp := h.srv.handle(context.Background(), requestAttrs(ChainMITM, "api.example.com", "443"), hd)
 		if ir := resp.GetImmediateResponse(); ir == nil || ir.GetStatus().GetCode() != 403 || len(h.creds.calls) != 1 {
 			t.Fatalf("%v, calls %+v", resp, h.creds.calls)
 		}
-	})
-	t.Run("the header limit counts every replaced value", func(t *testing.T) {
-		h := setup(t)
-		// Each value is servable, and the request fits with either one
-		// alone; with both it does not.
-		v := strings.Repeat("v", credprovider.MaxValueBytes)
-		h.creds.values = map[string][]byte{keyURI: []byte(v), apiURI: []byte(v)}
-		hd := hdrs("GET", "api.example.com", "/")
-		hd["x-api-key"] = "p"
-		hd["x-pad"] = strings.Repeat("p", MaxRequestHeaderBytes-2*len(v)+100)
-		resp := h.srv.handle(context.Background(), requestAttrs(ChainMITM, "api.example.com", "443"), hd)
-		if ir := resp.GetImmediateResponse(); ir == nil || ir.GetStatus().GetCode() != 403 {
-			t.Fatalf("%v", resp)
-		}
-		expectFields(t, h.events(t)[0], map[string]any{"credential.failure": "HEADER_TOO_LARGE", "credential.injected": false,
-			"credential.headers.authorization.injected": false})
 	})
 }
 

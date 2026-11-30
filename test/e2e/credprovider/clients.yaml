@@ -30,7 +30,6 @@ kind: Secret
 metadata:
   name: anthropic
   namespace: boxe-e2e-cred
-  labels: {boxe.dev/credential: "true"}
 stringData:
   api-key: e2e-first-value
   empty: ""
@@ -47,7 +46,6 @@ kind: Secret
 metadata:
   name: anthropic
   namespace: boxe-e2e-cred-other
-  labels: {boxe.dev/credential: "true"}
 stringData: {api-key: e2e-other-team}
 ---
 apiVersion: v1

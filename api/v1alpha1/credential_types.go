@@ -91,9 +91,9 @@ type CredentialProviderList struct {
 // grants anyone else a write.
 //
 // Grants add up: a Sandbox namespace may read a Secret namespace when any
-// valid CredentialGrant says so. Nothing is granted by default, not even a
-// namespace's own Secrets, and the Secret must still carry the label
-// boxe.dev/credential: "true". Until the provider's first LIST of
+// valid CredentialGrant says so, and may then read every Secret there.
+// Nothing is granted by default, not even a namespace's own Secrets. Until
+// the provider's first LIST of
 // CredentialGrants is in, every fetch is refused.
 //
 // Every field is required, so a field's absence never allows more.

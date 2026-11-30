@@ -2,8 +2,8 @@
 
 // P2.4 end-to-end: header replacement, from inside a Kata Guest through
 // boxe-node's Tunnel and boxe-egress, with secrets served by
-// boxe-credprovider-k8s from labelled Secrets in a namespace the grant table
-// grants (D91; the test grants boxe-e2e-creds itself) (testdata/creds.yaml,
+// boxe-credprovider-k8s from Secrets in a namespace the grant table grants
+// (the test grants boxe-e2e-creds itself) (testdata/creds.yaml,
 // testdata/creds_probe.py). The origin logs the credential headers it
 // receives; the test shows, from the Guest:
 //
@@ -14,20 +14,21 @@
 //     forwarded; a route-denied request is not forwarded;
 //   - another allowed host, and the same host through a tlsPassthrough rule,
 //     receive the Guest's Placeholder unchanged and never the secret;
-//   - an unlabelled Secret in the same namespace, a missing Secret or key
-//     and a value with a trailing newline each get 403 with the provider's
-//     reason in the decision event, and are not forwarded; a repeated
-//     credential header too;
+//   - a Secret with no label is injected (the grant alone decides), its
+//     trailing newline trimmed; a missing Secret or key gets 403
+//     credential_refused and a value with an inner control character 503
+//     credential_unavailable, neither forwarded, and the decision event
+//     names no failure; a repeated credential header is overwritten, so the
+//     origin sees the secret exactly once;
 //   - an Audit policy's would-deny request (a route miss) is forwarded with
 //     the Placeholder unchanged; its matched routes are injected (D43);
 //   - the provider down gives 503, and the request is not forwarded;
-//   - a rotated Secret is injected from the next request on, and a Secret
-//     whose label is removed stops being injected at once (no cache, D12);
+//   - a rotated Secret is injected from the next request on, and a deleted
+//     Secret stops being injected at once (no cache);
 //   - a second policy giving the host a different credential rejects both:
 //     the host is denied until it is gone;
 //   - the API server refuses a credential on an http rule without
-//     allowCleartextCredential, a prefix with CR, LF or non-ASCII, and a
-//     reserved header;
+//     allowCleartextCredential, a prefix with CR or LF, and the Host header;
 //   - no secret value appears in any response the Guest got, in the logs
 //     of boxe-egress (every container), boxe-credprovider-k8s or boxe-node,
 //     in their metrics, or in the namespace's events.
@@ -116,27 +117,22 @@ func hcBash(t *testing.T, script string) {
 	}
 }
 
-// hcSecret creates or replaces a Secret with one key, labelled for
-// injection unless labelled is false. The value goes through a file, never
-// a command line.
-func hcSecret(t *testing.T, name, key, value string, labelled bool) {
+// hcSecret creates or replaces a Secret with one key. The value goes
+// through a file, never a command line.
+func hcSecret(t *testing.T, name, key, value string) {
 	t.Helper()
-	hcSecretIn(t, hcNS, name, key, value, labelled)
+	hcSecretIn(t, hcNS, name, key, value)
 }
 
 // hcSecretIn is hcSecret in namespace ns.
-func hcSecretIn(t *testing.T, ns, name, key, value string, labelled bool) {
+func hcSecretIn(t *testing.T, ns, name, key, value string) {
 	t.Helper()
 	f := filepath.Join(t.TempDir(), key)
 	if err := os.WriteFile(f, []byte(value), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	label := ""
-	if labelled {
-		label = fmt.Sprintf(" | kubectl --context %s label --local -f - boxe.dev/credential=true -o yaml", dlCtx)
-	}
-	hcBash(t, fmt.Sprintf(`kubectl --context %[1]s -n %[2]s create secret generic %[3]s --from-file=%[4]s=%[5]s --dry-run=client -o yaml%[6]s | kubectl --context %[1]s apply -f - >/dev/null`,
-		dlCtx, ns, name, key, f, label))
+	hcBash(t, fmt.Sprintf(`kubectl --context %[1]s -n %[2]s create secret generic %[3]s --from-file=%[4]s=%[5]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
+		dlCtx, ns, name, key, f))
 }
 
 type hcResult struct {
@@ -259,10 +255,12 @@ kubectl --context %[1]s -n %[2]s create secret tls cred-origin-tls --cert=%[3]s 
 kubectl --context %[1]s -n %[2]s create configmap creds-probe --from-file=creds_probe.py=test/e2e/testdata/creds_probe.py --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
 kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from-file=ca.pem=%[6]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
 		dlCtx, hcNS, certFile, keyFile, dlInstallNS, caFile))
-	hcSecret(t, "cr-token", "token", secrets["token"], true)
-	hcSecret(t, "cr-key", "key", secrets["key"], true)
-	hcSecret(t, "cr-unlabelled", "token", secrets["unlabelled"], false)
-	hcSecret(t, "cr-badvalue", "token", secrets["badvalue"]+"\n", true)
+	hcSecret(t, "cr-token", "token", secrets["token"])
+	hcSecret(t, "cr-key", "key", secrets["key"])
+	// No label, and a trailing newline the gateway trims.
+	hcSecret(t, "cr-unlabelled", "token", secrets["unlabelled"]+"\n")
+	// An inner control character the gateway cannot write.
+	hcSecret(t, "cr-badvalue", "token", secrets["badvalue"]+"\x01x")
 	// D91: the provider grants nothing by default, not even the Sandbox's
 	// own namespace.
 	e2eGrant(t, hcNS, hcNS)
@@ -298,7 +296,20 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 		hcExpect(t, hcEvent(t, since, origin, "/ok/inject"), hcMerge(ref, map[string]string{"decision": "allow", "reason": "rule_matched",
 			"rule.index": "0", "credential.injected": "true", "credential.headers.authorization.injected": "true",
 			"credential.headers.authorization.credential_uri": "boxe-secret://k8s.boxe.dev/" + hcNS + "/cr-token/token",
-			"credential.headers.authorization.provider":       "k8s.boxe.dev", "credential.failure": ""}))
+			"credential.headers.authorization.provider":       "k8s.boxe.dev", "credential.failure": "",
+			"credential.headers.authorization.failure": ""}))
+	})
+
+	t.Run("an unlabelled Secret is injected, its trailing newline trimmed", func(t *testing.T) {
+		host := hcHost("cred-unlabelled")
+		r := hcProbe(t, "tls", host, 443, "GET", "/ok/unlabelled", "Authorization: Bearer placeholder-unlabelled")
+		if r.Status != 200 {
+			t.Fatalf("response %s", r.raw)
+		}
+		seen := hcOrigin(t, "/ok/unlabelled")
+		if len(seen) != 1 || strings.Join(seen[0].Headers["authorization"], "|") != "Bearer "+secrets["unlabelled"] {
+			t.Fatalf("origin saw %+v, want exactly Authorization: Bearer <secret> with no newline", seen)
+		}
 	})
 
 	t.Run("cleartext, opted in", func(t *testing.T) {
@@ -361,24 +372,26 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 	})
 
 	for _, c := range []struct {
-		name, svc, failure string
+		name, svc string
+		status    int
+		reason    string
 	}{
-		{"unlabelled Secret in the same namespace", "cred-unlabelled", "SECRET_NOT_ENABLED"},
-		{"missing Secret", "cred-missing", "SECRET_NOT_FOUND"},
-		{"missing key", "cred-nokey", "KEY_NOT_FOUND"},
-		{"value with a trailing newline", "cred-badvalue", "VALUE_INVALID"},
+		{"missing Secret", "cred-missing", 403, "credential_refused"},
+		{"missing key", "cred-nokey", 403, "credential_refused"},
+		{"value with an inner control character", "cred-badvalue", 503, "credential_unavailable"},
 	} {
-		t.Run(c.name+": 403, not forwarded", func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s: %d, not forwarded", c.name, c.status), func(t *testing.T) {
 			path := "/refused/" + c.svc
 			r := hcProbe(t, "tls", hcHost(c.svc), 443, "GET", path, "Authorization: Bearer placeholder-refused")
-			if r.Status != 403 || r.Reason != "credential_refused" {
+			if r.Status != c.status || r.Reason != c.reason {
 				t.Fatalf("response %s", r.raw)
 			}
 			if seen := hcOrigin(t, path); len(seen) != 0 {
 				t.Fatalf("origin saw %+v", seen)
 			}
-			hcExpect(t, hcEvent(t, since, hcHost(c.svc), path), map[string]string{"decision": "deny", "reason": "credential_refused",
-				"verdict": "Inspect", "credential.injected": "false", "credential.failure": c.failure})
+			hcExpect(t, hcEvent(t, since, hcHost(c.svc), path), map[string]string{"decision": "deny", "reason": c.reason,
+				"verdict": "Inspect", "credential.injected": "false", "credential.failure": "",
+				"credential.headers.authorization.failure": ""})
 		})
 	}
 
@@ -401,33 +414,29 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 		}
 	})
 
-	t.Run("a repeated credential header: 403, not forwarded", func(t *testing.T) {
+	// A header the Guest sends twice is overwritten: every value the Guest
+	// sent is replaced, and the origin sees the secret exactly once.
+	t.Run("a repeated credential header is overwritten", func(t *testing.T) {
 		r := hcProbe(t, "http", origin, 80, "GET", "/clear/repeated", "X-Api-Key: a", "X-Api-Key: b")
-		if r.Status != 403 || r.Reason != "credential_refused" {
+		if r.Status != 200 {
 			t.Fatalf("response %s", r.raw)
 		}
-		if seen := hcOrigin(t, "/clear/repeated"); len(seen) != 0 {
-			t.Fatalf("origin saw %+v", seen)
+		seen := hcOrigin(t, "/clear/repeated")
+		if len(seen) != 1 || len(seen[0].Headers["x-api-key"]) != 1 || seen[0].Headers["x-api-key"][0] != secrets["key"] {
+			t.Fatalf("origin saw %+v, want exactly one X-Api-Key: <secret>", seen)
 		}
-		hcExpect(t, hcEvent(t, since, origin, "/clear/repeated"), map[string]string{"credential.failure": "HEADER_REPEATED"})
+		hcExpect(t, hcEvent(t, since, origin, "/clear/repeated"), map[string]string{"credential.injected": "true"})
 	})
-
-	// Envoy's codec joins a repeated Authorization (one of its inline
-	// headers) into one value before the ext_proc sees it, so the gateway
-	// replaces that one value: the upstream gets exactly the secret, once.
-	t.Run("a repeated Authorization is joined by Envoy and replaced whole", func(t *testing.T) {
+	t.Run("a repeated Authorization is overwritten", func(t *testing.T) {
 		r := hcProbe(t, "tls", origin, 443, "GET", "/ok/repeated", "Authorization: Bearer a", "Authorization: Bearer b")
 		seen := hcOrigin(t, "/ok/repeated")
-		switch {
-		case r.Status == 403 && r.Reason == "credential_refused" && len(seen) == 0:
-		case r.Status == 200 && len(seen) == 1 && strings.Join(seen[0].Headers["authorization"], "|") == "Bearer "+secrets["token"]:
-		default:
+		if r.Status != 200 || len(seen) != 1 || strings.Join(seen[0].Headers["authorization"], "|") != "Bearer "+secrets["token"] {
 			t.Fatalf("response %s, origin saw %+v", r.raw, seen)
 		}
 	})
 
-	t.Run("rotation and label removal take effect on the next request", func(t *testing.T) {
-		hcSecret(t, "cr-token", "token", secrets["token2"], true)
+	t.Run("rotation and deletion take effect on the next request", func(t *testing.T) {
+		hcSecret(t, "cr-token", "token", secrets["token2"])
 		var got string
 		dlEventually(t, 30*time.Second, "the rotated value is injected", func() (bool, string) {
 			path := hcRandom("/ok/rotated-")
@@ -440,10 +449,10 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 			return got == "Bearer "+secrets["token2"], "origin saw a different value"
 		})
 		start := time.Now()
-		dlKubectl(t, "-n", hcNS, "label", "secret", "cr-token", "boxe.dev/credential-")
-		dlEventually(t, 30*time.Second, "an unlabelled Secret is no longer injected", func() (bool, string) {
-			path := hcRandom("/ok/unlabelled-")
-			r := hcProbe(t, "tls", origin, 443, "GET", path, "Authorization: Bearer placeholder-unlabel")
+		dlKubectl(t, "-n", hcNS, "delete", "secret", "cr-token")
+		dlEventually(t, 30*time.Second, "a deleted Secret is no longer injected", func() (bool, string) {
+			path := hcRandom("/ok/deleted-")
+			r := hcProbe(t, "tls", origin, 443, "GET", path, "Authorization: Bearer placeholder-deleted")
 			if seen := hcOrigin(t, path); len(seen) != 0 && strings.Join(seen[0].Headers["authorization"], "|") != "Bearer "+secrets["token2"] {
 				t.Fatalf("origin saw an unexpected value %+v", seen)
 			}
@@ -452,9 +461,9 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 		// No cache (D12): the first request after the change sees it, so
 		// well inside the policy cache's bound.
 		if d := time.Since(start); d > 15*time.Second {
-			t.Errorf("label removal took %s to take effect", d)
+			t.Errorf("deletion took %s to take effect", d)
 		}
-		dlKubectl(t, "-n", hcNS, "label", "secret", "cr-token", "boxe.dev/credential=true")
+		hcSecret(t, "cr-token", "token", secrets["token2"])
 	})
 
 	t.Run("provider unavailable: 503, not forwarded", func(t *testing.T) {
@@ -470,7 +479,7 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 		if seen := hcOrigin(t, "/ok/unavailable"); len(seen) != 0 {
 			t.Errorf("origin saw %+v", seen)
 		}
-		hcExpect(t, hcEvent(t, since, origin, "/ok/unavailable"), map[string]string{"reason": "credential_unavailable", "credential.failure": "PROVIDER_ERROR"})
+		hcExpect(t, hcEvent(t, since, origin, "/ok/unavailable"), map[string]string{"reason": "credential_unavailable", "credential.failure": ""})
 		dlKubectl(t, "-n", dlInstallNS, "scale", "deploy/boxe-credprovider-k8s", "--replicas="+replicas)
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deploy/boxe-credprovider-k8s", "--timeout=120s")
 		dlEventually(t, time.Minute, "injection again", func() (bool, string) {
@@ -524,8 +533,7 @@ spec:
 			{"http without opt-in", `{http: {hosts: [a.example.com], effects: {replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k"}]}}}`, "allowCleartextCredential"},
 			{"prefix with LF", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: authorization, prefix: "Bearer\n", credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k"}]}}}`, "prefix"},
 			{"prefix with CR", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: authorization, prefix: "a\rb", credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k"}]}}}`, "prefix"},
-			{"prefix non-ASCII", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: authorization, prefix: "Bé ", credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k"}]}}}`, "prefix"},
-			{"reserved header", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: Host, credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k"}]}}}`, "cannot carry a credential"},
+			{"the Host header", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: Host, credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k"}]}}}`, "cannot carry a credential"},
 			{"a URI with a query", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: x, credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k?x"}]}}}`, "credentialUri"},
 		} {
 			doc := fmt.Sprintf("apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: cr-bad, namespace: %s}\nspec:\n  sandboxSelector: {}\n  rules: [%s]\n", hcNS, c.rule)
@@ -589,7 +597,7 @@ spec:
 		// The scan covers every outcome this test caused (D56): each one is
 		// in the metrics, and its events, logs and responses are in the
 		// corpus.
-		for _, result := range []string{"ok", "SECRET_NOT_ENABLED", "SECRET_NOT_FOUND", "KEY_NOT_FOUND", "VALUE_INVALID", "HEADER_REPEATED", "PROVIDER_ERROR"} {
+		for _, result := range []string{"ok", "403", "503"} {
 			if !strings.Contains(all, `boxe_credential_fetches_total{result="`+result+`"}`) {
 				t.Errorf("no boxe_credential_fetches_total for %s", result)
 			}

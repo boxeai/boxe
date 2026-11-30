@@ -8,14 +8,18 @@
 // and checks, against the real API server and real component certificates:
 //
 //   - a stand-in for the Egress Gateway (service account boxe-egress) is
-//     served a labelled Secret key (by URI, FetchSecret) for a Sandbox whose
-//     namespace the grant table grants the Secret's (D91);
-//   - another component (intruder) is refused as not the gateway;
+//     served a Secret key (by URI, FetchSecret) for a Sandbox whose
+//     namespace the grant table grants the Secret's, with no label on the
+//     Secret, and the value exactly as stored (empty, trailing newline and
+//     control characters included: the gateway checks values, not the
+//     provider);
+//   - another component (intruder) is refused as not the gateway
+//     (UNAUTHENTICATED);
 //   - a Sandbox of one namespace is refused another namespace's Secret, both
-//     ways, before any read (NAMESPACE_NOT_GRANTED), and its own namespace
-//     once its grant is removed, live, without a provider restart;
-//   - missing Secret, missing key, empty value, control characters and an
-//     unlabelled Secret each get their own reason;
+//     ways (PERMISSION_DENIED), and its own namespace once its grant is
+//     removed, live, without a provider restart;
+//   - a missing Secret is PERMISSION_DENIED and a missing key NOT_FOUND; a
+//     refusal is a plain gRPC status with no details;
 //   - a rotated Secret is served on the next call, with no provider restart;
 //   - of every service account in boxe-system, only the provider can read a
 //     Team Secret (boxe-credprovider-aws no longer can: static keys are this
@@ -129,14 +133,14 @@ func cpServed(t *testing.T, r cpResult, value string) {
 	}
 }
 
-func cpRefused(t *testing.T, r cpResult, code, reason string, httpStatus int) {
+func cpRefused(t *testing.T, r cpResult, code string, httpStatus int) {
 	t.Helper()
 	if r.OK {
-		t.Fatalf("served, want %s/%s: %+v", code, reason, r)
+		t.Fatalf("served, want %s: %+v", code, r)
 	}
-	if r.Code != code || r.Reason != reason || r.Domain != "credprovider.boxe.dev" || r.Details != 1 || r.HTTPStatus != httpStatus {
-		t.Fatalf("refused with %s/%s (domain %q, %d details, HTTP %d), want %s/%s HTTP %d",
-			r.Code, r.Reason, r.Domain, r.Details, r.HTTPStatus, code, reason, httpStatus)
+	if r.Code != code || r.Details != 0 || r.HTTPStatus != httpStatus {
+		t.Fatalf("refused with %s (%d details, HTTP %d), want %s HTTP %d, no details",
+			r.Code, r.Details, r.HTTPStatus, code, httpStatus)
 	}
 }
 
@@ -194,46 +198,48 @@ func TestCredentialProvider(t *testing.T) {
 	// D55: each layer on its own.
 	t.Run("NetworkPolicy: an unlabelled pod cannot connect", func(t *testing.T) {
 		r := cpFetch(t, cpNS, "intruder", cpSandbox, cpNS, "anthropic", "api-key")
-		if r.OK || r.Reason != "" || r.Domain != "" || (r.Code != "Unavailable" && r.Code != "DeadlineExceeded") {
+		if r.OK || (r.Code != "Unavailable" && r.Code != "DeadlineExceeded") {
 			t.Fatalf("want a connection failure with no provider answer, got %+v", r)
 		}
 	})
 	t.Run("RPC: a labelled pod that is not the gateway is refused", func(t *testing.T) {
-		cpRefused(t, cpFetch(t, cpInstallNS, cpIntruder, cpSandbox, cpNS, "anthropic", "api-key"), "Unauthenticated", "CALLER_NOT_EGRESS_GATEWAY", 503)
+		cpRefused(t, cpFetch(t, cpInstallNS, cpIntruder, cpSandbox, cpNS, "anthropic", "api-key"), "Unauthenticated", 403)
 	})
 	t.Run("Secret in an ungranted namespace", func(t *testing.T) {
-		cpRefused(t, gw(cpSandbox, cpOtherNS, "anthropic", "api-key"), "PermissionDenied", "NAMESPACE_NOT_GRANTED", 403)
-		cpRefused(t, gw(cpOtherSbx, cpNS, "anthropic", "api-key"), "PermissionDenied", "NAMESPACE_NOT_GRANTED", 403)
+		cpRefused(t, gw(cpSandbox, cpOtherNS, "anthropic", "api-key"), "PermissionDenied", 403)
+		cpRefused(t, gw(cpOtherSbx, cpNS, "anthropic", "api-key"), "PermissionDenied", 403)
 	})
 	t.Run("a URI the provider cannot serve", func(t *testing.T) {
-		for uri, reason := range map[string]string{
-			"boxe-secret://vault.example.com/" + cpNS + "/anthropic/api-key": "REFERENCE_UNSUPPORTED",
-			"boxe-secret://k8s.boxe.dev/" + cpNS + "/anthropic":              "REQUEST_INVALID",
-			"boxe-secret://k8s.boxe.dev/" + cpNS + "/anthropic/api-key?x":    "REQUEST_INVALID",
+		for _, uri := range []string{
+			"boxe-secret://vault.example.com/" + cpNS + "/anthropic/api-key",
+			"boxe-secret://k8s.boxe.dev/" + cpNS + "/anthropic",
+			"boxe-secret://k8s.boxe.dev/" + cpNS + "/anthropic/api-key?x",
 		} {
 			out := cpKubectl(t, "-n", cpInstallNS, "exec", cpGateway, "--", "/app", "call", "--sandbox="+cpSandbox, "--uri="+uri)
 			var r cpResult
 			if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &r); err != nil {
 				t.Fatal(err)
 			}
-			cpRefused(t, r, "InvalidArgument", reason, 403)
-			if r.Metadata["uri"] != uri || len(r.Metadata) != 1 {
-				t.Errorf("ErrorInfo metadata %v, want exactly the URI", r.Metadata)
-			}
+			cpRefused(t, r, "InvalidArgument", 403)
 		}
 	})
-	for name, c := range map[string]struct{ secret, key, code, reason string }{
-		"missing Secret":    {"nope", "api-key", "NotFound", "SECRET_NOT_FOUND"},
-		"missing key":       {"anthropic", "nope", "NotFound", "KEY_NOT_FOUND"},
-		"empty value":       {"anthropic", "empty", "FailedPrecondition", "VALUE_EMPTY"},
-		"trailing newline":  {"anthropic", "newline", "FailedPrecondition", "VALUE_INVALID"},
-		"control character": {"anthropic", "control", "FailedPrecondition", "VALUE_INVALID"},
-		"unlabelled Secret": {"unlabelled", "api-key", "PermissionDenied", "SECRET_NOT_ENABLED"},
+	for name, c := range map[string]struct{ secret, key, code string }{
+		"missing Secret": {"nope", "api-key", "PermissionDenied"},
+		"missing key":    {"anthropic", "nope", "NotFound"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			cpRefused(t, gw(cpSandbox, cpNS, c.secret, c.key), c.code, c.reason, 403)
+			cpRefused(t, gw(cpSandbox, cpNS, c.secret, c.key), c.code, 403)
 		})
 	}
+	t.Run("values are served as stored, with no label on the Secret", func(t *testing.T) {
+		for key, want := range map[string]string{"newline": "e2e-value\n", "control": "e2e\u0007value"} {
+			cpServed(t, gw(cpSandbox, cpNS, "anthropic", key), want)
+		}
+		if r := gw(cpSandbox, cpNS, "anthropic", "empty"); !r.OK || r.ValueLen != 0 {
+			t.Fatalf("empty value: %+v", r)
+		}
+		cpServed(t, gw(cpSandbox, cpNS, "unlabelled", "api-key"), "e2e-unlabelled")
+	})
 
 	t.Run("rotated Secret and a revoked grant apply without restart", func(t *testing.T) {
 		cpKubectl(t, "-n", cpNS, "patch", "secret", "anthropic", "--type=merge", "-p", `{"stringData":{"api-key":"e2e-rotated-value"}}`)
@@ -245,7 +251,7 @@ func TestCredentialProvider(t *testing.T) {
 		// its own namespace refuses it at once, on both replicas.
 		e2eRevoke(t, cpOtherNS)
 		for range 4 {
-			cpRefused(t, gw(cpOtherSbx, cpOtherNS, "anthropic", "api-key"), "PermissionDenied", "NAMESPACE_NOT_GRANTED", 403)
+			cpRefused(t, gw(cpOtherSbx, cpOtherNS, "anthropic", "api-key"), "PermissionDenied", 403)
 		}
 		e2eRegrant(t, cpOtherNS, cpOtherNS)
 		for range 4 {
@@ -302,7 +308,7 @@ func TestCredentialProvider(t *testing.T) {
 			t.Errorf("provider log contains the value %q", v)
 		}
 	}
-	if !strings.Contains(logs, `"reason":"NAMESPACE_NOT_GRANTED"`) || !strings.Contains(logs, `"served credential"`) {
+	if !strings.Contains(logs, `"code":"PermissionDenied"`) || !strings.Contains(logs, `"served credential"`) {
 		t.Errorf("provider log lacks the decisions:\n%s", logs)
 	}
 }

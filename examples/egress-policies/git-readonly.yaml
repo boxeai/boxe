@@ -14,7 +14,6 @@
 # password, so the Secret holds base64("x-access-token:<token>"):
 #   kubectl -n research create secret generic github-git \
 #     --from-literal=basic-auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64)"
-#   kubectl -n research label secret github-git boxe.dev/credential=true
 # The Guest sends a Placeholder Authorization header on every request:
 #   git config --global http.https://github.com/.extraHeader "Authorization: Basic placeholder"
 #

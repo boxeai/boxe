@@ -103,14 +103,14 @@ export const TEMPLATES: { namespace: string; name: string; profile: string; port
   { namespace: "platform", name: "aws-readonly", profile: "aws", ports: [], warmPool: 4 },
 ];
 
-export const SECRETS: { namespace: string; name: string; exists: boolean; enabled: boolean }[] = [
-  { namespace: "research", name: "anthropic", exists: true, enabled: true },
-  { namespace: "research", name: "github-readonly", exists: true, enabled: true },
-  { namespace: "platform", name: "github-docs", exists: true, enabled: true },
-  { namespace: "platform", name: "anthropic-platform", exists: true, enabled: true },
-  { namespace: "ci", name: "github-ci", exists: true, enabled: false },
-  { namespace: "data", name: "lake-readonly", exists: true, enabled: true },
-  { namespace: "shared-keys", name: "anthropic-org", exists: true, enabled: true },
+export const SECRETS: { namespace: string; name: string; exists: boolean }[] = [
+  { namespace: "research", name: "anthropic", exists: true },
+  { namespace: "research", name: "github-readonly", exists: true },
+  { namespace: "platform", name: "github-docs", exists: true },
+  { namespace: "platform", name: "anthropic-platform", exists: true },
+  { namespace: "ci", name: "github-ci", exists: true },
+  { namespace: "data", name: "lake-readonly", exists: true },
+  { namespace: "shared-keys", name: "anthropic-org", exists: true },
 ];
 
 /** The k8s provider's grant table (D91): Sandbox namespace -> Secret namespaces. ci is not granted its own. */

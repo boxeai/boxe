@@ -37,18 +37,17 @@ The grammar is checked when the policy is applied: scheme `boxe-secret`, a lower
 
 ## A Kubernetes Secret in a header
 
-The model API key of the [coding agent](egress.md) takes three steps, by two people.
+The model API key of the [coding agent](egress.md) takes three steps.
 
-**1. The Secret's owner creates and labels it.** The label is the owner's opt-in: an unlabelled Secret is never served.
+**1. Create the Secret.**
 
 ```shell
 kubectl -n research create secret generic anthropic --from-literal=api-key="$ANTHROPIC_API_KEY"
-kubectl -n research label secret anthropic boxe.dev/credential=true
 ```
 
-The value must be 1 to 16384 bytes of printable ASCII with no leading or trailing space. It is never trimmed: a value with a trailing newline (from `echo` or a file) is refused, not served shortened.
+The gateway trims trailing CR and LF from the value, so a key saved from `echo` or a file works. It refuses a value that is then empty or still holds a control character.
 
-**2. A cluster admin grants the Sandbox's namespace.** A CredentialGrant is a cluster-scoped object that lets the Sandboxes of one namespace read the labelled Secrets of the namespaces it lists:
+**2. A cluster admin grants the Sandbox's namespace.** A CredentialGrant is a cluster-scoped object that lets the Sandboxes of one namespace read the Secrets of the namespaces it lists:
 
 ```yaml
 apiVersion: boxe.samueltorres.github.io/v1alpha1
@@ -70,12 +69,12 @@ kubectl delete credentialgrant research      # revoke
 - Grants add up: a namespace may read every namespace any of its grants lists. Revoke by deleting or editing the grant that lists it.
 - The provider watches CredentialGrants: a change applies from the next request, without a restart. Until the provider has listed them once, every fetch is refused with 503.
 - An invalid grant grants nothing and is logged; the others stay in force. `boxe-controller` marks each one `Accepted` `True` or `False` with the reason.
-- A grant is per namespace, not per Secret: every labelled Secret in a granted namespace is usable by every policy of the grantee. Keep organisation-wide keys in a namespace of their own (`shared-keys` above) and grant that.
+- A grant is per namespace, not per Secret: every Secret in a granted namespace is usable by every policy of the grantee. Keep organisation-wide keys in a namespace of their own (`shared-keys` above) and grant that, and keep Secrets no Sandbox should use out of granted namespaces.
 - Only cluster admins can write CredentialGrants: nothing in the install grants anyone else a write.
 
-[`examples/model-agent/credential.yaml`](../../examples/model-agent/credential.yaml) holds both objects, the labelled Secret (with a Placeholder value to replace) and the grant of `research` to itself.
+[`examples/model-agent/credential.yaml`](../../examples/model-agent/credential.yaml) holds both objects, the Secret (with a Placeholder value to replace) and the grant of `research` to itself.
 
-Two people therefore decide: the admin who grants the namespace, and the Secret's owner who labels it. Being allowed to write an Egress Policy reaches no Secret by itself.
+Being allowed to write an Egress Policy reaches no Secret by itself: a cluster admin's grant decides.
 
 **3. The policy names it.** A `replaceHeaders` entry replaces one header with an optional `prefix` followed by the credential:
 
@@ -105,32 +104,31 @@ For Basic, store the encoded pair, for example GitHub's Git endpoint, which take
 ```shell
 kubectl -n research create secret generic github-git \
   --from-literal=basic-auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64)"
-kubectl -n research label secret github-git boxe.dev/credential=true
 ```
 
 and make git send a Placeholder header: `git config --global http.https://github.com/.extraHeader "Authorization: Basic placeholder"`. [`git-readonly.yaml`](../../examples/egress-policies/git-readonly.yaml) is the full policy.
 
-`replaceHeaders` takes 1 to 8 entries, each replacing its own header (named once, matched without regard to case). The provider reads the Secret on every call and the gateway keeps no copy, so a rotated, deleted or unlabelled Secret, or a revoked grant, takes effect on the next request.
+`replaceHeaders` takes 1 to 8 entries, each replacing its own header (named once, matched without regard to case). The provider reads the Secret on every call and the gateway keeps no copy, so a rotated or deleted Secret, or a revoked grant, takes effect on the next request.
 
 ## Refusals
 
-Every credential failure denies the request; it is never forwarded without the credential. The Guest gets the status and a `boxe-deny-reason` header; the decision event's `credential.failure` has the precise reason.
+Every credential failure denies the request; it is never forwarded without the credential. The Guest gets the status and a `boxe-deny-reason` header. The status comes from the provider's gRPC code, as in Agent Substrate:
 
-| Guest gets | Reason | Common causes (`credential.failure`) |
+| Guest gets | Reason | Causes |
 |---|---|---|
-| `403` | `credential_refused` | The namespace is not granted (`NAMESPACE_NOT_GRANTED`), the Secret is missing (`SECRET_NOT_FOUND`), unlabelled (`SECRET_NOT_ENABLED`), lacks the key (`KEY_NOT_FOUND`), or its value is empty, too large or not printable ASCII (`VALUE_EMPTY`, `VALUE_TOO_LARGE`, `VALUE_INVALID`); the header was sent twice (`HEADER_REPEATED`); the provider does not serve this kind of credential (`PROVIDER_RPC_NOT_SERVED`); an IAM role refused the Sandbox (`ROLE_DENIED`) |
-| `403` | `credential_provider_unknown` | The URI's host is no provider registered in the install (`PROVIDER_NOT_REGISTERED`). No call is made |
-| `503` | `credential_unavailable` | The provider is down, slow (4 s timeout, 4.5 s for AWS) or cannot read its store (`DEPENDENCY_UNAVAILABLE`, `DEPENDENCY_TIMEOUT`, `PROVIDER_ERROR`) |
+| `403` | `credential_refused` | The provider answered `PERMISSION_DENIED` (the namespace is not granted, the Secret is missing, an IAM role refused the Sandbox), `NOT_FOUND` (the Secret lacks the key), or any other code |
+| `500` | `credential_provider_unknown` | No registered provider serves the URI: its host is no CredentialProvider, or that provider does not serve this kind of credential. No call is made |
+| `503` | `credential_unavailable` | The provider answered `UNAVAILABLE` or `DEADLINE_EXCEEDED`: it is down, slow (4 s timeout, 4.5 s for AWS) or cannot read its store. Also a served value that is empty or holds a control character. Retrying can succeed |
 
-The grant is checked before any Secret is read, so an ungranted namespace never causes a read. See [Operations](operations.md) for reading decision events.
+The grant is checked before any Secret is read, so an ungranted namespace never causes a read. A missing Secret is refused like an ungranted one, so a Sandbox cannot probe which Secrets exist. The gateway logs the provider's code and message with the credential URI, never the value; see [Operations](operations.md).
 
 ## Limits
 
 These keep the secret out of the Guest. Each is enforced by the gateway, not by convention.
 
 - **The Guest must send the header.** An entry whose header the request does not carry is skipped, and nothing is fetched for it. The Guest's value is discarded unread.
-- **A repeated header is refused.** A request carrying a replaced header more than once gets `403` (`HEADER_REPEATED`). A header Envoy already joined into one value reaches the gateway once and is replaced whole.
-- **Framing and routing headers cannot carry a credential.** `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade`, `Expect`, `TE`, `Proxy-Authorization` and the like, the gateway's own (`x-request-id`, `boxe-*`, `x-envoy-*`) and the SigV4 headers `X-Amz-Date`, `X-Amz-Security-Token` and `X-Amz-Content-Sha256` are refused when the policy is applied. `prefix` is at most 1024 bytes of printable ASCII, with no leading space. A request whose headers would pass 60 KiB once the credential is written is refused.
+- **Every value the Guest sent is replaced.** The gateway overwrites the header: a header sent more than once leaves the gateway once, with the credential.
+- **Host and the gateway's own headers cannot carry a credential.** `header` is an HTTP field name; `Host`, `boxe-*` and `x-envoy-*` are refused when the policy is applied. `prefix` is any field value without control characters (tab is allowed), written verbatim.
 - **Only allowed requests get a credential.** The credential is the one of the rule that allowed the request, after routes. A denied request never causes a provider call, and Audit mode never injects one into a would-deny request.
 - **`TRACE` and `CONNECT` never get a credential,** even on a rule whose routes are omitted, which otherwise allows any method.
 - **Responses are not rewritten.** An allowed route whose response reflects request headers shows the secret to the Guest. Give credential rules routes that list only endpoints that do not reflect. `boxectl lint` warns (BX306) on a credential whose routes are omitted or reach every path below a `**`.
@@ -162,7 +160,7 @@ boxe already sets `AWS_CA_BUNDLE` to the Sandbox's trust bundle.
 
 ### A role per Team
 
-The bundled `aws.boxe.dev` provider exchanges the Sandbox's own Sandbox Token for role credentials with `AssumeRoleWithWebIdentity`. There is no Credential Grant and no label: the role's trust policy, evaluated by STS against the token's `sub` (the Sandbox's SPIFFE ID), decides which Sandboxes may assume it.
+The bundled `aws.boxe.dev` provider exchanges the Sandbox's own Sandbox Token for role credentials with `AssumeRoleWithWebIdentity`. There is no Credential Grant: the role's trust policy, evaluated by STS against the token's `sub` (the Sandbox's SPIFFE ID), decides which Sandboxes may assume it.
 
 **Once per install, register the boxe token issuer as an IAM OIDC provider**, with audience `sts.amazonaws.com`:
 
@@ -238,12 +236,11 @@ A request the gateway cannot re-sign faithfully gets `400 sigv4_invalid`, with t
 
 ### Static keys for an S3-compatible store
 
-For a store without STS, a `k8s.boxe.dev` URI naming a Secret (no key segment) re-signs with fixed keys. The Secret holds exactly the keys `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, carries the label, and lives in a namespace granted to the Sandbox's, as for any k8s credential:
+For a store without STS, a `k8s.boxe.dev` URI naming a Secret (no key segment) re-signs with fixed keys. The Secret holds exactly the keys `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` and lives in a namespace granted to the Sandbox's, as for any k8s credential:
 
 ```shell
 kubectl -n research create secret generic store-keys \
   --from-literal=AWS_ACCESS_KEY_ID="$KEY_ID" --from-literal=AWS_SECRET_ACCESS_KEY="$SECRET_KEY"
-kubectl -n research label secret store-keys boxe.dev/credential=true
 ```
 
 ```yaml
@@ -316,7 +313,7 @@ spec:
 
 To add one:
 
-1. **Implement** `boxe.credprovider.v1.CredentialProviderService` ([`credprovider.proto`](../../api/proto/boxe/credprovider/v1/credprovider.proto)). Answer only the caller `spiffe://<trust-domain>/ns/boxe-system/sa/boxe-egress`; decide, before reading anything, whether the Sandbox in `sandbox_spiffe_id` may have the credential (default deny); serve 1 to 16384 bytes of printable ASCII and never trim; put exactly one `google.rpc.ErrorInfo` (domain `credprovider.boxe.dev`, a `FailureReason` name, metadata `{uri}`) on every refusal. The gateway answers 403 or 503 by the gRPC code. The [credential provider contract](../dev/contracts/credential-provider.md) has the full wire format.
+1. **Implement** `boxe.credprovider.v1.CredentialProviderService` ([`credprovider.proto`](../../api/proto/boxe/credprovider/v1/credprovider.proto)). Answer only the caller `spiffe://<trust-domain>/ns/boxe-system/sa/boxe-egress`; decide, before reading anything, whether the Sandbox in `sandbox_spiffe_id` may have the credential (default deny); refuse with `NOT_FOUND` or `PERMISSION_DENIED` when it cannot (the gateway answers 403), `UNAVAILABLE` or `DEADLINE_EXCEEDED` when your store cannot be read now (503). A Substrate provider ports by renaming the package, `actor_spiffe_id` to `sandbox_spiffe_id` and the scheme `ate-secret` to `boxe-secret`. The [credential provider contract](../dev/contracts/credential-provider.md) has the full wire format.
 2. **Run it in `boxe-system`** under its own service account, with a component certificate (a projected `podCertificate` volume with signer `boxe.dev/component-identity`, and that signer's ClusterTrustBundle to verify the gateway), serving gRPC over TLS 1.3 and requiring a client certificate. Add a NetworkPolicy that admits its port only from pods labelled `boxe.dev/credential-client: "true"`. `deploy/boxe/boxe-credprovider-k8s.yaml` shows all of it.
 3. **Register it** with a CredentialProvider:
 
@@ -331,12 +328,12 @@ To add one:
    ```
 
    `boxe-egress` picks it up without a restart. `kubectl get credentialprovider vault.example.com` shows it `Accepted`, or why not; an invalid one is not registered.
-4. **Use it** in policies: `boxe-secret://vault.example.com/<your path>`. Until it is registered, requests get `403 credential_provider_unknown`; while it is unreachable, `503 credential_unavailable`. `boxectl lint` notes every URI of a non-bundled provider (BX308), since it cannot see the cluster's CredentialProviders.
+4. **Use it** in policies: `boxe-secret://vault.example.com/<your path>`. Until it is registered, requests get `500 credential_provider_unknown`; while it is unreachable, `503 credential_unavailable`. `boxectl lint` notes every URI of a non-bundled provider (BX308), since it cannot see the cluster's CredentialProviders.
 
 ## Reference
 
 - [Credential Providers](../reference/credential-providers.md): credential URIs, CredentialProvider and CredentialGrant, the `k8s.boxe.dev` and `aws.boxe.dev` providers (flags, every refusal), AWS IAM setup, SigV4 re-signing, and the gRPC API for writing a provider.
 - [EgressPolicy API](../reference/egresspolicy.md#effects): `replaceHeaders`, `resignAwsSigV4`, `sandboxJwt` and `sandboxToken`, field by field.
-- [Decision events](../reference/decision-events.md): the `credential` fields and every failure reason.
+- [Decision events](../reference/decision-events.md): the `credential` fields.
 - [Install settings](../reference/install-settings.md): the `boxe-install` keys, labels and flags.
 - [Security](../security.md): what protects credentials, and the residual risks.

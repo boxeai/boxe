@@ -12,7 +12,7 @@ spec:
   - https:
       hosts: [b.example.net]
       effects:
-        replaceHeaders: [{header: Host, prefix: " Bearer", credentialUri: "boxe-secret://k8s.boxe.dev/v/b/k"}]
+        replaceHeaders: [{header: Host, prefix: "Bearer\n", credentialUri: "boxe-secret://k8s.boxe.dev/v/b/k"}]
   - http:
       hosts: [c.example.net]
       effects:

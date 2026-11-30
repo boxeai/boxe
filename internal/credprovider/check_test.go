@@ -1,14 +1,10 @@
 package credprovider
 
 import (
-	"bytes"
 	"errors"
 	"testing"
 
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
-	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
 )
 
 func TestSandboxNamespace(t *testing.T) {
@@ -45,108 +41,25 @@ func TestSandboxNamespace(t *testing.T) {
 	}
 }
 
-func TestCheckValue(t *testing.T) {
-	ok := [][]byte{
-		[]byte("sk-ant-api03-abc"),
-		[]byte("a b"),
-		[]byte("~!@#$%^&*()_+{}|:\"<>?`-=[]\\;',./"),
-		bytes.Repeat([]byte("x"), MaxValueBytes),
-	}
-	for _, v := range ok {
-		if r := CheckValue(v); r != nil {
-			t.Errorf("CheckValue(%q) = %v", v, r)
-		}
-	}
-	for name, c := range map[string]struct {
-		v    []byte
-		want credproviderv1.FailureReason
-	}{
-		"empty":            {nil, credproviderv1.FailureReason_VALUE_EMPTY},
-		"zero length":      {[]byte{}, credproviderv1.FailureReason_VALUE_EMPTY},
-		"too large":        {bytes.Repeat([]byte("x"), MaxValueBytes+1), credproviderv1.FailureReason_VALUE_TOO_LARGE},
-		"trailing newline": {[]byte("token\n"), credproviderv1.FailureReason_VALUE_INVALID},
-		"CRLF injection":   {[]byte("token\r\nx-evil: 1"), credproviderv1.FailureReason_VALUE_INVALID},
-		"tab":              {[]byte("to\tken"), credproviderv1.FailureReason_VALUE_INVALID},
-		"NUL":              {[]byte("to\x00ken"), credproviderv1.FailureReason_VALUE_INVALID},
-		"DEL":              {[]byte("token\x7f"), credproviderv1.FailureReason_VALUE_INVALID},
-		"high byte":        {[]byte("tok\x80en"), credproviderv1.FailureReason_VALUE_INVALID},
-		"UTF-8":            {[]byte("tökén"), credproviderv1.FailureReason_VALUE_INVALID},
-		"leading space":    {[]byte(" token"), credproviderv1.FailureReason_VALUE_INVALID},
-		"trailing space":   {[]byte("token "), credproviderv1.FailureReason_VALUE_INVALID},
-	} {
-		r := CheckValue(c.v)
-		if r == nil || r.Reason != c.want {
-			t.Errorf("%s: CheckValue = %v, want %v", name, r, c.want)
-			continue
-		}
-		// The message never quotes the value.
-		if len(c.v) > 0 && bytes.Contains([]byte(r.Msg), bytes.TrimSpace(c.v)) {
-			t.Errorf("%s: message %q quotes the value", name, r.Msg)
-		}
-	}
-}
-
-// Every reason has a code, and every (code, reason) pair is distinct, which
-// is trivially true once every reason has exactly one code; the check here is
-// that none is missing.
-func TestEveryReasonHasACode(t *testing.T) {
-	for v, name := range credproviderv1.FailureReason_name {
-		r := credproviderv1.FailureReason(v)
-		if r == credproviderv1.FailureReason_FAILURE_REASON_UNSPECIFIED {
-			continue
-		}
-		if _, ok := reasonCode[r]; !ok {
-			t.Errorf("reason %s has no code", name)
-		}
-	}
-}
-
 func TestHTTPStatus(t *testing.T) {
-	want := map[credproviderv1.FailureReason]int{
-		credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY: 503,
-		credproviderv1.FailureReason_REQUEST_INVALID:           403,
-		credproviderv1.FailureReason_SANDBOX_ID_INVALID:        403,
-		credproviderv1.FailureReason_REFERENCE_UNSUPPORTED:     403,
-		credproviderv1.FailureReason_NAMESPACE_NOT_GRANTED:     403,
-		credproviderv1.FailureReason_SECRET_NOT_ENABLED:        403,
-		credproviderv1.FailureReason_SECRET_NOT_FOUND:          403,
-		credproviderv1.FailureReason_KEY_NOT_FOUND:             403,
-		credproviderv1.FailureReason_VALUE_EMPTY:               403,
-		credproviderv1.FailureReason_VALUE_INVALID:             403,
-		credproviderv1.FailureReason_VALUE_TOO_LARGE:           403,
-		credproviderv1.FailureReason_DEPENDENCY_UNAVAILABLE:    503,
-		credproviderv1.FailureReason_DEPENDENCY_TIMEOUT:        503,
-		credproviderv1.FailureReason_SANDBOX_MISMATCH:          403,
-		credproviderv1.FailureReason_SANDBOX_NOT_ELIGIBLE:      403,
-		credproviderv1.FailureReason_SESSION_NAME_INVALID:      403,
-		credproviderv1.FailureReason_ROLE_DENIED:               403,
-	}
-	if len(want) != len(reasonCode) {
-		t.Fatalf("table covers %d reasons, contract has %d", len(want), len(reasonCode))
-	}
-	for reason, code := range want {
-		err := Refuse(reason, "x").Status("")
-		if got := HTTPStatus(err); got != code {
-			t.Errorf("%s: HTTPStatus = %d, want %d", reason, got, code)
-		}
-		if got := Reason(err); got != reason {
-			t.Errorf("Reason = %s, want %s", got, reason)
-		}
-	}
-	// Anything else, including transport failures and unknown codes, is 503.
-	for _, err := range []error{
-		status.Error(codes.Unavailable, "connection refused"),
-		status.Error(codes.DeadlineExceeded, "deadline"),
-		status.Error(codes.Unknown, "?"),
-		status.Error(codes.Internal, "?"),
-		status.Error(codes.ResourceExhausted, "?"),
-		errors.New("not a status"),
+	// As Agent Substrate: UNAVAILABLE and DEADLINE_EXCEEDED are retryable
+	// (503), every other code is 403.
+	for code, want := range map[codes.Code]int{
+		codes.NotFound:           403,
+		codes.PermissionDenied:   403,
+		codes.InvalidArgument:    403,
+		codes.FailedPrecondition: 403,
+		codes.Unauthenticated:    403,
+		codes.Internal:           403,
+		codes.Unknown:            403,
+		codes.Unavailable:        503,
+		codes.DeadlineExceeded:   503,
 	} {
-		if got := HTTPStatus(err); got != 503 {
-			t.Errorf("HTTPStatus(%v) = %d, want 503", err, got)
+		if got := HTTPStatus(Refuse(code, "x").Status()); got != want {
+			t.Errorf("%s: HTTPStatus = %d, want %d", code, got, want)
 		}
-		if Reason(err) != credproviderv1.FailureReason_FAILURE_REASON_UNSPECIFIED {
-			t.Errorf("Reason(%v) not unspecified", err)
-		}
+	}
+	if got := HTTPStatus(errors.New("not a status")); got != 403 {
+		t.Errorf("a non-status error: %d, want 403", got)
 	}
 }

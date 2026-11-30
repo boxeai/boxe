@@ -143,16 +143,11 @@ func TestAWSSigV4Conflicts(t *testing.T) {
 	}
 }
 
-// TestSigV4HeadersReserved: a header credential cannot write the headers
-// the gateway signs (D52 extended by P3.4), and Authorization stays free.
-func TestSigV4HeadersReserved(t *testing.T) {
-	for _, h := range []string{"X-Amz-Date", "x-amz-security-token", "X-AMZ-CONTENT-SHA256"} {
-		p := Compile([]*v1alpha1.EgressPolicy{pol("a", withCred(httpsRule("a.example.com"), h, "", "s", "k"))})
-		if rs := p.Rejections(); len(rs) != 1 || !strings.Contains(rs[0].Message, "reserved") {
-			t.Errorf("%s: rejections %+v, want reserved", h, rs)
-		}
-	}
-	for _, h := range []string{"Authorization", "x-amz-target", "x-amz-meta-x"} {
+// TestSigV4HeadersFree: as in Agent Substrate, a header credential may name
+// any header but Host and the gateway's own, the SigV4 ones included: a rule
+// has one effect, so replaceHeaders and resignAwsSigV4 never meet.
+func TestSigV4HeadersFree(t *testing.T) {
+	for _, h := range []string{"Authorization", "X-Amz-Date", "x-amz-security-token", "x-amz-target", "x-amz-meta-x"} {
 		mustAccept(t, Compile([]*v1alpha1.EgressPolicy{pol("a", withCred(httpsRule("a.example.com"), h, "", "s", "k"))}))
 	}
 }

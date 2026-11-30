@@ -103,12 +103,6 @@ Policies select Sandboxes only on pod labels with the prefix `boxe.dev/`. Any ot
 
 A node that keeps `boxe.dev/not-enforcing` is not enforcing: read the logs of the `boxe-node` pod on it.
 
-### On Secrets
-
-| Key | Kind | Meaning | Set by | Who may set it | Read by |
-|---|---|---|---|---|---|
-| `boxe.dev/credential` | label, value `"true"`, on a Team Secret | Offers the Secret to the Kubernetes Credential Provider. Without it the provider refuses with `SECRET_NOT_ENABLED`, even in a granted namespace. | The Team. | Anyone who may update Secrets in that namespace. It is one of two locks: a CredentialGrant, which only cluster admins write, is the other. | `boxe-credprovider-k8s`; `boxectl console` |
-
 ### On boxe's own objects
 
 These are set by boxe on objects in `boxe-system` or cluster-scoped objects it owns. Only cluster admins can write there.

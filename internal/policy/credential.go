@@ -126,23 +126,6 @@ func Same(a, b *Credential) bool {
 // sameCredential is Same.
 func sameCredential(a, b *Credential) bool { return Same(a, b) }
 
-// MaxPrefixBytes is the longest replaceHeaders prefix. With the longest
-// value a provider serves (16384 bytes) the header stays far below Envoy's
-// 60 KiB request header limit; the gateway still checks the whole request.
-const MaxPrefixBytes = 1024
-
-// reservedHeaders frame, route or identify the request, or belong to the
-// gateway: a credential may not be written into them.
-var reservedHeaders = map[string]bool{
-	"host": true, "content-length": true, "transfer-encoding": true, "connection": true,
-	"keep-alive": true, "proxy-connection": true, "proxy-authorization": true, "te": true,
-	"trailer": true, "upgrade": true, "expect": true, "http2-settings": true, "x-request-id": true,
-	// The SigV4 headers the gateway writes when it re-signs (P3.4).
-	// Authorization is not reserved: most header credentials go there.
-	"x-amz-date": true, "x-amz-security-token": true, "x-amz-content-sha256": true,
-	// SandboxTokenHeader (P4.6, D52) is reserved by the boxe- prefix.
-}
-
 // MaxReplaceHeaders is the most headers one rule replaces.
 const MaxReplaceHeaders = 8
 
@@ -158,7 +141,9 @@ const (
 // every role whose trust policy admits the Sandbox.
 const STSAudience = "sts.amazonaws.com"
 
-// CheckHeaderName reports why name cannot carry a credential, or nil.
+// CheckHeaderName reports why name cannot carry a credential, or nil: it
+// must be an HTTP field name, not Host, and not one of the gateway's own
+// (boxe-*, x-envoy-*).
 func CheckHeaderName(name string) error {
 	if name == "" || len(name) > 256 {
 		return errors.New("must be 1 to 256 characters")
@@ -169,8 +154,8 @@ func CheckHeaderName(name string) error {
 		}
 	}
 	l := strings.ToLower(name)
-	if reservedHeaders[l] || strings.HasPrefix(l, "boxe-") || strings.HasPrefix(l, "x-envoy-") {
-		return fmt.Errorf("%q is reserved: it frames or routes the request, or belongs to the gateway", name)
+	if l == "host" || strings.HasPrefix(l, "boxe-") || strings.HasPrefix(l, "x-envoy-") {
+		return fmt.Errorf("%q is reserved: Host, or a header of the gateway's own", name)
 	}
 	return nil
 }
@@ -180,23 +165,16 @@ func isTokenChar(b byte) bool {
 	case b >= '0' && b <= '9', b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z':
 		return true
 	}
-	return strings.IndexByte("!#$%&'*+-.^_|~", b) >= 0
+	return strings.IndexByte("!#$%&'*+-.^_`|~", b) >= 0
 }
 
-// CheckPrefix reports why p cannot prefix a credential, or nil: at most
-// MaxPrefixBytes of printable ASCII (0x20 to 0x7E), no leading space (a
-// parser would trim it), so never CR, LF, tab or a non-ASCII byte (D13).
+// CheckPrefix reports why p cannot prefix a credential, or nil: it must be
+// a valid HTTP field value prefix, with no control character but tab.
 func CheckPrefix(p string) error {
-	if len(p) > MaxPrefixBytes {
-		return fmt.Errorf("must be at most %d bytes", MaxPrefixBytes)
-	}
 	for i := 0; i < len(p); i++ {
-		if p[i] < 0x20 || p[i] > 0x7e {
-			return errors.New("must be printable ASCII: no control character (CR, LF, tab) and no non-ASCII byte")
+		if p[i] != '\t' && (p[i] < 0x20 || p[i] == 0x7f) {
+			return errors.New("must be a valid HTTP field value prefix: no control character but tab")
 		}
-	}
-	if strings.HasPrefix(p, " ") {
-		return errors.New("must not start with a space")
 	}
 	return nil
 }
