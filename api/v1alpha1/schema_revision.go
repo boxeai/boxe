@@ -12,8 +12,10 @@ const SchemaRevisionAnnotation = "boxe.samueltorres.github.io/schema-revision"
 // SchemaRevision is the EgressPolicy schema revision this code was built
 // against. It must equal the CRD's annotation (TestSchemaRevision) and is
 // bumped whenever a field is added whose absence allows more: an API server
-// holding an older CRD prunes such a field and the policy then allows more
-// than was written. boxe-extproc refuses to decide any policy while the
+// holding a CRD older than revision 7 prunes such a field and the policy
+// then allows more than was written. From revision 7 the schema is
+// non-pruning (D82), but a gateway built for a field must still not decide
+// on a CRD that cannot validate it. boxe-extproc refuses to decide any policy while the
 // cluster's CRD carries a lower revision, or none (docs/architecture.md
 // section 5; decision D25).
 //
@@ -39,9 +41,20 @@ const SchemaRevisionAnnotation = "boxe.samueltorres.github.io/schema-revision"
 //	   credentialUri and sandboxJwt, resignAwsSigV4, sandboxToken) is
 //	   counted widening as P3.4 counted awsSigV4: pruned, it leaves an
 //	   empty union, which the compiler refuses, and a gateway built for it
-//	   must not decide on a CRD that cannot hold it. D82's non-pruning
-//	   schema takes revision 7
-const SchemaRevision = 6
+//	   must not decide on a CRD that cannot hold it
+//	7  P5.12 (D82): the non-pruning schema. Every object node under spec
+//	   carries x-kubernetes-preserve-unknown-fields (hack/crd-preserve), so
+//	   an API server holding this CRD, or a later one stripped of fields
+//	   but not of its markers, never prunes a field on read or on write.
+//	   No field is added. The ValidatingAdmissionPolicy boxe-crd-revision
+//	   (deploy/boxe/boxe-crd-guard.yaml) refuses lowering this annotation,
+//	   so an older, pruning CRD is not applied over this one by accident
+const SchemaRevision = NonPruningSchemaRevision
+
+// NonPruningSchemaRevision is the revision that made the EgressPolicy spec
+// schema non-pruning (D82). It adds no field, so TestSchemaRevision holds
+// SchemaRevision to the newer of it and the newest widening field.
+const NonPruningSchemaRevision = 7
 
 // SchemaOutdated and SchemaSentinelInvalid were Accepted reasons while the
 // CRD skew guard denied everything (D25, D80). D81 retired them: a status

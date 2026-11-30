@@ -202,6 +202,8 @@ spec:
 		versions, _, _ := unstructured.NestedSlice(u.Object, "spec", "versions")
 		v0 := versions[0].(map[string]any)
 		unstructured.RemoveNestedField(v0, "schema", "openAPIV3Schema", "properties", "spec", "properties", "sandboxSelector", "properties", "matchLabels")
+		// A CRD from before D82 has no preserve markers: it prunes.
+		unpreserve(v0)
 		versions[0] = v0
 		_ = unstructured.SetNestedSlice(u.Object, versions, "spec", "versions")
 		if err := c.Update(ctx, u); err != nil {
@@ -295,4 +297,20 @@ spec:
 			t.Error("matchLabels survived a status write under the stripped CRD: the premise of D81 changed")
 		}
 	})
+}
+
+// unpreserve removes every x-kubernetes-preserve-unknown-fields marker in a
+// CRD (or part of one): the CRD as it was before D82, which prunes.
+func unpreserve(v any) {
+	switch n := v.(type) {
+	case map[string]any:
+		delete(n, "x-kubernetes-preserve-unknown-fields")
+		for _, c := range n {
+			unpreserve(c)
+		}
+	case []any:
+		for _, c := range n {
+			unpreserve(c)
+		}
+	}
 }

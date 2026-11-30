@@ -149,10 +149,46 @@ func TestWatcherIngressCRDSkewGuard(t *testing.T) {
 		return u
 	}
 
+	// D82: stripped of matchLabels but not of its preserve markers, the CRD
+	// prunes nothing. The sentinel and its canaries are served intact,
+	// policies are still decided, and narrow keeps its matchLabels, on
+	// read and across a write.
+	t.Run("matchLabels stripped, markers kept", func(t *testing.T) {
+		opened := w.pol.Opened()
+		update(func(spec map[string]any) {
+			unstructured.RemoveNestedField(spec, "properties", "sandboxSelector", "properties", "matchLabels")
+		})
+		waitFor("the stripped CRD's watch re-opened and trusted", func() (bool, string) {
+			if w.pol.Opened() <= opened {
+				return false, "not re-opened"
+			}
+			return enforced(w)
+		})
+		u := served("narrow")
+		u.SetLabels(map[string]string{"touched": "yes"})
+		if err := c.Update(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+		staysEnforced := time.Now().Add(3 * time.Second)
+		for time.Now().Before(staysEnforced) {
+			if ok, last := enforced(w); !ok {
+				t.Fatalf("not enforced under the stripped CRD with its markers: %s", last)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if got, _, _ := unstructured.NestedString(served("narrow").Object, "spec", "sandboxSelector", "matchLabels", "boxe.dev/profile"); got != "other" {
+			t.Fatalf("narrow's matchLabels pruned under the stripped CRD with its markers: %q", got)
+		}
+		restore()
+		waitFor("enforced after the restore", func() (bool, string) { return enforced(w) })
+	})
+
 	t.Run("matchLabels stripped", func(t *testing.T) {
 		opened := w.pol.Opened()
 		update(func(spec map[string]any) {
 			unstructured.RemoveNestedField(spec, "properties", "sandboxSelector", "properties", "matchLabels")
+			// A CRD from before D82 has no preserve markers.
+			unpreserve(spec)
 		})
 		waitFor("matchLabels pruned on read", func() (bool, string) {
 			_, ok, _ := unstructured.NestedMap(served("narrow").Object, "spec", "sandboxSelector", "matchLabels")
@@ -218,4 +254,20 @@ func TestWatcherIngressCRDSkewGuard(t *testing.T) {
 			return err == nil && !svc.Allowed && svc.Reason == ingresspolicy.ReasonPolicyInvalid && !sbx.Allowed, fmt.Sprintf("%+v %+v %v", svc, sbx, err)
 		})
 	})
+}
+
+// unpreserve removes every x-kubernetes-preserve-unknown-fields marker in a
+// CRD (or part of one): the CRD as it was before D82, which prunes.
+func unpreserve(v any) {
+	switch n := v.(type) {
+	case map[string]any:
+		delete(n, "x-kubernetes-preserve-unknown-fields")
+		for _, c := range n {
+			unpreserve(c)
+		}
+	case []any:
+		for _, c := range n {
+			unpreserve(c)
+		}
+	}
 }

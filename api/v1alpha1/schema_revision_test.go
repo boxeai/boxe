@@ -175,8 +175,10 @@ func TestSchemaRevision(t *testing.T) {
 			t.Errorf("specFields lists %s, which the CRD does not have", f)
 		}
 	}
-	if newestWidening != v1alpha1.SchemaRevision {
-		t.Errorf("SchemaRevision is %d but the newest field whose absence allows more is revision %d: a revision is bumped only for such a field", v1alpha1.SchemaRevision, newestWidening)
+	// Revision 7 (D82) added no field: it made the schema non-pruning.
+	if want := max(newestWidening, v1alpha1.NonPruningSchemaRevision); v1alpha1.SchemaRevision != want {
+		t.Errorf("SchemaRevision is %d but the newest field whose absence allows more is revision %d, and the non-pruning schema %d: a revision is bumped only for such a field",
+			v1alpha1.SchemaRevision, newestWidening, v1alpha1.NonPruningSchemaRevision)
 	}
 
 	// The schema sentinel (D80) checks exactly the widening fields, and
@@ -204,17 +206,28 @@ func TestSchemaRevision(t *testing.T) {
 }
 
 // TestSentinelManifest holds the install manifest of the sentinel to
-// v1alpha1.SchemaSentinel (make generate writes it).
+// policyschema.Egress.Sentinel, v1alpha1.SchemaSentinel with its canaries
+// (make generate writes it).
 func TestSentinelManifest(t *testing.T) {
-	b, err := os.ReadFile("../../deploy/boxe/schema-sentinel.yaml")
+	sentinelManifestMatches(t, "../../deploy/boxe/schema-sentinel.yaml", policyschema.Egress)
+}
+
+// sentinelManifestMatches holds an install manifest to s's sentinel, as
+// hack/schema-sentinel writes it.
+func sentinelManifestMatches(t *testing.T, file string, s *policyschema.Schema) {
+	t.Helper()
+	b, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := &v1alpha1.EgressPolicy{}
-	if err := yaml.UnmarshalStrict(b, got); err != nil {
+	var got map[string]any
+	if err := yaml.Unmarshal(b, &got); err != nil {
 		t.Fatal(err)
 	}
-	if want := v1alpha1.SchemaSentinel(); !reflect.DeepEqual(got, want) {
-		t.Errorf("deploy/boxe/schema-sentinel.yaml differs from v1alpha1.SchemaSentinel: run make generate\ngot  %+v\nwant %+v", got, want)
+	want := s.Sentinel().Object
+	delete(want, "status")
+	delete(want["metadata"].(map[string]any), "creationTimestamp")
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%s differs from the %s sentinel: run make generate\ngot  %v\nwant %v", file, s.Kind, got, want)
 	}
 }

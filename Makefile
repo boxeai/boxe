@@ -47,11 +47,14 @@ lint:
 
 # Deepcopy code in api/, the CRDs in deploy/crd/ and the EgressPolicy schema
 # and IngressPolicy schema sentinels' manifests (D80, P5.6) are generated;
-# commit the output.
+# commit the output. hack/crd-preserve makes the two policy CRDs' spec
+# schemas non-pruning (D82): every object node under spec is marked
+# x-kubernetes-preserve-unknown-fields.
 CONTROLLER_GEN := go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.23.0
 generate:
 	$(CONTROLLER_GEN) object paths=./api/...
 	$(CONTROLLER_GEN) crd paths=./api/... output:crd:artifacts:config=deploy/crd
+	go run ./hack/crd-preserve deploy/crd/boxe.samueltorres.github.io_egresspolicies.yaml deploy/crd/boxe.samueltorres.github.io_ingresspolicies.yaml
 	go run ./hack/schema-sentinel deploy/boxe/schema-sentinel.yaml deploy/boxe/ingress-schema-sentinel.yaml
 
 # Lint the gRPC contracts under api/proto and regenerate their Go code (committed).

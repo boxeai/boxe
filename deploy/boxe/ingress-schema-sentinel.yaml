@@ -25,22 +25,34 @@ metadata:
   name: boxe-schema-sentinel
   namespace: boxe-system
 spec:
+  boxeSchemaCanary: D82
   rules:
-  - from:
-    - creator: {}
-    - groups:
+  - boxeSchemaCanary: D82
+    from:
+    - boxeSchemaCanary: D82
+      creator:
+        boxeSchemaCanary: D82
+    - boxeSchemaCanary: D82
+      groups:
       - boxe-schema-sentinel
-    - emails:
+    - boxeSchemaCanary: D82
+      emails:
       - boxe-schema-sentinel@sentinel.invalid
-    - spiffeIDs:
+    - boxeSchemaCanary: D82
+      spiffeIDs:
       - spiffe://sentinel.invalid/ns/boxe-system/sa/boxe-schema-sentinel
-    - sandboxes:
+    - boxeSchemaCanary: D82
+      sandboxes:
+        boxeSchemaCanary: D82
         matchExpressions:
-        - key: boxe.dev/schema-sentinel
+        - boxeSchemaCanary: D82
+          key: boxe.dev/schema-sentinel
           operator: Exists
-        - key: boxe.dev/schema-sentinel
+        - boxeSchemaCanary: D82
+          key: boxe.dev/schema-sentinel
           operator: DoesNotExist
-        - key: boxe.dev/schema-sentinel
+        - boxeSchemaCanary: D82
+          key: boxe.dev/schema-sentinel
           operator: In
           values:
           - never
@@ -49,12 +61,16 @@ spec:
     ports:
     - 1
   sandboxSelector:
+    boxeSchemaCanary: D82
     matchExpressions:
-    - key: boxe.dev/schema-sentinel
+    - boxeSchemaCanary: D82
+      key: boxe.dev/schema-sentinel
       operator: Exists
-    - key: boxe.dev/schema-sentinel
+    - boxeSchemaCanary: D82
+      key: boxe.dev/schema-sentinel
       operator: DoesNotExist
-    - key: boxe.dev/schema-sentinel
+    - boxeSchemaCanary: D82
+      key: boxe.dev/schema-sentinel
       operator: In
       values:
       - never

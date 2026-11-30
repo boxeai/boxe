@@ -23,81 +23,117 @@ metadata:
   name: boxe-schema-sentinel
   namespace: boxe-system
 spec:
+  boxeSchemaCanary: D82
   enforcementMode: Enforce
   rules:
-  - http:
+  - boxeSchemaCanary: D82
+    http:
       allowCleartextCredential: true
+      boxeSchemaCanary: D82
       effects:
+        boxeSchemaCanary: D82
         replaceHeaders:
-        - credentialUri: boxe-secret://sentinel.invalid/never/read
+        - boxeSchemaCanary: D82
+          credentialUri: boxe-secret://sentinel.invalid/never/read
           header: x-boxe-schema-sentinel
           prefix: 'Sentinel '
-        - header: x-boxe-schema-sentinel-jwt
+        - boxeSchemaCanary: D82
+          header: x-boxe-schema-sentinel-jwt
           prefix: 'Sentinel '
           sandboxJwt:
             audiences:
             - boxe-schema-sentinel
+            boxeSchemaCanary: D82
             expirationSeconds: 300
       hosts:
       - sentinel.invalid
       routes:
-      - caseInsensitive: true
+      - boxeSchemaCanary: D82
+        caseInsensitive: true
         methods:
         - GET
         paths:
         - /boxe-schema-sentinel
-  - https:
+  - boxeSchemaCanary: D82
+    https:
+      boxeSchemaCanary: D82
       effects:
+        boxeSchemaCanary: D82
         replaceHeaders:
-        - credentialUri: boxe-secret://sentinel.invalid/never/read
+        - boxeSchemaCanary: D82
+          credentialUri: boxe-secret://sentinel.invalid/never/read
           header: x-boxe-schema-sentinel
           prefix: 'Sentinel '
-        - header: x-boxe-schema-sentinel-jwt
+        - boxeSchemaCanary: D82
+          header: x-boxe-schema-sentinel-jwt
           prefix: 'Sentinel '
           sandboxJwt:
             audiences:
             - boxe-schema-sentinel
+            boxeSchemaCanary: D82
             expirationSeconds: 300
       hosts:
       - sentinel.invalid
       routes:
-      - caseInsensitive: true
+      - boxeSchemaCanary: D82
+        caseInsensitive: true
         methods:
         - GET
         paths:
         - /boxe-schema-sentinel
-  - https:
+  - boxeSchemaCanary: D82
+    https:
+      boxeSchemaCanary: D82
       effects:
+        boxeSchemaCanary: D82
         resignAwsSigV4:
+          boxeSchemaCanary: D82
           credentialUri: boxe-secret://aws.boxe.dev/role/arn:aws:iam::000000000000:role/boxe-schema-sentinel
           endpoint:
+            boxeSchemaCanary: D82
             region: sentinel
             service: sentinel
       hosts:
       - sentinel.invalid
       routes:
-      - caseInsensitive: true
+      - boxeSchemaCanary: D82
+        caseInsensitive: true
         methods:
         - GET
         paths:
         - /boxe-schema-sentinel
-  - https:
+  - boxeSchemaCanary: D82
+    https:
+      boxeSchemaCanary: D82
       effects:
+        boxeSchemaCanary: D82
         sandboxToken:
           audience: boxe-schema-sentinel
+          boxeSchemaCanary: D82
       hosts:
       - sentinel.invalid
       routes:
-      - caseInsensitive: true
+      - boxeSchemaCanary: D82
+        caseInsensitive: true
         methods:
         - GET
         paths:
         - /boxe-schema-sentinel
+  - boxeSchemaCanary: D82
+    tlsPassthrough:
+      boxeSchemaCanary: D82
+      hosts:
+      - sentinel.invalid
+      ports:
+      - 9
   sandboxSelector:
+    boxeSchemaCanary: D82
     matchExpressions:
-    - key: boxe.samueltorres.github.io/schema-sentinel
+    - boxeSchemaCanary: D82
+      key: boxe.samueltorres.github.io/schema-sentinel
       operator: Exists
-    - key: boxe.samueltorres.github.io/schema-sentinel
+    - boxeSchemaCanary: D82
+      key: boxe.samueltorres.github.io/schema-sentinel
       operator: DoesNotExist
     matchLabels:
       boxe.samueltorres.github.io/schema-sentinel: never

@@ -2,6 +2,7 @@ package v1alpha1_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -59,6 +60,11 @@ func TestCRDSchema(t *testing.T) {
 	}
 	ctx := context.Background()
 
+	// D82: the spec schema is non-pruning, so the API server accepts a
+	// field it does not know and stores it; boxe refuses such a policy as
+	// Invalid (TestUnknownFieldInvalid in internal/egress). A case whose
+	// reject is kept+name is accepted, and the stored spec still holds name.
+	const kept = "kept:"
 	// HDR is a policy with one https rule replacing the headers given.
 	HDR := func(entries string) string {
 		return `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {replaceHeaders: [` + entries + `]}}}]}`
@@ -128,9 +134,9 @@ rules:
 		{name: "nine headers", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {replaceHeaders: [` + strings.TrimSuffix(strings.Repeat(`{header: x, credentialUri: "URI"},`, 9), ",") + `]}}}]}`, reject: "must have at most 8 items"},
 		{name: "the same header twice", spec: HDR(`{header: X-Api-Key, credentialUri: "URI"}, {header: x-api-key, sandboxJwt: {audiences: [a], expirationSeconds: 300}}`), reject: "each header may be replaced by one entry only"},
 		{name: "effects on passthrough", spec: `{sandboxSelector: {}, rules: [{tlsPassthrough: {hosts: [a.b], ports: [443], effects: {replaceHeaders: [{header: x, credentialUri: "URI"}]}}}]}`,
-			reject: "unknown field"},
+			reject: kept + "effects"},
 		{name: "old credential field", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], credential: {header: {name: x, secretRef: {name: s, key: k}}}}}]}`,
-			reject: "unknown field"},
+			reject: kept + "credential"},
 		{name: "neither credentialUri nor sandboxJwt", spec: HDR(`{header: x}`), reject: "exactly one of the fields in [credentialUri sandboxJwt] must be set"},
 		{name: "both credentialUri and sandboxJwt", spec: HDR(`{header: x, credentialUri: "URI", sandboxJwt: {audiences: [a], expirationSeconds: 300}}`), reject: "exactly one of the fields in [credentialUri sandboxJwt] must be set"},
 		{name: "missing header", spec: HDR(`{credentialUri: "URI"}`), reject: "header: Required value"},
@@ -159,7 +165,7 @@ rules:
 		{name: "sandboxJwt no audience", spec: HDR(`{header: x, sandboxJwt: {audiences: [], expirationSeconds: 300}}`), reject: "audiences"},
 		{name: "sandboxJwt two audiences", spec: HDR(`{header: x, sandboxJwt: {audiences: [a, b], expirationSeconds: 300}}`), reject: "must have at most 1 item"},
 		{name: "sandboxJwt audience with space", spec: HDR(`{header: x, sandboxJwt: {audiences: ["a b"], expirationSeconds: 300}}`), reject: "audiences"},
-		{name: "sandboxJwt unknown field", spec: HDR(`{header: x, sandboxJwt: {audiences: [a], expirationSeconds: 300, subject: s}}`), reject: "unknown field"},
+		{name: "sandboxJwt unknown field", spec: HDR(`{header: x, sandboxJwt: {audiences: [a], expirationSeconds: 300, subject: s}}`), reject: kept + "subject"},
 		// D93: resignAwsSigV4.
 		{name: "resignAwsSigV4", spec: `
 sandboxSelector: {}
@@ -176,8 +182,10 @@ rules:
 			reject: "exactly one of the fields in [replaceHeaders resignAwsSigV4 sandboxToken] must be set"},
 		{name: "resignAwsSigV4 without URI", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {}}}}]}`,
 			reject: "credentialUri: Required value"},
-		{name: "resignAwsSigV4 roleArn", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r"}}}}]}`,
-			reject: "unknown field"},
+		{name: "resignAwsSigV4 roleArn", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {credentialUri: "URI", roleArn: "arn:aws:iam::123456789012:role/r"}}}}]}`,
+			reject: kept + "roleArn"},
+		{name: "resignAwsSigV4 roleArn alone", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {roleArn: "arn:aws:iam::123456789012:role/r"}}}}]}`,
+			reject: "credentialUri: Required value"},
 		{name: "resignAwsSigV4 endpoint without service", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {credentialUri: "URI", endpoint: {region: us-east-1}}}}}]}`,
 			reject: "service: Required value"},
 		{name: "resignAwsSigV4 endpoint upper case", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {credentialUri: "URI", endpoint: {region: US-EAST-1, service: s3}}}}}]}`,
@@ -201,7 +209,15 @@ rules:
 		{name: "sandboxToken audience too long", spec: fmt.Sprintf(`{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {sandboxToken: {audience: %q}}}}]}`, strings.Repeat("a", 257)),
 			reject: "audience"},
 		{name: "sandboxToken unknown field", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {sandboxToken: {audience: boxe-ingress, expirationSeconds: 60}}}}]}`,
-			reject: "unknown field"},
+			reject: kept + "expirationSeconds"},
+		{name: "misspelled routes", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], rotues: [{methods: [GET]}]}}]}`,
+			reject: kept + "rotues"},
+		{name: "unknown top-level field", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b]}}], future: {x: 1}}`,
+			reject: kept + "future"},
+		{name: "unknown selector field", spec: `{sandboxSelector: {matchLabelz: {a: b}}, rules: [{https: {hosts: [a.b]}}]}`,
+			reject: kept + "matchLabelz"},
+		{name: "unknown field still validated around", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], ports: [0], typo: 1}}]}`,
+			reject: "should be greater than or equal to 1"},
 		{name: "sandboxToken and replaceHeaders", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {replaceHeaders: [{header: x, credentialUri: "URI"}], sandboxToken: {audience: boxe-ingress}}}}]}`,
 			reject: "exactly one of the fields in [replaceHeaders resignAwsSigV4 sandboxToken] must be set"},
 		{name: "sandboxToken and resignAwsSigV4", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {credentialUri: "URI"}, sandboxToken: {audience: boxe-ingress}}}}]}`,
@@ -267,6 +283,20 @@ rules:
 			obj.SetNamespace("default")
 			obj.SetName(fmt.Sprintf("case-%d", i))
 			err := c.Create(ctx, obj, client.FieldValidation("Strict"))
+			if field, ok := strings.CutPrefix(tc.reject, kept); ok {
+				if err != nil {
+					t.Fatalf("rejected: %v; want the unknown field %s accepted and kept (D82)", err, field)
+				}
+				got := &unstructured.Unstructured{}
+				got.SetGroupVersionKind(obj.GroupVersionKind())
+				if err := c.Get(ctx, client.ObjectKeyFromObject(obj), got); err != nil {
+					t.Fatal(err)
+				}
+				if b, _ := json.Marshal(got.Object["spec"]); !strings.Contains(string(b), `"`+field+`":`) {
+					t.Fatalf("the unknown field %s was pruned: %s", field, b)
+				}
+				return
+			}
 			switch {
 			case tc.reject == "" && err != nil:
 				t.Fatalf("rejected: %v", err)
