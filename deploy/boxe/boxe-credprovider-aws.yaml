@@ -55,8 +55,8 @@ spec:
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: server
-        image: boxe/boxe-credprovider-aws:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/boxe-credprovider-aws:dev
+        imagePullPolicy: IfNotPresent
         # The install settings (deploy/boxe/namespace.yaml, P5.6).
         env:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}

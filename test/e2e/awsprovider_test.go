@@ -142,7 +142,7 @@ func awpBuildImage(t *testing.T, pkg, name string) {
 	}
 	awpRun(t, "bash", "-c", fmt.Sprintf(`set -e; eval "$(hack/env.sh)"
 docker build -q --build-arg CMD=%[1]s -t boxe/%[1]s:dev -f Dockerfile %[2]s >/dev/null
-kind load docker-image boxe/%[1]s:dev --name boxe >/dev/null`, name, bin))
+hack/image-push.sh boxe/%[1]s:dev`, name, bin))
 }
 
 // awpSimCerts returns a test CA and a serving leaf for the simulator's

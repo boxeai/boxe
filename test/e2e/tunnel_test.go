@@ -58,7 +58,7 @@ func tunGateway(t *testing.T, e *env) {
 	}
 	e.must(nil, "bash", "-c", fmt.Sprintf(`set -e; cd %s
 docker build -q --build-arg CMD=e2e-tunnel-gateway -t boxe/e2e-tunnel-gateway:dev -f Dockerfile %s >/dev/null
-kind load docker-image boxe/e2e-tunnel-gateway:dev --name boxe >/dev/null`, root, bin))
+hack/image-push.sh boxe/e2e-tunnel-gateway:dev`, root, bin))
 	e.mustKubectl("apply", "-f", filepath.Join(root, "test", "e2e", "tunnel", "gateway.yaml"))
 	e.mustKubectl("-n", tunGWNS, "rollout", "restart", "deploy/test-gateway")
 	e.mustKubectl("-n", tunGWNS, "rollout", "status", "deploy/test-gateway", "--timeout=120s")

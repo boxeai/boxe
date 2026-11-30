@@ -35,8 +35,8 @@ spec:
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: gateway
-        image: boxe/e2e-tunnel-gateway:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/e2e-tunnel-gateway:dev
+        imagePullPolicy: IfNotPresent
         args: [-listen=:8443, -trust-domain=boxe.local]
         ports: [{name: connect, containerPort: 8443}]
         readinessProbe:

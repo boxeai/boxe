@@ -104,7 +104,7 @@ spec:
       terminationGracePeriodSeconds: 0
       initContainers:
       - name: trust
-        image: boxe/sandbox-base:dev
+        image: localhost:5001/boxe/sandbox-base:dev
         command: [sh, -ec]
         args:
         - |
@@ -116,7 +116,7 @@ spec:
         - {name: trust, mountPath: /etc/boxe/trust}
       containers:
       - name: main
-        image: boxe/sandbox-base:dev
+        image: localhost:5001/boxe/sandbox-base:dev
         env:
         - {name: BOXE_DOCKER, value: "off"}
         - {name: SSL_CERT_FILE, value: /etc/boxe/trust/ca-bundle.pem}
@@ -149,7 +149,7 @@ spec:
   terminationGracePeriodSeconds: 0
   containers:
   - name: upstream
-    image: boxe/sandbox-base:dev
+    image: localhost:5001/boxe/sandbox-base:dev
     command: [python3, -u, /t/gate2_upstream.py, api]
     resources: {limits: {memory: 256Mi}}
     readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}
@@ -173,7 +173,7 @@ spec:
   terminationGracePeriodSeconds: 0
   containers:
   - name: upstream
-    image: boxe/sandbox-base:dev
+    image: localhost:5001/boxe/sandbox-base:dev
     command: [python3, -u, /t/gate2_upstream.py, echo]
     resources: {limits: {memory: 128Mi}}
     readinessProbe: {tcpSocket: {port: 8443}, periodSeconds: 2}

@@ -174,7 +174,7 @@ func TestSandboxToken(t *testing.T) {
 	}
 	stkRun(t, "bash", "-c", fmt.Sprintf(`set -e; eval "$(hack/env.sh)"
 docker build -q --build-arg CMD=e2e-token -t boxe/e2e-token:dev -f Dockerfile %s >/dev/null
-kind load docker-image boxe/e2e-token:dev --name boxe >/dev/null`, bin))
+hack/image-push.sh boxe/e2e-token:dev`, bin))
 
 	stkKubectl(t, "-n", stkInstallNS, "rollout", "status", "deploy/boxe-podcert", "--timeout=60s")
 	stkKubectl(t, "-n", stkInstallNS, "rollout", "status", "deploy/boxe-identity", "--timeout=60s")

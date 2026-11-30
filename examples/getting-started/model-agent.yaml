@@ -7,8 +7,9 @@
 #
 # ANTHROPIC_API_KEY is a Placeholder, not a key: the Egress Gateway replaces
 # it with the Secret's value on the routes model-api.yaml allows. dockerd is
-# off (and never starts as UID 1000). Replace boxe/sandbox-base:dev with your
-# build of images/sandbox-base, or allow your own images.
+# off (and never starts as UID 1000). Replace
+# localhost:5001/boxe/sandbox-base:dev (the kind test VM's local registry)
+# with your build of images/sandbox-base, or allow your own images.
 #
 # Needs the ClusterTrustBundles for both signers: boxe.dev/egress-mitm
 # (published by Job boxe-egress-init) and boxe.dev/public-roots
@@ -19,7 +20,7 @@ metadata: {name: model-agent}
 spec:
   runtimeClassName: kata-qemu
   image:
-    default: boxe/sandbox-base:dev
+    default: localhost:5001/boxe/sandbox-base:dev
     allowed: ["*"]
   resources:
     default: {cpu: "1", memory: 1Gi}

@@ -146,8 +146,8 @@ spec:
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: init
-        image: boxe/boxe-identity:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/boxe-identity:dev
+        imagePullPolicy: IfNotPresent
         args: [init, --namespace=boxe-system, --ca-secret=boxe-identity-ca, --token-key-secret=boxe-identity-token-keys, --issuer-ca-secret=boxe-identity-issuer-ca]
         # A 4096-bit RSA key is generated on first install.
         resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
@@ -184,8 +184,8 @@ spec:
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: server
-        image: boxe/boxe-identity:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/boxe-identity:dev
+        imagePullPolicy: IfNotPresent
         # The install settings (deploy/boxe/namespace.yaml, P5.6).
         env:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}

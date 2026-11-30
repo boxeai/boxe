@@ -148,8 +148,8 @@ spec:
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: init
-        image: boxe/boxe-ingress-extproc:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/boxe-ingress-extproc:dev
+        imagePullPolicy: IfNotPresent
         # The install settings (deploy/boxe/namespace.yaml, P5.6).
         env:
         - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
@@ -209,8 +209,8 @@ spec:
         - {name: log, mountPath: /var/run/boxe-ingress/log}
         - {name: tmp, mountPath: /tmp}
       - name: extproc
-        image: boxe/boxe-ingress-extproc:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/boxe-ingress-extproc:dev
+        imagePullPolicy: IfNotPresent
         args: [run, --namespace=boxe-system, --trust-domain=$(BOXE_TRUST_DOMAIN), --ingress-domain=$(BOXE_INGRESS_DOMAIN),
                --token-issuer=https://boxe-identity-issuer.boxe-system.svc, --token-audience=$(BOXE_INGRESS_AUDIENCE),
                --token-issuer-ca=/var/run/boxe-ingress/issuer-ca/issuer-ca.pem,
@@ -251,8 +251,8 @@ spec:
         - {name: log, mountPath: /var/run/boxe-ingress/log}
         - {name: session-key, mountPath: /var/run/boxe-ingress/session-key, readOnly: true}
       - name: certs
-        image: boxe/boxe-ingress-extproc:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/boxe-ingress-extproc:dev
+        imagePullPolicy: IfNotPresent
         # Minting bounds (D60), per replica: at most 1024 names with a live
         # leaf, new names at 1/s sustained with bursts of 64. /metrics on
         # :9092: boxe_ingress_certs_{mints_total,cache_hits_total,

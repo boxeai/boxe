@@ -199,7 +199,7 @@ func ppBuild(t *testing.T, e *env) {
 	}
 	e.must(nil, "bash", "-c", fmt.Sprintf(`set -e; cd %s
 docker build -q --build-arg CMD=e2e-oidc -t boxe/e2e-oidc:dev -f Dockerfile %s >/dev/null
-kind load docker-image boxe/e2e-oidc:dev --name boxe >/dev/null`, root, bin))
+hack/image-push.sh boxe/e2e-oidc:dev`, root, bin))
 }
 
 // ppGatewayDeployment is the production Deployment with the People flags.

@@ -185,7 +185,7 @@ func TestGatePhase3(t *testing.T) {
 	awpBuildImage(t, "test/e2e/sandboxtoken/client", "e2e-token")
 	hcBash(t, fmt.Sprintf(`eval "$(hack/env.sh)"
 docker build -q -t %[1]s test/e2e/sigv4/guest >/dev/null
-kind load docker-image %[1]s --name boxe >/dev/null`, svImage))
+hack/image-push.sh %[1]s`, svImage))
 	for _, d := range []string{"deploy/boxe-egress", "ds/boxe-node", "deploy/boxe-identity", "deploy/boxe-podcert"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=120s")
 	}
@@ -497,8 +497,8 @@ metadata: {name: g3-setup, namespace: %[1]s, labels: {app: g3-setup}}
 spec:
 %[3]s%[4]s  containers:
   - name: client
-    image: boxe/e2e-awsp:dev
-    imagePullPolicy: Never
+    image: localhost:5001/boxe/e2e-awsp:dev
+    imagePullPolicy: IfNotPresent
     args: [serve]
     resources: {limits: {memory: 64Mi}}
     securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
@@ -513,7 +513,7 @@ spec:
   containers:
   - name: c
     image: %[6]s
-    imagePullPolicy: Never
+    imagePullPolicy: IfNotPresent
     env:
     - {name: AWS_ACCESS_KEY_ID, value: AKIABOXEPLACEHOLDER}
     - {name: AWS_SECRET_ACCESS_KEY, value: boxe-placeholder-not-a-secret}
@@ -535,8 +535,8 @@ spec:
   serviceAccountName: boxe-egress
 %[3]s%[4]s  containers:
   - name: client
-    image: boxe/e2e-token:dev
-    imagePullPolicy: Never
+    image: localhost:5001/boxe/e2e-token:dev
+    imagePullPolicy: IfNotPresent
     args: [serve]
     resources: {limits: {memory: 64Mi}}
     securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}

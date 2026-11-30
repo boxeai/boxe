@@ -83,7 +83,7 @@ kind: SandboxClass
 metadata: {name: sc-docker}
 spec:
   runtimeClassName: kata-qemu
-  image: {default: "boxe/sandbox-base:dev", allowed: ["*"]}
+  image: {default: "localhost:5001/boxe/sandbox-base:dev", allowed: ["*"]}
   resources: {default: {cpu: "1", memory: 2Gi}}
   security: {level: Privileged}
   disk: {mountPath: /var/lib/boxe/docker-store, size: 4Gi}

@@ -60,4 +60,7 @@ kubectl --context "$CONTEXT" taint nodes "$CLUSTER-control-plane" \
   node-role.kubernetes.io/control-plane:NoSchedule- >/dev/null 2>&1 || true
 
 kubectl --context "$CONTEXT" wait --for=condition=Ready nodes --all --timeout=180s >/dev/null
+
+# The local image registry the nodes pull boxe's images from (Q213).
+"$ROOT/hack/registry-up.sh"
 echo "kind cluster $CLUSTER is ready (kubectl context $CONTEXT)"

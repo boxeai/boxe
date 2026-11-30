@@ -47,8 +47,8 @@ spec:
       terminationGracePeriodSeconds: 1
       containers:
       - name: peer
-        image: boxe/e2e-peer:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/e2e-peer:dev
+        imagePullPolicy: IfNotPresent
         args:
         - --allow=spiffe://boxe.local/ns/boxe-p14-test/sa/peer-b
         - --dial=peer-b:8443=spiffe://boxe.local/ns/boxe-p14-test/sa/peer-b,peer-c:8443=spiffe://boxe.local/ns/boxe-p14-test/sa/peer-b
@@ -82,8 +82,8 @@ spec:
       terminationGracePeriodSeconds: 1
       containers:
       - name: peer
-        image: boxe/e2e-peer:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/e2e-peer:dev
+        imagePullPolicy: IfNotPresent
         args:
         - --allow=spiffe://boxe.local/ns/boxe-p14-test/sa/peer-a
         - --dial=peer-a:8443=spiffe://boxe.local/ns/boxe-p14-test/sa/peer-a
@@ -117,8 +117,8 @@ spec:
       terminationGracePeriodSeconds: 1
       containers:
       - name: peer
-        image: boxe/e2e-peer:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/e2e-peer:dev
+        imagePullPolicy: IfNotPresent
         args:
         - --allow=any
         - --dial=peer-a:8443=spiffe://boxe.local/ns/boxe-p14-test/sa/peer-a,peer-b:8443=spiffe://boxe.local/ns/boxe-p14-test/sa/peer-b

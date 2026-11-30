@@ -129,7 +129,7 @@ func TestComponentIdentity(t *testing.T) {
 	}
 	run(t, "bash", "-c", fmt.Sprintf(`set -e; eval "$(hack/env.sh)"
 docker build -q --build-arg CMD=e2e-peer -t boxe/e2e-peer:dev -f Dockerfile %s >/dev/null
-kind load docker-image boxe/e2e-peer:dev --name boxe >/dev/null`, bin))
+hack/image-push.sh boxe/e2e-peer:dev`, bin))
 
 	kubectl(t, "-n", "boxe-system", "rollout", "status", "deploy/boxe-podcert", "--timeout=60s")
 	if rotation {

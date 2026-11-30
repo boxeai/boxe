@@ -284,7 +284,7 @@ metadata: {name: agent}              # a DNS label of at most 63 characters: it 
 spec:
   runtimeClassName: kata-qemu        # required; one of boxe-install's sandboxRuntimeClasses
   image:
-    default: boxe/sandbox-base:dev   # required; always allowed
+    default: localhost:5001/boxe/sandbox-base:dev  # required; always allowed (here the kind test build)
     allowed: ["*"]                   # optional; absent: the default only
   resources:
     default: {cpu: "1", memory: 1Gi} # required; requests equal limits, and Kata sizes the VM from them

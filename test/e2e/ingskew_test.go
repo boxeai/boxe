@@ -125,8 +125,8 @@ spec:
   securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
   containers:
   - name: client
-    image: boxe/e2e-ingress-client:dev
-    imagePullPolicy: Never
+    image: localhost:5001/boxe/e2e-ingress-client:dev
+    imagePullPolicy: IfNotPresent
     args: [serve]
     resources: {limits: {memory: 64Mi}}
     securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}

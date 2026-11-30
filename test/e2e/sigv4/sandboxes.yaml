@@ -74,8 +74,8 @@ spec:
       terminationGracePeriodSeconds: 0
       containers:
       - name: c
-        image: boxe/e2e-sv-guest:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/e2e-sv-guest:dev
+        imagePullPolicy: IfNotPresent
         env:
         # Placeholders, as the sample SandboxTemplate sets them; never
         # test/test, which Floci always accepts.
@@ -136,8 +136,8 @@ spec:
       terminationGracePeriodSeconds: 0
       containers:
       - name: c
-        image: boxe/e2e-sv-guest:dev
-        imagePullPolicy: Never
+        image: localhost:5001/boxe/e2e-sv-guest:dev
+        imagePullPolicy: IfNotPresent
         env:
         - {name: AWS_ACCESS_KEY_ID, value: AKIABOXEPLACEHOLDER}
         - {name: AWS_SECRET_ACCESS_KEY, value: boxe-placeholder-not-a-secret}

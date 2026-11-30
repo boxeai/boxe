@@ -65,7 +65,7 @@ const (
 	svCAPath   = "/var/run/sim-ca/ca.pem"
 	svAlice    = "sv-alice"
 	svBob      = "sv-bob"
-	svImage    = "boxe/e2e-sv-guest:dev"
+	svImage    = "localhost:5001/boxe/e2e-sv-guest:dev"
 )
 
 // svNames are the AWS hostnames Floci serves for the test, all us-east-1.
@@ -205,7 +205,7 @@ func TestSigV4(t *testing.T) {
 	awpBuildImage(t, "test/e2e/awsprovider/client", "e2e-awsp")
 	hcBash(t, fmt.Sprintf(`eval "$(hack/env.sh)"
 docker build -q -t %[1]s test/e2e/sigv4/guest >/dev/null
-kind load docker-image %[1]s --name boxe >/dev/null`, svImage))
+hack/image-push.sh %[1]s`, svImage))
 	for _, d := range []string{"deploy/boxe-egress", "ds/boxe-node", "deploy/boxe-identity", "deploy/boxe-podcert"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=120s")
 	}
@@ -684,8 +684,8 @@ spec:
   securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
   containers:
   - name: client
-    image: boxe/e2e-awsp:dev
-    imagePullPolicy: Never
+    image: localhost:5001/boxe/e2e-awsp:dev
+    imagePullPolicy: IfNotPresent
     args: [serve]
     resources: {limits: {memory: 64Mi}}
     securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
