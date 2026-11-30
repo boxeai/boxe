@@ -27,7 +27,7 @@ Then: P3.G, P4.G, P5.1, P5.2, P5.4, and the local image registry task. Decisions
 
 Was blocked 2026-11-29, now cleared (see `docs/findings/overnight-incidents.md`): the Lima VM disk was full (96 of 96 GB), mostly about 640 stale `import-…` image references per kind node left by repeated `kind load`. `crictl rmi --prune` does not remove them; `ctr -n k8s.io images rm` does, and needs the user (the safety check blocks agents from it). Follow-up task: load images through a local registry (kind's documented pattern) so nothing accumulates in the nodes.
 
-Last full `make gate` on main: 2026-11-29, 0e680d4–639938a (P3.G, P5.4, P5.7, the log-key fix): every suite passed except TestTunnel, whose Docker Guest timed out becoming ready (4 min) late in the run; rerun alone it passed in 35 s. Its wait for that Guest is now 8 min. 2362 s; disk 75% after.
+Last full `make gate` on main: 2026-11-30, dcd0994 (P5.9, P5.11, P5.11b, P7.1 console, P8.1, per-VM clusters), on VM `boxe`: 36 suites passed, including TestConsole, TestCredentialURIs and every new TestFailureModes case; the node-reboot case passed separately (`BOXE_E2E_REBOOT=1`). The one failure is `TestFailureModes/D67-flood-at-the-ingress-listener`, a known flake (a real cold hostname occasionally wins the 1-per-second new-name token during the flood; it passes alone). Whether to change that check is for the user (`docs/findings/P5.11.md`). 4019 s.
 
 
 Update this table when a package changes state: `todo`, `doing`, `done`, `blocked` (with a pointer to the finding).
@@ -87,7 +87,7 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P6.1 | EKS cluster and node groups | P5.1 | todo |
 | P6.2 | Suite on EKS | P6.1 | todo |
 | P6.3 | Real IRSA-style flow | P6.2 | todo |
-| P7.1 | `boxectl console` (ADR 0007) | P5.5, P5.6, P8.1 | built; e2e TestConsole to re-run on main (`docs/findings/P7.1.md`) |
+| P7.1 | `boxectl console` (ADR 0007) | P5.5, P5.6, P8.1 | done (TestConsole passed on main dcd0994); P7.G walk-through of each view still to do (`docs/findings/P7.1.md`) |
 | P7.G | Phase 7 gate | P7.1 | todo |
 | P8.1 | The boxe `Sandbox` and its reconciler (ADR 0008, D100, D105, D106) | P5.5 | done (`docs/decisions/P8.1.md`, D107–D111; TestBoxeSandbox and TestSandboxCLI on kind, with the API server audit log from `hack/audit-up.sh`; full gate 2026-11-29: every suite passed except TestFailureModes, whose two failures are not P8.1's: the known P5.2 fail-open finding (held passthrough outlives its policy) and a timing flake in the D67 flood, which passed alone on rerun); merged with P5.9 on 2026-11-29 after unit tests, lint and policy tests only: the combined `make gate` was stopped before its e2e suites and must run next. P8.1's own gate passed every suite but TestFailureModes (P5.2's known passthrough finding, fixed by P5.11, and a D67 flood flake that passed alone) |
 | P8.2 | Per-Sandbox selection label `boxe.dev/sandbox` (D102) | P5.10 | todo |
