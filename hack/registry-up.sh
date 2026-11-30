@@ -36,7 +36,11 @@ IMAGE=registry:3@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de
 CERTS_D=/etc/containerd/certs.d
 
 if [ "${1:-}" = gc ]; then
-  docker exec "$NAME" registry garbage-collect --delete-untagged /etc/distribution/config.yml >/dev/null 2>&1
+  # A registry nothing was pushed to yet has no repositories directory, and
+  # garbage-collect fails on it; there is nothing to collect then.
+  if docker exec "$NAME" test -d /var/lib/registry/docker/registry/v2/repositories; then
+    docker exec "$NAME" registry garbage-collect --delete-untagged /etc/distribution/config.yml >/dev/null 2>&1
+  fi
   echo "registry $NAME: garbage collected ($(docker exec "$NAME" du -sh /var/lib/registry | cut -f1) stored)"
   # On the nodes, superseded builds of the registry's images that no
   # container uses (hack/image-push.sh removes most as it goes).
