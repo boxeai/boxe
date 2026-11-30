@@ -6,7 +6,7 @@ namespace: quickstart
 
 tests:
 - name: example.com, read-only
-  labels: {boxe.dev/profile: quickstart}
+  labels: {boxe.dev/class: quickstart}
   allow:
   - request: GET https://example.com/
     credential: none
@@ -19,7 +19,7 @@ tests:
     reason: NoMatchingRule
 
 - name: www.example.org is passed through, never inspected
-  labels: {boxe.dev/profile: quickstart}
+  labels: {boxe.dev/class: quickstart}
   allow:
   - request: TLS www.example.org:443
     verdict: Passthrough

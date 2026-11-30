@@ -25,7 +25,9 @@ import (
 type SandboxRow struct {
 	Namespace string `json:"namespace"`
 	Name      string `json:"name"`
-	Template  string `json:"template"`
+	// Class is a boxe Sandbox's SandboxClass; Template a direct claim's.
+	Class     string `json:"class,omitempty"`
+	Template  string `json:"template,omitempty"`
 	State     string `json:"state"`
 	Detail    string `json:"detail,omitempty"`
 	Creator   string `json:"creator"`
@@ -51,7 +53,7 @@ func (a *API) rows(ns string) []SandboxRow {
 	tallies := a.Events.Tallies()
 	var out []SandboxRow
 	for _, sb := range a.Cache.Boxes(ns) {
-		row := SandboxRow{Namespace: sb.Namespace, Name: sb.Name, Template: sb.Spec.Template,
+		row := SandboxRow{Namespace: sb.Namespace, Name: sb.Name, Class: sb.Spec.ClassName,
 			Creator: sb.Annotations[sandboxcli.AnnotationCreator], CreatedAt: sb.CreationTimestamp.UTC().Format(time.RFC3339)}
 		row.State, row.Detail = boxeState(sb)
 		t := tallies[row.Namespace+"/"+row.Name]
@@ -154,7 +156,7 @@ func (a *API) listSandboxes(w http.ResponseWriter, r *http.Request) {
 		if q.Get("owner") == "me" && row.Creator != me {
 			continue
 		}
-		if t := q.Get("template"); t != "" && row.Template != t {
+		if c := q.Get("class"); c != "" && row.Class != c {
 			continue
 		}
 		if q.Get("blocked") == "1" && row.Blocked == 0 {
@@ -272,11 +274,7 @@ func (a *API) getSandbox(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) createSandbox(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Namespace string `json:"namespace"`
-		Name      string `json:"name"`
-		Template  string `json:"template"`
-	}
+	var in sandboxcli.CreateRequest
 	if err := readJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "ConsoleError", err.Error(), "")
 		return
@@ -285,17 +283,21 @@ func (a *API) createSandbox(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "Invalid", "the name: "+strings.Join(errs, "; "), "name")
 		return
 	}
-	if in.Namespace == "" || in.Template == "" {
-		writeError(w, http.StatusUnprocessableEntity, "Invalid", "choose a team and a template", "template")
+	if in.Namespace == "" || in.Class == "" {
+		writeError(w, http.StatusUnprocessableEntity, "Invalid", "choose a team and a class", "className")
 		return
 	}
-	if _, err := a.Clients.CreateSandbox(r.Context(), in.Namespace, in.Name, in.Template); err != nil {
+	if err := a.Clients.CreateSandbox(r.Context(), in); err != nil {
+		if reason, field, ok := precheckRefusal(err); ok {
+			writeError(w, http.StatusUnprocessableEntity, reason, err.Error(), field)
+			return
+		}
 		writeKubeError(w, err, err.Error())
 		return
 	}
 	s, err := a.Clients.Get(r.Context(), in.Namespace, in.Name, a.Site, a.Now())
 	if err != nil {
-		s = sandboxcli.Summary{Kind: sandboxcli.KindBoxeSandbox, Name: in.Name, Namespace: in.Namespace, Template: in.Template, State: "NotBound"}
+		s = sandboxcli.Summary{Kind: sandboxcli.KindBoxeSandbox, Name: in.Name, Namespace: in.Namespace, Class: in.Class, State: "NotBound"}
 	}
 	writeJSON(w, http.StatusCreated, sandboxDetail{Summary: s, CreatedAt: a.Now().UTC().Format(time.RFC3339), Ports: []int32{},
 		RowState: "Starting", StateDetail: "boxe-controller has not reported on it yet"})
@@ -326,6 +328,12 @@ func (a *API) warmPools(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []pool{}
 	for _, u := range a.Cache.Pools(ns) {
+		// DECISION(P8.4): the empty pool boxe-controller renders for each
+		// class-made Sandbox (boxe-<uid>, replicas 0, D120) is plumbing,
+		// not a warm pool anyone chose; only hand-written pools are shown.
+		if ownedByBoxeSandbox(u) {
+			continue
+		}
 		t, _, _ := unstructured.NestedString(u.Object, "spec", "sandboxTemplateRef", "name")
 		n, _, _ := unstructured.NestedInt64(u.Object, "spec", "replicas")
 		out = append(out, pool{u.GetNamespace(), u.GetName(), t, n, ready[u.GetNamespace()+"/"+u.GetName()]})
@@ -407,7 +415,8 @@ func (a *API) overview(w http.ResponseWriter, r *http.Request) {
 	type top struct {
 		Namespace string `json:"namespace"`
 		Name      string `json:"name"`
-		Template  string `json:"template"`
+		Class     string `json:"class,omitempty"`
+		Template  string `json:"template,omitempty"`
 		Requests  int    `json:"requests"`
 		Blocked   int    `json:"blocked"`
 	}
@@ -456,7 +465,7 @@ func (a *API) overview(w http.ResponseWriter, r *http.Request) {
 			running++
 		}
 		if row.Blocked > 0 {
-			tops = append(tops, top{row.Namespace, row.Name, row.Template, row.Requests, row.Blocked})
+			tops = append(tops, top{row.Namespace, row.Name, row.Class, row.Template, row.Requests, row.Blocked})
 		}
 	}
 	sort.SliceStable(tops, func(i, j int) bool { return tops[i].Blocked > tops[j].Blocked })

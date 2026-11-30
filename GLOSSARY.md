@@ -7,14 +7,27 @@ A platform for running untrusted agent workloads in microVMs on Kubernetes, wher
 ### Workloads
 
 **Sandbox**:
-One microVM with one identity, living from creation to deletion. The object is the boxe `Sandbox` (`sandboxes.boxe.samueltorres.github.io`, shortName `box`), named after its identity; `boxe-controller` backs it with a same-named claim. The identity belongs to the Sandbox, never to the pod or VM instance that currently hosts it.
+One microVM with one identity, living from creation to deletion. The object is the boxe `Sandbox` (`sandboxes.boxe.samueltorres.github.io`, shortName `box`), named after its identity and made from a SandboxClass; `boxe-controller` backs it with a same-named claim. The identity belongs to the Sandbox, never to the pod or VM instance that currently hosts it.
 _Avoid_: Actor, worker, agent, session, box (except as the kubectl short name)
+
+**SandboxClass**:
+What a Sandbox is made from: a cluster-scoped, admin-only, typed object (`sandboxclasses.boxe.samueltorres.github.io`, shortName `boxclass`) that fixes the RuntimeClass, the default and allowed images, the size and its maximum, the security level, the labels, the ports, the env, a disk, a readiness command and placement. It holds no pod template. A namespace may make Sandboxes of a class only where RBAC grants the verb `use` on it there (D112, D113).
+_Avoid_: Template (for this), profile, flavour
+
+**Security level**:
+What a class lets agent code do to its own Guest, never to the node: `NonRoot` (UID 1000, no capabilities; the default), `Root` (UID 0, the runtime's default capabilities plus the class's additions) or `Privileged` (`privileged: true` inside the VM, which needs the Kata runtime's `privileged_without_host_devices`). Chosen by the class, never by the Sandbox (D123).
+
+**Class labels**:
+The `boxe.dev/` labels a class gives every pod it makes, which policies select on: `boxe.dev/class: <class name>`, set by boxe, plus the class's own `labels` for grouping several classes under one policy. Only `boxe-controller` may set `boxe.dev/class` (D117).
+
+**Template**:
+agent-sandbox's `SandboxTemplate`, the backend object holding a Sandbox's pod. For a boxe Sandbox, `boxe-controller` renders one per Sandbox from its class (`boxe-<Sandbox UID>`); a hand-written one, with a warm pool and a direct claim, is the admins' escape hatch.
 
 **agent-sandbox Sandbox**:
 agent-sandbox's own `Sandbox` object (`sandboxes.agents.x-k8s.io`), the backend that runs a Sandbox's pod. Always written out in full; a bare "Sandbox" means the boxe one.
 
 **Guest**:
-Everything running inside a Sandbox's microVM. Always assumed hostile, with real root; nothing in the Guest is an enforcement point.
+Everything running inside a Sandbox's microVM. Always assumed hostile, with real root whatever its security level; nothing in the Guest is an enforcement point.
 _Avoid_: Workload, container, harness
 
 **Team**:

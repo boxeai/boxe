@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -50,20 +51,20 @@ func prefixOf(format string) string {
 	return format
 }
 
-// TestCreateFlagSet: create has no flag that sets labels, annotations, a
-// policy, a pod template or the environment: exactly these flags, none of
-// which reaches the claim but --template (which only names the template).
+// TestCreateFlagSet: create has no flag that sets labels, annotations,
+// ports, security, a policy or a pod template: exactly these flags, each a
+// field of the boxe Sandbox's spec (D115) or a client setting.
 func TestCreateFlagSet(t *testing.T) {
-	f, _, _, _ := createFlags(Env{Stderr: os.Stderr})
+	f, _ := createFlags(Env{Stderr: os.Stderr})
 	var got []string
 	f.fs.VisitAll(func(fl *flag.Flag) { got = append(got, fl.Name) })
 	slices.Sort(got)
-	want := []string{"context", "ingress-domain", "kubeconfig", "n", "namespace", "no-wait", "o", "output", "template", "timeout"}
+	want := []string{"class", "context", "cpu", "entrypoint", "env", "image", "ingress-domain", "kubeconfig", "memory", "n", "namespace", "no-wait", "o", "output", "timeout"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("create flags %v, want exactly %v", got, want)
 	}
 	for _, name := range got {
-		for _, bad := range []string{"label", "annot", "polic", "selector", "env", "pod", "metadata", "set"} {
+		for _, bad := range []string{"label", "annot", "polic", "selector", "port", "secur", "privil", "pod", "metadata", "set", "template"} {
 			if strings.Contains(name, bad) {
 				t.Errorf("flag %q looks like it sets %s", name, bad)
 			}
@@ -73,9 +74,12 @@ func TestCreateFlagSet(t *testing.T) {
 	// is a usage error.
 	w := newWorld(t, standard(t))
 	for _, args := range [][]string{
-		{"create", "x", "--template", "coding", "-l", "boxe.dev/profile=admin"},
-		{"create", "x", "--template", "coding", "--labels", "boxe.dev/profile=admin"},
-		{"create", "x", "--template", "coding", "--policy", "admin"},
+		{"create", "x", "--class", "coding", "-l", "boxe.dev/profile=admin"},
+		{"create", "x", "--class", "coding", "--labels", "boxe.dev/profile=admin"},
+		{"create", "x", "--class", "coding", "--policy", "admin"},
+		{"create", "x", "--class", "coding", "--port", "22"},
+		{"create", "x", "--template", "coding"},
+		{"create", "x", "--class", "coding", "--env", "NOEQUALS"},
 	} {
 		if code, _, _ := w.run("", args...); code != ExitUsage {
 			t.Errorf("%v: exit %d, want usage error", args, code)
@@ -105,10 +109,10 @@ func fakeController(w *world, st *v1alpha1.SandboxStatus, created **unstructured
 	})
 }
 
-// create writes a boxe Sandbox naming only the template: no labels, no
+// create writes a boxe Sandbox naming only the class: no labels, no
 // annotations (the creator stamp is the API server's), no pod metadata,
 // and never a claim.
-func TestCreateWritesOnlyTheTemplatesSandbox(t *testing.T) {
+func TestCreateWritesOnlyTheClassSandbox(t *testing.T) {
 	w := newWorld(t, standard(t))
 	st := readyStatus(t)
 	var created *unstructured.Unstructured
@@ -117,7 +121,7 @@ func TestCreateWritesOnlyTheTemplatesSandbox(t *testing.T) {
 		t.Error("boxectl created a SandboxClaim")
 		return true, nil, errorString("no")
 	})
-	code, out, errOut := w.run("", "create", "x", "--template", "coding", "-n", testNS)
+	code, out, errOut := w.run("", "create", "x", "--class", "coding", "-n", testNS)
 	if code != ExitOK {
 		t.Fatalf("exit %d\n%s%s", code, out, errOut)
 	}
@@ -127,7 +131,7 @@ func TestCreateWritesOnlyTheTemplatesSandbox(t *testing.T) {
 	want := map[string]any{
 		"apiVersion": "boxe.samueltorres.github.io/v1alpha1", "kind": "Sandbox",
 		"metadata": map[string]any{"name": "x", "namespace": testNS},
-		"spec":     map[string]any{"template": "coding"},
+		"spec":     map[string]any{"className": "coding"},
 	}
 	gotJSON, _ := json.Marshal(created.Object)
 	wantJSON, _ := json.Marshal(want)
@@ -142,6 +146,63 @@ func TestCreateWritesOnlyTheTemplatesSandbox(t *testing.T) {
 	}
 	if strings.Contains(out, "Warnings:") {
 		t.Errorf("healthy Sandbox warned:\n%s", out)
+	}
+}
+
+// Every choice create offers lands in the spec, and nowhere else.
+func TestCreateWritesTheChoices(t *testing.T) {
+	w := newWorld(t, standard(t))
+	var created *unstructured.Unstructured
+	st := readyStatus(t)
+	fakeController(w, &st, &created)
+	code, out, errOut := w.run("", "create", "y", "--class", "coding", "--image", "ghcr.io/acme/agent:1", "--env", "MODEL=sonnet",
+		"--env", "EMPTY=", "--memory", "512Mi", "--cpu", "500m", "--entrypoint", "/bin/sh", "--", "-c", "sleep infinity")
+	if code != ExitOK {
+		t.Fatalf("exit %d\n%s%s", code, out, errOut)
+	}
+	got, _ := json.Marshal(created.Object["spec"])
+	want := `{"args":["-c","sleep infinity"],"className":"coding","command":["/bin/sh"],"env":[{"name":"MODEL","value":"sonnet"},{"name":"EMPTY"}],"image":"ghcr.io/acme/agent:1","resources":{"cpu":"500m","memory":"512Mi"}}`
+	if string(got) != want {
+		t.Fatalf("spec %s\nwant %s", got, want)
+	}
+	if len(created.GetLabels()) != 0 || len(created.GetAnnotations()) != 0 {
+		t.Fatalf("metadata %v", created.Object["metadata"])
+	}
+}
+
+// What the class does not allow is refused before anything is written,
+// with the reason boxe-controller would give.
+func TestCreateRefusesWhatTheClassDoesNotAllow(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--class", "nosuch"}, `SandboxClass "nosuch" does not exist (boxectl sandbox classes -n research lists the ones you may use)`},
+		{[]string{"--class", "coding", "--image", "docker.io/library/python:3"}, "ImageNotAllowed: image docker.io/library/python:3 is not allowed by SandboxClass coding"},
+		{[]string{"--class", "coding", "--memory", "2Gi"}, "ResourcesNotAllowed: resources.memory 2Gi is above SandboxClass coding's memory 1Gi"},
+		{[]string{"--class", "coding", "--cpu", "2"}, "ResourcesNotAllowed: resources.cpu 2 is above SandboxClass coding's cpu 1, its default, as it sets no max"},
+		{[]string{"--class", "coding", "--env", "MODE=root"}, "EnvNotAllowed: env MODE is set by SandboxClass coding"},
+		{[]string{"--class", "coding", "--env", "SSL_CERT_FILE=/x"}, "EnvNotAllowed: env SSL_CERT_FILE is set by boxe"},
+	} {
+		w := newWorld(t, standard(t))
+		w.dyn.PrependReactor("create", "sandboxes", func(clienttesting.Action) (bool, runtime.Object, error) {
+			t.Errorf("%v: a Sandbox was written", tc.args)
+			return true, nil, errorString("no")
+		})
+		code, _, errOut := w.run("", append([]string{"create", "x"}, tc.args...)...)
+		if code != ExitFailed || !strings.Contains(errOut, tc.want) {
+			t.Errorf("%v: exit %d: %s, want %q", tc.args, code, errOut, tc.want)
+		}
+	}
+	// A class the user may not read is left to boxe-controller.
+	w := newWorld(t, standard(t))
+	w.dyn.PrependReactor("get", "sandboxclasses", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(ClassGVR.GroupResource(), "coding", errorString("no"))
+	})
+	st := readyStatus(t)
+	fakeController(w, &st, nil)
+	if code, out, errOut := w.run("", "create", "x", "--class", "coding", "--image", "anything:1"); code != ExitOK {
+		t.Errorf("an unreadable class: exit %d %s%s", code, out, errOut)
 	}
 }
 
@@ -355,20 +416,6 @@ func TestWarnNotBound(t *testing.T) {
 	}
 }
 
-func TestCreateFailsWhenTheTemplateDoesNotExist(t *testing.T) {
-	w := newWorld(t, standard(t))
-	code, _, errOut := w.run("", "create", "x", "--template", "nosuch")
-	if code != ExitFailed || !strings.Contains(errOut, `SandboxTemplate "nosuch" does not exist in namespace research`) {
-		t.Fatalf("exit %d: %s", code, errOut)
-	}
-	// A template no warm pool serves cannot be claimed.
-	w = newWorld(t, worldOpts{dyn: []runtime.Object{templateObj("lonely", coding())}})
-	code, _, errOut = w.run("", "create", "x", "--template", "lonely")
-	if code != ExitFailed || !strings.Contains(errOut, "is not claimable: no SandboxWarmPool serves it") {
-		t.Fatalf("exit %d: %s", code, errOut)
-	}
-}
-
 func TestCreateFailsWhenAdmissionRefuses(t *testing.T) {
 	w := newWorld(t, standard(t))
 	msg := `sandboxes.boxe.samueltorres.github.io "x" is forbidden: ValidatingAdmissionPolicy 'boxe-creator-boxe-sandbox' with binding 'boxe-creator-boxe-sandbox' denied request: the creator stamp must name the requester`
@@ -376,7 +423,7 @@ func TestCreateFailsWhenAdmissionRefuses(t *testing.T) {
 		return true, nil, apierrors.NewInvalid(schema.GroupKind{Group: "boxe.samueltorres.github.io", Kind: "Sandbox"}, "x",
 			field.ErrorList{field.Forbidden(field.NewPath("metadata"), msg)})
 	})
-	code, _, errOut := w.run("", "create", "x", "--template", "coding")
+	code, _, errOut := w.run("", "create", "x", "--class", "coding")
 	if code != ExitFailed || !strings.Contains(errOut, "admission refused the Sandbox:") || !strings.Contains(errOut, "boxe-creator-boxe-sandbox") {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
@@ -384,14 +431,14 @@ func TestCreateFailsWhenAdmissionRefuses(t *testing.T) {
 		return true, nil, apierrors.NewForbidden(BoxeSandboxGVR.GroupResource(), "x",
 			errorString(`User "bob" cannot create resource "sandboxes"`))
 	})
-	code, _, errOut = w.run("", "create", "x", "--template", "coding")
+	code, _, errOut = w.run("", "create", "x", "--class", "coding")
 	if code != ExitFailed || !strings.Contains(errOut, "not allowed to create Sandboxes (sandboxes.boxe.samueltorres.github.io) in research") {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 	w.dyn.PrependReactor("create", "sandboxes", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewAlreadyExists(BoxeSandboxGVR.GroupResource(), "x")
 	})
-	code, _, errOut = w.run("", "create", "x", "--template", "coding")
+	code, _, errOut = w.run("", "create", "x", "--class", "coding")
 	if code != ExitFailed || !strings.Contains(errOut, `a Sandbox named "x" already exists`) {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
@@ -403,8 +450,8 @@ func (e errorString) Error() string { return string(e) }
 
 func TestCreateFailsWhenTheWaitTimesOut(t *testing.T) {
 	// boxe-controller never reports.
-	w := newWorld(t, worldOpts{dyn: []runtime.Object{templateObj("coding", coding()), poolObj("coding", "coding")}})
-	code, _, errOut := w.run("", "create", "x", "--template", "coding", "--timeout", "50ms")
+	w := newWorld(t, worldOpts{dyn: []runtime.Object{classObj("coding", "coding")}})
+	code, _, errOut := w.run("", "create", "x", "--class", "coding", "--timeout", "50ms")
 	if code != ExitFailed || !strings.Contains(errOut, "timed out after 50ms waiting for boxe-controller to report on the Sandbox") ||
 		!strings.Contains(errOut, "boxectl sandbox delete x -n research") {
 		t.Fatalf("exit %d: %s", code, errOut)
@@ -415,7 +462,7 @@ func TestCreateFailsWhenTheWaitTimesOut(t *testing.T) {
 	st.Phase, st.Certificate = v1alpha1.SandboxPending, &v1alpha1.SandboxCertificate{Known: true}
 	st.Warnings = []string{fmt.Sprintf(warnCertNotIssued, sbxName)}
 	fakeController(w, &st, nil)
-	code, out, errOut := w.run("", "create", testClaim, "--template", "coding", "--timeout", "50ms")
+	code, out, errOut := w.run("", "create", testClaim, "--class", "coding", "--timeout", "50ms")
 	if code != ExitFailed || !strings.Contains(errOut, "waiting for boxe-node to record the Sandbox Certificate") {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
@@ -430,7 +477,7 @@ func TestCreateFailsWhenNoClaimIsMade(t *testing.T) {
 	st := v1alpha1.SandboxStatus{Phase: v1alpha1.SandboxFailed, Conditions: []metav1.Condition{{Type: v1alpha1.ConditionClaimed,
 		Status: metav1.ConditionFalse, Reason: v1alpha1.ReasonClaimNotOwned, Message: "a SandboxClaim named x exists", LastTransitionTime: metav1.NewTime(testNow)}}}
 	fakeController(w, &st, nil)
-	code, _, errOut := w.run("", "create", "x", "--template", "coding", "--timeout", "1m")
+	code, _, errOut := w.run("", "create", "x", "--class", "coding", "--timeout", "1m")
 	if code != ExitFailed || !strings.Contains(errOut, "boxe-controller made no claim for Sandbox research/x (ClaimNotOwned)") {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
@@ -440,10 +487,10 @@ func TestUsageErrorsNeverConnect(t *testing.T) {
 	w := newWorld(t, standard(t))
 	for _, args := range [][]string{
 		{"create", "x"},
-		{"create", "--template", "coding"},
-		{"create", "Not_A_Name", "--template", "coding"},
-		{"create", "x", "--template", "coding", "--timeout", "0s"},
-		{"create", "x", "--template", "coding", "-o", "yaml"},
+		{"create", "--class", "coding"},
+		{"create", "Not_A_Name", "--class", "coding"},
+		{"create", "x", "--class", "coding", "--timeout", "0s"},
+		{"create", "x", "--class", "coding", "-o", "yaml"},
 		{"get"},
 		{"get", "a", "b"},
 		{"get", "x", "-n", "Bad NS"},
@@ -523,31 +570,45 @@ func TestExecRefusesAnUnboundClaim(t *testing.T) {
 	}
 }
 
-func TestTemplatesListsClaimableTemplatesAndTheirPolicies(t *testing.T) {
+// classes lists the classes the user may use here (SelfSubjectAccessReview
+// on verb use), each with the policies its labels and boxe.dev/class get.
+func TestClassesListsUsableClassesAndTheirPolicies(t *testing.T) {
 	o := standard(t)
-	o.dyn = append(o.dyn, templateObj("lonely", coding()), templateObj("bare", map[string]string{"boxe.dev/profile": "bare"}, 8080),
-		poolObj("bare", "bare"))
+	o.dyn = append(o.dyn, classObj("bare", "bare"), classObj("forbidden", "coding"))
 	w := newWorld(t, o)
-	code, out, errOut := w.run("", "templates", "-o", "json")
+	var asked []string
+	w.kube.PrependReactor("create", "selfsubjectaccessreviews", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		r := a.(clienttesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+		ra := r.Spec.ResourceAttributes
+		asked = append(asked, ra.Verb+" "+ra.Resource+"/"+ra.Name+" in "+ra.Namespace)
+		r.Status.Allowed = ra.Verb == "create" || (ra.Verb == "use" && ra.Resource == "sandboxclasses" && ra.Name != "forbidden")
+		return true, r, nil
+	})
+	code, out, errOut := w.run("", "classes", "-o", "json")
 	if code != ExitOK {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	var got Templates
+	var got Classes
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Templates) != 2 || got.Templates[0].Name != "bare" || got.Templates[1].Name != "coding" {
-		t.Fatalf("templates %+v (lonely has no pool)", got.Templates)
+	if len(got.Classes) != 2 || got.Classes[0].Name != "bare" || got.Classes[1].Name != "coding" || got.CanCreate == nil || !*got.CanCreate {
+		t.Fatalf("classes %+v (forbidden is not usable here); asked %v", got.Classes, asked)
 	}
-	bare, cod := got.Templates[0], got.Templates[1]
+	if !slices.Contains(asked, "use sandboxclasses/forbidden in research") {
+		t.Errorf("asked %v", asked)
+	}
+	bare, cod := got.Classes[0], got.Classes[1]
 	if len(bare.EgressPolicies) != 0 || !slices.Contains(bare.Warnings, warnNoEgress) || !slices.Contains(bare.Warnings, warnNoIngress) {
 		t.Errorf("bare %+v", bare)
 	}
-	if len(cod.EgressPolicies) != 1 || cod.EgressPolicies[0].Name != "coding" || len(cod.IngressPolicies) != 1 || len(cod.Warnings) != 0 {
+	if len(cod.EgressPolicies) != 1 || cod.EgressPolicies[0].Name != "coding" || len(cod.IngressPolicies) != 1 || len(cod.Warnings) != 0 ||
+		cod.Labels["boxe.dev/class"] != "coding" || cod.Level != "NonRoot" || cod.MaxMemory != "1Gi" || cod.MaxCPU != "1" {
 		t.Errorf("coding %+v", cod)
 	}
-	code, out, _ = w.run("", "templates")
-	if code != ExitOK || !strings.Contains(out, "Template:  bare (warm pool bare)") {
+	code, out, _ = w.run("", "classes")
+	if code != ExitOK || !strings.Contains(out, "Class:     bare (NonRoot, RuntimeClass kata-qemu)") ||
+		!strings.Contains(out, "python:3.13-alpine (also allowed: ghcr.io/acme/)") {
 		t.Fatalf("text:\n%s", out)
 	}
 }

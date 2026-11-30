@@ -37,12 +37,12 @@ export function Overview() {
               <a className="btn small" href="#sandboxes" onClick={() => { prefill.listPreset = "blocked"; }}>See all</a></div>
             <div className="card-body flush wrap">
               {o.mostBlocked.length ? (
-                <table className="tbl"><thead><tr><th>Sandbox</th>{all && <th>Team</th>}<th>Template</th><th className="c-num">Blocked</th></tr></thead>
+                <table className="tbl"><thead><tr><th>Sandbox</th>{all && <th>Team</th>}<th>Class</th><th className="c-num">Blocked</th></tr></thead>
                   <tbody>{o.mostBlocked.map((s) => (
                     <tr key={s.namespace + "/" + s.name} className="click top" tabIndex={0}
                       onClick={() => { location.hash = href.sandbox(s.namespace, s.name); }}
                       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); location.hash = href.sandbox(s.namespace, s.name); } }}>
-                      <td><b>{s.name}</b></td>{all && <td>{s.namespace}</td>}<td className="muted">{s.template}</td>
+                      <td><b>{s.name}</b></td>{all && <td>{s.namespace}</td>}<td className="muted">{s.class || (s.template ? "template " + s.template : "")}</td>
                       <td className="c-num num"><b className="red">{fmtN(s.blocked)}</b><span className="muted"> of {fmtN(s.requests)}</span></td>
                     </tr>
                   ))}</tbody></table>

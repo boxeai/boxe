@@ -43,7 +43,7 @@ type Permission = { allowed: boolean; reason?: string }      // from SelfSubject
   namespaces: string[]                              // Teams the user can list boxe Sandboxes in
   can: { [namespace: string]: {
     createSandbox: Permission; deleteSandbox: Permission; exec: Permission
-    writeEgressPolicy: Permission; writeIngressPolicy: Permission; writeTemplate: Permission
+    writeEgressPolicy: Permission; writeIngressPolicy: Permission
     readEvents: Permission } }                       // readEvents: pods/log in boxe-system
                                                      // createSandbox, deleteSandbox: on boxe Sandboxes (P8.1)
   warnings: string[] }
@@ -68,7 +68,7 @@ Items: the EgressPolicy and IngressPolicy schema sentinels exist; each boxe Depl
   since: string                                                  // RFC 3339: the oldest event held
   policiesRejected: number
   series: { t: string; allowed: number; blocked: number; wouldBlock: number }[]   // per minute, last 60
-  mostBlocked: { namespace: string; name: string; template: string; requests: number; blocked: number }[]  // top 8
+  mostBlocked: { namespace: string; name: string; class?: string; template?: string; requests: number; blocked: number }[]  // top 8; as SandboxRow
   attention: { kind: "policy-conflict" | "secret-not-enabled" | "secret-not-granted" | "secret-missing" | "no-egress" | "events-unavailable";
                title: string; detail: string; link?: string }[] }
 ```
@@ -79,23 +79,33 @@ Names: `PolicyStatus.name` is the policy's name in a `SandboxSummary` (the CLI's
 
 ### Sandboxes
 
-`GET /api/sandboxes?namespace=&q=&state=&template=&owner=me|all&blocked=1&sort=newest|oldest|name|blocked&page=0&size=50`
+`GET /api/sandboxes?namespace=&q=&state=&class=&owner=me|all&blocked=1&sort=newest|oldest|name|blocked&page=0&size=50`
 
 ```ts
 { items: SandboxRow[]; total: number
   counts: { all: number; Running: number; Starting: number; Problem: number }   // after every filter but state
   mine: number; everyone: number }                                            // after namespace only
-type SandboxRow = { namespace: string; name: string; template: string
+type SandboxRow = { namespace: string; name: string
+  class?: string                 // a boxe Sandbox's spec.className (P8.4)
+  template?: string              // a direct claim's: its warm pool's template
   state: "Running" | "Starting" | "Problem"; detail?: string   // why not Running
   creator: string; createdAt: string; requests: number; blocked: number }
 ```
 
-There is a row per boxe Sandbox (`sandboxes.boxe.samueltorres.github.io`, P8.1) and one per SandboxClaim written directly; a claim a boxe Sandbox controls is that Sandbox's row, not its own. For a boxe Sandbox, `template` is `spec.template` and `state` comes from the status `boxe-controller` wrote: `Running` when its phase is `Ready`, `Problem` when it is `Failed` (no claim made; `detail` is the `Claimed` condition's message), `Starting` otherwise, including a status for an older generation or none yet. For a direct claim, `state` is `Running` when the claim's one live pod is running and ready (its readiness is the Guest's own exec probe), `Problem` when more than one live pod carries the claim or the pod failed, `Starting` otherwise. The list reads only the caches; the Sandbox's own page (`GET /api/sandboxes/{namespace}/{name}`) is the full summary, certificate included. `q` matches name or creator, case-insensitive. Warm-pool Sandboxes nobody claimed are not rows; they are in `/api/warmpools`.
+There is a row per boxe Sandbox (`sandboxes.boxe.samueltorres.github.io`, P8.1) and one per SandboxClaim written directly; a claim a boxe Sandbox controls is that Sandbox's row, not its own. For a boxe Sandbox, `class` is `spec.className` (there is no `template`) and `state` comes from the status `boxe-controller` wrote: `Running` when its phase is `Ready`, `Problem` when it is `Failed` (no claim made; `detail` is the `Claimed` condition's message), `Starting` otherwise, including a status for an older generation or none yet. For a direct claim, `state` is `Running` when the claim's one live pod is running and ready (its readiness is the Guest's own exec probe), `Problem` when more than one live pod carries the claim or the pod failed, `Starting` otherwise. The list reads only the caches; the Sandbox's own page (`GET /api/sandboxes/{namespace}/{name}`) is the full summary, certificate included. `q` matches name or creator, case-insensitive; `class` keeps the boxe Sandboxes of that class. Warm-pool Sandboxes nobody claimed are not rows; they are in `/api/warmpools`.
 
-- `GET /api/sandboxes/{namespace}/{name}` → `SandboxSummary & { createdAt: string; ports: number[]; rowState: "Running" | "Starting" | "Problem"; stateDetail?: string }`. `SandboxSummary` is `boxectl sandbox get -o json`'s: for a boxe Sandbox (`kind: "Sandbox"`) its status as `boxe-controller` wrote it, with `phase` and `conditions`; else a directly written claim's, computed from the cluster (`kind: "SandboxClaim"`). `SandboxSummary.state` is the binding state (`Claimed`, `NotBound`, `Ambiguous`, ...); `rowState` is the list's state for the same Sandbox.
-- `POST /api/sandboxes` `{namespace, name, template}` → `201` with the summary at once (no wait); the client polls `GET` until `bound` and `certificate.issued`. Writes a boxe Sandbox naming the template, as `boxectl sandbox create --no-wait` does (P8.1); `boxe-controller` makes the claim.
+- `GET /api/sandboxes/{namespace}/{name}` → `SandboxSummary & { createdAt: string; ports: number[]; rowState: "Running" | "Starting" | "Problem"; stateDetail?: string }`. `SandboxSummary` is `boxectl sandbox get -o json`'s: for a boxe Sandbox (`kind: "Sandbox"`) its status as `boxe-controller` wrote it, with `phase`, `conditions` and `class` (its `template` is the one `boxe-controller` rendered, `boxe-<uid>`); else a directly written claim's, computed from the cluster (`kind: "SandboxClaim"`). `SandboxSummary.state` is the binding state (`Claimed`, `NotBound`, `Ambiguous`, ...); `rowState` is the list's state for the same Sandbox.
+- `POST /api/sandboxes` `CreateSandbox` → `201` with the summary at once (no wait); the client polls `GET` until `bound` and `certificate.issued`. Writes a boxe Sandbox naming the class, as `boxectl sandbox create --no-wait` does (`sandboxcli.CreateSandbox`, P8.4); `boxe-controller` renders its template and makes the claim.
+
+  ```ts
+  type CreateSandbox = { namespace: string; name: string; className: string    // required
+    image?: string; command?: string[]; args?: string[]                         // command replaces ENTRYPOINT, args CMD
+    env?: { name: string; value: string }[]; cpu?: string; memory?: string }   // inside the class's bounds (D115)
+  ```
+
+  The spec written has only `className`, `image`, `command`, `args`, `env` and `resources`; any other field in the body is ignored, and no label or annotation is set. Before writing, the server checks the request against the class as the user can read it, as `boxectl` does, and refuses with `422` and `reason` the D122 reason: `ClassNotFound` or `ClassNotAccepted` (`field: "className"`), `ImageNotAllowed` (`image`), `ResourcesNotAllowed` (`resources`), `EnvNotAllowed` (`env`: a name the class or boxe's trust bundle sets). A missing team, class or bad name is `422 Invalid`. The API server's own refusals keep their status: no `use` grant on the class (D113) is admission's `403 Forbidden`, with a message starting `admission refused the Sandbox:`.
 - `DELETE /api/sandboxes/{namespace}/{name}` → `204`. Deletes the boxe Sandbox (in the foreground, so its claim goes with it), or a SandboxClaim written directly when there is no boxe Sandbox of that name, as `boxectl sandbox delete --no-wait`.
-- `GET /api/warmpools?namespace=` → `{ namespace, name, template, replicas, ready }[]`
+- `GET /api/warmpools?namespace=` → `{ namespace, name, template, replicas, ready }[]`. Hand-written pools only: the empty pool `boxe-controller` renders for each class-made Sandbox (owned by the boxe Sandbox, D120) is not listed.
 
 ### Decision events
 
@@ -127,29 +137,31 @@ There is a row per boxe Sandbox (`sandboxes.boxe.samueltorres.github.io`, P8.1) 
 
 ### Ingress Policies
 
-The same five routes under `/api/ingresspolicies`, with `IngressPolicy` objects. `check` returns `invalid` from the engine's validation and `findings` for ports no selected template declares.
+The same five routes under `/api/ingresspolicies`, with `IngressPolicy` objects. `check` returns `invalid` from the engine's validation and `findings` for ports that no SandboxClass (that the user can read) nor template in the namespace it selects declares.
 
-### Templates
+### Sandbox Classes
+
+Read-only (P8.4). A `SandboxClass` is cluster-scoped and written only by platform admins (D112); the console has no endpoint that writes one, and none for templates.
+
+`GET /api/classes?namespace=<ns>` → `boxectl sandbox classes -n <ns> -o json`'s output (`internal/sandboxcli.Classes`), with the user's credentials. `namespace` is required (`422` without): which classes one may use is asked per namespace.
 
 ```ts
-type TemplateSpec = { namespace: string; name: string; description: string
-  profile: string                  // boxe.dev/profile
-  image: string; memory: string; cpu: string; ports: number[]
-  docker: boolean; aws?: { region: string }
-  env: { name: string; value: string }[]
-  readiness: string[]              // exec command
-  warmPool: number }
-type TemplateItem = { spec: TemplateSpec | null      // null: not written by the console; edit as YAML only
-  template: object; warmPool: object | null
-  running: number; ready: number
-  egressPolicies: PolicyStatus[]; ingressPolicies: PolicyStatus[] }
+type ClassList = { namespace: string; canCreate?: boolean     // create on boxe Sandboxes in ns; absent when it could not be asked
+  classes: SandboxClass[]; warnings: string[] }
+type SandboxClass = { name: string; runtimeClassName: string
+  level: "NonRoot" | "Root" | "Privileged"; addCapabilities: string[]
+  image: string                    // the default image
+  allowedImages: string[]          // ["*"]: any image; []: the default only
+  cpu: string; memory: string; maxCPU: string; maxMemory: string   // max is the default when the class sets none
+  labels: Record<string, string>   // what its Sandboxes' pods carry, boxe.dev/class included
+  ports: number[]; env: string[]   // env: names the class sets
+  disk?: string                    // "<size> at <mountPath>"
+  accepted: "True" | "False" | "Unknown"; acceptedMessage?: string
+  egressPolicies: PolicyStatus[]; ingressPolicies: PolicyStatus[]   // of ns, selecting labels
+  warnings: string[] }
 ```
 
-- `GET /api/templates?namespace=` → `TemplateItem[]`
-- `POST /api/templates/render` `{spec}` → `{ template: object; warmPool: object; yaml: string; invalid: {field,message}[]; warnings: {field,message}[] }`. Every line boxe needs in every template (runtime class, `networkPolicyManagement: Unmanaged`, no service account token, Sandbox-node placement, the trust bundle and its variables, an exec readiness probe) is added by the server, never by the page.
-- `POST /api/templates` `{spec}` → `201` item; `PUT /api/templates/{namespace}/{name}` `{spec}` → item; `DELETE` → `204` (deletes the warm pool, then the template).
-
-The console marks templates it writes with annotation `boxe.dev/console-spec` (the `TemplateSpec` as JSON), which is how `spec` is read back.
+Only classes the user may `use` in the namespace are listed (a `SelfSubjectAccessReview` per class, D113). When the API server cannot be asked, every class is listed and `warnings` says so.
 
 ### Credentials
 

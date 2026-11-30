@@ -14,7 +14,7 @@ An EgressPolicy says what the Sandboxes it selects may send out. This guide buil
 - A Sandbox no policy selects has no egress at all, DNS included.
 - When anything is wrong or unknown (an invalid policy, a conflict, a gateway that cannot read policy) the answer is deny.
 
-Sandbox labels come from the SandboxTemplate, which an admin or team lead writes. Nobody picks a policy when creating a Sandbox.
+Sandbox labels come from the Sandbox's SandboxClass, which a platform admin writes: `boxe.dev/class: <class name>`, which boxe sets on every pod of the class, and the class's own `boxe.dev/` labels. Nobody picks a policy when creating a Sandbox.
 
 ## 1. Select the Sandboxes
 
@@ -29,6 +29,8 @@ spec:
     matchLabels: {boxe.dev/profile: coding}
   rules: []
 ```
+
+`boxe.dev/profile: coding` is a label the class sets; to select every Sandbox of one class, use `boxe.dev/class: <class name>` instead. `boxectl sandbox classes` prints the labels each class's Sandboxes get. The [policy cookbook](../policy-cookbook.md#selecting-sandboxes) has more.
 
 ## 2. Allow a host, a method and a path
 

@@ -77,11 +77,7 @@ func (a *API) Handler() http.Handler {
 	m.HandleFunc("PUT /api/ingresspolicies/{namespace}/{name}", a.writeIngress)
 	m.HandleFunc("DELETE /api/ingresspolicies/{namespace}/{name}", a.deleteIngress)
 
-	m.HandleFunc("GET /api/templates", a.listTemplates)
-	m.HandleFunc("POST /api/templates/render", a.renderTemplate)
-	m.HandleFunc("POST /api/templates", a.writeTemplate)
-	m.HandleFunc("PUT /api/templates/{namespace}/{name}", a.writeTemplate)
-	m.HandleFunc("DELETE /api/templates/{namespace}/{name}", a.deleteTemplate)
+	m.HandleFunc("GET /api/classes", a.listClasses)
 
 	m.HandleFunc("GET /api/credentials", a.credentials)
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
@@ -166,13 +162,7 @@ func (a *API) permissions(ctx context.Context, ns string) map[string]Permission 
 		"exec":               ask("exec", "create", "", "pods", "exec", ns),
 		"writeEgressPolicy":  ask("writeEgressPolicy", "create", boxe, "egresspolicies", "", ns),
 		"writeIngressPolicy": ask("writeIngressPolicy", "create", boxe, "ingresspolicies", "", ns),
-		"writeTemplate":      ask("writeTemplate", "create", sandboxcli.TemplateGVR.Group, "sandboxtemplates", "", ns),
 		"readEvents":         ask("readEvents", "get", "", "pods", "log", systemNamespace),
-	}
-	if t := out["writeTemplate"]; t.Allowed {
-		if p := ask("writePool", "create", sandboxcli.PoolGVR.Group, "sandboxwarmpools", "", ns); !p.Allowed {
-			out["writeTemplate"] = Permission{Reason: "you can write templates but not their warm pools in " + ns}
-		}
 	}
 	return out
 }

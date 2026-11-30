@@ -22,7 +22,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/yaml"
 
+	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/installsettings"
+	"github.com/samueltorres/boxe/internal/sandboxrender"
 )
 
 // The policy's tests run deploy/boxe/boxe-sandbox-pod.yaml in a real
@@ -486,7 +488,7 @@ func TestRepositoryManifestsAdmitted(t *testing.T) {
 	refused := map[string]string{
 		repo + "test/e2e/identity/sandbox.yaml": "may not have a projected podCertificate volume",
 	}
-	checked := 0
+	checked, classes := 0, 0
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
@@ -505,6 +507,23 @@ func TestRepositoryManifestsAdmitted(t *testing.T) {
 			}
 			var pod *corev1.Pod
 			switch {
+			case obj.Kind == "SandboxClass":
+				// P8.4: the pod boxe-controller renders for a Sandbox of
+				// the class, as agent-sandbox creates it.
+				var c v1alpha1.SandboxClass
+				if err := yaml.Unmarshal([]byte(d), &c); err != nil {
+					t.Fatalf("%s #%d: %v", f, i, err)
+				}
+				sb := &v1alpha1.Sandbox{ObjectMeta: metav1.ObjectMeta{Name: "m", Namespace: teamNS, UID: "u"}, Spec: v1alpha1.SandboxSpec{ClassName: c.Name}}
+				pt, ref := sandboxrender.Render(&c, sb, sandboxrender.Settings{RuntimeClasses: []string{"kata-qemu"}, InitImage: "boxe/sandbox-base:dev"})
+				if ref != nil {
+					t.Errorf("%s: SandboxClass %s does not render: %v", f, c.Name, ref)
+					continue
+				}
+				pod = &corev1.Pod{ObjectMeta: pt.ObjectMeta, Spec: pt.Spec}
+				pod.OwnerReferences = []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: "m", UID: "u", Controller: ptr.To(true)}}
+				pod.Labels["agents.x-k8s.io/sandbox-name-hash"] = "x"
+				classes++
 			case (obj.Kind == "Sandbox" || obj.Kind == "SandboxTemplate") && obj.Spec.PodTemplate != nil:
 				// As agent-sandbox creates it.
 				pod = &corev1.Pod{ObjectMeta: obj.Spec.PodTemplate.ObjectMeta, Spec: obj.Spec.PodTemplate.Spec}
@@ -540,6 +559,9 @@ func TestRepositoryManifestsAdmitted(t *testing.T) {
 	}
 	if checked < 30 {
 		t.Errorf("checked %d pod templates; the walk is missing files", checked)
+	}
+	if classes < 2 {
+		t.Errorf("rendered %d SandboxClasses; the examples ship at least two", classes)
 	}
 	t.Logf("checked %d pod templates in %d files", checked, len(files))
 }

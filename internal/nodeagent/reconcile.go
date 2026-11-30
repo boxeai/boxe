@@ -104,6 +104,13 @@ type Config struct {
 	// the standing drop applies and it gets no Tunnel or certificate. Empty
 	// registers no Sandbox at all.
 	SandboxRuntimeClasses []string
+	// PrivilegedSafe reports whether a privileged container under this
+	// RuntimeClass sees only the Guest's own devices: the CRI runtime's
+	// handler sets privileged_without_host_devices (D123, P8.4). A
+	// privileged Sandbox pod is registered only when it says so; nil, false
+	// or an error leave it unregistered (fail closed): the standing drop
+	// applies and it gets no Tunnel or certificate.
+	PrivilegedSafe func(ctx context.Context, runtimeClass string) (bool, error)
 }
 
 // Reconciler computes and applies the node's state. Not safe for concurrent
@@ -128,7 +135,8 @@ type Reconciler struct {
 	recovered bool
 	regs      map[string]Registration
 	ifaces    map[string]Interface // pod UID -> resolved interface
-	// refusedRC: pod UIDs refused for their RuntimeClass at the last
+	// refusedRC: pod UIDs refused for their RuntimeClass, or as privileged
+	// on a runtime that may expose the node's devices, at the last
 	// reconcile, so the refusal is logged once per pod.
 	refusedRC map[string]bool
 	holdUntil time.Time
@@ -147,8 +155,32 @@ type Result struct {
 // unregistered because of its RuntimeClass (P5.10).
 const ReasonRuntimeClassNotAllowed = "runtime_class_not_allowed"
 
+// ReasonPrivilegedHostDevices is the log reason for a privileged Sandbox
+// pod left unregistered because its runtime handler is not known to set
+// privileged_without_host_devices (P8.4).
+const ReasonPrivilegedHostDevices = "privileged_host_devices"
+
 // ErrRolledBack: a change broke the node's connectivity and was undone.
 var ErrRolledBack = errors.New("change broke node connectivity; rolled back")
+
+// privilegedSafe asks PrivilegedSafe about pod's RuntimeClass, and logs a
+// refusal once per pod.
+func (r *Reconciler) privilegedSafe(ctx context.Context, pod *corev1.Pod) bool {
+	var (
+		ok  bool
+		err error
+	)
+	if r.PrivilegedSafe != nil {
+		ok, err = r.PrivilegedSafe(ctx, sandboxpod.RuntimeClass(pod))
+	} else {
+		err = errors.New("no check of privileged_without_host_devices configured")
+	}
+	if !ok && !r.refusedRC[string(pod.UID)] {
+		r.Log.Error("Sandbox pod not registered: privileged, and its runtime is not known to set privileged_without_host_devices",
+			"reason", ReasonPrivilegedHostDevices, "pod", podRef(pod), "runtimeClass", sandboxpod.RuntimeClass(pod), "err", err)
+	}
+	return ok
+}
 
 // candidate is one pod's wanted entry in the rule set.
 type candidate struct {
@@ -385,6 +417,12 @@ func (r *Reconciler) candidates(ctx context.Context, uplinks []string) ([]candid
 				r.Log.Error("Sandbox pod not registered: RuntimeClass not allowed", "reason", ReasonRuntimeClassNotAllowed,
 					"pod", podRef(pod), "runtimeClass", sandboxpod.RuntimeClass(pod), "allowed", r.SandboxRuntimeClasses)
 			}
+			refused[string(pod.UID)] = true
+			continue
+		case b.State.HasIdentity() && sandboxpod.Privileged(pod) && !r.privilegedSafe(ctx, pod):
+			// DECISION(P8.4): a privileged Sandbox pod whose runtime may
+			// hand it the node's devices is not a confined Guest (open
+			// point 4): not registered, like a runc pod.
 			refused[string(pod.UID)] = true
 			continue
 		case b.State.HasIdentity() && b.Active && b.PodIP != "":

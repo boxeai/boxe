@@ -23,7 +23,6 @@ const fallbackReason: Record<keyof Can, (ns: string) => string> = {
   exec: (ns) => `You can't open a shell in Sandboxes in ${ns}.`,
   writeEgressPolicy: (ns) => `You can't write Egress Policies in ${ns}.`,
   writeIngressPolicy: (ns) => `You can't write Ingress Policies in ${ns}.`,
-  writeTemplate: (ns) => `You can't write templates in ${ns}.`,
   readEvents: () => "You can't read boxe's decision logs, so activity is unavailable.",
 };
 
@@ -41,4 +40,4 @@ function reasonSentence(reason: string, ns: string, what: keyof Can): string {
 }
 
 /** Shared between pages: what "New Sandbox" and "Test a request" start with. */
-export const prefill: { newTemplate?: string; testAs?: string; testLine?: string; listTemplate?: string; listPreset?: "Running" | "blocked"; policyProfile?: { ns: string; profile: string } } = {};
+export const prefill: { newClass?: string; testAs?: string; testLine?: string; listClass?: string; listPreset?: "Running" | "blocked"; policyProfile?: { ns: string; profile: string } } = {};

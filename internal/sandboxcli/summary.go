@@ -31,7 +31,10 @@ type Summary struct {
 	// Phase and Conditions are a boxe Sandbox's.
 	Phase      string             `json:"phase,omitempty"`
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
-	// Template and WarmPool are what the claim was made from.
+	// Class is the boxe Sandbox's SandboxClass (P8.4).
+	Class string `json:"class,omitempty"`
+	// Template and WarmPool are what the claim was made from: for a boxe
+	// Sandbox, the pool boxe-controller rendered (boxe-<Sandbox UID>).
 	Template string `json:"template,omitempty"`
 	WarmPool string `json:"warmPool,omitempty"`
 	// Creator is the claim's creator stamp (boxe.dev/creator).

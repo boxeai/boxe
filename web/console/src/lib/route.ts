@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 // Routes live in location.hash, as in the design:
 //   #overview  #sandboxes  #sandbox/<ns>/<name>  #new
-//   #templates  #templates/<ns>/<name>  #template/new  #template/<ns>/<name>
+//   #classes  #classes/<name>  (read-only: SandboxClasses are cluster-wide, admin-written)
 //   #policies  #policies/<ns>/<name>  #policy/new  #policy/<ns>/<name>
 //   #ingress  #ingress/new  #ingress/<ns>/<name>
 //   #credentials  #test
@@ -11,8 +11,7 @@ export type Route =
   | { page: "sandboxes" }
   | { page: "sandbox"; ns: string; name: string }
   | { page: "new" }
-  | { page: "templates"; sel?: { ns: string; name: string } }
-  | { page: "template-edit"; ns?: string; name?: string }
+  | { page: "classes"; sel?: string }
   | { page: "policies"; sel?: { ns: string; name: string } }
   | { page: "policy-edit"; ns?: string; name?: string }
   | { page: "ingress"; sel?: { ns: string; name: string } }
@@ -30,8 +29,9 @@ export function parseHash(hash: string): Route {
     case "sandboxes": return { page: "sandboxes" };
     case "sandbox": return pair ? { page: "sandbox", ...pair } : { page: "sandboxes" };
     case "new": return { page: "new" };
-    case "templates": return { page: "templates", sel: pair };
-    case "template": return a === "new" ? { page: "template-edit" } : pair ? { page: "template-edit", ...pair } : { page: "templates" };
+    case "classes": return { page: "classes", sel: a };
+    // DECISION(P8.4): old template links land on the classes that replaced them.
+    case "templates": case "template": return { page: "classes" };
     case "policies": return { page: "policies", sel: pair };
     case "policy": return a === "new" ? { page: "policy-edit" } : pair ? { page: "policy-edit", ...pair } : { page: "policies" };
     case "ingress": return a === "new" ? { page: "ingress-edit" } : pair ? { page: "ingress-edit", ...pair } : { page: "ingress" };
@@ -46,8 +46,7 @@ export const href = {
   policy: (ns: string, name: string) => `#policies/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`,
   editPolicy: (ns: string, name: string) => `#policy/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`,
   ingress: (ns: string, name: string) => `#ingress/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`,
-  template: (ns: string, name: string) => `#templates/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`,
-  editTemplate: (ns: string, name: string) => `#template/${encodeURIComponent(ns)}/${encodeURIComponent(name)}`,
+  cls: (name: string) => `#classes/${encodeURIComponent(name)}`,
 };
 
 export function useRoute(): [Route, string] {

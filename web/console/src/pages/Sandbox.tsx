@@ -39,6 +39,9 @@ export function SandboxPage({ ns, name }: { ns: string; name: string }) {
   const exec = perm(session, ns, "exec");
   const events = perm(session, ns, "readEvents");
   const labels = s.labels || {};
+  const from = s.kind === "Sandbox" || s.class
+    ? (s.class ? <span>class <a href={href.cls(s.class)}>{s.class}</a></span> : null)
+    : s.template ? <span>from template {s.template}</span> : null;
   const tabs: [typeof tab, string][] = [["activity", "Activity"], ["reach", "Can reach"], ["settings", "Settings"]];
 
   return (
@@ -46,7 +49,7 @@ export function SandboxPage({ ns, name }: { ns: string; name: string }) {
       <div className="head">
         <div>
           <h1>{s.name}</h1>
-          <div className="sb-meta"><Pill state={st} />{s.template && <span>from {s.template}</span>}{s.creator && <span>created by {shortCreator(s.creator)}</span>}<span>{fmtAge(s.createdAt)} old</span></div>
+          <div className="sb-meta"><Pill state={st} />{from}{s.creator && <span>created by {shortCreator(s.creator)}</span>}<span>{fmtAge(s.createdAt)} old</span></div>
         </div>
         <div className="sb-actions">
           <button type="button" className="btn" aria-expanded={shell} disabled={st !== "Running" || !exec.allowed} title={exec.allowed ? undefined : exec.text} onClick={() => setShell(!shell)}>Open a shell</button>
@@ -88,7 +91,7 @@ export function SandboxPage({ ns, name }: { ns: string; name: string }) {
 function Wiring({ s, st }: { s: SandboxSummary; st: SandboxState }) {
   const steps: [string, string, boolean][] = [
     ["Request recorded", s.creator ? `Created as ${shortCreator(s.creator)}.` : "The claim exists.", true],
-    ["VM assigned", s.pod ? `${s.warmPool ? "A warm VM" : "A VM"}${s.node ? " on " + s.node : ""}.` : "Waiting for a VM.", !!s.pod],
+    ["VM assigned", s.pod ? `${s.warmPool && s.kind !== "Sandbox" ? "A warm VM" : "A VM"}${s.node ? " on " + s.node : ""}.` : "Waiting for a VM.", !!s.pod],
     ["Bound to its claim", s.bound ? "The VM is this Sandbox now, and nothing else." : st === "Problem" ? "More than one VM claims to be this Sandbox." : "Waiting for the binding.", s.bound],
     ["Identity issued", s.certificate.issued ? "A short-lived certificate, kept outside the VM." : "Waiting for the certificate.", s.certificate.issued],
     [(s.egressPolicies || []).length ? "Policies applied" : "No policies apply", (s.egressPolicies || []).length ? (s.egressPolicies || []).map((p) => p.name).join(", ") + "." : "It won't be able to reach anything.", s.bound && s.certificate.issued],
@@ -110,7 +113,7 @@ function ReachTab({ s }: { s: SandboxSummary }) {
   const sel = (pols.data || []).filter((p) => want.has(p.object.metadata.name));
   return (
     <section className="card">
-      <div className="card-head"><div><h2>What {s.name} can reach</h2><p>Its template's labels decide which Egress Policies apply. The Sandbox can't change them.</p></div></div>
+      <div className="card-head"><div><h2>What {s.name} can reach</h2><p>Its class's labels decide which Egress Policies apply. The Sandbox can't change them.</p></div></div>
       <div className="card-body flush">
         {pols.error ? <div className="card-body"><ErrorNote error={pols.error} retry={pols.reload} /></div> : !pols.data ? <Loading /> : <ReachTable pols={sel} />}
       </div>
@@ -153,7 +156,9 @@ function Settings({ s, st, onShell, onDeleted }: { s: SandboxSummary; st: Sandbo
             {life > 0 && <div className="meter" role="img" aria-label={`${Math.round(used / 60000)} of ${Math.round(life / 60000)} minutes used`} style={{ maxWidth: 320 }}><span style={{ width: Math.min(100, Math.max(0, (used / life) * 100)).toFixed(0) + "%" }} /></div>}</div>
             <div className="val">{life > 0 ? `${Math.round(used / 60000)} of ${Math.round(life / 60000)} min` : "Issued"}</div></div>
         ) : <div className="srow"><div><h3>Certificate</h3><p>{c.known ? "Not issued for the current VM." : "boxe-node hasn't recorded one yet."} Without it the Sandbox can't reach anything.</p></div><div className="val">None</div></div>}
-        <div className="srow"><div><h3>Labels</h3><p>Set by the template{s.template ? " " + s.template : ""}. They decide which policies apply.</p></div><div className="val">{Object.entries(s.labels || {}).map(([k, v]) => <div key={k}>{k}={v}</div>)}{!Object.keys(s.labels || {}).length && "None"}</div></div>
+        <div className="srow"><div><h3>Labels</h3><p>Set by {s.class ? "the class " + s.class : s.template ? "the template " + s.template : "its class"}, never by the Sandbox. They decide which policies apply.</p></div><div className="val">{Object.entries(s.labels || {}).map(([k, v]) => <div key={k}>{k}={v}</div>)}{!Object.keys(s.labels || {}).length && "None"}</div></div>
+        <div className="srow"><div><h3>{s.class ? "Class" : "Template"}</h3><p>{s.class ? "Chosen when it was created. A later change to the class doesn't change it." : "A claim written directly, from a hand-written template."}</p></div>
+          <div className="val">{s.class ? <a href={href.cls(s.class)}>{s.class}</a> : s.template || "Unknown"}</div></div>
         <div className="srow"><div><h3>Runs on</h3></div><div className="val">{s.node || "Nothing"}{s.sandbox ? " / " + s.sandbox : ""}</div></div>
       </section>
       <section className="card">
@@ -164,7 +169,7 @@ function Settings({ s, st, onShell, onDeleted }: { s: SandboxSummary; st: Sandbo
           {ing.error ? <div className="card-body"><ErrorNote error={ing.error} /></div> : !ing.data ? <Loading /> : <IngressTable pols={ingPols} creator={s.creator} />}</div>}
         <div className="srow"><div><h3>Shell</h3><p>Runs through Kubernetes with your own permissions, never through the ingress gateway.</p></div>
           <div><button type="button" className="btn" disabled={st !== "Running" || !exec.allowed} title={exec.allowed ? undefined : exec.text} onClick={onShell}>Show command</button></div></div>
-        <div className="srow"><div><h3>Egress Policies</h3><p>Selected by its template's labels. They decide what it can reach.</p></div>
+        <div className="srow"><div><h3>Egress Policies</h3><p>Selected by its labels. They decide what it can reach.</p></div>
           <PolicyLinks items={s.egressPolicies || []} tags to={(n) => href.policy(s.namespace, n)} none="None select it, so it can't reach anything." /></div>
       </section>
       <section className="card danger">

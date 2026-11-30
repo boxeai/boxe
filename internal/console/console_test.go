@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -16,6 +18,7 @@ import (
 	authnv1 "k8s.io/api/authentication/v1"
 	authzv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -135,6 +138,7 @@ type fixture struct {
 	api    *API
 	h      http.Handler
 	kube   *kubefake.Clientset
+	dyn    *dynfake.FakeDynamicClient
 	cancel context.CancelFunc
 }
 
@@ -169,18 +173,31 @@ func newFixture(t *testing.T, objs []runtime.Object, pods []runtime.Object, secr
 	scheme := runtime.NewScheme()
 	// The fake tracker would file a Sandbox under the guessed resource
 	// "sandboxs": create boxe Sandboxes under their real one.
-	var preset, boxes []runtime.Object
+	var preset, boxes, classes []runtime.Object
 	for _, o := range objs {
 		if u, ok := o.(*unstructured.Unstructured); ok && u.GetKind() == "Sandbox" {
 			boxes = append(boxes, u)
 			continue
 		}
+		if u, ok := o.(*unstructured.Unstructured); ok && u.GetKind() == "SandboxClass" {
+			classes = append(classes, u)
+			continue
+		}
 		preset = append(preset, o)
 	}
-	dyn := dynfake.NewSimpleDynamicClientWithCustomListKinds(scheme, sandboxcli.ListKinds, preset...)
+	listKinds := map[schema.GroupVersionResource]string{sandboxcli.ClassGVR: "SandboxClassList"}
+	for k, v := range sandboxcli.ListKinds {
+		listKinds[k] = v
+	}
+	dyn := dynfake.NewSimpleDynamicClientWithCustomListKinds(scheme, listKinds, preset...)
 	for _, o := range boxes {
 		u := o.(*unstructured.Unstructured)
 		if _, err := dyn.Resource(sandboxcli.BoxeSandboxGVR).Namespace(u.GetNamespace()).Create(context.Background(), u, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, o := range classes {
+		if _, err := dyn.Resource(sandboxcli.ClassGVR).Create(context.Background(), o.(*unstructured.Unstructured), metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -213,6 +230,7 @@ func newFixture(t *testing.T, objs []runtime.Object, pods []runtime.Object, secr
 		Site: sandboxcli.Site{TrustDomain: "acme.dev", IngressDomain: "sandboxes.internal"}}
 	f := &fixture{api: api, h: api.Handler(), kube: kube, cancel: cancel}
 	t.Cleanup(cancel)
+	f.dyn = dyn
 	return f
 }
 
@@ -265,7 +283,7 @@ func standardObjects() []runtime.Object {
 func TestNoHandlerReadsSecretData(t *testing.T) {
 	f := newFixture(t, standardObjects(), []runtime.Object{sandboxPod("research", "p1", "u1", true)},
 		[]runtime.Object{secretMeta("research", "github-readonly", false), secretMeta("research", "unrelated", false)}, nil)
-	for _, p := range []string{"/api/session", "/api/overview", "/api/sandboxes", "/api/credentials", "/api/templates", "/api/egresspolicies", "/api/ingresspolicies", "/api/warmpools"} {
+	for _, p := range []string{"/api/session", "/api/overview", "/api/sandboxes", "/api/credentials", "/api/classes?namespace=research", "/api/egresspolicies", "/api/ingresspolicies", "/api/warmpools"} {
 		if code, body := f.call(t, "GET", p, nil); code != http.StatusOK {
 			t.Errorf("GET %s: %d %s", p, code, body)
 		}
@@ -359,12 +377,12 @@ func TestCredentialsFollowURIsAndGrants(t *testing.T) {
 	}
 }
 
-func boxeSandbox(ns, name, template, creator string, phase v1alpha1.SandboxPhase) *unstructured.Unstructured {
+func boxeSandbox(ns, name, class, creator string, phase v1alpha1.SandboxPhase) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": sandboxcli.BoxeSandboxGVR.GroupVersion().String(), "kind": "Sandbox",
 		"metadata": map[string]any{"name": name, "namespace": ns, "uid": "b-" + name, "generation": int64(1),
 			"creationTimestamp": time.Now().UTC().Format(time.RFC3339), "annotations": map[string]any{sandboxcli.AnnotationCreator: creator}},
-		"spec": map[string]any{"template": template},
+		"spec": map[string]any{"className": class},
 		"status": map[string]any{"phase": string(phase), "observedGeneration": int64(1),
 			"conditions": []any{map[string]any{"type": "Ready", "status": "True", "reason": "Ready", "message": "", "lastTransitionTime": time.Now().UTC().Format(time.RFC3339)}}},
 	}}
@@ -373,7 +391,7 @@ func boxeSandbox(ns, name, template, creator string, phase v1alpha1.SandboxPhase
 func TestBoxeSandboxesAreListedOnce(t *testing.T) {
 	owned := claim("research", "boxe-bot", "u3", "coding", "maria")
 	owned.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox", Name: "boxe-bot", UID: "b-boxe-bot", Controller: ptr(true)}})
-	objs := append(standardObjects(), boxeSandbox("research", "boxe-bot", "coding-agent", "maria", v1alpha1.SandboxReady), owned)
+	objs := append(standardObjects(), boxeSandbox("research", "boxe-bot", "agent", "maria", v1alpha1.SandboxReady), owned)
 	f := newFixture(t, objs, nil, nil, nil)
 	_, body := f.call(t, "GET", "/api/sandboxes?q=boxe-bot", nil)
 	var out struct {
@@ -381,8 +399,13 @@ func TestBoxeSandboxesAreListedOnce(t *testing.T) {
 		Total int
 	}
 	_ = json.Unmarshal(body, &out)
-	if out.Total != 1 || out.Items[0].Template != "coding-agent" || out.Items[0].State != "Running" || out.Items[0].Creator != "maria" {
+	if out.Total != 1 || out.Items[0].Class != "agent" || out.Items[0].Template != "" || out.Items[0].State != "Running" || out.Items[0].Creator != "maria" {
 		t.Errorf("boxe Sandbox row: %s", body)
+	}
+	_, body = f.call(t, "GET", "/api/sandboxes?class=agent&owner=all", nil)
+	_ = json.Unmarshal(body, &out)
+	if out.Total != 1 || out.Items[0].Name != "boxe-bot" {
+		t.Errorf("class=agent: %s", body)
 	}
 	code, body := f.call(t, "GET", "/api/sandboxes/research/boxe-bot", nil)
 	if code != 200 || !strings.Contains(string(body), `"kind":"Sandbox"`) {
@@ -504,28 +527,6 @@ func TestEgressCheckReportsAConflictWithTheCluster(t *testing.T) {
 	}
 }
 
-func TestTemplateRenderAddsWhatBoxeNeeds(t *testing.T) {
-	f := newFixture(t, standardObjects(), nil, nil, nil)
-	spec := TemplateSpec{Namespace: "research", Name: "pr-reviewer", Profile: "coding", Image: "boxe/sandbox-base:dev", Memory: "4Gi", CPU: "2",
-		Ports: []int32{8080}, Docker: true, Env: []envVar{{"GITHUB_TOKEN", "ghp_real"}}, Readiness: []string{"boxe-guest-ready"}, WarmPool: 2}
-	code, body := f.call(t, "POST", "/api/templates/render", map[string]any{"spec": spec})
-	if code != 200 {
-		t.Fatalf("%d %s", code, body)
-	}
-	s := string(body)
-	for _, want := range []string{`"runtimeClassName":"kata-qemu"`, `"automountServiceAccountToken":false`, `"networkPolicyManagement":"Unmanaged"`,
-		`"SSL_CERT_FILE"`, `"boxe.dev/sandbox-node":"true"`, `"exec":{"command":["boxe-guest-ready"]}`, `"replicas":2`, `GITHUB_TOKEN looks like a credential`} {
-		if !strings.Contains(s, want) {
-			t.Errorf("render lacks %s", want)
-		}
-	}
-	spec.Memory = ""
-	_, body = f.call(t, "POST", "/api/templates/render", map[string]any{"spec": spec})
-	if !strings.Contains(string(body), `"field":"memory"`) {
-		t.Errorf("no memory accepted: %s", body)
-	}
-}
-
 func TestSPAServesIndexForClientRoutes(t *testing.T) {
 	files := fstest.MapFS{"index.html": {Data: []byte("<html>console</html>")}, "assets/app.js": {Data: []byte("js")}}
 	h := spa(files)
@@ -535,5 +536,169 @@ func TestSPAServesIndexForClientRoutes(t *testing.T) {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("%s: %q", path, w.Body.String())
 		}
+	}
+}
+
+// --- SandboxClasses (P8.4) ---
+
+func sandboxClass(name string, spec map[string]any) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": sandboxcli.ClassGVR.GroupVersion().String(), "kind": "SandboxClass",
+		"metadata": map[string]any{"name": name, "generation": int64(1)},
+		"spec":     spec,
+		"status": map[string]any{"conditions": []any{map[string]any{"type": "Accepted", "status": "True", "reason": "Accepted",
+			"message": "", "observedGeneration": int64(1), "lastTransitionTime": time.Now().UTC().Format(time.RFC3339)}}},
+	}}
+}
+
+func classObjects() []runtime.Object {
+	return []runtime.Object{
+		sandboxClass("agent", map[string]any{"runtimeClassName": "kata-qemu",
+			"image":     map[string]any{"default": "boxe/sandbox-base:dev", "allowed": []any{"*"}},
+			"resources": map[string]any{"default": map[string]any{"cpu": "1", "memory": "1Gi"}, "max": map[string]any{"cpu": "4", "memory": "8Gi"}},
+			"labels":    map[string]any{"boxe.dev/profile": "coding"}, "ports": []any{int64(8080)},
+			"env": []any{map[string]any{"name": "BOXE_DOCKER", "value": "off"}}}),
+		sandboxClass("locked", map[string]any{"runtimeClassName": "kata-qemu",
+			"image":     map[string]any{"default": "ghcr.io/acme/notebook:1"},
+			"resources": map[string]any{"default": map[string]any{"cpu": "1", "memory": "1Gi"}}}),
+		sandboxClass("docker", map[string]any{"runtimeClassName": "kata-qemu",
+			"image":     map[string]any{"default": "boxe/sandbox-base:dev", "allowed": []any{"*"}},
+			"resources": map[string]any{"default": map[string]any{"cpu": "2", "memory": "2Gi"}},
+			"security":  map[string]any{"level": "Privileged"},
+			"disk":      map[string]any{"mountPath": "/var/lib/boxe/docker-store", "size": "20Gi"}}),
+	}
+}
+
+func TestClassesListsOnlyTheClassesTheUserMayUse(t *testing.T) {
+	f := newFixture(t, append(standardObjects(), classObjects()...), nil, nil, func(a authzv1.ResourceAttributes) (bool, string) {
+		if a.Resource == "sandboxclasses" && a.Verb == "use" {
+			return a.Namespace == "research" && a.Name != "docker", "no use grant"
+		}
+		return true, ""
+	})
+	code, body := f.call(t, "GET", "/api/classes?namespace=research", nil)
+	if code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	var out sandboxcli.Classes
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, c := range out.Classes {
+		names = append(names, c.Name)
+	}
+	if strings.Join(names, ",") != "agent,locked" {
+		t.Fatalf("classes %v, want agent,locked: %s", names, body)
+	}
+	a := out.Classes[0]
+	if a.Level != "NonRoot" || a.Labels["boxe.dev/class"] != "agent" || a.Labels["boxe.dev/profile"] != "coding" ||
+		len(a.EgressPolicies) != 1 || a.MaxMemory != "8Gi" || len(a.AllowedImages) != 1 || a.AllowedImages[0] != "*" || len(a.Env) != 1 {
+		t.Errorf("agent: %+v", a)
+	}
+	if l := out.Classes[1]; len(l.AllowedImages) != 0 || l.MaxCPU != "1" {
+		t.Errorf("locked: %+v", l)
+	}
+	if code, body := f.call(t, "GET", "/api/classes?namespace=ci", nil); code != 200 || strings.Contains(string(body), `"name":"agent"`) {
+		t.Errorf("ci, where no class may be used: %d %s", code, body)
+	}
+	if code, _ := f.call(t, "GET", "/api/classes", nil); code != http.StatusUnprocessableEntity {
+		t.Errorf("no namespace: %d", code)
+	}
+	for _, m := range []string{"POST", "PUT", "DELETE"} {
+		if code, _ := f.call(t, m, "/api/classes", map[string]any{}); code != http.StatusNotFound && code != http.StatusMethodNotAllowed {
+			t.Errorf("%s /api/classes: %d, want no write endpoint", m, code)
+		}
+	}
+	if code, _ := f.call(t, "GET", "/api/templates", nil); code != http.StatusNotFound {
+		t.Errorf("GET /api/templates: %d, want 404", code)
+	}
+}
+
+func TestCreateSandboxWritesOnlyTheClassFields(t *testing.T) {
+	f := newFixture(t, append(standardObjects(), classObjects()...), nil, nil, nil)
+	// Fields the request has no place for are dropped: no labels,
+	// annotations, template, ports or security reach the object.
+	req := map[string]any{"namespace": "research", "name": "pr-1", "className": "agent", "image": "ghcr.io/acme/opencode:1.4",
+		"env": []any{map[string]any{"name": "MODEL", "value": "sonnet"}}, "cpu": "2", "memory": "2Gi", "args": []any{"sleep", "infinity"},
+		"template": "coding-agent", "labels": map[string]any{"boxe.dev/profile": "admin"}, "ports": []any{22}, "security": map[string]any{"level": "Privileged"}}
+	code, body := f.call(t, "POST", "/api/sandboxes", req)
+	if code != http.StatusCreated {
+		t.Fatalf("%d %s", code, body)
+	}
+	u, err := f.dyn.Resource(sandboxcli.BoxeSandboxGVR).Namespace("research").Get(context.Background(), "pr-1", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, _, _ := unstructured.NestedMap(u.Object, "spec")
+	var keys []string
+	for k := range spec {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	if strings.Join(keys, ",") != "args,className,env,image,resources" {
+		t.Errorf("spec keys %v: %v", keys, spec)
+	}
+	if res, _, _ := unstructured.NestedStringMap(u.Object, "spec", "resources"); res["cpu"] != "2" || res["memory"] != "2Gi" {
+		t.Errorf("resources %v", res)
+	}
+	if len(u.GetLabels()) != 0 || len(u.GetAnnotations()) != 0 {
+		t.Errorf("metadata carries labels %v or annotations %v", u.GetLabels(), u.GetAnnotations())
+	}
+
+	// Out of the class's bounds: refused before anything is written, with
+	// the reason and the field.
+	for _, c := range []struct {
+		req           map[string]any
+		reason, field string
+	}{
+		{map[string]any{"namespace": "research", "name": "x1", "className": "locked", "image": "python:3"}, v1alpha1.ReasonImageNotAllowed, "image"},
+		{map[string]any{"namespace": "research", "name": "x2", "className": "agent", "memory": "64Gi"}, v1alpha1.ReasonResourcesNotAllowed, "resources"},
+		{map[string]any{"namespace": "research", "name": "x3", "className": "agent", "env": []any{map[string]any{"name": "BOXE_DOCKER", "value": "on"}}}, v1alpha1.ReasonEnvNotAllowed, "env"},
+		{map[string]any{"namespace": "research", "name": "x4", "className": "agent", "env": []any{map[string]any{"name": "SSL_CERT_FILE", "value": "/x"}}}, v1alpha1.ReasonEnvNotAllowed, "env"},
+		{map[string]any{"namespace": "research", "name": "x5", "className": "nope"}, v1alpha1.ReasonClassNotFound, "className"},
+	} {
+		code, body := f.call(t, "POST", "/api/sandboxes", c.req)
+		var e struct {
+			Error struct{ Message, Reason, Field string }
+		}
+		_ = json.Unmarshal(body, &e)
+		if code != http.StatusUnprocessableEntity || e.Error.Reason != c.reason || e.Error.Field != c.field || e.Error.Message == "" {
+			t.Errorf("%v: %d %s", c.req, code, body)
+		}
+		if _, err := f.dyn.Resource(sandboxcli.BoxeSandboxGVR).Namespace("research").Get(context.Background(), c.req["name"].(string), metav1.GetOptions{}); err == nil {
+			t.Errorf("%v was written", c.req)
+		}
+	}
+	if code, body := f.call(t, "POST", "/api/sandboxes", map[string]any{"namespace": "research", "name": "x6"}); code != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"field":"className"`) {
+		t.Errorf("no class: %d %s", code, body)
+	}
+	// No use grant: admission refuses, and the page is told so as such.
+	f.dyn.PrependReactor("create", "sandboxes", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(sandboxcli.BoxeSandboxGVR.GroupResource(), "x7",
+			errors.New("ValidatingAdmissionPolicy 'boxe-sandbox-class-use' with binding 'boxe-sandbox-class-use' denied request: you may not use SandboxClass agent in research"))
+	})
+	code, body = f.call(t, "POST", "/api/sandboxes", map[string]any{"namespace": "research", "name": "x7", "className": "agent"})
+	if code != http.StatusForbidden || !strings.Contains(string(body), `"reason":"Forbidden"`) || !strings.Contains(string(body), "admission refused the Sandbox") ||
+		!strings.Contains(string(body), "may not use SandboxClass agent") {
+		t.Errorf("use refused: %d %s", code, body)
+	}
+}
+
+func TestWarmPoolsHideTheEmptyPoolsOfClassMadeSandboxes(t *testing.T) {
+	rendered := object(sandboxcli.PoolGVR, "SandboxWarmPool", "research", "boxe-b-boxe-bot", map[string]any{"replicas": int64(0), "sandboxTemplateRef": map[string]any{"name": "boxe-b-boxe-bot"}})
+	rendered.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox", Name: "boxe-bot", UID: "b-boxe-bot", Controller: ptr(true)}})
+	f := newFixture(t, append(standardObjects(), rendered), nil, nil, nil)
+	code, body := f.call(t, "GET", "/api/warmpools?namespace=research", nil)
+	if code != 200 || !strings.Contains(string(body), `"name":"coding"`) || strings.Contains(string(body), "boxe-b-boxe-bot") {
+		t.Errorf("%d %s", code, body)
+	}
+}
+
+func TestSessionHasNoTemplatePermission(t *testing.T) {
+	f := newFixture(t, standardObjects(), nil, nil, nil)
+	_, body := f.call(t, "GET", "/api/session", nil)
+	if strings.Contains(string(body), "writeTemplate") || !strings.Contains(string(body), `"createSandbox"`) {
+		t.Errorf("session: %s", body)
 	}
 }

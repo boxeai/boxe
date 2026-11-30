@@ -1,0 +1,116 @@
+# SandboxClass admission and RBAC (P8.4, D113, D117,
+# docs/decisions/Q188-sandbox-api-ruling.md).
+#
+# boxe-sandbox-class-use: creating a boxe Sandbox of class x in namespace n
+# needs the verb use on sandboxclasses, resource name x, in namespace n,
+# asked of the authorizer as the requesting user with their live groups. A
+# namespaced Role and RoleBinding grant it, the way PodSecurityPolicy's use
+# worked (TestSandboxClassUse in internal/sandboxreconcile shows a RoleBinding
+# is enough); a ClusterRoleBinding grants it in every namespace. No grant, no
+# Sandbox. The spec is immutable (D111, D116), so CREATE is the only check
+# needed. Nobody is exempt; system:masters passes because RBAC allows it
+# everything.
+#
+#   kind: Role
+#   metadata: {name: use-agent, namespace: research}
+#   rules:
+#   - apiGroups: [boxe.samueltorres.github.io]
+#     resources: [sandboxclasses]
+#     resourceNames: [agent]
+#     verbs: [use]
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: boxe-sandbox-class-use}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [boxe.samueltorres.github.io], apiVersions: ["*"], operations: [CREATE], resources: [sandboxes]}
+  variables:
+  - name: class
+    expression: object.spec.?className.orValue('')
+  validations:
+  - expression: >-
+      variables.class != '' &&
+      authorizer.group('boxe.samueltorres.github.io').resource('sandboxclasses').namespace(request.namespace).name(variables.class).check('use').allowed()
+    messageExpression: >-
+      'you may not use SandboxClass ' + variables.class + ' in namespace ' + request.namespace +
+      ': a Sandbox of a class needs the verb use on sandboxclasses.boxe.samueltorres.github.io, resource name ' + variables.class +
+      ', in this namespace (D113; boxectl sandbox classes lists the classes you may use)'
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: boxe-sandbox-class-use}
+spec:
+  policyName: boxe-sandbox-class-use
+  validationActions: [Deny]
+---
+# boxe-class-label (D117): the selection label boxe.dev/class is boxe's.
+# Policies select a class's Sandboxes on it, so nobody may give it to a pod
+# that is not a Sandbox of that class. Only boxe-controller writes it, into
+# the SandboxTemplates it renders; agent-sandbox's controller copies it onto
+# the agent-sandbox Sandbox and the pod it creates from that template. Anyone
+# else adding or changing it on a SandboxTemplate, an agent-sandbox Sandbox's
+# pod template or a pod is refused. An update that leaves it as it was is
+# not checked (kubelet, garbage collector, finalizers).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: boxe-class-label}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxtemplates]}
+    - {apiGroups: [agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxes]}
+    - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
+  variables:
+  - name: isPod
+    expression: request.resource.resource == 'pods'
+  - name: label
+    expression: >-
+      variables.isPod ? object.metadata.?labels[?'boxe.dev/class'] : object.spec.?podTemplate.?metadata.?labels[?'boxe.dev/class']
+  - name: oldLabel
+    expression: >-
+      request.operation != 'UPDATE' ? optional.none() :
+      variables.isPod ? oldObject.metadata.?labels[?'boxe.dev/class'] : oldObject.spec.?podTemplate.?metadata.?labels[?'boxe.dev/class']
+  - name: writer
+    expression: >-
+      request.resource.resource == 'sandboxtemplates' ?
+        'system:serviceaccount:boxe-system:boxe-controller' :
+        'system:serviceaccount:agent-sandbox-system:agent-sandbox-controller'
+  validations:
+  - expression: >-
+      !variables.label.hasValue() ||
+      (variables.oldLabel.hasValue() && variables.oldLabel.value() == variables.label.value()) ||
+      request.userInfo.username == variables.writer
+    messageExpression: >-
+      'boxe.dev/class is the SandboxClass selection label: only ' + variables.writer + ' may set it on ' + request.resource.resource +
+      ' (D117); a policy selects a class\'s Sandboxes on it'
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: boxe-class-label}
+spec:
+  policyName: boxe-class-label
+  validationActions: [Deny]
+---
+# Any authenticated user may read the SandboxClasses, so boxectl sandbox
+# classes and create can say what a class allows before boxe-controller
+# does. DECISION(P8.4): a class holds no secret (image allowlists, sizes,
+# placement); reading one grants nothing, and use is still per class (D113).
+# Only platform admins write classes: nothing here grants a write.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: boxe-sandboxclass-reader}
+rules:
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [sandboxclasses]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: boxe-sandboxclass-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-sandboxclass-reader}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}]

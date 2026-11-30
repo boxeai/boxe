@@ -1,0 +1,20 @@
+# SandboxClass python-locked: locked down on purpose. image.allowed lists
+# one registry prefix, so a Sandbox runs the default image or one under
+# ghcr.io/acme/ and nothing else (ImageNotAllowed). With allowed left out it
+# would run the default image only. resources.max is left out, so a Sandbox
+# may ask for the default size or less, never more. Level Root adds one
+# capability (ptrace, for debuggers) to the runtime's default set.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: python-locked}
+spec:
+  runtimeClassName: kata-qemu
+  image:
+    default: python:3.13-alpine
+    allowed: [ghcr.io/acme/]
+  resources:
+    default: {cpu: 500m, memory: 512Mi}
+  security:
+    level: Root
+    addCapabilities: [SYS_PTRACE]
+  readyCommand: [python3, -c, "import sys"]

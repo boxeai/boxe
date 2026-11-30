@@ -6,8 +6,8 @@
 # all on SandboxClaims or agent-sandbox Sandboxes, and cannot create
 # templates or Events, or impersonate anyone.
 #
-# The template is an admin's: it sets the boxe.dev/ label the policies
-# select on. The EgressPolicy allows plain HTTP to the origin only; the
+# The class is an admin's: it sets the boxe.dev/ label the policies select
+# on (and boxe sets boxe.dev/class). The EgressPolicy allows plain HTTP to the origin only; the
 # IngressPolicy opens the declared port to the creator.
 apiVersion: v1
 kind: Namespace
@@ -20,9 +20,10 @@ rules:
 - apiGroups: [boxe.samueltorres.github.io]
   resources: [sandboxes]
   verbs: [get, list, watch, create, delete]
-- apiGroups: [extensions.agents.x-k8s.io]
-  resources: [sandboxtemplates, sandboxwarmpools]
-  verbs: [get, list]
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [sandboxclasses]
+  resourceNames: [sbc-e2e]
+  verbs: [use]
 - apiGroups: [""]
   resources: [pods, events]
   verbs: [get, list]
@@ -39,35 +40,15 @@ metadata: {name: sbc-user, namespace: boxe-e2e-sbcli}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sbc-user}
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: User, name: sbc-alice}]
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: sbc-tmpl, namespace: boxe-e2e-sbcli}
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: sbc-e2e}
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata:
-      labels: {boxe.dev/profile: sbc-e2e}
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      nodeSelector: {boxe.dev/sandbox-node: "true"}
-      tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
-      - {key: boxe.dev/not-enforcing, operator: Exists}
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: main
-        image: python:3.13-alpine
-        command: [sleep, infinity]
-        ports: [{containerPort: 8080}]
-        resources: {limits: {memory: 256Mi}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: sbc-tmpl, namespace: boxe-e2e-sbcli}
-spec:
-  replicas: 1
-  sandboxTemplateRef: {name: sbc-tmpl}
+  runtimeClassName: kata-qemu
+  image: {default: "python:3.13-alpine"}
+  resources: {default: {cpu: 500m, memory: 256Mi}}
+  labels: {boxe.dev/profile: sbc-e2e}
+  ports: [8080]
 ---
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy

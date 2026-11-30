@@ -1,6 +1,6 @@
 # Phase 8: boxe's resource API
 
-Outcome: platforms build on boxe's own CRDs (`Sandbox`, `EgressPolicy`, `IngressPolicy`, `CredentialProvider`, `CredentialGrant`) and never on agent-sandbox's objects ([ADR 0008](../adr/0008-boxe-owns-its-resource-api.md), D99–D104).
+Outcome: platforms build on boxe's own CRDs (`Sandbox`, `SandboxClass`, `EgressPolicy`, `IngressPolicy`, `CredentialProvider`, `CredentialGrant`, later `SandboxPool`) and never on agent-sandbox's objects ([ADR 0008](../adr/0008-boxe-owns-its-resource-api.md), D99–D104).
 
 Numbered 8 because phase 7 (the console) is being planned on another branch.
 
@@ -46,3 +46,31 @@ Done when:
 - The no-widening-field rule (ADR 0008) has a unit test over both kinds' schemas.
 - Ordinary users and team members cannot write either kind (RBAC test).
 - The credential e2e suites, examples, install docs, contracts and architecture section 6 use the CRDs; no ConfigMap registry or grant table remains.
+
+## P8.4 `SandboxClass` and the typed boxe Sandbox
+
+Ruled in [`docs/decisions/Q188-sandbox-api-ruling.md`](../decisions/Q188-sandbox-api-ruling.md) (D112–D123); decisions taken while building in [`docs/decisions/P8.4.md`](../decisions/P8.4.md), all provisional.
+
+Deliver:
+- The cluster-scoped `SandboxClass` CRD (shortName `boxclass`, category `boxe`) with the typed fields of D114 and D123 (`runtimeClassName`, `image`, `resources`, `security`, `labels`, `ports`, `env`, `disk`, `readyCommand`, `placement`), and status condition `Accepted`, written by `boxe-controller`.
+- The boxe Sandbox's spec `{className, image, command, args, env, resources}` in place of `template` (D115, D119), immutable; status gains `class {name, uid, generation}` and the reasons of D122, plus `BackendRefused`.
+- `internal/sandboxrender`: class, Sandbox and install settings in, a pod template or a typed refusal out. It fixes the node-protecting rules, renders the three security levels, matches images literally against `image.allowed`, escapes `$` so command, args and env are literal, sets no annotations, adds `boxe.dev/class` and the trust init container from the install's `sandboxInitImage` (as UID 1000).
+- The reconciler renders a `SandboxTemplate` and an empty `SandboxWarmPool`, both `boxe-<Sandbox UID>` and owned by the Sandbox, then the claim naming that pool (D120); it reads the class once (D116) and never adopts a backend object (`BackendNotOwned`). Cold start only (D121).
+- `deploy/boxe/boxe-sandbox-class.yaml`: the `use` admission policy `boxe-sandbox-class-use` (D113), the `boxe.dev/class` guard `boxe-class-label` (D117), and ClusterRole `boxe-sandboxclass-reader` bound to `system:authenticated`. `boxe-controller` gains create, get, list, watch and delete on templates and warm pools, read on classes and patch on their status, and the flags `--sandbox-runtime-classes` and `--sandbox-init-image`. `boxe-install` gains the required key `sandboxInitImage`.
+- `boxe-node` registers a privileged Sandbox pod only when the CRI runtime reports `privileged_without_host_devices = true` for its RuntimeClass's handler (open point 4), and gains get on `runtimeclasses`.
+- `images/sandbox-base`: `boxe-guest-init` and `boxe-guest-ready` skip the system trust store, `mkfs`, the mount and dockerd when not root.
+- `boxectl sandbox create <name> --class <class> [--image] [--env NAME=VALUE]... [--cpu] [--memory] [--entrypoint <cmd>] [-- args...]` and `boxectl sandbox classes`; `templates` and `--template` are removed. `boxectl lint` and `explain` skip Sandbox and SandboxClass documents in a directory.
+- `examples/classes/`, the quickstart and getting-started examples as classes with `use` grants; `examples/sandbox-base/sandbox-template.yaml` stays as the admins' escape hatch.
+
+Done when:
+- Unit tests: the no-widening rule over both kinds' schemas, each optional field with its absent meaning; the renderer per security level, per refusal reason and for `$` escaping; the reconciler for every `Claimed=False` reason, the class read once, and no adoption of a template, pool or claim it does not own; `boxe-node` and `internal/runtimecheck` fail closed on every answer but `true`.
+- Envtest: a namespaced RoleBinding satisfies the `use` check and no grant refuses the Sandbox (`TestSandboxClassUse`); only `boxe-controller` may set `boxe.dev/class` on a template and only agent-sandbox's controller on an agent-sandbox Sandbox or a pod (`TestClassLabelGuard`); the pod rendered from every example class passes `boxe-sandbox-pod`.
+- An e2e test makes one Sandbox per security level as an ordinary user with a `use` grant, and checks from inside each Guest its UID and `CapEff`, `docker run` at `Privileged` and a refused `mount` at `NonRoot`; a policy selecting `boxe.dev/class` gives egress; a Sandbox outside its class's image or size bounds gets `Claimed=False` and no backend objects; a user without the grant is refused at create.
+- TestSandboxCLI and every e2e suite that made a boxe Sandbox from a template use classes; `make gate` passes.
+- The architecture, glossary, ADR 0008, the contracts, `docs/boxectl.md`, the install, operator and user guides, the policy cookbook and the threat matrix describe classes.
+
+## P8.5 `SandboxPool`
+
+Deliver (D121): a namespaced `SandboxPool {className, replicas}`. `boxe-controller` renders the class's template and an agent-sandbox warm pool from it; a Sandbox in that namespace whose spec is exactly `{className}` claims from the pool, and any override starts cold. An unclaimed warm VM has no identity and no egress, as now. Until then, admins who need warm starts keep the hand-written template, warm pool and direct claim.
+
+Done when: to be written when the package is planned.

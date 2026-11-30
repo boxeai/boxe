@@ -116,7 +116,7 @@ func TestCreatorStampAdmission(t *testing.T) {
 		return d.Resource(sandboxbinding.ClaimGVR).Namespace(ns)
 	}
 	newBox := func(n, stamp string) *unstructured.Unstructured {
-		o := u(v1alpha1.GroupVersion.String(), "Sandbox", n, "", map[string]any{"template": "coding"})
+		o := u(v1alpha1.GroupVersion.String(), "Sandbox", n, "", map[string]any{"className": "coding"})
 		o.SetNamespace(ns)
 		if stamp != "-" {
 			o.SetAnnotations(map[string]string{AnnotationCreator: stamp})

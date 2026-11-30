@@ -63,22 +63,43 @@ Routes never see the query. For Git over smart HTTP, a read-only rule (`GET /<re
 ## sandbox
 
 ```
-boxectl sandbox create    <name> --template <template> [-n <namespace>] [--no-wait] [--timeout <duration>]
+boxectl sandbox create    <name> --class <class> [--image <ref>] [--env NAME=VALUE]... [--cpu <q>] [--memory <q>]
+                          [--entrypoint <cmd>] [-n <namespace>] [--no-wait] [--timeout <duration>] [-- args...]
 boxectl sandbox get       <name> [-n <namespace>]
 boxectl sandbox list      [-n <namespace>]
 boxectl sandbox delete    <name> [-n <namespace>] [--no-wait] [--timeout <duration>]
 boxectl sandbox shell     <name> [-n <namespace>] [-c <container>]
 boxectl sandbox exec      <name> [-n <namespace>] [-c <container>] [-i] [-t] -- <command> [args...]
-boxectl sandbox templates [-n <namespace>]
+boxectl sandbox classes   [-n <namespace>]
 ```
 
-ADR 0005, P5.5; ADR 0008, P8.1. Every command takes `--kubeconfig`, `--context` and `-n`, and acts as you, never impersonating. `create` writes a boxe Sandbox (`sandboxes.boxe.samueltorres.github.io`, addressed by explicit group, version and resource) naming a template, so its creator stamp names you; `boxe-controller` makes the SandboxClaim, and `create` waits until the Sandbox's status says it is bound and its Sandbox Certificate issued, or stops at once with the reason when `boxe-controller` made no claim (condition `Claimed` False). You need rights on boxe Sandboxes, not on SandboxClaims. `create`, `get` and `list` print the Sandbox's phase, SPIFFE ID, the Egress and Ingress Policies that select it with their `Accepted` condition, its ingress hostnames and warnings: for a boxe Sandbox, its status as `boxe-controller` wrote it, shown as not wired when it is for an older generation or its certificate has since expired. `get`, `list`, `delete`, `shell` and `exec` also take the name of a SandboxClaim written directly, and summarize it from the cluster's objects as before (D109). `delete` waits until the Sandbox and its claim are gone. `templates` lists the templates you can create from and the policies each would get. No flag sets labels or a policy: they come from the template. The trust domain and ingress domain come from ConfigMap `boxe-system/boxe-install`. `exec -i` with piped stdin loses output after the first command in a Kata Guest (docs/findings/P5.5.md); use `shell`, or pass the command as arguments. [The getting-started guide](getting-started.md) walks through them.
+ADR 0005, P5.5; ADR 0008, P8.1, P8.4. Every command takes `--kubeconfig`, `--context` and `-n`, and acts as you, never impersonating. `create`, `get`, `list` and `classes` take `-o text|json`.
 
-With kubectl, use `kubectl get box` or the full resource name `kubectl get sandboxes.boxe.samueltorres.github.io`. A bare `sandbox` or `sandboxes` also names agent-sandbox's kind, and kubectl picks one of the two (D106).
+**create** writes a boxe Sandbox (`sandboxes.boxe.samueltorres.github.io`, addressed by explicit group, version and resource) of a SandboxClass, so its creator stamp names you. You need `create` on boxe Sandboxes and the verb `use` on the class in the namespace (D113); you need no rights on SandboxClaims or templates. The class decides the Sandbox's labels, and so its policies, its ports and its security level; no flag sets them. The flags choose only what the class lets a Sandbox choose (D115):
+
+- `--image`: an image other than the class's default, which the class's `image.allowed` must allow (`ImageNotAllowed`).
+- `--env NAME=VALUE`, repeatable: a variable to add. A name the class or boxe already sets is refused (`EnvNotAllowed`): env only adds (provisional).
+- `--cpu`, `--memory`: a size other than the class's default, at most its max, or its default when it sets no max (`ResourcesNotAllowed`).
+- `-- args...`: replace the image's CMD. `--entrypoint <cmd>` replaces its ENTRYPOINT, as `docker run` does, so an image's own entrypoint (`boxe-guest-init` in the base image) keeps running unless you ask otherwise (provisional). Both are literal: no `$(VAR)` expansion.
+
+Before writing, `create` reads the class and makes the checks `boxe-controller` makes, so a missing class, a class that is not `Accepted` or a choice outside its bounds fails at once with the reason. When it cannot read the class it leaves the decision to `boxe-controller`. `boxe-controller` then renders the class into the Sandbox's backend objects and makes the SandboxClaim. `create` waits until the Sandbox's status says it is bound and its Sandbox Certificate issued, or stops at once with the reason when `boxe-controller` made no claim (condition `Claimed` False, reason as in [the operator guide](operator-guide.md)). The Sandbox starts cold, in a few seconds; class-made Sandboxes have no warm pool yet (provisional, until `SandboxPool`).
+
+```
+boxectl sandbox create my-agent --class agent -n agents
+boxectl sandbox create my-agent --class agent -n agents --image ghcr.io/acme/opencode:1.4 --env MODEL=sonnet --memory 2Gi -- serve --port 8080
+```
+
+**classes** lists the SandboxClasses you may use in the namespace: those for which the API server says you have the verb `use` (a `SelfSubjectAccessReview` per class). For each it prints the level and RuntimeClass, the default image and which others are allowed, the default and maximum size, the disk, the labels its Sandboxes get (the class's, plus `boxe.dev/class: <class>`), its ports, the env names it fixes, its `Accepted` condition, and the Egress and Ingress Policies of the namespace that would select its Sandboxes, with warnings (no Egress Policy, a class not accepted). It says so when you may not create Sandboxes in the namespace at all. When the API server cannot be asked, every class is listed with a warning.
+
+**get** and **list** print the Sandbox's phase, class, creator, SPIFFE ID, labels, the Egress and Ingress Policies that select it with their `Accepted` condition, its ingress hostnames and warnings: for a boxe Sandbox, its status as `boxe-controller` wrote it, shown as not wired when it is for an older generation or its certificate has since expired. `get`, `list`, `delete`, `shell` and `exec` also take the name of a SandboxClaim written directly, and summarize it from the cluster's objects as before, with its template and warm pool in place of a class (D109). `delete` waits until the Sandbox and its claim are gone.
+
+The trust domain and ingress domain come from ConfigMap `boxe-system/boxe-install`. `exec -i` with piped stdin loses output after the first command in a Kata Guest (docs/findings/P5.5.md); use `shell`, or pass the command as arguments. [The getting-started guide](getting-started.md) walks through them.
+
+With kubectl, use `kubectl get box` or the full resource name `kubectl get sandboxes.boxe.samueltorres.github.io`, and `kubectl get boxclass` or `kubectl get sandboxclasses.boxe.samueltorres.github.io` for classes. A bare `sandbox` or `sandboxes` also names agent-sandbox's kind, and kubectl picks one of the two (D106).
 
 ## console
 
-`boxectl console` starts a local web UI on your own kubeconfig (ADR 0007): Sandboxes, templates, Egress and Ingress Policies, credentials, and each Sandbox's decision events as they happen.
+`boxectl console` starts a local web UI on your own kubeconfig (ADR 0007): Sandboxes, the SandboxClasses you may use, Egress and Ingress Policies, credentials, and each Sandbox's decision events as they happen.
 
 ```
 boxectl console [--kubeconfig <file>] [--context <name>] [-n <namespace>]... [--address 127.0.0.1:0] [--no-browser]
@@ -86,6 +107,6 @@ boxectl console [--kubeconfig <file>] [--context <name>] [-n <namespace>]... [--
 
 It prints a link with a one-time key and opens it; the key becomes a cookie for that browser and the link stops being needed. It listens only on loopback, answers only to its own address, and acts only as you: every action is checked with a `SelfSubjectAccessReview` and shown disabled, with the reason, when your permissions refuse it. Without `-n` it shows every namespace if you may list boxe Sandboxes in all of them, else your context's namespace.
 
-What it reads and writes is what `kubectl` and `boxectl sandbox` would: it creates and deletes boxe Sandboxes, as `boxectl sandbox create` and `delete` do (P8.1), and also lists SandboxClaims written directly; it writes `SandboxTemplate`s with their `SandboxWarmPool`s, and `EgressPolicy` and `IngressPolicy` objects. Secrets are read as metadata only, never their values; Credentials shows which `boxe-secret://` URIs the policies name, whether each Secret is labelled, and, when you may read it, whether the k8s provider's grant table (`boxe-system/boxe-credprovider-k8s-grants`, D91) grants the policy's namespace the Secret's. Explanations and the editors' checks run `boxectl explain` and `boxectl lint` over the cluster's policies with your draft in place. Activity needs `get` on `pods/log` in `boxe-system`; it starts an hour back and keeps the last 20 000 decisions while the console runs.
+What it reads and writes is what `kubectl` and `boxectl sandbox` would: it creates boxe Sandboxes of a class and deletes them, as `boxectl sandbox create` and `delete` do (P8.1, P8.4), lists the classes you may use per namespace as `boxectl sandbox classes` does, and also lists SandboxClaims written directly; it writes `EgressPolicy` and `IngressPolicy` objects. It never writes a SandboxClass, a template or a warm pool: classes are admin-only (D112). Secrets are read as metadata only, never their values; Credentials shows which `boxe-secret://` URIs the policies name, whether each Secret is labelled, and, when you may read it, whether the k8s provider's grant table (`boxe-system/boxe-credprovider-k8s-grants`, D91) grants the policy's namespace the Secret's. Explanations and the editors' checks run `boxectl explain` and `boxectl lint` over the cluster's policies with your draft in place. Activity needs `get` on `pods/log` in `boxe-system`; it starts an hour back and keeps the last 20 000 decisions while the console runs.
 
 To work on the page itself, see `web/console` (`npm run dev` with `VITE_MOCK=1` runs it against sample data); `make console-ui` rebuilds the embedded copy, which must be committed.

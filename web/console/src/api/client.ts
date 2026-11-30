@@ -3,8 +3,8 @@
 // {error:{message,reason,field?}} turned into ApiError.
 
 import type {
-  CheckResult, Credentials, DecisionEvent, EgressPolicy, Explanation, Health, IngressPolicy, Overview,
-  PolicyItem, RenderResult, SandboxList, SandboxSummary, Session, TemplateItem, TemplateSpec, WarmPool,
+  CheckResult, ClassList, CreateSandbox, Credentials, DecisionEvent, EgressPolicy, Explanation, Health, IngressPolicy, Overview,
+  PolicyItem, SandboxList, SandboxSummary, Session, WarmPool,
 } from "./types";
 
 export class ApiError extends Error {
@@ -61,7 +61,7 @@ const enc = encodeURIComponent;
 const ref = (ns: string, name: string) => `${enc(ns)}/${enc(name)}`;
 
 export type SandboxQuery = {
-  namespace?: string; q?: string; state?: string; template?: string; owner?: "me" | "all";
+  namespace?: string; q?: string; state?: string; class?: string; owner?: "me" | "all";
   blocked?: boolean; sort?: string; page?: number; size?: number;
 };
 
@@ -72,8 +72,7 @@ export const api = {
 
   sandboxes: (q: SandboxQuery) => call<SandboxList>("GET", "/api/sandboxes" + qs(q)),
   sandbox: (ns: string, name: string) => call<SandboxSummary>("GET", `/api/sandboxes/${ref(ns, name)}`),
-  createSandbox: (namespace: string, name: string, template: string) =>
-    call<SandboxSummary>("POST", "/api/sandboxes", { namespace, name, template }),
+  createSandbox: (req: CreateSandbox) => call<SandboxSummary>("POST", "/api/sandboxes", req),
   deleteSandbox: (ns: string, name: string) => call<void>("DELETE", `/api/sandboxes/${ref(ns, name)}`),
   warmPools: (namespace: string) => call<WarmPool[]>("GET", "/api/warmpools" + qs({ namespace })),
 
@@ -104,11 +103,8 @@ export const api = {
     call<PolicyItem<IngressPolicy>>("PUT", `/api/ingresspolicies/${ref(object.metadata.namespace, object.metadata.name)}`, { object }),
   deleteIngress: (ns: string, name: string) => call<void>("DELETE", `/api/ingresspolicies/${ref(ns, name)}`),
 
-  templates: (namespace: string) => call<TemplateItem[]>("GET", "/api/templates" + qs({ namespace })),
-  renderTemplate: (spec: TemplateSpec) => call<RenderResult>("POST", "/api/templates/render", { spec }),
-  createTemplate: (spec: TemplateSpec) => call<TemplateItem>("POST", "/api/templates", { spec }),
-  updateTemplate: (spec: TemplateSpec) => call<TemplateItem>("PUT", `/api/templates/${ref(spec.namespace, spec.name)}`, { spec }),
-  deleteTemplate: (ns: string, name: string) => call<void>("DELETE", `/api/templates/${ref(ns, name)}`),
+  /** Read-only: SandboxClasses are written by platform admins, never by the console. */
+  classes: (namespace: string) => call<ClassList>("GET", "/api/classes" + qs({ namespace })),
 
   credentials: (namespace: string) => call<Credentials>("GET", "/api/credentials" + qs({ namespace })),
 };

@@ -7,7 +7,6 @@ import { perm, useApp } from "../lib/app";
 import { copyText, useAsync, useDebounced } from "../lib/hooks";
 import { plural } from "../lib/format";
 import { fieldWhere, ingressForm, ingressObject, PROFILE, selectorText, type FromKind, type IngressForm, type IRuleForm } from "../lib/policy";
-import { tplInfo } from "./Templates";
 
 const KINDS: [FromKind, string][] = [["creator", "Whoever created the Sandbox"], ["groups", "People in groups"], ["emails", "Specific people"], ["sandboxes", "Other Sandboxes"], ["spiffeIDs", "Services"]];
 
@@ -42,8 +41,10 @@ function Editor({ initial }: { initial: IngressForm }) {
     return () => { live = false; };
   }, [dobj]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const tpls = useAsync(() => api.templates(d.ns), [d.ns]);
-  const profiles = [...new Set((tpls.data || []).map((t) => tplInfo(t).profile).filter(Boolean))].sort();
+  // DECISION(P8.4): the profiles offered are the boxe.dev/profile labels of
+  // the classes the user may use in the namespace, which are what set them.
+  const classes = useAsync(() => api.classes(d.ns), [d.ns]);
+  const profiles = [...new Set((classes.data?.classes || []).map((c) => c.labels[PROFILE] || "").filter(Boolean))].sort();
   if (d.profile && !profiles.includes(d.profile)) profiles.unshift(d.profile);
   const invalid = check?.invalid || [], findings = check?.findings || [];
   const errs = (w: string) => invalid.filter((m) => fieldWhere(m.field) === w).map((m) => m.message);

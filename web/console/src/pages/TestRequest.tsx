@@ -1,28 +1,18 @@
 import { useEffect, useState } from "react";
 import { api, errorText } from "../api/client";
-import type { Explanation, TemplateItem } from "../api/types";
+import type { Explanation } from "../api/types";
 import { Cli, Head, Mark, Steps } from "../components/bits";
 import { prefill, useApp } from "../lib/app";
 import { explainKind, explainSteps, verdictWord, whyExplain } from "../lib/decision";
 import { useAsync, useDebounced } from "../lib/hooks";
-import { PROFILE } from "../lib/policy";
-import { tplInfo } from "./Templates";
+import { useClassesIn } from "../lib/classes";
 
 const EXAMPLES = ["POST https://api.anthropic.com/v1/messages", "DELETE https://api.github.com/repos/acme/boxe", "GET https://registry.npmjs.org/left-pad", "GET http://169.254.169.254/latest/meta-data/", "TLS pinned.example.com:443"];
-
-/** The boxe.dev/ labels a Sandbox from this template would carry. */
-function templateLabels(t: TemplateItem): Record<string, string> {
-  const pt = (t.template.spec as { podTemplate?: { metadata?: { labels?: Record<string, string> } } } | undefined)?.podTemplate;
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(pt?.metadata?.labels || {})) if (k.startsWith("boxe.dev/")) out[k] = v;
-  if (t.spec?.profile) out[PROFILE] = t.spec.profile;
-  return out;
-}
 
 const SYNTAX = /^(TLS\s+\S+|[A-Za-z]+\s+https?:\/\/\S+)$/;
 
 export function TestRequest() {
-  const { team } = useApp();
+  const { session, team } = useApp();
   const [as, setAs] = useState(prefill.testAs || "");
   const [line, setLine] = useState(prefill.testLine || "GET https://api.github.com/repos/acme/boxe/contents/README.md");
   const [x, setX] = useState<Explanation>();
@@ -30,16 +20,18 @@ export function TestRequest() {
   useEffect(() => { prefill.testAs = undefined; prefill.testLine = undefined; }, []);
 
   const sbs = useAsync(() => api.sandboxes({ namespace: team, state: "Running", owner: "all", sort: "name", size: 100 }), [team]);
-  const tpls = useAsync(() => api.templates(team), [team]);
+  const cls = useClassesIn(team ? [team] : session.namespaces);
   const running = sbs.data?.items || [];
-  const templates = tpls.data || [];
-  const choice = as || (running[0] ? `sb:${running[0].namespace}/${running[0].name}` : templates[0] ? `tp:${tplInfo(templates[0]).namespace}/${tplInfo(templates[0]).name}` : "");
+  const classes = Object.entries(cls.data?.byNs || {}).flatMap(([n, cs]) => cs.map((c) => ({ ns: n, c })));
+  const choice = as || (running[0] ? `sb:${running[0].namespace}/${running[0].name}` : classes[0] ? `cl:${classes[0].ns}/${classes[0].c.name}` : "");
   const [kind, ref] = [choice.slice(0, 3), choice.slice(3)];
   const [ns = "", name = ""] = ref.split("/");
 
   const sb = useAsync(() => (kind === "sb:" && ns ? api.sandbox(ns, name) : Promise.resolve(null)), [kind, ns, name]);
-  const tpl = kind === "tp:" ? templates.find((t) => { const i = tplInfo(t); return i.namespace === ns && i.name === name; }) : undefined;
-  const labels: Record<string, string> | undefined = kind === "sb:" ? (sb.data ? sb.data.labels || {} : undefined) : tpl ? templateLabels(tpl) : undefined;
+  const cl = kind === "cl:" ? classes.find((x) => x.ns === ns && x.c.name === name)?.c : undefined;
+  // A new Sandbox of a class carries the class's labels (boxe.dev/class
+  // included); its own boxe.dev/sandbox label selects nothing yet.
+  const labels: Record<string, string> | undefined = kind === "sb:" ? (sb.data ? sb.data.labels || {} : undefined) : cl ? cl.labels : undefined;
   const dLine = useDebounced(line.trim(), 350);
   const syntaxOK = SYNTAX.test(dLine);
   const labelText = labels ? Object.entries(labels).map(([k, v]) => `${k}=${v}`).join(",") : "";
@@ -64,8 +56,8 @@ export function TestRequest() {
                 {as.startsWith("sb:") && !running.some((s) => `sb:${s.namespace}/${s.name}` === as) && <option value={as}>{as.slice(3).split("/")[1]} ({as.slice(3).split("/")[0]})</option>}
                 {running.map((s) => <option key={s.namespace + s.name} value={`sb:${s.namespace}/${s.name}`}>{s.name} ({s.namespace})</option>)}
               </optgroup>
-              <optgroup label="A new Sandbox from a template">
-                {templates.map((t) => { const i = tplInfo(t); return <option key={i.namespace + i.name} value={`tp:${i.namespace}/${i.name}`}>{i.name} ({i.namespace})</option>; })}
+              <optgroup label="A new Sandbox of a class">
+                {classes.map(({ ns: n, c }) => <option key={n + "/" + c.name} value={`cl:${n}/${c.name}`}>{c.name} ({n})</option>)}
               </optgroup>
             </select>
             {labels && <span className="hint">In {ns}, labelled {labelText || "nothing"}.</span>}
@@ -77,7 +69,7 @@ export function TestRequest() {
             <div className="chips">{EXAMPLES.map((s) => <button type="button" className="chip" key={s} onClick={() => setLine(s)}>{s}</button>)}</div></div>
         </form></div></section>
         <section className="card" aria-live="polite"><div className="card-body" style={{ display: "grid", gap: 16 }}>
-          {!choice ? <p className="muted">There's no running Sandbox or template to test as{team ? " in " + team : ""}.</p>
+          {!choice ? <p className="muted">There's no running Sandbox or class to test as{team ? " in " + team : ""}.</p>
             : dLine && !syntaxOK ? <div className="note bad"><b>Check the request</b><span>Write a method and a URL, for example GET https://api.github.com/repos/acme/boxe, or TLS host:port.</span></div>
             : err ? <div className="note bad"><b>Check the request</b><span>{err}</span></div>
             : !x || !k ? <p className="muted" role="status">Deciding…</p>

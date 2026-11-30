@@ -1,7 +1,8 @@
 // Sample install for the dev mock (VITE_MOCK=1 only; never in a production
-// build). Names, policies and templates follow the approved design.
+// build). Names and policies follow the approved design; the classes are
+// P8.4's examples (agent, docker, a locked one, and one not accepted).
 
-import type { CallerSelector, DecisionEvent, Effects, EgressPolicy, EgressRule, IngressPolicy, PolicyStatus, Route, SandboxState, TemplateSpec } from "../api/types";
+import type { CallerSelector, DecisionEvent, Effects, EgressPolicy, EgressRule, IngressPolicy, PolicyStatus, Route, SandboxClass, SandboxState } from "../api/types";
 
 export const MOCK_MARKER = "boxe-mock-sample-install";
 export const TRUST = "acme.dev";
@@ -75,19 +76,31 @@ export const INGRESS: IngressPolicy[] = [
   ingress("data", "notebooks", "notebook", [{ ports: [8888], from: [{ creator: {} }] }, { ports: [8888], from: [{ spiffeIDs: [`spiffe://${TRUST}/ns/data/sa/scheduler`] }] }]),
 ];
 
-const spec = (ns: string, name: string, profile: string, memory: string, cpu: string, ports: number[], description: string, warmPool: number, extra: Partial<TemplateSpec> = {}): TemplateSpec => ({
-  namespace: ns, name, description, profile, image: "boxe/sandbox-base:dev", memory, cpu, ports, docker: true, env: [], readiness: ["boxe-guest-ready"], warmPool, ...extra,
+/** A SandboxClass as the mock holds it: the cluster-wide part, and the Teams granted use (D113). */
+export type MockClass = Omit<SandboxClass, "egressPolicies" | "ingressPolicies" | "warnings"> & { useIn: string[] };
+
+const cls = (c: Partial<MockClass> & Pick<MockClass, "name" | "image" | "cpu" | "memory" | "useIn">): MockClass => ({
+  runtimeClassName: "kata-qemu", level: "NonRoot", addCapabilities: [], allowedImages: ["*"], maxCPU: c.cpu, maxMemory: c.memory,
+  ports: [], env: [], accepted: "True", ...c, labels: { ...(c.labels || {}), "boxe.dev/class": c.name },
 });
-export const TEMPLATES: TemplateSpec[] = [
-  spec("research", "coding-agent", "coding", "4Gi", "2", [8080], "A coding agent with Docker, the model API, read-only GitHub and package indexes.", 8, { env: [{ name: "ANTHROPIC_API_KEY", value: "placeholder" }] }),
-  spec("research", "web-research", "research-web", "2Gi", "1", [8080], "Reads the open reference web and calls the model API. No code hosts.", 4),
-  spec("platform", "docs-writer", "docs", "2Gi", "1", [3000], "Drafts release notes from GitHub releases and pull requests.", 2),
-  spec("platform", "aws-readonly", "aws", "2Gi", "1", [], "Reads Terraform state in S3 as the platform-sandbox role.", 4, { aws: { region: "eu-west-1" } }),
-  spec("ci", "ci-runner", "ci-runner", "8Gi", "4", [], "Clones over smart HTTP and builds Go modules.", 24),
-  spec("data", "notebook", "notebook", "8Gi", "4", [8888], "A Jupyter notebook that reads the data lake through S3.", 6, { aws: { region: "eu-west-1" } }),
+export const CLASSES: MockClass[] = [
+  cls({ name: "agent", image: "boxe/sandbox-base:dev", cpu: "1", memory: "1Gi", maxCPU: "4", maxMemory: "8Gi", labels: { "boxe.dev/profile": "coding" },
+    ports: [8080], env: ["BOXE_DOCKER"], useIn: ["research", "platform", "data"] }),
+  cls({ name: "docker", image: "boxe/sandbox-base:dev", cpu: "2", memory: "2Gi", maxCPU: "8", maxMemory: "16Gi", level: "Privileged",
+    disk: "20Gi at /var/lib/boxe/docker-store", labels: { "boxe.dev/profile": "ci-runner" }, env: ["BOXE_DOCKER"], useIn: ["research", "ci"] }),
+  cls({ name: "locked", image: "ghcr.io/acme/notebook:2026.11", allowedImages: [], cpu: "4", memory: "8Gi", labels: { "boxe.dev/profile": "notebook" },
+    ports: [8888], useIn: ["data"] }),
+  cls({ name: "net-lab", image: "boxe/sandbox-base:dev", allowedImages: ["ghcr.io/acme/", "docker.io/library/alpine"], cpu: "1", memory: "1Gi",
+    level: "Root", addCapabilities: ["NET_ADMIN", "NET_RAW"], accepted: "False",
+    acceptedMessage: "runtimeClassName kata-fc is not one of the install's sandboxRuntimeClasses (kata-qemu)", runtimeClassName: "kata-fc", useIn: ["research"] }),
 ];
-/** One template the console didn't write: its spec reads back as null. */
-export const FOREIGN_TEMPLATE = { ns: "ci", name: "legacy-runner", profile: "ci-runner" };
+
+/** Hand-written templates, for claims an admin writes directly (D100), each with a warm pool. */
+export const TEMPLATES: { namespace: string; name: string; profile: string; ports: number[]; warmPool: number }[] = [
+  { namespace: "research", name: "web-research", profile: "research-web", ports: [8080], warmPool: 4 },
+  { namespace: "platform", name: "docs-writer", profile: "docs", ports: [3000], warmPool: 2 },
+  { namespace: "platform", name: "aws-readonly", profile: "aws", ports: [], warmPool: 4 },
+];
 
 export const SECRETS: { namespace: string; name: string; exists: boolean; enabled: boolean }[] = [
   { namespace: "research", name: "anthropic", exists: true, enabled: true },
@@ -103,8 +116,10 @@ export const SECRETS: { namespace: string; name: string; exists: boolean; enable
 export const GRANTS: Record<string, string[]> = { research: ["research", "shared-keys"], platform: ["platform"], data: ["data"] };
 
 export type MockSandbox = {
-  namespace: string; name: string; template: string; profile: string; state: SandboxState; detail?: string; creator: string;
+  /** A boxe Sandbox's class, or a direct claim's template. */
+  namespace: string; name: string; class?: string; template?: string; profile: string; state: SandboxState; detail?: string; creator: string;
   createdAt: string; requests: number; blocked: number; node: string; pod: string; podUID: string; sandboxName: string; readyAt?: number; ports: number[];
+  uid: string; image?: string;
 };
 
 const USERS = ["maria.lopes", "jon.park", "ade.okafor", "li.wei", "sam.reyes", "noor.haddad", "tomas.berg", "priya.nair"];
@@ -113,22 +128,24 @@ const WORDS = ["triage", "refactor", "docs", "flaky", "perf", "search", "eval", 
 function makeSandboxes(): MockSandbox[] {
   const out: MockSandbox[] = [];
   const taken = new Set<string>();
-  const add = (ns: string, tname: string, name: string, creator: string, ageMin: number, state: SandboxState, req: number, blocked: number, detail?: string) => {
+  const add = (ns: string, kind: string, name: string, creator: string, ageMin: number, state: SandboxState, req: number, blocked: number, detail?: string) => {
     if (taken.has(ns + "/" + name)) return;
     taken.add(ns + "/" + name);
-    const t = TEMPLATES.find((x) => x.namespace === ns && x.name === tname)!;
-    out.push({ namespace: ns, name, template: tname, profile: t.profile, state, detail, creator, createdAt: new Date(Date.now() - ageMin * 60000).toISOString(), requests: req, blocked,
-      node: "sbx-" + (1 + ((R() * 3) | 0)), pod: tname + "-" + r5(), podUID: uuid(), sandboxName: tname + "-" + r5(), ports: t.ports.slice() });
+    const c = CLASSES.find((x) => x.name === kind);
+    const t = TEMPLATES.find((x) => x.namespace === ns && x.name === kind);
+    const profile = c ? c.labels["boxe.dev/profile"] || "" : t!.profile;
+    out.push({ namespace: ns, name, ...(c ? { class: kind } : { template: kind }), profile, state, detail, creator, createdAt: new Date(Date.now() - ageMin * 60000).toISOString(), requests: req, blocked,
+      node: "sbx-" + (1 + ((R() * 3) | 0)), pod: kind + "-" + r5(), podUID: uuid(), sandboxName: kind + "-" + r5(), ports: (c ? c.ports : t!.ports).slice(), uid: uuid() });
   };
-  add("research", "coding-agent", "review-bot", ME, 134, "Running", 212, 4);
-  add("research", "coding-agent", "coding-agent-3", "jon.park", 38, "Running", 96, 2);
+  add("research", "agent", "review-bot", ME, 134, "Running", 212, 4);
+  add("research", "agent", "coding-agent-3", "jon.park", 38, "Running", 96, 2);
   add("research", "web-research", "lit-search", ME, 302, "Running", 140, 6);
   add("platform", "docs-writer", "release-notes", "ade.okafor", 63, "Running", 88, 88);
   add("platform", "aws-readonly", "infra-drift", "ade.okafor", 8, "Running", 40, 6);
-  add("ci", "ci-runner", "pr-4127-tests", "system:serviceaccount:ci:dispatcher", 3, "Running", 30, 9);
-  add("ci", "ci-runner", "pr-4130-tests", "system:serviceaccount:ci:dispatcher", 0.3, "Starting", 0, 0, "waiting for the certificate");
-  add("data", "notebook", "maria-eval-12", ME, 900, "Problem", 0, 0, "two pods claim this Sandbox (binding Ambiguous)");
-  const plan: [string, string, number][] = [["ci", "ci-runner", 18], ["research", "coding-agent", 14], ["research", "web-research", 5], ["platform", "docs-writer", 3], ["platform", "aws-readonly", 4], ["data", "notebook", 8]];
+  add("ci", "docker", "pr-4127-tests", "system:serviceaccount:ci:dispatcher", 3, "Running", 30, 9);
+  add("ci", "docker", "pr-4130-tests", "system:serviceaccount:ci:dispatcher", 0.3, "Starting", 0, 0, "waiting for the certificate");
+  add("data", "locked", "maria-eval-12", ME, 900, "Problem", 0, 0, "ImageNotAllowed: image python:3 is not allowed by SandboxClass locked, which allows only its default image ghcr.io/acme/notebook:2026.11");
+  const plan: [string, string, number][] = [["ci", "docker", 18], ["research", "agent", 14], ["research", "web-research", 5], ["platform", "docs-writer", 3], ["platform", "aws-readonly", 4], ["data", "locked", 8], ["platform", "agent", 2]];
   for (const [ns, t, n] of plan) {
     for (let i = 0; i < n; i++) {
       const creator = ns === "ci" ? "system:serviceaccount:ci:dispatcher" : R() < 0.2 ? ME : USERS[(R() * USERS.length) | 0]!;

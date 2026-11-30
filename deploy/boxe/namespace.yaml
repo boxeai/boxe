@@ -4,8 +4,8 @@ metadata: {name: boxe-system}
 ---
 # The install's published settings (P5.6, internal/installsettings): the one
 # source of truth for the trust domain, the ingress domain, the ingress
-# audience, the Sandbox RuntimeClasses (P5.10) and the Credential Provider
-# registry (P5.9, D90). Every boxe component that takes one of them reads it here, as an
+# audience, the Sandbox RuntimeClasses (P5.10), the Credential Provider
+# registry (P5.9, D90) and the Sandbox trust init image (P8.4). Every boxe component that takes one of them reads it here, as an
 # environment variable from this ConfigMap expanded into its flag
 # ($(BOXE_TRUST_DOMAIN) and so on), so no component can disagree with it or
 # with another; a missing ConfigMap or key keeps the pods from starting.
@@ -32,6 +32,11 @@ data:
   ingressDomain: sandboxes.internal
   ingressAudience: boxe-ingress
   sandboxRuntimeClasses: kata-qemu
+  # The image of the trust init container boxe-controller renders into
+  # every Sandbox pod made from a SandboxClass (P8.4): it concatenates the
+  # projected trust bundles into /etc/boxe/trust as UID 1000. Any image with
+  # sh, cat and cp; boxe's own base image by default.
+  sandboxInitImage: boxe/sandbox-base:dev
   # The Credential Provider registry (D90): the host of a credential URI
   # (boxe-secret://<name>/<path>) picks the provider registered under that
   # name. boxe-egress dials its address over mTLS, accepts the server only

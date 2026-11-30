@@ -1,11 +1,12 @@
-# The quickstart's EgressPolicy: GET and HEAD to example.com, intercepted,
+# The quickstart's EgressPolicy, for every Sandbox of class quickstart: GET
+# and HEAD to example.com, intercepted,
 # and www.example.org passed through. Tests: egress-policy.tests.yaml.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: quickstart, namespace: quickstart}
 spec:
   sandboxSelector:
-    matchLabels: {boxe.dev/profile: quickstart}
+    matchLabels: {boxe.dev/class: quickstart}
   rules:
   - https:
       hosts: [example.com]

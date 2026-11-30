@@ -42,7 +42,11 @@ func writeSummary(w io.Writer, s Summary) {
 	if s.Phase != "" {
 		fmt.Fprintf(tw, "Phase:\t%s\n", s.Phase)
 	}
-	fmt.Fprintf(tw, "Template:\t%s (warm pool %s)\n", orDash(s.Template), orDash(s.WarmPool))
+	if s.Kind == KindBoxeSandbox {
+		fmt.Fprintf(tw, "Class:\t%s\n", orDash(s.Class))
+	} else {
+		fmt.Fprintf(tw, "Template:\t%s (warm pool %s)\n", orDash(s.Template), orDash(s.WarmPool))
+	}
 	fmt.Fprintf(tw, "Creator:\t%s\n", orDash(s.Creator))
 	if s.Bound {
 		fmt.Fprintf(tw, "State:\tbound: Sandbox %s, pod %s on %s (%s)\n", s.Sandbox, s.Pod, orDash(s.Node), orDash(s.PodPhase))
@@ -130,7 +134,7 @@ func printList(w io.Writer, ns string, ss []Summary) {
 		return
 	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tTEMPLATE\tSTATE\tCERTIFICATE\tEGRESS\tINGRESS\tWARNINGS")
+	fmt.Fprintln(tw, "NAME\tCLASS\tSTATE\tCERTIFICATE\tEGRESS\tINGRESS\tWARNINGS")
 	for _, s := range ss {
 		cert := "unknown"
 		switch {
@@ -145,7 +149,11 @@ func printList(w io.Writer, ns string, ss []Summary) {
 		if s.Bound {
 			state = "Bound"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\n", s.Name, orDash(s.Template), state, cert,
+		from := s.Class
+		if s.Kind != KindBoxeSandbox {
+			from = "template " + orDash(s.Template)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\n", s.Name, orDash(from), state, cert,
 			policyNames(s.EgressPolicies), policyNames(s.IngressPolicies), len(s.Warnings))
 	}
 	_ = tw.Flush()
@@ -157,35 +165,4 @@ func policyNames(ps []PolicyStatus) string {
 		n = append(n, p.Name)
 	}
 	return orDash(strings.Join(n, ","))
-}
-
-func printTemplates(w io.Writer, t Templates) {
-	if t.CanCreate != nil && !*t.CanCreate {
-		fmt.Fprintf(w, "You may not create Sandboxes (sandboxes.boxe.samueltorres.github.io) in namespace %s.\n\n", t.Namespace)
-	}
-	if len(t.Templates) == 0 {
-		fmt.Fprintf(w, "No claimable SandboxTemplates in namespace %s.\n", t.Namespace)
-		writeWarnings(w, t.Warnings)
-		return
-	}
-	for i, ts := range t.Templates {
-		if i > 0 {
-			fmt.Fprintln(w)
-		}
-		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-		fmt.Fprintf(tw, "Template:\t%s (warm pool %s)\n", ts.Name, strings.Join(ts.WarmPools, ", "))
-		fmt.Fprintf(tw, "Labels:\t%s\n", labelsText(ts.Labels))
-		var ports []string
-		for _, p := range ts.Ports {
-			ports = append(ports, fmt.Sprint(p))
-		}
-		fmt.Fprintf(tw, "Ports:\t%s\n", orDash(strings.Join(ports, ",")))
-		_ = tw.Flush()
-		fmt.Fprintln(w, "Egress Policies:")
-		writePolicies(w, ts.EgressPolicies, true)
-		fmt.Fprintln(w, "Ingress Policies:")
-		writePolicies(w, ts.IngressPolicies, false)
-		writeWarnings(w, ts.Warnings)
-	}
-	writeWarnings(w, t.Warnings)
 }

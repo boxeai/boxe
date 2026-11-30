@@ -45,24 +45,6 @@ func ClaimSummary(ctx context.Context, c *Clients, ns, name, trustDomain, ingres
 	return Summarize(o, site{TrustDomain: trustDomain, IngressDomain: ingressDomain}, now), nil
 }
 
-// ResolvePool finds the SandboxWarmPool a claim for template names (see
-// resolvePool). boxe-controller resolves a boxe Sandbox's template the same
-// way boxectl does.
-func ResolvePool(ctx context.Context, c *Clients, ns, template string) (string, error) {
-	return resolvePool(ctx, c, ns, template)
-}
-
-// IsTemplateMissing reports whether ResolvePool's error says the template
-// does not exist.
-func IsTemplateMissing(err error) bool {
-	_, ok := err.(errTemplateMissing)
-	return ok
-}
-
-type errTemplateMissing struct{ msg string }
-
-func (e errTemplateMissing) Error() string { return e.msg }
-
 // StatusFromSummary is the boxe Sandbox status boxe-controller writes for a
 // claim's summary. Phase and conditions are the reconciler's.
 func StatusFromSummary(s Summary) v1alpha1.SandboxStatus {
@@ -110,7 +92,7 @@ func StatusFromSummary(s Summary) v1alpha1.SandboxStatus {
 func SummaryOfSandbox(sb *v1alpha1.Sandbox, now time.Time) Summary {
 	st := sb.Status
 	s := Summary{
-		Kind: KindBoxeSandbox, Name: sb.Name, Namespace: sb.Namespace, Template: sb.Spec.Template, WarmPool: st.WarmPool,
+		Kind: KindBoxeSandbox, Name: sb.Name, Namespace: sb.Namespace, Class: sb.Spec.ClassName, WarmPool: st.WarmPool,
 		Creator: st.Creator, State: st.Binding, Sandbox: st.AgentSandbox, Pod: st.Pod, PodUID: st.PodUID, Node: st.Node,
 		PodPhase: st.PodPhase, SPIFFEID: st.SPIFFEID, Labels: map[string]string{}, Phase: string(st.Phase),
 		Conditions: st.Conditions, EgressPolicies: []PolicyStatus{}, IngressPolicies: []PolicyStatus{},

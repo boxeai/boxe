@@ -3,14 +3,22 @@
 // P7.1 end-to-end: boxectl console on kind, driven through its API only,
 // as the page drives it. Objects in test/e2e/console/objects.yaml;
 // namespace boxe-e2e-console, deleted afterwards (BOXE_E2E_KEEP=1 keeps
-// it). It runs as the kubeconfig's admin user, who may read the boxe
-// components' logs, so activity is available.
+// it); the SandboxClass con-e2e is cluster-scoped and deleted by the test.
+// It runs as the kubeconfig's admin user, who may read the boxe
+// components' logs, so activity is available; a Role and RoleBinding grant
+// that user the use of the class in the namespace (D113), as a Team's
+// would. Listing classes needs get and list on sandboxclasses, which the
+// shipped ClusterRole boxe-sandboxclass-reader gives every authenticated
+// user (deploy/boxe/boxe-sandbox-class.yaml).
 //
 // It shows the P7.1 "Done when" line that needs a cluster:
 //
-//   - a Sandbox created through the console from a template is a boxe
-//     Sandbox (P8.1, as boxectl sandbox create writes) and becomes bound
-//     with its certificate issued;
+//   - the console lists the SandboxClass the user may use in the namespace
+//     (P8.4);
+//
+//   - a Sandbox created through the console from that class is a boxe
+//     Sandbox (P8.1, as boxectl sandbox create writes) naming the class,
+//     and becomes bound with its certificate issued;
 //
 //   - an EgressPolicy applied through the console allows GET /allowed on
 //     the origin and not GET /blocked;
@@ -50,7 +58,7 @@ import (
 const (
 	conCtx    = "kind-boxe"
 	conNS     = "boxe-e2e-console"
-	conTmpl   = "con-tmpl"
+	conClass  = "con-e2e"
 	conClaim  = "con-a"
 	conOrigin = "con-origin.boxe-e2e-console.svc.cluster.local"
 )
@@ -106,7 +114,9 @@ func startConsole(t *testing.T) *conClient {
 		t.Fatalf("building boxectl: %v\n%s", err, out)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, bin, "console", "--context", conCtx, "--no-browser")
+	// -n: a Team namespace holding only a class's use grant has no
+	// namespaced boxe object yet, so "every namespace" would not show it.
+	cmd := exec.CommandContext(ctx, bin, "console", "--context", conCtx, "-n", conNS, "--no-browser")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -183,9 +193,12 @@ func TestConsole(t *testing.T) {
 			return
 		}
 		_, _ = sbcRun("", "kubectl", "--context", conCtx, "delete", "namespace", conNS, "--ignore-not-found", "--wait=false")
+		// Cluster-scoped: the namespace's deletion does not take it.
+		_, _ = sbcRun("", "kubectl", "--context", conCtx, "delete", "sandboxclasses.boxe.samueltorres.github.io", conClass, "--ignore-not-found", "--wait=false")
 	})
 	sbcAdmin(t, "", "apply", "-f", "test/e2e/console/objects.yaml")
 	sbcAdmin(t, "", "-n", conNS, "wait", "--for=condition=Ready", "pod/con-origin", "--timeout=3m")
+	sbcAdmin(t, "", "wait", "--for=condition=Accepted", "sandboxclasses.boxe.samueltorres.github.io/"+conClass, "--timeout=2m")
 	_, _ = sbcRun("", "kubectl", "--context", conCtx, "-n", conNS, "delete", "egresspolicy", "con", "--ignore-not-found")
 
 	c := startConsole(t)
@@ -200,14 +213,42 @@ func TestConsole(t *testing.T) {
 	if sess.User.Username == "" || !sess.Can[conNS]["createSandbox"].Allowed {
 		t.Fatalf("session: %+v", sess)
 	}
+	if _, ok := sess.Can[conNS]["writeTemplate"]; ok {
+		t.Errorf("the session still offers writeTemplate: %+v", sess.Can[conNS])
+	}
+
+	// The use grant, to the user the console runs as.
+	rb := sbcAdmin(t, "", "-n", conNS, "create", "rolebinding", "con-e2e-use", "--role=con-e2e-use", "--user="+sess.User.Username, "--dry-run=client", "-o", "yaml")
+	sbcAdmin(t, rb, "apply", "-f", "-")
+
+	// The console lists the class for the namespace, read-only.
+	var classes struct {
+		Classes []struct {
+			Name     string            `json:"name"`
+			Labels   map[string]string `json:"labels"`
+			Accepted string            `json:"accepted"`
+		} `json:"classes"`
+	}
+	_ = json.Unmarshal(c.must("GET", "/api/classes?namespace="+conNS, nil, 200), &classes)
+	listed := false
+	for _, cl := range classes.Classes {
+		if cl.Name == conClass {
+			listed = cl.Labels["boxe.dev/profile"] == "con-e2e" && cl.Labels["boxe.dev/class"] == conClass && cl.Accepted == "True"
+		}
+	}
+	if !listed {
+		t.Fatalf("GET /api/classes does not list %s, accepted and labelled: %+v", conClass, classes)
+	}
 
 	// The policy, through the console: GET /allowed only.
 	c.must("POST", "/api/egresspolicies", map[string]any{"object": conPolicy("/allowed")}, 201)
 
 	// The Sandbox, through the console, until bound with its certificate.
-	c.must("POST", "/api/sandboxes", map[string]any{"namespace": conNS, "name": conClaim, "template": conTmpl}, 201)
+	// The python image's CMD exits at once, so the Sandbox sleeps instead.
+	c.must("POST", "/api/sandboxes", map[string]any{"namespace": conNS, "name": conClaim, "className": conClass, "args": []string{"sleep", "infinity"}}, 201)
 	var sb struct {
 		Kind        string `json:"kind"`
+		Class       string `json:"class"`
 		Bound       bool   `json:"bound"`
 		Pod         string `json:"pod"`
 		Certificate struct {
@@ -223,8 +264,11 @@ func TestConsole(t *testing.T) {
 		_ = json.Unmarshal(out, &sb)
 		return sb.Bound && sb.Certificate.Issued
 	})
-	if sb.Kind != "Sandbox" {
-		t.Errorf("the console created a %q, want a boxe Sandbox", sb.Kind)
+	if sb.Kind != "Sandbox" || sb.Class != conClass {
+		t.Errorf("the console created a %q of class %q, want a boxe Sandbox of %s", sb.Kind, sb.Class, conClass)
+	}
+	if out := sbcAdmin(t, "", "-n", conNS, "get", "sandboxes.boxe.samueltorres.github.io/"+conClaim, "-o", "jsonpath={.spec}"); !strings.Contains(out, `"className":"`+conClass+`"`) || strings.Contains(out, "template") {
+		t.Errorf("the boxe Sandbox's spec: %s", out)
 	}
 	if len(sb.EgressPolicies) != 1 || sb.EgressPolicies[0].Name != "con" || sb.EgressPolicies[0].Accepted != "True" {
 		t.Errorf("selecting policies: %+v", sb.EgressPolicies)

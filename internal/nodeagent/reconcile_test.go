@@ -269,6 +269,44 @@ func TestRuntimeClassNotAllowed(t *testing.T) {
 	}
 }
 
+// TestPrivilegedNeedsSafeRuntime (P8.4, D123): a privileged Sandbox pod is
+// registered only when the runtime check says its handler sets
+// privileged_without_host_devices; with no check configured, or a check
+// that errs or says no, it is not, and the refusal is logged once.
+func TestPrivilegedNeedsSafeRuntime(t *testing.T) {
+	priv := func(p *corev1.Pod) {
+		p.Spec.Containers = []corev1.Container{{Name: "main", SecurityContext: &corev1.SecurityContext{Privileged: ptr.To(true)}}}
+	}
+	for _, tc := range []struct {
+		desc  string
+		check func(context.Context, string) (bool, error)
+		want  string
+	}{
+		{"no check", nil, "vethvm=vm@10.244.1.10:20000/20001"},
+		{"check says no", func(context.Context, string) (bool, error) {
+			return false, errors.New("privileged_without_host_devices = false")
+		}, "vethvm=vm@10.244.1.10:20000/20001"},
+		{"check says yes", func(_ context.Context, rc string) (bool, error) { return rc == "kata-qemu", nil }, "vethpriv=priv@10.244.1.11:20002/20003 vethvm=vm@10.244.1.10:20000/20001"},
+	} {
+		w := newWorld()
+		w.sandbox("team", "vm", "vm", "10.244.1.10", "vethvm", 10)
+		priv(w.sandbox("team", "priv", "priv", "10.244.1.11", "vethpriv", 11))
+		g := newRig(w, &fakeTable{})
+		g.PrivilegedSafe = tc.check
+		var logs strings.Builder
+		g.Log = slog.New(slog.NewTextHandler(&logs, nil))
+		mustReconcile(t, g)
+		mustReconcile(t, g)
+		if got := sandboxesOf(g.table.state()); got != tc.want {
+			t.Errorf("%s: sandboxes %s, want %s", tc.desc, got, tc.want)
+		}
+		n := strings.Count(logs.String(), "reason="+ReasonPrivilegedHostDevices)
+		if (tc.check == nil || tc.desc == "check says no") != (n == 1) || n > 1 {
+			t.Errorf("%s: refusal logged %d times:\n%s", tc.desc, n, logs.String())
+		}
+	}
+}
+
 func TestPendingResolution(t *testing.T) {
 	w := newWorld()
 	p := w.sandbox("team", "a", "a", "10.244.1.10", "", 0)

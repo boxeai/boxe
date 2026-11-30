@@ -169,6 +169,7 @@ func TestIngressPolicyStatus(t *testing.T) {
 			return
 		}
 		_, _ = ipsRun("", "kubectl", "--context", ipsCtx, "delete", "namespace", ipsNS, "--ignore-not-found", "--wait=false")
+		_, _ = ipsRun("", "kubectl", "--context", ipsCtx, "delete", "sandboxclasses.boxe.samueltorres.github.io", "ips-e2e", "--ignore-not-found")
 	})
 
 	// The controller writes both conditions, with the gateway's verdict.
@@ -216,7 +217,7 @@ func TestIngressPolicyStatus(t *testing.T) {
 		t.Logf("boxectl %s: exit %d\n%s%s", strings.Join(args, " "), code, out.String(), errOut.String())
 		return code, out.String(), errOut.String()
 	}
-	if code, _, _ := boxectl("sandbox", "create", ipsClaim, "--template", "ips-tmpl", "--no-wait"); code != 0 {
+	if code, _, _ := boxectl("sandbox", "create", ipsClaim, "--class", "ips-e2e", "--no-wait"); code != 0 {
 		t.Fatalf("create: exit %d", code)
 	}
 
