@@ -6,5 +6,13 @@ __pycache__/
 *.pyc
 
 # Binaries built at the repo root by `go build ./cmd/...`
+/boxe-certminter
 /boxe-controller
+/boxe-credprovider-aws
+/boxe-credprovider-k8s
+/boxe-extproc
 /boxe-identity
+/boxe-ingress-extproc
+/boxe-node
+/boxe-podcert
+/boxectl
