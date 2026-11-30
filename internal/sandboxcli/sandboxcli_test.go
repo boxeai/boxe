@@ -52,19 +52,20 @@ func prefixOf(format string) string {
 }
 
 // TestCreateFlagSet: create has no flag that sets labels, annotations,
-// ports, security, a policy or a pod template: exactly these flags, each a
-// field of the boxe Sandbox's spec (D115) or a client setting.
+// security, a policy or a pod template: exactly these flags, each a field
+// of the boxe Sandbox's spec (D115; --port is spec.ports, Q216) or a client
+// setting.
 func TestCreateFlagSet(t *testing.T) {
 	f, _ := createFlags(Env{Stderr: os.Stderr})
 	var got []string
 	f.fs.VisitAll(func(fl *flag.Flag) { got = append(got, fl.Name) })
 	slices.Sort(got)
-	want := []string{"class", "context", "cpu", "entrypoint", "env", "image", "ingress-domain", "kubeconfig", "memory", "n", "namespace", "no-wait", "o", "output", "timeout"}
+	want := []string{"class", "context", "cpu", "entrypoint", "env", "image", "ingress-domain", "kubeconfig", "memory", "n", "namespace", "no-wait", "o", "output", "port", "timeout"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("create flags %v, want exactly %v", got, want)
 	}
 	for _, name := range got {
-		for _, bad := range []string{"label", "annot", "polic", "selector", "port", "secur", "privil", "pod", "metadata", "set", "template"} {
+		for _, bad := range []string{"label", "annot", "polic", "selector", "secur", "privil", "pod", "metadata", "set", "template"} {
 			if strings.Contains(name, bad) {
 				t.Errorf("flag %q looks like it sets %s", name, bad)
 			}
@@ -77,7 +78,9 @@ func TestCreateFlagSet(t *testing.T) {
 		{"create", "x", "--class", "coding", "-l", "boxe.dev/profile=admin"},
 		{"create", "x", "--class", "coding", "--labels", "boxe.dev/profile=admin"},
 		{"create", "x", "--class", "coding", "--policy", "admin"},
-		{"create", "x", "--class", "coding", "--port", "22"},
+		{"create", "x", "--class", "coding", "--port", "0"},
+		{"create", "x", "--class", "coding", "--port", "65536"},
+		{"create", "x", "--class", "coding", "--port", "http"},
 		{"create", "x", "--template", "coding"},
 		{"create", "x", "--class", "coding", "--env", "NOEQUALS"},
 	} {
@@ -156,12 +159,12 @@ func TestCreateWritesTheChoices(t *testing.T) {
 	st := readyStatus(t)
 	fakeController(w, &st, &created)
 	code, out, errOut := w.run("", "create", "y", "--class", "coding", "--image", "ghcr.io/acme/agent:1", "--env", "MODEL=sonnet",
-		"--env", "EMPTY=", "--memory", "512Mi", "--cpu", "500m", "--entrypoint", "/bin/sh", "--", "-c", "sleep infinity")
+		"--env", "EMPTY=", "--memory", "512Mi", "--cpu", "500m", "--port", "8080", "--port", "22", "--entrypoint", "/bin/sh", "--", "-c", "sleep infinity")
 	if code != ExitOK {
 		t.Fatalf("exit %d\n%s%s", code, out, errOut)
 	}
 	got, _ := json.Marshal(created.Object["spec"])
-	want := `{"args":["-c","sleep infinity"],"className":"coding","command":["/bin/sh"],"env":[{"name":"MODEL","value":"sonnet"},{"name":"EMPTY"}],"image":"ghcr.io/acme/agent:1","resources":{"cpu":"500m","memory":"512Mi"}}`
+	want := `{"args":["-c","sleep infinity"],"className":"coding","command":["/bin/sh"],"env":[{"name":"MODEL","value":"sonnet"},{"name":"EMPTY"}],"image":"ghcr.io/acme/agent:1","ports":[8080,22],"resources":{"cpu":"500m","memory":"512Mi"}}`
 	if string(got) != want {
 		t.Fatalf("spec %s\nwant %s", got, want)
 	}
@@ -599,7 +602,7 @@ func TestClassesListsUsableClassesAndTheirPolicies(t *testing.T) {
 		t.Errorf("asked %v", asked)
 	}
 	bare, cod := got.Classes[0], got.Classes[1]
-	if len(bare.EgressPolicies) != 0 || !slices.Contains(bare.Warnings, warnNoEgress) || !slices.Contains(bare.Warnings, warnNoIngress) {
+	if len(bare.EgressPolicies) != 0 || !slices.Contains(bare.Warnings, warnNoEgress) || slices.Contains(bare.Warnings, warnNoIngress) || bare.RunAsUser != 1000 || bare.RunAsGroup != 1000 {
 		t.Errorf("bare %+v", bare)
 	}
 	if len(cod.EgressPolicies) != 1 || cod.EgressPolicies[0].Name != "coding" || len(cod.IngressPolicies) != 1 || len(cod.Warnings) != 0 ||

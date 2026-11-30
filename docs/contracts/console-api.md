@@ -100,7 +100,8 @@ There is a row per boxe Sandbox (`sandboxes.boxe.samueltorres.github.io`, P8.1) 
   ```ts
   type CreateSandbox = { namespace: string; name: string; className: string    // required
     image?: string; command?: string[]; args?: string[]                         // command replaces ENTRYPOINT, args CMD
-    env?: { name: string; value: string }[]; cpu?: string; memory?: string }   // inside the class's bounds (D115)
+    env?: { name: string; value: string }[]; cpu?: string; memory?: string     // inside the class's bounds (D115)
+    ports?: number[] }                                                          // its own TCP ports (Q216), at most 16
   ```
 
   The spec written has only `className`, `image`, `command`, `args`, `env` and `resources`; any other field in the body is ignored, and no label or annotation is set. Before writing, the server checks the request against the class as the user can read it, as `boxectl` does, and refuses with `422` and `reason` the D122 reason: `ClassNotFound` or `ClassNotAccepted` (`field: "className"`), `ImageNotAllowed` (`image`), `ResourcesNotAllowed` (`resources`), `EnvNotAllowed` (`env`: a name the class or boxe's trust bundle sets). A missing team, class or bad name is `422 Invalid`. The API server's own refusals keep their status: no `use` grant on the class (D113) is admission's `403 Forbidden`, with a message starting `admission refused the Sandbox:`.
@@ -137,7 +138,7 @@ There is a row per boxe Sandbox (`sandboxes.boxe.samueltorres.github.io`, P8.1) 
 
 ### Ingress Policies
 
-The same five routes under `/api/ingresspolicies`, with `IngressPolicy` objects. `check` returns `invalid` from the engine's validation and `findings` for ports that no SandboxClass (that the user can read) nor template in the namespace it selects declares.
+The same five routes under `/api/ingresspolicies`, with `IngressPolicy` objects. `check` returns `invalid` from the engine's validation and `findings` (`port-not-declared`) for ports that no boxe Sandbox (its own `spec.ports`, Q216; selected through its class's labels, for classes the user can read) nor template in the namespace it selects declares.
 
 ### Sandbox Classes
 
@@ -154,7 +155,8 @@ type SandboxClass = { name: string; runtimeClassName: string
   allowedImages: string[]          // ["*"]: any image; []: the default only
   cpu: string; memory: string; maxCPU: string; maxMemory: string   // max is the default when the class sets none
   labels: Record<string, string>   // what its Sandboxes' pods carry, boxe.dev/class included
-  ports: number[]; env: string[]   // env: names the class sets
+  runAsUser?: number; runAsGroup?: number   // at level NonRoot only (Q215)
+  env: string[]                    // names the class sets
   disk?: string                    // "<size> at <mountPath>"
   accepted: "True" | "False" | "Unknown"; acceptedMessage?: string
   egressPolicies: PolicyStatus[]; ingressPolicies: PolicyStatus[]   // of ns, selecting labels

@@ -38,11 +38,15 @@ export function envClash(c: SandboxClass | undefined, name: string): string {
 }
 
 const LEVEL_TEXT: Record<string, string> = {
-  NonRoot: "Runs as UID 1000 with no capabilities and no privilege escalation.",
+  NonRoot: "Runs as a non-root user with no capabilities and no privilege escalation.",
   Root: "Runs as root with the runtime's default capabilities. Not privileged.",
   Privileged: "Privileged inside its VM: every capability, its own devices, writable /sys and cgroups, no seccomp. Needed for Docker.",
 };
-export const levelText = (c: SandboxClass) => (LEVEL_TEXT[c.level] || c.level) + (c.addCapabilities.length ? ` Adds ${c.addCapabilities.join(", ")}.` : "");
+/** "UID 1000, GID 1000" at level NonRoot (Q215), "root" otherwise. */
+export const runsAs = (c: SandboxClass) => (c.level === "NonRoot" && c.runAsUser ? `UID ${c.runAsUser}, GID ${c.runAsGroup ?? c.runAsUser}` : "root");
+export const levelText = (c: SandboxClass) => (c.level === "NonRoot" && c.runAsUser
+  ? `Runs as ${runsAs(c)}, with no capabilities and no privilege escalation.`
+  : LEVEL_TEXT[c.level] || c.level) + (c.addCapabilities.length ? ` Adds ${c.addCapabilities.join(", ")}.` : "");
 
 export function LevelBadge({ c }: { c: SandboxClass }) {
   const cls = c.level === "Privileged" ? "lvl-privileged" : c.level === "Root" ? "lvl-root" : "";

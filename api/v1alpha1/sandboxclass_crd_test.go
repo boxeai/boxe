@@ -65,7 +65,6 @@ var sandboxClassFields = map[string]noWidenField{
 	"spec.resources.max.cpu":                         {absent: "the CPU maximum is the default"},
 	"spec.resources.max.memory":                      {absent: "the memory maximum is the default"},
 	"spec.labels":                                    {absent: "only boxe.dev/class: fewer policies select the Sandbox, and with none it has no egress"},
-	"spec.ports":                                     {absent: "no port is declared, so ingress delivers to none (D26)"},
 	"spec.env":                                       {absent: "nothing is added; grants nothing"},
 	"spec.env[].name":                                {required: true},
 	"spec.env[].value":                               {absent: "the empty string"},
@@ -73,6 +72,8 @@ var sandboxClassFields = map[string]noWidenField{
 	"spec.disk.mountPath":                            {required: true},
 	"spec.disk.size":                                 {required: true},
 	"spec.security":                                  {absent: "level NonRoot: UID 1000, no capabilities, no privilege escalation"},
+	"spec.security.runAsUser":                        {absent: "UID 1000 at level NonRoot; never 0, and refused at the other levels (Q215)"},
+	"spec.security.runAsGroup":                       {absent: "GID 1000 at level NonRoot; never 0, and refused at the other levels (Q215)"},
 	"spec.security.level":                            {absent: "NonRoot"},
 	"spec.security.addCapabilities":                  {absent: "the runtime's default set only; there is no drop field"},
 	"spec.readyCommand":                              {absent: "no readiness probe; grants nothing"},
@@ -104,7 +105,7 @@ func TestSandboxClassSchemaNoWidening(t *testing.T) {
 			t.Errorf("sandboxClassFields lists %s, which the schema does not have", fp)
 		}
 	}
-	for _, forbidden := range []string{"podTemplate", "template", "securityContext", "drop", "privileged", "runAsUser", "annotations",
+	for _, forbidden := range []string{"podTemplate", "template", "securityContext", "drop", "privileged", "annotations", "ports",
 		"volumes", "imagePullSecrets", "hostNetwork", "serviceAccountName", "driverConfig", "namespaceSelector", "namespaces", "sandboxSelector"} {
 		for _, fp := range seen {
 			if strings.EqualFold(fp[strings.LastIndexByte(fp, '.')+1:], forbidden) {
@@ -161,8 +162,8 @@ func TestSandboxClassCRDSchema(t *testing.T) {
 		name, obj, spec, reject string
 	}{
 		{name: "minimal", obj: "minimal", spec: "{" + base + "}"},
-		{name: "agent example", obj: "agent", spec: "{runtimeClassName: kata-qemu, image: {default: 'boxe/sandbox-base:dev', allowed: ['*']}, resources: {default: {cpu: '1', memory: 1Gi}, max: {cpu: '4', memory: 8Gi}}, env: [{name: BOXE_DOCKER, value: 'off'}], ports: [8080]}"},
-		{name: "docker example", obj: "docker", spec: "{runtimeClassName: kata-qemu, image: {default: 'boxe/sandbox-base:dev', allowed: ['*']}, resources: {default: {cpu: '2', memory: 2Gi}, max: {cpu: '8', memory: 16Gi}}, security: {level: Privileged}, disk: {mountPath: /var/lib/boxe/docker-store, size: 20Gi}, readyCommand: [boxe-guest-ready], ports: [8080]}"},
+		{name: "agent example", obj: "agent", spec: "{runtimeClassName: kata-qemu, image: {default: 'boxe/sandbox-base:dev', allowed: ['*']}, resources: {default: {cpu: '1', memory: 1Gi}, max: {cpu: '4', memory: 8Gi}}, env: [{name: BOXE_DOCKER, value: 'off'}]}"},
+		{name: "docker example", obj: "docker", spec: "{runtimeClassName: kata-qemu, image: {default: 'boxe/sandbox-base:dev', allowed: ['*']}, resources: {default: {cpu: '2', memory: 2Gi}, max: {cpu: '8', memory: 16Gi}}, security: {level: Privileged}, disk: {mountPath: /var/lib/boxe/docker-store, size: 20Gi}, readyCommand: [boxe-guest-ready]}"},
 		{name: "every field", obj: "every", spec: "{" + base + ", labels: {boxe.dev/profile: coding, boxe.dev/tier: ''}, security: {level: Root, addCapabilities: [NET_ADMIN, SYS_PTRACE]}, placement: {nodeSelector: {pool: agents}, tolerations: [{key: dedicated, operator: Equal, value: agents, effect: NoSchedule}]}}"},
 		{name: "allow list", obj: "allow", spec: "{runtimeClassName: kata-qemu, image: {default: 'ghcr.io/acme/agent:1', allowed: ['ghcr.io/acme/', 'docker.io/library/python', 'localhost:5000/x']}, resources: {default: {cpu: 500m, memory: 512Mi}}}"},
 		{name: "64 characters", obj: strings.Repeat("a", 64), spec: "{" + base + "}", reject: "at most 63 characters"},
@@ -181,8 +182,15 @@ func TestSandboxClassCRDSchema(t *testing.T) {
 		{name: "label boxe.dev/class", obj: "x12", spec: "{" + base + ", labels: {boxe.dev/class: other}}", reject: "may not be boxe.dev/sandbox or boxe.dev/class"},
 		{name: "label boxe.dev/sandbox", obj: "x13", spec: "{" + base + ", labels: {boxe.dev/sandbox: someone}}", reject: "may not be boxe.dev/sandbox or boxe.dev/class"},
 		{name: "bad label value", obj: "x14", spec: "{" + base + ", labels: {boxe.dev/p: 'not a value!'}}", reject: "spec.labels"},
-		{name: "port zero", obj: "x15", spec: "{" + base + ", ports: [0]}", reject: "spec.ports[0]"},
-		{name: "port repeated", obj: "x16", spec: "{" + base + ", ports: [80, 80]}", reject: "Duplicate value"},
+		{name: "ports moved to the Sandbox", obj: "x15", spec: "{" + base + ", ports: [8080]}", reject: `unknown field "spec.ports"`},
+		{name: "uid and gid at NonRoot", obj: "x16", spec: "{" + base + ", security: {runAsUser: 4242, runAsGroup: 5151}}"},
+		{name: "uid at explicit NonRoot", obj: "x16b", spec: "{" + base + ", security: {level: NonRoot, runAsUser: 2147483647}}"},
+		{name: "uid zero", obj: "x16c", spec: "{" + base + ", security: {runAsUser: 0}}", reject: "0 is root"},
+		{name: "gid zero", obj: "x16d", spec: "{" + base + ", security: {runAsGroup: 0}}", reject: "0 is root"},
+		{name: "uid negative", obj: "x16e", spec: "{" + base + ", security: {runAsUser: -1}}", reject: "0 is root"},
+		{name: "uid too large", obj: "x16f", spec: "{" + base + ", security: {runAsUser: 2147483648}}", reject: "0 is root"},
+		{name: "uid at Root", obj: "x16g", spec: "{" + base + ", security: {level: Root, runAsUser: 2000}}", reject: "allowed only at level NonRoot"},
+		{name: "gid at Privileged", obj: "x16h", spec: "{" + base + ", security: {level: Privileged, runAsGroup: 2000}}", reject: "allowed only at level NonRoot"},
 		{name: "capabilities at NonRoot", obj: "x17", spec: "{" + base + ", security: {addCapabilities: [NET_ADMIN]}}", reject: "allowed only at level Root"},
 		{name: "capabilities at Privileged", obj: "x18", spec: "{" + base + ", security: {level: Privileged, addCapabilities: [NET_ADMIN]}}", reject: "allowed only at level Root"},
 		{name: "capability ALL", obj: "x19", spec: "{" + base + ", security: {level: Root, addCapabilities: [ALL]}}", reject: "spec.security.addCapabilities[0]"},

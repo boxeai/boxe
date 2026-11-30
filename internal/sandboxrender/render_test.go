@@ -24,7 +24,6 @@ func agentClass() *v1alpha1.SandboxClass {
 			Resources: v1alpha1.ClassResources{Default: v1alpha1.Resources{CPU: "1", Memory: "1Gi"},
 				Max: &v1alpha1.ResourcesMax{CPU: q("4"), Memory: q("8Gi")}},
 			Env:    []v1alpha1.EnvVar{{Name: "BOXE_DOCKER", Value: "off"}},
-			Ports:  []v1alpha1.Port{8080},
 			Labels: map[string]v1alpha1.LabelValue{"boxe.dev/profile": "coding"},
 		}}
 }
@@ -151,6 +150,28 @@ func TestSecurityLevels(t *testing.T) {
 	}
 
 	c = agentClass()
+	// Q215: the class's own UID and GID, still without capabilities; one
+	// set alone leaves the other at 1000.
+	c = agentClass()
+	c.Spec.Security = &v1alpha1.ClassSecurity{RunAsUser: ptr(int64(4242)), RunAsGroup: ptr(int64(5151))}
+	p = render(t, c, box(v1alpha1.SandboxSpec{}))
+	sc, psc = p.Spec.Containers[0].SecurityContext, p.Spec.SecurityContext
+	if *sc.RunAsUser != 4242 || *sc.RunAsGroup != 5151 || !*sc.RunAsNonRoot || *sc.AllowPrivilegeEscalation || *sc.Privileged ||
+		!slices.Equal(sc.Capabilities.Drop, []corev1.Capability{"ALL"}) || len(sc.Capabilities.Add) != 0 {
+		t.Errorf("NonRoot 4242:5151 main %+v", sc)
+	}
+	if *psc.RunAsUser != 4242 || *psc.RunAsGroup != 5151 || *psc.FSGroup != 5151 || !*psc.RunAsNonRoot {
+		t.Errorf("NonRoot 4242:5151 pod %+v", psc)
+	}
+	if tr := p.Spec.InitContainers[0].SecurityContext; *tr.RunAsUser != NonRootUID || *tr.RunAsGroup != NonRootUID {
+		t.Errorf("the trust init container follows the class: %+v", tr)
+	}
+	c.Spec.Security = &v1alpha1.ClassSecurity{Level: v1alpha1.SecurityNonRoot, RunAsUser: ptr(int64(2000))}
+	if sc := render(t, c, box(v1alpha1.SandboxSpec{})).Spec.Containers[0].SecurityContext; *sc.RunAsUser != 2000 || *sc.RunAsGroup != 1000 {
+		t.Errorf("runAsUser alone: %+v", sc)
+	}
+
+	c = agentClass()
 	c.Spec.Security = &v1alpha1.ClassSecurity{Level: v1alpha1.SecurityRoot, AddCapabilities: []v1alpha1.Capability{"NET_ADMIN", "SYS_PTRACE"}}
 	p = render(t, c, box(v1alpha1.SandboxSpec{}))
 	sc = p.Spec.Containers[0].SecurityContext
@@ -196,13 +217,19 @@ func TestSandboxChoices(t *testing.T) {
 	if m.Resources.Limits.Memory().String() != "2Gi" || m.Resources.Limits.Cpu().String() != "1" {
 		t.Errorf("resources %v", m.Resources.Limits)
 	}
-	if len(m.Ports) != 1 || m.Ports[0].ContainerPort != 8080 || m.Ports[0].Protocol != corev1.ProtocolTCP {
+	if len(m.Ports) != 0 {
+		t.Errorf("no ports asked for, declared %v", m.Ports)
+	}
+	// Q216: the Sandbox's own ports, as containerPorts (D26 reads them).
+	m = render(t, agentClass(), box(v1alpha1.SandboxSpec{Ports: []v1alpha1.Port{8080, 22}})).Spec.Containers[0]
+	if len(m.Ports) != 2 || m.Ports[0].ContainerPort != 8080 || m.Ports[1].ContainerPort != 22 ||
+		m.Ports[0].Protocol != corev1.ProtocolTCP || m.Ports[1].Protocol != corev1.ProtocolTCP {
 		t.Errorf("ports %v", m.Ports)
 	}
-	// No choice: the class's defaults.
+	// No choice: the class's defaults, and no port.
 	m = render(t, agentClass(), box(v1alpha1.SandboxSpec{})).Spec.Containers[0]
-	if m.Image != "boxe/sandbox-base:dev" || m.Command != nil || m.Resources.Limits.Memory().String() != "1Gi" {
-		t.Errorf("defaults: %s %v %v", m.Image, m.Command, m.Resources.Limits)
+	if m.Image != "boxe/sandbox-base:dev" || m.Command != nil || m.Resources.Limits.Memory().String() != "1Gi" || m.Ports != nil {
+		t.Errorf("defaults: %s %v %v %v", m.Image, m.Command, m.Resources.Limits, m.Ports)
 	}
 }
 
@@ -258,6 +285,9 @@ func TestRefusals(t *testing.T) {
 		{"env the class sets", agentClass(), v1alpha1.SandboxSpec{Env: []v1alpha1.EnvVar{{Name: "BOXE_DOCKER", Value: "on"}}}, v1alpha1.ReasonEnvNotAllowed, "set by SandboxClass agent"},
 		{"env boxe sets", agentClass(), v1alpha1.SandboxSpec{Env: []v1alpha1.EnvVar{{Name: "SSL_CERT_FILE", Value: "/x"}}}, v1alpha1.ReasonEnvNotAllowed, "set by boxe"},
 		{"env twice", agentClass(), v1alpha1.SandboxSpec{Env: []v1alpha1.EnvVar{{Name: "A"}, {Name: "A"}}}, v1alpha1.ReasonEnvNotAllowed, "twice"},
+		{"port twice", agentClass(), v1alpha1.SandboxSpec{Ports: []v1alpha1.Port{80, 80}}, v1alpha1.ReasonPortsNotAllowed, "twice"},
+		{"port zero", agentClass(), v1alpha1.SandboxSpec{Ports: []v1alpha1.Port{0}}, v1alpha1.ReasonPortsNotAllowed, "not a TCP port"},
+		{"seventeen ports", agentClass(), v1alpha1.SandboxSpec{Ports: []v1alpha1.Port{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}}, v1alpha1.ReasonPortsNotAllowed, "at most 16"},
 	}
 	for _, tc := range cases {
 		_, r := Render(tc.class, box(tc.spec), settings)
@@ -311,7 +341,17 @@ func TestValidateClass(t *testing.T) {
 		"not-enforcing toleration": {mut(func(s *v1alpha1.SandboxClassSpec) {
 			s.Placement = &v1alpha1.ClassPlacement{Tolerations: []corev1.Toleration{{Key: TaintNotEnforcing, Operator: corev1.TolerationOpExists}}}
 		}), TaintNotEnforcing},
-		"port twice": {mut(func(s *v1alpha1.SandboxClassSpec) { s.Ports = []v1alpha1.Port{80, 80} }), "twice"},
+		"uid zero": {mut(func(s *v1alpha1.SandboxClassSpec) { s.Security = &v1alpha1.ClassSecurity{RunAsUser: ptr(int64(0))} }), "0 is root"},
+		"gid zero": {mut(func(s *v1alpha1.SandboxClassSpec) { s.Security = &v1alpha1.ClassSecurity{RunAsGroup: ptr(int64(0))} }), "0 is root"},
+		"uid too large": {mut(func(s *v1alpha1.SandboxClassSpec) {
+			s.Security = &v1alpha1.ClassSecurity{RunAsUser: ptr(int64(1) << 31)}
+		}), "must be 1 to"},
+		"uid at Root": {mut(func(s *v1alpha1.SandboxClassSpec) {
+			s.Security = &v1alpha1.ClassSecurity{Level: v1alpha1.SecurityRoot, RunAsUser: ptr(int64(2000))}
+		}), "only at level NonRoot"},
+		"gid at Privileged": {mut(func(s *v1alpha1.SandboxClassSpec) {
+			s.Security = &v1alpha1.ClassSecurity{Level: v1alpha1.SecurityPrivileged, RunAsGroup: ptr(int64(2000))}
+		}), "only at level NonRoot"},
 	}
 	for name, tc := range cases {
 		err := ValidateClass(tc.c, settings)

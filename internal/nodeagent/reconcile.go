@@ -155,6 +155,10 @@ type Result struct {
 // unregistered because of its RuntimeClass (P5.10).
 const ReasonRuntimeClassNotAllowed = "runtime_class_not_allowed"
 
+// ReasonSystemNamespace is the log reason for a Sandbox pod left
+// unregistered because it is in kube-system or the install namespace (Q212).
+const ReasonSystemNamespace = "system_namespace"
+
 // ReasonPrivilegedHostDevices is the log reason for a privileged Sandbox
 // pod left unregistered because its runtime handler is not known to set
 // privileged_without_host_devices (P8.4).
@@ -409,6 +413,16 @@ func (r *Reconciler) candidates(ctx context.Context, uplinks []string) ([]candid
 				continue
 			}
 			c.exempt = true
+		case b.State.HasIdentity() && sandboxpod.InSystemNamespace(pod):
+			// Q212: boxe-sandbox-pod does not police kube-system or the
+			// install namespace, so no Sandbox runs there: not registered,
+			// the standing drop applies.
+			if !r.refusedRC[string(pod.UID)] {
+				r.Log.Error("Sandbox pod not registered: in a system namespace", "reason", ReasonSystemNamespace,
+					"pod", podRef(pod), "systemNamespaces", sandboxpod.SystemNamespaces)
+			}
+			refused[string(pod.UID)] = true
+			continue
 		case b.State.HasIdentity() && !sandboxpod.RuntimeClassAllowed(pod, r.SandboxRuntimeClasses):
 			// Admission (boxe-sandbox-pod) refuses such a pod; this holds
 			// when the policy is missing or bypassed. Not a VM, so no

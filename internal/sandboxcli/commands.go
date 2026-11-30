@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,25 +33,41 @@ func (e *envFlag) Set(v string) error {
 	return nil
 }
 
+// portFlag collects repeated --port N flags (Q216).
+type portFlag []v1alpha1.Port
+
+func (p *portFlag) String() string { return "" }
+func (p *portFlag) Set(v string) error {
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("want a TCP port 1-65535, got %q", v)
+	}
+	*p = append(*p, v1alpha1.Port(n))
+	return nil
+}
+
 // createOpts are create's choices.
 type createOpts struct {
 	class, image, entrypoint, cpu, memory string
 	env                                   envFlag
+	ports                                 portFlag
 	noWait                                bool
 	timeout                               time.Duration
 }
 
 // createFlags defines create's flags. TestCreateFlagSet lists them: none
-// may set labels, annotations, ports, security, a policy or anything else
-// the class decides (D115).
+// may set labels, annotations, security, a policy or anything else the
+// class decides (D115). --port declares one of the Sandbox's own TCP ports
+// (Q216).
 func createFlags(env Env) (*flags, *createOpts) {
-	f := newFlags(env, "create", "<name> --class <class> [--image <ref>] [--env NAME=VALUE]... [--cpu <q>] [--memory <q>] [--entrypoint <cmd>] [-n <namespace>] [--no-wait] [--timeout <duration>] [-- args...]").withOutput()
+	f := newFlags(env, "create", "<name> --class <class> [--image <ref>] [--env NAME=VALUE]... [--cpu <q>] [--memory <q>] [--port <n>]... [--entrypoint <cmd>] [-n <namespace>] [--no-wait] [--timeout <duration>] [-- args...]").withOutput()
 	o := &createOpts{}
-	f.fs.StringVar(&o.class, "class", "", "the SandboxClass to make the Sandbox from (required): it decides the Sandbox's labels, and so its policies, its ports and its security level.")
+	f.fs.StringVar(&o.class, "class", "", "the SandboxClass to make the Sandbox from (required): it decides the Sandbox's labels, and so its policies, and its security level.")
 	f.fs.StringVar(&o.image, "image", "", "the image to run instead of the class's default; the class must allow it.")
 	f.fs.Var(&o.env, "env", "`NAME=VALUE` to add to the Sandbox's environment (repeatable); a name the class sets is refused.")
 	f.fs.StringVar(&o.cpu, "cpu", "", "CPU `quantity` instead of the class's default, at most its max.")
 	f.fs.StringVar(&o.memory, "memory", "", "memory `quantity` instead of the class's default, at most its max.")
+	f.fs.Var(&o.ports, "port", "a TCP `port` the Sandbox declares (repeatable, at most 16); ingress reaches only declared ports, and only as an IngressPolicy allows. None: no port can be reached.")
 	f.fs.StringVar(&o.entrypoint, "entrypoint", "", "the `command` to run instead of the image's ENTRYPOINT; the arguments after -- replace its CMD.")
 	f.fs.BoolVar(&o.noWait, "no-wait", false, "return once the Sandbox is created, without waiting for it.")
 	f.fs.DurationVar(&o.timeout, "timeout", defaultTimeout, "how long to wait for the Sandbox to be bound and its certificate issued.")
@@ -84,7 +101,7 @@ func runCreate(args []string, env Env) error {
 	// --entrypoint its ENTRYPOINT, as docker run does: an image's own
 	// entrypoint (boxe-guest-init in the base image) keeps running unless
 	// asked otherwise.
-	req := CreateRequest{Namespace: ns, Name: name, Class: o.class, Image: o.image, Env: o.env, CPU: o.cpu, Memory: o.memory, Args: after}
+	req := CreateRequest{Namespace: ns, Name: name, Class: o.class, Image: o.image, Env: o.env, CPU: o.cpu, Memory: o.memory, Ports: o.ports, Args: after}
 	if o.entrypoint != "" {
 		req.Command = []string{o.entrypoint}
 	}

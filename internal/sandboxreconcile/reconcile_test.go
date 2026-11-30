@@ -60,7 +60,7 @@ func boxeWith(stamp string, spec map[string]any) *unstructured.Unstructured {
 }
 
 func boxe(stamp string) *unstructured.Unstructured {
-	return boxeWith(stamp, map[string]any{"className": "coding"})
+	return boxeWith(stamp, map[string]any{"className": "coding", "ports": []any{int64(8080)}})
 }
 
 func sandboxOf(o *unstructured.Unstructured) *v1alpha1.Sandbox {
@@ -71,7 +71,7 @@ func sandboxOf(o *unstructured.Unstructured) *v1alpha1.Sandbox {
 	return &sb
 }
 
-// classSpec is SandboxClass coding: NonRoot, one port, label
+// classSpec is SandboxClass coding: NonRoot, label
 // boxe.dev/profile: coding, image allowed only under ghcr.io/acme/.
 func classSpec() map[string]any {
 	return map[string]any{
@@ -79,7 +79,6 @@ func classSpec() map[string]any {
 		"image":            map[string]any{"default": "python:3.13-alpine", "allowed": []any{"ghcr.io/acme/"}},
 		"resources":        map[string]any{"default": map[string]any{"cpu": "1", "memory": "256Mi"}, "max": map[string]any{"memory": "1Gi"}},
 		"labels":           map[string]any{"boxe.dev/profile": "coding"},
-		"ports":            []any{int64(8080)},
 		"env":              []any{map[string]any{"name": "MODE", "value": "agent"}},
 	}
 }

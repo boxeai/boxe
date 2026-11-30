@@ -217,7 +217,7 @@ func TestIngressPolicyStatus(t *testing.T) {
 		t.Logf("boxectl %s: exit %d\n%s%s", strings.Join(args, " "), code, out.String(), errOut.String())
 		return code, out.String(), errOut.String()
 	}
-	if code, _, _ := boxectl("sandbox", "create", ipsClaim, "--class", "ips-e2e", "--no-wait"); code != 0 {
+	if code, _, _ := boxectl("sandbox", "create", ipsClaim, "--class", "ips-e2e", "--port", "8080", "--no-wait"); code != 0 {
 		t.Fatalf("create: exit %d", code)
 	}
 

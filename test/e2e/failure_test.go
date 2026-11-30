@@ -1252,9 +1252,10 @@ func (s *fmSuite) d67(t *testing.T) {
 		} `json:"warm"`
 		WarmFailed int `json:"warm_failed"`
 		ColdDuring []struct {
-			At  float64 `json:"at"`
-			OK  bool    `json:"ok"`
-			Err string  `json:"err"`
+			At     float64 `json:"at"`
+			OK     bool    `json:"ok"`
+			Err    string  `json:"err"`
+			Serial string  `json:"serial"`
 		} `json:"cold_during"`
 		ColdAfter    []json.RawMessage `json:"cold_after"`
 		ColdRecovery float64           `json:"cold_recovery_seconds"`
@@ -1269,11 +1270,33 @@ func (s *fmSuite) d67(t *testing.T) {
 	if r.WarmFailed != 0 || len(r.Warm) == 0 {
 		t.Errorf("hostname in use: %d of %d handshakes failed during the flood", r.WarmFailed, len(r.Warm))
 	}
-	coldRefused := 0
+	// The cold hostname must be refused during the flood, except that at
+	// most one certificate may be issued for it (Q207, decided by the user
+	// on 2026-11-30). The junk and the cold name compete for the same 1/s
+	// new-name token; with about 2000 junk handshakes a second the junk
+	// nearly always wins it, but not always (one win at 8.0 s in the gate of
+	// 2026-11-30, docs/findings/P5.11.md). D67's claim is that a flood
+	// cannot buy certificates beyond the rate, not that a legitimate name is
+	// starved; one issuance inside the rate is the limiter working, not a
+	// bypass. Tries after the win may reuse its leaf, because the minter
+	// serves a live leaf without taking a new token. What still fails: a
+	// second certificate (another serial) for the name during the flood, a
+	// success without a certificate, a failed handshake for the name in use,
+	// a flat rate_limited counter, and a slow recovery after the flood.
+	coldRefused, coldLeaf := 0, ""
 	for _, a := range r.ColdDuring {
-		if a.OK {
-			t.Errorf("cold hostname certified during the flood at %.1f s", a.At)
-		} else {
+		if a.Serial != "" {
+			switch {
+			case coldLeaf == "":
+				coldLeaf = a.Serial
+				t.Logf("cold hostname won the new-name token during the flood at %.1f s (serial %s); allowed once (Q207)", a.At, a.Serial)
+			case a.Serial != coldLeaf:
+				t.Errorf("a second certificate for the cold hostname during the flood at %.1f s (serial %s after %s)", a.At, a.Serial, coldLeaf)
+			}
+		} else if a.OK {
+			t.Errorf("cold hostname answered without a certificate during the flood at %.1f s", a.At)
+		}
+		if !a.OK {
 			coldRefused++
 		}
 	}
@@ -1293,10 +1316,14 @@ func (s *fmSuite) d67(t *testing.T) {
 	if len(r.ColdDuring) > 0 {
 		coldErr = r.ColdDuring[0].Err
 	}
+	coldWin := ""
+	if coldLeaf != "" {
+		coldWin = "; one certificate issued for it during the flood, allowed (Q207)"
+	}
 	s.result("D67: flood at the ingress listener", fmt.Sprintf("%d workers opening TLS with junk names straight at %s for %.0f s: %d handshakes, %d certified (burst and rate), `rate_limited` %v -> %v, mints %v -> %v",
 		r.Workers, pod, r.FloodSeconds, r.JunkHandshakes, r.JunkCertified, limited0, limited1, mints0, mints1),
-		fmt.Sprintf("hostname in use: %d of %d verified handshakes and requests succeeded; cold hostname: refused %d of %d tries during the flood (%s)",
-			len(r.Warm)-r.WarmFailed, len(r.Warm), coldRefused, len(r.ColdDuring), coldErr),
+		fmt.Sprintf("hostname in use: %d of %d verified handshakes and requests succeeded; cold hostname: refused %d of %d tries during the flood (%s)%s",
+			len(r.Warm)-r.WarmFailed, len(r.Warm), coldRefused, len(r.ColdDuring), coldErr, coldWin),
 		fmt.Sprintf("cold hostname certified %.2f s after the flood ended (1/rate = %.1f s)", r.ColdRecovery, limit))
 }
 

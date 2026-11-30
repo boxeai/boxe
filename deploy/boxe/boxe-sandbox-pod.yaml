@@ -43,7 +43,20 @@
 #   unconfined from the node's namespace; a hostPath is a share of the node's
 #   files into the Guest.
 #
-# The agent-sandbox controller is not exempt: nothing is.
+# Not policed: pods in kube-system and boxe-system (Q212, decided by the user
+# on 2026-11-30), by namespace name (the API server sets
+# kubernetes.io/metadata.name and nobody can change it). The API server
+# resolves the parameter before it evaluates matchConditions, so with
+# boxe-install missing a matchCondition could not spare them; the
+# namespaceSelector is matched first. Without it, a missing boxe-install
+# refuses every pod in the cluster, the cluster's own and boxe's components
+# (which restore it) included. In exchange no Sandbox may run in either:
+# boxe-node never registers a Sandbox pod there and boxe-identity never
+# certifies one (internal/sandboxpod.SystemNamespaces), so a pod there that
+# passes for a Sandbox's gets no Tunnel, no certificate and no egress. Only
+# cluster admins create objects in these namespaces.
+#
+# Elsewhere the agent-sandbox controller is not exempt: nothing is.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: boxe-sandbox-pod}
@@ -53,6 +66,9 @@ spec:
   matchConstraints:
     resourceRules:
     - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
+    namespaceSelector:
+      matchExpressions:
+      - {key: kubernetes.io/metadata.name, operator: NotIn, values: [kube-system, boxe-system]}
   matchConditions:
   - name: is-or-claims-a-sandbox-pod
     expression: >-

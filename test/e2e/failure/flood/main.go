@@ -52,6 +52,9 @@ type attempt struct {
 	OK     bool    `json:"ok"`
 	Status int     `json:"status,omitempty"`
 	Err    string  `json:"err,omitempty"`
+	// Serial is the leaf's serial number, hex, when the handshake
+	// completed: it tells a new certificate from a reused one.
+	Serial string `json:"serial,omitempty"`
 }
 
 type summary struct {
@@ -219,6 +222,9 @@ func try(addr, name string, roots *x509.CertPool, start time.Time) attempt {
 		return a
 	}
 	defer c.Close()
+	if pc := c.ConnectionState().PeerCertificates; len(pc) > 0 {
+		a.Serial = pc[0].SerialNumber.Text(16)
+	}
 	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 	if _, err := fmt.Fprintf(c, "GET / HTTP/1.1\r\nHost: %s\r\nUser-Agent: boxe-e2e-fm-flood\r\nConnection: close\r\n\r\n", name); err != nil {
 		a.Err = err.Error()

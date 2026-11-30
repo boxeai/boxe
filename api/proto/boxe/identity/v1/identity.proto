@@ -222,4 +222,11 @@ enum FailureReason {
   // install's sandboxRuntimeClasses (boxe-system/boxe-install), so it may not
   // be a VM. Final for this pod UID: runtimeClassName cannot change.
   RUNTIME_CLASS_NOT_ALLOWED = 18;
+
+  // MintSandboxCertificate, added for Q212.
+
+  // PERMISSION_DENIED: the Sandbox's pod is in kube-system or the install
+  // namespace, which the boxe-sandbox-pod admission policy does not police;
+  // no Sandbox runs there. Final for this pod UID: a namespace cannot change.
+  SANDBOX_IN_SYSTEM_NAMESPACE = 19;
 }

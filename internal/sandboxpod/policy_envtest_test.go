@@ -108,11 +108,13 @@ func startAPIServer() error {
 	// What the cluster would have: the team's namespace and default service
 	// account (no controller-manager here) and the RuntimeClasses the
 	// RuntimeClass admission plugin looks up.
-	if _, err := apiCS.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: teamNS}}, metav1.CreateOptions{}); err != nil {
-		return err
-	}
-	if _, err := apiCS.CoreV1().ServiceAccounts(teamNS).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "default"}}, metav1.CreateOptions{}); err != nil {
-		return err
+	for _, ns := range append([]string{teamNS, "kube-public"}, SystemNamespaces...) {
+		if _, err := apiCS.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+		if _, err := apiCS.CoreV1().ServiceAccounts(ns).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "default"}}, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+			return err
+		}
 	}
 	for _, rc := range []string{"kata-qemu", "kata-clh", "gvisor"} {
 		if _, err := apiCS.NodeV1().RuntimeClasses().Create(ctx, &nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: rc}, Handler: rc}, metav1.CreateOptions{}); err != nil {
@@ -586,6 +588,33 @@ func claims(p *corev1.Pod) bool {
 	return false
 }
 
+func inNS(ns string) func(*corev1.Pod) { return func(p *corev1.Pod) { p.Namespace = ns } }
+
+// TestSandboxPodPolicySystemNamespaces: kube-system and boxe-system are not
+// policed (Q212), even for a pod that breaks every rule, while the same pod
+// in a Team namespace is refused. boxe-node and boxe-identity refuse any
+// Sandbox pod in them (internal/nodeagent, internal/identity).
+func TestSandboxPodPolicySystemNamespaces(t *testing.T) {
+	apiServer(t)
+	ctx := context.Background()
+	bad := func(p *corev1.Pod) {
+		p.Spec.RuntimeClassName, p.Spec.AutomountServiceAccountToken, p.Spec.HostNetwork = nil, nil, true
+		agent(p).ReadinessProbe = &corev1.Probe{ProbeHandler: httpGet()}
+	}
+	for _, ns := range SystemNamespaces {
+		if err := dryRun(ctx, sandboxPod(inNS(ns), bad)); err != nil {
+			t.Errorf("%s: %v, want admitted", ns, err)
+		}
+	}
+	if err := dryRun(ctx, sandboxPod(bad)); err == nil || !strings.Contains(err.Error(), denied) {
+		t.Errorf("%s: %v, want refused by %s", teamNS, err, PolicyName)
+	}
+	// kube-public is not a system namespace here.
+	if err := dryRun(ctx, sandboxPod(inNS("kube-public"), bad)); err == nil || !strings.Contains(err.Error(), denied) {
+		t.Errorf("kube-public: %v, want refused by %s", err, PolicyName)
+	}
+}
+
 // TestSandboxPodPolicySetting: the allowed set is the boxe-install
 // ConfigMap's sandboxRuntimeClasses, read at admission; a missing key or
 // ConfigMap allows nothing. A missing ConfigMap refuses every pod, Sandbox
@@ -672,4 +701,12 @@ func TestSandboxPodPolicySetting(t *testing.T) {
 	replace(nil)
 	expect("no ConfigMap: kata-qemu refused", on("kata-qemu"), denied)
 	expect("no ConfigMap: every pod refused, fail closed", plainPod(), "no params found for policy binding with `Deny` parameterNotFoundAction")
+	// Q212: the system namespaces are matched out before the parameter is
+	// resolved, so the cluster's own pods and boxe's components still start.
+	for _, ns := range SystemNamespaces {
+		expect("no ConfigMap: a plain pod in "+ns+" admitted", plainPod(inNS(ns)), "")
+		expect("no ConfigMap: even a runc Sandbox pod in "+ns+" admitted (boxe-node and boxe-identity refuse it)",
+			sandboxPod(inNS(ns), func(p *corev1.Pod) { p.Spec.RuntimeClassName = nil }), "")
+	}
+	expect("no ConfigMap: a Sandbox pod in a Team namespace still refused", on("kata-qemu"), "no params found for policy binding with `Deny` parameterNotFoundAction")
 }

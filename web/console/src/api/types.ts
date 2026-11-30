@@ -276,7 +276,9 @@ export type SandboxClass = {
   maxMemory: string;
   /** The labels its Sandboxes' pods carry, boxe.dev/class included. */
   labels: Record<string, string>;
-  ports: number[];
+  /** At level NonRoot, the UID and GID agent code runs as (Q215); absent at the other levels. */
+  runAsUser?: number;
+  runAsGroup?: number;
   /** Names of the variables the class sets; a Sandbox may not set them again. */
   env: string[];
   disk?: string;
@@ -301,6 +303,8 @@ export type CreateSandbox = {
   env?: { name: string; value: string }[];
   cpu?: string;
   memory?: string;
+  /** The TCP ports the Sandbox declares (Q216); none: no port can be reached. */
+  ports?: number[];
 };
 
 

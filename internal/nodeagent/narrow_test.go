@@ -174,6 +174,42 @@ func TestNarrowingDebounceRestartsOnEachChange(t *testing.T) {
 	h.wantResets(resetCall{"uid-a", time.Time{}, ReasonPolicyNarrowed})
 }
 
+// Q205: under constant churn, faster than the 1 s debounce, the comparison
+// still runs NarrowingDebounceMax after the first change of each burst.
+func TestNarrowingDebounceCappedUnderChurn(t *testing.T) {
+	h := newNarrowHarness(t)
+	h.src.set("a", []policy.Slot{slot(t, "example.com", policy.Inspect), slot(t, "pinned.example", policy.Passthrough)})
+	h.n.Add(narrowReg("uid-a", "a"))
+	h.settle()
+
+	start := h.clock.Now()
+	h.src.set("a", []policy.Slot{slot(t, "example.com", policy.Inspect)}) // narrowed
+	narrowed := resetCall{"uid-a", time.Time{}, ReasonPolicyNarrowed}
+	// A change every 500 ms for 12 s, the clock moving 100 ms at a time.
+	var at []time.Duration
+	for tick := range 120 {
+		el := time.Duration(tick) * 100 * time.Millisecond
+		if tick%5 == 0 {
+			h.n.Changed()
+		}
+		if el == 7*time.Second {
+			h.src.set("a", nil) // narrowed again, inside the second burst
+		}
+		before := len(h.resets.get())
+		h.step(100 * time.Millisecond)
+		if len(h.resets.get()) > before {
+			at = append(at, h.clock.Now().Sub(start))
+		}
+	}
+	// First burst: first change at 0, compared at 5 s, never quiet for 1 s.
+	// The second burst's first change is the one at 5 s, just after that
+	// comparison, so it is compared at 10 s.
+	if fmt.Sprint(at) != fmt.Sprint([]time.Duration{5 * time.Second, 10 * time.Second}) {
+		t.Fatalf("narrowings compared at %v, want [5s 10s]", at)
+	}
+	h.wantResets(narrowed, narrowed)
+}
+
 func TestAdditiveChangeResetsNothing(t *testing.T) {
 	h := newNarrowHarness(t)
 	h.src.set("a", []policy.Slot{slot(t, "example.com", policy.Inspect)})

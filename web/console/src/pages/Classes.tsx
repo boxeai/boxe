@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { SandboxClass } from "../api/types";
 import { Cli, ErrorNote, Head, Loading, PolicyLinks } from "../components/bits";
 import { perm, prefill, useApp } from "../lib/app";
-import { AcceptedTag, allowedText, CLASS_LABEL, LevelBadge, levelText, useClassesIn } from "../lib/classes";
+import { AcceptedTag, allowedText, CLASS_LABEL, LevelBadge, levelText, runsAs, useClassesIn } from "../lib/classes";
 import { href } from "../lib/route";
 
 /** One class, with the Teams it may be used in and its view from each. */
@@ -28,13 +28,13 @@ export function Classes({ sel }: { sel?: string }) {
 
   return (
     <>
-      <Head title="Sandbox Classes" sub={<>A class is a kind of Sandbox: its runtime, security level, image, size, ports and labels. The labels decide which policies apply. Platform admins write classes; you see the ones you may use {team ? "in " + team : "in each team"}, and can't change them here.</>} />
+      <Head title="Sandbox Classes" sub={<>A class is a kind of Sandbox: its runtime, security level and user, image, size and labels. The labels decide which policies apply; each Sandbox declares its own ports. Platform admins write classes; you see the ones you may use {team ? "in " + team : "in each team"}, and can't change them here.</>} />
       {cls.data && cls.data.warnings.length > 0 && <div className="note audit" style={{ marginBottom: 16 }}><b>Worth knowing</b>{cls.data.warnings.map((w, i) => <span key={i}>{w}</span>)}</div>}
       {cls.error && !cls.data ? <ErrorNote error={cls.error} retry={cls.reload} /> : !cls.data ? <Loading what="classes" /> : !rows.length ? (
         <section className="card"><div className="empty">No Sandbox Classes you may use in {team || "any team"}. A platform admin grants the <span className="mono">use</span> verb on a class to a team.</div></section>
       ) : <>
         <section className="card"><div className="card-body flush wrap"><table className="tbl">
-          <thead><tr><th>Class</th><th>Security</th>{all && <th>Teams</th>}<th>Image</th><th>Size</th><th>Ports</th></tr></thead>
+          <thead><tr><th>Class</th><th>Security</th>{all && <th>Teams</th>}<th>Image</th><th>Size</th><th>Runs as</th></tr></thead>
           <tbody>{rows.map((r) => {
             const c = Object.values(r.byNs)[0]!, on = r === cur;
             const choose = () => setPick(r.name);
@@ -46,7 +46,7 @@ export function Classes({ sel }: { sel?: string }) {
                 {all && <td>{Object.keys(r.byNs).join(", ")}</td>}
                 <td><span className="mono">{c.image}</span><span className="sub">Other images: {allowedText(c)}</span></td>
                 <td className="num" style={{ whiteSpace: "nowrap" }}>{c.cpu} vCPU, {c.memory}<span className="sub">up to {c.maxCPU} vCPU, {c.maxMemory}</span></td>
-                <td className="num">{c.ports.join(", ") || <span className="muted">None</span>}</td>
+                <td className="num">{runsAs(c)}</td>
               </tr>
             );
           })}</tbody></table></div></section>
@@ -87,7 +87,8 @@ function Detail({ r }: { r: Row }) {
       <div className="srow"><div><h3>Size</h3><p>The default, and the most a new Sandbox may ask for.</p></div>
         <div className="val num">{c.cpu} vCPU, {c.memory}<div className="muted">at most {c.maxCPU} vCPU, {c.maxMemory}</div></div></div>
       <div className="srow"><div><h3>Disk</h3></div><div className="val">{c.disk || <span className="muted">None</span>}</div></div>
-      <div className="srow"><div><h3>Ports</h3><p>Only these can be reached through the ingress gateway, and only if an Ingress Policy allows it.</p></div><div className="val">{c.ports.join(", ") || "None"}</div></div>
+      <div className="srow"><div><h3>Runs as</h3><p>The user agent code runs as. At NonRoot the admin may choose it; it is never root and gets no capabilities.</p></div><div className="val mono">{runsAs(c)}</div></div>
+      <div className="srow"><div><h3>Ports</h3><p>Each Sandbox declares its own when it is created. Only those can be reached through the ingress gateway, and only if an Ingress Policy allows it.</p></div><div className="val muted">Per Sandbox</div></div>
       <div className="srow"><div><h3>Labels</h3><p>On every Sandbox of the class. Policies select on them.</p></div>
         <div className="val mono">{labels.map(([k, v]) => <div key={k}>{k}={v}</div>)}</div></div>
       <div className="srow"><div><h3>Environment</h3><p>Set by the class. A Sandbox can add variables but not set these again.</p></div>

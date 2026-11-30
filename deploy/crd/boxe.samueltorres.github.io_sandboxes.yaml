@@ -45,10 +45,11 @@ spec:
           copied from this object (D105, D120). Deleting the Sandbox deletes all
           three.
 
-          Nothing in the spec sets labels, annotations, ports, security or a
-          policy: the class alone decides which policies can select the Sandbox
-          (its labels and boxe.dev/class). The spec may choose an image, command,
-          args, env and size, each inside the class's bounds (D115); a Sandbox
+          Nothing in the spec sets labels, annotations, security or a policy: the
+          class alone decides which policies can select the Sandbox (its labels and
+          boxe.dev/class). The spec may choose an image, command, args, env and
+          size, each inside the class's bounds (D115), and the TCP ports it
+          declares (Q216); a Sandbox
           outside them gets no backend objects and condition Claimed False with the
           reason. The name is the identity name (the last segment of the SPIFFE ID
           and the first label of every ingress hostname), so it is a DNS label of
@@ -86,7 +87,8 @@ spec:
 
               D107, D118: v1alpha1 has no lifetime fields. Every field's absence must
               allow less (ADR 0008): an absent image or size is the class's default,
-              and an absent command, args or env is the image's own and the class's.
+              an absent command, args or env is the image's own and the class's, and
+              absent ports are none.
             properties:
               args:
                 description: 'Args replaces the image''s CMD. Literal: no $(VAR) expansion.'
@@ -153,6 +155,20 @@ spec:
                 minLength: 1
                 pattern: ^[^\s]+$
                 type: string
+              ports:
+                description: |-
+                  Ports are the TCP ports the Sandbox's pod declares (Q216). Ingress
+                  delivers only to a declared port (D26), and an IngressPolicy still
+                  decides who may reach it; absent, no port can be reached.
+                items:
+                  description: Port is a TCP port number.
+                  format: int32
+                  maximum: 65535
+                  minimum: 1
+                  type: integer
+                maxItems: 16
+                type: array
+                x-kubernetes-list-type: set
               resources:
                 description: |-
                   Resources replaces the class's default size. Each value set must be

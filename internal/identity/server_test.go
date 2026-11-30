@@ -518,6 +518,20 @@ func TestChecks(t *testing.T) {
 			}
 		}
 	}
+	// inNamespace puts the claimed pod and its Sandbox in namespace n.
+	inNamespace := func(n string) func(t *testing.T, f *fixture) {
+		return func(t *testing.T, f *fixture) {
+			p := claimedPod(func(p *corev1.Pod) { p.Namespace = n })
+			if err := f.pods.Tracker().Add(p); err != nil {
+				t.Fatal(err)
+			}
+			sb := sandbox(podName, sbxUID, claimOwner)
+			sb.Namespace = n
+			if err := f.sbx.Tracker().Create(SandboxGVR, sb, n); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	deleteSandbox := func(t *testing.T, f *fixture) {
 		if err := f.sbx.Tracker().Delete(SandboxGVR, ns, podName); err != nil {
 			t.Fatal(err)
@@ -685,6 +699,15 @@ func TestChecks(t *testing.T) {
 			code: codes.PermissionDenied, reason: identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED},
 		{name: "not a Sandbox and runc: not-found first", setup: setPod(claimedPod(func(p *corev1.Pod) { p.OwnerReferences = nil; p.Spec.RuntimeClassName = nil })),
 			code: codes.NotFound, reason: identityv1.FailureReason_SANDBOX_NOT_FOUND},
+
+		// 12b. Not in a system namespace (Q212): admission does not police
+		// them, so a well-formed, claimed Kata pod there is refused too.
+		{name: "Sandbox pod in kube-system", setup: inNamespace("kube-system"),
+			req:  withReq(func(r *identityv1.MintSandboxCertificateRequest) { r.PodNamespace = "kube-system" }),
+			code: codes.PermissionDenied, reason: identityv1.FailureReason_SANDBOX_IN_SYSTEM_NAMESPACE},
+		{name: "Sandbox pod in boxe-system", setup: inNamespace("boxe-system"),
+			req:  withReq(func(r *identityv1.MintSandboxCertificateRequest) { r.PodNamespace = "boxe-system" }),
+			code: codes.PermissionDenied, reason: identityv1.FailureReason_SANDBOX_IN_SYSTEM_NAMESPACE},
 
 		// 13. Signing.
 		{name: "CA not loaded", setup: setPool(nil), code: codes.Unavailable, reason: identityv1.FailureReason_DEPENDENCY_UNAVAILABLE},

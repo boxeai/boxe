@@ -556,8 +556,8 @@ func classObjects() []runtime.Object {
 		sandboxClass("agent", map[string]any{"runtimeClassName": "kata-qemu",
 			"image":     map[string]any{"default": "boxe/sandbox-base:dev", "allowed": []any{"*"}},
 			"resources": map[string]any{"default": map[string]any{"cpu": "1", "memory": "1Gi"}, "max": map[string]any{"cpu": "4", "memory": "8Gi"}},
-			"labels":    map[string]any{"boxe.dev/profile": "coding"}, "ports": []any{int64(8080)},
-			"env": []any{map[string]any{"name": "BOXE_DOCKER", "value": "off"}}}),
+			"labels":    map[string]any{"boxe.dev/profile": "coding"},
+			"env":       []any{map[string]any{"name": "BOXE_DOCKER", "value": "off"}}}),
 		sandboxClass("locked", map[string]any{"runtimeClassName": "kata-qemu",
 			"image":     map[string]any{"default": "ghcr.io/acme/notebook:1"},
 			"resources": map[string]any{"default": map[string]any{"cpu": "1", "memory": "1Gi"}}}),
@@ -618,7 +618,8 @@ func TestClassesListsOnlyTheClassesTheUserMayUse(t *testing.T) {
 func TestCreateSandboxWritesOnlyTheClassFields(t *testing.T) {
 	f := newFixture(t, append(standardObjects(), classObjects()...), nil, nil, nil)
 	// Fields the request has no place for are dropped: no labels,
-	// annotations, template, ports or security reach the object.
+	// annotations, template or security reach the object. Ports are the
+	// Sandbox's own (Q216).
 	req := map[string]any{"namespace": "research", "name": "pr-1", "className": "agent", "image": "ghcr.io/acme/opencode:1.4",
 		"env": []any{map[string]any{"name": "MODEL", "value": "sonnet"}}, "cpu": "2", "memory": "2Gi", "args": []any{"sleep", "infinity"},
 		"template": "coding-agent", "labels": map[string]any{"boxe.dev/profile": "admin"}, "ports": []any{22}, "security": map[string]any{"level": "Privileged"}}
@@ -636,8 +637,11 @@ func TestCreateSandboxWritesOnlyTheClassFields(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	if strings.Join(keys, ",") != "args,className,env,image,resources" {
+	if strings.Join(keys, ",") != "args,className,env,image,ports,resources" {
 		t.Errorf("spec keys %v: %v", keys, spec)
+	}
+	if ports, _, _ := unstructured.NestedSlice(u.Object, "spec", "ports"); len(ports) != 1 || ports[0] != int64(22) {
+		t.Errorf("ports %v", ports)
 	}
 	if res, _, _ := unstructured.NestedStringMap(u.Object, "spec", "resources"); res["cpu"] != "2" || res["memory"] != "2Gi" {
 		t.Errorf("resources %v", res)
@@ -700,5 +704,39 @@ func TestSessionHasNoTemplatePermission(t *testing.T) {
 	_, body := f.call(t, "GET", "/api/session", nil)
 	if strings.Contains(string(body), "writeTemplate") || !strings.Contains(string(body), `"createSandbox"`) {
 		t.Errorf("session: %s", body)
+	}
+}
+
+// TestIngressCheckCountsTheSandboxesPorts (Q216): a port counts as declared
+// when a boxe Sandbox the policy selects (through its class's labels)
+// declares it in its own spec; a class no longer declares ports.
+func TestIngressCheckCountsTheSandboxesPorts(t *testing.T) {
+	sb := boxeSandbox("research", "web", "agent", "maria", v1alpha1.SandboxReady)
+	_ = unstructured.SetNestedSlice(sb.Object, []any{int64(8080)}, "spec", "ports")
+	f := newFixture(t, append(append(standardObjects(), classObjects()...), sb), nil, nil, nil)
+	check := func(port int64) []finding {
+		t.Helper()
+		code, body := f.call(t, "POST", "/api/ingresspolicies/check", map[string]any{"object": map[string]any{
+			"metadata": map[string]any{"name": "web", "namespace": "research"},
+			"spec": map[string]any{"sandboxSelector": map[string]any{"matchLabels": map[string]any{"boxe.dev/class": "agent"}},
+				"rules": []any{map[string]any{"ports": []any{port}, "from": []any{map[string]any{"creator": map[string]any{}}}}}},
+		}})
+		if code != http.StatusOK {
+			t.Fatalf("%d %s", code, body)
+		}
+		var out struct {
+			Invalid  []fieldMessage
+			Findings []finding
+		}
+		if err := json.Unmarshal(body, &out); err != nil || len(out.Invalid) != 0 {
+			t.Fatalf("%v %s", err, body)
+		}
+		return out.Findings
+	}
+	if got := check(8080); len(got) != 0 {
+		t.Errorf("port 8080, declared by Sandbox web: %+v", got)
+	}
+	if got := check(9090); len(got) != 1 || got[0].Code != "port-not-declared" {
+		t.Errorf("port 9090, declared by none: %+v", got)
 	}
 }

@@ -27,8 +27,8 @@ var ClassGVR = v1alpha1.GroupVersion.WithResource("sandboxclasses")
 
 // CreateRequest is what a person chooses for a new Sandbox (D115): a class
 // and, inside its bounds, an image, the container's command and arguments,
-// added environment variables and a size. Nothing else: no labels,
-// annotations, ports, security or policy.
+// added environment variables, a size, and the TCP ports it declares
+// (Q216). Nothing else: no labels, annotations, security or policy.
 type CreateRequest struct {
 	Namespace string            `json:"namespace"`
 	Name      string            `json:"name"`
@@ -39,11 +39,12 @@ type CreateRequest struct {
 	Env       []v1alpha1.EnvVar `json:"env,omitempty"`
 	CPU       string            `json:"cpu,omitempty"`
 	Memory    string            `json:"memory,omitempty"`
+	Ports     []v1alpha1.Port   `json:"ports,omitempty"`
 }
 
 // Spec is the boxe Sandbox spec the request asks for.
 func (r CreateRequest) Spec() v1alpha1.SandboxSpec {
-	s := v1alpha1.SandboxSpec{ClassName: r.Class, Image: r.Image, Env: r.Env}
+	s := v1alpha1.SandboxSpec{ClassName: r.Class, Image: r.Image, Env: r.Env, Ports: r.Ports}
 	for _, a := range r.Command {
 		s.Command = append(s.Command, v1alpha1.CommandArg(a))
 	}
@@ -99,7 +100,7 @@ func (c *Clients) precheck(ctx context.Context, r CreateRequest) *APIError {
 	sb := &v1alpha1.Sandbox{ObjectMeta: metav1.ObjectMeta{Name: r.Name, Namespace: r.Namespace}, Spec: r.Spec()}
 	if _, ref := sandboxrender.Resolve(cl, sb); ref != nil {
 		field := map[string]string{v1alpha1.ReasonImageNotAllowed: "image", v1alpha1.ReasonResourcesNotAllowed: "resources",
-			v1alpha1.ReasonEnvNotAllowed: "env"}[ref.Reason]
+			v1alpha1.ReasonEnvNotAllowed: "env", v1alpha1.ReasonPortsNotAllowed: "ports"}[ref.Reason]
 		if field == "" {
 			field = "className"
 		}
@@ -155,9 +156,12 @@ type ClassSummary struct {
 	MaxCPU        string            `json:"maxCPU"`
 	MaxMemory     string            `json:"maxMemory"`
 	Labels        map[string]string `json:"labels"`
-	Ports         []int32           `json:"ports"`
-	Env           []string          `json:"env"`
-	Disk          string            `json:"disk,omitempty"`
+	// RunAsUser and RunAsGroup are the UID and GID agent code runs as, at
+	// level NonRoot only (Q215); 0 at the other levels, which run as root.
+	RunAsUser  int64    `json:"runAsUser,omitempty"`
+	RunAsGroup int64    `json:"runAsGroup,omitempty"`
+	Env        []string `json:"env"`
+	Disk       string   `json:"disk,omitempty"`
 	// Accepted is the class's Accepted condition: True, False or Unknown.
 	Accepted        string         `json:"accepted"`
 	AcceptedMessage string         `json:"acceptedMessage,omitempty"`
@@ -182,7 +186,7 @@ func SummarizeClass(cl *v1alpha1.SandboxClass) ClassSummary {
 	s := ClassSummary{Name: cl.Name, RuntimeClass: cl.Spec.RuntimeClassName, Level: string(sandboxrender.Level(cl)),
 		Capabilities: []string{}, Image: cl.Spec.Image.Default, AllowedImages: []string{},
 		CPU: string(cl.Spec.Resources.Default.CPU), Memory: string(cl.Spec.Resources.Default.Memory),
-		Labels: map[string]string{sandboxrender.LabelClass: cl.Name}, Ports: []int32{}, Env: []string{},
+		Labels: map[string]string{sandboxrender.LabelClass: cl.Name}, Env: []string{},
 		Accepted: string(metav1.ConditionUnknown), EgressPolicies: []PolicyStatus{}, IngressPolicies: []PolicyStatus{}, Warnings: []string{}}
 	s.MaxCPU, s.MaxMemory = s.CPU, s.Memory
 	if m := cl.Spec.Resources.Max; m != nil {
@@ -204,8 +208,8 @@ func SummarizeClass(cl *v1alpha1.SandboxClass) ClassSummary {
 	for k, v := range cl.Spec.Labels {
 		s.Labels[k] = string(v)
 	}
-	for _, p := range cl.Spec.Ports {
-		s.Ports = append(s.Ports, int32(p))
+	if sandboxrender.Level(cl) == v1alpha1.SecurityNonRoot {
+		s.RunAsUser, s.RunAsGroup = sandboxrender.IDs(cl)
 	}
 	for _, e := range cl.Spec.Env {
 		s.Env = append(s.Env, e.Name)
@@ -289,9 +293,6 @@ func (c *Clients) ListClasses(ctx context.Context, ns string) (Classes, error) {
 					s.Warnings = append(s.Warnings, fmt.Sprintf(warnIngressNotAccept, p.Name, reasonText(ps)))
 				}
 			}
-			if len(sel) == 0 && len(s.Ports) > 0 {
-				s.Warnings = append(s.Warnings, warnNoIngress)
-			}
 		}
 		out.Classes = append(out.Classes, s)
 	}
@@ -352,6 +353,9 @@ func printClasses(w io.Writer, cs Classes) {
 		}
 		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 		fmt.Fprintf(tw, "Class:\t%s (%s, RuntimeClass %s)\n", s.Name, s.Level, s.RuntimeClass)
+		if s.RunAsUser != 0 {
+			fmt.Fprintf(tw, "Runs as:\tUID %d, GID %d\n", s.RunAsUser, s.RunAsGroup)
+		}
 		if len(s.Capabilities) > 0 {
 			fmt.Fprintf(tw, "Capabilities:\t+%s\n", strings.Join(s.Capabilities, ",+"))
 		}
@@ -368,11 +372,6 @@ func printClasses(w io.Writer, cs Classes) {
 			fmt.Fprintf(tw, "Disk:\t%s\n", s.Disk)
 		}
 		fmt.Fprintf(tw, "Labels:\t%s\n", labelsText(s.Labels))
-		var ports []string
-		for _, p := range s.Ports {
-			ports = append(ports, fmt.Sprint(p))
-		}
-		fmt.Fprintf(tw, "Ports:\t%s\n", orDash(strings.Join(ports, ",")))
 		if len(s.Env) > 0 {
 			fmt.Fprintf(tw, "Env:\t%s (fixed by the class)\n", strings.Join(slices.Sorted(slices.Values(s.Env)), ","))
 		}

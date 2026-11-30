@@ -12,7 +12,7 @@ Also (P2.G, D59): a reflecting allowed route, asserted as a documented residual 
 
 ## P5.2 Failure modes
 
-Also (D67): a cold hostname during a flood sent straight at the ingress listener is refused during the flood and succeeds within 1/rate seconds after it, with hostnames in use unaffected throughout; alerts and a runbook on `rate_limited` and `cap_reached` refusals and on live leaves nearing the cap; guidance for raising `--new-name-rate` and `--max-leaves` together.
+Also (D67): a cold hostname during a flood sent straight at the ingress listener is refused during the flood (at most one certificate may be issued for it, when it wins the new-name token from the junk; Q207) and succeeds within 1/rate seconds after it, with hostnames in use unaffected throughout; alerts and a runbook on `rate_limited` and `cap_reached` refusals and on live leaves nearing the cap; guidance for raising `--new-name-rate` and `--max-leaves` together.
 
 Done when tests show the fail-closed result for each: Egress Gateway down; `ext_proc` down; certificate minter down; identity service down past certificate expiry; Credential Provider down; node agent killed and restarted; Kubernetes API unreachable from each component; policy deleted while connections are open; a node reboot with Sandboxes on it. For each, the test also records how long recovery takes once the component returns.
 
