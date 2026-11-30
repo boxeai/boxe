@@ -25,7 +25,8 @@
 //
 // # Call sequence in the gateway's ext_proc
 //
-// The ext_proc runs headers-only by default (ADR 0002). Signing must be the
+// The ext_proc runs headers-only by default (docs/dev/architecture.md
+// section 5). Signing must be the
 // last header mutation, so the caller applies every other change to its view
 // of the headers before step 1.
 //

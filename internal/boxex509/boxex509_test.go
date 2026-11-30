@@ -16,7 +16,7 @@ import (
 )
 
 func TestOIDs(t *testing.T) {
-	// Spelled out from docs/contracts so an accidental edit fails here.
+	// Spelled out from docs/dev/contracts so an accidental edit fails here.
 	if got := OIDComponentPodIdentity.String(); got != "1.2.840.113556.1.8000.2554.16654.59149.29108.16666.45260.11422746.8722139.2" {
 		t.Fatal(got)
 	}

@@ -10,7 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// The entry points other front ends use (boxectl console, ADR 0007), so
+// The entry points other front ends use (boxectl console), so
 // they create, delete and summarise Sandboxes with the code the CLI uses.
 
 // Site is what the summary knows about the install (ReadSite).

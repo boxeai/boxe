@@ -1,0 +1,241 @@
+---
+title: Design decisions
+weight: 3
+description: The lasting design choices behind boxe, why they were made, and what was rejected.
+---
+
+# Design decisions
+
+Each section is one choice that shapes boxe and would look odd without its reason. They describe the design as it stands. A new lasting decision gets a section here in the same commit that builds it; a decision that changes rewrites its section.
+
+## Enforce on the node, at the host end of the pod's interface
+
+**Decision.** `boxe-node` confines each Sandbox with nftables rules keyed on the host end of its pod's veth, in the node's root network namespace, with a standing drop for every unregistered pod interface. Kata is used unmodified.
+
+**Why.** Kata's default networking mirrors packets between the pod's `eth0` and the VM with tc, bypassing netfilter in the pod's namespace, and every container of a Kata pod runs inside the VM. So neither pod-namespace rules nor a sidecar can confine a Guest. The host end of the veth is the one place the Guest cannot reach and the mirroring does not bypass.
+
+**Consequences.**
+- Works only with CNIs that give each pod a veth whose host end is in the root namespace (kind's default CNI, the AWS VPC CNI without security groups for pods), and must coexist with the CNI's and kube-proxy's rules.
+- A wrong rule takes down the whole node, so every change is one transaction checked against the node's own connectivity.
+- The kubelet cannot reach Sandboxes, so Sandbox pods use exec probes only.
+- Nested Docker containers are confined like the Guest itself.
+
+**Alternatives rejected.**
+- Kata's `l3forwarding` networking model: experimental, IPv4-only, one interface, Rust runtime only. Kept as the fallback.
+- Launching the VM from an ordinary pod, as Substrate does: a VM launcher to maintain, and no agent-sandbox RuntimeClass path.
+- A NetworkPolicy-enforcing CNI: boxe must not depend on one.
+
+## Gateways are Envoy with a Go ext_proc
+
+**Decision.** Both gateways are stock Envoy with Go sidecars: an `ext_proc` for decisions, a certificate minter over SDS, and, for egress, an xDS server that pushes each policy's server-name table into Envoy's listener matcher.
+
+**Why.** The most dangerous bugs in an intercepting proxy are HTTP parsing disagreements with the upstream, and Envoy's codec is hardened against them. ate-gress is already an Envoy `ext_proc` with a fuzzed path matcher and test tooling, and Substrate's Apache-2.0 egress gateway can be forked.
+
+**Consequences.**
+- Envoy does not remove the hard part: authentication, policy, credential fetching and SigV4 signing all live in Go.
+- Filter chains stay fixed and only the matcher changes with policy, because Envoy applies a matcher-only change in place and keeps open tunnels.
+- Every filter-state value that affects routing or identity must be in the connection-pool key, or connections opened by one tunnel serve another.
+- SigV4 for services that send no payload hash needs the body, so the `ext_proc` asks for a buffered body for those requests, with a cap.
+- The Envoy version is pinned; wildcard server names use regex predicates rather than Envoy's work-in-progress `domain_matcher`.
+
+**Alternatives rejected.**
+- A single Go proxy: fewer parts, but its HTTP parser would be the weak point.
+- Substrate's Rust dynamic module for chain selection: nested `filter_chain_matcher`s do the same on stock Envoy.
+
+## Substrate's identity model, not SPIRE
+
+**Decision.** Identities are SPIFFE-shaped, but there is no SPIRE. Components get certificates from the Kubernetes PodCertificate API through boxe's own signer; `boxe-identity` mints Sandbox Certificates and Sandbox Tokens and serves the issuer's discovery document.
+
+**Why.** No SPIRE server and agents to operate, and the issuance checks (is this pod on the calling node, do the UIDs match) stay in code boxe controls.
+
+**Consequences.**
+- Kubernetes 1.37 is the floor: PodCertificateRequest and ClusterTrustBundle are GA there and need no feature gates.
+- boxe owns its signing keys, their rotation, and the JWKS that AWS reads.
+- No SPIFFE federation or Workload API; nothing in the Guest ever needs one.
+
+**Alternatives rejected.**
+- SPIRE: another stateful system to run, for checks boxe has to customise anyway.
+- `podCertificate` volumes for Sandboxes: they would put a private key in the Guest.
+
+## Identity follows the name; UIDs tell instances apart
+
+**Decision.** A Sandbox's SPIFFE ID is built from its namespace and name (`.../ns/<ns>/sandbox/<name>`), and the Sandbox Certificate also carries the Sandbox's, claim's and pod's UIDs, which the Egress Gateway checks against the live objects on every connection.
+
+**Why.** IAM trust policies and audit logs are written by people, who name Sandboxes, not generated warm-pool names or UIDs. The UID check makes a certificate useless the moment its Sandbox or pod is replaced, rather than when it expires; Substrate documents this check but does not perform it.
+
+**Consequences.**
+- A re-created Sandbox of the same name matches the same trust policies; that is intended.
+- Caches of credentials and tokens are keyed by Sandbox UID, so a re-created Sandbox never inherits its predecessor's.
+- An unclaimed warm-pool VM has no identity and no egress.
+
+**Alternatives rejected.**
+- Identity by pod or VM: changes on every restart, and warm pods have meaningless names.
+- Identity by UID alone: unreadable in IAM policies and audit.
+
+## One EgressPolicy holds hosts, routes and credentials
+
+**Decision.** One namespaced `EgressPolicy` carries the host verdict, the method and path routes and the credential effect together, selects Sandboxes by label, and combines with other policies as a union of allow rules. Rules that cannot be merged reject the policies involved and deny the host.
+
+**Why.** With separate objects for host verdicts and routes (Substrate plus ate-gress), a passthrough rule in one silently removes a host from the other. One object makes every decision about a host visible in one place.
+
+**Consequences.**
+- ate-gress's matcher and route compiler are copied into boxe, not imported: its packages are internal and written against its own types. Copied files carry their source header and are listed in `NOTICE`; a fix in either copy is carried to the other by hand.
+- Conflicting rules for one host (different credentials, or inspect against passthrough) are rejected, not merged.
+- Whoever chooses a Sandbox's labels chooses its policy. That is acceptable because Team members are trusted and labels come only from admin-written classes and templates.
+
+**Alternatives rejected.**
+- Substrate's `EgressPolicy` plus ate-gress's `EgressRoutePolicy`: the gap above.
+- A separate credential binding object: a second object deciding what leaves a Sandbox, with the same gap.
+
+## Credentials are named by URI and resolved by pluggable providers
+
+**Decision.** A rule names a credential as `boxe-secret://<provider>/<path>`. The host picks a provider registered with the install; the gateway calls it over mTLS with the URI and the Sandbox's verified SPIFFE ID, and the provider decides by its own default-deny policy. The bundled `k8s` provider requires an admin's grant for the Sandbox's namespace and an opt-in label on the Secret.
+
+**Why.** Naming Secrets directly in the API means every new secret store changes the API and the gateway, and the access rule lives invisibly in code. URIs let stores plug in, and make access a visible admin decision. The model and the provider proto mirror Substrate's, so a Substrate provider ports with a rename.
+
+**Consequences.**
+- Writing a policy reaches no Secret by itself, not even in its own namespace: it needs the grant and the label.
+- Vault or a cloud secret manager plugs in as a provider, with no gateway or API change.
+- A URI naming no registered provider fails closed.
+- The registry and grant table are ConfigMaps today, with no status of their own.
+
+**Alternatives rejected.**
+- Keep naming Secrets, add providers by name: every store needs an API field, and access stays invisible.
+- A `CredentialBinding` object joined with the policy at the gateway: two objects disagreeing about one host again.
+
+## boxe owns its resource API as CRDs
+
+**Decision.** Everything boxe offers is a CRD in `boxe.samueltorres.github.io`: `Sandbox`, `SandboxClass`, `EgressPolicy`, `IngressPolicy`. There is no aggregated API server and no store of boxe's own. Platforms build on these kinds, never on agent-sandbox's.
+
+**Why.** Platforms need a stable API that does not tie them to agent-sandbox. Kubernetes already provides storage, watches, RBAC and audit.
+
+**Consequences.**
+- agent-sandbox is a backend reached only through `internal/sandboxbinding`, `internal/sandboxrender` and the reconciler, so it can be replaced without a new API.
+- Every field of a new kind is shaped so that its absence allows less, held by a unit test, so those kinds need no skew guard.
+- A Sandbox's spec sets nothing that chooses policy, so a second name for the same identity cannot widen anything.
+
+**Alternatives rejected.**
+- A custom API server: a new stateful component and a second source of truth, for nothing CRDs cannot do.
+- Platforms writing `SandboxClaim`s directly: ties them to agent-sandbox.
+- A `sandboxNames` selector field on policies: its absence widens the selection.
+
+## `boxectl` is the front door, on the user's own credentials
+
+**Decision.** `boxectl sandbox create` writes a boxe `Sandbox` as the user and waits until boxe has wired it (bound, certificate issued, policies listed with their `Accepted` state). `get`, `list`, `shell` and `exec` work on the same summary. The policy commands stay offline.
+
+**Why.** Getting a working Sandbox otherwise means knowing several projects' objects, and nothing says whether the Sandbox can reach anything. Doing it in the client, with the user's kubeconfig, needs no server and no impersonation: the creator stamp and the audit log name the user.
+
+**Consequences.**
+- The summary is read from Kubernetes, so it is only as fresh as those objects. It reports and never decides.
+- A directly written `SandboxClaim` still works and `boxectl` still reads, enters and deletes it.
+
+**Alternatives rejected.**
+- A boxe server that creates Sandboxes for users: it would have to impersonate them and keep state.
+
+## The console is a local web UI
+
+**Decision.** `boxectl console` serves a web UI on `127.0.0.1` from the `boxectl` process, with the user's kubeconfig. It writes what the user could write with `kubectl` or `boxectl`, follows the components' decision events, and decides nothing: explanations and lint use the gateway's own code.
+
+**Why.** Checking boxe by hand means many `kubectl` calls across objects and pod logs; one page shows Sandboxes, policies, credentials and live decisions together, without a new component.
+
+**Consequences.**
+- RBAC decides; the UI disables what a `SelfSubjectAccessReview` refuses.
+- A local server holding credentials is a target for other pages: it listens on loopback only, refuses foreign `Host` headers, needs a per-run token held in an `HttpOnly`, `SameSite=Strict` cookie and a custom header on every write, and answers no CORS.
+- Secrets are watched as metadata only; their data is never read.
+- The UI is React and TypeScript built with Vite; the built files are committed and embedded, so building `boxectl` needs no Node.
+
+**Alternatives rejected.**
+- An in-cluster console behind the Ingress Gateway: a server that impersonates users, with its own threat model.
+- A terminal UI: the editors, request feed and explain trace fit a page better.
+- Plain JavaScript modules: too little for editors with live validation.
+
+## Sandboxes are made from admin classes, never from a pod template
+
+**Decision.** A `Sandbox` names a cluster-scoped, admin-only `SandboxClass` that holds typed fields (RuntimeClass, image default and allowlist, size and maximum, security level, labels, env, disk, readiness command, placement) and no pod template. A Sandbox may choose image, command, args, env and resources within the class's bounds and declares its own ports; nothing else. A namespace may use a class only where RBAC grants the verb `use` on it.
+
+**Why.** What a class fixes (runtime, placement, registries, size) is cluster business, which Kubernetes models as a cluster-scoped `*Class`. Typed fields let boxe own every node-protecting part of the pod. The `use` grant keeps a cluster-scoped class from being open to every namespace without a selector field whose absence would match everything.
+
+**Consequences.**
+- The security level (`NonRoot`, `Root`, `Privileged`) is the admin's, and governs only the Guest, because nothing in the VM enforces anything.
+- The Sandbox's spec is immutable and the class is read once, at first render; a later class change does not touch running Sandboxes.
+- Class labels, not the Sandbox, decide which policies select it.
+- A Sandbox's creator decides which of its ports may receive ingress; an IngressPolicy decides who.
+
+**Alternatives rejected.**
+- A namespaced boxe template kind: lets a Team choose runtime and placement, or needs a third level above it.
+- Keeping a pod template beside the class: two ways to make a Sandbox.
+- Open classes for every namespace: not fail-closed.
+
+## The claim stays the backend; the controller never adopts
+
+**Decision.** `boxe-controller` renders each Sandbox into a `SandboxTemplate` and an empty `SandboxWarmPool`, both owned by the Sandbox, and a same-named `SandboxClaim` it owns. It never adopts an object it did not create for that Sandbox.
+
+**Why.** The claim is what agent-sandbox binds and what identity already rests on, so keeping it leaves the binding, the SPIFFE ID and every reader unchanged. Refusing to adopt means nobody can pre-plant an object that the controller would then manage or delete.
+
+**Consequences.**
+- Class-made Sandboxes start cold; warm starts need a hand-written template, warm pool and direct claim.
+- A conflicting same-named object makes the Sandbox `Failed` and survives its deletion.
+
+**Alternatives rejected.**
+- Writing agent-sandbox `Sandbox` objects directly without a claim: a second identity shape.
+- Adopting existing objects by name: a planted object would be taken for the Sandbox's own.
+
+## The creator is stamped at admission, without impersonation
+
+**Decision.** Admission policies inside the API server stamp `boxe.dev/creator` with the requesting user on Sandboxes and claims and forbid forging, changing or removing it. `boxe-controller` creates a boxe Sandbox's claim as itself and copies the stamp; it is the only writer allowed to name someone else, and only on a claim owned by the same-named Sandbox.
+
+**Why.** The `creator` Caller in an IngressPolicy rests on this stamp, so it must be the API server's own record of the requester. Admission policies need no webhook and fail closed. Impersonation for the controller cannot be scoped, so a compromised controller would become any user.
+
+**Consequences.**
+- Other controllers acting for a user must impersonate that user (scoped by name), so the stamp and the audit log stay true.
+- Only `boxe-controller`, at create, may put a Sandbox owner reference on a claim.
+
+**Alternatives rejected.**
+- `boxe-controller` impersonating the creator: unscoped impersonation of every user.
+- A mutating webhook: a boxe process in the API server's write path.
+
+## Policy CRDs never prune, and the gateways trust only what the sentinel proves
+
+**Decision.** The policy CRDs keep unknown fields under `spec`, the EgressPolicy CRD carries a schema revision that an admission policy refuses to lower, and both gateways trust a policy LIST only when an install-created schema sentinel, with its canaries, comes back intact in the same unpaged response. Every reader decodes policies strictly.
+
+**Why.** An API server with an older CRD prunes fields it does not know, and pruning a field whose absence allows more (routes, paths) silently widens a policy, on read or, after any write, for good. Stopping the pruning covers every writer; the sentinel proves, per response, that the decoder serving it knew every widening field.
+
+**Consequences.**
+- A misspelled field is accepted by the API server and stored; the components reject the policy as Invalid (denying its hosts) and `boxectl lint` reports it.
+- A field whose absence allows more never enters a released API version.
+- A missing or pruned sentinel denies all egress (or ingress) until it is re-applied.
+- Not covered: a deliberate downgrade with the guard removed, or markers removed by hand.
+
+**Alternatives rejected.**
+- An annotation on every policy listing its widening fields: every author and tool must keep it right forever.
+- Guarding the CRD alone: a lagging API server still prunes silently.
+- Trusting the cache after a settle time: time proves nothing about which decoder served a response.
+
+## Narrowing a policy resets the Sandbox's tunnels; stale nodes fail closed
+
+**Decision.** When a Sandbox's compiled policy narrows, `boxe-node` resets all of that Sandbox's tunnels at once and again 90 s later. `boxe-node` judges its view of the API fresh only from positive proof, and while stale answers no DNS and refuses new ingress deliveries.
+
+**Why.** The gateway keeps open tunnels, so a passthrough or WebSocket stream would otherwise outlive the policy that allowed it. A watch can die without any error, so the absence of errors proves nothing about freshness.
+
+**Consequences.**
+- A narrowing cuts all of the Sandbox's streams, not only the affected ones.
+- An API outage longer than 30 s stops DNS for every Sandbox on the node.
+
+**Alternatives rejected.**
+- A maximum connection duration: cuts every long stream, and still leaves a window.
+- Per-policy filter chains with a drain: breaks the fixed-chain rule, and the drain time is process-wide.
+- Connection tracking in the `ext_proc`: lost on restart, which fails open.
+- Freshness from watch error handlers or bookmarks: the first is what failed, and bookmarks are neither frequent nor guaranteed.
+
+## Ingress serves one certificate per hostname and refuses uniformly
+
+**Decision.** The Ingress Gateway mints a short-lived leaf per exact hostname on demand from a CA name-constrained to the ingress domain, bounded by a cap on live leaves and a rate on new names. Every refusal between Caller authentication and admission is the same `403 not_allowed`.
+
+**Why.** Per-hostname leaves keep host-only cookies and certificates scoped to one Sandbox port; the name constraint means the CA cannot be used beyond the ingress domain; the bounds stop a flood of names from exhausting the gateway. A uniform refusal tells a Caller nothing about Sandboxes it may not reach.
+
+**Consequences.**
+- A public CA cannot mint per hostname, so public trust for external Callers is still to be settled.
+- The precise refusal reason is only in the decision event.
+
+**Alternatives rejected.**
+- Per-namespace wildcard certificates: one key serves every Sandbox in a Team.

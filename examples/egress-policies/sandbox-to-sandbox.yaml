@@ -1,0 +1,35 @@
+# One Sandbox calling another: the caller's half. Sandboxes labelled
+# boxe.dev/profile: reviewer-client may call the review API of
+# Sandboxes in namespace research, and the Egress Gateway attaches a Sandbox
+# Token naming the caller. The target's half is an IngressPolicy:
+# examples/ingress-policies/sandbox-to-sandbox.yaml. See
+# docs/guides/ingress.md.
+#
+#   boxectl test examples/egress-policies/sandbox-to-sandbox.tests.yaml
+#
+# The URL is the target's ingress hostname,
+# https://<port>-<sandbox>.<namespace>.<ingress-domain>/, always on port 443.
+# A wildcard covers one DNS label, so it never matches an agent-sandbox
+# Sandbox created without a claim (<port>-<name>.direct.<namespace>.<domain>).
+# The audience must be the install's ingressAudience, and ingress-domain
+# hostnames are reachable only through a sandboxToken rule. The Guest's DNS
+# must resolve the ingress domain. boxectl decides with the default ingress
+# domain, sandboxes.internal.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata:
+  name: reviewer-client
+  namespace: research
+spec:
+  sandboxSelector:
+    matchLabels: {boxe.dev/profile: reviewer-client}
+  rules:
+  - https:
+      hosts: ["*.research.sandboxes.internal"]
+      routes:
+      - methods: [POST]
+        paths: [/v1/review]
+      - methods: [GET]
+        paths: [/healthz]
+      effects:
+        sandboxToken: {audience: boxe-ingress}

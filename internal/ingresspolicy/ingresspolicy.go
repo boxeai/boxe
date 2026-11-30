@@ -2,10 +2,10 @@
 // a target Sandbox, from the IngressPolicies in the target's namespace. It is
 // pure: no I/O, no Kubernetes client, no logging, no clock. The Ingress
 // Gateway (P4.4, P4.5) authenticates the Caller, finds the target and its
-// policies, and asks Decide; docs/contracts/ingress-decision.md is the
+// policies, and asks Decide; docs/dev/contracts/ingress-decision.md is the
 // contract both sides build against.
 //
-// Semantics (docs/architecture.md section 8):
+// Semantics (docs/dev/architecture.md section 10):
 //
 //   - Default deny. A target no policy selects is reachable by nobody; a
 //     selected one only on a port some rule names, by a Caller some from
@@ -27,7 +27,7 @@
 //     such a policy may have selected the target, the reason is
 //     PolicyInvalid.
 //
-// Decisions, ruled in docs/decisions/README.md (D2, D5-D8) and marked
+// Decisions (D2, D5-D8; docs/reference/ingresspolicy.md states them), marked
 // DECISION(P4.1) where they are implemented:
 //
 //   - Each from entry names exactly one kind, and each kind matches exactly
@@ -61,7 +61,7 @@ import (
 )
 
 // SelectionLabelPrefix is the only label prefix policies select on
-// (docs/contracts/sandbox-binding.md, "Selection labels").
+// (docs/dev/contracts/sandbox-binding.md, "Selection labels").
 const SelectionLabelPrefix = "boxe.dev/"
 
 // Patterns the CRD schema holds; TestCRDPatterns checks they match the
@@ -185,7 +185,7 @@ type SandboxCaller struct {
 	// namespace in SPIFFEID.
 	Namespace string
 	// SandboxName, SandboxUID and PodUID identify the live calling Sandbox
-	// (docs/contracts/sandbox-binding.md). SandboxUID is required, so a
+	// (docs/dev/contracts/sandbox-binding.md). SandboxUID is required, so a
 	// Caller can only be built from a Sandbox the gateway found.
 	SandboxName, SandboxUID, PodUID string
 	// Labels are the calling Sandbox's selection labels. Keys without the

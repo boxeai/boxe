@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P4.2 end-to-end: creator stamping (docs/contracts/creator-stamp.md) on the
+// P4.2 end-to-end: creator stamping (docs/dev/contracts/creator-stamp.md) on the
 // kind cluster, with users impersonated by kubectl --as and a service
 // account standing in for a controller that acts for users.
 //
@@ -12,7 +12,7 @@
 //     suspend and resume); an unclaimed warm-pool pod records nobody;
 //   - a claim by bob against an empty warm pool (replicas 0) is served by a
 //     Sandbox the controller makes for it (D4): its pod template and pod
-//     record bob, its own metadata nobody (docs/findings/P4.2-followup.md);
+//     record bob, its own metadata nobody;
 //   - a claim or Sandbox that names anyone but its requester is refused;
 //   - every update that alters or removes the stamp, on the claim, the
 //     Sandbox or the pod, is refused, cluster-admin included, while other

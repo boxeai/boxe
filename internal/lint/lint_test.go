@@ -97,7 +97,7 @@ func TestRun(t *testing.T) {
 		{EmptyRoutes, "w/closed", "spec.rules[0].https.routes", []string{"closed.example.com"}},
 		// Credentials.
 		{CleartextCredential, "u/nulls", "spec.rules[2].http.effects", []string{"cleartext"}},
-		{CredentialLabel, "u/keyed", "spec.rules[0].https.effects.replaceHeaders[0].credentialUri", []string{`boxe.dev/credential: "true"`, "u/a", "grant table", "D91"}},
+		{CredentialLabel, "u/keyed", "spec.rules[0].https.effects.replaceHeaders[0].credentialUri", []string{`boxe.dev/credential: "true"`, "u/a", "grant table", "nothing is granted by default"}},
 		{CredentialUnused, "w/closed", "spec.rules[0].https.effects", nil},
 		{CredentialEveryPath, "u/keyed", "spec.rules[0].https.effects", []string{"routes are omitted"}},
 		// D90, D93: the bundled providers' path shapes, and a provider
@@ -137,7 +137,7 @@ func TestRun(t *testing.T) {
 }
 
 func TestRunClean(t *testing.T) {
-	for _, f := range run(t, "../../examples/policies") {
+	for _, f := range run(t, "../../examples/egress-policies") {
 		if f.Severity != Info {
 			t.Errorf("example policy: %s", f)
 		}

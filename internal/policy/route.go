@@ -154,8 +154,8 @@ type Request struct {
 	Path string
 }
 
-// DecideRequest decides one HTTP request (decisions D16–D23 in
-// docs/decisions/P2.2.md). The request is allowed (Verdict
+// DecideRequest decides one HTTP request (decisions D16–D23;
+// docs/reference/egresspolicy.md, "Routes"). The request is allowed (Verdict
 // Inspect, ReasonAllowed) when its destination's slot is Inspect and some
 // rule of that slot allows it: a rule with no routes allows every request;
 // otherwise a route must match the method and the canonical path. Routes of

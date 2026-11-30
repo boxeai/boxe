@@ -98,7 +98,7 @@ type TokenMinter interface {
 	MintSandboxToken(ctx context.Context, in *identityv1.MintSandboxTokenRequest, opts ...grpc.CallOption) (*identityv1.MintSandboxTokenResponse, error)
 }
 
-// AWSServer implements FetchAWSCredentials (docs/contracts/credential-provider.md)
+// AWSServer implements FetchAWSCredentials (docs/dev/contracts/credential-provider.md)
 // for URIs of provider aws.boxe.dev, role/<role ARN> (D93): through a
 // Sandbox Token and AssumeRoleWithWebIdentity. It reads no Kubernetes
 // object: static keys are the k8s provider's.

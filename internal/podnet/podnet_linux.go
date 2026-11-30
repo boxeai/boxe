@@ -4,7 +4,8 @@
 // that gives pods a veth into the node's root network namespace: the pod's
 // network namespace from the CRI, the peer index of its eth0 read with
 // netlink inside that namespace, and the link with that index in the root
-// namespace, cross-checked from both ends (docs/findings/P0.4.md).
+// namespace, cross-checked from both ends (docs/dev/architecture.md
+// section 4, "Finding the interface").
 package podnet
 
 import (

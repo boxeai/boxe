@@ -13,7 +13,7 @@ import (
 )
 
 // Metrics are the counters derived from decision events. Every label has a
-// closed set of values (docs/contracts/decision-event.md, Metrics): never a
+// closed set of values (docs/dev/contracts/decision-event.md, Metrics): never a
 // host, path, name or Sandbox.
 type Metrics struct {
 	// Decisions counts every decision, whether or not its event was

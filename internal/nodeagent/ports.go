@@ -9,7 +9,7 @@ import (
 )
 
 // PortQuarantine is how long a released port stays unallocated
-// (docs/contracts/node-listeners.md).
+// (docs/dev/contracts/node-listeners.md).
 const PortQuarantine = 60 * time.Second
 
 // Ports is a registration's pair of listener ports.

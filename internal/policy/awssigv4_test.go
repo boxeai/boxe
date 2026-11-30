@@ -157,10 +157,11 @@ func TestSigV4HeadersReserved(t *testing.T) {
 	}
 }
 
-// TestAWSSampleCompiles: the sample policy (examples/sandbox-base) is
-// accepted and gives each regional host its rule's credential.
+// TestAWSSampleCompiles: the sample policy
+// (examples/egress-policies/aws-role.yaml) is accepted and gives each
+// regional host its rule's credential.
 func TestAWSSampleCompiles(t *testing.T) {
-	b, err := os.ReadFile("../../examples/sandbox-base/aws-egress-policy.yaml")
+	b, err := os.ReadFile("../../examples/egress-policies/aws-role.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

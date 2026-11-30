@@ -1,6 +1,6 @@
 // Package boxex509 holds boxe's private X.509 extensions and their OIDs, as
-// defined in docs/contracts/component-certificate.md and
-// docs/contracts/sandbox-certificate.md. Every OID boxe uses lives here.
+// defined in docs/dev/contracts/component-certificate.md and
+// docs/dev/contracts/sandbox-certificate.md. Every OID boxe uses lives here.
 package boxex509
 
 import (

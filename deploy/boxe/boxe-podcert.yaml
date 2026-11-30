@@ -13,7 +13,7 @@
 #   - podCertificate: {signerName: boxe.dev/component-identity, keyType: ECDSAP256,
 #                      credentialBundlePath: credentialbundle.pem}
 #   - clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: ca.pem}
-# Certificates follow docs/contracts/component-certificate.md, including the
+# Certificates follow docs/dev/contracts/component-certificate.md, including the
 # component pod identity extension. Pods owned by an agents.x-k8s.io Sandbox
 # are refused (Denied, reason SandboxPod).
 #

@@ -1,6 +1,6 @@
 // Command boxe-credprovider-aws is the AWS Credential Provider, registered
 // as aws.boxe.dev: FetchAWSCredentials, to
-// docs/contracts/credential-provider.md. It serves the Egress Gateway, and
+// docs/dev/contracts/credential-provider.md. It serves the Egress Gateway, and
 // nobody else, AWS credentials for one Sandbox: for a URI
 // boxe-secret://aws.boxe.dev/role/<role ARN>, it mints a Sandbox Token
 // (audience sts.amazonaws.com) from boxe-identity and exchanges it with STS

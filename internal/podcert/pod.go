@@ -18,7 +18,7 @@ const SandboxGroup = sandboxbinding.SandboxGroup
 //
 //   - A Sandbox's pod is refused (reason SandboxPod): a podCertificate volume
 //     would put a component private key in the Guest. The contract
-//     (docs/contracts/component-certificate.md, sandbox-binding step 1) names
+//     (docs/dev/contracts/component-certificate.md, sandbox-binding step 1) names
 //     the controller owner reference; any owner reference of kind Sandbox in
 //     group agents.x-k8s.io is refused here, controller or not, and whether or
 //     not the Sandbox still exists, since refusing more is the safe side.

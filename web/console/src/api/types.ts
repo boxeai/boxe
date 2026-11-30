@@ -1,4 +1,4 @@
-// Shapes of docs/contracts/console-api.md. Kubernetes objects travel as their
+// Shapes of docs/dev/contracts/console-api.md. Kubernetes objects travel as their
 // JSON, so EgressPolicy and IngressPolicy follow api/v1alpha1.
 
 export type Ref = { namespace: string; name: string };
@@ -118,7 +118,7 @@ export type SandboxSummary = {
 
 export type WarmPool = { namespace: string; name: string; template: string; replicas: number; ready: number };
 
-/** docs/contracts/decision-event.md, as JSON. Unknown fields are ignored. */
+/** docs/dev/contracts/decision-event.md, as JSON. Unknown fields are ignored. */
 export type DecisionEvent = {
   time: string;
   msg: string;
@@ -139,7 +139,7 @@ export type DecisionEvent = {
   destination?: { authority?: string; host?: string; port?: number; sni?: string; transport?: string };
   request?: { method?: string; path?: string; path_truncated?: boolean; query_present?: boolean; upgrade?: string };
   dns?: { qname?: string; qtype?: string; qclass?: string; transport?: string; rcode?: string };
-  /** docs/contracts/decision-event.md, Credentials (P5.9). URIs, never values. */
+  /** docs/dev/contracts/decision-event.md, Credentials (P5.9). URIs, never values. */
   credential?: {
     type: "replaceHeaders" | "resignAwsSigV4" | "sandboxToken" | string;
     headers?: Record<string, { credential_uri?: string; provider?: string; audience?: string; expiration_seconds?: number; injected?: boolean; cached?: boolean; failure?: string }>;

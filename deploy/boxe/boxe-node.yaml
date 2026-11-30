@@ -17,7 +17,7 @@
 # only (spiffe://boxe.local/ns/boxe-system/sa/boxe-ingress), checks the named
 # Sandbox against this node's objects and registrations, and dials its pod
 # port from a socket marked 0x0b0e, the only mark the rule set's output chain
-# admits towards a Sandbox (docs/contracts/ingress-delivery.md).
+# admits towards a Sandbox (docs/dev/contracts/ingress-delivery.md).
 #
 # Privileges, and why each is needed:
 # - hostNetwork: the rule set and the listeners live in the node's root
@@ -206,7 +206,7 @@ spec:
         # (the standing drop applies) and gets no Tunnel or certificate.
         - -sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
         # /metrics on the node's address: boxe_decisions_total and the event
-        # counters of the DNS relay (docs/contracts/decision-event.md).
+        # counters of the DNS relay (docs/dev/contracts/decision-event.md).
         # Sandboxes cannot reach it: their TCP goes to their Tunnel.
         ports:
         - {name: metrics, containerPort: 9465}

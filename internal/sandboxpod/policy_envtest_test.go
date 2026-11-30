@@ -619,7 +619,7 @@ func TestSandboxPodPolicySystemNamespaces(t *testing.T) {
 // ConfigMap's sandboxRuntimeClasses, read at admission; a missing key or
 // ConfigMap allows nothing. A missing ConfigMap refuses every pod, Sandbox
 // or not: the API server resolves the parameter before it evaluates the
-// match conditions (DECISION(P5.10), docs/decisions/P5.10.md). Runs last (it replaces the ConfigMap, and
+// match conditions (DECISION(P5.10), docs/dev/contracts/sandbox-pod-admission.md). Runs last (it replaces the ConfigMap, and
 // restores it).
 func TestSandboxPodPolicySetting(t *testing.T) {
 	cs, _ := apiServer(t)

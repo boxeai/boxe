@@ -112,7 +112,7 @@ func validate(obj map[string]any) ([]FieldError, error) {
 	}
 	var out []FieldError
 	for _, path := range pruning.PruneWithOptions(obj, c.strict, true, structuralschema.UnknownFieldPathOptions{TrackUnknownFieldPaths: true}) {
-		out = append(out, FieldError{Field: path, Message: "unknown field: the API server keeps it (D82), and boxe refuses the policy as Invalid"})
+		out = append(out, FieldError{Field: path, Message: "unknown field: the API server keeps it, and boxe refuses the policy as Invalid"})
 	}
 	var errs field.ErrorList
 	meta, _ := obj["metadata"].(map[string]any)

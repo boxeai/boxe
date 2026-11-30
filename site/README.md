@@ -20,13 +20,12 @@ Which file goes where is the `sources` table in `tools/site-content/main.go`:
 
 | Section | From |
 |---|---|
-| Get started | `docs/get-started/*.md` |
-| Concepts | `docs/concepts/*.md`, `docs/architecture.md` |
+| Get started | `docs/overview.md`, `docs/quickstart.md`, `docs/install.md` |
 | Guides | `docs/guides/*.md` |
-| Reference | `docs/boxectl.md`, `GLOSSARY.md`, `docs/contracts/` |
-| Decisions | `docs/adr/` |
+| Reference | `docs/reference/*.md`, `docs/security.md`, `GLOSSARY.md` |
+| Develop | `docs/dev/*.md`, `docs/dev/contracts/*.md` |
 
-`docs/plan/`, `docs/findings/` and `docs/decisions/` are for contributors and stay off the site. Any other Markdown under `docs/` must be in the table or set `docsite: false` in its front matter, or the generator fails, so a new doc is never silently left out. Front matter in a doc (`title`, `linkTitle`, `weight`, `description`, `estimated_time`) is used as is; otherwise the title comes from the leading heading and the description from the first paragraph.
+`docs/README.md` is the index for reading on GitHub and sets `docsite: false`. Any other Markdown under `docs/` must be in the table or set `docsite: false` in its front matter, or the generator fails, so a new doc is never silently left out. Front matter in a doc (`title`, `linkTitle`, `weight`, `description`, `estimated_time`) is used as is; otherwise the title comes from the leading heading and the description from the first paragraph.
 
 ## Theme
 

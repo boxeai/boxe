@@ -1,7 +1,7 @@
 # Binaries under cmd/ are built for linux/$(ARCH) into bin/linux_$(ARCH)/, each
 # packaged as image boxe/<name>:dev and pushed to the VM's local registry as
-# localhost:5001/boxe/<name>:dev, the name the kind manifests use (Q213:
-# hack/registry-up.sh, hack/image-push.sh).
+# localhost:5001/boxe/<name>:dev, the name the kind manifests use
+# (hack/registry-up.sh, hack/image-push.sh).
 ARCH ?= $(shell go env GOARCH)
 CMDS := $(notdir $(wildcard cmd/*))
 # boxectl is a workstation and CI tool: built, never packaged as an image.
@@ -35,7 +35,7 @@ test:
 	go test ./...
 
 policy-test:
-	go run ./cmd/boxectl test examples/policies/*.tests.yaml
+	go run ./cmd/boxectl test $$(find examples -name '*.tests.yaml' | sort)
 	go run ./cmd/boxectl lint --fail-on warning -f examples/
 
 # Every native fuzz target, FUZZTIME each (hack/fuzz.sh; FUZZ=pattern narrows).
@@ -65,8 +65,9 @@ proto:
 	$(BUF) lint
 	$(BUF) generate
 
-# The console page (ADR 0007): web/console built with Vite into
-# internal/console/ui/dist, which is committed and embedded in boxectl.
+# The console page (docs/dev/design-decisions.md, "The console is a local
+# web UI"): web/console built with Vite into internal/console/ui/dist,
+# which is committed and embedded in boxectl.
 console-ui:
 	cd web/console && npm ci && npm run build
 

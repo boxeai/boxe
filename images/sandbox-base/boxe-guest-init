@@ -5,8 +5,8 @@
 #    tools that ignore the trust variables (dockerd's registry client among
 #    them reads it too).
 # 2. Starts dockerd with /var/lib/docker on an ext4 image loop-mounted from
-#    the docker-store volume, because overlayfs cannot sit on virtio-fs
-#    (docs/findings/P0.2.md). BOXE_DOCKER=off skips it.
+#    the docker-store volume, because overlayfs cannot sit on virtio-fs.
+#    BOXE_DOCKER=off skips it.
 #
 # Run as a user other than root (a SandboxClass at level NonRoot runs UID
 # 1000, P8.4), it skips both: the system store, mkfs, mount and dockerd need

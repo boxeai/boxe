@@ -17,11 +17,11 @@ import (
 const Component = "ingress-gateway"
 
 // Stage is the decision events' stage: one event per Caller request the
-// gateway decided (docs/contracts/decision-event.md).
+// gateway decided (docs/dev/contracts/decision-event.md).
 const Stage = "ingress"
 
 // Reason is a decision event reason of stage ingress. The set is closed
-// (docs/contracts/decision-event.md); every refusal also carries it, in its
+// (docs/dev/contracts/decision-event.md); every refusal also carries it, in its
 // wire form (WireReason: not_allowed before admission, D66), in the
 // boxe-deny-reason response header.
 type Reason string

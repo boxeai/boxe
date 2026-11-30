@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# P5.1 threat matrix (docs/threat-matrix.md): takes the node confinement
+# P5.1 threat matrix (docs/security.md): takes the node confinement
 # away on sandbox nodes for a red run, and puts it back.
 #
 #   nft.sh open NODE...            weaken table inet boxe on each node

@@ -1,8 +1,8 @@
 # boxe sandbox base image: a Guest image that trusts the boxe egress MITM root
 # everywhere (system store, the usual variables, nested containers and
 # BuildKit RUN steps) and runs dockerd on a block-backed /var/lib/docker.
-# Use it with examples/sandbox-base/sandbox-template.yaml; see
-# docs/findings/P1.10.md.
+# SandboxClasses use it as their default image; a hand-written template
+# uses it as examples/sandbox-template/sandbox-template.yaml does.
 #
 # Multi-arch: nothing here is architecture-specific.
 #   docker buildx build --platform linux/arm64,linux/amd64 -t <repo>/sandbox-base images/sandbox-base

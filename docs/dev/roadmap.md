@@ -1,0 +1,81 @@
+---
+title: Roadmap
+weight: 4
+description: Open work and open questions. Nothing here is built.
+---
+
+# Roadmap
+
+Everything on this page is open; nothing here is built. When you finish an item, remove it in the same commit. The rest of the docs describe only what exists.
+
+## Before v1
+
+### Resource API
+
+- **Per-Sandbox selection label.** `boxe-controller` derives `boxe.dev/sandbox: <name>` from the binding so a policy can select exactly one Sandbox; admission refuses a template or pod that sets it, and a name over 63 characters gets no label. Today policies select by class labels only.
+- **`CredentialProvider` and `CredentialGrant` CRDs.** Cluster-scoped, admin-only kinds with status, replacing the `credentialProviders` key of `boxe-install` and the ConfigMap `boxe-system/boxe-credprovider-k8s-grants`. Until their first LIST completes, every credential is refused.
+- **`SandboxPool` for warm starts.** A namespaced `{className, replicas}` that keeps warm VMs of a class; a Sandbox whose spec is exactly `{className}` claims from it, any override starts cold. Today class-made Sandboxes start cold.
+- **IngressPolicy CRD revision.** The IngressPolicy CRD has no schema-revision annotation, so the CRD revision guard does not cover it. Deferred while the API is alpha.
+
+### Rotation and operations
+
+- **Overlapping rotation** for the Sandbox CA, the token issuer's serving CA, the component CA, the egress interception CA, the ingress serving CA and the people-session key. Only Sandbox Token signing keys rotate today; rotating the session key logs every Person out.
+- **Ingress serving certificates for production.** Per-namespace wildcard certificates, and an automated pool rotation of the ingress serving CA; today the CA is replaced by hand (delete its Secret, re-run the init Job, restart).
+- **Private Enterprise Number arc.** The certificate extensions use an OID under a GUID arc; replace it with an IANA PEN arc before v1.
+- **More alert rules.** Only the ingress minting and `boxe-node` freshness alerts ship; the skew guard, token readiness, rejected policies, provider failures and log lag have no shipped rule.
+- **`boxectl test` and `lint --ingress-domain`, and offline tests for IngressPolicy.**
+- **Gateways adopt the freshness package.** `boxe-node` proves its API view fresh; the gateways do not, and can decide on a stale view for about 83 s under an API partition (the tunnel reset's 90 s window covers this).
+
+### Hardening
+
+- **nftables shape check.** `boxe-node` checks that each chain has the expected number of rules, not that the rules are the expected ones.
+- **Pods with a Sandbox owner reference.** A pod with a controller owner reference to a Sandbox that has no pod binds as that Sandbox and could take its identity; anyone who may create pods in the namespace can write one. Suggested fix: only the agent-sandbox controller may create pods with Sandbox owners.
+- **Flaky gate case.** `TestGate/4-p0.4-confinement-with-the-real-gateway/listener-gone-nothing-leaks` failed once in a full gate (egress did not come back through the replacement gateway pod within 180 s; nothing leaked) and passed alone straight after, in 3.5 s. Probably timing under the full gate's load; not investigated.
+- **AWS `sub` check, live red run.** The threat matrix row for using another Team's role has not been run with its mitigation removed on the AWS side.
+- **Hour-long fuzz runs.** `make fuzz FUZZTIME=1h`, every target.
+- **Fresh-cluster guide run.** Follow the install guide and quickstart as written on a cluster built from nothing.
+- **Console walk-through.** Walk every console view on kind and add the console e2e to the gate's sign-off.
+
+### EKS and real AWS
+
+Everything so far runs on kind, with AWS simulated by Floci. These need a real cluster and account:
+
+- **EKS cluster.** EKS 1.37+ with a sandbox node group on an Intel family with nested virtualisation, Kata with Cloud Hypervisor, the VPC CNI without security groups for pods, IMDS hop limit 1, PodCertificates served.
+- **Suite on EKS.** The full e2e suite and threat matrix, with attention to nftables coexistence with the VPC CNI, including the ingress-delivery packet mark. The gate's VM-memory secret scan finds Guest RAM through QEMU's huge pages and needs another method on Cloud Hypervisor. Docker storage needs a block-mode PVC there.
+- **Real IRSA-style flow.** Publish the issuer's discovery document and JWKS at a public HTTPS URL, register it as an IAM OIDC provider, and show: a Guest lists a bucket with credentials AWS issued for its token; a Sandbox in another namespace naming the same role is refused by AWS; CloudTrail shows the Sandbox name as session name; issuer key rotation keeps working. AWS's own trust-policy evaluation and OIDC fetch rules are unproven until then.
+- **Ingress for external Callers.** If per-hostname minting survives on the external path, add a per-source limit on new names before the hostname scheme is called stable.
+
+## After v1
+
+Roughly in order of how soon they pay off.
+
+- **Policy advisor.** Turn denied requests from the decision log into proposed rules for a person to approve.
+- **Refreshing credentials.** OAuth refresh, GitHub App installation tokens, token exchange, as new Credential Providers.
+- **Protocol-aware rules** for MCP and GraphQL. Needs request bodies and a parser per protocol.
+- **Query constraints on routes.** Routes match method and path, never the query string, so `?action=` APIs, S3 subresources (`?acl`, `?delete`) and GraphQL over GET cannot be told apart. The field's absence would allow more, so it can be added to v1alpha1 only before release; after that it needs a new API version.
+- **A2A between Sandboxes as a documented pattern.** The transport exists.
+- **Egress rate and bandwidth limits, quotas.**
+- **Hostname-bound raw TCP** (SSH, databases), with no inspection or injection.
+- **RAM snapshot and restore.** The identity model already allows it; needs Kata support or another VM launcher.
+- **Policy-aware model router.**
+- **Vault and AWS Secrets Manager providers.**
+- **Presigned URLs, SigV4A and chunk-signed uploads** (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`).
+- **`imagePullSecrets` on classes.** Pulls use the nodes' credentials today.
+- **A maximum lifetime on classes.**
+- **Follow agent-sandbox** if its planned identity association and claim-time network policy land in a compatible shape.
+
+Never possible in this design: per-program rules ("only `curl` may reach this host"), because they would trust something inside the Guest.
+
+## Open questions
+
+- **API group name.** `boxe.samueltorres.github.io` is a default, not agreed.
+- **Ingress hostname scheme.** `<port>-<sandbox>.<namespace>.<ingress-domain>` is a default, not agreed; it depends on the two questions below.
+- **Public trust for ingress.** A public CA cannot mint a certificate per hostname, so how external Callers trust the Ingress Gateway is unsettled.
+- **Cross-Sandbox request forgery.** The ingress domain is one browser site, so a page served by Sandbox A can make a browser send B's session cookie to B: those requests are same-site, so `SameSite=Lax` does not stop them. Host-only cookies only stop A from reading B's cookie. Options: put the ingress domain on the public suffix list, or serve Sandboxes from per-Sandbox registrable domains.
+- **Console scale.** The console holds everything in memory, fine for hundreds of Sandboxes. Whether thousands is a goal would be an architecture question.
+- **Rulings awaiting the user's review.** These are built and stand unless the user overturns them:
+  - `boxe-controller` copies the creator stamp onto the claims it creates, rather than impersonating the creator;
+  - only `boxe-controller`, at create, may put a boxe Sandbox owner reference on a claim;
+  - the same-named claim stays the backend and identity anchor, with a rendered template and empty warm pool;
+  - the Sandbox status reasons (`ClassNotFound`, `BackendNotOwned` and the rest);
+  - a narrowing resets all of a Sandbox's tunnels, at once and after 90 s, and `boxe-node` fails DNS and delivery closed while it cannot prove its API view fresh.

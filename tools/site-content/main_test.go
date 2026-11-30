@@ -44,30 +44,28 @@ func read(t *testing.T, path string) string {
 func TestGenerate(t *testing.T) {
 	repo := writeRepo(t, map[string]string{
 		"GLOSSARY.md":                  "# boxe\n\nThe vocabulary.\n",
-		"docs/architecture.md":         "# Architecture\n\nStatus: proposal.\n",
-		"docs/boxectl.md":              "# boxectl\n\n`boxectl` checks [policy](x.md) offline.\n",
-		"docs/get-started/overview.md": "---\nweight: 1\n---\n\n# Overview\n\nboxe runs agents.\n",
-		"docs/contracts/README.md":     "# Contracts\n\nThe wire contracts.\n",
-		"docs/contracts/tunnel.md":     "# Tunnel to gateway\n\nThe CONNECT.\n",
-		"docs/adr/0001-node.md":        "---\nstatus: accepted\n---\n\n# Enforce on the node\n\nBecause.\n",
-		"docs/plan/README.md":          "# Plan\n",
-		"docs/findings/P0.1.md":        "# Finding\n",
-		"docs/scratch.md":              "---\ndocsite: false\n---\n# Scratch\n",
+		"docs/README.md":               "---\ndocsite: false\n---\n# Docs\n",
+		"docs/overview.md":             "---\nweight: 1\n---\n\n# Overview\n\nboxe runs agents.\n",
+		"docs/reference/boxectl.md":    "# boxectl\n\n`boxectl` checks [policy](x.md) offline.\n",
+		"docs/dev/README.md":           "# Develop boxe\n\nThe environment.\n",
+		"docs/dev/architecture.md":     "# Architecture\n\nThe internals.\n",
+		"docs/dev/contracts/README.md": "# Contracts\n\nThe wire contracts.\n",
+		"docs/dev/contracts/tunnel.md": "# Tunnel to gateway\n\nThe CONNECT.\n",
+		"docs/assets/logo.md":          "# not a page\n",
 	})
 	out := filepath.Join(t.TempDir(), "content")
 	if err := generate(repo, out); err != nil {
 		t.Fatal(err)
 	}
 	for path, want := range map[string][]string{
-		"docs/get-started/overview.md":       {"title: Overview", "weight: 1", "repo_source: docs/get-started/overview.md", "{{% include-file %}}"},
-		"docs/concepts/architecture.md":      {"title: Architecture", "repo_source: docs/architecture.md", "description: 'The source of truth"},
-		"docs/reference/boxectl.md":          {"description: '`boxectl` checks policy offline.'"},
-		"docs/reference/glossary.md":         {"repo_source: GLOSSARY.md"},
-		"docs/reference/contracts/_index.md": {"title: Contracts", "repo_source: docs/contracts/README.md", "weight: 10"},
-		"docs/reference/contracts/tunnel.md": {"title: Tunnel to gateway"},
-		"docs/decisions/0001-node.md":        {"title: Enforce on the node", "status: accepted", "description: Because."},
-		"docs/decisions/_index.md":           {"title: Decisions"},
-		"_index.md":                          {"{{< home >}}"},
+		"docs/get-started/overview.md":     {"title: Overview", "weight: 1", "repo_source: docs/overview.md", "{{% include-file %}}"},
+		"docs/reference/boxectl.md":        {"description: '`boxectl` checks policy offline.'"},
+		"docs/reference/glossary.md":       {"repo_source: GLOSSARY.md"},
+		"docs/develop/_index.md":           {"title: Develop boxe", "repo_source: docs/dev/README.md"},
+		"docs/develop/architecture.md":     {"title: Architecture", "repo_source: docs/dev/architecture.md"},
+		"docs/develop/contracts/_index.md": {"title: Contracts", "repo_source: docs/dev/contracts/README.md", "weight: 10"},
+		"docs/develop/contracts/tunnel.md": {"title: Tunnel to gateway"},
+		"_index.md":                        {"{{< home >}}"},
 	} {
 		got := read(t, filepath.Join(out, filepath.FromSlash(path)))
 		for _, w := range want {
@@ -76,7 +74,7 @@ func TestGenerate(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"docs/plan", "docs/findings", "docs/scratch.md"} {
+	for _, path := range []string{"docs/README.md", "docs/assets"} {
 		if _, err := os.Stat(filepath.Join(out, path)); err == nil {
 			t.Errorf("%s: generated, want it left off the site", path)
 		}

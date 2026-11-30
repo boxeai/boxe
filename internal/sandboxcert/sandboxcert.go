@@ -1,5 +1,5 @@
 // Package sandboxcert is the Sandbox Certificate of
-// docs/contracts/sandbox-certificate.md: the Sandbox identity extension's
+// docs/dev/contracts/sandbox-certificate.md: the Sandbox identity extension's
 // encoder and strict decoder, the SPIFFE ID a certificate must carry, and the
 // verifier rules the Egress Gateway (P1.9) and the Tunnel in boxe-node (P1.7)
 // apply. boxe-identity (P1.5) issues certificates with it.

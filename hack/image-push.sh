@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Push images built in the VM's Docker to the VM's local registry
-# (hack/registry-up.sh, Q213) and refresh the kind nodes that already hold
+# (hack/registry-up.sh) and refresh the kind nodes that already hold
 # them. Replaces `kind load docker-image`, which left an import-<date>
 # reference per load on every node and filled the VM's disk.
 #

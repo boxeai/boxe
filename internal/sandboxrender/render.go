@@ -1,6 +1,6 @@
 // Package sandboxrender turns a SandboxClass, a Sandbox and the install's
 // settings into the pod a Sandbox runs (P8.4, D112-D123,
-// docs/decisions/Q188-sandbox-api-ruling.md), or into a typed refusal. It is
+// docs/dev/architecture.md section 11), or into a typed refusal. It is
 // pure: no API calls, no clock. boxe-controller's reconciler
 // (internal/sandboxreconcile) is its only caller in the product; boxectl
 // and the tests use it to say in advance what a class allows.
@@ -735,7 +735,7 @@ func Template(sb *v1alpha1.Sandbox, pod corev1.PodTemplateSpec) (*unstructured.U
 
 // WarmPool is the empty SandboxWarmPool naming sb's template. It never
 // holds a VM: agent-sandbox's claim must name a pool, and from an empty one
-// it creates the Sandbox cold (docs/findings/P4.2-followup.md).
+// it creates the Sandbox cold.
 // DECISION(P8.4): cold start only until SandboxPool (D121) exists (open
 // point 1).
 func WarmPool(sb *v1alpha1.Sandbox) *unstructured.Unstructured {

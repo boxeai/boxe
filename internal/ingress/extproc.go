@@ -54,7 +54,7 @@ const (
 // request, request headers only. It authenticates the Caller, resolves the
 // target from the hostname, decides with ingresspolicy.Decide and, on
 // allow, rewrites the identity headers and hands Envoy the delivery target
-// (docs/contracts/ingress-gateway.md). Every refusal is an immediate
+// (docs/dev/contracts/ingress-gateway.md). Every refusal is an immediate
 // response: no node is contacted.
 type Server struct {
 	extprocv3.UnimplementedExternalProcessorServer

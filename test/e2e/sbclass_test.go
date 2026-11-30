@@ -1,9 +1,8 @@
 //go:build e2e
 
-// P8.4 end-to-end: SandboxClass and the typed boxe Sandbox on kind (D112-D123,
-// docs/decisions/Q188-sandbox-api-ruling.md). Objects in
-// test/e2e/sbclass/objects.yaml, namespace boxe-e2e-sbclass; users are
-// impersonated by kubectl --as. It shows, from inside the Guests:
+// P8.4 end-to-end: SandboxClass and the typed boxe Sandbox on kind (D112-D123).
+// Objects in test/e2e/sbclass/objects.yaml, namespace boxe-e2e-sbclass;
+// users are impersonated by kubectl --as. It shows, from inside the Guests:
 //
 //   - a Sandbox of a NonRoot class runs as UID and GID 1000 with no
 //     capabilities (CapEff 0) and no_new_privs, cannot mount, and its pod

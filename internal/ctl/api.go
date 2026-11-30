@@ -14,7 +14,7 @@ import (
 	"github.com/samueltorres/boxe/internal/policyfile"
 )
 
-// The entry points boxectl console uses (ADR 0007), so it explains and lints
+// The entry points boxectl console uses, so it explains and lints
 // a cluster's policies with the code boxectl explain and lint use. The
 // objects go through the same loader as -f files, so a policy the API server
 // would refuse is reported, not decided from.

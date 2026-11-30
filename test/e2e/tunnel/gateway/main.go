@@ -1,7 +1,7 @@
 // Command gateway is the test egress gateway for the Tunnel's end-to-end
 // tests (test/e2e/tunnel_test.go and the node suite): internal/tunnel/tunneltest's
 // Gateway on the cluster. It serves the CONNECT side of
-// docs/contracts/tunnel-to-gateway.md on -listen with its own component
+// docs/dev/contracts/tunnel-to-gateway.md on -listen with its own component
 // certificate, requires a Sandbox Certificate that passes sandboxcert.Verify
 // against the Sandbox identity trust bundle, and logs every CONNECT it
 // receives as one JSON line ("msg":"connect"). It answers each accepted

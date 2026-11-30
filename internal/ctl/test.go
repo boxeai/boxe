@@ -56,7 +56,7 @@ for its groups and its policies. If the API server or the compiler would refuse
 a policy, the file fails and none of its cases are run.
 
 --as-enforce decides every case as if every Audit policy were Enforce, as
-after switching them (D41); a group can ask for the same with asEnforce.
+after switching them; a group can ask for the same with asEnforce.
 
 Exits 0 if every case passed, 1 if a case failed or a policy is invalid.`
 

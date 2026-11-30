@@ -72,7 +72,7 @@ type Accepted struct {
 }
 
 // Authenticator runs tunnel steps 2 to 13 of
-// docs/contracts/tunnel-to-gateway.md, in order; the first failure decides.
+// docs/dev/contracts/tunnel-to-gateway.md, in order; the first failure decides.
 // Step 1 (the chain against the Sandbox trust bundle, and its validity at
 // the handshake) is Envoy's.
 type Authenticator struct {

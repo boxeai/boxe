@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The local image registry of the kind cluster "boxe" on the Lima VM $VM
 # (default boxe): kind's documented local-registry pattern, for the local
-# test VMs only (Q213, P5.14). Idempotent; hack/kind-up.sh runs it.
+# test VMs only. Idempotent; hack/kind-up.sh runs it.
 #
 #   hack/registry-up.sh        create or restart the registry and wire every node
 #   hack/registry-up.sh gc     delete untagged manifests and unreferenced blobs
@@ -75,7 +75,7 @@ EOF
   if ! docker exec "$node" sh -c 'containerd config dump 2>/dev/null' | grep -Eq "^ *config_path = ['\"]$CERTS_D['\"]"; then
     docker exec -i "$node" sh -ec 'cat >> /etc/containerd/config.toml && systemctl restart containerd' <<EOF
 
-# Added by boxe's hack/registry-up.sh (Q213).
+# Added by boxe's hack/registry-up.sh.
 [plugins."io.containerd.grpc.v1.cri".registry]
   config_path = "$CERTS_D"
 EOF

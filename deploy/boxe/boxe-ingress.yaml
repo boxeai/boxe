@@ -1,6 +1,6 @@
 # boxe-ingress: the Ingress Gateway (P4.4). Envoy v1.39.5 (P0.6's pin) with
 # two sidecars in each pod, both cmd/boxe-ingress-extproc
-# (docs/contracts/ingress-gateway.md):
+# (docs/dev/contracts/ingress-gateway.md):
 #
 #   envoy    listener `ingress` on :8443 (Service boxe-ingress, port 443):
 #            TLS for every Caller with a leaf for the hostname it asked for
@@ -9,7 +9,7 @@
 #            Every request is decided by the ext_proc; an allowed one is sent
 #            over the internal listener delivery_listener, whose tcp_proxy
 #            opens one HTTP/2 CONNECT to boxe-node:9444 on the Sandbox's node
-#            (docs/contracts/ingress-delivery.md), mTLS with this pod's
+#            (docs/dev/contracts/ingress-delivery.md), mTLS with this pod's
 #            component certificate, the node required to be boxe-node.
 #   extproc  `boxe-ingress-extproc run` on 127.0.0.1:9001: authenticates the
 #            Caller (component certificate, Sandbox Token or, with an OIDC
@@ -45,7 +45,7 @@
 # ClusterTrustBundle permission at all. The same Job creates Secret
 # boxe-ingress-session-key (P4.5), mounted only by the extproc container.
 #
-# Timeouts (D27, docs/contracts/ingress-delivery.md "Stream ends"): the
+# Timeouts (D27, docs/dev/contracts/ingress-delivery.md "Stream ends"): the
 # Caller-facing stream idle timeout and the delivery leg's tcp_proxy idle
 # timeout are both 3600 s, set explicitly below; boxe-node has none of its
 # own. Per install: change both together.
@@ -155,7 +155,7 @@ spec:
         - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
         # The root is name-constrained to the ingress domain (D60); an
         # existing pool whose active CA is not is refused, never rewritten:
-        # rotate it (docs/contracts/ingress-gateway.md).
+        # rotate it (docs/dev/contracts/ingress-gateway.md).
         # It also creates the People session key (P4.5), 32 random bytes,
         # if absent; never overwritten (rotating it logs every Person out).
         args: [init, --namespace=boxe-system, --ca-secret=boxe-ingress-serving-ca, --ingress-domain=$(BOXE_INGRESS_DOMAIN),
@@ -340,7 +340,7 @@ data:
         "@type": type.googleapis.com/envoy.extensions.bootstrap.internal_listener.v3.InternalListener
     static_resources:
       listeners:
-      # Every Caller (docs/contracts/ingress-gateway.md).
+      # Every Caller (docs/dev/contracts/ingress-gateway.md).
       - name: ingress
         address: {socket_address: {address: 0.0.0.0, port_value: 8443}}
         per_connection_buffer_limit_bytes: 1048576

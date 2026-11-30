@@ -1,7 +1,7 @@
 //go:build e2e
 
 // P8.1 end-to-end: the boxe Sandbox's admission and reconciler on kind
-// (ADR 0008, D100, D105, D106, D108). Users are impersonated by kubectl
+// (D100, D105, D106, D108). Users are impersonated by kubectl
 // --as; the Sandbox that reaches its Guest, with a real user's own
 // credentials and the audit log, is TestSandboxCLI's. It shows every
 // negative case of P8.1's "Done when":

@@ -226,7 +226,7 @@ func TestInstallSettingsSourced(t *testing.T) {
 		for _, c := range containers {
 			name := at(c, "name")
 			image, _ := at(c, "image").(string)
-			// The kind build's registry (Q213); required names images without it.
+			// The kind build's registry; required names images without it.
 			image = strings.TrimPrefix(image, "localhost:5001/")
 			var args []string
 			if as, ok := at(c, "args").([]any); ok {

@@ -6,9 +6,8 @@
 # (https://curl.se/docs/caextract.html), pinned by date and SHA-256 below.
 # Update: set CACERT_DATE and CACERT_SHA256 to a newer extract, run this script
 # again (idempotent, server-side apply). Kubelets refresh projected
-# clusterTrustBundle volumes in place; Sandboxes built from
-# examples/sandbox-base read the bundle when they start, so running Sandboxes
-# keep the set they started with.
+# clusterTrustBundle volumes in place; Sandboxes read the bundle when they
+# start, so running Sandboxes keep the set they started with.
 #
 #   hack/public-roots.sh            # apply to kind-boxe
 #   hack/public-roots.sh --print    # print the manifest only

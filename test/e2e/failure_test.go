@@ -1,10 +1,10 @@
 //go:build e2e
 
-// P5.2, failure modes (docs/plan/phase-5-hardening.md): for each failure the
+// P5.2, failure modes: for each failure the
 // plan names, what a Guest sees while it lasts (the fail-closed result) and
 // how long recovery takes once the failed part returns, from one Kata Guest
-// on kind; plus the D67 check against the ingress listener. Results are in
-// docs/findings/P5.2.md; this suite logs one "RESULT" line per row.
+// on kind; plus the D67 check against the ingress listener. This suite
+// logs one "RESULT" line per row.
 //
 // Namespace boxe-e2e-failure, testdata in test/e2e/failure. One Direct
 // Sandbox, fm-a, on the Sandbox node with the fewest platform pods, whose
@@ -1276,7 +1276,7 @@ func (s *fmSuite) d67(t *testing.T) {
 	// on 2026-11-30). The junk and the cold name compete for the same 1/s
 	// new-name token; with about 2000 junk handshakes a second the junk
 	// nearly always wins it, but not always (one win at 8.0 s in the gate of
-	// 2026-11-30, docs/findings/P5.11.md). D67's claim is that a flood
+	// 2026-11-30). D67's claim is that a flood
 	// cannot buy certificates beyond the rate, not that a legitimate name is
 	// starved; one issuance inside the rate is the limiter working, not a
 	// bypass. Tries after the win may reuse its leaf, because the minter
@@ -1334,7 +1334,7 @@ func (s *fmSuite) reboot(t *testing.T, podUID string) {
 	// kind node every other suite shares, so make gate does not do it on
 	// every run.
 	if os.Getenv("BOXE_E2E_REBOOT") == "" {
-		t.Skip("set BOXE_E2E_REBOOT=1 to restart a Sandbox node (docs/findings/P5.2.md)")
+		t.Skip("set BOXE_E2E_REBOOT=1 to restart a Sandbox node")
 	}
 	s.healthy(t, 2*time.Minute, fmTLS)
 	ip0 := strings.TrimSpace(dlKubectl(t, "-n", fmNS, "get", "pod", fmPod, "-o", "jsonpath={.status.podIP}"))

@@ -49,8 +49,8 @@ func sandboxes(l map[string]string) v1alpha1.CallerSelector {
 
 func coding() map[string]string { return map[string]string{"boxe.dev/profile": "coding"} }
 
-// architecture is the IngressPolicy example of docs/architecture.md section
-// 8, with its labels spelled boxe.dev/.
+// architecture is the IngressPolicy example of docs/dev/architecture.md section
+// 10, with its labels spelled boxe.dev/.
 func architecture() *v1alpha1.IngressPolicy {
 	return pol("coding-agent", coding(),
 		rule(ports(8080), creator(), groups("research-team"), sandboxes(coding())),

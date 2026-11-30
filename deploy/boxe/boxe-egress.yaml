@@ -1,9 +1,10 @@
 # boxe-egress: the Egress Gateway (P1.9). Envoy v1.39.5 (P0.6's pin) with three
-# sidecars in each pod (docs/architecture.md section 2, ADR 0002):
+# sidecars in each pod (docs/dev/architecture.md section 2;
+# docs/dev/design-decisions.md, "Gateways are Envoy with a Go ext_proc"):
 #
 #   envoy        listener `egress` on :8443: mTLS HTTP/2 CONNECT from the
 #                Tunnel, client certificate verified against the Sandbox
-#                identity trust bundle only (docs/contracts/tunnel-to-gateway.md).
+#                identity trust bundle only (docs/dev/contracts/tunnel-to-gateway.md).
 #                Internal listener mitm_listener: chain selection per policy,
 #                dialed port and server name; inspected TLS terminated with
 #                minted leaves; upstreams dialled by name through the dynamic
@@ -148,7 +149,7 @@ spec:
         resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
 ---
-# The address in docs/contracts/README.md: boxe-egress.boxe-system.svc:8443.
+# The address in docs/dev/contracts/README.md: boxe-egress.boxe-system.svc:8443.
 apiVersion: v1
 kind: Service
 metadata: {name: boxe-egress, namespace: boxe-system}
@@ -236,7 +237,7 @@ spec:
         - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
         - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
         # /metrics: boxe_decisions_total and the event and connection-log
-        # counters (docs/contracts/decision-event.md, Metrics). Envoy's own
+        # counters (docs/dev/contracts/decision-event.md, Metrics). Envoy's own
         # stats are on health :15021/stats/prometheus.
         ports:
         - {name: extproc-health, containerPort: 8081}
@@ -340,7 +341,7 @@ data:
     static_resources:
       secrets: []
       listeners:
-      # The Tunnel's CONNECT listener (docs/contracts/tunnel-to-gateway.md).
+      # The Tunnel's CONNECT listener (docs/dev/contracts/tunnel-to-gateway.md).
       - name: egress
         address: {socket_address: {address: 0.0.0.0, port_value: 8443}}
         per_connection_buffer_limit_bytes: 1048576
@@ -369,7 +370,7 @@ data:
               "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
               stat_prefix: egress_connect
               codec_type: HTTP2
-              # Tunnel lifetime (Q39, docs/contracts/tunnel-to-gateway.md "Timeouts"):
+              # Tunnel lifetime (Q39, docs/dev/contracts/tunnel-to-gateway.md "Timeouts"):
               # a tunnel with no traffic in either direction for this long is
               # reset. Per-install setting; Envoy's 5-minute default would cut
               # ordinary agent sessions. The inner legs have no idle timeout of

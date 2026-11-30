@@ -219,8 +219,8 @@ func staysDenied(t *testing.T, w *Watcher, d time.Duration, what string) {
 	}
 }
 
-// TestPolicyListPrunedFirst is the finding of docs/findings/P2.2-crd-skew.md:
-// the first LIST is served pruned (the sentinel and the policy without
+// TestPolicyListPrunedFirst is the skew once seen after a CRD change: the
+// first LIST is served pruned (the sentinel and the policy without
 // routes), later ones intact. Policies stay unknown for as long as the
 // pruned LIST is served, the gateway lists again, and once a LIST is intact
 // the compiled policy has its routes.

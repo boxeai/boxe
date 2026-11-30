@@ -1,8 +1,9 @@
-// Package console implements boxectl console (ADR 0007, P7.1): a local web
+// Package console implements boxectl console (P7.1;
+// docs/dev/design-decisions.md, "The console is a local web UI"): a local web
 // UI served by the boxectl process on the user's own kubeconfig. It reads
 // through informers held in the process, writes the objects a person would
 // write with kubectl or boxectl, and follows the boxe components' decision
-// events. It decides nothing; the API is docs/contracts/console-api.md.
+// events. It decides nothing; the API is docs/dev/contracts/console-api.md.
 package console
 
 import (
@@ -37,8 +38,9 @@ func newToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// guard wraps the API and the page with the checks ADR 0007 lists for a
-// local server that holds the user's credentials:
+// guard wraps the API and the page with the checks that
+// docs/dev/design-decisions.md ("The console is a local web UI") lists for
+// a local server that holds the user's credentials:
 //
 //   - Host must be this server's own loopback address (DNS rebinding);
 //   - every request but the launch URL needs the session cookie;
@@ -135,7 +137,7 @@ func spa(files fs.FS) http.Handler {
 	})
 }
 
-// apiError is the error body in docs/contracts/console-api.md.
+// apiError is the error body in docs/dev/contracts/console-api.md.
 type apiError struct {
 	Error struct {
 		Message string `json:"message"`

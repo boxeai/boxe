@@ -1,44 +1,14 @@
-# The quickstart's Team namespace, a SandboxClass with curl, and the grant
-# that lets the namespace use it (docs/get-started/quickstart.md). The
-# EgressPolicy that selects these Sandboxes is egress-policy.yaml.
+# The quickstart's Sandbox, as YAML. It is the same object as
 #
-#   kubectl --context kind-boxe apply -f examples/quickstart/sandbox.yaml -f examples/quickstart/egress-policy.yaml
 #   boxectl sandbox create demo --class quickstart -n quickstart -- sleep infinity
-apiVersion: v1
-kind: Namespace
-metadata: {name: quickstart}
----
-# A platform admin's object, cluster-scoped. boxe renders the pod: Kata
-# (kata-qemu), no service account token, UID 1000 with no capabilities
-# (level NonRoot, security left out), and the Egress Gateway's MITM root
-# joined with the public roots at /etc/boxe/trust/ca-bundle.pem, which
-# CURL_CA_BUNDLE and the other trust variables name, so curl trusts the
-# intercepted leg with no flag. Every pod gets the label
-# boxe.dev/class: quickstart, which egress-policy.yaml selects.
+#
+# which also waits until the Sandbox is ready. Apply namespace.yaml first.
+#
+#   kubectl --context kind-boxe apply -f examples/quickstart/sandbox.yaml
 apiVersion: boxe.samueltorres.github.io/v1alpha1
-kind: SandboxClass
-metadata: {name: quickstart}
+kind: Sandbox
+metadata: {name: demo, namespace: quickstart}
 spec:
-  runtimeClassName: kata-qemu
-  image:
-    default: curlimages/curl:8.17.0
-    allowed: ["*"]
-  # Kata sizes the VM from the memory limit.
-  resources:
-    default: {cpu: 500m, memory: 512Mi}
----
-# Members of quickstart may make Sandboxes of class quickstart (D113).
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata: {name: use-quickstart, namespace: quickstart}
-rules:
-- apiGroups: [boxe.samueltorres.github.io]
-  resources: [sandboxclasses]
-  resourceNames: [quickstart]
-  verbs: [use]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata: {name: use-quickstart, namespace: quickstart}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: use-quickstart}
-subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}]
+  className: quickstart
+  # Replaces the image's CMD, so the Guest keeps running.
+  args: [sleep, infinity]

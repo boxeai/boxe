@@ -1,5 +1,5 @@
 // Package sandboxpod is what a Sandbox pod must be (P5.10,
-// docs/contracts/sandbox-pod-admission.md). The ValidatingAdmissionPolicy
+// docs/dev/contracts/sandbox-pod-admission.md). The ValidatingAdmissionPolicy
 // boxe-sandbox-pod (deploy/boxe/boxe-sandbox-pod.yaml) enforces it at
 // admission; this package holds the one rule boxe-node and boxe-identity
 // check again, so that a pod admitted without the policy (deleted,

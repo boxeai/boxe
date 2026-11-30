@@ -5,14 +5,14 @@
 // registration, dials the Sandbox's pod IP and port from a socket carrying
 // the ingress-delivery mark (the only way the node's output chain lets a new
 // connection reach a Sandbox interface), and splices the stream to it
-// (docs/contracts/ingress-delivery.md).
+// (docs/dev/contracts/ingress-delivery.md).
 //
 // It implements nodeagent.Listeners: a Sandbox is deliverable only while its
 // registration exists, and the connections delivered to it are reset when the
 // registration goes or changes its pod IP or identity.
 //
 // Every CONNECT is one decision and writes one decision event of stage
-// delivery (docs/contracts/decision-event.md).
+// delivery (docs/dev/contracts/decision-event.md).
 package delivery
 
 import (
