@@ -27,7 +27,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -606,17 +605,16 @@ func TestSigV4Request(t *testing.T) {
 		status  int
 		reason  string
 		failure string
+		metric  string
 	}{
-		{"role denied by STS", awsRefusal(credproviderv1.FailureReason_ROLE_DENIED), nil, 403, "credential_refused", "ROLE_DENIED"},
-		{"Sandbox not eligible", awsRefusal(credproviderv1.FailureReason_SANDBOX_NOT_ELIGIBLE), nil, 403, "credential_refused", "SANDBOX_NOT_ELIGIBLE"},
-		{"session name invalid (D36)", awsRefusal(credproviderv1.FailureReason_SESSION_NAME_INVALID), nil, 403, "credential_refused", "SESSION_NAME_INVALID"},
-		{"STS unavailable", awsRefusal(credproviderv1.FailureReason_DEPENDENCY_UNAVAILABLE), nil, 503, "credential_unavailable", "DEPENDENCY_UNAVAILABLE"},
-		{"gateway refused as caller", awsRefusal(credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY), nil, 503, "credential_unavailable", "CALLER_NOT_EGRESS_GATEWAY"},
-		{"transport failure", status.Error(codes.Unavailable, "connection refused"), nil, 503, "credential_unavailable", "PROVIDER_ERROR"},
-		{"deadline", status.Error(codes.DeadlineExceeded, "context deadline exceeded"), nil, 503, "credential_unavailable", "PROVIDER_ERROR"},
-		{"served credentials that cannot sign", nil, &AWSCredentials{Keys: sigv4.Credentials{AccessKeyID: "bad key", SecretAccessKey: testSecretKey}}, 403, "credential_refused", "VALUE_INVALID"},
+		{"role denied by STS", awsRefusal(codes.PermissionDenied), nil, 403, "credential_refused", "", "403"},
+		{"Sandbox not eligible", awsRefusal(codes.FailedPrecondition), nil, 403, "credential_refused", "", "403"},
+		{"gateway refused as caller", awsRefusal(codes.Unauthenticated), nil, 403, "credential_refused", "", "403"},
+		{"STS unavailable", awsRefusal(codes.Unavailable), nil, 503, "credential_unavailable", "", "503"},
+		{"deadline", awsRefusal(codes.DeadlineExceeded), nil, 503, "credential_unavailable", "", "503"},
+		{"served credentials that cannot sign", nil, &AWSCredentials{Keys: sigv4.Credentials{AccessKeyID: "bad key", SecretAccessKey: testSecretKey}}, 503, "credential_unavailable", "", "503"},
 		{"session token too large for Envoy's header limit", nil, &AWSCredentials{Keys: sigv4.Credentials{AccessKeyID: testAccessKey, SecretAccessKey: testSecretKey,
-			SessionToken: strings.Repeat("t", MaxRequestHeaderBytes)}}, 403, "credential_refused", "HEADER_TOO_LARGE"},
+			SessionToken: strings.Repeat("t", MaxRequestHeaderBytes)}}, 403, "credential_refused", "HEADER_TOO_LARGE", "HEADER_TOO_LARGE"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newAWSHarness(t)
@@ -626,31 +624,31 @@ func TestSigV4Request(t *testing.T) {
 			}
 			g := guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil)
 			h.expectRefused(t, g, c.status, c.reason, c.failure)
-			if got := testutil.ToFloat64(h.metrics.Fetches.WithLabelValues(c.failure)); got != 1 {
-				t.Errorf("boxe_credential_fetches_total{result=%q} = %v", c.failure, got)
+			if got := testutil.ToFloat64(h.metrics.Fetches.WithLabelValues(c.metric)); got != 1 {
+				t.Errorf("boxe_credential_fetches_total{result=%q} = %v", c.metric, got)
 			}
 			if h.srv.AWSCache.Len() != 0 {
 				t.Errorf("a refusal was cached")
 			}
 		})
 	}
-	t.Run("aws provider not registered: 403 credential_provider_unknown (D90)", func(t *testing.T) {
+	t.Run("aws provider not registered: 500 credential_provider_unknown", func(t *testing.T) {
 		h := newAWSHarness(t)
 		h.srv.Credentials = &ProviderCredentials{Registry: NewProviderRegistry(nil)}
-		h.expectRefused(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil), 403, "credential_provider_unknown", "PROVIDER_NOT_REGISTERED")
+		h.expectRefused(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil), 500, "credential_provider_unknown", "")
 	})
 	t.Run("CredentialProviders not listed yet: 503, no call", func(t *testing.T) {
 		h := newAWSHarness(t)
 		h.srv.Credentials = &ProviderCredentials{Registry: &ProviderRegistry{}}
-		h.expectRefused(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil), 503, "credential_unavailable", "PROVIDER_REGISTRY_NOT_LOADED")
+		h.expectRefused(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil), 503, "credential_unavailable", "")
 	})
-	t.Run("a provider that does not serve FetchAWSCredentials: 403, no call (D93)", func(t *testing.T) {
+	t.Run("a provider that does not serve FetchAWSCredentials: 500, no call", func(t *testing.T) {
 		h := newAWSHarness(t)
 		p, cs := registry()
 		aws, _ := p.Registry.lookup("aws.boxe.dev")
 		aws.RPCs = []string{"FetchSecret"}
 		h.srv.Credentials = p
-		h.expectRefused(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil), 403, "credential_refused", "PROVIDER_RPC_NOT_SERVED")
+		h.expectRefused(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil), 500, "credential_provider_unknown", "")
 		if cs["aws.boxe.dev"].awsReq != nil {
 			t.Error("the provider was called")
 		}
@@ -680,8 +678,8 @@ func TestSigV4Request(t *testing.T) {
 	})
 }
 
-func awsRefusal(reason credproviderv1.FailureReason) error {
-	return credprovider.Refuse(reason, "refused").Status(testRoleURI)
+func awsRefusal(code codes.Code) error {
+	return credprovider.Refuse(code, "refused").Status()
 }
 
 // expectRefused runs g and requires a refusal with status and reason, the
@@ -699,8 +697,12 @@ func (h *credHarness) expectRefused(t *testing.T, g guestRequest, code int, reas
 	if len(evs) != 1 {
 		t.Fatalf("%d events", len(evs))
 	}
+	var f any = failure
+	if failure == "" {
+		f = nil // a provider failure is named by its status only
+	}
 	expectFields(t, evs[0], map[string]any{"decision": "deny", "reason": reason, "verdict": "Inspect", "credential.type": "resignAwsSigV4",
-		"credential.injected": false, "credential.failure": failure})
+		"credential.injected": false, "credential.failure": f})
 	h.noLeakAWS(t, sent, evs, testSecretKey, testSessionTok)
 }
 
@@ -761,9 +763,9 @@ func TestSigV4Cache(t *testing.T) {
 	if len(h.creds.awsCalls) != 2 {
 		t.Fatalf("%d calls: not refetched at the margin", len(h.creds.awsCalls))
 	}
-	// A refusal is never cached, and a refusal about the Sandbox drops its
-	// cached credentials: the next request calls (and is refused) again.
-	h.creds.awsErr = awsRefusal(credproviderv1.FailureReason_SANDBOX_NOT_ELIGIBLE)
+	// A refusal is never cached, and a 403 drops the Sandbox's cached
+	// credentials: the next request calls (and is refused) again.
+	h.creds.awsErr = awsRefusal(codes.FailedPrecondition)
 	r := AWSRequest{URI: testRoleURI + "-other", SandboxSPIFFEID: testSandboxID, SandboxName: testSandboxName, SandboxUID: testSandboxUID}
 	ev := &Event{Credential: &EventCredential{}, Sandbox: &EventSandbox{SPIFFEID: testSandboxID, SandboxName: testSandboxName, SandboxUID: testSandboxUID}}
 	if _, st, _ := h.srv.awsCredentials(context.Background(), &policy.Credential{Type: policy.CredentialAWSSigV4, URI: r.URI}, ev); st != 403 {

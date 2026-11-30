@@ -25,7 +25,7 @@ function CredNote({ e, sandboxName }: { e: DecisionEvent; sandboxName: string })
         <Fragment key={h}>{i ? " " : ""}The VM sent a placeholder in <span className="mono">{h}</span>.{" "}
           {x.injected ? "boxe replaced it with" : "boxe would have used"}{" "}
           {x.credential_uri ? <span className="mono">{x.credential_uri}</span> : <>a Sandbox JWT{x.audience ? <> for <span className="mono">{x.audience}</span></> : null}</>}
-          {x.failure ? <> (refused: <span className="mono">{x.failure}</span>)</> : null}.</Fragment>
+.</Fragment>
       ))} The value never enters the VM or the logs.</span></div>
   );
   if (c.type === "resignAwsSigV4") return (

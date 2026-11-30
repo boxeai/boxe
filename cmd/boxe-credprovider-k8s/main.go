@@ -4,8 +4,7 @@
 // Secret (boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>), and
 // FetchAWSCredentials static AWS keys (.../<namespace>/<secret>), to the
 // Egress Gateway, only for a Sandbox whose namespace a CredentialGrant
-// grants the Secret's namespace, and only from a Secret labelled
-// boxe.dev/credential=true. It is the only component with Secret read access
+// grants the Secret's namespace. It is the only component with Secret read access
 // on this path.
 //
 //	boxe-credprovider-k8s run      serve gRPC with mTLS on the component

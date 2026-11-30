@@ -32,7 +32,8 @@ spec:
   - tlsPassthrough:
       hosts: [cred-origin.boxe-e2e-creds.svc.cluster.local]
       ports: [8443]
-  # 4: a Secret in the same namespace without boxe.dev/credential (D11).
+  # 4: a Secret with no label, value with a trailing newline: injected,
+  # trimmed.
   - https:
       hosts: [cred-unlabelled.boxe-e2e-creds.svc.cluster.local]
       effects:
@@ -42,7 +43,7 @@ spec:
       hosts: [cred-missing.boxe-e2e-creds.svc.cluster.local]
       effects:
         replaceHeaders: [{header: Authorization, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-creds/cr-nosuch/token"}]
-  # 6: a value with a trailing newline.
+  # 6: a value with an inner control character: 503.
   - https:
       hosts: [cred-badvalue.boxe-e2e-creds.svc.cluster.local]
       effects:

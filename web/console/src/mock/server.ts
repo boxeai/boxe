@@ -178,10 +178,10 @@ function eventFor(s: MockSandbox, line: string, at: number): DecisionEvent[] {
         const h = c.replaceHeaders[0]!;
         const ref = k8sSecretOf(h.credentialUri);
         const sec = ref && SECRETS.find((x) => x.namespace === ref.namespace && x.name === ref.name);
-        const failure = ref && !(GRANTS[s.namespace] || []).includes(ref.namespace) ? "NAMESPACE_NOT_GRANTED" : sec && !sec.enabled ? "SECRET_NOT_ENABLED" : undefined;
-        const entry = { credential_uri: h.credentialUri, provider: parseURI(h.credentialUri)?.provider, injected: !failure, ...(failure ? { failure } : {}) };
-        e.credential = { type: "replaceHeaders", headers: { [h.header.toLowerCase()]: entry }, injected: !failure };
-        if (failure) { e.decision = "deny"; e.reason = "credential_refused"; e.credential.failure = failure; }
+        const refused = !!ref && (!(GRANTS[s.namespace] || []).includes(ref.namespace) || !sec);
+        const entry = { credential_uri: h.credentialUri, provider: parseURI(h.credentialUri)?.provider, injected: !refused };
+        e.credential = { type: "replaceHeaders", headers: { [h.header.toLowerCase()]: entry }, injected: !refused };
+        if (refused) { e.decision = "deny"; e.reason = "credential_refused"; }
       } else if (c.resignAwsSigV4) e.credential = { type: "resignAwsSigV4", credential_uri: c.resignAwsSigV4.credentialUri, provider: parseURI(c.resignAwsSigV4.credentialUri)?.provider, injected: true };
       else if (c.sandboxToken) e.credential = { type: "sandboxToken", header: "boxe-sandbox-token", audience: c.sandboxToken.audience, injected: true };
     }
@@ -347,8 +347,7 @@ function overview(ns: string | null): Overview {
   });
   const attention: Overview["attention"] = [];
   if (!ns || ns === "platform") attention.push({ kind: "policy-conflict", title: "docs-writer and team-baseline conflict", detail: "They disagree about a credential for the same host, so both are switched off. Running Sandboxes labelled boxe.dev/profile=docs are blocked from every host they name.", link: "#policies/platform/docs-writer" });
-  if (!ns || ns === "ci") attention.push({ kind: "secret-not-enabled", title: "Secret ci/github-ci isn't enabled for boxe", detail: "ci-runner uses it, so its Sandboxes can't use that credential. Add the label boxe.dev/credential: \"true\" to the Secret.", link: "#credentials" });
-  if (!ns || ns === "ci") attention.push({ kind: "secret-not-granted", title: "Sandboxes in ci may not read Secrets in ci", detail: "ci/ci-runner names Secret ci/github-ci, but no CredentialGrant grants ci the namespace ci, so requests that need it are refused (NAMESPACE_NOT_GRANTED). A cluster admin adds a CredentialGrant.", link: "#credentials" });
+  if (!ns || ns === "ci") attention.push({ kind: "secret-not-granted", title: "Sandboxes in ci may not read Secrets in ci", detail: "ci/ci-runner names Secret ci/github-ci, but no CredentialGrant grants ci the namespace ci, so requests that need it are refused with 403 credential_refused. A cluster admin adds a CredentialGrant.", link: "#credentials" });
   return {
     running: running.length, other: list.length - running.length, requests: series.reduce((n, b) => n + b.allowed + b.blocked, 0), blocked: series.reduce((n, b) => n + b.blocked, 0),
     wouldBlock: series.reduce((n, b) => n + b.wouldBlock, 0), since: new Date(now - 60 * 60000).toISOString(),
@@ -403,7 +402,7 @@ const hexSerial = () => Array.from({ length: 16 }, () => "0123456789abcdef"[(Mat
 
 function credentials(ns: string | null): Credentials {
   const vis = (n: string) => SECRETS.some((x) => x.namespace === n);
-  const secrets: Credentials["secrets"] = SECRETS.filter(inNs(ns)).map((s) => ({ ...s, visible: true, usedBy: [] }));
+  const secrets: Credentials["secrets"] = [];
   const roles: Credentials["roles"] = [];
   const others: Credentials["others"] = [];
   EGRESS.filter(inNs(ns)).forEach((p) => p.spec.rules.forEach((r, i) => {
@@ -418,7 +417,7 @@ function credentials(ns: string | null): Credentials {
         let s = secrets.find((x) => x.namespace === ref.namespace && x.name === ref.name);
         if (!s) {
           const known = SECRETS.find((x) => x.namespace === ref.namespace && x.name === ref.name);
-          s = { namespace: ref.namespace, name: ref.name, visible: vis(ref.namespace), exists: !!known, enabled: !!known?.enabled, usedBy: [] };
+          s = { namespace: ref.namespace, name: ref.name, visible: vis(ref.namespace), exists: !!known, usedBy: [] };
           secrets.push(s);
         }
         s.usedBy!.push({ policy: pol, rule: i, header: u.header, key: u.sigv4 ? "AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY" : ref.key || "", uri: u.uri, granted: (GRANTS[p.metadata.namespace] || []).includes(ref.namespace) });

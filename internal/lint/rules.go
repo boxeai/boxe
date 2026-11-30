@@ -110,7 +110,7 @@ func (l *linter) uri(d *policyfile.Document, field, raw string, aws bool) {
 		if aws {
 			ref, err := credentialuri.ParseK8sSecret(u)
 			if err != nil {
-				l.add(CredentialURI, d, field, "%s: %v; the provider refuses it (REQUEST_INVALID)", raw, err)
+				l.add(CredentialURI, d, field, "%s: %v; the provider refuses it (403 credential_refused)", raw, err)
 				return
 			}
 			ns, name = ref.Namespace, ref.Name
@@ -118,20 +118,20 @@ func (l *linter) uri(d *policyfile.Document, field, raw string, aws bool) {
 		} else {
 			ref, err := credentialuri.ParseK8sSecretKey(u)
 			if err != nil {
-				l.add(CredentialURI, d, field, "%s: %v; the provider refuses it (REQUEST_INVALID)", raw, err)
+				l.add(CredentialURI, d, field, "%s: %v; the provider refuses it (403 credential_refused)", raw, err)
 				return
 			}
 			ns, name, key = ref.Namespace, ref.Name, ref.Key
 		}
-		l.add(CredentialLabel, d, field, "Secret %s/%s (%s) is served only if a CredentialGrant lets the Sandbox's namespace read namespace %s (nothing is granted by default, not even the policy's own namespace) and the Secret carries the label boxe.dev/credential: \"true\"; without either every request this rule allows gets 403 credential_refused. Not checkable offline",
+		l.add(CredentialSecretGrant, d, field, "Secret %s/%s (%s) is served only if a CredentialGrant lets the Sandbox's namespace read namespace %s (nothing is granted by default, not even the policy's own namespace); without it every request this rule allows gets 403 credential_refused. Not checkable offline",
 			ns, name, key, ns)
 	case credentialuri.ProviderAWS:
 		if !aws {
-			l.add(CredentialURI, d, field, "%s: provider %s serves only FetchAWSCredentials (resignAwsSigV4), so every request carrying the header gets 403 credential_refused (PROVIDER_RPC_NOT_SERVED)", raw, u.Provider)
+			l.add(CredentialURI, d, field, "%s: provider %s serves only FetchAWSCredentials (resignAwsSigV4), so every request carrying the header gets 500 credential_provider_unknown", raw, u.Provider)
 			return
 		}
 		if _, err := credentialuri.ParseAWSRole(u); err != nil {
-			l.add(CredentialURI, d, field, "%s: %v; the provider refuses it (REQUEST_INVALID)", raw, err)
+			l.add(CredentialURI, d, field, "%s: %v; the provider refuses it (403 credential_refused)", raw, err)
 		}
 	default:
 		l.add(CredentialProvider, d, field, "provider %s must be registered by a CredentialProvider of that name, or every request this rule allows gets 403 credential_provider_unknown. Not checkable offline", u.Provider)

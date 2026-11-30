@@ -12,7 +12,7 @@ The install ships two providers:
 
 | Provider name | Component | Serves | Decides by |
 |---|---|---|---|
-| `k8s.boxe.dev` | `boxe-credprovider-k8s` | One key of a Kubernetes Secret (`FetchSecret`), and static AWS keys from a Secret (`FetchAWSCredentials`) | A CredentialGrant and the Secret's `boxe.dev/credential: "true"` label, both required |
+| `k8s.boxe.dev` | `boxe-credprovider-k8s` | One key of a Kubernetes Secret (`FetchSecret`), and static AWS keys from a Secret (`FetchAWSCredentials`) | A CredentialGrant for the Sandbox's namespace |
 | `aws.boxe.dev` | `boxe-credprovider-aws` | Temporary credentials for an IAM role (`FetchAWSCredentials`) | The role's IAM trust policy, evaluated by AWS STS against the Sandbox Token's `sub` |
 
 Any other store (Vault, a cloud secret manager) can be added as a provider of its own: see [Write your own provider](#write-your-own-provider).
@@ -47,7 +47,7 @@ spec:
           credentialUri: boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox
 ```
 
-The first rule is served only when a CredentialGrant lets namespace `research` read Secrets in `research`, and Secret `research/anthropic` carries the label `boxe.dev/credential: "true"`. The second is served only when the trust policy of role `research-sandbox` admits the calling Sandbox's SPIFFE ID. [`examples/aws/`](../../examples/aws/) has the AWS side: the OIDC provider command, trust and permissions policies, and a SandboxClass with Placeholder keys.
+The first rule is served only when a CredentialGrant lets namespace `research` read Secrets in `research`. The second is served only when the trust policy of role `research-sandbox` admits the calling Sandbox's SPIFFE ID. [`examples/aws/`](../../examples/aws/) has the AWS side: the OIDC provider command, trust and permissions policies, and a SandboxClass with Placeholder keys.
 
 ## Overview
 
@@ -68,58 +68,57 @@ The host names the provider; the provider alone interprets the path. The grammar
 | Refused | A port, userinfo, a query (even an empty `?`), a fragment, percent-encoding, a trailing slash |
 | Length | At most 4096 characters |
 
-The gateway checks only this grammar. Whether a path has the shape a provider wants is the provider's check: a URI the provider cannot parse is refused at request time with `403 credential_refused` (`REQUEST_INVALID`). For the bundled providers, `boxectl lint` reports a wrong shape before you apply the policy (BX307; see [`boxectl`](./boxectl.md)).
+The gateway checks only this grammar. Whether a path has the shape a provider wants is the provider's check: a URI the provider cannot parse is refused at request time with `403 credential_refused` (the provider's `INVALID_ARGUMENT`). For the bundled providers, `boxectl lint` reports a wrong shape before you apply the policy (BX307; see [`boxectl`](./boxectl.md)).
 
-A URI is a reference, not a secret. It appears in decision events, logs and every refusal.
+A URI is a reference, not a secret. It appears in decision events and logs.
 
 ### How the gateway picks a provider
 
 For every credential URI, before any call:
 
-| Case | Guest gets | Decision event `reason` | `credential.failure` | Provider called |
-|---|---|---|---|---|
-| The gateway has not listed the CredentialProviders yet | 503 | `credential_unavailable` | `PROVIDER_REGISTRY_NOT_LOADED` | No |
-| The host is a registered provider that lists the RPC the effect needs | The provider's answer | see [below](#403-or-503) | the provider's reason, on refusal | Once |
-| The host has no valid CredentialProvider | 403 | `credential_provider_unknown` | `PROVIDER_NOT_REGISTERED` | No |
-| The host is registered but does not list the RPC (a `replaceHeaders` URI on `aws.boxe.dev`, say) | 403 | `credential_refused` | `PROVIDER_RPC_NOT_SERVED` | No |
+| Case | Guest gets | Decision event `reason` | Provider called |
+|---|---|---|---|
+| The gateway has not listed the CredentialProviders yet | 503 | `credential_unavailable` | No |
+| The host is a registered provider that lists the RPC the effect needs | The provider's answer | see [below](#the-guests-status) | Once |
+| The host has no valid CredentialProvider | 500 | `credential_provider_unknown` | No |
+| The host is registered but does not list the RPC (a `replaceHeaders` URI on `aws.boxe.dev`, say) | 500 | `credential_provider_unknown` | No |
 
 `replaceHeaders` with a `credentialUri` needs `FetchSecret`; `resignAwsSigV4` needs `FetchAWSCredentials`. `sandboxJwt` entries and the `sandboxToken` effect call no provider: the gateway gets the token from `boxe-identity` itself.
 
 The gateway calls a provider only for a request the policy allowed, never for a request it denies, and never for an Audit would-deny. For `replaceHeaders` it calls only for entries whose header the request carries, in header order; the first failure refuses the request and later entries are not fetched.
 
-### 403 or 503
+### The Guest's status
 
-The provider's gRPC status code alone decides what the Guest gets. The `FailureReason` in the error goes into the decision event's `credential.failure` and the log.
+As in Agent Substrate, the provider's gRPC status code alone decides what the Guest gets. A refusal carries no reason beyond its code and message; the gateway logs both (`credential not applied`, with `grpc_code` and `detail`) beside the URI, never the value.
 
 | gRPC code | Guest gets | Decision event `reason` | Meaning |
 |---|---|---|---|
-| `INVALID_ARGUMENT`, `PERMISSION_DENIED`, `NOT_FOUND`, `FAILED_PRECONDITION` | 403 | `credential_refused` | The credential cannot be served for this Sandbox. Retrying does not help until something changes |
-| `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `UNAUTHENTICATED`, any other code, a transport failure, the gateway's own deadline | 503 | `credential_unavailable` | The provider or its store is down, slow, or refused the gateway as caller (a deployment fault). Retry |
+| `NOT_FOUND`, `PERMISSION_DENIED` | 403 | `credential_refused` | The credential cannot be served for this Sandbox. Retrying does not help until something changes |
+| `UNAVAILABLE`, `DEADLINE_EXCEEDED`, a transport failure, the gateway's own deadline | 503 | `credential_unavailable` | The provider or its store is down or slow. Retry |
+| Any other code (`INVALID_ARGUMENT`, `FAILED_PRECONDITION`, `UNAUTHENTICATED`, `INTERNAL`, ...) | 403 | `credential_refused` | Anything unexpected denies rather than inviting retries |
 
-The request is not forwarded in either case. The gateway does not retry within one request; the Guest may.
+The request is not forwarded in any case. The gateway does not retry within one request; the Guest may.
 
 The gateway also refuses on its own:
 
-| `credential.failure` | Guest gets | When |
+| Case | Guest gets | When |
 |---|---|---|
-| `HEADER_REPEATED` | 403 `credential_refused` | The request carries a header of the `replaceHeaders` effect more than once. Checked before any call |
-| `HEADER_TOO_LARGE` | 403 `credential_refused` | The request's headers would pass Envoy's 60 KiB limit once the credentials, or the new SigV4 signature and session token, are written |
-| `VALUE_INVALID` (and the other value reasons) | 403 `credential_refused` | The gateway re-checks every served value with the same [value rules](#value-rules) as the k8s provider, and every served AWS key pair before signing |
-| `PROVIDER_ERROR` | 503 `credential_unavailable` | The error carries no `FailureReason`: a transport failure or the gateway's deadline |
-| `PROVIDER_NOT_CONFIGURED` | 503 `credential_unavailable` | The gateway runs with no provider client at all |
-| `PROVIDER_REGISTRY_NOT_LOADED` | 503 `credential_unavailable` | The gateway's first list of CredentialProviders is not in yet. Checked before any call |
-| `SANDBOX_IDENTITY_MISSING` | 503 `credential_unavailable` | A `resignAwsSigV4` request on a tunnel that carries no Sandbox identity |
+| No provider serves the URI | 500 `credential_provider_unknown` | See [the table above](#how-the-gateway-picks-a-provider). Before any call |
+| Registry not listed yet | 503 `credential_unavailable` | Before any call |
+| Unusable value | 503 `credential_unavailable` | The gateway trims trailing CR and LF from a served value; a value that is then empty, or holds any other control character, is refused. Served AWS keys it cannot sign with are refused the same way |
+| Headers too large (`HEADER_TOO_LARGE`) | 403 `credential_refused` | A `resignAwsSigV4` request whose headers would pass Envoy's 60 KiB limit once the new signature and session token are written |
+| No Sandbox identity (`SANDBOX_IDENTITY_MISSING`) | 503 `credential_unavailable` | A `resignAwsSigV4` request on a tunnel that carries no Sandbox identity |
 
-See [Decision events](./decision-events.md#credential-failures) for every value of `credential.failure`.
+The names in brackets are the decision event's `credential.failure`, which only the gateway's own SigV4 and `sandboxToken` refusals carry. See [Decision events](./decision-events.md#credential-failures).
 
 ### Timeouts
 
 | Bound | Default | Set by | Rule |
 |---|---|---|---|
 | One `FetchSecret` call | 4 s | `boxe-egress` `--credential-timeout` | Positive and at most 4.5 s: the inner `ext_proc`'s 5 s message timeout less 500 ms, so the gateway, not Envoy, answers the Guest. `boxe-extproc` refuses to start otherwise |
-| One `FetchAWSCredentials` call | 4.5 s | `boxe-egress` `--aws-credential-timeout` | As above, and strictly above the AWS provider's own 4 s bound, so the Guest gets the provider's reason rather than the gateway's timeout |
-| One Secret read in `boxe-credprovider-k8s` | 3 s | fixed | A slow API server shows as `DEPENDENCY_TIMEOUT` |
-| One role fetch in `boxe-credprovider-aws` (token, then STS) | 4 s | fixed | A slow STS or `boxe-identity` shows as `DEPENDENCY_TIMEOUT` |
+| One `FetchAWSCredentials` call | 4.5 s | `boxe-egress` `--aws-credential-timeout` | As above, and strictly above the AWS provider's own 4 s bound, so the Guest gets the provider's answer rather than the gateway's timeout |
+| One Secret read in `boxe-credprovider-k8s` | 3 s | fixed | A slow API server shows as the provider's `DEADLINE_EXCEEDED` |
+| One role fetch in `boxe-credprovider-aws` (token, then STS) | 4 s | fixed | A slow STS or `boxe-identity` shows as the provider's `DEADLINE_EXCEEDED` |
 
 ### What is cached
 
@@ -127,9 +126,9 @@ See [Decision events](./decision-events.md#credential-failures) for every value 
 |---|---|---|
 | `FetchSecret` values (`k8s.boxe.dev` and any other provider) | Never. Every injected request is one call per header | `boxe-credprovider-k8s`: never. Each call is one direct GET of the Secret |
 | Static AWS keys (`k8s.boxe.dev/<namespace>/<secret>`) | Never: they carry no expiry | Never |
-| IAM role credentials (`aws.boxe.dev`) | In memory, per (URI, Sandbox SPIFFE ID, Sandbox UID), until 5 minutes before `expire_time`. Successes only. A 403 refusal drops that entry; a refusal about the Sandbox (`SANDBOX_NOT_ELIGIBLE`, `SANDBOX_MISMATCH`, `SANDBOX_ID_INVALID`, `SESSION_NAME_INVALID`) drops every entry of the Sandbox UID | In memory, per (Sandbox UID, role ARN). See [Caching and refresh](#caching-and-refresh) |
+| IAM role credentials (`aws.boxe.dev`) | In memory, per (URI, Sandbox SPIFFE ID, Sandbox UID), until 5 minutes before `expire_time`. Successes only. A 403 refusal drops every entry of the Sandbox UID | In memory, per (Sandbox UID, role ARN). See [Caching and refresh](#caching-and-refresh) |
 
-So a rotated, deleted or unlabelled Secret, or a revoked grant, takes effect on the next request. Both caches hold at most 10000 entries; beyond that, new credentials are used but not cached. A Sandbox deleted and re-created under the same name has a new UID, so it never meets its predecessor's entries.
+So a rotated or deleted Secret, or a revoked grant, takes effect on the next request. Both caches hold at most 10000 entries; beyond that, new credentials are used but not cached. A Sandbox deleted and re-created under the same name has a new UID, so it never meets its predecessor's entries.
 
 ## CredentialProvider
 
@@ -167,9 +166,9 @@ spec:
 Every `spec` field is required, so no absence allows more, and unknown fields are refused. `Accepted` is `True` (reason `Accepted`) when the gateway uses the object, with a message naming the address, the pinned SPIFFE ID and the RPCs; `False` (reason `Invalid`) with the problem otherwise. It reports only: the gateway checks every object itself with the same rules.
 
 - **Live.** `boxe-egress` watches CredentialProviders and applies each change without a restart. It dials each one over mTLS, keeps the connection while the address and service account stay the same, and closes a replaced or removed one 30 seconds later so calls on it can finish. Each change is logged as `credential provider` with `event` `register`, `update` or `remove`.
-- **Invalid objects.** One that the gateway cannot decode, holds a field this build does not know, or breaks a rule above is not registered, and is logged as `CredentialProvider refused`; its URIs get `403 credential_provider_unknown`.
-- **Not listed yet.** Until the gateway's first list of CredentialProviders is in, every credential is refused with `503 credential_unavailable` (`PROVIDER_REGISTRY_NOT_LOADED`), and its `/readyz` fails. A watch error after that keeps the last list while it lists again.
-- **No provider.** With no CredentialProvider, every credential URI gets `403 credential_provider_unknown`.
+- **Invalid objects.** One that the gateway cannot decode, holds a field this build does not know, or breaks a rule above is not registered, and is logged as `CredentialProvider refused`; its URIs get `500 credential_provider_unknown`.
+- **Not listed yet.** Until the gateway's first list of CredentialProviders is in, every credential is refused with `503 credential_unavailable`, and its `/readyz` fails. A watch error after that keeps the last list while it lists again.
+- **No provider.** With no CredentialProvider, every credential URI gets `500 credential_provider_unknown`.
 - **Who may write.** Cluster admins only: nothing in the install grants anyone else a write. `boxe-egress` may list and watch them; `boxe-controller` may read them and patch their status.
 - **Re-applying the install** resets `k8s.boxe.dev` and `aws.boxe.dev` to the shipped objects and leaves any other CredentialProvider alone.
 
@@ -184,25 +183,22 @@ Every `spec` field is required, so no absence allows more, and unknown fields ar
 | `boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>` | `FetchSecret` | `replaceHeaders` | The value of `<key>` in Secret `<namespace>/<secret>` |
 | `boxe-secret://k8s.boxe.dev/<namespace>/<secret>` | `FetchAWSCredentials` | `resignAwsSigV4` | Static AWS keys: the values of keys `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` of Secret `<namespace>/<secret>` |
 
-`<namespace>` is a DNS-1123 label, `<secret>` a DNS-1123 subdomain, `<key>` a valid Secret key. Any other number of segments, or a segment that breaks these rules, is refused as `REQUEST_INVALID`.
+`<namespace>` is a DNS-1123 label, `<secret>` a DNS-1123 subdomain, `<key>` a valid Secret key. Any other number of segments, or a segment that breaks these rules, is refused as `INVALID_ARGUMENT`.
 
-Static keys: the key names are fixed; a URI names a Secret, never a key. There is no session token: a key named `AWS_SESSION_TOKEN` in the Secret is ignored, and the gateway signs without `X-Amz-Security-Token` (it removes one the Guest sent). The access key ID must be 1 to 128 letters, digits, `_` or `-`; the secret access key follows the [value rules](#value-rules). Static keys suit S3-compatible stores; for AWS itself, prefer a role.
+Static keys: the key names are fixed; a URI names a Secret, never a key. There is no session token: a key named `AWS_SESSION_TOKEN` in the Secret is ignored, and the gateway signs without `X-Amz-Security-Token` (it removes one the Guest sent). The access key ID must be 1 to 128 letters, digits, `_` or `-`; the secret access key must be non-empty printable ASCII. Static keys suit S3-compatible stores; for AWS itself, prefer a role.
 
 ### Who may read a Secret
 
-Both must hold, and the provider checks them in this order:
+A Sandbox may read every Secret of `<namespace>` when a **CredentialGrant** lets its namespace (from its SPIFFE ID) read Secrets there. The grant is checked before anything is read, so an ungranted namespace never causes a Secret read.
 
-1. **A CredentialGrant** lets the Sandbox's namespace (from its SPIFFE ID) read Secrets in `<namespace>`. Checked before anything is read, so an ungranted namespace never causes a Secret read.
-2. **The Secret carries the label `boxe.dev/credential: "true"`.** Its owner's opt-in.
-
-So two people decide: a cluster admin, who grants the namespace, and the Secret's owner, who labels it. Being allowed to write an Egress Policy reaches no Secret, not even one in the policy's own namespace.
+A cluster admin decides, by granting the namespace. Being allowed to write an Egress Policy reaches no Secret, not even one in the policy's own namespace. Keep Secrets no Sandbox should use out of granted namespaces.
 
 ### CredentialGrant
 
-`credentialgrants.boxe.samueltorres.github.io`, cluster-scoped, short name `credgrant`. Each object lets the Sandboxes of one namespace read the labelled Secrets of the namespaces it lists. The provider's grant table is all valid CredentialGrants together.
+`credentialgrants.boxe.samueltorres.github.io`, cluster-scoped, short name `credgrant`. Each object lets the Sandboxes of one namespace read the Secrets of the namespaces it lists. The provider's grant table is all valid CredentialGrants together.
 
 ```yaml
-# Sandboxes in research may read labelled Secrets in research and shared-keys.
+# Sandboxes in research may read the Secrets in research and shared-keys.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: CredentialGrant
 metadata: {name: research}
@@ -224,7 +220,7 @@ spec:
 | `metadata.name` | string | yes | Any name; it carries no meaning. | A DNS-1123 subdomain. |
 | `spec` | object | yes | Who may read what. | |
 | `spec.sandboxNamespace` | string | yes | The namespace whose Sandboxes are granted. | A DNS-1123 label. |
-| `spec.secretNamespaces` | list of string | yes | The namespaces whose labelled Secrets they may read. Name the Sandbox namespace itself to grant its own Secrets. | 1 to 64 DNS-1123 labels, each once. No wildcard. |
+| `spec.secretNamespaces` | list of string | yes | The namespaces whose Secrets they may read. Name the Sandbox namespace itself to grant its own Secrets. | 1 to 64 DNS-1123 labels, each once. No wildcard. |
 | `status` | object | no | Written by `boxe-controller`. | |
 | `status.observedGeneration` | integer | no | The generation the conditions describe. | |
 | `status.conditions` | list | no | One condition, `Accepted`: `True` (reason `Accepted`) when the provider uses the grant, with a message saying what it grants; `False` (reason `Invalid`) otherwise. | |
@@ -233,10 +229,10 @@ spec:
 |---|---|
 | Default deny | The install ships no CredentialGrant. Without one for a namespace nothing is granted to it, not even its own Secrets. Re-applying the install manifests never touches a CredentialGrant. |
 | Grants add up | Sandbox namespace A may read Secret namespace B when any valid CredentialGrant has `sandboxNamespace` A and lists B. Revoke by deleting or editing the object that grants it. |
-| Per namespace, not per Secret | A grant covers every labelled Secret in the granted namespace, for every policy of the grantee. Keep organisation-wide keys in a namespace of their own and grant that. |
+| Per namespace, not per Secret | A grant covers every Secret in the granted namespace, for every policy of the grantee. Keep organisation-wide keys in a namespace of their own and grant that. |
 | Invalid objects | One that does not decode, holds a field this build does not know, or breaks a rule above grants nothing and is logged at error level as `CredentialGrant refused; it grants nothing`. Every other grant stays in force, so a mistake in one never widens or revokes another. |
 | Live | The provider watches CredentialGrants and applies each change from the next request, without a restart. Each load is logged as `grant table loaded` with the `event`, the `grant` that changed and its `resource_version`, the `resource_version` of every grant loaded (`versions`) and the whole table (`grants`). |
-| Not listed yet | Until the provider's first list of CredentialGrants is in, every fetch is refused as `DEPENDENCY_UNAVAILABLE` (503) and its `/readyz` fails. A watch error after that keeps the last table while it lists again. |
+| Not listed yet | Until the provider's first list of CredentialGrants is in, every fetch is refused as `UNAVAILABLE` (503) and its `/readyz` fails. A watch error after that keeps the last table while it lists again. |
 | Who may write | Cluster admins only: nothing in the install grants anyone else a write. The provider may get, list and watch them; `boxe-controller` may read them and patch their status. |
 
 Grant and revoke:
@@ -252,45 +248,27 @@ kubectl get credentialgrants                     # Sandboxes, Secrets, Accepted
 kubectl delete credentialgrant research          # revoke
 ```
 
-### The opt-in label
+### Values
 
-A Secret is served only when it carries the label `boxe.dev/credential` with the exact value `"true"`:
-
-```sh
-kubectl -n research create secret generic anthropic --from-literal=api-key="$ANTHROPIC_API_KEY"
-kubectl -n research label secret anthropic boxe.dev/credential=true
-```
-
-Without it the provider refuses with `SECRET_NOT_ENABLED`, even in a granted namespace.
-
-### Value rules
-
-A served value, from `FetchSecret` or as the secret access key of static keys, must be:
-
-- 1 to 16384 bytes (`VALUE_EMPTY`, `VALUE_TOO_LARGE`);
-- printable ASCII, `0x20` to `0x7E`: no control character of any kind, so no tab, CR, LF or trailing newline, and nothing above `0x7E` (`VALUE_INVALID`);
-- without a leading or trailing space, which an HTTP header would silently drop (`VALUE_INVALID`).
-
-A value is never trimmed or repaired: a Secret created with `echo` and its trailing newline is refused, not served shortened. A refusal says what is wrong, never which byte or where.
+The provider serves a value exactly as stored. The gateway trims trailing CR and LF, so a Secret created from `echo` or a file works, and refuses a value that is then empty or holds a control character (503 `credential_unavailable`).
 
 ### Not cached
 
-The provider keeps no copy of any Secret: each call is one direct GET from the API server, and the gateway never caches the value. A rotated Secret is served from the next request; a deleted or unlabelled one is refused from the next request.
+The provider keeps no copy of any Secret: each call is one direct GET from the API server, and the gateway never caches the value. A rotated Secret is served from the next request; a deleted one is refused from the next request.
 
 ### Checks and refusals
 
 In order; the first failure answers. Steps 1 to 4 read nothing.
 
-| # | Check | Refusal (code, reason) |
+| # | Check | Refusal |
 |---|---|---|
-| 1 | The caller is the Egress Gateway, `spiffe://<trustDomain>/ns/boxe-system/sa/boxe-egress` | `UNAUTHENTICATED`, `CALLER_NOT_EGRESS_GATEWAY` |
-| 2 | `uri` is set and parses; its host is `k8s.boxe.dev`; its path has the RPC's shape | missing, malformed or wrong shape: `INVALID_ARGUMENT`, `REQUEST_INVALID`. Another provider's host: `INVALID_ARGUMENT`, `REFERENCE_UNSUPPORTED` |
-| 3 | `sandbox_spiffe_id` is a Sandbox SPIFFE ID in the provider's trust domain | `INVALID_ARGUMENT`, `SANDBOX_ID_INVALID` |
-| 4 | The CredentialGrants are listed, and one grants the Sandbox's namespace the URI's namespace | not listed yet: `UNAVAILABLE`, `DEPENDENCY_UNAVAILABLE`. Not granted: `PERMISSION_DENIED`, `NAMESPACE_NOT_GRANTED` |
-| 5 | GET the Secret | not found: `NOT_FOUND`, `SECRET_NOT_FOUND`. Timed out: `DEADLINE_EXCEEDED`, `DEPENDENCY_TIMEOUT`. Any other error, including the provider's own access refused: `UNAVAILABLE`, `DEPENDENCY_UNAVAILABLE` |
-| 6 | The Secret carries `boxe.dev/credential: "true"` | `PERMISSION_DENIED`, `SECRET_NOT_ENABLED` |
-| 7 | The key exists (for static keys, both keys) | `NOT_FOUND`, `KEY_NOT_FOUND` |
-| 8 | The value follows the [value rules](#value-rules); for static keys, the access key ID is 1 to 128 of `[A-Za-z0-9_-]` | `FAILED_PRECONDITION`, `VALUE_EMPTY`, `VALUE_TOO_LARGE` or `VALUE_INVALID` |
+| 1 | The caller is the Egress Gateway, `spiffe://<trustDomain>/ns/boxe-system/sa/boxe-egress` | `UNAUTHENTICATED` |
+| 2 | `uri` is set and parses; its host is `k8s.boxe.dev`; its path has the RPC's shape | `INVALID_ARGUMENT` |
+| 3 | `sandbox_spiffe_id` is a Sandbox SPIFFE ID in the provider's trust domain | `INVALID_ARGUMENT` |
+| 4 | The CredentialGrants are listed, and one grants the Sandbox's namespace the URI's namespace | not listed yet: `UNAVAILABLE`. Not granted: `PERMISSION_DENIED` |
+| 5 | GET the Secret | not found, or the provider's own access refused: `PERMISSION_DENIED`, so a Sandbox cannot learn which Secrets exist. Timed out: `DEADLINE_EXCEEDED`. Any other error: `UNAVAILABLE` |
+| 6 | The key exists (for static keys, both keys) | `NOT_FOUND` |
+| 7 | Static keys only: the access key ID is 1 to 128 of `[A-Za-z0-9_-]`, the secret access key non-empty printable ASCII | `FAILED_PRECONDITION` |
 
 For static keys `sandbox_name` and `sandbox_uid` are not used.
 
@@ -314,14 +292,14 @@ From [`deploy/boxe/boxe-credprovider-k8s.yaml`](../../deploy/boxe/boxe-credprovi
 
 | Object | Grants |
 |---|---|
-| ClusterRole `boxe-credprovider-k8s` | `get` on `secrets`, cluster-wide. No `list` or `watch`, which would return every Secret's data. Teams are namespaces created after install, and RBAC cannot narrow by label, so this cannot be smaller; the CredentialGrants and the label narrow it. The same ClusterRole has `get`, `list`, `watch` on `credentialgrants`, nothing more. |
+| ClusterRole `boxe-credprovider-k8s` | `get` on `secrets`, cluster-wide. No `list` or `watch`, which would return every Secret's data. Teams are namespaces created after install, so this cannot be smaller; the CredentialGrants narrow it. The same ClusterRole has `get`, `list`, `watch` on `credentialgrants`, nothing more. |
 | NetworkPolicy `boxe-credprovider-k8s` | Admits the gRPC port 9443 only from pods in `boxe-system` labelled `boxe.dev/credential-client: "true"`, which only the `boxe-egress` pods carry. The health port 8081 stays open for the kubelet. |
 
 The NetworkPolicy is a second layer: on a CNI that does not enforce NetworkPolicy, the caller check (step 1) alone keeps every other caller out. The Deployment runs two replicas.
 
 ## `aws.boxe.dev`
 
-`boxe-credprovider-aws` gets temporary credentials for an IAM role on behalf of one Sandbox. No CredentialGrant and no label applies: the role's IAM trust policy decides which Sandboxes may assume it.
+`boxe-credprovider-aws` gets temporary credentials for an IAM role on behalf of one Sandbox. No CredentialGrant applies: the role's IAM trust policy decides which Sandboxes may assume it.
 
 ### URI form
 
@@ -334,16 +312,16 @@ For `resignAwsSigV4` only; the provider serves only `FetchAWSCredentials`. The r
 - `arn:<partition>:iam::<12 digits>:role/<path/name>`, where the partition is `aws` or `aws-` followed by lower-case letters (`aws-cn`, `aws-us-gov`), and each path segment and the name are made of `[A-Za-z0-9+=,.@_-]`;
 - at most 2048 characters, with a role name (after the last `/`) of at most 64.
 
-Anything else is `REQUEST_INVALID`.
+Anything else is `INVALID_ARGUMENT`.
 
 ### How it works
 
 For each fetch that its cache cannot answer:
 
-1. **Session name.** The session name is the Sandbox's identity name: the last segment of its SPIFFE ID, which is the Sandbox's name for a boxe Sandbox (`spiffe://<td>/ns/<namespace>/sandbox/<name>`), or the agent-sandbox Sandbox's name for one created directly (`.../direct/<name>`). It must be a valid STS `RoleSessionName`, 2 to 64 of `[A-Za-z0-9+=,.@_-]`; a longer name (or a one-character name) is refused with `SESSION_NAME_INVALID`, never truncated, since a truncated name could equal another Sandbox's. CloudTrail shows this name. Keep Sandbox names that use AWS at 64 characters or fewer.
-2. **Sandbox Token.** It asks `boxe-identity` (`MintSandboxToken`) for a Sandbox Token for the Sandbox's namespace, name and UID, with audience `sts.amazonaws.com` (one string) and a lifetime of `--token-lifetime`. `boxe-identity` mints only for a Sandbox whose pod is running, and only for `boxe-egress` and `boxe-credprovider-aws`. An `UNAVAILABLE` answer is retried twice, after 200 ms and 600 ms. The provider checks that the token names exactly the Sandbox the gateway saw (SPIFFE ID, namespace, name, UID), else it discards it (`SANDBOX_MISMATCH`).
+1. **Session name.** The session name is the Sandbox's identity name: the last segment of its SPIFFE ID, which is the Sandbox's name for a boxe Sandbox (`spiffe://<td>/ns/<namespace>/sandbox/<name>`), or the agent-sandbox Sandbox's name for one created directly (`.../direct/<name>`). It must be a valid STS `RoleSessionName`, 2 to 64 of `[A-Za-z0-9+=,.@_-]`; a longer name (or a one-character name) is refused with `FAILED_PRECONDITION`, never truncated, since a truncated name could equal another Sandbox's. CloudTrail shows this name. Keep Sandbox names that use AWS at 64 characters or fewer.
+2. **Sandbox Token.** It asks `boxe-identity` (`MintSandboxToken`) for a Sandbox Token for the Sandbox's namespace, name and UID, with audience `sts.amazonaws.com` (one string) and a lifetime of `--token-lifetime`. `boxe-identity` mints only for a Sandbox whose pod is running, and only for `boxe-egress` and `boxe-credprovider-aws`. An `UNAVAILABLE` answer is retried twice, after 200 ms and 600 ms. The provider checks that the token names exactly the Sandbox the gateway saw (SPIFFE ID, namespace, name, UID), else it discards it (`PERMISSION_DENIED`).
 3. **STS.** It calls `AssumeRoleWithWebIdentity` at `--sts-endpoint` with the role ARN, the session name, the token and `DurationSeconds` = `--sts-duration`. The call is unsigned (the token authenticates it), never follows a redirect and uses no HTTP proxy. The token is dropped when the call returns.
-4. **Check.** If STS reports `SubjectFromWebIdentityToken`, it must equal the Sandbox's SPIFFE ID (`SANDBOX_MISMATCH`). The credentials must be well-formed and valid for at least another minute (`DEPENDENCY_UNAVAILABLE`).
+4. **Check.** If STS reports `SubjectFromWebIdentityToken`, it must equal the Sandbox's SPIFFE ID (`PERMISSION_DENIED`). The credentials must be well-formed and valid for at least another minute (`UNAVAILABLE`).
 
 The Sandbox Token's claims, as STS sees them:
 
@@ -447,7 +425,7 @@ Give the role only what its Sandboxes need. Egress Policy routes cannot tell S3 
 }
 ```
 
-The role's maximum session duration must be at least `--sts-duration` (1 hour by default, which every role allows): STS refuses a longer `DurationSeconds` than the role permits, and the provider reports that as `ROLE_DENIED`.
+The role's maximum session duration must be at least `--sts-duration` (1 hour by default, which every role allows): STS refuses a longer `DurationSeconds` than the role permits, and the provider reports that as `PERMISSION_DENIED`.
 
 #### 5. Name the role in a policy, and give the Guest Placeholder keys
 
@@ -479,7 +457,7 @@ Do not set `AWS_CA_BUNDLE`: boxe sets it to the Sandbox's trust bundle, and a cl
 | Served from cache | While the credentials have more than `--refresh-before` (5 minutes) left. |
 | Refresh | The first call inside the refresh margin fetches new credentials (a new token and a new STS call). Concurrent calls for the same Sandbox and role share one fetch. |
 | Failed refresh | Denies. Credentials inside the refresh margin are never served while STS or `boxe-identity` is failing, because a refusal may mean the trust policy no longer admits the Sandbox. |
-| Refusals | Never cached. `SANDBOX_NOT_ELIGIBLE` from a deleted Sandbox or a stale UID, and `SANDBOX_MISMATCH`, drop every entry of the UID. |
+| Refusals | Never cached. A token refusal for a deleted Sandbox or a stale UID, and an identity mismatch, drop every entry of the UID. |
 | Sweep | Lapsed entries are dropped every minute. At most 10000 entries per replica. |
 | Replicas | One. Each replica caches on its own, so more replicas mean more STS calls, not wrong answers. |
 
@@ -497,7 +475,7 @@ If `--refresh-before` is at least `--sts-duration` less one minute, no credentia
 |---|---|---|---|
 | `--sts-endpoint` | `https://sts.amazonaws.com` | same | The STS endpoint. An `https` URL with a host and no query, fragment or userinfo. A regional endpoint (`https://sts.eu-west-1.amazonaws.com`) or a simulator. There is no separate region flag: the endpoint fixes the region. |
 | `--sts-ca-file` | empty: the system roots | unset | A PEM bundle that replaces the system roots for the STS endpoint. Re-read at most every minute, so a rotated file needs no restart. The hostname is still verified. |
-| `--sts-duration` | `1h` | unset | `DurationSeconds` asked of STS, 15 minutes to 12 hours. Must not exceed the role's maximum session duration, or STS refuses (`ROLE_DENIED`). |
+| `--sts-duration` | `1h` | unset | `DurationSeconds` asked of STS, 15 minutes to 12 hours. Must not exceed the role's maximum session duration, or STS refuses (`PERMISSION_DENIED`). |
 | `--token-lifetime` | `10m` | unset | The Sandbox Token's lifetime, 5 to 60 minutes. It only has to outlive the STS call. |
 | `--refresh-before` | `5m` | unset | Cached role credentials with less than this left are renewed on the next call. |
 | `--identity-addr` | `boxe-identity.<namespace>.svc:9443` | `boxe-identity.boxe-system.svc:9443` | The `boxe-identity` gRPC address. Dialled over mTLS and accepted only as `spiffe://<trustDomain>/ns/<namespace>/sa/boxe-identity`. |
@@ -512,18 +490,18 @@ The STS client gives up on a dial or TLS handshake after 3 s and on response hea
 
 ### `aws.boxe.dev` refusals
 
-| Reason | gRPC code | Guest gets | Meaning |
-|---|---|---|---|
-| `CALLER_NOT_EGRESS_GATEWAY` | `UNAUTHENTICATED` | 503 | The caller is not `boxe-egress`: a deployment fault. |
-| `REQUEST_INVALID` | `INVALID_ARGUMENT` | 403 | The URI is missing, malformed or not `role/<role ARN>`; or `boxe-identity` refused the token request as invalid. |
-| `REFERENCE_UNSUPPORTED` | `INVALID_ARGUMENT` | 403 | The URI names another provider, or the call is `FetchSecret`, which this provider does not serve. |
-| `SANDBOX_ID_INVALID` | `INVALID_ARGUMENT` | 403 | `sandbox_spiffe_id` is not a Sandbox SPIFFE ID in the trust domain, `sandbox_name` is not a DNS-1123 subdomain, or `sandbox_uid` is not 1 to 128 of `[A-Za-z0-9-]`. |
-| `SANDBOX_MISMATCH` | `PERMISSION_DENIED` | 403 | The Sandbox `boxe-identity` (or STS) knows is not the one the gateway saw: for a directly created Sandbox, `sandbox_name` differs from its SPIFFE ID; the minted token names another identity; or STS reports another subject. |
-| `SESSION_NAME_INVALID` | `FAILED_PRECONDITION` | 403 | The Sandbox's identity name is not a valid `RoleSessionName` (2 to 64 of `[A-Za-z0-9+=,.@_-]`). Use a shorter Sandbox name. |
-| `SANDBOX_NOT_ELIGIBLE` | `FAILED_PRECONDITION` | 403 | `boxe-identity` refused a token for this Sandbox: not found, UID stale, pod not running, not claimed. Never cached: asked again on the next request. |
-| `ROLE_DENIED` | `PERMISSION_DENIED` | 403 | STS refused `AssumeRoleWithWebIdentity`: the trust policy does not admit this `sub` or `aud`, the role or the OIDC provider does not exist, the token was rejected, or `DurationSeconds` exceeds the role's maximum session duration. The provider's log has the STS error code and message. |
-| `DEPENDENCY_UNAVAILABLE` | `UNAVAILABLE` | 503 | STS throttled or failed (`Throttling`, `ThrottlingException`, `RequestLimitExceeded`, `IDPCommunicationError`, `ServiceUnavailable`, `InternalFailure`, `InternalError`, HTTP 429 or 5xx), could not be reached, or returned malformed credentials or credentials valid for under a minute; or `boxe-identity` is unavailable (after the retries) or refused this provider as a minter. |
-| `DEPENDENCY_TIMEOUT` | `DEADLINE_EXCEEDED` | 503 | STS or `boxe-identity` did not answer within the 4 s bound. |
+| gRPC code | Guest gets | When |
+|---|---|---|
+| `UNAUTHENTICATED` | 403 | The caller is not `boxe-egress`. Logged by the provider and the gateway. |
+| `INVALID_ARGUMENT` | 403 | The URI is missing, malformed or not `role/<role ARN>`; or `boxe-identity` refused the token request as invalid. |
+| `INVALID_ARGUMENT` | 403 | The URI names another provider, or the call is `FetchSecret`, which this provider does not serve. |
+| `INVALID_ARGUMENT` | 403 | `sandbox_spiffe_id` is not a Sandbox SPIFFE ID in the trust domain, `sandbox_name` is not a DNS-1123 subdomain, or `sandbox_uid` is not 1 to 128 of `[A-Za-z0-9-]`. |
+| `PERMISSION_DENIED` | 403 | The Sandbox `boxe-identity` (or STS) knows is not the one the gateway saw: for a directly created Sandbox, `sandbox_name` differs from its SPIFFE ID; the minted token names another identity; or STS reports another subject. |
+| `FAILED_PRECONDITION` | 403 | The Sandbox's identity name is not a valid `RoleSessionName` (2 to 64 of `[A-Za-z0-9+=,.@_-]`). Use a shorter Sandbox name. |
+| `FAILED_PRECONDITION` | 403 | `boxe-identity` refused a token for this Sandbox: not found, UID stale, pod not running, not claimed. Never cached: asked again on the next request. |
+| `PERMISSION_DENIED` | 403 | STS refused `AssumeRoleWithWebIdentity`: the trust policy does not admit this `sub` or `aud`, the role or the OIDC provider does not exist, the token was rejected, or `DurationSeconds` exceeds the role's maximum session duration. The provider's log has the STS error code and message. |
+| `UNAVAILABLE` | 503 | STS throttled or failed (`Throttling`, `ThrottlingException`, `RequestLimitExceeded`, `IDPCommunicationError`, `ServiceUnavailable`, `InternalFailure`, `InternalError`, HTTP 429 or 5xx), could not be reached, or returned malformed credentials or credentials valid for under a minute; or `boxe-identity` is unavailable (after the retries) or refused this provider as a minter. |
+| `DEADLINE_EXCEEDED` | 503 | STS or `boxe-identity` did not answer within the 4 s bound. |
 
 `IDPCommunicationError` usually means STS could not fetch the issuer's discovery document or keys: see [step 1](#1-the-issuer-must-be-reachable-by-sts).
 
@@ -569,7 +547,7 @@ service CredentialProviderService {
 | `FetchSecret` | A `replaceHeaders` entry with a `credentialUri` | The credential bytes, written after the entry's `prefix` |
 | `FetchAWSCredentials` | A `resignAwsSigV4` effect | AWS keys, and for temporary credentials a session token and expiry |
 
-A provider serves the RPCs its CredentialProvider lists. Called with another, it still runs its caller check and then refuses with `INVALID_ARGUMENT` / `REFERENCE_UNSUPPORTED`, reading nothing.
+A provider serves the RPCs its CredentialProvider lists. Called with another, it still runs its caller check and then refuses with `INVALID_ARGUMENT`, reading nothing.
 
 ### FetchSecretRequest
 
@@ -582,7 +560,7 @@ A provider serves the RPCs its CredentialProvider lists. Called with another, it
 
 | Field | Number | Type | Description |
 |---|---|---|---|
-| `opaque_bytes` | 1 | bytes, `debug_redact` | The credential, unmodified. 1 to 16384 bytes of printable ASCII with no leading or trailing space; the gateway checks again and refuses anything else, never trimming it. |
+| `opaque_bytes` | 1 | bytes, `debug_redact` | The credential, unmodified. The gateway trims trailing CR and LF and refuses a value that is then empty or holds a control character. |
 
 ### FetchAWSCredentialsRequest
 
@@ -598,7 +576,7 @@ A provider serves the RPCs its CredentialProvider lists. Called with another, it
 | Field | Number | Type | Description |
 |---|---|---|---|
 | `access_key_id` | 1 | string, `debug_redact` | 1 to 128 of `[A-Za-z0-9_-]`. |
-| `secret_access_key` | 2 | string, `debug_redact` | Printable ASCII with no leading or trailing space. |
+| `secret_access_key` | 2 | string, `debug_redact` | Non-empty printable ASCII. |
 | `session_token` | 3 | string, `debug_redact` | For temporary credentials; empty for static keys. |
 | `expire_time` | 4 | `google.protobuf.Timestamp` | When temporary credentials expire. Unset for static keys. When set, the gateway caches the credentials until 5 minutes before it; when unset, it never caches them. Never return credentials that expire within a minute. |
 
@@ -606,43 +584,21 @@ A provider serves the RPCs its CredentialProvider lists. Called with another, it
 
 ### Errors
 
-Every refusal is a gRPC status with:
+Every refusal is a plain gRPC status, as in Agent Substrate: a code and a message safe to log (it may name the URI and the Sandbox, never a credential). No error detail is read. The gateway answers the Guest by the code alone ([The Guest's status](#the-guests-status)) and logs the code and message:
 
-- a code from the table below;
-- a message safe to log: it may name the URI and the Sandbox, never a credential, and never which byte of a value is wrong;
-- exactly one `google.rpc.ErrorInfo` detail with `domain` `credprovider.boxe.dev`, `reason` a `FailureReason` value name, and `metadata` exactly `{"uri": "<the request's uri>"}` (empty when the request had none).
+| Use | When |
+|---|---|
+| `PERMISSION_DENIED` | The Sandbox may not have the credential (and, so as not to reveal what exists, when it does not exist) |
+| `NOT_FOUND` | The credential exists in a form the Sandbox may read, but not this part of it (a missing key) |
+| `UNAVAILABLE`, `DEADLINE_EXCEEDED` | Your store cannot be read now; the Guest gets a retryable 503 |
+| `UNAUTHENTICATED` | The caller is not the Egress Gateway |
+| `INVALID_ARGUMENT` | The request or the URI is not one you serve |
 
-The gateway answers the Guest by the code alone ([403 or 503](#403-or-503)) and puts the reason in `credential.failure`. A reason this build does not know, or an error without an `ErrorInfo` of this domain, is reported as `PROVIDER_ERROR`.
-
-### FailureReason
-
-| Value | Number | gRPC code | Guest gets | Decision event `reason` | Meaning |
-|---|---|---|---|---|---|
-| `FAILURE_REASON_UNSPECIFIED` | 0 | — | — | — | Never sent. |
-| `CALLER_NOT_EGRESS_GATEWAY` | 1 | `UNAUTHENTICATED` | 503 | `credential_unavailable` | The caller is not the Egress Gateway. A deployment fault, logged at error level by the gateway. |
-| `REQUEST_INVALID` | 2 | `INVALID_ARGUMENT` | 403 | `credential_refused` | The request is empty, or the URI is not one this provider can parse. |
-| `SANDBOX_ID_INVALID` | 3 | `INVALID_ARGUMENT` | 403 | `credential_refused` | The Sandbox identity fields are malformed or in another trust domain. |
-| `REFERENCE_UNSUPPORTED` | 4 | `INVALID_ARGUMENT` | 403 | `credential_refused` | The URI names another provider, or this provider does not serve this RPC. |
-| (reserved) | 5 | | | | Never sent. |
-| `SECRET_NOT_ENABLED` | 6 | `PERMISSION_DENIED` | 403 | `credential_refused` | The Secret lacks `boxe.dev/credential: "true"`. |
-| `SECRET_NOT_FOUND` | 7 | `NOT_FOUND` | 403 | `credential_refused` | No such Secret. |
-| `KEY_NOT_FOUND` | 8 | `NOT_FOUND` | 403 | `credential_refused` | The Secret has no such key. |
-| `VALUE_EMPTY` | 9 | `FAILED_PRECONDITION` | 403 | `credential_refused` | The value is empty. |
-| `VALUE_INVALID` | 10 | `FAILED_PRECONDITION` | 403 | `credential_refused` | The value holds a control character or a byte outside printable ASCII, or a leading or trailing space; or an access key ID outside `[A-Za-z0-9_-]`. |
-| `VALUE_TOO_LARGE` | 11 | `FAILED_PRECONDITION` | 403 | `credential_refused` | The value is over 16384 bytes. |
-| `DEPENDENCY_UNAVAILABLE` | 12 | `UNAVAILABLE` | 503 | `credential_unavailable` | The store (or STS, or `boxe-identity`) cannot be used, or the provider's own access policy is not loaded yet. Retry. |
-| `DEPENDENCY_TIMEOUT` | 13 | `DEADLINE_EXCEEDED` | 503 | `credential_unavailable` | The store did not answer in time. |
-| `SANDBOX_MISMATCH` | 14 | `PERMISSION_DENIED` | 403 | `credential_refused` | The Sandbox known by this name and UID is not the one in `sandbox_spiffe_id`. |
-| `SANDBOX_NOT_ELIGIBLE` | 15 | `FAILED_PRECONDITION` | 403 | `credential_refused` | `boxe-identity` refused a Sandbox Token for this Sandbox. |
-| `SESSION_NAME_INVALID` | 16 | `FAILED_PRECONDITION` | 403 | `credential_refused` | The Sandbox name is not a valid STS session name. |
-| `ROLE_DENIED` | 17 | `PERMISSION_DENIED` | 403 | `credential_refused` | STS refused to let this Sandbox assume the role. |
-| `NAMESPACE_NOT_GRANTED` | 18 | `PERMISSION_DENIED` | 403 | `credential_refused` | No CredentialGrant lets the Sandbox's namespace read Secrets in the URI's namespace. |
-
-A provider of your own may send any of these reasons with its code; they are not specific to Kubernetes or AWS where the meaning fits (`SECRET_NOT_FOUND` for a missing Vault path, say).
+Any code other than `UNAVAILABLE` and `DEADLINE_EXCEEDED` is a 403 for the Guest.
 
 ### Caller identity
 
-A provider answers the Egress Gateway and nobody else. The gateway's identity is `spiffe://<trustDomain>/ns/boxe-system/sa/boxe-egress`: the single URI SAN of the client certificate verified in the TLS handshake. The bundled providers complete the handshake for any component certificate of the trust domain and then refuse every caller but the gateway with `UNAUTHENTICATED` / `CALLER_NOT_EGRESS_GATEWAY` as their first check, before reading the request or any store, so a wrong caller sees a clear refusal rather than a handshake failure.
+A provider answers the Egress Gateway and nobody else. The gateway's identity is `spiffe://<trustDomain>/ns/boxe-system/sa/boxe-egress`: the single URI SAN of the client certificate verified in the TLS handshake. The bundled providers complete the handshake for any component certificate of the trust domain and then refuse every caller but the gateway with `UNAUTHENTICATED` as their first check, before reading the request or any store, so a wrong caller sees a clear refusal rather than a handshake failure.
 
 ### Transport
 
@@ -656,37 +612,38 @@ A provider answers the Egress Gateway and nobody else. The gateway's identity is
 
 ### Write your own provider
 
-1. **Implement** `boxe.credprovider.v1.CredentialProviderService` from the proto: `FetchSecret`, `FetchAWSCredentials` or both. Embed the generated `Unimplemented...Server` for the RPC you do not serve, or answer it with `REFERENCE_UNSUPPORTED` after the caller check.
-2. **Check the caller first.** Refuse every peer but `spiffe://<trustDomain>/ns/boxe-system/sa/boxe-egress` with `UNAUTHENTICATED` / `CALLER_NOT_EGRESS_GATEWAY`, before reading anything.
-3. **Parse the URI strictly.** Check the host is your registered name (else `REFERENCE_UNSUPPORTED`) and the path has exactly the shape you serve (else `REQUEST_INVALID`). The gateway checks only the generic grammar.
+1. **Implement** `boxe.credprovider.v1.CredentialProviderService` from the proto: `FetchSecret`, `FetchAWSCredentials` or both. Embed the generated `Unimplemented...Server` for the RPC you do not serve, or answer it with `INVALID_ARGUMENT` after the caller check.
+2. **Check the caller first.** Refuse every peer but `spiffe://<trustDomain>/ns/boxe-system/sa/boxe-egress` with `UNAUTHENTICATED`, before reading anything.
+3. **Parse the URI strictly.** Check the host is your registered name and the path has exactly the shape you serve (else `INVALID_ARGUMENT`). The gateway checks only the generic grammar.
 4. **Decide before you read, default deny.** Take the Sandbox's namespace and name from `sandbox_spiffe_id` (and check its trust domain). Grant nothing unless your own policy says so; do not grant a Sandbox its own namespace by default. Refuse with `PERMISSION_DENIED` before touching the store.
 5. **Read the store afresh** on every call, or cache only what carries an expiry, keyed by `sandbox_uid`. A rotated or revoked secret should take effect on the next request.
-6. **Check values.** 1 to 16384 bytes of printable ASCII, no leading or trailing space; never trim. Access key IDs 1 to 128 of `[A-Za-z0-9_-]`. Set `expire_time` for temporary AWS credentials, never under a minute away.
-7. **Refuse in the contract's shape**: the code that gives the right 403 or 503, one `ErrorInfo` with domain `credprovider.boxe.dev`, a `FailureReason` name and metadata `{"uri": ...}`. Map your store's outages to `UNAVAILABLE` or `DEADLINE_EXCEEDED`, and its "no" to a 403 code.
-8. **Answer in time.** Stay well within the gateway's deadline (4 s for `FetchSecret`, 4.5 s for `FetchAWSCredentials`) and bound your own store calls inside it, so the Guest gets your reason rather than the gateway's timeout.
-9. **Never log a value.** Log the URI, the Sandbox's SPIFFE ID and the reason only.
+6. **Serve values as stored.** The gateway trims trailing CR and LF and refuses empty values or control characters. For AWS: access key IDs 1 to 128 of `[A-Za-z0-9_-]`, and `expire_time` for temporary credentials, never under a minute away.
+7. **Refuse with the code** from [Errors](#errors): your store's outages as `UNAVAILABLE` or `DEADLINE_EXCEEDED`, its "no" as `PERMISSION_DENIED` or `NOT_FOUND`.
+8. **Answer in time.** Stay well within the gateway's deadline (4 s for `FetchSecret`, 4.5 s for `FetchAWSCredentials`) and bound your own store calls inside it, so the Guest gets your answer rather than the gateway's timeout.
+9. **Never log a value.** Log the URI, the Sandbox's SPIFFE ID and the refusal only.
 10. **Run it in `boxe-system`** under its own service account, with a component certificate, TLS 1.3, a required client certificate and the NetworkPolicy above. [`deploy/boxe/boxe-credprovider-k8s.yaml`](../../deploy/boxe/boxe-credprovider-k8s.yaml) shows all of it.
 11. **Register it** with a CredentialProvider named after its host ([CredentialProvider](#credentialprovider)); the gateway picks it up without a restart, and `kubectl get credentialprovider <name>` shows it `Accepted`. Policies then name it as `boxe-secret://<your name>/<path>`. `boxectl lint` notes every URI of a provider other than the bundled ones (BX308), since it cannot see the cluster's CredentialProviders.
 
 ## Compared with Agent Substrate
 
-boxe's provider API is shaped after Agent Substrate's `substrate.credprovider.v1`, so a provider written for one ports to the other with little change.
+boxe's credential injection works as Agent Substrate's: the same provider API, the same status mapping and the same value handling. A provider written for one ports to the other with a rename.
 
 | | boxe | Agent Substrate |
 |---|---|---|
 | Credential naming | `boxe-secret://<provider>/<path>`, the host picks the provider | `ate-secret://<provider>/<path>`, the same |
 | `FetchSecret` | `uri` (1) and the verified caller's SPIFFE ID, `sandbox_spiffe_id` (2), return `opaque_bytes` (`debug_redact`) | The same, with `actor_spiffe_id` (2) |
 | Transport and policy | mTLS; the provider decides by its own default-deny policy | The same |
-| Kubernetes grants | Cluster-scoped CredentialGrant objects of namespace grants, with status, watched and applied live | A namespace grant policy file, from a ConfigMap, read at start |
-| Opt-in label | `boxe.dev/credential: "true"` always required | A grant may narrow by label; no label is required |
+| Refusals | A plain gRPC code: `NOT_FOUND`, `PERMISSION_DENIED` and any other code 403; `UNAVAILABLE`, `DEADLINE_EXCEEDED` 503 | The same |
+| No provider for the URI | 500 | The same |
+| Served value | Trailing CR and LF trimmed; empty or a control character is 503 | The same |
+| Header | Overwritten, every value the Guest sent replaced; any HTTP field name but `Host` and the gateway's own (`boxe-*`, `x-envoy-*`); prefix any field value without control characters | Overwritten; any HTTP field name but `Host` and pseudo-headers; prefix any field value |
+| Kubernetes grants | Cluster-scoped CredentialGrant objects of namespace grants, with status, watched and applied live; a grant covers every Secret of the namespace | A namespace grant policy file, from a ConfigMap, read at start; a grant may narrow by Secret label |
 | Kubernetes path | `k8s.boxe.dev/<namespace>/<secret>/<key>` | `k8s.io/default/<namespace>/<secret>/<key>`, with a cluster segment |
 | AWS | `FetchAWSCredentials` RPC, with the `aws.boxe.dev` role provider and static keys | No AWS RPC or provider |
 | Registry | Cluster-scoped CredentialProvider objects, with status, watched live: each provider's address, service account (in `boxe-system` only, pinned by SPIFFE ID) and declared `rpcs` | Gateway flags: provider addresses, with a TLS server name per address |
-| Refusals | A typed `FailureReason` in one `google.rpc.ErrorInfo`; 403 or 503 by gRPC code | 403 or 503 by gRPC code |
-| Unregistered provider | 403 `credential_provider_unknown` | 500 from the gateway |
 | Token in a header | `sandboxJwt`: exactly one audience, the ingress audience and `sts.amazonaws.com` refused; 300 to 3600 s; reused until a third of its lifetime is left; cached by Sandbox UID | `actorJwt`: 1 to 16 audiences; 300 to 3600 s; reused until a third of its lifetime is left; cached by actor name |
 
-To port a Substrate provider: rename the proto package and service (`substrate.credprovider.v1.CredentialProvider` to `boxe.credprovider.v1.CredentialProviderService`) and the field `actor_spiffe_id` to `sandbox_spiffe_id` (field numbers are the same), change the scheme it parses to `boxe-secret`, and return every refusal with the `ErrorInfo` above.
+To port a Substrate provider: rename the proto package and service (`substrate.credprovider.v1.CredentialProvider` to `boxe.credprovider.v1.CredentialProviderService`) and the field `actor_spiffe_id` to `sandbox_spiffe_id` (field numbers are the same), and change the scheme it parses to `boxe-secret`.
 
 ## More examples
 
@@ -714,7 +671,6 @@ Static keys for an S3-compatible store:
 ```sh
 kubectl -n research create secret generic store-keys \
   --from-literal=AWS_ACCESS_KEY_ID="$KEY_ID" --from-literal=AWS_SECRET_ACCESS_KEY="$SECRET_KEY"
-kubectl -n research label secret store-keys boxe.dev/credential=true
 ```
 
 ```yaml

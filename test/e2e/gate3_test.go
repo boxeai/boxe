@@ -33,7 +33,8 @@
 //  5. Negative: g3-mallory, a claimed Sandbox in the same namespace, under
 //     the same policy, with the same template, whose SPIFFE ID the role's
 //     trust policy does not match, gets no credentials and its requests are
-//     denied (credential_refused, ROLE_DENIED) and never reach the store.
+//     denied (403 credential_refused, the provider's PERMISSION_DENIED) and
+//     never reach the store.
 //     The denial is the trust policy's: boxe-identity mints its token and
 //     go-oidc validates it, STS answers that token AccessDenied (not
 //     InvalidIdentityToken) for the role it granted g3-alice, and the
@@ -443,7 +444,7 @@ us-east-1.amazonaws.com:53 {
 		}
 		for _, host := range []string{"sts.us-east-1.amazonaws.com", g3Bucket + ".s3.us-east-1.amazonaws.com"} {
 			g3WaitEvents(t, t0, host, malloryID, "mallory denied at "+host, func(evs []map[string]any) bool {
-				return svAll(evs, map[string]string{"decision": "deny", "reason": "credential_refused", "credential.failure": "ROLE_DENIED",
+				return svAll(evs, map[string]string{"decision": "deny", "reason": "credential_refused", "credential.failure": "",
 					"credential.injected": "false", "credential.credential_uri": "boxe-secret://aws.boxe.dev/role/" + g3RoleARN})
 			})
 		}
@@ -455,7 +456,7 @@ us-east-1.amazonaws.com:53 {
 		refused := g3ProviderLines(t, t0.Add(-time.Minute), "refused credential", mallory.pod)
 		var stsSaid []string
 		for _, m := range refused {
-			if msg, _ := m["detail"].(string); m["reason"] == "ROLE_DENIED" && m["sandbox_spiffe_id"] == malloryID && m["uri"] == "boxe-secret://aws.boxe.dev/role/"+g3RoleARN {
+			if msg, _ := m["detail"].(string); m["code"] == "PermissionDenied" && m["sandbox_spiffe_id"] == malloryID && m["uri"] == "boxe-secret://aws.boxe.dev/role/"+g3RoleARN {
 				stsSaid = append(stsSaid, msg)
 			}
 		}

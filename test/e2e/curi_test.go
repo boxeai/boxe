@@ -1,7 +1,7 @@
 //go:build e2e
 
-// P5.9 end-to-end: credential URIs (D90), the k8s provider's grant table
-// (D91), replaceHeaders (D92) and sandboxJwt (D94), from inside a Kata
+// End-to-end: credential URIs, the k8s provider's grant table,
+// replaceHeaders and sandboxJwt, from inside a Kata
 // Guest through boxe-node's Tunnel and boxe-egress (test/e2e/curi). The
 // test shows, from the Guest:
 //
@@ -9,18 +9,18 @@
 //     requests carry a Secret of that other namespace (an organisation's
 //     shared key), named by boxe-secret://k8s.boxe.dev/...;
 //   - removing the grant refuses the next request (403 credential_refused,
-//     NAMESPACE_NOT_GRANTED), live: the provider pods do not restart;
-//     granting again serves it again;
-//   - an unlabelled Secret in the granted namespace is refused
-//     (SECRET_NOT_ENABLED): the grant does not replace D11;
-//   - a URI whose host no install registers is refused with its own reason,
-//     403 credential_provider_unknown (PROVIDER_NOT_REGISTERED), and no
-//     provider is called;
+//     with no failure named in the event), live: the provider pods do not
+//     restart; granting again serves it again;
+//   - any Secret in the granted namespace is served, with no label on it:
+//     the grant alone decides;
+//   - a URI whose host no install registers is refused, 500
+//     credential_provider_unknown, and no provider is called;
 //   - a CredentialProvider registers its host live: pinned to a service
 //     account the server does not run as, the gateway refuses the server
 //     (503 credential_unavailable) and the provider gets no RPC; re-pinned
-//     to the right one, the provider is called; deleted, the host is
-//     unknown again; boxe-controller marks it Accepted;
+//     to the right one, the provider is called and refuses the URI of
+//     another host (403 credential_refused); deleted, the host is unknown
+//     again; boxe-controller marks it Accepted;
 //   - two headers are replaced in one request, each with its own value;
 //   - a sandboxJwt header reaches an upstream that verifies it against the
 //     boxe issuer's JWKS (signature, iss, aud, lifetime) and names this
@@ -135,7 +135,7 @@ kubectl --context %[1]s -n %[2]s create configmap cu-scripts --from-file=creds_p
 		}
 	}
 	hcBash(t, fmt.Sprintf(`
-kubectl --context %[1]s -n %[2]s create secret generic cu-shared --from-file=key=%[3]s/key --from-file=token=%[3]s/token --dry-run=client -o yaml | kubectl --context %[1]s label --local -f - boxe.dev/credential=true -o yaml | kubectl --context %[1]s apply -f - >/dev/null
+kubectl --context %[1]s -n %[2]s create secret generic cu-shared --from-file=key=%[3]s/key --from-file=token=%[3]s/token --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
 kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file=key=%[3]s/unlabelled --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
 		dlCtx, cuSharedNS, f))
 	e2eGrant(t, cuNS, cuSharedNS)
@@ -178,7 +178,7 @@ kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file
 			t.Fatalf("origin saw %+v", seen)
 		}
 		hcExpect(t, hcEvent(t, since, shared, "/shared/revoked"), map[string]string{"decision": "deny", "reason": "credential_refused",
-			"credential.failure": "NAMESPACE_NOT_GRANTED", "credential.headers.x-api-key.failure": "NAMESPACE_NOT_GRANTED"})
+			"credential.failure": "", "credential.headers.x-api-key.failure": ""})
 		if after := cpProviderPods(t); after != before {
 			t.Fatalf("provider pods changed:\nbefore %s\nafter  %s", before, after)
 		}
@@ -189,23 +189,23 @@ kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file
 		}
 	})
 
-	t.Run("an unlabelled Secret in a granted namespace is refused (D11)", func(t *testing.T) {
+	t.Run("any Secret in a granted namespace is served", func(t *testing.T) {
 		host := cuHost("cu-unlabelled")
 		r := cuProbe(t, host, "/unlabelled", "X-Api-Key: placeholder-unlabelled")
-		if r.Status != 403 || r.Reason != "credential_refused" || len(cuOrigin(t, "/unlabelled")) != 0 {
-			t.Fatalf("response %s", r.raw)
+		seen := cuOrigin(t, "/unlabelled")
+		if r.Status != 200 || len(seen) != 1 || strings.Join(seen[0].SHA["x-api-key"], ",") != cuSHA(secrets["unlabelled"]) {
+			t.Fatalf("response %s, origin saw %+v", r.raw, seen)
 		}
-		hcExpect(t, hcEvent(t, since, host, "/unlabelled"), map[string]string{"reason": "credential_refused", "credential.failure": "SECRET_NOT_ENABLED"})
 	})
 
-	t.Run("an unregistered provider host is refused with its own reason", func(t *testing.T) {
+	t.Run("an unregistered provider host is refused: 500", func(t *testing.T) {
 		host := cuHost("cu-unknown")
 		r := cuProbe(t, host, "/unknown", "X-Api-Key: placeholder-unknown")
-		if r.Status != 403 || r.Reason != "credential_provider_unknown" || len(cuOrigin(t, "/unknown")) != 0 {
+		if r.Status != 500 || r.Reason != "credential_provider_unknown" || len(cuOrigin(t, "/unknown")) != 0 {
 			t.Fatalf("response %s", r.raw)
 		}
 		hcExpect(t, hcEvent(t, since, host, "/unknown"), map[string]string{"decision": "deny", "reason": "credential_provider_unknown",
-			"credential.failure": "PROVIDER_NOT_REGISTERED", "credential.headers.x-api-key.provider": "nobody.example.com"})
+			"credential.failure": "", "credential.headers.x-api-key.provider": "nobody.example.com"})
 		// No provider was asked.
 		for _, p := range dlPods(t, "app.kubernetes.io/name=boxe-credprovider-k8s") {
 			if logs := dlKubectl(t, "-n", dlInstallNS, "logs", p, "-c", "server", "--since=10m"); strings.Contains(logs, "nobody.example.com") {
@@ -220,7 +220,7 @@ kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file
 		t.Cleanup(func() { _, _ = dlTry("delete", "credentialprovider", provider, "--ignore-not-found") })
 		// Each probe takes a fresh path; the gateway applies a change
 		// within its watch latency, so each state is waited for.
-		expect := func(what string, status int, reason, failure string) {
+		expect := func(what string, status int, reason string) {
 			t.Helper()
 			var path string
 			dlEventually(t, time.Minute, what, func() (bool, string) {
@@ -232,7 +232,7 @@ kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file
 				t.Fatalf("%s: origin saw %+v", what, seen)
 			}
 			hcExpect(t, hcEvent(t, since, host, path), map[string]string{"decision": "deny", "reason": reason,
-				"credential.failure": failure, "credential.headers.x-api-key.provider": provider})
+				"credential.failure": "", "credential.headers.x-api-key.provider": provider})
 		}
 		apply := func(sa string) {
 			t.Helper()
@@ -251,7 +251,7 @@ kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file
 			return false
 		}
 
-		expect("unregistered", 403, "credential_provider_unknown", "PROVIDER_NOT_REGISTERED")
+		expect("unregistered", 500, "credential_provider_unknown")
 
 		// Registered, but pinned to boxe-credprovider-aws's identity while
 		// the address serves boxe-credprovider-k8s: the handshake fails.
@@ -260,21 +260,21 @@ kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file
 			out, _ := dlTry("get", "credentialprovider", provider, "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)
 			return strings.TrimSpace(out) == "True", out
 		})
-		expect("pinned to the wrong identity", 503, "credential_unavailable", "PROVIDER_ERROR")
+		expect("pinned to the wrong identity", 503, "credential_unavailable")
 		if providerSaw() {
 			t.Fatal("the provider received an RPC through a connection pinned to another identity")
 		}
 
 		// Pinned right: the k8s provider is called, and refuses a URI of
-		// another host (REFERENCE_UNSUPPORTED).
+		// another host (INVALID_ARGUMENT, so 403).
 		apply("boxe-credprovider-k8s")
-		expect("pinned right", 403, "credential_refused", "REFERENCE_UNSUPPORTED")
+		expect("pinned right", 403, "credential_refused")
 		if !providerSaw() {
 			t.Fatal("the provider logged no refusal for the registered host")
 		}
 
 		dlKubectl(t, "delete", "credentialprovider", provider, "--wait=true")
-		expect("deleted", 403, "credential_provider_unknown", "PROVIDER_NOT_REGISTERED")
+		expect("deleted", 500, "credential_provider_unknown")
 	})
 
 	t.Run("two headers replaced in one request", func(t *testing.T) {
@@ -347,7 +347,7 @@ kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file
 		if strings.Contains(all, "eyJ0eXAiOiJKV1Qi") || strings.Contains(all, `"alg":"RS256"`) {
 			t.Error("a Sandbox Token is in what the Guest has or in a log")
 		}
-		for _, reason := range []string{"credential_provider_unknown", "NAMESPACE_NOT_GRANTED", "SECRET_NOT_ENABLED"} {
+		for _, reason := range []string{"credential_provider_unknown", "credential_refused"} {
 			if !strings.Contains(all, reason) {
 				t.Errorf("the scanned corpus holds no %s: the scan missed the refusals", reason)
 			}

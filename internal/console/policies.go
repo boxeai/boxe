@@ -605,8 +605,6 @@ func (a *API) secretUses(ns string) map[string][]secretUse {
 	return out
 }
 
-const credentialLabel = "boxe.dev/credential"
-
 func (a *API) attention(ns string) []attention {
 	out := []attention{}
 	egressPols, egressInvalid := a.egressPolicies(ns)
@@ -629,9 +627,9 @@ func (a *API) attention(ns string) []attention {
 				st.Reason + ": " + st.Message, "#ingress"})
 		}
 	}
-	secrets := map[string]map[string]string{}
+	secrets := map[string]bool{}
 	for _, m := range a.Cache.SecretMeta("") {
-		secrets[m.Namespace+"/"+m.Name] = m.Labels
+		secrets[m.Namespace+"/"+m.Name] = true
 	}
 	uses := a.secretUses(ns)
 	keys := make([]string, 0, len(uses))
@@ -640,7 +638,7 @@ func (a *API) attention(ns string) []attention {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		labels, ok := secrets[k]
+		ok := secrets[k]
 		secretNS, _, _ := strings.Cut(k, "/")
 		users, ungranted := map[string]bool{}, map[string]bool{}
 		for _, u := range uses[k] {
@@ -654,7 +652,7 @@ func (a *API) attention(ns string) []attention {
 		for _, pns := range sortedKeys(ungranted) {
 			out = append(out, attention{"secret-not-granted", "Sandboxes in " + pns + " may not read Secrets in " + secretNS,
 				strings.Join(names, ", ") + " names Secret " + k + ", but no CredentialGrant grants " + pns + " the namespace " + secretNS +
-					", so requests that need it are refused (NAMESPACE_NOT_GRANTED). A cluster admin adds a CredentialGrant.", "#credentials"})
+					", so requests that need it are refused with 403 credential_refused. A cluster admin adds a CredentialGrant.", "#credentials"})
 		}
 		switch {
 		case !a.secretsVisible(secretNS):
@@ -662,9 +660,6 @@ func (a *API) attention(ns string) []attention {
 		case !ok:
 			out = append(out, attention{"secret-missing", "Secret " + k + " does not exist",
 				strings.Join(names, ", ") + " names it, so requests that need it are refused (credential_refused).", "#credentials"})
-		case labels[credentialLabel] != "true":
-			out = append(out, attention{"secret-not-enabled", "Secret " + k + " is not enabled for boxe",
-				strings.Join(names, ", ") + " uses it. Its owner adds the label boxe.dev/credential: \"true\", or requests that need it are refused.", "#credentials"})
 		}
 	}
 	egress, _ := a.egressPolicies(ns)
@@ -712,10 +707,9 @@ func (a *API) credentials(w http.ResponseWriter, r *http.Request) {
 		Namespace string `json:"namespace"`
 		Name      string `json:"name"`
 		// Visible is false when the console cannot see Secrets in this
-		// namespace; Exists and Enabled are then unknown, and false.
+		// namespace; Exists is then unknown, and false.
 		Visible bool        `json:"visible"`
 		Exists  bool        `json:"exists"`
-		Enabled bool        `json:"enabled"`
 		UsedBy  []secretUse `json:"usedBy"`
 	}
 	type other struct {
@@ -737,30 +731,20 @@ func (a *API) credentials(w http.ResponseWriter, r *http.Request) {
 		TrustPolicy string   `json:"trustPolicy"`
 	}
 	uses := a.secretUses(ns)
-	byKey := map[string]*secret{}
-	for _, m := range a.Cache.SecretMeta(ns) {
-		k := m.Namespace + "/" + m.Name
-		enabled := m.Labels[credentialLabel] == "true"
-		if !enabled && len(uses[k]) == 0 {
-			continue // only Secrets boxe could inject, or that a policy names
-		}
-		byKey[k] = &secret{Namespace: m.Namespace, Name: m.Name, Visible: true, Exists: true, Enabled: enabled, UsedBy: []secretUse{}}
-	}
-	all := map[string]*metav1.PartialObjectMetadata{}
+	// Only the Secrets a policy names: any Secret of a granted namespace
+	// is readable, so listing every one says nothing.
+	all := map[string]bool{}
 	for _, m := range a.Cache.SecretMeta("") {
-		all[m.Namespace+"/"+m.Name] = m
+		all[m.Namespace+"/"+m.Name] = true
 	}
+	byKey := map[string]*secret{}
 	for k, u := range uses {
-		s, ok := byKey[k]
-		if !ok {
-			n, name, _ := strings.Cut(k, "/")
-			s = &secret{Namespace: n, Name: name, Visible: a.secretsVisible(n), UsedBy: []secretUse{}}
-			if m := all[k]; m != nil { // a Secret in another namespace than ns
-				s.Visible, s.Exists, s.Enabled = true, true, m.Labels[credentialLabel] == "true"
-			}
-			byKey[k] = s
+		n, name, _ := strings.Cut(k, "/")
+		s := &secret{Namespace: n, Name: name, Visible: a.secretsVisible(n), UsedBy: u}
+		if all[k] { // seen, possibly in another namespace than ns
+			s.Visible, s.Exists = true, true
 		}
-		s.UsedBy = append(s.UsedBy, u...)
+		byKey[k] = s
 	}
 	secrets := []secret{}
 	for _, s := range byKey {

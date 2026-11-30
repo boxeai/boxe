@@ -247,13 +247,9 @@ func (f *fixture) call(t *testing.T, method, path string, body any) (int, []byte
 	return w.Code, w.Body.Bytes()
 }
 
-func secretMeta(ns, name string, enabled bool) *metav1.PartialObjectMetadata {
-	l := map[string]string{}
-	if enabled {
-		l[credentialLabel] = "true"
-	}
+func secretMeta(ns, name string) *metav1.PartialObjectMetadata {
 	return &metav1.PartialObjectMetadata{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: l}}
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns}}
 }
 
 func egressObj(ns, name, secret string) *unstructured.Unstructured {
@@ -282,7 +278,7 @@ func standardObjects() []runtime.Object {
 
 func TestNoHandlerReadsSecretData(t *testing.T) {
 	f := newFixture(t, standardObjects(), []runtime.Object{sandboxPod("research", "p1", "u1", true)},
-		[]runtime.Object{secretMeta("research", "github-readonly", false), secretMeta("research", "unrelated", false)}, nil)
+		[]runtime.Object{secretMeta("research", "github-readonly"), secretMeta("research", "unrelated")}, nil)
 	for _, p := range []string{"/api/session", "/api/overview", "/api/sandboxes", "/api/credentials", "/api/classes?namespace=research", "/api/egresspolicies", "/api/ingresspolicies", "/api/warmpools"} {
 		if code, body := f.call(t, "GET", p, nil); code != http.StatusOK {
 			t.Errorf("GET %s: %d %s", p, code, body)
@@ -294,21 +290,24 @@ func TestNoHandlerReadsSecretData(t *testing.T) {
 	}
 	var creds struct {
 		Secrets []struct {
-			Name            string
-			Exists, Enabled bool
-			UsedBy          []secretUse
+			Name   string
+			Exists bool
+			UsedBy []secretUse
 		}
 	}
 	_ = json.Unmarshal(body, &creds)
-	if len(creds.Secrets) != 1 || creds.Secrets[0].Name != "github-readonly" || !creds.Secrets[0].Exists || creds.Secrets[0].Enabled || len(creds.Secrets[0].UsedBy) != 1 {
+	if len(creds.Secrets) != 1 || creds.Secrets[0].Name != "github-readonly" || !creds.Secrets[0].Exists || len(creds.Secrets[0].UsedBy) != 1 {
 		t.Errorf("credentials: %s", body)
 	}
 	if strings.Contains(string(body), "unrelated") {
-		t.Error("a Secret no policy uses and not enabled for boxe was listed")
+		t.Error("a Secret no policy uses was listed")
+	}
+	if strings.Contains(string(body), `"enabled"`) {
+		t.Errorf("credentials still carry enabled: %s", body)
 	}
 	_, ov := f.call(t, "GET", "/api/overview", nil)
-	if !strings.Contains(string(ov), "secret-not-enabled") {
-		t.Errorf("overview does not flag the unlabelled Secret: %s", ov)
+	if strings.Contains(string(ov), "secret-missing") {
+		t.Errorf("overview flags an existing Secret as missing: %s", ov)
 	}
 	// No grant table: nothing is granted, not even the policy's own
 	// namespace (D91), and the overview says so.
@@ -342,7 +341,7 @@ func TestCredentialsFollowURIsAndGrants(t *testing.T) {
 			"spec":     map[string]any{"sandboxNamespace": "research", "secretNamespaces": []any{"Not_A_Namespace"}}}},
 	)
 	f := newFixture(t, objs, nil,
-		[]runtime.Object{secretMeta("research", "github-readonly", true), secretMeta("shared-keys", "gh-shared", true)}, nil)
+		[]runtime.Object{secretMeta("research", "github-readonly"), secretMeta("shared-keys", "gh-shared")}, nil)
 	code, body := f.call(t, "GET", "/api/credentials", nil)
 	if code != 200 {
 		t.Fatalf("%d %s", code, body)

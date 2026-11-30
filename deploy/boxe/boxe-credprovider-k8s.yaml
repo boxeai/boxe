@@ -10,15 +10,14 @@
 # (spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-k8s). It admits any
 # component certificate that chains to the component trust bundle and refuses
 # every caller but boxe-egress (spiffe://boxe.local/ns/boxe-system/sa/boxe-egress)
-# with UNAUTHENTICATED / CALLER_NOT_EGRESS_GATEWAY, before reading anything.
+# with UNAUTHENTICATED, before reading anything.
 #
 # It is the only principal boxe gives read access to Team Secrets: get, by
-# name, cluster-wide (Teams are namespaces created after install, and RBAC
-# cannot narrow by label). No list and no watch, which would return every
+# name, cluster-wide (Teams are namespaces created after install). No list and no watch, which would return every
 # Secret's data; each call is one direct GET, which is also why a rotated
 # Secret is served without a restart. The provider itself serves a Secret only
 # to a Sandbox whose namespace a CredentialGrant grants the Secret's
-# namespace, and only if it is labelled boxe.dev/credential=true.
+# namespace.
 # internal/credprovider/rbac_test.go and test/e2e/credprovider_test.go check
 # that no other boxe service account can read Team Secrets.
 #
@@ -37,7 +36,7 @@
 # (a dedicated label: app.kubernetes.io/name: boxe-egress is the gateway
 # Service's selector, so a pod carrying it would receive tunnels). The RPC
 # then refuses every caller but boxe-egress's component identity with
-# UNAUTHENTICATED / CALLER_NOT_EGRESS_GATEWAY. A CNI that does not enforce
+# UNAUTHENTICATED. A CNI that does not enforce
 # NetworkPolicy leaves only the RPC check, which is enough on its own; the
 # NetworkPolicy narrows who can reach the provider at all.
 apiVersion: v1

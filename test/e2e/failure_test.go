@@ -656,7 +656,6 @@ k create namespace %[2]s >/dev/null
 k -n %[2]s create configmap fm-scripts --from-file=probe.py=test/e2e/failure/probe.py >/dev/null
 k -n %[2]s create secret generic fm-token --from-literal=token=fm-%[3]s >/dev/null
 k -n %[2]s create secret generic fm-static --from-literal=AWS_ACCESS_KEY_ID=AKIAFMTEST%[3]s --from-literal=AWS_SECRET_ACCESS_KEY=fm%[3]s%[3]s%[3]s%[3]s >/dev/null
-k -n %[2]s label secret fm-token fm-static boxe.dev/credential=true >/dev/null
 k apply -f -`, dlCtx, fmNS, fmRand()))
 	setup.Dir, setup.Stdin = dlRoot, strings.NewReader(m)
 	if out, err := setup.CombinedOutput(); err != nil {

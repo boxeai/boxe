@@ -91,10 +91,10 @@ var (
 		"routes: [] allows no request: the host is still Inspected and each request gets 403. An error on \"*\" or a wildcard host in Enforce, which Inspects every matching name; in Audit that is the discovery recipe, reported as audit-wildcard."}
 	CleartextCredential = Check{"BX301", "cleartext-credential", Warning,
 		"A credential is on an http rule: the gateway sends the real secret to the upstream without TLS."}
-	CredentialLabel = Check{"BX302", "credential-secret-label", Info,
-		"The Secret a k8s.boxe.dev URI names is served only if a CredentialGrant lets the Sandbox's namespace read its namespace and it carries the label boxe.dev/credential: \"true\"; neither can be checked offline."}
+	CredentialSecretGrant = Check{"BX302", "credential-secret-grant", Info,
+		"The Secret a k8s.boxe.dev URI names is served only if a CredentialGrant lets the Sandbox's namespace read its namespace; that cannot be checked offline."}
 	CredentialHeader = Check{"BX304", "credential-header", Error,
-		"A credential's header name or prefix fails the compiler's checks: not an HTTP token, a reserved header, or a prefix outside printable ASCII."}
+		"A credential's header name or prefix fails the compiler's checks: not an HTTP token, Host or a header of the gateway's own, or a prefix with a control character."}
 	CredentialMismatch = Check{"BX305", "credential-mismatch", Error,
 		"One rule has a credential and another none, on one host pattern, leg and port of policies that can select one Sandbox: both are rejected for it."}
 	CredentialUnused = Check{"BX303", "credential-unused", Warning,
@@ -112,7 +112,7 @@ var Checks = []Check{
 	Schema, Compile, Conflict, ExplicitNull, SelectsNothing,
 	AuditSwitch, AuditInert, AuditWildcard, AuditNoWouldDeny,
 	SpecificShadows, RoutesAddNothing, EmptyRoutes,
-	CleartextCredential, CredentialLabel, CredentialUnused, CredentialHeader, CredentialMismatch, CredentialEveryPath,
+	CleartextCredential, CredentialSecretGrant, CredentialUnused, CredentialHeader, CredentialMismatch, CredentialEveryPath,
 	CredentialURI, CredentialProvider,
 }
 

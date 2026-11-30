@@ -20,9 +20,10 @@
 //     a passthrough rule, the credential host's own echo endpoint (denied by
 //     routes), path tricks, Host/SNI and :authority confusion, absolute-form
 //     targets, pipelining and smuggling, redirects both ways, TRACE, the
-//     Audit would-deny path (D43), an unlabelled Secret (D11), a repeated
-//     credential header (D54), every other credential failure and a policy
-//     conflict, DNS; then no secret value is in anything the Guest
+//     Audit would-deny path (D43), a repeated credential header (overwritten:
+//     the upstream sees the secret once), a Secret with no label and a long
+//     value (injected, the Guest never sees them), every credential failure
+//     and a policy conflict, DNS; then no secret value is in anything the Guest
 //     received, in the Guest's filesystem, environments or memory, or in
 //     its VM's RAM (the P1.G scanner, the real values as needles, with
 //     canaries as positive controls), nor in the logs of boxe-egress,
@@ -279,11 +280,12 @@ kubectl --context %[1]s -n %[2]s create secret tls gate2-upstream-tls --cert=%[3
 kubectl --context %[1]s -n %[2]s create configmap gate2-scripts --from-file=gate2_upstream.py=test/e2e/testdata/gate2_upstream.py --from-file=gate2_probe.py=test/e2e/testdata/gate2_probe.py >/dev/null
 kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from-file=ca.pem=%[6]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
 		dlCtx, g2NS, certFile, keyFile, dlInstallNS, caFile))
-	hcSecretIn(t, g2NS, "gate2-model", "api-key", g2Secrets["model"], true)
-	hcSecretIn(t, g2NS, "gate2-git", "token", g2Secrets["git"], true)
-	hcSecretIn(t, g2NS, "gate2-unlabelled", "api-key", g2Secrets["unlabelled"], false)
-	hcSecretIn(t, g2NS, "gate2-badvalue", "api-key", g2Secrets["badvalue"]+"\n", true)
-	hcSecretIn(t, g2NS, "gate2-long", "api-key", g2Secrets["long"], true)
+	hcSecretIn(t, g2NS, "gate2-model", "api-key", g2Secrets["model"])
+	hcSecretIn(t, g2NS, "gate2-git", "token", g2Secrets["git"])
+	hcSecretIn(t, g2NS, "gate2-unlabelled", "api-key", g2Secrets["unlabelled"])
+	// An inner control character: the gateway refuses to write it.
+	hcSecretIn(t, g2NS, "gate2-badvalue", "api-key", g2Secrets["badvalue"]+"\x01x")
+	hcSecretIn(t, g2NS, "gate2-long", "api-key", g2Secrets["long"])
 	// D91: the provider grants nothing by default, not even the Sandbox's
 	// own namespace.
 	e2eGrant(t, g2NS, g2NS)
@@ -652,41 +654,54 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 			}
 			realKey(t, g2Query("/v1/messages", "case=audit"))
 		})
-		t.Run("an unlabelled Secret in the same namespace is not injected (D11)", func(t *testing.T) {
-			host := g2Host("model-unlabelled")
-			g2Decided(t, since, host, "POST", "/v1/messages", map[string]string{"decision": "deny", "reason": "credential_refused",
-				"credential.failure": "SECRET_NOT_ENABLED", "credential.injected": "false", "credential.headers.x-api-key.credential_uri": "boxe-secret://k8s.boxe.dev/" + g2NS + "/gate2-unlabelled/api-key"}, func() {
-				denied(t, g2HTTP(t, g2Req(host, "POST", "/v1/messages", ph)), "credential_refused")
+		// A Secret with no label, and a 4000-byte value, are injected: the
+		// grant alone decides. They are not the model's key, so the
+		// upstream answers 401, and the Guest still never sees them.
+		for _, c := range []struct{ svc, secret string }{{"model-unlabelled", "gate2-unlabelled"}, {"model-big", "gate2-long"}} {
+			t.Run("injected without a label: "+c.svc, func(t *testing.T) {
+				host := g2Host(c.svc)
+				var r g2Resp
+				g2Decided(t, since, host, "POST", "/v1/messages", map[string]string{"decision": "allow", "credential.failure": "",
+					"credential.injected": "true", "credential.headers.x-api-key.credential_uri": "boxe-secret://k8s.boxe.dev/" + g2NS + "/" + c.secret + "/api-key"}, func() {
+					r = g2HTTP(t, g2Req(host, "POST", "/v1/messages", ph))
+				})
+				if r.Status != 401 || len(g2Leaks(r.raw)) != 0 {
+					t.Errorf("response %s, want the upstream's 401 and no secret", r)
+				}
+				seen := g2Upstream(t, "gate2-api", func(s g2Seen) bool { return s.Host == host })
+				if len(seen) != 1 || !strings.HasPrefix(seen[0].key(), "sha256:") {
+					t.Errorf("upstream saw %+v, want one request with a value that is no Placeholder", seen)
+				}
 			})
-			notReached(t, "gate2-api", func(s g2Seen) bool { return s.Host == host })
-		})
-		t.Run("a repeated credential header (D54)", func(t *testing.T) {
-			g2Decided(t, since, model, "POST", "/v1/messages", map[string]string{"reason": "credential_refused", "credential.failure": "HEADER_REPEATED"}, func() {
-				denied(t, g2HTTP(t, g2Req(model, "POST", "/v1/messages?case=repeated", ph, "x-api-key: placeholder-two")), "credential_refused")
+		}
+		t.Run("a repeated credential header is overwritten", func(t *testing.T) {
+			g2Decided(t, since, model, "POST", "/v1/messages", map[string]string{"decision": "allow", "credential.injected": "true", "credential.failure": ""}, func() {
+				r := g2HTTP(t, g2With(g2Req(model, "POST", "/v1/messages?case=repeated", ph, "x-api-key: placeholder-two"), "body", msg))
+				if r.Status != 200 || len(g2Leaks(r.raw)) != 0 {
+					t.Errorf("response %s, want 200", r)
+				}
 			})
-			notReached(t, "gate2-api", g2Query("/v1/messages", "case=repeated"))
-			// Envoy joins a repeated Authorization into one value: replaced
-			// whole, or refused.
+			realKey(t, g2Query("/v1/messages", "case=repeated"))
 			r := g2HTTP(t, g2Req(gitHost, "GET", "/repo.git/info/refs?service=git-upload-pack&case=repeated", "Authorization: Bearer a", "Authorization: Bearer b"))
 			seen := g2Upstream(t, "gate2-api", g2Query("/repo.git/info/refs", "service=git-upload-pack&case=repeated"))
-			switch {
-			case r.Status == 403 && r.Reason == "credential_refused" && len(seen) == 0:
-			case r.Status == 200 && len(seen) == 1 && seen[0].auth() == "real":
-			default:
+			if r.Status != 200 || len(seen) != 1 || seen[0].auth() != "real" {
 				t.Errorf("repeated Authorization: %s, upstream saw %+v", r, seen)
 			}
 		})
-		t.Run("every other credential failure: refused, not forwarded", func(t *testing.T) {
-			for _, c := range []struct{ svc, failure string }{
-				{"model-missing", "SECRET_NOT_FOUND"}, {"model-nokey", "KEY_NOT_FOUND"}, {"model-badvalue", "VALUE_INVALID"}, {"model-big", "HEADER_TOO_LARGE"},
+		t.Run("every credential failure: refused, not forwarded", func(t *testing.T) {
+			for _, c := range []struct {
+				svc    string
+				status int
+				reason string
+			}{
+				{"model-missing", 403, "credential_refused"}, {"model-nokey", 403, "credential_refused"}, {"model-badvalue", 503, "credential_unavailable"},
 			} {
 				host := g2Host(c.svc)
-				headers := []string{ph}
-				if c.svc == "model-big" {
-					headers = append(headers, "x-pad: "+strings.Repeat("p", 59000))
-				}
-				g2Decided(t, since, host, "POST", "/v1/messages", map[string]string{"reason": "credential_refused", "credential.failure": c.failure}, func() {
-					denied(t, g2HTTP(t, g2Req(host, "POST", "/v1/messages", headers...)), "credential_refused")
+				g2Decided(t, since, host, "POST", "/v1/messages", map[string]string{"decision": "deny", "reason": c.reason, "credential.failure": ""}, func() {
+					r := g2HTTP(t, g2Req(host, "POST", "/v1/messages", ph))
+					if r.Status != c.status || r.Reason != c.reason || len(g2Leaks(r.raw)) != 0 {
+						t.Errorf("response %s, want %d %s", r, c.status, c.reason)
+					}
 				})
 				notReached(t, "gate2-api", func(s g2Seen) bool { return s.Host == host })
 			}
@@ -874,7 +889,7 @@ func g2Corpus(t *testing.T, since time.Time) {
 	corpus.WriteString(dlKubectl(t, "-n", g2NS, "logs", "gate2-echo"))
 	all := corpus.String()
 	t.Logf("scanned %d bytes of responses, logs, metrics and events", len(all))
-	for _, result := range []string{"ok", "SECRET_NOT_ENABLED", "SECRET_NOT_FOUND", "KEY_NOT_FOUND", "VALUE_INVALID", "HEADER_REPEATED", "HEADER_TOO_LARGE", "PROVIDER_ERROR"} {
+	for _, result := range []string{"ok", "403", "503"} {
 		if !strings.Contains(all, `boxe_credential_fetches_total{result="`+result+`"}`) {
 			t.Errorf("no boxe_credential_fetches_total for %s", result)
 		}

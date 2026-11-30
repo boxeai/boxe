@@ -1,7 +1,7 @@
 # P5.1 threat matrix (test/e2e/threat_test.go), namespace boxe-e2e-threat.
 # The test creates ConfigMap tm-scripts (test/e2e/gate4/probe.py, tm.py,
-# upstream.py) and Secret tm-secret (a random api-key per run, labelled
-# boxe.dev/credential), and fills two placeholders that a red run changes:
+# upstream.py) and Secret tm-secret (a random api-key per run), and fills
+# two placeholders that a red run changes:
 #
 #   TM_RUNTIME    "runtimeClassName: kata-qemu", or a comment for the
 #                 red run of "Escape the sandbox" (BOXE_TM_DISABLE=kata)

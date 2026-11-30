@@ -39,13 +39,14 @@ spec:
       hosts: [echo-host.boxe-e2e-gate2.svc.cluster.local]
   - http:
       hosts: [echo-host.boxe-e2e-gate2.svc.cluster.local]
-  # 5: a Secret in the same namespace without boxe.dev/credential (D11).
+  # 5: a Secret with no label: injected, the grant alone decides.
   - https:
       hosts: [model-unlabelled.boxe-e2e-gate2.svc.cluster.local]
       routes: [{methods: [POST], paths: [/v1/messages]}]
       effects:
         replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-unlabelled/api-key"}]
-  # 6-9: every other credential failure the gateway or provider reports.
+  # 6-8: the credential failures (missing Secret, missing key, a value with
+  # a control character); 9: a 4000-byte value, injected.
   - https:
       hosts: [model-missing.boxe-e2e-gate2.svc.cluster.local]
       effects:

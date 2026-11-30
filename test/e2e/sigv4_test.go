@@ -21,8 +21,8 @@
 //   - sv-bob, a direct Sandbox: a route rule with static keys limits it to
 //     bucket sv-one (path-style); sv-two is refused route_not_matched and
 //     never reaches the store; the role rule's trust policy does not match
-//     its SPIFFE ID, so STS refuses the role (credential_refused,
-//     ROLE_DENIED) and its request is not forwarded;
+//     its SPIFFE ID, so STS refuses the role (403 credential_refused) and
+//     its request is not forwarded;
 //   - Guest signatures the gateway cannot re-sign are 400 sigv4_invalid;
 //   - neither the role credentials (read back from the provider's cache
 //     through a stand-in gateway) nor the static keys appear in any log,
@@ -339,7 +339,7 @@ metadata: {name: %[1]s}
 ---
 apiVersion: v1
 kind: Secret
-metadata: {name: sv-static, namespace: %[1]s, labels: {boxe.dev/credential: "true"}}
+metadata: {name: sv-static, namespace: %[1]s}
 stringData: {AWS_ACCESS_KEY_ID: %[2]q, AWS_SECRET_ACCESS_KEY: %[3]q}
 `, svNS, setup.StaticKeyID, setup.StaticSecret))
 	// D91, D93: static keys are the k8s provider's, under its grant table.
@@ -530,8 +530,8 @@ aws dynamodb put-item --table-name sv-table --item file:///work/big.json 2>&1`)
 		if out, err := svSh(t, svBob, "aws sts get-caller-identity 2>&1"); err == nil || strings.Contains(out, "assumed-role") {
 			t.Fatalf("want a refusal: %v %q", err, out)
 		}
-		svWaitEvents(t, t0, "sts.us-east-1.amazonaws.com", "/", "ROLE_DENIED", func(evs []map[string]any) bool {
-			return svAll(evs, map[string]string{"decision": "deny", "reason": "credential_refused", "credential.failure": "ROLE_DENIED",
+		svWaitEvents(t, t0, "sts.us-east-1.amazonaws.com", "/", "role refused", func(evs []map[string]any) bool {
+			return svAll(evs, map[string]string{"decision": "deny", "reason": "credential_refused", "credential.failure": "",
 				"credential.injected": "false"})
 		})
 	})
@@ -637,7 +637,7 @@ EOF`)
 		corpus.WriteString(dlKubectl(t, "-n", svNS, "get", "events", "-o", "json"))
 		corpus.WriteString(dlKubectl(t, "-n", dlInstallNS, "get", "events", "-o", "json"))
 		all := corpus.String()
-		for _, want := range []string{`boxe_credential_fetches_total{result="ok"}`, `boxe_credential_fetches_total{result="ROLE_DENIED"}`,
+		for _, want := range []string{`boxe_credential_fetches_total{result="ok"}`, `boxe_credential_fetches_total{result="403"}`,
 			`boxe_credential_fetches_total{result="BODY_TOO_LARGE"}`, "credential_refused", "body_too_large", "sigv4_invalid"} {
 			if !strings.Contains(all, want) {
 				t.Errorf("the scanned corpus holds no %s", want)

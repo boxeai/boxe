@@ -5,9 +5,9 @@
 #   boxectl test examples/egress-policies/coding-agent.tests.yaml
 #
 # Each credential URI, boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>,
-# names a Secret labelled boxe.dev/credential: "true" in a namespace an admin
-# granted to research (examples/model-agent/credential.yaml shows both;
-# docs/guides/credentials.md explains them).
+# names a Secret in a namespace an admin granted to research
+# (examples/model-agent/credential.yaml shows both; docs/guides/credentials.md
+# explains them).
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
 metadata:

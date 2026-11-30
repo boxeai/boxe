@@ -194,7 +194,6 @@ function uriProblem(uri: string, ns: string, creds?: Credentials): string {
   if (creds.grants.readable && !(creds.grants.grants[ns] || []).includes(ref.namespace))
     return `The grant table doesn't let Sandboxes in ${ns} read Secrets in ${ref.namespace}, so requests are refused until a cluster admin adds the grant.`;
   if (sec?.visible && !sec.exists) return `Secret ${ref.namespace}/${ref.name} doesn't exist.`;
-  if (sec?.exists && !sec.enabled) return `Secret ${ref.namespace}/${ref.name} isn't enabled for boxe. Its owner adds the label boxe.dev/credential: "true", or requests are refused.`;
   return "";
 }
 
@@ -206,8 +205,8 @@ function RuleCard({ r, i, ns, creds, errors, onChange, onRemove }: {
   const setRoute = (j: number, p: Partial<RuleForm["routes"][number]>) => onChange({ routes: r.routes.map((rt, k) => (k === j ? { ...rt, ...p } : rt)) });
   const setCred = (p: Partial<RuleForm["cred"]>) => onChange({ cred: { ...r.cred, ...p } });
   const problem = r.cred.kind === "header" && !r.cred.keep ? uriProblem(r.cred.uri, ns, creds) : "";
-  // Suggestions: the labelled Secrets the console can see; the key is the user's to add.
-  const suggest = (creds?.secrets || []).filter((s) => s.exists && s.enabled).map((s) => k8sURI(s.namespace, s.name, ""));
+  // Suggestions: the Secrets policies already name that the console can see; the key is the user's to add.
+  const suggest = (creds?.secrets || []).filter((s) => s.exists).map((s) => k8sURI(s.namespace, s.name, ""));
   return (
     <section className="card rulecard">
       <div className="card-head"><div><h2>Rule {i + 1}</h2></div><button type="button" className="btn small" aria-label={`Remove rule ${i + 1}`} onClick={onRemove}>Remove</button></div>
@@ -263,7 +262,7 @@ function RuleCard({ r, i, ns, creds, errors, onChange, onRemove }: {
               <div className="field"><label htmlFor={id + "cu"}>Credential URI</label>
                 <input className="input mono" id={id + "cu"} value={r.cred.uri} list={id + "cul"} placeholder={k8sURI(ns, "<secret>", "<key>")} autoComplete="off" spellCheck={false} onChange={(e) => setCred({ uri: e.target.value })} />
                 <datalist id={id + "cul"}>{suggest.map((u) => <option key={u} value={u} />)}</datalist></div>
-              <span className="hint">The Sandbox sends a placeholder in this header; boxe replaces it. For a Kubernetes Secret: <span className="mono">boxe-secret://k8s.boxe.dev/&lt;namespace&gt;/&lt;secret&gt;/&lt;key&gt;</span>, served only if a cluster admin granted {ns} that namespace and the Secret is labelled for boxe.</span>
+              <span className="hint">The Sandbox sends a placeholder in this header; boxe replaces it. For a Kubernetes Secret: <span className="mono">boxe-secret://k8s.boxe.dev/&lt;namespace&gt;/&lt;secret&gt;/&lt;key&gt;</span>, served only if a cluster admin granted {ns} that namespace with a CredentialGrant.</span>
               {problem && <span className="warnmsg">{problem}</span>}
             </>}
             {r.cred.kind === "aws" && <>

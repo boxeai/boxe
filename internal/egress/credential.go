@@ -1,6 +1,7 @@
 package egress
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -43,8 +44,8 @@ func CheckCredentialTimeout(d time.Duration) error {
 
 // MaxRequestHeaderBytes is Envoy's request header limit on the inner
 // listeners (max_request_headers_kb, default 60 KiB, counted as the sum of
-// names and values). A request whose headers would pass it once the
-// credential is written is refused instead (D13).
+// names and values). The sandboxToken and resignAwsSigV4 effects refuse a
+// request whose headers would pass it once they are written.
 const MaxRequestHeaderBytes = 60 * 1024
 
 // Credentials resolves a rule's credential URI, for the Sandbox's SPIFFE
@@ -52,12 +53,10 @@ const MaxRequestHeaderBytes = 60 * 1024
 // CredentialProviders. Fetch is FetchSecret, FetchAWS
 // FetchAWSCredentials. A refusal is a gRPC status as
 // docs/dev/contracts/credential-provider.md describes, read with
-// credprovider.HTTPStatus and credprovider.Reason, or one of the gateway's
-// own routing refusals (errRegistryNotLoaded, errProviderUnknown,
-// errProviderRPC). A secret is
-// never cached (D12): each injected request is one call, so a rotated,
-// deleted or unlabelled Secret, or a revoked grant, takes effect on the
-// next request.
+// credprovider.HTTPStatus, or one of the gateway's own routing refusals
+// (errRegistryNotLoaded, errProviderUnknown, errProviderRPC). A secret is
+// never cached: each injected request is one call, so a rotated or deleted
+// Secret, or a revoked grant, takes effect on the next request.
 type Credentials interface {
 	Fetch(ctx context.Context, uri, sandboxSPIFFEID string) ([]byte, error)
 	// FetchAWS returns AWS credentials for the Sandbox. The gateway may
@@ -144,67 +143,53 @@ func (p *ProviderCredentials) Fetch(ctx context.Context, uri, sandboxSPIFFEID st
 	return resp.GetOpaqueBytes(), nil
 }
 
-// errNoProvider: the gateway runs with no Credentials at all. Unavailable,
-// so 503.
-var errNoProvider = status.Error(codes.Unavailable, "no credential provider configured")
+// errNoProvider: the gateway runs with no Credentials at all. A
+// configuration fault: 500, credential_provider_unknown.
+var errNoProvider = status.Error(codes.FailedPrecondition, "no credential provider configured")
 
 // errRegistryNotLoaded: the gateway has not listed the CredentialProviders
 // yet, so it cannot know which provider a URI names. Unavailable, 503.
 var errRegistryNotLoaded = status.Error(codes.Unavailable, "the CredentialProviders are not listed yet")
 
-// errProviderUnknown: the URI's host is no registered provider.
-// Refused, 403, with its own decision reason, credential_provider_unknown.
+// errProviderUnknown: the URI's host is no registered provider. 500,
+// credential_provider_unknown.
 var errProviderUnknown = status.Error(codes.FailedPrecondition, "the credential URI names no registered provider")
 
 // errProviderRPC: the provider is registered but does not declare the RPC
-// the effect needs (a FetchSecret URI on an AWS-only provider, say). 403.
+// the effect needs (a FetchSecret URI on an AWS-only provider, say). 500,
+// credential_provider_unknown.
 var errProviderRPC = status.Error(codes.FailedPrecondition, "the credential URI's provider does not serve this RPC")
 
-// Gateway-side credential failures, reported in credential.failure beside
-// the providers' FailureReason names.
+// errUnusableValue: the provider served a value the gateway cannot write
+// (SanitizeSecret) or sign with. 503, credential_unavailable.
+var errUnusableValue = status.Error(codes.Unavailable, "the provider served an unusable credential")
+
+// Gateway-side failures still named in credential.failure, by the
+// resignAwsSigV4 and sandboxToken effects.
 const (
-	failureHeaderRepeated     = "HEADER_REPEATED"
-	failureHeaderTooLarge     = "HEADER_TOO_LARGE"
-	failureProviderError      = "PROVIDER_ERROR"
-	failureProviderNotConfig  = "PROVIDER_NOT_CONFIGURED"
-	failureProviderNotRegistr = "PROVIDER_NOT_REGISTERED"
-	failureProviderRPC        = "PROVIDER_RPC_NOT_SERVED"
-	failureRegistryNotLoaded  = "PROVIDER_REGISTRY_NOT_LOADED"
+	failureHeaderTooLarge    = "HEADER_TOO_LARGE"
+	failureProviderNotConfig = "PROVIDER_NOT_CONFIGURED"
 )
 
 // calledNoProvider reports whether err is one of the gateway's own routing
 // refusals, made before any call (so no call latency is observed).
 func calledNoProvider(err error) bool {
-	return errors.Is(err, errRegistryNotLoaded) || errors.Is(err, errProviderUnknown) || errors.Is(err, errProviderRPC)
+	return errors.Is(err, errNoProvider) || errors.Is(err, errRegistryNotLoaded) || errors.Is(err, errProviderUnknown) || errors.Is(err, errProviderRPC)
 }
 
-// failureOf names a provider error for the decision event and the metric:
-// the provider's FailureReason, one of the gateway's routing refusals, or
-// PROVIDER_ERROR when the error carries none (transport failures, the
-// client's own deadline).
-func failureOf(err error) string {
-	switch {
-	case errors.Is(err, errNoProvider):
-		return failureProviderNotConfig
-	case errors.Is(err, errProviderUnknown):
-		return failureProviderNotRegistr
-	case errors.Is(err, errProviderRPC):
-		return failureProviderRPC
-	case errors.Is(err, errRegistryNotLoaded):
-		return failureRegistryNotLoaded
-	}
-	if r := credprovider.Reason(err); r != credproviderv1.FailureReason_FAILURE_REASON_UNSPECIFIED {
-		return r.String()
-	}
-	return failureProviderError
+// misconfigured reports whether err is a fault of the install or the
+// policy rather than of this request: no provider serves the URI.
+func misconfigured(err error) bool {
+	return errors.Is(err, errNoProvider) || errors.Is(err, errProviderUnknown) || errors.Is(err, errProviderRPC)
 }
 
-// refusalOf is the status and reason the Guest gets for a provider error:
-// credential_provider_unknown for an unregistered provider, else 403
-// credential_refused or 503 credential_unavailable by HTTPStatus.
+// refusalOf is the status and reason the Guest gets for a credential
+// error, as Agent Substrate maps it: 500 credential_provider_unknown when
+// no provider serves the URI, else 403 credential_refused or 503
+// credential_unavailable by HTTPStatus.
 func refusalOf(err error) (int, Reason) {
-	if errors.Is(err, errProviderUnknown) {
-		return 403, ReasonCredentialProviderUnknown
+	if misconfigured(err) {
+		return 500, ReasonCredentialProviderUnknown
 	}
 	if credprovider.HTTPStatus(err) == 403 {
 		return 403, ReasonCredentialRefused
@@ -212,10 +197,25 @@ func refusalOf(err error) (int, Reason) {
 	return 503, ReasonCredentialUnavailable
 }
 
-// CredentialMetrics counts credential fetches by result: "ok", a provider
-// FailureReason (so CALLER_NOT_EGRESS_GATEWAY, a deployment fault, has its
-// own series, D14), or one of the gateway's own failures. Every value comes
-// from a closed set.
+// SanitizeSecret is what the gateway writes after the prefix, as Agent
+// Substrate does: the served value with trailing CR and LF trimmed. An
+// empty value, or one still holding a control character, is refused.
+func SanitizeSecret(v []byte) ([]byte, error) {
+	v = bytes.TrimRight(v, "\r\n")
+	if len(v) == 0 {
+		return nil, errors.New("the credential is empty")
+	}
+	for _, b := range v {
+		if b < 0x20 || b == 0x7f {
+			return nil, errors.New("the credential contains a control character")
+		}
+	}
+	return v, nil
+}
+
+// CredentialMetrics counts credential fetches by result: "ok", the HTTP
+// status a provider failure was answered with, or one of the gateway's own
+// failures. Every value comes from a closed set.
 type CredentialMetrics struct {
 	Fetches *prometheus.CounterVec
 	// Latency is the duration of each provider call, by the status the
@@ -230,7 +230,7 @@ func NewCredentialMetrics(reg prometheus.Registerer) *CredentialMetrics {
 	m := &CredentialMetrics{
 		Fetches: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "boxe_credential_fetches_total",
-			Help: "Credential Provider and token calls by the Egress Gateway, by result: ok, the provider's or boxe-identity's FailureReason (CALLER_NOT_EGRESS_GATEWAY is a deployment fault), PROVIDER_ERROR or PROVIDER_NOT_CONFIGURED; and requests refused before a call (HEADER_REPEATED, PROVIDER_REGISTRY_NOT_LOADED, PROVIDER_NOT_REGISTERED, PROVIDER_RPC_NOT_SERVED) or after one (HEADER_TOO_LARGE).",
+			Help: "Credential Provider and token calls by the Egress Gateway, by result: ok; for a Credential Provider the status the request was refused with (403, 500, 503); for boxe-identity its FailureReason; and the gateway's own SigV4 and Sandbox Token failures.",
 		}, []string{"result"}),
 		Latency: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "boxe_credential_fetch_duration_seconds",

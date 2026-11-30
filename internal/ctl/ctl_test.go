@@ -173,7 +173,7 @@ func TestExplain(t *testing.T) {
 		// A credential, with the D11 and D91 reminder.
 		{[]string{"-n", "u", "-l", "role=human", "GET", "http://c.example.org/"},
 			[]string{"credential    authorization=boxe-secret://k8s.boxe.dev/u/c/token (replaces header authorization from boxe-secret://k8s.boxe.dev/u/c/token (each only when the request carries it))",
-				`boxe.dev/credential: "true"`, "a CredentialGrant must grant"}},
+				"a CredentialGrant must grant"}},
 		// D59: TRACE never gets past a credential rule, routes or not.
 		{[]string{"-n", "u", "-l", "role=human", "TRACE", "http://c.example.org/"},
 			[]string{"decision      deny", "never allowed on a host whose rules carry a credential", "credential    none"}},

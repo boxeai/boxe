@@ -394,20 +394,13 @@ func TestInvalidCredentialsReject(t *testing.T) {
 		{"header name with space", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "x key" }), "replaceHeaders[0].header"},
 		{"pseudo-header", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = ":authority" }), "replaceHeaders[0].header"},
 		{"host", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "Host" }), "reserved"},
-		{"content-length", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "content-length" }), "reserved"},
-		{"transfer-encoding", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "Transfer-Encoding" }), "reserved"},
-		{"x-request-id", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "x-request-id" }), "reserved"},
 		{"boxe header", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "boxe-deny-reason" }), "reserved"},
 		{"boxe-sandbox-token (D52)", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "Boxe-Sandbox-Token" }), "reserved"},
 		{"envoy header", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "x-envoy-original-path" }), "reserved"},
 		{"prefix LF", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = "Bearer\n" }), "replaceHeaders[0].prefix"},
 		{"prefix CR", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = "a\rb" }), "replaceHeaders[0].prefix"},
-		{"prefix tab", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = "a\tb" }), "replaceHeaders[0].prefix"},
 		{"prefix NUL", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = "a\x00" }), "replaceHeaders[0].prefix"},
 		{"prefix DEL", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = "a\x7f" }), "replaceHeaders[0].prefix"},
-		{"prefix non-ASCII", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = "Bé " }), "replaceHeaders[0].prefix"},
-		{"prefix leading space", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = " Bearer" }), "replaceHeaders[0].prefix"},
-		{"prefix too long", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = strings.Repeat("a", MaxPrefixBytes+1) }), "replaceHeaders[0].prefix"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -422,25 +415,26 @@ func TestInvalidCredentialsReject(t *testing.T) {
 			}
 		})
 	}
-	// The longest prefix and the edge of the printable range are fine.
-	ok := withCred(httpsRule("api.example.com"), "authorization", strings.Repeat("~", MaxPrefixBytes-1)+" ", "s", "k")
-	mustAccept(t, Compile([]*v1alpha1.EgressPolicy{pol("ok", ok)}))
+	// As Agent Substrate: any field-value prefix (tab, a leading space,
+	// non-ASCII, any length), and any header name but Host and the
+	// gateway's own.
+	for _, prefix := range []string{" Bearer ", "a\tb", "Bé ", strings.Repeat("~", 4096)} {
+		mustAccept(t, Compile([]*v1alpha1.EgressPolicy{pol("ok", withCred(httpsRule("api.example.com"), "authorization", prefix, "s", "k"))}))
+	}
+	for _, header := range []string{"content-length", "Transfer-Encoding", "x-request-id", "x-amz-date", "x-`tick`"} {
+		mustAccept(t, Compile([]*v1alpha1.EgressPolicy{pol("ok", withCred(httpsRule("api.example.com"), header, "", "s", "k"))}))
+	}
 }
 
-// TestCRDReservedHeaders holds the CRD's CEL list of reserved headers to the
-// compiler's.
+// TestCRDReservedHeaders holds the CRD's CEL rule on header names to the
+// compiler's: Host and the gateway's own prefixes.
 func TestCRDReservedHeaders(t *testing.T) {
 	b, err := os.ReadFile("../../deploy/crd/boxe.samueltorres.github.io_egresspolicies.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	crd := strings.ReplaceAll(string(b), "''", "'") // YAML doubles single quotes
-	for h := range reservedHeaders {
-		if !strings.Contains(crd, "'"+h+"'") {
-			t.Errorf("reserved header %q is not refused by the CRD schema", h)
-		}
-	}
-	for _, p := range []string{"startsWith('boxe-')", "startsWith('x-envoy-')"} {
+	for _, p := range []string{"self.lowerAscii() != 'host'", "startsWith('boxe-')", "startsWith('x-envoy-')"} {
 		if !strings.Contains(crd, p) {
 			t.Errorf("CRD schema lacks %s", p)
 		}

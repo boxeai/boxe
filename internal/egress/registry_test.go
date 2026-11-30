@@ -30,7 +30,7 @@ func TestRegistryNotLoaded(t *testing.T) {
 		"not loaded":      {Registry: &ProviderRegistry{}},
 	} {
 		_, err := p.Fetch(context.Background(), apiURI, sbx)
-		if !errors.Is(err, errRegistryNotLoaded) || credprovider.HTTPStatus(err) != 503 || failureOf(err) != "PROVIDER_REGISTRY_NOT_LOADED" {
+		if !errors.Is(err, errRegistryNotLoaded) || credprovider.HTTPStatus(err) != 503 {
 			t.Errorf("%s: FetchSecret %v", name, err)
 		}
 		_, err = p.FetchAWS(context.Background(), AWSRequest{URI: credentialuriAWS, SandboxSPIFFEID: sbx})

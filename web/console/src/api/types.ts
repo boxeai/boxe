@@ -41,7 +41,7 @@ export type Health = {
   items: { name: string; ok: boolean; detail: string }[];
 };
 
-export type AttentionKind = "policy-conflict" | "secret-not-enabled" | "secret-not-granted" | "secret-missing" | "no-egress" | "events-unavailable";
+export type AttentionKind = "policy-conflict" | "secret-not-granted" | "secret-missing" | "no-egress" | "events-unavailable";
 
 export type Overview = {
   running: number;
@@ -142,13 +142,14 @@ export type DecisionEvent = {
   /** docs/dev/contracts/decision-event.md, Credentials (P5.9). URIs, never values. */
   credential?: {
     type: "replaceHeaders" | "resignAwsSigV4" | "sandboxToken" | string;
-    headers?: Record<string, { credential_uri?: string; provider?: string; audience?: string; expiration_seconds?: number; injected?: boolean; cached?: boolean; failure?: string }>;
+    headers?: Record<string, { credential_uri?: string; provider?: string; audience?: string; expiration_seconds?: number; injected?: boolean; cached?: boolean }>;
     credential_uri?: string;
     provider?: string;
     header?: string;
     audience?: string;
     injected?: boolean;
     cached?: boolean;
+    /** resignAwsSigV4 and sandboxToken only: why the gateway refused it. */
     failure?: string;
   };
   caller?: { kind?: string; spiffe_id?: string; username?: string; namespace?: string; sandbox_name?: string };
@@ -317,14 +318,13 @@ export type SecretUse = {
 };
 
 export type Credentials = {
-  /** Secrets named by boxe-secret://k8s.boxe.dev URIs, or labelled for boxe. */
+  /** Secrets named by boxe-secret://k8s.boxe.dev URIs. */
   secrets: {
     namespace: string;
     name: string;
-    /** False when the console cannot see Secrets in this namespace: exists and enabled are then unknown. */
+    /** False when the console cannot see Secrets in this namespace: exists is then unknown. */
     visible: boolean;
     exists: boolean;
-    enabled: boolean;
     usedBy: SecretUse[] | null;
   }[];
   roles: { arn: string; namespace: string; usedBy: string[] | null; trustPolicy: string }[];

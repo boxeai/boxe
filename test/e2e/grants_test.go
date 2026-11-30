@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,9 +22,8 @@ import (
 // side by side never overwrite each other's grants.
 func e2eGrantName(sandboxNS string) string { return "e2e-" + sandboxNS }
 
-// e2eGrant lets Sandboxes of sandboxNS read Secrets in secretNSs (each
-// still needs the label boxe.dev/credential: "true"), replacing any grant
-// the helpers made for sandboxNS, and waits until every
+// e2eGrant lets Sandboxes of sandboxNS read Secrets in secretNSs, replacing
+// any grant the helpers made for sandboxNS, and waits until every
 // boxe-credprovider-k8s pod has loaded it. The grant is removed when t
 // ends.
 func e2eGrant(t *testing.T, sandboxNS string, secretNSs ...string) {
@@ -72,7 +72,8 @@ func e2eGrantApply(t *testing.T, sandboxNS string, secretNSs []string) {
 // e2eGrantLoaded waits until every boxe-credprovider-k8s pod loaded the
 // change to CredentialGrant name (the watch is live: no restart): the
 // pod's last "grant table loaded" line lists the grant at resourceVersion
-// rv, or, for rv "", does not list it.
+// rv or later, or, for rv "", does not list it. A later version is
+// boxe-controller's status write, which the provider also loads.
 func e2eGrantLoaded(t *testing.T, name, rv string) {
 	t.Helper()
 	what := "CredentialGrant " + name + " at " + rv
@@ -96,10 +97,21 @@ func e2eGrantLoaded(t *testing.T, name, rv string) {
 				return false, p + " has not loaded the grant table"
 			}
 			versions, _ := last["versions"].(map[string]any)
-			if got, _ := versions[name].(string); got != rv {
-				return false, fmt.Sprintf("%s last loaded %s at %q, want %q", p, name, got, rv)
+			if got, _ := versions[name].(string); !rvReached(got, rv) {
+				return false, fmt.Sprintf("%s last loaded %s at %q, want %q or later", p, name, got, rv)
 			}
 		}
 		return true, ""
 	})
+}
+
+// rvReached reports whether resourceVersion got is want or later. Both are
+// etcd revisions here, compared as integers; "" (absent) matches only "".
+func rvReached(got, want string) bool {
+	if want == "" || got == "" {
+		return got == want
+	}
+	g, err1 := strconv.ParseUint(got, 10, 64)
+	w, err2 := strconv.ParseUint(want, 10, 64)
+	return err1 == nil && err2 == nil && g >= w
 }

@@ -38,9 +38,10 @@ A name that does not resolve was denied by the DNS relay; its events are in the 
 | `route_not_matched`, `path_not_canonical` | The host is allowed; this method and path are not, or the path is ambiguous (`..`, an encoded `/`) | The rule's `routes` |
 | `policy_rejected` | Only rejected (conflicting) policies cover the host | The policies' `Accepted` condition |
 | `policy_unknown` | The policy cannot be determined: everything is denied | The [CRD skew guard](#upgrades-and-the-crd-skew-guard) gauges, or a [stale `boxe-node`](#runbook-boxe-node-api-stale) |
-| `credential_refused` | The provider refused the credential: namespace not granted, Secret missing, unlabelled or invalid | `credential.failure` in the event; `kubectl get credentialgrants` ([Credentials](credentials.md)) |
+| `credential_refused` | The provider refused the credential (403): namespace not granted, Secret or key missing, IAM role refused | `boxe-egress`'s log line `credential not applied`, with `grpc_code` and the provider's `detail`; `kubectl get credentialgrants` ([Credentials](credentials.md)) |
+| `credential_provider_unknown` | No registered provider serves the URI (500) | `kubectl get credentialproviders` |
 | `credential_provider_unknown` | The rule's Credential URI names a provider with no valid CredentialProvider | The URI's host, and `kubectl get credentialproviders` (an invalid one is not `Accepted`) |
-| `credential_unavailable` | The provider was unavailable or timed out (503), or the gateway has not listed the CredentialProviders yet (`PROVIDER_REGISTRY_NOT_LOADED`) | `boxe-credprovider-k8s` or `boxe-credprovider-aws`; `boxe-egress`'s `/readyz` |
+| `credential_unavailable` | The provider was unavailable or timed out, served an empty value or one with a control character, or the gateway has not listed the CredentialProviders yet (503) | `boxe-credprovider-k8s` or `boxe-credprovider-aws`; `boxe-egress`'s log and `/readyz` |
 | `sigv4_invalid`, `body_too_large` | An AWS request the gateway cannot re-sign, or a body over 1 MiB without a payload hash | `credential.failure` |
 | `ingress_rate_limited` | The Sandbox opened too many new ingress hostnames | [The alert below](#runbook-ingress-minting-limits) |
 | `extproc_unavailable` | Envoy could not reach its decision process: everything on that pod is denied | The `extproc` container of that pod |
@@ -108,7 +109,7 @@ No other rules ship. These conditions are also worth alerting on:
 | `boxe-ingress` holds no token keys | `boxe_ingress_token_keys == 0` | Every Sandbox Caller is refused |
 | Rejected policies | `boxe_egress_policies{state="rejected"} > 0` | A rejected policy allows nothing |
 | Policy status is going stale | `rate(boxe_egress_policy_status_syncs_total{result="unready"}[10m]) > 0` | `Accepted` conditions stop updating |
-| The gateway is refused by a provider | `boxe_credential_fetches_total{result="CALLER_NOT_EGRESS_GATEWAY"}` increasing | A deployment fault |
+| Providers refusing or failing | `boxe_credential_fetches_total{result=~"403|500|503"}` increasing | The gateway's `credential not applied` log lines name the code and the provider's message |
 | A Credential Provider is failing | `rate(boxe_decisions_total{reason="credential_unavailable"}[5m]) > 0` | Credentialed requests get 503 |
 | A decision process is down | `rate(boxe_decisions_total{reason="extproc_unavailable"}[5m]) > 0` | That gateway pod denies everything |
 | The decision log falls behind | `boxe_egress_connection_log_lag_bytes` or `boxe_ingress_delivery_log_lag_bytes` growing; `boxe_decision_event_write_errors_total` increasing | Events are late or lost |

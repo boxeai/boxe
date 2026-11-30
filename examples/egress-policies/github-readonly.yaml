@@ -8,7 +8,6 @@
 # Use a fine-grained read-only token as well: the policy narrows what the
 # Guest may ask, the token narrows what GitHub would do.
 #   kubectl -n research create secret generic github-readonly --from-literal=token="$GITHUB_TOKEN"
-#   kubectl -n research label secret github-readonly boxe.dev/credential=true
 #
 # Paths are listed one depth at a time on purpose: a "**" path would send
 # the token on every path below it (lint BX306). caseInsensitive because

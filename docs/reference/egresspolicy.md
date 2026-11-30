@@ -150,8 +150,8 @@ A route allows the requests whose method is one of `methods` and whose path matc
 | Field | Type | Required | Description | Validation |
 |---|---|---|---|---|
 | `spec.rules[].https.effects.replaceHeaders`<br>`spec.rules[].http.effects.replaceHeaders` | list | no | Replaces each named header, on requests that carry it, with `prefix` plus a credential. | 1 to 8 items; each header named by one entry only (case-insensitive). |
-| `spec.rules[].https.effects.replaceHeaders[].header`<br>`spec.rules[].http.effects.replaceHeaders[].header` | string | yes | The header to replace, matched without regard to case. | 1 to 256 bytes, an HTTP token. Refused: `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `Proxy-Connection`, `Proxy-Authorization`, `TE`, `Trailer`, `Upgrade`, `Expect`, `HTTP2-Settings`, `X-Request-Id`, `X-Amz-Date`, `X-Amz-Security-Token`, `X-Amz-Content-Sha256`, and any name starting `boxe-` or `x-envoy-`. |
-| `spec.rules[].https.effects.replaceHeaders[].prefix`<br>`spec.rules[].http.effects.replaceHeaders[].prefix` | string | no | Written before the credential, for example `"Bearer "`. | At most 1024 bytes of printable ASCII and spaces, no leading space. |
+| `spec.rules[].https.effects.replaceHeaders[].header`<br>`spec.rules[].http.effects.replaceHeaders[].header` | string | yes | The header to replace, matched without regard to case. | 1 to 256 bytes, an HTTP token. Refused: `Host`, and any name starting `boxe-` or `x-envoy-`. |
+| `spec.rules[].https.effects.replaceHeaders[].prefix`<br>`spec.rules[].http.effects.replaceHeaders[].prefix` | string | no | Written verbatim before the credential: include the separator, for example `"Bearer "`. | No control character but tab. |
 | `spec.rules[].https.effects.replaceHeaders[].credentialUri`<br>`spec.rules[].http.effects.replaceHeaders[].credentialUri` | string | one of `credentialUri`, `sandboxJwt` | The credential, as a Credential URI `boxe-secret://<provider>/<path>`. See [Credential URIs](#credential-uris). | At most 4096 bytes; a DNS-name provider and at least two path segments. |
 | `spec.rules[].https.effects.replaceHeaders[].sandboxJwt`<br>`spec.rules[].http.effects.replaceHeaders[].sandboxJwt` | object | one of `credentialUri`, `sandboxJwt` | Puts a Sandbox Token naming the calling Sandbox in the header, for an upstream that trusts the boxe issuer. | |
 | `spec.rules[].https.effects.replaceHeaders[].sandboxJwt.audiences`<br>`spec.rules[].http.effects.replaceHeaders[].sandboxJwt.audiences` | list of string | yes | The token's `aud`: exactly one value, the one the upstream checks. | Exactly 1 item, 1 to 256 printable ASCII characters without spaces. The install's ingress audience and `sts.amazonaws.com` are refused. |
@@ -260,7 +260,7 @@ Effects are mutually exclusive because re-signing covers the headers a replaceme
 
 | URI | Served by | Served when |
 |---|---|---|
-| `boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>` | Kubernetes provider | A [CredentialGrant](./credential-providers.md#credentialgrant) lets the Sandbox's namespace read `<namespace>`, and the Secret carries the label `boxe.dev/credential: "true"`. |
+| `boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>` | Kubernetes provider | A [CredentialGrant](./credential-providers.md#credentialgrant) lets the Sandbox's namespace read `<namespace>`. |
 | `boxe-secret://k8s.boxe.dev/<namespace>/<secret>` | Kubernetes provider | As above; for `resignAwsSigV4` only. The Secret holds `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. |
 | `boxe-secret://aws.boxe.dev/role/<role ARN>` | AWS provider | The role's trust policy accepts the Sandbox Token's `sub`, the Sandbox's SPIFFE ID. For `resignAwsSigV4` only. |
 

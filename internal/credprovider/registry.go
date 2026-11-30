@@ -150,6 +150,6 @@ func GrantMessage(g *v1alpha1.CredentialGrant) string {
 	for i, ns := range g.Spec.SecretNamespaces {
 		nss[i] = string(ns)
 	}
-	return fmt.Sprintf("Sandboxes in %s may read Secrets labelled boxe.dev/credential: \"true\" in %s through k8s.boxe.dev",
+	return fmt.Sprintf("Sandboxes in %s may read Secrets in %s through k8s.boxe.dev",
 		g.Spec.SandboxNamespace, strings.Join(nss, ", "))
 }

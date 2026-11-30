@@ -219,12 +219,11 @@ Present on a `request` event when the policy allowed the request and the allowin
 | `credential.headers.<header>.audience`, `.expiration_seconds` | string, number | A `sandboxJwt` entry's audience and lifetime. Never the token. |
 | `credential.headers.<header>.injected` | boolean | Whether this header was replaced |
 | `credential.headers.<header>.cached` | boolean | `sandboxJwt` only, only `true`: the token came from the gateway's cache |
-| `credential.headers.<header>.failure` | string | The failure of the entry that refused the request |
 | `credential.credential_uri`, `credential.provider` | string | `resignAwsSigV4` only: the effect's URI and its host |
 | `credential.body` | string | `resignAwsSigV4` only: `stream` (signed from a payload hash header, body not read) or `buffer` (signed over the buffered body) |
 | `credential.header`, `credential.audience` | string | `sandboxToken` only: `boxe-sandbox-token`, and the token's audience. Never the token. |
 | `credential.cached` | boolean | only `true`: the AWS credentials or the Sandbox Token came from the gateway's cache |
-| `credential.failure` | string | On `credential_refused`, `credential_unavailable`, `credential_provider_unknown`, `sigv4_invalid` and `body_too_large`: why. See [Credential failures](#credential-failures). |
+| `credential.failure` | string | Only when the gateway itself refused a `resignAwsSigV4` or `sandboxToken` effect: why. See [Credential failures](#credential-failures). |
 
 ## Reasons
 
@@ -277,9 +276,9 @@ A denied connection is closed; there is no HTTP status.
 | `policy_rejected` | deny | 403 | The host is covered only by rejected (conflicting) policies |
 | `route_not_matched` | deny (allow with `would_deny` in Audit) | 403 | The host is inspected but no route of its rules matches the method and path, including `routes: []`. Also `TRACE` or `CONNECT` on a host whose rules carry a credential. |
 | `path_not_canonical` | deny (allow with `would_deny` in Audit) | 403 | The host's rules have routes and the path is one an upstream could read differently from the matcher: an encoded `/`, `\`, `.`, `;`, `%` or control byte, a malformed escape, a dot segment, an empty segment other than one trailing slash, a byte outside RFC 3986 `pchar`, or no leading `/`. Denied, never normalised. |
-| `credential_refused` | deny | 403 | The policy allowed the request but its credential cannot be served for this Sandbox: the provider refused (not granted, not found, not labelled, invalid value), `boxe-identity` cannot mint for it, or the gateway refused (see `credential.failure`). Not forwarded. |
-| `credential_provider_unknown` | deny | 403 | The credential URI names a provider with no valid CredentialProvider. No provider is called. Logged at error level. |
-| `credential_unavailable` | deny | 503 | The provider or `boxe-identity` is unavailable, timed out, not configured, or refused the gateway as caller (a deployment fault), or the gateway has not listed the CredentialProviders yet. Not forwarded. |
+| `credential_refused` | deny | 403 | The policy allowed the request but its credential cannot be served for this Sandbox: the provider refused it with any code but `UNAVAILABLE` or `DEADLINE_EXCEEDED` (not granted, Secret or key missing, role refused), `boxe-identity` cannot mint for it, or the gateway refused a `sandboxToken` or SigV4 request (see `credential.failure`). Not forwarded. |
+| `credential_provider_unknown` | deny | 500 | No valid CredentialProvider serves the credential URI: its host is not registered, or the provider does not serve the RPC the effect needs. No provider is called. Logged at error level. |
+| `credential_unavailable` | deny | 503 | The provider or `boxe-identity` is unavailable or timed out, the provider served a value the gateway cannot use (empty, or a control character after trimming trailing CR and LF), or the gateway has not listed the CredentialProviders yet. Not forwarded. |
 | `sigv4_invalid` | deny | 400 | A `resignAwsSigV4` rule allowed the request but the gateway cannot re-sign it faithfully: missing or malformed `Authorization`, SigV4A, chunk-signed upload, presigned URL, raw `+` in the query, a credential scope that does not match the host. Nothing is fetched or forwarded. |
 | `body_too_large` | deny | 413 | A `resignAwsSigV4` request without a payload hash header whose body is over `--sigv4-body-limit` (1 MiB). Written by Envoy, without `sandbox`, when the size is not known up front. |
 | `ingress_rate_limited` | deny | 429 | A `sandboxToken` rule allowed the request, but the Sandbox opened too many new ingress hostnames on this replica. Sent with `Retry-After: 10`. No token minted. |
@@ -368,26 +367,18 @@ The status answers the Ingress Gateway's delivery stream and appears as `deliver
 
 ### Credential failures
 
-`credential.failure` (and `credential.headers.<header>.failure`) is one of:
-
-- A Credential Provider's failure reason, for example `NAMESPACE_NOT_GRANTED` (no [CredentialGrant](./credential-providers.md#credentialgrant) grants the namespace), `SECRET_NOT_ENABLED` (the Secret lacks `boxe.dev/credential: "true"`) or `VALUE_INVALID`. `CALLER_NOT_EGRESS_GATEWAY` is a deployment fault and is logged at error level.
-- A `boxe-identity` failure reason, for `sandboxToken` and `sandboxJwt`: `POD_NOT_RUNNING`, `SANDBOX_NOT_FOUND`, `SANDBOX_UID_MISMATCH`, `CALLER_NOT_TOKEN_MINTER`, ...
-- The gateway's own:
+A Credential Provider's refusal, and a `sandboxJwt` refusal, carry no failure name: the status and `reason` say it all, and `boxe-egress` logs the provider's gRPC code and message (`credential not applied`). `credential.failure` is set only when the gateway itself refused a `resignAwsSigV4` or `sandboxToken` effect:
 
 | Failure | Meaning |
 |---|---|
-| `PROVIDER_REGISTRY_NOT_LOADED` | The gateway's first list of CredentialProviders is not in yet (`credential_unavailable`, 503). No call. |
-| `PROVIDER_NOT_REGISTERED` | The URI's host has no valid CredentialProvider. No call. |
-| `PROVIDER_RPC_NOT_SERVED` | The provider does not declare the RPC the effect needs. No call. |
-| `PROVIDER_ERROR` | A failure with no reason: transport error, the gateway's own deadline |
-| `PROVIDER_NOT_CONFIGURED` | No provider or `boxe-identity` address is configured |
-| `HEADER_REPEATED` | The request carries one of the effect's headers more than once |
-| `HEADER_TOO_LARGE` | The headers would pass Envoy's 60 KiB limit once the credentials are written |
-| `SANDBOX_IDENTITY_MISSING` | The tunnel carries no Sandbox identity to ask for |
-| `TOKEN_IDENTITY_MISMATCH` | The minted token names another identity than asked; discarded |
-| `MINTER_ERROR` | `boxe-identity` failed with no reason |
 | `SIGV4_NO_AUTHORIZATION`, `SIGV4_SIGV4A`, `SIGV4_ALGORITHM`, `SIGV4_MALFORMED_AUTHORIZATION`, `SIGV4_STREAMING_SIGNED`, `SIGV4_PAYLOAD_HASH`, `SIGV4_PRESIGNED`, `SIGV4_HEADER`, `SIGV4_PATH`, `SIGV4_HOST_MISMATCH`, `SIGV4_INVALID` | Why the Guest's AWS signature cannot be re-signed (`sigv4_invalid`) |
 | `BODY_TOO_LARGE` | The body is over the buffer limit (`body_too_large`) |
+| `HEADER_TOO_LARGE` | The headers would pass Envoy's 60 KiB limit once the signature or Sandbox Token is written |
+| `SANDBOX_IDENTITY_MISSING` | The tunnel carries no Sandbox identity to ask for |
+| A `boxe-identity` failure reason | For `sandboxToken`: `POD_NOT_RUNNING`, `SANDBOX_NOT_FOUND`, `SANDBOX_UID_MISMATCH`, `CALLER_NOT_TOKEN_MINTER`, ... |
+| `TOKEN_IDENTITY_MISMATCH` | For `sandboxToken`: the minted token names another identity than asked; discarded |
+| `MINTER_ERROR` | For `sandboxToken`: `boxe-identity` failed with no reason |
+| `PROVIDER_NOT_CONFIGURED` | For `sandboxToken`: no `boxe-identity` address is configured |
 
 ## Event budget
 
@@ -440,7 +431,7 @@ All metric labels have a closed set of values: never a host, path, name or Sandb
 | `boxe_egress_connection_records_total` | counter | `result`: `event`, `counted`, `ignored`, `malformed` | Records read from Envoy's connection log |
 | `boxe_egress_connection_log_lag_bytes` | gauge | | Connection log not yet turned into events |
 | `boxe_egress_connection_rule_unrecovered_total` | counter | | Allowed connections whose rule could not be recovered; their event omits `policy` and `rule` |
-| `boxe_credential_fetches_total` | counter | `result`: `ok`, a provider or `boxe-identity` failure reason, or a gateway failure from [the table above](#credential-failures) | Credential Provider and token calls, and the requests refused before or after a call |
+| `boxe_credential_fetches_total` | counter | `result`: `ok`; for a Credential Provider the status the request got (`403`, `500`, `503`); a `boxe-identity` failure reason; or a gateway failure from [the table above](#credential-failures) | Credential Provider and token calls, and the requests refused before or after a call |
 | `boxe_credential_fetch_duration_seconds` | histogram | `outcome`: `ok`, `403`, `503` | Credential Provider call durations |
 | `boxe_egress_ingress_hosts_total` | counter | `result`: `repeat`, `new`, `rate_limited`, `refused` | Requests to ingress hostnames checked by the new-hostname limit, per replica |
 | `boxe_egress_ingress_limiter_sandboxes` | gauge | | Sandboxes the new-hostname limit tracks on this replica |

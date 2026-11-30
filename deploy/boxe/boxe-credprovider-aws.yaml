@@ -8,7 +8,7 @@
 # (spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-aws), which is also
 # what boxe-identity lets mint Sandbox Tokens. It admits any component
 # certificate that chains to the component trust bundle and refuses every
-# caller but boxe-egress with UNAUTHENTICATED / CALLER_NOT_EGRESS_GATEWAY,
+# caller but boxe-egress with UNAUTHENTICATED,
 # before reading anything.
 #
 # It mints a Sandbox Token (audience sts.amazonaws.com) from boxe-identity
@@ -23,8 +23,7 @@
 # boxe-credprovider-k8s: the NetworkPolicy below admits port 9443 only from
 # pods in boxe-system labelled boxe.dev/credential-client: "true", which the
 # boxe-egress pod template sets, and the RPC refuses every caller but
-# boxe-egress's component identity with UNAUTHENTICATED /
-# CALLER_NOT_EGRESS_GATEWAY. A CNI that does not enforce NetworkPolicy leaves
+# boxe-egress's component identity with UNAUTHENTICATED. A CNI that does not enforce NetworkPolicy leaves
 # only the RPC check, which is enough on its own.
 apiVersion: v1
 kind: ServiceAccount
