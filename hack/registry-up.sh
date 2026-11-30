@@ -4,7 +4,9 @@
 # test VMs only. Idempotent; hack/kind-up.sh runs it.
 #
 #   hack/registry-up.sh        create or restart the registry and wire every node
-#   hack/registry-up.sh gc     delete untagged manifests and unreferenced blobs
+#   hack/registry-up.sh gc     delete untagged manifests and unreferenced blobs,
+#                              the nodes' unused superseded builds and the
+#                              VM Docker's dangling images
 #                              (run it while nothing pushes: hold the cluster lock)
 #
 # - Container kind-registry (registry:3) in the VM's Docker, on the kind
@@ -36,6 +38,15 @@ CERTS_D=/etc/containerd/certs.d
 if [ "${1:-}" = gc ]; then
   docker exec "$NAME" registry garbage-collect --delete-untagged /etc/distribution/config.yml >/dev/null 2>&1
   echo "registry $NAME: garbage collected ($(docker exec "$NAME" du -sh /var/lib/registry | cut -f1) stored)"
+  # On the nodes, superseded builds of the registry's images that no
+  # container uses (hack/image-push.sh removes most as it goes).
+  for node in $(kind get nodes --name boxe); do
+    for id in $(docker exec "$node" crictl images --no-trunc | awk -v r="localhost:$PORT/" 'index($1, r) == 1 && $2 == "<none>" {print $3}' | sort -u); do
+      [ -n "$(docker exec "$node" crictl ps -a -q --image "$id")" ] || docker exec "$node" crictl rmi "$id" >/dev/null 2>&1 || true
+    done
+  done
+  # In the VM's Docker, the untagged images each rebuild leaves (dangling only).
+  docker image prune -f >/dev/null
   exit 0
 fi
 [ $# -eq 0 ] || { echo "usage: $0 [gc]" >&2; exit 2; }

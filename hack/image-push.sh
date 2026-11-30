@@ -14,7 +14,9 @@
 # does not pull it again when the tag moves. So every node that holds the
 # image pulls it again here (crictl pull, through the registry mirror), and
 # the next pod started there runs the new build; a node without it pulls it
-# when a pod first needs it.
+# when a pod first needs it. The node's previous build of that tag is
+# removed when no container uses it; one still in use is left to the
+# kubelet's image garbage collection.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 eval "$("$ROOT/hack/env.sh")"
@@ -33,8 +35,13 @@ for ref in "$@"; do
   esac
   docker push -q "$dst" >/dev/null
   for n in $nodes; do
-    if docker exec "$n" crictl inspecti -q "$dst" >/dev/null 2>&1; then
-      docker exec "$n" crictl pull "$dst" >/dev/null
+    old="$(docker exec "$n" crictl inspecti -o go-template --template '{{.status.id}}' "$dst" 2>/dev/null || true)"
+    [ -n "$old" ] || continue
+    docker exec "$n" crictl pull "$dst" >/dev/null
+    # The build the tag left behind goes too, unless a container uses it.
+    new="$(docker exec "$n" crictl inspecti -o go-template --template '{{.status.id}}' "$dst")"
+    if [ "$old" != "$new" ] && [ -z "$(docker exec "$n" crictl ps -a -q --image "$old")" ]; then
+      docker exec "$n" crictl rmi "$old" >/dev/null 2>&1 || true
     fi
   done
   echo "image $dst pushed"
