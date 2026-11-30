@@ -182,7 +182,7 @@ func (s *Server) awsCredentials(ctx context.Context, c *policy.Credential, ev *E
 	} else {
 		start := time.Now()
 		creds, err = s.Credentials.FetchAWS(ctx, r)
-		if !errors.Is(err, errProviderUnknown) && !errors.Is(err, errProviderRPC) {
+		if !calledNoProvider(err) {
 			outcome := "ok"
 			if err != nil {
 				outcome = strconv.Itoa(credprovider.HTTPStatus(err))
@@ -206,7 +206,7 @@ func (s *Server) awsCredentials(ctx context.Context, c *policy.Credential, ev *E
 			s.AWSCache.evict(r, sandboxRefusal(err))
 		}
 		level := slog.LevelInfo
-		if failure == credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY.String() || failure == failureProviderNotConfig || failure == failureProviderNotRegistr {
+		if failure == credproviderv1.FailureReason_CALLER_NOT_EGRESS_GATEWAY.String() || failure == failureProviderNotConfig || failure == failureProviderNotRegistr || failure == failureRegistryNotLoaded {
 			level = slog.LevelError
 		}
 		// The URI and the reason only: never the credentials, and not the

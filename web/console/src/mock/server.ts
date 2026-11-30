@@ -348,7 +348,7 @@ function overview(ns: string | null): Overview {
   const attention: Overview["attention"] = [];
   if (!ns || ns === "platform") attention.push({ kind: "policy-conflict", title: "docs-writer and team-baseline conflict", detail: "They disagree about a credential for the same host, so both are switched off. Running Sandboxes labelled boxe.dev/profile=docs are blocked from every host they name.", link: "#policies/platform/docs-writer" });
   if (!ns || ns === "ci") attention.push({ kind: "secret-not-enabled", title: "Secret ci/github-ci isn't enabled for boxe", detail: "ci-runner uses it, so its Sandboxes can't use that credential. Add the label boxe.dev/credential: \"true\" to the Secret.", link: "#credentials" });
-  if (!ns || ns === "ci") attention.push({ kind: "secret-not-granted", title: "Sandboxes in ci may not read Secrets in ci", detail: "ci/ci-runner names Secret ci/github-ci, but the grant table (boxe-system/boxe-credprovider-k8s-grants) does not grant ci the namespace ci, so requests that need it are refused (NAMESPACE_NOT_GRANTED). A cluster admin adds the grant.", link: "#credentials" });
+  if (!ns || ns === "ci") attention.push({ kind: "secret-not-granted", title: "Sandboxes in ci may not read Secrets in ci", detail: "ci/ci-runner names Secret ci/github-ci, but no CredentialGrant grants ci the namespace ci, so requests that need it are refused (NAMESPACE_NOT_GRANTED). A cluster admin adds a CredentialGrant.", link: "#credentials" });
   return {
     running: running.length, other: list.length - running.length, requests: series.reduce((n, b) => n + b.allowed + b.blocked, 0), blocked: series.reduce((n, b) => n + b.blocked, 0),
     wouldBlock: series.reduce((n, b) => n + b.wouldBlock, 0), since: new Date(now - 60 * 60000).toISOString(),

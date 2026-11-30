@@ -58,14 +58,14 @@ A worthless credential value the Guest sends where a real one belongs, which the
 _Avoid_: Phantom credential, dummy key
 
 **Credential Provider**:
-A service that turns a credential URI (`boxe-secret://<provider>/<path>`) plus a Sandbox identity into a real credential for the Egress Gateway, registered with the install under the URI's host. It decides by its own default-deny policy whether the Sandbox may have the credential; for Kubernetes Secrets, a Credential Grant and the Secret's opt-in label. Registered in the `credentialProviders` key of ConfigMap `boxe-system/boxe-install`.
+A service that turns a credential URI (`boxe-secret://<provider>/<path>`) plus a Sandbox identity into a real credential for the Egress Gateway, registered with the install under the URI's host. It decides by its own default-deny policy whether the Sandbox may have the credential; for Kubernetes Secrets, a Credential Grant and the Secret's opt-in label. Registered by a `CredentialProvider` (`credentialproviders.boxe.samueltorres.github.io`, cluster-scoped, admin-only) named after the host, which gives its address, its service account in `boxe-system` and the RPCs it serves.
 
 **Credential URI**:
 How an Egress Policy names a credential: `boxe-secret://<provider>/<path>`. The host picks the registered Credential Provider, which alone interprets the path.
 _Avoid_: Secret reference, secretRef
 
 **Credential Grant**:
-An admin's grant letting the Sandboxes of one Team read the labelled Secrets of named Teams through the `k8s` Credential Provider. Nothing is granted by default, not even a Team's own namespace. A key of ConfigMap `boxe-system/boxe-credprovider-k8s-grants`.
+An admin's grant letting the Sandboxes of one Team read the labelled Secrets of named Teams through the `k8s` Credential Provider. Nothing is granted by default, not even a Team's own namespace. A `CredentialGrant` (`credentialgrants.boxe.samueltorres.github.io`, cluster-scoped, admin-only) naming one Sandbox namespace and the Secret namespaces it may read; grants add up.
 _Avoid_: Binding, permission
 
 ### Ingress

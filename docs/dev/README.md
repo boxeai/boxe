@@ -31,7 +31,8 @@ Read these first:
 One Go module, `github.com/samueltorres/boxe`. Everything is Go except Envoy and the console's web page.
 
 ```
-api/v1alpha1/         CRD types: Sandbox, SandboxClass, EgressPolicy, IngressPolicy
+api/v1alpha1/         CRD types: Sandbox, SandboxClass, EgressPolicy, IngressPolicy,
+                      CredentialProvider, CredentialGrant
 api/proto/            gRPC contracts between components (buf; generated code committed)
 cmd/<binary>/         boxe-node, boxe-extproc, boxe-certminter, boxe-ingress-extproc,
                       boxe-identity, boxe-controller, boxe-podcert,

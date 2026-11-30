@@ -13,7 +13,6 @@ Everything on this page is open; nothing here is built. When you finish an item,
 ### Resource API
 
 - **Per-Sandbox selection label.** `boxe-controller` derives `boxe.dev/sandbox: <name>` from the binding so a policy can select exactly one Sandbox; admission refuses a template or pod that sets it, and a name over 63 characters gets no label. Today policies select by class labels only.
-- **`CredentialProvider` and `CredentialGrant` CRDs.** Cluster-scoped, admin-only kinds with status, replacing the `credentialProviders` key of `boxe-install` and the ConfigMap `boxe-system/boxe-credprovider-k8s-grants`. Until their first LIST completes, every credential is refused.
 - **`SandboxPool` for warm starts.** A namespaced `{className, replicas}` that keeps warm VMs of a class; a Sandbox whose spec is exactly `{className}` claims from it, any override starts cold. Today class-made Sandboxes start cold.
 - **IngressPolicy CRD revision.** The IngressPolicy CRD has no schema-revision annotation, so the CRD revision guard does not cover it. Deferred while the API is alpha.
 
@@ -79,3 +78,6 @@ Never possible in this design: per-program rules ("only `curl` may reach this ho
   - the same-named claim stays the backend and identity anchor, with a rendered template and empty warm pool;
   - the Sandbox status reasons (`ClassNotFound`, `BackendNotOwned` and the rest);
   - a narrowing resets all of a Sandbox's tunnels, at once and after 90 s, and `boxe-node` fails DNS and delivery closed while it cannot prove its API view fresh.
+  - a `CredentialProvider` names a service account in `boxe-system`, not a SPIFFE ID;
+  - a `CredentialGrant` is one Sandbox namespace and its Secret namespaces, grants add up, and it names no provider;
+  - after their first LIST, the gateway and the k8s provider keep their last view of CredentialProviders and CredentialGrants through a watch failure rather than refusing.

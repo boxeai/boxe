@@ -274,8 +274,9 @@ func (s *Set) loadObject(file string, index int, obj any, lenient bool) error {
 		return fmt.Errorf("apiVersion %q, kind %q is not an %s in %s", apiVersion, kind, Kind, v1alpha1.GroupVersion.Group)
 	case kind != Kind:
 		// A directory of manifests holds boxe's other kinds too: the
-		// IngressPolicy, the Sandbox and the SandboxClass (P8.4).
-		if lenient && (kind == "IngressPolicy" || kind == "Sandbox" || kind == "SandboxClass") {
+		// IngressPolicy, the Sandbox, the SandboxClass, the
+		// CredentialProvider and the CredentialGrant.
+		if lenient && (kind == "IngressPolicy" || kind == "Sandbox" || kind == "SandboxClass" || kind == "CredentialProvider" || kind == "CredentialGrant") {
 			s.Skipped++
 			return nil
 		}

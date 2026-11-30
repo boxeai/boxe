@@ -3,8 +3,8 @@
 // The wire contract, including every check and every failure, is
 // docs/dev/contracts/credential-provider.md. Keep the two in step.
 //
-// Server: a Credential Provider registered in the install's provider
-// registry (boxe-system/boxe-install, key credentialProviders, D90). The
+// Server: a Credential Provider registered with the install by a
+// CredentialProvider object named after its URI host. The
 // bundled ones: boxe-credprovider-k8s (k8s.boxe.dev) serves FetchSecret, and
 // FetchAWSCredentials for static keys; boxe-credprovider-aws (aws.boxe.dev)
 // serves FetchAWSCredentials for roles. Client: the Egress Gateway's

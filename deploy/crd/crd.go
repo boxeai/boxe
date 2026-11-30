@@ -20,3 +20,14 @@ var Sandboxes []byte
 //
 //go:embed boxe.samueltorres.github.io_sandboxclasses.yaml
 var SandboxClasses []byte
+
+// CredentialProviders is the CredentialProvider CustomResourceDefinition
+// manifest.
+//
+//go:embed boxe.samueltorres.github.io_credentialproviders.yaml
+var CredentialProviders []byte
+
+// CredentialGrants is the CredentialGrant CustomResourceDefinition manifest.
+//
+//go:embed boxe.samueltorres.github.io_credentialgrants.yaml
+var CredentialGrants []byte

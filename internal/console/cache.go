@@ -10,7 +10,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
@@ -114,14 +113,12 @@ func NewCache(dyn dynamic.Interface, kube kubernetes.Interface, meta metadata.In
 		mf := metadatainformer.NewFilteredSharedInformerFactory(meta, 10*time.Minute, ns, nil)
 		c.secrets.informers = append(c.secrets.informers, mf.ForResource(secretGVR).Informer())
 	}
-	// The k8s Credential Provider's grant table (D91), the one ConfigMap by
-	// name: which namespaces' Secrets each namespace's Sandboxes may read.
-	c.grants = &resource{name: "Credential grants (" + systemNamespace + "/" + credprovider.GrantsConfigMap + ")"}
-	gf := informers.NewSharedInformerFactoryWithOptions(kube, 10*time.Minute, informers.WithNamespace(systemNamespace),
-		informers.WithTweakListOptions(func(o *metav1.ListOptions) {
-			o.FieldSelector = fields.OneTermEqualSelector("metadata.name", credprovider.GrantsConfigMap).String()
-		}))
-	c.grants.informers = append(c.grants.informers, gf.Core().V1().ConfigMaps().Informer())
+	// The k8s Credential Provider's grant table: the cluster's
+	// CredentialGrants (cluster-scoped), which namespaces' Secrets each
+	// namespace's Sandboxes may read.
+	c.grants = &resource{name: "CredentialGrants"}
+	gf := dynamicinformer.NewDynamicSharedInformerFactory(dyn, 10*time.Minute)
+	c.grants.informers = append(c.grants.informers, gf.ForResource(credprovider.GrantGVR).Informer())
 	c.all = []*resource{c.boxes, c.claims, c.sandboxes, c.templates, c.pools, c.egress, c.ingress, c.pods, c.secrets, c.grants}
 	for _, r := range c.all {
 		for _, i := range r.informers {
@@ -269,9 +266,10 @@ func (c *Cache) SecretMeta(ns string) []*metav1.PartialObjectMetadata {
 	return out
 }
 
-// Grants is the k8s Credential Provider's grant table, parsed as the
-// provider parses it. ok is false while it cannot be read (not allowed, or
-// not synced); a missing ConfigMap grants nothing, and reads as ok.
+// Grants is the k8s Credential Provider's grant table, built from the
+// CredentialGrants as the provider builds it. ok is false while they cannot
+// be read (not allowed, or not synced); none grants nothing, and reads as
+// ok.
 func (c *Cache) Grants() (grants map[string][]string, ok bool, reason string) {
 	if !c.grants.synced() {
 		reason = c.grants.lastErr()
@@ -280,13 +278,13 @@ func (c *Cache) Grants() (grants map[string][]string, ok bool, reason string) {
 		}
 		return nil, false, reason
 	}
-	var cm *corev1.ConfigMap
+	var objs []*unstructured.Unstructured
 	for _, o := range c.grants.list() {
-		if m, isCM := o.(*corev1.ConfigMap); isCM && m.Name == credprovider.GrantsConfigMap {
-			cm = m
+		if u, isU := o.(*unstructured.Unstructured); isU {
+			objs = append(objs, u)
 		}
 	}
-	g, _ := credprovider.ParseGrants(cm)
+	g, _ := credprovider.ParseGrants(objs)
 	return g, true, ""
 }
 

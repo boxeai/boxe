@@ -123,7 +123,7 @@ func (l *linter) uri(d *policyfile.Document, field, raw string, aws bool) {
 			}
 			ns, name, key = ref.Namespace, ref.Name, ref.Key
 		}
-		l.add(CredentialLabel, d, field, "Secret %s/%s (%s) is served only if the grant table lets the Sandbox's namespace read namespace %s (nothing is granted by default, not even the policy's own namespace) and the Secret carries the label boxe.dev/credential: \"true\"; without either every request this rule allows gets 403 credential_refused. Not checkable offline",
+		l.add(CredentialLabel, d, field, "Secret %s/%s (%s) is served only if a CredentialGrant lets the Sandbox's namespace read namespace %s (nothing is granted by default, not even the policy's own namespace) and the Secret carries the label boxe.dev/credential: \"true\"; without either every request this rule allows gets 403 credential_refused. Not checkable offline",
 			ns, name, key, ns)
 	case credentialuri.ProviderAWS:
 		if !aws {
@@ -134,7 +134,7 @@ func (l *linter) uri(d *policyfile.Document, field, raw string, aws bool) {
 			l.add(CredentialURI, d, field, "%s: %v; the provider refuses it (REQUEST_INVALID)", raw, err)
 		}
 	default:
-		l.add(CredentialProvider, d, field, "provider %s must be registered in boxe-system/boxe-install (credentialProviders), or every request this rule allows gets 403 credential_provider_unknown. Not checkable offline", u.Provider)
+		l.add(CredentialProvider, d, field, "provider %s must be registered by a CredentialProvider of that name, or every request this rule allows gets 403 credential_provider_unknown. Not checkable offline", u.Provider)
 	}
 }
 

@@ -429,11 +429,11 @@ func registry() (*ProviderCredentials, map[string]*fakeProviderClient) {
 		"aws.boxe.dev":      {},
 		"vault.example.com": {resp: &credproviderv1.FetchSecretResponse{OpaqueBytes: []byte("vault-" + testSecret)}},
 	}
-	return &ProviderCredentials{Providers: map[string]*Provider{
+	return &ProviderCredentials{Registry: NewProviderRegistry(map[string]*Provider{
 		"k8s.boxe.dev":      {Name: "k8s.boxe.dev", Client: cs["k8s.boxe.dev"], RPCs: []string{"FetchSecret", "FetchAWSCredentials"}},
 		"aws.boxe.dev":      {Name: "aws.boxe.dev", Client: cs["aws.boxe.dev"], RPCs: []string{"FetchAWSCredentials"}},
 		"vault.example.com": {Name: "vault.example.com", Client: cs["vault.example.com"], RPCs: []string{"FetchSecret"}},
-	}}, cs
+	})}, cs
 }
 
 // TestProviderRouting (D90, D93): each URI goes to the provider its host
@@ -503,7 +503,7 @@ func TestProviderRouting(t *testing.T) {
 		t.Fatalf("refusal: %v", err)
 	}
 	var none *ProviderCredentials
-	if _, err := none.Fetch(context.Background(), apiURI, ""); !errors.Is(err, errProviderUnknown) {
+	if _, err := none.Fetch(context.Background(), apiURI, ""); !errors.Is(err, errRegistryNotLoaded) {
 		t.Fatalf("no registry: %v", err)
 	}
 }

@@ -97,11 +97,28 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 - Writing a policy reaches no Secret by itself, not even in its own namespace: it needs the grant and the label.
 - Vault or a cloud secret manager plugs in as a provider, with no gateway or API change.
 - A URI naming no registered provider fails closed.
-- The registry and grant table are ConfigMaps today, with no status of their own.
+- The registry and the grant table are cluster-scoped, admin-only kinds, `CredentialProvider` and `CredentialGrant`, with an `Accepted` status; until the gateway's first LIST of providers, or the provider's of grants, every credential is refused.
 
 **Alternatives rejected.**
 - Keep naming Secrets, add providers by name: every store needs an API field, and access stays invisible.
 - A `CredentialBinding` object joined with the policy at the gateway: two objects disagreeing about one host again.
+
+## The provider registry and the grants are cluster-scoped kinds
+
+**Decision.** A `CredentialProvider` (named after the URI host it serves) registers a provider with its address, its service account in `boxe-system` and its RPCs; a `CredentialGrant` lets one Sandbox namespace read the labelled Secrets of listed namespaces, and grants add up. Both are cluster-scoped, every field required, written only by cluster admins, and carry an `Accepted` condition from `boxe-controller`. The gateway and the k8s provider watch them live and validate each object themselves; until their first LIST is in, every credential is refused.
+
+**Why.** These are cluster decisions about who reaches which secrets, which Kubernetes models as cluster-scoped kinds that RBAC can keep from Teams. A typed object gets schema validation and status, so an admin sees whether a registration or grant is in force, and a change needs no restart. Naming a service account rather than a SPIFFE ID keeps the trust domain out of every registration and makes "a component of `boxe-system`" a property of the shape, not a check.
+
+**Consequences.**
+- No Team can register a provider or grant itself a Secret namespace, even its own.
+- An object this build cannot fully decode, including one with a field it does not know, is ignored, so a newer schema never widens what an older component allows.
+- Re-applying the install resets the two bundled CredentialProviders; it ships no CredentialGrant, so it never touches an admin's grants.
+- After the first LIST, a watch failure keeps the last view while the informer lists again: a revocation can lag by the watch's recovery time.
+
+**Alternatives rejected.**
+- A key in the immutable `boxe-install` ConfigMap and a grants ConfigMap: no status, no schema, and a registry change needs every component restarted.
+- Namespaced kinds: a Team could register a provider or grant itself access.
+- A `spiffeId` field: repeats the trust domain in every registration and needs a runtime check that it names `boxe-system`.
 
 ## boxe owns its resource API as CRDs
 

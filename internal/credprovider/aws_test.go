@@ -191,7 +191,7 @@ func newStatic(t *testing.T, logs *syncBuffer, objs ...runtime.Object) (*K8sServ
 	t.Helper()
 	c := fake.NewClientset(objs...)
 	g := &Grants{}
-	g.Set(map[string][]string{team: {team}}, "1")
+	g.Set(map[string][]string{team: {team}})
 	srv, err := NewK8sServer(td, installN, c, g, slog.New(slog.NewJSONHandler(logs, nil)))
 	if err != nil {
 		t.Fatal(err)

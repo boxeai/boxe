@@ -185,7 +185,7 @@ func newFixture(t *testing.T, objs []runtime.Object, pods []runtime.Object, secr
 		}
 		preset = append(preset, o)
 	}
-	listKinds := map[schema.GroupVersionResource]string{sandboxcli.ClassGVR: "SandboxClassList"}
+	listKinds := map[schema.GroupVersionResource]string{sandboxcli.ClassGVR: "SandboxClassList", credprovider.GrantGVR: "CredentialGrantList"}
 	for k, v := range sandboxcli.ListKinds {
 		listKinds[k] = v
 	}
@@ -331,9 +331,17 @@ func TestCredentialsFollowURIsAndGrants(t *testing.T) {
 	rule["effects"] = map[string]any{"resignAwsSigV4": map[string]any{
 		"credentialUri": "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research"}}
 	objs = append(objs, &unstructured.Unstructured{Object: shared}, &unstructured.Unstructured{Object: aws})
-	grants := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: credprovider.GrantsConfigMap, Namespace: systemNamespace},
-		Data: map[string]string{"research": "- shared-keys\n"}}
-	f := newFixture(t, objs, []runtime.Object{grants},
+	// Two CredentialGrants for research add up; an invalid one grants
+	// nothing.
+	objs = append(objs,
+		&unstructured.Unstructured{Object: map[string]any{"apiVersion": "boxe.samueltorres.github.io/v1alpha1", "kind": "CredentialGrant",
+			"metadata": map[string]any{"name": "research-shared"},
+			"spec":     map[string]any{"sandboxNamespace": "research", "secretNamespaces": []any{"shared-keys"}}}},
+		&unstructured.Unstructured{Object: map[string]any{"apiVersion": "boxe.samueltorres.github.io/v1alpha1", "kind": "CredentialGrant",
+			"metadata": map[string]any{"name": "research-bad"},
+			"spec":     map[string]any{"sandboxNamespace": "research", "secretNamespaces": []any{"Not_A_Namespace"}}}},
+	)
+	f := newFixture(t, objs, nil,
 		[]runtime.Object{secretMeta("research", "github-readonly", true), secretMeta("shared-keys", "gh-shared", true)}, nil)
 	code, body := f.call(t, "GET", "/api/credentials", nil)
 	if code != 200 {

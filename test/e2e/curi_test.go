@@ -16,6 +16,11 @@
 //   - a URI whose host no install registers is refused with its own reason,
 //     403 credential_provider_unknown (PROVIDER_NOT_REGISTERED), and no
 //     provider is called;
+//   - a CredentialProvider registers its host live: pinned to a service
+//     account the server does not run as, the gateway refuses the server
+//     (503 credential_unavailable) and the provider gets no RPC; re-pinned
+//     to the right one, the provider is called; deleted, the host is
+//     unknown again; boxe-controller marks it Accepted;
 //   - two headers are replaced in one request, each with its own value;
 //   - a sandboxJwt header reaches an upstream that verifies it against the
 //     boxe issuer's JWKS (signature, iss, aud, lifetime) and names this
@@ -207,6 +212,69 @@ kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file
 				t.Errorf("provider %s was called for an unregistered provider's URI", p)
 			}
 		}
+	})
+
+	t.Run("a CredentialProvider registers, pins and unregisters its host live", func(t *testing.T) {
+		const provider = "e2e-registered.example.com"
+		host := cuHost("cu-registered")
+		t.Cleanup(func() { _, _ = dlTry("delete", "credentialprovider", provider, "--ignore-not-found") })
+		// Each probe takes a fresh path; the gateway applies a change
+		// within its watch latency, so each state is waited for.
+		expect := func(what string, status int, reason, failure string) {
+			t.Helper()
+			var path string
+			dlEventually(t, time.Minute, what, func() (bool, string) {
+				path = hcRandom("/registered-")
+				r := cuProbe(t, host, path, "X-Api-Key: placeholder-registered")
+				return r.Status == status && r.Reason == reason, r.raw
+			})
+			if seen := cuOrigin(t, path); len(seen) != 0 {
+				t.Fatalf("%s: origin saw %+v", what, seen)
+			}
+			hcExpect(t, hcEvent(t, since, host, path), map[string]string{"decision": "deny", "reason": reason,
+				"credential.failure": failure, "credential.headers.x-api-key.provider": provider})
+		}
+		apply := func(sa string) {
+			t.Helper()
+			manifest := fmt.Sprintf(`{"apiVersion":"boxe.samueltorres.github.io/v1alpha1","kind":"CredentialProvider","metadata":{"name":%q},
+"spec":{"address":"boxe-credprovider-k8s.boxe-system.svc:9443","serviceAccount":%q,"rpcs":["FetchSecret"]}}`, provider, sa)
+			if out, err := crRun(manifest, "--context", dlCtx, "apply", "--server-side", "--field-manager=boxe-e2e", "--force-conflicts", "-f", "-"); err != nil {
+				t.Fatalf("applying CredentialProvider: %v\n%s", err, out)
+			}
+		}
+		providerSaw := func() bool {
+			for _, p := range dlPods(t, "app.kubernetes.io/name=boxe-credprovider-k8s") {
+				if strings.Contains(dlKubectl(t, "-n", dlInstallNS, "logs", p, "-c", "server", "--since-time="+since.UTC().Format(time.RFC3339)), provider) {
+					return true
+				}
+			}
+			return false
+		}
+
+		expect("unregistered", 403, "credential_provider_unknown", "PROVIDER_NOT_REGISTERED")
+
+		// Registered, but pinned to boxe-credprovider-aws's identity while
+		// the address serves boxe-credprovider-k8s: the handshake fails.
+		apply("boxe-credprovider-aws")
+		dlEventually(t, time.Minute, "Accepted", func() (bool, string) {
+			out, _ := dlTry("get", "credentialprovider", provider, "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)
+			return strings.TrimSpace(out) == "True", out
+		})
+		expect("pinned to the wrong identity", 503, "credential_unavailable", "PROVIDER_ERROR")
+		if providerSaw() {
+			t.Fatal("the provider received an RPC through a connection pinned to another identity")
+		}
+
+		// Pinned right: the k8s provider is called, and refuses a URI of
+		// another host (REFERENCE_UNSUPPORTED).
+		apply("boxe-credprovider-k8s")
+		expect("pinned right", 403, "credential_refused", "REFERENCE_UNSUPPORTED")
+		if !providerSaw() {
+			t.Fatal("the provider logged no refusal for the registered host")
+		}
+
+		dlKubectl(t, "delete", "credentialprovider", provider, "--wait=true")
+		expect("deleted", 403, "credential_provider_unknown", "PROVIDER_NOT_REGISTERED")
 	})
 
 	t.Run("two headers replaced in one request", func(t *testing.T) {

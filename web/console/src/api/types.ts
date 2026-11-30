@@ -312,7 +312,7 @@ export type CreateSandbox = {
 
 export type SecretUse = {
   policy: string; rule: number; header: string; key: string; uri: string;
-  /** Whether the grant table lets the policy's namespace read the Secret's (D91); absent when unreadable. */
+  /** Whether a CredentialGrant lets the policy's namespace read the Secret's; absent when unreadable. */
   granted?: boolean;
 };
 
@@ -330,7 +330,7 @@ export type Credentials = {
   roles: { arn: string; namespace: string; usedBy: string[] | null; trustPolicy: string }[];
   /** URIs for any other provider, which the console cannot check. */
   others: { uri: string; provider: string; usedBy: string[] | null }[];
-  /** The k8s provider's grant table, boxe-system/boxe-credprovider-k8s-grants. */
+  /** The k8s provider's grant table, from the CredentialGrants. */
   grants: { readable: boolean; reason?: string; grants: Record<string, string[]> };
   issuer: string;
   audience: string;
