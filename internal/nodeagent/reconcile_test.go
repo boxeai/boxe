@@ -283,7 +283,9 @@ func TestPrivilegedNeedsSafeRuntime(t *testing.T) {
 		want  string
 	}{
 		{"no check", nil, "vethvm=vm@10.244.1.10:20000/20001"},
-		{"check says no", func(context.Context, string) (bool, error) { return false, errors.New("privileged_without_host_devices = false") }, "vethvm=vm@10.244.1.10:20000/20001"},
+		{"check says no", func(context.Context, string) (bool, error) {
+			return false, errors.New("privileged_without_host_devices = false")
+		}, "vethvm=vm@10.244.1.10:20000/20001"},
 		{"check says yes", func(_ context.Context, rc string) (bool, error) { return rc == "kata-qemu", nil }, "vethpriv=priv@10.244.1.11:20002/20003 vethvm=vm@10.244.1.10:20000/20001"},
 	} {
 		w := newWorld()

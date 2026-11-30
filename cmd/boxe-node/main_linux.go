@@ -42,8 +42,8 @@ import (
 	"github.com/samueltorres/boxe/internal/installsettings"
 	"github.com/samueltorres/boxe/internal/nodeagent"
 	"github.com/samueltorres/boxe/internal/podnet"
-	"github.com/samueltorres/boxe/internal/runtimecheck"
 	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/samueltorres/boxe/internal/runtimecheck"
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
 	"github.com/samueltorres/boxe/internal/version"
 )
