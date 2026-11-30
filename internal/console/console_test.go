@@ -740,3 +740,55 @@ func TestIngressCheckCountsTheSandboxesPorts(t *testing.T) {
 		t.Errorf("port 9090, declared by none: %+v", got)
 	}
 }
+
+// Q218: a cluster policy holding a field this build does not know (a
+// misspelled matchLabels, which the API server keeps since D82) is shown
+// Invalid, computed, whatever its status, the way the gateways refuse it,
+// and the explain decides nothing while it is there. The same for an
+// IngressPolicy.
+func TestPolicyWithUnknownFieldReportedInvalid(t *testing.T) {
+	typo := egressObj("research", "typo", "github-readonly")
+	typo.Object["spec"].(map[string]any)["sandboxSelector"] = map[string]any{"matchLabel": map[string]any{"boxe.dev/profile": "coding"}}
+	ingTypo := object(sandboxcli.IngressGVR, "IngressPolicy", "research", "ing-typo", map[string]any{
+		"sandboxSelector": map[string]any{"matchLabel": map[string]any{"boxe.dev/profile": "coding"}},
+		"rules":           []any{map[string]any{"ports": []any{int64(8080)}, "from": []any{map[string]any{"spiffeIDs": []any{"spiffe://example.org/x"}}}}},
+	})
+	f := newFixture(t, append(standardObjects(), typo, ingTypo), nil, nil, nil)
+
+	code, body := f.call(t, "GET", "/api/egresspolicies?namespace=research", nil)
+	if code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	var items []egressItem
+	if err := json.Unmarshal(body, &items); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]PolicyStatus{}
+	for _, it := range items {
+		seen[it.Status.Name] = it.Status
+	}
+	if st := seen["research/typo"]; st.Accepted != "False" || st.Reason != v1alpha1.ReasonInvalid || st.Source != "computed" || !strings.Contains(st.Message, "matchLabel") {
+		t.Errorf("typo: %+v, want Invalid, computed, naming the field", st)
+	}
+	if st := seen["research/coding"]; st.Reason == v1alpha1.ReasonInvalid {
+		t.Errorf("coding: %+v", st)
+	}
+
+	code, body = f.call(t, "POST", "/api/explain", map[string]any{"namespace": "research", "labels": map[string]string{"boxe.dev/profile": "coding"},
+		"request": "GET https://api.github.com/repos/acme/boxe"})
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "research/typo") {
+		t.Errorf("explain with an Invalid cluster policy: %d %s", code, body)
+	}
+
+	code, body = f.call(t, "GET", "/api/ingresspolicies?namespace=research", nil)
+	if code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	var ing []ingressItem
+	if err := json.Unmarshal(body, &ing); err != nil {
+		t.Fatal(err)
+	}
+	if len(ing) != 1 || ing[0].Status.Accepted != "False" || ing[0].Status.Reason != v1alpha1.ReasonInvalid || ing[0].Status.Source != "computed" {
+		t.Errorf("ingress: %s", body)
+	}
+}

@@ -1,6 +1,7 @@
 package sandboxcli
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -116,8 +117,10 @@ type observed struct {
 	eventsErr error
 
 	egress     []*v1alpha1.EgressPolicy
+	egressBad  map[policy.PolicyRef][]string
 	egressErr  error
 	ingress    []*v1alpha1.IngressPolicy
+	ingressBad map[ingresspolicy.PolicyRef]error
 	ingressErr error
 }
 
@@ -263,7 +266,7 @@ func Summarize(o observed, st site, now time.Time) Summary {
 		}
 		sort.Slice(sel, func(i, j int) bool { return sel[i].Name < sel[j].Name })
 		for _, p := range sel {
-			ps := egressStatus(p)
+			ps := egressStatus(p, o.egressBad[policy.PolicyRef{Namespace: p.Namespace, Name: p.Name}])
 			s.EgressPolicies = append(s.EgressPolicies, ps)
 			switch ps.Accepted {
 			case string(metav1.ConditionTrue):
@@ -292,7 +295,7 @@ func Summarize(o observed, st site, now time.Time) Summary {
 		sort.Slice(idx, func(a, b int) bool { return sel[idx[a]].Name < sel[idx[b]].Name })
 		for _, i := range idx {
 			p := sel[i]
-			ps := ingressStatus(p, invalid[i])
+			ps := ingressStatus(p, errors.Join(o.ingressBad[ingresspolicy.PolicyRef{Namespace: p.Namespace, Name: p.Name}], invalid[i]))
 			s.IngressPolicies = append(s.IngressPolicies, ps)
 			if ps.Accepted == string(metav1.ConditionTrue) {
 				for _, port := range ps.Ports {
@@ -329,7 +332,14 @@ func reasonText(ps PolicyStatus) string {
 // egressStatus reads the Accepted condition boxe-controller writes. A
 // condition for an older generation is Unknown: the controller has not
 // reported on the policy as it now is.
-func egressStatus(p *v1alpha1.EgressPolicy) PolicyStatus {
+//
+// problems are the fields of p this build does not know (policy.Decode):
+// the Egress Gateway rejects such a policy as Invalid (Q218). Unless the
+// condition already says it is not accepted, it is shown Invalid, Source
+// "computed", as ingressStatus shows a policy boxectl's own validation
+// refuses (DECISION(P5.6)): never presented as open, or pending, when the
+// gateway refuses it.
+func egressStatus(p *v1alpha1.EgressPolicy, problems []string) PolicyStatus {
 	ps := PolicyStatus{Name: p.Name, Mode: string(p.Spec.EnforcementMode), Source: "status"}
 	if ps.Mode == "" {
 		ps.Mode = string(v1alpha1.EnforcementModeEnforce)
@@ -343,6 +353,9 @@ func egressStatus(p *v1alpha1.EgressPolicy) PolicyStatus {
 			fmt.Sprintf("status is for generation %d, the policy is at %d", max(c.ObservedGeneration, p.Status.ObservedGeneration), p.Generation)
 	default:
 		ps.Accepted, ps.Reason, ps.Message = string(c.Status), c.Reason, c.Message
+	}
+	if len(problems) > 0 && ps.Accepted != string(metav1.ConditionFalse) {
+		ps.Accepted, ps.Reason, ps.Message, ps.Source = string(metav1.ConditionFalse), v1alpha1.ReasonInvalid, strings.Join(problems, "; "), "computed"
 	}
 	return ps
 }

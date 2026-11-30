@@ -690,6 +690,7 @@ k apply -f -`, dlCtx, fmNS, fmRand()))
 	t.Run("policy-host-added-keeps-held-streams", func(t *testing.T) { s.policyAdded(t) })
 	t.Run("policy-deleted-with-open-connections", func(t *testing.T) { s.policyDeleted(t, podUID) })
 	t.Run("policy-narrowed-window-through-a-stale-gateway", func(t *testing.T) { s.narrowWindow(t, podUID) })
+	t.Run("policy-selector-misspelled-with-open-connections", func(t *testing.T) { s.policyMisspelled(t, podUID) })
 	t.Run("D67-flood-at-the-ingress-listener", func(t *testing.T) { s.needEffects(t); s.d67(t) })
 	t.Run("node-reboot", func(t *testing.T) { s.reboot(t, podUID) })
 }

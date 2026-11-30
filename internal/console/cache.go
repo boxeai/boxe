@@ -23,6 +23,8 @@ import (
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/credprovider"
+	"github.com/samueltorres/boxe/internal/ingresspolicy"
+	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/sandboxcli"
 )
 
@@ -215,29 +217,33 @@ func (c *Cache) Templates(ns string) []*unstructured.Unstructured {
 func (c *Cache) Pools(ns string) []*unstructured.Unstructured { return unstructuredOf(c.pools, ns) }
 
 // EgressPolicies returns the cached EgressPolicies in ns ("" for all),
-// decoded. The schema sentinel is included; callers drop it where it is not a
-// policy.
-func (c *Cache) EgressPolicies(ns string) []*v1alpha1.EgressPolicy {
-	var out []*v1alpha1.EgressPolicy
-	for _, u := range unstructuredOf(c.egress, ns) {
-		var p v1alpha1.EgressPolicy
-		if runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &p) == nil {
-			out = append(out, &p)
-		}
-	}
-	return out
+// decoded as the Egress Gateway decodes them (policy.Decode, Q218): invalid
+// holds the problems of each that holds a field this build does not know,
+// which the gateway rejects as Invalid. The schema sentinel is included;
+// callers drop it where it is not a policy.
+func (c *Cache) EgressPolicies(ns string) ([]*v1alpha1.EgressPolicy, map[policy.PolicyRef][]string) {
+	return policy.DecodeAll(unstructuredOf(c.egress, ns))
 }
 
-// IngressPolicies is EgressPolicies for IngressPolicies.
-func (c *Cache) IngressPolicies(ns string) []*v1alpha1.IngressPolicy {
+// IngressPolicies is EgressPolicies for IngressPolicies: decoded strictly
+// as the Ingress Gateway does (ingresspolicy.Decode); one that does not is
+// still listed, decoded from the fields this build knows, with its error in
+// invalid: the gateway refuses it, and it admits nobody.
+func (c *Cache) IngressPolicies(ns string) ([]*v1alpha1.IngressPolicy, map[ingresspolicy.PolicyRef]error) {
 	var out []*v1alpha1.IngressPolicy
+	invalid := map[ingresspolicy.PolicyRef]error{}
 	for _, u := range unstructuredOf(c.ingress, ns) {
-		var p v1alpha1.IngressPolicy
-		if runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &p) == nil {
-			out = append(out, &p)
+		p, err := ingresspolicy.Decode(u.Object)
+		if err != nil {
+			p = &v1alpha1.IngressPolicy{}
+			if runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, p) != nil {
+				continue
+			}
+			invalid[ingresspolicy.PolicyRef{Namespace: u.GetNamespace(), Name: u.GetName()}] = err
 		}
+		out = append(out, p)
 	}
-	return out
+	return out, invalid
 }
 
 // Pods returns the cached pods in ns ("" for all).

@@ -686,3 +686,31 @@ current-context: one
 }
 
 var _ = corev1.PodRunning
+
+// Q218: an EgressPolicy holding a field this build does not know (here
+// matchLabels misspelled, which the API server keeps since D82) is shown
+// Invalid, computed, even under a True status: the Egress Gateway rejects
+// it. Decoded from the fields this build knows, its selector is empty, so
+// it is listed for this Sandbox, as the gateway selects it.
+func TestEgressPolicyWithUnknownFieldShownInvalid(t *testing.T) {
+	w := newWorld(t, standard(t))
+	p := egressPol("typo", map[string]string{"boxe.dev/profile": "other"}, acceptedCond(metav1.ConditionTrue, "Accepted", "", 1))
+	u := toU(t, p, v1alpha1.GroupVersion.String(), "EgressPolicy")
+	u.Object["spec"].(map[string]any)["sandboxSelector"] = map[string]any{"matchLabel": map[string]any{"boxe.dev/profile": "other"}}
+	if _, err := w.dyn.Resource(egressGVR).Namespace(testNS).Create(context.Background(), u, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	s := getSummary(t, w)
+	var got *PolicyStatus
+	for i := range s.EgressPolicies {
+		if s.EgressPolicies[i].Name == "typo" {
+			got = &s.EgressPolicies[i]
+		}
+	}
+	if got == nil || got.Accepted != "False" || got.Reason != v1alpha1.ReasonInvalid || got.Source != "computed" || !strings.Contains(got.Message, "matchLabel") {
+		t.Fatalf("typo: %+v (all %+v)", got, s.EgressPolicies)
+	}
+	if !hasWarning(s, "EgressPolicy typo is not Accepted (Invalid:") {
+		t.Errorf("warnings %v", s.Warnings)
+	}
+}

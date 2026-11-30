@@ -15,6 +15,8 @@ import (
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/certrecord"
+	"github.com/samueltorres/boxe/internal/ingresspolicy"
+	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
 )
 
@@ -108,8 +110,10 @@ type nsData struct {
 	events     []corev1.Event
 	eventsErr  error
 	egress     []*v1alpha1.EgressPolicy
+	egressBad  map[policy.PolicyRef][]string
 	egressErr  error
 	ingress    []*v1alpha1.IngressPolicy
+	ingressBad map[ingresspolicy.PolicyRef]error
 	ingressErr error
 }
 
@@ -155,8 +159,8 @@ func (c *Clients) namespaceData(ctx context.Context, ns string, claims []*unstru
 	} else {
 		d.events = l.Items
 	}
-	d.egress, d.egressErr = listTyped[v1alpha1.EgressPolicy](ctx, c, egressGVR, ns)
-	d.ingress, d.ingressErr = listTyped[v1alpha1.IngressPolicy](ctx, c, ingressGVR, ns)
+	d.egress, d.egressBad, d.egressErr = c.listEgress(ctx, ns)
+	d.ingress, d.ingressBad, d.ingressErr = c.listIngress(ctx, ns)
 	return d
 }
 
@@ -180,7 +184,8 @@ func (d *nsData) observe(u *unstructured.Unstructured) observed {
 	ci := readClaim(u)
 	o := observed{claim: ci, sandboxes: d.sandboxes, pods: d.pods[ci.UID],
 		events: d.events, eventsErr: d.eventsErr,
-		egress: d.egress, egressErr: d.egressErr, ingress: d.ingress, ingressErr: d.ingressErr}
+		egress: d.egress, egressBad: d.egressBad, egressErr: d.egressErr,
+		ingress: d.ingress, ingressBad: d.ingressBad, ingressErr: d.ingressErr}
 	if t := d.pools[ci.WarmPool]; t != "" {
 		o.claim.Template = t
 		o.template = d.templates[t]
@@ -188,24 +193,49 @@ func (d *nsData) observe(u *unstructured.Unstructured) observed {
 	return o
 }
 
-func listTyped[T any, PT interface {
-	*T
-	metav1.Object
-}](ctx context.Context, c *Clients, gvr schema.GroupVersionResource, ns string) ([]PT, error) {
-	l, err := c.Dynamic.Resource(gvr).Namespace(ns).List(ctx, metav1.ListOptions{})
+// listEgress lists the EgressPolicies in ns, decoded as the Egress Gateway
+// decodes them (policy.Decode, Q218): bad holds the problems of each that
+// holds a field this build does not know, which the gateway rejects as
+// Invalid. A typed decode would drop the field and present the policy as
+// valid, and, for a misspelled matchLabels, as selecting every Sandbox.
+func (c *Clients) listEgress(ctx context.Context, ns string) ([]*v1alpha1.EgressPolicy, map[policy.PolicyRef][]string, error) {
+	l, err := c.Dynamic.Resource(egressGVR).Namespace(ns).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, shortErr(err)
+		return nil, nil, shortErr(err)
 	}
-	out := make([]PT, 0, len(l.Items))
+	objs := make([]*unstructured.Unstructured, len(l.Items))
 	for i := range l.Items {
-		var v T
-		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(l.Items[i].Object, &v); err != nil {
-			return nil, fmt.Errorf("%s %s: %w", gvr.Resource, l.Items[i].GetName(), err)
-		}
-		out = append(out, PT(&v))
+		objs[i] = &l.Items[i]
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].GetName() < out[j].GetName() })
-	return out, nil
+	out, bad := policy.DecodeAll(objs)
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, bad, nil
+}
+
+// listIngress lists the IngressPolicies in ns, decoded strictly as the
+// Ingress Gateway decodes them (ingresspolicy.Decode): one that does not is
+// still listed, from the fields this build knows, with its error in bad.
+func (c *Clients) listIngress(ctx context.Context, ns string) ([]*v1alpha1.IngressPolicy, map[ingresspolicy.PolicyRef]error, error) {
+	l, err := c.Dynamic.Resource(ingressGVR).Namespace(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, nil, shortErr(err)
+	}
+	out := make([]*v1alpha1.IngressPolicy, 0, len(l.Items))
+	bad := map[ingresspolicy.PolicyRef]error{}
+	for i := range l.Items {
+		u := &l.Items[i]
+		p, derr := ingresspolicy.Decode(u.Object)
+		if derr != nil {
+			p = &v1alpha1.IngressPolicy{}
+			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, p); err != nil {
+				return nil, nil, fmt.Errorf("%s %s: %w", ingressGVR.Resource, u.GetName(), err)
+			}
+			bad[ingresspolicy.PolicyRef{Namespace: u.GetNamespace(), Name: u.GetName()}] = derr
+		}
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, bad, nil
 }
 
 // shortErr keeps the API server's reason for an error, without the
