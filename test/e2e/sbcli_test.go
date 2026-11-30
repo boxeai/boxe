@@ -450,7 +450,7 @@ func sbcAudit(t *testing.T, start time.Time) {
 	}
 	got := map[string]string{}
 	sbcEventually(t, time.Minute, "the audit log records both creates", func() bool {
-		out, err := sbcDocker("boxe-control-plane", "sh", "-c", `grep -F '"namespace":"`+sbcNS+`"' /var/log/boxe-audit/audit.log || test -f /var/log/boxe-audit/audit.log`)
+		out, err := sbcDocker("boxe-control-plane", "sh", "-c", `grep -aF '"namespace":"`+sbcNS+`"' /var/log/boxe-audit/audit.log || test -f /var/log/boxe-audit/audit.log`)
 		if err != nil {
 			t.Fatalf("no API server audit log (run hack/audit-up.sh): %v %s", err, out)
 		}
