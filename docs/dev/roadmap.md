@@ -30,7 +30,7 @@ Everything on this page is open; nothing here is built. When you finish an item,
 
 - **nftables shape check.** `boxe-node` checks that each chain has the expected number of rules, not that the rules are the expected ones.
 - **Pods with a Sandbox owner reference.** A pod with a controller owner reference to a Sandbox that has no pod binds as that Sandbox and could take its identity; anyone who may create pods in the namespace can write one. Suggested fix: only the agent-sandbox controller may create pods with Sandbox owners.
-- **Flaky failure case.** `TestFailureModes/policy-narrowed-window-through-a-stale-gateway` failed in two runs on `boxe2` (the stale gateway reset a tunnel opened 8 s after the block); not investigated.
+- **Flaky gate case.** `TestGate/4-p0.4-confinement-with-the-real-gateway/listener-gone-nothing-leaks` failed once in a full gate (egress did not come back through the replacement gateway pod within 180 s; nothing leaked) and passed alone straight after, in 3.5 s. Probably timing under the full gate's load; not investigated.
 - **AWS `sub` check, live red run.** The threat matrix row for using another Team's role has not been run with its mitigation removed on the AWS side.
 - **Hour-long fuzz runs.** `make fuzz FUZZTIME=1h`, every target.
 - **Fresh-cluster guide run.** Follow the install guide and quickstart as written on a cluster built from nothing.
