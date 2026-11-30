@@ -20,7 +20,7 @@ $(error VM=boxe but KUBECONFIG=$(KUBECONFIG) is another VM's; unset one of them)
 endif
 CTX := kind-boxe
 
-.PHONY: build test policy-test lint fuzz generate proto images sandbox-base-image deploy e2e gate cluster-up cluster-down vm-up vm-down
+.PHONY: build test policy-test lint fuzz generate proto console-ui images sandbox-base-image deploy e2e gate cluster-up cluster-down vm-up vm-down
 
 build:
 	@mkdir -p $(OUT)
@@ -59,6 +59,11 @@ BUF := go run github.com/bufbuild/buf/cmd/buf@v1.75.0
 proto:
 	$(BUF) lint
 	$(BUF) generate
+
+# The console page (ADR 0007): web/console built with Vite into
+# internal/console/ui/dist, which is committed and embedded in boxectl.
+console-ui:
+	cd web/console && npm ci && npm run build
 
 images: build
 	@eval "$$(hack/env.sh)"; for c in $(IMAGE_CMDS); do \

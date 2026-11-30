@@ -13,6 +13,7 @@ Phase files hold the detail. Load only the phase you are working on.
 | 4 | [phase-4-ingress.md](phase-4-ingress.md) | Authenticated ingress and sandbox-to-sandbox calls |
 | 5 | [phase-5-hardening.md](phase-5-hardening.md) | Every threat-model row has a test; failure modes verified |
 | 6 | [phase-6-eks.md](phase-6-eks.md) | The same suite passes on EKS with real AWS |
+| 7 | [phase-7-console.md](phase-7-console.md) | One local web UI to see and change everything boxe adds, and watch each Sandbox's decisions (ADR 0007) |
 | 8 | [phase-8-resource-api.md](phase-8-resource-api.md) | Platforms build on boxe's own CRDs, not agent-sandbox's (ADR 0008) |
 
 ## Status
@@ -86,6 +87,8 @@ Update this table when a package changes state: `todo`, `doing`, `done`, `blocke
 | P6.1 | EKS cluster and node groups | P5.1 | todo |
 | P6.2 | Suite on EKS | P6.1 | todo |
 | P6.3 | Real IRSA-style flow | P6.2 | todo |
+| P7.1 | `boxectl console` (ADR 0007) | P5.5, P5.6, P8.1 | built; e2e TestConsole to re-run on main (`docs/findings/P7.1.md`) |
+| P7.G | Phase 7 gate | P7.1 | todo |
 | P8.1 | The boxe `Sandbox` and its reconciler (ADR 0008, D100, D105, D106) | P5.5 | done (`docs/decisions/P8.1.md`, D107–D111; TestBoxeSandbox and TestSandboxCLI on kind, with the API server audit log from `hack/audit-up.sh`; full gate 2026-11-29: every suite passed except TestFailureModes, whose two failures are not P8.1's: the known P5.2 fail-open finding (held passthrough outlives its policy) and a timing flake in the D67 flood, which passed alone on rerun); merged with P5.9 on 2026-11-29 after unit tests, lint and policy tests only: the combined `make gate` was stopped before its e2e suites and must run next. P8.1's own gate passed every suite but TestFailureModes (P5.2's known passthrough finding, fixed by P5.11, and a D67 flood flake that passed alone) |
 | P8.2 | Per-Sandbox selection label `boxe.dev/sandbox` (D102) | P5.10 | todo |
 | P8.3 | `CredentialProvider` and `CredentialGrant` CRDs (D103, D104) | P5.9 | todo |

@@ -4,14 +4,17 @@
 // that passes here behaves the same once applied.
 //
 // boxectl sandbox (internal/sandboxcli, ADR 0005) creates and inspects
-// Sandboxes on the user's own kubeconfig. It is the only part that reaches a
-// cluster: its client is built only when a sandbox command runs.
+// Sandboxes on the user's own kubeconfig, and boxectl console
+// (internal/console, ADR 0007) serves a local web UI on the same
+// kubeconfig. They are the only parts that reach a cluster: their clients
+// are built only when they run.
 package main
 
 import (
 	"io"
 	"os"
 
+	"github.com/samueltorres/boxe/internal/console"
 	"github.com/samueltorres/boxe/internal/ctl"
 	"github.com/samueltorres/boxe/internal/sandboxcli"
 	"github.com/samueltorres/boxe/internal/version"
@@ -28,6 +31,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, clients sandb
 		Stdin: stdin, Stdout: stdout, Stderr: stderr, Version: version.Version,
 		Sandbox: func(args []string) int {
 			return sandboxcli.Run(args, sandboxcli.Env{Stdin: stdin, Stdout: stdout, Stderr: stderr, NewClients: clients})
+		},
+		Console: func(args []string) int {
+			return console.Run(args, console.Env{Stdout: stdout, Stderr: stderr, Version: version.Version})
 		},
 	})
 }
