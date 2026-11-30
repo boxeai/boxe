@@ -60,23 +60,9 @@ func runCreate(args []string, env Env) error {
 	ctx, cancel := background()
 	defer cancel()
 
-	// The same check boxe-controller makes before it claims, so a typo
-	// fails here, with the reason, rather than as a Failed status.
-	pool, err := resolvePool(ctx, c, ns, *template)
+	pool, err := c.createSandbox(ctx, ns, name, *template)
 	if err != nil {
 		return err
-	}
-	// P8.1: a boxe Sandbox, never a claim. Only the template is set: no
-	// labels, annotations (the creator stamp is the API server's) or pod
-	// metadata, and the spec has no field for them.
-	sb := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": BoxeSandboxGVR.GroupVersion().String(),
-		"kind":       KindBoxeSandbox,
-		"metadata":   map[string]any{"name": name, "namespace": ns},
-		"spec":       map[string]any{"template": *template},
-	}}
-	if _, err := c.Dynamic.Resource(BoxeSandboxGVR).Namespace(ns).Create(ctx, sb, metav1.CreateOptions{FieldManager: "boxectl"}); err != nil {
-		return refused(err, ns, name)
 	}
 	fmt.Fprintf(env.Stderr, "Sandbox %s/%s created from template %s (warm pool %s)\n", ns, name, *template, pool)
 	if *noWait {
@@ -329,22 +315,9 @@ func runDelete(args []string, env Env) error {
 	}
 	ctx, cancel := background()
 	defer cancel()
-	// A boxe Sandbox is deleted in the foreground: it is gone only once
-	// the claim it owns is, so waiting for it waits for the claim, even
-	// for a user who may not read claims.
-	gvr, kind := BoxeSandboxGVR, "Sandbox"
-	fg := metav1.DeletePropagationForeground
-	err = c.Dynamic.Resource(gvr).Namespace(ns).Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: &fg})
-	if err != nil && noBoxe(err) {
-		gvr, kind = claimGVR, "SandboxClaim"
-		bg := metav1.DeletePropagationBackground
-		err = c.Dynamic.Resource(gvr).Namespace(ns).Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: &bg})
-	}
+	gvr, kind, err := c.deleteSandbox(ctx, ns, name)
 	if err != nil {
-		if apierrors.IsNotFound(err) {
-			return fmt.Errorf("no Sandbox or SandboxClaim %q in namespace %s", name, ns)
-		}
-		return fmt.Errorf("deleting %s %s/%s: %v", kind, ns, name, shortErr(err))
+		return err
 	}
 	if !*noWait {
 		wctx, wcancel := context.WithTimeout(ctx, *timeout)
