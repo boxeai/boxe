@@ -220,7 +220,7 @@ For `boxe-secret://aws.boxe.dev/role/<role ARN>`. No grant table and no label: t
 | 5 | Cache: an entry for (`sandbox_uid`, role ARN) obtained for this SPIFFE ID, namespace and name, with more than the refresh margin (5 minutes) left, is served. An entry for the same key under another SPIFFE ID or name is dropped | — |
 | 6 | `MintSandboxToken` for (namespace, `sandbox_name`, `sandbox_uid`), audience `sts.amazonaws.com` (one string), lifetime 10 minutes. `UNAVAILABLE` is retried twice within the call (200 ms, 600 ms) | `NOT_FOUND`, `ABORTED` (stale UID), `FAILED_PRECONDITION` (`POD_NOT_RUNNING`, not claimed, ambiguous): `FAILED_PRECONDITION`, `SANDBOX_NOT_ELIGIBLE`, never cached; `NOT_FOUND` and `ABORTED` also drop every entry for the UID. `INVALID_ARGUMENT`: `REQUEST_INVALID`. `DEADLINE_EXCEEDED`: `DEPENDENCY_TIMEOUT`. Anything else (`PERMISSION_DENIED` for a provider that may not mint, `UNAVAILABLE` after the retries, `INTERNAL`): `UNAVAILABLE`, `DEPENDENCY_UNAVAILABLE` |
 | 7 | The token's `identity` names exactly this SPIFFE ID, namespace, name and UID; otherwise the token is discarded and the UID's entries dropped | `PERMISSION_DENIED`, `SANDBOX_MISMATCH` |
-| 8 | `AssumeRoleWithWebIdentity` at the configured STS endpoint: `RoleArn`, `RoleSessionName` = the identity name (`sandbox_name` is used only for `MintSandboxToken`), the token, `DurationSeconds` (default 3600). Unsigned, no redirects followed | STS error `Throttling`, `IDPCommunicationError`, 429 or 5xx: `UNAVAILABLE`, `DEPENDENCY_UNAVAILABLE`; any other STS error (`AccessDenied`, `InvalidIdentityToken`, ...): `PERMISSION_DENIED`, `ROLE_DENIED`, with the STS code and message; transport: `DEPENDENCY_UNAVAILABLE`; timeout: `DEPENDENCY_TIMEOUT` |
+| 8 | `AssumeRoleWithWebIdentity` at the configured STS endpoint: `RoleArn`, `RoleSessionName` = the identity name (`sandbox_name` is used only for `MintSandboxToken`), the token, `DurationSeconds` (default 3600). Unsigned, no redirects followed | STS error `IDPCommunicationError`, `Throttling`, `ThrottlingException`, `RequestLimitExceeded`, `ServiceUnavailable`, `InternalFailure`, `InternalError`, 429 or 5xx: `UNAVAILABLE`, `DEPENDENCY_UNAVAILABLE`; any other STS error (`AccessDenied`, `InvalidIdentityToken`, ...): `PERMISSION_DENIED`, `ROLE_DENIED`, with the STS code and message; transport: `DEPENDENCY_UNAVAILABLE`; timeout: `DEPENDENCY_TIMEOUT` |
 | 9 | If STS returns `SubjectFromWebIdentityToken`, it equals the SPIFFE ID | `PERMISSION_DENIED`, `SANDBOX_MISMATCH` |
 | 10 | The credentials are well-formed and valid for at least a minute | `UNAVAILABLE`, `DEPENDENCY_UNAVAILABLE` |
 
@@ -244,12 +244,12 @@ A message names the URI, the Sandbox and the STS error code, never a credential 
 |---|---|---|
 | `--sts-endpoint` | `https://sts.amazonaws.com` | STS endpoint, `https` only: a regional endpoint, or a simulator |
 | `--sts-ca-file` | empty (system roots) | PEM roots that replace the system roots for the STS endpoint, re-read at most every minute; the hostname is checked |
-| `--sts-duration` | `1h` | `DurationSeconds`, 15 minutes to 12 hours; the role's maximum session duration caps it |
+| `--sts-duration` | `1h` | `DurationSeconds`, 15 minutes to 12 hours; STS refuses a value above the role's maximum session duration (`ROLE_DENIED`) |
 | `--token-lifetime` | `10m` | The Sandbox Token's lifetime, 5 to 60 minutes |
 | `--refresh-before` | `5m` | Cached role credentials with less than this left are refreshed on the next call |
 | `--identity-addr` | `boxe-identity.<ns>.svc:9443` | The identity service |
 
-Revocation bound: a change to a role's trust policy that stops admitting a Sandbox takes effect at the provider's next refresh for that (Sandbox UID, role), at most `--sts-duration` minus `--refresh-before` after the last successful exchange (55 minutes by default); a shorter `--sts-duration` tightens it. A refresh that fails denies; credentials inside the refresh margin are never served while STS is failing.
+Revocation bound: a change to a role's trust policy that stops admitting a Sandbox takes effect at the provider's next refresh for that (Sandbox UID, role), at most `--sts-duration` minus the larger of `--refresh-before` and the gateway's own 5-minute margin after the last successful exchange (55 minutes by default; the gateway also caches role credentials per URI, SPIFFE ID and Sandbox UID until 5 minutes before expiry); a shorter `--sts-duration` tightens it. A refresh that fails denies; credentials inside the refresh margin are never served while STS is failing.
 
 ### RBAC
 

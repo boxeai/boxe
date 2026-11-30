@@ -1,0 +1,62 @@
+# SandboxClass data-agent: a Guest whose AWS SDK signs with Placeholder
+# keys, for examples/egress-policies/s3-single-bucket.yaml, which selects
+# boxe.dev/profile: data-agent and re-signs requests to bucket research-data
+# as IAM role research-sandbox. A platform admin applies this. See
+# docs/reference/credential-providers.md ("AWS setup").
+#
+# The AWS side, once (replace the placeholders in each file first):
+#
+#   ISSUER_HOST=<issuer host> ./examples/aws/oidc-provider.sh
+#   aws iam create-role --role-name research-sandbox \
+#     --assume-role-policy-document file://examples/aws/trust-policy.json
+#   aws iam put-role-policy --role-name research-sandbox --policy-name research-data \
+#     --policy-document file://examples/aws/permissions-policy.json
+#
+# Then:
+#
+#   kubectl apply -f examples/aws/class.yaml
+#   kubectl apply -f examples/egress-policies/s3-single-bucket.yaml
+#   boxectl sandbox create data-agent-1 --class data-agent -n research
+#
+# The keys are Placeholders, not keys: the Egress Gateway strips the Guest's
+# signature and signs again with the role's credentials. AWS_REGION must be
+# the bucket's region, since the gateway checks the signature's region
+# against the hostname. boxe sets AWS_CA_BUNDLE itself. The Sandbox's name
+# is the STS session name: keep it 2 to 64 characters.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: data-agent}
+spec:
+  runtimeClassName: kata-qemu
+  image:
+    default: boxe/sandbox-base:dev
+    allowed: ["*"]
+  resources:
+    default: {cpu: "1", memory: 1Gi}
+    max: {cpu: "4", memory: 4Gi}
+  env:
+  - {name: BOXE_DOCKER, value: "off"}
+  - {name: AWS_ACCESS_KEY_ID, value: AKIABOXEPLACEHOLDER}
+  - {name: AWS_SECRET_ACCESS_KEY, value: boxe-placeholder-not-a-secret}
+  - {name: AWS_REGION, value: eu-west-1}
+  - {name: AWS_DEFAULT_REGION, value: eu-west-1}
+  - {name: AWS_STS_REGIONAL_ENDPOINTS, value: regional}
+  - {name: AWS_EC2_METADATA_DISABLED, value: "true"}
+  readyCommand: [boxe-guest-ready]
+  labels: {boxe.dev/profile: data-agent}
+---
+# Members of research may make Sandboxes of class data-agent.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: use-data-agent, namespace: research}
+rules:
+- apiGroups: [boxe.samueltorres.github.io]
+  resources: [sandboxclasses]
+  resourceNames: [data-agent]
+  verbs: [use]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: use-data-agent, namespace: research}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: use-data-agent}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}]

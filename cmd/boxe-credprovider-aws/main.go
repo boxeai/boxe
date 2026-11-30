@@ -85,7 +85,7 @@ func run(ctx context.Context, args []string) error {
 	identityAddr := fs.String("identity-addr", "", "boxe-identity gRPC address; default boxe-identity.<namespace>.svc:9443")
 	stsEndpoint := fs.String("sts-endpoint", "https://sts.amazonaws.com", "STS endpoint (https), for example a regional endpoint or a simulator")
 	stsCA := fs.String("sts-ca-file", "", "PEM roots for the STS endpoint, replacing the system roots; empty means the system roots")
-	stsDuration := fs.Duration("sts-duration", time.Hour, "DurationSeconds asked of AssumeRoleWithWebIdentity (15m to 12h; the role's maximum session duration caps it)")
+	stsDuration := fs.Duration("sts-duration", time.Hour, "DurationSeconds asked of AssumeRoleWithWebIdentity (15m to 12h; STS refuses more than the role's maximum session duration)")
 	tokenLifetime := fs.Duration("token-lifetime", 10*time.Minute, "Sandbox Token lifetime (5m to 60m); it only has to outlive the STS call")
 	refreshBefore := fs.Duration("refresh-before", 5*time.Minute, "fetch new role credentials once cached ones have less than this left")
 	_ = fs.Parse(args)

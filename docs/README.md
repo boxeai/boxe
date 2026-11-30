@@ -23,6 +23,7 @@ New to boxe? Read the [overview](overview.md), then run the [quickstart](quickst
 ## Reference
 
 - API: [`Sandbox`](reference/sandbox.md), [`SandboxClass`](reference/sandboxclass.md), [`EgressPolicy`](reference/egresspolicy.md), [`IngressPolicy`](reference/ingresspolicy.md)
+- [Credential Providers](reference/credential-providers.md): credential URIs, the provider registry, the Kubernetes and AWS providers with their grants, flags and refusals, AWS IAM setup, and the gRPC API for writing a provider.
 - [`boxectl`](reference/boxectl.md): every command, flag and lint code, and the test-file format.
 - [Install settings](reference/install-settings.md): the `boxe-install` keys, and the labels, annotations and taints boxe uses.
 - [Decision events](reference/decision-events.md): what each decision records, every reason and status code.

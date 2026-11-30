@@ -125,7 +125,7 @@ Every credential failure denies the request; it is never forwarded without the c
 |---|---|---|
 | `403` | `credential_refused` | The namespace is not granted (`NAMESPACE_NOT_GRANTED`), the Secret is missing (`SECRET_NOT_FOUND`), unlabelled (`SECRET_NOT_ENABLED`), lacks the key (`KEY_NOT_FOUND`), or its value is empty, too large or not printable ASCII (`VALUE_EMPTY`, `VALUE_TOO_LARGE`, `VALUE_INVALID`); the header was sent twice (`HEADER_REPEATED`); the provider does not serve this kind of credential (`PROVIDER_RPC_NOT_SERVED`); an IAM role refused the Sandbox (`ROLE_DENIED`) |
 | `403` | `credential_provider_unknown` | The URI's host is no provider registered in the install (`PROVIDER_NOT_REGISTERED`). No call is made |
-| `503` | `credential_unavailable` | The provider is down, slow (4 s timeout) or cannot read its store (`DEPENDENCY_UNAVAILABLE`, `DEPENDENCY_TIMEOUT`, `PROVIDER_ERROR`) |
+| `503` | `credential_unavailable` | The provider is down, slow (4 s timeout, 4.5 s for AWS) or cannot read its store (`DEPENDENCY_UNAVAILABLE`, `DEPENDENCY_TIMEOUT`, `PROVIDER_ERROR`) |
 
 The grant is checked before any Secret is read, so an ungranted namespace never causes a read. See [Operations](operations.md) for reading decision events.
 
@@ -176,7 +176,7 @@ aws iam create-open-id-connect-provider \
   --url https://<issuer host> --client-id-list sts.amazonaws.com
 ```
 
-STS fetches the issuer's discovery document and keys itself. The install serves the issuer in-cluster, at `https://boxe-identity-issuer.boxe-system.svc`, with its own serving CA (ClusterTrustBundle signer `boxe.dev/token-issuer`), so an STS endpoint must be able to reach that URL and trust that CA. The role flow is tested end to end against the Floci AWS simulator on kind, which verifies the Sandbox Token against boxe's keys and evaluates the trust policy's `sub`; it is not tested against AWS itself.
+STS fetches the issuer's discovery document and keys itself. The install serves the issuer in-cluster, at `https://boxe-identity-issuer.boxe-system.svc`, with its own serving CA (ClusterTrustBundle signer `boxe.dev/token-issuer`), so an STS endpoint must be able to reach that URL and trust that CA. The role flow is tested end to end against the Floci AWS simulator on kind, which verifies the Sandbox Token against boxe's keys and evaluates the trust policy's `sub`; it is not tested against AWS itself. [Credential Providers](../reference/credential-providers.md#aws-setup) has the full setup, the trust policy's `sub` patterns and every refusal.
 
 **Per Team, create a role** whose trust policy admits that Team's Sandboxes by SPIFFE ID, `spiffe://<trust-domain>/ns/<namespace>/sandbox/<name>`:
 
@@ -339,6 +339,7 @@ To add one:
 
 ## Reference
 
+- [Credential Providers](../reference/credential-providers.md): credential URIs, the registry, the `k8s.boxe.dev` and `aws.boxe.dev` providers (grant table, flags, every refusal), AWS IAM setup, SigV4 re-signing, and the gRPC API for writing a provider.
 - [EgressPolicy API](../reference/egresspolicy.md#effects): `replaceHeaders`, `resignAwsSigV4`, `sandboxJwt` and `sandboxToken`, field by field.
 - [Decision events](../reference/decision-events.md): the `credential` fields and every failure reason.
 - [Install settings](../reference/install-settings.md#credential-provider-registry): `credentialProviders`, the grant table and the other `boxe-install` keys.

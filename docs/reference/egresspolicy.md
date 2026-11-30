@@ -264,7 +264,7 @@ Effects are mutually exclusive because re-signing covers the headers a replaceme
 | `boxe-secret://k8s.boxe.dev/<namespace>/<secret>` | Kubernetes provider | As above; for `resignAwsSigV4` only. The Secret holds `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. |
 | `boxe-secret://aws.boxe.dev/role/<role ARN>` | AWS provider | The role's trust policy accepts the Sandbox Token's `sub`, the Sandbox's SPIFFE ID. For `resignAwsSigV4` only. |
 
-Being allowed to write an `EgressPolicy` reaches no Secret, not even one in the policy's own namespace. See the [credentials guide](../guides/credentials.md).
+Being allowed to write an `EgressPolicy` reaches no Secret, not even one in the policy's own namespace. [Credential Providers](./credential-providers.md) has each provider's URI forms, checks and refusals, the AWS IAM setup and the SigV4 details; the [credentials guide](../guides/credentials.md) walks through them.
 
 ## Audit mode
 

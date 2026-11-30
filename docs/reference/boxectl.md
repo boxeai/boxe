@@ -1,6 +1,6 @@
 ---
 title: boxectl
-weight: 5
+weight: 6
 description: Every boxectl command and flag, its exit codes, its output, and the format of EgressPolicy test files.
 ---
 
