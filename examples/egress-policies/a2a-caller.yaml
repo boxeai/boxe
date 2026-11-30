@@ -1,0 +1,35 @@
+# An agent that calls other agents of its Team over A2A. Sandboxes labelled
+# boxe.dev/profile: a2a may send A2A requests to any Sandbox's ports
+# in namespace research; the Egress Gateway attaches a Sandbox Token naming
+# the caller, and the Ingress Gateway checks the target's IngressPolicy. The
+# target must admit these callers (ingress-policies/sandbox-to-sandbox.yaml
+# shows how); this policy only lets the caller ask. See
+# docs/guides/ingress.md.
+#
+#   boxectl test examples/egress-policies/a2a-caller.tests.yaml
+#
+# A wildcard covers one DNS label, so it never matches the hostname of an
+# agent-sandbox Sandbox created without a claim
+# (<port>-<name>.direct.research.sandboxes.internal). The audience must be
+# the install's ingress audience.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata:
+  name: a2a-caller
+  namespace: research
+spec:
+  sandboxSelector:
+    matchLabels: {boxe.dev/profile: a2a}
+  rules:
+  - https:
+      hosts: ["*.research.sandboxes.internal"]
+      ports: [443]
+      routes:
+      # The agent card and JSON-RPC (message/send, message/stream with SSE
+      # responses).
+      - methods: [GET]
+        paths: [/.well-known/agent.json, /.well-known/agent-card.json]
+      - methods: [POST]
+        paths: [/, /a2a]
+      effects:
+        sandboxToken: {audience: boxe-ingress}

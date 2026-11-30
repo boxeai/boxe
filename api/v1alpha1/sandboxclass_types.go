@@ -7,20 +7,20 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// SandboxClass is what a Sandbox is made from (D112, docs/decisions/Q188-sandbox-api-ruling.md):
+// SandboxClass is what a Sandbox is made from:
 // a cluster-scoped, admin-only, fully typed description of one kind of
 // microVM. It fixes the RuntimeClass, the image the Sandbox may run, its
 // size, its security level, the labels policies select it on and where it
-// may be placed. The TCP ports are the Sandbox's own (Q216). It holds no pod template
+// may be placed. The TCP ports are the Sandbox's own. It holds no pod template
 // and no driver configuration: boxe-controller renders the pod from these
 // fields (internal/sandboxrender), and the rules that protect the node
-// (P5.10) stay fixed whatever a class says.
+// stay fixed whatever a class says.
 //
 // A namespace may make Sandboxes of a class only where RBAC grants the verb
-// use on sandboxclasses, resource name the class, in that namespace (D113,
-// the admission policy boxe-sandbox-class-use).
+// use on sandboxclasses, resource name the class, in that namespace (the
+// admission policy boxe-sandbox-class-use).
 //
-// Every field is shaped so that its absence allows less (ADR 0008): see
+// Every field is shaped so that its absence allows less: see
 // sandboxClassFields in sandboxclass_crd_test.go for each one's absent
 // meaning.
 //
@@ -46,7 +46,7 @@ type SandboxClass struct {
 	Status SandboxClassStatus `json:"status,omitempty"`
 }
 
-// SandboxClassSpec is the class's typed fields (D114, D123).
+// SandboxClassSpec is the class's typed fields.
 type SandboxClassSpec struct {
 	// RuntimeClassName is the RuntimeClass every Sandbox of the class runs
 	// under. It must be one of the install's sandboxRuntimeClasses
@@ -69,7 +69,7 @@ type SandboxClassSpec struct {
 	Labels map[string]LabelValue `json:"labels,omitempty"`
 	// Env is set in container main of every Sandbox of the class, after
 	// boxe's own trust variables. Literal values: no $(VAR) expansion. A
-	// Sandbox cannot override a name set here (D115).
+	// Sandbox cannot override a name set here.
 	// +optional
 	// +kubebuilder:validation:MaxItems=32
 	// +listType=map
@@ -78,7 +78,7 @@ type SandboxClassSpec struct {
 	// Disk is one ephemeral volume (emptyDir) mounted in container main.
 	// +optional
 	Disk *ClassDisk `json:"disk,omitempty"`
-	// Security is the level the Guest's agent code runs at (D123). Absent
+	// Security is the level the Guest's agent code runs at. Absent
 	// means level NonRoot.
 	// +optional
 	Security *ClassSecurity `json:"security,omitempty"`
@@ -173,8 +173,8 @@ type ResourcesMax struct {
 }
 
 // Quantity is a resource quantity written as a string ("500m", "2Gi").
-// DECISION(P8.4): a string, not resource.Quantity, so the schema is a plain
-// typed string (no int-or-string) and CEL's quantity() reads it directly.
+// It is a plain string, not resource.Quantity (no int-or-string), so CEL's
+// quantity() reads it directly.
 // +kubebuilder:validation:MinLength=1
 // +kubebuilder:validation:MaxLength=32
 // +kubebuilder:validation:XValidation:rule="isQuantity(self)",message="not a resource quantity"
@@ -199,7 +199,7 @@ type ClassDisk struct {
 	Size Quantity `json:"size"`
 }
 
-// SecurityLevel is what agent code may do to its own Guest (D123). The
+// SecurityLevel is what agent code may do to its own Guest. The
 // order is total: NonRoot < Root < Root with capabilities < Privileged.
 // +kubebuilder:validation:Enum=NonRoot;Root;Privileged
 type SecurityLevel string
@@ -234,13 +234,13 @@ type ClassSecurity struct {
 	// +listType=set
 	AddCapabilities []Capability `json:"addCapabilities,omitempty"`
 	// RunAsUser is the UID container main runs as at level NonRoot, and
-	// the pod's runAsUser (Q215). 1000 when absent; 0 (root) is refused.
+	// the pod's runAsUser. 1000 when absent; 0 (root) is refused.
 	// No capability comes with it: SETUID and SETGID stay dropped.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="self >= 1 && self <= 2147483647",message="security.runAsUser must be 1 to 2147483647 (0 is root)"
 	RunAsUser *int64 `json:"runAsUser,omitempty"`
 	// RunAsGroup is the GID container main runs as at level NonRoot, and
-	// the pod's runAsGroup and fsGroup (Q215). 1000 when absent; 0 is
+	// the pod's runAsGroup and fsGroup. 1000 when absent; 0 is
 	// refused.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="self >= 1 && self <= 2147483647",message="security.runAsGroup must be 1 to 2147483647 (0 is root's group)"

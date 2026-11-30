@@ -21,11 +21,11 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m := &Metrics{
 		PolicyResets: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "boxe_node_tunnel_policy_resets_total",
-			Help: "Tunnels reset because their Sandbox's Egress Policy narrowed (D97), by phase: narrowed (at once) or window (opened within the 90 s after).",
+			Help: "Tunnels reset because their Sandbox's Egress Policy narrowed, by phase: narrowed (at once) or window (opened within the 90 s after).",
 		}, []string{"phase"}),
 		Narrowings: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "boxe_node_policy_narrowings_total",
-			Help: "Narrowings of a Sandbox's Egress Policy detected by boxe-node (D97).",
+			Help: "Narrowings of a Sandbox's Egress Policy detected by boxe-node.",
 		}),
 		APIStale: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "boxe_node_api_stale",

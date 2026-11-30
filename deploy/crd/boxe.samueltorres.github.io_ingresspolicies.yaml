@@ -33,7 +33,7 @@ spec:
           on the ports and by the Callers some rule names. When several policies
           select one Sandbox, its Ingress Rules are the union of their rules
           (internal/ingresspolicy implements the semantics,
-          docs/contracts/ingress-decision.md describes them).
+          docs/dev/contracts/ingress-decision.md describes them).
         properties:
           apiVersion:
             description: |-
@@ -222,7 +222,7 @@ spec:
                   SandboxSelector selects the target Sandboxes in the policy's namespace
                   by label. Only keys with the prefix boxe.dev/ are allowed: those are
                   the labels a SandboxTemplate sets and a SandboxClaim cannot choose
-                  (docs/contracts/sandbox-binding.md). An empty selector selects every
+                  (docs/dev/contracts/sandbox-binding.md). An empty selector selects every
                   Sandbox in the namespace.
                 properties:
                   matchExpressions:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# P5.1 threat matrix (docs/threat-matrix.md): the "fails without its
+# P5.1 threat matrix (docs/security.md): the "fails without its
 # mitigation" run for every mitigation that lives in Go code or in a
 # manifest that a running component reads at start, and so cannot be taken
 # away on the live cluster without rebuilding or redeploying a component.

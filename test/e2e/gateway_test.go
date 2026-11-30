@@ -8,7 +8,7 @@
 // an IP the Guest "dialed" that is never the real destination. Inside each
 // tunnel it speaks what a Guest would.
 //
-// Covers every "Done when" line of P1.9 in docs/plan/phase-1-host-egress.md:
+// Covers every "Done when" line of P1.9:
 // certificate and live-Sandbox checks (including a deleted and re-created
 // Sandbox of the same name), Inspect/Passthrough/Deny (TLS without a server
 // name, an uncovered name, the wrong port, a non-TLS non-HTTP protocol),

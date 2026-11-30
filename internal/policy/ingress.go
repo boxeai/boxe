@@ -11,7 +11,8 @@ import (
 // accepts (D65: one install setting, shared by both gateways).
 //
 // DECISION(P4.6): the ingress domain is reserved for the sandboxToken
-// credential, beyond D65 (docs/decisions/P4.6.md b):
+// credential, beyond D65 (docs/reference/egresspolicy.md, "The ingress
+// domain"):
 //
 //   - A sandboxToken rule is https, names the install's audience exactly,
 //     and every one of its host patterns lies in the ingress domain: an

@@ -1,5 +1,5 @@
 // Package credprovider is the Credential Provider contract,
-// docs/contracts/credential-provider.md: the pure checks every provider runs
+// docs/dev/contracts/credential-provider.md: the pure checks every provider runs
 // (who may call, what a servable value looks like), the refusal statuses,
 // the gateway's mapping of a refusal to an HTTP status, the Kubernetes
 // Secrets provider that cmd/boxe-credprovider-k8s serves (k8s.boxe.dev,
@@ -35,13 +35,13 @@ const (
 	MaxValueBytes = 16384
 
 	// GatewayServiceAccount and ServiceAccount name the caller and the k8s
-	// provider in the install namespace (docs/contracts/component-certificate.md).
+	// provider in the install namespace (docs/dev/contracts/component-certificate.md).
 	GatewayServiceAccount = "boxe-egress"
 	ServiceAccount        = "boxe-credprovider-k8s"
 
 	// AWSServiceAccount names the aws provider in the install namespace. It
 	// is also one of the two identities boxe-identity lets mint Sandbox
-	// Tokens (docs/contracts/sandbox-token.md).
+	// Tokens (docs/dev/contracts/sandbox-token.md).
 	AWSServiceAccount = "boxe-credprovider-aws"
 )
 

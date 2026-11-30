@@ -1,5 +1,5 @@
-# Alert rules for boxe's serving-certificate minting limits (D60, D67, P5.2)
-# and boxe-node's API freshness (D98, P5.11), as a Prometheus Operator
+# Alert rules for boxe's serving-certificate minting limits
+# and boxe-node's API freshness, as a Prometheus Operator
 # PrometheusRule. Optional: it is not in
 # deploy/kustomization.yaml, because the PrometheusRule CRD exists only where
 # the Prometheus Operator is installed (kind has none). Apply it there with
@@ -13,7 +13,7 @@
 # label, as the Operator's PodMonitor and the usual
 # kubernetes_sd relabelling give.
 #
-# Each alert links its runbook in docs/operator-guide.md. Every metric and
+# Each alert links its runbook in docs/guides/operations.md. Every metric and
 # label value named here is checked against the code by
 # deploy/monitoring/rules_test.go.
 apiVersion: monitoring.coreos.com/v1
@@ -40,7 +40,7 @@ spec:
           The serving minter of {{ $labels.pod }} refused {{ $value | humanize }} new server names in the last 5 minutes
           because the new-name rate is spent. Hostnames already in use keep working; a hostname this replica has not
           certified fails its TLS handshake until the flood stops.
-        runbook_url: docs/operator-guide.md#runbook-ingress-minting-limits
+        runbook_url: docs/guides/operations.md#runbook-ingress-minting-limits
     # A new hostname refused because the replica holds --max-leaves live
     # leaves. With the defaults the rate holds a flood below the cap, so
     # reaching it means the rate was raised without the cap, or a load
@@ -55,7 +55,7 @@ spec:
           The serving minter of {{ $labels.pod }} refused {{ $value | humanize }} new server names in the last 5 minutes
           because --max-leaves names already hold a live leaf. New hostnames on this replica fail their TLS handshake
           until leaves expire (15 minutes after they were minted).
-        runbook_url: docs/operator-guide.md#runbook-ingress-minting-limits
+        runbook_url: docs/guides/operations.md#runbook-ingress-minting-limits
     # Live leaves above 80% of the cap for 5 minutes: the next step is
     # cap_reached.
     - alert: BoxeIngressLiveLeavesNearCap
@@ -67,8 +67,8 @@ spec:
         description: >-
           {{ $labels.pod }} holds live leaves for {{ $value | humanizePercentage }} of --max-leaves names. Past the cap
           every new hostname on this replica is refused (cap_reached).
-        runbook_url: docs/operator-guide.md#runbook-ingress-minting-limits
-    # A Guest opening new ingress hostnames faster than D67's per-Sandbox
+        runbook_url: docs/guides/operations.md#runbook-ingress-minting-limits
+    # A Guest opening new ingress hostnames faster than the per-Sandbox
     # limit at the Egress Gateway (16, then one per 10 s). The decision
     # events (reason ingress_rate_limited) name the Sandbox.
     - alert: BoxeEgressSandboxCyclingIngressHostnames
@@ -79,12 +79,12 @@ spec:
         summary: a Sandbox behind boxe-egress {{ $labels.pod }} is cycling ingress hostnames (ingress_rate_limited)
         description: >-
           {{ $value | humanize }} requests to new ingress-domain hostnames were refused at {{ $labels.pod }} in the last
-          5 minutes by the per-Sandbox new-hostname limit (D67). The decision events with reason ingress_rate_limited
+          5 minutes by the per-Sandbox new-hostname limit. The decision events with reason ingress_rate_limited
           name the Sandbox.
-        runbook_url: docs/operator-guide.md#runbook-ingress-minting-limits
+        runbook_url: docs/guides/operations.md#runbook-ingress-minting-limits
   - name: boxe-node
     rules:
-    # D98: boxe-node cannot prove its view of the API fresh (a watch not
+    # boxe-node cannot prove its view of the API fresh (a watch not
     # established, or no successful GET of its own Node, for 30 s). Its DNS
     # relay answers SERVFAIL for every name and ingress delivery refuses, for
     # every Sandbox on that node; Tunnel egress keeps working. The gauge is 1
@@ -100,4 +100,4 @@ spec:
           boxe-node {{ $labels.pod }} has had no established watch or no successful heartbeat for at least 30 s. Every
           Sandbox on its node gets SERVFAIL for every DNS name and no ingress delivery until the node reaches the API
           again; the rule set and Tunnel egress are unchanged.
-        runbook_url: docs/operator-guide.md#runbook-boxe-node-api-stale
+        runbook_url: docs/guides/operations.md#runbook-boxe-node-api-stale

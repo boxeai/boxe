@@ -1,6 +1,6 @@
 // Command boxe-ingress-extproc is the Ingress Gateway's decision service and
 // serving-certificate minter, sidecars of Envoy in each boxe-ingress pod
-// (docs/contracts/ingress-gateway.md).
+// (docs/dev/contracts/ingress-gateway.md).
 //
 // Subcommands:
 //
@@ -156,7 +156,7 @@ func runInit(ctx context.Context, args []string, log *slog.Logger) error {
 	// made before the serving CA was name-constrained (D60) is refused
 	// here, and by the certs container, until it is rotated (delete the
 	// Secret and run this Job again, then restart boxe-ingress;
-	// docs/contracts/ingress-gateway.md) or --allow-unconstrained-ca says
+	// docs/dev/contracts/ingress-gateway.md) or --allow-unconstrained-ca says
 	// otherwise.
 	if !active.NameConstrainedTo(*domain) {
 		if !*allowUnconstrained {
@@ -442,7 +442,7 @@ type mintLimits struct {
 // defaults a flood is held by the rate and the cap is the backstop for a
 // raised rate. Each live leaf holds an SDS stream here: the unbounded
 // minter was OOM-killed at its 128Mi limit after about 2600 junk names on
-// kind (docs/findings/P4.4b.md); 1024 is under that, and the limit is
+// kind; 1024 is under that, and the limit is
 // now 256Mi.
 var defaultLimits = mintLimits{MaxLeaves: 1024, NewNameRate: 1, NewNameBurst: 64}
 

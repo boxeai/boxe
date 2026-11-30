@@ -49,8 +49,8 @@ func TestSandboxClassCRDNames(t *testing.T) {
 }
 
 // sandboxClassFields is every field of the SandboxClass spec and what its
-// absence means (the table in docs/decisions/Q188-sandbox-api-ruling.md,
-// section 3). A field added to the class fails
+// absence means (the "Required / default" column of
+// docs/reference/sandboxclass.md, "spec"). A field added to the class fails
 // TestSandboxClassSchemaNoWidening until it is listed here.
 var sandboxClassFields = map[string]noWidenField{
 	"spec.runtimeClassName":                          {required: true},
@@ -87,8 +87,8 @@ var sandboxClassFields = map[string]noWidenField{
 	"spec.placement.tolerations[].tolerationSeconds": {absent: "tolerated for as long as the taint is there (the toleration was asked for)"},
 }
 
-// TestSandboxClassSchemaNoWidening holds the SandboxClass schema to ADR
-// 0008's rule, as TestSandboxSchemaNoWidening does the Sandbox's: every
+// TestSandboxClassSchemaNoWidening holds the SandboxClass schema to the
+// no-widening rule (docs/dev/architecture.md section 7), as TestSandboxSchemaNoWidening does the Sandbox's: every
 // field listed with its absent meaning, no defaults, no unknown fields, and
 // no selector or other field whose absence matches everything. The two
 // maps (labels, nodeSelector) only add.

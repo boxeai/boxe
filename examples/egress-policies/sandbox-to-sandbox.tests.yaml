@@ -1,0 +1,39 @@
+# Tests for sandbox-to-sandbox.yaml:
+#
+#   boxectl test examples/egress-policies/sandbox-to-sandbox.tests.yaml
+policies:
+- sandbox-to-sandbox.yaml
+namespace: research
+
+tests:
+- name: the review API of any Sandbox in the namespace, with a Sandbox Token
+  labels: {boxe.dev/profile: reviewer-client}
+  allow:
+  - request: POST https://8080-reviewer-1.research.sandboxes.internal/v1/review
+    policy: reviewer-client
+    rule: 0
+    host: "*.research.sandboxes.internal"
+    credential: sandboxToken boxe-ingress
+  - GET https://8080-reviewer-2.research.sandboxes.internal/healthz
+  deny:
+  # Other routes: refused at the Egress Gateway, no token minted.
+  - request: GET https://8080-reviewer-1.research.sandboxes.internal/admin
+    reason: NoMatchingRoute
+    credential: none
+  - request: TRACE https://8080-reviewer-1.research.sandboxes.internal/v1/review
+    reason: NoMatchingRoute
+  # An agent-sandbox Sandbox created without a claim has one more label.
+  - request: POST https://8080-builder.direct.research.sandboxes.internal/v1/review
+    reason: NoMatchingRule
+  # Another Team.
+  - request: POST https://8080-reviewer-1.finance.sandboxes.internal/v1/review
+    reason: NoMatchingRule
+  # The ingress domain is reached on 443 only.
+  - request: POST https://8080-reviewer-1.research.sandboxes.internal:8080/v1/review
+    reason: NoMatchingRule
+
+- name: the target itself has no such rule
+  labels: {boxe.dev/profile: reviewer}
+  deny:
+  - request: POST https://8080-reviewer-1.research.sandboxes.internal/v1/review
+    reason: NoPolicy

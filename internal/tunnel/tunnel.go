@@ -1,15 +1,15 @@
 // Package tunnel is the Tunnel in boxe-node (P1.7): for each Sandbox
-// registration (docs/contracts/node-listeners.md) it listens on the
+// registration (docs/dev/contracts/node-listeners.md) it listens on the
 // registration's Tunnel port, to which nftables redirects every TCP
 // connection the Sandbox opens, and carries each accepted connection to the
 // Egress Gateway as one HTTP/2 CONNECT stream over mTLS, authenticated by the
-// Sandbox's own Sandbox Certificate (docs/contracts/tunnel-to-gateway.md).
+// Sandbox's own Sandbox Certificate (docs/dev/contracts/tunnel-to-gateway.md).
 //
 // Per registration it:
 //
 //   - generates an ECDSA P-256 key, requests a Sandbox Certificate from the
 //     identity service for the registration's pod UID, checks it
-//     (docs/contracts/identity-service.md, "What the client does with the
+//     (docs/dev/contracts/identity-service.md, "What the client does with the
 //     result"), renews it with a new key from refresh_after (90% of its
 //     lifetime), and on a final refusal stops the Sandbox's egress: no new
 //     tunnels, open ones reset, key and certificate discarded. Keys and

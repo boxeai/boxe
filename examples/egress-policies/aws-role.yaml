@@ -1,0 +1,54 @@
+# AWS for Sandboxes of the hand-written template
+# (examples/sandbox-template/sandbox-template.yaml), whose Guests sign with
+# Placeholder keys and AWS_REGION=eu-west-1. The Egress Gateway re-signs
+# each request these rules allow with real credentials. See
+# docs/guides/credentials.md.
+#
+#   boxectl test examples/egress-policies/aws-role.tests.yaml
+#   kubectl -n research apply -f examples/egress-policies/aws-role.yaml
+#
+# Two kinds of credential URI:
+#   - boxe-secret://aws.boxe.dev/role/<role ARN>: the role the Sandbox
+#     assumes with its Sandbox Token (AssumeRoleWithWebIdentity). The role's
+#     trust policy decides which Sandboxes may: audience sts.amazonaws.com
+#     and a sub condition such as spiffe://<trust-domain>/ns/research/sandbox/*.
+#   - boxe-secret://k8s.boxe.dev/<namespace>/<secret>: static keys
+#     (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY) from a labelled Secret in a
+#     granted namespace, for an S3-compatible store without STS; endpoint
+#     names the scope it expects.
+#
+# Use regional hostnames: the gateway checks the signature's region and
+# service against the hostname, and the global S3 endpoint accepts only
+# us-east-1. All rules naming one host and port must give the same effects.
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata:
+  name: aws
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: sandbox-base}}
+  rules:
+  # One bucket, virtual-hosted, read and write.
+  - https:
+      hosts: [research-data.s3.eu-west-1.amazonaws.com]
+      effects:
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox"}
+  # The same role for STS (GetCallerIdentity) and DynamoDB in the region.
+  - https:
+      hosts: [sts.eu-west-1.amazonaws.com, dynamodb.eu-west-1.amazonaws.com]
+      effects:
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox"}
+  # Path-style S3 limited to one bucket by its routes.
+  - https:
+      hosts: [s3.eu-west-1.amazonaws.com]
+      routes:
+      - methods: [GET, HEAD, PUT, POST, DELETE]
+        paths: [/research-data, /research-data/**]
+      effects:
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox"}
+  # An S3-compatible store with static keys.
+  - https:
+      hosts: [store.example.com]
+      effects:
+        resignAwsSigV4:
+          credentialUri: "boxe-secret://k8s.boxe.dev/research/store-keys"
+          endpoint: {region: us-east-1, service: s3}

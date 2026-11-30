@@ -63,7 +63,7 @@
       <li><span class="bx-flow__n">4</span><strong>Egress Gateway</strong><span>authenticates, terminates TLS, decides the method and path, and injects the credential.</span></li>
       <li><span class="bx-flow__n">5</span><strong>Upstream</strong><span>is dialed by name from the policy, never the IP address the Guest supplied.</span></li>
     </ol>
-    <p class="bx-section__more"><a href="{{ "docs/concepts/architecture/#5-egress" | relURL }}">Read the egress design <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a></p>
+    <p class="bx-section__more"><a href="{{ "docs/guides/egress/" | relURL }}">Read the egress guide <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a></p>
   </div>
 </section>
 
@@ -77,7 +77,7 @@
         <li><code>boxectl test</code>: assert allow, deny and audit cases</li>
         <li><code>boxectl lint</code>: conflicts, shadowing and risky credentials</li>
       </ul>
-      <p><a href="{{ "docs/guides/egress-policy/" | relURL }}">Write your first EgressPolicy <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a></p>
+      <p><a href="{{ "docs/guides/egress/" | relURL }}">Write your first EgressPolicy <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a></p>
     </div>
     <div class="bx-split__code">
 <div class="bx-term"><div class="bx-term__bar"><span></span><span></span><span></span></div><pre><code><span class="bx-prompt">$</span> boxectl explain -f coding-agent.yaml -n research \

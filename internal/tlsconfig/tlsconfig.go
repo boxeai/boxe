@@ -369,7 +369,7 @@ func Verify(chain []*x509.Certificate, roots *x509.CertPool, usage x509.ExtKeyUs
 	if leaf.IsCA {
 		return spiffeid.ID{}, errors.New("peer leaf certificate is a CA")
 	}
-	// docs/contracts/component-certificate.md: verifiers accept ECDSA P-256
+	// docs/dev/contracts/component-certificate.md: verifiers accept ECDSA P-256
 	// and Ed25519 leaf keys.
 	switch k := leaf.PublicKey.(type) {
 	case *ecdsa.PublicKey:

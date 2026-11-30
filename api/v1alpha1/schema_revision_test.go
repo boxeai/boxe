@@ -25,7 +25,7 @@ type specField struct {
 // specFields lists every field of the generated EgressPolicy spec schema.
 // Adding a field to the API fails TestSchemaRevision until it is listed
 // here. If its absence allows more, set widens and give it a new revision,
-// SchemaRevision bumped to match; and see docs/architecture.md section 5: such
+// SchemaRevision bumped to match; and see docs/dev/architecture.md section 7: such
 // a field belongs in a new API version, never in a released one.
 var specFields = map[string]specField{
 	"spec.enforcementMode":                             {1, false}, // absent: Enforce

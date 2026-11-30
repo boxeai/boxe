@@ -1,0 +1,46 @@
+# A coding agent's egress: a model API with an injected key, read-only
+# GitHub for one organisation, package downloads, and one pinned host passed
+# through unopened. See docs/guides/egress.md.
+#
+#   boxectl test examples/egress-policies/coding-agent.tests.yaml
+#
+# Each credential URI, boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>,
+# names a Secret labelled boxe.dev/credential: "true" in a namespace an admin
+# granted to research (examples/model-agent/credential.yaml shows both;
+# docs/guides/credentials.md explains them).
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata:
+  name: coding-agent
+  namespace: research
+spec:
+  sandboxSelector:
+    matchLabels: {boxe.dev/profile: coding}
+  rules:
+  - https:
+      hosts: [api.anthropic.com]
+      routes:
+      - methods: [POST]
+        paths: [/v1/messages, /v1/messages/count_tokens]
+      effects:
+        replaceHeaders:
+        - header: x-api-key
+          credentialUri: boxe-secret://k8s.boxe.dev/research/anthropic/api-key
+  - https:
+      hosts: [api.github.com]
+      routes:
+      - methods: [GET, HEAD]
+        paths: [/repos/acme/*, /repos/acme/*/pulls, /repos/acme/*/contents/*]
+        caseInsensitive: true
+      effects:
+        replaceHeaders:
+        - header: Authorization
+          prefix: "Bearer "
+          credentialUri: boxe-secret://k8s.boxe.dev/research/github-readonly/token
+  - https:
+      hosts: [pypi.org, files.pythonhosted.org]
+      routes:
+      - methods: [GET, HEAD]
+  - tlsPassthrough:
+      hosts: [pinned.example.com]
+      ports: [443]

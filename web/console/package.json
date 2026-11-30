@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "description": "The boxectl console UI (ADR 0007). Built into internal/console/ui/dist.",
+  "description": "The boxectl console UI. Built into internal/console/ui/dist.",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit -p tsconfig.json",

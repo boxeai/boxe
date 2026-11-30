@@ -55,15 +55,15 @@ Usage:
   boxectl explain  -f <policies>... [-n <namespace>] [-l k=v,...] [--as-enforce] TLS <host>[:<port>]
   boxectl lint     -f <policies>... [--fail-on error|warning|info|never] [--list]
   boxectl version
-  boxectl sandbox  create|get|list|delete|shell|exec|templates ...  (boxectl sandbox help)
-  boxectl console  [--context <c>] [--address 127.0.0.1:0] [--no-browser]  a local web UI (ADR 0007)
+  boxectl sandbox  create|get|list|delete|shell|exec|classes ...  (boxectl sandbox help)
+  boxectl console  [--context <c>] [--address 127.0.0.1:0] [--no-browser]  a local web UI
 
 Only the sandbox and console commands use a cluster, through your own
 kubeconfig; the others never read one.
 
 -f names a file of YAML or JSON documents, a directory (searched recursively),
 or - for stdin, and may be repeated. -n is the namespace of manifests that
-name none (default "default"). Every command takes -o text|json.
+name none (default "default"). Every command but version takes -o text|json.
 
 Exit codes: 0 nothing wrong; 1 a test failed, a policy is invalid, or lint
 found something; 2 bad usage or unreadable input.
@@ -77,7 +77,7 @@ type Env struct {
 	// Sandbox runs "boxectl sandbox" with the arguments after it and returns
 	// its exit code (internal/sandboxcli). Only it may reach a cluster.
 	Sandbox func(args []string) int
-	// Console runs "boxectl console" (internal/console, ADR 0007). Like
+	// Console runs "boxectl console" (internal/console). Like
 	// Sandbox, it reaches a cluster on the user's own kubeconfig.
 	Console func(args []string) int
 }

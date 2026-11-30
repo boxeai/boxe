@@ -1,7 +1,8 @@
 // Package freshness is boxe-node's judgement of whether its view of the
-// API is fresh (D98, docs/decisions/P5.2-fail-open.md): from positive proof,
+// API is fresh (D98, docs/dev/architecture.md section 5, "Freshness"): from
+// positive proof,
 // never from error callbacks, which client-go does not make when a watch
-// dies with its connection (P5.2 finding 2; docs/findings/P5.11.md).
+// dies with its connection (P5.2 finding 2).
 //
 // Two signals:
 //

@@ -4,7 +4,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// The schema sentinel (docs/architecture.md section 5, decision D80): one
+// The schema sentinel (docs/dev/architecture.md section 7, decision D80): one
 // EgressPolicy that sets every field whose absence allows more, at every
 // schema path where it exists, to fixed values. An API server decoding
 // EgressPolicies under an older schema prunes those fields from the sentinel

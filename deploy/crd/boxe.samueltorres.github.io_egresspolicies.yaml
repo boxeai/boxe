@@ -109,7 +109,7 @@ spec:
                                   credentialUri:
                                     description: |-
                                       CredentialURI names the credential: boxe-secret://<provider>/<path>
-                                      (D90). The host picks the Credential Provider registered under that
+                                      . The host picks the Credential Provider registered under that
                                       name in the install, and that provider decides, by its own policy,
                                       whether the calling Sandbox may have it. For the bundled Kubernetes
                                       provider: boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>,
@@ -127,7 +127,7 @@ spec:
                                       and the gateway's own (x-request-id, boxe-*, x-envoy-*) are refused,
                                       and so are the SigV4 headers X-Amz-Date, X-Amz-Security-Token and
                                       X-Amz-Content-Sha256 (Authorization is allowed). boxe-sandbox-token
-                                      belongs to the sandboxToken effect (D52).
+                                      belongs to the sandboxToken effect.
                                     maxLength: 256
                                     minLength: 1
                                     pattern: ^[!#$%&'*+.^_|~0-9A-Za-z-]+$
@@ -154,7 +154,7 @@ spec:
                                   sandboxJwt:
                                     description: |-
                                       SandboxJWT puts a Sandbox Token naming the calling Sandbox in the
-                                      header (D94), for any upstream that trusts the boxe issuer.
+                                      header, for any upstream that trusts the boxe issuer.
                                     properties:
                                       audiences:
                                         description: |-
@@ -421,7 +421,7 @@ spec:
                                   credentialUri:
                                     description: |-
                                       CredentialURI names the credential: boxe-secret://<provider>/<path>
-                                      (D90). The host picks the Credential Provider registered under that
+                                      . The host picks the Credential Provider registered under that
                                       name in the install, and that provider decides, by its own policy,
                                       whether the calling Sandbox may have it. For the bundled Kubernetes
                                       provider: boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>,
@@ -439,7 +439,7 @@ spec:
                                       and the gateway's own (x-request-id, boxe-*, x-envoy-*) are refused,
                                       and so are the SigV4 headers X-Amz-Date, X-Amz-Security-Token and
                                       X-Amz-Content-Sha256 (Authorization is allowed). boxe-sandbox-token
-                                      belongs to the sandboxToken effect (D52).
+                                      belongs to the sandboxToken effect.
                                     maxLength: 256
                                     minLength: 1
                                     pattern: ^[!#$%&'*+.^_|~0-9A-Za-z-]+$
@@ -466,7 +466,7 @@ spec:
                                   sandboxJwt:
                                     description: |-
                                       SandboxJWT puts a Sandbox Token naming the calling Sandbox in the
-                                      header (D94), for any upstream that trusts the boxe issuer.
+                                      header, for any upstream that trusts the boxe issuer.
                                     properties:
                                       audiences:
                                         description: |-
@@ -811,7 +811,7 @@ spec:
             type: object
             x-kubernetes-preserve-unknown-fields: true
           status:
-            description: EgressPolicyStatus is written by the policy controller (P2.5).
+            description: EgressPolicyStatus is written by the policy controller.
             properties:
               conditions:
                 description: Conditions holds the Accepted condition.

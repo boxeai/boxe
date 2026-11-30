@@ -18,7 +18,7 @@ import (
 	"github.com/samueltorres/boxe/internal/sandboxcli"
 )
 
-// API is the console's HTTP API (docs/contracts/console-api.md).
+// API is the console's HTTP API (docs/dev/contracts/console-api.md).
 type API struct {
 	Clients *sandboxcli.Clients
 	Cache   *Cache

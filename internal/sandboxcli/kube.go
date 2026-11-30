@@ -82,7 +82,9 @@ func KubeClients(c Conn) (*Clients, error) {
 	}
 	// DECISION(P5.5): boxectl never impersonates. A kubeconfig that asks for
 	// impersonation is refused rather than followed, so the creator stamp
-	// and the audit log name the person running boxectl, as ADR 0005 says.
+	// and the audit log name the person running boxectl
+	// (docs/dev/design-decisions.md, "`boxectl` is the front door, on the
+	// user's own credentials").
 	if cfg.Impersonate.UserName != "" || cfg.Impersonate.UID != "" || len(cfg.Impersonate.Groups) > 0 || len(cfg.Impersonate.Extra) > 0 {
 		return nil, errors.New("kubeconfig: the context impersonates another user; boxectl sandbox acts only as you")
 	}

@@ -1,4 +1,4 @@
-// The dev mock: answers every endpoint of docs/contracts/console-api.md in
+// The dev mock: answers every endpoint of docs/dev/contracts/console-api.md in
 // the browser, so the UI can be built and checked without a cluster. Loaded
 // only when VITE_MOCK=1 (see main.tsx); a production build never contains it.
 // Its tiny decider exists only to give the mock plausible answers; the real

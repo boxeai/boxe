@@ -42,7 +42,7 @@ type Summary struct {
 	Creator string `json:"creator,omitempty"`
 
 	// Bound: a live pod in binding state Claimed for this claim
-	// (docs/contracts/sandbox-binding.md), so the Sandbox has an identity.
+	// (docs/dev/contracts/sandbox-binding.md), so the Sandbox has an identity.
 	Bound    bool   `json:"bound"`
 	State    string `json:"state"`
 	Sandbox  string `json:"sandbox,omitempty"`

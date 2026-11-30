@@ -1,9 +1,8 @@
 //go:build e2e
 
-// P4.G, the phase 4 gate: the lines of P4.G in docs/plan/phase-4-ingress.md
+// P4.G, the phase 4 gate: the lines of P4.G
 // that no other suite proves, on kind, from Kata Guests. The other lines are
-// proved by suites that run in the same `make gate` run (docs/findings/P4.G.md
-// maps each line to its test):
+// proved by suites that run in the same `make gate` run:
 //
 //   - Sandbox A calls Sandbox B and B sees A; B's rule removed: denied; A's
 //     egress rule removed: no resolution; the two-agent A2A exchange with
@@ -433,7 +432,7 @@ func g4Direct(t *testing.T, e *env, run string, guests []g4Guest, nodeIP map[str
 			return strings.HasPrefix(dlStr(r, "response"), "HTTP/1.1 403"), fmt.Sprint(r)
 		})
 	}
-	// P5.1's red run (docs/threat-matrix.md): BOXE_TM_DISABLE=nft takes the
+	// P5.1's red run (docs/security.md): BOXE_TM_DISABLE=nft takes the
 	// node confinement away on both nodes from here on; no-op otherwise.
 	tmDisableNFT(t, "boxe-worker", "boxe-worker2")
 

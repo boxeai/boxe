@@ -1,6 +1,6 @@
 // Package sandboxbinding maps a pod to its Sandbox, the Sandbox's identity,
 // the labels policies select on and whether it has an identity at all. It is
-// the whole of docs/contracts/sandbox-binding.md: a pure function of one Pod
+// the whole of docs/dev/contracts/sandbox-binding.md: a pure function of one Pod
 // and one Sandbox, shared by boxe-node, boxe-identity and boxe-egress so they
 // all compute the same result from the same objects.
 package sandboxbinding
@@ -59,7 +59,8 @@ const (
 
 // The agent-sandbox resources. They are named here and nowhere else in
 // boxe, so that agent-sandbox stays a backend reached only through this
-// package and the boxe Sandbox reconciler (ADR 0008, D100).
+// package and the boxe Sandbox reconciler (D100; docs/dev/design-decisions.md,
+// "boxe owns its resource API as CRDs").
 var (
 	SandboxGVR  = schema.GroupVersionResource{Group: SandboxGroup, Version: Version, Resource: "sandboxes"}
 	ClaimGVR    = schema.GroupVersionResource{Group: ExtensionsGroup, Version: Version, Resource: "sandboxclaims"}

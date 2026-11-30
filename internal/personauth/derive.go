@@ -1,7 +1,7 @@
 // Package personauth authenticates People at the Ingress Gateway (P4.5):
 // OIDC login for browsers (authorization code flow with PKCE, a sealed
 // session cookie per hostname) and bearer tokens for CLIs, against one
-// configured issuer (docs/contracts/ingress-gateway.md#people).
+// configured issuer (docs/dev/contracts/ingress-gateway.md#people).
 //
 // It derives from a verified token the ingresspolicy.Person the engine
 // decides on, including the Kubernetes username the API server would give

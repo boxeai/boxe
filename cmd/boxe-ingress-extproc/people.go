@@ -36,7 +36,7 @@ type people struct {
 
 func peopleFlags(fs *flag.FlagSet) *people {
 	return &people{
-		issuer:         fs.String("oidc-issuer", "", "the one OIDC issuer People authenticate with (D2), the API server's; empty: People not configured"),
+		issuer:         fs.String("oidc-issuer", "", "the one OIDC issuer People authenticate with, the API server's; empty: People not configured"),
 		clientID:       fs.String("oidc-client-id", "", "the gateway's OIDC client ID (browser login); an ID token's aud must contain it"),
 		secretFile:     fs.String("oidc-client-secret-file", "", "file holding the OIDC client secret (empty: a public client)"),
 		audiences:      fs.String("oidc-audiences", "", "comma-separated audiences a bearer token's aud must contain one of (default: the client ID)"),
@@ -44,7 +44,7 @@ func peopleFlags(fs *flag.FlagSet) *people {
 		usernameClaim:  fs.String("oidc-username-claim", "", "the claim the API server's username comes from (claimMappings.username.claim); required with --oidc-issuer"),
 		usernamePrefix: fs.String("oidc-username-prefix", "", "the API server's username prefix (claimMappings.username.prefix); must be given explicitly with --oidc-issuer, \"\" for none"),
 		groupsClaim:    fs.String("oidc-groups-claim", "", "the claim groups are read from (empty: none)"),
-		emailsVerified: fs.Bool("oidc-emails-verified", false, "the issuer never sends email_verified: count its emails as verified when the claim is absent (D6)"),
+		emailsVerified: fs.Bool("oidc-emails-verified", false, "the issuer never sends email_verified: count its emails as verified when the claim is absent"),
 		scopes:         fs.String("oidc-scopes", "openid,email,profile", "comma-separated scopes requested at login"),
 		loginHost:      fs.String("login-host", "", "the login host, https://<it>/callback the redirect URI registered at the issuer (default login.<ingress-domain>)"),
 		keyFile:        fs.String("session-key", "/var/run/boxe-ingress/session-key/key", "the 32-byte key sealing session cookies (Secret boxe-ingress-session-key)"),

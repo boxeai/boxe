@@ -1,11 +1,10 @@
 //go:build e2e
 
-// P3.G, the phase 3 gate: the lines of P3.G in docs/plan/phase-3-aws.md that
+// P3.G, the phase 3 gate: the lines of P3.G that
 // no other suite proves exactly as written, on kind, against Floci (the
 // phase 3 simulator, test/e2e/awsprovider/sim.yaml) serving the real AWS
 // hostnames with signature checks, S3 auth and IAM enforcement on. The
-// other lines are proved by suites in the same `make gate` run
-// (docs/findings/P3.G.md maps each line to its test):
+// other lines are proved by suites in the same `make gate` run:
 //
 //   - S3 put, get, list, a 24 MiB multipart upload (cap 1 MiB) and delete
 //     with virtual-hosted addressing; DynamoDB and STS GetCallerIdentity;

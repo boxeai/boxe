@@ -45,12 +45,11 @@ type section struct {
 }
 
 var sections = []section{
-	{"get-started", "Get started", 1, "What boxe is, and a Sandbox running on a local kind cluster."},
-	{"concepts", "Concepts", 2, "How boxe confines a Guest and polices everything it sends out."},
-	{"guides", "Guides", 3, "Task-oriented recipes for writing and checking policy."},
-	{"reference", "Reference", 4, "`boxectl`, the glossary, and the wire contracts between components."},
-	{"reference/contracts", "Contracts", 10, ""},
-	{"decisions", "Decisions", 5, "Architecture decision records: choices that look odd without their reason."},
+	{"get-started", "Get started", 1, "What boxe is, a Sandbox on a local kind cluster, and installing boxe."},
+	{"guides", "Guides", 2, "Task-oriented guides: Sandboxes, egress, credentials, ingress and operations."},
+	{"reference", "Reference", 3, "The API, `boxectl`, install settings, decision events, security and the glossary."},
+	{"develop", "Develop", 4, "For contributors: the environment, the internals, design decisions and the roadmap."},
+	{"develop/contracts", "Contracts", 10, ""},
 }
 
 // source maps repository Markdown onto the site. Glob is relative to the
@@ -66,27 +65,24 @@ type source struct {
 }
 
 var sources = []source{
-	{Glob: "docs/get-started/*.md", Section: "get-started"},
-	{Glob: "docs/concepts/*.md", Section: "concepts"},
-	{
-		Glob: "docs/architecture.md", Section: "concepts", Slug: "architecture", Weight: 50,
-		Description: "The source of truth for what boxe does and why: components, identity, confinement, egress, credentials, ingress and the threat model.",
-	},
+	{Glob: "docs/overview.md", Section: "get-started", Slug: "overview", Weight: 1},
+	{Glob: "docs/quickstart.md", Section: "get-started", Slug: "quickstart", Weight: 2},
+	{Glob: "docs/install.md", Section: "get-started", Slug: "install", Weight: 3},
 	{Glob: "docs/guides/*.md", Section: "guides"},
-	{Glob: "docs/boxectl.md", Section: "reference", Slug: "boxectl", Weight: 1},
+	{Glob: "docs/reference/*.md", Section: "reference"},
+	{Glob: "docs/security.md", Section: "reference", Slug: "security", Weight: 90},
 	{
-		Glob: "GLOSSARY.md", Section: "reference", Slug: "glossary", Weight: 2,
+		Glob: "GLOSSARY.md", Section: "reference", Slug: "glossary", Weight: 99,
 		Description: "The project's vocabulary. Terms in capitals across these docs are defined here.",
 	},
-	{Glob: "docs/contracts/*.md", Section: "reference/contracts"},
-	{Glob: "docs/adr/*.md", Section: "decisions"},
+	{Glob: "docs/dev/*.md", Section: "develop"},
+	{Glob: "docs/dev/contracts/*.md", Section: "develop/contracts"},
 }
 
-// notOnSite lists docs/ directories for contributors only: the plan, its
-// findings and its rulings. Any other Markdown under docs/ must be published
-// by a source or set "docsite: false", so a new doc is never silently left
-// off the site.
-var notOnSite = []string{"docs/plan", "docs/findings", "docs/decisions", "docs/assets"}
+// notOnSite lists docs/ paths that are not pages: the logo files. Any other
+// Markdown under docs/ must be published by a source or set "docsite: false",
+// so a new doc is never silently left off the site.
+var notOnSite = []string{"docs/assets"}
 
 var (
 	frontMatterRE = regexp.MustCompile(`\A---\n((?s:.*?)\n)?---\n+`)

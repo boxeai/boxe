@@ -1,4 +1,4 @@
-# A Sandbox from the sample template (examples/sandbox-base), claimed through
+# A Sandbox from the sample template (examples/sandbox-template), claimed through
 # a warm pool. The template itself is applied into the namespace by the test.
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxWarmPool

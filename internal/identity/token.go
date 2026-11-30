@@ -43,7 +43,7 @@ func (s *Server) EnableTokens(issuer string, keys TokenKeySource) error {
 	return nil
 }
 
-// MintSandboxToken runs the checks of docs/contracts/sandbox-token.md in
+// MintSandboxToken runs the checks of docs/dev/contracts/sandbox-token.md in
 // order and signs on success.
 func (s *Server) MintSandboxToken(ctx context.Context, req *identityv1.MintSandboxTokenRequest) (*identityv1.MintSandboxTokenResponse, error) {
 	resp, caller, r := s.mintToken(ctx, req)

@@ -11,14 +11,14 @@ One microVM with one identity, living from creation to deletion. The object is t
 _Avoid_: Actor, worker, agent, session, box (except as the kubectl short name)
 
 **SandboxClass**:
-What a Sandbox is made from: a cluster-scoped, admin-only, typed object (`sandboxclasses.boxe.samueltorres.github.io`, shortName `boxclass`) that fixes the RuntimeClass, the default and allowed images, the size and its maximum, the security level, the labels, the ports, the env, a disk, a readiness command and placement. It holds no pod template. A namespace may make Sandboxes of a class only where RBAC grants the verb `use` on it there (D112, D113).
+What a Sandbox is made from: a cluster-scoped, admin-only, typed object (`sandboxclasses.boxe.samueltorres.github.io`, shortName `boxclass`) that fixes the RuntimeClass, the default and allowed images, the size and its maximum, the security level, the labels, the env, a disk, a readiness command and placement. It holds no pod template. A namespace may make Sandboxes of a class only where RBAC grants the verb `use` on it there.
 _Avoid_: Template (for this), profile, flavour
 
 **Security level**:
-What a class lets agent code do to its own Guest, never to the node: `NonRoot` (UID 1000, no capabilities; the default), `Root` (UID 0, the runtime's default capabilities plus the class's additions) or `Privileged` (`privileged: true` inside the VM, which needs the Kata runtime's `privileged_without_host_devices`). Chosen by the class, never by the Sandbox (D123).
+What a class lets agent code do to its own Guest, never to the node: `NonRoot` (UID 1000, no capabilities; the default), `Root` (UID 0, the runtime's default capabilities plus the class's additions) or `Privileged` (`privileged: true` inside the VM, which needs the Kata runtime's `privileged_without_host_devices`). Chosen by the class, never by the Sandbox.
 
 **Class labels**:
-The `boxe.dev/` labels a class gives every pod it makes, which policies select on: `boxe.dev/class: <class name>`, set by boxe, plus the class's own `labels` for grouping several classes under one policy. Only `boxe-controller` may set `boxe.dev/class` (D117).
+The `boxe.dev/` labels a class gives every pod it makes, which policies select on: `boxe.dev/class: <class name>`, set by boxe, plus the class's own `labels` for grouping several classes under one policy. Only `boxe-controller` may set `boxe.dev/class`.
 
 **Template**:
 agent-sandbox's `SandboxTemplate`, the backend object holding a Sandbox's pod. For a boxe Sandbox, `boxe-controller` renders one per Sandbox from its class (`boxe-<Sandbox UID>`); a hand-written one, with a warm pool and a direct claim, is the admins' escape hatch.
@@ -48,7 +48,7 @@ _Avoid_: Proxy, PEP, router
 A Team-owned set of allow rules for a Sandbox's outbound traffic. Anything unmatched is denied; a Sandbox with no Egress Policy has no egress at all, including DNS.
 
 **Schema sentinel**:
-The one EgressPolicy the install creates (`boxe-system/boxe-schema-sentinel`) that sets every field whose absence allows more. It is never an Egress Policy; the Egress Gateway trusts an EgressPolicy LIST only while the sentinel in it is intact (D80). The IngressPolicy of the same name sets every IngressPolicy field, and the Ingress Gateway trusts an IngressPolicy LIST likewise (P5.6, P5.7).
+The one EgressPolicy the install creates (`boxe-system/boxe-schema-sentinel`) that sets every field whose absence allows more. It is never an Egress Policy; the Egress Gateway trusts an EgressPolicy LIST only while the sentinel in it is intact. The IngressPolicy of the same name sets every IngressPolicy field, and the Ingress Gateway trusts an IngressPolicy LIST likewise.
 
 **Verdict**:
 What an Egress Policy says about a destination: Inspect (TLS terminated, requests matched and credentials injected), Passthrough (opaque TLS allowed by server name, no injection), or Deny.
@@ -58,14 +58,14 @@ A worthless credential value the Guest sends where a real one belongs, which the
 _Avoid_: Phantom credential, dummy key
 
 **Credential Provider**:
-A service that turns a credential URI (`boxe-secret://<provider>/<path>`) plus a Sandbox identity into a real credential for the Egress Gateway, registered with the install under the URI's host. It decides by its own default-deny policy whether the Sandbox may have the credential; for Kubernetes Secrets, a Credential Grant and the Secret's opt-in label. Registered in `boxe-install` today; by a cluster-scoped `CredentialProvider` object from P8.3 (ADR 0008).
+A service that turns a credential URI (`boxe-secret://<provider>/<path>`) plus a Sandbox identity into a real credential for the Egress Gateway, registered with the install under the URI's host. It decides by its own default-deny policy whether the Sandbox may have the credential; for Kubernetes Secrets, a Credential Grant and the Secret's opt-in label. Registered in the `credentialProviders` key of ConfigMap `boxe-system/boxe-install`.
 
 **Credential URI**:
 How an Egress Policy names a credential: `boxe-secret://<provider>/<path>`. The host picks the registered Credential Provider, which alone interprets the path.
 _Avoid_: Secret reference, secretRef
 
 **Credential Grant**:
-An admin's grant letting the Sandboxes of one Team read the labelled Secrets of named Teams through the `k8s` Credential Provider. Nothing is granted by default, not even a Team's own namespace. Today a key of ConfigMap `boxe-system/boxe-credprovider-k8s-grants` (D91).
+An admin's grant letting the Sandboxes of one Team read the labelled Secrets of named Teams through the `k8s` Credential Provider. Nothing is granted by default, not even a Team's own namespace. A key of ConfigMap `boxe-system/boxe-credprovider-k8s-grants`.
 _Avoid_: Binding, permission
 
 ### Ingress

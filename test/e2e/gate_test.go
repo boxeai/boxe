@@ -1,7 +1,6 @@
 //go:build e2e
 
-// P1.G, the phase 1 gate: every "Done when" line of P1.G in
-// docs/plan/phase-1-host-egress.md on the real path (Kata Guest, boxe-node's
+// P1.G, the phase 1 gate: every "Done when" line of P1.G on the real path (Kata Guest, boxe-node's
 // nftables, Tunnel and DNS relay, the real boxe-egress, internet hosts), in
 // one run:
 //
@@ -327,7 +326,7 @@ func TestGate(t *testing.T) {
 		})
 	}
 	td := filepath.Join(root, "test", "e2e", "testdata")
-	e.mustKubectl("-n", gateNS, "apply", "-f", filepath.Join(root, "examples", "sandbox-base", "sandbox-template.yaml"))
+	e.mustKubectl("-n", gateNS, "apply", "-f", filepath.Join(root, "examples", "sandbox-template", "sandbox-template.yaml"))
 	// The cluster's rule for test Sandboxes: tolerate the startup taint too.
 	e.mustKubectl("-n", gateNS, "patch", "sandboxtemplate", "sandbox-base", "--type=json", "-p",
 		`[{"op":"add","path":"/spec/podTemplate/spec/tolerations/-","value":{"key":"boxe.dev/not-enforcing","operator":"Exists","effect":"NoSchedule"}}]`)

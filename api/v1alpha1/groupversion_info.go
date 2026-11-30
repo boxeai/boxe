@@ -1,7 +1,7 @@
 // Package v1alpha1 is boxe's v1alpha1 API: the EgressPolicy a Team writes to
 // allow its Sandboxes' outbound traffic.
 //
-// The group name is provisional (docs/architecture.md section 5).
+// The group name is provisional (docs/dev/roadmap.md, open questions).
 //
 // +kubebuilder:object:generate=true
 // +groupName=boxe.samueltorres.github.io

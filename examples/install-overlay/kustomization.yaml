@@ -1,9 +1,9 @@
 # An example overlay of deploy/ for a cluster that is not the local kind
-# cluster (docs/install.md#images-and-placement). Copy this directory next to
-# your own configuration, point the resource at a checkout of boxe's deploy/
+# cluster (docs/install.md). Copy this directory next to your own
+# configuration, point the resource at a checkout of boxe's deploy/
 # directory, and change the values marked below. Render it with
-# `kubectl kustomize <dir>` and apply it with `kubectl apply -k <dir>` as
-# step 3 of the install, in place of deploy/ itself.
+# `kubectl kustomize <dir>` and apply it with `kubectl apply -k <dir>` in
+# place of deploy/ itself.
 #
 # It changes three things the kind manifests fix:
 #   - images: from a registry instead of the locally loaded boxe/<name>:dev;

@@ -1,5 +1,4 @@
-// Package sandboxcli implements boxectl sandbox (ADR 0005, P5.5; ADR 0008,
-// P8.1): creating, inspecting, entering and deleting Sandboxes on the user's
+// Package sandboxcli implements boxectl sandbox (P5.5, P8.1): creating, inspecting, entering and deleting Sandboxes on the user's
 // own kubeconfig.
 //
 // create writes a boxe Sandbox (sandboxes.boxe.samueltorres.github.io), as
@@ -57,7 +56,7 @@ const (
 const Usage = `boxectl sandbox creates and inspects Sandboxes on your own kubeconfig.
 
 Usage:
-  boxectl sandbox create    <name> --class <class> [--image <ref>] [--env NAME=VALUE]... [--cpu <q>] [--memory <q>]
+  boxectl sandbox create    <name> --class <class> [--image <ref>] [--env NAME=VALUE]... [--cpu <q>] [--memory <q>] [--port <n>]...
                             [--entrypoint <cmd>] [-n <namespace>] [--no-wait] [--timeout <duration>] [-- args...]
   boxectl sandbox get       <name> [-n <namespace>]
   boxectl sandbox list      [-n <namespace>]
@@ -80,8 +79,8 @@ classes lists the classes you may use in the namespace (RBAC verb use) and
 the policies each would get. get, list, delete, shell and exec also take the
 name of a SandboxClaim written directly.
 
-A Sandbox's labels, ports, security level and policies come from its class;
-no flag sets them. --image, --env, --cpu and --memory must stay inside the
+A Sandbox's labels, security level and policies come from its class; no
+flag sets them. --port declares a TCP port the Sandbox serves (repeatable). --image, --env, --cpu and --memory must stay inside the
 class's bounds, and the arguments after -- replace the image's CMD.
 
 Exit codes: 0 done; 1 the command failed (not found, refused, timed out),

@@ -1,8 +1,8 @@
 // Package identity is boxe-identity's MintSandboxCertificate, to
-// docs/contracts/identity-service.md: it checks that the caller is boxe-node
+// docs/dev/contracts/identity-service.md: it checks that the caller is boxe-node
 // on the node the Sandbox's pod runs on, that the pod UID matches the live pod
 // and that the Sandbox has an identity, then issues a Sandbox Certificate
-// (docs/contracts/sandbox-certificate.md) from the Sandbox CA, taking only the
+// (docs/dev/contracts/sandbox-certificate.md) from the Sandbox CA, taking only the
 // public key from the request.
 package identity
 

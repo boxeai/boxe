@@ -1,5 +1,5 @@
 // Package sandboxreconcile is boxe-controller's Sandbox reconciler (P8.1,
-// P8.4, ADR 0008, D100, D105, D120): it renders each boxe Sandbox's
+// P8.4, D100, D105, D120): it renders each boxe Sandbox's
 // SandboxClass into an agent-sandbox SandboxTemplate and an empty
 // SandboxWarmPool, both named boxe-<Sandbox UID> and owned by the Sandbox,
 // then creates a SandboxClaim of the Sandbox's name naming that pool, and
@@ -68,7 +68,7 @@ import (
 // ClassGVR is the SandboxClass (P8.4).
 var ClassGVR = v1alpha1.GroupVersion.WithResource("sandboxclasses")
 
-// AnnotationCreator is the creator stamp (docs/contracts/creator-stamp.md).
+// AnnotationCreator is the creator stamp (docs/dev/contracts/creator-stamp.md).
 const AnnotationCreator = "boxe.dev/creator"
 
 // FieldManager is boxe-controller's field manager on claims and status.

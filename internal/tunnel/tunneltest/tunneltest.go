@@ -1,7 +1,7 @@
 // Package tunneltest has test doubles for the Tunnel's two peers: an
 // identity service that issues Sandbox Certificates to the profile from a
 // test CA, and an egress gateway that accepts the Tunnel's CONNECTs the way
-// docs/contracts/tunnel-to-gateway.md describes (verifying the Sandbox
+// docs/dev/contracts/tunnel-to-gateway.md describes (verifying the Sandbox
 // Certificate with sandboxcert.Verify) and records what it received. The
 // gateway also runs on the cluster for the e2e suite
 // (test/e2e/tunnel/gateway).

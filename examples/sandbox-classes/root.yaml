@@ -1,0 +1,26 @@
+# SandboxClass python-locked: security level Root with one added
+# capability, and locked-down images.
+#
+#   - image.allowed lists one registry prefix: a Sandbox runs the default
+#     image or one under ghcr.io/acme/, nothing else (ImageNotAllowed).
+#     Leave allowed out to run the default image only.
+#   - resources.max is left out: a Sandbox may ask for the default size or
+#     less, never more.
+#   - Root runs as UID 0 inside the Guest with the runtime's default
+#     capabilities, plus SYS_PTRACE for debuggers.
+#
+#   kubectl apply -f examples/sandbox-classes/root.yaml
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: python-locked}
+spec:
+  runtimeClassName: kata-qemu
+  image:
+    default: python:3.13-alpine
+    allowed: [ghcr.io/acme/]
+  resources:
+    default: {cpu: 500m, memory: 512Mi}
+  security:
+    level: Root
+    addCapabilities: [SYS_PTRACE]
+  readyCommand: [python3, -c, "import sys"]

@@ -148,8 +148,9 @@ func canariesChecked(t *testing.T, s *policyschema.Schema, nodes []string) {
 }
 
 // TestOtherCRDsPrune: D82 covers the two policy kinds only. Sandbox and
-// SandboxClass are shaped so that a pruned field allows less (ADR 0008), and
-// keep refusing unknown fields at the API server.
+// SandboxClass are shaped so that a pruned field allows less
+// (docs/dev/architecture.md section 7), and keep refusing unknown fields at
+// the API server.
 func TestOtherCRDsPrune(t *testing.T) {
 	for _, f := range []string{
 		"../../deploy/crd/boxe.samueltorres.github.io_sandboxes.yaml",

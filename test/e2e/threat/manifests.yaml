@@ -19,7 +19,7 @@
 #
 # The EgressPolicy, and with it every credential setting of the suite, is
 # in policy.yaml (one file to convert when the credential API changes,
-# ADR 0006 / P5.9).
+# P5.9).
 apiVersion: agents.x-k8s.io/v1beta1
 kind: Sandbox
 metadata: {name: tm-a, namespace: boxe-e2e-threat}

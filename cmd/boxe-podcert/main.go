@@ -1,6 +1,6 @@
 // Command boxe-podcert is the PodCertificate signer for component identity
 // (signer boxe.dev/component-identity), to the profile in
-// docs/contracts/component-certificate.md. It issues pods a certificate
+// docs/dev/contracts/component-certificate.md. It issues pods a certificate
 // carrying spiffe://<trust-domain>/ns/<ns>/sa/<service-account> and the
 // component pod identity extension, refuses pods owned by a Sandbox, and
 // publishes its CA roots as a ClusterTrustBundle.

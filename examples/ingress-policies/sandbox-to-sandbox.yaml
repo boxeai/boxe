@@ -1,0 +1,26 @@
+# One Sandbox calling another: the target's half. Sandboxes labelled
+# boxe.dev/profile: reviewer (a label their class sets) admit on port 8080,
+# which each target Sandbox declares in spec.ports, calling Sandboxes of
+# this namespace labelled boxe.dev/profile: reviewer-client, and the person
+# who created the target. Everyone else gets 403. The caller's half
+# is examples/egress-policies/sandbox-to-sandbox.yaml. See
+# docs/guides/ingress.md.
+#
+# boxectl checks EgressPolicies only. Check this one against the cluster:
+#
+#   kubectl apply --dry-run=server -f examples/ingress-policies/sandbox-to-sandbox.yaml
+#   kubectl apply -f examples/ingress-policies/sandbox-to-sandbox.yaml
+#   kubectl -n research get ingresspolicy reviewer   # ACCEPTED must be True
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: IngressPolicy
+metadata:
+  name: reviewer
+  namespace: research
+spec:
+  sandboxSelector:
+    matchLabels: {boxe.dev/profile: reviewer}
+  rules:
+  - ports: [8080]
+    from:
+    - sandboxes: {matchLabels: {boxe.dev/profile: reviewer-client}}
+    - creator: {}

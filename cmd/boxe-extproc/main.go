@@ -1,5 +1,5 @@
 // Command boxe-extproc is the Egress Gateway's decision service, a sidecar of
-// Envoy in each boxe-egress pod (docs/contracts/tunnel-to-gateway.md). On one
+// Envoy in each boxe-egress pod (docs/dev/contracts/tunnel-to-gateway.md). On one
 // gRPC server, mTLS with the component certificate and the peer required to
 // be boxe-egress itself, it serves:
 //
@@ -28,7 +28,7 @@
 // pod's emptyDir) and emits the connection-stage decision events Envoy
 // decides alone, and serves Prometheus metrics derived from every decision.
 //
-// Decision events go to stdout as JSON lines (docs/contracts/decision-event.md);
+// Decision events go to stdout as JSON lines (docs/dev/contracts/decision-event.md);
 // other logs go to stderr.
 //
 // The xDS server is in this binary, not its own, because the CONNECT leg
@@ -126,8 +126,8 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	ingressAudience := fs.String("ingress-audience", policy.DefaultIngressAudience, "the only audience a sandboxToken rule may name (boxe-ingress's --token-audience)")
 	identityAddr := fs.String("identity-addr", "boxe-identity."+ns+".svc:9443", "address of boxe-identity, which mints the Sandbox Tokens of sandboxToken rules (empty: none, and every such request is refused with 503)")
 	tokenTimeout := fs.Duration("token-timeout", egress.CredentialTimeout, "deadline of one MintSandboxToken call; at most the inner ext_proc's message_timeout less "+egress.CredentialMargin.String())
-	newHostRate := fs.Float64("ingress-new-host-rate", egress.DefaultIngressNewHostRate, "new ingress hostnames per second each Sandbox may open on this replica (D67)")
-	newHostBurst := fs.Int("ingress-new-host-burst", egress.DefaultIngressNewHostBurst, "new ingress hostnames a Sandbox may open at once on this replica (D67)")
+	newHostRate := fs.Float64("ingress-new-host-rate", egress.DefaultIngressNewHostRate, "new ingress hostnames per second each Sandbox may open on this replica")
+	newHostBurst := fs.Int("ingress-new-host-burst", egress.DefaultIngressNewHostBurst, "new ingress hostnames a Sandbox may open at once on this replica")
 	_ = fs.Parse(args)
 	install := policy.Install{IngressDomain: *ingressDomain, IngressAudience: *ingressAudience}
 	if err := install.Validate(); err != nil {

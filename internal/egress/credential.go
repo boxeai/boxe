@@ -51,7 +51,7 @@ const MaxRequestHeaderBytes = 60 * 1024
 // ID, into a credential: at the provider the URI's host names in the
 // install's registry (D90). Fetch is FetchSecret, FetchAWS
 // FetchAWSCredentials. A refusal is a gRPC status as
-// docs/contracts/credential-provider.md describes, read with
+// docs/dev/contracts/credential-provider.md describes, read with
 // credprovider.HTTPStatus and credprovider.Reason, or one of the gateway's
 // own routing refusals (errProviderUnknown, errProviderRPC). A secret is
 // never cached (D12): each injected request is one call, so a rotated,

@@ -156,17 +156,17 @@ func explain(l *loaded, sb sandbox, req request, asEnforce bool) explanation {
 	note := func(format string, args ...any) { ex.Notes = append(ex.Notes, fmt.Sprintf(format, args...)) }
 
 	if !req.Conn && strings.Contains(req.Path, "?") {
-		note("query ignored for matching: routes match the method and path only (P2.2), so requests that differ only in the query are decided alike (D58)")
+		note("query ignored for matching: routes match the method and path only, so requests that differ only in the query are decided alike")
 	}
 	if !req.Conn && !policy.SupportedMethod(req.Method) {
-		note("method %q not supported by routes: no route can name it, so only a rule with routes omitted allows it (D17)", req.Method)
+		note("method %q not supported by routes: no route can name it, so only a rule with routes omitted allows it", req.Method)
 	}
 	if !req.Conn && (strings.EqualFold(req.Method, "TRACE") || strings.EqualFold(req.Method, "CONNECT")) {
-		note("%s is never allowed on a host whose rules carry a credential, even with routes omitted (D59)", strings.ToUpper(req.Method))
+		note("%s is never allowed on a host whose rules carry a credential, even with routes omitted", strings.ToUpper(req.Method))
 	}
 	if d.Rule != nil {
 		ex.RuleRef = d.Rule.String()
-		note("host pattern %s decided: it is the most specific pattern naming %s on %s port %d (D19)", d.Rule.Host, req.Input.Host, req.Input.Leg, req.Input.Port)
+		note("host pattern %s decided: it is the most specific pattern naming %s on %s port %d", d.Rule.Host, req.Input.Host, req.Input.Leg, req.Input.Port)
 		for _, s := range p.Slots() {
 			if s.Leg != req.Input.Leg || s.Port != req.Input.Port || s.Pattern.String() == d.Rule.Host || !s.Pattern.Matches(req.Input.Host) {
 				continue
@@ -174,7 +174,7 @@ func explain(l *loaded, sb sandbox, req request, asEnforce bool) explanation {
 			if s.Audit && !d.Audit {
 				continue // reported below, as shadowed
 			}
-			note("%s also matches %s but adds nothing here: the more specific %s decides (D19)", s.Rule, req.Input.Host, d.Rule.Host)
+			note("%s also matches %s but adds nothing here: the more specific %s decides", s.Rule, req.Input.Host, d.Rule.Host)
 		}
 		if !d.Audit {
 			for _, s := range p.ShadowedAudit() {
@@ -186,15 +186,15 @@ func explain(l *loaded, sb sandbox, req request, asEnforce bool) explanation {
 					by = "rejected rule"
 				}
 				if s.Only != "" {
-					note("Audit rule %s is shadowed here: %s %s names the more specific %s and decides it in either mode (D41)", s.Rule, by, s.By, s.Only)
+					note("Audit rule %s is shadowed here: %s %s names the more specific %s and decides it in either mode", s.Rule, by, s.By, s.Only)
 					continue
 				}
-				note("Audit rule %s is shadowed here: %s %s decided instead; switching its policy to Enforce can change this decision (D41)", s.Rule, by, s.By)
+				note("Audit rule %s is shadowed here: %s %s decided instead; switching its policy to Enforce can change this decision", s.Rule, by, s.By)
 			}
 		}
 	}
 	if d.WouldDeny {
-		note("allowed only because the deciding rules are in Audit: Enforce would deny it with %s; no credential is injected on a would-deny request (D43)", d.Reason)
+		note("allowed only because the deciding rules are in Audit: Enforce would deny it with %s; no credential is injected on a would-deny request", d.Reason)
 	}
 	if req.Conn && d.Verdict == policy.Inspect {
 		note("the connection is Inspected: each request in it is decided by its rules' routes; explain an HTTP request to see one")

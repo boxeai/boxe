@@ -12,7 +12,7 @@ import (
 	"github.com/samueltorres/boxe/internal/policy"
 )
 
-// The CRD skew guard (docs/architecture.md section 5, decision D25). An API server holding
+// The CRD skew guard (docs/dev/architecture.md section 7, decision D25). An API server holding
 // an older EgressPolicy CRD prunes fields it does not know, and a pruned
 // field whose absence allows more (routes, paths) silently widens a policy.
 // The gateway cannot see what was pruned, so it reads the CRD itself and

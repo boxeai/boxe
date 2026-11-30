@@ -220,7 +220,7 @@ type Route struct {
 }
 
 // Effects are what the gateway does to a request a rule allows, with a
-// credential the Guest never sees. Exactly one kind is set (D92): a rule
+// credential the Guest never sees. Exactly one kind is set: a rule
 // replaces headers, or re-signs AWS SigV4, or attaches a Sandbox Token for
 // another Sandbox; never two of them, since re-signing covers the headers a
 // replacement writes, and a sandboxToken request goes to another Sandbox,
@@ -230,8 +230,8 @@ type Route struct {
 //
 // Every rule naming the same host pattern and port on a leg, across every
 // policy selecting a Sandbox, must give the same effects, or all none:
-// otherwise every policy involved is rejected and keeps denying its hosts
-// (ADR 0004). The order of replaceHeaders entries does not matter.
+// otherwise every policy involved is rejected and keeps denying its hosts.
+// The order of replaceHeaders entries does not matter.
 // +kubebuilder:validation:ExactlyOneOf=replaceHeaders;resignAwsSigV4;sandboxToken
 type Effects struct {
 	// ReplaceHeaders replaces each named header, on requests that carry it,
@@ -269,7 +269,7 @@ type ReplaceHeader struct {
 	// and the gateway's own (x-request-id, boxe-*, x-envoy-*) are refused,
 	// and so are the SigV4 headers X-Amz-Date, X-Amz-Security-Token and
 	// X-Amz-Content-Sha256 (Authorization is allowed). boxe-sandbox-token
-	// belongs to the sandboxToken effect (D52).
+	// belongs to the sandboxToken effect.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=256
@@ -283,7 +283,7 @@ type ReplaceHeader struct {
 	// +kubebuilder:validation:Pattern=`^([!-~][ -~]*)?$`
 	Prefix string `json:"prefix,omitempty"`
 	// CredentialURI names the credential: boxe-secret://<provider>/<path>
-	// (D90). The host picks the Credential Provider registered under that
+	//. The host picks the Credential Provider registered under that
 	// name in the install, and that provider decides, by its own policy,
 	// whether the calling Sandbox may have it. For the bundled Kubernetes
 	// provider: boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>,
@@ -295,7 +295,7 @@ type ReplaceHeader struct {
 	// +kubebuilder:validation:Pattern=`^boxe-secret://[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(/([.]*[A-Za-z0-9_~!$&'()*+,;=:@-][A-Za-z0-9._~!$&'()*+,;=:@-]*|[.][.][.]+)){2,}$`
 	CredentialURI string `json:"credentialUri,omitempty"`
 	// SandboxJWT puts a Sandbox Token naming the calling Sandbox in the
-	// header (D94), for any upstream that trusts the boxe issuer.
+	// header, for any upstream that trusts the boxe issuer.
 	// +optional
 	SandboxJWT *SandboxJWT `json:"sandboxJwt,omitempty"`
 }
@@ -349,7 +349,7 @@ type SandboxTokenEffect struct {
 }
 
 // ResignAWSSigV4 re-signs requests with AWS credentials the CredentialURI
-// names (D93): boxe-secret://aws.boxe.dev/role/<role ARN> for an IAM role
+// names: boxe-secret://aws.boxe.dev/role/<role ARN> for an IAM role
 // the Sandbox assumes with its Sandbox Token, or
 // boxe-secret://k8s.boxe.dev/<namespace>/<secret> for fixed keys in a
 // Secret (AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, for S3-compatible
@@ -416,7 +416,7 @@ type HostPattern string
 // +kubebuilder:validation:Maximum=65535
 type Port int32
 
-// EgressPolicyStatus is written by the policy controller (P2.5).
+// EgressPolicyStatus is written by the policy controller.
 type EgressPolicyStatus struct {
 	// ObservedGeneration is the generation the conditions describe.
 	// +optional

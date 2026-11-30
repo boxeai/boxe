@@ -463,7 +463,7 @@ func eventReplaceHeaders(c *policy.Credential) *EventCredential {
 }
 
 // replaceHeaders applies a replaceHeaders effect to an allowed request (D92,
-// docs/architecture.md section 6). In order, each step before the next:
+// docs/dev/architecture.md section 8). In order, each step before the next:
 //
 //  1. every entry whose header the request carries more than once refuses
 //     the request (HEADER_REPEATED, D54), before any fetch;
@@ -684,7 +684,8 @@ func refuse(status int, reason Reason) *extprocv3.ProcessingResponse {
 	}}
 }
 
-// DECISION(P4.6): the D67 refusal is 429, not 503 (docs/decisions/P4.6.md f).
+// DECISION(P4.6): the D67 refusal is 429, not 503 (docs/dev/architecture.md
+// section 8, "Sandbox Tokens as credentials").
 // retryAfter is the Retry-After of an ingress_rate_limited refusal, the
 // default limit's refill interval.
 const retryAfter = "10"

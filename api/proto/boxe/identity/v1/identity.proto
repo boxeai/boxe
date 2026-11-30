@@ -2,15 +2,15 @@
 // and Sandbox Tokens for the Egress Gateway and the aws Credential Provider.
 //
 // The wire contracts, including every check and every failure, are
-// docs/contracts/identity-service.md (MintSandboxCertificate) and
-// docs/contracts/sandbox-token.md (MintSandboxToken, the token and its
+// docs/dev/contracts/identity-service.md (MintSandboxCertificate) and
+// docs/dev/contracts/sandbox-token.md (MintSandboxToken, the token and its
 // issuer). The certificate is specified in
-// docs/contracts/sandbox-certificate.md. Keep them in step.
+// docs/dev/contracts/sandbox-certificate.md. Keep them in step.
 //
 // Server: boxe-identity (P1.5, P3.1). Clients: boxe-node (P1.7) for
 // certificates; boxe-egress and boxe-credprovider-aws (P3.3) for tokens.
 // Transport: gRPC over mTLS with component certificates
-// (docs/contracts/component-certificate.md); each RPC admits only its own
+// (docs/dev/contracts/component-certificate.md); each RPC admits only its own
 // callers' SPIFFE IDs.
 syntax = "proto3";
 
@@ -129,7 +129,7 @@ message MintSandboxCertificateResponse {
 }
 
 // SandboxIdentity is the identity one Sandbox Certificate names. Field
-// meanings are those of docs/contracts/sandbox-binding.md.
+// meanings are those of docs/dev/contracts/sandbox-binding.md.
 message SandboxIdentity {
   // spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim_name> for a claimed
   // Sandbox, spiffe://<trust-domain>/ns/<namespace>/direct/<sandbox_name> for
@@ -155,8 +155,8 @@ message SandboxIdentity {
 
 // FailureReason names every way MintSandboxCertificate and MintSandboxToken
 // can refuse. The value name (for example "POD_UID_MISMATCH") is the
-// google.rpc.ErrorInfo reason. docs/contracts/identity-service.md and
-// docs/contracts/sandbox-token.md give the gRPC code that goes with each, and
+// google.rpc.ErrorInfo reason. docs/dev/contracts/identity-service.md and
+// docs/dev/contracts/sandbox-token.md give the gRPC code that goes with each, and
 // which RPC uses which.
 enum FailureReason {
   FAILURE_REASON_UNSPECIFIED = 0;
@@ -194,7 +194,7 @@ enum FailureReason {
   // FAILED_PRECONDITION: the Sandbox is an unclaimed warm-pool Sandbox.
   SANDBOX_NOT_CLAIMED = 10;
   // FAILED_PRECONDITION: the Sandbox's owners, labels and annotations do not
-  // form one of the states in docs/contracts/sandbox-binding.md.
+  // form one of the states in docs/dev/contracts/sandbox-binding.md.
   BINDING_AMBIGUOUS = 11;
   // FAILED_PRECONDITION: the pod is terminating or has finished.
   POD_NOT_ACTIVE = 12;

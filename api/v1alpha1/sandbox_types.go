@@ -5,21 +5,20 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// Sandbox is a boxe Sandbox (ADR 0008, D100): one microVM with one
-// identity, made from a SandboxClass an admin wrote (D112). boxe-controller
+// Sandbox is a boxe Sandbox: one microVM with one identity, made from a
+// SandboxClass an admin wrote. boxe-controller
 // renders the class and the Sandbox's few choices into an agent-sandbox
 // SandboxTemplate and an empty SandboxWarmPool, both named
 // boxe-<Sandbox UID> and owned by it, then a SandboxClaim of the Sandbox's
 // name naming that pool, created as boxe-controller with the creator stamp
-// copied from this object (D105, D120). Deleting the Sandbox deletes all
+// copied from this object. Deleting the Sandbox deletes all
 // three.
 //
 // Nothing in the spec sets labels, annotations, security or a policy: the
 // class alone decides which policies can select the Sandbox (its labels and
 // boxe.dev/class). The spec may choose an image, command, args, env and
-// size, each inside the class's bounds (D115), and the TCP ports it
-// declares (Q216); a Sandbox
-// outside them gets no backend objects and condition Claimed False with the
+// size, each inside the class's bounds, and the TCP ports it declares; a
+// Sandbox outside them gets no backend objects and condition Claimed False with the
 // reason. The name is the identity name (the last segment of the SPIFFE ID
 // and the first label of every ingress hostname), so it is a DNS label of
 // at most 63 characters.
@@ -28,7 +27,7 @@ import (
 // the selecting policies and boxe-node's certificate record say. It never
 // decides: the gateways and boxe-node enforce from their own reads.
 //
-// Kind name D106: shortName box, category boxe; never shortName sandbox,
+// Kind name: shortName box, category boxe; never shortName sandbox,
 // which agent-sandbox registers. Scripts and docs use the full resource
 // name sandboxes.boxe.samueltorres.github.io.
 //
@@ -50,11 +49,11 @@ type Sandbox struct {
 	Status SandboxStatus `json:"status,omitempty"`
 }
 
-// SandboxSpec is what the Sandbox is made from (D115). It is immutable
-// (D111, D116): a different class or image is a different Sandbox.
+// SandboxSpec is what the Sandbox is made from. It is immutable: a
+// different class or image is a different Sandbox.
 //
-// D107, D118: v1alpha1 has no lifetime fields. Every field's absence must
-// allow less (ADR 0008): an absent image or size is the class's default,
+// v1alpha1 has no lifetime fields. Every field's absence must allow less:
+// an absent image or size is the class's default,
 // an absent command, args or env is the image's own and the class's, and
 // absent ports are none.
 //
@@ -62,7 +61,7 @@ type Sandbox struct {
 type SandboxSpec struct {
 	// ClassName names the SandboxClass the Sandbox is made from. The
 	// requester needs the verb use on that class in the Sandbox's
-	// namespace (D113).
+	// namespace.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
@@ -99,8 +98,8 @@ type SandboxSpec struct {
 	// sets no max), else the Sandbox is refused (ResourcesNotAllowed).
 	// +optional
 	Resources *ResourcesMax `json:"resources,omitempty"`
-	// Ports are the TCP ports the Sandbox's pod declares (Q216). Ingress
-	// delivers only to a declared port (D26), and an IngressPolicy still
+	// Ports are the TCP ports the Sandbox's pod declares. Ingress
+	// delivers only to a declared port, and an IngressPolicy still
 	// decides who may reach it; absent, no port can be reached.
 	// +optional
 	// +kubebuilder:validation:MaxItems=16
@@ -162,7 +161,7 @@ type SandboxStatus struct {
 	// +optional
 	Phase SandboxPhase `json:"phase,omitempty"`
 	// Class is the SandboxClass as boxe-controller last read it to render
-	// the Sandbox's backend objects (D116). A later change to the class
+	// the Sandbox's backend objects. A later change to the class
 	// does not change a Sandbox already rendered.
 	// +optional
 	Class *SandboxClassRef `json:"class,omitempty"`
@@ -176,7 +175,7 @@ type SandboxStatus struct {
 	// ClaimUID is the UID of the SandboxClaim this Sandbox controls.
 	// +optional
 	ClaimUID string `json:"claimUID,omitempty"`
-	// Binding is the pod's binding state (docs/contracts/sandbox-binding.md),
+	// Binding is the pod's binding state (docs/dev/contracts/sandbox-binding.md),
 	// or NotBound.
 	// +optional
 	Binding string `json:"binding,omitempty"`

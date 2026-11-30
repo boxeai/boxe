@@ -45,7 +45,7 @@ func (c *credential) valid(now time.Time) bool {
 
 // mint generates a new ECDSA P-256 key, asks the identity service for a
 // certificate for the registration's pod, and checks the answer as
-// docs/contracts/identity-service.md requires before returning it.
+// docs/dev/contracts/identity-service.md requires before returning it.
 func (t *Tunnel) mint(ctx context.Context, reg nodeagent.Registration, want sandboxcert.Identity) (*credential, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -138,7 +138,7 @@ func (t *Tunnel) check(resp *identityv1.MintSandboxCertificateResponse, key *ecd
 }
 
 // outcome is what the client does after a refused request
-// (docs/contracts/identity-service.md, Errors).
+// (docs/dev/contracts/identity-service.md, Errors).
 type outcome int
 
 const (

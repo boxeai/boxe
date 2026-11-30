@@ -1,0 +1,34 @@
+# Exposing a Sandbox's port to people and services. Sandboxes labelled
+# boxe.dev/profile: web-app in namespace research admit, on port 8080:
+#
+#   - the person who created the Sandbox (creator);
+#   - anyone in the OIDC group research-team, logged in through the Ingress
+#     Gateway;
+#   - the service account dashboard in namespace tools, by the SPIFFE ID of
+#     its component certificate (mTLS).
+#
+# On port 9090 only the creator. Everyone else gets 403. The Sandbox must
+# declare the ports (spec.ports, or boxectl sandbox create --port). Its
+# hostname is https://<port>-<sandbox>.research.<ingress-domain>/. Replace
+# boxe.local with your install's trustDomain. See docs/guides/ingress.md.
+#
+#   kubectl apply --dry-run=server -f examples/ingress-policies/people-and-services.yaml
+#   kubectl apply -f examples/ingress-policies/people-and-services.yaml
+#   kubectl -n research get ingresspolicy web-app   # ACCEPTED must be True
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: IngressPolicy
+metadata:
+  name: web-app
+  namespace: research
+spec:
+  sandboxSelector:
+    matchLabels: {boxe.dev/profile: web-app}
+  rules:
+  - ports: [8080]
+    from:
+    - creator: {}
+    - groups: [research-team]
+    - spiffeIDs: ["spiffe://boxe.local/ns/tools/sa/dashboard"]
+  - ports: [9090]
+    from:
+    - creator: {}

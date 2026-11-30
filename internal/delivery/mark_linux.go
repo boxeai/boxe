@@ -12,7 +12,7 @@ import (
 
 // markControl sets the ingress-delivery mark on the socket before it
 // connects, so the output chain admits the new connection to the Sandbox
-// interface (docs/contracts/node-listeners.md). Setting SO_MARK needs
+// interface (docs/dev/contracts/node-listeners.md). Setting SO_MARK needs
 // CAP_NET_ADMIN; without it the dial fails, which is the closed outcome.
 func markControl(_, _ string, c syscall.RawConn) error {
 	var serr error

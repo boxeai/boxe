@@ -1,6 +1,6 @@
 // Command boxe-credprovider-k8s is the Kubernetes Secrets Credential
 // Provider, registered as k8s.boxe.dev, to
-// docs/contracts/credential-provider.md: FetchSecret serves a key of a
+// docs/dev/contracts/credential-provider.md: FetchSecret serves a key of a
 // Secret (boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>), and
 // FetchAWSCredentials static AWS keys (.../<namespace>/<secret>), to the
 // Egress Gateway, only for a Sandbox whose namespace the grant table grants

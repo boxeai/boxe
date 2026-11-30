@@ -14,15 +14,15 @@
 
 // Derived from github.com/agent-substrate/substrate
 // internal/localjwtauthority/localjwtauthority.go and thumbprint.go.
-// Modified for boxe: RS256 only (the phase 3 simulator verifies only RS256,
-// docs/findings/P3.G-simulator.md); no file-polling RefreshingPool (the pool
+// Modified for boxe: RS256 only (the phase 3 simulator verifies only RS256);
+// no file-polling RefreshingPool (the pool
 // lives in a Secret that boxe-identity watches, see secret.go); no
 // first-key fallback when no key is active; each key records when it stopped
 // signing, and Retire refuses a key whose tokens may still be unexpired.
 
 // Package sandboxtoken is the Sandbox Token: its claims, its RS256 signing
 // key pool with rotation, its verification, and the OIDC discovery document
-// and JWKS that publish the keys, to docs/contracts/sandbox-token.md.
+// and JWKS that publish the keys, to docs/dev/contracts/sandbox-token.md.
 package sandboxtoken
 
 import (

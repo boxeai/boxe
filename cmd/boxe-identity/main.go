@@ -1,7 +1,7 @@
 // Command boxe-identity is the identity service: MintSandboxCertificate, to
-// docs/contracts/identity-service.md, and MintSandboxToken with its OIDC
-// issuer, to docs/contracts/sandbox-token.md. It issues Sandbox Certificates
-// (docs/contracts/sandbox-certificate.md) from its own Sandbox CA to boxe-node,
+// docs/dev/contracts/identity-service.md, and MintSandboxToken with its OIDC
+// issuer, to docs/dev/contracts/sandbox-token.md. It issues Sandbox Certificates
+// (docs/dev/contracts/sandbox-certificate.md) from its own Sandbox CA to boxe-node,
 // for the Sandboxes on boxe-node's own node, and publishes the Sandbox CA as
 // ClusterTrustBundle boxe.dev:sandbox-identity:primary. It signs Sandbox
 // Tokens (RS256) for boxe-egress and boxe-credprovider-aws, and serves the
@@ -29,7 +29,7 @@
 //	                     -metrics-listen is 0.
 //	boxe-identity keys list|add|activate|retire
 //	                     rotate the token signing keys in their Secret, from
-//	                     an operator's kubeconfig (see docs/contracts/sandbox-token.md).
+//	                     an operator's kubeconfig (see docs/dev/contracts/sandbox-token.md).
 package main
 
 import (
