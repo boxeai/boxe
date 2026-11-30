@@ -143,7 +143,8 @@ spec:
 		}
 	}
 
-	// The CRD, stripped of routes (as before P2.2) and restored.
+	// The CRD, stripped of routes and of the preserve markers (as before
+	// P2.2) and restored.
 	crdKey := types.NamespacedName{Name: v1alpha1.EgressPolicyCRDName}
 	crdObj := func() *unstructured.Unstructured {
 		t.Helper()
@@ -163,6 +164,9 @@ spec:
 		for _, kind := range []string{"http", "https"} {
 			unstructured.RemoveNestedField(v0, "schema", "openAPIV3Schema", "properties", "spec", "properties", "rules", "items", "properties", kind, "properties", "routes")
 		}
+		// A CRD from before D82 (revision 7) has no preserve markers: it
+		// prunes what it does not know.
+		unpreserve(v0)
 		versions[0] = v0
 		_ = unstructured.SetNestedSlice(u.Object, versions, "spec", "versions")
 		a := u.GetAnnotations()

@@ -39,8 +39,13 @@ func (e FieldError) String() string {
 // checker holds the validators built from the embedded CRD's served version.
 type checker struct {
 	structural *structuralschema.Structural
-	schema     apiservervalidation.SchemaCreateValidator
-	cel        *cel.Validator
+	// strict is structural without its preserve markers: the schema as it
+	// was before D82, which prunes, so that unknown fields are found and
+	// reported. The API server keeps them since D82 (schema revision 7);
+	// boxe refuses such a policy as Invalid.
+	strict *structuralschema.Structural
+	schema apiservervalidation.SchemaCreateValidator
+	cel    *cel.Validator
 }
 
 var loadChecker = sync.OnceValues(func() (*checker, error) {
@@ -74,12 +79,30 @@ var loadChecker = sync.OnceValues(func() (*checker, error) {
 	if err != nil {
 		return nil, fmt.Errorf("embedded CRD: %w", err)
 	}
-	return &checker{structural: s, schema: validator, cel: cel.NewValidator(s, true, celconfig.PerCallLimit)}, nil
+	strict := s.DeepCopy()
+	unpreserve(strict)
+	return &checker{structural: s, strict: strict, schema: validator, cel: cel.NewValidator(s, true, celconfig.PerCallLimit)}, nil
 })
 
+// unpreserve clears x-kubernetes-preserve-unknown-fields in s and below.
+func unpreserve(s *structuralschema.Structural) {
+	s.XPreserveUnknownFields = false
+	for k, p := range s.Properties {
+		unpreserve(&p)
+		s.Properties[k] = p
+	}
+	if s.Items != nil {
+		unpreserve(s.Items)
+	}
+	if s.AdditionalProperties != nil && s.AdditionalProperties.Structural != nil {
+		unpreserve(s.AdditionalProperties.Structural)
+	}
+}
+
 // validate checks obj as the API server checks a create, with the API
-// server's own code: unknown fields (pruned from obj and reported, as
-// kubectl's strict field validation refuses them), the name and namespace,
+// server's own code: unknown fields (pruned from obj and reported: the API
+// server accepts them, D82, but boxe-egress and boxe-controller refuse the
+// policy as Invalid), the name and namespace,
 // the OpenAPI schema, x-kubernetes-validations (CEL) and list types. The CRD
 // declares no defaults, so none are applied.
 func validate(obj map[string]any) ([]FieldError, error) {
@@ -88,8 +111,8 @@ func validate(obj map[string]any) ([]FieldError, error) {
 		return nil, err
 	}
 	var out []FieldError
-	for _, path := range pruning.PruneWithOptions(obj, c.structural, true, structuralschema.UnknownFieldPathOptions{TrackUnknownFieldPaths: true}) {
-		out = append(out, FieldError{Field: path, Message: "unknown field: the API server prunes it and kubectl refuses it"})
+	for _, path := range pruning.PruneWithOptions(obj, c.strict, true, structuralschema.UnknownFieldPathOptions{TrackUnknownFieldPaths: true}) {
+		out = append(out, FieldError{Field: path, Message: "unknown field: the API server keeps it (D82), and boxe refuses the policy as Invalid"})
 	}
 	var errs field.ErrorList
 	meta, _ := obj["metadata"].(map[string]any)

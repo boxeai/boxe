@@ -79,6 +79,7 @@ spec:
                               on it at admission. It never matches a Service or a Sandbox, and
                               matches nobody when the target carries no creator.
                             type: object
+                            x-kubernetes-preserve-unknown-fields: true
                           emails:
                             description: |-
                               Emails matches a Person whose verified email is one of these. Compared
@@ -146,6 +147,7 @@ spec:
                                   - key
                                   - operator
                                   type: object
+                                  x-kubernetes-preserve-unknown-fields: true
                                   x-kubernetes-validations:
                                   - message: values must be non-empty for In and NotIn,
                                       and empty for Exists and DoesNotExist
@@ -166,6 +168,7 @@ spec:
                                     be selected on
                                   rule: self.all(k, k.matches('^boxe[.]dev/[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$'))
                             type: object
+                            x-kubernetes-preserve-unknown-fields: true
                           spiffeIDs:
                             description: |-
                               SPIFFEIDs matches a Service whose verified component certificate names
@@ -183,6 +186,7 @@ spec:
                             type: array
                             x-kubernetes-list-type: set
                         type: object
+                        x-kubernetes-preserve-unknown-fields: true
                         x-kubernetes-validations:
                         - message: exactly one of the fields in [creator groups emails
                             spiffeIDs sandboxes] must be set
@@ -208,6 +212,7 @@ spec:
                   - from
                   - ports
                   type: object
+                  x-kubernetes-preserve-unknown-fields: true
                 maxItems: 32
                 minItems: 1
                 type: array
@@ -251,6 +256,7 @@ spec:
                       - key
                       - operator
                       type: object
+                      x-kubernetes-preserve-unknown-fields: true
                       x-kubernetes-validations:
                       - message: values must be non-empty for In and NotIn, and empty
                           for Exists and DoesNotExist
@@ -271,10 +277,12 @@ spec:
                         on
                       rule: self.all(k, k.matches('^boxe[.]dev/[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$'))
                 type: object
+                x-kubernetes-preserve-unknown-fields: true
             required:
             - rules
             - sandboxSelector
             type: object
+            x-kubernetes-preserve-unknown-fields: true
           status:
             description: IngressPolicyStatus is written by the policy controller.
             properties:

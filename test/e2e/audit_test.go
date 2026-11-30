@@ -357,6 +357,9 @@ kubectl --context %[1]s apply -f test/e2e/testdata/audit.yaml >/dev/null`, dlCtx
 			before[name] = st + "/" + r + " " + m
 		}
 		writesBefore := auControllerMetrics(t)[`boxe_egress_policy_status_writes_total{result="ok"}`]
+		// A downgrade: the CRD revision guard (D82) refuses it, so it is
+		// suspended for the window.
+		resume := suspendCRDGuard(t)
 		dlKubectl(t, "annotate", "crd", "egresspolicies.boxe.samueltorres.github.io", "--overwrite", "boxe.samueltorres.github.io/schema-revision=1")
 		dlEventually(t, 2*time.Minute, "boxe_egress_policy_crd_schema_outdated is 1 under skew", func() (bool, string) {
 			v := auControllerMetrics(t)["boxe_egress_policy_crd_schema_outdated"]
@@ -378,6 +381,7 @@ kubectl --context %[1]s apply -f test/e2e/testdata/audit.yaml >/dev/null`, dlCtx
 			t.Errorf("status writes under skew: %v, was %v", v, writesBefore)
 		}
 		restore()
+		resume()
 		dlEventually(t, 2*time.Minute, "audit-a Accepted again", func() (bool, string) {
 			st, r, m := auCondition(t, "audit-a")
 			return st == "True" && r == "Accepted", st + "/" + r + " " + m

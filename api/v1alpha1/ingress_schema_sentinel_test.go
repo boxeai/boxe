@@ -3,7 +3,6 @@ package v1alpha1_test
 import (
 	"errors"
 	"os"
-	"reflect"
 	"slices"
 	"testing"
 
@@ -105,17 +104,8 @@ func TestIngressSentinelIsNoPolicy(t *testing.T) {
 }
 
 // TestIngressSentinelManifest holds the install manifest of the sentinel to
-// v1alpha1.IngressSchemaSentinel (make generate writes it).
+// policyschema.Ingress.Sentinel, v1alpha1.IngressSchemaSentinel with its
+// canaries (make generate writes it).
 func TestIngressSentinelManifest(t *testing.T) {
-	b, err := os.ReadFile("../../deploy/boxe/ingress-schema-sentinel.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := &v1alpha1.IngressPolicy{}
-	if err := yaml.UnmarshalStrict(b, got); err != nil {
-		t.Fatal(err)
-	}
-	if want := v1alpha1.IngressSchemaSentinel(); !reflect.DeepEqual(got, want) {
-		t.Errorf("deploy/boxe/ingress-schema-sentinel.yaml differs from v1alpha1.IngressSchemaSentinel: run make generate\ngot  %+v\nwant %+v", got, want)
-	}
+	sentinelManifestMatches(t, "../../deploy/boxe/ingress-schema-sentinel.yaml", policyschema.Ingress)
 }

@@ -65,6 +65,11 @@ type Schema struct {
 	// Fields are the fields CheckSentinel holds intact, in the path syntax
 	// of v1alpha1.WideningFields.
 	Fields func() []string
+	// CanaryNodes are the preserved object nodes where the sentinel sets
+	// the schema canary (v1alpha1.SchemaCanaryField, D82), in the same
+	// syntax. CheckSentinel holds each canary intact: a pruned one shows
+	// that the LIST was decoded by an API server that prunes there.
+	CanaryNodes func() []string
 	// Err marks every refusal.
 	Err error
 
@@ -77,7 +82,8 @@ type Schema struct {
 var Egress = &Schema{
 	Kind: "EgressPolicy", Namespace: v1alpha1.SchemaSentinelNamespace, Name: v1alpha1.SchemaSentinelName,
 	Fields: func() []string { return v1alpha1.WideningFields }, Err: ErrSentinel,
-	object: func() any { return v1alpha1.SchemaSentinel() },
+	CanaryNodes: func() []string { return v1alpha1.SchemaCanaryNodes },
+	object:      func() any { return v1alpha1.SchemaSentinel() },
 }
 
 // Ingress is the IngressPolicy schema sentinel (P5.6): every field of the
@@ -86,7 +92,8 @@ var Egress = &Schema{
 var Ingress = &Schema{
 	Kind: "IngressPolicy", Namespace: v1alpha1.IngressSchemaSentinelNamespace, Name: v1alpha1.IngressSchemaSentinelName,
 	Fields: func() []string { return v1alpha1.IngressSentinelFields }, Err: ErrIngressSentinel,
-	object: func() any { return v1alpha1.IngressSchemaSentinel() },
+	CanaryNodes: func() []string { return v1alpha1.IngressSchemaCanaryNodes },
+	object:      func() any { return v1alpha1.IngressSchemaSentinel() },
 }
 
 func (s *Schema) wanted() map[string]any {
@@ -95,9 +102,54 @@ func (s *Schema) wanted() map[string]any {
 		if err != nil {
 			panic(err)
 		}
-		s.want = normalize(obj).(map[string]any)
+		want := normalize(obj).(map[string]any)
+		for _, n := range s.CanaryNodes() {
+			nodes := eachNode(want, parseField(n))
+			if len(nodes) == 0 {
+				panic(fmt.Sprintf("%s sentinel: no canary node %s", s.Kind, n))
+			}
+			for _, m := range nodes {
+				m[v1alpha1.SchemaCanaryField] = v1alpha1.SchemaCanaryValue
+			}
+		}
+		s.want = want
 	})
 	return s.want
+}
+
+// canaryFields are the canaries as fields, one per canary node.
+func (s *Schema) canaryFields() []string {
+	var out []string
+	for _, n := range s.CanaryNodes() {
+		out = append(out, n+"."+v1alpha1.SchemaCanaryField)
+	}
+	return out
+}
+
+// eachNode is every object at node (v1alpha1.WideningFields syntax, a
+// trailing "[]" meaning each item of the list) in v.
+func eachNode(v any, segs []segment) []map[string]any {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	if len(segs) == 0 {
+		return []map[string]any{m}
+	}
+	s := segs[0]
+	c, ok := m[s.key]
+	if !ok {
+		return nil
+	}
+	if !s.list {
+		return eachNode(c, segs[1:])
+	}
+	items, _ := c.([]any)
+	var out []map[string]any
+	for _, it := range items {
+		out = append(out, eachNode(it, segs[1:])...)
+	}
+	return out
 }
 
 // IsSentinel says whether namespace/name is the EgressPolicy schema
@@ -130,8 +182,8 @@ func (s *Schema) Sentinel() *unstructured.Unstructured {
 }
 
 // CheckSentinel checks the sentinel as served (nil when it is missing):
-// every field of s.Fields must be present where the sentinel sets it,
-// holding at least what it sets there. What a newer sentinel adds is not
+// every field of s.Fields, and every canary (s.CanaryNodes), must be present
+// where the sentinel sets it, holding at least what it sets there. What a newer sentinel adds is not
 // checked, so an older component under a newer sentinel still trusts it.
 func (s *Schema) CheckSentinel(u *unstructured.Unstructured) error {
 	if u == nil {
@@ -139,7 +191,7 @@ func (s *Schema) CheckSentinel(u *unstructured.Unstructured) error {
 	}
 	got := normalize(u.Object)
 	var bad []string
-	for _, f := range s.Fields() {
+	for _, f := range append(append([]string(nil), s.Fields()...), s.canaryFields()...) {
 		found := false
 		for _, at := range instances(s.wanted(), parseField(f), nil) {
 			found = true

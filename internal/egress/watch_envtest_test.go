@@ -191,7 +191,7 @@ spec:
 	for _, tc := range []struct {
 		name  string
 		value *string
-	}{{"older revision", str("1")}, {"revision 3, which prunes credential.awsSigV4 (P3.4)", str("3")}, {"revision 4, which prunes credential.sandboxToken (P4.6)", str("4")}, {"revision 5, which has no effects (P5.9)", str("5")}, {"missing", nil}, {"unreadable", str("two")}} {
+	}{{"older revision", str("1")}, {"revision 3, which prunes credential.awsSigV4 (P3.4)", str("3")}, {"revision 4, which prunes credential.sandboxToken (P4.6)", str("4")}, {"revision 5, which has no effects (P5.9)", str("5")}, {"revision 6, which prunes (before D82)", str("6")}, {"missing", nil}, {"unreadable", str("two")}} {
 		setAnnotation(tc.value)
 		waitFor(tc.name+": policies unknown", unknown)
 		setAnnotation(str(strconv.Itoa(v1alpha1.SchemaRevision)))
@@ -199,6 +199,35 @@ spec:
 	}
 	setAnnotation(str(strconv.Itoa(v1alpha1.SchemaRevision + 1)))
 	waitFor("a newer revision is accepted", allowed)
+
+	// D82: a misspelled field under the current, non-pruning CRD. The API
+	// server accepts and keeps it; the policy is rejected as Invalid, the
+	// field named, and keeps denying its host, whose route would otherwise
+	// be allowed.
+	create(`
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: typo, namespace: team}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: x}}
+  rules:
+  - https: {hosts: [api.example.com], rotues: [{methods: [GET], paths: [/ok]}]}
+`)
+	waitFor("the misspelled policy is rejected and its host denied", func() (bool, string) {
+		p, err := w.Policy(ns, labels)
+		if err != nil {
+			return false, err.Error()
+		}
+		rej := p.Rejections()
+		d := p.DecideRequest(policy.Request{Input: policy.Input{Leg: policy.LegTLS, Host: "api.example.com", Port: 443}, Method: "GET", Path: "/ok"})
+		ok := len(rej) == 1 && rej[0].Policy.Name == "typo" && rej[0].Reason == v1alpha1.ReasonInvalid &&
+			strings.Contains(rej[0].Message, "rotues") && d.Verdict == policy.Deny && d.Reason == policy.ReasonPolicyRejected
+		return ok, fmt.Sprintf("%s, rejections %+v", fmt_(d, nil), rej)
+	})
+	if err := c.Delete(ctx, mustUnstructured(t, `{apiVersion: boxe.samueltorres.github.io/v1alpha1, kind: EgressPolicy, metadata: {name: typo, namespace: team}}`)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("allowed once the misspelled policy is gone", allowed)
 
 	// A newer CRD: add a field this build does not know, and a policy
 	// using it.

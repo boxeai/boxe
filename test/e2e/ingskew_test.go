@@ -222,11 +222,12 @@ func TestIngressCRDSkew(t *testing.T) {
 		}
 		return nil
 	}
-	// The sentinel as served, in short: both selectors' matchLabels.
-	const sentinelIntact = "never,never"
+	// The sentinel as served, in short: both selectors' matchLabels, and two
+	// of its schema canaries (D82).
+	const sentinelIntact = "never,never,D82,D82"
 	sentinelServed := func() string {
 		out, err := e.kubectl("-n", agentNS, "get", "ingresspolicy", "boxe-schema-sentinel", "-o",
-			`jsonpath={.spec.sandboxSelector.matchLabels.boxe\.dev/schema-sentinel},{.spec.rules[0].from[4].sandboxes.matchLabels.boxe\.dev/schema-sentinel}`)
+			`jsonpath={.spec.sandboxSelector.matchLabels.boxe\.dev/schema-sentinel},{.spec.rules[0].from[4].sandboxes.matchLabels.boxe\.dev/schema-sentinel},{.spec.boxeSchemaCanary},{.spec.rules[0].from[4].sandboxes.boxeSchemaCanary}`)
 		if err != nil {
 			return "error: " + strings.TrimSpace(out)
 		}
@@ -421,7 +422,9 @@ func TestIngressCRDSkew(t *testing.T) {
 		t.Fatalf("policies %v", baseline)
 	}
 
-	// The CRD without spec.sandboxSelector.matchLabels.
+	// The CRD without spec.sandboxSelector.matchLabels: once with its
+	// preserve markers (D82: it prunes nothing), once without them, as
+	// before D82.
 	raw, err := os.ReadFile(crdFile)
 	if err != nil {
 		t.Fatal(err)
@@ -433,6 +436,15 @@ func TestIngressCRDSkew(t *testing.T) {
 	v0 := crd["spec"].(map[string]any)["versions"].([]any)[0].(map[string]any)
 	sel := v0["schema"].(map[string]any)["openAPIV3Schema"].(map[string]any)["properties"].(map[string]any)["spec"].(map[string]any)["properties"].(map[string]any)["sandboxSelector"].(map[string]any)
 	delete(sel["properties"].(map[string]any), "matchLabels")
+	keptOut, err := yaml.Marshal(crd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keptCRD := filepath.Join(t.TempDir(), "ingresspolicies-kept.yaml")
+	if err := os.WriteFile(keptCRD, keptOut, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unpreserve(crd["spec"])
 	out, err := yaml.Marshal(crd)
 	if err != nil {
 		t.Fatal(err)
@@ -441,6 +453,41 @@ func TestIngressCRDSkew(t *testing.T) {
 	if err := os.WriteFile(strippedCRD, out, 0o600); err != nil {
 		t.Fatal(err)
 	}
+
+	t.Run("selector-stripped-markers-kept", func(t *testing.T) {
+		t.Cleanup(func() {
+			if err := applyCRD(crdFile); err != nil {
+				t.Errorf("restoring the IngressPolicy CRD: %v", err)
+			}
+			_, _ = e.kubectl("wait", "--for=condition=Established", "crd/"+iskCRD, "--timeout=60s")
+		})
+		if err := applyCRD(keptCRD); err != nil {
+			t.Fatal(err)
+		}
+		e.mustKubectl("wait", "--for=condition=Established", "crd/"+iskCRD, "--timeout=60s")
+		time.Sleep(5 * time.Second)
+		// Nothing is pruned, on read or by a third party's write in the
+		// window, and the gateway keeps deciding: the sentinel and its
+		// canaries are intact.
+		if got, _ := e.kubectl("-n", iskNS, "get", "ingresspolicy", "isk-never", "-o", "jsonpath={.spec.sandboxSelector.matchLabels}"); strings.TrimSpace(got) == "" {
+			t.Fatal("matchLabels pruned on read under the stripped CRD with its markers")
+		}
+		for name := range baseline {
+			e.mustKubectl("-n", iskNS, "label", "ingresspolicy", name, "--overwrite", fmt.Sprintf("boxe.dev/e2e-touch=%d", time.Now().UnixNano()))
+		}
+		if got := sentinelServed(); got != sentinelIntact {
+			t.Errorf("the sentinel is not served intact under the stripped CRD with its markers: %s", got)
+		}
+		normal(t, "selector stripped, markers kept")
+		if err := applyCRD(crdFile); err != nil {
+			t.Fatal(err)
+		}
+		e.mustKubectl("wait", "--for=condition=Established", "crd/"+iskCRD, "--timeout=60s")
+		normal(t, "CRD restored")
+		if after := specs(t); fmt.Sprint(after) != fmt.Sprint(baseline) {
+			t.Errorf("stored specs changed across the window:\n%v\nwas\n%v", after, baseline)
+		}
+	})
 
 	t.Run("selector-stripped", func(t *testing.T) {
 		// Restored at the end of this subtest too, so that a failure here

@@ -69,9 +69,26 @@ var IngressSentinelFields = []string{
 	"spec.sandboxSelector.matchLabels",
 }
 
+// IngressSchemaCanaryNodes are the preserved object nodes of the
+// IngressPolicy spec where IngressSchemaSentinel's canary
+// (SchemaCanaryField, D82) is set: every object node of the spec schema
+// (TestIngressCRDNonPruning holds the list to the CRD).
+var IngressSchemaCanaryNodes = []string{
+	"spec",
+	"spec.sandboxSelector",
+	"spec.sandboxSelector.matchExpressions[]",
+	"spec.rules[]",
+	"spec.rules[].from[]",
+	"spec.rules[].from[].creator",
+	"spec.rules[].from[].sandboxes",
+	"spec.rules[].from[].sandboxes.matchExpressions[]",
+}
+
 // IngressSchemaSentinel is the IngressPolicy schema sentinel as the install
 // manifests write it. As SchemaSentinel, its rules and from entries are
-// append-only: an older controller checks the positions it knows.
+// append-only: an older controller checks the positions it knows. The
+// canaries are not in the typed object: policyschema.Ingress.Sentinel adds
+// them, and the install manifest is written from it.
 func IngressSchemaSentinel() *IngressPolicy {
 	sel := func() *SandboxLabelSelector {
 		return &SandboxLabelSelector{

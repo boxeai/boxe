@@ -52,6 +52,53 @@ var WideningFields = []string{
 	"spec.rules[].https.effects.sandboxToken",
 }
 
+// The schema canary (D82, schema revision 7). The EgressPolicy and
+// IngressPolicy spec schemas are non-pruning: every object node under spec
+// carries x-kubernetes-preserve-unknown-fields (hack/crd-preserve), so an
+// API server holding an older CRD keeps the fields it does not know instead
+// of pruning them. Each sentinel sets this unknown field, with this value,
+// at each preserved object node it can reach, and the LIST gate holds it
+// intact there: a LIST whose canaries are all intact was decoded by an API
+// server that does not prune at those nodes. A CRD from before revision 7,
+// or one whose markers were removed, prunes the canaries, and the LIST is
+// refused (policyschema.Schema.CheckSentinel).
+//
+// The canary is never a field of the API: boxe refuses a policy holding it
+// as one it does not know (Invalid), and only the sentinels, which are never
+// policies, carry it.
+const (
+	SchemaCanaryField = "boxeSchemaCanary"
+	SchemaCanaryValue = "D82"
+)
+
+// SchemaCanaryNodes are the preserved object nodes of the EgressPolicy spec
+// where SchemaSentinel's canary is set, in the path syntax of
+// WideningFields ("spec.rules[]" is every item of the list). It is every
+// object node of the spec schema except resignAwsSigV4 (and its endpoint)
+// and sandboxToken under http effects, which the CRD refuses on http rules:
+// no stored policy holds them there, and the sentinel cannot set them
+// (TestCRDNonPruning holds the list to the CRD).
+var SchemaCanaryNodes = []string{
+	"spec",
+	"spec.sandboxSelector",
+	"spec.sandboxSelector.matchExpressions[]",
+	"spec.rules[]",
+	"spec.rules[].http",
+	"spec.rules[].http.routes[]",
+	"spec.rules[].http.effects",
+	"spec.rules[].http.effects.replaceHeaders[]",
+	"spec.rules[].http.effects.replaceHeaders[].sandboxJwt",
+	"spec.rules[].https",
+	"spec.rules[].https.routes[]",
+	"spec.rules[].https.effects",
+	"spec.rules[].https.effects.replaceHeaders[]",
+	"spec.rules[].https.effects.replaceHeaders[].sandboxJwt",
+	"spec.rules[].https.effects.resignAwsSigV4",
+	"spec.rules[].https.effects.resignAwsSigV4.endpoint",
+	"spec.rules[].https.effects.sandboxToken",
+	"spec.rules[].tlsPassthrough",
+}
+
 // SchemaSentinel is the schema sentinel as the install manifests write it.
 //
 // Its rules are append-only: a gateway checks the fields it knows at the
@@ -63,6 +110,11 @@ var WideningFields = []string{
 // Revision 6 (P5.9, D95) changed v1alpha1 in place, before any release:
 // credential became effects, and the rules below restarted from it. No
 // gateway built for revision 5 or earlier exists to check the old ones.
+//
+// Revision 7 (D82) appended the tlsPassthrough rule, so that the canary is
+// set on a tlsPassthrough node. The canaries themselves are not in the typed
+// object: policyschema.Egress.Sentinel adds them, and the install manifest is
+// written from it.
 func SchemaSentinel() *EgressPolicy {
 	route := []Route{{Methods: []Method{"GET"}, Paths: []string{"/boxe-schema-sentinel"}, CaseInsensitive: true}}
 	// Both kinds of replaceHeaders entry, so the sentinel sets credentialUri
@@ -112,6 +164,7 @@ func SchemaSentinel() *EgressPolicy {
 					Hosts: []HostPattern{SchemaSentinelHost}, Routes: route,
 					Effects: &Effects{SandboxToken: &SandboxTokenEffect{Audience: "boxe-schema-sentinel"}},
 				}},
+				{TLSPassthrough: &TLSPassthroughRule{Hosts: []HostPattern{SchemaSentinelHost}, Ports: []Port{9}}},
 			},
 		},
 	}

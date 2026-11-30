@@ -526,7 +526,6 @@ spec:
 			{"prefix with CR", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: authorization, prefix: "a\rb", credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k"}]}}}`, "prefix"},
 			{"prefix non-ASCII", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: authorization, prefix: "Bé ", credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k"}]}}}`, "prefix"},
 			{"reserved header", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: Host, credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k"}]}}}`, "cannot carry a credential"},
-			{"the old secretRef", `{https: {hosts: [a.example.com], credential: {header: {name: x, secretRef: {name: s, key: k}}}}}`, "unknown field"},
 			{"a URI with a query", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: x, credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k?x"}]}}}`, "credentialUri"},
 		} {
 			doc := fmt.Sprintf("apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: cr-bad, namespace: %s}\nspec:\n  sandboxSelector: {}\n  rules: [%s]\n", hcNS, c.rule)
@@ -538,6 +537,22 @@ spec:
 			if err == nil || !strings.Contains(out, c.want) {
 				t.Errorf("%s: err %v, output %q, want a refusal mentioning %q", c.name, err, out, c.want)
 			}
+		}
+		// D82: the schema is non-pruning, so the API server accepts the old
+		// credential field and keeps it; boxe rejects such a policy as
+		// Invalid (TestWatcherCRDSkewGuard) and boxectl lint reports it.
+		doc := fmt.Sprintf("apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: cr-bad, namespace: %s}\nspec:\n  sandboxSelector: {}\n  rules: [{https: {hosts: [a.example.com], credential: {header: {name: x, secretRef: {name: s, key: k}}}}}]\n", hcNS)
+		f := filepath.Join(t.TempDir(), "old.yaml")
+		if err := os.WriteFile(f, []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := dlTry("apply", "--dry-run=server", "--validate=strict", "-f", f); err != nil {
+			t.Errorf("the old secretRef: %v, want accepted by the API server (D82)\n%s", err, out)
+		}
+		lint := exec.Command("go", "run", "./cmd/boxectl", "lint", "-f", f)
+		lint.Dir = dlRoot
+		if out, err := lint.CombinedOutput(); err == nil || !strings.Contains(string(out), "unknown field") {
+			t.Errorf("boxectl lint of the old secretRef: %v, want it reported as an unknown field\n%s", err, out)
 		}
 	})
 

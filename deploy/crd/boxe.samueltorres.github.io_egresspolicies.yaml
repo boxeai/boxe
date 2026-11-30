@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    boxe.samueltorres.github.io/schema-revision: "6"
+    boxe.samueltorres.github.io/schema-revision: "7"
     controller-gen.kubebuilder.io/version: v0.23.0
   name: egresspolicies.boxe.samueltorres.github.io
 spec:
@@ -183,9 +183,11 @@ spec:
                                     - audiences
                                     - expirationSeconds
                                     type: object
+                                    x-kubernetes-preserve-unknown-fields: true
                                 required:
                                 - header
                                 type: object
+                                x-kubernetes-preserve-unknown-fields: true
                                 x-kubernetes-validations:
                                 - message: exactly one of the fields in [credentialUri
                                     sandboxJwt] must be set
@@ -238,9 +240,11 @@ spec:
                                   - region
                                   - service
                                   type: object
+                                  x-kubernetes-preserve-unknown-fields: true
                               required:
                               - credentialUri
                               type: object
+                              x-kubernetes-preserve-unknown-fields: true
                             sandboxToken:
                               description: |-
                                 SandboxToken attaches a Sandbox Token naming the calling Sandbox to
@@ -259,7 +263,9 @@ spec:
                               required:
                               - audience
                               type: object
+                              x-kubernetes-preserve-unknown-fields: true
                           type: object
+                          x-kubernetes-preserve-unknown-fields: true
                           x-kubernetes-validations:
                           - message: exactly one of the fields in [replaceHeaders
                               resignAwsSigV4 sandboxToken] must be set
@@ -371,12 +377,14 @@ spec:
                             required:
                             - methods
                             type: object
+                            x-kubernetes-preserve-unknown-fields: true
                           maxItems: 32
                           type: array
                           x-kubernetes-list-type: atomic
                       required:
                       - hosts
                       type: object
+                      x-kubernetes-preserve-unknown-fields: true
                       x-kubernetes-validations:
                       - message: 'a credential on an http rule crosses cleartext:
                           set allowCleartextCredential: true to accept that'
@@ -487,9 +495,11 @@ spec:
                                     - audiences
                                     - expirationSeconds
                                     type: object
+                                    x-kubernetes-preserve-unknown-fields: true
                                 required:
                                 - header
                                 type: object
+                                x-kubernetes-preserve-unknown-fields: true
                                 x-kubernetes-validations:
                                 - message: exactly one of the fields in [credentialUri
                                     sandboxJwt] must be set
@@ -542,9 +552,11 @@ spec:
                                   - region
                                   - service
                                   type: object
+                                  x-kubernetes-preserve-unknown-fields: true
                               required:
                               - credentialUri
                               type: object
+                              x-kubernetes-preserve-unknown-fields: true
                             sandboxToken:
                               description: |-
                                 SandboxToken attaches a Sandbox Token naming the calling Sandbox to
@@ -563,7 +575,9 @@ spec:
                               required:
                               - audience
                               type: object
+                              x-kubernetes-preserve-unknown-fields: true
                           type: object
+                          x-kubernetes-preserve-unknown-fields: true
                           x-kubernetes-validations:
                           - message: exactly one of the fields in [replaceHeaders
                               resignAwsSigV4 sandboxToken] must be set
@@ -676,12 +690,14 @@ spec:
                             required:
                             - methods
                             type: object
+                            x-kubernetes-preserve-unknown-fields: true
                           maxItems: 32
                           type: array
                           x-kubernetes-list-type: atomic
                       required:
                       - hosts
                       type: object
+                      x-kubernetes-preserve-unknown-fields: true
                     tlsPassthrough:
                       description: |-
                         TLSPassthrough allows opaque TLS to the hosts by server name, without
@@ -725,7 +741,9 @@ spec:
                       - hosts
                       - ports
                       type: object
+                      x-kubernetes-preserve-unknown-fields: true
                   type: object
+                  x-kubernetes-preserve-unknown-fields: true
                   x-kubernetes-validations:
                   - message: exactly one of the fields in [http https tlsPassthrough]
                       must be set
@@ -773,6 +791,7 @@ spec:
                       - key
                       - operator
                       type: object
+                      x-kubernetes-preserve-unknown-fields: true
                     type: array
                     x-kubernetes-list-type: atomic
                   matchLabels:
@@ -784,11 +803,13 @@ spec:
                       operator is "In", and the values array contains only "value". The requirements are ANDed.
                     type: object
                 type: object
+                x-kubernetes-preserve-unknown-fields: true
                 x-kubernetes-map-type: atomic
             required:
             - rules
             - sandboxSelector
             type: object
+            x-kubernetes-preserve-unknown-fields: true
           status:
             description: EgressPolicyStatus is written by the policy controller (P2.5).
             properties:
