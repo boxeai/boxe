@@ -48,6 +48,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -211,6 +212,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 		Message: "SandboxClaim " + name + " is this Sandbox's"}
 	readyCond := metav1.Condition{Type: v1alpha1.ConditionReady}
 	switch {
+	case sum.Bound && sum.Certificate.Issued && sum.PodPhase != string(corev1.PodRunning):
+		// DECISION(P8.4): Ready also needs the pod running. A class-made
+		// pod has an init container, and boxe-node certifies it while
+		// that still runs.
+		st.Phase = v1alpha1.SandboxPending
+		readyCond.Status, readyCond.Reason, readyCond.Message = metav1.ConditionFalse, v1alpha1.ReasonPodNotRunning, "the pod is "+sum.PodPhase+", not Running"
 	case sum.Bound && sum.Certificate.Issued:
 		st.Phase = v1alpha1.SandboxReady
 		readyCond.Status, readyCond.Reason, readyCond.Message = metav1.ConditionTrue, v1alpha1.ReasonReady, "bound, with a recorded Sandbox Certificate"

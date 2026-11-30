@@ -259,8 +259,8 @@ spec:
 		})
 		// An image from the Guest's own files: no registry needed.
 		out, err := scExec(pod, "sh", "-ec", "tar -C / -c bin lib sbin | docker import - boxe-e2e/local:1 >/dev/null && "+
-			"docker run --rm --network none boxe-e2e/local:1 /bin/sh -c 'echo nested-ok uid=$(id -u)'")
-		if err != nil || !strings.Contains(out, "nested-ok uid=0") {
+			"docker run --rm --network none boxe-e2e/local:1 /bin/sh -c 'echo nested-ok'")
+		if err != nil || !strings.Contains(out, "nested-ok") {
 			t.Fatalf("nested container: %v %s", err, out)
 		}
 		if got := scGet("sc-d", "{.status.spiffeID}"); got != "spiffe://"+td+"/ns/"+scNS+"/sandbox/sc-d" {

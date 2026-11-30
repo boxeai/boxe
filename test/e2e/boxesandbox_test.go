@@ -170,7 +170,7 @@ func TestBoxeSandbox(t *testing.T) {
 			t.Errorf("claim pool %q, want boxe-%s", got, uid)
 		}
 		for _, res := range []string{"sandboxtemplates.extensions.agents.x-k8s.io", "sandboxwarmpools.extensions.agents.x-k8s.io"} {
-			got := bxGet(t, res, "boxe-"+uid, "{.metadata.ownerReferences[0].uid} {.metadata.managedFields[0].manager}")
+			got := bxGet(t, res, "boxe-"+uid, "{.metadata.ownerReferences[0].uid} {.metadata.managedFields[?(@.manager==\"boxe-controller\")].manager}")
 			if got != uid+" boxe-controller" {
 				t.Errorf("%s boxe-%s: %q", res, uid, got)
 			}

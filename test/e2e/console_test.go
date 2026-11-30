@@ -114,7 +114,9 @@ func startConsole(t *testing.T) *conClient {
 		t.Fatalf("building boxectl: %v\n%s", err, out)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, bin, "console", "--context", conCtx, "--no-browser")
+	// -n: a Team namespace holding only a class's use grant has no
+	// namespaced boxe object yet, so "every namespace" would not show it.
+	cmd := exec.CommandContext(ctx, bin, "console", "--context", conCtx, "-n", conNS, "--no-browser")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

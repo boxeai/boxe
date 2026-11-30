@@ -139,6 +139,7 @@ const (
 	ReasonClaimRefused        = "ClaimRefused"
 	ReasonNotBound            = "NotBound"
 	ReasonCertificatePending  = "CertificateNotIssued"
+	ReasonPodNotRunning       = "PodNotRunning"
 	ReasonReady               = "Ready"
 )
 
