@@ -15,7 +15,7 @@ Run every command from the root of a checkout of this repository.
 
 - macOS on Apple silicon. Kata needs `/dev/kvm`, so kind runs inside a Lima VM with nested virtualisation, and Sandboxes use the RuntimeClass `kata-qemu`.
 - [Lima](https://lima-vm.io/), [kind](https://kind.sigs.k8s.io/), `kubectl`, the Docker CLI and Go.
-- About 8 CPUs, 28 GiB of memory and 100 GiB of disk for the VM. `BOXE_LIMA_CPUS`, `BOXE_LIMA_MEMORY` and `BOXE_LIMA_DISK` change them.
+- About 6 CPUs, 18 GiB of memory and 100 GiB of disk for the VM. `BOXE_LIMA_CPUS`, `BOXE_LIMA_MEMORY` and `BOXE_LIMA_DISK` change them.
 
 ## Part 1: your first Sandbox
 

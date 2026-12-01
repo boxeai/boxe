@@ -256,5 +256,8 @@ spec:
               path: sandbox-ca.pem
       - name: cri
         hostPath: {path: /run/containerd, type: Directory}
+      # DirectoryOrCreate: a fresh node has no /var/run/netns until its first
+      # named network namespace; HostToContainer still shows the ones made
+      # after the mount.
       - name: netns
-        hostPath: {path: /var/run/netns, type: Directory}
+        hostPath: {path: /var/run/netns, type: DirectoryOrCreate}
