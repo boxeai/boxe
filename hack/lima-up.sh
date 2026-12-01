@@ -2,15 +2,14 @@
 # Start (or reuse) the Lima VM $VM (default boxe): rootful Docker with nested
 # virtualisation, so kind nodes inside it can open /dev/kvm. Idempotent.
 #
-# Sizes: boxe 8 CPUs, 28 GiB; any other VM (a second gate's, e.g. VM=boxe2)
-# 7 CPUs, 20 GiB, so both fit on a 64 GB, 18-CPU host. BOXE_LIMA_* override.
+# Size: 6 CPUs, 18 GiB for every VM (boxe, and a second gate's, e.g.
+# VM=boxe2). BOXE_LIMA_* override.
 # Careful: an existing VM whose CPUs or memory differ is stopped and resized.
 set -euo pipefail
 
 NAME="${VM:-${BOXE_LIMA_NAME:-boxe}}"
-if [ "$NAME" = boxe ]; then cpus=8 mem=28; else cpus=7 mem=20; fi
-CPUS="${BOXE_LIMA_CPUS:-$cpus}"
-MEMORY="${BOXE_LIMA_MEMORY:-$mem}"
+CPUS="${BOXE_LIMA_CPUS:-6}"
+MEMORY="${BOXE_LIMA_MEMORY:-18}"
 DISK="${BOXE_LIMA_DISK:-100}"
 
 if ! command -v limactl >/dev/null; then
@@ -63,9 +62,12 @@ CFG
 fi
 
 # Kata guests are backed by 2 MB huge pages on this setup (deploy/kata/values.yaml).
-# The pool is the VM's memory less 8 GiB, which the VM's kernel, Docker, the
-# three kind nodes and the platform's pods need (28 GiB: 10240 x 2 MB = 20 GiB;
-# 20 GiB: 6144 x 2 MB = 12 GiB), shared by all guests.
+# The pool is the VM's memory less 8 GiB, so 18 GiB gives 5120 x 2 MB =
+# 10 GiB, shared by all guests. Each guest takes 1 GiB plus its pod's memory
+# limit; a full gate peaks at about 8.8 GiB, and ran out at 6 GiB. The 8 GiB
+# are for the VM's kernel, Docker, the three kind nodes and the platform's
+# pods, which use about 3.2 GiB; but Kubernetes subtracts the pool from each
+# node's schedulable memory, and with 4 GiB left pods did not schedule.
 HUGEPAGES="${BOXE_LIMA_HUGEPAGES:-$(( (MEMORY - 8) * 512 ))}"
 limactl shell "$NAME" sudo sh -c "echo vm.nr_hugepages=$HUGEPAGES > /etc/sysctl.d/90-boxe-hugepages.conf && sysctl -q -p /etc/sysctl.d/90-boxe-hugepages.conf"
 limactl shell "$NAME" grep -E 'HugePages_(Total|Free)' /proc/meminfo

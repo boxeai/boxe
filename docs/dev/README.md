@@ -90,8 +90,8 @@ There are two VMs, so that two gates can run at once:
 
 | VM | Size | kubeconfig | Cluster lock |
 |---|---|---|---|
-| `boxe` (default) | 8 CPUs, 28 GiB | your default kubeconfig | `/tmp/boxe-cluster.lock` |
-| `boxe2` | 7 CPUs, 20 GiB | `~/.kube/boxe-boxe2.config` | `/tmp/boxe-cluster-boxe2.lock` |
+| `boxe` (default) | 6 CPUs, 18 GiB | your default kubeconfig | `/tmp/boxe-cluster.lock` |
+| `boxe2` | 6 CPUs, 18 GiB | `~/.kube/boxe-boxe2.config` | `/tmp/boxe-cluster-boxe2.lock` |
 
 `VM=<name>` picks the VM for `make`, every `hack/` script and the e2e tests. Each VM has its own kind cluster named `boxe` with context `kind-boxe`. A VM other than `boxe` keeps its kubeconfig in `~/.kube/boxe-$VM.config`; `eval "$(VM=boxe2 hack/env.sh)"` exports it together with `VM`, so a shell set up for `boxe2` stays on `boxe2`.
 

@@ -133,6 +133,26 @@ func cpServed(t *testing.T, r cpResult, value string) {
 	}
 }
 
+// cpSettled waits until every restarted provider replica answers: for a
+// while after the rollout, a new pod can be unreachable (the Service still
+// routing to a terminating pod, or the CNI not yet applying the provider's
+// NetworkPolicy to the new pod), and a call to it times out
+// (DeadlineExceeded) or finds no endpoint (Unavailable). Six answers in a
+// row from fresh clients, each landing on a random replica, mean both serve.
+func cpSettled(t *testing.T, gw func(sandbox, ns, name, key string) cpResult, sandbox, ns string) {
+	t.Helper()
+	streak := 0
+	dlEventually(t, 3*time.Minute, "every restarted provider replica answers", func() (bool, string) {
+		r := gw(sandbox, ns, "anthropic", "api-key")
+		if r.OK || (r.Code != "Unavailable" && r.Code != "DeadlineExceeded") {
+			streak++
+		} else {
+			streak = 0
+		}
+		return streak >= 6, fmt.Sprintf("%s, %d answers in a row", r.Code, streak)
+	})
+}
+
 func cpRefused(t *testing.T, r cpResult, code string, httpStatus int) {
 	t.Helper()
 	if r.OK {
@@ -262,10 +282,12 @@ func TestCredentialProvider(t *testing.T) {
 		// other-team's grant of its own namespace, then restarting, refuses
 		// it on both replicas.
 		e2eRevoke(t, cpOtherNS)
+		cpSettled(t, gw, cpOtherSbx, cpOtherNS)
 		for range 4 {
 			cpRefused(t, gw(cpOtherSbx, cpOtherNS, "anthropic", "api-key"), "PermissionDenied", 403)
 		}
 		e2eRegrant(t, cpOtherNS, cpOtherNS)
+		cpSettled(t, gw, cpOtherSbx, cpOtherNS)
 		for range 4 {
 			cpServed(t, gw(cpOtherSbx, cpOtherNS, "anthropic", "api-key"), "e2e-other-team")
 		}
@@ -307,6 +329,7 @@ func TestCredentialProvider(t *testing.T) {
 	// The provider logs references, never values. The revoke subtest
 	// restarted the provider, so refuse once more for the current pods to
 	// have a refusal to log.
+	cpSettled(t, gw, cpSandbox, cpOtherNS)
 	cpRefused(t, gw(cpSandbox, cpOtherNS, "anthropic", "api-key"), "PermissionDenied", 403)
 	time.Sleep(time.Second)
 	logs := cpKubectl(t, "-n", cpInstallNS, "logs", "-l", "app.kubernetes.io/name="+cpProvider, "--tail=-1", "--prefix")

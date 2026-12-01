@@ -70,6 +70,8 @@ kubectl -n boxe-system rollout restart deployment/boxe-credprovider-k8s
 kubectl -n boxe-system logs deployment/boxe-credprovider-k8s | grep 'namespace policy loaded'
 ```
 
+While the restarted pods come up, and for a short time after (until the CNI applies the provider's NetworkPolicy to them), some credential requests get `503 credential_unavailable`. That is the retryable fail-closed answer, not a refusal.
+
 - Grants add up: a namespace may read a Secret any of its policies admits.
 - A policy may narrow its grant with `secretSelector: {matchLabels: {...}}`: only Secrets carrying every one of those labels are served. Without one, a grant is per namespace: every Secret in a granted namespace is usable by every policy of the grantee. Keep organisation-wide keys in a namespace of their own (`shared-keys` above) and grant that, and keep Secrets no Sandbox should use out of granted namespaces.
 - The file is parsed strictly: an unknown field or an invalid namespace or label stops the provider from starting, and every credential is then `503 credential_unavailable` until it is fixed. It never falls back to granting more.
