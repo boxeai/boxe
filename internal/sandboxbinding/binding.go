@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // State is a pod's binding state. Only Claimed and Direct have an identity.
@@ -51,6 +52,9 @@ const (
 
 	// SelectionLabelPrefix is the only label prefix Egress Policies select on.
 	SelectionLabelPrefix = "boxe.dev/"
+	// LabelSandbox is the per-Sandbox selection label. Its value is the
+	// binding's identity name; a pod's own label of this key never counts.
+	LabelSandbox = "boxe.dev/sandbox"
 
 	// Version is the agent-sandbox API version boxe reads and writes, as
 	// deploy/agent-sandbox installs it.
@@ -84,7 +88,8 @@ type Binding struct {
 	IdentityName string
 	SPIFFEID     string
 
-	// Set in every state.
+	// Set in every state: the pod's boxe.dev/ labels, plus LabelSandbox
+	// when the binding has an identity (see SelectionLabels).
 	SelectionLabels map[string]string
 	NodeName        string
 	// PodIP is status.podIP when it is an IPv4 address, else empty.
@@ -105,7 +110,7 @@ func Compute(pod *corev1.Pod, sandbox *metav1.ObjectMeta, trustDomain string) Bi
 		Namespace:       pod.Namespace,
 		PodName:         pod.Name,
 		PodUID:          pod.UID,
-		SelectionLabels: selectionLabels(pod.Labels),
+		SelectionLabels: SelectionLabels(pod.Labels, ""),
 		NodeName:        pod.Spec.NodeName,
 		PodIP:           ipv4(pod.Status.PodIP),
 		Active: pod.DeletionTimestamp == nil &&
@@ -123,6 +128,7 @@ func Compute(pod *corev1.Pod, sandbox *metav1.ObjectMeta, trustDomain string) Bi
 		b.ClaimName, b.ClaimUID = claim[0].Name, claim[0].UID
 		b.IdentityName = b.ClaimName
 	}
+	b.SelectionLabels = SelectionLabels(pod.Labels, b.IdentityName)
 	// Claimed Sandboxes are named after their claim; Sandboxes created without one
 	// get their own path segment so the two can never collide (Q37).
 	segment := "/sandbox/"
@@ -230,12 +236,20 @@ func group(apiVersion string) string {
 	return gv.Group
 }
 
-func selectionLabels(labels map[string]string) map[string]string {
+// SelectionLabels is what policies select on for a pod with these labels
+// and this identity name: the labels whose key has the prefix
+// SelectionLabelPrefix, without LabelSandbox, plus LabelSandbox set to
+// identityName when that is a valid label value (at most 63 characters).
+// identityName is "" for a pod with no identity, which gets no LabelSandbox.
+func SelectionLabels(labels map[string]string, identityName string) map[string]string {
 	out := map[string]string{}
 	for k, v := range labels {
-		if strings.HasPrefix(k, SelectionLabelPrefix) {
+		if strings.HasPrefix(k, SelectionLabelPrefix) && k != LabelSandbox {
 			out[k] = v
 		}
+	}
+	if identityName != "" && len(validation.IsValidLabelValue(identityName)) == 0 {
+		out[LabelSandbox] = identityName
 	}
 	return out
 }

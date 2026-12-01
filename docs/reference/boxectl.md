@@ -738,7 +738,7 @@ Creator:      alice@example.com
 State:        bound: Sandbox my-agent-x7k2p, pod my-agent-x7k2p on boxe-worker (Running)
 SPIFFE ID:    spiffe://boxe.local/ns/agents/sandbox/my-agent
 Certificate:  issued, serial 4f1c..., valid until 2026-11-30T14:00:00Z
-Labels:       boxe.dev/class=coding-agent
+Labels:       boxe.dev/class=coding-agent,boxe.dev/sandbox=my-agent
 
 Egress Policies:
   NAME          MODE     ACCEPTED  REASON

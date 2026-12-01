@@ -70,11 +70,12 @@ The other rules (token, probes, host namespaces) have no second layer in boxe: t
 
 `boxe-controller` renders the pod of every boxe Sandbox from the Sandbox and its `SandboxClass` (`internal/sandboxrender`). The renderer sets every rule above by construction: the class's RuntimeClass, which must be one of `sandboxRuntimeClasses`; `automountServiceAccountToken: false` and no token or pod-certificate volume; exec-only probes (the class's `readyCommand`); no host namespaces and no hostPath. It also sets no pod annotations, boxe's node selector and toleration, and no wildcard or `boxe.dev/not-enforcing` toleration. The container ports it declares are the Sandbox's own `spec.ports`. No security level reaches a rule this policy checks. The policy does not trust the renderer and checks its output like any other pod, so a renderer bug is refused here.
 
-Two more policies, in [`deploy/boxe/boxe-sandbox-class.yaml`](../../../deploy/boxe/boxe-sandbox-class.yaml), guard the class path. Neither takes a parameter.
+Three more policies, in [`deploy/boxe/boxe-sandbox-class.yaml`](../../../deploy/boxe/boxe-sandbox-class.yaml), guard the class path and the selection labels. None takes a parameter.
 
 | Policy | Matches | Rule |
 |---|---|---|
 | `boxe-sandbox-class-use` | CREATE of a boxe `Sandbox` | The requesting user may `use` `sandboxclasses`, resource name `spec.className`, in the Sandbox's namespace, asked of the authorizer with live groups. Refused with `you may not use SandboxClass <class> in namespace <ns>: …` |
 | `boxe-class-label` | CREATE and UPDATE of `SandboxTemplate`, agent-sandbox `Sandbox` and pods | Adding or changing label `boxe.dev/class` (on the pod template, or a pod's own labels) only by `boxe-controller` on a `SandboxTemplate`, and only by agent-sandbox's controller on an agent-sandbox Sandbox or a pod. An update that leaves it as it was is not checked |
+| `boxe-sandbox-label` | CREATE and UPDATE of `SandboxTemplate`, agent-sandbox `Sandbox` and pods | Nobody adds or changes label `boxe.dev/sandbox` (on the pod template, or a pod's own labels), not even `boxe-controller` or agent-sandbox's controller: the [binding](sandbox-binding.md#selection-labels) derives it. An update that leaves it as it was is not checked |
 
-Both are `failurePolicy: Fail`. `TestSandboxClassUse` and `TestClassLabelGuard` (`internal/sandboxreconcile`) run them in an envtest kube-apiserver; the first shows that a namespaced RoleBinding satisfies the `use` check.
+All three are `failurePolicy: Fail`. `TestSandboxClassUse`, `TestClassLabelGuard` and `TestSandboxLabelGuard` (`internal/sandboxreconcile`) run them in an envtest kube-apiserver; the first shows that a namespaced RoleBinding satisfies the `use` check.

@@ -18,7 +18,7 @@ _Avoid_: Template (for this), profile, flavour
 What a class lets agent code do to its own Guest, never to the node: `NonRoot` (UID 1000, no capabilities; the default), `Root` (UID 0, the runtime's default capabilities plus the class's additions) or `Privileged` (`privileged: true` inside the VM, which needs the Kata runtime's `privileged_without_host_devices`). Chosen by the class, never by the Sandbox.
 
 **Class labels**:
-The `boxe.dev/` labels a class gives every pod it makes, which policies select on: `boxe.dev/class: <class name>`, set by boxe, plus the class's own `labels` for grouping several classes under one policy. Only `boxe-controller` may set `boxe.dev/class`.
+The `boxe.dev/` labels a class gives every pod it makes, which policies select on: `boxe.dev/class: <class name>`, set by boxe, plus the class's own `labels` for grouping several classes under one policy. Only `boxe-controller` may set `boxe.dev/class`. Besides these, policies may select one Sandbox by `boxe.dev/sandbox: <Sandbox name>`, which boxe derives from the Sandbox's identity and which no pod carries.
 
 **Template**:
 agent-sandbox's `SandboxTemplate`, the backend object holding a Sandbox's pod. For a boxe Sandbox, `boxe-controller` renders one per Sandbox from its class (`boxe-<Sandbox UID>`); a hand-written one, with a warm pool and a direct claim, is the admins' escape hatch.

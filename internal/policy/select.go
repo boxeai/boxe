@@ -2,6 +2,8 @@ package policy
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -29,4 +31,18 @@ func Select(policies []*v1alpha1.EgressPolicy, namespace string, sandboxLabels m
 		}
 	}
 	return selected, errs
+}
+
+// SelectionKey identifies the set of policies selected: namespace and the
+// sorted policy names. Sandboxes with different labels that select the same
+// policies get the same key, so a cache of compiled policies keyed by it
+// compiles each distinct selection once, not once per Sandbox (every
+// Sandbox has its own boxe.dev/sandbox label).
+func SelectionKey(namespace string, selected []*v1alpha1.EgressPolicy) string {
+	names := make([]string, 0, len(selected))
+	for _, p := range selected {
+		names = append(names, p.Name)
+	}
+	slices.Sort(names)
+	return namespace + "\x00" + strings.Join(names, "\x00")
 }

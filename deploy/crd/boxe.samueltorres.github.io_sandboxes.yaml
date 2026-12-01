@@ -47,7 +47,7 @@ spec:
 
           Nothing in the spec sets labels, annotations, security or a policy: the
           class alone decides which policies can select the Sandbox (its labels and
-          boxe.dev/class). The spec may choose an image, command, args, env and
+          boxe.dev/class), beside boxe.dev/sandbox, the Sandbox's name. The spec may choose an image, command, args, env and
           size, each inside the class's bounds, and the TCP ports it declares; a
           Sandbox outside them gets no backend objects and condition Claimed False with the
           reason. The name is the identity name (the last segment of the SPIFFE ID

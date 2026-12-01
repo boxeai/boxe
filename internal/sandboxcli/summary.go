@@ -57,8 +57,9 @@ type Summary struct {
 	SPIFFEID    string      `json:"spiffeID"`
 	Certificate Certificate `json:"certificate"`
 
-	// Labels are the boxe.dev/ labels policies select on: the pod's once
-	// bound, the template's before.
+	// Labels are the labels policies select on: the bound pod's binding's,
+	// or before that the template's boxe.dev/ labels plus boxe.dev/sandbox
+	// for the claim's name.
 	Labels map[string]string `json:"labels"`
 
 	EgressPolicies  []PolicyStatus `json:"egressPolicies"`
@@ -223,7 +224,7 @@ func Summarize(o observed, st site, now time.Time) Summary {
 		warn("%s", msg)
 	}
 	if !s.Bound && o.template != nil {
-		s.Labels = selectionOnly(o.template.Labels)
+		s.Labels = sandboxbinding.SelectionLabels(o.template.Labels, o.claim.Name)
 	}
 
 	// Certificate record.
@@ -392,16 +393,6 @@ func ingressStatus(p *v1alpha1.IngressPolicy, invalid error) PolicyStatus {
 		ps.Accepted, ps.Reason, ps.Source = string(metav1.ConditionTrue), v1alpha1.ReasonAccepted, "computed"
 	}
 	return ps
-}
-
-func selectionOnly(l map[string]string) map[string]string {
-	out := map[string]string{}
-	for k, v := range l {
-		if strings.HasPrefix(k, sandboxbinding.SelectionLabelPrefix) {
-			out[k] = v
-		}
-	}
-	return out
 }
 
 // declaredPorts are the TCP ports the pod's containers declare (the only

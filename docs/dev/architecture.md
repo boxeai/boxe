@@ -398,7 +398,7 @@ The status reports what the claim, the agent-sandbox Sandbox, the pod, the selec
 
 ### Who selects policy
 
-Policies select Sandboxes by the pod labels the class gives (`boxe.dev/class` and the class's `labels`). Only `boxe-controller` may set `boxe.dev/class` on a `SandboxTemplate`, and only the agent-sandbox controller on an agent-sandbox Sandbox or a pod (`boxe-class-label`). A directly written claim can only add labels in agent-sandbox's allowlisted domain and cannot choose its policy. So whoever may write a `SandboxClass`, a `SandboxTemplate` or an agent-sandbox `Sandbox` chooses policy, and those are reserved for platform admins; whoever creates a boxe Sandbox or a claim does not.
+Policies select Sandboxes by the pod labels the class gives (`boxe.dev/class` and the class's `labels`), and one Sandbox by `boxe.dev/sandbox`, which the [binding](contracts/sandbox-binding.md#selection-labels) derives from the identity name and nobody may set on a pod or template (`boxe-sandbox-label`). Only `boxe-controller` may set `boxe.dev/class` on a `SandboxTemplate`, and only the agent-sandbox controller on an agent-sandbox Sandbox or a pod (`boxe-class-label`). A directly written claim can only add labels in agent-sandbox's allowlisted domain and cannot choose its policy. So whoever may write a `SandboxClass`, a `SandboxTemplate` or an agent-sandbox `Sandbox` chooses policy, and those are reserved for platform admins; whoever creates a boxe Sandbox or a claim does not.
 
 A hand-written `SandboxTemplate` with its own warm pool and a direct claim stays the admins' escape hatch and the only way to warm starts; `boxe-sandbox-pod` polices its pods like any other.
 
@@ -411,6 +411,7 @@ All of them run inside the API server (no webhook) and are in `deploy/boxe/`.
 | `boxe-sandbox-pod` | Validating | Every Sandbox pod: allowed RuntimeClass, no service account token or pod certificate, exec-only probes and hooks, no host namespaces or hostPath |
 | `boxe-sandbox-class-use` | Validating | Creating a `Sandbox` needs `use` on its class in the namespace |
 | `boxe-class-label` | Validating | Who may set `boxe.dev/class` on templates, agent-sandbox Sandboxes and pods |
+| `boxe-sandbox-label` | Validating | Nobody sets `boxe.dev/sandbox` on templates, agent-sandbox Sandboxes or pods |
 | `boxe-creator-stamp-boxe-sandbox`, `boxe-creator-stamp-claim`, `boxe-creator-stamp-sandbox` | Mutating | Fill in `boxe.dev/creator` from the requester |
 | `boxe-creator-boxe-sandbox`, `boxe-creator-claim`, `boxe-creator-sandbox`, `boxe-creator-template`, `boxe-creator-pod` | Validating | The stamp is present, true and unchanged; only `boxe-controller` copies another's, only onto its own claims; templates carry none; only agent-sandbox stamps pods |
 | `boxe-node-own-node-taint` | Validating | `boxe-node` changes only the `boxe.dev/not-enforcing` taint, on its own node |

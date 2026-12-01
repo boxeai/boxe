@@ -3,6 +3,7 @@ package sandboxbinding
 import (
 	"maps"
 	"reflect"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -155,7 +156,7 @@ func TestIdentityFields(t *testing.T) {
 		State: Claimed, Namespace: ns, SandboxName: podName, SandboxUID: sbxUID,
 		PodName: podName, PodUID: podUID, ClaimName: "alice-1", ClaimUID: claimUID,
 		IdentityName: "alice-1", SPIFFEID: "spiffe://boxe.local/ns/team-a/sandbox/alice-1",
-		SelectionLabels: map[string]string{"boxe.dev/profile": "coding"},
+		SelectionLabels: map[string]string{"boxe.dev/profile": "coding", LabelSandbox: "alice-1"},
 		NodeName:        "boxe-worker", PodIP: "10.244.1.7", Active: true,
 	}
 	assertBinding(t, claimed, want)
@@ -165,7 +166,7 @@ func TestIdentityFields(t *testing.T) {
 		State: Direct, Namespace: ns, SandboxName: podName, SandboxUID: sbxUID,
 		PodName: podName, PodUID: podUID, IdentityName: podName,
 		SPIFFEID:        "spiffe://example.org/ns/team-a/direct/" + podName,
-		SelectionLabels: map[string]string{}, NodeName: "boxe-worker", PodIP: "10.244.1.7", Active: true,
+		SelectionLabels: map[string]string{LabelSandbox: podName}, NodeName: "boxe-worker", PodIP: "10.244.1.7", Active: true,
 	}
 	assertBinding(t, direct, want)
 }
@@ -234,6 +235,43 @@ func TestSelectionLabels(t *testing.T) {
 	want := map[string]string{"boxe.dev/profile": "coding", "boxe.dev/": "empty-name", "boxe.dev/sub/structured": "yes"}
 	if !maps.Equal(b.SelectionLabels, want) {
 		t.Fatalf("selection labels = %v, want %v", b.SelectionLabels, want)
+	}
+}
+
+// TestSandboxLabel: boxe.dev/sandbox comes from the identity name, never
+// from the pod, and only when the binding has an identity and the name fits
+// in a label value.
+func TestSandboxLabel(t *testing.T) {
+	forged := func(p *corev1.Pod) { p.Labels = maps.Clone(p.Labels); p.Labels[LabelSandbox] = "victim" }
+	claimed := Compute(pod(claimedLabels, claimedAnns, forged), sandbox(claimRef), "boxe.local")
+	if claimed.State != Claimed || claimed.SelectionLabels[LabelSandbox] != "alice-1" {
+		t.Fatalf("claimed: state %s, labels %v; want boxe.dev/sandbox alice-1", claimed.State, claimed.SelectionLabels)
+	}
+	direct := Compute(pod(nil, nil, func(p *corev1.Pod) { p.Labels = map[string]string{LabelSandbox: "victim"} }), sandbox(), "boxe.local")
+	if direct.State != Direct || direct.SelectionLabels[LabelSandbox] != podName {
+		t.Fatalf("direct: state %s, labels %v; want boxe.dev/sandbox %s", direct.State, direct.SelectionLabels, podName)
+	}
+	unclaimed := Compute(pod(map[string]string{LabelSandbox: "victim"}, nil), sandbox(poolRef), "boxe.local")
+	if v, ok := unclaimed.SelectionLabels[LabelSandbox]; unclaimed.State != Unclaimed || ok {
+		t.Fatalf("unclaimed: state %s, boxe.dev/sandbox %q; want none", unclaimed.State, v)
+	}
+
+	for _, tt := range []struct {
+		name string
+		want bool
+	}{
+		{strings.Repeat("a", 63), true},
+		{strings.Repeat("a", 64), false},
+		{"a.b-c", true},
+	} {
+		got := SelectionLabels(map[string]string{LabelSandbox: "victim", "boxe.dev/class": "agent"}, tt.name)
+		want := map[string]string{"boxe.dev/class": "agent"}
+		if tt.want {
+			want[LabelSandbox] = tt.name
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("name of %d characters: %v, want %v", len(tt.name), got, want)
+		}
 	}
 }
 

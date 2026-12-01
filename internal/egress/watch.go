@@ -138,7 +138,17 @@ type Watcher struct {
 
 	mu   sync.Mutex
 	memo map[string]*policy.Policy
-	gen  uint64 // bumped with every change, which clears memo
+	// decoded holds each namespace's decoded policies, and compiled each
+	// distinct selection's compiled policy (policy.SelectionKey), so
+	// Sandboxes that differ only in boxe.dev/sandbox share one compile.
+	decoded  map[string]decodedPolicies
+	compiled map[string]*policy.Policy
+	gen      uint64 // bumped with every change, which clears the three maps
+}
+
+type decodedPolicies struct {
+	all     []*v1alpha1.EgressPolicy
+	invalid map[policy.PolicyRef][]string
 }
 
 // NewWatcher builds the informers. onChange is called (from informer
@@ -232,7 +242,7 @@ func (w *Watcher) informers() []struct {
 
 func (w *Watcher) changed() {
 	w.mu.Lock()
-	w.memo = nil
+	w.memo, w.decoded, w.compiled = nil, nil, nil
 	w.gen++
 	w.mu.Unlock()
 	if w.onChange != nil {
@@ -347,40 +357,51 @@ func (w *Watcher) Policy(namespace string, labels map[string]string) (*policy.Po
 	// A change delivered while this compiles must not leave the result,
 	// computed from the older cache, memoised.
 	gen := w.gen
+	dec, haveDec := w.decoded[namespace]
 	w.mu.Unlock()
-	objs, err := pw.Indexer().ByIndex(cache.NamespaceIndex, namespace)
-	if err != nil {
-		return nil, errors.Join(ErrPolicyUnknown, err)
+	if !haveDec {
+		objs, err := pw.Indexer().ByIndex(cache.NamespaceIndex, namespace)
+		if err != nil {
+			return nil, errors.Join(ErrPolicyUnknown, err)
+		}
+		dec = decodedPolicies{all: make([]*v1alpha1.EgressPolicy, 0, len(objs)), invalid: map[policy.PolicyRef][]string{}}
+		for _, o := range objs {
+			u, ok := o.(*unstructured.Unstructured)
+			if !ok {
+				return nil, fmt.Errorf("%w: unexpected %T in the EgressPolicy cache", ErrPolicyUnknown, o)
+			}
+			if policyschema.IsSentinel(u.GetNamespace(), u.GetName()) {
+				// Never a policy, whatever it selects.
+				continue
+			}
+			p, problems := decodePolicy(u)
+			if len(problems) > 0 {
+				w.Log.Warn("EgressPolicy rejected: it holds what this gateway cannot decode", "namespace", p.Namespace, "name", p.Name, "problems", problems)
+				dec.invalid[policy.PolicyRef{Namespace: p.Namespace, Name: p.Name}] = problems
+			}
+			dec.all = append(dec.all, p)
+		}
 	}
-	all := make([]*v1alpha1.EgressPolicy, 0, len(objs))
-	invalid := map[policy.PolicyRef][]string{}
-	for _, o := range objs {
-		u, ok := o.(*unstructured.Unstructured)
-		if !ok {
-			return nil, fmt.Errorf("%w: unexpected %T in the EgressPolicy cache", ErrPolicyUnknown, o)
-		}
-		if policyschema.IsSentinel(u.GetNamespace(), u.GetName()) {
-			// Never a policy, whatever it selects.
-			continue
-		}
-		p, problems := decodePolicy(u)
-		if len(problems) > 0 {
-			w.Log.Warn("EgressPolicy rejected: it holds what this gateway cannot decode", "namespace", p.Namespace, "name", p.Name, "problems", problems)
-			invalid[policy.PolicyRef{Namespace: p.Namespace, Name: p.Name}] = problems
-		}
-		all = append(all, p)
-	}
-	selected, errs := policy.Select(all, namespace, labels)
+	selected, errs := policy.Select(dec.all, namespace, labels)
 	for _, e := range errs {
 		w.Log.Warn("EgressPolicy selects nothing", "err", e)
 	}
-	p := policy.CompileInstall(w.Install.OrDefault(), selected, invalid)
+	skey := policy.SelectionKey(namespace, selected)
+	w.mu.Lock()
+	p, haveP := w.compiled[skey]
+	if w.gen != gen {
+		haveP = false
+	}
+	w.mu.Unlock()
+	if !haveP {
+		p = policy.CompileInstall(w.Install.OrDefault(), selected, dec.invalid)
+	}
 	w.mu.Lock()
 	if w.gen == gen {
 		if w.memo == nil {
-			w.memo = map[string]*policy.Policy{}
+			w.memo, w.decoded, w.compiled = map[string]*policy.Policy{}, map[string]decodedPolicies{}, map[string]*policy.Policy{}
 		}
-		w.memo[key] = p
+		w.memo[key], w.decoded[namespace], w.compiled[skey] = p, dec, p
 	}
 	w.mu.Unlock()
 	return p, nil

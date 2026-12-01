@@ -89,9 +89,17 @@ func Compute(in Input) map[policy.PolicyRef]Status {
 	// same way.
 	shadows := map[policy.PolicyRef][]string{}
 	shadowSandboxes := map[policy.PolicyRef]int{}
+	// Sandboxes that select the same policies (most differ only in
+	// boxe.dev/sandbox) share one compile; each still counts.
+	compiledBy := map[string]*policy.Policy{}
 	for _, sel := range in.Selections {
 		selected, _ := policy.Select(byNS[sel.Namespace], sel.Namespace, sel.Labels)
-		compiled := policy.CompileInstall(in.Install.OrDefault(), selected, in.Invalid)
+		key := policy.SelectionKey(sel.Namespace, selected)
+		compiled, ok := compiledBy[key]
+		if !ok {
+			compiled = policy.CompileInstall(in.Install.OrDefault(), selected, in.Invalid)
+			compiledBy[key] = compiled
+		}
 		counted := map[policy.PolicyRef]bool{}
 		for _, s := range compiled.ShadowedAudit() {
 			r := s.Rule.Policy

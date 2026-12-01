@@ -50,7 +50,7 @@ There is no field for a pod template, annotations, other volumes, `imagePullSecr
 
 boxe sets the rest of the pod whatever the class says: Kata, no service account token, no host namespaces or `hostPath`, exec-only probes, no pod annotations, one container `main`, and the trust init container. The `boxe-sandbox-pod` admission policy checks the rendered pod again, independently. No class field can weaken a rule that protects the node.
 
-Every pod of the class gets the label `boxe.dev/class: <class name>`, which only boxe can set. Select on it to give one class its policies; use the class's `labels` to group several classes under one policy.
+Every pod of the class gets the label `boxe.dev/class: <class name>`, which only boxe can set. Select on it to give one class its policies; use the class's `labels` to group several classes under one policy. To give one Sandbox its own policy, select `boxe.dev/sandbox: <Sandbox name>`, which boxe derives from the Sandbox's identity; no pod carries it and nobody can set it.
 
 Apply the class and check that `boxe-controller` accepted it:
 

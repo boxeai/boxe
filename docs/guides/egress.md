@@ -17,12 +17,13 @@ Four rules hold throughout:
 
 ## 1. Select the Sandboxes
 
-A policy selects Sandboxes by their pod's labels. Those labels come from the Sandbox's SandboxClass, which a platform admin writes, and nobody creating a Sandbox can add or change them:
+A policy selects Sandboxes by their labels. Those labels come from the Sandbox's SandboxClass, which a platform admin writes, and from the Sandbox's name; nobody creating a Sandbox can add or change them:
 
 | Label | Set by | Use it to select |
 |---|---|---|
 | `boxe.dev/class: <class name>` | boxe, on every pod of the class | every Sandbox of one class |
 | the class's own `labels` (keys under `boxe.dev/`) | the class's admin | several classes at once, grouped by a label they share |
+| `boxe.dev/sandbox: <Sandbox name>` | boxe, from the Sandbox's identity; never on the pod itself | exactly one Sandbox. Every boxe Sandbox has it; a directly written claim or Sandbox whose name is over 63 characters does not |
 
 ```yaml
 apiVersion: boxe.samueltorres.github.io/v1alpha1
@@ -38,7 +39,7 @@ spec:
 
 `boxe.dev/profile: coding` is a label the class sets. To select every Sandbox of class `agent` instead, write `matchLabels: {boxe.dev/class: agent}`. `matchExpressions` works too, for example `{key: boxe.dev/class, operator: In, values: [agent, docker]}`.
 
-`boxectl sandbox classes` prints the labels each class's Sandboxes get and the policies that would select them. Only `boxe-controller` may set `boxe.dev/class`; admission refuses it from anyone else. See [Sandboxes and classes](sandboxes.md) for how classes are written and granted.
+`boxectl sandbox classes` prints the labels each class's Sandboxes get and the policies that would select them. Only `boxe-controller` may set `boxe.dev/class`; admission refuses it from anyone else. Nobody sets `boxe.dev/sandbox`: boxe derives it from the identity a Sandbox's certificate names, so even a pod made from another Sandbox's template is selected under its own name. `boxectl sandbox get` prints a Sandbox's labels, `boxe.dev/sandbox` included. See [Sandboxes and classes](sandboxes.md) for how classes are written and granted.
 
 ## 2. Allow a host
 

@@ -491,3 +491,33 @@ func TestPolicyStateRefusedList(t *testing.T) {
 		t.Fatalf("routes not enforced: %s", last)
 	}
 }
+
+// Sandboxes that differ only in boxe.dev/sandbox select the same policies
+// and share one compiled policy; a policy naming one of them by
+// boxe.dev/sandbox gives that one its own.
+func TestPolicySharedAcrossSandboxLabels(t *testing.T) {
+	one := mustUnstructured(t, `
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: one, namespace: team, resourceVersion: "1"}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/sandbox: s3}}
+  rules:
+  - http: {hosts: [one.example.com]}
+`)
+	lw := &fakePolicyLW{list: func(int) *unstructured.UnstructuredList { return listOf(sentinel(), routesPolicy(), one) }}
+	w := newSentinelTestWatcher(t, lw)
+	waitUntil(t, 10*time.Second, "routes enforced", func() (bool, string) { return routesEnforced(w) })
+	sbx := func(name string) map[string]string {
+		return map[string]string{"boxe.dev/profile": "x", "boxe.dev/sandbox": name}
+	}
+	p1, err1 := w.Policy(sentinelTestNS, sbx("s1"))
+	p2, err2 := w.Policy(sentinelTestNS, sbx("s2"))
+	p3, err3 := w.Policy(sentinelTestNS, sbx("s3"))
+	if err := errors.Join(err1, err2, err3); err != nil {
+		t.Fatal(err)
+	}
+	if p1 != p2 || p1 == p3 || p1.CoversName("one.example.com") || !p3.CoversName("one.example.com") || !p3.CoversName("api.example.com") {
+		t.Errorf("shared %v, s3 distinct %v, s3 covers one.example.com %v", p1 == p2, p1 != p3, p3.CoversName("one.example.com"))
+	}
+}

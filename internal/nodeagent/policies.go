@@ -10,6 +10,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/policyschema"
 )
@@ -53,6 +54,17 @@ type PolicyCache struct {
 	synced   bool
 	watchErr error
 	memo     map[string]*policy.Policy
+	// decoded holds each namespace's decoded policies, and compiled each
+	// distinct selection's compiled policy (policy.SelectionKey), so
+	// Sandboxes that differ only in boxe.dev/sandbox share one compile.
+	// Cleared with memo.
+	decoded  map[string]decodedPolicies
+	compiled map[string]*policy.Policy
+}
+
+type decodedPolicies struct {
+	all     []*v1alpha1.EgressPolicy
+	invalid map[policy.PolicyRef][]string
 }
 
 // Changed is called for every EgressPolicy add, update and delete.
@@ -123,31 +135,40 @@ func (c *PolicyCache) Policy(namespace string, labels map[string]string) (*polic
 	if p, ok := c.memo[key]; ok {
 		return p, nil
 	}
-	objs, err := c.List(namespace)
-	if err != nil {
-		return nil, errors.Join(ErrPolicyUnknown, err)
+	if c.memo == nil {
+		c.memo, c.decoded, c.compiled = map[string]*policy.Policy{}, map[string]decodedPolicies{}, map[string]*policy.Policy{}
 	}
-	served := make([]*unstructured.Unstructured, 0, len(objs))
-	for _, u := range objs {
-		if !policyschema.IsSentinel(u.GetNamespace(), u.GetName()) {
-			served = append(served, u)
+	dec, ok := c.decoded[namespace]
+	if !ok {
+		objs, err := c.List(namespace)
+		if err != nil {
+			return nil, errors.Join(ErrPolicyUnknown, err)
 		}
-	}
-	all, invalid := policy.DecodeAll(served)
-	if c.Log != nil {
-		for ref, problems := range invalid {
-			c.Log.Warn("EgressPolicy rejected: it holds what this build cannot decode", "namespace", ref.Namespace, "name", ref.Name, "problems", problems)
+		served := make([]*unstructured.Unstructured, 0, len(objs))
+		for _, u := range objs {
+			if !policyschema.IsSentinel(u.GetNamespace(), u.GetName()) {
+				served = append(served, u)
+			}
 		}
+		dec.all, dec.invalid = policy.DecodeAll(served)
+		if c.Log != nil {
+			for ref, problems := range dec.invalid {
+				c.Log.Warn("EgressPolicy rejected: it holds what this build cannot decode", "namespace", ref.Namespace, "name", ref.Name, "problems", problems)
+			}
+		}
+		c.decoded[namespace] = dec
 	}
-	selected, errs := policy.Select(all, namespace, labels)
+	selected, errs := policy.Select(dec.all, namespace, labels)
 	for _, e := range errs {
 		if c.Log != nil {
 			c.Log.Warn("EgressPolicy selects nothing", "err", e)
 		}
 	}
-	p := policy.CompileInstall(c.Install.OrDefault(), selected, invalid)
-	if c.memo == nil {
-		c.memo = map[string]*policy.Policy{}
+	skey := policy.SelectionKey(namespace, selected)
+	p, ok := c.compiled[skey]
+	if !ok {
+		p = policy.CompileInstall(c.Install.OrDefault(), selected, dec.invalid)
+		c.compiled[skey] = p
 	}
 	c.memo[key] = p
 	return p, nil

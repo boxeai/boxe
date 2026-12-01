@@ -25,7 +25,7 @@ Out of scope: a hostile platform admin, a hostile Team member (Team members are 
 - **An allowed credential is limited to its routes.** Method and path rules decide each request; a path an upstream could read differently (`..`, an encoded `/`) is denied, not normalised. `TRACE` and `CONNECT` never get a credential. AWS roles are scoped to the Sandbox's SPIFFE ID.
 - **DNS reveals only what policy allows.** The DNS relay answers only names some rule of the Sandbox's policies covers.
 - **Sandboxes cannot reach each other directly.** There is no pod-to-pod path. One Sandbox reaches another only through both gateways, under a Sandbox Token, and only where the target's `IngressPolicy` allows it. With no `IngressPolicy`, nobody reaches a Sandbox.
-- **A creator cannot choose a policy.** Policies select Sandboxes by labels, which come from the SandboxClass, which only admins write. Only `boxe-controller` may set `boxe.dev/class`. A Sandbox of a class needs the RBAC verb `use` on it in its namespace.
+- **A creator cannot choose a policy.** Policies select Sandboxes by labels, which come from the SandboxClass, which only admins write. Only `boxe-controller` may set `boxe.dev/class`, and nobody sets `boxe.dev/sandbox`, which boxe derives from the Sandbox's identity. A Sandbox of a class needs the RBAC verb `use` on it in its namespace.
 - **Every enforcement path fails closed.** An unknown policy, a stale view of the API, an outdated CRD, a missing schema sentinel, an unreachable decision process or Credential Provider, or a runtime that does not confirm `privileged_without_host_devices`: each denies.
 
 ## Threats, mitigations and tests
@@ -48,6 +48,7 @@ Each row is shown from inside a Kata Guest on kind by the end-to-end tests under
 | Run a Sandbox outside its class's bounds | `boxe-controller` checks image, size, env and ports against the class and makes nothing outside them | `TestSandboxClass/out-of-bounds` |
 | Use a class without the `use` grant | `boxe-sandbox-class-use` asks the authorizer as the requesting user | `TestSandboxClass/use-grant` |
 | Forge `boxe.dev/class` to be selected by a class's policies | Only `boxe-controller` may set it on a template, only agent-sandbox's controller on a pod | `TestSandboxClass/label-guard` |
+| Be selected by a policy written for one other Sandbox (`boxe.dev/sandbox`), by setting the label or by running a claim from that Sandbox's rendered template | Nobody may set the label on a pod or template; boxe derives it from the identity the binding gives, which is the claim's own name | `TestSandboxLabel` |
 | Get more than the security level allows | The renderer sets UID, capabilities and seccomp per level; the node's rules are the same at every level | `TestSandboxClass/nonroot` (UID 1000, no capabilities, cannot mount, no token); `TestSandboxClass/nonroot-uid`; `TestSandboxClass/root` |
 | A privileged container reaches the node's devices | `boxe-node` registers a privileged pod only if the runtime reports `privileged_without_host_devices = true` | `TestSandboxClass/privileged-docker` (Docker runs in the Guest on a runtime that reports it); the refusal is shown by unit tests only |
 | A Sandbox scheduled before the node can confine it | Startup taint `boxe.dev/not-enforcing`, removed only once rules are in place | `TestNodeStartupTaint` |
@@ -82,7 +83,7 @@ These are not mitigated. Plan around them.
 | The Kubernetes API server and its authorizer | Admission policies, RBAC (`use` on classes), the creator stamp, PodCertificate attestation |
 | agent-sandbox's controller | Copies a claim's creator stamp and a template's labels onto the pod |
 | SandboxClass authors (platform admins) | A class's labels decide which policies select its Sandboxes, and its level what the Guest may do to itself |
-| Writers of SandboxTemplates and agent-sandbox Sandboxes | The escape hatch chooses labels other than `boxe.dev/class` freely, and so policies. Keep it to admins. It still cannot choose the VM, a token, probes, host namespaces or `hostPath`: admission refuses those |
+| Writers of SandboxTemplates, SandboxWarmPools and agent-sandbox Sandboxes | The escape hatch chooses labels other than `boxe.dev/class` and `boxe.dev/sandbox` freely, and so policies; a warm pool may name a template `boxe-controller` rendered, and so gets its class's labels. Keep it to admins. It still cannot choose the VM, a token, probes, host namespaces or `hostPath`: admission refuses those |
 | Whoever can edit `boxe-system` | The install settings, every CA and key |
 | Whoever can write `boxe-install` and the namespace-policy ConfigMap in `boxe-system` (cluster admins: no boxe component may write ConfigMaps) | Which service each Credential URI host reaches, and which namespaces' Secrets each namespace's Sandboxes may read |
 | Credential Providers | Each decides, by its own default-deny policy, who gets its credentials |

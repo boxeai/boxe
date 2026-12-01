@@ -96,7 +96,7 @@ A Sandbox is never matched by SPIFFE ID, group, email or creator, and a Service 
 
 ### Sandbox label selector
 
-The same fields and meaning as a Kubernetes label selector, restricted to keys that start with `boxe.dev/`: the labels boxe sets (`boxe.dev/class`) and the labels a SandboxClass adds. A Sandbox cannot choose them, so it cannot choose who reaches it, or which rules it matches as a Caller. Requirements are ANDed.
+The same fields and meaning as a Kubernetes label selector, restricted to keys that start with `boxe.dev/`: the labels boxe sets (`boxe.dev/class`, and `boxe.dev/sandbox`, the Sandbox's name, which boxe derives from its identity; a directly written claim or Sandbox whose name is over 63 characters lacks it) and the labels a SandboxClass adds. A Sandbox cannot choose them, so it cannot choose who reaches it, or which rules it matches as a Caller. Requirements are ANDed.
 
 ### Status
 

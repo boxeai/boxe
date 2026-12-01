@@ -12,7 +12,6 @@ Everything on this page is open; nothing here is built. When you finish an item,
 
 ### Resource API
 
-- **Per-Sandbox selection label.** `boxe-controller` derives `boxe.dev/sandbox: <name>` from the binding so a policy can select exactly one Sandbox; admission refuses a template or pod that sets it, and a name over 63 characters gets no label. Today policies select by class labels only.
 - **`SandboxPool` for warm starts.** A namespaced `{className, replicas}` that keeps warm VMs of a class; a Sandbox whose spec is exactly `{className}` claims from it, any override starts cold. Today class-made Sandboxes start cold.
 - **IngressPolicy CRD revision.** The IngressPolicy CRD has no schema-revision annotation, so the CRD revision guard does not cover it. Deferred while the API is alpha.
 
@@ -28,6 +27,7 @@ Everything on this page is open; nothing here is built. When you finish an item,
 ### Hardening
 
 - **nftables shape check.** `boxe-node` checks that each chain has the expected number of rules, not that the rules are the expected ones.
+- **Warm pools naming a rendered template.** A `SandboxWarmPool` may name any `SandboxTemplate` in its namespace, including the `boxe-<uid>` template `boxe-controller` rendered for a boxe Sandbox, so whoever may write warm pools and claims can run a pod with that class's labels (and its class policies) without `use` on the class. `boxe.dev/sandbox` is not affected: it follows the claim's name. Suggested fix: only `boxe-controller` may create a warm pool naming a template it rendered.
 - **Pods with a Sandbox owner reference.** A pod with a controller owner reference to a Sandbox that has no pod binds as that Sandbox and could take its identity; anyone who may create pods in the namespace can write one. Suggested fix: only the agent-sandbox controller may create pods with Sandbox owners.
 - **Flaky gate case.** `TestGate/4-p0.4-confinement-with-the-real-gateway/listener-gone-nothing-leaks` failed once in a full gate (egress did not come back through the replacement gateway pod within 180 s; nothing leaked) and passed alone straight after, in 3.5 s. Probably timing under the full gate's load; not investigated.
 - **Flaky failure case.** `TestFailureModes/api-unreachable/boxe-ingress` failed once in a full gate: after the API block was lifted, ingress to the Sandbox did not come back. Run alone straight after, it passed (recovery 7.6 s after the lift). Not investigated.

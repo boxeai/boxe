@@ -78,7 +78,7 @@ The spec cannot be changed: a different class, image or size is a different Sand
 |---|---|
 | `image`, from the class's default and `image.allowed` | RuntimeClass |
 | `command` and `args` | Security level (user, capabilities, privileged) |
-| `env`, adding names only | Labels policies select on (`boxe.dev/class` and the class's `labels`) |
+| `env`, adding names only | Labels policies select on (`boxe.dev/class` and the class's `labels`; `boxe.dev/sandbox` is the Sandbox's name) |
 | `resources`, up to the class's max | Default size and max |
 | `ports` | Variables the class sets, the disk, the readiness command, placement |
 
@@ -112,7 +112,7 @@ The status reports what the claim, the agent-sandbox Sandbox, the pod, the selec
 | `status.certificate.serial` | string | Certificate serial number. |
 | `status.certificate.notAfter` | timestamp | Certificate expiry. |
 | `status.certificate.recordedAt` | timestamp | When `boxe-node` recorded it. |
-| `status.labels` | map | The `boxe.dev/` labels policies select on: the pod's once bound, the rendered template's before. |
+| `status.labels` | map | The labels policies select on: the `boxe.dev/` labels of the pod once bound, of the rendered template before, plus `boxe.dev/sandbox: <name>`. |
 | `status.egressPolicies` | list | The EgressPolicies that select the Sandbox. |
 | `status.egressPolicies[].name` | string | Policy name. |
 | `status.egressPolicies[].mode` | string | `Enforce` or `Audit`. |
