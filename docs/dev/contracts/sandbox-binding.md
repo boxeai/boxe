@@ -81,14 +81,18 @@ For every state, also:
 
 | Field | Value |
 |---|---|
-| `selectionLabels` | The Pod's labels whose key has prefix exactly `boxe.dev/` (for example `boxe.dev/class`). Nothing else |
+| `selectionLabels` | The Pod's labels whose key has prefix exactly `boxe.dev/` (for example `boxe.dev/class`), except `boxe.dev/sandbox`. For `Claimed` and `Direct` only, plus `boxe.dev/sandbox: <identityName>` when `identityName` is at most 63 characters (a longer name gets no such label). Nothing else |
 | `nodeName` | `spec.nodeName`, empty if unscheduled |
 | `podIP` | `status.podIP`, IPv4 only; empty if unassigned |
 | `active` | `deletionTimestamp` unset and `status.phase` is `Pending` or `Running` |
 
 ### Selection labels
 
-Egress Policies select on `selectionLabels` only. For a boxe Sandbox the `boxe.dev/*` pod labels come from its `SandboxClass`, through the template `boxe-controller` renders: the class's `labels` plus `boxe.dev/class: <class name>`, which boxe sets and the `boxe-class-label` admission policy keeps boxe's ([Sandbox pod admission](sandbox-pod-admission.md#pods-rendered-from-a-sandboxclass)). A hand-written template's author sets them directly, but may not set `boxe.dev/class`. Claims can add pod labels only in agent-sandbox's allowlisted domain (`sandbox.users.io` by default) and are refused for anything else, so a claimer cannot choose a policy. Labels on the boxe Sandbox, the agent-sandbox Sandbox object and the claim are not used; a boxe Sandbox's spec has no field that reaches the pod's labels.
+Egress Policies select on `selectionLabels` only.
+
+`boxe.dev/sandbox` selects exactly one Sandbox. Its value is the identity name, so for a boxe Sandbox it is the Sandbox's name. It is derived here, never read from the pod: a pod's own `boxe.dev/sandbox` is dropped, and the `boxe-sandbox-label` admission policy refuses it on a pod, a `SandboxTemplate` or an agent-sandbox Sandbox's pod template ([Sandbox pod admission](sandbox-pod-admission.md#pods-rendered-from-a-sandboxclass)). A pod made from another Sandbox's template therefore still carries its own claim's name. A pod with no identity has no `boxe.dev/sandbox`, and has no egress either.
+
+The other labels come from the pod. For a boxe Sandbox the `boxe.dev/*` pod labels come from its `SandboxClass`, through the template `boxe-controller` renders: the class's `labels` plus `boxe.dev/class: <class name>`, which boxe sets and the `boxe-class-label` admission policy keeps boxe's ([Sandbox pod admission](sandbox-pod-admission.md#pods-rendered-from-a-sandboxclass)). A hand-written template's author sets them directly, but may not set `boxe.dev/class`. Claims can add pod labels only in agent-sandbox's allowlisted domain (`sandbox.users.io` by default) and are refused for anything else, so a claimer cannot choose a policy. Labels on the boxe Sandbox, the agent-sandbox Sandbox object and the claim are not used (the claim's name is, through `identityName`); a boxe Sandbox's spec has no field that reaches the pod's labels.
 
 An EgressPolicy `sandboxSelector` that names any other key is accepted by the API server but never matches a Sandbox. An IngressPolicy selector that names one is refused by the CRD's validation.
 

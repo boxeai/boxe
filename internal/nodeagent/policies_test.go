@@ -69,6 +69,29 @@ func TestPolicyCache(t *testing.T) {
 	if _, _ = c.Policy("team", coding); lists != 1 {
 		t.Errorf("not memoized: %d lists", lists)
 	}
+	// Sandboxes that differ only in boxe.dev/sandbox share the namespace's
+	// decode and one compiled policy; one a policy names by boxe.dev/sandbox
+	// gets its own.
+	store = append(store, served(t, &v1alpha1.EgressPolicy{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: "one"},
+		Spec: v1alpha1.EgressPolicySpec{
+			SandboxSelector: metav1.LabelSelector{MatchLabels: map[string]string{"boxe.dev/sandbox": "s3"}},
+			Rules:           []v1alpha1.EgressRule{{HTTPS: &v1alpha1.HTTPSRule{Hosts: []v1alpha1.HostPattern{"one.example.com"}}}},
+		},
+	}))
+	c.Changed()
+	lists = 0
+	sbx := func(name string) map[string]string {
+		return map[string]string{"boxe.dev/profile": "coding", "boxe.dev/sandbox": name}
+	}
+	p1, _ := c.Policy("team", sbx("s1"))
+	p2, _ := c.Policy("team", sbx("s2"))
+	p3, _ := c.Policy("team", sbx("s3"))
+	if lists != 1 || p1 != p2 || p1 == p3 || p1.CoversName("one.example.com") || !p3.CoversName("one.example.com") || !p3.CoversName("a.example.com") {
+		t.Errorf("per-Sandbox labels: %d lists, shared %v, s3 distinct %v", lists, p1 == p2, p1 != p3)
+	}
+	store = store[:2]
+	c.Changed()
 
 	// An edit is reflected on the next call.
 	store[0] = served(t, mk("a", "coding", "c.example.com"))

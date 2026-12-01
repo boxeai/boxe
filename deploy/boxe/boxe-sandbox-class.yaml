@@ -96,6 +96,49 @@ spec:
   policyName: boxe-class-label
   validationActions: [Deny]
 ---
+# boxe-sandbox-label: the per-Sandbox selection label boxe.dev/sandbox is
+# derived from a pod's binding (its identity name), never read from the pod,
+# so nobody sets it: not boxe-controller, not agent-sandbox, not a user.
+# Adding or changing it on a SandboxTemplate, an agent-sandbox Sandbox's pod
+# template or a pod is refused, so the pod's labels never seem to name a
+# Sandbox the pod is not. An update that leaves it as it was is not checked
+# (an object from before this policy can still be deleted or finalized).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: boxe-sandbox-label}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxtemplates]}
+    - {apiGroups: [agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxes]}
+    - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
+  variables:
+  - name: isPod
+    expression: request.resource.resource == 'pods'
+  - name: label
+    expression: >-
+      variables.isPod ? object.metadata.?labels[?'boxe.dev/sandbox'] : object.spec.?podTemplate.?metadata.?labels[?'boxe.dev/sandbox']
+  - name: oldLabel
+    expression: >-
+      request.operation != 'UPDATE' ? optional.none() :
+      variables.isPod ? oldObject.metadata.?labels[?'boxe.dev/sandbox'] : oldObject.spec.?podTemplate.?metadata.?labels[?'boxe.dev/sandbox']
+  validations:
+  - expression: >-
+      !variables.label.hasValue() ||
+      (variables.oldLabel.hasValue() && variables.oldLabel.value() == variables.label.value())
+    messageExpression: >-
+      'boxe.dev/sandbox is the per-Sandbox selection label: boxe derives it from the pod\'s Sandbox identity, so no ' +
+      request.resource.resource + ' may set it'
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: boxe-sandbox-label}
+spec:
+  policyName: boxe-sandbox-label
+  validationActions: [Deny]
+---
 # Any authenticated user may read the SandboxClasses, so boxectl sandbox
 # classes and create can say what a class allows before boxe-controller
 # does. DECISION(P8.4): a class holds no secret (image allowlists, sizes,

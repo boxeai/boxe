@@ -51,6 +51,7 @@ import (
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/installsettings"
+	"github.com/samueltorres/boxe/internal/sandboxbinding"
 )
 
 // Labels and keys boxe sets.
@@ -59,9 +60,10 @@ const (
 	// name, so a policy can select a class with no label an admin wrote
 	// (D114, D117).
 	LabelClass = "boxe.dev/class"
-	// LabelSandbox is the per-Sandbox selection label (D102, P8.2); a class
-	// may not set it.
-	LabelSandbox = "boxe.dev/sandbox"
+	// LabelSandbox is the per-Sandbox selection label. The binding derives
+	// it from the identity name (sandboxbinding.SelectionLabels); no class,
+	// template or pod sets it, and the renderer never writes it.
+	LabelSandbox = sandboxbinding.LabelSandbox
 	// LabelSandboxNode is the node label Sandboxes run on.
 	LabelSandboxNode = "boxe.dev/sandbox-node"
 	// TaintNotEnforcing keeps Sandboxes off a node whose boxe-node is not

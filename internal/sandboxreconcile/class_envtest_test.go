@@ -316,3 +316,144 @@ func TestClassLabelGuard(t *testing.T) {
 		t.Errorf("alice added the class label: %v", err)
 	}
 }
+
+// TestSandboxLabelGuard: nobody puts boxe.dev/sandbox on a SandboxTemplate,
+// an agent-sandbox Sandbox's pod template or a pod, not even boxe-controller
+// or agent-sandbox's controller; the binding derives it. An update that
+// keeps it is not checked.
+func TestSandboxLabelGuard(t *testing.T) {
+	cfg, admin, kube := startAdmission(t, "../../deploy/boxe/boxe-sandbox-class.yaml")
+	ctx := context.Background()
+	if _, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	as := func(user string) dynamic.Interface {
+		c := rest.CopyConfig(cfg)
+		c.Impersonate = rest.ImpersonationConfig{UserName: user, Groups: []string{"system:masters", "system:authenticated"}}
+		return dynamic.NewForConfigOrDie(c)
+	}
+	const agentSandboxSA = "system:serviceaccount:agent-sandbox-system:agent-sandbox-controller"
+	labels := func(sandbox string) map[string]any {
+		l := map[string]any{"boxe.dev/profile": "x"}
+		if sandbox != "" {
+			l["boxe.dev/sandbox"] = sandbox
+		}
+		return l
+	}
+	podTmpl := func(sandbox string) map[string]any {
+		return map[string]any{"metadata": map[string]any{"labels": labels(sandbox)},
+			"spec": map[string]any{"containers": []any{map[string]any{"name": "main", "image": "x"}}}}
+	}
+	tmpl := func(sandbox string) *unstructured.Unstructured {
+		return u("extensions.agents.x-k8s.io/v1beta1", "SandboxTemplate", "t", "", map[string]any{"podTemplate": podTmpl(sandbox)})
+	}
+	asbx := func(sandbox string) *unstructured.Unstructured {
+		return u("agents.x-k8s.io/v1beta1", "Sandbox", "s", "", map[string]any{"podTemplate": podTmpl(sandbox)})
+	}
+	pod := func(sandbox string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Pod",
+			"metadata": map[string]any{"name": "p", "namespace": ns, "labels": labels(sandbox)}, "spec": podTmpl("")["spec"]}}
+	}
+	gvrs := map[string]schema.GroupVersionResource{"SandboxTemplate": sandboxbinding.TemplateGVR, "Sandbox": sandboxbinding.SandboxGVR,
+		"Pod": {Version: "v1", Resource: "pods"}}
+	dry := metav1.CreateOptions{DryRun: []string{"All"}}
+	try := func(d dynamic.Interface, o *unstructured.Unstructured) error {
+		_, err := d.Resource(gvrs[o.GetKind()]).Namespace(ns).Create(ctx, o, dry)
+		return err
+	}
+	const policy = "ValidatingAdmissionPolicy 'boxe-sandbox-label'"
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		err := try(as("alice"), tmpl("victim"))
+		if err != nil && strings.Contains(err.Error(), policy) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("policy not in effect: %v", err)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	for _, tc := range []struct {
+		desc   string
+		who    dynamic.Interface
+		obj    *unstructured.Unstructured
+		allows bool
+	}{
+		{"a template by boxe-controller", as(controllerSA), tmpl("victim"), false},
+		{"a template by alice", as("alice"), tmpl("victim"), false},
+		{"a template without it", as("alice"), tmpl(""), true},
+		{"a Sandbox by agent-sandbox", as(agentSandboxSA), asbx("victim"), false},
+		{"a Sandbox by alice", as("alice"), asbx("victim"), false},
+		{"a Sandbox without it", as("alice"), asbx(""), true},
+		{"a pod by agent-sandbox", as(agentSandboxSA), pod("victim"), false},
+		{"a pod by alice", as("alice"), pod("victim"), false},
+		{"a pod without it", as("alice"), pod(""), true},
+	} {
+		err := try(tc.who, tc.obj)
+		switch {
+		case tc.allows && err != nil:
+			t.Errorf("%s: refused: %v", tc.desc, err)
+		case !tc.allows && (err == nil || !strings.Contains(err.Error(), policy)):
+			t.Errorf("%s: %v, want refused by boxe-sandbox-label", tc.desc, err)
+		}
+	}
+	// An empty value is still the key.
+	empty := pod("")
+	_ = unstructured.SetNestedField(empty.Object, "", "metadata", "labels", "boxe.dev/sandbox")
+	if err := try(as("alice"), empty); err == nil || !strings.Contains(err.Error(), policy) {
+		t.Errorf("a pod with boxe.dev/sandbox empty: %v, want refused", err)
+	}
+
+	// Updates: adding or changing it is refused; keeping one that predates
+	// the policy is not (here an object made before the binding existed is
+	// stood in for by deleting and re-creating the binding).
+	plain, err := as("alice").Resource(sandboxbinding.TemplateGVR).Namespace(ns).Create(ctx, tmpl(""), metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := plain.DeepCopy()
+	_ = unstructured.SetNestedField(add.Object, "victim", "spec", "podTemplate", "metadata", "labels", "boxe.dev/sandbox")
+	if _, err := as(controllerSA).Resource(sandboxbinding.TemplateGVR).Namespace(ns).Update(ctx, add, metav1.UpdateOptions{}); err == nil ||
+		!strings.Contains(err.Error(), policy) {
+		t.Errorf("boxe-controller added the label: %v", err)
+	}
+	vapb := admin.Resource(schema.GroupVersionResource{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicybindings"})
+	binding, err := vapb.Get(ctx, "boxe-sandbox-label", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vapb.Delete(ctx, "boxe-sandbox-label", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var old *unstructured.Unstructured
+	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		o := tmpl("victim")
+		o.SetName("old")
+		if old, err = as("alice").Resource(sandboxbinding.TemplateGVR).Namespace(ns).Create(ctx, o, metav1.CreateOptions{}); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("policy still in effect after its binding was deleted: %v", err)
+		}
+	}
+	binding.SetResourceVersion("")
+	if _, err := vapb.Create(ctx, binding, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	change := old.DeepCopy()
+	_ = unstructured.SetNestedField(change.Object, "other", "spec", "podTemplate", "metadata", "labels", "boxe.dev/sandbox")
+	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		_, err := as("alice").Resource(sandboxbinding.TemplateGVR).Namespace(ns).Update(ctx, change, metav1.UpdateOptions{DryRun: []string{"All"}})
+		if err != nil && strings.Contains(err.Error(), policy) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("changing the label: %v, want refused", err)
+		}
+	}
+	keep := old.DeepCopy()
+	keep.SetAnnotations(map[string]string{"note": "x"})
+	if _, err := as("alice").Resource(sandboxbinding.TemplateGVR).Namespace(ns).Update(ctx, keep, metav1.UpdateOptions{DryRun: []string{"All"}}); err != nil {
+		t.Errorf("an update keeping the label: %v", err)
+	}
+}

@@ -276,8 +276,8 @@ func TestSummaryOfAHealthySandbox(t *testing.T) {
 	if s.SPIFFEID != "spiffe://boxe.local/ns/research/sandbox/alice-coding" || !s.Certificate.Issued || s.Certificate.Serial != "ab12" {
 		t.Errorf("identity %s %+v", s.SPIFFEID, s.Certificate)
 	}
-	if len(s.Labels) != 1 || s.Labels["boxe.dev/profile"] != "coding" {
-		t.Errorf("selection labels %v (only boxe.dev/ keys count)", s.Labels)
+	if len(s.Labels) != 2 || s.Labels["boxe.dev/profile"] != "coding" || s.Labels["boxe.dev/sandbox"] != testClaim {
+		t.Errorf("selection labels %v (only boxe.dev/ keys count, plus boxe.dev/sandbox from the binding)", s.Labels)
 	}
 	if len(s.EgressPolicies) != 1 || s.EgressPolicies[0].Accepted != "True" || s.EgressPolicies[0].Source != "status" {
 		t.Errorf("egress %+v", s.EgressPolicies)
@@ -416,6 +416,10 @@ func TestWarnNotBound(t *testing.T) {
 	// Before binding, the template's labels say which policies will apply.
 	if len(s.EgressPolicies) != 1 || len(s.Hostnames) != 1 {
 		t.Fatalf("template's policies and ports: %+v %+v", s.EgressPolicies, s.Hostnames)
+	}
+	// And boxe.dev/sandbox is the claim's name, as the binding will make it.
+	if s.Labels["boxe.dev/sandbox"] != testClaim {
+		t.Fatalf("labels before binding %v, want boxe.dev/sandbox %s (the claim's name)", s.Labels, testClaim)
 	}
 }
 

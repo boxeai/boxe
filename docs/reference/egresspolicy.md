@@ -95,7 +95,7 @@ Paths below use `[]` for "every item of a list": `spec.rules[].https.hosts` is t
 | `spec.enforcementMode` | string | `Enforce` | `Enforce` denies what no rule allows. `Audit` forwards requests that no route allows on the policy's hosts and logs them as would-deny. See [Audit mode](#audit-mode). | `Enforce` or `Audit`. |
 | `spec.rules` | list of rule | yes | The allow rules. | 1 to 128 items. |
 
-boxe matches the selector against a Sandbox's `boxe.dev/` labels only: `boxe.dev/class` (the SandboxClass name, set by boxe) and the labels the SandboxClass adds. A Sandbox cannot choose these labels, so it cannot choose its policy. A selector on any other key behaves as if the Sandbox did not carry that key.
+boxe matches the selector against a Sandbox's `boxe.dev/` labels only: `boxe.dev/class` (the SandboxClass name, set by boxe), the labels the SandboxClass adds, and `boxe.dev/sandbox` (the Sandbox's name, derived by boxe from its identity; a directly written claim or Sandbox whose name is over 63 characters gets none). A Sandbox cannot choose these labels, so it cannot choose its policy. A selector on any other key behaves as if the Sandbox did not carry that key.
 
 ### spec.rules[]
 

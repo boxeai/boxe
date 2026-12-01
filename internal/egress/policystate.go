@@ -39,7 +39,8 @@ type PolicyState struct {
 	Invalid map[policy.PolicyRef][]string
 	// Selections are the distinct namespace and selection labels of every
 	// Sandbox that could open a tunnel now (bound with an identity, pod not
-	// deleting), as LiveTables finds them.
+	// deleting), as LiveTables finds them: one per Sandbox, since each has
+	// its own boxe.dev/sandbox.
 	Selections []Selection
 }
 
