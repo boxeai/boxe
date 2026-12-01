@@ -92,7 +92,7 @@ var (
 	CleartextCredential = Check{"BX301", "cleartext-credential", Warning,
 		"A credential is on an http rule: the gateway sends the real secret to the upstream without TLS."}
 	CredentialSecretGrant = Check{"BX302", "credential-secret-grant", Info,
-		"The Secret a k8s.boxe.dev URI names is served only if a CredentialGrant lets the Sandbox's namespace read its namespace; that cannot be checked offline."}
+		"The Secret a k8s.boxe.dev URI names is served only if the k8s provider's namespace policy lets the Sandbox's namespace read its namespace; that cannot be checked offline."}
 	CredentialHeader = Check{"BX304", "credential-header", Error,
 		"A credential's header name or prefix fails the compiler's checks: not an HTTP token, Host or a header of the gateway's own, or a prefix with a control character."}
 	CredentialMismatch = Check{"BX305", "credential-mismatch", Error,
@@ -104,7 +104,7 @@ var (
 	CredentialURI = Check{"BX307", "credential-uri", Error,
 		"A credential URI names a bundled provider (k8s.boxe.dev, aws.boxe.dev) with a path it refuses, or an RPC it does not serve: every request the rule allows gets 403."}
 	CredentialProvider = Check{"BX308", "credential-provider", Info,
-		"A credential URI names a provider other than the bundled ones, which must be registered by a CredentialProvider of that name; not checkable offline."}
+		"A credential URI names a provider other than the bundled ones, which the install setting credentialProviders must select by that name; not checkable offline."}
 )
 
 // Checks lists every check, in code order.

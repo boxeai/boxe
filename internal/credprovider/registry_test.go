@@ -5,90 +5,91 @@ import (
 	"strings"
 	"testing"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
 )
 
-func providerObj(t *testing.T, doc string) *unstructured.Unstructured {
-	t.Helper()
-	u := &unstructured.Unstructured{}
-	if err := yaml.Unmarshal([]byte("apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: CredentialProvider\n"+doc), &u.Object); err != nil {
-		t.Fatal(err)
-	}
-	return u
-}
-
-// TestValidateProvider: a registration resolves its SPIFFE ID in the
-// install namespace of the given trust domain, and every malformed field
-// refuses the whole object, as does a field this build does not know.
-func TestValidateProvider(t *testing.T) {
-	u := providerObj(t, "metadata: {name: vault.example.com}\nspec: {address: 'vault-provider.boxe-system.svc:50051', serviceAccount: vault-provider, rpcs: [FetchSecret]}")
-	p, err := DecodeProvider(u)
+func TestParseProviders(t *testing.T) {
+	regs, err := ParseProviders(`[{"name":"k8s.boxe.dev"},{"name":"aws.boxe.dev"},
+		{"name":"vault.example.com","address":"vault-provider.boxe-system.svc:50051","serviceAccount":"vault-provider"}]`, "boxe.local")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := ValidateProvider(p, "boxe.local")
-	if err != nil || r.Name != "vault.example.com" || r.SPIFFEID.String() != "spiffe://boxe.local/ns/boxe-system/sa/vault-provider" ||
-		!r.Serves(RPCFetchSecret) || r.Serves(RPCFetchAWSCredentials) || r.Address != "vault-provider.boxe-system.svc:50051" {
-		t.Fatalf("%+v %v", r, err)
+	want := []Registration{
+		{Name: "k8s.boxe.dev", Address: "boxe-credprovider-k8s.boxe-system.svc:9443"},
+		{Name: "aws.boxe.dev", Address: "boxe-credprovider-aws.boxe-system.svc:9443"},
+		{Name: "vault.example.com", Address: "vault-provider.boxe-system.svc:50051"},
 	}
-	if !strings.Contains(ProviderMessage(r), "spiffe://boxe.local/ns/boxe-system/sa/vault-provider") {
-		t.Errorf("message %q does not name the pinned identity", ProviderMessage(r))
+	ids := []string{"spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-k8s", "spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-aws",
+		"spiffe://boxe.local/ns/boxe-system/sa/vault-provider"}
+	if len(regs) != len(want) {
+		t.Fatalf("regs %+v", regs)
 	}
-	for name, c := range map[string]struct{ doc, want string }{
-		"bad name":      {"metadata: {name: A_B}\nspec: {address: 'a:1', serviceAccount: p, rpcs: [FetchSecret]}", "DNS-1123"},
-		"no port":       {"metadata: {name: a.b}\nspec: {address: a, serviceAccount: p, rpcs: [FetchSecret]}", "spec.address"},
-		"bad port":      {"metadata: {name: a.b}\nspec: {address: 'a:99999', serviceAccount: p, rpcs: [FetchSecret]}", "spec.address"},
-		"leading zero":  {"metadata: {name: a.b}\nspec: {address: 'a:0443', serviceAccount: p, rpcs: [FetchSecret]}", "spec.address"},
-		"URL address":   {"metadata: {name: a.b}\nspec: {address: 'https://a:1', serviceAccount: p, rpcs: [FetchSecret]}", "spec.address"},
-		"no SA":         {"metadata: {name: a.b}\nspec: {address: 'a:1', serviceAccount: '', rpcs: [FetchSecret]}", "spec.serviceAccount"},
-		"SA with slash": {"metadata: {name: a.b}\nspec: {address: 'a:1', serviceAccount: 'team-a/p', rpcs: [FetchSecret]}", "spec.serviceAccount"},
-		"no RPC":        {"metadata: {name: a.b}\nspec: {address: 'a:1', serviceAccount: p, rpcs: []}", "spec.rpcs"},
-		"unknown RPC":   {"metadata: {name: a.b}\nspec: {address: 'a:1', serviceAccount: p, rpcs: [FetchCredential]}", "FetchCredential"},
-		"repeated RPC":  {"metadata: {name: a.b}\nspec: {address: 'a:1', serviceAccount: p, rpcs: [FetchSecret, FetchSecret]}", "twice"},
-		"unknown field": {"metadata: {name: a.b}\nspec: {address: 'a:1', serviceAccount: p, rpcs: [FetchSecret], namespace: team-a}", "does not decode"},
+	for i, r := range regs {
+		if r.Name != want[i].Name || r.Address != want[i].Address || r.SPIFFEID.String() != ids[i] {
+			t.Errorf("reg %d: %+v", i, r)
+		}
+	}
+	// A single object, as Substrate's flag takes.
+	if regs, err := ParseProviders(`{"name":"k8s.boxe.dev","address":"other.boxe-system.svc:1"}`, "boxe.local"); err != nil || len(regs) != 1 || regs[0].Address != "other.boxe-system.svc:1" {
+		t.Errorf("one object: %+v %v", regs, err)
+	}
+	// Turned off.
+	if regs, err := ParseProviders(` {"enabled":false} `, "boxe.local"); err != nil || len(regs) != 0 {
+		t.Errorf("enabled false: %+v %v", regs, err)
+	}
+	for name, raw := range map[string]string{
+		"empty":                       ``,
+		"empty array":                 `[]`,
+		"a string":                    `"k8s.boxe.dev"`,
+		"unknown key":                 `{"name":"k8s.boxe.dev","rpcs":["FetchSecret"]}`,
+		"enabled false with a name":   `{"enabled":false,"name":"k8s.boxe.dev"}`,
+		"array entry enabled false":   `[{"name":"k8s.boxe.dev"},{"enabled":false}]`,
+		"no name":                     `{"address":"a.b:1"}`,
+		"name twice":                  `[{"name":"k8s.boxe.dev"},{"name":"k8s.boxe.dev"}]`,
+		"upper-case name":             `{"name":"K8s.boxe.dev"}`,
+		"third party without address": `{"name":"vault.example.com","serviceAccount":"v"}`,
+		"third party without sa":      `{"name":"vault.example.com","address":"v.boxe-system.svc:1"}`,
+		"address without port":        `{"name":"k8s.boxe.dev","address":"a.b"}`,
+		"address port zero":           `{"name":"k8s.boxe.dev","address":"a.b:0"}`,
+		"address leading zero":        `{"name":"k8s.boxe.dev","address":"a.b:080"}`,
+		"address IP literal":          `{"name":"k8s.boxe.dev","address":"[::1]:9443"}`,
+		"bad service account":         `{"name":"k8s.boxe.dev","serviceAccount":"Bad_SA"}`,
+		"trailing data":               `{"name":"k8s.boxe.dev"} {}`,
 	} {
-		p, err := DecodeProvider(providerObj(t, c.doc))
-		if err == nil {
-			_, err = ValidateProvider(p, "boxe.local")
-		}
-		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: %v, want an error containing %q", name, err, c.want)
+		if regs, err := ParseProviders(raw, "boxe.local"); err == nil {
+			t.Errorf("%s: accepted: %+v", name, regs)
 		}
 	}
 }
 
-// TestShippedProviders: the install registers the two bundled providers,
-// each pinned to its own service account and serving exactly its RPCs.
+// TestShippedProviders: the install's credentialProviders selects both
+// bundled providers at their Services, pinned to their service accounts.
 func TestShippedProviders(t *testing.T) {
-	b, err := os.ReadFile("../../deploy/boxe/credential-providers.yaml")
+	b, err := os.ReadFile("../../deploy/boxe/namespace.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{
-		"k8s.boxe.dev": "boxe-credprovider-k8s.boxe-system.svc:9443 spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-k8s [FetchAWSCredentials FetchSecret]",
-		"aws.boxe.dev": "boxe-credprovider-aws.boxe-system.svc:9443 spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-aws [FetchAWSCredentials]",
-	}
-	n := 0
 	for _, doc := range strings.Split(string(b), "\n---\n") {
-		u := &unstructured.Unstructured{}
-		if err := yaml.UnmarshalStrict([]byte(doc), &u.Object); err != nil {
+		var cm struct {
+			Kind     string
+			Metadata struct{ Name string }
+			Data     map[string]string
+		}
+		if err := yaml.Unmarshal([]byte(doc), &cm); err != nil {
 			t.Fatal(err)
 		}
-		p, err := DecodeProvider(u)
+		if cm.Kind != "ConfigMap" || cm.Metadata.Name != "boxe-install" {
+			continue
+		}
+		regs, err := ParseProviders(cm.Data["credentialProviders"], cm.Data["trustDomain"])
 		if err != nil {
 			t.Fatal(err)
 		}
-		r, err := ValidateProvider(p, "boxe.local")
-		if err != nil {
-			t.Fatal(err)
+		if len(regs) != 2 || regs[0].SPIFFEID.String() != "spiffe://boxe.local/ns/boxe-system/sa/"+ServiceAccount ||
+			regs[1].SPIFFEID.String() != "spiffe://boxe.local/ns/boxe-system/sa/"+AWSServiceAccount {
+			t.Errorf("shipped providers %+v", regs)
 		}
-		if got := r.Address + " " + r.SPIFFEID.String() + " [" + strings.Join(r.RPCs, " ") + "]"; got != want[r.Name] {
-			t.Errorf("provider %s: %s, want %s", r.Name, got, want[r.Name])
-		}
-		n++
+		return
 	}
-	if n != len(want) {
-		t.Errorf("%d providers shipped, want %d", n, len(want))
-	}
+	t.Fatal("no boxe-install ConfigMap in namespace.yaml")
 }

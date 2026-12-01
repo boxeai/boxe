@@ -8,8 +8,8 @@
 //     decides each inner HTTP request on the inspected and cleartext legs,
 //     and applies the allowing rule's effects: replaceHeaders writes each
 //     header the request carries with a credential fetched, for each
-//     request, from the Credential Provider its credentialUri names among the
-//     CredentialProviders (watched live; never cached), or a
+//     request, from the Credential Provider its credentialUri names among
+//     those --credential-providers selects (never cached), or a
 //     sandboxJwt Sandbox Token minted by boxe-identity (D94; reused until a
 //     third of its lifetime is left); resignAwsSigV4 re-signs the request
 //     with credentials from the provider its URI names (P3.4, D93; expiring
@@ -56,7 +56,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
-	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
@@ -115,6 +114,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	instance := fs.String("instance", os.Getenv("POD_NAME"), "this pod's name, for decision events")
 	recent := fs.Duration("recent-tables", 15*time.Minute, "how long a handed-out policy table stays in Envoy without a live Sandbox using it")
 	credTimeout := fs.Duration("credential-timeout", egress.CredentialTimeout, "deadline of one FetchSecret call; at most the inner ext_proc's message_timeout ("+egress.InnerExtprocTimeout.String()+") less "+egress.CredentialMargin.String())
+	credProviders := fs.String("credential-providers", "", `the Credential Providers to call, as the install setting credentialProviders: a JSON object or array of {"enabled", "name", "address", "serviceAccount"}; {"enabled":false} selects none`)
 	awsTimeout := fs.Duration("aws-credential-timeout", egress.AWSCredentialTimeout, "deadline of one FetchAWSCredentials call; above the aws provider's own "+credprovider.AWSFetchBound.String()+" bound and at most the inner ext_proc's message_timeout less "+egress.CredentialMargin.String())
 	bodyLimit := fs.Int("sigv4-body-limit", egress.DefaultSigV4BodyLimit, "largest request body buffered to sign a SigV4 request without a payload hash header (bytes); larger ones get 413")
 	// P4.6: Sandbox to Sandbox. One install setting shared with boxe-ingress
@@ -238,26 +238,33 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		// A buffered SigV4 body arrives in one ext_proc message.
 		grpc.MaxRecvMsgSize(*bodyLimit+1<<20),
 	)
-	// The Credential Providers: the cluster's CredentialProviders, watched
-	// live. Each is dialled over mTLS with the component certificate, the
-	// server required to be exactly the component SPIFFE ID of its service
-	// account in boxe-system. No secret is cached: each injected request is
-	// one call. The Sandbox SPIFFE ID, name and UID the gateway sends come
-	// only from the tunnel's verified Sandbox Certificate. Until the first
-	// LIST of CredentialProviders is in, every credential is refused and
-	// /readyz fails.
-	dc, err := dynamic.NewForConfig(cfg)
+	// The Credential Providers --credential-providers selects (the install
+	// setting credentialProviders, as Agent Substrate's
+	// --credential-provider), fixed until a restart. Each is dialled over
+	// mTLS with the component certificate, the server required to be
+	// exactly the component SPIFFE ID of its service account in
+	// boxe-system. No secret is cached: each injected request is one call.
+	// The Sandbox SPIFFE ID, name and UID the gateway sends come only from
+	// the tunnel's verified Sandbox Certificate.
+	regs, err := credprovider.ParseProviders(*credProviders, *trustDomain)
 	if err != nil {
 		return err
 	}
-	providers := &egress.ProviderRegistry{}
-	egress.WatchProviders(ctx, dc, *trustDomain, func(r credprovider.Registration) (credproviderv1.CredentialProviderServiceClient, io.Closer, error) {
+	providers, closers, err := egress.DialProviders(regs, func(r credprovider.Registration) (credproviderv1.CredentialProviderServiceClient, io.Closer, error) {
 		cc, err := grpc.NewClient(r.Address, grpc.WithTransportCredentials(credentials.NewTLS(src.ClientConfig(tlsconfig.AuthorizeIDs(r.SPIFFEID)))))
 		if err != nil {
 			return nil, nil, err
 		}
 		return credproviderv1.NewCredentialProviderServiceClient(cc), cc, nil
-	}, providers, log)
+	}, log)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		for _, c := range closers {
+			_ = c.Close()
+		}
+	}()
 	log.Info("credential timeouts", "timeout", credTimeout.String(), "aws_timeout", awsTimeout.String())
 	pc := &egress.ProviderCredentials{Timeout: *credTimeout, AWSTimeout: *awsTimeout, Registry: providers}
 	log.Info("sigv4", "body_limit", *bodyLimit)
@@ -304,7 +311,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 			http.NotFound(w, r)
 			return
 		}
-		if err := errors.Join(watcher.Ready(), watcher.PoliciesReady(), providers.Ready()); err != nil {
+		if err := errors.Join(watcher.Ready(), watcher.PoliciesReady()); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}

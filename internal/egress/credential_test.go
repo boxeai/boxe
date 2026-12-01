@@ -314,7 +314,6 @@ func TestCredentialFailures(t *testing.T) {
 		{name: "unavailable", err: refusal(codes.Unavailable), status: 503, reason: ReasonCredentialUnavailable},
 		{name: "deadline", err: refusal(codes.DeadlineExceeded), status: 503, reason: ReasonCredentialUnavailable},
 		{name: "provider not registered", err: errProviderUnknown, status: 500, reason: ReasonCredentialProviderUnknown},
-		{name: "provider does not serve FetchSecret", err: errProviderRPC, status: 500, reason: ReasonCredentialProviderUnknown},
 		{name: "no provider", nilProv: true, status: 500, reason: ReasonCredentialProviderUnknown},
 		// A value the gateway cannot write is refused, retryably.
 		{name: "served value empty", value: "", status: 503, reason: ReasonCredentialUnavailable},
@@ -436,8 +435,7 @@ func (f *fakeProviderClient) FetchAWSCredentials(ctx context.Context, in *credpr
 	return f.awsResp, f.err
 }
 
-// registry is a k8s provider serving both RPCs, an aws provider serving
-// FetchAWSCredentials and a third-party provider serving FetchSecret.
+// registry selects the k8s and aws providers and a third-party one.
 func registry() (*ProviderCredentials, map[string]*fakeProviderClient) {
 	cs := map[string]*fakeProviderClient{
 		"k8s.boxe.dev":      {resp: &credproviderv1.FetchSecretResponse{OpaqueBytes: []byte(testSecret)}},
@@ -445,16 +443,14 @@ func registry() (*ProviderCredentials, map[string]*fakeProviderClient) {
 		"vault.example.com": {resp: &credproviderv1.FetchSecretResponse{OpaqueBytes: []byte("vault-" + testSecret)}},
 	}
 	return &ProviderCredentials{Registry: NewProviderRegistry(map[string]*Provider{
-		"k8s.boxe.dev":      {Name: "k8s.boxe.dev", Client: cs["k8s.boxe.dev"], RPCs: []string{"FetchSecret", "FetchAWSCredentials"}},
-		"aws.boxe.dev":      {Name: "aws.boxe.dev", Client: cs["aws.boxe.dev"], RPCs: []string{"FetchAWSCredentials"}},
-		"vault.example.com": {Name: "vault.example.com", Client: cs["vault.example.com"], RPCs: []string{"FetchSecret"}},
+		"k8s.boxe.dev":      {Name: "k8s.boxe.dev", Client: cs["k8s.boxe.dev"]},
+		"aws.boxe.dev":      {Name: "aws.boxe.dev", Client: cs["aws.boxe.dev"]},
+		"vault.example.com": {Name: "vault.example.com", Client: cs["vault.example.com"]},
 	})}, cs
 }
 
-// TestProviderRouting (D90, D93): each URI goes to the provider its host
-// names, and only with an RPC that provider declares; a host the registry
-// does not have, or an RPC its provider does not serve, is refused without
-// any call.
+// TestProviderRouting: each URI goes to the provider its host names; a host
+// no selected provider serves is refused without any call.
 func TestProviderRouting(t *testing.T) {
 	p, cs := registry()
 	const sbx = "spiffe://boxe.local/ns/research/sandbox/a"
@@ -487,12 +483,10 @@ func TestProviderRouting(t *testing.T) {
 		uri, rpc string
 		want     error
 	}{
-		"unregistered host":                  {"boxe-secret://evil.example.com/a/b", "FetchSecret", errProviderUnknown},
-		"unregistered host, AWS":             {"boxe-secret://evil.example.com/a/b", "FetchAWSCredentials", errProviderUnknown},
-		"a host that differs in a label":     {"boxe-secret://k8s.boxe.dev.evil.com/research/a/b", "FetchSecret", errProviderUnknown},
-		"not a URI":                          {"k8s.boxe.dev/research/a/b", "FetchSecret", errProviderUnknown},
-		"aws provider asked for FetchSecret": {credentialuriAWS, "FetchSecret", errProviderRPC},
-		"vault asked for AWS credentials":    {vault, "FetchAWSCredentials", errProviderRPC},
+		"unregistered host":              {"boxe-secret://evil.example.com/a/b", "FetchSecret", errProviderUnknown},
+		"unregistered host, AWS":         {"boxe-secret://evil.example.com/a/b", "FetchAWSCredentials", errProviderUnknown},
+		"a host that differs in a label": {"boxe-secret://k8s.boxe.dev.evil.com/research/a/b", "FetchSecret", errProviderUnknown},
+		"not a URI":                      {"k8s.boxe.dev/research/a/b", "FetchSecret", errProviderUnknown},
 	} {
 		var err error
 		if c.rpc == "FetchSecret" {
@@ -510,15 +504,12 @@ func TestProviderRouting(t *testing.T) {
 	if code, reason := refusalOf(errProviderUnknown); code != 500 || reason != ReasonCredentialProviderUnknown {
 		t.Errorf("unknown provider: %d %s", code, reason)
 	}
-	if code, reason := refusalOf(errProviderRPC); code != 500 || reason != ReasonCredentialProviderUnknown {
-		t.Errorf("wrong RPC: %d %s", code, reason)
-	}
 	cs["k8s.boxe.dev"].err = refusal(codes.NotFound)
 	if _, err := p.Fetch(context.Background(), apiURI, sbx); credprovider.HTTPStatus(err) != 403 {
 		t.Fatalf("refusal: %v", err)
 	}
 	var none *ProviderCredentials
-	if _, err := none.Fetch(context.Background(), apiURI, ""); !errors.Is(err, errRegistryNotLoaded) {
+	if _, err := none.Fetch(context.Background(), apiURI, ""); !errors.Is(err, errNoProvider) {
 		t.Fatalf("no registry: %v", err)
 	}
 }

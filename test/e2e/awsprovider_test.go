@@ -20,8 +20,8 @@
 //     Sandbox as the session; a second call is served from the cache;
 //   - Sandbox awp-b in boxe-e2e-awsp-other naming the same role is refused
 //     by Floci (the trust policy's sub condition): PERMISSION_DENIED;
-//   - static keys (a k8s.boxe.dev URI, served by boxe-credprovider-k8s
-//     since P5.9, D93) in a namespace the grant table grants are served, and
+//   - static keys (a k8s.boxe.dev URI, served by boxe-credprovider-k8s) in
+//     a namespace its namespace policy grants are served, and
 //     GetCallerIdentity with them names the static user; another
 //     namespace's are refused before any read (PERMISSION_DENIED); a URI
 //     sent to the provider of the other kind is refused (INVALID_ARGUMENT);

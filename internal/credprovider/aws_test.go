@@ -185,13 +185,12 @@ func staticReq(spiffe, ns, name string) *credproviderv1.FetchAWSCredentialsReque
 }
 
 // newStatic is the k8s provider for static keys, called directly (peerCtx
-// stands in for the mTLS peer), its grant table granting research its own
-// namespace.
+// stands in for the mTLS peer), its namespace policy granting research its
+// own namespace.
 func newStatic(t *testing.T, logs *syncBuffer, objs ...runtime.Object) (*K8sServer, *fake.Clientset) {
 	t.Helper()
 	c := fake.NewClientset(objs...)
-	g := &Grants{}
-	g.Set(map[string][]string{team: {team}})
+	g := mustPolicy(t, "policies: [{namespace: "+team+", allowedNamespaces: ["+team+"]}]")
 	srv, err := NewK8sServer(td, installN, c, g, slog.New(slog.NewJSONHandler(logs, nil)))
 	if err != nil {
 		t.Fatal(err)

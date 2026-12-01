@@ -286,7 +286,7 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 	// An inner control character: the gateway refuses to write it.
 	hcSecretIn(t, g2NS, "gate2-badvalue", "api-key", g2Secrets["badvalue"]+"\x01x")
 	hcSecretIn(t, g2NS, "gate2-long", "api-key", g2Secrets["long"])
-	// D91: the provider grants nothing by default, not even the Sandbox's
+	// The provider grants nothing by default, not even the Sandbox's
 	// own namespace.
 	e2eGrant(t, g2NS, g2NS)
 	dlKubectl(t, "-n", dlInstallNS, "rollout", "restart", "deploy/boxe-egress")

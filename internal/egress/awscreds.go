@@ -55,7 +55,7 @@ func (AWSCredentials) GoString() string { return "AWSCredentials{REDACTED}" }
 // FetchAWS implements Credentials: one FetchAWSCredentials call to the
 // URI's provider.
 func (p *ProviderCredentials) FetchAWS(ctx context.Context, r AWSRequest) (AWSCredentials, error) {
-	pr, err := p.route(r.URI, rpcFetchAWSCredentials)
+	pr, err := p.route(r.URI)
 	if err != nil {
 		return AWSCredentials{}, err
 	}
@@ -94,7 +94,7 @@ const defaultAWSCacheEntries = 10000
 // new UID) never meets its predecessor's entry. It holds successes only; an
 // entry lapses at expire_time minus AWSCacheMargin and is dropped by a
 // provider refusal for its key (D38). Static keys (no expire_time) are never
-// cached, so a rotated or unlabelled Secret, or a revoked grant, takes
+// cached, so a rotated or deleted Secret, or a revoked grant, takes
 // effect on the next request, as for replaceHeaders (D12, D57).
 type AWSCache struct {
 	// Max caps the entries (default 10000).

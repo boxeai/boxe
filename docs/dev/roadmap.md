@@ -32,6 +32,7 @@ Everything on this page is open; nothing here is built. When you finish an item,
 - **Flaky gate case.** `TestGate/4-p0.4-confinement-with-the-real-gateway/listener-gone-nothing-leaks` failed once in a full gate (egress did not come back through the replacement gateway pod within 180 s; nothing leaked) and passed alone straight after, in 3.5 s. Probably timing under the full gate's load; not investigated.
 - **Flaky failure case.** `TestFailureModes/api-unreachable/boxe-ingress` failed once in a full gate: after the API block was lifted, ingress to the Sandbox did not come back. Run alone straight after, it passed (recovery 7.6 s after the lift). Not investigated.
 - **AWS `sub` check, live red run.** The threat matrix row for using another Team's role has not been run with its mitigation removed on the AWS side.
+- **Provider pinning, end to end.** The gateway accepts a Credential Provider only with the SPIFFE ID its `credentialProviders` entry pins. A unit test covers it; no e2e test shows a provider with the wrong identity refused, because a test cannot change the immutable `boxe-install` without restarting the gateway. Needs a gate step that installs a second selection.
 - **Hour-long fuzz runs.** `make fuzz FUZZTIME=1h`, every target.
 - **Fresh-cluster guide run.** Follow the install guide and quickstart as written on a cluster built from nothing.
 - **Console walk-through.** Walk every console view on kind and add the console e2e to the gate's sign-off.
@@ -79,6 +80,4 @@ Never possible in this design: per-program rules ("only `curl` may reach this ho
   - the same-named claim stays the backend and identity anchor, with a rendered template and empty warm pool;
   - the Sandbox status reasons (`ClassNotFound`, `BackendNotOwned` and the rest);
   - a narrowing resets all of a Sandbox's tunnels, at once and after 90 s, and `boxe-node` fails DNS and delivery closed while it cannot prove its API view fresh.
-  - a `CredentialProvider` names a service account in `boxe-system`, not a SPIFFE ID;
-  - a `CredentialGrant` is one Sandbox namespace and its Secret namespaces, grants add up, and it names no provider;
-  - after their first LIST, the gateway and the k8s provider keep their last view of CredentialProviders and CredentialGrants through a watch failure rather than refusing.
+  - a `credentialProviders` entry names a service account in `boxe-system`, not a SPIFFE ID;

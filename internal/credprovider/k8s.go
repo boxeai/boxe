@@ -26,8 +26,9 @@ const DefaultReadTimeout = 3 * time.Second
 // K8sServer implements boxe.credprovider.v1.CredentialProviderService over
 // Kubernetes Secrets, for URIs of provider k8s.boxe.dev: FetchSecret for
 // <namespace>/<secret>/<key>, FetchAWSCredentials for static AWS keys at
-// <namespace>/<secret>. Access is the grant table's: a Sandbox namespace may
-// read every Secret of the namespaces granted to it. It keeps no copy of any
+// <namespace>/<secret>. Access is the namespace policy's, as Agent
+// Substrate's: a Sandbox namespace may read the Secrets of the namespaces
+// granted to it, narrowed by a grant's label selector when it has one. It keeps no copy of any
 // Secret: each call is one direct GET, so a rotated Secret is served on the
 // next call.
 type K8sServer struct {
@@ -36,27 +37,26 @@ type K8sServer struct {
 	trustDomain string
 	gateway     spiffeid.ID
 	client      kubernetes.Interface
-	grants      *Grants
+	policy      *NamespacePolicy
 	readTimeout time.Duration
 	log         *slog.Logger
 }
 
 // NewK8sServer returns the provider for trustDomain, answering only the
 // Egress Gateway of installNamespace. client must be a direct API client;
-// grants is the live grant table (WatchGrants), and refuses everything until
-// it is loaded.
-func NewK8sServer(trustDomain, installNamespace string, client kubernetes.Interface, grants *Grants, log *slog.Logger) (*K8sServer, error) {
+// policy is the namespace policy (LoadNamespacePolicy).
+func NewK8sServer(trustDomain, installNamespace string, client kubernetes.Interface, policy *NamespacePolicy, log *slog.Logger) (*K8sServer, error) {
 	gw, err := GatewayID(trustDomain, installNamespace)
 	if err != nil {
 		return nil, err
 	}
-	if grants == nil {
-		return nil, errors.New("k8s provider needs a grant table")
+	if policy == nil {
+		return nil, errors.New("k8s provider needs a namespace policy")
 	}
 	if log == nil {
 		log = slog.Default()
 	}
-	return &K8sServer{trustDomain: trustDomain, gateway: gw, client: client, grants: grants, readTimeout: DefaultReadTimeout, log: log}, nil
+	return &K8sServer{trustDomain: trustDomain, gateway: gw, client: client, policy: policy, readTimeout: DefaultReadTimeout, log: log}, nil
 }
 
 // FetchSecret runs the contract's checks in order and serves on success.
@@ -93,28 +93,24 @@ func parseURI[T any](raw string, parse func(credentialuri.URI) (T, error)) (T, *
 	return v, nil
 }
 
-// authorize is checks 3 and 4: the Sandbox identity, then the grant table,
-// before anything is read.
-func (s *K8sServer) authorize(spiffeID, secretNS string) *Refusal {
+// authorize is checks 3 and 4: the Sandbox identity, then the namespace
+// policy, before anything is read. It returns the Sandbox's namespace.
+func (s *K8sServer) authorize(spiffeID, secretNS string) (string, *Refusal) {
 	sbxNS, err := SandboxNamespace(s.trustDomain, spiffeID)
 	if err != nil {
-		return Refuse(codes.InvalidArgument, "sandbox_spiffe_id: %v", err)
+		return "", Refuse(codes.InvalidArgument, "sandbox_spiffe_id: %v", err)
 	}
-	allowed, ready := s.grants.Allowed(sbxNS, secretNS)
-	switch {
-	case !ready:
-		return Refuse(codes.Unavailable, "the grant table is not loaded yet")
-	case !allowed:
-		return Refuse(codes.PermissionDenied,
-			"the grant table does not let Sandboxes of namespace %q read Secrets in namespace %q", sbxNS, secretNS)
+	if !s.policy.Allowed(sbxNS, secretNS) {
+		return "", Refuse(codes.PermissionDenied,
+			"namespace %q is not permitted to resolve Secrets in namespace %q", sbxNS, secretNS)
 	}
-	return nil
+	return sbxNS, nil
 }
 
-// secret is check 5: one direct GET. A missing Secret is PERMISSION_DENIED,
-// as a refused one would be, so a granted namespace's Secret names are not
-// probed through the provider.
-func (s *K8sServer) secret(ctx context.Context, ns, name string) (*corev1.Secret, *Refusal) {
+// secret is checks 5 and 6: one direct GET, then the grant's label
+// selector. A missing Secret is PERMISSION_DENIED, as a refused one is, so a
+// granted namespace's Secret names are not probed through the provider.
+func (s *K8sServer) secret(ctx context.Context, sbxNS, ns, name string) (*corev1.Secret, *Refusal) {
 	getCtx, cancel := context.WithTimeout(ctx, s.readTimeout)
 	defer cancel()
 	sec, err := s.client.CoreV1().Secrets(ns).Get(getCtx, name, metav1.GetOptions{})
@@ -131,6 +127,9 @@ func (s *K8sServer) secret(ctx context.Context, ns, name string) (*corev1.Secret
 		s.log.Error("reading Secret", "secret_namespace", ns, "secret_name", name, "err", err)
 		return nil, Refuse(codes.Unavailable, "cannot read Secret %s/%s", ns, name)
 	}
+	if !s.policy.AllowedSecret(sbxNS, ns, sec.Labels) {
+		return nil, Refuse(codes.PermissionDenied, "namespace %q is not permitted to resolve Secret %s/%s", sbxNS, ns, name)
+	}
 	return sec, nil
 }
 
@@ -144,16 +143,17 @@ func (s *K8sServer) fetch(ctx context.Context, req *credproviderv1.FetchSecretRe
 	if r != nil {
 		return nil, "", r
 	}
-	// 3, 4: the Sandbox, and the grant table, before anything is read.
-	if r := s.authorize(req.GetSandboxSpiffeId(), ref.Namespace); r != nil {
-		return nil, "", r
-	}
-	// 5: the live Secret.
-	sec, r := s.secret(ctx, ref.Namespace, ref.Name)
+	// 3, 4: the Sandbox, and the namespace policy, before anything is read.
+	sbxNS, r := s.authorize(req.GetSandboxSpiffeId(), ref.Namespace)
 	if r != nil {
 		return nil, "", r
 	}
-	// 6: the key. The gateway checks the value.
+	// 5, 6: the live Secret, and the grant's label selector.
+	sec, r := s.secret(ctx, sbxNS, ref.Namespace, ref.Name)
+	if r != nil {
+		return nil, "", r
+	}
+	// 7: the key. The gateway checks the value.
 	v, ok := sec.Data[ref.Key]
 	if !ok {
 		return nil, "", Refuse(codes.NotFound, "Secret %s/%s has no key %q", ref.Namespace, ref.Name, ref.Key)
@@ -163,7 +163,7 @@ func (s *K8sServer) fetch(ctx context.Context, req *credproviderv1.FetchSecretRe
 
 // FetchAWSCredentials serves static AWS keys (D93): a k8s.boxe.dev URI
 // <namespace>/<secret> naming a Secret with the fixed keys AWS_ACCESS_KEY_ID
-// and AWS_SECRET_ACCESS_KEY, under the same caller check and grant table as
+// and AWS_SECRET_ACCESS_KEY, under the same caller check and namespace policy as
 // FetchSecret. Read afresh on every call, never cached.
 func (s *K8sServer) FetchAWSCredentials(ctx context.Context, req *credproviderv1.FetchAWSCredentialsRequest) (*credproviderv1.FetchAWSCredentialsResponse, error) {
 	c, rv, r := s.static(ctx, req)
@@ -184,10 +184,11 @@ func (s *K8sServer) static(ctx context.Context, req *credproviderv1.FetchAWSCred
 	if r != nil {
 		return AWSCredentials{}, "", r
 	}
-	if r := s.authorize(req.GetSandboxSpiffeId(), ref.Namespace); r != nil {
+	sbxNS, r := s.authorize(req.GetSandboxSpiffeId(), ref.Namespace)
+	if r != nil {
 		return AWSCredentials{}, "", r
 	}
-	sec, r := s.secret(ctx, ref.Namespace, ref.Name)
+	sec, r := s.secret(ctx, sbxNS, ref.Namespace, ref.Name)
 	if r != nil {
 		return AWSCredentials{}, "", r
 	}

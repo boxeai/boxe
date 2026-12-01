@@ -18,8 +18,6 @@ var docsReferencePages = []struct {
 	{"../../deploy/crd/boxe.samueltorres.github.io_ingresspolicies.yaml", "../../docs/reference/ingresspolicy.md"},
 	{"../../deploy/crd/boxe.samueltorres.github.io_sandboxes.yaml", "../../docs/reference/sandbox.md"},
 	{"../../deploy/crd/boxe.samueltorres.github.io_sandboxclasses.yaml", "../../docs/reference/sandboxclass.md"},
-	{"../../deploy/crd/boxe.samueltorres.github.io_credentialproviders.yaml", "../../docs/reference/credential-providers.md"},
-	{"../../deploy/crd/boxe.samueltorres.github.io_credentialgrants.yaml", "../../docs/reference/credential-providers.md"},
 }
 
 // TestDocsReference holds every API reference page to its CRD: each field

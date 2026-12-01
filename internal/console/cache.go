@@ -113,12 +113,15 @@ func NewCache(dyn dynamic.Interface, kube kubernetes.Interface, meta metadata.In
 		mf := metadatainformer.NewFilteredSharedInformerFactory(meta, 10*time.Minute, ns, nil)
 		c.secrets.informers = append(c.secrets.informers, mf.ForResource(secretGVR).Informer())
 	}
-	// The k8s Credential Provider's grant table: the cluster's
-	// CredentialGrants (cluster-scoped), which namespaces' Secrets each
-	// namespace's Sandboxes may read.
-	c.grants = &resource{name: "CredentialGrants"}
-	gf := dynamicinformer.NewDynamicSharedInformerFactory(dyn, 10*time.Minute)
-	c.grants.informers = append(c.grants.informers, gf.ForResource(credprovider.GrantGVR).Informer())
+	// The k8s Credential Provider's namespace policy: the ConfigMap it
+	// reads at start, which namespaces' Secrets each namespace's Sandboxes
+	// may read. Only that one ConfigMap is watched.
+	c.grants = &resource{name: "the namespace policy ConfigMap"}
+	gf := informers.NewSharedInformerFactoryWithOptions(kube, 10*time.Minute, informers.WithNamespace(credprovider.InstallNamespace),
+		informers.WithTweakListOptions(func(o *metav1.ListOptions) {
+			o.FieldSelector = "metadata.name=" + credprovider.NamespacePolicyConfigMap
+		}))
+	c.grants.informers = append(c.grants.informers, gf.Core().V1().ConfigMaps().Informer())
 	c.all = []*resource{c.boxes, c.claims, c.sandboxes, c.templates, c.pools, c.egress, c.ingress, c.pods, c.secrets, c.grants}
 	for _, r := range c.all {
 		for _, i := range r.informers {
@@ -266,10 +269,12 @@ func (c *Cache) SecretMeta(ns string) []*metav1.PartialObjectMetadata {
 	return out
 }
 
-// Grants is the k8s Credential Provider's grant table, built from the
-// CredentialGrants as the provider builds it. ok is false while they cannot
-// be read (not allowed, or not synced); none grants nothing, and reads as
-// ok.
+// Grants is the k8s Credential Provider's namespace policy, parsed from its
+// ConfigMap as the provider parses it: namespace -> Secret namespaces. ok
+// is false while it cannot be read (not allowed, not synced, or it does not
+// parse); no ConfigMap grants nothing, and reads as ok. The provider reads
+// the ConfigMap at start, so an edit shows here before a restart applies
+// it.
 func (c *Cache) Grants() (grants map[string][]string, ok bool, reason string) {
 	if !c.grants.synced() {
 		reason = c.grants.lastErr()
@@ -278,14 +283,18 @@ func (c *Cache) Grants() (grants map[string][]string, ok bool, reason string) {
 		}
 		return nil, false, reason
 	}
-	var objs []*unstructured.Unstructured
 	for _, o := range c.grants.list() {
-		if u, isU := o.(*unstructured.Unstructured); isU {
-			objs = append(objs, u)
+		cm, isCM := o.(*corev1.ConfigMap)
+		if !isCM || cm.Name != credprovider.NamespacePolicyConfigMap {
+			continue
 		}
+		p, err := credprovider.ParseNamespacePolicy([]byte(cm.Data[credprovider.NamespacePolicyKey]))
+		if err != nil {
+			return nil, false, err.Error()
+		}
+		return p.Grants(), true, ""
 	}
-	g, _ := credprovider.ParseGrants(objs)
-	return g, true, ""
+	return map[string][]string{}, true, ""
 }
 
 // TeamNamespaces are the namespaces holding anything a Team owns:

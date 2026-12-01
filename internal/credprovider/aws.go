@@ -34,7 +34,7 @@ const (
 	// DECISION(P3.3): fixed key names (the AWS environment variable names),
 	// not chosen by the reference, and no session token: static keys are for
 	// S3-compatible stores, and a reference that names arbitrary keys would
-	// widen what a policy can pull out of a labelled Secret. Kept by P5.9: a
+	// widen what a policy can pull out of a granted Secret. Kept by P5.9: a
 	// static-key URI names a Secret, never a key.
 	StaticAccessKeyIDKey     = "AWS_ACCESS_KEY_ID"
 	StaticSecretAccessKeyKey = "AWS_SECRET_ACCESS_KEY"

@@ -37,6 +37,14 @@ data:
   # projected trust bundles into /etc/boxe/trust as UID 1000. Any image with
   # sh, cat and cp; boxe's own base image by default.
   sandboxInitImage: localhost:5001/boxe/sandbox-base:dev
+  # The Credential Providers the Egress Gateway calls, as Agent Substrate's
+  # --credential-provider: a JSON object, or an array of them, with keys
+  # enabled, name (the host of the credential URIs it serves), address
+  # (defaulted for the two bundled providers) and serviceAccount (the
+  # provider's service account in boxe-system, which the gateway pins;
+  # defaulted for the two bundled providers). {"enabled":false} turns
+  # injection off. A URI naming no provider here is refused with 500.
+  credentialProviders: '[{"name":"k8s.boxe.dev"},{"name":"aws.boxe.dev"}]'
 ---
 # Any authenticated user may read the published settings, and nothing else
 # in boxe-system: get on that one ConfigMap, by name.

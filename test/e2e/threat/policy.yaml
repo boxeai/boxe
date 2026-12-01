@@ -1,7 +1,7 @@
 # P5.1 threat matrix (test/e2e/threat_test.go): tm-a's EgressPolicy. Every
 # credential setting of the suite is here (and the Secret tm-secret, which
 # the test creates, and the grant of namespace boxe-e2e-threat to itself,
-# which it adds through e2eGrant, D91), so a change of the credential API
+# which it adds to the namespace policy through e2eGrant), so a change of the credential API
 # touches this file only.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy

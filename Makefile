@@ -99,7 +99,8 @@ registry-gc:
 # drops the cache and leaves running pods alone.
 # P5.9 removed boxe-credprovider-aws's ClusterRole (static AWS keys are
 # boxe-credprovider-k8s's, D93); kubectl apply does not delete it.
-PRUNE_RBAC = kubectl --context $(CTX) delete clusterrolebinding,clusterrole boxe-credprovider-aws --ignore-not-found
+PRUNE_RBAC = kubectl --context $(CTX) delete clusterrolebinding,clusterrole boxe-credprovider-aws --ignore-not-found && \
+	kubectl --context $(CTX) delete crd credentialproviders.boxe.samueltorres.github.io credentialgrants.boxe.samueltorres.github.io --ignore-not-found
 SETTINGS := deploy/boxe/namespace.yaml
 SETTINGS_CM := -l app.kubernetes.io/part-of=boxe
 APPLY_SETTINGS = kubectl --context $(CTX) apply -f $(SETTINGS) 2>/dev/null || \

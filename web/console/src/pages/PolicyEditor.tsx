@@ -262,7 +262,7 @@ function RuleCard({ r, i, ns, creds, errors, onChange, onRemove }: {
               <div className="field"><label htmlFor={id + "cu"}>Credential URI</label>
                 <input className="input mono" id={id + "cu"} value={r.cred.uri} list={id + "cul"} placeholder={k8sURI(ns, "<secret>", "<key>")} autoComplete="off" spellCheck={false} onChange={(e) => setCred({ uri: e.target.value })} />
                 <datalist id={id + "cul"}>{suggest.map((u) => <option key={u} value={u} />)}</datalist></div>
-              <span className="hint">The Sandbox sends a placeholder in this header; boxe replaces it. For a Kubernetes Secret: <span className="mono">boxe-secret://k8s.boxe.dev/&lt;namespace&gt;/&lt;secret&gt;/&lt;key&gt;</span>, served only if a cluster admin granted {ns} that namespace with a CredentialGrant.</span>
+              <span className="hint">The Sandbox sends a placeholder in this header; boxe replaces it. For a Kubernetes Secret: <span className="mono">boxe-secret://k8s.boxe.dev/&lt;namespace&gt;/&lt;secret&gt;/&lt;key&gt;</span>, served only if a cluster admin granted {ns} that namespace in the k8s provider's namespace policy.</span>
               {problem && <span className="warnmsg">{problem}</span>}
             </>}
             {r.cred.kind === "aws" && <>

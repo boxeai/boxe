@@ -192,7 +192,7 @@ kubectl --context kind-boxe apply -f examples/model-agent/team.yaml -f examples/
 
 ### 2. The key and the grant
 
-[`credential.yaml`](../examples/model-agent/credential.yaml) is a Secret `research/anthropic`, and the CredentialGrant `research` that lets `research`'s Sandboxes read the Secrets in `research`. Put your key in as you apply it, so it is never written to a file:
+[`credential.yaml`](../examples/model-agent/credential.yaml) is a Secret `research/anthropic`, and the Kubernetes provider's namespace policy, which lets `research`'s Sandboxes read the Secrets in `research`. The provider reads the policy at start, so restart it after applying: `kubectl --context kind-boxe -n boxe-system rollout restart deployment/boxe-credprovider-k8s`. Put your key in as you apply it, so it is never written to a file:
 
 ```shell
 sed "s/REPLACE-ME-with-your-anthropic-api-key/$ANTHROPIC_API_KEY/" examples/model-agent/credential.yaml \
@@ -268,7 +268,8 @@ It has `"policy":{"namespace":"research","name":"model-agent"}` and `"credential
 boxectl sandbox delete agent-1 -n research --context kind-boxe
 kubectl --context kind-boxe delete -f examples/model-agent/egress-policy.yaml -f examples/model-agent/class.yaml
 kubectl --context kind-boxe delete -f examples/model-agent/team.yaml   # the namespace, with the Secret
-kubectl --context kind-boxe delete credentialgrant research
+kubectl --context kind-boxe -n boxe-system delete configmap boxe-credprovider-k8s-namespace-policy
+kubectl --context kind-boxe -n boxe-system rollout restart deployment/boxe-credprovider-k8s
 ```
 
 ## Where next

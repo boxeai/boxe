@@ -67,11 +67,6 @@ rules:
 - apiGroups: [boxe.samueltorres.github.io]
   resources: [egresspolicies]
   verbs: [list, watch]
-# The Credential Provider registry, read-only: until its first LIST is in,
-# every credential is refused.
-- apiGroups: [boxe.samueltorres.github.io]
-  resources: [credentialproviders]
-  verbs: [list, watch]
 # The EgressPolicy CRD's schema-revision annotation (the CRD skew guard,
 # internal/egress/schema.go): that one CRD, by name. The informer lists and
 # watches it with fieldSelector metadata.name=, which the API server
@@ -230,11 +225,13 @@ spec:
                --sigv4-body-limit=1048576,
                --identity-addr=boxe-identity.boxe-system.svc:9443,
                --ingress-domain=$(BOXE_INGRESS_DOMAIN), --ingress-audience=$(BOXE_INGRESS_AUDIENCE),
-               --ingress-new-host-rate=0.1, --ingress-new-host-burst=16]
+               --ingress-new-host-rate=0.1, --ingress-new-host-burst=16,
+               --credential-providers=$(BOXE_CREDENTIAL_PROVIDERS)]
         env:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
         - {name: BOXE_INGRESS_AUDIENCE, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressAudience}}}
+        - {name: BOXE_CREDENTIAL_PROVIDERS, valueFrom: {configMapKeyRef: {name: boxe-install, key: credentialProviders}}}
         - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
         - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
         # /metrics: boxe_decisions_total and the event and connection-log

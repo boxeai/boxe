@@ -183,9 +183,15 @@ func newFixture(t *testing.T, objs []runtime.Object, pods []runtime.Object, secr
 			classes = append(classes, u)
 			continue
 		}
+		// A ConfigMap (the k8s provider's namespace policy) is a core
+		// object, served by the typed client.
+		if cm, ok := o.(*corev1.ConfigMap); ok {
+			pods = append(pods, cm)
+			continue
+		}
 		preset = append(preset, o)
 	}
-	listKinds := map[schema.GroupVersionResource]string{sandboxcli.ClassGVR: "SandboxClassList", credprovider.GrantGVR: "CredentialGrantList"}
+	listKinds := map[schema.GroupVersionResource]string{sandboxcli.ClassGVR: "SandboxClassList"}
 	for k, v := range sandboxcli.ListKinds {
 		listKinds[k] = v
 	}
@@ -330,16 +336,11 @@ func TestCredentialsFollowURIsAndGrants(t *testing.T) {
 	rule["effects"] = map[string]any{"resignAwsSigV4": map[string]any{
 		"credentialUri": "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research"}}
 	objs = append(objs, &unstructured.Unstructured{Object: shared}, &unstructured.Unstructured{Object: aws})
-	// Two CredentialGrants for research add up; an invalid one grants
-	// nothing.
-	objs = append(objs,
-		&unstructured.Unstructured{Object: map[string]any{"apiVersion": "boxe.samueltorres.github.io/v1alpha1", "kind": "CredentialGrant",
-			"metadata": map[string]any{"name": "research-shared"},
-			"spec":     map[string]any{"sandboxNamespace": "research", "secretNamespaces": []any{"shared-keys"}}}},
-		&unstructured.Unstructured{Object: map[string]any{"apiVersion": "boxe.samueltorres.github.io/v1alpha1", "kind": "CredentialGrant",
-			"metadata": map[string]any{"name": "research-bad"},
-			"spec":     map[string]any{"sandboxNamespace": "research", "secretNamespaces": []any{"Not_A_Namespace"}}}},
-	)
+	// The k8s provider's namespace policy grants research shared-keys.
+	objs = append(objs, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: credprovider.InstallNamespace, Name: credprovider.NamespacePolicyConfigMap},
+		Data:       map[string]string{credprovider.NamespacePolicyKey: "policies: [{namespace: research, allowedNamespaces: [shared-keys]}]"},
+	})
 	f := newFixture(t, objs, nil,
 		[]runtime.Object{secretMeta("research", "github-readonly"), secretMeta("shared-keys", "gh-shared")}, nil)
 	code, body := f.call(t, "GET", "/api/credentials", nil)

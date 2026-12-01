@@ -1,6 +1,6 @@
 # boxe-credprovider-k8s: the Kubernetes Secrets Credential Provider (P2.3),
-# registered as k8s.boxe.dev by the CredentialProvider in
-# credential-providers.yaml.
+# selected as k8s.boxe.dev by the install setting credentialProviders
+# (namespace.yaml).
 # Serves FetchSecret (boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>)
 # and FetchAWSCredentials for static keys (.../<namespace>/<secret>, D93) to
 # the Egress Gateway over gRPC with mTLS. See cmd/boxe-credprovider-k8s and
@@ -13,22 +13,23 @@
 # with UNAUTHENTICATED, before reading anything.
 #
 # It is the only principal boxe gives read access to Team Secrets: get, by
-# name, cluster-wide (Teams are namespaces created after install). No list and no watch, which would return every
-# Secret's data; each call is one direct GET, which is also why a rotated
-# Secret is served without a restart. The provider itself serves a Secret only
-# to a Sandbox whose namespace a CredentialGrant grants the Secret's
-# namespace.
+# name, cluster-wide (Teams are namespaces created after install). No list
+# and no watch, which would return every Secret's data; each call is one
+# direct GET, which is also why a rotated Secret is served without a
+# restart. The provider itself serves a Secret only to a Sandbox whose
+# namespace its namespace policy grants the Secret's namespace.
 # internal/credprovider/rbac_test.go and test/e2e/credprovider_test.go check
 # that no other boxe service account can read Team Secrets.
 #
-# The grant table is the cluster's CredentialGrant objects (cluster-scoped,
-# admin-only). None is installed here: with none, nothing is granted (default
-# deny, not even a Sandbox's own namespace), and kubectl apply of these
-# manifests can never overwrite an admin's grants. Nothing in the install
-# lets anyone but cluster admins write them; the provider may only get, list
-# and watch them, and applies every change without a restart
-# (docs/guides/credentials.md). Until its first LIST is in, every fetch is
-# refused and /readyz fails.
+# The namespace policy, as Agent Substrate's: the ConfigMap
+# boxe-credprovider-k8s-namespace-policy (key namespace-policy.yaml) in
+# boxe-system, mounted read-only and read once at start; restart the
+# provider after editing it (docs/guides/credentials.md). None is installed
+# here: without it nothing is granted (default deny, not even a Sandbox's
+# own namespace), and kubectl apply of these manifests never overwrites an
+# admin's policy. A policy that does not parse stops the provider. Only
+# those who may write ConfigMaps in boxe-system (cluster admins) can change
+# it; the provider has no RBAC on it at all.
 #
 # Two layers decide who may fetch (D14, D55 as amended). The NetworkPolicy
 # below admits port 9443 only from pods in boxe-system labelled
@@ -51,10 +52,6 @@ rules:
 - apiGroups: [""]
   resources: [secrets]
   verbs: [get]
-# The grant table: the cluster's CredentialGrants, read-only.
-- apiGroups: [boxe.samueltorres.github.io]
-  resources: [credentialgrants]
-  verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -95,6 +92,7 @@ spec:
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
         - --listen=:9443
         - --health-listen=:8081
+        - --namespace-policy-file=/etc/boxe-credprovider-k8s/namespace-policy.yaml
         ports:
         - {name: grpc, containerPort: 9443}
         - {name: health, containerPort: 8081}
@@ -103,8 +101,14 @@ spec:
           periodSeconds: 5
         resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
-        volumeMounts: [{name: id, mountPath: /var/run/boxe-id, readOnly: true}]
+        volumeMounts:
+        - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
+        - {name: namespace-policy, mountPath: /etc/boxe-credprovider-k8s, readOnly: true}
       volumes:
+      # Optional: with no ConfigMap the directory is empty and nothing is
+      # granted.
+      - name: namespace-policy
+        configMap: {name: boxe-credprovider-k8s-namespace-policy, optional: true}
       - name: id
         projected:
           sources:

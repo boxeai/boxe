@@ -29,10 +29,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
@@ -109,7 +107,7 @@ func componentCred(t *testing.T, dir string, ca *localca.CA, ns, sa string) stri
 
 type fixture struct {
 	client *fake.Clientset
-	grants *Grants
+	policy *NamespacePolicy
 	logs   *syncBuffer
 	addr   string
 	dir    string
@@ -118,12 +116,11 @@ type fixture struct {
 }
 
 // newFixture serves a K8sServer over real mTLS exactly as
-// cmd/boxe-credprovider-k8s does. Its grant table grants research its own
-// namespace and nothing else (a test that needs another table sets it).
+// cmd/boxe-credprovider-k8s does. Its namespace policy grants research its
+// own namespace and nothing else (a test that needs another sets it).
 func newFixture(t *testing.T, objs ...runtime.Object) *fixture {
 	t.Helper()
-	f := &fixture{client: fake.NewClientset(objs...), grants: &Grants{}, logs: &syncBuffer{}, dir: t.TempDir()}
-	f.grants.Set(map[string][]string{team: {team}})
+	f := &fixture{client: fake.NewClientset(objs...), policy: mustPolicy(t, "policies: [{namespace: "+team+", allowedNamespaces: ["+team+"]}]"), logs: &syncBuffer{}, dir: t.TempDir()}
 	var err error
 	f.ca, err = localca.GenerateCA("component-test", localca.KeyTypeECDSAP256, 24*time.Hour)
 	if err != nil {
@@ -137,7 +134,7 @@ func newFixture(t *testing.T, objs ...runtime.Object) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := NewK8sServer(td, installN, f.client, f.grants, slog.New(slog.NewJSONHandler(f.logs, nil)))
+	srv, err := NewK8sServer(td, installN, f.client, f.policy, slog.New(slog.NewJSONHandler(f.logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,7 +391,7 @@ func TestStoreFailures(t *testing.T) {
 // Without a TLS peer (a call that did not come through the mTLS server) the
 // caller is refused.
 func TestNoPeer(t *testing.T) {
-	srv, err := NewK8sServer(td, installN, fake.NewClientset(), &Grants{}, slog.New(slog.DiscardHandler))
+	srv, err := NewK8sServer(td, installN, fake.NewClientset(), mustPolicy(t, ""), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,12 +399,25 @@ func TestNoPeer(t *testing.T) {
 	assertRefused(t, err, codes.Unauthenticated)
 }
 
-// TestGrantTable (D91): the grant table decides which namespaces a
+// mustPolicy parses a namespace policy.
+func mustPolicy(t *testing.T, y string) *NamespacePolicy {
+	t.Helper()
+	p, err := ParseNamespacePolicy([]byte(y))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// setPolicy replaces the policy the fixture's server holds, as a restart
+// with an edited ConfigMap would.
+func (f *fixture) setPolicy(t *testing.T, y string) { *f.policy = *mustPolicy(t, y) }
+
+// TestNamespacePolicy: the namespace policy decides which namespaces a
 // Sandbox's namespace may read, before any read; it grants nothing by
-// default, not even the Sandbox's own namespace; the opt-in label is still
-// required in a granted namespace; and the provider follows the ConfigMap
-// live, without a restart.
-func TestGrantTable(t *testing.T) {
+// default, not even the Sandbox's own namespace; and a grant's label
+// selector narrows it to Secrets carrying every label, as Agent Substrate's.
+func TestNamespacePolicy(t *testing.T) {
 	f := newFixture(t,
 		secret("shared-keys", "openai", map[string]string{"key": "sk-shared"}),
 		secret("shared-keys", "unlabelled", map[string]string{"key": "sk-unlabelled"}),
@@ -416,18 +426,8 @@ func TestGrantTable(t *testing.T) {
 	gw := f.clientConfig(t, installN, GatewayServiceAccount)
 	shared := req(alice, "shared-keys", "openai", "key")
 
-	t.Run("not loaded: unavailable, nothing read", func(t *testing.T) {
-		f.grants.table.Store(nil)
-		before := secretReads(f.client)
-		_, err := f.call(t, gw, shared)
-		assertRefused(t, err, codes.Unavailable)
-		if secretReads(f.client) != before {
-			t.Error("a Secret was read without a grant table")
-		}
-	})
-
-	t.Run("empty table: default deny, own namespace included", func(t *testing.T) {
-		f.grants.Set(nil)
+	t.Run("empty policy: default deny, own namespace included", func(t *testing.T) {
+		f.setPolicy(t, "")
 		before := secretReads(f.client)
 		for _, r := range []*credproviderv1.FetchSecretRequest{shared, req(alice, team, "own", "key")} {
 			_, err := f.call(t, gw, r)
@@ -439,7 +439,7 @@ func TestGrantTable(t *testing.T) {
 	})
 
 	t.Run("a grant opens a shared namespace, not the Sandbox's own", func(t *testing.T) {
-		f.grants.Set(map[string][]string{team: {"shared-keys"}})
+		f.setPolicy(t, "policies: [{namespace: "+team+", allowedNamespaces: [shared-keys]}]")
 		resp, err := f.call(t, gw, shared)
 		if err != nil || string(resp.OpaqueBytes) != "sk-shared" {
 			t.Fatalf("%v %q", err, resp.GetOpaqueBytes())
@@ -449,16 +449,39 @@ func TestGrantTable(t *testing.T) {
 		// Another namespace's Sandbox gets nothing from research's grant.
 		_, err = f.call(t, gw, req("spiffe://boxe.local/ns/other-team/sandbox/bob", "shared-keys", "openai", "key"))
 		assertRefused(t, err, codes.PermissionDenied)
-	})
-
-	t.Run("every Secret of a granted namespace is served", func(t *testing.T) {
-		f.grants.Set(map[string][]string{team: {"shared-keys"}})
+		// Every Secret of the namespace: no label needed.
 		if _, err := f.call(t, gw, req(alice, "shared-keys", "unlabelled", "key")); err != nil {
 			t.Fatal(err)
 		}
 	})
 
-	t.Run("static AWS keys follow the same grant", func(t *testing.T) {
+	t.Run("a secretSelector narrows the grant; grants add up", func(t *testing.T) {
+		sec, _ := f.client.CoreV1().Secrets("shared-keys").Get(context.Background(), "openai", metav1.GetOptions{})
+		sec.Labels = map[string]string{"boxe.dev/team": "research"}
+		if _, err := f.client.CoreV1().Secrets("shared-keys").Update(context.Background(), sec, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		f.setPolicy(t, `policies:
+- {namespace: `+team+`, allowedNamespaces: [shared-keys], secretSelector: {matchLabels: {boxe.dev/team: research}}}`)
+		if _, err := f.call(t, gw, shared); err != nil {
+			t.Fatal(err)
+		}
+		_, err := f.call(t, gw, req(alice, "shared-keys", "unlabelled", "key"))
+		assertRefused(t, err, codes.PermissionDenied)
+		// A missing Secret reads as refused, so names are not probed.
+		_, err = f.call(t, gw, req(alice, "shared-keys", "nope", "key"))
+		assertRefused(t, err, codes.PermissionDenied)
+		// A second, broader policy for the namespace adds to the first.
+		f.setPolicy(t, `policies:
+- {namespace: `+team+`, allowedNamespaces: [shared-keys], secretSelector: {matchLabels: {boxe.dev/team: research}}}
+- {namespace: `+team+`, allowedNamespaces: [shared-keys]}`)
+		if _, err := f.call(t, gw, req(alice, "shared-keys", "unlabelled", "key")); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("static AWS keys follow the same policy", func(t *testing.T) {
+		f.setPolicy(t, "policies: [{namespace: "+team+", allowedNamespaces: [shared-keys]}]")
 		if _, err := f.client.CoreV1().Secrets("shared-keys").Create(context.Background(),
 			secret("shared-keys", "minio", map[string]string{StaticAccessKeyIDKey: "AKIASHARED", StaticSecretAccessKeyKey: "shared-secret"}), metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
@@ -468,107 +491,46 @@ func TestGrantTable(t *testing.T) {
 		if err != nil || resp.AccessKeyId != "AKIASHARED" || resp.SecretAccessKey != "shared-secret" || resp.SessionToken != "" || resp.ExpireTime != nil {
 			t.Fatalf("%v %v", err, resp.GetAccessKeyId())
 		}
-		f.grants.Set(nil)
+		f.setPolicy(t, "")
 		_, err = f.callAWS(t, gw, awsReq)
 		assertRefused(t, err, codes.PermissionDenied)
 	})
 }
 
-// grantObj is a CredentialGrant as the API serves it.
-func grantObj(name, sandboxNS string, secretNSs ...string) *unstructured.Unstructured {
-	nss := make([]any, len(secretNSs))
-	for i, ns := range secretNSs {
-		nss[i] = ns
-	}
-	return &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "boxe.samueltorres.github.io/v1alpha1", "kind": "CredentialGrant",
-		"metadata": map[string]any{"name": name},
-		"spec":     map[string]any{"sandboxNamespace": sandboxNS, "secretNamespaces": nss},
-	}}
-}
-
-// TestGrantTableLive: WatchGrants follows the CredentialGrants: none grants
-// nothing, a created or edited one takes effect without a restart, a
-// deleted one revokes at once, grants for one namespace add up, and a
-// malformed one grants nothing while the others stay in force.
-func TestGrantTableLive(t *testing.T) {
-	scheme := runtime.NewScheme()
-	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{GrantGVR: "CredentialGrantList"})
-	g := &Grants{}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	WatchGrants(ctx, client, g, slog.New(slog.DiscardHandler))
-	wait := func(what string, cond func() bool) {
-		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for !cond() {
-			if time.Now().After(deadline) {
-				t.Fatalf("timed out: %s", what)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
-	allowed := func(sbx, ns string) bool { a, _ := g.Allowed(sbx, ns); return a }
-	wait("ready with no CredentialGrant", g.Ready)
-	if allowed(team, team) {
-		t.Fatal("no CredentialGrant grants the own namespace")
-	}
-	grants := client.Resource(GrantGVR)
-	bad := grantObj("broken", "broken", "x")
-	bad.Object["spec"].(map[string]any)["allNamespaces"] = true
-	for _, o := range []*unstructured.Unstructured{
-		grantObj("team-shared", team, "shared-keys"), grantObj("other", "other-team", "other-team"),
-		grantObj("bad-namespace", "Bad_NS", "x"), bad,
-	} {
-		if _, err := grants.Create(ctx, o, metav1.CreateOptions{}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	wait("the created grants apply", func() bool { return allowed(team, "shared-keys") && allowed("other-team", "other-team") })
-	if allowed(team, team) || allowed("broken", "x") || allowed("Bad_NS", "x") {
-		t.Errorf("table %v", g.Snapshot())
-	}
-	// A second grant for the same namespace adds to the first.
-	if _, err := grants.Create(ctx, grantObj("team-own", team, team), metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	wait("grants add up", func() bool { return allowed(team, team) && allowed(team, "shared-keys") })
-	if _, err := grants.Update(ctx, grantObj("team-shared", team, "elsewhere"), metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	wait("an edit replaces the grant", func() bool { return !allowed(team, "shared-keys") && allowed(team, "elsewhere") })
-	if err := grants.Delete(ctx, "team-own", metav1.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	wait("a deleted grant is revoked", func() bool { return !allowed(team, team) })
-	if !allowed("other-team", "other-team") {
-		t.Error("deleting one grant revoked another")
-	}
-}
-
-func TestParseGrants(t *testing.T) {
-	extra := grantObj("extra-field", "team-h", "shared")
-	extra.Object["spec"].(map[string]any)["namespaceSelector"] = map[string]any{}
-	got, errs := ParseGrants([]*unstructured.Unstructured{
-		grantObj("a1", "team-a", "shared", "team-a"),
-		grantObj("a2", "team-a", "shared", "more"),
-		grantObj("b", "team-b"),
-		grantObj("c", "team-c", "Not_A_Namespace"),
-		grantObj("d", "team_d", "shared"),
-		grantObj("e", "team-e", "shared", "shared"),
-		extra,
-	})
-	if len(got) != 1 || strings.Join(got["team-a"], ",") != "more,shared,team-a" {
+func TestParseNamespacePolicy(t *testing.T) {
+	p := mustPolicy(t, `policies:
+- {namespace: team-a, allowedNamespaces: [shared, team-a]}
+- {namespace: team-a, allowedNamespaces: [more]}
+- {namespace: team-b, allowedNamespaces: []}`)
+	if got := p.Grants(); strings.Join(got["team-a"], ",") != "more,shared,team-a" || len(got["team-b"]) != 0 {
 		t.Errorf("grants %v", got)
 	}
-	var names []string
-	for _, e := range errs {
-		names = append(names, e.Name)
+	if p.Allowed("team-b", "team-b") || p.Allowed("team-c", "shared") {
+		t.Error("granted without a grant")
 	}
-	if strings.Join(names, ",") != "b,c,d,e,extra-field" {
-		t.Errorf("refused %v, want b, c, d, e and extra-field", errs)
+	for name, y := range map[string]string{
+		"unknown field":         "policies: [{namespace: a, allowedNamespaces: [b], allNamespaces: true}]",
+		"matchExpressions":      "policies: [{namespace: a, allowedNamespaces: [b], secretSelector: {matchExpressions: []}}]",
+		"typo matchLabel":       "policies: [{namespace: a, allowedNamespaces: [b], secretSelector: {matchLabel: {x: y}}}]",
+		"no namespace":          "policies: [{allowedNamespaces: [b]}]",
+		"bad namespace":         "policies: [{namespace: Bad_NS, allowedNamespaces: [b]}]",
+		"bad allowed namespace": "policies: [{namespace: a, allowedNamespaces: [Not_A_Namespace]}]",
+		"bad label key":         "policies: [{namespace: a, allowedNamespaces: [b], secretSelector: {matchLabels: {'bad key': x}}}]",
+		"bad label value":       "policies: [{namespace: a, allowedNamespaces: [b], secretSelector: {matchLabels: {k: 'bad value'}}}]",
+		"not YAML":              "policies: [",
+	} {
+		if _, err := ParseNamespacePolicy([]byte(y)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
-	if g, e := ParseGrants(nil); len(g) != 0 || e != nil {
-		t.Errorf("no grants: %v %v", g, e)
+	// A missing file grants nothing; a malformed one is an error.
+	dir := t.TempDir()
+	if p, err := LoadNamespacePolicy(filepath.Join(dir, "absent.yaml")); err != nil || len(p.Grants()) != 0 {
+		t.Errorf("missing file: %v %v", p.Grants(), err)
+	}
+	bad := filepath.Join(dir, "bad.yaml")
+	_ = os.WriteFile(bad, []byte("policies: [{namespace: a, typo: 1}]"), 0o600)
+	if _, err := LoadNamespacePolicy(bad); err == nil {
+		t.Error("malformed file loaded")
 	}
 }
