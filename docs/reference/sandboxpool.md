@@ -80,7 +80,7 @@ A pool's VMs declare no ports, so a Sandbox that needs ingress declares its port
 
 ## How the pool follows its class
 
-`boxe-controller` renders the class with none of a Sandbox's choices into a `SandboxTemplate` and a `SandboxWarmPool` of `spec.replicas`, both named `boxe-<SandboxPool UID>` and owned by the pool. Unlike a Sandbox, which reads its class once, the pool reads its class on every change to it: a changed class, or a changed install setting, renders the template again, and agent-sandbox replaces the warm VMs booted from the old rendering. A Sandbox that already took a VM keeps it. A class that is deleted or no longer `Accepted` scales the pool to zero.
+`boxe-controller` renders the class with none of a Sandbox's choices into a `SandboxTemplate` and a `SandboxWarmPool` of `spec.replicas`, both named `boxe-<SandboxPool UID>` and owned by the pool. Unlike a Sandbox, which reads its class once, the pool reads its class on every change to it: a changed class, or a changed install setting, renders the template again. agent-sandbox replaces the warm VMs whose pod differs from the new rendering (image, env, size, security, placement). A change to the class's labels alone does not replace them: agent-sandbox gives a VM its template's current labels when a Sandbox takes it, so policies select it by the class as it is. A Sandbox that already took a VM keeps it. A class that is deleted or no longer `Accepted` scales the pool to zero.
 
 Deleting the pool deletes its template, its warm pool and its unclaimed VMs. Sandboxes that took a VM from it keep running.
 

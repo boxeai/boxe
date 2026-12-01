@@ -19,8 +19,9 @@
 //   - the pool makes another warm VM;
 //   - a Sandbox with any other field starts cold from its own rendering and
 //     leaves the warm VM alone;
-//   - the pool follows its class: a class change replaces the warm VM and
-//     leaves the claimed one running;
+//   - the pool follows its class: a change to the class's labels reaches a
+//     warm VM when a Sandbox takes it, and a change to its pod replaces the
+//     warm VM and leaves the claimed one running;
 //   - deleting the pool deletes its warm VM and leaves the Sandbox Ready.
 //
 // BOXE_E2E_KEEP=1 keeps the namespace and class.
@@ -223,32 +224,46 @@ func TestSandboxPool(t *testing.T) {
 		}
 	})
 
-	t.Run("pool-follows-its-class", func(t *testing.T) {
-		claimedPodUID := spGet(spBoxes, "sp-warm", "{.status.podUID}")
+	t.Run("label-change-reaches-a-claimed-warm-vm", func(t *testing.T) {
+		// A change to the class's labels alone does not replace warm VMs:
+		// agent-sandbox gives a VM its template's current labels when a
+		// claim takes it, so policies select it by the class as it is.
 		if out, err := crRun("", "--context", crCtx, "patch", "sandboxclasses.boxe.samueltorres.github.io", "sp-warm", "--type=merge",
 			"-p", `{"spec":{"labels":{"boxe.dev/profile":"sp-e2e","boxe.dev/rev":"two"}}}`); err != nil {
 			t.Fatalf("patch class: %v %s", err, out)
 		}
-		var renewed string
-		crEventually(t, 6*time.Minute, "the warm VM replaced by one of the new rendering", func() bool {
-			name, _ := func() (string, string) {
-				for _, p := range spWarmPods() {
-					f := strings.Split(p, "=")
-					if len(f) == 3 && f[1] != warm2UID && f[2] == "Running" {
-						return f[0], f[1]
-					}
-				}
-				return "", ""
-			}()
-			if name == "" {
-				return false
-			}
-			renewed = name
-			return spGet("pod", name, `{.metadata.labels.boxe\.dev/rev}`) == "two"
+		gen := strings.TrimSpace(func() string {
+			out, _ := crRun("", "--context", crCtx, "get", "sandboxclasses.boxe.samueltorres.github.io", "sp-warm", "-o", "jsonpath={.metadata.generation}")
+			return out
+		}())
+		crEventually(t, time.Minute, "pool rendered from the new class", func() bool {
+			return spGet(spPools, "sp-pool", "{.status.class.generation}") == gen
 		})
-		t.Logf("warm VM re-rendered: %s", renewed)
+		spMust(t, spAlice, spBox("sp-relabel", "{className: sp-warm}"), "create", "-f", "-")
+		spReady(t, "sp-relabel")
+		if got := spGet(spBoxes, "sp-relabel", "{.status.podUID} {.status.launch}"); got != warm2UID+" Warm" {
+			t.Errorf("status %q, want the warm VM booted before the label change (%s)", got, warm2UID)
+		}
+		crEventually(t, time.Minute, "the claimed pod carries the new label", func() bool {
+			return spGet("pod", warm2, `{.metadata.labels.boxe\.dev/rev}`) == "two"
+		})
+	})
+
+	t.Run("pool-follows-its-class", func(t *testing.T) {
+		// A change to the pod replaces the warm VM; Sandboxes that took one
+		// keep it.
+		old, oldUID := spOneWarm(t, warm2UID)
+		claimedPodUID := spGet(spBoxes, "sp-warm", "{.status.podUID}")
+		if out, err := crRun("", "--context", crCtx, "patch", "sandboxclasses.boxe.samueltorres.github.io", "sp-warm", "--type=merge",
+			"-p", `{"spec":{"env":[{"name":"SP_REV","value":"two"}]}}`); err != nil {
+			t.Fatalf("patch class: %v %s", err, out)
+		}
+		renewed, _ := spOneWarm(t, oldUID)
+		if got := spGet("pod", renewed, `{.spec.containers[0].env[?(@.name=="SP_REV")].value}`); got != "two" {
+			t.Errorf("the new warm VM is not of the new rendering: SP_REV=%q", got)
+		}
 		crEventually(t, 3*time.Minute, "the stale warm VM gone", func() bool {
-			_, err := spAs("", "", "get", "pod", warm2, "-o", "name")
+			_, err := spAs("", "", "get", "pod", old, "-o", "name")
 			return err != nil
 		})
 		if got := spGet(spBoxes, "sp-warm", "{.status.podUID} {.status.phase}"); got != claimedPodUID+" Ready" {
