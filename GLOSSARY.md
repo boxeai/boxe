@@ -20,8 +20,14 @@ What a class lets agent code do to its own Guest, never to the node: `NonRoot` (
 **Class labels**:
 The `boxe.dev/` labels a class gives every pod it makes, which policies select on: `boxe.dev/class: <class name>`, set by boxe, plus the class's own `labels` for grouping several classes under one policy. Only `boxe-controller` may set `boxe.dev/class`.
 
+**SandboxPool**:
+A namespaced `{className, replicas}` that keeps warm VMs of one class booted. A Sandbox whose spec is exactly `{className}` takes one; any other field starts it cold. A warm VM is not a Sandbox: it has no identity and no egress until a Sandbox's claim binds it. The pool follows its class, unlike a Sandbox, which reads its class once.
+
+**Warm start**, **cold start**:
+A warm start binds a Sandbox to a VM a SandboxPool already booted; a cold start boots a VM for it. A Sandbox's `status.launch` says which.
+
 **Template**:
-agent-sandbox's `SandboxTemplate`, the backend object holding a Sandbox's pod. For a boxe Sandbox, `boxe-controller` renders one per Sandbox from its class (`boxe-<Sandbox UID>`); a hand-written one, with a warm pool and a direct claim, is the admins' escape hatch.
+agent-sandbox's `SandboxTemplate`, the backend object holding a Sandbox's pod. For a boxe Sandbox, `boxe-controller` renders one per Sandbox from its class (`boxe-<Sandbox UID>`), and one per SandboxPool (`boxe-<SandboxPool UID>`); a hand-written one, with a warm pool and a direct claim, is the admins' escape hatch.
 
 **agent-sandbox Sandbox**:
 agent-sandbox's own `Sandbox` object (`sandboxes.agents.x-k8s.io`), the backend that runs a Sandbox's pod. Always written out in full; a bare "Sandbox" means the boxe one.

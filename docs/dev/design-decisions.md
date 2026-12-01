@@ -66,7 +66,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 **Consequences.**
 - A re-created Sandbox of the same name matches the same trust policies; that is intended.
 - Caches of credentials and tokens are keyed by Sandbox UID, so a re-created Sandbox never inherits its predecessor's.
-- An unclaimed warm-pool VM has no identity and no egress.
+- An unclaimed warm-pool VM, a SandboxPool's included, has no identity and no egress.
 
 **Alternatives rejected.**
 - Identity by pod or VM: changes on every restart, and warm pods have meaningless names.
@@ -190,12 +190,28 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 **Why.** The claim is what agent-sandbox binds and what identity already rests on, so keeping it leaves the binding, the SPIFFE ID and every reader unchanged. Refusing to adopt means nobody can pre-plant an object that the controller would then manage or delete.
 
 **Consequences.**
-- Class-made Sandboxes start cold; warm starts need a hand-written template, warm pool and direct claim.
+- A Sandbox rendered on its own starts cold; warm starts come from a SandboxPool (below), whose warm pool the claim names instead.
 - A conflicting same-named object makes the Sandbox `Failed` and survives its deletion.
 
 **Alternatives rejected.**
 - Writing agent-sandbox `Sandbox` objects directly without a claim: a second identity shape.
 - Adopting existing objects by name: a planted object would be taken for the Sandbox's own.
+
+## Warm starts only for a Sandbox that is exactly its class
+
+**Decision.** A `SandboxPool` `{className, replicas}` renders its class with no Sandbox choices into a template and a warm pool it owns. Only a Sandbox whose spec is exactly `{className}` claims from it; any other field starts the Sandbox cold from its own rendering. The pool follows its class (Recreate on a new render), and a Sandbox claims from a pool only after checking, live, that the pool's template is the class as it renders now.
+
+**Why.** A warm VM is booted before anyone asks for it, so it can only hold what the class alone decides. Patching a warm VM to a Sandbox's image, command, env or size is not possible without restarting it, and a VM started with one thing and relabelled as another would break the rule that a Sandbox runs what it was rendered from. Checking the template against the class at claim time keeps "the class is read when the Sandbox is rendered" true for pooled Sandboxes too, and never trusts a status field.
+
+**Consequences.**
+- Pools suit classes whose default image runs on its own. A Sandbox that declares ports, which ingress needs, starts cold.
+- A class change makes pooled Sandboxes start cold until the pool's template catches up.
+- Creating a pool needs `use` on its class, and only `boxe-controller` may claim from a warm pool it rendered (`boxe-backend-claim`), so a direct claim cannot skip the `use` check.
+
+**Alternatives rejected.**
+- Matching warm VMs to any Sandbox whose rendering equals the pool's: the same outcome, with a rule people cannot see from the spec.
+- Reading the pool's `Ready` condition to choose it: status would decide.
+- A pool that keeps its first rendering, like a Sandbox: warm VMs of a class an admin tightened would keep being handed out.
 
 ## The creator is stamped at admission, without impersonation
 

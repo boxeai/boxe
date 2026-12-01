@@ -43,7 +43,9 @@ spec:
           boxe-<Sandbox UID> and owned by it, then a SandboxClaim of the Sandbox's
           name naming that pool, created as boxe-controller with the creator stamp
           copied from this object. Deleting the Sandbox deletes all
-          three.
+          three. A Sandbox whose spec is exactly {className}, in a namespace with
+          a rendered SandboxPool of that class, renders nothing of its own: its
+          claim names the pool's SandboxWarmPool and takes a warm VM.
 
           Nothing in the spec sets labels, annotations, security or a policy: the
           class alone decides which policies can select the Sandbox (its labels and
@@ -426,6 +428,11 @@ spec:
                   Labels are the boxe.dev/ labels policies select on: the pod's once
                   bound, the rendered template's before.
                 type: object
+              launch:
+                description: |-
+                  Launch is Warm when the Sandbox took a warm VM from its pool, and
+                  Cold when one was started for it, as agent-sandbox records it.
+                type: string
               node:
                 type: string
               observedGeneration:
@@ -447,6 +454,12 @@ spec:
                 type: string
               podUID:
                 type: string
+              pool:
+                description: |-
+                  Pool is the SandboxPool the Sandbox claims from, when its spec is
+                  exactly {className} and its namespace has a rendered pool of that
+                  class; empty when it was rendered on its own.
+                type: string
               spiffeID:
                 description: |-
                   SPIFFEID is the one boxe-node recorded for the pod's certificate,
@@ -454,8 +467,9 @@ spec:
                 type: string
               warmPool:
                 description: |-
-                  WarmPool is the SandboxWarmPool the claim names: boxe-<Sandbox UID>,
-                  rendered by boxe-controller, with no replicas.
+                  WarmPool is the SandboxWarmPool the claim names: the Sandbox's own
+                  boxe-<Sandbox UID>, rendered by boxe-controller with no replicas, or
+                  the SandboxPool's it claims from.
                 type: string
               warnings:
                 description: |-

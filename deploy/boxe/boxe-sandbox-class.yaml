@@ -1,14 +1,15 @@
 # SandboxClass admission and RBAC (P8.4, D113, D117; docs/dev/architecture.md
 # section 11).
 #
-# boxe-sandbox-class-use: creating a boxe Sandbox of class x in namespace n
-# needs the verb use on sandboxclasses, resource name x, in namespace n,
+# boxe-sandbox-class-use: creating a boxe Sandbox or a SandboxPool of class
+# x in namespace n needs the verb use on sandboxclasses, resource name x, in
+# namespace n,
 # asked of the authorizer as the requesting user with their live groups. A
 # namespaced Role and RoleBinding grant it, the way PodSecurityPolicy's use
 # worked (TestSandboxClassUse in internal/sandboxreconcile shows a RoleBinding
 # is enough); a ClusterRoleBinding grants it in every namespace. No grant, no
-# Sandbox. The spec is immutable (D111, D116), so CREATE is the only check
-# needed. Nobody is exempt; system:masters passes because RBAC allows it
+# Sandbox and no pool. A Sandbox's spec and a pool's className are
+# immutable, so CREATE is the only check needed. Nobody is exempt; system:masters passes because RBAC allows it
 # everything.
 #
 #   kind: Role
@@ -25,7 +26,7 @@ spec:
   failurePolicy: Fail
   matchConstraints:
     resourceRules:
-    - {apiGroups: [boxe.samueltorres.github.io], apiVersions: ["*"], operations: [CREATE], resources: [sandboxes]}
+    - {apiGroups: [boxe.samueltorres.github.io], apiVersions: ["*"], operations: [CREATE], resources: [sandboxes, sandboxpools]}
   variables:
   - name: class
     expression: object.spec.?className.orValue('')
@@ -35,8 +36,8 @@ spec:
       authorizer.group('boxe.samueltorres.github.io').resource('sandboxclasses').namespace(request.namespace).name(variables.class).check('use').allowed()
     messageExpression: >-
       'you may not use SandboxClass ' + variables.class + ' in namespace ' + request.namespace +
-      ': a Sandbox of a class needs the verb use on sandboxclasses.boxe.samueltorres.github.io, resource name ' + variables.class +
-      ', in this namespace (D113; boxectl sandbox classes lists the classes you may use)'
+      ': a Sandbox or SandboxPool of a class needs the verb use on sandboxclasses.boxe.samueltorres.github.io, resource name ' + variables.class +
+      ', in this namespace (boxectl sandbox classes lists the classes you may use)'
     reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -44,6 +45,43 @@ kind: ValidatingAdmissionPolicyBinding
 metadata: {name: boxe-sandbox-class-use}
 spec:
   policyName: boxe-sandbox-class-use
+  validationActions: [Deny]
+---
+# boxe-backend-claim: the warm pools named boxe-<UID> are boxe-controller's,
+# rendered for a boxe Sandbox or a SandboxPool. A claim naming one takes a
+# VM of that class under the class's policies, so only boxe-controller may
+# write one, for a Sandbox that passed boxe-sandbox-class-use. Anyone else
+# creating a claim that names such a pool, or changing a claim to name one,
+# is refused. An update that leaves warmPoolRef as it was is not checked
+# (agent-sandbox's controller, the garbage collector).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: boxe-backend-claim}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxclaims]}
+  variables:
+  - name: pool
+    expression: object.spec.?warmPoolRef.?name.orValue('')
+  - name: unchanged
+    expression: >-
+      request.operation == 'UPDATE' && oldObject.spec.?warmPoolRef.?name.orValue('') == variables.pool
+  validations:
+  - expression: >-
+      !variables.pool.startsWith('boxe-') || variables.unchanged ||
+      request.userInfo.username == 'system:serviceaccount:boxe-system:boxe-controller'
+    messageExpression: >-
+      'SandboxWarmPool ' + variables.pool + ' is rendered by boxe-controller for a boxe Sandbox or SandboxPool: only boxe-controller may write a claim naming it;' +
+      ' create a boxe Sandbox of the class instead'
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: boxe-backend-claim}
+spec:
+  policyName: boxe-backend-claim
   validationActions: [Deny]
 ---
 # boxe-class-label (D117): the selection label boxe.dev/class is boxe's.

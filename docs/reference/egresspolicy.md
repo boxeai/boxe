@@ -1,6 +1,6 @@
 ---
 title: EgressPolicy
-weight: 3
+weight: 4
 description: Every field of the EgressPolicy API, its limits, and how boxe decides outbound traffic from the policies that select a Sandbox.
 ---
 

@@ -13,7 +13,6 @@ Everything on this page is open; nothing here is built. When you finish an item,
 ### Resource API
 
 - **Per-Sandbox selection label.** `boxe-controller` derives `boxe.dev/sandbox: <name>` from the binding so a policy can select exactly one Sandbox; admission refuses a template or pod that sets it, and a name over 63 characters gets no label. Today policies select by class labels only.
-- **`SandboxPool` for warm starts.** A namespaced `{className, replicas}` that keeps warm VMs of a class; a Sandbox whose spec is exactly `{className}` claims from it, any override starts cold. Today class-made Sandboxes start cold.
 - **IngressPolicy CRD revision.** The IngressPolicy CRD has no schema-revision annotation, so the CRD revision guard does not cover it. Deferred while the API is alpha.
 
 ### Rotation and operations

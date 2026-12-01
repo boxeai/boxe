@@ -1,6 +1,6 @@
 ---
 title: IngressPolicy
-weight: 4
+weight: 5
 description: Every field of the IngressPolicy API, its limits, and how the Ingress Gateway decides which Callers reach which Sandbox ports.
 ---
 

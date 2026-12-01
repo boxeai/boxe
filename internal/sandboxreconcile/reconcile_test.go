@@ -157,6 +157,8 @@ func gvrOf(o *unstructured.Unstructured) schema.GroupVersionResource {
 	switch o.GetKind() {
 	case "SandboxClass":
 		return ClassGVR
+	case "SandboxPool":
+		return PoolGVR
 	case "Sandbox":
 		if o.GetAPIVersion() == v1alpha1.GroupVersion.String() {
 			return sandboxcli.BoxeSandboxGVR

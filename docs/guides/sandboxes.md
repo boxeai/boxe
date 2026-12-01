@@ -80,7 +80,7 @@ A class is read once per Sandbox, when the Sandbox is first rendered. Changing o
 
 ### Grant `use` per namespace
 
-A class is cluster-scoped, so by itself it would be open to every namespace. Creating a Sandbox of class `x` in namespace `n` needs the RBAC verb `use` on `sandboxclasses`, resource name `x`, in `n`. The `boxe-sandbox-class-use` admission policy asks the API server's authorizer, as the requesting user, at create time. No grant, no Sandbox; nobody is exempt.
+A class is cluster-scoped, so by itself it would be open to every namespace. Creating a Sandbox, or a [SandboxPool](#keep-warm-vms-with-a-sandboxpool), of class `x` in namespace `n` needs the RBAC verb `use` on `sandboxclasses`, resource name `x`, in `n`. The `boxe-sandbox-class-use` admission policy asks the API server's authorizer, as the requesting user, at create time. No grant, no Sandbox; nobody is exempt.
 
 [`examples/sandbox-classes/use-grant.yaml`](../../examples/sandbox-classes/use-grant.yaml) grants two classes to a group in namespace `agents`:
 
@@ -110,6 +110,7 @@ Besides `use` on their classes, a member who creates Sandboxes with `boxectl` ne
 | Resource | Verbs | For |
 |---|---|---|
 | `sandboxes.boxe.samueltorres.github.io` | `get`, `list`, `watch`, `create`, `delete` | Creating and inspecting Sandboxes |
+| `sandboxpools.boxe.samueltorres.github.io` | `get`, `list`, `create`, `patch`, `delete` | Only for members who run warm pools |
 | `pods`, `events` | `get`, `list` | Status, and the certificate record |
 | `pods/exec` | `create`, `get` | `boxectl sandbox shell` and `exec` |
 | `egresspolicies`, `ingresspolicies` | `get`, `list` | Seeing which policies select a Sandbox |
@@ -183,7 +184,22 @@ spec:
 
 The spec is immutable: to change a Sandbox, delete it and create another. Deleting it deletes everything boxe made for it; nothing of it is reused. The Sandbox's name is its identity name, a DNS label of at most 63 characters.
 
-Class-made Sandboxes start cold: the first start of an image pulls it and boots a VM, which can take a minute or two; later starts take a few seconds.
+A Sandbox starts cold unless a SandboxPool of its class keeps warm VMs in its namespace and its spec is exactly `{className}` (see [Keep warm VMs with a SandboxPool](#keep-warm-vms-with-a-sandboxpool)). A cold start pulls the image on first use and boots a VM, which can take a minute or two; later cold starts take a few seconds.
+
+### Keep warm VMs with a SandboxPool
+
+A `SandboxPool` keeps booted, unclaimed VMs of one class in a namespace:
+
+```yaml
+apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: SandboxPool
+metadata: {name: agent-warm, namespace: agents}
+spec:
+  className: agent
+  replicas: 3
+```
+
+A Sandbox of class `agent` in `agents` whose spec is exactly `{className: agent}` takes one of those VMs, and the pool boots another. Any other field (an image, a command, args, env, a size or ports) starts the Sandbox cold, because a warm VM was booted without it; so the pool is for classes whose default image runs on its own. A warm VM has no identity and no egress until a Sandbox takes it, and the pool follows its class: change the class and the warm VMs are replaced. `kubectl -n agents get boxpool` shows how many are ready; a Sandbox's `status.launch` says whether it started `Warm` or `Cold`. Creating a pool needs `use` on its class, and its VMs count against the namespace's quota. See [SandboxPool](../reference/sandboxpool.md).
 
 ### Ports
 
@@ -276,11 +292,10 @@ A client that pins certificates cannot work through inspection. Give its host a 
 
 ## The escape hatch: a hand-written template
 
-For what no class can express, such as warm starts from a pre-booted pool, a platform admin can write agent-sandbox objects directly: a SandboxTemplate, a SandboxWarmPool and SandboxClaims. [`examples/sandbox-template/sandbox-template.yaml`](../../examples/sandbox-template/sandbox-template.yaml) is a template with the trust bundle wired by hand, and [`claim.yaml`](../../examples/sandbox-template/claim.yaml) beside it holds its warm pool and a direct claim.
+For what no class can express, a platform admin can write agent-sandbox objects directly: a SandboxTemplate, a SandboxWarmPool and SandboxClaims. [`examples/sandbox-template/sandbox-template.yaml`](../../examples/sandbox-template/sandbox-template.yaml) is a template with the trust bundle wired by hand, and [`claim.yaml`](../../examples/sandbox-template/claim.yaml) beside it holds its warm pool and a direct claim.
 
 - Such pods are still checked by `boxe-sandbox-pod` and by `boxe-node`: Kata only, no service account token, exec-only probes, no host namespaces or `hostPath`, and the privileged check.
 - A warm-pool pod has no identity and no egress until a claim binds it. Its identity is then `spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim name>`.
 - `boxectl sandbox get`, `list`, `shell`, `exec` and `delete` work on a claim written directly.
 - Whoever writes the template chooses its labels, and so its policies. Keep writing SandboxTemplates and agent-sandbox Sandboxes to admins; writing claims directly is opt-in.
-
-Sandboxes made from a SandboxClass have no warm pool: they always start cold.
+- A direct claim cannot name a warm pool called `boxe-…`: those are the ones `boxe-controller` renders, and only it may claim from them.

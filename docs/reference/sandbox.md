@@ -97,7 +97,9 @@ The status reports what the claim, the agent-sandbox Sandbox, the pod, the selec
 | `status.class.uid` | string | Class UID. |
 | `status.class.generation` | int | Class generation read. |
 | `status.creator` | string | The creator stamp (`boxe.dev/creator`): the Kubernetes username that created the Sandbox. |
-| `status.warmPool` | string | The agent-sandbox `SandboxWarmPool` the claim names: `boxe-<Sandbox UID>`, with no replicas. |
+| `status.warmPool` | string | The agent-sandbox `SandboxWarmPool` the claim names: the Sandbox's own `boxe-<Sandbox UID>`, with no replicas, or its [SandboxPool](./sandboxpool.md)'s. |
+| `status.pool` | string | The SandboxPool the Sandbox claims from; empty when it was rendered on its own. See [Which Sandboxes start warm](./sandboxpool.md#which-sandboxes-start-warm). |
+| `status.launch` | string | `Warm` when the Sandbox took a VM its pool had booted, `Cold` when one was booted for it, as agent-sandbox records it. |
 | `status.claimUID` | string | UID of the agent-sandbox `SandboxClaim` this Sandbox controls. |
 | `status.binding` | string | The pod's binding state, or `NotBound`. |
 | `status.agentSandbox` | string | The agent-sandbox Sandbox the claim is bound to. |
@@ -188,7 +190,9 @@ While `Failed`, `Ready` carries the `Claimed` reason.
 - an empty `SandboxWarmPool` of the same name,
 - a `SandboxClaim` named like the Sandbox, created by `boxe-controller` with the Sandbox's creator stamp.
 
-agent-sandbox then starts the VM cold. Deleting the Sandbox deletes all three, and agent-sandbox deletes the VM. A later change to the class, or its deletion, does not touch a Sandbox already rendered. A backend object someone deletes is rendered again against the class as it then is, and the Sandbox fails if it no longer fits.
+agent-sandbox then starts the VM cold. Deleting the Sandbox deletes all three, and agent-sandbox deletes the VM.
+
+A Sandbox whose spec is exactly `{className}`, in a namespace with a [SandboxPool](./sandboxpool.md) of its class, gets no template or warm pool of its own: `boxe-controller` reads the class, checks that the pool's template holds it as it renders now, and creates the claim naming the pool's `SandboxWarmPool`, so agent-sandbox hands it a VM the pool already booted. Its `status.class` is the class as read then. A later change to the class, or its deletion, does not touch a Sandbox already rendered. A backend object someone deletes is rendered again against the class as it then is, and the Sandbox fails if it no longer fits.
 
 The rendered pod always has: the class's RuntimeClass; no service account token; one container named `main`; the trust bundle at `/etc/boxe/trust/ca-bundle.pem` with `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `PIP_CERT`, `AWS_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `DENO_CERT`, `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH` and `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE` pointing at it; the label `boxe.dev/class: <class>` beside the class's labels; no annotations; and boxe's node selector and toleration. Every `$` in `command`, `args` and `env` is escaped, so the kubelet never expands `$(VAR)`.
 

@@ -1,6 +1,6 @@
 ---
 title: Install settings
-weight: 7
+weight: 8
 description: The boxe-install ConfigMap, the component flags an operator sets, and every label, annotation and taint boxe uses.
 ---
 
