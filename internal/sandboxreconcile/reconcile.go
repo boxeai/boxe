@@ -576,5 +576,17 @@ func (r *Reconciler) launch(ctx context.Context, ns, name string) string {
 	if err != nil {
 		return ""
 	}
-	return s.GetLabels()[sandboxbinding.LabelLaunchType]
+	return Launch(s.GetLabels()[sandboxbinding.LabelLaunchType])
+}
+
+// Launch is the status value for agent-sandbox's launch-type label value:
+// Warm or Cold, or "" for anything else.
+func Launch(v string) string {
+	switch v {
+	case "warm":
+		return "Warm"
+	case "cold":
+		return "Cold"
+	}
+	return ""
 }

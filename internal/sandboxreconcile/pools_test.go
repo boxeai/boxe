@@ -377,3 +377,12 @@ func TestPoolGoneRestartsClaim(t *testing.T) {
 		t.Fatalf("status %+v", st)
 	}
 }
+
+// agent-sandbox records warm and cold; the status says Warm and Cold.
+func TestLaunch(t *testing.T) {
+	for in, want := range map[string]string{"warm": "Warm", "cold": "Cold", "": "", "Warm": "", "other": ""} {
+		if got := Launch(in); got != want {
+			t.Errorf("Launch(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
