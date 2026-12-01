@@ -222,6 +222,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 - A field whose absence allows more never enters a released API version.
 - A missing or pruned sentinel denies all egress (or ingress) until it is re-applied.
 - Not covered: a deliberate downgrade with the guard removed, or markers removed by hand.
+- IngressPolicy carries no schema revision and the guard does not cover its CRD: it never shipped a pruning schema, so there is no older CRD to roll back to, and its sentinel checks every field.
 
 **Alternatives rejected.**
 - An annotation on every policy listing its widening fields: every author and tool must keep it right forever.
