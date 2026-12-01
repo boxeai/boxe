@@ -22,6 +22,9 @@ import (
 // (D106).
 var BoxeSandboxGVR = v1alpha1.GroupVersion.WithResource("sandboxes")
 
+// SandboxPoolGVR is the boxe SandboxPool.
+var SandboxPoolGVR = v1alpha1.GroupVersion.WithResource("sandboxpools")
+
 // The kinds a Summary can be of.
 const (
 	KindBoxeSandbox = "Sandbox"

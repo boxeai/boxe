@@ -714,6 +714,10 @@ func OwnerRef(sb *v1alpha1.Sandbox) metav1.OwnerReference {
 // labels, annotations or creator stamp of its own: the stamp travels on the
 // claim (D105), and the pod's labels are pod's.
 func Template(sb *v1alpha1.Sandbox, pod corev1.PodTemplateSpec) (*unstructured.Unstructured, error) {
+	return template(BackendName(sb.UID), sb.Namespace, OwnerRef(sb), pod)
+}
+
+func template(name, ns string, owner metav1.OwnerReference, pod corev1.PodTemplateSpec) (*unstructured.Unstructured, error) {
 	b, err := json.Marshal(pod)
 	if err != nil {
 		return nil, err
@@ -729,17 +733,15 @@ func Template(sb *v1alpha1.Sandbox, pod corev1.PodTemplateSpec) (*unstructured.U
 		"spec": map[string]any{"networkPolicyManagement": "Unmanaged", "podTemplate": pt},
 	}}
 	u.SetGroupVersionKind(TemplateGVK)
-	u.SetName(BackendName(sb.UID))
-	u.SetNamespace(sb.Namespace)
-	u.SetOwnerReferences([]metav1.OwnerReference{OwnerRef(sb)})
+	u.SetName(name)
+	u.SetNamespace(ns)
+	u.SetOwnerReferences([]metav1.OwnerReference{owner})
 	return u, nil
 }
 
 // WarmPool is the empty SandboxWarmPool naming sb's template. It never
 // holds a VM: agent-sandbox's claim must name a pool, and from an empty one
-// it creates the Sandbox cold.
-// DECISION(P8.4): cold start only until SandboxPool (D121) exists (open
-// point 1).
+// it creates the Sandbox cold. Warm VMs are a SandboxPool's (PoolWarmPool).
 func WarmPool(sb *v1alpha1.Sandbox) *unstructured.Unstructured {
 	u := &unstructured.Unstructured{Object: map[string]any{
 		"spec": map[string]any{"replicas": int64(0), "sandboxTemplateRef": map[string]any{"name": BackendName(sb.UID)}},

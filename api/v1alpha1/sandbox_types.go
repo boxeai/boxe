@@ -12,7 +12,9 @@ import (
 // boxe-<Sandbox UID> and owned by it, then a SandboxClaim of the Sandbox's
 // name naming that pool, created as boxe-controller with the creator stamp
 // copied from this object. Deleting the Sandbox deletes all
-// three.
+// three. A Sandbox whose spec is exactly {className}, in a namespace with
+// a rendered SandboxPool of that class, renders nothing of its own: its
+// claim names the pool's SandboxWarmPool and takes a warm VM.
 //
 // Nothing in the spec sets labels, annotations, security or a policy: the
 // class alone decides which policies can select the Sandbox (its labels and
@@ -168,10 +170,20 @@ type SandboxStatus struct {
 	// Creator is the creator stamp (boxe.dev/creator) the claim carries.
 	// +optional
 	Creator string `json:"creator,omitempty"`
-	// WarmPool is the SandboxWarmPool the claim names: boxe-<Sandbox UID>,
-	// rendered by boxe-controller, with no replicas.
+	// WarmPool is the SandboxWarmPool the claim names: the Sandbox's own
+	// boxe-<Sandbox UID>, rendered by boxe-controller with no replicas, or
+	// the SandboxPool's it claims from.
 	// +optional
 	WarmPool string `json:"warmPool,omitempty"`
+	// Pool is the SandboxPool the Sandbox claims from, when its spec is
+	// exactly {className} and its namespace has a rendered pool of that
+	// class; empty when it was rendered on its own.
+	// +optional
+	Pool string `json:"pool,omitempty"`
+	// Launch is Warm when the Sandbox took a warm VM from its pool, and
+	// Cold when one was started for it, as agent-sandbox records it.
+	// +optional
+	Launch string `json:"launch,omitempty"`
 	// ClaimUID is the UID of the SandboxClaim this Sandbox controls.
 	// +optional
 	ClaimUID string `json:"claimUID,omitempty"`

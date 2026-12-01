@@ -10,10 +10,6 @@ Everything on this page is open; nothing here is built. When you finish an item,
 
 ## Before v1
 
-### Resource API
-
-- **`SandboxPool` for warm starts.** A namespaced `{className, replicas}` that keeps warm VMs of a class; a Sandbox whose spec is exactly `{className}` claims from it, any override starts cold. Today class-made Sandboxes start cold.
-
 ### Rotation and operations
 
 - **Overlapping rotation** for the Sandbox CA, the token issuer's serving CA, the component CA, the egress interception CA, the ingress serving CA and the people-session key. Only Sandbox Token signing keys rotate today; rotating the session key logs every Person out.

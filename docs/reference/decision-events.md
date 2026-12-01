@@ -1,6 +1,6 @@
 ---
 title: Decision events
-weight: 8
+weight: 9
 description: The JSON record boxe writes for every allow and deny, where to read it, every field, stage and reason, the HTTP status each reason gives, the event budget and the metrics.
 ---
 

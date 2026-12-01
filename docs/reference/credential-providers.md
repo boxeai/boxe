@@ -1,6 +1,6 @@
 ---
 title: Credential Providers
-weight: 5
+weight: 6
 description: Credential URIs, the credentialProviders install setting and the k8s provider's namespace policy, the bundled Kubernetes and AWS providers with their flags and every refusal, AWS IAM setup, SigV4 re-signing, and the gRPC API for writing your own provider.
 ---
 

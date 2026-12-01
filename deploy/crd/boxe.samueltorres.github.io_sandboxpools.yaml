@@ -1,0 +1,213 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: sandboxpools.boxe.samueltorres.github.io
+spec:
+  group: boxe.samueltorres.github.io
+  names:
+    categories:
+    - boxe
+    kind: SandboxPool
+    listKind: SandboxPoolList
+    plural: sandboxpools
+    shortNames:
+    - boxpool
+    singular: sandboxpool
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.className
+      name: Class
+      type: string
+    - jsonPath: .spec.replicas
+      name: Replicas
+      type: integer
+    - jsonPath: .status.readyReplicas
+      name: Ready
+      type: integer
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Rendered
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          SandboxPool keeps warm microVMs of one SandboxClass in its namespace, so
+          that Sandboxes of that class start warm. boxe-controller renders the
+          class, with none of a Sandbox's choices, into an agent-sandbox
+          SandboxTemplate and a SandboxWarmPool of spec.replicas, both named
+          boxe-<SandboxPool UID> and owned by the pool. The pool follows its class:
+          when the class or the install's settings change, the template is rendered
+          again and the warm VMs made from the old one are replaced; a warm VM is
+          not yet a Sandbox, so nothing that has an identity changes.
+
+          A Sandbox claims from a pool only when its spec is exactly {className}:
+          any other field (image, command, args, env, resources, ports) is
+          something a warm VM was not made with, so that Sandbox starts cold from
+          its own rendering. A warm VM has no identity and no egress until a
+          Sandbox's claim binds it.
+
+          Creating a pool of class x in namespace n needs the verb use on
+          sandboxclasses, resource name x, in n, as creating a Sandbox does (the
+          admission policy boxe-sandbox-class-use).
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: SandboxPoolSpec is the class and how many warm VMs of it
+              to keep.
+            properties:
+              className:
+                description: |-
+                  ClassName names the SandboxClass the pool's warm VMs are made from.
+                  The requester needs the verb use on that class in the pool's
+                  namespace. It cannot be changed: a pool of another class is another
+                  pool.
+                maxLength: 63
+                minLength: 1
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
+                x-kubernetes-validations:
+                - message: a SandboxPool's className cannot be changed; create another
+                    pool
+                  rule: self == oldSelf
+              replicas:
+                description: |-
+                  Replicas is how many unclaimed warm VMs the pool keeps. A claim
+                  takes one and the pool makes another. Each warm VM is a pod with
+                  the class's default size, counted against the namespace's quota.
+                format: int32
+                maximum: 32
+                minimum: 0
+                type: integer
+            required:
+            - className
+            - replicas
+            type: object
+          status:
+            description: |-
+              SandboxPoolStatus is what boxe-controller last observed. It reports; it
+              never decides.
+            properties:
+              class:
+                description: Class is the SandboxClass as boxe-controller last rendered
+                  it.
+                properties:
+                  generation:
+                    format: int64
+                    type: integer
+                  name:
+                    type: string
+                  uid:
+                    type: string
+                required:
+                - name
+                type: object
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: ObservedGeneration is the generation this status is for.
+                format: int64
+                type: integer
+              readyReplicas:
+                description: ReadyReplicas is the number of those that are ready to
+                  be claimed.
+                format: int32
+                type: integer
+              replicas:
+                description: Replicas is the number of warm VMs the SandboxWarmPool
+                  reports.
+                format: int32
+                type: integer
+              warmPool:
+                description: |-
+                  WarmPool is the SandboxWarmPool boxe-controller rendered,
+                  boxe-<SandboxPool UID>: the one a Sandbox's claim names when it
+                  claims from this pool.
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

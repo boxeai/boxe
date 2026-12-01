@@ -356,7 +356,7 @@ There is no direct pod-to-pod path: all Sandbox TCP goes to the Tunnel, so a con
 
 A `Sandbox` (`sandboxes.boxe.samueltorres.github.io`, shortName `box`) is namespaced and made from a `SandboxClass` (cluster-scoped, shortName `boxclass`, written only by platform admins). The class holds typed fields and never a pod template, so an admin cannot give a Sandbox a host path or a probe the node cannot serve, and boxe owns the node-protecting parts of every pod. The Sandbox's name is its identity name (a DNS label, at most 63 characters), its spec is immutable, and it has no lifetime fields. A Sandbox chooses, within its class's bounds, its image, command, args, env (add-only) and resources, and declares its own ports; it sets no labels, annotations, security or policy. Field-level detail is in the [Sandbox](../reference/sandbox.md) and [SandboxClass](../reference/sandboxclass.md) references.
 
-Creating a Sandbox of class `x` in namespace `n` needs the verb `use` on `sandboxclasses`, resource name `x`, in `n`. The `boxe-sandbox-class-use` admission policy asks the authorizer as the requesting user, with live groups, so a Role and RoleBinding in the Team's namespace grant it.
+Creating a Sandbox or a SandboxPool of class `x` in namespace `n` needs the verb `use` on `sandboxclasses`, resource name `x`, in `n`. The `boxe-sandbox-class-use` admission policy asks the authorizer as the requesting user, with live groups, so a Role and RoleBinding in the Team's namespace grant it.
 
 ### Security levels
 
@@ -376,6 +376,19 @@ What agent code may do to its own Guest is the class's level, chosen by the admi
 - a `SandboxWarmPool` with no replicas that names it.
 
 Then it creates a `SandboxClaim` with the Sandbox's name that names that pool, as itself, with the Sandbox's creator stamp copied into both places a claim carries it and a controller owner reference to the Sandbox by UID. From the empty pool agent-sandbox creates the Sandbox cold. The claim is the backend and the identity anchor, so everything that reads the binding is unchanged.
+
+### Warm starts
+
+A `SandboxPool` (namespaced, shortName `boxpool`) is `{className, replicas}`. `boxe-controller` renders its class with none of a Sandbox's choices (`sandboxrender.PoolSandbox`) into a `SandboxTemplate` and a `SandboxWarmPool` of `replicas`, both named `boxe-<SandboxPool UID>` and controlled by the pool. The template carries `boxe.dev/rendered`, a hash of its spec. The warm pool's update strategy is `Recreate`.
+
+- **The pool follows its class.** It is reconciled on every change to itself, its template, its warm pool and its class, and reads the class live each time. A different render replaces the template's spec; `Recreate` makes agent-sandbox delete the warm VMs whose pod spec differs from it and refuse them to claims. Pod labels are not part of that comparison: at adoption agent-sandbox replaces the VM's pod metadata with the template's current one (plus the claim's), so a warm VM from before a label-only change is selected by the class's current labels once claimed (`TestSandboxPool/label-change-reaches-a-claimed-warm-vm`). A class that is gone or does not render scales the warm pool to zero and sets `Ready=False`. A warm VM is not a Sandbox, so this does not contradict reading a Sandbox's class once.
+- **Which Sandboxes claim from it.** A Sandbox whose spec is exactly `{className}` (`sandboxrender.Exact`), with no claim yet, looks for pools of its class in its namespace (first by name). It reads the class live, renders the pool template's hash, and takes the first pool whose template carries that hash and whose warm pool names the template, both controlled by the pool. It never reads a pool's status. It then renders nothing of its own and creates its claim naming the pool's warm pool; agent-sandbox adopts a warm VM or, with none ready, creates one from the pool's template. Any other Sandbox, or no current pool, takes the cold path above.
+- **Once claimed.** A claim the Sandbox controls that names a warm pool other than its own marks the Sandbox as pooled: it is never rendered on its own afterwards. If that warm pool is gone before agent-sandbox gave the claim a VM, `boxe-controller` deletes the claim (by UID) and the next reconcile starts again, cold. A claim with a VM is kept: the pool's deletion does not touch it.
+- **No identity before the claim.** An unclaimed warm VM is binding state `Unclaimed`, so `boxe-node` gives it no certificate and its traffic no Tunnel. The claim's creator stamp reaches the pod at adoption, as for any warm pool.
+- **Only boxe claims from boxe's pools.** `boxe-backend-claim` lets only `boxe-controller` write a claim naming a warm pool called `boxe-…`, so the `use` check on the Sandbox (and on the pool) cannot be bypassed by a direct claim.
+- **No adoption.** A template or warm pool named `boxe-<SandboxPool UID>` that the pool does not control is left alone (`BackendNotOwned`), and is never claimed from.
+
+The pool's status (class read, warm pool name, `replicas`, `readyReplicas`, condition `Ready` with reason `Rendered` or the failure) reports; nothing reads it to decide.
 
 Rendering rules:
 
@@ -400,7 +413,7 @@ The status reports what the claim, the agent-sandbox Sandbox, the pod, the selec
 
 Policies select Sandboxes by the pod labels the class gives (`boxe.dev/class` and the class's `labels`), and one Sandbox by `boxe.dev/sandbox`, which the [binding](contracts/sandbox-binding.md#selection-labels) derives from the identity name and nobody may set on a pod or template (`boxe-sandbox-label`). Only `boxe-controller` may set `boxe.dev/class` on a `SandboxTemplate`, and only the agent-sandbox controller on an agent-sandbox Sandbox or a pod (`boxe-class-label`). A directly written claim can only add labels in agent-sandbox's allowlisted domain and cannot choose its policy. So whoever may write a `SandboxClass`, a `SandboxTemplate` or an agent-sandbox `Sandbox` chooses policy, and those are reserved for platform admins; whoever creates a boxe Sandbox or a claim does not.
 
-A hand-written `SandboxTemplate` with its own warm pool and a direct claim stays the admins' escape hatch and the only way to warm starts; `boxe-sandbox-pod` polices its pods like any other.
+A hand-written `SandboxTemplate` with its own warm pool and a direct claim stays the admins' escape hatch; `boxe-sandbox-pod` polices its pods like any other.
 
 ## 12. Admission policies
 
@@ -409,7 +422,8 @@ All of them run inside the API server (no webhook) and are in `deploy/boxe/`.
 | Policy | Kind | Guards |
 |---|---|---|
 | `boxe-sandbox-pod` | Validating | Every Sandbox pod: allowed RuntimeClass, no service account token or pod certificate, exec-only probes and hooks, no host namespaces or hostPath |
-| `boxe-sandbox-class-use` | Validating | Creating a `Sandbox` needs `use` on its class in the namespace |
+| `boxe-sandbox-class-use` | Validating | Creating a `Sandbox` or a `SandboxPool` needs `use` on its class in the namespace |
+| `boxe-backend-claim` | Validating | Only `boxe-controller` writes a claim naming a warm pool it rendered (`boxe-…`) |
 | `boxe-class-label` | Validating | Who may set `boxe.dev/class` on templates, agent-sandbox Sandboxes and pods |
 | `boxe-sandbox-label` | Validating | Nobody sets `boxe.dev/sandbox` on templates, agent-sandbox Sandboxes or pods |
 | `boxe-creator-stamp-boxe-sandbox`, `boxe-creator-stamp-claim`, `boxe-creator-stamp-sandbox` | Mutating | Fill in `boxe.dev/creator` from the requester |

@@ -49,6 +49,9 @@ const (
 	LabelClaimUID        = "agents.x-k8s.io/claim-uid"
 	LabelWarmPoolSandbox = "agents.x-k8s.io/warm-pool-sandbox"
 	AnnotationClaimName  = "agents.x-k8s.io/claim-name"
+	// LabelLaunchType is agent-sandbox's record, on its Sandbox, of how a
+	// claim got it: Warm (taken from a warm pool) or Cold.
+	LabelLaunchType = "agents.x-k8s.io/launch-type"
 
 	// SelectionLabelPrefix is the only label prefix Egress Policies select on.
 	SelectionLabelPrefix = "boxe.dev/"

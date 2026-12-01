@@ -112,7 +112,7 @@ There is a row per boxe Sandbox (`sandboxes.boxe.samueltorres.github.io`) and on
 
   The spec written has only `className`, `image`, `command`, `args`, `env`, `resources` and `ports`; any other field in the body is ignored, and no label or annotation is set. A body that is not JSON is `400 ConsoleError`. A bad name (not a DNS label) is `422 Invalid` (`field: "name"`); a missing team or class is `422 Invalid` (`field: "className"`). Before writing, the server checks the request against the class as the user can read it, as `boxectl` does, and refuses with `422` and `reason` the Sandbox condition reason: `ClassNotFound` or `ClassNotAccepted` (`field: "className"`), `ImageNotAllowed` (`image`), `ResourcesNotAllowed` (`resources`), `EnvNotAllowed` (`env`: a name the class or boxe's trust bundle sets), `PortsNotAllowed` (`ports`). The API server's own refusals keep their status: no `use` grant on the class is admission's `403 Forbidden`, with a message starting `admission refused the Sandbox:`.
 - `DELETE /api/sandboxes/{namespace}/{name}` → `204`. Deletes the boxe Sandbox (in the foreground, so its claim goes with it), or a SandboxClaim written directly when there is no boxe Sandbox of that name, as `boxectl sandbox delete --no-wait`.
-- `GET /api/warmpools?namespace=` → `{ namespace, name, template, replicas, ready }[]`. Hand-written pools only: the empty pool `boxe-controller` renders for each class-made Sandbox (owned by the boxe Sandbox) is not listed.
+- `GET /api/warmpools?namespace=` → `{ namespace, name, template, replicas, ready }[]`. Hand-written pools and SandboxPools' warm pools: the empty pool `boxe-controller` renders for each class-made Sandbox (owned by the boxe Sandbox) is not listed.
 
 ### Decision events
 
