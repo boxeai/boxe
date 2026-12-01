@@ -116,14 +116,23 @@ type upstream struct {
 func newUpstream(t testing.TB, h func(q []byte) [][]byte) *upstream {
 	t.Helper()
 	u := &upstream{handler: h}
-	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.addr = pc.LocalAddr().(*net.UDPAddr).AddrPort()
-	ln, err := net.Listen("tcp4", u.addr.String())
-	if err != nil {
-		t.Fatal(err)
+	// The upstream serves UDP and TCP on one port. A free UDP port may be
+	// taken on TCP (another test's connection), so try a few.
+	var pc net.PacketConn
+	var ln net.Listener
+	for attempt := 0; ; attempt++ {
+		var err error
+		if pc, err = net.ListenPacket("udp4", "127.0.0.1:0"); err != nil {
+			t.Fatal(err)
+		}
+		u.addr = pc.LocalAddr().(*net.UDPAddr).AddrPort()
+		if ln, err = net.Listen("tcp4", u.addr.String()); err == nil {
+			break
+		}
+		_ = pc.Close()
+		if attempt == 20 {
+			t.Fatal(err)
+		}
 	}
 	t.Cleanup(func() { _ = pc.Close(); _ = ln.Close() })
 	go func() {
