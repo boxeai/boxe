@@ -66,7 +66,7 @@ Run `test` and `lint` in CI next to every policy you keep in Git. For how to wri
 `test`, `explain` and `lint` read policies with `-f`, which you may repeat:
 
 - **a file**: one or more YAML or JSON documents. Each must be an `EgressPolicy`, an `EgressPolicyList` or a `v1` `List` of them. Anything else in a named file is an error.
-- **a directory**: searched recursively for `.yaml`, `.yml` and `.json` files; directories whose names start with `.` are skipped. Documents that are not EgressPolicies are skipped: other API groups, test files, and boxe's `IngressPolicy`, `Sandbox`, `SandboxClass`, `CredentialProvider` and `CredentialGrant`. A document in the boxe API group with an unknown kind or version is still an error, so a typo is never skipped silently.
+- **a directory**: searched recursively for `.yaml`, `.yml` and `.json` files; directories whose names start with `.` are skipped. Documents that are not EgressPolicies are skipped: other API groups, test files, and boxe's `IngressPolicy`, `Sandbox` and `SandboxClass`. A document in the boxe API group with an unknown kind or version is still an error, so a typo is never skipped silently.
 - **`-`**: standard input.
 
 A policy with no `metadata.namespace` gets the namespace from `-n` (default `default`). Two policies with the same namespace and name are an error. The schema marker EgressPolicy that boxe's install manifests carry is not a policy and is skipped, so a directory of install manifests lints clean.
@@ -401,7 +401,7 @@ An expectation is either a request string (`GET https://host/path` or `TLS host:
 | `sandboxToken` | `sandboxToken <audience>` |
 | none, or the request is not allowed | `none` |
 
-The gateway applies a credential only to a request a route allowed, never to a denied or would-deny one. A passing `credential` check means the policy names that credential for the request. The cluster can still answer 403 if the Credential Provider refuses it, which no offline check can see: for a `k8s.boxe.dev` URI, when no CredentialGrant grants the Sandbox's namespace the Secret's namespace; for any other provider, when no CredentialProvider registers it. See [the credentials guide](../guides/credentials.md).
+The gateway applies a credential only to a request a route allowed, never to a denied or would-deny one. A passing `credential` check means the policy names that credential for the request. The cluster can still answer 403 if the Credential Provider refuses it, which no offline check can see: for a `k8s.boxe.dev` URI, when the provider's namespace policy does not grant the Sandbox's namespace the Secret's namespace; for any other provider, when the install setting `credentialProviders` does not select it (500). See [the credentials guide](../guides/credentials.md).
 
 ### What makes a test file invalid (exit 2)
 
@@ -460,7 +460,7 @@ selected      agents/coding-agent (Enforce), agents/npm-audit (Audit)
 
 Notes:
   - host pattern api.anthropic.com decided: it is the most specific pattern naming api.anthropic.com on tls port 443
-  - a CredentialGrant must grant this Sandbox's namespace the namespace agents, or the provider refuses Secret agents/anthropic; boxectl cannot check that offline
+  - the k8s provider's namespace policy must grant this Sandbox's namespace the namespace agents, or the provider refuses Secret agents/anthropic; boxectl cannot check that offline
 ```
 
 A would-deny under `Audit`:
@@ -573,13 +573,13 @@ Conflicts and shadowing are checked for every pair of policies that can select o
 | BX202 | `routes-add-nothing` | warning | A rule's routes add nothing: another rule naming the same pattern, leg and port omits routes and allows every request. |
 | BX203 | `empty-routes` | warning or error | `routes: []` allows no request: the host is still Inspected and each request gets 403. An error on `*` or a wildcard host in `Enforce`, which Inspects every matching name. |
 | BX301 | `cleartext-credential` | warning | A credential is on an `http` rule: the gateway sends the real secret to the upstream without TLS. |
-| BX302 | `credential-secret-grant` | info | The Secret a `k8s.boxe.dev` URI names is served only if a CredentialGrant lets the Sandbox's namespace read its namespace; that cannot be checked offline. |
+| BX302 | `credential-secret-grant` | info | The Secret a `k8s.boxe.dev` URI names is served only if the k8s provider's namespace policy lets the Sandbox's namespace read its namespace; that cannot be checked offline. |
 | BX303 | `credential-unused` | warning | A credential is on a rule that allows no request (`routes: []`): it is never injected. |
 | BX304 | `credential-header` | error | A credential's header name or prefix fails the compiler's checks: not an HTTP token, a reserved header, or a prefix outside printable ASCII. |
 | BX305 | `credential-mismatch` | error | One rule has a credential and another none, on one host pattern, leg and port of policies that can select one Sandbox: both are rejected for it. |
 | BX306 | `credential-every-path` | warning | A credential is on a rule whose routes are omitted, omit `paths`, or have a `**` path: the credential is sent on every path, and any endpoint that reflects request headers shows it to the Guest. `TRACE` and `CONNECT` never get it. |
 | BX307 | `credential-uri` | error | A credential URI names a bundled provider with a path it refuses or an RPC it does not serve, so every request the rule allows gets 403. For `k8s.boxe.dev`: `<namespace>/<secret>/<key>` for `replaceHeaders`, `<namespace>/<secret>` for `resignAwsSigV4`. For `aws.boxe.dev`: `role/<role ARN>`, and only on `resignAwsSigV4`. |
-| BX308 | `credential-provider` | info | A credential URI names a provider other than the bundled ones, which must be registered by a CredentialProvider of that name; not checkable offline. |
+| BX308 | `credential-provider` | info | A credential URI names a provider other than the bundled ones, which the install setting `credentialProviders` must select by that name; not checkable offline. |
 
 `boxectl lint --list` prints this table from the code, with each check's code, name, default severity and summary.
 
@@ -596,7 +596,7 @@ kubectl get egresspolicies -n agents -o yaml | boxectl lint -f -
 One line per finding: file (with `#<n>` for the nth document of a multi-document file), policy, field, severity, code and name, and message. Then a summary line.
 
 ```text
-policies/coding-agent.yaml: agents/coding-agent: spec.rules[0].https.effects.replaceHeaders[0].credentialUri: info BX302 (credential-secret-grant): Secret agents/anthropic (api-key) is served only if a CredentialGrant lets the Sandbox's namespace read namespace agents (nothing is granted by default, not even the policy's own namespace); without it every request this rule allows gets 403 credential_refused. Not checkable offline
+policies/coding-agent.yaml: agents/coding-agent: spec.rules[0].https.effects.replaceHeaders[0].credentialUri: info BX302 (credential-secret-grant): Secret agents/anthropic (api-key) is served only if the k8s provider's namespace policy lets the Sandbox's namespace read namespace agents (nothing is granted by default, not even the policy's own namespace); without it every request this rule allows gets 403 credential_refused. Not checkable offline
 
 2 policies: 0 errors, 0 warnings, 1 info
 ```

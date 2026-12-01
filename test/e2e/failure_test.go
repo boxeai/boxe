@@ -661,7 +661,7 @@ k apply -f -`, dlCtx, fmNS, fmRand()))
 	if out, err := setup.CombinedOutput(); err != nil {
 		t.Fatalf("setup: %v\n%s", err, out)
 	}
-	// D91: the provider grants nothing by default, not even the Sandbox's
+	// The provider grants nothing by default, not even the Sandbox's
 	// own namespace.
 	if s.noEffects == "" {
 		e2eGrant(t, fmNS, fmNS)

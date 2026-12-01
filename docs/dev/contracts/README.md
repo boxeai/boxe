@@ -18,7 +18,7 @@ The wire and data contracts between boxe components. Each one names its producer
 | [Node listeners](node-listeners.md): per-Sandbox ports, redirects and the ingress-delivery mark | `boxe-node` discovery and nftables | Tunnel, DNS relay, ingress delivery |
 | [Tunnel to gateway](tunnel-to-gateway.md): the mTLS HTTP/2 CONNECT and what the gateway verifies | Tunnel (`boxe-node`) | `boxe-egress` |
 | [Decision event](decision-event.md): one structured log record per decision | `boxe-egress`, DNS relay, ingress delivery, `boxe-ingress` | log pipeline, metrics, the e2e suite |
-| [Credential Provider](credential-provider.md): `FetchSecret` and `FetchAWSCredentials` by Credential URI, the CredentialProvider registry, the k8s provider's CredentialGrants, its checks and the 403/503 mapping | the registered providers: `boxe-credprovider-k8s`, `boxe-credprovider-aws` (servers) | `boxe-egress` `ext_proc` (client) |
+| [Credential Provider](credential-provider.md): `FetchSecret` and `FetchAWSCredentials` by Credential URI, the `credentialProviders` selection, the k8s provider's namespace policy, its checks and the 403/500/503 mapping | the selected providers: `boxe-credprovider-k8s`, `boxe-credprovider-aws` (servers) | `boxe-egress` `ext_proc` (client) |
 | [Creator stamp](creator-stamp.md): annotation `boxe.dev/creator`, set at admission from the requesting user, immutable | admission policies (`deploy/boxe/boxe-creator.yaml`), propagated by `boxe-controller` and agent-sandbox | `internal/ingresspolicy`, `boxe-ingress` |
 | [Ingress decision](ingress-decision.md): IngressPolicy semantics, the Caller, the inputs and reasons of `ingresspolicy.Decide` | `internal/ingresspolicy` (engine), Teams (policies), creator stamping | `boxe-ingress-extproc`, `boxe-controller` |
 | [Ingress gateway](ingress-gateway.md): hostnames, Caller authentication (component certificate, Sandbox Token, People), the checks and refusals, the `boxe-caller` header | `boxe-ingress` (server) | Callers, the Guest's servers |
@@ -38,7 +38,8 @@ Every contract uses these. All components of one install must agree. The values 
 | Install namespace | `boxe-system` | the manifests | Namespace of every boxe component, so part of their SPIFFE IDs |
 | Identity service address | `boxe-identity.boxe-system.svc:9443` | flag | gRPC, [identity service](identity-service.md) |
 | Egress gateway address | `boxe-egress.boxe-system.svc:8443` | flag | Tunnel CONNECTs, [tunnel to gateway](tunnel-to-gateway.md) |
-| Credential Provider registry | `k8s.boxe.dev` and `aws.boxe.dev` | `CredentialProvider` objects (`deploy/boxe/credential-providers.yaml`) | Each provider's name, address, service account (pinned by SPIFFE ID) and RPCs, [Credential Provider](credential-provider.md#the-provider-registry) |
+| Credential Providers | `k8s.boxe.dev` and `aws.boxe.dev` | `boxe-install` `credentialProviders` | Each provider's name, address and service account (pinned by SPIFFE ID), [Credential Provider](credential-provider.md#provider-selection) |
+| k8s provider namespace policy | none: nothing granted | ConfigMap `boxe-system/boxe-credprovider-k8s-namespace-policy` | Which Sandbox namespaces read which Secret namespaces, [Credential Provider](credential-provider.md#the-namespace-policy) |
 | Ingress delivery port | `9444`, on each sandbox node's address | flag | Ingress Gateway to `boxe-node`, [ingress delivery](ingress-delivery.md) |
 | Ingress Gateway address | `boxe-ingress.boxe-system.svc:443` | the manifests | Callers, [ingress gateway](ingress-gateway.md) |
 | Ingress domain | `sandboxes.internal` | `boxe-install` `ingressDomain` | Hostnames `<port>-<sandbox>.<namespace>.<ingress-domain>`, [ingress gateway](ingress-gateway.md#hostnames) |

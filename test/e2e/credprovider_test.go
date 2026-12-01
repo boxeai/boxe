@@ -9,7 +9,7 @@
 //
 //   - a stand-in for the Egress Gateway (service account boxe-egress) is
 //     served a Secret key (by URI, FetchSecret) for a Sandbox whose
-//     namespace the grant table grants the Secret's, with no label on the
+//     namespace the namespace policy grants the Secret's, with no label on the
 //     Secret, and the value exactly as stored (empty, trailing newline and
 //     control characters included: the gateway checks values, not the
 //     provider);
@@ -17,7 +17,7 @@
 //     (UNAUTHENTICATED);
 //   - a Sandbox of one namespace is refused another namespace's Secret, both
 //     ways (PERMISSION_DENIED), and its own namespace once its grant is
-//     removed, live, without a provider restart;
+//     removed from the namespace policy and the provider restarted;
 //   - a missing Secret is PERMISSION_DENIED and a missing key NOT_FOUND; a
 //     refusal is a plain gRPC status with no details;
 //   - a rotated Secret is served on the next call, with no provider restart;
@@ -172,7 +172,7 @@ func TestCredentialProvider(t *testing.T) {
 	cpKubectl(t, "-n", cpInstallNS, "wait", "pod/"+cpGateway, "pod/"+cpIntruder, "--for=condition=Ready", "--timeout=120s")
 	cpKubectl(t, "-n", cpNS, "wait", "pod/intruder", "--for=condition=Ready", "--timeout=120s")
 
-	// D91: each Sandbox namespace its own, nothing more.
+	// Each Sandbox namespace its own, nothing more.
 	e2eGrant(t, cpNS, cpNS)
 	e2eGrant(t, cpOtherNS, cpOtherNS)
 	gw := func(sandbox, ns, name, key string) cpResult {
@@ -241,21 +241,11 @@ func TestCredentialProvider(t *testing.T) {
 		cpServed(t, gw(cpSandbox, cpNS, "unlabelled", "api-key"), "e2e-unlabelled")
 	})
 
-	t.Run("rotated Secret and a revoked grant apply without restart", func(t *testing.T) {
+	t.Run("a rotated Secret applies without a restart", func(t *testing.T) {
 		cpKubectl(t, "-n", cpNS, "patch", "secret", "anthropic", "--type=merge", "-p", `{"stringData":{"api-key":"e2e-rotated-value"}}`)
 		// Both replicas, so ask several times.
 		for range 4 {
 			cpServed(t, gw(cpSandbox, cpNS, "anthropic", "api-key"), "e2e-rotated-value")
-		}
-		// The grant table is watched (D91): revoking other-team's grant of
-		// its own namespace refuses it at once, on both replicas.
-		e2eRevoke(t, cpOtherNS)
-		for range 4 {
-			cpRefused(t, gw(cpOtherSbx, cpOtherNS, "anthropic", "api-key"), "PermissionDenied", 403)
-		}
-		e2eRegrant(t, cpOtherNS, cpOtherNS)
-		for range 4 {
-			cpServed(t, gw(cpOtherSbx, cpOtherNS, "anthropic", "api-key"), "e2e-other-team")
 		}
 		if after := cpProviderPods(t); after != podsBefore {
 			t.Fatalf("provider pods changed:\nbefore %s\nafter  %s", podsBefore, after)
@@ -264,6 +254,20 @@ func TestCredentialProvider(t *testing.T) {
 			if f := strings.Fields(line); len(f) != 3 || f[2] != "0" {
 				t.Fatalf("provider pod restarted: %q", line)
 			}
+		}
+	})
+
+	t.Run("a revoked grant applies after a provider restart", func(t *testing.T) {
+		// The provider reads the namespace policy at start: revoking
+		// other-team's grant of its own namespace, then restarting, refuses
+		// it on both replicas.
+		e2eRevoke(t, cpOtherNS)
+		for range 4 {
+			cpRefused(t, gw(cpOtherSbx, cpOtherNS, "anthropic", "api-key"), "PermissionDenied", 403)
+		}
+		e2eRegrant(t, cpOtherNS, cpOtherNS)
+		for range 4 {
+			cpServed(t, gw(cpOtherSbx, cpOtherNS, "anthropic", "api-key"), "e2e-other-team")
 		}
 	})
 
@@ -300,7 +304,10 @@ func TestCredentialProvider(t *testing.T) {
 		}
 	})
 
-	// The provider logs references, never values.
+	// The provider logs references, never values. The revoke subtest
+	// restarted the provider, so refuse once more for the current pods to
+	// have a refusal to log.
+	cpRefused(t, gw(cpSandbox, cpOtherNS, "anthropic", "api-key"), "PermissionDenied", 403)
 	time.Sleep(time.Second)
 	logs := cpKubectl(t, "-n", cpInstallNS, "logs", "-l", "app.kubernetes.io/name="+cpProvider, "--tail=-1", "--prefix")
 	for _, v := range []string{"e2e-first-value", "e2e-rotated-value", "e2e-other-team", "e2e-unlabelled", "e2e-value"} {

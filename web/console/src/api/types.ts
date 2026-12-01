@@ -313,7 +313,7 @@ export type CreateSandbox = {
 
 export type SecretUse = {
   policy: string; rule: number; header: string; key: string; uri: string;
-  /** Whether a CredentialGrant lets the policy's namespace read the Secret's; absent when unreadable. */
+  /** Whether the namespace policy lets the policy's namespace read the Secret's; absent when unreadable. */
   granted?: boolean;
 };
 
@@ -330,7 +330,7 @@ export type Credentials = {
   roles: { arn: string; namespace: string; usedBy: string[] | null; trustPolicy: string }[];
   /** URIs for any other provider, which the console cannot check. */
   others: { uri: string; provider: string; usedBy: string[] | null }[];
-  /** The k8s provider's grant table, from the CredentialGrants. */
+  /** The k8s provider's namespace policy, from its ConfigMap. */
   grants: { readable: boolean; reason?: string; grants: Record<string, string[]> };
   issuer: string;
   audience: string;

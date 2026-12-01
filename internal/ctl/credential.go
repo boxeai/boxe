@@ -84,9 +84,9 @@ func reminder(uri string, aws bool) string {
 		if aws {
 			hold = ", and the Secret must hold AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"
 		}
-		return fmt.Sprintf("a CredentialGrant must grant this Sandbox's namespace the namespace %s%s, or the provider refuses Secret %s/%s; boxectl cannot check that offline", ns, hold, ns, name)
+		return fmt.Sprintf("the k8s provider's namespace policy must grant this Sandbox's namespace the namespace %s%s, or the provider refuses Secret %s/%s; boxectl cannot check that offline", ns, hold, ns, name)
 	case credentialuri.ProviderAWS:
 		return "the role's trust policy must admit this Sandbox's SPIFFE ID as sub with audience sts.amazonaws.com; boxectl cannot check that offline"
 	}
-	return fmt.Sprintf("provider %s must be registered by a CredentialProvider of that name and decides by its own policy; boxectl cannot check that offline", u.Provider)
+	return fmt.Sprintf("provider %s must be selected by that name in the install setting credentialProviders and decides by its own policy; boxectl cannot check that offline", u.Provider)
 }

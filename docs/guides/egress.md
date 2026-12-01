@@ -129,7 +129,7 @@ A rule's `effects` act on the requests it allows. The Guest sends a Placeholder;
           credentialUri: boxe-secret://k8s.boxe.dev/research/anthropic/api-key
 ```
 
-A rule has one kind of effect: `replaceHeaders` (API keys, bearer tokens, Basic auth, or a Sandbox Token for an upstream that trusts boxe), `resignAwsSigV4` (AWS) or `sandboxToken` (calls to another Sandbox, see [Ingress](ingress.md#other-sandboxes)). The Secret needs a label and an admin's Credential Grant before it is served. [Credentials](credentials.md) covers all of it.
+A rule has one kind of effect: `replaceHeaders` (API keys, bearer tokens, Basic auth, or a Sandbox Token for an upstream that trusts boxe), `resignAwsSigV4` (AWS) or `sandboxToken` (calls to another Sandbox, see [Ingress](ingress.md#other-sandboxes)). A Secret is served only after an admin's Credential Grant, in the Kubernetes provider's namespace policy, lets the Sandbox's namespace read it. [Credentials](credentials.md) covers all of it.
 
 Give every credential rule narrow routes. The gateway does not rewrite responses, so an allowed path whose response echoes request headers shows the secret to the Guest. `boxectl lint` warns (BX306) on a credential whose routes are omitted or reach every path below a `**`.
 
@@ -257,7 +257,7 @@ boxectl test examples/egress-policies/coding-agent.tests.yaml
 boxectl lint --fail-on warning -f examples/egress-policies/
 ```
 
-Lint checks the schema, compiles every policy, finds conflicts between the files it is given, and flags risky shapes (credentials on every path, cleartext credentials, Audit wildcards). It cannot see the cluster, so it notes what it cannot check, such as a Secret's label and the Credential Grant (BX302). The [boxectl reference](../reference/boxectl.md) lists every command, flag, test field and lint check.
+Lint checks the schema, compiles every policy, finds conflicts between the files it is given, and flags risky shapes (credentials on every path, cleartext credentials, Audit wildcards). It cannot see the cluster, so it notes what it cannot check, such as the Credential Grant (BX302). The [boxectl reference](../reference/boxectl.md) lists every command, flag, test field and lint check.
 
 ## 8. Roll out in Audit mode
 

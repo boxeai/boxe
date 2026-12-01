@@ -2,8 +2,8 @@
 
 // P2.4 end-to-end: header replacement, from inside a Kata Guest through
 // boxe-node's Tunnel and boxe-egress, with secrets served by
-// boxe-credprovider-k8s from Secrets in a namespace the grant table grants
-// (the test grants boxe-e2e-creds itself) (testdata/creds.yaml,
+// boxe-credprovider-k8s from Secrets in a namespace its namespace policy
+// grants (the test grants boxe-e2e-creds itself) (testdata/creds.yaml,
 // testdata/creds_probe.py). The origin logs the credential headers it
 // receives; the test shows, from the Guest:
 //
@@ -261,7 +261,7 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 	hcSecret(t, "cr-unlabelled", "token", secrets["unlabelled"]+"\n")
 	// An inner control character the gateway cannot write.
 	hcSecret(t, "cr-badvalue", "token", secrets["badvalue"]+"\x01x")
-	// D91: the provider grants nothing by default, not even the Sandbox's
+	// The provider grants nothing by default, not even the Sandbox's
 	// own namespace.
 	e2eGrant(t, hcNS, hcNS)
 	dlKubectl(t, "-n", dlInstallNS, "rollout", "restart", "deploy/boxe-egress")

@@ -65,13 +65,6 @@ rules:
 - apiGroups: [boxe.samueltorres.github.io]
   resources: [sandboxclasses/status]
   verbs: [patch]
-# CredentialProviders and CredentialGrants: their Accepted condition only.
-- apiGroups: [boxe.samueltorres.github.io]
-  resources: [credentialproviders, credentialgrants]
-  verbs: [get, list, watch]
-- apiGroups: [boxe.samueltorres.github.io]
-  resources: [credentialproviders/status, credentialgrants/status]
-  verbs: [patch]
 - apiGroups: [""]
   resources: [events]
   verbs: [list]

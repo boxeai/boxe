@@ -651,8 +651,8 @@ func (a *API) attention(ns string) []attention {
 		names := sortedKeys(users)
 		for _, pns := range sortedKeys(ungranted) {
 			out = append(out, attention{"secret-not-granted", "Sandboxes in " + pns + " may not read Secrets in " + secretNS,
-				strings.Join(names, ", ") + " names Secret " + k + ", but no CredentialGrant grants " + pns + " the namespace " + secretNS +
-					", so requests that need it are refused with 403 credential_refused. A cluster admin adds a CredentialGrant.", "#credentials"})
+				strings.Join(names, ", ") + " names Secret " + k + ", but the k8s provider's namespace policy does not grant " + pns + " the namespace " + secretNS +
+					", so requests that need it are refused with 403 credential_refused. A cluster admin edits ConfigMap boxe-system/boxe-credprovider-k8s-namespace-policy and restarts the provider.", "#credentials"})
 		}
 		switch {
 		case !a.secretsVisible(secretNS):

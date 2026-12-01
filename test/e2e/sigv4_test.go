@@ -342,7 +342,7 @@ kind: Secret
 metadata: {name: sv-static, namespace: %[1]s}
 stringData: {AWS_ACCESS_KEY_ID: %[2]q, AWS_SECRET_ACCESS_KEY: %[3]q}
 `, svNS, setup.StaticKeyID, setup.StaticSecret))
-	// D91, D93: static keys are the k8s provider's, under its grant table.
+	// Static keys are the k8s provider's, under its namespace policy.
 	e2eGrant(t, svNS, svNS)
 	dlKubectl(t, "apply", "-f", "test/e2e/sigv4/sandboxes.yaml")
 	if got := dlKubectl(t, "-n", svNS, "get", "egresspolicy", "sv-role", "-o", "jsonpath={.spec.rules[0].https.effects.resignAwsSigV4.credentialUri}"); got != "boxe-secret://aws.boxe.dev/role/"+svRoleARN {

@@ -21,7 +21,7 @@ export function CredentialsPage() {
       <Head title="Credentials" sub="Real credentials never enter a Sandbox. boxe adds them to requests on the way out, only for rules that name them by credential URI (boxe-secret://…). Values are never shown here or logged." />
       {cr.error && !c ? <ErrorNote error={cr.error} retry={cr.reload} /> : !c ? <Loading /> : <>
         <section className="card">
-          <div className="card-head"><div><h2>Secrets</h2><p>Policies name a Kubernetes Secret as <span className="mono">boxe-secret://k8s.boxe.dev/&lt;namespace&gt;/&lt;secret&gt;/&lt;key&gt;</span>. It is served only if a cluster admin granted the Sandbox's namespace the Secret's namespace, with a <span className="mono">CredentialGrant</span>. Being able to write policy doesn't make every Secret usable.</p></div></div>
+          <div className="card-head"><div><h2>Secrets</h2><p>Policies name a Kubernetes Secret as <span className="mono">boxe-secret://k8s.boxe.dev/&lt;namespace&gt;/&lt;secret&gt;/&lt;key&gt;</span>. It is served only if a cluster admin granted the Sandbox's namespace the Secret's namespace, in the k8s provider's namespace policy. Being able to write policy doesn't make every Secret usable.</p></div></div>
           <div className="card-body flush wrap">
             {!c.secrets.length ? <div className="empty">No Secrets are named by a policy{team ? " in " + team : ""}.</div> : (
               <table className="tbl"><thead><tr><th>Secret</th><th>Namespace</th><th>Status</th><th>Used by</th><th /></tr></thead>
@@ -45,8 +45,8 @@ export function CredentialsPage() {
           </div>
         </section>
         <section className="card">
-          <div className="card-head"><div><h2>Grants</h2><p>The Kubernetes provider's grant table, from the cluster's <span className="mono">CredentialGrant</span> objects: the namespaces whose Secrets each namespace's Sandboxes may read. Nothing is granted by default, not even a namespace's own Secrets. Only cluster admins write CredentialGrants.</p></div></div>
-          {!c.grants.readable ? <div className="empty">You can't read the CredentialGrants{c.grants.reason ? ": " + c.grants.reason : ""}. Whether a Secret is granted isn't shown.</div>
+          <div className="card-head"><div><h2>Grants</h2><p>The Kubernetes provider's namespace policy, from ConfigMap <span className="mono">boxe-system/boxe-credprovider-k8s-namespace-policy</span>: the namespaces whose Secrets each namespace's Sandboxes may read. Nothing is granted by default, not even a namespace's own Secrets. Only cluster admins can edit it, and the provider applies an edit when it restarts.</p></div></div>
+          {!c.grants.readable ? <div className="empty">You can't read the namespace policy{c.grants.reason ? ": " + c.grants.reason : ""}. Whether a Secret is granted isn't shown.</div>
             : !Object.keys(c.grants.grants).length ? <div className="empty">No namespace {team ? "here " : ""}is granted any Secrets.</div>
             : <div className="card-body flush wrap"><table className="tbl"><thead><tr><th>Sandboxes in</th><th>May read Secrets in</th></tr></thead>
               <tbody>{Object.entries(c.grants.grants).sort(([a], [b]) => a.localeCompare(b)).map(([n, to]) => <tr key={n}><td>{n}</td><td>{to.join(", ") || <span className="muted">Nothing</span>}</td></tr>)}</tbody></table></div>}

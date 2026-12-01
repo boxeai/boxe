@@ -279,12 +279,12 @@ type ReplaceHeader struct {
 	// +kubebuilder:validation:Pattern=`^[^\x00-\x08\x0a-\x1f\x7f]*$`
 	Prefix string `json:"prefix,omitempty"`
 	// CredentialURI names the credential: boxe-secret://<provider>/<path>.
-	// The host picks the Credential Provider registered under that name in
+	// The host picks the Credential Provider selected under that name in
 	// the install, and that provider decides, by its own policy, whether
 	// the calling Sandbox may have it. For the bundled Kubernetes provider:
 	// boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>, served only if
-	// a CredentialGrant lets the Sandbox's namespace read that namespace. A
-	// URI naming no registered provider is refused (500).
+	// the provider's namespace policy lets the Sandbox's namespace read that
+	// namespace. A URI naming no selected provider is refused (500).
 	// +optional
 	// +kubebuilder:validation:MaxLength=4096
 	// +kubebuilder:validation:Pattern=`^boxe-secret://[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(/([.]*[A-Za-z0-9_~!$&'()*+,;=:@-][A-Za-z0-9._~!$&'()*+,;=:@-]*|[.][.][.]+)){2,}$`

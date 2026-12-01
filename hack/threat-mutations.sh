@@ -25,7 +25,7 @@ cd "$(dirname "$0")/.."
 MUTATIONS=(
   "uid-check|internal/egress/authn.go|./internal/egress|^TestAuthenticate|the Egress Gateway's Sandbox UID and pod UID checks against the live objects (tunnel steps 6, 9 and the UIDs of 11)"
   "node-check|internal/identity/server.go|./internal/identity|^TestChecks$|boxe-identity's check that the pod runs on the calling boxe-node's node"
-  "secret-namespace|internal/credprovider/k8s.go|./internal/credprovider|^TestFetchSecret$|the k8s provider's grant table: an ungranted namespace is read"
+  "secret-namespace|internal/credprovider/k8s.go|./internal/credprovider|^TestFetchSecret$|the k8s provider's namespace-policy check before any read: an ungranted namespace's Secret is read"
   "host-sni|internal/egress/extproc.go|./internal/egress|^TestRequests$|the Egress Gateway's inner Host against server name check (host_sni_mismatch)"
   "dial-by-name|deploy/boxe/boxe-egress.yaml|./internal/egress|^TestUpstreamsDialledByName$|the re-origination cluster's dynamic forward proxy (dial the policed name), replaced by the Guest's original destination"
   "routes|internal/policy/route.go|./internal/policy|^Test|the route match: a request no route allows is allowed"
@@ -55,8 +55,8 @@ old_new() {
     OLD=$'\tif pod.Spec.NodeName == "" || pod.Spec.NodeName != node {'
     NEW=$'\tif false {' ;;
   secret-namespace)
-    OLD=$'\tcase !allowed:'
-    NEW=$'\tcase !allowed && false:' ;;
+    OLD=$'\tif !s.policy.Allowed(sbxNS, secretNS) {'
+    NEW=$'\tif false && !s.policy.Allowed(sbxNS, secretNS) {' ;;
   host-sni)
     OLD=$'\tif tls && norm != strings.TrimSuffix(sni, ".") {'
     NEW=$'\tif false {' ;;

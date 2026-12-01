@@ -180,7 +180,7 @@ Only classes the user may `use` in the namespace are listed (a `SelfSubjectAcces
              visible: boolean                       // false: the console cannot see Secrets there; exists unknown
              exists: boolean
              usedBy: { policy: string; rule: number; header: string; key: string; uri: string
-                       granted?: boolean }[] }[]     // granted: absent when CredentialGrants are unreadable
+                       granted?: boolean }[] }[]     // granted: absent when the namespace policy is unreadable
   roles: { arn: string; namespace: string; usedBy: string[]; trustPolicy: string }[]   // trustPolicy: IAM JSON
   others: { uri: string; provider: string; usedBy: string[] }[]
   grants: { readable: boolean; reason?: string; grants: { [sandboxNamespace: string]: string[] } }
@@ -189,6 +189,6 @@ Only classes the user may `use` in the namespace are listed (a `SelfSubjectAcces
 
 Credentials are read from the policies' `effects`: every `credentialUri` in a `replaceHeaders` entry or in `resignAwsSigV4`. A `boxe-secret://k8s.boxe.dev/<namespace>/<secret>[/<key>]` URI is a Secret in `secrets`, in the URI's namespace, which need not be the policy's; `secrets` lists only the Secrets a policy names; `policy` is `<namespace>/<name>`. An `aws.boxe.dev/role/<ARN>` URI is a role in `roles`, under the policy's namespace. Any other URI (another provider, or one that does not parse) is in `others`, which the console cannot check. `sandboxJwt` entries and `sandboxToken` name no credential and are not listed.
 
-`grants` is the k8s provider's grant table ([Credential Provider](credential-provider.md#the-grant-table)): the cluster's CredentialGrants, watched and combined with the provider's own parser (an invalid grant grants nothing), filtered to `namespace` when one is given. With no CredentialGrant it is `readable` with no grants; `readable` is false when the user may not list CredentialGrants, and `reason` says why. `usedBy[].granted` is whether the table grants the policy's namespace the Secret's; the overview's attention list has `secret-not-granted` for each that is not.
+`grants` is the k8s provider's namespace policy ([Credential Provider](credential-provider.md#the-namespace-policy)): ConfigMap `boxe-system/boxe-credprovider-k8s-namespace-policy`, watched and parsed with the provider's own parser, as namespace to Secret namespaces (a `secretSelector` is not shown), filtered to `namespace` when one is given. With no ConfigMap it is `readable` with no grants; `readable` is false when the user may not read that ConfigMap or it does not parse, and `reason` says why. The provider reads the ConfigMap at start, so an edit shows here before a restart applies it. `usedBy[].granted` is whether the table grants the policy's namespace the Secret's; the overview's attention list has `secret-not-granted` for each that is not.
 
 Secrets come from metadata only. The issuer is the public OIDC issuer URL when the install publishes one, else `""`.

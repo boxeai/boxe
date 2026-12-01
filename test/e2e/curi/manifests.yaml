@@ -1,9 +1,9 @@
-# P5.9 e2e (test/e2e/curi_test.go): credential URIs, the grant table and
-# sandboxJwt, from inside a Kata Guest. The Sandbox lives in boxe-e2e-curi;
-# the shared Secrets in boxe-e2e-curi-shared, which the test grants
-# boxe-e2e-curi (D91). Every rule is cleartext (opted in), so the run needs
-# no upstream CA and no boxe-egress restart; TestCredentials covers the TLS
-# leg with the same code.
+# e2e (test/e2e/curi_test.go): credential URIs, the k8s provider's
+# namespace policy and sandboxJwt, from inside a Kata Guest. The Sandbox
+# lives in boxe-e2e-curi; the shared Secrets in boxe-e2e-curi-shared, which
+# the test grants boxe-e2e-curi in the namespace policy. Every rule is
+# cleartext (opted in), so the run needs no upstream CA and no boxe-egress
+# restart; TestCredentials covers the TLS leg with the same code.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: cu-main, namespace: boxe-e2e-curi}
@@ -17,14 +17,14 @@ spec:
       effects:
         replaceHeaders:
         - {header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-curi-shared/cu-shared/key"}
-  # 1: an unlabelled Secret in the granted namespace.
+  # 1: a Secret without the shared one's label, in the granted namespace.
   - http:
       hosts: [cu-unlabelled.boxe-e2e-curi.svc.cluster.local]
       allowCleartextCredential: true
       effects:
         replaceHeaders:
         - {header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-curi-shared/cu-unlabelled/key"}
-  # 2: a provider no install registers.
+  # 2: a provider the install does not select.
   - http:
       hosts: [cu-unknown.boxe-e2e-curi.svc.cluster.local]
       allowCleartextCredential: true
@@ -39,8 +39,8 @@ spec:
         replaceHeaders:
         - {header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-curi-shared/cu-shared/token"}
         - {header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-curi-shared/cu-shared/key"}
-  # 4: a Sandbox Token for an upstream that trusts the boxe issuer (D94),
-  # beside a provider's secret.
+  # 4: a Sandbox Token for an upstream that trusts the boxe issuer, beside
+  # a provider's secret.
   - http:
       hosts: [cu-jwt.boxe-e2e-curi.svc.cluster.local]
       allowCleartextCredential: true
@@ -48,13 +48,6 @@ spec:
         replaceHeaders:
         - {header: x-caller, prefix: "Bearer ", sandboxJwt: {audiences: ["https://cu-jwt.example"], expirationSeconds: 600}}
         - {header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-curi-shared/cu-shared/key"}
-  # 5: a provider the test registers, re-pins and removes while it runs.
-  - http:
-      hosts: [cu-registered.boxe-e2e-curi.svc.cluster.local]
-      allowCleartextCredential: true
-      effects:
-        replaceHeaders:
-        - {header: x-api-key, credentialUri: "boxe-secret://e2e-registered.example.com/kv/cu/key"}
 ---
 apiVersion: agents.x-k8s.io/v1beta1
 kind: Sandbox
@@ -117,11 +110,6 @@ spec: {selector: {app: cu-origin}, ports: [{name: http, port: 80, targetPort: 80
 apiVersion: v1
 kind: Service
 metadata: {name: cu-unknown, namespace: boxe-e2e-curi}
-spec: {selector: {app: cu-origin}, ports: [{name: http, port: 80, targetPort: 8080}]}
----
-apiVersion: v1
-kind: Service
-metadata: {name: cu-registered, namespace: boxe-e2e-curi}
 spec: {selector: {app: cu-origin}, ports: [{name: http, port: 80, targetPort: 8080}]}
 ---
 apiVersion: v1

@@ -13,7 +13,7 @@ An install of boxe is configured in two places:
 
 The last section lists every label, annotation and taint boxe sets, reads or requires.
 
-Credential Providers and the Kubernetes provider's grants are not install settings: they are cluster-scoped objects an admin writes and boxe applies live, [CredentialProvider](./credential-providers.md#credentialprovider) and [CredentialGrant](./credential-providers.md#credentialgrant).
+The Kubernetes provider's grants are not an install setting: they are its [namespace policy](./credential-providers.md#the-namespace-policy), a ConfigMap the install does not ship.
 
 ## `boxe-install`
 
@@ -48,6 +48,7 @@ Every key is required. There are no built-in defaults: the values above are the 
 | `ingressAudience` | 1 to 256 printable ASCII characters, no spaces | `boxe-ingress` | The audience of the Sandbox Tokens the Ingress Gateway accepts. The only audience a `sandboxToken` rule may name. | `boxe-controller`, `boxe-egress`, `boxe-node` (`--ingress-audience`); `boxe-ingress` (`--token-audience`) |
 | `sandboxRuntimeClasses` | comma-separated RuntimeClass names, no spaces, no repeats, at least one | `kata-qemu` | The only RuntimeClasses a Sandbox pod may run under. A SandboxClass naming another is not accepted; a Sandbox pod under another (or none) is refused at admission, gets no certificate, and is never registered by `boxe-node`. | Admission policy `boxe-sandbox-pod` (live, as its parameter); `boxe-controller`, `boxe-identity`, `boxe-node` (`--sandbox-runtime-classes`) |
 | `sandboxInitImage` | image reference, 1 to 512 bytes, no whitespace | `localhost:5001/boxe/sandbox-base:dev` | The image of the trust init container in every class-made Sandbox pod. It joins the trust bundles into `/etc/boxe/trust` as UID 1000. Any image with `sh`, `cat` and `cp`. | `boxe-controller` (`--sandbox-init-image`) |
+| `credentialProviders` | JSON object or array of `{enabled, name, address, serviceAccount}` | `[{"name":"k8s.boxe.dev"},{"name":"aws.boxe.dev"}]` | The Credential Providers the Egress Gateway calls, as Agent Substrate's `--credential-provider`; `{"enabled":false}` turns injection off. See [Selecting providers](./credential-providers.md#selecting-providers-credentialproviders). A value that does not parse stops `boxe-egress`. | `boxe-egress` (`--credential-providers`) |
 
 ### How components read it
 

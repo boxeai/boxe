@@ -58,14 +58,14 @@ A worthless credential value the Guest sends where a real one belongs, which the
 _Avoid_: Phantom credential, dummy key
 
 **Credential Provider**:
-A service that turns a credential URI (`boxe-secret://<provider>/<path>`) plus a Sandbox identity into a real credential for the Egress Gateway, registered with the install under the URI's host. It decides by its own default-deny policy whether the Sandbox may have the credential; for Kubernetes Secrets, a Credential Grant. Registered by a `CredentialProvider` (`credentialproviders.boxe.samueltorres.github.io`, cluster-scoped, admin-only) named after the host, which gives its address, its service account in `boxe-system` and the RPCs it serves.
+A service that turns a credential URI (`boxe-secret://<provider>/<path>`) plus a Sandbox identity into a real credential for the Egress Gateway, selected by the install under the URI's host. It decides by its own default-deny policy whether the Sandbox may have the credential; for Kubernetes Secrets, a Credential Grant. Selected by the install setting `credentialProviders`, as Agent Substrate's `--credential-provider`: its name (the host), address and service account in `boxe-system`.
 
 **Credential URI**:
-How an Egress Policy names a credential: `boxe-secret://<provider>/<path>`. The host picks the registered Credential Provider, which alone interprets the path.
+How an Egress Policy names a credential: `boxe-secret://<provider>/<path>`. The host picks the selected Credential Provider, which alone interprets the path.
 _Avoid_: Secret reference, secretRef
 
 **Credential Grant**:
-An admin's grant letting the Sandboxes of one Team read the Secrets of named Teams through the `k8s` Credential Provider. Nothing is granted by default, not even a Team's own namespace. A `CredentialGrant` (`credentialgrants.boxe.samueltorres.github.io`, cluster-scoped, admin-only) naming one Sandbox namespace and the Secret namespaces it may read; grants add up.
+An admin's grant letting the Sandboxes of one Team read the Secrets of named Teams through the `k8s` Credential Provider, optionally only those with given labels. Nothing is granted by default, not even a Team's own namespace. An entry of the provider's namespace policy, as Agent Substrate's: the ConfigMap `boxe-system/boxe-credprovider-k8s-namespace-policy`, admin-only and read at the provider's start, each entry naming one Sandbox namespace, the Secret namespaces it may read and an optional `secretSelector`; grants add up.
 _Avoid_: Binding, permission
 
 ### Ingress

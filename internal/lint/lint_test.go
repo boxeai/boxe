@@ -97,7 +97,7 @@ func TestRun(t *testing.T) {
 		{EmptyRoutes, "w/closed", "spec.rules[0].https.routes", []string{"closed.example.com"}},
 		// Credentials.
 		{CleartextCredential, "u/nulls", "spec.rules[2].http.effects", []string{"cleartext"}},
-		{CredentialSecretGrant, "u/keyed", "spec.rules[0].https.effects.replaceHeaders[0].credentialUri", []string{"u/a", "a CredentialGrant lets", "nothing is granted by default"}},
+		{CredentialSecretGrant, "u/keyed", "spec.rules[0].https.effects.replaceHeaders[0].credentialUri", []string{"u/a", "namespace policy lets", "nothing is granted by default"}},
 		{CredentialUnused, "w/closed", "spec.rules[0].https.effects", nil},
 		{CredentialEveryPath, "u/keyed", "spec.rules[0].https.effects", []string{"routes are omitted"}},
 		// D90, D93: the bundled providers' path shapes, and a provider

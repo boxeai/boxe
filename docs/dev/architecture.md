@@ -61,9 +61,9 @@ Not supported: raw TCP and UDP egress, IPv6, protocol-aware rules (MCP, GraphQL)
 | `boxe-egress` | Deployment, 2+ replicas | Stock Envoy, `boxe-extproc` and `boxe-certminter`. `boxe-extproc` is the decision engine, the xDS server that pushes each policy's server-name table into Envoy, and the reader of Envoy's per-connection log, from which it writes decision events for verdicts Envoy makes alone (resuming without loss after a restart). `boxe-certminter` serves interception leaf certificates over SDS. |
 | `boxe-ingress` | Deployment, 2+ replicas | Stock Envoy and `boxe-ingress-extproc` as two sidecars: `run` authenticates Callers and applies IngressPolicies; `certs` mints serving certificates per hostname over SDS. Forwards to `boxe-node`. |
 | `boxe-identity` | Deployment | Mints Sandbox Certificates and Sandbox Tokens. Serves the token issuer's discovery document and JWKS. Holds the signing keys. |
-| `boxe-controller` | Deployment | Renders each `Sandbox` from its `SandboxClass` into agent-sandbox objects and writes its status; writes `Accepted` on classes, both policy kinds, CredentialProviders and CredentialGrants; copies the creator stamp onto the claims it creates. |
+| `boxe-controller` | Deployment | Renders each `Sandbox` from its `SandboxClass` into agent-sandbox objects and writes its status; writes `Accepted` on classes and both policy kinds; copies the creator stamp onto the claims it creates. |
 | `boxe-podcert` | Deployment | Signs component certificates through the PodCertificate API (signer `boxe.dev/component-identity`). |
-| Credential Providers | Deployments | `boxe-credprovider-k8s` reads labelled Kubernetes Secrets; `boxe-credprovider-aws` exchanges a Sandbox Token for role credentials. Only providers touch secret stores. |
+| Credential Providers | Deployments | `boxe-credprovider-k8s` reads Kubernetes Secrets of the namespaces its namespace policy grants; `boxe-credprovider-aws` exchanges a Sandbox Token for role credentials. Only providers touch secret stores. |
 | `boxectl` | CLI | Tests, explains and lints policy files offline with the gateway's own code; creates and inspects Sandboxes on the user's kubeconfig; serves the local console. |
 
 The gateways and the control plane run on nodes separate from sandbox nodes. Sandbox nodes are dedicated and tainted.
@@ -239,19 +239,18 @@ Not covered: a deliberate downgrade below revision 7 with the guard removed, whe
 
 The Guest sends a Placeholder wherever a real credential belongs. The gateway never reads a secret store: it calls a Credential Provider over mTLS with a credential URI and the Sandbox's verified SPIFFE ID, and the provider decides. Every failure denies the request. See [Credential Provider](contracts/credential-provider.md).
 
-### Provider registry
+### Provider selection
 
-A rule names a credential as `boxe-secret://<provider>/<path>`. The host picks a provider from the registry: the cluster's `CredentialProvider` objects, cluster-scoped and written only by cluster admins, each named after the host it serves and giving an address, a service account and the RPCs it serves (`FetchSecret`, `FetchAWSCredentials`). The gateway pins each provider to the component SPIFFE ID of that service account in `boxe-system`, so no Team can present it. `boxe-extproc` watches the CredentialProviders and applies each change without a restart, dialling a provider anew only when its address or service account changes. It validates each object itself with a strict decode, so an object with an unknown field or a bad value is not registered.
+A rule names a credential as `boxe-secret://<provider>/<path>`. The host picks one of the providers the install setting `credentialProviders` selects, as Agent Substrate's `--credential-provider`: `{enabled, name, address, serviceAccount}` objects, read by `boxe-extproc` at start. The gateway pins each provider to the component SPIFFE ID of its service account in `boxe-system`, so no Team can present it; this key is boxe's, because component certificates carry no DNS name. A value that does not parse stops the gateway from starting.
 
-- Before the gateway's first LIST of CredentialProviders: 503 `credential_unavailable` for every credential, no call, and `/readyz` fails.
-- A host with no valid CredentialProvider, or a provider that does not serve the needed RPC: 500 `credential_provider_unknown`, no call.
+- A host no selected provider serves: 500 `credential_provider_unknown`, no call. A provider called with an RPC it does not serve refuses it.
 - A provider refusal is a plain gRPC code, mapped as in Agent Substrate: `UNAVAILABLE` or `DEADLINE_EXCEEDED` (including a down provider or the 4 s timeout) is 503 `credential_unavailable`; every other code is 403 `credential_refused`.
 
-The policy compiler checks only the URI grammar, so a policy never turns Invalid because of the registry; `boxectl lint` checks the bundled providers' path shapes. Only the provider interprets the path. Two layers decide who may call a provider: a NetworkPolicy admits its port only from `boxe-system` pods labelled `boxe.dev/credential-client: "true"` (set on `boxe-egress`), and the RPC refuses every identity but `boxe-egress`'s; the RPC check alone suffices where the CNI ignores NetworkPolicy.
+The policy compiler checks only the URI grammar, so a policy never turns Invalid because of the provider selection; `boxectl lint` checks the bundled providers' path shapes. Only the provider interprets the path. Two layers decide who may call a provider: a NetworkPolicy admits its port only from `boxe-system` pods labelled `boxe.dev/credential-client: "true"` (set on `boxe-egress`), and the RPC refuses every identity but `boxe-egress`'s; the RPC check alone suffices where the CNI ignores NetworkPolicy.
 
 ### The k8s provider
 
-`boxe-credprovider-k8s` serves `k8s.boxe.dev`, path `<namespace>/<secret>/<key>`. It keeps no copy: it reads the Secret on every call, so a rotated or deleted Secret takes effect on the next request. It serves a Secret only when a `CredentialGrant`, cluster-scoped and written only by cluster admins, lets the Sandbox's namespace read the Secret's namespace; grants add up. Nothing is granted by default, not even a Team's own namespace; the install ships none; the provider watches them, so a change needs no restart, and until its first LIST every fetch is refused as unavailable. A missing Secret is refused as permission denied, like an ungranted one.
+`boxe-credprovider-k8s` serves `k8s.boxe.dev`, path `<namespace>/<secret>/<key>`. It keeps no copy: it reads the Secret on every call, so a rotated or deleted Secret takes effect on the next request. It serves a Secret only when its namespace policy, as Agent Substrate's, lets the Sandbox's namespace read the Secret's namespace: ConfigMap `boxe-system/boxe-credprovider-k8s-namespace-policy`, written only by cluster admins and read once at start. Grants add up, and one may narrow itself to Secrets with given labels (`secretSelector`). Nothing is granted by default, not even a Team's own namespace; the install ships no policy; a policy that does not parse stops the provider. A missing Secret is refused as permission denied, like an ungranted one.
 
 So writing a policy reaches no Secret by itself.
 
@@ -420,7 +419,7 @@ All of them run inside the API server (no webhook) and are in `deploy/boxe/`.
 
 ## 13. Install settings
 
-The trust domain, ingress domain, ingress audience, allowed Sandbox RuntimeClasses and trust init image live in one immutable ConfigMap, `boxe-system/boxe-install`, applied with the namespace before anything else. Every component reads the keys it needs as required environment variables from it, so a missing key keeps pods from starting and components cannot disagree. The Credential Provider registry and grants are not settings: they are the `CredentialProvider` and `CredentialGrant` objects (section 8). Any authenticated user may `get` it, and only it, which is how `boxectl` builds SPIFFE IDs and hostnames. See the [install settings reference](../reference/install-settings.md).
+The trust domain, ingress domain, ingress audience, allowed Sandbox RuntimeClasses and trust init image live in one immutable ConfigMap, `boxe-system/boxe-install`, applied with the namespace before anything else. Every component reads the keys it needs as required environment variables from it, so a missing key keeps pods from starting and components cannot disagree. It also holds `credentialProviders`, the Credential Providers the Egress Gateway calls (section 8). The k8s provider's grants are not a setting: they are its namespace-policy ConfigMap. Any authenticated user may `get` it, and only it, which is how `boxectl` builds SPIFFE IDs and hostnames. See the [install settings reference](../reference/install-settings.md).
 
 ## 14. Observability
 

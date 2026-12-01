@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/samueltorres/boxe/internal/credprovider"
 	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/spiffeid"
 )
@@ -56,6 +57,11 @@ const (
 	// DECISION(P8.4): a required install key (open point 10), replaced
 	// with the ConfigMap on upgrade like sandboxRuntimeClasses.
 	KeySandboxInitImage = "sandboxInitImage"
+	// KeyCredentialProviders selects the Credential Providers the Egress
+	// Gateway calls, as Agent Substrate's --credential-provider: a JSON
+	// object or array of {enabled, name, address, serviceAccount}
+	// (credprovider.ParseProviders).
+	KeyCredentialProviders = "credentialProviders"
 )
 
 // The environment variables the manifests set from those keys, and expand
@@ -69,6 +75,9 @@ const (
 	// EnvSandboxInitImage is expanded into boxe-controller's
 	// --sandbox-init-image.
 	EnvSandboxInitImage = "BOXE_SANDBOX_INIT_IMAGE"
+	// EnvCredentialProviders is expanded into boxe-extproc's
+	// --credential-providers.
+	EnvCredentialProviders = "BOXE_CREDENTIAL_PROVIDERS"
 )
 
 // EnvKeys maps each environment variable to its ConfigMap key.
@@ -78,6 +87,7 @@ var EnvKeys = map[string]string{
 	EnvIngressAudience:       KeyIngressAudience,
 	EnvSandboxRuntimeClasses: KeySandboxRuntimeClasses,
 	EnvSandboxInitImage:      KeySandboxInitImage,
+	EnvCredentialProviders:   KeyCredentialProviders,
 }
 
 // Settings are the install's published settings.
@@ -90,6 +100,9 @@ type Settings struct {
 	SandboxRuntimeClasses string `json:"sandboxRuntimeClasses"`
 	// SandboxInitImage is the trust init container's image (P8.4).
 	SandboxInitImage string `json:"sandboxInitImage"`
+	// CredentialProviders is the Credential Provider selection, as
+	// published.
+	CredentialProviders string `json:"credentialProviders"`
 }
 
 // Validate checks each value as the components check their flags.
@@ -103,10 +116,18 @@ func (s Settings) Validate() error {
 	if err := ValidateImage(s.SandboxInitImage); err != nil {
 		return fmt.Errorf("sandbox init image: %w", err)
 	}
+	// Only boxe-egress reads credentialProviders, and refuses to start
+	// without a valid one; other readers do not need it.
+	if s.CredentialProviders != "" {
+		if _, err := credprovider.ParseProviders(s.CredentialProviders, s.TrustDomain); err != nil {
+			return err
+		}
+	}
 	return (policy.Install{IngressDomain: s.IngressDomain, IngressAudience: s.IngressAudience}).Validate()
 }
 
-// FromConfigMap reads and validates the settings. Every key is required.
+// FromConfigMap reads and validates the settings. Every key is required but
+// credentialProviders, which only boxe-egress reads (and requires).
 func FromConfigMap(cm *corev1.ConfigMap) (Settings, error) {
 	if cm == nil {
 		return Settings{}, fmt.Errorf("ConfigMap %s/%s not found", Namespace, Name)
@@ -118,7 +139,8 @@ func FromConfigMap(cm *corev1.ConfigMap) (Settings, error) {
 	}
 	s := Settings{TrustDomain: cm.Data[KeyTrustDomain], IngressDomain: cm.Data[KeyIngressDomain], IngressAudience: cm.Data[KeyIngressAudience],
 		SandboxRuntimeClasses: cm.Data[KeySandboxRuntimeClasses],
-		SandboxInitImage:      cm.Data[KeySandboxInitImage]}
+		SandboxInitImage:      cm.Data[KeySandboxInitImage],
+		CredentialProviders:   cm.Data[KeyCredentialProviders]}
 	if err := s.Validate(); err != nil {
 		return Settings{}, fmt.Errorf("ConfigMap %s/%s: %w", cm.Namespace, cm.Name, err)
 	}

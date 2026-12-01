@@ -3,17 +3,17 @@
 // docs/dev/contracts/credential-provider.md: FetchSecret serves a key of a
 // Secret (boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>), and
 // FetchAWSCredentials static AWS keys (.../<namespace>/<secret>), to the
-// Egress Gateway, only for a Sandbox whose namespace a CredentialGrant
-// grants the Secret's namespace. It is the only component with Secret read access
-// on this path.
+// Egress Gateway, only for a Sandbox whose namespace the namespace policy
+// grants the Secret's namespace. It is the only component with Secret read
+// access on this path.
 //
 //	boxe-credprovider-k8s run      serve gRPC with mTLS on the component
 //	                               certificate. Each call is one direct GET of
 //	                               the Secret, so a rotated Secret is served
 //	                               on the next call without a restart. The
-//	                               CredentialGrants are watched and applied
-//	                               live; until their first LIST, every fetch
-//	                               is refused.
+//	                               namespace policy is read once at start
+//	                               (--namespace-policy-file): restart after
+//	                               editing it.
 //	boxe-credprovider-k8s version
 package main
 
@@ -33,7 +33,6 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
-	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -86,6 +85,8 @@ func run(ctx context.Context, args []string) error {
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
 	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "podCertificate credential bundle")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity ClusterTrustBundle projection")
+	policyFile := fs.String("namespace-policy-file", "/etc/boxe-credprovider-k8s/namespace-policy.yaml",
+		"the namespace policy (ConfigMap "+credprovider.NamespacePolicyConfigMap+", key "+credprovider.NamespacePolicyKey+"), read once at start; missing grants nothing")
 	_ = fs.Parse(args)
 	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
 		return err
@@ -113,15 +114,15 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("loading component certificate: %w", err)
 	}
-	dc, err := dynamic.NewForConfig(cfg)
+	// Read once, as Agent Substrate's provider does: an edit applies after
+	// a restart. A policy that does not parse stops the provider (fail
+	// closed); a missing one grants nothing (default deny).
+	policy, err := credprovider.LoadNamespacePolicy(*policyFile)
 	if err != nil {
 		return err
 	}
-	// Default deny: until the first LIST of CredentialGrants is in, every
-	// fetch is refused as unavailable, and /readyz fails.
-	grants := &credprovider.Grants{}
-	credprovider.WatchGrants(ctx, dc, grants, slog.Default())
-	srv, err := credprovider.NewK8sServer(*trustDomain, *namespace, cs, grants, slog.Default())
+	slog.Info("namespace policy loaded", "file", *policyFile, "grants", policy.Grants())
+	srv, err := credprovider.NewK8sServer(*trustDomain, *namespace, cs, policy, slog.Default())
 	if err != nil {
 		return err
 	}
@@ -141,10 +142,6 @@ func run(ctx context.Context, args []string) error {
 	health := &http.Server{Addr: *healthListen, ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/readyz" {
 			http.NotFound(w, r)
-			return
-		}
-		if !grants.Ready() {
-			http.Error(w, "grant table not loaded", http.StatusServiceUnavailable)
 			return
 		}
 		_, _ = w.Write([]byte("ok\n"))

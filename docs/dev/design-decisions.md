@@ -89,7 +89,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 
 ## Credentials are named by URI and resolved by pluggable providers
 
-**Decision.** A rule names a credential as `boxe-secret://<provider>/<path>`. The host picks a provider registered with the install; the gateway calls it over mTLS with the URI and the Sandbox's verified SPIFFE ID, and the provider decides by its own default-deny policy. The bundled `k8s` provider requires an admin's grant for the Sandbox's namespace. The provider API, the refusal codes and the gateway's handling of them follow Agent Substrate: a refusal is a plain gRPC code, the gateway answers 403 or 503 by it, and trims trailing CR and LF from a served value.
+**Decision.** A rule names a credential as `boxe-secret://<provider>/<path>`. The host picks a provider the install selects; the gateway calls it over mTLS with the URI and the Sandbox's verified SPIFFE ID, and the provider decides by its own default-deny policy. The bundled `k8s` provider requires an admin's grant for the Sandbox's namespace. The provider API, the refusal codes and the gateway's handling of them follow Agent Substrate: a refusal is a plain gRPC code, the gateway answers 403 or 503 by it, and trims trailing CR and LF from a served value.
 
 **Why.** Naming Secrets directly in the API means every new secret store changes the API and the gateway, and the access rule lives invisibly in code. URIs let stores plug in, and make access a visible admin decision. Matching Substrate keeps one model to learn and lets a Substrate provider port with a rename; finer refusal reasons, a per-Secret opt-in label and stricter value checks were each extra surface that the grant and the codes already cover.
 
@@ -97,29 +97,28 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 - Writing a policy reaches no Secret by itself, not even in its own namespace: it needs the grant. A grant covers every Secret of the granted namespace, so Secrets no Sandbox should use stay out of granted namespaces.
 - A refusal says only 403 or 503 and the provider's message in the gateway's log; there is no stable reason per failure.
 - Vault or a cloud secret manager plugs in as a provider, with no gateway or API change.
-- A URI naming no registered provider fails closed.
-- The registry and the grant table are cluster-scoped, admin-only kinds, `CredentialProvider` and `CredentialGrant`, with an `Accepted` status; until the gateway's first LIST of providers, or the provider's of grants, every credential is refused.
+- A URI naming no selected provider fails closed (500).
 
 **Alternatives rejected.**
 - Keep naming Secrets, add providers by name: every store needs an API field, and access stays invisible.
 - A `CredentialBinding` object joined with the policy at the gateway: two objects disagreeing about one host again.
 
-## The provider registry and the grants are cluster-scoped kinds
+## Providers are an install setting and grants a ConfigMap, as in Agent Substrate
 
-**Decision.** A `CredentialProvider` (named after the URI host it serves) registers a provider with its address, its service account in `boxe-system` and its RPCs; a `CredentialGrant` lets one Sandbox namespace read the Secrets of listed namespaces, and grants add up. Both are cluster-scoped, every field required, written only by cluster admins, and carry an `Accepted` condition from `boxe-controller`. The gateway and the k8s provider watch them live and validate each object themselves; until their first LIST is in, every credential is refused.
+**Decision.** The Egress Gateway calls the providers the install setting `credentialProviders` selects: Substrate's `--credential-provider` objects `{enabled, name, address}`, read at start, plus `serviceAccount`, the provider's service account in `boxe-system` that the gateway pins. The k8s provider's grants are Substrate's namespace policy, a ConfigMap of `{namespace, allowedNamespaces, secretSelector}` entries that the install does not ship and the provider reads once at start. There are no CRDs for either.
 
-**Why.** These are cluster decisions about who reaches which secrets, which Kubernetes models as cluster-scoped kinds that RBAC can keep from Teams. A typed object gets schema validation and status, so an admin sees whether a registration or grant is in force, and a change needs no restart. Naming a service account rather than a SPIFFE ID keeps the trust domain out of every registration and makes "a component of `boxe-system`" a property of the shape, not a check.
+**Why.** Credential injection follows Agent Substrate, and Substrate keeps both out of its API. Either change is rare and made by a cluster admin, so a restart is an acceptable price for one model to learn and no status controller or watch to run. `serviceAccount` is the one addition: boxe pins a provider by SPIFFE ID because its component certificates carry no DNS name for a TLS server name check.
 
 **Consequences.**
-- No Team can register a provider or grant itself a Secret namespace, even its own.
-- An object this build cannot fully decode, including one with a field it does not know, is ignored, so a newer schema never widens what an older component allows.
-- Re-applying the install resets the two bundled CredentialProviders; it ships no CredentialGrant, so it never touches an admin's grants.
-- After the first LIST, a watch failure keeps the last view while the informer lists again: a revocation can lag by the watch's recovery time.
+- No Team can select a provider or grant itself a Secret namespace: both live in `boxe-system`, where no boxe component, and only cluster admins, may write ConfigMaps.
+- A change applies after a restart: `boxe-egress` for the providers, `boxe-credprovider-k8s` for the grants. A revocation takes effect only then.
+- A value that does not parse stops the component from starting, so a typo never grants more. There is no status object: the component's log says what it loaded.
+- Re-applying the install never touches the namespace policy, which it does not ship. With no ConfigMap nothing is granted.
+- A provider has no declared RPC list: one called with an RPC it does not serve refuses it (403).
 
 **Alternatives rejected.**
-- A key in the immutable `boxe-install` ConfigMap and a grants ConfigMap: no status, no schema, and a registry change needs every component restarted.
-- Namespaced kinds: a Team could register a provider or grant itself access.
-- A `spiffeId` field: repeats the trust domain in every registration and needs a runtime check that it names `boxe-system`.
+- `CredentialProvider` and `CredentialGrant` CRDs, watched live with an `Accepted` status: more API, a status controller and watch failure modes, for changes that are rare and admin-only.
+- Namespaced objects: a Team could select a provider or grant itself access.
 
 ## boxe owns its resource API as CRDs
 

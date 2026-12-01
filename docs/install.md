@@ -37,7 +37,7 @@ The install's settings are one immutable ConfigMap, `boxe-system/boxe-install`, 
 | `sandboxRuntimeClasses` | `kata-qemu` | The Kata RuntimeClasses Sandbox pods may use, comma-separated with no spaces |
 | `sandboxInitImage` | `localhost:5001/boxe/sandbox-base:dev` | The image of the `trust` init container in every Sandbox pod. Any image with `sh`, `cat` and `cp` |
 
-Credential Providers are not install settings: each is a cluster-scoped CredentialProvider object, and the install registers `k8s.boxe.dev` and `aws.boxe.dev` in [`deploy/boxe/credential-providers.yaml`](../deploy/boxe/credential-providers.yaml). See [Credential Providers](reference/credential-providers.md#credentialprovider).
+`credentialProviders` selects the Credential Providers the Egress Gateway calls, as Agent Substrate's `--credential-provider`; the install selects `k8s.boxe.dev` and `aws.boxe.dev`. The Kubernetes provider's grants are its namespace policy, a ConfigMap the install does not ship: nothing is granted until you write one. See [Credential Providers](reference/credential-providers.md#selecting-providers-credentialproviders).
 
 [Install settings](reference/install-settings.md) has the full table, the component flags that matter, and the labels, annotations and taints boxe uses. Any authenticated user may read `boxe-install`; `boxectl` reads it to name SPIFFE IDs and hostnames.
 
@@ -170,7 +170,7 @@ Apply the same three steps from the new release, CRDs before components, and nev
 
 ```shell
 kubectl delete -k deploy/                 # or your overlay
-kubectl delete -f deploy/crd/             # deletes every Sandbox, SandboxClass, policy, CredentialProvider and CredentialGrant
+kubectl delete -f deploy/crd/             # deletes every Sandbox, SandboxClass and policy
 kubectl delete -f deploy/boxe/namespace.yaml
 ```
 
@@ -182,4 +182,4 @@ nft delete table inet boxe
 
 Deleting `boxe-node` leaves its rules in place on purpose, so a node keeps confining its pods until you remove them. Remove the `boxe.dev/not-enforcing` and `boxe.dev/sandbox-node` taints from nodes you return to general use.
 
-Deleting the namespace deletes every CA and key Secret. CredentialGrants and CredentialProviders are cluster-scoped: deleting the CRDs deletes them, deleting the namespace does not. A reinstall gets new roots, and anything that trusted the old ones stops working.
+Deleting the namespace deletes every CA and key Secret, and the Kubernetes provider's namespace policy. A reinstall gets new roots, and anything that trusted the old ones stops working.

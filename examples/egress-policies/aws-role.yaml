@@ -13,8 +13,8 @@
 #     trust policy decides which Sandboxes may: audience sts.amazonaws.com
 #     and a sub condition such as spiffe://<trust-domain>/ns/research/sandbox/*.
 #   - boxe-secret://k8s.boxe.dev/<namespace>/<secret>: static keys
-#     (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY) from a labelled Secret in a
-#     granted namespace, for an S3-compatible store without STS; endpoint
+#     (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY) from a Secret in a granted
+#     namespace, for an S3-compatible store without STS; endpoint
 #     names the scope it expects.
 #
 # Use regional hostnames: the gateway checks the signature's region and

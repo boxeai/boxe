@@ -637,22 +637,6 @@ func TestSigV4Request(t *testing.T) {
 		h.srv.Credentials = &ProviderCredentials{Registry: NewProviderRegistry(nil)}
 		h.expectRefused(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil), 500, "credential_provider_unknown", "")
 	})
-	t.Run("CredentialProviders not listed yet: 503, no call", func(t *testing.T) {
-		h := newAWSHarness(t)
-		h.srv.Credentials = &ProviderCredentials{Registry: &ProviderRegistry{}}
-		h.expectRefused(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil), 503, "credential_unavailable", "")
-	})
-	t.Run("a provider that does not serve FetchAWSCredentials: 500, no call", func(t *testing.T) {
-		h := newAWSHarness(t)
-		p, cs := registry()
-		aws, _ := p.Registry.lookup("aws.boxe.dev")
-		aws.RPCs = []string{"FetchSecret"}
-		h.srv.Credentials = p
-		h.expectRefused(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil), 500, "credential_provider_unknown", "")
-		if cs["aws.boxe.dev"].awsReq != nil {
-			t.Error("the provider was called")
-		}
-	})
 	t.Run("a role URI goes to the aws provider, static keys to the k8s one (D93)", func(t *testing.T) {
 		h := newAWSHarness(t)
 		p, cs := registry()
