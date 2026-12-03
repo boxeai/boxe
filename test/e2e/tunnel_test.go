@@ -193,6 +193,7 @@ func tunCheck(t *testing.T, e *env, p tunProbe, s tunSandbox) tunRecord {
 	return r
 }
 
+// Disruptive, runs alone: changes the boxe-node DaemonSet and scales components.
 func TestTunnel(t *testing.T) {
 	e := &env{t: t, env: dockerEnv(t)}
 	e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=60s")

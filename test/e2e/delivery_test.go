@@ -112,7 +112,9 @@ docker build -q --build-arg CMD=e2e-delivery-client -t boxe/e2e-delivery-client:
 hack/image-push.sh boxe/e2e-delivery-client:dev`, root, bin))
 }
 
+// Isolated: its own namespace; its stand-in gateway pod in boxe-system is its own and only reads.
 func TestIngressDelivery(t *testing.T) {
+	parallelSuite(t, guestMiB(3, 512))
 	e := &env{t: t, env: dockerEnv(t)}
 	e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=120s")
 	idlBuildClient(t, e)

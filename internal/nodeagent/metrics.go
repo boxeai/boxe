@@ -7,7 +7,7 @@ import "github.com/prometheus/client_golang/prometheus"
 type Metrics struct {
 	// PolicyResets counts tunnels the Tunnel reset because their Sandbox's
 	// Egress Policy narrowed (D97), by phase: "narrowed" at t0, "window"
-	// at t0 + NarrowingWindow.
+	// at t0 + the narrowing window.
 	PolicyResets *prometheus.CounterVec
 	// Narrowings counts the narrowings detected.
 	Narrowings prometheus.Counter

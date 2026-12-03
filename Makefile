@@ -121,17 +121,31 @@ registry-gc:
 PRUNE_RBAC = kubectl --context $(CTX) delete clusterrolebinding,clusterrole boxe-credprovider-aws --ignore-not-found && \
 	kubectl --context $(CTX) delete crd credentialproviders.boxe.samueltorres.github.io credentialgrants.boxe.samueltorres.github.io --ignore-not-found
 
+# The fail-closed timings the kind cluster is installed with: test (the
+# short ones in deploy/kind/boxe-values.yaml, for iterating) or production
+# (the defaults, deploy/kind/timing-production.yaml; the verdict before a
+# merge).
+GATE_TIMING ?= test
+
+# How many e2e suites that share nothing run at once, after the suites that
+# break the cluster on purpose have run one by one. Each suite also holds its
+# Sandboxes' share of the VM's 10 GiB Kata memory pool while it runs
+# (test/e2e/parallel_test.go), so this bounds CPU, not memory.
+E2E_PARALLEL ?= 4
+E2E_TIMEOUT ?= 120m
+E2E = go test -tags e2e ./test/e2e/... -count=1 -v -parallel $(E2E_PARALLEL) -timeout $(E2E_TIMEOUT)
+
 # Install the chart as Helm release boxe (hack/helm-deploy.sh): the CRDs
 # first, then the release with deploy/kind/boxe-values.yaml, replacing
 # boxe-install when this tree's settings differ. Then restart the components so they run the
 # images last pushed.
 deploy:
 	$(PRUNE_RBAC)
-	CTX=$(CTX) hack/helm-deploy.sh
+	CTX=$(CTX) BOXE_TIMING=$(GATE_TIMING) hack/helm-deploy.sh
 	kubectl --context $(CTX) -n boxe-system rollout restart daemonset,deployment >/dev/null 2>&1 || true
 
 e2e:
-	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 40m
+	$(E2E) $(if $(GATE_RUN),-run '$(GATE_RUN)')
 
 # The phase 1 verdict (P1.G): build and push every image (the base image
 # too), publish the public roots, install the charts, restart GATE_RESTART
@@ -140,7 +154,7 @@ e2e:
 # boxe-podcert are not restarted by default (they hold the CAs' signers; add
 # them to GATE_RESTART for a full redeploy). GATE_RUN narrows the go test run
 # (-run), e.g. GATE_RUN=TestTunnel to prove a fresh cluster; the verdict is
-# the run without it.
+# the run without it, with GATE_TIMING=production.
 # The Credential Providers hold no CA signer and run this tree's images
 # (P5.9 changed their API), so they are restarted too.
 GATE_RUN ?=
@@ -152,12 +166,12 @@ gate: registry-gc images sandbox-base-image
 	# hack/helm-deploy.sh forces the CRDs and every object to this tree's
 	# version, even over a newer one another branch installed. Each init Job
 	# is named by a hash of its spec, so a changed one runs again.
-	CTX=$(CTX) hack/helm-deploy.sh
+	CTX=$(CTX) BOXE_TIMING=$(GATE_TIMING) hack/helm-deploy.sh
 	CTX=$(CTX) hack/prune-netpol.sh
 	kubectl --context $(CTX) -n boxe-system rollout restart $(GATE_RESTART)
 	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-identity deploy/boxe-podcert deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do \
 	  kubectl --context $(CTX) -n boxe-system rollout status $$d --timeout=300s || exit 1; done
-	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 150m $(if $(GATE_RUN),-run '$(GATE_RUN)')
+	$(E2E) $(if $(GATE_RUN),-run '$(GATE_RUN)')
 
 vm-up:
 	hack/lima-up.sh

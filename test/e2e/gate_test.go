@@ -289,6 +289,7 @@ func (e *env) gateCounters(node string) map[string]int {
 	return out
 }
 
+// Disruptive, runs alone: kills boxe-node and asserts no other component restarted.
 func TestGate(t *testing.T) {
 	e := &env{t: t, env: dockerEnv(t)}
 	suiteStart := time.Now().Add(-2 * time.Minute) // log reads tolerate clock skew

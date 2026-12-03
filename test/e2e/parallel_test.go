@@ -1,0 +1,149 @@
+//go:build e2e
+
+// How the e2e suites share one kind cluster, and the fail-closed timings
+// they run under.
+//
+// Suites come in two kinds. A disruptive suite breaks or changes something
+// other suites rely on (it blocks the API, kills, restarts, scales or
+// re-renders a component, changes a cluster-wide object such as a CRD, an
+// admission binding, CoreDNS, boxe-egress-upstream-ca or a ClusterRole, or
+// counts a gateway-wide metric). It runs alone, in file order, as Go runs
+// every top-level test that does not call t.Parallel. An isolated suite
+// works only in its own namespace and on its own cluster-scoped objects,
+// and only reads what others share. It calls parallelSuite at its top, so
+// it runs after every disruptive suite has finished, beside the other
+// isolated ones (go test -parallel bounds how many).
+//
+// Kata guests take their memory from one huge-page pool the VM's nodes
+// share (10 GiB on the test VMs, hack/lima-up.sh): each guest uses 1 GiB
+// plus its pod's memory limit, and a guest that finds the pool empty fails
+// to start. The scheduler does not see that pool, so each isolated suite
+// declares the most guest memory it holds at once, and parallelSuite waits
+// until that much of the pool is free.
+//
+// The cluster's timings are deploy/kind/boxe-values.yaml's short ones, or
+// the production defaults (make gate GATE_TIMING=production). Suites that
+// wait on a timing read the installed one (liveTiming), so either install
+// passes.
+package e2e
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/sync/semaphore"
+)
+
+// kataPoolMiB is the share of the Kata memory pool the isolated suites may
+// hold at once: the 10 GiB pool less 1 GiB the disruptive suites' leftovers
+// (namespaces still terminating) may hold. BOXE_E2E_KATA_POOL_MIB changes
+// it.
+var kataPoolMiB = func() int64 {
+	if v, err := strconv.ParseInt(os.Getenv("BOXE_E2E_KATA_POOL_MIB"), 10, 64); err == nil && v > 0 {
+		return v
+	}
+	return 9 * 1024
+}()
+
+var kataPool = semaphore.NewWeighted(kataPoolMiB)
+
+// guestMiB is the pool memory of n Kata guests with the given memory
+// limit each: 1 GiB of guest overhead plus the limit.
+func guestMiB(n int, limitMiB int64) int64 { return int64(n) * (1024 + limitMiB) }
+
+// parallelSuite marks t, a top-level isolated suite, parallel, and holds
+// poolMiB of the Kata pool (guestMiB of its most guests at once) until t
+// ends.
+func parallelSuite(t *testing.T, poolMiB int64) {
+	t.Helper()
+	t.Parallel()
+	if poolMiB > kataPoolMiB {
+		poolMiB = kataPoolMiB
+	}
+	start := time.Now()
+	if err := kataPool.Acquire(context.Background(), poolMiB); err != nil {
+		t.Fatal(err)
+	}
+	if w := time.Since(start); w > time.Second {
+		t.Logf("waited %s for %d MiB of the Kata pool", w.Round(time.Second), poolMiB)
+	}
+	t.Cleanup(func() { kataPool.Release(poolMiB) })
+}
+
+// e2eTiming is the fail-closed timing the cluster runs with.
+type e2eTiming struct {
+	// Production: no timing value is set; every component has its default.
+	Production bool
+	// StaleAfter is boxe-node's freshness deadline.
+	StaleAfter time.Duration
+	// NarrowingWindow is boxe-node's narrowing window.
+	NarrowingWindow time.Duration
+	// APIBound is how long a component's API client takes at most to
+	// notice a dead connection: HTTP/2 read idle plus ping timeout.
+	APIBound time.Duration
+}
+
+// liveTiming reads the timing from the installed boxe-node DaemonSet: its
+// flags and its client-go environment.
+var liveTiming = sync.OnceValue(func() e2eTiming {
+	tm := e2eTiming{StaleAfter: 30 * time.Second, NarrowingWindow: 90 * time.Second}
+	readIdle, ping := 30, 15
+	out, err := dlTry("-n", dlInstallNS, "get", "ds", "boxe-node", "-o", "jsonpath={.spec.template.spec.containers[0].args} {.spec.template.spec.containers[0].env}")
+	if err != nil {
+		panic("reading boxe-node's timing: " + err.Error() + "\n" + out)
+	}
+	argsJSON, envJSON, _ := strings.Cut(strings.TrimSpace(out), " ")
+	var args []string
+	_ = json.Unmarshal([]byte(argsJSON), &args)
+	var env []struct{ Name, Value string }
+	_ = json.Unmarshal([]byte(envJSON), &env)
+	set := false
+	for _, a := range args {
+		k, v, _ := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			continue
+		}
+		switch k {
+		case "stale-after":
+			tm.StaleAfter, set = d, true
+		case "narrowing-window":
+			tm.NarrowingWindow, set = d, true
+		case "heartbeat-interval", "heartbeat-timeout":
+			set = true
+		}
+	}
+	for _, e := range env {
+		n, err := strconv.Atoi(e.Value)
+		if err != nil {
+			continue
+		}
+		switch e.Name {
+		case "HTTP2_READ_IDLE_TIMEOUT_SECONDS":
+			readIdle, set = n, true
+		case "HTTP2_PING_TIMEOUT_SECONDS":
+			ping, set = n, true
+		}
+	}
+	tm.APIBound = time.Duration(readIdle+ping) * time.Second
+	tm.Production = !set
+	return tm
+})
+
+// valuesArgs are the -f arguments the cluster's release was installed with
+// (hack/helm-deploy.sh): the kind values, plus the production timings when
+// the cluster runs them.
+func valuesArgs() []string {
+	args := []string{"-f", kindValues}
+	if liveTiming().Production {
+		args = append(args, "-f", filepath.Join(dlRoot, "deploy", "kind", "timing-production.yaml"))
+	}
+	return args
+}

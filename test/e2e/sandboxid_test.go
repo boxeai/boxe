@@ -140,7 +140,9 @@ func sidJSONPath(t *testing.T, namespace, kind, name, path string) string {
 	return sidKubectl(t, "-n", namespace, "get", kind, name, "-o", "jsonpath="+path)
 }
 
+// Isolated: its own namespace; its test clients are its own pods.
 func TestSandboxIdentity(t *testing.T) {
+	parallelSuite(t, guestMiB(3, 256))
 	// Build and load the client image.
 	bin := t.TempDir()
 	build := exec.Command("go", "build", "-o", filepath.Join(bin, "e2e-mint"), "./test/e2e/sandboxid/mint")

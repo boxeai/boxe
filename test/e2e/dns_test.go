@@ -210,7 +210,9 @@ type dnsEvent struct {
 	} `json:"dns"`
 }
 
+// Isolated: its own namespace and EgressPolicy; decision events filtered by its own Sandboxes.
 func TestDNSRelay(t *testing.T) {
+	parallelSuite(t, guestMiB(1, 512)+guestMiB(1, 2048))
 	e := &env{t: t, env: dockerEnv(t)}
 	e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=60s")
 	e.mustKubectl("get", "crd", "egresspolicies.boxe.samueltorres.github.io")

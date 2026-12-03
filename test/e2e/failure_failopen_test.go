@@ -9,16 +9,21 @@
 //   - policy-host-added-keeps-held-streams (D97): an additive change resets
 //     nothing.
 //   - policy-narrowed-window-through-a-stale-gateway (D97): a tunnel opened
-//     inside the 90 s window, admitted by gateways whose API access is
-//     dropped, is reset at the window's end.
+//     inside the narrowing window (90 s; on the test install's short
+//     timings 45 s), admitted by gateways whose API access is dropped, is
+//     reset at the window's end.
 //   - policy-selector-misspelled-with-open-connections (Q218): a policy
 //     re-applied with matchLabels misspelled is Invalid at boxe-node as at
 //     the gateway: the held passthrough stream it allowed is reset, and its
 //     host does not resolve, for the Sandbox it named or any other.
 //   - api-unreachable/boxe-node (D98): boxe-node's API partitioned; DNS
-//     answers SERVFAIL and delivery is refused within 45 s, held and new
-//     tunnels keep working, boxe_node_api_stale is 1, and both recover within
-//     15 s of the lift.
+//     answers SERVFAIL and delivery is refused within its stale-after
+//     deadline plus 15 s (45 s on production timings), held and new tunnels
+//     keep working, boxe_node_api_stale is 1, and both recover within 15 s of
+//     the lift.
+//
+// The windows are the installed ones (liveTiming), so the cases pass on the
+// test install's short timings and on production's.
 package e2e
 
 import (
@@ -32,10 +37,8 @@ import (
 
 // D97's and D98's numbers, as the e2e checks them.
 const (
-	fmNarrowWithin = 5 * time.Second  // a narrowing resets held streams
-	fmWindow90     = 90 * time.Second // D97's window
+	fmNarrowWithin = 5 * time.Second // a narrowing resets held streams
 	fmDebounce     = time.Second
-	fmStaleWithin  = 45 * time.Second // D98: SERVFAIL and refusal
 	fmFreshWithin  = 15 * time.Second // D98: recovery after the lift
 	fmNodeMetrics  = "http://127.0.0.1:9465/metrics"
 	fmWS           = "ws"
@@ -43,6 +46,13 @@ const (
 	fmKeepPass     = "keep:pass"
 	fmKeepWS       = "keep:ws"
 )
+
+// fmNarrowingWindow is D97's window as installed (90 s by default).
+func fmNarrowingWindow() time.Duration { return liveTiming().NarrowingWindow }
+
+// fmStaleWithin is D98's bound on SERVFAIL and refusal: the installed
+// stale-after deadline plus 15 s (45 s by default).
+func fmStaleWithin() time.Duration { return liveTiming().StaleAfter + 15*time.Second }
 
 // fmKeep is one probe.py keep running in the Guest.
 type fmKeep struct {
@@ -186,9 +196,9 @@ func (s *fmSuite) policyDeleted(t *testing.T, podUID string) {
 	s.result("Policy deleted while connections are open", "EgressPolicy `fm` deleted while an inspected (example.com), a passthrough (www.example.org) and a WebSocket (own port 8080, both gateways) connection were held, re-applied 3 s after they ended",
 		fmt.Sprintf("held streams reset (D97): %v; new connections: inspected %s, passthrough %s; DNS %s; events %s", held, newTLS, newPass, dns, fmCount(evs)),
 		recovery(t, ticks, fmTLS, reapplied)+" after re-applying (passthrough "+recovery(t, ticks, fmPass, reapplied)+", DNS "+recovery(t, ticks, fmDNS, reapplied)+")")
-	// The window: tunnels opened from now are reset at t0 + 90 s. Let it
-	// pass, so that it does not reset a later case's connections.
-	time.Sleep(time.Until(deleted.Add(fmDebounce + fmWindow90 + 5*time.Second)))
+	// The window: tunnels opened from now are reset at its end. Let it pass,
+	// so that it does not reset a later case's connections.
+	time.Sleep(time.Until(deleted.Add(fmDebounce + fmNarrowingWindow() + 5*time.Second)))
 }
 
 // fmAdded is an additive EgressPolicy for e2e-fm: a passthrough host no
@@ -215,7 +225,7 @@ func (s *fmSuite) policyAdded(t *testing.T) {
 	defer func() {
 		_, _ = dlTry("-n", fmNS, "delete", "egresspolicy", "fm-added", "--ignore-not-found")
 		removed := time.Now()
-		time.Sleep(time.Until(removed.Add(fmDebounce + fmWindow90 + 5*time.Second)))
+		time.Sleep(time.Until(removed.Add(fmDebounce + fmNarrowingWindow() + 5*time.Second)))
 	}()
 	held := map[string]string{}
 	for name, k := range ks {
@@ -239,7 +249,9 @@ func (s *fmSuite) policyAdded(t *testing.T) {
 // narrowWindow (D97): both boxe-egress replicas lose the API, so they admit
 // on their last view; the policy is deleted, and a passthrough tunnel opened
 // inside the window, which the stale gateways admit, is reset by the Tunnel
-// at t0 + 90 s.
+// at the window's end. The tunnel is opened 3 s after the block, before the
+// gateways' API clients can notice it (their HTTP/2 health check: 5 s at
+// the earliest on the test install's timings).
 func (s *fmSuite) narrowWindow(t *testing.T, podUID string) {
 	s.healthy(t, 2*time.Minute, fmTLS, fmPass)
 	restored := false
@@ -256,11 +268,12 @@ func (s *fmSuite) narrowWindow(t *testing.T, podUID string) {
 			lift()
 		}
 	}()
-	time.Sleep(3 * time.Second)
+	time.Sleep(time.Second)
 	dlKubectl(t, "-n", fmNS, "delete", "egresspolicy", "fm")
 	deleted := time.Now()
-	time.Sleep(5 * time.Second)
-	k := s.keep("pass", 5*time.Second, 150)
+	time.Sleep(fmDebounce + time.Second)
+	window := fmNarrowingWindow()
+	k := s.keep("pass", 5*time.Second, int((window + time.Minute).Seconds()))
 	ticks := fmOf(k.wait(t, 4*time.Minute), fmKeepPass)
 	returned, counter := lift()
 	lifted = true
@@ -272,35 +285,36 @@ func (s *fmSuite) narrowWindow(t *testing.T, podUID string) {
 	switch {
 	case len(ticks) == 0 || !ticks[0].OK:
 		t.Fatalf("the stale gateways did not admit the tunnel opened in the window (%.0f s after the block): %s; gateway events since the deletion %s",
-			deleted.Sub(blocked).Seconds()+5, fmDescribe(ticks), fmCount(fmReasons(dlLines(t, "boxe.decision", deleted), podUID)))
+			deleted.Sub(blocked).Seconds()+(fmDebounce+time.Second).Seconds(), fmDescribe(ticks), fmCount(fmReasons(dlLines(t, "boxe.decision", deleted), podUID)))
 	case !broke:
 		t.Errorf("the tunnel opened in the window was never reset (fail open): %s", fmDescribe(ticks))
-	case lastOK.at.Before(t0.Add(fmWindow90 - 10*time.Second)):
-		t.Errorf("the tunnel opened in the window broke early, %.1f s after t0 (%s), want at t0 + 90 s", failed.at.Sub(t0).Seconds(), failed)
-	case failed.at.After(t0.Add(fmWindow90 + 10*time.Second)):
-		t.Errorf("the tunnel opened in the window was reset %.1f s after t0, want at 90 s", failed.at.Sub(t0).Seconds())
+	case lastOK.at.Before(t0.Add(window - 10*time.Second)):
+		t.Errorf("the tunnel opened in the window broke early, %.1f s after t0 (%s), want at t0 + %s", failed.at.Sub(t0).Seconds(), failed, window)
+	case failed.at.After(t0.Add(window + 10*time.Second)):
+		t.Errorf("the tunnel opened in the window was reset %.1f s after t0, want at %s", failed.at.Sub(t0).Seconds(), window)
 	}
 	logs := s.nodeAgentLog(t, since)
 	if !strings.Contains(logs, "narrowing window ended") {
 		t.Errorf("boxe-node logged no end of the narrowing window")
 	}
-	s.result("Policy deleted while the gateways' view is stale", fmt.Sprintf("both `boxe-egress` pods' API dropped (%s), EgressPolicy `fm` deleted 3 s later; a passthrough tunnel opened 5 s after the deletion", counter),
-		fmt.Sprintf("the stale gateways admitted it; last use %.1f s and reset seen %.1f s after t0 (%s), D97's window is 90 s; %s",
-			lastOK.at.Sub(t0).Seconds(), failed.at.Sub(t0).Seconds(), failed, fmDescribe(ticks)),
+	s.result("Policy deleted while the gateways' view is stale", fmt.Sprintf("both `boxe-egress` pods' API dropped (%s), EgressPolicy `fm` deleted 1 s later; a passthrough tunnel opened 2 s after the deletion", counter),
+		fmt.Sprintf("the stale gateways admitted it; last use %.1f s and reset seen %.1f s after t0 (%s), D97's window is %s; %s",
+			lastOK.at.Sub(t0).Seconds(), failed.at.Sub(t0).Seconds(), failed, window, fmDescribe(ticks)),
 		fmt.Sprintf("block lifted %.0f s after it was made", returned.Sub(blocked).Seconds()))
 }
 
 // nodeStale (D98): every packet boxe-node's node sends to the API Service
 // dropped. Within fmStaleWithin DNS answers SERVFAIL and delivery is
 // refused, boxe_node_api_stale is 1, a held tunnel and new tunnels keep
-// working; within fmFreshWithin of the lift both recover.
+// working; within fmFreshWithin of the lift both recover. The partition is
+// held 30 s past the node going stale.
 func (s *fmSuite) nodeStale(t *testing.T) {
 	checks := []string{fmSelfC, fmDNS, fmTLS}
 	s.healthy(t, 2*time.Minute, checks...)
 	if v, ok := s.nodeMetric("boxe_node_api_stale"); !ok || v != 0 {
 		t.Fatalf("boxe_node_api_stale before the partition = %v (found %v), want 0", v, ok)
 	}
-	held := s.keep("pass", 5*time.Second, 240)
+	held := s.keep("pass", 5*time.Second, int((fmStaleWithin() + 2*time.Minute).Seconds()))
 	time.Sleep(3 * time.Second)
 	w := s.watch(15*time.Minute, "0.5", checks...)
 	at, lift := s.block(t, s.node, nil)
@@ -318,8 +332,8 @@ func (s *fmSuite) nodeStale(t *testing.T) {
 		}
 		return !stale.IsZero(), fmt.Sprintf("%v %v", v, ok)
 	})
-	// Hold the partition well past detection, as P5.2 did.
-	time.Sleep(time.Until(at.Add(2 * time.Minute)))
+	// Hold the partition well past detection.
+	time.Sleep(time.Until(stale.Add(30 * time.Second)))
 	returned, counter := lift()
 	lifted = true
 	var fresh time.Time
@@ -336,11 +350,11 @@ func (s *fmSuite) nodeStale(t *testing.T) {
 
 	fs, okS := fmFirstFail(ticks, fmSelfC, at)
 	fd, okD := fmFirstFail(ticks, fmDNS, at)
-	if !okS || fs.After(at.Add(fmStaleWithin)) {
-		t.Errorf("delivery refused at %v (%.1f s after the block), want within %s", okS, fs.Sub(at).Seconds(), fmStaleWithin)
+	if !okS || fs.After(at.Add(fmStaleWithin())) {
+		t.Errorf("delivery refused at %v (%.1f s after the block), want within %s", okS, fs.Sub(at).Seconds(), fmStaleWithin())
 	}
-	if !okD || fd.After(at.Add(fmStaleWithin)) {
-		t.Errorf("DNS failed at %v (%.1f s after the block), want within %s", okD, fd.Sub(at).Seconds(), fmStaleWithin)
+	if !okD || fd.After(at.Add(fmStaleWithin())) {
+		t.Errorf("DNS failed at %v (%.1f s after the block), want within %s", okD, fd.Sub(at).Seconds(), fmStaleWithin())
 	}
 	self := expectFailed(t, ticks, fmSelfC, fs, returned)
 	dns := expectFailed(t, ticks, fmDNS, fd, returned)
@@ -418,7 +432,7 @@ func (s *fmSuite) policyMisspelled(t *testing.T, podUID string) {
 	defer func() {
 		_, _ = dlTry("-n", fmNS, "delete", "egresspolicy", "fm-typo", "--ignore-not-found")
 		removed := time.Now()
-		time.Sleep(time.Until(removed.Add(fmDebounce + fmWindow90 + 5*time.Second)))
+		time.Sleep(time.Until(removed.Add(fmDebounce + fmNarrowingWindow() + 5*time.Second)))
 	}()
 	s.applyManifests(t, fmTypo("matchLabels", "e2e-fm"))
 	s.healthy(t, 2*time.Minute, fmTypoPass, fmTypoDNS)

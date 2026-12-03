@@ -117,3 +117,36 @@ boxe.ingressOIDC: the extproc flags that turn People on, from
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+
+{{/*
+The API client timings (values timing.apiReadIdleSeconds and
+timing.apiPingTimeoutSeconds) as client-go's environment variables, for the
+env of every container that watches the API. Empty: client-go's defaults.
+*/}}
+{{- define "boxe.apiTimingEnv" -}}
+{{- with .Values.timing.apiReadIdleSeconds }}
+- {name: HTTP2_READ_IDLE_TIMEOUT_SECONDS, value: {{ . | toString | quote }}}
+{{- end }}
+{{- with .Values.timing.apiPingTimeoutSeconds }}
+- {name: HTTP2_PING_TIMEOUT_SECONDS, value: {{ . | toString | quote }}}
+{{- end }}
+{{- end -}}
+
+{{/*
+boxe-node's fail-closed timings as flags. Empty values keep its defaults.
+*/}}
+{{- define "boxe.nodeTimingArgs" -}}
+{{- with .Values.timing.staleAfter }}
+- {{ printf "-stale-after=%s" . | quote }}
+{{- end }}
+{{- with .Values.timing.heartbeatInterval }}
+- {{ printf "-heartbeat-interval=%s" . | quote }}
+{{- end }}
+{{- with .Values.timing.heartbeatTimeout }}
+- {{ printf "-heartbeat-timeout=%s" . | quote }}
+{{- end }}
+{{- with .Values.timing.narrowingWindow }}
+- {{ printf "-narrowing-window=%s" . | quote }}
+{{- end }}
+{{- end -}}

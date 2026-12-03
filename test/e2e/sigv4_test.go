@@ -201,6 +201,7 @@ func svApplyStdin(t *testing.T, manifest string) {
 	}
 }
 
+// Disruptive, runs alone: changes CoreDNS, boxe-credprovider-aws and boxe-egress-upstream-ca.
 func TestSigV4(t *testing.T) {
 	awpBuildImage(t, "test/e2e/awsprovider/client", "e2e-awsp")
 	hcBash(t, fmt.Sprintf(`eval "$(hack/env.sh)"

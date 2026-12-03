@@ -224,6 +224,7 @@ func dlKillExtproc(t *testing.T, pod string) {
 	}
 }
 
+// Disruptive, runs alone: kills boxe-extproc and counts gateway-wide metrics.
 func TestDecisionLog(t *testing.T) {
 	for _, d := range []string{"deploy/boxe-egress", "ds/boxe-node"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=120s")

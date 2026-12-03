@@ -179,6 +179,7 @@ func iskEventReason(t *testing.T, e *env, requestID string) string {
 	return ""
 }
 
+// Disruptive, runs alone: downgrades the IngressPolicy CRD and its sentinel.
 func TestIngressCRDSkew(t *testing.T) {
 	e := &env{t: t, env: dockerEnv(t)}
 	e.mustKubectl("-n", agentNS, "rollout", "status", "deploy/boxe-ingress", "--timeout=180s")

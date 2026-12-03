@@ -86,6 +86,7 @@ type rtCase struct {
 	reason string
 }
 
+// Disruptive, runs alone: suspends the CRD revision guard and downgrades the EgressPolicy CRD.
 func TestRoutes(t *testing.T) {
 	dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deploy/boxe-egress", "--timeout=120s")
 	t.Cleanup(func() {

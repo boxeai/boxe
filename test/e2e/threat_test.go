@@ -161,6 +161,7 @@ func tmDisableNFT(t *testing.T, nodes ...string) {
 	}
 }
 
+// Disruptive, runs alone: removes mitigations on the nodes.
 func TestThreatMatrix(t *testing.T) {
 	e := &env{t: t, env: dockerEnv(t)}
 	disable := os.Getenv("BOXE_TM_DISABLE")

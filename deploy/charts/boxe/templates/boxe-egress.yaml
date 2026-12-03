@@ -234,6 +234,7 @@ spec:
                --ingress-new-host-rate=0.1, --ingress-new-host-burst=16,
                --credential-providers=$(BOXE_CREDENTIAL_PROVIDERS)]
         env:
+        {{- include "boxe.apiTimingEnv" . | nindent 8 }}
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
         - {name: BOXE_INGRESS_AUDIENCE, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressAudience}}}

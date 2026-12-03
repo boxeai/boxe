@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -15,7 +16,7 @@ import (
 
 const crdGuardName = "boxe-crd-revision"
 
-var crdGuardFile = installManifest("boxe-crd-guard.yaml")
+var crdGuardFile = sync.OnceValue(func() string { return installManifest("boxe-crd-guard.yaml") })
 
 // crdGuardRefuses says whether the guard refuses lowering the revision now:
 // a server-side dry run, which runs admission and stores nothing. Revision
@@ -48,7 +49,7 @@ func suspendCRDGuard(t *testing.T) (resume func()) {
 			return
 		}
 		done = true
-		if out, err := dlTry("apply", "-f", crdGuardFile); err != nil {
+		if out, err := dlTry("apply", "-f", crdGuardFile()); err != nil {
 			t.Errorf("re-applying the CRD revision guard: %v\n%s", err, out)
 			return
 		}

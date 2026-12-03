@@ -220,6 +220,7 @@ func hcExpect(t *testing.T, ev map[string]any, want map[string]string) {
 	}
 }
 
+// Disruptive, runs alone: scales and restarts components and replaces boxe-egress-upstream-ca.
 func TestCredentials(t *testing.T) {
 	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-credprovider-k8s", "ds/boxe-node"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=120s")

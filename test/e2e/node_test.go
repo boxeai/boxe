@@ -230,6 +230,7 @@ func (e *env) noEgress(t *testing.T, pod string) {
 	}
 }
 
+// Disruptive, runs alone: deletes boxe-node pods.
 func TestNodeAgent(t *testing.T) {
 	e := &env{t: t, env: dockerEnv(t)}
 

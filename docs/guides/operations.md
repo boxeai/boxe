@@ -150,7 +150,7 @@ Change `--new-name-rate` and `--max-leaves` together, on the `certs` container i
 
 ### Runbook: boxe-node API stale
 
-`boxe-node` judges its view of the API from positive proof: its three watches (pods on its node, Sandboxes, EgressPolicies) must be established, and a GET of its own Node object, every 10 seconds with a 5-second timeout, must succeed. When a watch has not been established for 30 seconds, or no heartbeat has succeeded for 30 seconds, it is **stale**: `boxe_node_api_stale` is 1 and its log says `boxe-node's view of the API is stale` with the reason. While it is stale:
+`boxe-node` judges its view of the API from positive proof: its three watches (pods on its node, Sandboxes, EgressPolicies) must be established, and a GET of its own Node object, every 10 seconds with a 5-second timeout, must succeed. When a watch has not been established for 30 seconds, or no heartbeat has succeeded for 30 seconds, it is **stale** (these are the defaults of its [timing flags](../reference/install-settings.md#component-flags); keep them): `boxe_node_api_stale` is 1 and its log says `boxe-node's view of the API is stale` with the reason. While it is stale:
 
 - its DNS relay answers `SERVFAIL` for every name, for every Sandbox on the node (events with reason `policy_unknown`);
 - ingress delivery refuses every new stream to that node's Sandboxes;

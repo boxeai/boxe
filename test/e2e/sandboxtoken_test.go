@@ -163,7 +163,9 @@ func stkIssued(t *testing.T, r stkResult, spiffeID, name, uid, claimName, claimU
 	}
 }
 
+// Isolated: its own namespace; its test clients are its own pods.
 func TestSandboxToken(t *testing.T) {
+	parallelSuite(t, guestMiB(3, 256))
 	bin := t.TempDir()
 	build := exec.Command("go", "build", "-o", filepath.Join(bin, "e2e-token"), "./test/e2e/sandboxtoken/client")
 	build.Dir = stkRoot

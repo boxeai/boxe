@@ -317,3 +317,23 @@ func TestNarrowingInsideTheWindow(t *testing.T) {
 		resetCall{"uid-a", t1, ReasonPolicyNarrowedWindow},
 	)
 }
+
+// A configured Window replaces the default: the second reset comes at t0 +
+// Window.
+func TestNarrowingWindowConfigured(t *testing.T) {
+	h := newNarrowHarness(t)
+	h.n.Window = 20 * time.Second
+	h.src.set("a", []policy.Slot{slot(t, "example.com", policy.Inspect), slot(t, "pinned.example", policy.Passthrough)})
+	h.n.Add(narrowReg("uid-a", "a"))
+	h.settle()
+
+	h.src.set("a", []policy.Slot{slot(t, "example.com", policy.Inspect)})
+	h.n.Changed()
+	t0 := h.clock.Now().Add(time.Second)
+	h.step(time.Second)
+	h.wantResets(resetCall{"uid-a", time.Time{}, ReasonPolicyNarrowed})
+	h.step(20*time.Second - time.Millisecond)
+	h.wantResets(resetCall{"uid-a", time.Time{}, ReasonPolicyNarrowed})
+	h.step(time.Millisecond)
+	h.wantResets(resetCall{"uid-a", time.Time{}, ReasonPolicyNarrowed}, resetCall{"uid-a", t0, ReasonPolicyNarrowedWindow})
+}

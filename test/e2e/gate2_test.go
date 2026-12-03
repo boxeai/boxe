@@ -238,6 +238,7 @@ func g2Random(n int) string {
 	return hex.EncodeToString(b)
 }
 
+// Disruptive, runs alone: scales and restarts components and replaces boxe-egress-upstream-ca.
 func TestGatePhase2(t *testing.T) {
 	e := &env{t: t, env: dockerEnv(t)}
 	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-credprovider-k8s", "deploy/boxe-controller", "ds/boxe-node"} {

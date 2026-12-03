@@ -180,6 +180,7 @@ func g3ProviderLines(t *testing.T, since time.Time, msg, sandboxName string) []m
 	return out
 }
 
+// Disruptive, runs alone: changes CoreDNS, boxe-credprovider-aws and boxe-egress-upstream-ca.
 func TestGatePhase3(t *testing.T) {
 	awpBuildImage(t, "test/e2e/awsprovider/client", "e2e-awsp")
 	awpBuildImage(t, "test/e2e/sandboxtoken/client", "e2e-token")

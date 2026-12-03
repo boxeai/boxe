@@ -1,0 +1,10 @@
+# The production fail-closed timings on the kind test cluster: every timing
+# value empty, so every component keeps its default. `make gate
+# GATE_TIMING=production` adds this file after deploy/kind/boxe-values.yaml.
+timing:
+  apiReadIdleSeconds: ""
+  apiPingTimeoutSeconds: ""
+  staleAfter: ""
+  heartbeatInterval: ""
+  heartbeatTimeout: ""
+  narrowingWindow: ""

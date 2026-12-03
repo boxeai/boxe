@@ -114,12 +114,23 @@ func run(o options, log *slog.Logger) error {
 		DeleteFunc: func(any) { watches.Event() },
 	}
 	// D98: freshness from positive proof. Every informer's watch is
-	// wrapped, and the node's own Node is read every 10 s; while either
-	// proof is 30 s old the DNS relay answers SERVFAIL and delivery
-	// refuses. The rule set and the Tunnel are untouched.
+	// wrapped, and the node's own Node is read every -heartbeat-interval
+	// (10 s); while either proof is -stale-after (30 s) old the DNS relay
+	// answers SERVFAIL and delivery refuses. The rule set and the Tunnel
+	// are untouched.
 	reg := decisionlog.NewRegistry()
 	nodeMetrics := nodeagent.NewMetrics(reg)
 	fresh := freshness.New(nil, log.With("component", "freshness"))
+	if err := fresh.SetTiming(freshness.Timing{StaleAfter: o.staleAfter, HeartbeatEvery: o.heartbeatEvery, HeartbeatTimeout: o.heartbeatTimeout}); err != nil {
+		return err
+	}
+	if o.narrowingWindow <= 0 {
+		return fmt.Errorf("-narrowing-window must be positive")
+	}
+	if ft := fresh.Timing(); ft != (freshness.Timing{StaleAfter: freshness.StaleAfter, HeartbeatEvery: freshness.HeartbeatEvery, HeartbeatTimeout: freshness.HeartbeatTimeout}) || o.narrowingWindow != nodeagent.NarrowingWindow {
+		log.Warn("fail-closed timings differ from the defaults (a test cluster)", "staleAfter", ft.StaleAfter.String(),
+			"heartbeatInterval", ft.HeartbeatEvery.String(), "heartbeatTimeout", ft.HeartbeatTimeout.String(), "narrowingWindow", o.narrowingWindow.String())
+	}
 	var policiesRef atomic.Pointer[nodeagent.PolicyCache]
 	fresh.OnChange = func(stale bool) {
 		nodeMetrics.SetStale(stale)
@@ -188,7 +199,8 @@ func run(o options, log *slog.Logger) error {
 	// D97: the Tunnel resets a Sandbox's tunnels when its policy narrows.
 	narrowing := &nodeagent.Narrowing{
 		Install: install, Reset: tunnels.ResetStreams, OnReset: nodeMetrics.OnReset,
-		Log: log.With("component", "narrowing"),
+		Window: o.narrowingWindow,
+		Log:    log.With("component", "narrowing"),
 	}
 	defer narrowing.Close()
 	policies, err := startPolicyCache(ctx, cfg, install, log, policyWatch, func(pc *nodeagent.PolicyCache) {

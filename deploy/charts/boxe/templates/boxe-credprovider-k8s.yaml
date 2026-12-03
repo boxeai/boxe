@@ -84,6 +84,7 @@ spec:
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         # The install settings (deploy/charts/boxe/templates/settings.yaml, P5.6).
         env:
+        {{- include "boxe.apiTimingEnv" . | nindent 8 }}
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         args:
         - run

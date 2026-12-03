@@ -23,7 +23,8 @@ const (
 	NarrowingDebounceMax = 5 * time.Second
 	// NarrowingWindow: the tunnels opened this long after a narrowing are
 	// reset as well, because a gateway replica can admit on a stale view for
-	// up to the measured 83 s (P5.2 finding 4).
+	// up to the measured 83 s (P5.2 finding 4). It is the default of
+	// Narrowing.Window.
 	NarrowingWindow = 90 * time.Second
 )
 
@@ -39,7 +40,7 @@ const (
 // registration's selection labels, and no later than NarrowingDebounceMax
 // after the first change of a burst, compares them with the current ones. A
 // change that is not policy.Additive resets every tunnel of that Sandbox at
-// once (t0), and at t0 + NarrowingWindow the tunnels opened since t0. An
+// once (t0), and at t0 + Window the tunnels opened since t0. An
 // additive change resets nothing.
 //
 // While a Sandbox's policy cannot be determined (not synced, or the node is
@@ -57,10 +58,15 @@ type Narrowing struct {
 	// many (tunnel.Tunnel.ResetStreams).
 	Reset func(podUID string, since time.Time, why string) int
 	// OnReset, if set, counts the tunnels reset, by phase: "narrowed" at
-	// t0, "window" at t0 + NarrowingWindow.
+	// t0, "window" at t0 + Window.
 	OnReset func(phase string, n int)
-	Clock   kclock.WithDelayedExecution
-	Log     *slog.Logger
+	// Window is how long after a narrowing newly opened tunnels are reset
+	// as well; zero means NarrowingWindow. It must be longer than a gateway
+	// replica can admit on a stale view, which its API client's HTTP/2
+	// health check bounds.
+	Window time.Duration
+	Clock  kclock.WithDelayedExecution
+	Log    *slog.Logger
 
 	mu       sync.Mutex
 	sbx      map[string]*tracked // pod UID
@@ -221,16 +227,24 @@ func (n *Narrowing) compare(gen uint64) {
 		log := n.log().With("pod", s.reg.Binding.Namespace+"/"+s.reg.Binding.PodName, "podUID", uid)
 		count := n.Reset(uid, time.Time{}, ReasonPolicyNarrowed)
 		log.Warn("egress policy narrowed; the Sandbox's tunnels are reset", "reset", count,
-			"windowEnds", t0.Add(NarrowingWindow).UTC().Format(time.RFC3339))
+			"windowEnds", t0.Add(n.window()).UTC().Format(time.RFC3339))
 		n.counted("narrowed", count)
 		var w kclock.Timer
-		w = n.clk().AfterFunc(NarrowingWindow, n.async(func() { n.window(uid, t0, w) }))
+		w = n.clk().AfterFunc(n.window(), n.async(func() { n.windowEnd(uid, t0, w) }))
 		s.windows = append(s.windows, w)
 	}
 }
 
-// window is t0 + NarrowingWindow for one narrowing of uid's policy.
-func (n *Narrowing) window(uid string, t0 time.Time, w kclock.Timer) {
+// window is the narrowing window in force.
+func (n *Narrowing) window() time.Duration {
+	if n.Window > 0 {
+		return n.Window
+	}
+	return NarrowingWindow
+}
+
+// windowEnd is t0 + the window for one narrowing of uid's policy.
+func (n *Narrowing) windowEnd(uid string, t0 time.Time, w kclock.Timer) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	s, ok := n.sbx[uid]

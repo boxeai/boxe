@@ -3,3 +3,15 @@
 # chart's default, the local kind build.
 platform:
   nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+# Short fail-closed timings, so the gate's failure tests wait less. They
+# change how fast boxe notices it lost the API, never whether it fails
+# closed. `make gate GATE_TIMING=production` installs the production defaults
+# instead (deploy/kind/timing-production.yaml): that run is the verdict
+# before a merge.
+timing:
+  apiReadIdleSeconds: 5
+  apiPingTimeoutSeconds: 5
+  staleAfter: 10s
+  heartbeatInterval: 3s
+  heartbeatTimeout: 2s
+  narrowingWindow: 45s

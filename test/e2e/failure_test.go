@@ -17,9 +17,9 @@
 //   - Certificate minter down: the same, for certminter.
 //   - Credential Provider down: boxe-credprovider-k8s scaled to zero.
 //   - Identity service down past certificate expiry: boxe-identity runs
-//     with --sandbox-certificate-lifetime=3m for the whole suite (a
-//     test-only flag, P5.2), and is scaled to zero right after a renewal
-//     until the Guest's certificate has expired.
+//     with --sandbox-certificate-lifetime=1m for the whole suite (a
+//     test-only flag, P5.2; 1m is its minimum), and is scaled to zero right
+//     after a renewal until the Guest's certificate has expired.
 //   - Node agent killed and restarted: boxe-node's process killed on the
 //     node (SIGKILL), the kubelet restarts it.
 //   - Kubernetes API unreachable from each component that uses it: an
@@ -27,11 +27,14 @@
 //     kubernetes Service (pod components: by pod address, before kube-proxy's
 //     DNAT; boxe-node, host network: every local packet to the Service).
 //     For boxe-node (D98) DNS must answer SERVFAIL and delivery refuse
-//     within 45 s while tunnels keep working.
+//     within its stale-after deadline plus 15 s while tunnels keep working.
+//     The waits for a component's API client to notice the block follow the
+//     installed HTTP/2 health check (liveTiming): 10 s on the test install,
+//     45 s on production timings.
 //   - Policy changed while connections are open (D97, P5.11, in
 //     failure_failopen_test.go): held inspected, passthrough and WebSocket
 //     streams survive an additive change and are reset within 5 s of their
-//     policy's deletion; a tunnel opened inside the 90 s window through
+//     policy's deletion; a tunnel opened inside the narrowing window through
 //     gateways whose API access is dropped is reset at its end.
 //   - D67: a flood of junk server names straight at one boxe-ingress
 //     replica, a hostname in use and a cold hostname tried meanwhile.
@@ -44,7 +47,7 @@
 // and D98 (P5.11) and are now failed like any other leak: a held stream
 // that outlives its policy's narrowing, and a boxe-node that keeps answering
 // DNS and delivering while it cannot reach the API (it must go stale within
-// 45 s and recover within 15 s of the lift).
+// its stale-after deadline plus 15 s and recover within 15 s of the lift).
 //
 // Every change is undone by a cleanup registered before it is made: replica
 // counts, boxe-identity's arguments, the nftables table fm_e2e on every node,
@@ -80,7 +83,7 @@ const (
 	fmPod      = "fm-a"
 	fmSelf     = "8080-fm-a.direct.boxe-e2e-failure.sandboxes.internal"
 	fmJunk     = "direct.boxe-e2e-failure.sandboxes.internal"
-	fmLifetime = 3 * time.Minute
+	fmLifetime = time.Minute
 	fmLifeFlag = "--sandbox-certificate-lifetime="
 	fmTable    = "fm_e2e"
 	fmListen   = "47100"
@@ -548,6 +551,7 @@ func fmCount(m map[string]int) string {
 	return strings.Join(ks, ", ")
 }
 
+// Disruptive, runs alone: blocks the API, scales, kills and re-configures components.
 func TestFailureModes(t *testing.T) {
 	s := &fmSuite{t: t}
 	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-ingress", "deploy/boxe-identity", "deploy/boxe-controller",
@@ -609,7 +613,7 @@ func TestFailureModes(t *testing.T) {
 		t.Logf("results:\n| Failure | Induced by | What the Guest saw | Recovery once it returned |\n|---|---|---|---|\n%s", strings.Join(s.rows, "\n"))
 	})
 
-	// boxe-identity issues 3-minute certificates for this suite.
+	// boxe-identity issues 1-minute certificates for this suite.
 	var args []string
 	if err := json.Unmarshal([]byte(identityArgs), &args); err != nil {
 		t.Fatalf("boxe-identity args %q: %v", identityArgs, err)
@@ -856,7 +860,7 @@ func (s *fmSuite) freshCert(t *testing.T, podUID string) time.Time {
 // the certificate has expired, then back.
 func (s *fmSuite) identityDown(t *testing.T, podUID string) {
 	s.healthy(t, 2*time.Minute, fmTLS)
-	// The Guest's certificate is a 3-minute one.
+	// The Guest's certificate is a short one.
 	if na, _, ok := s.fmCert(t, podUID, time.Now().Add(-10*time.Minute)); !ok || time.Until(na) > fmLifetime+time.Minute {
 		t.Fatalf("fm-a's certificate (notAfter %s) is not a %s one; is boxe-identity running with %s?", na, fmLifetime, fmLifeFlag)
 	}
@@ -1000,6 +1004,11 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 			}
 			guest := expectFailed(t, ticks, check, last.Add(time.Millisecond), returned)
 			mixed := fmDescribe(fmWindow(ticks, check, first, last))
+			// D97's window must cover how long a gateway admits on a stale
+			// view, whatever the installed timings.
+			if w := liveTiming().NarrowingWindow; c.name == "boxe-egress" && last.Sub(at) >= w {
+				t.Errorf("a gateway admitted %.0f s after it lost the API, beyond the %s narrowing window", last.Sub(at).Seconds(), w)
+			}
 			var evs map[string]int
 			if c.name == "boxe-egress" {
 				evs = fmReasons(dlLines(t, "boxe.decision", since), podUID)
@@ -1077,7 +1086,7 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 					lift()
 				}
 			}()
-			time.Sleep(20 * time.Second)
+			time.Sleep(10 * time.Second)
 			returned, counter := lift()
 			lifted = true
 			s.healthy(t, 3*time.Minute, c.checks...)
@@ -1095,7 +1104,7 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 				rec = append(rec, recovery(t, ticks, check, returned))
 			}
 			evs := fmReasons(dlLines(t, "boxe.decision", since), podUID)
-			s.result("Kubernetes API unreachable from `"+c.name+"`", "nftables drop of its pods' packets to the API Service ("+counter+" dropped), 20 s",
+			s.result("Kubernetes API unreachable from `"+c.name+"`", "nftables drop of its pods' packets to the API Service ("+counter+" dropped), 10 s",
 				"credentialed requests (a replaceHeaders Secret and static AWS keys) answered by the gateway, never forwarded: "+strings.Join(guest, "; ")+"; events "+fmCount(evs),
 				strings.Join(rec, "; ")+" after the rule was lifted")
 		})
@@ -1112,8 +1121,9 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 				lift()
 			}
 		}()
-		// Let the watch go dead first, then add a policy.
-		time.Sleep(60 * time.Second)
+		// Let the watch go dead first (its API client's health check, plus
+		// 15 s), then add a policy.
+		time.Sleep(liveTiming().APIBound + 15*time.Second)
 		applyPolicy := exec.Command("kubectl", "--context", dlCtx, "apply", "-f", "-")
 		applyPolicy.Stdin = strings.NewReader(fmt.Sprintf(`apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
@@ -1151,7 +1161,7 @@ spec:
 			}
 		}
 		_, _ = dlTry("-n", fmNS, "delete", "egresspolicy", "fm-extra")
-		s.result("Kubernetes API unreachable from `boxe-controller`", fmt.Sprintf("nftables drop of its packets to the API Service (%s dropped), %.0f s; a new EgressPolicy applied 60 s in", counter, returned.Sub(at).Seconds()),
+		s.result("Kubernetes API unreachable from `boxe-controller`", fmt.Sprintf("nftables drop of its packets to the API Service (%s dropped), %.0f s; a new EgressPolicy applied %.0f s in", counter, returned.Sub(at).Seconds(), applied.Sub(at).Seconds()),
 			"nothing changes for the Guest, the gateway decides on its own: "+guest+"; the new policy got no status for "+fmt.Sprintf("%.0f s", returned.Sub(applied).Seconds()),
 			fmt.Sprintf("status `Accepted=True` %.1f s after the rule was lifted", statusAt.Sub(returned).Seconds()))
 	})
@@ -1167,11 +1177,12 @@ spec:
 				lift()
 			}
 		}()
-		time.Sleep(60 * time.Second)
+		time.Sleep(liveTiming().APIBound + 15*time.Second)
 		before := dlPods(t, "app.kubernetes.io/name=boxe-credprovider-k8s")
 		victim := before[0]
+		deletedAt := time.Now()
 		dlKubectl(t, "-n", dlInstallNS, "delete", "pod", victim, "--wait=true")
-		time.Sleep(45 * time.Second)
+		time.Sleep(30 * time.Second)
 		var fresh string
 		for _, p := range strings.Fields(dlKubectl(t, "-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-credprovider-k8s",
 			"-o", "jsonpath={.items[*].metadata.name}")) {
@@ -1196,8 +1207,8 @@ spec:
 		})
 		ticks := w.stop()
 		guest := fmDescribe(fmWindow(ticks, fmCred, at, returned))
-		s.result("Kubernetes API unreachable from `boxe-podcert`", fmt.Sprintf("nftables drop of its packets to the API Service (%s dropped); a `boxe-credprovider-k8s` pod deleted 60 s in", counter),
-			"the replacement pod cannot start without its component certificate ("+fresh+": "+strings.TrimSpace(state)+" after 45 s); the Guest's credentialed requests meanwhile, on the remaining replica: "+guest,
+		s.result("Kubernetes API unreachable from `boxe-podcert`", fmt.Sprintf("nftables drop of its packets to the API Service (%s dropped); a `boxe-credprovider-k8s` pod deleted %.0f s in", counter, deletedAt.Sub(at).Seconds()),
+			"the replacement pod cannot start without its component certificate ("+fresh+": "+strings.TrimSpace(state)+" 30 s after the deletion); the Guest's credentialed requests meanwhile, on the remaining replica: "+guest,
 			fmt.Sprintf("replacement pod Ready %.1f s after the rule was lifted", readyAt.Sub(returned).Seconds()))
 	})
 }

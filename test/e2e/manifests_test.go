@@ -16,10 +16,11 @@ var (
 	kindValues = filepath.Join(dlRoot, "deploy", "kind", "boxe-values.yaml")
 )
 
-// renderInstall is helm template of the chart as make deploy installs it,
-// with extra arguments (--show-only ...).
+// renderInstall is helm template of the chart as make deploy installs it
+// (with the cluster's timings, valuesArgs), with extra arguments
+// (--show-only ...).
 func renderInstall(args ...string) ([]byte, error) {
-	cmd := exec.Command("helm", append([]string{"template", "boxe", chartDir, "--namespace", dlInstallNS, "-f", kindValues}, args...)...)
+	cmd := exec.Command("helm", append(append([]string{"template", "boxe", chartDir, "--namespace", dlInstallNS}, valuesArgs()...), args...)...)
 	cmd.Dir = dlRoot
 	cmd.Stderr = os.Stderr
 	return cmd.Output()
