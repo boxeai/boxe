@@ -1,0 +1,10 @@
+apiVersion: v2
+name: boxe
+description: boxe runs untrusted agent workloads in Kata microVMs on Kubernetes, with every byte of egress and ingress decided by policy.
+type: application
+# The chart and its CRD chart are released together, with the images.
+version: 0.1.0
+appVersion: dev
+kubeVersion: ">=1.37.0-0"
+home: https://github.com/samueltorres/boxe
+sources: [https://github.com/samueltorres/boxe]

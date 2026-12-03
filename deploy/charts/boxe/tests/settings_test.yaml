@@ -1,0 +1,56 @@
+suite: the install settings
+# .Values.settings is published as the immutable ConfigMap boxe-install,
+# which every component reads.
+templates: [templates/settings.yaml]
+release: {namespace: boxe-system}
+tests:
+- it: publishes the defaults
+  documentSelector: {path: metadata.name, value: boxe-install}
+  asserts:
+  - equal: {path: immutable, value: true}
+  - equal:
+      path: metadata.labels["app.kubernetes.io/part-of"]
+      value: boxe
+  - equal:
+      path: data
+      value:
+        trustDomain: boxe.local
+        ingressDomain: sandboxes.internal
+        ingressAudience: boxe-ingress
+        sandboxRuntimeClasses: kata-qemu
+        sandboxInitImage: localhost:5001/boxe/sandbox-base:dev
+        credentialProviders: '[{"name":"k8s.boxe.dev"},{"name":"aws.boxe.dev"}]'
+- it: publishes the values set
+  documentSelector: {path: metadata.name, value: boxe-install}
+  set:
+    settings.trustDomain: corp.example
+    settings.ingressDomain: sbx.corp.example
+    settings.ingressAudience: corp-ingress
+    settings.sandboxRuntimeClasses: [kata-clh, kata-qemu]
+    settings.credentialProviders: {enabled: false}
+  asserts:
+  - equal:
+      path: data
+      value:
+        trustDomain: corp.example
+        ingressDomain: sbx.corp.example
+        ingressAudience: corp-ingress
+        sandboxRuntimeClasses: kata-clh,kata-qemu
+        sandboxInitImage: localhost:5001/boxe/sandbox-base:dev
+        credentialProviders: '{"enabled":false}'
+- it: derives the trust init image from the component images
+  documentSelector: {path: metadata.name, value: boxe-install}
+  set: {image.registry: registry.example.com/boxe, image.tag: v1.2.3}
+  asserts:
+  - equal: {path: data.sandboxInitImage, value: registry.example.com/boxe/sandbox-base:v1.2.3}
+- it: takes a trust init image that is set
+  documentSelector: {path: metadata.name, value: boxe-install}
+  set: {settings.sandboxInitImage: "busybox:1.37"}
+  asserts:
+  - equal: {path: data.sandboxInitImage, value: "busybox:1.37"}
+- it: lets any authenticated user read boxe-install, and only it
+  documentSelector: {path: kind, value: Role}
+  asserts:
+  - equal:
+      path: rules
+      value: [{apiGroups: [""], resources: [configmaps], resourceNames: [boxe-install], verbs: [get]}]

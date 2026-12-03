@@ -1,0 +1,30 @@
+suite: where the components run
+# platform.* places every Deployment and Job; boxe-node runs only on sandbox
+# nodes, whatever the platform values say.
+templates:
+- templates/boxe-controller.yaml
+- templates/boxe-credprovider-aws.yaml
+- templates/boxe-credprovider-k8s.yaml
+- templates/boxe-egress.yaml
+- templates/boxe-identity.yaml
+- templates/boxe-ingress.yaml
+- templates/boxe-podcert.yaml
+release: {namespace: boxe-system}
+tests:
+- it: places every Deployment and Job with the platform values
+  set:
+    platform.nodeSelector: {pool: platform}
+    platform.tolerations: [{key: dedicated, operator: Exists}]
+    platform.affinity: {podAntiAffinity: {}}
+  documentSelector: {path: spec.template.spec.containers, matchMany: true, skipEmptyTemplates: true}
+  asserts:
+  - equal: {path: spec.template.spec.nodeSelector, value: {pool: platform}}
+  - equal: {path: spec.template.spec.tolerations, value: [{key: dedicated, operator: Exists}]}
+  - equal: {path: spec.template.spec.affinity, value: {podAntiAffinity: {}}}
+- it: tolerates the control-plane taint by default, and no sandbox-node taint
+  documentSelector: {path: spec.template.spec.containers, matchMany: true, skipEmptyTemplates: true}
+  asserts:
+  - notExists: {path: spec.template.spec.nodeSelector}
+  - equal:
+      path: spec.template.spec.tolerations
+      value: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]

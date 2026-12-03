@@ -44,7 +44,7 @@ func decodeAll(t *testing.T, b []byte) []*unstructured.Unstructured {
 	return out
 }
 
-// TestCreatorStampAdmission runs deploy/boxe/boxe-creator.yaml in a real
+// TestCreatorStampAdmission runs deploy/charts/boxe/templates/boxe-creator.yaml in a real
 // kube-apiserver (envtest, 1.37) against the boxe Sandbox and claim rules
 // P8.1 adds (D105, D108). test/e2e's TestBoxeSandbox shows the same on kind.
 func TestCreatorStampAdmission(t *testing.T) {
@@ -67,7 +67,7 @@ func TestCreatorStampAdmission(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "agent-sandbox.yaml"), bytes.Join(crds, []byte("\n---\n")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/crd", dir}, ErrorIfCRDPathMissing: true}
+	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/charts/boxe/crds", dir}, ErrorIfCRDPathMissing: true}
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		d, err := envtest.SetupEnvtestDefaultBinaryAssetsDirectory()
 		if err != nil {
@@ -89,7 +89,7 @@ func TestCreatorStampAdmission(t *testing.T) {
 	if _, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	pb, err := os.ReadFile("../../deploy/boxe/boxe-creator.yaml")
+	pb, err := os.ReadFile("../../deploy/charts/boxe/templates/boxe-creator.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

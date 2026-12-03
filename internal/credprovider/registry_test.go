@@ -65,7 +65,7 @@ func TestParseProviders(t *testing.T) {
 // TestShippedProviders: the install's credentialProviders selects both
 // bundled providers at their Services, pinned to their service accounts.
 func TestShippedProviders(t *testing.T) {
-	b, err := os.ReadFile("../../deploy/boxe/namespace.yaml")
+	b, err := os.ReadFile("../../bin/chart/boxe/templates/settings.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

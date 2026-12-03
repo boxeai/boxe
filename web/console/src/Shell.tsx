@@ -111,7 +111,7 @@ export function Shell({ route, crumbs, children }: { route: Route; crumbs: Crumb
         </div></div>
         {state === "closed" && (
           <div className="banner" role="alert"><div className="banner-in"><b>All egress is blocked.</b>
-            <span>boxe can't trust its policy list because the schema sentinel is missing. Re-apply <span className="mono">deploy/boxe/schema-sentinel.yaml</span>.</span></div></div>
+            <span>boxe can't trust its policy list because the schema sentinel is missing. Restore it by upgrading the release: <span className="mono">helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values</span>.</span></div></div>
         )}
         {session.warnings.length > 0 && (
           <div className="warnbar"><div className="banner-in">{session.warnings.map((w, i) => <span key={i}>{w}</span>)}</div></div>

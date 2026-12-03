@@ -41,10 +41,10 @@ func docs(t *testing.T, file, kind string) []string {
 // selector of any Service, so a pod carrying it receives nothing.
 func TestProviderNetworkPolicy(t *testing.T) {
 	for _, p := range []struct{ file, name string }{
-		{"../../deploy/boxe/boxe-credprovider-k8s.yaml", ServiceAccount},
-		{"../../deploy/boxe/boxe-credprovider-aws.yaml", AWSServiceAccount},
+		{"boxe-credprovider-k8s.yaml", ServiceAccount},
+		{"boxe-credprovider-aws.yaml", AWSServiceAccount},
 	} {
-		t.Run(p.name, func(t *testing.T) { checkProviderNetworkPolicy(t, p.file, p.name) })
+		t.Run(p.name, func(t *testing.T) { checkProviderNetworkPolicy(t, "../../bin/chart/boxe/templates/"+p.file, p.name) })
 	}
 }
 
@@ -93,7 +93,8 @@ func checkProviderNetworkPolicy(t *testing.T, file, name string) {
 		t.Fatalf("ports %v", ports)
 	}
 
-	deps := docs(t, "../../deploy/boxe/boxe-egress.yaml", "Deployment")
+	egress := "../../bin/chart/boxe/templates/boxe-egress.yaml"
+	deps := docs(t, egress, "Deployment")
 	found := false
 	for _, d := range deps {
 		var dep appsv1.Deployment
@@ -107,7 +108,7 @@ func checkProviderNetworkPolicy(t *testing.T, file, name string) {
 	if !found {
 		t.Error("boxe-egress's pod template lacks the client label")
 	}
-	for _, f := range []string{"../../deploy/boxe/boxe-egress.yaml", file} {
+	for _, f := range []string{egress, file} {
 		for _, d := range docs(t, f, "Service") {
 			if strings.Contains(d, ClientLabel) {
 				t.Errorf("%s: a Service selects on %s", f, ClientLabel)

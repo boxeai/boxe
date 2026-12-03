@@ -6,14 +6,15 @@ description: Install boxe on a Kubernetes cluster that runs Kata Containers and 
 
 # Install
 
-boxe installs from the plain manifests under `deploy/`, in three commands. This page is for a cluster that already runs Kata Containers and agent-sandbox; for a local kind cluster with both, `make cluster-up` and `make deploy` do everything (see the [quickstart](quickstart.md)).
+boxe installs with Helm, from the chart `deploy/charts/boxe` in the repository, as one release in namespace `boxe-system`. This page is for a cluster that already runs Kata Containers and agent-sandbox; for a local kind cluster with both, `make cluster-up` and `make deploy` do everything (see the [quickstart](quickstart.md)).
 
-There are no release images yet. Build the images from the repository and push them to your registry, then point the install at them with an overlay ([below](#images-and-placement)).
+There are no release images or published chart yet. Build the images from the repository, push them to your registry, and install the chart from a checkout with your values ([below](#images-and-placement)).
 
 ## Prerequisites
 
 | Requirement | Why |
 |---|---|
+| Helm 4, or Flux or Argo CD | The install is a Helm release, applied server-side |
 | Kubernetes 1.37 or later, with `certificates.k8s.io/v1` PodCertificateRequest and ClusterTrustBundle, including ClusterTrustBundle projection | Every component's identity is a PodCertificate, and trust bundles are projected ClusterTrustBundles |
 | `admissionregistration.k8s.io/v1` ValidatingAdmissionPolicy and MutatingAdmissionPolicy | boxe's admission rules (the creator stamp, the Sandbox pod rules, the class `use` check, the CRD guard) run inside the API server, with no webhook |
 | A Kata RuntimeClass | Every Sandbox is a Kata microVM. Locally it is `kata-qemu` |
@@ -23,61 +24,57 @@ There are no release images yet. Build the images from the repository and push t
 | Other nodes for the gateways and controllers | Platform components never run on sandbox nodes |
 | A CNI that gives each pod a veth whose host end is in the node's root network namespace | Enforcement sits on that host end. kind's default CNI qualifies |
 
-System pods that must run on sandbox nodes need a namespace `boxe-node` exempts, or their traffic is dropped like an unregistered pod's. The manifest exempts `kube-system` and `local-path-storage` (`-exempt-namespaces` on `boxe-node`); add yours, such as the Kata installer's, in an overlay.
+System pods that must run on sandbox nodes need a namespace `boxe-node` exempts, or their traffic is dropped like an unregistered pod's. The chart exempts `kube-system` and `local-path-storage` by default; set `node.exemptNamespaces` to add yours, such as the Kata installer's.
 
 ## Choose the install settings
 
-The install's settings are one immutable ConfigMap, `boxe-system/boxe-install`, in [`deploy/boxe/namespace.yaml`](../deploy/boxe/namespace.yaml). Every component reads it, and a missing key keeps the components from starting. Decide these before you install, because changing one later means recreating the ConfigMap and restarting every component, and for the trust domain or ingress domain new CAs as well:
+The install's settings are the `settings` values of the `boxe` chart, published as one immutable ConfigMap, `boxe-system/boxe-install`. Every component reads it, and a missing key keeps the components from starting. Decide these before you install: the chart refuses an upgrade that changes one, and changing one means recreating the ConfigMap and restarting every component, and for the trust domain or ingress domain new CAs as well:
 
-| Key | Default | Decide |
+| Value | Default | Decide |
 |---|---|---|
-| `trustDomain` | `boxe.local` | The SPIFFE trust domain of every component and Sandbox |
-| `ingressDomain` | `sandboxes.internal` | A DNS domain you control. Sandbox ports are served at `https://<port>-<sandbox>.<namespace>.<ingressDomain>/` |
-| `ingressAudience` | `boxe-ingress` | The audience of the Sandbox Tokens the Egress Gateway attaches for `boxe-ingress` |
-| `sandboxRuntimeClasses` | `kata-qemu` | The Kata RuntimeClasses Sandbox pods may use, comma-separated with no spaces |
-| `sandboxInitImage` | `localhost:5001/boxe/sandbox-base:dev` | The image of the `trust` init container in every Sandbox pod. Any image with `sh`, `cat` and `cp` |
+| `settings.trustDomain` | `boxe.local` | The SPIFFE trust domain of every component and Sandbox |
+| `settings.ingressDomain` | `sandboxes.internal` | A DNS domain you control. Sandbox ports are served at `https://<port>-<sandbox>.<namespace>.<ingressDomain>/` |
+| `settings.ingressAudience` | `boxe-ingress` | The audience of the Sandbox Tokens the Egress Gateway attaches for `boxe-ingress` |
+| `settings.sandboxRuntimeClasses` | `[kata-qemu]` | The Kata RuntimeClasses Sandbox pods may use |
+| `settings.sandboxInitImage` | `<image.registry>/sandbox-base:<image.tag>` | The image of the `trust` init container in every Sandbox pod. Any image with `sh`, `cat` and `cp` |
 
-`credentialProviders` selects the Credential Providers the Egress Gateway calls, as Agent Substrate's `--credential-provider`; the install selects `k8s.boxe.dev` and `aws.boxe.dev`. The Kubernetes provider's grants are its namespace policy, a ConfigMap the install does not ship: nothing is granted until you write one. See [Credential Providers](reference/credential-providers.md#selecting-providers-credentialproviders).
+`settings.credentialProviders` selects the Credential Providers the Egress Gateway calls, as Agent Substrate's `--credential-provider`; the install selects `k8s.boxe.dev` and `aws.boxe.dev`. The Kubernetes provider's grants are its namespace policy, a ConfigMap the install does not ship: nothing is granted until you write one. See [Credential Providers](reference/credential-providers.md#selecting-providers-credentialproviders).
 
-[Install settings](reference/install-settings.md) has the full table, the component flags that matter, and the labels, annotations and taints boxe uses. Any authenticated user may read `boxe-install`; `boxectl` reads it to name SPIFFE IDs and hostnames.
+[Install settings](reference/install-settings.md) has the full table, the other values and component flags that matter, and the labels, annotations and taints boxe uses. Any authenticated user may read `boxe-install`; `boxectl` reads it to name SPIFFE IDs and hostnames.
 
-Two settings need a matching change elsewhere:
-
-- **Trust domain.** Envoy's configuration cannot read environment variables, so if you choose anything other than `boxe.local`, change the literal SPIFFE IDs in `deploy/boxe/boxe-egress.yaml` (one) and `deploy/boxe/boxe-ingress.yaml` (two). CredentialProviders name a service account, not a SPIFFE ID, so they need no change. `go test ./internal/installsettings/` fails until they agree. Find the Envoy ones with `grep -n 'spiffe://' deploy/boxe/boxe-egress.yaml deploy/boxe/boxe-ingress.yaml`.
-- **Ingress domain.** `boxectl test` and `boxectl lint` decide with the default `sandboxes.internal`, so policies for another ingress domain cannot be tested offline.
+The chart also writes the trust domain into the gateways' Envoy configuration, which cannot read environment variables. One setting has a limit outside the cluster: `boxectl test` and `boxectl lint` decide with the default ingress domain `sandboxes.internal`, so policies for another ingress domain cannot be tested offline.
 
 ## Install
 
-Three steps, in this order:
-
 ```shell
-# 1. The namespace and the install settings
-kubectl apply -f deploy/boxe/namespace.yaml
-
-# 2. The CRDs, server-side, then wait until they are Established
-kubectl apply --server-side -f deploy/crd/
-kubectl wait --for=condition=Established crd --all --timeout=60s
-
-# 3. The schema sentinels, then every component
-kubectl apply -k deploy/        # or your overlay
+helm upgrade --install boxe deploy/charts/boxe \
+  --namespace boxe-system --create-namespace --server-side=true -f my-values.yaml
 ```
 
-What each step installs, and why the order matters:
+The chart holds:
 
-1. **Namespace `boxe-system` and `boxe-install`.** First, because every component reads it. While it is missing, the `boxe-sandbox-pod` admission policy refuses every pod outside `kube-system` and `boxe-system`.
-2. **The CRDs**: `Sandbox`, `SandboxClass`, `EgressPolicy` and `IngressPolicy`, all in `boxe.samueltorres.github.io`. Only ever apply the CRDs of the release whose components you install, or a newer one, never an older one ([why](guides/operations.md#upgrades-and-the-crd-skew-guard)).
-3. **[`deploy/kustomization.yaml`](../deploy/kustomization.yaml)**, in order: the two schema sentinels (`boxe-system/boxe-schema-sentinel`, an `EgressPolicy` and an `IngressPolicy`), the CRD revision guard, then `boxe-podcert`, `boxe-identity`, `boxe-controller`, the two Credential Providers, `boxe-egress`, `boxe-ingress`, `boxe-node`, and the admission policies. Each component's init Job creates its CA or key Secret once and never overwrites an existing one.
+- **The CRDs**, in its `crds/` directory: `Sandbox`, `SandboxClass`, `SandboxPool`, `EgressPolicy` and `IngressPolicy`, all in `boxe.samueltorres.github.io`. Helm installs them first and waits until they are established, so the rest of the chart can create policies.
+- **Everything else**: the settings ConfigMap `boxe-install`, the two schema sentinels (`boxe-system/boxe-schema-sentinel`, an `EgressPolicy` and an `IngressPolicy`), the CRD revision guard, `boxe-podcert`, `boxe-identity`, `boxe-controller`, the two Credential Providers, `boxe-egress`, `boxe-ingress`, `boxe-node`, the admission policies, and four init Jobs. Each init Job creates its CA or key Secret once and never overwrites an existing one; it is named by a hash of its spec, so an upgrade that changes it runs it again, harmlessly.
 
-Until the `EgressPolicy` sentinel is listed intact, `boxe-egress` denies all egress; until the `IngressPolicy` sentinel is, `boxe-ingress` refuses all ingress. Never delete the sentinels.
+The chart installs into `boxe-system` only, and refuses any other namespace: SPIFFE IDs, Secret names and the admission policies name it. Its values are checked against a schema, so a misspelt key fails the install. Helm applies ConfigMaps before the workloads that read them. Until the `EgressPolicy` sentinel is listed intact, `boxe-egress` denies all egress; until the `IngressPolicy` sentinel is, `boxe-ingress` refuses all ingress. Never delete the sentinels.
+
+`--server-side=true` applies with server-side apply, as `kubectl apply --server-side` does; Helm 4 keeps a release's method on later upgrades. Check what a release would change first with `helm template` (below) or `helm upgrade --dry-run=server`.
+
+**The CRDs on upgrade.** Helm installs `crds/` on the first install only, and never upgrades or deletes them. boxe's CRDs must be upgraded with every release, before the components ([why](guides/operations.md#upgrades-and-the-crd-skew-guard)), and never to an older version:
+
+- **Flux**: set `install.crds: CreateReplace` and `upgrade.crds: CreateReplace` on the HelmRelease.
+- **Argo CD** applies the chart's CRDs on every sync. Give the Application `ServerSideApply=true`, since the CRDs are large.
+- **Helm alone**: apply them yourself before every upgrade, as in [Upgrade](#upgrade).
 
 ### Images and placement
 
-The manifests are the kind build: images `localhost:5001/boxe/<name>:dev` with `imagePullPolicy: IfNotPresent`, and every Deployment and Job pinned to the node `boxe-control-plane`. `localhost:5001` is the local registry of the kind test VM ([developer guide](dev/README.md#images-and-the-local-registry)); no other cluster can pull these names, and `sandboxInitImage` in the install settings names the same registry, so set it to your build too. For another cluster, use an overlay rather than editing `deploy/`. [`examples/install-overlay/kustomization.yaml`](../examples/install-overlay/kustomization.yaml) sets the images from a registry, sets `imagePullPolicy` on every container (`IfNotPresent`; `Always` for a moving tag) and moves the platform components to another node. Copy it, point its resource at your checkout's `deploy/`, and use it in step 3:
+The chart's defaults are the kind build: images `localhost:5001/boxe/<name>:dev` with `imagePullPolicy: IfNotPresent`. `localhost:5001` is the local registry of the kind test VM ([developer guide](dev/README.md#images-and-the-local-registry)); no other cluster can pull these names, and the default `settings.sandboxInitImage` follows the same registry. For another cluster, write a values file. [`examples/install-values/values.yaml`](../examples/install-values/values.yaml) sets the images from a registry (`image.registry`, `image.tag`, `image.pullPolicy`; `Always` for a moving tag), the ingress domain and RuntimeClasses, the nodes the platform components run on (`platform.nodeSelector`, `platform.tolerations`, `platform.affinity`), the namespaces `boxe-node` exempts (`node.exemptNamespaces`), and OIDC for people. Copy it, change the marked values, and check what it renders before installing:
 
 ```shell
-kubectl kustomize my-overlay/ | less    # check what it renders
-kubectl apply -k my-overlay/
+helm template boxe deploy/charts/boxe -n boxe-system -f my-values.yaml | less
 ```
+
+[`deploy/charts/boxe/values.yaml`](../deploy/charts/boxe/values.yaml) lists every value with its default. Envoy is pinned by digest (`envoy.image`).
 
 ## After the components
 
@@ -122,26 +119,29 @@ The whole ingress domain is one browser site. A page served by Sandbox A can mak
 
 ### OIDC for people
 
-People reaching Sandbox ports through the Ingress Gateway is off by default. To turn it on, use the OIDC issuer the API server trusts, with the same username claim and prefix, so that a person's ingress identity is their Kubernetes username. In an overlay, add these flags to the `run` arguments of container `extproc` in `deploy/boxe/boxe-ingress.yaml`:
+People reaching Sandbox ports through the Ingress Gateway is off by default. To turn it on, use the OIDC issuer the API server trusts, with the same username claim and prefix, so that a person's ingress identity is their Kubernetes username. Create a Secret in `boxe-system` holding the client secret, then set `ingress.oidc` in your values:
 
-```
---oidc-issuer=https://idp.example.com
---oidc-client-id=boxe
---oidc-client-secret-file=/var/run/boxe-ingress/oidc/client-secret
---oidc-username-claim=email
---oidc-username-prefix=oidc:          # the API server's prefix; required, "" for none
---oidc-groups-claim=groups
+```yaml
+ingress:
+  oidc:
+    issuer: https://idp.example.com
+    clientID: boxe
+    clientSecret: {name: boxe-ingress-oidc, key: client-secret}
+    usernameClaim: email
+    usernamePrefix: "oidc:"        # the API server's prefix; required, "" for none
+    groupsClaim: groups
 ```
 
-Optional: `--oidc-ca=<file>` (the issuer's CA, when not a public one), `--oidc-audiences=<a,b>` (audiences a CLI's bearer token may carry; default the client ID), `--oidc-emails-verified` (for an issuer that never sends `email_verified`) and `--session-ttl` (default 30 minutes). Mount the client secret at the path you name, and register `https://login.<ingress-domain>/callback` as a redirect URI at the issuer. [Ingress](guides/ingress.md) shows how an `IngressPolicy` then lets people in.
+Optional: `ca` (a ConfigMap in `boxe-system` holding the issuer's CA, when not a public one), `audiences` (audiences a CLI's bearer token may carry; default the client ID), `scopes` (default `openid`, `email`, `profile`), `emailsVerified` (for an issuer that never sends `email_verified`), `sessionTTL` (default 30 minutes) and `loginHost` (default `login.<ingress-domain>`). The chart refuses an issuer without a client ID, client secret, username claim or an explicit username prefix. Register `https://<login host>/callback` as a redirect URI at the issuer. [Ingress](guides/ingress.md) shows how an `IngressPolicy` then lets people in.
 
 ### AWS
 
-`boxe-credprovider-aws` exchanges a Sandbox Token for role credentials at `--sts-endpoint=https://sts.amazonaws.com`. AWS can verify Sandbox Tokens only if the token issuer's discovery document and JWKS are at a public HTTPS URL, and boxe does not publish them there. The AWS role path has been tested only against an in-cluster AWS simulator. Static AWS keys from a Secret do not depend on this. See [Credentials](guides/credentials.md).
+`boxe-credprovider-aws` exchanges a Sandbox Token for role credentials at `credproviderAws.stsEndpoint`, by default `https://sts.amazonaws.com`. AWS can verify Sandbox Tokens only if the token issuer's discovery document and JWKS are at a public HTTPS URL, and boxe does not publish them there. The AWS role path has been tested only against an in-cluster AWS simulator. Static AWS keys from a Secret do not depend on this. See [Credentials](guides/credentials.md).
 
 ## Verify the install
 
 ```shell
+helm -n boxe-system status boxe
 for d in ds/boxe-node deploy/boxe-podcert deploy/boxe-identity deploy/boxe-controller \
          deploy/boxe-egress deploy/boxe-ingress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do
   kubectl -n boxe-system rollout status $d --timeout=300s
@@ -164,14 +164,22 @@ Then follow the [quickstart](quickstart.md#4-create-a-sandbox) from step 4 on yo
 
 ## Upgrade
 
-Apply the same three steps from the new release, CRDs before components, and never apply an older CRD. Restart the components whose images or configuration changed. [Operations](guides/operations.md#upgrades-and-the-crd-skew-guard) explains the order, the skew guard, init Jobs and rolling back.
+Apply the new release's CRDs, then upgrade the release with the same values. Never apply an older release's CRDs. Flux and Argo CD do the first step themselves when set as [above](#install).
+
+```shell
+kubectl apply --server-side -f deploy/charts/boxe/crds/
+kubectl wait --for=condition=Established crd --all --timeout=60s
+helm -n boxe-system upgrade boxe deploy/charts/boxe -f my-values.yaml
+```
+
+The chart refuses an upgrade whose `settings` differ from the cluster's `boxe-install`, before it applies anything. Restart the components whose images or configuration changed. [Operations](guides/operations.md#upgrades-and-the-crd-skew-guard) explains the order, the skew guard, init Jobs and rolling back.
 
 ## Uninstall
 
 ```shell
-kubectl delete -k deploy/                 # or your overlay
-kubectl delete -f deploy/crd/             # deletes every Sandbox, SandboxClass and policy
-kubectl delete -f deploy/boxe/namespace.yaml
+helm -n boxe-system uninstall boxe
+kubectl delete -f deploy/charts/boxe/crds/   # Helm leaves the CRDs; this deletes every Sandbox, SandboxClass, SandboxPool and policy
+kubectl delete namespace boxe-system         # the CA and key Secrets the init Jobs created
 ```
 
 Then, as root on each sandbox node, remove boxe's nftables rules:

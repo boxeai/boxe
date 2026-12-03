@@ -13,8 +13,6 @@ import (
 	"github.com/samueltorres/boxe/internal/policy"
 )
 
-const deployDir = "../../deploy/boxe"
-
 type doc struct {
 	file string
 	m    map[string]any
@@ -22,7 +20,7 @@ type doc struct {
 
 func manifests(t *testing.T) []doc {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(deployDir, "*.yaml"))
+	files, err := filepath.Glob(filepath.Join("../../bin/chart/boxe/templates", "*.yaml"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no manifests: %v", err)
 	}
@@ -53,15 +51,15 @@ func at(v any, path ...string) any {
 	return v
 }
 
-// published is the ConfigMap as deploy/boxe/namespace.yaml writes it.
+// published is the ConfigMap as the chart renders it (settings.yaml).
 func published(t *testing.T) (*corev1.ConfigMap, Settings) {
 	t.Helper()
 	for _, d := range manifests(t) {
 		if d.m["kind"] != "ConfigMap" || at(d.m, "metadata", "name") != Name {
 			continue
 		}
-		if d.file != "namespace.yaml" || at(d.m, "metadata", "namespace") != Namespace {
-			t.Fatalf("%s/%s is in %s, namespace %v: want namespace.yaml (applied first), %s", Namespace, Name, d.file, at(d.m, "metadata", "namespace"), Namespace)
+		if d.file != "settings.yaml" || at(d.m, "metadata", "namespace") != Namespace {
+			t.Fatalf("%s/%s is in %s, namespace %v: want settings.yaml, %s", Namespace, Name, d.file, at(d.m, "metadata", "namespace"), Namespace)
 		}
 		b, _ := yaml.Marshal(d.m)
 		cm := &corev1.ConfigMap{}
@@ -74,7 +72,7 @@ func published(t *testing.T) (*corev1.ConfigMap, Settings) {
 		}
 		return cm, s
 	}
-	t.Fatalf("no ConfigMap %s/%s under deploy/boxe", Namespace, Name)
+	t.Fatalf("no ConfigMap %s/%s in the chart", Namespace, Name)
 	return nil, Settings{}
 }
 

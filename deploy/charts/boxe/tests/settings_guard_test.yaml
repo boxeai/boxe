@@ -1,0 +1,28 @@
+suite: the immutable settings guard
+# On a cluster that holds boxe-install, an upgrade whose settings differ is
+# refused before anything is applied, naming the keys.
+templates: [templates/settings.yaml]
+release: {namespace: boxe-system, upgrade: true}
+kubernetesProvider:
+  scheme:
+    "v1/ConfigMap": {gvr: {version: v1, resource: configmaps}, namespaced: true}
+  objects:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: boxe-install, namespace: boxe-system}
+    data:
+      trustDomain: boxe.local
+      ingressDomain: sandboxes.internal
+      ingressAudience: boxe-ingress
+      sandboxRuntimeClasses: kata-qemu
+      sandboxInitImage: localhost:5001/boxe/sandbox-base:dev
+      credentialProviders: '[{"name":"k8s.boxe.dev"},{"name":"aws.boxe.dev"}]'
+tests:
+- it: upgrades with the same settings
+  asserts:
+  - notFailedTemplate: {}
+- it: refuses changed settings, naming them
+  set: {settings.trustDomain: other.example, image.tag: v9}
+  asserts:
+  - failedTemplate:
+      errorPattern: "the install settings are immutable and these differ from ConfigMap boxe-system/boxe-install: sandboxInitImage, trustDomain\\."

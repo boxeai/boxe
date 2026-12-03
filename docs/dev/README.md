@@ -37,10 +37,11 @@ cmd/<binary>/         boxe-node, boxe-extproc, boxe-certminter, boxe-ingress-ext
                       boxe-identity, boxe-controller, boxe-podcert,
                       boxe-credprovider-k8s, boxe-credprovider-aws, boxectl
 internal/<package>/   one package per concern; pure decision code kept free of I/O
-deploy/crd/           generated CRDs
-deploy/boxe/          the install: namespace and settings, components, admission policies,
-                      schema sentinels
-deploy/kind/          the kind cluster config, test OIDC provider, audit policy
+deploy/charts/boxe/   the install, a Helm chart: settings, components, admission policies,
+                      schema sentinels; the generated CRDs in crds/ (also embedded by
+                      boxectl); its helm-unittest suites in tests/
+deploy/kind/          the kind cluster config, the boxe chart's kind values, test OIDC provider,
+                      audit policy
 deploy/kata/          kata-deploy values
 deploy/agent-sandbox/ the pinned agent-sandbox release
 deploy/monitoring/    optional Prometheus alert rules, checked against the code
@@ -80,7 +81,7 @@ Each VM runs its own image registry, and the kind nodes pull boxe's images from 
 
 Images are built in the VM's Docker as `boxe/<name>:dev`. `hack/image-push.sh boxe/<name>:dev` pushes each as `localhost:5001/boxe/<name>:dev`, the name every manifest, example and e2e suite uses, and pulls it again on every node that already holds that tag, removing that node's previous build unless a container uses it. Pods use `imagePullPolicy: IfNotPresent`, so the next pod started on a node runs the new build; a node without the image pulls it when a pod first needs it. Nothing is copied into a node that does not run it, and nothing accumulates: `kind load`, which this replaces, left an `import-<date>` image reference per load on every node until the VM disk filled.
 
-`make gate` first runs `make registry-gc` (`hack/registry-up.sh gc`), which deletes the superseded `:dev` builds from the registry, the nodes' superseded builds no container uses, and the VM Docker's dangling images; run it only while nothing pushes (hold the cluster lock). Only the kind test VMs use this registry: another cluster names its own registry in an overlay ([install](../install.md#images-and-placement)).
+`make gate` first runs `make registry-gc` (`hack/registry-up.sh gc`), which deletes the superseded `:dev` builds from the registry, the nodes' superseded builds no container uses, and the VM Docker's dangling images; run it only while nothing pushes (hold the cluster lock). Only the kind test VMs use this registry: another cluster names its own registry in the chart's values ([install](../install.md#images-and-placement)).
 
 Always pass `--context kind-boxe` to `kubectl`.
 
@@ -126,23 +127,25 @@ A held lock fails at once with status 75, unless `BOXE_LOCK_WAIT` gives seconds 
 | Target | What it does |
 |---|---|
 | `make build` | Builds every binary under `cmd/` for `linux/$(ARCH)` into `bin/linux_$(ARCH)/`. |
-| `make test` | `go test ./...`: unit tests, envtest suites, and the example check (every example policy passes its tests and lints clean). |
+| `make test` | `make render`, `make chart-test`, then `go test ./...`: unit tests, envtest suites, and the example check (every example policy passes its tests and lints clean). |
+| `make render` | Renders the chart as `make deploy` installs it (`deploy/kind/boxe-values.yaml`) into `bin/chart/boxe/templates/`, one file per template. The Go tests that hold the install to the code read these files, so run it after changing the chart, before `go test`. |
+| `make chart-test` | The chart's `helm-unittest` suites (`deploy/charts/boxe/tests/`): values schema, namespace, settings and their guard, images, placement, init Jobs, OIDC, the values files. Needs the plugin at the version the Makefile pins. |
 | `make policy-test` | The same example check through the `boxectl` binary: `boxectl test` and `boxectl lint --fail-on warning`. |
-| `make lint` | `gofmt` check and `go vet`. |
-| `make generate` | Deepcopy code, the CRDs in `deploy/crd/`, the non-pruning markers on the policy CRDs (`hack/crd-preserve`) and both schema sentinel manifests (`hack/schema-sentinel`). Commit the output. |
+| `make lint` | `helm lint --strict` of the chart (`make chart-lint`), `gofmt` check and `go vet`. |
+| `make generate` | Deepcopy code, the CRDs in `deploy/charts/boxe/crds/`, the non-pruning markers on the policy CRDs (`hack/crd-preserve`) and both schema sentinel manifests (`hack/schema-sentinel`). Commit the output. |
 | `make proto` | `buf lint` and regenerate the gRPC code (committed). |
 | `make console-ui` | Builds `web/console` with Vite into `internal/console/ui/dist` (committed and embedded, so `go build` needs no Node). A test fails when the recorded source hash is stale. |
 | `make images` | Builds each component image `boxe/<name>:dev` and pushes it to the VM's registry as `localhost:5001/boxe/<name>:dev` (`hack/image-push.sh`). |
 | `make sandbox-base-image` | Builds the Guest base image and pushes it as `localhost:5001/boxe/sandbox-base:dev`. |
 | `make registry-gc` | Deletes the registry's superseded builds (`hack/registry-up.sh gc`). |
-| `make deploy` | Applies the install in order: settings, CRDs, schema sentinels, components; then restarts the components. |
+| `make deploy` | Applies the chart's CRDs and installs it as Helm release `boxe` (`hack/helm-deploy.sh`), then restarts the components. |
 | `make e2e` | Runs the e2e suites against the current deployment (40 min timeout). |
 | `make gate` | The full verdict on a change; see below. |
 | `make fuzz` | Every native fuzz target for `FUZZTIME` each (default `60s`); `FUZZ=<pattern>` narrows. |
 | `make cluster-up` / `cluster-down` | Create or delete the VM's kind cluster (and start the VM). |
 | `make vm-up` / `vm-down` | Start or stop the Lima VM only. |
 
-CI (`.github/workflows/ci.yaml`) runs `make lint test policy-test build` on every pull request. A nightly workflow fuzzes every target for 10 minutes each.
+CI (`.github/workflows/ci.yaml`) runs `make lint test policy-test build` on every pull request, with Helm 4 and the `helm-unittest` plugin installed. A nightly workflow fuzzes every target for 10 minutes each.
 
 `boxe-install` is immutable. When a tree's settings differ from the cluster's, `make deploy` and `make gate` replace it and restart the kind nodes' kubelets, because a kubelet keeps its cached copy of an immutable ConfigMap while a pod on its node uses it.
 
@@ -153,6 +156,8 @@ Test in layers, cheapest first. A security property is not done until the last l
 | Layer | Where | Run with |
 |---|---|---|
 | Unit | `*_test.go` beside the code. Decision code (`internal/policy`, `internal/ingresspolicy`, `internal/sigv4`, `internal/pathmatch`, `internal/sandboxrender`...) has no I/O and is tested directly. | `go test ./internal/...` |
+| Chart | `deploy/charts/boxe/tests/*_test.yaml`: `helm-unittest` suites, what the chart renders for given values, and what it refuses. | `make chart-test` |
+| Install against code | Go tests that hold the install to the code (flags, settings keys, RBAC, NetworkPolicies, Envoy configuration) read the chart as `make render` renders it, from `bin/chart/boxe/templates/`; templates with no template syntax (sentinels, admission policies) are read from the chart itself. | `make render`, then `go test ./...` |
 | envtest | `*_envtest_test.go` and `api/v1alpha1/crd_test.go`: the CRDs, admission policies, watches and status writes against a real kube-apiserver 1.37.0. The binaries download once into setup-envtest's cache unless `KUBEBUILDER_ASSETS` is set; `-short` skips the CRD schema test. | `go test ./...` |
 | Offline policy tests | Every EgressPolicy under `examples/` has a `<name>.tests.yaml` that `boxectl test` passes, using the gateway's own decision code. | `make policy-test` |
 | Mutation runs | `hack/threat-mutations.sh` removes one mitigation at a time in a scratch copy and requires its guarding tests to fail. | `hack/threat-mutations.sh [-list] [ID...]` |
@@ -166,7 +171,7 @@ Test in layers, cheapest first. A security property is not done until the last l
 
 1. garbage-collects the VM's registry, then builds and pushes every component image and the Guest base image;
 2. publishes the public roots (`hack/public-roots.sh`);
-3. applies the install settings, forces the CRDs to this tree's version, applies both schema sentinels, re-creates the CA init Jobs (they never overwrite an existing CA), applies `deploy/boxe/` and deletes NetworkPolicies this tree does not define (`hack/prune-netpol.sh`);
+3. installs the chart as Helm release `boxe` (`hack/helm-deploy.sh`): applies its CRDs first, as Flux and Argo CD do, then upgrades the release with `deploy/kind/boxe-values.yaml`, server-side with `--force-conflicts` and `--take-ownership`, so this tree's version replaces whatever another branch installed; replaces `boxe-install` when this tree's settings differ; then deletes NetworkPolicies this tree does not define (`hack/prune-netpol.sh`);
 4. restarts `GATE_RESTART` (every component but `boxe-identity` and `boxe-podcert`, which hold the CA signers) and waits for every rollout;
 5. runs every e2e suite in one `go test` run (150 min timeout).
 

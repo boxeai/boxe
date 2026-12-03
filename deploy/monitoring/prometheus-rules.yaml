@@ -1,7 +1,7 @@
 # Alert rules for boxe's serving-certificate minting limits
 # and boxe-node's API freshness, as a Prometheus Operator
 # PrometheusRule. Optional: it is not in
-# deploy/kustomization.yaml, because the PrometheusRule CRD exists only where
+# the boxe chart, because the PrometheusRule CRD exists only where
 # the Prometheus Operator is installed (kind has none). Apply it there with
 #
 #   kubectl apply -f deploy/monitoring/prometheus-rules.yaml

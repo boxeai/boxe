@@ -1,0 +1,40 @@
+# Example values of the boxe chart for a cluster other than the local kind
+# cluster (docs/install.md). Copy this file, change the values marked
+# "change", check what it renders, then install with it:
+#
+#   helm template boxe deploy/charts/boxe -n boxe-system -f my-values.yaml | less
+#   helm upgrade --install boxe deploy/charts/boxe -n boxe-system -f my-values.yaml
+#
+# Only what differs from the chart's defaults (deploy/charts/boxe/values.yaml)
+# is set here. make chart-test renders it (deploy/charts/boxe/tests).
+
+# The install settings. Decide them before installing: they are immutable.
+settings:
+  ingressDomain: sandboxes.example.com          # change: a DNS domain you control
+  sandboxRuntimeClasses: [kata-clh]             # change: your Kata RuntimeClasses
+
+image:
+  registry: registry.example.com/boxe           # change: where you pushed the images
+  tag: v0.0.0                                   # change: the release you install
+  pullPolicy: IfNotPresent                      # Always for a moving tag
+
+# The gateways and controllers on your platform nodes, never on sandbox nodes.
+platform:
+  nodeSelector: {node-role.example.com/platform: "true"}   # change
+  tolerations: []
+
+node:
+  # Pods on sandbox nodes boxe-node leaves alone: add the Kata installer's.
+  exemptNamespaces: [kube-system, kata-system]  # change
+
+# People reaching Sandbox ports through the Ingress Gateway: the issuer the
+# API server trusts, with its username claim and prefix. Remove this block to
+# leave it off.
+ingress:
+  oidc:
+    issuer: https://idp.example.com             # change
+    clientID: boxe                              # change
+    clientSecret: {name: boxe-ingress-oidc, key: client-secret}   # a Secret you create in boxe-system
+    usernameClaim: email                        # the API server's claim
+    usernamePrefix: "oidc:"                     # the API server's prefix, "" for none
+    groupsClaim: groups

@@ -21,7 +21,7 @@ import (
 // on the pod's emptyDir, so an allow decided just before boxe-ingress-extproc
 // restarts still gets its event (internal/logfollow).
 //
-// Records (deploy/boxe/boxe-ingress.yaml):
+// Records (deploy/charts/boxe/templates/boxe-ingress.yaml):
 //
 //	src "delivery"   the delivery leg's tcp_proxy: when the CONNECT is
 //	                 answered 200 (type TcpUpstreamConnected) and at the end

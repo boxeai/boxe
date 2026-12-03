@@ -40,7 +40,7 @@ kubectl --context kind-boxe get nodes
 make images              # build every component and load it into kind
 make sandbox-base-image  # the Guest base image, also used by every Sandbox pod's trust init container
 hack/public-roots.sh     # publish the public CA roots that Guests trust
-make deploy              # install settings, CRDs, schema sentinels, then every component
+make deploy              # the boxe Helm chart, CRDs first
 ```
 
 Wait for the components, and build `boxectl` for your own machine:

@@ -1,0 +1,39 @@
+suite: the images
+# Every boxe container comes from image.registry at image.tag with
+# image.pullPolicy; Envoy from envoy.image.
+templates: &workloads
+- templates/boxe-controller.yaml
+- templates/boxe-credprovider-aws.yaml
+- templates/boxe-credprovider-k8s.yaml
+- templates/boxe-egress.yaml
+- templates/boxe-identity.yaml
+- templates/boxe-ingress.yaml
+- templates/boxe-node.yaml
+- templates/boxe-podcert.yaml
+release: {namespace: boxe-system}
+tests:
+- it: takes every boxe image from the registry and tag set
+  set: {image.registry: registry.example.com/boxe, image.tag: v1.2.3, image.pullPolicy: Always}
+  documentSelector: &pods {path: spec.template.spec.containers, matchMany: true, skipEmptyTemplates: true}
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.containers[?(@.name != "envoy")].image
+      pattern: ^registry\.example\.com/boxe/boxe-[a-z0-9-]+:v1\.2\.3$
+  - equal:
+      path: spec.template.spec.containers[*].imagePullPolicy
+      value: Always
+- it: defaults the tag to the chart's appVersion
+  chart: {appVersion: "7.7.7"}
+  documentSelector: *pods
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.containers[?(@.name != "envoy")].image
+      pattern: ^localhost:5001/boxe/boxe-[a-z0-9-]+:7\.7\.7$
+- it: runs Envoy from envoy.image in both gateways
+  set: {envoy.image: "envoy.example.com/envoy@sha256:0123"}
+  templates: [templates/boxe-egress.yaml, templates/boxe-ingress.yaml]
+  documentSelector: {path: kind, value: Deployment, matchMany: true}
+  asserts:
+  - equal:
+      path: spec.template.spec.containers[?(@.name == "envoy")].image
+      value: "envoy.example.com/envoy@sha256:0123"

@@ -6,7 +6,7 @@ description: How the Ingress Gateway decides whether a verified Caller may reach
 
 # Ingress decision
 
-How the Ingress Gateway decides whether a verified Caller may reach a port of a target Sandbox: the inputs, how a Caller is represented, the semantics of `IngressPolicy`, and the fixed set of reasons. The decision is a pure function, `ingresspolicy.Decide` in `internal/ingresspolicy`. The API is `IngressPolicy` in `api/v1alpha1/ingresspolicy_types.go` ([reference](../../reference/ingresspolicy.md)), CRD in `deploy/crd/`.
+How the Ingress Gateway decides whether a verified Caller may reach a port of a target Sandbox: the inputs, how a Caller is represented, the semantics of `IngressPolicy`, and the fixed set of reasons. The decision is a pure function, `ingresspolicy.Decide` in `internal/ingresspolicy`. The API is `IngressPolicy` in `api/v1alpha1/ingresspolicy_types.go` ([reference](../../reference/ingresspolicy.md)), CRD in `deploy/charts/boxe/crds/`.
 
 | Side | Who | What it does with this contract |
 |---|---|---|

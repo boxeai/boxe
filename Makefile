@@ -1,6 +1,6 @@
 # Binaries under cmd/ are built for linux/$(ARCH) into bin/linux_$(ARCH)/, each
 # packaged as image boxe/<name>:dev and pushed to the VM's local registry as
-# localhost:5001/boxe/<name>:dev, the name the kind manifests use
+# localhost:5001/boxe/<name>:dev, the boxe chart's default images
 # (hack/registry-up.sh, hack/image-push.sh).
 ARCH ?= $(shell go env GOARCH)
 CMDS := $(notdir $(wildcard cmd/*))
@@ -22,7 +22,7 @@ $(error VM=boxe but KUBECONFIG=$(KUBECONFIG) is another VM's; unset one of them)
 endif
 CTX := kind-boxe
 
-.PHONY: build test policy-test lint fuzz generate proto console-ui images sandbox-base-image registry-gc deploy e2e gate cluster-up cluster-down vm-up vm-down
+.PHONY: build test render policy-test lint chart-lint chart-test fuzz generate proto console-ui images sandbox-base-image registry-gc deploy e2e gate cluster-up cluster-down vm-up vm-down
 
 build:
 	@mkdir -p $(OUT)
@@ -30,9 +30,18 @@ build:
 
 # go test runs internal/ctl's TestExamples: every example policy under
 # examples/ has a passing <name>.tests.yaml and lints clean. policy-test is
-# the same check through the boxectl binary.
-test:
+# the same check through the boxectl binary. Tests that hold the install to
+# the code read the chart as make render renders it, so test renders it
+# first; then the chart's own suites run (chart-test).
+test: render chart-test
 	go test ./...
+
+# The boxe chart rendered as make deploy installs it (the kind values), one
+# file per template under $(RENDERED)/boxe/templates/, for go test.
+RENDERED := bin/chart
+render:
+	@rm -rf $(RENDERED)
+	$(HELM) template boxe deploy/charts/boxe --namespace boxe-system -f deploy/kind/boxe-values.yaml --output-dir $(RENDERED) >/dev/null
 
 policy-test:
 	go run ./cmd/boxectl test $$(find examples -name '*.tests.yaml' | sort)
@@ -43,21 +52,39 @@ FUZZTIME ?= 60s
 fuzz:
 	FUZZTIME=$(FUZZTIME) hack/fuzz.sh $(FUZZ)
 
-lint:
+lint: chart-lint
 	@test -z "$$(gofmt -l $$(git ls-files '*.go'))" || { gofmt -l $$(git ls-files '*.go'); echo "gofmt needed"; exit 1; }
 	go vet ./...
 
-# Deepcopy code in api/, the CRDs in deploy/crd/ and the EgressPolicy schema
+# The Helm chart (deploy/charts/boxe), strictly, as installed: in
+# boxe-system, with its defaults and with the kind values.
+HELM ?= helm
+chart-lint:
+	$(HELM) lint --strict --namespace boxe-system deploy/charts/boxe
+	$(HELM) lint --strict --namespace boxe-system deploy/charts/boxe -f deploy/kind/boxe-values.yaml
+
+# The chart's helm-unittest suites (deploy/charts/boxe/tests). Needs the
+# plugin at HELM_UNITTEST_VERSION:
+#   helm plugin install https://github.com/helm-unittest/helm-unittest --version $(HELM_UNITTEST_VERSION) --verify=false
+HELM_UNITTEST_VERSION := v1.3.0
+chart-test:
+	@$(HELM) plugin list | grep -q '^unittest[[:space:]]*$(HELM_UNITTEST_VERSION:v%=%)[[:space:]]' || \
+	  { echo "helm-unittest $(HELM_UNITTEST_VERSION) is needed: helm plugin install https://github.com/helm-unittest/helm-unittest --version $(HELM_UNITTEST_VERSION) --verify=false"; exit 1; }
+	$(HELM) unittest deploy/charts/boxe
+
+# Deepcopy code in api/, the CRDs (the boxe chart's crds/) and the
+# EgressPolicy schema
 # and IngressPolicy schema sentinels' manifests (D80, P5.6) are generated;
 # commit the output. hack/crd-preserve makes the two policy CRDs' spec
 # schemas non-pruning (D82): every object node under spec is marked
 # x-kubernetes-preserve-unknown-fields.
+CRDS := deploy/charts/boxe/crds
 CONTROLLER_GEN := go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.23.0
 generate:
 	$(CONTROLLER_GEN) object paths=./api/...
-	$(CONTROLLER_GEN) crd paths=./api/... output:crd:artifacts:config=deploy/crd
-	go run ./hack/crd-preserve deploy/crd/boxe.samueltorres.github.io_egresspolicies.yaml deploy/crd/boxe.samueltorres.github.io_ingresspolicies.yaml
-	go run ./hack/schema-sentinel deploy/boxe/schema-sentinel.yaml deploy/boxe/ingress-schema-sentinel.yaml
+	$(CONTROLLER_GEN) crd paths=./api/... output:crd:artifacts:config=$(CRDS)
+	go run ./hack/crd-preserve $(CRDS)/boxe.samueltorres.github.io_egresspolicies.yaml $(CRDS)/boxe.samueltorres.github.io_ingresspolicies.yaml
+	go run ./hack/schema-sentinel deploy/charts/boxe/templates/schema-sentinel.yaml deploy/charts/boxe/templates/ingress-schema-sentinel.yaml
 
 # Lint the gRPC contracts under api/proto and regenerate their Go code (committed).
 BUF := go run github.com/bufbuild/buf/cmd/buf@v1.75.0
@@ -88,45 +115,26 @@ sandbox-base-image:
 registry-gc:
 	hack/registry-up.sh gc
 
-# The namespace and the install settings. boxe-install is immutable, so a
-# tree whose settings differ from the cluster's (a key added or removed, a
-# value changed) replaces it: delete and create, the ConfigMap only
-# (the selector keeps the namespace out). While it is missing the
-# boxe-sandbox-pod policy refuses every pod, so this is one command. A
-# kubelet keeps its copy of an immutable ConfigMap while a pod on its node
-# references it, so a pod started after the replace could still get the old
-# copy ("couldn't find key"): the kind nodes' kubelets are restarted, which
-# drops the cache and leaves running pods alone.
 # P5.9 removed boxe-credprovider-aws's ClusterRole (static AWS keys are
-# boxe-credprovider-k8s's, D93); kubectl apply does not delete it.
+# boxe-credprovider-k8s's, D93) and two CRDs; installs from before the charts
+# may still hold them, and no release owns them.
 PRUNE_RBAC = kubectl --context $(CTX) delete clusterrolebinding,clusterrole boxe-credprovider-aws --ignore-not-found && \
 	kubectl --context $(CTX) delete crd credentialproviders.boxe.samueltorres.github.io credentialgrants.boxe.samueltorres.github.io --ignore-not-found
-SETTINGS := deploy/boxe/namespace.yaml
-SETTINGS_CM := -l app.kubernetes.io/part-of=boxe
-APPLY_SETTINGS = kubectl --context $(CTX) apply -f $(SETTINGS) 2>/dev/null || \
-	{ kubectl create --dry-run=client -o yaml -f $(SETTINGS) $(SETTINGS_CM) | kubectl --context $(CTX) replace --force -f - && \
-	  kubectl --context $(CTX) apply -f $(SETTINGS) && \
-	  eval "$$(hack/env.sh)" && for n in $$(kind get nodes --name boxe); do docker exec $$n systemctl restart kubelet; done && \
-	  kubectl --context $(CTX) wait --for=condition=Ready node --all --timeout=180s; }
 
-# Install order (D80, P5.7): the CRDs, then the schema sentinels, then the
-# rest. boxe-egress denies all egress, and boxe-ingress refuses all ingress,
-# until its sentinel is listed intact.
-SENTINEL := deploy/boxe/schema-sentinel.yaml deploy/boxe/ingress-schema-sentinel.yaml
+# Install the chart as Helm release boxe (hack/helm-deploy.sh): the CRDs
+# first, then the release with deploy/kind/boxe-values.yaml, replacing
+# boxe-install when this tree's settings differ. Then restart the components so they run the
+# images last pushed.
 deploy:
-	$(APPLY_SETTINGS)
 	$(PRUNE_RBAC)
-	kubectl --context $(CTX) apply --server-side -f deploy/crd/
-	kubectl --context $(CTX) wait --for=condition=Established crd --all --timeout=60s
-	kubectl --context $(CTX) apply $(addprefix -f ,$(SENTINEL))
-	kubectl --context $(CTX) apply -f deploy/boxe/
+	CTX=$(CTX) hack/helm-deploy.sh
 	kubectl --context $(CTX) -n boxe-system rollout restart daemonset,deployment >/dev/null 2>&1 || true
 
 e2e:
 	go test -tags e2e ./test/e2e/... -count=1 -v -timeout 40m
 
 # The phase 1 verdict (P1.G): build and push every image (the base image
-# too), publish the public roots, apply the manifests, restart GATE_RESTART
+# too), publish the public roots, install the charts, restart GATE_RESTART
 # so they run the new images, then run the gate suite (test/e2e/gate_test.go)
 # and every other e2e suite in one go test run. boxe-identity and
 # boxe-podcert are not restarted by default (they hold the CAs' signers; add
@@ -139,17 +147,12 @@ GATE_RUN ?=
 GATE_RESTART ?= ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws
 gate: registry-gc images sandbox-base-image
 	hack/public-roots.sh
-	$(APPLY_SETTINGS)
 	$(PRUNE_RBAC)
-	# The gate owns the shared cluster for its run (callers hold the cluster
-	# lock): force the CRDs to this tree's version, even over a newer one
-	# another branch applied, and recreate the init Jobs, whose templates are
-	# immutable. The Jobs are idempotent: they never overwrite an existing CA.
-	kubectl --context $(CTX) apply --server-side --force-conflicts -f deploy/crd/
-	kubectl --context $(CTX) wait --for=condition=Established crd --all --timeout=60s
-	kubectl --context $(CTX) apply $(addprefix -f ,$(SENTINEL))
-	kubectl --context $(CTX) -n boxe-system delete job boxe-podcert-init boxe-identity-init boxe-egress-init boxe-ingress-init --ignore-not-found --wait=true
-	kubectl --context $(CTX) apply -f deploy/boxe/
+	# The gate owns the cluster for its run (callers hold the cluster lock):
+	# hack/helm-deploy.sh forces the CRDs and every object to this tree's
+	# version, even over a newer one another branch installed. Each init Job
+	# is named by a hash of its spec, so a changed one runs again.
+	CTX=$(CTX) hack/helm-deploy.sh
 	CTX=$(CTX) hack/prune-netpol.sh
 	kubectl --context $(CTX) -n boxe-system rollout restart $(GATE_RESTART)
 	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-identity deploy/boxe-podcert deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do \

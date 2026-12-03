@@ -22,7 +22,7 @@
 # - ConfigMap kube-public/local-registry-hosting (KEP-1755) advertises it.
 #
 # Production clusters never use this: they take boxe's images from their
-# own registry through a kustomize overlay (docs/install.md).
+# own registry, set in the boxe chart's values (docs/install.md).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 eval "$("$ROOT/hack/env.sh")"

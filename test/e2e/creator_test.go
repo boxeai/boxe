@@ -4,7 +4,7 @@
 // kind cluster, with users impersonated by kubectl --as and a service
 // account standing in for a controller that acts for users.
 //
-// It needs deploy/boxe/boxe-creator.yaml applied (make deploy does it) and
+// It needs deploy/charts/boxe/templates/boxe-creator.yaml applied (make deploy does it) and
 // agent-sandbox installed. It shows:
 //
 //   - a claim made by alice records alice, on the claim and, after

@@ -14,7 +14,7 @@ import (
 //
 // The sentinel is never a policy: the gateway, boxe-controller and boxectl
 // drop it by namespace and name, and its selector matches no Sandbox. The
-// install manifests create it (deploy/boxe/schema-sentinel.yaml, written
+// install manifests create it (deploy/charts/boxe/templates/schema-sentinel.yaml, written
 // from SchemaSentinel by `make generate`).
 const (
 	SchemaSentinelNamespace = "boxe-system"

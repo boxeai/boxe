@@ -8,8 +8,8 @@ description: The boxe-install ConfigMap, the component flags an operator sets, a
 
 An install of boxe is configured in two places:
 
-- **ConfigMap `boxe-system/boxe-install`**: five install-wide values every component shares. Set once at install time.
-- **Component flags** in the manifests under [`deploy/boxe/`](../../deploy/boxe/), for the few limits and integrations that differ between installs.
+- **ConfigMap `boxe-system/boxe-install`**: install-wide values every component shares, from the `boxe` chart's `settings` values. Set once at install time.
+- **Component flags** in the `boxe` chart's templates under [`deploy/charts/boxe/templates/`](../../deploy/charts/boxe/templates/), for the few limits and integrations that differ between installs. The ones most installs change are chart values.
 
 The last section lists every label, annotation and taint boxe sets, reads or requires.
 
@@ -35,7 +35,7 @@ data:
   sandboxInitImage: localhost:5001/boxe/sandbox-base:dev
 ```
 
-This is the ConfigMap shipped in [`deploy/boxe/namespace.yaml`](../../deploy/boxe/namespace.yaml). Edit that file before the first install; see [Install](../install.md).
+This is the ConfigMap the `boxe` chart renders with its default values ([`values.yaml`](../../deploy/charts/boxe/values.yaml), `settings`). Set the values before the first install; see [Install](../install.md). Each key has the value of the same name (`settings.trustDomain` and so on); `sandboxRuntimeClasses` is a list there, and `credentialProviders` YAML the chart writes as JSON.
 
 ### Keys
 
@@ -55,34 +55,35 @@ Every key is required. There are no built-in defaults: the values above are the 
 Each manifest sets an environment variable from a key (`valueFrom.configMapKeyRef`) and expands it into a flag, for example `--trust-domain=$(BOXE_TRUST_DOMAIN)`. A component validates its flags at start and exits on a bad value.
 
 - **Read at start.** Components read the values once, when the container starts. Nothing watches the ConfigMap.
-- **Immutable.** To change a value, delete and recreate the ConfigMap, then restart every boxe component. A new trust domain also means new CAs.
+- **Immutable.** The chart refuses an upgrade whose settings differ from the ConfigMap's, naming the keys. To change a value, delete the ConfigMap and upgrade with the new values, then restart every boxe component. A new trust domain also means new CAs. See [Operations](../guides/operations.md#upgrades-and-the-crd-skew-guard).
 - **Missing ConfigMap or key.** New boxe pods do not start (the kubelet cannot resolve the variable). The admission policy `boxe-sandbox-pod` refuses every Sandbox pod outside `kube-system` and `boxe-system`.
 - **`boxectl`** reads the ConfigMap on each command, with the user's own credentials. If it cannot, it warns and shows the trust domain as unknown.
 
 ## Component flags
 
-The manifests set every flag an install needs. Most flags take their value from `boxe-install` and are not listed again here. These are the ones an operator may want to change, with an overlay on [`deploy/boxe/`](../../deploy/boxe/).
+The chart sets every flag an install needs. Most flags take their value from `boxe-install` and are not listed again here. These are the ones an operator may want to change. Where the chart has a value for one, it is named in the second column; the others are changed in a copy of the chart's template.
 
-| Component | Flag | Manifest value (code default) | What it does |
+| Component | Flag | Chart value (code default) | What it does |
 |---|---|---|---|
 | `boxe-egress` (`extproc`) | `--sigv4-body-limit` | `1048576` | Largest request body buffered to re-sign an AWS SigV4 request without a payload hash header. Larger ones get `413 body_too_large`. |
 | | `--ingress-new-host-rate`, `--ingress-new-host-burst` | `0.1`, `16` | New ingress hostnames per second, and at once, each Sandbox may open per gateway replica. Past it: `429 ingress_rate_limited`. |
 | | `--credential-timeout`, `--aws-credential-timeout`, `--token-timeout` | code defaults | Deadline of one provider or `boxe-identity` call. Bounded above by Envoy's ext_proc timeout. |
 | | `--event-rate`, `--event-burst`, `--event-summary-interval` | `100`, `1000`, `10s` | The per-Sandbox decision event budget. See [Decision events](./decision-events.md#event-budget). `--event-rate=0` writes every event. |
-| `boxe-ingress` (`extproc`) | `--oidc-issuer`, `--oidc-client-id`, `--oidc-client-secret-file`, `--oidc-ca`, `--oidc-username-claim`, `--oidc-username-prefix`, `--oidc-groups-claim`, `--oidc-audiences`, `--oidc-scopes`, `--oidc-emails-verified`, `--session-ttl` | unset: People are off | Lets People log in through the one OIDC issuer the API server trusts. `--oidc-username-claim` and `--oidc-username-prefix` are required with `--oidc-issuer` and must match the API server's claim mappings. |
+| `boxe-ingress` (`extproc`) | `--oidc-issuer`, `--oidc-client-id`, `--oidc-client-secret-file`, `--oidc-ca`, `--oidc-username-claim`, `--oidc-username-prefix`, `--oidc-groups-claim`, `--oidc-audiences`, `--oidc-scopes`, `--oidc-emails-verified`, `--session-ttl` | values `ingress.oidc.*`; unset: People are off | Lets People log in through the one OIDC issuer the API server trusts. `--oidc-username-claim` and `--oidc-username-prefix` are required with `--oidc-issuer` and must match the API server's claim mappings. |
 | | `--event-rate`, `--event-burst`, `--event-summary-interval` | `100`, `1000`, `10s` | Decision event budget, per target Sandbox. |
 | `boxe-ingress` (`certs`) | `--max-leaves`, `--new-name-rate`, `--new-name-burst` | `1024`, `1`, `64` | Bounds on the serving certificates minted per replica. |
-| | `--login-host` | unset (`login.<ingressDomain>` on `extproc`) | The People login host to certify. Set it when People are configured. |
-| `boxe-node` | `-exempt-namespaces` | `kube-system,local-path-storage` | Namespaces whose non-Sandbox pods on a sandbox node keep full connectivity. Every other non-Sandbox pod there is dropped. |
+| | `--login-host` | value `ingress.oidc.loginHost`, on both sidecars; unset (`login.<ingressDomain>`) | The People login host to certify. Set it when People are configured. |
+| `boxe-node` | `-exempt-namespaces` | value `node.exemptNamespaces`: `kube-system,local-path-storage` | Namespaces whose non-Sandbox pods on a sandbox node keep full connectivity. Every other non-Sandbox pod there is dropped. |
 | | `-node-interfaces` | empty | Extra node uplink interfaces, beyond those of the default routes. |
 | | `-port-range` | `20000-29999` | Node port range for Tunnel and DNS relay listeners, two per Sandbox. |
 | | `-dns-upstreams` | empty (the node pod's `resolv.conf`) | Resolvers the DNS relay forwards covered names to. |
 | | `-event-rate`, `-event-burst`, `-event-summary-interval` | `100`, `1000`, `10s` | Decision event budget for the DNS relay and ingress delivery, separately. |
-| `boxe-credprovider-aws` | `--sts-endpoint`, `--sts-ca-file` | `https://sts.amazonaws.com` | The STS endpoint, for example a regional one. Every flag: [Credential Providers](./credential-providers.md#boxe-credprovider-aws-flags). |
+| `boxe-credprovider-aws` | `--sts-endpoint`, `--sts-ca-file` | value `credproviderAws.stsEndpoint`: `https://sts.amazonaws.com` | The STS endpoint, for example a regional one. Every flag: [Credential Providers](./credential-providers.md#boxe-credprovider-aws-flags). |
 | | `--sts-duration`, `--refresh-before` | `1h`, `5m` | Lifetime asked of `AssumeRoleWithWebIdentity`, and when cached role credentials are renewed. |
 | `boxe-podcert` | `--max-lifetime` | `24h` | Cap on component certificate lifetime (1h to 24h). |
 | `boxe-controller` | `--resync` | `30s` | How often every policy's status is recomputed without a change. |
-| every Deployment and Job | `nodeSelector` (not a flag) | `kubernetes.io/hostname: boxe-control-plane` | Where the gateways and controllers run. Change it for any cluster other than the local kind one. |
+| every Deployment and Job | `nodeSelector`, `tolerations`, `affinity` (not flags) | values `platform.*`: no selector, tolerate the control-plane taint (`kubernetes.io/hostname: boxe-control-plane` on kind) | Where the gateways and controllers run. Never on sandbox nodes. |
+| every boxe container | image, `imagePullPolicy` (not flags) | values `image.registry`, `image.tag`, `image.pullPolicy`: `localhost:5001/boxe`, the chart's appVersion, `IfNotPresent`; Envoy from `envoy.image` | Where the images come from. |
 
 Metrics listen addresses: `boxe-controller`, `boxe-identity`, `boxe-extproc` and `boxe-ingress-extproc` on `:9091`, the ingress `certs` container on `:9092`, `boxe-node` on `:9465` (the node's address). See [Operations](../guides/operations.md).
 
@@ -97,7 +98,7 @@ Policies select Sandboxes only on pod labels with the prefix `boxe.dev/`. Any ot
 | `boxe.dev/class` | label, on class-made pods (and their SandboxTemplate and agent-sandbox Sandbox pod templates) | The name of the SandboxClass the Sandbox was made from. Policies select a class's Sandboxes on it. | `boxe-controller` writes it into the SandboxTemplate it renders; the agent-sandbox controller copies it onto the Sandbox and pod. | Only those two. Admission policy `boxe-class-label` refuses anyone else adding or changing it on a SandboxTemplate, an agent-sandbox Sandbox or a pod. A class's `labels` may not name it (CRD validation). | `EgressPolicy` and `IngressPolicy` selectors (`boxe-egress`, the DNS relay in `boxe-node`, `boxe-ingress`); `boxectl` |
 | `boxe.dev/<any>` | label, on class-made pods | A selection label from the class's `labels` (at most 8, each key `boxe.dev/...`). | `boxe-controller`, from the SandboxClass. | Whoever may write SandboxClasses (cluster admins; the install grants no one else). A Sandbox's spec has no field that reaches the pod's labels; a SandboxClaim may add pod labels only in agent-sandbox's allowlisted domain. A hand-written SandboxTemplate's author sets them directly. | Policy selectors, as above |
 | `boxe.dev/sandbox` | selection label, never on an object | The Sandbox's name (its identity name), to select exactly one Sandbox. A name over 63 characters gets none. | Derived from the pod's binding by every component that selects policy; no object carries it. | Nobody. Admission policy `boxe-sandbox-label` refuses it on a SandboxTemplate, an agent-sandbox Sandbox or a pod, from anyone; a class's `labels` may not name it (CRD validation); a pod's own value would be ignored. | `EgressPolicy` and `IngressPolicy` selectors (`boxe-egress`, the DNS relay in `boxe-node`, `boxe-ingress`); `boxectl` and a boxe Sandbox's `status.labels` |
-| `boxe.dev/creator` | annotation, on boxe Sandboxes, SandboxClaims, directly created agent-sandbox Sandboxes, and Sandbox pods | The Kubernetes username of whoever created the Sandbox. The `creator` entry of an `IngressPolicy` matches a Person with this username. | The API server, at admission (MutatingAdmissionPolicies in [`boxe-creator.yaml`](../../deploy/boxe/boxe-creator.yaml)): the requesting user. `boxe-controller` copies a boxe Sandbox's stamp onto its claim; the agent-sandbox controller copies it onto the pod. | Nobody chooses it. A request may only name its own user; nobody may change or remove it once set; only the agent-sandbox controller puts it on a pod; a SandboxTemplate may not carry it. Acting for someone else takes Kubernetes impersonation. | `boxe-ingress` (the `creator` match, and which Person is told the precise refusal reason); `boxectl sandbox get` |
+| `boxe.dev/creator` | annotation, on boxe Sandboxes, SandboxClaims, directly created agent-sandbox Sandboxes, and Sandbox pods | The Kubernetes username of whoever created the Sandbox. The `creator` entry of an `IngressPolicy` matches a Person with this username. | The API server, at admission (MutatingAdmissionPolicies in [`boxe-creator.yaml`](../../deploy/charts/boxe/templates/boxe-creator.yaml)): the requesting user. `boxe-controller` copies a boxe Sandbox's stamp onto its claim; the agent-sandbox controller copies it onto the pod. | Nobody chooses it. A request may only name its own user; nobody may change or remove it once set; only the agent-sandbox controller puts it on a pod; a SandboxTemplate may not carry it. Acting for someone else takes Kubernetes impersonation. | `boxe-ingress` (the `creator` match, and which Person is told the precise refusal reason); `boxectl sandbox get` |
 | `boxe.dev/sandbox-node` | node label, value `"true"` | The node runs Sandboxes. | The cluster admin, when the node joins. | Cluster admins. `boxe-node` cannot change node labels (admission policy `boxe-node-own-node-taint`). | The scheduler (every class-made pod has `nodeSelector` `boxe.dev/sandbox-node: "true"`); the `boxe-node` DaemonSet's `nodeSelector` |
 | `boxe.dev/sandbox-node` | node taint, `boxe.dev/sandbox-node=true:NoSchedule` | Keeps other workloads off sandbox nodes. | The cluster admin, when the node joins. | Cluster admins. | The scheduler. Class-made pods and `boxe-node` tolerate it. A class's `placement.nodeSelector` may not set the label. |
 | `boxe.dev/not-enforcing` | node taint, `NoSchedule` | The node's `boxe-node` has no enforcing rule set yet, so no Sandbox may be scheduled there. | The cluster admin, when the node joins; `boxe-node` puts it back whenever it finds its rule set missing or damaged. | `boxe-node` removes it from its own node once its rule set is applied and the node's connectivity check passes. Admission policy `boxe-node-own-node-taint` lets `boxe-node` change only this taint, only on the node its token is bound to. A class may not tolerate it, and no class toleration may be a wildcard. | The scheduler; `boxectl console` |

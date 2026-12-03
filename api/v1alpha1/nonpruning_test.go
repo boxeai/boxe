@@ -93,7 +93,7 @@ func objectNodes(t *testing.T, file string) (marked, unmarked []string) {
 // them it can reach; and the LIST gate refuses the sentinel with any one
 // canary pruned.
 func TestCRDNonPruning(t *testing.T) {
-	marked, unmarked := objectNodes(t, "../../deploy/crd/boxe.samueltorres.github.io_egresspolicies.yaml")
+	marked, unmarked := objectNodes(t, "../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_egresspolicies.yaml")
 	if len(unmarked) > 0 {
 		t.Errorf("EgressPolicy spec object nodes without the preserve marker: %v; run make generate", unmarked)
 	}
@@ -114,7 +114,7 @@ func TestCRDNonPruning(t *testing.T) {
 // TestIngressCRDNonPruning is TestCRDNonPruning for IngressPolicy: every
 // object node is marked, and every one carries the canary.
 func TestIngressCRDNonPruning(t *testing.T) {
-	marked, unmarked := objectNodes(t, "../../deploy/crd/boxe.samueltorres.github.io_ingresspolicies.yaml")
+	marked, unmarked := objectNodes(t, "../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_ingresspolicies.yaml")
 	if len(unmarked) > 0 {
 		t.Errorf("IngressPolicy spec object nodes without the preserve marker: %v; run make generate", unmarked)
 	}
@@ -153,8 +153,8 @@ func canariesChecked(t *testing.T, s *policyschema.Schema, nodes []string) {
 // the API server.
 func TestOtherCRDsPrune(t *testing.T) {
 	for _, f := range []string{
-		"../../deploy/crd/boxe.samueltorres.github.io_sandboxes.yaml",
-		"../../deploy/crd/boxe.samueltorres.github.io_sandboxclasses.yaml",
+		"../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_sandboxes.yaml",
+		"../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_sandboxclasses.yaml",
 	} {
 		if marked, _ := objectNodes(t, f); len(marked) > 0 {
 			t.Errorf("%s: spec nodes keep unknown fields: %v", f, marked)

@@ -15,7 +15,7 @@
 // renewal, so about one an hour per Sandbox, the same as the Event TTL),
 // regarding the Sandbox's pod, with reportingController
 // "boxe.dev/boxe-node" and reportingInstance the node's name. Admission
-// policy boxe-node-certificate-events (deploy/boxe/boxe-node.yaml) lets only
+// policy boxe-node-certificate-events (deploy/charts/boxe/templates/boxe-node.yaml) lets only
 // boxe-node, on its own node, write Events with that reportingController, so
 // a record boxectl accepts (Valid) can come from nowhere else.
 //

@@ -136,7 +136,7 @@ func TestBoxeSandbox(t *testing.T) {
 		{"get", "mutatingadmissionpolicy", "boxe-creator-stamp-boxe-sandbox"},
 	} {
 		if out, err := crRun("", append([]string{"--context", crCtx}, pre...)...); err != nil {
-			t.Fatalf("this build's deploy/crd and deploy/boxe are not applied: %s", out)
+			t.Fatalf("this build's charts are not installed (make deploy): %s", out)
 		}
 	}
 	crRun("", "--context", crCtx, "-n", "boxe-system", "rollout", "status", "deploy/boxe-controller", "--timeout=120s")
@@ -321,7 +321,7 @@ func TestBoxeSandbox(t *testing.T) {
 		// Sandboxes created while the stamp policies are not in force,
 		// as if made before they were installed.
 		restore := func() {
-			_, _ = crRun("", "--context", crCtx, "apply", "-f", "deploy/boxe/boxe-creator.yaml")
+			_, _ = crRun("", "--context", crCtx, "apply", "-f", installManifest("boxe-creator.yaml"))
 		}
 		t.Cleanup(restore)
 		bxMust(t, "", "", "delete", "mutatingadmissionpolicybinding", "boxe-creator-stamp-boxe-sandbox")

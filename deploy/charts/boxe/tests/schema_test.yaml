@@ -1,0 +1,37 @@
+suite: the values schema
+# A misspelt key or a bad value fails the install instead of being ignored.
+templates: [templates/settings.yaml]
+release: {namespace: boxe-system}
+tests:
+- it: takes the defaults
+  asserts:
+  - notFailedTemplate: {}
+- it: refuses a misspelt key
+  set: {image.registy: registry.example.com}
+  asserts:
+  - failedTemplate: {errorPattern: "additional properties 'registy' not allowed"}
+- it: refuses an unknown section
+  set: {egress.replicas: 3}
+  asserts:
+  - failedTemplate: {errorPattern: "additional properties 'egress' not allowed"}
+- it: refuses an unknown pull policy
+  set: {image.pullPolicy: Sometimes}
+  asserts:
+  - failedTemplate: {errorPattern: "pullPolicy"}
+- it: refuses no RuntimeClass
+  set: {settings.sandboxRuntimeClasses: []}
+  asserts:
+  - failedTemplate: {errorPattern: "sandboxRuntimeClasses"}
+- it: refuses a trust domain that is a URI
+  set: {settings.trustDomain: "spiffe://boxe.local"}
+  asserts:
+  - failedTemplate: {errorPattern: "trustDomain"}
+- it: refuses a plain-HTTP STS endpoint
+  set: {credproviderAws.stsEndpoint: "http://sts.example.com"}
+  asserts:
+  - failedTemplate: {errorPattern: "stsEndpoint"}
+- it: refuses an unknown Credential Provider key
+  set:
+    settings.credentialProviders: [{name: k8s.boxe.dev, url: x}]
+  asserts:
+  - failedTemplate: {errorPattern: "credentialProviders"}

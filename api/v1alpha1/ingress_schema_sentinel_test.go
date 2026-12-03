@@ -17,7 +17,7 @@ import (
 // schema.
 func ingressCRDSpecFields(t *testing.T) []string {
 	t.Helper()
-	b, err := os.ReadFile("../../deploy/crd/boxe.samueltorres.github.io_ingresspolicies.yaml")
+	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_ingresspolicies.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,5 +107,5 @@ func TestIngressSentinelIsNoPolicy(t *testing.T) {
 // policyschema.Ingress.Sentinel, v1alpha1.IngressSchemaSentinel with its
 // canaries (make generate writes it).
 func TestIngressSentinelManifest(t *testing.T) {
-	sentinelManifestMatches(t, "../../deploy/boxe/ingress-schema-sentinel.yaml", policyschema.Ingress)
+	sentinelManifestMatches(t, "../../deploy/charts/boxe/templates/ingress-schema-sentinel.yaml", policyschema.Ingress)
 }

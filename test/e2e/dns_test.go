@@ -8,7 +8,7 @@
 // each decision is logged as a decision event.
 //
 // Needs the boxe kind cluster with Kata and agent-sandbox, the CRDs
-// (kubectl apply --server-side -f deploy/crd/) and boxe-node deployed.
+// (kubectl apply --server-side -f deploy/charts/boxe/crds/) and boxe-node deployed.
 // Runs in namespace boxe-e2e-dns on boxe-worker2; BOXE_E2E_KEEP=1 keeps it.
 package e2e
 

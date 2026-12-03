@@ -10,7 +10,7 @@ Who created a Sandbox, recorded at admission from the request's user and never c
 
 | Side | Who | What it does with this contract |
 |---|---|---|
-| Producer | kube-apiserver, by the admission policies in [`deploy/boxe/boxe-creator.yaml`](../../../deploy/boxe/boxe-creator.yaml) | Writes the stamp on create and refuses every change |
+| Producer | kube-apiserver, by the admission policies in [`deploy/charts/boxe/templates/boxe-creator.yaml`](../../../deploy/charts/boxe/templates/boxe-creator.yaml) | Writes the stamp on create and refuses every change |
 | Propagator | `boxe-controller` | Copies a boxe Sandbox's stamp onto the claim it creates for it, as itself, in both of the claim's places. The template and warm pool it renders for the Sandbox carry no stamp |
 | Propagator | agent-sandbox controller | Copies a claim's stamp onto the adopted agent-sandbox Sandbox's pod template and pod, and a direct agent-sandbox Sandbox's onto its pod. boxe does not write these |
 | Consumer | `internal/ingresspolicy` | Matches `creator` against the stamp |

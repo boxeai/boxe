@@ -1,0 +1,38 @@
+suite: the init Jobs
+# A Job's pod template cannot change in place, so each init Job is named by
+# a hash of its spec: the same values keep the name, so an upgrade changes
+# nothing; a changed spec renames it, so the upgrade replaces it and it runs
+# again. Each is labelled with its base name, to find it.
+templates:
+- templates/boxe-egress.yaml
+- templates/boxe-identity.yaml
+- templates/boxe-ingress.yaml
+- templates/boxe-podcert.yaml
+release: {namespace: boxe-system}
+tests:
+- it: names each Job by a hash of its spec, and labels it
+  documentSelector: {path: kind, value: Job, matchMany: true}
+  asserts:
+  - matchRegex: {path: metadata.name, pattern: '^boxe-(egress|identity|ingress|podcert)-init-[0-9a-f]{8}$'}
+  - matchRegex: {path: 'metadata.labels["app.kubernetes.io/name"]', pattern: '^boxe-(egress|identity|ingress|podcert)-init$'}
+  - equal: {path: spec.ttlSecondsAfterFinished, value: 300}
+# The hash of the default spec, so that the tests below show it changes. A
+# change to a Job's template changes these; update them with it.
+- it: keeps a name for the same spec
+  template: templates/boxe-podcert.yaml
+  documentSelector: &job {path: kind, value: Job}
+  asserts:
+  - equal: {path: metadata.name, value: boxe-podcert-init-86472acf}
+- it: renames the Job when its image changes
+  template: templates/boxe-podcert.yaml
+  documentSelector: *job
+  set: {image.tag: v2}
+  asserts:
+  - notEqual: {path: metadata.name, value: boxe-podcert-init-86472acf}
+  - matchRegex: {path: metadata.name, pattern: '^boxe-podcert-init-[0-9a-f]{8}$'}
+- it: renames the Job when its placement changes
+  template: templates/boxe-podcert.yaml
+  documentSelector: *job
+  set: {platform.nodeSelector: {pool: x}}
+  asserts:
+  - notEqual: {path: metadata.name, value: boxe-podcert-init-86472acf}

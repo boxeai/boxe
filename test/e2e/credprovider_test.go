@@ -4,7 +4,7 @@
 //
 // It needs boxe-podcert deployed. It builds and loads the provider image and
 // the test client (test/e2e/credprovider/fetch), applies
-// deploy/boxe/boxe-credprovider-k8s.yaml and test/e2e/credprovider/clients.yaml,
+// deploy/charts/boxe/templates/boxe-credprovider-k8s.yaml and test/e2e/credprovider/clients.yaml,
 // and checks, against the real API server and real component certificates:
 //
 //   - a stand-in for the Egress Gateway (service account boxe-egress) is
@@ -176,7 +176,7 @@ func TestCredentialProvider(t *testing.T) {
 	cpBuildImage(t, "test/e2e/credprovider/fetch", "e2e-fetch")
 
 	cpKubectl(t, "-n", cpInstallNS, "rollout", "status", "deploy/boxe-podcert", "--timeout=60s")
-	cpKubectl(t, "apply", "-f", "deploy/boxe/boxe-credprovider-k8s.yaml")
+	cpKubectl(t, "apply", "-f", installManifest("boxe-credprovider-k8s.yaml"))
 	cpKubectl(t, "-n", cpInstallNS, "rollout", "restart", "deploy/"+cpProvider)
 	cpKubectl(t, "-n", cpInstallNS, "rollout", "status", "deploy/"+cpProvider, "--timeout=120s")
 

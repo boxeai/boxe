@@ -24,7 +24,7 @@ import (
 // (boxe-backend-claim), so a direct claim cannot take a pool's warm VM
 // without the use check.
 func TestSandboxPoolAdmission(t *testing.T) {
-	cfg, admin, kube := startAdmission(t, "../../deploy/boxe/boxe-sandbox-class.yaml")
+	cfg, admin, kube := startAdmission(t, "../../deploy/charts/boxe/templates/boxe-sandbox-class.yaml")
 	ctx := context.Background()
 	if _, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)

@@ -429,7 +429,7 @@ func TestInvalidCredentialsReject(t *testing.T) {
 // TestCRDReservedHeaders holds the CRD's CEL rule on header names to the
 // compiler's: Host and the gateway's own prefixes.
 func TestCRDReservedHeaders(t *testing.T) {
-	b, err := os.ReadFile("../../deploy/crd/boxe.samueltorres.github.io_egresspolicies.yaml")
+	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_egresspolicies.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

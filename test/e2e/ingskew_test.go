@@ -34,8 +34,8 @@
 // registered before the first strip, even on failure: a leaked stripped CRD
 // breaks every later suite.
 //
-// Needs boxe-ingress deployed from this tree (deploy/boxe/namespace.yaml,
-// deploy/boxe/ingress-schema-sentinel.yaml, deploy/boxe/boxe-ingress.yaml
+// Needs boxe-ingress deployed from this tree (deploy/charts/boxe/templates/settings.yaml,
+// deploy/charts/boxe/templates/ingress-schema-sentinel.yaml, deploy/charts/boxe/templates/boxe-ingress.yaml
 // and the boxe-ingress-extproc image). Builds and loads the e2e client
 // image. BOXE_E2E_KEEP=1 keeps the namespace.
 //
@@ -183,7 +183,7 @@ func TestIngressCRDSkew(t *testing.T) {
 	e := &env{t: t, env: dockerEnv(t)}
 	e.mustKubectl("-n", agentNS, "rollout", "status", "deploy/boxe-ingress", "--timeout=180s")
 	if got := e.jsonpath("clusterrole", "boxe-ingress", "", `{.rules[?(@.resources[0]=="customresourcedefinitions")].resourceNames[0]}`); got != iskCRD {
-		t.Fatalf("boxe-ingress cannot read its CRD (%q): apply this tree's deploy/boxe/boxe-ingress.yaml", got)
+		t.Fatalf("boxe-ingress cannot read its CRD (%q): install this tree's chart (make deploy)", got)
 	}
 	igBuildClient(t, e)
 
@@ -214,8 +214,8 @@ func TestIngressCRDSkew(t *testing.T) {
 	}
 	t.Logf("boxe-ingress replicas at %v", addrs)
 
-	crdFile := filepath.Join(root, "deploy", "crd", "boxe.samueltorres.github.io_ingresspolicies.yaml")
-	sentinelFile := filepath.Join(root, "deploy", "boxe", "ingress-schema-sentinel.yaml")
+	crdFile := crdPath("boxe.samueltorres.github.io_ingresspolicies.yaml")
+	sentinelFile := installManifest("ingress-schema-sentinel.yaml")
 	applyCRD := func(file string) error {
 		if out, err := e.kubectl("apply", "--server-side", "--force-conflicts", "--field-manager=boxe-e2e-ingskew", "-f", file); err != nil {
 			return fmt.Errorf("applying %s: %v\n%s", file, err, out)

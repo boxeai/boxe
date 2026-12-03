@@ -10,7 +10,7 @@ What every Sandbox pod must be, and who refuses one that is not. The guarantees 
 
 | | |
 |---|---|
-| Producer | The ValidatingAdmissionPolicy `boxe-sandbox-pod` and its binding, in kube-apiserver ([`deploy/boxe/boxe-sandbox-pod.yaml`](../../../deploy/boxe/boxe-sandbox-pod.yaml)) |
+| Producer | The ValidatingAdmissionPolicy `boxe-sandbox-pod` and its binding, in kube-apiserver ([`deploy/charts/boxe/templates/boxe-sandbox-pod.yaml`](../../../deploy/charts/boxe/templates/boxe-sandbox-pod.yaml)) |
 | Parameter | ConfigMap `boxe-system/boxe-install`, key `sandboxRuntimeClasses` ([install settings](../../reference/install-settings.md), `internal/installsettings`) |
 | Second layer | `boxe-node` (registration) and `boxe-identity` (Sandbox Certificates) check the RuntimeClass again, from the same key (`internal/sandboxpod`). `boxe-node` also checks a privileged pod's runtime |
 | Tests | `internal/sandboxpod` (the policy in an envtest kube-apiserver, every Sandbox template under `examples/`, `hack/`, `test/e2e/`, and the pod `boxe-controller` renders for each `SandboxClass` there), `TestSandboxPodAdmission` on kind, `TestThreatMatrix` red modes `kata` and `token` |
@@ -51,7 +51,7 @@ Not checked, on purpose: `privileged` (granted inside the VM only; `boxe-node` c
 The binding reads `boxe-system/boxe-install` by name (`paramRef`, `parameterNotFoundAction: Deny`), the same object `boxe-node` and `boxe-identity` take `sandboxRuntimeClasses` from (as `$(BOXE_SANDBOX_RUNTIME_CLASSES)`, `TestInstallSettingsSourced`). There is no second copy of the set to drift. The value is one or more RuntimeClass names, comma-separated, no spaces, no repeats (`installsettings.ParseRuntimeClasses`; the components refuse to start on anything else).
 
 - Key missing: the set is empty and every Sandbox pod is refused.
-- ConfigMap missing: **every pod outside `kube-system` and `boxe-system` is refused**, Sandbox or not (`failed to configure binding: no params found for policy binding with Deny parameterNotFoundAction`). The API server resolves the parameter before it evaluates the match conditions, but after the `namespaceSelector`, which is why the system namespaces are left out by selector. This is the fail-closed choice: replace the ConfigMap in one command (`kubectl create --dry-run=client -f deploy/boxe/namespace.yaml -l app.kubernetes.io/part-of=boxe -o yaml | kubectl replace --force -f -`), and delete the binding before deleting the ConfigMap for good.
+- ConfigMap missing: **every pod outside `kube-system` and `boxe-system` is refused**, Sandbox or not (`failed to configure binding: no params found for policy binding with Deny parameterNotFoundAction`). The API server resolves the parameter before it evaluates the match conditions, but after the `namespaceSelector`, which is why the system namespaces are left out by selector. This is the fail-closed choice: replace the ConfigMap by deleting it and upgrading the release at once ([Operations](../../guides/operations.md#upgrades-and-the-crd-skew-guard)), and delete the binding before deleting the ConfigMap for good.
 
 ## The second layer
 
@@ -70,7 +70,7 @@ The other rules (token, probes, host namespaces) have no second layer in boxe: t
 
 `boxe-controller` renders the pod of every boxe Sandbox from the Sandbox and its `SandboxClass` (`internal/sandboxrender`). The renderer sets every rule above by construction: the class's RuntimeClass, which must be one of `sandboxRuntimeClasses`; `automountServiceAccountToken: false` and no token or pod-certificate volume; exec-only probes (the class's `readyCommand`); no host namespaces and no hostPath. It also sets no pod annotations, boxe's node selector and toleration, and no wildcard or `boxe.dev/not-enforcing` toleration. The container ports it declares are the Sandbox's own `spec.ports`. No security level reaches a rule this policy checks. The policy does not trust the renderer and checks its output like any other pod, so a renderer bug is refused here.
 
-Four more policies, in [`deploy/boxe/boxe-sandbox-class.yaml`](../../../deploy/boxe/boxe-sandbox-class.yaml), guard the class path and the selection labels. None takes a parameter.
+Four more policies, in [`deploy/charts/boxe/templates/boxe-sandbox-class.yaml`](../../../deploy/charts/boxe/templates/boxe-sandbox-class.yaml), guard the class path and the selection labels. None takes a parameter.
 
 | Policy | Matches | Rule |
 |---|---|---|

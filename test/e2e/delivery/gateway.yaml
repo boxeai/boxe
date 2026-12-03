@@ -2,7 +2,7 @@
 # boxe-ingress in boxe-system on the control plane, so its podCertificate
 # carries spiffe://boxe.local/ns/boxe-system/sa/boxe-ingress, the only client
 # identity boxe-node's delivery listener accepts. The service account belongs
-# to deploy/boxe/boxe-ingress.yaml (P4.4); the test creates and deletes only
+# to deploy/charts/boxe/templates/boxe-ingress.yaml (P4.4); the test creates and deletes only
 # the pod.
 apiVersion: v1
 kind: Pod

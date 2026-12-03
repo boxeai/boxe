@@ -18,7 +18,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/deploy/crd"
+	crd "github.com/samueltorres/boxe/deploy/charts/boxe/crds"
 )
 
 // FieldError is one thing the API server would refuse a manifest for.

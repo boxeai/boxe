@@ -33,7 +33,7 @@ func TestCRDSchema(t *testing.T) {
 		t.Skip("starts a kube-apiserver")
 	}
 	env := &envtest.Environment{
-		CRDDirectoryPaths:     []string{"../../deploy/crd"},
+		CRDDirectoryPaths:     []string{"../../deploy/charts/boxe/crds"},
 		ErrorIfCRDPathMissing: true,
 	}
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
@@ -353,7 +353,7 @@ rules:
 // place it appears, to internal/credentialuri.Pattern, which Parse and its
 // tests share (D90).
 func TestCredentialURIPattern(t *testing.T) {
-	b, err := os.ReadFile("../../deploy/crd/boxe.samueltorres.github.io_egresspolicies.yaml")
+	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_egresspolicies.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

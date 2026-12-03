@@ -231,7 +231,7 @@ An API server holding an older CRD prunes the fields it does not know, on read a
 - **Strict decoding everywhere.** Every component that decides from or reports on EgressPolicies (`boxe-extproc`, `boxe-controller`, `boxe-node`, the console, `boxectl`) decodes them with `policy.Decode`, never a typed client that would silently drop an unknown field. A misspelled or newer field makes the policy Invalid: the gateway denies its hosts, the DNS relay answers none of them, and the Tunnel counts it as a narrowing.
 - **Status writes.** `boxe-controller` writes policy status only from a trusted state (current CRD revision, last LIST passed the gate, cached sentinel intact), and every write is a JSON patch whose first op tests `/spec` against the spec of the trusted LIST, so the API server refuses (422) a write the controller has not yet seen to be unsafe. Otherwise it writes nothing and the conditions go stale; `boxe_egress_policy_crd_schema_outdated`, `boxe_egress_policy_schema_sentinel_invalid` and its log say why.
 - **IngressPolicy.** The same guard (`policyschema.Watch`, shared by both gateways and `boxe-controller`) protects IngressPolicies with their own sentinel and canaries. While the IngressPolicy LIST or cached sentinel is not intact, or a watch was opened under an older CRD generation, `boxe-ingress` refuses every resolved request (`ingress_policy_untrusted`) and fails readiness. The IngressPolicy CRD has no revision annotation, so the revision guard does not cover it.
-- **Install order.** Namespace and settings, CRDs, both sentinels, then the components. Until a sentinel is listed intact its gateway denies everything, so another order only delays traffic.
+- **Install order.** The CRDs (the chart's `crds/`), then the rest of the chart: settings, components and both sentinels, in Helm's order. Until a sentinel is listed intact its gateway denies everything, so another order only delays traffic.
 
 Not covered: a deliberate downgrade below revision 7 with the guard removed, where third parties' writes prune as before; and a CRD whose markers were removed by hand, where the canaries deny all egress but writes made in that window still prune.
 
@@ -417,7 +417,7 @@ A hand-written `SandboxTemplate` with its own warm pool and a direct claim stays
 
 ## 12. Admission policies
 
-All of them run inside the API server (no webhook) and are in `deploy/boxe/`.
+All of them run inside the API server (no webhook) and are in the `boxe` chart (`deploy/charts/boxe/templates/`).
 
 | Policy | Kind | Guards |
 |---|---|---|

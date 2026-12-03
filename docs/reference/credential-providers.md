@@ -255,7 +255,7 @@ For static keys `sandbox_name` and `sandbox_uid` are not used.
 
 ### `boxe-credprovider-k8s` RBAC and network
 
-From [`deploy/boxe/boxe-credprovider-k8s.yaml`](../../deploy/boxe/boxe-credprovider-k8s.yaml):
+From [`deploy/charts/boxe/templates/boxe-credprovider-k8s.yaml`](../../deploy/charts/boxe/templates/boxe-credprovider-k8s.yaml):
 
 | Object | Grants |
 |---|---|
@@ -474,7 +474,7 @@ The STS client gives up on a dial or TLS handshake after 3 s and on response hea
 
 ### `boxe-credprovider-aws` RBAC and network
 
-From [`deploy/boxe/boxe-credprovider-aws.yaml`](../../deploy/boxe/boxe-credprovider-aws.yaml):
+From [`deploy/charts/boxe/templates/boxe-credprovider-aws.yaml`](../../deploy/charts/boxe/templates/boxe-credprovider-aws.yaml):
 
 - **No Kubernetes access.** No Role or ClusterRole, and `automountServiceAccountToken: false`. Its service account exists only for its component certificate, which is also what `boxe-identity` checks before minting. It reads no Secret: static keys are `k8s.boxe.dev`'s.
 - **NetworkPolicy `boxe-credprovider-aws`** admits port 9443 only from `boxe-system` pods labelled `boxe.dev/credential-client: "true"` (the `boxe-egress` pods), as for the k8s provider. The caller check stands on its own without it.
@@ -588,7 +588,7 @@ A provider answers the Egress Gateway and nobody else. The gateway's identity is
 7. **Refuse with the code** from [Errors](#errors): your store's outages as `UNAVAILABLE` or `DEADLINE_EXCEEDED`, its "no" as `PERMISSION_DENIED` or `NOT_FOUND`.
 8. **Answer in time.** Stay well within the gateway's deadline (4 s for `FetchSecret`, 4.5 s for `FetchAWSCredentials`) and bound your own store calls inside it, so the Guest gets your answer rather than the gateway's timeout.
 9. **Never log a value.** Log the URI, the Sandbox's SPIFFE ID and the refusal only.
-10. **Run it in `boxe-system`** under its own service account, with a component certificate, TLS 1.3, a required client certificate and the NetworkPolicy above. [`deploy/boxe/boxe-credprovider-k8s.yaml`](../../deploy/boxe/boxe-credprovider-k8s.yaml) shows all of it.
+10. **Run it in `boxe-system`** under its own service account, with a component certificate, TLS 1.3, a required client certificate and the NetworkPolicy above. [`deploy/charts/boxe/templates/boxe-credprovider-k8s.yaml`](../../deploy/charts/boxe/templates/boxe-credprovider-k8s.yaml) shows all of it.
 11. **Select it** in the install setting `credentialProviders` with its name, address and service account ([Selecting providers](#selecting-providers-credentialproviders)), and restart `boxe-egress`. Policies then name it as `boxe-secret://<your name>/<path>`. `boxectl lint` notes every URI of a provider other than the bundled ones (BX308), since it cannot see the install's selection.
 
 ## Compared with Agent Substrate
@@ -649,12 +649,14 @@ kubectl -n research create secret generic store-keys \
           endpoint: {region: us-east-1, service: s3}
 ```
 
-A role at a regional STS endpoint, by an overlay on the AWS provider's Deployment args:
+A role at a regional STS endpoint, by the `boxe` chart's values:
 
 ```yaml
-        - --sts-endpoint=https://sts.eu-west-1.amazonaws.com
-        - --sts-duration=30m        # a trust-policy change then applies within 25 minutes
+credproviderAws:
+  stsEndpoint: https://sts.eu-west-1.amazonaws.com
 ```
+
+`--sts-duration` and the other flags have no value; change them in the chart's `boxe-credprovider-aws.yaml`.
 
 A third-party provider, selected beside the bundled ones in `boxe-install`:
 

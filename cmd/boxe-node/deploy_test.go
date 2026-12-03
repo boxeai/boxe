@@ -17,7 +17,7 @@ import (
 // Sandbox on the node stays behind the standing drop. No hostPath volume is
 // a single file or socket, for the same reason.
 func TestCRISocketMountFollowsContainerdRestarts(t *testing.T) {
-	raw, err := os.ReadFile("../../deploy/boxe/boxe-node.yaml")
+	raw, err := os.ReadFile("../../bin/chart/boxe/templates/boxe-node.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -221,7 +221,7 @@ func s2sExpectedSchedule(seconds, every, gapAt, gap float64) []float64 {
 func TestSandboxToSandbox(t *testing.T) {
 	if got := strings.TrimSpace(dlKubectl(t, "get", "crd", "egresspolicies.boxe.samueltorres.github.io",
 		"-o", `jsonpath={.metadata.annotations.boxe\.samueltorres\.github\.io/schema-revision}`)); got != "7" {
-		t.Fatalf("EgressPolicy CRD schema revision %q, want 7: apply deploy/crd from this tree", got)
+		t.Fatalf("EgressPolicy CRD schema revision %q, want 7: apply this tree's CRDs (make deploy)", got)
 	}
 
 	// Cluster DNS: the ingress domain is the boxe-ingress Service, for the

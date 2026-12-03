@@ -8,6 +8,26 @@ description: The lasting design choices behind boxe, why they were made, and wha
 
 Each section is one choice that shapes boxe and would look odd without its reason. They describe the design as it stands. A new lasting decision gets a section here in the same commit that builds it; a decision that changes rewrites its section.
 
+## The install is one Helm chart, CRDs in crds/
+
+**Decision.** boxe installs as one Helm chart, `deploy/charts/boxe`, released as `boxe` in `boxe-system` only. The CRDs are in its `crds/` directory; everything else is a template, with the install's choices (settings, images, placement, OIDC for people) as schema-checked values. The chart is the only source of the install. Its behaviour is tested with `helm-unittest`; Go tests hold the install, as `helm template` renders it, to the code; the kind cluster runs it as a release.
+
+**Why.** Helm is how Kubernetes software is installed, and Flux and Argo CD consume charts directly. A chart can derive what plain manifests forced an operator to keep in step by hand, such as the trust domain in the gateways' Envoy configuration. CRDs belong in `crds/`: Helm establishes them before the templates, so the schema sentinels (policies) install in the same chart, and Helm never deletes them, so uninstalling the release cannot delete every Sandbox and policy.
+
+**Consequences.**
+- Helm never upgrades `crds/`. Flux (`crds: CreateReplace`) and Argo CD apply them on every sync; with Helm alone the operator applies them before each upgrade. Components on older CRDs deny all egress (the skew guard), so a forgotten step fails closed.
+- `boxe-install` is immutable, so the chart looks it up and refuses an upgrade whose settings differ, before applying anything, naming the keys.
+- A Job's pod template is immutable, so each init Job is named by a hash of its spec: the same values keep it, a changed spec replaces it and it runs again.
+- The release namespace is fixed: SPIFFE IDs, Secret names and the admission policies name `boxe-system`.
+- Flags without a value are changed in a copy of the chart's template.
+
+**Alternatives rejected.**
+- A separate CRD chart, so plain `helm upgrade` upgrades the CRDs: a second release to order and keep in step, and its uninstall deletes every user object; GitOps tools already upgrade `crds/`.
+- CRDs in `templates/`: the sentinels in the same chart cannot be mapped before the CRDs exist, and uninstalling deletes every user object.
+- Init Jobs as Helm hooks: post-install hooks deadlock with `--wait`, since components need the CAs; pre-install hooks run before the service accounts and settings they need.
+- Keeping kustomize manifests beside the chart: two sources of one install drift.
+- Rendering the chart in Go with the Helm SDK for tests: some thirty modules in `go.mod` for what `helm template` and `helm-unittest` do. The cost is that the Go tests read `make render`'s output, which must be rendered again after a chart change.
+
 ## Enforce on the node, at the host end of the pod's interface
 
 **Decision.** `boxe-node` confines each Sandbox with nftables rules keyed on the host end of its pod's veth, in the node's root network namespace, with a standing drop for every unregistered pod interface. Kata is used unmodified.

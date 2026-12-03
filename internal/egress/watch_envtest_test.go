@@ -52,7 +52,7 @@ func TestWatcherCRDSkewGuard(t *testing.T) {
 					Type: "object", XPreserveUnknownFields: ptrTrue()}}}},
 		},
 	}
-	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/crd"}, ErrorIfCRDPathMissing: true,
+	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/charts/boxe/crds"}, ErrorIfCRDPathMissing: true,
 		CRDs: []*apiextensionsv1.CustomResourceDefinition{sandboxCRD}}
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		dir, err := envtest.SetupEnvtestDefaultBinaryAssetsDirectory()
@@ -77,7 +77,7 @@ func TestWatcherCRDSkewGuard(t *testing.T) {
 	if err := c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.SchemaSentinelNamespace}}); err != nil {
 		t.Fatal(err)
 	}
-	sentinelManifest, err := os.ReadFile("../../deploy/boxe/schema-sentinel.yaml")
+	sentinelManifest, err := os.ReadFile("../../deploy/charts/boxe/templates/schema-sentinel.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

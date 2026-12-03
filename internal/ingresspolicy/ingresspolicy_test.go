@@ -309,7 +309,7 @@ func TestSelectorExpressions(t *testing.T) {
 // TestCRDPatterns holds the engine's validation patterns to the generated
 // CRD.
 func TestCRDPatterns(t *testing.T) {
-	b, err := os.ReadFile("../../deploy/crd/boxe.samueltorres.github.io_ingresspolicies.yaml")
+	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_ingresspolicies.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

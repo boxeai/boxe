@@ -8,7 +8,7 @@
 // (test/e2e/awsprovider/client), deploys Floci (test/e2e/awsprovider/sim.yaml,
 // pinned by digest) with a certificate from a CA the test generates and
 // trusting the boxe issuer's serving CA, applies
-// deploy/boxe/boxe-credprovider-aws.yaml pointed at Floci's STS, and sets
+// deploy/charts/boxe/templates/boxe-credprovider-aws.yaml pointed at Floci's STS, and sets
 // Floci up: an OIDC provider for https://boxe-identity-issuer.boxe-system.svc
 // with client ID sts.amazonaws.com, and role awp-research whose trust policy
 // admits <issuer host>:sub like spiffe://boxe.local/ns/boxe-e2e-awsp/* and
@@ -245,7 +245,7 @@ func TestAWSProvider(t *testing.T) {
 		_, _ = awpTry("kubectl", "--context", awpCtx, "-n", awpInstallNS, "delete", "pod", awpGateway, awpIntruder, "--ignore-not-found", "--wait=false")
 		_, _ = awpTry("kubectl", "--context", awpCtx, "-n", awpInstallNS, "delete", "serviceaccount", awpIntruder, "--ignore-not-found")
 		_, _ = awpTry("kubectl", "--context", awpCtx, "-n", awpInstallNS, "delete", "configmap", "awp-sim-ca", "--ignore-not-found")
-		_, _ = awpTry("kubectl", "--context", awpCtx, "replace", "-f", "deploy/boxe/boxe-credprovider-aws.yaml")
+		_, _ = awpTry("kubectl", "--context", awpCtx, "replace", "-f", installManifest("boxe-credprovider-aws.yaml"))
 		_, _ = awpTry("kubectl", "--context", awpCtx, "delete", "namespace", awpNS, awpOtherNS, awpSimNS, "--ignore-not-found", "--wait=false")
 	})
 
@@ -274,7 +274,7 @@ data:
 `, awpSimNS, awpIndent(certPEM), awpIndent(keyPEM), awpInstallNS, awpIndent(caPEM)))
 
 	// The provider, pointed at the simulator's STS and its CA.
-	awpKubectl(t, "apply", "-f", "deploy/boxe/"+awpProvider+".yaml")
+	awpKubectl(t, "apply", "-f", installManifest(awpProvider+".yaml"))
 	awpKubectl(t, "-n", awpInstallNS, "patch", "deploy/"+awpProvider, "--type=json", "-p", `[
  {"op":"test","path":"/spec/template/spec/containers/0/args/6","value":"--sts-endpoint=https://sts.amazonaws.com"},
  {"op":"replace","path":"/spec/template/spec/containers/0/args/6","value":"--sts-endpoint=`+awpEndpoint+`"},

@@ -29,7 +29,7 @@ import (
 // It is never a policy: it lives in boxe-system, where no Sandbox runs, and
 // its selector requires one key both to exist and not to exist, so it
 // selects no Sandbox. Its sandboxes selector matches no Sandbox either. The
-// install manifests create it (deploy/boxe/ingress-schema-sentinel.yaml,
+// install manifests create it (deploy/charts/boxe/templates/ingress-schema-sentinel.yaml,
 // written from IngressSchemaSentinel by `make generate`). The Ingress
 // Gateway decides only from a LIST holding it intact (P5.7).
 const (

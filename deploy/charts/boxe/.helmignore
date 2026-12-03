@@ -1,0 +1,4 @@
+# Go source of the package that embeds the CRDs for boxectl, and the chart's
+# helm-unittest suites: not part of the packaged chart.
+crds/*.go
+tests/

@@ -28,7 +28,7 @@ func TestIngressPolicyCRDSchema(t *testing.T) {
 		t.Skip("starts a kube-apiserver")
 	}
 	env := &envtest.Environment{
-		CRDDirectoryPaths:     []string{"../../deploy/crd"},
+		CRDDirectoryPaths:     []string{"../../deploy/charts/boxe/crds"},
 		ErrorIfCRDPathMissing: true,
 	}
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {

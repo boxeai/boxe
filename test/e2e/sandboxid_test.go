@@ -2,8 +2,7 @@
 
 // P1.5 end-to-end: the identity service on the kind cluster.
 //
-// It needs boxe-podcert and boxe-identity deployed (images loaded; kubectl
-// apply -f deploy/boxe/boxe-podcert.yaml -f deploy/boxe/boxe-identity.yaml).
+// It needs boxe-podcert and boxe-identity deployed (make deploy).
 // It builds the test client (test/e2e/sandboxid/mint) and runs it:
 //
 //   - as boxe-node on boxe-worker (service account boxe-node in boxe-system,

@@ -88,7 +88,7 @@ The full list, with every label value, is in [Decision events](../reference/deci
 
 ## Alerts
 
-boxe ships alert rules for the Ingress Gateway's minting limits and `boxe-node`'s view of the API: [`deploy/monitoring/prometheus-rules.yaml`](../../deploy/monitoring/prometheus-rules.yaml), a Prometheus Operator `PrometheusRule`. It is not part of `kubectl apply -k deploy/`, because its CRD exists only where the Operator is installed. Apply it yourself, or copy its `spec.groups` into a Prometheus rule file. The rules expect the ports above to be scraped with a `pod` label.
+boxe ships alert rules for the Ingress Gateway's minting limits and `boxe-node`'s view of the API: [`deploy/monitoring/prometheus-rules.yaml`](../../deploy/monitoring/prometheus-rules.yaml), a Prometheus Operator `PrometheusRule`. It is not part of the `boxe` chart, because its CRD exists only where the Operator is installed. Apply it yourself, or copy its `spec.groups` into a Prometheus rule file. The rules expect the ports above to be scraped with a `pod` label.
 
 | Alert | Fires when | Severity | Runbook |
 |---|---|---|---|
@@ -140,7 +140,7 @@ Callers of hostnames already in use are not affected. Nothing needs restarting a
 
 #### Raising the limits
 
-Change `--new-name-rate` and `--max-leaves` together, on the `certs` container in `deploy/boxe/boxe-ingress.yaml` (in your overlay), then `kubectl -n boxe-system rollout restart deploy/boxe-ingress`. The restart drops every leaf, so each hostname is minted again on its next handshake.
+Change `--new-name-rate` and `--max-leaves` together, on the `certs` container in `deploy/charts/boxe/templates/boxe-ingress.yaml` (the chart has no value for them), upgrade the `boxe` release, then `kubectl -n boxe-system rollout restart deploy/boxe-ingress`. The restart drops every leaf, so each hostname is minted again on its next handshake.
 
 1. **Size the cap from the rate.** Keep `--new-name-burst + --new-name-rate × 900 < --max-leaves`. For example `--new-name-rate=4` needs a cap above 3664; use 4096.
 2. **Raise the memory limit with the cap.** Budget at least 64 MiB plus 100 KiB per leaf for the `certs` container: 256Mi covers the default 1024; 4096 needs about 512Mi. Watch the `envoy` container's memory after the raise too.
@@ -198,11 +198,11 @@ Every key lives in a Secret in `boxe-system`, created once by an init Job that n
 
 Each CA's root is valid for 5 years by default.
 
-An init Job's pod template is immutable, so "re-run the Job" below means: delete it and apply the components again.
+Each init Job is named by a hash of its spec and removed 5 minutes after it finishes. "Re-run the Job" below means: delete it if it is still there, and upgrade the release with the values it has, which creates it again:
 
 ```shell
-kubectl -n boxe-system delete job <job> --wait=true
-kubectl apply -k deploy/      # or your overlay
+kubectl -n boxe-system delete job -l app.kubernetes.io/name=<job> --wait=true
+helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values
 ```
 
 ### Sandbox Token signing keys
@@ -227,8 +227,8 @@ Tokens signed by the old key keep verifying until `retire`. For a **compromised 
 
 ```shell
 kubectl -n boxe-system delete secret boxe-ingress-serving-ca
-kubectl -n boxe-system delete job boxe-ingress-init --wait=true
-kubectl apply -k deploy/
+kubectl -n boxe-system delete job -l app.kubernetes.io/name=boxe-ingress-init --wait=true
+helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values
 kubectl -n boxe-system rollout restart deploy/boxe-ingress
 ```
 
@@ -238,8 +238,8 @@ The Job republishes ClusterTrustBundle `boxe.dev:ingress-serving:primary` with t
 
 ```shell
 kubectl -n boxe-system delete secret boxe-ingress-session-key
-kubectl -n boxe-system delete job boxe-ingress-init --wait=true
-kubectl apply -k deploy/
+kubectl -n boxe-system delete job -l app.kubernetes.io/name=boxe-ingress-init --wait=true
+helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values
 kubectl -n boxe-system rollout restart deploy/boxe-ingress
 ```
 
@@ -249,13 +249,12 @@ kubectl -n boxe-system rollout restart deploy/boxe-ingress
 
 ## Upgrades and the CRD skew guard
 
-An upgrade is the install's three steps from the new release:
+An upgrade is the new release's CRDs, then its chart with the same values. Helm never upgrades a chart's `crds/`, so apply them first (Flux with `upgrade.crds: CreateReplace` and Argo CD do it for you):
 
 ```shell
-kubectl apply -f deploy/boxe/namespace.yaml          # no change unless the settings changed
-kubectl apply --server-side -f deploy/crd/
+kubectl apply --server-side -f deploy/charts/boxe/crds/
 kubectl wait --for=condition=Established crd --all --timeout=60s
-kubectl apply -k deploy/                             # or your overlay
+helm -n boxe-system upgrade boxe deploy/charts/boxe -f my-values.yaml
 ```
 
 **CRDs first, then components.** Here is why.
@@ -271,20 +270,20 @@ So new components on old CRDs deny everything until the CRDs are updated: fail c
 
 Because the policy CRDs keep unknown fields, `kubectl apply` does not refuse a misspelled field. boxe marks such a policy Invalid instead: its `Accepted` condition names the field, the policy allows nothing and keeps denying its hosts, and the DNS relay answers none of them. Run `boxectl lint` before applying.
 
-**To roll back, roll back the components and keep the newer CRDs.** An older `boxe-egress` accepts a higher revision and checks only the sentinel fields it knows. A policy that uses a field the older gateway does not know is Invalid and denies its hosts.
+**To roll back, roll back the components and keep the newer CRDs**: `helm -n boxe-system rollback boxe`, which leaves the CRDs alone. Do not apply the older release's `crds/`, and do not let Flux or Argo CD sync an older chart's CRDs. An older `boxe-egress` accepts a higher revision and checks only the sentinel fields it knows. A policy that uses a field the older gateway does not know is Invalid and denies its hosts.
 
 Also when upgrading:
 
-- **Init Jobs.** A changed Job template cannot be applied over the old Job. Delete the four first: `kubectl -n boxe-system delete job boxe-podcert-init boxe-identity-init boxe-egress-init boxe-ingress-init`. They never overwrite an existing CA or key.
+- **Init Jobs.** Each is named by a hash of its spec, so an upgrade that changes one replaces it and it runs again. They never overwrite an existing CA or key.
 - **Restarts.** Most configuration is read at start. `kubectl -n boxe-system rollout restart` the Deployments and DaemonSet whose images or configuration changed, and wait for `rollout status`. `boxe-egress` keeps open tunnels across a policy change, not across a restart.
-- **Install settings.** `boxe-install` is immutable. To change it, replace it in one step, so the `boxe-sandbox-pod` policy is never without it:
+- **Install settings.** `boxe-install` is immutable, and the `boxe` chart refuses an upgrade whose `settings` differ from it, naming the keys, before it applies anything. To change a setting, delete the ConfigMap and upgrade at once with the new values, so the `boxe-sandbox-pod` policy is without it only for that moment:
 
   ```shell
-  kubectl create --dry-run=client -o yaml -f deploy/boxe/namespace.yaml -l app.kubernetes.io/part-of=boxe \
-    | kubectl replace --force -f -
+  kubectl -n boxe-system delete configmap boxe-install && \
+    helm -n boxe-system upgrade boxe deploy/charts/boxe -f my-values.yaml
   ```
 
-  The selector picks the ConfigMap out of the file, so the namespace is not replaced. Then restart every component. A kubelet keeps an immutable ConfigMap cached while any pod on its node references it, so a restarted pod can get the old copy (`couldn't find key ...`): restart the kubelets, which drops the cache and leaves running pods alone. A new trust domain also needs new CAs.
+  Then restart every component. A kubelet keeps an immutable ConfigMap cached while any pod on its node references it, so a restarted pod can get the old copy (`couldn't find key ...`): restart the kubelets, which drops the cache and leaves running pods alone. A new trust domain also needs new CAs.
 - **agent-sandbox upgrades** must keep copying a claim's creator stamp and a template's labels onto the pod. Re-run `TestCreatorStamp` (see the [developer guide](../dev/README.md)) after one.
 - **Running Sandboxes** keep their trust bundle and certificates. They do not need recreating for an upgrade unless the MITM root changed.
 
