@@ -7,8 +7,8 @@
 // test/e2e/ipstatus/objects.yaml; namespace boxe-e2e-ipstatus, deleted
 // afterwards (BOXE_E2E_KEEP=1 keeps it).
 //
-// It needs this build's boxe-controller image and deploy/boxe/namespace.yaml,
-// deploy/boxe/ingress-schema-sentinel.yaml and deploy/boxe/boxe-controller.yaml
+// It needs this build's boxe-controller image and deploy/charts/boxe/templates/settings.yaml,
+// deploy/charts/boxe/templates/ingress-schema-sentinel.yaml and deploy/charts/boxe/templates/boxe-controller.yaml
 // applied. It shows:
 //
 //   - a valid IngressPolicy gets Accepted=True with observedGeneration, a
@@ -147,12 +147,12 @@ func TestIngressPolicyStatus(t *testing.T) {
 		{"-n", "boxe-system", "get", "ingresspolicy", "boxe-schema-sentinel"},
 	} {
 		if out, err := ipsRun("", "kubectl", append([]string{"--context", ipsCtx}, pre...)...); err != nil {
-			t.Fatalf("this build's deploy/boxe is not applied (%s): %s", strings.Join(pre, " "), out)
+			t.Fatalf("this build's chart is not installed (make deploy) (%s): %s", strings.Join(pre, " "), out)
 		}
 	}
 	if out, _ := ipsRun("", "kubectl", "--context", ipsCtx, "auth", "can-i", "patch", "ingresspolicies.boxe.samueltorres.github.io", "--subresource=status",
 		"--as=system:serviceaccount:boxe-system:boxe-controller", "-n", ipsNS); strings.TrimSpace(out) != "yes" {
-		t.Fatalf("boxe-controller may not write IngressPolicy status: deploy/boxe/boxe-controller.yaml of this build is not applied (%s)", out)
+		t.Fatalf("boxe-controller may not write IngressPolicy status: this build's chart is not installed (make deploy) (%s)", out)
 	}
 	settings := map[string]string{}
 	if err := json.Unmarshal([]byte(ipsKubectl(t, "-n", "boxe-system", "get", "configmap", "boxe-install", "-o", "jsonpath={.data}")), &settings); err != nil {

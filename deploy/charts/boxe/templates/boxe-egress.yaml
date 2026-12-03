@@ -126,28 +126,35 @@ metadata: {name: boxe-egress-init, namespace: boxe-system}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-egress-init}
 subjects: [{kind: ServiceAccount, name: boxe-egress-init, namespace: boxe-system}]
 ---
+{{- define "boxe.job.boxe-egress-init" -}}
+backoffLimit: 10
+# Removed after it finishes. The next install or upgrade runs
+# it again, harmlessly: it never overwrites what it created. The name ends
+# in a hash of this spec, because a Job's template cannot change in place.
+ttlSecondsAfterFinished: 300
+template:
+  metadata: {labels: {app.kubernetes.io/name: boxe-egress-init}}
+  spec:
+    serviceAccountName: boxe-egress-init
+    restartPolicy: OnFailure
+    {{- include "boxe.platformPlacement" . | nindent 4 }}
+    securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+    containers:
+    - name: init
+      image: {{ include "boxe.image" (list . "boxe-certminter") }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      args: [init, --namespace=boxe-system, --ca-secret=boxe-egress-mitm-ca]
+      resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+{{- end }}
 apiVersion: batch/v1
 kind: Job
-metadata: {name: boxe-egress-init, namespace: boxe-system}
+metadata:
+  name: boxe-egress-init-{{ include "boxe.job.boxe-egress-init" . | sha256sum | trunc 8 }}
+  namespace: boxe-system
+  labels: {app.kubernetes.io/name: boxe-egress-init}
 spec:
-  backoffLimit: 10
-  # Removed after it finishes so a later apply runs it again, harmlessly.
-  ttlSecondsAfterFinished: 300
-  template:
-    metadata: {labels: {app.kubernetes.io/name: boxe-egress-init}}
-    spec:
-      serviceAccountName: boxe-egress-init
-      restartPolicy: OnFailure
-      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
-      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
-      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
-      containers:
-      - name: init
-        image: localhost:5001/boxe/boxe-certminter:dev
-        imagePullPolicy: IfNotPresent
-        args: [init, --namespace=boxe-system, --ca-secret=boxe-egress-mitm-ca]
-        resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
-        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+  {{- include "boxe.job.boxe-egress-init" . | nindent 2 }}
 ---
 # The address in docs/dev/contracts/README.md: boxe-egress.boxe-system.svc:8443.
 apiVersion: v1
@@ -169,14 +176,13 @@ spec:
     metadata: {labels: {app.kubernetes.io/name: boxe-egress, boxe.dev/credential-client: "true"}}
     spec:
       serviceAccountName: boxe-egress
-      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
-      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+      {{- include "boxe.platformPlacement" . | nindent 6 }}
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       initContainers:
       # Public roots plus the configured extra bundle, for re-origination.
       - name: upstream-ca
-        image: envoyproxy/envoy:v1.39.5@sha256:8fc594a5d85eb76dca24155cfb9208882406873932b20cf33649a0a611194c43
-        imagePullPolicy: IfNotPresent
+        image: {{ .Values.envoy.image }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
         command: [sh, -c]
         args:
         - |
@@ -194,8 +200,8 @@ spec:
         - {name: upstream-extra, mountPath: /var/run/boxe-egress/upstream-extra, readOnly: true}
       containers:
       - name: envoy
-        image: envoyproxy/envoy:v1.39.5@sha256:8fc594a5d85eb76dca24155cfb9208882406873932b20cf33649a0a611194c43
-        imagePullPolicy: IfNotPresent
+        image: {{ .Values.envoy.image }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
         command: [envoy]
         # File access logs (the connection log) are flushed every 100 ms.
         args: [-c, /etc/envoy/envoy.yaml, --service-node, $(POD_NAME), --service-cluster, boxe-egress, --log-level, warn,
@@ -218,8 +224,8 @@ spec:
         - {name: connlog, mountPath: /var/run/boxe-egress/connlog}
         - {name: tmp, mountPath: /tmp}
       - name: extproc
-        image: localhost:5001/boxe/boxe-extproc:dev
-        imagePullPolicy: IfNotPresent
+        image: {{ include "boxe.image" (list . "boxe-extproc") }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
         args: [run, --namespace=boxe-system, --trust-domain=$(BOXE_TRUST_DOMAIN), --listen=127.0.0.1:9001, --health-listen=:8081,
                --metrics-listen=:9091, --connection-log=/var/run/boxe-egress/connlog/connections.log,
                --sigv4-body-limit=1048576,
@@ -249,8 +255,8 @@ spec:
         - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
         - {name: connlog, mountPath: /var/run/boxe-egress/connlog}
       - name: certminter
-        image: localhost:5001/boxe/boxe-certminter:dev
-        imagePullPolicy: IfNotPresent
+        image: {{ include "boxe.image" (list . "boxe-certminter") }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
         args: [run, --namespace=boxe-system, --trust-domain=$(BOXE_TRUST_DOMAIN), --listen=127.0.0.1:9002, --health-listen=:8082]
         env:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
@@ -636,7 +642,7 @@ data:
                 default_validation_context:
                   match_typed_subject_alt_names:
                   - san_type: URI
-                    matcher: {exact: "spiffe://boxe.local/ns/boxe-system/sa/boxe-egress"}
+                    matcher: {exact: "spiffe://{{ .Values.settings.trustDomain }}/ns/boxe-system/sa/boxe-egress"}
                 validation_context_sds_secret_config:
                   name: component_bundle
                   sds_config: {resource_api_version: V3, path_config_source: {path: /etc/envoy/component-bundle.yaml}}

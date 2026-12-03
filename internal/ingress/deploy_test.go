@@ -11,7 +11,7 @@ import (
 // envoyConfig is boxe-ingress's Envoy bootstrap from the manifest.
 func envoyConfig(t *testing.T) map[string]any {
 	t.Helper()
-	b, err := os.ReadFile("../../deploy/boxe/boxe-ingress.yaml")
+	b, err := os.ReadFile("../../bin/chart/boxe/templates/boxe-ingress.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

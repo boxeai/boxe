@@ -14,7 +14,7 @@ import (
 // TestSystemNamespacesMatchThePolicy: the policy's namespaceSelector leaves
 // out exactly SystemNamespaces, by name, and nothing else (Q212).
 func TestSystemNamespacesMatchThePolicy(t *testing.T) {
-	objs, err := decodeFile(repo + "deploy/boxe/boxe-sandbox-pod.yaml")
+	objs, err := decodeManifest("boxe-sandbox-pod.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,7 @@
 // End-to-end check for component identity (P1.4) on the kind cluster.
 //
 // It needs boxe-podcert deployed (make images; kubectl apply -f
-// deploy/boxe/boxe-podcert.yaml). It builds the test peer image, runs three
+// deploy/charts/boxe/templates/boxe-podcert.yaml). It builds the test peer image, runs three
 // peers in namespace boxe-p14-test on boxe-control-plane (ordinary pods on sandbox nodes have no network), and checks from their logs
 // that A and B authenticate each other by SPIFFE ID and that C, under another
 // service account, is refused both as a client and as a server.

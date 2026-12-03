@@ -17,7 +17,7 @@ import (
 // and on claims no update or patch (it never adopts). The manifest binds
 // it to that ClusterRole only.
 func TestBoxeControllerCannotImpersonate(t *testing.T) {
-	b, err := os.ReadFile("../../deploy/boxe/boxe-controller.yaml")
+	b, err := os.ReadFile("../../bin/chart/boxe/templates/boxe-controller.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

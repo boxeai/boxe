@@ -76,14 +76,13 @@ spec:
     metadata: {labels: {app.kubernetes.io/name: boxe-credprovider-k8s}}
     spec:
       serviceAccountName: boxe-credprovider-k8s
-      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
-      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+      {{- include "boxe.platformPlacement" . | nindent 6 }}
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: server
-        image: localhost:5001/boxe/boxe-credprovider-k8s:dev
-        imagePullPolicy: IfNotPresent
-        # The install settings (deploy/boxe/namespace.yaml, P5.6).
+        image: {{ include "boxe.image" (list . "boxe-credprovider-k8s") }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        # The install settings (deploy/charts/boxe/templates/settings.yaml, P5.6).
         env:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         args:

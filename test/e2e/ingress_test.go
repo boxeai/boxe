@@ -251,10 +251,10 @@ func igMetric(t *testing.T, e *env, pod string, port int, name string) float64 {
 	return sum
 }
 
-// igDoc returns one document of deploy/boxe/boxe-ingress.yaml by kind.
+// igDoc returns one document of the installed boxe-ingress.yaml template by kind.
 func igDoc(t *testing.T, kind string) []byte {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(root, "deploy", "boxe", "boxe-ingress.yaml"))
+	b, err := os.ReadFile(installManifest("boxe-ingress.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

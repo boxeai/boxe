@@ -224,7 +224,7 @@ hack/image-push.sh %[1]s`, svImage))
 		svSetCorefile(t, corefile)
 		_, _ = dlTry("-n", dlInstallNS, "delete", "pod", svGateway, "--ignore-not-found", "--wait=false")
 		_, _ = dlTry("-n", dlInstallNS, "delete", "configmap", "sv-sim-ca", "--ignore-not-found")
-		_, _ = dlTry("replace", "-f", "deploy/boxe/boxe-credprovider-aws.yaml")
+		_, _ = dlTry("replace", "-f", installManifest("boxe-credprovider-aws.yaml"))
 		_, _ = dlTry("-n", dlInstallNS, "delete", "configmap", "boxe-egress-upstream-ca", "--ignore-not-found")
 		_, _ = dlTry("-n", dlInstallNS, "rollout", "restart", "deploy/boxe-egress")
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
@@ -292,7 +292,7 @@ us-east-1.amazonaws.com:53 {
 
 	// The gateway trusts the simulator's CA; the aws provider calls its STS.
 	dlKubectl(t, "-n", dlInstallNS, "rollout", "restart", "deploy/boxe-egress")
-	dlKubectl(t, "apply", "-f", "deploy/boxe/boxe-credprovider-aws.yaml")
+	dlKubectl(t, "apply", "-f", installManifest("boxe-credprovider-aws.yaml"))
 	dlKubectl(t, "-n", dlInstallNS, "patch", "deploy/boxe-credprovider-aws", "--type=json", "-p", `[
  {"op":"test","path":"/spec/template/spec/containers/0/args/6","value":"--sts-endpoint=https://sts.amazonaws.com"},
  {"op":"replace","path":"/spec/template/spec/containers/0/args/6","value":"--sts-endpoint=`+svEndpoint+`"},

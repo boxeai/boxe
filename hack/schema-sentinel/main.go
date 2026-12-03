@@ -1,7 +1,7 @@
 // Command schema-sentinel writes the install manifests of the schema
-// sentinels: the EgressPolicy one (deploy/boxe/schema-sentinel.yaml, D80)
+// sentinels: the EgressPolicy one (deploy/charts/boxe/templates/schema-sentinel.yaml, D80)
 // from v1alpha1.SchemaSentinel, and the IngressPolicy one
-// (deploy/boxe/ingress-schema-sentinel.yaml, P5.6) from
+// (deploy/charts/boxe/templates/ingress-schema-sentinel.yaml, P5.6) from
 // v1alpha1.IngressSchemaSentinel. `make generate` runs it;
 // TestSentinelManifest and TestIngressSentinelManifest hold the files to the
 // Go definitions.

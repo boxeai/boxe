@@ -47,7 +47,7 @@ const SchemaRevisionAnnotation = "boxe.samueltorres.github.io/schema-revision"
 //	   an API server holding this CRD, or a later one stripped of fields
 //	   but not of its markers, never prunes a field on read or on write.
 //	   No field is added. The ValidatingAdmissionPolicy boxe-crd-revision
-//	   (deploy/boxe/boxe-crd-guard.yaml) refuses lowering this annotation,
+//	   (deploy/charts/boxe/templates/boxe-crd-guard.yaml) refuses lowering this annotation,
 //	   so an older, pruning CRD is not applied over this one by accident
 const SchemaRevision = NonPruningSchemaRevision
 

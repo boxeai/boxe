@@ -1,0 +1,19 @@
+suite: boxe-node
+# boxe-node runs only on sandbox nodes, whatever the platform values say.
+templates: [templates/boxe-node.yaml]
+release: {namespace: boxe-system}
+set: {platform.nodeSelector: {pool: platform}}
+tests:
+- it: keeps boxe-node on sandbox nodes
+  documentSelector: {path: kind, value: DaemonSet}
+  asserts:
+  - equal:
+      path: spec.template.spec.nodeSelector
+      value: {boxe.dev/sandbox-node: "true"}
+- it: exempts the namespaces set on sandbox nodes
+  documentSelector: {path: kind, value: DaemonSet}
+  set: {node.exemptNamespaces: [kube-system, kata-system]}
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].args
+      content: -exempt-namespaces=kube-system,kata-system

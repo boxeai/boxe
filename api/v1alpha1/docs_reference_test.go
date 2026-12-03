@@ -14,11 +14,11 @@ import (
 var docsReferencePages = []struct {
 	crd, page string
 }{
-	{"../../deploy/crd/boxe.samueltorres.github.io_egresspolicies.yaml", "../../docs/reference/egresspolicy.md"},
-	{"../../deploy/crd/boxe.samueltorres.github.io_ingresspolicies.yaml", "../../docs/reference/ingresspolicy.md"},
-	{"../../deploy/crd/boxe.samueltorres.github.io_sandboxes.yaml", "../../docs/reference/sandbox.md"},
-	{"../../deploy/crd/boxe.samueltorres.github.io_sandboxclasses.yaml", "../../docs/reference/sandboxclass.md"},
-	{"../../deploy/crd/boxe.samueltorres.github.io_sandboxpools.yaml", "../../docs/reference/sandboxpool.md"},
+	{"../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_egresspolicies.yaml", "../../docs/reference/egresspolicy.md"},
+	{"../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_ingresspolicies.yaml", "../../docs/reference/ingresspolicy.md"},
+	{"../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_sandboxes.yaml", "../../docs/reference/sandbox.md"},
+	{"../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_sandboxclasses.yaml", "../../docs/reference/sandboxclass.md"},
+	{"../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_sandboxpools.yaml", "../../docs/reference/sandboxpool.md"},
 }
 
 // TestDocsReference holds every API reference page to its CRD: each field

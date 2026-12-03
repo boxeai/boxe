@@ -1,0 +1,71 @@
+suite: OIDC for people at the Ingress Gateway
+# People stay off by default; an issuer turns them on with every flag and
+# mount, and the username prefix must be stated, even when empty.
+templates: [templates/boxe-ingress.yaml]
+release: {namespace: boxe-system}
+tests:
+- it: leaves people off by default
+  documentSelector: &dep {path: kind, value: Deployment}
+  asserts:
+  - notMatchRegex: {path: 'spec.template.spec.containers[?(@.name == "extproc")].args[*]', pattern: '^--(oidc-|login-host|session-ttl)'}
+  - notMatchRegex: {path: 'spec.template.spec.containers[?(@.name == "certs")].args[*]', pattern: '^--login-host'}
+  - notMatchRegex: {path: 'spec.template.spec.volumes[*].name', pattern: '^oidc-'}
+- it: refuses an issuer without an explicit username prefix
+  set: &base
+    ingress.oidc.issuer: https://idp.example.com
+    ingress.oidc.clientID: boxe
+    ingress.oidc.clientSecret: {name: oidc-client, key: secret}
+    ingress.oidc.usernameClaim: email
+  asserts:
+  - failedTemplate: {errorPattern: 'ingress\.oidc\.usernamePrefix is required with ingress\.oidc\.issuer'}
+- it: refuses an issuer without a client ID
+  set: {ingress.oidc.issuer: https://idp.example.com, ingress.oidc.clientSecret: {name: s}, ingress.oidc.usernameClaim: email, ingress.oidc.usernamePrefix: ""}
+  asserts:
+  - failedTemplate: {errorMessage: ingress.oidc.clientID is required with ingress.oidc.issuer}
+- it: refuses an issuer without a client secret
+  set: {ingress.oidc.issuer: https://idp.example.com, ingress.oidc.clientID: boxe, ingress.oidc.usernameClaim: email, ingress.oidc.usernamePrefix: ""}
+  asserts:
+  - failedTemplate: {errorMessage: ingress.oidc.clientSecret.name is required with ingress.oidc.issuer}
+- it: refuses an issuer without a username claim
+  set: {ingress.oidc.issuer: https://idp.example.com, ingress.oidc.clientID: boxe, ingress.oidc.clientSecret: {name: s}, ingress.oidc.usernamePrefix: ""}
+  asserts:
+  - failedTemplate: {errorPattern: 'ingress\.oidc\.usernameClaim is required'}
+- it: passes every OIDC value to the extproc sidecar
+  documentSelector: *dep
+  set:
+    <<: *base
+    ingress.oidc.usernamePrefix: ""
+    ingress.oidc.groupsClaim: groups
+    ingress.oidc.ca: {configMap: oidc-ca, key: ca.pem}
+    ingress.oidc.audiences: [boxe, boxe-cli]
+    ingress.oidc.scopes: [openid, email]
+    ingress.oidc.emailsVerified: true
+    ingress.oidc.sessionTTL: 1h
+    ingress.oidc.loginHost: login.sandboxes.internal
+  asserts:
+  - lengthEqual: {path: 'spec.template.spec.containers[?(@.name == "extproc")].args', count: 23}
+  - contains: {path: 'spec.template.spec.containers[?(@.name == "extproc")].args', content: "--oidc-issuer=https://idp.example.com"}
+  - contains: {path: 'spec.template.spec.containers[?(@.name == "extproc")].args', content: "--oidc-client-id=boxe"}
+  - contains: {path: 'spec.template.spec.containers[?(@.name == "extproc")].args', content: "--oidc-client-secret-file=/var/run/boxe-ingress/oidc-client/secret"}
+  - contains: {path: 'spec.template.spec.containers[?(@.name == "extproc")].args', content: "--oidc-username-claim=email"}
+  - contains: {path: 'spec.template.spec.containers[?(@.name == "extproc")].args', content: "--oidc-username-prefix="}
+  - contains: {path: 'spec.template.spec.containers[?(@.name == "extproc")].args', content: "--oidc-groups-claim=groups"}
+  - contains: {path: 'spec.template.spec.containers[?(@.name == "extproc")].args', content: "--oidc-ca=/var/run/boxe-ingress/oidc-ca/ca.pem"}
+  - contains: {path: 'spec.template.spec.containers[?(@.name == "extproc")].args', content: "--oidc-audiences=boxe,boxe-cli"}
+  - contains: {path: 'spec.template.spec.containers[?(@.name == "extproc")].args', content: "--oidc-scopes=openid,email"}
+  - contains: {path: 'spec.template.spec.containers[?(@.name == "extproc")].args', content: "--oidc-emails-verified"}
+  - contains: {path: 'spec.template.spec.containers[?(@.name == "extproc")].args', content: "--session-ttl=1h"}
+  - contains: {path: 'spec.template.spec.containers[?(@.name == "extproc")].args', content: "--login-host=login.sandboxes.internal"}
+  - contains: {path: 'spec.template.spec.containers[?(@.name == "certs")].args', content: --login-host=login.sandboxes.internal}
+  - contains: {path: 'spec.template.spec.containers[?(@.name == "extproc")].volumeMounts', content: {name: oidc-client, mountPath: /var/run/boxe-ingress/oidc-client, readOnly: true}}
+  - contains: {path: 'spec.template.spec.containers[?(@.name == "extproc")].volumeMounts', content: {name: oidc-ca, mountPath: /var/run/boxe-ingress/oidc-ca, readOnly: true}}
+  - notMatchRegex: {path: 'spec.template.spec.containers[?(@.name != "extproc")].volumeMounts[*].name', pattern: '^oidc-'}
+  - contains: {path: spec.template.spec.volumes, content: {name: oidc-client, secret: {secretName: oidc-client, items: [{key: secret, path: secret}]}}}
+  - contains: {path: spec.template.spec.volumes, content: {name: oidc-ca, configMap: {name: oidc-ca, items: [{key: ca.pem, path: ca.pem}]}}}
+- it: keeps a username prefix that ends in a colon a string
+  documentSelector: *dep
+  set:
+    <<: *base
+    ingress.oidc.usernamePrefix: "oidc:"
+  asserts:
+  - contains: {path: 'spec.template.spec.containers[?(@.name == "extproc")].args', content: "--oidc-username-prefix=oidc:"}

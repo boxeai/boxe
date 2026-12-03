@@ -21,7 +21,7 @@ import (
 // (test/e2e/credprovider_test.go) checks the same against the live cluster
 // with `kubectl auth can-i`.
 func TestOnlyTheProviderReadsTeamSecrets(t *testing.T) {
-	files, err := filepath.Glob("../../deploy/boxe/*.yaml")
+	files, err := filepath.Glob(filepath.Join("../../bin/chart/boxe/templates", "*.yaml"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no manifests: %v", err)
 	}
@@ -133,7 +133,7 @@ func readsSecrets(r rbacv1.PolicyRule) bool {
 // write ConfigMaps at all, so only cluster admins change who reads which
 // Secrets.
 func TestNamespacePolicyWritableByNoOne(t *testing.T) {
-	files, err := filepath.Glob("../../deploy/boxe/*.yaml")
+	files, err := filepath.Glob(filepath.Join("../../bin/chart/boxe/templates", "*.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

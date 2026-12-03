@@ -4,7 +4,7 @@
 // D90) and the image of class-made Sandboxes' trust init container (P8.4),
 // in one
 // ConfigMap, boxe-system/boxe-install, that any authenticated user may read
-// (deploy/boxe/namespace.yaml).
+// (deploy/charts/boxe/templates/settings.yaml).
 //
 // It is the one source of truth. Every boxe component that takes one of
 // these values gets it from this ConfigMap, through an environment variable
@@ -16,7 +16,7 @@
 // component, as changing the trust domain needs anyway.
 //
 // boxectl reads it to name a Sandbox's SPIFFE ID and ingress hostnames.
-// The Sandbox pod admission policy (deploy/boxe/boxe-sandbox-pod.yaml) reads
+// The Sandbox pod admission policy (deploy/charts/boxe/templates/boxe-sandbox-pod.yaml) reads
 // it too, as its parameter object (paramRef), so the set it enforces is the
 // one boxe-node and boxe-identity check.
 package installsettings

@@ -41,7 +41,6 @@ import (
 	"math"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -343,7 +342,7 @@ kubectl --context %[1]s apply -f test/e2e/testdata/audit.yaml >/dev/null`, dlCtx
 	})
 
 	t.Run("schema-skew-reported", func(t *testing.T) {
-		crdFile := filepath.Join(dlRoot, "deploy", "crd", "boxe.samueltorres.github.io_egresspolicies.yaml")
+		crdFile := crdPath("boxe.samueltorres.github.io_egresspolicies.yaml")
 		restore := func() {
 			if out, err := dlTry("apply", "--server-side", "--force-conflicts", "--field-manager=boxe-e2e-audit", "-f", crdFile); err != nil {
 				t.Errorf("restoring the EgressPolicy CRD: %v\n%s", err, out)

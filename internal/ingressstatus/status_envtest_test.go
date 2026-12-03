@@ -39,7 +39,7 @@ func TestIngressStatusEnvtest(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a kube-apiserver")
 	}
-	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/crd"}, ErrorIfCRDPathMissing: true}
+	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/charts/boxe/crds"}, ErrorIfCRDPathMissing: true}
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		dir, err := envtest.SetupEnvtestDefaultBinaryAssetsDirectory()
 		if err != nil {
@@ -67,7 +67,7 @@ func TestIngressStatusEnvtest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	manifest, err := os.ReadFile("../../deploy/boxe/ingress-schema-sentinel.yaml")
+	manifest, err := os.ReadFile("../../deploy/charts/boxe/templates/ingress-schema-sentinel.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

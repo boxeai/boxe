@@ -14,7 +14,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/deploy/crd"
+	crd "github.com/samueltorres/boxe/deploy/charts/boxe/crds"
 )
 
 func classCRD(t *testing.T) *apiextensionsv1.CustomResourceDefinition {
@@ -132,7 +132,7 @@ func TestSandboxClassCRDSchema(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a kube-apiserver")
 	}
-	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/crd"}, ErrorIfCRDPathMissing: true}
+	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/charts/boxe/crds"}, ErrorIfCRDPathMissing: true}
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		dir, err := envtest.SetupEnvtestDefaultBinaryAssetsDirectory()
 		if err != nil {

@@ -41,7 +41,7 @@ func manifestObjects(t *testing.T, file string) []*unstructured.Unstructured {
 }
 
 // TestCRDRevisionGuard (D82 verification 5): with
-// deploy/boxe/boxe-crd-guard.yaml installed, an update of the EgressPolicy
+// deploy/charts/boxe/templates/boxe-crd-guard.yaml installed, an update of the EgressPolicy
 // CRD that lowers its schema revision, removes it or makes it unreadable is
 // refused, an older, pruning CRD manifest among them; an upgrade, a
 // same-revision re-apply and a fresh install pass.
@@ -49,7 +49,7 @@ func TestCRDRevisionGuard(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a kube-apiserver")
 	}
-	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/crd"}, ErrorIfCRDPathMissing: true}
+	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/charts/boxe/crds"}, ErrorIfCRDPathMissing: true}
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		dir, err := envtest.SetupEnvtestDefaultBinaryAssetsDirectory()
 		if err != nil {
@@ -68,7 +68,7 @@ func TestCRDRevisionGuard(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	crdFile := "../../deploy/crd/boxe.samueltorres.github.io_egresspolicies.yaml"
+	crdFile := "../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_egresspolicies.yaml"
 	current := func() *unstructured.Unstructured { return manifestObjects(t, crdFile)[0] }
 	// older is the CRD as it was at revision rev: no preserve markers, and,
 	// below revision 2, no routes.
@@ -150,7 +150,7 @@ func TestCRDRevisionGuard(t *testing.T) {
 	if err := apply(older(6)); err != nil {
 		t.Fatal(err)
 	}
-	for _, u := range manifestObjects(t, "../../deploy/boxe/boxe-crd-guard.yaml") {
+	for _, u := range manifestObjects(t, "../../deploy/charts/boxe/templates/boxe-crd-guard.yaml") {
 		if err := c.Create(ctx, u); err != nil {
 			t.Fatal(err)
 		}

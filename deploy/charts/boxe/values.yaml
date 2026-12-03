@@ -1,0 +1,96 @@
+# Values of the boxe chart. Install it into namespace boxe-system only. Its
+# CRDs are in crds/, which Helm installs but never upgrades: apply them
+# before each upgrade, or let Flux or Argo CD do it (docs/install.md).
+
+# The install settings, published as the immutable ConfigMap
+# boxe-system/boxe-install that every component reads. Decide them before
+# installing: an upgrade that changes one is refused, and changing one means
+# recreating the ConfigMap and restarting every component (for the trust
+# domain or ingress domain, new CAs as well). See
+# docs/reference/install-settings.md.
+settings:
+  # The SPIFFE trust domain of every component and Sandbox.
+  trustDomain: boxe.local
+  # A DNS domain you control. Sandbox ports are served at
+  # https://<port>-<sandbox>.<namespace>.<ingressDomain>/.
+  ingressDomain: sandboxes.internal
+  # The audience of the Sandbox Tokens the Egress Gateway attaches for
+  # boxe-ingress.
+  ingressAudience: boxe-ingress
+  # The Kata RuntimeClasses Sandbox pods may use.
+  sandboxRuntimeClasses: [kata-qemu]
+  # The image of the trust init container in every Sandbox pod: any image
+  # with sh, cat and cp. Empty: <image.registry>/sandbox-base:<image.tag>.
+  sandboxInitImage: ""
+  # The Credential Providers the Egress Gateway calls, as Agent Substrate's
+  # --credential-provider: an object or a list of them, with keys enabled,
+  # name (the host of the credential URIs it serves), address and
+  # serviceAccount (both defaulted for the two bundled providers).
+  # {enabled: false} turns credential injection off.
+  credentialProviders:
+  - {name: k8s.boxe.dev}
+  - {name: aws.boxe.dev}
+
+# The boxe component images: <registry>/<component>:<tag>. The default is the
+# local kind build that `make images` pushes to the test VM's registry; no
+# other cluster can pull it.
+image:
+  registry: localhost:5001/boxe
+  # Empty: the chart's appVersion.
+  tag: ""
+  # Always for a moving tag.
+  pullPolicy: IfNotPresent
+
+# Envoy, in both gateways. Pinned by digest.
+envoy:
+  image: envoyproxy/envoy:v1.39.5@sha256:8fc594a5d85eb76dca24155cfb9208882406873932b20cf33649a0a611194c43
+
+# Where the gateways, controllers and init Jobs run. They must not run on
+# sandbox nodes, whose taints they do not tolerate.
+platform:
+  nodeSelector: {}
+  tolerations:
+  - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+  affinity: {}
+
+# boxe-node, the DaemonSet on sandbox nodes (label boxe.dev/sandbox-node:
+# "true").
+node:
+  # Namespaces whose pods on sandbox nodes boxe-node leaves alone. Any other
+  # unregistered pod's traffic is dropped. Add the Kata installer's.
+  exemptNamespaces: [kube-system, local-path-storage]
+
+# boxe-ingress, the Ingress Gateway.
+ingress:
+  # People reaching Sandbox ports, off while issuer is empty. Use the OIDC
+  # issuer the API server trusts, with the same username claim and prefix,
+  # so that a person's ingress identity is their Kubernetes username
+  # (docs/install.md#oidc-for-people).
+  oidc:
+    issuer: ""
+    clientID: ""
+    # A Secret in boxe-system holding the client secret.
+    clientSecret: {name: "", key: client-secret}
+    # The issuer's CA, when not a public one: a ConfigMap in boxe-system.
+    ca: {configMap: "", key: ca.pem}
+    # Required with an issuer: the API server's claim and prefix ("" for
+    # none). The prefix is never defaulted.
+    usernameClaim: ""
+    usernamePrefix: null
+    groupsClaim: ""
+    # Audiences a CLI's bearer token may carry. Empty: the client ID.
+    audiences: []
+    # Scopes requested at login. Empty: openid, email, profile.
+    scopes: []
+    # For an issuer that never sends email_verified.
+    emailsVerified: false
+    # Lifetime of a session cookie. Empty: 30 minutes.
+    sessionTTL: ""
+    # The login host; register https://<it>/callback at the issuer. Empty:
+    # login.<ingressDomain>.
+    loginHost: ""
+
+# boxe-credprovider-aws, the AWS Credential Provider.
+credproviderAws:
+  # Where it exchanges Sandbox Tokens for role credentials.
+  stsEndpoint: https://sts.amazonaws.com

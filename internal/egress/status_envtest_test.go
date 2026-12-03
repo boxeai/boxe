@@ -51,7 +51,7 @@ func TestStatusWritesUnderSkew(t *testing.T) {
 					Type: "object", XPreserveUnknownFields: ptrTrue()}}}},
 		},
 	}
-	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/crd"}, ErrorIfCRDPathMissing: true,
+	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/charts/boxe/crds"}, ErrorIfCRDPathMissing: true,
 		CRDs: []*apiextensionsv1.CustomResourceDefinition{sandboxCRD}}
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		dir, err := envtest.SetupEnvtestDefaultBinaryAssetsDirectory()
@@ -80,7 +80,7 @@ func TestStatusWritesUnderSkew(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sentinelManifest, err := os.ReadFile("../../deploy/boxe/schema-sentinel.yaml")
+	sentinelManifest, err := os.ReadFile("../../deploy/charts/boxe/templates/schema-sentinel.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

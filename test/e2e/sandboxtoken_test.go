@@ -2,8 +2,7 @@
 
 // P3.1 end-to-end: MintSandboxToken and the issuer on the kind cluster.
 //
-// It needs boxe-podcert and boxe-identity deployed (images loaded; kubectl
-// apply -f deploy/boxe/boxe-identity.yaml). It builds the test client
+// It needs boxe-podcert and boxe-identity deployed (make deploy). It builds the test client
 // (test/e2e/sandboxtoken/client) and runs it on boxe-control-plane:
 //
 //   - as boxe-egress (an allowed minter), which gets tokens for a direct and

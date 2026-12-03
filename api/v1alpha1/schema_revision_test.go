@@ -96,7 +96,7 @@ var specFields = map[string]specField{
 
 func crdSpecFields(t *testing.T) (fields []string, annotation string) {
 	t.Helper()
-	b, err := os.ReadFile("../../deploy/crd/boxe.samueltorres.github.io_egresspolicies.yaml")
+	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_egresspolicies.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestSchemaRevision(t *testing.T) {
 // policyschema.Egress.Sentinel, v1alpha1.SchemaSentinel with its canaries
 // (make generate writes it).
 func TestSentinelManifest(t *testing.T) {
-	sentinelManifestMatches(t, "../../deploy/boxe/schema-sentinel.yaml", policyschema.Egress)
+	sentinelManifestMatches(t, "../../deploy/charts/boxe/templates/schema-sentinel.yaml", policyschema.Egress)
 }
 
 // sentinelManifestMatches holds an install manifest to s's sentinel, as

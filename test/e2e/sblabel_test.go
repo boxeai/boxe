@@ -70,7 +70,7 @@ func slDenied(t *testing.T, pod, origin string) {
 
 func TestSandboxLabel(t *testing.T) {
 	if out, err := crRun("", "--context", crCtx, "get", "validatingadmissionpolicy", "boxe-sandbox-label"); err != nil {
-		t.Fatalf("this build's deploy/boxe is not applied: %s", out)
+		t.Fatalf("this build's chart is not installed (make deploy): %s", out)
 	}
 	t.Cleanup(func() {
 		if os.Getenv("BOXE_E2E_KEEP") != "" {

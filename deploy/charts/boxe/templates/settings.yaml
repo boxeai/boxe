@@ -1,7 +1,3 @@
-apiVersion: v1
-kind: Namespace
-metadata: {name: boxe-system}
----
 # The install's published settings (P5.6, internal/installsettings): the one
 # source of truth for the trust domain, the ingress domain, the ingress
 # audience, the Sandbox RuntimeClasses (P5.10), the Credential Provider
@@ -17,9 +13,12 @@ metadata: {name: boxe-system}
 # boxe-node and boxe-identity read the same key and refuse to register or
 # certify one. kata-qemu on kind; Kata with Cloud Hypervisor on EKS.
 #
-# Immutable: to change a value, delete and recreate it, then restart every
-# boxe component (a new trust domain also means new CAs). Applied first, with
-# the namespace, so it exists before anything that reads it.
+# The values come from .Values.settings. Immutable: an upgrade that changes a
+# value is refused (boxe.settingsGuard); to change one, delete the ConfigMap,
+# upgrade, then restart every boxe component (a new trust domain also means
+# new CAs). Helm applies ConfigMaps before the workloads that read them.
+{{- include "boxe.checks" . }}
+{{- include "boxe.settingsGuard" . }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -28,23 +27,7 @@ metadata:
   labels: {app.kubernetes.io/part-of: boxe}
 immutable: true
 data:
-  trustDomain: boxe.local
-  ingressDomain: sandboxes.internal
-  ingressAudience: boxe-ingress
-  sandboxRuntimeClasses: kata-qemu
-  # The image of the trust init container boxe-controller renders into
-  # every Sandbox pod made from a SandboxClass (P8.4): it concatenates the
-  # projected trust bundles into /etc/boxe/trust as UID 1000. Any image with
-  # sh, cat and cp; boxe's own base image by default.
-  sandboxInitImage: localhost:5001/boxe/sandbox-base:dev
-  # The Credential Providers the Egress Gateway calls, as Agent Substrate's
-  # --credential-provider: a JSON object, or an array of them, with keys
-  # enabled, name (the host of the credential URIs it serves), address
-  # (defaulted for the two bundled providers) and serviceAccount (the
-  # provider's service account in boxe-system, which the gateway pins;
-  # defaulted for the two bundled providers). {"enabled":false} turns
-  # injection off. A URI naming no provider here is refused with 500.
-  credentialProviders: '[{"name":"k8s.boxe.dev"},{"name":"aws.boxe.dev"}]'
+  {{- include "boxe.settingsData" . | nindent 2 }}
 ---
 # Any authenticated user may read the published settings, and nothing else
 # in boxe-system: get on that one ConfigMap, by name.

@@ -24,10 +24,11 @@ import (
 	"github.com/samueltorres/boxe/internal/policy"
 )
 
-// manifestDocs is every YAML document of a manifest under deploy/boxe.
+// manifestDocs is every YAML document of one template of the install, as
+// make render renders it with the kind values.
 func manifestDocs(t *testing.T, name string) []map[string]any {
 	t.Helper()
-	b, err := os.ReadFile("../../deploy/boxe/" + name)
+	b, err := os.ReadFile("../../bin/chart/boxe/templates/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +189,7 @@ func TestEgressIngressCluster(t *testing.T) {
 		t.Errorf("ingress-serving-bundle.yaml: %q", sds)
 	}
 	// The bundle is the ingress serving signer's.
-	b, _ := os.ReadFile("../../deploy/boxe/boxe-egress.yaml")
+	b, _ := os.ReadFile("../../bin/chart/boxe/templates/boxe-egress.yaml")
 	if !strings.Contains(string(b), "signerName: boxe.dev/ingress-serving") {
 		t.Error("no ingress serving bundle projected")
 	}

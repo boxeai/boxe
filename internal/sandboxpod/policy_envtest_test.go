@@ -27,9 +27,9 @@ import (
 	"github.com/samueltorres/boxe/internal/sandboxrender"
 )
 
-// The policy's tests run deploy/boxe/boxe-sandbox-pod.yaml in a real
+// The policy's tests run deploy/charts/boxe/templates/boxe-sandbox-pod.yaml in a real
 // kube-apiserver (envtest, Kubernetes 1.37): its CEL, its parameter (the
-// boxe-install ConfigMap from deploy/boxe/namespace.yaml) and the API
+// boxe-install ConfigMap from deploy/charts/boxe/templates/settings.yaml) and the API
 // server's own admission chain (ServiceAccount, RuntimeClass) in front of
 // it. Pods are created with dry-run unless a test needs one to exist.
 
@@ -91,7 +91,7 @@ func startAPIServer() error {
 	}
 	ctx := context.Background()
 	apply := func(f string) error {
-		objs, err := decodeFile(repo + f)
+		objs, err := decodeManifest(f)
 		if err != nil {
 			return err
 		}
@@ -102,12 +102,10 @@ func startAPIServer() error {
 		}
 		return nil
 	}
-	if err := apply("deploy/boxe/namespace.yaml"); err != nil {
-		return err
-	}
-	// What the cluster would have: the team's namespace and default service
-	// account (no controller-manager here) and the RuntimeClasses the
-	// RuntimeClass admission plugin looks up.
+	// What the cluster would have: the team's namespace, boxe-system (helm
+	// install --create-namespace) and default service accounts (no
+	// controller-manager here) and the RuntimeClasses the RuntimeClass
+	// admission plugin looks up.
 	for _, ns := range append([]string{teamNS, "kube-public"}, SystemNamespaces...) {
 		if _, err := apiCS.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 			return err
@@ -115,6 +113,9 @@ func startAPIServer() error {
 		if _, err := apiCS.CoreV1().ServiceAccounts(ns).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "default"}}, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 			return err
 		}
+	}
+	if err := apply("settings.yaml"); err != nil {
+		return err
 	}
 	for _, rc := range []string{"kata-qemu", "kata-clh", "gvisor"} {
 		if _, err := apiCS.NodeV1().RuntimeClasses().Create(ctx, &nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: rc}, Handler: rc}, metav1.CreateOptions{}); err != nil {
@@ -126,7 +127,7 @@ func startAPIServer() error {
 	if _, err := apiCS.CoreV1().Pods(teamNS).Create(ctx, legacy, metav1.CreateOptions{}); err != nil {
 		return err
 	}
-	if err := apply("deploy/boxe/boxe-sandbox-pod.yaml"); err != nil {
+	if err := apply("boxe-sandbox-pod.yaml"); err != nil {
 		return err
 	}
 	// Policies take effect a moment after they are created.
@@ -152,7 +153,13 @@ func startAPIServer() error {
 	}
 }
 
-func decodeFile(path string) ([]client.Object, error) {
+// decodeManifest decodes one template of the install: settings.yaml as make
+// render renders it, the policy as written (it has no template syntax).
+func decodeManifest(name string) ([]client.Object, error) {
+	path := "../../deploy/charts/boxe/templates/" + name
+	if name == "settings.yaml" {
+		path = "../../bin/chart/boxe/templates/" + name
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err

@@ -190,17 +190,17 @@ spec:
       - {key: boxe.dev/not-enforcing, operator: Exists, effect: NoSchedule}
       containers:
       - name: boxe-node
-        image: localhost:5001/boxe/boxe-node:dev
-        imagePullPolicy: IfNotPresent
+        image: {{ include "boxe.image" (list . "boxe-node") }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
         args:
-        - -exempt-namespaces=kube-system,local-path-storage
+        - {{ printf "-exempt-namespaces=%s" (join "," .Values.node.exemptNamespaces) | quote }}
         # The install's ingress settings, equal to boxe-egress's (P4.6): the
         # DNS relay answers an ingress hostname only where a sandboxToken
         # rule covers it.
         - -ingress-domain=$(BOXE_INGRESS_DOMAIN)
         - -ingress-audience=$(BOXE_INGRESS_AUDIENCE)
         - -metrics-listen=:9465
-        # The install's trust domain (deploy/boxe/namespace.yaml, P5.6).
+        # The install's trust domain (deploy/charts/boxe/templates/settings.yaml, P5.6).
         - -trust-domain=$(BOXE_TRUST_DOMAIN)
         # P5.10: a Sandbox pod on any other RuntimeClass is not registered
         # (the standing drop applies) and gets no Tunnel or certificate.

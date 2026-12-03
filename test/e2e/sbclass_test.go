@@ -98,7 +98,7 @@ func TestSandboxClass(t *testing.T) {
 		{"get", "validatingadmissionpolicy", "boxe-class-label"},
 	} {
 		if out, err := crRun("", append([]string{"--context", crCtx}, pre...)...); err != nil {
-			t.Fatalf("this build's deploy/crd and deploy/boxe are not applied: %s", out)
+			t.Fatalf("this build's charts are not installed (make deploy): %s", out)
 		}
 	}
 	td := strings.TrimSpace(func() string {

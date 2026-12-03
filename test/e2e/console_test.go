@@ -9,7 +9,7 @@
 // that user the use of the class in the namespace (D113), as a Team's
 // would. Listing classes needs get and list on sandboxclasses, which the
 // shipped ClusterRole boxe-sandboxclass-reader gives every authenticated
-// user (deploy/boxe/boxe-sandbox-class.yaml).
+// user (deploy/charts/boxe/templates/boxe-sandbox-class.yaml).
 //
 // It shows the P7.1 "Done when" line that needs a cluster:
 //

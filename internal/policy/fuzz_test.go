@@ -15,7 +15,7 @@ import (
 const (
 	crdHostPattern = `^(\*|(\*\.)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*)$`
 	crdLastLabel   = `(^|[.])[0-9]+$`
-	crdFile        = "../../deploy/crd/boxe.samueltorres.github.io_egresspolicies.yaml"
+	crdFile        = "../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_egresspolicies.yaml"
 )
 
 var (

@@ -131,37 +131,44 @@ metadata: {name: boxe-ingress-init, namespace: boxe-system}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-ingress-init}
 subjects: [{kind: ServiceAccount, name: boxe-ingress-init, namespace: boxe-system}]
 ---
+{{- define "boxe.job.boxe-ingress-init" -}}
+backoffLimit: 10
+# Removed after it finishes. The next install or upgrade runs
+# it again, harmlessly: it never overwrites what it created. The name ends
+# in a hash of this spec, because a Job's template cannot change in place.
+ttlSecondsAfterFinished: 300
+template:
+  metadata: {labels: {app.kubernetes.io/name: boxe-ingress-init}}
+  spec:
+    serviceAccountName: boxe-ingress-init
+    restartPolicy: OnFailure
+    {{- include "boxe.platformPlacement" . | nindent 4 }}
+    securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+    containers:
+    - name: init
+      image: {{ include "boxe.image" (list . "boxe-ingress-extproc") }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      # The install settings (deploy/charts/boxe/templates/settings.yaml, P5.6).
+      env:
+      - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
+      # The root is name-constrained to the ingress domain (D60); an
+      # existing pool whose active CA is not is refused, never rewritten:
+      # rotate it (docs/dev/contracts/ingress-gateway.md).
+      # It also creates the People session key (P4.5), 32 random bytes,
+      # if absent; never overwritten (rotating it logs every Person out).
+      args: [init, --namespace=boxe-system, --ca-secret=boxe-ingress-serving-ca, --ingress-domain=$(BOXE_INGRESS_DOMAIN),
+             --session-key-secret=boxe-ingress-session-key]
+      resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+{{- end }}
 apiVersion: batch/v1
 kind: Job
-metadata: {name: boxe-ingress-init, namespace: boxe-system}
+metadata:
+  name: boxe-ingress-init-{{ include "boxe.job.boxe-ingress-init" . | sha256sum | trunc 8 }}
+  namespace: boxe-system
+  labels: {app.kubernetes.io/name: boxe-ingress-init}
 spec:
-  backoffLimit: 10
-  # Removed after it finishes so a later apply runs it again, harmlessly.
-  ttlSecondsAfterFinished: 300
-  template:
-    metadata: {labels: {app.kubernetes.io/name: boxe-ingress-init}}
-    spec:
-      serviceAccountName: boxe-ingress-init
-      restartPolicy: OnFailure
-      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
-      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
-      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
-      containers:
-      - name: init
-        image: localhost:5001/boxe/boxe-ingress-extproc:dev
-        imagePullPolicy: IfNotPresent
-        # The install settings (deploy/boxe/namespace.yaml, P5.6).
-        env:
-        - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
-        # The root is name-constrained to the ingress domain (D60); an
-        # existing pool whose active CA is not is refused, never rewritten:
-        # rotate it (docs/dev/contracts/ingress-gateway.md).
-        # It also creates the People session key (P4.5), 32 random bytes,
-        # if absent; never overwritten (rotating it logs every Person out).
-        args: [init, --namespace=boxe-system, --ca-secret=boxe-ingress-serving-ca, --ingress-domain=$(BOXE_INGRESS_DOMAIN),
-               --session-key-secret=boxe-ingress-session-key]
-        resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
-        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+  {{- include "boxe.job.boxe-ingress-init" . | nindent 2 }}
 ---
 # Callers reach https://<port>-<sandbox>.<namespace>.sandboxes.internal/ at
 # this Service (DNS for the ingress domain is the install's business).
@@ -182,13 +189,12 @@ spec:
     metadata: {labels: {app.kubernetes.io/name: boxe-ingress}}
     spec:
       serviceAccountName: boxe-ingress
-      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
-      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+      {{- include "boxe.platformPlacement" . | nindent 6 }}
       securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: envoy
-        image: envoyproxy/envoy:v1.39.5@sha256:8fc594a5d85eb76dca24155cfb9208882406873932b20cf33649a0a611194c43
-        imagePullPolicy: IfNotPresent
+        image: {{ .Values.envoy.image }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
         command: [envoy]
         # File access logs (the delivery log) are flushed every 100 ms.
         args: [-c, /etc/envoy/envoy.yaml, --service-node, $(POD_NAME), --service-cluster, boxe-ingress, --log-level, warn,
@@ -209,25 +215,30 @@ spec:
         - {name: log, mountPath: /var/run/boxe-ingress/log}
         - {name: tmp, mountPath: /tmp}
       - name: extproc
-        image: localhost:5001/boxe/boxe-ingress-extproc:dev
-        imagePullPolicy: IfNotPresent
-        args: [run, --namespace=boxe-system, --trust-domain=$(BOXE_TRUST_DOMAIN), --ingress-domain=$(BOXE_INGRESS_DOMAIN),
-               --token-issuer=https://boxe-identity-issuer.boxe-system.svc, --token-audience=$(BOXE_INGRESS_AUDIENCE),
-               --token-issuer-ca=/var/run/boxe-ingress/issuer-ca/issuer-ca.pem,
-               --listen=127.0.0.1:9001, --health-listen=:8081, --metrics-listen=:9091,
-               --delivery-log=/var/run/boxe-ingress/log/delivery.log]
+        image: {{ include "boxe.image" (list . "boxe-ingress-extproc") }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        args:
+        - run
+        - --namespace=boxe-system
+        - --trust-domain=$(BOXE_TRUST_DOMAIN)
+        - --ingress-domain=$(BOXE_INGRESS_DOMAIN)
+        - --token-issuer=https://boxe-identity-issuer.boxe-system.svc
+        - --token-audience=$(BOXE_INGRESS_AUDIENCE)
+        - --token-issuer-ca=/var/run/boxe-ingress/issuer-ca/issuer-ca.pem
+        - --listen=127.0.0.1:9001
+        - --health-listen=:8081
+        - --metrics-listen=:9091
+        - --delivery-log=/var/run/boxe-ingress/log/delivery.log
         # People (P4.5) are off until an install names its one OIDC issuer,
         # the API server's (D2), with the same username claim and an
-        # explicit prefix (never defaulted), e.g.:
-        #   --oidc-issuer=https://idp.example.com --oidc-client-id=boxe
-        #   --oidc-client-secret-file=/var/run/boxe-ingress/oidc/client-secret
-        #   --oidc-ca=/var/run/boxe-ingress/oidc/ca.pem
-        #   --oidc-username-claim=email --oidc-username-prefix=oidc:
-        #   --oidc-groups-claim=groups [--oidc-audiences=boxe,boxe-cli]
-        #   [--oidc-emails-verified] [--session-ttl=30m]
-        # plus --login-host on the certs container (default here
-        # login.<ingress-domain>; register https://<it>/callback at the
-        # issuer). The session key below seals the session cookies.
+        # explicit prefix (never defaulted): values ingress.oidc. The login
+        # host (ingress.oidc.loginHost, default login.<ingress-domain>) goes
+        # on both sidecars; register https://<it>/callback at the issuer.
+        # The session key below seals the session cookies.
+        {{- include "boxe.ingressOIDCArgs" . | nindent 8 }}
+        {{- with .Values.ingress.oidc.loginHost }}
+        - {{ printf "--login-host=%s" . | quote }}
+        {{- end }}
         env:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
@@ -250,16 +261,33 @@ spec:
         - {name: issuer-ca, mountPath: /var/run/boxe-ingress/issuer-ca, readOnly: true}
         - {name: log, mountPath: /var/run/boxe-ingress/log}
         - {name: session-key, mountPath: /var/run/boxe-ingress/session-key, readOnly: true}
+        {{- if .Values.ingress.oidc.issuer }}
+        - {name: oidc-client, mountPath: /var/run/boxe-ingress/oidc-client, readOnly: true}
+        {{- if .Values.ingress.oidc.ca.configMap }}
+        - {name: oidc-ca, mountPath: /var/run/boxe-ingress/oidc-ca, readOnly: true}
+        {{- end }}
+        {{- end }}
       - name: certs
-        image: localhost:5001/boxe/boxe-ingress-extproc:dev
-        imagePullPolicy: IfNotPresent
+        image: {{ include "boxe.image" (list . "boxe-ingress-extproc") }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
         # Minting bounds (D60), per replica: at most 1024 names with a live
         # leaf, new names at 1/s sustained with bursts of 64. /metrics on
         # :9092: boxe_ingress_certs_{mints_total,cache_hits_total,
         # refusals_total{reason},live_leaves}.
-        args: [certs, --namespace=boxe-system, --trust-domain=$(BOXE_TRUST_DOMAIN), --ingress-domain=$(BOXE_INGRESS_DOMAIN),
-               --listen=127.0.0.1:9002, --health-listen=:8082, --metrics-listen=:9092,
-               --max-leaves=1024, --new-name-rate=1, --new-name-burst=64]
+        args:
+        - certs
+        - --namespace=boxe-system
+        - --trust-domain=$(BOXE_TRUST_DOMAIN)
+        - --ingress-domain=$(BOXE_INGRESS_DOMAIN)
+        - --listen=127.0.0.1:9002
+        - --health-listen=:8082
+        - --metrics-listen=:9092
+        - --max-leaves=1024
+        - --new-name-rate=1
+        - --new-name-burst=64
+        {{- with .Values.ingress.oidc.loginHost }}
+        - {{ printf "--login-host=%s" . | quote }}
+        {{- end }}
         env:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
@@ -320,6 +348,20 @@ spec:
       # Outlives container restarts; boxe-ingress-extproc frees what it read.
       - name: log
         emptyDir: {sizeLimit: 64Mi}
+      {{- if .Values.ingress.oidc.issuer }}
+      # The OIDC client secret and, for an issuer without a public CA, its
+      # CA: values ingress.oidc. Only the extproc container mounts them.
+      - name: oidc-client
+        secret:
+          secretName: {{ .Values.ingress.oidc.clientSecret.name | quote }}
+          items: [{key: {{ .Values.ingress.oidc.clientSecret.key | quote }}, path: {{ .Values.ingress.oidc.clientSecret.key | quote }}}]
+      {{- if .Values.ingress.oidc.ca.configMap }}
+      - name: oidc-ca
+        configMap:
+          name: {{ .Values.ingress.oidc.ca.configMap | quote }}
+          items: [{key: {{ .Values.ingress.oidc.ca.key | quote }}, path: {{ .Values.ingress.oidc.ca.key | quote }}}]
+      {{- end }}
+      {{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -741,7 +783,7 @@ data:
                 default_validation_context:
                   match_typed_subject_alt_names:
                   - san_type: URI
-                    matcher: {exact: "spiffe://boxe.local/ns/boxe-system/sa/boxe-node"}
+                    matcher: {exact: "spiffe://{{ .Values.settings.trustDomain }}/ns/boxe-system/sa/boxe-node"}
                 validation_context_sds_secret_config:
                   name: component_bundle
                   sds_config: {resource_api_version: V3, path_config_source: {path: /etc/envoy/component-bundle.yaml}}
@@ -768,7 +810,7 @@ data:
                 default_validation_context:
                   match_typed_subject_alt_names:
                   - san_type: URI
-                    matcher: {exact: "spiffe://boxe.local/ns/boxe-system/sa/boxe-ingress"}
+                    matcher: {exact: "spiffe://{{ .Values.settings.trustDomain }}/ns/boxe-system/sa/boxe-ingress"}
                 validation_context_sds_secret_config:
                   name: component_bundle
                   sds_config: {resource_api_version: V3, path_config_source: {path: /etc/envoy/component-bundle.yaml}}

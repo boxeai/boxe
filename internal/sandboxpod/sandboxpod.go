@@ -1,6 +1,6 @@
 // Package sandboxpod is what a Sandbox pod must be (P5.10,
 // docs/dev/contracts/sandbox-pod-admission.md). The ValidatingAdmissionPolicy
-// boxe-sandbox-pod (deploy/boxe/boxe-sandbox-pod.yaml) enforces it at
+// boxe-sandbox-pod (deploy/charts/boxe/templates/boxe-sandbox-pod.yaml) enforces it at
 // admission; this package holds the one rule boxe-node and boxe-identity
 // check again, so that a pod admitted without the policy (deleted,
 // bypassed, or created before it) gets no Tunnel and no Sandbox
@@ -31,7 +31,7 @@ const (
 // and boxe's components, which are what restore it. So a Sandbox pod there is
 // not checked at admission, and boxe-node and boxe-identity refuse it
 // outright (InSystemNamespace): no Sandbox runs in these namespaces.
-// deploy/boxe/boxe-sandbox-pod.yaml's namespaceSelector names the same
+// deploy/charts/boxe/templates/boxe-sandbox-pod.yaml's namespaceSelector names the same
 // list (TestSystemNamespacesMatchThePolicy).
 var SystemNamespaces = []string{"kube-system", installsettings.Namespace}
 

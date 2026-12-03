@@ -92,28 +92,35 @@ metadata: {name: boxe-podcert-init, namespace: boxe-system}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-podcert-init}
 subjects: [{kind: ServiceAccount, name: boxe-podcert-init, namespace: boxe-system}]
 ---
+{{- define "boxe.job.boxe-podcert-init" -}}
+backoffLimit: 10
+# Removed after it finishes. The next install or upgrade runs
+# it again, harmlessly: it never overwrites what it created. The name ends
+# in a hash of this spec, because a Job's template cannot change in place.
+ttlSecondsAfterFinished: 300
+template:
+  metadata: {labels: {app.kubernetes.io/name: boxe-podcert-init}}
+  spec:
+    serviceAccountName: boxe-podcert-init
+    restartPolicy: OnFailure
+    {{- include "boxe.platformPlacement" . | nindent 4 }}
+    securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+    containers:
+    - name: init
+      image: {{ include "boxe.image" (list . "boxe-podcert") }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      args: [init, --namespace=boxe-system, --ca-secret=boxe-podcert-ca]
+      resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+{{- end }}
 apiVersion: batch/v1
 kind: Job
-metadata: {name: boxe-podcert-init, namespace: boxe-system}
+metadata:
+  name: boxe-podcert-init-{{ include "boxe.job.boxe-podcert-init" . | sha256sum | trunc 8 }}
+  namespace: boxe-system
+  labels: {app.kubernetes.io/name: boxe-podcert-init}
 spec:
-  backoffLimit: 10
-  # Removed after it finishes so a later apply runs it again, harmlessly.
-  ttlSecondsAfterFinished: 300
-  template:
-    metadata: {labels: {app.kubernetes.io/name: boxe-podcert-init}}
-    spec:
-      serviceAccountName: boxe-podcert-init
-      restartPolicy: OnFailure
-      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
-      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
-      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
-      containers:
-      - name: init
-        image: localhost:5001/boxe/boxe-podcert:dev
-        imagePullPolicy: IfNotPresent
-        args: [init, --namespace=boxe-system, --ca-secret=boxe-podcert-ca]
-        resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
-        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+  {{- include "boxe.job.boxe-podcert-init" . | nindent 2 }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -126,14 +133,13 @@ spec:
     metadata: {labels: {app.kubernetes.io/name: boxe-podcert}}
     spec:
       serviceAccountName: boxe-podcert
-      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
-      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+      {{- include "boxe.platformPlacement" . | nindent 6 }}
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: signer
-        image: localhost:5001/boxe/boxe-podcert:dev
-        imagePullPolicy: IfNotPresent
-        # The install settings (deploy/boxe/namespace.yaml, P5.6).
+        image: {{ include "boxe.image" (list . "boxe-podcert") }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        # The install settings (deploy/charts/boxe/templates/settings.yaml, P5.6).
         env:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         args:

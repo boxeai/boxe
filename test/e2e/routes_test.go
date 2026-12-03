@@ -392,8 +392,8 @@ kubectl --context %[1]s apply -f test/e2e/testdata/routes.yaml >/dev/null`, dlCt
 // prober in the Guest sends route misses: none may ever get a 200. The real
 // CRD and sentinel are restored at the end, even on failure.
 func rtCRDSkew(t *testing.T) {
-	crdFile := filepath.Join(dlRoot, "deploy", "crd", "boxe.samueltorres.github.io_egresspolicies.yaml")
-	sentinelFile := filepath.Join(dlRoot, "deploy", "boxe", "schema-sentinel.yaml")
+	crdFile := crdPath("boxe.samueltorres.github.io_egresspolicies.yaml")
+	sentinelFile := installManifest("schema-sentinel.yaml")
 	applyCRD := func(file string) error {
 		if out, err := dlTry("apply", "--server-side", "--force-conflicts", "--field-manager=boxe-e2e-routes", "-f", file); err != nil {
 			return fmt.Errorf("applying %s: %v\n%s", file, err, out)

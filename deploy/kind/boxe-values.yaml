@@ -1,0 +1,5 @@
+# Values of the boxe chart for the kind test cluster (make deploy, make gate):
+# the platform components on the control-plane node. The images are the
+# chart's default, the local kind build.
+platform:
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}

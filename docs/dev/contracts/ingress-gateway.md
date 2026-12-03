@@ -11,7 +11,7 @@ What a Caller sends to reach a Sandbox's port through `boxe-ingress`, how it is 
 | Side | Who | Role |
 |---|---|---|
 | Client | A Caller: a Person (a browser with the gateway's session cookie, or a CLI with a bearer token from the install's OIDC issuer), a Service (a pod with a component certificate) or another Sandbox (through the Egress Gateway, which attaches its Sandbox Token) | Sends HTTPS to the Sandbox's hostname |
-| Server | `boxe-ingress` (`deploy/boxe/boxe-ingress.yaml`): Envoy, with `boxe-ingress-extproc run` as its `ext_proc` and `boxe-ingress-extproc certs` as its certificate minter (`boxe-ingress-extproc init`, in Job `boxe-ingress-init`, creates the serving CA and the session key) | Authenticates, decides ([ingress decision](ingress-decision.md)), delivers ([ingress delivery](ingress-delivery.md)) |
+| Server | `boxe-ingress` (`deploy/charts/boxe/templates/boxe-ingress.yaml`): Envoy, with `boxe-ingress-extproc run` as its `ext_proc` and `boxe-ingress-extproc certs` as its certificate minter (`boxe-ingress-extproc init`, in Job `boxe-ingress-init`, creates the serving CA and the session key) | Authenticates, decides ([ingress decision](ingress-decision.md)), delivers ([ingress delivery](ingress-delivery.md)) |
 | Receiver | The Guest's server on the Sandbox port | Gets the request with one verified-Caller header |
 
 Code: `internal/ingress`, `internal/personauth` (People), `cmd/boxe-ingress-extproc`.
@@ -194,7 +194,7 @@ In this order; the first failure decides and nothing after it runs. Every refusa
 **The CRD skew guard.** An API server whose IngressPolicy CRD is older than this build, or stripped of a field, prunes that field from every IngressPolicy it serves; with `sandboxSelector.matchLabels` or `matchExpressions` pruned a policy selects every Sandbox of its namespace, and with a `from[].sandboxes` selector's pruned it admits every calling Sandbox there. The gateway therefore reads IngressPolicies exactly as `boxe-egress` reads EgressPolicies (one implementation, `internal/policyschema.Watch`):
 
 - It watches the one CRD `ingresspolicies.boxe.samueltorres.github.io` by name (RBAC `get`, `list`, `watch` with that `resourceName`), and opens a new IngressPolicy watch on every change of the CRD's generation: a watch opened under one schema keeps delivering objects decoded under it.
-- Every IngressPolicy LIST is one unpaged request (no `limit`, no `continue`, never a streamed WatchList) and is trusted only if it holds the IngressPolicy schema sentinel `boxe-system/boxe-schema-sentinel` (`deploy/boxe/ingress-schema-sentinel.yaml`) with every field this build knows intact. A refused LIST puts nothing in the cache; the reflector lists again with its backoff.
+- Every IngressPolicy LIST is one unpaged request (no `limit`, no `continue`, never a streamed WatchList) and is trusted only if it holds the IngressPolicy schema sentinel `boxe-system/boxe-schema-sentinel` (`deploy/charts/boxe/templates/ingress-schema-sentinel.yaml`) with every field this build knows intact. A refused LIST puts nothing in the cache; the reflector lists again with its backoff.
 - The sentinel in the cache must stay intact: deleted, or delivered pruned by a watch event, the cache is untrusted until it is intact again.
 - The sentinel is never a policy, whatever it selects. A policy holding a field this build does not know (a newer CRD) is refused: it admits nobody and its namespace's refusals are `ingress_policy_invalid`.
 
@@ -225,7 +225,7 @@ A Guest that makes its own decisions trusts `boxe-caller` only, and only because
 
 | Item | Value |
 |---|---|
-| Stream idle timeout (Caller side, HCM) | 3600 s. The one idle limit on a delivered stream, together with the delivery leg's `tcp_proxy` `idle_timeout`, also 3600 s; `boxe-node` has none. Per install: change both together in `deploy/boxe/boxe-ingress.yaml` |
+| Stream idle timeout (Caller side, HCM) | 3600 s. The one idle limit on a delivered stream, together with the delivery leg's `tcp_proxy` `idle_timeout`, also 3600 s; `boxe-node` has none. Per install: change both together in `deploy/charts/boxe/templates/boxe-ingress.yaml` |
 | Route timeout | None (`0s`): a response may stream for as long as it is not idle |
 | Request headers | 10 s |
 | Idle Caller connection | Closed after 300 s with no request |

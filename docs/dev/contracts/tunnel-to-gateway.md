@@ -133,7 +133,7 @@ One idle limit applies to a tunnel, on the CONNECT stream:
 
 | Timer | Value | Effect |
 |---|---|---|
-| CONNECT stream idle | 3600 s, set per install (`stream_idle_timeout` on the `egress` listener's connection manager in `deploy/boxe/boxe-egress.yaml`) | A tunnel with no bytes in either direction for this long is reset; the Tunnel resets the Guest connection. Bytes in either direction restart the timer |
+| CONNECT stream idle | 3600 s, set per install (`stream_idle_timeout` on the `egress` listener's connection manager in `deploy/charts/boxe/templates/boxe-egress.yaml`) | A tunnel with no bytes in either direction for this long is reset; the Tunnel resets the Guest connection. Bytes in either direction restart the timer |
 | Overall tunnel duration | none | A busy tunnel is never cut for its age. Certificate expiry stops new tunnels only (see the certificate lifecycle above) |
 | Inner legs (inspected, cleartext) | none | Bounded by the CONNECT stream's idle limit |
 | HTTP/2 connection with no tunnels | 30 seconds | Closes an unused connection from a Tunnel; never a quiet tunnel |

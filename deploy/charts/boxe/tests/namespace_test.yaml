@@ -1,0 +1,14 @@
+suite: the release namespace
+# SPIFFE IDs, Secret names and the admission policies name boxe-system, so
+# the chart refuses any other namespace.
+templates: [templates/settings.yaml]
+tests:
+- it: installs into boxe-system
+  release: {namespace: boxe-system}
+  asserts:
+  - notFailedTemplate: {}
+- it: refuses any other namespace
+  release: {namespace: default}
+  asserts:
+  - failedTemplate:
+      errorMessage: 'boxe installs into namespace boxe-system only, not "default": helm install --namespace boxe-system'

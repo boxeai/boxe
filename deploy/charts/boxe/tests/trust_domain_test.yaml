@@ -1,0 +1,20 @@
+suite: the trust domain in Envoy's configuration
+# Envoy's configuration cannot read environment variables, so the chart
+# writes the trust domain into the SPIFFE IDs it names.
+templates: [templates/boxe-egress.yaml, templates/boxe-ingress.yaml]
+release: {namespace: boxe-system}
+set: {settings.trustDomain: corp.example}
+tests:
+- it: requires boxe-egress of its sidecars in the trust domain set
+  template: templates/boxe-egress.yaml
+  documentSelector: {path: metadata.name, value: boxe-egress-envoy}
+  asserts:
+  - matchRegex: {path: 'data["envoy.yaml"]', pattern: 'exact: "spiffe://corp\.example/ns/boxe-system/sa/boxe-egress"'}
+  - notMatchRegex: {path: 'data["envoy.yaml"]', pattern: 'spiffe://boxe\.local/'}
+- it: requires boxe-node and boxe-ingress in the trust domain set
+  template: templates/boxe-ingress.yaml
+  documentSelector: {path: metadata.name, value: boxe-ingress-envoy}
+  asserts:
+  - matchRegex: {path: 'data["envoy.yaml"]', pattern: 'exact: "spiffe://corp\.example/ns/boxe-system/sa/boxe-node"'}
+  - matchRegex: {path: 'data["envoy.yaml"]', pattern: 'exact: "spiffe://corp\.example/ns/boxe-system/sa/boxe-ingress"'}
+  - notMatchRegex: {path: 'data["envoy.yaml"]', pattern: 'spiffe://boxe\.local/'}

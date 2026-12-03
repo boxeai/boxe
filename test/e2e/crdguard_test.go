@@ -3,20 +3,19 @@
 package e2e
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
-// The CRD revision guard (D82, deploy/boxe/boxe-crd-guard.yaml) refuses
+// The CRD revision guard (D82, deploy/charts/boxe/templates/boxe-crd-guard.yaml) refuses
 // lowering the EgressPolicy CRD's schema revision. The skew suites simulate
 // exactly that, as a cluster admin who removes the guard would: they
 // suspend it for their downgrade windows and re-apply it after.
 
 const crdGuardName = "boxe-crd-revision"
 
-var crdGuardFile = filepath.Join(dlRoot, "deploy", "boxe", "boxe-crd-guard.yaml")
+var crdGuardFile = installManifest("boxe-crd-guard.yaml")
 
 // crdGuardRefuses says whether the guard refuses lowering the revision now:
 // a server-side dry run, which runs admission and stores nothing. Revision

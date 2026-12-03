@@ -50,14 +50,13 @@ spec:
     metadata: {labels: {app.kubernetes.io/name: boxe-credprovider-aws}}
     spec:
       serviceAccountName: boxe-credprovider-aws
-      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
-      tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
+      {{- include "boxe.platformPlacement" . | nindent 6 }}
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: server
-        image: localhost:5001/boxe/boxe-credprovider-aws:dev
-        imagePullPolicy: IfNotPresent
-        # The install settings (deploy/boxe/namespace.yaml, P5.6).
+        image: {{ include "boxe.image" (list . "boxe-credprovider-aws") }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        # The install settings (deploy/charts/boxe/templates/settings.yaml, P5.6).
         env:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         args:
@@ -68,7 +67,7 @@ spec:
         - --health-listen=:8081
         - --identity-addr=boxe-identity.boxe-system.svc:9443
         # A simulator (P3.G) sets its own endpoint and --sts-ca-file.
-        - --sts-endpoint=https://sts.amazonaws.com
+        - {{ printf "--sts-endpoint=%s" .Values.credproviderAws.stsEndpoint | quote }}
         ports:
         - {name: grpc, containerPort: 9443}
         - {name: health, containerPort: 8081}

@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P5.10, the Sandbox pod admission policy (deploy/boxe/boxe-sandbox-pod.yaml,
+// P5.10, the Sandbox pod admission policy (deploy/charts/boxe/templates/boxe-sandbox-pod.yaml,
 // docs/dev/contracts/sandbox-pod-admission.md) on kind:
 //
 //   - the policy and its binding are installed, the binding reads
@@ -27,7 +27,6 @@ package e2e
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -114,13 +113,13 @@ func paDryRun(manifest string) (string, error) {
 }
 
 // paRequireInstalled fails unless the policy and binding are installed as
-// deploy/boxe/boxe-sandbox-pod.yaml has them.
+// deploy/charts/boxe/templates/boxe-sandbox-pod.yaml has them.
 func paRequireInstalled(t *testing.T) {
 	t.Helper()
 	ref, err := dlTry("get", "validatingadmissionpolicybinding", paPolicy, "-o",
 		`jsonpath={.spec.policyName} {.spec.validationActions} {.spec.paramRef.namespace}/{.spec.paramRef.name} {.spec.paramRef.parameterNotFoundAction}`)
 	if err != nil {
-		t.Fatalf("binding %s not installed (kubectl apply -f deploy/boxe/boxe-sandbox-pod.yaml): %v\n%s", paPolicy, err, ref)
+		t.Fatalf("binding %s not installed (make deploy): %v\n%s", paPolicy, err, ref)
 	}
 	if want := paPolicy + ` ["Deny"] boxe-system/boxe-install Deny`; ref != want {
 		t.Fatalf("binding %s: %q, want %q", paPolicy, ref, want)
@@ -136,8 +135,8 @@ func paBypass(t *testing.T, ns string) {
 	paRequireInstalled(t)
 	probe := strings.Replace(paSandboxPod(t, paSandbox("pa-bypass-probe", paExecProbe, "      runtimeClassName: kata-qemu\n", ""), "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08"), "namespace: "+paNS, "namespace: "+ns, 1)
 	t.Cleanup(func() {
-		if out, err := g4Kubectl("", "apply", "-f", filepath.Join(dlRoot, "deploy/boxe/boxe-sandbox-pod.yaml")); err != nil {
-			t.Errorf("RESTORE FAILED: re-apply deploy/boxe/boxe-sandbox-pod.yaml by hand: %v\n%s", err, out)
+		if out, err := g4Kubectl("", "apply", "-f", installManifest("boxe-sandbox-pod.yaml")); err != nil {
+			t.Errorf("RESTORE FAILED: run make deploy: %v\n%s", err, out)
 			return
 		}
 		dlEventually(t, time.Minute, "the admission policy is back", func() (bool, string) {

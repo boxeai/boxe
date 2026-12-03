@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P1.9 end-to-end: the Egress Gateway (deploy/boxe/boxe-egress.yaml) on the
+// P1.9 end-to-end: the Egress Gateway (deploy/charts/boxe/templates/boxe-egress.yaml) on the
 // kind cluster, driven by a stand-in for the node Tunnel (P1.7 is built in
 // parallel): test/e2e/gateway/client runs as boxe-node on boxe-worker, gets
 // genuine Sandbox Certificates from boxe-identity for real Kata Sandboxes
@@ -353,7 +353,7 @@ hack/image-push.sh boxe/%s:dev`, b.name, b.name, bin, b.name))
 		_, _ = gwKubectlTry("-n", gwInstallNS, "delete", "pod", gwClient, "--ignore-not-found", "--wait=false")
 		_, _ = gwKubectlTry("delete", "namespace", gwNS, "--ignore-not-found", "--wait=false")
 		_, _ = gwKubectlTry("-n", gwInstallNS, "delete", "configmap", "boxe-egress-upstream-ca", "--ignore-not-found")
-		_, _ = gwKubectlTry("apply", "-f", "deploy/boxe/boxe-egress.yaml")
+		_, _ = gwKubectlTry("apply", "-f", installManifest("boxe-egress.yaml"))
 		_, _ = gwKubectlTry("-n", gwInstallNS, "rollout", "restart", "deploy/boxe-egress")
 	})
 
@@ -665,7 +665,7 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 	t.Run("policy unknown means denied", func(t *testing.T) {
 		// Without list on egresspolicies a restarted ext_proc never syncs
 		// its EgressPolicy cache.
-		restore := func() { _, _ = gwKubectlTry("apply", "-f", "deploy/boxe/boxe-egress.yaml") }
+		restore := func() { _, _ = gwKubectlTry("apply", "-f", installManifest("boxe-egress.yaml")) }
 		defer restore()
 		gwKubectl(t, "patch", "clusterrole", "boxe-egress", "--type=json", "-p", `[{"op":"remove","path":"/rules/2"}]`)
 		gwKillExtproc(t, pod)

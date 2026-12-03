@@ -7,7 +7,7 @@
 // deleted afterwards (BOXE_E2E_KEEP=1 keeps it).
 //
 // It needs the full stack deployed with this build's boxe-node,
-// boxe-controller and deploy/boxe/ manifests (the certificate record and its
+// boxe-controller and the boxe chart (the certificate record and its
 // admission policy, the boxe Sandbox reconciler and the creator-stamp
 // policies), and the API server's audit log (hack/audit-up.sh). It shows
 // every "Done when" line of P5.5 that needs a cluster, and those of P8.1
@@ -200,7 +200,7 @@ func sbcBoxectl(t *testing.T, bin, kubeconfig, stdin string, args ...string) sbc
 
 func TestSandboxCLI(t *testing.T) {
 	if out, err := sbcRun("", "kubectl", "--context", sbcCtx, "get", "validatingadmissionpolicy", "boxe-node-certificate-events"); err != nil {
-		t.Fatalf("deploy/boxe/boxe-node.yaml of this build is not applied (no boxe-node-certificate-events): %s", out)
+		t.Fatalf("this build's chart is not installed (no boxe-node-certificate-events): %s", out)
 	}
 	t.Cleanup(func() {
 		if os.Getenv("BOXE_E2E_KEEP") != "" {

@@ -48,7 +48,7 @@ func startAdmission(t *testing.T, files ...string) (*rest.Config, dynamic.Interf
 	if err := os.WriteFile(filepath.Join(dir, "agent-sandbox.yaml"), bytes.Join(crds, []byte("\n---\n")), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/crd", dir}, ErrorIfCRDPathMissing: true}
+	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/charts/boxe/crds", dir}, ErrorIfCRDPathMissing: true}
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		d, err := envtest.SetupEnvtestDefaultBinaryAssetsDirectory()
 		if err != nil {
@@ -96,7 +96,7 @@ func startAdmission(t *testing.T, files ...string) (*rest.Config, dynamic.Interf
 // grant, or with one for another class or namespace, the Sandbox is refused.
 // The users are not system:masters: RBAC decides.
 func TestSandboxClassUse(t *testing.T) {
-	cfg, admin, kube := startAdmission(t, "../../deploy/boxe/boxe-sandbox-class.yaml")
+	cfg, admin, kube := startAdmission(t, "../../deploy/charts/boxe/templates/boxe-sandbox-class.yaml")
 	ctx := context.Background()
 	for _, n := range []string{ns, "other"} {
 		if _, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: n}}, metav1.CreateOptions{}); err != nil {
@@ -213,7 +213,7 @@ func TestSandboxClassUse(t *testing.T) {
 // SandboxTemplate, and only agent-sandbox's controller in an agent-sandbox
 // Sandbox's pod template or a pod. An update that keeps it is not checked.
 func TestClassLabelGuard(t *testing.T) {
-	cfg, admin, kube := startAdmission(t, "../../deploy/boxe/boxe-sandbox-class.yaml")
+	cfg, admin, kube := startAdmission(t, "../../deploy/charts/boxe/templates/boxe-sandbox-class.yaml")
 	ctx := context.Background()
 	if _, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
@@ -322,7 +322,7 @@ func TestClassLabelGuard(t *testing.T) {
 // or agent-sandbox's controller; the binding derives it. An update that
 // keeps it is not checked.
 func TestSandboxLabelGuard(t *testing.T) {
-	cfg, admin, kube := startAdmission(t, "../../deploy/boxe/boxe-sandbox-class.yaml")
+	cfg, admin, kube := startAdmission(t, "../../deploy/charts/boxe/templates/boxe-sandbox-class.yaml")
 	ctx := context.Background()
 	if _, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)

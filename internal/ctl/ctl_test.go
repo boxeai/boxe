@@ -212,7 +212,7 @@ func TestExplain(t *testing.T) {
 // TestSentinelIgnored: boxectl drops the schema sentinel (D80), so the
 // install manifests lint clean and no decision comes from it.
 func TestSentinelIgnored(t *testing.T) {
-	const sentinel = "../../deploy/boxe/schema-sentinel.yaml"
+	sentinel := "../../deploy/charts/boxe/templates/schema-sentinel.yaml"
 	if code, out, errOut := runCmd(t, "", "lint", "--fail-on", "info", "-f", sentinel); code != ExitOK || !strings.Contains(out, "0 policies") {
 		t.Errorf("lint of the sentinel: exit %d\n%s%s", code, out, errOut)
 	}

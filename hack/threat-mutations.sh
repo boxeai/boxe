@@ -27,15 +27,15 @@ MUTATIONS=(
   "node-check|internal/identity/server.go|./internal/identity|^TestChecks$|boxe-identity's check that the pod runs on the calling boxe-node's node"
   "secret-namespace|internal/credprovider/k8s.go|./internal/credprovider|^TestFetchSecret$|the k8s provider's namespace-policy check before any read: an ungranted namespace's Secret is read"
   "host-sni|internal/egress/extproc.go|./internal/egress|^TestRequests$|the Egress Gateway's inner Host against server name check (host_sni_mismatch)"
-  "dial-by-name|deploy/boxe/boxe-egress.yaml|./internal/egress|^TestUpstreamsDialledByName$|the re-origination cluster's dynamic forward proxy (dial the policed name), replaced by the Guest's original destination"
+  "dial-by-name|deploy/charts/boxe/templates/boxe-egress.yaml|./internal/egress|^TestUpstreamsDialledByName$|the re-origination cluster's dynamic forward proxy (dial the policed name), replaced by the Guest's original destination"
   "routes|internal/policy/route.go|./internal/policy|^Test|the route match: a request no route allows is allowed"
   "canonical-path|internal/policy/route.go|./internal/policy|^Test|the canonical-path check: an ambiguous path is matched as sent"
   "dns-coverage|internal/dnsrelay/relay.go|./internal/dnsrelay|^Test|the DNS relay's coverage decision: every name is answered"
   "ingress-default-deny|internal/ingresspolicy/ingresspolicy.go|./internal/ingresspolicy|^Test|ingress default deny: a Sandbox no IngressPolicy selects admits every Caller"
   "trace-connect|internal/policy/route.go|./internal/policy|^TestCredentialSlotRefusesTraceAndConnect$|D59: TRACE and CONNECT refused on a credential slot even with routes omitted"
-  "pod-runtime-class|deploy/boxe/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|P5.10: admission's allowed-RuntimeClass rule on Sandbox pods"
-  "pod-token|deploy/boxe/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|P5.10: admission's automountServiceAccountToken: false rule on Sandbox pods"
-  "pod-probes|deploy/boxe/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|P5.10: admission's exec-only probe rule on Sandbox pods"
+  "pod-runtime-class|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|P5.10: admission's allowed-RuntimeClass rule on Sandbox pods"
+  "pod-token|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|P5.10: admission's automountServiceAccountToken: false rule on Sandbox pods"
+  "pod-probes|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|P5.10: admission's exec-only probe rule on Sandbox pods"
   "node-runtime-class|internal/nodeagent/reconcile.go|./internal/nodeagent|^TestRuntimeClassNotAllowed$|P5.10: boxe-node's refusal to register a Sandbox pod off the allowed RuntimeClasses"
   "identity-runtime-class|internal/identity/server.go|./internal/identity|^TestChecks$|P5.10: boxe-identity's refusal to certify a Sandbox pod off the allowed RuntimeClasses"
 )
@@ -129,7 +129,8 @@ for m in "${MUTATIONS[@]}"; do
   git ls-files -z -co --exclude-standard | rsync -a --from0 --files-from=- ./ "$tmp/src/"
   OLD2='' NEW2='' OLD3='' NEW3=''
   old_new "$id"
-  base=$( (cd "$tmp/src" && go test -count=1 -run "$run" "$pkg") 2>&1) || {
+  # Tests that read the install read the chart as make render renders it.
+  base=$( (cd "$tmp/src" && make -s render && go test -count=1 -run "$run" "$pkg") 2>&1) || {
     echo "$base" | tail -20
     echo "FAIL $id: the unmodified tests do not pass"; failed=1; continue
   }
@@ -143,7 +144,7 @@ for m in "${MUTATIONS[@]}"; do
   echo "    mutated $file:"
   (cd "$tmp/src" && diff -u <(cd "$OLDPWD" && cat "$file") "$file" | sed -n '3,$p' | grep '^[-+]' | sed 's/^/      /') || true
   set +e
-  out=$( (cd "$tmp/src" && go test -count=1 -run "$run" "$pkg") 2>&1)
+  out=$( (cd "$tmp/src" && make -s render && go test -count=1 -run "$run" "$pkg") 2>&1)
   rc=$?
   set -e
   [[ -n "$logdir" ]] && echo "$out" >"$logdir/$id.mutated.log"
