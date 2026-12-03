@@ -119,10 +119,10 @@ Only slots are compared, so a change of routes alone is additive: a held connect
 |---|---|
 | Registration with identity, no certificate yet | Accept and reset Guest connections |
 | Certificate issued | Start opening tunnels |
-| `refresh_after` reached | Renew with a new key ([identity service](identity-service.md#what-the-client-does-with-the-result)); open tunnels are unaffected |
+| `refresh_after` reached | Renew with a new key ([identity service](identity-service.md#what-the-client-does-with-the-result)); open tunnels are unaffected. The Tunnel reads the wall clock at least every 30 seconds while it waits, so a node that was suspended (a paused VM, a laptop asleep) renews within 30 seconds of waking, not after its timers catch up |
 | Renewal succeeded | New streams on new connections; old connections drain |
 | Renewal refused with a final reason | Stop new tunnels, reset all open ones, discard key and certificate |
-| `not_after` reached without renewal | Stop new tunnels: new Guest connections are reset. Open tunnels are left alone; the gateway checks expiry on every CONNECT |
+| `not_after` reached without renewal | Stop new tunnels: new Guest connections are reset. Open tunnels are left alone; the gateway checks expiry on every CONNECT. A reset Guest connection starts the renewal at once, unless a failed request is already in its backoff |
 | Registration removed (pod gone, identity lost, new pod UID on the interface) | Close the listener, reset all open tunnels, discard key and certificate |
 | Policy narrowed | Reset open tunnels, [above](#policy-narrowing-resets-tunnels) |
 | Gateway unreachable, TLS fails, or the connection drops | Reset the affected Guest connections. New Guest connections try a new gateway connection each time; there is no queueing |

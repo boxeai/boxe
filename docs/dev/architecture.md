@@ -98,7 +98,7 @@ Rules that hold everywhere:
 3. `boxe-identity` checks that the caller is `boxe-node`, that the caller's node (from its own component certificate) is the pod's node, that the pod UID matches, that the pod is bound to a Sandbox with an identity, that the pod runs under an allowed RuntimeClass, and that it is not in `kube-system` or `boxe-system`. It ignores everything in the request but the public key.
 4. It returns a certificate valid for one hour carrying the SPIFFE ID and an extension with the namespace, Sandbox name and UID, pod UID, and claim name and UID.
 
-`boxe-node` renews at 90% of the lifetime. If renewal is refused, that Sandbox's egress stops. Each issue and renewal is recorded as an `events.k8s.io/v1` Event on the Sandbox's pod (SPIFFE ID, serial and expiry only), for the Sandbox status and `boxectl`; nothing enforces on it. See [Sandbox Certificate](contracts/sandbox-certificate.md) and [identity service](contracts/identity-service.md).
+`boxe-node` renews at 90% of the lifetime, measured on the wall clock, so a node that was suspended renews as it wakes. If renewal is refused, that Sandbox's egress stops. Each issue and renewal is recorded as an `events.k8s.io/v1` Event on the Sandbox's pod (SPIFFE ID, serial and expiry only), for the Sandbox status and `boxectl`; nothing enforces on it. See [Sandbox Certificate](contracts/sandbox-certificate.md) and [identity service](contracts/identity-service.md).
 
 ### Sandbox Tokens and the issuer
 
