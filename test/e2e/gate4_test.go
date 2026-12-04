@@ -38,9 +38,10 @@
 //     is refused, removing the binding refuses the first user and restoring
 //     it lets them in again; no decision event concerns the Guest meanwhile.
 //
-// It relies on the run's zone for the ingress domain (e2eSeedDNS), and
-// scales boxe-egress and boxe-ingress to zero for a while; both are restored
-// at the end, even on failure. BOXE_E2E_KEEP=1 keeps the namespace.
+// It relies on the run's zone for the ingress domain (e2eSeedDNS).
+// TestGatePhase4 is isolated; TestGatePhase4Shell, the shell check, scales
+// boxe-egress and boxe-ingress to zero for a while, so it runs alone; both
+// are restored at the end, even on failure. BOXE_E2E_KEEP=1 keeps the namespace.
 //
 //	go test -tags e2e ./test/e2e/ -run 'TestGatePhase4$' -count=1 -v -timeout 40m
 package e2e
@@ -170,8 +171,21 @@ func g4Rand(t *testing.T) string {
 	return hex.EncodeToString(b)
 }
 
-// Disruptive, runs alone: scales components and removes mitigations.
-func TestGatePhase4(t *testing.T) {
+// g4Setup is one run's namespace and Sandboxes.
+type g4Setup struct {
+	e       *env
+	run     string
+	bName   string
+	bHost   string
+	scaled  map[string]string // deployment -> replicas to restore
+	a, b, c g4Guest
+	nodeIP  map[string]string
+}
+
+// g4Begin checks the install, makes the namespace and registers the
+// cleanup, which also scales back what g4Shell scaled down.
+func g4Begin(t *testing.T) *g4Setup {
+	t.Helper()
 	e := &env{t: t, env: dockerEnv(t)}
 	if got := strings.TrimSpace(dlKubectl(t, "get", "crd", "egresspolicies.boxe.samueltorres.github.io",
 		"-o", `jsonpath={.metadata.annotations.boxe\.samueltorres\.github\.io/schema-revision}`)); got != "7" {
@@ -197,6 +211,54 @@ func TestGatePhase4(t *testing.T) {
 		}
 	})
 
+	return &g4Setup{e: e, run: run, bName: bName, bHost: "8080-" + bName + ".direct." + g4NS + "." + g4Domain, scaled: scaled}
+}
+
+// g4Start starts the Sandboxes A, B and C and the node listeners.
+func g4Start(t *testing.T, r *g4Setup) {
+	t.Helper()
+	e, bName := r.e, r.bName
+	dlKubectl(t, "-n", g4NS, "create", "configmap", "g4-scripts",
+		"--from-file=probe.py="+filepath.Join(dlRoot, "test/e2e/gate4/probe.py"),
+		"--from-file=agent.py="+filepath.Join(dlRoot, "test/e2e/s2s/agent.py"))
+	tmpl, err := os.ReadFile(filepath.Join(dlRoot, "test/e2e/gate4/manifests.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifests := strings.ReplaceAll(string(tmpl), "G4_B", bName)
+	if out, err := g4Kubectl(manifests, "apply", "-f", "-"); err != nil {
+		t.Fatalf("apply: %v\n%s", err, out)
+	}
+	guest := func(name string) g4Guest {
+		e.waitPodReady(g4NS, name, 6*time.Minute)
+		g := g4Guest{name: name, pod: name, podUID: g4Get(t, "pod", name, "{.metadata.uid}"), sbxUID: g4Get(t, "sandboxes.agents.x-k8s.io", name, "{.metadata.uid}"),
+			ip: g4Get(t, "pod", name, "{.status.podIP}"), node: g4Get(t, "pod", name, "{.spec.nodeName}"),
+			spiffe: "spiffe://boxe.local/ns/" + g4NS + "/direct/" + name}
+		t.Logf("Sandbox %s: pod %s, %s on %s", name, g.podUID, g.ip, g.node)
+		return g
+	}
+	r.a, r.b, r.c = guest("g4-a"), guest(bName), guest("g4-c")
+	a, b, c := r.a, r.b, r.c
+	if a.node != "boxe-worker" || b.node != "boxe-worker" || c.node != "boxe-worker2" {
+		t.Fatalf("placement: A on %s, B on %s, C on %s", a.node, b.node, c.node)
+	}
+	for _, n := range []string{"g4-node-worker", "g4-node-worker2"} {
+		e.waitPodReady(g4NS, n, 3*time.Minute)
+	}
+	r.nodeIP = map[string]string{}
+	for _, n := range []string{"boxe-worker", "boxe-worker2"} {
+		r.nodeIP[n] = e.jsonpath("node", n, "", `{.status.addresses[?(@.type=="InternalIP")].address}`)
+	}
+
+}
+
+// Isolated: its own namespace; the ingress domain's zone is the run's
+// (e2eSeedDNS). The part that scales the gateways down is
+// TestGatePhase4Shell.
+func TestGatePhase4(t *testing.T) {
+	parallelSuite(t, guestMiB(3, 256), g4NS)
+	r := g4Begin(t)
+	e, run := r.e, r.run
 	t.Run("D60-serving-CA-name-constrained-and-minting-bounded", func(t *testing.T) {
 		bundle := dlKubectl(t, "get", "clustertrustbundle", g4CTB, "-o", "jsonpath={.spec.trustBundle}")
 		n := 0
@@ -260,51 +322,25 @@ func TestGatePhase4(t *testing.T) {
 	})
 
 	// The Sandboxes of lines 3 to 5.
-	dlKubectl(t, "-n", g4NS, "create", "configmap", "g4-scripts",
-		"--from-file=probe.py="+filepath.Join(dlRoot, "test/e2e/gate4/probe.py"),
-		"--from-file=agent.py="+filepath.Join(dlRoot, "test/e2e/s2s/agent.py"))
-	tmpl, err := os.ReadFile(filepath.Join(dlRoot, "test/e2e/gate4/manifests.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifests := strings.ReplaceAll(string(tmpl), "G4_B", bName)
-	if out, err := g4Kubectl(manifests, "apply", "-f", "-"); err != nil {
-		t.Fatalf("apply: %v\n%s", err, out)
-	}
-	guest := func(name string) g4Guest {
-		e.waitPodReady(g4NS, name, 6*time.Minute)
-		g := g4Guest{name: name, pod: name, podUID: g4Get(t, "pod", name, "{.metadata.uid}"), sbxUID: g4Get(t, "sandboxes.agents.x-k8s.io", name, "{.metadata.uid}"),
-			ip: g4Get(t, "pod", name, "{.status.podIP}"), node: g4Get(t, "pod", name, "{.spec.nodeName}"),
-			spiffe: "spiffe://boxe.local/ns/" + g4NS + "/direct/" + name}
-		t.Logf("Sandbox %s: pod %s, %s on %s", name, g.podUID, g.ip, g.node)
-		return g
-	}
-	a, b, c := guest("g4-a"), guest(bName), guest("g4-c")
-	if a.node != "boxe-worker" || b.node != "boxe-worker" || c.node != "boxe-worker2" {
-		t.Fatalf("placement: A on %s, B on %s, C on %s", a.node, b.node, c.node)
-	}
-	for _, n := range []string{"g4-node-worker", "g4-node-worker2"} {
-		e.waitPodReady(g4NS, n, 3*time.Minute)
-	}
-	nodeIP := map[string]string{}
-	for _, n := range []string{"boxe-worker", "boxe-worker2"} {
-		nodeIP[n] = e.jsonpath("node", n, "", `{.status.addresses[?(@.type=="InternalIP")].address}`)
-	}
-
+	g4Start(t, r)
+	a, b, c, nodeIP := r.a, r.b, r.c, r.nodeIP
 	t.Run("no-direct-path-between-sandboxes-or-to-nodes", func(t *testing.T) {
 		g4Direct(t, e, run, []g4Guest{a, b, c}, nodeIP)
 	})
 
-	// sandboxes.internal answers the boxe-ingress Service address for the
-	// whole run (e2eSeedDNS).
-
-	bHost := "8080-" + bName + ".direct." + g4NS + "." + g4Domain
+	bHost := r.bHost
 	t.Run("D67-flood-refused-at-egress-certs-not-rate-limited-new-hostname-reached", func(t *testing.T) {
 		g4D67(t, run, a, b, c, bHost)
 	})
 
+}
+
+// Disruptive, runs alone: scales boxe-egress and boxe-ingress to zero.
+func TestGatePhase4Shell(t *testing.T) {
+	r := g4Begin(t)
+	g4Start(t, r)
 	t.Run("shell-access-through-the-kubernetes-api-is-rbac-alone", func(t *testing.T) {
-		g4Shell(t, run, b, c, bHost, scaled)
+		g4Shell(t, r.run, r.b, r.c, r.bHost, r.scaled)
 	})
 }
 
