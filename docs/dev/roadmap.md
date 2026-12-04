@@ -14,7 +14,7 @@ Everything on this page is open; nothing here is built. When you finish an item,
 
 - **Overlapping rotation of the people-session key.** Rotating it logs every Person out.
 - **Guests that outlive an interception root.** A Guest's bundle file follows the Guest bundle, but a process keeps the roots it loaded, and the system store (filled at start) and nested containers already running (bind-mounted) do too, so a Sandbox older than the interception CA's 7-day age-in can fail inspected TLS once a new root signs; it is only warned (`TrustBundleStale`). Refreshing the system store and nested containers would narrow it to long-lived processes.
-- **CA rotation e2e for every CA.** The rotation proof from inside a Guest covers the Sandbox CA; the component, token issuer, ingress serving and interception CAs are covered by unit tests and the shared mechanism, not each by its own e2e case.
+- **CA rotation e2e for every CA.** The rotation proofs from inside a Guest cover the Sandbox CA and the interception CA; the component, token issuer and ingress serving CAs are covered by unit tests and the shared mechanism, not each by its own e2e case.
 - **Private Enterprise Number arc.** The certificate extensions use an OID under a GUID arc; replace it with an IANA PEN arc (`1.3.6.1.4.1.<PEN>`) before v1, once the number is assigned. The arc is the one value `boxex509.OIDArc`; the contracts' OID tables and `boxex509`'s tests name it too.
 - **`boxectl test` and `lint --ingress-domain`, and offline tests for IngressPolicy.**
 - **Gateways adopt the freshness package.** `boxe-node` proves its API view fresh; the gateways do not, and can decide on a stale view for about 83 s under an API partition (the tunnel reset's 90 s window covers this).

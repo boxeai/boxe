@@ -12,6 +12,12 @@
 // bundle deleted), a Sandbox pod cannot mount its trust volume and never
 // starts; once the job publishes the bundle it does.
 //
+// It also rotates the interception CA with a 60 s age-in and a 120 s
+// age-out: the new root is in the Guest bundle before it signs, and once it
+// signs a Sandbox started after it and a new process in one started before
+// it complete inspected TLS. Sandboxes elsewhere on the cluster whose
+// processes loaded the old root lose inspected TLS after the short age-out.
+//
 // It suspends the CronJob boxe-ca-rotate and runs the job itself, so it
 // runs alone. Needs internet access to example.com. Namespace
 // boxe-e2e-gtrust (BOXE_E2E_KEEP=1 keeps it).
@@ -197,6 +203,94 @@ spec:
 			in, d := inRunning()
 			return !in, d
 		})
+	})
+
+	// The interception CA rotates with short ages: the new root is in the
+	// Guest bundle before it signs; once it signs, a Sandbox started after
+	// it, and a new process in a Guest started before it (the file follows
+	// with kata-qemu), complete inspected TLS.
+	t.Run("the interception CA rotates", func(t *testing.T) {
+		const cm = "e2e-gtrust-mitm"
+		cfg := fmt.Sprintf(`{"namespace":%q,"cas":[{"name":"egress-mitm","sourceSecret":"boxe-egress-mitm-ca-source","poolSecret":"boxe-egress-mitm-ca","ageIn":"60s","ageOut":"120s"}]}`, carSys)
+		carKubectl(t, "", "-n", carSys, "create", "configmap", cm, "--from-literal=config.json="+cfg)
+		t.Cleanup(func() { _, _ = carKubectlTry("", "-n", carSys, "delete", "configmap", cm, "--ignore-not-found") })
+		image := strings.TrimSpace(carKubectl(t, "", "-n", carSys, "get", "cronjob", "boxe-ca-rotate", "-o",
+			"jsonpath={.spec.jobTemplate.spec.template.spec.containers[0].image}"))
+		step := func() {
+			t.Helper()
+			name := fmt.Sprintf("e2e-gtrust-mitm-%d", time.Now().UnixNano())
+			carKubectl(t, fmt.Sprintf(`apiVersion: batch/v1
+kind: Job
+metadata: {name: %s, namespace: %s}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      serviceAccountName: boxe-ca-rotate
+      restartPolicy: Never
+      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+      - name: rotate
+        image: %s
+        args: [rotate, --config=/etc/boxe-ca/config.json, --ca=egress-mitm]
+        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        volumeMounts: [{name: config, mountPath: /etc/boxe-ca, readOnly: true}]
+      volumes: [{name: config, configMap: {name: %s}}]
+`, name, carSys, image, cm), "apply", "-f", "-")
+			if out, err := carKubectlTry("", "-n", carSys, "wait", "--for=condition=Complete", "job/"+name, "--timeout=120s"); err != nil {
+				logs, _ := carKubectlTry("", "-n", carSys, "logs", "job/"+name)
+				t.Fatalf("rotation run failed: %v %s\n%s", err, out, logs)
+			}
+		}
+		pool := func() []string {
+			return gtFingerprints(gtBundles(t, "boxe.dev/egress-mitm"))
+		}
+		// Finish any rotation under way first, with these ages.
+		for n := 0; len(pool()) != 1; n++ {
+			if n > 8 {
+				t.Fatalf("the interception pool did not settle: %d roots", len(pool()))
+			}
+			step()
+			if len(pool()) != 1 {
+				time.Sleep(60 * time.Second)
+			}
+		}
+		gtSandbox(t, "gt-m1", true)
+		before := pool()
+		old := strings.TrimSpace(carKubectl(t, "", "-n", carSys, "get", "secret", "boxe-egress-mitm-ca-source", "-o", `jsonpath={.data.tls\.crt}`))
+		carKubectl(t, "", "-n", carSys, "delete", "secret", "boxe-egress-mitm-ca-source")
+		carEventually(t, 2*time.Minute, "cert-manager issues a new interception root", func() (bool, string) {
+			crt, err := carKubectlTry("", "-n", carSys, "get", "secret", "boxe-egress-mitm-ca-source", "-o", `jsonpath={.data.tls\.crt}`)
+			return err == nil && crt != "" && strings.TrimSpace(crt) != old, ""
+		})
+		step() // added: trusted, not signing
+		after := pool()
+		if len(after) != 2 {
+			t.Fatalf("after the add the interception bundle holds %d roots, want 2", len(after))
+		}
+		var added string
+		for _, fp := range after {
+			if !slices.Contains(before, fp) {
+				added = fp
+			}
+		}
+		if !slices.Contains(gtFingerprints(gtBundles(t, "boxe.dev/guest-trust")), added) {
+			t.Fatal("the Guest bundle lacks the new interception root before it signs")
+		}
+		time.Sleep(60 * time.Second)
+		step() // activated: the new root signs
+		// boxe-certminter re-reads its pool every 30 s; then every new
+		// leaf is the new root's.
+		time.Sleep(45 * time.Second)
+		gtSandbox(t, "gt-m2", true)
+		for _, sb := range []string{"gt-m2", "gt-m1"} {
+			carEventually(t, 2*time.Minute, sb+" completes inspected TLS under the new root", func() (bool, string) {
+				out, err := carKubectlTry("", "-n", gtNS, "exec", sb, "-c", "main", "--", "curl", "-sS", "-m", "15", "-o", "/dev/null", "-w", "%{http_code}", "https://example.com/")
+				return err == nil && strings.TrimSpace(out) == "200", out
+			})
+		}
 	})
 
 	t.Run("no Guest bundle, no Sandbox pod", func(t *testing.T) {
