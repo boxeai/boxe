@@ -1,6 +1,7 @@
-# Alert rules for boxe's serving-certificate minting limits
-# and boxe-node's API freshness, as a Prometheus Operator
-# PrometheusRule. Optional: it is not in
+# Alert rules for boxe, as a Prometheus Operator PrometheusRule: the
+# serving-certificate minting limits, boxe-node's API freshness, the policy
+# schema guard and rejected policies, Sandbox Token readiness, Credential
+# Provider failures and the decision log. Optional: it is not in
 # the boxe chart, because the PrometheusRule CRD exists only where
 # the Prometheus Operator is installed (kind has none). Apply it there with
 #
@@ -8,7 +9,8 @@
 #
 # or copy spec.groups into a plain Prometheus rule file. Scrape targets are
 # the install's job: these rules expect boxe-ingress's certs container
-# (:9092/metrics), boxe-egress's extproc container (:9091/metrics) and
+# (:9092/metrics) and extproc container (:9091/metrics), boxe-egress's
+# extproc container (:9091/metrics), boxe-controller and boxe-identity (:9091/metrics) and
 # boxe-node (the node's address, :9465/metrics) to be scraped with a pod
 # label, as the Operator's PodMonitor and the usual
 # kubernetes_sd relabelling give.
@@ -101,3 +103,98 @@ spec:
           Sandbox on its node gets SERVFAIL for every DNS name and no ingress delivery until the node reaches the API
           again; the rule set and Tunnel egress are unchanged.
         runbook_url: docs/guides/operations.md#runbook-boxe-node-api-stale
+  - name: boxe-policy
+    rules:
+    # The EgressPolicy CRD's schema revision is behind boxe's, or the schema
+    # sentinel is missing or pruned: boxe-egress decides no policy and
+    # denies all egress. Usually an upgrade that skipped the CRDs, or a
+    # deleted sentinel. Reported by boxe-controller (:9091/metrics).
+    - alert: BoxeEgressPolicySchemaGuardDenying
+      expr: max(boxe_egress_policy_crd_schema_outdated) == 1 or max(boxe_egress_policy_schema_sentinel_invalid) == 1
+      for: 1m
+      labels: {severity: critical}
+      annotations:
+        summary: boxe-egress denies all egress (CRD schema outdated or sentinel invalid)
+        description: >-
+          The EgressPolicy CRD's schema revision is missing or older than boxe's, or the schema sentinel
+          boxe-system/boxe-schema-sentinel is missing or pruned. boxe-egress trusts no policy and denies every request.
+        runbook_url: docs/guides/operations.md#runbook-policy-schema-guard
+    # The IngressPolicy schema sentinel is missing or pruned: boxe-ingress
+    # refuses every request (ingress_policy_untrusted).
+    - alert: BoxeIngressPolicySentinelInvalid
+      expr: max(boxe_ingress_policy_schema_sentinel_invalid) == 1
+      for: 1m
+      labels: {severity: critical}
+      annotations:
+        summary: boxe-ingress refuses all ingress (IngressPolicy sentinel invalid)
+        description: >-
+          The IngressPolicy schema sentinel boxe-system/boxe-schema-sentinel is missing or pruned. boxe-ingress trusts
+          no IngressPolicy and refuses every request as ingress_policy_untrusted.
+        runbook_url: docs/guides/operations.md#runbook-policy-schema-guard
+    # A policy is rejected (Accepted False: Invalid or Conflict) and allows
+    # nothing, for 15 minutes: long enough not to fire while someone fixes a
+    # policy they just applied.
+    - alert: BoxePoliciesRejected
+      expr: sum(boxe_egress_policies{state="rejected"}) > 0 or sum(boxe_ingress_policies{state="rejected"}) > 0
+      for: 15m
+      labels: {severity: warning}
+      annotations:
+        summary: '{{ $value | humanize }} boxe policies are rejected'
+        description: >-
+          Policies whose Accepted condition is False (Invalid or Conflict) allow nothing and keep denying the hosts
+          they name. The condition's message says why.
+        runbook_url: docs/guides/operations.md#runbook-rejected-policies
+  - name: boxe-credentials
+    rules:
+    # boxe-identity cannot mint Sandbox Tokens (no usable signing key) or
+    # serve its issuer (no usable issuer serving CA). Sandbox-to-Sandbox
+    # calls, sandboxJwt credentials and AWS roles fail. /readyz does not
+    # show it. Reported by boxe-identity (:9091/metrics).
+    - alert: BoxeIdentityTokenNotReady
+      expr: min by (component) (boxe_identity_token_ready{component=~"key_pool|issuer_ca"}) == 0
+      for: 5m
+      labels: {severity: critical}
+      annotations:
+        summary: boxe-identity's {{ $labels.component }} is unusable; Sandbox Tokens fail
+        description: >-
+          boxe-identity reports its {{ $labels.component }} unusable. MintSandboxToken is refused (key_pool) or the
+          issuer fails every TLS handshake (issuer_ca): Sandbox-to-Sandbox calls, sandboxJwt credentials and AWS
+          roles fail.
+        runbook_url: docs/guides/operations.md#runbook-sandbox-tokens-not-ready
+    # A Credential Provider answers 500 or 503 (or does not answer), for 10
+    # minutes: credentialed requests get 503 credential_unavailable.
+    - alert: BoxeCredentialProviderFailing
+      expr: sum by (namespace, pod) (increase(boxe_credential_fetches_total{result=~"500|503"}[5m])) > 0
+      for: 10m
+      labels: {severity: warning}
+      annotations:
+        summary: Credential Provider calls from boxe-egress {{ $labels.pod }} are failing
+        description: >-
+          {{ $value | humanize }} Credential Provider calls from {{ $labels.pod }} failed (500 or 503) in the last 5
+          minutes. Requests that need those credentials are answered 503 credential_unavailable.
+        runbook_url: docs/guides/operations.md#runbook-credential-provider-failing
+  - name: boxe-decision-log
+    rules:
+    # A gateway's decision log is more than 1 MiB behind Envoy's log for 10
+    # minutes: decision events are late.
+    - alert: BoxeDecisionLogLagging
+      expr: max by (namespace, pod) (boxe_egress_connection_log_lag_bytes) > 1048576 or max by (namespace, pod) (boxe_ingress_delivery_log_lag_bytes) > 1048576
+      for: 10m
+      labels: {severity: warning}
+      annotations:
+        summary: the decision log of {{ $labels.pod }} is falling behind
+        description: >-
+          {{ $labels.pod }} has {{ $value | humanize1024 }}B of Envoy's log not yet turned into decision events.
+          Decision events for what Envoy decided alone are late; the decisions themselves were enforced.
+        runbook_url: docs/guides/operations.md#runbook-decision-log-lagging
+    # Decision events that could not be encoded or written: they are lost.
+    - alert: BoxeDecisionEventWriteErrors
+      expr: sum by (namespace, pod, component) (increase(boxe_decision_event_write_errors_total[5m])) > 0
+      for: 5m
+      labels: {severity: warning}
+      annotations:
+        summary: '{{ $labels.component }} in {{ $labels.pod }} cannot write decision events'
+        description: >-
+          {{ $value | humanize }} decision events from {{ $labels.component }} in {{ $labels.pod }} could not be
+          written in the last 5 minutes and are lost. The decisions themselves were made and enforced.
+        runbook_url: docs/guides/operations.md#runbook-decision-log-lagging

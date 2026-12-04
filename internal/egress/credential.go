@@ -213,6 +213,11 @@ func NewCredentialMetrics(reg prometheus.Registerer) *CredentialMetrics {
 			Buckets: []float64{.001, .0025, .005, .01, .025, .05, .1, .25, .5, 1, 2, 4},
 		}, []string{"outcome"}),
 	}
+	// The provider outcomes an alert matches exist from the start, so a
+	// rate over them works before the first failure.
+	for _, r := range []string{"ok", "403", "500", "503"} {
+		m.Fetches.WithLabelValues(r)
+	}
 	reg.MustRegister(m.Fetches, m.Latency)
 	return m
 }

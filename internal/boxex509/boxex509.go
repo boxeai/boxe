@@ -14,16 +14,21 @@ import (
 	"github.com/samueltorres/boxe/internal/spiffeid"
 )
 
-// The boxe arc is provisional: a GUID-derived OID under
-// 1.2.840.113556.1.8000.2554, to be replaced by an IANA PEN arc before v1.
+// The boxe arc is a GUID-derived OID under 1.2.840.113556.1.8000.2554,
+// unique without registration. OIDArc is the only place it is written;
+// every boxe OID is derived from it.
 var (
 	// OIDArc is boxe's private arc (GUID 410ee70d-71b4-411a-b0cc-ae4c1a8516db).
 	OIDArc = asn1.ObjectIdentifier{1, 2, 840, 113556, 1, 8000, 2554, 16654, 59149, 29108, 16666, 45260, 11422746, 8722139}
 	// OIDSandboxIdentity is the Sandbox identity extension (<arc>.1).
-	OIDSandboxIdentity = asn1.ObjectIdentifier{1, 2, 840, 113556, 1, 8000, 2554, 16654, 59149, 29108, 16666, 45260, 11422746, 8722139, 1}
+	OIDSandboxIdentity = underArc(1)
 	// OIDComponentPodIdentity is the component pod identity extension (<arc>.2).
-	OIDComponentPodIdentity = asn1.ObjectIdentifier{1, 2, 840, 113556, 1, 8000, 2554, 16654, 59149, 29108, 16666, 45260, 11422746, 8722139, 2}
+	OIDComponentPodIdentity = underArc(2)
 )
+
+func underArc(n int) asn1.ObjectIdentifier {
+	return append(append(asn1.ObjectIdentifier(nil), OIDArc...), n)
+}
 
 // ComponentPodIdentityVersion is the only version defined.
 const ComponentPodIdentityVersion = 1

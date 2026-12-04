@@ -36,6 +36,14 @@ type DeliveryLog struct {
 	Records *prometheus.CounterVec
 }
 
+// NewDeliveryLogLag registers boxe_ingress_delivery_log_lag_bytes with reg.
+func NewDeliveryLogLag(reg prometheus.Registerer) prometheus.Gauge {
+	g := prometheus.NewGauge(prometheus.GaugeOpts{Name: "boxe_ingress_delivery_log_lag_bytes",
+		Help: "Bytes of Envoy's delivery log not yet turned into decision events."})
+	reg.MustRegister(g)
+	return g
+}
+
 // NewDeliveryLogRecords registers the records counter with reg.
 func NewDeliveryLogRecords(reg prometheus.Registerer) *prometheus.CounterVec {
 	c := prometheus.NewCounterVec(prometheus.CounterOpts{

@@ -88,7 +88,7 @@ The full list, with every label value, is in [Decision events](../reference/deci
 
 ## Alerts
 
-boxe ships alert rules for the Ingress Gateway's minting limits and `boxe-node`'s view of the API: [`deploy/monitoring/prometheus-rules.yaml`](../../deploy/monitoring/prometheus-rules.yaml), a Prometheus Operator `PrometheusRule`. It is not part of the `boxe` chart, because its CRD exists only where the Operator is installed. Apply it yourself, or copy its `spec.groups` into a Prometheus rule file. The rules expect the ports above to be scraped with a `pod` label.
+boxe ships alert rules for the Ingress Gateway's minting limits, `boxe-node`'s view of the API, the policy schema guard and rejected policies, Sandbox Token readiness, Credential Provider failures and the decision log: [`deploy/monitoring/prometheus-rules.yaml`](../../deploy/monitoring/prometheus-rules.yaml), a Prometheus Operator `PrometheusRule`. It is not part of the `boxe` chart, because its CRD exists only where the Operator is installed. Apply it yourself, or copy its `spec.groups` into a Prometheus rule file. The rules expect the ports above to be scraped with a `pod` label, including `boxe-controller` and `boxe-identity`.
 
 | Alert | Fires when | Severity | Runbook |
 |---|---|---|---|
@@ -97,21 +97,23 @@ boxe ships alert rules for the Ingress Gateway's minting limits and `boxe-node`'
 | `BoxeIngressLiveLeavesNearCap` | A replica's live leaves are above 80% of its cap for 5 minutes | warning | [Ingress minting limits](#runbook-ingress-minting-limits) |
 | `BoxeEgressSandboxCyclingIngressHostnames` | A `boxe-egress` replica refused a Sandbox's new ingress hostnames for 5 minutes | warning | [Ingress minting limits](#runbook-ingress-minting-limits) |
 | `BoxeNodeAPIStale` | A `boxe-node` has been stale for 1 minute | critical | [boxe-node API stale](#runbook-boxe-node-api-stale) |
+| `BoxeEgressPolicySchemaGuardDenying` | The EgressPolicy CRD's schema revision is behind, or its schema sentinel is missing or pruned, for 1 minute: all egress is denied | critical | [Policy schema guard](#runbook-policy-schema-guard) |
+| `BoxeIngressPolicySentinelInvalid` | The IngressPolicy schema sentinel is missing or pruned for 1 minute: all ingress is refused | critical | [Policy schema guard](#runbook-policy-schema-guard) |
+| `BoxePoliciesRejected` | Some EgressPolicy or IngressPolicy has been rejected for 15 minutes | warning | [Rejected policies](#runbook-rejected-policies) |
+| `BoxeIdentityTokenNotReady` | `boxe-identity`'s token signing keys or issuer serving CA have been unusable for 5 minutes | critical | [Sandbox Tokens not ready](#runbook-sandbox-tokens-not-ready) |
+| `BoxeCredentialProviderFailing` | A `boxe-egress` replica's Credential Provider calls failed (500 or 503) in every 5-minute window for 10 minutes | warning | [Credential Provider failing](#runbook-credential-provider-failing) |
+| `BoxeDecisionLogLagging` | A gateway's decision log has been more than 1 MiB behind Envoy's log for 10 minutes | warning | [Decision log lagging](#runbook-decision-log-lagging) |
+| `BoxeDecisionEventWriteErrors` | Decision events could not be written, for 5 minutes | warning | [Decision log lagging](#runbook-decision-log-lagging) |
 
-No other rules ship. These conditions are also worth alerting on:
+These conditions are also worth alerting on, with rules of your own:
 
 | Condition | Expression | Why |
 |---|---|---|
-| The CRD skew guard denies all egress | `boxe_egress_policy_crd_schema_outdated == 1` or `boxe_egress_policy_schema_sentinel_invalid == 1` | `boxe-egress` denies everything ([below](#upgrades-and-the-crd-skew-guard)) |
-| The IngressPolicy sentinel is missing or pruned | `boxe_ingress_policy_schema_sentinel_invalid == 1` | `boxe-ingress` refuses every request as `ingress_policy_untrusted` |
-| Sandbox Tokens cannot be minted | `boxe_identity_token_ready == 0` | No Sandbox-to-Sandbox calls, no AWS roles |
 | `boxe-ingress` holds no token keys | `boxe_ingress_token_keys == 0` | Every Sandbox Caller is refused |
-| Rejected policies | `boxe_egress_policies{state="rejected"} > 0` | A rejected policy allows nothing |
 | Policy status is going stale | `rate(boxe_egress_policy_status_syncs_total{result="unready"}[10m]) > 0` | `Accepted` conditions stop updating |
-| Providers refusing or failing | `boxe_credential_fetches_total{result=~"403|500|503"}` increasing | The gateway's `credential not applied` log lines name the code and the provider's message |
-| A Credential Provider is failing | `rate(boxe_decisions_total{reason="credential_unavailable"}[5m]) > 0` | Credentialed requests get 503 |
+| Providers refusing | `boxe_credential_fetches_total{result="403"}` increasing | Usually a missing grant or Secret; the gateway's `credential not applied` log lines name the code and the provider's message |
 | A decision process is down | `rate(boxe_decisions_total{reason="extproc_unavailable"}[5m]) > 0` | That gateway pod denies everything |
-| The decision log falls behind | `boxe_egress_connection_log_lag_bytes` or `boxe_ingress_delivery_log_lag_bytes` growing; `boxe_decision_event_write_errors_total` increasing | Events are late or lost |
+| CA rotation fails | failed Jobs of CronJob `boxe-ca-rotate` (`kube_job_status_failed` from kube-state-metrics) | A failing run leaves the pool as it is; see [Rotation](#rotation) |
 | A sandbox node is not enforcing | the node keeps the taint `boxe.dev/not-enforcing` | No metric; see [Node startup taint](#node-startup-taint) |
 
 ### Runbook: ingress minting limits
@@ -166,6 +168,58 @@ It is fresh again once every watch is re-established and a heartbeat has succeed
 4. If heartbeats succeed but a watch is not established, an informer cannot list or watch (RBAC, or a CRD it cannot read). The log names it.
 
 Nothing needs restarting afterwards: DNS and delivery come back within seconds of the API answering.
+
+### Runbook: policy schema guard
+
+`boxe-egress` trusts an EgressPolicy list only while the `EgressPolicy` CRD carries boxe's schema revision and the sentinel `boxe-system/boxe-schema-sentinel` is intact; `boxe-ingress` trusts IngressPolicies only while the `IngressPolicy` sentinel is intact. Otherwise it denies everything ([why](#upgrades-and-the-crd-skew-guard)). `boxe-controller` reports both.
+
+**`BoxeEgressPolicySchemaGuardDenying`, `BoxeIngressPolicySentinelInvalid`.**
+
+1. After an upgrade, the CRDs were most likely not applied first. Apply this release's: `kubectl apply --server-side -f deploy/charts/boxe/crds/`. Never apply an older release's.
+2. If a sentinel was deleted or edited, upgrade the release with the values it has (`helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values`), which applies it again. It does not heal itself.
+3. The gauges return to 0 within the controller's next round, and the gateways decide again.
+
+### Runbook: rejected policies
+
+A rejected policy (`Accepted` `False`) allows nothing and keeps denying the hosts it names. Its reason is `Invalid` (the message names the field) or `Conflict` (it disagrees with another policy that selects the same Sandboxes; the message names it).
+
+**`BoxePoliciesRejected`.**
+
+```shell
+kubectl get egresspolicies,ingresspolicies -A                # the Accepted column is False for a rejected one
+kubectl -n <namespace> describe egresspolicy <name>           # the Accepted condition's reason and message
+```
+
+Fix each policy, checking it offline first with `boxectl lint` and `boxectl test` ([Egress](egress.md)), or delete it. The alert waits 15 minutes so that a policy being fixed does not page.
+
+### Runbook: Sandbox Tokens not ready
+
+`boxe-identity` mints Sandbox Tokens with the key pool in Secret `boxe-identity-token-keys` and serves its issuer with a certificate from the issuer serving CA pool `boxe-identity-issuer-ca`. While either is unusable, `boxe_identity_token_ready{component}` is 0 and it logs `token key pool unusable` or `issuer serving CA unusable` once a minute. Sandbox-to-Sandbox calls, `sandboxJwt` credentials and AWS roles fail; `/readyz` stays ready, because Sandbox Certificates are unaffected.
+
+**`BoxeIdentityTokenNotReady`.**
+
+- `component="key_pool"`: `go run ./cmd/boxe-identity keys list` shows the pool. If the Secret is missing, re-run the init Job ([People session key](#people-session-key) shows how; the Job is `boxe-identity-init`). If no key is active, `activate` one ([Sandbox Token signing keys](#sandbox-token-signing-keys)).
+- `component="issuer_ca"`: the pool comes from the rotation job. Check `kubectl -n boxe-system get certificate boxe-identity-issuer-ca` and the logs of the latest `boxe-ca-rotate` Job ([How a CA rotates](#how-a-ca-rotates)).
+
+### Runbook: Credential Provider failing
+
+The Egress Gateway calls a Credential Provider for every request a rule injects a credential into. A provider that answers 500 or 503, times out or cannot be reached fails closed: the request gets 503 `credential_unavailable` and is never sent.
+
+**`BoxeCredentialProviderFailing`.**
+
+1. `boxe-egress`'s log lines `credential not applied` name the gRPC code and the provider's message.
+2. Check the provider: `kubectl -n boxe-system get pods -l app.kubernetes.io/name=boxe-credprovider-k8s` (or `-aws`) and its log. `boxe-credprovider-k8s` reads the API server on every call; `boxe-credprovider-aws` calls STS.
+3. 403s (refusals: a missing grant, Secret or IAM permission) are not this alert; see `credential_refused` in [Troubleshoot a denied request](#troubleshoot-a-denied-request).
+
+### Runbook: decision log lagging
+
+Each gateway's ext_proc turns Envoy's own log (connections Envoy decided alone, and ingress deliveries) into decision events. The lag gauges are the bytes not yet read; write errors are events that could not be written to stdout. Enforcement does not depend on either: the decisions were made, only their events are late or missing.
+
+**`BoxeDecisionLogLagging`, `BoxeDecisionEventWriteErrors`.**
+
+1. Check the `extproc` container of the alert's `pod`: CPU throttling against its limit, and its log for `connection log` or `delivery log` errors.
+2. Write errors mean stdout itself failed: check the node's container runtime and log rotation.
+3. A restarted `extproc` resumes from where it stopped, so restarting the container does not lose events; deleting the pod loses what was not yet read.
 
 ## Node startup taint
 
