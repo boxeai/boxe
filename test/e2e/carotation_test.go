@@ -155,9 +155,10 @@ spec:
 // carCurl is one HTTPS request from a Guest through the Egress Gateway; it
 // returns the HTTP status, or "000" when the connection failed.
 func carCurl(sandbox string) string {
-	out, _ := carKubectlTry("", "-n", carNS, "exec", sandbox, "-c", "main", "--",
-		"curl", "-s", "-o", "/dev/null", "-m", "10", "-w", "%{http_code}", "https://example.com/")
-	return strings.TrimSpace(out)
+	// Stdout only: kubectl exec reports curl's exit status on stderr.
+	out, _ := exec.Command("kubectl", "--context", "kind-boxe", "-n", carNS, "exec", sandbox, "-c", "main", "--",
+		"curl", "-s", "-o", "/dev/null", "-m", "10", "-w", "%{http_code}", "https://example.com/").Output()
+	return strings.TrimSpace(string(out))
 }
 
 func carSandbox(t *testing.T, name string) {
