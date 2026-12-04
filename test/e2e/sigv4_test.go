@@ -29,23 +29,18 @@
 //     event, metric or response.
 //
 // It changes, and restores at the end: CoreDNS's Corefile (a us-east-1
-// zone answering Floci's address), ConfigMap boxe-egress-upstream-ca (the
-// simulator's CA; boxe-egress restarted), boxe-credprovider-aws (its STS
-// endpoint and CA; reset to the manifest). Needs the stack deployed with
+// zone answering Floci's address; boxe-egress restarted, so it holds no
+// other suite's address for those names), boxe-credprovider-aws (its STS
+// endpoint and CA; reset to the manifest). Floci's certificate is from the
+// e2e upstream CA, which boxe-egress trusts. Needs the stack deployed with
 // this package's CRD and images. BOXE_E2E_KEEP=1 keeps the namespaces.
 //
 //	go test -tags e2e ./test/e2e/ -run SigV4 -count=1 -v
 package e2e
 
 import (
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
-	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,39 +72,12 @@ func svCerts(t *testing.T) (caPEM, certPEM, keyPEM string) {
 	return svSimCerts(t, svSimHost, svNames)
 }
 
-// svSimCerts returns a test CA and a serving leaf for a simulator named cn
-// that also serves names, all PEM: RSA, PKCS#8, which Floci's TLS stack
-// reads.
+// svSimCerts returns the e2e upstream CA and a serving leaf from it for a
+// simulator named cn that also serves names, all PEM: RSA, PKCS#8, which
+// Floci's TLS stack reads.
 func svSimCerts(t *testing.T, cn string, names []string) (caPEM, certPEM, keyPEM string) {
 	t.Helper()
-	caKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now()
-	caTmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "boxe e2e sigv4 simulator CA"},
-		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour), IsCA: true, BasicConstraintsValid: true,
-		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ca, _ := x509.ParseCertificate(caDER)
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	leafTmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: cn},
-		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour), DNSNames: names,
-		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, ca, &key.PublicKey, caKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	k8, _ := x509.MarshalPKCS8PrivateKey(key)
-	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})),
-		string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})),
-		string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: k8}))
+	return e2eOriginCert(t, cn, names)
 }
 
 // svGuestSaw is everything the Guests received, for the leak scan.
@@ -201,7 +169,7 @@ func svApplyStdin(t *testing.T, manifest string) {
 	}
 }
 
-// Disruptive, runs alone: changes CoreDNS, boxe-credprovider-aws and boxe-egress-upstream-ca.
+// Disruptive, runs alone: changes CoreDNS and boxe-credprovider-aws, and restarts boxe-egress.
 func TestSigV4(t *testing.T) {
 	awpBuildImage(t, "test/e2e/awsprovider/client", "e2e-awsp")
 	hcBash(t, fmt.Sprintf(`eval "$(hack/env.sh)"
@@ -226,7 +194,6 @@ hack/image-push.sh %[1]s`, svImage))
 		_, _ = dlTry("-n", dlInstallNS, "delete", "pod", svGateway, "--ignore-not-found", "--wait=false")
 		_, _ = dlTry("-n", dlInstallNS, "delete", "configmap", "sv-sim-ca", "--ignore-not-found")
 		_, _ = dlTry("replace", "-f", installManifest("boxe-credprovider-aws.yaml"))
-		_, _ = dlTry("-n", dlInstallNS, "delete", "configmap", "boxe-egress-upstream-ca", "--ignore-not-found")
 		_, _ = dlTry("-n", dlInstallNS, "rollout", "restart", "deploy/boxe-egress")
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = dlTry("delete", "namespace", svNS, svSimNS, "--ignore-not-found", "--wait=false")
@@ -262,13 +229,6 @@ data:
 ---
 apiVersion: v1
 kind: ConfigMap
-metadata: {name: boxe-egress-upstream-ca, namespace: %[5]s}
-data:
-  ca.pem: |
-%[4]s
----
-apiVersion: v1
-kind: ConfigMap
 metadata: {name: sv-sim-ca, namespace: %[1]s}
 data:
   ca.pem: |
@@ -291,7 +251,8 @@ us-east-1.amazonaws.com:53 {
 }
 `, flociIP))
 
-	// The gateway trusts the simulator's CA; the aws provider calls its STS.
+	// The gateway forgets any other suite's address for the AWS names; the
+	// aws provider calls this Floci's STS.
 	dlKubectl(t, "-n", dlInstallNS, "rollout", "restart", "deploy/boxe-egress")
 	dlKubectl(t, "apply", "-f", installManifest("boxe-credprovider-aws.yaml"))
 	dlKubectl(t, "-n", dlInstallNS, "patch", "deploy/boxe-credprovider-aws", "--type=json", "-p", `[

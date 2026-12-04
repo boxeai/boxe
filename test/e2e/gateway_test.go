@@ -29,15 +29,8 @@ package e2e
 
 import (
 	"bufio"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
-	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -162,44 +155,6 @@ func gwMint(t *testing.T, sandbox, dir string) gwMinted {
 		t.Fatalf("mint %s: %q %v", sandbox, out, err)
 	}
 	return m
-}
-
-// gwOriginPKI writes a CA and a certificate for every origin name.
-func gwOriginPKI(t *testing.T, dir string) (caFile, certFile, keyFile string) {
-	t.Helper()
-	caKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	caTmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "boxe e2e origin CA"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(48 * time.Hour), IsCA: true,
-		KeyUsage: x509.KeyUsageCertSign, BasicConstraintsValid: true}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, caKey.Public(), caKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ca, _ := x509.ParseCertificate(caDER)
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	var names []string
-	for _, s := range []string{"gw-https", "gw-plain", "gw-pass", "gw-other", "gw-attacker"} {
-		names = append(names, gwHost(s))
-	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "boxe e2e origin"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(48 * time.Hour), DNSNames: names,
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, key.Public(), caKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyDER, _ := x509.MarshalPKCS8PrivateKey(key)
-	caFile, certFile, keyFile = filepath.Join(dir, "ca.pem"), filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
-	for f, b := range map[string][]byte{
-		caFile:   pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}),
-		certFile: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
-		keyFile:  pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}),
-	} {
-		if err := os.WriteFile(f, b, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return caFile, certFile, keyFile
 }
 
 // gwEvents reads every decision event the boxe-egress pods have written.
@@ -353,22 +308,23 @@ hack/image-push.sh boxe/%s:dev`, b.name, b.name, bin, b.name))
 		}
 		_, _ = gwKubectlTry("-n", gwInstallNS, "delete", "pod", gwClient, "--ignore-not-found", "--wait=false")
 		_, _ = gwKubectlTry("delete", "namespace", gwNS, "--ignore-not-found", "--wait=false")
-		_, _ = gwKubectlTry("-n", gwInstallNS, "delete", "configmap", "boxe-egress-upstream-ca", "--ignore-not-found")
 		_, _ = gwKubectlTry("apply", "-f", installManifest("boxe-egress.yaml"))
 		_, _ = gwKubectlTry("-n", gwInstallNS, "rollout", "restart", "deploy/boxe-egress")
 	})
 
-	// The origins' CA, trusted by boxe-egress for re-origination.
+	// The origins' certificate, from the e2e upstream CA boxe-egress trusts
+	// for re-origination.
 	pki := t.TempDir()
-	caFile, certFile, keyFile := gwOriginPKI(t, pki)
+	var names []string
+	for _, s := range []string{"gw-https", "gw-plain", "gw-pass", "gw-other", "gw-attacker"} {
+		names = append(names, gwHost(s))
+	}
+	_, certFile, keyFile := e2eOriginPKI(t, pki, names)
 	gwKubectl(t, "apply", "-f", "test/e2e/gateway/manifests.yaml", "--dry-run=client", "-o", "name")
 	gwRun(t, "bash", "-c", fmt.Sprintf(`set -e
 kubectl --context %[1]s create namespace %[2]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
-kubectl --context %[1]s -n %[2]s create secret tls gw-origin-tls --cert=%[3]s --key=%[4]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
-kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from-file=ca.pem=%[6]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
-		gwCtx, gwNS, certFile, keyFile, gwInstallNS, caFile))
-	gwKubectl(t, "-n", gwInstallNS, "rollout", "restart", "deploy/boxe-egress")
-	gwKubectl(t, "-n", gwInstallNS, "rollout", "status", "deploy/boxe-egress", "--timeout=180s")
+kubectl --context %[1]s -n %[2]s create secret tls gw-origin-tls --cert=%[3]s --key=%[4]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
+		gwCtx, gwNS, certFile, keyFile))
 
 	_, _ = gwKubectlTry("-n", gwInstallNS, "delete", "pod", gwClient, "--ignore-not-found", "--wait=true")
 	gwKubectl(t, "apply", "-f", "test/e2e/gateway/manifests.yaml")

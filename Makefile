@@ -148,6 +148,7 @@ E2E = go test -tags e2e ./test/e2e/ -count=1 -v -parallel $(E2E_PARALLEL) -timeo
 deploy:
 	$(PRUNE_RBAC)
 	CTX=$(CTX) BOXE_TIMING=$(GATE_TIMING) hack/helm-deploy.sh
+	CTX=$(CTX) hack/e2e-upstream-ca.sh
 	kubectl --context $(CTX) -n boxe-system rollout restart daemonset,deployment >/dev/null 2>&1 || true
 
 e2e:
@@ -175,6 +176,7 @@ gate: registry-gc images sandbox-base-image
 	# is named by a hash of its spec, so a changed one runs again.
 	CTX=$(CTX) BOXE_TIMING=$(GATE_TIMING) hack/helm-deploy.sh
 	CTX=$(CTX) hack/prune-netpol.sh
+	CTX=$(CTX) hack/e2e-upstream-ca.sh
 	kubectl --context $(CTX) -n boxe-system rollout restart $(GATE_RESTART)
 	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-identity deploy/boxe-podcert deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do \
 	  kubectl --context $(CTX) -n boxe-system rollout status $$d --timeout=300s || exit 1; done

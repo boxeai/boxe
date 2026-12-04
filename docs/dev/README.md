@@ -175,8 +175,9 @@ Test in layers, cheapest first. A security property is not done until the last l
 2. deletes the `boxe-e2e-` namespaces a finished or killed run left (`hack/e2e-clean.sh`): their Kata guests would hold the memory pool this run's Sandboxes need. `BOXE_E2E_KEEP=1` namespaces go too;
 3. publishes the public roots (`hack/public-roots.sh`);
 4. installs the chart as Helm release `boxe` (`hack/helm-deploy.sh`): applies its CRDs first, as Flux and Argo CD do, then upgrades the release with `deploy/kind/boxe-values.yaml` (plus `deploy/kind/timing-production.yaml` with `GATE_TIMING=production`), server-side with `--force-conflicts` and `--take-ownership`, so this tree's version replaces whatever another branch installed; replaces `boxe-install` when this tree's settings differ; then deletes NetworkPolicies this tree does not define (`hack/prune-netpol.sh`);
-5. restarts `GATE_RESTART` (every component but `boxe-identity` and `boxe-podcert`, which hold the CA signers) and waits for every rollout;
-6. runs every e2e suite in one `go test` run, as `make e2e` does.
+5. installs the e2e upstream CA (`hack/e2e-upstream-ca.sh`): one CA, made once and kept in Secret `boxe-system/boxe-e2e-upstream-ca`, that every e2e origin's certificate is signed with, and ConfigMap `boxe-egress-upstream-ca`, through which `boxe-egress` trusts it. `make deploy` runs it too;
+6. restarts `GATE_RESTART` (every component but `boxe-identity` and `boxe-podcert`, which hold the CA signers) and waits for every rollout;
+7. runs every e2e suite in one `go test` run, as `make e2e` does.
 
 `GATE_RUN=<regexp>` narrows the run (`-run`).
 
@@ -186,15 +187,15 @@ Test in layers, cheapest first. A security property is not done until the last l
 
 The e2e suites share one cluster, so each is one of two kinds, named in a comment above its test function:
 
-- **Disruptive**: it breaks or changes something others rely on. It blocks the API, kills, restarts, scales or re-renders a component, changes a cluster-wide object (a CRD, an admission binding, CoreDNS, `boxe-egress-upstream-ca`, a ClusterRole, nodes), or counts a gateway-wide metric. These run alone, one after another, first.
+- **Disruptive**: it breaks or changes something others rely on. It blocks the API, kills, restarts, scales or re-renders a component, changes a cluster-wide object (a CRD, an admission binding, CoreDNS, a ClusterRole, nodes), or counts a gateway-wide metric. These run alone, one after another, first.
 - **Isolated**: it works only in its own namespace and on its own cluster-scoped objects, and only reads what others share. These call `parallelSuite` and run together after the disruptive ones, up to `E2E_PARALLEL` at once.
 
 | Kind | Suites |
 |---|---|
-| Disruptive | `TestAudit`, `TestAWSProvider`, `TestBoxeSandbox`, `TestCARotation`, `TestComponentIdentity`, `TestCredentialProvider`, `TestCredentials`, `TestDecisionLog`, `TestEgressGateway`, `TestFailureModes`, `TestGate`, `TestGatePhase2`, `TestGatePhase3`, `TestGatePhase4`, `TestGuestTrust`, `TestHelmRelease`, `TestIngressCRDSkew`, `TestIngressGateway`, `TestNodeAgent`, `TestNodeStartupTaint`, `TestRoutes`, `TestSandboxPodAdmission`, `TestSigV4`, `TestThreatMatrix`, `TestTunnel` |
-| Isolated | `TestConsole`, `TestCreatorStamp`, `TestCredentialURIs`, `TestDNSRelay`, `TestIngressDelivery`, `TestIngressPolicyStatus`, `TestPeople`, `TestSandboxCLI`, `TestSandboxClass`, `TestSandboxIdentity`, `TestSandboxLabel`, `TestSandboxPool`, `TestSandboxToSandbox`, `TestSandboxToken`, `TestTrustBundle` |
+| Disruptive | `TestAudit`, `TestAWSProvider`, `TestBoxeSandbox`, `TestCARotation`, `TestCredentialProvider`, `TestCredentials`, `TestDecisionLog`, `TestEgressGateway`, `TestFailureModes`, `TestGate`, `TestGatePhase2`, `TestGatePhase3`, `TestGatePhase4`, `TestGuestTrust`, `TestHelmRelease`, `TestIngressCRDSkew`, `TestIngressGateway`, `TestNodeAgent`, `TestNodeStartupTaint`, `TestRoutes`, `TestSigV4`, `TestThreatMatrix`, `TestTunnel` |
+| Isolated | `TestComponentIdentity` (disruptive with `BOXE_E2E_ROTATION=1`), `TestConsole`, `TestCreatorStamp`, `TestCredentialURIs`, `TestDNSRelay`, `TestIngressDelivery`, `TestIngressPolicyStatus`, `TestPeople`, `TestSandboxCLI`, `TestSandboxClass`, `TestSandboxIdentity`, `TestSandboxLabel`, `TestSandboxPodAdmission`, `TestSandboxPool`, `TestSandboxToSandbox`, `TestSandboxToken`, `TestTrustBundle` |
 
-Kata guests take their memory from one huge-page pool the VM's nodes share (10 GiB): each guest uses 1 GiB plus its pod's memory limit, the scheduler does not see the pool, and a guest that finds it empty fails to start. So each isolated suite declares the most guest memory it holds at once and its namespaces, waits until that much of the pool is free, and gives it back only once its namespaces are deleted (`test/e2e/parallel_test.go`); Sandboxes someone left running count against the pool. A new suite is disruptive unless it is shown isolated; a new isolated suite declares its memory.
+Kata guests take their memory from one huge-page pool the VM's nodes share (10 GiB): each guest uses 1 GiB plus its pod's memory limit, the scheduler does not see the pool, and a guest that finds it empty fails to start. So each isolated suite declares the most guest memory it holds at once and its namespaces, waits until that much of the pool is free, and gives it back only once its namespaces are deleted (`test/e2e/parallel_test.go`); Sandboxes someone left running count against the pool. A new suite is disruptive unless it is shown isolated; a new isolated suite declares its memory. Every e2e origin's certificate comes from the e2e upstream CA (`e2eOriginCert`), so no suite installs an upstream CA of its own.
 
 ### e2e switches
 

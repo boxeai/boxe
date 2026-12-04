@@ -41,9 +41,10 @@
 //     provider's refusal carries STS's AccessDenied.
 //
 // It changes, and restores at the end: CoreDNS's Corefile (a us-east-1 zone
-// answering this suite's Floci), ConfigMap boxe-egress-upstream-ca (the
-// simulator's CA; boxe-egress restarted) and boxe-credprovider-aws (its STS
-// endpoint and CA; reset to the manifest). BOXE_E2E_KEEP=1 keeps the
+// answering this suite's Floci; boxe-egress restarted, so it holds no other
+// suite's address for those names) and boxe-credprovider-aws (its STS
+// endpoint and CA; reset to the manifest). Floci's certificate is from the
+// e2e upstream CA, which boxe-egress trusts. BOXE_E2E_KEEP=1 keeps the
 // namespaces.
 //
 //	go test -tags e2e ./test/e2e/ -run 'TestGatePhase3$' -count=1 -v -timeout 40m
@@ -180,7 +181,7 @@ func g3ProviderLines(t *testing.T, since time.Time, msg, sandboxName string) []m
 	return out
 }
 
-// Disruptive, runs alone: changes CoreDNS, boxe-credprovider-aws and boxe-egress-upstream-ca.
+// Disruptive, runs alone: changes CoreDNS and boxe-credprovider-aws, and restarts boxe-egress.
 func TestGatePhase3(t *testing.T) {
 	awpBuildImage(t, "test/e2e/awsprovider/client", "e2e-awsp")
 	awpBuildImage(t, "test/e2e/sandboxtoken/client", "e2e-token")
@@ -203,7 +204,6 @@ hack/image-push.sh %[1]s`, svImage))
 		_, _ = dlTry("-n", dlInstallNS, "delete", "pod", g3Minter, "--ignore-not-found", "--wait=false")
 		_, _ = dlTry("-n", dlInstallNS, "delete", "configmap", "g3-sim-ca", "--ignore-not-found")
 		_, _ = dlTry("replace", "-f", installManifest("boxe-credprovider-aws.yaml"))
-		_, _ = dlTry("-n", dlInstallNS, "delete", "configmap", "boxe-egress-upstream-ca", "--ignore-not-found")
 		_, _ = dlTry("-n", dlInstallNS, "rollout", "restart", "deploy/boxe-egress")
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = dlTry("delete", "namespace", g3NS, g3SimNS, "--ignore-not-found", "--wait=false")
@@ -246,13 +246,6 @@ metadata: {name: g3-sim-ca, namespace: %[5]s}
 data:
   ca.pem: |
 %[4]s
----
-apiVersion: v1
-kind: ConfigMap
-metadata: {name: boxe-egress-upstream-ca, namespace: %[5]s}
-data:
-  ca.pem: |
-%[4]s
 `, g3SimNS, awpIndent(certPEM), awpIndent(keyPEM), awpIndent(caPEM), dlInstallNS))
 	dlKubectl(t, "-n", g3SimNS, "rollout", "status", "deploy/floci", "--timeout=300s")
 	flociIP := strings.TrimSpace(dlKubectl(t, "-n", g3SimNS, "get", "svc", "floci", "-o", "jsonpath={.spec.clusterIP}"))
@@ -270,7 +263,8 @@ us-east-1.amazonaws.com:53 {
 }
 `, flociIP))
 
-	// The gateway trusts the simulator's CA; the aws provider calls its STS.
+	// The gateway forgets any other suite's address for the AWS names; the
+	// aws provider calls this Floci's STS.
 	dlKubectl(t, "-n", dlInstallNS, "rollout", "restart", "deploy/boxe-egress")
 	dlKubectl(t, "apply", "-f", installManifest("boxe-credprovider-aws.yaml"))
 	dlKubectl(t, "-n", dlInstallNS, "patch", "deploy/boxe-credprovider-aws", "--type=json", "-p", `[

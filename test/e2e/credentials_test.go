@@ -43,16 +43,10 @@
 package e2e
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
-	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -72,40 +66,6 @@ func hcRandom(prefix string) string {
 	b := make([]byte, 12)
 	_, _ = rand.Read(b)
 	return prefix + hex.EncodeToString(b)
-}
-
-// hcOriginPKI writes a CA and a certificate for every origin name.
-func hcOriginPKI(t *testing.T, dir string, names []string) (caFile, certFile, keyFile string) {
-	t.Helper()
-	caKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	caTmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "boxe e2e creds origin CA"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(48 * time.Hour), IsCA: true,
-		KeyUsage: x509.KeyUsageCertSign, BasicConstraintsValid: true}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, caKey.Public(), caKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ca, _ := x509.ParseCertificate(caDER)
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "boxe e2e creds origin"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(48 * time.Hour), DNSNames: names,
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, key.Public(), caKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyDER, _ := x509.MarshalPKCS8PrivateKey(key)
-	caFile, certFile, keyFile = filepath.Join(dir, "ca.pem"), filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
-	for f, b := range map[string][]byte{
-		caFile:   pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}),
-		certFile: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
-		keyFile:  pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}),
-	} {
-		if err := os.WriteFile(f, b, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return caFile, certFile, keyFile
 }
 
 func hcBash(t *testing.T, script string) {
@@ -232,9 +192,6 @@ func TestCredentials(t *testing.T) {
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = dlTry("delete", "namespace", hcNS, "--ignore-not-found", "--wait=false")
 		}
-		_, _ = dlTry("-n", dlInstallNS, "delete", "configmap", "boxe-egress-upstream-ca", "--ignore-not-found")
-		_, _ = dlTry("-n", dlInstallNS, "rollout", "restart", "deploy/boxe-egress")
-		_, _ = dlTry("-n", dlInstallNS, "rollout", "status", "deploy/boxe-egress", "--timeout=180s")
 	})
 
 	secrets := map[string]string{
@@ -249,13 +206,12 @@ func TestCredentials(t *testing.T) {
 		names = append(names, hcHost(s))
 	}
 	pki := t.TempDir()
-	caFile, certFile, keyFile := hcOriginPKI(t, pki, names)
+	_, certFile, keyFile := e2eOriginPKI(t, pki, names)
 	hcBash(t, fmt.Sprintf(`
 kubectl --context %[1]s create namespace %[2]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
 kubectl --context %[1]s -n %[2]s create secret tls cred-origin-tls --cert=%[3]s --key=%[4]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
-kubectl --context %[1]s -n %[2]s create configmap creds-probe --from-file=creds_probe.py=test/e2e/testdata/creds_probe.py --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
-kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from-file=ca.pem=%[6]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
-		dlCtx, hcNS, certFile, keyFile, dlInstallNS, caFile))
+kubectl --context %[1]s -n %[2]s create configmap creds-probe --from-file=creds_probe.py=test/e2e/testdata/creds_probe.py --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
+		dlCtx, hcNS, certFile, keyFile))
 	hcSecret(t, "cr-token", "token", secrets["token"])
 	hcSecret(t, "cr-key", "key", secrets["key"])
 	// No label, and a trailing newline the gateway trims.
@@ -265,8 +221,6 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 	// The provider grants nothing by default, not even the Sandbox's
 	// own namespace.
 	e2eGrant(t, hcNS, hcNS)
-	dlKubectl(t, "-n", dlInstallNS, "rollout", "restart", "deploy/boxe-egress")
-	dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deploy/boxe-egress", "--timeout=180s")
 	dlKubectl(t, "apply", "-f", "test/e2e/testdata/creds.yaml")
 	if got := dlKubectl(t, "-n", hcNS, "get", "egresspolicy", "cr-main", "-o", "jsonpath={.spec.rules[0].https.effects.replaceHeaders[0].prefix}"); got != "Bearer " {
 		t.Fatalf("credential not stored as written (%q): is the CRD current?", got)

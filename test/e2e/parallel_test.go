@@ -6,13 +6,18 @@
 // Suites come in two kinds. A disruptive suite breaks or changes something
 // other suites rely on (it blocks the API, kills, restarts, scales or
 // re-renders a component, changes a cluster-wide object such as a CRD, an
-// admission binding, CoreDNS, boxe-egress-upstream-ca or a ClusterRole, or
-// counts a gateway-wide metric). It runs alone, in file order, as Go runs
+// admission binding, CoreDNS or a ClusterRole, or counts a gateway-wide
+// metric). It runs alone, in file order, as Go runs
 // every top-level test that does not call t.Parallel. An isolated suite
 // works only in its own namespace and on its own cluster-scoped objects,
 // and only reads what others share. It calls parallelSuite at its top, so
 // it runs after every disruptive suite has finished, beside the other
 // isolated ones (go test -parallel bounds how many).
+//
+// Every e2e origin's certificate is from one CA the gate installs
+// (hack/e2e-upstream-ca.sh; e2eOriginCert), which boxe-egress trusts from
+// its start: no suite installs an upstream CA or restarts the gateway for
+// one.
 //
 // Kata guests take their memory from one huge-page pool the VM's nodes
 // share (10 GiB on the test VMs, hack/lima-up.sh): each guest uses 1 GiB

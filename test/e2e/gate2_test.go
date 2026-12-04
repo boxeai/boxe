@@ -255,9 +255,6 @@ func TestGatePhase2(t *testing.T) {
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = dlTry("delete", "namespace", g2NS, "--ignore-not-found", "--wait=false")
 		}
-		_, _ = dlTry("-n", dlInstallNS, "delete", "configmap", "boxe-egress-upstream-ca", "--ignore-not-found")
-		_, _ = dlTry("-n", dlInstallNS, "rollout", "restart", "deploy/boxe-egress")
-		_, _ = dlTry("-n", dlInstallNS, "rollout", "status", "deploy/boxe-egress", "--timeout=180s")
 	})
 
 	// The real values: random per run, never printed.
@@ -272,15 +269,14 @@ func TestGatePhase2(t *testing.T) {
 	}
 	names = append(names, "localhost")
 	pki := t.TempDir()
-	caFile, certFile, keyFile := hcOriginPKI(t, pki, names)
+	_, certFile, keyFile := e2eOriginPKI(t, pki, names)
 
 	_, _ = dlTry("delete", "namespace", g2NS, "--ignore-not-found", "--wait=true", "--timeout=180s")
 	hcBash(t, fmt.Sprintf(`
 kubectl --context %[1]s create namespace %[2]s >/dev/null
 kubectl --context %[1]s -n %[2]s create secret tls gate2-upstream-tls --cert=%[3]s --key=%[4]s >/dev/null
-kubectl --context %[1]s -n %[2]s create configmap gate2-scripts --from-file=gate2_upstream.py=test/e2e/testdata/gate2_upstream.py --from-file=gate2_probe.py=test/e2e/testdata/gate2_probe.py >/dev/null
-kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from-file=ca.pem=%[6]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
-		dlCtx, g2NS, certFile, keyFile, dlInstallNS, caFile))
+kubectl --context %[1]s -n %[2]s create configmap gate2-scripts --from-file=gate2_upstream.py=test/e2e/testdata/gate2_upstream.py --from-file=gate2_probe.py=test/e2e/testdata/gate2_probe.py >/dev/null`,
+		dlCtx, g2NS, certFile, keyFile))
 	hcSecretIn(t, g2NS, "gate2-model", "api-key", g2Secrets["model"])
 	hcSecretIn(t, g2NS, "gate2-git", "token", g2Secrets["git"])
 	hcSecretIn(t, g2NS, "gate2-unlabelled", "api-key", g2Secrets["unlabelled"])
@@ -290,8 +286,6 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 	// The provider grants nothing by default, not even the Sandbox's
 	// own namespace.
 	e2eGrant(t, g2NS, g2NS)
-	dlKubectl(t, "-n", dlInstallNS, "rollout", "restart", "deploy/boxe-egress")
-	dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deploy/boxe-egress", "--timeout=180s")
 	dlKubectl(t, "apply", "-f", "test/e2e/testdata/gate2.yaml")
 
 	dlEventually(t, 5*time.Minute, "Sandbox pod exists", func() (bool, string) {
