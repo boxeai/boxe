@@ -19,10 +19,12 @@
 // decision events for each stage.
 //
 // Needs the cluster with boxe-podcert, boxe-identity and boxe-egress
-// deployed. It creates ConfigMap boxe-system/boxe-egress-upstream-ca (the
-// test origins' CA) and restarts boxe-egress so Envoy trusts it; cleanup
-// deletes it, restarts boxe-egress again and deletes namespace
-// boxe-e2e-gateway (BOXE_E2E_KEEP=1 keeps everything).
+// deployed. The origins' certificate is from the e2e upstream CA, which
+// boxe-egress trusts. TestEgressGateway is isolated; TestEgressGatewayFailures
+// (the LDS update, ext_proc down, policy unknown) kills the processor and
+// changes boxe-egress's ClusterRole, so it runs alone, and re-applies and
+// restarts boxe-egress at the end. Both delete namespace boxe-e2e-gateway
+// (BOXE_E2E_KEEP=1 keeps everything).
 //
 //	go test -tags e2e ./test/e2e/ -run EgressGateway -count=1 -v
 package e2e
@@ -280,8 +282,18 @@ func gwStat(t *testing.T, pod, name string) string {
 	return ""
 }
 
-// Disruptive, runs alone: re-renders and restarts boxe-egress and changes its ClusterRole.
-func TestEgressGateway(t *testing.T) {
+// gwSetupResult is what gwSetup made: the Sandboxes' minted identities
+// and the attacker origin's address.
+type gwSetupResult struct {
+	a, nopolicy, oldRecreate gwMinted
+	attackerIP               string
+}
+
+// gwSetup builds and pushes the client and origin images, makes the
+// namespace, the origins, the client pod and the Sandboxes, and mints each
+// Sandbox's identity.
+func gwSetup(t *testing.T) gwSetupResult {
+	t.Helper()
 	// Images: the client and the origin.
 	bin := t.TempDir()
 	for _, b := range []struct{ name, pkg string }{{"e2e-gw-client", "./test/e2e/gateway/client"}, {"e2e-gw-origin", "./test/e2e/gateway/origin"}} {
@@ -308,8 +320,6 @@ hack/image-push.sh boxe/%s:dev`, b.name, b.name, bin, b.name))
 		}
 		_, _ = gwKubectlTry("-n", gwInstallNS, "delete", "pod", gwClient, "--ignore-not-found", "--wait=false")
 		_, _ = gwKubectlTry("delete", "namespace", gwNS, "--ignore-not-found", "--wait=false")
-		_, _ = gwKubectlTry("apply", "-f", installManifest("boxe-egress.yaml"))
-		_, _ = gwKubectlTry("-n", gwInstallNS, "rollout", "restart", "deploy/boxe-egress")
 	})
 
 	// The origins' certificate, from the e2e upstream CA boxe-egress trusts
@@ -343,12 +353,28 @@ kubectl --context %[1]s -n %[2]s create secret tls gw-origin-tls --cert=%[3]s --
 		gwKubectl(t, "-n", gwNS, "wait", "pod/"+s, "--for=condition=Ready", "--timeout=300s")
 	}
 
-	a := gwMint(t, "gw-a", "a")
-	_ = gwMint(t, "gw-nopolicy", "nopolicy")
-	oldRecreate := gwMint(t, "gw-recreate", "recreate-old")
-	attackerIP := strings.TrimSpace(gwKubectl(t, "-n", gwNS, "get", "svc", "gw-attacker", "-o", "jsonpath={.spec.clusterIP}"))
+	return gwSetupResult{
+		a:           gwMint(t, "gw-a", "a"),
+		nopolicy:    gwMint(t, "gw-nopolicy", "nopolicy"),
+		oldRecreate: gwMint(t, "gw-recreate", "recreate-old"),
+		attackerIP:  strings.TrimSpace(gwKubectl(t, "-n", gwNS, "get", "svc", "gw-attacker", "-o", "jsonpath={.spec.clusterIP}")),
+	}
+
+}
+
+// Isolated: its own namespace, Sandboxes and client pod. The parts that
+// stop the processor, change boxe-egress's ClusterRole or read
+// gateway-wide listener counters are TestEgressGatewayFailures.
+func TestEgressGateway(t *testing.T) {
+	parallelSuite(t, guestMiB(3, 256), gwNS)
+	r := gwSetup(t)
+	a, oldRecreate, attackerIP := r.a, r.oldRecreate, r.attackerIP
+	_, _, _ = a, oldRecreate, attackerIP
 	mitmRoots := "--roots=/var/run/boxe-id/mitm-ca.pem"
 	originRoots := "--roots=/etc/upstream-ca/ca.pem"
+	_, _ = mitmRoots, originRoots
+	https, pass, plain, other := gwHost("gw-https"), gwHost("gw-pass"), gwHost("gw-plain"), gwHost("gw-other")
+	_, _, _, _ = https, pass, plain, other
 
 	t.Run("tunnel authentication", func(t *testing.T) {
 		if p := gwProbeRun(t, "--cert=none"); p.ConnectError == "" || p.ConnectStatus != 0 {
@@ -407,7 +433,6 @@ kubectl --context %[1]s -n %[2]s create secret tls gw-origin-tls --cert=%[3]s --
 			"destination.authority": gwBogus + ":443", "destination.port": 443}, false)
 	})
 
-	https, pass, plain, other := gwHost("gw-https"), gwHost("gw-pass"), gwHost("gw-plain"), gwHost("gw-other")
 	t.Run("Inspect", func(t *testing.T) {
 		p := gwProbeRun(t, "--cert=/work/a", "--inner=tls", "--sni="+https, mitmRoots, "--host="+https, "--path=/e2e/inspect")
 		if !p.TLSVerified || !strings.Contains(p.TLSIssuer, "egress-mitm") || len(p.TLSNames) != 1 || p.TLSNames[0] != https {
@@ -513,6 +538,25 @@ kubectl --context %[1]s -n %[2]s create secret tls gw-origin-tls --cert=%[3]s --
 			t.Errorf("example.com through the attacker's IP: %+v", p)
 		}
 	})
+
+}
+
+// Disruptive, runs alone: kills boxe-egress's processor, changes its
+// ClusterRole, and reads its gateway-wide listener counters.
+func TestEgressGatewayFailures(t *testing.T) {
+	t.Cleanup(func() {
+		_, _ = gwKubectlTry("apply", "-f", installManifest("boxe-egress.yaml"))
+		_, _ = gwKubectlTry("-n", gwInstallNS, "rollout", "restart", "deploy/boxe-egress")
+		_, _ = gwKubectlTry("-n", gwInstallNS, "rollout", "status", "deploy/boxe-egress", "--timeout=180s")
+	})
+	r := gwSetup(t)
+	a, oldRecreate, attackerIP := r.a, r.oldRecreate, r.attackerIP
+	_, _, _ = a, oldRecreate, attackerIP
+	mitmRoots := "--roots=/var/run/boxe-id/mitm-ca.pem"
+	originRoots := "--roots=/etc/upstream-ca/ca.pem"
+	_, _ = mitmRoots, originRoots
+	https, pass, plain, other := gwHost("gw-https"), gwHost("gw-pass"), gwHost("gw-plain"), gwHost("gw-other")
+	_, _, _, _ = https, pass, plain, other
 
 	t.Run("policy change without restart; LDS update keeps open tunnels", func(t *testing.T) {
 		before := map[string]string{}
