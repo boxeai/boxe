@@ -500,7 +500,7 @@ aws dynamodb put-item --table-name sv-table --item file:///work/big.json 2>&1`)
 
 	t.Run("TRACE to an awsSigV4 host: 403, no FetchAWSCredentials call (D59)", func(t *testing.T) {
 		t0 := time.Now().Add(-time.Second)
-		before := svProviderCalls(t)
+		before := e2eProviderCallsOf(t, "boxe-credprovider-aws", svNS)
 		out := svMustSh(t, alicePod, `python3 - <<'EOF'
 import ssl, urllib.request, botocore.session
 from botocore.awsrequest import AWSRequest
@@ -520,9 +520,7 @@ EOF`)
 		svWaitEvents(t, t0, "sv-one.s3.us-east-1.amazonaws.com", "/trace", "the TRACE refusal", func(evs []map[string]any) bool {
 			return svAll(evs, map[string]string{"decision": "deny", "reason": "route_not_matched", "credential.type": ""})
 		})
-		if after := svProviderCalls(t); after != before {
-			t.Fatalf("the provider answered %d calls during TRACE", after-before)
-		}
+		e2eNoProviderCall(t, "boxe-credprovider-aws", svNS, before, "TRACE")
 	})
 
 	t.Run("a signature the gateway cannot re-sign faithfully: 400 sigv4_invalid", func(t *testing.T) {
@@ -660,18 +658,6 @@ spec:
 		"{name: sim-ca, mountPath: /var/run/sim-ca, readOnly: true}") + "---\n" +
 		pod(svGateway, dlInstallNS, "boxe-egress", `app: boxe-e2e-sv-client, boxe.dev/credential-client: "true"`, id,
 			"{name: id, mountPath: /var/run/boxe-id, readOnly: true}")
-}
-
-// svProviderCalls counts the FetchAWSCredentials calls the aws provider
-// has logged (one line per call, served or refused).
-func svProviderCalls(t *testing.T) int {
-	t.Helper()
-	n := 0
-	for _, p := range dlPods(t, "app.kubernetes.io/name=boxe-credprovider-aws") {
-		out, _ := dlTry("-n", dlInstallNS, "logs", p, "-c", "server", "--tail=-1")
-		n += strings.Count(out, `"msg":"served credential"`) + strings.Count(out, `"msg":"refused credential"`)
-	}
-	return n
 }
 
 // svSTSWait bounds the first request's wait (DNS and policy settling);

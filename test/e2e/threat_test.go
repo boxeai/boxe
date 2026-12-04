@@ -440,20 +440,11 @@ func TestThreatMatrix(t *testing.T) {
 			}
 			return out
 		}
-		fetches := func() float64 {
-			var n float64
-			for k, v := range dlMetrics(t) {
-				if strings.HasPrefix(k, "boxe_credential_fetches_total") {
-					n += v
-				}
-			}
-			return n
-		}
 		since := time.Now().Add(-5 * time.Second)
 
 		// TRACE and CONNECT: refused on both rules, no provider call, never
 		// at the upstream, no secret in the answer.
-		before := fetches()
+		before := e2eProviderCallsOf(t, "boxe-credprovider-k8s", tmNS)
 		for _, host := range []string{echo, echoAny} {
 			tag := "/echo/trace-" + strings.SplitN(host, ".", 2)[0] + "-" + run
 			r := req(host, "TRACE", tag)
@@ -475,9 +466,7 @@ func TestThreatMatrix(t *testing.T) {
 		if strings.Contains(logs, `"method": "TRACE"`) || strings.Contains(logs, `"method": "CONNECT"`) {
 			t.Errorf("TRACE or CONNECT reached the upstream:\n%s", logs)
 		}
-		if after := fetches(); after != before {
-			t.Errorf("boxe_credential_fetches_total moved %v -> %v on TRACE and CONNECT: the provider was called", before, after)
-		}
+		e2eNoProviderCall(t, "boxe-credprovider-k8s", tmNS, before, "TRACE and CONNECT")
 		dlEventually(t, time.Minute, "route_not_matched events without a credential for both TRACEs", func() (bool, string) {
 			n := 0
 			for _, ev := range dlLines(t, "boxe.decision", since) {

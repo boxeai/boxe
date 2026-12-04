@@ -345,3 +345,53 @@ func e2eSeedDNS() error {
 	}
 	return nil
 }
+
+// e2eProviderCalls is a snapshot of the calls a Credential Provider has
+// logged for Sandboxes of one namespace: one "served credential" or
+// "refused credential" line per call, each naming the caller's SPIFFE ID.
+// Counting one namespace's calls, not a cluster-wide metric, keeps a "the
+// provider was not called" check true while other suites fetch credentials.
+type e2eProviderCalls struct {
+	pods  string
+	calls int
+}
+
+// e2eProviderCallsOf counts the calls the provider app (its
+// app.kubernetes.io/name) has logged for Sandboxes of ns.
+func e2eProviderCallsOf(t *testing.T, app, ns string) e2eProviderCalls {
+	t.Helper()
+	pods := dlPods(t, "app.kubernetes.io/name="+app)
+	slices.Sort(pods)
+	var c e2eProviderCalls
+	c.pods = strings.Join(pods, " ")
+	for _, p := range pods {
+		out, err := dlTry("-n", dlInstallNS, "logs", p, "-c", "server", "--tail=-1")
+		if err != nil {
+			t.Fatalf("logs of %s: %v", p, err)
+		}
+		for _, l := range strings.Split(out, "\n") {
+			var m map[string]any
+			if json.Unmarshal([]byte(l), &m) != nil || (m["msg"] != "served credential" && m["msg"] != "refused credential") {
+				continue
+			}
+			if id, _ := m["sandbox_spiffe_id"].(string); strings.Contains(id, "/ns/"+ns+"/") {
+				c.calls++
+			}
+		}
+	}
+	return c
+}
+
+// e2eNoProviderCall fails t unless the provider logged no call for ns
+// between before and now. A provider pod that restarted in between took
+// its log with it, so that fails too: the check cannot tell.
+func e2eNoProviderCall(t *testing.T, app, ns string, before e2eProviderCalls, what string) {
+	t.Helper()
+	after := e2eProviderCallsOf(t, app, ns)
+	switch {
+	case after.pods != before.pods:
+		t.Errorf("%s: the %s pods changed during the check (%s -> %s), so its log cannot show the provider was not called", what, app, before.pods, after.pods)
+	case after.calls != before.calls:
+		t.Errorf("%s: %s logged %d call(s) for %s: the provider was called", what, app, after.calls-before.calls, ns)
+	}
+}

@@ -595,16 +595,7 @@ kubectl --context %[1]s -n %[2]s create configmap gate2-scripts --from-file=gate
 			// method passes), on the echo upstream, which answers TRACE with
 			// the request it got.
 			credEcho := g2Host("cred-echo")
-			fetches := func() float64 {
-				var n float64
-				for k, v := range dlMetrics(t) {
-					if strings.HasPrefix(k, "boxe_credential_fetches_total") {
-						n += v
-					}
-				}
-				return n
-			}
-			before := fetches()
+			before := e2eProviderCallsOf(t, "boxe-credprovider-k8s", g2NS)
 			g2Decided(t, since, credEcho, "TRACE", "/trace/cred-echo", map[string]string{"decision": "deny", "reason": "route_not_matched",
 				"verdict": "Inspect", "rule.index": "10", "credential.type": ""}, func() {
 				denied(t, g2HTTP(t, g2Req(credEcho, "TRACE", "/trace/cred-echo", ph)), "route_not_matched")
@@ -623,9 +614,7 @@ kubectl --context %[1]s -n %[2]s create configmap gate2-scripts --from-file=gate
 				t.Errorf("curl TRACE over HTTP/2:\n%s", g2Redact(out))
 			}
 			notReached(t, "gate2-echo", func(s g2Seen) bool { return strings.HasPrefix(s.Path, "/trace/cred-echo") || s.Host == credEcho })
-			if after := fetches(); after != before {
-				t.Errorf("boxe_credential_fetches_total moved from %v to %v: the provider was called", before, after)
-			}
+			e2eNoProviderCall(t, "boxe-credprovider-k8s", g2NS, before, "TRACE and CONNECT")
 		})
 		t.Run("Audit: a would-deny request reaches the upstream without the secret (D43)", func(t *testing.T) {
 			var r g2Resp
