@@ -82,6 +82,11 @@ func main() {
 func run(ctx context.Context, args []string, log *slog.Logger) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file; empty means in-cluster")
+	// A Sandbox's reconcile makes a dozen API calls, and every change to its
+	// pod, agent Sandbox or certificate record starts one: client-go's
+	// default of 5 requests a second made each start wait on the limiter.
+	kubeQPS := fs.Float64("kube-api-qps", 50, "requests per second to the API server, sustained")
+	kubeBurst := fs.Int("kube-api-burst", 100, "requests to the API server in a burst")
 	trustDomain := fs.String("trust-domain", "boxe.local", "SPIFFE trust domain")
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
 	metricsListen := fs.String("metrics-listen", ":9091", "plain HTTP /metrics listen address (empty: none)")
@@ -110,6 +115,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	cfg.QPS, cfg.Burst = float32(*kubeQPS), *kubeBurst
 	dc, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return err

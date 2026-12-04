@@ -39,6 +39,9 @@ import (
 
 var sandboxes = schema.GroupVersionResource{Group: "boxe.samueltorres.github.io", Version: "v1alpha1", Resource: "sandboxes"}
 
+// agentSandboxes is agent-sandbox's Sandbox, which a claim makes.
+var agentSandboxes = schema.GroupVersionResource{Group: "agents.x-k8s.io", Version: "v1beta1", Resource: "sandboxes"}
+
 // The stages, in the order they normally happen.
 var stages = []string{
 	"pod-created",      // the pod object exists
@@ -48,6 +51,9 @@ var stages = []string{
 	"main-running",     // the main container runs
 	"pod-ready",        // the pod is Ready
 	"cert-issued",      // boxe-node installed the Sandbox Certificate (Event)
+	"agent-ready",      // agent-sandbox's Sandbox reports Ready
+	"boxe-bound",       // the boxe Sandbox's status names the bound pod
+	"boxe-cert",        // the boxe Sandbox's status records the certificate
 	"boxe-ready",       // the boxe Sandbox is Ready, bound, certificate issued: boxectl returns
 	"deleted-pod-gone", // after delete, the pod is gone (from the delete call)
 }
@@ -152,6 +158,11 @@ func once(cs kubernetes.Interface, dc dynamic.Interface, ns, class, name string,
 		return nil, err
 	}
 	defer sw.Stop()
+	aw, err := dc.Resource(agentSandboxes).Namespace(ns).Watch(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	defer aw.Stop()
 	ew, err := cs.EventsV1().Events(ns).Watch(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, err
@@ -196,8 +207,36 @@ func once(cs kubernetes.Interface, dc dynamic.Interface, ns, class, name string,
 				binding, _, _ := unstructured.NestedString(u.Object, "status", "binding")
 				pod, _, _ := unstructured.NestedString(u.Object, "status", "pod")
 				issued, _, _ := unstructured.NestedBool(u.Object, "status", "certificate", "issued")
+				if os.Getenv("BOOTBENCH_TRACE") != "" {
+					reason := ""
+					conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
+					for _, c := range conds {
+						if m, ok := c.(map[string]any); ok && m["type"] == "Ready" {
+							reason = fmt.Sprint(m["reason"])
+						}
+					}
+					fmt.Fprintf(os.Stderr, "  %.2f boxe status: phase=%s binding=%s cert=%v ready=%s rv=%s\n", time.Since(r.t0).Seconds(), phase, binding, issued, reason, u.GetResourceVersion())
+				}
+				if binding == "Claimed" && pod != "" {
+					r.mark("boxe-bound")
+				}
+				if issued {
+					r.mark("boxe-cert")
+				}
 				if phase == "Ready" && binding == "Claimed" && pod != "" && issued {
 					r.mark("boxe-ready")
+				}
+			}
+		case ev, ok := <-aw.ResultChan():
+			if !ok {
+				return nil, fmt.Errorf("agent Sandbox watch closed")
+			}
+			if u, ok := ev.Object.(*unstructured.Unstructured); ok && strings.HasPrefix(u.GetName(), name) {
+				conds, _, _ := unstructured.NestedSlice(u.Object, "status", "conditions")
+				for _, c := range conds {
+					if m, ok := c.(map[string]any); ok && m["type"] == "Ready" && m["status"] == "True" {
+						r.mark("agent-ready")
+					}
 				}
 			}
 		case ev, ok := <-ew.ResultChan():

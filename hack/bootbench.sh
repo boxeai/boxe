@@ -49,9 +49,11 @@ echo "boxectl sandbox create, wall clock (s):"
 times=()
 for i in $(seq 1 "$N"); do
   name="bx-$(date +%s)-$i"
-  t=$(perl -MTime::HiRes=time -e '$s=time; system(@ARGV)==0 or exit 1; printf "%.2f", time-$s' \
-    "$ROOT/bin/boxectl" sandbox create "$name" --class bench -n boxe-bench --context kind-boxe -- sleep infinity 2>"$ROOT/.work/boxectl-err.log" >/dev/null) ||
-    { echo "boxectl sandbox create failed:"; cat "$ROOT/.work/boxectl-err.log"; }
+  # boxectl's stdout is dropped; its stderr comes back ahead of the time.
+  t=$(perl -MTime::HiRes=time -e '$s=time; open(STDOUT, ">", "/dev/null"); system(@ARGV)==0 or exit 1; printf STDERR "%.2f", time-$s' \
+    "$ROOT/bin/boxectl" sandbox create "$name" --class bench -n boxe-bench --context kind-boxe -- sleep infinity 2>&1 >/dev/null) ||
+    { echo "boxectl sandbox create failed: $t"; t=""; }
+  t="${t##*$'\n'}"
   times+=("$t")
   "$ROOT/bin/boxectl" sandbox delete "$name" -n boxe-bench --context kind-boxe >/dev/null 2>&1
   kubectl --context kind-boxe -n boxe-bench wait --for=delete pod/"$name" --timeout=120s >/dev/null 2>&1 || true
