@@ -47,8 +47,11 @@ const (
 	carPool   = "boxe-identity-ca"
 	carSource = "boxe-identity-ca-source"
 	carBundle = "boxe.dev:sandbox-identity:primary"
-	carAgeIn  = 60 * time.Second
-	carAgeOut = 120 * time.Second
+	// The rotate Job's ages. The test waits on the gateways themselves for
+	// propagation, so the ages only need to outlast one rotate Job run (the
+	// "before the age-in ends" check).
+	carAgeIn  = 30 * time.Second
+	carAgeOut = 30 * time.Second
 )
 
 func carKubectlTry(stdin string, args ...string) (string, error) {
@@ -120,6 +123,24 @@ func carBundleRoots(t *testing.T) int {
 
 // carRotate runs one rotation step for the Sandbox CA as a Job, with the
 // test's ages, and fails the test if the run fails.
+// carGatewayRoots waits until every boxe-egress pod's mounted Sandbox CA
+// bundle holds want roots.
+func carGatewayRoots(t *testing.T, want string) {
+	t.Helper()
+	carEventually(t, 3*time.Minute, "every gateway holds "+want+" Sandbox CA root(s)", func() (bool, string) {
+		pods := strings.Fields(carKubectl(t, "", "-n", carSys, "get", "pods", "-l", "app.kubernetes.io/name=boxe-egress", "-o", "name"))
+		var counts []string
+		ok := len(pods) > 0
+		for _, p := range pods {
+			n, err := carKubectlTry("", "-n", carSys, "exec", p, "-c", "envoy", "--", "sh", "-c", "grep -c BEGIN /var/run/boxe-id/sandbox-ca.pem")
+			n = strings.TrimSpace(n)
+			counts = append(counts, p+"="+n)
+			ok = ok && err == nil && n == want
+		}
+		return ok, strings.Join(counts, " ")
+	})
+}
+
 func carRotate(t *testing.T, image string, n int) {
 	t.Helper()
 	name := fmt.Sprintf("e2e-carot-%d-%d", time.Now().Unix(), n)
@@ -258,6 +279,7 @@ spec:
 		return err == nil && crt != "" && crt != oldCrt, strings.TrimSpace(crt)
 	})
 	carRotate(t, image, 1)
+	addedAt := time.Now()
 	added := carReadPool(t)
 	if added.Active != before.Active || len(added.CAs) != 2 || carBundleRoots(t) != 2 {
 		t.Fatalf("after the add: pool %+v, bundle %d roots; want both roots trusted and %s still signing", added, carBundleRoots(t), before.Active)
@@ -270,10 +292,17 @@ spec:
 	if p := carReadPool(t); p.Active != before.Active {
 		t.Fatalf("activated before the age-in ended: %+v", p)
 	}
+	if time.Since(addedAt) >= carAgeIn {
+		t.Fatalf("the second rotate ran %s after the add, past the %s age-in: the no-change check proved nothing", time.Since(addedAt).Round(time.Second), carAgeIn)
+	}
 
 	// 3. After the age-in the new CA signs; B gets a certificate from it.
-	time.Sleep(carAgeIn)
+	// The age-in is what lets every gateway trust the new root before it
+	// signs: wait for them to hold both roots, then for the age-in.
+	carGatewayRoots(t, "2")
+	time.Sleep(time.Until(addedAt.Add(carAgeIn + 2*time.Second)))
 	carRotate(t, image, 3)
+	activatedAt := time.Now()
 	if p := carReadPool(t); p.Active != newCA || len(p.CAs) != 2 || carBundleRoots(t) != 2 {
 		t.Fatalf("after the age-in: pool %+v; want %s signing, both trusted", p, newCA)
 	}
@@ -283,7 +312,7 @@ spec:
 	}
 
 	// 4. After the age-out the old root leaves; A's certificate is refused.
-	time.Sleep(carAgeOut)
+	time.Sleep(time.Until(activatedAt.Add(carAgeOut + 2*time.Second)))
 	carRotate(t, image, 4)
 	if p := carReadPool(t); p.Active != newCA || len(p.CAs) != 1 || carBundleRoots(t) != 1 {
 		t.Fatalf("after the age-out: pool %+v, bundle %d roots; want only %s", p, carBundleRoots(t), newCA)
@@ -293,18 +322,7 @@ spec:
 	// CONNECTs until it closes or A's certificate expires. Wait for every
 	// gateway to hold only the new root, then restart them, so A must
 	// handshake again with its old certificate.
-	carEventually(t, 3*time.Minute, "every gateway holds only the new root", func() (bool, string) {
-		pods := strings.Fields(carKubectl(t, "", "-n", carSys, "get", "pods", "-l", "app.kubernetes.io/name=boxe-egress", "-o", "name"))
-		var counts []string
-		ok := len(pods) > 0
-		for _, p := range pods {
-			n, err := carKubectlTry("", "-n", carSys, "exec", p, "-c", "envoy", "--", "sh", "-c", "grep -c BEGIN /var/run/boxe-id/sandbox-ca.pem")
-			n = strings.TrimSpace(n)
-			counts = append(counts, p+"="+n)
-			ok = ok && err == nil && n == "1"
-		}
-		return ok, strings.Join(counts, " ")
-	})
+	carGatewayRoots(t, "1")
 	carKubectl(t, "", "-n", carSys, "rollout", "restart", "deploy/boxe-egress")
 	carKubectl(t, "", "-n", carSys, "rollout", "status", "deploy/boxe-egress", "--timeout=300s")
 	carEventually(t, 3*time.Minute, "the gateway refuses A's certificate once its root left the bundle", func() (bool, string) {

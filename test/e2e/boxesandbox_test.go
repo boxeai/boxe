@@ -118,10 +118,11 @@ func bxClaimed(t *testing.T, name, reason string) {
 	})
 }
 
-// bxNoClaim checks that no claim named name appears for a while.
+// bxNoClaim checks that no claim named name appears for a while: boxe-controller
+// reacts to a Sandbox's change within a second, so 6 s is many reconciles.
 func bxNoClaim(t *testing.T, name string) {
 	t.Helper()
-	for range 8 {
+	for range 3 {
 		if bxExists(bxClaim, name) {
 			t.Fatalf("a SandboxClaim %s exists", name)
 		}
@@ -288,7 +289,7 @@ func TestBoxeSandbox(t *testing.T) {
 			t.Fatalf("claim changed: %q", got)
 		}
 		bxMust(t, bxAlice, "", "delete", bxRes, "bx-pre", "--wait=true", "--timeout=60s")
-		time.Sleep(10 * time.Second)
+		time.Sleep(5 * time.Second) // the garbage collector's turn
 		if got := bxGet(t, bxClaim, "bx-pre", "{.metadata.uid}"); got != claimUID {
 			t.Fatalf("the pre-existing claim did not survive the Sandbox's deletion: %q", got)
 		}

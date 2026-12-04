@@ -4,7 +4,7 @@
 //
 // It needs boxe-podcert deployed (make images; kubectl apply -f
 // deploy/charts/boxe/templates/boxe-podcert.yaml). It builds the test peer image, runs three
-// peers in namespace boxe-p14-test on boxe-control-plane (ordinary pods on sandbox nodes have no network), and checks from their logs
+// peers in namespace boxe-e2e-compid on boxe-control-plane (ordinary pods on sandbox nodes have no network), and checks from their logs
 // that A and B authenticate each other by SPIFFE ID and that C, under another
 // service account, is refused both as a client and as a server.
 //
@@ -31,10 +31,10 @@ import (
 
 const (
 	idCtx     = "kind-boxe"
-	idNS      = "boxe-p14-test"
-	idA       = "spiffe://boxe.local/ns/boxe-p14-test/sa/peer-a"
-	idB       = "spiffe://boxe.local/ns/boxe-p14-test/sa/peer-b"
-	idC       = "spiffe://boxe.local/ns/boxe-p14-test/sa/intruder"
+	idNS      = "boxe-e2e-compid"
+	idA       = "spiffe://boxe.local/ns/boxe-e2e-compid/sa/peer-a"
+	idB       = "spiffe://boxe.local/ns/boxe-e2e-compid/sa/peer-b"
+	idC       = "spiffe://boxe.local/ns/boxe-e2e-compid/sa/intruder"
 	signerArg = "--refresh-fraction="
 )
 
@@ -115,10 +115,15 @@ func idEventually(t *testing.T, timeout time.Duration, what string, cond func() 
 	t.Logf("ok: %s", what)
 }
 
-// Disruptive, runs alone: re-configures boxe-podcert.
+// Isolated, except with BOXE_E2E_ROTATION=1: then it re-configures
+// boxe-podcert, so it runs alone. Its Sandbox is refused at admission, so
+// it holds no Kata memory.
 func TestComponentIdentity(t *testing.T) {
 	root := repoRoot(t)
 	rotation := os.Getenv("BOXE_E2E_ROTATION") == "1"
+	if !rotation {
+		parallelSuite(t, 0, idNS)
+	}
 
 	// Build and load the peer image.
 	bin := t.TempDir()

@@ -140,4 +140,7 @@ boxe-node's fail-closed timings as flags. Empty values keep its defaults.
 {{- with .Values.timing.narrowingWindow }}
 - {{ printf "-narrowing-window=%s" . | quote }}
 {{- end }}
+{{- with .Values.timing.resync }}
+- {{ printf "-resync=%s" . | quote }}
+{{- end }}
 {{- end -}}

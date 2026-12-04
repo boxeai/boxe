@@ -17,3 +17,4 @@ timing:
   # Above the gateways' stale admission on these timings: about 40 s
   # under a one-way API block (TestFailureModes measures and checks it).
   narrowingWindow: 60s
+  resync: 5s

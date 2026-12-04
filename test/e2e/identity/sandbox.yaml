@@ -3,7 +3,7 @@
 # that, boxe-podcert would deny the request (reason SandboxPod).
 apiVersion: agents.x-k8s.io/v1beta1
 kind: Sandbox
-metadata: {name: wants-component-cert, namespace: boxe-p14-test}
+metadata: {name: wants-component-cert, namespace: boxe-e2e-compid}
 spec:
   podTemplate:
     spec:

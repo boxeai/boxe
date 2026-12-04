@@ -8,3 +8,4 @@ timing:
   heartbeatInterval: ""
   heartbeatTimeout: ""
   narrowingWindow: ""
+  resync: ""

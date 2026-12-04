@@ -217,7 +217,7 @@ spec:
 	// with kata-qemu), complete inspected TLS.
 	t.Run("the interception CA rotates", func(t *testing.T) {
 		const cm = "e2e-gtrust-mitm"
-		cfg := fmt.Sprintf(`{"namespace":%q,"cas":[{"name":"egress-mitm","sourceSecret":"boxe-egress-mitm-ca-source","poolSecret":"boxe-egress-mitm-ca","ageIn":"60s","ageOut":"120s"}]}`, carSys)
+		cfg := fmt.Sprintf(`{"namespace":%q,"cas":[{"name":"egress-mitm","sourceSecret":"boxe-egress-mitm-ca-source","poolSecret":"boxe-egress-mitm-ca","ageIn":"30s","ageOut":"30s"}]}`, carSys)
 		carKubectl(t, "", "-n", carSys, "create", "configmap", cm, "--from-literal=config.json="+cfg)
 		t.Cleanup(func() { _, _ = carKubectlTry("", "-n", carSys, "delete", "configmap", cm, "--ignore-not-found") })
 		image := strings.TrimSpace(carKubectl(t, "", "-n", carSys, "get", "cronjob", "boxe-ca-rotate", "-o",
@@ -260,7 +260,7 @@ spec:
 			}
 			step()
 			if len(pool()) != 1 {
-				time.Sleep(60 * time.Second)
+				time.Sleep(30 * time.Second)
 			}
 		}
 		// boxe-certminter caches each host's leaf for 15 minutes, longer than
@@ -281,6 +281,7 @@ spec:
 			return err == nil && crt != "" && strings.TrimSpace(crt) != old, ""
 		})
 		step() // added: trusted, not signing
+		addedAt := time.Now()
 		after := pool()
 		if len(after) != 2 {
 			t.Fatalf("after the add the interception bundle holds %d roots, want 2", len(after))
@@ -294,12 +295,10 @@ spec:
 		if !slices.Contains(gtFingerprints(gtBundles(t, "boxe.dev/guest-trust")), added) {
 			t.Fatal("the Guest bundle lacks the new interception root before it signs")
 		}
-		time.Sleep(60 * time.Second)
-		step() // activated: the new root signs
-		// Once the gateways have the new pool (the mounted Secret's refresh
-		// and boxe-certminter's 30 s reload), a restart drops the cached
-		// leaves, so example.com's leaf is the new root's.
-		time.Sleep(2 * time.Minute)
+		time.Sleep(time.Until(addedAt.Add(32 * time.Second))) // the age-in
+		step()                                                // activated: the new root signs
+		// Restarted gateways mount the pool as it is now and hold no cached
+		// leaf, so example.com's leaf is the new root's.
 		restartEgress()
 		gtSandbox(t, "gt-m2", true)
 		for _, sb := range []string{"gt-m2", "gt-m1"} {
@@ -318,7 +317,12 @@ spec:
 		})
 		carKubectl(t, "", "delete", "clustertrustbundle", "boxe.dev:guest-trust:primary")
 		gtSandbox(t, "gt-c", false)
-		time.Sleep(45 * time.Second)
+		// Once the kubelet has failed to mount the bundle, the container
+		// cannot have started.
+		carEventually(t, 3*time.Minute, "the kubelet reports the Guest bundle missing", func() (bool, string) {
+			ev, err := carKubectlTry("", "-n", gtNS, "get", "events", "--field-selector", "involvedObject.name=gt-c,reason=FailedMount", "-o", "jsonpath={.items[*].message}")
+			return err == nil && strings.Contains(ev, "matched zero ClusterTrustBundles"), ev
+		})
 		phase := strings.TrimSpace(carKubectl(t, "", "-n", gtNS, "get", "pod", "gt-c", "-o", "jsonpath={.status.containerStatuses[0].state.running}"))
 		if phase != "" {
 			t.Fatalf("the main container runs without a Guest bundle: %s", phase)

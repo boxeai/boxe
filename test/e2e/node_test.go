@@ -548,7 +548,7 @@ ip -n boxe-recycle route add default via 169.254.1.1 dev eth0
 		e.mustOnNode(node, script)
 		before := e.counters()["unregistered pod interface"]
 		_, _ = e.onNode(node, "ip netns exec boxe-recycle curl -sS -m 3 http://1.1.1.1/ ; ip netns exec boxe-recycle curl -sS -m 3 http://"+apiSvc+"/")
-		time.Sleep(35 * time.Second) // a full resync
+		time.Sleep(liveTiming().Resync + 5*time.Second) // a full resync
 		if tb := e.table(); strings.Contains(tb, `"`+sbxIface+`"`) {
 			t.Fatalf("recycled interface %s has rules:\n%s", sbxIface, e.elements())
 		}

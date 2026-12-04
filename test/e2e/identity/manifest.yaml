@@ -4,38 +4,38 @@
 # and A calls C's address expecting B's identity (A must refuse it).
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-p14-test}
+metadata: {name: boxe-e2e-compid}
 ---
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: peer-a, namespace: boxe-p14-test}
+metadata: {name: peer-a, namespace: boxe-e2e-compid}
 ---
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: peer-b, namespace: boxe-p14-test}
+metadata: {name: peer-b, namespace: boxe-e2e-compid}
 ---
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: intruder, namespace: boxe-p14-test}
+metadata: {name: intruder, namespace: boxe-e2e-compid}
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: peer-a, namespace: boxe-p14-test}
+metadata: {name: peer-a, namespace: boxe-e2e-compid}
 spec: {selector: {app: peer-a}, ports: [{port: 8443}]}
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: peer-b, namespace: boxe-p14-test}
+metadata: {name: peer-b, namespace: boxe-e2e-compid}
 spec: {selector: {app: peer-b}, ports: [{port: 8443}]}
 ---
 apiVersion: v1
 kind: Service
-metadata: {name: peer-c, namespace: boxe-p14-test}
+metadata: {name: peer-c, namespace: boxe-e2e-compid}
 spec: {selector: {app: peer-c}, ports: [{port: 8443}]}
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: peer-a, namespace: boxe-p14-test}
+metadata: {name: peer-a, namespace: boxe-e2e-compid}
 spec:
   selector: {matchLabels: {app: peer-a}}
   template:
@@ -50,8 +50,8 @@ spec:
         image: localhost:5001/boxe/e2e-peer:dev
         imagePullPolicy: IfNotPresent
         args:
-        - --allow=spiffe://boxe.local/ns/boxe-p14-test/sa/peer-b
-        - --dial=peer-b:8443=spiffe://boxe.local/ns/boxe-p14-test/sa/peer-b,peer-c:8443=spiffe://boxe.local/ns/boxe-p14-test/sa/peer-b
+        - --allow=spiffe://boxe.local/ns/boxe-e2e-compid/sa/peer-b
+        - --dial=peer-b:8443=spiffe://boxe.local/ns/boxe-e2e-compid/sa/peer-b,peer-c:8443=spiffe://boxe.local/ns/boxe-e2e-compid/sa/peer-b
         resources: {limits: {memory: 64Mi}}
         volumeMounts: [{name: id, mountPath: /var/run/boxe-id, readOnly: true}]
       volumes:
@@ -70,7 +70,7 @@ spec:
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: peer-b, namespace: boxe-p14-test}
+metadata: {name: peer-b, namespace: boxe-e2e-compid}
 spec:
   selector: {matchLabels: {app: peer-b}}
   template:
@@ -85,8 +85,8 @@ spec:
         image: localhost:5001/boxe/e2e-peer:dev
         imagePullPolicy: IfNotPresent
         args:
-        - --allow=spiffe://boxe.local/ns/boxe-p14-test/sa/peer-a
-        - --dial=peer-a:8443=spiffe://boxe.local/ns/boxe-p14-test/sa/peer-a
+        - --allow=spiffe://boxe.local/ns/boxe-e2e-compid/sa/peer-a
+        - --dial=peer-a:8443=spiffe://boxe.local/ns/boxe-e2e-compid/sa/peer-a
         resources: {limits: {memory: 64Mi}}
         volumeMounts: [{name: id, mountPath: /var/run/boxe-id, readOnly: true}]
       volumes:
@@ -105,7 +105,7 @@ spec:
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: peer-c, namespace: boxe-p14-test}
+metadata: {name: peer-c, namespace: boxe-e2e-compid}
 spec:
   selector: {matchLabels: {app: peer-c}}
   template:
@@ -121,7 +121,7 @@ spec:
         imagePullPolicy: IfNotPresent
         args:
         - --allow=any
-        - --dial=peer-a:8443=spiffe://boxe.local/ns/boxe-p14-test/sa/peer-a,peer-b:8443=spiffe://boxe.local/ns/boxe-p14-test/sa/peer-b
+        - --dial=peer-a:8443=spiffe://boxe.local/ns/boxe-e2e-compid/sa/peer-a,peer-b:8443=spiffe://boxe.local/ns/boxe-e2e-compid/sa/peer-b
         resources: {limits: {memory: 64Mi}}
         volumeMounts: [{name: id, mountPath: /var/run/boxe-id, readOnly: true}]
       volumes:

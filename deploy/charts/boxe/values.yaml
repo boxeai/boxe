@@ -109,6 +109,9 @@ timing:
   # boxe-node: tunnels opened this long after a policy narrows are reset as
   # well (default 90s). Keep it above the gateways' stale admission bound.
   narrowingWindow: ""
+  # boxe-node: how often it reconciles its whole node besides the watch
+  # events (default 30s).
+  resync: ""
 
 # boxe-credprovider-aws, the AWS Credential Provider.
 credproviderAws:

@@ -173,8 +173,10 @@ func paSandboxRefusal(t *testing.T, ns, name string) string {
 	return found
 }
 
-// Disruptive, runs alone: removes an admission policy binding.
+// Isolated: it works in its own namespace and only reads the admission
+// policy (paBypass, which removes its binding, is TestThreatMatrix's red mode).
 func TestSandboxPodAdmission(t *testing.T) {
+	parallelSuite(t, guestMiB(1, 256), paNS)
 	e := &env{t: t, env: dockerEnv(t)}
 	paRequireInstalled(t)
 	dlKubectl(t, "delete", "namespace", paNS, "--ignore-not-found", "--wait=true", "--timeout=180s")
