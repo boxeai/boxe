@@ -32,8 +32,11 @@ type testFile struct {
 	Policies []string `json:"policies,omitempty"`
 	// Namespace is the default namespace of the policies that name none
 	// and of groups that name none ("default" when empty).
-	Namespace string      `json:"namespace,omitempty"`
-	Tests     []testGroup `json:"tests"`
+	Namespace string `json:"namespace,omitempty"`
+	// Tests are EgressPolicy cases; Ingress are IngressPolicy cases. A file
+	// holds one or the other, and its policies are of that kind.
+	Tests   []testGroup    `json:"tests,omitempty"`
+	Ingress []ingressGroup `json:"ingress,omitempty"`
 }
 
 type testGroup struct {
@@ -112,8 +115,11 @@ func parseTestFile(data []byte, namespace string) ([]string, string, []testCase,
 	if err := yaml.UnmarshalStrict(data, &f); err != nil {
 		return nil, "", nil, err
 	}
+	if len(f.Ingress) > 0 {
+		return nil, "", nil, errors.New("an ingress test file is read by parseIngressTestFile")
+	}
 	if len(f.Tests) == 0 {
-		return nil, "", nil, errors.New("no tests: the file needs a tests list")
+		return nil, "", nil, errors.New("no tests: the file needs a tests list (EgressPolicy) or an ingress list (IngressPolicy)")
 	}
 	if namespace != "" {
 		f.Namespace = namespace
@@ -191,6 +197,36 @@ func parseTestFile(data []byte, namespace string) ([]string, string, []testCase,
 		return nil, "", nil, fmt.Errorf("policies[%d]: \"-\" (stdin) can only be given with -f", i)
 	}
 	return f.Policies, f.Namespace, cases, nil
+}
+
+// parseIngressTestFile reads a test file of IngressPolicy cases. ok is
+// false when the file has no ingress list (it is an EgressPolicy test file).
+func parseIngressTestFile(data []byte, namespace string) (listed []string, ns string, cases []ingressCase, ok bool, err error) {
+	var f testFile
+	if err := yaml.UnmarshalStrict(data, &f); err != nil {
+		return nil, "", nil, false, err
+	}
+	if len(f.Ingress) == 0 {
+		return nil, "", nil, false, nil
+	}
+	if len(f.Tests) > 0 {
+		return nil, "", nil, true, errors.New("a test file holds tests (EgressPolicy) or ingress (IngressPolicy), not both")
+	}
+	if namespace != "" {
+		f.Namespace = namespace
+	}
+	defNS := f.Namespace
+	if defNS == "" {
+		defNS = "default"
+	}
+	if errs := validation.IsDNS1123Label(defNS); len(errs) > 0 {
+		return nil, "", nil, true, fmt.Errorf("namespace %q: %s", defNS, strings.Join(errs, "; "))
+	}
+	if i := slices.Index(f.Policies, "-"); i >= 0 {
+		return nil, "", nil, true, fmt.Errorf("policies[%d]: \"-\" (stdin) can only be given with -f", i)
+	}
+	cases, err = parseIngressGroups(f.Ingress, defNS)
+	return f.Policies, defNS, cases, true, err
 }
 
 func labelString(m map[string]string) string {

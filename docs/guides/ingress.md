@@ -102,7 +102,25 @@ The creator stamp is the annotation `boxe.dev/creator`, the API server's usernam
 
 [`examples/ingress-policies/people-and-services.yaml`](../../examples/ingress-policies/people-and-services.yaml) is a complete policy of this shape: on port 8080 the creator, the group `research-team` and the service `spiffe://boxe.local/ns/tools/sa/dashboard`; on port 9090 the creator only.
 
-`boxectl` does not check IngressPolicies offline. Check one against the API server, then read its condition once applied:
+Test an IngressPolicy offline, with the Ingress Gateway's own decision code, before applying it. A test file names the Sandbox being called and the calls that must be allowed and denied; [`people-and-services.tests.yaml`](../../examples/ingress-policies/people-and-services.tests.yaml) tests the example above:
+
+```yaml
+policies: [people-and-services.yaml]
+namespace: research
+ingress:
+- target: {name: app-1, labels: {boxe.dev/profile: web-app}, creator: alice}
+  allow:
+  - {port: 8080, person: {username: alice}}
+  - {port: 8080, service: "spiffe://boxe.local/ns/tools/sa/dashboard"}
+  deny:
+  - {port: 9090, person: {username: bob, groups: [research-team]}}
+```
+
+```shell
+boxectl test people-and-services.tests.yaml
+```
+
+The [boxectl reference](../reference/boxectl.md#ingresspolicy-test-files) has every field. Then check it against the API server, and read its condition once applied:
 
 ```shell
 kubectl apply --dry-run=server -f ingress-policy.yaml

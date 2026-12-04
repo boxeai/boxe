@@ -47,7 +47,7 @@ const (
 )
 
 const usage = `boxectl checks EgressPolicy files offline, with the code the Egress Gateway
-decides with.
+decides with, and tests IngressPolicy files with the Ingress Gateway's.
 
 Usage:
   boxectl test    [-f <policies>]... [--as-enforce] <test file>...
@@ -408,7 +408,11 @@ func decide(p *policy.Policy, r request) (decision, policy.Decision) {
 }
 
 func (d decision) String() string {
-	parts := []string{"verdict " + d.Verdict, "reason " + d.Reason}
+	var parts []string
+	if d.Verdict != "" {
+		parts = append(parts, "verdict "+d.Verdict)
+	}
+	parts = append(parts, "reason "+d.Reason)
 	if d.Policy != "" {
 		parts = append(parts, fmt.Sprintf("rule %s rules[%d] %s", d.Policy, *d.Rule, d.Host))
 	}

@@ -407,9 +407,46 @@ An expectation is either a request string (`GET https://host/path` or `TLS host:
 
 The gateway applies a credential only to a request a route allowed, never to a denied or would-deny one. A passing `credential` check means the policy names that credential for the request. The cluster can still answer 403 if the Credential Provider refuses it, which no offline check can see: for a `k8s.boxe.dev` URI, when the provider's namespace policy does not grant the Sandbox's namespace the Secret's namespace; for any other provider, when the install setting `credentialProviders` does not select it (500). See [the credentials guide](../guides/credentials.md).
 
+### IngressPolicy test files
+
+A test file with an `ingress` list instead of `tests` tests IngressPolicies, decided with the Ingress Gateway's own code. Its `policies` are IngressPolicy files (a named file must hold only IngressPolicies; under a directory other documents are skipped); `namespace` and `-n` work as for EgressPolicy test files. A file holds `tests` or `ingress`, not both.
+
+```yaml
+policies: [people-and-services.yaml]
+namespace: research
+ingress:
+- name: the web app
+  target: {name: app-1, labels: {boxe.dev/profile: web-app}, creator: alice}
+  allow:
+  - {port: 8080, person: {username: alice}, policy: web-app, rule: 0, from: 0}
+  - {port: 8080, person: {username: bob, groups: [research-team]}}
+  - {port: 8080, service: "spiffe://boxe.local/ns/tools/sa/dashboard"}
+  deny:
+  - {port: 9090, person: {username: bob, groups: [research-team]}, reason: NoMatchingRule}
+  - {port: 8080, sandbox: {name: peer, labels: {boxe.dev/profile: web-app}}}
+```
+
+| Group field | Meaning |
+| --- | --- |
+| `name` | Optional; printed above the group's cases. |
+| `target` | The Sandbox called: `name` (required), `namespace` (default: the file's), `labels` (required; `{}` for none) and `creator`, the username stamped on it at admission. |
+| `allow`, `deny` | The calls. At least one between them. |
+
+| Call field | Meaning |
+| --- | --- |
+| `port` | The Sandbox port the hostname names. Required. |
+| `person` | A person: `username` (what `creator: {}` compares), `email`, `emailVerified`, `groups`. |
+| `service` | A service, by its SPIFFE ID. |
+| `sandbox` | Another Sandbox: `name`, `namespace` (default: the target's) and `labels`. |
+| `reason` | Optional: `Allowed`, `NoPolicy`, `NoMatchingRule` or `PolicyInvalid`. |
+| `policy`, `rule`, `from` | Optional: the policy (`name` or `namespace/name`), its `spec.rules` index and that rule's `from` index that allowed. |
+
+Each call names exactly one of `person`, `service` and `sandbox`. A policy with a field the API does not define, or one the controller would mark Invalid, fails the file without running it, as for EgressPolicies. `--ingress-domain`, `--ingress-audience` and `--as-enforce` do not apply.
+
 ### What makes a test file invalid (exit 2)
 
-- No `tests`, or a group with no request under `allow`, `deny` or `audit`.
+- No `tests` and no `ingress`, both, a group with no request under `allow`, `deny` or `audit`, or an `ingress` group with no call.
+- An `ingress` call without a `port`, or without exactly one of `person`, `service` and `sandbox`.
 - A group without `labels`.
 - A namespace that is not a DNS-1123 label, or labels that are not valid Kubernetes labels.
 - A request that is not `<METHOD> <URL>` with an `http://` or `https://` URL, or `TLS <host>[:<port>]`.

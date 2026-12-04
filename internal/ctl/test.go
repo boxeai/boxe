@@ -117,21 +117,48 @@ func runTestFile(file string, c *common, stdin []byte, asEnforce bool) (testFile
 	if err != nil {
 		return testFileReport{}, err
 	}
+	policyPaths := func(listed []string) ([]string, error) {
+		paths := c.policies
+		if len(paths) == 0 {
+			for _, p := range listed {
+				if !filepath.IsAbs(p) {
+					p = filepath.Join(filepath.Dir(file), p)
+				}
+				paths = append(paths, p)
+			}
+		}
+		if len(paths) == 0 {
+			return nil, errors.New("no policies: name them under \"policies\" in the test file, or with -f")
+		}
+		return paths, nil
+	}
+	if listed, ns, icases, ok, err := parseIngressTestFile(data, c.namespace); ok || err != nil {
+		if err != nil {
+			return testFileReport{}, err
+		}
+		paths, err := policyPaths(listed)
+		if err != nil {
+			return testFileReport{}, err
+		}
+		set, err := loadIngress(paths, bytesReader(stdin), ns)
+		if err != nil {
+			return testFileReport{}, err
+		}
+		fr := testFileReport{File: file, Policies: paths, InvalidPolicies: set.invalid, Cases: []caseReport{}}
+		if len(set.invalid) > 0 {
+			return fr, nil
+		}
+		fr.InvalidPolicies = []lint.Finding{}
+		fr.Cases = runIngressCases(set, icases)
+		return fr, nil
+	}
 	listed, ns, cases, err := parseTestFile(data, c.namespace)
 	if err != nil {
 		return testFileReport{}, err
 	}
-	paths := c.policies
-	if len(paths) == 0 {
-		for _, p := range listed {
-			if !filepath.IsAbs(p) {
-				p = filepath.Join(filepath.Dir(file), p)
-			}
-			paths = append(paths, p)
-		}
-	}
-	if len(paths) == 0 {
-		return testFileReport{}, errors.New("no policies: name them under \"policies\" in the test file, or with -f")
+	paths, err := policyPaths(listed)
+	if err != nil {
+		return testFileReport{}, err
 	}
 	l, err := load(paths, bytesReader(stdin), ns, c.install)
 	if err != nil {
