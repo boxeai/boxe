@@ -33,9 +33,10 @@
 //
 //	kata   the Sandbox has no runtimeClassName (runc, no VM)
 //	token  the Sandbox mounts its service account token
-//	nft    the node confinement on boxe-worker is replaced in place by bare
-//	       counters (test/e2e/threat/nft.sh), restored by a cleanup
-//	       registered before the change
+//	nft    boxe-node is kept off boxe-worker and the confinement rules it
+//	       leaves there are replaced in place by bare counters
+//	       (test/e2e/threat/nft.sh), restored by a cleanup registered
+//	       before the change
 //
 // kata and token are refused at admission first (boxe-sandbox-pod): the
 // run records that refusal, then bypasses the policy (paBypass, a cleanup
@@ -134,8 +135,9 @@ func tmDenied(t *testing.T, since time.Time, results map[string]map[string]any) 
 }
 
 // tmDisableNFT is the red run of the node confinement rows: when
-// BOXE_TM_DISABLE=nft it replaces the confinement rules on each node with
-// bare counters (test/e2e/threat/nft.sh open), after registering the
+// BOXE_TM_DISABLE=nft it keeps boxe-node off each node and replaces the
+// confinement rules there with bare counters (test/e2e/threat/nft.sh open:
+// boxe-node owns the table while it runs), after registering the
 // cleanup that restores them and checks the restored rule set. Call it
 // once the Guests' Tunnels are up. Otherwise it does nothing. Other
 // suites call it too (TestGatePhase4's direct-path check).

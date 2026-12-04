@@ -18,7 +18,7 @@ tests:
       any: true
   - lengthEqual:
       path: "spec.template.spec.containers[0].args"
-      count: 6
+      count: 7
 - it: passes set timings to boxe-node
   template: templates/boxe-node.yaml
   documentSelector: {path: kind, value: DaemonSet}
@@ -27,7 +27,7 @@ tests:
   asserts:
   - lengthEqual:
       path: "spec.template.spec.containers[0].args"
-      count: 11
+      count: 12
   - contains:
       path: "spec.template.spec.containers[0].args"
       content: "-resync=5s"

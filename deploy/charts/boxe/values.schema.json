@@ -164,7 +164,8 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "exemptNamespaces"
+        "exemptNamespaces",
+        "tableOwner"
       ],
       "properties": {
         "exemptNamespaces": {
@@ -173,6 +174,13 @@
             "type": "string",
             "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
           }
+        },
+        "tableOwner": {
+          "enum": [
+            "auto",
+            "require",
+            "never"
+          ]
         }
       }
     },

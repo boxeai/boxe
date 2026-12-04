@@ -77,7 +77,7 @@ Every component serves plain HTTP `/metrics`. Labels hold only bounded values, n
 | Component | Port | Main metrics |
 |---|---|---|
 | `boxe-egress`, container `extproc` | 9091 | `boxe_decisions_total{component,stage,decision,reason,verdict,mode}`, `boxe_egress_api_stale`, `boxe_credential_fetches_total{result}`, `boxe_credential_fetch_duration_seconds`, `boxe_egress_ingress_hosts_total{result}`, `boxe_egress_connection_log_lag_bytes`, the event counters |
-| `boxe-node` (the node's address) | 9465 | `boxe_decisions_total` for `dns-relay` and `ingress-delivery`, `boxe_node_api_stale`, `boxe_node_policy_narrowings_total`, `boxe_node_tunnel_policy_resets_total{phase}`, `boxe_ingress_delivery_open_streams` |
+| `boxe-node` (the node's address) | 9465 | `boxe_decisions_total` for `dns-relay` and `ingress-delivery`, `boxe_node_api_stale`, `boxe_node_table_owned`, `boxe_node_pod_interface_bypasses`, `boxe_node_quarantined_interfaces`, `boxe_node_policy_narrowings_total`, `boxe_node_tunnel_policy_resets_total{phase}`, `boxe_ingress_delivery_open_streams` |
 | `boxe-ingress`, container `extproc` | 9091 | `boxe_decisions_total` for `ingress-gateway`, `boxe_ingress_api_stale`, `boxe_ingress_token_keys`, `boxe_ingress_token_key_fetch_errors_total`, `boxe_ingress_delivery_log_lag_bytes` |
 | `boxe-ingress`, container `certs` | 9092 | `boxe_ingress_certs_mints_total`, `boxe_ingress_certs_refusals_total{reason}`, `boxe_ingress_certs_live_leaves`, `boxe_ingress_certs_max_leaves`, `boxe_ingress_certs_new_name_rate` |
 | `boxe-controller` | 9091 | `boxe_egress_policies{state,reason,mode}`, `boxe_egress_policy_crd_schema_outdated`, `boxe_egress_policy_schema_sentinel_invalid`, `boxe_ingress_policy_schema_sentinel_invalid`, `boxe_egress_policy_status_syncs_total{result}`, `boxe_sandbox_reconciles_total{result}` |
@@ -242,7 +242,7 @@ Each gateway's ext_proc turns Envoy's own log (connections Envoy decided alone, 
 
 ## Node startup taint
 
-Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` removes it only after its first rule set is applied and checked, re-checks the rules every 2 seconds, and puts the taint back if the table goes missing or changes shape. An admission policy lets `boxe-node` change only that one taint, only on its own node.
+Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` removes it only after its first rule set is applied and checked, re-checks the rules and the pod interfaces on every kernel change and every 2 seconds, and puts the taint back while the table is missing or not exactly as built, or a pod interface has a bypass (below). An admission policy lets `boxe-node` change only that one taint, only on its own node.
 
 So no new Sandbox is scheduled on a node that cannot confine it. Independently, a standing rule drops all traffic from any pod interface `boxe-node` has not registered, so a pod that does land there has no network until it is registered.
 
@@ -254,6 +254,21 @@ kubectl -n boxe-system logs <the boxe-node pod on that node>
 ```
 
 `boxe-node` cannot start without its component certificate, so a node also stays tainted while `boxe-podcert` is down. After a reboot nothing re-taints the node before pods restart; the standing drop is what holds until `boxe-node` registers each pod.
+
+### A quarantined pod interface
+
+`boxe-node` sets a pod's host-side veth down when it finds a hook on it that acts before its rules: an XDP program, a tc `ingress` or `clsact` qdisc, a TCX program, a master or upper device, or an nftables netdev chain or flowtable bound to it. The Sandbox has no network meanwhile, and the node is tainted. The log names the interface and the hook (`bypass of the rule set on a pod interface`), and `boxe_node_pod_interface_bypasses` and `boxe_node_quarantined_interfaces` count them.
+
+```shell
+ip -o link show | grep boxe-quarantine          # on the node: quarantined veths
+tc qdisc show dev <veth>; ip -d link show <veth>
+```
+
+Remove the hook, or the tool that put it there. `boxe-node` sets the veth up, restores its routes and removes the taint within seconds. A CNI that attaches tc, TCX or XDP programs to pod veths (the AWS VPC CNI's network policy agent, Cilium) cannot run on sandbox nodes.
+
+### Table ownership
+
+On kernels 6.9 and later `boxe-node` owns table `inet boxe` (`boxe_node_table_owned` is 1), and `nft` from any other process is refused with `Operation not permitted`. To remove the table by hand, stop `boxe-node` on the node first. On an older kernel the table is built unowned (`-table-owner=auto`) and `boxe-node` repairs any change within seconds; set `node.tableOwner: require` to keep such nodes tainted instead.
 
 ## Rotation
 

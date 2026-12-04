@@ -56,6 +56,11 @@ node:
   # Namespaces whose pods on sandbox nodes boxe-node leaves alone. Any other
   # unregistered pod's traffic is dropped. Add the Kata installer's.
   exemptNamespaces: [kube-system, local-path-storage]
+  # Whether boxe-node owns table inet boxe, so that no other process, root
+  # included, can change or delete it: auto (when the kernel supports owned,
+  # persistent tables, 6.9 and later), require (the node stays tainted
+  # not-enforcing without it) or never.
+  tableOwner: auto
 
 # boxe-ingress, the Ingress Gateway.
 ingress:

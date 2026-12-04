@@ -25,9 +25,11 @@ const TableName = "boxe"
 const IngressDeliveryMark = 0x0b0e
 
 // RulesetVersion names the shape of the chains. It is stored in the comment
-// of the table's first rule, together with the listener port range; a table
-// with another version or range is rebuilt (in one transaction, keeping the
-// elements). Bump it whenever the chains change.
+// of the table's first rule, together with the listener port range. Read
+// compares the whole table with what this build creates, so any other
+// version or range is rebuilt (in one transaction, keeping the elements);
+// the version tells an operator which build wrote a table. Bump it whenever
+// the chains change.
 //
 // v2: the input chain also drops new TCP and UDP to the listener
 // port range from every interface that is not a Sandbox's.
@@ -148,15 +150,31 @@ func validIfName(n string) error {
 type Current struct {
 	// Exists: a table inet boxe is present.
 	Exists bool
-	// Current: it has the chains and sets of RulesetVersion and the
-	// configured listener range. A table that exists but is not current is
-	// rebuilt on the next Apply.
+	// Current: it is exactly the table boxe builds, but for its elements:
+	// flags and owner, chains, rules expression by expression, set
+	// definitions, and nothing else. A table that exists but is not current
+	// is rebuilt on the next Apply.
 	Current bool
+	// Mismatch says why a table that exists is not current.
+	Mismatch string
+	// ForeignOwner: the table is owned by a netlink socket that is not this
+	// Table's. Only that socket can change or delete it.
+	ForeignOwner bool
 	// Elements of its sets, when it exists and its sets have the expected
 	// shape, even if its chains are not current: a rebuild after a
 	// RulesetVersion bump can then keep the registrations' ports.
 	Elements Elements
 }
+
+// Bypass is a hook on a pod interface that lets the pod's packets skip
+// table inet boxe: they are redirected, bridged or claimed by another
+// device before the inet hooks see them with the pod's interface as iif.
+type Bypass struct {
+	Interface string
+	What      string
+}
+
+func (b Bypass) String() string { return b.Interface + ": " + b.What }
 
 // Element is one set or map element in kernel encoding.
 type Element struct {

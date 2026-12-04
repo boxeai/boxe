@@ -16,7 +16,7 @@ import (
 // NotEnforcingTaint is the startup taint sandbox nodes join with.
 // boxe-node removes it from its own node once the rule set is in place and
 // the node is healthy, and puts it back whenever it finds the table missing
-// or of the wrong shape.
+// or not as built, or a pod interface has a bypass.
 var NotEnforcingTaint = corev1.Taint{Key: "boxe.dev/not-enforcing", Effect: corev1.TaintEffectNoSchedule}
 
 // NodeTaint is Taint on one Node through the API server. It only ever reads

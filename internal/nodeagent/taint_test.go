@@ -151,12 +151,12 @@ func TestTableDeletedOnARunningNode(t *testing.T) {
 		t.Fatalf("tainted=%v state %s", ft.present, sandboxesOf(g.table.state()))
 	}
 
-	// A table of the wrong shape is treated the same way.
+	// A table not as built is treated the same way.
 	*log = nil
 	g.table.cur.Current = false
 	mustReconcile(t, g)
 	if want := []string{"taint", "apply", "untaint"}; !slices.Equal(*log, want) {
-		t.Fatalf("wrong shape: calls %v, want %v", *log, want)
+		t.Fatalf("not as built: calls %v, want %v", *log, want)
 	}
 }
 
@@ -203,7 +203,7 @@ func TestRestartRecoversPortsAcrossAShapeChange(t *testing.T) {
 	w.sandbox("team", "0first", "0first", "10.244.1.9", "veth0", 9)
 	w.src.pods = append(w.src.pods[len(w.src.pods)-1:], w.src.pods[:len(w.src.pods)-1]...)
 	if res := mustReconcile(t, g); !res.Changed {
-		t.Fatal("table of the wrong shape not rebuilt")
+		t.Fatal("table not as built not rebuilt")
 	}
 	if got := sandboxesOf(table.state()); got != "veth0=0first@10.244.1.9:20002/20003 "+before {
 		t.Fatalf("after rebuild %q, before %q", got, before)

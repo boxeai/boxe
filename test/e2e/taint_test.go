@@ -9,8 +9,8 @@
 // table, no agent yet). A Sandbox created then must not be scheduled until
 // the new agent has rebuilt the table and removed the taint. Then, on the
 // running node: re-applying the taint alone keeps new Sandboxes off until
-// the agent's next health-checked reconcile, and deleting the table brings
-// the taint back while the agent rebuilds it with the same elements.
+// the agent's next health-checked reconcile, and the agent's table cannot
+// be deleted, not even by root on the node.
 //
 // A failed first install leaving the taint is shown by unit tests
 // (internal/nodeagent TestFailedFirstInstallKeepsTheTaint): forcing a
@@ -245,7 +245,7 @@ func TestNodeStartupTaint(t *testing.T) {
 		}
 	})
 
-	t.Run("deleted-table-brings-the-taint-back", func(t *testing.T) {
+	t.Run("deleting-the-table-is-refused", func(t *testing.T) {
 		// Both Sandboxes registered before the snapshot: the previous subtest
 		// waits only for taint-reapplied to be scheduled, and its later
 		// registration would otherwise show up as a difference.
@@ -256,56 +256,26 @@ func TestNodeStartupTaint(t *testing.T) {
 				return uid != "" && strings.Contains(out, uid), ""
 			})
 		}
-		before := elementsOf(e.mustOnNode(taintNode, "nft list table inet boxe"))
+		before := e.mustOnNode(taintNode, "nft -s list table inet boxe")
 		mark := w.mark()
-		agent := e.agentPod(taintNode)
-		e.mustOnNode(taintNode, "nft delete table inet boxe")
-		deleted := time.Now()
-		eventually(t, "table rebuilt and taint removed", time.Minute, func() (bool, string) {
-			_, err := e.onNode(taintNode, "nft list table inet boxe")
-			states, _ := w.since(mark)
-			return err == nil && len(states) >= 2 && !states[len(states)-1], fmt.Sprintf("states %v", states)
-		})
-		t.Logf("rebuilt and untainted %s after the delete", time.Since(deleted).Round(100*time.Millisecond))
-		states, lines := w.since(mark)
-		t.Logf("taint watch:\n%s", strings.Join(lines, "\n"))
-		if len(states) != 2 || !states[0] || states[1] {
-			t.Errorf("taint states %v, want exactly tainted then untainted", states)
+		// boxe-node owns the table: not even root on the node can delete it.
+		// A table found missing is rebuilt with the node tainted meanwhile
+		// (fresh-node-schedules-nothing-until-enforcing); one changed while
+		// boxe-node was away is rebuilt as built (TestNodeTamper).
+		out, err := e.onNode(taintNode, "nft delete table inet boxe")
+		if err == nil || !strings.Contains(out, "Operation not permitted") {
+			t.Fatalf("nft delete table: err=%v, want Operation not permitted:\n%s", err, out)
 		}
-		if after := elementsOf(e.mustOnNode(taintNode, "nft list table inet boxe")); after != before {
-			t.Errorf("rebuilt table's elements differ:\n%s\n---\n%s", before, after)
+		time.Sleep(5 * time.Second)
+		if after := e.mustOnNode(taintNode, "nft -s list table inet boxe"); after != before {
+			t.Errorf("table changed:\n%s\n---\n%s", before, after)
 		}
-		if got := e.agentPod(taintNode); got != agent {
-			t.Errorf("agent restarted (%s -> %s)", agent, got)
-		}
-		logs := e.mustKubectl("-n", agentNS, "logs", agent, "--since=2m")
-		for _, want := range []string{"rule set missing; node tainted not-enforcing", "not-enforcing taint removed"} {
-			if !strings.Contains(logs, want) {
-				t.Errorf("agent log lacks %q", want)
-			}
+		if states, lines := w.since(mark); len(states) > 0 {
+			t.Errorf("taint changed after a refused delete: %v\n%s", states, strings.Join(lines, "\n"))
 		}
 	})
 
 	if e.tainted() {
 		t.Errorf("%s left tainted", taintNode)
 	}
-}
-
-// elementsOf returns the element lines of an `nft list table` output.
-func elementsOf(table string) string {
-	var keep []string
-	in := false
-	for _, l := range strings.Split(table, "\n") {
-		l = strings.TrimSpace(l)
-		if strings.HasPrefix(l, "elements = {") {
-			in = true
-		}
-		if in {
-			keep = append(keep, l)
-		}
-		if in && strings.HasSuffix(l, "}") {
-			in = false
-		}
-	}
-	return strings.Join(keep, "\n")
 }
