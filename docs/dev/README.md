@@ -141,7 +141,8 @@ A held lock fails at once with status 75, unless `BOXE_LOCK_WAIT` gives seconds 
 | `make registry-gc` | Deletes the registry's superseded builds (`hack/registry-up.sh gc`). |
 | `make deploy` | Applies the chart's CRDs and installs it as Helm release `boxe` (`hack/helm-deploy.sh`), then restarts the components. `GATE_TIMING=production` installs the production fail-closed timings instead of the test ones (see [the gate](#the-gate)). |
 | `make e2e` | Runs the e2e suites against the current deployment: the disruptive suites one by one, then the isolated ones in parallel (`E2E_PARALLEL`, default 4; `E2E_TIMEOUT`, default `120m`). `GATE_RUN=<regexp>` narrows it. |
-| `make gate` | The full verdict on a change; see below. |
+| `make gate` | The verdict on a change: deploy, then the smoke e2e suites plus those the change touches; see below. |
+| `make gate-full` | Deploy, then every e2e suite: nightly and before a release, with `GATE_TIMING=production`; see below. |
 | `make fuzz` | Every native fuzz target for `FUZZTIME` each (default `60s`); `FUZZ=<pattern>` narrows. |
 | `make cluster-up` / `cluster-down` | Create or delete the VM's kind cluster (and start the VM). |
 | `make vm-up` / `vm-down` | Start or stop the Lima VM only. |
@@ -169,19 +170,25 @@ Test in layers, cheapest first. A security property is not done until the last l
 
 ### The gate
 
-`make gate` is the verdict on a change. Hold the cluster lock while it runs. It:
+`make gate` is the verdict on a change, and `make gate-full` the verdict on a release. Hold the cluster lock while either runs. Both first deploy this tree (`make gate-deploy`):
 
 1. garbage-collects the VM's registry, then builds and pushes every component image and the Guest base image;
 2. sets the kind nodes' kubelet `syncFrequency` to 10 s if it differs (`hack/kubelet-sync.sh`), so running pods' projected volumes follow their source sooner, then deletes the `boxe-e2e-` namespaces a finished or killed run left (`hack/e2e-clean.sh`): their Kata guests would hold the memory pool this run's Sandboxes need. `BOXE_E2E_KEEP=1` namespaces go too;
 3. publishes the public roots (`hack/public-roots.sh`);
 4. installs the chart as Helm release `boxe` (`hack/helm-deploy.sh`): applies its CRDs first, as Flux and Argo CD do, then upgrades the release with `deploy/kind/boxe-values.yaml` (plus `deploy/kind/timing-production.yaml` with `GATE_TIMING=production`), server-side with `--force-conflicts` and `--take-ownership`, so this tree's version replaces whatever another branch installed; replaces `boxe-install` when this tree's settings differ; then deletes NetworkPolicies this tree does not define (`hack/prune-netpol.sh`);
 5. installs the e2e upstream CA (`hack/e2e-upstream-ca.sh`): one CA, made once and kept in Secret `boxe-system/boxe-e2e-upstream-ca`, that every e2e origin's certificate is signed with, and ConfigMap `boxe-egress-upstream-ca`, through which `boxe-egress` trusts it. `make deploy` runs it too;
-6. restarts `GATE_RESTART` (every component but `boxe-identity` and `boxe-podcert`, which hold the CA signers) and waits for every rollout;
-7. runs every e2e suite in one `go test` run, as `make e2e` does.
+6. restarts `GATE_RESTART` (every component but `boxe-identity` and `boxe-podcert`, which hold the CA signers) and waits for every rollout.
 
-`GATE_RUN=<regexp>` narrows the run (`-run`).
+Then `make gate-full` runs every e2e suite in one `go test` run, as `make e2e` does. `make gate` runs the suites `hack/e2e-select.sh` picks from the paths changed since the merge base with `main`, committed or not:
 
-**Two timings.** The kind cluster is installed with short fail-closed timings (`timing` in `deploy/kind/boxe-values.yaml`): every component's API client pings a silent connection after 5 s and drops it 5 s later (client-go's HTTP/2 health check, 30 s and 15 s by default), `boxe-node` goes stale after 10 s instead of 30 s, and the narrowing window is 60 s instead of 90 s. Under a one-way API block a gateway still admits on its cache for about 40 s on these timings (83 s on production's), because the API server's frames keep its connection from looking silent; the failure suite measures that and checks it stays inside the window. The timings change how long the failure tests wait, never whether boxe fails closed, and the suites that wait on them read the installed values. The test-timing run also shortens the Sandbox-to-Sandbox stream to 60 s. Use them to iterate. `make gate GATE_TIMING=production` installs the production defaults (`deploy/kind/timing-production.yaml`), the timings the security claims are made for: **the verdict before a merge is a full `make gate GATE_TIMING=production`**.
+- the **smoke suites**, one end-to-end proof from inside a Guest of each core claim (confinement and every verdict, credentials, ingress, admission, the Sandbox lifecycle), positive and negative;
+- the suites each changed path maps to in `test/e2e/select.conf` (longest prefix wins), and every suite a changed `test/e2e` file defines;
+- **every suite** when a changed path is in no line of the map, so a change is never under-tested because the map missed it;
+- **none**, and no deploy, when only documentation changed.
+
+`hack/e2e-select.sh -v` says why each suite is picked; `--paths a b` shows the pick for given paths; `--check` (run by `make gate`) fails when the map names a path or suite that no longer exists. A new package or chart file goes in the map with the suites that exercise it. `TestFailureModes` takes about 20 minutes, so only its own files and `internal/freshness` pick it; `make gate-full` runs it every time. `GATE_RUN=<regexp>` replaces the pick (`-run`).
+
+**Two timings.** The kind cluster is installed with short fail-closed timings (`timing` in `deploy/kind/boxe-values.yaml`): every component's API client pings a silent connection after 5 s and drops it 5 s later (client-go's HTTP/2 health check, 30 s and 15 s by default), `boxe-node` goes stale after 10 s instead of 30 s, and the narrowing window is 60 s instead of 90 s. Under a one-way API block a gateway still admits on its cache for about 40 s on these timings (83 s on production's), because the API server's frames keep its connection from looking silent; the failure suite measures that and checks it stays inside the window. The timings change how long the failure tests wait, never whether boxe fails closed, and the suites that wait on them read the installed values. The test-timing run also shortens the Sandbox-to-Sandbox stream to 60 s. Use them to iterate. `GATE_TIMING=production` installs the production defaults (`deploy/kind/timing-production.yaml`), the timings the security claims are made for. **The verdict before a merge is `make gate`; the nightly and release verdict is `make gate-full GATE_TIMING=production`.** A nightly failure is fixed before the next merge.
 
 ### Parallel suites
 

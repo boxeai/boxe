@@ -22,7 +22,7 @@ $(error VM=boxe but KUBECONFIG=$(KUBECONFIG) is another VM's; unset one of them)
 endif
 CTX := kind-boxe
 
-.PHONY: build test render policy-test lint chart-lint chart-test fuzz generate proto console-ui images sandbox-base-image registry-gc deploy e2e gate cluster-up cluster-down vm-up vm-down
+.PHONY: build test render policy-test lint chart-lint chart-test fuzz generate proto console-ui images sandbox-base-image registry-gc deploy e2e gate gate-full gate-deploy cluster-up cluster-down vm-up vm-down
 
 build:
 	@mkdir -p $(OUT)
@@ -154,19 +154,29 @@ deploy:
 e2e:
 	$(E2E) $(if $(GATE_RUN),-run '$(GATE_RUN)')
 
-# The phase 1 verdict (P1.G): build and push every image (the base image
-# too), publish the public roots, install the charts, restart GATE_RESTART
-# so they run the new images, then run the gate suite (test/e2e/gate_test.go)
-# and every other e2e suite in one go test run. boxe-identity and
-# boxe-podcert are not restarted by default (they hold the CAs' signers; add
-# them to GATE_RESTART for a full redeploy). GATE_RUN narrows the go test run
-# (-run), e.g. GATE_RUN=TestTunnel to prove a fresh cluster; the verdict is
-# the run without it, with GATE_TIMING=production.
-# The Credential Providers hold no CA signer and run this tree's images
-# (P5.9 changed their API), so they are restarted too.
+# The verdict on a change: make gate. It builds and pushes every image (the
+# base image too), publishes the public roots, installs the chart, restarts
+# GATE_RESTART so they run the new images (gate-deploy), then runs the e2e
+# suites hack/e2e-select.sh picks: the smoke suites plus those the changed
+# paths map to (test/e2e/select.conf); every suite if a changed path is not
+# in the map, none if only documentation changed. make gate-full runs every
+# suite; run it nightly and before a release, with GATE_TIMING=production.
+# GATE_RUN narrows either run (-run), e.g. GATE_RUN=TestTunnel.
+# boxe-identity and boxe-podcert are not restarted by default (they hold the
+# CAs' signers; add them to GATE_RESTART for a full redeploy).
 GATE_RUN ?=
 GATE_RESTART ?= ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws
-gate: registry-gc images sandbox-base-image
+gate:
+	@hack/e2e-select.sh --check
+	@sel='$(GATE_RUN)'; [ -n "$$sel" ] || sel="$$(hack/e2e-select.sh -v)"; \
+	if [ "$$sel" = none ]; then echo "make gate: only documentation changed; no e2e suite to run"; exit 0; fi; \
+	$(MAKE) gate-deploy && \
+	if [ "$$sel" = all ]; then $(E2E); else $(E2E) -run "$$sel"; fi
+
+gate-full: gate-deploy
+	$(E2E) $(if $(GATE_RUN),-run '$(GATE_RUN)')
+
+gate-deploy: registry-gc images sandbox-base-image
 	CTX=$(CTX) hack/kubelet-sync.sh
 	CTX=$(CTX) hack/e2e-clean.sh
 	hack/public-roots.sh
@@ -181,7 +191,6 @@ gate: registry-gc images sandbox-base-image
 	kubectl --context $(CTX) -n boxe-system rollout restart $(GATE_RESTART)
 	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-identity deploy/boxe-podcert deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do \
 	  kubectl --context $(CTX) -n boxe-system rollout status $$d --timeout=300s || exit 1; done
-	$(E2E) $(if $(GATE_RUN),-run '$(GATE_RUN)')
 
 vm-up:
 	hack/lima-up.sh

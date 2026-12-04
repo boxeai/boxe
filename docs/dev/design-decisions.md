@@ -349,3 +349,17 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 
 **Alternatives rejected.**
 - Per-namespace wildcard certificates: one key serves every Sandbox in a Team.
+
+## The gate runs a selection; every suite runs nightly
+
+**Decision.** `make gate`, the verdict before a merge, runs the smoke e2e suites plus the suites the change touches (`test/e2e/select.conf`), every suite when a changed path is not in the map, and none for documentation. `make gate-full GATE_TIMING=production` runs every suite, nightly and before a release.
+
+**Why.** Every suite boots real Kata Guests, and the failure, rotation and skew suites wait out real timeouts and age windows, so the whole set takes about an hour on one test cluster. Run on every change, that hour was the iteration loop. The smoke suites still prove each core claim from inside a Guest on every change, and the map adds what the change can break.
+
+**Consequences.**
+- A regression in a suite a change does not map to is found by the nightly run, not before the merge; a nightly failure is fixed before the next merge.
+- The map must follow the code: a new package or chart file is added with the suites that exercise it, and `hack/e2e-select.sh --check` fails on a path or suite that no longer exists. A path missing from the map runs every suite, so a stale map costs time, not coverage.
+
+**Alternatives rejected.**
+- Every suite on every change: the hour-long loop this replaces.
+- Selecting suites from Go package dependencies: most suites exercise the whole install through a Guest, so nearly every package reaches nearly every suite, and the chart and scripts have no Go dependencies.
