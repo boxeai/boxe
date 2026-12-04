@@ -103,6 +103,7 @@ func gtExec(t *testing.T, sandbox, cmd string) string {
 	return carKubectl(t, "", "-n", gtNS, "exec", sandbox, "-c", "main", "--", "sh", "-c", cmd)
 }
 
+// Disruptive, runs alone: suspends the CronJob boxe-ca-rotate, deletes the Guest trust bundle and rotates the interception CA.
 func TestGuestTrust(t *testing.T) {
 	carKubectl(t, "", "-n", carSys, "patch", "cronjob", "boxe-ca-rotate", "-p", `{"spec":{"suspend":true}}`)
 	t.Cleanup(func() {

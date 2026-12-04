@@ -177,6 +177,7 @@ spec:
 	})
 }
 
+// Disruptive, runs alone: suspends the CronJob boxe-ca-rotate and rotates the cluster's Sandbox CA.
 func TestCARotation(t *testing.T) {
 	image := strings.TrimSpace(carKubectl(t, "", "-n", carSys, "get", "cronjob", "boxe-ca-rotate", "-o",
 		"jsonpath={.spec.jobTemplate.spec.template.spec.containers[0].image}"))

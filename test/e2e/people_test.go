@@ -262,7 +262,8 @@ func ppEvent(t *testing.T, e *env, requestID string) map[string]any {
 	return found
 }
 
-// Isolated: its own namespace and its own copy of the gateway.
+// Isolated: its own namespace and its own copy of the gateway. It rotates
+// the People session key Secret, which no other suite uses.
 func TestPeople(t *testing.T) {
 	parallelSuite(t, guestMiB(2, 256), ppNS)
 	e := &env{t: t, env: dockerEnv(t)}
