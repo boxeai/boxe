@@ -89,8 +89,9 @@ func guestMiB(n int, limitMiB int64) int64 { return int64(n) * (1024 + limitMiB)
 
 // parallelSuite marks t, a top-level isolated suite, parallel, and holds
 // poolMiB of the Kata pool (guestMiB of its most guests at once) until t
-// ends.
-func parallelSuite(t *testing.T, poolMiB int64) {
+// ends and its namespaces are gone: a suite deletes them without waiting,
+// and their guests hold the pool until then.
+func parallelSuite(t *testing.T, poolMiB int64, namespaces ...string) {
 	t.Helper()
 	t.Parallel()
 	sem, size := kataPool()
@@ -104,7 +105,18 @@ func parallelSuite(t *testing.T, poolMiB int64) {
 	if w := time.Since(start); w > time.Second {
 		t.Logf("waited %s for %d MiB of the %d MiB Kata pool share", w.Round(time.Second), poolMiB, size)
 	}
-	t.Cleanup(func() { sem.Release(poolMiB) })
+	// Registered first, so it runs after the suite's own cleanups.
+	t.Cleanup(func() {
+		defer sem.Release(poolMiB)
+		if os.Getenv("BOXE_E2E_KEEP") != "" {
+			return
+		}
+		for _, ns := range namespaces {
+			if out, err := dlTry("wait", "--for=delete", "namespace/"+ns, "--timeout=5m"); err != nil && !strings.Contains(out, "not found") {
+				t.Logf("namespace %s still there after 5m; releasing its Kata pool share anyway: %s", ns, strings.TrimSpace(out))
+			}
+		}
+	})
 }
 
 // e2eTiming is the fail-closed timing the cluster runs with.

@@ -76,7 +76,7 @@ func tbContains(t *testing.T, out string, want ...string) {
 
 // Isolated: its own namespace; republishes the public roots it reads.
 func TestTrustBundle(t *testing.T) {
-	parallelSuite(t, guestMiB(2, 2048))
+	parallelSuite(t, guestMiB(2, 2048), tbNS)
 	e := &env{t: t, env: dockerEnv(t)}
 	e.must(nil, "make", "-C", root, "sandbox-base-image")
 	e.must(nil, filepath.Join(root, "hack", "public-roots.sh"))

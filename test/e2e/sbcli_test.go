@@ -200,7 +200,7 @@ func sbcBoxectl(t *testing.T, bin, kubeconfig, stdin string, args ...string) sbc
 
 // Isolated: its own namespace, SandboxClass and user; reads the audit log.
 func TestSandboxCLI(t *testing.T) {
-	parallelSuite(t, guestMiB(1, 256))
+	parallelSuite(t, guestMiB(1, 256), sbcNS)
 	if out, err := sbcRun("", "kubectl", "--context", sbcCtx, "get", "validatingadmissionpolicy", "boxe-node-certificate-events"); err != nil {
 		t.Fatalf("this build's chart is not installed (no boxe-node-certificate-events): %s", out)
 	}

@@ -70,7 +70,7 @@ func slDenied(t *testing.T, pod, origin string) {
 
 // Isolated: its own namespace and SandboxClass.
 func TestSandboxLabel(t *testing.T) {
-	parallelSuite(t, guestMiB(3, 256))
+	parallelSuite(t, guestMiB(3, 256), slNS)
 	if out, err := crRun("", "--context", crCtx, "get", "validatingadmissionpolicy", "boxe-sandbox-label"); err != nil {
 		t.Fatalf("this build's chart is not installed (make deploy): %s", out)
 	}

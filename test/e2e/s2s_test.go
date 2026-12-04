@@ -220,7 +220,7 @@ func s2sExpectedSchedule(seconds, every, gapAt, gap float64) []float64 {
 
 // Isolated: its own namespace; it adds a zone to CoreDNS and restores it, which no other isolated suite touches.
 func TestSandboxToSandbox(t *testing.T) {
-	parallelSuite(t, guestMiB(4, 256))
+	parallelSuite(t, guestMiB(4, 256), s2sNS)
 	if got := strings.TrimSpace(dlKubectl(t, "get", "crd", "egresspolicies.boxe.samueltorres.github.io",
 		"-o", `jsonpath={.metadata.annotations.boxe\.samueltorres\.github\.io/schema-revision}`)); got != "7" {
 		t.Fatalf("EgressPolicy CRD schema revision %q, want 7: apply this tree's CRDs (make deploy)", got)

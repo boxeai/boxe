@@ -120,7 +120,7 @@ func spCurl(pod string) (string, error) {
 
 // Isolated: its own namespace and SandboxClass.
 func TestSandboxPool(t *testing.T) {
-	parallelSuite(t, guestMiB(3, 512))
+	parallelSuite(t, guestMiB(3, 512), spNS)
 	for _, pre := range [][]string{
 		{"get", "crd", spPools},
 		{"get", "validatingadmissionpolicy", "boxe-backend-claim"},

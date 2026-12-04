@@ -191,7 +191,7 @@ type conEvent struct {
 
 // Isolated: its own namespace and SandboxClass; reads component logs it filters by its own Sandbox.
 func TestConsole(t *testing.T) {
-	parallelSuite(t, guestMiB(1, 256))
+	parallelSuite(t, guestMiB(1, 256), conNS)
 	t.Cleanup(func() {
 		if os.Getenv("BOXE_E2E_KEEP") != "" {
 			return

@@ -240,7 +240,7 @@ func crPortal(kubeconfig, as, stdin string, args ...string) (string, error) {
 
 // Isolated: its own namespace, warm pools and a ClusterRole of its own.
 func TestCreatorStamp(t *testing.T) {
-	parallelSuite(t, guestMiB(5, 256))
+	parallelSuite(t, guestMiB(5, 256), crNS)
 	// The policies are installed and fail closed.
 	for _, p := range []string{"boxe-creator-claim", "boxe-creator-sandbox", "boxe-creator-template", "boxe-creator-pod"} {
 		if fp := crGet(t, "validatingadmissionpolicy", p, "{.spec.failurePolicy}"); fp != "Fail" {
