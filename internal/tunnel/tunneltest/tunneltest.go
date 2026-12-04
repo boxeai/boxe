@@ -114,6 +114,8 @@ type Issuer struct {
 	// backdated by Backdate (default 0 here, to keep short lifetimes short).
 	Lifetime time.Duration
 	Backdate time.Duration
+	// Now is the issuer's clock (default time.Now).
+	Now func() time.Time
 
 	mu    sync.Mutex
 	pods  map[string]Identity // namespace/name
@@ -200,6 +202,9 @@ func (i *Issuer) Sign(id Identity, key any) (*identityv1.MintSandboxCertificateR
 		life = time.Hour
 	}
 	now := time.Now()
+	if i.Now != nil {
+		now = i.Now()
+	}
 	nb, na := now.Add(-i.Backdate), now.Add(life)
 	tmpl := &x509.Certificate{
 		SerialNumber: serial(), SignatureAlgorithm: x509.ECDSAWithSHA256,

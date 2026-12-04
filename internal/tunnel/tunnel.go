@@ -56,6 +56,12 @@ const (
 	minBackoff             = time.Second
 	maxBackoff             = 30 * time.Second
 	rebindInterval         = 2 * time.Second
+	// wallCheckInterval bounds each wait for a certificate's refresh time.
+	// Timers count monotonic time, which stops while the node is suspended
+	// (a laptop asleep, a paused VM) though the wall clock that certificate
+	// validity is measured on keeps going; re-reading the wall clock this
+	// often renews within this long of waking.
+	wallCheckInterval = 30 * time.Second
 )
 
 // Config is the node-wide Tunnel configuration.
@@ -112,6 +118,9 @@ type Issued struct {
 type Tunnel struct {
 	cfg Config
 	h2  *http2.Transport
+	// wallCheck is wallCheckInterval; tests shorten it before adding a
+	// registration.
+	wallCheck time.Duration
 
 	mu        sync.Mutex
 	sandboxes map[string]*sandbox // pod UID
@@ -158,6 +167,7 @@ func New(cfg Config) *Tunnel {
 			PingTimeout:        15 * time.Second,
 		},
 		sandboxes: map[string]*sandbox{},
+		wallCheck: wallCheckInterval,
 	}
 }
 

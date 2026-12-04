@@ -32,6 +32,9 @@ type sandbox struct {
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 	changed chan struct{}
+	// expired wakes a wait for the refresh time early: a Guest connection
+	// found the certificate no longer valid.
+	expired chan struct{}
 
 	mu      sync.Mutex
 	cred    *credential
@@ -48,7 +51,7 @@ type sandbox struct {
 func (t *Tunnel) newSandbox(reg nodeagent.Registration) *sandbox {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &sandbox{
-		t: t, ctx: ctx, cancel: cancel, changed: make(chan struct{}, 1), streams: map[*stream]struct{}{},
+		t: t, ctx: ctx, cancel: cancel, changed: make(chan struct{}, 1), expired: make(chan struct{}, 1), streams: map[*stream]struct{}{},
 		log: t.cfg.Log.With("pod", reg.Binding.Namespace+"/"+reg.Binding.PodName, "podUID", reg.PodUID(),
 			"spiffeID", reg.Binding.SPIFFEID, "interface", reg.Interface, "tunnelPort", reg.TunnelPort),
 	}
@@ -196,6 +199,11 @@ func (s *sandbox) certificates() {
 			if !s.sleepUntil(cred.refreshAfter) {
 				return
 			}
+			if now := s.t.now(); !cred.valid(now) {
+				s.log.Warn("sandbox certificate expired before its renewal; the node's clock jumped (suspended?), renewing now",
+					"serial", cred.serial, "notAfter", cred.notAfter.UTC().Format(time.RFC3339),
+					"late", now.Sub(cred.refreshAfter).Round(time.Second).String())
+			}
 			continue
 		}
 		out, code, reason := classify(err)
@@ -257,8 +265,37 @@ func (s *sandbox) sleepFor(d time.Duration) bool {
 	}
 }
 
+// sleepUntil waits until the wall clock reaches at. It re-reads the clock
+// every wallCheck, because a timer does not count time the node spends
+// suspended, and returns early when a Guest connection finds the
+// certificate expired. It returns false when the sandbox stops.
 func (s *sandbox) sleepUntil(at time.Time) bool {
-	return s.sleepFor(max(at.Sub(s.t.now()), 0))
+	for {
+		d := at.Sub(s.t.now())
+		if d <= 0 {
+			return true
+		}
+		t := time.NewTimer(min(d, s.t.wallCheck))
+		select {
+		case <-s.ctx.Done():
+			t.Stop()
+			return false
+		case <-t.C:
+		case <-s.expired:
+			t.Stop()
+			// A wake from before the current certificate was installed is
+			// stale; only one that still finds no valid certificate counts.
+			if s.current() == nil && !s.isStopped() {
+				return true
+			}
+		}
+	}
+}
+
+func (s *sandbox) isStopped() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stopped != ""
 }
 
 func (s *sandbox) waitChange() bool {
@@ -349,6 +386,13 @@ func (s *sandbox) handle(c *net.TCPConn) {
 		s.mu.Unlock()
 		if why == "" {
 			why = "no valid sandbox certificate"
+			// Wake a renewal that waits on a timer the node's suspension
+			// held back. A request already failing is in its backoff, which
+			// this does not shorten.
+			select {
+			case s.expired <- struct{}{}:
+			default:
+			}
 		}
 		s.dropped("tunnel: connection reset", "authority", authority, "why", why)
 		resetTCP(c)
