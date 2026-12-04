@@ -39,20 +39,49 @@ import (
 	"time"
 
 	"golang.org/x/sync/semaphore"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
-// kataPoolMiB is the share of the Kata memory pool the isolated suites may
-// hold at once: the 10 GiB pool less 1 GiB the disruptive suites' leftovers
-// (namespaces still terminating) may hold. BOXE_E2E_KATA_POOL_MIB changes
-// it.
-var kataPoolMiB = func() int64 {
+// kataPool is the share of the Kata memory pool the isolated suites may
+// hold at once, measured when the first of them starts: the pool's size
+// (the nodes' hugepages-2Mi capacity, one pool the VM's nodes share) less the
+// guests already running outside the e2e namespaces (a Sandbox someone left
+// on the cluster) and 1 GiB for disruptive suites' guests still shutting
+// down. BOXE_E2E_KATA_POOL_MIB sets it instead.
+var kataPool = sync.OnceValues(func() (*semaphore.Weighted, int64) {
 	if v, err := strconv.ParseInt(os.Getenv("BOXE_E2E_KATA_POOL_MIB"), 10, 64); err == nil && v > 0 {
-		return v
+		return semaphore.NewWeighted(v), v
 	}
-	return 9 * 1024
-}()
-
-var kataPool = semaphore.NewWeighted(kataPoolMiB)
+	pool := int64(10 * 1024)
+	if out, err := dlTry("get", "nodes", "-l", "boxe.dev/sandbox-node=true", "-o", `jsonpath={.items[0].status.capacity.hugepages-2Mi}`); err == nil {
+		if q, err := resource.ParseQuantity(strings.TrimSpace(out)); err == nil && q.Value() > 0 {
+			pool = q.Value() >> 20
+		}
+	}
+	held := int64(0)
+	if out, err := dlTry("get", "pods", "-A", "-o", "json"); err == nil {
+		var list corev1.PodList
+		if json.Unmarshal([]byte(out), &list) == nil {
+			for _, p := range list.Items {
+				if p.Spec.RuntimeClassName == nil || !strings.HasPrefix(*p.Spec.RuntimeClassName, "kata") ||
+					strings.HasPrefix(p.Namespace, "boxe-e2e-") || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
+					continue
+				}
+				var limit int64
+				for _, c := range p.Spec.Containers {
+					limit += c.Resources.Limits.Memory().Value() >> 20
+				}
+				held += guestMiB(1, limit)
+			}
+		}
+	}
+	free := pool - held - 1024
+	if free < 2048 {
+		free = 2048
+	}
+	return semaphore.NewWeighted(free), free
+})
 
 // guestMiB is the pool memory of n Kata guests with the given memory
 // limit each: 1 GiB of guest overhead plus the limit.
@@ -64,17 +93,18 @@ func guestMiB(n int, limitMiB int64) int64 { return int64(n) * (1024 + limitMiB)
 func parallelSuite(t *testing.T, poolMiB int64) {
 	t.Helper()
 	t.Parallel()
-	if poolMiB > kataPoolMiB {
-		poolMiB = kataPoolMiB
+	sem, size := kataPool()
+	if poolMiB > size {
+		poolMiB = size // runs alone
 	}
 	start := time.Now()
-	if err := kataPool.Acquire(context.Background(), poolMiB); err != nil {
+	if err := sem.Acquire(context.Background(), poolMiB); err != nil {
 		t.Fatal(err)
 	}
 	if w := time.Since(start); w > time.Second {
-		t.Logf("waited %s for %d MiB of the Kata pool", w.Round(time.Second), poolMiB)
+		t.Logf("waited %s for %d MiB of the %d MiB Kata pool share", w.Round(time.Second), poolMiB, size)
 	}
-	t.Cleanup(func() { kataPool.Release(poolMiB) })
+	t.Cleanup(func() { sem.Release(poolMiB) })
 }
 
 // e2eTiming is the fail-closed timing the cluster runs with.

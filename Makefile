@@ -133,6 +133,12 @@ GATE_TIMING ?= test
 # (test/e2e/parallel_test.go), so this bounds CPU, not memory.
 E2E_PARALLEL ?= 4
 E2E_TIMEOUT ?= 120m
+# On test timings the Sandbox-to-Sandbox stream lasts 60 s instead of 630 s
+# (its 330 s silence is what outlasts Envoy's 5-minute idle timeout, so only
+# the production-timing run shows that). Set BOXE_E2E_S2S_SSE_SECONDS to
+# override.
+BOXE_E2E_S2S_SSE_SECONDS ?= $(if $(filter test,$(GATE_TIMING)),60,)
+export BOXE_E2E_S2S_SSE_SECONDS
 E2E = go test -tags e2e ./test/e2e/... -count=1 -v -parallel $(E2E_PARALLEL) -timeout $(E2E_TIMEOUT)
 
 # Install the chart as Helm release boxe (hack/helm-deploy.sh): the CRDs

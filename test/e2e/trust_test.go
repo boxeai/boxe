@@ -113,8 +113,12 @@ func TestTrustBundle(t *testing.T) {
 
 	t.Run("one-bundle", func(t *testing.T) {
 		bundle := g.must(t, nil, "cat "+tbBundle)
-		if !strings.Contains(bundle, strings.TrimSpace(mitm)) {
-			t.Errorf("%s does not contain the MITM root", tbBundle)
+		// Every MITM root, one by one: a bundle in rotation holds two, and
+		// the kubelet's projection need not keep their order.
+		for _, root := range tbRoots(mitm) {
+			if !strings.Contains(bundle, root) {
+				t.Errorf("%s does not contain the MITM root %.60s...", tbBundle, root)
+			}
 		}
 		if n := strings.Count(bundle, "BEGIN CERTIFICATE"); n < 100 {
 			t.Errorf("%s holds %d certificates; want the public roots too", tbBundle, n)
@@ -124,7 +128,7 @@ func TestTrustBundle(t *testing.T) {
 			tbContains(t, env, v+"="+tbBundle+"\n")
 		}
 		// The system store too, for tools that ignore the variables.
-		tbContains(t, g.must(t, nil, "cat /etc/ssl/certs/ca-certificates.crt"), strings.TrimSpace(mitm))
+		tbContains(t, g.must(t, nil, "cat /etc/ssl/certs/ca-certificates.crt"), tbRoots(mitm)...)
 	})
 
 	t.Run("curl", func(t *testing.T) {
@@ -189,4 +193,15 @@ func TestTrustBundle(t *testing.T) {
 		tbContains(t, g.must(t, nil, "docker run --rm -e BOXE_NESTED_TRUST=off boxe-trust-test curl -sS -m 20 -o /dev/null https://example.com/ 2>&1; echo rc=$?"), "rc=60")
 		tbContains(t, g.must(t, nil, "docker run --rm boxe-trust-test curl -sS -m 20 -o /dev/null https://www.google.com/ 2>&1; echo rc=$?"), "Could not resolve host", "rc=6\n")
 	})
+}
+
+// tbRoots splits a PEM bundle into its certificates, each as PEM text.
+func tbRoots(bundle string) []string {
+	var roots []string
+	for _, part := range strings.SplitAfter(strings.TrimSpace(bundle), "-----END CERTIFICATE-----") {
+		if p := strings.TrimSpace(part); p != "" {
+			roots = append(roots, p)
+		}
+	}
+	return roots
 }

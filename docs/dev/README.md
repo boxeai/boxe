@@ -177,7 +177,7 @@ Test in layers, cheapest first. A security property is not done until the last l
 
 `GATE_RUN=<regexp>` narrows the run (`-run`).
 
-**Two timings.** The kind cluster is installed with short fail-closed timings (`timing` in `deploy/kind/boxe-values.yaml`): every component's API client pings a silent connection after 5 s and drops it 5 s later (client-go's HTTP/2 health check, 30 s and 15 s by default), `boxe-node` goes stale after 10 s instead of 30 s, and the narrowing window is 60 s instead of 90 s. Under a one-way API block a gateway still admits on its cache for about 40 s on these timings (83 s on production's), because the API server's frames keep its connection from looking silent; the failure suite measures that and checks it stays inside the window. The timings change how long the failure tests wait, never whether boxe fails closed, and the suites that wait on them read the installed values. Use them to iterate. `make gate GATE_TIMING=production` installs the production defaults (`deploy/kind/timing-production.yaml`), the timings the security claims are made for: **the verdict before a merge is a full `make gate GATE_TIMING=production`**.
+**Two timings.** The kind cluster is installed with short fail-closed timings (`timing` in `deploy/kind/boxe-values.yaml`): every component's API client pings a silent connection after 5 s and drops it 5 s later (client-go's HTTP/2 health check, 30 s and 15 s by default), `boxe-node` goes stale after 10 s instead of 30 s, and the narrowing window is 60 s instead of 90 s. Under a one-way API block a gateway still admits on its cache for about 40 s on these timings (83 s on production's), because the API server's frames keep its connection from looking silent; the failure suite measures that and checks it stays inside the window. The timings change how long the failure tests wait, never whether boxe fails closed, and the suites that wait on them read the installed values. The test-timing run also shortens the Sandbox-to-Sandbox stream to 60 s. Use them to iterate. `make gate GATE_TIMING=production` installs the production defaults (`deploy/kind/timing-production.yaml`), the timings the security claims are made for: **the verdict before a merge is a full `make gate GATE_TIMING=production`**.
 
 ### Parallel suites
 
@@ -191,7 +191,7 @@ The e2e suites share one cluster, so each is one of two kinds, named in a commen
 | Disruptive | `TestAudit`, `TestAWSProvider`, `TestBoxeSandbox`, `TestComponentIdentity`, `TestCredentialProvider`, `TestCredentials`, `TestDecisionLog`, `TestEgressGateway`, `TestFailureModes`, `TestGate`, `TestGatePhase2`, `TestGatePhase3`, `TestGatePhase4`, `TestHelmRelease`, `TestIngressCRDSkew`, `TestIngressGateway`, `TestNodeAgent`, `TestNodeStartupTaint`, `TestRoutes`, `TestSandboxPodAdmission`, `TestSigV4`, `TestThreatMatrix`, `TestTunnel` |
 | Isolated | `TestConsole`, `TestCreatorStamp`, `TestCredentialURIs`, `TestDNSRelay`, `TestIngressDelivery`, `TestIngressPolicyStatus`, `TestPeople`, `TestSandboxCLI`, `TestSandboxClass`, `TestSandboxIdentity`, `TestSandboxLabel`, `TestSandboxPool`, `TestSandboxToSandbox`, `TestSandboxToken`, `TestTrustBundle` |
 
-Kata guests take their memory from one huge-page pool the VM's nodes share (10 GiB): each guest uses 1 GiB plus its pod's memory limit, the scheduler does not see the pool, and a guest that finds it empty fails to start. So each isolated suite declares the most guest memory it holds at once, and waits until that much of the pool is free (`test/e2e/parallel_test.go`). A new suite is disruptive unless it is shown isolated; a new isolated suite declares its memory.
+Kata guests take their memory from one huge-page pool the VM's nodes share (10 GiB): each guest uses 1 GiB plus its pod's memory limit, the scheduler does not see the pool, and a guest that finds it empty fails to start. So each isolated suite declares the most guest memory it holds at once, and waits until that much of the pool is free (`test/e2e/parallel_test.go`); Sandboxes someone left running count against the pool. A new suite is disruptive unless it is shown isolated; a new isolated suite declares its memory.
 
 ### e2e switches
 
@@ -200,10 +200,10 @@ Kata guests take their memory from one huge-page pool the VM's nodes share (10 G
 | `BOXE_E2E_KEEP=1` | Keep the test namespaces and Sandboxes after the run, for debugging. |
 | `BOXE_E2E_REBOOT=1` | Run the node-reboot failure case (restarts a Sandbox node's container). Run it on a quiet cluster. |
 | `BOXE_E2E_ROTATION=1` | Also exercise CA rotation in `TestComponentIdentity`. |
-| `BOXE_E2E_S2S_SSE_SECONDS=<n>` | Length of the long server-sent-events stream between Sandboxes (at least 20). |
+| `BOXE_E2E_S2S_SSE_SECONDS=<n>` | Length of the long server-sent-events stream between Sandboxes (at least 20; default 630). `make e2e` and `make gate` set 60 on test timings: only a stream of 600 s or more holds a silence longer than Envoy's 5-minute idle timeout, so the production-timing run is the one that shows it. |
 | `BOXE_TM_DISABLE=kata\|token\|nft` | Run `TestThreatMatrix` with one mitigation removed, to show its rows fail without it. |
 | `BOXE_E2E_GATE_REPORT=<dir>` | Write the gate suite's report there. |
-| `BOXE_E2E_KATA_POOL_MIB=<n>` | Kata pool memory the isolated suites may hold at once (default 9216, the 10 GiB pool less 1 GiB). |
+| `BOXE_E2E_KATA_POOL_MIB=<n>` | Kata pool memory the isolated suites may hold at once. By default it is measured when they start: the pool's size, less the guests already running outside the `boxe-e2e-` namespaces (a Sandbox left on the cluster), less 1 GiB. |
 
 Two suites need extra cluster setup, done once per cluster:
 
