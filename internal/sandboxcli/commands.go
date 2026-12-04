@@ -117,6 +117,9 @@ func runCreate(args []string, env Env) error {
 	fmt.Fprintf(env.Stderr, "waiting up to %s for the Sandbox to be bound and its certificate issued\n", *timeout)
 	wctx, wcancel := context.WithTimeout(ctx, *timeout)
 	defer wcancel()
+	// Look again as soon as the Sandbox changes; the poll is the fallback
+	// when the watch cannot be opened or drops.
+	changed := c.watchBoxe(wctx, ns, name)
 	var last Summary
 	for {
 		got, err := c.getBoxe(wctx, ns, name)
@@ -146,6 +149,7 @@ func runCreate(args []string, env Env) error {
 			}
 			return fmt.Errorf("timed out after %s waiting for %s; the Sandbox stays (boxectl sandbox delete %s -n %s removes it)",
 				*timeout, pending(last), name, ns)
+		case <-changed:
 		case <-time.After(env.PollInterval):
 		}
 	}

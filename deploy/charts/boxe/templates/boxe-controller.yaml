@@ -41,7 +41,8 @@ rules:
 # and updates those a SandboxPool controls (its class rendered again, its
 # replicas); reads SandboxPools and writes their status; reads
 # SandboxClasses and writes their status; reads the certificate records
-# (Events) a Sandbox's status reports.
+# (Events) a Sandbox's status reports, and watches them and the claimed pods
+# to look at a Sandbox again as soon as either changes.
 # Setting blockOwnerDeletion on an ownerReference needs update on the
 # owner's finalizers. Creating templates lets it write any pod label in any
 # namespace; it could already write any creator (D105), and boxe-system is
@@ -78,7 +79,7 @@ rules:
   verbs: [patch]
 - apiGroups: [""]
   resources: [events]
-  verbs: [list]
+  verbs: [list, watch]
 - apiGroups: [boxe.samueltorres.github.io]
   resources: [egresspolicies]
   verbs: [list, watch]
