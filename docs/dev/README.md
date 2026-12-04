@@ -172,7 +172,7 @@ Test in layers, cheapest first. A security property is not done until the last l
 `make gate` is the verdict on a change. Hold the cluster lock while it runs. It:
 
 1. garbage-collects the VM's registry, then builds and pushes every component image and the Guest base image;
-2. deletes the `boxe-e2e-` namespaces a finished or killed run left (`hack/e2e-clean.sh`): their Kata guests would hold the memory pool this run's Sandboxes need. `BOXE_E2E_KEEP=1` namespaces go too;
+2. sets the kind nodes' kubelet `syncFrequency` to 10 s if it differs (`hack/kubelet-sync.sh`), so running pods' projected volumes follow their source sooner, then deletes the `boxe-e2e-` namespaces a finished or killed run left (`hack/e2e-clean.sh`): their Kata guests would hold the memory pool this run's Sandboxes need. `BOXE_E2E_KEEP=1` namespaces go too;
 3. publishes the public roots (`hack/public-roots.sh`);
 4. installs the chart as Helm release `boxe` (`hack/helm-deploy.sh`): applies its CRDs first, as Flux and Argo CD do, then upgrades the release with `deploy/kind/boxe-values.yaml` (plus `deploy/kind/timing-production.yaml` with `GATE_TIMING=production`), server-side with `--force-conflicts` and `--take-ownership`, so this tree's version replaces whatever another branch installed; replaces `boxe-install` when this tree's settings differ; then deletes NetworkPolicies this tree does not define (`hack/prune-netpol.sh`);
 5. installs the e2e upstream CA (`hack/e2e-upstream-ca.sh`): one CA, made once and kept in Secret `boxe-system/boxe-e2e-upstream-ca`, that every e2e origin's certificate is signed with, and ConfigMap `boxe-egress-upstream-ca`, through which `boxe-egress` trusts it. `make deploy` runs it too;
