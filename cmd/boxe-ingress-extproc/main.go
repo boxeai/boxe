@@ -86,6 +86,8 @@ func main() {
 		err = runExtProc(ctx, os.Args[2:], log)
 	case "certs":
 		err = runCerts(ctx, os.Args[2:], log)
+	case "session-key":
+		err = runSessionKey(ctx, os.Args[2:])
 	case "version":
 		fmt.Println(version.Version)
 	default:
@@ -98,7 +100,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: boxe-ingress-extproc init|run|certs|version [flags]")
+	fmt.Fprintln(os.Stderr, "usage: boxe-ingress-extproc init|run|certs|session-key|version [flags]")
 	os.Exit(2)
 }
 
@@ -212,6 +214,7 @@ func runExtProc(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	if people != nil {
 		go people.Run(ctx)
+		go reloadKeys(ctx, people, *pf.keyFile, 30*time.Second, log)
 	}
 	cfg, err := restConfig(*kubeconfig)
 	if err != nil {

@@ -502,4 +502,63 @@ func TestPeople(t *testing.T) {
 			t.Fatalf("cookie at the Guest %v", c)
 		}
 	})
+
+	// The session key rotates without logging anyone out: a session sealed
+	// before the rotation keeps working through add and activate, and is
+	// refused once its key is retired (the negative case); a new login
+	// then works with the new key.
+	t.Run("the session key rotates without logging anyone out", func(t *testing.T) {
+		rotate := func(args ...string) {
+			t.Helper()
+			cmd := exec.Command("go", append([]string{"run", "./cmd/boxe-ingress-extproc", "session-key"}, append(args, "--context", "kind-boxe")...)...)
+			cmd.Dir = root
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("session-key %s: %v\n%s", strings.Join(args, " "), err, out)
+			}
+		}
+		b := ppBrowser(t, e, "alice", []string{ppHostA}, "https://"+ppHostA+"/page")
+		old := b.Jar[ppHostA][ppCookie]
+		if old == "" {
+			t.Fatalf("no session cookie: %v", b.Jar)
+		}
+		works := func(value string) bool {
+			return ppGet(t, e, ppHostA, "Cookie:"+ppCookie+"="+value).Status == 200
+		}
+		// Every replica answers the same way several times in a row, so a
+		// replica that has not reloaded yet cannot pass for one that has.
+		consistently := func(what string, cond func() bool) {
+			t.Helper()
+			deadline := time.Now().Add(4 * time.Minute)
+			for run := 0; run < 8; {
+				if cond() {
+					run++
+				} else {
+					run = 0
+					time.Sleep(3 * time.Second)
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("timed out waiting for %s", what)
+				}
+			}
+			t.Logf("ok: %s", what)
+		}
+		rotate("add")
+		consistently("the old session works with a next key added", func() bool { return works(old) })
+		rotate("activate", "--force") // the waits are shown by internal/personauth's tests
+		consistently("the old session works after the new key signs", func() bool { return works(old) })
+		// Once every replica seals with the new key, a fresh login opens on
+		// all of them.
+		time.Sleep(2 * time.Minute)
+		fresh := ppBrowser(t, e, "alice", []string{ppHostA}, "https://"+ppHostA+"/page").Jar[ppHostA][ppCookie]
+		if fresh == "" || fresh == old {
+			t.Fatalf("no new session cookie")
+		}
+		consistently("a session sealed with the new key works", func() bool { return works(fresh) })
+		rotate("retire", "--force")
+		consistently("the old session is refused once its key is retired", func() bool {
+			h := ppGet(t, e, ppHostA, "Cookie:"+ppCookie+"="+old)
+			return h.Status == 401 && h.Reason == "session_invalid"
+		})
+		consistently("the new session still works", func() bool { return works(fresh) })
+	})
 }

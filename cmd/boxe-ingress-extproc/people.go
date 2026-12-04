@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -11,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -47,7 +49,7 @@ func peopleFlags(fs *flag.FlagSet) *people {
 		emailsVerified: fs.Bool("oidc-emails-verified", false, "the issuer never sends email_verified: count its emails as verified when the claim is absent"),
 		scopes:         fs.String("oidc-scopes", "openid,email,profile", "comma-separated scopes requested at login"),
 		loginHost:      fs.String("login-host", "", "the login host, https://<it>/callback the redirect URI registered at the issuer (default login.<ingress-domain>)"),
-		keyFile:        fs.String("session-key", "/var/run/boxe-ingress/session-key/key", "the 32-byte key sealing session cookies (Secret boxe-ingress-session-key)"),
+		keyFile:        fs.String("session-key", "/var/run/boxe-ingress/session-key/key", "the 32-byte key sealing session cookies (Secret boxe-ingress-session-key); the files next and previous beside it, if present, are keys values are also opened with (rotation)"),
 		sessionTTL:     fs.Duration("session-ttl", personauth.DefaultSessionTTL, "lifetime of a session cookie (never longer than the ID token)"),
 	}
 }
@@ -97,7 +99,7 @@ func (p *people) authenticator(fs *flag.FlagSet, domain string, log *slog.Logger
 	if !inDomain(loginHost, domain) {
 		return nil, fmt.Errorf("--login-host %q is not under the ingress domain %q", loginHost, domain)
 	}
-	key, err := os.ReadFile(*p.keyFile)
+	ring, err := readRing(*p.keyFile)
 	if err != nil {
 		return nil, fmt.Errorf("the session key: %w", err)
 	}
@@ -125,10 +127,65 @@ func (p *people) authenticator(fs *flag.FlagSet, domain string, log *slog.Logger
 		MaxIdleConnsPerHost: 4, IdleConnTimeout: 90 * time.Second}}
 	return personauth.New(personauth.Config{
 		Issuer: *p.issuer, ClientID: *p.clientID, ClientSecret: secret, Audiences: split(*p.audiences),
-		Scopes: split(*p.scopes), LoginHost: loginHost, SessionTTL: *p.sessionTTL, Key: key, HTTPClient: client, Log: log,
+		Scopes: split(*p.scopes), LoginHost: loginHost, SessionTTL: *p.sessionTTL, Key: ring.Active, OpenKeys: ring.Opening(), HTTPClient: client, Log: log,
 		Mapping: personauth.Mapping{UsernameClaim: *p.usernameClaim, UsernamePrefix: *p.usernamePrefix,
 			GroupsClaim: *p.groupsClaim, EmailsVerified: *p.emailsVerified},
 	})
+}
+
+// readRing reads the session key at file, and the next and previous keys
+// beside it when the Secret holds them.
+func readRing(file string) (personauth.Ring, error) {
+	data := map[string][]byte{}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return personauth.Ring{}, err
+	}
+	data[personauth.KeyActive] = b
+	for _, name := range []string{personauth.KeyNext, personauth.KeyPrevious} {
+		b, err := os.ReadFile(filepath.Join(filepath.Dir(file), name))
+		switch {
+		case err == nil:
+			data[name] = b
+		case !errors.Is(err, os.ErrNotExist):
+			return personauth.Ring{}, err
+		}
+	}
+	return personauth.RingFromData(data)
+}
+
+// reloadKeys re-reads the session key Secret's files every interval and
+// gives the Authenticator any change, so a rotation step reaches every
+// replica without a restart. An unreadable or malformed Secret keeps the
+// keys in use.
+func reloadKeys(ctx context.Context, a *personauth.Authenticator, file string, every time.Duration, log *slog.Logger) {
+	var last personauth.Ring
+	if r, err := readRing(file); err == nil {
+		last = r
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		r, err := readRing(file)
+		if err != nil {
+			log.Error("session key unreadable; keeping the keys in use", "err", err)
+			continue
+		}
+		if bytes.Equal(r.Active, last.Active) && bytes.Equal(r.Next, last.Next) && bytes.Equal(r.Previous, last.Previous) {
+			continue
+		}
+		if err := a.SetKeys(r.Active, r.Opening()...); err != nil {
+			log.Error("session key unusable; keeping the keys in use", "err", err)
+			continue
+		}
+		last = r
+		log.Info("session keys loaded", "next", len(r.Next) > 0, "previous", len(r.Previous) > 0)
+	}
 }
 
 // ensureSessionKey creates the session key Secret with 32 random bytes if
