@@ -2,14 +2,12 @@
 // (signer boxe.dev/component-identity), to the profile in
 // docs/dev/contracts/component-certificate.md. It issues pods a certificate
 // carrying spiffe://<trust-domain>/ns/<ns>/sa/<service-account> and the
-// component pod identity extension, refuses pods owned by a Sandbox, and
-// publishes its CA roots as a ClusterTrustBundle.
+// component pod identity extension, and refuses pods owned by a Sandbox.
+// cert-manager issues its CA root and boxe-ca rotate keeps the pool Secret
+// and the ClusterTrustBundle.
 //
 // Subcommands:
 //
-//	boxe-podcert init   create the CA pool Secret if it does not exist; never
-//	                    touches an existing one. Run once at install (the
-//	                    manifest runs it as a Job).
 //	boxe-podcert run    run the signer. It reads the CA pool from the Secret
 //	                    through an informer, so a rotated pool is picked up
 //	                    without a restart, and signs nothing until a valid pool
@@ -45,8 +43,6 @@ func main() {
 
 	var err error
 	switch os.Args[1] {
-	case "init":
-		err = runInit(ctx, os.Args[2:])
 	case "run":
 		err = runSigner(ctx, os.Args[2:])
 	case "version":
@@ -61,7 +57,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: boxe-podcert init|run|version [flags]")
+	fmt.Fprintln(os.Stderr, "usage: boxe-podcert run|version [flags]")
 	os.Exit(2)
 }
 
@@ -93,28 +89,6 @@ func (c *common) client() (kubernetes.Interface, error) {
 		return nil, err
 	}
 	return kubernetes.NewForConfig(cfg)
-}
-
-func runInit(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("init", flag.ExitOnError)
-	var c common
-	c.register(fs)
-	validity := fs.Duration("ca-validity", 5*365*24*time.Hour, "validity of a newly generated root")
-	_ = fs.Parse(args)
-
-	cs, err := c.client()
-	if err != nil {
-		return err
-	}
-	caID := "component-identity-" + time.Now().UTC().Format("20060102")
-	pool, created, err := localca.EnsureSecret(ctx, cs, c.namespace, c.secret, caID, *validity)
-	if err != nil {
-		return err
-	}
-	active, _ := pool.Active()
-	slog.Info("CA pool Secret ready", "secret", c.namespace+"/"+c.secret, "created", created,
-		"active", active.ID, "rootNotAfter", active.RootCertificate.NotAfter.UTC().Format(time.RFC3339), "cas", len(pool.CAs))
-	return nil
 }
 
 func runSigner(ctx context.Context, args []string) error {

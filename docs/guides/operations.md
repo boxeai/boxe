@@ -184,26 +184,49 @@ kubectl -n boxe-system logs <the boxe-node pod on that node>
 
 ## Rotation
 
-Every key lives in a Secret in `boxe-system`, created once by an init Job that never overwrites an existing Secret. **Only the Sandbox Token signing keys can be rotated without disruption today.** Every CA and the people-session key have no overlapping rotation: replacing one breaks what trusted the old one until it catches up.
+cert-manager issues every CA root and renews it, with a new key, `ca.renewBefore` (90 days) before it expires (`ca.duration`, 5 years). The CronJob `boxe-ca-rotate` moves the signers onto each new root without an outage. The two keys that are not CAs are created once by init Jobs.
 
-| Key or CA | Secret | Signs | Rotation |
-|---|---|---|---|
-| Sandbox Token signing keys | `boxe-identity-token-keys` | Sandbox Tokens | **Overlapping**, with `boxe-identity keys` |
-| Sandbox CA | `boxe-identity-ca` | Sandbox Certificates (1 hour) | Replace only: egress fails until each certificate is renewed |
-| Token issuer serving CA | `boxe-identity-issuer-ca` | The token issuer's HTTPS certificate (24 hours) | Replace only |
-| Component CA | `boxe-podcert-ca` | Every component's certificate (24 hours) | Replace only: mTLS between components fails until each pod has a new certificate |
-| Ingress serving CA | `boxe-ingress-serving-ca` | Per-hostname ingress certificates (15 minutes) | Replace only: Callers fail until they trust the new root |
-| People session key | `boxe-ingress-session-key` | People's login state and session cookies | Replace only: everyone logs in again |
-| Egress MITM CA | `boxe-egress-mitm-ca` | The certificates the Guest sees on inspected TLS (15 minutes) | Replace only: every running Sandbox must be recreated |
+| Key or CA | cert-manager `Certificate` (source Secret `<pool>-source`) | Pool Secret the signer reads | Signs | Age-in / age-out (`ca.*`) |
+|---|---|---|---|---|
+| Component CA | `boxe-podcert-ca` | `boxe-podcert-ca` | Every component's certificate (24 hours) | 10 minutes / 25 hours |
+| Sandbox CA | `boxe-identity-ca` | `boxe-identity-ca` | Sandbox Certificates (1 hour) | 10 minutes / 2 hours |
+| Token issuer serving CA | `boxe-identity-issuer-ca` | `boxe-identity-issuer-ca` | The token issuer's HTTPS certificate (24 hours) | 10 minutes / 25 hours |
+| Ingress serving CA | `boxe-ingress-serving-ca` | `boxe-ingress-serving-ca` | Per-hostname ingress certificates (15 minutes) | 24 hours / 30 minutes |
+| Egress MITM CA | `boxe-egress-mitm-ca` | `boxe-egress-mitm-ca` | The certificates the Guest sees on inspected TLS (15 minutes) | 7 days / 30 minutes |
 
-Each CA's root is valid for 5 years by default.
+| Key | Secret | Rotation |
+|---|---|---|
+| Sandbox Token signing keys | `boxe-identity-token-keys` (Job `boxe-identity-init`) | Overlapping, with `boxe-identity keys` |
+| People session key | `boxe-ingress-session-key` (Job `boxe-ingress-init`) | Replace only: everyone logs in again |
 
-Each init Job is named by a hash of its spec and removed 5 minutes after it finishes. "Re-run the Job" below means: delete it if it is still there, and upgrade the release with the values it has, which creates it again:
+### How a CA rotates
+
+Every minute, `boxe-ca-rotate` compares each source Secret with its pool:
+
+1. **Added.** A root the pool does not hold joins it, inactive, and is published in the CA's ClusterTrustBundle next to the signing root. Verifiers start trusting it.
+2. **Activated.** After the age-in period it becomes the signing CA, and the previous one retires.
+3. **Removed.** After the age-out period, longer than any certificate the retired CA signed, the retired CA leaves the pool and the bundle.
+
+The signers watch their pool and switch without a restart. A run that finds a source or pool it cannot use, such as a root that is not a CA, a key that does not match, or an ingress root without the name constraints, changes nothing and fails; the Job's failure is the signal, so alert on failed `boxe-ca-rotate` Jobs. `ca.renewBefore` must exceed the longest age-in plus age-out, so an old root never expires while still trusted.
+
+To see where each CA stands:
 
 ```shell
-kubectl -n boxe-system delete job -l app.kubernetes.io/name=<job> --wait=true
-helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values
+kubectl -n boxe-system logs -l app.kubernetes.io/name=boxe-ca-rotate --tail=-1 | grep 'CA pool rotated'
+kubectl -n boxe-system get secret boxe-identity-ca -o jsonpath='{.data.pool\.json}' | base64 -d | jq '{ActiveForSigning, CAs: [.CAs[] | {ID, AddedAt, RetiredAt}]}'
 ```
+
+**Rotate now**, for example after a change of `ca.duration`: ask cert-manager for a new root with `cmctl renew -n boxe-system <certificate>`, or delete its source Secret (`kubectl -n boxe-system delete secret <pool>-source`), which cert-manager issues again. The rotation then runs as above.
+
+**A compromised CA key** must stop being trusted at once, so skip the overlap: upgrade with that CA's `ageIn` and `ageOut` set to `1m`, rotate it now, wait for the job to log `removed` for the old CA, then restore the values. Every new handshake with a certificate the old root signed then fails. A bundle is checked only at the handshake, so connections opened before stay up until they close or their certificate expires: once the bundles have reloaded (a minute or two), restart what holds them, `boxe-egress` for the Sandbox CA (Tunnel connections) and every component for the component CA.
+
+**Egress MITM CA.** A Guest copies its trust bundle once, at start. A Sandbox started before a new root was published does not trust it, so once that root signs, the Sandbox's inspected TLS fails until it is recreated. The 7-day age-in gives Sandboxes time to be replaced. Each such pod gets a Warning Event, reason `TrustBundleStale`, when the root is added and again when it signs:
+
+```shell
+kubectl get events -A --field-selector reason=TrustBundleStale
+```
+
+**Ingress serving CA.** Callers outside the cluster install the new root themselves: during the 24-hour age-in, ClusterTrustBundle `boxe.dev:ingress-serving:primary` holds both roots, so give Callers that bundle. In-cluster Callers that project it, and `boxe-egress` for Sandbox-to-Sandbox calls, pick it up on their own. Changing the ingress domain changes the root's name constraint, so cert-manager issues a new root, and the gateway refuses to serve from the old one: upgrade with `ca.ingressServing.ageIn: 0s` so the new root signs at once, and restore it afterwards.
 
 ### Sandbox Token signing keys
 
@@ -221,20 +244,9 @@ go run ./cmd/boxe-identity keys retire --key-id <old kid>    # refused while its
 
 Tokens signed by the old key keep verifying until `retire`. For a **compromised key**: `add`, `activate`, then `retire --key-id <old> --force`. Every token the old key signed stops verifying at once, so Sandbox-to-Sandbox calls in flight fail until their callers get new tokens. `boxe-egress` caches a token until two minutes before it expires and never caches a refused one.
 
-### Replacing a CA or the session key
+### People session key
 
-**Ingress serving CA.** Callers fail their handshakes until they trust the new root:
-
-```shell
-kubectl -n boxe-system delete secret boxe-ingress-serving-ca
-kubectl -n boxe-system delete job -l app.kubernetes.io/name=boxe-ingress-init --wait=true
-helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values
-kubectl -n boxe-system rollout restart deploy/boxe-ingress
-```
-
-The Job republishes ClusterTrustBundle `boxe.dev:ingress-serving:primary` with the new root only. In-cluster Callers that project it pick it up when the kubelet refreshes the projection; `boxe-egress` verifies `boxe-ingress` with the same bundle, so Sandbox-to-Sandbox calls fail until then too. Distribute the new root to Callers outside the cluster by hand. Changing the ingress domain needs the same replacement, because the root is constrained to the domain.
-
-**People session key.** Everyone is logged out:
+Replacing it logs everyone out. Each init Job is named by a hash of its spec and removed 5 minutes after it finishes, so delete it if it is still there and upgrade the release, which creates it again:
 
 ```shell
 kubectl -n boxe-system delete secret boxe-ingress-session-key
@@ -242,10 +254,6 @@ kubectl -n boxe-system delete job -l app.kubernetes.io/name=boxe-ingress-init --
 helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values
 kubectl -n boxe-system rollout restart deploy/boxe-ingress
 ```
-
-**Egress MITM CA.** Each Guest reads its trust bundle once, at start, so a running Guest refuses every certificate from a new root. If the key leaks: delete `boxe-egress-mitm-ca`, re-run Job `boxe-egress-init` (it creates a new CA and publishes its root; `boxe-egress` reloads the CA within 30 seconds), and recreate every Sandbox.
-
-**Sandbox CA, token issuer serving CA, component CA.** Deleting the Secret and re-running the Job (`boxe-identity-init`, `boxe-podcert-init`) replaces the root in the published bundle, and everything the old root signed stops verifying at once. For the Sandbox CA, Sandboxes' egress fails until `boxe-node` renews each certificate (up to about 54 minutes). For the component CA, mTLS between components fails until each pod gets a new certificate. Restart the components to shorten the window.
 
 ## Upgrades and the CRD skew guard
 
@@ -274,7 +282,8 @@ Because the policy CRDs keep unknown fields, `kubectl apply` does not refuse a m
 
 Also when upgrading:
 
-- **Init Jobs.** Each is named by a hash of its spec, so an upgrade that changes one replaces it and it runs again. They never overwrite an existing CA or key.
+- **Init Jobs.** Each is named by a hash of its spec, so an upgrade that changes one replaces it and it runs again. They never overwrite an existing key.
+- **CAs.** An upgrade from a release whose init Jobs made the CA pools keeps those pools: `boxe-ca-rotate` treats each cert-manager root as a new one and rotates onto it, each CA after its age-in (the MITM CA after 7 days).
 - **Restarts.** Most configuration is read at start. `kubectl -n boxe-system rollout restart` the Deployments and DaemonSet whose images or configuration changed, and wait for `rollout status`. `boxe-egress` keeps open tunnels across a policy change, not across a restart.
 - **Install settings.** `boxe-install` is immutable, and the `boxe` chart refuses an upgrade whose `settings` differ from it, naming the keys, before it applies anything. To change a setting, delete the ConfigMap and upgrade at once with the new values, so the `boxe-sandbox-pod` policy is without it only for that moment:
 

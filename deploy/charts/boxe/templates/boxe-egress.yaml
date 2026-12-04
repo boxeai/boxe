@@ -24,12 +24,11 @@
 # Fail closed: ext_proc has failure_mode_allow false (status_on_error 503);
 # Envoy's access log emits the extproc_unavailable decision event.
 #
-# The MITM CA: Job boxe-egress-init runs `boxe-certminter init`, which creates
-# the CA pool Secret boxe-egress-mitm-ca if it does not exist (never touching
-# an existing one) and publishes its roots as ClusterTrustBundle
-# boxe.dev:egress-mitm:primary, signer boxe.dev/egress-mitm (mounted into
-# Guests by P1.10). The gateway pod mounts the Secret as a file and holds no
-# Secret or ClusterTrustBundle permission at all.
+# The MITM CA: cert-manager issues its root (boxe-ca.yaml) and the
+# boxe-ca-rotate CronJob keeps the CA pool Secret boxe-egress-mitm-ca and
+# ClusterTrustBundle boxe.dev:egress-mitm:primary, signer boxe.dev/egress-mitm,
+# which every Guest's trust bundle is made from. The gateway pod mounts the
+# Secret as a file and holds no Secret or ClusterTrustBundle permission at all.
 #
 # Re-origination trusts the public roots of the Envoy image plus every key of
 # the optional ConfigMap boxe-egress-upstream-ca (PEM), concatenated at pod
@@ -39,7 +38,7 @@
 # sandboxToken rule allows goes to the Service boxe-ingress (cluster
 # egress_ingress), never to the name's DNS answer, verified against the
 # ingress serving CA only (ClusterTrustBundle signer boxe.dev/ingress-serving,
-# so the pod starts only once boxe-ingress-init published it), with no client
+# so the pod starts only once boxe-ca-rotate published it), with no client
 # certificate (D61), carrying the Sandbox Token boxe-extproc minted from
 # boxe-identity. --ingress-domain and --ingress-audience must equal
 # boxe-ingress's --ingress-domain and --token-audience (D65), and boxe-node's
@@ -47,10 +46,6 @@
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: boxe-egress, namespace: boxe-system}
----
-apiVersion: v1
-kind: ServiceAccount
-metadata: {name: boxe-egress-init, namespace: boxe-system}
 ---
 # Watch caches for the CONNECT checks and policy selection: list and watch,
 # nothing else (the Pod and Sandbox watches are metadata-only).
@@ -81,80 +76,6 @@ kind: ClusterRoleBinding
 metadata: {name: boxe-egress}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-egress}
 subjects: [{kind: ServiceAccount, name: boxe-egress, namespace: boxe-system}]
----
-# The init step publishes the MITM trust bundle: attest on its signer name
-# (only this account holds it, so nobody else can add a MITM root), create
-# (cannot be limited by name) and get/update of its own bundle.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata: {name: boxe-egress-init}
-rules:
-- apiGroups: [certificates.k8s.io]
-  resources: [signers]
-  resourceNames: [boxe.dev/egress-mitm]
-  verbs: [attest]
-- apiGroups: [certificates.k8s.io]
-  resources: [clustertrustbundles]
-  verbs: [create]
-- apiGroups: [certificates.k8s.io]
-  resources: [clustertrustbundles]
-  resourceNames: ["boxe.dev:egress-mitm:primary"]
-  verbs: [get, update]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata: {name: boxe-egress-init}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-egress-init}
-subjects: [{kind: ServiceAccount, name: boxe-egress-init, namespace: boxe-system}]
----
-# Create Secrets (cannot be limited by name) and read its own.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata: {name: boxe-egress-init, namespace: boxe-system}
-rules:
-- apiGroups: [""]
-  resources: [secrets]
-  verbs: [create]
-- apiGroups: [""]
-  resources: [secrets]
-  resourceNames: [boxe-egress-mitm-ca]
-  verbs: [get]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata: {name: boxe-egress-init, namespace: boxe-system}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-egress-init}
-subjects: [{kind: ServiceAccount, name: boxe-egress-init, namespace: boxe-system}]
----
-{{- define "boxe.job.boxe-egress-init" -}}
-backoffLimit: 10
-# Removed after it finishes. The next install or upgrade runs
-# it again, harmlessly: it never overwrites what it created. The name ends
-# in a hash of this spec, because a Job's template cannot change in place.
-ttlSecondsAfterFinished: 300
-template:
-  metadata: {labels: {app.kubernetes.io/name: boxe-egress-init}}
-  spec:
-    serviceAccountName: boxe-egress-init
-    restartPolicy: OnFailure
-    {{- include "boxe.platformPlacement" . | nindent 4 }}
-    securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
-    containers:
-    - name: init
-      image: {{ include "boxe.image" (list . "boxe-certminter") }}
-      imagePullPolicy: {{ .Values.image.pullPolicy }}
-      args: [init, --namespace=boxe-system, --ca-secret=boxe-egress-mitm-ca]
-      resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
-      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
-{{- end }}
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: boxe-egress-init-{{ include "boxe.job.boxe-egress-init" . | sha256sum | trunc 8 }}
-  namespace: boxe-system
-  labels: {app.kubernetes.io/name: boxe-egress-init}
-spec:
-  {{- include "boxe.job.boxe-egress-init" . | nindent 2 }}
 ---
 # The address in docs/dev/contracts/README.md: boxe-egress.boxe-system.svc:8443.
 apiVersion: v1

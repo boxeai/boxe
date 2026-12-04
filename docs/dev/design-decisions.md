@@ -24,7 +24,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 **Alternatives rejected.**
 - A separate CRD chart, so plain `helm upgrade` upgrades the CRDs: a second release to order and keep in step, and its uninstall deletes every user object; GitOps tools already upgrade `crds/`.
 - CRDs in `templates/`: the sentinels in the same chart cannot be mapped before the CRDs exist, and uninstalling deletes every user object.
-- Init Jobs as Helm hooks: post-install hooks deadlock with `--wait`, since components need the CAs; pre-install hooks run before the service accounts and settings they need.
+- Init Jobs as Helm hooks: post-install hooks deadlock with `--wait`, since components need the keys; pre-install hooks run before the service accounts and settings they need.
 - Keeping kustomize manifests beside the chart: two sources of one install drift.
 - Rendering the chart in Go with the Helm SDK for tests: some thirty modules in `go.mod` for what `helm template` and `helm-unittest` do. The cost is that the Go tests read `make render`'s output, which must be rendered again after a chart change.
 
@@ -70,12 +70,30 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 
 **Consequences.**
 - Kubernetes 1.37 is the floor: PodCertificateRequest and ClusterTrustBundle are GA there and need no feature gates.
-- boxe owns its signing keys, their rotation, and the JWKS that AWS reads.
+- boxe owns its token signing keys, their rotation, and the JWKS that AWS reads. Its CA roots come from cert-manager ([below](#ca-roots-come-from-cert-manager-boxe-rotates-its-signers-onto-them)).
 - No SPIFFE federation or Workload API; nothing in the Guest ever needs one.
 
 **Alternatives rejected.**
 - SPIRE: another stateful system to run, for checks boxe has to customise anyway.
 - `podCertificate` volumes for Sandboxes: they would put a private key in the Guest.
+
+## CA roots come from cert-manager; boxe rotates its signers onto them
+
+**Decision.** cert-manager is a prerequisite. It issues and renews each of boxe's five CA roots into a source Secret. The signers never read those: each reads a CA pool, which the CronJob `boxe-ca-rotate` keeps in step with the source by overlapping rotation (a new root is trusted for an age-in before it signs; a retired one stays trusted for an age-out). The leaves themselves are still minted by boxe, per request.
+
+**Why.** cert-manager is the standard way a Kubernetes install gets and renews a CA, and it gives operators the tools they already know (`cmctl renew`, its status and metrics). It cannot mint boxe's leaves: component certificates come from the PodCertificate API with a pod identity extension, Sandbox Certificates need per-request checks and keys that never touch storage, and interception and ingress leaves are minted on demand in the gateways. Renewing in place, as cert-manager does, would have signers use a new root before verifiers trust it; the pool's overlap prevents that.
+
+**Consequences.**
+- The install needs cert-manager 1.17 or later (the ingress root's name constraints are on by default from 1.17).
+- One CronJob holds `attest` on boxe's signer names and writes every boxe ClusterTrustBundle; the signers hold no write access to Secrets or bundles. It runs every minute, so a step lands up to a minute after its time.
+- A Guest copies its trust bundle at start, so the interception CA's age-in is 7 days and a Sandbox older than that, when a new root signs, fails inspected TLS until recreated. Such pods get a `TrustBundleStale` Warning Event when the root is added and when it signs.
+- The Sandbox Token signing keys and the People session key are not certificates: init Jobs still create them.
+
+**Alternatives rejected.**
+- Signers reading cert-manager's Secret directly: they would sign with a new root the moment it is renewed, before any verifier trusts it.
+- Rotation inside each signer: `boxe-egress` and `boxe-ingress` read their CA from a mounted file and have no Secret API access; giving them write access to their own CA Secret widens what a gateway compromise reaches.
+- trust-manager for the bundles: its `Bundle` writes ConfigMaps and Secrets, not ClusterTrustBundles, which boxe's pods project.
+- cert-manager as optional, beside boxe's own CA creation: two paths to keep and test for one job.
 
 ## Identity follows the name; UIDs tell instances apart
 

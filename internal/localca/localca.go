@@ -16,8 +16,9 @@
 // Modified for boxe: the file-polling RefreshingPool is dropped (boxe keeps
 // pool state in a Secret that the signer watches; see secret.go), the active
 // CA is exposed so a signer can cap leaf lifetimes at the root's expiry, the
-// pre-ActiveForSigning fallback is removed, and a trust-bundle PEM helper and
-// name-constrained roots (GenerateConstrainedCA) are added.
+// pre-ActiveForSigning fallback is removed, and a trust-bundle PEM helper,
+// name-constrained roots (GenerateConstrainedCA) and the rotation
+// timestamps AddedAt and RetiredAt (internal/carotation) are added.
 
 // Package localca implements a pool of local CAs whose state is serialised
 // into a Kubernetes Secret.
@@ -115,6 +116,15 @@ type CA struct {
 	SigningKey crypto.Signer
 
 	RootCertificate *x509.Certificate
+
+	// AddedAt is when the CA joined the pool; zero for a pool written
+	// before rotation recorded it. Rotation activates a new CA once its
+	// root has been published for the age-in period.
+	AddedAt time.Time
+	// RetiredAt is when the CA stopped signing; zero while it signs or has
+	// not signed yet. Rotation removes it once every certificate it signed
+	// has expired (the age-out period).
+	RetiredAt time.Time
 }
 
 type serializedPool struct {
@@ -126,6 +136,8 @@ type serializedCA struct {
 	ID                 string
 	SigningKeyPKCS8    []byte
 	RootCertificateDER []byte
+	AddedAt            time.Time `json:",omitzero"`
+	RetiredAt          time.Time `json:",omitzero"`
 }
 
 // Marshal serialises the pool, private keys included.
@@ -140,6 +152,8 @@ func Marshal(pool *Pool) ([]byte, error) {
 			ID:                 ca.ID,
 			SigningKeyPKCS8:    key,
 			RootCertificateDER: ca.RootCertificate.Raw,
+			AddedAt:            ca.AddedAt,
+			RetiredAt:          ca.RetiredAt,
 		})
 	}
 	b, err := json.Marshal(wire)
@@ -173,7 +187,7 @@ func Unmarshal(wireBytes []byte) (*Pool, error) {
 		if !publicKeysEqual(signer.Public(), root.PublicKey) {
 			return nil, fmt.Errorf("CA %q: signing key does not match root certificate", w.ID)
 		}
-		pool.CAs = append(pool.CAs, &CA{ID: w.ID, SigningKey: signer, RootCertificate: root})
+		pool.CAs = append(pool.CAs, &CA{ID: w.ID, SigningKey: signer, RootCertificate: root, AddedAt: w.AddedAt, RetiredAt: w.RetiredAt})
 	}
 	if _, err := pool.Active(); err != nil {
 		return nil, err

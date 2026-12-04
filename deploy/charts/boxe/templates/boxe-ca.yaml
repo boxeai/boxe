@@ -1,0 +1,168 @@
+# boxe's CA roots. cert-manager (a prerequisite of this chart) issues each
+# root into a source Secret <pool>-source and renews it, with a new key,
+# renewBefore its expiry. The signers never read those: they read the CA pool
+# Secret <pool>, which the boxe-ca-rotate CronJob (cmd/boxe-ca,
+# internal/carotation) keeps, every minute:
+#
+#   - a new source root joins the pool inactive and its root is published in
+#     the CA's ClusterTrustBundle next to the active one;
+#   - after ageIn it becomes the signing CA and the previous one retires;
+#   - after ageOut the retired CA leaves the pool and the bundle.
+#
+# So a renewal never makes a signer use a root that verifiers do not trust
+# yet. A run that finds a source or pool it cannot use changes nothing and
+# fails (the Job's status). See docs/guides/operations.md#rotation.
+#
+# The rotation job is the only holder of attest on the five signer names, so
+# nothing else can publish a boxe root.
+{{- $ca := .Values.ca }}
+{{- $cas := list
+  (dict "name" "component-identity" "cert" "boxe-podcert-ca" "pool" "boxe-podcert-ca" "v" $ca.componentIdentity)
+  (dict "name" "sandbox-identity" "cert" "boxe-identity-ca" "pool" "boxe-identity-ca" "v" $ca.sandboxIdentity)
+  (dict "name" "token-issuer" "cert" "boxe-identity-issuer-ca" "pool" "boxe-identity-issuer-ca" "v" $ca.tokenIssuer)
+  (dict "name" "ingress-serving" "cert" "boxe-ingress-serving-ca" "pool" "boxe-ingress-serving-ca" "v" $ca.ingressServing)
+  (dict "name" "egress-mitm" "cert" "boxe-egress-mitm-ca" "pool" "boxe-egress-mitm-ca" "v" $ca.egressMitm)
+}}
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: boxe-selfsigned, namespace: boxe-system}
+spec:
+  selfSigned: {}
+{{- range $cas }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: {{ .cert }}, namespace: boxe-system}
+spec:
+  isCA: true
+  commonName: boxe {{ .name }} CA
+  subject: {organizations: [boxe]}
+  secretName: {{ .pool }}-source
+  secretTemplate:
+    labels: {app.kubernetes.io/part-of: boxe, boxe.dev/ca-source: {{ .name }}}
+  duration: {{ $ca.duration }}
+  renewBefore: {{ $ca.renewBefore }}
+  privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always}
+  usages: [cert sign, digital signature]
+  {{- if eq .name "ingress-serving" }}
+  # The serving CA may sign only names under the ingress domain, and no IP
+  # address; the rotation job and the certs container refuse a root without
+  # exactly these constraints.
+  nameConstraints:
+    critical: true
+    permitted: {dnsDomains: [{{ $.Values.settings.ingressDomain }}]}
+    excluded: {ipRanges: [0.0.0.0/0, "::/0"]}
+  {{- end }}
+  issuerRef: {name: boxe-selfsigned, kind: Issuer, group: cert-manager.io}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: boxe-ca-rotate, namespace: boxe-system}
+data:
+  config.json: |
+    {{- $list := list }}
+    {{- range $cas }}
+    {{- $e := dict "name" .name "sourceSecret" (printf "%s-source" .pool) "poolSecret" .pool "ageIn" .v.ageIn "ageOut" .v.ageOut }}
+    {{- if eq .name "ingress-serving" }}{{ $_ := set $e "ingressDomain" $.Values.settings.ingressDomain }}{{ end }}
+    {{- $list = append $list $e }}
+    {{- end }}
+    {{ dict "namespace" "boxe-system" "cas" $list | toJson }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: boxe-ca-rotate, namespace: boxe-system}
+---
+# Its own Secrets only: get the sources, get and update the pools; create
+# cannot be limited by name (the first run creates each pool).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: boxe-ca-rotate, namespace: boxe-system}
+rules:
+- apiGroups: [""]
+  resources: [secrets]
+  resourceNames:
+  {{- range $cas }}
+  - {{ .pool }}-source
+  {{- end }}
+  verbs: [get]
+- apiGroups: [""]
+  resources: [secrets]
+  resourceNames:
+  {{- range $cas }}
+  - {{ .pool }}
+  {{- end }}
+  verbs: [get, update]
+- apiGroups: [""]
+  resources: [secrets]
+  verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: boxe-ca-rotate, namespace: boxe-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-ca-rotate}
+subjects: [{kind: ServiceAccount, name: boxe-ca-rotate, namespace: boxe-system}]
+---
+# Publishing a ClusterTrustBundle for a signer name needs attest on it; only
+# this account holds it for boxe's signers. Pods are listed, and Events
+# written, to warn Sandboxes whose Guest trust bundle predates a new
+# interception root.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: boxe-ca-rotate}
+rules:
+- apiGroups: [certificates.k8s.io]
+  resources: [signers]
+  resourceNames: [boxe.dev/component-identity, boxe.dev/sandbox-identity, boxe.dev/token-issuer, boxe.dev/ingress-serving, boxe.dev/egress-mitm]
+  verbs: [attest]
+- apiGroups: [certificates.k8s.io]
+  resources: [clustertrustbundles]
+  verbs: [create]
+- apiGroups: [certificates.k8s.io]
+  resources: [clustertrustbundles]
+  resourceNames: ["boxe.dev:component-identity:primary", "boxe.dev:sandbox-identity:primary", "boxe.dev:token-issuer:primary", "boxe.dev:ingress-serving:primary", "boxe.dev:egress-mitm:primary"]
+  verbs: [get, update]
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [list]
+- apiGroups: [events.k8s.io]
+  resources: [events]
+  verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: boxe-ca-rotate}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-ca-rotate}
+subjects: [{kind: ServiceAccount, name: boxe-ca-rotate, namespace: boxe-system}]
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: boxe-ca-rotate, namespace: boxe-system}
+spec:
+  schedule: {{ $ca.rotateSchedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      template:
+        metadata: {labels: {app.kubernetes.io/name: boxe-ca-rotate}}
+        spec:
+          serviceAccountName: boxe-ca-rotate
+          restartPolicy: Never
+          {{- include "boxe.platformPlacement" . | nindent 10 }}
+          securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+          containers:
+          - name: rotate
+            image: {{ include "boxe.image" (list . "boxe-ca") }}
+            imagePullPolicy: {{ .Values.image.pullPolicy }}
+            args: [rotate, --config=/etc/boxe-ca/config.json]
+            resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
+            securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+            volumeMounts: [{name: config, mountPath: /etc/boxe-ca, readOnly: true}]
+          volumes:
+          - name: config
+            configMap: {name: boxe-ca-rotate}

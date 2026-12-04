@@ -95,9 +95,9 @@ Direct: namespace `research`, Sandbox `build-7` / `0b5e7c3a-9d2f-4a1b-8c6e-3f4a5
 
 ## Sandbox CA and trust bundle
 
-- `boxe-identity` holds the Sandbox CA key (ECDSA P-256) in Secret `boxe-identity-ca` in the install namespace, created by `boxe-identity init` and never overwritten. It is a separate CA from the component CA and from the MITM CA; nothing else trusts it and it trusts nothing else.
-- The Secret holds a CA pool: one CA is active and signs; every CA in the pool is a trust anchor. `boxe-identity` watches the Secret and uses a change without a restart.
-- The pool's roots are published as ClusterTrustBundle `boxe.dev:sandbox-identity:primary`, with `signerName: boxe.dev/sandbox-identity`. Publishing requires `attest` on that signer name, which only `boxe-identity` holds, so no other principal can add a root.
+- `boxe-identity` signs with the Sandbox CA (ECDSA P-256), read from the CA pool Secret `boxe-identity-ca` in the install namespace. cert-manager issues the root (`Certificate` `boxe-identity-ca`) and the rotation job `boxe-ca-rotate` keeps the pool ([architecture](../architecture.md#ca-roots-and-rotation)). It is a separate CA from the component CA and from the MITM CA; nothing else trusts it and it trusts nothing else.
+- The pool holds one active CA, which signs; every CA in the pool is a trust anchor. A new root is trusted for an age-in (10 minutes) before it signs, and a retired one stays trusted for an age-out (2 hours) after. `boxe-identity` watches the Secret and uses a change without a restart.
+- The pool's roots are published as ClusterTrustBundle `boxe.dev:sandbox-identity:primary`, with `signerName: boxe.dev/sandbox-identity`. Publishing requires `attest` on that signer name, which only the rotation job holds, so no other principal can add a root.
 - No PodCertificateRequest is ever signed for `boxe.dev/sandbox-identity`; the signer name exists only to scope the trust bundle.
 - `boxe-egress` mounts it with a `clusterTrustBundle` projected volume selecting that signer name, and uses it as the egress listener's only client CA.
 - The issued chain is the leaf followed by any intermediates. The CA signs leaves directly, so the chain is the leaf alone; verifiers must still accept intermediates.

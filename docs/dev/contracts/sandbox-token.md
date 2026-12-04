@@ -146,9 +146,9 @@ Both are `application/json` with `Cache-Control: public, max-age=60`, built from
 
 The issuer is **not** served with the component certificate: relying parties verify an HTTPS issuer by DNS name, and component certificates carry only a SPIFFE URI (and are signed by a CA relying parties outside boxe have no reason to trust).
 
-- A dedicated **issuer serving CA** (ECDSA P-256, a CA pool) lives in Secret `boxe-identity-issuer-ca` in the install namespace, created by `boxe-identity init` and never overwritten. It is separate from the component, Sandbox and MITM CAs.
+- A dedicated **issuer serving CA** (ECDSA P-256, a CA pool) lives in Secret `boxe-identity-issuer-ca` in the install namespace; cert-manager issues its root and the rotation job `boxe-ca-rotate` keeps the pool ([architecture](../architecture.md#ca-roots-and-rotation)). It is separate from the component, Sandbox and MITM CAs.
 - `boxe-identity` issues itself a serving leaf from it, in memory: fresh P-256 key (never written anywhere), DNS SANs from `--issuer-dns-names` (default: the issuer's host, `boxe-identity-issuer.<ns>.svc` and `.svc.cluster.local`), `serverAuth` only, `CA:FALSE`, valid 24 hours (capped at the root's expiry), re-issued at half its life and at once when the pool's active CA changes. TLS 1.2 or later. Until the CA pool loads, the handshake fails.
-- The pool's roots are published as ClusterTrustBundle `boxe.dev:token-issuer:primary`, `signerName: boxe.dev/token-issuer` (only `boxe-identity` has `attest` on it). A pod that must reach the issuer mounts it:
+- The pool's roots are published as ClusterTrustBundle `boxe.dev:token-issuer:primary`, `signerName: boxe.dev/token-issuer` (only the rotation job has `attest` on it). A pod that must reach the issuer mounts it:
 
 ```yaml
 volumes:

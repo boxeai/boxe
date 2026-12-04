@@ -34,7 +34,7 @@ One Go module, `github.com/samueltorres/boxe`. Everything is Go except Envoy and
 api/v1alpha1/         CRD types: Sandbox, SandboxClass, EgressPolicy, IngressPolicy
 api/proto/            gRPC contracts between components (buf; generated code committed)
 cmd/<binary>/         boxe-node, boxe-extproc, boxe-certminter, boxe-ingress-extproc,
-                      boxe-identity, boxe-controller, boxe-podcert,
+                      boxe-identity, boxe-controller, boxe-podcert, boxe-ca,
                       boxe-credprovider-k8s, boxe-credprovider-aws, boxectl
 internal/<package>/   one package per concern; pure decision code kept free of I/O
 deploy/charts/boxe/   the install, a Helm chart: settings, components, admission policies,
@@ -44,6 +44,7 @@ deploy/kind/          the kind cluster config, the boxe chart's kind values, tes
                       audit policy
 deploy/kata/          kata-deploy values
 deploy/agent-sandbox/ the pinned agent-sandbox release
+deploy/cert-manager/  the pinned cert-manager release
 deploy/monitoring/    optional Prometheus alert rules, checked against the code
 hack/                 cluster and environment scripts, code generators, fuzz and mutation runners
 test/e2e/             end-to-end suites that run Guests in Kata pods on kind
@@ -63,13 +64,13 @@ boxe is developed on a kind cluster inside a Lima VM, because Kata needs `/dev/k
 ### Bring up a cluster
 
 ```sh
-make cluster-up              # Lima VM, kind cluster, Kata, agent-sandbox, API server audit log
+make cluster-up              # Lima VM, kind cluster, Kata, agent-sandbox, cert-manager, API server audit log
 eval "$(hack/env.sh)"        # DOCKER_HOST for the VM's Docker
 make deploy                  # or `make gate`, which also builds and pushes the images
 kubectl --context kind-boxe get nodes
 ```
 
-`make cluster-up` runs `hack/lima-up.sh`, `hack/kind-up.sh`, `hack/kata-up.sh`, `hack/agent-sandbox-up.sh` and `hack/audit-up.sh`. Each script is idempotent, so `make cluster-up` also restarts a stopped VM and re-applies the node fixes. `hack/kata-up.sh` can be run alone to reinstall Kata.
+`make cluster-up` runs `hack/lima-up.sh`, `hack/kind-up.sh`, `hack/kata-up.sh`, `hack/agent-sandbox-up.sh`, `hack/cert-manager-up.sh` and `hack/audit-up.sh`. `hack/helm-deploy.sh` (`make deploy`, `make gate`) runs `hack/cert-manager-up.sh` too, so an older cluster gets cert-manager on its next deploy. Each script is idempotent, so `make cluster-up` also restarts a stopped VM and re-applies the node fixes. `hack/kata-up.sh` can be run alone to reinstall Kata.
 
 ### Images and the local registry
 

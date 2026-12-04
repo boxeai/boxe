@@ -7,22 +7,22 @@
 # docs/dev/contracts/sandbox-certificate.md.
 #
 # Install order is handled by the objects themselves:
-# - Job boxe-identity-init runs `boxe-identity init`, which creates the Sandbox
-#   CA pool Secret boxe-identity-ca, the token signing key pool Secret
-#   boxe-identity-token-keys and the issuer serving CA pool Secret
-#   boxe-identity-issuer-ca if they do not exist, and never touches an
-#   existing one. It has its own service account: the server cannot create
-#   Secrets.
+# - cert-manager issues the Sandbox CA and issuer serving CA roots
+#   (boxe-ca.yaml); the boxe-ca-rotate CronJob keeps their pool Secrets
+#   boxe-identity-ca and boxe-identity-issuer-ca and their ClusterTrustBundles
+#   boxe.dev:sandbox-identity:primary (signer boxe.dev/sandbox-identity) and
+#   boxe.dev:token-issuer:primary (signer boxe.dev/token-issuer).
+# - Job boxe-identity-init runs `boxe-identity init`, which creates the token
+#   signing key pool Secret boxe-identity-token-keys if it does not exist, and
+#   never touches an existing one. It has its own service account: the server
+#   cannot create Secrets.
 # - Deployment boxe-identity refuses every request with UNAVAILABLE /
-#   DEPENDENCY_UNAVAILABLE (and is not ready) until that Secret holds a valid
-#   pool, then signs and publishes ClusterTrustBundle
-#   boxe.dev:sandbox-identity:primary (signer boxe.dev/sandbox-identity) for
-#   boxe-egress. It watches the Secret, so a rotated pool is used without a
+#   DEPENDENCY_UNAVAILABLE (and is not ready) until the Sandbox CA pool is
+#   valid. It watches each Secret, so a rotated pool is used without a
 #   restart. Likewise for the token keys (MintSandboxToken refuses with
 #   UNAVAILABLE and the issuer answers 503 until they load) and the issuer
-#   serving CA (published as ClusterTrustBundle boxe.dev:token-issuer:primary,
-#   signer boxe.dev/token-issuer; the issuer's HTTPS handshake fails until it
-#   loads). Rotate token keys with `boxe-identity keys` (see the contract).
+#   serving CA (the issuer's HTTPS handshake fails until it loads). Rotate
+#   token keys with `boxe-identity keys` (see the contract).
 # - /readyz gates on the Sandbox CA only (D33). A missing or unusable token
 #   key pool or issuer serving CA is logged as an error at most once a minute
 #   and shows as boxe_identity_token_ready{component="key_pool"|"issuer_ca"} 0
@@ -60,30 +60,6 @@ rules:
 - apiGroups: [agents.x-k8s.io]
   resources: [sandboxes]
   verbs: [get]
-# Publishing a ClusterTrustBundle for a signer name needs attest on it. Only
-# boxe-identity holds it, so no one else can add a Sandbox root. It holds no
-# sign: no PodCertificateRequest is ever signed for this signer name.
-- apiGroups: [certificates.k8s.io]
-  resources: [signers]
-  resourceNames: [boxe.dev/sandbox-identity]
-  verbs: [attest]
-# create cannot be limited by name; get and update are, to its own bundle.
-- apiGroups: [certificates.k8s.io]
-  resources: [clustertrustbundles]
-  verbs: [create]
-- apiGroups: [certificates.k8s.io]
-  resources: [clustertrustbundles]
-  resourceNames: ["boxe.dev:sandbox-identity:primary"]
-  verbs: [get, update]
-# The same for the issuer serving CA's bundle.
-- apiGroups: [certificates.k8s.io]
-  resources: [signers]
-  resourceNames: [boxe.dev/token-issuer]
-  verbs: [attest]
-- apiGroups: [certificates.k8s.io]
-  resources: [clustertrustbundles]
-  resourceNames: ["boxe.dev:token-issuer:primary"]
-  verbs: [get, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -120,7 +96,7 @@ rules:
   verbs: [create]
 - apiGroups: [""]
   resources: [secrets]
-  resourceNames: [boxe-identity-ca, boxe-identity-token-keys, boxe-identity-issuer-ca]
+  resourceNames: [boxe-identity-token-keys]
   verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -146,7 +122,7 @@ template:
     - name: init
       image: {{ include "boxe.image" (list . "boxe-identity") }}
       imagePullPolicy: {{ .Values.image.pullPolicy }}
-      args: [init, --namespace=boxe-system, --ca-secret=boxe-identity-ca, --token-key-secret=boxe-identity-token-keys, --issuer-ca-secret=boxe-identity-issuer-ca]
+      args: [init, --namespace=boxe-system, --token-key-secret=boxe-identity-token-keys]
       # A 4096-bit RSA key is generated on first install.
       resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}

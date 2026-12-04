@@ -46,16 +46,16 @@ Why a leaf per hostname and not a wildcard: a certificate wildcard covers exactl
 
 ### Serving CA name constraint
 
-`boxe-ingress-extproc init --ingress-domain=<domain>` creates the root with a critical X.509 Name Constraints extension: the only permitted DNS subtree is `<ingress-domain>` (the domain and every name under it), and all of `0.0.0.0/0` and `::/0` are excluded. A leaf the CA signs for any other name or for an IP address fails verification in every client that enforces constraints on trust anchors (Go, OpenSSL, BoringSSL; RFC 5280 leaves it optional for trust anchors, so a Caller on another TLS stack should check). Trusting the bundle therefore never lets the serving CA vouch for a host outside the ingress domain, even if its key leaks.
+cert-manager issues the root (`Certificate` `boxe-ingress-serving-ca`, from the chart's `settings.ingressDomain`) with a critical X.509 Name Constraints extension: the only permitted DNS subtree is `<ingress-domain>` (the domain and every name under it), and all of `0.0.0.0/0` and `::/0` are excluded. A leaf the CA signs for any other name or for an IP address fails verification in every client that enforces constraints on trust anchors (Go, OpenSSL, BoringSSL; RFC 5280 leaves it optional for trust anchors, so a Caller on another TLS stack should check). Trusting the bundle therefore never lets the serving CA vouch for a host outside the ingress domain, even if its key leaks.
 
-An existing Secret is never overwritten, so a pool whose **active** CA is not constrained to exactly `<ingress-domain>` (one made for another domain, say) is refused:
+A root without exactly these constraints is refused twice:
 
 | Who | With an unconstrained active CA |
 |---|---|
-| `init` | Exits with an error naming the CA and the domain; the trust bundle is not republished |
+| `boxe-ca rotate` | Leaves the pool as it is and fails, naming the CA and the domain; the new root is never trusted or used |
 | `certs` | Refuses to start; if a reloaded pool is unconstrained, refuses every mint (`ca_unconstrained`) and reports not ready |
 
-`--allow-unconstrained-ca` on both overrides this (logged as a warning); it is for a deliberate, temporary exception, not the default. To replace the CA: delete Secret `boxe-ingress-serving-ca`, re-run Job `boxe-ingress-init` (it creates a constrained pool and replaces the ClusterTrustBundle's roots), then `kubectl rollout restart deploy/boxe-ingress`, so Envoy drops leaves of the old CA; Callers pick up the new root with their bundle projection. Leaves of the old CA stop verifying as soon as a Caller's bundle no longer holds its root.
+`--allow-unconstrained-ca` on `certs` overrides this (logged as a warning); it is for a deliberate, temporary exception, not the default. The CA rotates like every boxe CA ([operations](../../guides/operations.md#rotation)): a new root is in ClusterTrustBundle `boxe.dev:ingress-serving:primary` for 24 hours before it signs, the time Callers outside the cluster have to install it, and the old root stays for 30 minutes after, longer than any leaf it signed.
 
 ### Minting limits
 

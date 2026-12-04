@@ -94,3 +94,33 @@ ingress:
 credproviderAws:
   # Where it exchanges Sandbox Tokens for role credentials.
   stsEndpoint: https://sts.amazonaws.com
+
+# boxe's CA roots. cert-manager must be installed first: it issues each root
+# and renews it renewBefore its expiry, with a new key. The boxe-ca-rotate
+# CronJob then rotates the signers onto it without an outage: a new root is
+# trusted for ageIn before it signs, and a retired root stays trusted for
+# ageOut, longer than any certificate it signed. renewBefore must exceed the
+# longest ageIn + ageOut, so an old root never expires while still in use.
+# See docs/guides/operations.md#rotation.
+ca:
+  # Lifetime of each root.
+  duration: 43800h
+  renewBefore: 2160h
+  # How often the rotation job runs (cron).
+  rotateSchedule: "* * * * *"
+  # Component certificates (24 hours); verifiers reload their bundle within
+  # minutes.
+  componentIdentity: {ageIn: 10m, ageOut: 25h}
+  # Sandbox Certificates (1 hour).
+  sandboxIdentity: {ageIn: 10m, ageOut: 2h}
+  # The token issuer's serving certificate (24 hours).
+  tokenIssuer: {ageIn: 10m, ageOut: 25h}
+  # Per-hostname ingress certificates (15 minutes). Callers outside the
+  # cluster install the new root themselves: ageIn is their time to do so.
+  ingressServing: {ageIn: 24h, ageOut: 30m}
+  # Interception certificates (15 minutes). A Guest copies its trust bundle
+  # once, at start: a Sandbox running longer than ageIn when a new root
+  # starts signing fails on inspected TLS and must be recreated; each such
+  # pod gets a Warning Event (reason TrustBundleStale) when the root is added
+  # and when it signs.
+  egressMitm: {ageIn: 168h, ageOut: 30m}

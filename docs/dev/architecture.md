@@ -18,6 +18,7 @@ boxe runs untrusted agent workloads in microVMs on Kubernetes. A Guest may have 
 | [Kata Containers](https://github.com/kata-containers/kata-containers) | The microVM, as a RuntimeClass | Unmodified |
 | [Agent Substrate](https://github.com/agent-substrate/substrate) | The security model: identity held outside the VM, a node-side tunnel, a shared gateway that authenticates by certificate, interception with credential injection | Reimplemented without its scale machinery |
 | [ate-gress](https://github.com/ate-tooling/ate-gress) | Method and path matching, the offline policy test tooling | Copied into `internal/pathmatch`, `internal/policy`, `internal/ctl` |
+| [cert-manager](https://cert-manager.io) | Issuing and renewing boxe's CA roots | Unmodified, a prerequisite; boxe rotates its signers onto each root |
 
 The design rests on these constraints:
 
@@ -63,6 +64,7 @@ Not supported: raw TCP and UDP egress, IPv6, protocol-aware rules (MCP, GraphQL)
 | `boxe-identity` | Deployment | Mints Sandbox Certificates and Sandbox Tokens. Serves the token issuer's discovery document and JWKS. Holds the signing keys. |
 | `boxe-controller` | Deployment | Renders each `Sandbox` from its `SandboxClass` into agent-sandbox objects and writes its status; writes `Accepted` on classes and both policy kinds; copies the creator stamp onto the claims it creates. |
 | `boxe-podcert` | Deployment | Signs component certificates through the PodCertificate API (signer `boxe.dev/component-identity`). |
+| `boxe-ca rotate` | CronJob `boxe-ca-rotate`, every minute | Moves each CA pool onto the root cert-manager issues, with overlap, and publishes every boxe ClusterTrustBundle ([CA roots](#ca-roots-and-rotation)). |
 | Credential Providers | Deployments | `boxe-credprovider-k8s` reads Kubernetes Secrets of the namespaces its namespace policy grants; `boxe-credprovider-aws` exchanges a Sandbox Token for role credentials. Only providers touch secret stores. |
 | `boxectl` | CLI | Tests, explains and lints policy files offline with the gateway's own code; creates and inspects Sandboxes on the user's kubeconfig; serves the local console. |
 
@@ -99,6 +101,20 @@ Rules that hold everywhere:
 4. It returns a certificate valid for one hour carrying the SPIFFE ID and an extension with the namespace, Sandbox name and UID, pod UID, and claim name and UID.
 
 `boxe-node` renews at 90% of the lifetime. If renewal is refused, that Sandbox's egress stops. Each issue and renewal is recorded as an `events.k8s.io/v1` Event on the Sandbox's pod (SPIFFE ID, serial and expiry only), for the Sandbox status and `boxectl`; nothing enforces on it. See [Sandbox Certificate](contracts/sandbox-certificate.md) and [identity service](contracts/identity-service.md).
+
+### CA roots and rotation
+
+boxe has five CAs: component, Sandbox, token issuer serving, ingress serving and interception (MITM). cert-manager issues each root, self-signed, into a source Secret `<pool>-source`, and renews it with a new key before it expires. No signer reads that Secret. Each signer reads a CA pool Secret (`internal/localca`): one CA signs, every CA in the pool is trusted.
+
+`boxe-ca rotate` (`internal/carotation`), run every minute by a CronJob, keeps each pool in step with its source:
+
+1. A root the pool does not hold joins it, inactive. The ClusterTrustBundle is published with the old and new roots before the pool is written, so no signer ever signs with a root the bundle lacks.
+2. After the CA's age-in, long enough for every verifier to load the new bundle, it signs and the previous CA retires.
+3. After the age-out, longer than any certificate the retired CA signed, the retired CA leaves the pool and the bundle.
+
+A source that is missing, unparseable, not a self-signed CA, not valid now, has a key that does not match, or (for the ingress serving CA) lacks the exact name constraints, never changes the pool; nor is a pool that cannot be parsed ever overwritten. The rotation job is the only holder of `attest` on boxe's five signer names, so it is the only writer of their bundles.
+
+A Guest copies its trust bundle once, at start ([section 9](#9-tls-interception-and-trust-in-the-guest)), so the interception CA has a long age-in (7 days), and a Sandbox older than that fails inspected TLS once the new root signs. The job writes a Warning Event, reason `TrustBundleStale`, on every pod that mounts the interception bundle and started before the new root was published, when it is added and when it signs.
 
 ### Sandbox Tokens and the issuer
 
@@ -294,7 +310,7 @@ The ingress domain is reserved: any other rule naming it is Invalid and `*` neve
 
 ## 9. TLS interception and trust in the Guest
 
-The interception CA key lives in Secret `boxe-egress-mitm-ca`, mounted only into `boxe-certminter`. Its root is published as ClusterTrustBundle `boxe.dev:egress-mitm:primary` (signer `boxe.dev/egress-mitm`). Mozilla's public roots are published as `boxe.dev:public-roots:mozilla` (signer `boxe.dev/public-roots`) by `hack/public-roots.sh` from a pinned extract; only platform admins may publish to that signer.
+The interception CA pool lives in Secret `boxe-egress-mitm-ca`, mounted only into `boxe-certminter`, which re-reads it every 30 seconds. Its root is published as ClusterTrustBundle `boxe.dev:egress-mitm:primary` (signer `boxe.dev/egress-mitm`). Mozilla's public roots are published as `boxe.dev:public-roots:mozilla` (signer `boxe.dev/public-roots`) by `hack/public-roots.sh` from a pinned extract; only platform admins may publish to that signer.
 
 - Every Sandbox gets one bundle file, `/etc/boxe/trust/ca-bundle.pem`: the public roots plus the boxe interception root. A projected volume selects only one signer per source, so an init container joins the two. Running Sandboxes keep the bundle they started with.
 - `boxe-controller` renders the init container `trust` into every class-made Sandbox pod, from the install's `sandboxInitImage`, as UID 1000 with a read-only root filesystem. A hand-written template does the same itself.
@@ -326,7 +342,7 @@ The gateway authenticates the Caller, resolves the target Sandbox from the hostn
 
 ### Serving certificates
 
-Serving certificates are minted per hostname, on demand, as 15-minute leaves from a CA name-constrained to the ingress domain; `boxe-ingress-extproc certs` refuses to run with an unconstrained CA. Minting is bounded per replica, so a flood of new names cannot exhaust the gateway: at most 1024 names hold a live leaf at once (`--max-leaves`), and new names are minted at 1/s with a burst of 64 (`--new-name-rate`, `--new-name-burst`). The login host's certificate is minted the same way.
+Serving certificates are minted per hostname, on demand, as 15-minute leaves from a CA name-constrained to the ingress domain (cert-manager issues the root with the constraints, and the rotation job refuses a root without them); `boxe-ingress-extproc certs` refuses to sign with an unconstrained CA. Minting is bounded per replica, so a flood of new names cannot exhaust the gateway: at most 1024 names hold a live leaf at once (`--max-leaves`), and new names are minted at 1/s with a burst of 64 (`--new-name-rate`, `--new-name-burst`). The login host's certificate is minted the same way.
 
 ### Creator stamp
 

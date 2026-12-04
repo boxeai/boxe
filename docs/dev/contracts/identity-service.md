@@ -111,11 +111,9 @@ Renewal and refusal ([tunnel to gateway](tunnel-to-gateway.md#certificate-lifecy
 
 ## Trust bundle publication and RBAC
 
-`boxe-identity` publishes the Sandbox CA as described in [Sandbox Certificate](sandbox-certificate.md#sandbox-ca-and-trust-bundle), and the issuer serving CA as described in [Sandbox Token](sandbox-token.md#serving-certificate). Its RBAC is exactly:
+The rotation job `boxe-ca-rotate` publishes the Sandbox CA as described in [Sandbox Certificate](sandbox-certificate.md#sandbox-ca-and-trust-bundle), and the issuer serving CA as described in [Sandbox Token](sandbox-token.md#serving-certificate). `boxe-identity` publishes nothing. Its RBAC is exactly:
 
 - `get` on pods and on `sandboxes.agents.x-k8s.io`, cluster-wide;
-- `attest` on `signers` with resource names `boxe.dev/sandbox-identity` and `boxe.dev/token-issuer`;
-- `create` on ClusterTrustBundles (create cannot be limited by name), and `get` and `update` on its own bundles `boxe.dev:sandbox-identity:primary` and `boxe.dev:token-issuer:primary`;
 - `get`, `list` and `watch` on its Secrets `boxe-identity-ca`, `boxe-identity-token-keys` and `boxe-identity-issuer-ca` in the install namespace.
 
-A separate init service account (`boxe-identity-init`) may `create` Secrets and `get` those three. Nothing else; in particular `boxe-identity` cannot write its own key material (token key rotation is an operator action).
+A separate init service account (`boxe-identity-init`) may `create` Secrets and `get` `boxe-identity-token-keys`. Nothing else; in particular `boxe-identity` cannot write its own key material (CA rotation is the rotation job's, token key rotation an operator action).

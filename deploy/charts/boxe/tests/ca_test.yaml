@@ -1,0 +1,44 @@
+suite: the CA roots and their rotation
+templates:
+- templates/boxe-ca.yaml
+release: {namespace: boxe-system}
+tests:
+- it: issues every root from cert-manager as a CA with a fresh key at each renewal
+  documentSelector: {path: kind, value: Certificate, matchMany: true}
+  asserts:
+  - equal: {path: spec.isCA, value: true}
+  - equal: {path: spec.privateKey, value: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always}}
+  - equal: {path: spec.issuerRef, value: {name: boxe-selfsigned, kind: Issuer, group: cert-manager.io}}
+  - matchRegex: {path: spec.secretName, pattern: '-source$'}
+- it: constrains the ingress serving root to the ingress domain and no IP address
+  documentSelector: {path: metadata.name, value: boxe-ingress-serving-ca}
+  set: {settings.ingressDomain: example.test}
+  asserts:
+  - equal:
+      path: spec.nameConstraints
+      value: {critical: true, permitted: {dnsDomains: [example.test]}, excluded: {ipRanges: [0.0.0.0/0, "::/0"]}}
+- it: constrains no other root
+  documentSelector: {path: metadata.name, value: boxe-podcert-ca}
+  asserts:
+  - notExists: {path: spec.nameConstraints}
+- it: gives the rotation job the ingress domain and each CA's ages
+  documentSelector: {path: kind, value: ConfigMap}
+  set: {settings.ingressDomain: example.test, ca.egressMitm.ageIn: 72h}
+  asserts:
+  - matchRegex: {path: 'data["config.json"]', pattern: '"ingressDomain":"example.test","name":"ingress-serving"'}
+  - matchRegex: {path: 'data["config.json"]', pattern: '"ageIn":"72h","ageOut":"30m","name":"egress-mitm"'}
+- it: runs the rotation job on schedule, never two at once
+  documentSelector: {path: kind, value: CronJob}
+  asserts:
+  - equal: {path: spec.schedule, value: "* * * * *"}
+  - equal: {path: spec.concurrencyPolicy, value: Forbid}
+  - equal: {path: 'spec.jobTemplate.spec.template.spec.containers[0].args', value: [rotate, --config=/etc/boxe-ca/config.json]}
+- it: lets the rotation job read only the source Secrets and write only the pools
+  documentSelector: {path: kind, value: Role}
+  asserts:
+  - equal: {path: 'rules[0].verbs', value: [get]}
+  - contains: {path: 'rules[0].resourceNames', content: boxe-egress-mitm-ca-source}
+  - notContains: {path: 'rules[0].resourceNames', content: boxe-egress-mitm-ca}
+  - equal: {path: 'rules[1].verbs', value: [get, update]}
+  - contains: {path: 'rules[1].resourceNames', content: boxe-egress-mitm-ca}
+  - notContains: {path: 'rules[1].resourceNames', content: boxe-egress-mitm-ca-source}

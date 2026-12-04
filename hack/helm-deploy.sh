@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Install this tree's chart on the VM's kind cluster, as make deploy and
-# make gate do: Helm release boxe in boxe-system, from deploy/charts/boxe with
+# make gate do: cert-manager first (hack/cert-manager-up.sh), then Helm
+# release boxe in boxe-system, from deploy/charts/boxe with
 # deploy/kind/boxe-values.yaml.
 #
 # Helm installs a chart's crds/ on the first install only and never upgrades
@@ -31,6 +32,10 @@ CHART="$ROOT/deploy/charts/boxe"
 VALUES="$ROOT/deploy/kind/boxe-values.yaml"
 
 "$HELM" version --short | grep -q '^v4\.' || { echo "helm 4 is required: $("$HELM" version --short)" >&2; exit 1; }
+
+# The chart's Certificates and Issuer need cert-manager running (its webhook
+# validates them).
+CTX="$CTX" "$ROOT/hack/cert-manager-up.sh"
 
 # A branch may have installed the CRDs as a release of their own (boxe-crds):
 # forget that release, keeping the CRDs.

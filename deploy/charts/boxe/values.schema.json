@@ -3,9 +3,16 @@
   "title": "boxe chart values",
   "type": "object",
   "additionalProperties": false,
-  "required": ["settings", "image", "envoy", "platform", "node", "ingress", "credproviderAws"],
+  "required": ["settings", "image", "envoy", "platform", "node", "ingress", "credproviderAws", "ca"],
   "definitions": {
     "nonEmpty": {"type": "string", "minLength": 1},
+    "duration": {"type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"},
+    "ages": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ageIn", "ageOut"],
+      "properties": {"ageIn": {"$ref": "#/definitions/duration"}, "ageOut": {"$ref": "#/definitions/duration"}}
+    },
     "provider": {
       "type": "object",
       "additionalProperties": false,
@@ -105,6 +112,21 @@
       "additionalProperties": false,
       "required": ["stsEndpoint"],
       "properties": {"stsEndpoint": {"type": "string", "pattern": "^https://"}}
+    },
+    "ca": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["duration", "renewBefore", "rotateSchedule", "componentIdentity", "sandboxIdentity", "tokenIssuer", "ingressServing", "egressMitm"],
+      "properties": {
+        "duration": {"$ref": "#/definitions/duration"},
+        "renewBefore": {"$ref": "#/definitions/duration"},
+        "rotateSchedule": {"$ref": "#/definitions/nonEmpty"},
+        "componentIdentity": {"$ref": "#/definitions/ages"},
+        "sandboxIdentity": {"$ref": "#/definitions/ages"},
+        "tokenIssuer": {"$ref": "#/definitions/ages"},
+        "ingressServing": {"$ref": "#/definitions/ages"},
+        "egressMitm": {"$ref": "#/definitions/ages"}
+      }
     }
   }
 }

@@ -292,7 +292,9 @@ type staticPools struct{ p *localca.Pool }
 func (s staticPools) Current() *localca.Pool   { return s.p }
 func (s staticPools) Changed() <-chan struct{} { return nil }
 
-func TestControllerIssuesAndPublishesBundle(t *testing.T) {
+// The signer issues and denies; it publishes no trust bundle (the rotation
+// job does, internal/carotation).
+func TestControllerIssues(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	pool := testPool(t, 365*24*time.Hour)
@@ -339,17 +341,7 @@ func TestControllerIssuesAndPublishesBundle(t *testing.T) {
 	if got.Status.CertificateChain != "" {
 		t.Fatal("finished request was re-signed")
 	}
-	for {
-		ctb, err := cs.CertificatesV1().ClusterTrustBundles().Get(ctx, TrustBundleName, metav1.GetOptions{})
-		if err == nil {
-			if ctb.Spec.SignerName != SignerName || ctb.Spec.TrustBundle != pool.TrustBundlePEM() {
-				t.Fatalf("bundle = %+v", ctb.Spec)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("trust bundle not published")
-		}
-		time.Sleep(20 * time.Millisecond)
+	if l, _ := cs.CertificatesV1().ClusterTrustBundles().List(ctx, metav1.ListOptions{}); len(l.Items) != 0 {
+		t.Fatalf("the signer published %d trust bundles", len(l.Items))
 	}
 }

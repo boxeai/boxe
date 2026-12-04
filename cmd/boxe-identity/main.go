@@ -2,19 +2,18 @@
 // docs/dev/contracts/identity-service.md, and MintSandboxToken with its OIDC
 // issuer, to docs/dev/contracts/sandbox-token.md. It issues Sandbox Certificates
 // (docs/dev/contracts/sandbox-certificate.md) from its own Sandbox CA to boxe-node,
-// for the Sandboxes on boxe-node's own node, and publishes the Sandbox CA as
-// ClusterTrustBundle boxe.dev:sandbox-identity:primary. It signs Sandbox
+// for the Sandboxes on boxe-node's own node. It signs Sandbox
 // Tokens (RS256) for boxe-egress and boxe-credprovider-aws, and serves the
 // discovery document and JWKS over HTTPS on a separate port, with a serving
-// certificate from its own issuer serving CA, published as ClusterTrustBundle
-// boxe.dev:token-issuer:primary.
+// certificate from its own issuer serving CA. cert-manager issues both CA
+// roots and boxe-ca rotate keeps their pool Secrets and ClusterTrustBundles
+// (boxe.dev:sandbox-identity:primary, boxe.dev:token-issuer:primary).
 //
 // Subcommands:
 //
-//	boxe-identity init   create the Sandbox CA pool, token key pool and
-//	                     issuer serving CA pool Secrets if they do not exist;
-//	                     never touches an existing one. Run once at install
-//	                     (the manifest runs it as a Job).
+//	boxe-identity init   create the token key pool Secret if it does not
+//	                     exist; never touches an existing one. Run once at
+//	                     install (the chart runs it as a Job).
 //	boxe-identity run    serve gRPC with mTLS on the component certificate,
 //	                     and the issuer over HTTPS. Every pool is read from
 //	                     its Secret through an informer, so a rotated pool is
@@ -138,7 +137,6 @@ func runInit(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("init", flag.ExitOnError)
 	var c common
 	c.register(fs)
-	validity := fs.Duration("ca-validity", 5*365*24*time.Hour, "validity of a newly generated root")
 	_ = fs.Parse(args)
 
 	cfg, err := c.config()
@@ -149,23 +147,6 @@ func runInit(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	caID := "sandbox-identity-" + time.Now().UTC().Format("20060102")
-	pool, created, err := localca.EnsureSecret(ctx, cs, c.namespace, c.secret, caID, *validity)
-	if err != nil {
-		return err
-	}
-	active, _ := pool.Active()
-	slog.Info("Sandbox CA pool Secret ready", "secret", c.namespace+"/"+c.secret, "created", created,
-		"active", active.ID, "rootNotAfter", active.RootCertificate.NotAfter.UTC().Format(time.RFC3339), "cas", len(pool.CAs))
-
-	issuerPool, created, err := localca.EnsureSecret(ctx, cs, c.namespace, c.issuerCA, "token-issuer-"+time.Now().UTC().Format("20060102"), *validity)
-	if err != nil {
-		return err
-	}
-	active, _ = issuerPool.Active()
-	slog.Info("issuer serving CA pool Secret ready", "secret", c.namespace+"/"+c.issuerCA, "created", created,
-		"active", active.ID, "rootNotAfter", active.RootCertificate.NotAfter.UTC().Format(time.RFC3339), "cas", len(issuerPool.CAs))
-
 	keys, created, err := sandboxtoken.EnsureSecret(ctx, cs, c.namespace, c.tokenSecret, sandboxtoken.KeyBits)
 	if err != nil {
 		return err
@@ -186,7 +167,6 @@ func runServer(ctx context.Context, args []string) error {
 	healthInterval := fs.Duration("token-health-interval", 10*time.Second, "how often the token key pool and issuer serving CA are checked for boxe_identity_token_ready and the degraded-state log")
 	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "podCertificate credential bundle")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity ClusterTrustBundle projection")
-	bundleResync := fs.Duration("bundle-resync", 5*time.Minute, "how often the ClusterTrustBundles are reconciled without a pool change")
 	issuer := fs.String("issuer", "https://boxe-identity-issuer."+c.namespace+".svc", "Sandbox Token issuer URL, https://<host>[:port]: the iss claim, and where the discovery document is served")
 	issuerListen := fs.String("issuer-listen", ":8443", "HTTPS listen address of the issuer (discovery document and JWKS)")
 	issuerNames := fs.String("issuer-dns-names", "", "comma-separated DNS names of the issuer serving certificate; empty means the issuer's host and boxe-identity-issuer.<namespace>.svc[.cluster.local]")
@@ -233,11 +213,9 @@ func runServer(ctx context.Context, args []string) error {
 
 	pools := localca.NewSecretWatcher(cs, c.namespace, c.secret)
 	go pools.Run(ctx)
-	go identity.RunTrustBundle(ctx, cs, pools, *bundleResync)
 
 	issuerPools := localca.NewSecretWatcher(cs, c.namespace, c.issuerCA)
 	go issuerPools.Run(ctx)
-	go identity.RunIssuerTrustBundle(ctx, cs, issuerPools, *bundleResync)
 	tokenKeys := sandboxtoken.NewSecretWatcher(cs, c.namespace, c.tokenSecret)
 	go tokenKeys.Run(ctx)
 

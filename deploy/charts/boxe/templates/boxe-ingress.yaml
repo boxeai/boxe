@@ -35,15 +35,14 @@
 # to the delivery leg exists only for requests the ext_proc allowed (dynamic
 # metadata dev.boxe.ingress:node).
 #
-# The serving CA: Job boxe-ingress-init runs `boxe-ingress-extproc init`,
-# which creates the CA pool Secret boxe-ingress-serving-ca if it does not
-# exist (never touching an existing one), its root name-constrained to the
-# ingress domain, and publishes its roots as
-# ClusterTrustBundle boxe.dev:ingress-serving:primary, signer
-# boxe.dev/ingress-serving, for Callers to trust. Only the certs container
-# mounts the Secret; the running gateway's service account has no Secret or
-# ClusterTrustBundle permission at all. The same Job creates Secret
-# boxe-ingress-session-key (P4.5), mounted only by the extproc container.
+# The serving CA: cert-manager issues its root, name-constrained to the
+# ingress domain (boxe-ca.yaml), and the boxe-ca-rotate CronJob keeps the CA
+# pool Secret boxe-ingress-serving-ca and ClusterTrustBundle
+# boxe.dev:ingress-serving:primary, signer boxe.dev/ingress-serving, for
+# Callers to trust. Only the certs container mounts the Secret; the running
+# gateway's service account has no Secret or ClusterTrustBundle permission at
+# all. Job boxe-ingress-init runs `boxe-ingress-extproc init`, which creates
+# Secret boxe-ingress-session-key, mounted only by the extproc container.
 #
 # Timeouts (D27, docs/dev/contracts/ingress-delivery.md "Stream ends"): the
 # Caller-facing stream idle timeout and the delivery leg's tcp_proxy idle
@@ -88,31 +87,6 @@ metadata: {name: boxe-ingress}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-ingress}
 subjects: [{kind: ServiceAccount, name: boxe-ingress, namespace: boxe-system}]
 ---
-# The init step publishes the serving trust bundle: attest on its signer name
-# (only this account holds it), create (cannot be limited by name) and
-# get/update of its own bundle.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata: {name: boxe-ingress-init}
-rules:
-- apiGroups: [certificates.k8s.io]
-  resources: [signers]
-  resourceNames: [boxe.dev/ingress-serving]
-  verbs: [attest]
-- apiGroups: [certificates.k8s.io]
-  resources: [clustertrustbundles]
-  verbs: [create]
-- apiGroups: [certificates.k8s.io]
-  resources: [clustertrustbundles]
-  resourceNames: ["boxe.dev:ingress-serving:primary"]
-  verbs: [get, update]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata: {name: boxe-ingress-init}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-ingress-init}
-subjects: [{kind: ServiceAccount, name: boxe-ingress-init, namespace: boxe-system}]
----
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: boxe-ingress-init, namespace: boxe-system}
@@ -122,7 +96,7 @@ rules:
   verbs: [create]
 - apiGroups: [""]
   resources: [secrets]
-  resourceNames: [boxe-ingress-serving-ca, boxe-ingress-session-key]
+  resourceNames: [boxe-ingress-session-key]
   verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -148,16 +122,9 @@ template:
     - name: init
       image: {{ include "boxe.image" (list . "boxe-ingress-extproc") }}
       imagePullPolicy: {{ .Values.image.pullPolicy }}
-      # The install settings (deploy/charts/boxe/templates/settings.yaml, P5.6).
-      env:
-      - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
-      # The root is name-constrained to the ingress domain (D60); an
-      # existing pool whose active CA is not is refused, never rewritten:
-      # rotate it (docs/dev/contracts/ingress-gateway.md).
-      # It also creates the People session key (P4.5), 32 random bytes,
-      # if absent; never overwritten (rotating it logs every Person out).
-      args: [init, --namespace=boxe-system, --ca-secret=boxe-ingress-serving-ca, --ingress-domain=$(BOXE_INGRESS_DOMAIN),
-             --session-key-secret=boxe-ingress-session-key]
+      # The People session key, 32 random bytes, if absent; never
+      # overwritten (rotating it logs every Person out).
+      args: [init, --namespace=boxe-system, --session-key-secret=boxe-ingress-session-key]
       resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
 {{- end }}
