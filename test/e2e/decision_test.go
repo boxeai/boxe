@@ -17,8 +17,9 @@
 //   - a connection that ends while boxe-extproc is down still gets its one
 //     connection event, from Envoy's connection log, once it is back.
 //
-// The last step kills boxe-extproc twice in one gateway replica (as the
-// P1.9 suite does). Needs the full stack deployed and internet access.
+// TestDecisionLog is isolated. TestDecisionLogFlood (the flood and the
+// processor down) runs alone: it kills boxe-extproc twice in one gateway
+// replica, and its suppressed count is held against a node-wide metric. Needs the full stack deployed and internet access.
 // BOXE_E2E_KEEP=1 keeps the namespace.
 //
 //	go test -tags e2e ./test/e2e/ -run DecisionLog -count=1 -v
@@ -224,8 +225,10 @@ func dlKillExtproc(t *testing.T, pod string) {
 	}
 }
 
-// Disruptive, runs alone: kills boxe-extproc and counts gateway-wide metrics.
-func TestDecisionLog(t *testing.T) {
+// dlSetup makes the namespace and the Sandbox, waits for a first tunnel
+// through the gateway and returns the Sandbox pod's UID.
+func dlSetup(t *testing.T) string {
+	t.Helper()
 	for _, d := range []string{"deploy/boxe-egress", "ds/boxe-node"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=120s")
 	}
@@ -254,6 +257,15 @@ kubectl --context %[1]s apply -f test/e2e/testdata/decision.yaml >/dev/null`, dl
 		return err == nil && strings.Contains(out, `"ok": true`), out
 	})
 	// The warm-up's own events are before since.
+	return podUID
+}
+
+// Isolated: its own namespace and Sandbox; its metric checks are deltas
+// that other Sandboxes' decisions cannot break. The flood's exact count
+// and the processor kills are TestDecisionLogFlood.
+func TestDecisionLog(t *testing.T) {
+	parallelSuite(t, guestMiB(1, 512), dlNS)
+	podUID := dlSetup(t)
 	time.Sleep(3 * time.Second)
 	since := time.Now().Add(-time.Second)
 	m0 := dlMetrics(t)
@@ -490,7 +502,12 @@ kubectl --context %[1]s apply -f test/e2e/testdata/decision.yaml >/dev/null`, dl
 			t.Errorf("gateway suppressed %v events of a quiet Guest", d)
 		}
 	})
+}
 
+// Disruptive, runs alone: kills boxe-extproc, and checks the flood's
+// suppressed count against a node-wide metric.
+func TestDecisionLogFlood(t *testing.T) {
+	podUID := dlSetup(t)
 	t.Run("flood is counted, never dropped silently", func(t *testing.T) {
 		const name = "dl-flood.example.net"
 		suppressedSeries := `boxe_decision_events_suppressed_total{component="dns-relay",decision="deny",reason="name_not_covered",stage="dns"}`
@@ -550,7 +567,7 @@ kubectl --context %[1]s apply -f test/e2e/testdata/decision.yaml >/dev/null`, dl
 		var req map[string]any
 		dlEventually(t, 60*time.Second, "the held connection's request event", func() (bool, string) {
 			for _, ev := range dlLines(t, "boxe.decision", heldSince) {
-				if ours(ev) && dlStr(ev, "request.path") == "/dl/held" {
+				if dlStr(ev, "sandbox.pod_uid") == podUID && dlStr(ev, "request.path") == "/dl/held" {
 					req = ev
 					return true, ""
 				}
