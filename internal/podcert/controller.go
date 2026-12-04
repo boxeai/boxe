@@ -34,10 +34,6 @@ type Controller struct {
 	informer cache.SharedIndexInformer
 	lister   certslisters.PodCertificateRequestLister
 	queue    workqueue.TypedRateLimitingInterface[string]
-
-	// BundleResync is how often the ClusterTrustBundle is reconciled even
-	// without a pool change.
-	BundleResync time.Duration
 }
 
 // NewController builds a controller. The informer lists and watches only
@@ -49,13 +45,12 @@ func NewController(cs kubernetes.Interface, issuer *Issuer, pools PoolSource) *C
 		}))
 	pcrs := f.Certificates().V1().PodCertificateRequests()
 	c := &Controller{
-		cs:           cs,
-		issuer:       issuer,
-		pools:        pools,
-		informer:     pcrs.Informer(),
-		lister:       pcrs.Lister(),
-		queue:        workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]()),
-		BundleResync: 5 * time.Minute,
+		cs:       cs,
+		issuer:   issuer,
+		pools:    pools,
+		informer: pcrs.Informer(),
+		lister:   pcrs.Lister(),
+		queue:    workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]()),
 	}
 	enqueue := func(obj any) {
 		if key, err := cache.MetaNamespaceKeyFunc(obj); err == nil {
@@ -74,7 +69,6 @@ func NewController(cs kubernetes.Interface, issuer *Issuer, pools PoolSource) *C
 func (c *Controller) Run(ctx context.Context, workers int) {
 	defer c.queue.ShutDown()
 	go c.informer.Run(ctx.Done())
-	go c.runBundle(ctx)
 	if !cache.WaitForCacheSync(ctx.Done(), c.informer.HasSynced) {
 		return
 	}
@@ -166,31 +160,4 @@ func (c *Controller) checkPod(ctx context.Context, pcr *certsv1.PodCertificateRe
 		return err
 	}
 	return CheckPod(pcr, pod, node)
-}
-
-// runBundle keeps the ClusterTrustBundle equal to the pool's roots: on every
-// pool change and every BundleResync.
-func (c *Controller) runBundle(ctx context.Context) {
-	t := time.NewTicker(c.BundleResync)
-	defer t.Stop()
-	for {
-		if pool := c.pools.Current(); pool != nil {
-			if err := EnsureTrustBundle(ctx, c.cs, pool); err != nil {
-				slog.Error("reconciling ClusterTrustBundle", "name", TrustBundleName, "err", err)
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-c.pools.Changed():
-		case <-t.C:
-		}
-	}
-}
-
-// EnsureTrustBundle creates or updates the signer's ClusterTrustBundle to
-// hold every root in pool.
-func EnsureTrustBundle(ctx context.Context, cs kubernetes.Interface, pool *localca.Pool) error {
-	return localca.EnsureClusterTrustBundle(ctx, cs, TrustBundleName, SignerName,
-		map[string]string{"app.kubernetes.io/part-of": "boxe", "boxe.dev/trust-bundle": "component-identity"}, pool)
 }

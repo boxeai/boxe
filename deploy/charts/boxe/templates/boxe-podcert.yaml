@@ -1,13 +1,11 @@
 # boxe-podcert: the PodCertificate signer for component identity
 # (signer boxe.dev/component-identity). See cmd/boxe-podcert.
 #
-# Install order is handled by the objects themselves:
-# - Job boxe-podcert-init runs `boxe-podcert init`, which creates the CA pool
-#   Secret boxe-podcert-ca if it does not exist and never touches an existing
-#   one. It has its own service account: the signer cannot create Secrets.
-# - Deployment boxe-podcert waits until that Secret holds a valid pool, then
-#   signs and publishes ClusterTrustBundle boxe.dev:component-identity:primary.
-#   It watches the Secret, so a rotated pool is used without a restart.
+# cert-manager issues the CA root (boxe-ca.yaml) and the boxe-ca-rotate
+# CronJob keeps the CA pool Secret boxe-podcert-ca and ClusterTrustBundle
+# boxe.dev:component-identity:primary. Deployment boxe-podcert signs nothing
+# until that Secret holds a valid pool, and watches it, so a rotated pool is
+# used without a restart.
 #
 # Pods get a component certificate with a projected volume:
 #   - podCertificate: {signerName: boxe.dev/component-identity, keyType: ECDSAP256,
@@ -23,10 +21,6 @@ apiVersion: v1
 kind: ServiceAccount
 metadata: {name: boxe-podcert, namespace: boxe-system}
 ---
-apiVersion: v1
-kind: ServiceAccount
-metadata: {name: boxe-podcert-init, namespace: boxe-system}
----
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: boxe-podcert}
@@ -40,10 +34,7 @@ rules:
 - apiGroups: [certificates.k8s.io]
   resources: [signers]
   resourceNames: [boxe.dev/component-identity]
-  verbs: [sign, attest]
-- apiGroups: [certificates.k8s.io]
-  resources: [clustertrustbundles]
-  verbs: [get, create, update]
+  verbs: [sign]
 # The requesting pod and its node are re-read before signing: Sandbox pods are
 # refused, and the pod, node and service account must match the request.
 - apiGroups: [""]
@@ -71,56 +62,6 @@ kind: RoleBinding
 metadata: {name: boxe-podcert, namespace: boxe-system}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-podcert}
 subjects: [{kind: ServiceAccount, name: boxe-podcert, namespace: boxe-system}]
----
-# The init step may create Secrets (create cannot be limited by name) and read
-# its own.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata: {name: boxe-podcert-init, namespace: boxe-system}
-rules:
-- apiGroups: [""]
-  resources: [secrets]
-  verbs: [create]
-- apiGroups: [""]
-  resources: [secrets]
-  resourceNames: [boxe-podcert-ca]
-  verbs: [get]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata: {name: boxe-podcert-init, namespace: boxe-system}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-podcert-init}
-subjects: [{kind: ServiceAccount, name: boxe-podcert-init, namespace: boxe-system}]
----
-{{- define "boxe.job.boxe-podcert-init" -}}
-backoffLimit: 10
-# Removed after it finishes. The next install or upgrade runs
-# it again, harmlessly: it never overwrites what it created. The name ends
-# in a hash of this spec, because a Job's template cannot change in place.
-ttlSecondsAfterFinished: 300
-template:
-  metadata: {labels: {app.kubernetes.io/name: boxe-podcert-init}}
-  spec:
-    serviceAccountName: boxe-podcert-init
-    restartPolicy: OnFailure
-    {{- include "boxe.platformPlacement" . | nindent 4 }}
-    securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
-    containers:
-    - name: init
-      image: {{ include "boxe.image" (list . "boxe-podcert") }}
-      imagePullPolicy: {{ .Values.image.pullPolicy }}
-      args: [init, --namespace=boxe-system, --ca-secret=boxe-podcert-ca]
-      resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
-      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
-{{- end }}
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: boxe-podcert-init-{{ include "boxe.job.boxe-podcert-init" . | sha256sum | trunc 8 }}
-  namespace: boxe-system
-  labels: {app.kubernetes.io/name: boxe-podcert-init}
-spec:
-  {{- include "boxe.job.boxe-podcert-init" . | nindent 2 }}
 ---
 apiVersion: apps/v1
 kind: Deployment

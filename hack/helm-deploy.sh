@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Install this tree's chart on the VM's kind cluster, as make deploy and
-# make gate do: Helm release boxe in boxe-system, from deploy/charts/boxe with
+# make gate do: cert-manager first (hack/cert-manager-up.sh), then Helm
+# release boxe in boxe-system, from deploy/charts/boxe with
 # deploy/kind/boxe-values.yaml.
 #
 # Helm installs a chart's crds/ on the first install only and never upgrades
@@ -10,7 +11,10 @@
 # It owns the test cluster, so it does what an install elsewhere must not:
 #   - server-side apply with --force-conflicts and --take-ownership, so a
 #     cluster another branch installed (or kubectl applied) becomes this
-#     tree's release; the CRDs are forced to this tree's version too;
+#     tree's release; the CRDs are forced to this tree's version too; fields
+#     an earlier `kubectl apply` set are handed to Helm's field manager
+#     first (hack/csa-upgrade), so the upgrade removes those the chart no
+#     longer has;
 #   - when the cluster's boxe-install ConfigMap differs from this tree's
 #     settings, it deletes the ConfigMap (the chart refuses to change an
 #     immutable one) and the upgrade recreates it. A kubelet keeps its cached
@@ -32,6 +36,10 @@ VALUES="$ROOT/deploy/kind/boxe-values.yaml"
 
 "$HELM" version --short | grep -q '^v4\.' || { echo "helm 4 is required: $("$HELM" version --short)" >&2; exit 1; }
 
+# The chart's Certificates and Issuer need cert-manager running (its webhook
+# validates them).
+CTX="$CTX" "$ROOT/hack/cert-manager-up.sh"
+
 # A branch may have installed the CRDs as a release of their own (boxe-crds):
 # forget that release, keeping the CRDs.
 kubectl --context "$CTX" -n "$NS" delete secret -l owner=helm,name=boxe-crds --ignore-not-found >/dev/null
@@ -51,6 +59,12 @@ if have="$(kubectl --context "$CTX" -n "$NS" get configmap boxe-install -o jsonp
     replaced=1
   fi
 fi
+
+# Fields an earlier `kubectl apply` set belong to its client-side manager,
+# and server-side apply never removes another manager's fields: hand them to
+# Helm's manager first, so a field the chart has dropped is removed.
+"$HELM" template boxe "$CHART" --namespace "$NS" -f "$VALUES" "$@" |
+  (cd "$ROOT" && go run ./hack/csa-upgrade --context "$CTX" --manager helm)
 
 "$HELM" --kube-context "$CTX" upgrade --install boxe "$CHART" \
   --namespace "$NS" --create-namespace -f "$VALUES" \

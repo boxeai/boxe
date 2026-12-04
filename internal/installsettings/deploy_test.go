@@ -168,12 +168,11 @@ var required = map[string][]string{
 	"boxe/boxe-identity:dev run":          {"trust-domain", "sandbox-runtime-classes"},
 	"boxe/boxe-podcert:dev run":           {"trust-domain"},
 	"boxe/boxe-node:dev ":                 {"trust-domain", "ingress-domain", "ingress-audience", "sandbox-runtime-classes"},
-	"boxe/boxe-ingress-extproc:dev init":  {"ingress-domain"},
+	"boxe/boxe-ingress-extproc:dev init":  nil,
 	"boxe/boxe-ingress-extproc:dev run":   {"trust-domain", "ingress-domain", "token-audience"},
 	"boxe/boxe-ingress-extproc:dev certs": {"trust-domain", "ingress-domain"},
 	"boxe/boxe-identity:dev init":         nil,
-	"boxe/boxe-podcert:dev init":          nil,
-	"boxe/boxe-certminter:dev init":       nil,
+	"boxe/boxe-ca:dev rotate":             nil,
 }
 
 // TestInstallSettingsSourced (P5.6): every boxe component that takes the

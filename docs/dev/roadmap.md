@@ -12,8 +12,10 @@ Everything on this page is open; nothing here is built. When you finish an item,
 
 ### Rotation and operations
 
-- **Overlapping rotation** for the Sandbox CA, the token issuer's serving CA, the component CA, the egress interception CA, the ingress serving CA and the people-session key. Only Sandbox Token signing keys rotate today; rotating the session key logs every Person out.
-- **Ingress serving certificates for production.** Per-namespace wildcard certificates, and an automated pool rotation of the ingress serving CA; today the CA is replaced by hand (delete its Secret, re-run the init Job, restart).
+- **Overlapping rotation of the people-session key.** Rotating it logs every Person out.
+- **Guests that outlive an interception root.** A Guest copies its trust bundle at start, so a Sandbox running longer than the interception CA's 7-day age-in fails inspected TLS once a new root signs; it is only warned (`TrustBundleStale`). A live bundle in the Guest would remove the limit.
+- **CA rotation e2e for every CA.** The rotation proof from inside a Guest covers the Sandbox CA; the component, token issuer, ingress serving and interception CAs are covered by unit tests and the shared mechanism, not each by its own e2e case.
+- **Ingress serving certificates for production.** Per-namespace wildcard certificates.
 - **Private Enterprise Number arc.** The certificate extensions use an OID under a GUID arc; replace it with an IANA PEN arc before v1.
 - **More alert rules.** Only the ingress minting and `boxe-node` freshness alerts ship; the skew guard, token readiness, rejected policies, provider failures and log lag have no shipped rule.
 - **`boxectl test` and `lint --ingress-domain`, and offline tests for IngressPolicy.**

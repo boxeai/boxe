@@ -1,16 +1,12 @@
 // Command boxe-certminter holds the Egress Gateway's MITM CA and mints the
 // leaf certificates Envoy presents to the Guest on inspected connections: one
 // per server name, 15 minutes, served over delta SDS (internal/certminter).
+// cert-manager issues the MITM CA root and boxe-ca rotate keeps the pool
+// Secret and its ClusterTrustBundle boxe.dev:egress-mitm:primary (signer
+// boxe.dev/egress-mitm), which the Guests' trust bundle is made from.
 //
 // Subcommands:
 //
-//	boxe-certminter init   create the MITM CA pool Secret if it does not
-//	                       exist (never touching an existing one), and
-//	                       publish its roots as ClusterTrustBundle
-//	                       boxe.dev:egress-mitm:primary, signer
-//	                       boxe.dev/egress-mitm, for the Guests' trust
-//	                       bundle (P1.10). Run as a Job at install and after a
-//	                       hand rotation of the pool.
 //	boxe-certminter run    serve delta SDS to the Envoy in the same pod, mTLS
 //	                       with the component certificate, the peer required
 //	                       to be boxe-egress. The pool is read from the Secret
@@ -35,21 +31,11 @@ import (
 	secretv3 "github.com/envoyproxy/go-control-plane/envoy/service/secret/v3"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/samueltorres/boxe/internal/certminter"
-	"github.com/samueltorres/boxe/internal/localca"
 	"github.com/samueltorres/boxe/internal/spiffeid"
 	"github.com/samueltorres/boxe/internal/tlsconfig"
 	"github.com/samueltorres/boxe/internal/version"
-)
-
-// The MITM CA's trust bundle: signer name and ClusterTrustBundle name.
-const (
-	SignerName      = "boxe.dev/egress-mitm"
-	TrustBundleName = "boxe.dev:egress-mitm:primary"
 )
 
 func main() {
@@ -62,8 +48,6 @@ func main() {
 	defer stop()
 	var err error
 	switch os.Args[1] {
-	case "init":
-		err = runInit(ctx, os.Args[2:], log)
 	case "run":
 		err = runServer(ctx, os.Args[2:], log)
 	case "version":
@@ -78,45 +62,8 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: boxe-certminter init|run|version [flags]")
+	fmt.Fprintln(os.Stderr, "usage: boxe-certminter run|version [flags]")
 	os.Exit(2)
-}
-
-func runInit(ctx context.Context, args []string, log *slog.Logger) error {
-	fs := flag.NewFlagSet("init", flag.ExitOnError)
-	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file; empty means in-cluster")
-	ns := fs.String("namespace", "boxe-system", "namespace of the MITM CA pool Secret")
-	secret := fs.String("ca-secret", "boxe-egress-mitm-ca", "name of the MITM CA pool Secret")
-	validity := fs.Duration("ca-validity", 5*365*24*time.Hour, "validity of a newly generated root")
-	_ = fs.Parse(args)
-	var cfg *rest.Config
-	var err error
-	if *kubeconfig == "" {
-		cfg, err = rest.InClusterConfig()
-	} else {
-		cfg, err = clientcmd.BuildConfigFromFlags("", *kubeconfig)
-	}
-	if err != nil {
-		return err
-	}
-	cs, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		return err
-	}
-	caID := "egress-mitm-" + time.Now().UTC().Format("20060102")
-	pool, created, err := localca.EnsureSecret(ctx, cs, *ns, *secret, caID, *validity)
-	if err != nil {
-		return err
-	}
-	active, _ := pool.Active()
-	log.Info("MITM CA pool Secret ready", "secret", *ns+"/"+*secret, "created", created, "active", active.ID,
-		"rootNotAfter", active.RootCertificate.NotAfter.UTC().Format(time.RFC3339), "cas", len(pool.CAs))
-	if err := localca.EnsureClusterTrustBundle(ctx, cs, TrustBundleName, SignerName,
-		map[string]string{"app.kubernetes.io/part-of": "boxe", "boxe.dev/trust-bundle": "egress-mitm"}, pool); err != nil {
-		return err
-	}
-	log.Info("MITM trust bundle published", "clusterTrustBundle", TrustBundleName, "signer", SignerName)
-	return nil
 }
 
 func runServer(ctx context.Context, args []string, log *slog.Logger) error {

@@ -6,7 +6,7 @@ description: Install boxe on a Kubernetes cluster that runs Kata Containers and 
 
 # Install
 
-boxe installs with Helm, from the chart `deploy/charts/boxe` in the repository, as one release in namespace `boxe-system`. This page is for a cluster that already runs Kata Containers and agent-sandbox; for a local kind cluster with both, `make cluster-up` and `make deploy` do everything (see the [quickstart](quickstart.md)).
+boxe installs with Helm, from the chart `deploy/charts/boxe` in the repository, as one release in namespace `boxe-system`. This page is for a cluster that already runs Kata Containers, agent-sandbox and cert-manager; for a local kind cluster with all three, `make cluster-up` and `make deploy` do everything (see the [quickstart](quickstart.md)).
 
 There are no release images or published chart yet. Build the images from the repository, push them to your registry, and install the chart from a checkout with your values ([below](#images-and-placement)).
 
@@ -20,6 +20,7 @@ There are no release images or published chart yet. Build the images from the re
 | A Kata RuntimeClass | Every Sandbox is a Kata microVM. Locally it is `kata-qemu` |
 | containerd with `privileged_without_host_devices = true` on the Kata runtime handler, if any class uses the `Privileged` level | Without it a privileged container gets the node's devices. `boxe-node` checks it and registers no privileged Sandbox where it is not set. kata-deploy sets it |
 | agent-sandbox core and extensions | The backend of every Sandbox: boxe writes a SandboxTemplate, an empty SandboxWarmPool and a SandboxClaim per Sandbox |
+| cert-manager 1.17 or later, with its webhook | It issues and renews boxe's five CA roots. The ingress serving root uses `nameConstraints`, on by default from 1.17. The kind cluster runs the pinned release in `deploy/cert-manager/` |
 | Dedicated sandbox nodes, labelled `boxe.dev/sandbox-node=true` and joining with the taints `boxe.dev/sandbox-node=true:NoSchedule` and `boxe.dev/not-enforcing:NoSchedule` | `boxe-node` runs only there and removes `not-enforcing` once its rules are in place, so no Sandbox lands on a node before the node can confine it |
 | Other nodes for the gateways and controllers | Platform components never run on sandbox nodes |
 | A CNI that gives each pod a veth whose host end is in the node's root network namespace | Enforcement sits on that host end. kind's default CNI qualifies |
@@ -28,7 +29,7 @@ System pods that must run on sandbox nodes need a namespace `boxe-node` exempts,
 
 ## Choose the install settings
 
-The install's settings are the `settings` values of the `boxe` chart, published as one immutable ConfigMap, `boxe-system/boxe-install`. Every component reads it, and a missing key keeps the components from starting. Decide these before you install: the chart refuses an upgrade that changes one, and changing one means recreating the ConfigMap and restarting every component, and for the trust domain or ingress domain new CAs as well:
+The install's settings are the `settings` values of the `boxe` chart, published as one immutable ConfigMap, `boxe-system/boxe-install`. Every component reads it, and a missing key keeps the components from starting. Decide these before you install: the chart refuses an upgrade that changes one, and changing one means recreating the ConfigMap and restarting every component, and for the trust domain or ingress domain new CAs as well ([rotation](guides/operations.md#rotation)):
 
 | Value | Default | Decide |
 |---|---|---|
@@ -54,7 +55,9 @@ helm upgrade --install boxe deploy/charts/boxe \
 The chart holds:
 
 - **The CRDs**, in its `crds/` directory: `Sandbox`, `SandboxClass`, `SandboxPool`, `EgressPolicy` and `IngressPolicy`, all in `boxe.samueltorres.github.io`. Helm installs them first and waits until they are established, so the rest of the chart can create policies.
-- **Everything else**: the settings ConfigMap `boxe-install`, the two schema sentinels (`boxe-system/boxe-schema-sentinel`, an `EgressPolicy` and an `IngressPolicy`), the CRD revision guard, `boxe-podcert`, `boxe-identity`, `boxe-controller`, the two Credential Providers, `boxe-egress`, `boxe-ingress`, `boxe-node`, the admission policies, and four init Jobs. Each init Job creates its CA or key Secret once and never overwrites an existing one; it is named by a hash of its spec, so an upgrade that changes it runs it again, harmlessly.
+- **Everything else**: the settings ConfigMap `boxe-install`, the two schema sentinels (`boxe-system/boxe-schema-sentinel`, an `EgressPolicy` and an `IngressPolicy`), the CRD revision guard, `boxe-podcert`, `boxe-identity`, `boxe-controller`, the two Credential Providers, `boxe-egress`, `boxe-ingress`, `boxe-node`, the admission policies, two init Jobs, and the CAs:
+  - **The CAs.** A cert-manager self-signed `Issuer` (`boxe-selfsigned`) and one `Certificate` per CA root, and the CronJob `boxe-ca-rotate`, which every minute turns each root cert-manager issues into the CA pool the signers read and publishes its ClusterTrustBundle. The components start signing once their pool exists, within a minute or two of install. See [rotation](guides/operations.md#rotation) for the `ca` values.
+  - **The init Jobs.** `boxe-identity-init` creates the Sandbox Token signing keys and `boxe-ingress-init` the People session key, each once, never overwriting an existing one. Each is named by a hash of its spec, so an upgrade that changes it runs it again, harmlessly.
 
 The chart installs into `boxe-system` only, and refuses any other namespace: SPIFFE IDs, Secret names and the admission policies name it. Its values are checked against a schema, so a misspelt key fails the install. Helm applies ConfigMaps before the workloads that read them. Until the `EgressPolicy` sentinel is listed intact, `boxe-egress` denies all egress; until the `IngressPolicy` sentinel is, `boxe-ingress` refuses all ingress. Never delete the sentinels.
 
@@ -179,7 +182,7 @@ The chart refuses an upgrade whose `settings` differ from the cluster's `boxe-in
 ```shell
 helm -n boxe-system uninstall boxe
 kubectl delete -f deploy/charts/boxe/crds/   # Helm leaves the CRDs; this deletes every Sandbox, SandboxClass, SandboxPool and policy
-kubectl delete namespace boxe-system         # the CA and key Secrets the init Jobs created
+kubectl delete namespace boxe-system         # the CA pools, cert-manager's CA Secrets and the key Secrets
 ```
 
 Then, as root on each sandbox node, remove boxe's nftables rules:

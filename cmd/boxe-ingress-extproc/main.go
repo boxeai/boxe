@@ -4,12 +4,11 @@
 //
 // Subcommands:
 //
-//	init    create the ingress serving CA pool Secret if it does not exist
-//	        (never touching an existing one), its root name-constrained to
-//	        the ingress domain, refuse an existing pool whose active CA is
-//	        not (unless --allow-unconstrained-ca), and publish its roots as
-//	        ClusterTrustBundle boxe.dev:ingress-serving:primary, signer
-//	        boxe.dev/ingress-serving, for Callers to trust. Run as a Job.
+//	init    create the People session key Secret if it does not exist
+//	        (never touching an existing one). Run as a Job. The serving CA
+//	        root is issued by cert-manager, name-constrained to the ingress
+//	        domain, and boxe-ca rotate keeps its pool Secret and
+//	        ClusterTrustBundle boxe.dev:ingress-serving:primary.
 //	run     the ext_proc: authenticates each Caller request (Service by
 //	        component certificate, Sandbox by Sandbox Token), resolves the
 //	        target Sandbox from the hostname, decides with
@@ -67,12 +66,6 @@ import (
 	"github.com/samueltorres/boxe/internal/version"
 )
 
-// The serving CA's trust bundle: signer name and ClusterTrustBundle name.
-const (
-	SignerName      = "boxe.dev/ingress-serving"
-	TrustBundleName = "boxe.dev:ingress-serving:primary"
-)
-
 func main() {
 	level := slog.LevelInfo
 	if os.Getenv("BOXE_LOG_DEBUG") != "" {
@@ -126,16 +119,9 @@ func podNamespace() string {
 func runInit(ctx context.Context, args []string, log *slog.Logger) error {
 	fs := flag.NewFlagSet("init", flag.ExitOnError)
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file; empty means in-cluster")
-	ns := fs.String("namespace", "boxe-system", "namespace of the serving CA pool Secret")
-	secret := fs.String("ca-secret", "boxe-ingress-serving-ca", "name of the serving CA pool Secret")
-	validity := fs.Duration("ca-validity", 5*365*24*time.Hour, "validity of a newly generated root")
-	domain := fs.String("ingress-domain", ingress.DefaultDomain, "the ingress domain: a new root is name-constrained to it")
-	allowUnconstrained := fs.Bool("allow-unconstrained-ca", false, "accept an existing pool whose active CA is not name-constrained to the ingress domain (D60; rotate it instead)")
-	sessionKey := fs.String("session-key-secret", "", "also create this Secret with a random People session key if it does not exist (never touching an existing one; empty: none)")
+	ns := fs.String("namespace", "boxe-system", "namespace of the session key Secret")
+	sessionKey := fs.String("session-key-secret", "boxe-ingress-session-key", "create this Secret with a random People session key if it does not exist (never touching an existing one)")
 	_ = fs.Parse(args)
-	if err := ingress.ValidateDomain(*domain); err != nil {
-		return err
-	}
 	cfg, err := restConfig(*kubeconfig)
 	if err != nil {
 		return err
@@ -144,43 +130,11 @@ func runInit(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	caID := "ingress-serving-" + time.Now().UTC().Format("20060102")
-	pool, created, err := localca.EnsureSecretWith(ctx, cs, *ns, *secret, func() (*localca.CA, error) {
-		return localca.GenerateConstrainedCA(caID, localca.KeyTypeECDSAP256, *validity, *domain)
-	})
+	created, err := ensureSessionKey(ctx, cs, *ns, *sessionKey)
 	if err != nil {
 		return err
 	}
-	active, _ := pool.Active()
-	// DECISION(P4.4b): an existing Secret is never overwritten, so a pool
-	// made before the serving CA was name-constrained (D60) is refused
-	// here, and by the certs container, until it is rotated (delete the
-	// Secret and run this Job again, then restart boxe-ingress;
-	// docs/dev/contracts/ingress-gateway.md) or --allow-unconstrained-ca says
-	// otherwise.
-	if !active.NameConstrainedTo(*domain) {
-		if !*allowUnconstrained {
-			return fmt.Errorf("existing serving CA %q in Secret %s/%s is not name-constrained to %q: rotate it (delete the Secret, run init again, restart boxe-ingress) or pass --allow-unconstrained-ca",
-				active.ID, *ns, *secret, *domain)
-		}
-		log.Warn("the serving CA is not name-constrained to the ingress domain; allowed by --allow-unconstrained-ca",
-			"secret", *ns+"/"+*secret, "active", active.ID, "ingress_domain", *domain)
-	}
-	log.Info("ingress serving CA pool Secret ready", "secret", *ns+"/"+*secret, "created", created, "active", active.ID,
-		"name_constrained_to", *domain, "constrained", active.NameConstrainedTo(*domain),
-		"rootNotAfter", active.RootCertificate.NotAfter.UTC().Format(time.RFC3339), "cas", len(pool.CAs))
-	if err := localca.EnsureClusterTrustBundle(ctx, cs, TrustBundleName, SignerName,
-		map[string]string{"app.kubernetes.io/part-of": "boxe", "boxe.dev/trust-bundle": "ingress-serving"}, pool); err != nil {
-		return err
-	}
-	log.Info("ingress serving trust bundle published", "clusterTrustBundle", TrustBundleName, "signer", SignerName)
-	if *sessionKey != "" {
-		created, err := ensureSessionKey(ctx, cs, *ns, *sessionKey)
-		if err != nil {
-			return err
-		}
-		log.Info("People session key Secret ready", "secret", *ns+"/"+*sessionKey, "created", created)
-	}
+	log.Info("People session key Secret ready", "secret", *ns+"/"+*sessionKey, "created", created)
 	return nil
 }
 

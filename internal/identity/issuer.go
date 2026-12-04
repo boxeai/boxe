@@ -1,7 +1,6 @@
 package identity
 
 import (
-	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -14,8 +13,6 @@ import (
 	"slices"
 	"sync"
 	"time"
-
-	"k8s.io/client-go/kubernetes"
 
 	"github.com/samueltorres/boxe/internal/localca"
 	"github.com/samueltorres/boxe/internal/sandboxtoken"
@@ -182,13 +179,4 @@ func issueServing(pool *localca.Pool, ca *localca.CA, dnsNames []string, now tim
 // or later for the widest set of OIDC fetchers.
 func IssuerTLSConfig(certs *ServingCertificates) *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate, NextProtos: []string{"h2", "http/1.1"}}
-}
-
-// RunIssuerTrustBundle keeps ClusterTrustBundle IssuerTrustBundleName
-// (signer IssuerSignerName) equal to the issuer serving CA pool's roots.
-func RunIssuerTrustBundle(ctx context.Context, cs kubernetes.Interface, pools WatchedPool, resync time.Duration) {
-	runBundle(ctx, pools, resync, IssuerTrustBundleName, func(pool *localca.Pool) error {
-		return localca.EnsureClusterTrustBundle(ctx, cs, IssuerTrustBundleName, IssuerSignerName,
-			map[string]string{"app.kubernetes.io/part-of": "boxe", "boxe.dev/trust-bundle": "token-issuer"}, pool)
-	})
 }

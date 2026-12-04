@@ -453,7 +453,7 @@ kubectl --context %[1]s -n %[5]s create configmap boxe-egress-upstream-ca --from
 	https, pass, plain, other := gwHost("gw-https"), gwHost("gw-pass"), gwHost("gw-plain"), gwHost("gw-other")
 	t.Run("Inspect", func(t *testing.T) {
 		p := gwProbeRun(t, "--cert=/work/a", "--inner=tls", "--sni="+https, mitmRoots, "--host="+https, "--path=/e2e/inspect")
-		if !p.TLSVerified || !strings.HasPrefix(p.TLSIssuer, "egress-mitm-") || len(p.TLSNames) != 1 || p.TLSNames[0] != https {
+		if !p.TLSVerified || !strings.Contains(p.TLSIssuer, "egress-mitm") || len(p.TLSNames) != 1 || p.TLSNames[0] != https {
 			t.Errorf("minted leaf: %+v", p)
 		}
 		if p.HTTPStatus != 200 || p.HTTPBody["origin"] != "origin" || p.HTTPBody["host"] != https || p.HTTPBody["tls"] != true {
