@@ -166,6 +166,7 @@ e2e:
 GATE_RUN ?=
 GATE_RESTART ?= ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws
 gate: registry-gc images sandbox-base-image
+	CTX=$(CTX) hack/e2e-clean.sh
 	hack/public-roots.sh
 	$(PRUNE_RBAC)
 	# The gate owns the cluster for its run (callers hold the cluster lock):
