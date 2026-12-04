@@ -255,9 +255,7 @@ func runExtProc(ctx context.Context, args []string, log *slog.Logger) error {
 
 	if *deliveryLog != "" {
 		dl := &ingress.DeliveryLog{Events: events, Log: log, Records: ingress.NewDeliveryLogRecords(reg)}
-		lag := prometheus.NewGauge(prometheus.GaugeOpts{Name: "boxe_ingress_delivery_log_lag_bytes",
-			Help: "Bytes of Envoy's delivery log not yet turned into decision events."})
-		reg.MustRegister(lag)
+		lag := ingress.NewDeliveryLogLag(reg)
 		f := &logfollow.Follower{Path: *deliveryLog, Line: dl.Line, Lag: func(n int64) { lag.Set(float64(n)) },
 			Skipped: func(int64) { dl.Records.WithLabelValues("malformed").Inc() },
 			Warn:    func(msg string, err error) { log.Warn(msg, "err", err) }}

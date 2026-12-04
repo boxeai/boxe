@@ -12,8 +12,13 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/samueltorres/boxe/internal/certminter"
+	"github.com/samueltorres/boxe/internal/decisionlog"
 	"github.com/samueltorres/boxe/internal/egress"
+	"github.com/samueltorres/boxe/internal/identity"
+	"github.com/samueltorres/boxe/internal/ingress"
+	"github.com/samueltorres/boxe/internal/ingressstatus"
 	"github.com/samueltorres/boxe/internal/nodeagent"
+	"github.com/samueltorres/boxe/internal/policystatus"
 )
 
 type rule struct {
@@ -54,7 +59,16 @@ func codeMetrics(t *testing.T) map[string]family {
 	reg := prometheus.NewRegistry()
 	certminter.NewMetrics(reg, certminter.IngressMetricsPrefix)
 	egress.NewIngressLimitMetrics(reg)
+	egress.NewCredentialMetrics(reg)
+	egress.NewConnLogMetrics(reg)
 	nodeagent.NewMetrics(reg)
+	policystatus.NewMetrics(reg)
+	ingressstatus.NewMetrics(reg)
+	ingress.NewDeliveryLogLag(reg)
+	decisionlog.NewMetrics(reg, "boxe-egress")
+	if _, err := identity.NewTokenHealth(nil, nil, reg, nil); err != nil {
+		t.Fatal(err)
+	}
 	mfs, err := reg.Gather()
 	if err != nil {
 		t.Fatal(err)
@@ -113,8 +127,10 @@ func TestRulesNameOnlyMetricsAndLabelsInTheCode(t *testing.T) {
 			})
 		}
 	}
-	// The minting limits and boxe-node freshness each have an alert.
-	for _, want := range []string{"BoxeIngressNewNamesRateLimited", "BoxeIngressLeafCapReached", "BoxeIngressLiveLeavesNearCap", "BoxeNodeAPIStale"} {
+	// Each condition the operations guide promises an alert for has one.
+	for _, want := range []string{"BoxeIngressNewNamesRateLimited", "BoxeIngressLeafCapReached", "BoxeIngressLiveLeavesNearCap", "BoxeNodeAPIStale",
+		"BoxeEgressPolicySchemaGuardDenying", "BoxeIngressPolicySentinelInvalid", "BoxePoliciesRejected", "BoxeIdentityTokenNotReady",
+		"BoxeCredentialProviderFailing", "BoxeDecisionLogLagging", "BoxeDecisionEventWriteErrors"} {
 		if !slices.Contains(alerts, want) {
 			t.Errorf("no alert %s", want)
 		}
