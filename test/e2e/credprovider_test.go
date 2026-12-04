@@ -2,10 +2,9 @@
 
 // P2.3 end-to-end: the k8s Credential Provider on the kind cluster.
 //
-// It needs boxe-podcert deployed. It builds and loads the provider image and
-// the test client (test/e2e/credprovider/fetch), applies
-// deploy/charts/boxe/templates/boxe-credprovider-k8s.yaml and test/e2e/credprovider/clients.yaml,
-// and checks, against the real API server and real component certificates:
+// It needs the stack deployed (make gate deploys this tree's provider). It
+// builds and loads the test client (test/e2e/credprovider/fetch), applies
+// test/e2e/credprovider/clients.yaml, and checks, against the real API server and real component certificates:
 //
 //   - a stand-in for the Egress Gateway (service account boxe-egress) is
 //     served a Secret key (by URI, FetchSecret) for a Sandbox whose
@@ -171,14 +170,13 @@ func cpProviderPods(t *testing.T) string {
 		"-o", `jsonpath={range .items[*]}{.metadata.name} {.metadata.uid} {.status.containerStatuses[0].restartCount}{"\n"}{end}`)
 }
 
-// Disruptive, runs alone: re-renders and restarts boxe-credprovider-k8s.
+// Disruptive, runs alone: revokes and re-grants a namespace, which restarts
+// boxe-credprovider-k8s, and asserts its pods did not otherwise change. It
+// tests the provider the cluster runs (make gate deploys this tree's).
 func TestCredentialProvider(t *testing.T) {
-	cpBuildImage(t, "cmd/boxe-credprovider-k8s", cpProvider)
 	cpBuildImage(t, "test/e2e/credprovider/fetch", "e2e-fetch")
 
 	cpKubectl(t, "-n", cpInstallNS, "rollout", "status", "deploy/boxe-podcert", "--timeout=60s")
-	cpKubectl(t, "apply", "-f", installManifest("boxe-credprovider-k8s.yaml"))
-	cpKubectl(t, "-n", cpInstallNS, "rollout", "restart", "deploy/"+cpProvider)
 	cpKubectl(t, "-n", cpInstallNS, "rollout", "status", "deploy/"+cpProvider, "--timeout=120s")
 
 	t.Cleanup(func() {
