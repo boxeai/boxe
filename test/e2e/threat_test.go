@@ -161,15 +161,18 @@ func tmDisableNFT(t *testing.T, nodes ...string) {
 	}
 }
 
-// Disruptive, runs alone: removes mitigations on the nodes.
+// Isolated; a red run (BOXE_TM_DISABLE) removes a mitigation on the nodes,
+// so it runs alone.
 func TestThreatMatrix(t *testing.T) {
-	e := &env{t: t, env: dockerEnv(t)}
 	disable := os.Getenv("BOXE_TM_DISABLE")
 	switch disable {
-	case "", "kata", "token", "nft":
+	case "":
+		parallelSuite(t, guestMiB(1, 256), tmNS)
+	case "kata", "token", "nft":
 	default:
 		t.Fatalf("BOXE_TM_DISABLE=%q: want kata, token or nft", disable)
 	}
+	e := &env{t: t, env: dockerEnv(t)}
 	if disable != "" {
 		t.Logf("RED RUN: mitigation %q removed; the subtests that depend on it must fail", disable)
 	}
