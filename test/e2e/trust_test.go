@@ -30,8 +30,11 @@ import (
 const (
 	tbNS     = "boxe-e2e-trust"
 	tbBundle = "/etc/boxe/trust/ca-bundle.pem"
-	// tbIssuer is how curl -v prints the MITM root's subject (boxe-certminter).
-	tbIssuer = "issuer: O=boxe; CN=egress-mitm-"
+	// tbIssuer and tbIssuerCA are how curl -v prints the MITM root's
+	// subject: O=boxe, and a CN naming egress-mitm (cert-manager's
+	// "boxe egress-mitm CA", or an older pool's "egress-mitm-<date>").
+	tbIssuer   = "issuer: O=boxe; CN="
+	tbIssuerCA = "egress-mitm"
 )
 
 // tbVars are the trust variables the sample template sets.
@@ -127,7 +130,7 @@ func TestTrustBundle(t *testing.T) {
 
 	t.Run("curl", func(t *testing.T) {
 		out := g.must(t, nil, "curl -sS -m 20 -v -o /dev/null -w 'status=%{http_code}\\n' https://example.com/ 2>&1")
-		tbContains(t, out, tbIssuer, "status=200")
+		tbContains(t, out, tbIssuer, tbIssuerCA, "status=200")
 	})
 
 	t.Run("curl-system-store", func(t *testing.T) {
@@ -171,7 +174,7 @@ func TestTrustBundle(t *testing.T) {
 
 	t.Run("docker-run", func(t *testing.T) {
 		out := g.must(t, nil, "docker run --rm boxe-trust-test curl -sS -m 20 -v -o /dev/null -w 'status=%{http_code}\\n' https://example.com/ 2>&1")
-		tbContains(t, out, tbIssuer, "status=200")
+		tbContains(t, out, tbIssuer, tbIssuerCA, "status=200")
 	})
 
 	// The successes above are interception, not a bypass: the same request
