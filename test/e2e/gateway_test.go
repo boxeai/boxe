@@ -455,7 +455,7 @@ func TestEgressGateway(t *testing.T) {
 
 	t.Run("Passthrough", func(t *testing.T) {
 		p := gwProbeRun(t, "--cert=/work/a", "--inner=tls", "--sni="+pass, originRoots, "--line")
-		if !p.TLSVerified || p.TLSIssuer != "boxe e2e origin CA" || p.Hello != "hello from origin sni="+pass || p.Echo != "echo: ping" {
+		if !p.TLSVerified || p.TLSIssuer != "boxe e2e upstream CA" || p.Hello != "hello from origin sni="+pass || p.Echo != "echo: ping" {
 			t.Errorf("passthrough: %+v", p)
 		}
 		gwExpectEvent(t, "passthrough allowed", map[string]any{"stage": "connection", "decision": "allow", "reason": "rule_matched",
@@ -486,11 +486,13 @@ func TestEgressGateway(t *testing.T) {
 		if p := gwProbeRun(t, "--cert=/work/a", "--authority="+gwBogus+":8443", "--inner=tls", "--sni="+https, mitmRoots); p.TLSError == "" {
 			t.Errorf("inspected host on a port its rule does not name: %+v", p)
 		}
-		gwExpectEvent(t, "wrong port", map[string]any{"stage": "connection", "reason": "not_covered", "destination.port": 8443, "destination.sni": https})
+		gwExpectEvent(t, "wrong port", map[string]any{"stage": "connection", "reason": "not_covered", "destination.port": 8443, "destination.sni": https,
+			"sandbox.pod_uid": a.PodUID})
 		if p := gwProbeRun(t, "--cert=/work/a", "--authority="+gwBogus+":22", "--inner=raw", "--raw=SSH-2.0-OpenSSH_9.9\r\n"); !p.Closed || p.RawReply != "" {
 			t.Errorf("neither TLS nor HTTP: %+v", p)
 		}
-		gwExpectEvent(t, "unknown protocol", map[string]any{"stage": "connection", "reason": "protocol_unsupported", "destination.port": 22})
+		gwExpectEvent(t, "unknown protocol", map[string]any{"stage": "connection", "reason": "protocol_unsupported", "destination.port": 22,
+			"sandbox.pod_uid": a.PodUID})
 	})
 
 	t.Run("inner Host against policy and server name", func(t *testing.T) {
