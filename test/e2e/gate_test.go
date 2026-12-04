@@ -289,8 +289,20 @@ func (e *env) gateCounters(node string) map[string]int {
 	return out
 }
 
-// Disruptive, runs alone: kills boxe-node and asserts no other component restarted.
-func TestGate(t *testing.T) {
+// gateSetup is what gateBegin made.
+type gateSetup struct {
+	e          *env
+	suiteStart time.Time
+	td         string
+	guest      func(claim, container string) gateGuest
+	a          gateGuest
+	gnode      string
+}
+
+// gateBegin checks the stack, makes the namespace, the policies, the origin
+// and gate-a, and registers the cleanup.
+func gateBegin(t *testing.T) gateSetup {
+	t.Helper()
 	e := &env{t: t, env: dockerEnv(t)}
 	suiteStart := time.Now().Add(-2 * time.Minute) // log reads tolerate clock skew
 
@@ -322,7 +334,7 @@ func TestGate(t *testing.T) {
 			_, _ = e.kubectl("delete", "ns", gateNS, "--wait=false")
 			_, _ = e.kubectl("-n", "kube-system", "delete", "pod", "boxe-e2e-gate-exempt", "--wait=false")
 			if gnode != "" {
-				_, _ = e.onNode(gnode, "rm -f "+gateNodeScan+" "+gateNodeSpike)
+				_, _ = e.onNode(gnode, "rm -f "+gateNodeSpike)
 			}
 		})
 	}
@@ -352,6 +364,15 @@ func TestGate(t *testing.T) {
 	// gate-b's pool would not all fit on one node with gate-a.
 	a := guest("gate-a", "main")
 	gnode = a.node
+	return gateSetup{e: e, suiteStart: suiteStart, td: td, guest: guest, a: a, gnode: gnode}
+}
+
+// Isolated: its own namespace and Sandboxes. Deleting boxe-node's pod
+// (listener gone) is TestGateListenerGone.
+func TestGate(t *testing.T) {
+	parallelSuite(t, guestMiB(1, 2048)+guestMiB(1, 512), gateNS)
+	r := gateBegin(t)
+	e, suiteStart, td, guest, a, gnode := r.e, r.suiteStart, r.td, r.guest, r.a, r.gnode
 	gateB, err := os.ReadFile(filepath.Join(td, "gate-b.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -372,6 +393,9 @@ func TestGate(t *testing.T) {
 	})
 	e.must([]byte(docs[cut:]), "kubectl", "--context", ctx, "apply", "-f", "-")
 	b := guest("gate-b", "main")
+	// Both claims hold their VMs: the warm pools' refills would only hold
+	// Kata memory the parallel suites need.
+	e.mustKubectl("-n", gateNS, "patch", "sandboxwarmpool", "sandbox-base", "gate-b", "--type=merge", "-p", `{"spec":{"replicas":0}}`)
 	e.waitPodReady(gateNS, "gate-origin", 3*time.Minute)
 	if a.node != gnode || b.node != gnode {
 		t.Fatalf("gate-a on %s, gate-b on %s: want both on %s", a.node, b.node, gnode)
@@ -679,7 +703,20 @@ func gateConfinement(t *testing.T, e *env, a gateGuest, since time.Time) {
 			}
 		}
 	})
+}
 
+// Disruptive, runs alone: deletes boxe-node's pod on gate-a's node.
+func TestGateListenerGone(t *testing.T) {
+	r := gateBegin(t)
+	e, a, gnode := r.e, r.a, r.gnode
+	e.waitPodReady(gateNS, "gate-origin", 3*time.Minute)
+	originIP := e.jsonpath("pod", "gate-origin", gateNS, "{.status.podIP}")
+	probePy, _ := os.ReadFile(filepath.Join(r.td, "gate_probe.py"))
+	a.must(t, probePy, "mkdir -p "+gateDir+" && cat >"+gateDir+"/gate_probe.py")
+	eventually(t, "egress from gate-a", 2*time.Minute, func() (bool, string) {
+		out, _ := a.sh(nil, "python3 "+gateDir+"/gate_probe.py get example.com /")
+		return strings.Contains(out, `"status": 200`), out
+	})
 	// P0.4's "listener process killed": boxe-node's pod on the node is
 	// deleted. While it is gone or starting, a Guest connection is refused
 	// or reset, or (once the new Tunnel has the certificate) gets the
@@ -1225,7 +1262,9 @@ func gateInstallScanner(t *testing.T, e *env, node string) []byte {
 		t.Fatalf("building the scanner: %v %s", err, out)
 	}
 	scanner, _ := os.ReadFile(bin)
-	e.must(scanner, "docker", "exec", "-i", node, "sh", "-c", "cat > "+gateNodeScan+" && chmod +x "+gateNodeScan)
+	// Written beside and renamed into place: TestGate and TestGatePhase2 run
+	// at once and install the same binary, which the other may be running.
+	e.must(scanner, "docker", "exec", "-i", node, "sh", "-c", "f="+gateNodeScan+".$$; cat > $f && chmod +x $f && mv -f $f "+gateNodeScan)
 	return scanner
 }
 

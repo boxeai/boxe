@@ -827,7 +827,6 @@ func g2Scan(t *testing.T, e *env, g gateGuest) {
 	e = &env{t: t, env: e.env}
 	g.e = e
 	scanner := gateInstallScanner(t, e, g.node)
-	t.Cleanup(func() { _, _ = e.onNode(g.node, "rm -f "+gateNodeScan) })
 	envC, fileC := gateRandom(), gateRandom()
 	g.must(t, nil, "printf %s "+fileC+" >/tmp/gate-canary && (setsid env BOXE_GATE_CANARY="+envC+
 		` python3 -c 'import time; s = open("/tmp/gate-canary").read(); time.sleep(86400)' >/dev/null 2>&1 &) ; sleep 1`)
