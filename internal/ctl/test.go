@@ -133,7 +133,7 @@ func runTestFile(file string, c *common, stdin []byte, asEnforce bool) (testFile
 	if len(paths) == 0 {
 		return testFileReport{}, errors.New("no policies: name them under \"policies\" in the test file, or with -f")
 	}
-	l, err := load(paths, bytesReader(stdin), ns)
+	l, err := load(paths, bytesReader(stdin), ns, c.install)
 	if err != nil {
 		return testFileReport{}, err
 	}

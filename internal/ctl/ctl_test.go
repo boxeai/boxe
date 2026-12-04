@@ -287,3 +287,43 @@ func TestAmendments(t *testing.T) {
 		t.Errorf("-n two: exit %d\n%s", code, out)
 	}
 }
+
+// --ingress-domain and --ingress-audience decide with the install's ingress
+// domain and audience: a sandboxToken rule for another domain is Invalid
+// under the default and valid under its own.
+func TestIngressDomainFlag(t *testing.T) {
+	pol := `apiVersion: boxe.samueltorres.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: a2a, namespace: research}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: a2a}}
+  rules:
+  - https:
+      hosts: ["*.research.agents.example.test"]
+      routes: [{methods: [POST], paths: [/a2a]}]
+      effects:
+        sandboxToken: {audience: agents-ingress}
+`
+	explain := []string{"explain", "-f", "-", "-n", "research", "-l", "boxe.dev/profile=a2a", "POST", "https://8080-peer.research.agents.example.test/a2a"}
+	code, out, errOut := runCmd(t, pol, explain...)
+	if code == 0 || !strings.Contains(out+errOut, "ingress domain") {
+		t.Fatalf("default install: exit %d, want the policy refused for the ingress domain\n%s%s", code, out, errOut)
+	}
+	code, out, errOut = runCmd(t, pol, "lint", "-f", "-", "--fail-on", "error")
+	if code == 0 {
+		t.Fatalf("lint with the default install: exit 0, want an error\n%s%s", out, errOut)
+	}
+	flags := []string{"--ingress-domain", "agents.example.test", "--ingress-audience", "agents-ingress"}
+	code, out, errOut = runCmd(t, pol, append(explain, flags...)...)
+	if code != 0 || !strings.Contains(out, "allow") {
+		t.Fatalf("own install: exit %d, want an allow\n%s%s", code, out, errOut)
+	}
+	code, out, errOut = runCmd(t, pol, append([]string{"lint", "-f", "-", "--fail-on", "error"}, flags...)...)
+	if code != 0 {
+		t.Fatalf("lint with its own install: exit %d\n%s%s", code, out, errOut)
+	}
+	code, _, errOut = runCmd(t, pol, "lint", "-f", "-", "--ingress-domain", "Not_A_Domain")
+	if code == 0 || !strings.Contains(errOut, "ingress domain") {
+		t.Fatalf("bad --ingress-domain: exit %d: %s", code, errOut)
+	}
+}

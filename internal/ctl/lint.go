@@ -62,11 +62,11 @@ func runLint(args []string, env Env) error {
 			return err
 		}
 	}
-	l, err := load(c.policies, bytesReader(stdin), c.namespace)
+	l, err := load(c.policies, bytesReader(stdin), c.namespace, c.install)
 	if err != nil {
 		return err
 	}
-	report := lintReport{Findings: lint.Run(l.set), Summary: map[lint.Severity]int{lint.Error: 0, lint.Warning: 0, lint.Info: 0}}
+	report := lintReport{Findings: lint.RunInstall(l.set, c.install), Summary: map[lint.Severity]int{lint.Error: 0, lint.Warning: 0, lint.Info: 0}}
 	failed := false
 	for _, f := range report.Findings {
 		report.Summary[f.Severity]++

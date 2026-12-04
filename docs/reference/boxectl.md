@@ -85,6 +85,10 @@ Every policy is first checked as the API server checks it: the CRD's OpenAPI sch
 | `-f <file>` | none | Policy file, directory, or `-` for stdin. Repeatable. |
 | `-n <namespace>` | `default` | Namespace of manifests that name none. For `explain` it is also the Sandbox's namespace; for `test` it replaces the test file's `namespace`. Must be a DNS-1123 label. |
 | `-o <format>` | `text` | `text` or `json`. |
+| `--ingress-domain <domain>` | `sandboxes.internal` | The install's ingress domain (`settings.ingressDomain`). `sandboxToken` rules must name hosts in it, and `*` matches none of its names, as at the gateway. |
+| `--ingress-audience <audience>` | `boxe-ingress` | The install's ingress audience (`settings.ingressAudience`), the only audience a `sandboxToken` rule may use. |
+
+Give an install's own `--ingress-domain` and `--ingress-audience` to test and lint its policies as its gateway decides them; `kubectl get configmap -n boxe-system boxe-install -o yaml` shows them.
 
 Flags take one dash or two: `--as-enforce` and `-as-enforce` are the same.
 
