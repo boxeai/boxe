@@ -79,10 +79,10 @@ func reportStale(ctx context.Context, cs kubernetes.Interface, spec Spec, pool *
 		stale := StalePods(list.Items, spec.ReportStale, ca)
 		var note string
 		if c.Action == Added {
-			note = fmt.Sprintf("The %s CA %s signs from %s. This pod's trust bundle was copied when it started and does not hold its root: TLS through boxe fails from then. Recreate the Sandbox before then.",
+			note = fmt.Sprintf("The %s CA %s signs from %s. This pod started before that root was published: what it loaded its trust from does not hold it, so TLS through boxe fails from then. Recreate the Sandbox before then.",
 				spec.Name, ca.ID, c.At.UTC().Format(time.RFC3339))
 		} else {
-			note = fmt.Sprintf("The %s CA %s now signs. This pod's trust bundle was copied when it started and does not hold its root: TLS through boxe fails. Recreate the Sandbox.",
+			note = fmt.Sprintf("The %s CA %s now signs. This pod started before that root was published: what it loaded its trust from does not hold it, so TLS through boxe fails. Recreate the Sandbox.",
 				spec.Name, ca.ID)
 		}
 		written := 0

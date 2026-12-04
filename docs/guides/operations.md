@@ -274,11 +274,13 @@ kubectl -n boxe-system get secret boxe-identity-ca -o jsonpath='{.data.pool\.jso
 
 **A compromised CA key** must stop being trusted at once, so skip the overlap: upgrade with that CA's `ageIn` and `ageOut` set to `1m`, rotate it now, wait for the job to log `removed` for the old CA, then restore the values. Every new handshake with a certificate the old root signed then fails. A bundle is checked only at the handshake, so connections opened before stay up until they close or their certificate expires: once the bundles have reloaded (a minute or two), restart what holds them, `boxe-egress` for the Sandbox CA (Tunnel connections) and every component for the component CA.
 
-**Egress MITM CA.** A Guest copies its trust bundle once, at start. A Sandbox started before a new root was published does not trust it, so once that root signs, the Sandbox's inspected TLS fails until it is recreated. The 7-day age-in gives Sandboxes time to be replaced. Each such pod gets a Warning Event, reason `TrustBundleStale`, when the root is added and again when it signs:
+**Egress MITM CA.** A Guest's bundle file follows the Guest bundle, but a process keeps the roots it loaded, and so do the system store the base image fills at start and a nested container already running. So a Sandbox started before a new root was published may not trust it, and once that root signs, its inspected TLS fails until the process restarts or the Sandbox is recreated. The 7-day age-in gives Sandboxes time to be replaced. Each such pod gets a Warning Event, reason `TrustBundleStale`, when the root is added and again when it signs:
 
 ```shell
 kubectl get events -A --field-selector reason=TrustBundleStale
 ```
+
+**Public roots.** Guests trust the public roots through the Guest bundle `boxe.dev:guest-trust:primary`, which `boxe-ca-rotate` joins from every `boxe.dev/public-roots` bundle. If those are deleted, or hold no certificate, the job keeps the Guest bundle as it was (still adding new interception roots) and fails, so Guests are unaffected; publish them again (`hack/public-roots.sh`). With no Guest bundle at all, no Sandbox pod starts: its trust volume cannot be mounted (`FailedMount`).
 
 **Ingress serving CA.** Callers outside the cluster install the new root themselves: during the 24-hour age-in, ClusterTrustBundle `boxe.dev:ingress-serving:primary` holds both roots, so give Callers that bundle. In-cluster Callers that project it, and `boxe-egress` for Sandbox-to-Sandbox calls, pick it up on their own. Changing the ingress domain changes the root's name constraint, so cert-manager issues a new root, and the gateway refuses to serve from the old one: upgrade with `ca.ingressServing.ageIn: 0s` so the new root signs at once, and restore it afterwards.
 

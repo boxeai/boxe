@@ -51,12 +51,6 @@ const (
 	// KeySandboxRuntimeClasses: the RuntimeClasses a Sandbox pod may run
 	// under, comma-separated, no spaces (P5.10). kata-qemu on kind.
 	KeySandboxRuntimeClasses = "sandboxRuntimeClasses"
-	// KeySandboxInitImage is the image of the trust init container
-	// boxe-controller renders into every class-made Sandbox pod (P8.4,
-	// D114): a boxe-shipped image with sh, cat and cp, run as UID 1000.
-	// DECISION(P8.4): a required install key (open point 10), replaced
-	// with the ConfigMap on upgrade like sandboxRuntimeClasses.
-	KeySandboxInitImage = "sandboxInitImage"
 	// KeyCredentialProviders selects the Credential Providers the Egress
 	// Gateway calls, as Agent Substrate's --credential-provider: a JSON
 	// object or array of {enabled, name, address, serviceAccount}
@@ -72,9 +66,6 @@ const (
 	EnvIngressAudience = "BOXE_INGRESS_AUDIENCE"
 	// EnvSandboxRuntimeClasses is expanded into --sandbox-runtime-classes.
 	EnvSandboxRuntimeClasses = "BOXE_SANDBOX_RUNTIME_CLASSES"
-	// EnvSandboxInitImage is expanded into boxe-controller's
-	// --sandbox-init-image.
-	EnvSandboxInitImage = "BOXE_SANDBOX_INIT_IMAGE"
 	// EnvCredentialProviders is expanded into boxe-extproc's
 	// --credential-providers.
 	EnvCredentialProviders = "BOXE_CREDENTIAL_PROVIDERS"
@@ -86,7 +77,6 @@ var EnvKeys = map[string]string{
 	EnvIngressDomain:         KeyIngressDomain,
 	EnvIngressAudience:       KeyIngressAudience,
 	EnvSandboxRuntimeClasses: KeySandboxRuntimeClasses,
-	EnvSandboxInitImage:      KeySandboxInitImage,
 	EnvCredentialProviders:   KeyCredentialProviders,
 }
 
@@ -98,8 +88,6 @@ type Settings struct {
 	// SandboxRuntimeClasses is the key's value as published; RuntimeClasses
 	// parses it.
 	SandboxRuntimeClasses string `json:"sandboxRuntimeClasses"`
-	// SandboxInitImage is the trust init container's image (P8.4).
-	SandboxInitImage string `json:"sandboxInitImage"`
 	// CredentialProviders is the Credential Provider selection, as
 	// published.
 	CredentialProviders string `json:"credentialProviders"`
@@ -112,9 +100,6 @@ func (s Settings) Validate() error {
 	}
 	if _, err := ParseRuntimeClasses(s.SandboxRuntimeClasses); err != nil {
 		return err
-	}
-	if err := ValidateImage(s.SandboxInitImage); err != nil {
-		return fmt.Errorf("sandbox init image: %w", err)
 	}
 	// Only boxe-egress reads credentialProviders, and refuses to start
 	// without a valid one; other readers do not need it.
@@ -132,14 +117,13 @@ func FromConfigMap(cm *corev1.ConfigMap) (Settings, error) {
 	if cm == nil {
 		return Settings{}, fmt.Errorf("ConfigMap %s/%s not found", Namespace, Name)
 	}
-	for _, k := range []string{KeyTrustDomain, KeyIngressDomain, KeyIngressAudience, KeySandboxRuntimeClasses, KeySandboxInitImage} {
+	for _, k := range []string{KeyTrustDomain, KeyIngressDomain, KeyIngressAudience, KeySandboxRuntimeClasses} {
 		if _, ok := cm.Data[k]; !ok {
 			return Settings{}, fmt.Errorf("ConfigMap %s/%s has no key %s", cm.Namespace, cm.Name, k)
 		}
 	}
 	s := Settings{TrustDomain: cm.Data[KeyTrustDomain], IngressDomain: cm.Data[KeyIngressDomain], IngressAudience: cm.Data[KeyIngressAudience],
 		SandboxRuntimeClasses: cm.Data[KeySandboxRuntimeClasses],
-		SandboxInitImage:      cm.Data[KeySandboxInitImage],
 		CredentialProviders:   cm.Data[KeyCredentialProviders]}
 	if err := s.Validate(); err != nil {
 		return Settings{}, fmt.Errorf("ConfigMap %s/%s: %w", cm.Namespace, cm.Name, err)

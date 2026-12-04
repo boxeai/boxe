@@ -110,7 +110,7 @@ func template() *unstructured.Unstructured {
 
 func pool() *unstructured.Unstructured { return sandboxrender.WarmPool(sandboxOf(boxe("alice"))) }
 
-var renderSettings = sandboxrender.Settings{RuntimeClasses: []string{"kata-qemu"}, InitImage: "boxe/sandbox-base:dev"}
+var renderSettings = sandboxrender.Settings{RuntimeClasses: []string{"kata-qemu"}}
 
 // ownedClaim is the claim boxe-controller makes for boxe("alice").
 func ownedClaim(stamp string) *unstructured.Unstructured {

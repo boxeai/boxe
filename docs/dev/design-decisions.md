@@ -86,7 +86,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 **Consequences.**
 - The install needs cert-manager 1.17 or later (the ingress root's name constraints are on by default from 1.17).
 - One CronJob holds `attest` on boxe's signer names and writes every boxe ClusterTrustBundle; the signers hold no write access to Secrets or bundles. It runs every minute, so a step lands up to a minute after its time.
-- A Guest copies its trust bundle at start, so the interception CA's age-in is 7 days and a Sandbox older than that, when a new root signs, fails inspected TLS until recreated. Such pods get a `TrustBundleStale` Warning Event when the root is added and when it signs.
+- A Guest's processes load their trust at start ([below](#a-guests-trust-bundle-is-one-clustertrustbundle-joined-by-the-rotation-job)), so the interception CA's age-in is 7 days and a Sandbox older than that, when a new root signs, fails inspected TLS until recreated. Such pods get a `TrustBundleStale` Warning Event when the root is added and when it signs.
 - The Sandbox Token signing keys and the People session key are not certificates: init Jobs still create them.
 
 **Alternatives rejected.**
@@ -94,6 +94,29 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 - Rotation inside each signer: `boxe-egress` and `boxe-ingress` read their CA from a mounted file and have no Secret API access; giving them write access to their own CA Secret widens what a gateway compromise reaches.
 - trust-manager for the bundles: its `Bundle` writes ConfigMaps and Secrets, not ClusterTrustBundles, which boxe's pods project.
 - cert-manager as optional, beside boxe's own CA creation: two paths to keep and test for one job.
+
+## A Guest's trust bundle is one ClusterTrustBundle, joined by the rotation job
+
+**Decision.** A Guest trusts one file, `/etc/boxe/trust/ca-bundle.pem`: the public roots plus boxe's interception roots. `boxe-ca-rotate` joins them: on every run it reads every ClusterTrustBundle of signer `boxe.dev/public-roots`, adds the roots of the interception pool, and publishes the result as `boxe.dev:guest-trust:primary` (signer `boxe.dev/guest-trust`). Container `main` mounts a projected volume of that signer, with the interception roots alone beside it as `boxe-mitm.pem`. No container runs before `main`.
+
+**Why.** Start-up time. A projected volume takes one signer per file, so joining two bundles in the pod needed an init container, and the kubelet took about two seconds to notice it had exited and start the next container: a quarter of a cold start on the test cluster. Joined once in the cluster, the bundle costs a Sandbox nothing. The rotation job is the publisher because it already writes every boxe bundle and already decides which interception roots a Guest must trust; whoever controls it could already add a root to every Guest through `boxe.dev/egress-mitm`, so the new signer gives it no new power.
+
+**Consequences.**
+- Public roots reach Guests through the rotation job: a change to a `boxe.dev/public-roots` bundle is in the Guest bundle after the next run. That signer stays the platform admins'; boxe only reads it.
+- The job never publishes a Guest bundle without public roots. When they are missing, empty or unreadable, the Guest bundle keeps its certificates and still gains every root the interception pool gains, and the run fails. With no Guest bundle, no Sandbox pod starts.
+- The Guest bundle is published before the interception pool is written, as the CA's own bundle is, so no certificate is signed by a root the Guest bundle lacks.
+- boxe guarantees the bundle at start. The kubelet keeps the file current, and with `kata-qemu` a running Guest sees a change within seconds, but whether it does depends on how the runtime shares volumes, and a process that has loaded its roots, the system store and a nested container already running keep what they had. So the interception CA keeps its 7-day age-in and the `TrustBundleStale` warning.
+- A mistake in the public roots reaches running Sandboxes, not only new ones.
+- No install setting names an init image. A hand-written template mounts the same volume.
+
+**Alternatives rejected.**
+- Keeping the init container: its cost is the kubelet's, not the join's, and nothing boxe controls shortens it.
+- A sidecar that keeps joining: one more process in every Guest for a file that changes a few times a year, and `main` would still wait for it to start.
+- Joining in the image's entrypoint: a Sandbox's `command` replaces the entrypoint, and a class may allow any image.
+- Two files and `SSL_CERT_DIR`: most of the trust variables take one file.
+- The admins' public-roots bundle carrying boxe's root: every rotation would need the admins' hand.
+- `boxe-controller` publishing the bundle: a second holder of `attest`, and a second writer of boxe bundles.
+- A ConfigMap per namespace: writable by whoever may write ConfigMaps in the Team's namespace, and one object per namespace to keep in step.
 
 ## Identity follows the name; UIDs tell instances apart
 

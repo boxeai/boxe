@@ -11,7 +11,7 @@ import (
 	"github.com/samueltorres/boxe/api/v1alpha1"
 )
 
-var settings = Settings{RuntimeClasses: []string{"kata-qemu"}, InitImage: "boxe/sandbox-base:dev"}
+var settings = Settings{RuntimeClasses: []string{"kata-qemu"}}
 
 func q(s string) *v1alpha1.Quantity { v := v1alpha1.Quantity(s); return &v }
 
@@ -87,7 +87,7 @@ func TestFixedRules(t *testing.T) {
 		if s.Tolerations[0].Key != LabelSandboxNode || s.Tolerations[0].Operator != corev1.TolerationOpExists {
 			t.Errorf("%s: tolerations %v", c.Name, s.Tolerations)
 		}
-		if len(s.Containers) != 1 || s.Containers[0].Name != ContainerMain || len(s.InitContainers) != 1 {
+		if len(s.Containers) != 1 || s.Containers[0].Name != ContainerMain || len(s.InitContainers) != 0 {
 			t.Errorf("%s: containers", c.Name)
 		}
 		for _, v := range s.Volumes {
@@ -117,11 +117,16 @@ func TestFixedRules(t *testing.T) {
 		if p.Labels[LabelClass] != c.Name || p.Labels["boxe.dev/profile"] != "coding" {
 			t.Errorf("%s: labels %v", c.Name, p.Labels)
 		}
-		// The trust init container never runs as root.
-		tr := s.InitContainers[0]
-		if tr.Image != settings.InitImage || tr.SecurityContext == nil || *tr.SecurityContext.RunAsUser != NonRootUID ||
-			*tr.SecurityContext.AllowPrivilegeEscalation || !slices.Equal(tr.SecurityContext.Capabilities.Drop, []corev1.Capability{"ALL"}) {
-			t.Errorf("%s: trust init %+v", c.Name, tr.SecurityContext)
+		// The trust bundle comes straight from two ClusterTrustBundles,
+		// read-only, with no container before main.
+		trust := s.Volumes[0]
+		if trust.Name != VolumeTrust || trust.Projected == nil || len(trust.Projected.Sources) != 2 ||
+			*trust.Projected.Sources[0].ClusterTrustBundle.SignerName != SignerGuestTrust || trust.Projected.Sources[0].ClusterTrustBundle.Path != "ca-bundle.pem" ||
+			*trust.Projected.Sources[1].ClusterTrustBundle.SignerName != SignerEgressMITM || trust.Projected.Sources[1].ClusterTrustBundle.Path != "boxe-mitm.pem" {
+			t.Errorf("%s: trust volume %+v", c.Name, trust)
+		}
+		if mnt := m.VolumeMounts[0]; mnt.Name != VolumeTrust || mnt.MountPath != TrustDir || !mnt.ReadOnly || mnt.SubPath != "" {
+			t.Errorf("%s: trust mount %+v", c.Name, mnt)
 		}
 	}
 	p := render(t, placed, box(v1alpha1.SandboxSpec{}))
@@ -162,9 +167,6 @@ func TestSecurityLevels(t *testing.T) {
 	}
 	if *psc.RunAsUser != 4242 || *psc.RunAsGroup != 5151 || *psc.FSGroup != 5151 || !*psc.RunAsNonRoot {
 		t.Errorf("NonRoot 4242:5151 pod %+v", psc)
-	}
-	if tr := p.Spec.InitContainers[0].SecurityContext; *tr.RunAsUser != NonRootUID || *tr.RunAsGroup != NonRootUID {
-		t.Errorf("the trust init container follows the class: %+v", tr)
 	}
 	c.Spec.Security = &v1alpha1.ClassSecurity{Level: v1alpha1.SecurityNonRoot, RunAsUser: ptr(int64(2000))}
 	if sc := render(t, c, box(v1alpha1.SandboxSpec{})).Spec.Containers[0].SecurityContext; *sc.RunAsUser != 2000 || *sc.RunAsGroup != 1000 {

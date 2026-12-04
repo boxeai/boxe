@@ -18,7 +18,6 @@ tests:
         ingressDomain: sandboxes.internal
         ingressAudience: boxe-ingress
         sandboxRuntimeClasses: kata-qemu
-        sandboxInitImage: localhost:5001/boxe/sandbox-base:dev
         credentialProviders: '[{"name":"k8s.boxe.dev"},{"name":"aws.boxe.dev"}]'
 - it: publishes the values set
   documentSelector: {path: metadata.name, value: boxe-install}
@@ -36,18 +35,7 @@ tests:
         ingressDomain: sbx.corp.example
         ingressAudience: corp-ingress
         sandboxRuntimeClasses: kata-clh,kata-qemu
-        sandboxInitImage: localhost:5001/boxe/sandbox-base:dev
         credentialProviders: '{"enabled":false}'
-- it: derives the trust init image from the component images
-  documentSelector: {path: metadata.name, value: boxe-install}
-  set: {image.registry: registry.example.com/boxe, image.tag: v1.2.3}
-  asserts:
-  - equal: {path: data.sandboxInitImage, value: registry.example.com/boxe/sandbox-base:v1.2.3}
-- it: takes a trust init image that is set
-  documentSelector: {path: metadata.name, value: boxe-install}
-  set: {settings.sandboxInitImage: "busybox:1.37"}
-  asserts:
-  - equal: {path: data.sandboxInitImage, value: "busybox:1.37"}
 - it: lets any authenticated user read boxe-install, and only it
   documentSelector: {path: kind, value: Role}
   asserts:

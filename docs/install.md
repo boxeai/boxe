@@ -37,7 +37,6 @@ The install's settings are the `settings` values of the `boxe` chart, published 
 | `settings.ingressDomain` | `sandboxes.internal` | A DNS domain you control. Sandbox ports are served at `https://<port>-<sandbox>.<namespace>.<ingressDomain>/` |
 | `settings.ingressAudience` | `boxe-ingress` | The audience of the Sandbox Tokens the Egress Gateway attaches for `boxe-ingress` |
 | `settings.sandboxRuntimeClasses` | `[kata-qemu]` | The Kata RuntimeClasses Sandbox pods may use |
-| `settings.sandboxInitImage` | `<image.registry>/sandbox-base:<image.tag>` | The image of the `trust` init container in every Sandbox pod. Any image with `sh`, `cat` and `cp` |
 
 `settings.credentialProviders` selects the Credential Providers the Egress Gateway calls, as Agent Substrate's `--credential-provider`; the install selects `k8s.boxe.dev` and `aws.boxe.dev`. The Kubernetes provider's grants are its namespace policy, a ConfigMap the install does not ship: nothing is granted until you write one. See [Credential Providers](reference/credential-providers.md#selecting-providers-credentialproviders).
 
@@ -89,7 +88,7 @@ Guests trust one bundle: Mozilla's public roots plus the Egress Gateway's root. 
 BOXE_CONTEXT=<your context> hack/public-roots.sh
 ```
 
-It applies ClusterTrustBundle `boxe.dev:public-roots:mozilla` from a pinned extract of Mozilla's roots. Run it again after updating the pin. Running Sandboxes keep the bundle they started with. Only platform admins should be able to publish to the signer `boxe.dev/public-roots`.
+It applies ClusterTrustBundle `boxe.dev:public-roots:mozilla` from a pinned extract of Mozilla's roots. Run it again after updating the pin. Publish them before installing the chart: boxe's CA rotation job joins every `boxe.dev/public-roots` bundle with the interception roots into the Guest bundle `boxe.dev:guest-trust:primary`, and creates none without public roots, so no Sandbox starts until they are published. A change reaches the Guest bundle within a minute, and running Sandboxes' bundle files soon after (processes keep the roots they loaded), so a mistake in the public roots reaches running Sandboxes, not only new ones. Only platform admins should be able to publish to the signer `boxe.dev/public-roots`; boxe only reads it.
 
 ### Write a SandboxClass
 

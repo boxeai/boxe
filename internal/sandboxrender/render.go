@@ -74,25 +74,29 @@ const (
 
 // The pod's fixed names.
 const (
-	ContainerMain  = "main"
-	ContainerTrust = "trust"
-	VolumeTrustSrc = "trust-src"
-	VolumeTrust    = "trust"
-	VolumeDisk     = "disk"
-	TrustDir       = "/etc/boxe/trust"
-	TrustBundle    = TrustDir + "/ca-bundle.pem"
+	ContainerMain = "main"
+	VolumeTrust   = "trust"
+	VolumeDisk    = "disk"
+	TrustDir      = "/etc/boxe/trust"
+	TrustBundle   = TrustDir + "/ca-bundle.pem"
+	// MITMBundle is the interception roots alone, which the base image
+	// installs into the system store.
+	MITMBundle = TrustDir + "/boxe-mitm.pem"
 	// NonRootUID is the UID and GID of level NonRoot when the class sets
-	// neither security.runAsUser nor security.runAsGroup (Q215), and the
-	// trust init container's at every level.
+	// neither security.runAsUser nor security.runAsGroup (Q215).
 	NonRootUID int64 = 1000
 	// MaxID is the largest UID or GID a class may set.
 	MaxID int64 = 2147483647
 )
 
-// The ClusterTrustBundle signers the trust init container joins.
+// The ClusterTrustBundle signers a Sandbox pod mounts: the Guest bundle
+// (the public roots and the interception roots, joined by the CA rotation
+// job), and the interception roots alone. The public roots' own signer is
+// the platform admins'.
 const (
-	SignerPublicRoots = "boxe.dev/public-roots"
+	SignerGuestTrust  = "boxe.dev/guest-trust"
 	SignerEgressMITM  = "boxe.dev/egress-mitm"
+	SignerPublicRoots = "boxe.dev/public-roots"
 )
 
 // TrustEnv are the variables boxe sets in container main, every one
@@ -101,23 +105,15 @@ const (
 var TrustEnv = []string{"SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "PIP_CERT",
 	"AWS_CA_BUNDLE", "CARGO_HTTP_CAINFO", "DENO_CERT", "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH", "CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE"}
 
-// trustScript joins the two projected bundles into the one file every
-// trust variable names.
-const trustScript = `cat /etc/boxe/trust-src/public-roots.pem /etc/boxe/trust-src/boxe-mitm.pem >/etc/boxe/trust/ca-bundle.pem
-cp /etc/boxe/trust-src/boxe-mitm.pem /etc/boxe/trust/boxe-mitm.pem
-`
-
 // Settings are the install settings the renderer needs.
 type Settings struct {
 	// RuntimeClasses is the install's sandboxRuntimeClasses.
 	RuntimeClasses []string
-	// InitImage is the install's sandboxInitImage.
-	InitImage string
 }
 
 // SettingsFrom takes the renderer's settings from the install's.
 func SettingsFrom(s installsettings.Settings) Settings {
-	return Settings{RuntimeClasses: s.RuntimeClasses(), InitImage: s.SandboxInitImage}
+	return Settings{RuntimeClasses: s.RuntimeClasses()}
 }
 
 // Refusal is why a Sandbox gets no backend objects: a Claimed reason of
@@ -557,9 +553,6 @@ func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.
 	if err := ValidateClass(c, s); err != nil {
 		return corev1.PodTemplateSpec{}, refuse(v1alpha1.ReasonClassNotAccepted, "SandboxClass %s is not accepted: %v", c.Name, oneLine(err))
 	}
-	if err := installsettings.ValidateImage(s.InitImage); err != nil {
-		return corev1.PodTemplateSpec{}, refuse(v1alpha1.ReasonClassNotAccepted, "the install's sandboxInitImage: %v", err)
-	}
 	r, ref := Resolve(c, sb)
 	if ref != nil {
 		return corev1.PodTemplateSpec{}, ref
@@ -612,33 +605,18 @@ func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.
 			PeriodSeconds: 5, FailureThreshold: 60}
 	}
 	volumes := []corev1.Volume{
-		{Name: VolumeTrustSrc, VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{
-			{ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{SignerName: ptr(SignerPublicRoots), LabelSelector: &metav1.LabelSelector{}, Path: "public-roots.pem"}},
+		// The Guest bundle and the interception roots alone, straight from
+		// their ClusterTrustBundles: no container runs before main.
+		{Name: VolumeTrust, VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{
+			{ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{SignerName: ptr(SignerGuestTrust), LabelSelector: &metav1.LabelSelector{}, Path: "ca-bundle.pem"}},
 			{ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{SignerName: ptr(SignerEgressMITM), LabelSelector: &metav1.LabelSelector{}, Path: "boxe-mitm.pem"}},
 		}}}},
-		{Name: VolumeTrust, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: ptr(resource.MustParse("8Mi"))}}},
 	}
 	if d := sp.Disk; d != nil {
 		size, _ := d.Size.Parse()
 		volumes = append(volumes, corev1.Volume{Name: VolumeDisk, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &size}}})
 		main.VolumeMounts = append(main.VolumeMounts, corev1.VolumeMount{Name: VolumeDisk, MountPath: d.MountPath})
 	}
-	initRes := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("64Mi")}
-	trust := corev1.Container{
-		Name:    ContainerTrust,
-		Image:   s.InitImage,
-		Command: []string{"sh", "-ec"},
-		Args:    []string{literal(trustScript)},
-		// The init container is the same at every level: it only copies
-		// two public files.
-		SecurityContext: nonRoot(NonRootUID, NonRootUID),
-		Resources:       corev1.ResourceRequirements{Requests: initRes, Limits: initRes.DeepCopy()},
-		VolumeMounts: []corev1.VolumeMount{
-			{Name: VolumeTrustSrc, MountPath: "/etc/boxe/trust-src", ReadOnly: true},
-			{Name: VolumeTrust, MountPath: TrustDir},
-		},
-	}
-	trust.SecurityContext.ReadOnlyRootFilesystem = ptr(true)
 	pod := corev1.PodTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{Labels: labels},
 		Spec: corev1.PodSpec{
@@ -647,7 +625,6 @@ func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.
 			EnableServiceLinks:           ptr(false),
 			NodeSelector:                 nodeSel,
 			Tolerations:                  tol,
-			InitContainers:               []corev1.Container{trust},
 			Containers:                   []corev1.Container{main},
 			Volumes:                      volumes,
 		},

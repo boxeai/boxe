@@ -13,14 +13,16 @@ var Known = map[string]struct {
 	TrustBundle, Signer, BundleLabel string
 	// Constrained: the root must be name-constrained to the ingress domain.
 	Constrained bool
-	// ReportStale: pods copy this bundle once at start.
+	// ReportStale: pods load this CA's roots at start (the Guest bundle).
 	ReportStale bool
+	// Guest: the Guest trust bundle carries this CA's roots.
+	Guest bool
 }{
 	"component-identity": {TrustBundle: "boxe.dev:component-identity:primary", Signer: "boxe.dev/component-identity", BundleLabel: "component-identity"},
 	"sandbox-identity":   {TrustBundle: "boxe.dev:sandbox-identity:primary", Signer: "boxe.dev/sandbox-identity", BundleLabel: "sandbox-identity"},
 	"token-issuer":       {TrustBundle: "boxe.dev:token-issuer:primary", Signer: "boxe.dev/token-issuer", BundleLabel: "token-issuer"},
 	"ingress-serving":    {TrustBundle: "boxe.dev:ingress-serving:primary", Signer: "boxe.dev/ingress-serving", BundleLabel: "ingress-serving", Constrained: true},
-	"egress-mitm":        {TrustBundle: "boxe.dev:egress-mitm:primary", Signer: "boxe.dev/egress-mitm", BundleLabel: "egress-mitm", ReportStale: true},
+	"egress-mitm":        {TrustBundle: "boxe.dev:egress-mitm:primary", Signer: "boxe.dev/egress-mitm", BundleLabel: "egress-mitm", ReportStale: true, Guest: true},
 }
 
 // Config is the rotation job's configuration file (JSON).
@@ -107,6 +109,7 @@ func (c *Config) Specs() ([]Spec, error) {
 		if k.ReportStale {
 			s.ReportStale = k.Signer
 		}
+		s.Guest = k.Guest
 		if err := s.Validate(); err != nil {
 			return nil, err
 		}

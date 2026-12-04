@@ -15,7 +15,6 @@ kubernetesProvider:
       ingressDomain: sandboxes.internal
       ingressAudience: boxe-ingress
       sandboxRuntimeClasses: kata-qemu
-      sandboxInitImage: localhost:5001/boxe/sandbox-base:dev
       credentialProviders: '[{"name":"k8s.boxe.dev"},{"name":"aws.boxe.dev"}]'
       extraKey: x
 tests:

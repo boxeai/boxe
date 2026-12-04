@@ -32,10 +32,15 @@ type Spec struct {
 	// ConstrainTo, if set, is the DNS domain the root must be
 	// name-constrained to.
 	ConstrainTo string
-	// ReportStale, if set, is the signer of a ClusterTrustBundle that pods
-	// copy once at start (the Guest trust bundle). Pods started before a new
-	// root was published get a Warning Event when it is added and when it
-	// becomes active: they will not trust it.
+	// Guest, if set, also publishes the Guest trust bundle: every
+	// ClusterTrustBundle of the public roots' signer plus this CA's roots
+	// (internal/carotation/guest.go).
+	Guest bool
+	// ReportStale, if set, is the signer of a ClusterTrustBundle whose
+	// roots a pod's processes load at start (the interception roots in the
+	// Guest bundle). Pods started before a new root was published get a
+	// Warning Event when it is added and when it becomes active: what they
+	// loaded does not hold it.
 	ReportStale string
 }
 
@@ -88,7 +93,7 @@ func Step(ctx context.Context, cs kubernetes.Interface, namespace string, spec S
 			return fmt.Errorf("no source Secret %s yet and no pool: waiting for cert-manager to issue the CA", spec.SourceSecret)
 		}
 		log.Warn("source Secret missing; the pool is kept as it is", "source", spec.SourceSecret)
-		return ensureBundle(ctx, cs, spec, cur.TrustBundlePEM(), log)
+		return ensureAll(ctx, cs, spec, cur.TrustBundlePEM(), log, nil)
 	} else if err != nil {
 		return fmt.Errorf("reading source Secret: %w", err)
 	}
@@ -99,13 +104,16 @@ func Step(ctx context.Context, cs kubernetes.Interface, namespace string, spec S
 
 	next, changes := Advance(cur, src, spec.AgeIn, spec.AgeOut, now)
 	if len(changes) == 0 {
-		return ensureBundle(ctx, cs, spec, cur.TrustBundlePEM(), log)
+		return ensureAll(ctx, cs, spec, cur.TrustBundlePEM(), log, nil)
 	}
 	union := next.TrustBundlePEM()
 	if cur != nil {
 		union = unionPEM(cur, next)
 	}
-	if err := ensureBundle(ctx, cs, spec, union, log); err != nil {
+	// soft collects a Guest bundle published from its last public roots:
+	// the run fails, but the pool still advances.
+	var soft error
+	if err := ensureAll(ctx, cs, spec, union, log, &soft); err != nil {
 		return err
 	}
 	data, err := localca.Marshal(next)
@@ -134,11 +142,35 @@ func Step(ctx context.Context, cs kubernetes.Interface, namespace string, spec S
 	for _, c := range changes {
 		log.Info("CA pool rotated", "step", string(c.Action), "caID", c.CA, "activeFrom", formatTime(c.At), "active", next.ActiveForSigning)
 	}
-	if err := ensureBundle(ctx, cs, spec, next.TrustBundlePEM(), log); err != nil {
+	if err := ensureAll(ctx, cs, spec, next.TrustBundlePEM(), log, &soft); err != nil {
 		return err
 	}
 	if spec.ReportStale != "" {
 		reportStale(ctx, cs, spec, next, changes, now, log)
+	}
+	return soft
+}
+
+// ensureAll publishes the CA's bundle with pemRoots and then, for a CA
+// with Guest, the Guest bundle with the same roots. A Guest bundle kept
+// from its last public roots is recorded in soft (returned at once when
+// soft is nil); any write that fails is returned.
+func ensureAll(ctx context.Context, cs kubernetes.Interface, spec Spec, pemRoots string, log *slog.Logger, soft *error) error {
+	if err := ensureBundle(ctx, cs, spec, pemRoots, log); err != nil {
+		return err
+	}
+	if !spec.Guest {
+		return nil
+	}
+	kept, err := ensureGuest(ctx, cs, pemRoots, log)
+	if err != nil {
+		return err
+	}
+	if kept != nil {
+		if soft == nil {
+			return kept
+		}
+		*soft = kept
 	}
 	return nil
 }
