@@ -48,7 +48,7 @@ Every field is shaped so that leaving it out allows less:
 
 There is no field for a pod template, annotations, other volumes, `imagePullSecrets` or GPUs. Images are pulled with the nodes' credentials.
 
-boxe sets the rest of the pod whatever the class says: Kata, no service account token, no host namespaces or `hostPath`, exec-only probes, no pod annotations, one container `main`, and the trust init container. The `boxe-sandbox-pod` admission policy checks the rendered pod again, independently. No class field can weaken a rule that protects the node.
+boxe sets the rest of the pod whatever the class says: Kata, no service account token, no host namespaces or `hostPath`, exec-only probes, no pod annotations, one container `main` and no init container, and the trust bundle. The `boxe-sandbox-pod` admission policy checks the rendered pod again, independently. No class field can weaken a rule that protects the node.
 
 Every pod of the class gets the label `boxe.dev/class: <class name>`, which only boxe can set. Select on it to give one class its policies; use the class's `labels` to group several classes under one policy. To give one Sandbox its own policy, select `boxe.dev/sandbox: <Sandbox name>`, which boxe derives from the Sandbox's identity; no pod carries it and nobody can set it.
 
@@ -278,7 +278,7 @@ To check a node by hand, run `crictl info` on it and read `config.containerd.run
 
 ## The trust bundle
 
-The Egress Gateway terminates TLS on inspected hosts with certificates from its own CA, so the Guest must trust that CA. Every class-made Sandbox gets one bundle, `/etc/boxe/trust/ca-bundle.pem`: Mozilla's public roots plus the gateway's root. The init container `trust` joins the two published ClusterTrustBundles into it when the Sandbox starts. A running Sandbox keeps the bundle it started with.
+The Egress Gateway terminates TLS on inspected hosts with certificates from its own CA, so the Guest must trust that CA. Every class-made Sandbox gets one bundle, `/etc/boxe/trust/ca-bundle.pem`: the public roots plus the gateway's root. It is ClusterTrustBundle `boxe.dev:guest-trust:primary`, which boxe's CA rotation job joins from the public roots and the gateway's roots, mounted straight into the pod; nothing runs before the main container. The file follows a change within seconds, but a process keeps the roots it loaded, and so do the system store the base image fills at start and a nested container already running.
 
 The main container gets these variables, all naming the bundle; neither a class nor a Sandbox may set them:
 

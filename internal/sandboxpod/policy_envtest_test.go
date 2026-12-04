@@ -524,7 +524,7 @@ func TestRepositoryManifestsAdmitted(t *testing.T) {
 					t.Fatalf("%s #%d: %v", f, i, err)
 				}
 				sb := &v1alpha1.Sandbox{ObjectMeta: metav1.ObjectMeta{Name: "m", Namespace: teamNS, UID: "u"}, Spec: v1alpha1.SandboxSpec{ClassName: c.Name}}
-				pt, ref := sandboxrender.Render(&c, sb, sandboxrender.Settings{RuntimeClasses: []string{"kata-qemu"}, InitImage: "boxe/sandbox-base:dev"})
+				pt, ref := sandboxrender.Render(&c, sb, sandboxrender.Settings{RuntimeClasses: []string{"kata-qemu"}})
 				if ref != nil {
 					t.Errorf("%s: SandboxClass %s does not render: %v", f, c.Name, ref)
 					continue

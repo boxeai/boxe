@@ -38,7 +38,7 @@ kubectl --context kind-boxe get nodes
 
 ```shell
 make images              # build every component and load it into kind
-make sandbox-base-image  # the Guest base image, also used by every Sandbox pod's trust init container
+make sandbox-base-image  # the Guest base image
 hack/public-roots.sh     # publish the public CA roots that Guests trust
 make deploy              # the boxe Helm chart, CRDs first
 ```

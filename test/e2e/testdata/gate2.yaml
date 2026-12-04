@@ -103,18 +103,6 @@ spec:
       - {key: boxe.dev/sandbox-node, operator: Exists}
       - {key: boxe.dev/not-enforcing, operator: Exists}
       terminationGracePeriodSeconds: 0
-      initContainers:
-      - name: trust
-        image: localhost:5001/boxe/sandbox-base:dev
-        command: [sh, -ec]
-        args:
-        - |
-          cat /etc/boxe/trust-src/public-roots.pem /etc/boxe/trust-src/boxe-mitm.pem >/etc/boxe/trust/ca-bundle.pem
-          cp /etc/boxe/trust-src/boxe-mitm.pem /etc/boxe/trust/boxe-mitm.pem
-        resources: {limits: {memory: 64Mi}}
-        volumeMounts:
-        - {name: trust-src, mountPath: /etc/boxe/trust-src, readOnly: true}
-        - {name: trust, mountPath: /etc/boxe/trust}
       containers:
       - name: main
         image: localhost:5001/boxe/sandbox-base:dev
@@ -133,13 +121,11 @@ spec:
         - {name: t, mountPath: /t, readOnly: true}
       volumes:
       - {name: t, configMap: {name: gate2-scripts}}
-      - name: trust-src
+      - name: trust
         projected:
           sources:
-          - clusterTrustBundle: {signerName: boxe.dev/public-roots, labelSelector: {}, path: public-roots.pem}
+          - clusterTrustBundle: {signerName: boxe.dev/guest-trust, labelSelector: {}, path: ca-bundle.pem}
           - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: boxe-mitm.pem}
-      - name: trust
-        emptyDir: {sizeLimit: 8Mi}
 ---
 apiVersion: v1
 kind: Pod

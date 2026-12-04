@@ -28,13 +28,12 @@
     "settings": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["trustDomain", "ingressDomain", "ingressAudience", "sandboxRuntimeClasses", "sandboxInitImage", "credentialProviders"],
+      "required": ["trustDomain", "ingressDomain", "ingressAudience", "sandboxRuntimeClasses", "credentialProviders"],
       "properties": {
         "trustDomain": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"},
         "ingressDomain": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"},
         "ingressAudience": {"$ref": "#/definitions/nonEmpty"},
         "sandboxRuntimeClasses": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"}},
-        "sandboxInitImage": {"type": "string"},
         "credentialProviders": {
           "oneOf": [
             {"$ref": "#/definitions/provider"},

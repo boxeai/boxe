@@ -22,4 +22,3 @@ tests:
   asserts:
   - equal: {path: data.ingressDomain, value: sandboxes.example.com}
   - equal: {path: data.sandboxRuntimeClasses, value: kata-clh}
-  - equal: {path: data.sandboxInitImage, value: registry.example.com/boxe/sandbox-base:v0.0.0}

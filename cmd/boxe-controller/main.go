@@ -89,14 +89,10 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	ingressDomain := fs.String("ingress-domain", policy.DefaultIngressDomain, "the install's ingress domain, reserved for sandboxToken rules (equal to boxe-ingress's and boxe-egress's)")
 	ingressAudience := fs.String("ingress-audience", policy.DefaultIngressAudience, "the only audience a sandboxToken rule may name (boxe-ingress's --token-audience)")
 	runtimeClasses := fs.String("sandbox-runtime-classes", "", "the install's sandboxRuntimeClasses (comma-separated): a SandboxClass on any other RuntimeClass is not accepted")
-	initImage := fs.String("sandbox-init-image", "", "the install's sandboxInitImage: the trust init container of every class-made Sandbox pod")
 	_ = fs.Parse(args)
 	rcs, err := installsettings.ParseRuntimeClasses(*runtimeClasses)
 	if err != nil {
 		return err
-	}
-	if err := installsettings.ValidateImage(*initImage); err != nil {
-		return fmt.Errorf("--sandbox-init-image: %w", err)
 	}
 	install := policy.Install{IngressDomain: *ingressDomain, IngressAudience: *ingressAudience}
 	if err := install.Validate(); err != nil {
@@ -186,7 +182,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	sc := &sandboxreconcile.Controller{Workers: 2, R: &sandboxreconcile.Reconciler{
 		Dynamic: dc, Kube: kube, TrustDomain: *trustDomain, IngressDomain: *ingressDomain, Resync: *resync,
-		Render: sandboxrender.Settings{RuntimeClasses: rcs, InitImage: *initImage},
+		Render: sandboxrender.Settings{RuntimeClasses: rcs},
 		Log:    log, Metrics: sandboxreconcile.NewMetrics(reg),
 	}}
 	go sc.Run(ctx)

@@ -22,14 +22,6 @@ spec:
       - {key: boxe.dev/sandbox-node, operator: Exists, effect: NoSchedule}
       - {key: boxe.dev/not-enforcing, operator: Exists, effect: NoSchedule}
       terminationGracePeriodSeconds: 0
-      initContainers:
-      - name: trust
-        image: python:3.13-alpine
-        command: [sh, -ec, 'cat /trust-src/public-roots.pem /trust-src/boxe-mitm.pem >/trust/ca-bundle.pem']
-        resources: {limits: {memory: 64Mi}}
-        volumeMounts:
-        - {name: trust-src, mountPath: /trust-src, readOnly: true}
-        - {name: trust, mountPath: /trust}
       containers:
       - name: main
         image: python:3.13-alpine
@@ -40,13 +32,11 @@ spec:
         volumeMounts:
         - {name: trust, mountPath: /etc/boxe/trust, readOnly: true}
       volumes:
-      - name: trust-src
+      - name: trust
         projected:
           sources:
-          - clusterTrustBundle: {signerName: boxe.dev/public-roots, labelSelector: {}, path: public-roots.pem}
+          - clusterTrustBundle: {signerName: boxe.dev/guest-trust, labelSelector: {}, path: ca-bundle.pem}
           - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: boxe-mitm.pem}
-      - name: trust
-        emptyDir: {sizeLimit: 8Mi}
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxWarmPool

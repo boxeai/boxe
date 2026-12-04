@@ -19,9 +19,6 @@ settings:
   ingressAudience: boxe-ingress
   # The Kata RuntimeClasses Sandbox pods may use.
   sandboxRuntimeClasses: [kata-qemu]
-  # The image of the trust init container in every Sandbox pod: any image
-  # with sh, cat and cp. Empty: <image.registry>/sandbox-base:<image.tag>.
-  sandboxInitImage: ""
   # The Credential Providers the Egress Gateway calls, as Agent Substrate's
   # --credential-provider: an object or a list of them, with keys enabled,
   # name (the host of the credential URIs it serves), address and
@@ -118,9 +115,10 @@ ca:
   # Per-hostname ingress certificates (15 minutes). Callers outside the
   # cluster install the new root themselves: ageIn is their time to do so.
   ingressServing: {ageIn: 24h, ageOut: 30m}
-  # Interception certificates (15 minutes). A Guest copies its trust bundle
-  # once, at start: a Sandbox running longer than ageIn when a new root
-  # starts signing fails on inspected TLS and must be recreated; each such
+  # Interception certificates (15 minutes). A Guest's processes load their
+  # trust roots at start: a process running longer than ageIn when a new
+  # root starts signing fails on inspected TLS until it restarts or the
+  # Sandbox is recreated; each such
   # pod gets a Warning Event (reason TrustBundleStale) when the root is added
   # and when it signs.
   egressMitm: {ageIn: 168h, ageOut: 30m}

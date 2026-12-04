@@ -10,11 +10,11 @@
 #
 # The Guest runs the boxe base image (images/sandbox-base), privileged inside
 # the microVM so dockerd can run, and trusts the Egress Gateway through
-# /etc/boxe/trust/ca-bundle.pem: public roots plus the gateway's root. A
-# projected clusterTrustBundle source holds one signer's bundles, so the two
-# signers are projected as two files and the init container joins them.
-# Needs the ClusterTrustBundles for both signers: boxe.dev/egress-mitm
-# (published at install) and boxe.dev/public-roots (hack/public-roots.sh).
+# /etc/boxe/trust/ca-bundle.pem: public roots plus the gateway's root, as
+# the CA rotation job joins them in ClusterTrustBundle
+# boxe.dev:guest-trust:primary (signer boxe.dev/guest-trust), projected
+# straight into the pod, with the gateway's roots alone beside it as
+# boxe-mitm.pem. It needs the public roots published (hack/public-roots.sh).
 #
 # The pod label boxe.dev/profile: sandbox-base is what
 # examples/egress-policies/aws-role.yaml selects.
@@ -39,18 +39,6 @@ spec:
       # take Sandboxes.
       tolerations:
       - {key: boxe.dev/sandbox-node, operator: Exists, effect: NoSchedule}
-      initContainers:
-      - name: trust
-        image: localhost:5001/boxe/sandbox-base:dev
-        command: [sh, -ec]
-        args:
-        - |
-          cat /etc/boxe/trust-src/public-roots.pem /etc/boxe/trust-src/boxe-mitm.pem >/etc/boxe/trust/ca-bundle.pem
-          cp /etc/boxe/trust-src/boxe-mitm.pem /etc/boxe/trust/boxe-mitm.pem
-        resources: {limits: {memory: 64Mi}}
-        volumeMounts:
-        - {name: trust-src, mountPath: /etc/boxe/trust-src, readOnly: true}
-        - {name: trust, mountPath: /etc/boxe/trust}
       containers:
       - name: main
         image: localhost:5001/boxe/sandbox-base:dev
@@ -92,19 +80,17 @@ spec:
         - {name: trust, mountPath: /etc/boxe/trust, readOnly: true}
         - {name: docker-store, mountPath: /var/lib/boxe/docker-store}
       volumes:
-      - name: trust-src
+      - name: trust
         projected:
           sources:
           - clusterTrustBundle:
-              signerName: boxe.dev/public-roots
+              signerName: boxe.dev/guest-trust
               labelSelector: {}
-              path: public-roots.pem
+              path: ca-bundle.pem
           - clusterTrustBundle:
               signerName: boxe.dev/egress-mitm
               labelSelector: {}
               path: boxe-mitm.pem
-      - name: trust
-        emptyDir: {sizeLimit: 8Mi}
       # Holds the ext4 image that boxe-guest-init loop-mounts at /var/lib/docker.
       - name: docker-store
         emptyDir: {sizeLimit: 20Gi}

@@ -104,7 +104,7 @@ Rules that hold everywhere:
 
 ### CA roots and rotation
 
-boxe has five CAs: component, Sandbox, token issuer serving, ingress serving and interception (MITM). cert-manager issues each root, self-signed, into a source Secret `<pool>-source`, and renews it with a new key before it expires. No signer reads that Secret. Each signer reads a CA pool Secret (`internal/localca`): one CA signs, every CA in the pool is trusted.
+boxe has five CAs, and publishes a sixth bundle, the Guest's ([section 9](#9-tls-interception-and-trust-in-the-guest)): component, Sandbox, token issuer serving, ingress serving and interception (MITM). cert-manager issues each root, self-signed, into a source Secret `<pool>-source`, and renews it with a new key before it expires. No signer reads that Secret. Each signer reads a CA pool Secret (`internal/localca`): one CA signs, every CA in the pool is trusted.
 
 `boxe-ca rotate` (`internal/carotation`), run every minute by a CronJob, keeps each pool in step with its source:
 
@@ -114,7 +114,7 @@ boxe has five CAs: component, Sandbox, token issuer serving, ingress serving and
 
 A source that is missing, unparseable, not a self-signed CA, not valid now, has a key that does not match, or (for the ingress serving CA) lacks the exact name constraints, never changes the pool; nor is a pool that cannot be parsed ever overwritten. The rotation job is the only holder of `attest` on boxe's five signer names, so it is the only writer of their bundles.
 
-A Guest copies its trust bundle once, at start ([section 9](#9-tls-interception-and-trust-in-the-guest)), so the interception CA has a long age-in (7 days), and a Sandbox older than that fails inspected TLS once the new root signs. The job writes a Warning Event, reason `TrustBundleStale`, on every pod that mounts the interception bundle and started before the new root was published, when it is added and when it signs.
+A Guest's processes load their trust roots at start ([section 9](#9-tls-interception-and-trust-in-the-guest)), so the interception CA has a long age-in (7 days), and a process older than that fails inspected TLS once the new root signs. The job writes a Warning Event, reason `TrustBundleStale`, on every pod that mounts the interception bundle and started before the new root was published, when it is added and when it signs.
 
 ### Sandbox Tokens and the issuer
 
@@ -312,8 +312,8 @@ The ingress domain is reserved: any other rule naming it is Invalid and `*` neve
 
 The interception CA pool lives in Secret `boxe-egress-mitm-ca`, mounted only into `boxe-certminter`, which re-reads it every 30 seconds. Its root is published as ClusterTrustBundle `boxe.dev:egress-mitm:primary` (signer `boxe.dev/egress-mitm`). Mozilla's public roots are published as `boxe.dev:public-roots:mozilla` (signer `boxe.dev/public-roots`) by `hack/public-roots.sh` from a pinned extract; only platform admins may publish to that signer.
 
-- Every Sandbox gets one bundle file, `/etc/boxe/trust/ca-bundle.pem`: the public roots plus the boxe interception root. A projected volume selects only one signer per source, so an init container joins the two. Running Sandboxes keep the bundle they started with.
-- `boxe-controller` renders the init container `trust` into every class-made Sandbox pod, from the install's `sandboxInitImage`, as UID 1000 with a read-only root filesystem. A hand-written template does the same itself.
+- Every Sandbox gets one bundle file, `/etc/boxe/trust/ca-bundle.pem`: the public roots plus the boxe interception roots. The rotation job joins them: on every run it publishes ClusterTrustBundle `boxe.dev:guest-trust:primary` (signer `boxe.dev/guest-trust`) as every certificate of every `boxe.dev/public-roots` bundle plus the interception pool's roots, before the pool is written, so no interception leaf is signed by a root the Guest bundle lacks. Without usable public roots it never publishes one: an existing one keeps its certificates and still gains new interception roots, none is created, and the run fails.
+- Container `main` mounts a projected volume of signer `boxe.dev/guest-trust` (`ca-bundle.pem`) and of signer `boxe.dev/egress-mitm` (`boxe-mitm.pem`) at `/etc/boxe/trust`, read-only. No container runs before `main`. Without a Guest bundle the volume cannot be mounted and no Sandbox pod starts. A hand-written template mounts the same volume. boxe guarantees the bundle at start. The kubelet keeps the file current, and with `kata-qemu` a running Guest sees a change within seconds; but a process that has loaded its roots, the system store the base image fills at start, and a nested container already running keep what they had.
 - Container `main` gets `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `PIP_CERT`, `AWS_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `DENO_CERT`, `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH` and `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`, all pointing at it. Neither a class nor a Sandbox may set these names. Run as root, the base image also installs the bundle into the system store; at `NonRoot` only the variables apply.
 - Nested containers get the bundle by default: the base image wraps runc so that every container dockerd or BuildKit starts gets a read-only bind at `/dev/boxe/ca-bundle.pem` and the trust variables, unless it sets them itself or `BOXE_NESTED_TRUST=off`. This is a convenience, not enforcement: the buildx `docker-container` driver and tools that ignore both the variables and the system store need the bundle passed by hand.
 - Clients that pin certificates need a `tlsPassthrough` rule and get no credential.
@@ -410,7 +410,7 @@ Rendering rules:
 
 - Commands, args and env are literal: every `$` is escaped, so the kubelet's `$(VAR)` expansion never applies.
 - The pod carries no annotations of the class's or the Sandbox's, so no `io.katacontainers.*` setting can be asked for; the creator stamp reaches the pod through the claim.
-- The pod carries `boxe.dev/class: <class>` beside the class's `labels`, boxe's node selector and toleration, and the trust init container. The Sandbox object's own labels and annotations are never copied down.
+- The pod carries `boxe.dev/class: <class>` beside the class's `labels`, boxe's node selector and toleration, and the trust volume. The Sandbox object's own labels and annotations are never copied down.
 - A later change to the class, or its deletion, does not touch a Sandbox already rendered. A backend object someone deletes is rendered again against the class as it is then, and the Sandbox fails closed if it no longer fits.
 - A Sandbox outside its class gets no backend objects.
 

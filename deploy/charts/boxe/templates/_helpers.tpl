@@ -22,14 +22,6 @@ boxe.image: the image of one boxe component, (list . "<name>").
 {{- end -}}
 
 {{/*
-boxe.sandboxInitImage: settings.sandboxInitImage, or boxe's own Guest base
-image from the same registry and tag as the components.
-*/}}
-{{- define "boxe.sandboxInitImage" -}}
-{{- .Values.settings.sandboxInitImage | default (printf "%s/sandbox-base:%s" .Values.image.registry (include "boxe.imageTag" .)) -}}
-{{- end -}}
-
-{{/*
 boxe.platformPlacement: nodeSelector, tolerations and affinity of every
 Deployment and Job. Platform components never run on sandbox nodes, whose
 taints they do not tolerate.
@@ -54,7 +46,6 @@ trustDomain: {{ .Values.settings.trustDomain | quote }}
 ingressDomain: {{ .Values.settings.ingressDomain | quote }}
 ingressAudience: {{ .Values.settings.ingressAudience | quote }}
 sandboxRuntimeClasses: {{ join "," .Values.settings.sandboxRuntimeClasses | quote }}
-sandboxInitImage: {{ include "boxe.sandboxInitImage" . | quote }}
 credentialProviders: {{ .Values.settings.credentialProviders | toJson | quote }}
 {{- end -}}
 

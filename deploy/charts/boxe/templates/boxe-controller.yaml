@@ -128,7 +128,6 @@ spec:
         - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
         - {name: BOXE_INGRESS_AUDIENCE, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressAudience}}}
         - {name: BOXE_SANDBOX_RUNTIME_CLASSES, valueFrom: {configMapKeyRef: {name: boxe-install, key: sandboxRuntimeClasses}}}
-        - {name: BOXE_SANDBOX_INIT_IMAGE, valueFrom: {configMapKeyRef: {name: boxe-install, key: sandboxInitImage}}}
         args:
         - run
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
@@ -139,9 +138,8 @@ spec:
         - --ingress-domain=$(BOXE_INGRESS_DOMAIN)
         - --ingress-audience=$(BOXE_INGRESS_AUDIENCE)
         # The Sandbox renderer (P8.4): which RuntimeClasses a SandboxClass
-        # may name, and the trust init container's image.
+        # may name.
         - --sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
-        - --sandbox-init-image=$(BOXE_SANDBOX_INIT_IMAGE)
         ports:
         - {name: health, containerPort: 8081}
         - {name: metrics, containerPort: 9091}

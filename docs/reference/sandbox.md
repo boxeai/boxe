@@ -159,7 +159,7 @@ The status reports what the claim, the agent-sandbox Sandbox, the pod, the selec
 | `NoCreator` | The Sandbox has no `boxe.dev/creator` stamp, so boxe makes no claim for it. | Check that boxe's admission policies are installed, then create the Sandbox again. |
 | `SandboxUnreadable` | `boxe-controller` cannot read the Sandbox, so it makes no claim. | Check `boxe-controller`'s logs and RBAC. |
 | `ClassNotFound` | The SandboxClass named in `className` does not exist. | `boxectl sandbox classes` lists the classes you may use. |
-| `ClassNotAccepted` | The class is not valid under this install (see its `Accepted` condition), or the install's `sandboxInitImage` is not valid. | An admin fixes the class. |
+| `ClassNotAccepted` | The class is not valid under this install (see its `Accepted` condition). | An admin fixes the class. |
 | `ImageNotAllowed` | `image` is neither the class's default nor matched by its `image.allowed`. | Pick an allowed image. |
 | `ResourcesNotAllowed` | A `resources` value is zero, not a quantity, or above the class's max. | Ask for less. |
 | `EnvNotAllowed` | An `env` name is set by the class or by boxe (the trust bundle variables such as `SSL_CERT_FILE`), or an entry is malformed. | Use another name. |

@@ -13,8 +13,14 @@
 # yet. A run that finds a source or pool it cannot use changes nothing and
 # fails (the Job's status). See docs/guides/operations.md#rotation.
 #
-# The rotation job is the only holder of attest on the five signer names, so
-# nothing else can publish a boxe root.
+# It also publishes the Guest trust bundle boxe.dev:guest-trust:primary
+# (signer boxe.dev/guest-trust): every ClusterTrustBundle of the admins'
+# public-roots signer plus the interception roots. Every Sandbox pod mounts
+# it as /etc/boxe/trust/ca-bundle.pem. Without public roots it never
+# publishes one: an existing one keeps its certificates and the run fails.
+#
+# The rotation job is the only holder of attest on boxe's six signer names,
+# so nothing else can publish a boxe root.
 {{- $ca := .Values.ca }}
 {{- $cas := list
   (dict "name" "component-identity" "cert" "boxe-podcert-ca" "pool" "boxe-podcert-ca" "v" $ca.componentIdentity)
@@ -104,7 +110,8 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-ca-rotate}
 subjects: [{kind: ServiceAccount, name: boxe-ca-rotate, namespace: boxe-system}]
 ---
 # Publishing a ClusterTrustBundle for a signer name needs attest on it; only
-# this account holds it for boxe's signers. Pods are listed, and Events
+# this account holds it for boxe's signers. ClusterTrustBundles are listed
+# (public data) to read the public roots. Pods are listed, and Events
 # written, to warn Sandboxes whose Guest trust bundle predates a new
 # interception root.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -113,14 +120,14 @@ metadata: {name: boxe-ca-rotate}
 rules:
 - apiGroups: [certificates.k8s.io]
   resources: [signers]
-  resourceNames: [boxe.dev/component-identity, boxe.dev/sandbox-identity, boxe.dev/token-issuer, boxe.dev/ingress-serving, boxe.dev/egress-mitm]
+  resourceNames: [boxe.dev/component-identity, boxe.dev/sandbox-identity, boxe.dev/token-issuer, boxe.dev/ingress-serving, boxe.dev/egress-mitm, boxe.dev/guest-trust]
   verbs: [attest]
 - apiGroups: [certificates.k8s.io]
   resources: [clustertrustbundles]
-  verbs: [create]
+  verbs: [create, list]
 - apiGroups: [certificates.k8s.io]
   resources: [clustertrustbundles]
-  resourceNames: ["boxe.dev:component-identity:primary", "boxe.dev:sandbox-identity:primary", "boxe.dev:token-issuer:primary", "boxe.dev:ingress-serving:primary", "boxe.dev:egress-mitm:primary"]
+  resourceNames: ["boxe.dev:component-identity:primary", "boxe.dev:sandbox-identity:primary", "boxe.dev:token-issuer:primary", "boxe.dev:ingress-serving:primary", "boxe.dev:egress-mitm:primary", "boxe.dev:guest-trust:primary"]
   verbs: [get, update]
 - apiGroups: [""]
   resources: [pods]
