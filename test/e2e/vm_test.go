@@ -32,6 +32,10 @@ func TestMain(m *testing.M) {
 			os.Setenv(k, v)
 		}
 	}
+	if err := e2eSeedGrants(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	os.Exit(m.Run())
 }
 

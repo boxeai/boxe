@@ -9,6 +9,12 @@
 // removes the grant when the test ends. The provider reads the policy once
 // at start, so every change restarts it and waits until every new pod has
 // loaded the change.
+//
+// The grants no suite changes while it runs (e2eSeeded: a Sandbox
+// namespace reading its own Secrets) are written once, before any suite
+// runs (e2eSeedGrants, from TestMain), so asking for one again neither
+// writes nor restarts, and its cleanup keeps it. A restart of the provider
+// is what made those suites disruptive.
 package e2e
 
 import (
@@ -48,12 +54,73 @@ type e2ePolicyFile struct {
 	Policies []e2ePolicyEntry `json:"policies"`
 }
 
+// e2eSeeded are the namespaces granted their own Secrets for the whole run.
+var e2eSeeded = []string{awpNS, hcNS, g2NS, fmNS, svNS, tmNS}
+
+// e2eSeedGrants writes e2eSeeded's grants into the policy, keeping every
+// other entry, and restarts the provider if that changed anything.
+func e2eSeedGrants() error {
+	e2ePolicyMu.Lock()
+	defer e2ePolicyMu.Unlock()
+	file, err := e2eReadPolicy()
+	if err != nil {
+		return err
+	}
+	changed := false
+	for _, ns := range e2eSeeded {
+		want := e2ePolicyEntry{Namespace: ns, AllowedNamespaces: []string{ns}}
+		var have []e2ePolicyEntry
+		for _, e := range file.Policies {
+			if e.Namespace == ns {
+				have = append(have, e)
+			}
+		}
+		if len(have) == 1 && e2eSameEntry(have[0], want) {
+			continue
+		}
+		file.Policies = slices.DeleteFunc(file.Policies, func(e e2ePolicyEntry) bool { return e.Namespace == ns })
+		file.Policies = append(file.Policies, want)
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	if err := e2eWritePolicy(file); err != nil {
+		return err
+	}
+	for _, args := range [][]string{
+		{"-n", dlInstallNS, "rollout", "restart", "deployment/boxe-credprovider-k8s"},
+		{"-n", dlInstallNS, "rollout", "status", "deployment/boxe-credprovider-k8s", "--timeout=180s"},
+	} {
+		if out, err := dlTry(args...); err != nil {
+			return fmt.Errorf("seeding the namespace policy: %v: %s", err, out)
+		}
+	}
+	return nil
+}
+
+func e2eSameEntry(a, b e2ePolicyEntry) bool {
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return string(x) == string(y)
+}
+
+// e2eIsSeed reports whether entries are exactly sandboxNS's seeded grant.
+func e2eIsSeed(sandboxNS string, entries []e2ePolicyEntry) bool {
+	return slices.Contains(e2eSeeded, sandboxNS) && len(entries) == 1 &&
+		e2eSameEntry(entries[0], e2ePolicyEntry{Namespace: sandboxNS, AllowedNamespaces: []string{sandboxNS}})
+}
+
 // e2eGrant lets Sandboxes of sandboxNS read Secrets in secretNSs, replacing
 // any entries the helpers made for sandboxNS, restarts the provider and
 // waits until it has loaded the grant. The grant is removed when t ends.
 func e2eGrant(t *testing.T, sandboxNS string, secretNSs ...string) {
 	t.Helper()
-	e2eSetGrants(t, sandboxNS, e2ePolicyEntry{Namespace: sandboxNS, AllowedNamespaces: secretNSs})
+	entry := e2ePolicyEntry{Namespace: sandboxNS, AllowedNamespaces: secretNSs}
+	e2eSetGrants(t, sandboxNS, entry)
+	if e2eIsSeed(sandboxNS, []e2ePolicyEntry{entry}) {
+		return // seeded: kept for the run
+	}
 	t.Cleanup(func() { e2eRevokeTry(sandboxNS) })
 }
 
@@ -110,13 +177,25 @@ func e2eSetGrants(t *testing.T, sandboxNS string, entries ...e2ePolicyEntry) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file.Policies = slices.DeleteFunc(file.Policies, func(e e2ePolicyEntry) bool { return e.Namespace == sandboxNS })
-	file.Policies = append(file.Policies, entries...)
-	if err := e2eWritePolicy(file); err != nil {
-		t.Fatal(err)
+	var have []e2ePolicyEntry
+	for _, e := range file.Policies {
+		if e.Namespace == sandboxNS {
+			have = append(have, e)
+		}
 	}
-	dlKubectl(t, "-n", dlInstallNS, "rollout", "restart", "deployment/boxe-credprovider-k8s")
-	dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deployment/boxe-credprovider-k8s", "--timeout=180s")
+	same := len(have) == len(entries)
+	for i := range have {
+		same = same && e2eSameEntry(have[i], entries[i])
+	}
+	if !same {
+		file.Policies = slices.DeleteFunc(file.Policies, func(e e2ePolicyEntry) bool { return e.Namespace == sandboxNS })
+		file.Policies = append(file.Policies, entries...)
+		if err := e2eWritePolicy(file); err != nil {
+			t.Fatal(err)
+		}
+		dlKubectl(t, "-n", dlInstallNS, "rollout", "restart", "deployment/boxe-credprovider-k8s")
+		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deployment/boxe-credprovider-k8s", "--timeout=180s")
+	}
 	var want []string
 	for _, e := range entries {
 		want = append(want, e.AllowedNamespaces...)
