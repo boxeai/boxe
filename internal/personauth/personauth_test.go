@@ -1,6 +1,7 @@
 package personauth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -534,5 +535,36 @@ func TestSafeReturn(t *testing.T) {
 	h := sha256.Sum256([]byte("x"))
 	if hash("x") != base64.RawURLEncoding.EncodeToString(h[:]) {
 		t.Fatal("hash")
+	}
+}
+
+// A value sealed with one key opens with any Sealer holding that key, as
+// its sealing key or as an opening key, and with no other.
+func TestSealerKeyRing(t *testing.T) {
+	a, b := bytes.Repeat([]byte{1}, KeySize), bytes.Repeat([]byte{2}, KeySize)
+	old, _ := NewSealer(a)
+	sealed, err := old.Seal("session", "h", "v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotated, _ := NewSealer(b, a) // b seals, a still opens
+	var got string
+	if err := rotated.Open("session", "h", sealed, &got); err != nil || got != "v" {
+		t.Fatalf("the previous key's value did not open: %v", err)
+	}
+	fresh, _ := rotated.Seal("session", "h", "w")
+	if err := old.Open("session", "h", fresh, &got); err == nil {
+		t.Fatal("a value sealed with the new key opened with the old key alone")
+	}
+	next, _ := NewSealer(a, b) // a seals, b (the next key) already opens
+	if err := next.Open("session", "h", fresh, &got); err != nil || got != "w" {
+		t.Fatalf("the next key's value did not open: %v", err)
+	}
+	retired, _ := NewSealer(b)
+	if err := retired.Open("session", "h", sealed, &got); err == nil {
+		t.Fatal("a retired key's value still opens")
+	}
+	if _, err := NewSealer(a, []byte("short")); err == nil {
+		t.Fatal("a short opening key was accepted")
 	}
 }

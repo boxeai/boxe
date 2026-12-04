@@ -198,7 +198,7 @@ Fix each policy, checking it offline first with `boxectl lint` and `boxectl test
 
 **`BoxeIdentityTokenNotReady`.**
 
-- `component="key_pool"`: `go run ./cmd/boxe-identity keys list` shows the pool. If the Secret is missing, re-run the init Job ([People session key](#people-session-key) shows how; the Job is `boxe-identity-init`). If no key is active, `activate` one ([Sandbox Token signing keys](#sandbox-token-signing-keys)).
+- `component="key_pool"`: `go run ./cmd/boxe-identity keys list` shows the pool. If the Secret is missing, run the init Job again: `kubectl -n boxe-system delete job -l app.kubernetes.io/name=boxe-identity-init --wait=true`, then `helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values`, which creates it again. If no key is active, `activate` one ([Sandbox Token signing keys](#sandbox-token-signing-keys)).
 - `component="issuer_ca"`: the pool comes from the rotation job. Check `kubectl -n boxe-system get certificate boxe-identity-issuer-ca` and the logs of the latest `boxe-ca-rotate` Job ([How a CA rotates](#how-a-ca-rotates)).
 
 ### Runbook: Credential Provider failing
@@ -251,7 +251,7 @@ cert-manager issues every CA root and renews it, with a new key, `ca.renewBefore
 | Key | Secret | Rotation |
 |---|---|---|
 | Sandbox Token signing keys | `boxe-identity-token-keys` (Job `boxe-identity-init`) | Overlapping, with `boxe-identity keys` |
-| People session key | `boxe-ingress-session-key` (Job `boxe-ingress-init`) | Replace only: everyone logs in again |
+| People session key | `boxe-ingress-session-key` (Job `boxe-ingress-init`) | Overlapping, with `boxe-ingress-extproc session-key` |
 
 ### How a CA rotates
 
@@ -300,14 +300,18 @@ Tokens signed by the old key keep verifying until `retire`. For a **compromised 
 
 ### People session key
 
-Replacing it logs everyone out. Each init Job is named by a hash of its spec and removed 5 minutes after it finishes, so delete it if it is still there and upgrade the release, which creates it again:
+The People session key seals login state, login tickets and session cookies. Its Secret `boxe-ingress-session-key` holds the sealing key (`key`) and, during a rotation, a key only opened with: `next` (coming in) or `previous` (going out). `boxe-ingress` re-reads the Secret every 30 seconds, so each step reaches every replica within a minute or two of the kubelet refreshing the mounted Secret. Rotate it without logging anyone out with `boxe-ingress-extproc session-key`, from the repository or the `boxe-ingress-extproc` image, with your kubeconfig (`--context`, `--kubeconfig`, `--namespace`):
 
 ```shell
-kubectl -n boxe-system delete secret boxe-ingress-session-key
-kubectl -n boxe-system delete job -l app.kubernetes.io/name=boxe-ingress-init --wait=true
-helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values
-kubectl -n boxe-system rollout restart deploy/boxe-ingress
+go run ./cmd/boxe-ingress-extproc session-key add        # a new key in next: opened with, not sealing
+# refused for 2 minutes (--propagation), until every replica has it
+go run ./cmd/boxe-ingress-extproc session-key activate   # the new key seals; the old one stays as previous
+# refused for 30 minutes (--session-ttl), until every session the old key sealed has expired
+go run ./cmd/boxe-ingress-extproc session-key retire     # the old key is dropped
+go run ./cmd/boxe-ingress-extproc session-key list
 ```
+
+`--force` skips a wait. For a **compromised key**, `add`, `activate --force` and `retire --force`: everyone whose session the old key sealed logs in again.
 
 ## Upgrades and the CRD skew guard
 

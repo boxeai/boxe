@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -110,7 +111,10 @@ type Config struct {
 	SessionTTL time.Duration
 	// Key is the 32-byte key that seals state, tickets and session
 	// cookies, shared by every replica and held by boxe-ingress only.
-	Key []byte
+	// OpenKeys are further keys values are opened with but never sealed
+	// with (a key being rotated in, or out). SetKeys replaces both.
+	Key      []byte
+	OpenKeys [][]byte
 	// HTTPClient reaches the issuer (its CA configured).
 	HTTPClient *http.Client
 	Now        func() time.Time
@@ -121,7 +125,7 @@ type Config struct {
 // concurrent use.
 type Authenticator struct {
 	cfg    Config
-	sealer *Sealer
+	sealer atomic.Pointer[Sealer]
 
 	mu       sync.RWMutex
 	provider *oidc.Provider
@@ -152,11 +156,22 @@ func New(cfg Config) (*Authenticator, error) {
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: exchangeTimeout}
 	}
-	s, err := NewSealer(cfg.Key)
-	if err != nil {
+	a := &Authenticator{cfg: cfg}
+	if err := a.SetKeys(cfg.Key, cfg.OpenKeys...); err != nil {
 		return nil, err
 	}
-	return &Authenticator{cfg: cfg, sealer: s}, nil
+	return a, nil
+}
+
+// SetKeys makes key the sealing key and others keys values are also opened
+// with, for every request from now on. On an error the keys in use stay.
+func (a *Authenticator) SetKeys(key []byte, others ...[]byte) error {
+	s, err := NewSealer(key, others...)
+	if err != nil {
+		return err
+	}
+	a.sealer.Store(s)
+	return nil
 }
 
 func (a *Authenticator) now() time.Time {
@@ -362,7 +377,7 @@ func (a *Authenticator) Login(host, returnPath string) (Reply, error) {
 	}
 	st := loginState{Host: host, Return: safeReturn(returnPath), Nonce: nonce, Verifier: verifier, Bind: hash(bind),
 		Exp: a.now().Add(stateTTL).Unix()}
-	state, err := a.sealer.Seal("state", a.cfg.LoginHost, st)
+	state, err := a.sealer.Load().Seal("state", a.cfg.LoginHost, st)
 	if err != nil {
 		return Reply{}, err
 	}
@@ -388,7 +403,7 @@ func (a *Authenticator) Callback(ctx context.Context, q url.Values) (Reply, *ing
 		return Reply{}, nil, fmt.Errorf("%w: the issuer answered %q", ErrLoginFailed, e)
 	}
 	var st loginState
-	if err := a.sealer.Open("state", a.cfg.LoginHost, q.Get("state"), &st); err != nil {
+	if err := a.sealer.Load().Open("state", a.cfg.LoginHost, q.Get("state"), &st); err != nil {
 		return Reply{}, nil, fmt.Errorf("%w: state: %v", ErrLoginFailed, err)
 	}
 	now := a.now()
@@ -426,7 +441,7 @@ func (a *Authenticator) Callback(ctx context.Context, q url.Values) (Reply, *ing
 	}
 	t := ticket{Host: st.Host, Return: st.Return, Bind: st.Bind, Exp: now.Add(ticketTTL).Unix(),
 		Session: session{Host: st.Host, Exp: exp.Unix(), Iat: now.Unix(), Person: person}}
-	sealed, err := a.sealer.Seal("ticket", st.Host, t)
+	sealed, err := a.sealer.Load().Seal("ticket", st.Host, t)
 	if err != nil {
 		return Reply{}, nil, err
 	}
@@ -448,7 +463,7 @@ func (a *Authenticator) Callback(ctx context.Context, q url.Values) (Reply, *ing
 // and is never forwarded.
 func (a *Authenticator) Landing(host string, q url.Values, loginCookie string) (Reply, *ingresspolicy.Person, error) {
 	var t ticket
-	if err := a.sealer.Open("ticket", host, q.Get("ticket"), &t); err != nil {
+	if err := a.sealer.Load().Open("ticket", host, q.Get("ticket"), &t); err != nil {
 		return Reply{}, nil, fmt.Errorf("%w: ticket: %v", ErrLoginFailed, err)
 	}
 	now := a.now()
@@ -460,7 +475,7 @@ func (a *Authenticator) Landing(host string, q url.Values, loginCookie string) (
 	case loginCookie == "" || hash(loginCookie) != t.Bind:
 		return Reply{}, nil, fmt.Errorf("%w: the login was started by another browser", ErrLoginFailed)
 	}
-	value, err := a.sealer.Seal("session", host, t.Session)
+	value, err := a.sealer.Load().Seal("session", host, t.Session)
 	if err != nil {
 		return Reply{}, nil, err
 	}
@@ -479,7 +494,7 @@ func (a *Authenticator) Landing(host string, q url.Values, loginCookie string) (
 // hostname it was issued for, and only before its expiry.
 func (a *Authenticator) Session(host, value string) (*ingresspolicy.Person, error) {
 	var s session
-	if err := a.sealer.Open("session", host, value, &s); err != nil {
+	if err := a.sealer.Load().Open("session", host, value, &s); err != nil {
 		return nil, ErrSessionInvalid
 	}
 	if s.Host != host {

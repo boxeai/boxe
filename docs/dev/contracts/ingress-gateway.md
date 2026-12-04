@@ -138,7 +138,7 @@ Configured per install on `boxe-ingress-extproc run` (`--oidc-*`, below); withou
 | `--oidc-emails-verified` | The install-level setting for an issuer that never sends `email_verified`: its emails count as verified when the claim is absent |
 | `--oidc-scopes` | Requested at login (default `openid,email,profile`; `openid` always) |
 | `--login-host` | The login host (default `login.<ingress-domain>`, and it must be under that domain); `https://<it>/callback` is the one redirect URI to register at the issuer. Also passed to `certs`, which then certifies that name |
-| `--session-key` | 32 bytes from Secret `boxe-ingress-session-key` (created by Job `boxe-ingress-init`, never overwritten; mounted only by the extproc container). Seals state, tickets and session cookies (AES-256-GCM, bound to purpose and hostname). Shared by the replicas. Rotate by deleting the Secret, re-running the Job and restarting: every Person logs in again |
+| `--session-key` | 32 bytes from Secret `boxe-ingress-session-key` (created by Job `boxe-ingress-init`, never overwritten; mounted only by the extproc container). Seals state, tickets and session cookies (AES-256-GCM, bound to purpose and hostname). Shared by the replicas. The Secret's `next` and `previous` keys, when present, open values but never seal them; the files are re-read every 30 seconds, so `boxe-ingress-extproc session-key add`, `activate` and `retire` rotate the key with no restart and no one logged out |
 | `--session-ttl` | Session cookie lifetime, default 30 minutes, never past the ID token's `exp` |
 
 ### Username and claims
