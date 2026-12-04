@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -254,8 +255,17 @@ func run(o options, log *slog.Logger) error {
 		},
 		Timeout: o.healthTimeout, Attempts: 3, Pause: time.Second,
 	}
-	table := &enforce.Table{ListenerPorts: enforce.PortRange{Min: pr.Min, Max: pr.Max}}
+	owner, err := enforce.ParseOwnerMode(o.tableOwner)
+	if err != nil {
+		return err
+	}
+	table := &enforce.Table{ListenerPorts: enforce.PortRange{Min: pr.Min, Max: pr.Max}, Owner: owner}
 	go watchTable(ctx, table, o.tableCheck, poke, log)
+	go func() {
+		if err := enforce.WatchKernel(ctx, poke); err != nil {
+			log.Error("kernel change events lost; only the periodic check remains", "err", err)
+		}
+	}()
 	rec := &nodeagent.Reconciler{
 		Config: nodeagent.Config{
 			NodeName: o.nodeName, TrustDomain: o.trustDomain,
@@ -268,6 +278,8 @@ func run(o options, log *slog.Logger) error {
 		},
 		Table:     table,
 		Taint:     &nodeagent.NodeTaint{Client: cs, Node: o.nodeName},
+		Guard:     enforce.LinkGuard{},
+		Metrics:   nodeMetrics,
 		Resolver:  &podnet.Resolver{CRI: cri, Timeout: 5 * time.Second},
 		Health:    health,
 		Listeners: listeners,
@@ -277,8 +289,21 @@ func run(o options, log *slog.Logger) error {
 		Log:       log,
 	}
 
+	owned := table.Owned()
+	log.Info("table ownership", "mode", owner, "owned", owned)
 	for {
 		res, err := rec.Reconcile(ctx)
+		if table.Owned() != owned {
+			owned = table.Owned()
+			if !owned && owner == enforce.OwnerAuto {
+				log.Warn("the kernel does not support owned, persistent nftables tables (6.9+); table inet boxe is built unowned, so any process with CAP_NET_ADMIN can change it until the next check repairs it")
+			}
+		}
+		if owned {
+			nodeMetrics.TableOwned.Set(1)
+		} else {
+			nodeMetrics.TableOwned.Set(0)
+		}
 		next := o.resync
 		switch {
 		case err != nil:
@@ -299,30 +324,71 @@ func run(o options, log *slog.Logger) error {
 	}
 }
 
-// watchTable reads the table every interval and pokes the reconcile loop as
-// soon as it is missing or of the wrong shape, so a deleted table is rebuilt
-// (and the node tainted meanwhile) without waiting for the next resync.
+// watchTable checks the table and the pod interfaces every interval and
+// pokes the reconcile loop as soon as the table is missing, not as built,
+// or holds other elements than were applied, or a pod interface has a
+// bypass or is quarantined, so that it is repaired (and the node tainted
+// meanwhile) without waiting for the next resync. The kernel's change
+// events (enforce.WatchKernel) poke it sooner; this is the backstop.
 func watchTable(ctx context.Context, t *enforce.Table, every time.Duration, poke func(), log *slog.Logger) {
 	if every <= 0 {
 		return
 	}
 	tick := time.NewTicker(every)
 	defer tick.Stop()
+	last := ""
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
 		}
-		cur, err := t.Read()
-		if err != nil {
-			log.Warn("reading the rule set", "err", err)
-			continue
-		}
-		if !cur.Exists || !cur.Current {
+		// The same finding again pokes nothing: the reconcile it poked
+		// acted on it, a failing reconcile retries on its own, and a
+		// bypass that stays keeps its veth quarantined.
+		why := checkNode(t)
+		if why != "" && why != last {
+			log.Debug("node check pokes the reconcile", "why", why)
 			poke()
 		}
+		last = why
 	}
+}
+
+// checkNode returns why the node needs a reconcile, or "".
+func checkNode(t *enforce.Table) string {
+	cur, err := t.Read()
+	switch {
+	case err != nil:
+		return "reading the rule set: " + err.Error()
+	case !cur.Exists:
+		return "rule set missing"
+	case !cur.Current:
+		return "rule set not as built: " + cur.Mismatch
+	}
+	if a := t.Applied(); a != nil && !enforce.Diff(cur.Elements, a).Empty() {
+		return "elements differ from those applied"
+	}
+	st := enforce.StateOf(cur.Elements)
+	skip := map[string]bool{}
+	for _, n := range append(st.NodeInterfaces, st.Exempt...) {
+		skip[n] = true
+	}
+	found, err := enforce.ScanBypasses(func(n string) bool { return skip[n] })
+	switch {
+	case err != nil:
+		return "bypass scan: " + err.Error()
+	case len(found) > 0:
+		var all []string
+		for _, b := range found {
+			all = append(all, b.String())
+		}
+		return "bypass: " + strings.Join(all, "; ")
+	}
+	if q, err := enforce.Quarantined(); err != nil || len(q) > 0 {
+		return "quarantined interfaces"
+	}
+	return ""
 }
 
 type informerSource struct {

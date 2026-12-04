@@ -1,0 +1,384 @@
+//go:build e2e
+
+// Tampering with the node confinement on boxe-worker2, from the node's root
+// (docker exec into the kind node), with a Kata Guest confined there:
+//
+//   - live-tamper-refused: boxe-node owns table inet boxe, so root's nft
+//     cannot replace a rule, set the table dormant, add an element, add a
+//     chain, flush a chain or delete it. The table stays byte for byte, the
+//     node untainted, the Guest confined. (nft flush ruleset skipping it is
+//     shown by internal/enforce TestOwnedTable: here it would remove
+//     kube-proxy's and kindnet's tables too.)
+//   - bypass-quarantined: a tc clsact qdisc on the Guest's host veth (a
+//     hook that acts before the inet hooks) gets the veth set down and the
+//     node tainted within seconds: the Guest reaches nothing, not even its
+//     Tunnel. Without the qdisc the veth comes back up with its routes, the
+//     taint goes, and the Guest's TCP reaches the Egress Gateway again.
+//   - agent-off-tamper-rebuilt: with boxe-node kept off the node, the table
+//     is left unowned. The standing drop is replaced by an accept with the
+//     same comment (each chain keeps its rule count) and the table set
+//     dormant. The returning boxe-node finds the table not as built, taints
+//     the node, rebuilds it as built and owned, keeps the Guest registered
+//     (its TCP goes through its Tunnel again), and removes the taint.
+//   - unowned-live-tamper-repaired: under -table-owner=never nft may change
+//     the table; the same tamper is repaired within seconds, with the
+//     taint on meanwhile.
+//
+// Namespace boxe-e2e-tamper; BOXE_E2E_KEEP=1 keeps it.
+//
+//	go test -tags e2e ./test/e2e/ -run 'TestNodeTamper$' -count=1 -v -timeout 30m
+package e2e
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+const tamperNS = "boxe-e2e-tamper"
+
+func tamperSandbox(name string) string {
+	return fmt.Sprintf(`apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata: {name: %s, namespace: %s}
+spec:
+  podTemplate:
+    spec:
+      runtimeClassName: kata-qemu
+      automountServiceAccountToken: false
+      nodeSelector: {kubernetes.io/hostname: %s}
+      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      terminationGracePeriodSeconds: 0
+      containers:
+      - {name: main, image: python:3.13-alpine, command: [sleep, "3600"], resources: {limits: {memory: 256Mi}}}
+`, name, tamperNS, taintNode)
+}
+
+// guestTCP connects from the Guest to addr, sends a request and returns
+// the first line of the answer, or the error.
+func (e *env) guestTCP(pod, addr string) string {
+	host, port, _ := strings.Cut(addr, ":")
+	script := fmt.Sprintf(`
+import socket
+s = socket.socket(); s.settimeout(4)
+try:
+    s.connect((%q, %s))
+    s.sendall(b"GET /tamper HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+    print(s.recv(200).decode(errors="replace").splitlines()[0])
+except Exception as ex:
+    print("ERR %%s" %% type(ex).__name__)
+`, host, port)
+	out, err := e.kubectl("-n", tamperNS, "exec", pod, "--", "python3", "-c", script)
+	if err != nil {
+		return "ERR exec: " + strings.TrimSpace(out)
+	}
+	return strings.TrimSpace(out)
+}
+
+// confined: the Guest's TCP to an address on another node, where nothing
+// listens, is redirected to its Tunnel, which the Egress Gateway refuses
+// (no policy covers it): the Tunnel resets the Guest's connection and logs
+// the refusal. A direct path would end in "connection refused" instead,
+// and a quarantined Guest gets no answer at all.
+func (e *env) confined(t *testing.T, pod, addr string) {
+	t.Helper()
+	uid := e.jsonpath("pod", pod, tamperNS, "{.metadata.uid}")
+	eventually(t, pod+"'s TCP carried by its Tunnel and refused by the Egress Gateway", 2*time.Minute, func() (bool, string) {
+		got := e.guestTCP(pod, addr)
+		logs, _ := e.kubectl("-n", agentNS, "logs", e.agentPod(taintNode), "--since=15s")
+		tunnel := false
+		for _, l := range strings.Split(logs, "\n") {
+			tunnel = tunnel || strings.Contains(l, "gateway refused the CONNECT") && strings.Contains(l, uid)
+		}
+		return got == "ERR ConnectionResetError" && tunnel, fmt.Sprintf("guest %q, tunnel logged the refusal: %v", got, tunnel)
+	})
+}
+
+// hostVeth returns the host-side interface the table registers podUID on.
+func (e *env) hostVeth(t *testing.T, podUID string) string {
+	t.Helper()
+	re := regexp.MustCompile(`"([^"]+)" comment "` + regexp.QuoteMeta(podUID) + `"`)
+	var veth string
+	eventually(t, "Sandbox registered in the table", 2*time.Minute, func() (bool, string) {
+		out, _ := e.onNode(taintNode, "nft list table inet boxe")
+		if m := re.FindStringSubmatch(out); m != nil {
+			veth = m[1]
+			return true, ""
+		}
+		return false, ""
+	})
+	return veth
+}
+
+// nftHandle returns the handle of the one rule in chain matching pattern.
+func (e *env) nftHandle(t *testing.T, chain, pattern string) string {
+	t.Helper()
+	out := e.mustOnNode(taintNode, "nft -a list chain inet boxe "+chain)
+	re := regexp.MustCompile(`# handle (\d+)\s*$`)
+	var hs []string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, pattern) {
+			if m := re.FindStringSubmatch(l); m != nil {
+				hs = append(hs, m[1])
+			}
+		}
+	}
+	if len(hs) != 1 {
+		t.Fatalf("chain %s: rules matching %q: %v\n%s", chain, pattern, hs, out)
+	}
+	return hs[0]
+}
+
+// tableSnapshot is the table as nft lists it, without counters and without
+// set elements: other suites' Sandboxes come and go meanwhile.
+func (e *env) tableSnapshot() string {
+	return withoutElements(e.mustOnNode(taintNode, "nft -s list table inet boxe"))
+}
+
+func withoutElements(table string) string {
+	var keep []string
+	in := false
+	for _, l := range strings.Split(table, "\n") {
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, "elements = {") {
+			in = true
+		}
+		if !in {
+			keep = append(keep, l)
+		}
+		if in && strings.HasSuffix(t, "}") {
+			in = false
+		}
+	}
+	return strings.Join(keep, "\n")
+}
+
+// standingDropToAccept replaces the standing drop by an accept that keeps
+// its comment, so every chain keeps its rule count.
+func standingDropToAccept(h string) string {
+	return `nft replace rule inet boxe pod_interface handle ` + h +
+		` iifname != @sandbox_src counter accept comment '"unregistered pod interface"'`
+}
+
+// agentOff keeps boxe-node off the node with a node affinity on the
+// DaemonSet (this rolls boxe-node on every node) and returns the function
+// that lets it back.
+func (e *env) agentOff(t *testing.T) func() {
+	t.Helper()
+	affinity := fmt.Sprintf(`[{"op":"add","path":"/spec/template/spec/affinity","value":{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"kubernetes.io/hostname","operator":"NotIn","values":["%s"]}]}]}}}}]`, taintNode)
+	restored := false
+	restore := func() {
+		if !restored {
+			restored = true
+			_, _ = e.kubectl("-n", agentNS, "patch", "ds", agentDS, "--type=json", "-p", `[{"op":"remove","path":"/spec/template/spec/affinity"}]`)
+		}
+	}
+	t.Cleanup(restore)
+	e.mustKubectl("-n", agentNS, "patch", "ds", agentDS, "--type=json", "-p", affinity)
+	eventually(t, "boxe-node gone from "+taintNode, 2*time.Minute, func() (bool, string) {
+		out, _ := e.kubectl("-n", agentNS, "get", "pod", "-l", "app.kubernetes.io/name=boxe-node",
+			"--field-selector", "spec.nodeName="+taintNode, "-o", "name")
+		return strings.TrimSpace(out) == "", out
+	})
+	return restore
+}
+
+// setOwnerMode sets boxe-node's -table-owner argument and waits for the
+// rollout.
+func (e *env) setOwnerMode(t *testing.T, mode string) {
+	t.Helper()
+	var args []string
+	if err := json.Unmarshal([]byte(e.mustKubectl("-n", agentNS, "get", "ds", agentDS, "-o", "jsonpath={.spec.template.spec.containers[0].args}")), &args); err != nil {
+		t.Fatal(err)
+	}
+	i := -1
+	for j, a := range args {
+		if strings.HasPrefix(a, "-table-owner=") {
+			i = j
+		}
+	}
+	if i < 0 {
+		t.Fatalf("boxe-node has no -table-owner argument: %v", args)
+	}
+	if args[i] == "-table-owner="+mode {
+		return
+	}
+	e.mustKubectl("-n", agentNS, "patch", "ds", agentDS, "--type=json", "-p",
+		fmt.Sprintf(`[{"op":"replace","path":"/spec/template/spec/containers/0/args/%d","value":"-table-owner=%s"}]`, i, mode))
+	e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=180s")
+}
+
+// Disruptive, runs alone: tampers with the node's rules, taints a node and
+// changes the boxe-node DaemonSet.
+func TestNodeTamper(t *testing.T) {
+	e := &env{t: t, env: dockerEnv(t)}
+	e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=60s")
+	if e.tainted() {
+		t.Fatalf("%s is tainted %s before the test", taintNode, taintKey)
+	}
+	_, _ = e.kubectl("delete", "ns", tamperNS, "--wait=true", "--timeout=120s")
+	e.mustKubectl("create", "ns", tamperNS)
+	if os.Getenv("BOXE_E2E_KEEP") == "" {
+		t.Cleanup(func() { _, _ = e.kubectl("delete", "ns", tamperNS, "--wait=false") })
+	}
+	w := startTaintWatch(t, e)
+	target := strings.TrimSpace(e.mustKubectl("get", "node", "boxe-control-plane", "-o",
+		`jsonpath={.status.addresses[?(@.type=="InternalIP")].address}`)) + ":47999"
+
+	const guest = "tamper-a"
+	e.must([]byte(tamperSandbox(guest)), "kubectl", "--context", ctx, "apply", "-f", "-")
+	e.waitPodReady(tamperNS, guest, 4*time.Minute)
+	uid := e.jsonpath("pod", guest, tamperNS, "{.metadata.uid}")
+	veth := e.hostVeth(t, uid)
+	t.Logf("%s's host veth: %s", guest, veth)
+	e.confined(t, guest, target)
+
+	t.Run("live-tamper-refused", func(t *testing.T) {
+		before := e.tableSnapshot()
+		if !strings.Contains(before, "flags owner,persist") {
+			t.Fatalf("table not owned:\n%s", before)
+		}
+		mark := w.mark()
+		h := e.nftHandle(t, "pod_interface", "unregistered pod interface")
+		for _, cmd := range []string{
+			standingDropToAccept(h),
+			"nft add table inet boxe '{ flags dormant; }'",
+			`nft add element inet boxe exempt '{ "` + veth + `" }'`,
+			"nft add chain inet boxe extra",
+			"nft flush chain inet boxe forward_sandboxes",
+			"nft delete table inet boxe",
+		} {
+			out, err := e.onNode(taintNode, cmd)
+			if err == nil || !strings.Contains(out, "Operation not permitted") {
+				t.Errorf("%s: err=%v, want Operation not permitted:\n%s", cmd, err, out)
+			}
+		}
+		if after := e.tableSnapshot(); after != before {
+			t.Errorf("table changed:\n%s\n---\n%s", before, after)
+		}
+		if out := e.mustOnNode(taintNode, "nft list set inet boxe exempt"); strings.Contains(out, veth) {
+			t.Errorf("element added to exempt:\n%s", out)
+		}
+		e.confined(t, guest, target)
+		time.Sleep(5 * time.Second)
+		if states, lines := w.since(mark); slicesContains(states, true) {
+			t.Errorf("node tainted after refused tampering: %v\n%s", states, strings.Join(lines, "\n"))
+		}
+	})
+
+	t.Run("bypass-quarantined", func(t *testing.T) {
+		mark := w.mark()
+		added := time.Now()
+		e.mustOnNode(taintNode, "tc qdisc add dev "+veth+" clsact")
+		removed := false
+		t.Cleanup(func() {
+			if !removed {
+				_, _ = e.onNode(taintNode, "tc qdisc del dev "+veth+" clsact")
+			}
+		})
+		eventually(t, veth+" quarantined", 30*time.Second, func() (bool, string) {
+			out, _ := e.onNode(taintNode, "ip -o link show "+veth)
+			return strings.Contains(out, "state DOWN") && strings.Contains(out, "alias boxe-quarantine"), out
+		})
+		t.Logf("%s quarantined %s after the qdisc was added", veth, time.Since(added).Round(100*time.Millisecond))
+		eventually(t, "node tainted", 30*time.Second, func() (bool, string) { return e.tainted(), "" })
+		// No answer: a timeout, or no route once the Guest's ARP fails.
+		if got := e.guestTCP(guest, target); got != "ERR TimeoutError" && got != "ERR OSError" {
+			t.Errorf("a quarantined Guest's TCP: %q, want no answer", got)
+		}
+		logs := e.mustKubectl("-n", agentNS, "logs", e.agentPod(taintNode), "--since=2m")
+		if !strings.Contains(logs, "tc clsact qdisc") || !strings.Contains(logs, "quarantining it") {
+			t.Errorf("agent log lacks the bypass:\n%s", logs)
+		}
+
+		e.mustOnNode(taintNode, "tc qdisc del dev "+veth+" clsact")
+		removed = true
+		eventually(t, veth+" released", 30*time.Second, func() (bool, string) {
+			out, _ := e.onNode(taintNode, "ip -o link show "+veth)
+			return !strings.Contains(out, "state DOWN") && !strings.Contains(out, "boxe-quarantine"), out
+		})
+		eventually(t, "taint removed", time.Minute, func() (bool, string) { return !e.tainted(), "" })
+		e.confined(t, guest, target)
+		states, lines := w.since(mark)
+		t.Logf("taint watch:\n%s", strings.Join(lines, "\n"))
+		if len(states) < 2 || !states[0] || states[len(states)-1] {
+			t.Errorf("taint states %v, want tainted, then untainted", states)
+		}
+	})
+
+	t.Run("agent-off-tamper-rebuilt", func(t *testing.T) {
+		before := e.tableSnapshot()
+		restore := e.agentOff(t)
+		out := e.mustOnNode(taintNode, "nft list table inet boxe")
+		if !strings.Contains(out, "flags persist") || strings.Contains(out, "owner") {
+			t.Fatalf("with boxe-node gone the table is not left in place, unowned:\n%s", out)
+		}
+		mark := w.mark()
+		e.mustOnNode(taintNode, standingDropToAccept(e.nftHandle(t, "pod_interface", "unregistered pod interface")))
+		// The kernel keeps persist on an orphaned table; dormant is added to it.
+		e.mustOnNode(taintNode, "nft add table inet boxe '{ flags dormant,persist; }'")
+		if out := e.mustOnNode(taintNode, "nft list table inet boxe"); !strings.Contains(out, "dormant") {
+			t.Fatalf("table not dormant:\n%s", out)
+		}
+		restore()
+		e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=180s")
+		eventually(t, "table rebuilt as before", time.Minute, func() (bool, string) {
+			out, _ := e.onNode(taintNode, "nft -s list table inet boxe")
+			return withoutElements(out) == before, out
+		})
+		eventually(t, "taint removed", time.Minute, func() (bool, string) { return !e.tainted(), "" })
+		states, lines := w.since(mark)
+		t.Logf("taint watch:\n%s", strings.Join(lines, "\n"))
+		if !slicesContains(states, true) || states[len(states)-1] {
+			t.Errorf("taint states %v, want tainted, then untainted", states)
+		}
+		logs := e.mustKubectl("-n", agentNS, "logs", e.agentPod(taintNode))
+		if !strings.Contains(logs, "rule set not as built") {
+			t.Errorf("agent log lacks the mismatch:\n%s", logs)
+		}
+		e.confined(t, guest, target)
+	})
+
+	t.Run("unowned-live-tamper-repaired", func(t *testing.T) {
+		e.setOwnerMode(t, "never")
+		t.Cleanup(func() { e.setOwnerMode(t, "auto") })
+		eventually(t, "table rebuilt unowned", time.Minute, func() (bool, string) {
+			out, _ := e.onNode(taintNode, "nft list table inet boxe")
+			return !strings.Contains(out, "flags"), out
+		})
+		eventually(t, "taint removed", time.Minute, func() (bool, string) { return !e.tainted(), "" })
+		before := e.tableSnapshot()
+		mark := w.mark()
+		tampered := time.Now()
+		e.mustOnNode(taintNode, standingDropToAccept(e.nftHandle(t, "pod_interface", "unregistered pod interface")))
+		eventually(t, "table repaired", 30*time.Second, func() (bool, string) {
+			out, _ := e.onNode(taintNode, "nft -s list table inet boxe")
+			return withoutElements(out) == before, out
+		})
+		t.Logf("repaired %s after the tamper", time.Since(tampered).Round(100*time.Millisecond))
+		eventually(t, "taint removed", time.Minute, func() (bool, string) { return !e.tainted(), "" })
+		states, lines := w.since(mark)
+		t.Logf("taint watch:\n%s", strings.Join(lines, "\n"))
+		if !slicesContains(states, true) || states[len(states)-1] {
+			t.Errorf("taint states %v, want tainted, then untainted", states)
+		}
+		e.confined(t, guest, target)
+	})
+
+	if e.tainted() {
+		t.Errorf("%s left tainted", taintNode)
+	}
+}
+
+func slicesContains(s []bool, v bool) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}

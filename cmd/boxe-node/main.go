@@ -35,6 +35,7 @@ type options struct {
 	resync            time.Duration
 	healthTimeout     time.Duration
 	tableCheck        time.Duration
+	tableOwner        string
 	installNamespace  string
 	identityService   string
 	egressGateway     string
@@ -74,7 +75,8 @@ func parseFlags(getenv func(string) string) options {
 	flag.StringVar(&o.kubeconfig, "kubeconfig", "", "kubeconfig (default: in-cluster)")
 	flag.DurationVar(&o.resync, "resync", 30*time.Second, "full reconcile interval")
 	flag.DurationVar(&o.healthTimeout, "health-timeout", 3*time.Second, "timeout of each node connectivity probe")
-	flag.DurationVar(&o.tableCheck, "table-check", 2*time.Second, "how often the rule set is checked for deletion or damage between reconciles (0: only at reconciles)")
+	flag.DurationVar(&o.tableCheck, "table-check", 2*time.Second, "how often the rule set and the pod interfaces are checked between reconciles, besides the kernel's change events (0: only at reconciles and events)")
+	flag.StringVar(&o.tableOwner, "table-owner", "auto", "own table inet boxe so that no other process can change it: auto (when the kernel supports it, 6.9+), require (stay tainted without it) or never")
 	flag.StringVar(&o.installNamespace, "install-namespace", "boxe-system", "install namespace, part of every component's SPIFFE ID")
 	flag.StringVar(&o.identityService, "identity-service", "boxe-identity.boxe-system.svc:9443", "identity service address (gRPC, mTLS)")
 	flag.StringVar(&o.egressGateway, "egress-gateway", "boxe-egress.boxe-system.svc:8443", "egress gateway address the Tunnel sends CONNECTs to")

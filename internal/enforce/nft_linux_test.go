@@ -37,6 +37,7 @@ func TestTableLifecycle(t *testing.T) {
 	requireScratchNetns(t)
 	tbl := &Table{}
 	_ = tbl.Delete()
+	t.Cleanup(func() { _ = tbl.Close() })
 
 	cur, err := tbl.Read()
 	if err != nil || cur.Exists {
@@ -117,6 +118,14 @@ func TestTableLifecycle(t *testing.T) {
 	}
 
 	// A table of another shape is rebuilt whole, keeping the given elements.
+	// While boxe-node owns it nobody else can change it; its owner gone,
+	// it can be.
+	if out, err := exec.Command("nft", "flush", "chain", "inet", TableName, chainForward).CombinedOutput(); err == nil {
+		t.Fatalf("nft flush chain of an owned table succeeded: %s", out)
+	}
+	if err := tbl.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if out, err := exec.Command("nft", "flush", "chain", "inet", TableName, chainForward).CombinedOutput(); err != nil {
 		t.Fatalf("nft flush chain: %v %s", err, out)
 	}

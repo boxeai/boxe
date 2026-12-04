@@ -17,3 +17,20 @@ tests:
   - contains:
       path: spec.template.spec.containers[0].args
       content: -exempt-namespaces=kube-system,kata-system
+- it: owns the rule set table when the kernel allows it, by default
+  documentSelector: {path: kind, value: DaemonSet}
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].args
+      content: -table-owner=auto
+- it: requires an owned table when set
+  documentSelector: {path: kind, value: DaemonSet}
+  set: {node.tableOwner: require}
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].args
+      content: -table-owner=require
+- it: refuses an unknown table owner mode
+  set: {node.tableOwner: sometimes}
+  asserts:
+  - failedTemplate: {}

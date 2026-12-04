@@ -45,6 +45,25 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 - Launching the VM from an ordinary pod, as Substrate does: a VM launcher to maintain, and no agent-sandbox RuntimeClass path.
 - A NetworkPolicy-enforcing CNI: boxe must not depend on one.
 
+## boxe-node owns its table and quarantines bypassed pod interfaces
+
+**Decision.** `boxe-node` builds `inet boxe` with the nftables flags `owner` and `persist` when the kernel supports them (6.9 and later), compares the whole table with the one it builds on every check, and sets a pod veth down when it finds a hook on it that acts before the inet hooks. It never removes another tool's hook.
+
+**Why.** Comparing rule counts misses a drop replaced by an accept, and no comparison stops a process from changing the table between two checks. An owned table refuses every change from any other netlink socket, root's included, and `persist` keeps it enforcing when `boxe-node` exits; owning it without `persist` would delete it then, so older kernels get an unowned table checked exactly. The table cannot see packets that XDP, tc or TCX redirect, a bridge forwards, or an upper device takes under its own name, and setting the link down is the one action that stops them all, is undone exactly (the routes are kept in the link's ifalias) and destroys nobody else's state.
+
+**Consequences.**
+- Nobody but `boxe-node` can change the table while it runs. To remove it by hand, stop `boxe-node` first; the threat matrix's `nft` red run does the same.
+- On a restart or upgrade the table is unowned until the new `boxe-node` rebuilds it, which it does from scratch, so a change made meanwhile does not survive.
+- A table held by another owner cannot be rebuilt, so every pod veth on the node is quarantined.
+- CNIs that put tc, TCX or XDP programs on pod veths (the AWS VPC CNI's network policy agent, Cilium) cannot run on sandbox nodes. boxe cannot tell a program that passes packets on from one that redirects them.
+- google/nftables gained the table flags after its last release, so `go.mod` pins a commit on its main branch.
+
+**Alternatives rejected.**
+- eBPF (tc, TCX, XDP) in place of nftables: the hooks are per interface, so a new pod veth would be open until boxe attached to it, where the nftables standing drop holds from its first packet; redirection and conntrack would have to be rebuilt; and root can detach a program as easily as it can edit a table.
+- Removing the hook found: it breaks the tool that put it there, and may be wrong.
+- An allowlist of programs: names can be spoofed, and the program's behaviour is what matters.
+- A flag that turns the check off for red runs: a switch to disable confinement in every install.
+
 ## Gateways are Envoy with a Go ext_proc
 
 **Decision.** Both gateways are stock Envoy with Go sidecars: an `ext_proc` for decisions, a certificate minter over SDS, and, for egress, an xDS server that pushes each policy's server-name table into Envoy's listener matcher.

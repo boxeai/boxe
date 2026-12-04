@@ -456,6 +456,9 @@ All metric labels have a closed set of values: never a host, path, name or Sandb
 |---|---|---|---|
 | `boxe_node_api_stale` | gauge | | 1 while `boxe-node` cannot prove its view of the API fresh; the DNS relay then answers `SERVFAIL` and delivery refuses |
 | `boxe_egress_api_stale`, `boxe_ingress_api_stale` | gauge | | 1 while that gateway's processor cannot prove its view of the API fresh; it then refuses every decision (`identity_state_unknown`, `policy_unknown`) |
+| `boxe_node_table_owned` | gauge | | 1 while table `inet boxe` is owned by `boxe-node`, so no other process can change it; 0 when it is built unowned |
+| `boxe_node_pod_interface_bypasses` | gauge | | Hooks found on pod interfaces that act before the rule set (XDP, tc, TCX, master or upper devices, nftables device hooks), at the last scan; -1 if the scan failed |
+| `boxe_node_quarantined_interfaces` | gauge | | Pod interfaces `boxe-node` set down because of a bypass |
 | `boxe_node_policy_narrowings_total` | counter | | Narrowings of a Sandbox's Egress Policy detected |
 | `boxe_node_tunnel_policy_resets_total` | counter | `phase`: `narrowed`, `window` | Tunnels reset because their Sandbox's Egress Policy narrowed |
 | `boxe_ingress_delivery_handshake_failures_total` | counter | | Failed TLS handshakes on the delivery listener |

@@ -73,6 +73,20 @@ type Taint interface {
 	Remove(ctx context.Context) error
 }
 
+// Guard finds and contains the hooks that let a pod's packets skip the
+// table (enforce.LinkGuard on Linux).
+type Guard interface {
+	// Scan reports the bypasses on every pod veth whose name skip does not
+	// claim, and lists those veths.
+	Scan(skip func(name string) bool) (pods []string, found []enforce.Bypass, err error)
+	// Quarantine sets a pod veth down, marked as boxe-node's.
+	Quarantine(name string) error
+	// Release sets an interface Quarantine set down up again.
+	Release(name string) error
+	// Quarantined lists the interfaces Quarantine set down.
+	Quarantined() ([]string, error)
+}
+
 // Listeners are the registrations' consumers (Tunnel, DNS relay). Remove is
 // called before the rules of a removed registration go, Add after the rules
 // of a new one are installed. Add is also called again, with the same
@@ -120,10 +134,15 @@ type Reconciler struct {
 	Table    Table
 	Resolver Resolver
 	Health   Health
-	// Taint, if set, is added whenever the table is found missing or of the
-	// wrong shape, and removed only after the rule set is in place and a
-	// health check passes.
-	Taint     Taint
+	// Taint, if set, is added whenever the table is found missing or not as
+	// built, or a pod interface has a bypass, and removed only after the
+	// rule set is in place, no bypass is left and a health check passes.
+	Taint Taint
+	// Guard, if set, is run on every reconcile, before registrations are
+	// handed out: a pod veth with a bypass is quarantined and the node
+	// tainted until none is left.
+	Guard     Guard
+	Metrics   *Metrics
 	Listeners Listeners
 	Source    Source
 	// Uplinks returns the node's uplink interfaces (from the default routes).
@@ -141,6 +160,8 @@ type Reconciler struct {
 	refusedRC map[string]bool
 	holdUntil time.Time
 	backoff   time.Duration
+	// bypassed: the findings of the last scan, so each is logged once.
+	bypassed map[enforce.Bypass]bool
 }
 
 // Result says whether some pods could not be resolved yet, so the caller
@@ -260,6 +281,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) (Result, error) {
 	if err := desired.Validate(); err != nil {
 		return res, fmt.Errorf("computed an invalid state: %w", err)
 	}
+	g := r.guard(ctx, cur, desired)
 
 	// Listeners of registrations that go or change close before the rules change.
 	for uid, old := range r.regs {
@@ -293,8 +315,128 @@ func (r *Reconciler) Reconcile(ctx context.Context) (Result, error) {
 		}
 	}
 	r.regs = regs
-	r.removeTaint(ctx, checked)
+	if g.scanned {
+		r.release(g.bad)
+	}
+	if g.clean() {
+		r.removeTaint(ctx, checked)
+	}
 	return res, nil
+}
+
+// guardResult is what guard found.
+type guardResult struct {
+	// scanned: the scan worked and the table is not held by another
+	// process, so a quarantined interface not in bad may be released.
+	scanned bool
+	// bad: the interfaces with a bypass, quarantined.
+	bad map[string]bool
+}
+
+// clean: the node may lose its not-enforcing taint.
+func (g guardResult) clean() bool { return g.scanned && len(g.bad) == 0 }
+
+// guard scans the pod veths the standing drop covers (all but the uplinks
+// and exempt pods) for bypasses and quarantines each veth that has one. A
+// table owned by another process cannot be rebuilt, so then every such veth
+// is quarantined. While the node is not clean (a bypass, a failed scan, a
+// foreign owner) it keeps its not-enforcing taint.
+func (r *Reconciler) guard(ctx context.Context, cur enforce.Current, desired enforce.State) guardResult {
+	if r.Guard == nil {
+		return guardResult{scanned: true}
+	}
+	skip := map[string]bool{}
+	for _, n := range desired.NodeInterfaces {
+		skip[n] = true
+	}
+	for _, n := range desired.Exempt {
+		skip[n] = true
+	}
+	pods, found, err := r.Guard.Scan(func(n string) bool { return skip[n] })
+	if err != nil {
+		r.Log.Error("scanning pod interfaces for bypasses failed; node tainted, no quarantine released", "err", err)
+		r.addTaintFor(ctx, "bypass scan failed")
+		r.observe(-1)
+		return guardResult{}
+	}
+	if cur.ForeignOwner {
+		r.Log.Error("table inet boxe is owned by another process and cannot be rebuilt; quarantining every pod interface",
+			"mismatch", cur.Mismatch, "interfaces", pods)
+		for _, p := range pods {
+			found = append(found, enforce.Bypass{Interface: p, What: "table inet boxe owned by another process"})
+		}
+	}
+	seen := map[enforce.Bypass]bool{}
+	for _, b := range found {
+		seen[b] = true
+		if !r.bypassed[b] {
+			r.Log.Error("bypass of the rule set on a pod interface; quarantining it", "interface", b.Interface, "bypass", b.What)
+		}
+	}
+	r.bypassed = seen
+	bad := map[string]bool{}
+	for _, b := range found {
+		if bad[b.Interface] {
+			continue
+		}
+		bad[b.Interface] = true
+		if err := r.Guard.Quarantine(b.Interface); err != nil {
+			r.Log.Error("quarantining a pod interface failed", "interface", b.Interface, "err", err)
+		}
+	}
+	r.observe(len(found))
+	if len(found) > 0 {
+		r.addTaintFor(ctx, "bypass on a pod interface")
+	}
+	return guardResult{scanned: !cur.ForeignOwner, bad: bad}
+}
+
+// release sets up again every interface quarantined earlier whose bypass is
+// gone: called after a scan that worked, once the rule set is in place.
+func (r *Reconciler) release(bad map[string]bool) {
+	if r.Guard == nil {
+		return
+	}
+	q, err := r.Guard.Quarantined()
+	if err != nil {
+		r.Log.Error("listing quarantined interfaces", "err", err)
+		return
+	}
+	for _, n := range q {
+		if bad[n] {
+			continue
+		}
+		if err := r.Guard.Release(n); err != nil {
+			r.Log.Error("releasing a quarantined interface failed", "interface", n, "err", err)
+			continue
+		}
+		r.Log.Info("bypass gone; pod interface released from quarantine", "interface", n)
+	}
+	if r.Metrics != nil {
+		if q, err := r.Guard.Quarantined(); err == nil {
+			r.Metrics.Quarantined.Set(float64(len(q)))
+		}
+	}
+}
+
+// observe records the scan in the metrics; n < 0: the scan failed.
+func (r *Reconciler) observe(n int) {
+	if r.Metrics == nil {
+		return
+	}
+	r.Metrics.Bypasses.Set(float64(n))
+	if q, err := r.Guard.Quarantined(); err == nil {
+		r.Metrics.Quarantined.Set(float64(len(q)))
+	}
+}
+
+func (r *Reconciler) addTaintFor(ctx context.Context, why string) {
+	if r.Taint == nil {
+		return
+	}
+	if err := r.Taint.Add(ctx); err != nil {
+		r.Log.Error(why+"; tainting the node failed", "err", err)
+	}
 }
 
 func (r *Reconciler) addTaint(ctx context.Context, cur enforce.Current) {
@@ -303,13 +445,13 @@ func (r *Reconciler) addTaint(ctx context.Context, cur enforce.Current) {
 	}
 	what := "missing"
 	if cur.Exists {
-		what = "of the wrong shape"
+		what = "not as built"
 	}
 	if err := r.Taint.Add(ctx); err != nil {
-		r.Log.Error("rule set "+what+"; tainting the node failed", "err", err)
+		r.Log.Error("rule set "+what+"; tainting the node failed", "mismatch", cur.Mismatch, "err", err)
 		return
 	}
-	r.Log.Warn("rule set " + what + "; node tainted not-enforcing until it is rebuilt and checked")
+	r.Log.Warn("rule set "+what+"; node tainted not-enforcing until it is rebuilt and checked", "mismatch", cur.Mismatch)
 }
 
 // removeTaint takes the startup taint off once the rule set is in place and

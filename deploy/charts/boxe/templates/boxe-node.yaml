@@ -23,10 +23,12 @@
 # - hostNetwork: the rule set and the listeners live in the node's root
 #   network namespace, where each Sandbox's host-side veth is.
 # - root (uid 0) with only NET_ADMIN and SYS_ADMIN: NET_ADMIN to program
-#   nftables and read links over netlink, and to set SO_MARK on ingress
-#   delivery sockets; SYS_ADMIN for setns(2) into each
-#   pod's network namespace to read its eth0's peer index. Root because
-#   capabilities added to a non-root container are not effective.
+#   nftables, read links, qdiscs and routes over netlink, set a bypassed pod
+#   interface down and back up, and set SO_MARK on ingress delivery sockets;
+#   SYS_ADMIN for setns(2) into each pod's network namespace to read its
+#   eth0's peer index, and for bpf(2) to list the TCX programs on pod
+#   interfaces. Root because capabilities added to a non-root container are
+#   not effective.
 # - /run/containerd (the directory, not the socket file): the CRI socket, for
 #   each pod's network namespace path. A bind mount of the socket file keeps
 #   the inode it was made with; when containerd restarts after boxe-node
@@ -205,6 +207,7 @@ spec:
         # P5.10: a Sandbox pod on any other RuntimeClass is not registered
         # (the standing drop applies) and gets no Tunnel or certificate.
         - -sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
+        - {{ printf "-table-owner=%s" .Values.node.tableOwner | quote }}
         {{- include "boxe.nodeTimingArgs" . | nindent 8 }}
         # /metrics on the node's address: boxe_decisions_total and the event
         # counters of the DNS relay (docs/dev/contracts/decision-event.md).

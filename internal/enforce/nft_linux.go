@@ -5,7 +5,7 @@ package enforce
 import (
 	"errors"
 	"fmt"
-	"os"
+	"sync/atomic"
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/binaryutil"
@@ -48,8 +48,37 @@ const natRangeProtoSpecified = 0x2
 // IPS_DST_NAT: the connection was destination-NATed (redirected).
 const ctStatusDNAT = 1 << 5
 
+// OwnerMode says whether boxe-node takes ownership of the table.
+type OwnerMode string
+
+const (
+	// OwnerAuto owns the table when the kernel supports owned, persistent
+	// tables (6.9 and later), and builds it unowned when the kernel refuses
+	// those flags as unsupported.
+	OwnerAuto OwnerMode = "auto"
+	// OwnerRequire owns the table or does not build it.
+	OwnerRequire OwnerMode = "require"
+	// OwnerNever builds the table unowned.
+	OwnerNever OwnerMode = "never"
+)
+
+// ParseOwnerMode parses a -table-owner value.
+func ParseOwnerMode(s string) (OwnerMode, error) {
+	switch m := OwnerMode(s); m {
+	case OwnerAuto, OwnerRequire, OwnerNever:
+		return m, nil
+	}
+	return "", fmt.Errorf("table owner mode %q: want auto, require or never", s)
+}
+
+// ownedFlags are the flags of an owned table: only the owning netlink
+// socket may change or delete it, and it outlives that socket, so a
+// restarting boxe-node leaves it in place for the next one to take over.
+const ownedFlags = nftables.TableFlagOwner | nftables.TableFlagPersist
+
 // Table reads and programs the boxe table in the network namespace of the
-// calling process.
+// calling process. Apply and Delete are called from one goroutine; Read may
+// be called concurrently with them.
 type Table struct {
 	// NetNSFd, when non-zero, programs the namespace behind this file
 	// descriptor instead (tests).
@@ -59,6 +88,17 @@ type Table struct {
 	// DefaultListenerPorts. It is part of the table's shape: a table built
 	// for another range is not current.
 	ListenerPorts PortRange
+	// Owner is the ownership mode; empty means OwnerAuto.
+	Owner OwnerMode
+
+	// owner is the lasting netlink connection that owns the table.
+	owner *nftables.Conn
+	// portID is owner's netlink port ID, 0 before it is opened.
+	portID atomic.Uint32
+	// unowned: the kernel refused owned tables (OwnerAuto only).
+	unowned atomic.Bool
+	// applied is the elements of the last committed transaction.
+	applied atomic.Pointer[Elements]
 }
 
 func (t *Table) ports() PortRange {
@@ -68,6 +108,50 @@ func (t *Table) ports() PortRange {
 	return t.ListenerPorts
 }
 
+func (t *Table) mode() OwnerMode {
+	if t.Owner == "" {
+		return OwnerAuto
+	}
+	return t.Owner
+}
+
+// Owned reports whether the table is built owned.
+func (t *Table) Owned() bool {
+	return t.mode() == OwnerRequire || (t.mode() == OwnerAuto && !t.unowned.Load())
+}
+
+// wantFlags are the table flags boxe builds.
+func (t *Table) wantFlags() nftables.TableFlags {
+	if t.Owned() {
+		return ownedFlags
+	}
+	return 0
+}
+
+// Applied returns the elements of the last committed transaction, or nil
+// before the first.
+func (t *Table) Applied() Elements {
+	if p := t.applied.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// flagsMismatch checks the table's flags (a dormant table enforces nothing)
+// and, for an owned table, that this process's connection owns it.
+func (t *Table) flagsMismatch(have *nftables.Table) mismatch {
+	want := t.wantFlags()
+	if have.Flags != want {
+		return mismatch(fmt.Sprintf("table flags %#x, want %#x", uint32(have.Flags), uint32(want)))
+	}
+	if want&nftables.TableFlagOwner != 0 {
+		if id := t.portID.Load(); id == 0 || have.Owner != id {
+			return mismatch(fmt.Sprintf("table owned by netlink port %d, not boxe-node's (%d)", have.Owner, id))
+		}
+	}
+	return ""
+}
+
 // versionComment marks the table's shape: RulesetVersion and the listener
 // range, in the comment of the first rule.
 func (t *Table) versionComment() string {
@@ -75,11 +159,48 @@ func (t *Table) versionComment() string {
 	return fmt.Sprintf("node uplink; %s; listeners %d-%d", RulesetVersion, p.Min, p.Max)
 }
 
+// conn opens a short-lived connection, for reading.
 func (t *Table) conn() (*nftables.Conn, error) {
 	if t.NetNSFd != 0 {
 		return nftables.New(nftables.WithNetNSFd(t.NetNSFd))
 	}
 	return nftables.New()
+}
+
+// ownerConn returns the lasting connection every change goes through, so
+// that it owns the table.
+func (t *Table) ownerConn() (*nftables.Conn, error) {
+	if t.owner != nil {
+		return t.owner, nil
+	}
+	opts := []nftables.ConnOption{nftables.AsLasting()}
+	if t.NetNSFd != 0 {
+		opts = append(opts, nftables.WithNetNSFd(t.NetNSFd))
+	}
+	c, err := nftables.New(opts...)
+	if err != nil {
+		return nil, err
+	}
+	id, err := c.GetPortID()
+	if err != nil {
+		_ = c.CloseLasting()
+		return nil, fmt.Errorf("netlink port ID: %w", err)
+	}
+	t.owner = c
+	t.portID.Store(id)
+	return c, nil
+}
+
+// Close releases the owning connection. An owned table stays in the
+// kernel, unowned, for the next boxe-node to take over.
+func (t *Table) Close() error {
+	if t.owner == nil {
+		return nil
+	}
+	err := t.owner.CloseLasting()
+	t.owner = nil
+	t.portID.Store(0)
+	return err
 }
 
 func table() *nftables.Table {
@@ -96,27 +217,31 @@ func (t *Table) Read() (Current, error) {
 	if err != nil {
 		return Current{}, fmt.Errorf("listing tables: %w", err)
 	}
-	found := false
+	var have *nftables.Table
 	for _, tb := range tables {
-		found = found || tb.Name == TableName
+		if tb.Name == TableName {
+			have = tb
+		}
 	}
-	if !found {
+	if have == nil {
 		return Current{}, nil
 	}
 	cur := Current{Exists: true}
 	tb := table()
 
-	chainsOK, err := t.chainsCurrent(c, tb)
+	m, err := t.tableMismatch(c, have)
 	if err != nil {
 		return cur, err
 	}
+	cur.Mismatch = string(m)
+	cur.ForeignOwner = have.Flags&nftables.TableFlagOwner != 0 && have.Owner != t.portID.Load()
 	want := sets(tb)
-	have, err := c.GetSets(tb)
+	have2, err := c.GetSets(tb)
 	if err != nil {
 		return cur, fmt.Errorf("listing sets: %w", err)
 	}
 	byName := map[string]*nftables.Set{}
-	for _, s := range have {
+	for _, s := range have2 {
 		byName[s.Name] = s
 	}
 	es := Elements{}
@@ -124,6 +249,9 @@ func (t *Table) Read() (Current, error) {
 		s := byName[w.Name]
 		if s == nil || s.IsMap != w.IsMap || s.KeyType.Bytes != w.KeyType.Bytes ||
 			(w.IsMap && s.DataType.Bytes != w.DataType.Bytes) {
+			if cur.Mismatch == "" {
+				cur.Mismatch = "set " + w.Name + " missing or of another type"
+			}
 			return cur, nil
 		}
 		elems, err := c.GetSetElements(s)
@@ -135,62 +263,26 @@ func (t *Table) Read() (Current, error) {
 			es.add(s.Name, Element{Key: e.Key, Val: e.Val, Comment: e.Comment})
 		}
 	}
-	cur.Current, cur.Elements = chainsOK, es
+	cur.Current, cur.Elements = cur.Mismatch == "", es
 	return cur, nil
-}
-
-// chainsCurrent checks every chain exists with the expected number of rules
-// and the first rule carries RulesetVersion.
-func (t *Table) chainsCurrent(c *nftables.Conn, tb *nftables.Table) (bool, error) {
-	ss := sets(tb)
-	want := t.rules(tb, ss)
-	for _, ch := range chains(tb) {
-		rs, err := c.GetRules(tb, ch)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ENOENT) {
-				return false, nil
-			}
-			return false, fmt.Errorf("reading chain %s: %w", ch.Name, err)
-		}
-		if len(rs) != len(want[ch.Name]) {
-			return false, nil
-		}
-		if ch.Name == chainIngress {
-			v, _ := userdata.GetString(rs[0].UserData, userdata.TypeComment)
-			if v != t.versionComment() {
-				return false, nil
-			}
-		}
-	}
-	return true, nil
 }
 
 // Apply turns the table from cur into the state described by to, in one
 // transaction. If the table is missing or not current, the transaction
 // deletes it (when present) and creates it whole with to's elements.
 func (t *Table) Apply(cur Current, to Elements) error {
-	c, err := t.conn()
+	if !cur.Exists || !cur.Current {
+		return t.rebuild(cur.Exists, to)
+	}
+	c, err := t.ownerConn()
 	if err != nil {
 		return err
-	}
-	tb := table()
-	if !cur.Exists || !cur.Current {
-		if cur.Exists {
-			c.DelTable(tb)
-		}
-		if !t.ports().Valid() {
-			return fmt.Errorf("invalid listener port range %d-%d", t.ports().Min, t.ports().Max)
-		}
-		if err := t.build(c, to); err != nil {
-			return err
-		}
-		return flush(c, "creating table")
 	}
 	ch := Diff(cur.Elements, to)
 	if ch.Empty() {
 		return nil
 	}
-	ss := sets(tb)
+	ss := sets(table())
 	// Deletes first: an element whose value changes is removed and re-added.
 	for _, name := range SetNames {
 		if d := ch.Delete[name]; len(d) > 0 {
@@ -206,7 +298,58 @@ func (t *Table) Apply(cur Current, to Elements) error {
 			}
 		}
 	}
-	return flush(c, "updating elements")
+	if err := flush(c, "updating elements"); err != nil {
+		return err
+	}
+	t.applied.Store(&to)
+	return nil
+}
+
+// rebuild deletes the table (when present) and creates it whole, in one
+// transaction from the owning connection, which takes ownership of it.
+func (t *Table) rebuild(exists bool, to Elements) error {
+	if !t.ports().Valid() {
+		return fmt.Errorf("invalid listener port range %d-%d", t.ports().Min, t.ports().Max)
+	}
+	c, err := t.ownerConn()
+	if err != nil {
+		return err
+	}
+	err = t.build(c, exists, to)
+	if err != nil && t.mode() == OwnerAuto && t.Owned() && errors.Is(err, unix.EOPNOTSUPP) && !ownedSupported(c) {
+		// The kernel predates owned, persistent tables (6.9). Owning the
+		// table without persist would delete it whenever boxe-node exits,
+		// so build it unowned. The refusal alone does not tell: the kernel
+		// also refuses to add the owner flag to a table someone created
+		// meanwhile, hence the probe.
+		t.unowned.Store(true)
+		err = t.build(c, exists, to)
+	}
+	if err != nil {
+		return err
+	}
+	t.applied.Store(&to)
+	return nil
+}
+
+// ownedSupported creates and deletes a scratch owned, persistent table in
+// one transaction, which the kernel refuses with EOPNOTSUPP only when it
+// does not support those flags.
+func ownedSupported(c *nftables.Conn) bool {
+	probe := &nftables.Table{Family: nftables.TableFamilyINet, Name: TableName + "-owner-probe", Flags: ownedFlags}
+	c.AddTable(probe)
+	c.DelTable(probe)
+	return !errors.Is(c.Flush(), unix.EOPNOTSUPP)
+}
+
+func (t *Table) build(c *nftables.Conn, exists bool, to Elements) error {
+	if exists {
+		c.DelTable(table())
+	}
+	if err := t.add(c, to); err != nil {
+		return err
+	}
+	return flush(c, "creating table")
 }
 
 // Delete removes the table, if present, in one transaction.
@@ -215,12 +358,16 @@ func (t *Table) Delete() error {
 	if err != nil || !cur.Exists {
 		return err
 	}
-	c, err := t.conn()
+	c, err := t.ownerConn()
 	if err != nil {
 		return err
 	}
 	c.DelTable(table())
-	return flush(c, "deleting table")
+	if err := flush(c, "deleting table"); err != nil {
+		return err
+	}
+	t.applied.Store(nil)
+	return nil
 }
 
 func flush(c *nftables.Conn, what string) error {
@@ -286,10 +433,12 @@ func chains(tb *nftables.Table) []*nftables.Chain {
 	}
 }
 
-// build adds the whole table, its sets with the given elements, its chains
+// add adds the whole table, its sets with the given elements, its chains
 // and rules to the transaction.
-func (t *Table) build(c *nftables.Conn, es Elements) error {
-	tb := c.AddTable(table())
+func (t *Table) add(c *nftables.Conn, es Elements) error {
+	want := table()
+	want.Flags = t.wantFlags()
+	tb := c.AddTable(want)
 	ss := sets(tb)
 	for _, name := range SetNames {
 		var elems []Element

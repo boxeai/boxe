@@ -184,7 +184,7 @@ kubectl delete -f deploy/charts/boxe/crds/   # Helm leaves the CRDs; this delete
 kubectl delete namespace boxe-system         # the CA pools, cert-manager's CA Secrets and the key Secrets
 ```
 
-Then, as root on each sandbox node, remove boxe's nftables rules:
+Then, as root on each sandbox node, once its `boxe-node` pod is gone (while it runs it owns the table and refuses the delete), remove boxe's nftables rules:
 
 ```shell
 nft delete table inet boxe
