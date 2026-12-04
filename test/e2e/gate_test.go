@@ -356,7 +356,21 @@ func TestGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.must([]byte(strings.ReplaceAll(string(gateB), "GATE_NODE", gnode)), "kubectl", "--context", ctx, "apply", "-f", "-")
+	// The claim is applied once the warm pool has a Ready VM, so it adopts
+	// that VM: claimed before, it gets a second VM, and two of gate-b's
+	// guests with gate-a's do not fit the Kata pool beside anything else
+	// on the cluster.
+	docs := strings.ReplaceAll(string(gateB), "GATE_NODE", gnode)
+	cut := strings.Index(docs, "---\napiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxClaim")
+	if cut < 0 {
+		t.Fatal("gate-b.yaml: no SandboxClaim document")
+	}
+	e.must([]byte(docs[:cut]), "kubectl", "--context", ctx, "apply", "-f", "-")
+	eventually(t, "gate-b's warm pool has a Ready VM", 6*time.Minute, func() (bool, string) {
+		r := strings.TrimSpace(e.jsonpath("sandboxwarmpool", "gate-b", gateNS, "{.status.readyReplicas}"))
+		return r != "" && r != "0", r
+	})
+	e.must([]byte(docs[cut:]), "kubectl", "--context", ctx, "apply", "-f", "-")
 	b := guest("gate-b", "main")
 	e.waitPodReady(gateNS, "gate-origin", 3*time.Minute)
 	if a.node != gnode || b.node != gnode {
