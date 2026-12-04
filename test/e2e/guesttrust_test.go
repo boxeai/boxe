@@ -81,8 +81,14 @@ spec:
   className: e2e-gtrust
   args: [sleep, infinity]
 `, name, gtNS), "apply", "-f", "-")
-	if wait {
-		carKubectl(t, "", "-n", gtNS, "wait", "--for=condition=Ready", "sandbox.boxe.samueltorres.github.io/"+name, "--timeout=300s")
+	if !wait {
+		return
+	}
+	if out, err := carKubectlTry("", "-n", gtNS, "wait", "--for=condition=Ready", "sandbox.boxe.samueltorres.github.io/"+name, "--timeout=300s"); err != nil {
+		st, _ := carKubectlTry("", "-n", gtNS, "get", "sandbox.boxe.samueltorres.github.io/"+name, "-o", "jsonpath={.status}")
+		pods, _ := carKubectlTry("", "-n", gtNS, "get", "pods,sandboxclaims", "-o", "wide")
+		ev, _ := carKubectlTry("", "-n", gtNS, "get", "events", "--sort-by=.lastTimestamp")
+		t.Fatalf("Sandbox %s not Ready: %v %s\nstatus: %s\n%s\n%s", name, err, out, st, pods, ev)
 	}
 }
 
@@ -136,6 +142,7 @@ spec:
       hosts: [example.com]
       routes: [{methods: [GET]}]
 `, gtNS), "apply", "-f", "-")
+	carKubectl(t, "", "wait", "--for=condition=Accepted", "sandboxclass.boxe.samueltorres.github.io/e2e-gtrust", "--timeout=60s")
 	gtRotate(t, true)
 
 	t.Run("the bundle is the public roots plus the interception roots, with no init container", func(t *testing.T) {

@@ -22,6 +22,7 @@ package e2e
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -111,8 +112,12 @@ func TestTrustBundle(t *testing.T) {
 
 	t.Run("one-bundle", func(t *testing.T) {
 		bundle := g.must(t, nil, "cat "+tbBundle)
-		if !strings.Contains(bundle, strings.TrimSpace(mitm)) {
-			t.Errorf("%s does not contain the MITM root", tbBundle)
+		// Certificate by certificate: the kubelet sorts a projected bundle.
+		have := gtFingerprints(bundle)
+		for _, fp := range gtFingerprints(mitm) {
+			if !slices.Contains(have, fp) {
+				t.Errorf("%s does not contain the MITM root %s", tbBundle, fp[:12])
+			}
 		}
 		if n := strings.Count(bundle, "BEGIN CERTIFICATE"); n < 100 {
 			t.Errorf("%s holds %d certificates; want the public roots too", tbBundle, n)
