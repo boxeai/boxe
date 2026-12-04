@@ -139,7 +139,7 @@ E2E_TIMEOUT ?= 120m
 # override.
 BOXE_E2E_S2S_SSE_SECONDS ?= $(if $(filter test,$(GATE_TIMING)),60,)
 export BOXE_E2E_S2S_SSE_SECONDS
-E2E = go test -tags e2e ./test/e2e/... -count=1 -v -parallel $(E2E_PARALLEL) -timeout $(E2E_TIMEOUT)
+E2E = go test -tags e2e ./test/e2e/ -count=1 -v -parallel $(E2E_PARALLEL) -timeout $(E2E_TIMEOUT)
 
 # Install the chart as Helm release boxe (hack/helm-deploy.sh): the CRDs
 # first, then the release with deploy/kind/boxe-values.yaml, replacing
