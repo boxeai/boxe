@@ -86,8 +86,10 @@ type rtCase struct {
 	reason string
 }
 
-// Disruptive, runs alone: suspends the CRD revision guard and downgrades the EgressPolicy CRD.
-func TestRoutes(t *testing.T) {
+// rtSetup makes the namespace, its Sandbox and the origin, and waits for a
+// first request through the gateway.
+func rtSetup(t *testing.T) {
+	t.Helper()
 	dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deploy/boxe-egress", "--timeout=120s")
 	t.Cleanup(func() {
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
@@ -120,6 +122,13 @@ kubectl --context %[1]s apply -f test/e2e/testdata/routes.yaml >/dev/null`, dlCt
 		out, err := dlTry("-n", rtNS, "exec", rtPod, "-c", "c", "--", "python3", "/t/routes_probe.py", "http", rtOrigin, "GET", "/allowed/warmup")
 		return err == nil && strings.Contains(out, "BOXE-ROUTE-ORIGIN"), out
 	})
+}
+
+// Isolated: its own namespace and Sandbox. The CRD skew part, which
+// changes the EgressPolicy CRD, is TestRoutesCRDSkew.
+func TestRoutes(t *testing.T) {
+	parallelSuite(t, guestMiB(1, 512), rtNS)
+	rtSetup(t)
 	since := time.Now().Add(-time.Second)
 
 	cases := []rtCase{
@@ -379,8 +388,13 @@ kubectl --context %[1]s apply -f test/e2e/testdata/routes.yaml >/dev/null`, dlCt
 			}
 		}
 	})
+}
 
-	t.Run("crd-skew", func(t *testing.T) { rtCRDSkew(t) })
+// Disruptive, runs alone: downgrades and strips the EgressPolicy CRD, so
+// every EgressPolicy in the cluster is denied for a while.
+func TestRoutesCRDSkew(t *testing.T) {
+	rtSetup(t)
+	rtCRDSkew(t)
 }
 
 // rtCRDSkew is the CRD skew guard from the Guest (D25, D80). While the
