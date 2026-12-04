@@ -164,6 +164,7 @@ Test in layers, cheapest first. A security property is not done until the last l
 | Mutation runs | `hack/threat-mutations.sh` removes one mitigation at a time in a scratch copy and requires its guarding tests to fail. | `hack/threat-mutations.sh [-list] [ID...]` |
 | Kernel rules | `hack/nft-test.sh` runs `internal/enforce`'s nftables tests in a throwaway network namespace on a kind node. | `hack/nft-test.sh [NODE]` |
 | e2e | `test/e2e/`, build tag `e2e`: Guests in Kata pods on kind, each security claim with its negative case. | `make e2e`, or `go test -tags e2e ./test/e2e/ -run <Suite> -count=1 -v` |
+| Boot benchmark | `hack/bootbench`: Sandboxes started one after another on kind, each stage stamped as its watch event arrives (pod scheduled, VM up, main running, pod Ready, certificate issued, boxe Sandbox Ready), plus `boxectl sandbox create`'s wall clock; median, min and max. Run it under the cluster lock on a quiet cluster. | `hack/cluster-lock.sh run bench hack/bootbench.sh 10` |
 | Fuzz | 25 native Go fuzz targets (matcher, signer, decoders, parsers). A crash leaves its input in the package's `testdata/fuzz/<Name>/`; commit it as a regression once fixed. | `make fuzz FUZZTIME=10m FUZZ=pathmatch` |
 
 ### The gate

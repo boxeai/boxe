@@ -10,6 +10,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -191,6 +192,30 @@ func (c *Clients) getBoxe(ctx context.Context, ns, name string) (*v1alpha1.Sandb
 		return nil, fmt.Errorf("Sandbox %s/%s: %w", ns, name, err)
 	}
 	return &sb, nil
+}
+
+// watchBoxe returns a channel that receives (coalesced) whenever the boxe
+// Sandbox changes, until ctx is done. If the watch cannot be opened (no
+// watch permission, an old API server), it returns nil: a nil channel never
+// receives, and the caller's poll still runs.
+func (c *Clients) watchBoxe(ctx context.Context, ns, name string) <-chan struct{} {
+	w, err := c.Dynamic.Resource(BoxeSandboxGVR).Namespace(ns).Watch(ctx, metav1.ListOptions{
+		FieldSelector: fields.OneTermEqualSelector("metadata.name", name).String(),
+	})
+	if err != nil {
+		return nil
+	}
+	changed := make(chan struct{}, 1)
+	go func() {
+		defer w.Stop()
+		for range w.ResultChan() {
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	return changed
 }
 
 // noBoxe reports whether err says there is no such boxe Sandbox, or no boxe
