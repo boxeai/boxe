@@ -43,7 +43,7 @@ The install's settings are the `settings` values of the `boxe` chart, published 
 
 [Install settings](reference/install-settings.md) has the full table, the other values and component flags that matter, and the labels, annotations and taints boxe uses. Any authenticated user may read `boxe-install`; `boxectl` reads it to name SPIFFE IDs and hostnames.
 
-The chart also writes the trust domain into the gateways' Envoy configuration, which cannot read environment variables. One setting has a limit outside the cluster: `boxectl test` and `boxectl lint` decide with the default ingress domain `sandboxes.internal`, so policies for another ingress domain cannot be tested offline.
+The chart also writes the trust domain into the gateways' Envoy configuration, which cannot read environment variables. `boxectl test`, `explain` and `lint` decide with the default ingress domain and audience; give them `--ingress-domain` and `--ingress-audience` to decide as an install with others does.
 
 ## Install
 

@@ -1,0 +1,14 @@
+# Offline tests of sandbox-to-sandbox.yaml: boxectl test examples/ingress-policies/sandbox-to-sandbox.tests.yaml
+policies: [sandbox-to-sandbox.yaml]
+namespace: research
+ingress:
+- name: the reviewer
+  target: {name: reviewer-1, labels: {boxe.dev/profile: reviewer}, creator: alice}
+  allow:
+  - {port: 8080, sandbox: {name: client-1, labels: {boxe.dev/profile: reviewer-client}}, policy: reviewer, from: 0}
+  - {port: 8080, person: {username: alice}, from: 1}
+  deny:
+  - {port: 8080, sandbox: {name: other, labels: {boxe.dev/profile: batch}}, reason: NoMatchingRule}
+  # The sandboxes selector matches callers in the target's namespace only.
+  - {port: 8080, sandbox: {namespace: elsewhere, name: client-2, labels: {boxe.dev/profile: reviewer-client}}}
+  - {port: 9090, sandbox: {name: client-1, labels: {boxe.dev/profile: reviewer-client}}}

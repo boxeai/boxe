@@ -149,6 +149,7 @@ func (f Finding) String() string {
 
 type linter struct {
 	set      *policyfile.Set
+	install  policy.Install
 	findings []Finding
 	seen     map[string]bool
 	order    map[policy.PolicyRef]int
@@ -172,13 +173,18 @@ func (l *linter) add(c Check, d *policyfile.Document, field, format string, args
 // or the compiler rejects alone (Compile), and returns the documents that
 // are usable: those with neither.
 func Validate(set *policyfile.Set) ([]Finding, []*policyfile.Document) {
-	l := newLinter(set)
+	return ValidateInstall(set, policy.DefaultInstall())
+}
+
+// ValidateInstall is Validate for install's ingress domain and audience.
+func ValidateInstall(set *policyfile.Set, install policy.Install) ([]Finding, []*policyfile.Document) {
+	l := newLinter(set, install)
 	ok := l.validate()
 	return l.sorted(), ok
 }
 
-func newLinter(set *policyfile.Set) *linter {
-	l := &linter{set: set, seen: map[string]bool{}, order: map[policy.PolicyRef]int{}}
+func newLinter(set *policyfile.Set, install policy.Install) *linter {
+	l := &linter{set: set, install: install.OrDefault(), seen: map[string]bool{}, order: map[policy.PolicyRef]int{}}
 	for i, d := range set.Documents {
 		if _, dup := l.order[d.Ref()]; !dup {
 			l.order[d.Ref()] = i
@@ -198,7 +204,7 @@ func (l *linter) validate() []*policyfile.Document {
 			continue
 		}
 		valid := true
-		for _, r := range policy.Compile([]*v1alpha1.EgressPolicy{d.Policy}).Rejections() {
+		for _, r := range policy.CompileInstall(l.install, []*v1alpha1.EgressPolicy{d.Policy}, nil).Rejections() {
 			if r.Reason == v1alpha1.ReasonInvalid {
 				l.add(Compile, d, "", "%s", r.Message)
 				valid = false
@@ -217,7 +223,12 @@ func (l *linter) validate() []*policyfile.Document {
 
 // Run runs every check over set.
 func Run(set *policyfile.Set) []Finding {
-	l := newLinter(set)
+	return RunInstall(set, policy.DefaultInstall())
+}
+
+// RunInstall is Run for install's ingress domain and audience.
+func RunInstall(set *policyfile.Set, install policy.Install) []Finding {
+	l := newLinter(set, install)
 	docs := l.validate()
 	for _, d := range docs {
 		l.nulls(d)
@@ -338,7 +349,7 @@ func (c Check) withSeverity(s Severity) Check {
 // pair runs the checks that need two policies that select a common Sandbox
 // (labelled witness); a and b may be the same policy.
 func (l *linter) pair(a, b *policyfile.Document, witness map[string]string, sandbox string) {
-	compiled := policy.Compile([]*v1alpha1.EgressPolicy{a.Policy, b.Policy})
+	compiled := policy.CompileInstall(l.install, []*v1alpha1.EgressPolicy{a.Policy, b.Policy}, nil)
 	switch {
 	case sandbox != "":
 	case len(witness) == 0:
@@ -393,7 +404,7 @@ func involves(rules []policy.RuleRef, p policy.PolicyRef) bool {
 // policy e decides instead (policy.ShadowedAudit), and what switching a to
 // Enforce would change.
 func (l *linter) auditShadow(a, e *policyfile.Document, compiled *policy.Policy, sandbox string) {
-	switched := policy.Compile([]*v1alpha1.EgressPolicy{AsEnforce(a.Policy), e.Policy})
+	switched := policy.CompileInstall(l.install, []*v1alpha1.EgressPolicy{AsEnforce(a.Policy), e.Policy}, nil)
 	for _, s := range compiled.ShadowedAudit() {
 		if s.Rule.Policy != a.Ref() || s.By.Policy != e.Ref() || s.Rejected {
 			continue

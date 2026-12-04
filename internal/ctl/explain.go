@@ -113,7 +113,7 @@ func runExplain(args []string, env Env) error {
 	if ns == "" {
 		ns = "default"
 	}
-	l, err := load(c.policies, bytesReader(stdin), ns)
+	l, err := load(c.policies, bytesReader(stdin), ns, c.install)
 	if err != nil {
 		return err
 	}

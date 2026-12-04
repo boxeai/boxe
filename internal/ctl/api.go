@@ -11,6 +11,7 @@ import (
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/lint"
+	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/policyfile"
 )
 
@@ -90,5 +91,5 @@ func loadObjects(policies []*v1alpha1.EgressPolicy, namespace string) (*loaded, 
 		b.WriteString("---\n")
 		b.Write(y)
 	}
-	return load([]string{"-"}, &b, namespace)
+	return load([]string{"-"}, &b, namespace, policy.DefaultInstall())
 }

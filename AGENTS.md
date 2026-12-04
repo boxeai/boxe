@@ -15,7 +15,7 @@ Read these before working:
 - **Fail closed.** Any error, timeout or unknown state in an enforcement path denies.
 - **Prove security claims from inside a Guest.** A confinement or credential property is done when an end-to-end test running in a Kata pod on kind shows it, including the negative case.
 - **Real credentials stay out of the Guest and out of logs.** Log secret references, never values.
-- **Examples are tested.** Every EgressPolicy under `examples/` has a `<name>.tests.yaml` beside it, and `make policy-test` must pass.
+- **Examples are tested.** Every EgressPolicy and IngressPolicy under `examples/` has a `<name>.tests.yaml` beside it, and `make policy-test` must pass.
 
 ## Environment
 

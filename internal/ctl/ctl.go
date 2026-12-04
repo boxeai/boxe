@@ -47,7 +47,7 @@ const (
 )
 
 const usage = `boxectl checks EgressPolicy files offline, with the code the Egress Gateway
-decides with.
+decides with, and tests IngressPolicy files with the Ingress Gateway's.
 
 Usage:
   boxectl test    [-f <policies>]... [--as-enforce] <test file>...
@@ -151,6 +151,8 @@ type common struct {
 	policies  stringList
 	namespace string
 	output    string
+	// install is the ingress domain and audience decisions assume.
+	install policy.Install
 }
 
 func newFlags(env Env, name, synopsis, help string, define func(*flag.FlagSet)) *common {
@@ -163,6 +165,9 @@ func newFlags(env Env, name, synopsis, help string, define func(*flag.FlagSet)) 
 	c.fs.Var(&c.policies, "f", "EgressPolicy `file`, directory, or - for stdin; repeatable.")
 	c.fs.StringVar(&c.namespace, "n", "", "`Namespace` of manifests that name none (default \"default\").")
 	c.fs.StringVar(&c.output, "o", "text", "Output `format`: text or json.")
+	c.install = policy.DefaultInstall()
+	c.fs.StringVar(&c.install.IngressDomain, "ingress-domain", policy.DefaultIngressDomain, "The install's ingress `domain` (settings.ingressDomain): sandboxToken rules must name hosts in it, and \"*\" matches none of its names.")
+	c.fs.StringVar(&c.install.IngressAudience, "ingress-audience", policy.DefaultIngressAudience, "The install's ingress `audience` (settings.ingressAudience), the only audience a sandboxToken rule may use.")
 	if define != nil {
 		define(c.fs)
 	}
@@ -188,6 +193,9 @@ func (c *common) parse(args []string) ([]string, error) {
 	if c.output != "text" && c.output != "json" {
 		return nil, fmt.Errorf("-o %q: the output format is text or json", c.output)
 	}
+	if err := c.install.Validate(); err != nil {
+		return nil, fmt.Errorf("--ingress-domain, --ingress-audience: %w", err)
+	}
 	if c.namespace != "" {
 		if errs := validation.IsDNS1123Label(c.namespace); len(errs) > 0 {
 			return nil, fmt.Errorf("-n %q: %s", c.namespace, strings.Join(errs, "; "))
@@ -212,12 +220,14 @@ type loaded struct {
 	// Commands that report decisions refuse to while it is not empty: a
 	// decision against a set no cluster can hold explains nothing.
 	invalid []lint.Finding
+	// install is the ingress domain and audience decisions assume.
+	install policy.Install
 }
 
 // load reads the policies in paths. The EgressPolicy schema sentinel (D80)
 // is dropped, as the gateway drops it: it is not a policy, so it is neither
 // linted nor decided from, and a directory of install manifests lints clean.
-func load(paths []string, stdin io.Reader, namespace string) (*loaded, error) {
+func load(paths []string, stdin io.Reader, namespace string, install policy.Install) (*loaded, error) {
 	set, err := policyfile.Load(paths, stdin, namespace)
 	if err != nil {
 		return nil, err
@@ -231,8 +241,8 @@ func load(paths []string, stdin io.Reader, namespace string) (*loaded, error) {
 		docs = append(docs, d)
 	}
 	set.Documents = docs
-	invalid, _ := lint.Validate(set)
-	return &loaded{set: set, invalid: invalid}, nil
+	invalid, _ := lint.ValidateInstall(set, install)
+	return &loaded{set: set, invalid: invalid, install: install}, nil
 }
 
 // sandbox is a Sandbox as policy selection sees it.
@@ -254,7 +264,7 @@ func (l *loaded) compile(sb sandbox, asEnforce bool) (*policy.Policy, []*v1alpha
 		}
 	}
 	selected, _ := policy.Select(all, sb.Namespace, sb.Labels)
-	return policy.Compile(selected), selected
+	return policy.CompileInstall(l.install, selected, nil), selected
 }
 
 func parseLabels(s string) (map[string]string, error) {
@@ -398,7 +408,11 @@ func decide(p *policy.Policy, r request) (decision, policy.Decision) {
 }
 
 func (d decision) String() string {
-	parts := []string{"verdict " + d.Verdict, "reason " + d.Reason}
+	var parts []string
+	if d.Verdict != "" {
+		parts = append(parts, "verdict "+d.Verdict)
+	}
+	parts = append(parts, "reason "+d.Reason)
 	if d.Policy != "" {
 		parts = append(parts, fmt.Sprintf("rule %s rules[%d] %s", d.Policy, *d.Rule, d.Host))
 	}
