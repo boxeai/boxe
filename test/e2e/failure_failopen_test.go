@@ -10,7 +10,7 @@
 //     nothing.
 //   - policy-narrowed-window-through-a-stale-gateway (D97): a tunnel opened
 //     inside the narrowing window (90 s; on the test install's short
-//     timings 45 s), admitted by gateways whose API access is dropped, is
+//     timings 60 s), admitted by gateways whose API access is dropped, is
 //     reset at the window's end.
 //   - policy-selector-misspelled-with-open-connections (Q218): a policy
 //     re-applied with matchLabels misspelled is Invalid at boxe-node as at

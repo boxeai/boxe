@@ -283,7 +283,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 
 ## Fail-closed timings are flags, and only test clusters shorten them
 
-**Decision.** `boxe-node`'s freshness timings (stale after 30 s, a heartbeat every 10 s with a 5 s deadline) and the 90 s narrowing window are flags, and the HTTP/2 health check of every component's API client (client-go's 30 s read idle, 15 s ping timeout) is set through its environment, all from the chart's `timing` values. The defaults are production's. The kind test install shortens them (10 s to notice a dead API connection, stale after 10 s, a 45 s window); `make gate GATE_TIMING=production` installs the defaults, and that run is the verdict before a merge.
+**Decision.** `boxe-node`'s freshness timings (stale after 30 s, a heartbeat every 10 s with a 5 s deadline) and the 90 s narrowing window are flags, and the HTTP/2 health check of every component's API client (client-go's 30 s read idle, 15 s ping timeout) is set through its environment, all from the chart's `timing` values. The defaults are production's. The kind test install shortens them (a 5 s HTTP/2 read idle and 5 s ping timeout, stale after 10 s, a 60 s window, above the gateways' measured 40 s of stale admission on those timings); `make gate GATE_TIMING=production` installs the defaults, and that run is the verdict before a merge.
 
 **Why.** The failure tests wait for these timers to expire, again and again: they made up most of a gate. A shorter timer changes how long a Guest sees a stale decision, not whether the path fails closed, so the failure cases prove the same properties faster. The production run still shows them with the numbers the security claims state.
 

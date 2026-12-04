@@ -14,4 +14,6 @@ timing:
   staleAfter: 10s
   heartbeatInterval: 3s
   heartbeatTimeout: 2s
-  narrowingWindow: 45s
+  # Above the gateways' stale admission on these timings: about 40 s
+  # under a one-way API block (TestFailureModes measures and checks it).
+  narrowingWindow: 60s
