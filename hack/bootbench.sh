@@ -43,6 +43,7 @@ go run ./hack/bootbench --runs "$N"
 
 # What a person waits for: boxectl sandbox create, end to end.
 go build -o "$ROOT/bin/boxectl" ./cmd/boxectl
+mkdir -p "$ROOT/.work"
 echo
 echo "boxectl sandbox create, wall clock (s):"
 times=()
