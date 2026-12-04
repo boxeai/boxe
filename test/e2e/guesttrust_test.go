@@ -263,6 +263,15 @@ spec:
 				time.Sleep(60 * time.Second)
 			}
 		}
+		// boxe-certminter caches each host's leaf for 15 minutes, longer than
+		// this test's age-out (the install's is 30 minutes): restart the
+		// gateways so no leaf of a root the settling removed is served.
+		restartEgress := func() {
+			t.Helper()
+			carKubectl(t, "", "-n", carSys, "rollout", "restart", "deploy/boxe-egress")
+			carKubectl(t, "", "-n", carSys, "rollout", "status", "deploy/boxe-egress", "--timeout=300s")
+		}
+		restartEgress()
 		gtSandbox(t, "gt-m1", true)
 		before := pool()
 		old := strings.TrimSpace(carKubectl(t, "", "-n", carSys, "get", "secret", "boxe-egress-mitm-ca-source", "-o", `jsonpath={.data.tls\.crt}`))
@@ -287,9 +296,11 @@ spec:
 		}
 		time.Sleep(60 * time.Second)
 		step() // activated: the new root signs
-		// boxe-certminter re-reads its pool every 30 s; then every new
-		// leaf is the new root's.
-		time.Sleep(45 * time.Second)
+		// Once the gateways have the new pool (the mounted Secret's refresh
+		// and boxe-certminter's 30 s reload), a restart drops the cached
+		// leaves, so example.com's leaf is the new root's.
+		time.Sleep(2 * time.Minute)
+		restartEgress()
 		gtSandbox(t, "gt-m2", true)
 		for _, sb := range []string{"gt-m2", "gt-m1"} {
 			carEventually(t, 2*time.Minute, sb+" completes inspected TLS under the new root", func() (bool, string) {
@@ -313,7 +324,7 @@ spec:
 			t.Fatalf("the main container runs without a Guest bundle: %s", phase)
 		}
 		events := carKubectl(t, "", "-n", gtNS, "get", "events", "--field-selector", "involvedObject.name=gt-c,reason=FailedMount", "-o", "jsonpath={.items[*].message}")
-		if !strings.Contains(events, "guest-trust") {
+		if !strings.Contains(events, "matched zero ClusterTrustBundles") {
 			t.Fatalf("no FailedMount for the Guest bundle; events: %s", events)
 		}
 		gtRotate(t, true)

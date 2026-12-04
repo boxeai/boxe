@@ -159,6 +159,12 @@ func TestHelmRelease(t *testing.T) {
 	}
 
 	t.Run("same-values-upgrade-changes-nothing", func(t *testing.T) {
+		// An earlier suite may have re-rendered a workload (it runs alone
+		// and restores what it needs): one upgrade puts the chart's spec
+		// back, and a second with the same values must change nothing.
+		if out, err := upgrade(); err != nil {
+			t.Fatalf("upgrade with the same values: %v\n%s", err, out)
+		}
 		before, rev := workloads(), helmRelease(t, "boxe").Revision
 		if out, err := upgrade(); err != nil {
 			t.Fatalf("upgrade with the same values: %v\n%s", err, out)
