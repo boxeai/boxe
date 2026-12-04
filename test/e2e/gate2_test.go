@@ -30,9 +30,10 @@
 //     boxe-credprovider-k8s, boxe-node and boxe-controller, their metrics,
 //     the events, or any 403/503 body (D56).
 //
-// It sets ConfigMap boxe-system/boxe-egress-upstream-ca to the upstreams'
-// CA and restarts boxe-egress, and scales boxe-credprovider-k8s to zero for
-// a while; both are restored at the end, even on failure. Needs the stack
+// The upstreams' certificate is from the e2e upstream CA and the grant is
+// seeded, so TestGatePhase2 is isolated. TestGatePhase2ProviderDown scales
+// boxe-credprovider-k8s to zero for a while, so it runs alone; the replicas
+// are restored at the end, even on failure. Needs the stack
 // deployed (make gate) and the base image (make sandbox-base-image).
 // BOXE_E2E_KEEP=1 keeps the namespace.
 //
@@ -238,8 +239,20 @@ func g2Random(n int) string {
 	return hex.EncodeToString(b)
 }
 
-// Disruptive, runs alone: scales and restarts components and replaces boxe-egress-upstream-ca.
-func TestGatePhase2(t *testing.T) {
+// g2Run is what g2Setup made.
+type g2Run struct {
+	e                           *env
+	guest                       gateGuest
+	suiteStart, since           time.Time
+	replicas                    string // boxe-credprovider-k8s's
+	model, gitHost, echo, audit string
+}
+
+// g2Setup makes the namespace, the upstreams, the Secrets (the real values
+// in g2Secrets), the policies and the Guest, and waits for a first request
+// through the gateway.
+func g2Setup(t *testing.T) g2Run {
+	t.Helper()
 	e := &env{t: t, env: dockerEnv(t)}
 	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-credprovider-k8s", "deploy/boxe-controller", "ds/boxe-node"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=180s")
@@ -303,7 +316,18 @@ kubectl --context %[1]s -n %[2]s create configmap gate2-scripts --from-file=gate
 		r := g2HTTP(t, g2Req(echo, "GET", "/warmup"))
 		return r.Status == 200 && strings.Contains(r.Body, `"echo": "echo"`), r.String()
 	})
-	since := time.Now().Add(-2 * time.Minute)
+	return g2Run{e: e, guest: guest, suiteStart: suiteStart, since: time.Now().Add(-2 * time.Minute), replicas: replicas,
+		model: model, gitHost: gitHost, echo: echo, audit: audit}
+}
+
+// Isolated: its own namespace, upstreams and Guest; its grant is seeded and
+// its upstreams' certificate is from the e2e upstream CA. The
+// provider-unavailable case is TestGatePhase2ProviderDown.
+func TestGatePhase2(t *testing.T) {
+	parallelSuite(t, guestMiB(1, 512), g2NS)
+	r := g2Setup(t)
+	e, guest, suiteStart, since := r.e, r.guest, r.suiteStart, r.since
+	model, gitHost, echo, audit := r.model, r.gitHost, r.echo, r.audit
 	ph := "x-api-key: placeholder-model"
 	msg := `{"model":"boxe-gate2","max_tokens":16,"messages":[{"role":"user","content":"hello"}]}`
 
@@ -720,24 +744,6 @@ spec:
 				return r.Status == 200, r.String()
 			})
 		})
-		t.Run("provider unavailable: 503, not forwarded", func(t *testing.T) {
-			dlKubectl(t, "-n", dlInstallNS, "scale", "deploy/boxe-credprovider-k8s", "--replicas=0")
-			dlEventually(t, 2*time.Minute, "no provider pod left", func() (bool, string) {
-				out, _ := dlTry("-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-credprovider-k8s", "-o", "name")
-				return strings.TrimSpace(out) == "", out
-			})
-			r := g2HTTP(t, g2Req(model, "POST", "/v1/messages?case=unavailable", ph))
-			if r.Status != 503 || r.Reason != "credential_unavailable" {
-				t.Errorf("response %s", r)
-			}
-			notReached(t, "gate2-api", g2Query("/v1/messages", "case=unavailable"))
-			dlKubectl(t, "-n", dlInstallNS, "scale", "deploy/boxe-credprovider-k8s", "--replicas="+replicas)
-			dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deploy/boxe-credprovider-k8s", "--timeout=120s")
-			dlEventually(t, time.Minute, "injection again", func() (bool, string) {
-				r := g2HTTP(t, g2With(g2Req(model, "POST", "/v1/messages?case=back", ph), "body", msg))
-				return r.Status == 200, r.String()
-			})
-		})
 		t.Run("DNS answers hold no secret", func(t *testing.T) {
 			for _, q := range []struct {
 				name, qtype string
@@ -779,6 +785,38 @@ spec:
 		})
 		t.Run("no secret in any log, metric, event or refusal body (D56)", func(t *testing.T) {
 			g2Corpus(t, suiteStart)
+		})
+	})
+}
+
+// Disruptive, runs alone: scales boxe-credprovider-k8s to zero.
+func TestGatePhase2ProviderDown(t *testing.T) {
+	r := g2Setup(t)
+	replicas, model := r.replicas, r.model
+	ph := "x-api-key: placeholder-model"
+	msg := `{"model":"boxe-gate2","max_tokens":16,"messages":[{"role":"user","content":"hello"}]}`
+	notReached := func(t *testing.T, pod string, which func(g2Seen) bool) {
+		t.Helper()
+		if seen := g2Upstream(t, pod, which); len(seen) != 0 {
+			t.Errorf("%s saw %+v, want nothing", pod, seen)
+		}
+	}
+	t.Run("provider unavailable: 503, not forwarded", func(t *testing.T) {
+		dlKubectl(t, "-n", dlInstallNS, "scale", "deploy/boxe-credprovider-k8s", "--replicas=0")
+		dlEventually(t, 2*time.Minute, "no provider pod left", func() (bool, string) {
+			out, _ := dlTry("-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-credprovider-k8s", "-o", "name")
+			return strings.TrimSpace(out) == "", out
+		})
+		r := g2HTTP(t, g2Req(model, "POST", "/v1/messages?case=unavailable", ph))
+		if r.Status != 503 || r.Reason != "credential_unavailable" {
+			t.Errorf("response %s", r)
+		}
+		notReached(t, "gate2-api", g2Query("/v1/messages", "case=unavailable"))
+		dlKubectl(t, "-n", dlInstallNS, "scale", "deploy/boxe-credprovider-k8s", "--replicas="+replicas)
+		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deploy/boxe-credprovider-k8s", "--timeout=120s")
+		dlEventually(t, time.Minute, "injection again", func() (bool, string) {
+			r := g2HTTP(t, g2With(g2Req(model, "POST", "/v1/messages?case=back", ph), "body", msg))
+			return r.Status == 200, r.String()
 		})
 	})
 }
