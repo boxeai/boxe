@@ -148,7 +148,12 @@ spec:
       hosts: [example.com]
       routes: [{methods: [GET]}]
 `, gtNS), "apply", "-f", "-")
-	carKubectl(t, "", "wait", "--for=condition=Accepted", "sandboxclass.boxe.samueltorres.github.io/e2e-gtrust", "--timeout=60s")
+	if _, err := carKubectlTry("", "wait", "--for=condition=Accepted", "sandboxclass.boxe.samueltorres.github.io/e2e-gtrust", "--timeout=60s"); err != nil {
+		class, _ := carKubectlTry("", "get", "sandboxclass.boxe.samueltorres.github.io/e2e-gtrust", "-o", "yaml")
+		pods, _ := carKubectlTry("", "-n", carSys, "get", "pods", "-l", "app.kubernetes.io/name=boxe-controller", "-o", "wide")
+		logs, _ := carKubectlTry("", "-n", carSys, "logs", "deploy/boxe-controller", "--tail=60")
+		t.Fatalf("SandboxClass e2e-gtrust not Accepted: %v\n%s\n%s\n%s", err, class, pods, logs)
+	}
 	gtRotate(t, true)
 
 	t.Run("the bundle is the public roots plus the interception roots, with no init container", func(t *testing.T) {

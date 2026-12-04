@@ -127,7 +127,12 @@ func TestTrustBundle(t *testing.T) {
 			tbContains(t, env, v+"="+tbBundle+"\n")
 		}
 		// The system store too, for tools that ignore the variables.
-		tbContains(t, g.must(t, nil, "cat /etc/ssl/certs/ca-certificates.crt"), strings.TrimSpace(mitm))
+		store := gtFingerprints(g.must(t, nil, "cat /etc/ssl/certs/ca-certificates.crt"))
+		for _, fp := range gtFingerprints(mitm) {
+			if !slices.Contains(store, fp) {
+				t.Errorf("the system store does not contain the MITM root %s", fp[:12])
+			}
+		}
 	})
 
 	t.Run("curl", func(t *testing.T) {
