@@ -250,8 +250,8 @@ func (s *fmSuite) policyAdded(t *testing.T) {
 // on their last view; the policy is deleted, and a passthrough tunnel opened
 // inside the window, which the stale gateways admit, is reset by the Tunnel
 // at the window's end. The tunnel is opened 3 s after the block, before the
-// gateways' API clients can notice it (their HTTP/2 health check: 5 s at
-// the earliest on the test install's timings).
+// gateways can judge their view stale (stale-after less one heartbeat
+// interval: 7 s at the earliest on the test install's timings).
 func (s *fmSuite) narrowWindow(t *testing.T, podUID string) {
 	s.healthy(t, 2*time.Minute, fmTLS, fmPass)
 	restored := false

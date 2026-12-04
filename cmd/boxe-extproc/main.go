@@ -56,14 +56,17 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
 	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
 	identityv1 "github.com/samueltorres/boxe/api/proto/boxe/identity/v1"
+	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/credprovider"
 	"github.com/samueltorres/boxe/internal/decisionlog"
 	"github.com/samueltorres/boxe/internal/egress"
+	"github.com/samueltorres/boxe/internal/gatewayfresh"
 	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/spiffeid"
 	"github.com/samueltorres/boxe/internal/tlsconfig"
@@ -125,6 +128,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	tokenTimeout := fs.Duration("token-timeout", egress.CredentialTimeout, "deadline of one MintSandboxToken call; at most the inner ext_proc's message_timeout less "+egress.CredentialMargin.String())
 	newHostRate := fs.Float64("ingress-new-host-rate", egress.DefaultIngressNewHostRate, "new ingress hostnames per second each Sandbox may open on this replica")
 	newHostBurst := fs.Int("ingress-new-host-burst", egress.DefaultIngressNewHostBurst, "new ingress hostnames a Sandbox may open at once on this replica")
+	freshFlags := gatewayfresh.Register(fs)
 	_ = fs.Parse(args)
 	install := policy.Install{IngressDomain: *ingressDomain, IngressAudience: *ingressAudience}
 	if err := install.Validate(); err != nil {
@@ -185,22 +189,35 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	// so an inspected connection's event at its close (possibly long after
 	// a policy change) still names its rule.
 	tables := &egress.Tables{Log: log, Recent: *recent, Retain: 24 * time.Hour, BodyLimit: uint32(*bodyLimit)}
+	reg := decisionlog.NewRegistry()
+	// The view of the API must be proven fresh (every watch established,
+	// a GET of the EgressPolicy CRD answered, within -stale-after), or
+	// every CONNECT and inner request is refused (identity_state_unknown,
+	// policy_unknown) and the pod is not ready.
+	fresh, err := freshFlags.New(nil, "boxe-egress", reg, log.With("component", "freshness"))
+	if err != nil {
+		return err
+	}
 	poke := make(chan struct{}, 1)
 	watcher, err := egress.NewWatcher(cfg, *trustDomain, log, func() {
 		select {
 		case poke <- struct{}{}:
 		default:
 		}
-	})
+	}, egress.WithFreshness(fresh))
 	if err != nil {
 		return err
 	}
+	mc, err := metadata.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	go fresh.Run(ctx, gatewayfresh.CRDHeartbeat(mc, v1alpha1.EgressPolicyCRDName))
 	watcher.Install = install
 	watcher.Run(ctx)
 	go egress.RunLive(ctx, watcher, tables, poke, 200*time.Millisecond)
 	go tables.Run(ctx, time.Minute)
 
-	reg := decisionlog.NewRegistry()
 	events := &egress.Events{W: os.Stdout, Instance: *instance, Metrics: decisionlog.NewMetrics(reg, "egress-gateway")}
 	if *eventRate > 0 {
 		events.Limiter = &decisionlog.Limiter{Rate: *eventRate, Burst: *eventBurst, MaxKeys: 65536}

@@ -28,6 +28,8 @@
 //     DNAT; boxe-node, host network: every local packet to the Service).
 //     For boxe-node (D98) DNS must answer SERVFAIL and delivery refuse
 //     within its stale-after deadline plus 15 s while tunnels keep working.
+//     Each gateway must refuse within its stale-after (the same timing), so
+//     it never admits on a view older than that.
 //     The waits for a component's API client to notice the block follow the
 //     installed HTTP/2 health check (liveTiming): 10 s on the test install,
 //     45 s on production timings.
@@ -957,7 +959,8 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 	type comp struct {
 		name, selector string
 	}
-	// The gateways: their watch caches go failing and they refuse.
+	// The gateways: their views go stale (internal/freshness) and they
+	// refuse, within their stale-after of the block.
 	for _, c := range []comp{{"boxe-egress", "app.kubernetes.io/name=boxe-egress"}, {"boxe-ingress", "app.kubernetes.io/name=boxe-ingress"}} {
 		t.Run(c.name, func(t *testing.T) {
 			check := fmTLS
@@ -1004,6 +1007,13 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 			}
 			guest := expectFailed(t, ticks, check, last.Add(time.Millisecond), returned)
 			mixed := fmDescribe(fmWindow(ticks, check, first, last))
+			// A gateway judges its view stale once no heartbeat has
+			// succeeded for its stale-after (the same timing as boxe-node's),
+			// and refuses from then on: no allow later than that, with a
+			// probe interval's slack.
+			if bound := liveTiming().StaleAfter + 3*time.Second; last.Sub(at) > bound {
+				t.Errorf("%s admitted %.1f s after it lost the API, beyond its stale-after (%s)", c.name, last.Sub(at).Seconds(), liveTiming().StaleAfter)
+			}
 			// D97's window must cover how long a gateway admits on a stale
 			// view, whatever the installed timings.
 			if w := liveTiming().NarrowingWindow; c.name == "boxe-egress" && last.Sub(at) >= w {

@@ -206,6 +206,7 @@ spec:
         {{- with .Values.ingress.oidc.loginHost }}
         - {{ printf "--login-host=%s" . | quote }}
         {{- end }}
+        {{- include "boxe.freshnessTimingArgs" . | nindent 8 }}
         env:
         {{- include "boxe.apiTimingEnv" . | nindent 8 }}
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}

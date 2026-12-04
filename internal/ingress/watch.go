@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/samueltorres/boxe/internal/freshness"
 	"github.com/samueltorres/boxe/internal/ingresspolicy"
 	"github.com/samueltorres/boxe/internal/policyschema"
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
@@ -71,8 +72,11 @@ const claimIndex = "claim-name"
 // health tracks one informer: synced, and whether its last list or watch
 // call failed (as boxe-egress's caches, P1.9).
 type health struct {
-	name    string
-	log     *slog.Logger
+	name string
+	log  *slog.Logger
+	// fresh, if set, is this informer's watch as the freshness tracker
+	// judges it.
+	fresh   *freshness.Watch
 	synced  atomic.Bool
 	mu      sync.Mutex
 	failing error
@@ -107,7 +111,7 @@ func (h *health) ready() error {
 
 func reporting(list func(context.Context, metav1.ListOptions) (runtime.Object, error),
 	watchFn func(context.Context, metav1.ListOptions) (watch.Interface, error), h *health) *cache.ListWatch {
-	return &cache.ListWatch{
+	lw := &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
 			obj, err := list(ctx, o)
 			h.report(err)
@@ -119,6 +123,10 @@ func reporting(list func(context.Context, metav1.ListOptions) (runtime.Object, e
 			return w, err
 		},
 	}
+	if h.fresh == nil {
+		return lw
+	}
+	return h.fresh.Wrap(lw)
 }
 
 // Watcher holds the gateway's watch caches over all namespaces: Pods (full
@@ -126,10 +134,12 @@ func reporting(list func(context.Context, metav1.ListOptions) (runtime.Object, e
 // stamp and routing read), Sandboxes (metadata only), Nodes (addresses
 // only) and IngressPolicies. It implements Cluster and Policies.
 //
-// Staleness is the egress gateway's (P1.9): decisions lag the API server by
-// the watch delivery latency while healthy; a failing list or watch makes
-// its cache unready at once and every decision depending on it is refused
-// until a call succeeds again.
+// Staleness is the egress gateway's: decisions lag the API server by the
+// watch delivery latency while healthy; a failing list or watch makes its
+// cache unready at once and every decision depending on it is refused until
+// a call succeeds again. With a freshness tracker (WithFreshness, the
+// gateway's), the view must also be proven fresh (internal/freshness), or
+// every decision is refused the same way.
 //
 // IngressPolicies are watched under the CRD skew guard, as boxe-egress
 // watches EgressPolicies (D25, D80; policyschema.Watch, the one copy of
@@ -144,6 +154,8 @@ type Watcher struct {
 	pods, sandboxes, nodes cache.SharedIndexInformer
 	podH, sbxH, nodeH      *health
 	pol                    *policyschema.Watch
+	// fresh, if set, must judge the view fresh for anything to be decided.
+	fresh *freshness.Tracker
 
 	mu        sync.Mutex
 	memo      map[types.UID]convertedPolicy
@@ -155,8 +167,18 @@ type convertedPolicy struct {
 	p  *v1alpha1.IngressPolicy
 }
 
+// WatcherOption configures NewWatcher.
+type WatcherOption func(*Watcher)
+
+// WithFreshness has t judge every watch the Watcher opens (Pod, Sandbox,
+// Node, the IngressPolicy CRD, IngressPolicy), and refuses every decision
+// while t says the view is stale. The caller runs t's heartbeat.
+func WithFreshness(t *freshness.Tracker) WatcherOption {
+	return func(w *Watcher) { w.fresh = t }
+}
+
 // NewWatcher builds the informers.
-func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger) (*Watcher, error) {
+func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, opts ...WatcherOption) (*Watcher, error) {
 	cs, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -169,6 +191,14 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger) (*Watche
 		TrustDomain: trustDomain, Log: log,
 		podH: &health{name: "Pod", log: log}, sbxH: &health{name: "Sandbox", log: log},
 		nodeH: &health{name: "Node", log: log},
+	}
+	for _, o := range opts {
+		o(w)
+	}
+	if w.fresh != nil {
+		for _, h := range []*health{w.podH, w.sbxH, w.nodeH} {
+			h.fresh = w.fresh.Watch(h.name)
+		}
 	}
 	nsIdx := cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}
 	w.pods = cache.NewSharedIndexInformer(reporting(
@@ -216,6 +246,10 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger) (*Watche
 	crdLW, policyLW, err := policyschema.ClientListWatches(cfg, PolicyGVR, v1alpha1.IngressPolicyCRDName)
 	if err != nil {
 		return nil, err
+	}
+	if w.fresh != nil {
+		crdLW = w.fresh.Watch("IngressPolicy CRD").Wrap(crdLW)
+		policyLW = w.fresh.Watch("IngressPolicy").Wrap(policyLW)
 	}
 	if err := w.watchPolicies(crdLW, policyLW); err != nil {
 		return nil, err
@@ -299,13 +333,25 @@ func trimNode(obj any) (any, error) {
 	return out, nil
 }
 
-// Ready implements Cluster.
-func (w *Watcher) Ready() error {
-	return errors.Join(w.podH.ready(), w.sbxH.ready(), w.nodeH.ready())
+// freshErr says why the view is stale, nil while it is fresh or no tracker
+// judges it.
+func (w *Watcher) freshErr() error {
+	if w.fresh == nil {
+		return nil
+	}
+	return w.fresh.Err()
 }
 
-// PoliciesReady implements Policies.
+// Ready implements Cluster. A stale view is not ready.
+func (w *Watcher) Ready() error {
+	return errors.Join(w.freshErr(), w.podH.ready(), w.sbxH.ready(), w.nodeH.ready())
+}
+
+// PoliciesReady implements Policies. A stale view is not ready.
 func (w *Watcher) PoliciesReady() error {
+	if err := w.freshErr(); err != nil {
+		return err
+	}
 	_, err := w.pol.Trusted()
 	return err
 }
@@ -398,6 +444,9 @@ func InternalIP(n *corev1.Node) (netip.Addr, bool) {
 // watch (a CRD change) may serve the same version decoded under another
 // schema, so it starts a new memo.
 func (w *Watcher) Policies(namespace string) ([]*v1alpha1.IngressPolicy, error) {
+	if err := w.freshErr(); err != nil {
+		return nil, err
+	}
 	c, err := w.pol.Trusted()
 	if err != nil {
 		return nil, err

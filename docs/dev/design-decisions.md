@@ -324,12 +324,12 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 
 ## Fail-closed timings are flags, and only test clusters shorten them
 
-**Decision.** `boxe-node`'s freshness timings (stale after 30 s, a heartbeat every 10 s with a 5 s deadline) and the 90 s narrowing window are flags, and the HTTP/2 health check of every component's API client (client-go's 30 s read idle, 15 s ping timeout) is set through its environment, all from the chart's `timing` values. The defaults are production's. The kind test install shortens them (a 5 s HTTP/2 read idle and 5 s ping timeout, stale after 10 s, a 60 s window, above the gateways' measured 40 s of stale admission on those timings); `make gate GATE_TIMING=production` installs the defaults, and that run is the verdict before a merge.
+**Decision.** The freshness timings of `boxe-node` and both gateways' processors (stale after 30 s, a heartbeat every 10 s with a 5 s deadline) and `boxe-node`'s 90 s narrowing window are flags, and the HTTP/2 health check of every component's API client (client-go's 30 s read idle, 15 s ping timeout) is set through its environment, all from the chart's `timing` values. The defaults are production's. The kind test install shortens them (a 5 s HTTP/2 read idle and 5 s ping timeout, stale after 10 s, a 30 s window, three times the gateways' stale admission of at most 10 s on those timings); `make gate GATE_TIMING=production` installs the defaults, and that run is the verdict before a merge.
 
 **Why.** The failure tests wait for these timers to expire, again and again: they made up most of a gate. A shorter timer changes how long a Guest sees a stale decision, not whether the path fails closed, so the failure cases prove the same properties faster. The production run still shows them with the numbers the security claims state.
 
 **Consequences.**
-- The narrowing window must stay above how long a gateway admits on a stale view, which the API client's health check bounds. The failure suite checks it on every run, with the installed timings.
+- The narrowing window must stay above how long a gateway admits on a stale view, which its stale-after bounds. The failure suite checks both on every run, with the installed timings. Production's 90 s window is three times the gateways' 30 s.
 - An operator can shorten the timings too. The docs say to keep the defaults, and `boxe-node` logs a warning when they differ.
 - Suites that wait on a timing read the installed one, so a test does not hard-code 90 s or 30 s.
 

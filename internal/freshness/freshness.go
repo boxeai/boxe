@@ -1,8 +1,7 @@
-// Package freshness is boxe-node's judgement of whether its view of the
-// API is fresh (D98, docs/dev/architecture.md section 5, "Freshness"): from
-// positive proof,
-// never from error callbacks, which client-go does not make when a watch
-// dies with its connection (P5.2 finding 2).
+// Package freshness judges whether a component's view of the API is fresh
+// (docs/dev/architecture.md, "Freshness"): from positive proof, never from
+// error callbacks, which client-go does not make when a watch dies with its
+// connection. boxe-node and the two gateways' processors use it.
 //
 // Two signals:
 //
@@ -11,13 +10,14 @@
 //     until the channel of the watch closes. Each informer is its own
 //     Watch: one whose watch has not been established for StaleAfter makes
 //     the node stale, whatever the others do.
-//   - Heartbeat. Run GETs the node's own Node object every HeartbeatEvery,
-//     each with a HeartbeatTimeout deadline. No success for StaleAfter
-//     makes the node stale.
+//   - Heartbeat. Run calls a GET the component chooses (boxe-node: its own
+//     Node object; a gateway: its policy CRD) every HeartbeatEvery, each
+//     with a HeartbeatTimeout deadline. No success for StaleAfter makes the
+//     view stale.
 //
 // The three timings are the defaults of Timing; SetTiming changes them.
 //
-// The node is stale from the start until both are proven, and once stale is
+// The view is stale from the start until both are proven, and once stale is
 // fresh again only when every watch is established and a heartbeat has
 // succeeded since it went stale.
 package freshness
@@ -39,7 +39,7 @@ import (
 	"k8s.io/utils/clock"
 )
 
-// D98's timings: the defaults of Timing.
+// The defaults of Timing.
 const (
 	StaleAfter       = 30 * time.Second
 	HeartbeatEvery   = 10 * time.Second
@@ -84,6 +84,10 @@ type Tracker struct {
 	// OnChange, if set, is called on every transition, outside the lock,
 	// with the new state. Set it before the informers start.
 	OnChange func(stale bool)
+	// Subject names whose view this is, in logs and errors ("boxe-node"
+	// unless set). Effect says what the component refuses while stale, for
+	// the log line. Set both before Run.
+	Subject, Effect string
 
 	clock  clock.WithTicker
 	log    *slog.Logger
@@ -118,7 +122,8 @@ func New(clk clock.WithTicker, log *slog.Logger) *Tracker {
 	}
 	now := clk.Now()
 	tm, _ := Timing{}.withDefaults()
-	return &Tracker{clock: clk, log: log, timing: tm, start: now, stale: true, since: now, why: "not yet proven fresh"}
+	return &Tracker{clock: clk, log: log, timing: tm, start: now, stale: true, since: now, why: "not yet proven fresh",
+		Subject: "boxe-node", Effect: "the DNS relay answers SERVFAIL and ingress delivery refuses until it is fresh"}
 }
 
 // SetTiming replaces the default timings. Call it before Run.
@@ -158,7 +163,7 @@ func (t *Tracker) Heartbeat(err error) {
 	})
 }
 
-// Stale reports whether the node's view is stale now.
+// Stale reports whether the view is stale now.
 func (t *Tracker) Stale() bool { return t.Err() != nil }
 
 // Err is nil while fresh, and says why while stale.
@@ -167,7 +172,7 @@ func (t *Tracker) Err() error {
 	t.update(func(time.Time) {})
 	t.mu.Lock()
 	if t.stale {
-		err = fmt.Errorf("boxe-node's view of the API is stale: %s", t.why)
+		err = fmt.Errorf("%s's view of the API is stale: %s", t.Subject, t.why)
 	}
 	t.mu.Unlock()
 	return err
@@ -194,12 +199,12 @@ func (t *Tracker) judgeLocked(now time.Time) (changed, stale bool) {
 			return false, false
 		}
 		t.stale, t.since, t.why = true, deadline, why
-		t.log.Warn("boxe-node's view of the API is stale: the DNS relay answers SERVFAIL and ingress delivery refuses until it is fresh",
+		t.log.Warn(t.Subject+"'s view of the API is stale: "+t.Effect,
 			"why", why, "since", deadline.UTC().Format(time.RFC3339Nano))
 		return true, true
 	}
 	// Fresh again only once every watch is established and a heartbeat
-	// has succeeded since the node went stale.
+	// has succeeded since the view went stale.
 	var missing []string
 	for _, w := range t.watches {
 		if !w.established {
@@ -214,7 +219,7 @@ func (t *Tracker) judgeLocked(now time.Time) (changed, stale bool) {
 	case t.lastBeat.IsZero() || t.lastBeat.Before(t.since):
 		t.why = "no successful heartbeat since " + t.since.UTC().Format(time.RFC3339)
 	default:
-		t.log.Info("boxe-node's view of the API is fresh again", "staleFor", now.Sub(t.since).String())
+		t.log.Info(t.Subject+"'s view of the API is fresh again", "staleFor", now.Sub(t.since).String())
 		t.stale, t.since, t.why = false, now, ""
 		return true, false
 	}

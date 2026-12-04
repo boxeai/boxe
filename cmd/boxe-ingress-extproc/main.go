@@ -53,11 +53,14 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/certminter"
 	"github.com/samueltorres/boxe/internal/decisionlog"
+	"github.com/samueltorres/boxe/internal/gatewayfresh"
 	"github.com/samueltorres/boxe/internal/ingress"
 	"github.com/samueltorres/boxe/internal/localca"
 	"github.com/samueltorres/boxe/internal/logfollow"
@@ -201,6 +204,7 @@ func runExtProc(ctx context.Context, args []string, log *slog.Logger) error {
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity trust bundle (also the Service Callers' CA)")
 	instance := fs.String("instance", os.Getenv("POD_NAME"), "this pod's name, for decision events")
 	pf := peopleFlags(fs)
+	freshFlags := gatewayfresh.Register(fs)
 	_ = fs.Parse(args)
 	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
 		return err
@@ -250,10 +254,23 @@ func runExtProc(ctx context.Context, args []string, log *slog.Logger) error {
 	go keys.Run(ctx)
 	decisionlog.Serve(ctx, *metricsListen, reg, log)
 
-	watcher, err := ingress.NewWatcher(cfg, *trustDomain, log)
+	// The view of the API must be proven fresh (every watch established, a
+	// GET of the IngressPolicy CRD answered, within -stale-after), or every
+	// request is refused (identity_state_unknown, policy_unknown) and the
+	// pod is not ready.
+	fresh, err := freshFlags.New(nil, "boxe-ingress", reg, log.With("component", "freshness"))
 	if err != nil {
 		return err
 	}
+	watcher, err := ingress.NewWatcher(cfg, *trustDomain, log, ingress.WithFreshness(fresh))
+	if err != nil {
+		return err
+	}
+	mc, err := metadata.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	go fresh.Run(ctx, gatewayfresh.CRDHeartbeat(mc, v1alpha1.IngressPolicyCRDName))
 	watcher.Run(ctx)
 
 	if *deliveryLog != "" {

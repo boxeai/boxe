@@ -14,6 +14,7 @@ import (
 	"github.com/samueltorres/boxe/internal/certminter"
 	"github.com/samueltorres/boxe/internal/decisionlog"
 	"github.com/samueltorres/boxe/internal/egress"
+	"github.com/samueltorres/boxe/internal/gatewayfresh"
 	"github.com/samueltorres/boxe/internal/identity"
 	"github.com/samueltorres/boxe/internal/ingress"
 	"github.com/samueltorres/boxe/internal/ingressstatus"
@@ -65,6 +66,11 @@ func codeMetrics(t *testing.T) map[string]family {
 	policystatus.NewMetrics(reg)
 	ingressstatus.NewMetrics(reg)
 	ingress.NewDeliveryLogLag(reg)
+	for _, gw := range []string{"boxe-egress", "boxe-ingress"} {
+		if _, err := gatewayfresh.StaleGauge(reg, gw); err != nil {
+			t.Fatal(err)
+		}
+	}
 	decisionlog.NewMetrics(reg, "boxe-egress")
 	if _, err := identity.NewTokenHealth(nil, nil, reg, nil); err != nil {
 		t.Fatal(err)
@@ -128,7 +134,7 @@ func TestRulesNameOnlyMetricsAndLabelsInTheCode(t *testing.T) {
 		}
 	}
 	// Each condition the operations guide promises an alert for has one.
-	for _, want := range []string{"BoxeIngressNewNamesRateLimited", "BoxeIngressLeafCapReached", "BoxeIngressLiveLeavesNearCap", "BoxeNodeAPIStale",
+	for _, want := range []string{"BoxeIngressNewNamesRateLimited", "BoxeIngressLeafCapReached", "BoxeIngressLiveLeavesNearCap", "BoxeNodeAPIStale", "BoxeGatewayAPIStale",
 		"BoxeEgressPolicySchemaGuardDenying", "BoxeIngressPolicySentinelInvalid", "BoxePoliciesRejected", "BoxeIdentityTokenNotReady",
 		"BoxeCredentialProviderFailing", "BoxeDecisionLogLagging", "BoxeDecisionEventWriteErrors"} {
 		if !slices.Contains(alerts, want) {
