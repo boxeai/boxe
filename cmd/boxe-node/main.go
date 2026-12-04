@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samueltorres/boxe/internal/freshness"
+	"github.com/samueltorres/boxe/internal/nodeagent"
 	"github.com/samueltorres/boxe/internal/policy"
 )
 
@@ -53,6 +55,12 @@ type options struct {
 	ingressDomain     string
 	ingressAudience   string
 	runtimeClasses    string
+	// Fail-closed timings (D97, D98); the defaults are production's, a test
+	// cluster shortens them.
+	staleAfter       time.Duration
+	heartbeatEvery   time.Duration
+	heartbeatTimeout time.Duration
+	narrowingWindow  time.Duration
 }
 
 func parseFlags(getenv func(string) string) options {
@@ -91,6 +99,10 @@ func parseFlags(getenv func(string) string) options {
 	flag.StringVar(&o.ingressDomain, "ingress-domain", policy.DefaultIngressDomain, "the install's ingress domain, reserved for sandboxToken rules (equal to boxe-egress's)")
 	flag.StringVar(&o.ingressAudience, "ingress-audience", policy.DefaultIngressAudience, "the only audience a sandboxToken rule may name (equal to boxe-egress's)")
 	flag.StringVar(&o.runtimeClasses, "sandbox-runtime-classes", "", "the install's sandboxRuntimeClasses (comma-separated, required): a Sandbox pod under any other RuntimeClass is not registered, so the standing drop applies")
+	flag.DurationVar(&o.staleAfter, "stale-after", freshness.StaleAfter, "the node's view of the API is stale once a watch or the heartbeat has not been proven for this long: DNS answers SERVFAIL and delivery refuses (shorter only on test clusters)")
+	flag.DurationVar(&o.heartbeatEvery, "heartbeat-interval", freshness.HeartbeatEvery, "how often the node's own Node object is read to prove the API reachable")
+	flag.DurationVar(&o.heartbeatTimeout, "heartbeat-timeout", freshness.HeartbeatTimeout, "deadline of each heartbeat read")
+	flag.DurationVar(&o.narrowingWindow, "narrowing-window", nodeagent.NarrowingWindow, "after a policy narrows, tunnels opened this long after it are reset too; must exceed how long a gateway can admit on a stale view (its API client's HTTP/2 read idle plus ping timeout, plus delivery)")
 	flag.Parse()
 	return o
 }

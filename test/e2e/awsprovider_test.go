@@ -227,6 +227,7 @@ func awpRefused(t *testing.T, r awpResult, code string, httpStatus int) {
 	}
 }
 
+// Disruptive, runs alone: re-renders and restarts boxe-credprovider-aws.
 func TestAWSProvider(t *testing.T) {
 	awpBuildImage(t, "cmd/boxe-credprovider-aws", awpProvider)
 	awpBuildImage(t, "test/e2e/awsprovider/client", "e2e-awsp")

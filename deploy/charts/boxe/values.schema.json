@@ -3,24 +3,57 @@
   "title": "boxe chart values",
   "type": "object",
   "additionalProperties": false,
-  "required": ["settings", "image", "envoy", "platform", "node", "ingress", "credproviderAws", "ca"],
+  "required": [
+    "settings",
+    "image",
+    "envoy",
+    "platform",
+    "node",
+    "ingress",
+    "credproviderAws",
+    "ca"
+  ],
   "definitions": {
-    "nonEmpty": {"type": "string", "minLength": 1},
-    "duration": {"type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"},
+    "nonEmpty": {
+      "type": "string",
+      "minLength": 1
+    },
+    "duration": {
+      "type": "string",
+      "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
+    },
     "ages": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["ageIn", "ageOut"],
-      "properties": {"ageIn": {"$ref": "#/definitions/duration"}, "ageOut": {"$ref": "#/definitions/duration"}}
+      "required": [
+        "ageIn",
+        "ageOut"
+      ],
+      "properties": {
+        "ageIn": {
+          "$ref": "#/definitions/duration"
+        },
+        "ageOut": {
+          "$ref": "#/definitions/duration"
+        }
+      }
     },
     "provider": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": {"type": "boolean"},
-        "name": {"type": "string"},
-        "address": {"type": "string"},
-        "serviceAccount": {"type": "string"}
+        "enabled": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "address": {
+          "type": "string"
+        },
+        "serviceAccount": {
+          "type": "string"
+        }
       }
     }
   },
@@ -28,16 +61,44 @@
     "settings": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["trustDomain", "ingressDomain", "ingressAudience", "sandboxRuntimeClasses", "credentialProviders"],
+      "required": [
+        "trustDomain",
+        "ingressDomain",
+        "ingressAudience",
+        "sandboxRuntimeClasses",
+        "credentialProviders"
+      ],
       "properties": {
-        "trustDomain": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"},
-        "ingressDomain": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"},
-        "ingressAudience": {"$ref": "#/definitions/nonEmpty"},
-        "sandboxRuntimeClasses": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"}},
+        "trustDomain": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"
+        },
+        "ingressDomain": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"
+        },
+        "ingressAudience": {
+          "$ref": "#/definitions/nonEmpty"
+        },
+        "sandboxRuntimeClasses": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"
+          }
+        },
         "credentialProviders": {
           "oneOf": [
-            {"$ref": "#/definitions/provider"},
-            {"type": "array", "items": {"$ref": "#/definitions/provider"}}
+            {
+              "$ref": "#/definitions/provider"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/provider"
+              }
+            }
           ]
         }
       }
@@ -45,63 +106,150 @@
     "image": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["registry", "tag", "pullPolicy"],
+      "required": [
+        "registry",
+        "tag",
+        "pullPolicy"
+      ],
       "properties": {
-        "registry": {"$ref": "#/definitions/nonEmpty"},
-        "tag": {"type": "string"},
-        "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
+        "registry": {
+          "$ref": "#/definitions/nonEmpty"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "pullPolicy": {
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        }
       }
     },
     "envoy": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["image"],
-      "properties": {"image": {"$ref": "#/definitions/nonEmpty"}}
+      "required": [
+        "image"
+      ],
+      "properties": {
+        "image": {
+          "$ref": "#/definitions/nonEmpty"
+        }
+      }
     },
     "platform": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "nodeSelector": {"type": "object", "additionalProperties": {"type": "string"}},
-        "tolerations": {"type": "array", "items": {"type": "object"}},
-        "affinity": {"type": "object"}
+        "nodeSelector": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "tolerations": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "affinity": {
+          "type": "object"
+        }
       }
     },
     "node": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["exemptNamespaces"],
+      "required": [
+        "exemptNamespaces"
+      ],
       "properties": {
-        "exemptNamespaces": {"type": "array", "items": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"}}
+        "exemptNamespaces": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+          }
+        }
       }
     },
     "ingress": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["oidc"],
+      "required": [
+        "oidc"
+      ],
       "properties": {
         "oidc": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "issuer": {"type": "string"},
-            "clientID": {"type": "string"},
+            "issuer": {
+              "type": "string"
+            },
+            "clientID": {
+              "type": "string"
+            },
             "clientSecret": {
-              "type": "object", "additionalProperties": false,
-              "properties": {"name": {"type": "string"}, "key": {"$ref": "#/definitions/nonEmpty"}}
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "key": {
+                  "$ref": "#/definitions/nonEmpty"
+                }
+              }
             },
             "ca": {
-              "type": "object", "additionalProperties": false,
-              "properties": {"configMap": {"type": "string"}, "key": {"$ref": "#/definitions/nonEmpty"}}
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "configMap": {
+                  "type": "string"
+                },
+                "key": {
+                  "$ref": "#/definitions/nonEmpty"
+                }
+              }
             },
-            "usernameClaim": {"type": "string"},
-            "usernamePrefix": {"type": ["string", "null"]},
-            "groupsClaim": {"type": "string"},
-            "audiences": {"type": "array", "items": {"type": "string"}},
-            "scopes": {"type": "array", "items": {"type": "string"}},
-            "emailsVerified": {"type": "boolean"},
-            "sessionTTL": {"type": "string"},
-            "loginHost": {"type": "string"}
+            "usernameClaim": {
+              "type": "string"
+            },
+            "usernamePrefix": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "groupsClaim": {
+              "type": "string"
+            },
+            "audiences": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "scopes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "emailsVerified": {
+              "type": "boolean"
+            },
+            "sessionTTL": {
+              "type": "string"
+            },
+            "loginHost": {
+              "type": "string"
+            }
           }
         }
       }
@@ -109,22 +257,100 @@
     "credproviderAws": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["stsEndpoint"],
-      "properties": {"stsEndpoint": {"type": "string", "pattern": "^https://"}}
+      "required": [
+        "stsEndpoint"
+      ],
+      "properties": {
+        "stsEndpoint": {
+          "type": "string",
+          "pattern": "^https://"
+        }
+      }
     },
     "ca": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["duration", "renewBefore", "rotateSchedule", "componentIdentity", "sandboxIdentity", "tokenIssuer", "ingressServing", "egressMitm"],
+      "required": [
+        "duration",
+        "renewBefore",
+        "rotateSchedule",
+        "componentIdentity",
+        "sandboxIdentity",
+        "tokenIssuer",
+        "ingressServing",
+        "egressMitm"
+      ],
       "properties": {
-        "duration": {"$ref": "#/definitions/duration"},
-        "renewBefore": {"$ref": "#/definitions/duration"},
-        "rotateSchedule": {"$ref": "#/definitions/nonEmpty"},
-        "componentIdentity": {"$ref": "#/definitions/ages"},
-        "sandboxIdentity": {"$ref": "#/definitions/ages"},
-        "tokenIssuer": {"$ref": "#/definitions/ages"},
-        "ingressServing": {"$ref": "#/definitions/ages"},
-        "egressMitm": {"$ref": "#/definitions/ages"}
+        "duration": {
+          "$ref": "#/definitions/duration"
+        },
+        "renewBefore": {
+          "$ref": "#/definitions/duration"
+        },
+        "rotateSchedule": {
+          "$ref": "#/definitions/nonEmpty"
+        },
+        "componentIdentity": {
+          "$ref": "#/definitions/ages"
+        },
+        "sandboxIdentity": {
+          "$ref": "#/definitions/ages"
+        },
+        "tokenIssuer": {
+          "$ref": "#/definitions/ages"
+        },
+        "ingressServing": {
+          "$ref": "#/definitions/ages"
+        },
+        "egressMitm": {
+          "$ref": "#/definitions/ages"
+        }
+      }
+    },
+    "timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "apiReadIdleSeconds": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^$|^[1-9][0-9]*$"
+            },
+            {
+              "type": "integer",
+              "minimum": 1
+            }
+          ]
+        },
+        "apiPingTimeoutSeconds": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^$|^[1-9][0-9]*$"
+            },
+            {
+              "type": "integer",
+              "minimum": 1
+            }
+          ]
+        },
+        "staleAfter": {
+          "type": "string",
+          "pattern": "^$|^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$"
+        },
+        "heartbeatInterval": {
+          "type": "string",
+          "pattern": "^$|^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$"
+        },
+        "heartbeatTimeout": {
+          "type": "string",
+          "pattern": "^$|^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$"
+        },
+        "narrowingWindow": {
+          "type": "string",
+          "pattern": "^$|^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$"
+        }
       }
     }
   }

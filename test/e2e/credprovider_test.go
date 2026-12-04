@@ -171,6 +171,7 @@ func cpProviderPods(t *testing.T) string {
 		"-o", `jsonpath={range .items[*]}{.metadata.name} {.metadata.uid} {.status.containerStatuses[0].restartCount}{"\n"}{end}`)
 }
 
+// Disruptive, runs alone: re-renders and restarts boxe-credprovider-k8s.
 func TestCredentialProvider(t *testing.T) {
 	cpBuildImage(t, "cmd/boxe-credprovider-k8s", cpProvider)
 	cpBuildImage(t, "test/e2e/credprovider/fetch", "e2e-fetch")

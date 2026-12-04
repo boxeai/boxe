@@ -130,6 +130,7 @@ type auCase struct {
 	policy                   string
 }
 
+// Disruptive, runs alone: suspends the CRD revision guard and changes the EgressPolicy CRD.
 func TestAudit(t *testing.T) {
 	dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deploy/boxe-egress", "--timeout=120s")
 	dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deploy/boxe-controller", "--timeout=120s")

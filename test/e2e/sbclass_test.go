@@ -91,7 +91,9 @@ func scExec(pod string, cmd ...string) (string, error) {
 	return scAs("", "", append([]string{"exec", pod, "-c", "main", "--"}, cmd...)...)
 }
 
+// Isolated: its own namespace and SandboxClasses.
 func TestSandboxClass(t *testing.T) {
+	parallelSuite(t, guestMiB(3, 256)+guestMiB(1, 2048), scNS)
 	for _, pre := range [][]string{
 		{"get", "crd", "sandboxclasses.boxe.samueltorres.github.io"},
 		{"get", "validatingadmissionpolicy", "boxe-sandbox-class-use"},

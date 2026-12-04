@@ -207,6 +207,7 @@ spec:
         - {{ printf "--login-host=%s" . | quote }}
         {{- end }}
         env:
+        {{- include "boxe.apiTimingEnv" . | nindent 8 }}
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
         - {name: BOXE_INGRESS_AUDIENCE, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressAudience}}}

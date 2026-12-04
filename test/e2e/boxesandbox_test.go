@@ -129,6 +129,7 @@ func bxNoClaim(t *testing.T, name string) {
 	}
 }
 
+// Disruptive, runs alone: removes an admission policy binding and re-applies boxe-creator.yaml.
 func TestBoxeSandbox(t *testing.T) {
 	for _, pre := range [][]string{
 		{"get", "crd", bxRes},

@@ -325,6 +325,7 @@ func gwStat(t *testing.T, pod, name string) string {
 	return ""
 }
 
+// Disruptive, runs alone: re-renders and restarts boxe-egress and changes its ClusterRole.
 func TestEgressGateway(t *testing.T) {
 	// Images: the client and the origin.
 	bin := t.TempDir()

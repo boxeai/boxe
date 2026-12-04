@@ -87,6 +87,29 @@ ingress:
     # login.<ingressDomain>.
     loginHost: ""
 
+# How fast boxe notices it has lost the Kubernetes API, and the narrowing
+# window that covers a gateway deciding on a stale view. Leave every field
+# empty in production: empty is the default, which the security claims are
+# measured with. A test cluster shortens them so its failure tests run
+# faster (deploy/kind/boxe-values.yaml).
+timing:
+  # client-go's HTTP/2 health check on the API connection of every component
+  # that watches the API: a ping after this many seconds of silence (default
+  # 30), and the connection fails if the ping is not answered in
+  # apiPingTimeoutSeconds (default 15). A gateway admits on a stale view for
+  # at most about their sum plus delivery.
+  apiReadIdleSeconds: ""
+  apiPingTimeoutSeconds: ""
+  # boxe-node: its view is stale once a watch or its heartbeat has not been
+  # proven for staleAfter (default 30s); it reads its Node every
+  # heartbeatInterval (10s) with heartbeatTimeout (5s) deadlines.
+  staleAfter: ""
+  heartbeatInterval: ""
+  heartbeatTimeout: ""
+  # boxe-node: tunnels opened this long after a policy narrows are reset as
+  # well (default 90s). Keep it above the gateways' stale admission bound.
+  narrowingWindow: ""
+
 # boxe-credprovider-aws, the AWS Credential Provider.
 credproviderAws:
   # Where it exchanges Sandbox Tokens for role credentials.

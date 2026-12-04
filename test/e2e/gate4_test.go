@@ -170,6 +170,7 @@ func g4Rand(t *testing.T) string {
 	return hex.EncodeToString(b)
 }
 
+// Disruptive, runs alone: changes CoreDNS, scales components and removes mitigations.
 func TestGatePhase4(t *testing.T) {
 	e := &env{t: t, env: dockerEnv(t)}
 	if got := strings.TrimSpace(dlKubectl(t, "get", "crd", "egresspolicies.boxe.samueltorres.github.io",

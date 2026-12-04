@@ -1,0 +1,57 @@
+suite: timing
+# Empty timing values leave every component on its production defaults; set
+# ones (a test cluster) become boxe-node flags and client-go environment
+# variables.
+templates: [templates/boxe-node.yaml, templates/boxe-egress.yaml]
+release: {namespace: boxe-system}
+tests:
+- it: adds no timing flag or variable by default
+  template: templates/boxe-node.yaml
+  documentSelector: {path: kind, value: DaemonSet}
+  asserts:
+  - notContains:
+      path: "spec.template.spec.containers[0].args"
+      content: "-narrowing-window=90s"
+  - notContains:
+      path: "spec.template.spec.containers[0].env"
+      content: {name: HTTP2_READ_IDLE_TIMEOUT_SECONDS}
+      any: true
+  - lengthEqual:
+      path: "spec.template.spec.containers[0].args"
+      count: 6
+- it: passes set timings to boxe-node
+  template: templates/boxe-node.yaml
+  documentSelector: {path: kind, value: DaemonSet}
+  set:
+    timing: {staleAfter: 10s, heartbeatInterval: 3s, heartbeatTimeout: 2s, narrowingWindow: 45s, apiReadIdleSeconds: 5, apiPingTimeoutSeconds: "5"}
+  asserts:
+  - lengthEqual:
+      path: "spec.template.spec.containers[0].args"
+      count: 10
+  - contains:
+      path: "spec.template.spec.containers[0].args"
+      content: "-stale-after=10s"
+  - contains:
+      path: "spec.template.spec.containers[0].args"
+      content: "-heartbeat-interval=3s"
+  - contains:
+      path: "spec.template.spec.containers[0].args"
+      content: "-heartbeat-timeout=2s"
+  - contains:
+      path: "spec.template.spec.containers[0].args"
+      content: "-narrowing-window=45s"
+  - contains:
+      path: "spec.template.spec.containers[0].env"
+      content: {name: HTTP2_READ_IDLE_TIMEOUT_SECONDS, value: "5"}
+  - contains:
+      path: "spec.template.spec.containers[0].env"
+      content: {name: HTTP2_PING_TIMEOUT_SECONDS, value: "5"}
+- it: gives the gateway's API client the same health check
+  template: templates/boxe-egress.yaml
+  documentSelector: {path: kind, value: Deployment}
+  set:
+    timing: {apiReadIdleSeconds: 5, apiPingTimeoutSeconds: 5}
+  asserts:
+  - contains:
+      path: "spec.template.spec.containers[?(@.name == 'extproc')].env"
+      content: {name: HTTP2_READ_IDLE_TIMEOUT_SECONDS, value: "5"}

@@ -173,6 +173,7 @@ func paSandboxRefusal(t *testing.T, ns, name string) string {
 	return found
 }
 
+// Disruptive, runs alone: removes an admission policy binding.
 func TestSandboxPodAdmission(t *testing.T) {
 	e := &env{t: t, env: dockerEnv(t)}
 	paRequireInstalled(t)

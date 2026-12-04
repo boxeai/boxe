@@ -332,3 +332,34 @@ func TestWrap(t *testing.T) {
 		return !f.pods.established
 	})
 }
+
+// SetTiming shortens the deadlines; a zero field keeps its default, and an
+// interval that could not prove freshness in time is refused.
+func TestSetTiming(t *testing.T) {
+	f := newFixture(t)
+	if err := f.tr.SetTiming(Timing{StaleAfter: 10 * time.Second, HeartbeatEvery: 3 * time.Second, HeartbeatTimeout: 2 * time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	f.fresh()
+	f.step(9 * time.Second)
+	f.want(false)
+	f.step(time.Second)
+	f.want(true)
+
+	g := newFixture(t)
+	if err := g.tr.SetTiming(Timing{StaleAfter: 20 * time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.tr.Timing(); got.HeartbeatEvery != HeartbeatEvery || got.HeartbeatTimeout != HeartbeatTimeout {
+		t.Errorf("zero fields not defaulted: %+v", got)
+	}
+	for _, bad := range []Timing{
+		{StaleAfter: 10 * time.Second}, // the default 10 s heartbeat is not inside it
+		{StaleAfter: 30 * time.Second, HeartbeatEvery: 5 * time.Second, HeartbeatTimeout: 6 * time.Second},
+		{StaleAfter: -time.Second},
+	} {
+		if err := g.tr.SetTiming(bad); err == nil {
+			t.Errorf("SetTiming(%+v) accepted", bad)
+		}
+	}
+}

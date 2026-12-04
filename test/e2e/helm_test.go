@@ -97,6 +97,7 @@ func chartVersion(t *testing.T, chart string) string {
 	return c.Version
 }
 
+// Disruptive, runs alone: upgrades the Helm release.
 func TestHelmRelease(t *testing.T) {
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Fatal("helm 4 is needed: the install is a Helm release")
@@ -143,8 +144,8 @@ func TestHelmRelease(t *testing.T) {
 
 	// The flags hack/helm-deploy.sh installs with.
 	upgrade := func(extra ...string) (string, error) {
-		return helmTry(append([]string{"upgrade", "boxe", "deploy/charts/boxe", "-n", dlInstallNS,
-			"-f", "deploy/kind/boxe-values.yaml", "--server-side=true", "--force-conflicts", "--take-ownership"}, extra...)...)
+		return helmTry(append(append(append([]string{"upgrade", "boxe", "deploy/charts/boxe", "-n", dlInstallNS}, valuesArgs()...),
+			"--server-side=true", "--force-conflicts", "--take-ownership"), extra...)...)
 	}
 	workloads := func() map[string]string {
 		out := dlKubectl(t, "-n", dlInstallNS, "get", "deployments,daemonsets", "-o",

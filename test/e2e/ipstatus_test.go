@@ -141,7 +141,9 @@ current-context: ips
 	return p
 }
 
+// Isolated: its own namespace and SandboxClass; only reads boxe-install.
 func TestIngressPolicyStatus(t *testing.T) {
+	parallelSuite(t, guestMiB(1, 128), ipsNS)
 	for _, pre := range [][]string{
 		{"-n", "boxe-system", "get", "configmap", "boxe-install"},
 		{"-n", "boxe-system", "get", "ingresspolicy", "boxe-schema-sentinel"},

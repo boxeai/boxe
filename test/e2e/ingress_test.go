@@ -382,6 +382,7 @@ func igIdentity(t *testing.T, e *env, pod, claim string) igSandbox {
 	return s
 }
 
+// Disruptive, runs alone: re-renders boxe-ingress and changes its ClusterRole.
 func TestIngressGateway(t *testing.T) {
 	e := &env{t: t, env: dockerEnv(t)}
 	e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=120s")

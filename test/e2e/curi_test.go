@@ -104,7 +104,9 @@ func cuOrigin(t *testing.T, path string) []cuSeen {
 	return out
 }
 
+// Isolated: its own namespace; its grant restarts the k8s provider, which no other isolated suite uses.
 func TestCredentialURIs(t *testing.T) {
+	parallelSuite(t, guestMiB(1, 512), cuNS, cuSharedNS)
 	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-credprovider-k8s", "deploy/boxe-identity", "ds/boxe-node"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=120s")
 	}

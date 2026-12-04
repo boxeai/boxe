@@ -205,6 +205,7 @@ spec:
         # P5.10: a Sandbox pod on any other RuntimeClass is not registered
         # (the standing drop applies) and gets no Tunnel or certificate.
         - -sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
+        {{- include "boxe.nodeTimingArgs" . | nindent 8 }}
         # /metrics on the node's address: boxe_decisions_total and the event
         # counters of the DNS relay (docs/dev/contracts/decision-event.md).
         # Sandboxes cannot reach it: their TCP goes to their Tunnel.
@@ -212,6 +213,7 @@ spec:
         - {name: metrics, containerPort: 9465}
         - {name: ingress-deliv, containerPort: 9444}
         env:
+        {{- include "boxe.apiTimingEnv" . | nindent 8 }}
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
         - {name: BOXE_INGRESS_AUDIENCE, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressAudience}}}

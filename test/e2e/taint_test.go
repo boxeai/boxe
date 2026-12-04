@@ -162,6 +162,7 @@ func (e *env) waitScheduledAfterTaint(t *testing.T, name string) {
 	})
 }
 
+// Disruptive, runs alone: taints nodes and changes the boxe-node DaemonSet.
 func TestNodeStartupTaint(t *testing.T) {
 	e := &env{t: t, env: dockerEnv(t)}
 	e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=60s")

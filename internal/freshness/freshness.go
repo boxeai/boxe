@@ -15,6 +15,8 @@
 //     each with a HeartbeatTimeout deadline. No success for StaleAfter
 //     makes the node stale.
 //
+// The three timings are the defaults of Timing; SetTiming changes them.
+//
 // The node is stale from the start until both are proven, and once stale is
 // fresh again only when every watch is established and a heartbeat has
 // succeeded since it went stale.
@@ -37,7 +39,7 @@ import (
 	"k8s.io/utils/clock"
 )
 
-// D98's timings.
+// D98's timings: the defaults of Timing.
 const (
 	StaleAfter       = 30 * time.Second
 	HeartbeatEvery   = 10 * time.Second
@@ -47,14 +49,45 @@ const (
 	evaluateEvery = time.Second
 )
 
+// Timing is how quickly a Tracker judges. The zero value of a field means
+// its default (StaleAfter, HeartbeatEvery, HeartbeatTimeout). A test
+// cluster shortens them so its failure tests run faster; production keeps
+// the defaults.
+type Timing struct {
+	StaleAfter, HeartbeatEvery, HeartbeatTimeout time.Duration
+}
+
+// withDefaults fills zero fields and checks that the heartbeat can prove
+// freshness inside StaleAfter.
+func (tm Timing) withDefaults() (Timing, error) {
+	if tm.StaleAfter == 0 {
+		tm.StaleAfter = StaleAfter
+	}
+	if tm.HeartbeatEvery == 0 {
+		tm.HeartbeatEvery = HeartbeatEvery
+	}
+	if tm.HeartbeatTimeout == 0 {
+		tm.HeartbeatTimeout = HeartbeatTimeout
+	}
+	if tm.StaleAfter < 0 || tm.HeartbeatEvery < 0 || tm.HeartbeatTimeout < 0 {
+		return tm, errors.New("freshness timings must not be negative")
+	}
+	if tm.HeartbeatTimeout > tm.HeartbeatEvery || tm.HeartbeatEvery >= tm.StaleAfter {
+		return tm, fmt.Errorf("freshness timings: want heartbeat timeout (%s) <= heartbeat interval (%s) < stale after (%s)",
+			tm.HeartbeatTimeout, tm.HeartbeatEvery, tm.StaleAfter)
+	}
+	return tm, nil
+}
+
 // Tracker judges freshness. Safe for concurrent use.
 type Tracker struct {
 	// OnChange, if set, is called on every transition, outside the lock,
 	// with the new state. Set it before the informers start.
 	OnChange func(stale bool)
 
-	clock clock.WithTicker
-	log   *slog.Logger
+	clock  clock.WithTicker
+	log    *slog.Logger
+	timing Timing
 
 	mu       sync.Mutex
 	start    time.Time
@@ -84,7 +117,27 @@ func New(clk clock.WithTicker, log *slog.Logger) *Tracker {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	now := clk.Now()
-	return &Tracker{clock: clk, log: log, start: now, stale: true, since: now, why: "not yet proven fresh"}
+	tm, _ := Timing{}.withDefaults()
+	return &Tracker{clock: clk, log: log, timing: tm, start: now, stale: true, since: now, why: "not yet proven fresh"}
+}
+
+// SetTiming replaces the default timings. Call it before Run.
+func (t *Tracker) SetTiming(tm Timing) error {
+	tm, err := tm.withDefaults()
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.timing = tm
+	return nil
+}
+
+// Timing returns the timings in force.
+func (t *Tracker) Timing() Timing {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.timing
 }
 
 // Watch registers an informer's watch. Register every one before Run.
@@ -183,10 +236,11 @@ func (t *Tracker) expiredLocked(now time.Time) (time.Time, string, bool) {
 	if beat.IsZero() {
 		beat = t.start
 	}
-	consider(beat.Add(StaleAfter), fmt.Sprintf("no successful heartbeat for %s", StaleAfter))
+	stale := t.timing.StaleAfter
+	consider(beat.Add(stale), fmt.Sprintf("no successful heartbeat for %s", stale))
 	for _, w := range t.watches {
 		if !w.established {
-			consider(w.lostAt.Add(StaleAfter), fmt.Sprintf("no established %s watch for %s", w.name, StaleAfter))
+			consider(w.lostAt.Add(stale), fmt.Sprintf("no established %s watch for %s", w.name, stale))
 		}
 	}
 	return first, why, !first.IsZero()
@@ -220,7 +274,7 @@ func (t *Tracker) Run(ctx context.Context, get func(context.Context) error) {
 	defer tick.Stop()
 	go func() {
 		for {
-			next := t.clock.NewTimer(HeartbeatEvery)
+			next := t.clock.NewTimer(t.Timing().HeartbeatEvery)
 			err := t.beat(ctx, get)
 			t.Heartbeat(err)
 			if err != nil && ctx.Err() == nil {
@@ -247,7 +301,8 @@ func (t *Tracker) Run(ctx context.Context, get func(context.Context) error) {
 func (t *Tracker) beat(ctx context.Context, get func(context.Context) error) error {
 	bctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	deadline := t.clock.NewTimer(HeartbeatTimeout)
+	timeout := t.Timing().HeartbeatTimeout
+	deadline := t.clock.NewTimer(timeout)
 	defer deadline.Stop()
 	done := make(chan struct{})
 	defer close(done)
@@ -266,7 +321,7 @@ func (t *Tracker) beat(ctx context.Context, get func(context.Context) error) err
 		if err == nil {
 			err = errors.New("heartbeat timed out")
 		}
-		return fmt.Errorf("after %s: %w", HeartbeatTimeout, err)
+		return fmt.Errorf("after %s: %w", timeout, err)
 	default:
 	}
 	return err

@@ -78,7 +78,9 @@ func tbContains(t *testing.T, out string, want ...string) {
 	}
 }
 
+// Isolated: its own namespace; republishes the public roots it reads.
 func TestTrustBundle(t *testing.T) {
+	parallelSuite(t, guestMiB(2, 2048), tbNS)
 	e := &env{t: t, env: dockerEnv(t)}
 	e.must(nil, "make", "-C", root, "sandbox-base-image")
 	e.must(nil, filepath.Join(root, "hack", "public-roots.sh"))
@@ -200,4 +202,15 @@ func TestTrustBundle(t *testing.T) {
 		tbContains(t, g.must(t, nil, "docker run --rm -e BOXE_NESTED_TRUST=off boxe-trust-test curl -sS -m 20 -o /dev/null https://example.com/ 2>&1; echo rc=$?"), "rc=60")
 		tbContains(t, g.must(t, nil, "docker run --rm boxe-trust-test curl -sS -m 20 -o /dev/null https://www.google.com/ 2>&1; echo rc=$?"), "Could not resolve host", "rc=6\n")
 	})
+}
+
+// tbRoots splits a PEM bundle into its certificates, each as PEM text.
+func tbRoots(bundle string) []string {
+	var roots []string
+	for _, part := range strings.SplitAfter(strings.TrimSpace(bundle), "-----END CERTIFICATE-----") {
+		if p := strings.TrimSpace(part); p != "" {
+			roots = append(roots, p)
+		}
+	}
+	return roots
 }

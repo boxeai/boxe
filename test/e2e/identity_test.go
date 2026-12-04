@@ -115,6 +115,7 @@ func idEventually(t *testing.T, timeout time.Duration, what string, cond func() 
 	t.Logf("ok: %s", what)
 }
 
+// Disruptive, runs alone: re-configures boxe-podcert.
 func TestComponentIdentity(t *testing.T) {
 	root := repoRoot(t)
 	rotation := os.Getenv("BOXE_E2E_ROTATION") == "1"

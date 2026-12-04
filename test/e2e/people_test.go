@@ -262,7 +262,9 @@ func ppEvent(t *testing.T, e *env, requestID string) map[string]any {
 	return found
 }
 
+// Isolated: its own namespace and its own copy of the gateway.
 func TestPeople(t *testing.T) {
+	parallelSuite(t, guestMiB(2, 256), ppNS)
 	e := &env{t: t, env: dockerEnv(t)}
 	if out, err := e.kubectl("-n", ppIdPNS, "rollout", "status", "deploy/oidc-idp", "--timeout=60s"); err != nil {
 		t.Fatalf("the test OIDC provider is not running (run hack/oidc-up.sh): %v %s", err, out)

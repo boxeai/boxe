@@ -139,8 +139,8 @@ A held lock fails at once with status 75, unless `BOXE_LOCK_WAIT` gives seconds 
 | `make images` | Builds each component image `boxe/<name>:dev` and pushes it to the VM's registry as `localhost:5001/boxe/<name>:dev` (`hack/image-push.sh`). |
 | `make sandbox-base-image` | Builds the Guest base image and pushes it as `localhost:5001/boxe/sandbox-base:dev`. |
 | `make registry-gc` | Deletes the registry's superseded builds (`hack/registry-up.sh gc`). |
-| `make deploy` | Applies the chart's CRDs and installs it as Helm release `boxe` (`hack/helm-deploy.sh`), then restarts the components. |
-| `make e2e` | Runs the e2e suites against the current deployment (40 min timeout). |
+| `make deploy` | Applies the chart's CRDs and installs it as Helm release `boxe` (`hack/helm-deploy.sh`), then restarts the components. `GATE_TIMING=production` installs the production fail-closed timings instead of the test ones (see [the gate](#the-gate)). |
+| `make e2e` | Runs the e2e suites against the current deployment: the disruptive suites one by one, then the isolated ones in parallel (`E2E_PARALLEL`, default 4; `E2E_TIMEOUT`, default `120m`). `GATE_RUN=<regexp>` narrows it. |
 | `make gate` | The full verdict on a change; see below. |
 | `make fuzz` | Every native fuzz target for `FUZZTIME` each (default `60s`); `FUZZ=<pattern>` narrows. |
 | `make cluster-up` / `cluster-down` | Create or delete the VM's kind cluster (and start the VM). |
@@ -172,12 +172,29 @@ Test in layers, cheapest first. A security property is not done until the last l
 `make gate` is the verdict on a change. Hold the cluster lock while it runs. It:
 
 1. garbage-collects the VM's registry, then builds and pushes every component image and the Guest base image;
-2. publishes the public roots (`hack/public-roots.sh`);
-3. installs the chart as Helm release `boxe` (`hack/helm-deploy.sh`): applies its CRDs first, as Flux and Argo CD do, then upgrades the release with `deploy/kind/boxe-values.yaml`, server-side with `--force-conflicts` and `--take-ownership`, so this tree's version replaces whatever another branch installed; replaces `boxe-install` when this tree's settings differ; then deletes NetworkPolicies this tree does not define (`hack/prune-netpol.sh`);
-4. restarts `GATE_RESTART` (every component but `boxe-identity` and `boxe-podcert`, which hold the CA signers) and waits for every rollout;
-5. runs every e2e suite in one `go test` run (150 min timeout).
+2. deletes the `boxe-e2e-` namespaces a finished or killed run left (`hack/e2e-clean.sh`): their Kata guests would hold the memory pool this run's Sandboxes need. `BOXE_E2E_KEEP=1` namespaces go too;
+3. publishes the public roots (`hack/public-roots.sh`);
+4. installs the chart as Helm release `boxe` (`hack/helm-deploy.sh`): applies its CRDs first, as Flux and Argo CD do, then upgrades the release with `deploy/kind/boxe-values.yaml` (plus `deploy/kind/timing-production.yaml` with `GATE_TIMING=production`), server-side with `--force-conflicts` and `--take-ownership`, so this tree's version replaces whatever another branch installed; replaces `boxe-install` when this tree's settings differ; then deletes NetworkPolicies this tree does not define (`hack/prune-netpol.sh`);
+5. restarts `GATE_RESTART` (every component but `boxe-identity` and `boxe-podcert`, which hold the CA signers) and waits for every rollout;
+6. runs every e2e suite in one `go test` run, as `make e2e` does.
 
-`GATE_RUN=<regexp>` narrows the run (`-run`); the verdict is the run without it. A full gate takes a bit over an hour.
+`GATE_RUN=<regexp>` narrows the run (`-run`).
+
+**Two timings.** The kind cluster is installed with short fail-closed timings (`timing` in `deploy/kind/boxe-values.yaml`): every component's API client pings a silent connection after 5 s and drops it 5 s later (client-go's HTTP/2 health check, 30 s and 15 s by default), `boxe-node` goes stale after 10 s instead of 30 s, and the narrowing window is 60 s instead of 90 s. Under a one-way API block a gateway still admits on its cache for about 40 s on these timings (83 s on production's), because the API server's frames keep its connection from looking silent; the failure suite measures that and checks it stays inside the window. The timings change how long the failure tests wait, never whether boxe fails closed, and the suites that wait on them read the installed values. The test-timing run also shortens the Sandbox-to-Sandbox stream to 60 s. Use them to iterate. `make gate GATE_TIMING=production` installs the production defaults (`deploy/kind/timing-production.yaml`), the timings the security claims are made for: **the verdict before a merge is a full `make gate GATE_TIMING=production`**.
+
+### Parallel suites
+
+The e2e suites share one cluster, so each is one of two kinds, named in a comment above its test function:
+
+- **Disruptive**: it breaks or changes something others rely on. It blocks the API, kills, restarts, scales or re-renders a component, changes a cluster-wide object (a CRD, an admission binding, CoreDNS, `boxe-egress-upstream-ca`, a ClusterRole, nodes), or counts a gateway-wide metric. These run alone, one after another, first.
+- **Isolated**: it works only in its own namespace and on its own cluster-scoped objects, and only reads what others share. These call `parallelSuite` and run together after the disruptive ones, up to `E2E_PARALLEL` at once.
+
+| Kind | Suites |
+|---|---|
+| Disruptive | `TestAudit`, `TestAWSProvider`, `TestBoxeSandbox`, `TestComponentIdentity`, `TestCredentialProvider`, `TestCredentials`, `TestDecisionLog`, `TestEgressGateway`, `TestFailureModes`, `TestGate`, `TestGatePhase2`, `TestGatePhase3`, `TestGatePhase4`, `TestHelmRelease`, `TestIngressCRDSkew`, `TestIngressGateway`, `TestNodeAgent`, `TestNodeStartupTaint`, `TestRoutes`, `TestSandboxPodAdmission`, `TestSigV4`, `TestThreatMatrix`, `TestTunnel` |
+| Isolated | `TestConsole`, `TestCreatorStamp`, `TestCredentialURIs`, `TestDNSRelay`, `TestIngressDelivery`, `TestIngressPolicyStatus`, `TestPeople`, `TestSandboxCLI`, `TestSandboxClass`, `TestSandboxIdentity`, `TestSandboxLabel`, `TestSandboxPool`, `TestSandboxToSandbox`, `TestSandboxToken`, `TestTrustBundle` |
+
+Kata guests take their memory from one huge-page pool the VM's nodes share (10 GiB): each guest uses 1 GiB plus its pod's memory limit, the scheduler does not see the pool, and a guest that finds it empty fails to start. So each isolated suite declares the most guest memory it holds at once and its namespaces, waits until that much of the pool is free, and gives it back only once its namespaces are deleted (`test/e2e/parallel_test.go`); Sandboxes someone left running count against the pool. A new suite is disruptive unless it is shown isolated; a new isolated suite declares its memory.
 
 ### e2e switches
 
@@ -186,9 +203,10 @@ Test in layers, cheapest first. A security property is not done until the last l
 | `BOXE_E2E_KEEP=1` | Keep the test namespaces and Sandboxes after the run, for debugging. |
 | `BOXE_E2E_REBOOT=1` | Run the node-reboot failure case (restarts a Sandbox node's container). Run it on a quiet cluster. |
 | `BOXE_E2E_ROTATION=1` | Also exercise CA rotation in `TestComponentIdentity`. |
-| `BOXE_E2E_S2S_SSE_SECONDS=<n>` | Length of the long server-sent-events stream between Sandboxes (at least 20). |
+| `BOXE_E2E_S2S_SSE_SECONDS=<n>` | Length of the long server-sent-events stream between Sandboxes (at least 20; default 630). `make e2e` and `make gate` set 60 on test timings: only a stream of 600 s or more holds a silence longer than Envoy's 5-minute idle timeout, so the production-timing run is the one that shows it. |
 | `BOXE_TM_DISABLE=kata\|token\|nft` | Run `TestThreatMatrix` with one mitigation removed, to show its rows fail without it. |
 | `BOXE_E2E_GATE_REPORT=<dir>` | Write the gate suite's report there. |
+| `BOXE_E2E_KATA_POOL_MIB=<n>` | Kata pool memory the isolated suites may hold at once. By default it is measured when they start: the pool's size, less the guests already running outside the `boxe-e2e-` namespaces (a Sandbox left on the cluster), less 1 GiB. |
 
 Two suites need extra cluster setup, done once per cluster:
 
