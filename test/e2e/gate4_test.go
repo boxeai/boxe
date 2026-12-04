@@ -38,9 +38,9 @@
 //     is refused, removing the binding refuses the first user and restoring
 //     it lets them in again; no decision event concerns the Guest meanwhile.
 //
-// It changes CoreDNS (a zone for the ingress domain, as TestSandboxToSandbox)
-// and scales boxe-egress and boxe-ingress to zero for a while; both are
-// restored at the end, even on failure. BOXE_E2E_KEEP=1 keeps the namespace.
+// It relies on the run's zone for the ingress domain (e2eSeedDNS), and
+// scales boxe-egress and boxe-ingress to zero for a while; both are restored
+// at the end, even on failure. BOXE_E2E_KEEP=1 keeps the namespace.
 //
 //	go test -tags e2e ./test/e2e/ -run 'TestGatePhase4$' -count=1 -v -timeout 40m
 package e2e
@@ -170,7 +170,7 @@ func g4Rand(t *testing.T) string {
 	return hex.EncodeToString(b)
 }
 
-// Disruptive, runs alone: changes CoreDNS, scales components and removes mitigations.
+// Disruptive, runs alone: scales components and removes mitigations.
 func TestGatePhase4(t *testing.T) {
 	e := &env{t: t, env: dockerEnv(t)}
 	if got := strings.TrimSpace(dlKubectl(t, "get", "crd", "egresspolicies.boxe.samueltorres.github.io",
@@ -180,15 +180,10 @@ func TestGatePhase4(t *testing.T) {
 	run := g4Rand(t)
 	bName := "g4-b-" + run
 
-	corefile := dlKubectl(t, "-n", "kube-system", "get", "configmap", "coredns", "-o", "jsonpath={.data.Corefile}")
-	if strings.Contains(corefile, g4Domain+":53") {
-		t.Fatalf("CoreDNS already serves %s (a previous run not cleaned up?):\n%s", g4Domain, corefile)
-	}
 	dlKubectl(t, "delete", "namespace", g4NS, "--ignore-not-found", "--wait=true", "--timeout=180s")
 	dlKubectl(t, "create", "namespace", g4NS)
 	// Registered before anything can fail: leftover Guests starve every
 	// later suite, and a gateway left at zero replicas fails them all.
-	var corednsChanged bool
 	scaled := map[string]string{} // deployment -> replicas to restore
 	t.Cleanup(func() {
 		for d, n := range scaled {
@@ -196,9 +191,6 @@ func TestGatePhase4(t *testing.T) {
 		}
 		for d := range scaled {
 			_, _ = dlTry("-n", dlInstallNS, "rollout", "status", "deploy/"+d, "--timeout=300s")
-		}
-		if corednsChanged {
-			svSetCorefile(t, corefile)
 		}
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = dlTry("delete", "namespace", g4NS, "--ignore-not-found", "--wait=false")
@@ -303,19 +295,8 @@ func TestGatePhase4(t *testing.T) {
 		g4Direct(t, e, run, []g4Guest{a, b, c}, nodeIP)
 	})
 
-	ingressIP := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "service", "boxe-ingress", "-o", "jsonpath={.spec.clusterIP}"))
-	corednsChanged = true
-	svSetCorefile(t, corefile+fmt.Sprintf(`
-%s:53 {
-    errors
-    template IN A {
-        answer "{{ .Name }} 30 IN A %s"
-    }
-    template IN AAAA {
-        rcode NOERROR
-    }
-}
-`, g4Domain, ingressIP))
+	// sandboxes.internal answers the boxe-ingress Service address for the
+	// whole run (e2eSeedDNS).
 
 	bHost := "8080-" + bName + ".direct." + g4NS + "." + g4Domain
 	t.Run("D67-flood-refused-at-egress-certs-not-rate-limited-new-hostname-reached", func(t *testing.T) {

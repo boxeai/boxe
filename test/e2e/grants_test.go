@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -297,4 +298,50 @@ func e2eGrantLoaded(t *testing.T, sandboxNS string, present bool, want []string)
 		}
 		return true, ""
 	})
+}
+
+// e2eIngressDomain is the ingress domain of the test install.
+const e2eIngressDomain = "sandboxes.internal"
+
+// e2eSeedDNS makes cluster DNS answer every name under e2eIngressDomain
+// with the boxe-ingress Service address, for the whole run: the Guests reach
+// other Sandboxes' ports there (through the DNS relay), as an install's
+// DNS must (the ingress gateway contract). It replaces a zone an earlier
+// run left for another address, and restarts CoreDNS only if it changed the
+// Corefile.
+func e2eSeedDNS() error {
+	ip, err := dlTry("-n", dlInstallNS, "get", "service", "boxe-ingress", "-o", "jsonpath={.spec.clusterIP}")
+	if err != nil {
+		return fmt.Errorf("the boxe-ingress Service: %v: %s", err, ip)
+	}
+	corefile, err := dlTry("-n", "kube-system", "get", "configmap", "coredns", "-o", "jsonpath={.data.Corefile}")
+	if err != nil {
+		return fmt.Errorf("reading CoreDNS's Corefile: %v: %s", err, corefile)
+	}
+	zone := fmt.Sprintf(`%s:53 {
+    errors
+    template IN A {
+        answer "{{ .Name }} 30 IN A %s"
+    }
+    template IN AAAA {
+        rcode NOERROR
+    }
+}
+`, e2eIngressDomain, strings.TrimSpace(ip))
+	if strings.Contains(corefile, zone) {
+		return nil
+	}
+	old := regexp.MustCompile(`(?s)\n?` + regexp.QuoteMeta(e2eIngressDomain) + `:53 \{.*?\n\}\n`)
+	corefile = old.ReplaceAllString(corefile, "")
+	b, _ := json.Marshal(map[string]any{"data": map[string]string{"Corefile": strings.TrimRight(corefile, "\n") + "\n" + zone}})
+	for _, args := range [][]string{
+		{"-n", "kube-system", "patch", "configmap", "coredns", "--type=merge", "-p", string(b)},
+		{"-n", "kube-system", "rollout", "restart", "deploy/coredns"},
+		{"-n", "kube-system", "rollout", "status", "deploy/coredns", "--timeout=120s"},
+	} {
+		if out, err := dlTry(args...); err != nil {
+			return fmt.Errorf("seeding the %s zone: %v: %s", e2eIngressDomain, err, out)
+		}
+	}
+	return nil
 }

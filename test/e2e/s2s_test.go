@@ -25,9 +25,9 @@
 // two-agent A2A exchange with a streamed response; a Guest cycling new
 // ingress hostnames is refused at the Egress Gateway (D67).
 //
-// It changes, and restores at the end: CoreDNS's Corefile (a zone for
-// sandboxes.internal answering the boxe-ingress Service address; the
-// install's business per the ingress gateway contract). Needs the stack
+// It relies on the run's zone for sandboxes.internal answering the
+// boxe-ingress Service address (e2eSeedDNS; the install's business per the
+// ingress gateway contract). Needs the stack
 // deployed from this tree (CRD schema revision 5, images rebuilt).
 // BOXE_E2E_KEEP=1 keeps the namespace.
 //
@@ -229,28 +229,12 @@ func TestSandboxToSandbox(t *testing.T) {
 	// Cluster DNS: the ingress domain is the boxe-ingress Service, for the
 	// Guests (through the DNS relay). boxe-egress never resolves it: it
 	// sends ingress requests to the Service by name.
-	ingressIP := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "service", "boxe-ingress", "-o", "jsonpath={.spec.clusterIP}"))
-	corefile := dlKubectl(t, "-n", "kube-system", "get", "configmap", "coredns", "-o", "jsonpath={.data.Corefile}")
-	if strings.Contains(corefile, s2sDomain+":53") {
-		t.Fatalf("CoreDNS already serves %s (a previous run not cleaned up?):\n%s", s2sDomain, corefile)
-	}
+	// sandboxes.internal answers it for the whole run (e2eSeedDNS).
 	t.Cleanup(func() {
-		svSetCorefile(t, corefile)
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = dlTry("delete", "namespace", s2sNS, "--ignore-not-found", "--wait=false")
 		}
 	})
-	svSetCorefile(t, corefile+fmt.Sprintf(`
-%s:53 {
-    errors
-    template IN A {
-        answer "{{ .Name }} 30 IN A %s"
-    }
-    template IN AAAA {
-        rcode NOERROR
-    }
-}
-`, s2sDomain, ingressIP))
 
 	dlKubectl(t, "delete", "namespace", s2sNS, "--ignore-not-found", "--wait=true", "--timeout=180s")
 	dlKubectl(t, "create", "namespace", s2sNS)
