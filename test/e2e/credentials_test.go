@@ -33,9 +33,11 @@
 //     of boxe-egress (every container), boxe-credprovider-k8s or boxe-node,
 //     in their metrics, or in the namespace's events.
 //
-// It sets ConfigMap boxe-system/boxe-egress-upstream-ca to the origin's CA
-// and restarts boxe-egress, and scales boxe-credprovider-k8s to zero for a
-// while; both are restored at the end, even on failure. Needs the stack
+// The origin's certificate is from the e2e upstream CA and the namespace's
+// grant is seeded, so TestCredentials is isolated.
+// TestCredentialsProviderDown scales boxe-credprovider-k8s to zero for a
+// while, so it runs alone; the replicas are restored at the end, even on
+// failure. Needs the stack
 // deployed with this package's CRD and images. BOXE_E2E_KEEP=1 keeps the
 // namespace.
 //
@@ -180,8 +182,18 @@ func hcExpect(t *testing.T, ev map[string]any, want map[string]string) {
 	}
 }
 
-// Disruptive, runs alone: scales and restarts components and replaces boxe-egress-upstream-ca.
-func TestCredentials(t *testing.T) {
+// hcRun is what hcSetup made.
+type hcRun struct {
+	secrets  map[string]string
+	replicas string // boxe-credprovider-k8s's
+	origin   string
+	since    time.Time
+}
+
+// hcSetup makes the namespace, the origin, the Secrets, the policies and the
+// Sandbox, and waits for a first request through the gateway.
+func hcSetup(t *testing.T) hcRun {
+	t.Helper()
 	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-credprovider-k8s", "ds/boxe-node"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=120s")
 	}
@@ -236,9 +248,17 @@ kubectl --context %[1]s -n %[2]s create configmap creds-probe --from-file=creds_
 		r := hcProbe(t, "tls", hcHost("cred-other"), 443, "GET", "/warmup")
 		return r.Status == 200 && strings.Contains(r.Body, "BOXE-CRED-ORIGIN"), r.raw
 	})
-	since := time.Now().Add(-2 * time.Second)
-	ref := map[string]string{"credential.type": "replaceHeaders"}
+	return hcRun{secrets: secrets, replicas: replicas, origin: origin, since: time.Now().Add(-2 * time.Second)}
 
+}
+
+// Isolated: its own namespace, Secrets and Sandbox; its grant is seeded.
+// The provider-unavailable case is TestCredentialsProviderDown.
+func TestCredentials(t *testing.T) {
+	parallelSuite(t, guestMiB(1, 512), hcNS)
+	r := hcSetup(t)
+	secrets, origin, since := r.secrets, r.origin, r.since
+	ref := map[string]string{"credential.type": "replaceHeaders"}
 	t.Run("inspected TLS: prefix + secret replaces the Placeholder", func(t *testing.T) {
 		r := hcProbe(t, "tls", origin, 443, "GET", "/ok/inject", "Authorization: Bearer placeholder-inject")
 		if r.Status != 200 || r.Reason != "" || !strings.Contains(r.Body, "BOXE-CRED-ORIGIN") {
@@ -421,28 +441,6 @@ kubectl --context %[1]s -n %[2]s create configmap creds-probe --from-file=creds_
 		hcSecret(t, "cr-token", "token", secrets["token2"])
 	})
 
-	t.Run("provider unavailable: 503, not forwarded", func(t *testing.T) {
-		dlKubectl(t, "-n", dlInstallNS, "scale", "deploy/boxe-credprovider-k8s", "--replicas=0")
-		dlEventually(t, 2*time.Minute, "no provider pod left", func() (bool, string) {
-			out, _ := dlTry("-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-credprovider-k8s", "-o", "name")
-			return strings.TrimSpace(out) == "", out
-		})
-		r := hcProbe(t, "tls", origin, 443, "GET", "/ok/unavailable", "Authorization: Bearer placeholder-unavailable")
-		if r.Status != 503 || r.Reason != "credential_unavailable" {
-			t.Errorf("response %s", r.raw)
-		}
-		if seen := hcOrigin(t, "/ok/unavailable"); len(seen) != 0 {
-			t.Errorf("origin saw %+v", seen)
-		}
-		hcExpect(t, hcEvent(t, since, origin, "/ok/unavailable"), map[string]string{"reason": "credential_unavailable", "credential.failure": ""})
-		dlKubectl(t, "-n", dlInstallNS, "scale", "deploy/boxe-credprovider-k8s", "--replicas="+replicas)
-		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deploy/boxe-credprovider-k8s", "--timeout=120s")
-		dlEventually(t, time.Minute, "injection again", func() (bool, string) {
-			r := hcProbe(t, "tls", origin, 443, "GET", "/ok/back", "Authorization: Bearer placeholder-back")
-			return r.Status == 200, r.raw
-		})
-	})
-
 	t.Run("two policies with different credentials for one host: both rejected", func(t *testing.T) {
 		conflict := fmt.Sprintf(`apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
@@ -571,6 +569,34 @@ spec:
 			}
 		}
 	})
+}
+
+// Disruptive, runs alone: scales boxe-credprovider-k8s to zero.
+func TestCredentialsProviderDown(t *testing.T) {
+	r := hcSetup(t)
+	replicas, origin, since := r.replicas, r.origin, r.since
+	t.Run("provider unavailable: 503, not forwarded", func(t *testing.T) {
+		dlKubectl(t, "-n", dlInstallNS, "scale", "deploy/boxe-credprovider-k8s", "--replicas=0")
+		dlEventually(t, 2*time.Minute, "no provider pod left", func() (bool, string) {
+			out, _ := dlTry("-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-credprovider-k8s", "-o", "name")
+			return strings.TrimSpace(out) == "", out
+		})
+		r := hcProbe(t, "tls", origin, 443, "GET", "/ok/unavailable", "Authorization: Bearer placeholder-unavailable")
+		if r.Status != 503 || r.Reason != "credential_unavailable" {
+			t.Errorf("response %s", r.raw)
+		}
+		if seen := hcOrigin(t, "/ok/unavailable"); len(seen) != 0 {
+			t.Errorf("origin saw %+v", seen)
+		}
+		hcExpect(t, hcEvent(t, since, origin, "/ok/unavailable"), map[string]string{"reason": "credential_unavailable", "credential.failure": ""})
+		dlKubectl(t, "-n", dlInstallNS, "scale", "deploy/boxe-credprovider-k8s", "--replicas="+replicas)
+		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deploy/boxe-credprovider-k8s", "--timeout=120s")
+		dlEventually(t, time.Minute, "injection again", func() (bool, string) {
+			r := hcProbe(t, "tls", origin, 443, "GET", "/ok/back", "Authorization: Bearer placeholder-back")
+			return r.Status == 200, r.raw
+		})
+	})
+
 }
 
 func hcOriginAll(t *testing.T) []hcSeen {
