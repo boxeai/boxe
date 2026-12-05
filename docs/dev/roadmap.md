@@ -61,7 +61,7 @@ Never possible in this design: per-program rules ("only `curl` may reach this ho
 ## Open questions
 
 - **Registry.** Releases publish to `ghcr.io/<owner>/boxe`, the owner taken from the repository. Moving the project to its own GitHub organisation moves the registry, the chart's location and the install docs' references with it; `RELEASE_REGISTRY` is the one setting.
-- **API group name.** `boxe.samueltorres.github.io` is a default, not agreed.
+- **API group name.** `boxe.samueltorres.github.io` is a placeholder. The project will move to its own GitHub organization; the API group and the Go module path then follow the organization's name, in one rename before the first release, since renaming a group after release means migrating every stored object.
 - **Ingress hostname scheme.** `<port>-<sandbox>.<namespace>.<ingress-domain>` is a default, not agreed; it depends on the two questions below.
 - **Public trust for ingress.** A public CA cannot mint a certificate per hostname, so how external Callers trust the Ingress Gateway is unsettled.
 - **Cross-Sandbox request forgery.** The ingress domain is one browser site, so a page served by Sandbox A can make a browser send B's session cookie to B: those requests are same-site, so `SameSite=Lax` does not stop them. Host-only cookies only stop A from reading B's cookie. Options: put the ingress domain on the public suffix list, or serve Sandboxes from per-Sandbox registrable domains.
