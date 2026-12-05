@@ -160,7 +160,7 @@ e2e:
 # suites hack/e2e-select.sh picks: the smoke suites plus those the changed
 # paths map to (test/e2e/select.conf); every suite if a changed path is not
 # in the map, none if only documentation changed. make gate-full runs every
-# suite; run it nightly and before a release, with GATE_TIMING=production.
+# suite; run it on demand and before a release, with GATE_TIMING=production.
 # GATE_RUN narrows either run (-run), e.g. GATE_RUN=TestTunnel.
 # boxe-identity and boxe-podcert are not restarted by default (they hold the
 # CAs' signers; add them to GATE_RESTART for a full redeploy).
