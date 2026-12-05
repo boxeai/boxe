@@ -64,7 +64,7 @@ func ingressCRDSpecFields(t *testing.T) []string {
 	return fields
 }
 
-// TestIngressSentinelFields (P5.6): the IngressPolicy sentinel checks every
+// TestIngressSentinelFields: the IngressPolicy sentinel checks every
 // field of the CRD's spec schema, sets each, and its check refuses it with
 // any one of them pruned. A field added to the API fails here until it is
 // added to v1alpha1.IngressSentinelFields and to the sentinel.

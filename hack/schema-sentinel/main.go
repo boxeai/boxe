@@ -1,7 +1,7 @@
 // Command schema-sentinel writes the install manifests of the schema
-// sentinels: the EgressPolicy one (deploy/charts/boxe/templates/schema-sentinel.yaml, D80)
+// sentinels: the EgressPolicy one (deploy/charts/boxe/templates/schema-sentinel.yaml)
 // from v1alpha1.SchemaSentinel, and the IngressPolicy one
-// (deploy/charts/boxe/templates/ingress-schema-sentinel.yaml, P5.6) from
+// (deploy/charts/boxe/templates/ingress-schema-sentinel.yaml) from
 // v1alpha1.IngressSchemaSentinel. `make generate` runs it;
 // TestSentinelManifest and TestIngressSentinelManifest hold the files to the
 // Go definitions.
@@ -16,9 +16,9 @@ import (
 	"github.com/samueltorres/boxe/internal/policyschema"
 )
 
-const egressHeader = `# The EgressPolicy schema sentinel (docs/dev/architecture.md section 7, decision
-# D80). Generated from api/v1alpha1/schema_sentinel.go by make generate: do
-# not edit.
+const egressHeader = `# The EgressPolicy schema sentinel (docs/dev/architecture.md section 7).
+# Generated from api/v1alpha1/schema_sentinel.go by make generate: do not
+# edit.
 #
 # It is not a policy: it selects no Sandbox, and boxe ignores it as one. It
 # sets every EgressPolicy field whose absence allows more, so that an API
@@ -29,7 +29,7 @@ const egressHeader = `# The EgressPolicy schema sentinel (docs/dev/architecture.
 # never delete it.
 `
 
-const ingressHeader = `# The IngressPolicy schema sentinel (P5.6, D81 applied to IngressPolicy).
+const ingressHeader = `# The IngressPolicy schema sentinel.
 # Generated from api/v1alpha1/ingress_schema_sentinel.go by make generate: do
 # not edit.
 #
@@ -39,7 +39,7 @@ const ingressHeader = `# The IngressPolicy schema sentinel (P5.6, D81 applied to
 # policy. boxe-controller writes IngressPolicy status only from a LIST whose
 # sentinel is intact, and writes none while it is missing or pruned: a status
 # write stores the whole policy as the API server decodes it. boxe-ingress
-# decides only from such a LIST (P5.7), and refuses every request while it is
+# decides only from such a LIST, and refuses every request while it is
 # missing or pruned. Never delete it.
 `
 

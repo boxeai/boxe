@@ -12,7 +12,7 @@ import (
 	"github.com/samueltorres/boxe/internal/policyschema"
 )
 
-// fullNode is a schema node with what the D82 tests look at.
+// fullNode is a schema node with what the non-pruning tests look at.
 type fullNode struct {
 	Type                 string              `json:"type"`
 	Properties           map[string]fullNode `json:"properties"`
@@ -87,7 +87,7 @@ func objectNodes(t *testing.T, file string) (marked, unmarked []string) {
 	return marked, unmarked
 }
 
-// TestCRDNonPruning (D82): every object node of the EgressPolicy spec schema
+// TestCRDNonPruning: every object node of the EgressPolicy spec schema
 // carries x-kubernetes-preserve-unknown-fields (a node without it prunes
 // again, TestNonPruningUnderSkew); the sentinel sets the canary at each of
 // them it can reach; and the LIST gate refuses the sentinel with any one
@@ -97,7 +97,7 @@ func TestCRDNonPruning(t *testing.T) {
 	if len(unmarked) > 0 {
 		t.Errorf("EgressPolicy spec object nodes without the preserve marker: %v; run make generate", unmarked)
 	}
-	// The CRD refuses these on http rules (P2.G): no stored policy holds
+	// The CRD refuses these on http rules: no stored policy holds
 	// them, and the sentinel cannot set them.
 	unreachable := []string{
 		"spec.rules[].http.effects.resignAwsSigV4",
@@ -147,7 +147,7 @@ func canariesChecked(t *testing.T, s *policyschema.Schema, nodes []string) {
 	}
 }
 
-// TestOtherCRDsPrune: D82 covers the two policy kinds only. Sandbox and
+// TestOtherCRDsPrune: only the two policy kinds are non-pruning. Sandbox and
 // SandboxClass are shaped so that a pruned field allows less
 // (docs/dev/architecture.md section 7), and keep refusing unknown fields at
 // the API server.

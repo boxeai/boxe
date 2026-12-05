@@ -40,7 +40,7 @@ func manifestObjects(t *testing.T, file string) []*unstructured.Unstructured {
 	return out
 }
 
-// TestCRDRevisionGuard (D82 verification 5): with
+// TestCRDRevisionGuard: with
 // deploy/charts/boxe/templates/boxe-crd-guard.yaml installed, an update of the EgressPolicy
 // CRD that lowers its schema revision, removes it or makes it unreadable is
 // refused, an older, pruning CRD manifest among them; an upgrade, a

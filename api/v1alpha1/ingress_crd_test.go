@@ -188,7 +188,7 @@ rules:
 		}
 	})
 
-	// The IngressPolicy schema sentinel (P5.6) is accepted under strict
+	// The IngressPolicy schema sentinel is accepted under strict
 	// validation and stored as written: the LIST gate finds it intact when
 	// read back.
 	t.Run("ingress schema sentinel", func(t *testing.T) {
