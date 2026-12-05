@@ -11,7 +11,7 @@ import (
 )
 
 // ClientLabel marks the pods the provider's NetworkPolicy admits to its gRPC
-// port (D55). Only the boxe-egress pod template sets it.
+// port. Only the boxe-egress pod template sets it.
 const ClientLabel = "boxe.dev/credential-client"
 
 func docs(t *testing.T, file, kind string) []string {

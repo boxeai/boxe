@@ -6,12 +6,12 @@ import "github.com/prometheus/client_golang/prometheus"
 // decisionlog's).
 type Metrics struct {
 	// PolicyResets counts tunnels the Tunnel reset because their Sandbox's
-	// Egress Policy narrowed (D97), by phase: "narrowed" at t0, "window"
+	// Egress Policy narrowed, by phase: "narrowed" at t0, "window"
 	// at t0 + the narrowing window.
 	PolicyResets *prometheus.CounterVec
 	// Narrowings counts the narrowings detected.
 	Narrowings prometheus.Counter
-	// APIStale is 1 while boxe-node's view of the API is stale (D98).
+	// APIStale is 1 while boxe-node's view of the API is stale.
 	APIStale prometheus.Gauge
 	// TableOwned is 1 while table inet boxe is built owned by boxe-node.
 	TableOwned prometheus.Gauge
@@ -36,7 +36,19 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		}),
 		APIStale: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "boxe_node_api_stale",
-			Help: "1 while boxe-node cannot prove its view of the API fresh (D98: a watch not established, or no successful heartbeat, for 30 s); its DNS relay then answers SERVFAIL and ingress delivery refuses.",
+			Help: "1 while boxe-node cannot prove its view of the API fresh (a watch not established, or no successful heartbeat, for 30 s); its DNS relay then answers SERVFAIL and ingress delivery refuses.",
+		}),
+		TableOwned: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "boxe_node_table_owned",
+			Help: "1 while table inet boxe is owned by boxe-node's netlink socket, so that no other process can change it; 0 when it is built unowned (-table-owner=never, or a kernel before 6.9 under auto).",
+		}),
+		Bypasses: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "boxe_node_pod_interface_bypasses",
+			Help: "Hooks found on pod interfaces that let packets skip table inet boxe (XDP, tc, TCX, master or upper devices, nftables device hooks), at the last scan; -1 if the scan failed.",
+		}),
+		Quarantined: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "boxe_node_quarantined_interfaces",
+			Help: "Pod interfaces boxe-node has set down because of a bypass.",
 		}),
 		TableOwned: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "boxe_node_table_owned",

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# P5.1 threat matrix (docs/security.md): the "fails without its
+# Threat matrix (docs/security.md): the "fails without its
 # mitigation" run for every mitigation that lives in Go code or in a
 # manifest that a running component reads at start, and so cannot be taken
 # away on the live cluster without rebuilding or redeploying a component.
@@ -27,17 +27,17 @@ MUTATIONS=(
   "node-check|internal/identity/server.go|./internal/identity|^TestChecks$|boxe-identity's check that the pod runs on the calling boxe-node's node"
   "secret-namespace|internal/credprovider/k8s.go|./internal/credprovider|^TestFetchSecret$|the k8s provider's namespace-policy check before any read: an ungranted namespace's Secret is read"
   "host-sni|internal/egress/extproc.go|./internal/egress|^TestRequests$|the Egress Gateway's inner Host against server name check (host_sni_mismatch)"
-  "dial-by-name|deploy/charts/boxe/templates/boxe-egress.yaml|./internal/egress|^TestUpstreamsDialledByName$|the re-origination cluster's dynamic forward proxy (dial the policed name), replaced by the Guest's original destination"
+  "dial-by-name|deploy/charts/boxe/envoy/boxe-egress/envoy.yaml|./internal/egress|^TestUpstreamsDialledByName$|the re-origination cluster's dynamic forward proxy (dial the policed name), replaced by the Guest's original destination"
   "routes|internal/policy/route.go|./internal/policy|^Test|the route match: a request no route allows is allowed"
   "canonical-path|internal/policy/route.go|./internal/policy|^Test|the canonical-path check: an ambiguous path is matched as sent"
   "dns-coverage|internal/dnsrelay/relay.go|./internal/dnsrelay|^Test|the DNS relay's coverage decision: every name is answered"
   "ingress-default-deny|internal/ingresspolicy/ingresspolicy.go|./internal/ingresspolicy|^Test|ingress default deny: a Sandbox no IngressPolicy selects admits every Caller"
-  "trace-connect|internal/policy/route.go|./internal/policy|^TestCredentialSlotRefusesTraceAndConnect$|D59: TRACE and CONNECT refused on a credential slot even with routes omitted"
-  "pod-runtime-class|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|P5.10: admission's allowed-RuntimeClass rule on Sandbox pods"
-  "pod-token|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|P5.10: admission's automountServiceAccountToken: false rule on Sandbox pods"
-  "pod-probes|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|P5.10: admission's exec-only probe rule on Sandbox pods"
-  "node-runtime-class|internal/nodeagent/reconcile.go|./internal/nodeagent|^TestRuntimeClassNotAllowed$|P5.10: boxe-node's refusal to register a Sandbox pod off the allowed RuntimeClasses"
-  "identity-runtime-class|internal/identity/server.go|./internal/identity|^TestChecks$|P5.10: boxe-identity's refusal to certify a Sandbox pod off the allowed RuntimeClasses"
+  "trace-connect|internal/policy/route.go|./internal/policy|^TestCredentialSlotRefusesTraceAndConnect$|TRACE and CONNECT refused on a credential slot even with routes omitted"
+  "pod-runtime-class|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's allowed-RuntimeClass rule on Sandbox pods"
+  "pod-token|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's automountServiceAccountToken: false rule on Sandbox pods"
+  "pod-probes|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's exec-only probe rule on Sandbox pods"
+  "node-runtime-class|internal/nodeagent/reconcile.go|./internal/nodeagent|^TestRuntimeClassNotAllowed$|boxe-node's refusal to register a Sandbox pod off the allowed RuntimeClasses"
+  "identity-runtime-class|internal/identity/server.go|./internal/identity|^TestChecks$|boxe-identity's refusal to certify a Sandbox pod off the allowed RuntimeClasses"
 )
 
 # old and new text of each mutation (literal; old must occur exactly once).
@@ -61,8 +61,8 @@ old_new() {
     OLD=$'\tif tls && norm != strings.TrimSuffix(sni, ".") {'
     NEW=$'\tif false {' ;;
   dial-by-name)
-    OLD=$'      - name: egress_forward_proxy\n        lb_policy: CLUSTER_PROVIDED'
-    NEW=$'      - name: egress_forward_proxy\n        type: ORIGINAL_DST\n        lb_policy: CLUSTER_PROVIDED' ;;
+    OLD=$'  - name: egress_forward_proxy\n    lb_policy: CLUSTER_PROVIDED'
+    NEW=$'  - name: egress_forward_proxy\n    type: ORIGINAL_DST\n    lb_policy: CLUSTER_PROVIDED' ;;
   routes)
     OLD=$'\treturn deny(ReasonNoMatchingRoute, nil)\n}\n\n// neverCredentialed'
     NEW=$'\treturn Decision{Verdict: Inspect, Reason: ReasonAllowed, Rule: &first, Credential: s.alts[0].cred, Audit: s.isAudit}\n}\n\n// neverCredentialed' ;;

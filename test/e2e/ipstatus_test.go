@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P5.6 end-to-end: boxe-controller writes IngressPolicy status on kind, and
+// End-to-end: boxe-controller writes IngressPolicy status on kind, and
 // boxectl sandbox get, run by an ordinary user, shows it and names the
 // Sandbox's SPIFFE ID and hostnames from the published install settings
 // (ConfigMap boxe-system/boxe-install). Objects in
@@ -231,7 +231,7 @@ func TestIngressPolicyStatus(t *testing.T) {
 		Hostnames []struct{ Host string } `json:"hostnames"`
 		Warnings  []string                `json:"warnings"`
 	}
-	// create wrote a boxe Sandbox (P8.1); get reads its status, once
+	// create wrote a boxe Sandbox; get reads its status, once
 	// boxe-controller has written it with both policies.
 	var out string
 	deadline := time.Now().Add(time.Minute)

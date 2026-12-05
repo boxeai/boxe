@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P4.6 end-to-end: Sandbox to Sandbox through both gateways, on kind.
+// End-to-end: Sandbox to Sandbox through both gateways, on kind.
 //
 // Sandbox A (claim s2s-a, boxe-worker) calls Sandbox B (claim s2s-b,
 // boxe-worker2) at https://8080-s2s-b.boxe-e2e-s2s.sandboxes.internal: A's
@@ -13,8 +13,7 @@
 // port. Both Guests run test/e2e/s2s/agent.py (python:3.13-alpine, an image
 // the cluster already holds).
 //
-// Covered (P4.6 "Done when", the P4.G sandbox-to-sandbox lines, D59, D61,
-// D63, D67): B sees A as the verified Caller; with B's rule removed the call
+// Covered: B sees A as the verified Caller; with B's rule removed the call
 // is denied; with A's egress rule removed the name does not resolve; a
 // Guest-supplied token never reaches boxe-ingress; the token is attached
 // only on requests the rule allows and never returned to the Guest; SSE
@@ -23,7 +22,7 @@
 // through both gateways without buffering; a WebSocket passes when its
 // handshake is allowed and is refused when not (at either gateway); a
 // two-agent A2A exchange with a streamed response; a Guest cycling new
-// ingress hostnames is refused at the Egress Gateway (D67).
+// ingress hostnames is refused at the Egress Gateway.
 //
 // It relies on the run's zone for sandboxes.internal answering the
 // boxe-ingress Service address (e2eSeedDNS; the install's business per the
@@ -410,7 +409,7 @@ func TestSandboxToSandbox(t *testing.T) {
 			})
 	})
 
-	t.Run("the token is attached only on requests the rule allows (routes, D59)", func(t *testing.T) {
+	t.Run("the token is attached only on requests the rule allows (routes)", func(t *testing.T) {
 		since := time.Now().Add(-time.Second)
 		for _, path := range []string{"/not-a-route", "/echo/other"} {
 			r := s2sRun(t, podA, "get", s2sURL+path)
@@ -528,7 +527,7 @@ func TestSandboxToSandbox(t *testing.T) {
 		}
 	})
 
-	t.Run("a Guest cycling new ingress hostnames is refused at boxe-egress (D67)", func(t *testing.T) {
+	t.Run("a Guest cycling new ingress hostnames is refused at boxe-egress", func(t *testing.T) {
 		since := time.Now().Add(-time.Second)
 		svApplyStdin(t, `apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy

@@ -1,4 +1,4 @@
-# P3.G, the phase 3 gate (test/e2e/gate3_test.go), namespace boxe-e2e-gate3:
+# The phase 3 gate (test/e2e/gate3_test.go), namespace boxe-e2e-gate3:
 # two claimed Kata Guests from one warm pool, under one Egress Policy that
 # re-signs S3 and STS in us-east-1 as role g3-agent. The role's trust policy
 # (made by the test's simulator setup) admits only

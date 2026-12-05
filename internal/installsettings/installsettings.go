@@ -1,8 +1,7 @@
-// Package installsettings is the install's published settings (P5.6): the
-// trust domain, the ingress domain, the ingress audience, the RuntimeClasses
-// a Sandbox pod may use (P5.10), the Credential Provider registry (P5.9,
-// D90) and the image of class-made Sandboxes' trust init container (P8.4),
-// in one
+// Package installsettings is the install's published settings: the trust
+// domain, the ingress domain, the ingress audience, the RuntimeClasses a
+// Sandbox pod may use, the Credential Provider registry and the image of
+// class-made Sandboxes' trust init container, in one
 // ConfigMap, boxe-system/boxe-install, that any authenticated user may read
 // (deploy/charts/boxe/templates/settings.yaml).
 //
@@ -49,7 +48,7 @@ const (
 	KeyIngressDomain   = "ingressDomain"
 	KeyIngressAudience = "ingressAudience"
 	// KeySandboxRuntimeClasses: the RuntimeClasses a Sandbox pod may run
-	// under, comma-separated, no spaces (P5.10). kata-qemu on kind.
+	// under, comma-separated, no spaces. kata-qemu on kind.
 	KeySandboxRuntimeClasses = "sandboxRuntimeClasses"
 	// KeyCredentialProviders selects the Credential Providers the Egress
 	// Gateway calls, as Agent Substrate's --credential-provider: a JSON

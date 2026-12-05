@@ -1,4 +1,4 @@
-# P1.G gate suite: the non-Sandbox pods of P0.4's checks on the gate
+# Gate suite: the non-Sandbox pods of the confinement checks on the gate
 # Sandboxes' node (NODE is replaced by the test): an unregistered runc pod,
 # which must have no connectivity at all, and an exempt system pod, whose
 # DNS and Services must work.

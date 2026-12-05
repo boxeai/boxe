@@ -44,7 +44,7 @@ type testGroup struct {
 	// Namespace and Labels name the Sandbox.
 	Namespace string            `json:"namespace,omitempty"`
 	Labels    map[string]string `json:"labels"`
-	// AsEnforce decides as if every Audit policy were Enforce (D41).
+	// AsEnforce decides as if every Audit policy were Enforce.
 	AsEnforce bool          `json:"asEnforce,omitempty"`
 	Allow     []expectation `json:"allow,omitempty"`
 	Deny      []expectation `json:"deny,omitempty"`

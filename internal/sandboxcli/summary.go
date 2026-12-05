@@ -32,7 +32,7 @@ type Summary struct {
 	// Phase and Conditions are a boxe Sandbox's.
 	Phase      string             `json:"phase,omitempty"`
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
-	// Class is the boxe Sandbox's SandboxClass (P8.4).
+	// Class is the boxe Sandbox's SandboxClass.
 	Class string `json:"class,omitempty"`
 	// Template and WarmPool are what the claim was made from: for a boxe
 	// Sandbox, the pool boxe-controller rendered (boxe-<Sandbox UID>).
@@ -335,10 +335,10 @@ func reasonText(ps PolicyStatus) string {
 // reported on the policy as it now is.
 //
 // problems are the fields of p this build does not know (policy.Decode):
-// the Egress Gateway rejects such a policy as Invalid (Q218). Unless the
+// the Egress Gateway rejects such a policy as Invalid. Unless the
 // condition already says it is not accepted, it is shown Invalid, Source
 // "computed", as ingressStatus shows a policy boxectl's own validation
-// refuses (DECISION(P5.6)): never presented as open, or pending, when the
+// refuses: never presented as open, or pending, when the
 // gateway refuses it.
 func egressStatus(p *v1alpha1.EgressPolicy, problems []string) PolicyStatus {
 	ps := PolicyStatus{Name: p.Name, Mode: string(p.Spec.EnforcementMode), Source: "status"}
@@ -361,13 +361,13 @@ func egressStatus(p *v1alpha1.EgressPolicy, problems []string) PolicyStatus {
 	return ps
 }
 
-// ingressStatus reads the Accepted condition boxe-controller writes (P5.6)
+// ingressStatus reads the Accepted condition boxe-controller writes
 // for the policy's current generation, Source "status". Only while there is
 // none for that generation (no status yet, or not yet for this generation)
 // does boxectl report the result of ingresspolicy.Validate, the check the
 // Ingress Gateway applies before using a policy, marked Source "computed".
 //
-// DECISION(P5.6): a written True is not shown when boxectl's own
+// DECISION: a written True is not shown when boxectl's own
 // validation refuses the policy: the refusal is shown, computed. That
 // allows less: a policy is never presented as open when this build would
 // refuse it.

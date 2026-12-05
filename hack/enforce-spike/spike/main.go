@@ -1,6 +1,6 @@
 //go:build linux
 
-// Command spike is the throwaway P0.4 enforcement prototype's userspace half.
+// Command spike is the throwaway enforcement prototype's userspace half.
 //
 //	spike listen  -tcp :15001 -dns :15053   print each redirected TCP connection's
 //	                                        original destination and each DNS query

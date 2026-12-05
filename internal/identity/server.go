@@ -85,7 +85,7 @@ type Server struct {
 	sandboxes   metadata.Interface
 	pools       PoolSource
 	now         func() time.Time
-	// runtimeClasses: the install's sandboxRuntimeClasses (P5.10).
+	// runtimeClasses: the install's sandboxRuntimeClasses.
 	runtimeClasses []string
 	// lifetime is the issued leaf's lifetime: Lifetime unless SetLifetime
 	// shortened it.
@@ -126,7 +126,7 @@ func NewServer(trustDomain, installNamespace string, pods kubernetes.Interface, 
 }
 
 // SetLifetime shortens the lifetime of the Sandbox Certificates the server
-// issues, for tests that must see a certificate expire (P5.2: the identity
+// issues, for tests that must see a certificate expire (the identity
 // service down past certificate expiry) without waiting an hour. It accepts
 // MinTestLifetime to Lifetime: it can only shorten what the profile allows,
 // never lengthen it. Renewal stays at 90% of the window, so a shorter
@@ -262,13 +262,13 @@ func (s *Server) mint(ctx context.Context, req *identityv1.MintSandboxCertificat
 	default: // Ambiguous, and any state added later.
 		return nil, node, refuse(codes.FailedPrecondition, identityv1.FailureReason_BINDING_AMBIGUOUS, "Sandbox binding is ambiguous")
 	}
-	// 12: an allowed RuntimeClass (P5.10). Admission (boxe-sandbox-pod)
+	// 12: an allowed RuntimeClass. Admission (boxe-sandbox-pod)
 	// refuses such a pod; this holds if the policy is missing or bypassed.
 	if !sandboxpod.RuntimeClassAllowed(pod, s.runtimeClasses) {
 		return nil, node, refuse(codes.PermissionDenied, identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED,
 			"pod runs under RuntimeClass %q, not one of the install's sandboxRuntimeClasses", sandboxpod.RuntimeClass(pod))
 	}
-	// 12b: not in a system namespace (Q212). boxe-sandbox-pod does not
+	// 12b: not in a system namespace. boxe-sandbox-pod does not
 	// police kube-system or the install namespace, so no Sandbox may run
 	// there at all.
 	if sandboxpod.InSystemNamespace(pod) {
@@ -408,7 +408,7 @@ func (s *Server) sign(b sandboxbinding.Binding, key *ecdsa.PublicKey) (*identity
 	if err != nil {
 		return nil, failed("%v", err)
 	}
-	// Check what was signed against the verifier rules, as P1.9 will.
+	// Check what was signed against the verifier rules, as the Egress Gateway will.
 	chain := make([]*x509.Certificate, 0, len(chainDER))
 	for _, der := range chainDER {
 		c, err := x509.ParseCertificate(der)

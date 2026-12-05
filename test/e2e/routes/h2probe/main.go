@@ -1,4 +1,4 @@
-// Command h2probe sends one HTTP/2 request from inside a Sandbox (P2.2 e2e,
+// Command h2probe sends one HTTP/2 request from inside a Sandbox (e2e
 // test/e2e/routes_test.go) with a :path taken byte for byte from its
 // argument, and prints one JSON line: the response status and
 // boxe-deny-reason, or how the stream ended (RST_STREAM, GOAWAY, close).

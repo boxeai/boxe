@@ -3,7 +3,7 @@
 # only part that changes with policy is filter_chain_matcher, which
 # BuildListener generates from the Sandboxes' server-name tables. Envoy applies
 # a matcher-only change as an in-place filter-chain update and keeps every
-# connection on an unchanged chain (P1.9 finding), so a policy change never
+# connection on an unchanged chain, so a policy change never
 # drains an open tunnel. Do not make a chain's content depend on policy.
 #
 # Chains (the matcher's actions name them):
@@ -37,7 +37,7 @@
 name: mitm_listener
 stat_prefix: mitm
 internal_listener: {}
-# The cap on a request body buffered for SigV4 signing (P3.4): the
+# The cap on a request body buffered for SigV4 signing: the
 # ext_proc's mode override buffers the body in Envoy, which answers 413
 # (request_payload_too_large) above this. boxe-extproc sets it from
 # --sigv4-body-limit and refuses a Content-Length above it itself. Streaming
@@ -116,8 +116,8 @@ filter_chains:
       upgrade_configs: [{upgrade_type: websocket}]
       # An allowed request to an ingress hostname that boxe-ingress could
       # not take: unreachable, or the TLS handshake refused, for example a
-      # hostname its minter would not certify yet (D60). The same 503 for
-      # every such failure, whether or not the target exists (D67).
+      # hostname its minter would not certify yet. The same 503 for
+      # every such failure, whether or not the target exists.
       local_reply_config:
         mappers:
         - filter: &ingress_failed
@@ -133,7 +133,7 @@ filter_chains:
           headers_to_add: [{header: {key: boxe-deny-reason, value: ingress_unavailable}, append_action: OVERWRITE_IF_EXISTS_OR_ADD}]
           body: {inline_string: "ingress_unavailable\n"}
       access_log:
-      # That failure's decision event (P4.6). The request's allow event,
+      # That failure's decision event. The request's allow event,
       # same request_id, was written by boxe-extproc when it attached the
       # token; this one says it never reached boxe-ingress.
       - name: envoy.access_loggers.stdout
@@ -219,7 +219,7 @@ filter_chains:
           path: /var/run/boxe-egress/connlog/connections.log
           log_format: {json_format: {src: extproc_unavailable, stage: request}}
       # An awsSigV4 request whose buffered body passed the cap: Envoy's own
-      # 413, written as the request's decision event (P3.4).
+      # 413, written as the request's decision event.
       - name: envoy.access_loggers.stdout
         filter: &body_too_large
           extension_filter:
@@ -270,9 +270,9 @@ filter_chains:
         - name: all
           domains: ["*"]
           routes:
-          # An allowed request to an ingress hostname (P4.6): to boxe-ingress
+          # An allowed request to an ingress hostname: to boxe-ingress
           # itself, never to whatever the name resolves to, verified by the
-          # ingress serving CA and with no client certificate (D61). The
+          # ingress serving CA and with no client certificate. The
           # Sandbox Token boxe-extproc set is kept: this route removes only
           # x-request-id (the Guest's own boxe-sandbox-token went in the
           # ext_proc's mutation). WebSocket upgrades and streamed responses
@@ -324,12 +324,12 @@ filter_chains:
           failure_mode_allow: false
           status_on_error: {code: ServiceUnavailable}
           # 5 s: a request with a credential waits for one FetchSecret call
-          # (boxe-extproc bounds it at 4 s, P2.4) or FetchAWSCredentials call
-          # (4.5 s, P3.4).
+          # (boxe-extproc bounds it at 4 s) or FetchAWSCredentials call
+          # (4.5 s).
           message_timeout: 5s
           # Headers only, except an awsSigV4 request without a payload hash
           # header: its headers response asks for the whole body (BUFFERED)
-          # and is signed when it arrives (P3.4). No allowed_override_modes:
+          # and is signed when it arrives. No allowed_override_modes:
           # Envoy v1.39.5 ignored the override with it set (seen on kind),
           # and forwarded the request without its body phase. The headers
           # response also removes the Guest's signature, so a request whose

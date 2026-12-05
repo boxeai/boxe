@@ -1,10 +1,34 @@
 package ingress
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
 
+	bootstrapv3 "github.com/envoyproxy/go-control-plane/envoy/config/bootstrap/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/access_loggers/file/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/access_loggers/filters/cel/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/access_loggers/stream/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/bootstrap/internal_listener/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/clusters/dynamic_forward_proxy/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/ext_proc/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/router/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/set_filter_state/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/listener/tls_inspector/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/http_connection_manager/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/sni_dynamic_forward_proxy/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/tcp_proxy/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/formatter/req_without_query/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/http/early_header_mutation/header_mutation/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/internal_upstream/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/raw_buffer/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/cert_mappers/sni/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/cert_selectors/on_demand_secret/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/upstreams/http/v3"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/anypb"
 	"sigs.k8s.io/yaml"
 )
 
@@ -64,7 +88,7 @@ func listener(t *testing.T, cfg map[string]any, name string) any {
 	return nil
 }
 
-// D27: the gateway owns the one idle limit on delivered streams, set
+// The gateway owns the one idle limit on delivered streams, set
 // explicitly to an hour on both legs; and the safety properties of the
 // static config the e2e cannot observe directly.
 func TestEnvoyConfig(t *testing.T) {
@@ -111,5 +135,55 @@ func TestEnvoyConfig(t *testing.T) {
 				t.Errorf("max_requests_per_connection %v", got)
 			}
 		}
+	}
+}
+
+// TestIngressBootstrapParses holds boxe-ingress's Envoy bootstrap to Envoy's
+// own schema (protojson, unknown fields refused), so a misspelt field in
+// the static config fails here rather than at the gateway's start.
+func TestIngressBootstrapParses(t *testing.T) {
+	b, err := os.ReadFile("../../bin/chart/boxe/templates/boxe-ingress.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, d := range strings.Split(string(b), "\n---\n") {
+		var cm struct {
+			Kind string            `json:"kind"`
+			Data map[string]string `json:"data"`
+		}
+		if yaml.Unmarshal([]byte(d), &cm) != nil || cm.Kind != "ConfigMap" {
+			continue
+		}
+		for name, v := range cm.Data {
+			seen++
+			js, err := yaml.YAMLToJSON([]byte(v))
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if name == "envoy.yaml" {
+				b := &bootstrapv3.Bootstrap{}
+				if err := protojson.Unmarshal(js, b); err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				if err := b.ValidateAll(); err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				continue
+			}
+			var sds struct {
+				Resources []json.RawMessage `json:"resources"`
+			}
+			if err := json.Unmarshal(js, &sds); err != nil || len(sds.Resources) != 1 {
+				t.Fatalf("%s: %v", name, err)
+			}
+			var any anypb.Any
+			if err := protojson.Unmarshal(sds.Resources[0], &any); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+	}
+	if seen == 0 {
+		t.Fatal("no Envoy ConfigMap")
 	}
 }

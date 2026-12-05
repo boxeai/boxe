@@ -30,7 +30,7 @@ export function selectorText(sel: LabelSelector | undefined, ns: string): { ever
 const list = (s: string) => s.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
 const nums = (s: string) => list(s).map((x) => (/^\d+$/.test(x) ? Number(x) : NaN));
 
-// ---------- Credential URIs (P5.9, D90) ----------
+// ---------- Credential URIs ----------
 
 export const PROVIDER_K8S = "k8s.boxe.dev";
 export const PROVIDER_AWS = "aws.boxe.dev";

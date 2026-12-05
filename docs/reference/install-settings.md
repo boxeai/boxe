@@ -59,7 +59,7 @@ Each manifest sets an environment variable from a key (`valueFrom.configMapKeyRe
 
 ## Component flags
 
-The chart sets every flag an install needs. Most flags take their value from `boxe-install` and are not listed again here. These are the ones an operator may want to change. Where the chart has a value for one, it is named in the second column; the others are changed in a copy of the chart's template.
+The chart sets every flag an install needs. Most flags take their value from `boxe-install` and are not listed again here. These are the ones an operator may want to change. Where the chart has a value for one, it is named in the second column; the others are changed in a copy of the chart's template. The gateways' Envoy settings, such as the stream idle timeouts, are not flags: they are changed in a copy of the chart's [`envoy/`](../../deploy/charts/boxe/envoy/) files, one directory per gateway.
 
 | Component | Flag | Chart value (code default) | What it does |
 |---|---|---|---|

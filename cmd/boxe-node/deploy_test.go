@@ -10,7 +10,7 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// TestCRISocketMountFollowsContainerdRestarts (P5.2 finding 3, P5.11): the
+// TestCRISocketMountFollowsContainerdRestarts: the
 // CRI socket is reached through a hostPath directory, never a bind mount of
 // the socket file, which keeps a deleted socket once containerd restarts
 // after boxe-node started; boxe-node then resolves no interface and every

@@ -50,47 +50,47 @@ func TestRun(t *testing.T) {
 		{Schema, "v/broken", "spec.rules[0]", []string{"exactly one of"}},
 		{Schema, "v/broken", "spec.rules[2].http", []string{"allowCleartextCredential"}},
 		{Schema, "v/broken", "spec.rules[3].https.hosts[0]", []string{"IP literals"}},
-		// D52, with the compiler's own checks.
+		// Credential headers, with the compiler's own checks.
 		{CredentialHeader, "v/broken", "spec.rules[1].https.effects.replaceHeaders[0].header", []string{"reserved"}},
 		{CredentialHeader, "v/broken", "spec.rules[1].https.effects.replaceHeaders[0].prefix", []string{"control character"}},
 		{Compile, "v/badselector", "spec.sandboxSelector", []string{"Near"}},
-		// D42/D44: conflicts by selector overlap, naming both policies,
+		// Conflicts by selector overlap, naming both policies,
 		// across modes too.
 		{Conflict, "t/team", "", []string{"t/pinned", "app=ci", "git.example.com:443"}},
 		{Conflict, "t/pinned", "", []string{"t/team"}},
 		{Conflict, "x/same-enforce", "", []string{"x/same-pass", "every Sandbox in x"}},
 		{Conflict, "x/same-pass", "", []string{"x/same-audit"}},
-		// D50.
+		// A credential on some overlapping rules and not others.
 		{CredentialMismatch, "u/keyed", "", []string{"credential on rule u/keyed rules[0].https, none on rule u/nulls rules[0].https", "NotIn", "role=bot"}},
-		// D18.
+		// Explicit nulls.
 		{ExplicitNull, "u/nulls", "spec.rules[0].https.routes", []string{"routes: null"}},
 		{ExplicitNull, "u/nulls", "spec.rules[1].https.routes[0].paths", []string{"paths: null"}},
-		// D41: covered Audit rules, and what switching does.
+		// Covered Audit rules, and what switching does.
 		{AuditSwitch, "t/trial", "spec.rules[0].https", []string{"no effect in Audit; switching to Enforce changes decisions for www.example.com:443", "it narrows"}},
-		// D47 as amended: verdict and routes unchanged, but the switch
+		// Verdict and routes unchanged, but the switch
 		// starts injecting a Secret.
 		{AuditSwitch, "cred/keyed-trial", "spec.rules[0].https", []string{"changes decisions for api.example.com:443", "changes the credential injected"}},
 		{AuditInert, "cred/keyed-trial", "spec.rules[1].https", []string{"changes nothing for same2.example.com:443"}},
 		{AuditSwitch, "x/same-audit", "spec.rules[0].https", []string{"same.example.com:443", "widens"}},
 		{AuditInert, "t/trial", "spec.rules[1].https", []string{"for api.example.com:443", "unchanged"}},
-		// D40.
+		// Audit on a wildcard.
 		{AuditWildcard, "t/trial", "spec.rules[1].https.hosts", []string{`"*"`}},
 		{AuditWildcard, "w/cdn", "spec.rules[0].https.hosts", []string{"*.cdn.example.com"}},
 		{AuditNoWouldDeny, "t/trial", "spec.rules[2].tlsPassthrough", []string{"tlsPassthrough"}},
 		{AuditNoWouldDeny, "w/cdn", "spec.rules[0].https", []string{"routes omitted"}},
-		// D19.
+		// The most-specific-pattern rule.
 		{SpecificShadows, "t/team", "spec.rules[0].https.hosts", []string{"api.example.com is not decided by *.example.com:443", "t/team rules[1]"}},
 		{SpecificShadows, "t/team", "spec.rules[0].https.hosts", []string{"git.example.com", "t/other rules[0]", "app=x"}},
 		{RoutesAddNothing, "t/team", "spec.rules[3].https.routes", []string{"t/team rules[2]"}},
-		// D21, stronger on a wildcard.
+		// routes: [], stronger on a wildcard.
 		{EmptyRoutes.withSeverity(Error), "z/probe", "spec.rules[0].https.routes", []string{`"*.probe.example.com"`}},
 		// In Audit it is the discovery recipe: one warning.
 		{AuditWildcard, "t/trial", "spec.rules[1].https.hosts", []string{"host-discovery recipe"}},
-		// D47: nulls on the selector are errors, elsewhere warnings.
+		// Nulls on the selector are errors, elsewhere warnings.
 		{ExplicitNull, "n1/nullsel", "spec.sandboxSelector.matchLabels", []string{"no constraint"}},
 		{ExplicitNull, "n1/nullsel", "spec.sandboxSelector.matchExpressions", []string{"no constraint"}},
 		{ExplicitNull.withSeverity(Warning), "n1/nullsel", "spec.rules[0].https.ports", nil},
-		// D48 as amended: an unsatisfiable selector, its own conflict
+		// An unsatisfiable selector, its own conflict
 		// still reported.
 		{SelectsNothing, "n2/nobody", "spec.sandboxSelector", []string{"selects no Sandbox"}},
 		{Conflict, "n2/nobody", "", []string{"with itself", "x.example.com:443"}},
@@ -100,7 +100,7 @@ func TestRun(t *testing.T) {
 		{CredentialSecretGrant, "u/keyed", "spec.rules[0].https.effects.replaceHeaders[0].credentialUri", []string{"u/a", "namespace policy lets", "nothing is granted by default"}},
 		{CredentialUnused, "w/closed", "spec.rules[0].https.effects", nil},
 		{CredentialEveryPath, "u/keyed", "spec.rules[0].https.effects", []string{"routes are omitted"}},
-		// D90, D93: the bundled providers' path shapes, and a provider
+		// The bundled providers' path shapes, and a provider
 		// that must be registered.
 		{CredentialURI, "p/uris", "spec.rules[0].https.effects.replaceHeaders[0].credentialUri", []string{"<namespace>/<secret>/<key>"}},
 		{CredentialURI, "p/uris", "spec.rules[0].https.effects.replaceHeaders[1].credentialUri", []string{"serves only FetchAWSCredentials"}},
@@ -145,7 +145,7 @@ func TestRunClean(t *testing.T) {
 }
 
 // TestDiscoveryRecipe: the Audit discovery recipe passes lint by default
-// and fails --fail-on warning (D47 as amended).
+// and fails --fail-on warning.
 func TestDiscoveryRecipe(t *testing.T) {
 	fs := run(t, "testdata/discovery.yaml")
 	if len(fs) != 1 || fs[0].Code != AuditWildcard.Code || fs[0].Severity != Warning {

@@ -51,7 +51,7 @@ func acceptedOf(conds []metav1.Condition, generation, observed int64) PolicyStat
 // egressPolicies are the cluster's EgressPolicies in ns ("" all), without
 // the schema sentinel, which is never a policy, and the problems of each
 // the Egress Gateway rejects as Invalid for a field this build does not
-// know (Q218).
+// know.
 func (a *API) egressPolicies(ns string) ([]*v1alpha1.EgressPolicy, map[policy.PolicyRef][]string) {
 	var out []*v1alpha1.EgressPolicy
 	all, invalid := a.Cache.EgressPolicies(ns)
@@ -75,9 +75,9 @@ func (a *API) ingressPolicies(ns string) ([]*v1alpha1.IngressPolicy, map[ingress
 }
 
 // undecodable shows a policy the gateway refuses for a field this build
-// does not know (Q218) as Invalid, computed, unless its status already says
+// does not know as Invalid, computed, unless its status already says
 // it is not accepted: a status not yet written, or written True by an older
-// boxe-controller, would present it as open (as boxectl, P5.6).
+// boxe-controller, would present it as open (as boxectl).
 func undecodable(st PolicyStatus, problem string) PolicyStatus {
 	if problem == "" || st.Accepted == string(metav1.ConditionFalse) {
 		return st
@@ -349,7 +349,7 @@ func (a *API) explain(w http.ResponseWriter, r *http.Request) {
 	}
 	policies, unknown := a.egressPolicies("")
 	// A cluster policy the gateway rejects for a field this build does not
-	// know (Q218) is not seen by the explain, which loads typed policies:
+	// know is not seen by the explain, which loads typed policies:
 	// no decision is made, as for any other invalid policy.
 	if len(unknown) > 0 {
 		var msgs []string
@@ -456,7 +456,7 @@ func (a *API) checkIngress(w http.ResponseWriter, r *http.Request) {
 		out.Invalid = append(out.Invalid, fieldMessage{"spec", err.Error()})
 	} else if p, err := ingresspolicy.Decode(in.Object); err == nil {
 		// Ports no template or class the policy selects declares are
-		// refused by the gateway and the node anyway (D26).
+		// refused by the gateway and the node anyway.
 		declared := map[int32]bool{}
 		for _, t := range a.Cache.Templates(p.Namespace) {
 			labels, _, _ := unstructured.NestedStringMap(t.Object, "spec", "podTemplate", "metadata", "labels")
@@ -466,7 +466,7 @@ func (a *API) checkIngress(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		// Q216: a boxe Sandbox's ports are its own, so its spec counts,
+		// A boxe Sandbox's ports are its own, so its spec counts,
 		// also before its template is rendered. The boxe.dev/sandbox label
 		// is per Sandbox and absent here, so a policy selecting one Sandbox
 		// by name is checked against the rendered templates above only.
@@ -518,8 +518,8 @@ type attention struct {
 	Link   string `json:"link,omitempty"`
 }
 
-// credentialRef is one credentialUri an EgressPolicy rule names (P5.9,
-// D90): in a replaceHeaders entry, or as resignAwsSigV4's.
+// credentialRef is one credentialUri an EgressPolicy rule names: in a
+// replaceHeaders entry, or as resignAwsSigV4's.
 type credentialRef struct {
 	Namespace, Policy string // the policy's
 	Rule              int
@@ -565,7 +565,7 @@ type secretUse struct {
 	Key    string `json:"key"`
 	URI    string `json:"uri"`
 	// Granted is whether the k8s provider's grant table lets the policy's
-	// namespace read Secrets in the Secret's (D91). Absent when the console
+	// namespace read Secrets in the Secret's. Absent when the console
 	// cannot read the table.
 	Granted *bool `json:"granted,omitempty"`
 }

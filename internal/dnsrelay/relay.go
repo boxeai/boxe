@@ -1,4 +1,4 @@
-// Package dnsrelay is the per-Sandbox DNS relay in boxe-node (P1.8). Each
+// Package dnsrelay is the per-Sandbox DNS relay in boxe-node. Each
 // Sandbox registration (docs/dev/contracts/node-listeners.md) gets a UDP and a
 // TCP listener on its DNS port; nftables redirects every port-53 packet the
 // Sandbox sends there, whatever address it was sent to.

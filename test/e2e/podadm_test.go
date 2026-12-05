@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P5.10, the Sandbox pod admission policy (deploy/charts/boxe/templates/boxe-sandbox-pod.yaml,
+// The Sandbox pod admission policy (deploy/charts/boxe/templates/boxe-sandbox-pod.yaml,
 // docs/dev/contracts/sandbox-pod-admission.md) on kind:
 //
 //   - the policy and its binding are installed, the binding reads

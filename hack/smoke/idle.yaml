@@ -1,4 +1,4 @@
-# Q39 check: a second Sandbox under the smoke policy (hack/smoke/egress.yaml),
+# Idle check: a second Sandbox under the smoke policy (hack/smoke/egress.yaml),
 # with Python, used by hack/smoke/idle.sh to hold an inspected tunnel idle.
 apiVersion: agents.x-k8s.io/v1beta1
 kind: Sandbox

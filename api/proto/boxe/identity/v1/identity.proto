@@ -7,8 +7,8 @@
 // issuer). The certificate is specified in
 // docs/dev/contracts/sandbox-certificate.md. Keep them in step.
 //
-// Server: boxe-identity (P1.5, P3.1). Clients: boxe-node (P1.7) for
-// certificates; boxe-egress and boxe-credprovider-aws (P3.3) for tokens.
+// Server: boxe-identity. Clients: boxe-node for certificates; boxe-egress
+// and boxe-credprovider-aws for tokens.
 // Transport: gRPC over mTLS with component certificates
 // (docs/dev/contracts/component-certificate.md); each RPC admits only its own
 // callers' SPIFFE IDs.
@@ -216,14 +216,14 @@ enum FailureReason {
   // terminating.
   POD_NOT_RUNNING = 17;
 
-  // MintSandboxCertificate, added in P5.10.
+  // MintSandboxCertificate.
 
   // PERMISSION_DENIED: the Sandbox's pod does not run under one of the
   // install's sandboxRuntimeClasses (boxe-system/boxe-install), so it may not
   // be a VM. Final for this pod UID: runtimeClassName cannot change.
   RUNTIME_CLASS_NOT_ALLOWED = 18;
 
-  // MintSandboxCertificate, added for Q212.
+  // MintSandboxCertificate.
 
   // PERMISSION_DENIED: the Sandbox's pod is in kube-system or the install
   // namespace, which the boxe-sandbox-pod admission policy does not police;

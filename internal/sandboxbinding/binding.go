@@ -66,7 +66,7 @@ const (
 
 // The agent-sandbox resources. They are named here and nowhere else in
 // boxe, so that agent-sandbox stays a backend reached only through this
-// package and the boxe Sandbox reconciler (D100; docs/dev/design-decisions.md,
+// package and the boxe Sandbox reconciler (docs/dev/design-decisions.md,
 // "boxe owns its resource API as CRDs").
 var (
 	SandboxGVR  = schema.GroupVersionResource{Group: SandboxGroup, Version: Version, Resource: "sandboxes"}
@@ -133,7 +133,7 @@ func Compute(pod *corev1.Pod, sandbox *metav1.ObjectMeta, trustDomain string) Bi
 	}
 	b.SelectionLabels = SelectionLabels(pod.Labels, b.IdentityName)
 	// Claimed Sandboxes are named after their claim; Sandboxes created without one
-	// get their own path segment so the two can never collide (Q37).
+	// get their own path segment so the two can never collide.
 	segment := "/sandbox/"
 	if b.State == Direct {
 		segment = "/direct/"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Q39 check: open one inspected TLS connection to example.com from a Guest,
+# Idle check: open one inspected TLS connection to example.com from a Guest,
 # send a request, leave the connection idle for IDLE seconds (default 360, past
 # Envoy's 5-minute default), then send a second request on the same connection.
 # Passes if the second request is answered on the same connection.

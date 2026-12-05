@@ -31,7 +31,7 @@ type noDelivery struct{}
 func (noDelivery) Add(nodeagent.Registration)    {}
 func (noDelivery) Remove(nodeagent.Registration) {}
 
-// startDelivery opens the ingress delivery listener (P4.3) and returns it as
+// startDelivery opens the ingress delivery listener and returns it as
 // a registration consumer. Until boxe-node's component certificate is loaded
 // every handshake fails. An empty -ingress-delivery-listen disables it: no
 // listener, so nothing reaches a Sandbox port.

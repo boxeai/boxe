@@ -77,7 +77,7 @@ func published(t *testing.T) (*corev1.ConfigMap, Settings) {
 }
 
 // TestPublishedSettings: the ConfigMap is valid, immutable, and holds this
-// build's defaults (the values every flag defaulted to before P5.6).
+// build's defaults (the values every flag defaults to).
 func TestPublishedSettings(t *testing.T) {
 	cm, s := published(t)
 	if cm.Immutable == nil || !*cm.Immutable {
@@ -105,7 +105,7 @@ func TestSettingsReadableByAnyone(t *testing.T) {
 	}
 	var role string
 	for _, b := range bindings {
-		// P8.4: every authenticated user may also read SandboxClasses,
+		// Every authenticated user may also read SandboxClasses,
 		// and nothing else, through one ClusterRole.
 		if b["kind"] == "ClusterRoleBinding" && at(b, "metadata", "name") == "boxe-sandboxclass-reader" {
 			classReader(t, at(b, "roleRef", "name"))
@@ -172,7 +172,7 @@ var required = map[string][]string{
 	"boxe/boxe-ca:dev rotate":             nil,
 }
 
-// TestInstallSettingsSourced (P5.6): every boxe component that takes the
+// TestInstallSettingsSourced: every boxe component that takes the
 // trust domain, the ingress domain or the ingress audience is given it from
 // the published ConfigMap and nowhere else: each such flag is
 // $(BOXE_...) with that variable from boxe-install's key, required (not

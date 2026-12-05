@@ -1,5 +1,5 @@
-# kube-apiserver structured authentication for the kind test cluster (P4.5,
-# D2): the API server accepts the test OIDC provider's ID tokens
+# kube-apiserver structured authentication for the kind test cluster:
+# the API server accepts the test OIDC provider's ID tokens
 # (deploy/kind/oidc-idp.yaml) with the same issuer, username claim and
 # explicit prefix as the test gateway (test/e2e/people_test.go), so that the
 # creator stamp of a claim made with alice's token is the username the

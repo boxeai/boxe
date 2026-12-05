@@ -1,5 +1,5 @@
-// Package enforce programs boxe's node confinement rule set (the P0.4 rule
-// set, docs/dev/architecture.md section 4) as nftables table "inet boxe" in the node's root
+// Package enforce programs boxe's node confinement rule set
+// (docs/dev/architecture.md section 4) as nftables table "inet boxe" in the node's root
 // network namespace, and reads it back.
 //
 // The rule set's chains are fixed; everything that varies per node lives in
@@ -31,7 +31,7 @@ const IngressDeliveryMark = 0x0b0e
 // the version tells an operator which build wrote a table. Bump it whenever
 // the chains change.
 //
-// v2 (P1.6b): the input chain also drops new TCP and UDP to the listener
+// v2: the input chain also drops new TCP and UDP to the listener
 // port range from every interface that is not a Sandbox's.
 const RulesetVersion = "boxe-ruleset/v2"
 

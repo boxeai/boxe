@@ -19,7 +19,7 @@ export const anyImage = (c: SandboxClass) => c.allowedImages.length === 1 && c.a
 export const defaultOnly = (c: SandboxClass) => !c.allowedImages.length;
 
 /**
- * Whether the class allows image, as boxe-controller decides it (D114): the
+ * Whether the class allows image, as boxe-controller decides it: the
  * default, any image under ["*"], an exact repository, or a prefix ending
  * in "/". Literal strings, no normalisation. Only a hint: the server decides.
  */
@@ -42,7 +42,7 @@ const LEVEL_TEXT: Record<string, string> = {
   Root: "Runs as root with the runtime's default capabilities. Not privileged.",
   Privileged: "Privileged inside its VM: every capability, its own devices, writable /sys and cgroups, no seccomp. Needed for Docker.",
 };
-/** "UID 1000, GID 1000" at level NonRoot (Q215), "root" otherwise. */
+/** "UID 1000, GID 1000" at level NonRoot, "root" otherwise. */
 export const runsAs = (c: SandboxClass) => (c.level === "NonRoot" && c.runAsUser ? `UID ${c.runAsUser}, GID ${c.runAsGroup ?? c.runAsUser}` : "root");
 export const levelText = (c: SandboxClass) => (c.level === "NonRoot" && c.runAsUser
   ? `Runs as ${runsAs(c)}, with no capabilities and no privilege escalation.`
@@ -68,7 +68,7 @@ export type ClassesByNs = { byNs: Record<string, SandboxClass[]>; warnings: stri
 
 /**
  * The classes the user may use in each namespace. Which classes one may use
- * is answered per namespace (the use grant, D113), so "All teams" asks each.
+ * is answered per namespace (the use grant), so "All teams" asks each.
  * A namespace that could not be asked is a warning; all of them failing is
  * an error.
  */

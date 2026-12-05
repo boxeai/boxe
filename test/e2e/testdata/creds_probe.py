@@ -1,4 +1,4 @@
-"""P2.4 e2e: one HTTP/1.1 request from inside a Sandbox, printing one JSON
+"""e2e: one HTTP/1.1 request from inside a Sandbox, printing one JSON
 line with the status, boxe-deny-reason, every response header and the body,
 so the test can show nothing the Guest receives holds a secret. The Tunnel
 carries every TCP connection to the gateway, which dials by name, so the

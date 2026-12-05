@@ -161,7 +161,7 @@ func (s *K8sServer) fetch(ctx context.Context, req *credproviderv1.FetchSecretRe
 	return v, sec.ResourceVersion, nil
 }
 
-// FetchAWSCredentials serves static AWS keys (D93): a k8s.boxe.dev URI
+// FetchAWSCredentials serves static AWS keys: a k8s.boxe.dev URI
 // <namespace>/<secret> naming a Secret with the fixed keys AWS_ACCESS_KEY_ID
 // and AWS_SECRET_ACCESS_KEY, under the same caller check and namespace policy as
 // FetchSecret. Read afresh on every call, never cached.
@@ -192,7 +192,7 @@ func (s *K8sServer) static(ctx context.Context, req *credproviderv1.FetchAWSCred
 	if r != nil {
 		return AWSCredentials{}, "", r
 	}
-	// Both keys, each value (D37 for the access key ID).
+	// Both keys, each value.
 	var c AWSCredentials
 	for _, k := range []string{StaticAccessKeyIDKey, StaticSecretAccessKeyKey} {
 		v, ok := sec.Data[k]

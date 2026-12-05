@@ -1,9 +1,9 @@
-// Package sandboxcli implements boxectl sandbox (P5.5, P8.1): creating, inspecting, entering and deleting Sandboxes on the user's
+// Package sandboxcli implements boxectl sandbox: creating, inspecting, entering and deleting Sandboxes on the user's
 // own kubeconfig.
 //
 // create writes a boxe Sandbox (sandboxes.boxe.samueltorres.github.io), as
 // the user, naming a SandboxClass and, inside its bounds, an image, env,
-// command and size (P8.4, D115), and waits until boxe-controller reports
+// command and size, and waits until boxe-controller reports
 // it wired: its claim bound to a pod with an identity, and a Sandbox
 // Certificate recorded by boxe-node (internal/certrecord). get, list and
 // create print the same summary: the SPIFFE ID, the Egress and Ingress
@@ -206,7 +206,7 @@ func (f *flags) withOutput() *flags {
 	f.output, f.ingressDomain = &o, &d
 	f.fs.StringVar(f.output, "o", "text", "output `format`: text or json.")
 	f.fs.StringVar(f.output, "output", "text", "output `format`, as -o.")
-	// P5.6: the ingress domain is published (boxe-system/boxe-install);
+	// The ingress domain is published (boxe-system/boxe-install);
 	// the flag only overrides it.
 	f.fs.StringVar(f.ingressDomain, "ingress-domain", "", "ingress `domain` the hostnames are under, overriding the install's published one (boxe-system/boxe-install).")
 	return f

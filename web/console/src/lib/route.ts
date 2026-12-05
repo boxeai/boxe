@@ -30,7 +30,7 @@ export function parseHash(hash: string): Route {
     case "sandbox": return pair ? { page: "sandbox", ...pair } : { page: "sandboxes" };
     case "new": return { page: "new" };
     case "classes": return { page: "classes", sel: a };
-    // DECISION(P8.4): old template links land on the classes that replaced them.
+    // DECISION: old template links land on the classes that replaced them.
     case "templates": case "template": return { page: "classes" };
     case "policies": return { page: "policies", sel: pair };
     case "policy": return a === "new" ? { page: "policy-edit" } : pair ? { page: "policy-edit", ...pair } : { page: "policies" };

@@ -1,4 +1,4 @@
-# Sandbox pod admission (P5.10, docs/dev/contracts/sandbox-pod-admission.md).
+# Sandbox pod admission (docs/dev/contracts/sandbox-pod-admission.md).
 # Every pod that is, or claims to be, a Sandbox's pod must be a Kata VM with
 # no Kubernetes credentials that the kubelet never connects into. The threat
 # table (docs/security.md rows 1, 3 and 11) rests on these fields; before
@@ -42,10 +42,9 @@
 #   unconfined from the node's namespace; a hostPath is a share of the node's
 #   files into the Guest.
 #
-# Not policed: pods in kube-system and boxe-system (Q212, decided by the user
-# on 2026-11-30), by namespace name (the API server sets
-# kubernetes.io/metadata.name and nobody can change it). The API server
-# resolves the parameter before it evaluates matchConditions, so with
+# Not policed: pods in kube-system and boxe-system, by namespace name (the
+# API server sets kubernetes.io/metadata.name and nobody can change it). The
+# API server resolves the parameter before it evaluates matchConditions, so with
 # boxe-install missing a matchCondition could not spare them; the
 # namespaceSelector is matched first. Without it, a missing boxe-install
 # refuses every pod in the cluster, the cluster's own and boxe's components

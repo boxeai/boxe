@@ -11,7 +11,7 @@ import (
 	"github.com/samueltorres/boxe/internal/sigv4"
 )
 
-// AWSCredentialTimeout bounds one FetchAWSCredentials call (P3.4, D53): the
+// AWSCredentialTimeout bounds one FetchAWSCredentials call: the
 // most CheckCredentialTimeout allows (4.5 s), so it is strictly above the aws
 // provider's own bound on a fetch (credprovider.AWSFetchBound, 4 s) and the
 // Guest gets the provider's refusal, not the gateway's timeout.
@@ -31,7 +31,7 @@ func CheckAWSCredentialTimeout(d time.Duration) error {
 
 // AWSRequest is what the gateway asks the aws provider for: the rule's
 // reference and the Sandbox, every Sandbox field taken from the verified
-// Sandbox Certificate of the tunnel the request came in on (D35), never
+// Sandbox Certificate of the tunnel the request came in on, never
 // from anything the Guest sent.
 type AWSRequest struct {
 	// URI is the allowing rule's resignAwsSigV4 credentialUri.
@@ -81,7 +81,7 @@ func (p *ProviderCredentials) FetchAWS(ctx context.Context, r AWSRequest) (AWSCr
 }
 
 // AWSCacheMargin is how long before expire_time the gateway stops serving
-// cached role credentials (D38: the provider refreshes at the same margin).
+// cached role credentials (the provider refreshes at the same margin).
 const AWSCacheMargin = 5 * time.Minute
 
 // defaultAWSCacheEntries caps the gateway's cache; beyond it new
@@ -93,9 +93,9 @@ const defaultAWSCacheEntries = 10000
 // (the credential provider contract): a re-created Sandbox (same SPIFFE ID,
 // new UID) never meets its predecessor's entry. It holds successes only; an
 // entry lapses at expire_time minus AWSCacheMargin and is dropped by a
-// provider refusal for its key (D38). Static keys (no expire_time) are never
+// provider refusal for its key. Static keys (no expire_time) are never
 // cached, so a rotated or deleted Secret, or a revoked grant, takes
-// effect on the next request, as for replaceHeaders (D12, D57).
+// effect on the next request, as for replaceHeaders.
 type AWSCache struct {
 	// Max caps the entries (default 10000).
 	Max int

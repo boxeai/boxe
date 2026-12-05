@@ -113,9 +113,9 @@ func envoyBootstrap(t *testing.T, manifest string) map[string]any {
 	return nil
 }
 
-// TestInstallIngressSettings (D65): the ingress domain and audience are one
+// TestInstallIngressSettings: the ingress domain and audience are one
 // install setting, so every component that reads them is given the same
-// values. Since P5.6 that is the published ConfigMap boxe-install, through
+// values: the published ConfigMap boxe-install, through
 // the same environment variables (internal/installsettings holds every
 // manifest to it; TestInstallSettingsSourced).
 func TestInstallIngressSettings(t *testing.T) {
@@ -145,7 +145,7 @@ func TestInstallIngressSettings(t *testing.T) {
 // TestEgressIngressCluster: requests to ingress hostnames go to boxe-ingress
 // by its Service name, verified by the ingress serving CA only, and
 // boxe-egress presents no client certificate to anything it re-originates
-// to (D61).
+// to.
 func TestEgressIngressCluster(t *testing.T) {
 	cfg := envoyBootstrap(t, "boxe-egress.yaml")
 	found := false
@@ -303,7 +303,7 @@ func matchesMetadata(r *routev3.Route, key string) bool {
 }
 
 // TestIngressGatewayUpgrades: boxe-ingress lets WebSocket upgrades through
-// to the delivery leg (P4.6).
+// to the delivery leg.
 func TestIngressGatewayUpgrades(t *testing.T) {
 	cfg := envoyBootstrap(t, "boxe-ingress.yaml")
 	for _, l := range at(cfg, "static_resources", "listeners").([]any) {
@@ -318,7 +318,7 @@ func TestIngressGatewayUpgrades(t *testing.T) {
 			t.Errorf("boxe-ingress route upgrades %v", at(hcm, "route_config"))
 		}
 		if at(hcm, "stream_idle_timeout") != "3600s" {
-			t.Errorf("stream_idle_timeout %v (D27)", at(hcm, "stream_idle_timeout"))
+			t.Errorf("stream_idle_timeout %v", at(hcm, "stream_idle_timeout"))
 		}
 		return
 	}

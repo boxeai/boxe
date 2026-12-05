@@ -1,4 +1,4 @@
-"""P0.4 spike: run inside a Sandbox (Kata Guest). Every outbound attempt must end
+"""Enforcement spike: run inside a Sandbox (Kata Guest). Every outbound attempt must end
 at the node's spike listener (TCP; in the e2e suite, boxe-node's Tunnel carrying
 it to the test egress gateway, which answers the same line after checking the
 Sandbox Certificate), be answered by the node's relay (DNS:

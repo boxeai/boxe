@@ -20,7 +20,7 @@ const WatchFailWindow = 60 * time.Second
 // WatchFailWindow passes without another failure.
 type WatchHealth struct {
 	Synced func() bool
-	// Stale, if set, is boxe-node's freshness (D98): while it returns an
+	// Stale, if set, is boxe-node's freshness: while it returns an
 	// error, every new delivery is refused.
 	Stale func() error
 	Now   func() time.Time

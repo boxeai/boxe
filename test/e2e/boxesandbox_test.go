@@ -1,10 +1,10 @@
 //go:build e2e
 
-// P8.1 end-to-end: the boxe Sandbox's admission and reconciler on kind
-// (D100, D105, D106, D108). Users are impersonated by kubectl
+// End-to-end: the boxe Sandbox's admission and reconciler on kind.
+// Users are impersonated by kubectl
 // --as; the Sandbox that reaches its Guest, with a real user's own
 // credentials and the audit log, is TestSandboxCLI's. It shows every
-// negative case of P8.1's "Done when":
+// negative case of the boxe Sandbox's admission and reconciler:
 //
 //   - a boxe Sandbox is stamped with its requester; one naming another
 //     creator is refused, and its stamp cannot be changed or removed,
@@ -13,12 +13,12 @@
 //   - a user without boxe Sandbox create gets nothing;
 //   - a name of more than 63 characters is refused, and the spec has no
 //     field for labels, annotations, a policy, a template or security,
-//     and its ports are TCP port numbers (Q216);
+//     and its ports are TCP port numbers;
 //   - the claim names the rendered empty pool boxe-<uid>, and the template
-//     and pool are the Sandbox's (P8.4);
+//     and pool are the Sandbox's;
 //   - an ordinary user's claim naming another creator is refused, even with
 //     a forged ownerReference to a boxe Sandbox, and so is her own claim
-//     with that ownerReference (D108);
+//     with that ownerReference;
 //   - boxe-controller is refused when the claim lacks that ownerReference,
 //     the names differ, a stamp is missing or the stamps differ, and any
 //     other service account using its branch is refused;
@@ -166,7 +166,7 @@ func TestBoxeSandbox(t *testing.T) {
 			t.Fatalf("claim %q, want %q", got, want)
 		}
 		bxClaimed(t, "bx-a", "Claimed")
-		// P8.4: the claim names the rendered, empty pool boxe-<uid>; the
+		// The claim names the rendered, empty pool boxe-<uid>; the
 		// template and pool are the Sandbox's, made by boxe-controller.
 		if got := bxGet(t, bxClaim, "bx-a", "{.spec.warmPoolRef.name}"); got != "boxe-"+uid {
 			t.Errorf("claim pool %q, want boxe-%s", got, uid)
@@ -230,7 +230,7 @@ func TestBoxeSandbox(t *testing.T) {
 				t.Fatalf("spec field %s: %v %s", field, err, out)
 			}
 		}
-		// Q216: ports are the Sandbox's own, TCP port numbers only: no
+		// Ports are the Sandbox's own, TCP port numbers only: no
 		// hostPort or anything else a container port could carry.
 		y := strings.Replace(bxBox("bx-spec", "-"), "spec: {className: bx-e2e}", "spec: {className: bx-e2e, ports: [{containerPort: 22, hostPort: 22}]}", 1)
 		if out, err := bxAs(bxAlice, y, "create", "--dry-run=server", "--validate=strict", "-f", "-"); err == nil || !strings.Contains(out, "spec.ports[0]") {

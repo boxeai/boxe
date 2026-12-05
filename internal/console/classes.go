@@ -14,13 +14,13 @@ import (
 )
 
 // listClasses is GET /api/classes?namespace=: the SandboxClasses the user
-// may use in the namespace (D113), as boxectl sandbox classes lists them,
-// with the user's own credentials. Classes are admin-only (D112): the
+// may use in the namespace, as boxectl sandbox classes lists them,
+// with the user's own credentials. Classes are admin-only: the
 // console has no endpoint that writes one.
 func (a *API) listClasses(w http.ResponseWriter, r *http.Request) {
 	ns := a.namespaceParam(r)
 	if ns == "" {
-		// DECISION(P8.4): which classes one may use is a per-namespace
+		// DECISION: which classes one may use is a per-namespace
 		// answer (the use grant is checked in the namespace), so the
 		// endpoint needs one; the page asks per Team.
 		writeError(w, http.StatusUnprocessableEntity, "Invalid", "choose a team: which SandboxClasses you may use depends on the namespace", "namespace")
@@ -34,10 +34,8 @@ func (a *API) listClasses(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// classReasons are the D122 reasons a refused create names, in the order
-// the precheck can return them.
 // precheckRefusal turns sandboxcli's precheck refusal (an APIError that
-// wraps no API server error) into a 422 with its D122 reason and the
+// wraps no API server error) into a 422 with its reason and the
 // field it is about, so the page can show it beside that field.
 //
 // The reason and field are sandboxcli's own (APIError.Reason, Field).
@@ -51,7 +49,7 @@ func precheckRefusal(err error) (reason, field string, ok bool) {
 
 // ownedByBoxeSandbox is whether a boxe Sandbox controls the object: the
 // template and the empty warm pool boxe-controller renders per class-made
-// Sandbox (D120).
+// Sandbox.
 func ownedByBoxeSandbox(u *unstructured.Unstructured) bool {
 	return sandboxcli.OwnedByBoxe(u.GetOwnerReferences())
 }
@@ -85,7 +83,7 @@ type sandboxPorts struct {
 
 // boxeSandboxPorts is, for each boxe Sandbox in ns, the labels its pod
 // carries (its class's, read with the user's credentials) and the ports it
-// declares, which are its own (Q216). A Sandbox whose class cannot be read
+// declares, which are its own. A Sandbox whose class cannot be read
 // is left out.
 func (a *API) boxeSandboxPorts(r *http.Request, ns string) []sandboxPorts {
 	l, err := a.Clients.Dynamic.Resource(sandboxcli.ClassGVR).List(r.Context(), metav1.ListOptions{})

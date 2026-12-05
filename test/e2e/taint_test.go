@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P1.6b end-to-end: the startup taint boxe.dev/not-enforcing (Q38) on
+// End-to-end: the startup taint boxe.dev/not-enforcing on
 // boxe-worker2.
 //
 // kind cannot add a node to a running cluster, so a "fresh node" is
@@ -14,7 +14,7 @@
 //
 // A failed first install leaving the taint is shown by unit tests
 // (internal/nodeagent TestFailedFirstInstallKeepsTheTaint): forcing a
-// failure on the cluster would cut a node off its API server (P0.4 trap 3).
+// failure on the cluster would cut a node off its API server.
 //
 // Runs in namespace boxe-e2e-taint; BOXE_E2E_KEEP=1 keeps it.
 package e2e

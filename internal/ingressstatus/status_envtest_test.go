@@ -28,12 +28,12 @@ import (
 	"github.com/samueltorres/boxe/internal/ingresspolicy"
 )
 
-// TestIngressStatusEnvtest (P5.6) runs boxe-controller's IngressPolicy
+// TestIngressStatusEnvtest runs boxe-controller's IngressPolicy
 // status against a real kube-apiserver: Accepted True and False with the
 // gateway's error and observedGeneration; then, with the CRD stripped of the
 // widening field spec.sandboxSelector.matchLabels and restored, no status
-// write in the window and the stored spec unchanged after it (D81 applied to
-// IngressPolicy); the guard alone answers 422 under the stripped CRD; and a
+// write in the window and the stored spec unchanged after it;
+// the guard alone answers 422 under the stripped CRD; and a
 // merge patch of status in the same window does prune (the premise).
 func TestIngressStatusEnvtest(t *testing.T) {
 	if testing.Short() {
@@ -202,7 +202,7 @@ spec:
 		versions, _, _ := unstructured.NestedSlice(u.Object, "spec", "versions")
 		v0 := versions[0].(map[string]any)
 		unstructured.RemoveNestedField(v0, "schema", "openAPIV3Schema", "properties", "spec", "properties", "sandboxSelector", "properties", "matchLabels")
-		// A CRD from before D82 has no preserve markers: it prunes.
+		// An older CRD has no preserve markers: it prunes.
 		unpreserve(v0)
 		versions[0] = v0
 		_ = unstructured.SetNestedSlice(u.Object, versions, "spec", "versions")
@@ -278,7 +278,7 @@ spec:
 
 	// The guard alone, the state check bypassed: the test op fails with 422
 	// and nothing is stored; a merge patch of status in the same window
-	// stores the policy pruned (the premise of D81, for IngressPolicy).
+	// stores the policy pruned (the premise of the status-write guard).
 	t.Run("guard under the stripped CRD", func(t *testing.T) {
 		strip()
 		err := patch(ctx, ingresspolicy.PolicyRef{Namespace: "team", Name: "guarded"}, guarded(original["guarded"]))
@@ -294,13 +294,13 @@ spec:
 		restore()
 		specUnchanged("guarded")
 		if hasMatchLabels("merged") {
-			t.Error("matchLabels survived a status write under the stripped CRD: the premise of D81 changed")
+			t.Error("matchLabels survived a status write under the stripped CRD: the premise of the status-write guard changed")
 		}
 	})
 }
 
 // unpreserve removes every x-kubernetes-preserve-unknown-fields marker in a
-// CRD (or part of one): the CRD as it was before D82, which prunes.
+// CRD (or part of one): an older CRD, which prunes.
 func unpreserve(v any) {
 	switch n := v.(type) {
 	case map[string]any:

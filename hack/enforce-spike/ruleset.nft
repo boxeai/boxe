@@ -1,4 +1,4 @@
-# P0.4 spike: confinement on the host end of each Sandbox's pod interface.
+# Enforcement spike: confinement on the host end of each Sandbox's pod interface.
 # Loaded into the node's root network namespace. Interfaces are registered by
 # hack/enforce-spike/enforce.sh.
 table inet boxe {

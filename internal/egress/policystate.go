@@ -16,24 +16,24 @@ import (
 )
 
 // PolicyState is what boxe-controller reads from the same watch caches the
-// gateway decides from, to write each EgressPolicy's Accepted condition
-// (P2.5). It is read under the CRD skew guard's checks except the revision
+// gateway decides from, to write each EgressPolicy's Accepted condition.
+// It is read under the CRD skew guard's checks except the revision
 // itself, which is reported in SchemaErr instead: the controller has to see
 // the policies to say the gateway is deciding none of them.
 type PolicyState struct {
 	// SchemaErr is non-nil while the EgressPolicy CRD's schema revision is
 	// missing, unreadable or older than v1alpha1.SchemaRevision: boxe-egress
-	// then decides no policy (D25).
+	// then decides no policy.
 	SchemaErr error
-	// SentinelErr is non-nil while the schema sentinel is missing or pruned
-	// (D80): boxe-egress then decides no policy. Policies are then those of
+	// SentinelErr is non-nil while the schema sentinel is missing or pruned:
+	// boxe-egress then decides no policy. Policies are then those of
 	// the LIST the gate refused, when it refused one, for the report only.
 	SentinelErr error
 	// Policies are every EgressPolicy but the schema sentinel, decoded as
 	// the gateway decodes them.
 	Policies []*v1alpha1.EgressPolicy
 	// Specs holds each policy's spec exactly as served, for the guard of
-	// boxe-controller's status writes (D81).
+	// boxe-controller's status writes.
 	Specs map[policy.PolicyRef]json.RawMessage
 	// Invalid holds, per policy, the fields this build does not know.
 	Invalid map[policy.PolicyRef][]string

@@ -204,7 +204,7 @@ func TestCredentialNotApplied(t *testing.T) {
 		{name: "passthrough host", attrs: requestAttrs(ChainMITM, "pinned.example.com", "443"), hdrs: hdrs("GET", "pinned.example.com", "/"), reason: "not_covered"},
 		{name: "route denied", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("GET", "api.example.com", "/v1/admin"),
 			setup: withAPIRoutes(messagesRoute), reason: "route_not_matched"},
-		// D59: a credential rule without routes allows any method but
+		// A credential rule without routes allows any method but
 		// TRACE (and CONNECT, refused earlier as request_malformed).
 		{name: "TRACE on a credential rule without routes", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("TRACE", "api.example.com", "/"),
 			reason: "route_not_matched"},
@@ -260,7 +260,7 @@ func TestCredentialNotApplied(t *testing.T) {
 	}
 }
 
-// D43: an Audit policy's would-deny request (a route miss) is forwarded,
+// An Audit policy's would-deny request (a route miss) is forwarded,
 // but no credential is fetched or injected; a request its route matches is
 // injected as in Enforce.
 func TestCredentialAuditWouldDeny(t *testing.T) {
@@ -541,7 +541,7 @@ func TestUnregisteredProviderEvent(t *testing.T) {
 	}
 }
 
-// TestReplaceHeadersSeveral (D92): two headers on one rule, each replaced
+// TestReplaceHeadersSeveral: two headers on one rule, each replaced
 // with its own credential in one request, only those the request carries,
 // and the first refusal stops the rest.
 func TestReplaceHeadersSeveral(t *testing.T) {

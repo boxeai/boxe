@@ -1,4 +1,4 @@
-// Command podcert-spike is the throwaway P0.5 PodCertificate signer. It issues
+// Command podcert-spike is the throwaway PodCertificate signer. It issues
 // certificates for signer boxe.dev/pod-identity with the SPIFFE ID
 // spiffe://<trust-domain>/ns/<ns>/sa/<sa> from an in-memory CA, and publishes the
 // CA as a ClusterTrustBundle. Refresh is scheduled shortly after issue so that

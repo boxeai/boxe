@@ -1,21 +1,21 @@
-// Command boxe-controller writes the status of every EgressPolicy (P2.5): an
+// Command boxe-controller writes the status of every EgressPolicy: an
 // Accepted condition, True when the policy is in force for every Sandbox it
 // selects, False with the reason (Conflict, Invalid) and a message saying
 // what is wrong when it is not. It also writes every IngressPolicy's
-// Accepted condition (P5.6): True, or False with reason Invalid and the
+// Accepted condition: True, or False with reason Invalid and the
 // Ingress Gateway's own validation error (internal/ingressstatus).
 //
 // It reads the same watch caches boxe-extproc decides from (Pods and
 // Sandboxes, metadata only; EgressPolicies; the EgressPolicy CRD, by name)
 // and compiles each live Sandbox's policies with internal/policy, so the
 // condition says what the gateway does. It is reporting only: the gateway
-// never reads the status, and denies by itself. It reads no Secret (D11)
+// never reads the status, and denies by itself. It reads no Secret
 // and needs no component certificate: it talks only to the API server.
 //
-// It is also the boxe Sandbox reconciler (P8.1, internal/sandboxreconcile):
+// It is also the boxe Sandbox reconciler (internal/sandboxreconcile):
 // each boxe Sandbox becomes a same-named SandboxClaim, created as
 // boxe-controller with the Sandbox's creator stamp copied onto it and a
-// controller ownerReference to the Sandbox (D105, no impersonation), and the
+// controller ownerReference to the Sandbox (no impersonation), and the
 // Sandbox's status reports what its claim, pod, policies and certificate
 // record say. It never adopts a claim it did not create.
 //
@@ -156,7 +156,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 			return err
 		},
 	}
-	// IngressPolicy status (P5.6), from its own gated watch.
+	// IngressPolicy status, from its own gated watch.
 	ipoke := make(chan struct{}, 1)
 	iwatcher, err := ingressstatus.NewWatcher(cfg, log, func() {
 		select {
@@ -181,7 +181,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	go ic.Run(ctx, ipoke, 500*time.Millisecond, *resync)
 
-	// boxe Sandboxes (P8.1).
+	// boxe Sandboxes.
 	kube, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return err

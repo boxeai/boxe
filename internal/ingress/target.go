@@ -20,7 +20,7 @@ type Target struct {
 
 // ResolveTarget finds the live Sandbox a hostname names, from the watch
 // caches, and refuses a target without an identity before any policy is
-// read (D8): a hostname of the claimed form resolves only to a pod in state
+// read: a hostname of the claimed form resolves only to a pod in state
 // Claimed whose claim has that name, one of the direct form only to a pod in
 // state Direct with that name. Unclaimed and Ambiguous pods (a warm-pool
 // Sandbox, an adoption half-way) are sandbox_not_claimed and

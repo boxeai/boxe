@@ -65,7 +65,7 @@ type Gateway struct {
 	SandboxRoots func() *x509.CertPool
 	// Certificate is the gateway's own (component) certificate.
 	Certificate func() *tls.Certificate
-	// MaxConcurrentStreams per connection (default 100, as Envoy in P0.6).
+	// MaxConcurrentStreams per connection (default 100, as Envoy's).
 	MaxConcurrentStreams uint32
 	// Refuse, if set, can refuse a CONNECT that passed the checks.
 	Refuse func(Record) (status int, reason string)

@@ -212,8 +212,6 @@ func (e *env) setOwnerMode(t *testing.T, mode string) {
 	e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=180s")
 }
 
-// Disruptive, runs alone: tampers with the node's rules, taints a node and
-// changes the boxe-node DaemonSet.
 func TestNodeTamper(t *testing.T) {
 	e := &env{t: t, env: dockerEnv(t)}
 	e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=60s")

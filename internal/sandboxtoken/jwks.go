@@ -42,7 +42,7 @@ const (
 // host and optional port, with nothing after it: no path, query, fragment,
 // user information or trailing slash.
 //
-// DECISION(P3.1): no path in the issuer URL, as in Substrate. AWS accepts
+// DECISION: no path in the issuer URL, as in Substrate. AWS accepts
 // issuers with a path, but a host per install is enough for the S3 and
 // CloudFront publication the architecture describes, and fixed paths under a
 // bare host leave no room for a relative-path mistake. Options: bare host

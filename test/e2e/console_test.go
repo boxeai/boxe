@@ -1,24 +1,24 @@
 //go:build e2e
 
-// P7.1 end-to-end: boxectl console on kind, driven through its API only,
+// End-to-end: boxectl console on kind, driven through its API only,
 // as the page drives it. Objects in test/e2e/console/objects.yaml;
 // namespace boxe-e2e-console, deleted afterwards (BOXE_E2E_KEEP=1 keeps
 // it); the SandboxClass con-e2e is cluster-scoped and deleted by the test.
 // It runs as the kubeconfig's admin user, who may read the boxe
 // components' logs, so activity is available; a Role and RoleBinding grant
-// that user the use of the class in the namespace (D113), as a Team's
+// that user the use of the class in the namespace, as a Team's
 // would. Listing classes needs get and list on sandboxclasses, which the
 // shipped ClusterRole boxe-sandboxclass-reader gives every authenticated
 // user (deploy/charts/boxe/templates/boxe-sandbox-class.yaml).
 //
-// It shows the P7.1 "Done when" line that needs a cluster:
+// It shows the parts of the console that need a cluster:
 //
-//   - the console lists the SandboxClass the user may use in the namespace
-//     (P8.4);
+//   - the console lists the SandboxClass the user may use in the
+//     namespace;
 //
 //   - a Sandbox created through the console from that class is a boxe
-//     Sandbox (P8.1, as boxectl sandbox create writes) naming the class
-//     and declaring its own port 8080 (Q216), and becomes bound with its
+//     Sandbox (as boxectl sandbox create writes) naming the class
+//     and declaring its own port 8080, and becomes bound with its
 //     certificate issued; the pod declares that port, and the Ingress
 //     check counts it as declared, and not 9090;
 //

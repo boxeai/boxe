@@ -135,7 +135,7 @@ func TestFixedRules(t *testing.T) {
 	}
 }
 
-// One pod shape per level (D123).
+// One pod shape per level.
 func TestSecurityLevels(t *testing.T) {
 	p := render(t, agentClass(), box(v1alpha1.SandboxSpec{}))
 	sc, psc := p.Spec.Containers[0].SecurityContext, p.Spec.SecurityContext
@@ -155,7 +155,7 @@ func TestSecurityLevels(t *testing.T) {
 	}
 
 	c = agentClass()
-	// Q215: the class's own UID and GID, still without capabilities; one
+	// The class's own UID and GID, still without capabilities; one
 	// set alone leaves the other at 1000.
 	c = agentClass()
 	c.Spec.Security = &v1alpha1.ClassSecurity{RunAsUser: ptr(int64(4242)), RunAsGroup: ptr(int64(5151))}
@@ -204,7 +204,7 @@ func TestSecurityLevels(t *testing.T) {
 	}
 }
 
-// What a Sandbox may choose, inside its class (D115).
+// What a Sandbox may choose, inside its class.
 func TestSandboxChoices(t *testing.T) {
 	sb := box(v1alpha1.SandboxSpec{Image: "ghcr.io/acme/opencode:1.4", Command: []v1alpha1.CommandArg{"sh", "-c"},
 		Args: []v1alpha1.CommandArg{"echo $(HOME) $$"}, Env: []v1alpha1.EnvVar{{Name: "MODEL", Value: "$(SECRET)"}},
@@ -222,7 +222,8 @@ func TestSandboxChoices(t *testing.T) {
 	if len(m.Ports) != 0 {
 		t.Errorf("no ports asked for, declared %v", m.Ports)
 	}
-	// Q216: the Sandbox's own ports, as containerPorts (D26 reads them).
+	// The Sandbox's own ports, as containerPorts, which the gateway and
+	// boxe-node read as the declared ports.
 	m = render(t, agentClass(), box(v1alpha1.SandboxSpec{Ports: []v1alpha1.Port{8080, 22}})).Spec.Containers[0]
 	if len(m.Ports) != 2 || m.Ports[0].ContainerPort != 8080 || m.Ports[1].ContainerPort != 22 ||
 		m.Ports[0].Protocol != corev1.ProtocolTCP || m.Ports[1].Protocol != corev1.ProtocolTCP {
@@ -267,7 +268,7 @@ func TestImageAllowed(t *testing.T) {
 }
 
 // A Sandbox outside its class, or a class that is not valid, gets no pod
-// and the reason (D122).
+// and the reason.
 func TestRefusals(t *testing.T) {
 	locked := agentClass()
 	locked.Spec.Image.Allowed = nil

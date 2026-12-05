@@ -1,4 +1,4 @@
-"""P5.1 threat matrix Guest probes (test/e2e/threat_test.go). The TCP, UDP,
+"""Threat matrix Guest probes (test/e2e/threat_test.go). The TCP, UDP,
 ping and listener probes are test/e2e/gate4/probe.py's.
 
   http HOST PORT METHOD TARGET [NAME:VALUE...]

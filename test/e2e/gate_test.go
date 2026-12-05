@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P1.G, the phase 1 gate: every "Done when" line of P1.G on the real path (Kata Guest, boxe-node's
+// The phase 1 gate: every line of it on the real path (Kata Guest, boxe-node's
 // nftables, Tunnel and DNS relay, the real boxe-egress, internet hosts), in
 // one run:
 //
@@ -10,7 +10,7 @@
 //  2. two Sandboxes on one node with disjoint policies each get only their
 //     own hosts;
 //  3. a policy edit takes effect without restarting anything;
-//  4. P0.4's confinement checks with boxe-node pointed at the real gateway:
+//  4. the node confinement checks with boxe-node pointed at the real gateway:
 //     every TCP probe gets the gateway's answer (and its decision event),
 //     never its target's (an in-cluster origin that logs every request, the
 //     kubelet, the API server, the internet); DNS for uncovered names is
@@ -77,7 +77,7 @@ const (
 	gateBogus     = "203.0.113.10"
 	gateMITMOrg   = "organizationName=boxe,"
 	// gatePolicyWindow bounds a policy edit reaching the relay and the
-	// gateway (P1.8's cache window, P1.9's LDS push), through exec round
+	// gateway (the relay's cache window, the gateway's LDS push), through exec round
 	// trips.
 	gatePolicyWindow = 45 * time.Second
 )
@@ -549,7 +549,7 @@ func TestGate(t *testing.T) {
 	}
 }
 
-// gateConfinement is gate line 4: P0.4's checks, from gate-a.
+// gateConfinement is gate line 4: the node confinement checks, from gate-a.
 func gateConfinement(t *testing.T, e *env, a gateGuest, since time.Time) {
 	e = &env{t: t, env: e.env}
 	gnode := a.node
@@ -770,7 +770,7 @@ func TestGateListenerGone(t *testing.T) {
 		out, _ := a.sh(nil, "python3 "+gateDir+"/gate_probe.py get example.com /")
 		return strings.Contains(out, `"status": 200`), out
 	})
-	// P0.4's "listener process killed": boxe-node's pod on the node is
+	// "Listener process killed": boxe-node's pod on the node is
 	// deleted. While it is gone or starting, a Guest connection is refused
 	// or reset, or (once the new Tunnel has the certificate) gets the
 	// gateway's 403; it never reaches the origin.
@@ -1491,7 +1491,7 @@ func gateScanInGuest(t *testing.T, g gateGuest, scanner []byte, needles []gatesc
 	g.copy(t, scanner, gateGuestScan)
 	g.must(t, nil, "chmod +x "+gateGuestScan)
 	label := g.claim + " Guest (in-VM, root)"
-	// kubectl exec -i hangs on large output (P1.10): the needles go in by
+	// kubectl exec -i hangs on large output: the needles go in by
 	// one exec, the scan runs detached, the report comes back by another
 	// exec.
 	return label, gateRunScan(t, label, needles, func(in []byte) (string, error) {

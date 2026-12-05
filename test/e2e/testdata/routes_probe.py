@@ -1,4 +1,4 @@
-"""P2.2 e2e: one HTTP/1.1 request from inside a Sandbox, printing one JSON
+"""e2e: one HTTP/1.1 request from inside a Sandbox, printing one JSON
 line. The request-target is sent byte for byte as given (so non-canonical
 paths reach the gateway unchanged), to a TEST-NET address: the Tunnel carries
 every TCP connection to the gateway, which dials by name.
@@ -8,7 +8,7 @@ Usage:
   python3 routes_probe.py tls  HOST METHOD TARGET      TLS (MITM CA), port 443
   python3 routes_probe.py prober HOST TARGET LOG STOP  cleartext GETs in a
       loop, one JSON line each appended to LOG (status 0 when the request
-      failed), until the file STOP exists (D80's invariant prober)
+      failed), until the file STOP exists (the invariant prober)
 
 TARGET may hold \\xNN escapes for raw bytes.
 """

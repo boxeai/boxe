@@ -118,7 +118,7 @@ func (h *harness) handle(r req) *extprocv3.ProcessingResponse {
 	return h.s.Handle(r.attrs, r.hdrs)
 }
 
-// refused asserts an immediate refusal with reason's wire form (D66) and
+// refused asserts an immediate refusal with reason's wire form and
 // exactly one deny event carrying the precise reason.
 func (h *harness) refused(r req, reason Reason) map[string]any {
 	h.t.Helper()
@@ -322,7 +322,7 @@ func TestTargetsWithoutIdentityAndUnknownTargets(t *testing.T) {
 	svc := func(host string) req { return h.asService(h.request(host), runnerID) }
 	h.refused(svc("8080-nobody.research.sandboxes.internal"), ReasonSandboxNotFound)
 	h.refused(svc("8080-alice-1.other.sandboxes.internal"), ReasonSandboxNotFound)
-	// A warm-pool Sandbox has no identity: refused before the engine (D8).
+	// A warm-pool Sandbox has no identity: refused before the engine.
 	h.refused(svc("8080-pool-abcde.direct.research.sandboxes.internal"), ReasonSandboxNotClaimed)
 	// The direct form reaches only Direct Sandboxes, the claimed form only claims.
 	h.allowed(svc("8080-direct-1.direct.research.sandboxes.internal"))
@@ -372,7 +372,7 @@ func (e fakeErr) Error() string { return string(e) }
 
 const errFake = fakeErr("not synced")
 
-// errUntrusted is the guard's error for a pruned sentinel (P5.7).
+// errUntrusted is the guard's error for a pruned sentinel.
 var errUntrusted = fmt.Errorf("IngressPolicy (CRD generation 1) watch failing: %w", policyschema.ErrIngressSentinel)
 
 func TestDeliveryLogEmitsAllowWithDeliveryID(t *testing.T) {
@@ -451,7 +451,7 @@ func (p *countingPolicies) Policies(ns string) ([]*v1alpha1.IngressPolicy, error
 	return p.inner.Policies(ns)
 }
 
-// D66: host_unknown depends on the hostname's syntax alone. ParseHost is a
+// host_unknown depends on the hostname's syntax alone. ParseHost is a
 // pure function of the name and the domain; a refused hostname reads no
 // cache, and the same name refuses the same with every cache down or empty.
 func TestHostUnknownReadsNoClusterState(t *testing.T) {
@@ -473,7 +473,7 @@ func TestHostUnknownReadsNoClusterState(t *testing.T) {
 	}
 }
 
-// D66: every refusal between authentication and admission is the same
+// Every refusal between authentication and admission is the same
 // response on the wire; the event keeps the precise reason.
 func TestPreAdmissionRefusalsIdentical(t *testing.T) {
 	h := newHarness(t)
@@ -496,7 +496,7 @@ func TestPreAdmissionRefusalsIdentical(t *testing.T) {
 		host   string
 		reason Reason
 		// untrusted serves the case from an IngressPolicy cache that is not
-		// shown decoded under the current schema (P5.7).
+		// shown decoded under the current schema.
 		untrusted bool
 	}{
 		{"8080-nobody.research.sandboxes.internal", ReasonSandboxNotFound, false},
@@ -535,7 +535,7 @@ func TestPreAdmissionRefusalsIdentical(t *testing.T) {
 	if len(notAllowed) != len(cases) {
 		t.Fatalf("%d not_allowed reasons, %d tested", len(notAllowed), len(cases))
 	}
-	// After admission, the reasons stay distinct (D62).
+	// After admission, the reasons stay distinct.
 	for _, r := range []Reason{ReasonPortNotExposed, ReasonSandboxUnreachable, ReasonPolicyUnknown, ReasonIdentityStateUnknown, ReasonHostUnknown} {
 		if WireReason(r) != string(r) {
 			t.Fatalf("%s sent as %s", r, WireReason(r))
@@ -543,7 +543,7 @@ func TestPreAdmissionRefusalsIdentical(t *testing.T) {
 	}
 }
 
-// D66: with the policy cache down, an existing and a missing target get the
+// With the policy cache down, an existing and a missing target get the
 // same 503.
 func TestPolicyUnknownIndependentOfTarget(t *testing.T) {
 	h := newHarness(t)

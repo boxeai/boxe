@@ -1,4 +1,4 @@
-# Non-Sandbox pods for the P0.4 checks: an outsider on another node (the
+# Non-Sandbox pods for the confinement checks: an outsider on another node (the
 # control plane: boxe-worker2 is used by other tests), an unregistered runc
 # pod on the sandbox node, and an exempt system pod on it.
 apiVersion: v1

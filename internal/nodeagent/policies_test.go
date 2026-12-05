@@ -126,7 +126,7 @@ func TestPolicyCache(t *testing.T) {
 	}
 }
 
-// OnChange (D97's comparison) is called for every change of the cache, on
+// OnChange (the narrowing comparison) is called for every change of the cache, on
 // sync and when a failing watch recovers, never with the lock held.
 func TestPolicyCacheOnChange(t *testing.T) {
 	c := &PolicyCache{List: func(string) ([]*unstructured.Unstructured, error) { return nil, nil }}
@@ -145,7 +145,7 @@ func TestPolicyCacheOnChange(t *testing.T) {
 	}
 }
 
-// D98: while boxe-node is stale no policy can be determined, so the relay
+// While boxe-node is stale no policy can be determined, so the relay
 // answers SERVFAIL for every name; the memo is not consulted.
 func TestPolicyCacheStale(t *testing.T) {
 	stale := errors.New("stale")
@@ -162,7 +162,7 @@ func TestPolicyCacheStale(t *testing.T) {
 
 // typoPolicy is a policy allowing api.example.com (passthrough on 443) to
 // Sandboxes of profile coding, served with matchLabels misspelled
-// matchLabel: the API server keeps the unknown field since D82, and a typed
+// matchLabel: the API server keeps the unknown field, and a typed
 // client would read an empty selector, selecting every Sandbox of the
 // namespace.
 func typoPolicy(t *testing.T) *unstructured.Unstructured {
@@ -177,7 +177,7 @@ func typoPolicy(t *testing.T) *unstructured.Unstructured {
 	return u
 }
 
-// Q218: boxe-node decodes as the Egress Gateway does. A policy with a field
+// boxe-node decodes as the Egress Gateway does. A policy with a field
 // this build does not know is Invalid: the relay answers none of its hosts,
 // for the Sandboxes it was meant for or any other (its selector, as
 // decoded, is empty), and it adds no allowing slot, only the deny the
@@ -219,7 +219,7 @@ func TestPolicyCacheUnknownFieldInvalid(t *testing.T) {
 	}
 }
 
-// Q218, D97: a policy turning Invalid (here, matchLabels misspelled in an
+// A policy turning Invalid (here, matchLabels misspelled in an
 // edit) narrows the policy of every Sandbox it allowed something to, so
 // their tunnels are reset.
 func TestNarrowingOnPolicyTurningInvalid(t *testing.T) {

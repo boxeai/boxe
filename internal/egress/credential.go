@@ -22,10 +22,10 @@ import (
 const InnerExtprocTimeout = 5 * time.Second
 
 // CredentialMargin is how much sooner than InnerExtprocTimeout a credential
-// fetch must give up, so the gateway, not Envoy, answers the Guest (D53).
+// fetch must give up, so the gateway, not Envoy, answers the Guest.
 const CredentialMargin = 500 * time.Millisecond
 
-// CredentialTimeout bounds one FetchSecret call (P2.4, decision D53).
+// CredentialTimeout bounds one FetchSecret call.
 // It sits inside the inner ext_proc's message timeout, and above the k8s
 // provider's own 3 s bound on its Secret read, so a slow API server is
 // reported by the provider as DEPENDENCY_TIMEOUT.
@@ -194,7 +194,7 @@ func SanitizeSecret(v []byte) ([]byte, error) {
 type CredentialMetrics struct {
 	Fetches *prometheus.CounterVec
 	// Latency is the duration of each provider call, by the status the
-	// gateway answers with: ok, 403 or 503 (D57: with no cache, this is
+	// gateway answers with: ok, 403 or 503 (with no cache, this is
 	// the cost every injected request pays).
 	Latency *prometheus.HistogramVec
 }

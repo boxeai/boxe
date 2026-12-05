@@ -1,5 +1,5 @@
 # A Sandbox whose pod asks for a component certificate. Admission
-# (boxe-sandbox-pod, P5.10) refuses the pod, so it is never created; under
+# (boxe-sandbox-pod) refuses the pod, so it is never created; under
 # that, boxe-podcert would deny the request (reason SandboxPod).
 apiVersion: agents.x-k8s.io/v1beta1
 kind: Sandbox

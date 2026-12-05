@@ -33,7 +33,7 @@ func (e *envFlag) Set(v string) error {
 	return nil
 }
 
-// portFlag collects repeated --port N flags (Q216).
+// portFlag collects repeated --port N flags.
 type portFlag []v1alpha1.Port
 
 func (p *portFlag) String() string { return "" }
@@ -57,8 +57,7 @@ type createOpts struct {
 
 // createFlags defines create's flags. TestCreateFlagSet lists them: none
 // may set labels, annotations, security, a policy or anything else the
-// class decides (D115). --port declares one of the Sandbox's own TCP ports
-// (Q216).
+// class decides. --port declares one of the Sandbox's own TCP ports.
 func createFlags(env Env) (*flags, *createOpts) {
 	f := newFlags(env, "create", "<name> --class <class> [--image <ref>] [--env NAME=VALUE]... [--cpu <q>] [--memory <q>] [--port <n>]... [--entrypoint <cmd>] [-n <namespace>] [--no-wait] [--timeout <duration>] [-- args...]").withOutput()
 	o := &createOpts{}
@@ -97,7 +96,7 @@ func runCreate(args []string, env Env) error {
 	ctx, cancel := background()
 	defer cancel()
 
-	// DECISION(P8.4): what follows -- replaces the image's CMD (args), and
+	// DECISION: what follows -- replaces the image's CMD (args), and
 	// --entrypoint its ENTRYPOINT, as docker run does: an image's own
 	// entrypoint (boxe-guest-init in the base image) keeps running unless
 	// asked otherwise.
@@ -195,11 +194,11 @@ func refused(err error, ns, name string) error {
 	return fmt.Errorf("creating Sandbox %s/%s: %s", ns, name, msg)
 }
 
-// DECISION(P8.1): get, list, delete, shell and exec take a name that is a
+// DECISION: get, list, delete, shell and exec take a name that is a
 // boxe Sandbox's, or, when there is none of that name, a SandboxClaim's
-// written directly (D100 keeps direct claims working). A boxe Sandbox's
+// written directly (direct claims keep working). A boxe Sandbox's
 // summary is its status, as boxe-controller wrote it; a direct claim's is
-// computed by boxectl from the cluster's objects, as before P8.1.
+// computed by boxectl from the cluster's objects.
 func runGet(args []string, env Env) error {
 	f := newFlags(env, "get", "<name> [-n <namespace>] [-o text|json]").withOutput()
 	pos, after, err := f.parse(args)
@@ -270,7 +269,7 @@ func runList(args []string, env Env) error {
 		return fmt.Errorf("listing Sandboxes in %s: %v", ns, shortErr(err))
 	}
 	// Claims written directly. A user with no rights on claims has none
-	// (D105 makes claim create opt-in), so a refusal lists none.
+	// (claim create is opt-in), so a refusal lists none.
 	l, err := c.Dynamic.Resource(claimGVR).Namespace(ns).List(ctx, metav1.ListOptions{})
 	switch {
 	case err == nil:

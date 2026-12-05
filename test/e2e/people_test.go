@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P4.5 end-to-end: People at the Ingress Gateway, on kind, against the test
+// End-to-end: People at the Ingress Gateway, on kind, against the test
 // cluster's OIDC provider (hack/oidc-up.sh: deploy/kind/oidc-idp.yaml, the
 // provider internal/personauth/oidctest, issuer https://10.96.250.10), which
 // kube-apiserver also trusts (deploy/kind/oidc-authentication.yaml: claim
@@ -14,7 +14,7 @@
 // follows redirects and logs in at the provider, and a CLI that uses
 // bearer tokens from the provider's password grant.
 //
-// It shows every "Done when" line of P4.5:
+// It shows:
 //
 //   - a Person in an allowed group reaches the port (bob, team-b, on pp-b),
 //     by bearer token and by browser session;
@@ -28,7 +28,7 @@
 //     holds it for pp-a's host only, and the next visit to pp-b starts a
 //     login) and, copied there by hand, is refused (401 session_invalid);
 //
-//   - (D2) claim pp-a, created through the API server with alice's own
+//   - claim pp-a, created through the API server with alice's own
 //     OIDC token, is stamped with her API server username and is reachable
 //     by alice under creator: {} and not by bob; mallory, whose token
 //     claims alice's email unverified, is refused by the API server and
@@ -337,7 +337,7 @@ func TestPeople(t *testing.T) {
 		t.Fatalf("the API server accepted mallory's unverified email: %s", out)
 	}
 
-	// D2: claim pp-a, created through the API server by alice.
+	// Claim pp-a, created through the API server by alice.
 	claim, _ := os.ReadFile(filepath.Join(md, "claim.yaml"))
 	if out, err := ppKubectlAs(e, aliceKC, string(claim), "create", "-f", "-"); err != nil {
 		t.Fatalf("alice creating claim pp-a: %v %s", err, out)
@@ -378,7 +378,7 @@ func TestPeople(t *testing.T) {
 
 	bearer := func(tok string) string { return "Authorization:Bearer " + tok }
 
-	t.Run("D2 creator: alice reaches her claim, bob and mallory do not", func(t *testing.T) {
+	t.Run("creator: alice reaches her claim, bob and mallory do not", func(t *testing.T) {
 		h := ppGet(t, e, ppHostA, bearer(aliceID))
 		echo := h.echo(t)
 		caller := echo.header("boxe-caller")

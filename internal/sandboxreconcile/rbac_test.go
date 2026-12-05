@@ -12,7 +12,7 @@ import (
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 )
 
-// TestBoxeControllerCannotImpersonate holds D105: boxe-controller's
+// TestBoxeControllerCannotImpersonate: boxe-controller's
 // ClusterRole has no impersonate rule, no wildcard verb, resource or group,
 // and on claims no update or patch (it never adopts). The manifest binds
 // it to that ClusterRole only.

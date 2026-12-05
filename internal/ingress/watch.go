@@ -45,7 +45,7 @@ type Cluster interface {
 	NodeAddress(name string) (netip.Addr, bool)
 }
 
-// Policies is the IngressPolicy cache, under the CRD skew guard (P5.7).
+// Policies is the IngressPolicy cache, under the CRD skew guard.
 type Policies interface {
 	// PoliciesReady is nil when policies can be decided from the cache: it
 	// is synced from a LIST the gate trusted, its watch was opened under the
@@ -70,7 +70,7 @@ var PolicyGVR = v1alpha1.GroupVersion.WithResource("ingresspolicies")
 const claimIndex = "claim-name"
 
 // health tracks one informer: synced, and whether its last list or watch
-// call failed (as boxe-egress's caches, P1.9).
+// call failed (as boxe-egress's caches).
 type health struct {
 	name string
 	log  *slog.Logger
@@ -142,7 +142,7 @@ func reporting(list func(context.Context, metav1.ListOptions) (runtime.Object, e
 // every decision is refused the same way.
 //
 // IngressPolicies are watched under the CRD skew guard, as boxe-egress
-// watches EgressPolicies (D25, D80; policyschema.Watch, the one copy of
+// watches EgressPolicies (policyschema.Watch, the one copy of
 // that logic): the IngressPolicy CRD by name, a new IngressPolicy watch on
 // every change of its generation, every LIST through the gate (one unpaged
 // response holding an intact IngressPolicy schema sentinel) and the cached

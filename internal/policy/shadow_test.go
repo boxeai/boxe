@@ -7,7 +7,7 @@ import (
 	"github.com/samueltorres/boxe/api/v1alpha1"
 )
 
-// D41 as amended: every Audit rule an enforcing rule decides instead is
+// Every Audit rule an enforcing rule decides instead is
 // reported, wholly or for some names, and by a rejected rule too.
 func TestShadowedAudit(t *testing.T) {
 	p := Compile([]*v1alpha1.EgressPolicy{

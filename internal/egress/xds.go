@@ -17,7 +17,7 @@ import (
 const ListenerTypeURL = "type.googleapis.com/envoy.config.listener.v3.Listener"
 
 // LDS serves mitm_listener to the Envoy in the same pod over state-of-the-
-// world LDS. It is the xDS server P0.6 called for: it lives in boxe-extproc
+// world LDS. It lives in boxe-extproc
 // because the CONNECT leg may hand a policy key to a tunnel only after Envoy
 // has acknowledged a listener holding that key's table, and that wait needs
 // the decision path and the push path to share memory (Tables).

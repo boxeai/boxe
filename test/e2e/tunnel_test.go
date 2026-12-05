@@ -1,8 +1,8 @@
 //go:build e2e
 
-// P1.7 end-to-end: the Tunnel in boxe-node against a test egress gateway
+// End-to-end: the Tunnel in boxe-node against a test egress gateway
 // (test/e2e/tunnel/gateway, deployed on boxe-control-plane), since the real
-// one (P1.9) is built separately. From a Kata Guest and from containers
+// one is tested separately. From a Kata Guest and from containers
 // nested in a Guest's dockerd, a TCP connection reaches the gateway as an
 // HTTP/2 CONNECT over TLS with ALPN h2, no headers, :authority the original
 // destination, and the client certificate naming that Sandbox (verified by

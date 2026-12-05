@@ -33,10 +33,10 @@ func sandboxCRD(t *testing.T) *apiextensionsv1.CustomResourceDefinition {
 	return &c
 }
 
-// TestSandboxCRDNames holds the kind's names to D106: kind Sandbox, plural
+// TestSandboxCRDNames holds the kind's names: kind Sandbox, plural
 // sandboxes, shortName box, category boxe, and no short name or category
 // that agent-sandbox's kinds use (read from the manifest this repo
-// installs, plus the names D106 lists).
+// installs, plus agent-sandbox's own kind names).
 func TestSandboxCRDNames(t *testing.T) {
 	c := sandboxCRD(t)
 	n := c.Spec.Names
@@ -44,12 +44,12 @@ func TestSandboxCRDNames(t *testing.T) {
 		t.Fatalf("names %+v", n)
 	}
 	if !slices.Equal(n.ShortNames, []string{"box"}) || !slices.Equal(n.Categories, []string{"boxe"}) {
-		t.Fatalf("shortNames %v, categories %v; want [box] and [boxe] (D106)", n.ShortNames, n.Categories)
+		t.Fatalf("shortNames %v, categories %v; want [box] and [boxe]", n.ShortNames, n.Categories)
 	}
 	if c.Spec.Scope != apiextensionsv1.NamespaceScoped {
 		t.Fatalf("scope %s", c.Spec.Scope)
 	}
-	taken := map[string]string{"sandbox": "D106", "sandboxclaim": "D106", "sandboxtemplate": "D106", "swp": "D106"}
+	taken := map[string]string{"sandbox": "a kind name", "sandboxclaim": "a kind name", "sandboxtemplate": "a kind name", "swp": "a kind name"}
 	b, err := os.ReadFile("../../deploy/agent-sandbox/sandbox-with-extensions.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ type noWidenField struct {
 }
 
 // sandboxSpecFields is every field of the Sandbox's spec, with whether it is
-// required and, if not, what its absence means (D115). A field added to the
+// required and, if not, what its absence means. A field added to the
 // spec fails TestSandboxSchemaNoWidening until it is listed here.
 var sandboxSpecFields = map[string]noWidenField{
 	"spec.className":        {required: true},
@@ -112,7 +112,7 @@ var sandboxSpecFields = map[string]noWidenField{
 	"spec.resources":        {absent: "the class's default size"},
 	"spec.resources.cpu":    {absent: "the class's default CPU"},
 	"spec.resources.memory": {absent: "the class's default memory"},
-	"spec.ports":            {absent: "no port is declared, so ingress delivers to none (D26, Q216)"},
+	"spec.ports":            {absent: "no port is declared, so ingress delivers to none"},
 }
 
 // walkSpec holds a schema to the no-widening rule (docs/dev/architecture.md
@@ -164,7 +164,7 @@ func walkSpec(t *testing.T, fields map[string]noWidenField, path string, s apiex
 //     and, if optional, with its absent meaning; nothing in spec keeps
 //     unknown fields or takes free-form maps, so a spec cannot carry labels,
 //     annotations, security, a policy or anything that is not listed (the
-//     ports a Sandbox declares are its own, Q216);
+//     ports a Sandbox declares are its own);
 //   - status is a subresource, so the writer of a Sandbox cannot set it, and
 //     it is reporting only: nothing in boxe enforces on it (the gateways and
 //     boxe-node never read the boxe Sandbox at all).
@@ -227,7 +227,7 @@ func TestSandboxSchemaNoWidening(t *testing.T) {
 // TestSandboxCRDSchema applies the CRD to a real kube-apiserver: the name is
 // a DNS label of at most 63 characters, the class is required and
 // well-formed, the spec has no field for labels, annotations, security or
-// a policy, its ports are TCP ports, at most 16 and each once (Q216), (strict field validation refuses them as unknown),
+// a policy, its ports are TCP ports, at most 16 and each once, (strict field validation refuses them as unknown),
 // and it cannot change.
 func TestSandboxCRDSchema(t *testing.T) {
 	if testing.Short() {

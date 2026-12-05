@@ -238,7 +238,7 @@ func TestGuestTokenStrippedEverywhere(t *testing.T) {
 		t.Fatalf("audit: removed %v set %v", removed(resp), setHeaders(resp))
 	}
 	// Audit would-deny on an ingress hostname: forwarded to boxe-ingress
-	// without any token (D43), so it is refused there as unauthenticated.
+	// without any token, so it is refused there as unauthenticated.
 	h.w.policies.policies[0].Spec.Rules[3].HTTPS.Routes = []v1alpha1.Route{}
 	resp = h.get(tokB, "/x", map[string]string{policy.SandboxTokenHeader: "forged"})
 	if resp.GetImmediateResponse() != nil || len(tokenSet(resp)) != 0 || !slices.Contains(removed(resp), policy.SandboxTokenHeader) || metaField(resp, "ingress") != true {
@@ -255,8 +255,8 @@ func TestGuestTokenStrippedEverywhere(t *testing.T) {
 }
 
 // TestSandboxTokenOnlyOnMatchingRequests: no token, and no mint, for a
-// request the rule does not allow (a route denial, TRACE and CONNECT by
-// D59), for a hostname in the domain but outside its scheme, or for a
+// request the rule does not allow (a route denial, TRACE and CONNECT
+// included), for a hostname in the domain but outside its scheme, or for a
 // destination outside the ingress domain.
 func TestSandboxTokenOnlyOnMatchingRequests(t *testing.T) {
 	h := newTokHarness(t)
@@ -267,8 +267,8 @@ func TestSandboxTokenOnlyOnMatchingRequests(t *testing.T) {
 	}{
 		{"route not matched", "GET", "8080-x.other.sandboxes.internal", "/nope", 403, ReasonRouteNotMatched},
 		{"route method", "POST", "8080-x.other.sandboxes.internal", "/ok", 403, ReasonRouteNotMatched},
-		{"TRACE (D59)", "TRACE", tokB, "/", 403, ReasonRouteNotMatched},
-		{"trace (D59)", "trace", tokB, "/", 403, ReasonRouteNotMatched},
+		{"TRACE", "TRACE", tokB, "/", 403, ReasonRouteNotMatched},
+		{"trace", "trace", tokB, "/", 403, ReasonRouteNotMatched},
 		{"not a hostname of the scheme", "GET", "web.other.sandboxes.internal", "/ok", 403, ReasonIngressHostInvalid},
 		{"port with a leading zero", "GET", "08080-x.other.sandboxes.internal", "/ok", 403, ReasonIngressHostInvalid},
 		{"no rule", "GET", "9090-b.research.sandboxes.internal", "/", 403, ReasonNotCovered},
@@ -311,7 +311,7 @@ func reasonOf(ir *extprocv3.ImmediateResponse) string {
 }
 
 // TestSandboxTokenCache: one mint per Sandbox and audience until shortly
-// before the token expires; refusals are never cached (D30); a refusal
+// before the token expires; refusals are never cached; a refusal
 // about the Sandbox drops its entries; a token naming another identity is
 // discarded.
 func TestSandboxTokenCache(t *testing.T) {
@@ -355,7 +355,7 @@ func TestSandboxTokenCache(t *testing.T) {
 		reason  Reason
 		failure string
 	}{
-		{"pod not running (D30)", identityError(codes.FailedPrecondition, identityv1.FailureReason_POD_NOT_RUNNING), 403, ReasonCredentialRefused, "POD_NOT_RUNNING"},
+		{"pod not running", identityError(codes.FailedPrecondition, identityv1.FailureReason_POD_NOT_RUNNING), 403, ReasonCredentialRefused, "POD_NOT_RUNNING"},
 		{"not claimed", identityError(codes.FailedPrecondition, identityv1.FailureReason_SANDBOX_NOT_CLAIMED), 403, ReasonCredentialRefused, "SANDBOX_NOT_CLAIMED"},
 		{"sandbox gone", identityError(codes.NotFound, identityv1.FailureReason_SANDBOX_NOT_FOUND), 403, ReasonCredentialRefused, "SANDBOX_NOT_FOUND"},
 		{"uid mismatch", identityError(codes.Aborted, identityv1.FailureReason_SANDBOX_UID_MISMATCH), 403, ReasonCredentialRefused, "SANDBOX_UID_MISMATCH"},
@@ -479,7 +479,7 @@ func TestSandboxTokenHeaderTooLarge(t *testing.T) {
 	}
 }
 
-// TestIngressLimiter: the D67 bucket, per Sandbox: Burst new hostnames at
+// TestIngressLimiter: the ingress hostname bucket, per Sandbox: Burst new hostnames at
 // once, then one per 1/Rate; a hostname opened within the window is never
 // limited and spends nothing; past the window it is new again; Sandboxes
 // do not share a bucket; past MaxSandboxes a new one is refused.
@@ -588,7 +588,7 @@ func TestIngressRateLimited(t *testing.T) {
 	}
 }
 
-// TestSandboxJWT (D94): a replaceHeaders entry with sandboxJwt puts a
+// TestSandboxJWT: a replaceHeaders entry with sandboxJwt puts a
 // Sandbox Token for the calling Sandbox, minted with the rule's audience
 // and lifetime, into the header after the prefix, for an ordinary upstream
 // (not the Ingress Gateway, no ingress limit); only when the request
@@ -716,7 +716,7 @@ func TestSandboxJWTWithSecret(t *testing.T) {
 	h.events(t)
 }
 
-// TestTokenRequestMargins: the sandboxToken effect keeps P4.6's 15-minute
+// TestTokenRequestMargins: the sandboxToken effect keeps the 15-minute
 // token and 2-minute margin; a sandboxJwt reuses until a third is left.
 func TestTokenRequestMargins(t *testing.T) {
 	if r := (TokenRequest{}); r.lifetime() != TokenLifetime || r.margin() != TokenCacheMargin {

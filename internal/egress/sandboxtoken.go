@@ -28,9 +28,9 @@ type TokenMinter interface {
 	MintSandboxToken(ctx context.Context, in *identityv1.MintSandboxTokenRequest, opts ...grpc.CallOption) (*identityv1.MintSandboxTokenResponse, error)
 }
 
-// Sandbox Token lifetimes for the sandboxToken credential (P4.6).
+// Sandbox Token lifetimes for the sandboxToken credential.
 //
-// DECISION(P4.6): tokens live 15 minutes and are reused until 2 minutes
+// DECISION: tokens live 15 minutes and are reused until 2 minutes
 // before they expire. A token is checked by boxe-ingress only when a
 // request (an SSE or WebSocket handshake included) arrives, so the margin
 // covers clock skew and the trip, not the stream. Shorter than the
@@ -63,7 +63,7 @@ const (
 )
 
 // TokenRequest names the Sandbox a token is minted for, every field from
-// the tunnel's verified Sandbox Certificate (as for awsSigV4, D35), and the
+// the tunnel's verified Sandbox Certificate (as for awsSigV4), and the
 // rule's audience.
 type TokenRequest struct {
 	Namespace, SandboxName, SandboxUID string
@@ -74,7 +74,7 @@ type TokenRequest struct {
 	// Lifetime is the token's expiration_seconds, and Margin how long
 	// before its expiry a cached token stops being reused. Zero values are
 	// the sandboxToken effect's TokenLifetime and TokenCacheMargin; a
-	// sandboxJwt sets its rule's lifetime and a third of it (D94).
+	// sandboxJwt sets its rule's lifetime and a third of it.
 	Lifetime, Margin time.Duration
 }
 
@@ -94,7 +94,7 @@ func (r TokenRequest) margin() time.Duration {
 
 // JWTRequest is the token request of a sandboxJwt entry for the Sandbox: its
 // audience and lifetime, reused until a third of the lifetime is left, as
-// Substrate does (D94), so an upstream always gets a token with at least
+// Substrate does, so an upstream always gets a token with at least
 // that long to live.
 func JWTRequest(sbx *EventSandbox, h policy.HeaderEffect) TokenRequest {
 	life := time.Duration(h.JWTExpirationSeconds) * time.Second
@@ -119,14 +119,14 @@ func (Token) GoString() string { return "Token{REDACTED}" }
 // lifetime: a re-created Sandbox (new UID) or a re-created claim (new claim
 // UID) never meets its predecessor's token. An entry lapses at expire_time
 // minus the request's margin (TokenCacheMargin for sandboxToken, a third of
-// the lifetime for sandboxJwt). A refusal is never cached (D30: POD_NOT_RUNNING denies
+// the lifetime for sandboxJwt). A refusal is never cached (POD_NOT_RUNNING denies
 // and the next request asks again); SANDBOX_UID_MISMATCH and
 // SANDBOX_NOT_FOUND drop every entry of the Sandbox UID.
 type Tokens struct {
 	Minter TokenMinter
 	// Timeout bounds one MintSandboxToken call (default
 	// CredentialTimeout): inside the inner ext_proc's message timeout, so
-	// the gateway, not Envoy, answers the Guest (D53).
+	// the gateway, not Envoy, answers the Guest.
 	Timeout time.Duration
 	// Max caps the cached entries (default 10000).
 	Max int
@@ -305,9 +305,9 @@ func tokenStatus(err error) (int, Reason) {
 }
 
 // sandboxToken applies a sandboxToken credential to an allowed request to
-// an ingress hostname (P4.6, docs/dev/contracts/ingress-gateway.md). In order,
+// an ingress hostname (docs/dev/contracts/ingress-gateway.md). In order,
 // each step before the next: the hostname must be one of the ingress
-// scheme (by syntax alone, never whether its Sandbox exists); the D67 limit
+// scheme (by syntax alone, never whether its Sandbox exists); the limit
 // on new hostnames; the token, from the cache or boxe-identity; the
 // request's headers must stay within Envoy's limit. It returns the header
 // to set, or a non-zero status and the reason to refuse with. The token is
@@ -367,7 +367,7 @@ func (s *Server) sandboxToken(ctx context.Context, c *policy.Credential, ev *Eve
 	}, 0, ""
 }
 
-// sandboxJWT is one sandboxJwt entry (D94): a Sandbox Token for the calling
+// sandboxJWT is one sandboxJwt entry: a Sandbox Token for the calling
 // Sandbox, its rule's audience and lifetime, from the cache or
 // boxe-identity, for any upstream that trusts the boxe issuer. No provider
 // is involved. It returns the token (the header's value after the prefix),

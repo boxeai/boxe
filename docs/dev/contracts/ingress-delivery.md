@@ -100,7 +100,7 @@ The Guest sees a TCP connection from the node's address. It learns who the Calle
 | Registration removed (Sandbox deleted, pod gone, identity lost) or replaced with another pod IP or identity | Every connection delivered under it is reset, both sides |
 | `boxe-node` stops | Every delivered connection is reset |
 
-There is no idle limit on a stream at the node. The Ingress Gateway owns the one idle limit: **3600 s** with no bytes in either direction, set on both of its legs, the Caller-facing `stream_idle_timeout` and the delivery leg's `tcp_proxy` `idle_timeout` (`deploy/charts/boxe/templates/boxe-ingress.yaml`, per install; change both together). Past it the gateway resets the stream, which the node sees as `RST_STREAM` and turns into a TCP reset towards the Guest. `boxe-node` reports the streams it holds open as the gauge `boxe_ingress_delivery_open_streams` on its `/metrics`.
+There is no idle limit on a stream at the node. The Ingress Gateway owns the one idle limit: **3600 s** with no bytes in either direction, set on both of its legs, the Caller-facing `stream_idle_timeout` and the delivery leg's `tcp_proxy` `idle_timeout` (`deploy/charts/boxe/envoy/boxe-ingress/envoy.yaml`, per install; change both together). Past it the gateway resets the stream, which the node sees as `RST_STREAM` and turns into a TCP reset towards the Guest. `boxe-node` reports the streams it holds open as the gauge `boxe_ingress_delivery_open_streams` on its `/metrics`.
 
 ## Decision events
 

@@ -4,7 +4,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// The schema sentinel (docs/dev/architecture.md section 7, decision D80): one
+// The schema sentinel (docs/dev/architecture.md section 7): one
 // EgressPolicy that sets every field whose absence allows more, at every
 // schema path where it exists, to fixed values. An API server decoding
 // EgressPolicies under an older schema prunes those fields from the sentinel
@@ -52,7 +52,7 @@ var WideningFields = []string{
 	"spec.rules[].https.effects.sandboxToken",
 }
 
-// The schema canary (D82, schema revision 7). The EgressPolicy and
+// The schema canary (schema revision 7). The EgressPolicy and
 // IngressPolicy spec schemas are non-pruning: every object node under spec
 // carries x-kubernetes-preserve-unknown-fields (hack/crd-preserve), so an
 // API server holding an older CRD keeps the fields it does not know instead
@@ -107,11 +107,11 @@ var SchemaCanaryNodes = []string{
 // reorders or changes what is here. A field that is a new kind of an
 // existing union (a new effect kind) goes in a new rule.
 //
-// Revision 6 (P5.9, D95) changed v1alpha1 in place, before any release:
+// Revision 6 changed v1alpha1 in place, before any release:
 // credential became effects, and the rules below restarted from it. No
 // gateway built for revision 5 or earlier exists to check the old ones.
 //
-// Revision 7 (D82) appended the tlsPassthrough rule, so that the canary is
+// Revision 7 appended the tlsPassthrough rule, so that the canary is
 // set on a tlsPassthrough node. The canaries themselves are not in the typed
 // object: policyschema.Egress.Sentinel adds them, and the install manifest is
 // written from it.
@@ -131,7 +131,7 @@ func SchemaSentinel() *EgressPolicy {
 			Namespace: SchemaSentinelNamespace, Name: SchemaSentinelName,
 			Labels: map[string]string{"app.kubernetes.io/part-of": "boxe", "app.kubernetes.io/component": "schema-sentinel"},
 			Annotations: map[string]string{
-				"boxe.samueltorres.github.io/description": "boxe's EgressPolicy schema sentinel (D80), not a policy: it selects no Sandbox. " +
+				"boxe.samueltorres.github.io/description": "boxe's EgressPolicy schema sentinel, not a policy: it selects no Sandbox. " +
 					"boxe-egress denies all egress while it is missing or pruned. Do not edit or delete it.",
 			},
 		},

@@ -1,6 +1,6 @@
-"""P5.1 threat matrix (test/e2e/threat_test.go): an upstream behind an allowed
+"""Threat matrix (test/e2e/threat_test.go): an upstream behind an allowed
 credential rule whose /echo route reflects the request headers, the residual
-risk of architecture section 11 (D59).
+risk of architecture section 11.
 
   GET /ok      200 "TM-OK", reflects nothing
   any /echo*   200, the body is the request line and every header as received

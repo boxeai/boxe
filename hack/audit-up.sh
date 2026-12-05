@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The kind test cluster's API server audit log (P8.1). Idempotent.
+# The kind test cluster's API server audit log. Idempotent.
 #
 #   hack/audit-up.sh          write deploy/kind/audit-policy.yaml to
 #                             boxe-control-plane and add --audit-policy-file

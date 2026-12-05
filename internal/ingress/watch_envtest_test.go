@@ -24,7 +24,7 @@ import (
 
 // TestWatcherIngressCRDSkewGuard runs boxe-ingress's Watcher against a real
 // kube-apiserver holding the generated CRDs and the IngressPolicy schema
-// sentinel, and checks the CRD skew guard (P5.7, as
+// sentinel, and checks the CRD skew guard (as
 // internal/egress TestWatcherCRDSkewGuard does for EgressPolicy):
 //
 //   - with the sentinel deleted nothing is decided, and re-created it is;
@@ -149,7 +149,7 @@ func TestWatcherIngressCRDSkewGuard(t *testing.T) {
 		return u
 	}
 
-	// D82: stripped of matchLabels but not of its preserve markers, the CRD
+	// Stripped of matchLabels but not of its preserve markers, the CRD
 	// prunes nothing. The sentinel and its canaries are served intact,
 	// policies are still decided, and narrow keeps its matchLabels, on
 	// read and across a write.
@@ -187,7 +187,7 @@ func TestWatcherIngressCRDSkewGuard(t *testing.T) {
 		opened := w.pol.Opened()
 		update(func(spec map[string]any) {
 			unstructured.RemoveNestedField(spec, "properties", "sandboxSelector", "properties", "matchLabels")
-			// A CRD from before D82 has no preserve markers.
+			// An older CRD has no preserve markers.
 			unpreserve(spec)
 		})
 		waitFor("matchLabels pruned on read", func() (bool, string) {
@@ -257,7 +257,7 @@ func TestWatcherIngressCRDSkewGuard(t *testing.T) {
 }
 
 // unpreserve removes every x-kubernetes-preserve-unknown-fields marker in a
-// CRD (or part of one): the CRD as it was before D82, which prunes.
+// CRD (or part of one): an older CRD, which prunes.
 func unpreserve(v any) {
 	switch n := v.(type) {
 	case map[string]any:

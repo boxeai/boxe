@@ -10,18 +10,18 @@
 //     header the request carries with a credential fetched, for each
 //     request, from the Credential Provider its credentialUri names among
 //     those --credential-providers selects (never cached), or a
-//     sandboxJwt Sandbox Token minted by boxe-identity (D94; reused until a
+//     sandboxJwt Sandbox Token minted by boxe-identity (reused until a
 //     third of its lifetime is left); resignAwsSigV4 re-signs the request
-//     with credentials from the provider its URI names (P3.4, D93; expiring
+//     with credentials from the provider its URI names (expiring
 //     credentials cached until 5 minutes before they expire), buffering the
 //     body only for a request without a payload hash header, up to
-//     --sigv4-body-limit; sandboxToken attaches a Sandbox Token (P4.6;
-//     cached until 2 minutes before it expires) and sends the request to
-//     boxe-ingress, within the per-Sandbox limit on new ingress hostnames
-//     (D67); any boxe-sandbox-token the Guest sent is removed from every
+//     --sigv4-body-limit; sandboxToken attaches a Sandbox Token
+//     (cached until 2 minutes before it expires) and sends the request to
+//     boxe-ingress, within the per-Sandbox limit on new ingress hostnames;
+//     any boxe-sandbox-token the Guest sent is removed from every
 //     request;
 //   - LDS: the internal listener mitm_listener, whose filter_chain_matcher
-//     holds every live policy's server-name table (P0.6: stock Envoy picks
+//     holds every live policy's server-name table (stock Envoy picks
 //     the chain itself, so the table must be pushed);
 //
 // Beside the gRPC server it follows Envoy's connection log (a file on the
@@ -120,8 +120,8 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	credProviders := fs.String("credential-providers", "", `the Credential Providers to call, as the install setting credentialProviders: a JSON object or array of {"enabled", "name", "address", "serviceAccount"}; {"enabled":false} selects none`)
 	awsTimeout := fs.Duration("aws-credential-timeout", egress.AWSCredentialTimeout, "deadline of one FetchAWSCredentials call; above the aws provider's own "+credprovider.AWSFetchBound.String()+" bound and at most the inner ext_proc's message_timeout less "+egress.CredentialMargin.String())
 	bodyLimit := fs.Int("sigv4-body-limit", egress.DefaultSigV4BodyLimit, "largest request body buffered to sign a SigV4 request without a payload hash header (bytes); larger ones get 413")
-	// P4.6: Sandbox to Sandbox. One install setting shared with boxe-ingress
-	// (D65): its --ingress-domain and --token-audience.
+	// Sandbox to Sandbox. One install setting shared with boxe-ingress:
+	// its --ingress-domain and --token-audience.
 	ingressDomain := fs.String("ingress-domain", policy.DefaultIngressDomain, "the install's ingress domain (boxe-ingress's --ingress-domain): reserved for sandboxToken rules, and requests to it go to boxe-ingress only")
 	ingressAudience := fs.String("ingress-audience", policy.DefaultIngressAudience, "the only audience a sandboxToken rule may name (boxe-ingress's --token-audience)")
 	identityAddr := fs.String("identity-addr", "boxe-identity."+ns+".svc:9443", "address of boxe-identity, which mints the Sandbox Tokens of sandboxToken rules (empty: none, and every such request is refused with 503)")
@@ -141,7 +141,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		return fmt.Errorf("--ingress-new-host-rate %v and --ingress-new-host-burst %d must be positive", *newHostRate, *newHostBurst)
 	}
 	// The gateway's deadline must fire before Envoy's, so the Guest gets the
-	// gateway's 503 with an event (D53); the aws one must also outlast the
+	// gateway's 503 with an event; the aws one must also outlast the
 	// provider's own bound, so the Guest gets the provider's reason.
 	if err := egress.CheckCredentialTimeout(*credTimeout); err != nil {
 		return err

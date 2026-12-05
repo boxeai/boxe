@@ -80,7 +80,7 @@ func KubeClients(c Conn) (*Clients, error) {
 	if err != nil {
 		return nil, err
 	}
-	// DECISION(P5.5): boxectl never impersonates. A kubeconfig that asks for
+	// DECISION: boxectl never impersonates. A kubeconfig that asks for
 	// impersonation is refused rather than followed, so the creator stamp
 	// and the audit log name the person running boxectl
 	// (docs/dev/design-decisions.md, "`boxectl` is the front door, on the

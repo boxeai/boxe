@@ -1,7 +1,7 @@
 # Callers for the aws Credential Provider e2e test, on boxe-control-plane.
 # boxe-e2e-awsp-gateway stands in for the Egress Gateway (service account
 # boxe-egress in the install namespace) and carries boxe.dev/credential-client,
-# which the provider's NetworkPolicy requires (D55). intruder is another
+# which the provider's NetworkPolicy requires. intruder is another
 # component identity, spiffe://boxe.local/ns/boxe-e2e-awsp/sa/intruder, in a
 # Team namespace without the label: the NetworkPolicy keeps it from
 # connecting. boxe-e2e-awsp-intruder has the label in boxe-system but its own
@@ -87,7 +87,7 @@ spec:
 ---
 # The NetworkPolicy layer's negative is intruder above; this is the RPC's:
 # the client label in boxe-system, so it reaches the gRPC port, under its
-# own service account, so the RPC refuses it (D55: each layer on its own).
+# own service account, so the RPC refuses it (each layer is tested on its own).
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: boxe-e2e-awsp-intruder, namespace: boxe-system}

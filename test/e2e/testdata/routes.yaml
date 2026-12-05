@@ -1,4 +1,4 @@
-# P2.2 e2e (test/e2e/routes_test.go), namespace boxe-e2e-routes: one Kata
+# e2e (test/e2e/routes_test.go), namespace boxe-e2e-routes: one Kata
 # Sandbox behind the real Tunnel and boxe-egress, two policies selecting it
 # (their routes add up), and an origin on the control plane that answers
 # every request and logs its request line, so the test can show which

@@ -1,0 +1,6 @@
+resources:
+- "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret
+  name: component_bundle
+  validation_context:
+    trusted_ca: {filename: /var/run/boxe-id/ca.pem}
+    watched_directory: {path: /var/run/boxe-id}

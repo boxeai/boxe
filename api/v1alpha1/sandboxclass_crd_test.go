@@ -30,7 +30,7 @@ func classCRD(t *testing.T) *apiextensionsv1.CustomResourceDefinition {
 }
 
 // TestSandboxClassCRDNames: kind SandboxClass, cluster-scoped, shortName
-// boxclass, category boxe (D112).
+// boxclass, category boxe.
 func TestSandboxClassCRDNames(t *testing.T) {
 	c := classCRD(t)
 	n := c.Spec.Names
@@ -72,8 +72,8 @@ var sandboxClassFields = map[string]noWidenField{
 	"spec.disk.mountPath":                            {required: true},
 	"spec.disk.size":                                 {required: true},
 	"spec.security":                                  {absent: "level NonRoot: UID 1000, no capabilities, no privilege escalation"},
-	"spec.security.runAsUser":                        {absent: "UID 1000 at level NonRoot; never 0, and refused at the other levels (Q215)"},
-	"spec.security.runAsGroup":                       {absent: "GID 1000 at level NonRoot; never 0, and refused at the other levels (Q215)"},
+	"spec.security.runAsUser":                        {absent: "UID 1000 at level NonRoot; never 0, and refused at the other levels"},
+	"spec.security.runAsGroup":                       {absent: "GID 1000 at level NonRoot; never 0, and refused at the other levels"},
 	"spec.security.level":                            {absent: "NonRoot"},
 	"spec.security.addCapabilities":                  {absent: "the runtime's default set only; there is no drop field"},
 	"spec.readyCommand":                              {absent: "no readiness probe; grants nothing"},

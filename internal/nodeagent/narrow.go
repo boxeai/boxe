@@ -12,18 +12,18 @@ import (
 	"github.com/samueltorres/boxe/internal/policy"
 )
 
-// D97's timings.
+// The narrowing reset's timings.
 const (
 	// NarrowingDebounce: the comparison runs once policies have been quiet
 	// this long.
 	NarrowingDebounce = time.Second
-	// NarrowingDebounceMax caps the debounce (Q205): under constant churn the
+	// NarrowingDebounceMax caps the debounce: under constant churn the
 	// comparison still runs no later than this after the first change of a
 	// burst.
 	NarrowingDebounceMax = 5 * time.Second
 	// NarrowingWindow: the tunnels opened this long after a narrowing are
 	// reset as well, because a gateway replica can admit on a stale view for
-	// up to the measured 83 s (P5.2 finding 4). It is the default of
+	// up to the measured 83 s. It is the default of
 	// Narrowing.Window.
 	NarrowingWindow = 90 * time.Second
 )
@@ -34,7 +34,7 @@ const (
 	ReasonPolicyNarrowedWindow = "egress policy narrowed: tunnels opened within the window"
 )
 
-// Narrowing resets a Sandbox's tunnels when its Egress Policy narrows (D97).
+// Narrowing resets a Sandbox's tunnels when its Egress Policy narrows.
 // It keeps each registration's compiled slots (policy.Policy.Slots) and,
 // NarrowingDebounce after the last change of any EgressPolicy or of the
 // registration's selection labels, and no later than NarrowingDebounceMax
@@ -44,7 +44,7 @@ const (
 // additive change resets nothing.
 //
 // While a Sandbox's policy cannot be determined (not synced, or the node is
-// stale, D98) its last known slots are kept and nothing is compared; the
+// stale) its last known slots are kept and nothing is compared; the
 // comparison runs against them once it can be. Narrowing implements
 // Listeners.
 type Narrowing struct {
@@ -142,7 +142,7 @@ func (n *Narrowing) Remove(reg Registration) {
 }
 
 // Changed is called for every EgressPolicy change, and when the node's view
-// becomes fresh again (D98): the comparison runs NarrowingDebounce after the
+// becomes fresh again: the comparison runs NarrowingDebounce after the
 // last call, or NarrowingDebounceMax after the first call of the burst,
 // whichever is sooner.
 func (n *Narrowing) Changed() {

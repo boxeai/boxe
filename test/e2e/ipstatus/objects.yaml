@@ -6,7 +6,7 @@
 #
 # Class ips-e2e's pods can never be scheduled (placement names a label no
 # node has), so the claim stays unbound and no Guest is started: the test
-# reads status and names only. ips-user may use the class here (D113).
+# reads status and names only. ips-user may use the class here.
 apiVersion: v1
 kind: Namespace
 metadata: {name: boxe-e2e-ipstatus}

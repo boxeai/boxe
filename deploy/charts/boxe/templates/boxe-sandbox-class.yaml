@@ -1,5 +1,4 @@
-# SandboxClass admission and RBAC (P8.4, D113, D117; docs/dev/architecture.md
-# section 11).
+# SandboxClass admission and RBAC (docs/dev/architecture.md section 11).
 #
 # boxe-sandbox-class-use: creating a boxe Sandbox or a SandboxPool of class
 # x in namespace n needs the verb use on sandboxclasses, resource name x, in
@@ -170,7 +169,7 @@ spec:
   policyName: boxe-sandbox-owner
   validationActions: [Deny]
 ---
-# boxe-class-label (D117): the selection label boxe.dev/class is boxe's.
+# boxe-class-label: the selection label boxe.dev/class is boxe's.
 # Policies select a class's Sandboxes on it, so nobody may give it to a pod
 # that is not a Sandbox of that class. Only boxe-controller writes it, into
 # the SandboxTemplates it renders; agent-sandbox's controller copies it onto
@@ -225,7 +224,7 @@ spec:
       'boxe.dev/class is the SandboxClass selection label: no SandboxClaim may set it in spec.additionalPodMetadata.labels,' +
       ' which agent-sandbox copies onto the claimed pod; create a boxe Sandbox of the class instead' :
       'boxe.dev/class is the SandboxClass selection label: only ' + variables.writer + ' may set it on ' + request.resource.resource +
-      ' (D117); a policy selects a class\'s Sandboxes on it'
+      '; a policy selects a class\'s Sandboxes on it'
     reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -288,8 +287,8 @@ spec:
 ---
 # Any authenticated user may read the SandboxClasses, so boxectl sandbox
 # classes and create can say what a class allows before boxe-controller
-# does. DECISION(P8.4): a class holds no secret (image allowlists, sizes,
-# placement); reading one grants nothing, and use is still per class (D113).
+# does. DECISION: a class holds no secret (image allowlists, sizes,
+# placement); reading one grants nothing, and use is still per class.
 # Only platform admins write classes: nothing here grants a write.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

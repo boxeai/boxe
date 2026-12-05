@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P1.5 end-to-end: the identity service on the kind cluster.
+// End-to-end: the identity service on the kind cluster.
 //
 // It needs boxe-podcert and boxe-identity deployed (make deploy).
 // It builds the test client (test/e2e/sandboxid/mint) and runs it:

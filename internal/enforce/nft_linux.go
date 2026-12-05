@@ -502,7 +502,7 @@ func (t *Table) rules(tb *nftables.Table, ss map[string]*nftables.Set) map[strin
 			// The node's uplink is accepted: on kind it is itself a veth.
 			r(t.versionComment(), iif(), in(ss[SetNodeIface]), accept()),
 			// Only a positive match enters the checks: interfaces with no kind
-			// (lo) make a negated test fail to match (P0.4 trap 2).
+			// (lo) make a negated test fail to match.
 			r("", meta(metaKeyIIFKIND, 1), &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: ifname("veth")},
 				&expr.Verdict{Kind: expr.VerdictJump, Chain: chainPod}),
 		},
@@ -536,8 +536,8 @@ func (t *Table) rules(tb *nftables.Table, ss map[string]*nftables.Set) map[strin
 				iif(), dport(2), in(ss[SetSandboxListener]), accept()),
 			r(CommentNotViaRedir, iif(), in(ss[SetSandboxSrc]), counter(), drop()),
 			// From anywhere else (other pods, the node itself on lo or its
-			// uplink, other nodes): nothing new reaches the listener range
-			// (P1.8 finding). Everything else on those interfaces is not boxe's.
+			// uplink, other nodes): nothing new reaches the listener range.
+			// Everything else on those interfaces is not boxe's.
 			r(CommentListenerTCP, l4proto(unix.IPPROTO_TCP), dport(1), inRange(1, lp), counter(), drop()),
 			r(CommentListenerUDP, l4proto(unix.IPPROTO_UDP), dport(1), inRange(1, lp), counter(), drop()),
 		},

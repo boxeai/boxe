@@ -195,7 +195,7 @@ func (d *nsData) observe(u *unstructured.Unstructured) observed {
 }
 
 // listEgress lists the EgressPolicies in ns, decoded as the Egress Gateway
-// decodes them (policy.Decode, Q218): bad holds the problems of each that
+// decodes them (policy.Decode): bad holds the problems of each that
 // holds a field this build does not know, which the gateway rejects as
 // Invalid. A typed decode would drop the field and present the policy as
 // valid, and, for a misspelled matchLabels, as selecting every Sandbox.

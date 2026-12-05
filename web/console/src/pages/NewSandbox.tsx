@@ -26,14 +26,14 @@ const REFUSAL: Record<string, string> = {
 
 const QUANTITY = /^([0-9]+(\.[0-9]+)?|\.[0-9]+)(m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei)?$/;
 
-// DECISION(P8.4): arguments are one per line, taken literally (no shell
+// DECISION: arguments are one per line, taken literally (no shell
 // splitting, no quoting rules to learn); they replace the image's CMD, as
 // boxectl sandbox create's arguments after -- do. The entrypoint is left to
 // the command line (--entrypoint): the base image's own entrypoint should
 // keep running unless someone means otherwise.
 const argsOf = (text: string) => text.split("\n").map((l) => l.trim()).filter(Boolean);
 
-/** The ports field: numbers separated by commas or spaces (Q216). */
+/** The ports field: numbers separated by commas or spaces. */
 const portsOf = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 function portsProblem(text: string): string {
   const ps = portsOf(text);

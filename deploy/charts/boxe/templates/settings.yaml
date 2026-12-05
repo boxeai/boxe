@@ -1,7 +1,7 @@
-# The install's published settings (P5.6, internal/installsettings): the one
+# The install's published settings (internal/installsettings): the one
 # source of truth for the trust domain, the ingress domain, the ingress
-# audience, the Sandbox RuntimeClasses (P5.10), the Credential Provider
-# registry (P5.9, D90). Every boxe component that takes one of them reads it here, as an
+# audience, the Sandbox RuntimeClasses, the Credential Provider
+# registry. Every boxe component that takes one of them reads it here, as an
 # environment variable from this ConfigMap expanded into its flag
 # ($(BOXE_TRUST_DOMAIN) and so on), so no component can disagree with it or
 # with another; a missing ConfigMap or key keeps the pods from starting.

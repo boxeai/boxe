@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The kind test cluster's OIDC provider and the API server's trust in it
-# (P4.5, D2). Idempotent.
+# Idempotent.
 #
 #   hack/oidc-up.sh          build and push image boxe/e2e-oidc:dev, create
 #                            the provider's material once (Secret

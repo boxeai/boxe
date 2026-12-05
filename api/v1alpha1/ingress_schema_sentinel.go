@@ -4,22 +4,22 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// The IngressPolicy schema sentinel (P5.6), the IngressPolicy counterpart
-// of SchemaSentinel (D80): one IngressPolicy that sets every field of the
+// The IngressPolicy schema sentinel, the IngressPolicy counterpart
+// of SchemaSentinel: one IngressPolicy that sets every field of the
 // IngressPolicy spec to fixed values. An API server decoding IngressPolicies
 // under an older or stripped schema prunes fields from it in the same LIST
 // response as from every other policy, so a LIST whose sentinel is intact
 // was decoded under a schema that knows every field this build knows.
 //
-// boxe-controller writes IngressPolicy status only from such a LIST (D81
-// applied to IngressPolicy): a status write stores the whole object as the
+// boxe-controller writes IngressPolicy status only from such a LIST, as
+// for EgressPolicy: a status write stores the whole object as the
 // API server decodes it, so a write from a pruned copy, or under a pruned
 // schema, would store the policy pruned for good. Pruning
 // spec.sandboxSelector's or a sandboxes selector's matchLabels or
 // matchExpressions selects more Sandboxes, so IngressPolicy has widening
 // fields.
 //
-// DECISION(P5.6): unlike the EgressPolicy sentinel, which sets only the
+// DECISION: unlike the EgressPolicy sentinel, which sets only the
 // widening fields, this one sets every field (IngressSentinelFields is the
 // whole spec schema, TestIngressSentinelFields). Pruning a field that is not
 // widening (emails, say) only narrows a policy, but a status write would
@@ -31,7 +31,7 @@ import (
 // selects no Sandbox. Its sandboxes selector matches no Sandbox either. The
 // install manifests create it (deploy/charts/boxe/templates/ingress-schema-sentinel.yaml,
 // written from IngressSchemaSentinel by `make generate`). The Ingress
-// Gateway decides only from a LIST holding it intact (P5.7).
+// Gateway decides only from a LIST holding it intact.
 const (
 	IngressSchemaSentinelNamespace = SchemaSentinelNamespace
 	IngressSchemaSentinelName      = SchemaSentinelName
@@ -71,7 +71,7 @@ var IngressSentinelFields = []string{
 
 // IngressSchemaCanaryNodes are the preserved object nodes of the
 // IngressPolicy spec where IngressSchemaSentinel's canary
-// (SchemaCanaryField, D82) is set: every object node of the spec schema
+// (SchemaCanaryField) is set: every object node of the spec schema
 // (TestIngressCRDNonPruning holds the list to the CRD).
 var IngressSchemaCanaryNodes = []string{
 	"spec",
@@ -106,7 +106,7 @@ func IngressSchemaSentinel() *IngressPolicy {
 			Namespace: IngressSchemaSentinelNamespace, Name: IngressSchemaSentinelName,
 			Labels: map[string]string{"app.kubernetes.io/part-of": "boxe", "app.kubernetes.io/component": "schema-sentinel"},
 			Annotations: map[string]string{
-				"boxe.samueltorres.github.io/description": "boxe's IngressPolicy schema sentinel (P5.6), not a policy: it selects no Sandbox. " +
+				"boxe.samueltorres.github.io/description": "boxe's IngressPolicy schema sentinel, not a policy: it selects no Sandbox. " +
 					"While it is missing or pruned boxe-ingress refuses every request and boxe-controller writes no IngressPolicy status. Do not edit or delete it.",
 			},
 		},

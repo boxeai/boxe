@@ -1,9 +1,9 @@
-# boxe-node: discovery and nftables (P1.6, P1.6b), the DNS relay (P1.8) and
-# the Tunnel (P1.7). Runs on every sandbox node, in the node's network
-# namespace, and programs table "inet boxe" there. The DNS relay reads
-# EgressPolicies in every namespace, forwards covered names to the nameservers
-# of its own resolv.conf (the cluster DNS Service, by dnsPolicy
-# ClusterFirstWithHostNet) and writes one decision event per query to stdout.
+# boxe-node: discovery and nftables, the DNS relay and the Tunnel. Runs on
+# every sandbox node, in the node's network namespace, and programs table
+# "inet boxe" there. The DNS relay reads EgressPolicies in every namespace,
+# forwards covered names to the nameservers of its own resolv.conf (the
+# cluster DNS Service, by dnsPolicy ClusterFirstWithHostNet) and writes one
+# decision event per query to stdout.
 # The Tunnel requests each Sandbox's certificate from boxe-identity with this
 # pod's component certificate (podCertificate volume, signer
 # boxe.dev/component-identity: spiffe://boxe.local/ns/boxe-system/sa/boxe-node
@@ -12,7 +12,7 @@
 # (-egress-gateway, default boxe-egress.boxe-system.svc:8443) as an mTLS
 # HTTP/2 CONNECT. Sandbox keys and certificates live only in this process's
 # memory.
-# Ingress delivery (P4.3) listens on the node's address ($HOST_IP:9444,
+# Ingress delivery listens on the node's address ($HOST_IP:9444,
 # -ingress-delivery-listen) for mTLS HTTP/2 CONNECTs from the Ingress Gateway
 # only (spiffe://boxe.local/ns/boxe-system/sa/boxe-ingress), checks the named
 # Sandbox against this node's objects and registrations, and dials its pod
@@ -35,11 +35,11 @@
 #   started (kata-deploy restarts it on a node's boot) the file is a new
 #   socket and the old mount points at a deleted one, so boxe-node could
 #   resolve no interface again and every Sandbox on the node stayed behind
-#   the standing drop (P5.2 finding 3, P5.11). The directory follows the
+#   the standing drop. The directory follows the
 #   current socket.
 # - /var/run/netns (HostToContainer): the pod network namespaces named there.
-# - get and patch on nodes: the startup taint boxe.dev/not-enforcing:NoSchedule
-#   (Q38). Sandbox nodes join with it; boxe-node removes it from its own node
+# - get and patch on nodes: the startup taint boxe.dev/not-enforcing:NoSchedule.
+#   Sandbox nodes join with it; boxe-node removes it from its own node
 #   once its rule set is applied and the node's connectivity check passes, and
 #   puts it back whenever it finds table inet boxe missing or of the wrong
 #   shape. RBAC cannot name "its own node" for a DaemonSet, so the
@@ -73,7 +73,7 @@ rules:
 - apiGroups: [events.k8s.io]
   resources: [events]
   verbs: [create]
-# P8.4: a privileged Sandbox pod's RuntimeClass names the CRI handler whose
+# A privileged Sandbox pod's RuntimeClass names the CRI handler whose
 # privileged_without_host_devices boxe-node checks before registering it.
 - apiGroups: [node.k8s.io]
   resources: [runtimeclasses]
@@ -186,7 +186,7 @@ spec:
       terminationGracePeriodSeconds: 5
       nodeSelector:
         boxe.dev/sandbox-node: "true"
-      # Tolerates the startup taint it exists to remove (Q38).
+      # Tolerates the startup taint it exists to remove.
       tolerations:
       - {key: boxe.dev/sandbox-node, operator: Exists}
       - {key: boxe.dev/not-enforcing, operator: Exists, effect: NoSchedule}
@@ -196,19 +196,20 @@ spec:
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         args:
         - {{ printf "-exempt-namespaces=%s" (join "," .Values.node.exemptNamespaces) | quote }}
-        # The install's ingress settings, equal to boxe-egress's (P4.6): the
+        # The install's ingress settings, equal to boxe-egress's: the
         # DNS relay answers an ingress hostname only where a sandboxToken
         # rule covers it.
         - -ingress-domain=$(BOXE_INGRESS_DOMAIN)
         - -ingress-audience=$(BOXE_INGRESS_AUDIENCE)
         - -metrics-listen=:9465
-        # The install's trust domain (deploy/charts/boxe/templates/settings.yaml, P5.6).
+        # The install's trust domain (deploy/charts/boxe/templates/settings.yaml).
         - -trust-domain=$(BOXE_TRUST_DOMAIN)
-        # P5.10: a Sandbox pod on any other RuntimeClass is not registered
+        # A Sandbox pod on any other RuntimeClass is not registered
         # (the standing drop applies) and gets no Tunnel or certificate.
         - -sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
         - {{ printf "-table-owner=%s" .Values.node.tableOwner | quote }}
         {{- include "boxe.nodeTimingArgs" . | nindent 8 }}
+        - {{ printf "-table-owner=%s" .Values.node.tableOwner | quote }}
         # /metrics on the node's address: boxe_decisions_total and the event
         # counters of the DNS relay (docs/dev/contracts/decision-event.md).
         # Sandboxes cannot reach it: their TCP goes to their Tunnel.

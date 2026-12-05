@@ -17,7 +17,7 @@ spec:
       hosts: [git.example.com]
       routes: [{methods: [POST]}]
 ---
-# Audit, under the Enforce wildcard: D41.
+# Audit, under the Enforce wildcard.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: trial, namespace: t}
@@ -61,7 +61,7 @@ spec:
       ports: [443]
       routes: [{methods: [GET]}]
 ---
-# Explicit nulls (D18) and a cleartext credential.
+# Explicit nulls and a cleartext credential.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: nulls, namespace: u}
@@ -80,7 +80,7 @@ spec:
       effects:
         replaceHeaders: [{header: Authorization, credentialUri: "boxe-secret://k8s.boxe.dev/u/c/token"}]
 ---
-# D50: the same host with and without a credential, overlapping selectors.
+# The same host with and without a credential, overlapping selectors.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: keyed, namespace: u}
@@ -92,8 +92,8 @@ spec:
       effects:
         replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/u/a/key"}]
 ---
-# Audit on a wildcard with routes omitted (D40); routes: [] with a
-# credential on an exact host (D21).
+# Audit on a wildcard with routes omitted; routes: [] with a
+# credential on an exact host.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: cdn, namespace: w}
@@ -138,8 +138,7 @@ spec:
       hosts: [same.example.com]
       routes: [{methods: [POST]}]
 ---
-# An Audit passthrough on the Enforce https host: a conflict across modes
-# (D42).
+# An Audit passthrough on the Enforce https host: a conflict across modes.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: same-pass, namespace: x}
@@ -151,7 +150,7 @@ spec:
       hosts: [same.example.com]
       ports: [443]
 ---
-# D47 as amended: both routes omitted, so verdict and routes stay the same,
+# Both routes omitted, so verdict and routes stay the same,
 # but switching the Audit rule to Enforce starts injecting its Secret.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
@@ -177,7 +176,7 @@ spec:
   - https:
       hosts: [same2.example.com]
 ---
-# routes: [] on a wildcard in Enforce stays an error (D21, D47).
+# routes: [] on a wildcard in Enforce stays an error.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: probe, namespace: z}
@@ -199,7 +198,7 @@ spec:
       hosts: [n.example.com]
       ports: null
 ---
-# D48 as amended: a selector nothing satisfies, whose own rules conflict.
+# A selector nothing satisfies, whose own rules conflict.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: nobody, namespace: n2}
@@ -211,7 +210,7 @@ spec:
   - https: {hosts: [x.example.com]}
   - tlsPassthrough: {hosts: [x.example.com], ports: [443]}
 ---
-# Credential URIs (D90, D93): shapes the bundled providers refuse, and a
+# Credential URIs: shapes the bundled providers refuse, and a
 # third-party provider.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy

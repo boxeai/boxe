@@ -1,5 +1,5 @@
 // Package policyschema is the LIST gate of the CRD skew guard
-// (docs/dev/architecture.md section 7, decision D80): an EgressPolicy LIST is
+// (docs/dev/architecture.md section 7): an EgressPolicy LIST is
 // trusted only when it is one unpaged response whose schema sentinel
 // (v1alpha1.SchemaSentinel) has every widening field intact. One unpaged
 // response comes from one decoder, so an intact sentinel shows that the
@@ -9,7 +9,7 @@
 // by name, a policy watch per CRD generation, every LIST through the gate and
 // the cached sentinel held intact. boxe-egress (and through it
 // boxe-controller) watches EgressPolicies through Egress; boxe-controller
-// (P5.6) and boxe-ingress (P5.7) watch IngressPolicies through Ingress, whose
+// and boxe-ingress watch IngressPolicies through Ingress, whose
 // sentinel sets every IngressPolicy field. It is a package of its own so
 // that every component that caches policies, such as boxe-node's DNS relay,
 // gates its LISTs the same way, from one copy of the trust logic.
@@ -34,7 +34,7 @@ import (
 )
 
 // ErrUntrusted marks every error that says a policy cache is readable but
-// not shown to be decoded under the CRD's current schema (P5.7): a LIST the
+// not shown to be decoded under the CRD's current schema: a LIST the
 // gate refused, a cached sentinel that is not intact, a watch opened under
 // an older CRD generation, a CRD that is gone. Both sentinel errors are
 // ErrUntrusted. It is not set for a cache that is merely not synced or whose
@@ -53,7 +53,7 @@ func (e *untrusted) Is(target error) bool { return target == ErrUntrusted }
 var ErrSentinel error = &untrusted{"EgressPolicy schema sentinel missing or pruned"}
 
 // ErrIngressSentinel marks every refusal of the IngressPolicy sentinel
-// check (P5.6). It is ErrUntrusted.
+// check. It is ErrUntrusted.
 var ErrIngressSentinel error = &untrusted{"IngressPolicy schema sentinel missing or pruned"}
 
 // Schema is one kind's schema sentinel: where it lives, the fields its
@@ -66,7 +66,7 @@ type Schema struct {
 	// of v1alpha1.WideningFields.
 	Fields func() []string
 	// CanaryNodes are the preserved object nodes where the sentinel sets
-	// the schema canary (v1alpha1.SchemaCanaryField, D82), in the same
+	// the schema canary (v1alpha1.SchemaCanaryField), in the same
 	// syntax. CheckSentinel holds each canary intact: a pruned one shows
 	// that the LIST was decoded by an API server that prunes there.
 	CanaryNodes func() []string
@@ -78,7 +78,7 @@ type Schema struct {
 	want   map[string]any
 }
 
-// Egress is the EgressPolicy schema sentinel (D80): the widening fields.
+// Egress is the EgressPolicy schema sentinel: the widening fields.
 var Egress = &Schema{
 	Kind: "EgressPolicy", Namespace: v1alpha1.SchemaSentinelNamespace, Name: v1alpha1.SchemaSentinelName,
 	Fields: func() []string { return v1alpha1.WideningFields }, Err: ErrSentinel,
@@ -86,7 +86,7 @@ var Egress = &Schema{
 	object:      func() any { return v1alpha1.SchemaSentinel() },
 }
 
-// Ingress is the IngressPolicy schema sentinel (P5.6): every field of the
+// Ingress is the IngressPolicy schema sentinel: every field of the
 // spec, so that boxe-controller writes IngressPolicy status only from a LIST
 // decoded under a schema that knows them all.
 var Ingress = &Schema{

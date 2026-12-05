@@ -12,7 +12,7 @@ import (
 	"github.com/samueltorres/boxe/internal/policy"
 )
 
-// The CRD skew guard (docs/dev/architecture.md section 7, decision D25). An API server holding
+// The CRD skew guard (docs/dev/architecture.md section 7). An API server holding
 // an older EgressPolicy CRD prunes fields it does not know, and a pruned
 // field whose absence allows more (routes, paths) silently widens a policy.
 // The gateway cannot see what was pruned, so it reads the CRD itself and
@@ -47,8 +47,8 @@ func checkSchemaRevision(crd *metav1.ObjectMeta) error {
 	return nil
 }
 
-// decodePolicy is policy.Decode, the decoder every component shares
-// (Q218): fields this build does not know (from a newer CRD, or misspelled)
+// decodePolicy is policy.Decode, the decoder every component shares:
+// fields this build does not know (from a newer CRD, or misspelled)
 // reject the policy as Invalid.
 func decodePolicy(u *unstructured.Unstructured) (*v1alpha1.EgressPolicy, []string) {
 	return policy.Decode(u)

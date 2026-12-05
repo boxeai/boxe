@@ -160,7 +160,7 @@ var presignParams = map[string]bool{
 // then encoded value. Repeated keys are kept, empty parameters dropped, a key
 // without '=' gets an empty value.
 //
-// A raw '+' in the query is refused (decision D9): aws-c-auth reads it as a
+// A raw '+' in the query is refused: aws-c-auth reads it as a
 // plus, botocore signs it raw and Go's url.ParseQuery reads a space, so no
 // re-signing could be faithful to every client, and anything else in the
 // gateway that parses the query could disagree with AWS. The SDKs never send

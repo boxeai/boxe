@@ -4,8 +4,8 @@
 // Derived from ate-gress (https://github.com/ate-tooling/ate-gress),
 // internal/lint/lint.go at v0.1.1 (Severity, Check, Finding and the
 // shape of Run), with boxe's own checks: conflicts found by label-selector
-// overlap, the most-specific-pattern slot rule (D19), Audit shadowing and
-// switching (D40, D41) and credential effects.
+// overlap, the most-specific-pattern slot rule, Audit shadowing and
+// switching and credential effects.
 
 // Package lint finds mistakes in a set of EgressPolicy manifests that show
 // without a request: what the API server or the compiler would refuse,
@@ -250,7 +250,7 @@ func RunInstall(set *policyfile.Set, install policy.Install) []Finding {
 			case overlap:
 				l.pair(a, b, witness, "")
 			case a == b:
-				// D48 as amended: say so, and still check the policy
+				// Say so, and still check the policy
 				// against itself, as a cluster compiles it for any
 				// Sandbox it would select after an edit.
 				l.add(SelectsNothing, a, "spec.sandboxSelector", "selects no Sandbox: no label set satisfies every requirement of this selector, so the policy has no effect")
@@ -307,7 +307,7 @@ func (l *linter) rules(d *policyfile.Document) {
 		emptyRoutes := r.kind != policy.KindTLSPassthrough && r.routes != nil && len(r.routes) == 0
 		if audit && wild != "" && emptyRoutes {
 			// The documented host-discovery recipe (architecture section
-			// 5): one warning, not an error (D47 as amended).
+			// 5): one warning, not an error.
 			l.add(AuditWildcard, d, field+".hosts", "host-discovery recipe: Audit rule on %q with routes: []: every request to a matching name that no Enforce rule decides is forwarded and recorded as would-deny, an open door for the Sandboxes this policy selects; it does not show pinned-TLS clients or passthrough traffic. Remove it once the hosts are known", wild)
 		} else if emptyRoutes {
 			if wild != "" {
@@ -453,7 +453,7 @@ func AsEnforce(p *v1alpha1.EgressPolicy) *v1alpha1.EgressPolicy {
 }
 
 // slotChecks finds, within one mode, the rules of a and b that the
-// most-specific-pattern rule makes add nothing on some names (D19).
+// most-specific-pattern rule makes add nothing on some names.
 func (l *linter) slotChecks(a, b *policyfile.Document, sandbox string) {
 	type ent struct {
 		d    *policyfile.Document
@@ -548,7 +548,7 @@ func hostList(hs []policy.HostPattern) string {
 	return strings.Join(out, ", ")
 }
 
-// credentialMismatch reports conflict c as D50's case when some of its rules
+// credentialMismatch reports conflict c as a credential mismatch when some of its rules
 // have a credential and others none, and says so.
 func (l *linter) credentialMismatch(d *policyfile.Document, c policy.Conflict, sandbox string) bool {
 	var with, without []policy.RuleRef

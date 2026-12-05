@@ -73,7 +73,7 @@ func TestWatcherCRDSkewGuard(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	// The schema sentinel, as the install manifests create it (D80).
+	// The schema sentinel, as the install manifests create it.
 	if err := c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.SchemaSentinelNamespace}}); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ spec:
 	for _, tc := range []struct {
 		name  string
 		value *string
-	}{{"older revision", str("1")}, {"revision 3, which prunes credential.awsSigV4 (P3.4)", str("3")}, {"revision 4, which prunes credential.sandboxToken (P4.6)", str("4")}, {"revision 5, which has no effects (P5.9)", str("5")}, {"revision 6, which prunes (before D82)", str("6")}, {"missing", nil}, {"unreadable", str("two")}} {
+	}{{"older revision", str("1")}, {"revision 3, which prunes credential.awsSigV4", str("3")}, {"revision 4, which prunes credential.sandboxToken", str("4")}, {"revision 5, which has no effects", str("5")}, {"revision 6, which prunes", str("6")}, {"missing", nil}, {"unreadable", str("two")}} {
 		setAnnotation(tc.value)
 		waitFor(tc.name+": policies unknown", unknown)
 		setAnnotation(str(strconv.Itoa(v1alpha1.SchemaRevision)))
@@ -200,7 +200,7 @@ spec:
 	setAnnotation(str(strconv.Itoa(v1alpha1.SchemaRevision + 1)))
 	waitFor("a newer revision is accepted", allowed)
 
-	// D82: a misspelled field under the current, non-pruning CRD. The API
+	// A misspelled field under the current, non-pruning CRD. The API
 	// server accepts and keeps it; the policy is rejected as Invalid, the
 	// field named, and keeps denying its host, whose route would otherwise
 	// be allowed.
@@ -297,7 +297,7 @@ spec:
 		return ok, fmt.Sprintf("%s, rejections %+v", fmt_(d, nil), rej)
 	})
 
-	// boxe-controller's status round over the same caches (P2.5): b is
+	// boxe-controller's status round over the same caches: b is
 	// Invalid with the unknown field named, a is Accepted, and the
 	// conditions are written to the status subresource.
 	dc, err := dynamic.NewForConfig(cfg)

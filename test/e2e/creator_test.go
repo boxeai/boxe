@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P4.2 end-to-end: creator stamping (docs/dev/contracts/creator-stamp.md) on the
+// End-to-end: creator stamping (docs/dev/contracts/creator-stamp.md) on the
 // kind cluster, with users impersonated by kubectl --as and a service
 // account standing in for a controller that acts for users.
 //
@@ -11,7 +11,7 @@
 //     adoption, on the Sandbox's pod template and its pod (also after
 //     suspend and resume); an unclaimed warm-pool pod records nobody;
 //   - a claim by bob against an empty warm pool (replicas 0) is served by a
-//     Sandbox the controller makes for it (D4): its pod template and pod
+//     Sandbox the controller makes for it: its pod template and pod
 //     record bob, its own metadata nobody;
 //   - a claim or Sandbox that names anyone but its requester is refused;
 //   - every update that alters or removes the stamp, on the claim, the
@@ -298,7 +298,7 @@ func TestCreatorStamp(t *testing.T) {
 		t.Fatal("no adopted Sandbox for alice")
 	}
 
-	// D4: with no warm Sandbox free, the controller serves the claim with a
+	// With no warm Sandbox free, the controller serves the claim with a
 	// Sandbox it makes at claim time, stamped on the pod template only.
 	t.Run("claim against an empty warm pool records bob on the pod only", func(t *testing.T) {
 		if r := crGet(t, "sandboxwarmpool", "cr-empty", "{.spec.replicas}"); r != "0" {

@@ -89,7 +89,7 @@ func startAdmission(t *testing.T, files ...string) (*rest.Config, dynamic.Interf
 	return cfg, admin, kube
 }
 
-// TestSandboxClassUse is D113's proof: the CEL authorizer check
+// TestSandboxClassUse proves the use grant: the CEL authorizer check
 // authorizer.group(...).resource('sandboxclasses').namespace(n).name(x).check('use')
 // is satisfied by a namespaced RoleBinding (to a user or a group) granting
 // use on x in n, and by a ClusterRoleBinding in every namespace; without a
@@ -209,7 +209,7 @@ func TestSandboxClassUse(t *testing.T) {
 	}
 }
 
-// TestClassLabelGuard (D117): only boxe-controller puts boxe.dev/class in a
+// TestClassLabelGuard: only boxe-controller puts boxe.dev/class in a
 // SandboxTemplate, and only agent-sandbox's controller in an agent-sandbox
 // Sandbox's pod template or a pod. An update that keeps it is not checked.
 func TestClassLabelGuard(t *testing.T) {

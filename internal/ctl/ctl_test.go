@@ -154,11 +154,11 @@ func TestExplain(t *testing.T) {
 		args []string
 		want []string
 	}{
-		// D19: the deciding pattern, and a less specific one that adds
+		// The deciding pattern, and a less specific one that adds
 		// nothing.
 		{[]string{"-n", "t", "-l", "app=web", "GET", "https://api.example.com/v1/x"},
 			[]string{"decision      allow", "host pattern  api.example.com", "template      /v1/**", "*.example.com:443 also matches api.example.com but adds nothing"}},
-		// D41: an Enforce rule decided and an Audit rule was shadowed.
+		// An Enforce rule decided and an Audit rule was shadowed.
 		{[]string{"-n", "t", "-l", "app=web", "GET", "https://www.example.com/static/a"},
 			[]string{"host pattern  *.example.com", "mode          Enforce", "Audit rule t/trial rules[0].https www.example.com:443 is shadowed here", "switching its policy to Enforce can change this decision"}},
 		// The same request as if Audit were Enforce.
@@ -167,17 +167,17 @@ func TestExplain(t *testing.T) {
 		// An Audit would-deny.
 		{[]string{"-n", "t", "-l", "app=web", "GET", "https://anything.org/"},
 			[]string{"decision      audit", "mode          Audit", "Enforce would deny it with NoMatchingRoute"}},
-		// D17.
+		// A method no route allows.
 		{[]string{"-n", "t", "-l", "app=x", "TRACE", "https://api.example.com/v1/x"},
 			[]string{"decision      deny", `method "TRACE" not supported by routes`}},
-		// A credential, with the D11 and D91 reminder.
+		// A credential, with the reminder that the grant table must grant it.
 		{[]string{"-n", "u", "-l", "role=human", "GET", "http://c.example.org/"},
 			[]string{"credential    authorization=boxe-secret://k8s.boxe.dev/u/c/token (replaces header authorization from boxe-secret://k8s.boxe.dev/u/c/token (each only when the request carries it))",
 				"namespace policy must grant"}},
-		// D59: TRACE never gets past a credential rule, routes or not.
+		// TRACE never gets past a credential rule, routes or not.
 		{[]string{"-n", "u", "-l", "role=human", "TRACE", "http://c.example.org/"},
 			[]string{"decision      deny", "never allowed on a host whose rules carry a credential", "credential    none"}},
-		// The query is not matched (P2.2, D58).
+		// The query is not matched.
 		{[]string{"-n", "t", "-l", "app=web", "GET", "https://api.example.com/v1/x?service=git-receive-pack"},
 			[]string{"decision      allow", "query ignored for matching"}},
 		// Rejected policies for this Sandbox.
@@ -209,7 +209,7 @@ func TestExplain(t *testing.T) {
 	}
 }
 
-// TestSentinelIgnored: boxectl drops the schema sentinel (D80), so the
+// TestSentinelIgnored: boxectl drops the schema sentinel, so the
 // install manifests lint clean and no decision comes from it.
 func TestSentinelIgnored(t *testing.T) {
 	sentinel := "../../deploy/charts/boxe/templates/schema-sentinel.yaml"
@@ -256,17 +256,17 @@ func squash(s string) string {
 	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return r == ' ' }), " ")
 }
 
-// TestAmendments covers the decider's D46-D49 follow-ups.
+// TestAmendments covers lint's exit codes and the decider's later rules.
 func TestAmendments(t *testing.T) {
 	// The Audit discovery recipe: exit 0 by default, 1 with --fail-on
-	// warning (D47).
+	// warning.
 	if code, out, _ := runCmd(t, "", "lint", "-f", "../lint/testdata/discovery.yaml"); code != ExitOK {
 		t.Errorf("discovery recipe: exit %d\n%s", code, out)
 	}
 	if code, out, _ := runCmd(t, "", "lint", "--fail-on", "warning", "-f", "../lint/testdata/discovery.yaml"); code != ExitFailed {
 		t.Errorf("discovery recipe, --fail-on warning: exit %d\n%s", code, out)
 	}
-	// The credential-on-switch case exits non-zero (D47).
+	// The credential-on-switch case exits non-zero.
 	code, out, _ := runCmd(t, "", "lint", "-f", "../lint/testdata/mixed.yaml")
 	if code != ExitFailed || !strings.Contains(out, "cred/keyed-trial: spec.rules[0].https: error BX101") {
 		t.Errorf("credential on switch: exit %d\n%s", code, out)
