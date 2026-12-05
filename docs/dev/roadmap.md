@@ -27,7 +27,6 @@ Everything on this page is open; nothing here is built. When you finish an item,
 - **Provider pinning, end to end.** The gateway accepts a Credential Provider only with the SPIFFE ID its `credentialProviders` entry pins. A unit test covers it; no e2e test shows a provider with the wrong identity refused, because a test cannot change the immutable `boxe-install` without restarting the gateway. Needs a gate step that installs a second selection.
 - **Hour-long fuzz runs.** `make fuzz FUZZTIME=1h`, every target.
 - **Fresh-cluster guide run.** Follow the install guide and quickstart as written on a cluster built from nothing.
-- **Install through Flux and Argo CD.** The chart is tested with Helm 4 on kind; no test installs or upgrades it through Flux (`crds: CreateReplace`) or Argo CD.
 - **Publish the chart and images.** No release builds the images for arm64 and amd64, packages the chart with `version` and `appVersion` set, and pushes both to an OCI registry.
 - **Console walk-through.** Walk every console view on kind and add the console e2e to the gate's sign-off.
 

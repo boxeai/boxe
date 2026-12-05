@@ -52,7 +52,8 @@ credentialProviders: {{ .Values.settings.credentialProviders | toJson | quote }}
 {{/*
 boxe.settingsGuard: boxe-install is immutable, so an upgrade that changes it
 would fail half-applied. Refuse it before anything is applied, naming the
-keys that differ. Needs a cluster (lookup); helm template skips it.
+keys that differ. Needs a cluster (lookup); helm template skips it, and so
+does Argo CD, which renders with it (settings.yaml has what stands in).
 */}}
 {{- define "boxe.settingsGuard" -}}
 {{- $have := lookup "v1" "ConfigMap" "boxe-system" "boxe-install" -}}

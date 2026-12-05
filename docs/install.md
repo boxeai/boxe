@@ -56,7 +56,7 @@ The chart holds:
 - **The CRDs**, in its `crds/` directory: `Sandbox`, `SandboxClass`, `SandboxPool`, `EgressPolicy` and `IngressPolicy`, all in `boxe.samueltorres.github.io`. Helm installs them first and waits until they are established, so the rest of the chart can create policies.
 - **Everything else**: the settings ConfigMap `boxe-install`, the two schema sentinels (`boxe-system/boxe-schema-sentinel`, an `EgressPolicy` and an `IngressPolicy`), the CRD revision guard, `boxe-podcert`, `boxe-identity`, `boxe-controller`, the two Credential Providers, `boxe-egress`, `boxe-ingress`, `boxe-node`, the admission policies, two init Jobs, and the CAs:
   - **The CAs.** A cert-manager self-signed `Issuer` (`boxe-selfsigned`) and one `Certificate` per CA root, and the CronJob `boxe-ca-rotate`, which every minute turns each root cert-manager issues into the CA pool the signers read and publishes its ClusterTrustBundle. The components start signing once their pool exists, within a minute or two of install. See [rotation](guides/operations.md#rotation) for the `ca` values.
-  - **The init Jobs.** `boxe-identity-init` creates the Sandbox Token signing keys and `boxe-ingress-init` the People session key, each once, never overwriting an existing one. Each is named by a hash of its spec, so an upgrade that changes it runs it again, harmlessly.
+  - **The init Jobs.** `boxe-identity-init` creates the Sandbox Token signing keys and `boxe-ingress-init` the People session key, each once, never overwriting an existing one. Each is named by a hash of its spec, so an upgrade that changes it runs it again, harmlessly. A finished Job stays until an upgrade replaces it.
 
 The chart installs into `boxe-system` only, and refuses any other namespace: SPIFFE IDs, Secret names and the admission policies name it. Its values are checked against a schema, so a misspelt key fails the install. Helm applies ConfigMaps before the workloads that read them. Until the `EgressPolicy` sentinel is listed intact, `boxe-egress` denies all egress; until the `IngressPolicy` sentinel is, `boxe-ingress` refuses all ingress. Never delete the sentinels.
 
@@ -64,9 +64,70 @@ The chart installs into `boxe-system` only, and refuses any other namespace: SPI
 
 **The CRDs on upgrade.** Helm installs `crds/` on the first install only, and never upgrades or deletes them. boxe's CRDs must be upgraded with every release, before the components ([why](guides/operations.md#upgrades-and-the-crd-skew-guard)), and never to an older version:
 
-- **Flux**: set `install.crds: CreateReplace` and `upgrade.crds: CreateReplace` on the HelmRelease.
-- **Argo CD** applies the chart's CRDs on every sync. Give the Application `ServerSideApply=true`, since the CRDs are large.
+- **Flux**: set `install.crds: CreateReplace` and `upgrade.crds: CreateReplace` on the HelmRelease ([below](#with-flux)).
+- **Argo CD** applies the chart's CRDs on every sync ([below](#with-argo-cd)).
 - **Helm alone**: apply them yourself before every upgrade, as in [Upgrade](#upgrade).
+
+### With Flux
+
+Package the chart (`helm package deploy/charts/boxe`), publish it in a Helm repository Flux can read, and install it with a HelmRelease. Flux runs Helm itself, so everything above holds, the settings guard included. Required: the release `boxe` in `boxe-system`, and `crds: CreateReplace` on install and on upgrade:
+
+```yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: {name: boxe, namespace: flux-system}
+spec:
+  interval: 10m
+  timeout: 10m
+  releaseName: boxe
+  targetNamespace: boxe-system
+  storageNamespace: boxe-system
+  chart:
+    spec:
+      chart: boxe
+      version: <the chart version>
+      sourceRef: {kind: HelmRepository, name: boxe}   # your repository
+  install: {crds: CreateReplace}
+  upgrade: {crds: CreateReplace}
+  driftDetection: {mode: warn}
+  values: {}                                         # your values
+```
+
+Create `boxe-system` first, or add `install.createNamespace: true`. Flux waits for the release to be ready; `timeout: 10m` leaves room for a first install, whose components wait for their CAs. Drift detection (`warn` or `enabled`) finds no drift in a boxe release. Flux keeps the release as Helm release `boxe`, so `helm -n boxe-system status boxe` shows it. To take a release from Flux back to Helm, suspend the HelmRelease (`spec.suspend: true`) before deleting it: deleting one that is not suspended uninstalls boxe.
+
+### With Argo CD
+
+Package and publish the chart as for Flux, and install it with an Application. Required: the release `boxe` and destination namespace `boxe-system`, the sync option `ServerSideApply=true` (the CRDs are too large for client-side apply's annotation) and server-side diff:
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: boxe
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+spec:
+  project: default
+  source:
+    repoURL: https://charts.example.com          # your repository
+    chart: boxe
+    targetRevision: <the chart version>
+    helm:
+      releaseName: boxe
+      valuesObject: {}                            # your values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: boxe-system
+  syncPolicy:
+    syncOptions: [ServerSideApply=true]
+```
+
+Create `boxe-system` first, or add the sync option `CreateNamespace=true`. After a sync the Application stays Synced and Healthy: the chart has no hooks, no generated values and no TTL'd Jobs for Argo CD to find missing or changed.
+
+Argo CD renders the chart with `helm template`, without the cluster, so the chart's settings guard, which looks up `boxe-install`, cannot run. Instead `boxe-install` is in sync wave `-1`, before everything else: a sync that changes a setting fails there, because the API server refuses to change an immutable ConfigMap, and applies nothing else. Change a setting as with Helm ([install settings](reference/install-settings.md)): delete `boxe-install`, sync, then restart every component.
+
+The e2e suite `TestGitOps` installs and upgrades boxe through Flux 2.10 and Argo CD 3.6 on the kind cluster, with these settings.
 
 ### Images and placement
 
@@ -166,7 +227,7 @@ Then follow the [quickstart](quickstart.md#4-create-a-sandbox) from step 4 on yo
 
 ## Upgrade
 
-Apply the new release's CRDs, then upgrade the release with the same values. Never apply an older release's CRDs. Flux and Argo CD do the first step themselves when set as [above](#install).
+Apply the new release's CRDs, then upgrade the release with the same values. Never apply an older release's CRDs. Flux and Argo CD do the first step themselves when set as [above](#with-flux).
 
 ```shell
 kubectl apply --server-side -f deploy/charts/boxe/crds/

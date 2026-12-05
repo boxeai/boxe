@@ -13,24 +13,29 @@ tests:
   asserts:
   - matchRegex: {path: metadata.name, pattern: '^boxe-(identity|ingress)-init-[0-9a-f]{8}$'}
   - matchRegex: {path: 'metadata.labels["app.kubernetes.io/name"]', pattern: '^boxe-(identity|ingress)-init$'}
-  - equal: {path: spec.ttlSecondsAfterFinished, value: 300}
+# No TTL: Argo CD shows a Job the TTL deleted as missing, so the
+# application would never stay in sync.
+- it: keeps each Job once it finishes
+  documentSelector: {path: kind, value: Job, matchMany: true}
+  asserts:
+  - notExists: {path: spec.ttlSecondsAfterFinished}
 # The hash of the default spec, so that the tests below show it changes. A
 # change to a Job's template changes these; update them with it.
 - it: keeps a name for the same spec
   template: templates/boxe-identity.yaml
   documentSelector: &job {path: kind, value: Job}
   asserts:
-  - equal: {path: metadata.name, value: boxe-identity-init-db5d1e56}
+  - equal: {path: metadata.name, value: boxe-identity-init-3f6872bc}
 - it: renames the Job when its image changes
   template: templates/boxe-identity.yaml
   documentSelector: *job
   set: {image.tag: v2}
   asserts:
-  - notEqual: {path: metadata.name, value: boxe-identity-init-db5d1e56}
+  - notEqual: {path: metadata.name, value: boxe-identity-init-3f6872bc}
   - matchRegex: {path: metadata.name, pattern: '^boxe-identity-init-[0-9a-f]{8}$'}
 - it: renames the Job when its placement changes
   template: templates/boxe-identity.yaml
   documentSelector: *job
   set: {platform.nodeSelector: {pool: x}}
   asserts:
-  - notEqual: {path: metadata.name, value: boxe-identity-init-db5d1e56}
+  - notEqual: {path: metadata.name, value: boxe-identity-init-3f6872bc}

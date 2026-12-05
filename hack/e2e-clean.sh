@@ -13,8 +13,23 @@ CTX="${CTX:-kind-boxe}"
 for n in $(kind get nodes --name boxe); do
   docker exec "$n" sh -c 'nft delete table ip fm_e2e 2>/dev/null; true'
 done
+# TestGitOps hands boxe to Argo CD through Application argocd/boxe-e2e-gitops.
+# It has no resources finalizer, so deleting it leaves boxe installed.
+kubectl --context "$CTX" -n argocd delete applications.argoproj.io boxe-e2e-gitops --ignore-not-found >/dev/null 2>&1 || true
 left="$(kubectl --context "$CTX" get namespaces -o name | sed -n 's|^namespace/\(boxe-e2e-.*\)$|\1|p')"
 [ -n "$left" ] || exit 0
+# A HelmRelease TestGitOps left (in boxe-e2e-gitops) would uninstall boxe
+# when its namespace goes: suspend it and drop the Flux finalizers, so the
+# deletion leaves boxe installed and does not wait for a controller.
+for ns in $left; do
+  for r in helmreleases.helm.toolkit.fluxcd.io helmcharts.source.toolkit.fluxcd.io helmrepositories.source.toolkit.fluxcd.io; do
+    for o in $(kubectl --context "$CTX" -n "$ns" get "$r" -o name 2>/dev/null); do
+      patch='{"metadata":{"finalizers":null}}'
+      case "$r" in helmreleases.*) patch='{"metadata":{"finalizers":null},"spec":{"suspend":true}}' ;; esac
+      kubectl --context "$CTX" -n "$ns" patch "$o" --type=merge -p "$patch" >/dev/null
+    done
+  done
+done
 echo "deleting e2e namespaces a previous run left: $(echo $left)"
 # shellcheck disable=SC2086
 kubectl --context "$CTX" delete namespace $left --wait=true --timeout=300s

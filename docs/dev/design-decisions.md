@@ -16,8 +16,8 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 
 **Consequences.**
 - Helm never upgrades `crds/`. Flux (`crds: CreateReplace`) and Argo CD apply them on every sync; with Helm alone the operator applies them before each upgrade. Components on older CRDs deny all egress (the skew guard), so a forgotten step fails closed.
-- `boxe-install` is immutable, so the chart looks it up and refuses an upgrade whose settings differ, before applying anything, naming the keys.
-- A Job's pod template is immutable, so each init Job is named by a hash of its spec: the same values keep it, a changed spec replaces it and it runs again.
+- `boxe-install` is immutable, so the chart looks it up and refuses an upgrade whose settings differ, before applying anything, naming the keys. Argo CD renders the chart without the cluster, where the lookup finds nothing, so `boxe-install` is in an Argo CD sync wave before everything else: the API server's refusal to change it stops the sync before any other object changes.
+- A Job's pod template is immutable, so each init Job is named by a hash of its spec: the same values keep it, a changed spec replaces it and it runs again. A finished init Job is kept, with no TTL: Argo CD shows a Job the TTL deleted as missing, so the Application would never stay in sync.
 - The release namespace is fixed: SPIFFE IDs, Secret names and the admission policies name `boxe-system`.
 - Flags without a value are changed in a copy of the chart's template.
 
