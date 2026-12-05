@@ -23,6 +23,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/samueltorres/boxe/internal/freshness"
 	"github.com/samueltorres/boxe/internal/policy"
 	"github.com/samueltorres/boxe/internal/policyschema"
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
@@ -107,11 +108,13 @@ func reportingListWatch(lw cache.ListerWatcherWithContext, h *health) *cache.Lis
 // Staleness: a decision sees the objects as the watch last delivered them.
 // While the watches are healthy that lags the API server by the event
 // delivery latency (typically well under a second). A watch that errors
-// marks its cache failing at once, and every CONNECT is then refused
+// marks its cache failing at once, and every decision is then refused
 // (identity_state_unknown, policy_unknown) until a list or watch call
-// succeeds. A connection that dies silently is detected by client-go's
-// HTTP/2 health check (ping after 30 s idle, 15 s timeout), so the worst
-// case before failing closed is about 45 s plus the delivery latency.
+// succeeds. With a freshness tracker (WithFreshness, the gateway's), the
+// view must also be proven fresh: every watch established and a heartbeat
+// answered within its stale-after (internal/freshness); while it is not,
+// every decision is refused the same way. So a connection that dies
+// silently fails closed within stale-after, whatever client-go notices.
 //
 // EgressPolicies are watched per generation of their CRD (the CRD skew
 // guard, schema.go): a watch opened under one schema can keep delivering
@@ -132,6 +135,8 @@ type Watcher struct {
 	pods, sandboxes cache.SharedIndexInformer
 	podH, sbxH      *health
 	onChange        func()
+	// fresh, if set, must judge the view fresh for anything to be decided.
+	fresh *freshness.Tracker
 	// pol is the EgressPolicy CRD and the EgressPolicy watch under the CRD
 	// skew guard (policyschema.Watch).
 	pol *policyschema.Watch
@@ -151,9 +156,20 @@ type decodedPolicies struct {
 	invalid map[policy.PolicyRef][]string
 }
 
+// WatcherOption configures NewWatcher.
+type WatcherOption func(*Watcher)
+
+// WithFreshness has t judge every watch the Watcher opens (one
+// freshness.Watch each: Pod, Sandbox, the EgressPolicy CRD, EgressPolicy),
+// and refuses every decision while t says the view is stale. The caller
+// runs t's heartbeat.
+func WithFreshness(t *freshness.Tracker) WatcherOption {
+	return func(w *Watcher) { w.fresh = t }
+}
+
 // NewWatcher builds the informers. onChange is called (from informer
 // goroutines) after every change to any of the objects.
-func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, onChange func()) (*Watcher, error) {
+func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, onChange func(), opts ...WatcherOption) (*Watcher, error) {
 	mc, err := metadata.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -161,6 +177,9 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, onChange
 	w := &Watcher{
 		TrustDomain: trustDomain, Log: log, onChange: onChange,
 		podH: &health{name: "Pod", log: log}, sbxH: &health{name: "Sandbox", log: log},
+	}
+	for _, o := range opts {
+		o(w)
 	}
 	metaLW := func(gvr schema.GroupVersionResource) cache.ListerWatcherWithContext {
 		return &cache.ListWatch{
@@ -173,7 +192,7 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, onChange
 		}
 	}
 	nsIdx := cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}
-	w.pods = cache.NewSharedIndexInformer(reportingListWatch(metaLW(podGVR), w.podH), &metav1.PartialObjectMetadata{}, 0,
+	w.pods = cache.NewSharedIndexInformer(reportingListWatch(w.tracked("Pod", metaLW(podGVR)), w.podH), &metav1.PartialObjectMetadata{}, 0,
 		cache.Indexers{podUIDIndex: func(obj any) ([]string, error) {
 			m, err := metaOf(obj)
 			if err != nil {
@@ -181,7 +200,7 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, onChange
 			}
 			return []string{string(m.UID)}, nil
 		}})
-	w.sandboxes = cache.NewSharedIndexInformer(reportingListWatch(metaLW(SandboxGVR), w.sbxH), &metav1.PartialObjectMetadata{}, 0, nsIdx)
+	w.sandboxes = cache.NewSharedIndexInformer(reportingListWatch(w.tracked("Sandbox", metaLW(SandboxGVR)), w.sbxH), &metav1.PartialObjectMetadata{}, 0, nsIdx)
 	// EgressPolicies are watched unstructured, so that fields this build
 	// does not know are seen (decodePolicy) rather than dropped; the CRD by
 	// name, so RBAC grants it by resourceName.
@@ -189,7 +208,7 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, onChange
 	if err != nil {
 		return nil, err
 	}
-	if err := w.watchPolicies(crdLW, policyLW); err != nil {
+	if err := w.watchPolicies(w.tracked("EgressPolicy CRD", crdLW), w.tracked("EgressPolicy", policyLW)); err != nil {
 		return nil, err
 	}
 	for _, x := range w.informers() {
@@ -198,6 +217,23 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, onChange
 		}
 	}
 	return w, nil
+}
+
+// tracked is lw judged by the freshness tracker as name, or lw without one.
+func (w *Watcher) tracked(name string, lw cache.ListerWatcherWithContext) cache.ListerWatcherWithContext {
+	if w.fresh == nil {
+		return lw
+	}
+	return w.fresh.Watch(name).Wrap(lw)
+}
+
+// freshErr says why the view is stale, nil while it is fresh or no tracker
+// judges it.
+func (w *Watcher) freshErr() error {
+	if w.fresh == nil {
+		return nil
+	}
+	return w.fresh.Err()
 }
 
 // watchPolicies sets the EgressPolicy side: the CRD and the policies, from
@@ -266,10 +302,11 @@ func (w *Watcher) Run(ctx context.Context) {
 	}
 }
 
-// Ready implements Cluster.
-func (w *Watcher) Ready() error { return errors.Join(w.podH.ready(), w.sbxH.ready()) }
+// Ready implements Cluster. A stale view is not ready.
+func (w *Watcher) Ready() error { return errors.Join(w.freshErr(), w.podH.ready(), w.sbxH.ready()) }
 
 // PoliciesReady reports whether the EgressPolicy cache can be trusted: the
+// view is fresh (with a freshness tracker), the
 // cluster's EgressPolicy CRD carries a schema revision at least
 // v1alpha1.SchemaRevision, the watch was opened under the CRD's generation,
 // is synced from a LIST the gate trusted and is healthy, and the schema
@@ -281,6 +318,9 @@ func (w *Watcher) PoliciesReady() error {
 
 // readyPolicyWatch is the EgressPolicy cache, if policies can be decided.
 func (w *Watcher) readyPolicyWatch() (*policyschema.Cache, error) {
+	if err := w.freshErr(); err != nil {
+		return nil, err
+	}
 	crd, err := w.pol.CRD()
 	if err != nil {
 		return nil, err

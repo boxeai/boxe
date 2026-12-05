@@ -282,6 +282,7 @@ Derived in-process from the same records, labelled only by bounded fields, never
 | `boxe_ingress_delivery_open_streams` | | Delivered streams `boxe-node` holds open now |
 | `boxe_ingress_delivery_handshake_failures_total` | | TLS handshakes refused on `boxe-node`'s delivery listener (not decisions) |
 | `boxe_node_api_stale` | | Gauge: 1 while `boxe-node`'s view of the API is stale (the DNS relay answers `SERVFAIL` and delivery refuses), else 0 |
+| `boxe_egress_api_stale`, `boxe_ingress_api_stale` | | Gauge: 1 while that gateway's processor cannot prove its view of the API fresh (it then refuses every decision), else 0; 1 from start-up until the first proof |
 | `boxe_node_policy_narrowings_total` | | Narrowings of a Sandbox's Egress Policy `boxe-node` detected ([tunnel to gateway](tunnel-to-gateway.md#policy-narrowing-resets-tunnels)) |
 | `boxe_node_tunnel_policy_resets_total` | `phase`: `narrowed`, `window` | Tunnels reset because their Sandbox's policy narrowed |
 

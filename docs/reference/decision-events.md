@@ -238,7 +238,7 @@ The status answers the Tunnel's CONNECT. The Guest sees its TCP connection reset
 | `connect_accepted` | allow | — | The tunnel is open. Its inner connection is decided next. |
 | `connect_malformed` | deny | 400 | Not a well-formed CONNECT |
 | `certificate_invalid` | deny | 403 | The Tunnel's certificate is not a valid Sandbox Certificate |
-| `identity_state_unknown` | deny | 503 | The gateway cannot read the live Sandbox and pod state |
+| `identity_state_unknown` | deny | 503 | The gateway cannot read the live Sandbox and pod state, or cannot prove its view of the API fresh |
 | `sandbox_not_found` | deny | 403 | The certificate's Sandbox does not exist, or the pod is not that Sandbox's |
 | `sandbox_uid_mismatch` | deny | 403 | The Sandbox was re-created under the same name |
 | `pod_not_found` | deny | 403 | The certificate's pod does not exist |
@@ -247,7 +247,7 @@ The status answers the Tunnel's CONNECT. The Guest sees its TCP connection reset
 | `sandbox_not_claimed` | deny | 403 | A warm-pool Sandbox no claim has adopted: no identity yet |
 | `binding_ambiguous` | deny | 403 | The pod's binding to a Sandbox is ambiguous |
 | `claim_mismatch` | deny | 403 | The certificate's claim is not the Sandbox's current one |
-| `policy_unknown` | deny | 503 | The gateway cannot determine the effective policy (for example while the CRD skew guard distrusts the policies) |
+| `policy_unknown` | deny | 503 | The gateway cannot determine the effective policy (for example while the CRD skew guard distrusts the policies, or while it cannot prove its view of the API fresh) |
 | `no_egress_policy` | deny | 403 | No `EgressPolicy` selects the Sandbox |
 | `extproc_unavailable` | deny | 503 | Envoy could not reach the decision service, or it timed out. Written by Envoy, without `sandbox`. |
 
@@ -329,12 +329,12 @@ Eight refusals between authenticating the Caller and admitting it are sent on th
 | `person_token_expired` | deny | 401 | People: a bearer token past `exp` |
 | `person_token_wrong_audience` | deny | 401 | People: a bearer token for no configured audience |
 | `oidc_unavailable` | deny | 503 | People: the issuer's discovery document was never loaded |
-| `identity_state_unknown` | deny | 503 | The gateway cannot read the target's live state |
+| `identity_state_unknown` | deny | 503 | The gateway cannot read the target's live state, or cannot prove its view of the API fresh |
 | `sandbox_not_found` | deny | 403 (`not_allowed`) | The hostname names no Sandbox |
 | `sandbox_not_claimed` | deny | 403 (`not_allowed`) | The target has no identity yet |
 | `binding_ambiguous` | deny | 403 (`not_allowed`) | The target's binding is ambiguous |
 | `pod_not_active` | deny | 403 (`not_allowed`) | The target's pod is being deleted |
-| `policy_unknown` | deny | 503 | The policies could not be read |
+| `policy_unknown` | deny | 503 | The policies could not be read, or the gateway cannot prove its view of the API fresh |
 | `no_ingress_policy` | deny | 403 (`not_allowed`) | No `IngressPolicy` selects the target |
 | `caller_not_allowed` | deny | 403 (`not_allowed`) | Policies select the target, but no rule names the port with an entry matching the Caller |
 | `ingress_policy_invalid` | deny | 403 (`not_allowed`) | As `caller_not_allowed`, and a policy that may select the target is invalid |
@@ -455,6 +455,7 @@ All metric labels have a closed set of values: never a host, path, name or Sandb
 | Metric | Type | Labels | Counts |
 |---|---|---|---|
 | `boxe_node_api_stale` | gauge | | 1 while `boxe-node` cannot prove its view of the API fresh; the DNS relay then answers `SERVFAIL` and delivery refuses |
+| `boxe_egress_api_stale`, `boxe_ingress_api_stale` | gauge | | 1 while that gateway's processor cannot prove its view of the API fresh; it then refuses every decision (`identity_state_unknown`, `policy_unknown`) |
 | `boxe_node_policy_narrowings_total` | counter | | Narrowings of a Sandbox's Egress Policy detected |
 | `boxe_node_tunnel_policy_resets_total` | counter | `phase`: `narrowed`, `window` | Tunnels reset because their Sandbox's Egress Policy narrowed |
 | `boxe_ingress_delivery_handshake_failures_total` | counter | | Failed TLS handshakes on the delivery listener |

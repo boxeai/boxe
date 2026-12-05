@@ -103,6 +103,24 @@ spec:
           Sandbox on its node gets SERVFAIL for every DNS name and no ingress delivery until the node reaches the API
           again; the rule set and Tunnel egress are unchanged.
         runbook_url: docs/guides/operations.md#runbook-boxe-node-api-stale
+  - name: boxe-gateway-freshness
+    rules:
+    # A gateway's processor cannot prove its view of the API fresh (a watch
+    # not established, or no successful GET of its policy CRD, for 30 s). It
+    # refuses every decision: boxe-egress every CONNECT and inner request,
+    # boxe-ingress every request to a Sandbox. The gauge is 1 from start-up until the
+    # first proof: the 1m keeps a restart from paging.
+    - alert: BoxeGatewayAPIStale
+      expr: max by (pod) (boxe_egress_api_stale) == 1 or max by (pod) (boxe_ingress_api_stale) == 1
+      for: 1m
+      labels: {severity: critical}
+      annotations:
+        summary: Gateway {{ $labels.pod }} cannot reach the Kubernetes API (stale)
+        description: >-
+          The gateway pod {{ $labels.pod }} has had no established watch or no successful heartbeat for at least 30 s,
+          so it refuses every new decision (identity_state_unknown or policy_unknown) and is not ready. Connections
+          through its other replicas are unaffected.
+        runbook_url: docs/guides/operations.md#runbook-gateway-api-stale
   - name: boxe-policy
     rules:
     # The EgressPolicy CRD's schema revision is behind boxe's, or the schema

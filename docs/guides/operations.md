@@ -37,7 +37,7 @@ A name that does not resolve was denied by the DNS relay; its events are in the 
 | `not_covered`, `name_not_covered` | No rule covers the host and port (`name_not_covered`: the name, answered `NXDOMAIN`) | Add the host. Mind the port, and `http` against `https` |
 | `route_not_matched`, `path_not_canonical` | The host is allowed; this method and path are not, or the path is ambiguous (`..`, an encoded `/`) | The rule's `routes` |
 | `policy_rejected` | Only rejected (conflicting) policies cover the host | The policies' `Accepted` condition |
-| `policy_unknown` | The policy cannot be determined: everything is denied | The [CRD skew guard](#upgrades-and-the-crd-skew-guard) gauges, or a [stale `boxe-node`](#runbook-boxe-node-api-stale) |
+| `policy_unknown` | The policy cannot be determined: everything is denied | The [CRD skew guard](#upgrades-and-the-crd-skew-guard) gauges, a [stale gateway](#runbook-gateway-api-stale) or a [stale `boxe-node`](#runbook-boxe-node-api-stale) |
 | `credential_refused` | The provider refused the credential (403): namespace not granted, Secret or key missing, IAM role refused | `boxe-egress`'s log line `credential not applied`, with `grpc_code` and the provider's `detail`; `kubectl get credentialgrants` ([Credentials](credentials.md)) |
 | `credential_provider_unknown` | The rule's Credential URI names a provider the install does not select (500) | The URI's host, and `credentialProviders` in `boxe-install` |
 | `credential_unavailable` | The provider was unavailable or timed out, served an empty value or one with a control character (503) | `boxe-credprovider-k8s` or `boxe-credprovider-aws`; `boxe-egress`'s log and `/readyz` |
@@ -76,9 +76,9 @@ Every component serves plain HTTP `/metrics`. Labels hold only bounded values, n
 
 | Component | Port | Main metrics |
 |---|---|---|
-| `boxe-egress`, container `extproc` | 9091 | `boxe_decisions_total{component,stage,decision,reason,verdict,mode}`, `boxe_credential_fetches_total{result}`, `boxe_credential_fetch_duration_seconds`, `boxe_egress_ingress_hosts_total{result}`, `boxe_egress_connection_log_lag_bytes`, the event counters |
+| `boxe-egress`, container `extproc` | 9091 | `boxe_decisions_total{component,stage,decision,reason,verdict,mode}`, `boxe_egress_api_stale`, `boxe_credential_fetches_total{result}`, `boxe_credential_fetch_duration_seconds`, `boxe_egress_ingress_hosts_total{result}`, `boxe_egress_connection_log_lag_bytes`, the event counters |
 | `boxe-node` (the node's address) | 9465 | `boxe_decisions_total` for `dns-relay` and `ingress-delivery`, `boxe_node_api_stale`, `boxe_node_policy_narrowings_total`, `boxe_node_tunnel_policy_resets_total{phase}`, `boxe_ingress_delivery_open_streams` |
-| `boxe-ingress`, container `extproc` | 9091 | `boxe_decisions_total` for `ingress-gateway`, `boxe_ingress_token_keys`, `boxe_ingress_token_key_fetch_errors_total`, `boxe_ingress_delivery_log_lag_bytes` |
+| `boxe-ingress`, container `extproc` | 9091 | `boxe_decisions_total` for `ingress-gateway`, `boxe_ingress_api_stale`, `boxe_ingress_token_keys`, `boxe_ingress_token_key_fetch_errors_total`, `boxe_ingress_delivery_log_lag_bytes` |
 | `boxe-ingress`, container `certs` | 9092 | `boxe_ingress_certs_mints_total`, `boxe_ingress_certs_refusals_total{reason}`, `boxe_ingress_certs_live_leaves`, `boxe_ingress_certs_max_leaves`, `boxe_ingress_certs_new_name_rate` |
 | `boxe-controller` | 9091 | `boxe_egress_policies{state,reason,mode}`, `boxe_egress_policy_crd_schema_outdated`, `boxe_egress_policy_schema_sentinel_invalid`, `boxe_ingress_policy_schema_sentinel_invalid`, `boxe_egress_policy_status_syncs_total{result}`, `boxe_sandbox_reconciles_total{result}` |
 | `boxe-identity` | 9091 | `boxe_identity_token_ready{component="key_pool"\|"issuer_ca"}` |
@@ -97,6 +97,7 @@ boxe ships alert rules for the Ingress Gateway's minting limits, `boxe-node`'s v
 | `BoxeIngressLiveLeavesNearCap` | A replica's live leaves are above 80% of its cap for 5 minutes | warning | [Ingress minting limits](#runbook-ingress-minting-limits) |
 | `BoxeEgressSandboxCyclingIngressHostnames` | A `boxe-egress` replica refused a Sandbox's new ingress hostnames for 5 minutes | warning | [Ingress minting limits](#runbook-ingress-minting-limits) |
 | `BoxeNodeAPIStale` | A `boxe-node` has been stale for 1 minute | critical | [boxe-node API stale](#runbook-boxe-node-api-stale) |
+| `BoxeGatewayAPIStale` | A `boxe-egress` or `boxe-ingress` pod has been stale for 1 minute: it refuses everything | critical | [Gateway API stale](#runbook-gateway-api-stale) |
 | `BoxeEgressPolicySchemaGuardDenying` | The EgressPolicy CRD's schema revision is behind, or its schema sentinel is missing or pruned, for 1 minute: all egress is denied | critical | [Policy schema guard](#runbook-policy-schema-guard) |
 | `BoxeIngressPolicySentinelInvalid` | The IngressPolicy schema sentinel is missing or pruned for 1 minute: all ingress is refused | critical | [Policy schema guard](#runbook-policy-schema-guard) |
 | `BoxePoliciesRejected` | Some EgressPolicy or IngressPolicy has been rejected for 15 minutes | warning | [Rejected policies](#runbook-rejected-policies) |
@@ -168,6 +169,24 @@ It is fresh again once every watch is re-established and a heartbeat has succeed
 4. If heartbeats succeed but a watch is not established, an informer cannot list or watch (RBAC, or a CRD it cannot read). The log names it.
 
 Nothing needs restarting afterwards: DNS and delivery come back within seconds of the API answering.
+
+### Runbook: gateway API stale
+
+Each gateway's processor (container `extproc` of `boxe-egress` and of `boxe-ingress`) judges its view of the API the same way: every watch it decides with must be established (Pods, Sandboxes, its policy CRD and its policies; `boxe-ingress` also Nodes), and a GET of its policy CRD, every 10 seconds with a 5-second timeout, must succeed. When either has not been proven for 30 seconds (the same [timing flags](../reference/install-settings.md#component-flags) as `boxe-node`), it is **stale**: `boxe_egress_api_stale` or `boxe_ingress_api_stale` is 1, its log says `boxe-egress's view of the API is stale` (or `boxe-ingress's`) with the reason, `/readyz` fails, and it refuses every new decision:
+
+- `boxe-egress` refuses every CONNECT and every request on an open tunnel (`identity_state_unknown` or `policy_unknown`);
+- `boxe-ingress` refuses every request to a Sandbox (`identity_state_unknown` or `policy_unknown`). The People login host does not read the cluster and keeps answering.
+
+So a gateway never admits on a view older than about 30 seconds plus one heartbeat. It is fresh again once every watch is re-established and a heartbeat has succeeded; the log says `fresh again`.
+
+**`BoxeGatewayAPIStale`.**
+
+1. Find the pod: the alert's `pod`. Its `extproc` log names the reason (`no successful heartbeat`, or `no established <name> watch`) and any `API heartbeat failed` errors.
+2. If every gateway pod and every `boxe-node` are stale, the API server is down or unreachable. Fix that; egress and ingress are refused until it returns.
+3. If one pod is stale, check its node's path to the `kubernetes` Service (CNI, kube-proxy). Its other replicas keep serving.
+4. If heartbeats succeed but a watch is not established, an informer cannot list or watch (RBAC, or a CRD it cannot read). The log names it.
+
+Nothing needs restarting afterwards.
 
 ### Runbook: policy schema guard
 

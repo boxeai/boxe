@@ -147,13 +147,22 @@ spec:
       - name: extproc
         image: {{ include "boxe.image" (list . "boxe-extproc") }}
         imagePullPolicy: {{ .Values.image.pullPolicy }}
-        args: [run, --namespace=boxe-system, --trust-domain=$(BOXE_TRUST_DOMAIN), --listen=127.0.0.1:9001, --health-listen=:8081,
-               --metrics-listen=:9091, --connection-log=/var/run/boxe-egress/connlog/connections.log,
-               --sigv4-body-limit=1048576,
-               --identity-addr=boxe-identity.boxe-system.svc:9443,
-               --ingress-domain=$(BOXE_INGRESS_DOMAIN), --ingress-audience=$(BOXE_INGRESS_AUDIENCE),
-               --ingress-new-host-rate=0.1, --ingress-new-host-burst=16,
-               --credential-providers=$(BOXE_CREDENTIAL_PROVIDERS)]
+        args:
+        - run
+        - --namespace=boxe-system
+        - --trust-domain=$(BOXE_TRUST_DOMAIN)
+        - --listen=127.0.0.1:9001
+        - --health-listen=:8081
+        - --metrics-listen=:9091
+        - --connection-log=/var/run/boxe-egress/connlog/connections.log
+        - --sigv4-body-limit=1048576
+        - --identity-addr=boxe-identity.boxe-system.svc:9443
+        - --ingress-domain=$(BOXE_INGRESS_DOMAIN)
+        - --ingress-audience=$(BOXE_INGRESS_AUDIENCE)
+        - --ingress-new-host-rate=0.1
+        - --ingress-new-host-burst=16
+        - --credential-providers=$(BOXE_CREDENTIAL_PROVIDERS)
+        {{- include "boxe.freshnessTimingArgs" . | nindent 8 }}
         env:
         {{- include "boxe.apiTimingEnv" . | nindent 8 }}
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
