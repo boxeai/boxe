@@ -31,7 +31,7 @@ cosign verify ghcr.io/samueltorres/boxe/boxe-node:<version> \
 | cert-manager 1.17 or later, with its webhook | It issues and renews boxe's five CA roots. The ingress serving root uses `nameConstraints`, on by default from 1.17. The kind cluster runs the pinned release in `deploy/cert-manager/` |
 | Dedicated sandbox nodes, labelled `boxe.dev/sandbox-node=true` and joining with the taints `boxe.dev/sandbox-node=true:NoSchedule` and `boxe.dev/not-enforcing:NoSchedule` | `boxe-node` runs only there and removes `not-enforcing` once its rules are in place, so no Sandbox lands on a node before the node can confine it |
 | Other nodes for the gateways and controllers | Platform components never run on sandbox nodes |
-| A CNI that gives each pod a veth whose host end is in the node's root network namespace | Enforcement sits on that host end. kind's default CNI qualifies |
+| A CNI that gives each pod a veth whose host end is in the node's root network namespace, not enslaved to a bridge and with no tc, TCX or XDP program on it | Enforcement sits on that host end. `boxe-node` quarantines (sets down) a pod veth with a master or such a program, because those act before its rules: bridge-based CNIs (Flannel's `cni0`, the `bridge` plugin), Docker's `docker0` on the node, the AWS VPC CNI's network policy agent and Cilium are not supported on sandbox nodes. kind's default CNI qualifies |
 
 System pods that must run on sandbox nodes need a namespace `boxe-node` exempts, or their traffic is dropped like an unregistered pod's. The chart exempts `kube-system` and `local-path-storage` by default; set `node.exemptNamespaces` to add yours, such as the Kata installer's.
 
@@ -278,6 +278,8 @@ Then, as root on each sandbox node, once its `boxe-node` pod is gone (while it r
 ```shell
 nft delete table inet boxe
 ```
+
+Then set up any pod veth `boxe-node` left quarantined, as in [Operations](guides/operations.md#a-quarantined-pod-interface).
 
 Deleting `boxe-node` leaves its rules in place on purpose, so a node keeps confining its pods until you remove them. Remove the `boxe.dev/not-enforcing` and `boxe.dev/sandbox-node` taints from nodes you return to general use.
 

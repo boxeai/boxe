@@ -3,6 +3,8 @@
 package enforce
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sync/atomic"
@@ -207,7 +209,8 @@ func table() *nftables.Table {
 	return &nftables.Table{Family: nftables.TableFamilyINet, Name: TableName}
 }
 
-// Read returns the table's state.
+// Read returns the table's state. When it fails after finding the table,
+// the Current it returns still has Exists and ForeignOwner set.
 func (t *Table) Read() (Current, error) {
 	c, err := t.conn()
 	if err != nil {
@@ -226,7 +229,10 @@ func (t *Table) Read() (Current, error) {
 	if have == nil {
 		return Current{}, nil
 	}
+	// On an error past this point, Read still returns Exists and
+	// ForeignOwner, so that the caller can rebuild the table.
 	cur := Current{Exists: true}
+	cur.ForeignOwner = have.Flags&nftables.TableFlagOwner != 0 && have.Owner != t.portID.Load()
 	tb := table()
 
 	m, err := t.tableMismatch(c, have)
@@ -234,7 +240,6 @@ func (t *Table) Read() (Current, error) {
 		return cur, err
 	}
 	cur.Mismatch = string(m)
-	cur.ForeignOwner = have.Flags&nftables.TableFlagOwner != 0 && have.Owner != t.portID.Load()
 	want := sets(tb)
 	have2, err := c.GetSets(tb)
 	if err != nil {
@@ -315,6 +320,11 @@ func (t *Table) rebuild(exists bool, to Elements) error {
 	if err != nil {
 		return err
 	}
+	if t.mode() == OwnerAuto && t.unowned.Load() && ownedSupported(c) {
+		// A refusal seen earlier may have had another cause: try owned
+		// again on every rebuild.
+		t.unowned.Store(false)
+	}
 	err = t.build(c, exists, to)
 	if err != nil && t.mode() == OwnerAuto && t.Owned() && errors.Is(err, unix.EOPNOTSUPP) && !ownedSupported(c) {
 		// The kernel predates owned, persistent tables (6.9). Owning the
@@ -334,12 +344,21 @@ func (t *Table) rebuild(exists bool, to Elements) error {
 
 // ownedSupported creates and deletes a scratch owned, persistent table in
 // one transaction, which the kernel refuses with EOPNOTSUPP only when it
-// does not support those flags.
+// does not support those flags. The scratch table has a random name and is
+// created exclusively, so that a table of that name made by someone else
+// cannot pass for a kernel without owned tables.
 func ownedSupported(c *nftables.Conn) bool {
-	probe := &nftables.Table{Family: nftables.TableFamilyINet, Name: TableName + "-owner-probe", Flags: ownedFlags}
-	c.AddTable(probe)
+	probe := &nftables.Table{Family: nftables.TableFamilyINet, Name: probeName(), Flags: ownedFlags}
+	c.CreateTable(probe)
 	c.DelTable(probe)
 	return !errors.Is(c.Flush(), unix.EOPNOTSUPP)
+}
+
+// probeName is a fresh name for the owned-table probe.
+func probeName() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return TableName + "-owner-probe-" + hex.EncodeToString(b[:])
 }
 
 func (t *Table) build(c *nftables.Conn, exists bool, to Elements) error {
@@ -354,9 +373,13 @@ func (t *Table) build(c *nftables.Conn, exists bool, to Elements) error {
 
 // Delete removes the table, if present, in one transaction.
 func (t *Table) Delete() error {
+	// A table Read found but could not read whole is deleted all the same.
 	cur, err := t.Read()
-	if err != nil || !cur.Exists {
+	if err != nil && !cur.Exists {
 		return err
+	}
+	if !cur.Exists {
+		return nil
 	}
 	c, err := t.ownerConn()
 	if err != nil {

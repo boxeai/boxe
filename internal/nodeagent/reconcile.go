@@ -43,6 +43,9 @@ type Interface struct {
 
 // Table is the nftables rule set (enforce.Table on Linux).
 type Table interface {
+	// Read returns the table's state. On an error it still reports
+	// whether the table exists and is owned by another process, when it
+	// got that far.
 	Read() (enforce.Current, error)
 	Apply(cur enforce.Current, to enforce.Elements) error
 	Delete() error
@@ -81,8 +84,12 @@ type Guard interface {
 	Scan(skip func(name string) bool) (pods []string, found []enforce.Bypass, err error)
 	// Quarantine sets a pod veth down, marked as boxe-node's.
 	Quarantine(name string) error
-	// Release sets an interface Quarantine set down up again.
-	Release(name string) error
+	// Release sets an interface Quarantine set down up again and puts its
+	// routes back. Routes it did not save itself (boxe-node restarted) are
+	// put back only when they are host routes to an address podIP accepts:
+	// it reports the others in an *enforce.RoutesRefusedError, after
+	// releasing the interface.
+	Release(name string, podIP func(netip.Addr) bool) error
 	// Quarantined lists the interfaces Quarantine set down.
 	Quarantined() ([]string, error)
 }
@@ -162,6 +169,8 @@ type Reconciler struct {
 	backoff   time.Duration
 	// bypassed: the findings of the last scan, so each is logged once.
 	bypassed map[enforce.Bypass]bool
+	// uplinks: the last uplinks Uplinks found, used while it fails.
+	uplinks []string
 }
 
 // Result says whether some pods could not be resolved yet, so the caller
@@ -230,11 +239,20 @@ func (r *Reconciler) Reconcile(ctx context.Context) (Result, error) {
 		return res, fmt.Errorf("holding changes until %s after a rollback", r.holdUntil.Format(time.RFC3339))
 	}
 
+	// failed: what went wrong in a reconcile that went on regardless. The
+	// node keeps its not-enforcing taint and the reconcile reports it.
+	var failed []error
 	cur, err := r.Table.Read()
 	if err != nil {
-		return res, fmt.Errorf("reading the rule set: %w", err)
-	}
-	if !r.recovered {
+		// Fail closed: a table that cannot be read is not known to
+		// enforce. It is rebuilt whole (deleted first when Read found it),
+		// with fresh ports if they were never recovered, and the guard
+		// still runs.
+		r.Log.Error("reading the rule set failed; node tainted, rebuilding the table", "exists", cur.Exists, "err", err)
+		r.addTaintFor(ctx, "reading the rule set failed")
+		cur = enforce.Current{Exists: cur.Exists, ForeignOwner: cur.ForeignOwner, Mismatch: "unreadable: " + err.Error()}
+		failed = append(failed, fmt.Errorf("reading the rule set: %w", err))
+	} else if !r.recovered {
 		r.recover(cur)
 	}
 	if !cur.Exists || !cur.Current {
@@ -246,7 +264,22 @@ func (r *Reconciler) Reconcile(ctx context.Context) (Result, error) {
 
 	uplinks, err := r.Uplinks()
 	if err != nil {
-		return res, fmt.Errorf("finding the node's uplinks: %w", err)
+		// Fail closed: taint, and go on with the uplinks last found, or
+		// those in the table, so that enforcement and the guard keep up
+		// with the pods. With none known, a pod veth cannot be told from
+		// an uplink, so nothing is touched.
+		r.addTaintFor(ctx, "finding the node's uplinks failed")
+		uplinks = r.uplinks
+		if uplinks == nil && cur.Elements != nil {
+			uplinks = enforce.StateOf(cur.Elements).NodeInterfaces
+		}
+		if len(uplinks) == 0 {
+			return res, errors.Join(append(failed, fmt.Errorf("finding the node's uplinks (none known; not touching the rule set): %w", err))...)
+		}
+		r.Log.Error("finding the node's uplinks failed; node tainted, keeping the last known ones", "uplinks", uplinks, "err", err)
+		failed = append(failed, fmt.Errorf("finding the node's uplinks: %w", err))
+	} else {
+		r.uplinks = slices.Clone(uplinks)
 	}
 	uplinks = append(slices.Clone(uplinks), r.NodeInterfaces...)
 	if len(uplinks) == 0 {
@@ -295,7 +328,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) (Result, error) {
 	checked := false
 	if !cur.Exists || !cur.Current || !enforce.Diff(cur.Elements, to).Empty() {
 		if checked, err = r.apply(ctx, cur, to); err != nil {
-			return res, err
+			return res, errors.Join(append(failed, err)...)
 		}
 		res.Changed = true
 		r.Log.Info("rule set applied", "sandboxes", len(desired.Sandboxes), "exempt", len(desired.Exempt),
@@ -315,13 +348,46 @@ func (r *Reconciler) Reconcile(ctx context.Context) (Result, error) {
 		}
 	}
 	r.regs = regs
+	rescanClean := true
 	if g.scanned {
-		r.release(g.bad)
+		rescanClean = r.release(ctx, g.bad, r.podIPs(regs))
 	}
-	if g.clean() {
+	if len(failed) > 0 {
+		return res, errors.Join(failed...)
+	}
+	if g.clean() && rescanClean {
 		r.removeTaint(ctx, checked)
 	}
 	return res, nil
+}
+
+// podIPs returns which addresses a released interface may get its host
+// routes back to: those of the pods on this node, but not an address
+// registered to another interface.
+func (r *Reconciler) podIPs(regs map[string]Registration) func(name string) func(netip.Addr) bool {
+	owner := map[netip.Addr]string{}
+	for _, reg := range regs {
+		owner[reg.PodIP] = reg.Interface
+	}
+	ips := map[netip.Addr]bool{}
+	for _, pod := range r.Source.Pods() {
+		if pod.Spec.HostNetwork || pod.Spec.NodeName != r.NodeName {
+			continue
+		}
+		for _, s := range append([]corev1.PodIP{{IP: pod.Status.PodIP}}, pod.Status.PodIPs...) {
+			if a, err := netip.ParseAddr(s.IP); err == nil {
+				ips[a.Unmap()] = true
+			}
+		}
+	}
+	return func(name string) func(netip.Addr) bool {
+		return func(a netip.Addr) bool {
+			if o, ok := owner[a]; ok {
+				return o == name
+			}
+			return ips[a]
+		}
+	}
 }
 
 // guardResult is what guard found.
@@ -393,30 +459,51 @@ func (r *Reconciler) guard(ctx context.Context, cur enforce.Current, desired enf
 
 // release sets up again every interface quarantined earlier whose bypass is
 // gone: called after a scan that worked, once the rule set is in place.
-func (r *Reconciler) release(bad map[string]bool) {
+// Since the rule set was applied and checked after that scan, each
+// interface is scanned again just before it is released, and stays
+// quarantined if that scan fails or finds a bypass. It reports whether
+// no such rescan failed or found one.
+func (r *Reconciler) release(ctx context.Context, bad map[string]bool, podIPs func(string) func(netip.Addr) bool) bool {
 	if r.Guard == nil {
-		return
+		return true
 	}
 	q, err := r.Guard.Quarantined()
 	if err != nil {
 		r.Log.Error("listing quarantined interfaces", "err", err)
-		return
+		return false
 	}
+	clean := true
 	for _, n := range q {
 		if bad[n] {
 			continue
 		}
-		if err := r.Guard.Release(n); err != nil {
-			r.Log.Error("releasing a quarantined interface failed", "interface", n, "err", err)
+		_, found, err := r.Guard.Scan(func(name string) bool { return name != n })
+		if err != nil || len(found) > 0 {
+			clean = false
+			r.Log.Error("pod interface not released from quarantine: its rescan failed or found a bypass",
+				"interface", n, "bypasses", found, "err", err)
+			r.addTaintFor(ctx, "bypass on a pod interface")
 			continue
 		}
-		r.Log.Info("bypass gone; pod interface released from quarantine", "interface", n)
+		err = r.Guard.Release(n, podIPs(n))
+		var refused *enforce.RoutesRefusedError
+		switch {
+		case errors.As(err, &refused):
+			r.Log.Warn("bypass gone; pod interface released from quarantine, but routes in its mark were not restored",
+				"interface", n, "routes", refused.Routes)
+		case err != nil:
+			r.Log.Error("releasing a quarantined interface failed", "interface", n, "err", err)
+			continue
+		default:
+			r.Log.Info("bypass gone; pod interface released from quarantine", "interface", n)
+		}
 	}
 	if r.Metrics != nil {
 		if q, err := r.Guard.Quarantined(); err == nil {
 			r.Metrics.Quarantined.Set(float64(len(q)))
 		}
 	}
+	return clean
 }
 
 // observe records the scan in the metrics; n < 0: the scan failed.

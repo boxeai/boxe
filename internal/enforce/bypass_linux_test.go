@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strconv"
@@ -151,7 +152,8 @@ ip link set vbxup up
 		if err := Quarantine("vbxpod"); err != nil {
 			t.Fatalf("second quarantine: %v", err)
 		}
-		if err := Release("vbxpod"); err != nil {
+		podIP := func(a netip.Addr) bool { return a == netip.MustParseAddr("10.98.1.2") }
+		if err := Release("vbxpod", podIP); err != nil {
 			t.Fatal(err)
 		}
 		out, _ = exec.Command("ip", "route", "show", "dev", "vbxpod").CombinedOutput()
@@ -164,9 +166,39 @@ ip link set vbxup up
 		if err := ping(); err != nil {
 			t.Fatalf("released interface carries no traffic: %v", err)
 		}
+
+		// A mark written by someone else: only the host route to the pod's
+		// own address is put back from it.
+		must(`ip link set vbxpod down
+ip link set vbxpod alias "boxe-quarantine 0.0.0.0/0,254,0,3 10.98.7.0/24,254,253,3 10.98.1.2/32,254,253,3"`)
+		var refused *RoutesRefusedError
+		if err := Release("vbxpod", podIP); !errors.As(err, &refused) || len(refused.Routes) != 2 {
+			t.Fatalf("release of a forged mark: %v", err)
+		}
+		out, _ = exec.Command("ip", "route", "show", "dev", "vbxpod").CombinedOutput()
+		if strings.Contains(string(out), "default") || strings.Contains(string(out), "10.98.7.0") || !strings.Contains(string(out), "10.98.1.2 scope link") {
+			t.Fatalf("routes after releasing a forged mark: %s", out)
+		}
+
+		// LinkGuard puts back the routes it saw, whatever the alias says.
+		g := &LinkGuard{}
+		if err := g.Quarantine("vbxpod"); err != nil {
+			t.Fatal(err)
+		}
+		must(`ip link set vbxpod alias "boxe-quarantine 0.0.0.0/0,254,0,3"`)
+		if err := g.Release("vbxpod", func(netip.Addr) bool { return false }); err != nil {
+			t.Fatal(err)
+		}
+		out, _ = exec.Command("ip", "route", "show", "dev", "vbxpod").CombinedOutput()
+		if strings.Contains(string(out), "default") || !strings.Contains(string(out), "10.98.1.2 scope link") {
+			t.Fatalf("routes after a LinkGuard release: %s", out)
+		}
+		if err := ping(); err != nil {
+			t.Fatalf("released interface carries no traffic: %v", err)
+		}
 		// Release leaves an interface boxe-node did not set down alone.
 		must("ip link set vbxup down")
-		if err := Release("vbxup"); err != nil {
+		if err := Release("vbxup", nil); err != nil {
 			t.Fatal(err)
 		}
 		if out, _ := exec.Command("ip", "-br", "link", "show", "vbxup").CombinedOutput(); !strings.Contains(string(out), "DOWN") {
