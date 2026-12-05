@@ -152,7 +152,7 @@ deploy:
 	kubectl --context $(CTX) -n boxe-system rollout restart daemonset,deployment >/dev/null 2>&1 || true
 
 e2e:
-	$(E2E) $(if $(GATE_RUN),-run '$(GATE_RUN)')
+	$(E2E) $(if $(value GATE_RUN),-run '$(value GATE_RUN)')
 
 # The verdict on a change: make gate. It builds and pushes every image (the
 # base image too), publishes the public roots, installs the chart, restarts
@@ -161,20 +161,21 @@ e2e:
 # paths map to (test/e2e/select.conf); every suite if a changed path is not
 # in the map, none if only documentation changed. make gate-full runs every
 # suite; run it on demand and before a release, with GATE_TIMING=production.
-# GATE_RUN narrows either run (-run), e.g. GATE_RUN=TestTunnel.
+# GATE_RUN narrows either run (-run), e.g. GATE_RUN='^TestTunnel$' (read
+# unexpanded, so a $ needs no doubling).
 # boxe-identity and boxe-podcert are not restarted by default (they hold the
 # CAs' signers; add them to GATE_RESTART for a full redeploy).
 GATE_RUN ?=
 GATE_RESTART ?= ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws
 gate:
 	@hack/e2e-select.sh --check
-	@sel='$(GATE_RUN)'; [ -n "$$sel" ] || sel="$$(hack/e2e-select.sh -v)"; \
+	@sel='$(value GATE_RUN)'; [ -n "$$sel" ] || sel="$$(hack/e2e-select.sh -v)"; \
 	if [ "$$sel" = none ]; then echo "make gate: only documentation changed; no e2e suite to run"; exit 0; fi; \
 	$(MAKE) gate-deploy && \
 	if [ "$$sel" = all ]; then $(E2E); else $(E2E) -run "$$sel"; fi
 
 gate-full: gate-deploy
-	$(E2E) $(if $(GATE_RUN),-run '$(GATE_RUN)')
+	$(E2E) $(if $(value GATE_RUN),-run '$(value GATE_RUN)')
 
 gate-deploy: registry-gc images sandbox-base-image
 	CTX=$(CTX) hack/kubelet-sync.sh
