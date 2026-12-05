@@ -30,7 +30,7 @@ import (
 // down or restarting is read when it is back, from the offset it last
 // recorded. The gRPC logger drops what it cannot send (P1.9 gap).
 //
-// Records (mitm_listener.yaml, boxe-egress.yaml):
+// Records (mitm_listener.yaml, deploy/charts/boxe/envoy/boxe-egress/envoy.yaml):
 //
 //	src "listener"   mitm_listener's listener access log, once per connection
 //	                 at its close, every chain

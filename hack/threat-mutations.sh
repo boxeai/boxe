@@ -27,7 +27,7 @@ MUTATIONS=(
   "node-check|internal/identity/server.go|./internal/identity|^TestChecks$|boxe-identity's check that the pod runs on the calling boxe-node's node"
   "secret-namespace|internal/credprovider/k8s.go|./internal/credprovider|^TestFetchSecret$|the k8s provider's namespace-policy check before any read: an ungranted namespace's Secret is read"
   "host-sni|internal/egress/extproc.go|./internal/egress|^TestRequests$|the Egress Gateway's inner Host against server name check (host_sni_mismatch)"
-  "dial-by-name|deploy/charts/boxe/templates/boxe-egress.yaml|./internal/egress|^TestUpstreamsDialledByName$|the re-origination cluster's dynamic forward proxy (dial the policed name), replaced by the Guest's original destination"
+  "dial-by-name|deploy/charts/boxe/envoy/boxe-egress/envoy.yaml|./internal/egress|^TestUpstreamsDialledByName$|the re-origination cluster's dynamic forward proxy (dial the policed name), replaced by the Guest's original destination"
   "routes|internal/policy/route.go|./internal/policy|^Test|the route match: a request no route allows is allowed"
   "canonical-path|internal/policy/route.go|./internal/policy|^Test|the canonical-path check: an ambiguous path is matched as sent"
   "dns-coverage|internal/dnsrelay/relay.go|./internal/dnsrelay|^Test|the DNS relay's coverage decision: every name is answered"
@@ -61,8 +61,8 @@ old_new() {
     OLD=$'\tif tls && norm != strings.TrimSuffix(sni, ".") {'
     NEW=$'\tif false {' ;;
   dial-by-name)
-    OLD=$'      - name: egress_forward_proxy\n        lb_policy: CLUSTER_PROVIDED'
-    NEW=$'      - name: egress_forward_proxy\n        type: ORIGINAL_DST\n        lb_policy: CLUSTER_PROVIDED' ;;
+    OLD=$'  - name: egress_forward_proxy\n    lb_policy: CLUSTER_PROVIDED'
+    NEW=$'  - name: egress_forward_proxy\n    type: ORIGINAL_DST\n    lb_policy: CLUSTER_PROVIDED' ;;
   routes)
     OLD=$'\treturn deny(ReasonNoMatchingRoute, nil)\n}\n\n// neverCredentialed'
     NEW=$'\treturn Decision{Verdict: Inspect, Reason: ReasonAllowed, Rule: &first, Credential: s.alts[0].cred, Audit: s.isAudit}\n}\n\n// neverCredentialed' ;;

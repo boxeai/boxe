@@ -225,7 +225,7 @@ A Guest that makes its own decisions trusts `boxe-caller` only, and only because
 
 | Item | Value |
 |---|---|
-| Stream idle timeout (Caller side, HCM) | 3600 s. The one idle limit on a delivered stream, together with the delivery leg's `tcp_proxy` `idle_timeout`, also 3600 s; `boxe-node` has none. Per install: change both together in `deploy/charts/boxe/templates/boxe-ingress.yaml` |
+| Stream idle timeout (Caller side, HCM) | 3600 s. The one idle limit on a delivered stream, together with the delivery leg's `tcp_proxy` `idle_timeout`, also 3600 s; `boxe-node` has none. Per install: change both together in `deploy/charts/boxe/envoy/boxe-ingress/envoy.yaml` |
 | Route timeout | None (`0s`): a response may stream for as long as it is not idle |
 | Request headers | 10 s |
 | Idle Caller connection | Closed after 300 s with no request |
