@@ -177,23 +177,27 @@ func (s *fmSuite) policyDeleted(t *testing.T, podUID string) {
 		}
 		held[name] = fmt.Sprintf("%s after %.1f s", failed, failed.at.Sub(deleted).Seconds())
 	}
-	time.Sleep(3 * time.Second)
-	// Taken before the apply: the policy is back partway through it, so the
-	// window that must fail closed ends here.
+	// The window that must fail closed is at least 5 s of probes: the held
+	// streams can be reset 1 s after the deletion.
+	time.Sleep(max(3*time.Second, time.Until(deleted.Add(10*time.Second))))
+	// Taken before the apply: the policy is back partway through it. A probe
+	// is stamped when it starts and takes up to about 2 s, so one started
+	// later may run after the policy is back: the window ends 2 s earlier.
 	reapplied := time.Now()
 	s.applyManifests(t, s.manifests)
 	restored = true
 	s.healthy(t, 2*time.Minute, fmTLS, fmPass, fmDNS)
 	ticks := w.stop()
-	newTLS := expectFailed(t, ticks, fmTLS, deleted.Add(3*time.Second), reapplied)
-	newPass := expectFailed(t, ticks, fmPass, deleted.Add(3*time.Second), reapplied)
-	dns := expectFailed(t, ticks, fmDNS, deleted.Add(3*time.Second), reapplied)
+	closedTo := reapplied.Add(-2 * time.Second)
+	newTLS := expectFailed(t, ticks, fmTLS, deleted.Add(3*time.Second), closedTo)
+	newPass := expectFailed(t, ticks, fmPass, deleted.Add(3*time.Second), closedTo)
+	dns := expectFailed(t, ticks, fmDNS, deleted.Add(3*time.Second), closedTo)
 	evs := fmReasons(dlLines(t, "boxe.decision", since), podUID)
 	logs := s.nodeAgentLog(t, since)
 	if !strings.Contains(logs, "egress policy narrowed") {
 		t.Errorf("boxe-node logged no narrowing")
 	}
-	s.result("Policy deleted while connections are open", "EgressPolicy `fm` deleted while an inspected (example.com), a passthrough (www.example.org) and a WebSocket (own port 8080, both gateways) connection were held, re-applied 3 s after they ended",
+	s.result("Policy deleted while connections are open", "EgressPolicy `fm` deleted while an inspected (example.com), a passthrough (www.example.org) and a WebSocket (own port 8080, both gateways) connection were held, re-applied 10 s after the deletion (at least 3 s after they ended)",
 		fmt.Sprintf("held streams reset (D97): %v; new connections: inspected %s, passthrough %s; DNS %s; events %s", held, newTLS, newPass, dns, fmCount(evs)),
 		recovery(t, ticks, fmTLS, reapplied)+" after re-applying (passthrough "+recovery(t, ticks, fmPass, reapplied)+", DNS "+recovery(t, ticks, fmDNS, reapplied)+")")
 	// The window: tunnels opened from now are reset at its end. Let it pass,
