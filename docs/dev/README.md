@@ -45,6 +45,7 @@ deploy/kind/          the kind cluster config, the boxe chart's kind values, tes
 deploy/kata/          kata-deploy values
 deploy/agent-sandbox/ the pinned agent-sandbox release
 deploy/cert-manager/  the pinned cert-manager release
+deploy/flux/, deploy/argocd/   pinned Flux and Argo CD releases, for the GitOps e2e suite only
 deploy/monitoring/    optional Prometheus alert rules, checked against the code
 hack/                 cluster and environment scripts, code generators, fuzz and mutation runners
 test/e2e/             end-to-end suites that run Guests in Kata pods on kind
@@ -198,7 +199,7 @@ Test in layers, cheapest first. A security property is not done until the last l
 `make gate` is the verdict on a change, and `make gate-full` the verdict on a release. Hold the cluster lock while either runs. Both first deploy this tree (`make gate-deploy`):
 
 1. garbage-collects the VM's registry, then builds and pushes every component image and the Guest base image;
-2. sets the kind nodes' kubelet `syncFrequency` to 10 s if it differs (`hack/kubelet-sync.sh`), so running pods' projected volumes follow their source sooner, then deletes the `boxe-e2e-` namespaces a finished or killed run left (`hack/e2e-clean.sh`): their Kata guests would hold the memory pool this run's Sandboxes need. `BOXE_E2E_KEEP=1` namespaces go too;
+2. sets the kind nodes' kubelet `syncFrequency` to 10 s if it differs (`hack/kubelet-sync.sh`), so running pods' projected volumes follow their source sooner, then deletes the `boxe-e2e-` namespaces a finished or killed run left (`hack/e2e-clean.sh`): their Kata guests would hold the memory pool this run's Sandboxes need. `BOXE_E2E_KEEP=1` namespaces go too. A HelmRelease `TestGitOps` left is suspended first and its Argo CD Application deleted without its resources, so boxe stays installed;
 3. publishes the public roots (`hack/public-roots.sh`);
 4. installs the chart as Helm release `boxe` (`hack/helm-deploy.sh`): applies its CRDs first, as Flux and Argo CD do, then upgrades the release with `deploy/kind/boxe-values.yaml` (plus `deploy/kind/timing-production.yaml` with `GATE_TIMING=production`), server-side with `--force-conflicts` and `--take-ownership`, so this tree's version replaces whatever another branch installed; replaces `boxe-install` when this tree's settings differ; then deletes NetworkPolicies this tree does not define (`hack/prune-netpol.sh`);
 5. installs the e2e upstream CA (`hack/e2e-upstream-ca.sh`): one CA, made once and kept in Secret `boxe-system/boxe-e2e-upstream-ca`, that every e2e origin's certificate is signed with, and ConfigMap `boxe-egress-upstream-ca`, through which `boxe-egress` trusts it. `make deploy` runs it too;
@@ -224,7 +225,7 @@ The e2e suites share one cluster, so each is one of two kinds, named in a commen
 
 | Kind | Suites |
 |---|---|
-| Disruptive | `TestAudit`, `TestAWSProvider`, `TestBoxeSandbox`, `TestCARotation`, `TestCredentialProvider`, `TestCredentialURIs`, `TestCredentialsProviderDown`, `TestDecisionLogFlood`, `TestEgressGatewayFailures`, `TestFailureModes`, `TestGateListenerGone`, `TestGatePhase2ProviderDown`, `TestGatePhase3`, `TestGatePhase4Shell`, `TestGuestTrust`, `TestHelmRelease`, `TestIngressCRDSkew`, `TestIngressGateway`, `TestNodeAgent`, `TestNodeStartupTaint`, `TestNodeTamper`, `TestProviderPinning`, `TestRoutesCRDSkew`, `TestSigV4`, `TestTunnel` |
+| Disruptive | `TestAudit`, `TestAWSProvider`, `TestBoxeSandbox`, `TestCARotation`, `TestCredentialProvider`, `TestCredentialURIs`, `TestCredentialsProviderDown`, `TestDecisionLogFlood`, `TestEgressGatewayFailures`, `TestFailureModes`, `TestGateListenerGone`, `TestGatePhase2ProviderDown`, `TestGatePhase3`, `TestGatePhase4Shell`, `TestGitOps`, `TestGuestTrust`, `TestHelmRelease`, `TestIngressCRDSkew`, `TestIngressGateway`, `TestNodeAgent`, `TestNodeStartupTaint`, `TestNodeTamper`, `TestProviderPinning`, `TestRoutesCRDSkew`, `TestSigV4`, `TestTunnel` |
 | Isolated | `TestComponentIdentity`, `TestCredentials`, `TestDecisionLog`, `TestEgressGateway`, `TestGate`, `TestGatePhase2`, `TestGatePhase4`, `TestRoutes` (disruptive with `BOXE_E2E_ROTATION=1`), `TestConsole`, `TestCreatorStamp`, `TestDNSRelay`, `TestIngressDelivery`, `TestIngressPolicyStatus`, `TestPeople`, `TestSandboxCLI`, `TestSandboxClass`, `TestSandboxIdentity`, `TestSandboxLabel`, `TestSandboxPodAdmission`, `TestSandboxPool`, `TestSandboxToSandbox`, `TestSandboxToken`, `TestThreatMatrix` (disruptive in a red run, `BOXE_TM_DISABLE`), `TestTrustBundle` |
 
 `TestProviderPinning` changes the install itself, because `boxe-egress` reads `credentialProviders` only at start: it installs a second selection through `hack/helm-deploy.sh` (which replaces the immutable `boxe-install` and restarts the kind nodes' kubelets) at the cluster's timings, restarts `boxe-egress` on it, and installs the shipped selection again before it ends, from its cleanup too after a failure.
@@ -247,6 +248,8 @@ Two suites need extra cluster setup, done once per cluster:
 
 - **People tests** (`TestPeople`, OIDC login at the Ingress Gateway): `hack/oidc-up.sh` deploys a test OIDC provider and makes the API server trust it. `hack/oidc-up.sh --down` restores the API server.
 - **Audit-log checks** (`TestBoxeSandbox`, `TestSandboxCLI`): `hack/audit-up.sh` (part of `make cluster-up`) turns on the API server audit log for writes to Sandboxes and SandboxClaims, at metadata level. `--down` removes it.
+
+`TestGitOps` sets up its own: it installs Flux (source-controller and helm-controller) and Argo CD (the core install) from the pinned releases in `deploy/flux/` and `deploy/argocd/` (`hack/flux-up.sh`, `hack/argocd-up.sh`; `--down` removes each), pulling their images from ghcr.io, quay.io and public.ecr.aws, and removes them when it ends. It serves the chart from a Helm repository in the cluster, hands the live install to Flux and then to Argo CD, upgrading it through each, and gives it back to Helm with `hack/helm-deploy.sh`.
 
 ## Docs and the website
 

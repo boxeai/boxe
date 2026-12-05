@@ -11,6 +11,11 @@ tests:
   - equal:
       path: metadata.labels["app.kubernetes.io/part-of"]
       value: boxe
+  # Argo CD applies it in a wave before everything else, so a changed
+  # setting fails the sync before any other object changes.
+  - equal:
+      path: metadata.annotations["argocd.argoproj.io/sync-wave"]
+      value: "-1"
   - equal:
       path: data
       value:

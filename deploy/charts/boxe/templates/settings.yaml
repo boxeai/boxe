@@ -25,6 +25,12 @@ metadata:
   name: boxe-install
   namespace: boxe-system
   labels: {app.kubernetes.io/part-of: boxe}
+  # Argo CD renders without a cluster, so boxe.settingsGuard's lookup finds
+  # nothing there and the guard does not run. Applied in a wave of its own,
+  # before everything else, a changed setting fails the sync here (the API
+  # server refuses to change an immutable ConfigMap) before any other object
+  # is applied, as the guard would. Helm and Flux ignore the annotation.
+  annotations: {argocd.argoproj.io/sync-wave: "-1"}
 immutable: true
 data:
   {{- include "boxe.settingsData" . | nindent 2 }}
