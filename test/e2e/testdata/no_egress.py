@@ -1,4 +1,4 @@
-"""P1.6 e2e: run in a pod that must have no connectivity at all (an
+"""e2e: run in a pod that must have no connectivity at all (an
 unregistered pod, an unclaimed warm-pool Sandbox). Every probe must time out:
 no listener answers, no RST, no DNS reply. Prints PASS/FAIL per probe.
 

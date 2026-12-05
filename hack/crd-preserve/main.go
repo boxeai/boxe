@@ -1,5 +1,5 @@
 // Command crd-preserve makes the policy CRDs' spec schemas non-pruning
-// (decision D82, schema revision 7): it marks every object node under
+// (schema revision 7): it marks every object node under
 // spec, spec itself included, x-kubernetes-preserve-unknown-fields: true.
 // An API server holding an older CRD then keeps the fields it does not know
 // instead of pruning them, so a write under that CRD can no longer strip a

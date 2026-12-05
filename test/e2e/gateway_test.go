@@ -1,14 +1,14 @@
 //go:build e2e
 
-// P1.9 end-to-end: the Egress Gateway (deploy/charts/boxe/templates/boxe-egress.yaml) on the
-// kind cluster, driven by a stand-in for the node Tunnel (P1.7 is built in
-// parallel): test/e2e/gateway/client runs as boxe-node on boxe-worker, gets
+// End-to-end: the Egress Gateway (deploy/charts/boxe/templates/boxe-egress.yaml) on the
+// kind cluster, driven by a stand-in for the node Tunnel:
+// test/e2e/gateway/client runs as boxe-node on boxe-worker, gets
 // genuine Sandbox Certificates from boxe-identity for real Kata Sandboxes
 // there, and opens HTTP/2 CONNECTs exactly as the tunnel contract says, to
 // an IP the Guest "dialed" that is never the real destination. Inside each
 // tunnel it speaks what a Guest would.
 //
-// Covers every "Done when" line of P1.9:
+// Covers:
 // certificate and live-Sandbox checks (including a deleted and re-created
 // Sandbox of the same name), Inspect/Passthrough/Deny (TLS without a server
 // name, an uncovered name, the wrong port, a non-TLS non-HTTP protocol),

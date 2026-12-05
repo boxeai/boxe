@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P1.10 end-to-end: inside a Guest claimed from the sample template
+// End-to-end: inside a Guest claimed from the sample template
 // (examples/sandbox-template) running the base image (images/sandbox-base),
 // curl, Python requests, Node fetch, git clone over HTTPS, docker pull and a
 // docker build with network RUN steps all succeed against Inspect hosts with

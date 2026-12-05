@@ -1,4 +1,4 @@
-# P1.G gate suite (test/e2e/gate_test.go), namespace boxe-e2e-gate.
+# Gate suite (test/e2e/gate_test.go), namespace boxe-e2e-gate.
 #
 # Two Sandboxes, both claimed through warm pools, on one sandbox node, with
 # disjoint policies (all real internet hosts):

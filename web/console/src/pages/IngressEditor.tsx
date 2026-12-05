@@ -41,7 +41,7 @@ function Editor({ initial }: { initial: IngressForm }) {
     return () => { live = false; };
   }, [dobj]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // DECISION(P8.4): the profiles offered are the boxe.dev/profile labels of
+  // DECISION: the profiles offered are the boxe.dev/profile labels of
   // the classes the user may use in the namespace, which are what set them.
   const classes = useAsync(() => api.classes(d.ns), [d.ns]);
   const profiles = [...new Set((classes.data?.classes || []).map((c) => c.labels[PROFILE] || "").filter(Boolean))].sort();

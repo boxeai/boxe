@@ -1,4 +1,4 @@
-# P1.7 e2e (test/e2e/tunnel_test.go): two Sandboxes and a Sandbox running
+# e2e (test/e2e/tunnel_test.go): two Sandboxes and a Sandbox running
 # dockerd, all on boxe-worker, created directly (Direct identities).
 apiVersion: agents.x-k8s.io/v1beta1
 kind: Sandbox

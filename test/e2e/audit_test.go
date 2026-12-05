@@ -1,8 +1,8 @@
 //go:build e2e
 
-// P2.5 end-to-end: Audit mode and rejected-policy status, from inside a Kata
+// End-to-end: Audit mode and rejected-policy status, from inside a Kata
 // Guest through boxe-node's Tunnel and boxe-egress (testdata/audit.yaml,
-// with the P2.2 probe testdata/routes_probe.py). The test shows:
+// with the probe testdata/routes_probe.py). The test shows:
 //
 //   - an Audit policy allows what its routes allow, and also what they do
 //     not: such a request reaches the origin, and its decision event is
@@ -11,19 +11,19 @@
 //   - an Enforce policy on the same host takes precedence: the Audit
 //     policy's routes add nothing there and its misses are 403, mode
 //     Enforce; the same for an Enforce wildcard over an Audit exact name
-//     (the slot rule, D19, applied Enforce first);
+//     (the slot rule, applied Enforce first);
 //   - a host no policy names stays denied (not_covered);
 //   - two conflicting policies, one of them Audit, are both rejected: every
 //     host they name is denied (policy_rejected), nothing of them reached
 //     the origin, and boxe-controller wrote Accepted=False, reason
 //     Conflict, with a message naming the host, port and both rules; the
 //     other policies are Accepted, and the Audit policy's message names
-//     exactly the rules the Enforce policy decides instead (D41, amended);
+//     exactly the rules the Enforce policy decides instead;
 //   - metrics: boxe-controller's boxe_egress_policies counts the rejected
 //     policies by reason and mode, and boxe-extproc's boxe_decisions_total
 //     grew by each of the Guest's decisions, by reason and mode, including
 //     the Audit allow series for route_not_matched and path_not_canonical;
-//   - the CRD skew guard reported (D25, D81): with the CRD at an older
+//   - the CRD skew guard reported: with the CRD at an older
 //     schema revision boxe_egress_policy_crd_schema_outdated is 1, the
 //     Audit policy allows nothing from the Guest, and boxe-controller
 //     writes no status (every condition is left as it was); restoring the
@@ -180,7 +180,7 @@ kubectl --context %[1]s apply -f test/e2e/testdata/audit.yaml >/dev/null`, dlCtx
 				t.Errorf("%s: message %q does not say what is wrong", name, m)
 			}
 		}
-		// D41 as amended: the Audit rules the Enforce policy decides instead
+		// The Audit rules the Enforce policy decides instead
 		// are named, and only those.
 		_, _, m := auCondition(t, "audit-a")
 		for _, s := range []string{
@@ -357,7 +357,7 @@ kubectl --context %[1]s apply -f test/e2e/testdata/audit.yaml >/dev/null`, dlCtx
 			before[name] = st + "/" + r + " " + m
 		}
 		writesBefore := auControllerMetrics(t)[`boxe_egress_policy_status_writes_total{result="ok"}`]
-		// A downgrade: the CRD revision guard (D82) refuses it, so it is
+		// A downgrade: the CRD revision guard refuses it, so it is
 		// suspended for the window.
 		resume := suspendCRDGuard(t)
 		dlKubectl(t, "annotate", "crd", "egresspolicies.boxe.samueltorres.github.io", "--overwrite", "boxe.samueltorres.github.io/schema-revision=1")
@@ -369,7 +369,7 @@ kubectl --context %[1]s apply -f test/e2e/testdata/audit.yaml >/dev/null`, dlCtx
 			st, r, _ := auTry(auOnly, "POST", "/skew")
 			return st != "200" && (st == "0" || r == "policy_unknown"), st + " " + r
 		})
-		// D81: no status is written from an untrusted state.
+		// No status is written from an untrusted state.
 		time.Sleep(5 * time.Second)
 		for _, name := range names {
 			st, r, m := auCondition(t, name)

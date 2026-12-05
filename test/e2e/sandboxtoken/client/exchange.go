@@ -22,7 +22,7 @@ import (
 )
 
 // documents is what a direct fetch of the issuer's two documents returned
-// (D33: asserted directly, not through readiness).
+// (asserted directly, not through readiness).
 type documents struct {
 	DiscoveryStatus int      `json:"discovery_status"`
 	DiscoveryIssuer string   `json:"discovery_issuer"`

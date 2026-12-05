@@ -1,4 +1,4 @@
-"""P2.G e2e (test/e2e/gate2_test.go): probes run inside the Guest. Each prints
+"""e2e (test/e2e/gate2_test.go): probes run inside the Guest. Each prints
 one JSON line holding everything the Guest received, so the test can show
 that none of it is a secret.
 

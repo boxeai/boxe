@@ -1,4 +1,4 @@
-// Command spike is the throwaway P0.6 Envoy egress prototype's Go half.
+// Command spike is the throwaway Envoy egress prototype's Go half.
 //
 //	spike gen DIR       write every key and certificate the spike uses
 //	spike extproc       the toy policy ext_proc (gRPC on :50051)

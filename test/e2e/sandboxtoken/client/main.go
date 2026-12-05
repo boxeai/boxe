@@ -9,7 +9,7 @@
 //	               issuer's serving CA from the published
 //	               boxe.dev/token-issuer bundle is the only root trusted), and
 //	               print one JSON line. The token itself is never printed.
-//	               With --sts-endpoint (the phase 3 gate, D33), it also
+//	               With --sts-endpoint, it also
 //	               fetches the issuer's discovery document and JWKS directly
 //	               and records their statuses, and presents the token to
 //	               STS AssumeRoleWithWebIdentity as minted, with its

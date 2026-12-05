@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P2.3 end-to-end: the k8s Credential Provider on the kind cluster.
+// End-to-end: the k8s Credential Provider on the kind cluster.
 //
 // It needs the stack deployed (make gate deploys this tree's provider). It
 // builds and loads the test client (test/e2e/credprovider/fetch), applies
@@ -22,7 +22,7 @@
 //   - a rotated Secret is served on the next call, with no provider restart;
 //   - of every service account in boxe-system, only the provider can read a
 //     Team Secret (boxe-credprovider-aws no longer can: static keys are this
-//     provider's since P5.9), and only get, not list or watch; the gateway,
+//     provider's), and only get, not list or watch; the gateway,
 //     which was just served the value through the provider, cannot read it.
 //
 // Namespaces boxe-e2e-cred and boxe-e2e-cred-other are deleted afterwards
@@ -214,7 +214,7 @@ func TestCredentialProvider(t *testing.T) {
 		cpServed(t, gw(cpSandbox, cpNS, "anthropic", "api-key"), "e2e-first-value")
 		cpServed(t, gw(cpOtherSbx, cpOtherNS, "anthropic", "api-key"), "e2e-other-team")
 	})
-	// D55: each layer on its own.
+	// Each layer is tested on its own.
 	t.Run("NetworkPolicy: an unlabelled pod cannot connect", func(t *testing.T) {
 		r := cpFetch(t, cpNS, "intruder", cpSandbox, cpNS, "anthropic", "api-key")
 		if r.OK || (r.Code != "Unavailable" && r.Code != "DeadlineExceeded") {
@@ -305,7 +305,7 @@ func TestCredentialProvider(t *testing.T) {
 		for _, sa := range sas {
 			for _, verb := range []string{"get", "list", "watch"} {
 				for _, ns := range []string{cpNS, cpOtherNS} {
-					// Since P5.9 static AWS keys are this provider's (D93):
+					// Static AWS keys are this provider's:
 					// boxe-credprovider-aws reads no Secret.
 					want := sa == cpProvider && verb == "get"
 					if got := can(sa, verb, ns); got != want {

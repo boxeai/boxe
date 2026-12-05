@@ -1,14 +1,13 @@
 //go:build e2e
 
-// P4.4 end-to-end: the Ingress Gateway, boxe-ingress, in front of Kata
+// End-to-end: the Ingress Gateway, boxe-ingress, in front of Kata
 // Guests on kind. Callers run on the control plane (test/e2e/ingress/client)
 // and reach https://<port>-<sandbox>.<namespace>.sandboxes.internal through
 // the boxe-ingress Service; each Guest runs an echo server
 // (test/e2e/ingress/echo.py) that returns the request it received.
 //
 // Service Callers present their pods' component certificates. Sandbox
-// Callers present Sandbox Tokens; until P4.6 makes the Egress Gateway attach
-// tokens, and since boxe-identity mints only for boxe-egress and
+// Callers present Sandbox Tokens; since boxe-identity mints only for boxe-egress and
 // boxe-credprovider-aws (neither may be impersonated here), the test signs
 // tokens with its own issuer, served over HTTPS in the test namespace, and
 // runs a copy of the gateway (ig-gateway, same image, Envoy config and
@@ -597,7 +596,7 @@ spec:
 
 	// Every refusal below must leave boxe-node's delivery events silent.
 	deliveriesBefore := len(igDeliveryEvents(t, e))
-	// reason is the event's; the Caller sees the wire form (D66: not_allowed
+	// reason is the event's; the Caller sees the wire form (not_allowed
 	// for every refusal between authentication and admission).
 	refused := func(t *testing.T, r igResult, status int, reason string) {
 		t.Helper()
@@ -632,7 +631,7 @@ spec:
 		refused(t, anonGet(igHost(8080, "ig-target", false), "-token", tok), 401, "token_invalid")
 		// A certificate of any CA but the component CA, here one shaped
 		// like a Sandbox Certificate, fails the TLS handshake: it is never
-		// a Service (D5).
+		// a Service.
 		forged := igForeignCert(t, "spiffe://boxe.local/ns/"+igNS+"/sandbox/ig-caller")
 		r0 := igGet(t, e, "ig-anon", "-addr", igProdAddr, "-host", igHost(8080, "ig-target", false), "-certdata", forged)
 		if r0.Status != 0 || r0.Err == "" {

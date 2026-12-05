@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P1.11 end-to-end: decision events and metrics on the real path. A Kata
+// End-to-end: decision events and metrics on the real path. A Kata
 // Sandbox (testdata/decision.yaml) goes through boxe-node's Tunnel and DNS
 // relay and the real boxe-egress to internet hosts. The test drives a known
 // set of decisions from inside the Guest (testdata/decision_probe.py) and

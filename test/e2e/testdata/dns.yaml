@@ -1,4 +1,4 @@
-# P1.8 e2e: two Sandboxes on boxe-worker2 that one EgressPolicy selects (a
+# e2e: two Sandboxes on boxe-worker2 that one EgressPolicy selects (a
 # plain Guest, and a Guest running dockerd), and the policy. The test edits
 # the policy's hosts.
 apiVersion: agents.x-k8s.io/v1beta1

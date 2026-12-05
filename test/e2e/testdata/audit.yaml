@@ -1,4 +1,4 @@
-# P2.5 e2e (test/e2e/audit_test.go), namespace boxe-e2e-audit: one Kata
+# e2e (test/e2e/audit_test.go), namespace boxe-e2e-audit: one Kata
 # Sandbox behind the real Tunnel and boxe-egress, selected by an Audit
 # policy, an Enforce policy that shares one of its hosts and names a
 # wildcard over another, and two policies that conflict (one of them Audit),

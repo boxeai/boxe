@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# P5.1 threat matrix (docs/security.md): the "fails without its
+# Threat matrix (docs/security.md): the "fails without its
 # mitigation" run for every mitigation that lives in Go code or in a
 # manifest that a running component reads at start, and so cannot be taken
 # away on the live cluster without rebuilding or redeploying a component.
@@ -32,12 +32,12 @@ MUTATIONS=(
   "canonical-path|internal/policy/route.go|./internal/policy|^Test|the canonical-path check: an ambiguous path is matched as sent"
   "dns-coverage|internal/dnsrelay/relay.go|./internal/dnsrelay|^Test|the DNS relay's coverage decision: every name is answered"
   "ingress-default-deny|internal/ingresspolicy/ingresspolicy.go|./internal/ingresspolicy|^Test|ingress default deny: a Sandbox no IngressPolicy selects admits every Caller"
-  "trace-connect|internal/policy/route.go|./internal/policy|^TestCredentialSlotRefusesTraceAndConnect$|D59: TRACE and CONNECT refused on a credential slot even with routes omitted"
-  "pod-runtime-class|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|P5.10: admission's allowed-RuntimeClass rule on Sandbox pods"
-  "pod-token|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|P5.10: admission's automountServiceAccountToken: false rule on Sandbox pods"
-  "pod-probes|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|P5.10: admission's exec-only probe rule on Sandbox pods"
-  "node-runtime-class|internal/nodeagent/reconcile.go|./internal/nodeagent|^TestRuntimeClassNotAllowed$|P5.10: boxe-node's refusal to register a Sandbox pod off the allowed RuntimeClasses"
-  "identity-runtime-class|internal/identity/server.go|./internal/identity|^TestChecks$|P5.10: boxe-identity's refusal to certify a Sandbox pod off the allowed RuntimeClasses"
+  "trace-connect|internal/policy/route.go|./internal/policy|^TestCredentialSlotRefusesTraceAndConnect$|TRACE and CONNECT refused on a credential slot even with routes omitted"
+  "pod-runtime-class|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's allowed-RuntimeClass rule on Sandbox pods"
+  "pod-token|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's automountServiceAccountToken: false rule on Sandbox pods"
+  "pod-probes|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's exec-only probe rule on Sandbox pods"
+  "node-runtime-class|internal/nodeagent/reconcile.go|./internal/nodeagent|^TestRuntimeClassNotAllowed$|boxe-node's refusal to register a Sandbox pod off the allowed RuntimeClasses"
+  "identity-runtime-class|internal/identity/server.go|./internal/identity|^TestChecks$|boxe-identity's refusal to certify a Sandbox pod off the allowed RuntimeClasses"
 )
 
 # old and new text of each mutation (literal; old must occur exactly once).

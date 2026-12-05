@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P3.4 end-to-end: the awsSigV4 effect, from inside Kata Guests through
+// End-to-end: the awsSigV4 effect, from inside Kata Guests through
 // boxe-node's Tunnel and boxe-egress, against Floci (the phase 3 simulator,
 // test/e2e/awsprovider/sim.yaml) serving the real AWS hostnames, which the
 // test points cluster DNS at. The Guests run the unmodified AWS CLI v2 and
@@ -10,7 +10,7 @@
 //
 //   - sv-alice, a claimed Sandbox under a role rule: with the CLI, STS
 //     GetCallerIdentity (query protocol, body buffered and signed) names the
-//     role and the claim's name as the session (D36); S3 create, put, get,
+//     role and the claim's name as the session; S3 create, put, get,
 //     list, delete with virtual-hosted addressing (payload hash header,
 //     streamed); a multipart upload of 24 MiB, far above the 1 MiB buffer
 //     cap; DynamoDB create, put, get, list (JSON protocol, buffered); a
@@ -339,7 +339,7 @@ stringData: {AWS_ACCESS_KEY_ID: %[2]q, AWS_SECRET_ACCESS_KEY: %[3]q}
 		return err == nil, fmt.Sprintf("%v: %s", err, out)
 	})
 
-	t.Run("STS GetCallerIdentity (query protocol): the role, with the claim's name as the session (D36)", func(t *testing.T) {
+	t.Run("STS GetCallerIdentity (query protocol): the role, with the claim's name as the session", func(t *testing.T) {
 		if identity != sessionARN {
 			t.Fatalf("caller %q, want %q (session name is the claim name, not the Sandbox's %s)", identity, sessionARN, alicePod)
 		}
@@ -498,7 +498,7 @@ aws dynamodb put-item --table-name sv-table --item file:///work/big.json 2>&1`)
 		})
 	})
 
-	t.Run("TRACE to an awsSigV4 host: 403, no FetchAWSCredentials call (D59)", func(t *testing.T) {
+	t.Run("TRACE to an awsSigV4 host: 403, no FetchAWSCredentials call", func(t *testing.T) {
 		t0 := time.Now().Add(-time.Second)
 		before := e2eProviderCallsOf(t, "boxe-credprovider-aws", svNS)
 		out := svMustSh(t, alicePod, `python3 - <<'EOF'
@@ -525,7 +525,7 @@ EOF`)
 
 	t.Run("a signature the gateway cannot re-sign faithfully: 400 sigv4_invalid", func(t *testing.T) {
 		t0 := time.Now().Add(-time.Second)
-		// A presigned URL made in the Guest, and a raw '+' in the query (D9).
+		// A presigned URL made in the Guest, and a raw '+' in the query.
 		out := svMustSh(t, alicePod, `url=$(aws s3 presign s3://sv-one/x --expires-in 60)
 SV_URL="$url" python3 - <<'EOF'
 import os, ssl, urllib.request, botocore.session

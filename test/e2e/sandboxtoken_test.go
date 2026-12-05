@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P3.1 end-to-end: MintSandboxToken and the issuer on the kind cluster.
+// End-to-end: MintSandboxToken and the issuer on the kind cluster.
 //
 // It needs boxe-podcert and boxe-identity deployed (make deploy). It builds the test client
 // (test/e2e/sandboxtoken/client) and runs it on boxe-control-plane:

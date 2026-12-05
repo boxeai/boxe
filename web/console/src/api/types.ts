@@ -62,7 +62,7 @@ export type SandboxState = "Running" | "Starting" | "Problem";
 export type SandboxRow = {
   namespace: string;
   name: string;
-  /** A boxe Sandbox's SandboxClass (P8.4). */
+  /** A boxe Sandbox's SandboxClass. */
   class?: string;
   /** A SandboxClaim written directly: the template of its warm pool. */
   template?: string;
@@ -139,7 +139,7 @@ export type DecisionEvent = {
   destination?: { authority?: string; host?: string; port?: number; sni?: string; transport?: string };
   request?: { method?: string; path?: string; path_truncated?: boolean; query_present?: boolean; upgrade?: string };
   dns?: { qname?: string; qtype?: string; qclass?: string; transport?: string; rcode?: string };
-  /** docs/dev/contracts/decision-event.md, Credentials (P5.9). URIs, never values. */
+  /** docs/dev/contracts/decision-event.md, Credentials. URIs, never values. */
   credential?: {
     type: "replaceHeaders" | "resignAwsSigV4" | "sandboxToken" | string;
     headers?: Record<string, { credential_uri?: string; provider?: string; audience?: string; expiration_seconds?: number; injected?: boolean; cached?: boolean }>;
@@ -205,10 +205,10 @@ export type LabelSelector = {
 
 export type Route = { methods: string[]; paths?: string[]; caseInsensitive?: boolean };
 
-/** A replaceHeaders entry: exactly one of credentialUri and sandboxJwt (P5.9, D92, D94). */
+/** A replaceHeaders entry: exactly one of credentialUri and sandboxJwt. */
 export type ReplaceHeader = { header: string; prefix?: string; credentialUri?: string; sandboxJwt?: { audiences: string[]; expirationSeconds: number } };
 
-/** What the gateway does to the requests a rule allows: exactly one kind (D92). */
+/** What the gateway does to the requests a rule allows: exactly one kind. */
 export type Effects = {
   replaceHeaders?: ReplaceHeader[];
   resignAwsSigV4?: { credentialUri: string; endpoint?: { region: string; service: string } };
@@ -257,7 +257,7 @@ export type CheckResult = {
   yaml: string;
 };
 
-// ---------- SandboxClasses (P8.4) ----------
+// ---------- SandboxClasses ----------
 
 export type SecurityLevel = "NonRoot" | "Root" | "Privileged";
 
@@ -277,7 +277,7 @@ export type SandboxClass = {
   maxMemory: string;
   /** The labels its Sandboxes' pods carry, boxe.dev/class included. */
   labels: Record<string, string>;
-  /** At level NonRoot, the UID and GID agent code runs as (Q215); absent at the other levels. */
+  /** At level NonRoot, the UID and GID agent code runs as; absent at the other levels. */
   runAsUser?: number;
   runAsGroup?: number;
   /** Names of the variables the class sets; a Sandbox may not set them again. */
@@ -304,7 +304,7 @@ export type CreateSandbox = {
   env?: { name: string; value: string }[];
   cpu?: string;
   memory?: string;
-  /** The TCP ports the Sandbox declares (Q216); none: no port can be reached. */
+  /** The TCP ports the Sandbox declares; none: no port can be reached. */
   ports?: number[];
 };
 

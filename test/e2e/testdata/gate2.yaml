@@ -1,4 +1,4 @@
-# P2.G e2e (test/e2e/gate2_test.go), namespace boxe-e2e-gate2: one Kata
+# e2e (test/e2e/gate2_test.go), namespace boxe-e2e-gate2: one Kata
 # Sandbox from the boxe base image (git, curl, Python; dockerd off) behind
 # the real Tunnel and boxe-egress, and two upstreams on the control plane
 # (testdata/gate2_upstream.py): "api", the model API and Git host that
@@ -64,7 +64,7 @@ spec:
       effects:
         replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-long/api-key"}]
   # 10: a credential rule with routes omitted, on an upstream that echoes
-  # TRACE: TRACE and CONNECT never get a credential (D59). The suite sends
+  # TRACE: TRACE and CONNECT never get a credential. The suite sends
   # no other credentialed request here: this upstream would echo the secret,
   # the residual risk architecture section 11 states.
   - https:
@@ -72,7 +72,7 @@ spec:
       effects:
         replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-model/api-key"}]
 ---
-# Audit (D43): a would-deny request on the model API's Audit host reaches the
+# Audit: a would-deny request on the model API's Audit host reaches the
 # upstream without the secret; a route-matched one carries it.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy

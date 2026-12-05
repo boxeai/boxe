@@ -1,4 +1,4 @@
-"""P1.11 e2e: decisions driven from inside a Sandbox, one per probe, each
+"""e2e: decisions driven from inside a Sandbox, one per probe, each
 printing one JSON line. TCP probes dial a TEST-NET address (the Tunnel
 carries every TCP connection to the gateway, which dials by name), and DNS
 probes send raw queries, so the Guest makes no decision the test does not

@@ -1,21 +1,21 @@
 //go:build e2e
 
-// P4.G, the phase 4 gate: the lines of P4.G
+// The phase 4 gate: the lines of it
 // that no other suite proves, on kind, from Kata Guests. The other lines are
 // proved by suites that run in the same `make gate` run:
 //
 //   - Sandbox A calls Sandbox B and B sees A; B's rule removed: denied; A's
 //     egress rule removed: no resolution; the two-agent A2A exchange with
 //     streaming: TestSandboxToSandbox (s2s_test.go).
-//   - D3's claimed-pod stamp, suspend and resume, unclaimed warm pod:
+//   - The claimed-pod stamp, suspend and resume, unclaimed warm pod:
 //     TestCreatorStamp (creator_test.go).
 //
 // This suite adds, in namespace boxe-e2e-gate4 (testdata in test/e2e/gate4):
 //
-//  1. D60: the ingress serving CA published to the cluster is
+//  1. The ingress serving CA published to the cluster is
 //     name-constrained to the ingress domain, the running minter has its
 //     cap and rate, and its refusal counters are exported.
-//  2. D3, on the pinned agent-sandbox version: the controller runs the
+//  2. On the pinned agent-sandbox version: the controller runs the
 //     version deploy/agent-sandbox pins; deleting a claim deletes its
 //     Sandbox and pod, and a later claim of the same name by someone else
 //     gets a new Sandbox stamped with its own creator, never the old one;
@@ -26,7 +26,7 @@
 //     decision event, never the listener; UDP and ICMP are dropped. Every
 //     Guest and both nodes run a TCP and UDP listener that records anything
 //     that arrives, with positive controls for each listener and for ICMP.
-//  4. D67: Guest A, with a wildcard ingress-domain sandboxToken rule,
+//  4. Guest A, with a wildcard ingress-domain sandboxToken rule,
 //     cycles 240 new hostnames and is refused at boxe-egress with decision
 //     events naming it, while boxe_ingress_certs_refusals_total
 //     {reason="rate_limited"} stays flat on every boxe-ingress replica, and
@@ -292,7 +292,7 @@ func TestGatePhase4(t *testing.T) {
 				t.Errorf("certs container args %s lack %s", args, want)
 			}
 		}
-		// The ingress domain comes from the install settings (P5.6): the
+		// The ingress domain comes from the install settings: the
 		// flag expands BOXE_INGRESS_DOMAIN, which is boxe-install's
 		// ingressDomain.
 		if !strings.Contains(args, `"--ingress-domain=`+g4Domain+`"`) {
@@ -344,7 +344,7 @@ func TestGatePhase4Shell(t *testing.T) {
 	})
 }
 
-// g4D3: D3's deletion requirement, on the pinned agent-sandbox version.
+// g4D3: claim deletion, on the pinned agent-sandbox version.
 func g4D3(t *testing.T) {
 	m, err := os.ReadFile(filepath.Join(dlRoot, "deploy/agent-sandbox/sandbox-with-extensions.yaml"))
 	if err != nil {
@@ -363,7 +363,7 @@ func g4D3(t *testing.T) {
 	defer func() {
 		_, _ = dlTry("-n", g4NS, "delete", "sandboxclaim", "--all", "--wait=true", "--timeout=120s")
 		_, _ = dlTry("-n", g4NS, "delete", "sandboxwarmpool,sandboxtemplate", "g4-warm", "--wait=true", "--timeout=120s")
-		dlEventually(t, 3*time.Minute, "the D3 Guests are gone", func() (bool, string) {
+		dlEventually(t, 3*time.Minute, "the claim-deletion Guests are gone", func() (bool, string) {
 			out, _ := dlTry("-n", g4NS, "get", "pods", "-o", "jsonpath={.items[*].metadata.name}")
 			return strings.TrimSpace(out) == "", out
 		})
@@ -450,7 +450,7 @@ func g4Direct(t *testing.T, e *env, run string, guests []g4Guest, nodeIP map[str
 			return strings.HasPrefix(dlStr(r, "response"), "HTTP/1.1 403"), fmt.Sprint(r)
 		})
 	}
-	// P5.1's red run (docs/security.md): BOXE_TM_DISABLE=nft takes the
+	// The red run (docs/security.md): BOXE_TM_DISABLE=nft takes the
 	// node confinement away on both nodes from here on; no-op otherwise.
 	tmDisableNFT(t, "boxe-worker", "boxe-worker2")
 

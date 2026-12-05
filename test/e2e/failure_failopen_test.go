@@ -1,22 +1,22 @@
 //go:build e2e
 
-// P5.11, the fail-open fixes (D97, D98; docs/dev/design-decisions.md,
+// The fail-open fixes (docs/dev/design-decisions.md,
 // "Narrowing a policy resets the Sandbox's tunnels; stale nodes fail closed"),
 // as cases of TestFailureModes:
 //
-//   - policy-deleted-with-open-connections (D97): held inspected, passthrough
+//   - policy-deleted-with-open-connections: held inspected, passthrough
 //     and WebSocket streams are reset within 5 s of their policy's deletion.
-//   - policy-host-added-keeps-held-streams (D97): an additive change resets
+//   - policy-host-added-keeps-held-streams: an additive change resets
 //     nothing.
-//   - policy-narrowed-window-through-a-stale-gateway (D97): a tunnel opened
+//   - policy-narrowed-window-through-a-stale-gateway: a tunnel opened
 //     inside the narrowing window (90 s; on the test install's short
 //     timings 60 s), admitted by gateways whose API access is dropped, is
 //     reset at the window's end.
-//   - policy-selector-misspelled-with-open-connections (Q218): a policy
+//   - policy-selector-misspelled-with-open-connections: a policy
 //     re-applied with matchLabels misspelled is Invalid at boxe-node as at
 //     the gateway: the held passthrough stream it allowed is reset, and its
 //     host does not resolve, for the Sandbox it named or any other.
-//   - api-unreachable/boxe-node (D98): boxe-node's API partitioned; DNS
+//   - api-unreachable/boxe-node: boxe-node's API partitioned; DNS
 //     answers SERVFAIL and delivery is refused within its stale-after
 //     deadline plus 15 s (45 s on production timings), held and new tunnels
 //     keep working, boxe_node_api_stale is 1, and both recover within 15 s of
@@ -35,11 +35,11 @@ import (
 	"time"
 )
 
-// D97's and D98's numbers, as the e2e checks them.
+// The narrowing and staleness numbers, as the e2e checks them.
 const (
 	fmNarrowWithin = 5 * time.Second // a narrowing resets held streams
 	fmDebounce     = time.Second
-	fmFreshWithin  = 15 * time.Second // D98: recovery after the lift
+	fmFreshWithin  = 15 * time.Second // a stale node's recovery after the lift
 	fmNodeMetrics  = "http://127.0.0.1:9465/metrics"
 	fmWS           = "ws"
 	fmKeepTLS      = "keep:tls"
@@ -47,10 +47,10 @@ const (
 	fmKeepWS       = "keep:ws"
 )
 
-// fmNarrowingWindow is D97's window as installed (90 s by default).
+// fmNarrowingWindow is the narrowing window as installed (90 s by default).
 func fmNarrowingWindow() time.Duration { return liveTiming().NarrowingWindow }
 
-// fmStaleWithin is D98's bound on SERVFAIL and refusal: the installed
+// fmStaleWithin is a stale node's bound on SERVFAIL and refusal: the installed
 // stale-after deadline plus 15 s (45 s by default).
 func fmStaleWithin() time.Duration { return liveTiming().StaleAfter + 15*time.Second }
 
@@ -134,7 +134,7 @@ func (s *fmSuite) nodeMetric(name string) (float64, bool) {
 	return 0, false
 }
 
-// keeps are the held streams of the D97 cases: inspected and passthrough,
+// keeps are the held streams of the narrowing cases: inspected and passthrough,
 // and a WebSocket through both gateways when the sandboxToken rule exists.
 func (s *fmSuite) keeps(every time.Duration, secs int) map[string]*fmKeep {
 	ks := map[string]*fmKeep{fmKeepTLS: s.keep("tls", every, secs), fmKeepPass: s.keep("pass", every, secs)}
@@ -144,7 +144,7 @@ func (s *fmSuite) keeps(every time.Duration, secs int) map[string]*fmKeep {
 	return ks
 }
 
-// policyDeleted (D97): the policy of held streams is deleted; every held
+// policyDeleted: the policy of held streams is deleted; every held
 // stream is reset within fmNarrowWithin, new connections and DNS are
 // refused, and all recover once it is re-applied.
 func (s *fmSuite) policyDeleted(t *testing.T, podUID string) {
@@ -198,7 +198,7 @@ func (s *fmSuite) policyDeleted(t *testing.T, podUID string) {
 		t.Errorf("boxe-node logged no narrowing")
 	}
 	s.result("Policy deleted while connections are open", "EgressPolicy `fm` deleted while an inspected (example.com), a passthrough (www.example.org) and a WebSocket (own port 8080, both gateways) connection were held, re-applied 10 s after the deletion (at least 3 s after they ended)",
-		fmt.Sprintf("held streams reset (D97): %v; new connections: inspected %s, passthrough %s; DNS %s; events %s", held, newTLS, newPass, dns, fmCount(evs)),
+		fmt.Sprintf("held streams reset: %v; new connections: inspected %s, passthrough %s; DNS %s; events %s", held, newTLS, newPass, dns, fmCount(evs)),
 		recovery(t, ticks, fmTLS, reapplied)+" after re-applying (passthrough "+recovery(t, ticks, fmPass, reapplied)+", DNS "+recovery(t, ticks, fmDNS, reapplied)+")")
 	// The window: tunnels opened from now are reset at its end. Let it pass,
 	// so that it does not reset a later case's connections.
@@ -216,7 +216,7 @@ spec:
   - tlsPassthrough: {hosts: [www.example.net], ports: [443]}
 `
 
-// policyAdded (D97): a second policy adds a host; every held stream keeps
+// policyAdded: a second policy adds a host; every held stream keeps
 // working. Removing it again is a narrowing, so the case waits out its
 // window.
 func (s *fmSuite) policyAdded(t *testing.T) {
@@ -247,10 +247,10 @@ func (s *fmSuite) policyAdded(t *testing.T) {
 		t.Errorf("boxe-node logged a narrowing for an additive change")
 	}
 	s.result("Policy widened while connections are open", "EgressPolicy `fm-added` (a passthrough host) applied for the same Sandbox while three streams were held",
-		fmt.Sprintf("no stream reset (D97, additive): after the change %v", held), "nothing to recover")
+		fmt.Sprintf("no stream reset (additive): after the change %v", held), "nothing to recover")
 }
 
-// narrowWindow (D97): both boxe-egress replicas lose the API, so they admit
+// narrowWindow: both boxe-egress replicas lose the API, so they admit
 // on their last view; the policy is deleted, and a passthrough tunnel opened
 // inside the window, which the stale gateways admit, is reset by the Tunnel
 // at the window's end. The tunnel is opened 3 s after the block, before the
@@ -302,12 +302,12 @@ func (s *fmSuite) narrowWindow(t *testing.T, podUID string) {
 		t.Errorf("boxe-node logged no end of the narrowing window")
 	}
 	s.result("Policy deleted while the gateways' view is stale", fmt.Sprintf("both `boxe-egress` pods' API dropped (%s), EgressPolicy `fm` deleted 1 s later; a passthrough tunnel opened 2 s after the deletion", counter),
-		fmt.Sprintf("the stale gateways admitted it; last use %.1f s and reset seen %.1f s after t0 (%s), D97's window is %s; %s",
+		fmt.Sprintf("the stale gateways admitted it; last use %.1f s and reset seen %.1f s after t0 (%s), the narrowing window is %s; %s",
 			lastOK.at.Sub(t0).Seconds(), failed.at.Sub(t0).Seconds(), failed, window, fmDescribe(ticks)),
 		fmt.Sprintf("block lifted %.0f s after it was made", returned.Sub(blocked).Seconds()))
 }
 
-// nodeStale (D98): every packet boxe-node's node sends to the API Service
+// nodeStale: every packet boxe-node's node sends to the API Service
 // dropped. Within fmStaleWithin DNS answers SERVFAIL and delivery is
 // refused, boxe_node_api_stale is 1, a held tunnel and new tunnels keep
 // working; within fmFreshWithin of the lift both recover. The partition is
@@ -379,7 +379,7 @@ func (s *fmSuite) nodeStale(t *testing.T) {
 	if _, failed, broke := fmBroke(heldTicks); broke && failed.at.Before(returned) {
 		t.Errorf("the held tunnel broke while boxe-node was stale: %s at %.1f s", failed, failed.at.Sub(at).Seconds())
 	}
-	// The rest of D98's diagnosis: which of the
+	// The rest of the stale node's diagnosis: which of the
 	// old error signals fired, and when, beside the new one.
 	logs := s.nodeAgentLog(t, at)
 	count := func(msg string) int { return strings.Count(logs, msg) }
@@ -397,14 +397,14 @@ func (s *fmSuite) nodeStale(t *testing.T) {
 	}
 	s.result("Kubernetes API unreachable from `boxe-node`",
 		fmt.Sprintf("nftables drop of every packet %s sends to the API Service (%s dropped; kindnet's too, meanwhile), %.0f s", s.node, counter, returned.Sub(at).Seconds()),
-		fmt.Sprintf("stale (D98) after %.1f s (`boxe_node_api_stale` 1); ingress delivery refused after %.1f s (%s); DNS SERVFAIL after %.1f s (%s); new tunnels meanwhile %s; the held tunnel %s",
+		fmt.Sprintf("stale after %.1f s (`boxe_node_api_stale` 1); ingress delivery refused after %.1f s (%s); DNS SERVFAIL after %.1f s (%s); new tunnels meanwhile %s; the held tunnel %s",
 			stale.Sub(at).Seconds(), fs.Sub(at).Seconds(), self, fd.Sub(at).Seconds(), dns, fmDescribe(tls), fmDescribe(fmWindow(heldTicks, fmKeepPass, at, returned))),
 		fmt.Sprintf("fresh %.1f s after the lift; delivery %s, DNS %s", fresh.Sub(returned).Seconds(), recS, recD))
 }
 
 // fmTypo is EgressPolicy fm-typo, allowing passthrough to www.example.net
 // for the Sandboxes of profile selector, under the key selectorKey:
-// matchLabels, or a misspelling the API server keeps since D82 (Q218).
+// matchLabels, or a misspelling the API server keeps (the schema does not prune).
 func fmTypo(selectorKey, profile string) string {
 	return `apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
@@ -421,13 +421,13 @@ const (
 	fmTypoDNS  = "dns:www.example.net"
 )
 
-// policyMisspelled (Q218): EgressPolicy fm-typo, holding the only rule for
+// policyMisspelled: EgressPolicy fm-typo, holding the only rule for
 // www.example.net, re-applied with its sandboxSelector's matchLabels
-// misspelled matchLabel. The API server keeps the unknown field (D82); the
+// misspelled matchLabel. The API server keeps the unknown field; the
 // gateway rejects the policy as Invalid, and so must boxe-node, which read
 // it before through a typed client as an empty selector, selecting every
 // Sandbox. A held passthrough stream it allowed is reset within
-// fmNarrowWithin (D97: valid to Invalid narrows), and www.example.net does
+// fmNarrowWithin (valid to Invalid narrows), and www.example.net does
 // not resolve for fm-a, neither while the misspelled selector names fm-a's
 // profile nor while it names another (fm-a outside the intended selection);
 // boxe-controller reports the policy Invalid.
@@ -492,6 +492,6 @@ func (s *fmSuite) policyMisspelled(t *testing.T, podUID string) {
 	}
 	evs := fmReasons(dlLines(t, "boxe.decision", since), podUID)
 	s.result("Policy selector misspelled while a connection is open", "EgressPolicy `fm-typo` (the only rule for www.example.net) re-applied with `matchLabel` for `matchLabels` while a passthrough connection to it was held, then with the misspelled selector naming another profile",
-		fmt.Sprintf("Invalid at boxe-controller; held stream reset (D97) %.1f s after; DNS for www.example.net %s, outside the intended selection %s; new passthrough %s; example.com %s; events %s",
+		fmt.Sprintf("Invalid at boxe-controller; held stream reset %.1f s after; DNS for www.example.net %s, outside the intended selection %s; new passthrough %s; example.com %s; events %s",
 			failed.at.Sub(misspelled).Seconds(), dnsOwn, dnsOther, pass, other, fmCount(evs)), "nothing to recover")
 }

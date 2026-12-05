@@ -1,4 +1,4 @@
-# P0.3: one template, a warm pool of one Kata VM, and a claim against it.
+# Spike: one template, a warm pool of one Kata VM, and a claim against it.
 apiVersion: v1
 kind: Namespace
 metadata: {name: boxe-as}

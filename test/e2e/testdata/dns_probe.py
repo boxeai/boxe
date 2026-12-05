@@ -1,4 +1,4 @@
-"""P1.8 e2e: DNS probes run inside a Sandbox (a Kata Guest, or a container
+"""e2e: DNS probes run inside a Sandbox (a Kata Guest, or a container
 nested in its dockerd). Prints one JSON object per probe.
 
 Usage:

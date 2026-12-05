@@ -129,9 +129,9 @@ function explain(body: { namespace: string; labels: Record<string, string>; requ
   if (body.draft) { const k = body.draft.metadata.namespace + "/" + body.draft.metadata.name; pols = EGRESS.filter((p) => p.metadata.namespace + "/" + p.metadata.name !== k).concat([body.draft]); }
   const d = decide(body.namespace, body.labels, r, pols, body.asEnforce);
   const notes: string[] = [];
-  if (r.query) notes.push("query ignored for matching: routes match the method and path only (P2.2), so requests that differ only in the query are decided alike (D58)");
-  if (d.host) notes.push(`host pattern ${d.host} decided: it is the most specific pattern naming ${r.host} on ${r.scheme === "https" ? "tls" : "cleartext"} port ${r.port} (D19)`);
-  if (d.decision === "audit") notes.push(`allowed only because the deciding rules are in Audit: Enforce would deny it with ${d.reason}; no credential is injected on a would-deny request (D43)`);
+  if (r.query) notes.push("query ignored for matching: routes match the method and path only, so requests that differ only in the query are decided alike");
+  if (d.host) notes.push(`host pattern ${d.host} decided: it is the most specific pattern naming ${r.host} on ${r.scheme === "https" ? "tls" : "cleartext"} port ${r.port}`);
+  if (d.decision === "audit") notes.push(`allowed only because the deciding rules are in Audit: Enforce would deny it with ${d.reason}; no credential is injected on a would-deny request`);
   const pk = d.policy ? d.policy.metadata.namespace + "/" + d.policy.metadata.name : undefined;
   const effect = d.decision === "allow" ? credEffect(d.cred) : undefined;
   return {
@@ -253,7 +253,7 @@ const QSUF: Record<string, number> = { m: 1e-3, "": 1, k: 1e3, M: 1e6, G: 1e9, T
 const qty = (v: string) => { const m = v.match(/^([0-9.]+)([a-zA-Z]*)$/); return m && m[2]! in QSUF ? Number(m[1]) * QSUF[m[2]!]! : NaN; };
 const TRUST_VARS = ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "PIP_CERT", "AWS_CA_BUNDLE", "CARGO_HTTP_CAINFO", "DENO_CERT", "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH", "CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE"];
 
-/** The precheck sandboxcli.CreateSandbox makes, and the use grant admission checks (D113). */
+/** The precheck sandboxcli.CreateSandbox makes, and the use grant admission checks. */
 function createSandbox(r: CreateSandbox): MockSandbox {
   if (!r.name || !DNS1123.test(r.name)) throw new HttpError(422, "the name: a lowercase RFC 1123 label must consist of lower case alphanumeric characters or '-'", "Invalid", "name");
   if (!r.namespace || !r.className) throw new HttpError(422, "choose a team and a class", "Invalid", "className");
@@ -317,7 +317,7 @@ function checkIngress(o: IngressPolicy): CheckResult {
   if (!o.metadata.name) invalid.push({ field: "metadata.name", message: "Required: give the policy a name." });
   const declared = new Set([
     ...TEMPLATES.filter((t) => t.namespace === o.metadata.namespace && selects(o.spec.sandboxSelector, { "boxe.dev/profile": t.profile })).flatMap((t) => t.ports),
-    // Q216: a class-made Sandbox's ports are its own.
+    // A class-made Sandbox's ports are its own.
     ...SANDBOXES.filter((s) => s.namespace === o.metadata.namespace && s.class).flatMap((s) => {
       const c = CLASSES.find((x) => x.name === s.class);
       return c && selects(o.spec.sandboxSelector, c.labels) ? s.ports : [];

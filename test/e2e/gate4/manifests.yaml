@@ -1,9 +1,9 @@
-# P4.G gate (test/e2e/gate4_test.go), namespace boxe-e2e-gate4. ConfigMap
+# The phase 4 gate (test/e2e/gate4_test.go), namespace boxe-e2e-gate4. ConfigMap
 # g4-scripts (probe.py, and agent.py from test/e2e/s2s) is created by the
 # test, which also replaces G4_B with B's per-run name, so B's ingress
 # hostname is one no boxe-ingress replica has certified before.
 #
-#   g4-a   Direct Sandbox on boxe-worker, profile e2e-g4-flood: the D67
+#   g4-a   Direct Sandbox on boxe-worker, profile e2e-g4-flood: the hostname-flood
 #          flooder, with a wildcard sandboxToken rule over the namespace's
 #          ingress names
 #   G4_B   Direct Sandbox on boxe-worker (A's node), profile e2e-g4-target

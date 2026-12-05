@@ -82,7 +82,7 @@ spec:
   replicas: 2
   sandboxTemplateRef: {name: cr-warm}
 ---
-# A pool that never holds a warm Sandbox, for the D4 case: a claim against it
+# A pool that never holds a warm Sandbox, for the cold-claim case: a claim against it
 # is served by a Sandbox the controller makes on demand.
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate

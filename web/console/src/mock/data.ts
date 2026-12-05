@@ -1,6 +1,6 @@
 // Sample install for the dev mock (VITE_MOCK=1 only; never in a production
 // build). Names and policies follow the approved design; the classes are
-// P8.4's examples (agent, docker, a locked one, and one not accepted).
+// the design's examples (agent, docker, a locked one, and one not accepted).
 
 import type { CallerSelector, DecisionEvent, Effects, EgressPolicy, EgressRule, IngressPolicy, PolicyStatus, Route, SandboxClass, SandboxState } from "../api/types";
 
@@ -76,7 +76,7 @@ export const INGRESS: IngressPolicy[] = [
   ingress("data", "notebooks", "notebook", [{ ports: [8888], from: [{ creator: {} }] }, { ports: [8888], from: [{ spiffeIDs: [`spiffe://${TRUST}/ns/data/sa/scheduler`] }] }]),
 ];
 
-/** A SandboxClass as the mock holds it: the cluster-wide part, and the Teams granted use (D113). */
+/** A SandboxClass as the mock holds it: the cluster-wide part, and the Teams granted use. */
 export type MockClass = Omit<SandboxClass, "egressPolicies" | "ingressPolicies" | "warnings"> & { useIn: string[]; samplePorts?: number[] };
 
 const cls = (c: Partial<MockClass> & Pick<MockClass, "name" | "image" | "cpu" | "memory" | "useIn">): MockClass => ({
@@ -96,7 +96,7 @@ export const CLASSES: MockClass[] = [
     acceptedMessage: "runtimeClassName kata-fc is not one of the install's sandboxRuntimeClasses (kata-qemu)", runtimeClassName: "kata-fc", useIn: ["research"] }),
 ];
 
-/** Hand-written templates, for claims an admin writes directly (D100), each with a warm pool. */
+/** Hand-written templates, for claims an admin writes directly, each with a warm pool. */
 export const TEMPLATES: { namespace: string; name: string; profile: string; ports: number[]; warmPool: number }[] = [
   { namespace: "research", name: "web-research", profile: "research-web", ports: [8080], warmPool: 4 },
   { namespace: "platform", name: "docs-writer", profile: "docs", ports: [3000], warmPool: 2 },
@@ -113,7 +113,7 @@ export const SECRETS: { namespace: string; name: string; exists: boolean }[] = [
   { namespace: "shared-keys", name: "anthropic-org", exists: true },
 ];
 
-/** The k8s provider's grant table (D91): Sandbox namespace -> Secret namespaces. ci is not granted its own. */
+/** The k8s provider's grant table: Sandbox namespace -> Secret namespaces. ci is not granted its own. */
 export const GRANTS: Record<string, string[]> = { research: ["research", "shared-keys"], platform: ["platform"], data: ["data"] };
 
 export type MockSandbox = {

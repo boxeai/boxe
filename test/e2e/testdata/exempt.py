@@ -1,4 +1,4 @@
-"""P1.6 e2e: run in an exempt system pod. DNS and Services must work."""
+"""e2e: run in an exempt system pod. DNS and Services must work."""
 import socket, sys
 api_ip = sys.argv[1]
 ok = True

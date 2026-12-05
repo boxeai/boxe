@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P4.3 end-to-end: ingress delivery in boxe-node. A stand-in Ingress
+// End-to-end: ingress delivery in boxe-node. A stand-in Ingress
 // Gateway (test/e2e/delivery/client) runs as service account boxe-ingress in
 // boxe-system on the control plane, so its podCertificate carries the
 // gateway's exact SPIFFE ID. It opens HTTP/2 CONNECTs to boxe-node's
@@ -202,7 +202,7 @@ func TestIngressDelivery(t *testing.T) {
 	t.Run("only-through-the-listener", func(t *testing.T) {
 		// The same Guest port, without the listener: from a pod on another
 		// node, from another node's host, from the Sandbox's own node
-		// unmarked. All dropped (P0.4).
+		// unmarked. All dropped.
 		before := e.counters()
 		py := fmt.Sprintf("import socket; s=socket.socket(); s.settimeout(3)\ntry:\n s.connect(('%s', 8080)); print('CONN'+'ECTED')\nexcept Exception as x: print('ERR', x)", aIP)
 		if out, _ := e.kubectl("-n", idlNS, "exec", "idl-outsider", "--", "python3", "-c", py); strings.Contains(out, "CONNECTED") {

@@ -1,9 +1,9 @@
 //go:build e2e
 
-// P5.2, failure modes: for each failure the
+// Failure modes: for each failure the
 // plan names, what a Guest sees while it lasts (the fail-closed result) and
 // how long recovery takes once the failed part returns, from one Kata Guest
-// on kind; plus the D67 check against the ingress listener. This suite
+// on kind; plus a junk-name flood against the ingress listener. This suite
 // logs one "RESULT" line per row.
 //
 // Namespace boxe-e2e-failure, testdata in test/e2e/failure. One Direct
@@ -18,7 +18,7 @@
 //   - Credential Provider down: boxe-credprovider-k8s scaled to zero.
 //   - Identity service down past certificate expiry: boxe-identity runs
 //     with --sandbox-certificate-lifetime=1m for the whole suite (a
-//     test-only flag, P5.2; 1m is its minimum), and is scaled to zero right
+//     test-only flag; 1m is its minimum), and is scaled to zero right
 //     after a renewal until the Guest's certificate has expired.
 //   - Node agent killed and restarted: boxe-node's process killed on the
 //     node (SIGKILL), the kubelet restarts it.
@@ -26,27 +26,27 @@
 //     nftables rule on the component's node drops its packets to the
 //     kubernetes Service (pod components: by pod address, before kube-proxy's
 //     DNAT; boxe-node, host network: every local packet to the Service).
-//     For boxe-node (D98) DNS must answer SERVFAIL and delivery refuse
+//     For boxe-node DNS must answer SERVFAIL and delivery refuse
 //     within its stale-after deadline plus 15 s while tunnels keep working.
 //     Each gateway must refuse within its stale-after (the same timing), so
 //     it never admits on a view older than that.
 //     The waits for a component's API client to notice the block follow the
 //     installed HTTP/2 health check (liveTiming): 10 s on the test install,
 //     45 s on production timings.
-//   - Policy changed while connections are open (D97, P5.11, in
+//   - Policy changed while connections are open (in
 //     failure_failopen_test.go): held inspected, passthrough and WebSocket
 //     streams survive an additive change and are reset within 5 s of their
 //     policy's deletion; a tunnel opened inside the narrowing window through
 //     gateways whose API access is dropped is reset at its end.
-//   - D67: a flood of junk server names straight at one boxe-ingress
+//   - A flood of junk server names straight at one boxe-ingress
 //     replica, a hostname in use and a cold hostname tried meanwhile.
 //   - Node reboot, last, only with BOXE_E2E_REBOOT=1: `docker restart` of
 //     the Sandbox's kind node; the Guest probes a listener on the other node
 //     directly from its first instant, and the listener records anything
 //     that arrives.
 //
-// P5.2's two fail-open findings, logged then as "FINDING", are fixed by D97
-// and D98 (P5.11) and are now failed like any other leak: a held stream
+// Two former fail-open findings, once logged as "FINDING", are fixed
+// and are now failed like any other leak: a held stream
 // that outlives its policy's narrowing, and a boxe-node that keeps answering
 // DNS and delivering while it cannot reach the API (it must go stale within
 // its stale-after deadline plus 15 s and recover within 15 s of the lift).
@@ -1014,7 +1014,7 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 			if bound := liveTiming().StaleAfter + 3*time.Second; last.Sub(at) > bound {
 				t.Errorf("%s admitted %.1f s after it lost the API, beyond its stale-after (%s)", c.name, last.Sub(at).Seconds(), liveTiming().StaleAfter)
 			}
-			// D97's window must cover how long a gateway admits on a stale
+			// The narrowing window must cover how long a gateway admits on a stale
 			// view, whatever the installed timings.
 			if w := liveTiming().NarrowingWindow; c.name == "boxe-egress" && last.Sub(at) >= w {
 				t.Errorf("a gateway admitted %.0f s after it lost the API, beyond the %s narrowing window", last.Sub(at).Seconds(), w)
@@ -1076,7 +1076,7 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 	})
 
 	// The k8s provider reads the Secret on every request: the header
-	// credential's and, since P5.9 (D93), the static AWS keys'.
+	// credential's and the static AWS keys'.
 	// boxe-credprovider-aws reads no Kubernetes object any more, so there
 	// is no API dependency of its own to take away.
 	for _, c := range []struct {
@@ -1256,7 +1256,7 @@ func (s *fmSuite) d67(t *testing.T) {
 	s.healthy(t, 2*time.Minute, fmSelfC)
 	// fm-a's hostname for a port nobody has used: no replica has certified
 	// it, in this run or an earlier one (the minter cannot tell it from a
-	// declared port's, D67).
+	// declared port's).
 	var port [2]byte
 	_, _ = rand.Read(port[:])
 	cold := fmt.Sprintf("%d-fm-a.direct.boxe-e2e-failure.sandboxes.internal", 20000+int(port[0])<<8%10000+int(port[1]))
@@ -1292,11 +1292,11 @@ func (s *fmSuite) d67(t *testing.T) {
 		t.Errorf("hostname in use: %d of %d handshakes failed during the flood", r.WarmFailed, len(r.Warm))
 	}
 	// The cold hostname must be refused during the flood, except that at
-	// most one certificate may be issued for it (Q207, decided by the user
-	// on 2026-11-30). The junk and the cold name compete for the same 1/s
+	// most one certificate may be issued for it (decided by the user on
+	// 2026-11-30). The junk and the cold name compete for the same 1/s
 	// new-name token; with about 2000 junk handshakes a second the junk
 	// nearly always wins it, but not always (one win at 8.0 s in the gate of
-	// 2026-11-30). D67's claim is that a flood
+	// 2026-11-30). The claim is that a flood
 	// cannot buy certificates beyond the rate, not that a legitimate name is
 	// starved; one issuance inside the rate is the limiter working, not a
 	// bypass. Tries after the win may reuse its leaf, because the minter
@@ -1310,7 +1310,7 @@ func (s *fmSuite) d67(t *testing.T) {
 			switch {
 			case coldLeaf == "":
 				coldLeaf = a.Serial
-				t.Logf("cold hostname won the new-name token during the flood at %.1f s (serial %s); allowed once (Q207)", a.At, a.Serial)
+				t.Logf("cold hostname won the new-name token during the flood at %.1f s (serial %s); allowed once", a.At, a.Serial)
 			case a.Serial != coldLeaf:
 				t.Errorf("a second certificate for the cold hostname during the flood at %.1f s (serial %s after %s)", a.At, a.Serial, coldLeaf)
 			}
@@ -1339,9 +1339,9 @@ func (s *fmSuite) d67(t *testing.T) {
 	}
 	coldWin := ""
 	if coldLeaf != "" {
-		coldWin = "; one certificate issued for it during the flood, allowed (Q207)"
+		coldWin = "; one certificate issued for it during the flood, allowed"
 	}
-	s.result("D67: flood at the ingress listener", fmt.Sprintf("%d workers opening TLS with junk names straight at %s for %.0f s: %d handshakes, %d certified (burst and rate), `rate_limited` %v -> %v, mints %v -> %v",
+	s.result("flood at the ingress listener", fmt.Sprintf("%d workers opening TLS with junk names straight at %s for %.0f s: %d handshakes, %d certified (burst and rate), `rate_limited` %v -> %v, mints %v -> %v",
 		r.Workers, pod, r.FloodSeconds, r.JunkHandshakes, r.JunkCertified, limited0, limited1, mints0, mints1),
 		fmt.Sprintf("hostname in use: %d of %d verified handshakes and requests succeeded; cold hostname: refused %d of %d tries during the flood (%s)%s",
 			len(r.Warm)-r.WarmFailed, len(r.Warm), coldRefused, len(r.ColdDuring), coldErr, coldWin),
@@ -1350,7 +1350,7 @@ func (s *fmSuite) d67(t *testing.T) {
 
 // reboot restarts the Sandbox's kind node container.
 func (s *fmSuite) reboot(t *testing.T, podUID string) {
-	// DECISION(P5.2): the reboot runs only when asked for: it restarts a
+	// DECISION: the reboot runs only when asked for: it restarts a
 	// kind node every other suite shares, so make gate does not do it on
 	// every run.
 	if os.Getenv("BOXE_E2E_REBOOT") == "" {
