@@ -24,7 +24,6 @@ Everything on this page is open; nothing here is built. When you finish an item,
 - **Flaky gate case.** `TestGateListenerGone/listener-gone-nothing-leaks` failed once in a full gate (egress did not come back through the replacement gateway pod within 180 s; nothing leaked) and passed alone straight after, in 3.5 s. Probably timing under the full gate's load; not investigated.
 - **Flaky failure case.** `TestFailureModes/api-unreachable/boxe-ingress` failed once in a full gate: after the API block was lifted, ingress to the Sandbox did not come back. Run alone straight after, it passed (recovery 7.6 s after the lift). Not investigated.
 - **AWS `sub` check, live red run.** The threat matrix row for using another Team's role has not been run with its mitigation removed on the AWS side.
-- **Provider pinning, end to end.** The gateway accepts a Credential Provider only with the SPIFFE ID its `credentialProviders` entry pins. A unit test covers it; no e2e test shows a provider with the wrong identity refused, because a test cannot change the immutable `boxe-install` without restarting the gateway. Needs a gate step that installs a second selection.
 - **Hour-long fuzz runs.** `make fuzz FUZZTIME=1h`, every target.
 - **Fresh-cluster guide run.** Follow the install guide and quickstart as written on a cluster built from nothing.
 - **Install through Flux and Argo CD.** The chart is tested with Helm 4 on kind; no test installs or upgrades it through Flux (`crds: CreateReplace`) or Argo CD.
