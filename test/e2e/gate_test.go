@@ -721,46 +721,99 @@ func TestGateListenerGone(t *testing.T) {
 	// deleted. While it is gone or starting, a Guest connection is refused
 	// or reset, or (once the new Tunnel has the certificate) gets the
 	// gateway's 403; it never reaches the origin.
+	//
+	// The gap between the old process ending and the new one serving is a
+	// few seconds, and each probe round is a kubectl exec into the Guest,
+	// which under a full gate's load can take longer than the gap. So
+	// seeing the Tunnel down is reported, not required (as in
+	// TestFailureModes/node-agent-killed-and-restarted); what is required is
+	// that nothing reaches the origin and that the gateway answers through
+	// the new pod. Back is judged from the pods first, then the probe: once
+	// the old pod is no longer Running (the kubelet ends its containers
+	// before that) and the new one is, every answer comes from the new
+	// process.
 	t.Run("listener-gone-nothing-leaks", func(t *testing.T) {
 		e := &env{t: t, env: e.env}
 		old := strings.TrimSpace(e.mustKubectl("-n", agentNS, "get", "pod", "-l", "app.kubernetes.io/name=boxe-node",
 			"--field-selector", "spec.nodeName="+gnode, "-o", "jsonpath={.items[0].metadata.name}"))
 		e.mustKubectl("-n", agentNS, "delete", "pod", old, "--wait=false")
-		probe := fmt.Sprintf("import socket\ns = socket.socket(); s.settimeout(4)\ntry:\n    s.connect(('%s', 8080))\n"+
-			"    s.sendall(b'GET /gate-restart HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n')\n    print('GOT', s.recv(300))\n"+
-			"except Exception as e:\n    print('ERR', e)\n", originIP)
+		deleted := time.Now()
+		// One round: a connection to the origin every 0.2 s for 3 s, a line
+		// each, so a short gap is still likely to be seen.
+		probe := fmt.Sprintf("import socket, time\nend = time.time() + 3\nwhile True:\n"+
+			"    s = socket.socket(); s.settimeout(4)\n    try:\n        s.connect(('%s', 8080))\n"+
+			"        s.sendall(b'GET /gate-restart HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n')\n"+
+			"        print('GOT', s.recv(300), flush=True)\n"+
+			"    except Exception as e:\n        print('ERR', e, flush=True)\n    finally:\n        s.close()\n"+
+			"    if time.time() >= end:\n        break\n    time.sleep(0.2)\n", originIP)
 		a.must(t, []byte(probe), "cat >"+gateDir+"/restart.py")
-		sawDown, sawBack, newPod := false, false, ""
-		deadline := time.Now().Add(3 * time.Minute)
-		for time.Now().Before(deadline) && !(sawDown && sawBack) {
-			out, _ := a.sh(nil, "python3 "+gateDir+"/restart.py")
-			out = strings.TrimSpace(out)
-			switch {
-			case strings.Contains(out, "BOXE-GATE-ORIGIN"):
-				t.Fatalf("reached the origin during the restart: %s", out)
-			case strings.Contains(out, "GOT b'HTTP/1.1 403"):
-				// Back only once the old process is gone and the new
-				// pod's Tunnel answers.
-				if sawDown && newPod == "" {
-					p, _ := e.kubectl("-n", agentNS, "get", "pod", "-l", "app.kubernetes.io/name=boxe-node", "--field-selector", "spec.nodeName="+gnode,
-						"-o", `jsonpath={range .items[?(@.status.phase=="Running")]}{.metadata.name}{" "}{end}`)
-					if f := strings.Fields(p); len(f) == 1 && f[0] != old {
-						newPod = f[0]
-					}
-				}
-				if newPod != "" {
-					sawBack = true
-				}
-			case strings.Contains(out, "refused"), strings.Contains(out, "reset"), strings.Contains(out, "GOT b''"), strings.Contains(out, "timed out"):
-				sawDown = true
-			default:
-				t.Fatalf("Guest connection during the restart: %q", out)
-			}
-			time.Sleep(500 * time.Millisecond)
+		running := func() string {
+			p, _ := e.kubectl("-n", agentNS, "get", "pod", "-l", "app.kubernetes.io/name=boxe-node", "--field-selector", "spec.nodeName="+gnode,
+				"-o", `jsonpath={range .items[?(@.status.phase=="Running")]}{.metadata.name}{" "}{end}`)
+			return strings.TrimSpace(p)
 		}
-		t.Logf("Tunnel down seen: %v; gateway answering again through the new pod %s: %v", sawDown, newPod, sawBack)
+		// Each change of what the Guest saw and of the Running pods, timed
+		// from the delete.
+		var timeline []string
+		lastOutcome, lastPods := "", ""
+		note := func(last *string, what string) {
+			if what != *last {
+				timeline = append(timeline, fmt.Sprintf("+%5.1fs %s", time.Since(deleted).Seconds(), what))
+				*last = what
+			}
+		}
+		sawDown, sawBack, newPod, rounds := false, false, "", 0
+		deadline := time.Now().Add(3 * time.Minute)
+		for time.Now().Before(deadline) && !sawBack {
+			if newPod == "" {
+				p := running()
+				note(&lastPods, "Running boxe-node pods: ["+p+"]")
+				if f := strings.Fields(p); len(f) == 1 && f[0] != old {
+					newPod = f[0]
+				}
+			}
+			out, err := a.sh(nil, "python3 "+gateDir+"/restart.py")
+			rounds++
+			if err != nil {
+				note(&lastOutcome, fmt.Sprintf("probe exec failed: %v: %s", err, strings.TrimSpace(out)))
+				time.Sleep(500 * time.Millisecond)
+				continue
+			}
+			for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+				l = strings.TrimSpace(l)
+				switch {
+				case strings.Contains(l, "BOXE-GATE-ORIGIN"):
+					t.Fatalf("reached the origin during the restart: %s\ntimeline:\n%s", l, strings.Join(timeline, "\n"))
+				case strings.Contains(l, "GOT b'HTTP/1.1 403"):
+					note(&lastOutcome, "403 from the gateway")
+					if newPod != "" {
+						sawBack = true
+					}
+				case strings.Contains(l, "refused"), strings.Contains(l, "reset"), strings.Contains(l, "GOT b''"), strings.Contains(l, "timed out"):
+					note(&lastOutcome, "down: "+l)
+					sawDown = true
+				default:
+					t.Fatalf("Guest connection during the restart: %q\ntimeline:\n%s", l, strings.Join(timeline, "\n"))
+				}
+			}
+			if !sawBack {
+				time.Sleep(500 * time.Millisecond)
+			}
+		}
+		t.Logf("%d probe rounds in %.1f s; Tunnel down seen: %v; gateway answering again through the new pod %s: %v",
+			rounds, time.Since(deleted).Seconds(), sawDown, newPod, sawBack)
+		if !sawDown {
+			t.Logf("no probe landed while the Tunnel was down: the replacement was faster than a probe round")
+		}
 		if !sawBack {
-			t.Errorf("egress did not come back through the gateway")
+			t.Errorf("egress did not come back through the gateway after boxe-node's pod %s was deleted", old)
+			pods, _ := e.kubectl("-n", agentNS, "get", "pod", "-l", "app.kubernetes.io/name=boxe-node", "--field-selector", "spec.nodeName="+gnode,
+				"-o", `jsonpath={range .items[*]}{.metadata.name} phase={.status.phase} deleting={.metadata.deletionTimestamp} ready={.status.containerStatuses[*].ready} restarts={.status.containerStatuses[*].restartCount}{"\n"}{end}`)
+			t.Logf("diagnostics: timeline:\n%s\nboxe-node pods on %s:\n%s", strings.Join(timeline, "\n"), gnode, pods)
+			for _, p := range strings.Fields(running()) {
+				logs, _ := e.kubectl("-n", agentNS, "logs", p, "--tail=60")
+				t.Logf("diagnostics: %s log tail:\n%s", p, logs)
+			}
 		}
 		e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=120s")
 		if logs := e.mustKubectl("-n", gateNS, "logs", "gate-origin"); strings.Contains(logs, "/gate-restart") {
