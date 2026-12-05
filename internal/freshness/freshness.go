@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -176,6 +177,33 @@ func (t *Tracker) Err() error {
 	}
 	t.mu.Unlock()
 	return err
+}
+
+// ErrIgnoring is Err for a part of the view that does not depend on the
+// named watches. While the view is stale only because some of those are
+// not established, it is nil: every other watch is established, and a
+// heartbeat has succeeded since the view went stale and within
+// stale-after. Otherwise it is Err. A gateway judges its identity view so,
+// ignoring its policy watches, so a policy watch that cannot be established
+// refuses as policy_unknown, not as an unknown identity.
+func (t *Tracker) ErrIgnoring(names ...string) error {
+	err := t.Err()
+	if err == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.clock.Now()
+	if len(t.watches) == 0 || t.lastBeat.IsZero() || t.lastBeat.Before(t.since) ||
+		!now.Before(t.lastBeat.Add(t.timing.StaleAfter)) {
+		return err
+	}
+	for _, w := range t.watches {
+		if !w.established && !slices.Contains(names, w.name) {
+			return err
+		}
+	}
+	return nil
 }
 
 // update applies f at the current time, re-judges and reports a transition.

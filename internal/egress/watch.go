@@ -302,8 +302,16 @@ func (w *Watcher) Run(ctx context.Context) {
 	}
 }
 
-// Ready implements Cluster. A stale view is not ready.
-func (w *Watcher) Ready() error { return errors.Join(w.freshErr(), w.podH.ready(), w.sbxH.ready()) }
+// Ready implements Cluster: the identity view (Pods, Sandboxes). It is not
+// ready while the view is stale for any reason but the policy watches,
+// which PoliciesReady judges (so those refuse as policy_unknown).
+func (w *Watcher) Ready() error {
+	var fresh error
+	if w.fresh != nil {
+		fresh = w.fresh.ErrIgnoring("EgressPolicy CRD", "EgressPolicy")
+	}
+	return errors.Join(fresh, w.podH.ready(), w.sbxH.ready())
+}
 
 // PoliciesReady reports whether the EgressPolicy cache can be trusted: the
 // view is fresh (with a freshness tracker), the

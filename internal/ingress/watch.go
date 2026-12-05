@@ -342,9 +342,15 @@ func (w *Watcher) freshErr() error {
 	return w.fresh.Err()
 }
 
-// Ready implements Cluster. A stale view is not ready.
+// Ready implements Cluster: the identity view (Pods, Sandboxes, Nodes). It
+// is not ready while the view is stale for any reason but the policy
+// watches, which PoliciesReady judges (so those refuse as policy_unknown).
 func (w *Watcher) Ready() error {
-	return errors.Join(w.freshErr(), w.podH.ready(), w.sbxH.ready(), w.nodeH.ready())
+	var fresh error
+	if w.fresh != nil {
+		fresh = w.fresh.ErrIgnoring("IngressPolicy CRD", "IngressPolicy")
+	}
+	return errors.Join(fresh, w.podH.ready(), w.sbxH.ready(), w.nodeH.ready())
 }
 
 // PoliciesReady implements Policies. A stale view is not ready.

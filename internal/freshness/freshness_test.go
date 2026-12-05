@@ -363,3 +363,42 @@ func TestSetTiming(t *testing.T) {
 		}
 	}
 }
+
+// A view stale only because ignored watches are lost is fresh for
+// ErrIgnoring; anything else (another watch, the heartbeat) is not.
+func TestErrIgnoring(t *testing.T) {
+	f := newFixture(t)
+	f.fresh()
+	if err := f.tr.ErrIgnoring("egresspolicies"); err != nil {
+		t.Fatalf("fresh view: %v", err)
+	}
+	f.pols.closed()
+	for range 4 {
+		f.step(10 * time.Second)
+		f.tr.Heartbeat(nil)
+	}
+	f.want(true)
+	if err := f.tr.ErrIgnoring("egresspolicies"); err != nil {
+		t.Fatalf("only the ignored watch is lost, heartbeats succeed: %v", err)
+	}
+	if f.tr.ErrIgnoring("other") == nil {
+		t.Fatal("the lost watch is not ignored, yet the view counts as fresh")
+	}
+	// The heartbeat fails past stale-after: stale for every part.
+	for range 4 {
+		f.step(10 * time.Second)
+		f.tr.Heartbeat(errors.New("timeout"))
+	}
+	if f.tr.ErrIgnoring("egresspolicies") == nil {
+		t.Fatal("no heartbeat for 40 s, yet fresh ignoring the policy watch")
+	}
+	f.tr.Heartbeat(nil)
+	if err := f.tr.ErrIgnoring("egresspolicies"); err != nil {
+		t.Fatalf("heartbeat back: %v", err)
+	}
+	// Another watch lost: stale for the part ignoring only the policies.
+	f.pods.closed()
+	if f.tr.ErrIgnoring("egresspolicies") == nil {
+		t.Fatal("the pods watch is lost, yet fresh ignoring only the policy watch")
+	}
+}
