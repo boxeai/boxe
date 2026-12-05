@@ -130,7 +130,7 @@ A held lock fails at once with status 75, unless `BOXE_LOCK_WAIT` gives seconds 
 | `make build` | Builds every binary under `cmd/` for `linux/$(ARCH)` into `bin/linux_$(ARCH)/`. |
 | `make test` | `make render`, `make chart-test`, then `go test ./...`: unit tests, envtest suites, and the example check (every example policy passes its tests and lints clean). |
 | `make render` | Renders the chart as `make deploy` installs it (`deploy/kind/boxe-values.yaml`) into `bin/chart/boxe/templates/`, one file per template. The Go tests that hold the install to the code read these files, so run it after changing the chart, before `go test`. |
-| `make chart-test` | The chart's `helm-unittest` suites (`deploy/charts/boxe/tests/`): values schema, namespace, settings and their guard, images, placement, init Jobs, OIDC, the values files. Needs the plugin at the version the Makefile pins. |
+| `make chart-test` | The chart's `helm-unittest` suites (`deploy/charts/boxe/tests/`): values schema, namespace, settings and their guard, images, placement, init Jobs, OIDC, the values files, the rendered-backend and Sandbox owner admission policies. Needs the plugin at the version the Makefile pins. |
 | `make policy-test` | The same example check through the `boxectl` binary: `boxectl test` and `boxectl lint --fail-on warning`. |
 | `make lint` | `helm lint --strict` of the chart (`make chart-lint`), `gofmt` check and `go vet`. |
 | `make generate` | Deepcopy code, the CRDs in `deploy/charts/boxe/crds/`, the non-pruning markers on the policy CRDs (`hack/crd-preserve`) and both schema sentinel manifests (`hack/schema-sentinel`). Commit the output. |

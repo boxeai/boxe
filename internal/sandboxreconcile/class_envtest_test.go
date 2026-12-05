@@ -457,3 +457,127 @@ func TestSandboxLabelGuard(t *testing.T) {
 		t.Errorf("an update keeping the label: %v", err)
 	}
 }
+
+// TestSandboxOwnerGuard: only agent-sandbox's controller may create a pod
+// with an owner reference to an agent-sandbox Sandbox, controller or not,
+// or add one by update (boxe-sandbox-owner): a pod owned by a Sandbox binds
+// as it. Cluster admins and boxe-controller are refused too; other owners
+// are not affected, and an update that adds no such reference is not
+// checked.
+func TestSandboxOwnerGuard(t *testing.T) {
+	cfg, admin, kube := startAdmission(t, "../../deploy/charts/boxe/templates/boxe-sandbox-class.yaml")
+	ctx := context.Background()
+	if _, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kube.CoreV1().ServiceAccounts(ns).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "default"}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	as := func(user string) dynamic.Interface {
+		c := rest.CopyConfig(cfg)
+		c.Impersonate = rest.ImpersonationConfig{UserName: user, Groups: []string{"system:masters", "system:authenticated"}}
+		return dynamic.NewForConfigOrDie(c)
+	}
+	const (
+		agentSandboxSA = "system:serviceaccount:agent-sandbox-system:agent-sandbox-controller"
+		policy         = "ValidatingAdmissionPolicy 'boxe-sandbox-owner'"
+	)
+	sandboxOwner := func(uid string, controller bool) map[string]any {
+		return map[string]any{"apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox", "name": "victim", "uid": uid, "controller": controller}
+	}
+	pod := func(owners ...map[string]any) *unstructured.Unstructured {
+		o := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Pod",
+			"metadata": map[string]any{"name": "victim", "namespace": ns},
+			"spec":     map[string]any{"containers": []any{map[string]any{"name": "main", "image": "x"}}}}}
+		if len(owners) > 0 {
+			refs := make([]any, len(owners))
+			for i, r := range owners {
+				refs[i] = r
+			}
+			o.Object["metadata"].(map[string]any)["ownerReferences"] = refs
+		}
+		return o
+	}
+	pods := func(d dynamic.Interface) dynamic.ResourceInterface {
+		return d.Resource(schema.GroupVersionResource{Version: "v1", Resource: "pods"}).Namespace(ns)
+	}
+	dry := metav1.CreateOptions{DryRun: []string{"All"}}
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		_, err := pods(as("alice")).Create(ctx, pod(sandboxOwner("sbx-uid", true)), dry)
+		if err != nil && strings.Contains(err.Error(), policy) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("policy not in effect: %v", err)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	replicaSet := map[string]any{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "rs", "uid": "rs-uid", "controller": true}
+	for _, tc := range []struct {
+		desc   string
+		who    dynamic.Interface
+		obj    *unstructured.Unstructured
+		allows bool
+	}{
+		{"alice, a Sandbox controller owner", as("alice"), pod(sandboxOwner("sbx-uid", true)), false},
+		{"alice, a Sandbox owner that is not the controller", as("alice"), pod(sandboxOwner("sbx-uid", false)), false},
+		{"alice, a Sandbox owner beside a ReplicaSet", as("alice"), pod(replicaSet, sandboxOwner("sbx-uid", false)), false},
+		{"cluster-admin, a Sandbox controller owner", admin, pod(sandboxOwner("sbx-uid", true)), false},
+		{"boxe-controller, a Sandbox controller owner", as(controllerSA), pod(sandboxOwner("sbx-uid", true)), false},
+		{"agent-sandbox's controller, a Sandbox controller owner", as(agentSandboxSA), pod(sandboxOwner("sbx-uid", true)), true},
+		{"alice, a ReplicaSet owner", as("alice"), pod(replicaSet), true},
+		{"alice, no owner", as("alice"), pod(), true},
+	} {
+		_, err := pods(tc.who).Create(ctx, tc.obj, dry)
+		switch {
+		case tc.allows && err != nil:
+			t.Errorf("%s: refused: %v", tc.desc, err)
+		case !tc.allows && (err == nil || !strings.Contains(err.Error(), policy) ||
+			!strings.Contains(err.Error(), "only the agent-sandbox controller may give a pod an owner reference to Sandbox victim")):
+			t.Errorf("%s: %v, want refused by boxe-sandbox-owner", tc.desc, err)
+		}
+	}
+
+	// Updates: adding a Sandbox owner, or changing its UID, is refused for
+	// anyone but agent-sandbox's controller; keeping or removing one is not
+	// checked.
+	plain, err := pods(as("alice")).Create(ctx, pod(), metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := plain.DeepCopy()
+	_ = unstructured.SetNestedSlice(add.Object, []any{sandboxOwner("sbx-uid", true)}, "metadata", "ownerReferences")
+	upd := metav1.UpdateOptions{DryRun: []string{"All"}}
+	if _, err := pods(as("alice")).Update(ctx, add, upd); err == nil || !strings.Contains(err.Error(), policy) {
+		t.Errorf("alice added a Sandbox owner: %v, want refused", err)
+	}
+	if _, err := pods(admin).Update(ctx, add, upd); err == nil || !strings.Contains(err.Error(), policy) {
+		t.Errorf("cluster-admin added a Sandbox owner: %v, want refused", err)
+	}
+	if _, err := pods(as(agentSandboxSA)).Update(ctx, add, upd); err != nil {
+		t.Errorf("agent-sandbox's controller added a Sandbox owner: %v", err)
+	}
+	if err := pods(admin).Delete(ctx, "victim", metav1.DeleteOptions{GracePeriodSeconds: new(int64)}); err != nil {
+		t.Fatal(err)
+	}
+	owned, err := pods(as(agentSandboxSA)).Create(ctx, pod(sandboxOwner("sbx-uid", true)), metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep := owned.DeepCopy()
+	keep.SetLabels(map[string]string{"note": "x"})
+	if _, err := pods(as("alice")).Update(ctx, keep, upd); err != nil {
+		t.Errorf("an update keeping the Sandbox owner: %v", err)
+	}
+	drop := owned.DeepCopy()
+	unstructured.RemoveNestedField(drop.Object, "metadata", "ownerReferences")
+	if _, err := pods(as("alice")).Update(ctx, drop, upd); err != nil {
+		t.Errorf("an update removing the Sandbox owner: %v", err)
+	}
+	swap := owned.DeepCopy()
+	_ = unstructured.SetNestedSlice(swap.Object, []any{sandboxOwner("other-uid", true)}, "metadata", "ownerReferences")
+	if _, err := pods(as("alice")).Update(ctx, swap, upd); err == nil || !strings.Contains(err.Error(), policy) {
+		t.Errorf("alice changed the Sandbox owner's UID: %v, want refused", err)
+	}
+}

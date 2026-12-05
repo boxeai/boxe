@@ -8,9 +8,11 @@
 //     reach its origin, and Sandbox sl-b, of the same class, is denied;
 //   - the label comes from the binding, not from the pod: sl-a's pod
 //     carries no boxe.dev/sandbox, its status reports it;
-//   - a claim made from sl-a's own rendered SandboxTemplate (a warm pool
-//     naming boxe-<sl-a's UID>) is selected under its own name, sl-thief:
-//     it reaches sl-thief's origin and not sl-a's;
+//   - a warm pool naming sl-a's own rendered SandboxTemplate
+//     (boxe-<sl-a's UID>) is refused to a cluster admin
+//     (boxe-backend-warm-pool); made anyway as boxe-controller (standing in
+//     for a bug in it), a claim from it is selected under its own name,
+//     sl-thief: it reaches sl-thief's origin and not sl-a's;
 //   - admission refuses a pod and a SandboxTemplate that set
 //     boxe.dev/sandbox (boxe-sandbox-label).
 //
@@ -141,15 +143,18 @@ spec:
 		slDenied(t, podB, "sl-origin-a")
 	})
 
-	// Anyone who may create warm pools and claims here can point them at
-	// sl-a's rendered template. The pod then has sl-a's template and labels,
-	// but its binding names the claim, sl-thief, so sl-a's policy does not
-	// select it.
+	// Only boxe-controller may point a warm pool at sl-a's rendered
+	// template: a cluster admin is refused. Done anyway (here as
+	// boxe-controller), the pod has sl-a's template and labels, but its
+	// binding names the claim, sl-thief, so sl-a's policy does not select
+	// it.
 	t.Run("template-reuse", func(t *testing.T) {
 		uid := slGet(scRes, "sl-a", "{.metadata.uid}")
 		pool := "apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxWarmPool\nmetadata: {name: sl-steal}\n" +
 			"spec: {replicas: 0, sandboxTemplateRef: {name: boxe-" + uid + "}}\n"
-		slMust(t, pool, "create", "-f", "-")
+		out, err := slAs(pool, "create", "-f", "-")
+		crRefused(t, "boxe-backend-warm-pool", out, err)
+		slMust(t, pool, "create", "--as=system:serviceaccount:boxe-system:boxe-controller", "-f", "-")
 		slMust(t, crClaimFrom("sl-steal", "sl-thief", "", ""), "create", "-f", "-")
 		var pod string
 		crEventually(t, 6*time.Minute, "sl-thief's pod running", func() bool {

@@ -50,7 +50,7 @@ Only `Claimed` and `Direct` have an identity.
 
 Input: a Pod, and the Sandbox with the Pod's namespace and the name its controller owner reference gives (absent if there is none).
 
-1. **Owning Sandbox.** The Pod must have exactly one owner reference with `controller: true`, and it must have `kind: Sandbox`, an `apiVersion` in group `agents.x-k8s.io`, and `name` equal to the Pod's name. The Sandbox must exist, and its `metadata.uid` must equal that owner reference's `uid`. Otherwise: `NotSandbox`.
+1. **Owning Sandbox.** The Pod must have exactly one owner reference with `controller: true`, and it must have `kind: Sandbox`, an `apiVersion` in group `agents.x-k8s.io`, and `name` equal to the Pod's name. The Sandbox must exist, and its `metadata.uid` must equal that owner reference's `uid`. Otherwise: `NotSandbox`. Only agent-sandbox's controller may give a pod such an owner reference (the `boxe-sandbox-owner` admission policy, [Sandbox pod admission](sandbox-pod-admission.md#pods-rendered-from-a-sandboxclass)).
 2. **Sandbox owners.** Collect the Sandbox's owner references (controller or not) of `kind: SandboxClaim` and of `kind: SandboxWarmPool`, both in group `extensions.agents.x-k8s.io`.
    - Exactly one `SandboxClaim` and no `SandboxWarmPool`: candidate `Claimed`, with claim name and UID from that reference. Go to step 3.
    - Exactly one `SandboxWarmPool` and no `SandboxClaim`: `Unclaimed`, unless the Pod carries `claim-uid` or `claim-name`, in which case `Ambiguous`.

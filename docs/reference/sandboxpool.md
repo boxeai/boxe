@@ -88,4 +88,4 @@ Deleting the pool deletes its template, its warm pool and its unclaimed VMs. San
 
 The same grant as for a Sandbox: the verb `use` on `sandboxclasses`, resource name the class, in the pool's namespace (admission policy `boxe-sandbox-class-use`), plus RBAC to create `sandboxpools.boxe.samueltorres.github.io`. See [Who may create one](./sandbox.md#who-may-create-one).
 
-Only `boxe-controller` may write a `SandboxClaim` that names a warm pool called `boxe-…` (admission policy `boxe-backend-claim`), so nobody takes a pool's VM except through a Sandbox that passed the `use` check.
+Only `boxe-controller` may write a `SandboxClaim` that names a warm pool called `boxe-…` (admission policy `boxe-backend-claim`), or a `SandboxWarmPool` that names a template called `boxe-…` (`boxe-backend-warm-pool`), so nobody takes a pool's VM, or runs its template, except through a Sandbox that passed the `use` check.
