@@ -20,13 +20,21 @@ left="$(kubectl --context "$CTX" get namespaces -o name | sed -n 's|^namespace/\
 [ -n "$left" ] || exit 0
 # A HelmRelease TestGitOps left (in boxe-e2e-gitops) would uninstall boxe
 # when its namespace goes: suspend it and drop the Flux finalizers, so the
-# deletion leaves boxe installed and does not wait for a controller.
+# deletion leaves boxe installed and does not wait for a controller. An
+# object deleted meanwhile needs neither. A HelmRelease that is still there
+# but could not be suspended stops the clean before any namespace goes.
 for ns in $left; do
   for r in helmreleases.helm.toolkit.fluxcd.io helmcharts.source.toolkit.fluxcd.io helmrepositories.source.toolkit.fluxcd.io; do
     for o in $(kubectl --context "$CTX" -n "$ns" get "$r" -o name 2>/dev/null); do
       patch='{"metadata":{"finalizers":null}}'
       case "$r" in helmreleases.*) patch='{"metadata":{"finalizers":null},"spec":{"suspend":true}}' ;; esac
-      kubectl --context "$CTX" -n "$ns" patch "$o" --type=merge -p "$patch" >/dev/null
+      kubectl --context "$CTX" -n "$ns" patch "$o" --type=merge -p "$patch" >/dev/null && continue
+      case "$r" in helmreleases.*) ;; *) continue ;; esac
+      still="$(kubectl --context "$CTX" -n "$ns" get "$o" --ignore-not-found -o name 2>&1)" || still="unknown: $still"
+      if [ -n "$still" ]; then
+        echo "could not suspend $ns/$o ($still): not deleting the e2e namespaces, which would uninstall boxe" >&2
+        exit 1
+      fi
     done
   done
 done

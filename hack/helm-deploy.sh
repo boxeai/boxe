@@ -43,6 +43,21 @@ esac
 
 "$HELM" version --short | grep -q '^v4\.' || { echo "helm 4 is required: $("$HELM" version --short)" >&2; exit 1; }
 
+# A HelmRelease a killed TestGitOps run left in its namespace (boxe-e2e-*)
+# still manages release boxe: helm-controller would put its chart back over
+# this install at its next reconcile. Suspend it; hack/e2e-clean.sh deletes
+# it with its namespace. One that cannot be suspended stops the deploy.
+if kubectl --context "$CTX" get crd helmreleases.helm.toolkit.fluxcd.io >/dev/null 2>&1; then
+  hrs="$(kubectl --context "$CTX" get helmreleases.helm.toolkit.fluxcd.io -A \
+    -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}={.spec.suspend}{"\n"}{end}')"
+  for hr in $hrs; do
+    case "$hr" in *=true) continue ;; boxe-e2e-*) hr="${hr%=*}" ;; *) continue ;; esac
+    echo "suspending HelmRelease $hr, which a previous e2e run left"
+    kubectl --context "$CTX" -n "${hr%%/*}" patch helmreleases.helm.toolkit.fluxcd.io "${hr#*/}" \
+      --type=merge -p '{"spec":{"suspend":true}}' >/dev/null
+  done
+fi
+
 # The chart's Certificates and Issuer need cert-manager running (its webhook
 # validates them).
 CTX="$CTX" "$ROOT/hack/cert-manager-up.sh"

@@ -12,7 +12,8 @@
 //     ServerSideDiff), syncs the chart and the CRDs, then the upgrade, and
 //     after each the Application is Synced and Healthy, and still Synced
 //     after hard refreshes two minutes apart: nothing in the chart keeps it
-//     OutOfSync. A sync that changes an install setting fails at
+//     OutOfSync, not even the init Jobs the upgrade renamed, which Argo CD
+//     keeps, unpruned. A sync that changes an install setting fails at
 //     boxe-install, and changes no other object (Argo CD renders without a
 //     cluster, so the chart's lookup-based settings guard cannot run).
 //
@@ -22,14 +23,24 @@
 // storage, not its objects), the tool installs over the objects with the
 // values the cluster was installed with, and at the end the test hands the
 // install back to Helm with hack/helm-deploy.sh, as make deploy installs
-// it, and removes the labels and annotations the tool left on the objects.
-// Nothing a component reads changes, so no component restarts.
+// it, and removes the labels and annotations the tool left on the objects,
+// and the init Jobs Argo CD left. Nothing a component reads changes, so no
+// component restarts; the renamed init Jobs run again, harmlessly.
+//
+// Deleting a HelmRelease that is not suspended uninstalls its release, here
+// the cluster's boxe. So no HelmRelease is deleted, nor its namespace,
+// unless it is confirmed suspended, and the namespace only after
+// helm-controller is stopped and the HelmReleases' finalizers are dropped.
+// The HelmRelease's interval is a day, so one a killed run left (Cleanups do
+// not run) does not soon put its chart back over a later install;
+// hack/helm-deploy.sh suspends it, and hack/e2e-clean.sh deletes it.
 //
 // The charts come from a Helm repository served inside the cluster
 // (test/e2e/chartrepo, image e2e-chartrepo): this tree's chart packaged as
 // 0.1.0-e2e.1 and 0.1.0-e2e.2, whose CRDs carry the annotation
 // e2e.boxe.dev/chart "1" and "2", so the test sees which version's CRDs the
-// cluster holds. Flux and Argo CD are installed for the suite from the pinned
+// cluster holds. In 0.1.0-e2e.2 the init Jobs' pod templates carry it too,
+// which renames the Jobs, as a release's new image tag does. Flux and Argo CD are installed for the suite from the pinned
 // releases in deploy/flux and deploy/argocd (hack/flux-up.sh,
 // hack/argocd-up.sh; their images are pulled from ghcr.io, quay.io and
 // public.ecr.aws) and removed after it.
@@ -159,10 +170,47 @@ func goCharts(t *testing.T) string {
 				t.Fatal(err)
 			}
 		}
+		if v == goV2 {
+			goMarkJobs(t, src, fmt.Sprint(i+1))
+		}
 		cpRun(t, "helm", "package", src, "--version", v, "--destination", out)
 	}
 	cpRun(t, "helm", "repo", "index", out)
 	return out
+}
+
+// goInitJobs are the base names of the chart's init Jobs.
+var goInitJobs = []string{"boxe-identity-init", "boxe-ingress-init"}
+
+// goMarkJobs annotates the init Jobs' pod templates in the chart at src,
+// which changes the hash their names end in.
+func goMarkJobs(t *testing.T, src, mark string) {
+	t.Helper()
+	for _, j := range goInitJobs {
+		f := filepath.Join(src, "templates", strings.TrimSuffix(j, "-init")+".yaml")
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := fmt.Sprintf("\ntemplate:\n  metadata: {labels: {app.kubernetes.io/name: %s}}\n", j)
+		if !strings.Contains(string(b), at) {
+			t.Fatalf("%s: no pod template of Job %s to mark", filepath.Base(f), j)
+		}
+		mk := fmt.Sprintf("\ntemplate:\n  metadata: {labels: {app.kubernetes.io/name: %s}, annotations: {%s: %q}}\n", j, goCRDMark, mark)
+		if err := os.WriteFile(f, []byte(strings.Replace(string(b), at, mk, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// goJobNames are the names of the init Jobs in boxe-system.
+func goJobNames(t *testing.T) []string {
+	t.Helper()
+	out := dlKubectl(t, "-n", dlInstallNS, "get", "jobs", "-l", "app.kubernetes.io/name in ("+strings.Join(goInitJobs, ",")+")",
+		"-o", `jsonpath={range .items[*]}{.metadata.name}{"\n"}{end}`)
+	names := strings.Fields(out)
+	sort.Strings(names)
+	return names
 }
 
 // goCRDNames are the names of the chart's CRDs.
@@ -245,6 +293,15 @@ func goHandBack(t *testing.T, labels, annotations []string) {
 		ns, name, _ := strings.Cut(ref, "/")
 		groups[[2]string{kind, ns}] = append(groups[[2]string{kind, ns}], name)
 	}
+	// Init Jobs a tool left that the release does not have: the renamed
+	// ones Argo CD did not prune.
+	for _, j := range goJobNames(t) {
+		if !slices.Contains(groups[[2]string{"Job", dlInstallNS}], j) {
+			if out, err := dlTry("-n", dlInstallNS, "delete", "job", j, "--ignore-not-found", "--wait=true"); err != nil {
+				t.Errorf("deleting init Job %s, which the release does not have: %v\n%s", j, err, out)
+			}
+		}
+	}
 	groups[[2]string{"crd", ""}] = goCRDNames(t)
 	keys := make([][2]string, 0, len(groups))
 	for k := range groups {
@@ -308,7 +365,9 @@ apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata: {name: boxe, namespace: %[1]s}
 spec:
-  interval: 10m
+  # A day: one a killed run left does not soon put its chart back. The
+  # test's changes and reconcile requests act at once.
+  interval: 24h
   timeout: 10m
   releaseName: boxe
   targetNamespace: boxe-system
@@ -395,12 +454,71 @@ func goFluxNoDrift(t *testing.T) {
 		return got == at, got
 	})
 	hr := goGetHR(t)
-	if c := goCond(hr.Status.Conditions, "Drifted"); c == nil || c.Status != "False" {
+	if c := goCond(hr.Status.Conditions, "Drifted"); c == nil || c.Status != "False" || c.Reason != "NoDriftDetected" {
 		t.Errorf("Flux's drift detection: %+v, want Drifted False (NoDriftDetected)", c)
 	}
 	if c := goCond(hr.Status.Conditions, "Ready"); c == nil || c.Status != "True" {
 		t.Errorf("HelmRelease not ready after the reconcile: %+v", c)
 	}
+}
+
+// goSuspendHelmReleases suspends every HelmRelease in goNS and confirms
+// it is suspended, so that deleting it, or its namespace, leaves its Helm
+// release installed. With strip it also drops their finalizers, so that
+// the deletion neither waits for helm-controller nor leaves one that starts
+// later a HelmRelease to finalize. No HelmRelease CRD: none to suspend.
+func goSuspendHelmReleases(strip bool) error {
+	if out, err := dlTry("get", "crd", goHR, "--ignore-not-found", "-o", "name"); err != nil {
+		return fmt.Errorf("looking for the HelmRelease CRD: %v\n%s", err, out)
+	} else if strings.TrimSpace(out) == "" {
+		return nil
+	}
+	out, err := dlTry("-n", goNS, "get", goHR, "-o", "name")
+	if err != nil {
+		return fmt.Errorf("listing the HelmReleases in %s: %v\n%s", goNS, err, out)
+	}
+	patch := `{"spec":{"suspend":true}}`
+	if strip {
+		patch = `{"metadata":{"finalizers":null},"spec":{"suspend":true}}`
+	}
+	for _, o := range strings.Fields(out) {
+		if out, err := dlTry("-n", goNS, "patch", o, "--type=merge", "-p", patch); err != nil {
+			return fmt.Errorf("suspending %s: %v\n%s", o, err, out)
+		}
+		got, err := dlTry("-n", goNS, "get", o, "--ignore-not-found", "-o", "jsonpath={.spec.suspend} {.metadata.finalizers}")
+		if err != nil {
+			return fmt.Errorf("reading %s back: %v\n%s", o, err, got)
+		}
+		if got = strings.TrimSpace(got); got == "" {
+			continue // deleted meanwhile
+		}
+		suspend, finalizers, _ := strings.Cut(got, " ")
+		if suspend != "true" || (strip && finalizers != "") {
+			return fmt.Errorf("%s after the patch: suspend %q, finalizers %q", o, suspend, finalizers)
+		}
+	}
+	return nil
+}
+
+// goStopHelmController scales helm-controller to none and waits until its
+// pods are gone, if it is installed: it can no longer act on a HelmRelease,
+// nor put back a finalizer goSuspendHelmReleases drops. The next
+// hack/flux-up.sh scales it up again.
+func goStopHelmController() error {
+	out, err := dlTry("-n", "flux-system", "get", "deploy", "helm-controller", "--ignore-not-found", "-o", "name")
+	if err != nil {
+		return fmt.Errorf("looking for helm-controller: %v\n%s", err, out)
+	}
+	if strings.TrimSpace(out) == "" {
+		return nil
+	}
+	if out, err := dlTry("-n", "flux-system", "scale", "deploy/helm-controller", "--replicas=0"); err != nil {
+		return fmt.Errorf("scaling helm-controller to none: %v\n%s", err, out)
+	}
+	if out, err := dlTry("-n", "flux-system", "wait", "--for=delete", "pod", "-l", "app=helm-controller", "--timeout=120s"); err != nil && !strings.Contains(out, "no matching resources") {
+		return fmt.Errorf("waiting for helm-controller's pods to go: %v\n%s", err, out)
+	}
+	return nil
 }
 
 // goApplication is the Argo CD project and Application for one chart
@@ -459,7 +577,10 @@ type goArgoApp struct {
 			Namespace string `json:"namespace"`
 			Name      string `json:"name"`
 			Status    string `json:"status"`
-			Health    *struct {
+			// An object the chart no longer has, that a sync with
+			// pruning would delete.
+			RequiresPruning bool `json:"requiresPruning"`
+			Health          *struct {
 				Status  string `json:"status"`
 				Message string `json:"message"`
 			} `json:"health"`
@@ -580,9 +701,24 @@ func TestGitOps(t *testing.T) {
 	}
 
 	t.Cleanup(func() {
-		if os.Getenv("BOXE_E2E_KEEP") == "" {
-			_, _ = dlTry("delete", "namespace", goNS, "--ignore-not-found", "--wait=false")
+		if os.Getenv("BOXE_E2E_KEEP") != "" {
+			return
 		}
+		// Flux is still installed if hack/flux-up.sh --down refused, as it
+		// does while a HelmRelease remains: deleting the namespace would
+		// delete it, and helm-controller uninstall boxe unless it is
+		// suspended. Stop helm-controller, suspend the HelmReleases and drop
+		// their finalizers first, or leave the namespace to
+		// hack/e2e-clean.sh.
+		if err := goStopHelmController(); err != nil {
+			t.Errorf("%v\nnamespace %s is left for hack/e2e-clean.sh", err, goNS)
+			return
+		}
+		if err := goSuspendHelmReleases(true); err != nil {
+			t.Errorf("%v\nnamespace %s is left for hack/e2e-clean.sh: deleting it would uninstall boxe", err, goNS)
+			return
+		}
+		_, _ = dlTry("delete", "namespace", goNS, "--ignore-not-found", "--wait=false")
 	})
 	t.Cleanup(func() {
 		for _, s := range []string{"flux-up.sh", "argocd-up.sh"} {
@@ -646,9 +782,12 @@ spec:
 
 	t.Run("flux", func(t *testing.T) {
 		t.Cleanup(func() {
-			// Suspended, a deleted HelmRelease leaves its release installed.
-			_, _ = dlTry("-n", goNS, "patch", goHR, "boxe", "--type=merge", "-p", `{"spec":{"suspend":true}}`)
-			if out, err := dlTry("-n", goNS, "delete", goHR, "boxe", "--ignore-not-found", "--wait=true", "--timeout=180s"); err != nil {
+			// Suspended, a deleted HelmRelease leaves its release installed;
+			// not suspended, it uninstalls boxe. Not confirmed suspended, it
+			// stays (and hack/flux-up.sh --down refuses).
+			if err := goSuspendHelmReleases(false); err != nil {
+				t.Errorf("the HelmRelease is not deleted, which would uninstall boxe: %v", err)
+			} else if out, err := dlTry("-n", goNS, "delete", goHR, "boxe", "--ignore-not-found", "--wait=true", "--timeout=180s"); err != nil {
 				t.Errorf("deleting the HelmRelease: %v\n%s", err, out)
 			}
 			goHandBack(t, goFluxLabels, nil)
@@ -666,10 +805,15 @@ spec:
 		}
 		goFluxNoDrift(t)
 
-		// Upgrade: a new chart version, whose CRDs differ, and a value.
+		// Upgrade: a new chart version, whose CRDs and init Jobs differ,
+		// and a value.
 		rev := helmRelease(t, "boxe").Revision
+		jobs := goJobNames(t)
 		goApply(t, goHelmRelease(goV2, goValues(t, goUpgradeValue)))
 		goFluxReleased(t, goV2, "UpgradeSucceeded")
+		if got := goJobNames(t); len(got) != len(goInitJobs) || slices.ContainsFunc(got, func(j string) bool { return slices.Contains(jobs, j) }) {
+			t.Errorf("init Jobs %v after the upgrade, from %v: want each renamed, the old ones deleted", got, jobs)
+		}
 		if got := helmRelease(t, "boxe").Revision; got != rev+1 {
 			t.Errorf("release revision %d after the upgrade, want %d", got, rev+1)
 		}
@@ -702,12 +846,26 @@ spec:
 			t.Errorf("boxe-install changed:\n%s\n%s", before, got)
 		}
 
-		// Upgrade: a new chart version, whose CRDs differ, and a value.
+		// Upgrade: a new chart version, whose CRDs and init Jobs differ,
+		// and a value. Argo CD does not prune the old Jobs, and they do not
+		// hold the Application OutOfSync.
+		jobs := goJobNames(t)
 		goApply(t, goApplication(goV2, goValues(t, goUpgradeValue)))
 		if a := goArgoSync(t, "e2e-upgrade"); a.operation().Phase != "Succeeded" {
 			t.Fatalf("sync of %s: %s: %s", goV2, a.operation().Phase, a.operation().Message)
 		}
 		goArgoInSync(t, goV2, true)
+		prune := map[string]bool{}
+		for _, r := range goGetApp(t).Status.Resources {
+			if r.Kind == "Job" && r.RequiresPruning {
+				prune[r.Name] = true
+			}
+		}
+		for _, j := range jobs {
+			if !prune[j] {
+				t.Errorf("init Job %s, which the upgrade renamed, is not left to prune (%v): the test no longer shows extraneous Jobs leave the Application Synced", j, prune)
+			}
+		}
 		goCRDsAt(t, "2")
 		if got := goRotateSchedule(t); got != goSchedule {
 			t.Errorf("boxe-ca-rotate schedule %q after the upgrade, want %q", got, goSchedule)
