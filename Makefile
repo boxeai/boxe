@@ -74,9 +74,9 @@ chart-test:
 
 # Deepcopy code in api/, the CRDs (the boxe chart's crds/) and the
 # EgressPolicy schema
-# and IngressPolicy schema sentinels' manifests (D80, P5.6) are generated;
+# and IngressPolicy schema sentinels' manifests are generated;
 # commit the output. hack/crd-preserve makes the two policy CRDs' spec
-# schemas non-pruning (D82): every object node under spec is marked
+# schemas non-pruning: every object node under spec is marked
 # x-kubernetes-preserve-unknown-fields.
 CRDS := deploy/charts/boxe/crds
 CONTROLLER_GEN := go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.23.0
@@ -115,8 +115,8 @@ sandbox-base-image:
 registry-gc:
 	hack/registry-up.sh gc
 
-# P5.9 removed boxe-credprovider-aws's ClusterRole (static AWS keys are
-# boxe-credprovider-k8s's, D93) and two CRDs; installs from before the charts
+# boxe-credprovider-aws's ClusterRole (static AWS keys are
+# boxe-credprovider-k8s's) and two CRDs are gone; installs from before the charts
 # may still hold them, and no release owns them.
 PRUNE_RBAC = kubectl --context $(CTX) delete clusterrolebinding,clusterrole boxe-credprovider-aws --ignore-not-found && \
 	kubectl --context $(CTX) delete crd credentialproviders.boxe.samueltorres.github.io credentialgrants.boxe.samueltorres.github.io --ignore-not-found

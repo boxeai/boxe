@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# P0.4 spike driver. Runs against the boxe kind cluster from the Mac.
+# Enforcement spike driver. Runs against the boxe kind cluster from the Mac.
 #   enforce.sh init NODE                install the ruleset, exempt system pods, start the listener
 #   enforce.sh add NAMESPACE POD        register a Sandbox pod's interface
 #   enforce.sh del NAMESPACE POD        unregister it

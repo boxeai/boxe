@@ -87,7 +87,7 @@ func TestCompute(t *testing.T) {
 	}
 	check("ok", true, "Accepted", "valid")
 	check("audit", true, "Accepted", "Audit", "No Enforce or rejected rule decides any of its hosts")
-	// D41 as amended: a shadowed Audit rule is named, never silently inert.
+	// A shadowed Audit rule is named, never silently inert.
 	check("audit-shadowed", true, "Accepted", "For 1 Sandbox running now",
 		"rules[1].https api.example.com:443 is decided by Enforce rule team/ok rules[0].https api.example.com:443",
 		"Switching this policy to Enforce")
@@ -97,7 +97,7 @@ func TestCompute(t *testing.T) {
 	if got[ref("team", "audit")].Mode != v1alpha1.EnforcementModeAudit || got[ref("team", "ok")].Mode != v1alpha1.EnforcementModeEnforce {
 		t.Errorf("modes %+v", got)
 	}
-	// D22: the message names the rule and routes[i] with the compile error.
+	// The message names the rule and routes[i] with the compile error.
 	check("bad-route", false, "Invalid", "spec.rules[1].https.routes[1]", `"/a/**/b"`, "keeps denying the hosts it names")
 	check("conflict-a", false, "Conflict", "rejected for 1 Sandbox it selects", "x.example.com:443 is named by https (team/conflict-a rules[0]), tlsPassthrough (team/conflict-b rules[0])")
 	check("conflict-b", false, "Conflict", "rejected for 1 Sandbox")
@@ -107,7 +107,7 @@ func TestCompute(t *testing.T) {
 		t.Errorf("a policy of another namespace was rejected: %+v", st)
 	}
 
-	// D81: no condition reports the skew; Compute is never asked to under
+	// No condition reports the skew; Compute is never asked to under
 	// it, and even if it were it would not produce one.
 	in.SchemaErr = errors.New("CRD egresspolicies.boxe.samueltorres.github.io has schema revision 1, older than this gateway's 2")
 	in.SentinelErr = errors.New("sentinel pruned")
@@ -133,7 +133,7 @@ func specsOf(t *testing.T, ps ...*v1alpha1.EgressPolicy) map[policy.PolicyRef]js
 }
 
 // statusOf checks a status patch is a JSON patch whose first op tests /spec
-// against spec (D81), and returns the status it writes.
+// against spec, and returns the status it writes.
 func statusOf(t *testing.T, b []byte, spec json.RawMessage) v1alpha1.EgressPolicyStatus {
 	t.Helper()
 	var ops []struct {
@@ -238,7 +238,7 @@ func TestControllerSync(t *testing.T) {
 		t.Errorf("rejected gauge %v after the fix", v)
 	}
 
-	// D81: under schema skew or a missing or pruned sentinel, nothing is
+	// Under schema skew or a missing or pruned sentinel, nothing is
 	// written, a missing sentinel included; the gauges say why.
 	sentinel := v1alpha1.SchemaSentinel()
 	in.Policies = append(in.Policies, sentinel)

@@ -1,4 +1,4 @@
-# P5.1 threat matrix (test/e2e/threat_test.go), namespace boxe-e2e-threat.
+# Threat matrix (test/e2e/threat_test.go), namespace boxe-e2e-threat.
 # The test creates ConfigMap tm-scripts (test/e2e/gate4/probe.py, tm.py,
 # upstream.py) and Secret tm-secret (a random api-key per run), and fills
 # two placeholders that a red run changes:
@@ -18,8 +18,7 @@
 #                     tm-echo and tm-echo-any
 #
 # The EgressPolicy, and with it every credential setting of the suite, is
-# in policy.yaml (one file to convert when the credential API changes,
-# P5.9).
+# in policy.yaml (one file to convert when the credential API changes).
 apiVersion: agents.x-k8s.io/v1beta1
 kind: Sandbox
 metadata: {name: tm-a, namespace: boxe-e2e-threat}

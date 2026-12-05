@@ -1,4 +1,4 @@
-# P1.6 e2e: the P0.4 spike's pods (hack/enforce-spike/pods.yaml,
+# e2e: the enforcement spike's pods (hack/enforce-spike/pods.yaml,
 # docker-pod.yaml) as agent-sandbox Sandboxes, so boxe-node registers them.
 apiVersion: agents.x-k8s.io/v1beta1
 kind: Sandbox

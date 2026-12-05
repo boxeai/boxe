@@ -14,7 +14,7 @@ type Metrics struct {
 	Refusals *prometheus.CounterVec
 	Live     prometheus.Gauge
 	// MaxLeaves and NewNameRate are the configured bounds (SetLimits), so
-	// an alert can compare Live with the cap without restating it (P5.2).
+	// an alert can compare Live with the cap without restating it.
 	MaxLeaves   prometheus.Gauge
 	NewNameRate prometheus.Gauge
 }

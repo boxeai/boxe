@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# P0.6 spike: run Envoy, the toy ext_proc and minter, and the test origins on
+# Envoy egress spike: run Envoy, the toy ext_proc and minter, and the test origins on
 # the boxe Lima VM's Docker, then drive them with the client.
 #   run.sh up       build, generate PKI, start everything
 #   run.sh test     run the client

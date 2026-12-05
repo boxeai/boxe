@@ -61,8 +61,8 @@ type Health interface {
 	Check(ctx context.Context) error
 }
 
-// Taint is the node's startup taint, boxe.dev/not-enforcing:NoSchedule
-// (decision Q38): present while the node's rule set is not known to be
+// Taint is the node's startup taint, boxe.dev/not-enforcing:NoSchedule:
+// present while the node's rule set is not known to be
 // enforcing, so that no Sandbox is scheduled there.
 type Taint interface {
 	// Present reports whether the node carries the taint.
@@ -99,14 +99,14 @@ type Config struct {
 	ExemptNamespaces []string
 	// NodeInterfaces are added to the uplinks found from the routes.
 	NodeInterfaces []string
-	// SandboxRuntimeClasses: the install's sandboxRuntimeClasses (P5.10). A
+	// SandboxRuntimeClasses: the install's sandboxRuntimeClasses. A
 	// Sandbox pod on any other RuntimeClass, or none, is not registered:
 	// the standing drop applies and it gets no Tunnel or certificate. Empty
 	// registers no Sandbox at all.
 	SandboxRuntimeClasses []string
 	// PrivilegedSafe reports whether a privileged container under this
 	// RuntimeClass sees only the Guest's own devices: the CRI runtime's
-	// handler sets privileged_without_host_devices (D123, P8.4). A
+	// handler sets privileged_without_host_devices. A
 	// privileged Sandbox pod is registered only when it says so; nil, false
 	// or an error leave it unregistered (fail closed): the standing drop
 	// applies and it gets no Tunnel or certificate.
@@ -152,16 +152,16 @@ type Result struct {
 }
 
 // ReasonRuntimeClassNotAllowed is the log reason for a Sandbox pod left
-// unregistered because of its RuntimeClass (P5.10).
+// unregistered because of its RuntimeClass.
 const ReasonRuntimeClassNotAllowed = "runtime_class_not_allowed"
 
 // ReasonSystemNamespace is the log reason for a Sandbox pod left
-// unregistered because it is in kube-system or the install namespace (Q212).
+// unregistered because it is in kube-system or the install namespace.
 const ReasonSystemNamespace = "system_namespace"
 
 // ReasonPrivilegedHostDevices is the log reason for a privileged Sandbox
 // pod left unregistered because its runtime handler is not known to set
-// privileged_without_host_devices (P8.4).
+// privileged_without_host_devices.
 const ReasonPrivilegedHostDevices = "privileged_host_devices"
 
 // ErrRolledBack: a change broke the node's connectivity and was undone.
@@ -414,7 +414,7 @@ func (r *Reconciler) candidates(ctx context.Context, uplinks []string) ([]candid
 			}
 			c.exempt = true
 		case b.State.HasIdentity() && sandboxpod.InSystemNamespace(pod):
-			// Q212: boxe-sandbox-pod does not police kube-system or the
+			// boxe-sandbox-pod does not police kube-system or the
 			// install namespace, so no Sandbox runs there: not registered,
 			// the standing drop applies.
 			if !r.refusedRC[string(pod.UID)] {
@@ -434,9 +434,9 @@ func (r *Reconciler) candidates(ctx context.Context, uplinks []string) ([]candid
 			refused[string(pod.UID)] = true
 			continue
 		case b.State.HasIdentity() && sandboxpod.Privileged(pod) && !r.privilegedSafe(ctx, pod):
-			// DECISION(P8.4): a privileged Sandbox pod whose runtime may
-			// hand it the node's devices is not a confined Guest (open
-			// point 4): not registered, like a runc pod.
+			// DECISION: a privileged Sandbox pod whose runtime may
+			// hand it the node's devices is not a confined Guest:
+			// not registered, like a runc pod.
 			refused[string(pod.UID)] = true
 			continue
 		case b.State.HasIdentity() && b.Active && b.PodIP != "":
@@ -538,7 +538,7 @@ func (r *Reconciler) apply(ctx context.Context, cur enforce.Current, to enforce.
 // not exist is deleted. A table of another shape cannot be restored as it
 // was, and restoring its shape with no elements would drop the uplink, so it
 // is deleted too: node connectivity wins over enforcement here, because a
-// node cut off from its API server loses every pod on it (P0.4 trap 3).
+// node cut off from its API server loses every pod on it.
 func (r *Reconciler) rollback(prev enforce.Current) error {
 	if !prev.Exists || !prev.Current {
 		r.Log.Error("rollback deletes the rule set: there is no earlier state to restore")

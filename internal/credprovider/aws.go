@@ -25,16 +25,16 @@ import (
 
 const (
 	// STSAudience is the only audience the aws provider asks Sandbox Tokens
-	// for (decision D29: one audience, a single string).
+	// for: one audience, a single string.
 	STSAudience = "sts.amazonaws.com"
 
 	// StaticAccessKeyIDKey and StaticSecretAccessKeyKey are the Secret data
 	// keys of static AWS keys, which the k8s provider serves for a
-	// k8s.boxe.dev/<namespace>/<secret> URI (D93).
-	// DECISION(P3.3): fixed key names (the AWS environment variable names),
+	// k8s.boxe.dev/<namespace>/<secret> URI.
+	// DECISION: fixed key names (the AWS environment variable names),
 	// not chosen by the reference, and no session token: static keys are for
 	// S3-compatible stores, and a reference that names arbitrary keys would
-	// widen what a policy can pull out of a granted Secret. Kept by P5.9: a
+	// widen what a policy can pull out of a granted Secret. A
 	// static-key URI names a Secret, never a key.
 	StaticAccessKeyIDKey     = "AWS_ACCESS_KEY_ID"
 	StaticSecretAccessKeyKey = "AWS_SECRET_ACCESS_KEY"
@@ -45,7 +45,7 @@ const (
 
 // AWSFetchBound is the aws provider's default bound on one fetch (token,
 // then STS). The gateway's FetchAWSCredentials deadline must be strictly
-// above it (and at most 4.5 s inside its 5 s ext_proc timeout, D53), so the
+// above it (and at most 4.5 s inside its 5 s ext_proc timeout), so the
 // gateway sees the provider's own refusal rather than its own timeout.
 const AWSFetchBound = 4 * time.Second
 
@@ -63,7 +63,7 @@ type AWSConfig struct {
 	MinValidity time.Duration
 	// CallTimeout bounds one fetch (token, then STS). It must be strictly
 	// below the gateway's credential-call deadline, which is itself at most
-	// 4.5 s inside the 5 s ext_proc timeout (P2.4, D53). Default 4 seconds.
+	// 4.5 s inside the 5 s ext_proc timeout. Default 4 seconds.
 	CallTimeout time.Duration
 	// MaxCacheEntries caps the cache; beyond it, new credentials are served
 	// but not cached. Default 10000.
@@ -99,7 +99,7 @@ type TokenMinter interface {
 }
 
 // AWSServer implements FetchAWSCredentials (docs/dev/contracts/credential-provider.md)
-// for URIs of provider aws.boxe.dev, role/<role ARN> (D93): through a
+// for URIs of provider aws.boxe.dev, role/<role ARN>: through a
 // Sandbox Token and AssumeRoleWithWebIdentity. It reads no Kubernetes
 // object: static keys are the k8s provider's.
 type AWSServer struct {
@@ -183,7 +183,7 @@ func (s *AWSServer) FetchAWSCredentials(ctx context.Context, req *credproviderv1
 var (
 	sandboxUIDRe  = regexp.MustCompile(`^[A-Za-z0-9-]{1,128}$`)
 	sessionNameRe = regexp.MustCompile(`^[A-Za-z0-9+=,.@_-]{2,64}$`)
-	// Static keys (decision D37): letters, digits, '_' and '-', as AWS's own
+	// Static keys: letters, digits, '_' and '-', as AWS's own
 	// IAM pattern and S3-compatible stores allow; none of them can change the
 	// structure of a SigV4 Credential= field. STS-issued IDs are checked
 	// against the same pattern.
@@ -228,8 +228,8 @@ func (s *AWSServer) fetch(ctx context.Context, req *credproviderv1.FetchAWSCrede
 	}
 	// 4: the session name is the identity name (the claim's name, or a Direct
 	// Sandbox's own name: the last segment of the SPIFFE ID), so CloudTrail
-	// shows the name people know rather than a warm pool's generated one
-	// (decision D36). One that is not a valid RoleSessionName (2 to 64
+	// shows the name people know rather than a warm pool's generated one.
+	// One that is not a valid RoleSessionName (2 to 64
 	// characters) is refused, not truncated: a truncated name could equal
 	// another claim's real name.
 	if !sessionNameRe.MatchString(idName) {
@@ -283,7 +283,7 @@ func (s *AWSServer) role(ctx context.Context, roleARN, spiffeID, ns, name, uid s
 // that was obtained for another SPIFFE ID or name under the same UID, is
 // dropped.
 //
-// DECISION(P3.3): credentials inside the refresh margin are dropped, and a
+// DECISION: credentials inside the refresh margin are dropped, and a
 // failed refresh denies rather than serving them until they expire: a refusal
 // may be the trust policy no longer admitting the Sandbox, which must take
 // effect.
@@ -353,7 +353,7 @@ func (s *AWSServer) CacheLen() int {
 }
 
 // mintBackoff are the waits before the second and third mint attempts on an
-// UNAVAILABLE refusal (decision D33: deny and retry with backoff).
+// UNAVAILABLE refusal: deny and retry with backoff.
 var mintBackoff = []time.Duration{200 * time.Millisecond, 600 * time.Millisecond}
 
 // assume mints a Sandbox Token, checks it names this Sandbox, and exchanges
@@ -389,7 +389,7 @@ func (s *AWSServer) assume(ctx context.Context, roleARN, spiffeID, ns, name, uid
 		return AWSCredentials{}, Refuse(codes.PermissionDenied,
 			"the identity service names this Sandbox %s, not %s", id.GetSpiffeId(), spiffeID)
 	}
-	// The session name is the identity name (D36), checked in fetch.
+	// The session name is the identity name, checked in fetch.
 	_, _, sessionName, err := SandboxIDName(s.trustDomain, spiffeID)
 	if err != nil {
 		return AWSCredentials{}, Refuse(codes.PermissionDenied, "sandbox_spiffe_id: %v", err)

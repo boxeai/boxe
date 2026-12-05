@@ -1,4 +1,4 @@
-// Package delivery is ingress delivery in boxe-node (P4.3): an mTLS HTTP/2
+// Package delivery is ingress delivery in boxe-node: an mTLS HTTP/2
 // listener on the node's address that accepts only the Ingress Gateway's
 // component identity and, for each CONNECT stream naming a Sandbox and a
 // port, checks the Sandbox against this node's live objects and its
@@ -91,7 +91,7 @@ type Config struct {
 	// HandshakeFailed, if set, counts TLS handshakes that failed.
 	HandshakeFailed func()
 	// OpenStreams, if set, is the number of delivered streams open now
-	// (D27: the gateway owns the only idle limit, so this gauge is how an
+	// (the gateway owns the only idle limit, so this gauge is how an
 	// operator sees streams the gateway left open).
 	OpenStreams prometheus.Gauge
 }

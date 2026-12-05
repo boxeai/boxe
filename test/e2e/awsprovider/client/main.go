@@ -334,7 +334,7 @@ func fetch(args []string) (*fetchResult, error) {
 	} else if uri == "" {
 		uri = "boxe-secret://k8s.boxe.dev/" + *secretNS + "/" + *secretName
 	}
-	// Static keys are the k8s provider's since P5.9 (D93).
+	// Static keys are the k8s provider's.
 	serverID, err := credprovider.AWSServerID(*td, "boxe-system")
 	defaultAddr := "boxe-credprovider-aws.boxe-system.svc:9443"
 	// The server is pinned by the address when one is given (to send a URI

@@ -1,6 +1,5 @@
 // Command client drives the ingress delivery end-to-end test
-// (test/e2e/delivery_test.go) in place of the Ingress Gateway (P4.4), which
-// does not exist yet. Run as service account boxe-ingress in boxe-system,
+// (test/e2e/delivery_test.go) in place of the Ingress Gateway. Run as service account boxe-ingress in boxe-system,
 // its podCertificate carries the gateway's exact SPIFFE ID.
 //
 //	client serve   block until terminated, for kubectl exec

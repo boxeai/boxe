@@ -328,8 +328,8 @@ func (a *API) warmPools(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []pool{}
 	for _, u := range a.Cache.Pools(ns) {
-		// DECISION(P8.4): the empty pool boxe-controller renders for each
-		// class-made Sandbox (boxe-<uid>, replicas 0, D120) is plumbing,
+		// DECISION: the empty pool boxe-controller renders for each
+		// class-made Sandbox (boxe-<uid>, replicas 0) is plumbing,
 		// not a warm pool anyone chose; only hand-written pools are shown.
 		if ownedByBoxeSandbox(u) {
 			continue

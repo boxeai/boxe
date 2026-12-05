@@ -1,4 +1,4 @@
-# boxe-credprovider-aws: the AWS Credential Provider (P3.3), selected as
+# boxe-credprovider-aws: the AWS Credential Provider, selected as
 # aws.boxe.dev by the install setting credentialProviders (namespace.yaml).
 # Serves
 # FetchAWSCredentials for boxe-secret://aws.boxe.dev/role/<role ARN> to the
@@ -16,11 +16,11 @@
 # and calls STS AssumeRoleWithWebIdentity at --sts-endpoint, verified against
 # the system roots or --sts-ca-file. That needs no Kubernetes access at all,
 # so it has no RBAC and no service account token: the role's trust policy
-# decides. Static AWS keys are boxe-credprovider-k8s's (D93), under its grant
+# decides. Static AWS keys are boxe-credprovider-k8s's, under its grant
 # table. internal/credprovider/rbac_test.go checks that boxe-credprovider-k8s
 # is the only reader of Team Secrets.
 #
-# Two layers decide who may fetch (D14, D55 as amended), as for
+# Two layers decide who may fetch, as for
 # boxe-credprovider-k8s: the NetworkPolicy below admits port 9443 only from
 # pods in boxe-system labelled boxe.dev/credential-client: "true", which the
 # boxe-egress pod template sets, and the RPC refuses every caller but
@@ -56,7 +56,7 @@ spec:
       - name: server
         image: {{ include "boxe.image" (list . "boxe-credprovider-aws") }}
         imagePullPolicy: {{ .Values.image.pullPolicy }}
-        # The install settings (deploy/charts/boxe/templates/settings.yaml, P5.6).
+        # The install settings (deploy/charts/boxe/templates/settings.yaml).
         env:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         args:
@@ -66,7 +66,7 @@ spec:
         - --listen=:9443
         - --health-listen=:8081
         - --identity-addr=boxe-identity.boxe-system.svc:9443
-        # A simulator (P3.G) sets its own endpoint and --sts-ca-file.
+        # A simulator sets its own endpoint and --sts-ca-file.
         - {{ printf "--sts-endpoint=%s" .Values.credproviderAws.stsEndpoint | quote }}
         ports:
         - {name: grpc, containerPort: 9443}

@@ -17,7 +17,7 @@ const (
 )
 
 // TokenHealth makes the token side's degraded state visible without gating
-// /readyz on it (D33: a token-side fault must not take certificate issuance
+// /readyz on it (a token-side fault must not take certificate issuance
 // out of the Service). Check sets gauge boxe_identity_token_ready{component}
 // to 1 while the token key pool (component key_pool) or the issuer serving CA
 // pool (component issuer_ca) is loaded and has a usable active entry, 0

@@ -1,5 +1,5 @@
 // Package ingressstatus writes the Accepted condition of every
-// IngressPolicy, for boxe-controller (P5.6). The verdict is the Ingress
+// IngressPolicy, for boxe-controller. The verdict is the Ingress
 // Gateway's own: ingresspolicy.Check, the strict decode and Validate the
 // gateway applies before it uses a policy (internal/ingress.ConvertPolicy,
 // ingresspolicy.Decide). A policy that fails it allows nothing.
@@ -11,7 +11,7 @@
 //
 // The status is reporting only. The gateway never reads it.
 //
-// Writes follow D81, applied to IngressPolicy: a status write stores the
+// Writes are guarded as EgressPolicy status writes are: a status write stores the
 // whole object as the API server decodes it, so a write made from a pruned
 // copy, or under a pruned schema, stores the policy pruned for good, and
 // pruning a selector's matchLabels or matchExpressions selects more

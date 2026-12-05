@@ -44,8 +44,8 @@ func (s site) ingressDomain() string {
 }
 
 // site reads the install's published settings with the user's own
-// credentials (P5.6). --ingress-domain overrides the published ingress
-// domain. DECISION(P5.6): when the settings cannot be read (an older
+// credentials. --ingress-domain overrides the published ingress
+// domain. DECISION: when the settings cannot be read (an older
 // install, or RBAC), nothing is guessed: the trust domain and, without
 // --ingress-domain, the ingress domain are shown as placeholders, with a
 // warning, rather than defaulted to values that may be another install's.

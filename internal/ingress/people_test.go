@@ -167,16 +167,16 @@ func TestPersonBearer(t *testing.T) {
 	}
 	// Bob, in team-b, on 9000, with an access token for the CLI audience.
 	h.allowed(h.bearer(h.request("9000-alice-1.research.sandboxes.internal"), "bob", "boxe-cli"))
-	// Bob is not the creator: 8080 refused, uniformly (D66).
+	// Bob is not the creator: 8080 refused, uniformly.
 	h.refusedWith(h.bearer(h.request(webHost), "bob", "boxe"), 403, WireNotAllowed, ReasonCallerNotAllowed)
 	// Alice is not in team-b; but she is the target's creator, so she is
-	// told the precise reason (D66).
+	// told the precise reason.
 	h.refusedWith(h.bearer(h.request("9000-alice-1.research.sandboxes.internal"), "alice", "boxe"), 403,
 		string(ReasonCallerNotAllowed), ReasonCallerNotAllowed)
 	// A hostname naming nothing: not_allowed even for alice (no creator).
 	h.refusedWith(h.bearer(h.request("8080-nobody.research.sandboxes.internal"), "alice", "boxe"), 403, WireNotAllowed, ReasonSandboxNotFound)
 	// A port the rules admit but the template does not declare is only
-	// told to admitted Callers (D62): unchanged for People.
+	// told to admitted Callers: unchanged for People.
 }
 
 func TestPersonBearerRefusals(t *testing.T) {
@@ -273,7 +273,7 @@ func TestBrowserLogin(t *testing.T) {
 		t.Fatalf("boxe-caller %s", callerHeader(t, mut))
 	}
 	// The gateway's cookie is removed, the application's kept; with a
-	// session, Authorization is the application's and passes (D61).
+	// session, Authorization is the application's and passes.
 	if c, ok := setValue(mut, "cookie"); !ok || c != "a=1; b=2" {
 		t.Fatalf("cookie rewritten to %q", c)
 	}
@@ -354,7 +354,7 @@ func TestLoginEndpoints(t *testing.T) {
 	h.refusedWith(r, 401, string(ReasonLoginFailed), ReasonLoginFailed)
 }
 
-// D61: exactly one credential; each pair of the gateway's credentials is
+// Exactly one credential; each pair of the gateway's credentials is
 // refused, and an application's Authorization or Cookie with a Service or
 // Sandbox credential passes unchanged.
 func TestCredentialPairs(t *testing.T) {

@@ -1,4 +1,4 @@
-// Command flood is the D67 check of the failure-mode e2e
+// Command flood is the ingress flood check of the failure-mode e2e
 // (test/e2e/failure_test.go): a flood of junk server names sent straight at
 // one boxe-ingress replica's listener, while a hostname in use and a cold
 // hostname are tried.

@@ -1,4 +1,4 @@
-# The Guest program of the P4.6 e2e (test/e2e/s2s_test.go): an agent that
+# The Guest program of the e2e test/e2e/s2s_test.go: an agent that
 # serves A2A-style endpoints on 8080 and, run with a command, is the client
 # that calls another Sandbox through both gateways. Standard library only
 # (python:3.13-alpine). Nothing in it knows about boxe beyond trusting the

@@ -9,7 +9,7 @@ import (
 )
 
 // credentialOf is the effects the gateway would apply to d, as a test file
-// writes them: only on an allowed request, never on a would-deny one (D43).
+// writes them: only on an allowed request, never on a would-deny one.
 //
 //	replaceHeaders  <header>=<credentialUri> or <header>=sandboxJwt:<audience>,
 //	                comma-separated in header order

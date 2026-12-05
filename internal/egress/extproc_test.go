@@ -338,7 +338,7 @@ func TestRequests(t *testing.T) {
 			setup: func(w *world) {
 				w.policies.policies[0].Spec.Rules[2].HTTP.Routes = []v1alpha1.Route{{Methods: []v1alpha1.Method{"POST"}}}
 			}, allowed: true, reason: "rule_matched"},
-		// Audit (P2.5).
+		// Audit.
 		{name: "audit: route matched", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("POST", "api.example.com", "/v1/messages"),
 			setup: inAudit(withAPIRoutes(messagesRoute)), allowed: true, reason: "rule_matched",
 			fields: map[string]any{"mode": "Audit", "would_deny": nil, "verdict": "Inspect", "rule.index": 0}},

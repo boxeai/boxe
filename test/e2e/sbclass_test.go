@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P8.4 end-to-end: SandboxClass and the typed boxe Sandbox on kind (D112-D123).
+// End-to-end: SandboxClass and the typed boxe Sandbox on kind.
 // Objects in test/e2e/sbclass/objects.yaml, namespace boxe-e2e-sbclass;
 // users are impersonated by kubectl --as. It shows, from inside the Guests:
 //
@@ -8,11 +8,11 @@
 //     capabilities (CapEff 0) and no_new_privs, cannot mount, and its pod
 //     has no service account token; a Root class's runs as UID 0 with its
 //     added capability (NET_ADMIN) and without SYS_ADMIN;
-//   - a NonRoot class with runAsUser and runAsGroup (Q215) runs as that
+//   - a NonRoot class with runAsUser and runAsGroup runs as that
 //     UID and GID, still with CapEff 0 and no_new_privs, cannot change its
 //     UID (SETUID dropped), and its disk is writable through fsGroup;
 //   - a Sandbox's pod declares the Sandbox's own ports and no others
-//     (Q216): sc-nr asks for 8080, sc-r for none;
+//     (sc-nr asks for 8080, sc-r for none);
 //   - a Privileged class runs Docker in the Guest: dockerd answers and a
 //     nested container runs (boxe-node registered the privileged pod, as
 //     kind's Kata handler sets privileged_without_host_devices);
@@ -208,7 +208,7 @@ spec:
 		if out, _ := scExec(pod, "sh", "-c", "ls /var/run/secrets/kubernetes.io/serviceaccount 2>&1; test -s \"$SSL_CERT_FILE\" && echo trust-ok"); !strings.Contains(out, "trust-ok") || strings.Contains(out, "token") {
 			t.Errorf("token or trust: %s", out)
 		}
-		// Identity unchanged (D120).
+		// Identity unchanged.
 		if got, want := scGet("sc-nr", "{.status.spiffeID} {.status.certificate.issued} {.status.class.name}"), "spiffe://"+td+"/ns/"+scNS+"/sandbox/sc-nr true sc-nonroot"; got != want {
 			t.Errorf("status %q, want %q", got, want)
 		}
@@ -246,7 +246,7 @@ spec:
 		if uid != 0 || caps&(1<<netAdmin) == 0 || caps&(1<<sysAdmin) != 0 {
 			t.Errorf("Root Guest uid %d CapEff %s: want 0, NET_ADMIN, no SYS_ADMIN", uid, capHex)
 		}
-		// No ports asked for, none declared (Q216).
+		// No ports asked for, none declared.
 		if got := strings.TrimSpace(scMust(t, "", "", "get", "pod", pod, "-o", "jsonpath={.spec.containers[0].ports}")); got != "" {
 			t.Errorf("sc-r declares ports %s, asked for none", got)
 		}
@@ -259,7 +259,7 @@ spec:
 		}
 	})
 
-	// Q215: the class's own UID and GID, and nothing more.
+	// The class's own UID and GID, and nothing more.
 	t.Run("nonroot-uid", func(t *testing.T) {
 		pod := scReady(t, "sc-id")
 		out, err := scExec(pod, "sh", "-c", `echo "uid=$(id -u) gid=$(id -g)"; awk '/^(CapPrm|CapEff|NoNewPrivs):/ {print $1 $2}' /proc/self/status; `+
@@ -304,7 +304,7 @@ spec:
 		}
 	})
 
-	// D116: changing the class does not touch a rendered Sandbox.
+	// Changing the class does not touch a rendered Sandbox.
 	t.Run("class-change", func(t *testing.T) {
 		uid := scGet("sc-nr", "{.metadata.uid}")
 		before := strings.TrimSpace(scMust(t, "", "", "get", "sandboxtemplates.extensions.agents.x-k8s.io", "boxe-"+uid, "-o", "jsonpath={.metadata.resourceVersion}"))

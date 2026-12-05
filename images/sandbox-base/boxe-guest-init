@@ -9,7 +9,7 @@
 #    BOXE_DOCKER=off skips it.
 #
 # Run as a user other than root (a SandboxClass at level NonRoot runs UID
-# 1000, P8.4), it skips both: the system store, mkfs, mount and dockerd need
+# 1000), it skips both: the system store, mkfs, mount and dockerd need
 # root. The trust variables (SSL_CERT_FILE and the rest, set by the pod)
 # still point every tool at the joined bundle.
 set -eu

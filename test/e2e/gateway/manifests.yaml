@@ -99,7 +99,7 @@ spec:
 ---
 # The stand-in Tunnel: boxe-node's service account and host network on
 # boxe-worker, so boxe-identity issues it Sandbox Certificates for the
-# Sandboxes there. It trusts what a Guest from P1.10's template will: the
+# Sandboxes there. It trusts what a Guest from the base image will: the
 # MITM root (ClusterTrustBundle signer boxe.dev/egress-mitm), and for the
 # passthrough checks the origin CA.
 apiVersion: v1

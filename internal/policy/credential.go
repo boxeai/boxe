@@ -10,9 +10,9 @@ import (
 	"github.com/samueltorres/boxe/internal/credentialuri"
 )
 
-// CredentialType is the kind of a rule's effects (D92): one kind per rule.
+// CredentialType is the kind of a rule's effects: one kind per rule.
 //
-// DECISION(P5.9): never two kinds on one rule
+// DECISION: never two kinds on one rule
 // (docs/reference/egresspolicy.md, "Effect fields"):
 // re-signing covers what a header replacement writes, and a sandboxToken
 // request reaches another Sandbox, which must never receive a secret.
@@ -23,10 +23,10 @@ const (
 	// prefix and a credential: a provider's secret (credentialUri) or a
 	// Sandbox Token for an upstream (sandboxJwt). It is the zero value.
 	CredentialReplaceHeaders CredentialType = iota
-	// CredentialAWSSigV4 re-signs an AWS SigV4 request (P3.4, D93).
+	// CredentialAWSSigV4 re-signs an AWS SigV4 request.
 	CredentialAWSSigV4
 	// CredentialSandboxToken attaches a Sandbox Token naming the calling
-	// Sandbox in SandboxTokenHeader, for another Sandbox (P4.6).
+	// Sandbox in SandboxTokenHeader, for another Sandbox.
 	CredentialSandboxToken
 )
 
@@ -54,7 +54,7 @@ type Credential struct {
 	// endpoint; the zero value is none (the hostname is checked).
 	Endpoint AWSEndpoint
 	// Audience is a sandboxToken rule's token audience, which the
-	// compiler holds to the install's ingress audience (D65).
+	// compiler holds to the install's ingress audience.
 	Audience string
 }
 
@@ -69,7 +69,7 @@ type HeaderEffect struct {
 	// URI is the credentialUri, or "" for a sandboxJwt entry.
 	URI string
 	// JWTAudience and JWTExpirationSeconds are a sandboxJwt entry's token
-	// audience and lifetime (D94).
+	// audience and lifetime.
 	JWTAudience          string
 	JWTExpirationSeconds int64
 }
@@ -129,14 +129,14 @@ func sameCredential(a, b *Credential) bool { return Same(a, b) }
 // MaxReplaceHeaders is the most headers one rule replaces.
 const MaxReplaceHeaders = 8
 
-// MinJWTSeconds and MaxJWTSeconds bound a sandboxJwt lifetime (D94), as
+// MinJWTSeconds and MaxJWTSeconds bound a sandboxJwt lifetime, as
 // MintSandboxToken does.
 const (
 	MinJWTSeconds = 300
 	MaxJWTSeconds = 3600
 )
 
-// STSAudience is the aws provider's token audience (D29). A sandboxJwt may
+// STSAudience is the aws provider's token audience. A sandboxJwt may
 // not name it: an upstream given such a token could assume, at AWS STS,
 // every role whose trust policy admits the Sandbox.
 const STSAudience = "sts.amazonaws.com"
@@ -270,16 +270,16 @@ func compileReplaceHeaders(install Install, rs []v1alpha1.ReplaceHeader) (*Crede
 	return c, nil
 }
 
-// DECISION(P5.9): exactly one audience (MintSandboxToken mints one, D29),
+// DECISION: exactly one audience (MintSandboxToken mints one),
 // and sts.amazonaws.com reserved (docs/reference/egresspolicy.md, "Effect
 // fields").
 //
 // CheckJWTAudience reports why a sandboxJwt may not name audience a under
-// this install, or nil (D94). Beyond CheckAudience, two audiences are
+// this install, or nil. Beyond CheckAudience, two audiences are
 // reserved, compared without regard to case: the install's ingress
-// audience, which boxe-ingress accepts from the sandboxToken effect only
-// (D65), so that no upstream receives a token it could present to another
-// Sandbox; and sts.amazonaws.com, the aws provider's (D29), so that no
+// audience, which boxe-ingress accepts from the sandboxToken effect only,
+// so that no upstream receives a token it could present to another
+// Sandbox; and sts.amazonaws.com, the aws provider's, so that no
 // upstream receives a token it could exchange for the Sandbox's roles.
 func (in Install) CheckJWTAudience(a string) error {
 	if err := CheckAudience(a); err != nil {

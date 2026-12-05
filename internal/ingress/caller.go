@@ -22,7 +22,7 @@ import (
 // Headers the gateway owns (docs/dev/contracts/ingress-gateway.md).
 const (
 	// HeaderSandboxToken carries a Sandbox Caller's Sandbox Token, attached
-	// by the Egress Gateway (P4.6). Never forwarded to the Guest.
+	// by the Egress Gateway. Never forwarded to the Guest.
 	HeaderSandboxToken = "boxe-sandbox-token"
 	// HeaderCaller names the verified Caller to the Guest. Set by the
 	// gateway on every forwarded request; any copy from the Caller is
@@ -140,7 +140,7 @@ func ParsePeerCert(encoded string) (*x509.Certificate, *EventPeer, error) {
 
 // AuthenticateService verifies a client certificate as a Service Caller:
 // it chains to the component trust bundle (never the Sandbox identity CA:
-// a Sandbox Certificate is not a Service, D5), is valid now for clientAuth,
+// a Sandbox Certificate is not a Service), is valid now for clientAuth,
 // and its single URI SAN is a component SPIFFE ID of this trust domain,
 // spiffe://<td>/ns/<namespace>/sa/<service-account>, exactly.
 func AuthenticateService(leaf *x509.Certificate, roots *x509.CertPool, trustDomain string, now time.Time) (spiffeid.ID, error) {
@@ -262,7 +262,7 @@ func sfStringStrict(s string) (string, bool) {
 
 // PersonCaller is a Person authenticated by the gateway's session cookie
 // or a bearer token. Its boxe-caller value names the issuer, subject and,
-// when derived, username (D2); the email with whether it is verified (D6);
+// when derived, username; the email with whether it is verified;
 // and the groups. A member whose value an sf-string cannot carry is left
 // out; issuer and subject are required, so a Person without them in
 // printable ASCII is refused (false).

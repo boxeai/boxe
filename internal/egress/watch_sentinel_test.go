@@ -24,7 +24,7 @@ import (
 	"github.com/samueltorres/boxe/internal/policyschema"
 )
 
-// The LIST gate (D80), against a fake API server: the EgressPolicy
+// The LIST gate, against a fake API server: the EgressPolicy
 // ListerWatcher serves what each test says, and the CRD is current.
 
 const sentinelTestNS = "team"

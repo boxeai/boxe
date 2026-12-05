@@ -25,7 +25,7 @@ func FuzzComponentPodIdentity(f *testing.F) {
 	f.Add(ext.Value[:len(ext.Value)-1], uri)
 	f.Add(append(bytes.Clone(ext.Value), 0), uri)
 	f.Add([]byte{0x30, 0x00}, uri)
-	// testdata/fuzz/FuzzComponentPodIdentity holds the P5.3 finding: a
+	// testdata/fuzz/FuzzComponentPodIdentity holds a fuzzing finding: a
 	// PrintableString namespace was accepted.
 	f.Fuzz(func(t *testing.T, value []byte, rawURI string) {
 		u, err := url.Parse(rawURI)
@@ -59,7 +59,7 @@ func FuzzComponentPodIdentity(f *testing.F) {
 	})
 }
 
-// TestComponentPodIdentityCanonical is the regression for the P5.3 finding
+// TestComponentPodIdentityCanonical is the regression for a fuzzing finding
 // (also testdata/fuzz/FuzzComponentPodIdentity): the decoder accepted a
 // PrintableString where the contract has a UTF8String, so one identity had
 // several accepted encodings.

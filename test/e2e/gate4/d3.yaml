@@ -1,4 +1,4 @@
-# P4.G's D3 checks (test/e2e/gate4_test.go), namespace boxe-e2e-gate4: users
+# The phase 4 gate's claim-deletion checks (test/e2e/gate4_test.go), namespace boxe-e2e-gate4: users
 # alice and bob may claim from warm pool g4-warm (one warm Sandbox).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

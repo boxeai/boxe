@@ -10,7 +10,7 @@ import (
 
 // Decode turns an EgressPolicy as the API server serves it into the typed
 // object, strictly: fields this build does not know are problems, which
-// reject the policy as Invalid (CompileInstall's invalid). Since D82 the API
+// reject the policy as Invalid (CompileInstall's invalid). Since schema revision 7 the API
 // server keeps unknown fields, so a misspelled field arrives here rather
 // than being pruned. The fields the build does know still name the hosts
 // the rejected policy keeps denying, and its selector, which selects as
@@ -18,7 +18,7 @@ import (
 //
 // It is the one decoder of every component that decides from or reports on
 // EgressPolicies: boxe-egress and boxe-controller (internal/egress),
-// boxe-node's DNS relay and D97 comparison (Q218), the console and boxectl.
+// boxe-node's DNS relay and additive comparison, the console and boxectl.
 // A typed client would drop the unknown field silently, and the policy look
 // valid, and wider, than the gateway decides.
 func Decode(u *unstructured.Unstructured) (*v1alpha1.EgressPolicy, []string) {

@@ -224,7 +224,7 @@ type loaded struct {
 	install policy.Install
 }
 
-// load reads the policies in paths. The EgressPolicy schema sentinel (D80)
+// load reads the policies in paths. The EgressPolicy schema sentinel
 // is dropped, as the gateway drops it: it is not a policy, so it is neither
 // linted nor decided from, and a directory of install manifests lints clean.
 func load(paths []string, stdin io.Reader, namespace string, install policy.Install) (*loaded, error) {
@@ -370,7 +370,7 @@ type decision struct {
 	Verdict  string `json:"verdict"`
 	Reason   string `json:"reason"`
 	// Policy is namespace/name of the deciding rule's policy; Rule its
-	// index in spec.rules; Host the host pattern that decided (D19).
+	// index in spec.rules; Host the host pattern that decided.
 	Policy   string `json:"policy,omitempty"`
 	Rule     *int   `json:"rule,omitempty"`
 	Host     string `json:"hostPattern,omitempty"`

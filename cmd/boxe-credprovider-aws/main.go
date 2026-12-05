@@ -8,7 +8,7 @@
 // role's trust policy decides which Sandboxes may assume it. Credentials are
 // cached in memory per (Sandbox UID, role ARN) and refreshed before they
 // expire. It reads no Kubernetes object: static keys are served by
-// boxe-credprovider-k8s (D93).
+// boxe-credprovider-k8s.
 //
 //	boxe-credprovider-aws run      serve gRPC with mTLS on the component certificate
 //	boxe-credprovider-aws version

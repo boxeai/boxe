@@ -1,6 +1,6 @@
-# The EgressPolicy schema sentinel (docs/dev/architecture.md section 7, decision
-# D80). Generated from api/v1alpha1/schema_sentinel.go by make generate: do
-# not edit.
+# The EgressPolicy schema sentinel (docs/dev/architecture.md section 7).
+# Generated from api/v1alpha1/schema_sentinel.go by make generate: do not
+# edit.
 #
 # It is not a policy: it selects no Sandbox, and boxe ignores it as one. It
 # sets every EgressPolicy field whose absence allows more, so that an API
@@ -14,9 +14,9 @@ apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
   annotations:
-    boxe.samueltorres.github.io/description: 'boxe''s EgressPolicy schema sentinel
-      (D80), not a policy: it selects no Sandbox. boxe-egress denies all egress while
-      it is missing or pruned. Do not edit or delete it.'
+    boxe.samueltorres.github.io/description: 'boxe''s EgressPolicy schema sentinel,
+      not a policy: it selects no Sandbox. boxe-egress denies all egress while it
+      is missing or pruned. Do not edit or delete it.'
   labels:
     app.kubernetes.io/component: schema-sentinel
     app.kubernetes.io/part-of: boxe

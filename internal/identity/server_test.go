@@ -320,14 +320,14 @@ func TestIssueClaimed(t *testing.T) {
 }
 
 // TestNewServerNeedsRuntimeClasses: with no allowed RuntimeClass the
-// server would refuse every certificate, so it does not start (P5.10).
+// server would refuse every certificate, so it does not start.
 func TestNewServerNeedsRuntimeClasses(t *testing.T) {
 	if _, err := NewServer(td, installN, k8sfake.NewClientset(), metadatafake.NewSimpleMetadataClient(sandboxScheme()), staticPool{}, nil); err == nil {
 		t.Fatal("NewServer accepted an empty RuntimeClass set")
 	}
 }
 
-// TestSetLifetime: the test-only knob (P5.2) shortens the leaf's lifetime,
+// TestSetLifetime: the test-only knob shortens the leaf's lifetime,
 // keeps the backdate and the 90% refresh, and refuses to lengthen it past
 // the profile's hour or shorten it below a minute.
 func TestSetLifetime(t *testing.T) {
@@ -690,7 +690,7 @@ func TestChecks(t *testing.T) {
 			code: codes.FailedPrecondition, reason: identityv1.FailureReason_BINDING_AMBIGUOUS},
 		{name: "claim and warm pool owners", setup: setSandbox(sandbox(podName, sbxUID, claimOwner, poolOwner)), code: codes.FailedPrecondition, reason: identityv1.FailureReason_BINDING_AMBIGUOUS},
 
-		// 12. An allowed RuntimeClass (P5.10).
+		// 12. An allowed RuntimeClass.
 		{name: "runc: no RuntimeClass", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = nil })),
 			code: codes.PermissionDenied, reason: identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED},
 		{name: "RuntimeClass outside the install's set", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = ptr.To("gvisor") })),
@@ -700,7 +700,7 @@ func TestChecks(t *testing.T) {
 		{name: "not a Sandbox and runc: not-found first", setup: setPod(claimedPod(func(p *corev1.Pod) { p.OwnerReferences = nil; p.Spec.RuntimeClassName = nil })),
 			code: codes.NotFound, reason: identityv1.FailureReason_SANDBOX_NOT_FOUND},
 
-		// 12b. Not in a system namespace (Q212): admission does not police
+		// 12b. Not in a system namespace: admission does not police
 		// them, so a well-formed, claimed Kata pod there is refused too.
 		{name: "Sandbox pod in kube-system", setup: inNamespace("kube-system"),
 			req:  withReq(func(r *identityv1.MintSandboxCertificateRequest) { r.PodNamespace = "kube-system" }),

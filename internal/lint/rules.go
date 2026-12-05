@@ -97,7 +97,7 @@ func (l *linter) credential(d *policyfile.Document, i int, r ruleInfo) {
 }
 
 // uri checks a credential URI against the bundled providers' path shapes
-// (the compiler checks only the generic grammar, D90: a provider interprets
+// (the compiler checks only the generic grammar: a provider interprets
 // its own paths), and says what cannot be checked offline.
 func (l *linter) uri(d *policyfile.Document, field, raw string, aws bool) {
 	u, err := credentialuri.Parse(raw)
@@ -165,7 +165,7 @@ func everyPath(routes []v1alpha1.Route) string {
 	return ""
 }
 
-// headerChecks runs the compiler's own header-name and prefix checks (D52)
+// headerChecks runs the compiler's own header-name and prefix checks
 // on every replaceHeaders entry of d, whether or not the schema passed.
 func (l *linter) headerChecks(d *policyfile.Document) {
 	for i, rule := range d.Policy.Spec.Rules {

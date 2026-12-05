@@ -16,7 +16,7 @@ import (
 var otherInstall = map[string]string{"trustDomain": "example.org", "ingressDomain": "sb.example.org", "ingressAudience": "boxe-ingress", "sandboxRuntimeClasses": "kata-qemu"}
 
 // The SPIFFE ID and the hostnames come from the published settings, not
-// from defaults (P5.6).
+// from defaults.
 func TestSummaryUsesPublishedSettings(t *testing.T) {
 	o := standard(t)
 	o.kube = nil // not bound: the expected SPIFFE ID, from the settings
@@ -99,7 +99,7 @@ func TestSettingsUnreadable(t *testing.T) {
 	}
 }
 
-// IngressPolicy status (P5.6): the written condition for the current
+// IngressPolicy status: the written condition for the current
 // generation is shown as is; "computed" only while there is none.
 func TestIngressPolicyStatusShown(t *testing.T) {
 	cond := func(status metav1.ConditionStatus, reason, msg string, gen int64) []metav1.Condition {

@@ -1,4 +1,4 @@
-# P0.6 spike: the boxe Egress Gateway's Envoy, stock Envoy only (no dynamic
+# Envoy egress spike: the boxe Egress Gateway's Envoy, stock Envoy only (no dynamic
 # module, no Lua). Modelled on Substrate's manifests/ate-install/atenet-egress.yaml.
 #
 #   listener egress (:8443)   mTLS from the node Tunnel; HTTP CONNECT whose

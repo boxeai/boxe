@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P5.5 end-to-end: boxectl sandbox on kind, run by a real user with her own
+// End-to-end: boxectl sandbox on kind, run by a real user with her own
 // credentials (no impersonation): sbc-alice, a client certificate the API
 // server's kube-apiserver-client signer issues through a CSR the test
 // approves. Objects in test/e2e/sbcli/objects.yaml; namespace boxe-e2e-sbcli,
@@ -10,11 +10,10 @@
 // boxe-controller and the boxe chart (the certificate record and its
 // admission policy, the boxe Sandbox reconciler and the creator-stamp
 // policies), and the API server's audit log (hack/audit-up.sh). It shows
-// every "Done when" line of P5.5 that needs a cluster, and those of P8.1
-// that the front door does:
+// what needs a cluster, and what the front door does:
 //
 //   - boxectl sandbox create writes a boxe Sandbox (never a claim) of a
-//     SandboxClass (P8.4), as sbc-alice, who has rights on boxe Sandboxes and none on
+//     SandboxClass, as sbc-alice, who has rights on boxe Sandboxes and none on
 //     SandboxClaims or agent-sandbox Sandboxes; boxe-controller makes the
 //     claim; create waits until the Sandbox's status says it is bound and
 //     boxe-node has recorded its certificate, then prints its SPIFFE ID, its
@@ -36,7 +35,7 @@
 //
 //   - kubectl get box and kubectl get sandboxes.boxe.samueltorres.github.io
 //     list boxe Sandboxes; what a bare "sandboxes" resolves to is logged,
-//     not relied on (D106);
+//     not relied on;
 //
 //   - create exits non-zero with the reason for a missing class and for a
 //     wait that times out;
@@ -483,7 +482,7 @@ func sbcAudit(t *testing.T, start time.Time) {
 }
 
 // sbcNames: kubectl get box and the full resource name list boxe
-// Sandboxes. What a bare "sandboxes" resolves to is only recorded (D106).
+// Sandboxes. What a bare "sandboxes" resolves to is only recorded.
 func sbcNames(t *testing.T) {
 	t.Helper()
 	for _, res := range []string{"box", "sandboxes.boxe.samueltorres.github.io"} {
@@ -494,6 +493,6 @@ func sbcNames(t *testing.T) {
 	}
 	for _, bare := range []string{"sandboxes", "sandbox"} {
 		out, err := sbcRun("", "kubectl", "--context", sbcCtx, "-n", sbcNS, "get", bare, "-o", "name")
-		t.Logf("D106 record: a bare kubectl get %s resolves to: %q (err %v)", bare, strings.TrimSpace(out), err)
+		t.Logf("record: a bare kubectl get %s resolves to: %q (err %v)", bare, strings.TrimSpace(out), err)
 	}
 }

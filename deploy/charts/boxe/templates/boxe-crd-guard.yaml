@@ -1,18 +1,18 @@
-# The CRD revision guard (decision D82, option C): an update of the
+# The CRD revision guard: an update of the
 # EgressPolicy CRD may not lower its schema-revision annotation, remove it,
 # or make it unreadable while the stored one is readable. Revision 7 made
 # the EgressPolicy spec schema non-pruning; every revision before it prunes
 # the fields it does not know, on read and on every write, so re-applying an
 # older CRD manifest by accident would open a window in which any write to
 # an EgressPolicy stores it pruned for good. boxe-egress denies all egress
-# below its own revision (D25), so that window is closed for traffic
+# below its own revision, so that window is closed for traffic
 # already; this closes it for writes.
 #
 # A same-revision re-apply and an upgrade pass, and so does a CRD whose
 # stored annotation is missing or unreadable (an install from before the
 # annotation). A fresh install (CREATE) is not checked. Removing this policy
 # or its binding, or deleting and re-creating the CRD, takes a cluster
-# admin, who is out of scope (D82). The e2e skew suites remove the binding
+# admin, who is out of scope. The e2e skew suites remove the binding
 # for their downgrade windows, and re-apply this file after them.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -44,7 +44,7 @@ spec:
       'the EgressPolicy CRD is at schema revision ' + string(variables.old) +
       (variables.new < 0 ? ', and an update may not remove its boxe.samueltorres.github.io/schema-revision annotation or make it unreadable'
       : ': an update may not lower it to ' + string(variables.new)) +
-      '. An older CRD prunes fields that narrow EgressPolicies (D82): apply the CRD that matches the running boxe, or a newer one'
+      '. An older CRD prunes fields that narrow EgressPolicies: apply the CRD that matches the running boxe, or a newer one'
     reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

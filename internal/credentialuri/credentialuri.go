@@ -1,4 +1,4 @@
-// Package credentialuri is the credential URI of D90:
+// Package credentialuri is the credential URI:
 // boxe-secret://<provider>/<path>, the way an Egress Policy names a
 // credential. The host names the Credential Provider registered under that
 // name (internal/installsettings), which alone interprets the path.
@@ -11,7 +11,7 @@
 // decide what an unusual URI means: a segment holds only RFC 3986 pchar
 // characters without "%" (letters, digits and -._~!$&'()*+,;=:@), and is
 // never "." or "..". The CRD schema checks the same grammar (Pattern), and
-// TestPatternMatchesParse holds the two together. DECISION(P5.9): the
+// TestPatternMatchesParse holds the two together. DECISION: the
 // stricter segment rules (docs/dev/contracts/credential-provider.md).
 package credentialuri
 
@@ -32,7 +32,7 @@ const Scheme = "boxe-secret"
 // characters) under the aws provider's prefix.
 const MaxLength = 4096
 
-// The bundled providers' names (D90, D93).
+// The bundled providers' names.
 const (
 	ProviderK8s = "k8s.boxe.dev"
 	ProviderAWS = "aws.boxe.dev"
@@ -136,7 +136,7 @@ func ParseK8sSecretKey(u URI) (K8sSecretKey, error) {
 }
 
 // K8sSecret is the path of a k8s.boxe.dev URI for FetchAWSCredentials
-// (static keys, D93): <namespace>/<secret>. The Secret holds the fixed keys
+// (static keys): <namespace>/<secret>. The Secret holds the fixed keys
 // AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY.
 type K8sSecret struct {
 	Namespace, Name string

@@ -1,5 +1,5 @@
 // Package certrecord is the read-only record that a Sandbox Certificate was
-// issued and installed, which boxectl sandbox reads (P5.5).
+// issued and installed, which boxectl sandbox reads.
 //
 // Why it exists: nothing in Kubernetes recorded issuance. boxe-identity
 // keeps no state per Sandbox (docs/dev/contracts/identity-service.md), and the

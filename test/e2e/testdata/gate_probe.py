@@ -1,4 +1,4 @@
-"""P1.G e2e: one egress attempt from inside a Guest or a nested container,
+"""e2e: one egress attempt from inside a Guest or a nested container,
 printed as one JSON line. Uses the system resolver (so the DNS relay
 decides) and the default trust store (SSL_CERT_FILE: the Guest's joined
 bundle, or the one boxe-runc gives nested containers).

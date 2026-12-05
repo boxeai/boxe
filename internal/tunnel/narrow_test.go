@@ -8,7 +8,7 @@ import (
 	"github.com/samueltorres/boxe/internal/tunnel/tunneltest"
 )
 
-// TestResetStreams: D97's reset. Every stream of the one Sandbox opened at
+// TestResetStreams: the narrowing reset. Every stream of the one Sandbox opened at
 // or after the given time is reset with a TCP RST; older streams, other
 // Sandboxes and new tunnels are left alone.
 func TestResetStreams(t *testing.T) {

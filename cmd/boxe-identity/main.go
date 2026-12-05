@@ -170,7 +170,7 @@ func runServer(ctx context.Context, args []string) error {
 	issuer := fs.String("issuer", "https://boxe-identity-issuer."+c.namespace+".svc", "Sandbox Token issuer URL, https://<host>[:port]: the iss claim, and where the discovery document is served")
 	issuerListen := fs.String("issuer-listen", ":8443", "HTTPS listen address of the issuer (discovery document and JWKS)")
 	issuerNames := fs.String("issuer-dns-names", "", "comma-separated DNS names of the issuer serving certificate; empty means the issuer's host and boxe-identity-issuer.<namespace>.svc[.cluster.local]")
-	// Test only (P5.2): the failure-mode suite needs a Sandbox Certificate
+	// Test only: the failure-mode suite needs a Sandbox Certificate
 	// to expire while boxe-identity is down. It can only shorten the
 	// profile's hour, never lengthen it.
 	certLifetime := fs.Duration("sandbox-certificate-lifetime", identity.Lifetime, "lifetime of issued Sandbox Certificates; for tests only, 1m to 60m (the contract's lifetime is 60m)")
@@ -219,7 +219,7 @@ func runServer(ctx context.Context, args []string) error {
 	tokenKeys := sandboxtoken.NewSecretWatcher(cs, c.namespace, c.tokenSecret)
 	go tokenKeys.Run(ctx)
 
-	// The token side does not gate /readyz (D33); its degraded state is an
+	// The token side does not gate /readyz; its degraded state is an
 	// error log line, at most once a minute per component, and gauge
 	// boxe_identity_token_ready{component="key_pool|issuer_ca"}.
 	reg := prometheus.NewRegistry()

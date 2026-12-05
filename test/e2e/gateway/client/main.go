@@ -1,8 +1,8 @@
 // Command client drives the Egress Gateway end-to-end test
-// (test/e2e/gateway_test.go) in place of the node Tunnel (P1.7), which is
-// built in parallel. It runs as boxe-node (service account, host network, on
-// a sandbox node), so the identity service issues it genuine Sandbox
-// Certificates for Sandboxes on its node:
+// (test/e2e/gateway_test.go) in place of the node Tunnel. It runs as
+// boxe-node (service account, host network, on a sandbox node), so the
+// identity service issues it genuine Sandbox Certificates for Sandboxes on
+// its node:
 //
 //	client serve   block until terminated, for kubectl exec
 //	client mint    get a Sandbox Certificate for a pod and keep its key and

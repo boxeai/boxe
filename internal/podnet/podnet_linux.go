@@ -115,7 +115,7 @@ func netnsFromInfo(info string) (string, error) {
 
 // HostInterface returns the root-namespace end of the veth whose other end
 // is eth0 in the network namespace at path. It reads links with netlink only
-// (sysfs inside a joined namespace still shows the node's links, P0.4 trap 4).
+// (sysfs inside a joined namespace still shows the node's links).
 func HostInterface(path string) (nodeagent.Interface, error) {
 	ns, err := netns.GetFromPath(path)
 	if err != nil {

@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P1.8 end-to-end: the DNS relay in boxe-node, from a Kata Guest and from
+// End-to-end: the DNS relay in boxe-node, from a Kata Guest and from
 // containers nested in a Guest's dockerd (default bridge, a user-defined
 // network with Docker's embedded DNS, and host networking). Covered names
 // resolve, uncovered names get NXDOMAIN, zone transfers and non-IN queries
@@ -369,7 +369,7 @@ func TestDNSRelay(t *testing.T) {
 		for _, ev := range evs {
 			if ev.Level != "INFO" || ev.Schema != 1 || ev.Component != "dns-relay" || ev.Stage != "dns" || ev.Mode != "Enforce" ||
 				ev.Instance != agentPod || ev.Node != dnsNode || ev.Sandbox.Namespace != dnsNS || ev.DNS.Transport == "" ||
-				// Claimed Sandboxes are .../sandbox/<claim>, direct ones .../direct/<Sandbox name> (Q37).
+				// Claimed Sandboxes are .../sandbox/<claim>, direct ones .../direct/<Sandbox name>.
 				(ev.Sandbox.SPIFFEID != "spiffe://boxe.local/ns/"+dnsNS+"/sandbox/"+ev.Sandbox.Name &&
 					ev.Sandbox.SPIFFEID != "spiffe://boxe.local/ns/"+dnsNS+"/direct/"+ev.Sandbox.SandboxName) ||
 				(ev.DNS.QName != "" && ev.Destination.Host != ev.DNS.QName) {

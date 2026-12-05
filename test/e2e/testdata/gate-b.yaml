@@ -1,4 +1,4 @@
-# P1.G gate suite (test/e2e/gate_test.go): gate-b's template, warm pool and
+# Gate suite (test/e2e/gate_test.go): gate-b's template, warm pool and
 # claim. Applied after gate.yaml, once gate-a's pod is placed, with
 # GATE_NODE replaced by gate-a's node.
 apiVersion: extensions.agents.x-k8s.io/v1beta1

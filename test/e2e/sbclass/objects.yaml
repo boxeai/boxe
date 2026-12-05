@@ -9,7 +9,7 @@
 #   Sandboxes are refused before any pod).
 #
 # sc-alice may use sc-nonroot and sc-locked here, by a namespaced
-# RoleBinding (D113); sc-bob may create Sandboxes and use nothing. The
+# RoleBinding; sc-bob may create Sandboxes and use nothing. The
 # EgressPolicy selects boxe.dev/class: sc-nonroot only, so a Sandbox of
 # sc-root, with the same profile label, has no egress.
 apiVersion: v1
@@ -56,7 +56,7 @@ spec:
   resources: {default: {cpu: 500m, memory: 256Mi}, max: {memory: 512Mi}}
   labels: {boxe.dev/profile: sc-e2e}
 ---
-# Q215: a NonRoot class with its own UID and GID; the disk is owned by the
+# A NonRoot class with its own UID and GID; the disk is owned by the
 # GID (fsGroup).
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: SandboxClass

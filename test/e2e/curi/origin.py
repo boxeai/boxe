@@ -1,4 +1,4 @@
-"""P5.9 e2e (TestCredentialURIs): the upstream. Plain HTTP on 8080; one JSON
+"""E2e (TestCredentialURIs): the upstream. Plain HTTP on 8080; one JSON
 line per request on stdout with the method, path, Host and, for each
 credential header, the SHA-256 of every value it received (never a value).
 A Bearer token in x-caller is verified as a relying party of the boxe

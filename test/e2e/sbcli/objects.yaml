@@ -1,7 +1,7 @@
 # Objects for the boxectl sandbox e2e test (test/e2e/sbcli_test.go),
 # namespace boxe-e2e-sbcli. User sbc-alice (a client certificate the test
 # has the API server's CSR signer issue) gets what boxectl sandbox needs and
-# no more (P8.1, D105): boxe Sandboxes (create, read, delete), read access to
+# no more: boxe Sandboxes (create, read, delete), read access to
 # templates, pools, pods and policies, and pods/exec. She has no rights at
 # all on SandboxClaims or agent-sandbox Sandboxes, and cannot create
 # templates or Events, or impersonate anyone.

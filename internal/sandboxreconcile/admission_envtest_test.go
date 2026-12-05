@@ -45,8 +45,8 @@ func decodeAll(t *testing.T, b []byte) []*unstructured.Unstructured {
 }
 
 // TestCreatorStampAdmission runs deploy/charts/boxe/templates/boxe-creator.yaml in a real
-// kube-apiserver (envtest, 1.37) against the boxe Sandbox and claim rules
-// P8.1 adds (D105, D108). test/e2e's TestBoxeSandbox shows the same on kind.
+// kube-apiserver (envtest, 1.37) against the boxe Sandbox and claim
+// rules. test/e2e's TestBoxeSandbox shows the same on kind.
 func TestCreatorStampAdmission(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a kube-apiserver")
@@ -220,7 +220,7 @@ func TestCreatorStampAdmission(t *testing.T) {
 	}
 	// Nobody else may use the controller branch: an ordinary user, or
 	// another service account, naming alice with a forged ownerReference;
-	// nor an ordinary user's own claim with that ownerReference (D108).
+	// nor an ordinary user's own claim with that ownerReference.
 	for user, c := range map[string]*unstructured.Unstructured{
 		"bob": good(), "system:serviceaccount:boxe-system:portal": good(),
 		"system:serviceaccount:other:boxe-controller": good(),

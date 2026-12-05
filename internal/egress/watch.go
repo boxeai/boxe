@@ -121,7 +121,7 @@ func reportingListWatch(lw cache.ListerWatcherWithContext, h *health) *cache.Lis
 // objects the API server decoded, and pruned, under it after the CRD
 // changes. So every change of the CRD's generation replaces the EgressPolicy
 // watch with a new one. Every LIST of it passes the LIST gate
-// (internal/policyschema, D80): one unpaged response whose schema sentinel
+// (internal/policyschema): one unpaged response whose schema sentinel
 // is intact, or nothing of it enters the cache, policies are unknown and the
 // reflector lists again with its backoff. The sentinel in the cache must
 // also stay intact.
@@ -129,7 +129,7 @@ type Watcher struct {
 	TrustDomain string
 	Log         *slog.Logger
 	// Install is the install the policies are compiled for (the ingress
-	// domain and audience, P4.6); the zero value is policy.DefaultInstall.
+	// domain and audience); the zero value is policy.DefaultInstall.
 	Install policy.Install
 
 	pods, sandboxes cache.SharedIndexInformer

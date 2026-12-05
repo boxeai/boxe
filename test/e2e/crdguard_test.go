@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// The CRD revision guard (D82, deploy/charts/boxe/templates/boxe-crd-guard.yaml) refuses
+// The CRD revision guard (deploy/charts/boxe/templates/boxe-crd-guard.yaml) refuses
 // lowering the EgressPolicy CRD's schema revision. The skew suites simulate
 // exactly that, as a cluster admin who removes the guard would: they
 // suspend it for their downgrade windows and re-apply it after.
@@ -60,7 +60,7 @@ func suspendCRDGuard(t *testing.T) (resume func()) {
 }
 
 // unpreserve removes every x-kubernetes-preserve-unknown-fields marker in a
-// CRD (or part of one): the CRD as it was before D82, which prunes.
+// CRD (or part of one): the CRD as it was when its schema still pruned.
 func unpreserve(v any) {
 	switch n := v.(type) {
 	case map[string]any:

@@ -7,8 +7,8 @@
 // issuer). The certificate is specified in
 // docs/dev/contracts/sandbox-certificate.md. Keep them in step.
 //
-// Server: boxe-identity (P1.5, P3.1). Clients: boxe-node (P1.7) for
-// certificates; boxe-egress and boxe-credprovider-aws (P3.3) for tokens.
+// Server: boxe-identity. Clients: boxe-node for certificates; boxe-egress
+// and boxe-credprovider-aws for tokens.
 // Transport: gRPC over mTLS with component certificates
 // (docs/dev/contracts/component-certificate.md); each RPC admits only its own
 // callers' SPIFFE IDs.

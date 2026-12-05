@@ -85,7 +85,7 @@ func TestParseRequest(t *testing.T) {
 	}
 }
 
-// D98: while boxe-node is stale, every new delivery is refused, even with
+// While boxe-node is stale, every new delivery is refused, even with
 // synced caches and no failed watch.
 func TestWatchHealthStale(t *testing.T) {
 	var stale error = errors.New("boxe-node's view of the API is stale")

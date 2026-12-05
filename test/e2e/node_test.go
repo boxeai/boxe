@@ -1,13 +1,13 @@
 //go:build e2e
 
-// P1.6 end-to-end: the P0.4 confinement checks against boxe-node on the kind
+// End-to-end: the confinement checks (hack/enforce-spike) against boxe-node on the kind
 // cluster, from a Kata Guest and from containers nested in a Guest's dockerd,
 // plus the agent's own lifecycle (restart, deletion, recycled interface
 // names, warm pools, kube-proxy and kindnet restarts).
 //
 // Run with `make e2e` (needs the boxe kind cluster, Kata and agent-sandbox,
 // boxe-podcert, boxe-identity and boxe-node deployed).
-// Every TCP probe goes through the real Tunnel (P1.7): the test deploys the
+// Every TCP probe goes through the real Tunnel: the test deploys the
 // test egress gateway (test/e2e/tunnel/gateway) and points boxe-node at it for
 // its duration. The gateway accepts a CONNECT only with a valid Sandbox
 // Certificate and answers "SPIKE origdst=<authority>", so a probe passes only
@@ -349,7 +349,7 @@ func TestNodeAgent(t *testing.T) {
 	})
 
 	t.Run("listener-ports-closed-to-non-sandboxes", func(t *testing.T) {
-		// P1.8 finding, closed by P1.6b: the node itself (lo and its own
+		// The node itself (lo and its own
 		// address) and another node reach no Sandbox listener port, TCP or
 		// UDP. curl exit 28 is a timeout (dropped); a listener that answered
 		// and closed would give 52 or 56.

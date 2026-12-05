@@ -63,7 +63,7 @@ func samplePolicy() *policy.Policy {
 }
 
 // ingressSamplePolicy has sandboxToken rules beside "*" slots of every
-// verdict, Enforce and Audit (P4.6): "*" decides no ingress name.
+// verdict, Enforce and Audit: "*" decides no ingress name.
 func ingressSamplePolicy() *policy.Policy {
 	tok := func(r v1alpha1.EgressRule) v1alpha1.EgressRule {
 		r.HTTPS.Effects = &v1alpha1.Effects{SandboxToken: &v1alpha1.SandboxTokenEffect{Audience: policy.DefaultIngressAudience}}
@@ -119,7 +119,7 @@ func tableMatchesDecide(t *testing.T, p *policy.Policy) {
 		"other.org", "1.2.3.4", "01.2.3.4", "1.2.3", "a..b", "-a.example.com", "a-.svc.example.com", "x", "123",
 		"a_b.svc.example.com", "ä.svc.example.com", "a.svc.example.com\x00", "",
 		"pinned2.example.com", "q.example.net", "x.audit.example.org", "y.audit.example.org", "e.example.com",
-		// P4.6: the ingress domain, which "*" never matches.
+		// The ingress domain, which "*" never matches.
 		"sandboxes.internal", "x.sandboxes.internal", "8080-b.research.sandboxes.internal", "8080-c.research.sandboxes.internal",
 		"8080-b.direct.research.sandboxes.internal", "8080-d.direct.research.sandboxes.internal", "a.b.c.sandboxes.internal",
 		"xsandboxes.internal", "sandboxes.internal.example.com", "9000-x.audit.sandboxes.internal",

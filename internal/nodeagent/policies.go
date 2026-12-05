@@ -21,14 +21,14 @@ import (
 var ErrPolicyUnknown = errors.New("egress policies unknown")
 
 // PolicyCache computes Sandboxes' effective policies from an EgressPolicy
-// informer cache, for the DNS relay and D97's comparison. It memoizes each
+// informer cache, for the DNS relay and the narrowing comparison. It memoizes each
 // compiled policy until the next change to any EgressPolicy, so a policy
 // edit is reflected from the first query after the informer delivers it.
 // Safe for concurrent use.
 //
-// The policies are decoded as the Egress Gateway decodes them (Q218):
+// The policies are decoded as the Egress Gateway decodes them:
 // strictly, with policy.Decode, so a policy holding a field this build does
-// not know (a misspelling the API server keeps since D82) is rejected as
+// not know (a misspelling the API server keeps) is rejected as
 // Invalid here as there. It allows nothing, so the relay answers none of
 // its hosts and it adds no allowing slot, and the hosts it names stay
 // denied for every Sandbox its selector, as decoded, selects. The schema
@@ -37,15 +37,15 @@ type PolicyCache struct {
 	// List returns the cached EgressPolicies in a namespace, as served.
 	List func(namespace string) ([]*unstructured.Unstructured, error)
 	Log  *slog.Logger
-	// Install is the install the policies are compiled for (P4.6): the
+	// Install is the install the policies are compiled for: the
 	// DNS relay must answer an ingress hostname exactly when the Egress
 	// Gateway would allow it. The zero value is policy.DefaultInstall.
 	Install policy.Install
 	// OnChange, if set, is called after every change of the cache's
 	// contents (Changed, Synced) and when a failing watch recovers, outside
-	// the lock: boxe-node's D97 comparison (Narrowing.Changed).
+	// the lock: boxe-node's narrowing comparison (Narrowing.Changed).
 	OnChange func()
-	// Stale, if set, is boxe-node's freshness (D98): while it returns an
+	// Stale, if set, is boxe-node's freshness: while it returns an
 	// error no policy can be determined, and the DNS relay answers
 	// SERVFAIL for every name.
 	Stale func() error

@@ -29,7 +29,7 @@ import (
 	"github.com/samueltorres/boxe/internal/policystatus"
 )
 
-// TestStatusWritesUnderSkew (D81) runs boxe-controller's status writes
+// TestStatusWritesUnderSkew runs boxe-controller's status writes
 // against a real kube-apiserver whose EgressPolicy CRD is stripped of routes
 // and restored. It pins the API server behaviour the decision rests on (a
 // status write under the older schema stores the policy pruned, by merge
@@ -143,8 +143,8 @@ spec:
 		}
 	}
 
-	// The CRD, stripped of routes and of the preserve markers (as before
-	// P2.2) and restored.
+	// The CRD, stripped of routes and of the preserve markers (as an old
+	// CRD) and restored.
 	crdKey := types.NamespacedName{Name: v1alpha1.EgressPolicyCRDName}
 	crdObj := func() *unstructured.Unstructured {
 		t.Helper()
@@ -164,7 +164,7 @@ spec:
 		for _, kind := range []string{"http", "https"} {
 			unstructured.RemoveNestedField(v0, "schema", "openAPIV3Schema", "properties", "spec", "properties", "rules", "items", "properties", kind, "properties", "routes")
 		}
-		// A CRD from before D82 (revision 7) has no preserve markers: it
+		// A CRD from before revision 7 has no preserve markers: it
 		// prunes what it does not know.
 		unpreserve(v0)
 		versions[0] = v0
@@ -294,7 +294,7 @@ spec:
 		// Pinned API server behaviour: these writes lost routes for good.
 		for _, n := range []string{"merged", "applied"} {
 			if hasRoutes(n) {
-				t.Errorf("%s: routes survived a status write under the stripped CRD: the premise of D81 changed", n)
+				t.Errorf("%s: routes survived a status write under the stripped CRD: the premise of the status write guard changed", n)
 			}
 		}
 	})

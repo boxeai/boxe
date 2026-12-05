@@ -1,4 +1,4 @@
-"""P5.2 failure-mode probes (test/e2e/failure_test.go), run in the Guest and
+"""Failure-mode probes (test/e2e/failure_test.go), run in the Guest and
 in the host-network listener. Every TCP probe dials a TEST-NET address: the
 Tunnel carries every Guest TCP connection to the Egress Gateway, which dials
 by name, so the address never matters and no resolver lookup is made.
@@ -25,7 +25,7 @@ by name, so the address never matters and no resolver lookup is made.
                           answer came back (it must never)
   keep KIND SNI PATH EVERY SECS
                           one connection, used every EVERY seconds until it
-                          fails or SECS pass (D97): KIND tls (inspected
+                          fails or SECS pass: KIND tls (inspected
                           request), pass (passthrough request) or ws (a
                           WebSocket message to PATH, inspected, echoed by
                           serve); one JSON line per use: {"t", "check":

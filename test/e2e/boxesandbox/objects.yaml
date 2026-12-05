@@ -6,7 +6,7 @@
 #
 # Class bx-e2e's pods can never be scheduled (placement names a node label
 # no node has), so no Guest starts: the test is about admission and the
-# reconciler. alice may use the class here (D113). The template and pool
+# reconciler. alice may use the class here. The template and pool
 # serve the claims the test writes directly. The Sandbox that does reach
 # its Guest is TestSandboxCLI's; classes are TestSandboxClass's.
 apiVersion: v1

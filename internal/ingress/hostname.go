@@ -14,10 +14,10 @@ const DefaultDomain = "sandboxes.internal"
 
 // DirectLabel is the label that puts a directly created Sandbox's hostnames
 // in their own sub-domain of the namespace, as the SPIFFE ID's /direct/
-// segment does (sandbox-binding.md, Q37).
+// segment does (sandbox-binding.md).
 const DirectLabel = "direct"
 
-// DECISION(P4.4): a Direct Sandbox's hostnames carry an extra "direct"
+// DECISION: a Direct Sandbox's hostnames carry an extra "direct"
 // label under the namespace, mirroring the SPIFFE ID's /direct/ segment, so
 // a claim and a directly created Sandbox of the same name can never share a
 // hostname. Options: this; one form for both with a collision refused as

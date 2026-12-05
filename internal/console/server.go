@@ -1,5 +1,5 @@
-// Package console implements boxectl console (P7.1;
-// docs/dev/design-decisions.md, "The console is a local web UI"): a local web
+// Package console implements boxectl console
+// (docs/dev/design-decisions.md, "The console is a local web UI"): a local web
 // UI served by the boxectl process on the user's own kubeconfig. It reads
 // through informers held in the process, writes the objects a person would
 // write with kubectl or boxectl, and follows the boxe components' decision

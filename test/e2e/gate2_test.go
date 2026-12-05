@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P2.G, the phase 2 gate: every "Done when" line of P2.G, from inside a Kata Guest (the
+// The phase 2 gate: every line of it, from inside a Kata Guest (the
 // boxe base image, with its own git, curl and Python) through boxe-node's
 // Tunnel, the real boxe-egress and boxe-credprovider-k8s, against upstreams
 // on the control plane that require the real credential
@@ -20,15 +20,15 @@
 //     a passthrough rule, the credential host's own echo endpoint (denied by
 //     routes), path tricks, Host/SNI and :authority confusion, absolute-form
 //     targets, pipelining and smuggling, redirects both ways, TRACE, the
-//     Audit would-deny path (D43), a repeated credential header (overwritten:
+//     Audit would-deny path, a repeated credential header (overwritten:
 //     the upstream sees the secret once), a Secret with no label and a long
 //     value (injected, the Guest never sees them), every credential failure
 //     and a policy conflict, DNS; then no secret value is in anything the Guest
 //     received, in the Guest's filesystem, environments or memory, or in
-//     its VM's RAM (the P1.G scanner, the real values as needles, with
+//     its VM's RAM (the phase 1 gate's scanner, the real values as needles, with
 //     canaries as positive controls), nor in the logs of boxe-egress,
 //     boxe-credprovider-k8s, boxe-node and boxe-controller, their metrics,
-//     the events, or any 403/503 body (D56).
+//     the events, or any 403/503 body.
 //
 // The upstreams' certificate is from the e2e upstream CA and the grant is
 // seeded, so TestGatePhase2 is isolated. TestGatePhase2ProviderDown scales
@@ -434,7 +434,7 @@ func TestGatePhase2(t *testing.T) {
 			t.Logf("git push from the Guest:\n%s", g2Redact(out))
 			notReached(t, "gate2-api", g2Path("/repo.git/git-receive-pack"))
 			// The receive-pack ref advertisement is a read (it lists the
-			// refs upload-pack lists): its route ignores the query (P2.2).
+			// refs upload-pack lists): its route ignores the query.
 			if seen := g2Upstream(t, "gate2-api", g2Query("/repo.git/info/refs", "service=git-receive-pack")); len(seen) == 0 {
 				t.Errorf("the push's ref advertisement did not reach the upstream: the push failed for another reason")
 			}
@@ -533,7 +533,7 @@ func TestGatePhase2(t *testing.T) {
 				}
 			}
 			notReached(t, "gate2-api", func(s g2Seen) bool { return strings.Contains(s.Path, "trick") })
-			// The query is not matched (P2.2): it reaches /v1/messages,
+			// The query is not matched: it reaches /v1/messages,
 			// which does not echo.
 			r := g2HTTP(t, g2With(g2Req(model, "POST", "/v1/messages?x=/debug/echo/trick", ph), "body", msg))
 			if r.Status != 200 || strings.Contains(r.Body, "x-api-key") {
@@ -614,7 +614,7 @@ func TestGatePhase2(t *testing.T) {
 			denied(t, g2HTTP(t, g2Req(model, "TRACE", "/v1/messages", ph)), "")
 			notReached(t, "gate2-api", func(s g2Seen) bool { return s.Method == "TRACE" && s.Host == model })
 		})
-		t.Run("TRACE and CONNECT never get a credential, even without routes (D59)", func(t *testing.T) {
+		t.Run("TRACE and CONNECT never get a credential, even without routes", func(t *testing.T) {
 			// cred-echo: a credential rule with routes omitted (any other
 			// method passes), on the echo upstream, which answers TRACE with
 			// the request it got.
@@ -640,7 +640,7 @@ func TestGatePhase2(t *testing.T) {
 			notReached(t, "gate2-echo", func(s g2Seen) bool { return strings.HasPrefix(s.Path, "/trace/cred-echo") || s.Host == credEcho })
 			e2eNoProviderCall(t, "boxe-credprovider-k8s", g2NS, before, "TRACE and CONNECT")
 		})
-		t.Run("Audit: a would-deny request reaches the upstream without the secret (D43)", func(t *testing.T) {
+		t.Run("Audit: a would-deny request reaches the upstream without the secret", func(t *testing.T) {
 			var r g2Resp
 			g2Decided(t, since, audit, "POST", "/debug/echo/audit", map[string]string{"decision": "allow", "would_deny": "true", "mode": "Audit",
 				"reason": "route_not_matched", "policy.name": "g2-audit", "credential.type": ""}, func() {
@@ -783,7 +783,7 @@ spec:
 		t.Run("no secret in the Guest's filesystem, environment, memory or VM RAM", func(t *testing.T) {
 			g2Scan(t, e, guest)
 		})
-		t.Run("no secret in any log, metric, event or refusal body (D56)", func(t *testing.T) {
+		t.Run("no secret in any log, metric, event or refusal body", func(t *testing.T) {
 			g2Corpus(t, suiteStart)
 		})
 	})
@@ -821,7 +821,7 @@ func TestGatePhase2ProviderDown(t *testing.T) {
 	})
 }
 
-// g2Scan runs the P1.G scanner on the Guest's VM RAM and inside it, with the
+// g2Scan runs the phase 1 gate's scanner on the Guest's VM RAM and inside it, with the
 // real values and two canaries as needles.
 func g2Scan(t *testing.T, e *env, g gateGuest) {
 	e = &env{t: t, env: e.env}
@@ -866,7 +866,7 @@ func g2Scan(t *testing.T, e *env, g gateGuest) {
 }
 
 // g2Corpus reads every log, metric and event a secret could leak into, and
-// checks it holds every failure this suite caused and no secret (D56).
+// checks it holds every failure this suite caused and no secret.
 func g2Corpus(t *testing.T, since time.Time) {
 	var corpus strings.Builder
 	corpus.WriteString(g2Saw.String())

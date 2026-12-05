@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P2.4 end-to-end: header replacement, from inside a Kata Guest through
+// End-to-end: header replacement, from inside a Kata Guest through
 // boxe-node's Tunnel and boxe-egress, with secrets served by
 // boxe-credprovider-k8s from Secrets in a namespace its namespace policy
 // grants (the test grants boxe-e2e-creds itself) (testdata/creds.yaml,
@@ -21,7 +21,7 @@
 //     names no failure; a repeated credential header is overwritten, so the
 //     origin sees the secret exactly once;
 //   - an Audit policy's would-deny request (a route miss) is forwarded with
-//     the Placeholder unchanged; its matched routes are injected (D43);
+//     the Placeholder unchanged; its matched routes are injected;
 //   - the provider down gives 503, and the request is not forwarded;
 //   - a rotated Secret is injected from the next request on, and a deleted
 //     Secret stops being injected at once (no cache);
@@ -370,7 +370,7 @@ func TestCredentials(t *testing.T) {
 		})
 	}
 
-	t.Run("Audit: a would-deny route miss is forwarded without the secret (D43)", func(t *testing.T) {
+	t.Run("Audit: a would-deny route miss is forwarded without the secret", func(t *testing.T) {
 		audit := hcHost("cred-audit")
 		r := hcProbe(t, "tls", audit, 443, "GET", "/miss/audit", "Authorization: Bearer placeholder-audit")
 		if r.Status != 200 {
@@ -433,7 +433,7 @@ func TestCredentials(t *testing.T) {
 			}
 			return r.Status == 403 && r.Reason == "credential_refused", r.raw
 		})
-		// No cache (D12): the first request after the change sees it, so
+		// No cache: the first request after the change sees it, so
 		// well inside the policy cache's bound.
 		if d := time.Since(start); d > 15*time.Second {
 			t.Errorf("deletion took %s to take effect", d)
@@ -499,7 +499,7 @@ spec:
 				t.Errorf("%s: err %v, output %q, want a refusal mentioning %q", c.name, err, out, c.want)
 			}
 		}
-		// D82: the schema is non-pruning, so the API server accepts the old
+		// The schema is non-pruning, so the API server accepts the old
 		// credential field and keeps it; boxe rejects such a policy as
 		// Invalid (TestWatcherCRDSkewGuard) and boxectl lint reports it.
 		doc := fmt.Sprintf("apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: cr-bad, namespace: %s}\nspec:\n  sandboxSelector: {}\n  rules: [{https: {hosts: [a.example.com], credential: {header: {name: x, secretRef: {name: s, key: k}}}}}]\n", hcNS)
@@ -508,7 +508,7 @@ spec:
 			t.Fatal(err)
 		}
 		if out, err := dlTry("apply", "--dry-run=server", "--validate=strict", "-f", f); err != nil {
-			t.Errorf("the old secretRef: %v, want accepted by the API server (D82)\n%s", err, out)
+			t.Errorf("the old secretRef: %v, want accepted by the API server\n%s", err, out)
 		}
 		lint := exec.Command("go", "run", "./cmd/boxectl", "lint", "-f", f)
 		lint.Dir = dlRoot
@@ -547,7 +547,7 @@ spec:
 		corpus.WriteString(dlKubectl(t, "-n", hcNS, "get", "events", "-o", "json"))
 		corpus.WriteString(dlKubectl(t, "-n", dlInstallNS, "get", "events", "-o", "json"))
 		all := corpus.String()
-		// The scan covers every outcome this test caused (D56): each one is
+		// The scan covers every outcome this test caused: each one is
 		// in the metrics, and its events, logs and responses are in the
 		// corpus.
 		for _, result := range []string{"ok", "403", "503"} {

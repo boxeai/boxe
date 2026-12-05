@@ -64,7 +64,7 @@ function Editor({ initial }: { initial: PolicyForm }) {
     return () => { live = false; };
   }, [dTry, dobj]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // DECISION(P8.4): the profiles offered are the boxe.dev/profile labels of
+  // DECISION: the profiles offered are the boxe.dev/profile labels of
   // the classes the user may use in the namespace, which are what set them.
   const classes = useAsync(() => api.classes(d.ns), [d.ns]);
   const creds = useAsync(() => api.credentials(d.ns), [d.ns]);

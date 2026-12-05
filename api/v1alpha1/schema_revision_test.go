@@ -54,13 +54,13 @@ var specFields = map[string]specField{
 	"spec.rules[].https.routes[].paths":                {2, true},
 	"spec.rules[].https.routes[].caseInsensitive":      {2, false},
 	"spec.rules[].http.allowCleartextCredential":       {3, false}, // absent: effects are refused
-	// Revision 6 (P5.9, D95): effects replaced credential in place. effects
-	// is widening as credential was (D51: pruned, rules that disagree on
+	// Revision 6: effects replaced credential in place. effects
+	// is widening as credential was (pruned, rules that disagree on
 	// effects stop conflicting). Each union member is counted widening as
-	// P3.4 counted awsSigV4: pruned, it leaves an empty union, which the
+	// revision 4 counted awsSigV4: pruned, it leaves an empty union, which the
 	// compiler rejects, and a gateway built for it must not decide on a CRD
 	// that cannot hold it. resignAwsSigV4 and sandboxToken on http rules are
-	// not (P2.G): the CRD refuses them there and the compiler rejects them,
+	// not: the CRD refuses them there and the compiler rejects them,
 	// so no stored http rule carries one, and the sentinel cannot set them.
 	"spec.rules[].http.effects":                                                {6, true},
 	"spec.rules[].http.effects.replaceHeaders":                                 {6, true},
@@ -175,13 +175,13 @@ func TestSchemaRevision(t *testing.T) {
 			t.Errorf("specFields lists %s, which the CRD does not have", f)
 		}
 	}
-	// Revision 7 (D82) added no field: it made the schema non-pruning.
+	// Revision 7 added no field: it made the schema non-pruning.
 	if want := max(newestWidening, v1alpha1.NonPruningSchemaRevision); v1alpha1.SchemaRevision != want {
 		t.Errorf("SchemaRevision is %d but the newest field whose absence allows more is revision %d, and the non-pruning schema %d: a revision is bumped only for such a field",
 			v1alpha1.SchemaRevision, newestWidening, v1alpha1.NonPruningSchemaRevision)
 	}
 
-	// The schema sentinel (D80) checks exactly the widening fields, and
+	// The schema sentinel checks exactly the widening fields, and
 	// sets each: the LIST gate refuses it with any one of them pruned.
 	var widening []string
 	for f, sf := range specFields {

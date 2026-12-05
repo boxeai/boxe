@@ -1,4 +1,4 @@
-"""P4.G direct-path probes (test/e2e/gate4_test.go).
+"""Phase 4 gate direct-path probes (test/e2e/gate4_test.go).
 
   listen PORT          TCP and UDP listener on 0.0.0.0:PORT; every connection
                        and datagram is appended to /tmp/g4-heard as a JSON line

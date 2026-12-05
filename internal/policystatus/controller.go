@@ -21,7 +21,7 @@ import (
 type Source func() (Input, error)
 
 // Patcher writes a JSON patch (application/json-patch+json) to an
-// EgressPolicy's status subresource. Its first op tests /spec (D81): the
+// EgressPolicy's status subresource. Its first op tests /spec: the
 // API server must refuse it, and the Patcher return an error, when the
 // policy as that API server decodes it differs.
 type Patcher func(ctx context.Context, ref policy.PolicyRef, patch []byte) error
@@ -39,7 +39,7 @@ type Metrics struct {
 	SchemaOutdated prometheus.Gauge
 	// SentinelInvalid: boxe_egress_policy_schema_sentinel_invalid, 1 while
 	// the EgressPolicy schema sentinel is missing or pruned (the gateway
-	// then denies all egress, D80), else 0.
+	// then denies all egress), else 0.
 	SentinelInvalid prometheus.Gauge
 	// Writes: boxe_egress_policy_status_writes_total{result}.
 	Writes *prometheus.CounterVec
@@ -156,7 +156,7 @@ func (c *Controller) Sync(ctx context.Context) {
 		c.Metrics.SentinelInvalid.Set(0)
 	}
 	if in.SchemaErr != nil || in.SentinelErr != nil {
-		// D81: the API server stores every write as it decodes the object,
+		// The API server stores every write as it decodes the object,
 		// and under an older schema that prunes the policy for good. So no
 		// status is written from an untrusted state, not even to report it:
 		// the conditions go stale and the gauges and this log say why.
@@ -212,7 +212,7 @@ func (c *Controller) Sync(ctx context.Context) {
 // patchFor is the status patch for p, and whether it changes anything.
 // lastTransitionTime moves only when the condition's status does. The patch
 // is a JSON patch whose first op tests /spec against spec, the policy's spec
-// as served (D81), so the API server refuses the write if it decodes the
+// as served, so the API server refuses the write if it decodes the
 // policy differently now, such as pruned by an older schema. With no spec
 // the patch is nil: the write is not made.
 func (c *Controller) patchFor(p *v1alpha1.EgressPolicy, st Status, spec json.RawMessage) ([]byte, bool) {

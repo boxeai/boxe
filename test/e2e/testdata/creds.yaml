@@ -1,4 +1,4 @@
-# P2.4 e2e (test/e2e/credentials_test.go), namespace boxe-e2e-creds: one Kata
+# e2e (test/e2e/credentials_test.go), namespace boxe-e2e-creds: one Kata
 # Sandbox behind the real Tunnel and boxe-egress, a policy whose rules carry
 # header credentials, and an origin on the control plane (HTTP on 8080, TLS
 # on 8443 with a certificate from the test's CA, which boxe-egress trusts
@@ -178,7 +178,7 @@ spec:
   selector: {app: cred-origin}
   ports: [{name: https, port: 443, targetPort: 8443}]
 ---
-# An Audit policy (P2.5, D43): a route miss on its credential host is
+# An Audit policy: a route miss on its credential host is
 # forwarded as a would-deny, with nothing injected.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy

@@ -60,7 +60,7 @@ func TestCRDSchema(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	// D82: the spec schema is non-pruning, so the API server accepts a
+	// The spec schema is non-pruning, so the API server accepts a
 	// field it does not know and stores it; boxe refuses such a policy as
 	// Invalid (TestUnknownFieldInvalid in internal/egress). A case whose
 	// reject is kept+name is accepted, and the stored spec still holds name.
@@ -103,7 +103,7 @@ rules: [{https: {hosts: [a.example.com]}}]`},
 		{name: "port too large", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], ports: [65536]}}]}`, reject: "should be less than or equal to 65535"},
 		{name: "duplicate host", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b, a.b]}}]}`, reject: "Duplicate value"},
 
-		// Effects (P2.4, rewritten by P5.9: D90, D92-D94).
+		// Effects.
 		{name: "replaceHeaders", spec: `
 sandboxSelector: {}
 rules:
@@ -152,7 +152,7 @@ rules:
 		{name: "reserved header boxe-", spec: HDR(`{header: Boxe-Deny-Reason, credentialUri: "URI"}`), reject: "cannot carry a credential"},
 		{name: "reserved header boxe-sandbox-token", spec: HDR(`{header: Boxe-Sandbox-Token, credentialUri: "URI"}`), reject: "cannot carry a credential"},
 		{name: "Authorization is not reserved", spec: HDR(`{header: Authorization, credentialUri: "URI"}`)},
-		// D94: sandboxJwt.
+		// sandboxJwt.
 		{name: "sandboxJwt without lifetime", spec: HDR(`{header: x, sandboxJwt: {audiences: [a]}}`), reject: "expirationSeconds: Required value"},
 		{name: "sandboxJwt lifetime too short", spec: HDR(`{header: x, sandboxJwt: {audiences: [a], expirationSeconds: 299}}`), reject: "greater than or equal to 300"},
 		{name: "sandboxJwt lifetime too long", spec: HDR(`{header: x, sandboxJwt: {audiences: [a], expirationSeconds: 3601}}`), reject: "less than or equal to 3600"},
@@ -162,7 +162,7 @@ rules:
 		{name: "sandboxJwt two audiences", spec: HDR(`{header: x, sandboxJwt: {audiences: [a, b], expirationSeconds: 300}}`), reject: "must have at most 1 item"},
 		{name: "sandboxJwt audience with space", spec: HDR(`{header: x, sandboxJwt: {audiences: ["a b"], expirationSeconds: 300}}`), reject: "audiences"},
 		{name: "sandboxJwt unknown field", spec: HDR(`{header: x, sandboxJwt: {audiences: [a], expirationSeconds: 300, subject: s}}`), reject: kept + "subject"},
-		// D93: resignAwsSigV4.
+		// resignAwsSigV4.
 		{name: "resignAwsSigV4", spec: `
 sandboxSelector: {}
 rules:
@@ -186,7 +186,7 @@ rules:
 			reject: "service: Required value"},
 		{name: "resignAwsSigV4 endpoint upper case", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {credentialUri: "URI", endpoint: {region: US-EAST-1, service: s3}}}}}]}`,
 			reject: "endpoint.region"},
-		// P4.6: sandboxToken. The audience and the hosts' domain are the
+		// sandboxToken. The audience and the hosts' domain are the
 		// install's, checked by the compiler, not the schema.
 		{name: "sandboxToken", spec: `
 sandboxSelector: {}
@@ -219,7 +219,7 @@ rules:
 		{name: "sandboxToken and resignAwsSigV4", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {credentialUri: "URI"}, sandboxToken: {audience: boxe-ingress}}}}]}`,
 			reject: "exactly one of the fields in [replaceHeaders resignAwsSigV4 sandboxToken] must be set"},
 	}
-	// D90: the credential URI grammar, as internal/credentialuri.Parse
+	// The credential URI grammar, as internal/credentialuri.Parse
 	// (Substrate's rejection list, and boxe's own). Every effect that takes
 	// a URI has the same pattern.
 	for _, uri := range []string{
@@ -281,7 +281,7 @@ rules:
 			err := c.Create(ctx, obj, client.FieldValidation("Strict"))
 			if field, ok := strings.CutPrefix(tc.reject, kept); ok {
 				if err != nil {
-					t.Fatalf("rejected: %v; want the unknown field %s accepted and kept (D82)", err, field)
+					t.Fatalf("rejected: %v; want the unknown field %s accepted and kept", err, field)
 				}
 				got := &unstructured.Unstructured{}
 				got.SetGroupVersionKind(obj.GroupVersionKind())
@@ -304,7 +304,7 @@ rules:
 		})
 	}
 
-	// The schema sentinel (D80) is stored as written: the LIST gate finds
+	// The schema sentinel is stored as written: the LIST gate finds
 	// it intact when read back.
 	t.Run("schema sentinel", func(t *testing.T) {
 		ns := &unstructured.Unstructured{}
@@ -351,7 +351,7 @@ rules:
 
 // TestCredentialURIPattern holds the CRD's credentialUri pattern, at every
 // place it appears, to internal/credentialuri.Pattern, which Parse and its
-// tests share (D90).
+// tests share.
 func TestCredentialURIPattern(t *testing.T) {
 	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_egresspolicies.yaml")
 	if err != nil {

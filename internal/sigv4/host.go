@@ -41,7 +41,7 @@ var regionPattern = regexp.MustCompile(`^[a-z]{2}(-gov)?-[a-z]+-[0-9]+$`)
 // more labels (an S3 bucket name).
 //
 // The legacy global S3 endpoint (s3.amazonaws.com and bucket.s3.amazonaws.com)
-// accepts only a us-east-1 scope (decision D10), although AWS also accepts the
+// accepts only a us-east-1 scope, although AWS also accepts the
 // bucket's own region there: this keeps "the hostname fixes the region" true
 // for every recognised host. A bucket elsewhere is reached at its regional
 // endpoint, which the SDKs retry against after AWS's redirect.

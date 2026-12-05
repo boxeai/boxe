@@ -1,5 +1,5 @@
 // Package policystatus computes the Accepted condition of every
-// EgressPolicy, for boxe-controller (P2.5). The verdicts are the engine's
+// EgressPolicy, for boxe-controller. The verdicts are the engine's
 // own: a policy is rejected exactly when internal/policy rejects it in the
 // compile of some Sandbox it selects (a conflict) or in a compile of its own
 // (Invalid), so the condition says what the gateway does with it.
@@ -30,9 +30,9 @@ type Input struct {
 	// decides no policy).
 	SchemaErr error
 	// SentinelErr is the LIST gate's verdict on the schema sentinel
-	// (non-nil: the gateway decides no policy, D80).
+	// (non-nil: the gateway decides no policy).
 	//
-	// While either is set the controller writes no status (D81): every
+	// While either is set the controller writes no status: every
 	// write stores the policy as the API server decodes it, which under an
 	// older schema is pruned.
 	SentinelErr error
@@ -41,14 +41,14 @@ type Input struct {
 	Policies []*v1alpha1.EgressPolicy
 	// Specs is each policy's spec exactly as served in the trusted LIST
 	// (the unstructured object, unknown fields included). Every status
-	// write is guarded by a JSON-patch test of /spec against it (D81); a
+	// write is guarded by a JSON-patch test of /spec against it; a
 	// policy without one is not written.
 	Specs map[policy.PolicyRef]json.RawMessage
 	// Invalid holds problems found before compiling, such as fields this
 	// build does not know.
 	Invalid    map[policy.PolicyRef][]string
 	Selections []Selection
-	// Install is the install the policies are compiled for (P4.6); the
+	// Install is the install the policies are compiled for; the
 	// zero value is policy.DefaultInstall.
 	Install policy.Install
 }
@@ -85,7 +85,7 @@ func Compute(in Input) map[policy.PolicyRef]Status {
 	// and how many Sandboxes reject it.
 	conflicts := map[policy.PolicyRef][]string{}
 	conflictSandboxes := map[policy.PolicyRef]int{}
-	// Audit rules an enforcing rule decides instead (D41, amended), the
+	// Audit rules an enforcing rule decides instead, the
 	// same way.
 	shadows := map[policy.PolicyRef][]string{}
 	shadowSandboxes := map[policy.PolicyRef]int{}

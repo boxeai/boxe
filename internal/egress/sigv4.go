@@ -27,7 +27,7 @@ import (
 const DefaultSigV4BodyLimit = 1 << 20
 
 // Gateway-side SigV4 failures in credential.failure: the sigv4 package's
-// refusals (all 400, D9), and a body the gateway will not buffer (413).
+// refusals (all 400), and a body the gateway will not buffer (413).
 const (
 	failureBodyTooLarge    = "BODY_TOO_LARGE"
 	failureSandboxIdentity = "SANDBOX_IDENTITY_MISSING"
@@ -92,7 +92,7 @@ func sigv4Request(hdrs map[string]string, list []sigv4.Header) sigv4.Request {
 	r := sigv4.Request{Method: hdrs[":method"], Authority: hdrs[":authority"], Path: hdrs[":path"]}
 	for _, h := range list {
 		// The gateway removes x-request-id and any Guest-sent
-		// boxe-sandbox-token (P4.6) before the upstream, so the signature
+		// boxe-sandbox-token before the upstream, so the signature
 		// cannot cover them: a Guest that signed one is refused.
 		if strings.HasPrefix(h.Name, ":") || strings.EqualFold(h.Name, "x-request-id") || strings.EqualFold(h.Name, policy.SandboxTokenHeader) {
 			continue
@@ -102,11 +102,11 @@ func sigv4Request(hdrs map[string]string, list []sigv4.Header) sigv4.Request {
 	return r
 }
 
-// awsSigV4 applies an awsSigV4 credential to an allowed request (P3.4,
-// architecture section 6). It returns the signing mutation for a request
+// awsSigV4 applies an awsSigV4 credential to an allowed request
+// (architecture section 6). It returns the signing mutation for a request
 // that streams; or a pendingSign for one whose body must be buffered first;
 // or a non-zero status and reason to refuse with. The order is: parse and
-// check the Guest's signature (400 on any refusal, D9, D10), refuse a body
+// check the Guest's signature (400 on any refusal), refuse a body
 // over the cap (413), obtain credentials (cache, then the aws provider),
 // then sign. No provider call is made for a request refused before.
 func (s *Server) awsSigV4(ctx context.Context, c *policy.Credential, ev *Event, req sigv4.Request, eos bool, st headerStats) (*sigv4.Mutation, *pendingSign, int, Reason) {

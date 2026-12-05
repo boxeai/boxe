@@ -41,7 +41,7 @@ func TestDeriveD2(t *testing.T) {
 		{"email unverified", email, base(map[string]any{"email": "alice@example.com", "email_verified": false}), "", false},
 		{"email_verified a string", email, base(map[string]any{"email": "alice@example.com", "email_verified": "true"}), "", false},
 		{"email_verified absent", email, base(map[string]any{"email": "alice@example.com"}), "", false},
-		{"email_verified absent, issuer declared verified (D6)", Mapping{UsernameClaim: "email", UsernamePrefix: "oidc:", EmailsVerified: true},
+		{"email_verified absent, issuer declared verified", Mapping{UsernameClaim: "email", UsernamePrefix: "oidc:", EmailsVerified: true},
 			base(map[string]any{"email": "alice@example.com"}), "oidc:alice@example.com", true},
 		{"declared verified, but the token says false", Mapping{UsernameClaim: "email", UsernamePrefix: "oidc:", EmailsVerified: true},
 			base(map[string]any{"email": "alice@example.com", "email_verified": false}), "", false},
@@ -65,7 +65,7 @@ func TestDeriveD2(t *testing.T) {
 			}
 		})
 	}
-	// The email claim is passed through unchanged (D6), verified or not.
+	// The email claim is passed through unchanged, verified or not.
 	p := email.Derive(base(map[string]any{"email": "Alice@Example.com ", "email_verified": false}))
 	if p.Email != "Alice@Example.com " || p.EmailVerified {
 		t.Fatalf("email %q verified %v", p.Email, p.EmailVerified)

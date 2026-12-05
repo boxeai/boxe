@@ -1,7 +1,7 @@
 //go:build e2e
 
-// P5.7 end-to-end: the CRD skew guard in boxe-ingress, on kind, modelled on
-// TestRoutes/crd-skew (D25, D80) for the Ingress Gateway.
+// End-to-end: the CRD skew guard in boxe-ingress, on kind, modelled on
+// TestRoutes/crd-skew for the Ingress Gateway.
 //
 // One Direct Sandbox (isk-web, a Kata Guest running
 // test/e2e/ingress/echo.py on 8080, profile e2e-ingskew) and two Service
@@ -224,7 +224,7 @@ func TestIngressCRDSkew(t *testing.T) {
 		return nil
 	}
 	// The sentinel as served, in short: both selectors' matchLabels, and two
-	// of its schema canaries (D82).
+	// of its schema canaries.
 	const sentinelIntact = "never,never,D82,D82"
 	sentinelServed := func() string {
 		out, err := e.kubectl("-n", agentNS, "get", "ingresspolicy", "boxe-schema-sentinel", "-o",
@@ -424,8 +424,8 @@ func TestIngressCRDSkew(t *testing.T) {
 	}
 
 	// The CRD without spec.sandboxSelector.matchLabels: once with its
-	// preserve markers (D82: it prunes nothing), once without them, as
-	// before D82.
+	// preserve markers (it prunes nothing), once without them, as
+	// an older CRD has.
 	raw, err := os.ReadFile(crdFile)
 	if err != nil {
 		t.Fatal(err)

@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P3.G, the phase 3 gate: the lines of P3.G that
+// The phase 3 gate: the lines of it that
 // no other suite proves exactly as written, on kind, against Floci (the
 // phase 3 simulator, test/e2e/awsprovider/sim.yaml) serving the real AWS
 // hostnames with signature checks, S3 auth and IAM enforcement on. The
@@ -16,7 +16,7 @@
 // This suite adds, in namespace boxe-e2e-gate3 (testdata in test/e2e/gate3)
 // with its own simulator in boxe-e2e-gate3-sim:
 //
-//  1. D33: MintSandboxToken succeeds for a claimed Sandbox, and the issuer's
+//  1. MintSandboxToken succeeds for a claimed Sandbox, and the issuer's
 //     discovery document and JWKS each answer 200 when fetched directly
 //     (not through readiness), the JWKS naming the token's kid.
 //  2. The simulator verifies the Sandbox Token against the boxe issuer's
@@ -351,7 +351,7 @@ us-east-1.amazonaws.com:53 {
 
 	t.Run("simulator-verifies-the-sandbox-token-against-the-boxe-JWKS", func(t *testing.T) {
 		if aliceMint.Exchanges == nil {
-			t.Fatal("no exchanges (the D33 subtest failed)")
+			t.Fatal("no exchanges (the mint subtest failed)")
 		}
 		ok := aliceMint.Exchanges["minted"]
 		if ok.HTTPStatus != 200 || !ok.HasCredentials || ok.AssumedRoleARN != "arn:aws:sts::000000000000:assumed-role/"+g3Role+"/"+g3Alice ||

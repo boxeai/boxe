@@ -17,14 +17,14 @@
 //	        the allow events with the node's delivery_id; serves metrics.
 //	certs   delta SDS for Envoy's on-demand serving certificate: one leaf per
 //	        ingress hostname, from the serving CA mounted as a file, within
-//	        the D60 bounds (a cap on live leaves, a rate on new names);
+//	        bounds (a cap on live leaves, a rate on new names);
 //	        refuses to run with a CA not name-constrained to the ingress
 //	        domain; serves metrics.
 //
 // Both servers speak gRPC with mTLS over the pod's component certificate and
 // accept only the Envoy in the same pod (spiffe://<td>/ns/<ns>/sa/boxe-ingress).
 //
-// DEVIATION(P4.4): the architecture names "boxe-extproc in ingress mode".
+// DEVIATION: the architecture names "boxe-extproc in ingress mode".
 // The ingress decision code is its own package (internal/ingress) and
 // binary, because boxe-extproc and internal/egress were being changed by
 // phase 2 at the same time; they share internal/decisionlog,
@@ -334,7 +334,7 @@ func runCerts(ctx context.Context, args []string, log *slog.Logger) error {
 	fs.IntVar(&lim.MaxLeaves, "max-leaves", defaultLimits.MaxLeaves, "names that may hold a live leaf at once; past it new names are refused (0: no cap)")
 	fs.Float64Var(&lim.NewNameRate, "new-name-rate", defaultLimits.NewNameRate, "new names minted per second, sustained (0: no limit)")
 	fs.IntVar(&lim.NewNameBurst, "new-name-burst", defaultLimits.NewNameBurst, "new names that may be minted at once")
-	fs.BoolVar(&lim.AllowUnconstrainedCA, "allow-unconstrained-ca", false, "mint from a serving CA that is not name-constrained to the ingress domain (D60; rotate it instead)")
+	fs.BoolVar(&lim.AllowUnconstrainedCA, "allow-unconstrained-ca", false, "mint from a serving CA that is not name-constrained to the ingress domain (rotate it instead)")
 	fs.StringVar(&lim.LoginHost, "login-host", "", "also certify this hostname: the People login host, when People are configured (empty: none)")
 	_ = fs.Parse(args)
 	if lim.LoginHost != "" && !inDomain(lim.LoginHost, *domain) {
@@ -399,17 +399,17 @@ func runCerts(ctx context.Context, args []string, log *slog.Logger) error {
 	return gs.Serve(lis)
 }
 
-// mintLimits are the serving minter's bounds (D60).
+// mintLimits are the serving minter's bounds.
 type mintLimits struct {
 	MaxLeaves            int
 	NewNameRate          float64
 	NewNameBurst         int
 	AllowUnconstrainedCA bool
-	// LoginHost is certified besides the scheme's hostnames (P4.5).
+	// LoginHost is certified besides the scheme's hostnames.
 	LoginHost string
 }
 
-// DECISION(P4.4b): the defaults admit at most 64 + 1/s x 15 min = 964 new
+// DECISION: the defaults admit at most 64 + 1/s x 15 min = 964 new
 // names per leaf lifetime per replica, under the 1024 cap, so with the
 // defaults a flood is held by the rate and the cap is the backstop for a
 // raised rate. Each live leaf holds an SDS stream here: the unbounded
@@ -434,7 +434,7 @@ func checkConstrained(p *localca.Pool, domain string) error {
 
 // newServingMinter is the certs container's minter.
 //
-// DECISION(P4.4): one leaf per hostname, minted on demand, instead of a
+// DECISION: one leaf per hostname, minted on demand, instead of a
 // wildcard: a certificate wildcard covers one label and the scheme puts
 // two or three below the domain, so no single wildcard covers it, and
 // per-namespace wildcards would need issuing per namespace anyway. With a

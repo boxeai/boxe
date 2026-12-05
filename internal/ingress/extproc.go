@@ -44,7 +44,7 @@ const (
 const deniedDetails = "boxe_denied"
 
 // HeaderAuthorization and HeaderCookie are the request headers a Person's
-// credential travels in (P4.5).
+// credential travels in.
 const (
 	HeaderAuthorization = "authorization"
 	HeaderCookie        = "cookie"
@@ -71,7 +71,7 @@ type Server struct {
 	// for a refetch.
 	Keys       func() map[string]*rsa.PublicKey
 	UnknownKey func()
-	// People authenticates People and runs the browser login (P4.5). nil
+	// People authenticates People and runs the browser login. nil
 	// when no issuer is configured: a request with no certificate and no
 	// Sandbox Token is then refused as unauthenticated, and Authorization
 	// and Cookie are never the gateway's.
@@ -149,7 +149,7 @@ var statusOf = map[Reason]int{
 }
 
 // WireNotAllowed is the one reason a Caller is told for every refusal
-// between its authentication and its admission (D66): whether the hostname
+// between its authentication and its admission: whether the hostname
 // names a live Sandbox, whether that Sandbox has an identity, and whether a
 // policy exists or admits the Caller are not distinguishable on the wire.
 // The decision event, log line and metrics keep the precise Reason.
@@ -164,7 +164,7 @@ var notAllowed = map[Reason]bool{
 
 // WireReason is the reason a refusal carries in boxe-deny-reason and its
 // body: r itself, except WireNotAllowed for the pre-admission target and
-// policy refusals (D66).
+// policy refusals.
 func WireReason(r Reason) string {
 	if notAllowed[r] {
 		return WireNotAllowed
@@ -193,7 +193,7 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 	host := strings.ToLower(hostOf(authority))
 	ev.Destination = &EventDestination{Host: guestName(host), SNI: guestName(sni)}
 	// creatorView: the Caller is a Person whose derived username equals
-	// the resolved target's creator stamp (D66): only it is told the
+	// the resolved target's creator stamp: only it is told the
 	// precise pre-admission reason.
 	creatorView := false
 	deny := func(r Reason, detail string) *extprocv3.ProcessingResponse {
@@ -215,7 +215,7 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 	}
 	// answer is a response the gateway gives itself on the login path.
 	//
-	// DECISION(P4.5): its event has decision deny (nothing was forwarded)
+	// DECISION: its event has decision deny (nothing was forwarded)
 	// with its own reason (login_required, login_callback,
 	// session_started), so allow keeps meaning "delivered to a Guest".
 	answer := func(r Reason, rep personauth.Reply, detail string) *extprocv3.ProcessingResponse {
@@ -235,7 +235,7 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 		return deny(ReasonHostSNIMismatch, "")
 	}
 
-	// 1b. The gateway's own login endpoints (P4.5): the callback on the
+	// 1b. The gateway's own login endpoints: the callback on the
 	// login host, and the landing path on any ingress hostname. Both are
 	// answered by the gateway before anything about a target is looked up.
 	if s.People != nil {
@@ -294,21 +294,21 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 		return deny(ReasonHostUnknown, "")
 	}
 	ev.Destination.Port = int(h.Port)
-	// Both caches before the target is looked up (D66): a 503 never depends
+	// Both caches before the target is looked up: a 503 never depends
 	// on whether the target exists.
 	if err := s.Cluster.Ready(); err != nil {
 		return deny(ReasonIdentityStateUnknown, err.Error())
 	}
 	// An IngressPolicy cache that cannot be read is policy_unknown here. One
 	// that can be read but is not shown to be decoded under the CRD's
-	// current schema (P5.7) refuses at step 8 instead, as
-	// ingress_policy_untrusted, so that the Caller gets D66's one answer.
+	// current schema refuses at step 8 instead, as
+	// ingress_policy_untrusted, so that the Caller gets the one answer.
 	policyErr := s.Policies.PoliciesReady()
 	if policyErr != nil && !errors.Is(policyErr, policyschema.ErrUntrusted) {
 		return deny(ReasonPolicyUnknown, policyErr.Error())
 	}
-	// From here to admission every refusal is WireNotAllowed to the Caller
-	// (D66), and each path only reads the in-memory caches: none does I/O
+	// From here to admission every refusal is WireNotAllowed to the Caller,
+	// and each path only reads the in-memory caches: none does I/O
 	// another does not.
 	t, r := ResolveTarget(s.Cluster, h, s.TrustDomain)
 	if r != "" {
@@ -321,8 +321,8 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 
 	// 4. The Ingress Rules, only from a trusted IngressPolicy cache.
 	//
-	// DECISION(P5.7): an untrusted cache refuses every decision with the
-	// one answer before admission (403 not_allowed, D66), event reason
+	// DECISION: an untrusted cache refuses every decision with the
+	// one answer before admission (403 not_allowed), event reason
 	// ingress_policy_untrusted; the creator of the target, like for the
 	// other step-8 reasons, is told the precise reason. A cache that
 	// stops being readable between step 6 and here is refused the same way,
@@ -353,11 +353,11 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 	}
 	ev.setRule(d.Rule)
 
-	// DECISION(P4.4): the known-port check runs after the engine, not
+	// DECISION: the known-port check runs after the engine, not
 	// before it, so a port's existence is told only to Callers the rules
 	// admit to that port; both orders deny the same requests.
 	//
-	// 5. The known-port rule (D26), after the Caller is authenticated and
+	// 5. The known-port rule, after the Caller is authenticated and
 	// allowed, so it reveals nothing to anyone the rules do not admit: an
 	// undeclared port is refused even when a rule names it.
 	if !sandboxport.Exposes(t.Pod, h.Port) {
@@ -390,7 +390,7 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 	// A Person's own credential never reaches the Guest, where it could be
 	// replayed (to another Sandbox, or to the API server for a bearer
 	// token): the bearer token it authenticated with, and the gateway's
-	// cookies. Every other Authorization and Cookie passes unchanged (D61).
+	// cookies. Every other Authorization and Cookie passes unchanged.
 	if caller.stripAuthorization {
 		remove = append(remove, HeaderAuthorization)
 	}
@@ -432,15 +432,15 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 	}
 }
 
-// DECISION(P4.4): a request with two credentials (a client certificate and
+// DECISION: a request with two credentials (a client certificate and
 // a Sandbox Token) is refused, not resolved by precedence. Options: refuse
-// (chosen; fails closed); prefer the token (P4.6 may want the Egress Gateway
+// (chosen; fails closed); prefer the token (the Egress Gateway may want
 // to present its own certificate as well, which would then need this
 // revisited).
 //
-// authenticate builds the Caller from exactly one credential (D61). The
+// authenticate builds the Caller from exactly one credential. The
 // gateway's credentials are a client certificate (Service), a Sandbox
-// Token (Sandbox), its own session cookie (Person, P4.5), and a bearer
+// Token (Sandbox), its own session cookie (Person), and a bearer
 // token (Person), the last only when none of the others is present: with
 // one of them, Authorization belongs to the Caller's application and passes
 // unchanged, as does every Cookie but the gateway's. Two of the first
@@ -563,7 +563,7 @@ func (s *Server) authenticate(attrs map[string]string, hdrs map[string][]string,
 				return c, "", "", nil
 			}
 		}
-		// DECISION(P4.5): only a browser navigation (GET or HEAD accepting
+		// DECISION: only a browser navigation (GET or HEAD accepting
 		// text/html) is redirected to login; anything else without a
 		// credential is 401, so a CLI or a script is never handed an HTML
 		// login and a POST is never replayed after one.

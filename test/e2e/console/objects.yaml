@@ -7,7 +7,7 @@ apiVersion: v1
 kind: Namespace
 metadata: {name: boxe-e2e-console}
 ---
-# The class the console's Sandbox is made from (P8.4). Cluster-scoped, so
+# The class the console's Sandbox is made from. Cluster-scoped, so
 # deleting the namespace does not delete it: the test deletes it.
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: SandboxClass
@@ -18,7 +18,7 @@ spec:
   resources: {default: {cpu: 500m, memory: 256Mi}}
   labels: {boxe.dev/profile: con-e2e}
 ---
-# The use grant on the class in this namespace (D113). The test binds it
+# The use grant on the class in this namespace. The test binds it
 # to the user the console runs as.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

@@ -132,8 +132,8 @@ type WatchConfig struct {
 	OnChange func()
 }
 
-// Watch is the CRD skew guard over one policy kind (D25, D80, and P5.7 for
-// IngressPolicy): the one place its trust logic lives, for boxe-egress,
+// Watch is the CRD skew guard over one policy kind, EgressPolicy or
+// IngressPolicy: the one place its trust logic lives, for boxe-egress,
 // boxe-controller and boxe-ingress.
 //
 //   - The kind's CRD is watched by name.

@@ -26,8 +26,8 @@ import (
 	"github.com/samueltorres/boxe/internal/policyschema"
 )
 
-// The CRD skew guard in boxe-ingress (P5.7; D25 and D80 as boxe-egress
-// applies them, internal/egress/watch_sentinel_test.go), against a fake API
+// The CRD skew guard in boxe-ingress (as boxe-egress
+// applies it, internal/egress/watch_sentinel_test.go), against a fake API
 // server: the IngressPolicy ListerWatcher serves what each test says, and
 // the CRD is served by a ListerWatcher the test can change.
 
@@ -484,7 +484,7 @@ func TestIngressPolicyCRDChange(t *testing.T) {
 // gateway's decision path, with the real Watcher: while the IngressPolicy
 // LIST is served pruned (narrow's selector would then select alice-1 and
 // admit the runner), every request is refused with the one answer before
-// admission (403 not_allowed, D66), its event ingress_policy_untrusted, the
+// admission (403 not_allowed), its event ingress_policy_untrusted, the
 // same bytes as a missing target's; never admitted. Once a LIST is intact
 // the runner is refused no_ingress_policy, as the policy says.
 func TestGatewayRefusesFromUntrustedPolicies(t *testing.T) {
@@ -517,7 +517,7 @@ func (splitPolicies) Policies(string) ([]*v1alpha1.IngressPolicy, error) {
 }
 
 // TestPolicyUntrustedWire: an untrusted cache is never a 503 that depends
-// on the target (D66); a cache that cannot be read at all is still
+// on the target; a cache that cannot be read at all is still
 // policy_unknown before the target is looked up; a cache that fails between
 // the two checks is refused as untrusted, not admitted and not a 503; and
 // the target's creator is told the precise reason, as for the other

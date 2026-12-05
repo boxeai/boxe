@@ -177,7 +177,7 @@ func roleReq(spiffe, name, uid, arn string) *credproviderv1.FetchAWSCredentialsR
 }
 
 // staticReq is a FetchAWSCredentials for static keys, k8s.boxe.dev/<ns>/<name>,
-// which the k8s provider serves (D93).
+// which the k8s provider serves.
 func staticReq(spiffe, ns, name string) *credproviderv1.FetchAWSCredentialsRequest {
 	return &credproviderv1.FetchAWSCredentialsRequest{
 		SandboxSpiffeId: spiffe, SandboxName: "build-7", SandboxUid: directUID, Uri: credentialuri.K8s(ns, name),
@@ -223,7 +223,7 @@ func TestAWSRoleServed(t *testing.T) {
 		t.Fatalf("STS call %q: want the role, the Sandbox name as session name, the minted token", got)
 	}
 	// A Claimed Sandbox: the session name is the claim's name (the identity
-	// name), not the warm pool's generated Sandbox name (decision D36).
+	// name), not the warm pool's generated Sandbox name.
 	if _, err := f.srv.FetchAWSCredentials(f.gw, roleReq(alice, "coding-x1", "uid-coding-x1", roleARN)); err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +421,7 @@ func TestAWSChecks(t *testing.T) {
 }
 
 // The k8s provider refuses an aws.boxe.dev URI on FetchAWSCredentials,
-// caller first, reading nothing (each provider serves its own URIs, D93).
+// caller first, reading nothing (each provider serves its own URIs).
 func TestK8sRefusesAWSRole(t *testing.T) {
 	srv, c := newStatic(t, &syncBuffer{})
 	_, err := srv.FetchAWSCredentials(peerCtx(team, "intruder"), roleReq(directID, "build-7", directUID, roleARN))
@@ -436,8 +436,7 @@ func TestK8sRefusesAWSRole(t *testing.T) {
 	}
 }
 
-// TestAWSStatic: static AWS keys (P3.3's rules, served by the k8s provider
-// since P5.9, D93).
+// TestAWSStatic: static AWS keys, served by the k8s provider.
 func TestAWSStatic(t *testing.T) {
 	gw := peerCtx(installN, GatewayServiceAccount)
 	srv, client := newStatic(t, &syncBuffer{},
@@ -643,8 +642,8 @@ func TestAWSRedaction(t *testing.T) {
 
 // TestAWSDecisionsD36D37 pins two rulings: the STS session name is the
 // identity name, so a Claimed Sandbox with a short generated name but an
-// over-long claim name is refused (D36); a static access key ID may contain
-// '_' and '-', as S3-compatible stores issue them (D37).
+// over-long claim name is refused; a static access key ID may contain
+// '_' and '-', as S3-compatible stores issue them.
 func TestAWSDecisionsD36D37(t *testing.T) {
 	long := strings.Repeat("c", 70)
 	f := newAWSFixture(t)

@@ -6,12 +6,12 @@ import "github.com/prometheus/client_golang/prometheus"
 // decisionlog's).
 type Metrics struct {
 	// PolicyResets counts tunnels the Tunnel reset because their Sandbox's
-	// Egress Policy narrowed (D97), by phase: "narrowed" at t0, "window"
+	// Egress Policy narrowed, by phase: "narrowed" at t0, "window"
 	// at t0 + the narrowing window.
 	PolicyResets *prometheus.CounterVec
 	// Narrowings counts the narrowings detected.
 	Narrowings prometheus.Counter
-	// APIStale is 1 while boxe-node's view of the API is stale (D98).
+	// APIStale is 1 while boxe-node's view of the API is stale.
 	APIStale prometheus.Gauge
 }
 
@@ -29,7 +29,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		}),
 		APIStale: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "boxe_node_api_stale",
-			Help: "1 while boxe-node cannot prove its view of the API fresh (D98: a watch not established, or no successful heartbeat, for 30 s); its DNS relay then answers SERVFAIL and ingress delivery refuses.",
+			Help: "1 while boxe-node cannot prove its view of the API fresh (a watch not established, or no successful heartbeat, for 30 s); its DNS relay then answers SERVFAIL and ingress delivery refuses.",
 		}),
 	}
 	// Stale until proven fresh.

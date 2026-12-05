@@ -1,8 +1,8 @@
-# The kind test cluster's API server audit policy (P8.1), installed by
+# The kind test cluster's API server audit policy, installed by
 # hack/audit-up.sh. It records, at Metadata level (who, what, when; never a
 # request or response body), every write to boxe Sandboxes and to
 # agent-sandbox SandboxClaims, so an e2e test can show who created a
-# Sandbox and who created its claim (D105). Nothing else is logged.
+# Sandbox and who created its claim. Nothing else is logged.
 apiVersion: audit.k8s.io/v1
 kind: Policy
 omitStages: [RequestReceived]

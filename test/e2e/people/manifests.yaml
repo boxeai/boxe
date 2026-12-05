@@ -3,7 +3,7 @@
 # pp-oidc-client (the test provider's CA and client secret) are created by
 # the test.
 #
-#   pp-a         template and empty warm pool (claims are cold-created, D4)
+#   pp-a         template and empty warm pool (claims are cold-created)
 #                on boxe-worker, profile e2e-people-a, echo.py on 8080.
 #                Claim pp-a is created by OIDC user alice through the API
 #                server (her token), so its stamp is her API server username.

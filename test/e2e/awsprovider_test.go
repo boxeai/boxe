@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P3.3 end-to-end: the aws Credential Provider against the Floci simulator
+// End-to-end: the aws Credential Provider against the Floci simulator
 // on the kind cluster.
 //
 // It needs boxe-podcert and boxe-identity deployed (with the issuer). It
@@ -27,7 +27,7 @@
 //     sent to the provider of the other kind is refused (INVALID_ARGUMENT);
 //     every refusal is a plain gRPC status with no details;
 //   - a Team pod without the client label cannot reach the provider (its
-//     NetworkPolicy, D55); a labelled boxe-system pod with another component
+//     NetworkPolicy); a labelled boxe-system pod with another component
 //     identity is refused as not the Egress Gateway (the RPC check,
 //     UNAUTHENTICATED);
 //   - awp-a deleted and re-created (same name and SPIFFE ID, new UID) gets

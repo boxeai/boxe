@@ -73,14 +73,14 @@ static_resources:
           # Caller-supplied x-forwarded-client-cert is removed, never
           # forwarded or appended to.
           forward_client_cert_details: SANITIZE
-          # D27: the one idle limit on delivered streams, with the
+          # The one idle limit on delivered streams, with the
           # delivery leg's tcp_proxy idle_timeout below. Per install;
           # Envoy's 5-minute default would cut quiet streams (SSE).
           stream_idle_timeout: 3600s
           request_headers_timeout: 10s
-          # P4.6: WebSocket upgrades (HTTP/1.1) pass, decided on the
+          # WebSocket upgrades (HTTP/1.1) pass, decided on the
           # handshake like any request; the upgraded stream is one
-          # delivery CONNECT (D63) under the same idle limit (D27).
+          # delivery CONNECT under the same idle limit.
           upgrade_configs: [{upgrade_type: websocket}]
           common_http_protocol_options: {idle_timeout: 300s}
           http2_protocol_options:
@@ -97,8 +97,8 @@ static_resources:
           # A delivery that failed after the allow (the node refused it,
           # or it could not be reached; the node's own event says why)
           # becomes 502 delivery_failed.
-          # DECISION(P4.5): D64 allows one distinct reason for "nothing
-          # listening yet" (admitted Callers, declared ports); not
+          # DECISION: one distinct reason for "nothing listening yet"
+          # (admitted Callers, declared ports) is allowed but not
           # added: every delivery failure stays delivery_failed for
           # every Caller, the conservative reading, until a Caller
           # needs to tell a starting Guest from a broken one.
@@ -283,7 +283,7 @@ static_resources:
           cluster: node_delivery
           # The gateway never retries a delivery.
           max_connect_attempts: 1
-          # D27: with the Caller-facing stream_idle_timeout above, the
+          # With the Caller-facing stream_idle_timeout above, the
           # one idle limit on a delivered stream. Per install.
           idle_timeout: 3600s
           tunneling_config:
@@ -345,7 +345,7 @@ static_resources:
   # The only way into delivery_listener. HTTP/1.1 to the Guest, one
   # request per internal connection: the connection is the CONNECT
   # stream, so a stream never carries a second request (or Caller).
-  # DECISION(P4.4): one CONNECT per forwarded request, not per Caller
+  # DECISION: one CONNECT per forwarded request, not per Caller
   # connection: each delivery then has exactly one gateway decision to
   # join, and no Guest connection is ever shared by two requests whose
   # Callers differ. Cost: a TCP connection to the Guest per request.

@@ -1,6 +1,6 @@
 //go:build e2e
 
-// End-to-end check for component identity (P1.4) on the kind cluster.
+// End-to-end check for component identity on the kind cluster.
 //
 // It needs boxe-podcert deployed (make images; kubectl apply -f
 // deploy/charts/boxe/templates/boxe-podcert.yaml). It builds the test peer image, runs three
@@ -174,7 +174,7 @@ hack/image-push.sh boxe/e2e-peer:dev`, bin))
 		})
 	})
 
-	// A Sandbox's pod never gets a component certificate. Since P5.10 it
+	// A Sandbox's pod never gets a component certificate. It
 	// does not get as far as asking: admission (boxe-sandbox-pod) refuses a
 	// Sandbox pod with a podCertificate volume, so the pod is never
 	// created. boxe-podcert's own refusal (reason SandboxPod) is the layer

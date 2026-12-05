@@ -271,7 +271,7 @@ func TestCreatesTheClaimWithTheCopiedStamp(t *testing.T) {
 
 // A Sandbox whose class is missing or not valid, or that asks for more
 // than its class allows, gets no backend object and no claim, and the
-// reason (D122).
+// reason.
 func TestClassRefusals(t *testing.T) {
 	notInstalled := classSpec()
 	notInstalled["runtimeClassName"] = "runc"
@@ -282,7 +282,7 @@ func TestClassRefusals(t *testing.T) {
 		reason string
 	}{
 		{"no class", map[string]any{"className": "coding"}, nil, v1alpha1.ReasonClassNotFound},
-		{"a Sandbox from before P8.4", map[string]any{"template": "coding"}, class(classSpec()), v1alpha1.ReasonClassNotFound},
+		{"a Sandbox from an older boxe", map[string]any{"template": "coding"}, class(classSpec()), v1alpha1.ReasonClassNotFound},
 		{"runtime class not installed", map[string]any{"className": "coding"}, class(notInstalled), v1alpha1.ReasonClassNotAccepted},
 		{"image outside allowed", map[string]any{"className": "coding", "image": "docker.io/library/python:3"}, class(classSpec()), v1alpha1.ReasonImageNotAllowed},
 		{"memory above max", map[string]any{"className": "coding", "resources": map[string]any{"memory": "2Gi"}}, class(classSpec()), v1alpha1.ReasonResourcesNotAllowed},
@@ -341,7 +341,7 @@ func TestNeverAdoptsBackend(t *testing.T) {
 	}
 }
 
-// D116: the class is read when the backend is rendered; a later change to
+// The class is read when the backend is rendered; a later change to
 // it, or its deletion, leaves a rendered Sandbox alone. A template that
 // must be rendered again is checked against the class as it then is.
 func TestClassReadOnce(t *testing.T) {
@@ -540,7 +540,7 @@ func TestReady(t *testing.T) {
 }
 
 // A class's Accepted condition says whether the renderer would make
-// Sandboxes of it, under the install's settings (D122).
+// Sandboxes of it, under the install's settings.
 func TestClassAccepted(t *testing.T) {
 	bad := classSpec()
 	bad["runtimeClassName"] = "runc"

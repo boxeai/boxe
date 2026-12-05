@@ -9,7 +9,7 @@ import (
 )
 
 // TestListenerTimeouts holds mitm_listener.yaml's inner ext_proc timeouts to
-// InnerExtprocTimeout, and the credential deadline below them (D53).
+// InnerExtprocTimeout, and the credential deadline below them.
 func TestListenerTimeouts(t *testing.T) {
 	l, err := BuildListener(nil)
 	if err != nil {

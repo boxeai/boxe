@@ -1,6 +1,6 @@
 //go:build e2e
 
-// P2.2 end-to-end: routes in the Egress Policy, decided by boxe-egress for
+// End-to-end: routes in the Egress Policy, decided by boxe-egress for
 // requests sent from inside a Kata Guest through boxe-node's Tunnel
 // (testdata/routes.yaml, testdata/routes_probe.py). Two policies select the
 // Sandbox; an origin on the control plane answers and logs every request
@@ -19,8 +19,8 @@
 //   - none of the denied requests reached the origin;
 //   - over HTTP/2 (h2 on the inspecting listener, h2c on the cleartext
 //     one), a non-ASCII :path on a host with routes is refused and never
-//     reaches the origin (D24);
-//   - the CRD skew guard (D25, D80): with the EgressPolicy CRD at an older
+//     reaches the origin;
+//   - the CRD skew guard: with the EgressPolicy CRD at an older
 //     schema revision, with none, or stripped of routes (five times), egress
 //     is denied; with the current CRD re-applied it is allowed and routes
 //     are enforced again. With the schema sentinel stored pruned, egress
@@ -397,7 +397,7 @@ func TestRoutesCRDSkew(t *testing.T) {
 	rtCRDSkew(t)
 }
 
-// rtCRDSkew is the CRD skew guard from the Guest (D25, D80). While the
+// rtCRDSkew is the CRD skew guard from the Guest. While the
 // cluster's EgressPolicy CRD has an older schema revision, none, or is
 // stripped of routes (an older CRD, which prunes them), egress to a routes
 // host is denied; once the current CRD is applied again, it is allowed and
@@ -423,7 +423,7 @@ func rtCRDSkew(t *testing.T) {
 	}
 
 	// The sentinel as served: what the LIST gate looks at, in short, two of
-	// its schema canaries (D82) included.
+	// its schema canaries included.
 	const sentinelIntact = "/boxe-schema-sentinel,/boxe-schema-sentinel,x-boxe-schema-sentinel,x-boxe-schema-sentinel,D82,D82"
 	sentinelServed := func() string {
 		out, err := dlTry("-n", "boxe-system", "get", "egresspolicy", "boxe-schema-sentinel", "-o",
@@ -554,8 +554,8 @@ func rtCRDSkew(t *testing.T) {
 		t.Logf("ok: %s: denied for %s", what, time.Since(start).Round(time.Second))
 	}
 
-	// The CRD as it was before P2.2: no routes, revision 1, and no preserve
-	// markers (they came with revision 7, D82), so it prunes.
+	// The CRD as it was before routes: revision 1, and no preserve
+	// markers (they came with revision 7), so it prunes.
 	raw, err := os.ReadFile(crdFile)
 	if err != nil {
 		t.Fatal(err)
@@ -570,8 +570,8 @@ func rtCRDSkew(t *testing.T) {
 	for _, kind := range []string{"http", "https"} {
 		delete(rules[kind].(map[string]any)["properties"].(map[string]any), "routes")
 	}
-	// The same CRD at the current revision with its markers kept: what B
-	// (D82) makes harmless.
+	// The same CRD at the current revision with its markers kept: what the
+	// preserve markers make harmless.
 	keptOut, err := yaml.Marshal(crd)
 	if err != nil {
 		t.Fatal(err)
@@ -613,7 +613,7 @@ func rtCRDSkew(t *testing.T) {
 	}
 	allowedAgain(t, "baseline")
 
-	// D81: across every skew window the stored policies, their conditions
+	// Across every skew window the stored policies, their conditions
 	// and boxe-controller's status writes stay as they were; the gauge says
 	// what is wrong instead.
 	type snapshot struct {
@@ -676,7 +676,7 @@ func rtCRDSkew(t *testing.T) {
 	}
 	const outdated = "boxe_egress_policy_crd_schema_outdated"
 
-	// D82, option C: with the guard in force, neither lowering the
+	// The CRD revision guard: in force, neither lowering the
 	// revision nor applying the older CRD gets through, and nothing
 	// changes.
 	t.Run("downgrade-refused", func(t *testing.T) {
@@ -700,7 +700,7 @@ func rtCRDSkew(t *testing.T) {
 		gauge(t, outdated, 0)
 		unchanged(t, "downgrade refused", before)
 	})
-	// D82, option B: the CRD at the current revision stripped of routes but
+	// Preserve markers: the CRD at the current revision stripped of routes but
 	// not of its preserve markers prunes nothing. The sentinel's canaries
 	// stay intact, so egress is decided throughout; routes are still
 	// enforced; and a third party's writes in the window store every policy
@@ -775,7 +775,8 @@ func rtCRDSkew(t *testing.T) {
 			if st, r := try("/denied/skew-stripped"); st == "200" {
 				t.Errorf("a route miss reached the origin under the stripped CRD (%s %q)", st, r)
 			}
-			// Long enough for boxe-controller to have written, before D81.
+			// Long enough for boxe-controller to have written status, were it to
+			// write from an untrusted state.
 			time.Sleep(5 * time.Second)
 			apply(t, crdFile)
 			resume()

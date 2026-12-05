@@ -52,7 +52,7 @@ static_resources:
           "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
           stat_prefix: egress_connect
           codec_type: HTTP2
-          # Tunnel lifetime (Q39, docs/dev/contracts/tunnel-to-gateway.md "Timeouts"):
+          # Tunnel lifetime (docs/dev/contracts/tunnel-to-gateway.md "Timeouts"):
           # a tunnel with no traffic in either direction for this long is
           # reset. Per-install setting; Envoy's 5-minute default would cut
           # ordinary agent sessions. The inner legs have no idle timeout of
@@ -194,7 +194,7 @@ static_resources:
                 receiving_namespaces: {untyped: [dev.boxe.egress]}
           # boxe-extproc's answers. Every value the internal listener reads
           # is hashable and TRANSITIVE, so it is part of the connection-pool
-          # key of mitm_internal (P0.6): a connection opened under one
+          # key of mitm_internal: a connection opened under one
           # tunnel's state never carries another tunnel's bytes. The tunnel
           # ID alone makes every pool key unique to one tunnel.
           - name: envoy.filters.http.set_filter_state
@@ -373,7 +373,7 @@ static_resources:
       name: envoy.transport_sockets.tls
       typed_config:
         "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
-        # No session resumption (P1.G): Envoy keeps one session cache
+        # No session resumption: Envoy keeps one session cache
         # per cluster, not per server name, so a session from one
         # upstream name is offered to the next. A CDN that shares ticket
         # keys across names (Cloudflare: example.com, example.org)
@@ -385,15 +385,15 @@ static_resources:
           validation_context:
             trusted_ca: {filename: /var/run/boxe-egress/upstream-ca/ca.pem}
 
-  # Sandbox to Sandbox (P4.6): the Ingress Gateway, by its Service name,
+  # Sandbox to Sandbox: the Ingress Gateway, by its Service name,
   # whatever the request's hostname resolves to. TLS with SNI and SAN
   # check from the hostname (auto_sni, auto_san_validation), trusting
-  # only the ingress serving CA; no client certificate (D61: the Sandbox
+  # only the ingress serving CA; no client certificate (the Sandbox
   # Token is the only credential, so a lost token fails as
   # unauthenticated). HTTP/1.1: one request, a WebSocket upgrade or a
   # streamed response per stream; the ingress side opens one delivery
-  # CONNECT per request (D63). No timeouts beyond connect: streams
-  # (SSE, WebSocket) last as long as the Guest's leg (D27).
+  # CONNECT per request. No timeouts beyond connect: streams
+  # (SSE, WebSocket) last as long as the Guest's leg.
   - name: egress_ingress
     type: STRICT_DNS
     dns_lookup_family: V4_ONLY

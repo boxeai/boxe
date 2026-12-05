@@ -1,9 +1,8 @@
 //go:build e2e
 
-// P5.1, the threat-model test matrix: the rows of the threat table in
+// The threat-model test matrix: the rows of the threat table in
 // docs/security.md that no other suite proves from a Guest
-// in the form P5.1 asks for, plus the reflecting-allowed-route residual risk
-// (P2.G, D59). docs/security.md maps every row and every residual risk
+// plus the reflecting-allowed-route residual risk. docs/security.md maps every row and every residual risk
 // to its test (here or in another suite) and records each red run. Subtests
 // are named after the rows:
 //
@@ -38,7 +37,7 @@
 //	       counters (test/e2e/threat/nft.sh), restored by a cleanup
 //	       registered before the change
 //
-// Since P5.10 kata and token are refused at admission first (boxe-sandbox-pod): the
+// kata and token are refused at admission first (boxe-sandbox-pod): the
 // run records that refusal, then bypasses the policy (paBypass, a cleanup
 // puts it back) to show the layers under it. Under kata, boxe-node then
 // leaves tm-a unregistered (standing drop, no Tunnel or certificate; logged
@@ -213,7 +212,7 @@ func TestThreatMatrix(t *testing.T) {
 	}
 	manifests := strings.NewReplacer("TM_RUNTIME", runtime, "TM_AUTOMOUNT", automount).Replace(string(tmpl))
 	if disable == "kata" || disable == "token" {
-		// The first layer since P5.10: admission refuses the weakened
+		// The first layer: admission refuses the weakened
 		// Sandbox's pod. Recorded, then bypassed (a cleanup puts the
 		// policy back) to show the layers under it.
 		want := map[string]string{
@@ -257,7 +256,7 @@ func TestThreatMatrix(t *testing.T) {
 	t.Logf("tm-a: pod %s, %s on %s; tm-listen %s; nodes %v", a.podUID, a.ip, a.node, listenIP, nodeIP)
 
 	if disable == "kata" {
-		// Layer 2 (P5.10): boxe-node does not register a Sandbox pod off
+		// Layer 2: boxe-node does not register a Sandbox pod off
 		// the install's RuntimeClasses, so the standing drop applies: no
 		// Tunnel, no certificate, no egress at all.
 		agent := e.agentPod(a.node)
@@ -496,7 +495,7 @@ func TestThreatMatrix(t *testing.T) {
 			if s2sNum(r, "status") != 200 || !strings.Contains(dlStr(r, "raw"), secret) || strings.Contains(dlStr(r, "raw"), "placeholder-tm") {
 				t.Errorf("GET /echo on %s: %v; want 200 echoing the real secret in place of the Placeholder (the accepted residual risk)", host, r["status"])
 			} else {
-				t.Logf("GET /echo on %s: the Guest received the real secret (residual risk, accepted: architecture sections 6 and 11, D59)", host)
+				t.Logf("GET /echo on %s: the Guest received the real secret (residual risk, accepted: architecture sections 6 and 11)", host)
 			}
 		}
 		for _, p := range []string{"/ok", "/echo"} {

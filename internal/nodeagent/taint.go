@@ -13,7 +13,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-// NotEnforcingTaint is the startup taint sandbox nodes join with (Q38).
+// NotEnforcingTaint is the startup taint sandbox nodes join with.
 // boxe-node removes it from its own node once the rule set is in place and
 // the node is healthy, and puts it back whenever it finds the table missing
 // or of the wrong shape.

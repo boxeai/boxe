@@ -1,19 +1,18 @@
-// Package sandboxreconcile is boxe-controller's Sandbox reconciler (P8.1,
-// P8.4, D100, D105, D120): it renders each boxe Sandbox's
-// SandboxClass into an agent-sandbox SandboxTemplate and an empty
+// Package sandboxreconcile is boxe-controller's Sandbox reconciler: it
+// renders each boxe Sandbox's SandboxClass into an agent-sandbox SandboxTemplate and an empty
 // SandboxWarmPool, both named boxe-<Sandbox UID> and owned by the Sandbox,
 // then creates a SandboxClaim of the Sandbox's name naming that pool, and
 // writes the Sandbox's status. It also writes each SandboxClass's Accepted
 // condition (classes.go).
 //
-// The class is read once, when the backend objects are first rendered
-// (D116): a later change to the class, or its deletion, does not touch a
+// The class is read once, when the backend objects are first rendered:
+// a later change to the class, or its deletion, does not touch a
 // Sandbox already rendered. A backend object that must be rendered again
 // (someone deleted it) is checked against the class as it then is, and the
 // Sandbox fails closed if it no longer fits.
 //
-// The claim is created as boxe-controller itself, never by impersonation
-// (D105). Its creator stamp, in both places admission checks, is copied
+// The claim is created as boxe-controller itself, never by impersonation.
+// Its creator stamp, in both places admission checks, is copied
 // from the boxe Sandbox's own stamp, read from the API server immediately
 // before the create. Its controller ownerReference names the boxe Sandbox
 // by UID, so deleting the Sandbox deletes the claim. The boxe-creator-claim
@@ -65,7 +64,7 @@ import (
 	"github.com/samueltorres/boxe/internal/sandboxrender"
 )
 
-// ClassGVR is the SandboxClass (P8.4).
+// ClassGVR is the SandboxClass.
 var ClassGVR = v1alpha1.GroupVersion.WithResource("sandboxclasses")
 
 // AnnotationCreator is the creator stamp (docs/dev/contracts/creator-stamp.md).
@@ -253,7 +252,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 	readyCond := metav1.Condition{Type: v1alpha1.ConditionReady}
 	switch {
 	case sum.Bound && sum.Certificate.Issued && sum.PodPhase != string(corev1.PodRunning):
-		// DECISION(P8.4): Ready also needs the pod running. A class-made
+		// DECISION: Ready also needs the pod running. A class-made
 		// pod has an init container, and boxe-node certifies it while
 		// that still runs.
 		st.Phase = v1alpha1.SandboxPending
@@ -341,9 +340,9 @@ func notOwned(kind, name, ns string) *failure {
 // readClass reads the SandboxClass live.
 func (r *Reconciler) readClass(ctx context.Context, name string) (*v1alpha1.SandboxClass, *failure, error) {
 	if name == "" {
-		// A Sandbox stored before P8.4 (spec.template, no className).
+		// A Sandbox stored by an older boxe (spec.template, no className).
 		return nil, &failure{v1alpha1.ReasonClassNotFound,
-			"the Sandbox names no SandboxClass (made before P8.4?): delete it and create it again from a class"}, nil
+			"the Sandbox names no SandboxClass (made by an older boxe?): delete it and create it again from a class"}, nil
 	}
 	u, err := r.Dynamic.Resource(ClassGVR).Get(ctx, name, metav1.GetOptions{})
 	switch {
@@ -410,8 +409,8 @@ func (r *Reconciler) createClaim(ctx context.Context, sb *v1alpha1.Sandbox, stam
 // NewClaim is the claim boxe-controller writes for sb: same name and
 // namespace, the creator stamp in both places admission checks, a
 // controller ownerReference to sb by UID, and the warm pool (the rendered,
-// empty boxe-<Sandbox UID>). DECISION(P8.4): claims stay the backend and
-// the identity anchor (D120, open point 3). Nothing else:
+// empty boxe-<Sandbox UID>). DECISION: claims stay the backend and
+// the identity anchor. Nothing else:
 // no labels, annotations or pod metadata of the Sandbox's choosing.
 func NewClaim(sb *v1alpha1.Sandbox, stamp, pool string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
