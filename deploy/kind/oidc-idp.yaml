@@ -1,4 +1,4 @@
-# The kind test cluster's OIDC provider (P4.5), installed by
+# The kind test cluster's OIDC provider, installed by
 # hack/oidc-up.sh: test/e2e/people/oidc's `idp` (internal/personauth/oidctest,
 # static users, test only) in namespace boxe-test-oidc, on the control
 # plane, behind a Service with a fixed ClusterIP so that one issuer URL,

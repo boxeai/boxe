@@ -1,11 +1,11 @@
-# boxe-controller: writes each EgressPolicy's Accepted condition (P2.5) and
-# each IngressPolicy's (P5.6), and reconciles each boxe Sandbox into a
-# SandboxClaim (P8.1), rendering its SandboxClass into a SandboxTemplate and
-# an empty SandboxWarmPool first (P8.4, D120); it writes each SandboxClass's
+# boxe-controller: writes each EgressPolicy's Accepted condition and
+# each IngressPolicy's, and reconciles each boxe Sandbox into a
+# SandboxClaim, rendering its SandboxClass into a SandboxTemplate and
+# an empty SandboxWarmPool first; it writes each SandboxClass's
 # Accepted condition. See cmd/boxe-controller, internal/policystatus,
 # internal/ingressstatus and internal/sandboxreconcile.
 #
-# The Sandbox reconciler (D105) creates claims as itself, copying the boxe
+# The Sandbox reconciler creates claims as itself, copying the boxe
 # Sandbox's creator stamp: the boxe-creator-claim admission policy lets this
 # service account, and no other, write a creator other than its own, and
 # only on a claim controlled by the same-named boxe Sandbox. It has no
@@ -16,7 +16,7 @@
 # EgressPolicies; the EgressPolicy CRD, by name), IngressPolicies and the
 # IngressPolicy CRD (by name, for its generation: the watch is re-opened on
 # every schema change), and writes only the status subresource of both
-# policy kinds. It reads no Secret (D11) and holds no
+# policy kinds. It reads no Secret and holds no
 # component certificate: it talks only to the API server. One replica,
 # Recreate: the status it writes is reporting only (the gateway never reads
 # it), so a gap during a restart costs nothing but freshness.
@@ -35,7 +35,7 @@ rules:
 - apiGroups: [agents.x-k8s.io]
   resources: [sandboxes]
   verbs: [get, list, watch]
-# The boxe Sandbox reconciler (P8.1, P8.4): it reads boxe Sandboxes and
+# The boxe Sandbox reconciler: it reads boxe Sandboxes and
 # writes their status; creates and deletes claims (never updates one: it
 # never adopts); creates and deletes the rendered templates and warm pools,
 # and updates those a SandboxPool controls (its class rendered again, its
@@ -45,7 +45,7 @@ rules:
 # to look at a Sandbox again as soon as either changes.
 # Setting blockOwnerDeletion on an ownerReference needs update on the
 # owner's finalizers. Creating templates lets it write any pod label in any
-# namespace; it could already write any creator (D105), and boxe-system is
+# namespace; it could already write any creator, and boxe-system is
 # admin-only.
 - apiGroups: [boxe.samueltorres.github.io]
   resources: [sandboxes]
@@ -92,7 +92,7 @@ rules:
 - apiGroups: [boxe.samueltorres.github.io]
   resources: [ingresspolicies/status]
   verbs: [patch]
-# The CRD skew guard (D25): the EgressPolicy CRD's annotation, reported by a
+# The CRD skew guard: the EgressPolicy CRD's annotation, reported by a
 # metric, and both CRDs' generations, on whose change the policy watches are
 # re-opened. Those two CRDs, by name.
 - apiGroups: [apiextensions.k8s.io]
@@ -123,7 +123,7 @@ spec:
       - name: controller
         image: {{ include "boxe.image" (list . "boxe-controller") }}
         imagePullPolicy: {{ .Values.image.pullPolicy }}
-        # The install settings (deploy/charts/boxe/templates/settings.yaml, P5.6).
+        # The install settings (deploy/charts/boxe/templates/settings.yaml).
         env:
         {{- include "boxe.apiTimingEnv" . | nindent 8 }}
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
@@ -136,10 +136,10 @@ spec:
         - --health-listen=:8081
         - --metrics-listen=:9091
         # The install's ingress settings, equal to boxe-egress's and
-        # boxe-ingress's (P4.6): which sandboxToken rules are valid.
+        # boxe-ingress's: which sandboxToken rules are valid.
         - --ingress-domain=$(BOXE_INGRESS_DOMAIN)
         - --ingress-audience=$(BOXE_INGRESS_AUDIENCE)
-        # The Sandbox renderer (P8.4): which RuntimeClasses a SandboxClass
+        # The Sandbox renderer: which RuntimeClasses a SandboxClass
         # may name.
         - --sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
         ports:

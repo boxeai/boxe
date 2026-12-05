@@ -1,4 +1,4 @@
-# boxe-egress: the Egress Gateway (P1.9). Envoy v1.39.5 (P0.6's pin) with three
+# boxe-egress: the Egress Gateway. Envoy v1.39.5 with three
 # sidecars in each pod (docs/dev/architecture.md section 2;
 # docs/dev/design-decisions.md, "Gateways are Envoy with a Go ext_proc"):
 #
@@ -36,14 +36,14 @@
 # the optional ConfigMap boxe-egress-upstream-ca (PEM), concatenated at pod
 # start: restart boxe-egress after changing it.
 #
-# Sandbox to Sandbox (P4.6): a request to an ingress hostname that a
+# Sandbox to Sandbox: a request to an ingress hostname that a
 # sandboxToken rule allows goes to the Service boxe-ingress (cluster
 # egress_ingress), never to the name's DNS answer, verified against the
 # ingress serving CA only (ClusterTrustBundle signer boxe.dev/ingress-serving,
 # so the pod starts only once boxe-ca-rotate published it), with no client
-# certificate (D61), carrying the Sandbox Token boxe-extproc minted from
+# certificate, carrying the Sandbox Token boxe-extproc minted from
 # boxe-identity. --ingress-domain and --ingress-audience must equal
-# boxe-ingress's --ingress-domain and --token-audience (D65), and boxe-node's
+# boxe-ingress's --ingress-domain and --token-audience, and boxe-node's
 # and boxe-controller's.
 apiVersion: v1
 kind: ServiceAccount
@@ -95,7 +95,7 @@ spec:
   selector: {matchLabels: {app.kubernetes.io/name: boxe-egress}}
   template:
     # boxe.dev/credential-client: the only pods the provider's NetworkPolicy
-    # admits to its gRPC port (D55).
+    # admits to its gRPC port.
     metadata: {labels: {app.kubernetes.io/name: boxe-egress, boxe.dev/credential-client: "true"}}
     spec:
       serviceAccountName: boxe-egress
@@ -232,7 +232,7 @@ spec:
       - name: upstream-ca
         emptyDir: {sizeLimit: 2Mi}
       # The only CA egress_ingress trusts: boxe-ingress's serving CA, itself
-      # name-constrained to the ingress domain (D60). Envoy only.
+      # name-constrained to the ingress domain. Envoy only.
       - name: ingress-ca
         projected:
           sources:

@@ -1,4 +1,4 @@
-# boxe-ingress: the Ingress Gateway (P4.4). Envoy v1.39.5 (P0.6's pin) with
+# boxe-ingress: the Ingress Gateway. Envoy v1.39.5 with
 # two sidecars in each pod, both cmd/boxe-ingress-extproc
 # (docs/dev/contracts/ingress-gateway.md):
 #
@@ -25,7 +25,7 @@
 #            /metrics on :9091.
 #   certs    `boxe-ingress-extproc certs` on 127.0.0.1:9002: delta SDS, one
 #            15-minute leaf per ingress hostname from the serving CA, within
-#            the D60 bounds (cap on live leaves, rate on new names);
+#            the minting bounds (cap on live leaves, rate on new names);
 #            /metrics on :9092.
 #
 # Both gRPC links are mTLS with the pod's component certificate
@@ -47,7 +47,7 @@
 # all. Job boxe-ingress-init runs `boxe-ingress-extproc init`, which creates
 # Secret boxe-ingress-session-key, mounted only by the extproc container.
 #
-# Timeouts (D27, docs/dev/contracts/ingress-delivery.md "Stream ends"): the
+# Timeouts (docs/dev/contracts/ingress-delivery.md "Stream ends"): the
 # Caller-facing stream idle timeout and the delivery leg's tcp_proxy idle
 # timeout are both 3600 s, set explicitly in envoy/boxe-ingress/envoy.yaml;
 # boxe-node has none of its own. Per install: change both together.
@@ -62,7 +62,7 @@ metadata: {name: boxe-ingress-init, namespace: boxe-system}
 # Watch caches: list and watch, nothing else. Pods in full (container ports
 # for the known-port rule, the node, the creator stamp), Sandboxes as
 # metadata, Nodes for their InternalIP, IngressPolicies, and the one
-# IngressPolicy CRD by name for the CRD skew guard (P5.7: a new IngressPolicy
+# IngressPolicy CRD by name for the CRD skew guard (a new IngressPolicy
 # watch on every change of its generation). list is there because the
 # informer lists with fieldSelector metadata.name=, which the API server
 # authorizes by that name.
@@ -199,8 +199,8 @@ spec:
         - --health-listen=:8081
         - --metrics-listen=:9091
         - --delivery-log=/var/run/boxe-ingress/log/delivery.log
-        # People (P4.5) are off until an install names its one OIDC issuer,
-        # the API server's (D2), with the same username claim and an
+        # People are off until an install names its one OIDC issuer,
+        # the API server's, with the same username claim and an
         # explicit prefix (never defaulted): values ingress.oidc. The login
         # host (ingress.oidc.loginHost, default login.<ingress-domain>) goes
         # on both sidecars; register https://<it>/callback at the issuer.
@@ -242,7 +242,7 @@ spec:
       - name: certs
         image: {{ include "boxe.image" (list . "boxe-ingress-extproc") }}
         imagePullPolicy: {{ .Values.image.pullPolicy }}
-        # Minting bounds (D60), per replica: at most 1024 names with a live
+        # Minting bounds, per replica: at most 1024 names with a live
         # leaf, new names at 1/s sustained with bursts of 64. /metrics on
         # :9092: boxe_ingress_certs_{mints_total,cache_hits_total,
         # refusals_total{reason},live_leaves}.
@@ -270,8 +270,8 @@ spec:
         readinessProbe:
           httpGet: {path: /readyz, port: certs-health}
           periodSeconds: 5
-        # 256Mi: each live leaf holds an SDS stream (tens of KiB); the
-        # unbounded minter of P4.4 was OOM-killed at 128Mi after about 2600
+        # 256Mi: each live leaf holds an SDS stream (tens of KiB); an
+        # unbounded minter was OOM-killed at 128Mi after about 2600
         # junk names.
         resources: {requests: {cpu: 10m, memory: 64Mi}, limits: {memory: 256Mi}}
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
@@ -302,7 +302,7 @@ spec:
               signerName: boxe.dev/token-issuer
               labelSelector: {}
               path: issuer-ca.pem
-      # The People session key (P4.5), only the extproc container mounts
+      # The People session key, only the extproc container mounts
       # it. Optional: without People configured it is never read.
       - name: session-key
         secret:

@@ -1,4 +1,4 @@
-# Creator stamping (P4.2, docs/dev/contracts/creator-stamp.md). Admission records
+# Creator stamping (docs/dev/contracts/creator-stamp.md). Admission records
 # the requesting user as annotation boxe.dev/creator on every new SandboxClaim
 # and on every Sandbox a person (or a controller impersonating one) creates
 # directly, in the place agent-sandbox copies onto the Sandbox's pod, and
@@ -16,9 +16,9 @@
 #   from the latter.
 # - Pod: metadata.annotations, written only by the agent-sandbox controller.
 #
-# The boxe Sandbox (P8.1) is stamped the same way, in metadata.annotations.
+# The boxe Sandbox is stamped the same way, in metadata.annotations.
 # boxe-controller then creates its claim as itself and copies the stamp onto
-# it (D105): the one writer allowed to name someone else, and only on a
+# it: the one writer allowed to name someone else, and only on a
 # claim controlled by the same-named boxe Sandbox (boxe-creator-claim).
 #
 # Any other "on behalf of" is Kubernetes user impersonation: a controller
@@ -51,7 +51,7 @@ spec:
   # A request that names someone else is left as it is, so that
   # boxe-creator-claim refuses it rather than this policy overwriting it.
   matchConditions:
-  # boxe-controller copies a boxe Sandbox's stamp onto the claim (D105); a
+  # boxe-controller copies a boxe Sandbox's stamp onto the claim; a
   # claim it forgot to stamp is refused by boxe-creator-claim, never stamped
   # with the controller's own name.
   - name: not-boxe-controller
@@ -108,16 +108,16 @@ spec:
   policyName: boxe-creator-stamp-sandbox
 ---
 # A claim's stamp is its requester's username at creation, in both places,
-# and never changes. The one exception (D105, P8.1) is boxe-controller
+# and never changes. The one exception is boxe-controller
 # (system:serviceaccount:boxe-system:boxe-controller), which creates the
 # claim of a boxe Sandbox as itself and copies the Sandbox's stamp onto it:
 # it may write a creator other than itself, but only when both stamps are
 # present, non-empty and equal, and the claim's one controller
 # ownerReference is a boxe Sandbox of the claim's own name. Admission cannot
 # read the boxe Sandbox, so it cannot check the copied value: boxe-controller
-# is trusted to propagate it, as the agent-sandbox controller is (D3).
+# is trusted to propagate it, as the agent-sandbox controller is.
 #
-# D108: only boxe-controller may create a claim with an ownerReference to a
+# Only boxe-controller may create a claim with an ownerReference to a
 # boxe Sandbox, and nobody may add one later (the garbage collector may
 # still remove one). Otherwise a user could plant a claim the reconciler
 # would take for a Sandbox's own, or have someone's claim garbage-collected
@@ -187,7 +187,7 @@ spec:
   policyName: boxe-creator-claim
   validationActions: [Deny]
 ---
-# A boxe Sandbox (P8.1) carries its requester's username in
+# A boxe Sandbox carries its requester's username in
 # metadata.annotations, filled in at CREATE when left out and refused when it
 # names anyone else, and never changed or removed. It has no pod template:
 # boxe-controller copies the stamp onto the claim (boxe-creator-claim).
@@ -272,7 +272,7 @@ spec:
     messageExpression: >-
       'boxe.dev/creator on a new Sandbox must be the requesting user, ' + request.userInfo.username
     reason: Forbidden
-  # Decision D4: the controller may create a Sandbox whose pod template
+  # The controller may create a Sandbox whose pod template
   # already carries a stamp (it copies it from a claim, which was stamped at
   # admission, e.g. when no warm Sandbox is free); it may never set the
   # Sandbox's own stamp. Refusing it would close nothing, since the controller
