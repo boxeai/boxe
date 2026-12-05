@@ -1,0 +1,10 @@
+# One release image per binary, for every platform at once, from bin/ holding
+# the binaries make build leaves in bin/linux_<arch>/ for each architecture.
+# hack/release.sh builds it with docker buildx, which sets TARGETARCH:
+#   docker buildx build --platform linux/amd64,linux/arm64 --build-arg CMD=boxe-node -f Dockerfile.release bin
+# Dockerfile builds the same image for one architecture, from bin/linux_<arch>.
+FROM gcr.io/distroless/static-debian13:nonroot
+ARG CMD
+ARG TARGETARCH
+COPY linux_${TARGETARCH}/${CMD} /app
+ENTRYPOINT ["/app"]

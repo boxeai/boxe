@@ -100,7 +100,7 @@ console-ui:
 
 images: build
 	@eval "$$(hack/env.sh)"; for c in $(IMAGE_CMDS); do \
-	  docker build -q --platform linux/$(ARCH) --build-arg TARGETARCH=$(ARCH) --build-arg CMD=$$c -t boxe/$$c:dev -f Dockerfile bin >/dev/null && \
+	  docker build -q --build-arg CMD=$$c -t boxe/$$c:dev -f Dockerfile $(OUT) >/dev/null && \
 	  hack/image-push.sh boxe/$$c:dev || exit 1; done
 
 # The Guest base image (images/sandbox-base), for linux/$(ARCH), pushed to
@@ -116,11 +116,14 @@ sandbox-base-image:
 # repository). VERSION is the release's semver, e.g. VERSION=v1.2.3.
 # release-dry-run builds and packages the same, checks the chart's images,
 # and pushes nothing.
+# VERSION reaches the script through the environment, never spliced into
+# the shell command.
+release release-dry-run: export VERSION := $(VERSION)
 release:
-	hack/release.sh '$(VERSION)'
+	hack/release.sh "$$VERSION"
 
 release-dry-run:
-	hack/release.sh --dry-run '$(VERSION)'
+	hack/release.sh --dry-run "$$VERSION"
 
 # Drop the registry's superseded :dev builds (hack/registry-up.sh gc). The
 # gate runs it first: its caller holds the cluster lock, so nothing pushes

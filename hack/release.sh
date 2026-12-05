@@ -159,7 +159,7 @@ build() { # build NAME CONTEXT [docker buildx args...]
   fi
 }
 for c in "${components[@]}"; do
-  build "$c" bin -f Dockerfile --build-arg CMD="$c"
+  build "$c" bin -f Dockerfile.release --build-arg CMD="$c"
 done
 build sandbox-base images/sandbox-base
 
