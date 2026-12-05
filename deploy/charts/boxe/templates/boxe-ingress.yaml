@@ -134,6 +134,9 @@ metadata:
   name: boxe-ingress-init-{{ include "boxe.job.boxe-ingress-init" . | sha256sum | trunc 8 }}
   namespace: boxe-system
   labels: {app.kubernetes.io/name: boxe-ingress-init}
+  # An upgrade that renames the Job leaves Argo CD the old one to prune:
+  # until a sync prunes it, it does not hold the Application OutOfSync.
+  annotations: {argocd.argoproj.io/compare-options: IgnoreExtraneous}
 spec:
   {{- include "boxe.job.boxe-ingress-init" . | nindent 2 }}
 ---

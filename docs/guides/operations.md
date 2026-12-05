@@ -376,7 +376,7 @@ Because the policy CRDs keep unknown fields, `kubectl apply` does not refuse a m
 
 Also when upgrading:
 
-- **Init Jobs.** Each is named by a hash of its spec, so an upgrade that changes one replaces it and it runs again. They never overwrite an existing key.
+- **Init Jobs.** Each is named by a hash of its spec, so an upgrade that changes one (a new image tag does) renames it and it runs again. They never overwrite an existing key. Helm and Flux delete the old Job; Argo CD keeps it until a sync with pruning, without counting it against the Application's sync status ([With Argo CD](../install.md#with-argo-cd)).
 - **CAs.** An upgrade from a release whose init Jobs made the CA pools keeps those pools: `boxe-ca-rotate` treats each cert-manager root as a new one and rotates onto it, each CA after its age-in (the MITM CA after 7 days).
 - **Restarts.** Most configuration is read at start. `kubectl -n boxe-system rollout restart` the Deployments and DaemonSet whose images or configuration changed, and wait for `rollout status`. `boxe-egress` keeps open tunnels across a policy change, not across a restart.
 - **Install settings.** `boxe-install` is immutable, and the `boxe` chart refuses an upgrade whose `settings` differ from it, naming the keys, before it applies anything. To change a setting, delete the ConfigMap and upgrade at once with the new values, so the `boxe-sandbox-pod` policy is without it only for that moment:

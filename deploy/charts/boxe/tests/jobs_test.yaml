@@ -19,6 +19,13 @@ tests:
   documentSelector: {path: kind, value: Job, matchMany: true}
   asserts:
   - notExists: {path: spec.ttlSecondsAfterFinished}
+# An upgrade that renames a Job leaves Argo CD the old one, extraneous:
+# without IgnoreExtraneous the Application stays OutOfSync until a sync
+# prunes it.
+- it: has Argo CD ignore a Job an upgrade left behind
+  documentSelector: {path: kind, value: Job, matchMany: true}
+  asserts:
+  - equal: {path: 'metadata.annotations["argocd.argoproj.io/compare-options"]', value: IgnoreExtraneous}
 # The hash of the default spec, so that the tests below show it changes. A
 # change to a Job's template changes these; update them with it.
 - it: keeps a name for the same spec
