@@ -13,8 +13,9 @@
 //     (boxe-backend-warm-pool); made anyway as boxe-controller (standing in
 //     for a bug in it), a claim from it is selected under its own name,
 //     sl-thief: it reaches sl-thief's origin and not sl-a's;
-//   - admission refuses a pod and a SandboxTemplate that set
-//     boxe.dev/sandbox (boxe-sandbox-label).
+//   - admission refuses a pod, a SandboxTemplate and a SandboxClaim (in
+//     spec.additionalPodMetadata.labels) that set boxe.dev/sandbox
+//     (boxe-sandbox-label).
 //
 // BOXE_E2E_KEEP=1 keeps the namespace and the class.
 //
@@ -109,6 +110,16 @@ spec:
     spec: {containers: [{name: main, image: x}]}
 `
 		out, err = slAs(tmpl, "create", "--dry-run=server", "-f", "-")
+		crRefused(t, "boxe-sandbox-label", out, err)
+		// agent-sandbox copies a claim's additionalPodMetadata onto the pod.
+		claim := `apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: sl-forged}
+spec:
+  warmPoolRef: {name: sl-any}
+  additionalPodMetadata: {labels: {boxe.dev/sandbox: sl-a}}
+`
+		out, err = slAs(claim, "create", "--dry-run=server", "-f", "-")
 		crRefused(t, "boxe-sandbox-label", out, err)
 	})
 

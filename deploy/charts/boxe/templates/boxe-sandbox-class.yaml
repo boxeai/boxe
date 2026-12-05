@@ -176,8 +176,13 @@ spec:
 # the SandboxTemplates it renders; agent-sandbox's controller copies it onto
 # the agent-sandbox Sandbox and the pod it creates from that template. Anyone
 # else adding or changing it on a SandboxTemplate, an agent-sandbox Sandbox's
-# pod template or a pod is refused. An update that leaves it as it was is
-# not checked (kubelet, garbage collector, finalizers).
+# pod template or a pod is refused. A SandboxClaim's
+# spec.additionalPodMetadata.labels are copied onto the claimed Sandbox and
+# its pod by agent-sandbox's controller, so a claim carrying it there would
+# put a warm pod of a template without the label into any class: nobody may
+# set it there, boxe-controller included (its claims carry only the creator
+# annotation). An update that leaves it as it was is not checked (kubelet,
+# garbage collector, finalizers).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: boxe-class-label}
@@ -185,21 +190,28 @@ spec:
   failurePolicy: Fail
   matchConstraints:
     resourceRules:
-    - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxtemplates]}
+    - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxtemplates, sandboxclaims]}
     - {apiGroups: [agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxes]}
     - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
   variables:
   - name: isPod
     expression: request.resource.resource == 'pods'
+  - name: isClaim
+    expression: request.resource.resource == 'sandboxclaims'
   - name: label
     expression: >-
-      variables.isPod ? object.metadata.?labels[?'boxe.dev/class'] : object.spec.?podTemplate.?metadata.?labels[?'boxe.dev/class']
+      variables.isPod ? object.metadata.?labels[?'boxe.dev/class'] :
+      variables.isClaim ? object.spec.?additionalPodMetadata.?labels[?'boxe.dev/class'] :
+      object.spec.?podTemplate.?metadata.?labels[?'boxe.dev/class']
   - name: oldLabel
     expression: >-
       request.operation != 'UPDATE' ? optional.none() :
-      variables.isPod ? oldObject.metadata.?labels[?'boxe.dev/class'] : oldObject.spec.?podTemplate.?metadata.?labels[?'boxe.dev/class']
+      variables.isPod ? oldObject.metadata.?labels[?'boxe.dev/class'] :
+      variables.isClaim ? oldObject.spec.?additionalPodMetadata.?labels[?'boxe.dev/class'] :
+      oldObject.spec.?podTemplate.?metadata.?labels[?'boxe.dev/class']
   - name: writer
     expression: >-
+      variables.isClaim ? '' :
       request.resource.resource == 'sandboxtemplates' ?
         'system:serviceaccount:boxe-system:boxe-controller' :
         'system:serviceaccount:agent-sandbox-system:agent-sandbox-controller'
@@ -207,8 +219,11 @@ spec:
   - expression: >-
       !variables.label.hasValue() ||
       (variables.oldLabel.hasValue() && variables.oldLabel.value() == variables.label.value()) ||
-      request.userInfo.username == variables.writer
+      (variables.writer != '' && request.userInfo.username == variables.writer)
     messageExpression: >-
+      variables.isClaim ?
+      'boxe.dev/class is the SandboxClass selection label: no SandboxClaim may set it in spec.additionalPodMetadata.labels,' +
+      ' which agent-sandbox copies onto the claimed pod; create a boxe Sandbox of the class instead' :
       'boxe.dev/class is the SandboxClass selection label: only ' + variables.writer + ' may set it on ' + request.resource.resource +
       ' (D117); a policy selects a class\'s Sandboxes on it'
     reason: Forbidden
@@ -224,9 +239,11 @@ spec:
 # derived from a pod's binding (its identity name), never read from the pod,
 # so nobody sets it: not boxe-controller, not agent-sandbox, not a user.
 # Adding or changing it on a SandboxTemplate, an agent-sandbox Sandbox's pod
-# template or a pod is refused, so the pod's labels never seem to name a
-# Sandbox the pod is not. An update that leaves it as it was is not checked
-# (an object from before this policy can still be deleted or finalized).
+# template, a SandboxClaim's spec.additionalPodMetadata.labels (copied onto
+# the claimed pod) or a pod is refused, so the pod's labels never seem to
+# name a Sandbox the pod is not. An update that leaves it as it was is not
+# checked (an object from before this policy can still be deleted or
+# finalized).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: boxe-sandbox-label}
@@ -234,19 +251,25 @@ spec:
   failurePolicy: Fail
   matchConstraints:
     resourceRules:
-    - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxtemplates]}
+    - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxtemplates, sandboxclaims]}
     - {apiGroups: [agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxes]}
     - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
   variables:
   - name: isPod
     expression: request.resource.resource == 'pods'
+  - name: isClaim
+    expression: request.resource.resource == 'sandboxclaims'
   - name: label
     expression: >-
-      variables.isPod ? object.metadata.?labels[?'boxe.dev/sandbox'] : object.spec.?podTemplate.?metadata.?labels[?'boxe.dev/sandbox']
+      variables.isPod ? object.metadata.?labels[?'boxe.dev/sandbox'] :
+      variables.isClaim ? object.spec.?additionalPodMetadata.?labels[?'boxe.dev/sandbox'] :
+      object.spec.?podTemplate.?metadata.?labels[?'boxe.dev/sandbox']
   - name: oldLabel
     expression: >-
       request.operation != 'UPDATE' ? optional.none() :
-      variables.isPod ? oldObject.metadata.?labels[?'boxe.dev/sandbox'] : oldObject.spec.?podTemplate.?metadata.?labels[?'boxe.dev/sandbox']
+      variables.isPod ? oldObject.metadata.?labels[?'boxe.dev/sandbox'] :
+      variables.isClaim ? oldObject.spec.?additionalPodMetadata.?labels[?'boxe.dev/sandbox'] :
+      oldObject.spec.?podTemplate.?metadata.?labels[?'boxe.dev/sandbox']
   validations:
   - expression: >-
       !variables.label.hasValue() ||
