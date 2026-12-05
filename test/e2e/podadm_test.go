@@ -14,7 +14,16 @@
 //   - a compliant Sandbox is admitted, runs under kata-qemu and gets its
 //     Sandbox Certificate;
 //   - a pod created by hand with a Sandbox's labels (no owner) is refused;
-//     a pod without Sandbox markers is not affected.
+//     a pod without Sandbox markers is not affected;
+//   - a pod created by hand with a controller owner reference to a Sandbox
+//     that has no pod, which would bind as that Sandbox, is refused for a
+//     user who may create pods in the namespace and for a cluster admin
+//     (boxe-sandbox-owner); the same pod from agent-sandbox's controller is
+//     admitted.
+//
+// The dry runs of the pod agent-sandbox would create are made as
+// agent-sandbox's controller (kubectl --as), the only writer
+// boxe-sandbox-owner lets give a pod a Sandbox owner.
 //
 // TestThreatMatrix's red modes kata and token show the layers under it,
 // with the binding removed by paBypass (a cleanup puts it back).
@@ -106,10 +115,15 @@ func paSandboxPod(t *testing.T, sandbox, uid string) string {
 	return string(b)
 }
 
-// paDryRun creates manifest with a server-side dry run: what admission
-// says, nothing created.
+// paAgentSandbox is agent-sandbox's controller, which creates every
+// Sandbox's pod.
+const paAgentSandbox = "system:serviceaccount:agent-sandbox-system:agent-sandbox-controller"
+
+// paDryRun creates manifest with a server-side dry run as agent-sandbox's
+// controller: what admission says of a pod it would create, nothing
+// created.
 func paDryRun(manifest string) (string, error) {
-	return g4Kubectl(manifest, "create", "--dry-run=server", "-f", "-")
+	return g4Kubectl(manifest, "create", "--as="+paAgentSandbox, "--dry-run=server", "-f", "-")
 }
 
 // paRequireInstalled fails unless the policy and binding are installed as
@@ -292,8 +306,44 @@ spec:
     livenessProbe: {tcpSocket: {port: 8080}}
     resources: {limits: {memory: 64Mi}}
 `, paNS)
-		if out, err := paDryRun(pod); err != nil {
+		if out, err := g4Kubectl(pod, "create", "--dry-run=server", "-f", "-"); err != nil {
 			t.Fatalf("a pod without Sandbox markers was refused: %v\n%s", err, out)
+		}
+	})
+
+	t.Run("refused-pod-owned-by-a-podless-sandbox", func(t *testing.T) {
+		// A Sandbox whose own pod admission refuses (runc), so it has none,
+		// and a compliant pod of its name with a controller owner reference
+		// to it by UID: what the binding would take for its pod.
+		const name = "pa-podless"
+		sbx := paSandbox(name, paExecProbe, "      runtimeClassName: kata-qemu\n", "")
+		if out, err := g4Kubectl(sbx, "apply", "-f", "-"); err != nil {
+			t.Fatalf("apply: %v\n%s", err, out)
+		}
+		t.Logf("Sandbox %s reports: %s", name, paSandboxRefusal(t, paNS, name))
+		uid := strings.TrimSpace(dlKubectl(t, "-n", paNS, "get", "sandboxes.agents.x-k8s.io", name, "-o", "jsonpath={.metadata.uid}"))
+		pod := paSandboxPod(t, paSandbox(name, paExecProbe), uid)
+		// A user who may create pods in the namespace, and a cluster admin:
+		// refused, for real (no dry run).
+		dlKubectl(t, "-n", paNS, "create", "rolebinding", "pa-pod-writer", "--clusterrole=edit", "--user=pa-mallory")
+		for _, who := range []string{"pa-mallory", ""} {
+			args := []string{"create", "-f", "-"}
+			if who != "" {
+				args = append(args, "--as="+who)
+			}
+			out, err := g4Kubectl(pod, args...)
+			t.Logf("create as %q: %s", who, strings.TrimSpace(out))
+			if err == nil || !strings.Contains(out, "ValidatingAdmissionPolicy 'boxe-sandbox-owner'") ||
+				!strings.Contains(out, "only the agent-sandbox controller may give a pod an owner reference to Sandbox "+name) {
+				t.Fatalf("as %q: a pod owned by Sandbox %s admitted or refused otherwise (%v): %s", who, name, err, out)
+			}
+		}
+		if out, err := dlTry("-n", paNS, "get", "pod", name); err == nil {
+			t.Fatalf("Sandbox %s has a pod: %s", name, out)
+		}
+		// The same pod from agent-sandbox's controller passes admission.
+		if out, err := paDryRun(pod); err != nil {
+			t.Errorf("agent-sandbox's controller refused: %v\n%s", err, out)
 		}
 	})
 }

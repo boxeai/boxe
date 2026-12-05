@@ -92,6 +92,7 @@ Rules that hold everywhere:
 - No private key, certificate or Sandbox Token ever enters the Guest.
 - **The Egress Gateway checks the Sandbox's UID and pod UID from the certificate against the live Sandbox on every connection**, so a certificate stops working the moment its Sandbox or pod is replaced, not when it expires.
 - An unclaimed warm-pool VM has no identity and no egress. It gains both when a claim binds it.
+- Only agent-sandbox's controller may give a pod an owner reference to an agent-sandbox Sandbox, at create or by update (`boxe-sandbox-owner`), so nobody else can write a pod that binds as a Sandbox and takes its identity.
 
 ### Sandbox Certificate issuance and renewal
 
@@ -403,7 +404,7 @@ A `SandboxPool` (namespaced, shortName `boxpool`) is `{className, replicas}`. `b
 - **Which Sandboxes claim from it.** A Sandbox whose spec is exactly `{className}` (`sandboxrender.Exact`), with no claim yet, looks for pools of its class in its namespace (first by name). It reads the class live, renders the pool template's hash, and takes the first pool whose template carries that hash and whose warm pool names the template, both controlled by the pool. It never reads a pool's status. It then renders nothing of its own and creates its claim naming the pool's warm pool; agent-sandbox adopts a warm VM or, with none ready, creates one from the pool's template. Any other Sandbox, or no current pool, takes the cold path above.
 - **Once claimed.** A claim the Sandbox controls that names a warm pool other than its own marks the Sandbox as pooled: it is never rendered on its own afterwards. If that warm pool is gone before agent-sandbox gave the claim a VM, `boxe-controller` deletes the claim (by UID) and the next reconcile starts again, cold. A claim with a VM is kept: the pool's deletion does not touch it.
 - **No identity before the claim.** An unclaimed warm VM is binding state `Unclaimed`, so `boxe-node` gives it no certificate and its traffic no Tunnel. The claim's creator stamp reaches the pod at adoption, as for any warm pool.
-- **Only boxe claims from boxe's pools.** `boxe-backend-claim` lets only `boxe-controller` write a claim naming a warm pool called `boxe-…`, so the `use` check on the Sandbox (and on the pool) cannot be bypassed by a direct claim.
+- **Only boxe claims from boxe's pools.** `boxe-backend-claim` lets only `boxe-controller` write a claim naming a warm pool called `boxe-…`, and `boxe-backend-warm-pool` lets only it write a warm pool naming a template called `boxe-…`, so the `use` check on the Sandbox (and on the pool) cannot be bypassed by a direct claim, nor by a warm pool of one's own on a rendered template and a claim on that.
 - **No adoption.** A template or warm pool named `boxe-<SandboxPool UID>` that the pool does not control is left alone (`BackendNotOwned`), and is never claimed from.
 
 The pool's status (class read, warm pool name, `replicas`, `readyReplicas`, condition `Ready` with reason `Rendered` or the failure) reports; nothing reads it to decide.
@@ -431,7 +432,7 @@ The status reports what the claim, the agent-sandbox Sandbox, the pod, the selec
 
 Policies select Sandboxes by the pod labels the class gives (`boxe.dev/class` and the class's `labels`), and one Sandbox by `boxe.dev/sandbox`, which the [binding](contracts/sandbox-binding.md#selection-labels) derives from the identity name and nobody may set on a pod or template (`boxe-sandbox-label`). Only `boxe-controller` may set `boxe.dev/class` on a `SandboxTemplate`, and only the agent-sandbox controller on an agent-sandbox Sandbox or a pod (`boxe-class-label`). A directly written claim can only add labels in agent-sandbox's allowlisted domain and cannot choose its policy. So whoever may write a `SandboxClass`, a `SandboxTemplate` or an agent-sandbox `Sandbox` chooses policy, and those are reserved for platform admins; whoever creates a boxe Sandbox or a claim does not.
 
-A hand-written `SandboxTemplate` with its own warm pool and a direct claim stays the admins' escape hatch; `boxe-sandbox-pod` polices its pods like any other.
+A hand-written `SandboxTemplate` with its own warm pool and a direct claim, none of them named `boxe-…`, stays the admins' escape hatch; `boxe-sandbox-pod` polices its pods like any other.
 
 ## 12. Admission policies
 
@@ -442,6 +443,8 @@ All of them run inside the API server (no webhook) and are in the `boxe` chart (
 | `boxe-sandbox-pod` | Validating | Every Sandbox pod: allowed RuntimeClass, no service account token or pod certificate, exec-only probes and hooks, no host namespaces or hostPath |
 | `boxe-sandbox-class-use` | Validating | Creating a `Sandbox` or a `SandboxPool` needs `use` on its class in the namespace |
 | `boxe-backend-claim` | Validating | Only `boxe-controller` writes a claim naming a warm pool it rendered (`boxe-…`) |
+| `boxe-backend-warm-pool` | Validating | Only `boxe-controller` writes a warm pool naming a template it rendered (`boxe-…`) |
+| `boxe-sandbox-owner` | Validating | Only agent-sandbox's controller gives a pod an owner reference to an agent-sandbox Sandbox |
 | `boxe-class-label` | Validating | Who may set `boxe.dev/class` on templates, agent-sandbox Sandboxes and pods |
 | `boxe-sandbox-label` | Validating | Nobody sets `boxe.dev/sandbox` on templates, agent-sandbox Sandboxes or pods |
 | `boxe-creator-stamp-boxe-sandbox`, `boxe-creator-stamp-claim`, `boxe-creator-stamp-sandbox` | Mutating | Fill in `boxe.dev/creator` from the requester |

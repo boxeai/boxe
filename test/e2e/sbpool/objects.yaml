@@ -3,8 +3,9 @@
 # NonRoot, the base image, whose own command idles, so a warm VM needs no
 # command of a Sandbox's.
 #
-# sp-alice may create Sandboxes, SandboxPools and SandboxClaims here and use
-# sp-warm; sp-bob may create the same and use nothing. The EgressPolicy
+# sp-alice may create Sandboxes, SandboxPools, SandboxClaims and
+# SandboxWarmPools here and use sp-warm; sp-bob may create the same and use
+# nothing. The EgressPolicy
 # selects boxe.dev/class: sp-warm.
 apiVersion: v1
 kind: Namespace
@@ -18,7 +19,7 @@ rules:
   resources: [sandboxes, sandboxpools]
   verbs: [get, list, create, delete, patch]
 - apiGroups: [extensions.agents.x-k8s.io]
-  resources: [sandboxclaims]
+  resources: [sandboxclaims, sandboxwarmpools]
   verbs: [get, list, create]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

@@ -267,7 +267,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 **Consequences.**
 - Pools suit classes whose default image runs on its own. A Sandbox that declares ports, which ingress needs, starts cold.
 - A class change makes pooled Sandboxes start cold until the pool's template catches up.
-- Creating a pool needs `use` on its class, and only `boxe-controller` may claim from a warm pool it rendered (`boxe-backend-claim`), so a direct claim cannot skip the `use` check.
+- Creating a pool needs `use` on its class, and only `boxe-controller` may claim from a warm pool it rendered (`boxe-backend-claim`) or write a warm pool naming a template it rendered (`boxe-backend-warm-pool`), so neither a direct claim nor a warm pool of one's own can skip the `use` check. Admission cannot read the template, so the `boxe-` name is the mark; admins' hand-written templates and warm pools take other names.
 
 **Alternatives rejected.**
 - Matching warm VMs to any Sandbox whose rendering equals the pool's: the same outcome, with a rule people cannot see from the spec.
