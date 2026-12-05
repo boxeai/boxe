@@ -1,0 +1,57 @@
+name: release
+# A v* tag (v1.2.3, v1.2.3-rc.1) releases that commit: make release builds
+# every component image and the Guest base image for linux/amd64 and
+# linux/arm64 and pushes them, then the chart with version and appVersion
+# set, to GitHub Container Registry under ghcr.io/<owner>/boxe
+# (hack/release.sh). Each pushed image carries SLSA provenance and an SBOM,
+# and every pushed digest, images and chart, is signed keyless with cosign.
+# docs/dev/README.md#releases says how to cut one.
+on:
+  push:
+    tags: ['v*']
+permissions: {contents: read}
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write   # push to ghcr.io
+      id-token: write   # cosign keyless signing
+    steps:
+    - uses: actions/checkout@v5
+    - uses: actions/setup-go@v6
+      with: {go-version-file: go.mod}
+    - uses: azure/setup-helm@v4
+      with: {version: v4.3.1}
+    - run: helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.3.0 --verify=false
+    # The tagged commit passes the same checks as a pull request.
+    - run: make lint test policy-test
+    # The Guest base image runs RUN steps for the foreign platform.
+    - uses: docker/setup-qemu-action@v3
+    - uses: docker/setup-buildx-action@v3
+    - uses: docker/login-action@v3
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    - name: helm registry login
+      run: echo "$GITHUB_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    - name: make release
+      run: make release VERSION="$GITHUB_REF_NAME"
+    - uses: sigstore/cosign-installer@v3
+    - name: sign
+      run: |
+        version="${GITHUB_REF_NAME#v}"
+        while read -r ref; do cosign sign --yes "$ref"; done < "bin/release/$version/digests.txt"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: release-${{ github.ref_name }}
+        path: |
+          bin/release/*/boxe-*.tgz
+          bin/release/*/digests.txt

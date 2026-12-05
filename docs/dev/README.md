@@ -138,6 +138,8 @@ A held lock fails at once with status 75, unless `BOXE_LOCK_WAIT` gives seconds 
 | `make console-ui` | Builds `web/console` with Vite into `internal/console/ui/dist` (committed and embedded, so `go build` needs no Node). A test fails when the recorded source hash is stale. |
 | `make images` | Builds each component image `boxe/<name>:dev` and pushes it to the VM's registry as `localhost:5001/boxe/<name>:dev` (`hack/image-push.sh`). |
 | `make sandbox-base-image` | Builds the Guest base image and pushes it as `localhost:5001/boxe/sandbox-base:dev`. |
+| `make release VERSION=<semver>` | Builds and pushes a release: every component image and the Guest base image for `linux/amd64` and `linux/arm64`, then the chart with `version` and `appVersion` set (`hack/release.sh`); see [Releases](#releases). |
+| `make release-dry-run VERSION=<semver>` | The same builds and checks, pushing nothing. |
 | `make registry-gc` | Deletes the registry's superseded builds (`hack/registry-up.sh gc`). |
 | `make deploy` | Applies the chart's CRDs and installs it as Helm release `boxe` (`hack/helm-deploy.sh`), then restarts the components. `GATE_TIMING=production` installs the production fail-closed timings instead of the test ones (see [the gate](#the-gate)). |
 | `make e2e` | Runs the e2e suites against the current deployment: the disruptive suites one by one, then the isolated ones in parallel (`E2E_PARALLEL`, default 4; `E2E_TIMEOUT`, default `120m`). `GATE_RUN=<regexp>` narrows it. |
@@ -147,9 +149,32 @@ A held lock fails at once with status 75, unless `BOXE_LOCK_WAIT` gives seconds 
 | `make cluster-up` / `cluster-down` | Create or delete the VM's kind cluster (and start the VM). |
 | `make vm-up` / `vm-down` | Start or stop the Lima VM only. |
 
-CI (`.github/workflows/ci.yaml`) runs `make lint test policy-test build` on every pull request, with Helm 4 and the `helm-unittest` plugin installed. A nightly workflow fuzzes every target for 10 minutes each.
+CI (`.github/workflows/ci.yaml`) runs `make lint test policy-test build` on every pull request, with Helm 4 and the `helm-unittest` plugin installed. A nightly workflow fuzzes every target for 10 minutes each. A `v*` tag runs the release workflow ([Releases](#releases)).
 
 `boxe-install` is immutable. When a tree's settings differ from the cluster's, `make deploy` and `make gate` replace it and restart the kind nodes' kubelets, because a kubelet keeps its cached copy of an immutable ConfigMap while a pod on its node uses it.
+
+## Releases
+
+A release is a semantic version, `MAJOR.MINOR.PATCH` with an optional `-PRERELEASE`, tagged `v<version>`. `hack/release.sh` (`make release`) publishes it to one OCI registry, `RELEASE_REGISTRY`, by default `ghcr.io/<owner>/boxe` with `<owner>` this repository's GitHub owner:
+
+| What | Where |
+|---|---|
+| Each component image (every `cmd/` binary but `boxectl`), `linux/amd64` and `linux/arm64` | `<registry>/<component>:<version>` |
+| The Guest base image (`images/sandbox-base`), both platforms | `<registry>/sandbox-base:<version>` |
+| The chart, `version` and `appVersion` set to the version, `image.registry` defaulting to the registry | `oci://<registry>/charts/boxe`, version `<version>` |
+
+The script builds the binaries for both architectures with the version stamped in (`make build ARCH=...`), and the images with `docker buildx` from the same `Dockerfile` `make images` uses (`bin/` holds `linux_<arch>/<binary>` for each). It packages the chart from a copy of `deploy/charts/boxe` and checks it before building anything: `helm lint --strict`, `version` and `appVersion`, and that the images it renders by default are exactly the component images this release builds, plus Envoy. Then it pushes the images, each with SLSA provenance and an SBOM attached, then the chart, and writes every pushed digest to `bin/release/<version>/digests.txt`. It refuses a tree with uncommitted changes. `RELEASE_PLATFORMS` narrows the platforms.
+
+`make release-dry-run VERSION=<version>` does everything but push: the images are built for both platforms into the build cache only, and the packaged chart is left in `bin/release/<version>/`. It needs a buildx builder for both platforms; Docker Desktop's default builder works, with QEMU for the base image's foreign `RUN` steps. Run it on your workstation's Docker, not the test VMs'.
+
+**Cutting a release.** Run `make gate-full GATE_TIMING=production` on the commit, then tag it and push the tag:
+
+```sh
+git tag -a v1.2.3 -m v1.2.3
+git push origin v1.2.3
+```
+
+The tag runs `.github/workflows/release.yaml`: `make lint test policy-test`, then `make release VERSION=v1.2.3` logged in to `ghcr.io` with the workflow's `GITHUB_TOKEN` (`packages: write`), then `cosign sign` keyless on every digest in `digests.txt`, images and chart, with the workflow's OIDC identity. The packaged chart and the digests are kept as the run's artifact. GitHub creates each package private; make them public in the packages' settings once, after the first release.
 
 ## Testing
 

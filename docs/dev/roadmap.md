@@ -25,7 +25,7 @@ Everything on this page is open; nothing here is built. When you finish an item,
 - **Hour-long fuzz runs.** `make fuzz FUZZTIME=1h`, every target.
 - **Fresh-cluster guide run.** Follow the install guide and quickstart as written on a cluster built from nothing.
 - **Install through Flux and Argo CD.** The chart is tested with Helm 4 on kind; no test installs or upgrades it through Flux (`crds: CreateReplace`) or Argo CD.
-- **Publish the chart and images.** No release builds the images for arm64 and amd64, packages the chart with `version` and `appVersion` set, and pushes both to an OCI registry.
+- **First release.** The release workflow (`.github/workflows/release.yaml`) has never run, only its dry run (`make release-dry-run`). The first `v*` tag proves the push, the signatures and an install of the published chart; the GitHub packages must then be made public.
 - **Console walk-through.** Walk every console view on kind and add the console e2e to the gate's sign-off.
 
 ### EKS and real AWS
@@ -60,6 +60,7 @@ Never possible in this design: per-program rules ("only `curl` may reach this ho
 
 ## Open questions
 
+- **Registry.** Releases publish to `ghcr.io/<owner>/boxe`, the owner taken from the repository. Moving the project to its own GitHub organisation moves the registry, the chart's location and the install docs' references with it; `RELEASE_REGISTRY` is the one setting.
 - **API group name.** `boxe.samueltorres.github.io` is a default, not agreed.
 - **Ingress hostname scheme.** `<port>-<sandbox>.<namespace>.<ingress-domain>` is a default, not agreed; it depends on the two questions below.
 - **Public trust for ingress.** A public CA cannot mint a certificate per hostname, so how external Callers trust the Ingress Gateway is unsettled.

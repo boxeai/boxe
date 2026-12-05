@@ -29,6 +29,38 @@ tests:
   - matchRegex:
       path: spec.template.spec.containers[?(@.name != "envoy")].image
       pattern: ^localhost:5001/boxe/boxe-[a-z0-9-]+:7\.7\.7$
+- it: defaults to the local kind registry at the chart's appVersion
+  documentSelector: *pods
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.containers[?(@.name != "envoy")].image
+      pattern: ^localhost:5001/boxe/boxe-[a-z0-9-]+:dev$
+  - equal:
+      path: spec.template.spec.containers[*].imagePullPolicy
+      value: IfNotPresent
+- it: takes a registry set alone at the chart's appVersion, as a released chart's default
+  # hack/release.sh packages a release with appVersion and image.registry
+  # set and image.tag empty.
+  chart: {version: 1.2.3-rc.1, appVersion: 1.2.3-rc.1}
+  set: {image.registry: ghcr.io/example/boxe}
+  documentSelector: *pods
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.containers[?(@.name != "envoy")].image
+      pattern: ^ghcr\.io/example/boxe/boxe-[a-z0-9-]+:1\.2\.3-rc\.1$
+- it: takes a tag set over the chart's appVersion
+  chart: {appVersion: 1.2.3}
+  set: {image.tag: 1.2.4}
+  documentSelector: *pods
+  asserts:
+  - matchRegex:
+      path: spec.template.spec.containers[?(@.name != "envoy")].image
+      pattern: ^localhost:5001/boxe/boxe-[a-z0-9-]+:1\.2\.4$
+- it: refuses an empty registry
+  set: {image.registry: ""}
+  templates: [templates/boxe-node.yaml]
+  asserts:
+  - failedTemplate: {}
 - it: runs Envoy from envoy.image in both gateways
   set: {envoy.image: "envoy.example.com/envoy@sha256:0123"}
   templates: [templates/boxe-egress.yaml, templates/boxe-ingress.yaml]
