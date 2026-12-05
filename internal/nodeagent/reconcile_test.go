@@ -26,9 +26,17 @@ type fakeTable struct {
 	cur     enforce.Current
 	applies int
 	fail    error
+	// readErr fails Read the way enforce.Table's does after it found the
+	// table: Exists and ForeignOwner kept, nothing else.
+	readErr error
 }
 
-func (f *fakeTable) Read() (enforce.Current, error) { return f.cur, nil }
+func (f *fakeTable) Read() (enforce.Current, error) {
+	if f.readErr != nil {
+		return enforce.Current{Exists: f.cur.Exists, ForeignOwner: f.cur.ForeignOwner}, f.readErr
+	}
+	return f.cur, nil
+}
 
 func (f *fakeTable) Apply(cur enforce.Current, to enforce.Elements) error {
 	if f.fail != nil {

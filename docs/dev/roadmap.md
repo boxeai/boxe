@@ -74,5 +74,5 @@ Never possible in this design: per-program rules ("only `curl` may reach this ho
   - a `credentialProviders` entry names a service account in `boxe-system`, not a SPIFFE ID;
   - `boxe-node` builds its table unowned on kernels before 6.9 by default (`-table-owner=auto`), rather than keeping such nodes tainted;
   - a pod veth with a hook that acts before the rule set is set down (quarantined) until the hook is gone, and a table held by another owner quarantines every pod veth on the node;
-  - CNIs that put tc, TCX or XDP programs on pod veths are not supported on sandbox nodes, with no allowlist;
+  - CNIs that put tc, TCX or XDP programs on pod veths, or enslave them to a bridge (Flannel, the `bridge` plugin, Docker's `docker0`), are not supported on sandbox nodes, with no allowlist;
   - the not-enforcing taint stays `NoSchedule`: Sandboxes already running on a node whose table was tampered with are not evicted.

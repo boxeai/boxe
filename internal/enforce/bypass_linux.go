@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unsafe"
 
 	mnl "github.com/mdlayher/netlink"
@@ -280,8 +282,10 @@ func deviceList(devs *[]string) func(*mnl.AttributeDecoder) error {
 }
 
 // quarantineAlias starts the ifalias of a pod interface boxe-node set down.
-// The rest of the alias holds the routes the kernel removed with the link,
-// so that they can be put back after a restart of boxe-node.
+// It is the mark Quarantined lists. The rest of the alias holds the routes
+// the kernel removed with the link, for a boxe-node that restarts before
+// releasing it; since any process with CAP_NET_ADMIN can write an alias,
+// Release takes only host routes to the pod's own address from it.
 const quarantineAlias = "boxe-quarantine"
 
 func isQuarantined(l netlink.Link) bool {
@@ -296,36 +300,63 @@ const ifAliasMax = 255
 // whatever is hooked on it, and marks it as boxe-node's, with its routes.
 // It is a no-op on an interface already quarantined.
 func Quarantine(name string) error {
+	_, err := quarantine(name)
+	return err
+}
+
+// quarantined is a link Quarantine set down and the routes the kernel
+// removed with it, as boxe-node saw them.
+type quarantined struct {
+	index  int
+	routes []string // encodeRoute's form
+}
+
+// quarantine sets the link down and returns its routes; nil when it was
+// already quarantined, and its routes are then gone.
+func quarantine(name string) (*quarantined, error) {
 	l, err := netlink.LinkByName(name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if isQuarantined(l) {
-		return netlink.LinkSetDown(l)
+		return nil, netlink.LinkSetDown(l)
 	}
 	routes, err := netlink.RouteListFiltered(netlink.FAMILY_ALL,
 		&netlink.Route{LinkIndex: l.Attrs().Index, Table: unix.RT_TABLE_UNSPEC},
 		netlink.RT_FILTER_OIF|netlink.RT_FILTER_TABLE)
 	if err != nil {
-		return fmt.Errorf("listing routes: %w", err)
+		return nil, fmt.Errorf("listing routes: %w", err)
 	}
+	q := &quarantined{index: l.Attrs().Index}
 	alias := quarantineAlias
 	for _, r := range routes {
 		e, ok := encodeRoute(r)
-		if !ok || len(alias)+1+len(e) > ifAliasMax {
+		if !ok {
 			continue
 		}
-		alias += " " + e
+		q.routes = append(q.routes, e)
+		if len(alias)+1+len(e) <= ifAliasMax {
+			alias += " " + e
+		}
 	}
 	if err := netlink.LinkSetAlias(l, alias); err != nil {
-		return fmt.Errorf("marking: %w", err)
+		return nil, fmt.Errorf("marking: %w", err)
 	}
-	return netlink.LinkSetDown(l)
+	return q, netlink.LinkSetDown(l)
 }
 
-// Release sets an interface boxe-node quarantined up again, puts its
-// routes back and removes the mark. It leaves any other interface alone.
-func Release(name string) error {
+// Release sets an interface boxe-node quarantined up again, puts back the
+// routes recorded in its alias that are host routes in the main table to
+// an address podIP accepts, and removes the mark. It leaves any other
+// interface alone. Other recorded routes are reported in a
+// *RoutesRefusedError.
+func Release(name string, podIP func(netip.Addr) bool) error {
+	return release(name, nil, podIP)
+}
+
+// release puts back saved's routes when it is the same link, and otherwise
+// the ones from the alias that restorableAliasRoute accepts.
+func release(name string, saved *quarantined, podIP func(netip.Addr) bool) error {
 	l, err := netlink.LinkByName(name)
 	if err != nil {
 		return err
@@ -334,20 +365,62 @@ func Release(name string) error {
 	if !isQuarantined(l) || l.Type() != "veth" {
 		return nil
 	}
-	f := strings.Fields(l.Attrs().Alias)
+	index := l.Attrs().Index
+	var routes []*netlink.Route
+	var refused []string
+	if saved != nil && saved.index == index {
+		for _, e := range saved.routes {
+			r, err := decodeRoute(e, index)
+			if err != nil {
+				return fmt.Errorf("route %q: %w", e, err)
+			}
+			routes = append(routes, r)
+		}
+	} else {
+		for _, e := range strings.Fields(l.Attrs().Alias)[1:] {
+			r, err := decodeRoute(e, index)
+			if err != nil || !restorableAliasRoute(r, podIP) {
+				refused = append(refused, e)
+				continue
+			}
+			routes = append(routes, r)
+		}
+	}
 	if err := netlink.LinkSetUp(l); err != nil {
 		return err
 	}
-	for _, e := range f[1:] {
-		r, err := decodeRoute(e, l.Attrs().Index)
-		if err != nil {
-			return fmt.Errorf("route %q: %w", e, err)
-		}
+	for _, r := range routes {
 		if err := netlink.RouteReplace(r); err != nil {
-			return fmt.Errorf("restoring route %s: %w", e, err)
+			return fmt.Errorf("restoring route %s: %w", r.Dst, err)
 		}
 	}
-	return netlink.LinkSetAlias(l, "")
+	if err := netlink.LinkSetAlias(l, ""); err != nil {
+		return err
+	}
+	if len(refused) > 0 {
+		return &RoutesRefusedError{Routes: refused}
+	}
+	return nil
+}
+
+// restorableAliasRoute: a route read from a quarantine alias may be put
+// back only if it is a host route in the main table, without a gateway, to
+// an address podIP accepts (the pod's own).
+func restorableAliasRoute(r *netlink.Route, podIP func(netip.Addr) bool) bool {
+	if r.Dst == nil {
+		return false
+	}
+	dst, ok := netipx(r.Dst)
+	return ok && HostRouteToPod(dst, r.Table, r.Gw != nil, podIP)
+}
+
+func netipx(n *net.IPNet) (netip.Prefix, bool) {
+	a, ok := netip.AddrFromSlice(n.IP)
+	if !ok {
+		return netip.Prefix{}, false
+	}
+	ones, _ := n.Mask.Size()
+	return netip.PrefixFrom(a.Unmap(), ones), true
 }
 
 // Quarantined returns the interfaces boxe-node quarantined.
@@ -420,11 +493,17 @@ func decodeRoute(s string, ifindex int) (*netlink.Route, error) {
 }
 
 // LinkGuard is the node's Guard: ScanBypasses, Quarantine, Release and
-// Quarantined on the calling process's network namespace.
-type LinkGuard struct{}
+// Quarantined on the calling process's network namespace. It keeps the
+// routes of each interface it quarantines, so that Release puts back
+// exactly those; the alias is read only for an interface quarantined by an
+// earlier boxe-node.
+type LinkGuard struct {
+	mu    sync.Mutex
+	saved map[string]*quarantined
+}
 
 // Scan lists the pod veths skip does not claim and their bypasses.
-func (LinkGuard) Scan(skip func(string) bool) ([]string, []Bypass, error) {
+func (*LinkGuard) Scan(skip func(string) bool) ([]string, []Bypass, error) {
 	links, err := netlink.LinkList()
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing links: %w", err)
@@ -440,6 +519,30 @@ func (LinkGuard) Scan(skip func(string) bool) ([]string, []Bypass, error) {
 	return pods, found, err
 }
 
-func (LinkGuard) Quarantine(name string) error   { return Quarantine(name) }
-func (LinkGuard) Release(name string) error      { return Release(name) }
-func (LinkGuard) Quarantined() ([]string, error) { return Quarantined() }
+func (g *LinkGuard) Quarantine(name string) error {
+	q, err := quarantine(name)
+	if q != nil {
+		g.mu.Lock()
+		if g.saved == nil {
+			g.saved = map[string]*quarantined{}
+		}
+		g.saved[name] = q
+		g.mu.Unlock()
+	}
+	return err
+}
+
+func (g *LinkGuard) Release(name string, podIP func(netip.Addr) bool) error {
+	g.mu.Lock()
+	saved := g.saved[name]
+	g.mu.Unlock()
+	err := release(name, saved, podIP)
+	if err == nil || errors.As(err, new(*RoutesRefusedError)) {
+		g.mu.Lock()
+		delete(g.saved, name)
+		g.mu.Unlock()
+	}
+	return err
+}
+
+func (*LinkGuard) Quarantined() ([]string, error) { return Quarantined() }

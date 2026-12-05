@@ -261,11 +261,13 @@ func run(o options, log *slog.Logger) error {
 	}
 	table := &enforce.Table{ListenerPorts: enforce.PortRange{Min: pr.Min, Max: pr.Max}, Owner: owner}
 	go watchTable(ctx, table, o.tableCheck, poke, log)
-	go func() {
-		if err := enforce.WatchKernel(ctx, poke); err != nil {
-			log.Error("kernel change events lost; only the periodic check remains", "err", err)
-		}
-	}()
+	// A broken subscription is made again; meanwhile the periodic check
+	// is the backstop. Each subscription pokes once, for what it missed.
+	go enforce.Resubscribe(ctx, time.Second, time.Minute,
+		func(ctx context.Context) error { poke(); return enforce.WatchKernel(ctx, poke) },
+		func(err error, retryIn time.Duration) {
+			log.Error("kernel change events lost; resubscribing, the periodic check covers meanwhile", "err", err, "retryIn", retryIn)
+		})
 	rec := &nodeagent.Reconciler{
 		Config: nodeagent.Config{
 			NodeName: o.nodeName, TrustDomain: o.trustDomain,
@@ -278,7 +280,7 @@ func run(o options, log *slog.Logger) error {
 		},
 		Table:     table,
 		Taint:     &nodeagent.NodeTaint{Client: cs, Node: o.nodeName},
-		Guard:     enforce.LinkGuard{},
+		Guard:     &enforce.LinkGuard{},
 		Metrics:   nodeMetrics,
 		Resolver:  &podnet.Resolver{CRI: cri, Timeout: 5 * time.Second},
 		Health:    health,

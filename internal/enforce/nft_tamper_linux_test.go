@@ -217,3 +217,30 @@ func TestOwnedTable(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestOwnedRetried: under OwnerAuto a table built unowned after a refusal
+// is built owned again on the next rebuild when the kernel allows it, and
+// a table holding the probe's old fixed name does not get in the way.
+func TestOwnedRetried(t *testing.T) {
+	requireScratchNetns(t)
+	mustNft(t, "add table inet "+TableName+"-owner-probe")
+	t.Cleanup(func() { _, _ = nft(t, "delete table inet "+TableName+"-owner-probe") })
+	tbl := &Table{Owner: OwnerAuto}
+	_ = tbl.Delete()
+	t.Cleanup(func() { _ = tbl.Delete(); _ = tbl.Close() })
+	tbl.unowned.Store(true)
+	cur, _ := tbl.Read()
+	if err := tbl.Apply(cur, ElementsOf(tamperState)); err != nil {
+		t.Fatal(err)
+	}
+	if !tbl.Owned() {
+		t.Fatal("still unowned after a rebuild on a kernel with owned tables")
+	}
+	assertState(t, tbl, tamperState)
+	if out := nftList(t); !strings.Contains(out, "flags owner,persist") {
+		t.Fatalf("table not owned:\n%s", out)
+	}
+	if out, _ := nft(t, "list tables"); strings.Count(out, "owner-probe") != 1 {
+		t.Fatalf("probe tables left behind:\n%s", out)
+	}
+}

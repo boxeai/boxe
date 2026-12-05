@@ -264,7 +264,17 @@ ip -o link show | grep boxe-quarantine          # on the node: quarantined veths
 tc qdisc show dev <veth>; ip -d link show <veth>
 ```
 
-Remove the hook, or the tool that put it there. `boxe-node` sets the veth up, restores its routes and removes the taint within seconds. A CNI that attaches tc, TCX or XDP programs to pod veths (the AWS VPC CNI's network policy agent, Cilium) cannot run on sandbox nodes.
+Remove the hook, or the tool that put it there. `boxe-node` checks the veth once more, sets it up, restores its routes and removes the taint within seconds. After a restart of `boxe-node` it restores only the host routes to the pod's own address from the mark and logs any other (`routes in its mark were not restored`). A CNI that attaches tc, TCX or XDP programs to pod veths (the AWS VPC CNI's network policy agent, Cilium), or enslaves them to a bridge (Flannel, the `bridge` plugin, Docker's `docker0`), cannot run on sandbox nodes.
+
+A quarantine outlives `boxe-node`: uninstalling boxe leaves each quarantined veth down and marked. To clear one by hand, as root on the node, set it up, remove the mark and put back its pod's route (the CNI's own, usually a host route to the pod's address):
+
+```shell
+ip link set <veth> up
+ip link set <veth> alias ""
+ip route replace <pod IP> dev <veth> scope link
+```
+
+Deleting the pod instead lets the CNI create a fresh veth.
 
 ### Table ownership
 
