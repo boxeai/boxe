@@ -13,6 +13,11 @@ CTX="${CTX:-kind-boxe}"
 for n in $(kind get nodes --name boxe); do
   docker exec "$n" sh -c 'nft delete table ip fm_e2e 2>/dev/null; true'
 done
+# TestProviderPinning's second service account, which may read Secrets
+# cluster-wide: a killed run leaves it, and then more than the provider can
+# read Team Secrets.
+kubectl --context "$CTX" delete clusterrolebinding boxe-e2e-pin-provider --ignore-not-found >/dev/null
+kubectl --context "$CTX" -n boxe-system delete serviceaccount boxe-e2e-pin-provider --ignore-not-found >/dev/null
 # TestGitOps hands boxe to Argo CD through Application argocd/boxe-e2e-gitops.
 # It has no resources finalizer, so deleting it leaves boxe installed.
 kubectl --context "$CTX" -n argocd delete applications.argoproj.io boxe-e2e-gitops --ignore-not-found >/dev/null 2>&1 || true

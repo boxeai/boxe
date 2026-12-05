@@ -435,7 +435,7 @@ The status reports what the claim, the agent-sandbox Sandbox, the pod, the selec
 
 ### Who selects policy
 
-Policies select Sandboxes by the pod labels the class gives (`boxe.dev/class` and the class's `labels`), and one Sandbox by `boxe.dev/sandbox`, which the [binding](contracts/sandbox-binding.md#selection-labels) derives from the identity name and nobody may set on a pod or template (`boxe-sandbox-label`). Only `boxe-controller` may set `boxe.dev/class` on a `SandboxTemplate`, and only the agent-sandbox controller on an agent-sandbox Sandbox or a pod (`boxe-class-label`). A directly written claim can only add labels in agent-sandbox's allowlisted domain and cannot choose its policy. So whoever may write a `SandboxClass`, a `SandboxTemplate` or an agent-sandbox `Sandbox` chooses policy, and those are reserved for platform admins; whoever creates a boxe Sandbox or a claim does not.
+Policies select Sandboxes by the pod labels the class gives (`boxe.dev/class` and the class's `labels`), and one Sandbox by `boxe.dev/sandbox`, which the [binding](contracts/sandbox-binding.md#selection-labels) derives from the identity name and nobody may set on a pod, a template or a claim (`boxe-sandbox-label`). Only `boxe-controller` may set `boxe.dev/class` on a `SandboxTemplate`, only the agent-sandbox controller on an agent-sandbox Sandbox or a pod, and nobody in a `SandboxClaim`'s `spec.additionalPodMetadata.labels`, which agent-sandbox copies onto the claimed pod (`boxe-class-label`). A directly written claim can only add labels in agent-sandbox's allowlisted domain and cannot choose its policy. So whoever may write a `SandboxClass`, a `SandboxTemplate` or an agent-sandbox `Sandbox` chooses policy, and those are reserved for platform admins; whoever creates a boxe Sandbox or a claim does not.
 
 A hand-written `SandboxTemplate` with its own warm pool and a direct claim, none of them named `boxe-…`, stays the admins' escape hatch; `boxe-sandbox-pod` polices its pods like any other.
 
@@ -450,8 +450,8 @@ All of them run inside the API server (no webhook) and are in the `boxe` chart (
 | `boxe-backend-claim` | Validating | Only `boxe-controller` writes a claim naming a warm pool it rendered (`boxe-…`) |
 | `boxe-backend-warm-pool` | Validating | Only `boxe-controller` writes a warm pool naming a template it rendered (`boxe-…`) |
 | `boxe-sandbox-owner` | Validating | Only agent-sandbox's controller gives a pod an owner reference to an agent-sandbox Sandbox |
-| `boxe-class-label` | Validating | Who may set `boxe.dev/class` on templates, agent-sandbox Sandboxes and pods |
-| `boxe-sandbox-label` | Validating | Nobody sets `boxe.dev/sandbox` on templates, agent-sandbox Sandboxes or pods |
+| `boxe-class-label` | Validating | Who may set `boxe.dev/class` on templates, agent-sandbox Sandboxes and pods; nobody in a claim's pod labels |
+| `boxe-sandbox-label` | Validating | Nobody sets `boxe.dev/sandbox` on templates, agent-sandbox Sandboxes, claims' pod labels or pods |
 | `boxe-creator-stamp-boxe-sandbox`, `boxe-creator-stamp-claim`, `boxe-creator-stamp-sandbox` | Mutating | Fill in `boxe.dev/creator` from the requester |
 | `boxe-creator-boxe-sandbox`, `boxe-creator-claim`, `boxe-creator-sandbox`, `boxe-creator-template`, `boxe-creator-pod` | Validating | The stamp is present, true and unchanged; only `boxe-controller` copies another's, only onto its own claims; templates carry none; only agent-sandbox stamps pods |
 | `boxe-node-own-node-taint` | Validating | `boxe-node` changes only the `boxe.dev/not-enforcing` taint, on its own node |

@@ -458,6 +458,98 @@ func TestSandboxLabelGuard(t *testing.T) {
 	}
 }
 
+// TestClaimLabelGuard: agent-sandbox's controller copies a SandboxClaim's
+// spec.additionalPodMetadata.labels onto the claimed Sandbox and its pod, so
+// nobody may put boxe.dev/class (boxe-class-label) or boxe.dev/sandbox
+// (boxe-sandbox-label) there: not a user, not a cluster admin, not
+// boxe-controller or agent-sandbox's controller. Otherwise a claim on a warm
+// pool of an unlabelled template would run a pod in a class its author may
+// not use. A claim without them, and boxe-controller's own claim, pass; an
+// update adding one is refused.
+func TestClaimLabelGuard(t *testing.T) {
+	cfg, admin, kube := startAdmission(t, "../../deploy/charts/boxe/templates/boxe-sandbox-class.yaml")
+	ctx := context.Background()
+	if _, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	as := func(user string) dynamic.Interface {
+		c := rest.CopyConfig(cfg)
+		c.Impersonate = rest.ImpersonationConfig{UserName: user, Groups: []string{"system:masters", "system:authenticated"}}
+		return dynamic.NewForConfigOrDie(c)
+	}
+	const agentSandboxSA = "system:serviceaccount:agent-sandbox-system:agent-sandbox-controller"
+	claims := func(d dynamic.Interface) dynamic.ResourceInterface {
+		return d.Resource(sandboxbinding.ClaimGVR).Namespace(ns)
+	}
+	claim := func(name string, labels map[string]any) *unstructured.Unstructured {
+		spec := map[string]any{"warmPoolRef": map[string]any{"name": "plain"}}
+		if labels != nil {
+			spec["additionalPodMetadata"] = map[string]any{"labels": labels}
+		}
+		return u("extensions.agents.x-k8s.io/v1beta1", "SandboxClaim", name, "", spec)
+	}
+	const classPolicy, sandboxPolicy = "ValidatingAdmissionPolicy 'boxe-class-label'", "ValidatingAdmissionPolicy 'boxe-sandbox-label'"
+	dry := metav1.CreateOptions{DryRun: []string{"All"}}
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		_, err1 := claims(as("alice")).Create(ctx, claim("c", map[string]any{"boxe.dev/class": "agent"}), dry)
+		_, err2 := claims(as("alice")).Create(ctx, claim("c", map[string]any{"boxe.dev/sandbox": "victim"}), dry)
+		if err1 != nil && strings.Contains(err1.Error(), classPolicy) && err2 != nil && strings.Contains(err2.Error(), sandboxPolicy) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("policies not in effect: %v; %v", err1, err2)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	for _, who := range []struct {
+		name string
+		d    dynamic.Interface
+	}{
+		{"alice", as("alice")}, {"a cluster admin", admin}, {"boxe-controller", as(controllerSA)}, {"agent-sandbox", as(agentSandboxSA)},
+	} {
+		for _, tc := range []struct {
+			label, value, policy string
+		}{
+			{"boxe.dev/class", "agent", classPolicy},
+			{"boxe.dev/class", "", classPolicy},
+			{"boxe.dev/sandbox", "victim", sandboxPolicy},
+		} {
+			_, err := claims(who.d).Create(ctx, claim("c", map[string]any{"x": "y", tc.label: tc.value}), dry)
+			if err == nil || !strings.Contains(err.Error(), tc.policy) {
+				t.Errorf("a claim by %s with %s=%q in spec.additionalPodMetadata.labels: %v, want refused by %s", who.name, tc.label, tc.value, err, tc.policy)
+			}
+		}
+	}
+	if _, err := claims(as("alice")).Create(ctx, claim("c", map[string]any{"x": "y"}), dry); err != nil {
+		t.Errorf("a claim with other pod labels: %v", err)
+	}
+	if _, err := claims(as("alice")).Create(ctx, claim("c", nil), dry); err != nil {
+		t.Errorf("a claim without pod metadata: %v", err)
+	}
+	sb := &v1alpha1.Sandbox{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "a", UID: "boxe-uid-1"}}
+	if _, err := claims(as(controllerSA)).Create(ctx, NewClaim(sb, "alice", "boxe-boxe-uid-1"), dry); err != nil {
+		t.Errorf("boxe-controller's own claim: %v", err)
+	}
+	// Updates: adding either label is refused, for anyone.
+	plain, err := claims(as("alice")).Create(ctx, claim("plain", map[string]any{"x": "y"}), metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for label, policy := range map[string]string{"boxe.dev/class": classPolicy, "boxe.dev/sandbox": sandboxPolicy} {
+		add := plain.DeepCopy()
+		_ = unstructured.SetNestedField(add.Object, "agent", "spec", "additionalPodMetadata", "labels", label)
+		if _, err := claims(admin).Update(ctx, add, metav1.UpdateOptions{DryRun: []string{"All"}}); err == nil || !strings.Contains(err.Error(), policy) {
+			t.Errorf("a cluster admin adding %s to a claim's pod labels: %v, want refused by %s", label, err, policy)
+		}
+	}
+	keep := plain.DeepCopy()
+	keep.SetAnnotations(map[string]string{"note": "x"})
+	if _, err := claims(as("alice")).Update(ctx, keep, metav1.UpdateOptions{DryRun: []string{"All"}}); err != nil {
+		t.Errorf("an unrelated update: %v", err)
+	}
+}
+
 // TestSandboxOwnerGuard: only agent-sandbox's controller may create a pod
 // with an owner reference to an agent-sandbox Sandbox, controller or not,
 // or add one by update (boxe-sandbox-owner): a pod owned by a Sandbox binds

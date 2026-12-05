@@ -26,15 +26,26 @@
 //     gateway pins.
 //
 // Then it installs the shipped selection again, restarts the gateway, and
-// checks boxe-install is as it found it and the credential is injected; its
-// cleanup does the same after a failure. No secret value reaches the Guest,
-// the gateway's log or the provider's.
+// checks boxe-install is as it found it and the credential is injected. Once
+// the second selection has been installed, its cleanup installs the shipped
+// one again if boxe-install still differs, always restarts the gateway, and
+// reports an error unless every gateway pod's start-up log pins the shipped
+// service account. No secret value reaches the Guest, the gateway's log or
+// the provider's.
+//
+// The run needs more than go test's default 10-minute timeout, which kills
+// the binary without running cleanups: run it with -timeout. Before each
+// disruptive step it fails unless the step and the cleanup still fit before
+// the deadline. A killed run leaves the second service account and its
+// ClusterRoleBinding, which hack/e2e-clean.sh deletes; the gate's deploy
+// installs the shipped selection and the provider's service account again
+// and restarts the gateway.
 //
 // Namespace boxe-e2e-pin, service account and ClusterRoleBinding
 // boxe-e2e-pin-provider are deleted afterwards (BOXE_E2E_KEEP=1 keeps the
 // namespace).
 //
-//	go test -tags e2e ./test/e2e/ -run '^TestProviderPinning$' -count=1 -v
+//	go test -tags e2e ./test/e2e/ -run '^TestProviderPinning$' -count=1 -v -timeout 30m
 package e2e
 
 import (
@@ -59,7 +70,26 @@ const (
 	pinOtherSA  = "boxe-e2e-pin-provider"
 	pinProvider = "deploy/boxe-credprovider-k8s"
 	pinRefusal  = "credential not applied; request refused"
+	// pinCleanupRoom is the time kept for the cleanup: the provider's
+	// rollout, a helm-deploy.sh run, the gateway's rollout and its pin
+	// check.
+	pinCleanupRoom = 8 * time.Minute
+	// pinStepRoom is the time kept for one disruptive step.
+	pinStepRoom = 4 * time.Minute
 )
+
+// pinRoom fails the test before a disruptive step unless the step and the
+// cleanup still fit before go test's deadline: a binary killed by -timeout
+// runs no cleanup, and leaves the install changed.
+func pinRoom(t *testing.T, step string) {
+	t.Helper()
+	if d, ok := t.Deadline(); ok {
+		if left := time.Until(d); left < pinStepRoom+pinCleanupRoom {
+			t.Fatalf("%s left before go test's deadline, %s needed for %q and the cleanup: run with -timeout 30m",
+				left.Round(time.Second), pinStepRoom+pinCleanupRoom, step)
+		}
+	}
+}
 
 func pinHost(svc string) string { return svc + "." + pinNS + ".svc.cluster.local" }
 
@@ -231,29 +261,58 @@ func pinLogLines(t *testing.T, selector, c string, match func(map[string]any) bo
 // peer it accepts.
 func pinGatewayPins(t *testing.T, id string) {
 	t.Helper()
-	dlEventually(t, 3*time.Minute, "every gateway pod pins "+pinName+" to "+id, func() (bool, string) {
-		pods := dlPods(t, "app.kubernetes.io/name=boxe-egress")
-		if len(pods) == 0 {
-			return false, "no gateway pod"
+	if err := pinGatewayPinsErr(id); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("ok: every gateway pod pins %s to %s", pinName, id)
+}
+
+// pinGatewayPinsErr is pinGatewayPins returning its failure, for the
+// cleanup, which must go on after it.
+func pinGatewayPinsErr(id string) error {
+	const timeout = 3 * time.Minute
+	deadline := time.Now().Add(timeout)
+	for {
+		ok, last := pinGatewayPinsNow(id)
+		if ok {
+			return nil
 		}
-		for _, p := range pods {
-			logs, err := dlTry("-n", dlInstallNS, "logs", p, "-c", "extproc")
-			if err != nil {
-				return false, p + ": " + logs
-			}
-			var peers []string
-			for _, l := range strings.Split(logs, "\n") {
-				var m map[string]any
-				if json.Unmarshal([]byte(l), &m) == nil && m["msg"] == "credential provider" && m["name"] == pinName {
-					peers = append(peers, dlStr(m, "peer"))
-				}
-			}
-			if len(peers) != 1 || peers[0] != id {
-				return false, fmt.Sprintf("%s pins %v", p, peers)
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timed out after %s waiting for every gateway pod to pin %s to %s (last: %s)", timeout, pinName, id, last)
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
+// pinGatewayPinsNow is whether every running gateway pod pins id now, and
+// if not, why.
+func pinGatewayPinsNow(id string) (bool, string) {
+	out, err := dlTry("-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-egress",
+		"--field-selector=status.phase=Running", "-o", "jsonpath={.items[*].metadata.name}")
+	if err != nil {
+		return false, out
+	}
+	pods := strings.Fields(out)
+	if len(pods) == 0 {
+		return false, "no gateway pod"
+	}
+	for _, p := range pods {
+		logs, err := dlTry("-n", dlInstallNS, "logs", p, "-c", "extproc")
+		if err != nil {
+			return false, p + ": " + logs
+		}
+		var peers []string
+		for _, l := range strings.Split(logs, "\n") {
+			var m map[string]any
+			if json.Unmarshal([]byte(l), &m) == nil && m["msg"] == "credential provider" && m["name"] == pinName {
+				peers = append(peers, dlStr(m, "peer"))
 			}
 		}
-		return true, ""
-	})
+		if len(peers) != 1 || peers[0] != id {
+			return false, fmt.Sprintf("%s pins %v", p, peers)
+		}
+	}
+	return true, ""
 }
 
 // pinInjected waits until a request from the Guest reaches the origin with
@@ -360,6 +419,14 @@ func TestProviderPinning(t *testing.T) {
 	}
 	ownID, otherID := component(pinOwnSA), component(pinOtherSA)
 	liveTiming() // read before anything changes
+	pinRoom(t, "set-up")
+
+	// secondInstalled is set before the second selection is installed and
+	// cleared once the gateway pins the shipped one again. While it is set,
+	// gateway pods may pin the second service account even after
+	// boxe-install is restored (an install that succeeded but a restart
+	// that did not), and then every k8s.boxe.dev credential is refused.
+	secondInstalled := false
 
 	// Registered first, so it runs last: the provider back under its own
 	// service account, the shipped selection back and the gateway restarted
@@ -368,11 +435,20 @@ func TestProviderPinning(t *testing.T) {
 		if err := pinRunProviderAs(pinOwnSA); err != nil {
 			t.Errorf("restoring the provider's service account: %v", err)
 		}
-		if cur, err := pinSettings(); err != nil || cur["credentialProviders"] != orig["credentialProviders"] {
+		cur, err := pinSettings()
+		differs := err != nil || cur["credentialProviders"] != orig["credentialProviders"]
+		if differs {
 			if out, err := pinDeploy(); err != nil {
 				t.Errorf("restoring the shipped selection: %v\n%s", err, out)
-			} else if err := pinRestartGateway(); err != nil {
+			}
+		}
+		if secondInstalled || differs {
+			if err := pinRestartGateway(); err != nil {
 				t.Errorf("restarting the gateway on the shipped selection: %v", err)
+			}
+			if err := pinGatewayPinsErr(ownID); err != nil {
+				t.Errorf("THE GATEWAY MAY STILL PIN %s TO %s: every k8s.boxe.dev credential is refused until boxe-egress restarts on the shipped selection (make gate's deploy does): %v",
+					pinName, pinOtherSA, err)
 			}
 		}
 		_, _ = dlTry("delete", "clusterrolebinding", pinOtherSA, "--ignore-not-found")
@@ -415,6 +491,7 @@ kubectl --context %[1]s -n %[2]s create configmap pin-probe --from-file=creds_pr
 	served(t)
 
 	step := func(name string, f func(t *testing.T)) {
+		pinRoom(t, name)
 		if !t.Run(name, f) {
 			t.FailNow()
 		}
@@ -434,6 +511,7 @@ kubectl --context %[1]s -n %[2]s create configmap pin-probe --from-file=creds_pr
 		pinInjected(t, secret)
 	})
 	step("second selection pins another service account: the provider as its own is refused", func(t *testing.T) {
+		secondInstalled = true
 		if out, err := pinDeploy("--set-json", "settings.credentialProviders="+second); err != nil {
 			t.Fatalf("installing the second selection: %v\n%s", err, out)
 		}
@@ -480,6 +558,7 @@ kubectl --context %[1]s -n %[2]s create configmap pin-probe --from-file=creds_pr
 			t.Errorf("boxe-install has keys %v, found with %v", cur, orig)
 		}
 		pinGatewayPins(t, ownID)
+		secondInstalled = false
 		served(t)
 		pinInjected(t, secret)
 	})
