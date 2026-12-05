@@ -1,5 +1,5 @@
-# P1.10 e2e: the Inspect hosts the tools in trust_test.go need. Every rule is
-# https (MITM); www.google.com is deliberately absent (the negative case).
+# P1.10 e2e: the hosts the tools in trust_test.go need. Every rule but apt's
+# is https (MITM); www.google.com is deliberately absent (the negative case).
 apiVersion: boxe.samueltorres.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: trust, namespace: boxe-e2e-trust}
@@ -17,5 +17,7 @@ spec:
       - auth.docker.io
       - production.cloudflare.docker.com
       - production.cloudfront.docker.com
-  # RUN apk add and RUN pip install inside docker build
-  - https: {hosts: [dl-cdn.alpinelinux.org, pypi.org, files.pythonhosted.org]}
+  # RUN apt-get inside docker build: Debian's signed packages, over cleartext
+  - http: {hosts: [deb.debian.org]}
+  # RUN pip install inside docker build
+  - https: {hosts: [pypi.org, files.pythonhosted.org]}
