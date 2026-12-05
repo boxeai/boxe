@@ -10,7 +10,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 
 ## The install is one Helm chart, CRDs in crds/
 
-**Decision.** boxe installs as one Helm chart, `deploy/charts/boxe`, released as `boxe` in `boxe-system` only. The CRDs are in its `crds/` directory; everything else is a template, with the install's choices (settings, images, placement, OIDC for people) as schema-checked values. The chart is the only source of the install. Its behaviour is tested with `helm-unittest`; Go tests hold the install, as `helm template` renders it, to the code; the kind cluster runs it as a release.
+**Decision.** boxe installs as one Helm chart, `deploy/charts/boxe`, released as `boxe` in `boxe-system` only. The CRDs are in its `crds/` directory; everything else is a template, with the install's choices (settings, images, placement, OIDC for people) as schema-checked values. The gateways' Envoy configuration is plain files in the chart's `envoy/` directory, rendered into their ConfigMaps. The chart is the only source of the install. Its behaviour is tested with `helm-unittest`; Go tests hold the install, as `helm template` renders it, to the code; the kind cluster runs it as a release.
 
 **Why.** Helm is how Kubernetes software is installed, and Flux and Argo CD consume charts directly. A chart can derive what plain manifests forced an operator to keep in step by hand, such as the trust domain in the gateways' Envoy configuration. CRDs belong in `crds/`: Helm establishes them before the templates, so the schema sentinels (policies) install in the same chart, and Helm never deletes them, so uninstalling the release cannot delete every Sandbox and policy.
 
@@ -19,7 +19,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 - `boxe-install` is immutable, so the chart looks it up and refuses an upgrade whose settings differ, before applying anything, naming the keys.
 - A Job's pod template is immutable, so each init Job is named by a hash of its spec: the same values keep it, a changed spec replaces it and it runs again.
 - The release namespace is fixed: SPIFFE IDs, Secret names and the admission policies name `boxe-system`.
-- Flags without a value are changed in a copy of the chart's template.
+- Flags without a value are changed in a copy of the chart's template, and Envoy settings in a copy of its `envoy/` files.
 
 **Alternatives rejected.**
 - A separate CRD chart, so plain `helm upgrade` upgrades the CRDs: a second release to order and keep in step, and its uninstall deletes every user object; GitOps tools already upgrade `crds/`.
@@ -57,10 +57,13 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 - Every filter-state value that affects routing or identity must be in the connection-pool key, or connections opened by one tunnel serve another.
 - SigV4 for services that send no payload hash needs the body, so the `ext_proc` asks for a buffered body for those requests, with a cap.
 - The Envoy version is pinned; wildcard server names use regex predicates rather than Envoy's work-in-progress `domain_matcher`.
+- Only the egress server-name table is dynamic (the internal listener `mitm_listener`, over LDS). Everything else is a static bootstrap, so the listeners and their fail-closed `ext_proc` exist whenever Envoy runs.
 
 **Alternatives rejected.**
 - A single Go proxy: fewer parts, but its HTTP parser would be the weak point.
 - Substrate's Rust dynamic module for chain selection: nested `filter_chain_matcher`s do the same on stock Envoy.
+- Every listener and cluster over xDS from the sidecars: it moves the static configuration into Go without removing the bootstrap, leaves no listener (and no `extproc_unavailable` decision event) when a sidecar is down as Envoy starts, and a state-of-the-world LDS push carrying the `egress` listener risks draining every tunnel on a policy change.
+- A bootstrap embedded in the sidecar image and written by an init container: an init container per gateway, and Envoy settings such as the idle timeouts no longer in the chart.
 
 ## Substrate's identity model, not SPIRE
 

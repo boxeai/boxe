@@ -152,3 +152,15 @@ boxe-node's fail-closed timings as flags. Empty values keep its defaults.
 - {{ printf "-resync=%s" . | quote }}
 {{- end }}
 {{- end -}}
+
+{{/*
+boxe.envoyFile: one file of a gateway's Envoy configuration, (list . "boxe-egress/envoy.yaml"),
+from the chart's envoy/ directory, rendered as a template (the trust domain).
+*/}}
+{{- define "boxe.envoyFile" -}}
+{{- $root := index . 0 -}}
+{{- $path := printf "envoy/%s" (index . 1) -}}
+{{- $body := $root.Files.Get $path -}}
+{{- if not $body }}{{ fail (printf "chart file %s is missing or empty" $path) }}{{ end -}}
+{{- tpl $body $root | trimSuffix "\n" -}}
+{{- end -}}
