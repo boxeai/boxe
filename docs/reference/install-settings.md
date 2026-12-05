@@ -26,7 +26,6 @@ metadata:
   name: boxe-install
   namespace: boxe-system
   labels: {app.kubernetes.io/part-of: boxe}
-  annotations: {argocd.argoproj.io/sync-wave: "-1"}
 immutable: true
 data:
   trustDomain: boxe.local
@@ -121,6 +120,4 @@ These are set by boxe on objects in `boxe-system` or cluster-scoped objects it o
 | `boxe.dev/trust-bundle` | ClusterTrustBundles | Which trust bundle this is: `component-identity`, `sandbox-identity`, `token-issuer` or `egress-mitm`. |
 | `boxe.dev/ca-pool`, `boxe.dev/token-key-pool` | Secrets in `boxe-system` | A CA pool or the Sandbox Token signing key pool. |
 | `app.kubernetes.io/part-of: boxe` | most boxe objects | Marks boxe's objects. |
-| `argocd.argoproj.io/sync-wave: "-1"` | `boxe-install` | Argo CD applies it before every other object, so a sync that changes a setting fails before anything else changes ([Install with Argo CD](../install.md#with-argo-cd)). Helm and Flux ignore it. |
-| `argocd.argoproj.io/compare-options: IgnoreExtraneous` | the init Jobs | An init Job an upgrade renamed, which Argo CD keeps until a sync prunes it, does not make the Application OutOfSync ([Install with Argo CD](../install.md#with-argo-cd)). Helm and Flux ignore it. |
 | `boxe.samueltorres.github.io/schema-sentinel`, `boxe.dev/schema-sentinel`, `boxe.samueltorres.github.io/schema-revision` | the schema sentinel policies `boxe-system/boxe-schema-sentinel` and the CRDs | The CRD skew guard. Not settings: leave them as shipped. See [Operations](../guides/operations.md). |

@@ -107,10 +107,10 @@ subjects: [{kind: ServiceAccount, name: boxe-ingress-init, namespace: boxe-syste
 ---
 {{- define "boxe.job.boxe-ingress-init" -}}
 backoffLimit: 10
-# Kept once it finishes, with no TTL: Argo CD would show a Job the TTL
-# deleted as missing, and sync it again, for ever. It never overwrites what
-# it created, so running it again is harmless. The name ends in a hash of
-# this spec, because a Job's template cannot change in place.
+# Removed after it finishes. The next install or upgrade runs
+# it again, harmlessly: it never overwrites what it created. The name ends
+# in a hash of this spec, because a Job's template cannot change in place.
+ttlSecondsAfterFinished: 300
 template:
   metadata: {labels: {app.kubernetes.io/name: boxe-ingress-init}}
   spec:
@@ -134,9 +134,6 @@ metadata:
   name: boxe-ingress-init-{{ include "boxe.job.boxe-ingress-init" . | sha256sum | trunc 8 }}
   namespace: boxe-system
   labels: {app.kubernetes.io/name: boxe-ingress-init}
-  # An upgrade that renames the Job leaves Argo CD the old one to prune:
-  # until a sync prunes it, it does not hold the Application OutOfSync.
-  annotations: {argocd.argoproj.io/compare-options: IgnoreExtraneous}
 spec:
   {{- include "boxe.job.boxe-ingress-init" . | nindent 2 }}
 ---

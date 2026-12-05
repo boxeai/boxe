@@ -24,6 +24,7 @@ Everything on this page is open; nothing here is built. When you finish an item,
 - **AWS `sub` check, live red run.** The threat matrix row for using another Team's role has not been run with its mitigation removed on the AWS side.
 - **Hour-long fuzz runs.** `make fuzz FUZZTIME=1h`, every target.
 - **Fresh-cluster guide run.** Follow the install guide and quickstart as written on a cluster built from nothing.
+- **Install through Flux and Argo CD.** The chart is tested with Helm 4 on kind; no test installs or upgrades it through Flux (`crds: CreateReplace`) or Argo CD.
 - **First release.** The release workflow (`.github/workflows/release.yaml`) has never run, only its dry run (`make release-dry-run`). The first `v*` tag proves the push, the signatures and an install of the published chart; the GitHub packages must then be made public.
 - **Console walk-through.** Walk every console view on kind and add the console e2e to the gate's sign-off.
 
