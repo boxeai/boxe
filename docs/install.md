@@ -6,9 +6,17 @@ description: Install boxe on a Kubernetes cluster that runs Kata Containers and 
 
 # Install
 
-boxe installs with Helm, from the chart `deploy/charts/boxe` in the repository, as one release in namespace `boxe-system`. This page is for a cluster that already runs Kata Containers, agent-sandbox and cert-manager; for a local kind cluster with all three, `make cluster-up` and `make deploy` do everything (see the [quickstart](quickstart.md)).
+boxe installs with Helm, as one release in namespace `boxe-system`, from the published chart `oci://ghcr.io/samueltorres/boxe/charts/boxe` or from `deploy/charts/boxe` in a checkout. This page is for a cluster that already runs Kata Containers, agent-sandbox and cert-manager; for a local kind cluster with all three, `make cluster-up` and `make deploy` do everything (see the [quickstart](quickstart.md)).
 
-There are no release images or published chart yet. Build the images from the repository, push them to your registry, and install the chart from a checkout with your values ([below](#images-and-placement)).
+A release publishes the chart and its images to one OCI registry, `ghcr.io/samueltorres/boxe`: the chart as `charts/boxe:<version>`, each component as `<component>:<version>` and the Guest base image as `sandbox-base:<version>`, every image for `linux/amd64` and `linux/arm64`, signed with cosign (keyless, from the release workflow) and carrying SLSA provenance and an SBOM. A released chart's default images are its own release's, so it needs no image values. No release has been published yet: until the first one, build the images from the repository, push them to your registry, and install the chart from a checkout with your values ([below](#images-and-placement)).
+
+Check a release's signature before installing it, for example:
+
+```shell
+cosign verify ghcr.io/samueltorres/boxe/boxe-node:<version> \
+  --certificate-identity-regexp '^https://github.com/samueltorres/boxe/\.github/workflows/release\.yaml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
 
 ## Prerequisites
 
@@ -46,6 +54,15 @@ The chart also writes the trust domain into the gateways' Envoy configuration, w
 
 ## Install
 
+From a release (`<version>` without the `v`, such as `1.2.3`):
+
+```shell
+helm upgrade --install boxe oci://ghcr.io/samueltorres/boxe/charts/boxe --version <version> \
+  --namespace boxe-system --create-namespace --server-side=true -f my-values.yaml
+```
+
+From a checkout, with your own images ([below](#images-and-placement)):
+
 ```shell
 helm upgrade --install boxe deploy/charts/boxe \
   --namespace boxe-system --create-namespace --server-side=true -f my-values.yaml
@@ -70,7 +87,7 @@ The chart installs into `boxe-system` only, and refuses any other namespace: SPI
 
 ### Images and placement
 
-The chart's defaults are the kind build: images `localhost:5001/boxe/<name>:dev` with `imagePullPolicy: IfNotPresent`. `localhost:5001` is the local registry of the kind test VM ([developer guide](dev/README.md#images-and-the-local-registry)); no other cluster can pull these names, and the default `settings.sandboxInitImage` follows the same registry. For another cluster, write a values file. [`examples/install-values/values.yaml`](../examples/install-values/values.yaml) sets the images from a registry (`image.registry`, `image.tag`, `image.pullPolicy`; `Always` for a moving tag), the ingress domain and RuntimeClasses, the nodes the platform components run on (`platform.nodeSelector`, `platform.tolerations`, `platform.affinity`), the namespaces `boxe-node` exempts (`node.exemptNamespaces`), and OIDC for people. Copy it, change the marked values, and check what it renders before installing:
+Every boxe image is `<image.registry>/<name>:<image.tag>`, and an empty `image.tag` means the chart's `appVersion`. A released chart's defaults are its release's images, `ghcr.io/samueltorres/boxe/<name>:<version>`; set `image.registry` only to install from a mirror holding the same tags. The chart in the repository defaults to the kind build: images `localhost:5001/boxe/<name>:dev` with `imagePullPolicy: IfNotPresent`. `localhost:5001` is the local registry of the kind test VM ([developer guide](dev/README.md#images-and-the-local-registry)); no other cluster can pull these names. To install the repository's chart on another cluster, write a values file. [`examples/install-values/values.yaml`](../examples/install-values/values.yaml) sets the images from a registry (`image.registry`, `image.tag`, `image.pullPolicy`; `Always` for a moving tag), the ingress domain and RuntimeClasses, the nodes the platform components run on (`platform.nodeSelector`, `platform.tolerations`, `platform.affinity`), the namespaces `boxe-node` exempts (`node.exemptNamespaces`), and OIDC for people. Copy it, change the marked values, and check what it renders before installing:
 
 ```shell
 helm template boxe deploy/charts/boxe -n boxe-system -f my-values.yaml | less
@@ -167,6 +184,17 @@ Then follow the [quickstart](quickstart.md#4-create-a-sandbox) from step 4 on yo
 ## Upgrade
 
 Apply the new release's CRDs, then upgrade the release with the same values. Never apply an older release's CRDs. Flux and Argo CD do the first step themselves when set as [above](#install).
+
+From a release, the CRDs come from the new release's chart:
+
+```shell
+helm pull oci://ghcr.io/samueltorres/boxe/charts/boxe --version <version> --untar --untardir boxe-<version>
+kubectl apply --server-side -f boxe-<version>/boxe/crds/
+kubectl wait --for=condition=Established crd --all --timeout=60s
+helm -n boxe-system upgrade boxe oci://ghcr.io/samueltorres/boxe/charts/boxe --version <version> -f my-values.yaml
+```
+
+From a checkout:
 
 ```shell
 kubectl apply --server-side -f deploy/charts/boxe/crds/

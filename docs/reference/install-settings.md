@@ -86,7 +86,7 @@ The chart sets every flag an install needs. Most flags take their value from `bo
 | `boxe-podcert` | `--max-lifetime` | `24h` | Cap on component certificate lifetime (1h to 24h). |
 | `boxe-controller` | `--resync` | `30s` | How often every policy's status is recomputed without a change. |
 | every Deployment and Job | `nodeSelector`, `tolerations`, `affinity` (not flags) | values `platform.*`: no selector, tolerate the control-plane taint (`kubernetes.io/hostname: boxe-control-plane` on kind) | Where the gateways and controllers run. Never on sandbox nodes. |
-| every boxe container | image, `imagePullPolicy` (not flags) | values `image.registry`, `image.tag`, `image.pullPolicy`: `localhost:5001/boxe`, the chart's appVersion, `IfNotPresent`; Envoy from `envoy.image` | Where the images come from. |
+| every boxe container | image, `imagePullPolicy` (not flags) | values `image.registry`, `image.tag`, `image.pullPolicy`: `localhost:5001/boxe` (a released chart: its release's registry), the chart's appVersion, `IfNotPresent`; Envoy from `envoy.image` | Where the images come from. |
 
 Metrics listen addresses: `boxe-controller`, `boxe-identity`, `boxe-extproc` and `boxe-ingress-extproc` on `:9091`, the ingress `certs` container on `:9092`, `boxe-node` on `:9465` (the node's address). See [Operations](../guides/operations.md).
 

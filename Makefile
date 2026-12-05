@@ -22,7 +22,7 @@ $(error VM=boxe but KUBECONFIG=$(KUBECONFIG) is another VM's; unset one of them)
 endif
 CTX := kind-boxe
 
-.PHONY: build test render policy-test lint chart-lint chart-test fuzz generate proto console-ui images sandbox-base-image registry-gc deploy e2e gate gate-full gate-deploy cluster-up cluster-down vm-up vm-down
+.PHONY: release release-dry-run build test render policy-test lint chart-lint chart-test fuzz generate proto console-ui images sandbox-base-image registry-gc deploy e2e gate gate-full gate-deploy cluster-up cluster-down vm-up vm-down
 
 build:
 	@mkdir -p $(OUT)
@@ -100,7 +100,7 @@ console-ui:
 
 images: build
 	@eval "$$(hack/env.sh)"; for c in $(IMAGE_CMDS); do \
-	  docker build -q --build-arg CMD=$$c -t boxe/$$c:dev -f Dockerfile $(OUT) >/dev/null && \
+	  docker build -q --platform linux/$(ARCH) --build-arg TARGETARCH=$(ARCH) --build-arg CMD=$$c -t boxe/$$c:dev -f Dockerfile bin >/dev/null && \
 	  hack/image-push.sh boxe/$$c:dev || exit 1; done
 
 # The Guest base image (images/sandbox-base), for linux/$(ARCH), pushed to
@@ -108,6 +108,19 @@ images: build
 sandbox-base-image:
 	@eval "$$(hack/env.sh)"; docker build -q --platform linux/$(ARCH) -t boxe/sandbox-base:dev images/sandbox-base >/dev/null && \
 	  hack/image-push.sh boxe/sandbox-base:dev
+
+# A release (hack/release.sh, docs/dev/README.md#releases): every component
+# image and the Guest base image for linux/amd64 and linux/arm64, tagged
+# <registry>/<name>:<version>, and the chart with version and appVersion set,
+# pushed to RELEASE_REGISTRY (default ghcr.io/<owner>/boxe, from the
+# repository). VERSION is the release's semver, e.g. VERSION=v1.2.3.
+# release-dry-run builds and packages the same, checks the chart's images,
+# and pushes nothing.
+release:
+	hack/release.sh '$(VERSION)'
+
+release-dry-run:
+	hack/release.sh --dry-run '$(VERSION)'
 
 # Drop the registry's superseded :dev builds (hack/registry-up.sh gc). The
 # gate runs it first: its caller holds the cluster lock, so nothing pushes

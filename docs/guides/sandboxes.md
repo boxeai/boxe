@@ -32,6 +32,8 @@ spec:
   labels: {boxe.dev/profile: coding-agent}
 ```
 
+`localhost:5001/boxe/sandbox-base:dev` is the Guest base image as the kind test cluster builds it. A release publishes it as `ghcr.io/samueltorres/boxe/sandbox-base:<version>` ([install](../install.md)).
+
 Every field is shaped so that leaving it out allows less:
 
 | Field | What it sets | When absent |
