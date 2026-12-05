@@ -207,7 +207,6 @@ spec:
         # A Sandbox pod on any other RuntimeClass is not registered
         # (the standing drop applies) and gets no Tunnel or certificate.
         - -sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
-        - {{ printf "-table-owner=%s" .Values.node.tableOwner | quote }}
         {{- include "boxe.nodeTimingArgs" . | nindent 8 }}
         - {{ printf "-table-owner=%s" .Values.node.tableOwner | quote }}
         # /metrics on the node's address: boxe_decisions_total and the event

@@ -50,18 +50,6 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "boxe_node_quarantined_interfaces",
 			Help: "Pod interfaces boxe-node has set down because of a bypass.",
 		}),
-		TableOwned: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "boxe_node_table_owned",
-			Help: "1 while table inet boxe is owned by boxe-node's netlink socket, so that no other process can change it; 0 when it is built unowned (-table-owner=never, or a kernel before 6.9 under auto).",
-		}),
-		Bypasses: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "boxe_node_pod_interface_bypasses",
-			Help: "Hooks found on pod interfaces that let packets skip table inet boxe (XDP, tc, TCX, master or upper devices, nftables device hooks), at the last scan; -1 if the scan failed.",
-		}),
-		Quarantined: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "boxe_node_quarantined_interfaces",
-			Help: "Pod interfaces boxe-node has set down because of a bypass.",
-		}),
 	}
 	// Stale until proven fresh.
 	m.APIStale.Set(1)
