@@ -45,7 +45,6 @@ func TestListenerRangeTraffic(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_ = exec.Command("sh", "-c", fmt.Sprintf("ip netns del %s; ip netns del %s; ip netns del %s; ip link del vbxsbx; ip link del vbxup; ip link del vbxexm", sbxNS, upNS, exmNS)).Run()
-		_ = (&Table{}).Delete()
 	})
 	sh(fmt.Sprintf(`
 ip link set lo up
@@ -77,6 +76,7 @@ ip -n %[3]s route add default via 10.99.3.1
 
 	tbl := &Table{ListenerPorts: PortRange{Min: 20000, Max: 20009}}
 	_ = tbl.Delete()
+	t.Cleanup(func() { _ = tbl.Delete(); _ = tbl.Close() })
 	state := State{
 		NodeInterfaces: []string{"vbxup"},
 		Exempt:         []string{"vbxexm"},

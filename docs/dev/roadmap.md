@@ -18,7 +18,8 @@ Everything on this page is open; nothing here is built. When you finish an item,
 
 ### Hardening
 
-- **nftables shape check.** `boxe-node` checks that each chain has the expected number of rules, not that the rules are the expected ones.
+- **google/nftables release.** `go.mod` pins a commit on its main branch for the owned-table flags; move to the first release that has them.
+- **Other tables and routing.** `boxe-node` compares its own table exactly, but checks other tables only for device hooks on pod interfaces, and does not check policy routing or routes (see the residual risks in [security](../security.md)).
 - **Warm pools naming a rendered template.** A `SandboxWarmPool` may name any `SandboxTemplate` in its namespace, including the `boxe-<uid>` template `boxe-controller` rendered for a boxe Sandbox, so whoever may write warm pools and claims can run a pod with that class's labels (and its class policies) without `use` on the class. `boxe.dev/sandbox` is not affected: it follows the claim's name. Suggested fix: only `boxe-controller` may create a warm pool naming a template it rendered.
 - **Pods with a Sandbox owner reference.** A pod with a controller owner reference to a Sandbox that has no pod binds as that Sandbox and could take its identity; anyone who may create pods in the namespace can write one. Suggested fix: only the agent-sandbox controller may create pods with Sandbox owners.
 - **Flaky gate case.** `TestGateListenerGone/listener-gone-nothing-leaks` failed once in a full gate (egress did not come back through the replacement gateway pod within 180 s; nothing leaked) and passed alone straight after, in 3.5 s. Probably timing under the full gate's load; not investigated.
@@ -36,7 +37,7 @@ Everything on this page is open; nothing here is built. When you finish an item,
 Everything so far runs on kind, with AWS simulated by Floci. These need a real cluster and account:
 
 - **EKS cluster.** EKS 1.37+ with a sandbox node group on an Intel family with nested virtualisation, Kata with Cloud Hypervisor, the VPC CNI without security groups for pods, IMDS hop limit 1, PodCertificates served.
-- **Suite on EKS.** The full e2e suite and threat matrix, with attention to nftables coexistence with the VPC CNI, including the ingress-delivery packet mark. The gate's VM-memory secret scan finds Guest RAM through QEMU's huge pages and needs another method on Cloud Hypervisor. Docker storage needs a block-mode PVC there.
+- **Suite on EKS.** The full e2e suite and threat matrix, with attention to nftables coexistence with the VPC CNI, including the ingress-delivery packet mark, and to the node kernel: AL2023's 6.1 kernel has no owned, persistent nftables tables, so `boxe-node` runs the table unowned there; 6.12 has them. The VPC CNI's network policy agent puts tc programs on pod veths and must be off on sandbox nodes. The gate's VM-memory secret scan finds Guest RAM through QEMU's huge pages and needs another method on Cloud Hypervisor. Docker storage needs a block-mode PVC there.
 - **Real IRSA-style flow.** Publish the issuer's discovery document and JWKS at a public HTTPS URL, register it as an IAM OIDC provider, and show: a Guest lists a bucket with credentials AWS issued for its token; a Sandbox in another namespace naming the same role is refused by AWS; CloudTrail shows the Sandbox name as session name; issuer key rotation keeps working. AWS's own trust-policy evaluation and OIDC fetch rules are unproven until then.
 - **Ingress for external Callers.** If per-hostname minting survives on the external path, add a per-source limit on new names before the hostname scheme is called stable.
 
@@ -75,3 +76,7 @@ Never possible in this design: per-program rules ("only `curl` may reach this ho
   - the Sandbox status reasons (`ClassNotFound`, `BackendNotOwned` and the rest);
   - a narrowing resets all of a Sandbox's tunnels, at once and after 90 s, and `boxe-node` fails DNS and delivery closed while it cannot prove its API view fresh.
   - a `credentialProviders` entry names a service account in `boxe-system`, not a SPIFFE ID;
+  - `boxe-node` builds its table unowned on kernels before 6.9 by default (`-table-owner=auto`), rather than keeping such nodes tainted;
+  - a pod veth with a hook that acts before the rule set is set down (quarantined) until the hook is gone, and a table held by another owner quarantines every pod veth on the node;
+  - CNIs that put tc, TCX or XDP programs on pod veths are not supported on sandbox nodes, with no allowlist;
+  - the not-enforcing taint stays `NoSchedule`: Sandboxes already running on a node whose table was tampered with are not evicted.

@@ -1,0 +1,445 @@
+//go:build linux
+
+package enforce
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+	"unsafe"
+
+	mnl "github.com/mdlayher/netlink"
+	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
+)
+
+// ScanBypasses checks every veth in the calling process's network namespace
+// whose name skip does not claim (the node's uplinks and exempt pods) for
+// the hooks that act before the inet prerouting hook: an XDP program, a tc
+// ingress or clsact qdisc, a TCX program, a master device (bridge, bond,
+// VRF), an upper device (macvlan, ipvlan, VLAN, which take the packet under
+// their own name), and a netdev-family or inet ingress chain or flowtable
+// bound to it. An interface that cannot be checked is reported too: the
+// scan fails closed.
+func ScanBypasses(skip func(name string) bool) ([]Bypass, error) {
+	links, err := netlink.LinkList()
+	if err != nil {
+		return nil, fmt.Errorf("listing links: %w", err)
+	}
+	byIndex := map[int]netlink.Link{}
+	for _, l := range links {
+		byIndex[l.Attrs().Index] = l
+	}
+	pods := map[int]string{}
+	for _, l := range links {
+		a := l.Attrs()
+		if l.Type() == "veth" && !skip(a.Name) {
+			pods[a.Index] = a.Name
+		}
+	}
+	var out []Bypass
+	add := func(name, what string, args ...any) {
+		out = append(out, Bypass{Interface: name, What: fmt.Sprintf(what, args...)})
+	}
+	for _, l := range links {
+		a := l.Attrs()
+		// An upper device in this namespace on top of a pod veth. A veth's
+		// own parent index is its peer's, in the pod's namespace.
+		if p, ok := pods[a.ParentIndex]; ok && l.Type() != "veth" && a.NetNsID < 0 {
+			add(p, "upper device %s (%s)", a.Name, l.Type())
+		}
+		name, ok := pods[a.Index]
+		if !ok {
+			continue
+		}
+		if a.MasterIndex != 0 {
+			m := strconv.Itoa(a.MasterIndex)
+			if ml := byIndex[a.MasterIndex]; ml != nil {
+				m = ml.Attrs().Name + " (" + ml.Type() + ")"
+			}
+			add(name, "enslaved to %s", m)
+		}
+		if a.Xdp != nil && a.Xdp.Attached {
+			add(name, "XDP program %d attached", a.Xdp.ProgId)
+		}
+		qs, err := netlink.QdiscList(l)
+		if err != nil && !gone(err) {
+			add(name, "tc qdiscs unreadable: %v", err)
+		}
+		for _, q := range qs {
+			if t := q.Type(); t == "ingress" || t == "clsact" {
+				add(name, "tc %s qdisc", t)
+			}
+		}
+		for _, at := range []struct {
+			kind uint32
+			dir  string
+		}{{unix.BPF_TCX_INGRESS, "ingress"}, {unix.BPF_TCX_EGRESS, "egress"}} {
+			n, err := tcxCount(a.Index, at.kind)
+			switch {
+			case err != nil && !gone(err):
+				add(name, "TCX %s programs unreadable: %v", at.dir, err)
+			case n > 0:
+				add(name, "%d TCX %s programs", n, at.dir)
+			}
+		}
+	}
+
+	names := make([]string, 0, len(pods))
+	for _, n := range pods {
+		names = append(names, n)
+	}
+	hooks, err := deviceHooks()
+	if err != nil {
+		for _, n := range names {
+			add(n, "nftables device hooks unreadable: %v", err)
+		}
+	}
+	for _, h := range hooks {
+		for _, n := range names {
+			if slices.ContainsFunc(h.devices, func(d string) bool { return deviceMatches(d, n) }) {
+				add(n, "%s", h.what)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b Bypass) int { return strings.Compare(a.String(), b.String()) })
+	return slices.Compact(out), nil
+}
+
+// gone: the link went away during the scan.
+func gone(err error) bool {
+	return errors.Is(err, unix.ENODEV) || errors.Is(err, unix.ENOENT)
+}
+
+// deviceMatches reports whether a hook's device spec names dev. Recent
+// kernels accept a trailing "*" as a name prefix.
+func deviceMatches(spec, dev string) bool {
+	if p, ok := strings.CutSuffix(spec, "*"); ok {
+		return strings.HasPrefix(dev, p)
+	}
+	return spec == dev
+}
+
+// tcxCount returns how many TCX programs are attached to the interface in
+// one direction. A kernel without TCX (before 6.6) refuses the attach type,
+// and then none can be attached.
+func tcxCount(ifindex int, attachType uint32) (uint32, error) {
+	// union bpf_attr, the BPF_PROG_QUERY member (include/uapi/linux/bpf.h).
+	var attr struct {
+		targetIfindex   uint32
+		attachType      uint32
+		queryFlags      uint32
+		attachFlags     uint32
+		progIDs         uint64
+		progCount       uint32
+		_               uint32
+		progAttachFlags uint64
+		linkIDs         uint64
+		linkAttachFlags uint64
+		revision        uint64
+	}
+	attr.targetIfindex, attr.attachType = uint32(ifindex), attachType
+	_, _, errno := unix.Syscall(unix.SYS_BPF, unix.BPF_PROG_QUERY, uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr))
+	switch {
+	case errno == unix.EINVAL:
+		return 0, nil
+	case errno != 0:
+		return 0, errno
+	}
+	return attr.progCount, nil
+}
+
+// deviceHook is an nftables object bound to network devices.
+type deviceHook struct {
+	what    string
+	devices []string
+}
+
+// NF_INET_INGRESS: the inet family's ingress hook (Linux 5.10).
+const nfInetIngress = 5
+
+// NFTA_HOOK_DEVS, missing from x/sys/unix: a nested list of device names.
+const nftaHookDevs = 4
+
+// deviceHooks returns every netdev-family base chain, inet ingress chain
+// and flowtable with the devices it is bound to. google/nftables decodes
+// neither a chain's devices nor a device prefix, so both are dumped here.
+func deviceHooks() ([]deviceHook, error) {
+	var out []deviceHook
+	chains, err := nftDump(unix.NFT_MSG_GETCHAIN, unix.AF_UNSPEC, nil)
+	if err != nil {
+		return nil, fmt.Errorf("dumping chains: %w", err)
+	}
+	for _, m := range chains {
+		family := m.Data[0]
+		var tableName, chainName string
+		var hook uint32
+		var devs []string
+		hasHook := false
+		err := decodeAttrs(m.Data[4:], func(ad *mnl.AttributeDecoder) {
+			switch ad.Type() {
+			case unix.NFTA_CHAIN_TABLE:
+				tableName = ad.String()
+			case unix.NFTA_CHAIN_NAME:
+				chainName = ad.String()
+			case unix.NFTA_CHAIN_HOOK:
+				hasHook = true
+				ad.Nested(func(nd *mnl.AttributeDecoder) error {
+					nd.ByteOrder = binary.BigEndian
+					for nd.Next() {
+						switch nd.Type() {
+						case unix.NFTA_HOOK_HOOKNUM:
+							hook = nd.Uint32()
+						case unix.NFTA_HOOK_DEV:
+							devs = append(devs, nd.String())
+						case nftaHookDevs:
+							nd.Nested(deviceList(&devs))
+						}
+					}
+					return nil
+				})
+			}
+		})
+		if err != nil {
+			return nil, fmt.Errorf("decoding chain: %w", err)
+		}
+		if !hasHook || !(family == unix.NFPROTO_NETDEV || (family == unix.NFPROTO_INET && hook == nfInetIngress)) {
+			continue
+		}
+		fam := map[byte]string{unix.NFPROTO_NETDEV: "netdev", unix.NFPROTO_INET: "inet"}[family]
+		out = append(out, deviceHook{what: fmt.Sprintf("nftables %s chain %s %s bound to it", fam, tableName, chainName), devices: devs})
+	}
+
+	fts, err := nftDump(unix.NFT_MSG_GETFLOWTABLE, unix.AF_UNSPEC, nil)
+	if err != nil {
+		return nil, fmt.Errorf("dumping flowtables: %w", err)
+	}
+	for _, m := range fts {
+		var tableName, name string
+		var devs []string
+		err := decodeAttrs(m.Data[4:], func(ad *mnl.AttributeDecoder) {
+			switch ad.Type() {
+			case nftaFlowtableTable:
+				tableName = ad.String()
+			case nftaFlowtableName:
+				name = ad.String()
+			case nftaFlowtableHook:
+				ad.Nested(func(nd *mnl.AttributeDecoder) error {
+					for nd.Next() {
+						if nd.Type() == nftaFlowtableHookDevs {
+							nd.Nested(deviceList(&devs))
+						}
+					}
+					return nil
+				})
+			}
+		})
+		if err != nil {
+			return nil, fmt.Errorf("decoding flowtable: %w", err)
+		}
+		out = append(out, deviceHook{what: "nftables flowtable " + tableName + " " + name + " bound to it", devices: devs})
+	}
+	return out, nil
+}
+
+// Flowtable attributes (include/uapi/linux/netfilter/nf_tables.h), missing
+// from x/sys/unix.
+const (
+	nftaFlowtableTable    = 1
+	nftaFlowtableName     = 2
+	nftaFlowtableHook     = 3
+	nftaFlowtableHookDevs = 3 // inside nftaFlowtableHook
+)
+
+// NFTA_DEVICE_NAME and NFTA_DEVICE_PREFIX: the members of a device list. A
+// prefix (Linux 6.16) is a wildcard spec such as "veth*", dumped without
+// its "*".
+const (
+	nftaDeviceName   = 1
+	nftaDevicePrefix = 2
+)
+
+// deviceList appends each device of a nested device list to devs, a prefix
+// with a trailing "*".
+func deviceList(devs *[]string) func(*mnl.AttributeDecoder) error {
+	return func(dd *mnl.AttributeDecoder) error {
+		for dd.Next() {
+			switch dd.Type() {
+			case nftaDevicePrefix:
+				*devs = append(*devs, strings.TrimSuffix(dd.String(), "*")+"*")
+			default:
+				*devs = append(*devs, dd.String())
+			}
+		}
+		return nil
+	}
+}
+
+// quarantineAlias starts the ifalias of a pod interface boxe-node set down.
+// The rest of the alias holds the routes the kernel removed with the link,
+// so that they can be put back after a restart of boxe-node.
+const quarantineAlias = "boxe-quarantine"
+
+func isQuarantined(l netlink.Link) bool {
+	f := strings.Fields(l.Attrs().Alias)
+	return len(f) > 0 && f[0] == quarantineAlias
+}
+
+// ifAliasMax is IFALIASZ less the NUL.
+const ifAliasMax = 255
+
+// Quarantine sets a pod interface down, so that no packet crosses it
+// whatever is hooked on it, and marks it as boxe-node's, with its routes.
+// It is a no-op on an interface already quarantined.
+func Quarantine(name string) error {
+	l, err := netlink.LinkByName(name)
+	if err != nil {
+		return err
+	}
+	if isQuarantined(l) {
+		return netlink.LinkSetDown(l)
+	}
+	routes, err := netlink.RouteListFiltered(netlink.FAMILY_ALL,
+		&netlink.Route{LinkIndex: l.Attrs().Index, Table: unix.RT_TABLE_UNSPEC},
+		netlink.RT_FILTER_OIF|netlink.RT_FILTER_TABLE)
+	if err != nil {
+		return fmt.Errorf("listing routes: %w", err)
+	}
+	alias := quarantineAlias
+	for _, r := range routes {
+		e, ok := encodeRoute(r)
+		if !ok || len(alias)+1+len(e) > ifAliasMax {
+			continue
+		}
+		alias += " " + e
+	}
+	if err := netlink.LinkSetAlias(l, alias); err != nil {
+		return fmt.Errorf("marking: %w", err)
+	}
+	return netlink.LinkSetDown(l)
+}
+
+// Release sets an interface boxe-node quarantined up again, puts its
+// routes back and removes the mark. It leaves any other interface alone.
+func Release(name string) error {
+	l, err := netlink.LinkByName(name)
+	if err != nil {
+		return err
+	}
+	// Only a pod veth: an alias is writable by anyone with CAP_NET_ADMIN.
+	if !isQuarantined(l) || l.Type() != "veth" {
+		return nil
+	}
+	f := strings.Fields(l.Attrs().Alias)
+	if err := netlink.LinkSetUp(l); err != nil {
+		return err
+	}
+	for _, e := range f[1:] {
+		r, err := decodeRoute(e, l.Attrs().Index)
+		if err != nil {
+			return fmt.Errorf("route %q: %w", e, err)
+		}
+		if err := netlink.RouteReplace(r); err != nil {
+			return fmt.Errorf("restoring route %s: %w", e, err)
+		}
+	}
+	return netlink.LinkSetAlias(l, "")
+}
+
+// Quarantined returns the interfaces boxe-node quarantined.
+func Quarantined() ([]string, error) {
+	links, err := netlink.LinkList()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, l := range links {
+		if isQuarantined(l) {
+			out = append(out, l.Attrs().Name)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// encodeRoute writes a unicast route through the link as
+// dst,table,scope,protocol[,src][,gw]. Routes the kernel recreates itself
+// (local table, IPv6 link-local) are skipped.
+func encodeRoute(r netlink.Route) (string, bool) {
+	if r.Dst == nil || r.Table == unix.RT_TABLE_LOCAL || r.Type != unix.RTN_UNICAST {
+		return "", false
+	}
+	if r.Dst.IP.To4() == nil && r.Dst.IP.IsLinkLocalUnicast() {
+		return "", false
+	}
+	s := fmt.Sprintf("%s,%d,%d,%d", r.Dst, r.Table, r.Scope, r.Protocol)
+	if r.Src != nil || r.Gw != nil {
+		s += "," + ipString(r.Src)
+	}
+	if r.Gw != nil {
+		s += "," + r.Gw.String()
+	}
+	return s, true
+}
+
+func ipString(ip net.IP) string {
+	if ip == nil {
+		return ""
+	}
+	return ip.String()
+}
+
+func decodeRoute(s string, ifindex int) (*netlink.Route, error) {
+	f := strings.Split(s, ",")
+	if len(f) < 4 || len(f) > 6 {
+		return nil, errors.New("malformed")
+	}
+	_, dst, err := net.ParseCIDR(f[0])
+	if err != nil {
+		return nil, err
+	}
+	var n [3]int
+	for i := range n {
+		if n[i], err = strconv.Atoi(f[i+1]); err != nil {
+			return nil, err
+		}
+	}
+	r := &netlink.Route{LinkIndex: ifindex, Dst: dst, Table: n[0], Scope: netlink.Scope(n[1]),
+		Protocol: netlink.RouteProtocol(n[2]), Type: unix.RTN_UNICAST}
+	if len(f) > 4 && f[4] != "" {
+		r.Src = net.ParseIP(f[4])
+	}
+	if len(f) > 5 {
+		r.Gw = net.ParseIP(f[5])
+	}
+	return r, nil
+}
+
+// LinkGuard is the node's Guard: ScanBypasses, Quarantine, Release and
+// Quarantined on the calling process's network namespace.
+type LinkGuard struct{}
+
+// Scan lists the pod veths skip does not claim and their bypasses.
+func (LinkGuard) Scan(skip func(string) bool) ([]string, []Bypass, error) {
+	links, err := netlink.LinkList()
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing links: %w", err)
+	}
+	var pods []string
+	for _, l := range links {
+		if l.Type() == "veth" && !skip(l.Attrs().Name) {
+			pods = append(pods, l.Attrs().Name)
+		}
+	}
+	slices.Sort(pods)
+	found, err := ScanBypasses(skip)
+	return pods, found, err
+}
+
+func (LinkGuard) Quarantine(name string) error   { return Quarantine(name) }
+func (LinkGuard) Release(name string) error      { return Release(name) }
+func (LinkGuard) Quarantined() ([]string, error) { return Quarantined() }

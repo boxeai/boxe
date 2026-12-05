@@ -451,9 +451,15 @@ func TestNodeAgent(t *testing.T) {
 		if after := e.elements(); after != before {
 			t.Errorf("rule set after restart differs:\n%s\n---\n%s", before, after)
 		}
+		// The old agent's table was left in place unowned; the new one takes
+		// it over by rebuilding it in one transaction, with the same
+		// elements, and owns it again.
 		logs := e.mustKubectl("-n", agentNS, "logs", newPod)
-		if strings.Contains(logs, "rule set applied") {
-			t.Errorf("restarted agent re-applied the rule set:\n%s", logs)
+		if !strings.Contains(logs, `"mismatch":"table flags 0x4, want 0x6"`) {
+			t.Errorf("restarted agent did not find the table left unowned:\n%s", logs)
+		}
+		if tbl := e.table(); !strings.Contains(tbl, "flags owner,persist") {
+			t.Errorf("restarted agent does not own the table:\n%s", tbl)
 		}
 		if !strings.Contains(logs, "recovered registration") {
 			t.Errorf("restarted agent did not recover registrations:\n%s", logs)
