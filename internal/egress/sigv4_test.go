@@ -466,7 +466,7 @@ func TestSigV4Request(t *testing.T) {
 	})
 
 	// Every Parse refusal: 400 with its reason in the event, no provider
-	// call, nothing forwarded (D9, D10).
+	// call, nothing forwarded.
 	signed := guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil)
 	mod := func(f func(g *guestRequest)) guestRequest {
 		g := signed
@@ -507,15 +507,15 @@ func TestSigV4Request(t *testing.T) {
 			g.path += "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=" + placeholderKey + "%2F20261128%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Signature=abc"
 			g.headers = slices.DeleteFunc(g.headers, func(x sigv4.Header) bool { return x.Name == "authorization" })
 		}), "SIGV4_PRESIGNED"},
-		{"raw + in the query (D9)", mod(func(g *guestRequest) { g.path += "?a=b+c" }), "SIGV4_PATH"},
+		{"raw + in the query", mod(func(g *guestRequest) { g.path += "?a=b+c" }), "SIGV4_PATH"},
 		{"signed header missing", mod(func(g *guestRequest) {
 			g.headers = slices.DeleteFunc(g.headers, func(x sigv4.Header) bool { return x.Name == "x-amz-content-sha256" })
 			g.headers = append(g.headers, sigv4.Header{Name: "x-amz-content-sha256", Value: sigv4.EmptySHA256})
 			setHeader("authorization", strings.Replace(auth, ", Signature=", ";zz-gone, Signature=", 1))(g)
 		}), "SIGV4_HEADER"},
-		{"scope region not the host's (D10)", guestSign(t, "GET", bucket, "s3", "eu-west-1", sigv4.EmptySHA256, nil), "SIGV4_HOST_MISMATCH"},
+		{"scope region not the host's", guestSign(t, "GET", bucket, "s3", "eu-west-1", sigv4.EmptySHA256, nil), "SIGV4_HOST_MISMATCH"},
 		{"scope service not the host's", guestSign(t, "GET", bucket, "sts", "us-east-1", sigv4.EmptySHA256, nil), "SIGV4_HOST_MISMATCH"},
-		{"global S3 endpoint outside us-east-1 (D10)", guestSign(t, "GET", "https://bk.s3.amazonaws.com/k", "s3", "eu-west-1", sigv4.EmptySHA256, nil), "SIGV4_HOST_MISMATCH"},
+		{"global S3 endpoint outside us-east-1", guestSign(t, "GET", "https://bk.s3.amazonaws.com/k", "s3", "eu-west-1", sigv4.EmptySHA256, nil), "SIGV4_HOST_MISMATCH"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newAWSHarness(t)
@@ -525,7 +525,7 @@ func TestSigV4Request(t *testing.T) {
 			}
 		})
 	}
-	t.Run("TRACE and CONNECT-like methods on an awsSigV4 host: route denial, no provider call (D59)", func(t *testing.T) {
+	t.Run("TRACE and CONNECT-like methods on an awsSigV4 host: route denial, no provider call", func(t *testing.T) {
 		for _, m := range []string{"TRACE", "trace"} {
 			h := newAWSHarness(t)
 			sent := h.run(t, guestSign(t, m, bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil))
@@ -597,7 +597,7 @@ func TestSigV4Request(t *testing.T) {
 		}
 	})
 
-	// Provider outcomes, as for header credentials (D56).
+	// Provider outcomes, as for header credentials.
 	for _, c := range []struct {
 		name    string
 		err     error
@@ -637,7 +637,7 @@ func TestSigV4Request(t *testing.T) {
 		h.srv.Credentials = &ProviderCredentials{Registry: NewProviderRegistry(nil)}
 		h.expectRefused(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil), 500, "credential_provider_unknown", "")
 	})
-	t.Run("a role URI goes to the aws provider, static keys to the k8s one (D93)", func(t *testing.T) {
+	t.Run("a role URI goes to the aws provider, static keys to the k8s one", func(t *testing.T) {
 		h := newAWSHarness(t)
 		p, cs := registry()
 		cs["aws.boxe.dev"].awsResp = &credproviderv1.FetchAWSCredentialsResponse{AccessKeyId: "AKIAROLE", SecretAccessKey: testSecretKey, SessionToken: testSessionTok}

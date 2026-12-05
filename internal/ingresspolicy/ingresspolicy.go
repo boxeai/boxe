@@ -1,7 +1,7 @@
 // Package ingresspolicy decides whether a verified Caller may reach a port of
 // a target Sandbox, from the IngressPolicies in the target's namespace. It is
 // pure: no I/O, no Kubernetes client, no logging, no clock. The Ingress
-// Gateway (P4.4, P4.5) authenticates the Caller, finds the target and its
+// Gateway authenticates the Caller, finds the target and its
 // policies, and asks Decide; docs/dev/contracts/ingress-decision.md is the
 // contract both sides build against.
 //
@@ -27,20 +27,20 @@
 //     such a policy may have selected the target, the reason is
 //     PolicyInvalid.
 //
-// Decisions (D2, D5-D8; docs/reference/ingresspolicy.md states them), marked
-// DECISION(P4.1) where they are implemented:
+// Decisions (docs/reference/ingresspolicy.md states them), marked
+// DECISION where they are implemented:
 //
 //   - Each from entry names exactly one kind, and each kind matches exactly
 //     one Caller kind: creator, groups and emails match People only,
 //     spiffeIDs Services only, sandboxes Sandboxes only. A Sandbox is never
 //     matched by SPIFFE ID, so a Sandbox in another namespace can never be
-//     allowed. (D5, D7)
+//     allowed.
 //   - An empty sandboxSelector or sandboxes selector means every Sandbox in
-//     the namespace, as in EgressPolicy and NetworkPolicy. (D8)
+//     the namespace, as in EgressPolicy and NetworkPolicy.
 //   - creator compares the Kubernetes username stamped at admission with
-//     the Username the gateway derives for the Person. (D2)
+//     the Username the gateway derives for the Person.
 //   - An email matches only when the login says it is verified, and is
-//     compared byte for byte. (D6)
+//     compared byte for byte.
 //   - Only labels with the prefix boxe.dev/ are seen, on the target and on a
 //     calling Sandbox, whatever the inputs carry.
 package ingresspolicy
@@ -159,7 +159,7 @@ type Person struct {
 	Issuer, Subject string
 	// Username is the Kubernetes username the API server gives this Person
 	// under the install's authentication config: what creator stamping
-	// (P4.2) records. Empty when it cannot be derived; creator then never
+	// records. Empty when it cannot be derived; creator then never
 	// matches.
 	Username string
 	// Email and EmailVerified are the token's email and email_verified.
@@ -203,8 +203,8 @@ type Target struct {
 	// Labels are the target's selection labels. Keys without the boxe.dev/
 	// prefix are ignored.
 	Labels map[string]string
-	// Creator is the Kubernetes username stamped on the Sandbox at admission
-	// (P4.2), or empty when none is stamped.
+	// Creator is the Kubernetes username stamped on the Sandbox at admission,
+	// or empty when none is stamped.
 	Creator string
 }
 
@@ -329,7 +329,7 @@ func matches(from v1alpha1.CallerSelector, policyNamespace string, in Input, cal
 	c := in.Caller
 	switch {
 	case from.Creator != nil:
-		// DECISION(P4.1), ruled D2: creator matches People only, by exact equality of
+		// DECISION: creator matches People only, by exact equality of
 		// the Kubernetes username stamped on the target with the Person's
 		// derived Username. No stamp, or no derivable Username, matches
 		// nobody. Options were: Kubernetes username (chosen, it is what
@@ -346,7 +346,7 @@ func matches(from v1alpha1.CallerSelector, policyNamespace string, in Input, cal
 		}
 		return SelectorGroups, false
 	case from.Emails != nil:
-		// DECISION(P4.1), ruled D6: an email matches only when the login marks it
+		// DECISION: an email matches only when the login marks it
 		// verified, and compares exactly (no case folding). Options were:
 		// require email_verified (chosen), trust the email claim as is.
 		if c.Person == nil || !c.Person.EmailVerified || c.Person.Email == "" {
@@ -354,7 +354,7 @@ func matches(from v1alpha1.CallerSelector, policyNamespace string, in Input, cal
 		}
 		return SelectorEmails, slices.Contains(from.Emails, v1alpha1.Email(c.Person.Email))
 	case from.SPIFFEIDs != nil:
-		// DECISION(P4.1), ruled D5: spiffeIDs matches Services only. A Sandbox Caller's
+		// DECISION: spiffeIDs matches Services only. A Sandbox Caller's
 		// SPIFFE ID is never compared, so Sandboxes are allowed only by the
 		// same-namespace sandboxes selector. Options were: Services only
 		// (chosen), also Sandbox SPIFFE IDs (would allow cross-namespace

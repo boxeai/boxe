@@ -23,7 +23,7 @@ func Decode(obj map[string]any) (*v1alpha1.IngressPolicy, error) {
 // Check is the gateway's whole verdict on one IngressPolicy as served:
 // nil when Decode and Validate both pass and the policy is in force, else
 // why it allows nothing. boxe-controller writes it as the Accepted
-// condition (P5.6), so the condition is the gateway's own validation, never
+// condition, so the condition is the gateway's own validation, never
 // a copy of it.
 func Check(obj map[string]any) error {
 	p, err := Decode(obj)

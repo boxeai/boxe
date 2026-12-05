@@ -185,7 +185,7 @@ type stream struct {
 	guest     *net.TCPConn
 	authority string
 	cred      *credential
-	// opened is when the Guest connection was accepted (D97's window).
+	// opened is when the Guest connection was accepted (the narrowing window).
 	opened time.Time
 
 	ctx    context.Context

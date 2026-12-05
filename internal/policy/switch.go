@@ -10,7 +10,7 @@ import (
 
 // Change is how two effective policies differ on the destinations one host
 // pattern matches on one leg and port (Compare). boxectl's lint uses it for
-// what switching an Audit policy to Enforce would change (D41, D47).
+// what switching an Audit policy to Enforce would change.
 type Change struct {
 	// Narrows: some request the first policy allows the second denies, or
 	// may (a verdict lowered, routes not proven to be kept, a would-deny

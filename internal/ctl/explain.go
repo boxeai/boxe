@@ -3,8 +3,8 @@
 //
 // Derived from ate-gress (https://github.com/ate-tooling/ate-gress),
 // internal/ctl/explain.go at v0.1.1, adapted to boxe: the Sandbox's
-// selected policies, verdicts, the deciding host pattern (D19), Audit
-// shadowing (D41) and the credential effect.
+// selected policies, verdicts, the deciding host pattern, Audit
+// shadowing and the credential effect.
 
 package ctl
 

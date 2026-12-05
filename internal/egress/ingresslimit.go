@@ -7,15 +7,15 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// The D67 limit on new ingress hostnames, per Sandbox, per gateway replica.
+// The limit on new ingress hostnames, per Sandbox, per gateway replica.
 //
-// DECISION(P4.6): a token bucket of 16 with one new hostname every 10
+// DECISION: a token bucket of 16 with one new hostname every 10
 // seconds, a hostname being new when this Sandbox has not opened it on this
 // replica within the last 15 minutes (the Ingress Gateway's leaf lifetime;
 // a hostname in use is refreshed on every request and so never new again).
 // Per Sandbox and replica that admits at most 16 + 0.1 x 900 = 106 new
 // names per 15 minutes, against the 64 + 1 x 900 = 964 one boxe-ingress
-// replica certifies (D60), so a single Guest cycling hostnames uses at most
+// replica certifies, so a single Guest cycling hostnames uses at most
 // a ninth of it per egress replica (two replicas: under a quarter), while an
 // agent that talks to a handful of peers never meets the limit.
 const (
@@ -26,7 +26,7 @@ const (
 )
 
 // IngressLimiter is the per-Sandbox token bucket on new ingress-domain
-// hostnames (D67). It is consulted after the policy allowed a request and
+// hostnames. It is consulted after the policy allowed a request and
 // before any token is minted or any connection to boxe-ingress made, and
 // it never asks whether the target exists. Repeat hostnames are never
 // limited and spend nothing.
@@ -175,7 +175,7 @@ func NewIngressLimitMetrics(reg prometheus.Registerer) *IngressLimitMetrics {
 		}),
 	}
 	// Every result exists from the start, at 0, so increase() over a
-	// replica's first refusal is not lost (an alert, P5.2).
+	// replica's first refusal is not lost (an alert).
 	for _, r := range IngressHostResults {
 		m.Checks.WithLabelValues(r)
 	}

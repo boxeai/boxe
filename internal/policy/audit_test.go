@@ -100,7 +100,7 @@ func TestAuditEnforcePrecedence(t *testing.T) {
 	})
 }
 
-// D19's slot rule with Audit: an Enforce rule at a less specific pattern
+// The slot rule with Audit: an Enforce rule at a less specific pattern
 // still decides over a more specific Audit rule, both for the host verdict
 // and for requests. Among Audit rules alone the most specific decides.
 func TestAuditSpecificity(t *testing.T) {

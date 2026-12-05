@@ -1,8 +1,8 @@
 // Package certminter mints the Egress Gateway's MITM leaf certificates: one
 // per server name, from the MITM CA, served to Envoy over delta SDS as the
 // on-demand certificate of the inspected chain (architecture section 7). The
-// Ingress Gateway's serving leaves use it too (P4.4), with a name filter,
-// the bounds of D60 and a name-constrained CA.
+// Ingress Gateway's serving leaves use it too, with a name filter,
+// the bounds below and a name-constrained CA.
 //
 // Envoy asks only for server names its server-name table routed to the
 // inspected chain, so the minter decides nothing about policy; it refuses
@@ -86,7 +86,7 @@ var (
 // two thirds of its lifetime remain, so Envoy's re-requests after a
 // resource TTL get a fresh one.
 //
-// Bounds (D60): no lock is held across key generation or signing, so mints
+// Bounds: no lock is held across key generation or signing, so mints
 // for different names run in parallel and concurrent requests for one name
 // share one mint. All leaves signed within KeyLifetime share one P-256 key,
 // so a mint is one signature. The cache is a map plus a list in mint order:
@@ -96,7 +96,7 @@ var (
 // hold one. A renewal (the name still holds a live leaf) is neither rate
 // limited nor capped: it replaces a leaf, it adds none.
 //
-// DECISION(P4.4b): past the cap, new names are refused rather than older
+// DECISION: past the cap, new names are refused rather than older
 // leaves evicted:
 // Envoy keeps every leaf it was served until its resource TTL whatever the
 // minter forgets, so evicting would bound the minter's memory but not

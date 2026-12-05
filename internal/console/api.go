@@ -153,7 +153,7 @@ func (a *API) permissions(ctx context.Context, ns string) map[string]Permission 
 		a.permMu.Unlock()
 		return p
 	}
-	// Sandboxes are created and deleted as boxe Sandboxes (P8.1), as
+	// Sandboxes are created and deleted as boxe Sandboxes, as
 	// boxectl sandbox does.
 	boxe := v1alpha1.GroupVersion.Group
 	out := map[string]Permission{

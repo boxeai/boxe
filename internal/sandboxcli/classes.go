@@ -23,13 +23,13 @@ import (
 	"github.com/samueltorres/boxe/internal/sandboxrender"
 )
 
-// ClassGVR is the SandboxClass (P8.4), cluster-scoped.
+// ClassGVR is the SandboxClass, cluster-scoped.
 var ClassGVR = v1alpha1.GroupVersion.WithResource("sandboxclasses")
 
-// CreateRequest is what a person chooses for a new Sandbox (D115): a class
+// CreateRequest is what a person chooses for a new Sandbox: a class
 // and, inside its bounds, an image, the container's command and arguments,
-// added environment variables, a size, and the TCP ports it declares
-// (Q216). Nothing else: no labels, annotations, security or policy.
+// added environment variables, a size, and the TCP ports it declares.
+// Nothing else: no labels, annotations, security or policy.
 type CreateRequest struct {
 	Namespace string            `json:"namespace"`
 	Name      string            `json:"name"`
@@ -158,7 +158,7 @@ type ClassSummary struct {
 	MaxMemory     string            `json:"maxMemory"`
 	Labels        map[string]string `json:"labels"`
 	// RunAsUser and RunAsGroup are the UID and GID agent code runs as, at
-	// level NonRoot only (Q215); 0 at the other levels, which run as root.
+	// level NonRoot only; 0 at the other levels, which run as root.
 	RunAsUser  int64    `json:"runAsUser,omitempty"`
 	RunAsGroup int64    `json:"runAsGroup,omitempty"`
 	Env        []string `json:"env"`
@@ -230,7 +230,7 @@ func SummarizeClass(cl *v1alpha1.SandboxClass) ClassSummary {
 	return s
 }
 
-// ListClasses lists the SandboxClasses the user may use in ns (D113: the
+// ListClasses lists the SandboxClasses the user may use in ns (the
 // verb use on the class, asked of the API server), each with the policies
 // of ns that would select its Sandboxes. When the API server cannot be
 // asked, every class is listed and a warning says so.

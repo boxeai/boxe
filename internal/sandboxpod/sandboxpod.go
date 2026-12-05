@@ -1,5 +1,5 @@
-// Package sandboxpod is what a Sandbox pod must be (P5.10,
-// docs/dev/contracts/sandbox-pod-admission.md). The ValidatingAdmissionPolicy
+// Package sandboxpod is what a Sandbox pod must be
+// (docs/dev/contracts/sandbox-pod-admission.md). The ValidatingAdmissionPolicy
 // boxe-sandbox-pod (deploy/charts/boxe/templates/boxe-sandbox-pod.yaml) enforces it at
 // admission; this package holds the one rule boxe-node and boxe-identity
 // check again, so that a pod admitted without the policy (deleted,
@@ -25,12 +25,11 @@ const (
 	BindingName = "boxe-sandbox-pod"
 )
 
-// SystemNamespaces are left out of the admission policy (Q212, decided by
-// the user on 2026-11-30): with boxe-install missing, the policy's
-// parameterNotFoundAction Deny would otherwise refuse the cluster's own pods
-// and boxe's components, which are what restore it. So a Sandbox pod there is
-// not checked at admission, and boxe-node and boxe-identity refuse it
-// outright (InSystemNamespace): no Sandbox runs in these namespaces.
+// SystemNamespaces are left out of the admission policy: with boxe-install
+// missing, the policy's parameterNotFoundAction Deny would otherwise refuse
+// the cluster's own pods and boxe's components, which are what restore it.
+// So a Sandbox pod there is not checked at admission, and boxe-node and
+// boxe-identity refuse it outright (InSystemNamespace): no Sandbox runs in these namespaces.
 // deploy/charts/boxe/templates/boxe-sandbox-pod.yaml's namespaceSelector names the same
 // list (TestSystemNamespacesMatchThePolicy).
 var SystemNamespaces = []string{"kube-system", installsettings.Namespace}
@@ -59,7 +58,7 @@ func RuntimeClassAllowed(pod *corev1.Pod, allowed []string) bool {
 // Privileged reports whether any container of the pod (init and ephemeral
 // ones too) asks for privileged: true. Inside a Kata VM that is root with
 // every capability over the Guest only, while the runtime sets
-// privileged_without_host_devices (D123); boxe-node checks that setting
+// privileged_without_host_devices; boxe-node checks that setting
 // before it registers such a pod (internal/nodeagent).
 func Privileged(pod *corev1.Pod) bool {
 	if pod == nil {

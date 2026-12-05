@@ -27,7 +27,7 @@ import (
 // SessionKeyField is the key of the session key in its Secret.
 const SessionKeyField = "key"
 
-// people are the run subcommand's People (P4.5) flags. Without
+// people are the run subcommand's People flags. Without
 // --oidc-issuer People are not configured: every request without a
 // certificate or Sandbox Token is refused as unauthenticated.
 type people struct {
@@ -80,7 +80,7 @@ func inDomain(host, domain string) bool {
 
 // authenticator builds the Authenticator, or nil when People are not
 // configured. It refuses to start on an incomplete configuration (fail
-// closed): no username claim, no explicit prefix (D2: never defaulted),
+// closed): no username claim, no explicit prefix (never defaulted),
 // a missing key.
 func (p *people) authenticator(fs *flag.FlagSet, domain string, log *slog.Logger) (*personauth.Authenticator, error) {
 	if *p.issuer == "" {
@@ -93,7 +93,7 @@ func (p *people) authenticator(fs *flag.FlagSet, domain string, log *slog.Logger
 		}
 	})
 	if !prefixSet {
-		return nil, errors.New("--oidc-username-prefix must be given explicitly with --oidc-issuer (D2: no defaulting; \"\" for none)")
+		return nil, errors.New("--oidc-username-prefix must be given explicitly with --oidc-issuer (no defaulting; \"\" for none)")
 	}
 	loginHost := p.loginHostFor(domain)
 	if !inDomain(loginHost, domain) {

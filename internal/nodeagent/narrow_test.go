@@ -174,7 +174,7 @@ func TestNarrowingDebounceRestartsOnEachChange(t *testing.T) {
 	h.wantResets(resetCall{"uid-a", time.Time{}, ReasonPolicyNarrowed})
 }
 
-// Q205: under constant churn, faster than the 1 s debounce, the comparison
+// Under constant churn, faster than the 1 s debounce, the comparison
 // still runs NarrowingDebounceMax after the first change of each burst.
 func TestNarrowingDebounceCappedUnderChurn(t *testing.T) {
 	h := newNarrowHarness(t)
@@ -239,7 +239,7 @@ func TestLabelChangeIsCompared(t *testing.T) {
 	h.wantResets(resetCall{"uid-a", time.Time{}, ReasonPolicyNarrowed})
 }
 
-// While the policy cannot be determined (stale, D98), nothing is compared
+// While the policy cannot be determined (stale), nothing is compared
 // and the last known slots are kept; once it can, the comparison runs
 // against them.
 func TestUnknownPolicyKeepsTheBaseline(t *testing.T) {

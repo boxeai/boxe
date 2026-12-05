@@ -46,7 +46,7 @@ func FuzzVerify(f *testing.F) {
 	}
 	parts := strings.Split(tok, ".")
 	f.Add(tok)
-	// P5.3 finding: the same signature with other base64url padding bits.
+	// A fuzzing finding: the same signature with other base64url padding bits.
 	f.Add(repad(tok))
 	f.Add(parts[0] + "." + parts[1] + ".")
 	f.Add(parts[0] + "." + parts[1] + "." + parts[2] + "=")
@@ -82,7 +82,7 @@ func repad(s string) string {
 	return s[:len(s)-1] + string(alpha[i^1])
 }
 
-// TestVerifyCanonicalEncoding is the regression for the P5.3 finding:
+// TestVerifyCanonicalEncoding is the regression for a fuzzing finding:
 // Verify accepted a token whose signature was spelled with non-zero
 // base64url padding bits, so one signed token had several accepted
 // spellings. A 2048-bit signature is 342 characters, the last carrying 2

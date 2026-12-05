@@ -232,7 +232,7 @@ func TestStatusWrites(t *testing.T) {
 	}
 }
 
-// TestStatusPatchGuardsServedSpec (D81): the first op tests /spec against
+// TestStatusPatchGuardsServedSpec: the first op tests /spec against
 // the spec exactly as served, fields this build does not know included.
 func TestStatusPatchGuardsServedSpec(t *testing.T) {
 	u := obj(t, unknownField)
@@ -262,7 +262,7 @@ func TestStatusPatchGuardsServedSpec(t *testing.T) {
 	}
 }
 
-// TestNoWritesUntrusted (D81): while the sentinel is missing or pruned the
+// TestNoWritesUntrusted: while the sentinel is missing or pruned the
 // controller writes nothing, the gauge says why, and a pending change is
 // written once trusted again.
 func TestNoWritesUntrusted(t *testing.T) {

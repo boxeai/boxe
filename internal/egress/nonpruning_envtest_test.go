@@ -21,7 +21,7 @@ import (
 	"github.com/samueltorres/boxe/api/v1alpha1"
 )
 
-// TestNonPruningUnderSkew is D82's proof (verification 1 and 2), adapted
+// TestNonPruningUnderSkew proves the non-pruning schema, adapted
 // from TestStatusWritesUnderSkew: with the non-pruning schema (revision 7),
 // an API server whose EgressPolicy CRD no longer knows routes, but keeps
 // the preserve markers, stores every write without pruning them. The same
@@ -241,7 +241,7 @@ spec:
 }
 
 // unpreserve removes every x-kubernetes-preserve-unknown-fields marker in a
-// CRD (or part of one): the CRD as it was before D82, which prunes.
+// CRD (or part of one): the CRD as it was before revision 7, which prunes.
 func unpreserve(v any) {
 	switch n := v.(type) {
 	case map[string]any:

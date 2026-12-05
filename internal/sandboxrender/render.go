@@ -1,13 +1,13 @@
 // Package sandboxrender turns a SandboxClass, a Sandbox and the install's
-// settings into the pod a Sandbox runs (P8.4, D112-D123,
-// docs/dev/architecture.md section 11), or into a typed refusal. It is
+// settings into the pod a Sandbox runs
+// (docs/dev/architecture.md section 11), or into a typed refusal. It is
 // pure: no API calls, no clock. boxe-controller's reconciler
 // (internal/sandboxreconcile) is its only caller in the product; boxectl
 // and the tests use it to say in advance what a class allows.
 //
 // What the class and the Sandbox choose is bounded here; what protects the
 // node is fixed here and enforced again, independently, by the
-// boxe-sandbox-pod admission policy (P5.10), which does not trust this
+// boxe-sandbox-pod admission policy, which does not trust this
 // renderer to be right:
 //
 //   - the class's RuntimeClass, which must be one of the install's;
@@ -24,9 +24,9 @@
 // the trust init container with the two ClusterTrustBundles and the CA
 // variables, networkPolicyManagement Unmanaged, requests equal to limits.
 //
-// The security level (D123) decides what agent code may do to its own
+// The security level decides what agent code may do to its own
 // Guest, never to the node: NonRoot (the class's UID and GID, 1000 when
-// absent, Q215; no capabilities), Root (UID 0,
+// absent; no capabilities), Root (UID 0,
 // the runtime's default capabilities plus the class's additions) or
 // Privileged (privileged: true inside the VM, which is safe only while the
 // Kata runtime sets privileged_without_host_devices; boxe-node checks that,
@@ -57,8 +57,7 @@ import (
 // Labels and keys boxe sets.
 const (
 	// LabelClass is set on every class-made pod: its value is the class's
-	// name, so a policy can select a class with no label an admin wrote
-	// (D114, D117).
+	// name, so a policy can select a class with no label an admin wrote.
 	LabelClass = "boxe.dev/class"
 	// LabelSandbox is the per-Sandbox selection label. The binding derives
 	// it from the identity name (sandboxbinding.SelectionLabels); no class,
@@ -83,7 +82,7 @@ const (
 	// installs into the system store.
 	MITMBundle = TrustDir + "/boxe-mitm.pem"
 	// NonRootUID is the UID and GID of level NonRoot when the class sets
-	// neither security.runAsUser nor security.runAsGroup (Q215).
+	// neither security.runAsUser nor security.runAsGroup.
 	NonRootUID int64 = 1000
 	// MaxID is the largest UID or GID a class may set.
 	MaxID int64 = 2147483647
@@ -116,8 +115,8 @@ func SettingsFrom(s installsettings.Settings) Settings {
 	return Settings{RuntimeClasses: s.RuntimeClasses()}
 }
 
-// Refusal is why a Sandbox gets no backend objects: a Claimed reason of
-// D122 and a message for people.
+// Refusal is why a Sandbox gets no backend objects: a Claimed reason
+// and a message for people.
 type Refusal struct {
 	Reason  string
 	Message string
@@ -135,12 +134,12 @@ type Resolved struct {
 	CPU    resource.Quantity
 	Memory resource.Quantity
 	Level  v1alpha1.SecurityLevel
-	// UID and GID are level NonRoot's (Q215); unused at the other levels.
+	// UID and GID are level NonRoot's; unused at the other levels.
 	UID, GID int64
 }
 
 // IDs are the UID and GID of the class's level NonRoot: its runAsUser and
-// runAsGroup, NonRootUID for each one absent (Q215).
+// runAsGroup, NonRootUID for each one absent.
 func IDs(c *v1alpha1.SandboxClass) (uid, gid int64) {
 	uid, gid = NonRootUID, NonRootUID
 	if sec := c.Spec.Security; sec != nil {
@@ -155,7 +154,7 @@ func IDs(c *v1alpha1.SandboxClass) (uid, gid int64) {
 }
 
 // ValidatePorts checks a Sandbox's ports as the CRD's schema does: TCP
-// ports 1-65535, at most 16, each once (Q216).
+// ports 1-65535, at most 16, each once.
 func ValidatePorts(ports []v1alpha1.Port) error {
 	var errs []error
 	if len(ports) > 16 {
@@ -335,7 +334,7 @@ func ValidateClass(c *v1alpha1.SandboxClass, s Settings) error {
 			add("placement.tolerations has %d entries, at most 8", len(pl.Tolerations))
 		}
 		for i, t := range pl.Tolerations {
-			// DECISION(P8.4): no wildcard toleration and none of the
+			// DECISION: no wildcard toleration and none of the
 			// not-enforcing taint: either would let Sandboxes onto a node
 			// whose boxe-node has no standing drop yet.
 			switch {
@@ -517,7 +516,7 @@ func Resolve(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox) (Resolved, *Refusal
 		case slices.Contains(TrustEnv, e.Name):
 			return r, refuse(v1alpha1.ReasonEnvNotAllowed, "env %s is set by boxe (the trust bundle); a Sandbox's env only adds names", e.Name)
 		case slices.ContainsFunc(c.Spec.Env, func(ce v1alpha1.EnvVar) bool { return ce.Name == e.Name }):
-			// DECISION(P8.4): env is add-only (open point 8).
+			// DECISION: env is add-only.
 			return r, refuse(v1alpha1.ReasonEnvNotAllowed, "env %s is set by SandboxClass %s; a Sandbox's env only adds names", e.Name, c.Name)
 		}
 	}
@@ -548,7 +547,7 @@ func literal(s string) string { return strings.ReplaceAll(s, "$", "$$") }
 // Render returns the pod template for Sandbox sb of class c, or why there
 // is none: ClassNotAccepted, ImageNotAllowed, ResourcesNotAllowed,
 // EnvNotAllowed or PortsNotAllowed. The pod declares the Sandbox's own
-// ports (Q216).
+// ports.
 func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.PodTemplateSpec, *Refusal) {
 	if err := ValidateClass(c, s); err != nil {
 		return corev1.PodTemplateSpec{}, refuse(v1alpha1.ReasonClassNotAccepted, "SandboxClass %s is not accepted: %v", c.Name, oneLine(err))
@@ -642,14 +641,14 @@ func nonRoot(uid, gid int64) *corev1.SecurityContext {
 		SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
 }
 
-// mainSecurity is container main's security context at r's level (D123).
+// mainSecurity is container main's security context at r's level.
 func mainSecurity(r Resolved, sec *v1alpha1.ClassSecurity) *corev1.SecurityContext {
 	switch r.Level {
 	case v1alpha1.SecurityRoot:
 		sc := &corev1.SecurityContext{RunAsNonRoot: ptr(false), RunAsUser: ptr(int64(0)), RunAsGroup: ptr(int64(0)), Privileged: ptr(false),
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}}
 		if sec != nil && len(sec.AddCapabilities) > 0 {
-			// DECISION(P8.4): capabilities only add (open point 5).
+			// DECISION: capabilities only add.
 			sc.Capabilities = &corev1.Capabilities{}
 			for _, c := range sec.AddCapabilities {
 				sc.Capabilities.Add = append(sc.Capabilities.Add, corev1.Capability(c))
@@ -660,7 +659,7 @@ func mainSecurity(r Resolved, sec *v1alpha1.ClassSecurity) *corev1.SecurityConte
 		return &corev1.SecurityContext{RunAsNonRoot: ptr(false), RunAsUser: ptr(int64(0)), RunAsGroup: ptr(int64(0)), Privileged: ptr(true),
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined}}
 	}
-	// Q215: the class's IDs, still with every capability dropped (SETUID
+	// The class's IDs, still with every capability dropped (SETUID
 	// and SETGID included) and no privilege escalation.
 	return nonRoot(r.UID, r.GID)
 }
@@ -670,7 +669,7 @@ func oneLine(err error) string { return strings.ReplaceAll(err.Error(), "\n", ";
 func ptr[T any](v T) *T { return &v }
 
 // BackendName is the name of the SandboxTemplate and SandboxWarmPool
-// boxe-controller renders for the Sandbox with this UID (D120): unique per
+// boxe-controller renders for the Sandbox with this UID: unique per
 // Sandbox, so a re-created Sandbox of the same name never meets another's.
 func BackendName(uid types.UID) string { return "boxe-" + string(uid) }
 
@@ -689,7 +688,7 @@ func OwnerRef(sb *v1alpha1.Sandbox) metav1.OwnerReference {
 
 // Template is the SandboxTemplate holding pod, owned by sb. It carries no
 // labels, annotations or creator stamp of its own: the stamp travels on the
-// claim (D105), and the pod's labels are pod's.
+// claim, and the pod's labels are pod's.
 func Template(sb *v1alpha1.Sandbox, pod corev1.PodTemplateSpec) (*unstructured.Unstructured, error) {
 	return template(BackendName(sb.UID), sb.Namespace, OwnerRef(sb), pod)
 }

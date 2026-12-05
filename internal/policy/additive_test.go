@@ -36,7 +36,7 @@ func slotsOf(t *testing.T, lines ...string) []Slot {
 	return out
 }
 
-// TestAdditive is D97's additive test: a change is additive when every old
+// TestAdditive: a change is additive when every old
 // slot survives identically and no added slot is a Deny or is more specific
 // than an old slot with a different verdict.
 func TestAdditive(t *testing.T) {

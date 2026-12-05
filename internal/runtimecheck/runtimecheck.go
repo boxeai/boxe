@@ -1,5 +1,5 @@
 // Package runtimecheck tells boxe-node whether a privileged container under
-// a RuntimeClass sees only its Guest's devices (P8.4, D123, open point 4).
+// a RuntimeClass sees only its Guest's devices.
 //
 // A SandboxClass at level Privileged renders privileged: true. Under Kata
 // that is root over the Guest only while the CRI runtime's handler sets

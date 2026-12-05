@@ -1,4 +1,4 @@
-// Package tunnel is the Tunnel in boxe-node (P1.7): for each Sandbox
+// Package tunnel is the Tunnel in boxe-node: for each Sandbox
 // registration (docs/dev/contracts/node-listeners.md) it listens on the
 // registration's Tunnel port, to which nftables redirects every TCP
 // connection the Sandbox opens, and carries each accepted connection to the
@@ -208,7 +208,7 @@ func (t *Tunnel) Remove(reg nodeagent.Registration) {
 
 // ResetStreams resets, with a TCP RST, every open tunnel of the
 // registration with pod UID podUID that was accepted at or after since
-// (every one, for the zero time), and returns how many (D97: its policy
+// (every one, for the zero time), and returns how many (its policy
 // narrowed). The Sandbox keeps its certificate and new tunnels are made as
 // before: the gateway decides each of them.
 func (t *Tunnel) ResetStreams(podUID string, since time.Time, why string) int {

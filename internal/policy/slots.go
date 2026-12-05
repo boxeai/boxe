@@ -11,8 +11,8 @@ import (
 // that leg and port is Pattern. Reason is ReasonAllowed (Verdict Inspect or
 // Passthrough) or ReasonPolicyRejected (Verdict Deny).
 //
-// The Egress Gateway turns the TLS slots into Envoy's server-name table
-// (P1.9): Envoy picks the chain alone, so the table must give exactly the
+// The Egress Gateway turns the TLS slots into Envoy's server-name table:
+// Envoy picks the chain alone, so the table must give exactly the
 // answers Decide gives.
 type Slot struct {
 	Pattern HostPattern
@@ -94,7 +94,7 @@ func (p *Policy) coveringSlot(k slotKey) (slot, bool) {
 }
 
 // Shadow is an Audit rule's host pattern and port that an enforcing rule
-// decides instead (D41): the Audit rule has no effect there, neither its
+// decides instead: the Audit rule has no effect there, neither its
 // host verdict nor its routes.
 type Shadow struct {
 	// Rule is the Audit rule, with the pattern and port shadowed.

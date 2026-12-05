@@ -5,7 +5,7 @@
 // with a hole punch, so it takes no space although Envoy only appends.
 //
 // It is the Ingress Gateway's copy of the egress connection log's follower
-// (internal/egress/connlog.go, P1.11), made generic; egress can move to it.
+// (internal/egress/connlog.go), made generic; egress can move to it.
 package logfollow
 
 import (

@@ -1,7 +1,7 @@
 // Package policy compiles the EgressPolicies that select one Sandbox into the
 // Sandbox's effective policy and decides destinations against it. It is pure:
-// no I/O, no Kubernetes client, no logging. The Egress Gateway (P1.9) asks it
-// for a Verdict per connection and per inner request; the DNS relay (P1.8)
+// no I/O, no Kubernetes client, no logging. The Egress Gateway asks it
+// for a Verdict per connection and per inner request; the DNS relay
 // asks it which names to answer.
 //
 // Semantics (docs/dev/architecture.md section 6; docs/dev/design-decisions.md,
@@ -23,7 +23,7 @@
 //     and one tlsPassthrough, conflict. Every policy holding such a rule is
 //     rejected. So do two rules naming the same pattern, leg and port with
 //     different credential effects, one with a credential and one without
-//     included (P2.4, decision D50).
+//     included.
 //   - A policy that is rejected, for a conflict or because it holds something
 //     the engine cannot compile, allows nothing and keeps denying its hosts:
 //     each pattern and port it names becomes a deny at that pattern's
@@ -38,7 +38,7 @@
 //     does not shadow a matching "*.name" rule on the dialed port.
 //   - Conflicts are found per Sandbox, from the policies selecting it. A
 //     policy pair that conflicts only where both select a Sandbox is rejected
-//     for those Sandboxes; the controller (P2.5) reports a policy as rejected
+//     for those Sandboxes; the controller reports a policy as rejected
 //     when any Sandbox's compile rejects it.
 //   - http and tlsPassthrough on the same pattern and port never conflict:
 //     they apply to different legs.
@@ -50,7 +50,7 @@
 //     trailing dot before matching; anything that is then neither a valid
 //     name nor an IP literal is denied.
 //
-// Routes (P2.2, DecideRequest in route.go, ported from ate-gress):
+// Routes (DecideRequest in route.go, ported from ate-gress):
 //
 //   - An http or https rule with routes omitted allows any request; a route
 //     with paths omitted allows any path for its methods; routes: [] allows
@@ -66,7 +66,7 @@
 //   - A route that does not compile rejects its policy as Invalid, which
 //     then keeps denying its hosts like any rejected policy.
 //
-// Audit (P2.5, decisions D40-D44; docs/reference/egresspolicy.md, "Audit
+// Audit (docs/reference/egresspolicy.md, "Audit
 // mode"):
 //
 //   - An accepted Audit policy's rules give the same host verdicts as if it
@@ -80,7 +80,7 @@
 //     and port do the accepted Audit policies decide, most specific pattern
 //     first among themselves. So an Audit rule never changes a decision an
 //     Enforce or rejected rule makes, even one at a less specific pattern
-//     (D19's slot rule is applied to each group, Enforce first).
+//     (the slot rule is applied to each group, Enforce first).
 //   - A rejected Audit policy is never Audit-allow: it denies its hosts like
 //     a rejected Enforce policy. Conflicts are found across all modes.
 package policy
@@ -293,7 +293,7 @@ func (c Conflict) String() string {
 		msg := fmt.Sprintf("%s:%d is named with different credentials: %s; give every rule naming it the same credential", c.Host, c.Port, strings.Join(parts, ", "))
 		if none {
 			// The usual cause: a team-wide policy without the credential
-			// and a per-agent policy with it (D50).
+			// and a per-agent policy with it.
 			msg += ", for example by putting the credential on the team-wide rule too, or by excluding those Sandboxes from the team-wide policy's sandboxSelector with a NotIn expression"
 		}
 		return msg

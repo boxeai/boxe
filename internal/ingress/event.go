@@ -22,7 +22,7 @@ const Stage = "ingress"
 
 // Reason is a decision event reason of stage ingress. The set is closed
 // (docs/dev/contracts/decision-event.md); every refusal also carries it, in its
-// wire form (WireReason: not_allowed before admission, D66), in the
+// wire form (WireReason: not_allowed before admission), in the
 // boxe-deny-reason response header.
 type Reason string
 
@@ -51,14 +51,14 @@ const (
 	ReasonCallerNotAllowed         Reason = "caller_not_allowed"
 	ReasonIngressPolicyInvalid     Reason = "ingress_policy_invalid"
 	// ReasonIngressPolicyUntrusted: the IngressPolicy cache is not shown to
-	// be decoded under the CRD's current schema (P5.7, the CRD skew guard):
+	// be decoded under the CRD's current schema (the CRD skew guard):
 	// every policy decision is refused.
 	ReasonIngressPolicyUntrusted Reason = "ingress_policy_untrusted"
 	ReasonPortNotExposed         Reason = "port_not_exposed"
 	ReasonSandboxUnreachable     Reason = "sandbox_unreachable"
 	ReasonExtprocUnavailable     Reason = "extproc_unavailable"
 
-	// People (P4.5).
+	// People.
 	ReasonLoginRequired            Reason = "login_required"
 	ReasonLoginCallback            Reason = "login_callback"
 	ReasonSessionStarted           Reason = "session_started"
@@ -117,7 +117,7 @@ type EventCaller struct {
 	Kind     string `json:"kind"`
 	SPIFFEID string `json:"spiffe_id,omitempty"`
 	// For a Person: the token's iss and sub, and the username derived as
-	// the API server would (D2), when there is one.
+	// the API server would, when there is one.
 	Issuer   string `json:"issuer,omitempty"`
 	Subject  string `json:"subject,omitempty"`
 	Username string `json:"username,omitempty"`

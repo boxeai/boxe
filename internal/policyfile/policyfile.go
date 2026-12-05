@@ -5,7 +5,7 @@
 // internal/policyfile/policyfile.go at v0.1.1, adapted to boxe's
 // EgressPolicy: policies are namespaced, the schema is checked with the API
 // server's own validators (schema.go), and explicit nulls on routes and paths
-// are recorded before they are dropped (decision D18).
+// are recorded before they are dropped.
 
 // Package policyfile reads EgressPolicy manifests from files and checks them
 // against the generated CustomResourceDefinition, as the API server does at
@@ -57,7 +57,7 @@ type Document struct {
 	Invalid []FieldError
 	// Nulls are the fields under spec written as an explicit null. The API
 	// server drops them, so each reads as omitted: for routes and paths any
-	// request or path (D18), for a selector's matchLabels or
+	// request or path, for a selector's matchLabels or
 	// matchExpressions no constraint.
 	Nulls []string
 }

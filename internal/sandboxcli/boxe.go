@@ -18,9 +18,8 @@ import (
 	"github.com/samueltorres/boxe/internal/sandboxbinding"
 )
 
-// BoxeSandboxGVR is the boxe Sandbox (P8.1), addressed by explicit group,
-// version and resource: a bare "sandboxes" also names agent-sandbox's kind
-// (D106).
+// BoxeSandboxGVR is the boxe Sandbox, addressed by explicit group,
+// version and resource: a bare "sandboxes" also names agent-sandbox's kind.
 var BoxeSandboxGVR = v1alpha1.GroupVersion.WithResource("sandboxes")
 
 // SandboxPoolGVR is the boxe SandboxPool.
@@ -219,7 +218,7 @@ func (c *Clients) watchBoxe(ctx context.Context, ns, name string) <-chan struct{
 }
 
 // noBoxe reports whether err says there is no such boxe Sandbox, or no boxe
-// Sandbox kind at all (an install from before P8.1).
+// Sandbox kind at all (an older install).
 func noBoxe(err error) bool {
 	if apierrors.IsNotFound(err) {
 		return true

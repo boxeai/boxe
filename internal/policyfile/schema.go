@@ -40,8 +40,8 @@ func (e FieldError) String() string {
 type checker struct {
 	structural *structuralschema.Structural
 	// strict is structural without its preserve markers: the schema as it
-	// was before D82, which prunes, so that unknown fields are found and
-	// reported. The API server keeps them since D82 (schema revision 7);
+	// was before revision 7, which prunes, so that unknown fields are found and
+	// reported. The API server keeps them since schema revision 7;
 	// boxe refuses such a policy as Invalid.
 	strict *structuralschema.Structural
 	schema apiservervalidation.SchemaCreateValidator
@@ -101,7 +101,7 @@ func unpreserve(s *structuralschema.Structural) {
 
 // validate checks obj as the API server checks a create, with the API
 // server's own code: unknown fields (pruned from obj and reported: the API
-// server accepts them, D82, but boxe-egress and boxe-controller refuse the
+// server accepts them, but boxe-egress and boxe-controller refuse the
 // policy as Invalid), the name and namespace,
 // the OpenAPI schema, x-kubernetes-validations (CEL) and list types. The CRD
 // declares no defaults, so none are applied.

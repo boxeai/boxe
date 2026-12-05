@@ -28,7 +28,7 @@ import (
 // A file, not Envoy's gRPC access log: the file outlives this process (it is
 // on the pod's emptyDir), so a record Envoy writes while boxe-extproc is
 // down or restarting is read when it is back, from the offset it last
-// recorded. The gRPC logger drops what it cannot send (P1.9 gap).
+// recorded. The gRPC logger drops what it cannot send.
 //
 // Records (mitm_listener.yaml, deploy/charts/boxe/envoy/boxe-egress/envoy.yaml):
 //

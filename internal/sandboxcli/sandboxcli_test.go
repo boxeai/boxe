@@ -53,7 +53,7 @@ func prefixOf(format string) string {
 
 // TestCreateFlagSet: create has no flag that sets labels, annotations,
 // security, a policy or a pod template: exactly these flags, each a field
-// of the boxe Sandbox's spec (D115; --port is spec.ports, Q216) or a client
+// of the boxe Sandbox's spec (--port is spec.ports) or a client
 // setting.
 func TestCreateFlagSet(t *testing.T) {
 	f, _ := createFlags(Env{Stderr: os.Stderr})
@@ -691,8 +691,8 @@ current-context: one
 
 var _ = corev1.PodRunning
 
-// Q218: an EgressPolicy holding a field this build does not know (here
-// matchLabels misspelled, which the API server keeps since D82) is shown
+// An EgressPolicy holding a field this build does not know (here
+// matchLabels misspelled, which the API server keeps) is shown
 // Invalid, computed, even under a True status: the Egress Gateway rejects
 // it. Decoded from the fields this build knows, its selector is empty, so
 // it is listed for this Sandbox, as the gateway selects it.

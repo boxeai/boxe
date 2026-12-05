@@ -113,7 +113,7 @@ func run(o options, log *slog.Logger) error {
 		UpdateFunc: func(any, any) { watches.Event() },
 		DeleteFunc: func(any) { watches.Event() },
 	}
-	// D98: freshness from positive proof. Every informer's watch is
+	// Freshness from positive proof. Every informer's watch is
 	// wrapped, and the node's own Node is read every -heartbeat-interval
 	// (10 s); while either proof is -stale-after (30 s) old the DNS relay
 	// answers SERVFAIL and delivery refuses. The rule set and the Tunnel
@@ -135,7 +135,7 @@ func run(o options, log *slog.Logger) error {
 	fresh.OnChange = func(stale bool) {
 		nodeMetrics.SetStale(stale)
 		if p := policiesRef.Load(); p != nil && !stale {
-			// The D97 comparison runs against the re-listed policies.
+			// The narrowing comparison runs against the re-listed policies.
 			p.Changed()
 		}
 	}
@@ -196,7 +196,7 @@ func run(o options, log *slog.Logger) error {
 		return err
 	}
 	defer tunnels.Close()
-	// D97: the Tunnel resets a Sandbox's tunnels when its policy narrows.
+	// The Tunnel resets a Sandbox's tunnels when its policy narrows.
 	narrowing := &nodeagent.Narrowing{
 		Install: install, Reset: tunnels.ResetStreams, OnReset: nodeMetrics.OnReset,
 		Window: o.narrowingWindow,
@@ -261,7 +261,7 @@ func run(o options, log *slog.Logger) error {
 			NodeName: o.nodeName, TrustDomain: o.trustDomain,
 			ExemptNamespaces: splitList(o.exemptNamespaces), NodeInterfaces: splitList(o.nodeInterfaces),
 			SandboxRuntimeClasses: runtimeClasses,
-			// P8.4: a privileged Sandbox pod is registered only when the
+			// A privileged Sandbox pod is registered only when the
 			// CRI runtime's handler for its RuntimeClass sets
 			// privileged_without_host_devices.
 			PrivilegedSafe: (&runtimecheck.Checker{CRI: cri, Kube: cs, TTL: time.Minute}).Safe,
@@ -388,7 +388,7 @@ func dnsUpstreams(o options) ([]netip.AddrPort, error) {
 // The policies are watched unstructured, not through a typed client, which
 // would drop a field this build does not know: PolicyCache decodes them
 // strictly, as the Egress Gateway does, and rejects such a policy as
-// Invalid (Q218).
+// Invalid.
 //
 // hook is called with the cache before the informer starts, to install its
 // consumers.

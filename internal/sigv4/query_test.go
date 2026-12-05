@@ -25,7 +25,7 @@ func TestCanonicalQuery(t *testing.T) {
 		{"delete=&x", "delete=&x="},
 		{"a=1&&b=2&", "a=1&b=2"},
 		// Encoding is normalised: unreserved characters decoded, the rest
-		// uppercase %XX, a space only as %20 (a raw '+' is refused, D9).
+		// uppercase %XX, a space only as %20 (a raw '+' is refused).
 		{"k=%7e%2fv", "k=~%2Fv"},
 		{"k=a%2Bb&k2=a%20b", "k=a%2Bb&k2=a%20b"},
 		{"k=a b", "k=a%20b"},
@@ -103,7 +103,7 @@ func TestQueryRequestsAgainstGoSDK(t *testing.T) {
 	}
 }
 
-// TestRawPlusRefused pins decision D9: a raw '+' anywhere in the query is an
+// TestRawPlusRefused: a raw '+' anywhere in the query is an
 // error, never a guess.
 func TestRawPlusRefused(t *testing.T) {
 	for _, raw := range []string{"k=a+b", "a+b=1", "+", "x=1&k=+"} {

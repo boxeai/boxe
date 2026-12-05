@@ -130,7 +130,7 @@ func (c *Controller) Sync(ctx context.Context) {
 	}
 	c.Metrics.Syncs.WithLabelValues("ok").Inc()
 	if in.SentinelErr != nil {
-		// D81, applied to IngressPolicy: under a pruning schema every write
+		// Under a pruning schema every write
 		// stores the policy pruned, so none is made, not even to report it.
 		c.Metrics.SentinelInvalid.Set(1)
 		c.synced.Store(true)

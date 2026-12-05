@@ -227,7 +227,7 @@ func TestClassification(t *testing.T) {
 	}
 }
 
-// TestRuntimeClassNotAllowed (P5.10): a Direct Sandbox pod under no
+// TestRuntimeClassNotAllowed: a Direct Sandbox pod under no
 // RuntimeClass (runc) or one outside the install's set is not registered,
 // so the standing drop applies and no Tunnel or certificate is asked for;
 // the refusal is logged once per pod with its reason. A pod whose
@@ -269,7 +269,7 @@ func TestRuntimeClassNotAllowed(t *testing.T) {
 	}
 }
 
-// TestSystemNamespaceSandboxNotRegistered (Q212): boxe-sandbox-pod does
+// TestSystemNamespaceSandboxNotRegistered: boxe-sandbox-pod does
 // not police kube-system or boxe-system, so a Sandbox pod there, even a
 // well-formed Kata one, is not registered; the refusal is logged once.
 // kube-system's other pods stay exempt.
@@ -300,7 +300,7 @@ func TestSystemNamespaceSandboxNotRegistered(t *testing.T) {
 	}
 }
 
-// TestPrivilegedNeedsSafeRuntime (P8.4, D123): a privileged Sandbox pod is
+// TestPrivilegedNeedsSafeRuntime: a privileged Sandbox pod is
 // registered only when the runtime check says its handler sets
 // privileged_without_host_devices; with no check configured, or a check
 // that errs or says no, it is not, and the refusal is logged once.

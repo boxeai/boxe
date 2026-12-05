@@ -37,7 +37,7 @@ func TestSandboxTokenCompiles(t *testing.T) {
 	if !p.IsIngressName(ingB) || p.IsIngressName("api.example.com") || p.Install() != DefaultInstall() {
 		t.Errorf("install: %+v", p.Install())
 	}
-	// D39: a wildcard covers one label, so "*.<ns>.<domain>" never covers
+	// A wildcard covers one label, so "*.<ns>.<domain>" never covers
 	// a Direct Sandbox's hostname, which needs its own pattern.
 	q := Compile([]*v1alpha1.EgressPolicy{pol("a", withToken(httpsRule("*.research.sandboxes.internal"), DefaultIngressAudience))})
 	mustAccept(t, q)
@@ -49,7 +49,7 @@ func TestSandboxTokenCompiles(t *testing.T) {
 	}
 }
 
-// TestSandboxTokenInvalid: the audience is the install's (D65), the hosts
+// TestSandboxTokenInvalid: the audience is the install's, the hosts
 // all in the ingress domain and able to name a hostname of the scheme, the
 // rule https; anything else rejects the policy, which keeps denying.
 func TestSandboxTokenInvalid(t *testing.T) {
@@ -214,7 +214,7 @@ func TestAnyNeverMatchesIngressNames(t *testing.T) {
 }
 
 // TestSandboxTokenConflicts: a sandboxToken credential is one more
-// credential for D50.
+// credential that every rule of a slot must agree on.
 func TestSandboxTokenConflicts(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -263,7 +263,7 @@ func TestSandboxTokenConflicts(t *testing.T) {
 	}
 }
 
-// TestSandboxTokenRefusesTrace (D59): sandboxToken is a credential, so the
+// TestSandboxTokenRefusesTrace: sandboxToken is a credential, so the
 // one check in DecideRequest denies TRACE and CONNECT on its slots, before
 // anything is minted, in any case and mode.
 func TestSandboxTokenRefusesTrace(t *testing.T) {
@@ -286,7 +286,7 @@ func TestSandboxTokenRefusesTrace(t *testing.T) {
 	}
 }
 
-// TestSandboxTokenHeaderReserved (D52): no header credential can write the
+// TestSandboxTokenHeaderReserved: no header credential can write the
 // header the sandboxToken effect owns.
 func TestSandboxTokenHeaderReserved(t *testing.T) {
 	for _, h := range []string{SandboxTokenHeader, "Boxe-Sandbox-Token", "BOXE-SANDBOX-TOKEN"} {

@@ -24,7 +24,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 )
 
-// partition black-holes a client's connections, as P5.2's nftables drop
+// partition black-holes a client's connections, as an nftables drop
 // did: while it is on, new dials hang until dialTimeout (the SYN is
 // dropped) and established connections deliver nothing either way.
 type partition struct {
@@ -127,7 +127,7 @@ func fakeAPI(t *testing.T) *httptest.Server {
 	return srv
 }
 
-// TestClientGoPartition is the diagnosis D98 asks for (P5.2 finding 2):
+// TestClientGoPartition is a diagnosis of a partitioned API connection:
 // with a real client-go reflector over HTTP/2 and its health check
 // shortened (HTTP2_READ_IDLE_TIMEOUT_SECONDS, HTTP2_PING_TIMEOUT_SECONDS),
 // a black-holed API connection ends the watch by closing its channel; the
@@ -160,7 +160,7 @@ func TestClientGoPartition(t *testing.T) {
 		callErrs    []string
 	)
 	inner := cache.NewListWatchFromClient(cs.CoreV1().RESTClient(), "pods", metav1.NamespaceAll, fields.Everything())
-	// The P5.2 policy cache's wrapper: report the error of each call.
+	// The policy cache's wrapper: report the error of each call.
 	reporting := &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
 			obj, err := inner.ListWithContext(ctx, o)

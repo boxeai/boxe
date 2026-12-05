@@ -517,7 +517,7 @@ func TestRepositoryManifestsAdmitted(t *testing.T) {
 			var pod *corev1.Pod
 			switch {
 			case obj.Kind == "SandboxClass":
-				// P8.4: the pod boxe-controller renders for a Sandbox of
+				// The pod boxe-controller renders for a Sandbox of
 				// the class, as agent-sandbox creates it.
 				var c v1alpha1.SandboxClass
 				if err := yaml.Unmarshal([]byte(d), &c); err != nil {
@@ -598,7 +598,7 @@ func claims(p *corev1.Pod) bool {
 func inNS(ns string) func(*corev1.Pod) { return func(p *corev1.Pod) { p.Namespace = ns } }
 
 // TestSandboxPodPolicySystemNamespaces: kube-system and boxe-system are not
-// policed (Q212), even for a pod that breaks every rule, while the same pod
+// policed, even for a pod that breaks every rule, while the same pod
 // in a Team namespace is refused. boxe-node and boxe-identity refuse any
 // Sandbox pod in them (internal/nodeagent, internal/identity).
 func TestSandboxPodPolicySystemNamespaces(t *testing.T) {
@@ -626,7 +626,7 @@ func TestSandboxPodPolicySystemNamespaces(t *testing.T) {
 // ConfigMap's sandboxRuntimeClasses, read at admission; a missing key or
 // ConfigMap allows nothing. A missing ConfigMap refuses every pod, Sandbox
 // or not: the API server resolves the parameter before it evaluates the
-// match conditions (DECISION(P5.10), docs/dev/contracts/sandbox-pod-admission.md). Runs last (it replaces the ConfigMap, and
+// match conditions (docs/dev/contracts/sandbox-pod-admission.md). Runs last (it replaces the ConfigMap, and
 // restores it).
 func TestSandboxPodPolicySetting(t *testing.T) {
 	cs, _ := apiServer(t)
@@ -708,7 +708,7 @@ func TestSandboxPodPolicySetting(t *testing.T) {
 	replace(nil)
 	expect("no ConfigMap: kata-qemu refused", on("kata-qemu"), denied)
 	expect("no ConfigMap: every pod refused, fail closed", plainPod(), "no params found for policy binding with `Deny` parameterNotFoundAction")
-	// Q212: the system namespaces are matched out before the parameter is
+	// The system namespaces are matched out before the parameter is
 	// resolved, so the cluster's own pods and boxe's components still start.
 	for _, ns := range SystemNamespaces {
 		expect("no ConfigMap: a plain pod in "+ns+" admitted", plainPod(inNS(ns)), "")

@@ -87,7 +87,7 @@ type APIError struct {
 	Err     error
 	Message string
 	// Reason is set when boxectl refused the request itself, before
-	// writing anything: a Claimed reason of D122 (ClassNotFound,
+	// writing anything: a Claimed reason (ClassNotFound,
 	// ClassNotAccepted, ImageNotAllowed, ResourcesNotAllowed,
 	// EnvNotAllowed), or Invalid. Field names the request field at fault.
 	Reason, Field string

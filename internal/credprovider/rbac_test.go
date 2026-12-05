@@ -14,7 +14,7 @@ import (
 // TestOnlyTheProviderReadsTeamSecrets checks every manifest boxe installs:
 // the only rule that lets anyone read Secrets outside the install namespace
 // is boxe-credprovider-k8s's ClusterRole, allowing get and nothing else,
-// bound to its own service account and nothing else. Since P5.9 (D93) the
+// bound to its own service account and nothing else. The
 // aws provider reads no Kubernetes object.
 // Every other Secret read in boxe is a Role in the install namespace limited
 // by resourceNames to the component's own CA Secret. The e2e test

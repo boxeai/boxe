@@ -27,7 +27,7 @@ import (
 const (
 	// SessionCookie is the gateway's session cookie: one per hostname,
 	// host-only (no Domain attribute, which the __Host- prefix makes the
-	// browser enforce, D39), Secure, HttpOnly, SameSite=Lax, Path=/.
+	// browser enforce), Secure, HttpOnly, SameSite=Lax, Path=/.
 	SessionCookie = "__Host-boxe-session"
 	// LoginCookie binds a login started on a hostname to the browser that
 	// started it (login CSRF): its value's hash is in the sealed state and
@@ -46,7 +46,7 @@ const (
 	// DefaultSessionTTL bounds a session cookie; it is also never longer
 	// than the ID token it came from.
 	//
-	// DECISION(P4.5): 30 minutes by default. Groups and the username are
+	// DECISION: 30 minutes by default. Groups and the username are
 	// read at login, so a session is as stale as its age; short sessions
 	// keep a removed group from opening a port for long, at the cost of a
 	// redirect through the issuer (usually silent with its own session).
@@ -82,7 +82,7 @@ var (
 
 // Config configures the Authenticator.
 type Config struct {
-	// Issuer is the one OIDC issuer (D2): the API server's for the same
+	// Issuer is the one OIDC issuer: the API server's for the same
 	// People.
 	Issuer string
 	// ClientID (and ClientSecret, empty for a public client) is the
@@ -98,14 +98,14 @@ type Config struct {
 	// LoginHost is the hostname of the redirect URI
 	// https://<LoginHost>/callback, the one URI registered at the issuer.
 	//
-	// DECISION(P4.5): one redirect URI on a login host under the ingress
+	// DECISION: one redirect URI on a login host under the ingress
 	// domain (default login.<domain>, one label, so never a Sandbox
 	// hostname), and a 60-second ticket sealed for the Sandbox hostname
 	// carries the session back to it, where its own cookie is set. Options:
 	// a redirect URI per Sandbox hostname (no issuer accepts unbounded
 	// redirect URIs without wildcards, which would let any hostname under
 	// the domain receive codes); a cookie scoped to the domain (rejected:
-	// D39, one Sandbox's pages would get every Sandbox's session).
+	// one Sandbox's pages would get every Sandbox's session).
 	LoginHost string
 	// SessionTTL bounds a session cookie (default DefaultSessionTTL).
 	SessionTTL time.Duration
@@ -299,7 +299,7 @@ func (r Reply) Header(name string) []string {
 }
 
 // cookie formats a Set-Cookie value with the attributes every gateway
-// cookie has: host-only (never a Domain attribute: D39, since
+// cookie has: host-only (never a Domain attribute, since
 // x.direct.<ns>.<domain> sits under <ns>.<domain>), Path=/, Secure,
 // HttpOnly, SameSite=Lax. maxAge 0 deletes it.
 func cookie(name, value string, maxAge time.Duration) string {
@@ -456,7 +456,7 @@ func (a *Authenticator) Callback(ctx context.Context, q url.Values) (Reply, *ing
 // login binding the login started with. The answer sets SessionCookie and
 // redirects to the path the login started from.
 //
-// DECISION(P4.5): every answer of the gateway sets at most one cookie:
+// DECISION: every answer of the gateway sets at most one cookie:
 // Envoy keeps only the last Set-Cookie of an ext_proc immediate response
 // (seen on kind with Envoy v1.39.5), so the login cookie is not deleted
 // here; it lapses after 10 minutes, binds nothing once its ticket is used,

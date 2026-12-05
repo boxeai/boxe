@@ -19,7 +19,7 @@ func withAWS(rule v1alpha1.EgressRule, a v1alpha1.ResignAWSSigV4) v1alpha1.Egres
 	return withEffects(rule, &v1alpha1.Effects{ResignAWSSigV4: &a})
 }
 
-// role is the aws.boxe.dev URI of a role (D93).
+// role is the aws.boxe.dev URI of a role.
 func role(arn string) v1alpha1.ResignAWSSigV4 {
 	return v1alpha1.ResignAWSSigV4{CredentialURI: credentialuri.AWSRole(arn)}
 }
@@ -93,7 +93,7 @@ func TestAWSSigV4Invalid(t *testing.T) {
 }
 
 // TestAWSSigV4Conflicts: an awsSigV4 credential is one more credential for
-// D50: a slot whose rules disagree (header versus awsSigV4, two roles, a
+// A slot whose rules disagree (header versus awsSigV4, two roles, a
 // role versus static keys, other endpoints, awsSigV4 versus none) rejects
 // every policy involved.
 func TestAWSSigV4Conflicts(t *testing.T) {
@@ -175,7 +175,7 @@ func TestAWSSampleCompiles(t *testing.T) {
 	}
 }
 
-// TestCredentialSlotRefusesTrace (D59): on a slot whose rules carry a
+// TestCredentialSlotRefusesTrace: on a slot whose rules carry a
 // credential, header or awsSigV4, TRACE and CONNECT are a route denial in
 // any case, even on a rule without routes; in Audit a would-deny with no
 // credential. Slots without a credential are unaffected.

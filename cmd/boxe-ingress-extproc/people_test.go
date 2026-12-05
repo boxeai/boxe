@@ -23,7 +23,7 @@ func parsePeople(t *testing.T, args ...string) (*people, *flag.FlagSet) {
 	return p, fs
 }
 
-// D2: one issuer, a username claim and an explicit prefix; nothing
+// One issuer, a username claim and an explicit prefix; nothing
 // defaulted, an incomplete configuration refuses to start.
 func TestPeopleConfiguration(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))

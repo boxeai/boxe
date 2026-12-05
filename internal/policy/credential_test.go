@@ -102,7 +102,7 @@ func TestCredentialOnAllowedRequests(t *testing.T) {
 	}
 }
 
-// D43: a would-deny decision of an Audit policy carries no credential.
+// A would-deny decision of an Audit policy carries no credential.
 func TestCredentialAuditWouldDeny(t *testing.T) {
 	p := pol("audit", withCred(withRoutes(httpsRule("api.example.com"), rt("POST", "/v1/messages")), "x-api-key", "", "s", "k"))
 	p.Spec.EnforcementMode = v1alpha1.EnforcementModeAudit
@@ -133,7 +133,7 @@ func TestCredentialPassthroughNeverCarries(t *testing.T) {
 	}
 }
 
-// D19, D20: with routes omitted on one rule, a request that rule allows
+// With routes omitted on one rule, a request that rule allows
 // gets that rule's credential, never another rule's.
 func TestCredentialRoutesOmittedRule(t *testing.T) {
 	p := Compile([]*v1alpha1.EgressPolicy{
@@ -148,10 +148,10 @@ func TestCredentialRoutesOmittedRule(t *testing.T) {
 	}
 }
 
-// D59: TRACE and CONNECT never pass a credential slot, even through a rule
-// whose routes are omitted (which allows any other method, D17); a rule
+// TRACE and CONNECT never pass a credential slot, even through a rule
+// whose routes are omitted (which allows any other method); a rule
 // without a credential still passes them; in Audit they are would-deny,
-// forwarded without the credential (D43).
+// forwarded without the credential.
 func TestCredentialSlotRefusesTraceAndConnect(t *testing.T) {
 	p := Compile([]*v1alpha1.EgressPolicy{pol("a",
 		withCred(httpsRule("cred.example.com"), "x-api-key", "", "s", "k"),
@@ -228,7 +228,7 @@ func TestCredentialConflicts(t *testing.T) {
 			rejected: []string{"a", "b"},
 		},
 		{
-			name: "credential and none (D50)",
+			name: "credential and none",
 			policies: []*v1alpha1.EgressPolicy{
 				pol("a", withCred(httpsRule("api.example.com"), "x-api-key", "", "s", "k")),
 				pol("b", withRoutes(httpsRule("api.example.com"), rt("GET", "-"))),
@@ -395,7 +395,7 @@ func TestInvalidCredentialsReject(t *testing.T) {
 		{"pseudo-header", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = ":authority" }), "replaceHeaders[0].header"},
 		{"host", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "Host" }), "reserved"},
 		{"boxe header", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "boxe-deny-reason" }), "reserved"},
-		{"boxe-sandbox-token (D52)", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "Boxe-Sandbox-Token" }), "reserved"},
+		{"boxe-sandbox-token", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "Boxe-Sandbox-Token" }), "reserved"},
 		{"envoy header", bad(func(h *v1alpha1.ReplaceHeader) { h.Header = "x-envoy-original-path" }), "reserved"},
 		{"prefix LF", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = "Bearer\n" }), "replaceHeaders[0].prefix"},
 		{"prefix CR", bad(func(h *v1alpha1.ReplaceHeader) { h.Prefix = "a\rb" }), "replaceHeaders[0].prefix"},
@@ -441,7 +441,7 @@ func TestCRDReservedHeaders(t *testing.T) {
 	}
 }
 
-// TestReplaceHeadersCompile (D92, D94): several headers on one rule, sorted
+// TestReplaceHeadersCompile: several headers on one rule, sorted
 // by header whatever the order written; a credentialUri and a sandboxJwt
 // mixed; the URI kept as written for the gateway to route; and the
 // sandboxJwt audience checked against the install it is compiled for.
@@ -482,7 +482,7 @@ func TestReplaceHeadersCompile(t *testing.T) {
 	}
 }
 
-// TestOneEffectKindPerRule (D92): replaceHeaders, resignAwsSigV4 and
+// TestOneEffectKindPerRule: replaceHeaders, resignAwsSigV4 and
 // sandboxToken never combine on one rule.
 func TestOneEffectKindPerRule(t *testing.T) {
 	rh := []v1alpha1.ReplaceHeader{{Header: "x", CredentialURI: k8sURI("s", "k")}}

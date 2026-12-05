@@ -154,8 +154,8 @@ type Request struct {
 	Path string
 }
 
-// DecideRequest decides one HTTP request (decisions D16–D23;
-// docs/reference/egresspolicy.md, "Routes"). The request is allowed (Verdict
+// DecideRequest decides one HTTP request
+// (docs/reference/egresspolicy.md, "Routes"). The request is allowed (Verdict
 // Inspect, ReasonAllowed) when its destination's slot is Inspect and some
 // rule of that slot allows it: a rule with no routes allows every request;
 // otherwise a route must match the method and the canonical path. Routes of
@@ -202,7 +202,7 @@ func (p *Policy) DecideRequest(r Request) Decision {
 	// TRACE echoes the request, credential included, and CONNECT opens a
 	// tunnel: neither is ever allowed on a credential slot, whatever the
 	// credential.s type (replaceHeaders or resignAwsSigV4), even by a rule without
-	// routes, which otherwise allows any method (D17, narrowed by D59). D50
+	// routes, which otherwise allows any method. The compiler
 	// makes every rule of a slot agree on the credential, so the first
 	// rule's decides. A route denial, before any provider call.
 	if s.alts[0].cred != nil && neverCredentialed(r.Method) {
@@ -211,7 +211,7 @@ func (p *Policy) DecideRequest(r Request) Decision {
 	for _, a := range s.alts {
 		if a.routes == nil {
 			// This rule allows the request, so only its own credential
-			// applies (D20; D50 makes every rule of a slot agree anyway).
+			// applies (every rule of a slot agrees on it anyway).
 			rule := a.rule
 			return Decision{Verdict: Inspect, Reason: ReasonAllowed, Rule: &rule, Credential: a.cred, Audit: s.isAudit}
 		}
@@ -235,13 +235,13 @@ func (p *Policy) DecideRequest(r Request) Decision {
 
 // neverCredentialed reports whether a credential slot refuses method m:
 // TRACE and CONNECT, in any case (methods are case-sensitive, an upstream
-// may not be). Neither is in the route method set (D17), so only a rule
+// may not be). Neither is in the route method set, so only a rule
 // without routes could otherwise allow them.
 func neverCredentialed(m string) bool {
 	return strings.EqualFold(m, "TRACE") || strings.EqualFold(m, "CONNECT")
 }
 
-// SupportedMethod reports whether a route can name method m (D17): any
+// SupportedMethod reports whether a route can name method m: any
 // other method never matches a route and passes only a rule whose routes
 // are omitted. For boxectl's explanations.
 func SupportedMethod(m string) bool {

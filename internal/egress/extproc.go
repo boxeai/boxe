@@ -53,29 +53,29 @@ type Server struct {
 	// TableWait bounds how long a CONNECT waits for Envoy to acknowledge a
 	// listener holding its table (default tableWait).
 	TableWait time.Duration
-	// Credentials serves the credential effects of rules (P2.4). Nil
+	// Credentials serves the credential effects of rules. Nil
 	// refuses every request that needs one with 503.
 	Credentials Credentials
 	// CredentialMetrics counts credential fetches by result.
 	CredentialMetrics *CredentialMetrics
-	// AWSCache holds role credentials between requests (P3.4); nil caches
+	// AWSCache holds role credentials between requests; nil caches
 	// nothing.
 	AWSCache *AWSCache
 	// SigV4BodyLimit caps a body buffered for signing (default
 	// DefaultSigV4BodyLimit). It must equal the inner listener's
 	// per_connection_buffer_limit_bytes (Tables.BodyLimit).
 	SigV4BodyLimit int
-	// Tokens mints and caches the Sandbox Tokens of sandboxToken rules
-	// (P4.6). Nil refuses every request that needs one with 503.
+	// Tokens mints and caches the Sandbox Tokens of sandboxToken rules.
+	// Nil refuses every request that needs one with 503.
 	Tokens *Tokens
-	// IngressLimiter is the per-Sandbox limit on new ingress hostnames
-	// (D67); nil limits nothing.
+	// IngressLimiter is the per-Sandbox limit on new ingress hostnames;
+	// nil limits nothing.
 	IngressLimiter *IngressLimiter
 }
 
 // stripGuestHeaders are removed from every request the gateway forwards, to
 // every destination: Envoy's own x-request-id (generated for this request)
-// and any boxe-sandbox-token the Guest sent (P4.6, D61), so the only token
+// and any boxe-sandbox-token the Guest sent, so the only token
 // that ever leaves is the one the gateway attaches.
 var stripGuestHeaders = []string{"x-request-id", policy.SandboxTokenHeader}
 
@@ -344,7 +344,7 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 	switch {
 	case rd.WouldDeny && rd.Verdict == policy.Inspect && rd.Audit &&
 		(rd.Reason == policy.ReasonNoMatchingRoute || rd.Reason == policy.ReasonPathNotCanonical):
-		// Audit (D40): the request is allowed, and the event says what it
+		// Audit: the request is allowed, and the event says what it
 		// would have been denied for. Nothing a matched route grants, such
 		// as a credential, applies to it.
 		ev.Decision, ev.WouldDeny = "allow", true
@@ -387,7 +387,7 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 		s.Log.Error("sandboxToken credential on a hostname outside the ingress domain; refusing", "host", ev.Destination.Host, "tunnel_id", ev.TunnelID)
 		return deny(ReasonIngressTokenRequired), nil
 	}
-	// The credential of the rule that allowed the request (D19, D20), only
+	// The credential of the rule that allowed the request, only
 	// now that it is allowed.
 	if c := rd.Credential; c != nil && !rd.WouldDeny {
 		switch c.Type {
@@ -639,7 +639,7 @@ func refuse(status int, reason Reason) *extprocv3.ProcessingResponse {
 		AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
 	}}
 	if status == 429 {
-		// The D67 limit refills one new hostname per 1/rate seconds.
+		// The ingress hostname limit refills one new hostname per 1/rate seconds.
 		set = append(set, &corev3.HeaderValueOption{
 			Header:       &corev3.HeaderValue{Key: "retry-after", RawValue: []byte(retryAfter)},
 			AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
@@ -654,7 +654,7 @@ func refuse(status int, reason Reason) *extprocv3.ProcessingResponse {
 	}}
 }
 
-// DECISION(P4.6): the D67 refusal is 429, not 503 (docs/dev/architecture.md
+// DECISION: the ingress hostname limit's refusal is 429, not 503 (docs/dev/architecture.md
 // section 8, "Sandbox Tokens as credentials").
 // retryAfter is the Retry-After of an ingress_rate_limited refusal, the
 // default limit's refill interval.

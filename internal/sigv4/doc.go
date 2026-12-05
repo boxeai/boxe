@@ -92,7 +92,7 @@
 // sent, only encoding bytes that are not already valid in it. Query
 // parameters are decoded and re-encoded with the AWS rules and sorted by key
 // and then value, so repeated and unordered parameters canonicalise the way
-// AWS does; a raw '+' in the query is refused rather than guessed (D9). Header values are trimmed with inner whitespace collapsed, and
+// AWS does; a raw '+' in the query is refused rather than guessed. Header values are trimmed with inner whitespace collapsed, and
 // repeated headers are joined with commas in the order received.
 //
 // The signed header set is the Guest's, with three changes: host and

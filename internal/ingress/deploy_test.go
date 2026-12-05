@@ -88,7 +88,7 @@ func listener(t *testing.T, cfg map[string]any, name string) any {
 	return nil
 }
 
-// D27: the gateway owns the one idle limit on delivered streams, set
+// The gateway owns the one idle limit on delivered streams, set
 // explicitly to an hour on both legs; and the safety properties of the
 // static config the e2e cannot observe directly.
 func TestEnvoyConfig(t *testing.T) {

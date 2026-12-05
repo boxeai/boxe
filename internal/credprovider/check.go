@@ -3,7 +3,7 @@
 // (who may call), the refusal statuses,
 // the gateway's mapping of a refusal to an HTTP status, the Kubernetes
 // Secrets provider that cmd/boxe-credprovider-k8s serves (k8s.boxe.dev,
-// with its grant table, D91) and the AWS role provider that
+// with its grant table) and the AWS role provider that
 // cmd/boxe-credprovider-aws serves (aws.boxe.dev).
 package credprovider
 

@@ -5,13 +5,13 @@ import (
 	"strings"
 )
 
-// Install is what the compiler needs to know about the install it runs in
-// (P4.6): the ingress domain whose hostnames reach other Sandboxes through
+// Install is what the compiler needs to know about the install it runs in:
+// the ingress domain whose hostnames reach other Sandboxes through
 // the Ingress Gateway, and the audience of the Sandbox Tokens that gateway
-// accepts (D65: one install setting, shared by both gateways).
+// accepts (one install setting, shared by both gateways).
 //
-// DECISION(P4.6): the ingress domain is reserved for the sandboxToken
-// credential, beyond D65 (docs/reference/egresspolicy.md, "The ingress
+// DECISION: the ingress domain is reserved for the sandboxToken
+// credential (docs/reference/egresspolicy.md, "The ingress
 // domain"):
 //
 //   - A sandboxToken rule is https, names the install's audience exactly,
@@ -70,7 +70,7 @@ func (in Install) Validate() error {
 }
 
 // SandboxTokenHeader is the request header the sandboxToken effect owns
-// (D52: reserved from header credentials, as every boxe- header is). The
+// (reserved from header credentials, as every boxe- header is). The
 // Egress Gateway removes it from every request the Guest sends, to every
 // destination, and sets it exactly once on a request a sandboxToken rule
 // allows.

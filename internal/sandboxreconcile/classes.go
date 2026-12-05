@@ -16,7 +16,7 @@ import (
 	"github.com/samueltorres/boxe/internal/sandboxrender"
 )
 
-// ReconcileClass writes SandboxClass name's Accepted condition (D122): True
+// ReconcileClass writes SandboxClass name's Accepted condition: True
 // when the renderer would make Sandboxes of it (sandboxrender.ValidateClass
 // under the install's settings), False with every problem otherwise. It
 // reports; it never decides: the Sandbox reconciler validates the class

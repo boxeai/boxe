@@ -1,15 +1,15 @@
 // Command boxe-node is the node agent: it confines Sandboxes on its node and
 // runs their Tunnels and DNS relays. It watches the pods on its node and
 // their Sandboxes, resolves each Sandbox's host-side interface and programs
-// the confinement rule set (P1.6), keeping the node tainted
-// boxe.dev/not-enforcing until the rule set is in place (P1.6b); it watches
+// the confinement rule set, keeping the node tainted
+// boxe.dev/not-enforcing until the rule set is in place; it watches
 // EgressPolicies and runs each Sandbox's DNS relay against its effective
-// policy (P1.8); and it runs each Sandbox's Tunnel, which holds the
+// policy; and it runs each Sandbox's Tunnel, which holds the
 // Sandbox's certificate from boxe-identity and carries every TCP connection
-// to the egress gateway as an mTLS HTTP/2 CONNECT (P1.7); each installed
+// to the egress gateway as an mTLS HTTP/2 CONNECT; each installed
 // certificate is recorded as an Event for boxectl sandbox
-// (internal/certrecord, P5.5). Ingress delivery
-// (P4.3) listens on the node's address for the Ingress Gateway only and
+// (internal/certrecord). Ingress delivery
+// listens on the node's address for the Ingress Gateway only and
 // delivers each of its CONNECT streams to a named Sandbox's port, from a
 // socket carrying the ingress-delivery mark.
 package main
@@ -55,7 +55,7 @@ type options struct {
 	ingressDomain     string
 	ingressAudience   string
 	runtimeClasses    string
-	// Fail-closed timings (D97, D98); the defaults are production's, a test
+	// Fail-closed timings; the defaults are production's, a test
 	// cluster shortens them.
 	staleAfter       time.Duration
 	heartbeatEvery   time.Duration
@@ -93,7 +93,7 @@ func parseFlags(getenv func(string) string) options {
 	flag.StringVar(&o.deliveryListen, "ingress-delivery-listen", defaultDeliveryListen(getenv("HOST_IP")),
 		"IPv4:PORT the ingress delivery listener binds, outside the listener port range (default $HOST_IP:9444, or :9444; empty: no ingress delivery)")
 	flag.StringVar(&o.ingressGatewayID, "ingress-gateway-id", "", "SPIFFE ID the only accepted ingress delivery client must carry (default spiffe://<trust-domain>/ns/<install-namespace>/sa/boxe-ingress)")
-	// P4.6: the DNS relay compiles policies as the Egress Gateway does, so
+	// The DNS relay compiles policies as the Egress Gateway does, so
 	// it answers an ingress hostname exactly when a sandboxToken rule
 	// covers it.
 	flag.StringVar(&o.ingressDomain, "ingress-domain", policy.DefaultIngressDomain, "the install's ingress domain, reserved for sandboxToken rules (equal to boxe-egress's)")

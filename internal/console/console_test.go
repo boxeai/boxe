@@ -316,7 +316,7 @@ func TestNoHandlerReadsSecretData(t *testing.T) {
 		t.Errorf("overview flags an existing Secret as missing: %s", ov)
 	}
 	// No grant table: nothing is granted, not even the policy's own
-	// namespace (D91), and the overview says so.
+	// namespace, and the overview says so.
 	if !strings.Contains(string(ov), "secret-not-granted") || !strings.Contains(string(body), `"granted":false`) {
 		t.Errorf("an ungranted namespace is not flagged: %s\n%s", body, ov)
 	}
@@ -547,7 +547,7 @@ func TestSPAServesIndexForClientRoutes(t *testing.T) {
 	}
 }
 
-// --- SandboxClasses (P8.4) ---
+// --- SandboxClasses ---
 
 func sandboxClass(name string, spec map[string]any) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
@@ -627,7 +627,7 @@ func TestCreateSandboxWritesOnlyTheClassFields(t *testing.T) {
 	f := newFixture(t, append(standardObjects(), classObjects()...), nil, nil, nil)
 	// Fields the request has no place for are dropped: no labels,
 	// annotations, template or security reach the object. Ports are the
-	// Sandbox's own (Q216).
+	// Sandbox's own.
 	req := map[string]any{"namespace": "research", "name": "pr-1", "className": "agent", "image": "ghcr.io/acme/opencode:1.4",
 		"env": []any{map[string]any{"name": "MODEL", "value": "sonnet"}}, "cpu": "2", "memory": "2Gi", "args": []any{"sleep", "infinity"},
 		"template": "coding-agent", "labels": map[string]any{"boxe.dev/profile": "admin"}, "ports": []any{22}, "security": map[string]any{"level": "Privileged"}}
@@ -715,7 +715,7 @@ func TestSessionHasNoTemplatePermission(t *testing.T) {
 	}
 }
 
-// TestIngressCheckCountsTheSandboxesPorts (Q216): a port counts as declared
+// TestIngressCheckCountsTheSandboxesPorts: a port counts as declared
 // when a boxe Sandbox the policy selects (through its class's labels)
 // declares it in its own spec; a class no longer declares ports.
 func TestIngressCheckCountsTheSandboxesPorts(t *testing.T) {
@@ -749,8 +749,8 @@ func TestIngressCheckCountsTheSandboxesPorts(t *testing.T) {
 	}
 }
 
-// Q218: a cluster policy holding a field this build does not know (a
-// misspelled matchLabels, which the API server keeps since D82) is shown
+// A cluster policy holding a field this build does not know (a
+// misspelled matchLabels, which the API server keeps) is shown
 // Invalid, computed, whatever its status, the way the gateways refuse it,
 // and the explain decides nothing while it is there. The same for an
 // IngressPolicy.
