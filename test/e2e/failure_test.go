@@ -553,6 +553,67 @@ func fmCount(m map[string]int) string {
 	return strings.Join(ks, ", ")
 }
 
+// gatewayDiag logs what a gateway's api-unreachable case needs to be
+// diagnosed once it failed after the lift: each replica's state, readiness
+// answer and stale gauge, the Service's endpoints, the processor's log
+// other than decisions since the block, the decisions about fm-a after the
+// lift (both gateways: the self check crosses both), whether the block is
+// really gone, and what the Guest saw after the lift.
+func (s *fmSuite) gatewayDiag(t *testing.T, name, selector, node, podUID string, since, lifted time.Time, ticks []fmTick, check string) {
+	t.Helper()
+	var b strings.Builder
+	fmt.Fprintf(&b, "diagnostics for %s, %.1f s after the lift:\n", name, time.Since(lifted).Seconds())
+	pods, _ := dlTry("-n", dlInstallNS, "get", "pods", "-l", selector, "-o",
+		`jsonpath={range .items[*]}{.metadata.name} ip={.status.podIP} node={.spec.nodeName} phase={.status.phase} deleting={.metadata.deletionTimestamp}{range .status.containerStatuses[*]} {.name}:ready={.ready},restarts={.restartCount}{end}{"\n"}{end}`)
+	fmt.Fprintf(&b, "pods:\n%s", pods)
+	names, _ := dlTry("-n", dlInstallNS, "get", "pods", "-l", selector, "-o", "jsonpath={.items[*].metadata.name}")
+	for _, p := range strings.Fields(names) {
+		base := "/api/v1/namespaces/" + dlInstallNS + "/pods/" + p
+		ready, err := dlTry("get", "--raw", base+":8081/proxy/readyz")
+		fmt.Fprintf(&b, "%s extproc /readyz: %v %s\n", p, err, strings.TrimSpace(ready))
+		metrics, _ := dlTry("get", "--raw", base+":9091/proxy/metrics")
+		for _, l := range strings.Split(metrics, "\n") {
+			if strings.Contains(l, "_api_stale ") && !strings.HasPrefix(l, "#") {
+				fmt.Fprintf(&b, "%s %s\n", p, l)
+			}
+		}
+		logs, _ := dlTry("-n", dlInstallNS, "logs", p, "-c", "extproc", "--since-time="+since.UTC().Format(time.RFC3339))
+		var kept []string
+		for _, l := range strings.Split(logs, "\n") {
+			var m map[string]any
+			if l == "" || json.Unmarshal([]byte(l), &m) == nil && m["msg"] == "boxe.decision" {
+				continue
+			}
+			if len(l) > 400 {
+				l = l[:400]
+			}
+			kept = append(kept, l)
+		}
+		if len(kept) > 80 {
+			kept = kept[len(kept)-80:]
+		}
+		fmt.Fprintf(&b, "%s extproc log since the block, decisions left out (%d lines):\n%s\n", p, len(kept), strings.Join(kept, "\n"))
+	}
+	eps, _ := dlTry("-n", dlInstallNS, "get", "endpointslices", "-l", "kubernetes.io/service-name="+name, "-o",
+		`jsonpath={range .items[*].endpoints[*]}{.addresses[0]} ready={.conditions.ready} serving={.conditions.serving} terminating={.conditions.terminating}{"\n"}{end}`)
+	fmt.Fprintf(&b, "Service %s endpoints:\n%s", name, eps)
+	tbl, _ := s.onNode(node, "nft list table ip "+fmTable+" 2>&1 || true")
+	fmt.Fprintf(&b, "block table on %s (should be gone): %s\n", node, strings.TrimSpace(tbl))
+	after := fmWindow(ticks, check, lifted, time.Now())
+	fmt.Fprintf(&b, "the Guest after the lift: %s\n", fmDescribe(after))
+	if len(after) > 6 {
+		after = after[len(after)-6:]
+	}
+	for _, k := range after {
+		fmt.Fprintf(&b, "  %s +%.1fs ok=%v %s\n", k.at.Format("15:04:05.000"), k.at.Sub(lifted).Seconds(), k.OK, k)
+	}
+	t.Log(b.String())
+	// Last: dlLines fails the test outright if it cannot list the pods.
+	t.Logf("decisions about %s after the lift: boxe-egress %s; boxe-ingress %s", fmPod,
+		fmCount(fmReasons(dlLines(t, "boxe.decision", lifted), podUID)),
+		fmCount(fmReasons(fmLogs("app.kubernetes.io/name=boxe-ingress", "extproc", "boxe.decision", lifted), podUID)))
+}
+
 // Disruptive, runs alone: blocks the API, scales, kills and re-configures components.
 func TestFailureModes(t *testing.T) {
 	s := &fmSuite{t: t}
@@ -992,8 +1053,20 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 			})
 			returned, counter := lift()
 			lifted = true
+			var ticks []fmTick
+			stopped := false
+			defer func() {
+				if !t.Failed() {
+					return
+				}
+				if !stopped {
+					ticks = w.stop()
+				}
+				s.gatewayDiag(t, c.name, c.selector, cp, podUID, since, returned, ticks, check)
+			}()
 			s.healthy(t, 3*time.Minute, check)
-			ticks := w.stop()
+			ticks = w.stop()
+			stopped = true
 			first, _ := fmFirstFail(ticks, check, at)
 			if first.IsZero() {
 				first = failedAt
