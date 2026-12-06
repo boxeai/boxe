@@ -252,7 +252,7 @@ Kata guests take their memory from one huge-page pool the VM's nodes share (10 G
 Two suites need extra cluster setup, done once per cluster:
 
 - **People tests** (`TestPeople`, OIDC login at the Ingress Gateway): `hack/oidc-up.sh` deploys a test OIDC provider and makes the API server trust it. `hack/oidc-up.sh --down` restores the API server.
-- **Audit-log checks** (`TestBoxeSandbox`, `TestSandboxCLI`): `hack/audit-up.sh` (part of `make cluster-up`) turns on the API server audit log for writes to Sandboxes and SandboxClaims, at metadata level. `--down` removes it.
+- **Audit-log checks** (`TestBoxeSandbox`, `TestSandboxCLI`): `hack/audit-up.sh` (part of `make cluster-up`) turns on the API server audit log for writes to Sandboxes and SandboxClaims, at metadata level, and restarts the API server when the policy changed since it last ran. `--down` removes it.
 
 ## Docs and the website
 

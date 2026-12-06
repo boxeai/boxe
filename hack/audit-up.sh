@@ -4,7 +4,8 @@
 #   hack/audit-up.sh          write deploy/kind/audit-policy.yaml to
 #                             boxe-control-plane and add --audit-policy-file
 #                             and --audit-log-path to the kube-apiserver
-#                             static pod (restarts the API server once)
+#                             static pod (restarts the API server once),
+#                             and restarts it again whenever the policy changes
 #   hack/audit-up.sh --down   remove exactly those lines again
 #
 # What changes on boxe-control-plane, exactly:
@@ -81,10 +82,20 @@ PY
 fi
 
 docker exec "$NODE" mkdir -p "$DIR" "$LOGDIR"
+docker cp "$NODE:$DIR/policy.yaml" "$TMP/policy.old.yaml" 2>/dev/null || : > "$TMP/policy.old.yaml"
 docker cp "$ROOT/deploy/kind/audit-policy.yaml" "$NODE:$DIR/policy.yaml"
 echo "wrote $NODE:$DIR/policy.yaml"
 if grep -q -- "--audit-policy-file=" "$TMP/kube-apiserver.yaml"; then
-  echo "kube-apiserver already has an audit log (the policy file is re-read on restart only)"
+  if cmp -s "$TMP/policy.old.yaml" "$ROOT/deploy/kind/audit-policy.yaml"; then
+    echo "kube-apiserver already has an audit log with this policy"
+    exit 0
+  fi
+  # The API server reads the policy file only at start: restart it. The
+  # kubelet starts the static pod's container again.
+  echo "audit policy changed; restarting kube-apiserver"
+  docker exec "$NODE" sh -c 'crictl ps --name kube-apiserver -q | xargs -r crictl stop' >/dev/null
+  sleep 15
+  wait_apiserver
   exit 0
 fi
 python3 - "$TMP/kube-apiserver.yaml" "$DIR" "$LOGDIR" > "$TMP/new.yaml" <<'PY'
