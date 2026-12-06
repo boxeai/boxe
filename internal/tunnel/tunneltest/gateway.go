@@ -17,7 +17,7 @@ import (
 
 	"golang.org/x/net/http2"
 
-	"github.com/samueltorres/boxe/internal/sandboxcert"
+	"github.com/boxeai/boxe/internal/sandboxcert"
 )
 
 // Gateway destination ports with a special behaviour. Any other port gets a

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
 // Ingress hostnames of the default install (sandboxes.internal).

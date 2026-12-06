@@ -8,8 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/samueltorres/boxe/internal/decisionlog"
-	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/decisionlog"
+	"github.com/boxeai/boxe/internal/policy"
 )
 
 // Reason is a decision event reason of the gateway stages

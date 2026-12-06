@@ -18,7 +18,7 @@ package boxe.identity.v1;
 
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/samueltorres/boxe/api/proto/boxe/identity/v1;identityv1";
+option go_package = "github.com/boxeai/boxe/api/proto/boxe/identity/v1;identityv1";
 
 // IdentityService issues Sandbox Certificates and Sandbox Tokens.
 service IdentityService {

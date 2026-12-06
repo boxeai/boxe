@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/tlsconfig"
+	"github.com/boxeai/boxe/internal/tlsconfig"
 )
 
 // AWSCredentials is a key pair, with a session token for temporary

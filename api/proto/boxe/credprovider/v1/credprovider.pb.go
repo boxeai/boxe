@@ -330,7 +330,7 @@ const file_boxe_credprovider_v1_credprovider_proto_rawDesc = "" +
 	"expireTime2\xfb\x01\n" +
 	"\x19CredentialProviderService\x12b\n" +
 	"\vFetchSecret\x12(.boxe.credprovider.v1.FetchSecretRequest\x1a).boxe.credprovider.v1.FetchSecretResponse\x12z\n" +
-	"\x13FetchAWSCredentials\x120.boxe.credprovider.v1.FetchAWSCredentialsRequest\x1a1.boxe.credprovider.v1.FetchAWSCredentialsResponseBLZJgithub.com/samueltorres/boxe/api/proto/boxe/credprovider/v1;credproviderv1b\x06proto3"
+	"\x13FetchAWSCredentials\x120.boxe.credprovider.v1.FetchAWSCredentialsRequest\x1a1.boxe.credprovider.v1.FetchAWSCredentialsResponseBFZDgithub.com/boxeai/boxe/api/proto/boxe/credprovider/v1;credproviderv1b\x06proto3"
 
 var (
 	file_boxe_credprovider_v1_credprovider_proto_rawDescOnce sync.Once

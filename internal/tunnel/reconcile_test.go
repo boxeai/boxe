@@ -12,9 +12,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
-	"github.com/samueltorres/boxe/internal/enforce"
-	"github.com/samueltorres/boxe/internal/nodeagent"
-	"github.com/samueltorres/boxe/internal/sandboxcert"
+	"github.com/boxeai/boxe/internal/enforce"
+	"github.com/boxeai/boxe/internal/nodeagent"
+	"github.com/boxeai/boxe/internal/sandboxcert"
 )
 
 // The interface-swap case end to end through the node agent's reconcile

@@ -17,7 +17,7 @@ This guide is in two parts: [for platform admins](#for-platform-admins) and [for
 A SandboxClass is cluster-scoped and holds typed fields, never a pod template. [`examples/sandbox-classes/agent.yaml`](../../examples/sandbox-classes/agent.yaml) is a small agent:
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: agent}               # becomes the label boxe.dev/class: agent
 spec:
@@ -32,7 +32,7 @@ spec:
   labels: {boxe.dev/profile: coding-agent}
 ```
 
-`localhost:5001/boxe/sandbox-base:dev` is the Guest base image as the kind test cluster builds it. A release publishes it as `ghcr.io/samueltorres/boxe/sandbox-base:<version>` ([install](../install.md)).
+`localhost:5001/boxe/sandbox-base:dev` is the Guest base image as the kind test cluster builds it. A release publishes it as `ghcr.io/boxeai/boxe/sandbox-base:<version>` ([install](../install.md)).
 
 Every field is shaped so that leaving it out allows less:
 
@@ -58,7 +58,7 @@ Apply the class and check that `boxe-controller` accepted it:
 
 ```shell
 kubectl apply -f examples/sandbox-classes/agent.yaml
-kubectl get sandboxclasses.boxe.samueltorres.github.io agent \
+kubectl get sandboxclasses.boxe.boxeai.github.io agent \
   -o jsonpath='{.status.conditions[?(@.type=="Accepted")].status} {.status.conditions[?(@.type=="Accepted")].message}{"\n"}'
 ```
 
@@ -91,7 +91,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: sandbox-classes, namespace: agents}
 rules:
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxclasses]
   resourceNames: [agent, docker]
   verbs: [use]
@@ -111,8 +111,8 @@ Besides `use` on their classes, a member who creates Sandboxes with `boxectl` ne
 
 | Resource | Verbs | For |
 |---|---|---|
-| `sandboxes.boxe.samueltorres.github.io` | `get`, `list`, `watch`, `create`, `delete` | Creating and inspecting Sandboxes |
-| `sandboxpools.boxe.samueltorres.github.io` | `get`, `list`, `create`, `patch`, `delete` | Only for members who run warm pools |
+| `sandboxes.boxe.boxeai.github.io` | `get`, `list`, `watch`, `create`, `delete` | Creating and inspecting Sandboxes |
+| `sandboxpools.boxe.boxeai.github.io` | `get`, `list`, `create`, `patch`, `delete` | Only for members who run warm pools |
 | `pods`, `events` | `get`, `list` | Status, and the certificate record |
 | `pods/exec` | `create`, `get` | `boxectl sandbox shell` and `exec` |
 | `egresspolicies`, `ingresspolicies` | `get`, `list` | Seeing which policies select a Sandbox |
@@ -171,7 +171,7 @@ For one-off commands use `exec` without `-i`, and pass scripts as arguments rath
 `boxectl sandbox create` writes this object; you can write it yourself. [`examples/sandbox-classes/sandboxes.yaml`](../../examples/sandbox-classes/sandboxes.yaml):
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: Sandbox
 metadata: {name: alice-opencode, namespace: agents}
 spec:
@@ -193,7 +193,7 @@ A Sandbox starts cold unless a SandboxPool of its class keeps warm VMs in its na
 A `SandboxPool` keeps booted, unclaimed VMs of one class in a namespace:
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxPool
 metadata: {name: agent-warm, namespace: agents}
 spec:
@@ -212,13 +212,13 @@ A namespace-wide `IngressPolicy` opens its ports on every Sandbox it selects tha
 ### Status, and why a Sandbox is Failed
 
 ```shell
-kubectl -n agents get sandboxes.boxe.samueltorres.github.io
+kubectl -n agents get sandboxes.boxe.boxeai.github.io
 ```
 
 The phase is `Pending` (being made, or waiting for its certificate), `Ready` (bound, with a valid Sandbox Certificate) or `Failed`. A `Failed` Sandbox has condition `Claimed` `False`, and its reason says why:
 
 ```shell
-kubectl -n agents get sandboxes.boxe.samueltorres.github.io alice-agent \
+kubectl -n agents get sandboxes.boxe.boxeai.github.io alice-agent \
   -o jsonpath='{.status.conditions[?(@.type=="Claimed")].reason}: {.status.conditions[?(@.type=="Claimed")].message}{"\n"}'
 ```
 
@@ -244,7 +244,7 @@ A Sandbox that stays `Pending` with `Claimed` `True` was made and is waiting: lo
 Docker needs a class at level `Privileged`, a `disk`, about 2Gi of memory, and an image built on `images/sandbox-base`. [`examples/sandbox-classes/docker.yaml`](../../examples/sandbox-classes/docker.yaml):
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: docker}
 spec:

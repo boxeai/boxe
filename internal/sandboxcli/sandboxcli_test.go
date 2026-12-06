@@ -23,8 +23,8 @@ import (
 	clienttesting "k8s.io/client-go/testing"
 	utilexec "k8s.io/client-go/util/exec"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/ingress"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/ingress"
 )
 
 func getSummary(t *testing.T, w *world) Summary {
@@ -132,7 +132,7 @@ func TestCreateWritesOnlyTheClassSandbox(t *testing.T) {
 		t.Fatal("no Sandbox created")
 	}
 	want := map[string]any{
-		"apiVersion": "boxe.samueltorres.github.io/v1alpha1", "kind": "Sandbox",
+		"apiVersion": "boxe.boxeai.github.io/v1alpha1", "kind": "Sandbox",
 		"metadata": map[string]any{"name": "x", "namespace": testNS},
 		"spec":     map[string]any{"className": "coding"},
 	}
@@ -425,9 +425,9 @@ func TestWarnNotBound(t *testing.T) {
 
 func TestCreateFailsWhenAdmissionRefuses(t *testing.T) {
 	w := newWorld(t, standard(t))
-	msg := `sandboxes.boxe.samueltorres.github.io "x" is forbidden: ValidatingAdmissionPolicy 'boxe-creator-boxe-sandbox' with binding 'boxe-creator-boxe-sandbox' denied request: the creator stamp must name the requester`
+	msg := `sandboxes.boxe.boxeai.github.io "x" is forbidden: ValidatingAdmissionPolicy 'boxe-creator-boxe-sandbox' with binding 'boxe-creator-boxe-sandbox' denied request: the creator stamp must name the requester`
 	w.dyn.PrependReactor("create", "sandboxes", func(clienttesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewInvalid(schema.GroupKind{Group: "boxe.samueltorres.github.io", Kind: "Sandbox"}, "x",
+		return true, nil, apierrors.NewInvalid(schema.GroupKind{Group: "boxe.boxeai.github.io", Kind: "Sandbox"}, "x",
 			field.ErrorList{field.Forbidden(field.NewPath("metadata"), msg)})
 	})
 	code, _, errOut := w.run("", "create", "x", "--class", "coding")
@@ -439,7 +439,7 @@ func TestCreateFailsWhenAdmissionRefuses(t *testing.T) {
 			errorString(`User "bob" cannot create resource "sandboxes"`))
 	})
 	code, _, errOut = w.run("", "create", "x", "--class", "coding")
-	if code != ExitFailed || !strings.Contains(errOut, "not allowed to create Sandboxes (sandboxes.boxe.samueltorres.github.io) in research") {
+	if code != ExitFailed || !strings.Contains(errOut, "not allowed to create Sandboxes (sandboxes.boxe.boxeai.github.io) in research") {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 	w.dyn.PrependReactor("create", "sandboxes", func(clienttesting.Action) (bool, runtime.Object, error) {

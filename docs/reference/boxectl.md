@@ -251,7 +251,7 @@ A test file lists the requests a Sandbox must have allowed, denied or audited, a
 `policies/coding-agent.yaml`: a model API with an injected key, Python packages, and a pinned host passed through, for every Sandbox of the class `coding-agent`.
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
   name: coding-agent
@@ -281,7 +281,7 @@ spec:
 `policies/npm-audit.yaml`: npm in `Audit` mode, to learn which paths the agent really uses before enforcing.
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
   name: npm-audit
@@ -685,7 +685,7 @@ Prints the build version, the EgressPolicy API version and the schema revision t
 A build from source without a version stamp prints `dev` as its version:
 
 ```text
-dev (EgressPolicy boxe.samueltorres.github.io/v1alpha1, schema revision 7)
+dev (EgressPolicy boxe.boxeai.github.io/v1alpha1, schema revision 7)
 ```
 
 ## sandbox
@@ -743,7 +743,7 @@ Writes a boxe `Sandbox` of a SandboxClass, then waits until it is bound to a pod
 | `--no-wait` | `false` | Return once the Sandbox is created. |
 | `--timeout <duration>` | `5m` | How long to wait. Must be positive. |
 
-You need `create` on `sandboxes.boxe.samueltorres.github.io` in the namespace and the verb `use` on the class. You need no rights on SandboxClaims or templates.
+You need `create` on `sandboxes.boxe.boxeai.github.io` in the namespace and the verb `use` on the class. You need no rights on SandboxClaims or templates.
 
 Before writing, `create` reads the class and makes the checks `boxe-controller` makes, so a missing class (`ClassNotFound`), a class that is not `Accepted` (`ClassNotAccepted`), or a choice outside its bounds (`ImageNotAllowed`, `EnvNotAllowed`, `ResourcesNotAllowed`, `PortsNotAllowed`) fails at once with the reason. If it cannot read the class, it leaves the decision to `boxe-controller`. While waiting, if `boxe-controller` reports it made no claim, `create` prints the summary and stops with the reason. Class-made Sandboxes start cold, in a few seconds.
 
@@ -881,7 +881,7 @@ Exit codes: 0 deleted; 1 not found, refused, or timed out; 2 bad usage.
 
 ### With kubectl
 
-boxe's kinds have short names: `kubectl get box` for Sandboxes and `kubectl get boxclass` for SandboxClasses, or the full names `sandboxes.boxe.samueltorres.github.io` and `sandboxclasses.boxe.samueltorres.github.io`. A bare `sandbox` also names agent-sandbox's kind, and kubectl picks one of the two.
+boxe's kinds have short names: `kubectl get box` for Sandboxes and `kubectl get boxclass` for SandboxClasses, or the full names `sandboxes.boxe.boxeai.github.io` and `sandboxclasses.boxe.boxeai.github.io`. A bare `sandbox` also names agent-sandbox's kind, and kubectl picks one of the two.
 
 ## console
 

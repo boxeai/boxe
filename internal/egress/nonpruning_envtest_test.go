@@ -18,7 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
 // TestNonPruningUnderSkew proves the non-pruning schema, adapted
@@ -68,7 +68,7 @@ func TestNonPruningUnderSkew(t *testing.T) {
 	}
 	policyManifest := func(name string) string {
 		return fmt.Sprintf(`
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: %s, namespace: team}
 spec:
@@ -189,7 +189,7 @@ spec:
 			t.Fatal(err)
 		}
 		force := true
-		apply := fmt.Appendf(nil, `{"apiVersion":"boxe.samueltorres.github.io/v1alpha1","kind":"EgressPolicy","metadata":{"name":%q,"namespace":"team"},"status":{"observedGeneration":2}}`, name)
+		apply := fmt.Appendf(nil, `{"apiVersion":"boxe.boxeai.github.io/v1alpha1","kind":"EgressPolicy","metadata":{"name":%q,"namespace":"team"},"status":{"observedGeneration":2}}`, name)
 		if _, err := res.Patch(ctx, name, types.ApplyPatchType, apply, metav1.PatchOptions{FieldManager: "third-party", Force: &force}, "status"); err != nil {
 			t.Fatal(err)
 		}

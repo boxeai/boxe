@@ -15,7 +15,7 @@
 # hostnames are reachable only through a sandboxToken rule. The Guest's DNS
 # must resolve the ingress domain. boxectl decides with the default ingress
 # domain, sandboxes.internal.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
   name: reviewer-client

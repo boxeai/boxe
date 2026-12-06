@@ -17,8 +17,8 @@ import (
 	celconfig "k8s.io/apiserver/pkg/apis/cel"
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	crd "github.com/samueltorres/boxe/deploy/charts/boxe/crds"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	crd "github.com/boxeai/boxe/deploy/charts/boxe/crds"
 )
 
 // FieldError is one thing the API server would refuse a manifest for.

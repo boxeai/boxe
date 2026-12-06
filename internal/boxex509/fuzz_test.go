@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/samueltorres/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/spiffeid"
 )
 
 // FuzzComponentPodIdentity feeds arbitrary extension values and URI SANs to

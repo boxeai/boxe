@@ -91,7 +91,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
 // Leg is the protocol the Guest spoke on the connection being decided.

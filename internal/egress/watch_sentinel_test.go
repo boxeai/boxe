@@ -19,9 +19,9 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/policy"
-	"github.com/samueltorres/boxe/internal/policyschema"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/policyschema"
 )
 
 // The LIST gate, against a fake API server: the EgressPolicy
@@ -96,7 +96,7 @@ func (f *fakePolicyLW) lastWatcher() *watch.FakeWatcher {
 // the https rule, as stored.
 func routesPolicy() *unstructured.Unstructured {
 	return mustUnstructured(&testing.T{}, `
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: a, namespace: team, resourceVersion: "1"}
 spec:
@@ -127,7 +127,7 @@ var routeFields = []string{"spec.rules[].http.routes", "spec.rules[].https.route
 
 func listOf(objs ...*unstructured.Unstructured) *unstructured.UnstructuredList {
 	l := &unstructured.UnstructuredList{}
-	l.SetAPIVersion("boxe.samueltorres.github.io/v1alpha1")
+	l.SetAPIVersion("boxe.boxeai.github.io/v1alpha1")
 	l.SetKind("EgressPolicyList")
 	for _, o := range objs {
 		l.Items = append(l.Items, *o)
@@ -413,7 +413,7 @@ func TestPolicyListUnpaged(t *testing.T) {
 func TestSentinelNeverAPolicy(t *testing.T) {
 	ns := v1alpha1.SchemaSentinelNamespace
 	other := mustUnstructured(t, `
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: everyone, namespace: boxe-system, resourceVersion: "1"}
 spec:
@@ -497,7 +497,7 @@ func TestPolicyStateRefusedList(t *testing.T) {
 // boxe.dev/sandbox gives that one its own.
 func TestPolicySharedAcrossSandboxLabels(t *testing.T) {
 	one := mustUnstructured(t, `
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: one, namespace: team, resourceVersion: "1"}
 spec:

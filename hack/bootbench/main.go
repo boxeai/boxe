@@ -37,7 +37,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-var sandboxes = schema.GroupVersionResource{Group: "boxe.samueltorres.github.io", Version: "v1alpha1", Resource: "sandboxes"}
+var sandboxes = schema.GroupVersionResource{Group: "boxe.boxeai.github.io", Version: "v1alpha1", Resource: "sandboxes"}
 
 // agentSandboxes is agent-sandbox's Sandbox, which a claim makes.
 var agentSandboxes = schema.GroupVersionResource{Group: "agents.x-k8s.io", Version: "v1beta1", Resource: "sandboxes"}
@@ -170,7 +170,7 @@ func once(cs kubernetes.Interface, dc dynamic.Interface, ns, class, name string,
 	defer ew.Stop()
 
 	sb := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "boxe.samueltorres.github.io/v1alpha1", "kind": "Sandbox",
+		"apiVersion": "boxe.boxeai.github.io/v1alpha1", "kind": "Sandbox",
 		"metadata": map[string]any{"name": name, "namespace": ns},
 		"spec":     map[string]any{"className": class, "args": toAny(args)},
 	}}

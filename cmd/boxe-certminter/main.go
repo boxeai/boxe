@@ -32,10 +32,10 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
-	"github.com/samueltorres/boxe/internal/certminter"
-	"github.com/samueltorres/boxe/internal/spiffeid"
-	"github.com/samueltorres/boxe/internal/tlsconfig"
-	"github.com/samueltorres/boxe/internal/version"
+	"github.com/boxeai/boxe/internal/certminter"
+	"github.com/boxeai/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/tlsconfig"
+	"github.com/boxeai/boxe/internal/version"
 )
 
 func main() {

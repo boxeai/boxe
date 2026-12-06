@@ -79,7 +79,7 @@ The gateway adds its own denials (Caller not authenticated, unknown Sandbox, a t
 ## Example
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata:
   name: coding-agent

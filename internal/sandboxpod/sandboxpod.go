@@ -16,7 +16,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/samueltorres/boxe/internal/installsettings"
+	"github.com/boxeai/boxe/internal/installsettings"
 )
 
 // The admission policy and its binding.

@@ -12,7 +12,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/samueltorres/boxe/internal/localca"
+	"github.com/boxeai/boxe/internal/localca"
 )
 
 // ParseSource reads the CA cert-manager issued into a kubernetes.io/tls

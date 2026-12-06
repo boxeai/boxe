@@ -43,8 +43,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/internal/ingress"
-	"github.com/samueltorres/boxe/internal/sandboxtoken"
+	"github.com/boxeai/boxe/internal/ingress"
+	"github.com/boxeai/boxe/internal/sandboxtoken"
 )
 
 const (

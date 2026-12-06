@@ -21,12 +21,12 @@ import (
 	"google.golang.org/grpc/codes"
 	"k8s.io/apimachinery/pkg/types"
 
-	identityv1 "github.com/samueltorres/boxe/api/proto/boxe/identity/v1"
-	"github.com/samueltorres/boxe/internal/nodeagent"
-	"github.com/samueltorres/boxe/internal/sandboxbinding"
-	"github.com/samueltorres/boxe/internal/sandboxcert"
-	"github.com/samueltorres/boxe/internal/spiffeid"
-	"github.com/samueltorres/boxe/internal/tunnel/tunneltest"
+	identityv1 "github.com/boxeai/boxe/api/proto/boxe/identity/v1"
+	"github.com/boxeai/boxe/internal/nodeagent"
+	"github.com/boxeai/boxe/internal/sandboxbinding"
+	"github.com/boxeai/boxe/internal/sandboxcert"
+	"github.com/boxeai/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/tunnel/tunneltest"
 )
 
 const td = "boxe.local"

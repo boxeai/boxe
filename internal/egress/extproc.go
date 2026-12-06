@@ -19,10 +19,10 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/samueltorres/boxe/internal/credprovider"
-	"github.com/samueltorres/boxe/internal/policy"
-	"github.com/samueltorres/boxe/internal/sandboxbinding"
-	"github.com/samueltorres/boxe/internal/sigv4"
+	"github.com/boxeai/boxe/internal/credprovider"
+	"github.com/boxeai/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/sandboxbinding"
+	"github.com/boxeai/boxe/internal/sigv4"
 )
 
 // MetadataNamespace is the dynamic-metadata namespace Envoy accepts from the

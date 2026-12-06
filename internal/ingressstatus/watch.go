@@ -9,8 +9,8 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/policyschema"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/policyschema"
 )
 
 // PolicyGVR is IngressPolicy.

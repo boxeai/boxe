@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/decisionlog"
-	"github.com/samueltorres/boxe/internal/policy"
-	"github.com/samueltorres/boxe/internal/sandboxbinding"
+	"github.com/boxeai/boxe/internal/decisionlog"
+	"github.com/boxeai/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
 // Reason is a decision event reason the relay emits

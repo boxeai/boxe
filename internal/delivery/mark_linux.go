@@ -7,7 +7,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/samueltorres/boxe/internal/enforce"
+	"github.com/boxeai/boxe/internal/enforce"
 )
 
 // markControl sets the ingress-delivery mark on the socket before it

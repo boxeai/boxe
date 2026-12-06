@@ -15,8 +15,8 @@ import (
 	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/samueltorres/boxe/internal/decisionlog"
-	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/decisionlog"
+	"github.com/boxeai/boxe/internal/policy"
 )
 
 // fuzzEvents decodes the decision events in out, failing on a line that is

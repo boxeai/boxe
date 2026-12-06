@@ -24,10 +24,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/policy"
-	"github.com/samueltorres/boxe/internal/policyschema"
-	"github.com/samueltorres/boxe/internal/policystatus"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/policyschema"
+	"github.com/boxeai/boxe/internal/policystatus"
 )
 
 // TestWatcherCRDSkewGuard runs the Watcher against a real kube-apiserver
@@ -112,7 +112,7 @@ func TestWatcherCRDSkewGuard(t *testing.T) {
 		}
 	}
 	create(`
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: a, namespace: team}
 spec:
@@ -205,7 +205,7 @@ spec:
 	// field named, and keeps denying its host, whose route would otherwise
 	// be allowed.
 	create(`
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: typo, namespace: team}
 spec:
@@ -224,7 +224,7 @@ spec:
 			strings.Contains(rej[0].Message, "rotues") && d.Verdict == policy.Deny && d.Reason == policy.ReasonPolicyRejected
 		return ok, fmt.Sprintf("%s, rejections %+v", fmt_(d, nil), rej)
 	})
-	if err := c.Delete(ctx, mustUnstructured(t, `{apiVersion: boxe.samueltorres.github.io/v1alpha1, kind: EgressPolicy, metadata: {name: typo, namespace: team}}`)); err != nil {
+	if err := c.Delete(ctx, mustUnstructured(t, `{apiVersion: boxe.boxeai.github.io/v1alpha1, kind: EgressPolicy, metadata: {name: typo, namespace: team}}`)); err != nil {
 		t.Fatal(err)
 	}
 	waitFor("allowed once the misspelled policy is gone", allowed)
@@ -251,7 +251,7 @@ spec:
 	}
 	waitFor("the newer CRD is served", func() (bool, string) {
 		err := c.Create(ctx, mustUnstructured(t, `
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: b, namespace: team}
 spec:
@@ -264,7 +264,7 @@ spec:
 		}
 		// Until the API server serves the newer schema it prunes the field:
 		// start again.
-		got := mustUnstructured(t, `{apiVersion: boxe.samueltorres.github.io/v1alpha1, kind: EgressPolicy}`)
+		got := mustUnstructured(t, `{apiVersion: boxe.boxeai.github.io/v1alpha1, kind: EgressPolicy}`)
 		if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: "b"}, got); err != nil {
 			return false, err.Error()
 		}

@@ -14,7 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/samueltorres/boxe/internal/localca"
+	"github.com/boxeai/boxe/internal/localca"
 )
 
 // The Guest trust bundle: what every Sandbox's /etc/boxe/trust/ca-bundle.pem

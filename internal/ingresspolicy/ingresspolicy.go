@@ -56,8 +56,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/spiffeid"
 )
 
 // SelectionLabelPrefix is the only label prefix policies select on

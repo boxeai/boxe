@@ -1,6 +1,6 @@
 # EgressPolicy gw-a after the policy-change step: gw-pass is no longer
 # passed through and gw-other is now inspected.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: gw-a, namespace: boxe-e2e-gateway}
 spec:

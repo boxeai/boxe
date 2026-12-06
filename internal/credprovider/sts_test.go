@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/localca"
+	"github.com/boxeai/boxe/internal/localca"
 )
 
 const stsOK = `<AssumeRoleWithWebIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">

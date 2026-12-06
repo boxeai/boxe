@@ -43,8 +43,8 @@ import (
 
 const (
 	spNS    = "boxe-e2e-sbpool"
-	spPools = "sandboxpools.boxe.samueltorres.github.io"
-	spBoxes = "sandboxes.boxe.samueltorres.github.io"
+	spPools = "sandboxpools.boxe.boxeai.github.io"
+	spBoxes = "sandboxes.boxe.boxeai.github.io"
 	spAlice = "sp-alice"
 )
 
@@ -105,7 +105,7 @@ func spOneWarm(t *testing.T, not string) (string, string) {
 }
 
 func spBox(name, spec string) string {
-	return fmt.Sprintf("apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: Sandbox\nmetadata: {name: %s}\nspec: %s\n", name, spec)
+	return fmt.Sprintf("apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: Sandbox\nmetadata: {name: %s}\nspec: %s\n", name, spec)
 }
 
 func spReady(t *testing.T, name string) {
@@ -144,17 +144,17 @@ func TestSandboxPool(t *testing.T) {
 			return
 		}
 		_, _ = crRun("", "--context", crCtx, "delete", "namespace", spNS, "--ignore-not-found", "--wait=false")
-		_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.samueltorres.github.io", "sp-warm", "--ignore-not-found")
+		_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", "sp-warm", "--ignore-not-found")
 	})
 	if out, err := crRun("", "--context", crCtx, "apply", "-f", "test/e2e/sbpool/objects.yaml"); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
 	spMust(t, "", "", "wait", "--for=condition=Ready", "pod/sp-origin", "--timeout=3m")
 	crEventually(t, time.Minute, "class sp-warm Accepted", func() bool {
-		out, _ := crRun("", "--context", crCtx, "get", "sandboxclasses.boxe.samueltorres.github.io", "sp-warm", "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)
+		out, _ := crRun("", "--context", crCtx, "get", "sandboxclasses.boxe.boxeai.github.io", "sp-warm", "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)
 		return strings.TrimSpace(out) == "True"
 	})
-	pool := "apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: SandboxPool\nmetadata: {name: sp-pool}\nspec: {className: sp-warm, replicas: 1}\n"
+	pool := "apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: SandboxPool\nmetadata: {name: sp-pool}\nspec: {className: sp-warm, replicas: 1}\n"
 
 	// Without use on the class, no pool.
 	out, err := spAs("sp-bob", pool, "create", "--dry-run=server", "-f", "-")
@@ -255,12 +255,12 @@ func TestSandboxPool(t *testing.T) {
 		// A change to the class's labels alone does not replace warm VMs:
 		// agent-sandbox gives a VM its template's current labels when a
 		// claim takes it, so policies select it by the class as it is.
-		if out, err := crRun("", "--context", crCtx, "patch", "sandboxclasses.boxe.samueltorres.github.io", "sp-warm", "--type=merge",
+		if out, err := crRun("", "--context", crCtx, "patch", "sandboxclasses.boxe.boxeai.github.io", "sp-warm", "--type=merge",
 			"-p", `{"spec":{"labels":{"boxe.dev/profile":"sp-e2e","boxe.dev/rev":"two"}}}`); err != nil {
 			t.Fatalf("patch class: %v %s", err, out)
 		}
 		gen := strings.TrimSpace(func() string {
-			out, _ := crRun("", "--context", crCtx, "get", "sandboxclasses.boxe.samueltorres.github.io", "sp-warm", "-o", "jsonpath={.metadata.generation}")
+			out, _ := crRun("", "--context", crCtx, "get", "sandboxclasses.boxe.boxeai.github.io", "sp-warm", "-o", "jsonpath={.metadata.generation}")
 			return out
 		}())
 		crEventually(t, time.Minute, "pool rendered from the new class", func() bool {
@@ -281,7 +281,7 @@ func TestSandboxPool(t *testing.T) {
 		// keep it.
 		old, oldUID := spOneWarm(t, warm2UID)
 		claimedPodUID := spGet(spBoxes, "sp-warm", "{.status.podUID}")
-		if out, err := crRun("", "--context", crCtx, "patch", "sandboxclasses.boxe.samueltorres.github.io", "sp-warm", "--type=merge",
+		if out, err := crRun("", "--context", crCtx, "patch", "sandboxclasses.boxe.boxeai.github.io", "sp-warm", "--type=merge",
 			"-p", `{"spec":{"env":[{"name":"SP_REV","value":"two"}]}}`); err != nil {
 			t.Fatalf("patch class: %v %s", err, out)
 		}

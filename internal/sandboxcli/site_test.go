@@ -10,7 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	clienttesting "k8s.io/client-go/testing"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
 var otherInstall = map[string]string{"trustDomain": "example.org", "ingressDomain": "sb.example.org", "ingressAudience": "boxe-ingress", "sandboxRuntimeClasses": "kata-qemu"}

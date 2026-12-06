@@ -17,10 +17,10 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/nodeagent"
-	"github.com/samueltorres/boxe/internal/policy"
-	"github.com/samueltorres/boxe/internal/sandboxbinding"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/nodeagent"
+	"github.com/boxeai/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
 const testNS = "team"

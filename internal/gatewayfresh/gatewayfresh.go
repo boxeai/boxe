@@ -19,7 +19,7 @@ import (
 	"k8s.io/client-go/metadata"
 	"k8s.io/utils/clock"
 
-	"github.com/samueltorres/boxe/internal/freshness"
+	"github.com/boxeai/boxe/internal/freshness"
 )
 
 // Flags are the timings' flags.

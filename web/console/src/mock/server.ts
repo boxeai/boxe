@@ -20,8 +20,8 @@ const ok = { allowed: true };
 function session(): Session {
   const can: Session["can"] = {};
   for (const t of TEAMS) can[t] = { createSandbox: ok, deleteSandbox: ok, exec: ok, writeEgressPolicy: ok, writeIngressPolicy: ok, readEvents: ok };
-  can.platform = { ...can.platform!, writeEgressPolicy: deny("egresspolicies.boxe.samueltorres.github.io is forbidden in platform") };
-  can.ci = { ...can.ci!, createSandbox: deny("sandboxes.boxe.samueltorres.github.io is forbidden in ci"), deleteSandbox: deny("sandboxes.boxe.samueltorres.github.io is forbidden in ci"), exec: deny("pods/exec is forbidden in ci"), writeEgressPolicy: deny("forbidden in ci"), writeIngressPolicy: deny("forbidden in ci") };
+  can.platform = { ...can.platform!, writeEgressPolicy: deny("egresspolicies.boxe.boxeai.github.io is forbidden in platform") };
+  can.ci = { ...can.ci!, createSandbox: deny("sandboxes.boxe.boxeai.github.io is forbidden in ci"), deleteSandbox: deny("sandboxes.boxe.boxeai.github.io is forbidden in ci"), exec: deny("pods/exec is forbidden in ci"), writeEgressPolicy: deny("forbidden in ci"), writeIngressPolicy: deny("forbidden in ci") };
   return { user: { username: ME, groups: ["research-team", "system:authenticated"] }, context: "kind-boxe", server: "https://127.0.0.1:6443", version: "v0.7.0-mock (" + MOCK_MARKER + ")",
     trustDomain: TRUST, ingressDomain: INGRESS_DOMAIN, ingressAudience: "boxe-ingress", namespaces: TEAMS, can, warnings: [] };
 }
@@ -278,7 +278,7 @@ function createSandbox(r: CreateSandbox): MockSandbox {
     if (c.env.includes(e.name)) throw new HttpError(422, `EnvNotAllowed: env ${e.name} is set by SandboxClass ${c.name}; a Sandbox's env only adds names`, "EnvNotAllowed", "env");
   }
   if (!c.useIn.includes(r.namespace)) {
-    throw new HttpError(403, `admission refused the Sandbox: sandboxes.boxe.samueltorres.github.io "${r.name}" is forbidden: ValidatingAdmissionPolicy 'boxe-sandbox-class-use' with binding 'boxe-sandbox-class-use' denied request: ${ME} may not use SandboxClass ${c.name} in namespace ${r.namespace}`, "Forbidden");
+    throw new HttpError(403, `admission refused the Sandbox: sandboxes.boxe.boxeai.github.io "${r.name}" is forbidden: ValidatingAdmissionPolicy 'boxe-sandbox-class-use' with binding 'boxe-sandbox-class-use' denied request: ${ME} may not use SandboxClass ${c.name} in namespace ${r.namespace}`, "Forbidden");
   }
   return { namespace: r.namespace, name: r.name, class: c.name, profile: c.labels["boxe.dev/profile"] || "", state: "Starting", creator: ME, createdAt: new Date().toISOString(), requests: 0, blocked: 0,
     node: "sbx-2", pod: c.name + "-" + r5(), podUID: uuid(), sandboxName: "boxe-" + r5(), readyAt: Date.now() + 6000, ports: (r.ports || []).slice(), uid: uuid(), image: r.image };

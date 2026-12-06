@@ -14,7 +14,7 @@ import (
 	"google.golang.org/grpc"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
 // envoyAcker plays Envoy's side of LDS: it acknowledges every snapshot.

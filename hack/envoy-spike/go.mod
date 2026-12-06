@@ -1,4 +1,4 @@
-module github.com/samueltorres/boxe/hack/envoy-spike
+module github.com/boxeai/boxe/hack/envoy-spike
 
 go 1.27
 

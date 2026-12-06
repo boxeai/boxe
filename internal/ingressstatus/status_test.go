@@ -21,10 +21,10 @@ import (
 	"k8s.io/apimachinery/pkg/watch"
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/ingress"
-	"github.com/samueltorres/boxe/internal/ingresspolicy"
-	"github.com/samueltorres/boxe/internal/policyschema"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/ingress"
+	"github.com/boxeai/boxe/internal/ingresspolicy"
+	"github.com/boxeai/boxe/internal/policyschema"
 )
 
 func obj(t *testing.T, s string) *unstructured.Unstructured {
@@ -41,7 +41,7 @@ func obj(t *testing.T, s string) *unstructured.Unstructured {
 }
 
 const goodPolicy = `
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: good, namespace: team, generation: 3}
 spec:
@@ -54,7 +54,7 @@ spec:
 // badValue passes the CRD schema (label values are not patterned there)
 // but not the gateway: the selector does not parse.
 const badValue = `
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: bad, namespace: team, generation: 1}
 spec:
@@ -66,7 +66,7 @@ spec:
 
 // unknownField is what a newer CRD could serve.
 const unknownField = `
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: newer, namespace: team, generation: 1}
 spec:
@@ -90,12 +90,12 @@ func TestComputeIsTheGatewaysVerdict(t *testing.T) {
 		{"selector does not parse", badValue, false, "spec.sandboxSelector"},
 		{"unknown field", unknownField, false, "does not convert to this build's IngressPolicy"},
 		{"no rules", `
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: x, namespace: team}
 spec: {sandboxSelector: {}, rules: []}`, false, "spec.rules: no rules"},
 		{"two kinds", `
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: x, namespace: team}
 spec: {sandboxSelector: {}, rules: [{ports: [1], from: [{creator: {}, groups: [g]}]}]}`, false, "2 kinds set"},
@@ -295,7 +295,7 @@ func TestNoWritesUntrusted(t *testing.T) {
 // /spec test) is not counted as written and is made again next round; a
 // policy with no served spec is never written.
 func TestPatchErrorsRetried(t *testing.T) {
-	noSpec := obj(t, `{apiVersion: boxe.samueltorres.github.io/v1alpha1, kind: IngressPolicy, metadata: {name: nospec, namespace: team}}`)
+	noSpec := obj(t, `{apiVersion: boxe.boxeai.github.io/v1alpha1, kind: IngressPolicy, metadata: {name: nospec, namespace: team}}`)
 	in := &Input{Policies: []*unstructured.Unstructured{obj(t, goodPolicy), noSpec}}
 	p := &fakePatcher{err: errors.New("the server rejected our request due to an error in our request (422)")}
 	c, m := newController(t, in, p)

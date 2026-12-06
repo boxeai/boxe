@@ -9,7 +9,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/samueltorres/boxe/internal/sandboxcert"
+	"github.com/boxeai/boxe/internal/sandboxcert"
 )
 
 func TestAuthenticateAccepts(t *testing.T) {

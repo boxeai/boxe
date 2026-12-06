@@ -42,9 +42,9 @@ import (
 
 	"golang.org/x/net/http2"
 
-	"github.com/samueltorres/boxe/internal/nodeagent"
-	"github.com/samueltorres/boxe/internal/origdst"
-	"github.com/samueltorres/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/nodeagent"
+	"github.com/boxeai/boxe/internal/origdst"
+	"github.com/boxeai/boxe/internal/spiffeid"
 )
 
 // Defaults from the contracts.

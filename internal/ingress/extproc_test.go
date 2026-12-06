@@ -16,11 +16,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/policyschema"
-	"github.com/samueltorres/boxe/internal/sandboxtoken"
-	"github.com/samueltorres/boxe/internal/spiffeid"
-	"github.com/samueltorres/boxe/internal/tunnel/tunneltest"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/policyschema"
+	"github.com/boxeai/boxe/internal/sandboxtoken"
+	"github.com/boxeai/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/tunnel/tunneltest"
 )
 
 const (

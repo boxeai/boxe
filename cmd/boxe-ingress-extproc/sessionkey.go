@@ -12,7 +12,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/samueltorres/boxe/internal/personauth"
+	"github.com/boxeai/boxe/internal/personauth"
 )
 
 const sessionKeyHelp = `usage: boxe-ingress-extproc session-key list|add|activate|retire [flags]

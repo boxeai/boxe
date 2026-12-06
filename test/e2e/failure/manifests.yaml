@@ -10,7 +10,7 @@
 #                 records anything that reaches it directly
 #   fm-flood      the ingress flooder, an ordinary pod on the control plane that
 #                 opens TLS straight to one boxe-ingress replica
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: fm, namespace: boxe-e2e-failure}
 spec:
@@ -52,7 +52,7 @@ spec:
       effects: {sandboxToken: {audience: boxe-ingress}}
   # fm:effects-end
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: fm, namespace: boxe-e2e-failure}
 spec:

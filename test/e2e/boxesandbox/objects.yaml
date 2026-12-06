@@ -17,13 +17,13 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: bx-user, namespace: boxe-e2e-boxesandbox}
 rules:
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxes]
   verbs: [get, list, create, delete]
 - apiGroups: [extensions.agents.x-k8s.io]
   resources: [sandboxclaims]
   verbs: [get, list, create]
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxclasses]
   resourceNames: [bx-e2e]
   verbs: [use]
@@ -32,7 +32,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: bx-reader, namespace: boxe-e2e-boxesandbox}
 rules:
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxes]
   verbs: [get, list]
 ---
@@ -66,7 +66,7 @@ metadata: {name: bx-portal, namespace: boxe-e2e-boxesandbox}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: bx-portal}
 subjects: [{kind: ServiceAccount, name: bx-portal, namespace: boxe-e2e-boxesandbox}]
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: bx-e2e}
 spec:

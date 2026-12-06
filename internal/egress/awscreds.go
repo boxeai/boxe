@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
-	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
-	"github.com/samueltorres/boxe/internal/credprovider"
-	"github.com/samueltorres/boxe/internal/sigv4"
+	credproviderv1 "github.com/boxeai/boxe/api/proto/boxe/credprovider/v1"
+	"github.com/boxeai/boxe/internal/credprovider"
+	"github.com/boxeai/boxe/internal/sigv4"
 )
 
 // AWSCredentialTimeout bounds one FetchAWSCredentials call: the

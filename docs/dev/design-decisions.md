@@ -207,7 +207,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 
 ## boxe owns its resource API as CRDs
 
-**Decision.** Everything boxe offers is a CRD in `boxe.samueltorres.github.io`: `Sandbox`, `SandboxClass`, `EgressPolicy`, `IngressPolicy`. There is no aggregated API server and no store of boxe's own. Platforms build on these kinds, never on agent-sandbox's.
+**Decision.** Everything boxe offers is a CRD in `boxe.boxeai.github.io`: `Sandbox`, `SandboxClass`, `EgressPolicy`, `IngressPolicy`. There is no aggregated API server and no store of boxe's own. Platforms build on these kinds, never on agent-sandbox's.
 
 **Why.** Platforms need a stable API that does not tie them to agent-sandbox. Kubernetes already provides storage, watches, RBAC and audit.
 

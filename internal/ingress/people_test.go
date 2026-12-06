@@ -15,10 +15,10 @@ import (
 	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/ingresspolicy"
-	"github.com/samueltorres/boxe/internal/personauth"
-	"github.com/samueltorres/boxe/internal/personauth/oidctest"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/ingresspolicy"
+	"github.com/boxeai/boxe/internal/personauth"
+	"github.com/boxeai/boxe/internal/personauth/oidctest"
 )
 
 const (

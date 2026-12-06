@@ -20,7 +20,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 
-	"github.com/samueltorres/boxe/internal/ingresspolicy"
+	"github.com/boxeai/boxe/internal/ingresspolicy"
 )
 
 // Names the gateway owns on every ingress hostname.

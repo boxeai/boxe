@@ -27,7 +27,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/localca"
+	"github.com/boxeai/boxe/internal/localca"
 )
 
 // LeafLifetime is the lifetime of a minted leaf (architecture section 5).

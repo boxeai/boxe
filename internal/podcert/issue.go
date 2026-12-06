@@ -24,9 +24,9 @@ import (
 	certsv1 "k8s.io/api/certificates/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/samueltorres/boxe/internal/boxex509"
-	"github.com/samueltorres/boxe/internal/localca"
-	"github.com/samueltorres/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/boxex509"
+	"github.com/boxeai/boxe/internal/localca"
+	"github.com/boxeai/boxe/internal/spiffeid"
 )
 
 // SignerName is the signer boxe components request certificates from.

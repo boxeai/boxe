@@ -8,7 +8,7 @@
 # names a Secret in a namespace an admin granted to research
 # (examples/model-agent/credential.yaml shows both; docs/guides/credentials.md
 # explains them).
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
   name: coding-agent

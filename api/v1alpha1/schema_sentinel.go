@@ -24,7 +24,7 @@ const (
 	SchemaSentinelHost = "sentinel.invalid"
 	// SchemaSentinelLabel is the key of its selector, which requires the
 	// key both to exist and not to exist.
-	SchemaSentinelLabel = "boxe.samueltorres.github.io/schema-sentinel"
+	SchemaSentinelLabel = "boxe.boxeai.github.io/schema-sentinel"
 )
 
 // WideningFields are the fields of the EgressPolicy spec whose absence
@@ -131,7 +131,7 @@ func SchemaSentinel() *EgressPolicy {
 			Namespace: SchemaSentinelNamespace, Name: SchemaSentinelName,
 			Labels: map[string]string{"app.kubernetes.io/part-of": "boxe", "app.kubernetes.io/component": "schema-sentinel"},
 			Annotations: map[string]string{
-				"boxe.samueltorres.github.io/description": "boxe's EgressPolicy schema sentinel, not a policy: it selects no Sandbox. " +
+				"boxe.boxeai.github.io/description": "boxe's EgressPolicy schema sentinel, not a policy: it selects no Sandbox. " +
 					"boxe-egress denies all egress while it is missing or pruned. Do not edit or delete it.",
 			},
 		},

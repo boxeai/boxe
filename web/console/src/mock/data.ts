@@ -16,7 +16,7 @@ const hex = (n: number) => Array.from({ length: n }, () => "0123456789abcdef"[(R
 export const uuid = () => `${hex(8)}-${hex(4)}-4${hex(3)}-a${hex(3)}-${hex(12)}`;
 export const r5 = () => Array.from({ length: 5 }, () => "bcdfghjklmnpqrstvwxz2456789"[(R() * 27) | 0]).join("");
 
-const API = "boxe.samueltorres.github.io/v1alpha1";
+const API = "boxe.boxeai.github.io/v1alpha1";
 const K8S = (ns: string, secret: string, key: string) => `boxe-secret://k8s.boxe.dev/${ns}/${secret}/${key}`;
 const H = (header: string, uri: string, prefix?: string): Effects => ({ replaceHeaders: [{ header, ...(prefix ? { prefix } : {}), credentialUri: uri }] });
 const ROLE = (arn: string): Effects => ({ resignAwsSigV4: { credentialUri: "boxe-secret://aws.boxe.dev/role/" + arn } });

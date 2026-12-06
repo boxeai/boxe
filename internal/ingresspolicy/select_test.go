@@ -3,7 +3,7 @@ package ingresspolicy
 import (
 	"testing"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
 // Select agrees with Decide: a matching policy, an empty selector and a

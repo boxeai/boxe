@@ -1,13 +1,13 @@
 package v1alpha1
 
 // EgressPolicyCRDName is the name of the EgressPolicy CustomResourceDefinition.
-const EgressPolicyCRDName = "egresspolicies." + "boxe.samueltorres.github.io"
+const EgressPolicyCRDName = "egresspolicies." + "boxe.boxeai.github.io"
 
 // SchemaRevisionAnnotation is the annotation on the EgressPolicy CRD that
 // names the revision of its schema. It is set by a marker on EgressPolicy
 // (+kubebuilder:metadata:annotations), so `make generate` writes it into the
 // CRD.
-const SchemaRevisionAnnotation = "boxe.samueltorres.github.io/schema-revision"
+const SchemaRevisionAnnotation = "boxe.boxeai.github.io/schema-revision"
 
 // SchemaRevision is the EgressPolicy schema revision this code was built
 // against. It must equal the CRD's annotation (TestSchemaRevision) and is

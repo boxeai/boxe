@@ -34,12 +34,12 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
-	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
-	identityv1 "github.com/samueltorres/boxe/api/proto/boxe/identity/v1"
-	"github.com/samueltorres/boxe/internal/credprovider"
-	"github.com/samueltorres/boxe/internal/spiffeid"
-	"github.com/samueltorres/boxe/internal/tlsconfig"
-	"github.com/samueltorres/boxe/internal/version"
+	credproviderv1 "github.com/boxeai/boxe/api/proto/boxe/credprovider/v1"
+	identityv1 "github.com/boxeai/boxe/api/proto/boxe/identity/v1"
+	"github.com/boxeai/boxe/internal/credprovider"
+	"github.com/boxeai/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/tlsconfig"
+	"github.com/boxeai/boxe/internal/version"
 )
 
 func main() {

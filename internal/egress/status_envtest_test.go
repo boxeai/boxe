@@ -24,9 +24,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/policy"
-	"github.com/samueltorres/boxe/internal/policystatus"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/policystatus"
 )
 
 // TestStatusWritesUnderSkew runs boxe-controller's status writes
@@ -89,7 +89,7 @@ func TestStatusWritesUnderSkew(t *testing.T) {
 	}
 	policyManifest := func(name string) string {
 		return fmt.Sprintf(`
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: %s, namespace: team}
 spec:
@@ -285,7 +285,7 @@ spec:
 			t.Fatal(err)
 		}
 		force := true
-		apply := []byte(`{"apiVersion":"boxe.samueltorres.github.io/v1alpha1","kind":"EgressPolicy","metadata":{"name":"applied","namespace":"team"},"status":{"observedGeneration":1}}`)
+		apply := []byte(`{"apiVersion":"boxe.boxeai.github.io/v1alpha1","kind":"EgressPolicy","metadata":{"name":"applied","namespace":"team"},"status":{"observedGeneration":1}}`)
 		if _, err := res.Patch(ctx, "applied", types.ApplyPatchType, apply, metav1.PatchOptions{FieldManager: "e2e-apply", Force: &force}, "status"); err != nil {
 			t.Fatal(err)
 		}

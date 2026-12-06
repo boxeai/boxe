@@ -50,7 +50,7 @@ import (
 
 const (
 	bxNS    = "boxe-e2e-boxesandbox"
-	bxRes   = "sandboxes.boxe.samueltorres.github.io"
+	bxRes   = "sandboxes.boxe.boxeai.github.io"
 	bxClaim = "sandboxclaims.extensions.agents.x-k8s.io"
 	bxCtrl  = "system:serviceaccount:boxe-system:boxe-controller"
 	bxAlice = "bx-alice"
@@ -74,7 +74,7 @@ func bxMust(t *testing.T, user, stdin string, args ...string) string {
 }
 
 func bxBox(name, creator string) string {
-	s := fmt.Sprintf("apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: Sandbox\nmetadata:\n  name: %s\n", name)
+	s := fmt.Sprintf("apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: Sandbox\nmetadata:\n  name: %s\n", name)
 	if creator != "-" {
 		s += fmt.Sprintf("  annotations: {%s: %q}\n", crKey, creator)
 	}
@@ -90,7 +90,7 @@ func bxClaimYAML(name, meta, pod, owner, ownerUID string) string {
 		s += fmt.Sprintf("  annotations: {%s: %q}\n", crKey, meta)
 	}
 	if ownerUID != "" {
-		s += fmt.Sprintf("  ownerReferences: [{apiVersion: boxe.samueltorres.github.io/v1alpha1, kind: Sandbox, name: %s, uid: %s, controller: true, blockOwnerDeletion: true}]\n", owner, ownerUID)
+		s += fmt.Sprintf("  ownerReferences: [{apiVersion: boxe.boxeai.github.io/v1alpha1, kind: Sandbox, name: %s, uid: %s, controller: true, blockOwnerDeletion: true}]\n", owner, ownerUID)
 	}
 	s += "spec:\n  warmPoolRef: {name: bx-tmpl}\n"
 	if pod != "-" {
@@ -146,7 +146,7 @@ func TestBoxeSandbox(t *testing.T) {
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = crRun("", "--context", crCtx, "delete", "namespace", bxNS, "--ignore-not-found", "--wait=false")
 			// Cluster-scoped: the namespace does not take it.
-			_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.samueltorres.github.io", "bx-e2e", "--ignore-not-found")
+			_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", "bx-e2e", "--ignore-not-found")
 		}
 	})
 	if out, err := crRun("", "--context", crCtx, "apply", "-f", "test/e2e/boxesandbox/objects.yaml"); err != nil {
@@ -395,7 +395,7 @@ func TestBoxeSandbox(t *testing.T) {
 		}
 
 		// It cannot read the Sandbox's stamp: no claim.
-		without("boxe.samueltorres.github.io", "sandboxes", "get")
+		without("boxe.boxeai.github.io", "sandboxes", "get")
 		bxMust(t, bxAlice, bxBox("bx-unread", "-"), "create", "-f", "-")
 		bxClaimed(t, "bx-unread", "SandboxUnreadable")
 		bxNoClaim(t, "bx-unread")

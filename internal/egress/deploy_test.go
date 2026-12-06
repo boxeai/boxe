@@ -21,7 +21,7 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/policy"
 )
 
 // manifestDocs is every YAML document of one template of the install, as

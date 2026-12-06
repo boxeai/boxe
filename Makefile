@@ -8,7 +8,7 @@ CMDS := $(notdir $(wildcard cmd/*))
 IMAGE_CMDS := $(filter-out boxectl,$(CMDS))
 OUT := bin/linux_$(ARCH)
 VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -s -w -X github.com/samueltorres/boxe/internal/version.Version=$(VERSION)
+LDFLAGS := -s -w -X github.com/boxeai/boxe/internal/version.Version=$(VERSION)
 # VM picks the Lima VM, so two gates can run at once, one per VM. Every VM
 # holds a kind cluster named boxe, context kind-boxe; a VM other than boxe
 # keeps it in its own kubeconfig, ~/.kube/boxe-$(VM).config (hack/env.sh), and
@@ -118,7 +118,7 @@ CONTROLLER_GEN := go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.23.0
 generate:
 	$(CONTROLLER_GEN) object paths=./api/...
 	$(CONTROLLER_GEN) crd paths=./api/... output:crd:artifacts:config=$(CRDS)
-	go run ./hack/crd-preserve $(CRDS)/boxe.samueltorres.github.io_egresspolicies.yaml $(CRDS)/boxe.samueltorres.github.io_ingresspolicies.yaml
+	go run ./hack/crd-preserve $(CRDS)/boxe.boxeai.github.io_egresspolicies.yaml $(CRDS)/boxe.boxeai.github.io_ingresspolicies.yaml
 	go run ./hack/schema-sentinel deploy/charts/boxe/templates/schema-sentinel.yaml deploy/charts/boxe/templates/ingress-schema-sentinel.yaml
 
 # Lint the gRPC contracts under api/proto and regenerate their Go code (committed).
@@ -170,7 +170,7 @@ registry-gc:
 # boxe-credprovider-k8s's) and two CRDs are gone; installs from before the charts
 # may still hold them, and no release owns them.
 PRUNE_RBAC = kubectl --context $(CTX) delete clusterrolebinding,clusterrole boxe-credprovider-aws --ignore-not-found && \
-	kubectl --context $(CTX) delete crd credentialproviders.boxe.samueltorres.github.io credentialgrants.boxe.samueltorres.github.io --ignore-not-found
+	kubectl --context $(CTX) delete crd credentialproviders.boxe.boxeai.github.io credentialgrants.boxe.boxeai.github.io --ignore-not-found
 
 # The fail-closed timings the kind cluster is installed with: test (the
 # short ones in deploy/kind/boxe-values.yaml, for iterating) or production

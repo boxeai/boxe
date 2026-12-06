@@ -21,8 +21,8 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
 
-	"github.com/samueltorres/boxe/internal/boxex509"
-	"github.com/samueltorres/boxe/internal/localca"
+	"github.com/boxeai/boxe/internal/boxex509"
+	"github.com/boxeai/boxe/internal/localca"
 )
 
 func testPool(t *testing.T, validity time.Duration) *localca.Pool {

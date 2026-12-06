@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/samueltorres/boxe/internal/enforce"
+	"github.com/boxeai/boxe/internal/enforce"
 )
 
 // fakeGuard is a node whose pod veths, bypasses and quarantines the test

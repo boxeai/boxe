@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/samueltorres/boxe/internal/sandboxcli"
+	"github.com/boxeai/boxe/internal/sandboxcli"
 )
 
 // TestPolicyCommandsStayOffline: with a kubeconfig in $KUBECONFIG pointing

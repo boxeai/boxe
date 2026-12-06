@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
 // fuzzPolicies is a fixed policy set covering every from kind, an empty

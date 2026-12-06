@@ -2,7 +2,7 @@
 # from site/hugo.yaml in Agent Substrate (Apache-2.0).
 
 # The deploy workflow overrides baseURL with the GitHub Pages URL.
-baseURL: 'https://samueltorres.github.io/boxe/'
+baseURL: 'https://boxeai.github.io/boxe/'
 locale: 'en-US'
 title: 'boxe'
 
@@ -26,7 +26,7 @@ menu:
     - name: "GitHub"
       weight: 99
       pre: "<i class='fab fa-github pe-2'></i>"
-      url: "https://github.com/samueltorres/boxe"
+      url: "https://github.com/boxeai/boxe"
 
 markup:
   goldmark:
@@ -46,8 +46,8 @@ markup:
     ordered: false
 
 params:
-  github_repo: "https://github.com/samueltorres/boxe"
-  github_project_repo: "https://github.com/samueltorres/boxe"
+  github_repo: "https://github.com/boxeai/boxe"
+  github_project_repo: "https://github.com/boxeai/boxe"
   github_subdir: "site"
   github_branch: "main"
 
@@ -75,7 +75,7 @@ params:
   links:
     developer:
       - name: "GitHub"
-        url: "https://github.com/samueltorres/boxe"
+        url: "https://github.com/boxeai/boxe"
         icon: "fab fa-github"
 
 module:

@@ -58,10 +58,10 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/sandboxbinding"
-	"github.com/samueltorres/boxe/internal/sandboxcli"
-	"github.com/samueltorres/boxe/internal/sandboxrender"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/sandboxbinding"
+	"github.com/boxeai/boxe/internal/sandboxcli"
+	"github.com/boxeai/boxe/internal/sandboxrender"
 )
 
 // ClassGVR is the SandboxClass.

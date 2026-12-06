@@ -20,11 +20,11 @@ import (
 	"k8s.io/client-go/metadata/metadatainformer"
 	"k8s.io/client-go/tools/cache"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/credprovider"
-	"github.com/samueltorres/boxe/internal/ingresspolicy"
-	"github.com/samueltorres/boxe/internal/policy"
-	"github.com/samueltorres/boxe/internal/sandboxcli"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/credprovider"
+	"github.com/boxeai/boxe/internal/ingresspolicy"
+	"github.com/boxeai/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/sandboxcli"
 )
 
 var secretGVR = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}

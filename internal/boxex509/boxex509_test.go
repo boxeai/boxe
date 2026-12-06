@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/spiffeid"
 )
 
 func TestOIDs(t *testing.T) {

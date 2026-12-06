@@ -49,9 +49,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/installsettings"
-	"github.com/samueltorres/boxe/internal/sandboxbinding"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/installsettings"
+	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
 // Labels and keys boxe sets.

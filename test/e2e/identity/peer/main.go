@@ -26,8 +26,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/spiffeid"
-	"github.com/samueltorres/boxe/internal/tlsconfig"
+	"github.com/boxeai/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/tlsconfig"
 )
 
 type target struct {

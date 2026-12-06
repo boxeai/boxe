@@ -35,13 +35,13 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
 
-	identityv1 "github.com/samueltorres/boxe/api/proto/boxe/identity/v1"
-	"github.com/samueltorres/boxe/internal/boxex509"
-	"github.com/samueltorres/boxe/internal/localca"
-	"github.com/samueltorres/boxe/internal/sandboxbinding"
-	"github.com/samueltorres/boxe/internal/sandboxcert"
-	"github.com/samueltorres/boxe/internal/sandboxpod"
-	"github.com/samueltorres/boxe/internal/spiffeid"
+	identityv1 "github.com/boxeai/boxe/api/proto/boxe/identity/v1"
+	"github.com/boxeai/boxe/internal/boxex509"
+	"github.com/boxeai/boxe/internal/localca"
+	"github.com/boxeai/boxe/internal/sandboxbinding"
+	"github.com/boxeai/boxe/internal/sandboxcert"
+	"github.com/boxeai/boxe/internal/sandboxpod"
+	"github.com/boxeai/boxe/internal/spiffeid"
 )
 
 const (

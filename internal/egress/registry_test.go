@@ -6,8 +6,8 @@ import (
 	"log/slog"
 	"testing"
 
-	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
-	"github.com/samueltorres/boxe/internal/credprovider"
+	credproviderv1 "github.com/boxeai/boxe/api/proto/boxe/credprovider/v1"
+	"github.com/boxeai/boxe/internal/credprovider"
 )
 
 type closerFunc func() error

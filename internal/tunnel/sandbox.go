@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/nodeagent"
-	"github.com/samueltorres/boxe/internal/sandboxcert"
+	"github.com/boxeai/boxe/internal/nodeagent"
+	"github.com/boxeai/boxe/internal/sandboxcert"
 )
 
 // sandbox is one registration's tunnel: its listener, its credential and the

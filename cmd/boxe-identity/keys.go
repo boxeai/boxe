@@ -11,7 +11,7 @@ import (
 
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/samueltorres/boxe/internal/sandboxtoken"
+	"github.com/boxeai/boxe/internal/sandboxtoken"
 )
 
 // runKeys rotates the token signing keys in the pool Secret:

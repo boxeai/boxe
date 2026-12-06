@@ -20,7 +20,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/localca"
+	"github.com/boxeai/boxe/internal/localca"
 )
 
 // Action names what a run changed in a pool.

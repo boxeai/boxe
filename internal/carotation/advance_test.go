@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/localca"
+	"github.com/boxeai/boxe/internal/localca"
 )
 
 const (

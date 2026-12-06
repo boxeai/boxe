@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/net/http2"
 
-	"github.com/samueltorres/boxe/internal/tlsconfig"
+	"github.com/boxeai/boxe/internal/tlsconfig"
 )
 
 // gwConn is one HTTP/2 connection to the gateway, made with one credential

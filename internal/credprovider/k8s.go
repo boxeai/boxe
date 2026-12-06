@@ -14,10 +14,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
-	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
-	"github.com/samueltorres/boxe/internal/credentialuri"
-	"github.com/samueltorres/boxe/internal/spiffeid"
-	"github.com/samueltorres/boxe/internal/tlsconfig"
+	credproviderv1 "github.com/boxeai/boxe/api/proto/boxe/credprovider/v1"
+	"github.com/boxeai/boxe/internal/credentialuri"
+	"github.com/boxeai/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/tlsconfig"
 )
 
 // DefaultReadTimeout bounds each Secret GET, inside the caller's deadline.

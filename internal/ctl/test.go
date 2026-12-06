@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/samueltorres/boxe/internal/lint"
+	"github.com/boxeai/boxe/internal/lint"
 )
 
 type testReport struct {

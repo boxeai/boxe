@@ -442,7 +442,7 @@ func TestCredentials(t *testing.T) {
 	})
 
 	t.Run("two policies with different credentials for one host: both rejected", func(t *testing.T) {
-		conflict := fmt.Sprintf(`apiVersion: boxe.samueltorres.github.io/v1alpha1
+		conflict := fmt.Sprintf(`apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: cr-conflict, namespace: %s}
 spec:
@@ -489,7 +489,7 @@ spec:
 			{"the Host header", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: Host, credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k"}]}}}`, "cannot carry a credential"},
 			{"a URI with a query", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: x, credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k?x"}]}}}`, "credentialUri"},
 		} {
-			doc := fmt.Sprintf("apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: cr-bad, namespace: %s}\nspec:\n  sandboxSelector: {}\n  rules: [%s]\n", hcNS, c.rule)
+			doc := fmt.Sprintf("apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: cr-bad, namespace: %s}\nspec:\n  sandboxSelector: {}\n  rules: [%s]\n", hcNS, c.rule)
 			f := filepath.Join(t.TempDir(), "bad.yaml")
 			if err := os.WriteFile(f, []byte(doc), 0o600); err != nil {
 				t.Fatal(err)
@@ -502,7 +502,7 @@ spec:
 		// The schema is non-pruning, so the API server accepts the old
 		// credential field and keeps it; boxe rejects such a policy as
 		// Invalid (TestWatcherCRDSkewGuard) and boxectl lint reports it.
-		doc := fmt.Sprintf("apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: cr-bad, namespace: %s}\nspec:\n  sandboxSelector: {}\n  rules: [{https: {hosts: [a.example.com], credential: {header: {name: x, secretRef: {name: s, key: k}}}}}]\n", hcNS)
+		doc := fmt.Sprintf("apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: cr-bad, namespace: %s}\nspec:\n  sandboxSelector: {}\n  rules: [{https: {hosts: [a.example.com], credential: {header: {name: x, secretRef: {name: s, key: k}}}}}]\n", hcNS)
 		f := filepath.Join(t.TempDir(), "old.yaml")
 		if err := os.WriteFile(f, []byte(doc), 0o600); err != nil {
 			t.Fatal(err)

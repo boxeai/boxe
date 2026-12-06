@@ -33,8 +33,8 @@ import (
 
 	"golang.org/x/net/http2"
 
-	"github.com/samueltorres/boxe/internal/spiffeid"
-	"github.com/samueltorres/boxe/internal/tlsconfig"
+	"github.com/boxeai/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/tlsconfig"
 )
 
 const (

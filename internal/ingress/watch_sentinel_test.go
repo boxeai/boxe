@@ -21,9 +21,9 @@ import (
 	"k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/ingresspolicy"
-	"github.com/samueltorres/boxe/internal/policyschema"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/ingresspolicy"
+	"github.com/boxeai/boxe/internal/policyschema"
 )
 
 // The CRD skew guard in boxe-ingress (as boxe-egress
@@ -102,7 +102,7 @@ func crdList(gen int64) func(int) runtime.Object {
 func policyList(objs ...*unstructured.Unstructured) func(int) runtime.Object {
 	return func(n int) runtime.Object {
 		l := &unstructured.UnstructuredList{}
-		l.SetAPIVersion("boxe.samueltorres.github.io/v1alpha1")
+		l.SetAPIVersion("boxe.boxeai.github.io/v1alpha1")
 		l.SetKind("IngressPolicyList")
 		l.SetResourceVersion(strconv.Itoa(n))
 		for _, o := range objs {
@@ -127,7 +127,7 @@ func mustObj(t *testing.T, manifest string) *unstructured.Unstructured {
 // every Sandbox in the namespace, and admit runnerID to alice-1.
 func narrowPolicy(t *testing.T) *unstructured.Unstructured {
 	return mustObj(t, `
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: narrow, namespace: research, uid: u-narrow, resourceVersion: "5"}
 spec:
@@ -144,7 +144,7 @@ spec:
 // Sandbox Caller in the namespace, bob-1 included.
 func fromPolicy(t *testing.T) *unstructured.Unstructured {
 	return mustObj(t, `
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: from, namespace: research, uid: u-from, resourceVersion: "5"}
 spec:
@@ -430,7 +430,7 @@ func TestIngressPolicyListUnpaged(t *testing.T) {
 // namespace, even though it names a creator entry; another policy there is.
 func TestIngressSentinelNeverAPolicy(t *testing.T) {
 	other := mustObj(t, `
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: everyone, namespace: boxe-system, uid: u-everyone, resourceVersion: "1"}
 spec:

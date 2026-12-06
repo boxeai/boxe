@@ -19,9 +19,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/credprovider"
+	credproviderv1 "github.com/boxeai/boxe/api/proto/boxe/credprovider/v1"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/credprovider"
 )
 
 const testSecret = "sk-REAL-9f2c1e7d"

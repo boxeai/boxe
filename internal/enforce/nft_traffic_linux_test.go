@@ -18,7 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/samueltorres/boxe/internal/origdst"
+	"github.com/boxeai/boxe/internal/origdst"
 )
 
 // TestListenerRangeTraffic sends real packets through the rule set. The

@@ -7,7 +7,7 @@ import (
 	certsv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/samueltorres/boxe/internal/sandboxbinding"
+	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
 // SandboxGroup is agent-sandbox's API group; a pod owned by one of its

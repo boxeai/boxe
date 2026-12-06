@@ -18,11 +18,11 @@ import (
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
 
-	"github.com/samueltorres/boxe/internal/decisionlog"
-	"github.com/samueltorres/boxe/internal/delivery"
-	"github.com/samueltorres/boxe/internal/nodeagent"
-	"github.com/samueltorres/boxe/internal/spiffeid"
-	"github.com/samueltorres/boxe/internal/tlsconfig"
+	"github.com/boxeai/boxe/internal/decisionlog"
+	"github.com/boxeai/boxe/internal/delivery"
+	"github.com/boxeai/boxe/internal/nodeagent"
+	"github.com/boxeai/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/tlsconfig"
 )
 
 // noDelivery stands in for ingress delivery when it is disabled.

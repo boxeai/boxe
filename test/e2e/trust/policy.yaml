@@ -1,6 +1,6 @@
 # e2e: the hosts the tools in trust_test.go need. Every rule but apt's
 # is https (MITM); www.google.com is deliberately absent (the negative case).
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: trust, namespace: boxe-e2e-trust}
 spec:

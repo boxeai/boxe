@@ -9,7 +9,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
 func TestCheckSchemaRevision(t *testing.T) {
@@ -44,7 +44,7 @@ func TestDecodePolicy(t *testing.T) {
 		return decodePolicy(u)
 	}
 	p, problems := decode(`
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: a, namespace: team, annotations: {note: hello}}
 spec:
@@ -65,7 +65,7 @@ status:
 		{"unknown rule kind", `- grpc: {hosts: [api.example.com]}`, "grpc"},
 	} {
 		p, problems := decode(`
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: b, namespace: team}
 spec:
@@ -82,7 +82,7 @@ spec:
 	}
 	// A type mismatch still keeps the name, so the policy is rejected.
 	p, problems = decode(`
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: c, namespace: team}
 spec: {sandboxSelector: {}, rules: 7}

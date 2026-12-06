@@ -14,10 +14,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 
-	identityv1 "github.com/samueltorres/boxe/api/proto/boxe/identity/v1"
-	"github.com/samueltorres/boxe/internal/sandboxbinding"
-	"github.com/samueltorres/boxe/internal/sandboxtoken"
-	"github.com/samueltorres/boxe/internal/spiffeid"
+	identityv1 "github.com/boxeai/boxe/api/proto/boxe/identity/v1"
+	"github.com/boxeai/boxe/internal/sandboxbinding"
+	"github.com/boxeai/boxe/internal/sandboxtoken"
+	"github.com/boxeai/boxe/internal/spiffeid"
 )
 
 // TokenMinterServiceAccounts are the service accounts, in the install

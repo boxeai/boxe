@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/pathmatch"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/pathmatch"
 )
 
 // rt builds a route: methods space separated, paths space separated, or

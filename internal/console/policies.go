@@ -18,13 +18,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/credentialuri"
-	"github.com/samueltorres/boxe/internal/ctl"
-	"github.com/samueltorres/boxe/internal/ingresspolicy"
-	"github.com/samueltorres/boxe/internal/policy"
-	"github.com/samueltorres/boxe/internal/policyschema"
-	"github.com/samueltorres/boxe/internal/sandboxcli"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/credentialuri"
+	"github.com/boxeai/boxe/internal/ctl"
+	"github.com/boxeai/boxe/internal/ingresspolicy"
+	"github.com/boxeai/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/policyschema"
+	"github.com/boxeai/boxe/internal/sandboxcli"
 )
 
 const fieldManager = "boxectl-console"

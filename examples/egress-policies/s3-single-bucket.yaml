@@ -20,7 +20,7 @@
 # checks the signature's region and service against the hostname, and the
 # global endpoint (s3.amazonaws.com) accepts only us-east-1. The Guest never
 # talks to STS; the provider does.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
   name: s3-single-bucket

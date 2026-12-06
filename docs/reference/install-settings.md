@@ -120,4 +120,4 @@ These are set by boxe on objects in `boxe-system` or cluster-scoped objects it o
 | `boxe.dev/trust-bundle` | ClusterTrustBundles | Which trust bundle this is: `component-identity`, `sandbox-identity`, `token-issuer` or `egress-mitm`. |
 | `boxe.dev/ca-pool`, `boxe.dev/token-key-pool` | Secrets in `boxe-system` | A CA pool or the Sandbox Token signing key pool. |
 | `app.kubernetes.io/part-of: boxe` | most boxe objects | Marks boxe's objects. |
-| `boxe.samueltorres.github.io/schema-sentinel`, `boxe.dev/schema-sentinel`, `boxe.samueltorres.github.io/schema-revision` | the schema sentinel policies `boxe-system/boxe-schema-sentinel` and the CRDs | The CRD skew guard. Not settings: leave them as shipped. See [Operations](../guides/operations.md). |
+| `boxe.boxeai.github.io/schema-sentinel`, `boxe.dev/schema-sentinel`, `boxe.boxeai.github.io/schema-revision` | the schema sentinel policies `boxe-system/boxe-schema-sentinel` and the CRDs | The CRD skew guard. Not settings: leave them as shipped. See [Operations](../guides/operations.md). |

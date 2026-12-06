@@ -47,7 +47,7 @@ import (
 
 const (
 	scNS  = "boxe-e2e-sbclass"
-	scRes = "sandboxes.boxe.samueltorres.github.io"
+	scRes = "sandboxes.boxe.boxeai.github.io"
 )
 
 func scAs(user, stdin string, args ...string) (string, error) {
@@ -74,7 +74,7 @@ func scGet(name, path string) string {
 
 // scBox is a boxe Sandbox named name with spec.
 func scBox(name, spec string) string {
-	return fmt.Sprintf("apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: Sandbox\nmetadata: {name: %s}\nspec: %s\n", name, spec)
+	return fmt.Sprintf("apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: Sandbox\nmetadata: {name: %s}\nspec: %s\n", name, spec)
 }
 
 // scReady waits for Sandbox name to be Ready and returns its pod.
@@ -97,7 +97,7 @@ func scExec(pod string, cmd ...string) (string, error) {
 func TestSandboxClass(t *testing.T) {
 	parallelSuite(t, guestMiB(3, 256)+guestMiB(1, 2048), scNS)
 	for _, pre := range [][]string{
-		{"get", "crd", "sandboxclasses.boxe.samueltorres.github.io"},
+		{"get", "crd", "sandboxclasses.boxe.boxeai.github.io"},
 		{"get", "validatingadmissionpolicy", "boxe-sandbox-class-use"},
 		{"get", "validatingadmissionpolicy", "boxe-class-label"},
 	} {
@@ -114,7 +114,7 @@ func TestSandboxClass(t *testing.T) {
 			return
 		}
 		_, _ = crRun("", "--context", crCtx, "delete", "namespace", scNS, "--ignore-not-found", "--wait=false")
-		_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.samueltorres.github.io", "sc-nonroot", "sc-root", "sc-docker", "sc-locked", "sc-uid", "--ignore-not-found")
+		_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", "sc-nonroot", "sc-root", "sc-docker", "sc-locked", "sc-uid", "--ignore-not-found")
 	})
 	if out, err := crRun("", "--context", crCtx, "apply", "-f", "test/e2e/sbclass/objects.yaml"); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)
@@ -122,7 +122,7 @@ func TestSandboxClass(t *testing.T) {
 	scMust(t, "", "", "wait", "--for=condition=Ready", "pod/sc-origin", "--timeout=3m")
 	for _, c := range []string{"sc-nonroot", "sc-root", "sc-docker", "sc-locked", "sc-uid"} {
 		crEventually(t, time.Minute, "class "+c+" Accepted", func() bool {
-			out, _ := crRun("", "--context", crCtx, "get", "sandboxclasses.boxe.samueltorres.github.io", c, "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)
+			out, _ := crRun("", "--context", crCtx, "get", "sandboxclasses.boxe.boxeai.github.io", c, "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)
 			return strings.TrimSpace(out) == "True"
 		})
 	}
@@ -328,7 +328,7 @@ spec:
 	t.Run("class-change", func(t *testing.T) {
 		uid := scGet("sc-nr", "{.metadata.uid}")
 		before := strings.TrimSpace(scMust(t, "", "", "get", "sandboxtemplates.extensions.agents.x-k8s.io", "boxe-"+uid, "-o", "jsonpath={.metadata.resourceVersion}"))
-		if out, err := crRun("", "--context", crCtx, "patch", "sandboxclasses.boxe.samueltorres.github.io", "sc-nonroot", "--type=merge", "-p", `{"spec":{"env":[{"name":"SC_CHANGED","value":"1"}]}}`); err != nil {
+		if out, err := crRun("", "--context", crCtx, "patch", "sandboxclasses.boxe.boxeai.github.io", "sc-nonroot", "--type=merge", "-p", `{"spec":{"env":[{"name":"SC_CHANGED","value":"1"}]}}`); err != nil {
 			t.Fatalf("patch class: %v %s", err, out)
 		}
 		time.Sleep(5 * time.Second)

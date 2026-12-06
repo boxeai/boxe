@@ -21,7 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/samueltorres/boxe/internal/personauth"
+	"github.com/boxeai/boxe/internal/personauth"
 )
 
 // SessionKeyField is the key of the session key in its Secret.

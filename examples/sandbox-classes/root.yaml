@@ -10,7 +10,7 @@
 #     capabilities, plus SYS_PTRACE for debuggers.
 #
 #   kubectl apply -f examples/sandbox-classes/root.yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: python-locked}
 spec:

@@ -7,7 +7,7 @@ Run untrusted agent workloads in microVMs on Kubernetes.
 Each Sandbox is a Kata microVM. The agent inside can have real root, run Docker and use any harness. Everything it sends out goes through a shared gateway, which checks which Sandbox sent it and allows only the hosts, methods and paths that the Sandbox's policy names. The gateway adds real credentials on the way out, so they never enter the VM.
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: model-api, namespace: research}
 spec:

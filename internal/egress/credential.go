@@ -11,9 +11,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
-	"github.com/samueltorres/boxe/internal/credentialuri"
-	"github.com/samueltorres/boxe/internal/credprovider"
+	credproviderv1 "github.com/boxeai/boxe/api/proto/boxe/credprovider/v1"
+	"github.com/boxeai/boxe/internal/credentialuri"
+	"github.com/boxeai/boxe/internal/credprovider"
 )
 
 // InnerExtprocTimeout is the message_timeout (and gRPC timeout) of the

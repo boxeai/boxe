@@ -54,7 +54,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samueltorres/boxe/test/e2e/gate/gatescan"
+	"github.com/boxeai/boxe/test/e2e/gate/gatescan"
 )
 
 const (
@@ -715,7 +715,7 @@ func TestGatePhase2(t *testing.T) {
 			}
 		})
 		t.Run("a policy sending the model key to the echo host is rejected", func(t *testing.T) {
-			doc := fmt.Sprintf(`apiVersion: boxe.samueltorres.github.io/v1alpha1
+			doc := fmt.Sprintf(`apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: g2-conflict, namespace: %s}
 spec:

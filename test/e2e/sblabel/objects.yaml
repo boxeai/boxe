@@ -10,7 +10,7 @@ apiVersion: v1
 kind: Namespace
 metadata: {name: boxe-e2e-sblabel}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: sl-agent}
 spec:
@@ -18,7 +18,7 @@ spec:
   image: {default: "python:3.13-alpine"}
   resources: {default: {cpu: 250m, memory: 256Mi}}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: sl-a, namespace: boxe-e2e-sblabel}
 spec:
@@ -26,7 +26,7 @@ spec:
   rules:
   - http: {hosts: [sl-origin-a.boxe-e2e-sblabel.svc.cluster.local]}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: sl-thief, namespace: boxe-e2e-sblabel}
 spec:

@@ -10,7 +10,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 
-	"github.com/samueltorres/boxe/internal/enforce"
+	"github.com/boxeai/boxe/internal/enforce"
 )
 
 // fakeTaint records its calls in a log shared with the table, so tests can

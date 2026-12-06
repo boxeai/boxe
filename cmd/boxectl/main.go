@@ -15,10 +15,10 @@ import (
 	"io"
 	"os"
 
-	"github.com/samueltorres/boxe/internal/console"
-	"github.com/samueltorres/boxe/internal/ctl"
-	"github.com/samueltorres/boxe/internal/sandboxcli"
-	"github.com/samueltorres/boxe/internal/version"
+	"github.com/boxeai/boxe/internal/console"
+	"github.com/boxeai/boxe/internal/ctl"
+	"github.com/boxeai/boxe/internal/sandboxcli"
+	"github.com/boxeai/boxe/internal/version"
 )
 
 func main() {

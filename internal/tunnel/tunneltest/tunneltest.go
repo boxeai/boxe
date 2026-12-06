@@ -27,9 +27,9 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	identityv1 "github.com/samueltorres/boxe/api/proto/boxe/identity/v1"
-	"github.com/samueltorres/boxe/internal/sandboxcert"
-	"github.com/samueltorres/boxe/internal/spiffeid"
+	identityv1 "github.com/boxeai/boxe/api/proto/boxe/identity/v1"
+	"github.com/boxeai/boxe/internal/sandboxcert"
+	"github.com/boxeai/boxe/internal/spiffeid"
 )
 
 // CA is a test certificate authority.

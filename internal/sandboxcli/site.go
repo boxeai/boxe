@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/samueltorres/boxe/internal/installsettings"
+	"github.com/boxeai/boxe/internal/installsettings"
 )
 
 // site is what the summary knows about the install: its trust domain and

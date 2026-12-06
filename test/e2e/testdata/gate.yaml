@@ -9,7 +9,7 @@
 #           policy gate-b: example.org Inspect, www.example.net Passthrough
 # and an origin on the control plane that answers BOXE-GATE-ORIGIN to
 # anything that reaches it, for the confinement probes.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: gate-a, namespace: boxe-e2e-gate}
 spec:
@@ -18,7 +18,7 @@ spec:
   - https: {hosts: [example.com]}
   - tlsPassthrough: {hosts: [www.example.org], ports: [443]}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: gate-b, namespace: boxe-e2e-gate}
 spec:

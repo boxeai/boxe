@@ -12,7 +12,7 @@
 # agent-sandbox Sandbox created without a claim
 # (<port>-<name>.direct.research.sandboxes.internal). The audience must be
 # the install's ingress audience.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
   name: a2a-caller

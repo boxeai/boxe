@@ -5,7 +5,7 @@
 # through boxe-egress-upstream-ca) that logs, per request, the credential
 # headers it received. The origin never echoes a header back. The test
 # creates the Secrets (random values per run) and the origin's TLS Secret.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: cr-main, namespace: boxe-e2e-creds}
 spec:
@@ -180,7 +180,7 @@ spec:
 ---
 # An Audit policy: a route miss on its credential host is
 # forwarded as a would-deny, with nothing injected.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: cr-audit, namespace: boxe-e2e-creds}
 spec:

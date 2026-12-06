@@ -41,7 +41,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/personauth/oidctest"
+	"github.com/boxeai/boxe/internal/personauth/oidctest"
 )
 
 type multi []string

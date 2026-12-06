@@ -22,9 +22,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/installsettings"
-	"github.com/samueltorres/boxe/internal/sandboxrender"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/installsettings"
+	"github.com/boxeai/boxe/internal/sandboxrender"
 )
 
 // The policy's tests run deploy/charts/boxe/templates/boxe-sandbox-pod.yaml in a real

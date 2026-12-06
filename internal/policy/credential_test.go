@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/credentialuri"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/credentialuri"
 )
 
 // k8sURI is the k8s.boxe.dev URI of a key of a Secret in the test
@@ -429,7 +429,7 @@ func TestInvalidCredentialsReject(t *testing.T) {
 // TestCRDReservedHeaders holds the CRD's CEL rule on header names to the
 // compiler's: Host and the gateway's own prefixes.
 func TestCRDReservedHeaders(t *testing.T) {
-	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_egresspolicies.yaml")
+	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.boxeai.github.io_egresspolicies.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

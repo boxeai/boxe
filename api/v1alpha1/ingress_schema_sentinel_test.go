@@ -8,16 +8,16 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/ingresspolicy"
-	"github.com/samueltorres/boxe/internal/policyschema"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/ingresspolicy"
+	"github.com/boxeai/boxe/internal/policyschema"
 )
 
 // ingressCRDSpecFields is every field of the generated IngressPolicy spec
 // schema.
 func ingressCRDSpecFields(t *testing.T) []string {
 	t.Helper()
-	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_ingresspolicies.yaml")
+	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.boxeai.github.io_ingresspolicies.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,7 +8,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
 const (
@@ -309,7 +309,7 @@ func TestSelectorExpressions(t *testing.T) {
 // TestCRDPatterns holds the engine's validation patterns to the generated
 // CRD.
 func TestCRDPatterns(t *testing.T) {
-	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_ingresspolicies.yaml")
+	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.boxeai.github.io_ingresspolicies.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

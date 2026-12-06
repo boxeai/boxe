@@ -17,10 +17,10 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: sbc-user, namespace: boxe-e2e-sbcli}
 rules:
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxes]
   verbs: [get, list, watch, create, delete]
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxclasses]
   resourceNames: [sbc-e2e]
   verbs: [use]
@@ -30,7 +30,7 @@ rules:
 - apiGroups: [""]
   resources: [pods/exec]
   verbs: [create, get]
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [egresspolicies, ingresspolicies]
   verbs: [get, list]
 ---
@@ -40,7 +40,7 @@ metadata: {name: sbc-user, namespace: boxe-e2e-sbcli}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sbc-user}
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: User, name: sbc-alice}]
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: sbc-e2e}
 spec:
@@ -49,7 +49,7 @@ spec:
   resources: {default: {cpu: 500m, memory: 256Mi}}
   labels: {boxe.dev/profile: sbc-e2e}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: sbc, namespace: boxe-e2e-sbcli}
 spec:
@@ -57,7 +57,7 @@ spec:
   rules:
   - http: {hosts: [sbc-origin.boxe-e2e-sbcli.svc.cluster.local]}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: sbc, namespace: boxe-e2e-sbcli}
 spec:

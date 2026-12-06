@@ -62,7 +62,7 @@ rules:
 - apiGroups: [agents.x-k8s.io]
   resources: [sandboxes]
   verbs: [get, list, watch]
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [egresspolicies]
   verbs: [get, list, watch]
 - apiGroups: [""]

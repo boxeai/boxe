@@ -10,12 +10,12 @@ An `IngressPolicy` says which Callers may reach which ports of the Sandboxes it 
 
 A Caller is a Person (the organisation's OIDC login), a Service (mTLS with a component certificate) or another Sandbox (a Sandbox Token attached by the Egress Gateway). Every Caller comes through the Ingress Gateway, at the hostname `<port>-<sandbox>.<namespace>.<ingress-domain>`.
 
-API group and version: `boxe.samueltorres.github.io/v1alpha1`. Kind `IngressPolicy`, resource `ingresspolicies`, category `boxe`.
+API group and version: `boxe.boxeai.github.io/v1alpha1`. Kind `IngressPolicy`, resource `ingresspolicies`, category `boxe`.
 
 ## Example
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata:
   name: coding-agent

@@ -152,7 +152,7 @@ func TestIngressPolicyStatus(t *testing.T) {
 			t.Fatalf("this build's chart is not installed (make deploy) (%s): %s", strings.Join(pre, " "), out)
 		}
 	}
-	if out, _ := ipsRun("", "kubectl", "--context", ipsCtx, "auth", "can-i", "patch", "ingresspolicies.boxe.samueltorres.github.io", "--subresource=status",
+	if out, _ := ipsRun("", "kubectl", "--context", ipsCtx, "auth", "can-i", "patch", "ingresspolicies.boxe.boxeai.github.io", "--subresource=status",
 		"--as=system:serviceaccount:boxe-system:boxe-controller", "-n", ipsNS); strings.TrimSpace(out) != "yes" {
 		t.Fatalf("boxe-controller may not write IngressPolicy status: this build's chart is not installed (make deploy) (%s)", out)
 	}
@@ -171,7 +171,7 @@ func TestIngressPolicyStatus(t *testing.T) {
 			return
 		}
 		_, _ = ipsRun("", "kubectl", "--context", ipsCtx, "delete", "namespace", ipsNS, "--ignore-not-found", "--wait=false")
-		_, _ = ipsRun("", "kubectl", "--context", ipsCtx, "delete", "sandboxclasses.boxe.samueltorres.github.io", "ips-e2e", "--ignore-not-found")
+		_, _ = ipsRun("", "kubectl", "--context", ipsCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", "ips-e2e", "--ignore-not-found")
 	})
 
 	// The controller writes both conditions, with the gateway's verdict.

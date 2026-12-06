@@ -11,15 +11,15 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/internal/certminter"
-	"github.com/samueltorres/boxe/internal/decisionlog"
-	"github.com/samueltorres/boxe/internal/egress"
-	"github.com/samueltorres/boxe/internal/gatewayfresh"
-	"github.com/samueltorres/boxe/internal/identity"
-	"github.com/samueltorres/boxe/internal/ingress"
-	"github.com/samueltorres/boxe/internal/ingressstatus"
-	"github.com/samueltorres/boxe/internal/nodeagent"
-	"github.com/samueltorres/boxe/internal/policystatus"
+	"github.com/boxeai/boxe/internal/certminter"
+	"github.com/boxeai/boxe/internal/decisionlog"
+	"github.com/boxeai/boxe/internal/egress"
+	"github.com/boxeai/boxe/internal/gatewayfresh"
+	"github.com/boxeai/boxe/internal/identity"
+	"github.com/boxeai/boxe/internal/ingress"
+	"github.com/boxeai/boxe/internal/ingressstatus"
+	"github.com/boxeai/boxe/internal/nodeagent"
+	"github.com/boxeai/boxe/internal/policystatus"
 )
 
 type rule struct {

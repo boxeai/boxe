@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samueltorres/boxe/internal/pathmatch"
+	"github.com/boxeai/boxe/internal/pathmatch"
 )
 
 // crdPathPattern returns the pattern the generated CRD validates route paths

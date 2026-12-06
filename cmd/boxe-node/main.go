@@ -19,9 +19,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/freshness"
-	"github.com/samueltorres/boxe/internal/nodeagent"
-	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/freshness"
+	"github.com/boxeai/boxe/internal/nodeagent"
+	"github.com/boxeai/boxe/internal/policy"
 )
 
 type options struct {

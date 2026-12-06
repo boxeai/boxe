@@ -20,7 +20,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: sc-user, namespace: boxe-e2e-sbclass}
 rules:
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxes]
   verbs: [get, list, create, delete]
 ---
@@ -36,7 +36,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: sc-classes, namespace: boxe-e2e-sbclass}
 rules:
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxclasses]
   resourceNames: [sc-nonroot, sc-locked]
   verbs: [use]
@@ -47,7 +47,7 @@ metadata: {name: sc-classes, namespace: boxe-e2e-sbclass}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sc-classes}
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: User, name: sc-alice}]
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: sc-nonroot}
 spec:
@@ -58,7 +58,7 @@ spec:
 ---
 # A NonRoot class with its own UID and GID; the disk is owned by the
 # GID (fsGroup).
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: sc-uid}
 spec:
@@ -68,7 +68,7 @@ spec:
   security: {runAsUser: 4242, runAsGroup: 4343}
   disk: {mountPath: /work, size: 64Mi}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: sc-root}
 spec:
@@ -78,7 +78,7 @@ spec:
   labels: {boxe.dev/profile: sc-e2e}
   security: {level: Root, addCapabilities: [NET_ADMIN]}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: sc-docker}
 spec:
@@ -89,7 +89,7 @@ spec:
   disk: {mountPath: /var/lib/boxe/docker-store, size: 4Gi}
   readyCommand: [boxe-guest-ready]
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: sc-locked}
 spec:
@@ -99,7 +99,7 @@ spec:
   placement:
     nodeSelector: {boxe.dev/sc-e2e-never: "true"}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: sc-nonroot, namespace: boxe-e2e-sbclass}
 spec:

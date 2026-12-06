@@ -1,4 +1,4 @@
-module github.com/samueltorres/boxe
+module github.com/boxeai/boxe
 
 go 1.27
 

@@ -4,7 +4,7 @@
 #
 #   boxectl test examples/quickstart/egress-policy.tests.yaml
 #   kubectl --context kind-boxe apply -f examples/quickstart/egress-policy.yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: quickstart, namespace: quickstart}
 spec:

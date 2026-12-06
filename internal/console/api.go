@@ -13,9 +13,9 @@ import (
 	authzv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/policyschema"
-	"github.com/samueltorres/boxe/internal/sandboxcli"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/policyschema"
+	"github.com/boxeai/boxe/internal/sandboxcli"
 )
 
 // API is the console's HTTP API (docs/dev/contracts/console-api.md).

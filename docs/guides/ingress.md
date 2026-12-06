@@ -32,7 +32,7 @@ boxectl sandbox create b --class reviewer -n research --port 8080
 or in YAML:
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: Sandbox
 metadata:
   name: b
@@ -66,7 +66,7 @@ Port 8080 of Sandbox `b` in `research`, with the default ingress domain, is `htt
 An `IngressPolicy` selects Sandboxes by their `boxe.dev/` labels in its own namespace, and lists which Callers may reach which ports:
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata:
   name: coding-agent
@@ -200,7 +200,7 @@ boxectl sandbox create b --class reviewer -n research --port 8080
 **2. B's Team admits the callers**, with [`examples/ingress-policies/sandbox-to-sandbox.yaml`](../../examples/ingress-policies/sandbox-to-sandbox.yaml):
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata:
   name: reviewer
@@ -218,7 +218,7 @@ spec:
 **3. A's Team lets A ask**, with [`examples/egress-policies/sandbox-to-sandbox.yaml`](../../examples/egress-policies/sandbox-to-sandbox.yaml):
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
   name: reviewer-client

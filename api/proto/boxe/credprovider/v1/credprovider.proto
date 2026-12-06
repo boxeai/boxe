@@ -23,7 +23,7 @@ package boxe.credprovider.v1;
 
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1;credproviderv1";
+option go_package = "github.com/boxeai/boxe/api/proto/boxe/credprovider/v1;credproviderv1";
 
 // CredentialProviderService turns a credential URI plus a Sandbox identity
 // into a real credential for the Egress Gateway. Only providers touch secret

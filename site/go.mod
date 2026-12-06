@@ -1,4 +1,4 @@
-module github.com/samueltorres/boxe/site
+module github.com/boxeai/boxe/site
 
 go 1.26
 

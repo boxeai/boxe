@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/localca"
-	"github.com/samueltorres/boxe/internal/sandboxtoken"
+	"github.com/boxeai/boxe/internal/localca"
+	"github.com/boxeai/boxe/internal/sandboxtoken"
 )
 
 const (

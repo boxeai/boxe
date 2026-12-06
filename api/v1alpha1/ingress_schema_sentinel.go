@@ -39,7 +39,7 @@ const (
 	// selects only on boxe.dev/ labels.
 	IngressSchemaSentinelLabel = "boxe.dev/schema-sentinel"
 	// IngressPolicyCRDName is the name of the IngressPolicy CRD.
-	IngressPolicyCRDName = "ingresspolicies." + "boxe.samueltorres.github.io"
+	IngressPolicyCRDName = "ingresspolicies." + "boxe.boxeai.github.io"
 )
 
 // IngressSentinelFields are every field of the IngressPolicy spec, in the
@@ -106,7 +106,7 @@ func IngressSchemaSentinel() *IngressPolicy {
 			Namespace: IngressSchemaSentinelNamespace, Name: IngressSchemaSentinelName,
 			Labels: map[string]string{"app.kubernetes.io/part-of": "boxe", "app.kubernetes.io/component": "schema-sentinel"},
 			Annotations: map[string]string{
-				"boxe.samueltorres.github.io/description": "boxe's IngressPolicy schema sentinel, not a policy: it selects no Sandbox. " +
+				"boxe.boxeai.github.io/description": "boxe's IngressPolicy schema sentinel, not a policy: it selects no Sandbox. " +
 					"While it is missing or pruned boxe-ingress refuses every request and boxe-controller writes no IngressPolicy status. Do not edit or delete it.",
 			},
 		},

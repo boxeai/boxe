@@ -20,7 +20,7 @@
 # Use regional hostnames: the gateway checks the signature's region and
 # service against the hostname, and the global S3 endpoint accepts only
 # us-east-1. All rules naming one host and port must give the same effects.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
   name: aws

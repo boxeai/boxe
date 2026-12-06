@@ -140,7 +140,7 @@ spec:
   - name: boxeRefs
     expression: >-
       object.metadata.?ownerReferences.orValue([]).filter(r,
-        r.apiVersion.startsWith('boxe.samueltorres.github.io/') && r.kind == 'Sandbox')
+        r.apiVersion.startsWith('boxe.boxeai.github.io/') && r.kind == 'Sandbox')
   validations:
   - expression: >-
       request.operation != 'CREATE' || variables.boxeController ||
@@ -199,7 +199,7 @@ spec:
   reinvocationPolicy: Never
   matchConstraints:
     resourceRules:
-    - {apiGroups: [boxe.samueltorres.github.io], apiVersions: ["*"], operations: [CREATE], resources: [sandboxes]}
+    - {apiGroups: [boxe.boxeai.github.io], apiVersions: ["*"], operations: [CREATE], resources: [sandboxes]}
   matchConditions:
   - name: names-no-one-else
     expression: >-
@@ -223,7 +223,7 @@ spec:
   failurePolicy: Fail
   matchConstraints:
     resourceRules:
-    - {apiGroups: [boxe.samueltorres.github.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxes]}
+    - {apiGroups: [boxe.boxeai.github.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxes]}
   variables:
   - name: meta
     expression: object.metadata.?annotations[?'boxe.dev/creator']

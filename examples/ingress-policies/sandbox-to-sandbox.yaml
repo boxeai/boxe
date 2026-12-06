@@ -11,7 +11,7 @@
 #   kubectl apply --dry-run=server -f examples/ingress-policies/sandbox-to-sandbox.yaml
 #   kubectl apply -f examples/ingress-policies/sandbox-to-sandbox.yaml
 #   kubectl -n research get ingresspolicy reviewer   # ACCEPTED must be True
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata:
   name: reviewer

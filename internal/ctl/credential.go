@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/samueltorres/boxe/internal/credentialuri"
-	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/credentialuri"
+	"github.com/boxeai/boxe/internal/policy"
 )
 
 // credentialOf is the effects the gateway would apply to d, as a test file

@@ -17,7 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
 // manifestObjects reads every object of a multi-document manifest.
@@ -68,7 +68,7 @@ func TestCRDRevisionGuard(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	crdFile := "../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_egresspolicies.yaml"
+	crdFile := "../../deploy/charts/boxe/crds/boxe.boxeai.github.io_egresspolicies.yaml"
 	current := func() *unstructured.Unstructured { return manifestObjects(t, crdFile)[0] }
 	// older is the CRD as it was at revision rev: no preserve markers, and,
 	// below revision 2, no routes.

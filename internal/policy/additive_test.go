@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
 // slotsOf parses "leg/port pattern verdict[ audit]" lines into slots.

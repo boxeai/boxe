@@ -14,8 +14,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/policy"
 )
 
 // Selection is the namespace and selection labels of a live Sandbox.

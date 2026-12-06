@@ -10,7 +10,7 @@
 # says only what differs: image, size and env. ANTHROPIC_API_KEY is a
 # Placeholder, not a key. Replace localhost:5001/boxe/sandbox-base:dev (the
 # local kind build) with your build of images/sandbox-base.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: model-agent}
 spec:
@@ -31,7 +31,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: use-model-agent, namespace: research}
 rules:
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxclasses]
   resourceNames: [model-agent]
   verbs: [use]

@@ -18,8 +18,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/samueltorres/boxe/internal/boxex509"
-	"github.com/samueltorres/boxe/internal/sandboxbinding"
+	"github.com/boxeai/boxe/internal/boxex509"
+	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
 // The test vectors of docs/dev/contracts/sandbox-certificate.md, copied verbatim.

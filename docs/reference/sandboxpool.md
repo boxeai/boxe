@@ -8,12 +8,12 @@ description: Every field of the SandboxPool API, which Sandboxes start warm from
 
 A `SandboxPool` keeps warm microVMs of one [SandboxClass](./sandboxclass.md) booted in its namespace, so that [Sandboxes](./sandbox.md) of that class start in the time it takes to bind a VM rather than to boot one. A warm VM has no identity and no egress: it gains both when a Sandbox's claim binds it, exactly as a cold one does.
 
-API group and version: `boxe.samueltorres.github.io/v1alpha1`. Kind `SandboxPool`, resource `sandboxpools.boxe.samueltorres.github.io`, short name `boxpool`, category `boxe`. Namespaced.
+API group and version: `boxe.boxeai.github.io/v1alpha1`. Kind `SandboxPool`, resource `sandboxpools.boxe.boxeai.github.io`, short name `boxpool`, category `boxe`. Namespaced.
 
 ## Example
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxPool
 metadata:
   name: agent-warm
@@ -26,7 +26,7 @@ spec:
 Then every Sandbox of class `agent` in `research` whose spec is exactly `{className: agent}` takes one of the three warm VMs, and the pool boots another to replace it:
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: Sandbox
 metadata: {name: alice-1, namespace: research}
 spec:
@@ -86,6 +86,6 @@ Deleting the pool deletes its template, its warm pool and its unclaimed VMs. San
 
 ## Who may create one
 
-The same grant as for a Sandbox: the verb `use` on `sandboxclasses`, resource name the class, in the pool's namespace (admission policy `boxe-sandbox-class-use`), plus RBAC to create `sandboxpools.boxe.samueltorres.github.io`. See [Who may create one](./sandbox.md#who-may-create-one).
+The same grant as for a Sandbox: the verb `use` on `sandboxclasses`, resource name the class, in the pool's namespace (admission policy `boxe-sandbox-class-use`), plus RBAC to create `sandboxpools.boxe.boxeai.github.io`. See [Who may create one](./sandbox.md#who-may-create-one).
 
 Only `boxe-controller` may write a `SandboxClaim` that names a warm pool called `boxe-…` (admission policy `boxe-backend-claim`), or a `SandboxWarmPool` that names a template called `boxe-…` (`boxe-backend-warm-pool`), so nobody takes a pool's VM, or runs its template, except through a Sandbox that passed the `use` check.

@@ -16,8 +16,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 
-	"github.com/samueltorres/boxe/internal/enforce"
-	"github.com/samueltorres/boxe/internal/sandboxbinding"
+	"github.com/boxeai/boxe/internal/enforce"
+	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
 // fakeTable behaves like the kernel: a transaction either applies whole or

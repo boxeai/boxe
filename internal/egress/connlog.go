@@ -15,7 +15,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/policy"
 )
 
 // ConnLog turns the connection records Envoy appends to a file into the

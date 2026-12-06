@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/ingresspolicy"
-	"github.com/samueltorres/boxe/internal/personauth/oidctest"
+	"github.com/boxeai/boxe/internal/ingresspolicy"
+	"github.com/boxeai/boxe/internal/personauth/oidctest"
 )
 
 func TestDeriveD2(t *testing.T) {

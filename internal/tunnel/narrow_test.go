@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/tunnel/tunneltest"
+	"github.com/boxeai/boxe/internal/tunnel/tunneltest"
 )
 
 // TestResetStreams: the narrowing reset. Every stream of the one Sandbox opened at

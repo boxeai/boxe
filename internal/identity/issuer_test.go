@@ -18,9 +18,9 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 
-	identityv1 "github.com/samueltorres/boxe/api/proto/boxe/identity/v1"
-	"github.com/samueltorres/boxe/internal/localca"
-	"github.com/samueltorres/boxe/internal/sandboxtoken"
+	identityv1 "github.com/boxeai/boxe/api/proto/boxe/identity/v1"
+	"github.com/boxeai/boxe/internal/localca"
+	"github.com/boxeai/boxe/internal/sandboxtoken"
 )
 
 // swappablePool is a PoolSource a test can change.

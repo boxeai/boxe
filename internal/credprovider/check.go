@@ -15,7 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 	"k8s.io/apimachinery/pkg/util/validation"
 
-	"github.com/samueltorres/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/spiffeid"
 )
 
 const (

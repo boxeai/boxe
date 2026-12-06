@@ -9,7 +9,7 @@ import (
 
 	kclock "k8s.io/utils/clock"
 
-	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/policy"
 )
 
 // The narrowing reset's timings.

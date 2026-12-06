@@ -3,7 +3,7 @@
 # the test creates, and the grant of namespace boxe-e2e-threat to itself,
 # which it adds to the namespace policy through e2eGrant), so a change of the credential API
 # touches this file only.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: tm-a, namespace: boxe-e2e-threat}
 spec:

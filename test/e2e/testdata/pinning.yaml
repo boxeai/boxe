@@ -5,7 +5,7 @@
 # credential is refused. The origin logs, per request, the Authorization
 # values it received and never echoes a header back. The test creates the
 # namespace, the Secret (a random value per run) and the origin's TLS Secret.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: pin-main, namespace: boxe-e2e-pin}
 spec:

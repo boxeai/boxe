@@ -23,7 +23,7 @@
 # the bucket's region, since the gateway checks the signature's region
 # against the hostname. boxe sets AWS_CA_BUNDLE itself. The Sandbox's name
 # is the STS session name: keep it 2 to 64 characters.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: data-agent}
 spec:
@@ -50,7 +50,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: use-data-agent, namespace: research}
 rules:
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxclasses]
   resourceNames: [data-agent]
   verbs: [use]

@@ -16,7 +16,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: sandbox-user, namespace: research}
 rules:
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxes]
   verbs: [get, list, watch, create, delete]
 - apiGroups: [""]
@@ -25,6 +25,6 @@ rules:
 - apiGroups: [""]
   resources: [pods/exec]
   verbs: [create, get]
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [egresspolicies, ingresspolicies]
   verbs: [get, list]

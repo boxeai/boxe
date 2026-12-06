@@ -29,8 +29,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/boxex509"
-	"github.com/samueltorres/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/boxex509"
+	"github.com/boxeai/boxe/internal/spiffeid"
 )
 
 // DefaultRefreshInterval is how often a Source looks at its files.

@@ -7,11 +7,11 @@ A platform for running untrusted agent workloads in microVMs on Kubernetes, wher
 ### Workloads
 
 **Sandbox**:
-One microVM with one identity, living from creation to deletion. The object is the boxe `Sandbox` (`sandboxes.boxe.samueltorres.github.io`, shortName `box`), named after its identity and made from a SandboxClass; `boxe-controller` backs it with a same-named claim. The identity belongs to the Sandbox, never to the pod or VM instance that currently hosts it.
+One microVM with one identity, living from creation to deletion. The object is the boxe `Sandbox` (`sandboxes.boxe.boxeai.github.io`, shortName `box`), named after its identity and made from a SandboxClass; `boxe-controller` backs it with a same-named claim. The identity belongs to the Sandbox, never to the pod or VM instance that currently hosts it.
 _Avoid_: Actor, worker, agent, session, box (except as the kubectl short name)
 
 **SandboxClass**:
-What a Sandbox is made from: a cluster-scoped, admin-only, typed object (`sandboxclasses.boxe.samueltorres.github.io`, shortName `boxclass`) that fixes the RuntimeClass, the default and allowed images, the size and its maximum, the security level, the labels, the env, a disk, a readiness command and placement. It holds no pod template. A namespace may make Sandboxes of a class only where RBAC grants the verb `use` on it there.
+What a Sandbox is made from: a cluster-scoped, admin-only, typed object (`sandboxclasses.boxe.boxeai.github.io`, shortName `boxclass`) that fixes the RuntimeClass, the default and allowed images, the size and its maximum, the security level, the labels, the env, a disk, a readiness command and placement. It holds no pod template. A namespace may make Sandboxes of a class only where RBAC grants the verb `use` on it there.
 _Avoid_: Template (for this), profile, flavour
 
 **Security level**:

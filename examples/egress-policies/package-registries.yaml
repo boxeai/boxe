@@ -11,7 +11,7 @@
 # module the proxy does not serve falls back to the module's own host (set
 # GOPROXY=https://proxy.golang.org to stop that). Packages are code you run
 # in the Guest: these rules decide where it comes from, not what it does.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
   name: package-registries

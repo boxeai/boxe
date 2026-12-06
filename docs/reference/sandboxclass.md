@@ -8,12 +8,12 @@ description: Every field of the SandboxClass API, the security levels, image rul
 
 A `SandboxClass` describes one kind of microVM: the RuntimeClass, the image a Sandbox may run, its default and largest size, its security level, the labels policies select it on, and where it may run. It is cluster-scoped and written by platform admins only. Teams create [Sandboxes](./sandbox.md) from it where an admin granted them the verb `use` on it. It holds no pod template: `boxe-controller` renders the pod from these typed fields, and the rules that protect the node stay fixed whatever a class says. Every field is shaped so that its absence allows less.
 
-API group and version: `boxe.samueltorres.github.io/v1alpha1`. Kind `SandboxClass`, resource `sandboxclasses`, short name `boxclass`, category `boxe`. Cluster-scoped.
+API group and version: `boxe.boxeai.github.io/v1alpha1`. Kind `SandboxClass`, resource `sandboxclasses`, short name `boxclass`, category `boxe`. Cluster-scoped.
 
 ## Example
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata:
   name: coding-agent
@@ -56,7 +56,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: use-coding-agent, namespace: research}
 rules:
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxclasses]
   resourceNames: [coding-agent]
   verbs: [use]
@@ -175,7 +175,7 @@ A Sandbox records the class it was rendered from in `status.class`. Changing or 
 The smallest class: `NonRoot`, the default image only, fixed size.
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: agent}
 spec:

@@ -13,7 +13,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/samueltorres/boxe/internal/ingresspolicy"
+	"github.com/boxeai/boxe/internal/ingresspolicy"
 )
 
 // Mapping is how a verified token's claims become a Person. It mirrors the

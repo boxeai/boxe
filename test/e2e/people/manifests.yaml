@@ -80,7 +80,7 @@ spec:
       volumes:
       - {name: echo, configMap: {name: pp-echo}}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: pp-creator, namespace: boxe-e2e-people}
 spec:
@@ -90,7 +90,7 @@ spec:
     from:
     - creator: {}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: pp-team-b, namespace: boxe-e2e-people}
 spec:

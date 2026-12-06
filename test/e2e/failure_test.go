@@ -77,7 +77,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
 const (
@@ -708,8 +708,8 @@ hack/image-push.sh boxe/e2e-failure-flood:dev`, bin))
 		t.Fatal(err)
 	}
 	m := strings.NewReplacer("FM_NODE", s.node, "FM_OTHER", s.other, "FM_LISTENER_IP", s.listenIP).Replace(string(manifests))
-	crdRev := strings.TrimSpace(dlKubectl(t, "get", "crd", "egresspolicies.boxe.samueltorres.github.io", "-o",
-		`jsonpath={.metadata.annotations.boxe\.samueltorres\.github\.io/schema-revision}`))
+	crdRev := strings.TrimSpace(dlKubectl(t, "get", "crd", "egresspolicies.boxe.boxeai.github.io", "-o",
+		`jsonpath={.metadata.annotations.boxe\.boxeai\.github\.io/schema-revision}`))
 	if crdRev != strconv.Itoa(v1alpha1.SchemaRevision) {
 		s.noEffects = fmt.Sprintf("the cluster's EgressPolicy CRD is schema revision %s, this tree's is %d: credential and sandboxToken rules left out", crdRev, v1alpha1.SchemaRevision)
 		t.Logf("%s", s.noEffects)
@@ -1208,7 +1208,7 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 		// 15 s), then add a policy.
 		time.Sleep(liveTiming().APIBound + 15*time.Second)
 		applyPolicy := exec.Command("kubectl", "--context", dlCtx, "apply", "-f", "-")
-		applyPolicy.Stdin = strings.NewReader(fmt.Sprintf(`apiVersion: boxe.samueltorres.github.io/v1alpha1
+		applyPolicy.Stdin = strings.NewReader(fmt.Sprintf(`apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: fm-extra, namespace: %s}
 spec:

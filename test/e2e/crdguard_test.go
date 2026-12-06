@@ -22,8 +22,8 @@ var crdGuardFile = sync.OnceValue(func() string { return installManifest("boxe-c
 // a server-side dry run, which runs admission and stores nothing. Revision
 // 0 is lower than any the CRD carries, a downgraded one included.
 func crdGuardRefuses() (bool, string) {
-	out, err := dlTry("annotate", "crd", "egresspolicies.boxe.samueltorres.github.io", "--overwrite", "--dry-run=server",
-		"boxe.samueltorres.github.io/schema-revision=0")
+	out, err := dlTry("annotate", "crd", "egresspolicies.boxe.boxeai.github.io", "--overwrite", "--dry-run=server",
+		"boxe.boxeai.github.io/schema-revision=0")
 	return err != nil && strings.Contains(out, crdGuardName), strings.TrimSpace(out)
 }
 

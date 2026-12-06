@@ -10,13 +10,13 @@
 # it is missing or pruned: apply it after the CRD and before the gateway, and
 # never delete it.
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
   annotations:
-    boxe.samueltorres.github.io/description: 'boxe''s EgressPolicy schema sentinel,
-      not a policy: it selects no Sandbox. boxe-egress denies all egress while it
-      is missing or pruned. Do not edit or delete it.'
+    boxe.boxeai.github.io/description: 'boxe''s EgressPolicy schema sentinel, not
+      a policy: it selects no Sandbox. boxe-egress denies all egress while it is missing
+      or pruned. Do not edit or delete it.'
   labels:
     app.kubernetes.io/component: schema-sentinel
     app.kubernetes.io/part-of: boxe
@@ -130,10 +130,10 @@ spec:
     boxeSchemaCanary: D82
     matchExpressions:
     - boxeSchemaCanary: D82
-      key: boxe.samueltorres.github.io/schema-sentinel
+      key: boxe.boxeai.github.io/schema-sentinel
       operator: Exists
     - boxeSchemaCanary: D82
-      key: boxe.samueltorres.github.io/schema-sentinel
+      key: boxe.boxeai.github.io/schema-sentinel
       operator: DoesNotExist
     matchLabels:
-      boxe.samueltorres.github.io/schema-sentinel: never
+      boxe.boxeai.github.io/schema-sentinel: never

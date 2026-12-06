@@ -45,7 +45,7 @@ spec:
       - {name: lib, emptyDir: {medium: Memory, sizeLimit: 1Gi}}
       - {name: t, configMap: {name: dns-probe}}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: dns-e2e, namespace: boxe-e2e-dns}
 spec:

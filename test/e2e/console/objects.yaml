@@ -9,7 +9,7 @@ metadata: {name: boxe-e2e-console}
 ---
 # The class the console's Sandbox is made from. Cluster-scoped, so
 # deleting the namespace does not delete it: the test deletes it.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: con-e2e}
 spec:
@@ -24,7 +24,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: con-e2e-use, namespace: boxe-e2e-console}
 rules:
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxclasses]
   resourceNames: [con-e2e]
   verbs: [use]

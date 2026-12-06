@@ -4,7 +4,7 @@
 // The group name is provisional (docs/dev/roadmap.md, open questions).
 //
 // +kubebuilder:object:generate=true
-// +groupName=boxe.samueltorres.github.io
+// +groupName=boxe.boxeai.github.io
 package v1alpha1
 
 import (
@@ -14,7 +14,7 @@ import (
 )
 
 // GroupVersion is the group and version of every type in this package.
-var GroupVersion = schema.GroupVersion{Group: "boxe.samueltorres.github.io", Version: "v1alpha1"}
+var GroupVersion = schema.GroupVersion{Group: "boxe.boxeai.github.io", Version: "v1alpha1"}
 
 var (
 	// SchemeBuilder registers this package's types with a scheme.

@@ -14,7 +14,7 @@ apiVersion: v1
 kind: Namespace
 metadata: {name: boxe-bench}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: bench}
 spec:
@@ -27,7 +27,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: use-bench, namespace: boxe-bench}
 rules:
-- {apiGroups: [boxe.samueltorres.github.io], resources: [sandboxclasses], resourceNames: [bench], verbs: [use]}
+- {apiGroups: [boxe.boxeai.github.io], resources: [sandboxclasses], resourceNames: [bench], verbs: [use]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -35,7 +35,7 @@ metadata: {name: use-bench, namespace: boxe-bench}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: use-bench}
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}]
 YAML
-kubectl --context kind-boxe wait --for=condition=Accepted sandboxclass.boxe.samueltorres.github.io/bench --timeout=60s >/dev/null
+kubectl --context kind-boxe wait --for=condition=Accepted sandboxclass.boxe.boxeai.github.io/bench --timeout=60s >/dev/null
 cd "$ROOT"
 echo "warm-up (image pull on each node):"
 go run ./hack/bootbench --runs 2 >/dev/null

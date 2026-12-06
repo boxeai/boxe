@@ -12,7 +12,7 @@
 # The Guest must send the header (any value): a request without x-api-key
 # is forwarded with nothing added. Routes keep the key off every path that
 # could echo it back.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
   name: model-api

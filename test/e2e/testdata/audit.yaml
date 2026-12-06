@@ -5,7 +5,7 @@
 # so both are rejected. One origin on the control plane answers every
 # request on port 80 and logs its request line; it is also
 # wild.sub.boxe-e2e-audit.svc.cluster.local (hostname and subdomain).
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: audit-a, namespace: boxe-e2e-audit}
 spec:
@@ -22,7 +22,7 @@ spec:
       hosts: [wild.sub.boxe-e2e-audit.svc.cluster.local]
       routes: [{methods: [GET], paths: [/exact]}]
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: enforce-e, namespace: boxe-e2e-audit}
 spec:
@@ -37,7 +37,7 @@ spec:
 ---
 # rej-a and rej-b name conflict.example.test:443 as https and as
 # tlsPassthrough: both are rejected, and keep denying every host they name.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: rej-a, namespace: boxe-e2e-audit}
 spec:
@@ -48,7 +48,7 @@ spec:
   - https:
       hosts: [conflict.example.test]
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: rej-b, namespace: boxe-e2e-audit}
 spec:

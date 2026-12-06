@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/decisionlog"
-	"github.com/samueltorres/boxe/internal/sandboxbinding"
+	"github.com/boxeai/boxe/internal/decisionlog"
+	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
 // Component is the decision events' component.

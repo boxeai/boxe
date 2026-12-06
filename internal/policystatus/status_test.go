@@ -14,8 +14,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/policy"
 )
 
 func pol(ns, name string, labels map[string]string, rules ...v1alpha1.EgressRule) *v1alpha1.EgressPolicy {
@@ -109,7 +109,7 @@ func TestCompute(t *testing.T) {
 
 	// No condition reports the skew; Compute is never asked to under
 	// it, and even if it were it would not produce one.
-	in.SchemaErr = errors.New("CRD egresspolicies.boxe.samueltorres.github.io has schema revision 1, older than this gateway's 2")
+	in.SchemaErr = errors.New("CRD egresspolicies.boxe.boxeai.github.io has schema revision 1, older than this gateway's 2")
 	in.SentinelErr = errors.New("sentinel pruned")
 	for r, st := range Compute(in) {
 		if st.Reason == "SchemaOutdated" || st.Reason == "SchemaSentinelInvalid" {

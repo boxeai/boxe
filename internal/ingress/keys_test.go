@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/sandboxtoken"
+	"github.com/boxeai/boxe/internal/sandboxtoken"
 )
 
 func TestKeySetFetch(t *testing.T) {

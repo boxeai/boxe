@@ -677,7 +677,7 @@ const file_boxe_identity_v1_identity_proto_rawDesc = "" +
 	"\x1bSANDBOX_IN_SYSTEM_NAMESPACE\x10\x132\xf9\x01\n" +
 	"\x0fIdentityService\x12{\n" +
 	"\x16MintSandboxCertificate\x12/.boxe.identity.v1.MintSandboxCertificateRequest\x1a0.boxe.identity.v1.MintSandboxCertificateResponse\x12i\n" +
-	"\x10MintSandboxToken\x12).boxe.identity.v1.MintSandboxTokenRequest\x1a*.boxe.identity.v1.MintSandboxTokenResponseBDZBgithub.com/samueltorres/boxe/api/proto/boxe/identity/v1;identityv1b\x06proto3"
+	"\x10MintSandboxToken\x12).boxe.identity.v1.MintSandboxTokenRequest\x1a*.boxe.identity.v1.MintSandboxTokenResponseB>Z<github.com/boxeai/boxe/api/proto/boxe/identity/v1;identityv1b\x06proto3"
 
 var (
 	file_boxe_identity_v1_identity_proto_rawDescOnce sync.Once

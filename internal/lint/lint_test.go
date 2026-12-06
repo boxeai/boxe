@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samueltorres/boxe/internal/policyfile"
+	"github.com/boxeai/boxe/internal/policyfile"
 )
 
 func run(t *testing.T, files ...string) []Finding {

@@ -155,7 +155,7 @@ spec:
   volumes:
   - {name: scripts, configMap: {name: g4-scripts}}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: g4-flood, namespace: boxe-e2e-gate4}
 spec:
@@ -165,7 +165,7 @@ spec:
       hosts: ["*.boxe-e2e-gate4.sandboxes.internal"]
       effects: {sandboxToken: {audience: boxe-ingress}}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: g4-caller, namespace: boxe-e2e-gate4}
 spec:
@@ -181,7 +181,7 @@ spec:
 # B needs no egress; this policy only makes its Tunnel's refusals the
 # gateway's 403 not_covered, like A's and C's (with no policy at all, the
 # Egress Gateway resets the connection).
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: g4-target, namespace: boxe-e2e-gate4}
 spec:
@@ -190,7 +190,7 @@ spec:
   - https:
       hosts: [g4-unused.invalid]
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: g4-target, namespace: boxe-e2e-gate4}
 spec:

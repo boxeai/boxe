@@ -18,8 +18,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/policy"
 )
 
 type explanation struct {

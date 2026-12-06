@@ -13,7 +13,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/internal/policyschema"
+	"github.com/boxeai/boxe/internal/policyschema"
 )
 
 const egressHeader = `# The EgressPolicy schema sentinel (docs/dev/architecture.md section 7).

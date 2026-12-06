@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/credentialuri"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/credentialuri"
 )
 
 // CredentialType is the kind of a rule's effects: one kind per rule.

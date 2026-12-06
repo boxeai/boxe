@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/samueltorres/boxe/internal/enforce"
+	"github.com/boxeai/boxe/internal/enforce"
 )
 
 func TestDialSocketsCarryTheIngressDeliveryMark(t *testing.T) {

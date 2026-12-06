@@ -16,7 +16,7 @@ apiVersion: v1
 kind: Namespace
 metadata: {name: boxe-e2e-gate3}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: g3-role, namespace: boxe-e2e-gate3}
 spec:

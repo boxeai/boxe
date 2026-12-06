@@ -33,7 +33,7 @@
 //     sbc-alice creating the Sandbox and boxe-controller (not impersonating)
 //     creating the claim;
 //
-//   - kubectl get box and kubectl get sandboxes.boxe.samueltorres.github.io
+//   - kubectl get box and kubectl get sandboxes.boxe.boxeai.github.io
 //     list boxe Sandboxes; what a bare "sandboxes" resolves to is logged,
 //     not relied on;
 //
@@ -208,7 +208,7 @@ func TestSandboxCLI(t *testing.T) {
 			return
 		}
 		_, _ = sbcRun("", "kubectl", "--context", sbcCtx, "delete", "namespace", sbcNS, "--ignore-not-found", "--wait=false")
-		_, _ = sbcRun("", "kubectl", "--context", sbcCtx, "delete", "sandboxclasses.boxe.samueltorres.github.io", sbcClass, "--ignore-not-found")
+		_, _ = sbcRun("", "kubectl", "--context", sbcCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", sbcClass, "--ignore-not-found")
 	})
 	sbcAdmin(t, "", "apply", "-f", "test/e2e/sbcli/objects.yaml")
 	sbcAdmin(t, "", "-n", sbcNS, "wait", "--for=condition=Ready", "pod/sbc-origin", "--timeout=3m")
@@ -228,7 +228,7 @@ func TestSandboxCLI(t *testing.T) {
 		t.Fatalf("%s may impersonate: %s", sbcUser, out)
 	}
 	// She may create boxe Sandboxes, and has no rights on claims.
-	if out, _ := sbcRun("", "kubectl", "--kubeconfig", kc, "auth", "can-i", "create", "sandboxes.boxe.samueltorres.github.io"); strings.TrimSpace(out) != "yes" {
+	if out, _ := sbcRun("", "kubectl", "--kubeconfig", kc, "auth", "can-i", "create", "sandboxes.boxe.boxeai.github.io"); strings.TrimSpace(out) != "yes" {
 		t.Fatalf("%s may not create boxe Sandboxes: %s", sbcUser, out)
 	}
 	for _, verb := range []string{"create", "get", "list", "delete"} {
@@ -300,7 +300,7 @@ func TestSandboxCLI(t *testing.T) {
 
 	// The SPIFFE ID and the selecting policies are in the boxe Sandbox's
 	// own status, as boxe-controller wrote it.
-	const boxeRes = "sandboxes.boxe.samueltorres.github.io"
+	const boxeRes = "sandboxes.boxe.boxeai.github.io"
 	if got := strings.TrimSpace(sbcAdmin(t, "", "-n", sbcNS, "get", boxeRes, sbcClaim, "-o",
 		`jsonpath={.status.phase} {.status.spiffeID} {.status.egressPolicies[*].name}={.status.egressPolicies[*].accepted} {.status.ingressPolicies[*].name}={.status.ingressPolicies[*].accepted}`)); got != "Ready spiffe://boxe.local/ns/"+sbcNS+"/sandbox/"+sbcClaim+" sbc=True sbc=True" {
 		t.Fatalf("boxe Sandbox status %q", got)
@@ -324,7 +324,7 @@ func TestSandboxCLI(t *testing.T) {
 		t.Errorf("Sandbox not written by boxectl: managers %q", got)
 	}
 	if got := sbcAdmin(t, "", "-n", sbcNS, "get", "sandboxclaims.extensions.agents.x-k8s.io", sbcClaim, "-o",
-		"jsonpath={.metadata.managedFields[?(@.manager==\"boxe-controller\")].manager} {.metadata.ownerReferences[0].kind} {.metadata.ownerReferences[0].apiVersion}"); got != "boxe-controller Sandbox boxe.samueltorres.github.io/v1alpha1" {
+		"jsonpath={.metadata.managedFields[?(@.manager==\"boxe-controller\")].manager} {.metadata.ownerReferences[0].kind} {.metadata.ownerReferences[0].apiVersion}"); got != "boxe-controller Sandbox boxe.boxeai.github.io/v1alpha1" {
 		t.Errorf("claim not created by boxe-controller, owned by the boxe Sandbox: %q", got)
 	}
 	sbcAudit(t, auditStart)
@@ -446,7 +446,7 @@ func sbcAudit(t *testing.T, start time.Time) {
 		RequestReceivedTimestamp time.Time `json:"requestReceivedTimestamp"`
 	}
 	want := map[string]string{
-		"boxe.samueltorres.github.io/sandboxes":    sbcUser,
+		"boxe.boxeai.github.io/sandboxes":    sbcUser,
 		"extensions.agents.x-k8s.io/sandboxclaims": "system:serviceaccount:boxe-system:boxe-controller",
 	}
 	got := map[string]string{}
@@ -485,9 +485,9 @@ func sbcAudit(t *testing.T, start time.Time) {
 // Sandboxes. What a bare "sandboxes" resolves to is only recorded.
 func sbcNames(t *testing.T) {
 	t.Helper()
-	for _, res := range []string{"box", "sandboxes.boxe.samueltorres.github.io"} {
+	for _, res := range []string{"box", "sandboxes.boxe.boxeai.github.io"} {
 		out := strings.TrimSpace(sbcAdmin(t, "", "-n", sbcNS, "get", res, "-o", "name"))
-		if out != "sandbox.boxe.samueltorres.github.io/"+sbcClaim {
+		if out != "sandbox.boxe.boxeai.github.io/"+sbcClaim {
 			t.Errorf("kubectl get %s: %q", res, out)
 		}
 	}

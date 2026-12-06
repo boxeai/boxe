@@ -13,8 +13,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	crd "github.com/samueltorres/boxe/deploy/charts/boxe/crds"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	crd "github.com/boxeai/boxe/deploy/charts/boxe/crds"
 )
 
 func classCRD(t *testing.T) *apiextensionsv1.CustomResourceDefinition {
@@ -153,7 +153,7 @@ func TestSandboxClassCRDSchema(t *testing.T) {
 	const base = "runtimeClassName: kata-qemu, image: {default: 'boxe/sandbox-base:dev'}, resources: {default: {cpu: '1', memory: 1Gi}}"
 	create := func(name, spec string) error {
 		u := &unstructured.Unstructured{}
-		if err := yaml.Unmarshal([]byte("apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: SandboxClass\nmetadata: {name: \""+name+"\"}\nspec: "+spec), &u.Object); err != nil {
+		if err := yaml.Unmarshal([]byte("apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: SandboxClass\nmetadata: {name: \""+name+"\"}\nspec: "+spec), &u.Object); err != nil {
 			t.Fatal(err)
 		}
 		return c.Create(ctx, u, client.FieldValidation("Strict"))

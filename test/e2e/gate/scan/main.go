@@ -21,7 +21,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/samueltorres/boxe/test/e2e/gate/gatescan"
+	"github.com/boxeai/boxe/test/e2e/gate/gatescan"
 )
 
 func main() {

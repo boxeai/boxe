@@ -8,12 +8,12 @@ description: Every field of the EgressPolicy API, its limits, and how boxe decid
 
 An `EgressPolicy` says where the Sandboxes it selects may connect, and what the Egress Gateway does to the requests it allows. It is namespaced, written by the Team that owns the namespace, and selects Sandboxes in that namespace only. Rules only allow: anything no rule allows is denied, and a Sandbox that no policy selects has no egress at all, not even DNS. When several policies select one Sandbox, its effective policy is the union of their rules.
 
-API group and version: `boxe.samueltorres.github.io/v1alpha1`. Kind `EgressPolicy`, resource `egresspolicies`, category `boxe`.
+API group and version: `boxe.boxeai.github.io/v1alpha1`. Kind `EgressPolicy`, resource `egresspolicies`, category `boxe`.
 
 ## Example
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
   name: coding-agent

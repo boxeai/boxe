@@ -17,10 +17,10 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/ingresspolicy"
-	"github.com/samueltorres/boxe/internal/policy"
-	"github.com/samueltorres/boxe/internal/sandboxrender"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/ingresspolicy"
+	"github.com/boxeai/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/sandboxrender"
 )
 
 // ClassGVR is the SandboxClass, cluster-scoped.
@@ -239,7 +239,7 @@ func (c *Clients) ListClasses(ctx context.Context, ns string) (Classes, error) {
 	l, err := c.Dynamic.Resource(ClassGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
-			return out, &APIError{Err: err, Message: "this cluster has no SandboxClass kind (sandboxclasses.boxe.samueltorres.github.io): install boxe's CRDs"}
+			return out, &APIError{Err: err, Message: "this cluster has no SandboxClass kind (sandboxclasses.boxe.boxeai.github.io): install boxe's CRDs"}
 		}
 		return out, &APIError{Err: err, Message: fmt.Sprintf("listing SandboxClasses: %v", shortErr(err))}
 	}
@@ -341,7 +341,7 @@ func runClasses(args []string, env Env) error {
 
 func printClasses(w io.Writer, cs Classes) {
 	if cs.CanCreate != nil && !*cs.CanCreate {
-		fmt.Fprintf(w, "You may not create Sandboxes (sandboxes.boxe.samueltorres.github.io) in namespace %s.\n\n", cs.Namespace)
+		fmt.Fprintf(w, "You may not create Sandboxes (sandboxes.boxe.boxeai.github.io) in namespace %s.\n\n", cs.Namespace)
 	}
 	if len(cs.Classes) == 0 {
 		fmt.Fprintf(w, "No SandboxClasses you may use in namespace %s.\n", cs.Namespace)

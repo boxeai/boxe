@@ -22,8 +22,8 @@ import (
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/samueltorres/boxe/internal/console/ui"
-	"github.com/samueltorres/boxe/internal/sandboxcli"
+	"github.com/boxeai/boxe/internal/console/ui"
+	"github.com/boxeai/boxe/internal/sandboxcli"
 )
 
 // Env is what boxectl console runs with.

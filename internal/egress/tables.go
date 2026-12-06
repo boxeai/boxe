@@ -13,7 +13,7 @@ import (
 	listenerv3 "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
-	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/policy"
 )
 
 // Tables is the set of server-name tables the gateway's Envoy holds, and

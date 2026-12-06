@@ -5,7 +5,7 @@
 #
 #   boxectl test examples/sandbox-classes/egress-policy.tests.yaml
 #   kubectl apply -f examples/sandbox-classes/egress-policy.yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: agent, namespace: agents}
 spec:
@@ -22,7 +22,7 @@ spec:
       - methods: [GET, HEAD]
 ---
 # The docker class also pulls from Docker Hub.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: docker-hub, namespace: agents}
 spec:

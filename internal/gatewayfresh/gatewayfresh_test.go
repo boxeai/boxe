@@ -16,7 +16,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 	clocktesting "k8s.io/utils/clock/testing"
 
-	"github.com/samueltorres/boxe/internal/freshness"
+	"github.com/boxeai/boxe/internal/freshness"
 )
 
 // listed is a list-watch whose List succeeds: wrapped, it establishes its
@@ -109,7 +109,7 @@ func TestCRDHeartbeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	crd := &metav1.PartialObjectMetadata{TypeMeta: metav1.TypeMeta{APIVersion: "apiextensions.k8s.io/v1", Kind: "CustomResourceDefinition"},
-		ObjectMeta: metav1.ObjectMeta{Name: "egresspolicies.boxe.samueltorres.github.io"}}
+		ObjectMeta: metav1.ObjectMeta{Name: "egresspolicies.boxe.boxeai.github.io"}}
 	mc := metadatafake.NewSimpleMetadataClient(scheme, crd)
 	if err := CRDHeartbeat(mc, crd.Name)(context.Background()); err != nil {
 		t.Fatalf("GET of an existing CRD: %v", err)

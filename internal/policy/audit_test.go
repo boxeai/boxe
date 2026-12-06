@@ -3,7 +3,7 @@ package policy
 import (
 	"testing"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
 func audit(p *v1alpha1.EgressPolicy) *v1alpha1.EgressPolicy {

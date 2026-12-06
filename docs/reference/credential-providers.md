@@ -22,7 +22,7 @@ Any other store (Vault, a cloud secret manager) can be added as a provider of it
 A Team's API key in a header, and an IAM role for one S3 bucket:
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
   name: data-agent

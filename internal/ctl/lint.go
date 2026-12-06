@@ -12,7 +12,7 @@ import (
 	"slices"
 	"text/tabwriter"
 
-	"github.com/samueltorres/boxe/internal/lint"
+	"github.com/boxeai/boxe/internal/lint"
 )
 
 type lintReport struct {

@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.23.0
-  name: sandboxes.boxe.samueltorres.github.io
+  name: sandboxes.boxe.boxeai.github.io
 spec:
-  group: boxe.samueltorres.github.io
+  group: boxe.boxeai.github.io
   names:
     categories:
     - boxe
@@ -62,7 +62,7 @@ spec:
 
           Kind name: shortName box, category boxe; never shortName sandbox,
           which agent-sandbox registers. Scripts and docs use the full resource
-          name sandboxes.boxe.samueltorres.github.io.
+          name sandboxes.boxe.boxeai.github.io.
         properties:
           apiVersion:
             description: |-

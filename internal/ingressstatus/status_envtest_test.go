@@ -24,8 +24,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/ingresspolicy"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/ingresspolicy"
 )
 
 // TestIngressStatusEnvtest runs boxe-controller's IngressPolicy
@@ -76,7 +76,7 @@ func TestIngressStatusEnvtest(t *testing.T) {
 	}
 	policy := func(name, value string) string {
 		return fmt.Sprintf(`
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: %s, namespace: team}
 spec:

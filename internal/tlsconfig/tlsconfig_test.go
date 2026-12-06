@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/boxex509"
-	"github.com/samueltorres/boxe/internal/localca"
-	"github.com/samueltorres/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/boxex509"
+	"github.com/boxeai/boxe/internal/localca"
+	"github.com/boxeai/boxe/internal/spiffeid"
 )
 
 var (

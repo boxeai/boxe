@@ -28,9 +28,9 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/samueltorres/boxe/internal/localca"
-	"github.com/samueltorres/boxe/internal/podcert"
-	"github.com/samueltorres/boxe/internal/version"
+	"github.com/boxeai/boxe/internal/localca"
+	"github.com/boxeai/boxe/internal/podcert"
+	"github.com/boxeai/boxe/internal/version"
 )
 
 func main() {

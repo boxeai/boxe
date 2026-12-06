@@ -215,7 +215,7 @@ func TestDNSRelay(t *testing.T) {
 	parallelSuite(t, guestMiB(1, 512)+guestMiB(1, 2048), dnsNS)
 	e := &env{t: t, env: dockerEnv(t)}
 	e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=60s")
-	e.mustKubectl("get", "crd", "egresspolicies.boxe.samueltorres.github.io")
+	e.mustKubectl("get", "crd", "egresspolicies.boxe.boxeai.github.io")
 
 	_, _ = e.kubectl("delete", "ns", dnsNS, "--wait=true", "--timeout=120s")
 	e.mustKubectl("create", "ns", dnsNS)

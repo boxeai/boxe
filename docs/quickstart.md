@@ -58,7 +58,7 @@ go build -o bin/boxectl ./cmd/boxectl && export PATH="$PWD/bin:$PATH"
 [`examples/quickstart/egress-policy.yaml`](../examples/quickstart/egress-policy.yaml) lets every Sandbox of class `quickstart` send `GET` and `HEAD` to `example.com`, and passes TLS to `www.example.org` through uninspected:
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: quickstart, namespace: quickstart}
 spec:
@@ -99,7 +99,7 @@ boxectl test examples/quickstart/egress-policy.tests.yaml
 
 ```shell
 kubectl --context kind-boxe apply -f examples/quickstart/namespace.yaml -f examples/quickstart/egress-policy.yaml
-kubectl --context kind-boxe get sandboxclasses.boxe.samueltorres.github.io quickstart
+kubectl --context kind-boxe get sandboxclasses.boxe.boxeai.github.io quickstart
 ```
 
 The class shows `Accepted` `True` once `boxe-controller` has checked it. boxe gives every Sandbox of the class the label `boxe.dev/class: quickstart`, which the policy selects, and a trust bundle with the Egress Gateway's root in it, so `curl` in the Guest trusts the gateway with no flag.

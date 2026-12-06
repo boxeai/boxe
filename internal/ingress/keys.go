@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/samueltorres/boxe/internal/sandboxtoken"
+	"github.com/boxeai/boxe/internal/sandboxtoken"
 )
 
 // KeySet holds the Sandbox Token issuer's public keys, fetched as any OIDC

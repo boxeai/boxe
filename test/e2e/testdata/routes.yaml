@@ -3,7 +3,7 @@
 # (their routes add up), and an origin on the control plane that answers
 # every request and logs its request line, so the test can show which
 # requests reached it.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: routes-a, namespace: boxe-e2e-routes}
 spec:
@@ -32,7 +32,7 @@ spec:
       routes:
       - methods: [PUT]
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: routes-b, namespace: boxe-e2e-routes}
 spec:

@@ -12,7 +12,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 
-	"github.com/samueltorres/boxe/internal/sandboxrender"
+	"github.com/boxeai/boxe/internal/sandboxrender"
 )
 
 func publicBundle(t *testing.T, name string, n int) *certsv1.ClusterTrustBundle {

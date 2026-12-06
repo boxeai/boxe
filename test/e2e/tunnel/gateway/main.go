@@ -19,8 +19,8 @@ import (
 	"net"
 	"os"
 
-	"github.com/samueltorres/boxe/internal/tlsconfig"
-	"github.com/samueltorres/boxe/internal/tunnel/tunneltest"
+	"github.com/boxeai/boxe/internal/tlsconfig"
+	"github.com/boxeai/boxe/internal/tunnel/tunneltest"
 )
 
 func main() {

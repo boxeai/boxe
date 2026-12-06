@@ -13,7 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/watch"
 	clocktesting "k8s.io/utils/clock/testing"
 
-	"github.com/samueltorres/boxe/internal/freshness"
+	"github.com/boxeai/boxe/internal/freshness"
 )
 
 // TestStaleViewRefusesEveryDecision: with a freshness tracker, a stale

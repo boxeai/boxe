@@ -27,12 +27,12 @@ spec:
       apiVersions: ["*"]
       operations: [UPDATE]
       resources: [customresourcedefinitions]
-      resourceNames: [egresspolicies.boxe.samueltorres.github.io]
+      resourceNames: [egresspolicies.boxe.boxeai.github.io]
   variables:
   - name: oldRaw
-    expression: oldObject.metadata.?annotations[?'boxe.samueltorres.github.io/schema-revision'].orValue('')
+    expression: oldObject.metadata.?annotations[?'boxe.boxeai.github.io/schema-revision'].orValue('')
   - name: newRaw
-    expression: object.metadata.?annotations[?'boxe.samueltorres.github.io/schema-revision'].orValue('')
+    expression: object.metadata.?annotations[?'boxe.boxeai.github.io/schema-revision'].orValue('')
   # Each revision as a number, -1 when it is missing or not a number.
   - name: old
     expression: "variables.oldRaw.matches('^[0-9]{1,9}$') ? int(variables.oldRaw) : -1"
@@ -42,7 +42,7 @@ spec:
   - expression: variables.new >= variables.old
     messageExpression: >-
       'the EgressPolicy CRD is at schema revision ' + string(variables.old) +
-      (variables.new < 0 ? ', and an update may not remove its boxe.samueltorres.github.io/schema-revision annotation or make it unreadable'
+      (variables.new < 0 ? ', and an update may not remove its boxe.boxeai.github.io/schema-revision annotation or make it unreadable'
       : ': an update may not lower it to ' + string(variables.new)) +
       '. An older CRD prunes fields that narrow EgressPolicies: apply the CRD that matches the running boxe, or a newer one'
     reason: Forbidden

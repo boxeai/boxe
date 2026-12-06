@@ -15,9 +15,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
-	"github.com/samueltorres/boxe/internal/certminter"
-	"github.com/samueltorres/boxe/internal/ingress"
-	"github.com/samueltorres/boxe/internal/localca"
+	"github.com/boxeai/boxe/internal/certminter"
+	"github.com/boxeai/boxe/internal/ingress"
+	"github.com/boxeai/boxe/internal/localca"
 )
 
 type fixedPool struct{ p *localca.Pool }

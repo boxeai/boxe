@@ -3,7 +3,7 @@ package ingress
 import (
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/samueltorres/boxe/internal/sandboxbinding"
+	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
 // AnnotationCreator is the creator stamp (creator-stamp.md).

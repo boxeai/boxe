@@ -26,7 +26,7 @@ A policy selects Sandboxes by their labels. Those labels come from the Sandbox's
 | `boxe.dev/sandbox: <Sandbox name>` | boxe, from the Sandbox's identity; never on the pod itself | exactly one Sandbox. Every boxe Sandbox has it; a directly written claim or Sandbox whose name is over 63 characters does not |
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
   name: coding-agent
@@ -269,7 +269,7 @@ A worked rollout for the coding agent:
 **Discover the hosts.** Apply the Enforce policy for what you know, plus a temporary Audit policy with a `*` rule:
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
   name: discover

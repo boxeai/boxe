@@ -80,7 +80,7 @@ func gtRotate(t *testing.T, wantOK bool) {
 
 func gtSandbox(t *testing.T, name string, wait bool) {
 	t.Helper()
-	carKubectl(t, fmt.Sprintf(`apiVersion: boxe.samueltorres.github.io/v1alpha1
+	carKubectl(t, fmt.Sprintf(`apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: Sandbox
 metadata: {name: %s, namespace: %s}
 spec:
@@ -90,8 +90,8 @@ spec:
 	if !wait {
 		return
 	}
-	if out, err := carKubectlTry("", "-n", gtNS, "wait", "--for=condition=Ready", "sandbox.boxe.samueltorres.github.io/"+name, "--timeout=300s"); err != nil {
-		st, _ := carKubectlTry("", "-n", gtNS, "get", "sandbox.boxe.samueltorres.github.io/"+name, "-o", "jsonpath={.status}")
+	if out, err := carKubectlTry("", "-n", gtNS, "wait", "--for=condition=Ready", "sandbox.boxe.boxeai.github.io/"+name, "--timeout=300s"); err != nil {
+		st, _ := carKubectlTry("", "-n", gtNS, "get", "sandbox.boxe.boxeai.github.io/"+name, "-o", "jsonpath={.status}")
 		pods, _ := carKubectlTry("", "-n", gtNS, "get", "pods,sandboxclaims", "-o", "wide")
 		ev, _ := carKubectlTry("", "-n", gtNS, "get", "events", "--sort-by=.lastTimestamp")
 		t.Fatalf("Sandbox %s not Ready: %v %s\nstatus: %s\n%s\n%s", name, err, out, st, pods, ev)
@@ -111,14 +111,14 @@ func TestGuestTrust(t *testing.T) {
 		_, _ = carKubectlTry("", "-n", carSys, "patch", "cronjob", "boxe-ca-rotate", "-p", `{"spec":{"suspend":false}}`)
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = carKubectlTry("", "delete", "namespace", gtNS, "--ignore-not-found", "--wait=false")
-			_, _ = carKubectlTry("", "delete", "sandboxclass.boxe.samueltorres.github.io", "e2e-gtrust", "--ignore-not-found")
+			_, _ = carKubectlTry("", "delete", "sandboxclass.boxe.boxeai.github.io", "e2e-gtrust", "--ignore-not-found")
 		}
 	})
 	carKubectl(t, fmt.Sprintf(`apiVersion: v1
 kind: Namespace
 metadata: {name: %[1]s}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: e2e-gtrust}
 spec:
@@ -131,7 +131,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: use-e2e-gtrust, namespace: %[1]s}
 rules:
-- {apiGroups: [boxe.samueltorres.github.io], resources: [sandboxclasses], resourceNames: [e2e-gtrust], verbs: [use]}
+- {apiGroups: [boxe.boxeai.github.io], resources: [sandboxclasses], resourceNames: [e2e-gtrust], verbs: [use]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -139,7 +139,7 @@ metadata: {name: use-e2e-gtrust, namespace: %[1]s}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: use-e2e-gtrust}
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}]
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: e2e-gtrust, namespace: %[1]s}
 spec:
@@ -149,8 +149,8 @@ spec:
       hosts: [example.com]
       routes: [{methods: [GET]}]
 `, gtNS), "apply", "-f", "-")
-	if _, err := carKubectlTry("", "wait", "--for=condition=Accepted", "sandboxclass.boxe.samueltorres.github.io/e2e-gtrust", "--timeout=60s"); err != nil {
-		class, _ := carKubectlTry("", "get", "sandboxclass.boxe.samueltorres.github.io/e2e-gtrust", "-o", "yaml")
+	if _, err := carKubectlTry("", "wait", "--for=condition=Accepted", "sandboxclass.boxe.boxeai.github.io/e2e-gtrust", "--timeout=60s"); err != nil {
+		class, _ := carKubectlTry("", "get", "sandboxclass.boxe.boxeai.github.io/e2e-gtrust", "-o", "yaml")
 		pods, _ := carKubectlTry("", "-n", carSys, "get", "pods", "-l", "app.kubernetes.io/name=boxe-controller", "-o", "wide")
 		logs, _ := carKubectlTry("", "-n", carSys, "logs", "deploy/boxe-controller", "--tail=60")
 		t.Fatalf("SandboxClass e2e-gtrust not Accepted: %v\n%s\n%s\n%s", err, class, pods, logs)
@@ -332,7 +332,7 @@ spec:
 			t.Fatalf("no FailedMount for the Guest bundle; events: %s", events)
 		}
 		gtRotate(t, true)
-		carKubectl(t, "", "-n", gtNS, "wait", "--for=condition=Ready", "sandbox.boxe.samueltorres.github.io/gt-c", "--timeout=300s")
+		carKubectl(t, "", "-n", gtNS, "wait", "--for=condition=Ready", "sandbox.boxe.boxeai.github.io/gt-c", "--timeout=300s")
 	})
 }
 

@@ -11,7 +11,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/samueltorres/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/spiffeid"
 )
 
 // The boxe arc is a GUID-derived OID under 1.2.840.113556.1.8000.2554,

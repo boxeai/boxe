@@ -8,12 +8,12 @@ description: Every field of the Sandbox API, what a Sandbox may choose inside it
 
 A `Sandbox` is one microVM with one identity, made from a [SandboxClass](./sandboxclass.md) that an admin wrote. The class fixes the runtime, the security level, the labels policies select on and where it runs; the Sandbox chooses an image, a command, extra environment variables and a size inside the class's bounds, and the TCP ports it declares. Nothing in a Sandbox's spec sets labels, annotations, security or a policy, so a Sandbox cannot choose which policies apply to it. Its name is its identity name: the last segment of its SPIFFE ID and the first label of each of its ingress hostnames.
 
-API group and version: `boxe.samueltorres.github.io/v1alpha1`. Kind `Sandbox`, resource `sandboxes.boxe.samueltorres.github.io`, short name `box`, category `boxe`. agent-sandbox also registers a kind called `Sandbox`, so use the full resource name or `box` with kubectl: `kubectl get box`.
+API group and version: `boxe.boxeai.github.io/v1alpha1`. Kind `Sandbox`, resource `sandboxes.boxe.boxeai.github.io`, short name `box`, category `boxe`. agent-sandbox also registers a kind called `Sandbox`, so use the full resource name or `box` with kubectl: `kubectl get box`.
 
 ## Example
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: Sandbox
 metadata:
   name: alice-1
@@ -205,20 +205,20 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: use-coding-agent, namespace: research}
 rules:
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxclasses]
   resourceNames: [coding-agent]
   verbs: [use]
 ```
 
-Users also need `create`, `get`, `list` and `delete` on `sandboxes.boxe.samueltorres.github.io`, and for `boxectl sandbox exec` and `shell`, `create` on `pods/exec`. They need no rights on agent-sandbox kinds.
+Users also need `create`, `get`, `list` and `delete` on `sandboxes.boxe.boxeai.github.io`, and for `boxectl sandbox exec` and `shell`, `create` on `pods/exec`. They need no rights on agent-sandbox kinds.
 
 ## More examples
 
 The smallest Sandbox: the class's default image, size and command, no ports.
 
 ```yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: Sandbox
 metadata: {name: scratch, namespace: research}
 spec:

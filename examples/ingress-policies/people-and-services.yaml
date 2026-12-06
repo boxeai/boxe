@@ -15,7 +15,7 @@
 #   kubectl apply --dry-run=server -f examples/ingress-policies/people-and-services.yaml
 #   kubectl apply -f examples/ingress-policies/people-and-services.yaml
 #   kubectl -n research get ingresspolicy web-app   # ACCEPTED must be True
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata:
   name: web-app

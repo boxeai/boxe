@@ -73,7 +73,7 @@ func writeFile(t *testing.T, dir, name, data string) string {
 
 func TestTestMismatch(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, dir, "p.yaml", `apiVersion: boxe.samueltorres.github.io/v1alpha1
+	writeFile(t, dir, "p.yaml", `apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: p, namespace: ns}
 spec:
@@ -134,7 +134,7 @@ tests:
 		}
 	}
 	// A policy the API server would refuse fails the file, unrun.
-	writeFile(t, dir, "p.yaml", "apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: p, namespace: ns}\nspec: {sandboxSelector: {}, rules: [{https: {hosts: [x.example.com], extra: 1}}]}\n")
+	writeFile(t, dir, "p.yaml", "apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: p, namespace: ns}\nspec: {sandboxSelector: {}, rules: [{https: {hosts: [x.example.com], extra: 1}}]}\n")
 	code, out, _ = runCmd(t, "", "test", good)
 	if code != ExitFailed || !strings.Contains(out, "not run") || !strings.Contains(out, "unknown field") {
 		t.Errorf("invalid policy: exit %d\n%s", code, out)
@@ -219,7 +219,7 @@ func TestSentinelIgnored(t *testing.T) {
 	if code, out, errOut := runCmd(t, "", "lint", "--fail-on", "info", "-f", sentinel, "-f", "../../examples/egress-policies/coding-agent.yaml"); code == ExitUsage || strings.Contains(out, "boxe-schema-sentinel") {
 		t.Errorf("lint with the sentinel: exit %d\n%s%s", code, out, errOut)
 	}
-	code, out, errOut := runCmd(t, "", "explain", "-f", sentinel, "-n", "boxe-system", "-l", "boxe.samueltorres.github.io/schema-sentinel=never",
+	code, out, errOut := runCmd(t, "", "explain", "-f", sentinel, "-n", "boxe-system", "-l", "boxe.boxeai.github.io/schema-sentinel=never",
 		"GET", "http://sentinel.invalid/boxe-schema-sentinel")
 	if code != ExitOK || !strings.Contains(out, "NoPolicy") || strings.Contains(out, "boxe-schema-sentinel ") {
 		t.Errorf("explain with the sentinel: exit %d\n%s%s", code, out, errOut)
@@ -278,7 +278,7 @@ func TestAmendments(t *testing.T) {
 	// -n sets the default namespace of the groups as well as the
 	// policies.
 	dir := t.TempDir()
-	writeFile(t, dir, "p.yaml", "apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: p}\nspec: {sandboxSelector: {}, rules: [{https: {hosts: [x.example.com]}}]}\n")
+	writeFile(t, dir, "p.yaml", "apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: p}\nspec: {sandboxSelector: {}, rules: [{https: {hosts: [x.example.com]}}]}\n")
 	f := writeFile(t, dir, "t.tests.yaml", "policies: [p.yaml]\nnamespace: one\ntests: [{labels: {}, allow: [{request: GET https://x.example.com/, policy: two/p}]}]\n")
 	if code, out, _ := runCmd(t, "", "test", f); code != ExitFailed {
 		t.Errorf("without -n the policy is in one, the group too, and policy two/p is not it: exit %d\n%s", code, out)
@@ -292,7 +292,7 @@ func TestAmendments(t *testing.T) {
 // domain and audience: a sandboxToken rule for another domain is Invalid
 // under the default and valid under its own.
 func TestIngressDomainFlag(t *testing.T) {
-	pol := `apiVersion: boxe.samueltorres.github.io/v1alpha1
+	pol := `apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: a2a, namespace: research}
 spec:
@@ -333,14 +333,14 @@ spec:
 // no caller or two, is malformed (exit 2).
 func TestIngressTestFileProblems(t *testing.T) {
 	dir := t.TempDir()
-	good := writeFile(t, dir, "good.yaml", `apiVersion: boxe.samueltorres.github.io/v1alpha1
+	good := writeFile(t, dir, "good.yaml", `apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: p, namespace: ns}
 spec:
   sandboxSelector: {matchLabels: {boxe.dev/app: a}}
   rules: [{ports: [8080], from: [{creator: {}}]}]
 `)
-	unknown := writeFile(t, dir, "unknown.yaml", `apiVersion: boxe.samueltorres.github.io/v1alpha1
+	unknown := writeFile(t, dir, "unknown.yaml", `apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: p, namespace: ns}
 spec:

@@ -13,7 +13,7 @@ metadata: {name: quickstart}
 # Gateway, which CURL_CA_BUNDLE and the other trust variables name. Every
 # pod gets the label boxe.dev/class: quickstart, which egress-policy.yaml
 # selects.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: quickstart}
 spec:
@@ -31,7 +31,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: use-quickstart, namespace: quickstart}
 rules:
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxclasses]
   resourceNames: [quickstart]
   verbs: [use]

@@ -9,8 +9,8 @@ import (
 
 	"k8s.io/apimachinery/pkg/util/validation"
 
-	"github.com/samueltorres/boxe/internal/credentialuri"
-	"github.com/samueltorres/boxe/internal/spiffeid"
+	"github.com/boxeai/boxe/internal/credentialuri"
+	"github.com/boxeai/boxe/internal/spiffeid"
 )
 
 // InstallNamespace is the only namespace a provider's service account may

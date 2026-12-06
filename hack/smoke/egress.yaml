@@ -4,7 +4,7 @@ apiVersion: v1
 kind: Namespace
 metadata: {name: boxe-smoke}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: smoke, namespace: boxe-smoke}
 spec:

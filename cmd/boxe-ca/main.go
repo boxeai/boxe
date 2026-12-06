@@ -28,8 +28,8 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/samueltorres/boxe/internal/carotation"
-	"github.com/samueltorres/boxe/internal/version"
+	"github.com/boxeai/boxe/internal/carotation"
+	"github.com/boxeai/boxe/internal/version"
 )
 
 func main() {

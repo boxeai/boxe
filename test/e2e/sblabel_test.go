@@ -82,14 +82,14 @@ func TestSandboxLabel(t *testing.T) {
 			return
 		}
 		_, _ = crRun("", "--context", crCtx, "delete", "namespace", slNS, "--ignore-not-found", "--wait=false")
-		_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.samueltorres.github.io", "sl-agent", "--ignore-not-found")
+		_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", "sl-agent", "--ignore-not-found")
 	})
 	if out, err := crRun("", "--context", crCtx, "apply", "-f", "test/e2e/sblabel/objects.yaml"); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
 	slMust(t, "", "wait", "--for=condition=Ready", "pod/sl-origin", "--timeout=3m")
 	crEventually(t, time.Minute, "class sl-agent Accepted", func() bool {
-		out, _ := crRun("", "--context", crCtx, "get", "sandboxclasses.boxe.samueltorres.github.io", "sl-agent", "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)
+		out, _ := crRun("", "--context", crCtx, "get", "sandboxclasses.boxe.boxeai.github.io", "sl-agent", "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)
 		return strings.TrimSpace(out) == "True"
 	})
 

@@ -184,14 +184,14 @@ func carCurl(sandbox string) string {
 
 func carSandbox(t *testing.T, name string) {
 	t.Helper()
-	carKubectl(t, fmt.Sprintf(`apiVersion: boxe.samueltorres.github.io/v1alpha1
+	carKubectl(t, fmt.Sprintf(`apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: Sandbox
 metadata: {name: %s, namespace: %s}
 spec:
   className: e2e-carot
   args: [sleep, infinity]
 `, name, carNS), "apply", "-f", "-")
-	carKubectl(t, "", "-n", carNS, "wait", "--for=condition=Ready", "sandbox.boxe.samueltorres.github.io/"+name, "--timeout=300s")
+	carKubectl(t, "", "-n", carNS, "wait", "--for=condition=Ready", "sandbox.boxe.boxeai.github.io/"+name, "--timeout=300s")
 	carEventually(t, 2*time.Minute, name+" reaches example.com", func() (bool, string) {
 		code := carCurl(name)
 		return code == "200", code
@@ -210,7 +210,7 @@ func TestCARotation(t *testing.T) {
 		_, _ = carKubectlTry("", "-n", carSys, "delete", "configmap", "e2e-carot", "--ignore-not-found")
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = carKubectlTry("", "delete", "namespace", carNS, "--ignore-not-found", "--wait=false")
-			_, _ = carKubectlTry("", "delete", "sandboxclass.boxe.samueltorres.github.io", "e2e-carot", "--ignore-not-found")
+			_, _ = carKubectlTry("", "delete", "sandboxclass.boxe.boxeai.github.io", "e2e-carot", "--ignore-not-found")
 		}
 	})
 	cfg, _ := json.Marshal(map[string]any{"namespace": carSys, "cas": []map[string]string{{
@@ -223,7 +223,7 @@ func TestCARotation(t *testing.T) {
 kind: Namespace
 metadata: {name: %[1]s}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: e2e-carot}
 spec:
@@ -236,7 +236,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: use-e2e-carot, namespace: %[1]s}
 rules:
-- {apiGroups: [boxe.samueltorres.github.io], resources: [sandboxclasses], resourceNames: [e2e-carot], verbs: [use]}
+- {apiGroups: [boxe.boxeai.github.io], resources: [sandboxclasses], resourceNames: [e2e-carot], verbs: [use]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -244,7 +244,7 @@ metadata: {name: use-e2e-carot, namespace: %[1]s}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: use-e2e-carot}
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}]
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: e2e-carot, namespace: %[1]s}
 spec:

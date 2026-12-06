@@ -15,8 +15,8 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/sandboxbinding"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
 // Terminal is the local terminal, for shell's TTY.

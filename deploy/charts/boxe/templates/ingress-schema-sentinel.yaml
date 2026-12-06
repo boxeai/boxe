@@ -11,12 +11,12 @@
 # decides only from such a LIST, and refuses every request while it is
 # missing or pruned. Never delete it.
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata:
   annotations:
-    boxe.samueltorres.github.io/description: 'boxe''s IngressPolicy schema sentinel,
-      not a policy: it selects no Sandbox. While it is missing or pruned boxe-ingress
+    boxe.boxeai.github.io/description: 'boxe''s IngressPolicy schema sentinel, not
+      a policy: it selects no Sandbox. While it is missing or pruned boxe-ingress
       refuses every request and boxe-controller writes no IngressPolicy status. Do
       not edit or delete it.'
   labels:

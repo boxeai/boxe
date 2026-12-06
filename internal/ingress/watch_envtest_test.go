@@ -17,9 +17,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/ingresspolicy"
-	"github.com/samueltorres/boxe/internal/policyschema"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/ingresspolicy"
+	"github.com/boxeai/boxe/internal/policyschema"
 )
 
 // TestWatcherIngressCRDSkewGuard runs boxe-ingress's Watcher against a real
@@ -243,7 +243,7 @@ func TestWatcherIngressCRDSkewGuard(t *testing.T) {
 			if !ok {
 				_ = c.Delete(ctx, served("future"))
 				waitGone := time.Now().Add(5 * time.Second)
-				for time.Now().Before(waitGone) && c.Get(ctx, types.NamespacedName{Namespace: teamNS, Name: "future"}, mustObj(t, `{"apiVersion": "boxe.samueltorres.github.io/v1alpha1", "kind": "IngressPolicy"}`)) == nil {
+				for time.Now().Before(waitGone) && c.Get(ctx, types.NamespacedName{Namespace: teamNS, Name: "future"}, mustObj(t, `{"apiVersion": "boxe.boxeai.github.io/v1alpha1", "kind": "IngressPolicy"}`)) == nil {
 					time.Sleep(50 * time.Millisecond)
 				}
 			}

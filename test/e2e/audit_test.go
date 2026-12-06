@@ -343,7 +343,7 @@ kubectl --context %[1]s apply -f test/e2e/testdata/audit.yaml >/dev/null`, dlCtx
 	})
 
 	t.Run("schema-skew-reported", func(t *testing.T) {
-		crdFile := crdPath("boxe.samueltorres.github.io_egresspolicies.yaml")
+		crdFile := crdPath("boxe.boxeai.github.io_egresspolicies.yaml")
 		restore := func() {
 			if out, err := dlTry("apply", "--server-side", "--force-conflicts", "--field-manager=boxe-e2e-audit", "-f", crdFile); err != nil {
 				t.Errorf("restoring the EgressPolicy CRD: %v\n%s", err, out)
@@ -360,7 +360,7 @@ kubectl --context %[1]s apply -f test/e2e/testdata/audit.yaml >/dev/null`, dlCtx
 		// A downgrade: the CRD revision guard refuses it, so it is
 		// suspended for the window.
 		resume := suspendCRDGuard(t)
-		dlKubectl(t, "annotate", "crd", "egresspolicies.boxe.samueltorres.github.io", "--overwrite", "boxe.samueltorres.github.io/schema-revision=1")
+		dlKubectl(t, "annotate", "crd", "egresspolicies.boxe.boxeai.github.io", "--overwrite", "boxe.boxeai.github.io/schema-revision=1")
 		dlEventually(t, 2*time.Minute, "boxe_egress_policy_crd_schema_outdated is 1 under skew", func() (bool, string) {
 			v := auControllerMetrics(t)["boxe_egress_policy_crd_schema_outdated"]
 			return v == 1, fmt.Sprint(v)

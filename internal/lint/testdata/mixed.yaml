@@ -1,5 +1,5 @@
 # Policies for lint_test.go; each document triggers the checks its name says.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: team, namespace: t}
 spec:
@@ -18,7 +18,7 @@ spec:
       routes: [{methods: [POST]}]
 ---
 # Audit, under the Enforce wildcard.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: trial, namespace: t}
 spec:
@@ -37,7 +37,7 @@ spec:
 ---
 # Conflicts with team on git.example.com (passthrough vs https), across a
 # selector that overlaps team's empty one.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: pinned, namespace: t}
 spec:
@@ -49,7 +49,7 @@ spec:
       ports: [443]
 ---
 # Disjoint from pinned (app NotIn ci): no conflict reported with it.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: other, namespace: t}
 spec:
@@ -62,7 +62,7 @@ spec:
       routes: [{methods: [GET]}]
 ---
 # Explicit nulls and a cleartext credential.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: nulls, namespace: u}
 spec:
@@ -81,7 +81,7 @@ spec:
         replaceHeaders: [{header: Authorization, credentialUri: "boxe-secret://k8s.boxe.dev/u/c/token"}]
 ---
 # The same host with and without a credential, overlapping selectors.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: keyed, namespace: u}
 spec:
@@ -94,7 +94,7 @@ spec:
 ---
 # Audit on a wildcard with routes omitted; routes: [] with a
 # credential on an exact host.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: cdn, namespace: w}
 spec:
@@ -104,7 +104,7 @@ spec:
   - https:
       hosts: ["*.cdn.example.com"]
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: closed, namespace: w}
 spec:
@@ -117,7 +117,7 @@ spec:
         replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/w/closed/key"}]
 ---
 # Same-pattern switch: Audit routes would add to Enforce's (widens).
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: same-enforce, namespace: x}
 spec:
@@ -127,7 +127,7 @@ spec:
       hosts: [same.example.com]
       routes: [{methods: [GET]}]
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: same-audit, namespace: x}
 spec:
@@ -139,7 +139,7 @@ spec:
       routes: [{methods: [POST]}]
 ---
 # An Audit passthrough on the Enforce https host: a conflict across modes.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: same-pass, namespace: x}
 spec:
@@ -152,7 +152,7 @@ spec:
 ---
 # Both routes omitted, so verdict and routes stay the same,
 # but switching the Audit rule to Enforce starts injecting its Secret.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: wide, namespace: cred}
 spec:
@@ -161,7 +161,7 @@ spec:
   - https:
       hosts: ["*.example.com", same2.example.com]
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: keyed-trial, namespace: cred}
 spec:
@@ -177,7 +177,7 @@ spec:
       hosts: [same2.example.com]
 ---
 # routes: [] on a wildcard in Enforce stays an error.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: probe, namespace: z}
 spec:
@@ -188,7 +188,7 @@ spec:
       routes: []
 ---
 # Explicit nulls on the selector (errors) and elsewhere under spec (warning).
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: nullsel, namespace: n1}
 spec:
@@ -199,7 +199,7 @@ spec:
       ports: null
 ---
 # A selector nothing satisfies, whose own rules conflict.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: nobody, namespace: n2}
 spec:
@@ -212,7 +212,7 @@ spec:
 ---
 # Credential URIs: shapes the bundled providers refuse, and a
 # third-party provider.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: uris, namespace: p}
 spec:

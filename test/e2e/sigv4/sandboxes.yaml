@@ -11,7 +11,7 @@
 #             path-style S3 limited by its routes to bucket sv-one, signed
 #             with static keys from Secret sv-static (created by the test);
 #             and STS as role sv-agent, which its SPIFFE ID does not match.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: sv-role, namespace: boxe-e2e-sigv4}
 spec:
@@ -22,7 +22,7 @@ spec:
       effects:
         resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::000000000000:role/sv-agent"}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: sv-static, namespace: boxe-e2e-sigv4}
 spec:

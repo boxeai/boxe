@@ -47,9 +47,9 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/net/ipv4"
 
-	"github.com/samueltorres/boxe/internal/nodeagent"
-	"github.com/samueltorres/boxe/internal/origdst"
-	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/nodeagent"
+	"github.com/boxeai/boxe/internal/origdst"
+	"github.com/boxeai/boxe/internal/policy"
 )
 
 // PolicySource gives a Sandbox's current effective policy.

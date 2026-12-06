@@ -10,8 +10,8 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/policyschema"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/policyschema"
 )
 
 // specField is one field of the EgressPolicy spec schema: the revision that
@@ -96,7 +96,7 @@ var specFields = map[string]specField{
 
 func crdSpecFields(t *testing.T) (fields []string, annotation string) {
 	t.Helper()
-	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.samueltorres.github.io_egresspolicies.yaml")
+	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.boxeai.github.io_egresspolicies.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

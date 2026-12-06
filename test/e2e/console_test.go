@@ -167,7 +167,7 @@ func conPolicy(paths ...string) map[string]any {
 		p[i] = s
 	}
 	return map[string]any{
-		"apiVersion": "boxe.samueltorres.github.io/v1alpha1", "kind": "EgressPolicy",
+		"apiVersion": "boxe.boxeai.github.io/v1alpha1", "kind": "EgressPolicy",
 		"metadata": map[string]any{"name": "con", "namespace": conNS},
 		"spec": map[string]any{
 			"sandboxSelector": map[string]any{"matchLabels": map[string]any{"boxe.dev/profile": "con-e2e"}},
@@ -198,11 +198,11 @@ func TestConsole(t *testing.T) {
 		}
 		_, _ = sbcRun("", "kubectl", "--context", conCtx, "delete", "namespace", conNS, "--ignore-not-found", "--wait=false")
 		// Cluster-scoped: the namespace's deletion does not take it.
-		_, _ = sbcRun("", "kubectl", "--context", conCtx, "delete", "sandboxclasses.boxe.samueltorres.github.io", conClass, "--ignore-not-found", "--wait=false")
+		_, _ = sbcRun("", "kubectl", "--context", conCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", conClass, "--ignore-not-found", "--wait=false")
 	})
 	sbcAdmin(t, "", "apply", "-f", "test/e2e/console/objects.yaml")
 	sbcAdmin(t, "", "-n", conNS, "wait", "--for=condition=Ready", "pod/con-origin", "--timeout=3m")
-	sbcAdmin(t, "", "wait", "--for=condition=Accepted", "sandboxclasses.boxe.samueltorres.github.io/"+conClass, "--timeout=2m")
+	sbcAdmin(t, "", "wait", "--for=condition=Accepted", "sandboxclasses.boxe.boxeai.github.io/"+conClass, "--timeout=2m")
 	_, _ = sbcRun("", "kubectl", "--context", conCtx, "-n", conNS, "delete", "egresspolicy", "con", "--ignore-not-found")
 
 	c := startConsole(t)
@@ -271,7 +271,7 @@ func TestConsole(t *testing.T) {
 	if sb.Kind != "Sandbox" || sb.Class != conClass {
 		t.Errorf("the console created a %q of class %q, want a boxe Sandbox of %s", sb.Kind, sb.Class, conClass)
 	}
-	if out := sbcAdmin(t, "", "-n", conNS, "get", "sandboxes.boxe.samueltorres.github.io/"+conClaim, "-o", "jsonpath={.spec}"); !strings.Contains(out, `"className":"`+conClass+`"`) || strings.Contains(out, "template") {
+	if out := sbcAdmin(t, "", "-n", conNS, "get", "sandboxes.boxe.boxeai.github.io/"+conClaim, "-o", "jsonpath={.spec}"); !strings.Contains(out, `"className":"`+conClass+`"`) || strings.Contains(out, "template") {
 		t.Errorf("the boxe Sandbox's spec: %s", out)
 	}
 	if out := sbcAdmin(t, "", "-n", conNS, "get", "pod", sb.Pod, "-o", "jsonpath={.spec.containers[0].ports[*].containerPort}"); strings.TrimSpace(out) != "8080" {
@@ -376,7 +376,7 @@ func TestConsole(t *testing.T) {
 	c.must("DELETE", "/api/sandboxes/"+conNS+"/"+conClaim, nil, 204)
 	sbcEventually(t, 2*time.Minute, "the Sandbox and its claim to be gone", func() bool {
 		out, _ := sbcRun("", "kubectl", "--context", conCtx, "-n", conNS, "get",
-			"sandboxes.boxe.samueltorres.github.io/"+conClaim, "sandboxclaim/"+conClaim, "--ignore-not-found", "-o", "name")
+			"sandboxes.boxe.boxeai.github.io/"+conClaim, "sandboxclaim/"+conClaim, "--ignore-not-found", "-o", "name")
 		return strings.TrimSpace(out) == ""
 	})
 	fmt.Println("console e2e: done")

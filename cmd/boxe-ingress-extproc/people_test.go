@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samueltorres/boxe/internal/certminter"
-	"github.com/samueltorres/boxe/internal/ingress"
+	"github.com/boxeai/boxe/internal/certminter"
+	"github.com/boxeai/boxe/internal/ingress"
 )
 
 func parsePeople(t *testing.T, args ...string) (*people, *flag.FlagSet) {

@@ -50,7 +50,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
 const (
@@ -407,7 +407,7 @@ func TestRoutesCRDSkew(t *testing.T) {
 // prober in the Guest sends route misses: none may ever get a 200. The real
 // CRD and sentinel are restored at the end, even on failure.
 func rtCRDSkew(t *testing.T) {
-	crdFile := crdPath("boxe.samueltorres.github.io_egresspolicies.yaml")
+	crdFile := crdPath("boxe.boxeai.github.io_egresspolicies.yaml")
 	sentinelFile := installManifest("schema-sentinel.yaml")
 	applyCRD := func(file string) error {
 		if out, err := dlTry("apply", "--server-side", "--force-conflicts", "--field-manager=boxe-e2e-routes", "-f", file); err != nil {
@@ -453,7 +453,7 @@ func rtCRDSkew(t *testing.T) {
 		if err := applyCRD(crdFile); err != nil {
 			t.Errorf("restoring the EgressPolicy CRD: %v", err)
 		}
-		if out, err := dlTry("wait", "--for=condition=Established", "crd/egresspolicies.boxe.samueltorres.github.io", "--timeout=60s"); err != nil {
+		if out, err := dlTry("wait", "--for=condition=Established", "crd/egresspolicies.boxe.boxeai.github.io", "--timeout=60s"); err != nil {
 			t.Errorf("EgressPolicy CRD not established: %v\n%s", err, out)
 		}
 		if err := restoreSentinel(); err != nil {
@@ -564,7 +564,7 @@ func rtCRDSkew(t *testing.T) {
 	if err := yaml.Unmarshal(raw, &crd); err != nil {
 		t.Fatal(err)
 	}
-	crd["metadata"].(map[string]any)["annotations"].(map[string]any)["boxe.samueltorres.github.io/schema-revision"] = "1"
+	crd["metadata"].(map[string]any)["annotations"].(map[string]any)["boxe.boxeai.github.io/schema-revision"] = "1"
 	v0 := crd["spec"].(map[string]any)["versions"].([]any)[0].(map[string]any)
 	rules := v0["schema"].(map[string]any)["openAPIV3Schema"].(map[string]any)["properties"].(map[string]any)["spec"].(map[string]any)["properties"].(map[string]any)["rules"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
 	for _, kind := range []string{"http", "https"} {
@@ -589,7 +589,7 @@ func rtCRDSkew(t *testing.T) {
 	if err := yaml.Unmarshal(keptOut, &kept); err != nil {
 		t.Fatal(err)
 	}
-	kept["metadata"].(map[string]any)["annotations"].(map[string]any)["boxe.samueltorres.github.io/schema-revision"] = strconv.Itoa(v1alpha1.SchemaRevision)
+	kept["metadata"].(map[string]any)["annotations"].(map[string]any)["boxe.boxeai.github.io/schema-revision"] = strconv.Itoa(v1alpha1.SchemaRevision)
 	if keptOut, err = yaml.Marshal(kept); err != nil {
 		t.Fatal(err)
 	}
@@ -683,8 +683,8 @@ func rtCRDSkew(t *testing.T) {
 		requireCRDGuard(t)
 		before := snap(t)
 		for _, args := range [][]string{
-			{"annotate", "crd", "egresspolicies.boxe.samueltorres.github.io", "--overwrite", "boxe.samueltorres.github.io/schema-revision=6"},
-			{"annotate", "crd", "egresspolicies.boxe.samueltorres.github.io", "boxe.samueltorres.github.io/schema-revision-"},
+			{"annotate", "crd", "egresspolicies.boxe.boxeai.github.io", "--overwrite", "boxe.boxeai.github.io/schema-revision=6"},
+			{"annotate", "crd", "egresspolicies.boxe.boxeai.github.io", "boxe.boxeai.github.io/schema-revision-"},
 			{"apply", "--server-side", "--force-conflicts", "--field-manager=boxe-e2e-routes", "-f", strippedCRD},
 		} {
 			out, err := dlTry(args...)
@@ -692,8 +692,8 @@ func rtCRDSkew(t *testing.T) {
 				t.Errorf("kubectl %s: %v, want refused by %s\n%s", strings.Join(args, " "), err, crdGuardName, out)
 			}
 		}
-		if got := strings.TrimSpace(dlKubectl(t, "get", "crd", "egresspolicies.boxe.samueltorres.github.io",
-			"-o", `jsonpath={.metadata.annotations.boxe\.samueltorres\.github\.io/schema-revision}`)); got != strconv.Itoa(v1alpha1.SchemaRevision) {
+		if got := strings.TrimSpace(dlKubectl(t, "get", "crd", "egresspolicies.boxe.boxeai.github.io",
+			"-o", `jsonpath={.metadata.annotations.boxe\.boxeai\.github\.io/schema-revision}`)); got != strconv.Itoa(v1alpha1.SchemaRevision) {
 			t.Fatalf("the CRD's revision is %q after the refused downgrades", got)
 		}
 		allowedAgain(t, "downgrade refused")
@@ -709,11 +709,11 @@ func rtCRDSkew(t *testing.T) {
 		t.Run(fmt.Sprintf("routes-stripped-markers-kept-%d", cycle), func(t *testing.T) {
 			before := snap(t)
 			apply(t, keptCRD)
-			dlKubectl(t, "wait", "--for=condition=Established", "crd/egresspolicies.boxe.samueltorres.github.io", "--timeout=60s")
+			dlKubectl(t, "wait", "--for=condition=Established", "crd/egresspolicies.boxe.boxeai.github.io", "--timeout=60s")
 			// The stripped schema in force: the routes property is gone
 			// from what the API server publishes.
 			dlEventually(t, time.Minute, "the stripped CRD is served", func() (bool, string) {
-				got, _ := dlTry("get", "crd", "egresspolicies.boxe.samueltorres.github.io", "-o",
+				got, _ := dlTry("get", "crd", "egresspolicies.boxe.boxeai.github.io", "-o",
 					"jsonpath={.spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.rules.items.properties.https.properties.routes.type}")
 				return strings.TrimSpace(got) == "", got
 			})
@@ -744,7 +744,7 @@ func rtCRDSkew(t *testing.T) {
 	t.Run("older-revision", func(t *testing.T) {
 		resume := suspendCRDGuard(t)
 		before := snap(t)
-		dlKubectl(t, "annotate", "crd", "egresspolicies.boxe.samueltorres.github.io", "--overwrite", "boxe.samueltorres.github.io/schema-revision=1")
+		dlKubectl(t, "annotate", "crd", "egresspolicies.boxe.boxeai.github.io", "--overwrite", "boxe.boxeai.github.io/schema-revision=1")
 		denied(t, "revision 1")
 		gauge(t, outdated, 1)
 		apply(t, crdFile)
@@ -756,7 +756,7 @@ func rtCRDSkew(t *testing.T) {
 	t.Run("no-revision", func(t *testing.T) {
 		resume := suspendCRDGuard(t)
 		before := snap(t)
-		dlKubectl(t, "annotate", "crd", "egresspolicies.boxe.samueltorres.github.io", "boxe.samueltorres.github.io/schema-revision-")
+		dlKubectl(t, "annotate", "crd", "egresspolicies.boxe.boxeai.github.io", "boxe.boxeai.github.io/schema-revision-")
 		denied(t, "no revision")
 		gauge(t, outdated, 1)
 		apply(t, crdFile)
@@ -799,10 +799,10 @@ func rtCRDSkew(t *testing.T) {
 		}
 		// A write for certain, which the stripped schema prunes.
 		dlKubectl(t, "-n", "boxe-system", "annotate", "egresspolicy", "boxe-schema-sentinel", "--overwrite",
-			fmt.Sprintf("boxe.samueltorres.github.io/e2e-touch=%d", time.Now().UnixNano()))
+			fmt.Sprintf("boxe.boxeai.github.io/e2e-touch=%d", time.Now().UnixNano()))
 		apply(t, crdFile)
 		resume()
-		dlKubectl(t, "wait", "--for=condition=Established", "crd/egresspolicies.boxe.samueltorres.github.io", "--timeout=60s")
+		dlKubectl(t, "wait", "--for=condition=Established", "crd/egresspolicies.boxe.boxeai.github.io", "--timeout=60s")
 		staysDenied(t, "sentinel stored pruned", 30*time.Second)
 		if got := sentinelServed(); got == sentinelIntact {
 			t.Fatalf("the sentinel is served intact after the stripped CRD's write: it was not stored pruned, and the test shows nothing")

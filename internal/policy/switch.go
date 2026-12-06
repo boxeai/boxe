@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/samueltorres/boxe/internal/pathmatch"
+	"github.com/boxeai/boxe/internal/pathmatch"
 )
 
 // Change is how two effective policies differ on the destinations one host

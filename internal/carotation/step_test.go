@@ -15,10 +15,10 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 
-	"github.com/samueltorres/boxe/internal/identity"
-	"github.com/samueltorres/boxe/internal/localca"
-	"github.com/samueltorres/boxe/internal/podcert"
-	"github.com/samueltorres/boxe/internal/sandboxrender"
+	"github.com/boxeai/boxe/internal/identity"
+	"github.com/boxeai/boxe/internal/localca"
+	"github.com/boxeai/boxe/internal/podcert"
+	"github.com/boxeai/boxe/internal/sandboxrender"
 )
 
 const ns = "boxe-system"

@@ -14,7 +14,7 @@
 #   kind: Role
 #   metadata: {name: use-agent, namespace: research}
 #   rules:
-#   - apiGroups: [boxe.samueltorres.github.io]
+#   - apiGroups: [boxe.boxeai.github.io]
 #     resources: [sandboxclasses]
 #     resourceNames: [agent]
 #     verbs: [use]
@@ -25,17 +25,17 @@ spec:
   failurePolicy: Fail
   matchConstraints:
     resourceRules:
-    - {apiGroups: [boxe.samueltorres.github.io], apiVersions: ["*"], operations: [CREATE], resources: [sandboxes, sandboxpools]}
+    - {apiGroups: [boxe.boxeai.github.io], apiVersions: ["*"], operations: [CREATE], resources: [sandboxes, sandboxpools]}
   variables:
   - name: class
     expression: object.spec.?className.orValue('')
   validations:
   - expression: >-
       variables.class != '' &&
-      authorizer.group('boxe.samueltorres.github.io').resource('sandboxclasses').namespace(request.namespace).name(variables.class).check('use').allowed()
+      authorizer.group('boxe.boxeai.github.io').resource('sandboxclasses').namespace(request.namespace).name(variables.class).check('use').allowed()
     messageExpression: >-
       'you may not use SandboxClass ' + variables.class + ' in namespace ' + request.namespace +
-      ': a Sandbox or SandboxPool of a class needs the verb use on sandboxclasses.boxe.samueltorres.github.io, resource name ' + variables.class +
+      ': a Sandbox or SandboxPool of a class needs the verb use on sandboxclasses.boxe.boxeai.github.io, resource name ' + variables.class +
       ', in this namespace (boxectl sandbox classes lists the classes you may use)'
     reason: Forbidden
 ---
@@ -294,7 +294,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: boxe-sandboxclass-reader}
 rules:
-- apiGroups: [boxe.samueltorres.github.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxclasses]
   verbs: [get, list, watch]
 ---

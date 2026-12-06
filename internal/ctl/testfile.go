@@ -20,7 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/policy"
 )
 
 // testFile is a test file: the requests a policy set must allow, deny and

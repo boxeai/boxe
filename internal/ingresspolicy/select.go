@@ -1,6 +1,6 @@
 package ingresspolicy
 
-import "github.com/samueltorres/boxe/api/v1alpha1"
+import "github.com/boxeai/boxe/api/v1alpha1"
 
 // Select returns the IngressPolicies that Decide considers for a target in
 // namespace with the given labels: those in the namespace whose selector

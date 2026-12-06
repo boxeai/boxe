@@ -4,7 +4,7 @@
 # the test grants boxe-e2e-curi in the namespace policy. Every rule is
 # cleartext (opted in), so the run needs no upstream CA and no boxe-egress
 # restart; TestCredentials covers the TLS leg with the same code.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: cu-main, namespace: boxe-e2e-curi}
 spec:

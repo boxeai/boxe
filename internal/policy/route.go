@@ -15,8 +15,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	"github.com/samueltorres/boxe/internal/pathmatch"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/pathmatch"
 )
 
 // route is one compiled v1alpha1.Route.

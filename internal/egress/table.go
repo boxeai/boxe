@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/samueltorres/boxe/internal/policy"
+	"github.com/boxeai/boxe/internal/policy"
 )
 
 // Chain names in mitm_listener (mitm_listener.yaml). boxe-extproc tells the

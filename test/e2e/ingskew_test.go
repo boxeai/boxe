@@ -58,7 +58,7 @@ import (
 const (
 	iskNS      = "boxe-e2e-ingskew"
 	iskHost    = "8080-isk-web.direct." + iskNS + ".sandboxes.internal"
-	iskCRD     = "ingresspolicies.boxe.samueltorres.github.io"
+	iskCRD     = "ingresspolicies.boxe.boxeai.github.io"
 	iskAllowed = "spiffe://boxe.local/ns/" + iskNS + "/sa/isk-allowed"
 	iskOther   = "spiffe://boxe.local/ns/" + iskNS + "/sa/isk-other"
 )
@@ -87,7 +87,7 @@ spec:
       volumes:
       - {name: echo, configMap: {name: isk-echo}}
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: isk-allow, namespace: ` + iskNS + `}
 spec:
@@ -96,7 +96,7 @@ spec:
   - ports: [8080]
     from: [{spiffeIDs: ["` + iskAllowed + `"]}]
 ---
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
 metadata: {name: isk-never, namespace: ` + iskNS + `}
 spec:
@@ -215,7 +215,7 @@ func TestIngressCRDSkew(t *testing.T) {
 	}
 	t.Logf("boxe-ingress replicas at %v", addrs)
 
-	crdFile := crdPath("boxe.samueltorres.github.io_ingresspolicies.yaml")
+	crdFile := crdPath("boxe.boxeai.github.io_ingresspolicies.yaml")
 	sentinelFile := installManifest("ingress-schema-sentinel.yaml")
 	applyCRD := func(file string) error {
 		if out, err := e.kubectl("apply", "--server-side", "--force-conflicts", "--field-manager=boxe-e2e-ingskew", "-f", file); err != nil {

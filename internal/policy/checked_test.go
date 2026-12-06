@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
 // TestCompileCheckedRejects: a policy the decoder found unknown fields in is

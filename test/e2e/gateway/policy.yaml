@@ -1,6 +1,6 @@
 # EgressPolicy gw-a, as the test starts: one host of each verdict, plus a
 # real external host if the cluster has internet.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: gw-a, namespace: boxe-e2e-gateway}
 spec:

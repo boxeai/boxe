@@ -17,8 +17,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/yaml"
 
-	"github.com/samueltorres/boxe/api/v1alpha1"
-	crd "github.com/samueltorres/boxe/deploy/charts/boxe/crds"
+	"github.com/boxeai/boxe/api/v1alpha1"
+	crd "github.com/boxeai/boxe/deploy/charts/boxe/crds"
 )
 
 func sandboxCRD(t *testing.T) *apiextensionsv1.CustomResourceDefinition {
@@ -253,7 +253,7 @@ func TestSandboxCRDSchema(t *testing.T) {
 	ctx := context.Background()
 	create := func(name, spec string) error {
 		u := &unstructured.Unstructured{}
-		if err := yaml.Unmarshal([]byte("apiVersion: boxe.samueltorres.github.io/v1alpha1\nkind: Sandbox\nmetadata: {name: \""+name+"\", namespace: default}\nspec: "+spec), &u.Object); err != nil {
+		if err := yaml.Unmarshal([]byte("apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: Sandbox\nmetadata: {name: \""+name+"\", namespace: default}\nspec: "+spec), &u.Object); err != nil {
 			t.Fatal(err)
 		}
 		return c.Create(ctx, u, client.FieldValidation("Strict"))

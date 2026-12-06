@@ -29,7 +29,7 @@ Read these first:
 
 ## Repository layout
 
-One Go module, `github.com/samueltorres/boxe`. Everything is Go except Envoy and the console's web page.
+One Go module, `github.com/boxeai/boxe`. Everything is Go except Envoy and the console's web page.
 
 ```
 api/v1alpha1/         CRD types: Sandbox, SandboxClass, EgressPolicy, IngressPolicy

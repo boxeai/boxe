@@ -6,7 +6,7 @@
 # everything back. Their TLS certificate comes from the test's CA, which
 # boxe-egress trusts through boxe-egress-upstream-ca. The test creates the
 # Secrets (random values per run), the TLS Secret and the scripts ConfigMap.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: g2-main, namespace: boxe-e2e-gate2}
 spec:
@@ -74,7 +74,7 @@ spec:
 ---
 # Audit: a would-deny request on the model API's Audit host reaches the
 # upstream without the secret; a route-matched one carries it.
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: g2-audit, namespace: boxe-e2e-gate2}
 spec:

@@ -31,7 +31,7 @@ import (
 //
 // Kind name: shortName box, category boxe; never shortName sandbox,
 // which agent-sandbox registers. Scripts and docs use the full resource
-// name sandboxes.boxe.samueltorres.github.io.
+// name sandboxes.boxe.boxeai.github.io.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

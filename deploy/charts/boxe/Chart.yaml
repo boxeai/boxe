@@ -7,5 +7,5 @@ type: application
 version: 0.1.0
 appVersion: dev
 kubeVersion: ">=1.37.0-0"
-home: https://github.com/samueltorres/boxe
-sources: [https://github.com/samueltorres/boxe]
+home: https://github.com/boxeai/boxe
+sources: [https://github.com/boxeai/boxe]

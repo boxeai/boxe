@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.23.0
-  name: sandboxpools.boxe.samueltorres.github.io
+  name: sandboxpools.boxe.boxeai.github.io
 spec:
-  group: boxe.samueltorres.github.io
+  group: boxe.boxeai.github.io
   names:
     categories:
     - boxe

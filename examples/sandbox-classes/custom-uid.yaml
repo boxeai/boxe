@@ -6,7 +6,7 @@
 # are 1000.
 #
 #   kubectl apply -f examples/sandbox-classes/custom-uid.yaml
-apiVersion: boxe.samueltorres.github.io/v1alpha1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: agent-uid}
 spec:

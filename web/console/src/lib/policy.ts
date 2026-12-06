@@ -4,7 +4,7 @@
 
 import type { CallerSelector, Effects, EgressPolicy, EgressRule, HTTPSRule, IngressPolicy, LabelSelector, ObjectMeta } from "../api/types";
 
-export const API_VERSION = "boxe.samueltorres.github.io/v1alpha1";
+export const API_VERSION = "boxe.boxeai.github.io/v1alpha1";
 export const PROFILE = "boxe.dev/profile";
 export const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
