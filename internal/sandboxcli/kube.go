@@ -8,13 +8,13 @@ import (
 	"net/http"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/util/httpstream"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/remotecommand"
+	"k8s.io/streaming/pkg/httpstream"
 )
 
 // Conn is how to reach the cluster: the user's own kubeconfig, found by
@@ -120,9 +120,7 @@ func (e *kubeExec) Exec(ctx context.Context, namespace, pod, container string, c
 	if err != nil {
 		return err
 	}
-	exec, err := remotecommand.NewFallbackExecutor(ws, spdy, func(err error) bool {
-		return httpstream.IsUpgradeFailure(err) || httpstream.IsHTTPSProxyError(err)
-	})
+	exec, err := remotecommand.NewFallbackExecutor(ws, spdy, fallBackToSPDY)
 	if err != nil {
 		return err
 	}
@@ -131,4 +129,12 @@ func (e *kubeExec) Exec(ctx context.Context, namespace, pod, container string, c
 		opts.Stderr = s.Stderr
 	}
 	return exec.StreamWithContext(ctx, opts)
+}
+
+// fallBackToSPDY says whether a WebSocket exec failure means the server
+// cannot upgrade, so SPDY is tried. client-go builds its upgrade errors with
+// k8s.io/streaming's types, which apimachinery's deprecated copy of the
+// package does not recognise.
+func fallBackToSPDY(err error) bool {
+	return httpstream.IsUpgradeFailure(err) || httpstream.IsHTTPSProxyError(err)
 }
