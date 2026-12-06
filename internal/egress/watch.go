@@ -62,14 +62,6 @@ func (h *health) report(err error) {
 	}
 }
 
-// failingErr is the error of the last list or watch call, nil if it
-// succeeded.
-func (h *health) failingErr() error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.failing
-}
-
 // ready says why the cache cannot be trusted, the failing call first (it
 // names a LIST the gate refused).
 func (h *health) ready() error {

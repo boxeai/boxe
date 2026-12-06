@@ -115,7 +115,7 @@ func TestCRDRevisionGuard(t *testing.T) {
 	apply := func(u *unstructured.Unstructured) error {
 		u = u.DeepCopy()
 		u.SetResourceVersion("")
-		return c.Patch(ctx, u, client.Apply, client.FieldOwner("e2e"), client.ForceOwnership)
+		return c.Apply(ctx, client.ApplyConfigurationFromUnstructured(u), client.FieldOwner("e2e"), client.ForceOwnership)
 	}
 	// annotate is a read-modify-write of the annotation, as kubectl
 	// annotate does (value "" removes it).

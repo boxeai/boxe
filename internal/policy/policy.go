@@ -505,7 +505,7 @@ func resolve(entries []entry, rejected map[PolicyRef]*Rejection) slot {
 	found := false
 	for _, e := range entries {
 		if _, ok := rejected[e.rule.Policy]; ok {
-			s, found = slot{verdict: Deny, reason: ReasonPolicyRejected, rule: e.rule}, true
+			s = slot{verdict: Deny, reason: ReasonPolicyRejected, rule: e.rule}
 			break
 		}
 		if !found {

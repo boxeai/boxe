@@ -1,0 +1,29 @@
+# golangci-lint, run by make lint for GOOS=linux.
+version: "2"
+
+linters:
+  settings:
+    staticcheck:
+      checks:
+        - all
+        # Error strings start with a GLOSSARY.md term where one fits, and
+        # those are capitalised: "Sandbox team/a: ...".
+        - -ST1005
+        # De Morgan rewrites: the character-class checks read as written.
+        - -QF1001
+        # The defaults staticcheck itself leaves off.
+        - -ST1000
+        - -ST1003
+        - -ST1016
+        - -ST1020
+        - -ST1021
+        - -ST1022
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      # golang.org/x/net/http2 is deprecated in favour of net/http's own
+      # HTTP/2. The tunnel and the delivery path still use it; moving them is
+      # an item on docs/dev/roadmap.md.
+      - linters: [staticcheck]
+        text: 'SA1019: .*golang\.org/x/net/http2'

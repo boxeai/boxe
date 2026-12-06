@@ -16,6 +16,7 @@ for pod in dind-virtiofs dind-memory dind-loop; do
   if [ -z "$ok" ]; then echo "dockerd not ready"; k logs "$pod" --tail 5 2>&1; continue; fi
   k exec "$pod" -- docker info --format 'driver={{.Driver}} cgroup=v{{.CgroupVersion}} kernel={{.KernelVersion}}'
   k exec "$pod" -- sh -c 'mount | grep " /var/lib/docker " | cut -d" " -f1-5'
+  # shellcheck disable=SC2016 # expanded by the Guest's shell
   k exec "$pod" -- sh -c '
     set -e
     mkdir -p /tmp/b && cd /tmp/b

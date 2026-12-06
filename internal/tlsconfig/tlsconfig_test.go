@@ -52,7 +52,7 @@ type leafOpts struct {
 // for a leaf signed by ca.
 func issue(t *testing.T, ca *localca.CA, o leafOpts) []byte {
 	t.Helper()
-	var key crypto.Signer = o.key
+	key := o.key
 	if key == nil {
 		key, _ = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	}

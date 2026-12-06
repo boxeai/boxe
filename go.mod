@@ -2,6 +2,8 @@ module github.com/samueltorres/boxe
 
 go 1.27
 
+toolchain go1.27.4
+
 require (
 	github.com/aws/aws-sdk-go-v2 v1.48.2
 	github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2

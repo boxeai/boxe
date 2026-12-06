@@ -86,16 +86,16 @@ func TestLDSStream(t *testing.T) {
 		t.Fatalf("%v %v", r2, err)
 	}
 	select {
-	case <-done:
-		t.Fatal("Ensure returned before the ACK")
+	case err := <-done:
+		t.Fatalf("Ensure returned before the ACK: %v", err)
 	case <-time.After(50 * time.Millisecond):
 	}
 	// A NACK does not acknowledge.
 	_ = stream.Send(&discovery.DiscoveryRequest{TypeUrl: ListenerTypeURL, VersionInfo: r1.VersionInfo, ResponseNonce: r2.Nonce,
 		ErrorDetail: &rpcstatus.Status{Code: 3, Message: "rejected"}})
 	select {
-	case <-done:
-		t.Fatal("Ensure returned on a request for the old version")
+	case err := <-done:
+		t.Fatalf("Ensure returned on a request for the old version: %v", err)
 	case <-time.After(50 * time.Millisecond):
 	}
 	_ = stream.Send(&discovery.DiscoveryRequest{TypeUrl: ListenerTypeURL, VersionInfo: r2.VersionInfo, ResponseNonce: r2.Nonce})

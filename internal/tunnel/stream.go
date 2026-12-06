@@ -270,7 +270,7 @@ func (st *stream) run() {
 	_ = resp.Body.Close()
 	if err != nil {
 		st.reset()
-		<-up
+		<-up //nolint:errcheck // the stream is already reset; only wait for the Guest-to-gateway copy to end
 		return
 	}
 	_ = st.guest.CloseWrite()

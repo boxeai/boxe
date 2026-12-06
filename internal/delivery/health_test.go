@@ -88,7 +88,7 @@ func TestParseRequest(t *testing.T) {
 // While boxe-node is stale, every new delivery is refused, even with
 // synced caches and no failed watch.
 func TestWatchHealthStale(t *testing.T) {
-	var stale error = errors.New("boxe-node's view of the API is stale")
+	stale := errors.New("boxe-node's view of the API is stale")
 	h := &WatchHealth{Synced: func() bool { return true }, Stale: func() error { return stale }}
 	if err := h.Healthy(); !errors.Is(err, stale) {
 		t.Fatalf("Healthy while stale = %v", err)

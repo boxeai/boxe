@@ -22,7 +22,6 @@ import (
 	credproviderv1 "github.com/samueltorres/boxe/api/proto/boxe/credprovider/v1"
 	"github.com/samueltorres/boxe/api/v1alpha1"
 	"github.com/samueltorres/boxe/internal/credprovider"
-	"github.com/samueltorres/boxe/internal/policy"
 )
 
 const testSecret = "sk-REAL-9f2c1e7d"
@@ -514,8 +513,6 @@ func TestProviderRouting(t *testing.T) {
 	}
 }
 
-const credentialuriAWS = "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/r"
-
 // TestUnregisteredProviderEvent: through the gateway, a rule naming a
 // provider the registry lacks gets 500 credential_provider_unknown, and
 // nothing is called or forwarded.
@@ -597,15 +594,4 @@ func TestReplaceHeadersSeveral(t *testing.T) {
 			t.Fatalf("%v, calls %+v", resp, h.creds.calls)
 		}
 	})
-}
-
-// mustCompiled is the credential of the harness's api.example.com rule.
-func mustCompiled(t *testing.T, h *credHarness) *policy.Credential {
-	t.Helper()
-	p := policy.Compile(h.w.policies.policies)
-	d := p.DecideRequest(policy.Request{Input: policy.Input{Leg: policy.LegTLS, Host: "api.example.com", Port: 443}, Method: "GET", Path: "/"})
-	if d.Credential == nil {
-		t.Fatalf("no credential: %+v %v", d, p.Rejections())
-	}
-	return d.Credential
 }

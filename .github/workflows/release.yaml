@@ -1,56 +1,62 @@
-name: release
-# A v* tag (v1.2.3, v1.2.3-rc.1) releases that commit. Job check runs the
-# pull-request checks with read-only access; once it passes, job release runs
+# A v* tag (v1.2.3, v1.2.3-rc.1) releases that commit. Job check runs the ci
+# workflow on it, with read-only access; once that passes, job release runs
 # hack/release.sh, which builds every component image and the Guest base
 # image for linux/amd64 and linux/arm64 and pushes them, then the chart with
 # version and appVersion set, to GitHub Container Registry under
 # ghcr.io/<owner>/boxe. Each pushed image carries SLSA provenance and an SBOM,
 # and every pushed digest, images and chart, is signed keyless with cosign.
-# Every action is pinned by commit. docs/dev/README.md#releases says how to
-# cut one.
+# docs/dev/README.md#releases says how to cut one.
+name: release
+
 on:
   push:
     tags: ['v*']
-permissions: {contents: read}
+
+permissions:
+  contents: read
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
+
 jobs:
-  # The tagged commit passes the same checks as a pull request. The helm
-  # plugin is installed unverified, so it runs here, without write access.
+  # The tagged commit passes everything a pull request and main do, the
+  # release build without its push and a short fuzz run included.
   check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    name: Check
+    uses: ./.github/workflows/ci.yaml
     permissions:
       contents: read
-    steps:
-    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      with: {persist-credentials: false}
-    - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-      with: {go-version-file: go.mod}
-    - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
-      with: {version: v4.3.1}
-    - run: helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.3.0 --verify=false
-    - run: make lint test policy-test
+
   release:
+    name: Release
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
-      packages: write   # push to ghcr.io
-      id-token: write   # cosign keyless signing
+      packages: write  # push the images and the chart to ghcr.io
+      id-token: write  # cosign keyless signing
     steps:
-    - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      with: {persist-credentials: false}
-    - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-      with: {go-version-file: go.mod}
-    - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
-      with: {version: v4.3.1}
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+        # What is published is built from nothing another workflow saved.
+        cache: false
+    - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      with:
+        version: v4.3.1
     # The Guest base image runs RUN steps for the foreign platform.
     - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
-    - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-    - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+      with:
+        cache-image: false
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      with:
+        cache-binary: false
+    - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
       with:
         registry: ghcr.io
         username: ${{ github.actor }}
@@ -69,7 +75,7 @@ jobs:
       run: |
         version="${GITHUB_REF_NAME#v}"
         while read -r ref; do cosign sign --yes "$ref"; done < "bin/release/$version/digests.txt"
-    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: release-${{ github.ref_name }}
         path: |

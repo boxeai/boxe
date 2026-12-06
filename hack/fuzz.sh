@@ -6,12 +6,18 @@
 #   hack/fuzz.sh PATTERN...       run the targets whose "pkg:Name" contains a PATTERN
 #                                 (a PATTERN with a ":" must equal it)
 #   hack/fuzz.sh -list            print the targets, one "pkg:Name" per line
-#   hack/fuzz.sh -list-json       print them as a JSON array (the CI matrix)
+#   hack/fuzz.sh -list-json       print them as a JSON array
+#   hack/fuzz.sh -changed BASE    print the targets a change since commit BASE can
+#                                 affect: those whose package, or a package of this
+#                                 module it imports, has a changed file
+#   hack/fuzz.sh -matrix [BASE]   -list-json, or -changed BASE as a JSON array (the
+#                                 fuzz workflow's matrix)
 #
 # A target is a func Fuzz* in a *_test.go file under api/, cmd/ or internal/
 # (hack/ holds other modules). A crash leaves its input in the package's
 # testdata/fuzz/<Name>/; commit it as a regression once the bug is fixed.
-# FUZZLOGDIR, if set, also gets each target's output in <pkg>-<Name>.log.
+# FUZZLOGDIR, if set, also gets each target's output in <pkg>-<Name>.log. In
+# GitHub Actions a failing target's new inputs go to the job summary.
 # The exit status is non-zero if any target failed; the rest still run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,10 +31,50 @@ targets() {
     sed -E 's#^(.*)/[^/]*_test\.go:func (Fuzz[A-Za-z0-9_]*)$#\1:\2#' | sort -u
 }
 
+json() {
+  awk 'BEGIN { printf "[" } { printf "%s\"%s\"", (NR > 1 ? "," : ""), $0 } END { print "]" }'
+}
+
+# Files a package's targets read that are not Go packages they import.
+extra_inputs() {
+  case "$1" in
+  # The policy targets read the EgressPolicy CRD.
+  internal/policy) echo deploy/charts/boxe/crds ;;
+  esac
+}
+
+# A change to any of these can affect every target.
+everything='^(go\.mod|go\.sum|hack/fuzz\.sh|\.github/workflows/fuzz\.yaml)$'
+
+# changed BASE prints the targets a change since BASE can affect.
+changed() {
+  local files t pkg dir file
+  files=$(git diff --name-only "$1...HEAD")
+  if grep -Eq "$everything" <<<"$files"; then targets; return; fi
+  while IFS= read -r t; do
+    pkg=${t%%:*}
+    # The package, its tests, and every package of this module they import.
+    for dir in $(go list -deps -test -f '{{if not .Standard}}{{.Dir}}{{end}}' "./$pkg" |
+                 sed -n "s|^$PWD/||p" | sort -u) $(extra_inputs "$pkg"); do
+      while IFS= read -r file; do
+        # A package is the files directly in its directory, and its testdata.
+        if [[ "$(dirname "$file")" == "$dir" || "$file" == "$dir/"* && ( "$file" == "$dir/testdata/"* || "$dir" == deploy/* ) ]]; then
+          echo "$t"
+          continue 3
+        fi
+      done <<<"$files"
+    done
+  done < <(targets)
+}
+
 case "${1:-}" in
 -list) targets; exit 0 ;;
--list-json)
-  targets | awk 'BEGIN { printf "[" } { printf "%s\"%s\"", (NR > 1 ? "," : ""), $0 } END { print "]" }'
+-list-json) targets | json; exit 0 ;;
+-changed)
+  [ $# -eq 2 ] || { echo "usage: $0 -changed BASE" >&2; exit 2; }
+  changed "$2"; exit 0 ;;
+-matrix)
+  if [ -n "${2:-}" ]; then changed "$2" | json; else targets | json; fi
   exit 0 ;;
 esac
 
@@ -73,6 +119,24 @@ trap stop INT TERM HUP
 watchdog=$!
 trap 'kill $watchdog 2>/dev/null || true' EXIT
 
+# summarize PKG NAME writes the inputs a failed target left in testdata/fuzz,
+# which git does not know yet, to the GitHub Actions job summary.
+summarize() {
+  [ -n "${GITHUB_STEP_SUMMARY:-}" ] || return 0
+  local file
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    # shellcheck disable=SC2016 # the backticks are Markdown
+    {
+      printf '### %s failed on a new input\n\n' "$2"
+      printf 'Save this as `%s`, then reproduce with `go test -run '"'"'^%s$/%s$'"'"' ./%s`:\n\n' \
+        "$file" "$2" "$(basename "$file")" "$1"
+      printf '```\n%s\n```\n\n' "$(cat "$file")"
+      printf 'Commit it with the fix: `go test` then replays it as a regression test.\n\n'
+    } >>"$GITHUB_STEP_SUMMARY"
+  done < <(git ls-files --others --exclude-standard -- "$1/testdata/fuzz/$2/")
+}
+
 failed=()
 for t in "${selected[@]}"; do
   if ! kill -0 "$parent" 2>/dev/null || [ "$(ps -o ppid= -p $$ | tr -d ' ')" != "$parent" ]; then
@@ -96,6 +160,7 @@ for t in "${selected[@]}"; do
   echo "=== exit $rc end $(date -u +%FT%TZ)" | tee -a "$log"
   if [ "$rc" -ne 0 ]; then
     failed+=("$t")
+    summarize "$pkg" "$name"
   fi
 done
 if [ ${#failed[@]} -gt 0 ]; then

@@ -20,6 +20,6 @@ kubectl --context "$CTX" delete clusterrolebinding boxe-e2e-pin-provider --ignor
 kubectl --context "$CTX" -n boxe-system delete serviceaccount boxe-e2e-pin-provider --ignore-not-found >/dev/null
 left="$(kubectl --context "$CTX" get namespaces -o name | sed -n 's|^namespace/\(boxe-e2e-.*\)$|\1|p')"
 [ -n "$left" ] || exit 0
-echo "deleting e2e namespaces a previous run left: $(echo $left)"
+echo "deleting e2e namespaces a previous run left: ${left//$'\n'/ }"
 # shellcheck disable=SC2086
 kubectl --context "$CTX" delete namespace $left --wait=true --timeout=300s

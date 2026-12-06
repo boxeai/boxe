@@ -3,7 +3,6 @@ package egress
 import (
 	_ "embed"
 	"fmt"
-	"slices"
 	"sync"
 
 	xdscore "github.com/cncf/xds/go/xds/core/v3"
@@ -237,14 +236,4 @@ func field(in *xdscore.TypedExtensionConfig, regex string, then *matcherv3.Match
 		},
 		OnMatch: then,
 	}
-}
-
-// sortedKeys is for deterministic output in tests and logs.
-func sortedKeys(tables []Table) []string {
-	keys := make([]string, 0, len(tables))
-	for _, t := range tables {
-		keys = append(keys, t.Key)
-	}
-	slices.Sort(keys)
-	return keys
 }

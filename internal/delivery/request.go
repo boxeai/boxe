@@ -41,11 +41,8 @@ var uidRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}
 // it could read even when it fails, for the event's target object.
 func parseRequest(r *http.Request) (Target, bool) {
 	var t Target
-	ok := true
-	if r.Method != http.MethodConnect || r.ProtoMajor != 2 || r.Header.Get(":protocol") != "" ||
-		r.URL == nil || r.URL.Path != "" || r.URL.Scheme != "" {
-		ok = false
-	}
+	ok := r.Method == http.MethodConnect && r.ProtoMajor == 2 && r.Header.Get(":protocol") == "" &&
+		r.URL != nil && r.URL.Path == "" && r.URL.Scheme == ""
 	host, portStr, found := strings.Cut(r.Host, ":")
 	if !found || !uidRE.MatchString(host) {
 		ok = false

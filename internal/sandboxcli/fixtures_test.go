@@ -318,19 +318,6 @@ func (w *world) setEgress(p *v1alpha1.EgressPolicy) {
 	}
 }
 
-func (w *world) deleteAll(gvrName string) {
-	w.t.Helper()
-	for gvr := range ListKinds {
-		if gvr.Resource != gvrName {
-			continue
-		}
-		l, _ := w.dyn.Resource(gvr).Namespace(testNS).List(context.Background(), metav1.ListOptions{})
-		for _, i := range l.Items {
-			_ = w.dyn.Resource(gvr).Namespace(testNS).Delete(context.Background(), i.GetName(), metav1.DeleteOptions{})
-		}
-	}
-}
-
 var _ clienttesting.Action
 
 // boxeObj is a boxe Sandbox named testClaim with status st.

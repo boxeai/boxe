@@ -1,0 +1,47 @@
+version: 2
+updates:
+# Every update waits a week after its release before it is proposed, so a
+# compromised release has time to be noticed and pulled.
+- package-ecosystem: gomod
+  directory: /
+  schedule:
+    interval: weekly
+  cooldown:
+    default-days: 7
+  # Kubernetes and controller-runtime move together, so their minor and major
+  # releases are bumped by hand. Dependabot proposes their patch releases.
+  ignore:
+  - dependency-name: "k8s.io/*"
+    update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  - dependency-name: "sigs.k8s.io/controller-runtime"
+    update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  groups:
+    kubernetes:
+      patterns:
+      - "k8s.io/*"
+      - "sigs.k8s.io/*"
+- package-ecosystem: github-actions
+  directory: /
+  schedule:
+    interval: weekly
+  cooldown:
+    default-days: 7
+  groups:
+    actions:
+      patterns: ["*"]
+# The component images' distroless base, and the Guest base image's docker:dind.
+- package-ecosystem: docker
+  directories: [/, /images/sandbox-base]
+  schedule:
+    interval: weekly
+  cooldown:
+    default-days: 7
+- package-ecosystem: npm
+  directories: [/site, /web/console]
+  schedule:
+    interval: weekly
+  cooldown:
+    default-days: 7
+  groups:
+    npm:
+      patterns: ["*"]

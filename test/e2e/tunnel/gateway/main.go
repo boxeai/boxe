@@ -55,8 +55,8 @@ func main() {
 		os.Exit(1)
 	}
 	log.Info("test gateway serving", "listen", *listen, "id", id.String())
-	if err := gw.Serve(ln); err != nil {
-		log.Error("serve", "err", err)
-		os.Exit(1)
-	}
+	// Serve returns only when accepting fails.
+	err = gw.Serve(ln)
+	log.Error("serve", "err", err)
+	os.Exit(1)
 }

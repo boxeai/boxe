@@ -337,10 +337,10 @@ func ValidateClass(c *v1alpha1.SandboxClass, s Settings) error {
 			// DECISION: no wildcard toleration and none of the
 			// not-enforcing taint: either would let Sandboxes onto a node
 			// whose boxe-node has no standing drop yet.
-			switch {
-			case t.Key == "":
+			switch t.Key {
+			case "":
 				add("placement.tolerations[%d] names no key (a wildcard)", i)
-			case t.Key == TaintNotEnforcing:
+			case TaintNotEnforcing:
 				add("placement.tolerations[%d] tolerates %s", i, TaintNotEnforcing)
 			}
 			switch t.Operator {

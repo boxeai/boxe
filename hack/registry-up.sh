@@ -96,7 +96,7 @@ EOF
   # sets it at creation (containerdConfigPatches, as kind documents); a node
   # of an older cluster gets the same lines here and a containerd restart,
   # which leaves running containers alone.
-  if ! docker exec "$node" sh -c 'containerd config dump 2>/dev/null' | grep -Eq "^ *config_path = ['\"]$CERTS_D['\"]"; then
+  if ! docker exec "$node" sh -c 'containerd config dump 2>/dev/null' | grep -Eq "^ *config_path = ['\"]${CERTS_D}['\"]"; then
     docker exec -i "$node" sh -ec 'cat >> /etc/containerd/config.toml && systemctl restart containerd' <<EOF
 
 # Added by boxe's hack/registry-up.sh.

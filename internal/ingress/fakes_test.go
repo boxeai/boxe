@@ -3,7 +3,6 @@ package ingress
 import (
 	"bytes"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"net/netip"
@@ -181,10 +180,4 @@ func mintToken(t *testing.T, p *sandboxtoken.Pool, sub, aud string, sc sandboxto
 		t.Fatal(err)
 	}
 	return tok
-}
-
-func certPool(c *x509.Certificate) *x509.CertPool {
-	p := x509.NewCertPool()
-	p.AddCert(c)
-	return p
 }

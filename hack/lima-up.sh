@@ -43,6 +43,7 @@ esac
 # arm64 hosts with guest kernels >= 6.19 need L1 KVM to trap Group 1 EOI writes,
 # or virtio interrupts in L2 microVMs stall (see Substrate docs/dev/microvm-local.md).
 needs_trap() {
+  # shellcheck disable=SC2016 # expanded inside the VM
   limactl shell "$NAME" bash -c '
     [ "$(uname -m)" = aarch64 ] || exit 1
     v=$(uname -r | cut -d. -f1-2); maj=${v%%.*}; min=${v#*.}

@@ -43,11 +43,10 @@ type KeySet struct {
 	// loaded and the error.
 	OnFetch func(keys int, err error)
 
-	mu      sync.Mutex
-	keys    map[string]*rsa.PublicKey
-	last    time.Time
-	kick    chan struct{}
-	started bool
+	mu   sync.Mutex
+	keys map[string]*rsa.PublicKey
+	last time.Time
+	kick chan struct{}
 }
 
 // Keys returns the current keys, or nil if none were ever loaded.

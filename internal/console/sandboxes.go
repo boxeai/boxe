@@ -448,8 +448,8 @@ func (a *API) overview(w http.ResponseWriter, r *http.Request) {
 		if i < 0 || i > 59 {
 			continue
 		}
-		switch {
-		case e.Decision == "deny":
+		switch e.Decision {
+		case "deny":
 			series[i].Blocked++
 		default:
 			series[i].Allowed++

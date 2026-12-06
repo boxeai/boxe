@@ -238,7 +238,7 @@ func TestCredentials(t *testing.T) {
 			t.Errorf("Sign(%v) = %v, want ErrCredentials", c, err)
 		}
 	}
-	for _, s := range []string{fmt.Sprint(testCreds), fmt.Sprintf("%+v", testCreds), fmt.Sprintf("%#v", testCreds), fmt.Sprintf("%s", testCreds)} {
+	for _, s := range []string{fmt.Sprint(testCreds), fmt.Sprintf("%+v", testCreds), fmt.Sprintf("%#v", testCreds), fmt.Sprintf("%s", testCreds)} { //nolint:staticcheck // S1025: every fmt verb is checked for a leak, %s included
 		if strings.Contains(s, testCreds.SecretAccessKey) || strings.Contains(s, testCreds.SessionToken) {
 			t.Errorf("formatted credentials leak a secret: %s", s)
 		}

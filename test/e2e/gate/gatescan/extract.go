@@ -88,10 +88,13 @@ func Extract(pid int, uriPrefix string) (*Held, error) {
 				if strings.HasPrefix(u.String(), uriPrefix) {
 					seen[string(c.Raw)] = true
 					held.Certs = append(held.Certs, HeldCert{DER: bytes.Clone(c.Raw), URI: u.String()})
+					// A P-256 key's uncompressed encoding is 0x04 || X || Y.
 					if pk, ok := c.PublicKey.(*ecdsa.PublicKey); ok {
-						var x [32]byte
-						pk.X.FillBytes(x[:])
-						want[x], _ = SPKIHash(pk)
+						if raw, err := pk.Bytes(); err == nil && len(raw) == 65 {
+							var x [32]byte
+							copy(x[:], raw[1:33])
+							want[x], _ = SPKIHash(pk)
+						}
 					}
 					break
 				}

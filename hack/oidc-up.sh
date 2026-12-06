@@ -78,8 +78,9 @@ metadata: {name: $NS}
 EOF
 if ! $K -n "$NS" get secret oidc-idp >/dev/null 2>&1; then
   (cd "$ROOT" && go run ./test/e2e/people/oidc gen -dir "$TMP/m" -ip "$IP")
-  $K -n "$NS" create secret generic oidc-idp \
-    $(for f in ca.crt tls.crt tls.key signing.pem client-secret config.json; do printf -- '--from-file=%s=%s ' "$f" "$TMP/m/$f"; done) >/dev/null
+  files=()
+  for f in ca.crt tls.crt tls.key signing.pem client-secret config.json; do files+=("--from-file=$f=$TMP/m/$f"); done
+  $K -n "$NS" create secret generic oidc-idp "${files[@]}" >/dev/null
   echo "secret $NS/oidc-idp created"
 fi
 $K apply -f "$ROOT/deploy/kind/oidc-idp.yaml"

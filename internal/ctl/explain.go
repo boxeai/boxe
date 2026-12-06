@@ -260,7 +260,7 @@ func printExplanation(out io.Writer, ex explanation) {
 	row("path error", ex.PathError)
 	cred := "none"
 	if ex.CredentialEffect != "" {
-		cred = ex.decision.Credential + " (" + ex.CredentialEffect + ")"
+		cred = ex.Credential + " (" + ex.CredentialEffect + ")"
 	}
 	row("credential", cred)
 	sel := make([]string, len(ex.Selected))

@@ -154,7 +154,6 @@ func TestSecurityLevels(t *testing.T) {
 		t.Errorf("empty level: %+v", got)
 	}
 
-	c = agentClass()
 	// The class's own UID and GID, still without capabilities; one
 	// set alone leaves the other at 1000.
 	c = agentClass()

@@ -22,7 +22,7 @@ $(error VM=boxe but KUBECONFIG=$(KUBECONFIG) is another VM's; unset one of them)
 endif
 CTX := kind-boxe
 
-.PHONY: release release-dry-run build test render policy-test lint chart-lint chart-test fuzz generate proto console-ui images sandbox-base-image registry-gc deploy e2e gate gate-full gate-deploy cluster-up cluster-down vm-up vm-down
+.PHONY: release release-dry-run build test render policy-test lint chart-lint chart-test lint-workflows vulncheck verify fuzz generate proto console-ui images sandbox-base-image registry-gc deploy e2e gate gate-full gate-deploy cluster-up cluster-down vm-up vm-down
 
 build:
 	@mkdir -p $(OUT)
@@ -52,9 +52,44 @@ FUZZTIME ?= 60s
 fuzz:
 	FUZZTIME=$(FUZZTIME) hack/fuzz.sh $(FUZZ)
 
-lint: chart-lint
+# Linters run at pinned versions: golangci-lint (.golangci.yaml) for linux,
+# where every component runs, and the shell scripts through shellcheck in
+# Docker. lint-workflows checks .github/: actionlint (whose image bundles
+# shellcheck for run: blocks) and zizmor's pedantic audit, both in Docker.
+# CI runs all three.
+TOOLS := $(CURDIR)/bin/tools
+GOLANGCI_LINT_VERSION := v2.15.0
+GOLANGCI_LINT := $(TOOLS)/golangci-lint-$(GOLANGCI_LINT_VERSION)
+SHELLCHECK := docker run --rm -v "$(CURDIR):/mnt:ro" -w /mnt koalaman/shellcheck:v0.11.0
+ACTIONLINT := docker run --rm -v "$(CURDIR):/repo:ro" -w /repo rhysd/actionlint:1.7.12
+ZIZMOR := docker run --rm -v "$(CURDIR):/src:ro" -w /src ghcr.io/zizmorcore/zizmor:1.18.0
+GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.8.0
+
+$(GOLANGCI_LINT):
+	GOBIN=$(TOOLS) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+	mv $(TOOLS)/golangci-lint $@
+
+lint: chart-lint $(GOLANGCI_LINT)
 	@test -z "$$(gofmt -l $$(git ls-files '*.go'))" || { gofmt -l $$(git ls-files '*.go'); echo "gofmt needed"; exit 1; }
 	go vet ./...
+	GOOS=linux $(GOLANGCI_LINT) run ./...
+	$(SHELLCHECK) $$(git ls-files '*.sh')
+
+lint-workflows:
+	$(ACTIONLINT)
+	$(ZIZMOR) --persona pedantic --offline .github
+
+# Known vulnerabilities in the code paths boxe calls, in its modules and in
+# the Go toolchain go.mod pins.
+vulncheck:
+	$(GOVULNCHECK) ./...
+
+# Fails when generated code, the CRDs or the gRPC code are stale, or go.mod
+# is untidy: regenerates them all and compares with the commit.
+verify: generate proto
+	go mod tidy
+	@git diff --exit-code -- api deploy/charts/boxe go.mod go.sum || \
+	  { echo "generated files or go.mod are stale: run make generate proto && go mod tidy, and commit the result"; exit 1; }
 
 # The Helm chart (deploy/charts/boxe), strictly, as installed: in
 # boxe-system, with its defaults and with the kind values.

@@ -14,6 +14,7 @@ Read these first:
 - [Architecture](architecture.md): how boxe works inside, and the rules each component keeps.
 - [Design decisions](design-decisions.md): the choices that look odd without their reason.
 - [Roadmap](roadmap.md): what is not built yet, and the open questions.
+- [CI](ci.md): what GitHub Actions runs, and when.
 - [Contracts](contracts/README.md): the wire formats between components, field by field.
 
 ## Working rules
@@ -134,7 +135,10 @@ A held lock fails at once with status 75, unless `BOXE_LOCK_WAIT` gives seconds 
 | `make render` | Renders the chart as `make deploy` installs it (`deploy/kind/boxe-values.yaml`) into `bin/chart/boxe/templates/`, one file per template. The Go tests that hold the install to the code read these files, so run it after changing the chart, before `go test`. |
 | `make chart-test` | The chart's `helm-unittest` suites (`deploy/charts/boxe/tests/`): values schema, namespace, settings and their guard, images, placement, init Jobs, OIDC, the values files, the gateways' Envoy files and the trust domain in them, the rendered-backend and Sandbox owner admission policies. Needs the plugin at the version the Makefile pins. |
 | `make policy-test` | The same example check through the `boxectl` binary: `boxectl test` and `boxectl lint --fail-on warning`. |
-| `make lint` | `helm lint --strict` of the chart (`make chart-lint`), `gofmt` check and `go vet`. |
+| `make lint` | `helm lint --strict` of the chart (`make chart-lint`), `gofmt` check, `go vet`, golangci-lint for `GOOS=linux` (`.golangci.yaml`) and shellcheck (Docker). |
+| `make lint-workflows` | actionlint and zizmor's pedantic audit of `.github/` (Docker). |
+| `make verify` | Regenerates (`make generate proto`), runs `go mod tidy`, and fails if anything changed. |
+| `make vulncheck` | govulncheck: known vulnerabilities on the code paths boxe calls. |
 | `make generate` | Deepcopy code, the CRDs in `deploy/charts/boxe/crds/`, the non-pruning markers on the policy CRDs (`hack/crd-preserve`) and both schema sentinel manifests (`hack/schema-sentinel`). Commit the output. |
 | `make proto` | `buf lint` and regenerate the gRPC code (committed). |
 | `make console-ui` | Builds `web/console` with Vite into `internal/console/ui/dist` (committed and embedded, so `go build` needs no Node). A test fails when the recorded source hash is stale. |
@@ -151,7 +155,7 @@ A held lock fails at once with status 75, unless `BOXE_LOCK_WAIT` gives seconds 
 | `make cluster-up` / `cluster-down` | Create or delete the VM's kind cluster (and start the VM). |
 | `make vm-up` / `vm-down` | Start or stop the Lima VM only. |
 
-CI (`.github/workflows/ci.yaml`) runs `make lint test policy-test build` on every pull request, with Helm 4 and the `helm-unittest` plugin installed. A nightly workflow fuzzes every target for 10 minutes each. A `v*` tag runs the release workflow ([Releases](#releases)).
+CI runs these targets in GitHub Actions; [CI](ci.md) says which run when. A `v*` tag runs the release workflow ([Releases](#releases)).
 
 `boxe-install` is immutable. When a tree's settings differ from the cluster's, `make deploy` and `make gate` replace it and restart the kind nodes' kubelets, because a kubelet keeps its cached copy of an immutable ConfigMap while a pod on its node uses it.
 
@@ -176,7 +180,7 @@ git tag -a v1.2.3 -m v1.2.3
 git push origin v1.2.3
 ```
 
-The tag runs `.github/workflows/release.yaml`. Job `check` runs `make lint test policy-test` with read-only access. Once it passes, job `release` runs `hack/release.sh` on the tag name, logged in to `ghcr.io` with the workflow's `GITHUB_TOKEN` (`packages: write`), then `cosign sign` keyless on every digest in `digests.txt`, images and chart, with the workflow's OIDC identity. The packaged chart and the digests are kept as the run's artifact. Every action the workflow uses is pinned by commit SHA, and the checkout keeps no credentials. GitHub creates each package private; make them public in the packages' settings once, after the first release.
+The tag runs `.github/workflows/release.yaml`. Job `check` runs the whole `ci` workflow on the tag with read-only access, the release build without its push included. Once it passes, job `release` runs `hack/release.sh` on the tag name, logged in to `ghcr.io` with the workflow's `GITHUB_TOKEN` (`packages: write`), then `cosign sign` keyless on every digest in `digests.txt`, images and chart, with the workflow's OIDC identity. The packaged chart and the digests are kept as the run's artifact. Every action the workflow uses is pinned by commit SHA, and the checkout keeps no credentials. GitHub creates each package private; make them public in the packages' settings once, after the first release.
 
 ## Testing
 

@@ -1,19 +1,126 @@
+# Pull requests and main run the checks, the tests and the release build
+# without its push; main and a release also run every fuzz target for a short
+# while. The release workflow calls this one first, so a tag is published
+# only from a commit that passes it. docs/dev/ci.md lists the other workflows.
 name: ci
+
 on:
-  push: {branches: [main]}
   pull_request:
-permissions: {contents: read}
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow_ref }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v5
-    - uses: actions/setup-go@v6
-      with: {go-version-file: go.mod}
-    # make lint runs helm lint; make test renders the chart and runs its
-    # helm-unittest suites.
-    - uses: azure/setup-helm@v4
-      with: {version: v4.3.1}
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+    - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      with:
+        version: v4.3.1
+    # Regenerates the deepcopy code, the CRDs and the gRPC code and fails if
+    # any is stale or go.mod is untidy.
+    - run: make verify
+    # gofmt, go vet, golangci-lint, shellcheck and helm lint.
+    - run: make lint
+    - run: make vulncheck
+    # A module of its own, outside ./...
+    - run: go vet ./...
+      working-directory: hack/envoy-spike
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+    - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      with:
+        version: v4.3.1
     - run: helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.3.0 --verify=false
-    - run: make lint test policy-test build
-    - run: cd hack/envoy-spike && go vet ./...
+    # make test renders the chart, runs its helm-unittest suites and go test;
+    # policy-test runs every example policy's tests through boxectl.
+    - run: make test policy-test build
+
+  workflows:
+    name: Workflow audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    # actionlint, and zizmor's pedantic audit: template injection, excessive
+    # permissions, unpinned actions, credential persistence, cache poisoning.
+    - run: make lint-workflows
+
+  # The build the release runs, without the push: every component image and
+  # the Guest base image for both platforms, and the chart packaged and
+  # checked against the images.
+  release-build:
+    name: Release build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The build record is a run artifact nothing here uses.
+      DOCKER_BUILD_RECORD_UPLOAD: false
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+    - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      with:
+        version: v4.3.1
+    # The Guest base image runs RUN steps for the foreign platform.
+    - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+    - run: make release-dry-run VERSION=0.0.0-ci
+
+  # A short run of every fuzz target, for main and for a release. Pull
+  # requests are fuzzed by the fuzz workflow, with the saved corpus.
+  fuzz:
+    name: Fuzz
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+    - run: make fuzz FUZZTIME=20s
+      env:
+        FUZZPARALLEL: 4
+    - if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: fuzz-reproducers
+        path: |
+          api/**/testdata/fuzz/
+          cmd/**/testdata/fuzz/
+          internal/**/testdata/fuzz/
+        if-no-files-found: ignore
