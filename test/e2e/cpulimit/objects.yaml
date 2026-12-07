@@ -1,0 +1,27 @@
+# Objects for the Sandbox CPU limit e2e test (test/e2e/cpulimit_test.go),
+# namespace boxe-e2e-cpulimit. Two cluster-scoped classes, cl-agent and cl-priv
+# (deleted by the test; the namespace does not take them): 250m of CPU, so their Guests boot
+# with 2 vCPUs (Kata's default 1 plus the limit rounded up) and may use a
+# quarter of one.
+apiVersion: v1
+kind: Namespace
+metadata: {name: boxe-e2e-cpulimit}
+---
+apiVersion: boxe.boxeai.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: cl-agent}
+spec:
+  runtimeClassName: kata-qemu
+  image: {default: "python:3.13-alpine"}
+  resources: {default: {cpu: 250m, memory: 256Mi}}
+---
+# The same size at the Privileged level: root, privileged and seccomp
+# Unconfined inside its VM, so it can remount its cgroup filesystem.
+apiVersion: boxe.boxeai.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: cl-priv}
+spec:
+  runtimeClassName: kata-qemu
+  image: {default: "python:3.13-alpine"}
+  resources: {default: {cpu: 250m, memory: 256Mi}}
+  security: {level: Privileged}

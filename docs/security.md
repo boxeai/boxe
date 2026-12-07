@@ -62,6 +62,7 @@ The fail-closed behaviour of each component when it is down, restarted or cut of
 
 These are not mitigated. Plan around them.
 
+- **A Sandbox's CPU limit is enforced inside its Guest only.** Kata's agent caps the Sandbox's processes at the limit with a cgroup in the Guest (`TestSandboxCPULimit`); the node puts no CPU limit on the VM. No security level lifts it: even a `Privileged` Sandbox is refused when it writes its own `cpu.max`, because its cgroup namespace's root is a delegation boundary (`TestSandboxCPULimit/privileged`). Code that took over the Guest's kernel would be held only by the Guest's vCPUs, one more than its CPU rounded up. This is a noisy-neighbour and capacity risk; no network or credential boundary depends on it.
 - **Allowed destinations are exfiltration channels.** A Guest allowed to `POST` to an API can send any data there. Routes narrow this; they do not remove it.
 - **Wildcard host rules allow DNS tunnelling** to that domain's name servers: the relay forwards any one label under `*.example.com`.
 - **A namespace-policy grant without a `secretSelector` covers every Secret of the granted namespace.** Any policy of the grantee may name any of them, including Secrets created there for another purpose. Narrow it with a `secretSelector`, or keep credentials for Sandboxes in namespaces of their own, and grant only those.

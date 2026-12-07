@@ -92,7 +92,7 @@ Paths below use `[]` for "every item of a list". The class's name becomes the va
 | `spec.image.allowed` | list of string | absent: only the default | The other images a Sandbox may name. | At most 32 items, unique. Each is `*`, a repository with no tag or digest, or a prefix ending in `/`. `*` must be the only entry. |
 | `spec.resources` | object | yes | The default size and the most a Sandbox may ask for. | |
 | `spec.resources.default` | object | yes | Every Sandbox's size unless it asks for another. Requests equal limits; Kata sizes the VM from them. | |
-| `spec.resources.default.cpu` | quantity string | yes | Default CPU. | 1 to 32 characters, a quantity above zero. |
+| `spec.resources.default.cpu` | quantity string | yes | Default CPU; how a Guest gets it is under the Sandbox's [`spec.resources.cpu`](sandbox.md). | 1 to 32 characters, a quantity above zero. |
 | `spec.resources.default.memory` | quantity string | yes | Default memory. Every Sandbox has a memory limit. | 1 to 32 characters, a quantity above zero. |
 | `spec.resources.max` | object | absent: the default | The most a Sandbox may ask for. A value left out is the default, so a Sandbox may then only ask for the default or less. | |
 | `spec.resources.max.cpu` | quantity string | the default CPU | Largest CPU. | A quantity above zero, at least `resources.default.cpu`. |
