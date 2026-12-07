@@ -26,9 +26,9 @@
 #   nftables, read links, qdiscs and routes over netlink, set a bypassed pod
 #   interface down and back up, and set SO_MARK on ingress delivery sockets;
 #   SYS_ADMIN for setns(2) into each pod's network namespace to read its
-#   eth0's peer index, and for bpf(2) to list the TCX programs on pod
-#   interfaces. Root because capabilities added to a non-root container are
-#   not effective.
+#   eth0's peer index, and for bpf(2) to load boxe's TCX head program,
+#   attach it to pod interfaces and list the TCX programs on them. Root
+#   because capabilities added to a non-root container are not effective.
 # - /run/containerd (the directory, not the socket file): the CRI socket, for
 #   each pod's network namespace path. A bind mount of the socket file keeps
 #   the inode it was made with; when containerd restarts after boxe-node

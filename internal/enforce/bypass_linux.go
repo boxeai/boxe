@@ -12,25 +12,42 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"unsafe"
 
 	mnl "github.com/mdlayher/netlink"
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
+
+	"github.com/boxeai/boxe/internal/tcx"
 )
 
 // ScanBypasses checks every veth in the calling process's network namespace
 // whose name skip does not claim (the node's uplinks and exempt pods) for
-// the hooks that act before the inet prerouting hook: an XDP program, a tc
-// ingress or clsact qdisc, a TCX program, a master device (bridge, bond,
-// VRF), an upper device (macvlan, ipvlan, VLAN, which take the packet under
-// their own name), and a netdev-family or inet ingress chain or flowtable
-// bound to it. An interface that cannot be checked is reported too: the
-// scan fails closed.
+// the hooks that act before the inet prerouting hook: an XDP program, a
+// TCX program ahead of boxe's head program, a tc ingress or clsact qdisc
+// unless the head program runs first on both TCX hooks, a master device
+// (bridge, bond, VRF), an upper device (macvlan, ipvlan, VLAN, which take
+// the packet under their own name), and a netdev-family or inet ingress
+// chain or flowtable bound to it. An interface that cannot be checked is
+// reported too: the scan fails closed. It changes nothing.
 func ScanBypasses(skip func(name string) bool) ([]Bypass, error) {
+	found, _, err := scanBypasses(skip, false)
+	return found, err
+}
+
+// AttachAndScan attaches boxe's head program first on both TCX hooks of
+// each veth skip does not claim that lacks it, then scans as ScanBypasses.
+// Programs already on a hook stay, behind it. It also returns the attaches
+// that failed (a kernel without TCX is not one): those veths have no head
+// program, and the scan judges them without it.
+func AttachAndScan(skip func(name string) bool) ([]Bypass, []error, error) {
+	return scanBypasses(skip, true)
+}
+
+func scanBypasses(skip func(name string) bool, attach bool) ([]Bypass, []error, error) {
+	var attachErrs []error
 	links, err := netlink.LinkList()
 	if err != nil {
-		return nil, fmt.Errorf("listing links: %w", err)
+		return nil, nil, fmt.Errorf("listing links: %w", err)
 	}
 	byIndex := map[int]netlink.Link{}
 	for _, l := range links {
@@ -68,25 +85,26 @@ func ScanBypasses(skip func(name string) bool) ([]Bypass, error) {
 		if a.Xdp != nil && a.Xdp.Attached {
 			add(name, "XDP program %d attached", a.Xdp.ProgId)
 		}
+		heads := true
+		for _, dir := range []tcx.Direction{tcx.Ingress, tcx.Egress} {
+			h := checkHook(a.Index, dir, attach)
+			heads = heads && h.headFirst
+			if h.bypass != "" {
+				add(name, "%s", h.bypass)
+			}
+			if h.attachErr != nil {
+				attachErrs = append(attachErrs, fmt.Errorf("%s %s: %w", name, dir, h.attachErr))
+			}
+		}
 		qs, err := netlink.QdiscList(l)
 		if err != nil && !gone(err) {
 			add(name, "tc qdiscs unreadable: %v", err)
 		}
 		for _, q := range qs {
-			if t := q.Type(); t == "ingress" || t == "clsact" {
+			// boxe's head program, first on both TCX hooks, keeps every
+			// packet from the legacy tc hook.
+			if t := q.Type(); (t == "ingress" || t == "clsact") && !heads {
 				add(name, "tc %s qdisc", t)
-			}
-		}
-		for _, at := range []struct {
-			kind uint32
-			dir  string
-		}{{unix.BPF_TCX_INGRESS, "ingress"}, {unix.BPF_TCX_EGRESS, "egress"}} {
-			n, err := tcxCount(a.Index, at.kind)
-			switch {
-			case err != nil && !gone(err):
-				add(name, "TCX %s programs unreadable: %v", at.dir, err)
-			case n > 0:
-				add(name, "%d TCX %s programs", n, at.dir)
 			}
 		}
 	}
@@ -109,7 +127,7 @@ func ScanBypasses(skip func(name string) bool) ([]Bypass, error) {
 		}
 	}
 	slices.SortFunc(out, func(a, b Bypass) int { return strings.Compare(a.String(), b.String()) })
-	return slices.Compact(out), nil
+	return slices.Compact(out), attachErrs, nil
 }
 
 // gone: the link went away during the scan.
@@ -124,35 +142,6 @@ func deviceMatches(spec, dev string) bool {
 		return strings.HasPrefix(dev, p)
 	}
 	return spec == dev
-}
-
-// tcxCount returns how many TCX programs are attached to the interface in
-// one direction. A kernel without TCX (before 6.6) refuses the attach type,
-// and then none can be attached.
-func tcxCount(ifindex int, attachType uint32) (uint32, error) {
-	// union bpf_attr, the BPF_PROG_QUERY member (include/uapi/linux/bpf.h).
-	var attr struct {
-		targetIfindex   uint32
-		attachType      uint32
-		queryFlags      uint32
-		attachFlags     uint32
-		progIDs         uint64
-		progCount       uint32
-		_               uint32
-		progAttachFlags uint64
-		linkIDs         uint64
-		linkAttachFlags uint64
-		revision        uint64
-	}
-	attr.targetIfindex, attr.attachType = uint32(ifindex), attachType
-	_, _, errno := unix.Syscall(unix.SYS_BPF, unix.BPF_PROG_QUERY, uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr))
-	switch {
-	case errno == unix.EINVAL:
-		return 0, nil
-	case errno != 0:
-		return 0, errno
-	}
-	return attr.progCount, nil
 }
 
 // deviceHook is an nftables object bound to network devices.
@@ -492,18 +481,23 @@ func decodeRoute(s string, ifindex int) (*netlink.Route, error) {
 	return r, nil
 }
 
-// LinkGuard is the node's Guard: ScanBypasses, Quarantine, Release and
+// LinkGuard is the node's Guard: AttachAndScan, Quarantine, Release and
 // Quarantined on the calling process's network namespace. It keeps the
 // routes of each interface it quarantines, so that Release puts back
 // exactly those; the alias is read only for an interface quarantined by an
 // earlier boxe-node.
 type LinkGuard struct {
+	// AttachFailed, if set, is told of each failed attach of the head
+	// program.
+	AttachFailed func(error)
+
 	mu    sync.Mutex
 	saved map[string]*quarantined
 }
 
-// Scan lists the pod veths skip does not claim and their bypasses.
-func (*LinkGuard) Scan(skip func(string) bool) ([]string, []Bypass, error) {
+// Scan attaches the head program where it is missing, and lists the pod
+// veths skip does not claim and their bypasses.
+func (g *LinkGuard) Scan(skip func(string) bool) ([]string, []Bypass, error) {
 	links, err := netlink.LinkList()
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing links: %w", err)
@@ -515,7 +509,12 @@ func (*LinkGuard) Scan(skip func(string) bool) ([]string, []Bypass, error) {
 		}
 	}
 	slices.Sort(pods)
-	found, err := ScanBypasses(skip)
+	found, attachErrs, err := AttachAndScan(skip)
+	if g.AttachFailed != nil {
+		for _, e := range attachErrs {
+			g.AttachFailed(e)
+		}
+	}
 	return pods, found, err
 }
 

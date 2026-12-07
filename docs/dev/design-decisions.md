@@ -55,7 +55,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 - Nobody but `boxe-node` can change the table while it runs. To remove it by hand, stop `boxe-node` first; the threat matrix's `nft` red run does the same.
 - On a restart or upgrade the table is unowned until the new `boxe-node` rebuilds it, which it does from scratch, so a change made meanwhile does not survive.
 - A table held by another owner cannot be rebuilt, so every pod veth on the node is quarantined.
-- CNIs that put tc, TCX or XDP programs on pod veths (the AWS VPC CNI's network policy agent, Cilium) cannot run on sandbox nodes. boxe cannot tell a program that passes packets on from one that redirects them.
+- CNIs that put XDP programs on pod veths, or TCX programs ahead of boxe's head program, cannot run on sandbox nodes: boxe cannot tell a program that passes packets on from one that redirects them. tc programs behind the head program are allowed (see the next decision).
 - Bridge-based CNIs (Flannel's `cni0`, the `bridge` plugin) and Docker's `docker0` enslave pod veths to a bridge, so they cannot run on sandbox nodes either.
 - A quarantine mark is an ifalias, which any process with `CAP_NET_ADMIN` can write. It only marks the veth; the routes a release restores come from `boxe-node`'s memory, and after a restart only the host routes to the pod's own address are taken from the mark.
 - google/nftables gained the table flags after its last release, so `go.mod` pins a commit on its main branch.
@@ -65,6 +65,24 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 - Removing the hook found: it breaks the tool that put it there, and may be wrong.
 - An allowlist of programs: names can be spoofed, and the program's behaviour is what matters.
 - A flag that turns the check off for red runs: a switch to disable confinement in every install.
+
+## boxe-node heads each pod veth's TCX chain
+
+**Decision.** On kernels with TCX (6.6 and later), `boxe-node` attaches its own program first on the TCX ingress and egress hooks of every pod veth it covers. The program returns only `TCX_PASS`. The bypass scan then accepts a tc qdisc, and TCX programs behind the head program, since no packet reaches them; it still quarantines a veth with any program ahead of the head program, and every hook that acts before TCX (XDP, a master or upper device, an nftables device hook). On older kernels a tc qdisc stays a bypass.
+
+**Why.** The AWS VPC CNI's network policy agent attaches its tc programs to every pod veth on every CNI ADD, whether or not a NetworkPolicy selects the pod, and it runs in every `aws-node` pod, so it cannot be turned off for a node pool. Without the head program every Sandbox on such a node was quarantined. The kernel runs the legacy tc hook only when the TCX chain returns `TCX_NEXT`, so a program that is first and returns `TCX_PASS` makes everything behind it unreachable, whatever it does.
+
+**Consequences.**
+- NetworkPolicy does not apply to Sandbox pods on a CNI that enforces it with tc or appended TCX programs. boxe's policies replace it there.
+- The head program is first only until another program attaches with `BPF_F_BEFORE`. `boxe-node` does not move itself back ahead: the veth is quarantined until that program is gone. A TCX attach sends no kernel event, so that is found by the 2-second check.
+- Between a veth's creation and the attach, the CNI's tc programs run. They see packets before the inet hooks for that time, as before.
+- The head program outlives `boxe-node` (it is attached without a BPF link), so a restart leaves no gap. It stays on the veths of pods that outlive an uninstall.
+- Whether it covers Cilium depends on whether Cilium uses legacy tc or appends to TCX; that is untested.
+
+**Alternatives rejected.**
+- Trusting known programs by name or pin path: tied to one CNI, broken when it renames its programs, and the agent's programs can redirect (its TCP-reset-on-deny path calls `bpf_redirect`), behind a runtime flag.
+- Analysing a program's bytecode to prove it only filters: the agent's programs carry that redirect even when the flag is off, so they would be refused.
+- Moving the head program back ahead of a program that took its place: a race with whoever attached it, and that program ran meanwhile.
 
 ## Gateways are Envoy with a Go ext_proc
 

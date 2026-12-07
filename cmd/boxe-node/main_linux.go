@@ -278,9 +278,11 @@ func run(o options, log *slog.Logger) error {
 			// privileged_without_host_devices.
 			PrivilegedSafe: (&runtimecheck.Checker{CRI: cri, Kube: cs, TTL: time.Minute}).Safe,
 		},
-		Table:     table,
-		Taint:     &nodeagent.NodeTaint{Client: cs, Node: o.nodeName},
-		Guard:     &enforce.LinkGuard{},
+		Table: table,
+		Taint: &nodeagent.NodeTaint{Client: cs, Node: o.nodeName},
+		Guard: &enforce.LinkGuard{AttachFailed: func(err error) {
+			log.Warn("attaching boxe's TCX head program to a pod interface failed; a tc qdisc on it is then a bypass", "err", err)
+		}},
 		Metrics:   nodeMetrics,
 		Resolver:  &podnet.Resolver{CRI: cri, Timeout: 5 * time.Second},
 		Health:    health,

@@ -30,6 +30,8 @@ Everything on this page is open; nothing here is built. When you finish an item,
 - **More e2e in CI.** The nightly `e2e` workflow runs only the smoke suites, on amd64. The full set (`make gate-full`, about 80 minutes on the local 6-CPU VM) has not been tried on the runner (4 CPUs, a 7 GiB Kata pool to the VM's 10); the smoke suites take about 10 minutes there, cluster included.
 - **Fresh-cluster guide run.** Follow the install guide and quickstart as written on a cluster built from nothing.
 - **Install through Flux and Argo CD.** The chart is tested with Helm 4 on kind; no test installs or upgrades it through Flux (`crds: CreateReplace`) or Argo CD.
+- **NetworkPolicy on Sandbox pods.** NetworkPolicy does not apply to Sandbox pods where a CNI enforces it with tc programs, which `boxe-node`'s head program skips. `boxe-node` could emit an Event when a NetworkPolicy selects a Sandbox pod, so the policy's author learns it has no effect.
+- **Cilium on sandbox nodes.** Whether the head program covers Cilium depends on how Cilium attaches to pod veths (legacy tc, TCX appended, or TCX with `BPF_F_BEFORE`); untested.
 - **Console walk-through.** Walk every console view on kind and add the console e2e to the gate's sign-off.
 
 ### EKS and real AWS
@@ -37,7 +39,7 @@ Everything on this page is open; nothing here is built. When you finish an item,
 Everything so far runs on kind, with AWS simulated by Floci. These need a real cluster and account:
 
 - **EKS cluster.** EKS 1.37+ with a sandbox node group on an Intel family with nested virtualisation, Kata with Cloud Hypervisor, the VPC CNI without security groups for pods, IMDS hop limit 1, PodCertificates served.
-- **Suite on EKS.** The full e2e suite and threat matrix, with attention to nftables coexistence with the VPC CNI, including the ingress-delivery packet mark, and to the node kernel: AL2023's 6.1 kernel has no owned, persistent nftables tables, so `boxe-node` runs the table unowned there; 6.12 has them. The VPC CNI's network policy agent puts tc programs on pod veths and must be off on sandbox nodes. The gate's VM-memory secret scan finds Guest RAM through QEMU's huge pages and needs another method on Cloud Hypervisor. Docker storage needs a block-mode PVC there.
+- **Suite on EKS.** The full e2e suite and threat matrix, with attention to nftables coexistence with the VPC CNI, including the ingress-delivery packet mark, and to the node kernel: AL2023's 6.1 kernel has no owned, persistent nftables tables, so `boxe-node` runs the table unowned there; 6.12 has them. The VPC CNI's network policy agent puts tc programs on every pod veth; show on a 6.12 node with the agent on (`enableNetworkPolicy: "true"`) that `boxe-node`'s TCX head program skips them both ways, that the current add-on's agent attaches them on CNI ADD in `standard` mode, and that no Sandbox veth is quarantined. The gate's VM-memory secret scan finds Guest RAM through QEMU's huge pages and needs another method on Cloud Hypervisor. Docker storage needs a block-mode PVC there.
 - **Real IRSA-style flow.** Publish the issuer's discovery document and JWKS at a public HTTPS URL, register it as an IAM OIDC provider, and show: a Guest lists a bucket with credentials AWS issued for its token; a Sandbox in another namespace naming the same role is refused by AWS; CloudTrail shows the Sandbox name as session name; issuer key rotation keeps working. AWS's own trust-policy evaluation and OIDC fetch rules are unproven until then.
 - **Ingress for external Callers.** If per-hostname minting survives on the external path, add a per-source limit on new names before the hostname scheme is called stable.
 
@@ -77,5 +79,6 @@ Never possible in this design: per-program rules ("only `curl` may reach this ho
   - a `credentialProviders` entry names a service account in `boxe-system`, not a SPIFFE ID;
   - `boxe-node` builds its table unowned on kernels before 6.9 by default (`-table-owner=auto`), rather than keeping such nodes tainted;
   - a pod veth with a hook that acts before the rule set is set down (quarantined) until the hook is gone, and a table held by another owner quarantines every pod veth on the node;
-  - CNIs that put tc, TCX or XDP programs on pod veths, or enslave them to a bridge (Flannel, the `bridge` plugin, Docker's `docker0`), are not supported on sandbox nodes, with no allowlist;
+  - CNIs that put XDP programs on pod veths, or TCX programs ahead of boxe's head program, or enslave them to a bridge (Flannel, the `bridge` plugin, Docker's `docker0`), are not supported on sandbox nodes, with no allowlist;
+  - `boxe-node`'s TCX head program makes a CNI's tc programs on pod veths unreachable, so NetworkPolicy does not apply to Sandbox pods there; a program attached ahead of it quarantines the veth rather than `boxe-node` moving back ahead;
   - the not-enforcing taint stays `NoSchedule`: Sandboxes already running on a node whose table was tampered with are not evicted.

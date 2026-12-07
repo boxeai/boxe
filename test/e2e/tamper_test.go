@@ -9,11 +9,18 @@
 //     node untainted, the Guest confined. (nft flush ruleset skipping it is
 //     shown by internal/enforce TestOwnedTable: here it would remove
 //     kube-proxy's and kindnet's tables too.)
-//   - bypass-quarantined: a tc clsact qdisc on the Guest's host veth (a
-//     hook that acts before the inet hooks) gets the veth set down and the
-//     node tainted within seconds: the Guest reaches nothing, not even its
-//     Tunnel. Without the qdisc the veth comes back up with its routes, the
-//     taint goes, and the Guest's TCP reaches the Egress Gateway again.
+//   - tc-behind-head: boxe-node's TCX head program, first on the Guest's
+//     host veth, keeps every packet from the legacy tc hook. A clsact qdisc
+//     whose filters drop every packet both ways, as a CNI's tc programs
+//     would sit there, neither quarantines the veth nor taints the node,
+//     and the Guest's TCP still reaches its Tunnel and is still refused by
+//     the Egress Gateway.
+//   - bypass-quarantined: a TCX program attached ahead of boxe's head
+//     program on the Guest's host veth (a hook that acts before the inet
+//     hooks) gets the veth set down and the node tainted within seconds:
+//     the Guest reaches nothing, not even its Tunnel. With the program
+//     detached the veth comes back up with its routes, the taint goes, and
+//     the Guest's TCP reaches the Egress Gateway again.
 //   - agent-off-tamper-rebuilt: with boxe-node kept off the node, the table
 //     is left unowned. The standing drop is replaced by an accept with the
 //     same comment (each chain keeps its rule count) and the table set
@@ -33,7 +40,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -268,32 +278,68 @@ func TestNodeTamper(t *testing.T) {
 		}
 	})
 
-	t.Run("bypass-quarantined", func(t *testing.T) {
+	t.Run("tc-behind-head", func(t *testing.T) {
 		mark := w.mark()
-		added := time.Now()
-		e.mustOnNode(taintNode, "tc qdisc add dev "+veth+" clsact")
+		e.mustOnNode(taintNode, "tc qdisc add dev "+veth+" clsact && "+
+			"tc filter add dev "+veth+" ingress matchall action drop && "+
+			"tc filter add dev "+veth+" egress matchall action drop")
 		removed := false
 		t.Cleanup(func() {
 			if !removed {
 				_, _ = e.onNode(taintNode, "tc qdisc del dev "+veth+" clsact")
 			}
 		})
+		e.confined(t, guest, target)
+		time.Sleep(5 * time.Second) // more than two periodic checks
+		if out := e.mustOnNode(taintNode, "ip -o link show "+veth); strings.Contains(out, "boxe-quarantine") || strings.Contains(out, "state DOWN") {
+			t.Errorf("veth quarantined with the qdisc behind the head program:\n%s", out)
+		}
+		if states, lines := w.since(mark); slicesContains(states, true) {
+			t.Errorf("node tainted with the qdisc behind the head program: %v\n%s", states, strings.Join(lines, "\n"))
+		}
+		e.mustOnNode(taintNode, "tc qdisc del dev "+veth+" clsact")
+		removed = true
+	})
+
+	t.Run("bypass-quarantined", func(t *testing.T) {
+		helper := filepath.Join(t.TempDir(), "tcxahead")
+		build := exec.Command("go", "build", "-o", helper, "./tcxahead")
+		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("building tcxahead: %v\n%s", err, out)
+		}
+		bin, err := os.ReadFile(helper)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.must(bin, "docker", "exec", "-i", taintNode, "sh", "-c", "cat > /usr/local/bin/tcxahead && chmod +x /usr/local/bin/tcxahead")
+		t.Cleanup(func() { _, _ = e.onNode(taintNode, "rm -f /usr/local/bin/tcxahead") })
+
+		mark := w.mark()
+		added := time.Now()
+		id := strings.TrimSpace(e.mustOnNode(taintNode, "tcxahead attach "+veth))
+		removed := false
+		t.Cleanup(func() {
+			if !removed {
+				_, _ = e.onNode(taintNode, "tcxahead detach "+veth+" "+id)
+			}
+		})
 		eventually(t, veth+" quarantined", 30*time.Second, func() (bool, string) {
 			out, _ := e.onNode(taintNode, "ip -o link show "+veth)
 			return strings.Contains(out, "state DOWN") && strings.Contains(out, "alias boxe-quarantine"), out
 		})
-		t.Logf("%s quarantined %s after the qdisc was added", veth, time.Since(added).Round(100*time.Millisecond))
+		t.Logf("%s quarantined %s after the program was attached", veth, time.Since(added).Round(100*time.Millisecond))
 		eventually(t, "node tainted", 30*time.Second, func() (bool, string) { return e.tainted(), "" })
 		// No answer: a timeout, or no route once the Guest's ARP fails.
 		if got := e.guestTCP(guest, target); got != "ERR TimeoutError" && got != "ERR OSError" {
 			t.Errorf("a quarantined Guest's TCP: %q, want no answer", got)
 		}
 		logs := e.mustKubectl("-n", agentNS, "logs", e.agentPod(taintNode), "--since=2m")
-		if !strings.Contains(logs, "tc clsact qdisc") || !strings.Contains(logs, "quarantining it") {
+		if !strings.Contains(logs, "TCX ingress program "+id+" ahead of boxe's") || !strings.Contains(logs, "quarantining it") {
 			t.Errorf("agent log lacks the bypass:\n%s", logs)
 		}
 
-		e.mustOnNode(taintNode, "tc qdisc del dev "+veth+" clsact")
+		e.mustOnNode(taintNode, "tcxahead detach "+veth+" "+id)
 		removed = true
 		eventually(t, veth+" released", 30*time.Second, func() (bool, string) {
 			out, _ := e.onNode(taintNode, "ip -o link show "+veth)
