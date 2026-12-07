@@ -28,7 +28,6 @@ Everything on this page is open; nothing here is built. When you finish an item,
 - **e2e in CI.** No workflow runs an e2e suite; they run only on the local kind clusters, on arm64. GitHub's hosted Linux runners expose `/dev/kvm`, so a nightly job could bring up kind with Kata (`kata-qemu` on amd64) and run the smoke suites, which would also be the first e2e run on amd64.
 - **Fresh-cluster guide run.** Follow the install guide and quickstart as written on a cluster built from nothing.
 - **Install through Flux and Argo CD.** The chart is tested with Helm 4 on kind; no test installs or upgrades it through Flux (`crds: CreateReplace`) or Argo CD.
-- **First release.** The release workflow (`.github/workflows/release.yaml`) has never run, only its dry run (`make release-dry-run`). The first `v*` tag proves the push, the signatures and an install of the published chart; the GitHub packages must then be made public.
 - **Console walk-through.** Walk every console view on kind and add the console e2e to the gate's sign-off.
 
 ### EKS and real AWS

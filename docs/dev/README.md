@@ -180,7 +180,7 @@ git tag -a v1.2.3 -m v1.2.3
 git push origin v1.2.3
 ```
 
-The tag runs `.github/workflows/release.yaml`. Job `check` runs the whole `ci` workflow on the tag with read-only access, the release build without its push included. Once it passes, job `release` runs `hack/release.sh` on the tag name, logged in to `ghcr.io` with the workflow's `GITHUB_TOKEN` (`packages: write`), then `cosign sign` keyless on every digest in `digests.txt`, images and chart, with the workflow's OIDC identity. The packaged chart and the digests are kept as the run's artifact. Every action the workflow uses is pinned by commit SHA, and the checkout keeps no credentials. GitHub creates each package private; make them public in the packages' settings once, after the first release.
+The tag runs `.github/workflows/release.yaml`. Job `check` runs the whole `ci` workflow on the tag with read-only access, the release build without its push included. Once it passes, job `release` runs `hack/release.sh` on the tag name, logged in to `ghcr.io` with the workflow's `GITHUB_TOKEN` (`packages: write`), then `cosign sign` keyless on every digest in `digests.txt`, images and chart, with the workflow's OIDC identity. The packaged chart and the digests are kept as the run's artifact. Every action the workflow uses is pinned by commit SHA, and the checkout keeps no credentials. GitHub creates each package private: boxe's packages are public, and a package a release pushes for the first time, such as a new component's, must be made public in its settings after that release.
 
 ## Testing
 

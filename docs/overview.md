@@ -78,7 +78,7 @@ flowchart LR
 
 ## Status
 
-boxe is pre-release. It is built and tested end to end on a local kind cluster, with Kata's `kata-qemu` runtime, inside a Lima VM. It has not been run on EKS or any managed cluster, and AWS credentials have been tested only against an AWS simulator. There are no release images: you build them from the repository.
+boxe is pre-release. It is built and tested end to end on a local kind cluster, with Kata's `kata-qemu` runtime, inside a Lima VM. It has not been run on EKS or any managed cluster, and AWS credentials have been tested only against an AWS simulator. Releases publish the chart and signed images for `linux/amd64` and `linux/arm64` ([Install](install.md)); the end-to-end suites run on arm64 only.
 
 ## Where next
 
