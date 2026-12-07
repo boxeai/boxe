@@ -446,7 +446,7 @@ func sbcAudit(t *testing.T, start time.Time) {
 		RequestReceivedTimestamp time.Time `json:"requestReceivedTimestamp"`
 	}
 	want := map[string]string{
-		"boxe.boxeai.github.io/sandboxes":    sbcUser,
+		"boxe.boxeai.github.io/sandboxes":          sbcUser,
 		"extensions.agents.x-k8s.io/sandboxclaims": "system:serviceaccount:boxe-system:boxe-controller",
 	}
 	got := map[string]string{}
