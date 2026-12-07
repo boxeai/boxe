@@ -13,9 +13,14 @@ description: What GitHub Actions runs on a pull request, on main, every night an
 | [`ci`](../../.github/workflows/ci.yaml): lint, generated-code check, vulnerability scan, unit, chart and envtest suites, example policies, the release build without its push, workflow audit | yes | yes, plus 20 s of every fuzz target | | yes, the same as `main`; nothing is published unless it passes | |
 | [`fuzz`](../../.github/workflows/fuzz.yaml): Go fuzzing with a saved corpus | the targets the change can affect, 3 min each | | every target, 10 min each | | every target, for the time you give |
 | [`release`](../../.github/workflows/release.yaml) | | | | yes | |
+| [`e2e`](../../.github/workflows/e2e.yaml): the e2e smoke suites on kind with Kata, on `linux/amd64` | when the workflow, `hack/env.sh`, `deploy/kind/` or `deploy/kata/` change | | the smoke suites, production timings | | the suites you give |
 | [`site`](../../.github/workflows/site.yaml): the website | built, when the site or the docs change | built and published to GitHub Pages | | | yes |
 
-No workflow runs an e2e suite: those need Kata, and run on the local kind cluster ([the gate](README.md#the-gate)).
+The gate on the local kind cluster ([the gate](README.md#the-gate)) stays the verdict before a merge, on arm64. The `e2e` workflow is the amd64 run.
+
+## The `e2e` workflow
+
+The runner is a GitHub-hosted `ubuntu-latest` (4 CPUs, 16 GiB, `/dev/kvm`). The workflow sets it up as `hack/lima-up.sh` sets up a VM: `/dev/kvm` opened to the kind nodes, the runner's memory less 8 GiB as 2 MB huge pages for the Kata guests, kind's inotify limits. It then runs the cluster scripts `make cluster-up` runs after the VM, with `BOXE_DOCKER=host` ([one VM per session](README.md)), and `make gate-full GATE_TIMING=production` with `GATE_RUN` set to the smoke suites of `test/e2e/select.conf`, two at a time. kind (`sigs.k8s.io/kind`) and kubectl are pinned in the workflow. A failed run keeps the pods, events, boxe's logs and `kind export logs` as the `e2e-diagnostics` artifact for 7 days.
 
 ## The `ci` jobs
 

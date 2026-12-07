@@ -1,0 +1,120 @@
+# The e2e smoke suites (test/e2e/select.conf's smoke line) on a kind cluster
+# with Kata, on a GitHub-hosted runner: linux/amd64, where the local gate
+# runs on arm64. The runner's own Docker hosts the cluster (BOXE_DOCKER=host,
+# hack/env.sh) and its /dev/kvm the Kata guests.
+#
+#   nightly        every smoke suite on main, production timings
+#   pull request   the same, when the runner setup itself changes
+#   on demand      the suites given, or the smoke suites
+#
+# The gate on the local kind cluster stays the verdict before a merge; this
+# is the amd64 run, and a nightly check that main still installs and passes
+# from nothing. docs/dev/ci.md has more.
+name: e2e
+
+on:
+  schedule:
+  - cron: '43 3 * * *'
+  pull_request:
+    paths:
+    - .github/workflows/e2e.yaml
+    - hack/env.sh
+    - deploy/kind/**
+    - deploy/kata/**
+  workflow_dispatch:
+    inputs:
+      run:
+        description: A go test -run pattern; empty runs the smoke suites
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  e2e:
+    name: Smoke suites (amd64, Kata)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      BOXE_DOCKER: host
+      # The runner has 4 CPUs and 16 GiB.
+      E2E_PARALLEL: 2
+      GATE_TIMING: production
+      KUBECTL_VERSION: v1.37.1
+      KUBECTL_SHA256: 65691ff77eb6fa44c908b77a1082c9f092c3b9733b5cefabec0d1104890e21a8
+      KIND_VERSION: v0.33.0
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+    - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      with:
+        version: v4.3.1
+    - name: tools
+      run: |
+        go install "sigs.k8s.io/kind@${KIND_VERSION}"
+        curl -fsSLo "${RUNNER_TEMP}/kubectl" "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+        echo "${KUBECTL_SHA256}  ${RUNNER_TEMP}/kubectl" | sha256sum -c -
+        sudo install -m 0755 "${RUNNER_TEMP}/kubectl" /usr/local/bin/kubectl
+        kind version
+        kubectl version --client
+    # What hack/lima-up.sh sets up in a Lima VM, on the runner itself.
+    - name: host
+      run: |
+        # The images and the cluster need more than the runner's free disk.
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+        df -h /
+        # Kata's VMM opens /dev/kvm from inside the kind nodes.
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+        test -c /dev/kvm
+        # Kata guests are backed by 2 MB huge pages (deploy/kata/values.yaml):
+        # the runner's memory less 8 GiB, as in the VM.
+        pages=$(( ($(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1048576 - 8) * 512 ))
+        sudo sysctl -q -w vm.nr_hugepages="${pages}" fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288
+        grep -E 'HugePages_(Total|Free)' /proc/meminfo
+    - name: cluster
+      env:
+        BOXE_NODE_SHM: 8G
+      run: |
+        hack/kind-up.sh
+        hack/kata-up.sh
+        hack/agent-sandbox-up.sh
+        hack/cert-manager-up.sh
+        hack/audit-up.sh
+    # make gate-full builds and pushes this tree's images, installs the
+    # chart and runs the suites, as the local gate does.
+    - name: e2e
+      env:
+        RUN: ${{ inputs.run }}
+      run: |
+        if [ -z "${RUN}" ]; then
+          RUN="^($(awk '$1 == "smoke" { $1 = ""; print }' test/e2e/select.conf | xargs | tr ' ' '|'))\$"
+        fi
+        echo "go test -run ${RUN}"
+        make gate-full GATE_RUN="${RUN}"
+    - if: failure()
+      name: diagnostics
+      run: |
+        d="${RUNNER_TEMP}/diagnostics"
+        mkdir -p "$d"
+        kubectl --context kind-boxe get nodes,pods -A -o wide >"$d/pods.txt" 2>&1 || true
+        kubectl --context kind-boxe get events -A --sort-by=.lastTimestamp >"$d/events.txt" 2>&1 || true
+        for p in $(kubectl --context kind-boxe -n boxe-system get pods -o name 2>/dev/null); do
+          kubectl --context kind-boxe -n boxe-system logs "$p" --all-containers --tail=500 >"$d/$(basename "$p").log" 2>&1 || true
+        done
+        kind export logs --name boxe "$d/kind" >/dev/null 2>&1 || true
+    - if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: e2e-diagnostics
+        path: ${{ runner.temp }}/diagnostics
+        retention-days: 7
