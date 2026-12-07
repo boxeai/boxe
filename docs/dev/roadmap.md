@@ -25,7 +25,7 @@ Everything on this page is open; nothing here is built. When you finish an item,
 - **AWS `sub` check, live red run.** The threat matrix row for using another Team's role has not been run with its mitigation removed on the AWS side.
 - **Hour-long fuzz runs.** `make fuzz FUZZTIME=1h`, every target.
 - **net/http's HTTP/2.** The tunnel (`internal/tunnel`), the delivery path (`internal/delivery`) and their tests use `golang.org/x/net/http2`'s `Server`, `Transport` and `ClientConn`, which are deprecated in favour of net/http's own HTTP/2; `.golangci.yaml` excludes those deprecation warnings until they move.
-- **e2e in CI.** No workflow runs an e2e suite; they run only on the local kind clusters, on arm64. GitHub's hosted Linux runners expose `/dev/kvm`, so a nightly job could bring up kind with Kata (`kata-qemu` on amd64) and run the smoke suites, which would also be the first e2e run on amd64.
+- **More e2e in CI.** The nightly `e2e` workflow runs only the smoke suites, on amd64. The full set (`make gate-full`, about 80 minutes on the local 6-CPU VM) has not been tried on the runner (4 CPUs, a 7 GiB Kata pool to the VM's 10); the smoke suites take about 10 minutes there, cluster included.
 - **Fresh-cluster guide run.** Follow the install guide and quickstart as written on a cluster built from nothing.
 - **Install through Flux and Argo CD.** The chart is tested with Helm 4 on kind; no test installs or upgrades it through Flux (`crds: CreateReplace`) or Argo CD.
 - **Console walk-through.** Walk every console view on kind and add the console e2e to the gate's sign-off.
