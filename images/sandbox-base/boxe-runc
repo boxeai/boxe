@@ -15,6 +15,10 @@
 # mountpoint runc creates for the bind lands there and not in the root
 # filesystem, so it never ends up in a layer that docker build commits.
 #
+# All or nothing: a container that already mounts something at or under
+# /dev/boxe gets neither the bind nor the variables, so no variable names a
+# bundle that is not there (and a warning says so).
+#
 # Convenience, not enforcement: a container that sets BOXE_NESTED_TRUST=off,
 # or any failure here, gets the container unchanged (and a warning).
 SRC=/etc/boxe/trust
@@ -41,15 +45,18 @@ case "$cmd" in create|run) ;; *) exec "$REAL" "$@" ;; esac
 cfg=$bundle/config.json
 [ -s "$SRC/ca-bundle.pem" ] && [ -f "$cfg" ] || exec "$REAL" "$@"
 
+if jq -e --arg dst "$DST" 'any(.mounts[]?; .destination == $dst or (.destination | startswith($dst + "/")))' "$cfg" >/dev/null 2>&1; then
+	echo "boxe-runc: the container mounts something at $DST; no trust bundle or variables added" >&2
+	exec "$REAL" "$@"
+fi
+
 tmp=$cfg.boxe.$$
 if jq --arg src "$SRC" --arg dst "$DST" --arg bundle "$BUNDLE" --arg vars "$VARS" '
 	(.process.env // []) as $env
 	| if ($env | index("BOXE_NESTED_TRUST=off")) then . else
 		($env | map(split("=")[0])) as $set
 		| .process.env = $env + [$vars | split(" ")[] | select(. as $v | $set | index($v) | not) | "\(.)=\($bundle)"]
-		| if any(.mounts[]?; .destination == $dst or (.destination | startswith($dst + "/"))) then . else
-			.mounts += [{destination: $dst, type: "bind", source: $src, options: ["rbind", "ro", "nosuid", "nodev", "noexec"]}]
-		end
+		| .mounts += [{destination: $dst, type: "bind", source: $src, options: ["rbind", "ro", "nosuid", "nodev", "noexec"]}]
 	end' "$cfg" >"$tmp" && mv "$tmp" "$cfg"; then
 	:
 else

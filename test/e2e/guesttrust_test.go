@@ -19,7 +19,9 @@
 // rotation, the system store follows the bundle (a new process that reads
 // only the system store trusts the new root, and the retired root leaves
 // the store), and so does a nested container already running: a new
-// process in it trusts the new root through the trust variables. The
+// process in it trusts the new root through the trust variables (a nested
+// container with its own mount under /dev/boxe gets neither the bundle nor
+// the variables). The
 // negative case: the roots each had loaded before the rotation, kept as a
 // copy, fail the new root's leaf. Sandboxes elsewhere on the cluster whose
 // processes loaded the old root lose inspected TLS after the short age-out.
@@ -347,6 +349,12 @@ spec:
 			s := nestedStatus()
 			return s == "200", s
 		})
+		// A nested container that mounts something under /dev/boxe itself
+		// gets neither the bundle nor variables naming it: no variable may
+		// name a file that is not there.
+		if out := gtExec(t, "gt-d", `echo x >/tmp/other.pem && docker run --rm -u 0 -v /tmp/other.pem:/dev/boxe/other.pem --entrypoint sh curlimages/curl:8.17.0 -c 'test -e /dev/boxe/ca-bundle.pem && echo bundle; echo vars=$(env | grep -c =/dev/boxe/ca-bundle.pem)'`); strings.Contains(out, "bundle\n") || !strings.Contains(out, "vars=0") {
+			t.Fatalf("a nested container with its own mount under /dev/boxe got the bundle or variables naming it:\n%s", out)
+		}
 		gtExec(t, "gt-d", "cp /etc/ssl/certs/ca-certificates.crt /tmp/store-before.pem && docker exec long cp /dev/boxe/ca-bundle.pem /tmp/bundle-before.pem")
 		before := pool()
 		old := strings.TrimSpace(carKubectl(t, "", "-n", carSys, "get", "secret", "boxe-egress-mitm-ca-source", "-o", `jsonpath={.data.tls\.crt}`))
