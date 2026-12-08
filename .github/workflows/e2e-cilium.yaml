@@ -8,7 +8,8 @@
 #
 # Cilium runs as most installs run it: kube-proxy replacement, eBPF host
 # routing, VXLAN tunnelling, veth pod devices. Cilium is not supported on
-# sandbox nodes (docs/install.md): this run fails, closed, until it is.
+# sandbox nodes (docs/install.md): boxe-node keeps each node tainted
+# not-enforcing, so the suites fail until it is.
 name: e2e-cilium
 
 on:
