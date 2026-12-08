@@ -118,9 +118,16 @@ ingress:
 
 ```shell
 boxectl test people-and-services.tests.yaml
+boxectl lint --fail-on warning -f people-and-services.yaml
 ```
 
-The [boxectl reference](../reference/boxectl.md#ingresspolicy-test-files) has every field. Then check it against the API server, and read its condition once applied:
+The [boxectl reference](../reference/boxectl.md#ingresspolicy-test-files) has every field. `boxectl lint` reports what a cluster would refuse, selectors that match nothing, and from entries that admit nobody another entry does not already admit. `boxectl explain` decides one call and says why, entry by entry:
+
+```shell
+boxectl explain -f people-and-services.yaml -n research -l boxe.dev/profile=web-app --creator alice --person bob --groups research-team INGRESS 9090
+```
+
+Then check it against the API server, and read its condition once applied:
 
 ```shell
 kubectl apply --dry-run=server -f ingress-policy.yaml

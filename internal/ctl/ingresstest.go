@@ -1,25 +1,14 @@
 package ctl
 
 import (
-	"bufio"
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
-	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
-	"sigs.k8s.io/yaml"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/ingresspolicy"
-	"github.com/boxeai/boxe/internal/lint"
 )
 
 // ingressGroup is one group of IngressPolicy cases: the Sandbox being
@@ -178,147 +167,12 @@ func (e ingressExpectation) caller(targetNS string) (ingresspolicy.Caller, strin
 	return c, text, nil
 }
 
-// ingressSet is the IngressPolicies a test file decides with, and those a
-// cluster would not apply as written.
-type ingressSet struct {
-	policies []*v1alpha1.IngressPolicy
-	invalid  []lint.Finding
-}
-
-// loadIngress reads the IngressPolicies in paths: a named file must hold
-// only IngressPolicies; under a directory other documents are skipped. A
-// policy with a field the API does not define, or that ingresspolicy.Validate
-// refuses, is reported as invalid, as the controller marks it.
-func loadIngress(paths []string, stdin io.Reader, namespace string) (*ingressSet, error) {
-	set := &ingressSet{}
-	seen := map[string]string{}
-	add := func(file string, data []byte, lenient bool) error {
-		before := len(set.policies) + len(set.invalid)
-		docs := utilyaml.NewYAMLReader(bufio.NewReader(bytes.NewReader(data)))
-		for index := 1; ; index++ {
-			doc, err := docs.Read()
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			if err != nil {
-				return fmt.Errorf("%s: %w", file, err)
-			}
-			raw, err := yaml.YAMLToJSONStrict(doc)
-			if err != nil {
-				if lenient {
-					continue
-				}
-				return fmt.Errorf("%s: document %d: %w", file, index, err)
-			}
-			var head struct {
-				APIVersion string `json:"apiVersion"`
-				Kind       string `json:"kind"`
-			}
-			if err := json.Unmarshal(raw, &head); err != nil || (head.APIVersion == "" && head.Kind == "") {
-				if lenient || string(bytes.TrimSpace(raw)) == "null" {
-					continue
-				}
-				return fmt.Errorf("%s: document %d: not an object", file, index)
-			}
-			gv, _ := schema.ParseGroupVersion(head.APIVersion)
-			if gv.Group != v1alpha1.GroupVersion.Group || head.Kind != "IngressPolicy" {
-				if lenient {
-					continue
-				}
-				return fmt.Errorf("%s: document %d: apiVersion %q, kind %q is not an IngressPolicy", file, index, head.APIVersion, head.Kind)
-			}
-			var p v1alpha1.IngressPolicy
-			dec := json.NewDecoder(bytes.NewReader(raw))
-			dec.DisallowUnknownFields()
-			decodeErr := dec.Decode(&p)
-			if p.Namespace == "" {
-				p.Namespace = namespace
-			}
-			ref := p.Namespace + "/" + p.Name
-			finding := func(c lint.Check, msg string) lint.Finding {
-				return lint.Finding{Code: c.Code, Name: c.Name, Severity: c.Severity, Policy: ref, File: file, Document: index, Message: msg}
-			}
-			switch {
-			case gv.Version != v1alpha1.GroupVersion.Version:
-				return fmt.Errorf("%s: document %d: apiVersion %q is not a version boxectl knows (%s)", file, index, head.APIVersion, v1alpha1.GroupVersion)
-			case decodeErr != nil:
-				set.invalid = append(set.invalid, finding(lint.Schema, decodeErr.Error()))
-				continue
-			case p.Name == "":
-				set.invalid = append(set.invalid, finding(lint.Schema, "metadata.name is required"))
-				continue
-			}
-			if prior, dup := seen[ref]; dup {
-				return fmt.Errorf("policy %s is defined in both %s and %s", ref, prior, file)
-			}
-			seen[ref] = file
-			if err := ingresspolicy.Validate(&p); err != nil {
-				set.invalid = append(set.invalid, finding(lint.Compile, err.Error()))
-				continue
-			}
-			set.policies = append(set.policies, &p)
-		}
-		if !lenient && len(set.policies)+len(set.invalid) == before {
-			return fmt.Errorf("%s: no IngressPolicy found", file)
-		}
-		return nil
-	}
-	for _, path := range paths {
-		if path == "-" {
-			data, err := io.ReadAll(stdin)
-			if err != nil {
-				return nil, err
-			}
-			if err := add("<stdin>", data, false); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		info, err := os.Stat(path)
-		if err != nil {
-			return nil, err
-		}
-		if !info.IsDir() {
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return nil, err
-			}
-			if err := add(path, data, false); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		err = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			switch filepath.Ext(p) {
-			case ".yaml", ".yml", ".json":
-			default:
-				return nil
-			}
-			data, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
-			return add(p, data, true)
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-	if len(set.policies)+len(set.invalid) == 0 {
-		return nil, fmt.Errorf("no IngressPolicy found in %s", strings.Join(paths, ", "))
-	}
-	return set, nil
-}
-
 // runIngressCases decides each case with set's policies.
-func runIngressCases(set *ingressSet, cases []ingressCase) []caseReport {
+func runIngressCases(policies []*v1alpha1.IngressPolicy, cases []ingressCase) []caseReport {
 	out := []caseReport{}
 	for _, tc := range cases {
 		in := tc.in
-		in.Policies = set.policies
+		in.Policies = policies
 		d := ingresspolicy.Decide(in)
 		got := decision{Decision: outcomeDeny, Reason: string(d.Reason)}
 		gotFrom := ""
