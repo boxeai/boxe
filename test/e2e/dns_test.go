@@ -54,6 +54,66 @@ const (
 	dnsClassCH       = 3
 )
 
+// dnsWaitReady waits for a Sandbox pod to be Ready and logs how long it
+// took. On a timeout it logs what tells a slow Guest boot from a slow
+// container start before failing: the pod's conditions and container
+// states, its events, its container's log (for dns-docker, dockerd's), the
+// node's huge-page pool and the Kata pods holding it, and the node's
+// containerd log for the pod.
+func dnsWaitReady(t *testing.T, e *env, pod string, timeout time.Duration) {
+	t.Helper()
+	start := time.Now()
+	deadline := start.Add(timeout)
+	var last string
+	for time.Now().Before(deadline) {
+		out, _ := e.kubectl("-n", dnsNS, "get", "pod", pod, "-o",
+			`jsonpath={.status.conditions[?(@.type=="Ready")].status}`)
+		if strings.TrimSpace(out) == "True" {
+			t.Logf("pod %s Ready after %s", pod, time.Since(start).Round(time.Second))
+			return
+		}
+		last = out
+		time.Sleep(time.Second)
+	}
+	t.Logf("pod %s not Ready after %s; diagnostics follow", pod, timeout)
+	uid := e.jsonpath("pod", pod, dnsNS, "{.metadata.uid}")
+	diag := []struct {
+		what string
+		run  func() (string, error)
+	}{
+		{"conditions and container states", func() (string, error) {
+			return e.kubectl("-n", dnsNS, "get", "pod", pod, "-o",
+				`jsonpath={range .status.conditions[*]}{.type}={.status} {.lastTransitionTime} {.reason} {.message}{"\n"}{end}{range .status.containerStatuses[*]}{.name}: {.state} restarts={.restartCount}{"\n"}{end}`)
+		}},
+		{"events", func() (string, error) {
+			return e.kubectl("-n", dnsNS, "get", "events", "--field-selector", "involvedObject.name="+pod,
+				"--sort-by=.lastTimestamp", "-o", "wide")
+		}},
+		{"container log", func() (string, error) {
+			return e.kubectl("-n", dnsNS, "logs", pod, "--all-containers", "--timestamps", "--tail=200")
+		}},
+		{"previous container log", func() (string, error) {
+			return e.kubectl("-n", dnsNS, "logs", pod, "--all-containers", "--timestamps", "--tail=100", "--previous")
+		}},
+		{"huge pages on " + dnsNode, func() (string, error) {
+			return e.onNode(dnsNode, "grep -i huge /proc/meminfo; uptime")
+		}},
+		{"Kata pods on " + dnsNode, func() (string, error) {
+			return e.kubectl("get", "pods", "-A", "--field-selector", "spec.nodeName="+dnsNode, "-o",
+				`jsonpath={range .items[?(@.spec.runtimeClassName)]}{.metadata.namespace}/{.metadata.name} {.status.phase} mem={.spec.containers[*].resources.limits.memory}{"\n"}{end}`)
+		}},
+		{"containerd log for the pod", func() (string, error) {
+			return e.onNode(dnsNode, fmt.Sprintf("journalctl -u containerd --since '-%ds' --no-pager | grep -e %q -e %q | tail -n 80",
+				int(timeout.Seconds())+120, uid, pod))
+		}},
+	}
+	for _, d := range diag {
+		out, err := d.run()
+		t.Logf("--- %s %s (err %v):\n%s", pod, d.what, err, out)
+	}
+	t.Fatalf("timed out waiting for pod %s Ready; last: %s", pod, last)
+}
+
 // dnsResult is one line of testdata/dns_probe.py.
 type dnsResult struct {
 	Probe     string   `json:"probe"`
@@ -230,7 +290,7 @@ func TestDNSRelay(t *testing.T) {
 			_, err := e.kubectl("-n", dnsNS, "get", "pod", p)
 			return err == nil, ""
 		})
-		e.waitPodReady(dnsNS, p, 4*time.Minute)
+		dnsWaitReady(t, e, p, 4*time.Minute)
 	}
 	guestUID := e.jsonpath("pod", "dns-guest", dnsNS, "{.metadata.uid}")
 	dockerUID := e.jsonpath("pod", "dns-docker", dnsNS, "{.metadata.uid}")

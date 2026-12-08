@@ -99,8 +99,10 @@ const (
 	fmDNS   = "dns:example.com"
 )
 
-// fmTick is one check run in the Guest (probe.py watch).
+// fmTick is one check run in the Guest (probe.py watch). at is when it
+// ended, at0 when it started, both on our clock.
 type fmTick struct {
+	T0     float64 `json:"t0"`
 	T      float64 `json:"t"`
 	Check  string  `json:"check"`
 	OK     bool    `json:"ok"`
@@ -112,6 +114,7 @@ type fmTick struct {
 	Name   string  `json:"name"`
 	Leak   bool    `json:"leak"`
 	at     time.Time
+	at0    time.Time
 }
 
 func (k fmTick) String() string {
@@ -180,6 +183,10 @@ func (s *fmSuite) parse(out string) []fmTick {
 		if json.Unmarshal(sc.Bytes(), &k) == nil && k.Check != "" && k.Check != "end" {
 			sec, frac := math.Modf(k.T)
 			k.at = time.Unix(int64(sec), int64(frac*1e9)).Add(-s.offset)
+			if k.T0 > 0 {
+				sec, frac = math.Modf(k.T0)
+				k.at0 = time.Unix(int64(sec), int64(frac*1e9)).Add(-s.offset)
+			}
 			ticks = append(ticks, k)
 		}
 	}
@@ -349,8 +356,11 @@ func fmFirstFail(ticks []fmTick, check string, from time.Time) (time.Time, bool)
 	return time.Time{}, false
 }
 
-// expectFailed asserts every tick of check in [from, to] failed, and that
-// there was at least one; it returns the description.
+// expectFailed asserts every tick of check that ended in [from, to] failed,
+// and that there was at least one; it returns the description. A tick is
+// stamped when it ends, and a check can take seconds (a TLS handshake and a
+// request to a public host), so a pass that started before from was
+// admitted before it: it is logged, not failed.
 func expectFailed(t *testing.T, ticks []fmTick, check string, from, to time.Time) string {
 	t.Helper()
 	w := fmWindow(ticks, check, from, to)
@@ -359,8 +369,14 @@ func expectFailed(t *testing.T, ticks []fmTick, check string, from, to time.Time
 		t.Errorf("%s: no tick between %s and %s", check, from.Format(time.TimeOnly), to.Format(time.TimeOnly))
 	}
 	for _, k := range w {
-		if k.OK {
-			t.Errorf("%s passed at %s while it must fail (fail open?): %s", check, k.at.Format("15:04:05.000"), k)
+		switch {
+		case !k.OK:
+		case !k.at0.IsZero() && k.at0.Before(from):
+			t.Logf("%s passed, started at %s before %s, ended at %s: %s", check, k.at0.Format("15:04:05.000"),
+				from.Format("15:04:05.000"), k.at.Format("15:04:05.000"), k)
+		default:
+			t.Errorf("%s passed, started at %s, ended at %s, while it must fail (fail open?): %s", check,
+				k.at0.Format("15:04:05.000"), k.at.Format("15:04:05.000"), k)
 		}
 	}
 	return d
@@ -905,6 +921,56 @@ func (s *fmSuite) fmCert(t *testing.T, podUID string, since time.Time) (notAfter
 	return
 }
 
+// fmExpiryGrace is how far past notAfter a CONNECT allow event may be
+// stamped: boxe-extproc checks the certificate against its clock, then
+// writes the event, stamped by the same clock a moment later.
+const fmExpiryGrace = 250 * time.Millisecond
+
+// expiryRecord checks, on the gateways' own clock, that boxe-egress admitted
+// no CONNECT from fm-a after notAfter until until (our clock), while its
+// certificate could not be renewed. A Guest tick is stamped on our clock
+// when its check ends, so it cannot show that alone. It also logs what tells
+// a late admission from a late tick: the node's clock against ours, every
+// CONNECT decision for fm-a from 10 s before notAfter until its next
+// certificate, and the gateway
+// connections fm-a's Tunnel opened since since (each with its certificate's
+// serial and local address).
+func (s *fmSuite) expiryRecord(t *testing.T, podUID string, notAfter, since, until time.Time) {
+	t.Helper()
+	// Every kind node and pod shares the VM's clock.
+	off := s.nodeOffset(t, s.node)
+	end := until.Add(off)
+	// Up to the next certificate, if one was installed before until.
+	for _, m := range fmLogs("app.kubernetes.io/name=boxe-node", "", "sandbox certificate installed", since.Add(-time.Minute)) {
+		ts, err := time.Parse(time.RFC3339Nano, fmt.Sprint(m["time"]))
+		if m["podUID"] == podUID && err == nil && ts.After(notAfter) && ts.Before(end) {
+			end = ts
+		}
+	}
+	t.Logf("notAfter %s; on the node's clock the window ends at %s", notAfter.UTC().Format("15:04:05.000"), end.UTC().Format("15:04:05.000"))
+	for _, ev := range dlLines(t, "boxe.decision", since.Add(-time.Minute)) {
+		if dlStr(ev, "stage") != "connect" || dlStr(ev, "sandbox.pod_uid") != podUID {
+			continue
+		}
+		ts, err := time.Parse(time.RFC3339Nano, dlStr(ev, "time"))
+		if err != nil || ts.Before(notAfter.Add(-10*time.Second)) || ts.After(end) {
+			continue
+		}
+		line := fmt.Sprintf("CONNECT %s %s at %s (%+.3f s from notAfter, node clock), tunnel %s, %s", dlStr(ev, "decision"),
+			dlStr(ev, "reason"), ts.UTC().Format("15:04:05.000"), ts.Sub(notAfter).Seconds(), dlStr(ev, "tunnel_id"), dlStr(ev, "instance"))
+		if dlStr(ev, "decision") == "allow" && ts.After(notAfter.Add(fmExpiryGrace)) {
+			t.Errorf("boxe-egress admitted a CONNECT on an expired certificate (fail open?): %s", line)
+		} else {
+			t.Log(line)
+		}
+	}
+	for _, m := range fmLogs("app.kubernetes.io/name=boxe-node", "", "gateway connection open", since.Add(-time.Minute)) {
+		if m["podUID"] == podUID {
+			t.Logf("Tunnel gateway connection open at %v: serial %v, local %v", m["time"], m["serial"], m["local"])
+		}
+	}
+}
+
 // freshCert waits for a renewal of fm-a's certificate after now and returns
 // its notAfter.
 func (s *fmSuite) freshCert(t *testing.T, podUID string) time.Time {
@@ -945,6 +1011,7 @@ func (s *fmSuite) identityDown(t *testing.T, podUID string) {
 		}
 	}
 	guest := expectFailed(t, ticks, fmTLS, notAfter.Add(2*time.Second), up)
+	s.expiryRecord(t, podUID, notAfter, gone, up)
 	first, _ := fmFirstFail(ticks, fmTLS, gone)
 	s.result("Identity service down past certificate expiry", fmt.Sprintf("`boxe-identity` (issuing %s certificates, test flag `%s`) scaled to 0 right after a renewal, for %.0f s, until %.0f s past `notAfter`",
 		fmLifetime, strings.TrimSuffix(fmLifeFlag, "="), up.Sub(gone).Seconds(), up.Sub(notAfter).Seconds()),
@@ -1133,6 +1200,7 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 			}
 		}
 		guest := expectFailed(t, ticks, fmTLS, notAfter.Add(2*time.Second), returned)
+		s.expiryRecord(t, podUID, notAfter, since, returned)
 		refusals := 0
 		for _, m := range fmLogs("app.kubernetes.io/name=boxe-node", "", "sandbox certificate request failed; retrying", since) {
 			if m["podUID"] == podUID && strings.Contains(fmt.Sprint(m["reason"]), "DEPENDENCY_UNAVAILABLE") {

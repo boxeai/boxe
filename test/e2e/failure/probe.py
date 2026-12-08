@@ -7,7 +7,8 @@ by name, so the address never matters and no resolver lookup is made.
   watch ID SECS EVERY CHECK...
                           runs every CHECK each EVERY seconds until
                           /tmp/fm-stop-ID exists or SECS pass; one JSON line
-                          per check run: {"t", "check", "ok", ...}
+                          per check run: {"t0", "t", "check", "ok", ...},
+                          t0 when the check started, t when it ended
       tls:SNI:PATH        inspected HTTPS (MITM root), ok: an answer that is
                           not the gateway's (no boxe-deny-reason)
       self:HOST:PATH      this Sandbox's own port through both gateways, ok:
@@ -203,7 +204,9 @@ def watch(ident, secs, every, specs):
     while time.time() < end and not os.path.exists(stop):
         tick = time.time()
         for spec in specs:
+            t0 = time.time()
             r = check(spec)
+            r["t0"] = round(t0, 3)
             r["t"] = round(time.time(), 3)
             out(r)
         time.sleep(max(0.0, float(every) - (time.time() - tick)))
