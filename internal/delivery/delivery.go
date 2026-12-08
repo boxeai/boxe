@@ -85,9 +85,10 @@ type Config struct {
 	IdleTimeout time.Duration
 	// MaxStreams per HTTP/2 connection.
 	MaxStreams uint32
-	// Dial dials the Sandbox (default: a TCP dialer whose sockets carry the
-	// ingress-delivery mark). Tests replace it.
-	Dial func(ctx context.Context, addr netip.AddrPort) (net.Conn, error)
+	// Dial dials the Sandbox at addr through its host-side interface iface
+	// (default: a TCP dialer whose sockets carry the ingress-delivery mark
+	// and are bound to iface). Tests replace it.
+	Dial func(ctx context.Context, iface string, addr netip.AddrPort) (net.Conn, error)
 	// HandshakeFailed, if set, counts TLS handshakes that failed.
 	HandshakeFailed func()
 	// OpenStreams, if set, is the number of delivered streams open now
@@ -146,8 +147,9 @@ func New(cfg Config) *Delivery {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
 	if cfg.Dial == nil {
-		d := &net.Dialer{Timeout: cfg.DialTimeout, Control: markControl}
-		cfg.Dial = func(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+		timeout := cfg.DialTimeout
+		cfg.Dial = func(ctx context.Context, iface string, addr netip.AddrPort) (net.Conn, error) {
+			d := &net.Dialer{Timeout: timeout, Control: deliveryControl(iface)}
 			return d.DialContext(ctx, "tcp4", addr.String())
 		}
 	}
@@ -425,11 +427,11 @@ func (d *Delivery) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	addr := netip.AddrPortFrom(reg.PodIP, t.Port)
 	dctx, cancel := context.WithTimeout(r.Context(), d.cfg.DialTimeout)
-	conn, err := d.cfg.Dial(dctx, addr)
+	conn, err := d.cfg.Dial(dctx, reg.Interface, addr)
 	cancel()
 	if err != nil {
 		d.cfg.Log.Info("ingress delivery: dialing the Sandbox failed", "deliveryID", ev.DeliveryID,
-			"spiffeID", b.SPIFFEID, "podUID", b.PodUID, "addr", addr.String(), "err", err)
+			"spiffeID", b.SPIFFEID, "podUID", b.PodUID, "addr", addr.String(), "interface", reg.Interface, "err", err)
 		refuse(http.StatusBadGateway, ReasonSandboxUnreachable, &b)
 		return
 	}
