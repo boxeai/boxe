@@ -12,15 +12,22 @@
 // bundle deleted), a Sandbox pod cannot mount its trust volume and never
 // starts; once the job publishes the bundle it does.
 //
-// It also rotates the interception CA with a 60 s age-in and a 120 s
+// It also rotates the interception CA with a 30 s age-in and a 30 s
 // age-out: the new root is in the Guest bundle before it signs, and once it
 // signs a Sandbox started after it and a new process in one started before
-// it complete inspected TLS. Sandboxes elsewhere on the cluster whose
+// it complete inspected TLS. In a base-image Sandbox started before the
+// rotation, the system store follows the bundle (a new process that reads
+// only the system store trusts the new root, and the retired root leaves
+// the store), and so does a nested container already running: a new
+// process in it trusts the new root through the trust variables. The
+// negative case: the roots each had loaded before the rotation, kept as a
+// copy, fail the new root's leaf. Sandboxes elsewhere on the cluster whose
 // processes loaded the old root lose inspected TLS after the short age-out.
 //
 // It suspends the CronJob boxe-ca-rotate and runs the job itself, so it
-// runs alone. Needs internet access to example.com. Namespace
-// boxe-e2e-gtrust (BOXE_E2E_KEEP=1 keeps it).
+// runs alone. Needs the base image (make sandbox-base-image) and internet
+// access to example.com and Docker Hub. Namespace boxe-e2e-gtrust
+// (BOXE_E2E_KEEP=1 keeps it).
 //
 //	go test -tags e2e ./test/e2e/ -run TestGuestTrust -count=1 -v
 package e2e
@@ -80,13 +87,18 @@ func gtRotate(t *testing.T, wantOK bool) {
 
 func gtSandbox(t *testing.T, name string, wait bool) {
 	t.Helper()
+	gtSandboxOf(t, name, "e2e-gtrust", wait)
+}
+
+func gtSandboxOf(t *testing.T, name, class string, wait bool) {
+	t.Helper()
 	carKubectl(t, fmt.Sprintf(`apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: Sandbox
 metadata: {name: %s, namespace: %s}
 spec:
-  className: e2e-gtrust
+  className: %s
   args: [sleep, infinity]
-`, name, gtNS), "apply", "-f", "-")
+`, name, gtNS, class), "apply", "-f", "-")
 	if !wait {
 		return
 	}
@@ -111,7 +123,7 @@ func TestGuestTrust(t *testing.T) {
 		_, _ = carKubectlTry("", "-n", carSys, "patch", "cronjob", "boxe-ca-rotate", "-p", `{"spec":{"suspend":false}}`)
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = carKubectlTry("", "delete", "namespace", gtNS, "--ignore-not-found", "--wait=false")
-			_, _ = carKubectlTry("", "delete", "sandboxclass.boxe.boxeai.github.io", "e2e-gtrust", "--ignore-not-found")
+			_, _ = carKubectlTry("", "delete", "sandboxclass.boxe.boxeai.github.io", "e2e-gtrust", "e2e-gtrust-docker", "--ignore-not-found")
 		}
 	})
 	carKubectl(t, fmt.Sprintf(`apiVersion: v1
@@ -127,11 +139,23 @@ spec:
   resources:
     default: {cpu: 500m, memory: 512Mi}
 ---
+apiVersion: boxe.boxeai.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: e2e-gtrust-docker}
+spec:
+  runtimeClassName: kata-qemu
+  image: {default: "localhost:5001/boxe/sandbox-base:dev"}
+  resources:
+    default: {cpu: "1", memory: 2Gi}
+  security: {level: Privileged}
+  disk: {mountPath: /var/lib/boxe/docker-store, size: 4Gi}
+  readyCommand: [boxe-guest-ready]
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: use-e2e-gtrust, namespace: %[1]s}
 rules:
-- {apiGroups: [boxe.boxeai.github.io], resources: [sandboxclasses], resourceNames: [e2e-gtrust], verbs: [use]}
+- {apiGroups: [boxe.boxeai.github.io], resources: [sandboxclasses], resourceNames: [e2e-gtrust, e2e-gtrust-docker], verbs: [use]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -148,8 +172,21 @@ spec:
   - https:
       hosts: [example.com]
       routes: [{methods: [GET]}]
+---
+apiVersion: boxe.boxeai.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: e2e-gtrust-docker, namespace: %[1]s}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/class: e2e-gtrust-docker}}
+  rules:
+  - https:
+      hosts: [example.com]
+      routes: [{methods: [GET]}]
+  # docker pull from Docker Hub: registry API, token service, blob CDNs
+  - https:
+      hosts: [registry-1.docker.io, auth.docker.io, production.cloudflare.docker.com, production.cloudfront.docker.com]
 `, gtNS), "apply", "-f", "-")
-	if _, err := carKubectlTry("", "wait", "--for=condition=Accepted", "sandboxclass.boxe.boxeai.github.io/e2e-gtrust", "--timeout=60s"); err != nil {
+	if _, err := carKubectlTry("", "wait", "--for=condition=Accepted", "sandboxclass.boxe.boxeai.github.io/e2e-gtrust", "sandboxclass.boxe.boxeai.github.io/e2e-gtrust-docker", "--timeout=60s"); err != nil {
 		class, _ := carKubectlTry("", "get", "sandboxclass.boxe.boxeai.github.io/e2e-gtrust", "-o", "yaml")
 		pods, _ := carKubectlTry("", "-n", carSys, "get", "pods", "-l", "app.kubernetes.io/name=boxe-controller", "-o", "wide")
 		logs, _ := carKubectlTry("", "-n", carSys, "logs", "deploy/boxe-controller", "--tail=60")
@@ -214,7 +251,10 @@ spec:
 	// The interception CA rotates with short ages: the new root is in the
 	// Guest bundle before it signs; once it signs, a Sandbox started after
 	// it, and a new process in a Guest started before it (the file follows
-	// with kata-qemu), complete inspected TLS.
+	// with kata-qemu), complete inspected TLS. In a base-image Guest started
+	// before it, so do a new process that reads only the system store and a
+	// new process in a nested container already running; what each had
+	// loaded before does not.
 	t.Run("the interception CA rotates", func(t *testing.T) {
 		const cm = "e2e-gtrust-mitm"
 		cfg := fmt.Sprintf(`{"namespace":%q,"cas":[{"name":"egress-mitm","sourceSecret":"boxe-egress-mitm-ca-source","poolSecret":"boxe-egress-mitm-ca","ageIn":"30s","ageOut":"30s"}]}`, carSys)
@@ -273,6 +313,41 @@ spec:
 		}
 		restartEgress()
 		gtSandbox(t, "gt-m1", true)
+		gtSandboxOf(t, "gt-d", "e2e-gtrust-docker", true)
+		// Its 2 GiB would leave no room in the VM's Kata memory for the
+		// next case's Sandbox.
+		t.Cleanup(func() {
+			_, _ = carKubectlTry("", "-n", gtNS, "delete", "sandbox.boxe.boxeai.github.io", "gt-d", "--wait=true", "--timeout=120s")
+		})
+		// The system store only (no trust variables), a frozen copy of the
+		// Guest's trust (the negative case), and a new process in the
+		// nested container "long", started now: its loop runs curl every
+		// 3 s with the variables the runc shim gave it, each a new process
+		// (the image sets its own CURL_CA_BUNDLE, which the shim leaves, so
+		// the loop drops it and curl reads SSL_CERT_FILE). It runs as root:
+		// in a root-level Guest the bundle files are readable by root only.
+		storeCurl := "env -i PATH=/usr/bin:/bin curl -sS -m 15 -o /dev/null -w '%{http_code}' https://example.com/"
+		frozenCurl := func(file string) string {
+			return "mkdir -p /tmp/no-capath && curl -sS -m 15 --cacert " + file + " --capath /tmp/no-capath -o /dev/null https://example.com/ 2>&1; echo rc=$?"
+		}
+		nestedStatus := func() string {
+			out, _ := carKubectlTry("", "-n", gtNS, "exec", "gt-d", "-c", "main", "--", "docker", "exec", "long", "cat", "/tmp/status")
+			return strings.TrimSpace(out)
+		}
+		carEventually(t, 2*time.Minute, "gt-d reaches example.com through the system store", func() (bool, string) {
+			out, err := carKubectlTry("", "-n", gtNS, "exec", "gt-d", "-c", "main", "--", "sh", "-c", storeCurl)
+			return err == nil && strings.TrimSpace(out) == "200", out
+		})
+		carEventually(t, 2*time.Minute, "dockerd in gt-d answers", func() (bool, string) {
+			out, err := carKubectlTry("", "-n", gtNS, "exec", "gt-d", "-c", "main", "--", "sh", "-c", "docker info >/dev/null 2>&1 && echo up || { ps; tail -20 /var/log/dockerd.log; }")
+			return err == nil && strings.TrimSpace(out) == "up", out
+		})
+		gtExec(t, "gt-d", `docker pull -q curlimages/curl:8.17.0 >/dev/null && docker run -d --name long -u 0 --entrypoint sh curlimages/curl:8.17.0 -c 'while :; do env -u CURL_CA_BUNDLE curl -sS -m 10 -o /dev/null -w "%{http_code}" https://example.com/ >/tmp/status.new 2>&1; mv /tmp/status.new /tmp/status; sleep 3; done'`)
+		carEventually(t, time.Minute, "a nested container reaches example.com before the rotation", func() (bool, string) {
+			s := nestedStatus()
+			return s == "200", s
+		})
+		gtExec(t, "gt-d", "cp /etc/ssl/certs/ca-certificates.crt /tmp/store-before.pem && docker exec long cp /dev/boxe/ca-bundle.pem /tmp/bundle-before.pem")
 		before := pool()
 		old := strings.TrimSpace(carKubectl(t, "", "-n", carSys, "get", "secret", "boxe-egress-mitm-ca-source", "-o", `jsonpath={.data.tls\.crt}`))
 		carKubectl(t, "", "-n", carSys, "delete", "secret", "boxe-egress-mitm-ca-source")
@@ -297,6 +372,7 @@ spec:
 		}
 		time.Sleep(time.Until(addedAt.Add(32 * time.Second))) // the age-in
 		step()                                                // activated: the new root signs
+		activatedAt := time.Now()
 		// Restarted gateways mount the pool as it is now and hold no cached
 		// leaf, so example.com's leaf is the new root's.
 		restartEgress()
@@ -307,6 +383,47 @@ spec:
 				return err == nil && strings.TrimSpace(out) == "200", out
 			})
 		}
+		// gt-d started before the new root: its system store and its
+		// nested container follow the bundle.
+		storeFPs := func() []string {
+			return gtFingerprints(gtExec(t, "gt-d", "cat /etc/ssl/certs/ca-certificates.crt"))
+		}
+		nestedFPs := func() []string {
+			return gtFingerprints(gtExec(t, "gt-d", "docker exec long cat /dev/boxe/ca-bundle.pem"))
+		}
+		carEventually(t, 3*time.Minute, "gt-d's system store gains the new root", func() (bool, string) {
+			return slices.Contains(storeFPs(), added), ""
+		})
+		carEventually(t, 2*time.Minute, "a new process in gt-d reading only the system store completes inspected TLS under the new root", func() (bool, string) {
+			out, err := carKubectlTry("", "-n", gtNS, "exec", "gt-d", "-c", "main", "--", "sh", "-c", storeCurl)
+			return err == nil && strings.TrimSpace(out) == "200", out
+		})
+		carEventually(t, 2*time.Minute, "a new process in gt-d's running nested container completes inspected TLS under the new root", func() (bool, string) {
+			s := nestedStatus()
+			return s == "200", s
+		})
+		if !slices.Contains(nestedFPs(), added) {
+			t.Fatal("the nested container's bundle lacks the new root")
+		}
+		// The negative case: what gt-d and its nested container had loaded
+		// before the rotation does not trust the new root's leaf.
+		if out := gtExec(t, "gt-d", frozenCurl("/tmp/store-before.pem")); !strings.Contains(out, "rc=60") {
+			t.Fatalf("the system store as it was before the rotation still verifies the gateway:\n%s", out)
+		}
+		if out := gtExec(t, "gt-d", "docker exec long sh -c '"+frozenCurl("/tmp/bundle-before.pem")+"'"); !strings.Contains(out, "rc=60") {
+			t.Fatalf("the nested container's bundle as it was before the rotation still verifies the gateway:\n%s", out)
+		}
+		// After the age-out the retired root leaves the store and the
+		// nested container's bundle.
+		time.Sleep(time.Until(activatedAt.Add(32 * time.Second)))
+		step() // retired root removed
+		if p := pool(); len(p) != 1 || p[0] != added {
+			t.Fatalf("after the age-out the interception bundle holds %d roots, want only the new one", len(p))
+		}
+		carEventually(t, 3*time.Minute, "the retired root leaves gt-d's system store and its nested container's bundle", func() (bool, string) {
+			s, n := storeFPs(), nestedFPs()
+			return !slices.Contains(s, before[0]) && !slices.Contains(n, before[0]) && slices.Contains(s, added), ""
+		})
 	})
 
 	t.Run("no Guest bundle, no Sandbox pod", func(t *testing.T) {

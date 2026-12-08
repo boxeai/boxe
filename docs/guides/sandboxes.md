@@ -280,17 +280,17 @@ To check a node by hand, run `crictl info` on it and read `config.containerd.run
 
 ## The trust bundle
 
-The Egress Gateway terminates TLS on inspected hosts with certificates from its own CA, so the Guest must trust that CA. Every class-made Sandbox gets one bundle, `/etc/boxe/trust/ca-bundle.pem`: the public roots plus the gateway's root. It is ClusterTrustBundle `boxe.dev:guest-trust:primary`, which boxe's CA rotation job joins from the public roots and the gateway's roots, mounted straight into the pod; nothing runs before the main container. The file follows a change within seconds, but a process keeps the roots it loaded, and so do the system store the base image fills at start and a nested container already running.
+The Egress Gateway terminates TLS on inspected hosts with certificates from its own CA, so the Guest must trust that CA. Every class-made Sandbox gets one bundle, `/etc/boxe/trust/ca-bundle.pem`: the public roots plus the gateway's root. It is ClusterTrustBundle `boxe.dev:guest-trust:primary`, which boxe's CA rotation job joins from the public roots and the gateway's roots, mounted straight into the pod; nothing runs before the main container. The file follows a change within seconds, and with the base image so do the system store and nested containers already running, but a process keeps the roots it loaded until it restarts.
 
 The main container gets these variables, all naming the bundle; neither a class nor a Sandbox may set them:
 
 `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `PIP_CERT`, `AWS_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `DENO_CERT`, `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`.
 
-When the base image runs as root (levels `Root` and `Privileged`), it also installs the bundle into the system store, so tools that ignore the variables trust it too. At `NonRoot` it cannot, and only the variables apply.
+When the base image runs as root (levels `Root` and `Privileged`), it also installs the gateway's roots into the system store, so tools that ignore the variables trust them too, and installs them again within 10 seconds of the bundle changing, so a process started after a rotation trusts the new root. At `NonRoot` it cannot, and only the variables apply.
 
 A client that pins certificates cannot work through inspection. Give its host a `tlsPassthrough` rule instead; it then gets no credential injection.
 
-**Nested containers.** With the base image, every container `dockerd` or its built-in BuildKit starts gets a read-only bind of the bundle at `/dev/boxe/ca-bundle.pem` and the same variables, unless the container sets them itself or the Guest sets `BOXE_NESTED_TRUST=off`. This covers `docker run` and `RUN curl`, `RUN pip install` and the like in builds, without leaking into built layers. It is a convenience, not enforcement: the buildx `docker-container` driver, and tools that ignore both the variables and the system store, need the bundle passed in by hand. Nested containers are confined like the rest of the Guest whether they trust the bundle or not.
+**Nested containers.** With the base image, every container `dockerd` or its built-in BuildKit starts gets a read-only bind of the trust directory at `/dev/boxe`, so the bundle is `/dev/boxe/ca-bundle.pem` and follows changes as the Guest's does, and the same variables pointing at it, unless the container sets them itself or the Guest sets `BOXE_NESTED_TRUST=off`. This covers `docker run` and `RUN curl`, `RUN pip install` and the like in builds, without leaking into built layers. It is a convenience, not enforcement: the buildx `docker-container` driver, and tools that ignore both the variables and the system store, need the bundle passed in by hand, and so does `docker exec`, whose processes do not get the variables. The bundle files are readable by root only, so a nested container that runs as another user cannot read them. Nested containers are confined like the rest of the Guest whether they trust the bundle or not.
 
 ## The escape hatch: a hand-written template
 

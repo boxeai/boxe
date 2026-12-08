@@ -1,9 +1,15 @@
 #!/bin/sh
 # runc shim for containers nested in the Guest (docker run, and BuildKit RUN
 # steps, which dockerd's builder runs through runc too). On create and run it
-# bind-mounts the Guest's trust bundle read-only at /dev/boxe/ca-bundle.pem
-# and sets each trust variable to it, unless the container already sets that
-# variable. Then it execs the real runc.
+# bind-mounts the Guest's trust directory read-only at /dev/boxe, so the
+# bundle is /dev/boxe/ca-bundle.pem, and sets each trust variable to that,
+# unless the container already sets the variable. Then it execs the real runc.
+#
+# The directory, not the file: the kubelet replaces a projected file by
+# swapping a symlink to a new directory, and a bind of the file would keep
+# the version it was made from. Bound as a directory, a container that is
+# already running reads the current bundle, as the Guest does. Nothing is
+# added: it is the same read-only volume the Guest trusts.
 #
 # Under /dev because that is a tmpfs in every container runc starts here: the
 # mountpoint runc creates for the bind lands there and not in the root
@@ -11,8 +17,9 @@
 #
 # Convenience, not enforcement: a container that sets BOXE_NESTED_TRUST=off,
 # or any failure here, gets the container unchanged (and a warning).
-SRC=/etc/boxe/trust/ca-bundle.pem
-DST=/dev/boxe/ca-bundle.pem
+SRC=/etc/boxe/trust
+DST=/dev/boxe
+BUNDLE=$DST/ca-bundle.pem
 REAL=/usr/local/libexec/boxe/runc
 VARS='SSL_CERT_FILE NODE_EXTRA_CA_CERTS REQUESTS_CA_BUNDLE CURL_CA_BUNDLE GIT_SSL_CAINFO PIP_CERT AWS_CA_BUNDLE CARGO_HTTP_CAINFO DENO_CERT GRPC_DEFAULT_SSL_ROOTS_FILE_PATH CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE'
 
@@ -32,15 +39,15 @@ done
 
 case "$cmd" in create|run) ;; *) exec "$REAL" "$@" ;; esac
 cfg=$bundle/config.json
-[ -s "$SRC" ] && [ -f "$cfg" ] || exec "$REAL" "$@"
+[ -s "$SRC/ca-bundle.pem" ] && [ -f "$cfg" ] || exec "$REAL" "$@"
 
 tmp=$cfg.boxe.$$
-if jq --arg src "$SRC" --arg dst "$DST" --arg vars "$VARS" '
+if jq --arg src "$SRC" --arg dst "$DST" --arg bundle "$BUNDLE" --arg vars "$VARS" '
 	(.process.env // []) as $env
 	| if ($env | index("BOXE_NESTED_TRUST=off")) then . else
 		($env | map(split("=")[0])) as $set
-		| .process.env = $env + [$vars | split(" ")[] | select(. as $v | $set | index($v) | not) | "\(.)=\($dst)"]
-		| if any(.mounts[]?; .destination == $dst) then . else
+		| .process.env = $env + [$vars | split(" ")[] | select(. as $v | $set | index($v) | not) | "\(.)=\($bundle)"]
+		| if any(.mounts[]?; .destination == $dst or (.destination | startswith($dst + "/"))) then . else
 			.mounts += [{destination: $dst, type: "bind", source: $src, options: ["rbind", "ro", "nosuid", "nodev", "noexec"]}]
 		end
 	end' "$cfg" >"$tmp" && mv "$tmp" "$cfg"; then
