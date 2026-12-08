@@ -31,8 +31,7 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/net/http2"
-
+	"github.com/boxeai/boxe/internal/h2conn"
 	"github.com/boxeai/boxe/internal/spiffeid"
 	"github.com/boxeai/boxe/internal/tlsconfig"
 )
@@ -163,12 +162,9 @@ func probe(args []string) Result {
 	}
 	defer tc.Close()
 	// TLS 1.3: the server's verdict on the client certificate arrives with
-	// its first frames.
+	// its first frames. The deadline also bounds the whole exchange.
 	_ = tc.SetDeadline(time.Now().Add(15 * time.Second))
-	cc, err := (&http2.Transport{}).NewClientConn(tc)
-	if err == nil {
-		err = cc.Ping(context.Background())
-	}
+	cc, err := h2conn.NewClient(http.HTTP2Config{}).NewClientConnWait(tc, 15*time.Second)
 	if err != nil {
 		res.Handshake = err.Error()
 		return res

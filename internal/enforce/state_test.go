@@ -67,6 +67,7 @@ func TestDiff(t *testing.T) {
 		SetTunnelPort:      {2, 1},
 		SetDNSPort:         {2, 1},
 		SetSandboxAddr:     {1, 0}, // a's (iface, ip) key is unchanged
+		SetSandboxIP:       {1, 0}, // a's IP is unchanged
 		SetSandboxListener: {4, 2},
 		SetNodeIface:       {0, 0},
 	} {

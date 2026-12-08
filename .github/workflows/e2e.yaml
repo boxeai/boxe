@@ -1,20 +1,23 @@
-# The e2e smoke suites (test/e2e/select.conf's smoke line) on a kind cluster
-# with Kata, on a GitHub-hosted runner: linux/amd64, where the local gate
-# runs on arm64. The runner's own Docker hosts the cluster (BOXE_DOCKER=host,
-# hack/env.sh) and its /dev/kvm the Kata guests.
+# The e2e suites on a kind cluster with Kata, on a GitHub-hosted runner:
+# linux/amd64, where the local gate runs on arm64. The runner's own Docker
+# hosts the cluster (BOXE_DOCKER=host, hack/env.sh) and its /dev/kvm the Kata
+# guests.
 #
-#   nightly        every smoke suite on main, production timings
-#   pull request   the same, when the runner setup itself changes
-#   on demand      the suites given, or the smoke suites
+#   nightly        the smoke suites (test/e2e/select.conf's smoke line) on
+#                  main, production timings; on Sundays every suite instead
+#   pull request   the smoke suites, when the runner setup itself changes
+#   on demand      the smoke suites or every suite, or a -run pattern
 #
 # The gate on the local kind cluster stays the verdict before a merge; this
-# is the amd64 run, and a nightly check that main still installs and passes
-# from nothing. docs/dev/ci.md has more.
+# is the amd64 run, and a check that main still installs and passes from
+# nothing. docs/dev/ci.md has more.
 name: e2e
 
 on:
   schedule:
-  - cron: '43 3 * * *'
+  - cron: '43 3 * * 1-6'
+  # Every suite: about 90 minutes, so once a week.
+  - cron: '43 3 * * 0'
   pull_request:
     paths:
     - .github/workflows/e2e.yaml
@@ -23,8 +26,15 @@ on:
     - deploy/kata/**
   workflow_dispatch:
     inputs:
+      suites:
+        description: The smoke suites, or every suite (make gate-full)
+        type: choice
+        options:
+        - smoke
+        - full
+        default: smoke
       run:
-        description: A go test -run pattern; empty runs the smoke suites
+        description: A go test -run pattern to run instead of the suites chosen
         default: ''
 
 permissions:
@@ -36,9 +46,9 @@ concurrency:
 
 jobs:
   e2e:
-    name: Smoke suites (amd64, Kata)
+    name: ${{ (inputs.suites == 'full' || github.event.schedule == '43 3 * * 0') && 'Every suite' || 'Smoke suites' }} (amd64, Kata)
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: ${{ (inputs.suites == 'full' || github.event.schedule == '43 3 * * 0') && 180 || 120 }}
     env:
       BOXE_DOCKER: host
       # The runner has 4 CPUs and 16 GiB.
@@ -77,8 +87,11 @@ jobs:
         sudo udevadm trigger --name-match=kvm
         test -c /dev/kvm
         # Kata guests are backed by 2 MB huge pages (deploy/kata/values.yaml):
-        # the runner's memory less 8 GiB, as in the VM.
-        pages=$(( ($(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1048576 - 8) * 512 ))
+        # the runner's memory less 5 GiB: 10 GiB, the pool the suites are
+        # sized for (the test VM's). TestIngressGateway's Guests alone need
+        # more than 9 GiB; the cluster and the tests leave about 2 GiB of
+        # the 5 free.
+        pages=$(( ($(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1048576 - 5) * 512 ))
         sudo sysctl -q -w vm.nr_hugepages="${pages}" fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288
         grep -E 'HugePages_(Total|Free)' /proc/meminfo
     - name: cluster
@@ -90,22 +103,36 @@ jobs:
         hack/agent-sandbox-up.sh
         hack/cert-manager-up.sh
         hack/audit-up.sh
+        hack/oidc-up.sh
     # make gate-full builds and pushes this tree's images, installs the
     # chart and runs the suites, as the local gate does.
     - name: e2e
       env:
+        SUITES: ${{ (inputs.suites == 'full' || github.event.schedule == '43 3 * * 0') && 'full' || 'smoke' }}
         RUN: ${{ inputs.run }}
       run: |
-        if [ -z "${RUN}" ]; then
+        # The Kata pool over time: free and reserved 2 MB huge pages (QEMU
+        # reserves a Guest's at start, and uses them as it touches them), the
+        # runner's available memory in MiB and the QEMU processes.
+        mkdir -p "${RUNNER_TEMP}/diagnostics"
+        while sleep 30; do
+          echo "$(date -u +%T) $(awk '/HugePages_Free/ {f=$2} /HugePages_Rsvd/ {r=$2} /MemAvailable/ {m=int($2/1024)} END {print "free=" f, "rsvd=" r, "avail=" m}' /proc/meminfo) qemu=$(pgrep -c qemu || true)"
+        done >"${RUNNER_TEMP}/diagnostics/hugepages.txt" &
+        timeout=120m
+        if [ "${SUITES}" = full ]; then
+          timeout=150m
+        elif [ -z "${RUN}" ]; then
           RUN="^($(awk '$1 == "smoke" { $1 = ""; print }' test/e2e/select.conf | xargs | tr ' ' '|'))\$"
         fi
-        echo "go test -run ${RUN}"
-        make gate-full GATE_RUN="${RUN}"
+        echo "go test -run '${RUN}' (empty: every suite)"
+        make gate-full E2E_TIMEOUT="${timeout}" GATE_RUN="${RUN}"
     - if: failure()
       name: diagnostics
       run: |
         d="${RUNNER_TEMP}/diagnostics"
         mkdir -p "$d"
+        grep -E 'HugePages_(Total|Free)' /proc/meminfo >"$d/meminfo.txt" || true
+        pgrep -a qemu >"$d/qemu.txt" || true
         kubectl --context kind-boxe get nodes,pods -A -o wide >"$d/pods.txt" 2>&1 || true
         kubectl --context kind-boxe get events -A --sort-by=.lastTimestamp >"$d/events.txt" 2>&1 || true
         for p in $(kubectl --context kind-boxe -n boxe-system get pods -o name 2>/dev/null); do

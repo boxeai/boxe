@@ -14,6 +14,7 @@ How the Ingress Gateway decides whether a verified Caller may reach a port of a 
 | Engine | `internal/ingresspolicy` | Decides; no I/O |
 | Consumer | `boxe-ingress-extproc run` (`internal/ingress`, `internal/personauth`) | Authenticates the Caller, resolves the target, builds the `Input`, forwards only on `Allowed` ([ingress gateway](ingress-gateway.md)) |
 | Consumer | `boxe-controller` | Calls `Validate` per policy and writes the `Accepted` condition |
+| Consumer | `boxectl` (`internal/ctl`, `internal/lint`) | `test` calls `Decide`; `explain` calls `Considered`, which decides as `Decide` does and also lists every from entry weighed, in order, with whether it matched; `lint` calls `Validate` |
 
 ## Inputs
 

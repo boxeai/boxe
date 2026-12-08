@@ -43,12 +43,12 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/net/http2"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
 
 	identityv1 "github.com/boxeai/boxe/api/proto/boxe/identity/v1"
+	"github.com/boxeai/boxe/internal/h2conn"
 	"github.com/boxeai/boxe/internal/spiffeid"
 	"github.com/boxeai/boxe/internal/tlsconfig"
 )
@@ -213,13 +213,13 @@ type tunnel struct {
 	io.Reader
 	io.WriteCloser
 	closeRead func() error
-	tr        *http2.Transport
+	cc        *http.ClientConn
 }
 
 func (t *tunnel) Close() error {
 	_ = t.WriteCloser.Close()
 	err := t.closeRead()
-	t.tr.CloseIdleConnections()
+	_ = t.cc.Close()
 	return err
 }
 func (t *tunnel) LocalAddr() net.Addr              { return &net.TCPAddr{} }
@@ -240,20 +240,31 @@ func connect(gateway string, certs []tls.Certificate, authority string) (net.Con
 	if err != nil {
 		return nil, connectResult{Error: err.Error()}
 	}
-	tr := &http2.Transport{
-		TLSClientConfig: cfg,
-		DialTLSContext: func(ctx context.Context, _, _ string, cfg *tls.Config) (net.Conn, error) {
-			return (&tls.Dialer{Config: cfg}).DialContext(ctx, "tcp", gateway)
-		},
-	}
 	pr, pw := io.Pipe()
 	req := &http.Request{Method: "CONNECT", URL: &url.URL{Scheme: "https", Host: authority}, Host: authority, Body: pr, Header: http.Header{}}
 	type res struct {
 		r   *http.Response
+		cc  *http.ClientConn
 		err error
 	}
 	ch := make(chan res, 1)
-	go func() { r, err := tr.RoundTrip(req); ch <- res{r, err} }()
+	go func() {
+		c, err := (&tls.Dialer{Config: cfg}).Dial("tcp", gateway)
+		if err != nil {
+			ch <- res{err: err}
+			return
+		}
+		cc, err := h2conn.NewClient(http.HTTP2Config{}).NewClientConn(c.(*tls.Conn))
+		if err != nil {
+			ch <- res{err: err}
+			return
+		}
+		r, err := cc.RoundTrip(req)
+		if err != nil {
+			_ = cc.Close()
+		}
+		ch <- res{r, cc, err}
+	}()
 	select {
 	case x := <-ch:
 		if x.err != nil {
@@ -261,9 +272,10 @@ func connect(gateway string, certs []tls.Certificate, authority string) (net.Con
 		}
 		if x.r.StatusCode != 200 {
 			_ = x.r.Body.Close()
+			_ = x.cc.Close()
 			return nil, connectResult{Status: x.r.StatusCode, Reason: x.r.Header.Get("boxe-deny-reason")}
 		}
-		return &tunnel{Reader: x.r.Body, WriteCloser: pw, closeRead: x.r.Body.Close, tr: tr}, connectResult{Status: 200}
+		return &tunnel{Reader: x.r.Body, WriteCloser: pw, closeRead: x.r.Body.Close, cc: x.cc}, connectResult{Status: 200}
 	case <-time.After(10 * time.Second):
 		return nil, connectResult{Error: "CONNECT timed out"}
 	}
