@@ -97,6 +97,7 @@ jobs:
         hack/agent-sandbox-up.sh
         hack/cert-manager-up.sh
         hack/audit-up.sh
+        hack/oidc-up.sh
     # make gate-full builds and pushes this tree's images, installs the
     # chart and runs the suites, as the local gate does.
     - name: e2e
@@ -104,6 +105,11 @@ jobs:
         SUITES: ${{ inputs.suites || 'smoke' }}
         RUN: ${{ inputs.run }}
       run: |
+        # The Kata pool over time: free 2 MB huge pages and QEMU processes.
+        mkdir -p "${RUNNER_TEMP}/diagnostics"
+        while sleep 30; do
+          echo "$(date -u +%T) free=$(awk '/HugePages_Free/ {print $2}' /proc/meminfo) qemu=$(pgrep -c qemu || true)"
+        done >"${RUNNER_TEMP}/diagnostics/hugepages.txt" &
         timeout=120m
         if [ "${SUITES}" = full ]; then
           timeout=240m
@@ -117,6 +123,8 @@ jobs:
       run: |
         d="${RUNNER_TEMP}/diagnostics"
         mkdir -p "$d"
+        grep -E 'HugePages_(Total|Free)' /proc/meminfo >"$d/meminfo.txt" || true
+        pgrep -a qemu >"$d/qemu.txt" || true
         kubectl --context kind-boxe get nodes,pods -A -o wide >"$d/pods.txt" 2>&1 || true
         kubectl --context kind-boxe get events -A --sort-by=.lastTimestamp >"$d/events.txt" 2>&1 || true
         for p in $(kubectl --context kind-boxe -n boxe-system get pods -o name 2>/dev/null); do
