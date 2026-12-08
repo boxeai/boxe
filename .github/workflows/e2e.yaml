@@ -84,8 +84,9 @@ jobs:
         sudo udevadm trigger --name-match=kvm
         test -c /dev/kvm
         # Kata guests are backed by 2 MB huge pages (deploy/kata/values.yaml):
-        # the runner's memory less 8 GiB, as in the VM.
-        pages=$(( ($(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1048576 - 8) * 512 ))
+        # the runner's memory less 6 GiB, 9 GiB. The VM keeps 8 GiB back, but
+        # 7 GiB here is less than TestGate's Guests hold at once.
+        pages=$(( ($(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1048576 - 6) * 512 ))
         sudo sysctl -q -w vm.nr_hugepages="${pages}" fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288
         grep -E 'HugePages_(Total|Free)' /proc/meminfo
     - name: cluster
@@ -105,10 +106,12 @@ jobs:
         SUITES: ${{ inputs.suites || 'smoke' }}
         RUN: ${{ inputs.run }}
       run: |
-        # The Kata pool over time: free 2 MB huge pages and QEMU processes.
+        # The Kata pool over time: free and reserved 2 MB huge pages (QEMU
+        # reserves a Guest's at start, and uses them as it touches them), the
+        # runner's available memory in MiB and the QEMU processes.
         mkdir -p "${RUNNER_TEMP}/diagnostics"
         while sleep 30; do
-          echo "$(date -u +%T) free=$(awk '/HugePages_Free/ {print $2}' /proc/meminfo) qemu=$(pgrep -c qemu || true)"
+          echo "$(date -u +%T) $(awk '/HugePages_Free/ {f=$2} /HugePages_Rsvd/ {r=$2} /MemAvailable/ {m=int($2/1024)} END {print "free=" f, "rsvd=" r, "avail=" m}' /proc/meminfo) qemu=$(pgrep -c qemu || true)"
         done >"${RUNNER_TEMP}/diagnostics/hugepages.txt" &
         timeout=120m
         if [ "${SUITES}" = full ]; then
