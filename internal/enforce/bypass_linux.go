@@ -26,8 +26,9 @@ import (
 // TCX program ahead of boxe's head program, a tc ingress or clsact qdisc
 // unless the head program runs first on both TCX hooks, a master device
 // (bridge, bond, VRF), an upper device (macvlan, ipvlan, VLAN, which take
-// the packet under their own name), and a netdev-family or inet ingress
-// chain or flowtable bound to it. An interface that cannot be checked is
+// the packet under their own name), MPLS input (MPLS forwarding passes no
+// netfilter hook), and a netdev-family or inet ingress chain or flowtable
+// bound to it. An interface that cannot be checked is
 // reported too: the scan fails closed. It changes nothing.
 func ScanBypasses(skip func(name string) bool) ([]Bypass, error) {
 	found, _, err := scanBypasses(skip, false)
@@ -85,6 +86,10 @@ func scanBypasses(skip func(name string) bool, attach bool) ([]Bypass, []error, 
 		if a.Xdp != nil && a.Xdp.Attached {
 			add(name, "XDP program %d attached", a.Xdp.ProgId)
 		}
+		idx := a.Index
+		if m := mplsBypass(mplsSysctl, name, func() bool { return linkExists(idx) }); m != "" {
+			add(name, "%s", m)
+		}
 		heads := true
 		for _, dir := range []tcx.Direction{tcx.Ingress, tcx.Egress} {
 			h := checkHook(a.Index, dir, attach)
@@ -128,6 +133,13 @@ func scanBypasses(skip func(name string) bool, attach bool) ([]Bypass, []error, 
 	}
 	slices.SortFunc(out, func(a, b Bypass) int { return strings.Compare(a.String(), b.String()) })
 	return slices.Compact(out), attachErrs, nil
+}
+
+// linkExists is false only when the kernel says the link is gone.
+func linkExists(index int) bool {
+	_, err := netlink.LinkByIndex(index)
+	var nf netlink.LinkNotFoundError
+	return !errors.As(err, &nf) && !gone(err)
 }
 
 // gone: the link went away during the scan.

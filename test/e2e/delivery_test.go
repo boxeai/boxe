@@ -8,7 +8,9 @@
 // Guest's port only that way: the direct paths stay dropped, other
 // certificates are refused at the handshake, and wrong UIDs, the wrong node,
 // an unclaimed warm pod and an undeclared port are refused with their
-// reasons and one decision event each.
+// reasons and one decision event each. With idl-a's address routed off the
+// node by a policy-routing rule on the delivery mark, delivery still
+// reaches idl-a: its socket is bound to idl-a's veth.
 package e2e
 
 import (
@@ -295,6 +297,38 @@ func TestIngressDelivery(t *testing.T) {
 			}
 			return false, fmt.Sprintf("%+v", r)
 		})
+	})
+
+	t.Run("misrouted-delivery-stays-on-the-veth", func(t *testing.T) {
+		// Policy routing on the delivery mark sends idl-a's address off the
+		// node, to the control plane, which claims that address and answers
+		// on 8080 (with loose reverse-path filtering on the node's uplink,
+		// as the AWS VPC CNI sets it). A marked socket that is not bound to
+		// a device goes there; delivery's socket is bound to idl-a's veth
+		// and still reaches idl-a.
+		e.installPlant(t, node, other)
+		cp := e.nodeIP(other)
+		rp := strings.TrimSpace(e.mustOnNode(node, "cat /proc/sys/net/ipv4/conf/eth0/rp_filter"))
+		t.Cleanup(func() {
+			_, _ = e.onNode(node, "ip rule del fwmark 0xb0e lookup 4243; ip route flush table 4243; echo "+rp+" > /proc/sys/net/ipv4/conf/eth0/rp_filter")
+			_, _ = e.onNode(other, "ip addr del "+aIP+"/32 dev lo")
+		})
+		e.mustOnNode(other, "ip addr add "+aIP+"/32 dev lo")
+		e.mustOnNode(node, "echo 2 > /proc/sys/net/ipv4/conf/eth0/rp_filter && ip route add "+aIP+"/32 via "+cp+" dev eth0 table 4243 && ip rule add fwmark 0xb0e lookup 4243 pref 100")
+		misrouted := e.background(t, other, "tcpserve "+aIP+":8080 120 'HTTP/1.0 200 OK\r\n\r\nMISROUTED'")
+		e.background(t, node, "dialmark "+aIP+":8080 5")
+		eventually(t, "an unbound marked socket misrouted to the control plane", 20*time.Second, func() (bool, string) {
+			out := misrouted()
+			return strings.Contains(out, "connection from"), out
+		})
+		before := strings.Count(misrouted(), "connection from")
+		r := gw(t, a)
+		if r.Status != 200 || !strings.Contains(r.Body, marker) || strings.Contains(r.Body, "MISROUTED") {
+			t.Errorf("delivery to idl-a with its address routed off the node: %+v", r)
+		}
+		if after := strings.Count(misrouted(), "connection from"); after != before {
+			t.Errorf("delivery reached the control plane:\n%s", misrouted())
+		}
 	})
 
 	nodes := e.mustKubectl("get", "nodes")

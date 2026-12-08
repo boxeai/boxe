@@ -127,9 +127,9 @@ func newGuest(t *testing.T) *guest {
 	return g
 }
 
-func (g *guest) dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+func (g *guest) dial(ctx context.Context, iface string, addr netip.AddrPort) (net.Conn, error) {
 	g.mu.Lock()
-	g.dialed = append(g.dialed, addr.String())
+	g.dialed = append(g.dialed, iface+" "+addr.String())
 	fail := g.fail
 	g.mu.Unlock()
 	if fail != nil {
@@ -351,8 +351,8 @@ func TestDeliversToTheSandboxPort(t *testing.T) {
 		t.Error("no delivery id")
 	}
 	g := h.guest.accept(t)
-	if d := h.guest.dials(); len(d) != 1 || d[0] != podIP+":8080" {
-		t.Fatalf("dialed %v, want the registration's pod IP and the requested port", d)
+	if d := h.guest.dials(); len(d) != 1 || d[0] != "veth1 "+podIP+":8080" {
+		t.Fatalf("dialed %v, want the registration's interface, pod IP and the requested port", d)
 	}
 	// Caller to Guest.
 	if _, err := pw.Write([]byte("ping")); err != nil {

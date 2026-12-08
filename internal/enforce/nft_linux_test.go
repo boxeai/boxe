@@ -67,13 +67,17 @@ func TestTableLifecycle(t *testing.T) {
 		`type nat hook prerouting priority dstnat - 10; policy accept;`,
 		`redirect to :iifname map @dns_port`,
 		`redirect to :iifname map @tunnel_port`,
+		`iifname @sandbox_src ct direction reply accept`,
 		`iifname @sandbox_src ct status dnat iifname . th dport @sandbox_listener accept`,
 		`iifname @sandbox_src counter packets 0 bytes 0 drop comment "sandbox to node, not via redirect"`,
 		`tcp dport 20000-29999 counter packets 0 bytes 0 drop comment "listener port, tcp, not from a sandbox"`,
 		`udp dport 20000-29999 counter packets 0 bytes 0 drop comment "listener port, udp, not from a sandbox"`,
-		`meta mark 0x00000b0e accept comment "ingress delivery"`,
+		`ip saddr @sandbox_ip counter packets 0 bytes 0 drop comment "sandbox source address leaving the node"`,
+		`meta mark 0x00000b0e`,
+		`oifname . ip daddr @sandbox_addr accept comment "ingress delivery"`,
 		`"vethaaaa" comment "uid-a" : 10.244.1.12`,
 		`"vethaaaa" . 20000`,
+		`10.244.1.13`,
 		`"vethbbbb" : 20003`,
 	} {
 		if !strings.Contains(out, want) {
@@ -116,6 +120,29 @@ func TestTableLifecycle(t *testing.T) {
 	if cur, err := other.Read(); err != nil || !cur.Exists || cur.Current || StateOf(cur.Elements).Sandboxes == nil {
 		t.Fatalf("other range: exists=%v current=%v err=%v", cur.Exists, cur.Current, err)
 	}
+
+	// A table of an earlier version, without a set this one has, is not
+	// current; the elements of the sets it has are still read.
+	if err := tbl.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("sh", "-c", `nft delete table inet `+TableName+` && nft -f - <<'EOF'
+table inet `+TableName+` {
+	map sandbox_src { type ifname : ipv4_addr; elements = { "vethaaaa" comment "uid-a2" : 10.244.1.12 } }
+	map tunnel_port { type ifname : inet_service; elements = { "vethaaaa" : 20004 } }
+	map dns_port { type ifname : inet_service; elements = { "vethaaaa" : 20005 } }
+}
+EOF`).CombinedOutput(); err != nil {
+		t.Fatalf("building an earlier table: %v %s", err, out)
+	}
+	if cur, err := tbl.Read(); err != nil || !cur.Exists || cur.Current || len(StateOf(cur.Elements).Sandboxes) != 1 {
+		t.Fatalf("earlier table: exists=%v current=%v err=%v elements=%+v", cur.Exists, cur.Current, err, cur.Elements)
+	}
+	cur, _ = tbl.Read()
+	if err := tbl.Apply(cur, ElementsOf(s2)); err != nil {
+		t.Fatalf("rebuild of an earlier table: %v", err)
+	}
+	assertState(t, tbl, s2)
 
 	// A table of another shape is rebuilt whole, keeping the given elements.
 	// While boxe-node owns it nobody else can change it; its owner gone,

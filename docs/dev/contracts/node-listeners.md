@@ -6,7 +6,7 @@ description: How a Sandbox's traffic reaches its own Tunnel and DNS relay on the
 
 # Node listeners
 
-How a Sandbox's traffic reaches its own Tunnel and DNS relay on the node, and how ingress delivery is told apart. All parts run in `boxe-node` but are separate packages, so this is their contract. The rule set is in `internal/enforce` (version `boxe-ruleset/v2`).
+How a Sandbox's traffic reaches its own Tunnel and DNS relay on the node, and how ingress delivery is told apart. All parts run in `boxe-node` but are separate packages, so this is their contract. The rule set is in `internal/enforce` (version `boxe-ruleset/v3`).
 
 | Side | Who | Role |
 |---|---|---|
@@ -49,14 +49,15 @@ A registration is keyed by `podUID`. The same interface name with a different `p
 
 The rule set guarantees, and the listeners may rely on:
 
-- A connection accepted on `tunnelPort`, or a datagram or connection on `dnsPort`, was redirected from this Sandbox's interface. The input chain, after admitting packets of established connections:
-  - from a Sandbox interface, admits a new connection or datagram only if it is a redirect (`ct status dnat`) and `interface . port` is in the listener set, and drops everything else;
-  - from every other interface (the node's uplinks, `lo`, exempt pods' interfaces, anything else), drops new TCP and UDP whose destination port is in the listener range.
+- A connection accepted on `tunnelPort`, or a datagram or connection on `dnsPort`, was redirected from this Sandbox's interface. The input chain:
+  - from a Sandbox interface, admits only replies to connections the node opened to it (`ct direction reply`: ingress delivery) and packets of connections redirected to its own listeners (`ct status dnat`, and `interface . port` in the listener set), established or not, and drops everything else. Connection state alone admits nothing from a Sandbox, so a related connection (from a conntrack helper or expectation another table sets) or an established flow rewritten after the redirect reaches no other socket;
+  - from every other interface (the node's uplinks, `lo`, exempt pods' interfaces, anything else), admits packets of established and related connections, and drops new TCP and UDP whose destination port is in the listener range.
 
   So connections and datagrams from other pods, other Sandboxes, other nodes and the node itself are dropped before they reach the socket, and `ss` on the node is the only way to see the listeners. Replies to connections the node opens itself are admitted whatever their port (they are established), so an overlap of the listener range with the node's ephemeral port range breaks nothing. The range is part of the table's shape: changing it rebuilds the table in one transaction.
 - Its source address is `podIP` (spoofed sources are dropped in raw prerouting).
 - `SO_ORIGINAL_DST` on the accepted socket gives the IPv4 address and port the Guest dialed, including Service and node IPs (the redirect runs before kube-proxy's DNAT).
 - Only TCP and DNS on port 53 are redirected; everything else from the interface is dropped.
+- No packet with a registered Sandbox's pod IP as its source leaves the node through the output hook (set `sandbox_ip`): the listeners answer from the node's address, and what else carries it is a copy of the Sandbox's packet (another table's `dup`, `TEE`) or a connection made on its behalf.
 
 Listeners still check, as a second layer, that the peer address equals the registration's `podIP`, and close the connection otherwise. A connection with no `SO_ORIGINAL_DST` is closed. The Tunnel identifies the Sandbox by the port it accepted on, never by the peer address.
 
@@ -71,8 +72,9 @@ Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-nod
 ## Ingress-delivery mark
 
 - `0x0b0e` (decimal 2830), set with `SO_MARK` on sockets `boxe-node` opens towards a Sandbox for ingress delivery ([ingress delivery](ingress-delivery.md)). Setting it needs `CAP_NET_ADMIN`, which `boxe-node` has.
-- The output chain admits new connections to a Sandbox interface only with this mark; replies to redirected connections are admitted by conntrack state.
+- The output chain admits new connections to a Sandbox interface only with this mark, and only to the pod IP registered for the interface the packet leaves by (`oif . daddr` in `sandbox_addr`); replies to redirected connections are admitted by conntrack state.
+- Delivery binds each socket to the registration's `interface` (`SO_BINDTODEVICE`) before it connects, so the kernel routes it only through that interface, or takes `podIP` as on-link there: no route or policy-routing rule (on the mark or otherwise) sends a delivery to another interface. Binding an unbound socket needs no capability on kernels 5.7 and later; a failure fails the dial.
 - No other boxe socket uses this mark. The Tunnel's and relay's upstream sockets carry no mark.
-- The rule admits the mark towards any Sandbox interface; which Sandbox and port a marked socket may reach is decided by ingress delivery's checks, not by the rule. Anything else on the node with `CAP_NET_ADMIN` could set the mark too: the node itself is trusted.
+- The rule admits the mark towards any Sandbox interface's own pod IP; which Sandbox and port a marked socket may reach is decided by ingress delivery's checks, not by the rule. Anything else on the node with `CAP_NET_ADMIN` could set the mark too: the node itself is trusted.
 - The delivery listener itself (default `$HOST_IP:9444`) is outside the listener port range, so the input chain's listener-range drop does not apply to it; it is protected by mTLS, not by the rule set. A Sandbox cannot reach it: every TCP connection from a Sandbox interface is redirected to its own Tunnel.
 - The value must not collide with marks the node's CNI and kube-proxy use (kube-proxy: `0x4000`, `0x8000`). It is checked on kind's CNI only.
