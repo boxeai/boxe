@@ -16,7 +16,7 @@ name: e2e
 on:
   schedule:
   - cron: '43 3 * * 1-6'
-  # Every suite: about 95 minutes, so once a week.
+  # Every suite: about 90 minutes, so once a week.
   - cron: '43 3 * * 0'
   pull_request:
     paths:
