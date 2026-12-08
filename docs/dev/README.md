@@ -100,7 +100,7 @@ There are two VMs, so that two gates can run at once:
 
 `VM=<name>` picks the VM for `make`, every `hack/` script and the e2e tests. Each VM has its own kind cluster named `boxe` with context `kind-boxe`. A VM other than `boxe` keeps its kubeconfig in `~/.kube/boxe-$VM.config`; `eval "$(VM=boxe2 hack/env.sh)"` exports it together with `VM`, so a shell set up for `boxe2` stays on `boxe2`.
 
-On a Linux machine with `/dev/kvm`, `BOXE_DOCKER=host` runs the cluster in that machine's own Docker instead of a Lima VM's: `hack/env.sh` then exports the current `DOCKER_HOST` (or the default socket), `VM` stays `boxe`, and `hack/kind-up.sh` and the other cluster scripts run as they are. The [`e2e` workflow](ci.md) runs that way. Never set it on a Mac, where the host's Docker is Docker Desktop.
+On a Linux machine with `/dev/kvm`, `BOXE_DOCKER=host` runs the cluster in that machine's own Docker instead of a Lima VM's: `hack/env.sh` then exports the current `DOCKER_HOST` (or the default socket), `VM` stays `boxe`, and `hack/kind-up.sh` and the other cluster scripts run as they are. `hack/lima-up.sh` does nothing, so `make cluster-up` works, but the host must have what it sets up in a VM: `/dev/kvm` open to the kind nodes, the huge pages and kind's inotify limits. The [`e2e` and `fresh-cluster` workflows](ci.md) run that way. Never set it on a Mac, where the host's Docker is Docker Desktop.
 
 ```sh
 make cluster-up VM=boxe2

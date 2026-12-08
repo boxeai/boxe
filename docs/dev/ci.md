@@ -14,6 +14,7 @@ description: What GitHub Actions runs on a pull request, on main, every night an
 | [`fuzz`](../../.github/workflows/fuzz.yaml): Go fuzzing with a saved corpus | the targets the change can affect, 3 min each | | every target, 10 min each | | every target, for the time you give |
 | [`release`](../../.github/workflows/release.yaml) | | | | yes | |
 | [`e2e`](../../.github/workflows/e2e.yaml): the e2e suites on kind with Kata, on `linux/amd64` | the smoke suites, when the workflow, `hack/env.sh`, `deploy/kind/` or `deploy/kata/` change | | the smoke suites, production timings; on Sundays every suite instead | | the smoke suites, every suite, or a `-run` pattern |
+| [`fresh-cluster`](../../.github/workflows/fresh-cluster.yaml): the install guide and the quickstart, as written, on kind clusters built from nothing | | | | | yes, a release you give or the latest |
 | [`site`](../../.github/workflows/site.yaml): the website | built, when the site or the docs change | built and published to GitHub Pages | | | yes |
 
 The gate on the local kind cluster ([the gate](README.md#the-gate)) stays the verdict before a merge, on arm64. The `e2e` workflow is the amd64 run.
@@ -32,6 +33,17 @@ Every suite runs weekly rather than nightly: it holds a runner for an hour and a
 **The Kata pool.** The suites are sized for the test VM's 10 GiB pool of huge pages: `TestIngressGateway`'s Guests and warm pools alone hold more than 9 GiB at once, and a Guest that finds the pool empty fails to start (QEMU: `unable to map backing store for guest RAM: Cannot allocate memory`). The runner keeps 5 GiB of its memory for itself and gives the rest, 10 GiB, to the pool; the VM keeps 8 GiB, for use beside the cluster. With 5 GiB kept, the runner's available memory stays above about 2.9 GiB through every suite.
 
 **A failed run** keeps the pods, events, boxe's logs and `kind export logs` as the `e2e-diagnostics` artifact for 7 days, with `hugepages.txt`: every 30 s, the pool's free and reserved huge pages (QEMU reserves a Guest's at start and takes them as the Guest touches them, so free less reserved is what a new Guest can get), the runner's available memory in MiB and the number of QEMU processes.
+
+## The `fresh-cluster` workflow
+
+It checks the user docs, not the code: that a reader who runs the commands of [the install guide](../install.md) and [the quickstart](../quickstart.md) in order gets what the docs say. [`hack/doc-run.py`](../../hack/doc-run.py) runs the shell blocks of one section of a doc as they stand, in one shell session across blocks (exported variables and the working directory carry over), and checks that the output holds every line of a `text` block that follows a shell block. A block with no such output must exit 0. So a command that is wrong, missing or out of order fails the run, at the doc's own section and block.
+
+Two jobs, on the same runner setup as `e2e`:
+
+- **install**: a kind cluster with nothing on it but what the guide's prerequisites table asks of the nodes (a control-plane node, which keeps its taint, a node for everything else, and a sandbox node, labelled and joining with both taints; no feature gates). The kind nodes get what Kata needs and a kind node lacks (`/dev/kvm` opened, D-Bus, a large `/dev/shm`). Then the guide: its prerequisites, the public roots from a checkout of the release, the install of the published chart (the latest release, or the one given), its verification and the outcomes it lists, and the quickstart from step 4 in that checkout.
+- **quickstart**: both parts of the quickstart from this tree, with `BOXE_DOCKER=host` for the VM. Part 2 runs with a dummy model API key: the model API answers 401, and the decision event shows the key injected. The Guest shell of part 2's step 4 runs through `exec`.
+
+Run it after changing either doc, and before a release: `gh workflow run fresh-cluster.yaml --ref <branch> [-f version=<version>]`. A step that departs from the docs says how in the workflow.
 
 ## The `ci` jobs
 
