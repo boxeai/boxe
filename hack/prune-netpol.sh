@@ -8,7 +8,7 @@ eval "$("$ROOT/hack/env.sh")"  # VM: which VM's cluster (its KUBECONFIG)
 CTX="${CTX:-kind-boxe}"
 NS=boxe-system
 want="$(helm template boxe "$ROOT/deploy/charts/boxe" --namespace "$NS" -f "$ROOT/deploy/kind/boxe-values.yaml" |
-  kubectl create --dry-run=client -f - -o jsonpath='{.kind} {.metadata.namespace}/{.metadata.name}{"\n"}' |
+  kubectl --context "$CTX" create --dry-run=client -f - -o jsonpath='{.kind} {.metadata.namespace}/{.metadata.name}{"\n"}' |
   awk '$1=="NetworkPolicy"{print $2}' | sort -u)"
 # An empty set would delete every policy: the chart defines some.
 [ -n "$want" ] || { echo "the boxe chart rendered no NetworkPolicy" >&2; exit 1; }
