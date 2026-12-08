@@ -277,6 +277,7 @@ func run(o options, log *slog.Logger) error {
 		func(err error, retryIn time.Duration) {
 			log.Error("kernel change events lost; resubscribing, the periodic check covers meanwhile", "err", err, "retryIn", retryIn)
 		})
+	taint := &nodeagent.NodeTaint{Client: cs, Node: o.nodeName}
 	rec := &nodeagent.Reconciler{
 		Config: nodeagent.Config{
 			NodeName: o.nodeName, TrustDomain: o.trustDomain,
@@ -288,7 +289,11 @@ func run(o options, log *slog.Logger) error {
 			PrivilegedSafe: (&runtimecheck.Checker{CRI: cri, Kube: cs, TTL: time.Minute}).Safe,
 		},
 		Table: table,
-		Taint: &nodeagent.NodeTaint{Client: cs, Node: o.nodeName},
+		Taint: taint,
+		// Cilium is not supported on sandbox nodes: its devices keep the
+		// node tainted, whatever -node-interfaces names.
+		CiliumDevices: func() ([]string, error) { return podnet.PresentLinks(nodeagent.CiliumDeviceNames) },
+		Event:         taint.Event,
 		Guard: &enforce.LinkGuard{AttachFailed: func(err error) {
 			log.Warn("attaching boxe's TCX head program to a pod interface failed; a tc qdisc on it is then a bypass", "err", err)
 		}},

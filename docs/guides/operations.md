@@ -53,6 +53,12 @@ At the Ingress Gateway, every refusal between authenticating the Caller and admi
 boxectl explain -f policies/ -n research -l boxe.dev/class=model-agent GET https://api.anthropic.com/v1/models
 ```
 
+For a call to a Sandbox, give the caller and `INGRESS <port>`; it decides with the Ingress Gateway's code and says, for each from entry on the port, why it does or does not match:
+
+```shell
+boxectl explain -f policies/ -n research -l boxe.dev/profile=web-app --creator alice --person bob --groups research-team INGRESS 8080
+```
+
 Fix the policy, add the case to its `.tests.yaml`, run `boxectl test`, then apply. See [Egress](egress.md).
 
 ## Decision events
@@ -242,7 +248,7 @@ Each gateway's ext_proc turns Envoy's own log (connections Envoy decided alone, 
 
 ## Node startup taint
 
-Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` removes it only after its first rule set is applied and checked, re-checks the rules and the pod interfaces on every kernel change and every 2 seconds, and puts the taint back while the table is missing or not exactly as built, or a pod interface has a bypass (below). An admission policy lets `boxe-node` change only that one taint, only on its own node.
+Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` removes it only after its first rule set is applied and checked, re-checks the rules and the pod interfaces on every kernel change and every 2 seconds, and puts the taint back while the table is missing or not exactly as built, or a pod interface has a bypass (below). It also keeps the taint on a node running Cilium, which is not supported on sandbox nodes, and records a Warning Event `CiliumNotSupported` on the node. An admission policy lets `boxe-node` change only that one taint, only on its own node.
 
 So no new Sandbox is scheduled on a node that cannot confine it. Independently, a standing rule drops all traffic from any pod interface `boxe-node` has not registered, so a pod that does land there has no network until it is registered.
 
@@ -330,7 +336,7 @@ kubectl -n boxe-system get secret boxe-identity-ca -o jsonpath='{.data.pool\.jso
 
 **A compromised CA key** must stop being trusted at once, so skip the overlap: upgrade with that CA's `ageIn` and `ageOut` set to `1m`, rotate it now, wait for the job to log `removed` for the old CA, then restore the values. Every new handshake with a certificate the old root signed then fails. A bundle is checked only at the handshake, so connections opened before stay up until they close or their certificate expires: once the bundles have reloaded (a minute or two), restart what holds them, `boxe-egress` for the Sandbox CA (Tunnel connections) and every component for the component CA.
 
-**Egress MITM CA.** A Guest's bundle file follows the Guest bundle, but a process keeps the roots it loaded, and so do the system store the base image fills at start and a nested container already running. So a Sandbox started before a new root was published may not trust it, and once that root signs, its inspected TLS fails until the process restarts or the Sandbox is recreated. The 7-day age-in gives Sandboxes time to be replaced. Each such pod gets a Warning Event, reason `TrustBundleStale`, when the root is added and again when it signs:
+**Egress MITM CA.** A Guest's bundle file follows the Guest bundle, and with the base image so do the system store and nested containers already running, but a process keeps the roots it loaded. So a process started before a new root was published, `dockerd` among them (it pulls images through inspected registries), does not trust it, and once that root signs, its inspected TLS fails until the process restarts or the Sandbox is recreated. New processes are unaffected. The 7-day age-in gives Sandboxes time to be replaced. Each such pod gets a Warning Event, reason `TrustBundleStale`, when the root is added and again when it signs:
 
 ```shell
 kubectl get events -A --field-selector reason=TrustBundleStale

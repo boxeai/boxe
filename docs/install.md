@@ -31,9 +31,39 @@ cosign verify ghcr.io/boxeai/boxe/boxe-node:<version> \
 | cert-manager 1.17 or later, with its webhook | It issues and renews boxe's five CA roots. The ingress serving root uses `nameConstraints`, on by default from 1.17. The kind cluster runs the pinned release in `deploy/cert-manager/` |
 | Dedicated sandbox nodes, labelled `boxe.dev/sandbox-node=true` and joining with the taints `boxe.dev/sandbox-node=true:NoSchedule` and `boxe.dev/not-enforcing:NoSchedule` | `boxe-node` runs only there and removes `not-enforcing` once its rules are in place, so no Sandbox lands on a node before the node can confine it |
 | Other nodes for the gateways and controllers | Platform components never run on sandbox nodes |
-| A CNI that gives each pod a veth whose host end is in the node's root network namespace, not enslaved to a bridge and with no XDP program on it | Enforcement sits on that host end. `boxe-node` puts its own TCX program first on each pod veth, which keeps every packet from tc programs and later TCX programs, and quarantines (sets down) a pod veth with a master, an XDP program or a TCX program ahead of its own, because those act before its rules: bridge-based CNIs (Flannel's `cni0`, the `bridge` plugin) and Docker's `docker0` on the node are not supported on sandbox nodes. The AWS VPC CNI's network policy agent is, on kernels 6.6 and later (Amazon Linux 2023's 6.12 kernel, not its 6.1), but NetworkPolicy then does not apply to Sandbox pods (`boxe-node` writes a Warning Event on each NetworkPolicy that selects one); on older kernels its tc programs get every pod veth quarantined. Cilium is untested. kind's default CNI qualifies |
+| A CNI that gives each pod a veth whose host end is in the node's root network namespace, not enslaved to a bridge and with no XDP program on it | Enforcement sits on that host end. `boxe-node` puts its own TCX program first on each pod veth, which keeps every packet from tc programs and later TCX programs, and quarantines (sets down) a pod veth with a master, an XDP program or a TCX program ahead of its own, because those act before its rules: bridge-based CNIs (Flannel's `cni0`, the `bridge` plugin) and Docker's `docker0` on the node are not supported on sandbox nodes. The AWS VPC CNI's network policy agent is, on kernels 6.6 and later (Amazon Linux 2023's 6.12 kernel, not its 6.1), but NetworkPolicy then does not apply to Sandbox pods (`boxe-node` writes a Warning Event on each NetworkPolicy that selects one); on older kernels its tc programs get every pod veth quarantined. Cilium is not supported on sandbox nodes: it delivers to pods with BPF redirects from its tunnel and host devices, past the node's forward and output hooks where boxe drops traffic to a Sandbox. A node with a device named `cilium_host`, `cilium_net` or `cilium_vxlan` keeps the taint `boxe.dev/not-enforcing` and gets a Warning Event `CiliumNotSupported`, whatever `-node-interfaces` names. kind's default CNI qualifies |
+| With kube-proxy in IPVS mode, a NodePort range apart from `boxe-node`'s listener range (`-port-range`, default 20000-29999) | IPVS takes a connection to a virtual service after `boxe-node`'s input rules, so a NodePort inside the listener range would take a Sandbox's redirected connections ([security](security.md#residual-risks)). The default NodePort range, 30000-32767, is apart |
+| MPLS input off on pod veths (`net.mpls.conf.<veth>.input = 0`, the default) | MPLS forwarding passes no netfilter hook. `boxe-node` quarantines a pod veth with MPLS input on |
 
 System pods that must run on sandbox nodes need a namespace `boxe-node` exempts, or their traffic is dropped like an unregistered pod's. The chart exempts `kube-system` and `local-path-storage` by default; set `node.exemptNamespaces` to add yours, such as the Kata installer's.
+
+### Install the prerequisites
+
+On a cluster that has none of Kata, agent-sandbox and cert-manager yet, these install the versions boxe is tested with. Kata goes on the sandbox nodes only, with the QEMU runtime, whose RuntimeClass is `kata-qemu` (the default of `settings.sandboxRuntimeClasses`). Its installer tolerates both sandbox node taints, so Kata is in place before `boxe-node` lifts `not-enforcing`:
+
+```shell
+cat > kata-values.yaml <<'EOF'
+deploymentMode: daemonset
+nodeSelector: {boxe.dev/sandbox-node: "true"}
+tolerations:
+- {key: boxe.dev/sandbox-node, operator: Exists}
+- {key: boxe.dev/not-enforcing, operator: Exists}
+shims:
+  disableAll: true
+  qemu: {enabled: true}
+defaultShim: {amd64: qemu, arm64: qemu}
+EOF
+helm upgrade --install kata-deploy oci://ghcr.io/kata-containers/kata-deploy-charts/kata-deploy --version 4.4.0 \
+  --namespace kube-system -f kata-values.yaml --wait --timeout 15m
+kubectl -n kube-system rollout status ds/kata-deploy --timeout=15m
+kubectl apply --server-side -f https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.12/sandbox-with-extensions.yaml
+kubectl apply --server-side -f https://github.com/cert-manager/cert-manager/releases/download/v1.20.2/cert-manager.yaml
+kubectl -n agent-sandbox-system rollout status deploy --timeout=180s
+kubectl -n cert-manager rollout status deploy --timeout=180s
+kubectl get runtimeclass kata-qemu
+```
+
+`deploy/agent-sandbox/` and `deploy/cert-manager/` in the repository hold the same two manifests, and [`deploy/kata/values.yaml`](../deploy/kata/values.yaml) the Kata values of the kind cluster, which also tune QEMU for nested virtualisation on Apple silicon.
 
 ## Choose the install settings
 
@@ -52,7 +82,28 @@ The install's settings are the `settings` values of the `boxe` chart, published 
 
 The chart also writes the trust domain into the gateways' Envoy configuration, which cannot read environment variables. `boxectl test`, `explain` and `lint` decide with the default ingress domain and audience; give them `--ingress-domain` and `--ingress-audience` to decide as an install with others does.
 
+## Publish the public roots
+
+Guests trust one bundle: Mozilla's public roots plus the Egress Gateway's root. The CronJob `boxe-ca-rotate` publishes the gateway's root as ClusterTrustBundle `boxe.dev:egress-mitm:primary`, and joins it with every `boxe.dev/public-roots` bundle into the Guest bundle `boxe.dev:guest-trust:primary`. It creates no Guest bundle without public roots, so no Sandbox starts until they are published. Publish them yourself, before installing the chart, with the script in a checkout of the release you install:
+
+```shell
+git clone --depth 1 --branch v<version> https://github.com/boxeai/boxe.git && cd boxe
+BOXE_CONTEXT=<your context> hack/public-roots.sh
+```
+
+It applies ClusterTrustBundle `boxe.dev:public-roots:mozilla` from a pinned extract of Mozilla's roots, and needs `curl`, `shasum` and `kubectl`. Run it again after updating the pin. A change reaches the Guest bundle within a minute, and running Sandboxes' bundle files soon after (processes keep the roots they loaded), so a mistake in the public roots reaches running Sandboxes, not only new ones. Only platform admins should be able to publish to the signer `boxe.dev/public-roots`; boxe only reads it.
+
+The rest of this page runs from that checkout: the quickstart's examples and `boxectl` come from it too.
+
 ## Install
+
+`my-values.yaml` holds the [settings](#choose-the-install-settings) you chose and any other values, such as the nodes the platform components run on ([below](#images-and-placement)). A release needs no image values. For example:
+
+```yaml
+settings:
+  ingressDomain: sandboxes.example.com
+  sandboxRuntimeClasses: [kata-qemu]
+```
 
 From a release (`<version>` without the `v`, such as `1.2.3`):
 
@@ -96,16 +147,6 @@ helm template boxe deploy/charts/boxe -n boxe-system -f my-values.yaml | less
 [`deploy/charts/boxe/values.yaml`](../deploy/charts/boxe/values.yaml) lists every value with its default. Envoy is pinned by digest (`envoy.image`).
 
 ## After the components
-
-### Publish the public roots
-
-Guests trust one bundle: Mozilla's public roots plus the Egress Gateway's root. Job `boxe-egress-init` publishes the gateway's root as ClusterTrustBundle `boxe.dev:egress-mitm:primary`. Publish the public roots yourself:
-
-```shell
-BOXE_CONTEXT=<your context> hack/public-roots.sh
-```
-
-It applies ClusterTrustBundle `boxe.dev:public-roots:mozilla` from a pinned extract of Mozilla's roots. Run it again after updating the pin. Publish them before installing the chart: boxe's CA rotation job joins every `boxe.dev/public-roots` bundle with the interception roots into the Guest bundle `boxe.dev:guest-trust:primary`, and creates none without public roots, so no Sandbox starts until they are published. A change reaches the Guest bundle within a minute, and running Sandboxes' bundle files soon after (processes keep the roots they loaded), so a mistake in the public roots reaches running Sandboxes, not only new ones. Only platform admins should be able to publish to the signer `boxe.dev/public-roots`; boxe only reads it.
 
 ### Write a SandboxClass
 
@@ -169,17 +210,28 @@ kubectl get clustertrustbundles
 kubectl get nodes -l boxe.dev/sandbox-node=true -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints[*].key
 ```
 
-- `clustertrustbundles` lists the component identity, Sandbox identity, token issuer, egress MITM, ingress serving and public roots bundles.
-- Every sandbox node lists `boxe.dev/sandbox-node` and no longer `boxe.dev/not-enforcing`. A node that keeps `not-enforcing` has no enforcing rule set: read the log of the `boxe-node` pod on it. `boxe-node` cannot start without its component certificate, so a node also stays tainted while `boxe-podcert` is down.
+- `clustertrustbundles` lists the component identity, Sandbox identity, token issuer, egress MITM, ingress serving, public roots and Guest trust bundles. The CAs appear within a minute or two of the install.
+- Every sandbox node lists `boxe.dev/sandbox-node` and no longer `boxe.dev/not-enforcing`. A node that keeps `not-enforcing` has no enforcing rule set: read the log of the `boxe-node` pod on it. `boxe-node` cannot start without its component certificate, so a node also stays tainted while `boxe-podcert` is down. A node running Cilium stays tainted and has a `CiliumNotSupported` Event (`kubectl get events -n default --field-selector reason=CiliumNotSupported`).
 
 Check that the CRD skew guard is not denying everything. All three gauges must be `0`:
 
 ```shell
-kubectl -n boxe-system port-forward deploy/boxe-controller 9091:9091 &
+kubectl -n boxe-system port-forward deploy/boxe-controller 9091:9091 >/dev/null & sleep 3
 curl -s localhost:9091/metrics | grep -E '^boxe_(egress_policy_crd_schema_outdated|egress_policy_schema_sentinel_invalid|ingress_policy_schema_sentinel_invalid) '
+kill $!
 ```
 
-Then follow the [quickstart](quickstart.md#4-create-a-sandbox) from step 4 on your cluster, with your own RuntimeClass in the class.
+```text
+boxe_egress_policy_crd_schema_outdated 0
+boxe_egress_policy_schema_sentinel_invalid 0
+boxe_ingress_policy_schema_sentinel_invalid 0
+```
+
+Then try a Sandbox: build `boxectl` in the checkout (it needs Go) and follow the [quickstart](quickstart.md#4-create-a-sandbox) from step 4, with your kubectl context in place of `kind-boxe` and, if yours differs, your Kata RuntimeClass in place of `kata-qemu` in `examples/quickstart/namespace.yaml`:
+
+```shell
+go build -o bin/boxectl ./cmd/boxectl && export PATH="$PWD/bin:$PATH"
+```
 
 ## Upgrade
 

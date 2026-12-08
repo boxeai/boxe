@@ -26,7 +26,7 @@ make cluster-up
 eval "$(hack/env.sh)"
 ```
 
-`make cluster-up` starts the Lima VM `boxe`, creates the kind cluster `boxe` in it, installs Kata on the sandbox nodes and installs agent-sandbox. Running it again is safe. `hack/env.sh` points `DOCKER_HOST` at the VM's Docker, which the image builds need.
+`make cluster-up` starts the Lima VM `boxe`, creates the kind cluster `boxe` in it, installs Kata on the sandbox nodes, agent-sandbox and cert-manager, and turns on the API server's audit log. Running it again is safe. `hack/env.sh` points `DOCKER_HOST` at the VM's Docker, which the image builds need.
 
 The kubectl context is `kind-boxe`. Pass it on every command:
 
@@ -37,7 +37,7 @@ kubectl --context kind-boxe get nodes
 ### 2. Install boxe
 
 ```shell
-make images              # build every component and load it into kind
+make images              # build every component and push it to the VM's local registry
 make sandbox-base-image  # the Guest base image
 hack/public-roots.sh     # publish the public CA roots that Guests trust
 make deploy              # the boxe Helm chart, CRDs first
@@ -192,14 +192,16 @@ kubectl --context kind-boxe apply -f examples/model-agent/team.yaml -f examples/
 
 ### 2. The key and the grant
 
-[`credential.yaml`](../examples/model-agent/credential.yaml) is a Secret `research/anthropic`, and the Kubernetes provider's namespace policy, which lets `research`'s Sandboxes read the Secrets in `research`. The provider reads the policy at start, so restart it after applying: `kubectl --context kind-boxe -n boxe-system rollout restart deployment/boxe-credprovider-k8s`. Put your key in as you apply it, so it is never written to a file:
+[`credential.yaml`](../examples/model-agent/credential.yaml) is a Secret `research/anthropic`, and the Kubernetes provider's namespace policy, which lets `research`'s Sandboxes read the Secrets in `research`. Put your key in as you apply it, so it is never written to a file. The provider reads the policy at start, so restart it after applying:
 
 ```shell
 sed "s/REPLACE-ME-with-your-anthropic-api-key/$ANTHROPIC_API_KEY/" examples/model-agent/credential.yaml \
   | kubectl --context kind-boxe apply -f -
+kubectl --context kind-boxe -n boxe-system rollout restart deployment/boxe-credprovider-k8s
+kubectl --context kind-boxe -n boxe-system rollout status deployment/boxe-credprovider-k8s --timeout=300s
 ```
 
-A Secret is served only if it has that label and an admin has granted its namespace. Nothing is granted by default, not even a Team's own namespace.
+A Secret is served only if an admin has granted its namespace. Nothing is granted by default, not even a Team's own namespace.
 
 ### 3. The policy
 

@@ -33,7 +33,13 @@ const IngressDeliveryMark = 0x0b0e
 //
 // v2: the input chain also drops new TCP and UDP to the listener
 // port range from every interface that is not a Sandbox's.
-const RulesetVersion = "boxe-ruleset/v2"
+//
+// v3: the input chain admits from a Sandbox only replies to connections the
+// node opened and redirected packets to its own listeners, never by
+// connection state alone; the output chain drops every packet with a
+// Sandbox's source address, and admits the ingress-delivery mark only
+// towards the Sandbox's own (interface, pod IP) pair.
+const RulesetVersion = "boxe-ruleset/v3"
 
 // PortRange is the inclusive listener port range the rule set protects.
 type PortRange struct{ Min, Max uint16 }
@@ -54,13 +60,14 @@ const (
 	SetTunnelPort      = "tunnel_port"      // map ifname : inet_service
 	SetDNSPort         = "dns_port"         // map ifname : inet_service
 	SetSandboxAddr     = "sandbox_addr"     // set ifname . ipv4_addr
+	SetSandboxIP       = "sandbox_ip"       // set ipv4_addr
 	SetSandboxListener = "sandbox_listener" // set ifname . inet_service
 	SetNodeIface       = "node_iface"       // set ifname
 	SetExempt          = "exempt"           // set ifname
 )
 
 // SetNames lists every set and map of the table.
-var SetNames = []string{SetSandboxSrc, SetTunnelPort, SetDNSPort, SetSandboxAddr, SetSandboxListener, SetNodeIface, SetExempt}
+var SetNames = []string{SetSandboxSrc, SetTunnelPort, SetDNSPort, SetSandboxAddr, SetSandboxIP, SetSandboxListener, SetNodeIface, SetExempt}
 
 // ifNameSize is IFNAMSIZ: interface names are at most 15 bytes plus a NUL.
 const ifNameSize = 16
@@ -224,6 +231,7 @@ func ElementsOf(s State) Elements {
 		es.add(SetTunnelPort, Element{Key: ifname(sb.Interface), Val: port(sb.TunnelPort)})
 		es.add(SetDNSPort, Element{Key: ifname(sb.Interface), Val: port(sb.DNSPort)})
 		es.add(SetSandboxAddr, Element{Key: concat(ifname(sb.Interface), ip[:])})
+		es.add(SetSandboxIP, Element{Key: ip[:]})
 		es.add(SetSandboxListener, Element{Key: concat(ifname(sb.Interface), port(sb.TunnelPort))})
 		es.add(SetSandboxListener, Element{Key: concat(ifname(sb.Interface), port(sb.DNSPort))})
 	}

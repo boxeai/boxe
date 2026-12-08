@@ -481,6 +481,7 @@ kubectl --context %[1]s -n %[2]s create configmap pin-probe --from-file=creds_pr
 		return err == nil, out
 	})
 	dlKubectl(t, "-n", pinNS, "wait", "pod/"+pinPod, "pod/pin-origin", "--for=condition=Ready", "--timeout=300s")
+	waitServiceEndpoints(t, pinNS, 2*time.Minute)
 	served := func(t *testing.T) {
 		t.Helper()
 		dlEventually(t, 3*time.Minute, "the gateway serves the Guest", func() (bool, string) {

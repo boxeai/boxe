@@ -39,6 +39,7 @@ const (
 	CommentNodeToSandbox = "node to sandbox"
 	CommentListenerTCP   = "listener port, tcp, not from a sandbox"
 	CommentListenerUDP   = "listener port, udp, not from a sandbox"
+	CommentSandboxSource = "sandbox source address leaving the node"
 )
 
 // metaKeyIIFKIND is NFT_META_IIFKIND, missing from x/sys/unix.
@@ -254,10 +255,13 @@ func (t *Table) Read() (Current, error) {
 		s := byName[w.Name]
 		if s == nil || s.IsMap != w.IsMap || s.KeyType.Bytes != w.KeyType.Bytes ||
 			(w.IsMap && s.DataType.Bytes != w.DataType.Bytes) {
+			// A table of an earlier version may lack a set: its other
+			// elements are still read, so that the rebuild keeps the
+			// registrations' ports.
 			if cur.Mismatch == "" {
 				cur.Mismatch = "set " + w.Name + " missing or of another type"
 			}
-			return cur, nil
+			continue
 		}
 		elems, err := c.GetSetElements(s)
 		if err != nil {
@@ -422,6 +426,8 @@ func sets(tb *nftables.Table) map[string]*nftables.Set {
 			Comment: "Sandbox interface : its DNS relay port"},
 		{Name: SetSandboxAddr, KeyType: addrConcat, Concatenation: true,
 			Comment: "(interface, pod IP) pairs a Sandbox may send from"},
+		{Name: SetSandboxIP, KeyType: nftables.TypeIPAddr,
+			Comment: "Sandbox pod IPs: no packet the node sends carries one as its source"},
 		{Name: SetSandboxListener, KeyType: listenerConcat, Concatenation: true,
 			Comment: "(interface, port): the listeners a Sandbox may reach after redirection"},
 		{Name: SetNodeIface, KeyType: nftables.TypeIFName, Comment: "the node's own uplink interfaces"},
@@ -527,14 +533,20 @@ func (t *Table) rules(tb *nftables.Table, ss map[string]*nftables.Set) map[strin
 				iif(), mapTo(ss[SetTunnelPort]), redirect()),
 		},
 		chainInput: {
+			// From a Sandbox, never by connection state alone: another
+			// table's conntrack helper or expectation, or a packet rewritten
+			// after the redirect, must not reach the node. Replies to
+			// connections the node opened to the Sandbox (ingress delivery).
+			r("", iif(), in(ss[SetSandboxSrc]), &expr.Ct{Register: 1, Key: expr.CtKeyDIRECTION},
+				eq(1, []byte{1}), accept()),
+			// Connections redirected to its own listeners, every packet.
+			r("", iif(), in(ss[SetSandboxSrc]), &expr.Ct{Register: 1, Key: expr.CtKeySTATUS}, mask(1, ctStatusDNAT), neq0(1),
+				iif(), dport(2), in(ss[SetSandboxListener]), accept()),
+			r(CommentNotViaRedir, iif(), in(ss[SetSandboxSrc]), counter(), drop()),
 			// Replies to connections the node (or a host-network pod) opened,
 			// whatever their source port, and the rest of every connection
 			// admitted below.
 			r("", ctEstablishedRelated(), accept()),
-			// From a Sandbox: only connections redirected to its own listeners.
-			r("", iif(), in(ss[SetSandboxSrc]), &expr.Ct{Register: 1, Key: expr.CtKeySTATUS}, mask(1, ctStatusDNAT), neq0(1),
-				iif(), dport(2), in(ss[SetSandboxListener]), accept()),
-			r(CommentNotViaRedir, iif(), in(ss[SetSandboxSrc]), counter(), drop()),
 			// From anywhere else (other pods, the node itself on lo or its
 			// uplink, other nodes): nothing new reaches the listener range.
 			// Everything else on those interfaces is not boxe's.
@@ -546,9 +558,21 @@ func (t *Table) rules(tb *nftables.Table, ss map[string]*nftables.Set) map[strin
 			r(CommentForwardTo, oif(), in(ss[SetSandboxSrc]), counter(), drop()),
 		},
 		chainOutput: {
+			// Nothing the node sends carries a Sandbox's address as its
+			// source: the node answers a redirected connection from its own
+			// address. What does is a copy of a Sandbox's packet another
+			// table made (dup, TEE) or a packet forwarded on its behalf.
+			r(CommentSandboxSource, nfproto(unix.NFPROTO_IPV4),
+				&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 12, Len: 4},
+				in(ss[SetSandboxIP]), counter(), drop()),
 			r("", oif(), notIn(ss[SetSandboxSrc]), accept()),
 			r("", ctEstablishedRelated(), accept()),
-			r(CommentIngressDeliv, meta(expr.MetaKeyMARK, 1), eq(1, binaryutil.NativeEndian.PutUint32(IngressDeliveryMark)), accept()),
+			// Ingress delivery, only to the pod IP of the Sandbox whose
+			// interface the packet leaves by.
+			r(CommentIngressDeliv, meta(expr.MetaKeyMARK, 1), eq(1, binaryutil.NativeEndian.PutUint32(IngressDeliveryMark)),
+				nfproto(unix.NFPROTO_IPV4), oif(),
+				&expr.Payload{DestRegister: 2, Base: expr.PayloadBaseNetworkHeader, Offset: 16, Len: 4},
+				in(ss[SetSandboxAddr]), accept()),
 			r(CommentNodeToSandbox, counter(), drop()),
 		},
 	}

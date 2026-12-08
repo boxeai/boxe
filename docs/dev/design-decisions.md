@@ -77,7 +77,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 - The head program is first only until another program attaches with `BPF_F_BEFORE`. `boxe-node` does not move itself back ahead: the veth is quarantined until that program is gone. A TCX attach sends no kernel event, so that is found by the 2-second check.
 - Between a veth's creation and the attach, the CNI's tc programs run. They see packets before the inet hooks for that time, as before.
 - The head program outlives `boxe-node` (it is attached without a BPF link), so a restart leaves no gap. It stays on the veths of pods that outlive an uninstall.
-- Whether it covers Cilium depends on whether Cilium uses legacy tc or appends to TCX; that is untested.
+- Cilium is not supported. It attaches at the tail of the TCX chain, behind the head program, but it delivers to pods with BPF redirects that skip the forward and output hooks, so `boxe-node` keeps a node with Cilium's devices tainted.
 
 **Alternatives rejected.**
 - Trusting known programs by name or pin path: tied to one CNI, broken when it renames its programs, and the agent's programs can redirect (its TCP-reset-on-deny path calls `bpf_redirect`), behind a runtime flag.
@@ -128,7 +128,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 **Consequences.**
 - The install needs cert-manager 1.17 or later (the ingress root's name constraints are on by default from 1.17).
 - One CronJob holds `attest` on boxe's signer names and writes every boxe ClusterTrustBundle; the signers hold no write access to Secrets or bundles. It runs every minute, so a step lands up to a minute after its time.
-- A Guest's processes load their trust at start ([below](#a-guests-trust-bundle-is-one-clustertrustbundle-joined-by-the-rotation-job)), so the interception CA's age-in is 7 days and a Sandbox older than that, when a new root signs, fails inspected TLS until recreated. Such pods get a `TrustBundleStale` Warning Event when the root is added and when it signs.
+- A Guest's processes load their trust at start ([below](#a-guests-trust-bundle-is-one-clustertrustbundle-joined-by-the-rotation-job)), so the interception CA's age-in is 7 days and a process older than that, when a new root signs, fails inspected TLS until it restarts or the Sandbox is recreated. Such pods get a `TrustBundleStale` Warning Event when the root is added and when it signs.
 - The Sandbox Token signing keys and the People session key are not certificates: init Jobs still create them.
 
 **Alternatives rejected.**
@@ -147,7 +147,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 - Public roots reach Guests through the rotation job: a change to a `boxe.dev/public-roots` bundle is in the Guest bundle after the next run. That signer stays the platform admins'; boxe only reads it.
 - The job never publishes a Guest bundle without public roots. When they are missing, empty or unreadable, the Guest bundle keeps its certificates and still gains every root the interception pool gains, and the run fails. With no Guest bundle, no Sandbox pod starts.
 - The Guest bundle is published before the interception pool is written, as the CA's own bundle is, so no certificate is signed by a root the Guest bundle lacks.
-- boxe guarantees the bundle at start. The kubelet keeps the file current, and with `kata-qemu` a running Guest sees a change within seconds, but whether it does depends on how the runtime shares volumes, and a process that has loaded its roots, the system store and a nested container already running keep what they had. So the interception CA keeps its 7-day age-in and the `TrustBundleStale` warning.
+- boxe guarantees the bundle at start. The kubelet keeps the file current, and with `kata-qemu` a running Guest sees a change within seconds, but whether it does depends on how the runtime shares volumes. The base image's system store and nested containers follow the file, but a process that has loaded its roots keeps what it had. So the interception CA keeps its 7-day age-in and the `TrustBundleStale` warning.
 - A mistake in the public roots reaches running Sandboxes, not only new ones.
 - No install setting names an init image. A hand-written template mounts the same volume.
 

@@ -78,9 +78,10 @@ rules:
   resources: [networkpolicies]
   verbs: [list, watch]
 # The certificate record (internal/certrecord): one Event per installed
-# Sandbox Certificate, read by boxectl sandbox; and the NetworkPolicy
-# notice, a Warning regarding a NetworkPolicy that has no effect on the
-# Sandbox pods it selects. Create only.
+# Sandbox Certificate, read by boxectl sandbox; a Warning Event on its node
+# when it finds Cilium's devices there; and the NetworkPolicy notice, a
+# Warning regarding a NetworkPolicy that has no effect on the Sandbox pods
+# it selects. Create only.
 - apiGroups: [events.k8s.io]
   resources: [events]
   verbs: [create]

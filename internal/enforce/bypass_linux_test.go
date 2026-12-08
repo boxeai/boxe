@@ -114,6 +114,21 @@ ip link set vbxup up
 			t.Fatalf("scan: %v", bs)
 		}
 	})
+	t.Run("mpls input", func(t *testing.T) {
+		if _, err := os.Stat("/proc/sys/net/mpls/conf/vbxpod/input"); err != nil {
+			t.Skipf("module mpls_router not loaded: %v", err)
+		}
+		must("echo 1 > /proc/sys/net/mpls/conf/vbxpod/input")
+		bs := scan()
+		must("echo 0 > /proc/sys/net/mpls/conf/vbxpod/input")
+		want := Bypass{Interface: "vbxpod", What: "MPLS input enabled (net.mpls.conf.vbxpod.input = 1)"}
+		if len(bs) != 1 || bs[0] != want {
+			t.Fatalf("scan: %v, want [%v]", bs, want)
+		}
+		if bs := scan(); len(bs) != 0 {
+			t.Fatalf("after removal: %v", bs)
+		}
+	})
 	t.Run("skipped interface", func(t *testing.T) {
 		must("tc qdisc add dev vbxup clsact")
 		bs := scan()

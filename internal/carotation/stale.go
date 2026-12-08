@@ -25,9 +25,11 @@ const (
 	propagationMargin = 2 * time.Minute
 )
 
-// StalePods returns the pods that copied spec.ReportStale's bundle at start
-// before ca's root could be in it: they mount a ClusterTrustBundle of that
-// signer and started before ca was added plus the propagation margin.
+// StalePods returns the pods that may hold a process which loaded
+// spec.ReportStale's bundle before ca's root could be in it: they mount a
+// ClusterTrustBundle of that signer and started before ca was added plus the
+// propagation margin. The file itself follows the bundle; a process that
+// read it does not.
 func StalePods(pods []corev1.Pod, signer string, ca *localca.CA) []corev1.Pod {
 	cutoff := ca.AddedAt.Add(propagationMargin)
 	var out []corev1.Pod
@@ -79,10 +81,10 @@ func reportStale(ctx context.Context, cs kubernetes.Interface, spec Spec, pool *
 		stale := StalePods(list.Items, spec.ReportStale, ca)
 		var note string
 		if c.Action == Added {
-			note = fmt.Sprintf("The %s CA %s signs from %s. This pod started before that root was published: what it loaded its trust from does not hold it, so TLS through boxe fails from then. Recreate the Sandbox before then.",
+			note = fmt.Sprintf("The %s CA %s signs from %s. This pod started before that root was published: a process in it that loaded its trust before then does not hold it, so its TLS through boxe fails from then. Restart such processes, or recreate the Sandbox, before then.",
 				spec.Name, ca.ID, c.At.UTC().Format(time.RFC3339))
 		} else {
-			note = fmt.Sprintf("The %s CA %s now signs. This pod started before that root was published: what it loaded its trust from does not hold it, so TLS through boxe fails. Recreate the Sandbox.",
+			note = fmt.Sprintf("The %s CA %s now signs. This pod started before that root was published: a process in it that loaded its trust before then does not hold it, so its TLS through boxe fails. Restart such processes, or recreate the Sandbox.",
 				spec.Name, ca.ID)
 		}
 		written := 0
