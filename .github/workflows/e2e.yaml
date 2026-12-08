@@ -23,8 +23,15 @@ on:
     - deploy/kata/**
   workflow_dispatch:
     inputs:
+      suites:
+        description: The smoke suites, or every suite (make gate-full)
+        type: choice
+        options:
+        - smoke
+        - full
+        default: smoke
       run:
-        description: A go test -run pattern; empty runs the smoke suites
+        description: A go test -run pattern to run instead of the suites chosen
         default: ''
 
 permissions:
@@ -36,9 +43,9 @@ concurrency:
 
 jobs:
   e2e:
-    name: Smoke suites (amd64, Kata)
+    name: ${{ inputs.suites == 'full' && 'Every suite' || 'Smoke suites' }} (amd64, Kata)
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: ${{ inputs.suites == 'full' && 300 || 120 }}
     env:
       BOXE_DOCKER: host
       # The runner has 4 CPUs and 16 GiB.
@@ -94,13 +101,17 @@ jobs:
     # chart and runs the suites, as the local gate does.
     - name: e2e
       env:
+        SUITES: ${{ inputs.suites || 'smoke' }}
         RUN: ${{ inputs.run }}
       run: |
-        if [ -z "${RUN}" ]; then
+        timeout=120m
+        if [ "${SUITES}" = full ]; then
+          timeout=240m
+        elif [ -z "${RUN}" ]; then
           RUN="^($(awk '$1 == "smoke" { $1 = ""; print }' test/e2e/select.conf | xargs | tr ' ' '|'))\$"
         fi
-        echo "go test -run ${RUN}"
-        make gate-full GATE_RUN="${RUN}"
+        echo "go test -run '${RUN}' (empty: every suite)"
+        make gate-full E2E_TIMEOUT="${timeout}" GATE_RUN="${RUN}"
     - if: failure()
       name: diagnostics
       run: |
