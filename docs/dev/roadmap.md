@@ -60,6 +60,7 @@ Roughly in order of how soon they pay off.
 - **Presigned URLs, SigV4A and chunk-signed uploads** (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`).
 - **`imagePullSecrets` on classes.** Pulls use the nodes' credentials today.
 - **A maximum lifetime on classes.**
+- **A narrower NetworkPolicy watch in `boxe-node`.** Every `boxe-node` watches and caches every NetworkPolicy in the cluster for the Warning Event on a policy that has no effect on Sandbox pods, though it reads only the podSelector of policies in namespaces with Sandbox pods on its node. On a large cluster that is one cluster-wide watch per node on the API server and a full copy per node. Cache only the namespace, name, UID and podSelector, or watch only the namespaces that have Sandbox pods on the node.
 - **Follow agent-sandbox** if its planned identity association and claim-time network policy land in a compatible shape.
 
 Never possible in this design: per-program rules ("only `curl` may reach this host"), because they would trust something inside the Guest.

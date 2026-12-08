@@ -222,3 +222,42 @@ func TestNetworkPolicyNoticeNoteLength(t *testing.T) {
 		t.Errorf("note: %s", ev.Note)
 	}
 }
+
+// TestNetworkPolicyNoticeOnlyPolicyNamespaces: a Sandbox pod's veth is read
+// only when its namespace has a NetworkPolicy.
+func TestNetworkPolicyNoticeOnlyPolicyNamespaces(t *testing.T) {
+	f := newNoticeFixture()
+	f.n.Add(noticeReg("team", "box-1", "veth1"))
+	f.n.Add(noticeReg("other", "box-2", "veth2"))
+	f.labels["box-1"] = map[string]string{}
+	f.labels["box-2"] = map[string]string{}
+	f.skipped["veth1"] = "1 tc ingress filter"
+	f.skipped["veth2"] = "1 tc ingress filter"
+	f.policies = []*networkingv1.NetworkPolicy{noticePolicy("team", "all", nil)}
+	var read []string
+	f.n.Skipped = func(iface string) (string, error) {
+		read = append(read, iface)
+		return f.skipped[iface], nil
+	}
+	f.n.Pass(context.Background())
+	if !noticeEq(read, []string{"veth1"}) {
+		t.Fatalf("veths read: %v, want only veth1", read)
+	}
+	if !noticeEq(f.regarding(), []string{"team/all"}) {
+		t.Fatalf("Events: %v", f.regarding())
+	}
+}
+
+// TestNetworkPolicyNoticeLongName: a policy name of the maximum length still
+// gives a valid Event name.
+func TestNetworkPolicyNoticeLongName(t *testing.T) {
+	// Cut at 236 characters, the name would end in a dot.
+	long := strings.Repeat("a", 235) + "." + strings.Repeat("b", 17)
+	ev := NoticeEvent(noticePolicy("ns", long, nil), "node", []string{"box-1"}, "u", "1 tc ingress filter", time.Unix(1_800_000_000, 0))
+	if len(ev.Name) > 253 || strings.Contains(ev.Name, "..") || !strings.HasPrefix(ev.Name, long[:235]+".") {
+		t.Fatalf("event name %d chars: %s", len(ev.Name), ev.Name)
+	}
+	if ev.Regarding.Name != long {
+		t.Fatalf("regarding %s", ev.Regarding.Name)
+	}
+}

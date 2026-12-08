@@ -155,15 +155,23 @@ func (n *NetworkPolicyNotice) Pass(ctx context.Context) {
 	}
 
 	// The Sandbox pods whose veth has programs behind the head program,
-	// with their labels, by namespace.
+	// with their labels, by namespace. Only pods in a namespace that has a
+	// NetworkPolicy are checked: a policy selects pods of its own namespace.
 	type affected struct {
 		noticePod
 		labels  labels.Set
 		skipped string
 	}
+	withPolicy := map[string]bool{}
+	for _, np := range policies {
+		withPolicy[np.Namespace] = true
+	}
 	byNS := map[string][]affected{}
 	if len(pods) > 0 && len(policies) > 0 {
 		for _, p := range pods {
+			if !withPolicy[p.namespace] {
+				continue
+			}
 			s, err := n.Skipped(p.iface)
 			if err != nil {
 				if !n.skipErr[p.iface] {
@@ -258,8 +266,9 @@ func NoticeEvent(np *networkingv1.NetworkPolicy, node string, names []string, fi
 	}
 	return &eventsv1.Event{
 		ObjectMeta: metav1.ObjectMeta{
-			// The name client-go's recorders use: unique per object and instant.
-			Name:      fmt.Sprintf("%s.%x", np.Name, now.UnixNano()),
+			// The name client-go's recorders use: unique per object and
+			// instant; the policy's name is cut to keep it within 253.
+			Name:      noticeEventName(np.Name, now),
 			Namespace: np.Namespace,
 		},
 		EventTime:           metav1.NewMicroTime(now),
@@ -277,6 +286,17 @@ func NoticeEvent(np *networkingv1.NetworkPolicy, node string, names []string, fi
 		},
 		Note: note,
 	}
+}
+
+// noticeEventName is <name>.<now in hex nanoseconds>, name cut so the
+// result stays a DNS subdomain within 253 characters.
+func noticeEventName(name string, now time.Time) string {
+	suffix := fmt.Sprintf(".%x", now.UnixNano())
+	if limit := 253 - len(suffix); len(name) > limit {
+		// A DNS label part may not end in '.' or '-' before the next dot.
+		name = strings.TrimRight(name[:limit], ".-")
+	}
+	return name + suffix
 }
 
 func (n *NetworkPolicyNotice) now() time.Time {
