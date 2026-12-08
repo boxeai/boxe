@@ -212,6 +212,7 @@ func TestSandboxCLI(t *testing.T) {
 	})
 	sbcAdmin(t, "", "apply", "-f", "test/e2e/sbcli/objects.yaml")
 	sbcAdmin(t, "", "-n", sbcNS, "wait", "--for=condition=Ready", "pod/sbc-origin", "--timeout=3m")
+	waitServiceEndpoints(t, sbcNS, 2*time.Minute)
 
 	bin := filepath.Join(t.TempDir(), "boxectl")
 	if out, err := sbcRun("", "go", "build", "-o", bin, "./cmd/boxectl"); err != nil {

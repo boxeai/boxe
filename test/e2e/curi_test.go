@@ -146,6 +146,7 @@ kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file
 		return err == nil, out
 	})
 	dlKubectl(t, "-n", cuNS, "wait", "pod/"+cuPod, "pod/cu-origin", "--for=condition=Ready", "--timeout=300s")
+	waitServiceEndpoints(t, cuNS, 2*time.Minute)
 	shared := cuHost("cu-shared")
 	dlEventually(t, 2*time.Minute, "first request through the gateway", func() (bool, string) {
 		r := cuProbe(t, shared, hcRandom("/warmup-"), "X-Api-Key: placeholder")

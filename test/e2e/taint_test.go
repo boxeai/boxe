@@ -223,7 +223,7 @@ func TestNodeStartupTaint(t *testing.T) {
 		if applied < 0 || removed < applied {
 			t.Errorf("new agent did not apply the rule set before removing the taint:\n%s", logs)
 		}
-		if out := e.mustOnNode(taintNode, "nft list table inet boxe"); !strings.Contains(out, "boxe-ruleset/v2") {
+		if out := e.mustOnNode(taintNode, "nft list table inet boxe"); !strings.Contains(out, "boxe-ruleset/v3") {
 			t.Errorf("table not rebuilt:\n%s", out)
 		}
 		states, lines := w.since(mark)

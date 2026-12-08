@@ -1,0 +1,76 @@
+# IngressPolicies for TestRun.
+apiVersion: boxe.boxeai.github.io/v1alpha1
+kind: IngressPolicy
+metadata: {name: web, namespace: i}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: web}}
+  rules:
+  - ports: [8080, 9090]
+    from:
+    - creator: {}
+    - groups: [team-a, team-b]
+    - sandboxes: {matchLabels: {boxe.dev/role: client}}
+    - emails: [Alice@example.com]
+  - ports: [8080]
+    from:
+    # Covered by rules[0].from[1] (same policy).
+    - groups: [team-a]
+    # Covered by rules[0].from[0], and covers it: the later is reported.
+    - creator: {}
+    # Narrower than rules[0].from[2]: covered.
+    - sandboxes: {matchLabels: {boxe.dev/role: client, boxe.dev/tier: x}}
+    # Admits nobody.
+    - sandboxes:
+        matchLabels: {boxe.dev/role: a}
+        matchExpressions: [{key: boxe.dev/role, operator: NotIn, values: [a]}]
+---
+# Selects only Sandboxes web selects: its entries add nothing on 8080.
+apiVersion: boxe.boxeai.github.io/v1alpha1
+kind: IngressPolicy
+metadata: {name: web-narrow, namespace: i}
+spec:
+  sandboxSelector:
+    matchLabels: {boxe.dev/profile: web, boxe.dev/env: prod}
+  rules:
+  - ports: [8080, 3000]
+    from:
+    - groups: [team-b]
+---
+# Selects more than web: web's entries are not covered by it.
+apiVersion: boxe.boxeai.github.io/v1alpha1
+kind: IngressPolicy
+metadata: {name: broad, namespace: i}
+spec:
+  sandboxSelector:
+    matchLabels: null
+  rules:
+  - ports: [8080]
+    from:
+    - groups: [team-c]
+  - ports: [7000]
+    from:
+    - sandboxes: {matchLabels: null}
+---
+apiVersion: boxe.boxeai.github.io/v1alpha1
+kind: IngressPolicy
+metadata: {name: nobody, namespace: i}
+spec:
+  sandboxSelector:
+    matchExpressions:
+    - {key: boxe.dev/a, operator: Exists}
+    - {key: boxe.dev/a, operator: DoesNotExist}
+  rules:
+  - ports: [1]
+    from: [{creator: {}}]
+---
+# Refused by the schema: two kinds in one entry, an unknown field.
+apiVersion: boxe.boxeai.github.io/v1alpha1
+kind: IngressPolicy
+metadata: {name: broken, namespace: i}
+spec:
+  sandboxSelector: {}
+  rules:
+  - ports: [8080]
+    from:
+    - {creator: {}, groups: [a]}
+    - {creater: {}}

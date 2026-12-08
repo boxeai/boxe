@@ -30,7 +30,7 @@ A TLS failure (no client certificate, a chain that does not verify, expired, wro
 
 ## Connections and streams
 
-- An HTTP/2 connection carries the streams of **one Sandbox under one certificate**. The Tunnel keys its connections by (Sandbox UID, pod UID, certificate serial) and never puts another Sandbox's stream, or a stream under another certificate, on a connection. In Go this means one HTTP/2 client per (registration, certificate), not one shared transport with `GetClientCertificate`: a shared transport pools by authority and would mix Sandboxes.
+- An HTTP/2 connection carries the streams of **one Sandbox under one certificate**. The Tunnel keys its connections by (Sandbox UID, pod UID, certificate serial) and never puts another Sandbox's stream, or a stream under another certificate, on a connection. In Go this means the Tunnel dials and handshakes each connection itself and runs one `http.ClientConn` (net/http's HTTP/2) on it, never a transport's pool with `GetClientCertificate`: a pool keys connections by authority and would mix Sandboxes.
 - One stream per Guest TCP connection. When a connection reaches the server's `SETTINGS_MAX_CONCURRENT_STREAMS` (100), the Tunnel opens another connection for the same key.
 - After renewal, new streams go on connections made with the new certificate; older connections take no new streams and are closed when their last stream ends.
 

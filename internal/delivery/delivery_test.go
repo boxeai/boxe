@@ -23,11 +23,11 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
-	"golang.org/x/net/http2"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/boxeai/boxe/internal/h2conn"
 	"github.com/boxeai/boxe/internal/nodeagent"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 	"github.com/boxeai/boxe/internal/spiffeid"
@@ -127,9 +127,9 @@ func newGuest(t *testing.T) *guest {
 	return g
 }
 
-func (g *guest) dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+func (g *guest) dial(ctx context.Context, iface string, addr netip.AddrPort) (net.Conn, error) {
 	g.mu.Lock()
-	g.dialed = append(g.dialed, addr.String())
+	g.dialed = append(g.dialed, iface+" "+addr.String())
 	fail := g.fail
 	g.mu.Unlock()
 	if fail != nil {
@@ -263,7 +263,7 @@ func newHarness(t *testing.T) *harness {
 }
 
 // client opens an HTTP/2 connection as the holder of cert (nil: none).
-func (h *harness) client(cert *tls.Certificate, alpn ...string) (*http2.ClientConn, error) {
+func (h *harness) client(cert *tls.Certificate, alpn ...string) (*http.ClientConn, error) {
 	if alpn == nil {
 		alpn = []string{"h2"}
 	}
@@ -278,21 +278,10 @@ func (h *harness) client(cert *tls.Certificate, alpn ...string) (*http2.ClientCo
 		return nil, err
 	}
 	// TLS 1.3: a refused client certificate shows on the first read.
-	_ = tc.SetReadDeadline(time.Now().Add(2 * time.Second))
-	cc, err := (&http2.Transport{}).NewClientConn(tc)
-	if err != nil {
-		_ = tc.Close()
-		return nil, err
-	}
-	if err := cc.Ping(context.Background()); err != nil {
-		_ = tc.Close()
-		return nil, err
-	}
-	_ = tc.SetReadDeadline(time.Time{})
-	return cc, nil
+	return h2conn.NewClient(http.HTTP2Config{}).NewClientConnWait(tc, 2*time.Second)
 }
 
-func (h *harness) ingress() *http2.ClientConn {
+func (h *harness) ingress() *http.ClientConn {
 	h.t.Helper()
 	cert, err := h.ca.ComponentCert(ingressID)
 	if err != nil {
@@ -332,7 +321,7 @@ func (r req) with(k, v string) req {
 }
 
 // connect sends one request; body is the Caller's side.
-func connect(t *testing.T, cc *http2.ClientConn, r req, body io.Reader) *http.Response {
+func connect(t *testing.T, cc *http.ClientConn, r req, body io.Reader) *http.Response {
 	t.Helper()
 	if body == nil {
 		body = http.NoBody
@@ -362,8 +351,8 @@ func TestDeliversToTheSandboxPort(t *testing.T) {
 		t.Error("no delivery id")
 	}
 	g := h.guest.accept(t)
-	if d := h.guest.dials(); len(d) != 1 || d[0] != podIP+":8080" {
-		t.Fatalf("dialed %v, want the registration's pod IP and the requested port", d)
+	if d := h.guest.dials(); len(d) != 1 || d[0] != "veth1 "+podIP+":8080" {
+		t.Fatalf("dialed %v, want the registration's interface, pod IP and the requested port", d)
 	}
 	// Caller to Guest.
 	if _, err := pw.Write([]byte("ping")); err != nil {

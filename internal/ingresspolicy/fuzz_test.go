@@ -1,6 +1,7 @@
 package ingresspolicy
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 
@@ -61,6 +62,17 @@ func FuzzDecide(f *testing.F) {
 		}
 		if d.Allowed != (d.Reason == ReasonAllowed) || d.Allowed != (d.Rule != nil) {
 			t.Fatalf("inconsistent decision %+v", d)
+		}
+
+		// Considered decides alike, and its first matching entry is the
+		// deciding one.
+		cd, weighed := Considered(Input{Policies: policies, Target: tgt, Port: port, Caller: c})
+		if !reflect.DeepEqual(cd, d) {
+			t.Fatalf("Considered decided %+v, Decide %+v", cd, d)
+		}
+		first := slices.IndexFunc(weighed, func(m Match) bool { return m.Matched })
+		if (first >= 0) != d.Allowed || (first >= 0 && weighed[first].Rule != *d.Rule) {
+			t.Fatalf("first matching entry %d of %+v, decision %+v", first, weighed, d)
 		}
 
 		union := false
