@@ -21,8 +21,11 @@ fails stops the run.
 
 Exported variables and the working directory carry from one block to the
 next, and from one run to the next, through the file $DOC_RUN_STATE (default
-$RUNNER_TEMP or /tmp, doc-run.state), so `export PATH=...` in one section holds in the next. A
-command a block starts in the background keeps running.
+$RUNNER_TEMP or /tmp, doc-run.state), so `export PATH=...` in one section
+holds in the next. The state is saved however the block exits, so a block
+whose output is checked may exit non-zero and still hand on its exports. A
+block must not set its own EXIT trap. A command a block starts in the
+background keeps running.
 
 The fresh-cluster workflow (.github/workflows/fresh-cluster.yaml) runs the
 install guide and the quickstart with it. docs/dev/ci.md has more.
@@ -125,11 +128,13 @@ def main():
             old, _, new = sub.partition("=")
             script = script.replace(old, new)
         print(f"::group::{a.file} {a.heading} [{n}]\n{script.rstrip()}", flush=True)
+        # The EXIT trap saves the state however the block ends: a block with
+        # expected output may set a variable and then exit non-zero.
         wrapped = (
             f'[ -f "{state}" ] && . "{state}"\n'
+            f'trap \'{{ export -p; printf "cd %q\\n" "$PWD"; }} > "{state}"\' EXIT\n'
             "set -eo pipefail\n"
             f"{script}\n"
-            f'{{ export -p; printf "cd %q\\n" "$PWD"; }} > "{state}"\n'
         )
         # Output to a file, not a pipe: a command the block leaves running in
         # the background would hold a pipe open.

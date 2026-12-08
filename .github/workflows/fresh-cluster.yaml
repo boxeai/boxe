@@ -62,10 +62,15 @@ jobs:
     - name: release
       env:
         VERSION: ${{ inputs.version }}
+        GH_TOKEN: ${{ github.token }}
+      # The latest release is GitHub's: the newest published release that is
+      # not a draft or a prerelease. A tag sort would rank v0.1.0-rc.1 above
+      # v0.1.0, and take a tag whose release is not published yet.
       run: |
         if [ -z "${VERSION}" ]; then
-          VERSION=$(git ls-remote --tags --refs https://github.com/boxeai/boxe.git 'v*' | sed 's#.*/v##' | sort -V | tail -1)
+          VERSION=$(gh api repos/boxeai/boxe/releases/latest --jq '.tag_name | ltrimstr("v")')
         fi
+        test -n "${VERSION}"
         echo "installing release ${VERSION}"
         echo "VERSION=${VERSION}" >>"${GITHUB_ENV}"
         mkdir -p "${RUNNER_TEMP}/guide"
