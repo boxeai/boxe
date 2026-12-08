@@ -59,7 +59,7 @@ kubectl --context "$CTX" wait --for=condition=Established crd --all --timeout=60
 replaced=0
 if have="$(kubectl --context "$CTX" -n "$NS" get configmap boxe-install -o jsonpath='{.data}' 2>/dev/null)"; then
   want="$("$HELM" template boxe "$CHART" --namespace "$NS" "${VALUES[@]}" "$@" --show-only templates/settings.yaml |
-    kubectl create --dry-run=client -f - -l app.kubernetes.io/part-of=boxe -o jsonpath='{.data}')"
+    kubectl --context "$CTX" create --dry-run=client -f - -l app.kubernetes.io/part-of=boxe -o jsonpath='{.data}')"
   if [ "$have" != "$want" ]; then
     echo "boxe-install differs from this tree's settings: replacing it"
     kubectl --context "$CTX" -n "$NS" delete configmap boxe-install --wait=true
