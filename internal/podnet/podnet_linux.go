@@ -195,3 +195,22 @@ func Uplinks() ([]string, error) {
 	slices.Sort(names)
 	return slices.Compact(names), nil
 }
+
+// PresentLinks returns which of names are links in the calling process's
+// network namespace. A name that is not there is skipped; any other error
+// is returned, so the caller can fail closed.
+func PresentLinks(names []string) ([]string, error) {
+	var out []string
+	for _, n := range names {
+		_, err := netlink.LinkByName(n)
+		var missing netlink.LinkNotFoundError
+		switch {
+		case errors.As(err, &missing):
+		case err != nil:
+			return nil, fmt.Errorf("looking up link %s: %w", n, err)
+		default:
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}

@@ -69,7 +69,8 @@ rules:
   resources: [nodes]
   verbs: [get, patch]
 # The certificate record (internal/certrecord): one Event per installed
-# Sandbox Certificate, read by boxectl sandbox. Create only.
+# Sandbox Certificate, read by boxectl sandbox; and a Warning Event on its
+# node when it finds Cilium's devices there. Create only.
 - apiGroups: [events.k8s.io]
   resources: [events]
   verbs: [create]

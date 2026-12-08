@@ -14,6 +14,7 @@ description: What GitHub Actions runs on a pull request, on main, every night an
 | [`fuzz`](../../.github/workflows/fuzz.yaml): Go fuzzing with a saved corpus | the targets the change can affect, 3 min each | | every target, 10 min each | | every target, for the time you give |
 | [`release`](../../.github/workflows/release.yaml) | | | | yes | |
 | [`e2e`](../../.github/workflows/e2e.yaml): the e2e suites on kind with Kata, on `linux/amd64` | the smoke suites, when the workflow, `hack/env.sh`, `deploy/kind/` or `deploy/kata/` change | | the smoke suites, production timings; on Sundays every suite instead | | the smoke suites, every suite, or a `-run` pattern |
+| [`e2e-cilium`](../../.github/workflows/e2e-cilium.yaml): kind with Cilium as the CNI and Kata, the node and confinement suites, and a record of each sandbox node's TCX chains, quarantine marks and taints (`hack/cilium-inspect.sh`); it fails until Cilium is supported | when the workflow changes | | | | the suites you give |
 | [`fresh-cluster`](../../.github/workflows/fresh-cluster.yaml): the install guide and the quickstart, as written, on kind clusters built from nothing | | | | | yes, a release you give or the latest |
 | [`site`](../../.github/workflows/site.yaml): the website | built, when the site or the docs change | built and published to GitHub Pages | | | yes |
 
