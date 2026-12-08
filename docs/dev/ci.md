@@ -13,14 +13,25 @@ description: What GitHub Actions runs on a pull request, on main, every night an
 | [`ci`](../../.github/workflows/ci.yaml): lint, generated-code check, vulnerability scan, unit, chart and envtest suites, example policies, the release build without its push, workflow audit | yes | yes, plus 20 s of every fuzz target | | yes, the same as `main`; nothing is published unless it passes | |
 | [`fuzz`](../../.github/workflows/fuzz.yaml): Go fuzzing with a saved corpus | the targets the change can affect, 3 min each | | every target, 10 min each | | every target, for the time you give |
 | [`release`](../../.github/workflows/release.yaml) | | | | yes | |
-| [`e2e`](../../.github/workflows/e2e.yaml): the e2e smoke suites on kind with Kata, on `linux/amd64` | when the workflow, `hack/env.sh`, `deploy/kind/` or `deploy/kata/` change | | the smoke suites, production timings | | the suites you give |
+| [`e2e`](../../.github/workflows/e2e.yaml): the e2e suites on kind with Kata, on `linux/amd64` | the smoke suites, when the workflow, `hack/env.sh`, `deploy/kind/` or `deploy/kata/` change | | the smoke suites, production timings; on Sundays every suite instead | | the smoke suites, every suite, or a `-run` pattern |
 | [`site`](../../.github/workflows/site.yaml): the website | built, when the site or the docs change | built and published to GitHub Pages | | | yes |
 
 The gate on the local kind cluster ([the gate](README.md#the-gate)) stays the verdict before a merge, on arm64. The `e2e` workflow is the amd64 run.
 
 ## The `e2e` workflow
 
-The runner is a GitHub-hosted `ubuntu-latest` (4 CPUs, 16 GiB, `/dev/kvm`). The workflow sets it up as `hack/lima-up.sh` sets up a VM: `/dev/kvm` opened to the kind nodes, the runner's memory less 8 GiB as 2 MB huge pages for the Kata guests, kind's inotify limits. It then runs the cluster scripts `make cluster-up` runs after the VM, with `BOXE_DOCKER=host` ([one VM per session](README.md)), and `make gate-full GATE_TIMING=production` with `GATE_RUN` set to the smoke suites of `test/e2e/select.conf`, two at a time. kind (`sigs.k8s.io/kind`) and kubectl are pinned in the workflow. A failed run keeps the pods, events, boxe's logs and `kind export logs` as the `e2e-diagnostics` artifact for 7 days.
+The runner is a GitHub-hosted `ubuntu-latest` (4 CPUs, 16 GiB, `/dev/kvm`). The workflow sets it up as `hack/lima-up.sh` sets up a VM: `/dev/kvm` opened to the kind nodes, 2 MB huge pages for the Kata guests, kind's inotify limits. It then runs the cluster scripts `make cluster-up` runs after the VM, with `BOXE_DOCKER=host` ([one VM per session](README.md)), and `hack/oidc-up.sh` for `TestPeople`. Last, `make gate-full GATE_TIMING=production`, two suites at a time, with `GATE_RUN` set to the smoke suites of `test/e2e/select.conf`, to the pattern given, or empty for every suite. kind (`sigs.k8s.io/kind`) and kubectl are pinned in the workflow.
+
+| Run | When | Takes |
+|---|---|---|
+| The smoke suites | every night but Sunday, on pull requests that change the runner setup, on demand (`gh workflow run e2e.yaml -f suites=smoke`) | about 10 minutes, cluster included |
+| Every suite | Sundays, on demand (`gh workflow run e2e.yaml -f suites=full`) | about 90 minutes: 5 to set up the runner and the cluster, 85 to build, deploy and test; the job's limit is 3 hours |
+
+Every suite runs weekly rather than nightly: it holds a runner for an hour and a half, and the nightly smoke run already shows that `main` installs and passes from nothing. Run it on demand before a release, beside the local `make gate-full`, and on a branch that changes what only amd64 can show. `-f run=<regexp>` runs that pattern instead of the suites chosen.
+
+**The Kata pool.** The suites are sized for the test VM's 10 GiB pool of huge pages: `TestIngressGateway`'s Guests and warm pools alone hold more than 9 GiB at once, and a Guest that finds the pool empty fails to start (QEMU: `unable to map backing store for guest RAM: Cannot allocate memory`). The runner keeps 5 GiB of its memory for itself and gives the rest, 10 GiB, to the pool; the VM keeps 8 GiB, for use beside the cluster. With 5 GiB kept, the runner's available memory stays above about 2.9 GiB through every suite.
+
+**A failed run** keeps the pods, events, boxe's logs and `kind export logs` as the `e2e-diagnostics` artifact for 7 days, with `hugepages.txt`: every 30 s, the pool's free and reserved huge pages (QEMU reserves a Guest's at start and takes them as the Guest touches them, so free less reserved is what a new Guest can get), the runner's available memory in MiB and the number of QEMU processes.
 
 ## The `ci` jobs
 

@@ -240,7 +240,7 @@ An `EgressPolicy` is namespaced and selects Sandboxes by label in its own namesp
 - **Undeterminable means deny.** The gateway caches policy briefly and denies when it cannot determine it.
 - **Status reports, never decides.** `boxe-controller` writes `Accepted` (`True`, or `False` with `Invalid` or `Conflict`) from the gateway's own decode and compile. `Accepted=True` means no conflict among the Sandboxes running now. The gateway rejects and denies by itself.
 
-`boxectl test`, `explain` and `lint` and the console run the same `internal/policy` code offline.
+`boxectl test`, `explain` and `lint` and the console run the same `internal/policy` code offline; for IngressPolicies, `boxectl` runs `internal/ingresspolicy`, the Ingress Gateway's decision code.
 
 ## 7. The CRD skew guard
 

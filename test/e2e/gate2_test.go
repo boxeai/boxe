@@ -306,6 +306,7 @@ kubectl --context %[1]s -n %[2]s create configmap gate2-scripts --from-file=gate
 		return err == nil, out
 	})
 	dlKubectl(t, "-n", g2NS, "wait", "pod/"+g2Pod, "pod/gate2-api", "pod/gate2-echo", "--for=condition=Ready", "--timeout=360s")
+	waitServiceEndpoints(t, g2NS, 2*time.Minute)
 	guest := gateGuest{e: e, claim: g2Pod, pod: g2Pod, container: "main", ns: g2NS,
 		node: e.jsonpath("pod", g2Pod, g2NS, "{.spec.nodeName}"), uid: e.jsonpath("pod", g2Pod, g2NS, "{.metadata.uid}")}
 	t.Logf("Guest %s on %s", g2Pod, guest.node)

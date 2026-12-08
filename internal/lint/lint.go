@@ -7,15 +7,18 @@
 // overlap, the most-specific-pattern slot rule, Audit shadowing and
 // switching and credential effects.
 
-// Package lint finds mistakes in a set of EgressPolicy manifests that show
-// without a request: what the API server or the compiler would refuse,
-// conflicts between policies that can select one Sandbox, rules that add
-// nothing, and Audit rules that do not do what they appear to.
+// Package lint finds mistakes in a set of EgressPolicy and IngressPolicy
+// manifests that show without a request: what the API server or the
+// gateways would refuse, conflicts between policies that can select one
+// Sandbox, rules and from entries that add nothing, and Audit rules that do
+// not do what they appear to.
 //
-// Every judgement about what a set of policies decides is asked of
+// Every judgement about what a set of EgressPolicies decides is asked of
 // internal/policy (Compile, Rejections, ShadowedAudit, Slots); lint only
 // chooses which policies to compile together, from the policies' selectors
-// and namespaces.
+// and namespaces. An IngressPolicy's validity is asked of
+// internal/ingresspolicy (Validate); its rules only allow, so the checks on
+// them are about entries that admit nobody or nobody new (ingress.go).
 package lint
 
 import (
@@ -68,11 +71,11 @@ var (
 	Schema = Check{"BX001", "schema", Error,
 		"The API server would refuse the policy: it fails the CRD's schema, its CEL rules, or names a field the CRD does not have."}
 	Compile = Check{"BX002", "compile", Error,
-		"The compiler rejects the policy as Invalid: it allows nothing and keeps denying its hosts."}
+		"The gateway rejects the policy as Invalid: it allows nothing. An EgressPolicy keeps denying its hosts; an IngressPolicy makes calls to the Sandboxes it may select deny as PolicyInvalid."}
 	Conflict = Check{"BX003", "conflict", Error,
 		"Two rules that can apply to one Sandbox name a host and port with different verdicts or credentials, in any mode: both policies are rejected for that Sandbox and deny their hosts."}
 	ExplicitNull = Check{"BX004", "explicit-null", Error,
-		"An explicit null under spec is dropped by the API server and reads as omitted: on routes, paths or a selector's matchLabels or matchExpressions that allows more (an error); elsewhere a warning."}
+		"An explicit null under spec is dropped by the API server and reads as omitted: on routes, paths or a selector's matchLabels or matchExpressions (sandboxSelector, or an IngressPolicy's sandboxes) that allows more (an error); elsewhere a warning."}
 	SelectsNothing = Check{"BX005", "selects-nothing", Warning,
 		"The policy's sandboxSelector can match no label set (for example a=b with a NotIn [b]): it selects no Sandbox. Its own rules are still checked."}
 	AuditSwitch = Check{"BX101", "audit-switch-changes", Error,
@@ -114,6 +117,7 @@ var Checks = []Check{
 	SpecificShadows, RoutesAddNothing, EmptyRoutes,
 	CleartextCredential, CredentialSecretGrant, CredentialUnused, CredentialHeader, CredentialMismatch, CredentialEveryPath,
 	CredentialURI, CredentialProvider,
+	SandboxesSelectNothing, EntryAddsNothing, EmailCase,
 }
 
 // Finding is one thing lint found.
@@ -121,9 +125,10 @@ type Finding struct {
 	Code     string   `json:"code"`
 	Name     string   `json:"name"`
 	Severity Severity `json:"severity"`
-	// Policy is the EgressPolicy, as namespace/name; File the file it was
-	// read from, Document its YAML document in that file, from 1; Field
-	// the path of the field.
+	// Kind is EgressPolicy or IngressPolicy; Policy the policy, as
+	// namespace/name; File the file it was read from, Document its YAML
+	// document in that file, from 1; Field the path of the field.
+	Kind     string `json:"kind"`
 	Policy   string `json:"policy"`
 	File     string `json:"file"`
 	Document int    `json:"document"`
@@ -140,6 +145,9 @@ func (f Finding) String() string {
 	}
 	if f.Policy != "" {
 		where += ": " + f.Policy
+		if f.Kind == policyfile.IngressKind {
+			where += " (" + f.Kind + ")"
+		}
 	}
 	if f.Field != "" {
 		where += ": " + f.Field
@@ -153,15 +161,21 @@ type linter struct {
 	findings []Finding
 	seen     map[string]bool
 	order    map[policy.PolicyRef]int
+	// ingressOrder places IngressPolicy findings after every
+	// EgressPolicy's.
+	ingressOrder map[policy.PolicyRef]int
 }
 
 func (l *linter) add(c Check, d *policyfile.Document, field, format string, args ...any) {
-	f := Finding{
-		Code: c.Code, Name: c.Name, Severity: c.Severity,
+	l.put(Finding{
+		Code: c.Code, Name: c.Name, Severity: c.Severity, Kind: policyfile.Kind,
 		Policy: d.Ref().String(), File: d.File, Document: d.Index, Field: field,
 		Message: fmt.Sprintf(format, args...), order: l.order[d.Ref()],
-	}
-	key := f.Code + "\x00" + f.Policy + "\x00" + f.Field + "\x00" + f.Message
+	})
+}
+
+func (l *linter) put(f Finding) {
+	key := f.Code + "\x00" + f.Kind + "\x00" + f.Policy + "\x00" + f.Field + "\x00" + f.Message
 	if l.seen[key] {
 		return
 	}
@@ -169,9 +183,10 @@ func (l *linter) add(c Check, d *policyfile.Document, field, format string, args
 	l.findings = append(l.findings, f)
 }
 
-// Validate reports the policies of set that a cluster would refuse (Schema)
-// or the compiler rejects alone (Compile), and returns the documents that
-// are usable: those with neither.
+// Validate reports the EgressPolicies of set that a cluster would refuse
+// (Schema) or the compiler rejects alone (Compile), and returns the
+// documents that are usable: those with neither. ValidateIngress does the
+// same for the IngressPolicies.
 func Validate(set *policyfile.Set) ([]Finding, []*policyfile.Document) {
 	return ValidateInstall(set, policy.DefaultInstall())
 }
@@ -184,10 +199,15 @@ func ValidateInstall(set *policyfile.Set, install policy.Install) ([]Finding, []
 }
 
 func newLinter(set *policyfile.Set, install policy.Install) *linter {
-	l := &linter{set: set, install: install.OrDefault(), seen: map[string]bool{}, order: map[policy.PolicyRef]int{}}
+	l := &linter{set: set, install: install.OrDefault(), seen: map[string]bool{}, order: map[policy.PolicyRef]int{}, ingressOrder: map[policy.PolicyRef]int{}}
 	for i, d := range set.Documents {
 		if _, dup := l.order[d.Ref()]; !dup {
 			l.order[d.Ref()] = i
+		}
+	}
+	for i, d := range set.Ingress {
+		if _, dup := l.ingressOrder[d.Ref()]; !dup {
+			l.ingressOrder[d.Ref()] = len(set.Documents) + i
 		}
 	}
 	return l
@@ -221,7 +241,8 @@ func (l *linter) validate() []*policyfile.Document {
 	return ok
 }
 
-// Run runs every check over set.
+// Run runs every check over set, on its EgressPolicies and its
+// IngressPolicies.
 func Run(set *policyfile.Set) []Finding {
 	return RunInstall(set, policy.DefaultInstall())
 }
@@ -258,6 +279,7 @@ func RunInstall(set *policyfile.Set, install policy.Install) []Finding {
 			}
 		}
 	}
+	l.ingress()
 	return l.sorted()
 }
 

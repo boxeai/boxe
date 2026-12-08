@@ -1,14 +1,14 @@
 ---
 title: boxectl
 weight: 7
-description: Every boxectl command and flag, its exit codes, its output, and the format of EgressPolicy test files.
+description: Every boxectl command and flag, its exit codes, its output, and the format of EgressPolicy and IngressPolicy test files.
 ---
 
 # boxectl
 
 `boxectl` does two jobs:
 
-- **Check EgressPolicies offline.** `test`, `explain` and `lint` decide requests with the same code the Egress Gateway decides with, so a policy set that passes here behaves the same once applied. They never read a cluster.
+- **Check policies offline.** `test`, `explain` and `lint` decide requests from a Sandbox with the same code the Egress Gateway decides with, and calls to a Sandbox with the Ingress Gateway's, so a policy set that passes here behaves the same once applied. They never read a cluster.
 - **Work with Sandboxes on your own kubeconfig.** `boxectl sandbox` creates, inspects, enters and deletes Sandboxes, and `boxectl console` serves a local web UI. They act as you, with your own permissions, and never impersonate anyone.
 
 Build it from the repository root:
@@ -26,6 +26,8 @@ boxectl test policies/coding-agent.tests.yaml        # do the requests get the d
 boxectl lint --fail-on warning -f policies/          # any mistake that shows without a request?
 boxectl explain -f policies/ -n agents -l boxe.dev/class=coding-agent \
   POST https://api.anthropic.com/v1/messages          # why is this one request allowed or denied?
+boxectl explain -f policies/ -n agents -l boxe.dev/class=coding-agent \
+  --creator alice --person bob INGRESS 8080           # why may bob reach port 8080 of it, or not?
 ```
 
 ```shell
@@ -35,14 +37,14 @@ boxectl sandbox shell my-agent -n agents
 boxectl sandbox delete my-agent -n agents
 ```
 
-Run `test` and `lint` in CI next to every policy you keep in Git. For how to write the policies themselves, see [the egress guide](../guides/egress.md) and the [EgressPolicy reference](./egresspolicy.md).
+Run `test` and `lint` in CI next to every policy you keep in Git. For how to write the policies themselves, see [the egress guide](../guides/egress.md), [the ingress guide](../guides/ingress.md), and the [EgressPolicy](./egresspolicy.md) and [IngressPolicy](./ingresspolicy.md) references.
 
 ## Commands
 
 | Command | Reads a cluster | What it does |
 | --- | --- | --- |
 | [`test`](#test) | no | Runs the requests in test files through policies and reports any unexpected decision. |
-| [`explain`](#explain) | no | Decides one request for one Sandbox and says why. |
+| [`explain`](#explain) | no | Decides one request from a Sandbox, or one call to it, and says why. |
 | [`lint`](#lint) | no | Reports policy mistakes that show without a request. |
 | [`version`](#version) | no | Prints the version and the EgressPolicy schema it was built against. |
 | [`sandbox`](#sandbox) | yes | `create`, `get`, `list`, `classes`, `exec`, `shell`, `delete`. |
@@ -56,22 +58,22 @@ Run `test` and `lint` in CI next to every policy you keep in Git. For how to wri
 | --- | --- | --- | --- | --- | --- |
 | 0 | every case passed | a decision was made, allow or deny | no finding at or above `--fail-on` | done | stopped with Ctrl-C |
 | 1 | a case failed, or a test file's policies are invalid | a policy is invalid, so nothing was decided | a finding at or above `--fail-on` | the command failed: not found, refused, timed out | the server failed |
-| 2 | bad flags; no test file; an unreadable or malformed test file or policy file | bad flags; a malformed request or label list; an unreadable policy file | bad flags; no `-f`; an unreadable policy file | bad flags or arguments | bad flags; an argument; a non-loopback `--address` |
+| 2 | bad flags; no test file; an unreadable or malformed test file or policy file | bad flags; a malformed request, call or label list; no policy of the kind decided; an unreadable policy file | bad flags; no `-f`; an unreadable policy file | bad flags or arguments | bad flags; an argument; a non-loopback `--address` |
 | other | | | | `exec`: the command's own non-zero exit code | |
 
-"Invalid" means the API server or the policy compiler would refuse the policy: lint codes BX001 and BX002. A conflict between valid policies is not invalid: `explain` still decides (the conflicting rules deny) and exits 0, and `lint` reports it as BX003.
+"Invalid" means the API server or the gateway would refuse the policy: lint codes BX001 and BX002. `test` and `explain` look only at the policies of the kind they decide with: an invalid IngressPolicy does not stop an EgressPolicy decision, nor the reverse. A conflict between valid EgressPolicies is not invalid: `explain` still decides (the conflicting rules deny) and exits 0, and `lint` reports it as BX003.
 
 ## Policy input: `-f`
 
 `test`, `explain` and `lint` read policies with `-f`, which you may repeat:
 
-- **a file**: one or more YAML or JSON documents. Each must be an `EgressPolicy`, an `EgressPolicyList` or a `v1` `List` of them. Anything else in a named file is an error.
-- **a directory**: searched recursively for `.yaml`, `.yml` and `.json` files; directories whose names start with `.` are skipped. Documents that are not EgressPolicies are skipped: other API groups, test files, and boxe's `IngressPolicy`, `Sandbox` and `SandboxClass`. A document in the boxe API group with an unknown kind or version is still an error, so a typo is never skipped silently.
+- **a file**: one or more YAML or JSON documents. Each must be an `EgressPolicy` or `IngressPolicy`, an `EgressPolicyList` or `IngressPolicyList`, or a `v1` `List` of them. Anything else in a named file is an error.
+- **a directory**: searched recursively for `.yaml`, `.yml` and `.json` files; directories whose names start with `.` are skipped. Documents that are not policies are skipped: other API groups, test files, and boxe's `Sandbox`, `SandboxClass` and `SandboxPool`. A document in the boxe API group with an unknown kind or version is still an error, so a typo is never skipped silently.
 - **`-`**: standard input.
 
-A policy with no `metadata.namespace` gets the namespace from `-n` (default `default`). Two policies with the same namespace and name are an error. The schema marker EgressPolicy that boxe's install manifests carry is not a policy and is skipped, so a directory of install manifests lints clean.
+`lint` checks both kinds. `test` and `explain` decide with the kind the test file or request is about, and fail with exit 2 when the input holds none of it. A policy with no `metadata.namespace` gets the namespace from `-n` (default `default`). Two policies of one kind with the same namespace and name are an error. The schema markers (one EgressPolicy, one IngressPolicy) that boxe's install manifests carry are not policies and are skipped, so a directory of install manifests lints clean.
 
-Every policy is first checked as the API server checks it: the CRD's OpenAPI schema and CEL rules, with unknown fields refused. `test` and `explain` refuse to decide over a set that holds a policy failing that check, or one the compiler rejects.
+Every policy is first checked as the API server checks it: its CRD's OpenAPI schema and CEL rules, with unknown fields refused. `test` and `explain` refuse to decide over a set that holds a policy failing that check, or one the gateway rejects (the egress compiler, or the Ingress Gateway's validation).
 
 > [!NOTE]
 > Decisions cover only the files you give. Policies already in the cluster that select the same Sandboxes can conflict with, shadow or widen these, and an offline run cannot see them. Lint the whole namespace's policy set when you can.
@@ -88,7 +90,7 @@ Every policy is first checked as the API server checks it: the CRD's OpenAPI sch
 | `--ingress-domain <domain>` | `sandboxes.internal` | The install's ingress domain (`settings.ingressDomain`). `sandboxToken` rules must name hosts in it, and `*` matches none of its names, as at the gateway. |
 | `--ingress-audience <audience>` | `boxe-ingress` | The install's ingress audience (`settings.ingressAudience`), the only audience a `sandboxToken` rule may use. |
 
-Give an install's own `--ingress-domain` and `--ingress-audience` to test and lint its policies as its gateway decides them; `kubectl get configmap -n boxe-system boxe-install -o yaml` shows them.
+They concern EgressPolicies only (an IngressPolicy decision does not depend on them). Give an install's own `--ingress-domain` and `--ingress-audience` to test and lint its EgressPolicies as its gateway decides them; `kubectl get configmap -n boxe-system boxe-install -o yaml` shows them.
 
 Flags take one dash or two: `--as-enforce` and `-as-enforce` are the same.
 
@@ -409,7 +411,7 @@ The gateway applies a credential only to a request a route allowed, never to a d
 
 ### IngressPolicy test files
 
-A test file with an `ingress` list instead of `tests` tests IngressPolicies, decided with the Ingress Gateway's own code. Its `policies` are IngressPolicy files (a named file must hold only IngressPolicies; under a directory other documents are skipped); `namespace` and `-n` work as for EgressPolicy test files. A file holds `tests` or `ingress`, not both.
+A test file with an `ingress` list instead of `tests` tests IngressPolicies, decided with the Ingress Gateway's own code. Its `policies` are read as `-f` reads them, and only their IngressPolicies decide; `namespace` and `-n` work as for EgressPolicy test files. A file holds `tests` or `ingress`, not both.
 
 ```yaml
 policies: [people-and-services.yaml]
@@ -441,7 +443,7 @@ ingress:
 | `reason` | Optional: `Allowed`, `NoPolicy`, `NoMatchingRule` or `PolicyInvalid`. |
 | `policy`, `rule`, `from` | Optional: the policy (`name` or `namespace/name`), its `spec.rules` index and that rule's `from` index that allowed. |
 
-Each call names exactly one of `person`, `service` and `sandbox`. A policy with a field the API does not define, or one the controller would mark Invalid, fails the file without running it, as for EgressPolicies. `--ingress-domain`, `--ingress-audience` and `--as-enforce` do not apply.
+Each call names exactly one of `person`, `service` and `sandbox`. A policy the API server would refuse (its schema, its CEL rules, or a field the API does not define), or one the controller would mark Invalid, fails the file without running it, as for EgressPolicies. `--ingress-domain`, `--ingress-audience` and `--as-enforce` do not apply.
 
 ### What makes a test file invalid (exit 2)
 
@@ -458,11 +460,12 @@ Each call names exactly one of `person`, `service` and `sandbox`. A policy with 
 
 ## explain
 
-Decides one request for one Sandbox as the Egress Gateway would, and says why.
+Decides one request from a Sandbox as the Egress Gateway would, or one call to a Sandbox as the Ingress Gateway would ([Calls to a Sandbox](#calls-to-a-sandbox-ingress)), and says why.
 
 ```
 boxectl explain -f <policies>... [-n <namespace>] [-l k=v,...] [--as-enforce] [-o text|json] <METHOD> <URL>
 boxectl explain -f <policies>... [-n <namespace>] [-l k=v,...] [--as-enforce] [-o text|json] TLS <host>[:<port>]
+boxectl explain -f <policies>... [-n <namespace>] [-l k=v,...] [--creator <user>] <caller> [-o text|json] INGRESS <port>
 ```
 
 | Flag | Default | Meaning |
@@ -563,9 +566,51 @@ bad/invalid.yaml: default/typo: spec.rules[0].https.hosts: error BX001 (schema):
 
 With `-o json` the explanation is one object: `request`, `sandbox`, `asEnforce`, `leg`, `host`, `port`, `path`, `decision`, `verdict`, `reason`, `reasonText`, `policy`, `rule`, `hostPattern`, `template`, `mode`, `credential`, `ruleRef`, `wouldDeny`, `pathError`, `credentialEffect`, `selected` (`policy`, `mode`), `rejected` (`policy`, `reason`, `message`) and `notes`. Empty fields are left out.
 
+### Calls to a Sandbox (INGRESS)
+
+`INGRESS <port>` decides a call to that port of the Sandbox (`-n`, `-l`) with the IngressPolicies in `-f`, using the Ingress Gateway's own decision code. The Caller is exactly one of:
+
+| Flag | Meaning |
+| --- | --- |
+| `--person <username>` | A person, with the Kubernetes username the API server gives them: what `creator: {}` compares. |
+| `--email <address>` | The person's email, verified by the login unless `--email-unverified` is given. May stand alone or go with `--person`. |
+| `--email-unverified` | The login does not mark the email verified, so no `emails` entry matches it. |
+| `--groups <g1,g2>` | The person's groups, with `--person` or `--email`. |
+| `--service <SPIFFE ID>` | A service, by the SPIFFE ID of its component certificate. |
+| `--sandbox [<namespace>/]<name>` | Another Sandbox; the namespace defaults to the called Sandbox's. |
+| `--sandbox-labels <k=v,...>` | The calling Sandbox's labels. Needs `--sandbox`. |
+
+`--creator <username>` is the creator stamped on the called Sandbox; without it no `creator` entry matches. These flags are refused with a `<METHOD> <URL>` or `TLS` request, and `--as-enforce` with `INGRESS`: IngressPolicies have no modes.
+
+It prints the call, the Sandbox, the decision and reason, the deciding from entry, the policies that select the Sandbox, and each from entry on the port, in the gateway's order, with whether it matches and, if not, why. Notes say when another entry also allows the call, when no rule names the port, when a label without the `boxe.dev/` prefix is ignored, and that the Sandbox must also declare the port.
+
+```shell
+boxectl explain -f examples/ingress-policies/people-and-services.yaml -n research -l boxe.dev/profile=web-app \
+  --creator alice --person bob --groups research-team INGRESS 8080
+```
+
+```text
+call      person bob on port 8080
+sandbox   research {boxe.dev/profile=web-app}, creator alice
+decision  allow
+reason    Allowed: a rule names the port and one of its from entries matches the Caller
+rule      research/web-app rules[0].from[1].groups port 8080
+selected  research/web-app
+
+From entries on port 8080:
+  research/web-app rules[0].from[0].creator: no match: the person's username "bob" is not the creator "alice"
+  research/web-app rules[0].from[1].groups: matches
+  research/web-app rules[0].from[2].spiffeIDs: no match: spiffeIDs matches services only; the Caller is a person
+
+Notes:
+  - the Sandbox must also declare port 8080 (spec.ports), and the Caller reach it at https://8080-<sandbox>.research.<ingress-domain>/; boxectl cannot check that offline
+```
+
+The reasons are those of [IngressPolicy test files](#ingresspolicy-test-files): `Allowed`, `NoPolicy`, `NoMatchingRule`, `PolicyInvalid`, and `InvalidInput` for a Caller that is not well formed, such as a `--service` that is not a SPIFFE ID. With `-o json` the explanation is one object: `call`, `sandbox`, `creator`, `port`, `callerKind` (`Person`, `Service` or `Sandbox`), `decision`, `reason`, `reasonText`, `policy`, `rule`, `from`, `ruleRef`, `selected`, `entries` (`entry`, `matched`, `why`) and `notes`.
+
 ## lint
 
-Reports mistakes in a policy set that show without a request.
+Reports mistakes in a policy set that show without a request, in EgressPolicies and IngressPolicies.
 
 ```
 boxectl lint -f <policies>... [-n <namespace>] [--fail-on error|warning|info|never] [-o text|json]
@@ -595,16 +640,16 @@ There is no per-finding suppression. `--fail-on warning` also fails on a deliber
 
 ### Conflicts and pairs
 
-Conflicts and shadowing are checked for every pair of policies that can select one Sandbox: they are in one namespace, and no label key's requirements, taken from both selectors, exclude each other. Each such finding names the labels of a Sandbox both select. A policy whose selector matches no label set gets BX005, and its own rules are still checked.
+Conflicts and shadowing are checked for every pair of EgressPolicies that can select one Sandbox: they are in one namespace, and no label key's requirements, taken from both selectors, exclude each other. Each such finding names the labels of a Sandbox both select. A policy whose selector matches no label set gets BX005, and its own rules are still checked.
 
 ### Checks
 
 | Code | Name | Severity | Meaning |
 | --- | --- | --- | --- |
 | BX001 | `schema` | error | The API server would refuse the policy: it fails the CRD's schema or CEL rules, or names a field the CRD does not have. |
-| BX002 | `compile` | error | The compiler rejects the policy as Invalid: it allows nothing and keeps denying its hosts. |
+| BX002 | `compile` | error | The gateway rejects the policy as Invalid: it allows nothing. An EgressPolicy keeps denying its hosts; an IngressPolicy makes a call to a Sandbox it may select, that no other policy allows, deny as `PolicyInvalid`. |
 | BX003 | `conflict` | error | Two rules that can apply to one Sandbox name a host and port with different verdicts or credentials, in any mode: both policies are rejected for that Sandbox and deny their hosts. |
-| BX004 | `explicit-null` | error or warning | An explicit `null` under `spec` is dropped by the API server and reads as omitted. An error on `routes`, `paths` or a selector's `matchLabels` or `matchExpressions`, where omitted allows more; a warning elsewhere. |
+| BX004 | `explicit-null` | error or warning | An explicit `null` under `spec` is dropped by the API server and reads as omitted. An error on `routes`, `paths` or a selector's `matchLabels` or `matchExpressions` (`sandboxSelector`, or an IngressPolicy's `sandboxes`), where omitted allows more; a warning elsewhere. |
 | BX005 | `selects-nothing` | warning | The `sandboxSelector` can match no label set (for example `a=b` with `a NotIn [b]`), so it selects no Sandbox. |
 | BX101 | `audit-switch-changes` | error | An `Audit` rule has no effect: an `Enforce` rule decides its host and port instead, and switching the policy to `Enforce` changes those decisions. |
 | BX102 | `audit-shadowed` | warning | An `Audit` rule has no effect on some or all of its names: an `Enforce` rule decides them instead. |
@@ -621,6 +666,11 @@ Conflicts and shadowing are checked for every pair of policies that can select o
 | BX306 | `credential-every-path` | warning | A credential is on a rule whose routes are omitted, omit `paths`, or have a `**` path: the credential is sent on every path, and any endpoint that reflects request headers shows it to the Guest. `TRACE` and `CONNECT` never get it. |
 | BX307 | `credential-uri` | error | A credential URI names a bundled provider with a path it refuses or an RPC it does not serve, so every request the rule allows gets 403. For `k8s.boxe.dev`: `<namespace>/<secret>/<key>` for `replaceHeaders`, `<namespace>/<secret>` for `resignAwsSigV4`. For `aws.boxe.dev`: `role/<role ARN>`, and only on `resignAwsSigV4`. |
 | BX308 | `credential-provider` | info | A credential URI names a provider other than the bundled ones, which the install setting `credentialProviders` must select by that name; not checkable offline. |
+| BX401 | `sandboxes-selects-nothing` | warning | An IngressPolicy `sandboxes` selector can match no label set: the entry admits no Sandbox. |
+| BX402 | `entry-adds-nothing` | warning | An IngressPolicy from entry admits, on a port, only Callers another entry already admits there for every Sandbox its policy selects, so removing it changes no decision. The other entry is of the same kind and lists every group, email or SPIFFE ID this one does (`creator: {}` covers `creator: {}`; a `sandboxes` selector covers one that has all its requirements and more), in a policy of the namespace whose `sandboxSelector` requirements are all among this policy's. Of two entries that cover each other, the later one in the gateway's order (policy name, rule, from index) is reported. |
+| BX403 | `email-case` | info | An IngressPolicy `emails` entry has upper-case letters: emails compare byte for byte, so it matches only a login that presents the address in exactly that case. |
+
+The BX0xx checks apply to both kinds, BX1xx to BX3xx to EgressPolicies, BX4xx to IngressPolicies. IngressPolicy rules only allow and are unioned, so they have no conflicts, no shadowing by a more specific rule and no modes.
 
 `boxectl lint --list` prints this table from the code, with each check's code, name, default severity and summary.
 
@@ -628,13 +678,13 @@ Conflicts and shadowing are checked for every pair of policies that can select o
 
 ```shell
 boxectl lint -f policies/
-boxectl lint --fail-on warning -f examples/egress-policies/
-kubectl get egresspolicies -n agents -o yaml | boxectl lint -f -
+boxectl lint --fail-on warning -f examples/
+kubectl get egresspolicies,ingresspolicies -n agents -o yaml | boxectl lint -f -
 ```
 
 ### Output
 
-One line per finding: file (with `#<n>` for the nth document of a multi-document file), policy, field, severity, code and name, and message. Then a summary line.
+One line per finding: file (with `#<n>` for the nth document of a multi-document file), policy (followed by `(IngressPolicy)` for an IngressPolicy), field, severity, code and name, and message. Then a summary line, counting policies of both kinds.
 
 ```text
 policies/coding-agent.yaml: agents/coding-agent: spec.rules[0].https.effects.replaceHeaders[0].credentialUri: info BX302 (credential-secret-grant): Secret agents/anthropic (api-key) is served only if the k8s provider's namespace policy lets the Sandbox's namespace read namespace agents (nothing is granted by default, not even the policy's own namespace); without it every request this rule allows gets 403 credential_refused. Not checkable offline
@@ -652,7 +702,13 @@ bad/conflict.yaml: agents/pinned-inspect: error BX003 (conflict): conflicts with
 2 policies: 2 errors, 0 warnings, 1 info
 ```
 
-With `-o json`, `{"findings": [...], "summary": {"error": n, "warning": n, "info": n}}`. Each finding has `code`, `name`, `severity`, `policy`, `file`, `document`, `field` and `message`:
+An IngressPolicy finding reads:
+
+```text
+policies/web-app.yaml: research/web-app (IngressPolicy): spec.rules[1].from[0]: warning BX402 (entry-adds-nothing): adds nothing on port 8080: research/web-app rules[0].from[1] already admits every Caller this entry admits there, in this policy; removing this entry changes no decision
+```
+
+With `-o json`, `{"findings": [...], "summary": {"error": n, "warning": n, "info": n}}`. Each finding has `code`, `name`, `severity`, `kind` (`EgressPolicy` or `IngressPolicy`), `policy`, `file`, `document`, `field` and `message`:
 
 ```json
 {
@@ -661,6 +717,7 @@ With `-o json`, `{"findings": [...], "summary": {"error": n, "warning": n, "info
       "code": "BX302",
       "name": "credential-secret-grant",
       "severity": "info",
+      "kind": "EgressPolicy",
       "policy": "agents/coding-agent",
       "file": "policies/coding-agent.yaml",
       "document": 1,
@@ -907,6 +964,6 @@ boxe console on 127.0.0.1:53817 (context kind-boxe)
 It acts as you. Press Ctrl-C to stop.
 ```
 
-The link carries a one-time key, which the first visit trades for a cookie in that browser. The server listens only on loopback, answers only to its own loopback address, and acts only as you: an action your permissions refuse is shown disabled, with the reason. It creates and deletes boxe Sandboxes of a class, and writes `EgressPolicy` and `IngressPolicy` objects; it never writes a SandboxClass. It reads Secrets as metadata only, never their values. Its explanations and editor checks run the same code as `boxectl explain` and `boxectl lint`, over the cluster's policies with your draft in place. The activity view needs `get` on `pods/log` in `boxe-system`.
+The link carries a one-time key, which the first visit trades for a cookie in that browser. The server listens only on loopback, answers only to its own loopback address, and acts only as you: an action your permissions refuse is shown disabled, with the reason. It creates and deletes boxe Sandboxes of a class, and writes `EgressPolicy` and `IngressPolicy` objects; it never writes a SandboxClass. It reads Secrets as metadata only, never their values. Its EgressPolicy explanations and editor checks run the same code as `boxectl explain` and `boxectl lint`, over the cluster's policies with your draft in place; its IngressPolicy editor checks with the Ingress Gateway's validation and flags ports no Sandbox declares. The activity view needs `get` on `pods/log` in `boxe-system`.
 
 Exit codes: 0 when stopped; 1 if it cannot reach the cluster or the server fails; 2 for bad flags, an argument, or an `--address` that is not loopback.
