@@ -32,7 +32,7 @@ Everything on this page is open; nothing here is built. When you finish an item,
 - **Fresh-cluster guide run.** Follow the install guide and quickstart as written on a cluster built from nothing.
 - **Install through Flux and Argo CD.** The chart is tested with Helm 4 on kind; no test installs or upgrades it through Flux (`crds: CreateReplace`) or Argo CD.
 - **NetworkPolicy on Sandbox pods.** NetworkPolicy does not apply to Sandbox pods where a CNI enforces it with tc programs, which `boxe-node`'s head program skips. `boxe-node` could emit an Event when a NetworkPolicy selects a Sandbox pod, so the policy's author learns it has no effect.
-- **Cilium on sandbox nodes.** Whether the head program covers Cilium depends on how Cilium attaches to pod veths (legacy tc, TCX appended, or TCX with `BPF_F_BEFORE`); untested.
+- **Cilium on sandbox nodes.** Cilium attaches at the tail of the TCX chain, behind the head program, but it is not supported. `boxe-node` treats `cilium_host` and `cilium_net` as unregistered pod interfaces and breaks Cilium's datapath, failing closed. With them excluded, Cilium's programs deliver to a Guest past boxe's forward and output chains: the host of the Guest's node reached a Guest port, and pods on other nodes got their SYNs to it. Supporting Cilium needs a design for traffic into a Sandbox veth that netfilter never sees. The `e2e-cilium` workflow reproduces it.
 - **Console walk-through.** Walk every console view on kind and add the console e2e to the gate's sign-off.
 
 ### EKS and real AWS

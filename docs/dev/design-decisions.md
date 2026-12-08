@@ -77,7 +77,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 - The head program is first only until another program attaches with `BPF_F_BEFORE`. `boxe-node` does not move itself back ahead: the veth is quarantined until that program is gone. A TCX attach sends no kernel event, so that is found by the 2-second check.
 - Between a veth's creation and the attach, the CNI's tc programs run. They see packets before the inet hooks for that time, as before.
 - The head program outlives `boxe-node` (it is attached without a BPF link), so a restart leaves no gap. It stays on the veths of pods that outlive an uninstall.
-- Whether it covers Cilium depends on whether Cilium uses legacy tc or appends to TCX; that is untested.
+- Cilium attaches its programs at the tail of the TCX chain, so on a pod veth they run behind the head program and the veth is not quarantined. Its own devices are veths too, and get the head program: see Cilium in [install](../install.md).
 
 **Alternatives rejected.**
 - Trusting known programs by name or pin path: tied to one CNI, broken when it renames its programs, and the agent's programs can redirect (its TCP-reset-on-deny path calls `bpf_redirect`), behind a runtime flag.

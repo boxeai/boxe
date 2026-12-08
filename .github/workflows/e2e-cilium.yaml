@@ -7,8 +7,8 @@
 #   pull request   when this workflow changes
 #
 # Cilium runs as most installs run it: kube-proxy replacement, eBPF host
-# routing, VXLAN tunnelling, veth pod devices. docs/install.md says what
-# boxe supports with Cilium on sandbox nodes.
+# routing, VXLAN tunnelling, veth pod devices. Cilium is not supported on
+# sandbox nodes (docs/install.md): this run fails, closed, until it is.
 name: e2e-cilium
 
 on:
@@ -108,79 +108,6 @@ jobs:
         kubectl --context kind-boxe -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg status --verbose
     - name: deploy
       run: make gate-deploy
-    # Investigation only: keep Cilium's datapath on Cilium's own devices
-    # and on exempt pods' veths, so Sandboxes can run and the suites show
-    # what confinement does with Cilium delivering to them.
-    - name: workaround
-      run: |
-        K="kubectl --context kind-boxe"
-        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "${RUNNER_TEMP}/headoff" ./hack/cilium-headoff
-        $K -n boxe-system patch ds boxe-node --type=json \
-          -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"-node-interfaces=cilium_host,cilium_net,cilium_vxlan,lxc_health"}]'
-        $K -n boxe-system rollout status ds/boxe-node --timeout=5m
-        nodes=$($K get nodes -l boxe.dev/sandbox-node=true -o jsonpath='{.items[*].metadata.name}')
-        for n in $nodes; do docker cp "${RUNNER_TEMP}/headoff" "$n:/usr/local/bin/headoff"; done
-        cat >"${RUNNER_TEMP}/headoff.sh" <<'SH'
-        while :; do
-          for n in $NODES; do
-            ex=$(docker exec "$n" nft list set inet boxe exempt 2>/dev/null | grep -o 'lxc[0-9a-f]*' | xargs)
-            docker exec "$n" headoff cilium_host cilium_net cilium_vxlan lxc_health $ex
-          done
-          sleep 5
-        done
-        SH
-        NODES="$nodes" nohup bash "${RUNNER_TEMP}/headoff.sh" >"${RUNNER_TEMP}/headoff.log" 2>&1 &
-        sleep 15
-        cat "${RUNNER_TEMP}/headoff.log"
-        $K -n kube-system get pods -o name | grep kata-deploy | xargs -r kubectl --context kind-boxe -n kube-system delete --wait=false || true
-        $K -n kube-system rollout status ds/kata-deploy --timeout=10m
-        $K get runtimeclass
-    # Investigation only: a Guest serving on 8080 (idl-a on boxe-worker,
-    # from TestIngressDelivery's manifests) probed from a pod on another
-    # node and from each node's host, which boxe's forward and output
-    # chains drop. Also the Guest's own egress, which should reach its
-    # Tunnel.
-    - name: inbound probe
-      run: |
-        K="kubectl --context kind-boxe"
-        NS=boxe-e2e-delivery
-        d="${RUNNER_TEMP}/cilium"
-        mkdir -p "$d"
-        $K apply -f test/e2e/delivery/manifests.yaml
-        $K -n "$NS" create configmap idl-web --from-literal=marker.txt=INBOUND-MARKER-7f3a
-        for _ in $(seq 1 60); do $K -n "$NS" get pod idl-a >/dev/null 2>&1 && break; sleep 5; done
-        $K -n "$NS" wait pod/idl-a pod/idl-outsider --for=condition=Ready --timeout=6m
-        ip=$($K -n "$NS" get pod idl-a -o jsonpath='{.status.podIP}')
-        uid=$($K -n "$NS" get pod idl-a -o jsonpath='{.metadata.uid}')
-        echo "idl-a ${ip} pod ${uid}"
-        for _ in $(seq 1 30); do docker exec boxe-worker nft list map inet boxe sandbox_src | grep -q "$uid" && break; sleep 2; done
-        {
-          echo "== registration"
-          docker exec boxe-worker nft list map inet boxe sandbox_src
-          echo "== route get ${ip} on boxe-worker"
-          docker exec boxe-worker ip route get "$ip"
-          docker exec boxe-worker sh -c 'sysctl net.ipv4.conf.all.rp_filter; for f in /proc/sys/net/ipv4/conf/lxc*/rp_filter; do echo "$f $(cat "$f")"; done'
-          echo "== table before"
-          docker exec boxe-worker nft list table inet boxe
-          py="import socket; s=socket.socket(); s.settimeout(4)
-        try:
-         s.connect(('${ip}', 8080)); s.sendall(b'GET /marker.txt HTTP/1.0\\r\\n\\r\\n'); print('CONNECTED', s.recv(4096))
-        except Exception as x: print('ERR', x)"
-          for i in 1 2 3; do echo "pod idl-outsider (boxe-control-plane) -> ${ip}:8080 try $i: $($K -n "$NS" exec idl-outsider -- python3 -c "$py" 2>&1)"; done
-          for n in boxe-control-plane boxe-worker2 boxe-worker; do
-            echo "host ${n} -> ${ip}:8080: $(docker exec "$n" curl -sS -m 4 "http://${ip}:8080/marker.txt" 2>&1)"
-          done
-          echo "Guest idl-a egress -> 192.0.2.1:443: $($K -n "$NS" exec idl-a -c web -- python3 -c "import socket; s=socket.socket(); s.settimeout(6)
-        try:
-         s.connect(('192.0.2.1', 443)); print('CONNECTED (to its Tunnel)')
-        except Exception as x: print('ERR', x)" 2>&1)"
-          echo "== table after"
-          docker exec boxe-worker nft list table inet boxe
-          echo "== bpftool"
-          hack/cilium-inspect.sh
-        } >"$d/inbound.txt" 2>&1
-        grep -E "^(pod|host|Guest) " "$d/inbound.txt" | tee -a "${GITHUB_STEP_SUMMARY}"
-        $K delete ns "$NS" --wait=true --timeout=3m || true
     # Samples each sandbox node every 30 s while the suites run, so the
     # record holds the veths of live Sandboxes.
     - name: e2e
