@@ -155,6 +155,7 @@ kubectl --context %[1]s apply -f test/e2e/testdata/audit.yaml >/dev/null`, dlCtx
 		return err == nil, out
 	})
 	dlKubectl(t, "-n", auNS, "wait", "pod/"+auPod, "pod/audit-origin", "--for=condition=Ready", "--timeout=300s")
+	waitServiceEndpoints(t, auNS, 2*time.Minute)
 	dlEventually(t, 2*time.Minute, "first request through the gateway", func() (bool, string) {
 		st, r, body := auTry(auOnly, "GET", "/ok")
 		return st == "200" && strings.Contains(body, "BOXE-AUDIT-ORIGIN"), st + " " + r + " " + body

@@ -118,6 +118,7 @@ kubectl --context %[1]s apply -f test/e2e/testdata/routes.yaml >/dev/null`, dlCt
 		return err == nil, out
 	})
 	dlKubectl(t, "-n", rtNS, "wait", "pod/"+rtPod, "pod/route-origin", "--for=condition=Ready", "--timeout=300s")
+	waitServiceEndpoints(t, rtNS, 2*time.Minute)
 	dlEventually(t, 2*time.Minute, "first request through the gateway", func() (bool, string) {
 		out, err := dlTry("-n", rtNS, "exec", rtPod, "-c", "c", "--", "python3", "/t/routes_probe.py", "http", rtOrigin, "GET", "/allowed/warmup")
 		return err == nil && strings.Contains(out, "BOXE-ROUTE-ORIGIN"), out
