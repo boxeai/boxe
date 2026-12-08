@@ -31,7 +31,6 @@ Everything on this page is open; nothing here is built. When you finish an item,
 - **More e2e in CI.** The nightly `e2e` workflow runs only the smoke suites, on amd64. The full set (`make gate-full`, about 80 minutes on the local 6-CPU VM) has not been tried on the runner (4 CPUs, a 7 GiB Kata pool to the VM's 10); the smoke suites take about 10 minutes there, cluster included.
 - **Fresh-cluster guide run.** Follow the install guide and quickstart as written on a cluster built from nothing.
 - **Install through Flux and Argo CD.** The chart is tested with Helm 4 on kind; no test installs or upgrades it through Flux (`crds: CreateReplace`) or Argo CD.
-- **NetworkPolicy on Sandbox pods.** NetworkPolicy does not apply to Sandbox pods where a CNI enforces it with tc programs, which `boxe-node`'s head program skips. `boxe-node` could emit an Event when a NetworkPolicy selects a Sandbox pod, so the policy's author learns it has no effect.
 - **Cilium on sandbox nodes.** Whether the head program covers Cilium depends on how Cilium attaches to pod veths (legacy tc, TCX appended, or TCX with `BPF_F_BEFORE`); untested.
 - **Console walk-through.** Walk every console view on kind and add the console e2e to the gate's sign-off.
 
@@ -82,4 +81,5 @@ Never possible in this design: per-program rules ("only `curl` may reach this ho
   - a pod veth with a hook that acts before the rule set is set down (quarantined) until the hook is gone, and a table held by another owner quarantines every pod veth on the node;
   - CNIs that put XDP programs on pod veths, or TCX programs ahead of boxe's head program, or enslave them to a bridge (Flannel, the `bridge` plugin, Docker's `docker0`), are not supported on sandbox nodes, with no allowlist;
   - `boxe-node`'s TCX head program makes a CNI's tc programs on pod veths unreachable, so NetworkPolicy does not apply to Sandbox pods there; a program attached ahead of it quarantines the veth rather than `boxe-node` moving back ahead;
+  - the Warning Event on a NetworkPolicy that has no effect on a Sandbox pod is written by `boxe-node`, once per node with such pods, and only where its head program actually skips tc or TCX programs on the pod's veth, rather than by `boxe-controller` for every NetworkPolicy that selects a Sandbox pod;
   - the not-enforcing taint stays `NoSchedule`: Sandboxes already running on a node whose table was tampered with are not evicted.

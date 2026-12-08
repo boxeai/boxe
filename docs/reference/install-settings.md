@@ -75,6 +75,7 @@ The chart sets every flag an install needs. Most flags take their value from `bo
 | `boxe-node` | `-exempt-namespaces` | value `node.exemptNamespaces`: `kube-system,local-path-storage` | Namespaces whose non-Sandbox pods on a sandbox node keep full connectivity. Every other non-Sandbox pod there is dropped. |
 | | `-table-owner` | value `node.tableOwner`: `auto` | Whether `boxe-node` owns table `inet boxe`, so that no other process can change it: `auto` (when the kernel supports owned, persistent tables, 6.9 and later), `require` (a node whose kernel does not stays tainted `boxe.dev/not-enforcing`) or `never`. |
 | | `-table-check` | `2s` | How often the table and the pod interfaces are checked besides the kernel's change events. |
+| | `-networkpolicy-check` | `10s` | How often NetworkPolicies are checked against the node's Sandbox pods for the Warning Event that says a policy has no effect on them, besides on each NetworkPolicy change. |
 | | `-node-interfaces` | empty | Extra node uplink interfaces, beyond those of the default routes. |
 | | `-port-range` | `20000-29999` | Node port range for Tunnel and DNS relay listeners, two per Sandbox. |
 | | `-dns-upstreams` | empty (the node pod's `resolv.conf`) | Resolvers the DNS relay forwards covered names to. |
