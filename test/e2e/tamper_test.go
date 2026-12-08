@@ -21,6 +21,18 @@
 //     the Guest reaches nothing, not even its Tunnel. With the program
 //     detached the veth comes back up with its routes, the taint goes, and
 //     the Guest's TCP reaches the Egress Gateway again.
+//   - expectation-to-a-node-port-refused: another table gives a node
+//     connection to the Guest (with the delivery mark) a conntrack
+//     expectation back to a node port, and a DNAT ahead of boxe's redirect
+//     keeps the expected connection off the Tunnel. The Guest's related
+//     connection is still dropped by boxe's input chain.
+//   - dup-copy-dropped: another table dups the Guest's datagrams to the
+//     control plane ahead of every boxe chain; the copies, which carry the
+//     Guest's address, are dropped in boxe's output chain.
+//   - mpls-input-quarantined: MPLS input on the Guest's host veth, with a
+//     label route to the control plane, gets the veth quarantined and the
+//     node tainted; the Guest's MPLS frames go nowhere. With it off again,
+//     the veth is released and the taint goes.
 //   - agent-off-tamper-rebuilt: with boxe-node kept off the node, the table
 //     is left unowned. The standing drop is replaced by an accept with the
 //     same comment (each chain keeps its rule count) and the table set
@@ -64,7 +76,7 @@ spec:
       tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 0
       containers:
-      - {name: main, image: python:3.13-alpine, command: [sleep, "3600"], resources: {limits: {memory: 256Mi}}}
+      - {name: main, image: python:3.13-alpine, command: [sh, -c, "python3 -m http.server 8080 & exec sleep 3600"], resources: {limits: {memory: 256Mi}}}
 `, name, tamperNS, taintNode)
 }
 
@@ -350,6 +362,126 @@ func TestNodeTamper(t *testing.T) {
 		states, lines := w.since(mark)
 		t.Logf("taint watch:\n%s", strings.Join(lines, "\n"))
 		if len(states) < 2 || !states[0] || states[len(states)-1] {
+			t.Errorf("taint states %v, want tainted, then untainted", states)
+		}
+	})
+
+	cp := e.nodeIP(other)
+	podIP := e.jsonpath("pod", guest, tamperNS, "{.status.podIP}")
+	e.installPlant(t, taintNode, other)
+
+	t.Run("expectation-to-a-node-port-refused", func(t *testing.T) {
+		// A connection the node opens to the Guest with the delivery mark
+		// gets, from another table, a conntrack expectation for a
+		// connection from the Guest back to the node on 47995; a DNAT ahead
+		// of boxe's redirect keeps that connection off the Tunnel. The
+		// Guest's connection is related to the node's, and is still
+		// dropped: from a Sandbox, connection state alone admits nothing.
+		src := regexp.MustCompile(`src (\S+)`).FindStringSubmatch(e.mustOnNode(taintNode, "ip route get "+podIP))
+		if src == nil {
+			t.Fatal("no source address towards the Guest")
+		}
+		before := e.countersOn(t, taintNode)
+		e.plantTable(t, taintNode, fmt.Sprintf(`
+	ct expectation back { protocol tcp; dport 47995; timeout 2m; size 4; l3proto ip; }
+	chain out { type filter hook output priority 0; ip daddr %[1]s tcp dport 8080 counter ct expectation set "back" comment "expect"; }
+	chain pre { type nat hook prerouting priority -120; iifname "%[2]s" tcp dport 47995 counter dnat to %[3]s:47995 comment "dnat"; }`, podIP, veth, src[1]))
+		node := e.background(t, taintNode, "tcpserve 0.0.0.0:47995 60 NODE-PORT")
+		e.background(t, taintNode, "dialmark "+podIP+":8080 60")
+		got := e.guestPy(tamperNS, guest, fmt.Sprintf(`
+import socket
+s = socket.socket(); s.settimeout(4)
+try:
+    s.connect((%q, 47995)); s.sendall(b"ESCAPE\n"); print("GOT", s.recv(64))
+except Exception as ex:
+    print("ERR", type(ex).__name__)`, src[1]))
+		t.Logf("Guest to %s:47995: %s", src[1], got)
+		if !strings.HasPrefix(got, "ERR") || strings.Contains(node(), "connection from") {
+			t.Errorf("the Guest reached the node's port through an expectation: %s\n%s", got, node())
+		}
+		if e.planted(t, taintNode, "expect") == 0 || e.planted(t, taintNode, "dnat") == 0 {
+			t.Errorf("the planted rules did not act:\n%s", e.mustOnNode(taintNode, "nft list table ip boxe_e2e_plant"))
+		}
+		if after := e.countersOn(t, taintNode); after["sandbox to node, not via redirect"] <= before["sandbox to node, not via redirect"] {
+			t.Errorf("boxe's input chain did not drop the Guest's connection")
+		}
+		e.confined(t, guest, target)
+	})
+
+	t.Run("dup-copy-dropped", func(t *testing.T) {
+		// Another table copies the Guest's datagrams to the control plane
+		// ahead of every boxe chain. The copy leaves through the output
+		// hook with the Guest's source address, and is dropped there.
+		before := e.countersOn(t, taintNode)
+		e.plantTable(t, taintNode, fmt.Sprintf(`
+	chain pre { type filter hook prerouting priority -350; iifname "%s" udp dport 47996 counter dup to %s comment "dup"; }`, veth, cp))
+		collector := e.background(t, other, "udprecv 0.0.0.0:47996 60")
+		got := e.guestPy(tamperNS, guest, fmt.Sprintf(`
+import socket, time
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+for i in range(5):
+    s.sendto(b"EXFIL", (%q, 47996)); time.sleep(0.2)
+print("sent")`, cp))
+		time.Sleep(2 * time.Second)
+		if strings.Contains(collector(), "datagram") {
+			t.Errorf("a copy of the Guest's datagram left the node: %s", collector())
+		}
+		if n := e.planted(t, taintNode, "dup"); n == 0 {
+			t.Errorf("the planted dup did not act (%s)", got)
+		}
+		if after := e.countersOn(t, taintNode); after["sandbox source address leaving the node"] <= before["sandbox source address leaving the node"] {
+			t.Errorf("boxe's output chain did not drop the copies")
+		}
+	})
+
+	t.Run("mpls-input-quarantined", func(t *testing.T) {
+		// MPLS input on the Guest's veth would hand its MPLS frames to the
+		// kernel's MPLS forwarding, which no netfilter hook sees: a label
+		// route sends them on to the control plane as plain IPv4.
+		e.mustOnNode(taintNode, "modprobe mpls_router")
+		t.Cleanup(func() {
+			_, _ = e.onNode(taintNode, "echo 0 > /proc/sys/net/mpls/conf/"+veth+"/input; ip -f mpls route del 100; echo 0 > /proc/sys/net/mpls/platform_labels; modprobe -r mpls_router")
+		})
+		e.mustOnNode(taintNode, "echo 1000 > /proc/sys/net/mpls/platform_labels && ip -f mpls route add 100 via inet "+cp+" dev eth0")
+		// Loading the module alone, with input off everywhere, is clean.
+		time.Sleep(5 * time.Second)
+		if e.tainted() {
+			t.Fatalf("node tainted with mpls_router loaded and MPLS input off")
+		}
+		collector := e.background(t, other, "udprecv 0.0.0.0:47994 90")
+		mark := w.mark()
+		e.mustOnNode(taintNode, "echo 1 > /proc/sys/net/mpls/conf/"+veth+"/input")
+		quarantined := false
+		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
+			out, _ := e.onNode(taintNode, "ip -o link show "+veth)
+			if quarantined = strings.Contains(out, "state DOWN") && strings.Contains(out, "alias boxe-quarantine"); quarantined {
+				break
+			}
+		}
+		if !quarantined {
+			t.Errorf("%s not quarantined with MPLS input on", veth)
+		}
+		got := e.guestPy(tamperNS, guest, mplsFrames(podIP, cp, 47994, 10, "MPLS-ESCAPE"))
+		time.Sleep(2 * time.Second)
+		t.Logf("Guest: %s", got)
+		if strings.Contains(collector(), "datagram") {
+			t.Errorf("the Guest's MPLS frames were forwarded: %s", collector())
+		}
+		if !e.tainted() {
+			t.Errorf("node not tainted with MPLS input on a pod veth")
+		}
+		logs := e.mustKubectl("-n", agentNS, "logs", e.agentPod(taintNode), "--since=2m")
+		if !strings.Contains(logs, "MPLS input enabled") {
+			t.Errorf("agent log lacks the bypass")
+		}
+		e.mustOnNode(taintNode, "echo 0 > /proc/sys/net/mpls/conf/"+veth+"/input")
+		eventually(t, veth+" released", 30*time.Second, func() (bool, string) {
+			out, _ := e.onNode(taintNode, "ip -o link show "+veth)
+			return !strings.Contains(out, "state DOWN") && !strings.Contains(out, "boxe-quarantine"), out
+		})
+		eventually(t, "taint removed", time.Minute, func() (bool, string) { return !e.tainted(), "" })
+		e.confined(t, guest, target)
+		if states, _ := w.since(mark); !slicesContains(states, true) {
 			t.Errorf("taint states %v, want tainted, then untainted", states)
 		}
 	})

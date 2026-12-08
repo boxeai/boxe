@@ -14,8 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/net/http2"
-
+	"github.com/boxeai/boxe/internal/h2conn"
 	"github.com/boxeai/boxe/internal/tlsconfig"
 )
 
@@ -23,7 +22,7 @@ import (
 // of one registration. active counts the streams on it (under sandbox.mu).
 type gwConn struct {
 	cred   *credential
-	cc     *http2.ClientConn
+	cc     *http.ClientConn
 	active int
 }
 
@@ -51,11 +50,11 @@ func (s *sandbox) conn(ctx context.Context, cred *credential) (*gwConn, error) {
 		kept := s.conns[:0]
 		var got *gwConn
 		for _, g := range s.conns {
-			if st := g.cc.State(); st.Closed {
+			if g.cc.Err() != nil {
 				continue
 			}
 			kept = append(kept, g)
-			if got == nil && g.cred == cred && g.cc.ReserveNewRequest() {
+			if got == nil && g.cred == cred && g.cc.Reserve() == nil {
 				got = g
 			}
 		}
@@ -136,7 +135,7 @@ func (s *sandbox) dial(ctx context.Context, cred *credential) (*gwConn, error) {
 	tc := tls.Client(raw, &tls.Config{
 		MinVersion: tls.VersionTLS13,
 		MaxVersion: tls.VersionTLS13,
-		NextProtos: []string{http2.NextProtoTLS},
+		NextProtos: []string{h2conn.ALPN},
 		ServerName: host,
 		// The gateway is authenticated by SPIFFE ID in VerifyConnection;
 		// component certificates carry no DNS name.
@@ -166,14 +165,9 @@ func (s *sandbox) dial(ctx context.Context, cred *credential) (*gwConn, error) {
 		_ = raw.Close()
 		return nil, fmt.Errorf("gateway TLS handshake: %w", err)
 	}
-	if p := tc.ConnectionState().NegotiatedProtocol; p != http2.NextProtoTLS {
-		_ = tc.Close()
-		return nil, fmt.Errorf("gateway negotiated ALPN %q, want h2", p)
-	}
 	cc, err := s.t.h2.NewClientConn(tc)
 	if err != nil {
-		_ = tc.Close()
-		return nil, err
+		return nil, fmt.Errorf("gateway: %w", err)
 	}
 	s.log.Info("gateway connection open", "serial", cred.serial, "gateway", cfg.Gateway, "local", raw.LocalAddr().String())
 	return &gwConn{cred: cred, cc: cc}, nil

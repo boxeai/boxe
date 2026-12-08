@@ -36,12 +36,12 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"sync"
 	"time"
 
-	"golang.org/x/net/http2"
-
+	"github.com/boxeai/boxe/internal/h2conn"
 	"github.com/boxeai/boxe/internal/nodeagent"
 	"github.com/boxeai/boxe/internal/origdst"
 	"github.com/boxeai/boxe/internal/spiffeid"
@@ -117,7 +117,7 @@ type Issued struct {
 // nodeagent.Listeners for the Tunnel port.
 type Tunnel struct {
 	cfg Config
-	h2  *http2.Transport
+	h2  *h2conn.Client
 	// wallCheck is wallCheckInterval; tests shorten it before adding a
 	// registration.
 	wallCheck time.Duration
@@ -158,14 +158,14 @@ func New(cfg Config) *Tunnel {
 	}
 	return &Tunnel{
 		cfg: cfg,
-		// Only its ClientConn settings are used: every connection is made by
-		// the Tunnel itself and handed to NewClientConn, so nothing is pooled
-		// by authority (which would mix Sandboxes).
-		h2: &http2.Transport{
-			DisableCompression: true,
-			ReadIdleTimeout:    30 * time.Second,
-			PingTimeout:        15 * time.Second,
-		},
+		// Every connection is made by the Tunnel itself and handed to
+		// NewClientConn, so nothing is pooled by authority (which would mix
+		// Sandboxes). A connection with no frame for 30s is pinged, and
+		// closed if the ping goes unanswered for 15s.
+		h2: h2conn.NewClient(http.HTTP2Config{
+			SendPingTimeout: 30 * time.Second,
+			PingTimeout:     15 * time.Second,
+		}),
 		sandboxes: map[string]*sandbox{},
 		wallCheck: wallCheckInterval,
 	}

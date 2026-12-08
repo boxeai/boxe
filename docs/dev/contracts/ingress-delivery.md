@@ -11,7 +11,7 @@ The connection from the Ingress Gateway to `boxe-node` on a Sandbox's node, and 
 | Side | Who | Role |
 |---|---|---|
 | Client | `boxe-ingress`: Envoy, after its `ext_proc` (`boxe-ingress-extproc run`) allowed the Caller | Opens a CONNECT naming the target Sandbox and port, on the node the Sandbox's pod runs on |
-| Server | Ingress delivery in `boxe-node` (`internal/delivery`) | Verifies the gateway and the target against its own node's live objects, dials the pod's port from a marked socket, splices the stream |
+| Server | Ingress delivery in `boxe-node` (`internal/delivery`) | Verifies the gateway and the target against its own node's live objects, dials the pod's port from a marked socket bound to the pod's interface, splices the stream |
 
 The gateway decides who may reach what; the node decides only whether the named Sandbox is a live, bound Sandbox on this node and the port one it declares. The node never reads the bytes inside the stream, so Caller identity headers and everything else of the Caller's protocol are the gateway's business.
 
@@ -73,7 +73,7 @@ In this order; the first failure decides. Step 1 is the handshake; the rest run 
 | 9 | The binding is `Claimed` or `Direct` | `Unclaimed`: `403`, `sandbox_not_claimed`; `NotSandbox`: `403`, `sandbox_not_found`; `Ambiguous`: `403`, `binding_ambiguous` |
 | 10 | A registration exists for the pod UID, with the binding's pod IP (IPv4) and the same SPIFFE ID, Sandbox UID and claim UID: the node has resolved its interface and its rules are installed | `503`, `sandbox_not_registered` |
 | 11 | The port is declared as a TCP `containerPort` of one of the pod's containers (`spec.containers[].ports`; init and ephemeral containers do not count) | `403`, `port_not_exposed` |
-| 12 | A TCP connection to the registration's pod IP and the port, from a socket with `SO_MARK` `0x0b0e`, opens within 10 seconds | `502`, `sandbox_unreachable` |
+| 12 | A TCP connection to the registration's pod IP and the port, from a socket with `SO_MARK` `0x0b0e` bound to the registration's interface (`SO_BINDTODEVICE`), opens within 10 seconds | `502`, `sandbox_unreachable` |
 
 Step 11 keeps the set of reachable ports in the hands of whoever writes the pod template, never a claimer, so a claim cannot open a port. For a boxe Sandbox, `boxe-controller` renders the pod from the Sandbox and its `SandboxClass`, and the declared ports are exactly the Sandbox's own `spec.ports` (at most 16; a `SandboxClass` has no ports). For a hand-written template they are the template's. The gateway's own port check uses the same function, `sandboxport.Exposes`, so the two agree.
 

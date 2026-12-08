@@ -140,16 +140,16 @@ func runTestFile(file string, c *common, stdin []byte, asEnforce bool) (testFile
 		if err != nil {
 			return testFileReport{}, err
 		}
-		set, err := loadIngress(paths, bytesReader(stdin), ns)
+		l, err := loadIngress(paths, bytesReader(stdin), ns)
 		if err != nil {
 			return testFileReport{}, err
 		}
-		fr := testFileReport{File: file, Policies: paths, InvalidPolicies: set.invalid, Cases: []caseReport{}}
-		if len(set.invalid) > 0 {
+		fr := testFileReport{File: file, Policies: paths, InvalidPolicies: l.ingressInvalid, Cases: []caseReport{}}
+		if len(l.ingressInvalid) > 0 {
 			return fr, nil
 		}
 		fr.InvalidPolicies = []lint.Finding{}
-		fr.Cases = runIngressCases(set, icases)
+		fr.Cases = runIngressCases(l.set.IngressPolicies(), icases)
 		return fr, nil
 	}
 	listed, ns, cases, err := parseTestFile(data, c.namespace)
@@ -160,7 +160,7 @@ func runTestFile(file string, c *common, stdin []byte, asEnforce bool) (testFile
 	if err != nil {
 		return testFileReport{}, err
 	}
-	l, err := load(paths, bytesReader(stdin), ns, c.install)
+	l, err := loadEgress(paths, bytesReader(stdin), ns, c.install)
 	if err != nil {
 		return testFileReport{}, err
 	}

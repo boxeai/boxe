@@ -7,6 +7,14 @@
 # Careful: an existing VM whose CPUs or memory differ is stopped and resized.
 set -euo pipefail
 
+# BOXE_DOCKER=host (hack/env.sh): the host's own Docker runs kind, with no VM.
+# The host must offer what this script sets up in a VM: /dev/kvm, the huge
+# pages and the inotify limits (.github/workflows/e2e.yaml sets them on a runner).
+if [ "${BOXE_DOCKER:-vm}" = host ]; then
+  echo "BOXE_DOCKER=host: no Lima VM"
+  exit 0
+fi
+
 NAME="${VM:-${BOXE_LIMA_NAME:-boxe}}"
 CPUS="${BOXE_LIMA_CPUS:-6}"
 MEMORY="${BOXE_LIMA_MEMORY:-18}"

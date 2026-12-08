@@ -10,12 +10,15 @@
 # start, so running Sandboxes keep the set they started with.
 #
 #   hack/public-roots.sh            # apply to kind-boxe
+#   BOXE_CONTEXT=<context> hack/public-roots.sh   # apply to another cluster
 #   hack/public-roots.sh --print    # print the manifest only
 set -euo pipefail
 CACERT_DATE=2026-11-05
 CACERT_SHA256=427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285
 CTX=${BOXE_CONTEXT:-kind-boxe}
-[ "${1:-}" = --print ] || eval "$("$(dirname "$0")/env.sh")"  # VM: which VM's cluster
+# The kind test VM's cluster unless BOXE_CONTEXT names another: only then
+# does it need hack/env.sh (VM, KUBECONFIG), which needs Lima.
+if [ "${1:-}" != --print ] && [ -z "${BOXE_CONTEXT:-}" ]; then eval "$("$(dirname "$0")/env.sh")"; fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

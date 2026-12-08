@@ -66,39 +66,57 @@ var reasonText = map[policy.Reason]string{
 	policy.ReasonPathNotCanonical: "the host's rules have routes and the path is one an upstream could read differently (encoded slash, dot or empty segment, non-ASCII), so it is refused, not normalised",
 }
 
-const explainHelp = `Decides one request for one Sandbox as the Egress Gateway would, and says
-why: the verdict and reason, the deciding rule and the host pattern that
-decided, the credential the gateway would inject, rejected policies, and
-Audit rules an Enforce rule shadows.
+const explainHelp = `Decides one request from a Sandbox as the Egress Gateway would, or one call
+to a Sandbox as the Ingress Gateway would, and says why.
 
-The Sandbox is the namespace (-n) and labels (-l k=v,...). The request is
-"<METHOD> <URL>" (an HTTP request inside an http or https connection; the
+The Sandbox is the namespace (-n) and labels (-l k=v,...). A request from it
+is "<METHOD> <URL>" (an HTTP request inside an http or https connection; the
 URL's port is the dialed port) or "TLS <host>[:<port>]" (a TLS connection by
-server name, which is how tlsPassthrough rules are decided).
+server name, which is how tlsPassthrough rules are decided), decided with
+the EgressPolicies in -f: the verdict and reason, the deciding rule and the
+host pattern that decided, the credential the gateway would inject,
+rejected policies, and Audit rules an Enforce rule shadows.
+
+A call to it is "INGRESS <port>", from the caller the flags name: a person
+(--person, --email, --email-unverified, --groups), a service (--service) or
+another Sandbox (--sandbox, --sandbox-labels). --creator is the username
+stamped on the called Sandbox. It is decided with the IngressPolicies in -f:
+the decision and reason, the deciding from entry, and each from entry on the
+port with why it does or does not match.
 
 Exits 0 whatever the decision, and 1 if a policy is invalid.`
 
 func runExplain(args []string, env Env) error {
 	var labelFlag string
 	var asEnforce bool
-	c := newFlags(env, "explain", "-f <policies>... [-n ns] [-l k=v,...] [--as-enforce] <METHOD> <URL> | TLS <host>[:<port>]", explainHelp, func(fs *flag.FlagSet) {
+	var ingress ingressFlags
+	c := newFlags(env, "explain", "-f <policies>... [-n ns] [-l k=v,...] [--as-enforce] <METHOD> <URL> | TLS <host>[:<port>] | INGRESS <port> <caller flags>", explainHelp, func(fs *flag.FlagSet) {
 		fs.StringVar(&labelFlag, "l", "", "The Sandbox's `labels`, as k=v,k2=v2.")
 		fs.BoolVar(&asEnforce, "as-enforce", false, "Decide as if every Audit policy were Enforce.")
+		ingress.define(fs)
 	})
 	rest, err := c.parse(args)
 	if err != nil {
 		return err
 	}
 	if len(rest) != 2 {
-		return errors.New("explain: give the request as <METHOD> <URL> or TLS <host>[:<port>]")
+		return errors.New("explain: give the request as <METHOD> <URL> or TLS <host>[:<port>], or the call as INGRESS <port>")
 	}
 	lbls, err := parseLabels(labelFlag)
 	if err != nil {
 		return err
 	}
-	req, err := parseRequest(rest[0], rest[1])
-	if err != nil {
-		return err
+	isIngress := rest[0] == "INGRESS"
+	var req request
+	switch {
+	case isIngress && asEnforce:
+		return errors.New("explain: --as-enforce does not apply to INGRESS: IngressPolicies have no modes")
+	case !isIngress && ingress.set():
+		return errors.New("explain: the caller flags (--creator, --person, --email, --email-unverified, --groups, --service, --sandbox, --sandbox-labels) apply to INGRESS only")
+	case !isIngress:
+		if req, err = parseRequest(rest[0], rest[1]); err != nil {
+			return err
+		}
 	}
 	if len(c.policies) == 0 {
 		return errors.New("explain: -f <policies> is required")
@@ -113,7 +131,10 @@ func runExplain(args []string, env Env) error {
 	if ns == "" {
 		ns = "default"
 	}
-	l, err := load(c.policies, bytesReader(stdin), ns, c.install)
+	if isIngress {
+		return runExplainIngress(c, env, &ingress, ns, lbls, rest[1], stdin)
+	}
+	l, err := loadEgress(c.policies, bytesReader(stdin), ns, c.install)
 	if err != nil {
 		return err
 	}

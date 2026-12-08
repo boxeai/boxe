@@ -92,6 +92,68 @@ func dlEventually(t *testing.T, timeout time.Duration, what string, cond func() 
 	}
 }
 
+// waitServiceEndpoints waits until every Service in ns that has a selector
+// has a ready endpoint in its EndpointSlices. A test origin's pod being
+// Ready is not enough: boxe-egress reaches it through its Service, whose
+// ClusterIP refuses connections (Envoy answers 503) until the EndpointSlice
+// controller has published the pod. Call it after the origins' pods are
+// Ready and before the first request through the gateway.
+func waitServiceEndpoints(t *testing.T, ns string, timeout time.Duration) {
+	t.Helper()
+	dlEventually(t, timeout, "ready endpoints for every Service in "+ns, func() (bool, string) {
+		out, err := dlTry("-n", ns, "get", "services", "-o", "json")
+		if err != nil {
+			return false, out
+		}
+		var svcs struct {
+			Items []struct {
+				Metadata struct{ Name string }
+				Spec     struct{ Selector map[string]string }
+			}
+		}
+		if err := json.Unmarshal([]byte(out), &svcs); err != nil {
+			return false, err.Error()
+		}
+		var want []string
+		for _, s := range svcs.Items {
+			if len(s.Spec.Selector) > 0 {
+				want = append(want, s.Metadata.Name)
+			}
+		}
+		out, err = dlTry("-n", ns, "get", "endpointslices", "-o", "json")
+		if err != nil {
+			return false, out
+		}
+		var slices struct {
+			Items []struct {
+				Metadata  struct{ Labels map[string]string }
+				Endpoints []struct {
+					Conditions struct{ Ready *bool }
+				}
+			}
+		}
+		if err := json.Unmarshal([]byte(out), &slices); err != nil {
+			return false, err.Error()
+		}
+		ready := map[string]bool{}
+		for _, sl := range slices.Items {
+			for _, ep := range sl.Endpoints {
+				// A nil ready condition means ready (discovery.k8s.io/v1).
+				if ep.Conditions.Ready == nil || *ep.Conditions.Ready {
+					ready[sl.Metadata.Labels["kubernetes.io/service-name"]] = true
+				}
+			}
+		}
+		var missing []string
+		for _, s := range want {
+			if !ready[s] {
+				missing = append(missing, s)
+			}
+		}
+		return len(missing) == 0, "no ready endpoint: " + strings.Join(missing, ", ")
+	})
+}
+
 // dlProbe runs one probe in the Guest and returns its JSON line.
 func dlProbe(t *testing.T, args ...string) map[string]any {
 	t.Helper()

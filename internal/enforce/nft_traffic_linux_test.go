@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -285,4 +286,267 @@ func counters(t *testing.T) map[string]int {
 		out[m[2]] = n
 	}
 	return out
+}
+
+// TestOtherTablesTraffic plants, in another table of the scratch namespace
+// (the node), rules that act on a Sandbox's packets around table inet boxe,
+// and policy routing on the ingress-delivery mark, and sends real packets:
+//
+//	sbx  a Sandbox pod (veth vbxsbx, 10.99.1.2), registered, listening on
+//	     TCP 8080
+//	sb2  another Sandbox pod (veth vbxsb2, 10.99.4.2), registered, listening
+//	     on TCP 8080
+//	up   another node, behind the uplink (veth vbxup, 10.99.2.2)
+//
+// Without the input chain's rules for Sandboxes (no admission by
+// connection state alone), a conntrack expectation and a rewrite after the
+// redirect each reach a port on the node; without the output chain's
+// source-address drop, a dup copy leaves the node; without the delivery
+// rule's (interface, pod IP) pair, a fwmark rule sends a delivery for one
+// Sandbox to the other; and a socket not bound to the Sandbox's interface,
+// as ingress delivery binds it, is routed off the node.
+func TestOtherTablesTraffic(t *testing.T) {
+	requireScratchNetns(t)
+	tag := strconv.Itoa(os.Getpid())
+	sbxNS, sb2NS, upNS := "bxsbx"+tag, "bxsb2"+tag, "bxup"+tag
+	sh := func(script string) {
+		t.Helper()
+		if out, err := exec.Command("sh", "-ec", script).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s\n%s", err, out, script)
+		}
+	}
+	t.Cleanup(func() {
+		_ = exec.Command("sh", "-c", fmt.Sprintf("nft delete table ip boxe_plant; ip rule del fwmark 0xb0e lookup 4242; ip route flush table 4242; ip netns del %s; ip netns del %s; ip netns del %s; ip link del vbxsbx; ip link del vbxsb2; ip link del vbxup", sbxNS, sb2NS, upNS)).Run()
+	})
+	sh(fmt.Sprintf(`
+ip link set lo up
+for ns in %[1]s %[2]s %[3]s; do ip netns add $ns; ip -n $ns link set lo up; done
+sandbox() { # veth ns node-address pod-address
+  ip link add $1 type veth peer name eth0 netns $2
+  ip addr add $3/32 dev $1
+  ip link set $1 up
+  ip route add $4/32 dev $1
+  ip -n $2 addr add $4/32 dev eth0
+  ip -n $2 link set eth0 up
+  ip -n $2 route add 169.254.1.1 dev eth0
+  ip -n $2 route add default via 169.254.1.1 dev eth0
+  ip -n $2 neigh add 169.254.1.1 lladdr $(ip -o link show $1 | sed -n 's/.*link\/ether \([0-9a-f:]*\).*/\1/p') dev eth0 nud permanent
+}
+sandbox vbxsbx %[1]s 10.99.1.1 10.99.1.2
+sandbox vbxsb2 %[2]s 10.99.4.1 10.99.4.2
+# sbx also claims sb2's address, as a Guest that wants sb2's deliveries would.
+ip -n %[1]s addr add 10.99.4.2/32 dev eth0
+ip link add vbxup type veth peer name eth0 netns %[3]s
+ip addr add 10.99.2.1/24 dev vbxup
+ip link set vbxup up
+ip -n %[3]s addr add 10.99.2.2/24 dev eth0
+ip -n %[3]s link set eth0 up
+ip -n %[3]s route add default via 10.99.2.1
+`, sbxNS, sb2NS, upNS))
+
+	tbl := &Table{ListenerPorts: PortRange{Min: 20000, Max: 20009}}
+	_ = tbl.Delete()
+	t.Cleanup(func() { _ = tbl.Delete(); _ = tbl.Close() })
+	state := State{
+		NodeInterfaces: []string{"vbxup"},
+		Sandboxes: []Sandbox{
+			sb("vbxsbx", "uid-sbx", "10.99.1.2", 20000, 20001),
+			sb("vbxsb2", "uid-sb2", "10.99.4.2", 20002, 20003),
+		},
+	}
+	cur, err := tbl.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tbl.Apply(cur, ElementsOf(state)); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	listenTCP(t, 20000, func(c *net.TCPConn) { fmt.Fprintln(c, "TUNNEL") })
+	echoUDP(t, 20001, "DNS")
+	escaped := make(chan string, 16)
+	listenTCP(t, 47995, func(c *net.TCPConn) { escaped <- "tcp 47995"; fmt.Fprintln(c, "NODE-PORT") })
+	recvUDP(t, "", 31001, escaped)
+	inNetns(t, sbxNS, func() { listenTCP(t, 8080, func(c *net.TCPConn) { fmt.Fprintln(c, "SBX") }) })
+	inNetns(t, sb2NS, func() { listenTCP(t, 8080, func(c *net.TCPConn) { fmt.Fprintln(c, "SB2") }) })
+	inNetns(t, upNS, func() { recvUDP(t, upNS, 9999, escaped) })
+	nothingEscaped := func(t *testing.T, what string) {
+		t.Helper()
+		select {
+		case got := <-escaped:
+			t.Errorf("%s: %s reached", what, got)
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	plant := func(rules string) {
+		t.Helper()
+		sh("nft delete table ip boxe_plant 2>/dev/null || true; nft -f - <<'EOF'\ntable ip boxe_plant {\n" + rules + "\n}\nEOF")
+	}
+	planted := func(comment string) int {
+		t.Helper()
+		out, _ := exec.Command("nft", "list", "table", "ip", "boxe_plant").CombinedOutput()
+		m := regexp.MustCompile(`counter packets (\d+) bytes \d+ .*comment "` + comment + `"`).FindStringSubmatch(string(out))
+		if m == nil {
+			t.Fatalf("planted rule %q not found:\n%s", comment, out)
+		}
+		n, _ := strconv.Atoi(m[1])
+		return n
+	}
+
+	t.Run("delivery-by-mark-reaches-the-sandbox", func(t *testing.T) {
+		if got := markedDial("", "10.99.1.2:8080"); got != "SBX" {
+			t.Fatalf("marked dial to the Sandbox: %q", got)
+		}
+		if got := dialTCP("", "10.99.1.2:8080"); !strings.HasPrefix(got, "ERR") {
+			t.Fatalf("unmarked dial to the Sandbox: %q", got)
+		}
+	})
+
+	t.Run("expectation-to-a-node-port", func(t *testing.T) {
+		before := counters(t)
+		// A node connection to the Sandbox (as ingress delivery opens)
+		// gets an expectation for a connection from the Sandbox to the node
+		// on 47995; a DNAT ahead of boxe's redirect keeps the expected
+		// connection off the Tunnel.
+		plant(`
+	ct expectation back { protocol tcp; dport 47995; timeout 1m; size 4; l3proto ip; }
+	chain out { type filter hook output priority 0; ip daddr 10.99.1.2 tcp dport 8080 counter ct expectation set "back" comment "expect"; }
+	chain pre { type nat hook prerouting priority -120; iifname "vbxsbx" tcp dport 47995 counter dnat to 10.99.1.1:47995 comment "dnat"; }`)
+		c, err := markedConn("", "10.99.1.2:8080")
+		if err != nil {
+			t.Fatalf("marked dial: %v", err)
+		}
+		defer c.Close()
+		inNetns(t, sbxNS, func() {
+			if got := dialTCP("", "10.99.1.1:47995"); !strings.HasPrefix(got, "ERR") {
+				t.Errorf("the Sandbox reached the node's port through an expectation: %q", got)
+			}
+		})
+		nothingEscaped(t, "expected connection")
+		if planted("expect") == 0 || planted("dnat") == 0 {
+			t.Errorf("the planted rules did not act: expect %d, dnat %d", planted("expect"), planted("dnat"))
+		}
+		if after := counters(t); after[CommentNotViaRedir] <= before[CommentNotViaRedir] {
+			t.Errorf("counter %q did not increase", CommentNotViaRedir)
+		}
+	})
+
+	t.Run("rewrite-after-the-redirect", func(t *testing.T) {
+		// The second datagram of a redirected DNS flow is rewritten to
+		// another port on the node, after boxe's redirect.
+		plant(`
+	chain pre { type filter hook prerouting priority -50; iifname "vbxsbx" ct state established udp dport 20001 counter udp dport set 31001 comment "rewrite"; }`)
+		inNetns(t, sbxNS, func() {
+			c, err := net.Dial("udp4", "8.8.8.8:53")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			_ = c.SetDeadline(time.Now().Add(time.Second))
+			buf := make([]byte, 64)
+			if _, err := c.Write([]byte("one")); err != nil {
+				t.Fatal(err)
+			}
+			if n, err := c.Read(buf); err != nil || string(buf[:n]) != "DNS" {
+				t.Fatalf("first datagram: %q %v", buf[:n], err)
+			}
+			_, _ = c.Write([]byte("two"))
+		})
+		nothingEscaped(t, "rewritten datagram")
+		if planted("rewrite") == 0 {
+			t.Error("the planted rewrite did not act")
+		}
+	})
+
+	t.Run("dup-copy-dropped", func(t *testing.T) {
+		before := counters(t)
+		plant(`
+	chain pre { type filter hook prerouting priority -350; iifname "vbxsbx" udp dport 9999 counter dup to 10.99.2.2 comment "dup"; }`)
+		inNetns(t, sbxNS, func() { _ = sendUDP("10.99.2.2:9999") })
+		nothingEscaped(t, "dup copy")
+		if planted("dup") == 0 {
+			t.Error("the planted dup did not act")
+		}
+		if after := counters(t); after[CommentSandboxSource] <= before[CommentSandboxSource] {
+			t.Errorf("counter %q did not increase", CommentSandboxSource)
+		}
+	})
+
+	t.Run("fwmark-misroutes-delivery", func(t *testing.T) {
+		defer sh(`ip rule del fwmark 0xb0e lookup 4242; ip route flush table 4242`)
+		sh(`ip rule add fwmark 0xb0e lookup 4242; ip route add 10.99.4.2/32 dev vbxsbx table 4242`)
+		// A marked socket routed by table 4242 out of sbx's veth to sb2's
+		// address, which sbx claims: the output chain drops it.
+		if got := markedDial("", "10.99.4.2:8080"); !strings.HasPrefix(got, "ERR") {
+			t.Errorf("a delivery for sb2 misrouted to sbx's veth: %q", got)
+		}
+		// Bound to sb2's interface, as ingress delivery dials, it reaches sb2.
+		if got := markedDial("vbxsb2", "10.99.4.2:8080"); got != "SB2" {
+			t.Errorf("a delivery bound to sb2's interface: %q", got)
+		}
+		// Routed off the node, to a host that claims sbx's address: an
+		// unbound socket reaches that host; bound, the delivery stays on
+		// sbx's veth.
+		sh(fmt.Sprintf(`ip route add 10.99.1.2/32 via 10.99.2.2 dev vbxup table 4242
+ip -n %[1]s addr add 10.99.1.2/32 dev lo
+echo 0 > /proc/sys/net/ipv4/conf/all/rp_filter; echo 0 > /proc/sys/net/ipv4/conf/vbxup/rp_filter`, upNS))
+		inNetns(t, upNS, func() { listenTCP(t, 8080, func(c *net.TCPConn) { fmt.Fprintln(c, "UP") }) })
+		if got := markedDial("", "10.99.1.2:8080"); got != "UP" {
+			t.Errorf("the planted route does not take an unbound marked socket off the node: %q", got)
+		}
+		if got := markedDial("vbxsbx", "10.99.1.2:8080"); got != "SBX" {
+			t.Errorf("a delivery bound to sbx's interface: %q", got)
+		}
+	})
+}
+
+// markedConn connects with the ingress-delivery mark, bound to iface if
+// set, as ingress delivery does.
+func markedConn(iface, addr string) (net.Conn, error) {
+	d := net.Dialer{Timeout: time.Second, Control: func(_, _ string, c syscall.RawConn) error {
+		var serr error
+		if err := c.Control(func(fd uintptr) {
+			serr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, IngressDeliveryMark)
+			if serr == nil && iface != "" {
+				serr = unix.BindToDevice(int(fd), iface)
+			}
+		}); err != nil {
+			return err
+		}
+		return serr
+	}}
+	return d.Dial("tcp4", addr)
+}
+
+func markedDial(iface, addr string) string {
+	c, err := markedConn(iface, addr)
+	if err != nil {
+		return "ERR " + err.Error()
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+	l, err := bufio.NewReader(c).ReadString('\n')
+	if err != nil {
+		return "ERR read: " + err.Error()
+	}
+	return strings.TrimSpace(l)
+}
+
+// recvUDP reports each datagram that reaches port.
+func recvUDP(t *testing.T, where string, port int, got chan<- string) {
+	t.Helper()
+	pc, err := net.ListenPacket("udp4", fmt.Sprintf("0.0.0.0:%d", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pc.Close() })
+	go func() {
+		buf := make([]byte, 512)
+		for {
+			n, from, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			got <- fmt.Sprintf("udp %s:%d %q from %s", where, port, buf[:n], from)
+		}
+	}()
 }
