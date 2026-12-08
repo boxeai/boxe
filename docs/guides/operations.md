@@ -53,6 +53,12 @@ At the Ingress Gateway, every refusal between authenticating the Caller and admi
 boxectl explain -f policies/ -n research -l boxe.dev/class=model-agent GET https://api.anthropic.com/v1/models
 ```
 
+For a call to a Sandbox, give the caller and `INGRESS <port>`; it decides with the Ingress Gateway's code and says, for each from entry on the port, why it does or does not match:
+
+```shell
+boxectl explain -f policies/ -n research -l boxe.dev/profile=web-app --creator alice --person bob --groups research-team INGRESS 8080
+```
+
 Fix the policy, add the case to its `.tests.yaml`, run `boxectl test`, then apply. See [Egress](egress.md).
 
 ## Decision events

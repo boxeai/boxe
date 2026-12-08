@@ -88,6 +88,7 @@ func TestSandboxLabel(t *testing.T) {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
 	slMust(t, "", "wait", "--for=condition=Ready", "pod/sl-origin", "--timeout=3m")
+	waitServiceEndpoints(t, slNS, 2*time.Minute)
 	crEventually(t, time.Minute, "class sl-agent Accepted", func() bool {
 		out, _ := crRun("", "--context", crCtx, "get", "sandboxclasses.boxe.boxeai.github.io", "sl-agent", "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)
 		return strings.TrimSpace(out) == "True"

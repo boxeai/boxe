@@ -6,8 +6,12 @@
 # is examples/egress-policies/sandbox-to-sandbox.yaml. See
 # docs/guides/ingress.md.
 #
-# boxectl checks EgressPolicies only. Check this one against the cluster:
+# Check it offline, then against the cluster:
 #
+#   boxectl test examples/ingress-policies/sandbox-to-sandbox.tests.yaml
+#   boxectl lint --fail-on warning -f examples/ingress-policies/sandbox-to-sandbox.yaml
+#   boxectl explain -f examples/ingress-policies/sandbox-to-sandbox.yaml -n research \
+#     -l boxe.dev/profile=reviewer --sandbox client-1 --sandbox-labels boxe.dev/profile=reviewer-client INGRESS 8080
 #   kubectl apply --dry-run=server -f examples/ingress-policies/sandbox-to-sandbox.yaml
 #   kubectl apply -f examples/ingress-policies/sandbox-to-sandbox.yaml
 #   kubectl -n research get ingresspolicy reviewer   # ACCEPTED must be True
