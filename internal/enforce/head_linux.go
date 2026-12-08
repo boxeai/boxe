@@ -5,7 +5,10 @@ package enforce
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
+
+	"github.com/vishvananda/netlink"
 
 	"github.com/boxeai/boxe/internal/tcx"
 )
@@ -138,3 +141,76 @@ func headPosition(ids []uint32, tag [8]byte) (pos int, ahead uint32, err error) 
 
 // schedCls is BPF_PROG_TYPE_SCHED_CLS, the only type TCX takes.
 const schedCls = 3
+
+// SkippedPrograms says what boxe's head program keeps every packet from on
+// the named interface: on each TCX hook where it runs first, the TCX
+// programs behind it and the tc filters on that side of an ingress or
+// clsact qdisc, such as a CNI's NetworkPolicy programs. It is "" when the
+// head program skips nothing there, or runs first on no hook (the kernel
+// has no TCX, or the scan quarantines the interface). It changes nothing.
+func SkippedPrograms(name string) (string, error) {
+	l, err := netlink.LinkByName(name)
+	if err != nil {
+		return "", err
+	}
+	qs, err := netlink.QdiscList(l)
+	if err != nil {
+		return "", fmt.Errorf("listing tc qdiscs: %w", err)
+	}
+	ingressQdisc, clsact := false, false
+	for _, q := range qs {
+		switch q.Type() {
+		case "ingress":
+			ingressQdisc = true
+		case "clsact":
+			clsact = true
+		}
+	}
+	var out []string
+	for _, dir := range []tcx.Direction{tcx.Ingress, tcx.Egress} {
+		ids, err := tcx.Programs(l.Attrs().Index, dir)
+		if errors.Is(err, tcx.ErrUnsupported) {
+			return "", nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("TCX %s programs: %w", dir, err)
+		}
+		_, tag, err := loadHead()
+		if err != nil {
+			return "", err
+		}
+		pos, _, err := headPosition(ids, tag)
+		if err != nil {
+			return "", fmt.Errorf("TCX %s programs: %w", dir, err)
+		}
+		if pos != 0 {
+			continue
+		}
+		if behind := len(ids) - 1; behind > 0 {
+			out = append(out, fmt.Sprintf("%d TCX %s program%s", behind, dir, plural(behind)))
+		}
+		parent := uint32(netlink.HANDLE_MIN_INGRESS)
+		has := clsact || ingressQdisc
+		if dir == tcx.Egress {
+			parent, has = netlink.HANDLE_MIN_EGRESS, clsact
+		}
+		if !has {
+			continue
+		}
+		fs, err := netlink.FilterList(l, parent)
+		if err != nil {
+			return "", fmt.Errorf("listing tc %s filters: %w", dir, err)
+		}
+		if len(fs) > 0 {
+			out = append(out, fmt.Sprintf("%d tc %s filter%s", len(fs), dir, plural(len(fs))))
+		}
+	}
+	return strings.Join(out, ", "), nil
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}

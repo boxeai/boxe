@@ -18,6 +18,10 @@
 # Sandbox against this node's objects and registrations, and dials its pod
 # port from a socket marked 0x0b0e, the only mark the rule set's output chain
 # admits towards a Sandbox (docs/dev/contracts/ingress-delivery.md).
+# It reads NetworkPolicies in every namespace and writes a Warning Event
+# regarding each one that selects a Sandbox pod on the node whose interface
+# has tc or TCX programs behind boxe's head program, which therefore never
+# run for it (internal/nodeagent/netpolnotice.go).
 #
 # Privileges, and why each is needed:
 # - hostNetwork: the rule set and the listeners live in the node's root
@@ -68,9 +72,16 @@ rules:
 - apiGroups: [""]
   resources: [nodes]
   verbs: [get, patch]
+# The NetworkPolicy notice (internal/nodeagent/netpolnotice.go) reads NetworkPolicies to
+# find those that select a Sandbox pod on the node.
+- apiGroups: [networking.k8s.io]
+  resources: [networkpolicies]
+  verbs: [list, watch]
 # The certificate record (internal/certrecord): one Event per installed
-# Sandbox Certificate, read by boxectl sandbox; and a Warning Event on its
-# node when it finds Cilium's devices there. Create only.
+# Sandbox Certificate, read by boxectl sandbox; a Warning Event on its node
+# when it finds Cilium's devices there; and the NetworkPolicy notice, a
+# Warning regarding a NetworkPolicy that has no effect on the Sandbox pods
+# it selects. Create only.
 - apiGroups: [events.k8s.io]
   resources: [events]
   verbs: [create]

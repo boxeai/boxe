@@ -287,6 +287,17 @@ Deleting the pod instead lets the CNI create a fresh veth.
 
 On kernels 6.9 and later `boxe-node` owns table `inet boxe` (`boxe_node_table_owned` is 1), and `nft` from any other process is refused with `Operation not permitted`. To remove the table by hand, stop `boxe-node` on the node first. On an older kernel the table is built unowned (`-table-owner=auto`) and `boxe-node` repairs any change within seconds; set `node.tableOwner: require` to keep such nodes tainted instead.
 
+### NetworkPolicy on Sandbox pods
+
+A NetworkPolicy that selects a Sandbox pod whose host veth carries tc filters or TCX programs behind `boxe-node`'s head program, as a CNI's NetworkPolicy enforcement puts there, has no effect on that pod. `boxe-node` says so with a Warning Event on the policy, reason `NotAppliedToSandboxes`, one per node, written again every 30 minutes while it holds:
+
+```shell
+kubectl -n <namespace> describe networkpolicy <name>
+kubectl -n <namespace> get events --field-selector reason=NotAppliedToSandboxes
+```
+
+Confine those Sandboxes with EgressPolicy and IngressPolicy instead; the Event needs no action otherwise. To keep it from appearing, narrow the policy's `podSelector` so that it no longer selects Sandbox pods (those made from a SandboxClass carry `boxe.dev/class`, which a `DoesNotExist` expression excludes).
+
 ## Rotation
 
 cert-manager issues every CA root and renews it, with a new key, `ca.renewBefore` (90 days) before it expires (`ca.duration`, 5 years). The CronJob `boxe-ca-rotate` moves the signers onto each new root without an outage. The two keys that are not CAs are created once by init Jobs.

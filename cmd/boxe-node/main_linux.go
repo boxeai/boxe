@@ -20,14 +20,19 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	eventsv1 "k8s.io/api/events/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	corelisters "k8s.io/client-go/listers/core/v1"
+	networkinglisters "k8s.io/client-go/listers/networking/v1"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/metadata/metadatalister"
 	"k8s.io/client-go/rest"
@@ -127,6 +132,9 @@ func run(o options, log *slog.Logger) error {
 	}
 	if o.narrowingWindow <= 0 {
 		return fmt.Errorf("-narrowing-window must be positive")
+	}
+	if o.netpolCheck <= 0 {
+		return fmt.Errorf("-networkpolicy-check must be positive")
 	}
 	if ft := fresh.Timing(); ft != (freshness.Timing{StaleAfter: freshness.StaleAfter, HeartbeatEvery: freshness.HeartbeatEvery, HeartbeatTimeout: freshness.HeartbeatTimeout}) || o.narrowingWindow != nodeagent.NarrowingWindow {
 		log.Warn("fail-closed timings differ from the defaults (a test cluster)", "staleAfter", ft.StaleAfter.String(),
@@ -245,9 +253,10 @@ func run(o options, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	notice := startNetpolNotice(ctx, o, cs, podLister, log)
 	// The Tunnel before the narrowing tracker: a narrowing resets tunnels
 	// the Tunnel already knows.
-	listeners := fanout{relay, tunnels, narrowing, deliv}
+	listeners := fanout{relay, tunnels, narrowing, deliv, notice}
 	health := &nodeagent.APIHealth{
 		Endpoints: (&apiEndpoints{cs: cs, cfg: cfg, timeout: o.healthTimeout, log: log}).get,
 		Ready: func(ctx context.Context) error {
@@ -422,6 +431,54 @@ func (s *informerSource) Sandbox(ns, name string) *metav1.ObjectMeta {
 		return nil
 	}
 	return &m.ObjectMeta
+}
+
+// startNetpolNotice watches NetworkPolicies in every namespace and writes
+// the Event that says a policy has no effect on the Sandbox pods it selects
+// on this node (internal/nodeagent/netpolnotice.go). It is a report only: its watch is
+// not part of the freshness proof, and nothing it does touches
+// confinement.
+func startNetpolNotice(ctx context.Context, o options, cs kubernetes.Interface, pods corelisters.PodLister, log *slog.Logger) *nodeagent.NetworkPolicyNotice {
+	lw := cache.NewListWatchFromClient(cs.NetworkingV1().RESTClient(), "networkpolicies", metav1.NamespaceAll, fields.Everything())
+	inf := cache.NewSharedIndexInformer(lw, &networkingv1.NetworkPolicy{}, 0, cache.Indexers{})
+	lister := networkinglisters.NewNetworkPolicyLister(inf.GetIndexer())
+	poke := make(chan struct{}, 1)
+	pokeFn := func() {
+		select {
+		case poke <- struct{}{}:
+		default:
+		}
+	}
+	_, _ = inf.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    func(any) { pokeFn() },
+		UpdateFunc: func(any, any) { pokeFn() },
+	})
+	n := &nodeagent.NetworkPolicyNotice{
+		Node: o.nodeName,
+		Policies: func() ([]*networkingv1.NetworkPolicy, bool) {
+			if !inf.HasSynced() {
+				return nil, false
+			}
+			ps, err := lister.List(labels.Everything())
+			return ps, err == nil
+		},
+		PodLabels: func(ns, name string, uid types.UID) (map[string]string, bool) {
+			p, err := pods.Pods(ns).Get(name)
+			if err != nil || p.UID != uid {
+				return nil, false
+			}
+			return p.Labels, true
+		},
+		Skipped: enforce.SkippedPrograms,
+		Emit: func(ctx context.Context, ev *eventsv1.Event) error {
+			_, err := cs.EventsV1().Events(ev.Namespace).Create(ctx, ev, metav1.CreateOptions{})
+			return err
+		},
+		Log: log.With("component", "netpol-notice"),
+	}
+	go inf.Run(ctx.Done())
+	go n.Run(ctx, o.netpolCheck, poke)
+	return n
 }
 
 // fanout hands each registration to every consumer, in order.

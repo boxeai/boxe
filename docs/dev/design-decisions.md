@@ -73,7 +73,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 **Why.** The AWS VPC CNI's network policy agent attaches its tc programs to every pod veth on every CNI ADD, whether or not a NetworkPolicy selects the pod, and it runs in every `aws-node` pod, so it cannot be turned off for a node pool. Without the head program every Sandbox on such a node was quarantined. The kernel runs the legacy tc hook only when the TCX chain returns `TCX_NEXT`, so a program that is first and returns `TCX_PASS` makes everything behind it unreachable, whatever it does.
 
 **Consequences.**
-- NetworkPolicy does not apply to Sandbox pods on a CNI that enforces it with tc or appended TCX programs. boxe's policies replace it there.
+- NetworkPolicy does not apply to Sandbox pods on a CNI that enforces it with tc or appended TCX programs. boxe's policies replace it there. `boxe-node` writes a Warning Event on each NetworkPolicy that selects a Sandbox pod whose veth has programs behind its head program: it alone sees what the head program skips, so the Event is written per node and only where it is true, not cluster-wide for every NetworkPolicy that selects a Sandbox pod.
 - The head program is first only until another program attaches with `BPF_F_BEFORE`. `boxe-node` does not move itself back ahead: the veth is quarantined until that program is gone. A TCX attach sends no kernel event, so that is found by the 2-second check.
 - Between a veth's creation and the attach, the CNI's tc programs run. They see packets before the inet hooks for that time, as before.
 - The head program outlives `boxe-node` (it is attached without a BPF link), so a restart leaves no gap. It stays on the veths of pods that outlive an uninstall.

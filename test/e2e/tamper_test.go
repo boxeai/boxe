@@ -15,6 +15,13 @@
 //     would sit there, neither quarantines the veth nor taints the node,
 //     and the Guest's TCP still reaches its Tunnel and is still refused by
 //     the Egress Gateway.
+//   - networkpolicy-notice: a NetworkPolicy that selects the Guest's pod
+//     gets boxe-node's Warning Event (reason NotAppliedToSandboxes, reported
+//     by boxe.dev/boxe-node on the node) once its host veth has tc filters
+//     behind the head program, and none before (kindnet puts no programs
+//     there, so the head program skips nothing). One that selects a plain
+//     pod on the same node, whose veth has the same filters behind the head
+//     program, gets none: it is not a Sandbox pod.
 //   - bypass-quarantined: a TCX program attached ahead of boxe's head
 //     program on the Guest's host veth (a hook that acts before the inet
 //     hooks) gets the veth set down and the node tainted within seconds:
@@ -311,6 +318,120 @@ func TestNodeTamper(t *testing.T) {
 		}
 		e.mustOnNode(taintNode, "tc qdisc del dev "+veth+" clsact")
 		removed = true
+	})
+
+	t.Run("networkpolicy-notice", func(t *testing.T) {
+		mark := w.mark()
+		e.mustKubectl("-n", tamperNS, "label", "pod", guest, "e2e-netpol=guest", "--overwrite")
+		e.must([]byte(fmt.Sprintf(`apiVersion: v1
+kind: Pod
+metadata: {name: plain, namespace: %[1]s, labels: {e2e-netpol: plain}}
+spec:
+  nodeSelector: {kubernetes.io/hostname: %[2]s}
+  tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+  terminationGracePeriodSeconds: 0
+  automountServiceAccountToken: false
+  containers:
+  - {name: main, image: python:3.13-alpine, command: [sleep, "3600"], resources: {limits: {memory: 64Mi}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: np-guest, namespace: %[1]s}
+spec:
+  podSelector: {matchLabels: {e2e-netpol: guest}}
+  policyTypes: [Ingress]
+  ingress: [{}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: np-plain, namespace: %[1]s}
+spec:
+  podSelector: {matchLabels: {e2e-netpol: plain}}
+  policyTypes: [Ingress]
+  ingress: [{}]
+`, tamperNS, taintNode)), "kubectl", "--context", ctx, "apply", "-f", "-")
+		t.Cleanup(func() {
+			_, _ = e.kubectl("-n", tamperNS, "delete", "networkpolicy", "np-guest", "np-plain", "--ignore-not-found")
+			_, _ = e.kubectl("-n", tamperNS, "delete", "pod", "plain", "--ignore-not-found", "--wait=false")
+		})
+		e.waitPodReady(tamperNS, "plain", 2*time.Minute)
+		plainIP := e.jsonpath("pod", "plain", tamperNS, "{.status.podIP}")
+		route := e.mustOnNode(taintNode, "ip -o route get "+plainIP)
+		m := regexp.MustCompile(`\bdev (\S+)`).FindStringSubmatch(route)
+		if m == nil {
+			t.Fatalf("no interface for the plain pod's %s: %s", plainIP, route)
+		}
+		plainVeth := m[1]
+		t.Logf("plain pod's host veth: %s", plainVeth)
+
+		// noticed returns the NetworkPolicy notices regarding name.
+		type notice struct {
+			Type, Reason, Message, ReportingComponent, ReportingInstance string
+			Related                                                      struct{ Kind, Name string }
+		}
+		noticed := func(name string) []notice {
+			t.Helper()
+			var list struct {
+				Items []struct {
+					notice
+					InvolvedObject struct{ Kind, Name string }
+				}
+			}
+			if err := json.Unmarshal([]byte(e.mustKubectl("-n", tamperNS, "get", "events", "-o", "json")), &list); err != nil {
+				t.Fatal(err)
+			}
+			var out []notice
+			for _, ev := range list.Items {
+				if ev.InvolvedObject.Kind == "NetworkPolicy" && ev.InvolvedObject.Name == name {
+					out = append(out, ev.notice)
+				}
+			}
+			return out
+		}
+
+		// Nothing behind the head program on either veth: no notice.
+		time.Sleep(25 * time.Second) // more than two periodic checks
+		for _, np := range []string{"np-guest", "np-plain"} {
+			if n := noticed(np); len(n) != 0 {
+				t.Errorf("%s noticed with nothing behind the head program: %+v", np, n)
+			}
+		}
+
+		// The same tc filters behind the head program on both veths.
+		for _, v := range []string{veth, plainVeth} {
+			e.mustOnNode(taintNode, "tc qdisc add dev "+v+" clsact && "+
+				"tc filter add dev "+v+" ingress matchall action drop && "+
+				"tc filter add dev "+v+" egress matchall action drop")
+			t.Cleanup(func() { _, _ = e.onNode(taintNode, "tc qdisc del dev "+v+" clsact") })
+		}
+		eventually(t, "np-guest noticed", time.Minute, func() (bool, string) {
+			n := noticed("np-guest")
+			return len(n) > 0, fmt.Sprintf("%+v", n)
+		})
+		time.Sleep(25 * time.Second)
+		got := noticed("np-guest")
+		if len(got) != 1 {
+			t.Errorf("np-guest has %d notices, want 1: %+v", len(got), got)
+		}
+		n := got[0]
+		if n.Type != "Warning" || n.Reason != "NotAppliedToSandboxes" || n.ReportingComponent != "boxe.dev/boxe-node" ||
+			n.ReportingInstance != taintNode || n.Related.Kind != "Pod" || n.Related.Name != guest ||
+			!strings.Contains(n.Message, "1 tc ingress filter, 1 tc egress filter on "+guest) {
+			t.Errorf("np-guest's notice: %+v", n)
+		}
+		t.Logf("np-guest's notice: %s", n.Message)
+		if n := noticed("np-plain"); len(n) != 0 {
+			t.Errorf("np-plain, selecting a pod that is not a Sandbox's, noticed: %+v", n)
+		}
+		for _, v := range []string{veth, plainVeth} {
+			if out := e.mustOnNode(taintNode, "ip -o link show "+v); strings.Contains(out, "boxe-quarantine") || strings.Contains(out, "state DOWN") {
+				t.Errorf("%s quarantined with the qdisc behind the head program:\n%s", v, out)
+			}
+		}
+		if states, lines := w.since(mark); slicesContains(states, true) {
+			t.Errorf("node tainted: %v\n%s", states, strings.Join(lines, "\n"))
+		}
+		e.confined(t, guest, target)
 	})
 
 	t.Run("bypass-quarantined", func(t *testing.T) {
