@@ -150,6 +150,7 @@ func TestSandboxPool(t *testing.T) {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
 	spMust(t, "", "", "wait", "--for=condition=Ready", "pod/sp-origin", "--timeout=3m")
+	waitServiceEndpoints(t, spNS, 2*time.Minute)
 	crEventually(t, time.Minute, "class sp-warm Accepted", func() bool {
 		out, _ := crRun("", "--context", crCtx, "get", "sandboxclasses.boxe.boxeai.github.io", "sp-warm", "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)
 		return strings.TrimSpace(out) == "True"
