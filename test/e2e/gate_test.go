@@ -364,6 +364,12 @@ func gateBegin(t *testing.T) gateSetup {
 	// gate-b's pool would not all fit on one node with gate-a.
 	a := guest("gate-a", "main")
 	gnode = a.node
+	// gate-a holds its VM now: the pool's refill (or the warm VM it did not
+	// adopt) would hold 3 GiB of Kata memory outside this suite's declared
+	// share until the end of the setup, and a parallel suite's Guest then
+	// fails to start (QEMU cannot map its RAM) and its pod waits out the
+	// kubelet's 4-minute sandbox deadline.
+	e.mustKubectl("-n", gateNS, "patch", "sandboxwarmpool", "sandbox-base", "--type=merge", "-p", `{"spec":{"replicas":0}}`)
 	return gateSetup{e: e, suiteStart: suiteStart, td: td, guest: guest, a: a, gnode: gnode}
 }
 
@@ -393,9 +399,9 @@ func TestGate(t *testing.T) {
 	})
 	e.must([]byte(docs[cut:]), "kubectl", "--context", ctx, "apply", "-f", "-")
 	b := guest("gate-b", "main")
-	// Both claims hold their VMs: the warm pools' refills would only hold
-	// Kata memory the parallel suites need.
-	e.mustKubectl("-n", gateNS, "patch", "sandboxwarmpool", "sandbox-base", "gate-b", "--type=merge", "-p", `{"spec":{"replicas":0}}`)
+	// gate-b holds its VM: its pool's refill would only hold Kata memory the
+	// parallel suites need.
+	e.mustKubectl("-n", gateNS, "patch", "sandboxwarmpool", "gate-b", "--type=merge", "-p", `{"spec":{"replicas":0}}`)
 	e.waitPodReady(gateNS, "gate-origin", 3*time.Minute)
 	if a.node != gnode || b.node != gnode {
 		t.Fatalf("gate-a on %s, gate-b on %s: want both on %s", a.node, b.node, gnode)
