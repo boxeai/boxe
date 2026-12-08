@@ -42,7 +42,7 @@ func find(fs []Finding, w want) bool {
 }
 
 func TestRun(t *testing.T) {
-	fs := run(t, "testdata/mixed.yaml", "testdata/broken.yaml")
+	fs := run(t, "testdata/mixed.yaml", "testdata/broken.yaml", "testdata/ingress.yaml")
 	wants := []want{
 		// Schema, with the API server's validators: unknown fields, CEL,
 		// patterns.
@@ -108,6 +108,18 @@ func TestRun(t *testing.T) {
 		{CredentialURI, "p/uris", "spec.rules[2].https.effects.resignAwsSigV4.credentialUri", []string{"role ARN"}},
 		{CredentialProvider, "p/uris", "spec.rules[0].https.effects.replaceHeaders[2].credentialUri", []string{"vault.example.com", "credential_provider_unknown"}},
 		{CredentialSecretGrant, "p/uris", "spec.rules[3].https.effects.resignAwsSigV4.credentialUri", []string{"AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY", "shared"}},
+		// IngressPolicies.
+		{Schema, "i/broken", "spec.rules[0].from[0]", []string{"exactly one of"}},
+		{Schema, "i/broken", "spec.rules[0].from[1].creater", []string{"unknown field"}},
+		{ExplicitNull, "i/broad", "spec.sandboxSelector.matchLabels", []string{"no constraint"}},
+		{ExplicitNull, "i/broad", "spec.rules[1].from[0].sandboxes.matchLabels", []string{"calling Sandboxes"}},
+		{SelectsNothing, "i/nobody", "spec.sandboxSelector", []string{"selects no Sandbox"}},
+		{SandboxesSelectNothing, "i/web", "spec.rules[1].from[3].sandboxes", []string{"admits no Sandbox"}},
+		{EmailCase, "i/web", "spec.rules[0].from[3].emails[0]", []string{"alice@example.com"}},
+		{EntryAddsNothing, "i/web", "spec.rules[1].from[0]", []string{"port 8080", "i/web rules[0].from[1]", "in this policy"}},
+		{EntryAddsNothing, "i/web", "spec.rules[1].from[1]", []string{"i/web rules[0].from[0]"}},
+		{EntryAddsNothing, "i/web", "spec.rules[1].from[2]", []string{"i/web rules[0].from[2]"}},
+		{EntryAddsNothing, "i/web-narrow", "spec.rules[0].from[0]", []string{"port 8080:", "i/web rules[0].from[1]", "every Sandbox this policy selects"}},
 	}
 	for _, w := range wants {
 		if !find(fs, w) {
@@ -125,6 +137,11 @@ func TestRun(t *testing.T) {
 		if f.Code == Conflict.Code && f.Policy == "t/other" {
 			t.Errorf("conflict reported for disjoint selectors: %s", f)
 		}
+		// Mutual cover is reported once, on the later entry; a
+		// broader policy covers nothing of a narrower one.
+		if f.Code == EntryAddsNothing.Code && (f.Field == "spec.rules[0].from[0]" && f.Policy == "i/web" || f.Policy == "i/broad" || strings.Contains(f.Message, "i/broad") || strings.Contains(f.Message, "3000")) {
+			t.Errorf("entry reported as adding nothing wrongly: %s", f)
+		}
 		if f.Code == Conflict.Code && f.Policy == "u/keyed" {
 			t.Errorf("a credential mismatch is reported as such, not as a plain conflict: %s", f)
 		}
@@ -137,7 +154,7 @@ func TestRun(t *testing.T) {
 }
 
 func TestRunClean(t *testing.T) {
-	for _, f := range run(t, "../../examples/egress-policies") {
+	for _, f := range run(t, "../../examples/egress-policies", "../../examples/ingress-policies") {
 		if f.Severity != Info {
 			t.Errorf("example policy: %s", f)
 		}
