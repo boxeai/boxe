@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -13,6 +14,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
+
+	"github.com/boxeai/boxe/internal/certrecord"
 )
 
 // NotEnforcingTaint is the startup taint sandbox nodes join with.
@@ -110,9 +113,9 @@ func (t *NodeTaint) update(ctx context.Context, change func([]corev1.Taint) ([]c
 // Node Events live in namespace default, as the kubelet's do.
 func NodeEvent(node, reason, note string, now time.Time) *eventsv1.Event {
 	return &eventsv1.Event{
-		ObjectMeta:          metav1.ObjectMeta{Name: fmt.Sprintf("%s.%x", node, now.UnixNano()), Namespace: metav1.NamespaceDefault},
+		ObjectMeta:          metav1.ObjectMeta{Name: eventName(node, now), Namespace: metav1.NamespaceDefault},
 		EventTime:           metav1.NewMicroTime(now),
-		ReportingController: "boxe.dev/boxe-node",
+		ReportingController: certrecord.ReportingController,
 		ReportingInstance:   node,
 		Action:              "KeepNotEnforcingTaint",
 		Reason:              reason,
@@ -120,6 +123,17 @@ func NodeEvent(node, reason, note string, now time.Time) *eventsv1.Event {
 		Regarding:           corev1.ObjectReference{APIVersion: "v1", Kind: "Node", Name: node},
 		Note:                note,
 	}
+}
+
+// eventName is <prefix>.<now in hex nanoseconds>, the prefix cut so the
+// name stays a DNS subdomain within 253 characters.
+func eventName(prefix string, now time.Time) string {
+	suffix := fmt.Sprintf(".%x", now.UnixNano())
+	if limit := 253 - len(suffix); len(prefix) > limit {
+		// A DNS label part may not end in '.' or '-' before the next dot.
+		prefix = strings.TrimRight(prefix[:limit], ".-")
+	}
+	return prefix + suffix
 }
 
 // Event creates a NodeEvent on the node: Reconciler.Event.

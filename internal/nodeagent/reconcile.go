@@ -182,6 +182,8 @@ type Reconciler struct {
 	// cilium: the Cilium devices last reported in an Event, so each change
 	// is reported once.
 	cilium string
+	// ciliumErr: the last failure looking for them, so each is logged once.
+	ciliumErr string
 }
 
 // CiliumDeviceNames are devices Cilium creates in a node's network
@@ -489,9 +491,16 @@ func (r *Reconciler) checkCilium(ctx context.Context) bool {
 	}
 	found, err := r.CiliumDevices()
 	if err != nil {
-		r.Log.Error("looking for Cilium's devices failed; node tainted", "err", err)
+		if err.Error() != r.ciliumErr {
+			r.Log.Error("looking for Cilium's devices failed; node kept tainted until it works", "err", err)
+			r.ciliumErr = err.Error()
+		}
 		r.addTaintFor(ctx, "looking for Cilium's devices failed")
 		return false
+	}
+	if r.ciliumErr != "" {
+		r.Log.Info("looking for Cilium's devices works again")
+		r.ciliumErr = ""
 	}
 	if len(found) == 0 {
 		if r.cilium != "" {

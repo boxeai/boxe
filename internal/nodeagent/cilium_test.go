@@ -1,8 +1,10 @@
 package nodeagent
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +13,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/boxeai/boxe/internal/certrecord"
 )
 
 type ciliumRig struct {
@@ -84,10 +88,27 @@ func TestCiliumDevicesKeepTheTaint(t *testing.T) {
 func TestCiliumCheckFailsClosed(t *testing.T) {
 	t.Run("lookup fails", func(t *testing.T) {
 		c := newCiliumRig()
+		var logs bytes.Buffer
+		c.Log = slog.New(slog.NewTextHandler(&logs, nil))
 		c.fail = errors.New("netlink: boom")
+		for range 3 {
+			mustReconcile(t, c.rig)
+			if !c.taint.present {
+				t.Fatal("taint removed although the check failed")
+			}
+		}
+		if n := strings.Count(logs.String(), "looking for Cilium's devices failed"); n != 1 {
+			t.Fatalf("a persistent failure logged %d times, want once:\n%s", n, logs.String())
+		}
+		c.fail = errors.New("netlink: other")
 		mustReconcile(t, c.rig)
-		if !c.taint.present {
-			t.Fatal("taint removed although the check failed")
+		if n := strings.Count(logs.String(), "looking for Cilium's devices failed"); n != 2 {
+			t.Fatalf("a changed failure not logged: %d", n)
+		}
+		c.fail = nil
+		mustReconcile(t, c.rig)
+		if c.taint.present {
+			t.Fatal("taint kept after the lookup worked again on a clean node")
 		}
 	})
 	t.Run("named as node interfaces", func(t *testing.T) {
@@ -134,12 +155,16 @@ func TestNodeEvent(t *testing.T) {
 	}
 	ev := evs.Items[0]
 	// What admission policy boxe-node-certificate-events checks.
-	if ev.ReportingController != "boxe.dev/boxe-node" || ev.ReportingInstance != "boxe-worker" ||
+	if ev.ReportingController != certrecord.ReportingController || ev.ReportingInstance != "boxe-worker" ||
 		ev.Regarding.Kind != "Node" || ev.Regarding.Name != "boxe-worker" ||
 		ev.Type != corev1.EventTypeWarning || ev.Reason != ReasonCiliumNotSupported {
 		t.Fatalf("event %+v", ev)
 	}
 	if e2 := NodeEvent("n", "r", "x", time.Unix(1, 0)); e2.Name == NodeEvent("n", "r", "x", time.Unix(2, 0)).Name {
 		t.Fatal("event names collide")
+	}
+	long := strings.Repeat("a", 235) + "-" + strings.Repeat("b", 17)
+	if name := NodeEvent(long, "r", "x", time.Now()).Name; len(name) > 253 || !strings.HasPrefix(name, long[:235]+".") {
+		t.Fatalf("event name %d chars: %s", len(name), name)
 	}
 }
