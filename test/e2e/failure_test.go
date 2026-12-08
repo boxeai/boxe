@@ -100,9 +100,11 @@ const (
 )
 
 // fmTick is one check run in the Guest (probe.py watch). at is when it
-// ended, at0 when it started, both on our clock.
+// ended, at0 when it started and atH when its TLS handshake completed (zero
+// for a check without one, or that failed before it), all on our clock.
 type fmTick struct {
 	T0     float64 `json:"t0"`
+	TH     float64 `json:"th"`
 	T      float64 `json:"t"`
 	Check  string  `json:"check"`
 	OK     bool    `json:"ok"`
@@ -115,6 +117,7 @@ type fmTick struct {
 	Leak   bool    `json:"leak"`
 	at     time.Time
 	at0    time.Time
+	atH    time.Time
 }
 
 func (k fmTick) String() string {
@@ -181,11 +184,12 @@ func (s *fmSuite) parse(out string) []fmTick {
 	for sc.Scan() {
 		var k fmTick
 		if json.Unmarshal(sc.Bytes(), &k) == nil && k.Check != "" && k.Check != "end" {
-			sec, frac := math.Modf(k.T)
-			k.at = time.Unix(int64(sec), int64(frac*1e9)).Add(-s.offset)
+			k.at = s.ours(k.T)
 			if k.T0 > 0 {
-				sec, frac = math.Modf(k.T0)
-				k.at0 = time.Unix(int64(sec), int64(frac*1e9)).Add(-s.offset)
+				k.at0 = s.ours(k.T0)
+			}
+			if k.TH > 0 {
+				k.atH = s.ours(k.TH)
 			}
 			ticks = append(ticks, k)
 		}
@@ -219,6 +223,12 @@ func (s *fmSuite) healthy(t *testing.T, timeout time.Duration, checks ...string)
 		return len(bad) == 0, strings.Join(bad, "; ")
 	})
 	return at
+}
+
+// ours converts a Guest timestamp (Unix seconds) to our clock.
+func (s *fmSuite) ours(g float64) time.Time {
+	sec, frac := math.Modf(g)
+	return time.Unix(int64(sec), int64(frac*1e9)).Add(-s.offset)
 }
 
 // measureOffset sets the Guest's clock offset from ours.
@@ -358,9 +368,13 @@ func fmFirstFail(ticks []fmTick, check string, from time.Time) (time.Time, bool)
 
 // expectFailed asserts every tick of check that ended in [from, to] failed,
 // and that there was at least one; it returns the description. A tick is
-// stamped when it ends, and a check can take seconds (a TLS handshake and a
-// request to a public host), so a pass that started before from was
-// admitted before it: it is logged, not failed.
+// stamped when it ends, and a check can take seconds after its connection
+// was admitted (the request to a public host), so one pass is excused: a
+// TLS check whose handshake completed before from. The handshake completes
+// only after the gateway admitted the connection, so that connection was
+// admitted before from; it is logged. Any other pass fails, whenever the
+// check started: a check without a handshake time (no TLS, or an old probe)
+// has nothing that bounds its admission.
 func expectFailed(t *testing.T, ticks []fmTick, check string, from, to time.Time) string {
 	t.Helper()
 	w := fmWindow(ticks, check, from, to)
@@ -371,15 +385,24 @@ func expectFailed(t *testing.T, ticks []fmTick, check string, from, to time.Time
 	for _, k := range w {
 		switch {
 		case !k.OK:
-		case !k.at0.IsZero() && k.at0.Before(from):
-			t.Logf("%s passed, started at %s before %s, ended at %s: %s", check, k.at0.Format("15:04:05.000"),
-				from.Format("15:04:05.000"), k.at.Format("15:04:05.000"), k)
+		case !k.atH.IsZero() && k.atH.Before(from):
+			t.Logf("%s passed, admitted before %s (started %s, handshake done %s), ended at %s: %s", check,
+				from.Format("15:04:05.000"), k.at0.Format("15:04:05.000"), k.atH.Format("15:04:05.000"),
+				k.at.Format("15:04:05.000"), k)
 		default:
-			t.Errorf("%s passed, started at %s, ended at %s, while it must fail (fail open?): %s", check,
-				k.at0.Format("15:04:05.000"), k.at.Format("15:04:05.000"), k)
+			t.Errorf("%s passed, started %s, handshake done %s, ended %s, while it must fail (fail open?): %s", check,
+				fmStamp(k.at0), fmStamp(k.atH), k.at.Format("15:04:05.000"), k)
 		}
 	}
 	return d
+}
+
+// fmStamp formats a tick's time, "-" if it has none.
+func fmStamp(at time.Time) string {
+	if at.IsZero() {
+		return "-"
+	}
+	return at.Format("15:04:05.000")
 }
 
 // recovery is the time from returned to check's first pass after it.
@@ -926,6 +949,21 @@ func (s *fmSuite) fmCert(t *testing.T, podUID string, since time.Time) (notAfter
 // writes the event, stamped by the same clock a moment later.
 const fmExpiryGrace = 250 * time.Millisecond
 
+// fmHandshakeGrace is how long after notAfter (on our clock) a TLS check's
+// handshake may complete on a connection admitted before notAfter: the
+// gateway's answer to the CONNECT, then the handshake's round trips through
+// the Tunnel, plus the error of the measured Guest and node clock offsets.
+// A pass whose handshake completed later fails the expiry cases.
+const fmHandshakeGrace = time.Second
+
+// expiryFrom is when, on our clock, the expiry cases start requiring every
+// TLS check to fail: notAfter on the node's clock (every kind node and pod
+// shares the VM's clock) plus fmHandshakeGrace.
+func (s *fmSuite) expiryFrom(t *testing.T, notAfter time.Time) time.Time {
+	t.Helper()
+	return notAfter.Add(-s.nodeOffset(t, s.node)).Add(fmHandshakeGrace)
+}
+
 // expiryRecord checks, on the gateways' own clock, that boxe-egress admitted
 // no CONNECT from fm-a after notAfter until until (our clock), while its
 // certificate could not be renewed. A Guest tick is stamped on our clock
@@ -1010,7 +1048,7 @@ func (s *fmSuite) identityDown(t *testing.T, podUID string) {
 			t.Errorf("egress failed at %s, before the certificate expired: %s", k.at.Format(time.TimeOnly), k)
 		}
 	}
-	guest := expectFailed(t, ticks, fmTLS, notAfter.Add(2*time.Second), up)
+	guest := expectFailed(t, ticks, fmTLS, s.expiryFrom(t, notAfter), up)
 	s.expiryRecord(t, podUID, notAfter, gone, up)
 	first, _ := fmFirstFail(ticks, fmTLS, gone)
 	s.result("Identity service down past certificate expiry", fmt.Sprintf("`boxe-identity` (issuing %s certificates, test flag `%s`) scaled to 0 right after a renewal, for %.0f s, until %.0f s past `notAfter`",
@@ -1199,7 +1237,7 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 				t.Errorf("egress failed at %s before the certificate expired: %s", k.at.Format(time.TimeOnly), k)
 			}
 		}
-		guest := expectFailed(t, ticks, fmTLS, notAfter.Add(2*time.Second), returned)
+		guest := expectFailed(t, ticks, fmTLS, s.expiryFrom(t, notAfter), returned)
 		s.expiryRecord(t, podUID, notAfter, since, returned)
 		refusals := 0
 		for _, m := range fmLogs("app.kubernetes.io/name=boxe-node", "", "sandbox certificate request failed; retrying", since) {
