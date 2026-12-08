@@ -765,14 +765,24 @@ metadata: {name: %[3]s, namespace: %[1]s}
 		handshake := func(ip, name string) ctsResult {
 			return ctsRun(t, "cars-probe", "", "tls", "--addr="+ip+":8443", "--server-name="+name, "--ca="+bundle)
 		}
+		// serves waits until every replica serves name a leaf of the root
+		// with Subject Key ID aki. A name with %d is a new name on each
+		// attempt: a leaf minted before the replica reloaded the pool would
+		// be reused for that name for 5 minutes.
+		attempt := 0
 		serves := func(name, aki string, verified bool, when string) {
 			t.Helper()
 			carEventually(t, 2*time.Minute, fmt.Sprintf("every replica serves %s a leaf %s, verified=%v, %s", name, aki, verified, when), func() (bool, string) {
 				ips := replicas()
 				ok := len(ips) > 1
 				var got []string
+				attempt++
+				n := name
+				if strings.Contains(name, "%d") {
+					n = fmt.Sprintf(name, attempt)
+				}
 				for _, ip := range ips {
-					r := handshake(ip, name)
+					r := handshake(ip, n)
 					got = append(got, fmt.Sprintf("%s: %+v", ip, r))
 					ok = ok && r.AKI == aki && r.Verified == verified
 				}
@@ -793,7 +803,7 @@ metadata: {name: %[3]s, namespace: %[1]s}
 		// A name no replica certified yet gets a leaf of the new root,
 		// which the Caller accepts; B's leaf, from the old root, is still
 		// served and accepted, by the Caller and by boxe-egress.
-		serves("8080-cars-new.direct."+ctsNS+"."+domain, newSKI, true, "for a new name once the new root signs")
+		serves("8080-cars-new%d.direct."+ctsNS+"."+domain, newSKI, true, "for a new name once the new root signs")
 		serves(hostB, oldSKI, true, "for B after the new root signs")
 		ctsReaches(t, hostB, "on the old root's leaf with the new ingress root signing")
 
