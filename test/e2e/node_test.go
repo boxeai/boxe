@@ -122,13 +122,74 @@ func eventually(t *testing.T, what string, timeout time.Duration, f func() (bool
 	return ""
 }
 
+// waitPodReady waits for a pod to be Ready and logs how long it took. On a
+// timeout it logs what tells a slow Guest boot from a slow container start
+// before failing: the pod's conditions and container states, its events,
+// its containers' logs, and, on its node, the huge-page pool, the Kata pods
+// holding it and containerd's log for the pod. A Guest that finds the pool
+// short fails in QEMU ("unable to map backing store for guest RAM") and its
+// pod then waits out the kubelet's 4-minute sandbox deadline.
 func (e *env) waitPodReady(namespace, name string, timeout time.Duration) {
 	e.t.Helper()
-	eventually(e.t, namespace+"/"+name+" ready", timeout, func() (bool, string) {
+	t := e.t
+	start := time.Now()
+	deadline := start.Add(timeout)
+	var last string
+	for time.Now().Before(deadline) {
 		out, _ := e.kubectl("-n", namespace, "get", "pod", name, "-o",
 			`jsonpath={.status.conditions[?(@.type=="Ready")].status}`)
-		return strings.TrimSpace(out) == "True", out
-	})
+		if strings.TrimSpace(out) == "True" {
+			t.Logf("pod %s/%s Ready after %s", namespace, name, time.Since(start).Round(time.Second))
+			return
+		}
+		last = out
+		time.Sleep(time.Second)
+	}
+	t.Logf("pod %s/%s not Ready after %s; diagnostics follow", namespace, name, timeout)
+	uid := e.jsonpath("pod", name, namespace, "{.metadata.uid}")
+	nodeName := e.jsonpath("pod", name, namespace, "{.spec.nodeName}")
+	diag := []struct {
+		what string
+		run  func() (string, error)
+	}{
+		{"conditions and container states", func() (string, error) {
+			return e.kubectl("-n", namespace, "get", "pod", name, "-o",
+				`jsonpath={range .status.conditions[*]}{.type}={.status} {.lastTransitionTime} {.reason} {.message}{"\n"}{end}{range .status.containerStatuses[*]}{.name}: {.state} restarts={.restartCount}{"\n"}{end}`)
+		}},
+		{"events", func() (string, error) {
+			return e.kubectl("-n", namespace, "get", "events", "--field-selector", "involvedObject.name="+name,
+				"--sort-by=.lastTimestamp", "-o", "wide")
+		}},
+		{"container log", func() (string, error) {
+			return e.kubectl("-n", namespace, "logs", name, "--all-containers", "--timestamps", "--tail=200")
+		}},
+		{"previous container log", func() (string, error) {
+			return e.kubectl("-n", namespace, "logs", name, "--all-containers", "--timestamps", "--tail=100", "--previous")
+		}},
+	}
+	if nodeName != "" {
+		diag = append(diag, []struct {
+			what string
+			run  func() (string, error)
+		}{
+			{"huge pages on " + nodeName, func() (string, error) {
+				return e.onNode(nodeName, "grep -i huge /proc/meminfo; uptime")
+			}},
+			{"Kata pods on " + nodeName, func() (string, error) {
+				return e.kubectl("get", "pods", "-A", "--field-selector", "spec.nodeName="+nodeName, "-o",
+					`jsonpath={range .items[?(@.spec.runtimeClassName)]}{.metadata.namespace}/{.metadata.name} {.status.phase} mem={.spec.containers[*].resources.limits.memory}{"\n"}{end}`)
+			}},
+			{"containerd log for the pod", func() (string, error) {
+				return e.onNode(nodeName, fmt.Sprintf("journalctl -u containerd --since '-%ds' --no-pager | grep -e %q -e %q | tail -n 80",
+					int(timeout.Seconds())+120, uid, name))
+			}},
+		}...)
+	}
+	for _, d := range diag {
+		out, err := d.run()
+		t.Logf("--- %s/%s %s (err %v):\n%s", namespace, name, d.what, err, out)
+	}
+	t.Fatalf("timed out waiting for pod %s/%s Ready; last: %s", namespace, name, last)
 }
 
 // table returns the boxe table as `nft list` prints it on the sandbox node.
