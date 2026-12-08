@@ -243,6 +243,7 @@ kubectl --context %[1]s -n %[2]s create configmap creds-probe --from-file=creds_
 		return err == nil, out
 	})
 	dlKubectl(t, "-n", hcNS, "wait", "pod/"+hcPod, "pod/cred-origin", "--for=condition=Ready", "--timeout=300s")
+	waitServiceEndpoints(t, hcNS, 2*time.Minute)
 	origin := hcHost("cred-origin")
 	dlEventually(t, 2*time.Minute, "first request through the gateway", func() (bool, string) {
 		r := hcProbe(t, "tls", hcHost("cred-other"), 443, "GET", "/warmup")

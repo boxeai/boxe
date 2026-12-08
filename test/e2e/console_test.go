@@ -202,6 +202,7 @@ func TestConsole(t *testing.T) {
 	})
 	sbcAdmin(t, "", "apply", "-f", "test/e2e/console/objects.yaml")
 	sbcAdmin(t, "", "-n", conNS, "wait", "--for=condition=Ready", "pod/con-origin", "--timeout=3m")
+	waitServiceEndpoints(t, conNS, 2*time.Minute)
 	sbcAdmin(t, "", "wait", "--for=condition=Accepted", "sandboxclasses.boxe.boxeai.github.io/"+conClass, "--timeout=2m")
 	_, _ = sbcRun("", "kubectl", "--context", conCtx, "-n", conNS, "delete", "egresspolicy", "con", "--ignore-not-found")
 
