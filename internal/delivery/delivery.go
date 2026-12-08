@@ -32,10 +32,10 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"golang.org/x/net/http2"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/boxeai/boxe/internal/h2conn"
 	"github.com/boxeai/boxe/internal/nodeagent"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 	"github.com/boxeai/boxe/internal/sandboxport"
@@ -100,7 +100,6 @@ type Config struct {
 // delivered under each.
 type Delivery struct {
 	cfg Config
-	h2  *http2.Server
 
 	mu    sync.Mutex
 	regs  map[string]nodeagent.Registration // pod UID
@@ -153,7 +152,6 @@ func New(cfg Config) *Delivery {
 	}
 	return &Delivery{
 		cfg:   cfg,
-		h2:    &http2.Server{MaxConcurrentStreams: cfg.MaxStreams, IdleTimeout: cfg.IdleTimeout},
 		regs:  map[string]nodeagent.Registration{},
 		conns: map[string]map[*delivered]struct{}{},
 	}
@@ -267,13 +265,13 @@ func (d *Delivery) TLSConfig() *tls.Config {
 			}
 			c := base.Clone()
 			c.MinVersion = tls.VersionTLS13
-			c.NextProtos = []string{http2.NextProtoTLS}
+			c.NextProtos = []string{h2conn.ALPN}
 			verify := c.VerifyConnection
 			if verify == nil {
 				return nil, errors.New("ServerTLS has no peer verification")
 			}
 			c.VerifyConnection = func(cs tls.ConnectionState) error {
-				if cs.NegotiatedProtocol != http2.NextProtoTLS {
+				if cs.NegotiatedProtocol != h2conn.ALPN {
 					return fmt.Errorf("ALPN %q, want h2", cs.NegotiatedProtocol)
 				}
 				return verify(cs)
@@ -286,6 +284,14 @@ func (d *Delivery) TLSConfig() *tls.Config {
 // Serve accepts connections on ln (plain TCP; TLS is added here) until it
 // fails or ctx ends.
 func (d *Delivery) Serve(ctx context.Context, ln net.Listener) error {
+	h2 := h2conn.NewServer(h2conn.ServerConfig{
+		Context:     ctx,
+		Handler:     d,
+		HTTP2:       http.HTTP2Config{MaxConcurrentStreams: int(d.cfg.MaxStreams)},
+		IdleTimeout: d.cfg.IdleTimeout,
+		ErrorLog:    slog.NewLogLogger(d.cfg.Log.Handler(), slog.LevelWarn),
+	})
+	defer h2.Close()
 	go func() { <-ctx.Done(); _ = ln.Close() }()
 	tl := tls.NewListener(ln, d.TLSConfig())
 	for {
@@ -301,11 +307,11 @@ func (d *Delivery) Serve(ctx context.Context, ln net.Listener) error {
 			}
 			return err
 		}
-		go d.serveConn(ctx, c.(*tls.Conn))
+		go d.serveConn(ctx, h2, c.(*tls.Conn))
 	}
 }
 
-func (d *Delivery) serveConn(ctx context.Context, tc *tls.Conn) {
+func (d *Delivery) serveConn(ctx context.Context, h2 *h2conn.Server, tc *tls.Conn) {
 	hctx, cancel := context.WithTimeout(ctx, d.cfg.HandshakeTimeout)
 	err := tc.HandshakeContext(hctx)
 	cancel()
@@ -317,7 +323,7 @@ func (d *Delivery) serveConn(ctx context.Context, tc *tls.Conn) {
 		_ = tc.Close()
 		return
 	}
-	d.h2.ServeConn(tc, &http2.ServeConnOpts{Context: ctx, Handler: d})
+	h2.ServeConn(tc)
 }
 
 // warn logs at most once a second: anything that reaches the node's address

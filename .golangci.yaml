@@ -21,9 +21,3 @@ linters:
   exclusions:
     presets:
       - std-error-handling
-    rules:
-      # golang.org/x/net/http2 is deprecated in favour of net/http's own
-      # HTTP/2. The tunnel and the delivery path still use it; moving them is
-      # an item on docs/dev/roadmap.md.
-      - linters: [staticcheck]
-        text: 'SA1019: .*golang\.org/x/net/http2'
