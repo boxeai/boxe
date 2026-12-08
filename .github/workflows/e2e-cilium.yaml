@@ -101,7 +101,10 @@ jobs:
         hack/audit-up.sh
         # hack/audit-up.sh restarted the API server: Cilium reports it down
         # until it reconnects.
-        kubectl --context kind-boxe -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg status --wait --wait-duration 3m
+        for _ in $(seq 1 36); do
+          kubectl --context kind-boxe -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg status --brief && break
+          sleep 5
+        done
         kubectl --context kind-boxe -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg status --verbose
     - name: deploy
       run: make gate-deploy
