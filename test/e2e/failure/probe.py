@@ -7,7 +7,10 @@ by name, so the address never matters and no resolver lookup is made.
   watch ID SECS EVERY CHECK...
                           runs every CHECK each EVERY seconds until
                           /tmp/fm-stop-ID exists or SECS pass; one JSON line
-                          per check run: {"t", "check", "ok", ...}
+                          per check run: {"t0", "th", "t", "check", "ok",
+                          ...}: t0 when the check started, th when its TLS
+                          handshake completed (TLS checks that got that far),
+                          t when it ended
       tls:SNI:PATH        inspected HTTPS (MITM root), ok: an answer that is
                           not the gateway's (no boxe-deny-reason)
       self:HOST:PATH      this Sandbox's own port through both gateways, ok:
@@ -121,6 +124,7 @@ def check(spec):
         if kind in ("tls", "self", "cred", "aws"):
             host, _, path = rest.partition(":")
             s = tls_conn(host, MITM)
+            r["th"] = round(time.time(), 3)
             f = s.makefile("rb")
             extra = ""
             if kind == "aws":
@@ -139,10 +143,12 @@ def check(spec):
             name = "fm-%016x.%s" % (random.getrandbits(64), rest)
             r["name"] = name
             s = tls_conn(name, MITM, timeout=3)
+            r["th"] = round(time.time(), 3)
             s.close()
             r["ok"] = True
         elif kind == "pass":
             s = tls_conn(rest, None)
+            r["th"] = round(time.time(), 3)
             s.close()
             r["ok"] = True
         elif kind == "direct":
@@ -203,7 +209,9 @@ def watch(ident, secs, every, specs):
     while time.time() < end and not os.path.exists(stop):
         tick = time.time()
         for spec in specs:
+            t0 = time.time()
             r = check(spec)
+            r["t0"] = round(t0, 3)
             r["t"] = round(time.time(), 3)
             out(r)
         time.sleep(max(0.0, float(every) - (time.time() - tick)))
