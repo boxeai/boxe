@@ -8,7 +8,9 @@
 // Sandbox's certificate from boxe-identity and carries every TCP connection
 // to the egress gateway as an mTLS HTTP/2 CONNECT; each installed
 // certificate is recorded as an Event for boxectl sandbox
-// (internal/certrecord). Ingress delivery
+// (internal/certrecord); a NetworkPolicy that selects a Sandbox pod on the
+// node whose interface has tc or TCX programs behind boxe's head program
+// gets a Warning Event (internal/nodeagent/netpolnotice.go). Ingress delivery
 // listens on the node's address for the Ingress Gateway only and
 // delivers each of its CONNECT streams to a named Sandbox's port, from a
 // socket carrying the ingress-delivery mark.
@@ -62,6 +64,7 @@ type options struct {
 	heartbeatEvery   time.Duration
 	heartbeatTimeout time.Duration
 	narrowingWindow  time.Duration
+	netpolCheck      time.Duration
 }
 
 func parseFlags(getenv func(string) string) options {
@@ -105,6 +108,7 @@ func parseFlags(getenv func(string) string) options {
 	flag.DurationVar(&o.heartbeatEvery, "heartbeat-interval", freshness.HeartbeatEvery, "how often the node's own Node object is read to prove the API reachable")
 	flag.DurationVar(&o.heartbeatTimeout, "heartbeat-timeout", freshness.HeartbeatTimeout, "deadline of each heartbeat read")
 	flag.DurationVar(&o.narrowingWindow, "narrowing-window", nodeagent.NarrowingWindow, "after a policy narrows, tunnels opened this long after it are reset too; must exceed how long a gateway can admit on a stale view (its API client's HTTP/2 read idle plus ping timeout, plus delivery)")
+	flag.DurationVar(&o.netpolCheck, "networkpolicy-check", 10*time.Second, "how often NetworkPolicies are checked against the Sandbox pods on this node whose interfaces have tc or TCX programs behind boxe's head program, besides on each NetworkPolicy change")
 	flag.Parse()
 	return o
 }

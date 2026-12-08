@@ -15,8 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/net/http2"
-
+	"github.com/boxeai/boxe/internal/h2conn"
 	"github.com/boxeai/boxe/internal/sandboxcert"
 )
 
@@ -107,13 +106,13 @@ func (g *Gateway) ended(authority string, err error) {
 func (g *Gateway) TLSConfig() *tls.Config {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS13,
-		NextProtos: []string{http2.NextProtoTLS},
+		NextProtos: []string{h2conn.ALPN},
 		ClientAuth: tls.RequireAnyClientCert,
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 			return g.Certificate(), nil
 		},
 		VerifyConnection: func(cs tls.ConnectionState) error {
-			if cs.NegotiatedProtocol != http2.NextProtoTLS {
+			if cs.NegotiatedProtocol != h2conn.ALPN {
 				return fmt.Errorf("ALPN %q, want h2", cs.NegotiatedProtocol)
 			}
 			_, err := sandboxcert.Verify(cs.PeerCertificates, g.SandboxRoots(), g.TrustDomain, time.Now())
@@ -129,7 +128,8 @@ func (g *Gateway) Serve(ln net.Listener) error {
 	if max == 0 {
 		max = 100
 	}
-	h2 := &http2.Server{MaxConcurrentStreams: max}
+	h2 := h2conn.NewServer(h2conn.ServerConfig{Handler: g, HTTP2: http.HTTP2Config{MaxConcurrentStreams: int(max)}})
+	defer h2.Close()
 	tl := tls.NewListener(ln, g.TLSConfig())
 	for {
 		c, err := tl.Accept()
@@ -143,7 +143,7 @@ func (g *Gateway) Serve(ln net.Listener) error {
 				_ = tc.Close()
 				return
 			}
-			h2.ServeConn(tc, &http2.ServeConnOpts{Handler: g})
+			h2.ServeConn(tc)
 		}()
 	}
 }

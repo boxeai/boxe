@@ -261,12 +261,35 @@ type Decision struct {
 
 // Decide decides one Input.
 func Decide(in Input) Decision {
+	d, _ := evaluate(in, false)
+	return d
+}
+
+// Match is one from entry Decide weighs: of a valid policy that selects the
+// target, in a rule that names the port.
+type Match struct {
+	Rule RuleRef
+	// Matched is whether the entry matches the Caller.
+	Matched bool
+}
+
+// Considered decides in as Decide does and also returns every from entry it
+// weighs, in Decide's order, so the first that matched is the Decision's
+// Rule. boxectl explain says why a call is allowed or denied with it. With
+// a Caller or target Decide refuses as InvalidInput, the list is empty.
+func Considered(in Input) (Decision, []Match) {
+	return evaluate(in, true)
+}
+
+// evaluate is Decide; with all it goes on past the first allowing entry and
+// lists every entry weighed.
+func evaluate(in Input, all bool) (Decision, []Match) {
 	deny := func(r Reason) Decision { return Decision{Reason: r} }
 	if in.Port == 0 || in.Target.Namespace == "" || in.Target.Name == "" {
-		return deny(ReasonInvalidInput)
+		return deny(ReasonInvalidInput), nil
 	}
 	if err := validateCaller(in.Caller); err != nil {
-		return deny(ReasonInvalidInput)
+		return deny(ReasonInvalidInput), nil
 	}
 	targetLabels := selectionLabels(in.Target.Labels)
 	var callerLabels labels.Set
@@ -282,7 +305,11 @@ func Decide(in Input) Decision {
 	}
 	slices.SortStableFunc(policies, func(a, b *v1alpha1.IngressPolicy) int { return cmp.Compare(a.Name, b.Name) })
 
-	selected, invalid := false, false
+	var (
+		weighed           []Match
+		allowed           *RuleRef
+		selected, invalid bool
+	)
 	for _, p := range policies {
 		sel, selErr := selector(&p.Spec.SandboxSelector)
 		if selErr == nil && !sel.Matches(targetLabels) {
@@ -294,33 +321,34 @@ func Decide(in Input) Decision {
 			continue
 		}
 		selected = true
-		if ref, ok := allows(p, in, callerLabels); ok {
-			return Decision{Allowed: true, Reason: ReasonAllowed, Rule: ref}
-		}
-	}
-	switch {
-	case invalid:
-		return deny(ReasonPolicyInvalid)
-	case selected:
-		return deny(ReasonNoMatchingRule)
-	}
-	return deny(ReasonNoPolicy)
-}
-
-// allows returns the first from entry of a valid, selecting policy that
-// allows the Caller on the port.
-func allows(p *v1alpha1.IngressPolicy, in Input, callerLabels labels.Set) (*RuleRef, bool) {
-	for ri, rule := range p.Spec.Rules {
-		if !slices.Contains(rule.Ports, v1alpha1.Port(in.Port)) {
-			continue
-		}
-		for fi, from := range rule.From {
-			if kind, ok := matches(from, p.Namespace, in, callerLabels); ok {
-				return &RuleRef{Policy: PolicyRef{p.Namespace, p.Name}, Rule: ri, From: fi, Kind: kind, Port: in.Port}, true
+		for ri, rule := range p.Spec.Rules {
+			if !slices.Contains(rule.Ports, v1alpha1.Port(in.Port)) {
+				continue
+			}
+			for fi, from := range rule.From {
+				kind, ok := matches(from, p.Namespace, in, callerLabels)
+				ref := RuleRef{Policy: PolicyRef{p.Namespace, p.Name}, Rule: ri, From: fi, Kind: kind, Port: in.Port}
+				if ok && allowed == nil {
+					allowed = &ref
+				}
+				if all {
+					weighed = append(weighed, Match{Rule: ref, Matched: ok})
+				} else if allowed != nil {
+					return Decision{Allowed: true, Reason: ReasonAllowed, Rule: allowed}, nil
+				}
 			}
 		}
 	}
-	return nil, false
+	switch {
+	case allowed != nil:
+		r := *allowed
+		return Decision{Allowed: true, Reason: ReasonAllowed, Rule: &r}, weighed
+	case invalid:
+		return deny(ReasonPolicyInvalid), weighed
+	case selected:
+		return deny(ReasonNoMatchingRule), weighed
+	}
+	return deny(ReasonNoPolicy), weighed
 }
 
 // matches reports whether one from entry matches the Caller. The entry has

@@ -117,6 +117,18 @@ ip -n %[1]s route add 10.98.2.1/32 dev eth0
 	if bs := scan(true); len(bs) != 0 || !slices.Equal(chain(tcx.Ingress), []string{"boxe"}) {
 		t.Fatalf("second attach: %v, ingress chain %v", bs, chain(tcx.Ingress))
 	}
+	// skipped is what SkippedPrograms reports for the veth.
+	skipped := func() string {
+		t.Helper()
+		s, err := SkippedPrograms("vbxhd")
+		if err != nil {
+			t.Fatalf("SkippedPrograms: %v", err)
+		}
+		return s
+	}
+	if s := skipped(); s != "" {
+		t.Fatalf("head program alone skips %q", s)
+	}
 
 	// Legacy tc filters that drop every packet, both ways.
 	must(`tc qdisc add dev vbxhd clsact
@@ -127,6 +139,9 @@ tc filter add dev vbxhd egress matchall action drop`)
 	}
 	if !reaches() {
 		t.Fatal("the legacy tc filters ran behind the head program")
+	}
+	if s, want := skipped(), "1 tc ingress filter, 1 tc egress filter"; s != want {
+		t.Fatalf("skipped behind the head program: %q, want %q", s, want)
 	}
 
 	// The control: without the head program the filters run.
@@ -139,6 +154,9 @@ tc filter add dev vbxhd egress matchall action drop`)
 	if reaches() {
 		t.Fatal("control: the drop filters let the pod through")
 	}
+	if s := skipped(); s != "" {
+		t.Fatalf("without the head program nothing is skipped, got %q", s)
+	}
 	want := []Bypass{{Interface: "vbxhd", What: "tc clsact qdisc"}}
 	if bs := scan(false); !slices.Equal(bs, want) {
 		t.Fatalf("clsact without the head program: %v, want %v", bs, want)
@@ -149,6 +167,9 @@ tc filter add dev vbxhd egress matchall action drop`)
 	}
 	if bs := scan(false); !slices.Equal(bs, want) {
 		t.Fatalf("clsact with only egress headed: %v, want %v", bs, want)
+	}
+	if s, want := skipped(), "1 tc egress filter"; s != want {
+		t.Fatalf("only egress headed skips %q, want %q", s, want)
 	}
 	if bs := scan(true); len(bs) != 0 || !reaches() {
 		t.Fatalf("attached again: %v, reaches %v", bs, reaches())
@@ -168,6 +189,9 @@ tc filter add dev vbxhd egress matchall action drop`)
 	}
 	if bs := scan(true); len(bs) != 0 || !reaches() {
 		t.Fatalf("drop program behind boxe's: %v, reaches %v", bs, reaches())
+	}
+	if s, want := skipped(), "1 TCX ingress program, 1 tc ingress filter, 1 tc egress filter"; s != want {
+		t.Fatalf("skipped with a TCX program behind: %q, want %q", s, want)
 	}
 	must("tc qdisc del dev vbxhd clsact")
 	if err := tcx.Detach(l.Index, tcx.Ingress, dropFd); err != nil {
@@ -192,6 +216,9 @@ tc filter add dev vbxhd egress matchall action drop`)
 	}
 	if c := chain(tcx.Ingress); len(c) != 2 || c[1] != "boxe" {
 		t.Fatalf("attaching moved the head program: %v", c)
+	}
+	if s := skipped(); s != "" {
+		t.Fatalf("the head program is not first on ingress and egress has nothing behind it, got %q", s)
 	}
 
 	// Another program with no head program on the hook.

@@ -3,7 +3,10 @@
 #
 # 1. Installs the boxe egress MITM root(s) into the system trust store, for
 #    tools that ignore the trust variables (dockerd's registry client among
-#    them reads it too).
+#    them reads it too), and keeps it in step: a background loop checks
+#    boxe-mitm.pem every 10 s and installs it again when it changed, so a
+#    process started after an interception CA rotation trusts the new root.
+#    The source is the read-only projected volume, as at start.
 # 2. Starts dockerd with /var/lib/docker on an ext4 image loop-mounted from
 #    the docker-store volume, because overlayfs cannot sit on virtio-fs.
 #    BOXE_DOCKER=off skips it.
@@ -23,19 +26,46 @@ if [ "$(id -u)" != 0 ]; then
 	exec "$@"
 fi
 
-# The MITM bundle can hold more than one root (rotation); update-ca-certificates
-# wants one certificate per file.
-if [ -s "$TRUST_DIR/boxe-mitm.pem" ]; then
-	rm -f /usr/local/share/ca-certificates/boxe-egress-mitm-*.crt
-	awk -v d=/usr/local/share/ca-certificates '
+MITM=$TRUST_DIR/boxe-mitm.pem
+LOCAL=/usr/local/share/ca-certificates
+
+# install_mitm puts the roots in $MITM into the system store, replacing those
+# it installed before. The MITM bundle can hold more than one root
+# (rotation); update-ca-certificates wants one certificate per file, and
+# replaces /etc/ssl/certs/ca-certificates.crt by rename, so a reader never
+# sees half a store. A missing or empty bundle leaves the store as it is.
+install_mitm() {
+	[ -s "$MITM" ] || return 1
+	rm -f "$LOCAL"/boxe-egress-mitm-*.crt
+	awk -v d="$LOCAL" '
 		/-----BEGIN CERTIFICATE-----/ { n++; f = sprintf("%s/boxe-egress-mitm-%d.crt", d, n) }
 		f { print > f }
-		/-----END CERTIFICATE-----/ { close(f); f = "" }' "$TRUST_DIR/boxe-mitm.pem"
-	update-ca-certificates 2>/dev/null
-	log "installed $(ls /usr/local/share/ca-certificates/boxe-egress-mitm-*.crt | wc -l) boxe MITM root(s) into the system store"
-else
-	log "no $TRUST_DIR/boxe-mitm.pem: system trust store unchanged"
+		/-----END CERTIFICATE-----/ { close(f); f = "" }' "$MITM" || return 1
+	update-ca-certificates 2>/dev/null || return 1
+	log "installed $(ls "$LOCAL"/boxe-egress-mitm-*.crt | wc -l) boxe MITM root(s) into the system store"
+}
+
+# refresh_mitm installs the bundle again whenever it changes. The kubelet
+# replaces the projected file atomically, so each read is one whole version;
+# the checksum is taken before the install, so a change during an install
+# is installed again on the next pass.
+refresh_mitm() {
+	last=$1
+	while sleep 10; do
+		sum=$(cksum <"$MITM" 2>/dev/null) || continue
+		[ "$sum" != "$last" ] || continue
+		if install_mitm; then
+			last=$sum
+		fi
+	done
+}
+
+sum=$(cksum <"$MITM" 2>/dev/null) || sum=
+if ! install_mitm; then
+	log "no usable $MITM: system trust store unchanged"
+	sum=
 fi
+refresh_mitm "$sum" &
 
 if [ "${BOXE_DOCKER:-on}" != off ]; then
 	# docker:dind declares VOLUME /var/lib/docker, so it is normally a

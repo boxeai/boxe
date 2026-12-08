@@ -120,6 +120,7 @@ func TestSandboxClass(t *testing.T) {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
 	scMust(t, "", "", "wait", "--for=condition=Ready", "pod/sc-origin", "--timeout=3m")
+	waitServiceEndpoints(t, scNS, 2*time.Minute)
 	for _, c := range []string{"sc-nonroot", "sc-root", "sc-docker", "sc-locked", "sc-uid"} {
 		crEventually(t, time.Minute, "class "+c+" Accepted", func() bool {
 			out, _ := crRun("", "--context", crCtx, "get", "sandboxclasses.boxe.boxeai.github.io", c, "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)

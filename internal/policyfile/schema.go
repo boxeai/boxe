@@ -48,9 +48,22 @@ type checker struct {
 	cel    *cel.Validator
 }
 
-var loadChecker = sync.OnceValues(func() (*checker, error) {
+var (
+	egressChecker  = sync.OnceValues(func() (*checker, error) { return newChecker(crd.EgressPolicies) })
+	ingressChecker = sync.OnceValues(func() (*checker, error) { return newChecker(crd.IngressPolicies) })
+)
+
+// loadChecker returns the validators of kind's embedded CRD.
+func loadChecker(kind string) (*checker, error) {
+	if kind == IngressKind {
+		return ingressChecker()
+	}
+	return egressChecker()
+}
+
+func newChecker(manifest []byte) (*checker, error) {
 	var v1 apiextensionsv1.CustomResourceDefinition
-	if err := yaml.UnmarshalStrict(crd.EgressPolicies, &v1); err != nil {
+	if err := yaml.UnmarshalStrict(manifest, &v1); err != nil {
 		return nil, fmt.Errorf("embedded CRD: %w", err)
 	}
 	var internal apiextensions.CustomResourceDefinition
@@ -82,7 +95,7 @@ var loadChecker = sync.OnceValues(func() (*checker, error) {
 	strict := s.DeepCopy()
 	unpreserve(strict)
 	return &checker{structural: s, strict: strict, schema: validator, cel: cel.NewValidator(s, true, celconfig.PerCallLimit)}, nil
-})
+}
 
 // unpreserve clears x-kubernetes-preserve-unknown-fields in s and below.
 func unpreserve(s *structuralschema.Structural) {
@@ -99,14 +112,14 @@ func unpreserve(s *structuralschema.Structural) {
 	}
 }
 
-// validate checks obj as the API server checks a create, with the API
-// server's own code: unknown fields (pruned from obj and reported: the API
-// server accepts them, but boxe-egress and boxe-controller refuse the
-// policy as Invalid), the name and namespace,
+// validate checks obj, an object of kind, as the API server checks a create,
+// with the API server's own code: unknown fields (pruned from obj and
+// reported: the API server accepts them, but the gateways and
+// boxe-controller refuse the policy as Invalid), the name and namespace,
 // the OpenAPI schema, x-kubernetes-validations (CEL) and list types. The CRD
 // declares no defaults, so none are applied.
-func validate(obj map[string]any) ([]FieldError, error) {
-	c, err := loadChecker()
+func validate(kind string, obj map[string]any) ([]FieldError, error) {
+	c, err := loadChecker(kind)
 	if err != nil {
 		return nil, err
 	}
