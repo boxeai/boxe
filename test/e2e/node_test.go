@@ -402,7 +402,7 @@ func TestNodeAgent(t *testing.T) {
 			t.Errorf("same node with the ingress-delivery mark: %v %s", err, out)
 		}
 		after := e.counters()
-		for _, c := range []string{"forward to sandbox", "node to sandbox"} {
+		for _, c := range inboundDropCounters() {
 			if after[c] <= before[c] {
 				t.Errorf("counter %q did not increase (%d -> %d)", c, before[c], after[c])
 			}
@@ -444,16 +444,24 @@ func TestNodeAgent(t *testing.T) {
 
 	t.Run("kube-proxy-and-kindnet-restart", func(t *testing.T) {
 		before := e.elements()
-		for _, app := range []string{"k8s-app=kube-proxy", "app=kindnet"} {
+		for _, app := range cniApps() {
 			name := strings.TrimSpace(e.mustKubectl("-n", "kube-system", "get", "pod", "-l", app,
 				"--field-selector", "spec.nodeName="+node, "-o", "jsonpath={.items[0].metadata.name}"))
 			e.mustKubectl("-n", "kube-system", "delete", "pod", name, "--wait=true")
 		}
-		for _, app := range []string{"k8s-app=kube-proxy", "app=kindnet"} {
+		for _, app := range cniApps() {
 			eventually(t, app+" back", 2*time.Minute, func() (bool, string) {
 				out, _ := e.kubectl("-n", "kube-system", "get", "pod", "-l", app, "--field-selector", "spec.nodeName="+node,
 					"-o", `jsonpath={.items[0].status.conditions[?(@.type=="Ready")].status}`)
 				return strings.TrimSpace(out) == "True", out
+			})
+		}
+		if ciliumCNI() {
+			// boxe-node keeps the node tainted while cilium-agent does not
+			// answer; it asks again within 10 seconds.
+			eventually(t, node+" untainted with cilium-agent back", 2*time.Minute, func() (bool, string) {
+				out, _ := e.kubectl("get", "node", node, "-o", "jsonpath={.spec.taints[*].key}")
+				return !strings.Contains(out, taintKey), out
 			})
 		}
 		time.Sleep(5 * time.Second)

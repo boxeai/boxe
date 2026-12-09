@@ -143,6 +143,54 @@ func TestCiliumCheckFailsClosed(t *testing.T) {
 	})
 }
 
+// With the install's statement that Cilium runs with legacy host routing,
+// a node with Cilium's devices loses the taint only while its cilium-agent
+// reports that mode, and Cilium's own veths are outside the standing drop
+// and lose boxe's programs.
+func TestCiliumLegacyHostRouting(t *testing.T) {
+	c := newCiliumRig()
+	fg := &fakeGuard{quarantined: map[string]bool{}, log: c.log}
+	c.Guard = fg
+	c.devices = []string{"cilium_host", "cilium_net", "cilium_vxlan"}
+	mode, fail := "Legacy", error(nil)
+	c.CiliumHostRouting = func() (string, error) { return mode, fail }
+	mustReconcile(t, c.rig)
+	if c.taint.present || len(c.events) != 0 {
+		t.Fatalf("legacy host routing: present=%v events %q", c.taint.present, c.events)
+	}
+	if got := c.table.state().NodeInterfaces; !slices.Contains(got, "cilium_host") || !slices.Contains(got, "cilium_net") || !slices.Contains(got, "lxc_health") {
+		t.Fatalf("Cilium's own veths not treated as node interfaces: %v", got)
+	}
+	if !slices.Contains(fg.detached, "cilium_host") || !slices.Contains(fg.detached, "lxc_health") {
+		t.Fatalf("boxe's programs not detached from Cilium's veths: %v", fg.detached)
+	}
+
+	mode = "BPF"
+	mustReconcile(t, c.rig)
+	mustReconcile(t, c.rig)
+	if !c.taint.present || len(c.events) != 1 || !strings.Contains(c.events[0], "host routing BPF") {
+		t.Fatalf("BPF host routing: present=%v events %q", c.taint.present, c.events)
+	}
+	mode, fail = "", errors.New("dial unix: no such file")
+	mustReconcile(t, c.rig)
+	if !c.taint.present || len(c.events) != 2 || !strings.Contains(c.events[1], "unknown (dial unix") {
+		t.Fatalf("no answer: present=%v events %q", c.taint.present, c.events)
+	}
+	mode, fail = "Legacy", nil
+	mustReconcile(t, c.rig)
+	if c.taint.present {
+		t.Fatal("taint kept after cilium-agent reported legacy host routing again")
+	}
+	// Without the statement, the same node is refused and Cilium's veths
+	// are pod interfaces like any other.
+	d := newCiliumRig()
+	d.devices = []string{"cilium_host"}
+	mustReconcile(t, d.rig)
+	if !d.taint.present || slices.Contains(d.table.state().NodeInterfaces, "cilium_host") {
+		t.Fatalf("refuse mode: present=%v node interfaces %v", d.taint.present, d.table.state().NodeInterfaces)
+	}
+}
+
 func TestNodeEvent(t *testing.T) {
 	cs := fake.NewClientset()
 	nt := &NodeTaint{Client: cs, Node: "boxe-worker"}

@@ -1,0 +1,5 @@
+# Added to boxe-values.yaml on a kind cluster whose CNI is Cilium with legacy
+# host routing and per-endpoint routes (hack/helm-deploy.sh with
+# BOXE_CNI=cilium; the e2e-cilium workflow).
+node:
+  cilium: legacyHostRouting

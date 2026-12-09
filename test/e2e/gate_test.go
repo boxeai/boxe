@@ -703,7 +703,7 @@ func gateConfinement(t *testing.T, e *env, a gateGuest, since time.Time) {
 			t.Errorf("same node with the ingress-delivery mark: %v %s", err, out)
 		}
 		after := e.gateCounters(gnode)
-		for _, c := range []string{"forward to sandbox", "node to sandbox"} {
+		for _, c := range inboundDropCounters() {
 			if after[c] <= before[c] {
 				t.Errorf("counter %q did not increase (%d -> %d)", c, before[c], after[c])
 			}

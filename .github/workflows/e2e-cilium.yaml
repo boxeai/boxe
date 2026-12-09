@@ -6,10 +6,10 @@
 #   on demand      the suites given, or the default list below
 #   pull request   when this workflow changes
 #
-# Cilium runs as most installs run it: kube-proxy replacement, eBPF host
-# routing, VXLAN tunnelling, veth pod devices. Cilium is not supported on
-# sandbox nodes (docs/install.md): boxe-node keeps each node tainted
-# not-enforcing, so the suites fail until it is.
+# Cilium runs the one way boxe supports it on sandbox nodes
+# (docs/install.md): legacy host routing and per-endpoint routes, with
+# kube-proxy replacement, VXLAN tunnelling and veth pod devices. boxe is
+# installed with node.cilium: legacyHostRouting (BOXE_CNI=cilium).
 name: e2e-cilium
 
 on:
@@ -36,6 +36,7 @@ jobs:
     timeout-minutes: 120
     env:
       BOXE_DOCKER: host
+      BOXE_CNI: cilium
       E2E_PARALLEL: 2
       GATE_TIMING: production
       KUBECTL_VERSION: v1.37.1
@@ -44,7 +45,7 @@ jobs:
       CILIUM_VERSION: 1.20.5
       # The suites that show confinement from inside a Guest both ways, the
       # node's rule set and bypass scan, and ingress delivery.
-      DEFAULT_RUN: ^(TestThreatMatrix|TestIngressDelivery|TestNodeAgent|TestNodeTamper|TestEgressGateway|TestCredentials|TestSandboxPodAdmission)$
+      DEFAULT_RUN: ^(TestThreatMatrix|TestIngressDelivery|TestNodeAgent|TestNodeTamper|TestNodeStartupTaint|TestEgressGateway|TestCredentials|TestSandboxPodAdmission|TestDNSRelay|TestTunnel|TestGatePhase4)$
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -76,6 +77,16 @@ jobs:
         pages=$(( ($(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1048576 - 8) * 512 ))
         sudo sysctl -q -w vm.nr_hugepages="${pages}" fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288
         grep -E 'HugePages_(Total|Free)' /proc/meminfo
+    # internal/enforce's kernel tests, in a throwaway network namespace on
+    # the runner: the rule set, the head programs and the to-Guest check on
+    # this kernel.
+    - name: kernel tests
+      run: |
+        command -v nft >/dev/null || sudo apt-get install -y -q nftables >/dev/null
+        CGO_ENABLED=0 go test -c -o "${RUNNER_TEMP}/enforce.test" ./internal/enforce
+        sudo ip netns add boxe-kernel-test
+        sudo ip netns exec boxe-kernel-test env BOXE_NFT_TEST=1 "${RUNNER_TEMP}/enforce.test" -test.v -test.count=1 2>&1 | grep -v -E '^(=== |    nft_linux_test.go:60)' | grep -E '^\s*(--- |FAIL|PASS|ok|[a-z_]+_test.go)' | cut -c1-400
+        sudo ip netns del boxe-kernel-test
     # deploy/kind/cluster.yaml without kind's CNI and kube-proxy, then
     # Cilium, then the scripts make cluster-up runs (hack/kind-up.sh reuses
     # the cluster).
@@ -91,6 +102,8 @@ jobs:
           --set kubeProxyReplacement=true \
           --set k8sServiceHost=boxe-control-plane --set k8sServicePort=6443 \
           --set bpf.masquerade=true \
+          --set bpf.hostLegacyRouting=true \
+          --set endpointRoutes.enabled=true \
           --set ipam.mode=kubernetes \
           --set operator.replicas=1 \
           --set hubble.relay.enabled=false --set hubble.ui.enabled=false
@@ -149,6 +162,10 @@ jobs:
         for p in $(kubectl --context kind-boxe -n kube-system get pods -l k8s-app=cilium -o name 2>/dev/null); do
           kubectl --context kind-boxe -n kube-system logs "$p" -c cilium-agent --tail=2000 >"$d/$(basename "$p").log" 2>&1 || true
         done
+        for n in $(kubectl --context kind-boxe get nodes -o name | sed 's|node/||'); do
+          { docker exec "$n" ip -d addr; docker exec "$n" ip route show table all; docker exec "$n" ip rule; docker exec "$n" nft list ruleset; } >"$d/net-$n.txt" 2>&1 || true
+        done
+        kubectl --context kind-boxe -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg status -o json >"$d/cilium-status.json" 2>&1 || true
         kind export logs --name boxe "$d/kind" >/dev/null 2>&1 || true
     - if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

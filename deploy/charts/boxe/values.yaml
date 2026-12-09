@@ -62,6 +62,13 @@ node:
   # persistent tables, 6.9 and later), require (the node stays tainted
   # not-enforcing without it) or never.
   tableOwner: auto
+  # What a sandbox node running Cilium gets: refuse (it stays tainted
+  # not-enforcing) or legacyHostRouting. Set legacyHostRouting only where
+  # Cilium is installed with bpf.hostLegacyRouting=true and
+  # endpointRoutes.enabled=true: boxe-node then asks the node's cilium-agent
+  # (its socket under /var/run/cilium) and keeps the node tainted unless it
+  # reports legacy host routing.
+  cilium: refuse
 
 # boxe-ingress, the Ingress Gateway.
 ingress:

@@ -550,3 +550,75 @@ func recvUDP(t *testing.T, where string, port int, got chan<- string) {
 		}
 	}()
 }
+
+// TestListenerAddress: on a pod veth whose host end has no address (as
+// Cilium and the AWS VPC CNI leave it), a redirect drops the pod's
+// connections, because it rewrites them to the receiving interface's
+// address. With ListenerAddr the rule set sends them to that node address
+// instead: the pod's TCP reaches its Tunnel port and its DNS its relay
+// port, the table reads back as built, and the answers reach the pod.
+func TestListenerAddress(t *testing.T) {
+	requireScratchNetns(t)
+	podNS := "bxla" + strconv.Itoa(os.Getpid())
+	sh := func(script string) {
+		t.Helper()
+		if out, err := exec.Command("sh", "-ec", script).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s\n%s", err, out, script)
+		}
+	}
+	t.Cleanup(func() {
+		_ = exec.Command("sh", "-c", fmt.Sprintf("ip netns del %s; ip link del vbxla; ip addr del 10.99.8.1/32 dev lo", podNS)).Run()
+	})
+	sh(fmt.Sprintf(`
+ip link set lo up
+ip addr add 10.99.8.1/32 dev lo
+ip netns add %[1]s
+ip -n %[1]s link set lo up
+ip link add vbxla type veth peer name eth0 netns %[1]s
+ip link set vbxla up
+ip route add 10.99.7.2/32 dev vbxla
+ip -n %[1]s addr add 10.99.7.2/32 dev eth0
+ip -n %[1]s link set eth0 up
+ip -n %[1]s route add 169.254.1.1 dev eth0
+ip -n %[1]s route add default via 169.254.1.1 dev eth0
+ip -n %[1]s neigh add 169.254.1.1 lladdr $(cat /sys/class/net/vbxla/address) dev eth0 nud permanent
+`, podNS))
+	listenTCP(t, 20000, func(c *net.TCPConn) { fmt.Fprintln(c, "TUNNEL") })
+	echoUDP(t, 20001, "DNS")
+	state := State{Sandboxes: []Sandbox{sb("vbxla", "uid-la", "10.99.7.2", 20000, 20001)}}
+	try := func(addr netip.Addr) (tcp, udp string) {
+		t.Helper()
+		tbl := &Table{ListenerPorts: PortRange{Min: 20000, Max: 20009}, ListenerAddr: addr}
+		_ = tbl.Delete()
+		defer func() { _ = tbl.Delete(); _ = tbl.Close() }()
+		cur, err := tbl.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tbl.Apply(cur, ElementsOf(state)); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+		if cur, err := tbl.Read(); err != nil || !cur.Current {
+			t.Fatalf("table with listener address %v does not read back as built: %q %v", addr, cur.Mismatch, err)
+		}
+		inNetns(t, podNS, func() { tcp, udp = dialTCP("", "192.0.2.7:443"), sendUDP("192.0.2.53:53") })
+		return tcp, udp
+	}
+	if tcp, udp := try(netip.Addr{}); tcp == "TUNNEL" || udp == "DNS" {
+		t.Fatalf("control: a redirect on an interface without an address delivered (tcp %q, udp %q)", tcp, udp)
+	}
+	if tcp, udp := try(netip.MustParseAddr("10.99.8.1")); tcp != "TUNNEL" || udp != "DNS" {
+		t.Fatalf("with a listener address: tcp %q, udp %q, want the Tunnel's and the relay's answers", tcp, udp)
+	}
+	// A table built for another address is not current.
+	a := &Table{ListenerPorts: PortRange{Min: 20000, Max: 20009}, ListenerAddr: netip.MustParseAddr("10.99.8.1")}
+	defer func() { _ = a.Delete(); _ = a.Close() }()
+	cur, _ := a.Read()
+	if err := a.Apply(cur, ElementsOf(state)); err != nil {
+		t.Fatal(err)
+	}
+	b := &Table{ListenerPorts: PortRange{Min: 20000, Max: 20009}, ListenerAddr: netip.MustParseAddr("10.99.8.9")}
+	if cur, err := b.Read(); err != nil || cur.Current {
+		t.Fatalf("a table for another listener address reads as current: %v", err)
+	}
+}

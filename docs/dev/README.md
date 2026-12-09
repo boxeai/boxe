@@ -249,6 +249,7 @@ Kata guests take their memory from one huge-page pool the VM's nodes share (10 G
 | `BOXE_E2E_S2S_SSE_SECONDS=<n>` | Length of the long server-sent-events stream between Sandboxes (at least 20; default 630). `make e2e` and `make gate` set 60 on test timings: only a stream of 600 s or more holds a silence longer than Envoy's 5-minute idle timeout, so the production-timing run is the one that shows it. |
 | `BOXE_TM_DISABLE=kata\|token\|nft` | Run `TestThreatMatrix` with one mitigation removed, to show its rows fail without it. |
 | `BOXE_E2E_GATE_REPORT=<dir>` | Write the gate suite's report there. |
+| `BOXE_CNI=cilium` | The cluster's CNI is Cilium with legacy host routing (the `e2e-cilium` workflow): `hack/helm-deploy.sh` adds `deploy/kind/cilium-values.yaml`, and the suites expect what differs there (a pod's packet to a Sandbox is dropped at the veth, not in the forward chain; Cilium's programs sit behind boxe's). |
 | `BOXE_E2E_KATA_POOL_MIB=<n>` | Kata pool memory the isolated suites may hold at once. By default it is measured when they start: the pool's size, less the guests already running outside the `boxe-e2e-` namespaces (a Sandbox left on the cluster), less 1 GiB. |
 
 Two suites need extra cluster setup, done once per cluster:

@@ -34,3 +34,29 @@ tests:
   set: {node.tableOwner: sometimes}
   asserts:
   - failedTemplate: {}
+- it: refuses Cilium on sandbox nodes by default
+  documentSelector: {path: kind, value: DaemonSet}
+  asserts:
+  - notContains:
+      path: spec.template.spec.containers[0].args
+      content: -cilium=legacy-host-routing
+  - notContains:
+      path: spec.template.spec.volumes
+      content: {name: cilium, hostPath: {path: /var/run/cilium, type: DirectoryOrCreate}}
+- it: asks cilium-agent for its host-routing mode when Cilium with legacy host routing is allowed
+  documentSelector: {path: kind, value: DaemonSet}
+  set: {node.cilium: legacyHostRouting}
+  asserts:
+  - contains:
+      path: spec.template.spec.containers[0].args
+      content: -cilium=legacy-host-routing
+  - contains:
+      path: spec.template.spec.volumes
+      content: {name: cilium, hostPath: {path: /var/run/cilium, type: DirectoryOrCreate}}
+  - contains:
+      path: spec.template.spec.containers[0].volumeMounts
+      content: {name: cilium, mountPath: /var/run/cilium, readOnly: true}
+- it: refuses an unknown Cilium mode
+  set: {node.cilium: bpf}
+  asserts:
+  - failedTemplate: {}

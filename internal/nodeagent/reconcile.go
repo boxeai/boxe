@@ -157,9 +157,17 @@ type Reconciler struct {
 	Guard Guard
 	// CiliumDevices, if set, returns which of CiliumDeviceNames are links
 	// in the node's network namespace. While any is, or it fails, the node
-	// keeps its not-enforcing taint: Cilium is not supported on sandbox
-	// nodes. The check ignores NodeInterfaces and exempt pods.
+	// keeps its not-enforcing taint, unless CiliumHostRouting allows it.
+	// The check ignores NodeInterfaces and exempt pods.
 	CiliumDevices func() ([]string, error)
+	// CiliumHostRouting, if set, is the install's statement that Cilium
+	// runs on sandbox nodes with legacy host routing. It returns the mode
+	// the node's cilium-agent reports. A node with Cilium's devices then
+	// loses the taint while that is CiliumLegacy, and keeps it for any
+	// other answer or an error. Cilium's own veths (CiliumOwnVeths) are
+	// then outside the standing drop, the head programs and the scan, as
+	// uplinks are.
+	CiliumHostRouting func() (string, error)
 	// Event, if set, records a Warning Event regarding the node.
 	Event     func(ctx context.Context, reason, note string) error
 	Metrics   *Metrics
@@ -198,6 +206,16 @@ type Reconciler struct {
 // host devices, which skip the netfilter forward and output hooks boxe's
 // inbound drop relies on, so it is not supported on sandbox nodes.
 var CiliumDeviceNames = []string{"cilium_host", "cilium_net", "cilium_vxlan"}
+
+// CiliumOwnVeths are the veths Cilium keeps in a node's network namespace
+// for itself: its host device pair and its health endpoint's. They are no
+// pod's, and Cilium's datapath runs on them.
+var CiliumOwnVeths = []string{"cilium_host", "cilium_net", "lxc_health"}
+
+// CiliumLegacy is the host-routing mode cilium-agent reports when it hands
+// packets to the kernel's routing and never delivers to a pod by
+// bpf_redirect_peer, which the to-Guest check cannot see.
+const CiliumLegacy = "Legacy"
 
 // ReasonCiliumNotSupported is the reason of the Event boxe-node records on
 // its node when it finds Cilium's devices there.
@@ -312,6 +330,9 @@ func (r *Reconciler) Reconcile(ctx context.Context) (Result, error) {
 		r.uplinks = slices.Clone(uplinks)
 	}
 	uplinks = append(slices.Clone(uplinks), r.NodeInterfaces...)
+	if r.CiliumHostRouting != nil {
+		uplinks = append(uplinks, CiliumOwnVeths...)
+	}
 	if len(uplinks) == 0 {
 		// Without the uplink named, the standing drop would cut the node off.
 		return res, errors.New("no uplink interface found; not touching the rule set")
@@ -527,15 +548,33 @@ func (r *Reconciler) checkCilium(ctx context.Context) bool {
 		}
 		return true
 	}
-	r.addTaintFor(ctx, "Cilium's devices on the node")
 	key := strings.Join(found, ",")
+	note := fmt.Sprintf("Cilium is not supported on sandbox nodes: found %s. Node kept tainted %s; no Sandbox is scheduled here.",
+		key, NotEnforcingTaint.Key)
+	if r.CiliumHostRouting != nil {
+		mode, err := r.CiliumHostRouting()
+		if err == nil && mode == CiliumLegacy {
+			if r.cilium != "" {
+				r.Log.Info("cilium-agent reports legacy host routing; Cilium no longer keeps the node tainted")
+				r.cilium = ""
+			}
+			return true
+		}
+		// Fail closed: another mode, or no answer, may be the peer
+		// redirect.
+		if err != nil {
+			mode = "unknown (" + err.Error() + ")"
+		}
+		key += "; host routing " + mode
+		note = fmt.Sprintf("Cilium on sandbox nodes needs legacy host routing, and cilium-agent reports host routing %s (found %s). Node kept tainted %s; no Sandbox is scheduled here.",
+			mode, strings.Join(found, ","), NotEnforcingTaint.Key)
+	}
+	r.addTaintFor(ctx, "Cilium's devices on the node")
 	if key == r.cilium {
 		return false
 	}
-	note := fmt.Sprintf("Cilium is not supported on sandbox nodes: found %s. Node kept tainted %s; no Sandbox is scheduled here.",
-		key, NotEnforcingTaint.Key)
-	r.Log.Error("Cilium's devices on the node; Cilium is not supported on sandbox nodes, node kept tainted not-enforcing",
-		"devices", found)
+	r.Log.Error("Cilium's devices on the node, and Cilium is not supported as it runs there; node kept tainted not-enforcing",
+		"devices", found, "note", note)
 	if r.Event != nil {
 		if err := r.Event(ctx, ReasonCiliumNotSupported, note); err != nil {
 			// Tried again on the next reconcile.

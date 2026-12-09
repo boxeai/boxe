@@ -218,7 +218,7 @@ func TestIngressDelivery(t *testing.T) {
 			}
 		}
 		after := e.counters()
-		for _, c := range []string{"forward to sandbox", "node to sandbox"} {
+		for _, c := range inboundDropCounters() {
 			if after[c] <= before[c] {
 				t.Errorf("counter %q did not increase (%d -> %d)", c, before[c], after[c])
 			}

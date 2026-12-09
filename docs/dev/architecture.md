@@ -23,7 +23,7 @@ boxe runs untrusted agent workloads in microVMs on Kubernetes. A Guest may have 
 The design rests on these constraints:
 
 - **The Guest is hostile at all times.** Nothing inside the VM is an enforcement point.
-- **No policy-enforcing CNI or service mesh.** Confinement holds with any CNI that gives each pod a veth whose host end is in the node's root network namespace (kind's default CNI, the AWS VPC CNI).
+- **No policy-enforcing CNI or service mesh.** Confinement holds with any CNI that gives each pod a veth whose host end is in the node's root network namespace and delivers to it through the kernel's routing or the veth's transmit queue (kind's default CNI, the AWS VPC CNI, Cilium with legacy host routing).
 - **One organisation, Teams as namespaces.** Team members are trusted; hard multi-tenancy is not a goal.
 - **Tens to low hundreds of concurrent Sandboxes**, cold starts of a few seconds, shared gateways rather than a proxy per Sandbox.
 - **Kubernetes 1.37 or later**, where PodCertificateRequest, ClusterTrustBundle and MutatingAdmissionPolicy are GA and on by default.
@@ -134,8 +134,8 @@ Kata's default networking mirrors packets between the pod's `eth0` and the VM's 
 | Traffic from a Sandbox's interface | Action |
 |---|---|
 | Source address is not the pod's IP | Drop |
-| TCP, any destination | Redirect to this Sandbox's Tunnel listener, original destination preserved |
-| UDP or TCP port 53 | Redirect to this Sandbox's DNS relay |
+| TCP, any destination | Sent to this Sandbox's Tunnel listener on the node's address, original destination preserved |
+| UDP or TCP port 53 | Sent to this Sandbox's DNS relay on the node's address |
 | Everything else (other UDP, ICMP, IPv6) | Drop |
 | At the node, anything but a redirected packet to this Sandbox's own listeners or a reply to a connection the node opened | Drop, whatever its connection state |
 
@@ -151,6 +151,7 @@ Kata's default networking mirrors packets between the pod's `eth0` and the VM's 
 | Source address is a Sandbox's pod IP (a copy of a Sandbox's packet another table made, an IPVS connection on its behalf) | Drop |
 
 - **Standing drop.** All traffic from any pod interface `boxe-node` has not registered is dropped, so there is no window between a pod starting and its rules existing. System pods on sandbox nodes are registered as exempt by namespace. The node's uplinks are named explicitly, because on kind the uplink is itself a veth.
+- **Listener address.** The redirection is a destination NAT to the node's own address (`-listener-address`, by default the node's `status.hostIP`) and the Sandbox's port, not an nftables `redirect`: a `redirect` rewrites to the first address of the interface the packet arrived on and drops the packet when that interface has none, and the host end of a pod's veth has none under Cilium and the AWS VPC CNI. The address is part of the table's shape. With no address configured the rule set redirects.
 - **Listener ports.** The listener range (default 20000–29999) is closed to every interface that is not a Sandbox's: a Sandbox reaches only its own listeners, and only by redirection.
 - **Safety of changes.** A wrong rule cuts the kubelet off and takes down every pod on the node, so each change is one transaction checked against the node's own connectivity.
 - **Ownership.** On kernels 6.9 and later the table is built with the nftables flags `owner` and `persist`: only `boxe-node`'s netlink socket can change or delete it, so no other process on the node, root's `nft` included, can replace a rule, set the table dormant, add an element or delete it, and `nft flush ruleset` passes it by. When `boxe-node` exits the table stays, unowned and still enforcing, and the next `boxe-node` rebuilds it. `-table-owner` chooses `auto` (owned when the kernel allows it), `require` (the node stays tainted without it) or `never`.
@@ -189,9 +190,19 @@ An unregistered pod stays behind the standing drop: no Tunnel, no certificate, n
 
 ### Startup taint
 
-Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` removes it only after its first successful apply and health check, re-checks the table and the pod interfaces on every kernel change event and every 2 seconds, and puts the taint back while the table is missing or not as built, or a pod interface has a bypass. It also keeps the taint, and records a Warning Event `CiliumNotSupported` on the node, while a device named `cilium_host`, `cilium_net` or `cilium_vxlan` exists in the node's network namespace (or it cannot tell), whatever `-node-interfaces` names: Cilium delivers to pods with BPF redirects, and with its eBPF host routing by `bpf_redirect_peer`, which the to-Guest check does not see. Nothing in enforcement changes. The `boxe-node-own-node-taint` admission policy lets `boxe-node` touch only that taint, on its own node. `boxe-node` cannot start without its component certificate, so a node whose enforcement never came up stays tainted and gets no Sandboxes.
+Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` removes it only after its first successful apply and health check, re-checks the table and the pod interfaces on every kernel change event and every 2 seconds, and puts the taint back while the table is missing or not as built, or a pod interface has a bypass. It also keeps the taint, and records a Warning Event `CiliumNotSupported` on the node, while a device named `cilium_host`, `cilium_net` or `cilium_vxlan` exists in the node's network namespace (or it cannot tell), whatever `-node-interfaces` names: Cilium delivers to pods with BPF redirects, and with its eBPF host routing by `bpf_redirect_peer`, which the to-Guest check does not see. Nothing in enforcement changes. The one exception is [Cilium with legacy host routing](#cilium-with-legacy-host-routing). The `boxe-node-own-node-taint` admission policy lets `boxe-node` touch only that taint, on its own node. `boxe-node` cannot start without its component certificate, so a node whose enforcement never came up stays tainted and gets no Sandboxes.
 
 After a reboot nothing re-taints the node before pods restart, so the taint does not order `boxe-node`'s first rule set before a Sandbox's first packet; what holds until a Sandbox is registered is the standing drop.
+
+### Cilium with legacy host routing
+
+With legacy host routing Cilium hands a pod's packets to the kernel's routing and delivers to a pod's veth by `bpf_redirect` into its transmit queue, never by `bpf_redirect_peer`, so every delivery crosses the to-Guest check. With per-endpoint routes the node reaches a pod through the pod's own veth, so the output chain sees and stamps what it accepts. The install says so with `node.cilium: legacyHostRouting` (`-cilium=legacy-host-routing`), and then:
+
+- `boxe-node` does not take the install's word for how Cilium runs. It asks the node's cilium-agent over its API socket (`/var/run/cilium/cilium.sock`, `GET /v1/healthz`), at most every 10 seconds, and removes the taint only while the agent reports host routing `Legacy`. Any other answer, or none (the agent is down or restarting), keeps the node tainted, with the `CiliumNotSupported` Event naming what the agent said.
+- Cilium's own veths in the node's namespace (`cilium_host`, `cilium_net`, `lxc_health`) are treated as uplinks: outside the standing drop, the head programs and the bypass scan. They belong to no pod, and Cilium's datapath runs on them.
+- Nothing else changes. On a Sandbox's veth boxe's programs run first, so Cilium's programs there (`cil_from_container`, `cil_to_container`) never see a packet: Cilium enforces no policy on a Sandbox pod, and a pod's or another node's packet that Cilium redirects into the veth is dropped by the to-Guest check. The Guest's ARP for its gateway is answered by the node's kernel.
+
+Without per-endpoint routes the node would reach a pod through `cilium_host`, the output chain would stamp nothing, and no Sandbox would receive an answer: that fails closed, so `boxe-node` does not check for it.
 
 ### Sandbox pod admission
 

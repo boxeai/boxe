@@ -165,7 +165,8 @@
       "additionalProperties": false,
       "required": [
         "exemptNamespaces",
-        "tableOwner"
+        "tableOwner",
+        "cilium"
       ],
       "properties": {
         "exemptNamespaces": {
@@ -180,6 +181,12 @@
             "auto",
             "require",
             "never"
+          ]
+        },
+        "cilium": {
+          "enum": [
+            "refuse",
+            "legacyHostRouting"
           ]
         }
       }

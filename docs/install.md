@@ -31,7 +31,7 @@ cosign verify ghcr.io/boxeai/boxe/boxe-node:<version> \
 | cert-manager 1.17 or later, with its webhook | It issues and renews boxe's five CA roots. The ingress serving root uses `nameConstraints`, on by default from 1.17. The kind cluster runs the pinned release in `deploy/cert-manager/` |
 | Dedicated sandbox nodes, labelled `boxe.dev/sandbox-node=true` and joining with the taints `boxe.dev/sandbox-node=true:NoSchedule` and `boxe.dev/not-enforcing:NoSchedule` | `boxe-node` runs only there and removes `not-enforcing` once its rules are in place, so no Sandbox lands on a node before the node can confine it |
 | Other nodes for the gateways and controllers | Platform components never run on sandbox nodes |
-| A CNI that gives each pod a veth whose host end is in the node's root network namespace, not enslaved to a bridge and with no XDP program on it | Enforcement sits on that host end. `boxe-node` puts its own TCX programs first on each pod veth, which keep every packet from tc programs and later TCX programs and drop what reaches a Sandbox's veth without passing its rules, and quarantines (sets down) a pod veth with a master, an XDP program or a TCX program ahead of its own, because those act before its rules: bridge-based CNIs (Flannel's `cni0`, the `bridge` plugin) and Docker's `docker0` on the node are not supported on sandbox nodes. The AWS VPC CNI's network policy agent is, on kernels 6.6 and later (Amazon Linux 2023's 6.12 kernel, not its 6.1), but NetworkPolicy then does not apply to Sandbox pods (`boxe-node` writes a Warning Event on each NetworkPolicy that selects one); on older kernels its tc programs get every pod veth quarantined. Cilium is not supported on sandbox nodes: it delivers to pods with BPF redirects from its tunnel and host devices, past the node's forward and output hooks, and with eBPF host routing past the veth's egress hook too, where boxe drops traffic to a Sandbox. A node with a device named `cilium_host`, `cilium_net` or `cilium_vxlan` keeps the taint `boxe.dev/not-enforcing` and gets a Warning Event `CiliumNotSupported`, whatever `-node-interfaces` names. kind's default CNI qualifies |
+| A CNI that gives each pod a veth whose host end is in the node's root network namespace, not enslaved to a bridge and with no XDP program on it | Enforcement sits on that host end. `boxe-node` puts its own TCX programs first on each pod veth, which keep every packet from tc programs and later TCX programs and drop what reaches a Sandbox's veth without passing its rules, and quarantines (sets down) a pod veth with a master, an XDP program or a TCX program ahead of its own, because those act before its rules: bridge-based CNIs (Flannel's `cni0`, the `bridge` plugin) and Docker's `docker0` on the node are not supported on sandbox nodes. The AWS VPC CNI's network policy agent is, on kernels 6.6 and later (Amazon Linux 2023's 6.12 kernel, not its 6.1), but NetworkPolicy then does not apply to Sandbox pods (`boxe-node` writes a Warning Event on each NetworkPolicy that selects one); on older kernels its tc programs get every pod veth quarantined. Cilium is supported on sandbox nodes only with legacy host routing and per-endpoint routes (`bpf.hostLegacyRouting=true`, `endpointRoutes.enabled=true`) and boxe installed with `node.cilium: legacyHostRouting`; `boxe-node` then asks each node's cilium-agent and keeps the node tainted unless it reports host routing `Legacy`. With eBPF host routing Cilium delivers to pods past the veth's egress hook, where boxe drops traffic to a Sandbox. In every other case a node with a device named `cilium_host`, `cilium_net` or `cilium_vxlan` keeps the taint `boxe.dev/not-enforcing` and gets a Warning Event `CiliumNotSupported`, whatever `-node-interfaces` names. Cilium's own policies do not apply to Sandbox pods. kind's default CNI qualifies |
 | With kube-proxy in IPVS mode, a NodePort range apart from `boxe-node`'s listener range (`-port-range`, default 20000-29999) | IPVS takes a connection to a virtual service after `boxe-node`'s input rules, so a NodePort inside the listener range would take a Sandbox's redirected connections ([security](security.md#residual-risks)). The default NodePort range, 30000-32767, is apart |
 | MPLS input off on pod veths (`net.mpls.conf.<veth>.input = 0`, the default) | MPLS forwarding passes no netfilter hook. `boxe-node` quarantines a pod veth with MPLS input on |
 
@@ -145,6 +145,26 @@ helm template boxe deploy/charts/boxe -n boxe-system -f my-values.yaml | less
 ```
 
 [`deploy/charts/boxe/values.yaml`](../deploy/charts/boxe/values.yaml) lists every value with its default. Envoy is pinned by digest (`envoy.image`).
+
+### Cilium on sandbox nodes
+
+boxe confines Sandboxes under Cilium only when Cilium routes through the kernel on the node. Install Cilium with:
+
+```yaml
+bpf:
+  hostLegacyRouting: true   # no bpf_redirect_peer: every delivery to a pod crosses its veth's transmit queue
+endpointRoutes:
+  enabled: true             # the node reaches each pod through the pod's own veth
+```
+
+and boxe with:
+
+```yaml
+node:
+  cilium: legacyHostRouting
+```
+
+`boxe-node` then mounts `/var/run/cilium`, asks each node's cilium-agent for its host-routing mode, and removes the taint `boxe.dev/not-enforcing` only while the agent answers `Legacy`. A node whose agent is down, restarting or running eBPF host routing stays tainted, with a Warning Event `CiliumNotSupported` that says what the agent reported. Without `endpointRoutes.enabled` Sandboxes start but get no answer from the network. Cilium's NetworkPolicy and CiliumNetworkPolicy have no effect on Sandbox pods; boxe's EgressPolicy and IngressPolicy confine them. The `e2e-cilium` workflow runs the confinement suites on this setup (Cilium 1.20, VXLAN, kube-proxy replacement).
 
 ## After the components
 

@@ -248,7 +248,7 @@ Each gateway's ext_proc turns Envoy's own log (connections Envoy decided alone, 
 
 ## Node startup taint
 
-Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` removes it only after its first rule set is applied and checked, re-checks the rules and the pod interfaces on every kernel change and every 2 seconds, and puts the taint back while the table is missing or not exactly as built, or a pod interface has a bypass (below). It also keeps the taint on a node running Cilium, which is not supported on sandbox nodes, and records a Warning Event `CiliumNotSupported` on the node. An admission policy lets `boxe-node` change only that one taint, only on its own node.
+Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` removes it only after its first rule set is applied and checked, re-checks the rules and the pod interfaces on every kernel change and every 2 seconds, and puts the taint back while the table is missing or not exactly as built, or a pod interface has a bypass (below). It also keeps the taint on a node running Cilium, and records a Warning Event `CiliumNotSupported` on the node, unless boxe is installed with `node.cilium: legacyHostRouting` and the node's cilium-agent reports legacy host routing: the Event says what the agent reported, and a node is tainted for as long as its cilium-agent is down or restarting. An admission policy lets `boxe-node` change only that one taint, only on its own node.
 
 So no new Sandbox is scheduled on a node that cannot confine it. Independently, a standing rule drops all traffic from any pod interface `boxe-node` has not registered, so a pod that does land there has no network until it is registered.
 

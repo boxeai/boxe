@@ -78,7 +78,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 - Between a veth's creation and the attach, the CNI's tc programs run. They see packets before the inet hooks for that time, as before.
 - The head program outlives `boxe-node` (it is attached without a BPF link), so a restart leaves no gap. It stays on the veths of pods that outlive an uninstall.
 - The programs make a pod unreachable where nothing is stamped for it, so `boxe-node` detaches them from exempt pods' veths and uplinks.
-- Cilium is not supported. It attaches at the tail of the TCX chain, behind the head program, but with eBPF host routing it delivers to pods by `bpf_redirect_peer`, which no hook on the veth's host end sees, so `boxe-node` keeps a node with Cilium's devices tainted.
+- Cilium attaches at the tail of the TCX chain, behind the head programs, so it enforces nothing on a Sandbox pod. With eBPF host routing it delivers to pods by `bpf_redirect_peer`, which no hook on the veth's host end sees, so `boxe-node` keeps a node with Cilium's devices tainted unless Cilium runs with legacy host routing (a later decision).
 
 **Alternatives rejected.**
 - Trusting known programs by name or pin path: tied to one CNI, broken when it renames its programs, and the agent's programs can redirect (its TCP-reset-on-deny path calls `bpf_redirect`), behind a runtime flag.
@@ -87,7 +87,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 
 ## The veth's egress hook passes only what the output chain stamped
 
-**Decision.** The output chain of `inet boxe` sets the packet priority `0x0b0e0001` on every packet it accepts towards a Sandbox interface, and `boxe-node`'s program on the egress hook of each pod veth passes only ARP and packets with that priority. A veth whose egress hook cannot hold the program is quarantined. Cilium stays refused by its device names.
+**Decision.** The output chain of `inet boxe` sets the packet priority `0x0b0e0001` on every packet it accepts towards a Sandbox interface, and `boxe-node`'s program on the egress hook of each pod veth passes only ARP and packets with that priority. A veth whose egress hook cannot hold the program is quarantined.
 
 **Why.** The inbound drop was two netfilter chains, which see only packets the kernel routes. A CNI with a BPF datapath hands packets to a pod's veth from its own devices, past both: with Cilium, the host of a Guest's node could read a port in the Guest, and other nodes' packets reached it. The veth's egress hook is the one place every packet sent through the veth's queue crosses, whoever sent it, and boxe already holds it. A stamp ties that hook to the rule set's verdict without a second copy of the rules in BPF: nftables decides, the hook only asks whether it decided.
 
@@ -103,8 +103,41 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 - The packet mark as the stamp: its 32 bits are shared with kube-proxy and the CNI, and a redirecting datapath writes them (Cilium uses all 32), so a redirected packet could carry the bit and a legitimate one could lose it. Nothing in the CNIs boxe runs with writes the priority.
 - Re-implementing the output chain's decision in the BPF program (conntrack lookups, the delivery mark, the per-interface address): two rule sets to keep equal, and conntrack from BPF needs kernel type information the bare program does without.
 - Detecting redirecting programs on other devices instead of dropping what they deliver: boxe cannot tell from a program whether it redirects, and a CNI may run without ever doing so to a Sandbox.
-- Dropping the Cilium refusal now that redirects are checked: the refusal covers the peer redirect, which the check cannot see.
+- Dropping the Cilium refusal altogether now that redirects are checked: the refusal covers the peer redirect, which the check cannot see.
 - A check on the pod end of the veth, which the peer redirect does cross: the stamp does not survive the crossing (the kernel clears mark and priority between namespaces), and the pod's namespace is where Kata's own tc mirroring lives.
+
+## Sandbox traffic is sent to the node's address, not redirected
+
+**Decision.** The rule set sends a Sandbox's TCP and DNS to its listeners with a destination NAT to the node's own address (`-listener-address`, default the node's `status.hostIP`), which is part of the table's shape.
+
+**Why.** An nftables `redirect` rewrites the destination to the first address of the interface the packet arrived on, and drops the packet when there is none. kind's CNI gives the host end of a pod's veth an address; Cilium and the AWS VPC CNI do not. On Cilium every connection and DNS query of a Guest timed out for that reason alone.
+
+**Consequences.**
+- The listeners still bind the wildcard address, `SO_ORIGINAL_DST` still gives what the Guest dialled, and the input chain still admits only connections that were NATed to the Sandbox's own ports.
+- A node whose address changes gets its table rebuilt when `boxe-node` restarts with the new one.
+
+**Alternatives rejected.**
+- Giving each pod veth an address: changing devices the CNI owns.
+- `127.0.0.1` as the target: needs `route_localnet` on every pod veth.
+- `tproxy`: transparent sockets and policy routing for the same result.
+
+## Cilium is supported only with legacy host routing, on the agent's own word
+
+**Decision.** `boxe-node` lifts the Cilium refusal only where the install sets `node.cilium: legacyHostRouting` and the node's cilium-agent itself reports host routing `Legacy`, asked over its API socket at most every 10 seconds. Cilium's own veths (`cilium_host`, `cilium_net`, `lxc_health`) are then treated as uplinks. Per-endpoint routes are required but not checked.
+
+**Why.** With legacy host routing Cilium delivers to a pod only through the kernel's routing or by `bpf_redirect` into the veth's transmit queue, both of which the to-Guest check covers; with eBPF host routing it uses `bpf_redirect_peer`, which nothing on the veth's host end sees. The mode is a property of the running agent, not of the chart values or of Cilium's ConfigMap, either of which can say one thing while the agent runs another, so `boxe-node` asks the agent. Cilium's veths carried the standing drop and the head programs before, which broke Cilium's own datapath.
+
+**Consequences.**
+- A node is tainted while its cilium-agent restarts or does not answer; Sandboxes already there keep running, confined.
+- The CNI is trusted to report its mode truthfully, as it is trusted to give each pod a veth.
+- Cilium's NetworkPolicy and CiliumNetworkPolicy do not apply to Sandbox pods: its programs sit behind boxe's. `boxe-node` writes its `NotAppliedToSandboxes` Event on each NetworkPolicy that selects one.
+- Without per-endpoint routes the node reaches pods through `cilium_host`, nothing is stamped, and Sandboxes get no answers. That is a broken install that fails closed, not a hole, so nothing checks it.
+- A switch to eBPF host routing is noticed within 10 seconds of the agent reporting it; the taint keeps new Sandboxes away but does not evict.
+
+**Alternatives rejected.**
+- Reading Cilium's ConfigMap or trusting the chart value alone: neither is what the agent runs.
+- Finding `bpf_redirect_peer` in the loaded programs: Cilium's programs carry the call in both modes, behind a runtime branch.
+- Supporting eBPF host routing with a check on the pod end of the veth: see the to-Guest decision.
 
 ## Gateways are Envoy with a Go ext_proc
 

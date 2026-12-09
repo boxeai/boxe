@@ -40,6 +40,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/ciliumstatus"
 	"github.com/boxeai/boxe/internal/decisionlog"
 	"github.com/boxeai/boxe/internal/delivery"
 	"github.com/boxeai/boxe/internal/dnsrelay"
@@ -269,6 +270,13 @@ func run(o options, log *slog.Logger) error {
 		return err
 	}
 	table := &enforce.Table{ListenerPorts: enforce.PortRange{Min: pr.Min, Max: pr.Max}, Owner: owner}
+	if o.listenerAddress != "" {
+		a, err := netip.ParseAddr(o.listenerAddress)
+		if err != nil {
+			return fmt.Errorf("-listener-address: %w", err)
+		}
+		table.ListenerAddr = a
+	}
 	go watchTable(ctx, table, o.tableCheck, poke, log)
 	// A broken subscription is made again; meanwhile the periodic check
 	// is the backstop. Each subscription pokes once, for what it missed.
@@ -277,6 +285,17 @@ func run(o options, log *slog.Logger) error {
 		func(err error, retryIn time.Duration) {
 			log.Error("kernel change events lost; resubscribing, the periodic check covers meanwhile", "err", err, "retryIn", retryIn)
 		})
+	// With -cilium=legacy-host-routing the install states that Cilium
+	// runs with legacy host routing; boxe-node believes the node's
+	// cilium-agent, not the flag, and asks it again every 10 seconds.
+	var ciliumHostRouting func() (string, error)
+	switch o.cilium {
+	case "refuse":
+	case "legacy-host-routing":
+		ciliumHostRouting = ciliumstatus.Cached(o.ciliumSocket, 10*time.Second, 3*time.Second)
+	default:
+		return fmt.Errorf("-cilium=%q: want refuse or legacy-host-routing", o.cilium)
+	}
 	taint := &nodeagent.NodeTaint{Client: cs, Node: o.nodeName}
 	rec := &nodeagent.Reconciler{
 		Config: nodeagent.Config{
@@ -290,10 +309,12 @@ func run(o options, log *slog.Logger) error {
 		},
 		Table: table,
 		Taint: taint,
-		// Cilium is not supported on sandbox nodes: its devices keep the
-		// node tainted, whatever -node-interfaces names.
-		CiliumDevices: func() ([]string, error) { return podnet.PresentLinks(nodeagent.CiliumDeviceNames) },
-		Event:         taint.Event,
+		// Cilium's devices keep the node tainted, whatever -node-interfaces
+		// names, unless the install allows Cilium with legacy host routing
+		// and the node's cilium-agent reports it.
+		CiliumDevices:     func() ([]string, error) { return podnet.PresentLinks(nodeagent.CiliumDeviceNames) },
+		CiliumHostRouting: ciliumHostRouting,
+		Event:             taint.Event,
 		Guard: &enforce.LinkGuard{AttachFailed: func(err error) {
 			log.Warn("attaching boxe's TCX program to a pod interface failed; without it a tc qdisc on the interface is a bypass, and so is an egress hook without the to-Guest check", "err", err)
 		}},

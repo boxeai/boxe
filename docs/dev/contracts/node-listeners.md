@@ -6,7 +6,7 @@ description: How a Sandbox's traffic reaches its own Tunnel and DNS relay on the
 
 # Node listeners
 
-How a Sandbox's traffic reaches its own Tunnel and DNS relay on the node, and how ingress delivery is told apart. All parts run in `boxe-node` but are separate packages, so this is their contract. The rule set is in `internal/enforce` (version `boxe-ruleset/v4`).
+How a Sandbox's traffic reaches its own Tunnel and DNS relay on the node, and how ingress delivery is told apart. All parts run in `boxe-node` but are separate packages, so this is their contract. The rule set is in `internal/enforce` (version `boxe-ruleset/v5`).
 
 | Side | Who | Role |
 |---|---|---|
@@ -43,7 +43,7 @@ A registration is keyed by `podUID`. The same interface name with a different `p
 - Allocated from a configured range (`-port-range`, default `20000-29999`), two per Sandbox, unique on the node, stable for the life of the registration.
 - After a restart, `boxe-node` recovers allocations from the live nft maps rather than reallocating, so existing rules keep enforcing. Each `sandbox_src` element carries the registration's `podUID` as its comment, so an entry whose interface name now belongs to another pod is recognised and replaced rather than inherited.
 - A released port is not reallocated for 60 seconds. The quarantine is in memory; across a restart, allocation resumes after the highest recovered port, so recently released ports are not the next ones handed out.
-- Listeners bind the wildcard address `0.0.0.0` on their port (the redirect rewrites the destination to the receiving interface's address). Nothing else on the node listens in the range.
+- Listeners bind the wildcard address `0.0.0.0` on their port. The rule set sends a Sandbox's packets to the node's address (`-listener-address`, default `$HOST_IP`, the node's `status.hostIP`) with a destination NAT; with no address configured it redirects them, which rewrites the destination to the receiving interface's address and drops the packet when that interface has none. Nothing else on the node listens in the range.
 
 ## What the rules guarantee to the listeners
 
@@ -67,7 +67,7 @@ Ordering: rules may be installed before the listener is open; the Guest then get
 
 ## Startup taint
 
-Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` (which tolerates it) removes it from its own node only after the rule set is in place and a node connectivity check passes, and adds it back as soon as it finds table `inet boxe` missing or not exactly as it builds it, or a bypass on a pod interface (checked on the kernel's change events and every 2 seconds, `-table-check`), before rebuilding the table or quarantining the interface. It stays until the table is rebuilt and checked and no bypass is left. A pod veth whose egress hook cannot hold the to-Guest check (kernels with TCX) is such a bypass. The taint also stays while a device named `cilium_host`, `cilium_net` or `cilium_vxlan` is in the node's network namespace, with a Warning Event `CiliumNotSupported` (reported as `boxe.dev/boxe-node`, in namespace `default`) regarding the node. A failed first install (transaction refused, or rolled back because the node lost its API server) leaves the taint. Sandboxes never tolerate it, so none is scheduled onto a node whose standing drop is not known to be in place. Pods already running are not evicted (`NoSchedule`); the rebuilt table confines them. A `ValidatingAdmissionPolicy` limits `boxe-node`'s `patch` on nodes to this taint on the node its service account token is bound to.
+Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` (which tolerates it) removes it from its own node only after the rule set is in place and a node connectivity check passes, and adds it back as soon as it finds table `inet boxe` missing or not exactly as it builds it, or a bypass on a pod interface (checked on the kernel's change events and every 2 seconds, `-table-check`), before rebuilding the table or quarantining the interface. It stays until the table is rebuilt and checked and no bypass is left. A pod veth whose egress hook cannot hold the to-Guest check (kernels with TCX) is such a bypass. The taint also stays while a device named `cilium_host`, `cilium_net` or `cilium_vxlan` is in the node's network namespace, with a Warning Event `CiliumNotSupported` (reported as `boxe.dev/boxe-node`, in namespace `default`) regarding the node; under `-cilium=legacy-host-routing` it stays only while the node's cilium-agent does not report host routing `Legacy`. A failed first install (transaction refused, or rolled back because the node lost its API server) leaves the taint. Sandboxes never tolerate it, so none is scheduled onto a node whose standing drop is not known to be in place. Pods already running are not evicted (`NoSchedule`); the rebuilt table confines them. A `ValidatingAdmissionPolicy` limits `boxe-node`'s `patch` on nodes to this taint on the node its service account token is bound to.
 
 ## To-Guest stamp
 

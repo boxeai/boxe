@@ -221,6 +221,9 @@ spec:
         - -sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
         {{- include "boxe.nodeTimingArgs" . | nindent 8 }}
         - {{ printf "-table-owner=%s" .Values.node.tableOwner | quote }}
+        {{- if eq .Values.node.cilium "legacyHostRouting" }}
+        - -cilium=legacy-host-routing
+        {{- end }}
         # /metrics on the node's address: boxe_decisions_total and the event
         # counters of the DNS relay (docs/dev/contracts/decision-event.md).
         # Sandboxes cannot reach it: their TCP goes to their Tunnel.
@@ -253,6 +256,10 @@ spec:
         - {name: cri, mountPath: /run/containerd}
         - {name: netns, mountPath: /var/run/netns, readOnly: true, mountPropagation: HostToContainer}
         - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
+        {{- if eq .Values.node.cilium "legacyHostRouting" }}
+        # cilium-agent's API socket, asked for its host-routing mode.
+        - {name: cilium, mountPath: /var/run/cilium, readOnly: true}
+        {{- end }}
       volumes:
       # Component certificate, component trust bundle (to verify boxe-identity
       # and boxe-egress), Sandbox trust bundle (to check issued certificates).
@@ -278,3 +285,9 @@ spec:
       # after the mount.
       - name: netns
         hostPath: {path: /var/run/netns, type: DirectoryOrCreate}
+      {{- if eq .Values.node.cilium "legacyHostRouting" }}
+      # DirectoryOrCreate: boxe-node may start before cilium-agent; without
+      # its socket the node stays tainted.
+      - name: cilium
+        hostPath: {path: /var/run/cilium, type: DirectoryOrCreate}
+      {{- end }}

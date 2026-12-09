@@ -10,6 +10,7 @@
 package e2e
 
 import (
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -77,4 +78,29 @@ func TestNodeCiliumDevices(t *testing.T) {
 			return !e.nodeTainted(taintNode), ""
 		})
 	})
+}
+
+// ciliumCNI: the cluster's CNI is Cilium with legacy host routing
+// (BOXE_CNI=cilium, the e2e-cilium workflow), not kind's.
+func ciliumCNI() bool { return os.Getenv("BOXE_CNI") == "cilium" }
+
+// inboundDropCounters are the drop counters of table inet boxe that rise
+// when other pods, other nodes and the node itself try a Sandbox's port.
+// What the kernel routes to the Sandbox's veth is dropped in the forward
+// chain. Cilium delivers a pod's or another node's packet with a BPF
+// redirect into the veth instead, past that chain: the to-Guest check on
+// the veth drops it, and counts nothing.
+func inboundDropCounters() []string {
+	if ciliumCNI() {
+		return []string{"node to sandbox"}
+	}
+	return []string{"forward to sandbox", "node to sandbox"}
+}
+
+// cniApps selects the pods of the node's CNI and service proxy.
+func cniApps() []string {
+	if ciliumCNI() {
+		return []string{"k8s-app=cilium"}
+	}
+	return []string{"k8s-app=kube-proxy", "app=kindnet"}
 }

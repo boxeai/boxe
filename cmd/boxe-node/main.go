@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/boxeai/boxe/internal/ciliumstatus"
 	"github.com/boxeai/boxe/internal/freshness"
 	"github.com/boxeai/boxe/internal/nodeagent"
 	"github.com/boxeai/boxe/internal/policy"
@@ -32,6 +33,9 @@ type options struct {
 	exemptNamespaces  string
 	nodeInterfaces    string
 	portRange         string
+	listenerAddress   string
+	cilium            string
+	ciliumSocket      string
 	criEndpoint       string
 	kubeconfig        string
 	resync            time.Duration
@@ -74,6 +78,11 @@ func parseFlags(getenv func(string) string) options {
 	flag.StringVar(&o.exemptNamespaces, "exempt-namespaces", "kube-system", "comma-separated namespaces whose non-Sandbox pods keep full connectivity")
 	flag.StringVar(&o.nodeInterfaces, "node-interfaces", "", "comma-separated node uplink interfaces, in addition to those of the default routes")
 	flag.StringVar(&o.portRange, "port-range", "20000-29999", "listener port range, two ports per Sandbox")
+	flag.StringVar(&o.cilium, "cilium", "refuse",
+		"what a node running Cilium gets: refuse (it stays tainted not-enforcing) or legacy-host-routing (it loses the taint while its cilium-agent reports legacy host routing)")
+	flag.StringVar(&o.ciliumSocket, "cilium-socket", ciliumstatus.DefaultSocket, "cilium-agent's API socket, asked with -cilium=legacy-host-routing")
+	flag.StringVar(&o.listenerAddress, "listener-address", getenv("HOST_IP"),
+		"IPv4 address of the node that Sandboxes' connections and DNS are sent to, where the listeners accept them (default $HOST_IP; empty: the address of the interface each arrives on, which drops them where a pod's host-side interface has no address)")
 	flag.StringVar(&o.criEndpoint, "cri-endpoint", "unix:///run/containerd/containerd.sock", "CRI runtime socket")
 	flag.StringVar(&o.kubeconfig, "kubeconfig", "", "kubeconfig (default: in-cluster)")
 	flag.DurationVar(&o.resync, "resync", 30*time.Second, "full reconcile interval")

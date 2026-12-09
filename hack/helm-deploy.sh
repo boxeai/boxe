@@ -5,6 +5,8 @@
 # deploy/kind/boxe-values.yaml, whose fail-closed timings are shortened for
 # the tests. BOXE_TIMING=production adds deploy/kind/timing-production.yaml,
 # which puts back the production defaults (make gate GATE_TIMING=production).
+# BOXE_CNI=cilium adds deploy/kind/cilium-values.yaml, for a cluster whose
+# CNI is Cilium with legacy host routing (the e2e-cilium workflow).
 #
 # Helm installs a chart's crds/ on the first install only and never upgrades
 # them; Flux (crds: CreateReplace) and Argo CD do. So, as they would, this
@@ -39,6 +41,12 @@ case "${BOXE_TIMING:-test}" in
   test) ;;
   production) VALUES+=(-f "$ROOT/deploy/kind/timing-production.yaml") ;;
   *) echo "BOXE_TIMING must be test or production, not ${BOXE_TIMING}" >&2; exit 2 ;;
+esac
+
+case "${BOXE_CNI:-}" in
+  "") ;;
+  cilium) VALUES+=(-f "$ROOT/deploy/kind/cilium-values.yaml") ;;
+  *) echo "BOXE_CNI must be empty or cilium, not ${BOXE_CNI}" >&2; exit 2 ;;
 esac
 
 "$HELM" version --short | grep -q '^v4\.' || { echo "helm 4 is required: $("$HELM" version --short)" >&2; exit 1; }

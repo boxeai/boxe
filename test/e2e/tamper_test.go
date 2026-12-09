@@ -19,7 +19,8 @@
 //     gets boxe-node's Warning Event (reason NotAppliedToSandboxes, reported
 //     by boxe.dev/boxe-node on the node) once its host veth has tc filters
 //     behind the head program, and none before (kindnet puts no programs
-//     there, so the head program skips nothing). One that selects a plain
+//     there, so the head program skips nothing; Cilium's own programs are
+//     behind it from the start, and the Event names those). One that selects a plain
 //     pod on the same node, whose veth has the same filters behind the head
 //     program, gets none: it is not a Sandbox pod.
 //   - bypass-quarantined: a TCX program attached ahead of boxe's head
@@ -401,10 +402,21 @@ spec:
 			return out
 		}
 
-		// Nothing behind the head program on either veth: no notice.
+		// Nothing behind the head program on either veth: no notice. Under
+		// Cilium its own programs are behind boxe's on the Guest's veth
+		// from the start, so np-guest is noticed for those.
 		time.Sleep(25 * time.Second) // more than two periodic checks
+		behind := "1 tc ingress filter, 1 tc egress filter on " + guest
 		for _, np := range []string{"np-guest", "np-plain"} {
-			if n := noticed(np); len(n) != 0 {
+			n := noticed(np)
+			if ciliumCNI() && np == "np-guest" {
+				behind = "1 TCX ingress program, 1 TCX egress program on " + guest
+				if len(n) != 1 {
+					t.Errorf("np-guest has %d notices with Cilium's programs behind the head programs, want 1: %+v", len(n), n)
+				}
+				continue
+			}
+			if len(n) != 0 {
 				t.Errorf("%s noticed with nothing behind the head program: %+v", np, n)
 			}
 		}
@@ -428,7 +440,7 @@ spec:
 		n := got[0]
 		if n.Type != "Warning" || n.Reason != "NotAppliedToSandboxes" || n.ReportingComponent != "boxe.dev/boxe-node" ||
 			n.ReportingInstance != taintNode || n.Related.Kind != "Pod" || n.Related.Name != guest ||
-			!strings.Contains(n.Message, "1 tc ingress filter, 1 tc egress filter on "+guest) {
+			!strings.Contains(n.Message, behind) {
 			t.Errorf("np-guest's notice: %+v", n)
 		}
 		t.Logf("np-guest's notice: %s", n.Message)
