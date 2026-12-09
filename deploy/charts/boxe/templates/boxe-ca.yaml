@@ -4,7 +4,9 @@
 #   - a self-signed root, Certificate and Secret <ca>-root, valid
 #     ca.rootDuration and renewed with the same key and subject
 #     (rotationPolicy: Never), so every chain verifies against the old and
-#     the renewed root alike. No boxe pod can read it.
+#     the renewed root alike. No CA signer, publisher, gateway, or
+#     controller pod can read it (only boxe-credprovider-k8s holds
+#     cluster-wide get on Secrets, and refuses boxe-system by default).
 #   - an Issuer <ca> of kind CA on the root's Secret;
 #   - an intermediate, Certificate and Secret <ca>-intermediate
 #     (kubernetes.io/tls), issued by <ca>, valid ca.intermediateDuration and
@@ -26,7 +28,7 @@
 #
 # The publisher is the only holder of attest on boxe's five signer names, so
 # nothing else can publish a boxe root. See
-# docs/guides/operations.md#ca-roots-and-intermediates.
+# docs/guides/operations.md#rotation.
 #
 # The component CA also issues the token issuer's HTTPS serving certificate
 # (Certificate boxe-identity-issuer-tls, in boxe-identity.yaml) through

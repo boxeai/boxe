@@ -134,8 +134,20 @@ func selfSigned(c *x509.Certificate) bool {
 	return bytes.Equal(c.RawSubject, c.RawIssuer) && c.CheckSignatureFrom(c) == nil
 }
 
+type notYetValidError struct {
+	notBefore time.Time
+	notAfter  time.Time
+}
+
+func (e *notYetValidError) Error() string {
+	return fmt.Sprintf("is not valid now (%s to %s)", e.notBefore.UTC().Format(time.RFC3339), e.notAfter.UTC().Format(time.RFC3339))
+}
+
 func validAt(c *x509.Certificate, now time.Time) error {
-	if now.Before(c.NotBefore) || !now.Before(c.NotAfter) {
+	if now.Before(c.NotBefore) {
+		return &notYetValidError{notBefore: c.NotBefore, notAfter: c.NotAfter}
+	}
+	if !now.Before(c.NotAfter) {
 		return fmt.Errorf("is not valid now (%s to %s)", c.NotBefore.UTC().Format(time.RFC3339), c.NotAfter.UTC().Format(time.RFC3339))
 	}
 	return nil
@@ -168,17 +180,22 @@ func ParseChain(tlsCrt, caCrt []byte, now time.Time) (intermediate, root *x509.C
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", corev1.ServiceAccountRootCAKey, err)
 	}
+	var rootErr error
 	for _, r := range roots {
 		if intermediate.CheckSignatureFrom(r) == nil && bytes.Equal(intermediate.RawIssuer, r.RawSubject) {
+			if err := CheckRoot(r, "", now); err != nil {
+				rootErr = err
+				continue
+			}
 			root = r
 			break
 		}
 	}
 	if root == nil {
+		if rootErr != nil {
+			return nil, nil, rootErr
+		}
 		return nil, nil, fmt.Errorf("no certificate of %s signed the intermediate", corev1.ServiceAccountRootCAKey)
-	}
-	if err := CheckRoot(root, "", now); err != nil {
-		return nil, nil, err
 	}
 	return intermediate, root, nil
 }

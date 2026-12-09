@@ -25,9 +25,11 @@
 //     example.com.
 //
 // Not one of A's requests fails: a renewal has no gap. The negative cases:
-// no boxe service account can read a CA root's Secret, and no root is
-// served in a chain. That a leaf never outlives its intermediate when the
-// intermediate ends first, and that verifiers refuse a chain without its
+// no boxe service account other than boxe-credprovider-k8s (which holds
+// cluster-wide get on Secrets for Team credentials and refuses boxe-system
+// via its default-deny namespace policy) can read a CA root's Secret, and no
+// root is served in a chain. That a leaf never outlives its intermediate when
+// the intermediate ends first, and that verifiers refuse a chain without its
 // intermediate or from another root, are held by the unit tests of
 // internal/localca, internal/podcert, internal/identity, internal/certminter
 // and internal/tlsconfig; re-keying a root is TestGuestTrust's.
@@ -37,7 +39,7 @@
 // access to example.com. Namespace boxe-e2e-carot (BOXE_E2E_KEEP=1 keeps
 // it).
 //
-//	go test -tags e2e ./test/e2e/ -run TestCARotation -count=1 -v
+//	go test -tags e2e ./test/e2e/ -run TestCARotation -count=1 -timeout 30m -v
 package e2e
 
 import (
@@ -218,10 +220,15 @@ func TestCARotation(t *testing.T) {
 		}
 	})
 
-	// The negative case first: no boxe service account can read a root.
+	// The negative case first: no boxe service account except
+	// boxe-credprovider-k8s (which holds cluster-wide get on Secrets for
+	// Team credentials and refuses boxe-system by default) can read a root.
 	sas := strings.Fields(carKubectl(t, "", "-n", carSys, "get", "serviceaccounts", "-o", `jsonpath={.items[*].metadata.name}`))
 	for _, ca := range []string{"boxe-component-ca", "boxe-sandbox-ca", "boxe-ingress-serving-ca", "boxe-egress-mitm-ca"} {
 		for _, sa := range sas {
+			if sa == "boxe-credprovider-k8s" {
+				continue
+			}
 			out, _ := carKubectlTry("", "auth", "can-i", "get", "secret/"+ca+"-root", "-n", carSys, "--as=system:serviceaccount:"+carSys+":"+sa)
 			if strings.TrimSpace(out) != "no" {
 				t.Errorf("service account %s can read the root Secret %s-root: %s", sa, ca, out)
@@ -364,6 +371,32 @@ spec:
 		// boxe-node (old intermediate) and boxe-identity (new) authenticate
 		// each other: C gets its Sandbox Certificate.
 		carSandbox(t, "car-c")
+	})
+
+	t.Run("the ingress serving CA intermediate renews", func(t *testing.T) {
+		renewed := carRenew(t, "boxe-ingress-serving-ca-intermediate")
+		if len(renewed.PermittedDNSDomains) == 0 || !renewed.PermittedDNSDomainsCritical {
+			t.Fatalf("renewed ingress serving intermediate lacks critical name constraints: %v", renewed.PermittedDNSDomains)
+		}
+		carLoaded(t, "boxe-ingress", "certs", renewed)
+	})
+
+	t.Run("the token issuer serving certificate renews", func(t *testing.T) {
+		old := carSecretCert("boxe-identity-issuer-tls", "tls.crt")
+		if old == nil {
+			t.Fatal("no certificate in Secret boxe-identity-issuer-tls")
+		}
+		carKubectl(t, "", "-n", carSys, "delete", "secret", "boxe-identity-issuer-tls")
+		var renewed *x509.Certificate
+		carEventually(t, 2*time.Minute, "cert-manager issues a new boxe-identity-issuer-tls", func() (bool, string) {
+			renewed = carSecretCert("boxe-identity-issuer-tls", "tls.crt")
+			return renewed != nil && !renewed.Equal(old), ""
+		})
+		serial := renewed.SerialNumber.Text(16)
+		carEventually(t, 3*time.Minute, "boxe-identity loads issuer serving certificate "+serial, func() (bool, string) {
+			out, err := carKubectlTry("", "-n", carSys, "logs", "deploy/boxe-identity", "-c", "server", "--since=10m")
+			return err == nil && strings.Contains(out, "issuer serving certificate loaded") && strings.Contains(out, serial), ""
+		})
 	})
 
 	halt()

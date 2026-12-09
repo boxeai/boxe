@@ -77,6 +77,13 @@ func TestOnlyTheProviderReadsTeamSecrets(t *testing.T) {
 					if readsSecrets(rule) && (r.Namespace != "boxe-system" || len(rule.ResourceNames) == 0) {
 						t.Errorf("%s: Role %s/%s reads Secrets without a name limit: %+v", file, r.Namespace, r.Name, rule)
 					}
+					if readsSecrets(rule) {
+						for _, name := range rule.ResourceNames {
+							if strings.HasSuffix(name, "-ca-root") {
+								t.Errorf("%s: Role %s/%s reads CA root Secret %s", file, r.Namespace, r.Name, name)
+							}
+						}
+					}
 				}
 			case "ClusterRoleBinding":
 				var crb rbacv1.ClusterRoleBinding

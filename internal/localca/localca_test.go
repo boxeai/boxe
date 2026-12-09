@@ -1,6 +1,7 @@
 package localca
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -11,6 +12,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 func mustRoot(t *testing.T, validity time.Duration, constrainTo string) *Root {
@@ -266,5 +271,64 @@ func TestDirSource(t *testing.T) {
 	write(second, second)
 	if err := d.Reload(); err != nil || !d.Current().Certificate.Equal(second.Certificate) {
 		t.Fatalf("renewed intermediate not loaded: %v", err)
+	}
+}
+
+// ParseChain skips an expired root in ca.crt when a valid renewed root with
+// the same key and subject follows it.
+func TestParseChainSkipsExpiredRootForRenewedRoot(t *testing.T) {
+	old := mustRoot(t, 2*time.Hour, "")
+	renewed, err := old.Renew(24 * time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inter := mustIntermediate(t, renewed, 10*time.Hour)
+	crt, _, _, err := inter.PEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := append(RootPEM(old.Certificate), RootPEM(renewed.Certificate)...)
+	at := old.Certificate.NotAfter.Add(time.Minute)
+	_, gotRoot, err := ParseChain(crt, bundle, at)
+	if err != nil {
+		t.Fatalf("ParseChain with expired root first: %v", err)
+	}
+	if !gotRoot.Equal(renewed.Certificate) {
+		t.Fatal("ParseChain did not select the valid renewed root")
+	}
+}
+
+// SecretWatcher retries shortly after NotBefore when a newly issued
+// intermediate arrives with bounded clock skew rather than waiting for the
+// 10-minute informer resync.
+func TestSecretWatcherRetriesBoundedNotBeforeSkew(t *testing.T) {
+	r := mustRoot(t, 24*time.Hour, "")
+	inter := mustIntermediate(t, r, time.Hour)
+	crt, key, root, err := inter.PEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "test-ca", Namespace: "boxe-system", ResourceVersion: "1"},
+		Data:       map[string][]byte{corev1.TLSCertKey: crt, corev1.TLSPrivateKeyKey: key, corev1.ServiceAccountRootCAKey: root},
+	}
+	cs := fake.NewSimpleClientset(sec)
+	w := NewSecretWatcher(cs, "boxe-system", "test-ca")
+	// Simulate a node clock 50ms behind the intermediate's NotBefore at first.
+	start := time.Now()
+	w.now = func() time.Time {
+		return inter.Certificate.NotBefore.Add(-50 * time.Millisecond).Add(time.Since(start))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go w.Run(ctx)
+
+	select {
+	case <-w.Changed():
+	case <-time.After(3 * time.Second):
+		t.Fatal("SecretWatcher did not load intermediate once NotBefore passed")
+	}
+	if got := w.Current(); got == nil || !got.Certificate.Equal(inter.Certificate) {
+		t.Fatalf("Current = %v, want loaded intermediate", got)
 	}
 }

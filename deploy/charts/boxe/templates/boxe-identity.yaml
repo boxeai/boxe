@@ -153,8 +153,10 @@ spec:
   ports: [{name: grpc, port: 9443, targetPort: grpc, appProtocol: grpc}]
 ---
 # The issuer's serving certificate, from the component CA's intermediate.
-# cert-manager caps it at the intermediate's expiry and renews it; the
-# server re-reads the mounted Secret.
+# cert-manager does not cap leaf expiry at the signing CA, so its 24h
+# duration relies on ca.intermediateRenewBefore (10d) renewing the
+# intermediate well beforehand; the server re-reads the mounted Secret and
+# checks both leaf and intermediate validity.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata: {name: boxe-identity-issuer-tls, namespace: boxe-system}

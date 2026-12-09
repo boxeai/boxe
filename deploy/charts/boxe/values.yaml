@@ -131,7 +131,7 @@ credproviderAws:
 # intermediate, which it renews with a new key. Signers hold only the
 # intermediate; verifiers trust only the root, so a renewal needs no new
 # trust. The boxe-ca-publish CronJob publishes the roots as
-# ClusterTrustBundles. See docs/guides/operations.md#ca-roots-and-intermediates.
+# ClusterTrustBundles. See docs/guides/operations.md#rotation.
 ca:
   # Each root: ten years, renewed a year before it expires.
   rootDuration: 87600h

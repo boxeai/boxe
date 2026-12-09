@@ -68,6 +68,7 @@ Plan around these known limits:
   - After a `boxe-node` restart, quarantined veth release restores only pod host routes from `ifalias`.
 - **Same-site ingress CSRF & ports:** All Sandboxes share one `<ingress-domain>` browser site, so `SameSite=Lax` cookies can be sent cross-Sandbox (host-only cookies still prevent reading across hostnames). Apps acting for People should check CSRF tokens or `Origin`. Namespace-wide `IngressPolicy` rules apply to any selected Sandbox that declares those ports.
 - **Older policy CRD downgrade:** An API server holding an older, pruning policy CRD silently drops newer widening fields (`routes`, `paths`, selectors) on writes; never apply an older CRD ([upgrades](guides/operations.md#upgrades)).
+- **CA root re-key & cert-manager Issuers:** Re-keying a compromised CA root has no overlap and requires a maintenance window ([runbook](guides/operations.md#runbook-a-compromised-ca-root)). Anyone able to create cert-manager `Certificate` objects in `boxe-system` (cluster admins, the same group that can read CA Secrets there) can request certificates from boxe's `Issuer`s; intermediates carry no `maxPathLen` constraint (cert-manager limitation, though `ingress-serving` remains name-constrained).
 - **Not yet tested end to end:** Real authoritative-DNS tunnelling, real-browser CSRF, and live AWS STS `sub` evaluation (tested against Floci).
 
 ## What boxe trusts

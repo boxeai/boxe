@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -195,7 +196,7 @@ func publishCA(ctx context.Context, cs kubernetes.Interface, namespace string, c
 	}
 	pemRoot := localca.RootPEM(root)
 	labels := map[string]string{"app.kubernetes.io/part-of": "boxe", "boxe.dev/trust-bundle": k.BundleLabel}
-	changed, err := EnsureBundlePEM(ctx, cs, k.TrustBundle, k.Signer, labels, string(pemRoot))
+	changed, err := EnsureBundlePEM(ctx, cs, k.TrustBundle, k.Signer, labels, string(pemRoot), log)
 	if err != nil {
 		return nil, fmt.Errorf("publishing ClusterTrustBundle %s: %w", k.TrustBundle, err)
 	}
@@ -231,7 +232,7 @@ func ensureGuest(ctx context.Context, cs kubernetes.Interface, mitmRoots []byte,
 		log.Error("public roots unusable; the Guest trust bundle keeps its certificates and gains the interception root", "err", perr)
 	}
 	roots := joinPEM(append(base, certificates(string(mitmRoots))...))
-	if _, err := EnsureBundlePEM(ctx, cs, GuestTrustBundle, GuestSigner, guestLabels, roots); err != nil {
+	if _, err := EnsureBundlePEM(ctx, cs, GuestTrustBundle, GuestSigner, guestLabels, roots, log); err != nil {
 		return fmt.Errorf("publishing ClusterTrustBundle %s: %w", GuestTrustBundle, err)
 	}
 	return kept
@@ -246,6 +247,7 @@ func publicRoots(ctx context.Context, cs kubernetes.Interface) ([][]byte, error)
 	if err != nil {
 		return nil, fmt.Errorf("listing the public roots: %w", err)
 	}
+	slices.SortFunc(l.Items, func(a, b certsv1.ClusterTrustBundle) int { return strings.Compare(a.Name, b.Name) })
 	var out [][]byte
 	for _, b := range l.Items {
 		if b.Spec.SignerName != PublicRootsSigner {
@@ -291,7 +293,10 @@ func joinPEM(ders [][]byte) string {
 // signerName so that it holds exactly roots (concatenated PEM) and labels.
 // It reports whether it wrote. The caller needs get, create and update on
 // clustertrustbundles and attest on the signer name.
-func EnsureBundlePEM(ctx context.Context, cs kubernetes.Interface, name, signerName string, labels map[string]string, roots string) (bool, error) {
+func EnsureBundlePEM(ctx context.Context, cs kubernetes.Interface, name, signerName string, labels map[string]string, roots string, log *slog.Logger) (bool, error) {
+	if log == nil {
+		log = slog.Default()
+	}
 	want := &certsv1.ClusterTrustBundle{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels},
 		Spec:       certsv1.ClusterTrustBundleSpec{SignerName: signerName, TrustBundle: roots},
@@ -303,7 +308,7 @@ func EnsureBundlePEM(ctx context.Context, cs kubernetes.Interface, name, signerN
 		if _, err := api.Create(ctx, want, metav1.CreateOptions{}); err != nil {
 			return false, err
 		}
-		slog.Info("ClusterTrustBundle created", "name", want.Name, "roots", n)
+		log.Info("ClusterTrustBundle created", "name", want.Name, "roots", n)
 		return true, nil
 	} else if err != nil {
 		return false, err
@@ -317,6 +322,6 @@ func EnsureBundlePEM(ctx context.Context, cs kubernetes.Interface, name, signerN
 	if _, err := api.Update(ctx, got, metav1.UpdateOptions{}); err != nil {
 		return false, err
 	}
-	slog.Info("ClusterTrustBundle updated", "name", want.Name, "roots", n)
+	log.Info("ClusterTrustBundle updated", "name", want.Name, "roots", n)
 	return true, nil
 }

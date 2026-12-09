@@ -311,6 +311,58 @@ func TestServingCertificate(t *testing.T) {
 		t.Fatal("the last valid certificate was dropped")
 	}
 
+	// A leaf without its intermediate is refused and the current one stays.
+	leafOnlyDir := t.TempDir()
+	leafOnlyCert := writeServing(t, leafOnlyDir, ca, time.Now().Add(24*time.Hour), "boxe-identity-issuer.boxe-system.svc")
+	leafOnlyKey, _ := os.ReadFile(filepath.Join(leafOnlyDir, "tls.key"))
+	_ = os.WriteFile(filepath.Join(dir, "tls.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafOnlyCert.Raw}), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "tls.key"), leafOnlyKey, 0o600)
+	if err := certs.Reload(); err == nil || !strings.Contains(err.Error(), "missing intermediate") {
+		t.Fatalf("leaf-only certificate loaded: %v", err)
+	}
+	if c, _ := certs.GetCertificate(nil); !c.Leaf.Equal(renewed) {
+		t.Fatal("the last valid certificate was dropped after leaf-only reload")
+	}
+
+	// If an intermediate expires before its leaf (cert-manager does not cap
+	// leaf NotAfter), Problem and GetCertificate fail closed at the
+	// intermediate's expiry even while the leaf is still valid.
+	shortRoot, err := localca.NewRoot("short", localca.KeyTypeECDSAP256, 48*time.Hour, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shortInter, err := shortRoot.NewIntermediate("short", localca.KeyTypeECDSAP256, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Sign a leaf that outlives shortInter directly (bypassing localca's cap)
+	// to model cert-manager issuing a 24h leaf from a nearly expired intermediate.
+	lKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	lSer, _ := randomSerial()
+	lDER, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: lSer, NotBefore: time.Now().Add(-time.Minute), NotAfter: shortInter.Certificate.NotAfter.Add(12 * time.Hour),
+		DNSNames: []string{"boxe-identity-issuer.boxe-system.svc"}, BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}, shortInter.Certificate, &lKey.PublicKey, shortInter.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lKeyDER, _ := x509.MarshalPKCS8PrivateKey(lKey)
+	shortDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(shortDir, "tls.crt"), append(
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: lDER}),
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: shortInter.Certificate.Raw})...,
+	), 0o600)
+	_ = os.WriteFile(filepath.Join(shortDir, "tls.key"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: lKeyDER}), 0o600)
+	shortCerts := &ServingCertificate{Dir: shortDir, Host: "boxe-identity-issuer.boxe-system.svc"}
+	if err := shortCerts.Reload(); err != nil {
+		t.Fatalf("short intermediate reload: %v", err)
+	}
+	shortCerts.Now = func() time.Time { return shortInter.Certificate.NotAfter.Add(time.Second) }
+	if _, err := shortCerts.GetCertificate(nil); err == nil || !strings.Contains(shortCerts.Problem(), "expired") {
+		t.Fatalf("chain with expired intermediate was served (%q)", shortCerts.Problem())
+	}
+
 	// Past its expiry, every handshake fails.
 	certs.Now = func() time.Time { return renewed.NotAfter.Add(time.Second) }
 	if _, err := certs.GetCertificate(nil); err == nil || !strings.Contains(certs.Problem(), "expired") {

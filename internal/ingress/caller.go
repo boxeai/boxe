@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -111,6 +112,8 @@ func SandboxCaller(b sandboxbinding.Binding) *Caller {
 	}
 }
 
+const maxPeerChainLen = 8
+
 // ParsePeerCert reads the peer chain Envoy's Lua filter copies from the TLS
 // connection (urlEncodedPemEncodedPeerCertificateChain: URL-encoded PEM of
 // the chain the Caller presented and Envoy verified in the handshake, leaf
@@ -128,6 +131,9 @@ func ParsePeerCert(encoded string) ([]*x509.Certificate, *EventPeer, error) {
 	var peer *EventPeer
 	rest := []byte(text)
 	for len(strings.TrimSpace(string(rest))) > 0 {
+		if len(chain) >= maxPeerChainLen {
+			return nil, peer, fmt.Errorf("peer certificate chain exceeds %d certificates", maxPeerChainLen)
+		}
 		var block *pem.Block
 		block, rest = pem.Decode(rest)
 		if block == nil || block.Type != "CERTIFICATE" {

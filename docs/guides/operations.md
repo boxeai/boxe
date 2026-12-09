@@ -148,7 +148,7 @@ kubectl -n boxe-system create job --from=cronjob/boxe-ca-publish ca-publish-now
 kubectl -n boxe-system wait --for=condition=Complete job/ca-publish-now --timeout=2m
 ```
 
-After bundles reload (~1–2 min), restart affected holders: all `boxe-system` workloads for Component CA (and delete `boxe-identity-issuer-tls` to renew it immediately), `boxe-egress` for Sandbox/MITM CA (long-lived Guest processes like `dockerd` need a restart or Sandbox recreation after a MITM root re-key), or `boxe-ingress` + external Callers for Ingress serving CA.
+After bundles reload (~1–2 min), restart affected holders: all `boxe-system` workloads for Component CA (and delete `secret/boxe-identity-issuer-tls` to renew it immediately), `boxe-egress` for Sandbox/MITM CA (long-lived Guest processes like `dockerd` need a restart or Sandbox recreation after a MITM root re-key), or `boxe-ingress` + external Callers for Ingress serving CA.
 
 ### Sandbox Token signing keys
 

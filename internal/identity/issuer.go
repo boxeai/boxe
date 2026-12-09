@@ -72,9 +72,10 @@ type ServingCertificate struct {
 	Host string
 	Now  func() time.Time
 
-	mu  sync.Mutex
-	cur *tls.Certificate
-	raw [2][]byte
+	mu       sync.Mutex
+	cur      *tls.Certificate
+	notAfter time.Time // earliest NotAfter across the served chain
+	raw      [2][]byte
 }
 
 // Reload reads the files; on any error the previous certificate stays.
@@ -96,6 +97,9 @@ func (c *ServingCertificate) Reload() error {
 	if err != nil {
 		return fmt.Errorf("issuer serving certificate: %w", err)
 	}
+	if len(pair.Certificate) < 2 {
+		return errors.New("issuer serving certificate: missing intermediate")
+	}
 	leaf := pair.Leaf
 	if leaf == nil {
 		if leaf, err = x509.ParseCertificate(pair.Certificate[0]); err != nil {
@@ -109,13 +113,26 @@ func (c *ServingCertificate) Reload() error {
 	if err := leaf.VerifyHostname(c.Host); err != nil {
 		return fmt.Errorf("issuer serving certificate: %w", err)
 	}
-	if now := c.now(); now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
-		return fmt.Errorf("issuer serving certificate is not valid now (%s to %s)",
-			leaf.NotBefore.UTC().Format(time.RFC3339), leaf.NotAfter.UTC().Format(time.RFC3339))
+	now := c.now()
+	chainNotAfter := leaf.NotAfter
+	for i, der := range pair.Certificate {
+		cert := leaf
+		if i > 0 {
+			if cert, err = x509.ParseCertificate(der); err != nil {
+				return fmt.Errorf("issuer serving certificate chain[%d]: %w", i, err)
+			}
+		}
+		if now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {
+			return fmt.Errorf("issuer serving certificate chain[%d] is not valid now (%s to %s)",
+				i, cert.NotBefore.UTC().Format(time.RFC3339), cert.NotAfter.UTC().Format(time.RFC3339))
+		}
+		if cert.NotAfter.Before(chainNotAfter) {
+			chainNotAfter = cert.NotAfter
+		}
 	}
-	c.cur, c.raw = &pair, [2][]byte{crt, key}
+	c.cur, c.notAfter, c.raw = &pair, chainNotAfter, [2][]byte{crt, key}
 	slog.Info("issuer serving certificate loaded", "dns_names", leaf.DNSNames, "serial", leaf.SerialNumber.Text(16),
-		"not_after", leaf.NotAfter.UTC().Format(time.RFC3339))
+		"not_after", chainNotAfter.UTC().Format(time.RFC3339))
 	return nil
 }
 
@@ -135,27 +152,31 @@ func (c *ServingCertificate) Every(ctx context.Context, interval time.Duration) 
 	}
 }
 
+func (c *ServingCertificate) problemLocked() string {
+	switch {
+	case c.cur == nil:
+		return "not loaded"
+	case !c.now().Before(c.notAfter):
+		return "expired at " + c.notAfter.UTC().Format(time.RFC3339)
+	}
+	return ""
+}
+
 // Problem is why the certificate cannot serve now, or empty.
 func (c *ServingCertificate) Problem() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	switch {
-	case c.cur == nil:
-		return "not loaded"
-	case !c.now().Before(c.cur.Leaf.NotAfter):
-		return "expired at " + c.cur.Leaf.NotAfter.UTC().Format(time.RFC3339)
-	}
-	return ""
+	return c.problemLocked()
 }
 
 // GetCertificate is a tls.Config GetCertificate callback. It fails the
 // handshake while no valid certificate is loaded.
 func (c *ServingCertificate) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-	if p := c.Problem(); p != "" {
-		return nil, errors.New("issuer serving certificate " + p)
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if p := c.problemLocked(); p != "" {
+		return nil, errors.New("issuer serving certificate " + p)
+	}
 	return c.cur, nil
 }
 
