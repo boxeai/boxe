@@ -6,7 +6,7 @@ description: boxectl CLI commands, flags, exit codes, test-file formats, and lin
 
 # boxectl
 
-`boxectl` checks policies offline using the gateways' own decision code (`test`, `explain`, `lint`), manages Sandboxes on your kubeconfig (`sandbox`), and serves a local web UI (`console`). Build with `go build -o boxectl ./cmd/boxectl`.
+`boxectl` checks policies offline using the gateways' own decision code (`test`, `explain`, `lint`) and manages Sandboxes on your kubeconfig (`sandbox`). Build with `go build -o boxectl ./cmd/boxectl`.
 
 ## Commands and exit codes
 
@@ -17,7 +17,6 @@ description: boxectl CLI commands, flags, exit codes, test-file formats, and lin
 | [`lint`](#lint) | no | Check policies for schema, compile, conflict, and risky-shape issues. |
 | [`version`](#version) | no | Print build version and API version. |
 | [`sandbox`](#sandbox) | yes | `create`, `get`, `list`, `classes`, `exec`, `shell`, `delete`. |
-| [`console`](#console) | yes | Serve the local web UI on `127.0.0.1`. |
 
 Exit codes: `0` success (for `explain`, any valid decision; for `lint`, no findings ≥ `--fail-on`); `1` test/policy/command failure; `2` usage/flag/malformed-input error; `sandbox exec`/`shell` propagate the command's own non-zero exit code.
 
@@ -179,11 +178,3 @@ Validates choices against the `SandboxClass` locally (when readable), creates th
 - **`delete`:** Deletes the Sandbox and waits up to `--timeout` (`2m`) for removal.
 
 With `kubectl`, use short names `box`, `boxclass`, and `boxpool` (bare `sandbox` collides with agent-sandbox).
-
-## `console`
-
-```shell
-boxectl console [--kubeconfig <file>] [--context <name>] [-n <ns>]... [--address 127.0.0.1:0] [--no-browser]
-```
-
-Serves a local React web UI on loopback only (one-time token traded for an `HttpOnly`, `SameSite=Strict` cookie; refuses non-loopback `--address` and foreign `Host` headers; no CORS). Acts strictly as your kubeconfig (Secrets read as metadata only; live decision feed requires `get` on `pods/log` in `boxe-system`).

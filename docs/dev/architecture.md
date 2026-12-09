@@ -59,7 +59,7 @@ Core constraints:
 | `boxe-podcert` | Deployment | Signs component `PodCertificateRequest`s (signer `boxe.dev/component-identity`). |
 | `boxe-ca publish` | CronJob `boxe-ca-publish` (every minute) | Publishes each CA root from its intermediate Secret into its `ClusterTrustBundle` and merges public + MITM roots into the Guest trust bundle. |
 | Credential Providers | Deployments (`boxe-credprovider-k8s`, `boxe-credprovider-aws`) | Resolve Credential URIs over mTLS gRPC (`api/proto/boxe/credprovider/v1/`). Only providers touch secret stores. |
-| `boxectl` | CLI | Offline policy `test`/`explain`/`lint`, Sandbox lifecycle commands on the user's kubeconfig, and local web console (`boxectl console`). |
+| `boxectl` | CLI | Offline policy `test`/`explain`/`lint` and Sandbox lifecycle commands on the user's kubeconfig. |
 
 Control plane and gateways run on separate nodes from dedicated, tainted sandbox nodes.
 

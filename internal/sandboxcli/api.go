@@ -3,49 +3,12 @@ package sandboxcli
 import (
 	"context"
 	"fmt"
-	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// The entry points other front ends use (boxectl console), so
-// they create, delete and summarise Sandboxes with the code the CLI uses.
-
 // Site is what the summary knows about the install (ReadSite).
 type Site = site
-
-// Resources the console watches.
-// SandboxGVR is agent-sandbox's Sandbox; the boxe Sandbox is BoxeSandboxGVR.
-var (
-	TemplateGVR = templateGVR
-	PoolGVR     = poolGVR
-	SandboxGVR  = sandboxGVR
-	EgressGVR   = egressGVR
-	IngressGVR  = ingressGVR
-)
-
-// OwnedByBoxe reports whether an object with these owner references is
-// controlled by a boxe Sandbox, which then speaks for it.
-func OwnedByBoxe(refs []metav1.OwnerReference) bool { return ownedByBoxe(refs) }
-
-// AnnotationCreator is the creator stamp a claim or boxe Sandbox carries.
-const AnnotationCreator = annotationCreator
-
-// Get summarises one boxe Sandbox, as boxectl sandbox get does: its status,
-// as boxe-controller reported it. Errors keep the API server's status.
-func (c *Clients) Get(ctx context.Context, ns, name string, now time.Time) (Summary, error) {
-	sb, err := c.getBoxe(ctx, ns, name)
-	if err != nil {
-		return Summary{}, &APIError{Err: err, Message: boxeErr(err, ns, name).Error()}
-	}
-	return SummaryOfSandbox(sb, now), nil
-}
-
-// DeleteSandbox deletes the boxe Sandbox of that name, as boxectl sandbox
-// delete does. It does not wait for it to be gone.
-func (c *Clients) DeleteSandbox(ctx context.Context, ns, name string) error {
-	return c.deleteSandbox(ctx, ns, name)
-}
 
 // deleteSandbox deletes a boxe Sandbox in the foreground: it is gone only
 // once the claim it owns is, so waiting for it waits for the claim, even
