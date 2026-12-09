@@ -74,12 +74,13 @@ func (id Identity) Validate() error {
 	if id.Version != Version {
 		return fmt.Errorf("sandbox identity: unknown version %d", id.Version)
 	}
-	for name, v := range map[string]string{
-		"namespace": id.Namespace, "sandboxName": id.SandboxName, "sandboxUID": id.SandboxUID, "podUID": id.PodUID,
-		"claimName": id.ClaimName, "claimUID": id.ClaimUID,
+	// In a fixed order, so the error names the same field every time.
+	for _, f := range []struct{ name, v string }{
+		{"namespace", id.Namespace}, {"sandboxName", id.SandboxName}, {"sandboxUID", id.SandboxUID},
+		{"podUID", id.PodUID}, {"claimName", id.ClaimName}, {"claimUID", id.ClaimUID},
 	} {
-		if v == "" {
-			return fmt.Errorf("sandbox identity: %s is empty", name)
+		if f.v == "" {
+			return fmt.Errorf("sandbox identity: %s is empty", f.name)
 		}
 	}
 	return nil
