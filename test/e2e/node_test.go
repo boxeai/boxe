@@ -1,6 +1,6 @@
 //go:build e2e
 
-// End-to-end: the confinement checks (hack/enforce-spike) against boxe-node on the kind
+// End-to-end: the confinement checks against boxe-node on the kind
 // cluster, from a Kata Guest and from containers nested in a Guest's dockerd,
 // plus the agent's own lifecycle (restart, deletion, recycled interface
 // names, warm pools, kube-proxy and kindnet restarts).
@@ -30,15 +30,15 @@ import (
 )
 
 const (
-	ctx      = "kind-boxe"
-	ns       = "boxe-e2e-node"
-	node     = "boxe-worker"
-	other    = "boxe-control-plane"
-	apiSvc   = "10.96.0.1"
-	dnsSvc   = "10.96.0.10"
-	agentDS  = "boxe-node"
-	agentNS  = "boxe-system"
-	spikeBin = "/usr/local/bin/boxe-e2e-spike"
+	ctx          = "kind-boxe"
+	ns           = "boxe-e2e-node"
+	node         = "boxe-worker"
+	other        = "boxe-control-plane"
+	apiSvc       = "10.96.0.1"
+	dnsSvc       = "10.96.0.10"
+	agentDS      = "boxe-node"
+	agentNS      = "boxe-system"
+	nodePlantBin = "/usr/local/bin/boxe-e2e-node-plant"
 )
 
 var root = func() string {
@@ -301,16 +301,16 @@ func TestNodeAgent(t *testing.T) {
 	// The Tunnel sends every connection to the test gateway.
 	tunGateway(t, e)
 
-	// The spike's dial client stands in for ingress delivery.
-	bin := filepath.Join(t.TempDir(), "spike")
-	build := exec.Command("go", "build", "-o", bin, "./hack/enforce-spike/spike")
+	// The dialmark helper stands in for ingress delivery.
+	bin := filepath.Join(t.TempDir(), "plant")
+	build := exec.Command("go", "build", "-o", bin, "./test/e2e/plant")
 	build.Dir = root
 	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("building the spike client: %v %s", err, out)
+		t.Fatalf("building the dialmark client: %v %s", err, out)
 	}
-	spike, _ := os.ReadFile(bin)
-	e.must(spike, "docker", "exec", "-i", node, "sh", "-c", "cat > "+spikeBin+" && chmod +x "+spikeBin)
+	plant, _ := os.ReadFile(bin)
+	e.must(plant, "docker", "exec", "-i", node, "sh", "-c", "cat > "+nodePlantBin+" && chmod +x "+nodePlantBin)
 
 	// Workloads.
 	_, _ = e.kubectl("delete", "ns", ns, "--wait=true", "--timeout=120s")
@@ -319,12 +319,12 @@ func TestNodeAgent(t *testing.T) {
 		t.Cleanup(func() {
 			_, _ = e.kubectl("delete", "ns", ns, "--wait=false")
 			_, _ = e.kubectl("-n", "kube-system", "delete", "pod", "boxe-e2e-exempt", "--wait=false")
-			_, _ = e.onNode(node, "rm -f "+spikeBin)
+			_, _ = e.onNode(node, "rm -f "+nodePlantBin)
 		})
 	}
 	td := filepath.Join(root, "test", "e2e", "testdata")
 	e.mustKubectl("-n", ns, "create", "configmap", "guest-test",
-		"--from-file="+filepath.Join(root, "hack", "enforce-spike", "guest_test.py"),
+		"--from-file="+filepath.Join(td, "guest_test.py"),
 		"--from-file="+filepath.Join(td, "no_egress.py"))
 	e.mustKubectl("apply", "-f", filepath.Join(td, "others.yaml"))
 	e.mustKubectl(append(asBoxeController, "apply", "-f", filepath.Join(td, "sandboxes.yaml"))...)
@@ -397,8 +397,8 @@ func TestNodeAgent(t *testing.T) {
 		if out, err := e.onNode(node, "curl -sS -m 3 http://"+target); err == nil {
 			t.Errorf("same node, unmarked, reached the Sandbox: %s", out)
 		}
-		out, err := e.onNode(node, spikeBin+" dial -mark 0xb0e "+target)
-		if err != nil || !strings.Contains(out, "dial ok") {
+		out, err := e.onNode(node, nodePlantBin+" dialmark "+target+" 0")
+		if err != nil || !strings.Contains(out, "connected") {
 			t.Errorf("same node with the ingress-delivery mark: %v %s", err, out)
 		}
 		after := e.counters()

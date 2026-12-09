@@ -21,7 +21,7 @@ import (
 
 // Gateway destination ports with a special behaviour. Any other port gets a
 // 200, the line "SPIKE origdst=<authority>" (what
-// hack/enforce-spike/guest_test.py expects), and the stream ends when the
+// test/e2e/testdata/guest_test.py expects), and the stream ends when the
 // Guest's side does.
 const (
 	// PortEcho: 200, then every byte received is sent back; the stream ends

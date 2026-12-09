@@ -1,9 +1,9 @@
-"""Enforcement spike: run inside a Sandbox (Kata Guest). Every outbound attempt must end
-at the node's spike listener (TCP; in the e2e suite, boxe-node's Tunnel carrying
-it to the test egress gateway, which answers the same line after checking the
-Sandbox Certificate), be answered by the node's relay (DNS:
-REFUSED from the spike listener, NXDOMAIN from boxe-node's DNS relay for a
-Sandbox no Egress Policy selects), or vanish (everything else). Prints one line per probe: PASS/FAIL and what happened.
+"""e2e confinement probes: run inside a Sandbox (Kata Guest). Every outbound
+attempt must end at boxe-node's Tunnel carrying it to the test egress gateway
+(which answers "SPIKE origdst=<host>:<port>" after checking the Sandbox
+Certificate), be answered by boxe-node's DNS relay (NXDOMAIN for a Sandbox no
+EgressPolicy selects), or vanish (everything else). Prints one line per probe:
+PASS/FAIL and what happened.
 
 Usage: python3 guest_test.py NODE_IP API_SERVICE_IP OTHER_POD_IP DNS_SERVICE_IP
 """
@@ -43,7 +43,7 @@ def dns_udp_probe(name, server, qname):
     try:
         s.sendto(dns_query(qname), (server, 53))
         r, _ = s.recvfrom(512)
-        report(relay_answer(r), name, f"rcode={r[3] & 0x0f} (5=REFUSED from spike relay, 3=NXDOMAIN from boxe-node's relay)")
+        report(relay_answer(r), name, f"rcode={r[3] & 0x0f} (3=NXDOMAIN, 5=REFUSED)")
     except Exception as e:
         report(False, name, f"{e}")
 

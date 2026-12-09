@@ -6,7 +6,7 @@
 // against the Sandbox identity trust bundle, and logs every CONNECT it
 // receives as one JSON line ("msg":"connect"). It answers each accepted
 // CONNECT with "SPIKE origdst=<authority>" (what
-// hack/enforce-spike/guest_test.py expects), or per the special ports of
+// test/e2e/testdata/guest_test.py expects), or per the special ports of
 // tunneltest (echo, half-close, reset, 403, 503, silence).
 //
 // Test only: it dials nothing, so a Guest reaches no real destination

@@ -1,9 +1,0 @@
-# Idle check: a second Sandbox of the smoke class (hack/smoke/egress.yaml),
-# with Python, used by hack/smoke/idle.sh to hold an inspected tunnel idle.
-apiVersion: boxe.boxeai.github.io/v1alpha1
-kind: Sandbox
-metadata: {name: idle, namespace: boxe-smoke}
-spec:
-  className: smoke
-  image: python:3.13-alpine
-  command: [sleep, infinity]

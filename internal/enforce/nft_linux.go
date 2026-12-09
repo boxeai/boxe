@@ -17,7 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Chain names, as in hack/enforce-spike/ruleset.nft.
+// Chain names in table inet boxe.
 const (
 	chainIngress  = "ingress_from_pods"
 	chainPod      = "pod_interface"
