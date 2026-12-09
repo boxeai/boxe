@@ -7,13 +7,20 @@
 #    boxe-mitm.pem every 10 s and installs it again when it changed, so a
 #    process started after an interception CA rotation trusts the new root.
 #    The source is the read-only projected volume, as at start.
-# 2. Starts dockerd with /var/lib/docker on an ext4 image loop-mounted from
+# 2. Keeps a copy of the trust files that every user can read in
+#    /run/boxe/trust, for nested containers (boxe-runc binds it): the kubelet
+#    makes the projected files 0600, owned by root, whenever every container
+#    of the pod runs as one UID, as main does at levels Root and Privileged,
+#    so a nested container running as another user could not read them. The
+#    same loop copies a changed file again within 10 s, by rename, so a
+#    reader sees one whole version.
+# 3. Starts dockerd with /var/lib/docker on an ext4 image loop-mounted from
 #    the docker-store volume, because overlayfs cannot sit on virtio-fs.
 #    BOXE_DOCKER=off skips it.
 #
 # Run as a user other than root (a SandboxClass at level NonRoot runs UID
-# 1000), it skips both: the system store, mkfs, mount and dockerd need
-# root. The trust variables (SSL_CERT_FILE and the rest, set by the pod)
+# 1000), it skips all three: the system store, mkfs, mount and dockerd need
+# root, and without dockerd there are no nested containers to copy for. The trust variables (SSL_CERT_FILE and the rest, set by the pod)
 # still point every tool at the joined bundle.
 set -eu
 TRUST_DIR=/etc/boxe/trust
@@ -28,6 +35,20 @@ fi
 
 MITM=$TRUST_DIR/boxe-mitm.pem
 LOCAL=/usr/local/share/ca-certificates
+NESTED=/run/boxe/trust
+
+# mirror_trust copies each trust file that differs from its copy in $NESTED
+# there, mode 0644. They hold public certificates only. A missing or empty
+# file leaves its copy as it is.
+mirror_trust() {
+	mkdir -p "$NESTED" && chmod 0755 /run/boxe "$NESTED" || return 1
+	for f in ca-bundle.pem boxe-mitm.pem; do
+		[ -s "$TRUST_DIR/$f" ] || continue
+		cmp -s "$TRUST_DIR/$f" "$NESTED/$f" && continue
+		cp "$TRUST_DIR/$f" "$NESTED/.$f.new" && chmod 0644 "$NESTED/.$f.new" &&
+			mv -f "$NESTED/.$f.new" "$NESTED/$f" || return 1
+	done
+}
 
 # install_mitm puts the roots in $MITM into the system store, replacing those
 # it installed before. The MITM bundle can hold more than one root
@@ -45,13 +66,15 @@ install_mitm() {
 	log "installed $(ls "$LOCAL"/boxe-egress-mitm-*.crt | wc -l) boxe MITM root(s) into the system store"
 }
 
-# refresh_mitm installs the bundle again whenever it changes. The kubelet
+# refresh_mitm installs the bundle again whenever it changes, and keeps the
+# nested containers' copy in step. The kubelet
 # replaces the projected file atomically, so each read is one whole version;
 # the checksum is taken before the install, so a change during an install
 # is installed again on the next pass.
 refresh_mitm() {
 	last=$1
 	while sleep 10; do
+		mirror_trust || log "could not copy the trust files to $NESTED"
 		sum=$(cksum <"$MITM" 2>/dev/null) || continue
 		[ "$sum" != "$last" ] || continue
 		if install_mitm; then
@@ -65,6 +88,7 @@ if ! install_mitm; then
 	log "no usable $MITM: system trust store unchanged"
 	sum=
 fi
+mirror_trust || log "could not copy the trust files to $NESTED: nested containers get $TRUST_DIR"
 refresh_mitm "$sum" &
 
 if [ "${BOXE_DOCKER:-on}" != off ]; then

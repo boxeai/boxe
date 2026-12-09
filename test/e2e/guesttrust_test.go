@@ -18,12 +18,14 @@
 // it complete inspected TLS. In a base-image Sandbox started before the
 // rotation, the system store follows the bundle (a new process that reads
 // only the system store trusts the new root, and the retired root leaves
-// the store), and so does a nested container already running: a new
-// process in it trusts the new root through the trust variables (a nested
-// container with its own mount under /dev/boxe gets neither the bundle nor
-// the variables). The
-// negative case: the roots each had loaded before the rotation, kept as a
-// copy, fail the new root's leaf. Sandboxes elsewhere on the cluster whose
+// the store), and so does a nested container already running as a user
+// other than root (the projected files are root's only; it reads
+// boxe-guest-init's copy): a new process in it trusts the new root through
+// the trust variables (a nested container with its own mount under
+// /dev/boxe gets neither the bundle nor the variables). The negative cases:
+// the roots each had loaded before the rotation, kept as a copy, fail the
+// new root's leaf, and a nested container with BOXE_NESTED_TRUST=off, whose
+// only roots are its image's, fails inspected TLS. Sandboxes elsewhere on the cluster whose
 // processes loaded the old root lose inspected TLS after the short age-out.
 //
 // It suspends the CronJob boxe-ca-rotate and runs the job itself, so it
@@ -326,8 +328,9 @@ spec:
 		// nested container "long", started now: its loop runs curl every
 		// 3 s with the variables the runc shim gave it, each a new process
 		// (the image sets its own CURL_CA_BUNDLE, which the shim leaves, so
-		// the loop drops it and curl reads SSL_CERT_FILE). It runs as root:
-		// in a root-level Guest the bundle files are readable by root only.
+		// the loop drops it and curl reads SSL_CERT_FILE). It runs as the
+		// image's user, UID 100: in a root-level Guest the projected files
+		// are readable by root only, so it reads boxe-guest-init's copy.
 		storeCurl := "env -i PATH=/usr/bin:/bin curl -sS -m 15 -o /dev/null -w '%{http_code}' https://example.com/"
 		frozenCurl := func(file string) string {
 			return "mkdir -p /tmp/no-capath && curl -sS -m 15 --cacert " + file + " --capath /tmp/no-capath -o /dev/null https://example.com/ 2>&1; echo rc=$?"
@@ -344,15 +347,23 @@ spec:
 			out, err := carKubectlTry("", "-n", gtNS, "exec", "gt-d", "-c", "main", "--", "sh", "-c", "docker info >/dev/null 2>&1 && echo up || { ps; tail -20 /var/log/dockerd.log; }")
 			return err == nil && strings.TrimSpace(out) == "up", out
 		})
-		gtExec(t, "gt-d", `docker pull -q curlimages/curl:8.17.0 >/dev/null && docker run -d --name long -u 0 --entrypoint sh curlimages/curl:8.17.0 -c 'while :; do env -u CURL_CA_BUNDLE curl -sS -m 10 -o /dev/null -w "%{http_code}" https://example.com/ >/tmp/status.new 2>&1; mv /tmp/status.new /tmp/status; sleep 3; done'`)
-		carEventually(t, time.Minute, "a nested container reaches example.com before the rotation", func() (bool, string) {
+		gtExec(t, "gt-d", `docker pull -q curlimages/curl:8.17.0 >/dev/null && docker run -d --name long --entrypoint sh curlimages/curl:8.17.0 -c 'while :; do env -u CURL_CA_BUNDLE curl -sS -m 10 -o /dev/null -w "%{http_code}" https://example.com/ >/tmp/status.new 2>&1; mv /tmp/status.new /tmp/status; sleep 3; done'`)
+		if uid := strings.TrimSpace(gtExec(t, "gt-d", "docker exec long id -u")); uid == "0" || uid == "" {
+			t.Fatalf("the nested container runs as UID %q, want the image's non-root user", uid)
+		}
+		carEventually(t, time.Minute, "a non-root nested container reaches example.com before the rotation", func() (bool, string) {
 			s := nestedStatus()
 			return s == "200", s
 		})
+		// The negative case: without the shim's bundle a nested container
+		// has only its image's roots, which do not verify the gateway.
+		if out := gtExec(t, "gt-d", `docker run --rm -e BOXE_NESTED_TRUST=off --entrypoint sh curlimages/curl:8.17.0 -c 'curl -sS -m 15 -o /dev/null https://example.com/ 2>&1; echo rc=$?'`); !strings.Contains(out, "rc=60") {
+			t.Fatalf("a nested container without the bundle (BOXE_NESTED_TRUST=off) still verifies the gateway:\n%s", out)
+		}
 		// A nested container that mounts something under /dev/boxe itself
 		// gets neither the bundle nor variables naming it: no variable may
 		// name a file that is not there.
-		if out := gtExec(t, "gt-d", `echo x >/tmp/other.pem && docker run --rm -u 0 -v /tmp/other.pem:/dev/boxe/other.pem --entrypoint sh curlimages/curl:8.17.0 -c 'test -e /dev/boxe/ca-bundle.pem && echo bundle; echo vars=$(env | grep -c =/dev/boxe/ca-bundle.pem)'`); strings.Contains(out, "bundle\n") || !strings.Contains(out, "vars=0") {
+		if out := gtExec(t, "gt-d", `echo x >/tmp/other.pem && docker run --rm -v /tmp/other.pem:/dev/boxe/other.pem --entrypoint sh curlimages/curl:8.17.0 -c 'test -e /dev/boxe/ca-bundle.pem && echo bundle; echo vars=$(env | grep -c =/dev/boxe/ca-bundle.pem)'`); strings.Contains(out, "bundle\n") || !strings.Contains(out, "vars=0") {
 			t.Fatalf("a nested container with its own mount under /dev/boxe got the bundle or variables naming it:\n%s", out)
 		}
 		gtExec(t, "gt-d", "cp /etc/ssl/certs/ca-certificates.crt /tmp/store-before.pem && docker exec long cp /dev/boxe/ca-bundle.pem /tmp/bundle-before.pem")

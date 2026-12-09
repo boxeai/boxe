@@ -13,7 +13,6 @@ Everything on this page is open; nothing here is built. When you finish an item,
 ### Rotation and operations
 
 - **Processes that outlive an interception root.** A Guest's bundle file, the base image's system store and nested containers follow the Guest bundle, but a process keeps the roots it loaded, so one older than the interception CA's 7-day age-in (`dockerd` among them, for pulls through inspected registries) fails inspected TLS once a new root signs; it is only warned (`TrustBundleStale`), per pod rather than per process.
-- **Nested containers as a non-root user.** In a Guest at level `Root` or `Privileged` the projected trust files are mode `0600`, owned by root, so a nested container that runs as another user (as `curlimages/curl` does) cannot read `/dev/boxe/ca-bundle.pem` and its inspected TLS fails; it must run as root or be given the bundle by hand. A mode the volume sets, or a readable copy the base image keeps in step, would fix it; which one holds under Kata's volume sharing is not known.
 - **The console's IngressPolicy checks match `boxectl`.** The console's IngressPolicy editor reports the engine's validation and undeclared ports; the `boxectl lint` IngressPolicy checks (selectors that match nothing, explicit nulls, entries that add nothing, email case) and `boxectl explain` for a call to a Sandbox are not in it.
 
 ### Hardening
