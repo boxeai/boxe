@@ -129,7 +129,7 @@ helm -n boxe-system upgrade boxe deploy/charts/boxe -f my-values.yaml
   kubectl -n boxe-system delete configmap boxe-install && \
     helm -n boxe-system upgrade boxe deploy/charts/boxe -f my-values.yaml
   ```
-- **Restarts & agent-sandbox:** Restart deployments whose config/images changed (tunnels do not survive a `boxe-egress` restart). After upgrading `agent-sandbox`, verify `TestGatePhase4`.
+- **Restarts & agent-sandbox:** Restart deployments whose config/images changed (tunnels do not survive a `boxe-egress` restart). After upgrading `agent-sandbox`, verify `TestSandboxIsolation`.
 
 ## Known limitations
 

@@ -1,8 +1,8 @@
 //go:build e2e
 
 // End-to-end: decision events and metrics on the real path. A Kata
-// Sandbox (testdata/decision.yaml) goes through boxe-node's Tunnel and DNS
-// relay and the real boxe-egress to internet hosts. The test drives a known
+// Sandbox (testdata/decision.yaml) goes through boxe-forwarder and the real
+// boxe-egress (including its DNS relay) to internet hosts. The test drives a known
 // set of decisions from inside the Guest (testdata/decision_probe.py) and
 // asserts:
 //
@@ -11,7 +11,7 @@
 //     tunnel, a connection event per TLS connection (inspected, passthrough,
 //     closed at chain selection), a request event per request (two on one
 //     keep-alive connection), a dns event per query;
-//   - the deltas of boxe_decisions_total on boxe-extproc and boxe-node;
+//   - the deltas of boxe_decisions_total on boxe-extproc;
 //   - a DNS flood: every query is either written or counted in a
 //     boxe.decision.suppressed summary, and the suppressed metric matches;
 //   - a connection that ends while boxe-extproc is down still gets its one
@@ -49,7 +49,7 @@ const (
 	dlPod       = "dl-guest"
 	dlEnvoy     = "envoyproxy/envoy:v1.39.5@sha256:8fc594a5d85eb76dca24155cfb9208882406873932b20cf33649a0a611194c43"
 	dlFlood     = 2500
-	// The defaults of -event-burst in boxe-node.
+	// The default of -event-burst in boxe-extproc.
 	dlBurst = 1000
 )
 
@@ -241,7 +241,7 @@ func dlSeries(ev map[string]any) string {
 		dlStr(ev, "component"), dlStr(ev, "decision"), dlStr(ev, "mode"), dlStr(ev, "reason"), dlStr(ev, "stage"), dlStr(ev, "verdict"))
 }
 
-// dlMetrics sums the boxe_ counters of every boxe-extproc and boxe-node,
+// dlMetrics sums the boxe_ counters of every boxe-extproc pod,
 // read through the API server's pod proxy.
 func dlMetrics(t *testing.T) map[string]float64 {
 	t.Helper()

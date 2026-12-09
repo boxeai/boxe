@@ -14,14 +14,13 @@
 //   - a Sandbox's pod declares the Sandbox's own ports and no others
 //     (sc-nr asks for 8080, sc-r for none);
 //   - a Privileged class runs Docker in the Guest: dockerd answers and a
-//     nested container runs (boxe-node registered the privileged pod, as
-//     kind's Kata handler sets privileged_without_host_devices);
+//     nested container runs (kind's Kata handler sets
+//     privileged_without_host_devices);
 //   - the class labels select policies: an EgressPolicy selecting
 //     boxe.dev/class: sc-nonroot lets that Sandbox reach the origin, and a
 //     Sandbox of sc-root, with the same profile label, is denied;
 //   - identity is unchanged: the SPIFFE ID is
-//     spiffe://<td>/ns/<ns>/sandbox/<name>, boxe-node records its
-//     certificate, and the pod carries the claim's creator stamp;
+//     spiffe://<td>/ns/<ns>/sandbox/<name>;
 //   - an image outside the class's allowed list, and resources above its
 //     max, are refused with condition Claimed False ImageNotAllowed or
 //     ResourcesNotAllowed and no backend object or claim;

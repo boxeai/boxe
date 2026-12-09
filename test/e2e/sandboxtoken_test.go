@@ -15,8 +15,7 @@
 //     claim at all, for a stale UID after the Sandbox is deleted and
 //     re-created, for a Sandbox that does not exist, and for lifetimes
 //     outside 5 to 60 minutes;
-//   - as boxe-node and as an unrelated service account, both refused as not
-//     a token minter.
+//   - as an unrelated service account, refused as not a token minter.
 //
 // Sandboxes live in namespace boxe-e2e-token, deleted afterwards
 // (BOXE_E2E_KEEP=1 keeps it).

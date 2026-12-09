@@ -1,4 +1,4 @@
-# e2e: the base-image Sandbox template the gate (test/e2e/gate_test.go)
+# e2e: the base-image Sandbox template the confinement suite (test/e2e/confinement_test.go)
 # and trust-bundle (test/e2e/trust_test.go) suites claim from, applied into
 # their namespaces as boxe-controller (test/e2e/backend_test.go): a pod no
 # SandboxClass describes (privileged for dockerd, the AWS Placeholder keys,

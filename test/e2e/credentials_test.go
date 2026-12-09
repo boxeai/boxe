@@ -1,7 +1,7 @@
 //go:build e2e
 
 // End-to-end: header replacement, from inside a Kata Guest through
-// boxe-node's Tunnel and boxe-egress, with secrets served by
+// boxe-forwarder and boxe-egress, with secrets served by
 // boxe-credprovider-k8s from Secrets in a namespace its namespace policy
 // grants (the test grants boxe-e2e-creds itself) (testdata/creds.yaml,
 // testdata/creds_probe.py). The origin logs the credential headers it
@@ -30,7 +30,7 @@
 //   - the API server refuses a credential on an http rule without
 //     allowCleartextCredential, a prefix with CR or LF, and the Host header;
 //   - no secret value appears in any response the Guest got, in the logs
-//     of boxe-egress (every container), boxe-credprovider-k8s or boxe-node,
+//     of boxe-egress (every container) or boxe-credprovider-k8s,
 //     in their metrics, or in the namespace's events.
 //
 // The origin's certificate is from the e2e upstream CA and the namespace's

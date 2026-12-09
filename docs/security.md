@@ -32,15 +32,15 @@ Every row is proven from inside a Kata Guest on kind in [`test/e2e/`](../test/e2
 | Threat | Mitigation | End-to-end test |
 |---|---|---|
 | Escape the sandbox | Kata VM boundary verified at admission, `boxe-egress`, and `boxe-identity`; dedicated nodes | `TestThreatMatrix/escape-the-sandbox`, `TestSandboxPodAdmission/refused-runc` |
-| Bypass gateway egress | Admission-guarded Cilium `boxe-fence` (TCP `:8443` to `boxe-egress` only) | `TestThreatMatrix/reach-the-network-without-the-gateway`, `TestFenceThreatMatrix`, `TestGate/4-p0.4-confinement-with-the-real-gateway` |
+| Bypass gateway egress | Admission-guarded Cilium `boxe-fence` (TCP `:8443` to `boxe-egress` only) | `TestThreatMatrix/reach-the-network-without-the-gateway`, `TestFenceThreatMatrix`, `TestEgressConfinement/4-confinement-with-the-real-gateway` |
 | Reach IMDS, kubelet, API, other pods | `boxe-fence` denies all other egress; no Kubernetes-API-valid token (`audience: boxe-egress` only) | `TestThreatMatrix/reach-metadata-kubelet-kubernetes-api-other-pods`, `TestSandboxPodAdmission/refused-token` |
-| Impersonate another Sandbox | `TokenReview` + `sourceIP == pod.Status.PodIP` + live Pod/Sandbox UID checks + `boxe-sandbox-owner` | `TestEgressGateway`, `TestSandboxPodAdmission/refused-pod-owned-by-a-podless-sandbox`, `TestGate/5-no-certificate-key-or-token-in-the-guest` |
-| Steal a credential | External storage/injection, default-deny grants, allowed routes only | `TestGatePhase2/3-the-real-secret-cannot-be-obtained` (scans Guest FS, env, RAM, logs, metrics), `TestCredentialURIs` |
-| Redirect credential to wrong host/provider | Gateway dials policed host; `Host == SNI`; SPIFFE-pinned providers | `TestEgressGateway/upstream dialled by hostname`, `TestGatePhase2/3-the-real-secret-cannot-be-obtained`, `TestCredentialURIs`, `TestProviderPinning` |
-| Abuse allowed credential | Method/path routes, strict path canonicality, IAM role `sub` scoping | `TestRoutes`, `TestGatePhase2/2-read-only-git-host`, `TestSigV4` |
+| Impersonate another Sandbox | `TokenReview` + `sourceIP == pod.Status.PodIP` + live Pod/Sandbox UID checks + `boxe-sandbox-owner` | `TestEgressGateway`, `TestSandboxPodAdmission/refused-pod-owned-by-a-podless-sandbox`, `TestEgressConfinement/5-no-certificate-key-or-token-in-the-guest` |
+| Steal a credential | External storage/injection, default-deny grants, allowed routes only | `TestCredentialExfiltration/3-the-real-secret-cannot-be-obtained` (scans Guest FS, env, RAM, logs, metrics), `TestCredentialURIs` |
+| Redirect credential to wrong host/provider | Gateway dials policed host; `Host == SNI`; SPIFFE-pinned providers | `TestEgressGateway/upstream dialled by hostname`, `TestCredentialExfiltration/3-the-real-secret-cannot-be-obtained`, `TestCredentialURIs`, `TestProviderPinning` |
+| Abuse allowed credential | Method/path routes, strict path canonicality, IAM role `sub` scoping | `TestRoutes`, `TestCredentialExfiltration/2-read-only-git-host`, `TestSigV4` |
 | Exfiltrate over DNS | `boxe-egress` `/dns-query` answers only policy-covered names; `boxe-fence` drops direct UDP/TCP `:53` | `TestDNSRelay/guest`, `TestDNSRelay/nested-docker` |
-| Direct pod-to-pod / Sandbox-to-Sandbox | `boxe-fence` denies all pod-to-pod egress and all ingress | `TestGatePhase4/no-direct-path-between-sandboxes-or-to-nodes`, `TestFenceThreatMatrix/inbound-confinement` |
-| Cross-Team secrets or IAM roles | `k8s` namespace policy checked pre-read; AWS `sub` trust policy | `TestCredentialProvider`, `TestCredentialURIs`, `TestGatePhase3/negative-trust-policy-refuses-a-sandbox-it-does-not-name` |
+| Direct pod-to-pod / Sandbox-to-Sandbox | `boxe-fence` denies all pod-to-pod egress and all ingress | `TestSandboxIsolation/no-direct-path-between-sandboxes-or-to-nodes`, `TestFenceThreatMatrix/inbound-confinement` |
+| Cross-Team secrets or IAM roles | `k8s` namespace policy checked pre-read; AWS `sub` trust policy | `TestCredentialProvider`, `TestCredentialURIs`, `TestAWSOIDC/negative-trust-policy-refuses-a-sandbox-it-does-not-name` |
 | Tamper with policy | Token audience is `boxe-egress` only; API unreachable | `TestThreatMatrix/tamper-with-policy` |
 | Exceed `SandboxClass` bounds or skip `use` | Controller validation + `boxe-sandbox-class-use`, `boxe-backend-writer` | `TestSandboxClass/out-of-bounds`, `TestSandboxClass/use-grant`, `TestBoxeSandbox` |
 | Act from unclaimed warm VM | Unclaimed VMs fail `boxe-egress` and `boxe-identity` binding checks | `TestEgressGateway`, `TestSandboxToken/unclaimed warm-pool Sandbox` |

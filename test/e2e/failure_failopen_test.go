@@ -1,26 +1,18 @@
 //go:build e2e
 
-// The fail-open fixes (docs/dev/design-decisions.md,
-// "Narrowing a policy resets the Sandbox's tunnels; stale nodes fail closed"),
+// The fail-closed narrowing and staleness cases (docs/dev/design-decisions.md,
+// "Immediate narrowing cancellation; positive API freshness fails closed"),
 // as cases of TestFailureModes:
 //
 //   - policy-deleted-with-open-connections: held inspected, passthrough
-//     and WebSocket streams are reset within 5 s of their policy's deletion.
+//     and WebSocket streams are reset immediately on their policy's deletion.
 //   - policy-host-added-keeps-held-streams: an additive change resets
 //     nothing.
-//   - policy-narrowed-window-through-a-stale-gateway: a tunnel opened
-//     inside the narrowing window (90 s; on the test install's short
-//     timings 60 s), admitted by gateways whose API access is dropped, is
-//     reset at the window's end.
 //   - policy-selector-misspelled-with-open-connections: a policy
-//     re-applied with matchLabels misspelled is Invalid at boxe-node as at
-//     the gateway: the held passthrough stream it allowed is reset, and its
-//     host does not resolve, for the Sandbox it named or any other.
-//   - api-unreachable/boxe-node: boxe-node's API partitioned; DNS
-//     answers SERVFAIL and delivery is refused within its stale-after
-//     deadline plus 15 s (45 s on production timings), held and new tunnels
-//     keep working, boxe_node_api_stale is 1, and both recover within 15 s of
-//     the lift.
+//     re-applied with matchLabels misspelled is Invalid at boxe-egress
+//     (including its DNS relay): the held passthrough stream it allowed is
+//     reset, and its host does not resolve, for the Sandbox it named or any
+//     other.
 //
 // The windows are the installed ones (liveTiming), so the cases pass on the
 // test install's short timings and on production's.
@@ -232,10 +224,9 @@ const (
 
 // policyMisspelled: EgressPolicy fm-typo, holding the only rule for
 // www.example.net, re-applied with its sandboxSelector's matchLabels
-// misspelled matchLabel. The API server keeps the unknown field; the
-// gateway rejects the policy as Invalid, and so must boxe-node, which read
-// it before through a typed client as an empty selector, selecting every
-// Sandbox. A held passthrough stream it allowed is reset within
+// misspelled matchLabel. The API server keeps the unknown field; boxe-egress
+// (including its DNS relay) rejects the policy as Invalid rather than reading
+// it as an empty selector. A held passthrough stream it allowed is reset within
 // fmNarrowWithin (valid to Invalid narrows), and www.example.net does
 // not resolve for fm-a, neither while the misspelled selector names fm-a's
 // profile nor while it names another (fm-a outside the intended selection);

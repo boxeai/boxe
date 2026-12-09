@@ -1,7 +1,7 @@
 //go:build e2e
 
 // End-to-end: routes in the Egress Policy, decided by boxe-egress for
-// requests sent from inside a Kata Guest through boxe-node's Tunnel
+// requests sent from inside a Kata Guest through boxe-forwarder
 // (testdata/routes.yaml, testdata/routes_probe.py). Two policies select the
 // Sandbox; an origin on the control plane answers and logs every request
 // that reaches it. The test shows, from the Guest:

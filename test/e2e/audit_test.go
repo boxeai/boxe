@@ -1,7 +1,7 @@
 //go:build e2e
 
 // End-to-end: Audit mode and rejected-policy status, from inside a Kata
-// Guest through boxe-node's Tunnel and boxe-egress (testdata/audit.yaml,
+// Guest through boxe-forwarder and boxe-egress (testdata/audit.yaml,
 // with the probe testdata/routes_probe.py). The test shows:
 //
 //   - an Audit policy allows what its routes allow, and also what they do

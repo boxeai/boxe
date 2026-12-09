@@ -6,18 +6,15 @@
 // approves. Objects in test/e2e/sbcli/objects.yaml; namespace boxe-e2e-sbcli,
 // deleted afterwards (BOXE_E2E_KEEP=1 keeps it).
 //
-// It needs the full stack deployed with this build's boxe-node,
-// boxe-controller and the boxe chart (the certificate record and its
-// admission policy, the boxe Sandbox reconciler and the creator-stamp
-// policies), and the API server's audit log (hack/audit-up.sh). It shows
+// It needs the full stack deployed with this build's boxe-controller and the
+// boxe chart, and the API server's audit log (hack/audit-up.sh). It shows
 // what needs a cluster, and what the front door does:
 //
 //   - boxectl sandbox create writes a boxe Sandbox (never a claim) of a
 //     SandboxClass, as sbc-alice, who has rights on boxe Sandboxes and none on
 //     SandboxClaims or agent-sandbox Sandboxes; boxe-controller makes the
 //     claim; create waits until the Sandbox's status says it is bound and
-//     boxe-node has recorded its certificate, then prints its SPIFFE ID, its
-//     Accepted EgressPolicy, with
+//     ready, then prints its SPIFFE ID and its Accepted EgressPolicy, with
 //     no warnings; the SPIFFE ID and the policies are in the boxe Sandbox's
 //     own status;
 //
@@ -38,10 +35,7 @@
 //     not relied on;
 //
 //   - create exits non-zero with the reason for a missing class and for a
-//     wait that times out;
-//
-//   - nobody but boxe-node can write a certificate record, cluster-admin
-//     included, through either Events API.
+//     wait that times out.
 //
 //     go test -tags e2e ./test/e2e/ -run SandboxCLI -count=1 -v
 package e2e

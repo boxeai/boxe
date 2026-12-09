@@ -1,7 +1,7 @@
 //go:build e2e
 
 // End-to-end: the awsSigV4 effect, from inside Kata Guests through
-// boxe-node's Tunnel and boxe-egress, against Floci (the phase 3 simulator,
+// boxe-forwarder and boxe-egress, against Floci (the AWS simulator,
 // test/e2e/awsprovider/sim.yaml) serving the real AWS hostnames, which the
 // test points cluster DNS at. The Guests run the unmodified AWS CLI v2 and
 // boto3 (test/e2e/sigv4/guest) with Placeholder keys (AKIABOXEPLACEHOLDER;

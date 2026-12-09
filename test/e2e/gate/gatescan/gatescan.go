@@ -1,5 +1,5 @@
-// Package gatescan is the secret scanner of the phase 1 gate suite
-// (test/e2e/gate_test.go): it searches bytes (files, process environments and
+// Package gatescan is the secret scanner for the confinement and credential
+// exfiltration e2e suites (test/e2e/confinement_test.go): it searches bytes (files, process environments and
 // command lines, process memory, a VM's RAM through its QEMU process) for
 // known secrets and for anything shaped like a certificate, a private key or
 // a JSON Web Token.

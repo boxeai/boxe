@@ -1,6 +1,7 @@
 //go:build e2e
 
-// The phase 4 gate: on kind, from Kata Guests, in namespace boxe-e2e-gate4
+// End-to-end Sandbox lifecycle, Sandbox-to-Sandbox/node isolation, and
+// RBAC-only shell access on kind, from Kata Guests, in namespace boxe-e2e-gate4
 // (testdata in test/e2e/gate4):
 //
 //  1. On the pinned agent-sandbox version: the controller runs the
@@ -19,11 +20,11 @@
 //     removing the binding refuses the first user and restoring it lets
 //     them in again; no decision event concerns the Guest meanwhile.
 //
-// TestGatePhase4 is isolated; TestGatePhase4Shell, the shell check, scales
-// boxe-egress to zero for a while, so it runs alone and is restored at the
-// end, even on failure. BOXE_E2E_KEEP=1 keeps the namespace.
+// TestSandboxIsolation is isolated; TestSandboxShellRBAC, the shell check,
+// scales boxe-egress to zero for a while, so it runs alone and is restored at
+// the end, even on failure. BOXE_E2E_KEEP=1 keeps the namespace.
 //
-//	go test -tags e2e ./test/e2e/ -run 'TestGatePhase4$' -count=1 -v -timeout 40m
+//	go test -tags e2e ./test/e2e/ -run 'TestSandboxIsolation$' -count=1 -v -timeout 40m
 package e2e
 
 import (
@@ -207,13 +208,13 @@ func g4Start(t *testing.T, r *g4Setup) {
 }
 
 // Isolated: its own namespace. The part that scales the gateway down is
-// TestGatePhase4Shell.
-func TestGatePhase4(t *testing.T) {
+// TestSandboxShellRBAC.
+func TestSandboxIsolation(t *testing.T) {
 	parallelSuite(t, guestMiB(3, 256), g4NS)
 	r := g4Begin(t)
 	e, run := r.e, r.run
 
-	t.Run("D3-claim-deletion-on-the-pinned-agent-sandbox", func(t *testing.T) {
+	t.Run("claim-deletion-on-the-pinned-agent-sandbox", func(t *testing.T) {
 		g4D3(t)
 	})
 
@@ -225,7 +226,7 @@ func TestGatePhase4(t *testing.T) {
 }
 
 // Disruptive, runs alone: scales boxe-egress to zero.
-func TestGatePhase4Shell(t *testing.T) {
+func TestSandboxShellRBAC(t *testing.T) {
 	r := g4Begin(t)
 	g4Start(t, r)
 	t.Run("shell-access-through-the-kubernetes-api-is-rbac-alone", func(t *testing.T) {
@@ -491,8 +492,8 @@ func g4Shell(t *testing.T, run string, b g4Guest, bNodeIP string, scaled map[str
 	})
 	works("after the binding is restored")
 
-	// Only boxe-node is left to write decision events: none concerns B, save
-	// the Guest OS's own NTP lookups (g4GuestNTPLookups).
+	// With boxe-egress scaled to zero, no decision event concerns B, save
+	// any Guest OS NTP lookups (g4GuestNTPLookups).
 	ntp := 0
 	for _, ev := range dlLines(t, "boxe.decision", since) {
 		raw, _ := json.Marshal(ev)
