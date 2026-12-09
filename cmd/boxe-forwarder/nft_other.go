@@ -7,8 +7,8 @@ import (
 	"syscall"
 )
 
-func dialControl(_, _ string, _ syscall.RawConn) error { return nil }
+func dialControl(_ uint32, _ syscall.RawConn) error { return nil }
 
-func installNFT(_, _ uint16) error {
+func installNFT(_, _ uint16, _ uint32) error {
 	return errors.New("nftables is Linux only")
 }

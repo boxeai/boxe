@@ -225,6 +225,7 @@ func TestForwarderMultiplexesTCPAndDNS(t *testing.T) {
 		DNSListen:    dnsAddr,
 		HealthListen: healthAddr,
 		NoNFT:        true,
+		Mark:         0,
 		Now:          func() time.Time { return now },
 		OriginalDst: func(*net.TCPConn) (netip.AddrPort, error) {
 			return netip.MustParseAddrPort("198.51.100.10:443"), nil
@@ -237,7 +238,7 @@ func TestForwarderMultiplexesTCPAndDNS(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- f.Run(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() { cancel(); _ = <-done })
 
 	// Wait for /readyz via probeReady.
 	deadline := time.Now().Add(5 * time.Second)
@@ -352,6 +353,7 @@ func TestForwarderRejectsWrongGatewaySPIFFEID(t *testing.T) {
 		TokenFile:   tokFile,
 		CAFile:      caFile,
 		NoNFT:       true,
+		Mark:        0,
 	})
 	if err != nil {
 		t.Fatal(err)

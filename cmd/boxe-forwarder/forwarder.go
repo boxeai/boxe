@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"golang.org/x/net/ipv4"
@@ -38,6 +39,7 @@ const (
 	defaultMaxDNSTCPConns  = 16
 	tokenRefreshInterval   = 5 * time.Second
 	maxDNSResponseSize     = 65535
+	defaultForwarderMark   = uint32(0x0b0e)
 )
 
 // Config configures a Forwarder.
@@ -51,6 +53,7 @@ type Config struct {
 	DNSListen       string
 	HealthListen    string
 	NoNFT           bool
+	Mark            uint32
 	DialTimeout     time.Duration
 	ResponseTimeout time.Duration
 	DNSTimeout      time.Duration
@@ -114,8 +117,17 @@ func New(cfg Config) (*Forwarder, error) {
 	if cfg.OriginalDst == nil {
 		cfg.OriginalDst = origdst.Of
 	}
+	if !cfg.NoNFT && cfg.Mark == 0 {
+		cfg.Mark = defaultForwarderMark
+	}
 	if cfg.Dial == nil {
-		d := &net.Dialer{Control: dialControl}
+		d := &net.Dialer{}
+		if cfg.Mark != 0 {
+			mark := cfg.Mark
+			d.Control = func(_, _ string, c syscall.RawConn) error {
+				return dialControl(mark, c)
+			}
+		}
 		cfg.Dial = d.DialContext
 	}
 	if cfg.Now == nil {
@@ -169,7 +181,7 @@ func (f *Forwarder) Run(ctx context.Context) error {
 	dnsPort := uint16(dnsTCP.Addr().(*net.TCPAddr).Port)
 
 	if !f.cfg.NoNFT {
-		if err := installNFT(tcpPort, dnsPort); err != nil {
+		if err := installNFT(tcpPort, dnsPort, f.cfg.Mark); err != nil {
 			return fmt.Errorf("installing nftables table inet boxe_guest: %w", err)
 		}
 		f.cfg.Log.Info("installed nftables table inet boxe_guest", "tcp_port", tcpPort, "dns_port", dnsPort)
@@ -432,7 +444,7 @@ func (f *Forwarder) handleTCP(parent context.Context, guest *net.TCPConn) {
 	if err != nil {
 		cancel()
 		resetTCP(guest)
-		<-up
+		_ = <-up
 		return
 	}
 	_ = guest.CloseWrite()

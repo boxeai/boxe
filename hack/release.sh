@@ -118,7 +118,10 @@ grep -qx "appVersion: $version" <<<"$shown" || die "packaged chart's appVersion 
 # and every component image is rendered; Envoy (envoy.image) is the only
 # other image.
 "$HELM" template boxe "$chart" --namespace boxe-system \
-  | sed -nE 's/^[[:space:]]*(- )?image:[[:space:]]*"?([^"[:space:]]+)"?[[:space:]]*$/\2/p' | sort -u >"$OUT/chart-images.txt"
+  | sed -nE \
+      -e 's/^[[:space:]]*(- )?image:[[:space:]]*"?([^"[:space:]]+)"?[[:space:]]*$/\2/p' \
+      -e 's/^[[:space:]]*- --forwarder-image="?([^"[:space:]]+)"?[[:space:]]*$/\1/p' \
+  | sort -u >"$OUT/chart-images.txt"
 envoy="$("$HELM" show values "$chart" | sed -nE 's/^  image: "?(envoyproxy\/[^"[:space:]]+)"?$/\1/p')"
 [ -n "$envoy" ] || die "no envoy.image in the packaged chart's values"
 for c in "${components[@]}"; do echo "$REGISTRY/$c:$version"; done | sort -u >"$OUT/component-images.txt"

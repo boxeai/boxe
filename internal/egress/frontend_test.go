@@ -317,7 +317,7 @@ func TestFrontendConnectDNSAndImmediateNarrowing(t *testing.T) {
 		readDone <- rerr
 	}()
 	select {
-	case <-readDone:
+	case _ = <-readDone:
 	case <-time.After(3 * time.Second):
 		t.Fatal("open CONNECT stream was not cancelled on policy narrowing")
 	}

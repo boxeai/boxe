@@ -13,20 +13,19 @@ import (
 )
 
 const (
-	// ForwarderMark is the SO_MARK applied to boxe-forwarder's own egress
-	// sockets to BOXE_EGRESS_ADDR so output dstnat never loops them back.
-	ForwarderMark uint32 = 0x0b0e
-
 	nftTableName = "boxe_guest"
 	// NF_NAT_RANGE_PROTO_SPECIFIED: redirect sets the destination port.
 	natRangeProtoSpecified = 0x2
 )
 
-// dialControl marks boxe-forwarder's egress sockets with ForwarderMark.
-func dialControl(_, _ string, c syscall.RawConn) error {
+// dialControl marks boxe-forwarder's egress sockets with mark (skipped when 0).
+func dialControl(mark uint32, c syscall.RawConn) error {
+	if mark == 0 {
+		return nil
+	}
 	var sockErr error
 	if err := c.Control(func(fd uintptr) {
-		sockErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, int(ForwarderMark))
+		sockErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, int(mark))
 	}); err != nil {
 		return err
 	}
@@ -35,7 +34,7 @@ func dialControl(_, _ string, c syscall.RawConn) error {
 
 // installNFT installs table inet boxe_guest with output and prerouting NAT
 // chains redirecting DNS (UDP/TCP 53) to dnsPort and other TCP to tcpPort.
-func installNFT(tcpPort, dnsPort uint16) error {
+func installNFT(tcpPort, dnsPort uint16, mark uint32) error {
 	c, err := nftables.New()
 	if err != nil {
 		return err
@@ -67,7 +66,7 @@ func installNFT(tcpPort, dnsPort uint16) error {
 	// output: skip our own marked egress sockets, redirect UDP/TCP :53,
 	// skip lo, local addresses, and 127.0.0.0/8, then redirect other TCP.
 	for _, exprs := range [][]expr.Any{
-		markReturn(ForwarderMark),
+		markReturn(mark),
 		redirectPort(unix.IPPROTO_UDP, 53, dnsPort),
 		redirectPort(unix.IPPROTO_TCP, 53, dnsPort),
 		ifnameReturn(expr.MetaKeyOIFNAME, "lo"),
