@@ -270,8 +270,11 @@ func TestNodeStartupTaint(t *testing.T) {
 		if after := e.mustOnNode(taintNode, "nft -s list table inet boxe"); after != before {
 			t.Errorf("table changed:\n%s\n---\n%s", before, after)
 		}
-		if states, lines := w.since(mark); len(states) > 0 {
-			t.Errorf("taint changed after a refused delete: %v\n%s", states, strings.Join(lines, "\n"))
+		// The watch prints the taints on every update of the Node, whoever
+		// made it (the kubelet's status, a CNI's annotations): only a
+		// tainted state is a change.
+		if states, lines := w.since(mark); slicesContains(states, true) {
+			t.Errorf("node tainted after a refused delete: %v\n%s", states, strings.Join(lines, "\n"))
 		}
 	})
 
