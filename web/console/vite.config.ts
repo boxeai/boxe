@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 
 declare const process: { env: Record<string, string | undefined> };
@@ -18,5 +18,10 @@ export default defineConfig({
     outDir: "../../internal/console/ui/dist",
     emptyOutDir: true,
     sourcemap: false,
+  },
+  test: {
+    environment: "jsdom",
+    setupFiles: ["./src/__tests__/setup.ts"],
+    clearMocks: true,
   },
 });

@@ -144,6 +144,7 @@ A held lock fails at once with status 75, unless `BOXE_LOCK_WAIT` gives seconds 
 | `make generate` | Deepcopy code, the CRDs in `deploy/charts/boxe/crds/`, the non-pruning markers on the policy CRDs (`hack/crd-preserve`) and both schema sentinel manifests (`hack/schema-sentinel`). Commit the output. |
 | `make proto` | `buf lint` and regenerate the gRPC code (committed). |
 | `make console-ui` | Builds `web/console` with Vite into `internal/console/ui/dist` (committed and embedded, so `go build` needs no Node). A test fails when the recorded source hash is stale. |
+| `make console-test` | Runs `web/console`'s Vitest + Testing Library UI test suite against the in-browser mock API. |
 | `make images` | Builds each component image `boxe/<name>:dev` and pushes it to the VM's registry as `localhost:5001/boxe/<name>:dev` (`hack/image-push.sh`). |
 | `make sandbox-base-image` | Builds the Guest base image and pushes it as `localhost:5001/boxe/sandbox-base:dev`. |
 | `make release VERSION=<semver>` | Builds and pushes a release: every component image and the Guest base image for `linux/amd64` and `linux/arm64`, then the chart with `version` and `appVersion` set (`hack/release.sh`); see [Releases](#releases). |

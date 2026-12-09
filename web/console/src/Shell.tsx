@@ -5,17 +5,35 @@ import { useAsync } from "./lib/hooks";
 import type { Route } from "./lib/route";
 import logo from "./logo.svg";
 
+const THEME_KEY = "boxe-console.theme";
+type ThemeMode = "light" | "dark";
+
+function initialTheme(): ThemeMode {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === "light" || saved === "dark") return saved;
+  } catch { /* ignore */ }
+  const attr = document.documentElement.dataset.theme;
+  if (attr === "light" || attr === "dark") return attr;
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+    return "dark";
+  }
+  return "light";
+}
+
 const I = {
-  overview: <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" /><rect x="9" y="1.5" width="5.5" height="5.5" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" /><rect x="1.5" y="9" width="5.5" height="5.5" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" /><rect x="9" y="9" width="5.5" height="5.5" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>,
+  overview: <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="1.5" width="5.5" height="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" /><rect x="9" y="1.5" width="5.5" height="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" /><rect x="1.5" y="9" width="5.5" height="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" /><rect x="9" y="9" width="5.5" height="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>,
   sandboxes: <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5.5 8 2l6 3.5v5L8 14l-6-3.5z M2 5.5 8 9l6-3.5 M8 9v5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg>,
-  classes: <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 2" /></svg>,
+  classes: <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 2" /></svg>,
   policies: <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 13.5 4v4c0 3.2-2.4 5.6-5.5 6.5C4.9 13.6 2.5 11.2 2.5 8V4z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg>,
-  ingress: <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M14 8H5 M8 4.5 4.5 8 8 11.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /><rect x="1.5" y="2" width="1.5" height="12" rx=".75" fill="currentColor" /></svg>,
+  ingress: <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M14 8H5 M8 4.5 4.5 8 8 11.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /><rect x="1.5" y="2" width="1.5" height="12" fill="currentColor" /></svg>,
   credentials: <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="8" r="3" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M8.5 8h6 M12.5 8v2.5 M14.5 8v2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>,
-  test: <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h9 M8 4.5 11.5 8 8 11.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /><rect x="13" y="2" width="1.5" height="12" rx=".75" fill="currentColor" /></svg>,
+  test: <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h9 M8 4.5 11.5 8 8 11.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /><rect x="13" y="2" width="1.5" height="12" fill="currentColor" /></svg>,
+  sun: <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" /></svg>,
+  moon: <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 10.1A5.5 5.5 0 0 1 5.9 2.8a5.5 5.5 0 1 0 7.3 7.3z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /></svg>,
 };
 
-type Tab = keyof typeof I;
+type Tab = "overview" | "sandboxes" | "classes" | "policies" | "ingress" | "credentials" | "test";
 
 export function tabOf(r: Route): Tab {
   switch (r.page) {
@@ -37,7 +55,15 @@ export function Shell({ route, crumbs, children }: { route: Route; crumbs: Crumb
   const health = useAsync(() => api.health(), [], { poll: 15000 });
   const ov = useAsync(() => api.overview(team), [team], { poll: 30000 });
   const [pop, setPop] = useState(false);
+  const [theme, setTheme] = useState<ThemeMode>(initialTheme);
   const footRef = useRef<HTMLDivElement>(null);
+
+  const toggleTheme = () => {
+    const next: ThemeMode = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem(THEME_KEY, next); } catch { /* ignore */ }
+  };
 
   useEffect(() => {
     if (!pop) return;
@@ -62,7 +88,10 @@ export function Shell({ route, crumbs, children }: { route: Route; crumbs: Crumb
   return (
     <div className="app">
       <aside className="side" aria-label="boxe">
-        <a className="brand" href="#overview" aria-label="boxe, overview"><img src={logo} alt="" /><b>b<i>o</i>xe</b></a>
+        <a className="brand" href="#overview" aria-label="boxe, overview">
+          <span className="brand-mark"><img src={logo} alt="" /></span>
+          <span className="brand-word"><b>b<i>o</i>xe</b><span>CONSOLE</span></span>
+        </a>
         <div className="teamsw"><label htmlFor="team">Team</label>
           <select className="select" id="team" value={team} onChange={(e) => setTeam(e.target.value)}>
             <option value="">All teams</option>
@@ -102,12 +131,23 @@ export function Shell({ route, crumbs, children }: { route: Route; crumbs: Crumb
           <nav className="where" aria-label="Breadcrumb">
             {crumbs.map(([l, to], i) => (
               <span key={i} style={{ display: "contents" }}>
-                {i > 0 && <span aria-hidden="true">/</span>}
+                {i > 0 && <span aria-hidden="true">//</span>}
                 {to ? <a href={to}>{l}</a> : i === crumbs.length - 1 ? <b aria-current="page">{l}</b> : <span>{l}</span>}
               </span>
             ))}
           </nav>
-          <a className="btn primary" href="#new">New Sandbox</a>
+          <div className="bar-tools">
+            <button
+              type="button"
+              className="btn theme-btn"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+              title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            >
+              {theme === "dark" ? I.sun : I.moon}
+            </button>
+            <a className="btn primary" href="#new">New Sandbox</a>
+          </div>
         </div></div>
         {state === "closed" && (
           <div className="banner" role="alert"><div className="banner-in"><b>All egress is blocked.</b>
