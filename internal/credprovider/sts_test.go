@@ -78,7 +78,7 @@ func TestSTSClient(t *testing.T) {
 	}
 	if res.Credentials.AccessKeyID != "ASIAEXAMPLE1" || res.Credentials.SecretAccessKey != stsSecret || res.Credentials.SessionToken != stsToken ||
 		!res.Credentials.Expiration.Equal(time.Date(2026, 11, 29, 13, 0, 0, 0, time.UTC)) ||
-		res.SubjectFromWebIdentityToken != sandboxID || !strings.HasSuffix(res.AssumedRoleARN, "/build-7") {
+		res.SubjectFromWebIdentityToken != sandboxID {
 		t.Fatalf("parsed %+v", res)
 	}
 	want := map[string]string{"Action": "AssumeRoleWithWebIdentity", "Version": "2011-06-15", "RoleArn": roleARN,

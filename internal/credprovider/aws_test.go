@@ -85,7 +85,7 @@ func (m *fakeMinter) set(ns, name, uid, spiffe string) {
 }
 
 func identityStatus(code codes.Code, reason string) error {
-	st, _ := status.New(code, "refused").WithDetails(&errdetails.ErrorInfo{Domain: IdentityErrorDomain, Reason: reason})
+	st, _ := status.New(code, "refused").WithDetails(&errdetails.ErrorInfo{Domain: identityErrorDomain, Reason: reason})
 	return st.Err()
 }
 
@@ -121,7 +121,6 @@ func (f *fakeSTS) AssumeRoleWithWebIdentity(_ context.Context, role, session, to
 	return &AssumeRoleResult{
 		Credentials:                 AWSCredentials{AccessKeyID: key, SecretAccessKey: stsSecret, SessionToken: stsToken, Expiration: f.now().Add(f.lifetime)},
 		SubjectFromWebIdentityToken: f.subject,
-		AssumedRoleARN:              "arn:aws:sts::000000000000:assumed-role/research-sandbox/" + session,
 	}, nil
 }
 
@@ -641,11 +640,11 @@ func TestAWSRedaction(t *testing.T) {
 	}
 }
 
-// TestAWSDecisionsD36D37 pins two rulings: the STS session name is the
+// TestAWSSessionNameAndStaticKeyID pins two rulings: the STS session name is the
 // identity name, so a Claimed Sandbox with a short generated name but an
 // over-long claim name is refused; a static access key ID may contain
 // '_' and '-', as S3-compatible stores issue them.
-func TestAWSDecisionsD36D37(t *testing.T) {
+func TestAWSSessionNameAndStaticKeyID(t *testing.T) {
 	long := strings.Repeat("c", 70)
 	f := newAWSFixture(t)
 	static, _ := newStatic(t, f.logs,

@@ -67,10 +67,8 @@ func (e *STSError) Transient() bool {
 // AssumeRoleResult is what AssumeRoleWithWebIdentity returned.
 type AssumeRoleResult struct {
 	Credentials AWSCredentials
-	// SubjectFromWebIdentityToken and AssumedRoleARN are empty when STS did
-	// not return them.
+	// SubjectFromWebIdentityToken is empty when STS did not return it.
 	SubjectFromWebIdentityToken string
-	AssumedRoleARN              string
 }
 
 // STS is the one STS call the aws provider makes.
@@ -155,9 +153,6 @@ type stsResponse struct {
 			Expiration      string `xml:"Expiration"`
 		} `xml:"Credentials"`
 		SubjectFromWebIdentityToken string `xml:"SubjectFromWebIdentityToken"`
-		AssumedRoleUser             struct {
-			Arn string `xml:"Arn"`
-		} `xml:"AssumedRoleUser"`
 	} `xml:"AssumeRoleWithWebIdentityResult"`
 }
 
@@ -218,7 +213,6 @@ func (c *STSClient) AssumeRoleWithWebIdentity(ctx context.Context, roleARN, sess
 	return &AssumeRoleResult{
 		Credentials:                 AWSCredentials{AccessKeyID: cr.AccessKeyID, SecretAccessKey: cr.SecretAccessKey, SessionToken: cr.SessionToken, Expiration: exp},
 		SubjectFromWebIdentityToken: strings.TrimSpace(r.Result.SubjectFromWebIdentityToken),
-		AssumedRoleARN:              strings.TrimSpace(r.Result.AssumedRoleUser.Arn),
 	}, nil
 }
 

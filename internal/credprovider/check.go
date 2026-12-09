@@ -1,7 +1,6 @@
-// Package credprovider is the Credential Provider contract,
-// docs/dev/contracts/credential-provider.md: the pure checks every provider runs
-// (who may call), the refusal statuses,
-// the gateway's mapping of a refusal to an HTTP status, the Kubernetes
+// Package credprovider is the Credential Provider contract
+// (docs/reference/credential-providers.md): the pure checks every provider
+// runs (who may call), the refusal statuses, the gateway's mapping of a refusal to an HTTP status, the Kubernetes
 // Secrets provider that cmd/boxe-credprovider-k8s serves (k8s.boxe.dev,
 // with its grant table) and the AWS role provider that
 // cmd/boxe-credprovider-aws serves (aws.boxe.dev).
@@ -20,13 +19,13 @@ import (
 
 const (
 	// GatewayServiceAccount and ServiceAccount name the caller and the k8s
-	// provider in the install namespace (docs/dev/contracts/component-certificate.md).
+	// provider in the install namespace.
 	GatewayServiceAccount = "boxe-egress"
 	ServiceAccount        = "boxe-credprovider-k8s"
 
 	// AWSServiceAccount names the aws provider in the install namespace. It
 	// is also one of the two identities boxe-identity lets mint Sandbox
-	// Tokens (docs/dev/contracts/sandbox-token.md).
+	// Tokens.
 	AWSServiceAccount = "boxe-credprovider-aws"
 )
 
@@ -45,39 +44,29 @@ func AWSServerID(trustDomain, installNamespace string) (spiffeid.ID, error) {
 	return spiffeid.Component(trustDomain, installNamespace, AWSServiceAccount)
 }
 
-// SandboxNamespace returns the namespace of a Sandbox SPIFFE ID in
-// trustDomain: spiffe://<td>/ns/<ns>/sandbox/<claim>. Component IDs and
-// anything else are refused.
-func SandboxNamespace(trustDomain, raw string) (string, error) {
+// sandboxIdentity returns the namespace and the identity name (the claim's
+// name, the last segment) of a Sandbox SPIFFE ID in trustDomain:
+// spiffe://<td>/ns/<ns>/sandbox/<claim>. Component IDs and anything else
+// are refused.
+func sandboxIdentity(trustDomain, raw string) (ns, name string, err error) {
 	id, err := spiffeid.Parse(raw)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if id.TrustDomain != trustDomain {
-		return "", fmt.Errorf("trust domain %q, want %q", id.TrustDomain, trustDomain)
+		return "", "", fmt.Errorf("trust domain %q, want %q", id.TrustDomain, trustDomain)
 	}
 	seg := strings.Split(strings.TrimPrefix(id.Path, "/"), "/")
 	if len(seg) != 4 || seg[0] != "ns" || seg[2] != "sandbox" {
-		return "", fmt.Errorf("path %q is not /ns/<namespace>/sandbox/<name>", id.Path)
+		return "", "", fmt.Errorf("path %q is not /ns/<namespace>/sandbox/<name>", id.Path)
 	}
 	if len(validation.IsDNS1123Label(seg[1])) != 0 {
-		return "", fmt.Errorf("namespace %q is not a DNS-1123 label", seg[1])
+		return "", "", fmt.Errorf("namespace %q is not a DNS-1123 label", seg[1])
 	}
 	if len(validation.IsDNS1123Subdomain(seg[3])) != 0 {
-		return "", fmt.Errorf("name %q is not a DNS-1123 subdomain", seg[3])
+		return "", "", fmt.Errorf("name %q is not a DNS-1123 subdomain", seg[3])
 	}
-	return seg[1], nil
-}
-
-// SandboxIDName returns the namespace and the last segment (the claim's
-// name) of a Sandbox SPIFFE ID, after SandboxNamespace's checks.
-func SandboxIDName(trustDomain, raw string) (ns, name string, err error) {
-	if ns, err = SandboxNamespace(trustDomain, raw); err != nil {
-		return "", "", err
-	}
-	id, _ := spiffeid.Parse(raw)
-	seg := strings.Split(strings.TrimPrefix(id.Path, "/"), "/")
-	return ns, seg[3], nil
+	return seg[1], seg[3], nil
 }
 
 // Refusal is a failed check: a gRPC code and a message safe to log. A
