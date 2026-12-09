@@ -70,7 +70,7 @@ const (
 	gateInstallNS = "boxe-system"
 	gateTrustDom  = "boxe.local"
 	gateNodeScan  = "/usr/local/bin/boxe-e2e-gate-scan"
-	gateNodeSpike = "/usr/local/bin/boxe-e2e-gate-spike"
+	gateNodePlant = "/usr/local/bin/boxe-e2e-gate-plant"
 	gateGuestScan = "/tmp/boxe-gate-scan"
 	gateDir       = "/tmp/gate"
 	gateNested    = "python:3.13-alpine"
@@ -334,7 +334,7 @@ func gateBegin(t *testing.T) gateSetup {
 			_, _ = e.kubectl("delete", "ns", gateNS, "--wait=false")
 			_, _ = e.kubectl("-n", "kube-system", "delete", "pod", "boxe-e2e-gate-exempt", "--wait=false")
 			if gnode != "" {
-				_, _ = e.onNode(gnode, "rm -f "+gateNodeSpike)
+				_, _ = e.onNode(gnode, "rm -f "+gateNodePlant)
 			}
 		})
 	}
@@ -674,15 +674,15 @@ func gateConfinement(t *testing.T, e *env, a gateGuest, since time.Time) {
 
 	t.Run("inbound", func(t *testing.T) {
 		e := &env{t: t, env: e.env}
-		bin := filepath.Join(t.TempDir(), "spike")
-		build := exec.Command("go", "build", "-o", bin, "./hack/enforce-spike/spike")
+		bin := filepath.Join(t.TempDir(), "plant")
+		build := exec.Command("go", "build", "-o", bin, "./test/e2e/plant")
 		build.Dir = root
 		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
 		if out, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("building the spike client: %v %s", err, out)
+			t.Fatalf("building the dialmark client: %v %s", err, out)
 		}
-		spike, _ := os.ReadFile(bin)
-		e.must(spike, "docker", "exec", "-i", gnode, "sh", "-c", "cat > "+gateNodeSpike+" && chmod +x "+gateNodeSpike)
+		plant, _ := os.ReadFile(bin)
+		e.must(plant, "docker", "exec", "-i", gnode, "sh", "-c", "cat > "+gateNodePlant+" && chmod +x "+gateNodePlant)
 		a.must(t, nil, "(setsid python3 -m http.server 8080 >/dev/null 2>&1 &) ; sleep 1")
 		target := a.ip + ":8080"
 		before := e.gateCounters(gnode)
@@ -696,7 +696,7 @@ func gateConfinement(t *testing.T, e *env, a gateGuest, since time.Time) {
 		if out, err := e.onNode(gnode, "curl -sS -m 3 http://"+target); err == nil {
 			t.Errorf("same node, unmarked, reached the Sandbox: %s", out)
 		}
-		if out, err := e.onNode(gnode, gateNodeSpike+" dial -mark 0xb0e "+target); err != nil || !strings.Contains(out, "dial ok") {
+		if out, err := e.onNode(gnode, gateNodePlant+" dialmark "+target+" 0"); err != nil || !strings.Contains(out, "connected") {
 			t.Errorf("same node with the ingress-delivery mark: %v %s", err, out)
 		}
 		after := e.gateCounters(gnode)

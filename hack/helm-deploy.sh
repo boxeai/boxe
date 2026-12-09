@@ -12,11 +12,8 @@
 #
 # It owns the test cluster, so it does what an install elsewhere must not:
 #   - server-side apply with --force-conflicts and --take-ownership, so a
-#     cluster another branch installed (or kubectl applied) becomes this
-#     tree's release; the CRDs are forced to this tree's version too; fields
-#     an earlier `kubectl apply` set are handed to Helm's field manager
-#     first (hack/csa-upgrade), so the upgrade removes those the chart no
-#     longer has;
+#     cluster another branch installed becomes this tree's release; the CRDs
+#     are forced to this tree's version too;
 #   - when the cluster's boxe-install ConfigMap differs from this tree's
 #     settings, it deletes the ConfigMap (the chart refuses to change an
 #     immutable one) and the upgrade recreates it. A kubelet keeps its cached
@@ -69,12 +66,6 @@ if have="$(kubectl --context "$CTX" -n "$NS" get configmap boxe-install -o jsonp
     replaced=1
   fi
 fi
-
-# Fields an earlier `kubectl apply` set belong to its client-side manager,
-# and server-side apply never removes another manager's fields: hand them to
-# Helm's manager first, so a field the chart has dropped is removed.
-"$HELM" template boxe "$CHART" --namespace "$NS" "${VALUES[@]}" "$@" |
-  (cd "$ROOT" && go run ./hack/csa-upgrade --context "$CTX" --manager helm)
 
 "$HELM" --kube-context "$CTX" upgrade --install boxe "$CHART" \
   --namespace "$NS" --create-namespace "${VALUES[@]}" \

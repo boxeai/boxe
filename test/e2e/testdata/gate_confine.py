@@ -1,4 +1,4 @@
-"""e2e: the confinement probes (hack/enforce-spike/guest_test.py)
+"""e2e: the confinement probes (test/e2e/testdata/guest_test.py)
 against the real Egress Gateway, run inside a Guest or a container nested
 in its dockerd. With the real gateway there is no echo: every probe must get
 the gateway's answer, or nothing, and never its target's.

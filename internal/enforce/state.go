@@ -67,7 +67,7 @@ func (r PortRange) Valid() bool { return r.Min > 0 && r.Min <= r.Max }
 // Contains reports whether p is in the range.
 func (r PortRange) Contains(p uint16) bool { return p >= r.Min && p <= r.Max }
 
-// Set and map names, as in hack/enforce-spike/ruleset.nft.
+// Set and map names in table inet boxe.
 const (
 	SetSandboxSrc      = "sandbox_src"      // map ifname : ipv4_addr, comment = pod UID
 	SetTunnelPort      = "tunnel_port"      // map ifname : inet_service

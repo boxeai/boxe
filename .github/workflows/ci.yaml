@@ -38,9 +38,6 @@ jobs:
     # gofmt, go vet, golangci-lint, shellcheck and helm lint.
     - run: make lint
     - run: make vulncheck
-    # A module of its own, outside ./...
-    - run: go vet ./...
-      working-directory: hack/envoy-spike
 
   test:
     name: Test

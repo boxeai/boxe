@@ -1,7 +1,6 @@
-# e2e: the enforcement spike's pods (hack/enforce-spike/pods.yaml,
-# docker-pod.yaml) as claimed agent-sandbox Sandboxes (a template, an empty
-# warm pool and a claim each, written as boxe-controller), so boxe-node
-# registers them.
+# e2e: confinement test pods as claimed agent-sandbox Sandboxes (a template,
+# an empty warm pool and a claim each, written as boxe-controller), so
+# boxe-node registers them.
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate
 metadata: {name: sbx-a, namespace: boxe-e2e-node}
