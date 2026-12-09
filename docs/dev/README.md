@@ -25,7 +25,7 @@ Read first:
 
 ## Repository layout
 
-One Go module (`github.com/boxeai/boxe`). Everything is Go except Envoy and `web/console`.
+One Go module (`github.com/boxeai/boxe`). Everything is Go except Envoy.
 
 ```
 api/v1alpha1/          CRDs: Sandbox, SandboxClass, SandboxPool, EgressPolicy, IngressPolicy
@@ -39,7 +39,6 @@ deploy/                kind/, kata/, agent-sandbox/, cert-manager/, monitoring/
 hack/                  Cluster, registry, release, fuzz, and mutation scripts
 test/e2e/              End-to-end suites in Kata pods on kind (build tag: e2e)
 images/sandbox-base/   Guest base image
-web/console/           React/Vite console UI (built output committed in internal/console/ui/dist)
 site/, tools/          Hugo docs site and stub generator
 docs/, examples/       User/dev docs and tested policy examples
 ```
@@ -99,7 +98,6 @@ Stop your own processes by PID, never with broad `pkill` patterns.
 | `make verify` | Re-run `make generate proto` + `go mod tidy` and fail on drift. |
 | `make vulncheck` | Run `govulncheck`. |
 | `make generate` / `proto` | Regenerate deepcopy, CRDs, non-pruning markers, and buf gRPC stubs. |
-| `make console-ui` / `console-test` | Rebuild `web/console` into `internal/console/ui/dist` (hash checked by Go test) / run Vitest UI tests. |
 | `make images` / `sandbox-base-image` | Build and push `:dev` images to `localhost:5001`. |
 | `make deploy` | Apply CRDs, Helm upgrade release `boxe` (`GATE_TIMING=production` for prod timings), restart components. |
 | `make e2e` / `gate` / `gate-full` | Run e2e suites (see [The gate](#the-gate)). |

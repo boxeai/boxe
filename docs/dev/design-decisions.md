@@ -71,12 +71,12 @@ Lasting architectural choices that shape boxe and would look surprising without 
 - **Tradeoffs:** Sandboxes with custom fields or declared `spec.ports` start cold. Admins cannot run a pod shape `SandboxClass` cannot express; `boxe-backend-writer` enforces one front door so only `boxe-controller` and `agent-sandbox` write backend objects.
 - **Rejected:** Aggregated API server, raw pod templates on classes, hand-written `SandboxTemplate`/direct-claim escape hatch (needed 7 extra admission policies and a second identity shape), adopting pre-existing objects by name, matching pools via status fields.
 
-## Client-side `boxectl` and local web console
+## Client-side `boxectl`
 
-- **Decision:** `boxectl` talks directly to Kubernetes using the user's kubeconfig, and `boxectl console` serves a local React UI on `127.0.0.1` (embedded dist, per-run token cookie + custom write header, no CORS).
+- **Decision:** `boxectl` talks directly to Kubernetes using the user's kubeconfig (`test`/`explain`/`lint` stay offline and never read it).
 - **Why:** No in-cluster server impersonating users or holding extra state; RBAC, creator stamps, and audit logs remain native.
-- **Tradeoffs:** Read summaries reflect Kubernetes object freshness. Console `dist/` is committed to keep Go builds Node-free.
-- **Rejected:** In-cluster console behind `boxe-ingress` (impersonation threat model), terminal UI for policy editors/live request inspection.
+- **Tradeoffs:** Read summaries reflect Kubernetes object freshness.
+- **Rejected:** In-cluster control API or web UI behind `boxe-ingress` (impersonation threat model).
 
 ## Creator stamping via in-process admission, without impersonation
 

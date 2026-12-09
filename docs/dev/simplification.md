@@ -29,10 +29,10 @@ Ordered by payoff. "Kind" says whether the item is mostly a decision or mostly e
 - **Costs:** people reach a Sandbox port through `kubectl port-forward` or their own ingress.
 - [ ] Decide: keep, make a separate module, or cut.
 
-### 5. Move the console and `boxectl` out of the security core
+### 5. Move `boxectl` out of the security core
 
 - **Kind:** engineering, small risk.
-- **Changes:** `console`, `sandboxcli`, `ctl`, `lint` and `policyfile` (about 9,000 lines) into their own module, so that what a reviewer audits is half the size. Nothing is cut.
+- **Changes:** `sandboxcli`, `ctl`, `lint` and `policyfile` into their own module, so that what a reviewer audits is smaller. Nothing is cut.
 - [ ] Decide.
 
 ## Suggested order

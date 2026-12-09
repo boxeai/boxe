@@ -23,7 +23,6 @@ Open for the fence: testing AWS VPC CNI strict mode with `hack/fence-spike/run.s
 ### Operations, hardening, and testing
 
 - **Restrict cert-manager CA `Issuer` callers:** Anyone with RBAC to create `Certificate`s in `boxe-system` can request certs from boxe's CA `Issuer`s; consider an admission check limiting issuers to boxe's own `Certificate`s.
-- **Console IngressPolicy parity:** Add `boxectl lint` IngressPolicy checks and `boxectl explain` to `web/console`, plus a full console e2e walk-through.
 - **GitOps install verification:** Test installing and upgrading the chart through Flux (`crds: CreateReplace`) and Argo CD.
 - **Node-level CPU cap on EKS:** Validate `sandbox_cgroup_only = true` with Cloud Hypervisor (without huge pages) and add a node-side e2e check; locally on kind, CPU limits are enforced inside the Guest only.
 - **AWS `sub` check live red run:** Run the cross-Team IAM role threat-matrix row with its AWS trust-policy mitigation removed.
@@ -59,4 +58,3 @@ Roughly by payoff:
 - **Ingress hostname scheme:** `<port>-<sandbox>.<namespace>.<ingress-domain>` is provisional pending the two questions below.
 - **Public trust for ingress:** A public CA cannot mint certificates per Sandbox hostname.
 - **Cross-Sandbox CSRF:** All Sandboxes share one browser site under `<ingress-domain>`, so `SameSite=Lax` does not block cross-Sandbox cookie sends (options: Public Suffix List or per-Sandbox registrable domains).
-- **Console scale:** `boxectl console` keeps cluster state in memory (fine for hundreds of Sandboxes; thousands would need a different design).

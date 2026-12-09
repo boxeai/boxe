@@ -60,10 +60,9 @@ Usage:
   boxectl lint     -f <policies>... [--fail-on error|warning|info|never] [--list]
   boxectl version
   boxectl sandbox  create|get|list|delete|shell|exec|classes ...  (boxectl sandbox help)
-  boxectl console  [--context <c>] [--address 127.0.0.1:0] [--no-browser]  a local web UI
 
-Only the sandbox and console commands use a cluster, through your own
-kubeconfig; the others never read one.
+Only the sandbox commands use a cluster, through your own kubeconfig; the
+others never read one.
 
 -f names a file of YAML or JSON documents, a directory (searched recursively),
 or - for stdin, and may be repeated. -n is the namespace of manifests that
@@ -81,9 +80,6 @@ type Env struct {
 	// Sandbox runs "boxectl sandbox" with the arguments after it and returns
 	// its exit code (internal/sandboxcli). Only it may reach a cluster.
 	Sandbox func(args []string) int
-	// Console runs "boxectl console" (internal/console). Like
-	// Sandbox, it reaches a cluster on the user's own kubeconfig.
-	Console func(args []string) int
 }
 
 // Run runs boxectl with args, the command line after the program name, and
@@ -107,12 +103,6 @@ func Run(args []string, env Env) int {
 			return ExitUsage
 		}
 		return env.Sandbox(rest)
-	case "console":
-		if env.Console == nil {
-			fmt.Fprintln(env.Stderr, "boxectl: the console is not built in")
-			return ExitUsage
-		}
-		return env.Console(rest)
 	case "version":
 		fmt.Fprintf(env.Stdout, "%s (EgressPolicy %s)\n", env.Version, v1alpha1.GroupVersion)
 	case "help", "-h", "-help", "--help":

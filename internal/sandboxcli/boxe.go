@@ -12,7 +12,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
@@ -37,7 +36,7 @@ const (
 // ClaimSummary reads a boxe Sandbox's claim ns/name, and everything its
 // summary needs, with c and summarizes it under trustDomain and
 // ingressDomain. boxe-controller writes the boxe Sandbox's status from it
-// (internal/sandboxreconcile); boxectl and the console read that status.
+// (internal/sandboxreconcile); boxectl reads that status.
 func ClaimSummary(ctx context.Context, c *Clients, ns, name, trustDomain, ingressDomain string, now time.Time) (Summary, error) {
 	o, err := c.gather(ctx, ns, name)
 	if err != nil {
@@ -222,15 +221,4 @@ func noBoxe(err error) bool {
 		return true
 	}
 	return meta.IsNoMatchError(err)
-}
-
-// ownedByBoxe reports whether an object is controlled by a boxe Sandbox.
-func ownedByBoxe(refs []metav1.OwnerReference) bool {
-	for _, r := range refs {
-		gv, err := schema.ParseGroupVersion(r.APIVersion)
-		if err == nil && gv.Group == v1alpha1.GroupVersion.Group && r.Kind == "Sandbox" {
-			return true
-		}
-	}
-	return false
 }

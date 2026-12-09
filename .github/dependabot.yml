@@ -37,7 +37,7 @@ updates:
   cooldown:
     default-days: 7
 - package-ecosystem: npm
-  directories: [/site, /web/console]
+  directory: /site
   schedule:
     interval: weekly
   cooldown:

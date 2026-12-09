@@ -18,7 +18,7 @@ import (
 //
 // It is the one decoder of every component that decides from or reports on
 // EgressPolicies: boxe-egress and boxe-controller (internal/egress),
-// boxe-node's DNS relay and additive comparison, the console and boxectl.
+// boxe-node's DNS relay and additive comparison, and boxectl.
 // A typed client would drop the unknown field silently, and the policy look
 // valid, and wider, than the gateway decides.
 func Decode(u *unstructured.Unstructured) (*v1alpha1.EgressPolicy, []string) {
