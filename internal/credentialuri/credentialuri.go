@@ -11,8 +11,7 @@
 // decide what an unusual URI means: a segment holds only RFC 3986 pchar
 // characters without "%" (letters, digits and -._~!$&'()*+,;=:@), and is
 // never "." or "..". The CRD schema checks the same grammar (Pattern), and
-// TestPatternMatchesParse holds the two together. DECISION: the
-// stricter segment rules (docs/dev/contracts/credential-provider.md).
+// TestPatternMatchesParse holds the two together.
 package credentialuri
 
 import (
@@ -25,12 +24,12 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-// Scheme is the only scheme a credential URI has.
-const Scheme = "boxe-secret"
+// scheme is the only scheme a credential URI has.
+const scheme = "boxe-secret"
 
-// MaxLength is the longest credential URI: room for a role ARN (2048
+// maxLength is the longest credential URI: room for a role ARN (2048
 // characters) under the aws provider's prefix.
-const MaxLength = 4096
+const maxLength = 4096
 
 // The bundled providers' names.
 const (
@@ -70,18 +69,18 @@ func Parse(raw string) (URI, error) {
 	if raw == "" {
 		return URI{}, errors.New("is empty")
 	}
-	if len(raw) > MaxLength {
-		return URI{}, fmt.Errorf("is longer than %d characters", MaxLength)
+	if len(raw) > maxLength {
+		return URI{}, fmt.Errorf("is longer than %d characters", maxLength)
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return URI{}, errors.New("is not a URI")
 	}
 	switch {
-	case u.Scheme != Scheme:
-		return URI{}, fmt.Errorf("must have scheme %s://", Scheme)
+	case u.Scheme != scheme:
+		return URI{}, fmt.Errorf("must have scheme %s://", scheme)
 	case u.Opaque != "":
-		return URI{}, fmt.Errorf("must be %s://<provider>/<path>", Scheme)
+		return URI{}, fmt.Errorf("must be %s://<provider>/<path>", scheme)
 	case u.User != nil:
 		return URI{}, errors.New("must not have userinfo")
 	case u.Port() != "" || strings.Contains(u.Host, ":"):
@@ -129,7 +128,7 @@ func ParseK8sSecretKey(u URI) (K8sSecretKey, error) {
 		return K8sSecretKey{}, fmt.Errorf("names provider %s, not %s", u.Provider, ProviderK8s)
 	}
 	if len(u.Segments) != 3 {
-		return K8sSecretKey{}, fmt.Errorf("must be %s://%s/<namespace>/<secret>/<key>", Scheme, ProviderK8s)
+		return K8sSecretKey{}, fmt.Errorf("must be %s://%s/<namespace>/<secret>/<key>", scheme, ProviderK8s)
 	}
 	r := K8sSecretKey{Namespace: u.Segments[0], Name: u.Segments[1], Key: u.Segments[2]}
 	return r, checkK8s(r.Namespace, r.Name, &r.Key)
@@ -148,7 +147,7 @@ func ParseK8sSecret(u URI) (K8sSecret, error) {
 		return K8sSecret{}, fmt.Errorf("names provider %s, not %s", u.Provider, ProviderK8s)
 	}
 	if len(u.Segments) != 2 {
-		return K8sSecret{}, fmt.Errorf("static AWS keys must be %s://%s/<namespace>/<secret>", Scheme, ProviderK8s)
+		return K8sSecret{}, fmt.Errorf("static AWS keys must be %s://%s/<namespace>/<secret>", scheme, ProviderK8s)
 	}
 	r := K8sSecret{Namespace: u.Segments[0], Name: u.Segments[1]}
 	return r, checkK8s(r.Namespace, r.Name, nil)
@@ -171,9 +170,9 @@ func checkK8s(ns, name string, key *string) error {
 // it.
 var roleARNRe = regexp.MustCompile(`^arn:aws(-[a-z]+)*:iam::[0-9]{12}:role(/[A-Za-z0-9+=,.@_-]+)+$`)
 
-// CheckRoleARN reports why arn cannot name a role, or nil: at most 2048
+// checkRoleARN reports why arn cannot name a role, or nil: at most 2048
 // characters, the role name (after the last "/") at most 64.
-func CheckRoleARN(arn string) error {
+func checkRoleARN(arn string) error {
 	if len(arn) > 2048 || !roleARNRe.MatchString(arn) {
 		return errors.New("must be an IAM role ARN, arn:<partition>:iam::<12 digits>:role/<path/name>, at most 2048 characters")
 	}
@@ -183,8 +182,8 @@ func CheckRoleARN(arn string) error {
 	return nil
 }
 
-// AWSRolePrefix is the path prefix of an aws.boxe.dev URI.
-const AWSRolePrefix = "role/"
+// awsRolePrefix is the path prefix of an aws.boxe.dev URI.
+const awsRolePrefix = "role/"
 
 // ParseAWSRole parses an aws.boxe.dev URI, role/<role ARN>, and returns the
 // ARN.
@@ -193,20 +192,20 @@ func ParseAWSRole(u URI) (string, error) {
 		return "", fmt.Errorf("names provider %s, not %s", u.Provider, ProviderAWS)
 	}
 	p := u.Path()
-	if !strings.HasPrefix(p, AWSRolePrefix) {
-		return "", fmt.Errorf("must be %s://%s/%s<role ARN>", Scheme, ProviderAWS, AWSRolePrefix)
+	if !strings.HasPrefix(p, awsRolePrefix) {
+		return "", fmt.Errorf("must be %s://%s/%s<role ARN>", scheme, ProviderAWS, awsRolePrefix)
 	}
-	arn := strings.TrimPrefix(p, AWSRolePrefix)
-	if err := CheckRoleARN(arn); err != nil {
+	arn := strings.TrimPrefix(p, awsRolePrefix)
+	if err := checkRoleARN(arn); err != nil {
 		return "", err
 	}
 	return arn, nil
 }
 
 // AWSRole is the aws.boxe.dev URI of a role ARN.
-func AWSRole(arn string) string { return Scheme + "://" + ProviderAWS + "/" + AWSRolePrefix + arn }
+func AWSRole(arn string) string { return scheme + "://" + ProviderAWS + "/" + awsRolePrefix + arn }
 
 // K8s is the k8s.boxe.dev URI of the path segments given.
 func K8s(segments ...string) string {
-	return Scheme + "://" + ProviderK8s + "/" + strings.Join(segments, "/")
+	return scheme + "://" + ProviderK8s + "/" + strings.Join(segments, "/")
 }
