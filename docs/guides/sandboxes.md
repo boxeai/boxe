@@ -75,7 +75,7 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sandbox-classes
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: team-agents}]
 ```
 
-Team members using `boxectl` also need namespace RBAC on `sandboxes.boxe.boxeai.github.io`, `pods`/`events` (`get`, `list`), `pods/exec` (`create`, `get`), and `egresspolicies`/`ingresspolicies` (`get`, `list`) (see [`examples/model-agent/team.yaml`](../../examples/model-agent/team.yaml)). `boxe-backend-writer` blocks anyone other than `boxe-controller` and `agent-sandbox` from writing backend objects directly.
+Team members using `boxectl` also need namespace RBAC on `sandboxes.boxe.boxeai.github.io`, `pods`/`events` (`get`, `list`), `pods/exec` (`create`, `get`), and `egresspolicies` (`get`, `list`) (see [`examples/model-agent/team.yaml`](../../examples/model-agent/team.yaml)). `boxe-backend-writer` blocks anyone other than `boxe-controller` and `agent-sandbox` from writing backend objects directly.
 
 ## For Sandbox users
 
@@ -85,7 +85,7 @@ Team members using `boxectl` also need namespace RBAC on `sandboxes.boxe.boxeai.
 boxectl sandbox classes -n agents
 boxectl sandbox create alice-agent --class agent -n agents
 boxectl sandbox create alice-opencode --class agent -n agents \
-  --image ghcr.io/acme/opencode:1.4 --env MODEL=sonnet --memory 2Gi --port 8080 \
+  --image ghcr.io/acme/opencode:1.4 --env MODEL=sonnet --memory 2Gi \
   -- serve --port 8080
 
 boxectl sandbox shell alice-agent -n agents
@@ -107,12 +107,10 @@ spec:
   args: [serve, --port, "8080"]
   env: [{name: MODEL, value: sonnet}]
   resources: {memory: 2Gi}
-  ports: [8080]
 ```
 
 - `Sandbox` specs are immutable; commands, args, and env are literal (no `$(VAR)` expansion); `env` cannot override class or boxe trust variables.
 - Pass scripts to `exec` as arguments rather than piping via `-i` (Kata drops output after non-TTY stdin EOF).
-- `spec.ports` only declares reachable TCP ports; an [IngressPolicy](ingress.md) still decides who can reach `https://<port>-<sandbox>.<namespace>.<ingress-domain>/`.
 
 If a Sandbox enters phase `Failed`, inspect its `Claimed` condition (`kubectl -n agents get box <name> -o jsonpath='{.status.conditions[?(@.type=="Claimed")]}'`). All failure reasons (`ClassNotFound`, `ImageNotAllowed`, `ResourcesNotAllowed`, etc.) are listed in the [Sandbox reference](../reference/sandbox.md#claimed).
 

@@ -57,7 +57,7 @@
 
           <div class="bx-ring-diagram">
             <div class="bx-ring-diagram__outside-label">
-              <span>OUTSIDE THE ROPES · TRUSTED NODE &amp; GATEWAYS</span>
+              <span>OUTSIDE THE ROPES · TRUSTED NODE &amp; GATEWAY</span>
             </div>
 
             <div class="bx-ring-diagram__ropes">
@@ -136,7 +136,7 @@
 
         <div class="bx-corner-col bx-corner-col--ink">
           <div class="bx-corner-col__bar">
-            <span class="bx-corner-col__label">RINGSIDE // NODE &amp; GATEWAYS</span>
+            <span class="bx-corner-col__label">RINGSIDE // NODE &amp; GATEWAY</span>
             <span class="bx-corner-col__tag">ENFORCEMENT PLANE</span>
           </div>
           <dl class="bx-ledger">
@@ -153,8 +153,8 @@
               <dd>Egress Gateway fetches real secrets via <code>boxe-secret://</code> Credential Providers — injecting headers or re-signing AWS SigV4.</dd>
             </div>
             <div class="bx-ledger__row">
-              <dt>Ingress</dt>
-              <dd>Ports are reachable only through <code>boxe-ingress</code> after Caller authentication and per-Sandbox <code>IngressPolicy</code> checks.</dd>
+              <dt>Access</dt>
+              <dd>No inbound network path to Sandbox pods. Interactive access goes through Kubernetes <code>pods/exec</code> under RBAC.</dd>
             </div>
           </dl>
         </div>

@@ -108,15 +108,15 @@ chart-test:
 	$(HELM) unittest deploy/charts/boxe
 
 # Deepcopy code in api/ and the CRDs (the boxe chart's crds/) are
-# generated; commit the output. hack/crd-preserve makes the two policy CRDs'
-# spec schemas non-pruning: every object node under spec is marked
+# generated; commit the output. hack/crd-preserve makes the policy CRD's
+# spec schema non-pruning: every object node under spec is marked
 # x-kubernetes-preserve-unknown-fields.
 CRDS := deploy/charts/boxe/crds
 CONTROLLER_GEN := go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.23.0
 generate:
 	$(CONTROLLER_GEN) object paths=./api/...
 	$(CONTROLLER_GEN) crd paths=./api/... output:crd:artifacts:config=$(CRDS)
-	go run ./hack/crd-preserve $(CRDS)/boxe.boxeai.github.io_egresspolicies.yaml $(CRDS)/boxe.boxeai.github.io_ingresspolicies.yaml
+	go run ./hack/crd-preserve $(CRDS)/boxe.boxeai.github.io_egresspolicies.yaml
 
 # Lint the gRPC contracts under api/proto and regenerate their Go code (committed).
 BUF := go run github.com/bufbuild/buf/cmd/buf@v1.75.0
@@ -175,12 +175,6 @@ GATE_TIMING ?= test
 # (test/e2e/parallel_test.go), so this bounds CPU, not memory.
 E2E_PARALLEL ?= 4
 E2E_TIMEOUT ?= 120m
-# On test timings the Sandbox-to-Sandbox stream lasts 60 s instead of 630 s
-# (its 330 s silence is what outlasts Envoy's 5-minute idle timeout, so only
-# the production-timing run shows that). Set BOXE_E2E_S2S_SSE_SECONDS to
-# override.
-BOXE_E2E_S2S_SSE_SECONDS ?= $(if $(filter test,$(GATE_TIMING)),60,)
-export BOXE_E2E_S2S_SSE_SECONDS
 E2E = go test -tags e2e ./test/e2e/ -count=1 -v -parallel $(E2E_PARALLEL) -timeout $(E2E_TIMEOUT)
 
 # Install the chart as Helm release boxe (hack/helm-deploy.sh): the CRDs
@@ -208,7 +202,7 @@ e2e:
 # boxe-identity and boxe-podcert are not restarted by default (they hold the
 # CAs' signers; add them to GATE_RESTART for a full redeploy).
 GATE_RUN ?=
-GATE_RESTART ?= ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws
+GATE_RESTART ?= ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws
 gate:
 	@hack/e2e-select.sh --check
 	@sel='$(value GATE_RUN)'; [ -n "$$sel" ] || sel="$$(hack/e2e-select.sh -v)"; \
@@ -232,7 +226,7 @@ gate-deploy: registry-gc images sandbox-base-image
 	CTX=$(CTX) hack/prune-netpol.sh
 	CTX=$(CTX) hack/e2e-upstream-ca.sh
 	kubectl --context $(CTX) -n boxe-system rollout restart $(GATE_RESTART)
-	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-ingress deploy/boxe-identity deploy/boxe-podcert deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do \
+	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-identity deploy/boxe-podcert deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do \
 	  kubectl --context $(CTX) -n boxe-system rollout status $$d --timeout=300s || exit 1; done
 
 vm-up:

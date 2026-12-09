@@ -111,9 +111,6 @@ func reportingListWatch(lw cache.ListerWatcherWithContext, h *health) *cache.Lis
 type Watcher struct {
 	TrustDomain string
 	Log         *slog.Logger
-	// Install is the install the policies are compiled for (the ingress
-	// domain and audience); the zero value is policy.DefaultInstall.
-	Install policy.Install
 
 	pods, sandboxes, policies cache.SharedIndexInformer
 	podH, sbxH, polH          *health
@@ -396,7 +393,7 @@ func (w *Watcher) Policy(namespace string, labels map[string]string) (*policy.Po
 	}
 	w.mu.Unlock()
 	if !haveP {
-		p = policy.CompileInstall(w.Install.OrDefault(), selected, dec.invalid)
+		p = policy.CompileChecked(selected, dec.invalid)
 	}
 	w.mu.Lock()
 	if w.gen == gen {

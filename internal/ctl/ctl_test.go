@@ -18,7 +18,7 @@ func runCmd(t *testing.T, stdin string, args ...string) (int, string, string) {
 }
 
 // TestExamples is the CI check that every example policy in the repo
-// (EgressPolicy and IngressPolicy) has a test file next to it (<name>.tests.yaml) that passes, and lints with no
+// has a test file next to it (<name>.tests.yaml) that passes, and lints with no
 // error or warning.
 func TestExamples(t *testing.T) {
 	root := "../../examples"
@@ -35,7 +35,7 @@ func TestExamples(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if strings.Contains(string(data), "kind: EgressPolicy") || strings.Contains(string(data), "kind: IngressPolicy") {
+		if strings.Contains(string(data), "kind: EgressPolicy") {
 			policies = append(policies, p)
 		}
 		return nil
@@ -268,187 +268,5 @@ func TestAmendments(t *testing.T) {
 	}
 	if code, out, _ := runCmd(t, "", "test", "-n", "two", f); code != ExitOK {
 		t.Errorf("-n two: exit %d\n%s", code, out)
-	}
-}
-
-// --ingress-domain and --ingress-audience decide with the install's ingress
-// domain and audience: a sandboxToken rule for another domain is Invalid
-// under the default and valid under its own.
-func TestIngressDomainFlag(t *testing.T) {
-	pol := `apiVersion: boxe.boxeai.github.io/v1alpha1
-kind: EgressPolicy
-metadata: {name: a2a, namespace: research}
-spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: a2a}}
-  rules:
-  - https:
-      hosts: ["*.research.agents.example.test"]
-      routes: [{methods: [POST], paths: [/a2a]}]
-      effects:
-        sandboxToken: {audience: agents-ingress}
-`
-	explain := []string{"explain", "-f", "-", "-n", "research", "-l", "boxe.dev/profile=a2a", "POST", "https://8080-peer.research.agents.example.test/a2a"}
-	code, out, errOut := runCmd(t, pol, explain...)
-	if code == 0 || !strings.Contains(out+errOut, "ingress domain") {
-		t.Fatalf("default install: exit %d, want the policy refused for the ingress domain\n%s%s", code, out, errOut)
-	}
-	code, out, errOut = runCmd(t, pol, "lint", "-f", "-", "--fail-on", "error")
-	if code == 0 {
-		t.Fatalf("lint with the default install: exit 0, want an error\n%s%s", out, errOut)
-	}
-	flags := []string{"--ingress-domain", "agents.example.test", "--ingress-audience", "agents-ingress"}
-	code, out, errOut = runCmd(t, pol, append(explain, flags...)...)
-	if code != 0 || !strings.Contains(out, "allow") {
-		t.Fatalf("own install: exit %d, want an allow\n%s%s", code, out, errOut)
-	}
-	code, out, errOut = runCmd(t, pol, append([]string{"lint", "-f", "-", "--fail-on", "error"}, flags...)...)
-	if code != 0 {
-		t.Fatalf("lint with its own install: exit %d\n%s%s", code, out, errOut)
-	}
-	code, _, errOut = runCmd(t, pol, "lint", "-f", "-", "--ingress-domain", "Not_A_Domain")
-	if code == 0 || !strings.Contains(errOut, "ingress domain") {
-		t.Fatalf("bad --ingress-domain: exit %d: %s", code, errOut)
-	}
-}
-
-// IngressPolicy test files: a policy a cluster would not apply fails the
-// file without running it; a file mixing tests and ingress, or a case with
-// no caller or two, is malformed (exit 2).
-func TestIngressTestFileProblems(t *testing.T) {
-	dir := t.TempDir()
-	good := writeFile(t, dir, "good.yaml", `apiVersion: boxe.boxeai.github.io/v1alpha1
-kind: IngressPolicy
-metadata: {name: p, namespace: ns}
-spec:
-  sandboxSelector: {matchLabels: {boxe.dev/app: a}}
-  rules: [{ports: [8080], from: [{creator: {}}]}]
-`)
-	unknown := writeFile(t, dir, "unknown.yaml", `apiVersion: boxe.boxeai.github.io/v1alpha1
-kind: IngressPolicy
-metadata: {name: p, namespace: ns}
-spec:
-  sandboxSelector: {matchLabels: {boxe.dev/app: a}}
-  rules: [{ports: [8080], from: [{creater: {}}]}]
-`)
-	cases := `namespace: ns
-ingress:
-- target: {name: t, labels: {boxe.dev/app: a}, creator: alice}
-  allow: [{port: 8080, person: {username: alice}}]
-  deny: [{port: 8080, person: {username: bob}}]
-`
-	tf := writeFile(t, dir, "ok.tests.yaml", "policies: [good.yaml]\n"+cases)
-	if code, out, errOut := runCmd(t, "", "test", tf); code != ExitOK {
-		t.Fatalf("good file: exit %d\n%s%s", code, out, errOut)
-	}
-	tf = writeFile(t, dir, "bad.tests.yaml", "policies: [unknown.yaml]\n"+cases)
-	code, out, _ := runCmd(t, "", "test", tf)
-	if code != ExitFailed || !strings.Contains(out, "not run") || !strings.Contains(out, "creater") {
-		t.Fatalf("policy with an unknown field: exit %d, want the file not run\n%s", code, out)
-	}
-	_, _ = good, unknown
-	for name, body := range map[string]string{
-		"both kinds":  "policies: [good.yaml]\ntests:\n- labels: {}\n  allow: [GET https://a.example/]\n" + cases[len("namespace: ns\n"):],
-		"no caller":   "policies: [good.yaml]\ningress:\n- target: {name: t, labels: {}}\n  deny: [{port: 8080}]\n",
-		"two callers": "policies: [good.yaml]\ningress:\n- target: {name: t, labels: {}}\n  deny: [{port: 8080, service: spiffe://x/y, person: {username: a}}]\n",
-		"no port":     "policies: [good.yaml]\ningress:\n- target: {name: t, labels: {}}\n  deny: [{service: spiffe://x/y}]\n",
-	} {
-		tf := writeFile(t, dir, "x.tests.yaml", body)
-		if code, out, errOut := runCmd(t, "", "test", tf); code != ExitUsage {
-			t.Errorf("%s: exit %d, want %d\n%s%s", name, code, ExitUsage, out, errOut)
-		}
-	}
-	if code, out, errOut := runCmd(t, "", "explain", "-f", "../../examples/egress-policies/coding-agent.yaml", "--person", "a", "INGRESS", "8080"); code != ExitUsage {
-		t.Errorf("no IngressPolicy: exit %d\n%s%s", code, out, errOut)
-	}
-}
-
-// TestExplainIngress: explain decides a call to a Sandbox with the Ingress
-// Gateway's code, says which from entry decided and why the others did
-// not match, and refuses flags that belong to the other gateway.
-func TestExplainIngress(t *testing.T) {
-	dir := "../../examples/ingress-policies"
-	code, out, errOut := runCmd(t, "", "explain", "-f", dir, "-n", "research", "-l", "boxe.dev/profile=web-app", "--creator", "alice",
-		"--person", "bob", "--groups", "research-team", "INGRESS", "8080")
-	for _, want := range []string{"decision  allow", "research/web-app rules[0].from[1].groups port 8080",
-		`rules[0].from[0].creator: no match: the person's username "bob" is not the creator "alice"`,
-		"rules[0].from[2].spiffeIDs: no match: spiffeIDs matches services only; the Caller is a person"} {
-		if code != ExitOK || !strings.Contains(out, want) {
-			t.Errorf("allowed call: exit %d, want %q\n%s%s", code, want, out, errOut)
-		}
-	}
-	code, out, _ = runCmd(t, "", "explain", "-o", "json", "-f", dir, "-n", "research", "-l", "boxe.dev/profile=reviewer",
-		"--sandbox", "elsewhere/c", "--sandbox-labels", "boxe.dev/profile=reviewer-client", "INGRESS", "8080")
-	var ex ingressExplanation
-	if err := json.Unmarshal([]byte(out), &ex); code != ExitOK || err != nil || ex.Decision != "deny" || ex.Reason != "NoMatchingRule" ||
-		len(ex.Entries) != 2 || !strings.Contains(ex.Entries[0].Why, "namespace elsewhere") || ex.CallerKind != "Sandbox" {
-		t.Errorf("Sandbox in another namespace: exit %d %+v\n%s", code, ex, out)
-	}
-	code, out, _ = runCmd(t, "", "explain", "-f", dir, "-n", "research", "-l", "boxe.dev/profile=reviewer", "--service", "spiffe://boxe.local/ns/a/sa/b", "INGRESS", "9090")
-	if code != ExitOK || !strings.Contains(out, "no rule of the selected policies names port 9090; they name 8080") {
-		t.Errorf("port no rule names: exit %d\n%s", code, out)
-	}
-	code, out, _ = runCmd(t, "", "explain", "-f", dir, "-n", "research", "-l", "boxe.dev/profile=batch", "--person", "alice", "INGRESS", "8080")
-	if code != ExitOK || !strings.Contains(out, "NoPolicy") {
-		t.Errorf("no policy: exit %d\n%s", code, out)
-	}
-
-	bad := writeFile(t, t.TempDir(), "bad.yaml", `apiVersion: boxe.boxeai.github.io/v1alpha1
-kind: IngressPolicy
-metadata: {name: p, namespace: ns}
-spec:
-  sandboxSelector: {}
-  rules: [{ports: [8080], from: [{creater: {}}]}]
-`)
-	if code, _, errOut := runCmd(t, "", "explain", "-f", bad, "-n", "ns", "--person", "a", "INGRESS", "8080"); code != ExitFailed || !strings.Contains(errOut, "creater") {
-		t.Errorf("invalid policy: exit %d\n%s", code, errOut)
-	}
-	for name, args := range map[string][]string{
-		"no caller":           {"INGRESS", "8080"},
-		"two callers":         {"--person", "a", "--service", "spiffe://boxe.local/ns/a/sa/b", "INGRESS", "8080"},
-		"port 0":              {"--person", "a", "INGRESS", "0"},
-		"as-enforce":          {"--person", "a", "--as-enforce", "INGRESS", "8080"},
-		"caller flag on HTTP": {"--person", "a", "GET", "https://a.example.com/"},
-		"labels without name": {"--sandbox-labels", "boxe.dev/a=b", "INGRESS", "8080"},
-		"no EgressPolicy":     {"GET", "https://a.example.com/"},
-	} {
-		if code, out, errOut := runCmd(t, "", append([]string{"explain", "-f", dir, "-n", "research"}, args...)...); code != ExitUsage {
-			t.Errorf("%s: exit %d, want %d\n%s%s", name, code, ExitUsage, out, errOut)
-		}
-	}
-	if code, out, errOut := runCmd(t, "", "explain", "-f", "../../examples/egress-policies/coding-agent.yaml", "--person", "a", "INGRESS", "8080"); code != ExitUsage {
-		t.Errorf("no IngressPolicy: exit %d\n%s%s", code, out, errOut)
-	}
-}
-
-// TestLintIngress: lint reads EgressPolicies and IngressPolicies from one
-// file, and reports IngressPolicy findings by kind.
-func TestLintIngress(t *testing.T) {
-	dir := t.TempDir()
-	both := writeFile(t, dir, "both.yaml", `apiVersion: boxe.boxeai.github.io/v1alpha1
-kind: EgressPolicy
-metadata: {name: p, namespace: ns}
-spec:
-  sandboxSelector: {}
-  rules: [{https: {hosts: [a.example.com]}}]
----
-apiVersion: boxe.boxeai.github.io/v1alpha1
-kind: IngressPolicy
-metadata: {name: p, namespace: ns}
-spec:
-  sandboxSelector: {}
-  rules:
-  - ports: [8080]
-    from: [{groups: [a, b]}, {groups: [a]}]
-`)
-	code, out, errOut := runCmd(t, "", "lint", "-o", "json", "--fail-on", "warning", "-f", both)
-	var r lintReport
-	if err := json.Unmarshal([]byte(out), &r); code != ExitFailed || err != nil || len(r.Findings) != 1 ||
-		r.Findings[0].Kind != "IngressPolicy" || r.Findings[0].Code != "BX402" || r.Findings[0].Field != "spec.rules[0].from[1]" {
-		t.Errorf("lint: exit %d %+v\n%s%s", code, r, out, errOut)
-	}
-	// An EgressPolicy test file decides with the file's EgressPolicy only.
-	tf := writeFile(t, dir, "p.tests.yaml", "policies: [both.yaml]\nnamespace: ns\ntests:\n- labels: {}\n  allow: [GET https://a.example.com/]\n")
-	if code, out, errOut := runCmd(t, "", "test", tf); code != ExitOK {
-		t.Errorf("egress test over a mixed file: exit %d\n%s%s", code, out, errOut)
 	}
 }

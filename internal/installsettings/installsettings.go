@@ -1,20 +1,18 @@
 // Package installsettings is the install's published settings: the trust
-// domain, the ingress domain, the ingress audience, the RuntimeClasses a
-// Sandbox pod may use, the Credential Provider registry and the image of
-// class-made Sandboxes' trust init container, in one
-// ConfigMap, boxe-system/boxe-install, that any authenticated user may read
-// (deploy/charts/boxe/templates/settings.yaml).
+// domain, the RuntimeClasses a Sandbox pod may use, and the Credential
+// Provider registry, in one ConfigMap, boxe-system/boxe-install, that any
+// authenticated user may read (deploy/charts/boxe/templates/settings.yaml).
 //
 // It is the one source of truth. Every boxe component that takes one of
 // these values gets it from this ConfigMap, through an environment variable
 // (valueFrom.configMapKeyRef) expanded into its flag, so the components
 // cannot disagree with it or with one another; TestInstallSettingsSourced
-// (internal/egress) holds every manifest under deploy/boxe to that. A
+// holds every manifest under deploy/charts/boxe to that. A
 // missing ConfigMap or key stops the pods from starting. The ConfigMap is
 // immutable: changing a value means recreating it and restarting every
 // component, as changing the trust domain needs anyway.
 //
-// boxectl reads it to name a Sandbox's SPIFFE ID and ingress hostnames.
+// boxectl reads it to name a Sandbox's SPIFFE ID.
 // The Sandbox pod admission policy (deploy/charts/boxe/templates/boxe-sandbox-pod.yaml) reads
 // it too, as its parameter object (paramRef), so the set it enforces is the
 // one boxe-node and boxe-identity check.
@@ -32,7 +30,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/boxeai/boxe/internal/credprovider"
-	"github.com/boxeai/boxe/internal/policy"
 	"github.com/boxeai/boxe/internal/spiffeid"
 )
 
@@ -44,9 +41,7 @@ const (
 
 // The ConfigMap's keys.
 const (
-	KeyTrustDomain     = "trustDomain"
-	KeyIngressDomain   = "ingressDomain"
-	KeyIngressAudience = "ingressAudience"
+	KeyTrustDomain = "trustDomain"
 	// KeySandboxRuntimeClasses: the RuntimeClasses a Sandbox pod may run
 	// under, comma-separated, no spaces. kata-qemu on kind.
 	KeySandboxRuntimeClasses = "sandboxRuntimeClasses"
@@ -60,9 +55,7 @@ const (
 // The environment variables the manifests set from those keys, and expand
 // into the components' flags ($(BOXE_TRUST_DOMAIN)).
 const (
-	EnvTrustDomain     = "BOXE_TRUST_DOMAIN"
-	EnvIngressDomain   = "BOXE_INGRESS_DOMAIN"
-	EnvIngressAudience = "BOXE_INGRESS_AUDIENCE"
+	EnvTrustDomain = "BOXE_TRUST_DOMAIN"
 	// EnvSandboxRuntimeClasses is expanded into --sandbox-runtime-classes.
 	EnvSandboxRuntimeClasses = "BOXE_SANDBOX_RUNTIME_CLASSES"
 	// EnvCredentialProviders is expanded into boxe-extproc's
@@ -73,17 +66,13 @@ const (
 // EnvKeys maps each environment variable to its ConfigMap key.
 var EnvKeys = map[string]string{
 	EnvTrustDomain:           KeyTrustDomain,
-	EnvIngressDomain:         KeyIngressDomain,
-	EnvIngressAudience:       KeyIngressAudience,
 	EnvSandboxRuntimeClasses: KeySandboxRuntimeClasses,
 	EnvCredentialProviders:   KeyCredentialProviders,
 }
 
 // Settings are the install's published settings.
 type Settings struct {
-	TrustDomain     string `json:"trustDomain"`
-	IngressDomain   string `json:"ingressDomain"`
-	IngressAudience string `json:"ingressAudience"`
+	TrustDomain string `json:"trustDomain"`
 	// SandboxRuntimeClasses is the key's value as published; RuntimeClasses
 	// parses it.
 	SandboxRuntimeClasses string `json:"sandboxRuntimeClasses"`
@@ -107,7 +96,7 @@ func (s Settings) Validate() error {
 			return err
 		}
 	}
-	return (policy.Install{IngressDomain: s.IngressDomain, IngressAudience: s.IngressAudience}).Validate()
+	return nil
 }
 
 // FromConfigMap reads and validates the settings. Every key is required but
@@ -116,14 +105,16 @@ func FromConfigMap(cm *corev1.ConfigMap) (Settings, error) {
 	if cm == nil {
 		return Settings{}, fmt.Errorf("ConfigMap %s/%s not found", Namespace, Name)
 	}
-	for _, k := range []string{KeyTrustDomain, KeyIngressDomain, KeyIngressAudience, KeySandboxRuntimeClasses} {
+	for _, k := range []string{KeyTrustDomain, KeySandboxRuntimeClasses} {
 		if _, ok := cm.Data[k]; !ok {
 			return Settings{}, fmt.Errorf("ConfigMap %s/%s has no key %s", cm.Namespace, cm.Name, k)
 		}
 	}
-	s := Settings{TrustDomain: cm.Data[KeyTrustDomain], IngressDomain: cm.Data[KeyIngressDomain], IngressAudience: cm.Data[KeyIngressAudience],
+	s := Settings{
+		TrustDomain:           cm.Data[KeyTrustDomain],
 		SandboxRuntimeClasses: cm.Data[KeySandboxRuntimeClasses],
-		CredentialProviders:   cm.Data[KeyCredentialProviders]}
+		CredentialProviders:   cm.Data[KeyCredentialProviders],
+	}
 	if err := s.Validate(); err != nil {
 		return Settings{}, fmt.Errorf("ConfigMap %s/%s: %w", cm.Namespace, cm.Name, err)
 	}

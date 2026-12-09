@@ -1,24 +1,21 @@
-# boxe-controller: writes each EgressPolicy's Accepted condition and
-# each IngressPolicy's, and reconciles each boxe Sandbox into a
-# SandboxClaim, rendering its SandboxClass into a SandboxTemplate and
-# an empty SandboxWarmPool first; it writes each SandboxClass's
-# Accepted condition. See cmd/boxe-controller, internal/policystatus,
-# internal/ingressstatus and internal/sandboxreconcile.
+# boxe-controller: writes each EgressPolicy's Accepted condition,
+# reconciles each boxe Sandbox into a SandboxClaim (rendering its
+# SandboxClass into a SandboxTemplate and an empty SandboxWarmPool first),
+# writes each SandboxClass's Accepted condition, and maintains per-Team
+# NetworkPolicy fences. See cmd/boxe-controller, internal/policystatus,
+# internal/sandboxreconcile and internal/fence.
 #
-# The Sandbox reconciler creates claims as itself, copying the boxe
-# Sandbox's creator stamp: the boxe-backend-writer admission policy lets
-# this service account, and no other, create claims, templates and warm
-# pools. It has no impersonate rule (TestBoxeControllerCannotImpersonate): it can only ever
-# act as itself.
+# The Sandbox reconciler creates claims as itself: the boxe-backend-writer
+# admission policy lets this service account, and no other, create claims,
+# templates and warm pools. It has no impersonate rule
+# (TestBoxeControllerCannotImpersonate): it can only ever act as itself.
 #
 # It reads what boxe-egress reads (Pods and Sandboxes, metadata only;
-# EgressPolicies; the EgressPolicy CRD, by name), IngressPolicies and the
-# IngressPolicy CRD (by name, for its generation: the watch is re-opened on
-# every schema change), and writes only the status subresource of both
-# policy kinds. It reads no Secret and holds no
-# component certificate: it talks only to the API server. One replica,
-# Recreate: the status it writes is reporting only (the gateway never reads
-# it), so a gap during a restart costs nothing but freshness.
+# EgressPolicies), and writes only the status subresource of EgressPolicy.
+# It reads no Secret and holds no component certificate: it talks only to
+# the API server. One replica, Recreate: the status it writes is reporting
+# only (the gateway never reads it), so a gap during a restart costs
+# nothing but freshness.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: boxe-controller, namespace: boxe-system}
@@ -74,12 +71,6 @@ rules:
 - apiGroups: [boxe.boxeai.github.io]
   resources: [egresspolicies/status]
   verbs: [patch]
-- apiGroups: [boxe.boxeai.github.io]
-  resources: [ingresspolicies]
-  verbs: [list, watch]
-- apiGroups: [boxe.boxeai.github.io]
-  resources: [ingresspolicies/status]
-  verbs: [patch]
 # The per-namespace NetworkPolicy fence: writes boxe-fence in Team namespaces
 # and marks each namespace fenced (boxe.dev/fenced=true) once it is in place.
 - apiGroups: [""]
@@ -116,18 +107,12 @@ spec:
         env:
         {{- include "boxe.apiTimingEnv" . | nindent 8 }}
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
-        - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
-        - {name: BOXE_INGRESS_AUDIENCE, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressAudience}}}
         - {name: BOXE_SANDBOX_RUNTIME_CLASSES, valueFrom: {configMapKeyRef: {name: boxe-install, key: sandboxRuntimeClasses}}}
         args:
         - run
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
         - --health-listen=:8081
         - --metrics-listen=:9091
-        # The install's ingress settings, equal to boxe-egress's and
-        # boxe-ingress's: which sandboxToken rules are valid.
-        - --ingress-domain=$(BOXE_INGRESS_DOMAIN)
-        - --ingress-audience=$(BOXE_INGRESS_AUDIENCE)
         # The Sandbox renderer: which RuntimeClasses a SandboxClass
         # may name.
         - --sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)

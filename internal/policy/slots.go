@@ -81,10 +81,7 @@ func (p *Policy) coveringSlot(k slotKey) (slot, bool) {
 			covering = append(covering, HostPattern{kind: kindWildcard, name: parent})
 		}
 	}
-	if !p.install.inIngressDomain(k.pattern) {
-		// "*" matches no name in the ingress domain (Install).
-		covering = append(covering, HostPattern{kind: kindAny})
-	}
+	covering = append(covering, HostPattern{kind: kindAny})
 	for _, c := range covering {
 		if s, ok := p.slots[slotKey{pattern: c, legPort: k.legPort}]; ok {
 			return s, true
@@ -149,7 +146,7 @@ func (p *Policy) ShadowedAudit() []Shadow {
 			}
 			switch {
 			case k.pattern.kind == kindWildcard && ek.pattern.kind == kindExact && parentOf(ek.pattern.name) == k.pattern.name,
-				k.pattern.kind == kindAny && !p.install.inIngressDomain(ek.pattern):
+				k.pattern.kind == kindAny:
 				add(as, es, ek.pattern.String())
 			}
 		}

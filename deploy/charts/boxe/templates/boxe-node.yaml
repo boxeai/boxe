@@ -12,12 +12,6 @@
 # (-egress-gateway, default boxe-egress.boxe-system.svc:8443) as an mTLS
 # HTTP/2 CONNECT. Sandbox keys and certificates live only in this process's
 # memory.
-# Ingress delivery listens on the node's address ($HOST_IP:9444,
-# -ingress-delivery-listen) for mTLS HTTP/2 CONNECTs from the Ingress Gateway
-# only (spiffe://boxe.local/ns/boxe-system/sa/boxe-ingress), checks the named
-# Sandbox against this node's objects and registrations, and dials its pod
-# port from a socket marked 0x0b0e, the only mark the rule set's output chain
-# admits towards a Sandbox (docs/dev/contracts/ingress-delivery.md).
 # It reads NetworkPolicies in every namespace and writes a Warning Event
 # regarding each one that selects a Sandbox pod on the node whose interface
 # has tc or TCX programs behind boxe's head program, which therefore never
@@ -208,11 +202,6 @@ spec:
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         args:
         - {{ printf "-exempt-namespaces=%s" (join "," .Values.node.exemptNamespaces) | quote }}
-        # The install's ingress settings, equal to boxe-egress's: the
-        # DNS relay answers an ingress hostname only where a sandboxToken
-        # rule covers it.
-        - -ingress-domain=$(BOXE_INGRESS_DOMAIN)
-        - -ingress-audience=$(BOXE_INGRESS_AUDIENCE)
         - -metrics-listen=:9465
         # The install's trust domain (deploy/charts/boxe/templates/settings.yaml).
         - -trust-domain=$(BOXE_TRUST_DOMAIN)
@@ -226,12 +215,9 @@ spec:
         # Sandboxes cannot reach it: their TCP goes to their Tunnel.
         ports:
         - {name: metrics, containerPort: 9465}
-        - {name: ingress-deliv, containerPort: 9444}
         env:
         {{- include "boxe.apiTimingEnv" . | nindent 8 }}
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
-        - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
-        - {name: BOXE_INGRESS_AUDIENCE, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressAudience}}}
         - {name: BOXE_SANDBOX_RUNTIME_CLASSES, valueFrom: {configMapKeyRef: {name: boxe-install, key: sandboxRuntimeClasses}}}
         - name: NODE_NAME
           valueFrom: {fieldRef: {fieldPath: spec.nodeName}}

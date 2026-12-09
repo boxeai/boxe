@@ -11,7 +11,7 @@ import (
 // a cluster-scoped, admin-only, fully typed description of one kind of
 // microVM. It fixes the RuntimeClass, the image the Sandbox may run, its
 // size, its security level, the labels policies select it on and where it
-// may be placed. The TCP ports are the Sandbox's own. It holds no pod template
+// may be placed. It holds no pod template
 // and no driver configuration: boxe-controller renders the pod from these
 // fields (internal/sandboxrender), and the rules that protect the node
 // stay fixed whatever a class says.

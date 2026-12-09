@@ -3,8 +3,7 @@
 // Failure modes: for each failure the
 // plan names, what a Guest sees while it lasts (the fail-closed result) and
 // how long recovery takes once the failed part returns, from one Kata Guest
-// on kind; plus a junk-name flood against the ingress listener. This suite
-// logs one "RESULT" line per row.
+// on kind. This suite logs one "RESULT" line per row.
 //
 // Namespace boxe-e2e-failure, testdata in test/e2e/failure. One claimed
 // Sandbox, fm-a, on the Sandbox node with the fewest platform pods, whose
@@ -38,8 +37,6 @@
 //     streams survive an additive change and are reset within 5 s of their
 //     policy's deletion; a tunnel opened inside the narrowing window through
 //     gateways whose API access is dropped is reset at its end.
-//   - A flood of junk server names straight at one boxe-ingress
-//     replica, a hostname in use and a cold hostname tried meanwhile.
 //   - Node reboot, last, only with BOXE_E2E_REBOOT=1: `docker restart` of
 //     the Sandbox's kind node; the Guest probes a listener on the other node
 //     directly from its first instant, and the listener records anything
@@ -68,7 +65,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -81,8 +77,6 @@ import (
 const (
 	fmNS       = "boxe-e2e-failure"
 	fmPod      = "fm-a"
-	fmSelf     = "8080-fm-a.boxe-e2e-failure.sandboxes.internal"
-	fmJunk     = "boxe-e2e-failure.sandboxes.internal"
 	fmLifetime = time.Minute
 	fmLifeFlag = "--sandbox-certificate-lifetime="
 	fmTable    = "fm_e2e"
@@ -93,7 +87,6 @@ const (
 	fmPass  = "pass:www.example.org"
 	fmCred  = "cred:www.example.com:/fm/cred"
 	fmAWS   = "aws:s3.us-east-1.amazonaws.com:/fm-none/x"
-	fmSelfC = "self:" + fmSelf + ":/fm"
 	fmDNS   = "dns:example.com"
 )
 
@@ -634,15 +627,14 @@ func (s *fmSuite) gatewayDiag(t *testing.T, name, selector, node, podUID string,
 	}
 	t.Log(b.String())
 	// Last: dlLines fails the test outright if it cannot list the pods.
-	t.Logf("decisions about %s after the lift: boxe-egress %s; boxe-ingress %s", fmPod,
-		fmCount(fmReasons(dlLines(t, "boxe.decision", lifted), podUID)),
-		fmCount(fmReasons(fmLogs("app.kubernetes.io/name=boxe-ingress", "extproc", "boxe.decision", lifted), podUID)))
+	t.Logf("decisions about %s after the lift: boxe-egress %s", fmPod,
+		fmCount(fmReasons(dlLines(t, "boxe.decision", lifted), podUID)))
 }
 
 // Disruptive, runs alone: blocks the API, scales, kills and re-configures components.
 func TestFailureModes(t *testing.T) {
 	s := &fmSuite{t: t}
-	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-ingress", "deploy/boxe-identity", "deploy/boxe-controller",
+	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-identity", "deploy/boxe-controller",
 		"deploy/boxe-credprovider-k8s", "deploy/boxe-credprovider-aws", "deploy/boxe-podcert", "ds/boxe-node"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=180s")
 	}
@@ -712,22 +704,6 @@ func TestFailureModes(t *testing.T) {
 	dlKubectl(t, "-n", dlInstallNS, "patch", "deploy/boxe-identity", "--type=json", "-p", string(patch))
 	dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deploy/boxe-identity", "--timeout=120s")
 
-	// The flood client's image.
-	bin := t.TempDir()
-	build := exec.Command("go", "build", "-o", filepath.Join(bin, "e2e-failure-flood"), "./test/e2e/failure/flood")
-	build.Dir = dlRoot
-	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("building the flood client: %v\n%s", err, out)
-	}
-	img := exec.Command("bash", "-c", fmt.Sprintf(`set -e
-docker build -q --build-arg CMD=e2e-failure-flood -t boxe/e2e-failure-flood:dev -f Dockerfile %s >/dev/null
-hack/image-push.sh boxe/e2e-failure-flood:dev`, bin))
-	img.Dir, img.Env = dlRoot, dockerEnv(t)
-	if out, err := img.CombinedOutput(); err != nil {
-		t.Fatalf("flood image: %v\n%s", err, out)
-	}
-
 	manifests, err := os.ReadFile(filepath.Join(dlRoot, "test/e2e/failure/manifests.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -752,9 +728,9 @@ k %[4]s apply -f -`, dlCtx, fmNS, fmRand(), strings.Join(asBoxeController, " "))
 		out, err := dlTry("-n", fmNS, "get", "pod", fmPod)
 		return err == nil, out
 	})
-	dlKubectl(t, "-n", fmNS, "wait", "pod/"+fmPod, "pod/fm-listener", "pod/fm-flood", "--for=condition=Ready", "--timeout=300s")
+	dlKubectl(t, "-n", fmNS, "wait", "pod/"+fmPod, "pod/fm-listener", "--for=condition=Ready", "--timeout=300s")
 	podUID := strings.TrimSpace(dlKubectl(t, "-n", fmNS, "get", "pod", fmPod, "-o", "jsonpath={.metadata.uid}"))
-	s.healthy(t, 3*time.Minute, fmTLS, fmFresh, fmPass, fmCred, fmAWS, fmSelfC, fmDNS)
+	s.healthy(t, 3*time.Minute, fmTLS, fmFresh, fmPass, fmCred, fmAWS, fmDNS)
 	s.measureOffset(t)
 
 	t.Run("egress-gateway-down", func(t *testing.T) { s.egressDown(t, podUID) })
@@ -768,7 +744,6 @@ k %[4]s apply -f -`, dlCtx, fmNS, fmRand(), strings.Join(asBoxeController, " "))
 	t.Run("policy-deleted-with-open-connections", func(t *testing.T) { s.policyDeleted(t, podUID) })
 	t.Run("policy-narrowed-window-through-a-stale-gateway", func(t *testing.T) { s.narrowWindow(t, podUID) })
 	t.Run("policy-selector-misspelled-with-open-connections", func(t *testing.T) { s.policyMisspelled(t, podUID) })
-	t.Run("D67-flood-at-the-ingress-listener", func(t *testing.T) { s.d67(t) })
 	t.Run("node-reboot", func(t *testing.T) { s.reboot(t, podUID) })
 }
 
@@ -1033,7 +1008,7 @@ func (s *fmSuite) identityDown(t *testing.T, podUID string) {
 // nodeAgentKilled: SIGKILL to boxe-node's process on the Sandbox's node.
 func (s *fmSuite) nodeAgentKilled(t *testing.T, podUID string) {
 	direct := "direct:" + s.listenIP + ":" + fmListen
-	s.healthy(t, 2*time.Minute, fmTLS, fmDNS, fmSelfC)
+	s.healthy(t, 2*time.Minute, fmTLS, fmDNS)
 	pod := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-node",
 		"--field-selector=spec.nodeName="+s.node, "-o", "jsonpath={.items[0].metadata.name}"))
 	cid := strings.TrimPrefix(strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "pod", pod, "-o",
@@ -1053,7 +1028,7 @@ func (s *fmSuite) nodeAgentKilled(t *testing.T, podUID string) {
 		returned = time.Now()
 		return st != restarts0+"/true" && strings.HasSuffix(st, "/true"), st
 	})
-	s.healthy(t, 2*time.Minute, fmTLS, fmDNS, fmSelfC)
+	s.healthy(t, 2*time.Minute, fmTLS, fmDNS)
 	ticks := w.stop()
 	first, ok := fmFirstFail(ticks, fmTLS, killed.Add(-time.Second))
 	var guest string
@@ -1097,14 +1072,11 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 	type comp struct {
 		name, selector string
 	}
-	// The gateways: their views go stale (internal/freshness) and they
-	// refuse, within their stale-after of the block.
-	for _, c := range []comp{{"boxe-egress", "app.kubernetes.io/name=boxe-egress"}, {"boxe-ingress", "app.kubernetes.io/name=boxe-ingress"}} {
+	// The gateway: its view goes stale (internal/freshness) and it
+	// refuses, within its stale-after of the block.
+	for _, c := range []comp{{"boxe-egress", "app.kubernetes.io/name=boxe-egress"}} {
 		t.Run(c.name, func(t *testing.T) {
 			check := fmTLS
-			if c.name == "boxe-ingress" {
-				check = fmSelfC
-			}
 			s.healthy(t, 2*time.Minute, check)
 			w := s.watch(10*time.Minute, "0.5", check)
 			since := time.Now()
@@ -1372,131 +1344,6 @@ spec:
 			"the replacement pod cannot start without its component certificate ("+fresh+": "+strings.TrimSpace(state)+" 30 s after the deletion); the Guest's credentialed requests meanwhile, on the remaining replica: "+guest,
 			fmt.Sprintf("replacement pod Ready %.1f s after the rule was lifted", readyAt.Sub(returned).Seconds()))
 	})
-}
-
-// policyDeleted: the EgressPolicy is deleted while an inspected and a
-// passthrough connection are open, then re-applied.
-// d67: a flood of junk server names straight at one boxe-ingress replica.
-func (s *fmSuite) d67(t *testing.T) {
-	// The live rate, from the running certs container.
-	args := dlKubectl(t, "-n", dlInstallNS, "get", "deploy/boxe-ingress", "-o", `jsonpath={.spec.template.spec.containers[?(@.name=="certs")].args}`)
-	rate := 0.0
-	for _, a := range strings.Split(strings.Trim(args, "[]"), ",") {
-		a = strings.Trim(strings.TrimSpace(a), `"`)
-		if v, ok := strings.CutPrefix(a, "--new-name-rate="); ok {
-			rate, _ = strconv.ParseFloat(v, 64)
-		}
-	}
-	if rate <= 0 {
-		t.Fatalf("no --new-name-rate in the certs container's args %s", args)
-	}
-	pod := dlPods(t, "app.kubernetes.io/name=boxe-ingress")[0]
-	ip := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "pod", pod, "-o", "jsonpath={.status.podIP}"))
-	metric := func(series string) float64 {
-		body := dlKubectl(t, "get", "--raw", fmt.Sprintf("/api/v1/namespaces/%s/pods/%s:9092/proxy/metrics", dlInstallNS, pod))
-		for _, l := range strings.Split(body, "\n") {
-			if v, ok := strings.CutPrefix(l, series+" "); ok {
-				f, _ := strconv.ParseFloat(strings.TrimSpace(v), 64)
-				return f
-			}
-		}
-		t.Fatalf("%s: no %s", pod, series)
-		return 0
-	}
-	limited0, mints0 := metric(`boxe_ingress_certs_refusals_total{reason="rate_limited"}`), metric("boxe_ingress_certs_mints_total")
-	s.healthy(t, 2*time.Minute, fmSelfC)
-	// fm-a's hostname for a port nobody has used: no replica has certified
-	// it, in this run or an earlier one (the minter cannot tell it from a
-	// declared port's).
-	var port [2]byte
-	_, _ = rand.Read(port[:])
-	cold := fmt.Sprintf("%d-fm-a.boxe-e2e-failure.sandboxes.internal", 20000+int(port[0])<<8%10000+int(port[1]))
-	out := dlKubectl(t, "-n", fmNS, "exec", "fm-flood", "--", "/app", "d67", "-addr="+ip+":8443", "-junk-suffix="+fmJunk,
-		"-warm="+fmSelf, "-cold="+cold, "-workers=16", "-duration=20s")
-	var r struct {
-		Workers        int     `json:"workers"`
-		FloodSeconds   float64 `json:"flood_seconds"`
-		JunkHandshakes int64   `json:"junk_handshakes"`
-		JunkCertified  int64   `json:"junk_certified"`
-		Warm           []struct {
-			OK  bool   `json:"ok"`
-			Err string `json:"err"`
-		} `json:"warm"`
-		WarmFailed int `json:"warm_failed"`
-		ColdDuring []struct {
-			At     float64 `json:"at"`
-			OK     bool    `json:"ok"`
-			Err    string  `json:"err"`
-			Serial string  `json:"serial"`
-		} `json:"cold_during"`
-		ColdAfter    []json.RawMessage `json:"cold_after"`
-		ColdRecovery float64           `json:"cold_recovery_seconds"`
-		Error        string            `json:"error"`
-	}
-	line := out[strings.LastIndex(strings.TrimSpace(out), "\n")+1:]
-	if err := json.Unmarshal([]byte(line), &r); err != nil || r.Error != "" {
-		t.Fatalf("flood: %v %s\n%s", err, r.Error, out)
-	}
-	limited1, mints1 := metric(`boxe_ingress_certs_refusals_total{reason="rate_limited"}`), metric("boxe_ingress_certs_mints_total")
-	t.Logf("flood: %+v", r)
-	if r.WarmFailed != 0 || len(r.Warm) == 0 {
-		t.Errorf("hostname in use: %d of %d handshakes failed during the flood", r.WarmFailed, len(r.Warm))
-	}
-	// The cold hostname must be refused during the flood, except that at
-	// most one certificate may be issued for it (decided by the user on
-	// 2026-11-30). The junk and the cold name compete for the same 1/s
-	// new-name token; with about 2000 junk handshakes a second the junk
-	// nearly always wins it, but not always (one win at 8.0 s in the gate of
-	// 2026-11-30). The claim is that a flood
-	// cannot buy certificates beyond the rate, not that a legitimate name is
-	// starved; one issuance inside the rate is the limiter working, not a
-	// bypass. Tries after the win may reuse its leaf, because the minter
-	// serves a live leaf without taking a new token. What still fails: a
-	// second certificate (another serial) for the name during the flood, a
-	// success without a certificate, a failed handshake for the name in use,
-	// a flat rate_limited counter, and a slow recovery after the flood.
-	coldRefused, coldLeaf := 0, ""
-	for _, a := range r.ColdDuring {
-		if a.Serial != "" {
-			switch {
-			case coldLeaf == "":
-				coldLeaf = a.Serial
-				t.Logf("cold hostname won the new-name token during the flood at %.1f s (serial %s); allowed once", a.At, a.Serial)
-			case a.Serial != coldLeaf:
-				t.Errorf("a second certificate for the cold hostname during the flood at %.1f s (serial %s after %s)", a.At, a.Serial, coldLeaf)
-			}
-		} else if a.OK {
-			t.Errorf("cold hostname answered without a certificate during the flood at %.1f s", a.At)
-		}
-		if !a.OK {
-			coldRefused++
-		}
-	}
-	if len(r.ColdDuring) == 0 {
-		t.Errorf("cold hostname never tried during the flood")
-	}
-	limit := 1 / rate
-	if r.ColdRecovery < 0 {
-		t.Errorf("cold hostname never certified after the flood (%d tries)", len(r.ColdAfter))
-	} else if r.ColdRecovery > limit+0.5 {
-		t.Errorf("cold hostname certified %.2f s after the flood, want within 1/rate = %.1f s (+0.5 s)", r.ColdRecovery, limit)
-	}
-	if limited1 <= limited0 {
-		t.Errorf("rate_limited did not grow on %s: %v -> %v", pod, limited0, limited1)
-	}
-	var coldErr string
-	if len(r.ColdDuring) > 0 {
-		coldErr = r.ColdDuring[0].Err
-	}
-	coldWin := ""
-	if coldLeaf != "" {
-		coldWin = "; one certificate issued for it during the flood, allowed"
-	}
-	s.result("flood at the ingress listener", fmt.Sprintf("%d workers opening TLS with junk names straight at %s for %.0f s: %d handshakes, %d certified (burst and rate), `rate_limited` %v -> %v, mints %v -> %v",
-		r.Workers, pod, r.FloodSeconds, r.JunkHandshakes, r.JunkCertified, limited0, limited1, mints0, mints1),
-		fmt.Sprintf("hostname in use: %d of %d verified handshakes and requests succeeded; cold hostname: refused %d of %d tries during the flood (%s)%s",
-			len(r.Warm)-r.WarmFailed, len(r.Warm), coldRefused, len(r.ColdDuring), coldErr, coldWin),
-		fmt.Sprintf("cold hostname certified %.2f s after the flood ended (1/rate = %.1f s)", r.ColdRecovery, limit))
 }
 
 // reboot restarts the Sandbox's kind node container.

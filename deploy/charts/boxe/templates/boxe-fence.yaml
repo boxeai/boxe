@@ -40,7 +40,7 @@ spec:
       object.metadata.?ownerReferences.orValue([]).exists(r,
         r.apiVersion.startsWith('agents.x-k8s.io/') || r.apiVersion.startsWith('extensions.agents.x-k8s.io/')) ||
       object.metadata.?labels.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/')) ||
-      object.metadata.?annotations.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/') || k == 'boxe.dev/creator')
+      object.metadata.?annotations.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/'))
   - name: fence-label-absent
     expression: "!object.metadata.?labels[?'boxe.dev/fenced'].hasValue()"
   mutations:
@@ -69,7 +69,7 @@ spec:
       object.metadata.?ownerReferences.orValue([]).exists(r,
         r.apiVersion.startsWith('agents.x-k8s.io/') || r.apiVersion.startsWith('extensions.agents.x-k8s.io/')) ||
       object.metadata.?labels.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/')) ||
-      object.metadata.?annotations.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/') || k == 'boxe.dev/creator')
+      object.metadata.?annotations.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/'))
   - name: fenced
     expression: object.metadata.?labels[?'boxe.dev/fenced']
   - name: oldFenced

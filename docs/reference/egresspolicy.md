@@ -56,7 +56,7 @@ spec:
 | `spec.rules[].https.hosts` | []string | yes | 1–64 unique host patterns (exact, `*.domain`, or `*`). |
 | `spec.rules[].https.ports` | []int | `[443]` | 1–16 unique ports (1–65535). |
 | `spec.rules[].https.routes` | []route | omitted: any | ≤32 routes (`[]` denies all requests). |
-| `spec.rules[].https.effects` | object | no | Exactly one of `replaceHeaders`, `resignAwsSigV4`, `sandboxToken`. |
+| `spec.rules[].https.effects` | object | no | Exactly one of `replaceHeaders`, `resignAwsSigV4`. |
 | `spec.rules[].http` | object | one of 3 | Cleartext HTTP inspected (`Inspect`). |
 | `spec.rules[].http.hosts` | []string | yes | 1–64 unique host patterns. |
 | `spec.rules[].http.ports` | []int | `[80]` | 1–16 unique ports (1–65535). |
@@ -84,16 +84,14 @@ spec:
 | `spec.rules[].https.effects.replaceHeaders[].prefix`<br>`spec.rules[].http.effects.replaceHeaders[].prefix` | string | no | Prepended verbatim (e.g. `"Bearer "`); printable ASCII + tab only. |
 | `spec.rules[].https.effects.replaceHeaders[].credentialUri`<br>`spec.rules[].http.effects.replaceHeaders[].credentialUri` | string | one of 2 | `boxe-secret://<provider>/<path>` (≤4096 B, ≥2 segments). |
 | `spec.rules[].https.effects.replaceHeaders[].sandboxJwt`<br>`spec.rules[].http.effects.replaceHeaders[].sandboxJwt` | object | one of 2 | Mints a Sandbox Token for external OIDC relying parties. |
-| `spec.rules[].https.effects.replaceHeaders[].sandboxJwt.audiences`<br>`spec.rules[].http.effects.replaceHeaders[].sandboxJwt.audiences` | []string | yes | Exactly 1 audience (1–256 printable ASCII, no spaces; `ingressAudience` and `sts.amazonaws.com` refused). |
+| `spec.rules[].https.effects.replaceHeaders[].sandboxJwt.audiences`<br>`spec.rules[].http.effects.replaceHeaders[].sandboxJwt.audiences` | []string | yes | Exactly 1 audience (1–256 printable ASCII, no spaces; `sts.amazonaws.com` refused). |
 | `spec.rules[].https.effects.replaceHeaders[].sandboxJwt.expirationSeconds`<br>`spec.rules[].http.effects.replaceHeaders[].sandboxJwt.expirationSeconds` | int | yes | 300–3600 s (cached until 1/3 lifetime remains). |
 | `spec.rules[].https.effects.resignAwsSigV4` | object | no | Re-signs AWS SigV4 requests (`https` only). |
 | `spec.rules[].https.effects.resignAwsSigV4.credentialUri` | string | yes | `boxe-secret://aws.boxe.dev/role/<ARN>` or `boxe-secret://k8s.boxe.dev/<ns>/<secret>`. |
 | `spec.rules[].https.effects.resignAwsSigV4.endpoint` | object | no | Fixed `(region, service)` scope for non-AWS endpoints. |
 | `spec.rules[].https.effects.resignAwsSigV4.endpoint.region` | string | yes | 1–64 `[a-z0-9-]`. |
 | `spec.rules[].https.effects.resignAwsSigV4.endpoint.service` | string | yes | 1–64 `[a-z0-9-]`. |
-| `spec.rules[].https.effects.sandboxToken` | object | no | Attaches `boxe-sandbox-token` for [ingress-domain](#the-ingress-domain) targets (`https` only). |
-| `spec.rules[].https.effects.sandboxToken.audience` | string | yes | Must equal install's `ingressAudience`. |
-| `spec.rules[].http.effects.resignAwsSigV4`<br>`spec.rules[].http.effects.resignAwsSigV4.credentialUri`<br>`spec.rules[].http.effects.resignAwsSigV4.endpoint`<br>`spec.rules[].http.effects.resignAwsSigV4.endpoint.region`<br>`spec.rules[].http.effects.resignAwsSigV4.endpoint.service`<br>`spec.rules[].http.effects.sandboxToken`<br>`spec.rules[].http.effects.sandboxToken.audience` | — | — | Shared schema type; refused on `http` by CEL validation. |
+| `spec.rules[].http.effects.resignAwsSigV4`<br>`spec.rules[].http.effects.resignAwsSigV4.credentialUri`<br>`spec.rules[].http.effects.resignAwsSigV4.endpoint`<br>`spec.rules[].http.effects.resignAwsSigV4.endpoint.region`<br>`spec.rules[].http.effects.resignAwsSigV4.endpoint.service` | — | — | Shared schema type; refused on `http` by CEL validation. |
 
 ### Status
 
@@ -112,7 +110,3 @@ spec:
 ## Effects
 
 Effects run only on route-allowed requests; failures fail closed (never sent uncredentialed). `replaceHeaders` skips missing headers and rejects duplicate headers; `resignAwsSigV4` validates AWS scope against the hostname (or `endpoint`) and re-signs last; see [Credential Providers](./credential-providers.md#selecting-providers-credentialproviders) and [namespace policy](./credential-providers.md#the-namespace-policy).
-
-## The ingress domain
-
-`settings.ingressDomain` (default `sandboxes.internal`) is reserved for `sandboxToken` rules: `*` never matches it, and non-`sandboxToken` rules naming it are `Invalid`. `boxe-egress` strips any Guest `boxe-sandbox-token` header on all traffic, attaches a minted token, and forwards directly to `boxe-ingress`.

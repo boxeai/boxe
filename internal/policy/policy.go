@@ -313,8 +313,6 @@ type Policy struct {
 	audit      map[slotKey]slot
 	byName     map[HostPattern][]legPort
 	rejections []Rejection
-	// install holds the ingress-domain reservation (ingress.go).
-	install Install
 }
 
 type legPort struct {
@@ -361,10 +359,8 @@ type entry struct {
 // select it (see Select). It never fails: problems reject the policies
 // involved, which Rejections reports and which only ever narrow what is
 // allowed.
-//
-// The install is DefaultInstall; CompileInstall names it.
 func Compile(policies []*v1alpha1.EgressPolicy) *Policy {
-	return CompileInstall(DefaultInstall(), policies, nil)
+	return CompileChecked(policies, nil)
 }
 
 // CompileChecked is Compile with problems found before compiling, such as
@@ -372,13 +368,6 @@ func Compile(policies []*v1alpha1.EgressPolicy) *Policy {
 // as Invalid with those messages, and keeps denying the hosts it names, as
 // for any other invalid policy.
 func CompileChecked(policies []*v1alpha1.EgressPolicy, invalid map[PolicyRef][]string) *Policy {
-	return CompileInstall(DefaultInstall(), policies, invalid)
-}
-
-// CompileInstall is CompileChecked for install: its ingress domain and
-// audience decide which sandboxToken rules are valid, and "*" never matches
-// a name in that domain (see Install).
-func CompileInstall(install Install, policies []*v1alpha1.EgressPolicy, invalid map[PolicyRef][]string) *Policy {
 	sorted := make([]*v1alpha1.EgressPolicy, 0, len(policies))
 	for _, p := range policies {
 		if p != nil {
@@ -390,11 +379,11 @@ func CompileInstall(install Install, policies []*v1alpha1.EgressPolicy, invalid 
 	})
 	sorted = slices.CompactFunc(sorted, func(a, b *v1alpha1.EgressPolicy) bool { return refOf(a) == refOf(b) })
 
-	out := &Policy{selected: len(sorted), slots: map[slotKey]slot{}, audit: map[slotKey]slot{}, byName: map[HostPattern][]legPort{}, install: install}
+	out := &Policy{selected: len(sorted), slots: map[slotKey]slot{}, audit: map[slotKey]slot{}, byName: map[HostPattern][]legPort{}}
 	rejected := map[PolicyRef]*Rejection{}
 	var entries []entry
 	for _, p := range sorted {
-		es, errs := expand(p, install)
+		es, errs := expand(p)
 		errs = append(slices.Clone(invalid[refOf(p)]), errs...)
 		entries = append(entries, es...)
 		if len(errs) > 0 {
@@ -535,7 +524,7 @@ const (
 // expand turns a policy into entries, reporting anything the schema should
 // have refused. Entries that fail to parse are dropped; the caller rejects the
 // policy when errs is non-empty.
-func expand(p *v1alpha1.EgressPolicy, install Install) (entries []entry, errs []string) {
+func expand(p *v1alpha1.EgressPolicy) (entries []entry, errs []string) {
 	ref := refOf(p)
 	if len(p.Spec.Rules) == 0 {
 		errs = append(errs, "spec.rules: must not be empty")
@@ -586,7 +575,7 @@ func expand(p *v1alpha1.EgressPolicy, install Install) (entries []entry, errs []
 		for _, e := range rerrs {
 			errs = append(errs, field+"."+e)
 		}
-		cred, cerrs := compileCredential(install, apiCred, kind, cleartextOK)
+		cred, cerrs := compileCredential(apiCred, kind, cleartextOK)
 		for _, e := range cerrs {
 			errs = append(errs, field+"."+e)
 		}
@@ -615,9 +604,6 @@ func expand(p *v1alpha1.EgressPolicy, install Install) (entries []entry, errs []
 				continue
 			}
 			patterns = append(patterns, pattern)
-		}
-		if len(cerrs) == 0 {
-			errs = append(errs, install.checkIngressHosts(field, cred, patterns)...)
 		}
 		for _, pattern := range patterns {
 			for _, port := range nums {
@@ -677,8 +663,7 @@ func (p *Policy) decide(in Input) (Decision, slot) {
 	return Decision{Verdict: Deny, Reason: ReasonNoMatchingRule}, slot{}
 }
 
-// candidates are the patterns that could match d, most specific first. "*"
-// is not one for a name in the ingress domain (Install).
+// candidates are the patterns that could match d, most specific first.
 func (p *Policy) candidates(d destination) []HostPattern {
 	if d.name == "" {
 		return []HostPattern{{kind: kindAny}}
@@ -686,9 +671,6 @@ func (p *Policy) candidates(d destination) []HostPattern {
 	c := []HostPattern{{kind: kindExact, name: d.name}}
 	if parent := parentOf(d.name); parent != "" {
 		c = append(c, HostPattern{kind: kindWildcard, name: parent})
-	}
-	if !p.install.anyMatches(d) {
-		return c
 	}
 	return append(c, HostPattern{kind: kindAny})
 }

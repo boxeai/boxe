@@ -41,7 +41,6 @@ import (
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/decisionlog"
-	"github.com/boxeai/boxe/internal/delivery"
 	"github.com/boxeai/boxe/internal/dnsrelay"
 	"github.com/boxeai/boxe/internal/enforce"
 	"github.com/boxeai/boxe/internal/freshness"
@@ -113,17 +112,10 @@ func run(o options, log *slog.Logger) error {
 		DeleteFunc: func(any) { poke() },
 	}
 
-	watches := &delivery.WatchHealth{}
-	onEvent := cache.ResourceEventHandlerFuncs{
-		AddFunc:    func(any) { watches.Event() },
-		UpdateFunc: func(any, any) { watches.Event() },
-		DeleteFunc: func(any) { watches.Event() },
-	}
 	// Freshness from positive proof. Every informer's watch is
 	// wrapped, and the node's own Node is read every -heartbeat-interval
 	// (10 s); while either proof is -stale-after (30 s) old the DNS relay
-	// answers SERVFAIL and delivery refuses. The rule set and the Tunnel
-	// are untouched.
+	// answers SERVFAIL. The rule set and the Tunnel are untouched.
 	reg := decisionlog.NewRegistry()
 	nodeMetrics := nodeagent.NewMetrics(reg)
 	fresh := freshness.New(nil, log.With("component", "freshness"))
@@ -157,12 +149,6 @@ func run(o options, log *slog.Logger) error {
 	if _, err := podInf.AddEventHandler(handler); err != nil {
 		return err
 	}
-	if _, err := podInf.AddEventHandler(onEvent); err != nil {
-		return err
-	}
-	if err := podInf.SetWatchErrorHandlerWithContext(watches.Failed); err != nil {
-		return err
-	}
 	sbxLW := &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, lo metav1.ListOptions) (runtime.Object, error) {
 			return mc.Resource(sandboxGVR).Namespace(metav1.NamespaceAll).List(ctx, lo)
@@ -176,15 +162,7 @@ func run(o options, log *slog.Logger) error {
 	if _, err := sbxInf.AddEventHandler(handler); err != nil {
 		return err
 	}
-	if _, err := sbxInf.AddEventHandler(onEvent); err != nil {
-		return err
-	}
-	if err := sbxInf.SetWatchErrorHandlerWithContext(watches.Failed); err != nil {
-		return err
-	}
 	policyWatch := fresh.Watch("egresspolicies")
-	watches.Synced = func() bool { return podInf.HasSynced() && sbxInf.HasSynced() }
-	watches.Stale = fresh.Err
 	go podInf.Run(ctx.Done())
 	go sbxInf.Run(ctx.Done())
 	go fresh.Run(ctx, func(ctx context.Context) error {
@@ -196,23 +174,19 @@ func run(o options, log *slog.Logger) error {
 		return ctx.Err()
 	}
 
-	install := policy.Install{IngressDomain: o.ingressDomain, IngressAudience: o.ingressAudience}
-	if err := install.Validate(); err != nil {
-		return err
-	}
-	tunnels, ic, err := startTunnel(ctx, o, cs, log)
+	tunnels, err := startTunnel(ctx, o, cs, log)
 	if err != nil {
 		return err
 	}
 	defer tunnels.Close()
 	// The Tunnel resets a Sandbox's tunnels when its policy narrows.
 	narrowing := &nodeagent.Narrowing{
-		Install: install, Reset: tunnels.ResetStreams, OnReset: nodeMetrics.OnReset,
+		Reset: tunnels.ResetStreams, OnReset: nodeMetrics.OnReset,
 		Window: o.narrowingWindow,
 		Log:    log.With("component", "narrowing"),
 	}
 	defer narrowing.Close()
-	policies, err := startPolicyCache(ctx, cfg, install, log, policyWatch, func(pc *nodeagent.PolicyCache) {
+	policies, err := startPolicyCache(ctx, cfg, log, policyWatch, func(pc *nodeagent.PolicyCache) {
 		pc.Stale = fresh.Err
 		narrowing.Slots = func(ns string, labels map[string]string) ([]policy.Slot, error) {
 			p, err := pc.Policy(ns, labels)
@@ -247,16 +221,10 @@ func run(o options, log *slog.Logger) error {
 		Events: events,
 	})
 	defer relay.Close()
-	deliv, err := startDelivery(ctx, o, pr, ic,
-		&deliverySource{WatchHealth: watches, pods: podLister, sandboxes: sbxLister},
-		reg, relayMetrics.ForComponent(reg, "ingress-delivery"), log)
-	if err != nil {
-		return err
-	}
 	notice := startNetpolNotice(ctx, o, cs, podLister, log)
 	// The Tunnel before the narrowing tracker: a narrowing resets tunnels
 	// the Tunnel already knows.
-	listeners := fanout{relay, tunnels, narrowing, deliv, notice}
+	listeners := fanout{relay, tunnels, narrowing, notice}
 	health := &nodeagent.APIHealth{
 		Endpoints: (&apiEndpoints{cs: cs, cfg: cfg, timeout: o.healthTimeout, log: log}).get,
 		Ready: func(ctx context.Context) error {
@@ -528,14 +496,14 @@ func dnsUpstreams(o options) ([]netip.AddrPort, error) {
 //
 // hook is called with the cache before the informer starts, to install its
 // consumers.
-func startPolicyCache(ctx context.Context, cfg *rest.Config, install policy.Install, log *slog.Logger,
+func startPolicyCache(ctx context.Context, cfg *rest.Config, log *slog.Logger,
 	fw *freshness.Watch, hook func(*nodeagent.PolicyCache)) (*nodeagent.PolicyCache, error) {
 	dc, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
 	gvr := v1alpha1.GroupVersion.WithResource("egresspolicies")
-	pc := &nodeagent.PolicyCache{Log: log, Install: install}
+	pc := &nodeagent.PolicyCache{Log: log}
 	inner := &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
 			return dc.Resource(gvr).Namespace(metav1.NamespaceAll).List(ctx, o)

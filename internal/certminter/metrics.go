@@ -2,11 +2,6 @@ package certminter
 
 import "github.com/prometheus/client_golang/prometheus"
 
-// IngressMetricsPrefix is the metric prefix of the Ingress Gateway's serving
-// minter (boxe-ingress, container certs). The egress MITM minter has no
-// metrics.
-const IngressMetricsPrefix = "boxe_ingress_certs"
-
 // Metrics are a minter's counters. A nil *Metrics counts nothing.
 type Metrics struct {
 	Mints    prometheus.Counter

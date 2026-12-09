@@ -1,10 +1,7 @@
 package sandboxcli
 
 import (
-	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -15,7 +12,6 @@ import (
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/certrecord"
-	"github.com/boxeai/boxe/internal/ingresspolicy"
 	"github.com/boxeai/boxe/internal/policy"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
@@ -36,8 +32,6 @@ type Summary struct {
 	// WarmPool is the empty SandboxWarmPool the claim names
 	// (boxe-<Sandbox UID>), rendered by boxe-controller.
 	WarmPool string `json:"warmPool,omitempty"`
-	// Creator is the claim's creator stamp (boxe.dev/creator).
-	Creator string `json:"creator,omitempty"`
 
 	// Bound: a live pod in binding state Claimed for this claim
 	// (docs/dev/contracts/sandbox-binding.md), so the Sandbox has an identity.
@@ -60,9 +54,7 @@ type Summary struct {
 	// for the claim's name.
 	Labels map[string]string `json:"labels"`
 
-	EgressPolicies  []PolicyStatus `json:"egressPolicies"`
-	IngressPolicies []PolicyStatus `json:"ingressPolicies"`
-	Hostnames       []Hostname     `json:"hostnames"`
+	EgressPolicies []PolicyStatus `json:"egressPolicies"`
 
 	Warnings []string `json:"warnings"`
 }
@@ -88,18 +80,8 @@ type PolicyStatus struct {
 	Reason   string `json:"reason,omitempty"`
 	Message  string `json:"message,omitempty"`
 	// Source is "status" (the policy's own status, written by boxe) or
-	// "computed" (no status is written for the kind yet; boxectl ran the
-	// engine's own validation).
+	// "computed" (boxectl ran the engine's own validation).
 	Source string `json:"source"`
-	// Ports are, for an IngressPolicy, the ports its rules open.
-	Ports []int32 `json:"ports,omitempty"`
-}
-
-// Hostname is one declared port's ingress hostname.
-type Hostname struct {
-	Port     int32    `json:"port"`
-	Host     string   `json:"host"`
-	OpenedBy []string `json:"openedBy"`
 }
 
 // observed is everything Summarize reads, fetched by gather.
@@ -115,19 +97,15 @@ type observed struct {
 	events    []corev1.Event
 	eventsErr error
 
-	egress     []*v1alpha1.EgressPolicy
-	egressBad  map[policy.PolicyRef][]string
-	egressErr  error
-	ingress    []*v1alpha1.IngressPolicy
-	ingressBad map[ingresspolicy.PolicyRef]error
-	ingressErr error
+	egress    []*v1alpha1.EgressPolicy
+	egressBad map[policy.PolicyRef][]string
+	egressErr error
 }
 
 type claimInfo struct {
 	Name, Namespace string
 	UID             string
 	WarmPool        string
-	Creator         string
 	SandboxName     string
 	// Ready is the claim's Ready condition, if any, for the not-bound
 	// warning.
@@ -137,7 +115,6 @@ type claimInfo struct {
 type templateInfo struct {
 	Name   string
 	Labels map[string]string
-	Ports  []int32
 }
 
 // Warning texts. Tests match on these prefixes.
@@ -146,27 +123,22 @@ const (
 	warnNoEgress          = "no EgressPolicy selects this Sandbox: it has no egress at all, not even DNS"
 	warnEgressNotAccepted = "EgressPolicy %s is not Accepted (%s): it allows nothing"
 	warnEgressPending     = "EgressPolicy %s has no Accepted condition for its current generation yet"
-	warnIngressNotAccept  = "IngressPolicy %s is not Accepted (%s): it allows nothing"
-	warnNoIngress         = "no IngressPolicy selects this Sandbox: nobody can reach its ports"
-	warnPortClosed        = "port %d: no Ingress Rule opens it"
 	warnCertNotIssued     = "boxe-node has not recorded a Sandbox Certificate for pod %s: no egress until it does"
 	warnCertExpired       = "the last Sandbox Certificate recorded for pod %s expired at %s: boxe-node may have been refused a renewal; no egress"
 	warnCertUnknown       = "cannot read the certificate record (Events in %s): %v"
 	warnEgressUnreadable  = "cannot read EgressPolicies in %s: %v"
-	warnIngressUnreadable = "cannot read IngressPolicies in %s: %v"
 	warnAmbiguous         = "%d live pods claim this Sandbox's identity: boxe refuses it until one remains"
 	warnSPIFFEMismatch    = "the certificate record names %s, not this claim's identity"
 	warnPodNotActive      = "pod %s is not running (phase %s)"
 )
 
-// Summarize builds the summary. st names the trust domain and the
-// hostnames' domain; now decides whether the recorded certificate has
-// expired.
+// Summarize builds the summary. st names the trust domain; now decides
+// whether the recorded certificate has expired.
 func Summarize(o observed, st site, now time.Time) Summary {
 	s := Summary{
 		Kind: KindBoxeSandbox, Name: o.claim.Name, Namespace: o.claim.Namespace, WarmPool: o.claim.WarmPool,
-		Creator: o.claim.Creator, Sandbox: o.claim.SandboxName, Labels: map[string]string{},
-		EgressPolicies: []PolicyStatus{}, IngressPolicies: []PolicyStatus{}, Hostnames: []Hostname{}, Warnings: []string{},
+		Sandbox: o.claim.SandboxName, Labels: map[string]string{},
+		EgressPolicies: []PolicyStatus{}, Warnings: []string{},
 	}
 	warn := func(f string, a ...any) { s.Warnings = append(s.Warnings, fmt.Sprintf(f, a...)) }
 	s.Warnings = append(s.Warnings, st.Warnings...)
@@ -276,44 +248,6 @@ func Summarize(o observed, st site, now time.Time) Summary {
 		}
 	}
 
-	// Ingress Policies and hostnames.
-	ports := declaredPorts(pod, o.template)
-	opened := map[int32][]string{}
-	if o.ingressErr != nil {
-		warn(warnIngressUnreadable, o.claim.Namespace, o.ingressErr)
-	} else {
-		sel, invalid := ingresspolicy.Select(o.ingress, o.claim.Namespace, s.Labels)
-		idx := make([]int, len(sel))
-		for i := range idx {
-			idx[i] = i
-		}
-		sort.Slice(idx, func(a, b int) bool { return sel[idx[a]].Name < sel[idx[b]].Name })
-		for _, i := range idx {
-			p := sel[i]
-			ps := ingressStatus(p, errors.Join(o.ingressBad[ingresspolicy.PolicyRef{Namespace: p.Namespace, Name: p.Name}], invalid[i]))
-			s.IngressPolicies = append(s.IngressPolicies, ps)
-			if ps.Accepted == string(metav1.ConditionTrue) {
-				for _, port := range ps.Ports {
-					opened[port] = append(opened[port], p.Name)
-				}
-			} else {
-				warn(warnIngressNotAccept, p.Name, reasonText(ps))
-			}
-		}
-		if len(sel) == 0 && len(ports) > 0 {
-			warn("%s", warnNoIngress)
-		}
-	}
-	for _, port := range ports {
-		h := Hostname{Port: port, Host: hostname(port, o.claim.Name, o.claim.Namespace, st.ingressDomain()), OpenedBy: opened[port]}
-		if h.OpenedBy == nil {
-			h.OpenedBy = []string{}
-			if o.ingressErr == nil && len(s.IngressPolicies) > 0 {
-				warn(warnPortClosed, port)
-			}
-		}
-		s.Hostnames = append(s.Hostnames, h)
-	}
 	return s
 }
 
@@ -331,9 +265,8 @@ func reasonText(ps PolicyStatus) string {
 // problems are the fields of p this build does not know (policy.Decode):
 // the Egress Gateway rejects such a policy as Invalid. Unless the
 // condition already says it is not accepted, it is shown Invalid, Source
-// "computed", as ingressStatus shows a policy boxectl's own validation
-// refuses: never presented as open, or pending, when the
-// gateway refuses it.
+// "computed": never presented as open, or pending, when the gateway
+// refuses it.
 func egressStatus(p *v1alpha1.EgressPolicy, problems []string) PolicyStatus {
 	ps := PolicyStatus{Name: p.Name, Mode: string(p.Spec.EnforcementMode), Source: "status"}
 	if ps.Mode == "" {
@@ -353,71 +286,4 @@ func egressStatus(p *v1alpha1.EgressPolicy, problems []string) PolicyStatus {
 		ps.Accepted, ps.Reason, ps.Message, ps.Source = string(metav1.ConditionFalse), v1alpha1.ReasonInvalid, strings.Join(problems, "; "), "computed"
 	}
 	return ps
-}
-
-// ingressStatus reads the Accepted condition boxe-controller writes
-// for the policy's current generation, Source "status". Only while there is
-// none for that generation (no status yet, or not yet for this generation)
-// does boxectl report the result of ingresspolicy.Validate, the check the
-// Ingress Gateway applies before using a policy, marked Source "computed".
-//
-// DECISION: a written True is not shown when boxectl's own
-// validation refuses the policy: the refusal is shown, computed. That
-// allows less: a policy is never presented as open when this build would
-// refuse it.
-func ingressStatus(p *v1alpha1.IngressPolicy, invalid error) PolicyStatus {
-	ps := PolicyStatus{Name: p.Name, Source: "status"}
-	seen := map[int32]bool{}
-	for _, r := range p.Spec.Rules {
-		for _, port := range r.Ports {
-			if !seen[int32(port)] {
-				seen[int32(port)] = true
-				ps.Ports = append(ps.Ports, int32(port))
-			}
-		}
-	}
-	slices.Sort(ps.Ports)
-	c := meta.FindStatusCondition(p.Status.Conditions, v1alpha1.ConditionAccepted)
-	switch {
-	case c != nil && c.ObservedGeneration >= p.Generation && !(invalid != nil && c.Status == metav1.ConditionTrue):
-		ps.Accepted, ps.Reason, ps.Message = string(c.Status), c.Reason, c.Message
-	case invalid != nil:
-		ps.Accepted, ps.Reason, ps.Message, ps.Source = string(metav1.ConditionFalse), v1alpha1.ReasonInvalid, invalid.Error(), "computed"
-	default:
-		ps.Accepted, ps.Reason, ps.Source = string(metav1.ConditionTrue), v1alpha1.ReasonAccepted, "computed"
-	}
-	return ps
-}
-
-// declaredPorts are the TCP ports the pod's containers declare (the only
-// ones ingress delivers to, internal/sandboxport), or the template's before
-// there is a pod.
-func declaredPorts(pod *corev1.Pod, t *templateInfo) []int32 {
-	if pod != nil {
-		return tcpPorts(pod.Spec.Containers)
-	}
-	if t != nil {
-		return t.Ports
-	}
-	return nil
-}
-
-func tcpPorts(cs []corev1.Container) []int32 {
-	set := map[int32]bool{}
-	for _, c := range cs {
-		for _, p := range c.Ports {
-			if p.ContainerPort > 0 && (p.Protocol == "" || p.Protocol == corev1.ProtocolTCP) {
-				set[p.ContainerPort] = true
-			}
-		}
-	}
-	return slices.Sorted(maps.Keys(set))
-}
-
-// hostname is ingress.Host{Port, Name, Namespace}.String(domain) for a
-// claimed Sandbox (architecture section 7). It is written out rather than
-// imported so boxectl does not link the gateway; TestHostnameMatchesIngress
-// keeps the two equal.
-func hostname(port int32, claim, namespace, domain string) string {
-	return fmt.Sprintf("%d-%s.%s.%s", port, claim, namespace, domain)
 }

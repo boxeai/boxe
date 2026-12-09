@@ -128,7 +128,7 @@ rules:
 			reject: "set allowCleartextCredential: true"},
 		{name: "http effects with opt-in false", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], allowCleartextCredential: false, effects: {replaceHeaders: [{header: x-api-key, credentialUri: "URI"}]}}}]}`,
 			reject: "set allowCleartextCredential: true"},
-		{name: "empty effects", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {}}}]}`, reject: "exactly one of the fields in [replaceHeaders resignAwsSigV4 sandboxToken] must be set"},
+		{name: "empty effects", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {}}}]}`, reject: "exactly one of the fields in [replaceHeaders resignAwsSigV4] must be set"},
 		{name: "empty replaceHeaders", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {replaceHeaders: []}}}]}`, reject: "replaceHeaders"},
 		{name: "nine headers", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {replaceHeaders: [` + strings.TrimSuffix(strings.Repeat(`{header: x, credentialUri: "URI"},`, 9), ",") + `]}}}]}`, reject: "must have at most 8 items"},
 		{name: "the same header twice", spec: HDR(`{header: X-Api-Key, credentialUri: "URI"}, {header: x-api-key, sandboxJwt: {audiences: [a], expirationSeconds: 300}}`), reject: "each header may be replaced by one entry only"},
@@ -174,7 +174,7 @@ rules:
 		{name: "resignAwsSigV4 on http", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], allowCleartextCredential: true, effects: {resignAwsSigV4: {credentialUri: "URI"}}}}]}`,
 			reject: "resignAwsSigV4 is for https rules only"},
 		{name: "replaceHeaders and resignAwsSigV4", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {replaceHeaders: [{header: x, credentialUri: "URI"}], resignAwsSigV4: {credentialUri: "URI"}}}}]}`,
-			reject: "exactly one of the fields in [replaceHeaders resignAwsSigV4 sandboxToken] must be set"},
+			reject: "exactly one of the fields in [replaceHeaders resignAwsSigV4] must be set"},
 		{name: "resignAwsSigV4 without URI", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {}}}}]}`,
 			reject: "credentialUri: Required value"},
 		{name: "resignAwsSigV4 roleArn", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {credentialUri: "URI", roleArn: "arn:aws:iam::123456789012:role/r"}}}}]}`,
@@ -185,26 +185,6 @@ rules:
 			reject: "service: Required value"},
 		{name: "resignAwsSigV4 endpoint upper case", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {credentialUri: "URI", endpoint: {region: US-EAST-1, service: s3}}}}}]}`,
 			reject: "endpoint.region"},
-		// sandboxToken. The audience and the hosts' domain are the
-		// install's, checked by the compiler, not the schema.
-		{name: "sandboxToken", spec: `
-sandboxSelector: {}
-rules:
-- https:
-    hosts: [8080-b.research.sandboxes.internal, "*.direct.research.sandboxes.internal"]
-    effects: {sandboxToken: {audience: boxe-ingress}}`},
-		{name: "sandboxToken on http", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], allowCleartextCredential: true, effects: {sandboxToken: {audience: boxe-ingress}}}}]}`,
-			reject: "sandboxToken is for https rules only"},
-		{name: "sandboxToken without audience", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {sandboxToken: {}}}}]}`,
-			reject: "audience: Required value"},
-		{name: "sandboxToken empty audience", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {sandboxToken: {audience: ""}}}}]}`,
-			reject: "audience"},
-		{name: "sandboxToken audience with space", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {sandboxToken: {audience: "boxe ingress"}}}}]}`,
-			reject: "audience"},
-		{name: "sandboxToken audience too long", spec: fmt.Sprintf(`{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {sandboxToken: {audience: %q}}}}]}`, strings.Repeat("a", 257)),
-			reject: "audience"},
-		{name: "sandboxToken unknown field", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {sandboxToken: {audience: boxe-ingress, expirationSeconds: 60}}}}]}`,
-			reject: kept + "expirationSeconds"},
 		{name: "misspelled routes", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], rotues: [{methods: [GET]}]}}]}`,
 			reject: kept + "rotues"},
 		{name: "unknown top-level field", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b]}}], future: {x: 1}}`,
@@ -213,10 +193,6 @@ rules:
 			reject: kept + "matchLabelz"},
 		{name: "unknown field still validated around", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], ports: [0], typo: 1}}]}`,
 			reject: "should be greater than or equal to 1"},
-		{name: "sandboxToken and replaceHeaders", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {replaceHeaders: [{header: x, credentialUri: "URI"}], sandboxToken: {audience: boxe-ingress}}}}]}`,
-			reject: "exactly one of the fields in [replaceHeaders resignAwsSigV4 sandboxToken] must be set"},
-		{name: "sandboxToken and resignAwsSigV4", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {resignAwsSigV4: {credentialUri: "URI"}, sandboxToken: {audience: boxe-ingress}}}}]}`,
-			reject: "exactly one of the fields in [replaceHeaders resignAwsSigV4 sandboxToken] must be set"},
 	}
 	// The credential URI grammar, as internal/credentialuri.Parse
 	// (Substrate's rejection list, and boxe's own). Every effect that takes

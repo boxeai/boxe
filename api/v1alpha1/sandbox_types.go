@@ -10,21 +10,20 @@ import (
 // renders the class and the Sandbox's few choices into an agent-sandbox
 // SandboxTemplate and an empty SandboxWarmPool, both named
 // boxe-<Sandbox UID> and owned by it, then a SandboxClaim of the Sandbox's
-// name naming that pool, created as boxe-controller with the creator stamp
-// copied from this object. Deleting the Sandbox deletes all three.
+// name naming that pool, created as boxe-controller. Deleting the Sandbox
+// deletes all three.
 //
 // Nothing in the spec sets labels, annotations, security or a policy: the
 // class alone decides which policies can select the Sandbox (its labels and
-// boxe.dev/class), beside boxe.dev/sandbox, the Sandbox's name. The spec may choose an image, command, args, env and
-// size, each inside the class's bounds, and the TCP ports it declares; a
-// Sandbox outside them gets no backend objects and condition Claimed False with the
-// reason. The name is the identity name (the last segment of the SPIFFE ID
-// and the first label of every ingress hostname), so it is a DNS label of
-// at most 63 characters.
+// boxe.dev/class), beside boxe.dev/sandbox, the Sandbox's name. The spec may
+// choose an image, command, args, env and size, each inside the class's
+// bounds; a Sandbox outside them gets no backend objects and condition
+// Claimed False with the reason. The name is the identity name (the last
+// segment of the SPIFFE ID), so it is a DNS label of at most 63 characters.
 //
 // The status reports what the claim, the agent-sandbox Sandbox, its pod,
 // the selecting policies and boxe-node's certificate record say. It never
-// decides: the gateways and boxe-node enforce from their own reads.
+// decides: the gateway and boxe-node enforce from their own reads.
 //
 // Kind name: shortName box, category boxe; never shortName sandbox,
 // which agent-sandbox registers. Scripts and docs use the full resource
@@ -52,9 +51,8 @@ type Sandbox struct {
 // different class or image is a different Sandbox.
 //
 // v1alpha1 has no lifetime fields. Every field's absence must allow less:
-// an absent image or size is the class's default,
-// an absent command, args or env is the image's own and the class's, and
-// absent ports are none.
+// an absent image or size is the class's default, and an absent command,
+// args or env is the image's own and the class's.
 //
 // +kubebuilder:validation:XValidation:rule="self == oldSelf",message="a Sandbox's spec cannot be changed; delete it and create another"
 type SandboxSpec struct {
@@ -97,13 +95,6 @@ type SandboxSpec struct {
 	// sets no max), else the Sandbox is refused (ResourcesNotAllowed).
 	// +optional
 	Resources *ResourcesMax `json:"resources,omitempty"`
-	// Ports are the TCP ports the Sandbox's pod declares. Ingress
-	// delivers only to a declared port, and an IngressPolicy still
-	// decides who may reach it; absent, no port can be reached.
-	// +optional
-	// +kubebuilder:validation:MaxItems=16
-	// +listType=set
-	Ports []Port `json:"ports,omitempty"`
 }
 
 // SandboxPhase summarises the Sandbox's state for people. Read the
@@ -125,25 +116,22 @@ const (
 
 // Sandbox condition types and reasons.
 const (
-	// ConditionClaimed is True when the same-named SandboxClaim exists, is
-	// controlled by this Sandbox, and carries its creator stamp.
+	// ConditionClaimed is True when the same-named SandboxClaim exists and is
+	// controlled by this Sandbox.
 	ConditionClaimed = "Claimed"
 	// ConditionReady is True when the phase is Ready.
 	ConditionReady = "Ready"
 
 	ReasonClaimed             = "Claimed"
-	ReasonNoCreator           = "NoCreator"
 	ReasonSandboxUnreadable   = "SandboxUnreadable"
 	ReasonClassNotFound       = "ClassNotFound"
 	ReasonClassNotAccepted    = "ClassNotAccepted"
 	ReasonImageNotAllowed     = "ImageNotAllowed"
 	ReasonResourcesNotAllowed = "ResourcesNotAllowed"
 	ReasonEnvNotAllowed       = "EnvNotAllowed"
-	ReasonPortsNotAllowed     = "PortsNotAllowed"
 	ReasonBackendNotOwned     = "BackendNotOwned"
 	ReasonBackendRefused      = "BackendRefused"
 	ReasonClaimNotOwned       = "ClaimNotOwned"
-	ReasonCreatorMismatch     = "CreatorMismatch"
 	ReasonClaimRefused        = "ClaimRefused"
 	ReasonNotBound            = "NotBound"
 	ReasonCertificatePending  = "CertificateNotIssued"
@@ -164,9 +152,6 @@ type SandboxStatus struct {
 	// does not change a Sandbox already rendered.
 	// +optional
 	Class *SandboxClassRef `json:"class,omitempty"`
-	// Creator is the creator stamp (boxe.dev/creator) the claim carries.
-	// +optional
-	Creator string `json:"creator,omitempty"`
 	// WarmPool is the empty SandboxWarmPool the claim names
 	// (boxe-<Sandbox UID>), rendered by boxe-controller.
 	// +optional
@@ -203,16 +188,7 @@ type SandboxStatus struct {
 	// +optional
 	// +listType=atomic
 	EgressPolicies []SandboxPolicyStatus `json:"egressPolicies,omitempty"`
-	// IngressPolicies are the IngressPolicies that select the Sandbox.
-	// +optional
-	// +listType=atomic
-	IngressPolicies []SandboxPolicyStatus `json:"ingressPolicies,omitempty"`
-	// Hostnames are the ingress hostnames of the declared TCP ports.
-	// +optional
-	// +listType=atomic
-	Hostnames []SandboxHostname `json:"hostnames,omitempty"`
-	// Warnings say what keeps the Sandbox from working as its creator
-	// probably expects.
+	// Warnings say what keeps the Sandbox from working as expected.
 	// +optional
 	// +listType=atomic
 	Warnings []string `json:"warnings,omitempty"`
@@ -266,22 +242,6 @@ type SandboxPolicyStatus struct {
 	// Source is status (the policy's own status) or computed.
 	// +optional
 	Source string `json:"source,omitempty"`
-	// Ports are, for an IngressPolicy, the ports its rules open.
-	// +optional
-	// +listType=atomic
-	Ports []int32 `json:"ports,omitempty"`
-}
-
-// SandboxHostname is one declared port's ingress hostname.
-type SandboxHostname struct {
-	// +required
-	Port int32 `json:"port"`
-	// +required
-	Host string `json:"host"`
-	// OpenedBy names the IngressPolicies whose rules open the port.
-	// +optional
-	// +listType=atomic
-	OpenedBy []string `json:"openedBy,omitempty"`
 }
 
 // +kubebuilder:object:root=true

@@ -47,18 +47,7 @@ type checker struct {
 	cel    *cel.Validator
 }
 
-var (
-	egressChecker  = sync.OnceValues(func() (*checker, error) { return newChecker(crd.EgressPolicies) })
-	ingressChecker = sync.OnceValues(func() (*checker, error) { return newChecker(crd.IngressPolicies) })
-)
-
-// loadChecker returns the validators of kind's embedded CRD.
-func loadChecker(kind string) (*checker, error) {
-	if kind == IngressKind {
-		return ingressChecker()
-	}
-	return egressChecker()
-}
+var egressChecker = sync.OnceValues(func() (*checker, error) { return newChecker(crd.EgressPolicies) })
 
 func newChecker(manifest []byte) (*checker, error) {
 	var v1 apiextensionsv1.CustomResourceDefinition
@@ -117,8 +106,8 @@ func unpreserve(s *structuralschema.Structural) {
 // boxe-controller refuse the policy as Invalid), the name and namespace,
 // the OpenAPI schema, x-kubernetes-validations (CEL) and list types. The CRD
 // declares no defaults, so none are applied.
-func validate(kind string, obj map[string]any) ([]FieldError, error) {
-	c, err := loadChecker(kind)
+func validate(obj map[string]any) ([]FieldError, error) {
+	c, err := egressChecker()
 	if err != nil {
 		return nil, err
 	}

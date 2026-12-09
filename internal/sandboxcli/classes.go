@@ -2,7 +2,6 @@ package sandboxcli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -18,7 +17,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
-	"github.com/boxeai/boxe/internal/ingresspolicy"
 	"github.com/boxeai/boxe/internal/policy"
 	"github.com/boxeai/boxe/internal/sandboxrender"
 )
@@ -28,7 +26,7 @@ var ClassGVR = v1alpha1.GroupVersion.WithResource("sandboxclasses")
 
 // CreateRequest is what a person chooses for a new Sandbox: a class
 // and, inside its bounds, an image, the container's command and arguments,
-// added environment variables, a size, and the TCP ports it declares.
+// added environment variables, and a size.
 // Nothing else: no labels, annotations, security or policy.
 type CreateRequest struct {
 	Namespace string            `json:"namespace"`
@@ -40,12 +38,11 @@ type CreateRequest struct {
 	Env       []v1alpha1.EnvVar `json:"env,omitempty"`
 	CPU       string            `json:"cpu,omitempty"`
 	Memory    string            `json:"memory,omitempty"`
-	Ports     []v1alpha1.Port   `json:"ports,omitempty"`
 }
 
 // Spec is the boxe Sandbox spec the request asks for.
 func (r CreateRequest) Spec() v1alpha1.SandboxSpec {
-	s := v1alpha1.SandboxSpec{ClassName: r.Class, Image: r.Image, Env: r.Env, Ports: r.Ports}
+	s := v1alpha1.SandboxSpec{ClassName: r.Class, Image: r.Image, Env: r.Env}
 	for _, a := range r.Command {
 		s.Command = append(s.Command, v1alpha1.CommandArg(a))
 	}
@@ -101,7 +98,7 @@ func (c *Clients) precheck(ctx context.Context, r CreateRequest) *APIError {
 	sb := &v1alpha1.Sandbox{ObjectMeta: metav1.ObjectMeta{Name: r.Name, Namespace: r.Namespace}, Spec: r.Spec()}
 	if _, ref := sandboxrender.Resolve(cl, sb); ref != nil {
 		field := map[string]string{v1alpha1.ReasonImageNotAllowed: "image", v1alpha1.ReasonResourcesNotAllowed: "resources",
-			v1alpha1.ReasonEnvNotAllowed: "env", v1alpha1.ReasonPortsNotAllowed: "ports"}[ref.Reason]
+			v1alpha1.ReasonEnvNotAllowed: "env"}[ref.Reason]
 		if field == "" {
 			field = "className"
 		}
@@ -125,8 +122,7 @@ func (c *Clients) CreateSandbox(ctx context.Context, r CreateRequest) error {
 		return err
 	}
 	// A boxe Sandbox, never a claim. Only the spec is set: no labels,
-	// annotations (the creator stamp is the API server's) or pod metadata,
-	// and the spec has no field for them.
+	// annotations or pod metadata, and the spec has no field for them.
 	sb := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": BoxeSandboxGVR.GroupVersion().String(),
 		"kind":       KindBoxeSandbox,
@@ -167,7 +163,6 @@ type ClassSummary struct {
 	Accepted        string         `json:"accepted"`
 	AcceptedMessage string         `json:"acceptedMessage,omitempty"`
 	EgressPolicies  []PolicyStatus `json:"egressPolicies"`
-	IngressPolicies []PolicyStatus `json:"ingressPolicies"`
 	Warnings        []string       `json:"warnings"`
 }
 
@@ -188,7 +183,7 @@ func SummarizeClass(cl *v1alpha1.SandboxClass) ClassSummary {
 		Capabilities: []string{}, Image: cl.Spec.Image.Default, AllowedImages: []string{},
 		CPU: string(cl.Spec.Resources.Default.CPU), Memory: string(cl.Spec.Resources.Default.Memory),
 		Labels: map[string]string{sandboxrender.LabelClass: cl.Name}, Env: []string{},
-		Accepted: string(metav1.ConditionUnknown), EgressPolicies: []PolicyStatus{}, IngressPolicies: []PolicyStatus{}, Warnings: []string{}}
+		Accepted: string(metav1.ConditionUnknown), EgressPolicies: []PolicyStatus{}, Warnings: []string{}}
 	s.MaxCPU, s.MaxMemory = s.CPU, s.Memory
 	if m := cl.Spec.Resources.Max; m != nil {
 		if m.CPU != nil {
@@ -247,12 +242,8 @@ func (c *Clients) ListClasses(ctx context.Context, ns string) (Classes, error) {
 		out.CanCreate = &ok
 	}
 	egress, egressBad, egressErr := c.listEgress(ctx, ns)
-	ingressPols, ingressBad, ingressErr := c.listIngress(ctx, ns)
 	if egressErr != nil {
 		out.Warnings = append(out.Warnings, fmt.Sprintf(warnEgressUnreadable, ns, egressErr))
-	}
-	if ingressErr != nil {
-		out.Warnings = append(out.Warnings, fmt.Sprintf(warnIngressUnreadable, ns, ingressErr))
 	}
 	unasked := false
 	for i := range l.Items {
@@ -283,16 +274,6 @@ func (c *Clients) ListClasses(ctx context.Context, ns string) (Classes, error) {
 			}
 			if len(sel) == 0 {
 				s.Warnings = append(s.Warnings, warnNoEgress)
-			}
-		}
-		if ingressErr == nil {
-			sel, invalid := ingresspolicy.Select(ingressPols, ns, s.Labels)
-			for i, p := range sel {
-				ps := ingressStatus(p, errors.Join(ingressBad[ingresspolicy.PolicyRef{Namespace: p.Namespace, Name: p.Name}], invalid[i]))
-				s.IngressPolicies = append(s.IngressPolicies, ps)
-				if ps.Accepted != string(metav1.ConditionTrue) {
-					s.Warnings = append(s.Warnings, fmt.Sprintf(warnIngressNotAccept, p.Name, reasonText(ps)))
-				}
 			}
 		}
 		out.Classes = append(out.Classes, s)
@@ -379,9 +360,7 @@ func printClasses(w io.Writer, cs Classes) {
 		fmt.Fprintf(tw, "Accepted:\t%s\n", s.Accepted)
 		_ = tw.Flush()
 		fmt.Fprintln(w, "Egress Policies:")
-		writePolicies(w, s.EgressPolicies, true)
-		fmt.Fprintln(w, "Ingress Policies:")
-		writePolicies(w, s.IngressPolicies, false)
+		writePolicies(w, s.EgressPolicies)
 		writeWarnings(w, s.Warnings)
 	}
 	writeWarnings(w, cs.Warnings)

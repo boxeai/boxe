@@ -138,7 +138,7 @@ func TestCredentialInjected(t *testing.T) {
 		sets[0].GetAppendAction() != corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD || sets[0].GetHeader().GetValue() != "" {
 		t.Fatalf("set headers %v", sets)
 	}
-	if rm := resp.GetRequestHeaders().GetResponse().GetHeaderMutation().GetRemoveHeaders(); len(rm) != 2 || rm[0] != "x-request-id" || rm[1] != "boxe-sandbox-token" {
+	if rm := resp.GetRequestHeaders().GetResponse().GetHeaderMutation().GetRemoveHeaders(); len(rm) != 1 || rm[0] != "x-request-id" {
 		t.Fatalf("remove headers %v", rm)
 	}
 	want := fetchCall{apiURI, "spiffe://boxe.local/ns/research/sandbox/build-7"}

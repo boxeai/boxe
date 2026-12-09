@@ -224,7 +224,7 @@ func TestCARotation(t *testing.T) {
 	// boxe-credprovider-k8s (which holds cluster-wide get on Secrets for
 	// Team credentials and refuses boxe-system by default) can read a root.
 	sas := strings.Fields(carKubectl(t, "", "-n", carSys, "get", "serviceaccounts", "-o", `jsonpath={.items[*].metadata.name}`))
-	for _, ca := range []string{"boxe-component-ca", "boxe-sandbox-ca", "boxe-ingress-serving-ca", "boxe-egress-mitm-ca"} {
+	for _, ca := range []string{"boxe-component-ca", "boxe-sandbox-ca", "boxe-egress-mitm-ca"} {
 		for _, sa := range sas {
 			if sa == "boxe-credprovider-k8s" {
 				continue
@@ -371,14 +371,6 @@ spec:
 		// boxe-node (old intermediate) and boxe-identity (new) authenticate
 		// each other: C gets its Sandbox Certificate.
 		carSandbox(t, "car-c")
-	})
-
-	t.Run("the ingress serving CA intermediate renews", func(t *testing.T) {
-		renewed := carRenew(t, "boxe-ingress-serving-ca-intermediate")
-		if len(renewed.PermittedDNSDomains) == 0 || !renewed.PermittedDNSDomainsCritical {
-			t.Fatalf("renewed ingress serving intermediate lacks critical name constraints: %v", renewed.PermittedDNSDomains)
-		}
-		carLoaded(t, "boxe-ingress", "certs", renewed)
 	})
 
 	t.Run("the token issuer serving certificate renews", func(t *testing.T) {

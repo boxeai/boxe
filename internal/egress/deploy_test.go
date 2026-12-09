@@ -3,12 +3,10 @@ package egress
 import (
 	"encoding/json"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 
 	bootstrapv3 "github.com/envoyproxy/go-control-plane/envoy/config/bootstrap/v3"
-	routev3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/bootstrap/internal_listener/v3"
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/clusters/dynamic_forward_proxy/v3"
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/header_to_metadata/v3"
@@ -20,8 +18,6 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/anypb"
 	"sigs.k8s.io/yaml"
-
-	"github.com/boxeai/boxe/internal/policy"
 )
 
 // manifestDocs is every YAML document of one template of the install, as
@@ -113,45 +109,17 @@ func envoyBootstrap(t *testing.T, manifest string) map[string]any {
 	return nil
 }
 
-// TestInstallIngressSettings: the ingress domain and audience are one
-// install setting, so every component that reads them is given the same
-// values: the published ConfigMap boxe-install, through
-// the same environment variables (internal/installsettings holds every
-// manifest to it; TestInstallSettingsSourced).
-func TestInstallIngressSettings(t *testing.T) {
-	ing := containerArgs(t, "boxe-ingress.yaml", "extproc")
-	domain, ok1 := flagValue(ing, "--ingress-domain")
-	audience, ok2 := flagValue(ing, "--token-audience")
-	if !ok1 || !ok2 || domain != "$(BOXE_INGRESS_DOMAIN)" || audience != "$(BOXE_INGRESS_AUDIENCE)" {
-		t.Fatalf("boxe-ingress: domain %q audience %q, want them from boxe-install", domain, audience)
-	}
-	for _, c := range []struct{ manifest, container, prefix string }{
-		{"boxe-egress.yaml", "extproc", "--"},
-		{"boxe-controller.yaml", "controller", "--"},
-		{"boxe-node.yaml", "boxe-node", "-"},
-	} {
-		args := containerArgs(t, c.manifest, c.container)
-		d, _ := flagValue(args, c.prefix+"ingress-domain")
-		a, _ := flagValue(args, c.prefix+"ingress-audience")
-		if d != domain || a != audience {
-			t.Errorf("%s %s: ingress domain %q audience %q, want boxe-ingress's %q %q", c.manifest, c.container, d, a, domain, audience)
-		}
-	}
+// TestEgressIdentityAddr: boxe-egress configures --identity-addr so
+// sandboxJwt rules can mint Sandbox Tokens, and presents no client
+// certificate to upstreams it re-originates to.
+func TestEgressIdentityAddr(t *testing.T) {
 	if v, _ := flagValue(containerArgs(t, "boxe-egress.yaml", "extproc"), "--identity-addr"); v == "" {
-		t.Error("boxe-egress has no --identity-addr: every sandboxToken request would be refused")
+		t.Error("boxe-egress has no --identity-addr: every sandboxJwt request would be refused")
 	}
-}
-
-// TestEgressIngressCluster: requests to ingress hostnames go to boxe-ingress
-// by its Service name, verified by the ingress serving CA only, and
-// boxe-egress presents no client certificate to anything it re-originates
-// to.
-func TestEgressIngressCluster(t *testing.T) {
 	cfg := envoyBootstrap(t, "boxe-egress.yaml")
-	found := false
 	for _, c := range at(cfg, "static_resources", "clusters").([]any) {
 		name := at(c, "name")
-		if name != "egress_ingress" && name != "egress_forward_proxy" {
+		if name != "egress_forward_proxy" {
 			continue
 		}
 		ctx := at(c, "transport_socket", "typed_config", "common_tls_context")
@@ -160,38 +128,6 @@ func TestEgressIngressCluster(t *testing.T) {
 				t.Errorf("%s presents a client certificate (%s)", name, k)
 			}
 		}
-		if name != "egress_ingress" {
-			continue
-		}
-		found = true
-		if at(c, "load_assignment", "endpoints", 0, "lb_endpoints", 0, "endpoint", "address", "socket_address", "address") != "boxe-ingress.boxe-system.svc.cluster.local" ||
-			at(c, "load_assignment", "endpoints", 0, "lb_endpoints", 0, "endpoint", "address", "socket_address", "port_value") != float64(443) {
-			t.Errorf("egress_ingress endpoint %v", at(c, "load_assignment"))
-		}
-		opts := at(c, "typed_extension_protocol_options", "envoy.extensions.upstreams.http.v3.HttpProtocolOptions", "upstream_http_protocol_options")
-		if at(opts, "auto_sni") != true || at(opts, "auto_san_validation") != true {
-			t.Errorf("egress_ingress SNI/SAN from the hostname: %v", opts)
-		}
-		if at(ctx, "validation_context_sds_secret_config", "name") != "ingress_serving_bundle" || at(ctx, "validation_context") != nil || at(ctx, "combined_validation_context") != nil {
-			t.Errorf("egress_ingress validation %v", ctx)
-		}
-	}
-	if !found {
-		t.Fatal("no egress_ingress cluster")
-	}
-	var sds string
-	for _, d := range manifestDocs(t, "boxe-egress.yaml") {
-		if s, ok := at(d, "data", "ingress-serving-bundle.yaml").(string); ok {
-			sds = s
-		}
-	}
-	if !strings.Contains(sds, "/var/run/boxe-egress/ingress-ca/ca.pem") {
-		t.Errorf("ingress-serving-bundle.yaml: %q", sds)
-	}
-	// The bundle is the ingress serving signer's.
-	b, _ := os.ReadFile("../../bin/chart/boxe/templates/boxe-egress.yaml")
-	if !strings.Contains(string(b), "signerName: boxe.dev/ingress-serving") {
-		t.Error("no ingress serving bundle projected")
 	}
 }
 
@@ -239,10 +175,8 @@ func TestUpstreamsDialledByName(t *testing.T) {
 	}
 }
 
-// TestMITMRoutes: the inner listener sends an allowed ingress request to
-// egress_ingress keeping the token boxe-extproc set, removes
-// boxe-sandbox-token on every other route, and lets WebSocket upgrades
-// through.
+// TestMITMRoutes: the inner listener lets WebSocket upgrades through and has
+// no per-request timeout on the dynamic forward proxy routes.
 func TestMITMRoutes(t *testing.T) {
 	l, err := BuildListener(nil)
 	if err != nil {
@@ -260,69 +194,17 @@ func TestMITMRoutes(t *testing.T) {
 			t.Errorf("%s: upgrades %v", fc.GetName(), hcm.GetUpgradeConfigs())
 		}
 		routes := hcm.GetRouteConfig().GetVirtualHosts()[0].GetRoutes()
-		var ingressRoutes int
+		if len(routes) != 1 {
+			t.Errorf("%s: %d routes, want 1", fc.GetName(), len(routes))
+		}
 		for _, r := range routes {
 			cluster := r.GetRoute().GetCluster()
 			ups := r.GetRoute().GetUpgradeConfigs()
 			if len(ups) != 1 || ups[0].GetUpgradeType() != "websocket" || r.GetRoute().GetTimeout().AsDuration() != 0 {
 				t.Errorf("%s %s: upgrades %v timeout %v", fc.GetName(), cluster, ups, r.GetRoute().GetTimeout())
 			}
-			strips := slices.Contains(r.GetRequestHeadersToRemove(), policy.SandboxTokenHeader)
-			if cluster == "egress_ingress" {
-				ingressRoutes++
-				if strips {
-					t.Errorf("%s: the ingress route removes the token boxe-extproc set", fc.GetName())
-				}
-				if !matchesMetadata(r, "ingress") || !matchesMetadata(r, "host") {
-					t.Errorf("%s: the ingress route matches %v", fc.GetName(), r.GetMatch())
-				}
-			} else if !strips {
-				t.Errorf("%s route to %s keeps boxe-sandbox-token", fc.GetName(), cluster)
-			}
-		}
-		want := 0
-		if fc.GetName() == ChainMITM {
-			want = 1
-			if routes[0].GetRoute().GetCluster() != "egress_ingress" {
-				t.Errorf("the ingress route must come first: %v", routes)
-			}
-		}
-		if ingressRoutes != want {
-			t.Errorf("%s: %d ingress routes, want %d", fc.GetName(), ingressRoutes, want)
 		}
 	}
-}
-
-func matchesMetadata(r *routev3.Route, key string) bool {
-	for _, m := range r.GetMatch().GetDynamicMetadata() {
-		if m.GetFilter() == MetadataNamespace && len(m.GetPath()) == 1 && m.GetPath()[0].GetKey() == key {
-			return true
-		}
-	}
-	return false
-}
-
-// TestIngressGatewayUpgrades: boxe-ingress lets WebSocket upgrades through
-// to the delivery leg.
-func TestIngressGatewayUpgrades(t *testing.T) {
-	cfg := envoyBootstrap(t, "boxe-ingress.yaml")
-	for _, l := range at(cfg, "static_resources", "listeners").([]any) {
-		if at(l, "name") != "ingress" {
-			continue
-		}
-		hcm := at(l, "filter_chains", 0, "filters", 0, "typed_config")
-		if at(hcm, "upgrade_configs", 0, "upgrade_type") != "websocket" {
-			t.Errorf("boxe-ingress HCM upgrades %v", at(hcm, "upgrade_configs"))
-		}
-		if at(hcm, "route_config", "virtual_hosts", 0, "routes", 0, "route", "upgrade_configs", 0, "upgrade_type") != "websocket" {
-			t.Errorf("boxe-ingress route upgrades %v", at(hcm, "route_config"))
-		}
-		if at(hcm, "stream_idle_timeout") != "3600s" {
-			t.Errorf("stream_idle_timeout %v", at(hcm, "stream_idle_timeout"))
-		}
-		return
-	}
-	t.Fatal("no ingress listener")
 }
 
 // TestEgressBootstrapParses holds boxe-egress's Envoy bootstrap to Envoy's

@@ -1,7 +1,7 @@
 # Sandboxes of the example classes in namespace agents (apply
 # use-grant.yaml first). A Sandbox names a class and, inside the class's
-# bounds, may choose image, command, args, env and resources, and declares
-# its own TCP ports. Labels, security and policies come from the class. The
+# bounds, may choose image, command, args, env and resources.
+# Labels, security and policies come from the class. The
 # spec cannot be changed: delete the Sandbox and create another.
 #
 #   kubectl apply -f examples/sandbox-classes/sandboxes.yaml
@@ -11,8 +11,7 @@ metadata: {name: alice-agent, namespace: agents}
 spec: {className: agent}
 ---
 # An opencode agent: another image (agent allows any), a model variable,
-# more memory (up to the class's 8Gi), and port 8080, which callers can
-# reach as far as an IngressPolicy allows.
+# and more memory (up to the class's 8Gi).
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: Sandbox
 metadata: {name: alice-opencode, namespace: agents}
@@ -23,7 +22,6 @@ spec:
   env:
   - {name: MODEL, value: sonnet}
   resources: {memory: 2Gi}
-  ports: [8080]
 ---
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: Sandbox

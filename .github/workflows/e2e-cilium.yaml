@@ -42,9 +42,9 @@ jobs:
       KUBECTL_SHA256: 65691ff77eb6fa44c908b77a1082c9f092c3b9733b5cefabec0d1104890e21a8
       KIND_VERSION: v0.33.0
       CILIUM_VERSION: 1.20.5
-      # The suites that show confinement from inside a Guest both ways, the
-      # node's rule set and bypass scan, and ingress delivery.
-      DEFAULT_RUN: ^(TestThreatMatrix|TestIngressDelivery|TestNodeAgent|TestNodeTamper|TestEgressGateway|TestCredentials|TestSandboxPodAdmission)$
+      # The suites that show confinement from inside a Guest, the
+      # node's rule set and bypass scan.
+      DEFAULT_RUN: ^(TestThreatMatrix|TestNodeAgent|TestNodeTamper|TestEgressGateway|TestCredentials|TestSandboxPodAdmission)$
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:

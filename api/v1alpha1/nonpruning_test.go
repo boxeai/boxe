@@ -90,7 +90,6 @@ func objectNodes(t *testing.T, file string) (marked, unmarked []string) {
 func TestCRDNonPruning(t *testing.T) {
 	for _, f := range []string{
 		"../../deploy/charts/boxe/crds/boxe.boxeai.github.io_egresspolicies.yaml",
-		"../../deploy/charts/boxe/crds/boxe.boxeai.github.io_ingresspolicies.yaml",
 	} {
 		if _, unmarked := objectNodes(t, f); len(unmarked) > 0 {
 			t.Errorf("%s: spec object nodes without the preserve marker: %v; run make generate", f, unmarked)
@@ -98,7 +97,7 @@ func TestCRDNonPruning(t *testing.T) {
 	}
 }
 
-// TestOtherCRDsPrune: only the two policy kinds are non-pruning. Sandbox and
+// TestOtherCRDsPrune: only the policy kind is non-pruning. Sandbox and
 // SandboxClass are shaped so that a pruned field allows less
 // (docs/dev/design-decisions.md), and keep refusing unknown fields at the
 // API server.

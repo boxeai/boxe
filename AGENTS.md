@@ -14,7 +14,7 @@ Read before working:
 - **Prove security claims from inside a Guest.** Confinement and credential properties are done when an e2e test in a Kata pod on kind proves both positive and negative cases.
 - **Real credentials stay out of the Guest and out of logs.** Log Credential URIs, never values.
 - **The architecture wins.** When implementation shows the design is wrong or unbuildable, stop and report it to the user before working around it.
-- **Examples are tested.** Every `EgressPolicy` and `IngressPolicy` under `examples/` has a `<name>.tests.yaml` beside it, and `make policy-test` must pass.
+- **Examples are tested.** Every `EgressPolicy` under `examples/` has a `<name>.tests.yaml` beside it, and `make policy-test` must pass.
 - **Keep docs current, short, and non-redundant.**
   - Update affected docs and `docs/dev/roadmap.md` in the same commit as code changes; describe current state only (no history, no package/decision IDs).
   - One source of truth per fact: code, `.proto` files, CRD schemas, and `--help` hold field/wire minutiae; docs explain concepts, guarantees, and usage concisely.

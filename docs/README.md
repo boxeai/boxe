@@ -17,12 +17,11 @@ New to boxe? Read the [overview](overview.md), then run the [quickstart](quickst
 - [Sandboxes](guides/sandboxes.md): write SandboxClasses, grant them to Teams, create Sandboxes, run Docker in the Guest.
 - [Egress](guides/egress.md): write Egress Policies, roll them out in Audit mode, test them offline.
 - [Credentials](guides/credentials.md): inject API keys and tokens, re-sign AWS requests, hand out Sandbox Tokens.
-- [Ingress](guides/ingress.md): expose a Sandbox's ports to people, services and other Sandboxes.
 - [Operations](guides/operations.md): decision events, metrics and alerts, rotation, upgrades, troubleshooting a denial.
 
 ## Reference
 
-- API: [`Sandbox`](reference/sandbox.md), [`SandboxClass`](reference/sandboxclass.md), [`EgressPolicy`](reference/egresspolicy.md), [`IngressPolicy`](reference/ingresspolicy.md)
+- API: [`Sandbox`](reference/sandbox.md), [`SandboxClass`](reference/sandboxclass.md), [`EgressPolicy`](reference/egresspolicy.md)
 - [Credential Providers](reference/credential-providers.md): credential URIs, the `credentialProviders` setting and the namespace policy, the Kubernetes and AWS providers with their flags and refusals, AWS IAM setup, and the gRPC API for writing a provider.
 - [`boxectl`](reference/boxectl.md): every command, flag and lint code, and the test-file format.
 - [Install settings](reference/install-settings.md): the `boxe-install` keys, and the labels, annotations and taints boxe uses.

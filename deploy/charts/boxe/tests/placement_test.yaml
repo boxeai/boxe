@@ -7,7 +7,6 @@ templates:
 - templates/boxe-credprovider-k8s.yaml
 - templates/boxe-egress.yaml
 - templates/boxe-identity.yaml
-- templates/boxe-ingress.yaml
 - templates/boxe-podcert.yaml
 release: {namespace: boxe-system}
 tests:

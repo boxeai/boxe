@@ -16,7 +16,7 @@ boxe builds on three unmodified foundations:
 | [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox) | Pod lifecycle backend behind boxe's `Sandbox` and `SandboxClass` CRDs. |
 | [Agent Substrate](https://github.com/agent-substrate/substrate) | Security model: external identity, node-side Tunnel, shared gateway with credential injection (reimplemented). |
 
-On top, boxe adds method/path routes, AWS SigV4 re-signing with per-Sandbox IAM roles, per-Sandbox ingress rules, and authenticated Sandbox-to-Sandbox calls.
+On top, boxe adds method/path routes and AWS SigV4 re-signing with per-Sandbox IAM roles.
 
 ## Who it is for
 
@@ -31,7 +31,6 @@ Team members are trusted (hard multi-tenancy between hostile Teams is not a goal
 - **Admin-defined `SandboxClass`es** fix RuntimeClass, allowed images, resource bounds, labels, and Guest security level (`NonRoot`, `Root`, or `Privileged`). Using a class requires RBAC `use` in the namespace.
 - **Node & Cilium confinement** routes all Guest TCP to a per-Sandbox Tunnel and all DNS to a per-Sandbox relay, dropping everything else.
 - **Shared Egress Gateway (`boxe-egress`)** authenticates tunnels by Sandbox Certificate, applies `EgressPolicy` (default-deny), terminates TLS on inspected hosts, and injects credentials from Credential Providers by URI (`boxe-secret://<provider>/<path>`).
-- **Shared Ingress Gateway (`boxe-ingress`)** is the only path into a Sandbox's declared ports, authenticating Callers (People, Services, or other Sandboxes) against `IngressPolicy`.
 
 ## One request, end to end
 
@@ -54,12 +53,10 @@ flowchart LR
   egress["boxe-egress<br/>EgressPolicy, TLS, injection"]
   cp["Credential Provider"]
   api["api.anthropic.com"]
-  caller["Caller"] --> ingress["boxe-ingress<br/>IngressPolicy"]
   guest -- "every packet" --> bn
   bn -- "mTLS, Sandbox Certificate" --> egress
   egress -- "real key" --> api
   cp -. "key, by Credential URI" .-> egress
-  ingress -- "mTLS" --> bn
 ```
 
 ## Non-goals and limits
@@ -77,5 +74,5 @@ Pre-release. Tested end to end on kind + Kata (`kata-qemu`), with AWS simulated 
 
 - [Quickstart](quickstart.md) — local cluster, first Sandbox, and first model-API agent.
 - [Install](install.md) — deploy boxe on a Kubernetes cluster.
-- [Guides](guides/sandboxes.md) — [Sandboxes](guides/sandboxes.md), [Egress](guides/egress.md), [Credentials](guides/credentials.md), [Ingress](guides/ingress.md), [Operations](guides/operations.md).
+- [Guides](guides/sandboxes.md) — [Sandboxes](guides/sandboxes.md), [Egress](guides/egress.md), [Credentials](guides/credentials.md), [Operations](guides/operations.md).
 - [Security](security.md) — threat model, guarantees, and residual risks.

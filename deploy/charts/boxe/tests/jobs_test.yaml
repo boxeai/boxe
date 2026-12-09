@@ -5,14 +5,13 @@ suite: the init Jobs
 # again. Each is labelled with its base name, to find it.
 templates:
 - templates/boxe-identity.yaml
-- templates/boxe-ingress.yaml
 release: {namespace: boxe-system}
 tests:
 - it: names each Job by a hash of its spec, and labels it
   documentSelector: {path: kind, value: Job, matchMany: true}
   asserts:
-  - matchRegex: {path: metadata.name, pattern: '^boxe-(identity|ingress)-init-[0-9a-f]{8}$'}
-  - matchRegex: {path: 'metadata.labels["app.kubernetes.io/name"]', pattern: '^boxe-(identity|ingress)-init$'}
+  - matchRegex: {path: metadata.name, pattern: '^boxe-identity-init-[0-9a-f]{8}$'}
+  - matchRegex: {path: 'metadata.labels["app.kubernetes.io/name"]', pattern: '^boxe-identity-init$'}
   - equal: {path: spec.ttlSecondsAfterFinished, value: 300}
 # The hash of the default spec, so that the tests below show it changes. A
 # change to a Job's template changes these; update them with it.

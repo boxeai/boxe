@@ -14,16 +14,12 @@ import (
 //	replaceHeaders  <header>=<credentialUri> or <header>=sandboxJwt:<audience>,
 //	                comma-separated in header order
 //	resignAwsSigV4  resignAwsSigV4 <credentialUri>
-//	sandboxToken    sandboxToken <audience>
 func credentialOf(d policy.Decision) string {
 	if d.Credential == nil || d.WouldDeny || d.Verdict != policy.Inspect || d.Reason != policy.ReasonAllowed {
 		return ""
 	}
 	c := d.Credential
-	switch c.Type {
-	case policy.CredentialSandboxToken:
-		return "sandboxToken " + c.Audience
-	case policy.CredentialAWSSigV4:
+	if c.Type == policy.CredentialAWSSigV4 {
 		return "resignAwsSigV4 " + c.URI
 	}
 	parts := make([]string, len(c.Headers))
@@ -40,11 +36,7 @@ func credentialOf(d policy.Decision) string {
 // credentialText describes the effects for explain, and reminds what the
 // provider requires beyond the policy, which boxectl cannot check offline.
 func credentialText(c *policy.Credential) (string, string) {
-	switch c.Type {
-	case policy.CredentialSandboxToken:
-		return "attaches a Sandbox Token naming this Sandbox, audience " + c.Audience + ", in header " + policy.SandboxTokenHeader,
-			"the target Sandbox's IngressPolicy must admit this Sandbox on the port (sandboxes: by label, same namespace only); boxectl does not check ingress rules"
-	case policy.CredentialAWSSigV4:
+	if c.Type == policy.CredentialAWSSigV4 {
 		what := "re-signs with AWS SigV4 using credentials from " + c.URI
 		if !c.Endpoint.IsZero() {
 			what += fmt.Sprintf(" (endpoint scope %s/%s)", c.Endpoint.Region, c.Endpoint.Service)

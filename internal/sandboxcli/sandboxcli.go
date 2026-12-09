@@ -6,17 +6,16 @@
 // command and size, and waits until boxe-controller reports
 // it wired: its claim bound to a pod with an identity, and a Sandbox
 // Certificate recorded by boxe-node (internal/certrecord). get, list and
-// create print the same summary: the SPIFFE ID, the Egress and Ingress
-// Policies that select the Sandbox with their Accepted condition, ingress
-// hostnames for its declared ports, and warnings. The summary is the boxe
-// Sandbox's status, which boxe-controller computes from its claim and the
-// cluster's objects (ClaimSummary). It reports; the gateways and the node
-// still enforce on their own.
+// create print the same summary: the SPIFFE ID, the Egress Policies that
+// select the Sandbox with their Accepted condition, and warnings. The
+// summary is the boxe Sandbox's status, which boxe-controller computes
+// from its claim and the cluster's objects (ClaimSummary). It reports; the
+// gateway and the node still enforce on their own.
 //
-// Nothing here sets labels, ports, security or a policy: a Sandbox names a
+// Nothing here sets labels, security or a policy: a Sandbox names a
 // class, and the class (an admin's object) decides the labels policies
-// select on. Nothing here impersonates: the creator stamp and the audit log
-// name the person running boxectl.
+// select on. Nothing here impersonates: the audit log names the person
+// running boxectl.
 package sandboxcli
 
 import (
@@ -45,7 +44,7 @@ const (
 const Usage = `boxectl sandbox creates and inspects Sandboxes on your own kubeconfig.
 
 Usage:
-  boxectl sandbox create    <name> --class <class> [--image <ref>] [--env NAME=VALUE]... [--cpu <q>] [--memory <q>] [--port <n>]...
+  boxectl sandbox create    <name> --class <class> [--image <ref>] [--env NAME=VALUE]... [--cpu <q>] [--memory <q>]
                             [--entrypoint <cmd>] [-n <namespace>] [--no-wait] [--timeout <duration>] [-- args...]
   boxectl sandbox get       <name> [-n <namespace>]
   boxectl sandbox list      [-n <namespace>]
@@ -65,7 +64,7 @@ the policies each would get. get, list, delete, shell and exec take a boxe
 Sandbox's name; get and list print the status boxe-controller writes.
 
 A Sandbox's labels, security level and policies come from its class; no
-flag sets them. --port declares a TCP port the Sandbox serves (repeatable). --image, --env, --cpu and --memory must stay inside the
+flag sets them. --image, --env, --cpu and --memory must stay inside the
 class's bounds, and the arguments after -- replace the image's CMD.
 
 Exit codes: 0 done; 1 the command failed (not found, refused, timed out),

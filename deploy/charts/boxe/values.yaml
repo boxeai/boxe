@@ -6,17 +6,10 @@
 # boxe-system/boxe-install that every component reads. Decide them before
 # installing: an upgrade that changes one is refused, and changing one means
 # recreating the ConfigMap and restarting every component (for the trust
-# domain or ingress domain, new CAs as well). See
-# docs/reference/install-settings.md.
+# domain, new CAs as well). See docs/reference/install-settings.md.
 settings:
   # The SPIFFE trust domain of every component and Sandbox.
   trustDomain: boxe.local
-  # A DNS domain you control. Sandbox ports are served at
-  # https://<port>-<sandbox>.<namespace>.<ingressDomain>/.
-  ingressDomain: sandboxes.internal
-  # The audience of the Sandbox Tokens the Egress Gateway attaches for
-  # boxe-ingress.
-  ingressAudience: boxe-ingress
   # The Kata RuntimeClasses Sandbox pods may use.
   sandboxRuntimeClasses: [kata-qemu]
   # The Credential Providers the Egress Gateway calls, as Agent Substrate's
@@ -39,11 +32,11 @@ image:
   # Always for a moving tag.
   pullPolicy: IfNotPresent
 
-# Envoy, in both gateways. Pinned by digest.
+# Envoy, in the Egress Gateway. Pinned by digest.
 envoy:
   image: envoyproxy/envoy:v1.39.5@sha256:8fc594a5d85eb76dca24155cfb9208882406873932b20cf33649a0a611194c43
 
-# Where the gateways, controllers and init Jobs run. They must not run on
+# Where the gateway, controllers and init Jobs run. They must not run on
 # sandbox nodes, whose taints they do not tolerate.
 platform:
   nodeSelector: {}
@@ -63,36 +56,6 @@ node:
   # not-enforcing without it) or never.
   tableOwner: auto
 
-# boxe-ingress, the Ingress Gateway.
-ingress:
-  # People reaching Sandbox ports, off while issuer is empty. Use the OIDC
-  # issuer the API server trusts, with the same username claim and prefix,
-  # so that a person's ingress identity is their Kubernetes username
-  # (docs/install.md#oidc-for-people).
-  oidc:
-    issuer: ""
-    clientID: ""
-    # A Secret in boxe-system holding the client secret.
-    clientSecret: {name: "", key: client-secret}
-    # The issuer's CA, when not a public one: a ConfigMap in boxe-system.
-    ca: {configMap: "", key: ca.pem}
-    # Required with an issuer: the API server's claim and prefix ("" for
-    # none). The prefix is never defaulted.
-    usernameClaim: ""
-    usernamePrefix: null
-    groupsClaim: ""
-    # Audiences a CLI's bearer token may carry. Empty: the client ID.
-    audiences: []
-    # Scopes requested at login. Empty: openid, email, profile.
-    scopes: []
-    # For an issuer that never sends email_verified.
-    emailsVerified: false
-    # Lifetime of a session cookie. Empty: 30 minutes.
-    sessionTTL: ""
-    # The login host; register https://<it>/callback at the issuer. Empty:
-    # login.<ingressDomain>.
-    loginHost: ""
-
 # How fast boxe notices it has lost the Kubernetes API, and the narrowing
 # window that covers a gateway deciding on a view not yet judged stale. Leave every field
 # empty in production: empty is the default, which the security claims are
@@ -105,11 +68,11 @@ timing:
   # apiPingTimeoutSeconds (default 15).
   apiReadIdleSeconds: ""
   apiPingTimeoutSeconds: ""
-  # boxe-node and both gateways' processors: a view is stale once a watch or
+  # boxe-node and boxe-egress's processor: a view is stale once a watch or
   # the heartbeat has not been proven for staleAfter (default 30s); the
-  # heartbeat (boxe-node: its Node; a gateway: its policy CRD) runs every
-  # heartbeatInterval (10s) with heartbeatTimeout (5s) deadlines. A stale
-  # gateway refuses every decision.
+  # heartbeat (boxe-node: its Node; boxe-egress: the EgressPolicy CRD) runs
+  # every heartbeatInterval (10s) with heartbeatTimeout (5s) deadlines. A
+  # stale gateway refuses every decision.
   staleAfter: ""
   heartbeatInterval: ""
   heartbeatTimeout: ""

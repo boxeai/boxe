@@ -62,26 +62,6 @@ func samplePolicy() *policy.Policy {
 	})
 }
 
-// ingressSamplePolicy has sandboxToken rules beside "*" slots of every
-// verdict, Enforce and Audit: "*" decides no ingress name.
-func ingressSamplePolicy() *policy.Policy {
-	tok := func(r v1alpha1.EgressRule) v1alpha1.EgressRule {
-		r.HTTPS.Effects = &v1alpha1.Effects{SandboxToken: &v1alpha1.SandboxTokenEffect{Audience: policy.DefaultIngressAudience}}
-		return r
-	}
-	a := egressPolicy("team", "audit", tok(httpsRule(nil, "*.audit.sandboxes.internal")), passRule([]v1alpha1.Port{7443}, "*"))
-	a.Spec.EnforcementMode = v1alpha1.EnforcementModeAudit
-	return policy.Compile([]*v1alpha1.EgressPolicy{
-		egressPolicy("team", "a",
-			tok(httpsRule(nil, "8080-b.research.sandboxes.internal", "*.team.sandboxes.internal")),
-			httpsRule(nil, "*"),
-			passRule([]v1alpha1.Port{8443}, "*"),
-			tok(httpsRule([]v1alpha1.Port{8443}, "*.research.sandboxes.internal")),
-		),
-		a,
-	})
-}
-
 // auditSamplePolicy mixes Audit and Enforce slots: Audit exact names under
 // Enforce wildcards (shadowed), an Audit wildcard over an Enforce exact
 // name, an Audit "*" on its own port, and an Audit passthrough beside an
@@ -106,7 +86,7 @@ func auditSamplePolicy() *policy.Policy {
 }
 
 func TestTableMatchesDecide(t *testing.T) {
-	for name, p := range map[string]*policy.Policy{"sample": samplePolicy(), "audit": auditSamplePolicy(), "ingress": ingressSamplePolicy()} {
+	for name, p := range map[string]*policy.Policy{"sample": samplePolicy(), "audit": auditSamplePolicy()} {
 		t.Run(name, func(t *testing.T) { tableMatchesDecide(t, p) })
 	}
 }

@@ -42,7 +42,7 @@ Wait for rollouts and build `boxectl`:
 
 ```shell
 for d in ds/boxe-node deploy/boxe-podcert deploy/boxe-identity deploy/boxe-controller \
-         deploy/boxe-egress deploy/boxe-ingress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do
+         deploy/boxe-egress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do
   kubectl --context kind-boxe -n boxe-system rollout status $d --timeout=300s
 done
 go build -o bin/boxectl ./cmd/boxectl && export PATH="$PWD/bin:$PATH"

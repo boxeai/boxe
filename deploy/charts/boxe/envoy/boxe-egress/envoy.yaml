@@ -385,43 +385,6 @@ static_resources:
           validation_context:
             trusted_ca: {filename: /var/run/boxe-egress/upstream-ca/ca.pem}
 
-  # Sandbox to Sandbox: the Ingress Gateway, by its Service name,
-  # whatever the request's hostname resolves to. TLS with SNI and SAN
-  # check from the hostname (auto_sni, auto_san_validation), trusting
-  # only the ingress serving CA; no client certificate (the Sandbox
-  # Token is the only credential, so a lost token fails as
-  # unauthenticated). HTTP/1.1: one request, a WebSocket upgrade or a
-  # streamed response per stream; the ingress side opens one delivery
-  # CONNECT per request. No timeouts beyond connect: streams
-  # (SSE, WebSocket) last as long as the Guest's leg.
-  - name: egress_ingress
-    type: STRICT_DNS
-    dns_lookup_family: V4_ONLY
-    connect_timeout: 5s
-    circuit_breakers:
-      thresholds:
-      - {priority: DEFAULT, max_connections: 65536, max_pending_requests: 65536, max_requests: 65536}
-    load_assignment:
-      cluster_name: egress_ingress
-      endpoints:
-      - lb_endpoints:
-        - endpoint: {address: {socket_address: {address: boxe-ingress.boxe-system.svc.cluster.local, port_value: 443}}}
-    typed_extension_protocol_options:
-      envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
-        "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
-        upstream_http_protocol_options: {auto_sni: true, auto_san_validation: true}
-        explicit_http_config: {http_protocol_options: {}}
-    transport_socket:
-      name: envoy.transport_sockets.tls
-      typed_config:
-        "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
-        max_session_keys: 0
-        common_tls_context:
-          alpn_protocols: ["http/1.1"]
-          validation_context_sds_secret_config:
-            name: ingress_serving_bundle
-            sds_config: {resource_api_version: V3, path_config_source: {path: /etc/envoy/ingress-serving-bundle.yaml}}
-
   - name: egress_forward_proxy_cleartext
     lb_policy: CLUSTER_PROVIDED
     connect_timeout: 5s

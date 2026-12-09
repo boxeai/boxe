@@ -132,7 +132,6 @@ jobs:
       run: |
         cat >"${RUNNER_TEMP}/guide/boxe/my-values.yaml" <<'EOF'
         settings:
-          ingressDomain: sandboxes.example.com
           sandboxRuntimeClasses: [kata-qemu]
         EOF
         python3 "${DOC_RUN}" "${GUIDE}" '## Install' --only 1 --sub "<version>=${VERSION}"
@@ -141,7 +140,7 @@ jobs:
     - name: verify
       run: |
         python3 "${DOC_RUN}" "${GUIDE}" '## Verify the install'
-        for b in component-identity sandbox-identity egress-mitm ingress-serving guest-trust; do
+        for b in component-identity sandbox-identity egress-mitm guest-trust; do
           kubectl get clustertrustbundle "boxe.dev:${b}:primary" -o name
         done
         kubectl get clustertrustbundle boxe.dev:public-roots:mozilla -o name

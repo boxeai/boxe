@@ -38,7 +38,7 @@ Each rule picks one leg/verdict:
 | `tlsPassthrough` | Passthrough | required | Opaque TLS by SNI (for cert-pinning clients). No routes or credentials. |
 | `http` | Inspect (cleartext) | `80` | Matches `routes`; credentials require `allowCleartextCredential: true`. |
 
-Host patterns are exact (`api.anthropic.com`), single-label wildcard (`*.github.com`), or `*` (never matches the ingress domain). The gateway dials the policed hostname directly, never the Guest's dialled IP.
+Host patterns are exact (`api.anthropic.com`), single-label wildcard (`*.github.com`), or `*`. The gateway dials the policed hostname directly, never the Guest's dialled IP.
 
 ```yaml
   rules:
@@ -61,7 +61,7 @@ Key route rules:
 - `*` matches one path segment; `**` matches one or more segments at the end only; `caseInsensitive: true` folds ASCII case on literal segments.
 - **Ambiguous paths are denied (`path_not_canonical`), never normalised** (`..`, `//`, encoded `/`/`\`/`.`/`;`/`%`, non-ASCII).
 - **Routes ignore query strings:** operations differing only by query (`?action=`, S3 `?acl`, Git `info/refs?service=...`) cannot be distinguished by route; enforce those limits in the credential/IAM policy (see [`git-readonly.yaml`](../../examples/egress-policies/git-readonly.yaml)).
-- **Give credential rules narrow routes:** responses are not rewritten, so header-echoing endpoints would leak injected secrets (`boxectl lint` warns `BX306`). See [Credentials](credentials.md) and [Ingress (Sandbox-to-Sandbox)](ingress.md#other-sandboxes).
+- **Give credential rules narrow routes:** responses are not rewritten, so header-echoing endpoints would leak injected secrets (`boxectl lint` warns `BX306`). See [Credentials](credentials.md).
 
 ## 3. Combining policies, conflicts, and rejected policies
 
@@ -141,4 +141,4 @@ kubectl -n research get egresspolicy
 
 ## Recipes
 
-Every policy under [`examples/egress-policies/`](../../examples/egress-policies/) has a passing `.tests.yaml` beside it: `coding-agent.yaml`, `model-api.yaml`, `github-readonly.yaml`, `git-readonly.yaml`, `package-registries.yaml`, `npm-audit.yaml`, `s3-single-bucket.yaml`, `aws-role.yaml`, `a2a-caller.yaml`, and `sandbox-to-sandbox.yaml`.
+Every policy under [`examples/egress-policies/`](../../examples/egress-policies/) has a passing `.tests.yaml` beside it: `coding-agent.yaml`, `model-api.yaml`, `github-readonly.yaml`, `git-readonly.yaml`, `package-registries.yaml`, `npm-audit.yaml`, `s3-single-bucket.yaml`, and `aws-role.yaml`.

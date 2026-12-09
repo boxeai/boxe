@@ -156,24 +156,6 @@ func IDs(c *v1alpha1.SandboxClass) (uid, gid int64) {
 	return uid, gid
 }
 
-// ValidatePorts checks a Sandbox's ports as the CRD's schema does: TCP
-// ports 1-65535, at most 16, each once.
-func ValidatePorts(ports []v1alpha1.Port) error {
-	var errs []error
-	if len(ports) > 16 {
-		errs = append(errs, fmt.Errorf("ports has %d entries, at most 16", len(ports)))
-	}
-	for i, p := range ports {
-		if p < 1 || p > 65535 {
-			errs = append(errs, fmt.Errorf("ports[%d] %d is not a TCP port", i, p))
-		}
-		if slices.Contains(ports[:i], p) {
-			errs = append(errs, fmt.Errorf("ports lists %d twice", p))
-		}
-	}
-	return errors.Join(errs...)
-}
-
 // Level is the class's security level: NonRoot when absent.
 func Level(c *v1alpha1.SandboxClass) v1alpha1.SecurityLevel {
 	if c.Spec.Security == nil || c.Spec.Security.Level == "" {
@@ -526,9 +508,6 @@ func Resolve(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox) (Resolved, *Refusal
 	if len(sb.Spec.Command) > 64 || len(sb.Spec.Args) > 64 {
 		return r, refuse(v1alpha1.ReasonClassNotAccepted, "command and args are at most 64 items each")
 	}
-	if err := ValidatePorts(sb.Spec.Ports); err != nil {
-		return r, refuse(v1alpha1.ReasonPortsNotAllowed, "%s", oneLine(err))
-	}
 	return r, nil
 }
 
@@ -548,9 +527,8 @@ func maxOf(c *v1alpha1.SandboxClass, cpu bool) *v1alpha1.Quantity {
 func literal(s string) string { return strings.ReplaceAll(s, "$", "$$") }
 
 // Render returns the pod template for Sandbox sb of class c, or why there
-// is none: ClassNotAccepted, ImageNotAllowed, ResourcesNotAllowed,
-// EnvNotAllowed or PortsNotAllowed. The pod declares the Sandbox's own
-// ports.
+// is none: ClassNotAccepted, ImageNotAllowed, ResourcesNotAllowed or
+// EnvNotAllowed.
 func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.PodTemplateSpec, *Refusal) {
 	if err := ValidateClass(c, s); err != nil {
 		return corev1.PodTemplateSpec{}, refuse(v1alpha1.ReasonClassNotAccepted, "SandboxClass %s is not accepted: %v", c.Name, oneLine(err))
@@ -594,9 +572,6 @@ func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.
 	}
 	for _, a := range sb.Spec.Args {
 		main.Args = append(main.Args, literal(string(a)))
-	}
-	for _, p := range sb.Spec.Ports {
-		main.Ports = append(main.Ports, corev1.ContainerPort{ContainerPort: int32(p), Protocol: corev1.ProtocolTCP})
 	}
 	if len(sp.ReadyCommand) > 0 {
 		var cmd []string

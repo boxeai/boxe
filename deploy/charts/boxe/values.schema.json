@@ -9,7 +9,6 @@
     "envoy",
     "platform",
     "node",
-    "ingress",
     "credproviderAws",
     "ca"
   ],
@@ -47,8 +46,6 @@
       "additionalProperties": false,
       "required": [
         "trustDomain",
-        "ingressDomain",
-        "ingressAudience",
         "sandboxRuntimeClasses",
         "credentialProviders"
       ],
@@ -56,13 +53,6 @@
         "trustDomain": {
           "type": "string",
           "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"
-        },
-        "ingressDomain": {
-          "type": "string",
-          "pattern": "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"
-        },
-        "ingressAudience": {
-          "$ref": "#/definitions/nonEmpty"
         },
         "sandboxRuntimeClasses": {
           "type": "array",
@@ -165,84 +155,6 @@
             "require",
             "never"
           ]
-        }
-      }
-    },
-    "ingress": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "oidc"
-      ],
-      "properties": {
-        "oidc": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "issuer": {
-              "type": "string"
-            },
-            "clientID": {
-              "type": "string"
-            },
-            "clientSecret": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "name": {
-                  "type": "string"
-                },
-                "key": {
-                  "$ref": "#/definitions/nonEmpty"
-                }
-              }
-            },
-            "ca": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "configMap": {
-                  "type": "string"
-                },
-                "key": {
-                  "$ref": "#/definitions/nonEmpty"
-                }
-              }
-            },
-            "usernameClaim": {
-              "type": "string"
-            },
-            "usernamePrefix": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "groupsClaim": {
-              "type": "string"
-            },
-            "audiences": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "scopes": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "emailsVerified": {
-              "type": "boolean"
-            },
-            "sessionTTL": {
-              "type": "string"
-            },
-            "loginHost": {
-              "type": "string"
-            }
-          }
         }
       }
     },

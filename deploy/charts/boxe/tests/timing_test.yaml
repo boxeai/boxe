@@ -2,7 +2,7 @@ suite: timing
 # Empty timing values leave every component on its production defaults; set
 # ones (a test cluster) become boxe-node and gateway processor flags and
 # client-go environment variables.
-templates: [templates/boxe-node.yaml, templates/boxe-egress.yaml, templates/boxe-ingress.yaml]
+templates: [templates/boxe-node.yaml, templates/boxe-egress.yaml]
 release: {namespace: boxe-system}
 tests:
 - it: adds no timing flag or variable by default
@@ -18,7 +18,7 @@ tests:
       any: true
   - lengthEqual:
       path: "spec.template.spec.containers[0].args"
-      count: 7
+      count: 5
 - it: passes set timings to boxe-node
   template: templates/boxe-node.yaml
   documentSelector: {path: kind, value: DaemonSet}
@@ -27,7 +27,7 @@ tests:
   asserts:
   - lengthEqual:
       path: "spec.template.spec.containers[0].args"
-      count: 12
+      count: 10
   - contains:
       path: "spec.template.spec.containers[0].args"
       content: "-resync=5s"
@@ -67,7 +67,7 @@ tests:
       content: "-stale-after=30s"
   - lengthEqual:
       path: "spec.template.spec.containers[?(@.name == 'extproc')].args"
-      count: 14
+      count: 10
 - it: passes the freshness timings to boxe-egress's processor
   template: templates/boxe-egress.yaml
   documentSelector: {path: kind, value: Deployment}
@@ -88,19 +88,4 @@ tests:
       content: "-narrowing-window=45s"
   - lengthEqual:
       path: "spec.template.spec.containers[?(@.name == 'extproc')].args"
-      count: 17
-- it: passes the freshness timings to boxe-ingress's processor
-  template: templates/boxe-ingress.yaml
-  documentSelector: {path: kind, value: Deployment}
-  set:
-    timing: {staleAfter: 10s, heartbeatInterval: 3s, heartbeatTimeout: 2s}
-  asserts:
-  - contains:
-      path: "spec.template.spec.containers[?(@.name == 'extproc')].args"
-      content: "-stale-after=10s"
-  - contains:
-      path: "spec.template.spec.containers[?(@.name == 'extproc')].args"
-      content: "-heartbeat-interval=3s"
-  - contains:
-      path: "spec.template.spec.containers[?(@.name == 'extproc')].args"
-      content: "-heartbeat-timeout=2s"
+      count: 13

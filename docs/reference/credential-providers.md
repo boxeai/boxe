@@ -78,7 +78,7 @@ Grants are additive across entries.
 On `resignAwsSigV4` rules (`boxe-egress`):
 1. Validates the Guest's `AWS4-HMAC-SHA256` signature and checks its credential scope `(region, service)` against AWS hostname conventions (standard, FIPS, dual-stack, S3 virtual/path, VPC endpoints, global endpoints requiring `us-east-1`), or against `endpoint: {region, service}` for non-AWS hosts.
 2. Streams body when `x-amz-content-sha256` carries a digest, `UNSIGNED-PAYLOAD`, or `STREAMING-UNSIGNED-PAYLOAD-TRAILER`; otherwise buffers up to `--sigv4-body-limit` (default `1048576` = 1 MiB; `413 body_too_large` above).
-3. Refuses (`400 sigv4_invalid`, `credential.failure: SIGV4_*`) missing/malformed `Authorization`, SigV4A, chunk-signed uploads (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`), presigned URLs, raw `+` in query, or signed gateway-stripped headers (`x-request-id`, `boxe-sandbox-token`). Refuses `403 HEADER_TOO_LARGE` if signed headers exceed Envoy's 60 KiB cap.
+3. Refuses (`400 sigv4_invalid`, `credential.failure: SIGV4_*`) missing/malformed `Authorization`, SigV4A, chunk-signed uploads (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`), presigned URLs, raw `+` in query, or signed gateway-stripped headers (`x-request-id`). Refuses `403 HEADER_TOO_LARGE` if signed headers exceed Envoy's 60 KiB cap.
 
 ## The gRPC API
 

@@ -41,10 +41,8 @@ const (
 	fmDebounce     = time.Second
 	fmFreshWithin  = 15 * time.Second // a stale node's recovery after the lift
 	fmNodeMetrics  = "http://127.0.0.1:9465/metrics"
-	fmWS           = "ws"
 	fmKeepTLS      = "keep:tls"
 	fmKeepPass     = "keep:pass"
-	fmKeepWS       = "keep:ws"
 )
 
 // fmNarrowingWindow is the narrowing window as installed (90 s by default).
@@ -68,8 +66,6 @@ func (s *fmSuite) keep(kind string, every time.Duration, secs int) *fmKeep {
 	switch kind {
 	case "pass":
 		sni, path = "www.example.org", "/"
-	case fmWS:
-		sni, path = fmSelf, "/ws"
 	}
 	k := &fmKeep{s: s, done: make(chan struct{})}
 	go func() {
@@ -136,10 +132,9 @@ func (s *fmSuite) nodeMetric(name string) (float64, bool) {
 	return 0, false
 }
 
-// keeps are the held streams of the narrowing cases: inspected and passthrough,
-// and a WebSocket through both gateways.
+// keeps are the held streams of the narrowing cases: inspected and passthrough.
 func (s *fmSuite) keeps(every time.Duration, secs int) map[string]*fmKeep {
-	return map[string]*fmKeep{fmKeepTLS: s.keep("tls", every, secs), fmKeepPass: s.keep("pass", every, secs), fmKeepWS: s.keep(fmWS, every, secs)}
+	return map[string]*fmKeep{fmKeepTLS: s.keep("tls", every, secs), fmKeepPass: s.keep("pass", every, secs)}
 }
 
 // policyDeleted: the policy of held streams is deleted; every held
@@ -306,12 +301,11 @@ func (s *fmSuite) narrowWindow(t *testing.T, podUID string) {
 }
 
 // nodeStale: every packet boxe-node's node sends to the API Service
-// dropped. Within fmStaleWithin DNS answers SERVFAIL and delivery is
-// refused, boxe_node_api_stale is 1, a held tunnel and new tunnels keep
-// working; within fmFreshWithin of the lift both recover. The partition is
-// held 30 s past the node going stale.
+// dropped. Within fmStaleWithin DNS answers SERVFAIL, boxe_node_api_stale
+// is 1, a held tunnel and new tunnels keep working; within fmFreshWithin of
+// the lift DNS recovers. The partition is held 30 s past the node going stale.
 func (s *fmSuite) nodeStale(t *testing.T) {
-	checks := []string{fmSelfC, fmDNS, fmTLS}
+	checks := []string{fmDNS, fmTLS}
 	s.healthy(t, 2*time.Minute, checks...)
 	if v, ok := s.nodeMetric("boxe_node_api_stale"); !ok || v != 0 {
 		t.Fatalf("boxe_node_api_stale before the partition = %v (found %v), want 0", v, ok)
@@ -350,15 +344,10 @@ func (s *fmSuite) nodeStale(t *testing.T) {
 	ticks := w.stop()
 	heldTicks := fmOf(held.wait(t, 5*time.Minute), fmKeepPass)
 
-	fs, okS := fmFirstFail(ticks, fmSelfC, at)
 	fd, okD := fmFirstFail(ticks, fmDNS, at)
-	if !okS || fs.After(at.Add(fmStaleWithin())) {
-		t.Errorf("delivery refused at %v (%.1f s after the block), want within %s", okS, fs.Sub(at).Seconds(), fmStaleWithin())
-	}
 	if !okD || fd.After(at.Add(fmStaleWithin())) {
 		t.Errorf("DNS failed at %v (%.1f s after the block), want within %s", okD, fd.Sub(at).Seconds(), fmStaleWithin())
 	}
-	self := expectFailed(t, ticks, fmSelfC, fs, returned)
 	dns := expectFailed(t, ticks, fmDNS, fd, returned)
 	for _, k := range fmWindow(ticks, fmDNS, fd, returned) {
 		if k.Rcode == nil || *k.Rcode != 2 {
@@ -387,17 +376,15 @@ func (s *fmSuite) nodeStale(t *testing.T) {
 	if count("view of the API is stale") == 0 {
 		t.Errorf("boxe-node logged no stale transition")
 	}
-	recS, recD := recovery(t, ticks, fmSelfC, returned), recovery(t, ticks, fmDNS, returned)
-	for check, rec := range map[string]string{fmSelfC: recS, fmDNS: recD} {
-		if ok, found := fmFirstOK(ticks, check, returned); found && ok.After(returned.Add(fmFreshWithin)) {
-			t.Errorf("%s recovered %s after the lift, want within %s", check, rec, fmFreshWithin)
-		}
+	recD := recovery(t, ticks, fmDNS, returned)
+	if ok, found := fmFirstOK(ticks, fmDNS, returned); found && ok.After(returned.Add(fmFreshWithin)) {
+		t.Errorf("%s recovered %s after the lift, want within %s", fmDNS, recD, fmFreshWithin)
 	}
 	s.result("Kubernetes API unreachable from `boxe-node`",
 		fmt.Sprintf("nftables drop of every packet %s sends to the API Service (%s dropped; kindnet's too, meanwhile), %.0f s", s.node, counter, returned.Sub(at).Seconds()),
-		fmt.Sprintf("stale after %.1f s (`boxe_node_api_stale` 1); ingress delivery refused after %.1f s (%s); DNS SERVFAIL after %.1f s (%s); new tunnels meanwhile %s; the held tunnel %s",
-			stale.Sub(at).Seconds(), fs.Sub(at).Seconds(), self, fd.Sub(at).Seconds(), dns, fmDescribe(tls), fmDescribe(fmWindow(heldTicks, fmKeepPass, at, returned))),
-		fmt.Sprintf("fresh %.1f s after the lift; delivery %s, DNS %s", fresh.Sub(returned).Seconds(), recS, recD))
+		fmt.Sprintf("stale after %.1f s (`boxe_node_api_stale` 1); DNS SERVFAIL after %.1f s (%s); new tunnels meanwhile %s; the held tunnel %s",
+			stale.Sub(at).Seconds(), fd.Sub(at).Seconds(), dns, fmDescribe(tls), fmDescribe(fmWindow(heldTicks, fmKeepPass, at, returned))),
+		fmt.Sprintf("fresh %.1f s after the lift; DNS %s", fresh.Sub(returned).Seconds(), recD))
 }
 
 // fmTypo is EgressPolicy fm-typo, allowing passthrough to www.example.net

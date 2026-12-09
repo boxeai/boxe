@@ -46,7 +46,7 @@ type section struct {
 
 var sections = []section{
 	{"get-started", "Get started", 1, "What boxe is, a Sandbox on a local kind cluster, and installing boxe."},
-	{"guides", "Guides", 2, "Task-oriented guides: Sandboxes, egress, credentials, ingress and operations."},
+	{"guides", "Guides", 2, "Task-oriented guides: Sandboxes, egress, credentials and operations."},
 	{"reference", "Reference", 3, "The API, `boxectl`, install settings, decision events, security and the glossary."},
 	{"develop", "Develop", 4, "For contributors: the environment, the internals, design decisions and the roadmap."},
 }

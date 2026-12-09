@@ -1,9 +1,9 @@
-// Command crd-preserve makes the policy CRDs' spec schemas non-pruning: it
+// Command crd-preserve makes the policy CRD's spec schema non-pruning: it
 // marks every object node under spec, spec itself included,
 // x-kubernetes-preserve-unknown-fields: true. The API server then keeps a
 // field the schema does not know, and the components reject the policy as
-// Invalid. `make generate` runs it over the EgressPolicy and IngressPolicy
-// CRDs after controller-gen; TestCRDNonPruning holds the files to it.
+// Invalid. `make generate` runs it over the EgressPolicy CRD after
+// controller-gen; TestCRDNonPruning holds the file to it.
 //
 // An object node is a schema of type object that is not a map
 // (additionalProperties): a map keeps every key already.

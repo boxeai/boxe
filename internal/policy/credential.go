@@ -14,8 +14,7 @@ import (
 //
 // DECISION: never two kinds on one rule
 // (docs/reference/egresspolicy.md, "Effect fields"):
-// re-signing covers what a header replacement writes, and a sandboxToken
-// request reaches another Sandbox, which must never receive a secret.
+// re-signing covers what a header replacement writes.
 type CredentialType uint8
 
 const (
@@ -25,17 +24,12 @@ const (
 	CredentialReplaceHeaders CredentialType = iota
 	// CredentialAWSSigV4 re-signs an AWS SigV4 request.
 	CredentialAWSSigV4
-	// CredentialSandboxToken attaches a Sandbox Token naming the calling
-	// Sandbox in SandboxTokenHeader, for another Sandbox.
-	CredentialSandboxToken
 )
 
 func (t CredentialType) String() string {
 	switch t {
 	case CredentialAWSSigV4:
 		return "resignAwsSigV4"
-	case CredentialSandboxToken:
-		return "sandboxToken"
 	}
 	return "replaceHeaders"
 }
@@ -53,9 +47,6 @@ type Credential struct {
 	// Endpoint is a resignAwsSigV4 rule's expected scope at a custom
 	// endpoint; the zero value is none (the hostname is checked).
 	Endpoint AWSEndpoint
-	// Audience is a sandboxToken rule's token audience, which the
-	// compiler holds to the install's ingress audience.
-	Audience string
 }
 
 // HeaderEffect is one replaceHeaders entry. Exactly one of URI and the JWT
@@ -97,8 +88,6 @@ func (c *Credential) String() string {
 		return "no credential"
 	}
 	switch c.Type {
-	case CredentialSandboxToken:
-		return "sandboxToken audience " + c.Audience
 	case CredentialAWSSigV4:
 		s := "resignAwsSigV4 from " + c.URI
 		if !c.Endpoint.IsZero() {
@@ -119,7 +108,7 @@ func Same(a, b *Credential) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return a.Type == b.Type && a.URI == b.URI && a.Endpoint == b.Endpoint && a.Audience == b.Audience &&
+	return a.Type == b.Type && a.URI == b.URI && a.Endpoint == b.Endpoint &&
 		slices.Equal(a.Headers, b.Headers)
 }
 
@@ -180,9 +169,9 @@ func CheckPrefix(p string) error {
 }
 
 // compileCredential re-checks what the CRD schema checks, and holds a
-// sandboxJwt's audience to the install's reservations. Messages are
+// sandboxJwt's audience to reserved audiences. Messages are
 // relative to the rule.
-func compileCredential(install Install, e *v1alpha1.Effects, kind RuleKind, cleartextOK bool) (*Credential, []string) {
+func compileCredential(e *v1alpha1.Effects, kind RuleKind, cleartextOK bool) (*Credential, []string) {
 	if e == nil {
 		return nil, nil
 	}
@@ -190,36 +179,24 @@ func compileCredential(install Install, e *v1alpha1.Effects, kind RuleKind, clea
 		return nil, []string{"effects: a credential on an http rule crosses cleartext: set allowCleartextCredential: true to accept that"}
 	}
 	set := 0
-	for _, k := range []bool{e.ReplaceHeaders != nil, e.ResignAWSSigV4 != nil, e.SandboxToken != nil} {
+	for _, k := range []bool{e.ReplaceHeaders != nil, e.ResignAWSSigV4 != nil} {
 		if k {
 			set++
 		}
 	}
 	if set != 1 {
-		return nil, []string{"effects: exactly one of replaceHeaders, resignAwsSigV4, sandboxToken must be set"}
+		return nil, []string{"effects: exactly one of replaceHeaders, resignAwsSigV4 must be set"}
 	}
-	switch {
-	case e.SandboxToken != nil:
-		if kind != KindHTTPS {
-			return nil, []string{"effects.sandboxToken: is for https rules only"}
-		}
-		a := e.SandboxToken.Audience
-		if err := CheckAudience(a); err != nil {
-			return nil, []string{"effects.sandboxToken.audience: " + err.Error()}
-		}
-		// The install's audience and the hosts' domain are checked with
-		// the rule's hosts (Install.checkIngressHosts).
-		return &Credential{Type: CredentialSandboxToken, Audience: a}, nil
-	case e.ResignAWSSigV4 != nil:
+	if e.ResignAWSSigV4 != nil {
 		if kind != KindHTTPS {
 			return nil, []string{"effects.resignAwsSigV4: is for https rules only"}
 		}
 		return compileAWSSigV4(e.ResignAWSSigV4)
 	}
-	return compileReplaceHeaders(install, e.ReplaceHeaders)
+	return compileReplaceHeaders(e.ReplaceHeaders)
 }
 
-func compileReplaceHeaders(install Install, rs []v1alpha1.ReplaceHeader) (*Credential, []string) {
+func compileReplaceHeaders(rs []v1alpha1.ReplaceHeader) (*Credential, []string) {
 	var errs []string
 	if len(rs) == 0 || len(rs) > MaxReplaceHeaders {
 		errs = append(errs, fmt.Sprintf("effects.replaceHeaders: must have 1 to %d entries", MaxReplaceHeaders))
@@ -252,7 +229,7 @@ func compileReplaceHeaders(install Install, rs []v1alpha1.ReplaceHeader) (*Crede
 				errs = append(errs, field+".sandboxJwt.audiences: must have exactly one audience (a Sandbox Token has one aud)")
 			} else {
 				h.JWTAudience = j.Audiences[0]
-				if err := install.CheckJWTAudience(h.JWTAudience); err != nil {
+				if err := CheckJWTAudience(h.JWTAudience); err != nil {
 					errs = append(errs, field+".sandboxJwt.audiences: "+err.Error())
 				}
 			}
@@ -274,19 +251,13 @@ func compileReplaceHeaders(install Install, rs []v1alpha1.ReplaceHeader) (*Crede
 // and sts.amazonaws.com reserved (docs/reference/egresspolicy.md, "Effect
 // fields").
 //
-// CheckJWTAudience reports why a sandboxJwt may not name audience a under
-// this install, or nil. Beyond CheckAudience, two audiences are
-// reserved, compared without regard to case: the install's ingress
-// audience, which boxe-ingress accepts from the sandboxToken effect only,
-// so that no upstream receives a token it could present to another
-// Sandbox; and sts.amazonaws.com, the aws provider's, so that no
+// CheckJWTAudience reports why a sandboxJwt may not name audience a, or
+// nil. Beyond CheckAudience, sts.amazonaws.com (the aws provider's
+// audience) is reserved, compared without regard to case, so that no
 // upstream receives a token it could exchange for the Sandbox's roles.
-func (in Install) CheckJWTAudience(a string) error {
+func CheckJWTAudience(a string) error {
 	if err := CheckAudience(a); err != nil {
 		return err
-	}
-	if in.IngressAudience != "" && strings.EqualFold(a, in.IngressAudience) {
-		return fmt.Errorf("%q is the install's ingress audience, reserved for the sandboxToken effect", a)
 	}
 	if strings.EqualFold(a, STSAudience) {
 		return fmt.Errorf("%q is reserved for the aws provider's role exchange", a)

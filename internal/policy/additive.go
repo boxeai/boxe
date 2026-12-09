@@ -22,8 +22,7 @@ func idOf(s Slot) slotID {
 //
 // Only slots are compared, so a change of routes alone is additive: a
 // held WebSocket survives a narrowing of its host's routes. That is the accepted residual.
-func Additive(in Install, old, new []Slot) bool {
-	in = in.OrDefault()
+func Additive(old, new []Slot) bool {
 	have := make(map[slotID]bool, len(new))
 	for _, s := range new {
 		have[idOf(s)] = true
@@ -43,7 +42,7 @@ func Additive(in Install, old, new []Slot) bool {
 			return false
 		}
 		for _, o := range old {
-			if o.Leg == s.Leg && o.Port == s.Port && o.Verdict != s.Verdict && in.moreSpecific(s.Pattern, o.Pattern) {
+			if o.Leg == s.Leg && o.Port == s.Port && o.Verdict != s.Verdict && moreSpecific(s.Pattern, o.Pattern) {
 				return false
 			}
 		}
@@ -54,11 +53,11 @@ func Additive(in Install, old, new []Slot) bool {
 // moreSpecific reports whether p is a different pattern from q that q
 // matches every name of, so that p, once added, takes those names from q:
 // an exact name one label below a wildcard, or any pattern but "*" under
-// "*" outside the ingress domain ("*" matches no name in it).
-func (in Install) moreSpecific(p, q HostPattern) bool {
+// "*".
+func moreSpecific(p, q HostPattern) bool {
 	switch q.kind {
 	case kindAny:
-		return p.kind != kindAny && !in.inIngressDomain(p)
+		return p.kind != kindAny
 	case kindWildcard:
 		return p.kind == kindExact && parentOf(p.name) == q.name
 	}

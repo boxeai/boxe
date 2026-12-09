@@ -22,10 +22,7 @@ import (
 	"github.com/boxeai/boxe/internal/sandboxrender"
 )
 
-const (
-	ns     = "boxe-system"
-	domain = "sandboxes.internal"
-)
+const ns = "boxe-system"
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
@@ -86,13 +83,13 @@ func config(cas ...CAConfig) *Config { return &Config{Namespace: ns, CAs: cas} }
 // with its signer and labels; a second run writes nothing.
 func TestPublishesRoots(t *testing.T) {
 	ctx := context.Background()
-	comp, ing := newRoot(t, ""), newRoot(t, domain)
-	cs := fake.NewClientset(secret(t, "comp", intermediate(t, comp)), secret(t, "ing", intermediate(t, ing)))
-	cfg := config(CAConfig{Name: "component-identity", Secret: "comp"}, CAConfig{Name: "ingress-serving", Secret: "ing", IngressDomain: domain})
+	comp, sbx := newRoot(t, ""), newRoot(t, "")
+	cs := fake.NewClientset(secret(t, "comp", intermediate(t, comp)), secret(t, "sbx", intermediate(t, sbx)))
+	cfg := config(CAConfig{Name: "component-identity", Secret: "comp"}, CAConfig{Name: "sandbox-identity", Secret: "sbx"})
 	if err := Publish(ctx, cs, cfg, "", time.Now(), quiet); err != nil {
 		t.Fatal(err)
 	}
-	for name, root := range map[string]*localca.Root{"component-identity": comp, "ingress-serving": ing} {
+	for name, root := range map[string]*localca.Root{"component-identity": comp, "sandbox-identity": sbx} {
 		b, ok := bundle(t, cs, Known[name].TrustBundle)
 		if !ok || b.Spec.SignerName != Known[name].Signer || b.Spec.TrustBundle != string(localca.RootPEM(root.Certificate)) ||
 			b.Labels["boxe.dev/trust-bundle"] != Known[name].BundleLabel {
@@ -149,8 +146,7 @@ func TestRenewals(t *testing.T) {
 func TestRefusesUnusableRoots(t *testing.T) {
 	ctx := context.Background()
 	good := newRoot(t, "")
-	unconstrained := newRoot(t, "")
-	otherDomain := newRoot(t, "other.internal")
+	other := newRoot(t, "")
 	expiring := intermediate(t, good)
 
 	// A root that is not self-signed: an intermediate of good, presented in
@@ -168,13 +164,11 @@ func TestRefusesUnusableRoots(t *testing.T) {
 		now  time.Time
 		want string
 	}{
-		"missing Secret":                 {CAConfig{Name: "component-identity", Secret: "absent"}, nil, time.Now(), "waiting for cert-manager"},
-		"unconstrained ingress root":     {CAConfig{Name: "ingress-serving", Secret: "ing", IngressDomain: domain}, []*corev1.Secret{secret(t, "ing", intermediate(t, unconstrained))}, time.Now(), "not name-constrained"},
-		"ingress root of another domain": {CAConfig{Name: "ingress-serving", Secret: "ing", IngressDomain: domain}, []*corev1.Secret{secret(t, "ing", intermediate(t, otherDomain))}, time.Now(), "not name-constrained"},
-		"expired":                        {CAConfig{Name: "component-identity", Secret: "comp"}, []*corev1.Secret{secret(t, "comp", expiring)}, expiring.Certificate.NotAfter.Add(time.Second), "not valid now"},
+		"missing Secret": {CAConfig{Name: "component-identity", Secret: "absent"}, nil, time.Now(), "waiting for cert-manager"},
+		"expired":        {CAConfig{Name: "component-identity", Secret: "comp"}, []*corev1.Secret{secret(t, "comp", expiring)}, expiring.Certificate.NotAfter.Add(time.Second), "not valid now"},
 		"ca.crt is not the issuer": {CAConfig{Name: "component-identity", Secret: "comp"}, []*corev1.Secret{func() *corev1.Secret {
 			s := secret(t, "comp", expiring)
-			s.Data["ca.crt"] = localca.RootPEM(unconstrained.Certificate)
+			s.Data["ca.crt"] = localca.RootPEM(other.Certificate)
 			return s
 		}()}, time.Now(), "signed the intermediate"},
 		"root not self-signed": {CAConfig{Name: "component-identity", Secret: "notroot"}, []*corev1.Secret{notSelfSigned}, time.Now(), "not self-signed"},
@@ -285,12 +279,10 @@ func TestGuestBundleFollowsPublicRootsWhenMITMFails(t *testing.T) {
 
 func TestConfig(t *testing.T) {
 	for name, c := range map[string]*Config{
-		"unknown CA":        config(CAConfig{Name: "token-issuer", Secret: "s"}),
-		"no ingress domain": config(CAConfig{Name: "ingress-serving", Secret: "s"}),
-		"misplaced domain":  config(CAConfig{Name: "egress-mitm", Secret: "s", IngressDomain: domain}),
-		"no Secret":         config(CAConfig{Name: "egress-mitm"}),
-		"no namespace":      {CAs: []CAConfig{{Name: "egress-mitm", Secret: "s"}}},
-		"listed twice":      config(CAConfig{Name: "egress-mitm", Secret: "s"}, CAConfig{Name: "egress-mitm", Secret: "t"}),
+		"unknown CA":   config(CAConfig{Name: "token-issuer", Secret: "s"}),
+		"no Secret":    config(CAConfig{Name: "egress-mitm"}),
+		"no namespace": {CAs: []CAConfig{{Name: "egress-mitm", Secret: "s"}}},
+		"listed twice": config(CAConfig{Name: "egress-mitm", Secret: "s"}, CAConfig{Name: "egress-mitm", Secret: "t"}),
 	} {
 		if err := c.Validate(); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -342,7 +334,7 @@ func TestChartConfig(t *testing.T) {
 	}
 	want := map[string]string{
 		"component-identity": "boxe-component-ca-intermediate", "sandbox-identity": "boxe-sandbox-ca-intermediate",
-		"ingress-serving": "boxe-ingress-serving-ca-intermediate", "egress-mitm": "boxe-egress-mitm-ca-intermediate",
+		"egress-mitm": "boxe-egress-mitm-ca-intermediate",
 	}
 	if len(c.CAs) != len(Known) {
 		t.Fatalf("%d CAs configured, want all %d", len(c.CAs), len(Known))

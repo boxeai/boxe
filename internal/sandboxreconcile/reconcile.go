@@ -12,16 +12,14 @@
 // Sandbox fails closed if it no longer fits.
 //
 // The claim is created as boxe-controller itself, never by impersonation.
-// Its creator stamp, in both places admission checks, is copied
-// from the boxe Sandbox's own stamp, read from the API server immediately
-// before the create. Its controller ownerReference names the boxe Sandbox
+// Its controller ownerReference names the boxe Sandbox
 // by UID, so deleting the Sandbox deletes the claim. The boxe-backend-writer
 // admission policy lets only boxe-controller create claims, templates and
 // warm pools, so nobody else can write a claim, or a backend object the
 // reconciler would take for its own.
 //
 // Fail closed, everywhere:
-//   - no claim while the Sandbox cannot be read, or carries no stamp;
+//   - no claim while the Sandbox cannot be read;
 //   - no backend objects for a class that does not exist or is not valid,
 //     or for a Sandbox outside its class's bounds (ClassNotFound,
 //     ClassNotAccepted, ImageNotAllowed, ResourcesNotAllowed,
@@ -31,8 +29,6 @@
 //   - an existing claim of the same name that this Sandbox does not control
 //     (by UID) is never adopted: the Sandbox reports ClaimNotOwned and the
 //     claim is left alone, so it survives the Sandbox's deletion;
-//   - a claim the Sandbox controls whose stamps are not the Sandbox's is
-//     reported CreatorMismatch, never Ready;
 //   - a refused create leaves no claim and a Failed status with the API
 //     server's reason.
 //
@@ -68,9 +64,6 @@ import (
 // ClassGVR is the SandboxClass.
 var ClassGVR = v1alpha1.GroupVersion.WithResource("sandboxclasses")
 
-// AnnotationCreator is the creator stamp (docs/dev/contracts/creator-stamp.md).
-const AnnotationCreator = "boxe.dev/creator"
-
 // FieldManager is boxe-controller's field manager on claims and status.
 const FieldManager = "boxe-controller"
 
@@ -83,10 +76,9 @@ const (
 // Reconciler reconciles boxe Sandboxes. Its clients authenticate as
 // boxe-controller.
 type Reconciler struct {
-	Dynamic       dynamic.Interface
-	Kube          kubernetes.Interface
-	TrustDomain   string
-	IngressDomain string
+	Dynamic     dynamic.Interface
+	Kube        kubernetes.Interface
+	TrustDomain string
 	// Resync is how soon a Ready Sandbox is looked at again.
 	Resync time.Duration
 	// Render is the install settings the renderer needs: the
@@ -132,8 +124,7 @@ type failure struct{ reason, message string }
 // look again (0: not until it changes).
 func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Duration, error) {
 	res := sandboxcli.BoxeSandboxGVR
-	// The stamp is read live, never from a cache: what is copied is what
-	// admission protects on the object now.
+	// Read live, never from a cache.
 	u, err := r.Dynamic.Resource(res).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err):
@@ -153,11 +144,6 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 	if sb.DeletionTimestamp != nil {
 		// The garbage collector deletes the claim it owns.
 		return 0, nil
-	}
-	stamp := sb.Annotations[AnnotationCreator]
-	if stamp == "" {
-		return r.fail(ctx, &sb, failure{v1alpha1.ReasonNoCreator,
-			"the Sandbox has no boxe.dev/creator stamp, so boxe-controller makes no claim for it (were the creator-stamp admission policies installed when it was created?)"}, sb.Status.Class)
 	}
 
 	claims := r.Dynamic.Resource(sandboxbinding.ClaimGVR).Namespace(ns)
@@ -179,7 +165,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 	}
 
 	if claim == nil {
-		if f := r.createClaim(ctx, &sb, stamp); f != nil {
+		if f := r.createClaim(ctx, &sb); f != nil {
 			return r.fail(ctx, &sb, *f, class)
 		}
 		claim, err = claims.Get(ctx, name, metav1.GetOptions{})
@@ -191,13 +177,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 		return r.fail(ctx, &sb, failure{v1alpha1.ReasonClaimNotOwned, fmt.Sprintf(
 			"a SandboxClaim named %s already exists in %s and is not this Sandbox's: boxe never adopts a claim; delete one of them, or use another name", name, ns)}, class)
 	}
-	if !stamped(claim, stamp) {
-		return r.fail(ctx, &sb, failure{v1alpha1.ReasonCreatorMismatch,
-			"the SandboxClaim this Sandbox controls does not carry the Sandbox's creator stamp in both places"}, class)
-	}
 
 	c := &sandboxcli.Clients{Kube: r.Kube, Dynamic: r.Dynamic}
-	sum, err := sandboxcli.ClaimSummary(ctx, c, ns, name, r.TrustDomain, r.IngressDomain, r.now())
+	sum, err := sandboxcli.ClaimSummary(ctx, c, ns, name, r.TrustDomain, r.now())
 	if err != nil {
 		r.count("error")
 		return RequeuePending, fmt.Errorf("summarizing SandboxClaim %s/%s: %w", ns, name, err)
@@ -339,14 +321,14 @@ func apiMessage(err error) string {
 
 // createClaim creates the Sandbox's claim, naming its rendered pool, or
 // says why there is none.
-func (r *Reconciler) createClaim(ctx context.Context, sb *v1alpha1.Sandbox, stamp string) *failure {
+func (r *Reconciler) createClaim(ctx context.Context, sb *v1alpha1.Sandbox) *failure {
 	pool := sandboxrender.BackendName(sb.UID)
-	claim := NewClaim(sb, stamp, pool)
+	claim := NewClaim(sb, pool)
 	_, err := r.Dynamic.Resource(sandboxbinding.ClaimGVR).Namespace(sb.Namespace).Create(ctx, claim, metav1.CreateOptions{FieldManager: FieldManager})
 	switch {
 	case err == nil:
 		r.Log.Info("SandboxClaim created", "namespace", sb.Namespace, "sandbox", sb.Name, "sandbox_uid", string(sb.UID),
-			"warm_pool", pool, "creator", stamp)
+			"warm_pool", pool)
 		return nil
 	case apierrors.IsAlreadyExists(err):
 		// Someone else's, made between the read and the create; the next
@@ -359,26 +341,23 @@ func (r *Reconciler) createClaim(ctx context.Context, sb *v1alpha1.Sandbox, stam
 }
 
 // NewClaim is the claim boxe-controller writes for sb: same name and
-// namespace, the creator stamp in both places admission checks, a
-// controller ownerReference to sb by UID, and the warm pool (the rendered,
-// empty boxe-<Sandbox UID>). DECISION: claims stay the backend and
-// the identity anchor. Nothing else:
-// no labels, annotations or pod metadata of the Sandbox's choosing.
-func NewClaim(sb *v1alpha1.Sandbox, stamp, pool string) *unstructured.Unstructured {
+// namespace, a controller ownerReference to sb by UID, and the warm pool
+// (the rendered, empty boxe-<Sandbox UID>). DECISION: claims stay the
+// backend and the identity anchor. Nothing else: no labels, annotations
+// or pod metadata of the Sandbox's choosing.
+func NewClaim(sb *v1alpha1.Sandbox, pool string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": sandboxbinding.ClaimGVR.GroupVersion().String(),
 		"kind":       sandboxbinding.KindSandboxClaim,
 		"metadata": map[string]any{
 			"name": sb.Name, "namespace": sb.Namespace,
-			"annotations": map[string]any{AnnotationCreator: stamp},
 			"ownerReferences": []any{map[string]any{
 				"apiVersion": v1alpha1.GroupVersion.String(), "kind": "Sandbox", "name": sb.Name, "uid": string(sb.UID),
 				"controller": true, "blockOwnerDeletion": true,
 			}},
 		},
 		"spec": map[string]any{
-			"warmPoolRef":           map[string]any{"name": pool},
-			"additionalPodMetadata": map[string]any{"annotations": map[string]any{AnnotationCreator: stamp}},
+			"warmPoolRef": map[string]any{"name": pool},
 		},
 	}}
 }
@@ -393,14 +372,8 @@ func controls(sb *v1alpha1.Sandbox, claim *unstructured.Unstructured) bool {
 	return err == nil && gv.Group == v1alpha1.GroupVersion.Group
 }
 
-// stamped reports whether claim carries stamp in both places.
-func stamped(claim *unstructured.Unstructured, stamp string) bool {
-	pod, _, _ := unstructured.NestedString(claim.Object, "spec", "additionalPodMetadata", "annotations", AnnotationCreator)
-	return claim.GetAnnotations()[AnnotationCreator] == stamp && pod == stamp
-}
-
 func (r *Reconciler) fail(ctx context.Context, sb *v1alpha1.Sandbox, f failure, class *v1alpha1.SandboxClassRef) (time.Duration, error) {
-	st := v1alpha1.SandboxStatus{Phase: v1alpha1.SandboxFailed, Creator: sb.Annotations[AnnotationCreator], Class: class}
+	st := v1alpha1.SandboxStatus{Phase: v1alpha1.SandboxFailed, Class: class}
 	claimed := metav1.Condition{Type: v1alpha1.ConditionClaimed, Status: metav1.ConditionFalse, Reason: f.reason, Message: f.message}
 	readyCond := metav1.Condition{Type: v1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: f.reason, Message: f.message}
 	if err := r.writeStatus(ctx, sb, st, claimed, readyCond); err != nil {

@@ -12,8 +12,6 @@ kubernetesProvider:
     metadata: {name: boxe-install, namespace: boxe-system}
     data:
       trustDomain: boxe.local
-      ingressDomain: sandboxes.internal
-      ingressAudience: boxe-ingress
       sandboxRuntimeClasses: kata-qemu
       credentialProviders: '[{"name":"k8s.boxe.dev"},{"name":"aws.boxe.dev"}]'
       extraKey: x

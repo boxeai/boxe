@@ -145,10 +145,6 @@ func representatives(before, after *Policy, pattern HostPattern, leg Leg, port u
 		if !ok || !pattern.matches(d) {
 			continue
 		}
-		if pattern.kind == kindAny && (!before.Install().anyMatches(d) || !after.Install().anyMatches(d)) {
-			// "*" decides no name in the ingress domain.
-			continue
-		}
 		out = append(out, d)
 	}
 	if pattern.kind == kindAny {

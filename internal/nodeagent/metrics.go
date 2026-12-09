@@ -36,7 +36,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		}),
 		APIStale: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "boxe_node_api_stale",
-			Help: "1 while boxe-node cannot prove its view of the API fresh (a watch not established, or no successful heartbeat, for 30 s); its DNS relay then answers SERVFAIL and ingress delivery refuses.",
+			Help: "1 while boxe-node cannot prove its view of the API fresh (a watch not established, or no successful heartbeat, for 30 s); its DNS relay then answers SERVFAIL.",
 		}),
 		TableOwned: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "boxe_node_table_owned",

@@ -10,10 +10,7 @@
 // certificate is recorded as an Event for boxectl sandbox
 // (internal/certrecord); a NetworkPolicy that selects a Sandbox pod on the
 // node whose interface has tc or TCX programs behind boxe's head program
-// gets a Warning Event (internal/nodeagent/netpolnotice.go). Ingress delivery
-// listens on the node's address for the Ingress Gateway only and
-// delivers each of its CONNECT streams to a named Sandbox's port, from a
-// socket carrying the ingress-delivery mark.
+// gets a Warning Event (internal/nodeagent/netpolnotice.go).
 package main
 
 import (
@@ -23,7 +20,6 @@ import (
 
 	"github.com/boxeai/boxe/internal/freshness"
 	"github.com/boxeai/boxe/internal/nodeagent"
-	"github.com/boxeai/boxe/internal/policy"
 )
 
 type options struct {
@@ -54,10 +50,6 @@ type options struct {
 	eventRate         float64
 	eventBurst        int
 	eventSummaryEvery time.Duration
-	deliveryListen    string
-	ingressGatewayID  string
-	ingressDomain     string
-	ingressAudience   string
 	runtimeClasses    string
 	// Fail-closed timings; the defaults are production's, a test
 	// cluster shortens them.
@@ -98,16 +90,8 @@ func parseFlags(getenv func(string) string) options {
 	flag.Float64Var(&o.eventRate, "event-rate", 100, "decision events per second each Sandbox may write before they are suppressed into summaries (0: no limit)")
 	flag.IntVar(&o.eventBurst, "event-burst", 1000, "decision events a Sandbox may write at once")
 	flag.DurationVar(&o.eventSummaryEvery, "event-summary-interval", 10*time.Second, "how often suppressed events are summarised")
-	flag.StringVar(&o.deliveryListen, "ingress-delivery-listen", defaultDeliveryListen(getenv("HOST_IP")),
-		"IPv4:PORT the ingress delivery listener binds, outside the listener port range (default $HOST_IP:9444, or :9444; empty: no ingress delivery)")
-	flag.StringVar(&o.ingressGatewayID, "ingress-gateway-id", "", "SPIFFE ID the only accepted ingress delivery client must carry (default spiffe://<trust-domain>/ns/<install-namespace>/sa/boxe-ingress)")
-	// The DNS relay compiles policies as the Egress Gateway does, so
-	// it answers an ingress hostname exactly when a sandboxToken rule
-	// covers it.
-	flag.StringVar(&o.ingressDomain, "ingress-domain", policy.DefaultIngressDomain, "the install's ingress domain, reserved for sandboxToken rules (equal to boxe-egress's)")
-	flag.StringVar(&o.ingressAudience, "ingress-audience", policy.DefaultIngressAudience, "the only audience a sandboxToken rule may name (equal to boxe-egress's)")
 	flag.StringVar(&o.runtimeClasses, "sandbox-runtime-classes", "", "the install's sandboxRuntimeClasses (comma-separated, required): a Sandbox pod under any other RuntimeClass is not registered, so the standing drop applies")
-	flag.DurationVar(&o.staleAfter, "stale-after", freshness.StaleAfter, "the node's view of the API is stale once a watch or the heartbeat has not been proven for this long: DNS answers SERVFAIL and delivery refuses (shorter only on test clusters)")
+	flag.DurationVar(&o.staleAfter, "stale-after", freshness.StaleAfter, "the node's view of the API is stale once a watch or the heartbeat has not been proven for this long: DNS answers SERVFAIL (shorter only on test clusters)")
 	flag.DurationVar(&o.heartbeatEvery, "heartbeat-interval", freshness.HeartbeatEvery, "how often the node's own Node object is read to prove the API reachable")
 	flag.DurationVar(&o.heartbeatTimeout, "heartbeat-timeout", freshness.HeartbeatTimeout, "deadline of each heartbeat read")
 	flag.DurationVar(&o.narrowingWindow, "narrowing-window", nodeagent.NarrowingWindow, "after a policy narrows, tunnels opened this long after it are reset too; must exceed how long a gateway can admit on a stale view (its API client's HTTP/2 read idle plus ping timeout, plus delivery)")
@@ -124,11 +108,4 @@ func splitList(s string) []string {
 		}
 	}
 	return out
-}
-
-func defaultDeliveryListen(hostIP string) string {
-	if hostIP == "" {
-		return ":9444"
-	}
-	return hostIP + ":9444"
 }

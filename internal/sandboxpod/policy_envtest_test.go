@@ -373,10 +373,6 @@ func TestSandboxPodPolicy(t *testing.T) {
 			p.Annotations = map[string]string{"agents.x-k8s.io/claim-name": "c"}
 			agent(p).ReadinessProbe = &corev1.Probe{ProbeHandler: httpGet()}
 		}), "agent readinessProbe httpGet"},
-		{"annotation only: boxe.dev/creator", plainPod(func(p *corev1.Pod) {
-			p.Annotations = map[string]string{"boxe.dev/creator": "alice"}
-			p.Spec.RuntimeClassName = nil
-		}), "not the node's default runtime"},
 		{"Sandbox owner that is not the controller", plainPod(func(p *corev1.Pod) {
 			p.OwnerReferences = []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: "x", UID: "u"}}
 			p.Spec.HostNetwork = true
@@ -588,7 +584,7 @@ func claims(p *corev1.Pod) bool {
 		}
 	}
 	for k := range p.Annotations {
-		if strings.HasPrefix(k, "agents.x-k8s.io/") || k == "boxe.dev/creator" {
+		if strings.HasPrefix(k, "agents.x-k8s.io/") {
 			return true
 		}
 	}

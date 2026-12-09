@@ -16,9 +16,9 @@ func cm(data map[string]string) *corev1.ConfigMap {
 }
 
 func TestFromConfigMap(t *testing.T) {
-	good := map[string]string{KeyTrustDomain: "example.org", KeyIngressDomain: "sb.example.org", KeyIngressAudience: "boxe-ingress", KeySandboxRuntimeClasses: "kata-qemu,kata-clh"}
+	good := map[string]string{KeyTrustDomain: "example.org", KeySandboxRuntimeClasses: "kata-qemu,kata-clh"}
 	s, err := FromConfigMap(cm(good))
-	if err != nil || s != (Settings{TrustDomain: "example.org", IngressDomain: "sb.example.org", IngressAudience: "boxe-ingress", SandboxRuntimeClasses: "kata-qemu,kata-clh"}) {
+	if err != nil || s != (Settings{TrustDomain: "example.org", SandboxRuntimeClasses: "kata-qemu,kata-clh"}) {
 		t.Fatalf("%+v %v", s, err)
 	}
 	if rc := s.RuntimeClasses(); len(rc) != 2 || rc[0] != "kata-qemu" || rc[1] != "kata-clh" {
@@ -36,15 +36,10 @@ func TestFromConfigMap(t *testing.T) {
 		data map[string]string
 		want string
 	}{
-		"no trust domain":          {map[string]string{KeyIngressDomain: "a.b", KeyIngressAudience: "x"}, "no key trustDomain"},
-		"no ingress domain":        {map[string]string{KeyTrustDomain: "a", KeyIngressAudience: "x"}, "no key ingressDomain"},
-		"no audience":              {map[string]string{KeyTrustDomain: "a", KeyIngressDomain: "a.b"}, "no key ingressAudience"},
-		"bad trust domain":         {map[string]string{KeyTrustDomain: "Boxe/Local", KeyIngressDomain: "a.b", KeyIngressAudience: "x"}, "invalid character"},
-		"one-label domain":         {map[string]string{KeyTrustDomain: "a", KeyIngressDomain: "internal", KeyIngressAudience: "x"}, "at least two labels"},
-		"upper-case domain":        {map[string]string{KeyTrustDomain: "a", KeyIngressDomain: "Sb.Example", KeyIngressAudience: "x"}, "ingress domain"},
-		"empty audience":           {map[string]string{KeyTrustDomain: "a", KeyIngressDomain: "a.b", KeyIngressAudience: ""}, "ingress audience"},
-		"empty trust domain":       {map[string]string{KeyTrustDomain: "", KeyIngressDomain: "a.b", KeyIngressAudience: "x"}, "empty"},
-		"no runtime classes":       {map[string]string{KeyTrustDomain: "a", KeyIngressDomain: "a.b", KeyIngressAudience: "x"}, "no key sandboxRuntimeClasses"},
+		"no trust domain":          {map[string]string{}, "no key trustDomain"},
+		"bad trust domain":         {map[string]string{KeyTrustDomain: "Boxe/Local"}, "invalid character"},
+		"empty trust domain":       {map[string]string{KeyTrustDomain: ""}, "empty"},
+		"no runtime classes":       {map[string]string{KeyTrustDomain: "a"}, "no key sandboxRuntimeClasses"},
 		"empty runtime classes":    {with(KeySandboxRuntimeClasses, ""), "at least one RuntimeClass"},
 		"spaced runtime classes":   {with(KeySandboxRuntimeClasses, "kata-qemu, kata-clh"), "not a RuntimeClass name"},
 		"trailing comma":           {with(KeySandboxRuntimeClasses, "kata-qemu,"), "not a RuntimeClass name"},
@@ -66,9 +61,9 @@ func TestFromConfigMap(t *testing.T) {
 }
 
 func TestRead(t *testing.T) {
-	kube := fake.NewClientset(cm(map[string]string{KeyTrustDomain: "example.org", KeyIngressDomain: "sb.example.org", KeyIngressAudience: "aud", KeySandboxRuntimeClasses: "kata-qemu"}))
+	kube := fake.NewClientset(cm(map[string]string{KeyTrustDomain: "example.org", KeySandboxRuntimeClasses: "kata-qemu"}))
 	s, err := Read(context.Background(), kube)
-	if err != nil || s.TrustDomain != "example.org" || s.IngressDomain != "sb.example.org" || s.IngressAudience != "aud" {
+	if err != nil || s.TrustDomain != "example.org" {
 		t.Fatalf("%+v %v", s, err)
 	}
 	if _, err := Read(context.Background(), fake.NewClientset()); !apierrors.IsNotFound(err) {

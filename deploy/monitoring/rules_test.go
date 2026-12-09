@@ -11,13 +11,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"sigs.k8s.io/yaml"
 
-	"github.com/boxeai/boxe/internal/certminter"
 	"github.com/boxeai/boxe/internal/decisionlog"
 	"github.com/boxeai/boxe/internal/egress"
 	"github.com/boxeai/boxe/internal/gatewayfresh"
 	"github.com/boxeai/boxe/internal/identity"
-	"github.com/boxeai/boxe/internal/ingress"
-	"github.com/boxeai/boxe/internal/ingressstatus"
 	"github.com/boxeai/boxe/internal/nodeagent"
 	"github.com/boxeai/boxe/internal/policystatus"
 )
@@ -58,18 +55,12 @@ type family struct {
 func codeMetrics(t *testing.T) map[string]family {
 	t.Helper()
 	reg := prometheus.NewRegistry()
-	certminter.NewMetrics(reg, certminter.IngressMetricsPrefix)
-	egress.NewIngressLimitMetrics(reg)
 	egress.NewCredentialMetrics(reg)
 	egress.NewConnLogMetrics(reg)
 	nodeagent.NewMetrics(reg)
 	policystatus.NewMetrics(reg)
-	ingressstatus.NewMetrics(reg)
-	ingress.NewDeliveryLogLag(reg)
-	for _, gw := range []string{"boxe-egress", "boxe-ingress"} {
-		if _, err := gatewayfresh.StaleGauge(reg, gw); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := gatewayfresh.StaleGauge(reg, "boxe-egress"); err != nil {
+		t.Fatal(err)
 	}
 	decisionlog.NewMetrics(reg, "boxe-egress")
 	if _, err := identity.NewTokenHealth(nil, nil, reg, nil); err != nil {
@@ -134,7 +125,7 @@ func TestRulesNameOnlyMetricsAndLabelsInTheCode(t *testing.T) {
 		}
 	}
 	// Each condition the operations guide promises an alert for has one.
-	for _, want := range []string{"BoxeIngressNewNamesRateLimited", "BoxeIngressLeafCapReached", "BoxeIngressLiveLeavesNearCap", "BoxeNodeAPIStale", "BoxeGatewayAPIStale",
+	for _, want := range []string{"BoxeNodeAPIStale", "BoxeGatewayAPIStale",
 		"BoxePoliciesRejected", "BoxeIdentityTokenNotReady",
 		"BoxeCredentialProviderFailing", "BoxeDecisionLogLagging", "BoxeDecisionEventWriteErrors"} {
 		if !slices.Contains(alerts, want) {
@@ -227,15 +218,15 @@ func headingAnchors(doc string) map[string]bool {
 // wrong label and a wrong value, so a passing run means something.
 func TestRuleChecksCatchMistakes(t *testing.T) {
 	code := codeMetrics(t)
-	anchors := map[string]bool{"runbook-ingress-minting-limits": true}
+	anchors := map[string]bool{"runbook-rejected-policies": true}
 	base := rule{Alert: "X", Labels: map[string]string{"severity": "warning"},
-		Annotations: map[string]string{"summary": "s", "description": "d", "runbook_url": "docs/guides/operations.md#runbook-ingress-minting-limits"}}
+		Annotations: map[string]string{"summary": "s", "description": "d", "runbook_url": "docs/guides/operations.md#runbook-rejected-policies"}}
 	for _, expr := range []string{
-		`increase(boxe_ingress_certs_refusal_total{reason="rate_limited"}[5m]) > 0`,
-		`increase(boxe_ingress_certs_refusals_total{cause="rate_limited"}[5m]) > 0`,
-		`increase(boxe_ingress_certs_refusals_total{reason="rate_limit"}[5m]) > 0`,
-		`increase(boxe_ingress_certs_refusals_total{reason=~"rate_limited|cap"}[5m]) > 0`,
-		`sum by (result) (increase(boxe_ingress_certs_refusals_total[5m])) > 0`,
+		`sum(boxe_egress_policy{state="rejected"}) > 0`,
+		`sum(boxe_egress_policies{status="rejected"}) > 0`,
+		`sum(boxe_egress_policies{state="reject"}) > 0`,
+		`sum(boxe_egress_policies{state=~"rejected|bad"}) > 0`,
+		`sum by (result) (boxe_egress_policies) > 0`,
 	} {
 		r := base
 		r.Expr = expr

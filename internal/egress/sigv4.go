@@ -91,10 +91,9 @@ func (s *Server) bodyLimit() int {
 func sigv4Request(hdrs map[string]string, list []sigv4.Header) sigv4.Request {
 	r := sigv4.Request{Method: hdrs[":method"], Authority: hdrs[":authority"], Path: hdrs[":path"]}
 	for _, h := range list {
-		// The gateway removes x-request-id and any Guest-sent
-		// boxe-sandbox-token before the upstream, so the signature
-		// cannot cover them: a Guest that signed one is refused.
-		if strings.HasPrefix(h.Name, ":") || strings.EqualFold(h.Name, "x-request-id") || strings.EqualFold(h.Name, policy.SandboxTokenHeader) {
+		// The gateway removes x-request-id before the upstream, so the
+		// signature cannot cover it: a Guest that signed it is refused.
+		if strings.HasPrefix(h.Name, ":") || strings.EqualFold(h.Name, "x-request-id") {
 			continue
 		}
 		r.Headers = append(r.Headers, h)

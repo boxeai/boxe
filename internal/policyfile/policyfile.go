@@ -7,10 +7,9 @@
 // server's own validators (schema.go), and explicit nulls on routes and paths
 // are recorded before they are dropped.
 
-// Package policyfile reads EgressPolicy and IngressPolicy manifests from
-// files and checks them against the generated CustomResourceDefinitions, as
-// the API server does at admission. boxectl decides only against policies
-// read here.
+// Package policyfile reads EgressPolicy manifests from files and checks them
+// against the generated CustomResourceDefinition, as the API server does at
+// admission. boxectl decides only against policies read here.
 package policyfile
 
 import (
@@ -37,11 +36,9 @@ import (
 )
 
 const (
-	// Kind and IngressKind are the kinds this package reads.
-	Kind            = "EgressPolicy"
-	listKind        = "EgressPolicyList"
-	IngressKind     = "IngressPolicy"
-	ingressListKind = "IngressPolicyList"
+	// Kind is the kind this package reads.
+	Kind     = "EgressPolicy"
+	listKind = "EgressPolicyList"
 )
 
 // Document is one EgressPolicy read from a file.
@@ -80,27 +77,10 @@ func source(file string, index int) string {
 	return fmt.Sprintf("%s#%d", file, index)
 }
 
-// IngressDocument is one IngressPolicy read from a file. Its fields mean
-// what Document's do.
-type IngressDocument struct {
-	File             string
-	Index            int
-	Policy           *v1alpha1.IngressPolicy
-	DefaultNamespace bool
-	Invalid          []FieldError
-	Nulls            []string
-}
-
-// Ref returns the policy's namespace and name.
-func (d *IngressDocument) Ref() policy.PolicyRef {
-	return policy.PolicyRef{Namespace: d.Policy.Namespace, Name: d.Policy.Name}
-}
-
 // Set is the policies read from a list of paths, in the order read.
 type Set struct {
-	// Documents are the EgressPolicies, Ingress the IngressPolicies.
+	// Documents are the EgressPolicies.
 	Documents []*Document
-	Ingress   []*IngressDocument
 	// Skipped counts documents under a directory that were not
 	// policies.
 	Skipped int
@@ -112,15 +92,6 @@ type Set struct {
 func (s *Set) Policies() []*v1alpha1.EgressPolicy {
 	out := make([]*v1alpha1.EgressPolicy, len(s.Documents))
 	for i, d := range s.Documents {
-		out[i] = d.Policy
-	}
-	return out
-}
-
-// IngressPolicies returns the decoded IngressPolicies, in the order read.
-func (s *Set) IngressPolicies() []*v1alpha1.IngressPolicy {
-	out := make([]*v1alpha1.IngressPolicy, len(s.Ingress))
-	for i, d := range s.Ingress {
 		out[i] = d.Policy
 	}
 	return out
@@ -152,7 +123,7 @@ func (s *Set) Invalid() []*Document {
 // .yaml, .yml and .json files. namespace is used for a manifest that names
 // none.
 //
-// A named file must hold only EgressPolicy and IngressPolicy objects, or
+// A named file must hold only EgressPolicy objects, or
 // lists of them. Under a directory other things are skipped, such as test
 // files and other manifests. An object in boxe's API group that this
 // package cannot read is an error either way, so a mistyped kind or version
@@ -175,8 +146,8 @@ func Load(paths []string, stdin io.Reader, namespace string) (*Set, error) {
 			return nil, err
 		}
 	}
-	if len(set.Documents)+len(set.Ingress) == 0 {
-		return nil, fmt.Errorf("no %s or %s found in %s", Kind, IngressKind, strings.Join(paths, ", "))
+	if len(set.Documents) == 0 {
+		return nil, fmt.Errorf("no %s found in %s", Kind, strings.Join(paths, ", "))
 	}
 	seen := map[policy.PolicyRef]string{}
 	for _, d := range set.Documents {
@@ -187,17 +158,6 @@ func Load(paths []string, stdin io.Reader, namespace string) (*Set, error) {
 			return nil, fmt.Errorf("policy %s is defined in both %s and %s", d.Ref(), prior, d.Source())
 		}
 		seen[d.Ref()] = d.Source()
-	}
-	seen = map[policy.PolicyRef]string{}
-	for _, d := range set.Ingress {
-		if d.Policy.Name == "" {
-			continue
-		}
-		src := source(d.File, d.Index)
-		if prior, dup := seen[d.Ref()]; dup {
-			return nil, fmt.Errorf("%s %s is defined in both %s and %s", IngressKind, d.Ref(), prior, src)
-		}
-		seen[d.Ref()] = src
 	}
 	return set, nil
 }
@@ -247,7 +207,7 @@ func (s *Set) loadPath(p string, stdin io.Reader) error {
 // loadFile reads the documents of one file. lenient is set for a file found
 // under a directory, where documents of other kinds are skipped.
 func (s *Set) loadFile(file string, data []byte, lenient bool) error {
-	before := len(s.Documents) + len(s.Ingress)
+	before := len(s.Documents)
 	docs := utilyaml.NewYAMLReader(bufio.NewReader(bytes.NewReader(data)))
 	for index := 1; ; index++ {
 		doc, err := docs.Read()
@@ -279,8 +239,8 @@ func (s *Set) loadFile(file string, data []byte, lenient bool) error {
 			return fmt.Errorf("%s: document %d: %w", file, index, err)
 		}
 	}
-	if !lenient && len(s.Documents)+len(s.Ingress) == before {
-		return fmt.Errorf("%s: no %s or %s found", file, Kind, IngressKind)
+	if !lenient && len(s.Documents) == before {
+		return fmt.Errorf("%s: no %s found", file, Kind)
 	}
 	return nil
 }
@@ -301,7 +261,7 @@ func (s *Set) loadObject(file string, index int, obj any, lenient bool) error {
 		gv = schema.GroupVersion{}
 	}
 	switch {
-	case gv.Group == v1alpha1.GroupVersion.Group && (kind == listKind || kind == ingressListKind), apiVersion == "v1" && kind == "List":
+	case gv.Group == v1alpha1.GroupVersion.Group && kind == listKind, apiVersion == "v1" && kind == "List":
 		items, _ := m["items"].([]any)
 		for _, item := range items {
 			if err := s.loadObject(file, index, item, lenient); err != nil {
@@ -314,15 +274,15 @@ func (s *Set) loadObject(file string, index int, obj any, lenient bool) error {
 			s.Skipped++
 			return nil
 		}
-		return fmt.Errorf("apiVersion %q, kind %q is not an %s or %s in %s", apiVersion, kind, Kind, IngressKind, v1alpha1.GroupVersion.Group)
-	case kind != Kind && kind != IngressKind:
+		return fmt.Errorf("apiVersion %q, kind %q is not an %s in %s", apiVersion, kind, Kind, v1alpha1.GroupVersion.Group)
+	case kind != Kind:
 		// A directory of manifests holds boxe's other kinds too: the
 		// Sandbox and the SandboxClass.
 		if lenient && (kind == "Sandbox" || kind == "SandboxClass") {
 			s.Skipped++
 			return nil
 		}
-		return fmt.Errorf("kind %q in %s is not %s or %s", kind, v1alpha1.GroupVersion.Group, Kind, IngressKind)
+		return fmt.Errorf("kind %q in %s is not %s", kind, v1alpha1.GroupVersion.Group, Kind)
 	case gv.Version != v1alpha1.GroupVersion.Version:
 		return fmt.Errorf("apiVersion %q is not a version boxectl knows (%s)", apiVersion, v1alpha1.GroupVersion)
 	}
@@ -352,7 +312,7 @@ func (s *Set) loadObject(file string, index int, obj any, lenient bool) error {
 	// so after this they read as omitted.
 	nulls := specNulls(m)
 	dropNulls(m)
-	schemaErrs, err := validate(kind, m)
+	schemaErrs, err := validate(m)
 	if err != nil {
 		return err
 	}
@@ -369,11 +329,6 @@ func (s *Set) loadObject(file string, index int, obj any, lenient bool) error {
 			return cmp.Or(cmp.Compare(a.Field, b.Field), cmp.Compare(a.Message, b.Message))
 		})
 		return slices.Compact(invalid)
-	}
-	if kind == IngressKind {
-		p, err := decodePolicy[v1alpha1.IngressPolicy](m, meta)
-		s.Ingress = append(s.Ingress, &IngressDocument{File: file, Index: index, Policy: p, DefaultNamespace: defaultNS, Invalid: sortInvalid(err), Nulls: nulls})
-		return nil
 	}
 	p, err := decodePolicy[v1alpha1.EgressPolicy](m, meta)
 	s.Documents = append(s.Documents, &Document{File: file, Index: index, Policy: p, DefaultNamespace: defaultNS, Invalid: sortInvalid(err), Nulls: nulls})

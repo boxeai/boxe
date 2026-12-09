@@ -28,18 +28,18 @@ import (
 // bundles are loaded in the background: until they are, every certificate
 // request fails as UNAVAILABLE and is retried, so every Tunnel listener
 // resets its connections (fail closed) while confinement runs regardless.
-func startTunnel(ctx context.Context, o options, cs kubernetes.Interface, log *slog.Logger) (*tunnel.Tunnel, *identityClient, error) {
+func startTunnel(ctx context.Context, o options, cs kubernetes.Interface, log *slog.Logger) (*tunnel.Tunnel, error) {
 	identityID, err := spiffeid.Component(o.trustDomain, o.installNamespace, "boxe-identity")
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	gatewayID, err := spiffeid.Component(o.trustDomain, o.installNamespace, "boxe-egress")
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if o.egressGatewayID != "" {
 		if gatewayID, err = spiffeid.Parse(o.egressGatewayID); err != nil {
-			return nil, nil, fmt.Errorf("-egress-gateway-id: %w", err)
+			return nil, fmt.Errorf("-egress-gateway-id: %w", err)
 		}
 		log.Warn("egress gateway identity overridden", "gatewayID", gatewayID.String())
 	}
@@ -56,7 +56,7 @@ func startTunnel(ctx context.Context, o options, cs kubernetes.Interface, log *s
 		Issuer:       ic,
 		Log:          log.With("component", "tunnel"),
 		OnIssued:     recordIssued(ctx, cs, log.With("component", "certrecord")),
-	}), ic, nil
+	}), nil
 }
 
 // recordIssued returns the Tunnel's OnIssued hook: it writes the
