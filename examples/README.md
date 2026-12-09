@@ -10,6 +10,7 @@ Manifests to copy. Each file's header comment says what it shows and the command
 | [`egress-policies/`](egress-policies/) | One EgressPolicy per job: a model API, read-only GitHub and git, package registries, Audit mode, one S3 bucket, an AWS role and static keys, a coding agent | [Egress](../docs/guides/egress.md), [Credentials](../docs/guides/credentials.md) |
 | [`aws/`](aws/) | The AWS side of SigV4 re-signing: the IAM OIDC provider, trust and permissions policies, and a class with Placeholder AWS keys for [`s3-single-bucket.yaml`](egress-policies/s3-single-bucket.yaml) | [Credential Providers](../docs/reference/credential-providers.md#awsboxedev) |
 | [`install-values/`](install-values/) | Helm values for a cluster other than the local kind cluster | [Install](../docs/install.md) |
+| [`gitops/`](gitops/) | Installing and upgrading the released chart with a Flux `HelmRelease` (CRDs `CreateReplace`) or an Argo CD `Application` (server-side apply) | [Install](../docs/install.md) |
 
 ## Try them
 
