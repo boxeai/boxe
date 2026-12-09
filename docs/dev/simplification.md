@@ -29,15 +29,6 @@ Ordered by payoff. "Kind" says whether the item is mostly a decision or mostly e
 - **Costs:** people reach a Sandbox port through `kubectl port-forward` or their own ingress.
 - [ ] Decide: keep, make a separate module, or cut.
 
-### 2. Remove the escape hatch
-
-- **Kind:** decision.
-- **Removes:** hand-written templates and direct claims as a supported path, the `direct/` identity form, and the admission policies that exist only to police that path (creator stamp on claims and agent-sandbox Sandboxes, parts of the class-label and sandbox-label guards).
-- **Leaves:** one front door, a `Sandbox` made from a `SandboxClass`.
-- **Costs:** admins cannot run a pod shape the class cannot express.
-- **Open:** exactly which of the 18 policies go; not yet counted.
-- [ ] Decide.
-
 ### 4. Fewer CAs, and rotation by cert-manager
 
 - **Kind:** engineering, after a check.
@@ -54,6 +45,6 @@ Ordered by payoff. "Kind" says whether the item is mostly a decision or mostly e
 
 ## Suggested order
 
-1. Items 1 and 2: decisions that shrink the surface at once.
+1. Item 1: a decision that shrinks the surface at once.
 2. Item 4 at the API freeze.
 3. Item 5 whenever convenient.
