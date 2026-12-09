@@ -254,7 +254,7 @@ type g2Run struct {
 func g2Setup(t *testing.T) g2Run {
 	t.Helper()
 	e := &env{t: t, env: dockerEnv(t)}
-	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-credprovider-k8s", "deploy/boxe-controller", "ds/boxe-node"} {
+	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-credprovider-k8s", "deploy/boxe-controller"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=180s")
 	}
 	if _, err := e.kubectl("get", "clustertrustbundle", "boxe.dev:public-roots:mozilla"); err != nil {
@@ -299,7 +299,7 @@ kubectl --context %[1]s -n %[2]s create configmap gate2-scripts --from-file=gate
 	// The provider grants nothing by default, not even the Sandbox's
 	// own namespace.
 	e2eGrant(t, g2NS, g2NS)
-	dlKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/testdata/gate2.yaml")...)
+	e2eApplyBackendFile(t, "test/e2e/testdata/gate2.yaml")
 
 	dlEventually(t, 5*time.Minute, "Sandbox pod exists", func() (bool, string) {
 		out, err := dlTry("-n", g2NS, "get", "pod", g2Pod)
@@ -876,7 +876,6 @@ func g2Corpus(t *testing.T, since time.Time) {
 		{"app.kubernetes.io/name=boxe-egress", "envoy"},
 		{"app.kubernetes.io/name=boxe-egress", "certminter"},
 		{"app.kubernetes.io/name=boxe-credprovider-k8s", "server"},
-		{"app.kubernetes.io/name=boxe-node", ""},
 		{"app.kubernetes.io/name=boxe-controller", ""},
 	} {
 		pods := dlPods(t, sel.selector)
@@ -900,7 +899,7 @@ func g2Corpus(t *testing.T, since time.Time) {
 	for _, m := range []struct {
 		selector string
 		port     int
-	}{{"app.kubernetes.io/name=boxe-egress", 9091}, {"app.kubernetes.io/name=boxe-node", 9465}, {"app.kubernetes.io/name=boxe-controller", 9091}} {
+	}{{"app.kubernetes.io/name=boxe-egress", 9091}, {"app.kubernetes.io/name=boxe-controller", 9091}} {
 		for _, p := range dlPods(t, m.selector) {
 			corpus.WriteString(dlKubectl(t, "get", "--raw", fmt.Sprintf("/api/v1/namespaces/%s/pods/%s:%d/proxy/metrics", dlInstallNS, p, m.port)))
 		}

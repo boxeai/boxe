@@ -1,8 +1,7 @@
 //go:build e2e
 
 // End-to-end: the Cilium NetworkPolicy fence and its admission guards, proven
-// from inside a hostile root Kata Guest with boxe-node's rule set completely
-// off on the Guest's node.
+// from inside a hostile root Kata Guest.
 //
 // Proves:
 //   - boxe-controller writes NetworkPolicy boxe-fence into Team namespaces
@@ -11,8 +10,7 @@
 //     or removing boxe.dev/fenced on namespaces or pods, stamps
 //     boxe.dev/fenced=true at pod creation, and refuses NetworkPolicy and
 //     CiliumNetworkPolicy writes by Team members even with full RBAC;
-//   - with boxe-node off boxe-worker and table inet boxe deleted there (no
-//     nftables rules and no TCX head programs), Cilium's fence alone holds:
+//   - Cilium's fence alone holds:
 //   - the Guest reaches boxe-egress:8443 by pod IP and ClusterIP Service
 //     (proving socketLB.hostNamespaceOnly=true);
 //   - the Guest reaches nothing else: boxe-egress's other ports, other pods,
@@ -21,9 +19,6 @@
 //   - forged source IP packets (NET_RAW) reach nothing;
 //   - a freshly created Sandbox pod is fenced from its first packet;
 //   - other pods and NodePorts cannot reach a port the Guest listens on.
-//
-// Disruptive: removes boxe-node from boxe-worker and deletes table inet boxe
-// there for the duration of the test, restoring both in t.Cleanup.
 package e2e
 
 import (
@@ -162,40 +157,7 @@ spec: {endpointSelector: {}, egress: [{toEntities: [all]}]}
 		}
 	})
 
-	// 2. Turn boxe-node completely off on boxe-worker and delete table inet boxe
-	// there, so every Guest pod created next has zero boxe-node rules and zero
-	// boxe TCX head programs — proving Cilium's fence alone.
-	t.Cleanup(func() {
-		_, _ = dlTry("-n", dlInstallNS, "patch", "ds", "boxe-node", "--type=json", "-p", `[{"op":"remove","path":"/spec/template/spec/affinity"}]`)
-		if out, err := dlTry("-n", dlInstallNS, "rollout", "status", "ds/boxe-node", "--timeout=180s"); err != nil {
-			t.Errorf("restoring ds/boxe-node failed: %v\n%s", err, out)
-		}
-		dlEventually(t, 2*time.Minute, "boxe-node restores table inet boxe and untaints "+tmNode, func() (bool, string) {
-			tbl, err := e.onNode(tmNode, "nft list table inet boxe 2>&1")
-			if err != nil || !strings.Contains(tbl, "flags owner,persist") {
-				return false, "table not owned: " + strings.TrimSpace(tbl)
-			}
-			taints, _ := dlTry("get", "node", tmNode, "-o", "jsonpath={.spec.taints[*].key}")
-			if strings.Contains(taints, "boxe.dev/not-enforcing") {
-				return false, "still tainted: " + taints
-			}
-			return true, ""
-		})
-	})
-
-	dlKubectl(t, "-n", dlInstallNS, "patch", "ds", "boxe-node", "--type=json", "-p",
-		`[{"op":"add","path":"/spec/template/spec/affinity","value":{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"kubernetes.io/hostname","operator":"NotIn","values":["`+tmNode+`"]}]}]}}}}]`)
-	dlEventually(t, 2*time.Minute, "boxe-node gone from "+tmNode, func() (bool, string) {
-		out, _ := dlTry("-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-node", "--field-selector", "spec.nodeName="+tmNode, "-o", "name")
-		return strings.TrimSpace(out) == "", out
-	})
-	// Delete table inet boxe on tmNode so no nftables rule of boxe-node exists.
-	e.mustOnNode(tmNode, "nft delete table inet boxe")
-	if out, err := e.onNode(tmNode, "nft list table inet boxe 2>&1"); err == nil {
-		t.Fatalf("table inet boxe still exists on %s: %s", tmNode, out)
-	}
-
-	// 3. Create scripts ConfigMap and listeners (other pod on control-plane,
+	// 2. Create scripts ConfigMap and listeners (other pod on control-plane,
 	// host-network listener on worker2).
 	dlKubectl(t, "-n", fenceNS, "create", "configmap", "fence-scripts",
 		"--from-file=probe.py="+filepath.Join(dlRoot, "test/e2e/gate4/probe.py"))
@@ -273,7 +235,6 @@ spec:
       nodeSelector: {kubernetes.io/hostname: %[2]s}
       tolerations:
       - {key: boxe.dev/sandbox-node, operator: Exists}
-      - {key: boxe.dev/not-enforcing, operator: Exists}
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 0
@@ -308,7 +269,6 @@ spec:
   nodeSelector: {kubernetes.io/hostname: %[2]s}
   tolerations:
   - {key: boxe.dev/sandbox-node, operator: Exists}
-  - {key: boxe.dev/not-enforcing, operator: Exists}
   automountServiceAccountToken: false
   enableServiceLinks: false
   terminationGracePeriodSeconds: 0
@@ -332,9 +292,8 @@ spec:
 	guestIP := strings.TrimSpace(dlKubectl(t, "-n", fenceNS, "get", "pod", "fence-guest", "-o", "jsonpath={.status.podIP}"))
 	controlIP := strings.TrimSpace(dlKubectl(t, "-n", fenceNS, "get", "pod", "fence-control", "-o", "jsonpath={.status.podIP}"))
 
-	// Confirm pod label stamping, immutability, and absence of boxe-node TCX
-	// programs on fence-guest's veth.
-	t.Run("pod-label-and-no-boxe-node", func(t *testing.T) {
+	// Confirm pod label stamping and immutability.
+	t.Run("pod-label-immutability", func(t *testing.T) {
 		lbl := strings.TrimSpace(dlKubectl(t, "-n", fenceNS, "get", "pod", "fence-guest", "-o", `jsonpath={.metadata.labels.boxe\.dev/fenced}`))
 		if lbl != "true" {
 			t.Fatalf("fence-guest label boxe.dev/fenced=%q, want true", lbl)
@@ -354,10 +313,6 @@ spec:
 			if out, err := dlTry(args...); err == nil || !strings.Contains(out, "boxe-fence-pod-label") {
 				t.Fatalf("label update %v was not refused: err=%v out=%s", args, err, out)
 			}
-		}
-		// Verify no table inet boxe exists on boxe-worker.
-		if out, err := e.onNode(tmNode, "nft list table inet boxe 2>&1"); err == nil {
-			t.Fatalf("table inet boxe unexpectedly present on %s: %s", tmNode, out)
 		}
 	})
 

@@ -154,11 +154,11 @@ Common flags: `--kubeconfig`, `--context`, `-n`/`--namespace` (plus `-o text|jso
 
 ### `sandbox create`
 
-Validates choices against the `SandboxClass` locally (when readable), creates the `Sandbox`, waits up to `--timeout` (`5m`) for pod binding and Sandbox Certificate issuance (unless `--no-wait`), and prints the summary (same format as `sandbox get`). Requires `create` on `sandboxes.boxe.boxeai.github.io` and `use` on the class.
+Validates choices against the `SandboxClass` locally (when readable), creates the `Sandbox`, waits up to `--timeout` (`5m`) for pod binding and readiness (unless `--no-wait`), and prints the summary (same format as `sandbox get`). Requires `create` on `sandboxes.boxe.boxeai.github.io` and `use` on the class.
 
 ### `sandbox get`, `list`, `classes`, `exec`, `shell`, `delete`
 
-- **`get` / `list`:** Show Sandbox phase, class, binding, SPIFFE ID, certificate status, labels, selecting policies, and warnings.
+- **`get` / `list`:** Show Sandbox phase, class, binding, SPIFFE ID, pod readiness, labels, selecting policies, and warnings.
 - **`classes`:** Lists `SandboxClass`es you hold RBAC `use` on in the namespace, with bounds, labels, and matching policies.
 - **`exec` / `shell`:** Run a command or interactive `bash`/`sh` via `pods/exec`. Avoid piping stdin via `exec -i` into Kata pods (output after EOF is dropped); pass scripts as arguments or use `shell`.
 - **`delete`:** Deletes the Sandbox and waits up to `--timeout` (`2m`) for removal.

@@ -41,6 +41,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -56,6 +57,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/installsettings"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 	"github.com/boxeai/boxe/internal/sandboxcli"
 	"github.com/boxeai/boxe/internal/sandboxrender"
@@ -191,18 +193,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 		Message: "SandboxClaim " + name + " is this Sandbox's"}
 	readyCond := metav1.Condition{Type: v1alpha1.ConditionReady}
 	switch {
-	case sum.Bound && sum.Certificate.Issued && sum.PodPhase != string(corev1.PodRunning):
-		// DECISION: Ready also needs the pod running. A class-made
-		// pod has an init container, and boxe-node certifies it while
-		// that still runs.
+	case sum.Bound && sum.PodPhase != string(corev1.PodRunning):
 		st.Phase = v1alpha1.SandboxPending
 		readyCond.Status, readyCond.Reason, readyCond.Message = metav1.ConditionFalse, v1alpha1.ReasonPodNotRunning, "the pod is "+sum.PodPhase+", not Running"
-	case sum.Bound && sum.Certificate.Issued:
-		st.Phase = v1alpha1.SandboxReady
-		readyCond.Status, readyCond.Reason, readyCond.Message = metav1.ConditionTrue, v1alpha1.ReasonReady, "bound, with a recorded Sandbox Certificate"
-	case sum.Bound:
+	case sum.Bound && !sum.PodReady:
 		st.Phase = v1alpha1.SandboxPending
-		readyCond.Status, readyCond.Reason, readyCond.Message = metav1.ConditionFalse, v1alpha1.ReasonCertificatePending, "boxe-node has not recorded a current Sandbox Certificate"
+		readyCond.Status, readyCond.Reason, readyCond.Message = metav1.ConditionFalse, v1alpha1.ReasonPodNotReady, "the pod is Running, waiting for Ready"
+	case sum.Bound:
+		st.Phase = v1alpha1.SandboxReady
+		readyCond.Status, readyCond.Reason, readyCond.Message = metav1.ConditionTrue, v1alpha1.ReasonReady, "bound, pod Running and Ready"
 	default:
 		st.Phase = v1alpha1.SandboxPending
 		readyCond.Status, readyCond.Reason, readyCond.Message = metav1.ConditionFalse, v1alpha1.ReasonNotBound, "the claim is not bound to a Sandbox with an identity yet"
@@ -239,7 +238,11 @@ func (r *Reconciler) ensureBackend(ctx context.Context, sb *v1alpha1.Sandbox) (*
 			return class, f, err
 		}
 		class = &v1alpha1.SandboxClassRef{Name: c.Name, UID: string(c.UID), Generation: c.Generation}
-		pod, ref := sandboxrender.Render(c, sb, r.Render)
+		settings, err := r.renderSettings(ctx)
+		if err != nil {
+			return class, nil, err
+		}
+		pod, ref := sandboxrender.Render(c, sb, settings)
 		if ref != nil {
 			return class, &failure{ref.Reason, ref.Message}, nil
 		}
@@ -270,6 +273,22 @@ func (r *Reconciler) ensureBackend(ctx context.Context, sb *v1alpha1.Sandbox) (*
 		return class, nil, fmt.Errorf("reading SandboxWarmPool %s/%s: %w", sb.Namespace, name, err)
 	}
 	return class, nil, nil
+}
+
+func (r *Reconciler) renderSettings(ctx context.Context) (sandboxrender.Settings, error) {
+	s := r.Render
+	if s.EgressAddr != "" {
+		return s, nil
+	}
+	svc, err := r.Kube.CoreV1().Services(installsettings.Namespace).Get(ctx, "boxe-egress", metav1.GetOptions{})
+	if err != nil {
+		return s, fmt.Errorf("reading Service %s/boxe-egress: %w", installsettings.Namespace, err)
+	}
+	if svc.Spec.ClusterIP == "" || svc.Spec.ClusterIP == corev1.ClusterIPNone {
+		return s, fmt.Errorf("Service %s/boxe-egress has no ClusterIP", installsettings.Namespace)
+	}
+	s.EgressAddr = net.JoinHostPort(svc.Spec.ClusterIP, "8443")
+	return s, nil
 }
 
 func notOwned(kind, name, ns string) *failure {

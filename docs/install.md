@@ -11,7 +11,7 @@ boxe installs as one Helm release (`boxe`) in namespace `boxe-system`, from `oci
 Releases publish the chart and `linux/amd64` + `linux/arm64` images to `ghcr.io/boxeai/boxe` (cosign-signed with SLSA provenance and SBOMs). A released chart defaults to its own version's images. Verify a release signature before installing:
 
 ```shell
-cosign verify ghcr.io/boxeai/boxe/boxe-node:<version> \
+cosign verify ghcr.io/boxeai/boxe/boxe-egress:<version> \
   --certificate-identity-regexp '^https://github.com/boxeai/boxe/\.github/workflows/release\.yaml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -22,12 +22,11 @@ cosign verify ghcr.io/boxeai/boxe/boxe-node:<version> \
 |---|---|
 | Helm 4, Flux, or Argo CD | Installed with server-side apply. |
 | Kubernetes 1.37+ | Requires GA `PodCertificateRequest`, `ClusterTrustBundle` (with projection), `ValidatingAdmissionPolicy`, and `MutatingAdmissionPolicy`. |
-| Cilium 1.20+ | Enforces `boxe-fence`. Needs `socketLB.hostNamespaceOnly=true` (required for ClusterIP Services from Kata VMs) and `endpointRoutes.enabled=true` (needed while `boxe-node` runs beside the fence). On kind clusters whose Docker host uses `systemd-resolved`, also set `bpf.hostLegacyRouting=true` so kind's `DOCKER_OUTPUT` DNS DNAT works. |
-| Kata Containers | MicroVM `RuntimeClass` (e.g. `kata-qemu`). Set `privileged_without_host_devices = true` on the containerd handler for `Privileged` classes (set by `kata-deploy`). |
+| Cilium 1.20+ | Enforces `boxe-fence`. Needs `socketLB.hostNamespaceOnly=true` (required for ClusterIP Services from Kata VMs). On kind clusters whose Docker host uses `systemd-resolved`, also set `bpf.hostLegacyRouting=true` so kind's `DOCKER_OUTPUT` DNS DNAT works. |
+| Kata Containers | MicroVM `RuntimeClass` (e.g. `kata-qemu`). **Sandbox-node prerequisite:** set `privileged_without_host_devices = true` on the containerd Kata handler (default in `kata-deploy`) before enabling `Privileged` classes. |
 | agent-sandbox (core + extensions) | Pod lifecycle backend. |
-| cert-manager 1.17+ (with webhook) | Issues boxe's three CA roots and renewing intermediates. |
-| Separate sandbox and platform nodes | Sandbox nodes: label `boxe.dev/sandbox-node=true` and taints `boxe.dev/sandbox-node=true:NoSchedule` + `boxe.dev/not-enforcing:NoSchedule`. Gateways/controllers run on non-sandbox nodes. |
-| Node networking details | Exempt any system namespaces running on sandbox nodes via `node.exemptNamespaces` (default: `kube-system`, `local-path-storage`). Keep IPVS NodePorts outside `boxe-node`'s `-port-range` (`20000-29999`) and `net.mpls.conf.<veth>.input = 0`. |
+| cert-manager 1.17+ (with webhook) | Issues boxe's two CA roots and renewing intermediates (`component-identity`, `egress-mitm`). |
+| Separate sandbox and platform nodes | Sandbox nodes: label `boxe.dev/sandbox-node=true` and taint `boxe.dev/sandbox-node=true:NoSchedule`. Zero boxe DaemonSets run on sandbox nodes; gateways and controllers run on non-sandbox nodes. |
 
 ### Install the prerequisites
 
@@ -43,7 +42,6 @@ helm upgrade --install cilium cilium/cilium --version 1.20.5 \
   --set ipam.mode=kubernetes --set operator.replicas=1 \
   --set bpf.masquerade=true --set bpf.hostLegacyRouting=true \
   --set socketLB.hostNamespaceOnly=true \
-  --set endpointRoutes.enabled=true \
   --set hubble.relay.enabled=false --set hubble.ui.enabled=false
 kubectl -n kube-system rollout status ds/cilium --timeout=5m
 cat > kata-values.yaml <<'EOF'
@@ -51,7 +49,6 @@ deploymentMode: daemonset
 nodeSelector: {boxe.dev/sandbox-node: "true"}
 tolerations:
 - {key: boxe.dev/sandbox-node, operator: Exists}
-- {key: boxe.dev/not-enforcing, operator: Exists}
 shims:
   disableAll: true
   qemu: {enabled: true}
@@ -121,7 +118,7 @@ The chart installs into `boxe-system` only and deploys CRDs (`crds/`), `boxe-ins
 
 ### Images and placement
 
-Released charts default to `ghcr.io/boxeai/boxe/<name>:<version>`; the repo chart defaults to kind's `localhost:5001/boxe/<name>:dev` ([local registry](dev/README.md#images-and-the-local-registry)). Copy [`examples/install-values/values.yaml`](../examples/install-values/values.yaml) to configure your registry, `platform.*` placement, or `node.exemptNamespaces`, and preview with:
+Released charts default to `ghcr.io/boxeai/boxe/<name>:<version>`; the repo chart defaults to kind's `localhost:5001/boxe/<name>:dev` ([local registry](dev/README.md#images-and-the-local-registry)). Copy [`examples/install-values/values.yaml`](../examples/install-values/values.yaml) to configure your registry or `platform.*` placement, and preview with:
 
 ```shell
 helm template boxe deploy/charts/boxe -n boxe-system -f my-values.yaml | less
@@ -143,7 +140,7 @@ No `SandboxClass` ships by default. Create one and grant RBAC `use` to Team name
 
 ```shell
 helm -n boxe-system status boxe
-for d in ds/boxe-node deploy/boxe-podcert deploy/boxe-identity deploy/boxe-controller \
+for d in deploy/boxe-podcert deploy/boxe-identity deploy/boxe-controller \
          deploy/boxe-egress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do
   kubectl -n boxe-system rollout status $d --timeout=300s
 done
@@ -151,7 +148,7 @@ kubectl get clustertrustbundles
 kubectl get nodes -l boxe.dev/sandbox-node=true -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints[*].key
 ```
 
-Confirm all five `ClusterTrustBundle`s exist (within 1–2 minutes) and every sandbox node keeps `boxe.dev/sandbox-node` without `boxe.dev/not-enforcing`.
+Confirm all four `ClusterTrustBundle`s exist (`component-identity`, `egress-mitm`, `guest-trust`, `public-roots`, within 1–2 minutes) and every sandbox node keeps `boxe.dev/sandbox-node`.
 
 Build `boxectl` and verify end to end starting at [quickstart step 4](quickstart.md#4-create-a-sandbox):
 
@@ -176,14 +173,8 @@ From a checkout, replace the chart path with `deploy/charts/boxe`. Restart workl
 
 ```shell
 helm -n boxe-system uninstall boxe
-kubectl delete -f deploy/charts/boxe/crds/   # deletes all Sandboxes, classes, pools, and policies
+kubectl delete -f deploy/charts/boxe/crds/   # deletes all Sandboxes, classes, and policies
 kubectl delete namespace boxe-system         # deletes CAs, keys, and k8s namespace policy
 ```
 
-After `boxe-node` exits on each sandbox node, remove its nftables table as root, clear any quarantined veths ([Operations](guides/operations.md#a-quarantined-pod-interface)), and remove the `boxe.dev/sandbox-node` and `boxe.dev/not-enforcing` taints if returning nodes to general use:
-
-```shell
-nft delete table inet boxe
-```
-
-Non-system pods left running on a sandbox node retain `boxe-node`'s TCX egress program and must be recreated to restore inbound traffic.
+Remove the `boxe.dev/sandbox-node` label and taint from sandbox nodes if returning them to general use.

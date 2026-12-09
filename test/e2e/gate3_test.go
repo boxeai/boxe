@@ -188,7 +188,7 @@ func TestGatePhase3(t *testing.T) {
 	hcBash(t, fmt.Sprintf(`eval "$(hack/env.sh)"
 docker build -q -t %[1]s test/e2e/sigv4/guest >/dev/null
 hack/image-push.sh %[1]s`, svImage))
-	for _, d := range []string{"deploy/boxe-egress", "ds/boxe-node", "deploy/boxe-identity", "deploy/boxe-podcert"} {
+	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-identity", "deploy/boxe-podcert"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=120s")
 	}
 	if td := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "configmap", "boxe-install", "-o", "jsonpath={.data.trustDomain}")); td != g3TD {
@@ -314,7 +314,7 @@ us-east-1.amazonaws.com:53 {
 	t.Logf("simulator: %s trusts %s:sub = %s, aud sts.amazonaws.com", setup.RoleARN, setup.OIDCProviderARN, aliceID)
 
 	e2eCreateTeamNS(t, g3NS)
-	dlKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/gate3/manifests.yaml")...)
+	e2eApplyBackendFile(t, "test/e2e/gate3/manifests.yaml")
 	guests := map[string]*g3Guest{g3Alice: {claim: g3Alice, spiffe: aliceID}, g3Mallory: {claim: g3Mallory, spiffe: malloryID}}
 	for _, g := range guests {
 		dlEventually(t, 6*time.Minute, "claim "+g.claim+" is bound to a running pod", func() (bool, string) {

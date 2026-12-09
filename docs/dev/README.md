@@ -30,7 +30,7 @@ One Go module (`github.com/boxeai/boxe`). Everything is Go except Envoy.
 ```
 api/v1alpha1/          CRDs: Sandbox, SandboxClass, EgressPolicy
 api/proto/             gRPC APIs (buf; generated code committed)
-cmd/<binary>/          boxe-node, boxe-extproc, boxe-certminter,
+cmd/<binary>/          boxe-forwarder, boxe-extproc, boxe-certminter,
                        boxe-identity, boxe-controller, boxe-podcert, boxe-ca,
                        boxe-credprovider-k8s, boxe-credprovider-aws, boxectl
 internal/<package>/    Core packages; pure decision logic kept free of I/O
@@ -106,7 +106,7 @@ Stop your own processes by PID, never with broad `pkill` patterns.
 
 ## Testing and the gate
 
-Test cheapest layers first: unit (`go test ./internal/...`) → chart (`make chart-test`) → install-vs-code & envtest (`make test`) → offline policy (`make policy-test`) → kernel nftables (`hack/nft-test.sh`) → threat mutations (`hack/threat-mutations.sh`) → fuzz (`make fuzz`) → e2e (`make e2e`).
+Test cheapest layers first: unit (`go test ./internal/...`) → chart (`make chart-test`) → install-vs-code & envtest (`make test`) → offline policy (`make policy-test`) → threat mutations (`hack/threat-mutations.sh`) → fuzz (`make fuzz`) → e2e (`make e2e`).
 
 ### The gate
 
@@ -116,9 +116,9 @@ Test cheapest layers first: unit (`go test ./internal/...`) → chart (`make cha
 2. **Suite selection (`hack/e2e-select.sh`):**
    - `make gate` runs the smoke suites plus suites mapped to changed paths in `test/e2e/select.conf` (every suite if a changed path is unmapped; nothing and no deploy if only docs changed). `GATE_RUN=<regexp>` overrides selection.
    - `make gate-full` runs every suite: **Disruptive** suites sequentially first, then **Isolated** suites in parallel (`E2E_PARALLEL=4`, bounded by the 10 GiB Kata huge-page pool in `test/e2e/parallel_test.go`).
-3. **Timings:** Local kind uses shortened fail-closed timings (`deploy/kind/boxe-values.yaml`: 10 s stale-after, 30 s narrowing window) for fast iteration. `GATE_TIMING=production` applies production defaults (`deploy/kind/timing-production.yaml`: 30 s / 90 s).
+3. **Timings:** Local kind uses shortened fail-closed timings (`deploy/kind/boxe-values.yaml`: 10 s stale-after) for fast iteration. `GATE_TIMING=production` applies production defaults (`deploy/kind/timing-production.yaml`: 30 s).
 
-Key e2e environment switches: `BOXE_E2E_KEEP=1` (keep namespaces), `BOXE_E2E_REBOOT=1` (node reboot test), `BOXE_E2E_ROTATION=1` (extra CA rotation), `BOXE_TM_DISABLE=kata|token|nft` (red runs), `BOXE_E2E_KATA_POOL_MIB=<n>`. Audit suites need `hack/audit-up.sh` (included in `make cluster-up`).
+Key e2e environment switches: `BOXE_E2E_KEEP=1` (keep namespaces), `BOXE_E2E_REBOOT=1` (node reboot test), `BOXE_E2E_ROTATION=1` (extra CA rotation), `BOXE_TM_DISABLE=kata|token` (red runs), `BOXE_E2E_KATA_POOL_MIB=<n>`. Audit suites need `hack/audit-up.sh` (included in `make cluster-up`).
 
 ## Releases
 

@@ -191,72 +191,11 @@ func (s *Server) handle(ctx context.Context, attrs map[string]string, hdrs map[s
 
 func (s *Server) handleHeaders(ctx context.Context, attrs map[string]string, hdrs map[string]string, st headerStats, list []sigv4.Header, eos bool) (*extprocv3.ProcessingResponse, *pendingSign) {
 	switch chain := attrs["xds.filter_chain_name"]; chain {
-	case ChainConnect:
-		return s.connect(ctx, attrs, hdrs), nil
 	case ChainMITM, ChainCleartext:
 		return s.request(ctx, chain, attrs, hdrs, st, list, eos)
 	default:
 		s.Log.Error("ext_proc called from an unknown filter chain; refusing", "chain", chain)
 		return refuse(403, ReasonRequestMalformed), nil
-	}
-}
-
-// connect is the CONNECT leg: tunnel steps 2 to 13, then the policy key
-// once Envoy holds its table.
-func (s *Server) connect(ctx context.Context, attrs, hdrs map[string]string) *extprocv3.ProcessingResponse {
-	r := ConnectRequest{
-		Method: hdrs[":method"], Protocol: hdrs[":protocol"], Authority: hdrs[":authority"],
-		Path:     hdrs[":path"],
-		PeerCert: attrs["filter_state['dev.boxe.peer_cert']"], Now: s.now(),
-	}
-	tunnelID := hdrs["x-request-id"]
-	ok, ref := s.Auth.Authenticate(r)
-	var table Table
-	if ref == nil {
-		table = NewTable(ok.Policy)
-		wait := s.TableWait
-		if wait == 0 {
-			wait = tableWait
-		}
-		wctx, cancel := context.WithTimeout(ctx, wait)
-		err := s.Tables.Ensure(wctx, table, ok.Policy)
-		cancel()
-		if err != nil {
-			sbx := ok.Sandbox
-			ref = &Refusal{Status: 503, Reason: ReasonPolicyUnknown, Detail: err.Error(), Sandbox: &sbx}
-		}
-	}
-	if ref != nil {
-		ev := s.Events.newEvent(StageConnect, "deny", ref.Reason)
-		ev.TunnelID = tunnelID
-		ev.Peer, ev.Sandbox = ref.Peer, ref.Sandbox
-		ev.Destination = &EventDestination{Authority: guestName(r.Authority)}
-		if port, ok := parseAuthority(r.Authority); ok {
-			ev.Destination.Port = int(port)
-		}
-		s.Events.Emit(ev)
-		s.Log.Info("CONNECT refused", "reason", ref.Reason, "status", ref.Status, "detail", ref.Detail, "tunnel_id", tunnelID,
-			"method", r.Method, "protocol", r.Protocol, "path", r.Path)
-		return refuse(ref.Status, ref.Reason)
-	}
-	s.Log.Debug("CONNECT accepted", "tunnel_id", tunnelID, "spiffe_id", ok.Sandbox.SPIFFEID, "policy", table.Key)
-	// The accepted CONNECT is a decision too: the tunnel's identity and
-	// dialed address, before any byte inside it is decided.
-	ev := s.Events.newEvent(StageConnect, "allow", ReasonConnectAccepted)
-	ev.TunnelID = tunnelID
-	sbx := ok.Sandbox
-	ev.Sandbox = &sbx
-	ev.Destination = &EventDestination{Authority: guestName(r.Authority), Port: int(ok.Port)}
-	s.Events.Emit(ev)
-	sbxJSON, _ := json.Marshal(ok.Sandbox)
-	return &extprocv3.ProcessingResponse{
-		Response: &extprocv3.ProcessingResponse_RequestHeaders{RequestHeaders: &extprocv3.HeadersResponse{}},
-		DynamicMetadata: egressMetadata(map[string]any{
-			"identity":    ok.Identity,
-			"sandbox":     string(sbxJSON),
-			"policy":      table.Key,
-			"dialed_port": portString(ok.Port),
-		}),
 	}
 }
 

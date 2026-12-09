@@ -28,7 +28,6 @@ spec:
       runtimeClassName: kata-qemu
       tolerations:
       - {key: boxe.dev/sandbox-node, operator: Exists}
-      - {key: boxe.dev/not-enforcing, operator: Exists}
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 0
       containers:

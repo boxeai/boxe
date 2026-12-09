@@ -20,7 +20,6 @@ spec:
       nodeSelector: {boxe.dev/sandbox-node: "true", kubernetes.io/hostname: GATE_NODE}
       tolerations:
       - {key: boxe.dev/sandbox-node, operator: Exists, effect: NoSchedule}
-      - {key: boxe.dev/not-enforcing, operator: Exists, effect: NoSchedule}
       terminationGracePeriodSeconds: 0
       containers:
       - name: main

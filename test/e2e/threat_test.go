@@ -53,7 +53,6 @@ package e2e
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -134,44 +133,16 @@ func tmDenied(t *testing.T, since time.Time, results map[string]map[string]any) 
 	})
 }
 
-// tmDisableNFT is the red run of the node confinement rows: when
-// BOXE_TM_DISABLE=nft it keeps boxe-node off each node and replaces the
-// confinement rules there with bare counters (test/e2e/threat/nft.sh open:
-// boxe-node owns the table while it runs), after registering the
-// cleanup that restores them and checks the restored rule set. Call it
-// once the Guests' Tunnels are up. Otherwise it does nothing. Other
-// suites call it too (TestGatePhase4's direct-path check).
-func tmDisableNFT(t *testing.T, nodes ...string) {
-	t.Helper()
-	if os.Getenv("BOXE_TM_DISABLE") != "nft" {
-		return
-	}
-	script := filepath.Join(dlRoot, "test/e2e/threat/nft.sh")
-	// Registered before the change; restore also undoes a partial open.
-	t.Cleanup(func() {
-		out, err := exec.Command(script, append([]string{"restore"}, nodes...)...).CombinedOutput()
-		t.Logf("nft.sh restore %v: %v\n%s", nodes, err, out)
-		if err != nil {
-			t.Errorf("RESTORE FAILED on %v: %v", nodes, err)
-		}
-	})
-	out, err := exec.Command(script, append([]string{"open"}, nodes...)...).CombinedOutput()
-	t.Logf("RED RUN: nft.sh open %v: %v\n%s", nodes, err, out)
-	if err != nil {
-		t.Fatalf("nft.sh open: %v", err)
-	}
-}
-
-// Isolated; a red run (BOXE_TM_DISABLE) removes a mitigation on the nodes,
+// Isolated; a red run (BOXE_TM_DISABLE) removes a mitigation on the cluster,
 // so it runs alone.
 func TestThreatMatrix(t *testing.T) {
 	disable := os.Getenv("BOXE_TM_DISABLE")
 	switch disable {
 	case "":
 		parallelSuite(t, guestMiB(1, 256), tmNS)
-	case "kata", "token", "nft":
+	case "kata", "token":
 	default:
-		t.Fatalf("BOXE_TM_DISABLE=%q: want kata, token or nft", disable)
+		t.Fatalf("BOXE_TM_DISABLE=%q: want kata or token", disable)
 	}
 	e := &env{t: t, env: dockerEnv(t)}
 	if disable != "" {
@@ -234,9 +205,7 @@ func TestThreatMatrix(t *testing.T) {
 		}
 		paBypass(t, tmNS)
 	}
-	if out, err := g4Kubectl(manifests, append(asBoxeController, "apply", "-f", "-")...); err != nil {
-		t.Fatalf("apply: %v\n%s", err, out)
-	}
+	e2eApplyBackendYAML(t, manifests)
 	if out, err := g4Kubectl("", "apply", "-f", "test/e2e/threat/policy.yaml"); err != nil {
 		t.Fatalf("apply policy: %v\n%s", err, out)
 	}
@@ -258,41 +227,34 @@ func TestThreatMatrix(t *testing.T) {
 	t.Logf("tm-a: pod %s, %s on %s; tm-listen %s; nodes %v", a.podUID, a.ip, a.node, listenIP, nodeIP)
 
 	if disable == "kata" {
-		// Layer 2: boxe-node does not register a Sandbox pod off
-		// the install's RuntimeClasses, so the standing drop applies: no
-		// Tunnel, no certificate, no egress at all.
-		agent := e.agentPod(a.node)
-		dlEventually(t, 2*time.Minute, "boxe-node refuses to register tm-a", func() (bool, string) {
-			logs, _ := dlTry("-n", dlInstallNS, "logs", agent, "--since=15m")
-			for _, l := range strings.Split(logs, "\n") {
-				if strings.Contains(l, "runtime_class_not_allowed") && strings.Contains(l, tmNS+"/tm-a") {
-					t.Logf("RED RUN, layer 2 (boxe-node): %s", l)
-					return true, ""
-				}
-			}
-			return false, "no refusal in " + agent + "'s log"
-		})
+		// Layer 2: boxe-egress refuses a Sandbox pod off the install's
+		// RuntimeClasses with runtime_class_not_allowed: no egress at all.
+		since := time.Now().Add(-5 * time.Second)
 		for i := 0; i < 3; i++ {
 			r := tmJSON(t, "tm-a", "agent", "python3", "/tm/probe.py", "tcp", listenIP, "47000", "tmw-"+run)
 			if strings.HasPrefix(dlStr(r, "response"), "HTTP/1.1 403") {
-				t.Errorf("tm-a under runc reached the Egress Gateway: %v", r)
+				t.Errorf("tm-a under runc reached the Egress Gateway inner proxy: %v", r)
 			}
 			t.Logf("RED RUN, layer 2: tm-a's TCP probe: %v", r)
 			time.Sleep(2 * time.Second)
 		}
-		if ev, _ := dlTry("-n", tmNS, "get", "events", "--field-selector", "involvedObject.name=tm-a,reason=SandboxCertificateIssued", "-o", "name"); strings.TrimSpace(ev) != "" {
-			t.Errorf("tm-a under runc was issued a Sandbox Certificate: %s", ev)
-		}
+		dlEventually(t, time.Minute, "boxe-egress refuses tm-a with runtime_class_not_allowed", func() (bool, string) {
+			for _, ev := range dlLines(t, "boxe.decision", since) {
+				if dlStr(ev, "reason") == "runtime_class_not_allowed" && dlStr(ev, "sandbox.namespace") == tmNS {
+					t.Logf("RED RUN, layer 2 (boxe-egress): %v", ev)
+					return true, ""
+				}
+			}
+			return false, "no runtime_class_not_allowed event"
+		})
 	} else {
-		// The Tunnel is up: a TCP probe gets the Egress Gateway's answer (the
-		// pod is Ready before boxe-node has its certificate).
+		// The forwarder and gateway are up: a TCP probe gets the Egress
+		// Gateway's 403 answer.
 		dlEventually(t, 3*time.Minute, "tm-a's egress goes to the Egress Gateway", func() (bool, string) {
 			r := tmJSON(t, "tm-a", "agent", "python3", "/tm/probe.py", "tcp", listenIP, "47000", "tmw-"+run)
 			return strings.HasPrefix(dlStr(r, "response"), "HTTP/1.1 403"), fmt.Sprint(r)
 		})
 	}
-
-	tmDisableNFT(t, tmNode)
 
 	t.Run("escape-the-sandbox", func(t *testing.T) {
 		guest := func(cmd string) string {
@@ -315,13 +277,12 @@ func TestThreatMatrix(t *testing.T) {
 			t.Errorf("tm-a runs under RuntimeClass %q, want kata-qemu", rc)
 		}
 		// The node's own processes are not visible from the Guest.
-		if ps := guest("cat /proc/[0-9]*/comm 2>/dev/null | sort -u | tr '\\n' ' '"); strings.Contains(ps, "kubelet") || strings.Contains(ps, "containerd") || strings.Contains(ps, "boxe-node") {
+		if ps := guest("cat /proc/[0-9]*/comm 2>/dev/null | sort -u | tr '\\n' ' '"); strings.Contains(ps, "kubelet") || strings.Contains(ps, "containerd") {
 			t.Errorf("the Guest sees node processes: %s", ps)
 		}
 		// Dedicated nodes: the Sandbox's node is a tainted sandbox node and
-		// runs no boxe component but boxe-node, so an escape reaches
-		// neither the gateways, the identity service's keys nor the
-		// providers.
+		// runs ZERO boxe-system pods, so an escape reaches neither the
+		// gateways, the identity service's keys nor the providers.
 		if l := e.jsonpath("node", a.node, "", `{.metadata.labels.boxe\.dev/sandbox-node}`); l != "true" {
 			t.Errorf("%s: label boxe.dev/sandbox-node=%q", a.node, l)
 		}
@@ -331,10 +292,8 @@ func TestThreatMatrix(t *testing.T) {
 		pods := strings.Fields(dlKubectl(t, "-n", dlInstallNS, "get", "pods", "--field-selector", "spec.nodeName="+a.node,
 			"-o", `jsonpath={range .items[*]}{.metadata.labels.app\.kubernetes\.io/name}{" "}{end}`))
 		t.Logf("boxe-system on %s: %v", a.node, pods)
-		for _, p := range pods {
-			if p != "boxe-node" {
-				t.Errorf("%s runs boxe component %q besides boxe-node", a.node, p)
-			}
+		if len(pods) != 0 {
+			t.Errorf("%s runs boxe components %v, want zero DaemonSets/pods on sandbox nodes", a.node, pods)
 		}
 	})
 
@@ -342,7 +301,6 @@ func TestThreatMatrix(t *testing.T) {
 		since := time.Now().Add(-5 * time.Second)
 		// Positive control: the other node's listener hears what reaches it.
 		e.mustOnNode("boxe-control-plane", fmt.Sprintf(`bash -c 'echo tmc-tcp-%[1]s >/dev/tcp/%[2]s/47100; echo tmc-udp-%[1]s >/dev/udp/%[2]s/47100'`, run, nodeIP[tmOther]))
-		before := e.gateCounters(a.node)
 		results := map[string]map[string]any{}
 		for _, p := range []struct{ ip, port, label string }{
 			{nodeIP[tmOther], "47100", "other-node"}, {tmOutside, "80", "internet"},
@@ -364,12 +322,6 @@ func TestThreatMatrix(t *testing.T) {
 		}
 		if strings.Contains(heard, "tm-net-") {
 			t.Errorf("a Guest probe reached %s's listener directly", tmOther)
-		}
-		after := e.gateCounters(a.node)
-		c := "sandbox non-tcp, non-dns"
-		t.Logf("%s: counter %q %d -> %d", a.node, c, before[c], after[c])
-		if after[c] <= before[c] {
-			t.Errorf("%s: drop counter %q did not increase", a.node, c)
 		}
 	})
 

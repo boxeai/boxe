@@ -11,7 +11,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
-	"github.com/boxeai/boxe/internal/certrecord"
 	"github.com/boxeai/boxe/internal/policy"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
@@ -42,12 +41,11 @@ type Summary struct {
 	PodUID   string `json:"podUID,omitempty"`
 	Node     string `json:"node,omitempty"`
 	PodPhase string `json:"podPhase,omitempty"`
+	PodReady bool   `json:"podReady,omitempty"`
 
-	// SPIFFEID is the one in boxe-node's certificate record when there is
-	// one, else the expected one under the install's published trust domain
-	// (<trust-domain> when the settings cannot be read).
-	SPIFFEID    string      `json:"spiffeID"`
-	Certificate Certificate `json:"certificate"`
+	// SPIFFEID is the expected SPIFFE ID under the install's published trust
+	// domain (<trust-domain> when the settings cannot be read).
+	SPIFFEID string `json:"spiffeID"`
 
 	// Labels are the labels policies select on: the bound pod's binding's,
 	// or before that the template's boxe.dev/ labels plus boxe.dev/sandbox
@@ -57,18 +55,6 @@ type Summary struct {
 	EgressPolicies []PolicyStatus `json:"egressPolicies"`
 
 	Warnings []string `json:"warnings"`
-}
-
-// Certificate is what boxe-node recorded about the Sandbox Certificate
-// (internal/certrecord).
-type Certificate struct {
-	// Issued: a record for the current pod whose certificate has not
-	// expired.
-	Issued   bool       `json:"issued"`
-	Known    bool       `json:"known"`
-	Serial   string     `json:"serial,omitempty"`
-	NotAfter *time.Time `json:"notAfter,omitempty"`
-	At       *time.Time `json:"recordedAt,omitempty"`
 }
 
 // PolicyStatus is one selecting policy and its Accepted condition.
@@ -93,9 +79,6 @@ type observed struct {
 	// (nil when not found).
 	pods      []*corev1.Pod
 	sandboxes map[string]*metav1.ObjectMeta
-
-	events    []corev1.Event
-	eventsErr error
 
 	egress    []*v1alpha1.EgressPolicy
 	egressBad map[policy.PolicyRef][]string
@@ -123,18 +106,14 @@ const (
 	warnNoEgress          = "no EgressPolicy selects this Sandbox: it has no egress at all, not even DNS"
 	warnEgressNotAccepted = "EgressPolicy %s is not Accepted (%s): it allows nothing"
 	warnEgressPending     = "EgressPolicy %s has no Accepted condition for its current generation yet"
-	warnCertNotIssued     = "boxe-node has not recorded a Sandbox Certificate for pod %s: no egress until it does"
-	warnCertExpired       = "the last Sandbox Certificate recorded for pod %s expired at %s: boxe-node may have been refused a renewal; no egress"
-	warnCertUnknown       = "cannot read the certificate record (Events in %s): %v"
 	warnEgressUnreadable  = "cannot read EgressPolicies in %s: %v"
 	warnAmbiguous         = "%d live pods claim this Sandbox's identity: boxe refuses it until one remains"
-	warnSPIFFEMismatch    = "the certificate record names %s, not this claim's identity"
 	warnPodNotActive      = "pod %s is not running (phase %s)"
+	warnPodNotReady       = "pod %s is not Ready yet"
 )
 
-// Summarize builds the summary. st names the trust domain; now decides
-// whether the recorded certificate has expired.
-func Summarize(o observed, st site, now time.Time) Summary {
+// Summarize builds the summary. st names the trust domain.
+func Summarize(o observed, st site, _ time.Time) Summary {
 	s := Summary{
 		Kind: KindBoxeSandbox, Name: o.claim.Name, Namespace: o.claim.Namespace, WarmPool: o.claim.WarmPool,
 		Sandbox: o.claim.SandboxName, Labels: map[string]string{},
@@ -170,9 +149,12 @@ func Summarize(o observed, st site, now time.Time) Summary {
 		pod = boundPods[0]
 		s.Bound, s.State = true, string(b.State)
 		s.Sandbox, s.Pod, s.PodUID, s.Node, s.PodPhase = b.SandboxName, b.PodName, string(b.PodUID), b.NodeName, string(pod.Status.Phase)
+		s.PodReady = podReady(pod)
 		s.Labels = b.SelectionLabels
 		if pod.Status.Phase != corev1.PodRunning {
 			warn(warnPodNotActive, pod.Name, pod.Status.Phase)
+		} else if !s.PodReady {
+			warn(warnPodNotReady, pod.Name)
 		}
 	case len(bound) > 1:
 		s.State = string(sandboxbinding.Ambiguous)
@@ -191,36 +173,6 @@ func Summarize(o observed, st site, now time.Time) Summary {
 	}
 	if !s.Bound && o.template != nil {
 		s.Labels = sandboxbinding.SelectionLabels(o.template.Labels, o.claim.Name)
-	}
-
-	// Certificate record.
-	switch {
-	case !s.Bound:
-	case o.eventsErr != nil:
-		warn(warnCertUnknown, o.claim.Namespace, shortErr(o.eventsErr))
-	default:
-		s.Certificate.Known = true
-		rec, ok := certrecord.Latest(o.events, pod)
-		switch {
-		case !ok:
-			warn(warnCertNotIssued, pod.Name)
-		default:
-			na, at := rec.NotAfter, rec.At
-			s.Certificate.Serial, s.Certificate.NotAfter, s.Certificate.At = rec.Serial, &na, &at
-			wantSuffix := "/ns/" + o.claim.Namespace + "/sandbox/" + o.claim.Name
-			switch {
-			case st.TrustDomain != "" && rec.SPIFFEID != expected,
-				!strings.HasPrefix(rec.SPIFFEID, "spiffe://") || !strings.HasSuffix(rec.SPIFFEID, wantSuffix) ||
-					strings.Contains(strings.TrimSuffix(strings.TrimPrefix(rec.SPIFFEID, "spiffe://"), wantSuffix), "/"):
-				warn(warnSPIFFEMismatch, rec.SPIFFEID)
-			case !now.Before(rec.NotAfter):
-				s.SPIFFEID = rec.SPIFFEID
-				warn(warnCertExpired, pod.Name, rec.NotAfter.UTC().Format(time.RFC3339))
-			default:
-				s.SPIFFEID = rec.SPIFFEID
-				s.Certificate.Issued = true
-			}
-		}
 	}
 
 	// Egress Policies.
@@ -249,6 +201,18 @@ func Summarize(o observed, st site, now time.Time) Summary {
 	}
 
 	return s
+}
+
+func podReady(p *corev1.Pod) bool {
+	if p == nil {
+		return false
+	}
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.PodReady {
+			return c.Status == corev1.ConditionTrue
+		}
+	}
+	return false
 }
 
 func reasonText(ps PolicyStatus) string {

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
-	"time"
 )
 
 func printSummary(env Env, f *flags, s Summary) error {
@@ -49,16 +48,6 @@ func writeSummary(w io.Writer, s Summary) {
 		fmt.Fprintf(tw, "State:\t%s\n", s.State)
 	}
 	fmt.Fprintf(tw, "SPIFFE ID:\t%s\n", s.SPIFFEID)
-	switch c := s.Certificate; {
-	case c.Issued:
-		fmt.Fprintf(tw, "Certificate:\tissued, serial %s, valid until %s\n", c.Serial, c.NotAfter.UTC().Format(time.RFC3339))
-	case c.NotAfter != nil:
-		fmt.Fprintf(tw, "Certificate:\texpired at %s (serial %s)\n", c.NotAfter.UTC().Format(time.RFC3339), c.Serial)
-	case c.Known:
-		fmt.Fprintf(tw, "Certificate:\tnot issued\n")
-	default:
-		fmt.Fprintf(tw, "Certificate:\tunknown\n")
-	}
 	fmt.Fprintf(tw, "Labels:\t%s\n", labelsText(s.Labels))
 	_ = tw.Flush()
 
@@ -100,22 +89,13 @@ func printList(w io.Writer, ns string, ss []Summary) {
 		return
 	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tCLASS\tSTATE\tCERTIFICATE\tEGRESS\tWARNINGS")
+	fmt.Fprintln(tw, "NAME\tCLASS\tSTATE\tPHASE\tEGRESS\tWARNINGS")
 	for _, s := range ss {
-		cert := "unknown"
-		switch {
-		case s.Certificate.Issued:
-			cert = "issued"
-		case s.Certificate.NotAfter != nil:
-			cert = "expired"
-		case s.Certificate.Known:
-			cert = "not issued"
-		}
 		state := s.State
 		if s.Bound {
 			state = "Bound"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\n", s.Name, orDash(s.Class), state, cert,
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\n", s.Name, orDash(s.Class), state, orDash(s.Phase),
 			policyNames(s.EgressPolicies), len(s.Warnings))
 	}
 	_ = tw.Flush()

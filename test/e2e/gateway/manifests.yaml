@@ -97,22 +97,15 @@ spec:
   selector: {app: gw-attacker}
   ports: [{name: https, port: 443, targetPort: 8443}, {name: pass, port: 9443, targetPort: 9443}]
 ---
-# The stand-in Tunnel: boxe-node's service account and host network on
-# boxe-worker, so boxe-identity issues it Sandbox Certificates for the
-# Sandboxes there. It trusts what a Guest from the base image will: the
-# MITM root (ClusterTrustBundle signer boxe.dev/egress-mitm), and for the
-# passthrough checks the origin CA.
+# Helper pod on control-plane for Envoy stats and negative-auth probes from a
+# non-Sandbox IP (missing token, invalid token, stolen token from another IP).
 apiVersion: v1
 kind: Pod
 metadata: {name: boxe-e2e-gw-client, namespace: boxe-system, labels: {app: boxe-e2e-gw-client}}
 spec:
-  serviceAccountName: boxe-node
-  hostNetwork: true
-  dnsPolicy: ClusterFirstWithHostNet
-  nodeSelector: {kubernetes.io/hostname: boxe-worker}
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
   tolerations:
-  - {key: boxe.dev/sandbox-node, operator: Exists}
-  - {key: boxe.dev/not-enforcing, operator: Exists}
+  - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
   terminationGracePeriodSeconds: 1
   securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
   containers:
@@ -123,26 +116,12 @@ spec:
     resources: {limits: {memory: 64Mi}}
     securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
     volumeMounts:
-    - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
-    - {name: upstream-ca, mountPath: /etc/upstream-ca, readOnly: true}
-    - {name: work, mountPath: /work}
+    - {name: id, mountPath: /var/run/boxe-forwarder, readOnly: true}
   volumes:
   - name: id
     projected:
       sources:
-      - podCertificate:
-          signerName: boxe.dev/component-identity
-          keyType: ECDSAP256
-          credentialBundlePath: credentialbundle.pem
       - clusterTrustBundle:
           signerName: boxe.dev/component-identity
           labelSelector: {}
           path: ca.pem
-      - clusterTrustBundle:
-          signerName: boxe.dev/egress-mitm
-          labelSelector: {}
-          path: mitm-ca.pem
-  - name: upstream-ca
-    configMap: {name: boxe-egress-upstream-ca}
-  - name: work
-    emptyDir: {medium: Memory, sizeLimit: 1Mi}

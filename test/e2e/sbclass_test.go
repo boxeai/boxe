@@ -237,7 +237,7 @@ spec: {containers: [{name: main, image: x}]}
 			t.Errorf("token or trust: %s", out)
 		}
 		// Identity unchanged.
-		if got, want := scGet("sc-nr", "{.status.spiffeID} {.status.certificate.issued} {.status.class.name}"), "spiffe://"+td+"/ns/"+scNS+"/sandbox/sc-nr true sc-nonroot"; got != want {
+		if got, want := scGet("sc-nr", "{.status.spiffeID} {.status.phase} {.status.class.name}"), "spiffe://"+td+"/ns/"+scNS+"/sandbox/sc-nr Ready sc-nonroot"; got != want {
 			t.Errorf("status %q, want %q", got, want)
 		}
 		creator := scGet("sc-nr", `{.metadata.annotations.boxe\.dev/creator}`)

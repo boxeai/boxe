@@ -106,7 +106,6 @@ jobs:
             nodeRegistration:
               taints:
               - {key: boxe.dev/sandbox-node, value: "true", effect: NoSchedule}
-              - {key: boxe.dev/not-enforcing, effect: NoSchedule}
         EOF
         kind create cluster --config "${RUNNER_TEMP}/kind.yaml"
         kubectl version
@@ -140,13 +139,10 @@ jobs:
     - name: verify
       run: |
         python3 "${DOC_RUN}" "${GUIDE}" '## Verify the install'
-        for b in component-identity sandbox-identity egress-mitm guest-trust; do
+        for b in component-identity egress-mitm guest-trust; do
           kubectl get clustertrustbundle "boxe.dev:${b}:primary" -o name
         done
         kubectl get clustertrustbundle boxe.dev:public-roots:mozilla -o name
-        taints=$(kubectl get nodes -l boxe.dev/sandbox-node=true -o jsonpath='{.items[*].spec.taints[*].key}')
-        echo "sandbox node taints: ${taints}"
-        case " ${taints} " in *" boxe.dev/not-enforcing "*) echo "::error::a sandbox node is still not-enforcing"; exit 1 ;; esac
     # The quickstart from step 4, as "Verify the install" says.
     - name: quickstart
       run: |

@@ -23,8 +23,8 @@ cd "$(dirname "$0")/.."
 
 # id|file|package|test regexp|what is removed
 MUTATIONS=(
-  "uid-check|internal/egress/authn.go|./internal/egress|^TestAuthenticate|the Egress Gateway's Sandbox UID and pod UID checks against the live objects (tunnel steps 6, 9 and the UIDs of 11)"
-  "node-check|internal/identity/server.go|./internal/identity|^TestChecks$|boxe-identity's check that the pod runs on the calling boxe-node's node"
+  "uid-check|internal/egress/authn.go|./internal/egress|^TestAuthenticate|the Egress Gateway's pod UID check against the live pod"
+  "source-ip-check|internal/egress/authn.go|./internal/egress|^TestAuthenticate|the Egress Gateway's source IP check against pod.Status.PodIP"
   "secret-namespace|internal/credprovider/k8s.go|./internal/credprovider|^TestFetchSecret$|the k8s provider's namespace-policy check before any read: an ungranted namespace's Secret is read"
   "host-sni|internal/egress/extproc.go|./internal/egress|^TestRequests$|the Egress Gateway's inner Host against server name check (host_sni_mismatch)"
   "dial-by-name|deploy/charts/boxe/envoy/boxe-egress/envoy.yaml|./internal/egress|^TestUpstreamsDialledByName$|the re-origination cluster's dynamic forward proxy (dial the policed name), replaced by the Guest's original destination"
@@ -35,24 +35,19 @@ MUTATIONS=(
   "pod-runtime-class|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's allowed-RuntimeClass rule on Sandbox pods"
   "pod-token|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's automountServiceAccountToken: false rule on Sandbox pods"
   "pod-probes|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's exec-only probe rule on Sandbox pods"
-  "node-runtime-class|internal/nodeagent/reconcile.go|./internal/nodeagent|^TestRuntimeClassNotAllowed$|boxe-node's refusal to register a Sandbox pod off the allowed RuntimeClasses"
-  "identity-runtime-class|internal/identity/server.go|./internal/identity|^TestChecks$|boxe-identity's refusal to certify a Sandbox pod off the allowed RuntimeClasses"
+  "egress-runtime-class|internal/egress/authn.go|./internal/egress|^TestAuthenticate|boxe-egress's refusal of a Sandbox pod off the allowed RuntimeClasses"
+  "identity-runtime-class|internal/identity/token.go|./internal/identity|^TestMintSandboxToken|boxe-identity's refusal to mint a Sandbox Token for a pod off the allowed RuntimeClasses"
 )
 
 # old and new text of each mutation (literal; old must occur exactly once).
 old_new() {
   case "$1" in
   uid-check)
-    OLD=$'\tif string(sbx.UID) != id.SandboxUID {\n\t\treturn nil, &Refusal{Status: 403, Reason: ReasonSandboxUIDMismatch, Peer: peer}\n\t}'
-    NEW=$'\t_ = sbx'
-    OLD2=$'\tif string(pod.UID) != id.PodUID {\n\t\treturn nil, &Refusal{Status: 403, Reason: ReasonPodUIDMismatch, Peer: peer}\n\t}'
-    NEW2=''
-    OLD3=$'\t\tstring(b.SandboxUID) != id.SandboxUID || string(b.PodUID) != id.PodUID || b.SPIFFEID != v.SPIFFEID.String() {'
-    NEW3=$'\t\tb.SPIFFEID != v.SPIFFEID.String() {'
-    ;;
-  node-check)
-    OLD=$'\tif pod.Spec.NodeName == "" || pod.Spec.NodeName != node {'
-    NEW=$'\tif false {' ;;
+    OLD=$'\tif string(pod.UID) != tok.PodUID {\n\t\treturn nil, &Refusal{Status: 403, Reason: ReasonPodUIDMismatch}\n\t}'
+    NEW=$'\t_ = tok.PodUID' ;;
+  source-ip-check)
+    OLD=$'\tif err != nil || !podIP.Is4() || !sourceIP.IsValid() || sourceIP.Unmap() != podIP.Unmap() {'
+    NEW=$'\tif false && (err != nil || !podIP.Is4() || !sourceIP.IsValid() || sourceIP.Unmap() != podIP.Unmap()) {' ;;
   secret-namespace)
     OLD=$'\tif !s.policy.Allowed(sbxNS, secretNS) {'
     NEW=$'\tif false && !s.policy.Allowed(sbxNS, secretNS) {' ;;
@@ -83,9 +78,9 @@ old_new() {
   pod-probes)
     OLD=$'  - expression: size(variables.badProbes) == 0\n'
     NEW=$'  - expression: "true"\n' ;;
-  node-runtime-class)
-    OLD=$'\t\tcase b.State.HasIdentity() && !sandboxpod.RuntimeClassAllowed(pod, r.SandboxRuntimeClasses):'
-    NEW=$'\t\tcase false:' ;;
+  egress-runtime-class)
+    OLD=$'\tif !sandboxpod.RuntimeClassAllowed(pod, a.AllowedRuntimeClasses) {'
+    NEW=$'\tif false {' ;;
   identity-runtime-class)
     OLD=$'\tif !sandboxpod.RuntimeClassAllowed(pod, s.runtimeClasses) {'
     NEW=$'\tif false {' ;;

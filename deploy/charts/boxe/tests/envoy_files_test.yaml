@@ -11,4 +11,4 @@ tests:
   - matchRegex: {path: 'data["envoy.yaml"]', pattern: '(?m)^static_resources:$'}
   - matchRegex: {path: 'data["component-certificate.yaml"]', pattern: 'name: component_certificate'}
   - matchRegex: {path: 'data["component-bundle.yaml"]', pattern: 'name: component_bundle'}
-  - matchRegex: {path: 'data["sandbox-identity-bundle.yaml"]', pattern: 'name: sandbox_identity_bundle'}
+  - notExists: {path: 'data["sandbox-identity-bundle.yaml"]'}

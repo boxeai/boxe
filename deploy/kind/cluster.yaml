@@ -1,8 +1,6 @@
 # kind cluster "boxe": one control-plane node and two sandbox nodes.
-# Sandbox nodes get /dev/kvm (from the nested-virt Lima VM) and two taints:
-# boxe.dev/sandbox-node, so only Sandboxes and boxe's node components land
-# there, and the startup taint boxe.dev/not-enforcing, which boxe-node
-# removes once the node's rule set is enforcing.
+# Sandbox nodes get /dev/kvm (from the nested-virt Lima VM) and taint
+# boxe.dev/sandbox-node, so only Sandboxes land there.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 name: boxe
@@ -42,7 +40,6 @@ nodes:
     nodeRegistration:
       taints:
       - {key: boxe.dev/sandbox-node, value: "true", effect: NoSchedule}
-      - {key: boxe.dev/not-enforcing, effect: NoSchedule}
 - role: worker
   extraMounts: *kvm
   labels: *sandbox

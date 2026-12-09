@@ -16,7 +16,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 
-	"github.com/boxeai/boxe/internal/identity"
 	"github.com/boxeai/boxe/internal/localca"
 	"github.com/boxeai/boxe/internal/podcert"
 	"github.com/boxeai/boxe/internal/sandboxrender"
@@ -83,13 +82,13 @@ func config(cas ...CAConfig) *Config { return &Config{Namespace: ns, CAs: cas} }
 // with its signer and labels; a second run writes nothing.
 func TestPublishesRoots(t *testing.T) {
 	ctx := context.Background()
-	comp, sbx := newRoot(t, ""), newRoot(t, "")
-	cs := fake.NewClientset(secret(t, "comp", intermediate(t, comp)), secret(t, "sbx", intermediate(t, sbx)))
-	cfg := config(CAConfig{Name: "component-identity", Secret: "comp"}, CAConfig{Name: "sandbox-identity", Secret: "sbx"})
+	comp, mitm := newRoot(t, ""), newRoot(t, "")
+	cs := fake.NewClientset(secret(t, "comp", intermediate(t, comp)), secret(t, "mitm", intermediate(t, mitm)), publicBundle(t, "boxe.dev:public-roots:mozilla", 1))
+	cfg := config(CAConfig{Name: "component-identity", Secret: "comp"}, CAConfig{Name: "egress-mitm", Secret: "mitm"})
 	if err := Publish(ctx, cs, cfg, "", time.Now(), quiet); err != nil {
 		t.Fatal(err)
 	}
-	for name, root := range map[string]*localca.Root{"component-identity": comp, "sandbox-identity": sbx} {
+	for name, root := range map[string]*localca.Root{"component-identity": comp, "egress-mitm": mitm} {
 		b, ok := bundle(t, cs, Known[name].TrustBundle)
 		if !ok || b.Spec.SignerName != Known[name].Signer || b.Spec.TrustBundle != string(localca.RootPEM(root.Certificate)) ||
 			b.Labels["boxe.dev/trust-bundle"] != Known[name].BundleLabel {
@@ -101,7 +100,7 @@ func TestPublishesRoots(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, a := range cs.Actions()[n:] {
-		if a.GetVerb() != "get" {
+		if a.GetVerb() != "get" && a.GetVerb() != "list" {
 			t.Fatalf("an unchanged run wrote: %s %s", a.GetVerb(), a.GetResource().Resource)
 		}
 	}
@@ -176,11 +175,11 @@ func TestRefusesUnusableRoots(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			published := publicBundle(t, Known[c.cfg.Name].TrustBundle, 1)
 			published.Spec.SignerName = Known[c.cfg.Name].Signer
-			cs := fake.NewClientset(published, secret(t, "sbx", intermediate(t, good)))
+			cs := fake.NewClientset(published, secret(t, "mitm", intermediate(t, good)), publicBundle(t, "boxe.dev:public-roots:mozilla", 1))
 			for _, s := range c.objs {
 				_, _ = cs.CoreV1().Secrets(ns).Create(ctx, s, metav1.CreateOptions{})
 			}
-			cfg := config(c.cfg, CAConfig{Name: "sandbox-identity", Secret: "sbx"})
+			cfg := config(c.cfg, CAConfig{Name: "egress-mitm", Secret: "mitm"})
 			err := Publish(ctx, cs, cfg, "", c.now, quiet)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("err %v, want %q", err, c.want)
@@ -188,7 +187,7 @@ func TestRefusesUnusableRoots(t *testing.T) {
 			if b, _ := bundle(t, cs, Known[c.cfg.Name].TrustBundle); b.Spec.TrustBundle != published.Spec.TrustBundle {
 				t.Fatal("the bundle of a refused CA was changed")
 			}
-			if _, ok := bundle(t, cs, Known["sandbox-identity"].TrustBundle); !ok && name != "expired" {
+			if _, ok := bundle(t, cs, Known["egress-mitm"].TrustBundle); !ok && name != "expired" {
 				t.Fatal("a refused CA stopped the others")
 			}
 		})
@@ -296,13 +295,8 @@ func TestConfig(t *testing.T) {
 // Known matches the trust bundle and signer names the signers and the
 // Sandbox renderer use.
 func TestKnownMatchesTheSigners(t *testing.T) {
-	for name, want := range map[string][2]string{
-		"component-identity": {podcert.TrustBundleName, podcert.SignerName},
-		"sandbox-identity":   {identity.TrustBundleName, identity.SignerName},
-	} {
-		if k := Known[name]; k.TrustBundle != want[0] || k.Signer != want[1] {
-			t.Errorf("%s: %s %s, want %s %s", name, k.TrustBundle, k.Signer, want[0], want[1])
-		}
+	if k := Known["component-identity"]; k.TrustBundle != podcert.TrustBundleName || k.Signer != podcert.SignerName {
+		t.Errorf("component-identity: %s %s, want %s %s", k.TrustBundle, k.Signer, podcert.TrustBundleName, podcert.SignerName)
 	}
 	if Known["egress-mitm"].Signer != sandboxrender.SignerEgressMITM || !Known["egress-mitm"].Guest {
 		t.Errorf("egress-mitm: %+v", Known["egress-mitm"])
@@ -333,8 +327,8 @@ func TestChartConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"component-identity": "boxe-component-ca-intermediate", "sandbox-identity": "boxe-sandbox-ca-intermediate",
-		"egress-mitm": "boxe-egress-mitm-ca-intermediate",
+		"component-identity": "boxe-component-ca-intermediate",
+		"egress-mitm":        "boxe-egress-mitm-ca-intermediate",
 	}
 	if len(c.CAs) != len(Known) {
 		t.Fatalf("%d CAs configured, want all %d", len(c.CAs), len(Known))

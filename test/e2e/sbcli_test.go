@@ -200,9 +200,6 @@ func sbcBoxectl(t *testing.T, bin, kubeconfig, stdin string, args ...string) sbc
 // Isolated: its own namespace, SandboxClass and user; reads the audit log.
 func TestSandboxCLI(t *testing.T) {
 	parallelSuite(t, guestMiB(1, 256), sbcNS)
-	if out, err := sbcRun("", "kubectl", "--context", sbcCtx, "get", "validatingadmissionpolicy", "boxe-node-certificate-events"); err != nil {
-		t.Fatalf("this build's chart is not installed (no boxe-node-certificate-events): %s", out)
-	}
 	t.Cleanup(func() {
 		if os.Getenv("BOXE_E2E_KEEP") != "" {
 			return
@@ -259,10 +256,9 @@ func TestSandboxCLI(t *testing.T) {
 		t.Fatalf("create: exit %d", r.code)
 	}
 	for _, want := range []string{
-		"Phase:        Ready",
-		"SPIFFE ID:    spiffe://boxe.local/ns/" + sbcNS + "/sandbox/" + sbcClaim,
-		"Certificate:  issued, serial",
-		"Class:        " + sbcClass,
+		"Phase:      Ready",
+		"SPIFFE ID:  spiffe://boxe.local/ns/" + sbcNS + "/sandbox/" + sbcClaim,
+		"Class:      " + sbcClass,
 	} {
 		if !strings.Contains(r.out, want) {
 			t.Errorf("summary lacks %q", want)
@@ -272,14 +268,12 @@ func TestSandboxCLI(t *testing.T) {
 		t.Errorf("a wired Sandbox has warnings")
 	}
 	var s struct {
-		Kind        string `json:"kind"`
-		Sandbox     string `json:"sandbox"`
-		Bound       bool   `json:"bound"`
-		SPIFFEID    string `json:"spiffeID"`
-		Pod         string `json:"pod"`
-		Certificate struct {
-			Issued bool `json:"issued"`
-		} `json:"certificate"`
+		Kind           string `json:"kind"`
+		Sandbox        string `json:"sandbox"`
+		Bound          bool   `json:"bound"`
+		PodReady       bool   `json:"podReady"`
+		SPIFFEID       string `json:"spiffeID"`
+		Pod            string `json:"pod"`
 		EgressPolicies []struct {
 			Name, Accepted, Source string
 		} `json:"egressPolicies"`
@@ -289,7 +283,7 @@ func TestSandboxCLI(t *testing.T) {
 	if err := json.Unmarshal([]byte(r.out), &s); err != nil || r.code != 0 {
 		t.Fatalf("get -o json: exit %d %v", r.code, err)
 	}
-	if s.Kind != "Sandbox" || !s.Bound || !s.Certificate.Issued || len(s.Warnings) != 0 ||
+	if s.Kind != "Sandbox" || !s.Bound || !s.PodReady || len(s.Warnings) != 0 ||
 		len(s.EgressPolicies) != 1 || s.EgressPolicies[0].Name != "sbc" || s.EgressPolicies[0].Accepted != "True" || s.EgressPolicies[0].Source != "status" {
 		t.Fatalf("summary %+v", s)
 	}
@@ -345,39 +339,6 @@ func TestSandboxCLI(t *testing.T) {
 	// exec passes the command's exit code.
 	if r = sbcBoxectl(t, bin, kc, "", "sandbox", "exec", sbcClaim, "--", "sh", "-c", "exit 7"); r.code != 7 {
 		t.Errorf("exec exit %d, want 7", r.code)
-	}
-
-	// Nobody else can write a certificate record, cluster-admin included,
-	// through either Events API.
-	podUID := strings.TrimSpace(sbcAdmin(t, "", "-n", sbcNS, "get", "pod", s.Pod, "-o", "jsonpath={.metadata.uid}"))
-	for _, forged := range []string{
-		fmt.Sprintf(`apiVersion: events.k8s.io/v1
-kind: Event
-metadata: {name: sbc-forged-1, namespace: %s}
-eventTime: "2026-01-01T00:00:00.000000Z"
-reportingController: boxe.dev/boxe-node
-reportingInstance: boxe-worker
-action: IssueSandboxCertificate
-reason: SandboxCertificateIssued
-type: Normal
-regarding: {apiVersion: v1, kind: Pod, namespace: %s, name: %s, uid: %s}
-note: "Sandbox Certificate installed: spiffeID=spiffe://x/ns/%s/sandbox/%s serial=ff notAfter=2099-01-01T00:00:00Z"
-`, sbcNS, sbcNS, s.Pod, podUID, sbcNS, sbcClaim),
-		fmt.Sprintf(`apiVersion: v1
-kind: Event
-metadata: {name: sbc-forged-2, namespace: %s}
-reportingComponent: boxe.dev/boxe-node
-reportingInstance: boxe-worker
-reason: SandboxCertificateIssued
-type: Normal
-involvedObject: {apiVersion: v1, kind: Pod, namespace: %s, name: %s, uid: %s}
-message: "Sandbox Certificate installed: spiffeID=spiffe://x/ns/%s/sandbox/%s serial=ff notAfter=2099-01-01T00:00:00Z"
-`, sbcNS, sbcNS, s.Pod, podUID, sbcNS, sbcClaim),
-	} {
-		out, err := sbcRun(forged, "kubectl", "--context", sbcCtx, "create", "-f", "-")
-		if err == nil || !strings.Contains(out, "boxe-node-certificate-events") {
-			t.Errorf("forged certificate record not refused by boxe-node-certificate-events: %v\n%s", err, out)
-		}
 	}
 
 	// delete removes the boxe Sandbox, the claim, the agent-sandbox Sandbox

@@ -85,12 +85,12 @@ func rtSetup(t *testing.T) {
 	})
 	e2eCreateTeamNS(t, rtNS)
 	setup := exec.Command("bash", "-c", fmt.Sprintf(`set -e
-kubectl --context %[1]s -n %[2]s create configmap routes-probe --from-file=routes_probe.py=test/e2e/testdata/routes_probe.py --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
-kubectl --context %[1]s %[3]s apply -f test/e2e/testdata/routes.yaml >/dev/null`, dlCtx, rtNS, strings.Join(asBoxeController, " ")))
+kubectl --context %[1]s -n %[2]s create configmap routes-probe --from-file=routes_probe.py=test/e2e/testdata/routes_probe.py --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`, dlCtx, rtNS))
 	setup.Dir = dlRoot
 	if out, err := setup.CombinedOutput(); err != nil {
 		t.Fatalf("setup: %v\n%s", err, out)
 	}
+	e2eApplyBackendFile(t, "test/e2e/testdata/routes.yaml")
 	// An API server with an older CRD prunes routes, and the rules would
 	// then allow everything: check they were stored as written.
 	if got := dlKubectl(t, "-n", rtNS, "get", "egresspolicy", "routes-a", "-o", "jsonpath={.spec.rules[2].https.routes}"); strings.TrimSpace(got) != "[]" {

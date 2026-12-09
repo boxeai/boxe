@@ -20,7 +20,6 @@ import (
 	"k8s.io/client-go/tools/remotecommand"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
-	"github.com/boxeai/boxe/internal/certrecord"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
@@ -126,18 +125,12 @@ func boundPodObj() *corev1.Pod {
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox",
 				Name: sbxName, UID: sbxUID, Controller: &yes}},
 		},
-		Spec:   corev1.PodSpec{NodeName: testNode, Containers: []corev1.Container{{Name: "main"}, {Name: "side"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.0.0.5"},
+		Spec: corev1.PodSpec{NodeName: testNode, Containers: []corev1.Container{{Name: "main"}, {Name: "side"}}},
+		Status: corev1.PodStatus{
+			Phase: corev1.PodRunning, PodIP: "10.0.0.5",
+			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+		},
 	}
-}
-
-func certEvent(serial string, notAfter time.Time) *corev1.Event {
-	e := certrecord.Event(certrecord.Issued{Namespace: testNS, PodName: sbxName, PodUID: podUID, NodeName: testNode,
-		SPIFFEID: "spiffe://" + testTD + "/ns/" + testNS + "/sandbox/" + testClaim, Serial: serial, NotAfter: notAfter},
-		notAfter.Add(-time.Hour))
-	return &corev1.Event{ObjectMeta: e.ObjectMeta, EventTime: e.EventTime, ReportingController: e.ReportingController,
-		ReportingInstance: e.ReportingInstance, Action: e.Action, Reason: e.Reason, Type: e.Type,
-		InvolvedObject: e.Regarding, Message: e.Note}
 }
 
 func egressPol(name string, sel map[string]string, accepted *metav1.Condition) *v1alpha1.EgressPolicy {
@@ -241,7 +234,7 @@ func newWorld(t *testing.T, o worldOpts) *world {
 }
 
 // standard is a healthy world: template, pool, claim bound to a running
-// pod with a current certificate record, and an Accepted EgressPolicy.
+// Ready pod, and an Accepted EgressPolicy.
 func standard(t *testing.T) worldOpts {
 	return worldOpts{
 		dyn: []runtime.Object{
@@ -252,7 +245,7 @@ func standard(t *testing.T) worldOpts {
 			sandboxObj(),
 			toU(t, egressPol("coding", coding(), acceptedCond(metav1.ConditionTrue, v1alpha1.ReasonAccepted, "", 1)), v1alpha1.GroupVersion.String(), "EgressPolicy"),
 		},
-		kube: []runtime.Object{boundPodObj(), certEvent("ab12", testNow.Add(30*time.Minute))},
+		kube: []runtime.Object{boundPodObj()},
 	}
 }
 

@@ -404,7 +404,7 @@ func TestProviderPinning(t *testing.T) {
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Fatal("helm 4 is needed: the suite installs a second selection as make gate installs the first")
 	}
-	for _, d := range []string{"deploy/boxe-egress", pinProvider, "ds/boxe-node"} {
+	for _, d := range []string{"deploy/boxe-egress", pinProvider} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=120s")
 	}
 	orig, err := pinSettings()
@@ -475,7 +475,7 @@ kubectl --context %[1]s -n %[2]s create configmap pin-probe --from-file=creds_pr
 		dlCtx, pinNS, certFile, keyFile))
 	hcSecretIn(t, pinNS, "pin-token", "token", secret)
 	e2eGrant(t, pinNS, pinNS)
-	dlKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/testdata/pinning.yaml")...)
+	e2eApplyBackendFile(t, "test/e2e/testdata/pinning.yaml")
 	dlEventually(t, 5*time.Minute, "Sandbox pod exists", func() (bool, string) {
 		out, err := dlTry("-n", pinNS, "get", "pod", pinPod)
 		return err == nil, out

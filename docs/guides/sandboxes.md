@@ -30,7 +30,7 @@ spec:
   labels: {boxe.dev/profile: coding-agent}
 ```
 
-boxe always enforces the node-protecting pod fields (Kata `RuntimeClass`, no service-account token, no host namespaces/`hostPath`, exec-only probes, no pod annotations, trust bundle mounted directly).
+boxe always enforces the node-protecting pod fields (Kata `RuntimeClass`, no default service-account token, no host namespaces/`hostPath`, exec-only probes, no pod annotations, `boxe-forwarder` sidecar, trust bundle mounted directly).
 
 Every pod gets `boxe.dev/class: <class>` plus the class's `labels` (`boxe.dev/*`) for policy selection; `boxe.dev/sandbox: <name>` is derived from identity for single-Sandbox policies. Apply and verify acceptance:
 
@@ -44,13 +44,13 @@ Classes are read once per Sandbox at render time; editing or deleting a class do
 
 ### Security levels
 
-`security.level` controls privileges inside the Guest only (node confinement is identical at every level):
+`security.level` controls privileges inside the Guest only (Cilium confinement is identical at every level):
 
 | Level | Use for | Main container |
 |---|---|---|
 | `NonRoot` (default) | Standard agents and scripts | UID/GID 1000 (or class `runAsUser`/`runAsGroup`, never 0), all capabilities dropped, no privilege escalation, `RuntimeDefault` seccomp |
 | `Root` | Package installs or specific capabilities | UID 0, runtime defaults + `addCapabilities` (no `CAP_` prefix, no `ALL`), `RuntimeDefault` seccomp |
-| `Privileged` | Nested Docker/containers | `privileged: true`, UID 0, `Unconfined` seccomp (requires CRI `privileged_without_host_devices = true`) |
+| `Privileged` | Nested Docker/containers | `privileged: true`, UID 0, `Unconfined` seccomp (requires sandbox-node `privileged_without_host_devices = true`) |
 
 More examples: [`custom-uid.yaml`](../../examples/sandbox-classes/custom-uid.yaml), [`root.yaml`](../../examples/sandbox-classes/root.yaml), [`docker.yaml`](../../examples/sandbox-classes/docker.yaml).
 
@@ -123,7 +123,7 @@ boxectl sandbox create builder --class docker -n agents
 boxectl sandbox exec builder -n agents -- docker run --rm alpine echo hello
 ```
 
-`boxe-node` refuses to register any `Privileged` pod unless the node's CRI runtime reports `containerd.runtimes.<handler>.privileged_without_host_devices = true` (check `crictl info` on the node or grep `boxe-node` logs for `privileged_host_devices`).
+Ensure every sandbox node's containerd Kata handler sets `privileged_without_host_devices = true` (default in `kata-deploy`; verify with `crictl info` on the node) so `Privileged` Guests cannot access host devices.
 
 ## The trust bundle
 

@@ -41,6 +41,9 @@ func TestReconcileFencesTeamNamespaceInOrder(t *testing.T) {
 	if !Equal(np, DesiredNetworkPolicy("team-a", "boxe-system")) {
 		t.Fatalf("NetworkPolicy spec mismatch: %+v", np.Spec)
 	}
+	if len(np.Spec.Ingress) != 0 {
+		t.Fatalf("expected default-deny empty Ingress rules, got %+v", np.Spec.Ingress)
+	}
 	ns, err := cs.CoreV1().Namespaces().Get(context.Background(), "team-a", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)

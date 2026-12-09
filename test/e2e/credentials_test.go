@@ -194,7 +194,7 @@ type hcRun struct {
 // Sandbox, and waits for a first request through the gateway.
 func hcSetup(t *testing.T) hcRun {
 	t.Helper()
-	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-credprovider-k8s", "ds/boxe-node"} {
+	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-credprovider-k8s"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=120s")
 	}
 	replicas := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "deploy/boxe-credprovider-k8s", "-o", "jsonpath={.spec.replicas}"))
@@ -233,7 +233,7 @@ kubectl --context %[1]s -n %[2]s create configmap creds-probe --from-file=creds_
 	// The provider grants nothing by default, not even the Sandbox's
 	// own namespace.
 	e2eGrant(t, hcNS, hcNS)
-	dlKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/testdata/creds.yaml")...)
+	e2eApplyBackendFile(t, "test/e2e/testdata/creds.yaml")
 	if got := dlKubectl(t, "-n", hcNS, "get", "egresspolicy", "cr-main", "-o", "jsonpath={.spec.rules[0].https.effects.replaceHeaders[0].prefix}"); got != "Bearer " {
 		t.Fatalf("credential not stored as written (%q): is the CRD current?", got)
 	}
@@ -526,7 +526,6 @@ spec:
 			{"app.kubernetes.io/name=boxe-egress", "envoy"},
 			{"app.kubernetes.io/name=boxe-egress", "certminter"},
 			{"app.kubernetes.io/name=boxe-credprovider-k8s", "server"},
-			{"app.kubernetes.io/name=boxe-node", ""},
 		} {
 			for _, p := range dlPods(t, sel.selector) {
 				args := []string{"-n", dlInstallNS, "logs", p, "--since-time=" + since.Add(-time.Minute).UTC().Format(time.RFC3339)}

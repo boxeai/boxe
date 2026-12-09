@@ -1,6 +1,7 @@
 package dnsrelay
 
 import (
+	"context"
 	"encoding/binary"
 	"testing"
 
@@ -29,9 +30,10 @@ func fuzzSeeds(f *testing.F) {
 func FuzzHandle(f *testing.F) {
 	fuzzSeeds(f)
 	h := newHarness(f, echoA, egress("p", https("api.example.com")))
+	b := testBinding()
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		before := h.up.count()
-		out := h.srv.handle(append([]byte(nil), raw...), "udp")
+		out := h.relay.Handle(context.Background(), b, append([]byte(nil), raw...), "udp")
 		evs := h.events.events(t)
 		h.events.reset()
 		if len(evs) != 1 {

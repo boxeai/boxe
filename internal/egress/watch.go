@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
@@ -31,8 +32,6 @@ import (
 
 // SandboxGVR is agent-sandbox's Sandbox, as internal/sandboxbinding names it.
 var SandboxGVR = sandboxbinding.SandboxGVR
-
-var podGVR = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
 
 const podUIDIndex = "uid"
 
@@ -147,6 +146,10 @@ func WithFreshness(t *freshness.Tracker) WatcherOption {
 // NewWatcher builds the informers. onChange is called (from informer
 // goroutines) after every change to any of the objects.
 func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, onChange func(), opts ...WatcherOption) (*Watcher, error) {
+	kc, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
 	mc, err := metadata.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -162,6 +165,14 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, onChange
 	for _, o := range opts {
 		o(w)
 	}
+	podLW := &cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			return kc.CoreV1().Pods(metav1.NamespaceAll).List(ctx, o)
+		},
+		WatchFuncWithContext: func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+			return kc.CoreV1().Pods(metav1.NamespaceAll).Watch(ctx, o)
+		},
+	}
 	metaLW := func(gvr schema.GroupVersionResource) cache.ListerWatcherWithContext {
 		return &cache.ListWatch{
 			ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
@@ -173,14 +184,17 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, onChange
 		}
 	}
 	nsIdx := cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}
-	w.pods = cache.NewSharedIndexInformer(reportingListWatch(w.tracked("Pod", metaLW(podGVR)), w.podH), &metav1.PartialObjectMetadata{}, 0,
+	w.pods = cache.NewSharedIndexInformer(reportingListWatch(w.tracked("Pod", podLW), w.podH), &corev1.Pod{}, 0,
 		cache.Indexers{podUIDIndex: func(obj any) ([]string, error) {
-			m, err := metaOf(obj)
-			if err != nil {
-				return nil, err
+			p, ok := podOf(obj)
+			if !ok {
+				return nil, fmt.Errorf("unexpected %T in Pod cache", obj)
 			}
-			return []string{string(m.UID)}, nil
+			return []string{string(p.UID)}, nil
 		}})
+	if err := w.pods.SetTransform(trimPod); err != nil {
+		return nil, err
+	}
 	w.sandboxes = cache.NewSharedIndexInformer(reportingListWatch(w.tracked("Sandbox", metaLW(SandboxGVR)), w.sbxH), &metav1.PartialObjectMetadata{}, 0, nsIdx)
 	// EgressPolicies are watched unstructured, so that fields this build
 	// does not know are seen (decodePolicy) rather than dropped.
@@ -305,8 +319,8 @@ func (w *Watcher) Sandbox(namespace, name string) (*metav1.ObjectMeta, bool) {
 	return m, err == nil
 }
 
-// Pod implements Cluster. The Pod has metadata only: the gateway uses
-// deletionTimestamp for "active" and no status or spec field.
+// Pod implements Cluster. The cached Pod is trimmed to ObjectMeta,
+// Spec.{RuntimeClassName,NodeName}, and Status.{Phase,PodIP,PodIPs}.
 func (w *Watcher) Pod(namespace, name string) (*corev1.Pod, bool) {
 	obj, ok, err := w.pods.GetStore().GetByKey(namespace + "/" + name)
 	if err != nil || !ok {
@@ -324,12 +338,43 @@ func (w *Watcher) PodByUID(uid string) (*corev1.Pod, bool) {
 	return podOf(objs[0])
 }
 
+func trimPod(obj any) (any, error) {
+	p, ok := obj.(*corev1.Pod)
+	if !ok {
+		return obj, nil
+	}
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              p.Name,
+			Namespace:         p.Namespace,
+			UID:               p.UID,
+			Labels:            p.Labels,
+			Annotations:       p.Annotations,
+			OwnerReferences:   p.OwnerReferences,
+			DeletionTimestamp: p.DeletionTimestamp,
+			ResourceVersion:   p.ResourceVersion,
+		},
+		Spec: corev1.PodSpec{
+			RuntimeClassName: p.Spec.RuntimeClassName,
+			NodeName:         p.Spec.NodeName,
+		},
+		Status: corev1.PodStatus{
+			Phase:  p.Status.Phase,
+			PodIP:  p.Status.PodIP,
+			PodIPs: p.Status.PodIPs,
+		},
+	}, nil
+}
+
 func podOf(obj any) (*corev1.Pod, bool) {
-	m, err := metaOf(obj)
-	if err != nil {
+	if t, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+		obj = t.Obj
+	}
+	p, ok := obj.(*corev1.Pod)
+	if !ok {
 		return nil, false
 	}
-	return &corev1.Pod{ObjectMeta: *m}, true
+	return p, true
 }
 
 func metaOf(obj any) (*metav1.ObjectMeta, error) {

@@ -14,7 +14,7 @@ boxe builds on three unmodified foundations:
 |---|---|
 | [Kata Containers](https://github.com/kata-containers/kata-containers) | MicroVM isolation via a standard Kubernetes `RuntimeClass`. |
 | [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox) | Pod lifecycle backend behind boxe's `Sandbox` and `SandboxClass` CRDs. |
-| [Agent Substrate](https://github.com/agent-substrate/substrate) | Security model: external identity, node-side Tunnel, shared gateway with credential injection (reimplemented). |
+| [Agent Substrate](https://github.com/agent-substrate/substrate) | Security model: external identity, shared gateway with credential injection (reimplemented). |
 
 On top, boxe adds method/path routes and AWS SigV4 re-signing with per-Sandbox IAM roles.
 
@@ -29,16 +29,16 @@ Team members are trusted (hard multi-tenancy between hostile Teams is not a goal
 ## How it works
 
 - **Admin-defined `SandboxClass`es** fix RuntimeClass, allowed images, resource bounds, labels, and Guest security level (`NonRoot`, `Root`, or `Privileged`). Using a class requires RBAC `use` in the namespace.
-- **Node & Cilium confinement** routes all Guest TCP to a per-Sandbox Tunnel and all DNS to a per-Sandbox relay, dropping everything else.
-- **Shared Egress Gateway (`boxe-egress`)** authenticates tunnels by Sandbox Certificate, applies `EgressPolicy` (default-deny), terminates TLS on inspected hosts, and injects credentials from Credential Providers by URI (`boxe-secret://<provider>/<path>`).
+- **Cilium confinement (`boxe-fence`)** restricts every Sandbox pod to TCP `:8443` to `boxe-egress` and denies all inbound traffic, with zero DaemonSets on sandbox nodes. Inside the VM, a native sidecar (`boxe-forwarder`) transparently redirects Guest TCP and DNS to `boxe-egress:8443`.
+- **Shared Egress Gateway (`boxe-egress`)** authenticates Sandboxes by projected audience-scoped ServiceAccount token and pod source IP, serves DNS queries in-process, applies `EgressPolicy` (default-deny), terminates TLS on inspected hosts, and injects credentials from Credential Providers by URI (`boxe-secret://<provider>/<path>`).
 
 ## One request, end to end
 
 A harness in Sandbox `agent-1` sends `POST https://api.anthropic.com/v1/messages` with `x-api-key: placeholder-not-a-key`:
 
-1. **DNS:** `boxe-node`'s DNS relay answers only names covered by the Sandbox's `EgressPolicy` (`NXDOMAIN` otherwise).
-2. **Tunnel:** `boxe-node` redirects Guest TCP to the Sandbox's Tunnel, which opens an mTLS `CONNECT` to `boxe-egress` presenting the Sandbox Certificate (never inside the Guest).
-3. **Authenticate & classify:** `boxe-egress` verifies the certificate and live UIDs, matches the SNI to an `https` rule, and terminates TLS with a short-lived leaf trusted by the Guest.
+1. **DNS:** `boxe-forwarder` sends the Guest's DNS query to `boxe-egress:8443` (`POST /dns-query`); `boxe-egress` answers only names covered by the Sandbox's `EgressPolicy` (`NXDOMAIN` otherwise).
+2. **Forward:** `boxe-forwarder` redirects Guest TCP into an HTTP/2 `CONNECT` stream over TLS 1.3 to `boxe-egress:8443`, presenting its pod-bound projected token (`audience: boxe-egress`). Cilium's `boxe-fence` drops any packet that tries to leave the pod directly.
+3. **Authenticate & classify:** `boxe-egress` verifies the token via Kubernetes `TokenReview`, matches the pod's live source IP, UID, RuntimeClass, and Sandbox binding, matches the SNI to an `https` rule, and terminates TLS in Envoy with a short-lived leaf trusted by the Guest.
 4. **Decide & inject:** `POST /v1/messages` matches the rule's routes (ambiguous paths like `..` or encoded slashes are denied, never normalised). The gateway fetches the key via Credential URI and replaces `x-api-key`.
 5. **Connect:** `boxe-egress` dials `api.anthropic.com` directly (never the Guest's dialled IP) and logs a structured decision event referencing only the URI.
 
@@ -47,14 +47,16 @@ flowchart LR
   subgraph node["Sandbox node"]
     subgraph vm["Kata microVM"]
       guest["Guest<br/>harness, Placeholder key"]
+      fwd["boxe-forwarder<br/>native sidecar (TCP + DNS)"]
     end
-    bn["boxe-node<br/>nftables, Tunnel, DNS relay"]
+    fence["Cilium boxe-fence<br/>TCP 8443 to boxe-egress only"]
   end
-  egress["boxe-egress<br/>EgressPolicy, TLS, injection"]
+  egress["boxe-egress<br/>auth, DNS, EgressPolicy, TLS, injection"]
   cp["Credential Provider"]
   api["api.anthropic.com"]
-  guest -- "every packet" --> bn
-  bn -- "mTLS, Sandbox Certificate" --> egress
+  guest -- "TCP + DNS" --> fwd
+  fwd -- "TLS 1.3 + H2 (token)" --> fence
+  fence --> egress
   egress -- "real key" --> api
   cp -. "key, by Credential URI" .-> egress
 ```

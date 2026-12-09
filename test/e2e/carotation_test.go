@@ -224,7 +224,7 @@ func TestCARotation(t *testing.T) {
 	// boxe-credprovider-k8s (which holds cluster-wide get on Secrets for
 	// Team credentials and refuses boxe-system by default) can read a root.
 	sas := strings.Fields(carKubectl(t, "", "-n", carSys, "get", "serviceaccounts", "-o", `jsonpath={.items[*].metadata.name}`))
-	for _, ca := range []string{"boxe-component-ca", "boxe-sandbox-ca", "boxe-egress-mitm-ca"} {
+	for _, ca := range []string{"boxe-component-ca", "boxe-egress-mitm-ca"} {
 		for _, sa := range sas {
 			if sa == "boxe-credprovider-k8s" {
 				continue
@@ -274,7 +274,7 @@ spec:
 `, carNS), "apply", "-f", "-")
 
 	bundles := map[string]string{}
-	for _, b := range []string{"boxe.dev:component-identity:primary", "boxe.dev:sandbox-identity:primary", "boxe.dev:egress-mitm:primary", "boxe.dev:guest-trust:primary"} {
+	for _, b := range []string{"boxe.dev:component-identity:primary", "boxe.dev:egress-mitm:primary", "boxe.dev:guest-trust:primary"} {
 		bundles[b] = carBundle(t, b)
 	}
 
@@ -309,17 +309,6 @@ spec:
 	halt := func() { once.Do(func() { close(stop); <-done }) }
 	t.Cleanup(halt)
 
-	t.Run("the Sandbox CA intermediate renews", func(t *testing.T) {
-		renewed := carRenew(t, "boxe-sandbox-ca-intermediate")
-		carLoaded(t, "boxe-identity", "server", renewed)
-		// B's certificate is signed by the renewed intermediate; the
-		// gateway verifies it against the unchanged root.
-		carSandbox(t, "car-b")
-		if code := carCurl("car-a"); code != "200" {
-			t.Fatalf("A, on the old intermediate, failed after the renewal: %s", code)
-		}
-	})
-
 	t.Run("the interception CA intermediate renews", func(t *testing.T) {
 		renewed := carRenew(t, "boxe-egress-mitm-ca-intermediate")
 		// The chain a Guest is served: the leaf and the intermediate, from
@@ -327,7 +316,7 @@ spec:
 		// and the leaf it cached (15 minutes at most) was replaced.
 		var chain []*x509.Certificate
 		carEventually(t, 20*time.Minute, "a Guest is served a leaf from the renewed interception intermediate", func() (bool, string) {
-			out, _ := exec.Command("kubectl", "--context", "kind-boxe", "-n", carNS, "exec", "car-b", "-c", "main", "--",
+			out, _ := exec.Command("kubectl", "--context", "kind-boxe", "-n", carNS, "exec", "car-a", "-c", "main", "--",
 				"curl", "-s", "-o", "/dev/null", "-m", "10", "-w", "%{certs}", "https://example.com/").Output()
 			chain = carCerts(out)
 			return len(chain) == 2 && chain[1].Equal(renewed), fmt.Sprintf("%d certificates", len(chain))
@@ -368,8 +357,7 @@ spec:
 		if chain[0].NotAfter.After(renewed.NotAfter) {
 			t.Fatalf("the component certificate ends %s, after its intermediate %s", chain[0].NotAfter, renewed.NotAfter)
 		}
-		// boxe-node (old intermediate) and boxe-identity (new) authenticate
-		// each other: C gets its Sandbox Certificate.
+		// A new Sandbox runs cleanly with the renewed component intermediate.
 		carSandbox(t, "car-c")
 	})
 

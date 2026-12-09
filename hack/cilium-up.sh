@@ -12,9 +12,7 @@
 #   - socketLB.hostNamespaceOnly=true: Kata Guests' sockets live in the VM's
 #     kernel, where Cilium's socket hooks never see them, so without this
 #     ClusterIP Services do not work from a Guest.
-#   - endpointRoutes.enabled=true: per-endpoint host routes to each pod's veth,
-#     so boxe-node's ingress delivery (SO_BINDTODEVICE) and output stamp work
-#     beside the Cilium fence while boxe-node still runs.
+#   - endpointRoutes.enabled=true: per-endpoint host routes to each pod's veth.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 eval "$("$ROOT/hack/env.sh")"

@@ -1,35 +1,24 @@
-# boxe-identity: the identity service. Issues Sandbox
-# Certificates to boxe-node over gRPC with mTLS, from its own Sandbox CA, and
-# Sandbox Tokens (RS256 JWTs) to boxe-egress and boxe-credprovider-aws. Serves
-# the token issuer's OIDC discovery document and JWKS over HTTPS on its own
-# port and Service (boxe-identity-issuer, port 443). See cmd/boxe-identity,
-# docs/dev/contracts/identity-service.md, docs/dev/contracts/sandbox-token.md and
-# docs/dev/contracts/sandbox-certificate.md.
+# boxe-identity: the identity service. Issues Sandbox Tokens (RS256 JWTs) to
+# boxe-egress and boxe-credprovider-aws over gRPC with mTLS, and serves the
+# token issuer's OIDC discovery document and JWKS over HTTPS on its own port
+# and Service (boxe-identity-issuer, port 443). See cmd/boxe-identity,
+# docs/dev/contracts/identity-service.md and docs/dev/contracts/sandbox-token.md.
 #
 # Install order is handled by the objects themselves:
-# - cert-manager issues the Sandbox CA's root and intermediate
-#   (boxe-ca.yaml); the boxe-ca-publish CronJob publishes the root as
-#   ClusterTrustBundle boxe.dev:sandbox-identity:primary (signer
-#   boxe.dev/sandbox-identity). boxe-identity reads only the intermediate's
-#   Secret boxe-sandbox-ca-intermediate and serves each Sandbox Certificate
-#   with it.
 # - cert-manager issues the issuer's serving certificate, below, from the
 #   component CA's intermediate.
 # - Job boxe-identity-init runs `boxe-identity init`, which creates the token
 #   signing key pool Secret boxe-identity-token-keys if it does not exist, and
 #   never touches an existing one. It has its own service account: the server
 #   cannot create Secrets.
-# - Deployment boxe-identity refuses every request with UNAVAILABLE /
-#   DEPENDENCY_UNAVAILABLE (and is not ready) until the Sandbox CA
-#   intermediate is valid. It watches each Secret, so a renewed intermediate
-#   is used without a restart. Likewise for the token keys
-#   (MintSandboxToken refuses with UNAVAILABLE and the issuer answers 503
-#   until they load) and the issuer serving certificate (the issuer's HTTPS
-#   handshake fails until it loads; it is re-read every 30 seconds). Rotate
-#   token keys with `boxe-identity keys` (see the contract).
-# - /readyz gates on the Sandbox CA only. A missing or unusable token key
-#   pool or issuer serving certificate is logged as an error at most once a
-#   minute and shows as
+# - Deployment boxe-identity refuses MintSandboxToken with UNAVAILABLE /
+#   DEPENDENCY_UNAVAILABLE and answers 503 on the issuer until the token
+#   signing key pool loads (/readyz gates on the token key pool). It watches
+#   the Secret, so rotated keys take effect without a restart. The issuer
+#   serving certificate is re-read every 30 seconds. Rotate token keys with
+#   `boxe-identity keys` (see the contract).
+# - A missing or unusable token key pool or issuer serving certificate is
+#   logged as an error at most once a minute and shows as
 #   boxe_identity_token_ready{component="key_pool"|"issuer_certificate"} 0
 #   on /metrics, port metrics (9091).
 #
@@ -47,9 +36,8 @@
 #
 # Its own server certificate is a component certificate from boxe-podcert
 # (spiffe://boxe.local/ns/boxe-system/sa/boxe-identity). It admits callers
-# whose component certificate chains to the component trust bundle and refuses
-# all but boxe-node (spiffe://boxe.local/ns/boxe-system/sa/boxe-node) with
-# PERMISSION_DENIED / CALLER_NOT_NODE_AGENT.
+# whose component certificate chains to the component trust bundle and
+# authorizes MintSandboxToken for boxe-egress and boxe-credprovider-aws only.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: boxe-identity, namespace: boxe-system}
@@ -85,7 +73,7 @@ metadata: {name: boxe-identity, namespace: boxe-system}
 rules:
 - apiGroups: [""]
   resources: [secrets]
-  resourceNames: [boxe-sandbox-ca-intermediate, boxe-identity-token-keys]
+  resourceNames: [boxe-identity-token-keys]
   verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -204,9 +192,8 @@ spec:
         args:
         - run
         - --namespace=boxe-system
-        - --ca-secret=boxe-sandbox-ca-intermediate
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
-        # Refuses a certificate to a Sandbox pod on any other RuntimeClass.
+        # Refuses a Sandbox Token to a Sandbox pod on any other RuntimeClass.
         - --sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
         - --listen=:9443
         - --health-listen=:8081
@@ -229,8 +216,8 @@ spec:
         - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
         - {name: issuer-tls, mountPath: /var/run/boxe-identity/issuer-tls, readOnly: true}
       volumes:
-      # Optional, so a missing serving certificate fails the issuer's
-      # handshakes but never holds back Sandbox Certificates.
+      # Optional, so the pod starts before cert-manager creates the Secret
+      # and reports issuer_certificate=0 until it appears.
       - name: issuer-tls
         secret:
           secretName: boxe-identity-issuer-tls

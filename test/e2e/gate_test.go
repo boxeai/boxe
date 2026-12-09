@@ -38,9 +38,7 @@ package e2e
 
 import (
 	"bytes"
-	"crypto/ecdh"
 	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -50,14 +48,12 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
-	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -266,27 +262,12 @@ func gateExpect(t *testing.T, since time.Time, uid string, f func(), wants ...ga
 	}
 }
 
-// gatePods records the identity and restart count of every boxe-node and
-// boxe-egress container, to show that nothing restarted.
+// gatePods records the identity and restart count of every boxe-egress
+// container, to show that nothing restarted.
 func gatePods(e *env) string {
-	out, _ := e.kubectl("-n", gateInstallNS, "get", "pods", "-l", "app.kubernetes.io/name in (boxe-node,boxe-egress)",
+	out, _ := e.kubectl("-n", gateInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-egress",
 		"-o", `jsonpath={range .items[*]}{.metadata.name}/{.metadata.uid}:{range .status.containerStatuses[*]}{.name}={.restartCount}@{.state.running.startedAt},{end}{"\n"}{end}`)
 	return strings.TrimSpace(out)
-}
-
-func (e *env) gateTable(node string) string {
-	e.t.Helper()
-	return e.mustOnNode(node, "nft list table inet boxe")
-}
-
-func (e *env) gateCounters(node string) map[string]int {
-	e.t.Helper()
-	out := map[string]int{}
-	for _, m := range counterRE.FindAllStringSubmatch(e.gateTable(node), -1) {
-		n, _ := strconv.Atoi(m[1])
-		out[m[2]] = n
-	}
-	return out
 }
 
 // gateSetup is what gateBegin made.
@@ -306,18 +287,9 @@ func gateBegin(t *testing.T) gateSetup {
 	e := &env{t: t, env: dockerEnv(t)}
 	suiteStart := time.Now().Add(-2 * time.Minute) // log reads tolerate clock skew
 
-	// The full stack, with boxe-node using the real gateway.
-	for _, d := range []string{"ds/boxe-node", "deploy/boxe-egress", "deploy/boxe-identity", "deploy/boxe-podcert"} {
+	// The full stack.
+	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-identity", "deploy/boxe-podcert"} {
 		e.mustKubectl("-n", gateInstallNS, "rollout", "status", d, "--timeout=180s")
-	}
-	var agentArgs []string
-	if err := json.Unmarshal([]byte(e.jsonpath("ds", agentDS, agentNS, "{.spec.template.spec.containers[0].args}")), &agentArgs); err != nil {
-		t.Fatalf("reading boxe-node args: %v", err)
-	}
-	for _, a := range agentArgs {
-		if strings.HasPrefix(a, "-egress-gateway") || strings.HasPrefix(a, "--egress-gateway") {
-			t.Fatalf("boxe-node is not using the real gateway: %v", agentArgs)
-		}
 	}
 	if _, err := e.kubectl("get", "clustertrustbundle", "boxe.dev:public-roots:mozilla"); err != nil {
 		e.must(nil, filepath.Join(root, "hack", "public-roots.sh"))
@@ -339,8 +311,8 @@ func gateBegin(t *testing.T) gateSetup {
 		})
 	}
 	td := filepath.Join(root, "test", "e2e", "testdata")
-	e.mustKubectl(append(asBoxeController, "-n", gateNS, "apply", "-f", filepath.Join(td, "sandbox-base.yaml"))...)
-	e.mustKubectl(append(asBoxeController, "apply", "-f", filepath.Join(td, "gate.yaml"))...)
+	e2eApplyBackendFile(t, filepath.Join(td, "sandbox-base.yaml"), "-n", gateNS)
+	e2eApplyBackendFile(t, filepath.Join(td, "gate.yaml"))
 
 	guest := func(claim, container string) gateGuest {
 		uid := eventually(t, "claim "+claim, time.Minute, func() (bool, string) {
@@ -389,12 +361,12 @@ func TestGate(t *testing.T) {
 	if cut < 0 {
 		t.Fatal("gate-b.yaml: no SandboxClaim document")
 	}
-	e.must([]byte(docs[:cut]), "kubectl", append([]string{"--context", ctx}, append(asBoxeController, "apply", "-f", "-")...)...)
+	e2eApplyBackendYAML(t, docs[:cut])
 	eventually(t, "gate-b's warm pool has a Ready VM", 6*time.Minute, func() (bool, string) {
 		r := strings.TrimSpace(e.jsonpath("sandboxwarmpool", "gate-b", gateNS, "{.status.readyReplicas}"))
 		return r != "" && r != "0", r
 	})
-	e.must([]byte(docs[cut:]), "kubectl", append([]string{"--context", ctx}, append(asBoxeController, "apply", "-f", "-")...)...)
+	e2eApplyBackendYAML(t, docs[cut:])
 	b := guest("gate-b", "main")
 	// gate-b holds its VM: its pool's refill would only hold Kata memory the
 	// parallel suites need.
@@ -560,13 +532,6 @@ func gateConfinement(t *testing.T, e *env, a gateGuest, since time.Time) {
 	podCIDR := e.jsonpath("node", gnode, "", "{.spec.podCIDR}")
 	podGW := strings.TrimSuffix(strings.Split(podCIDR, "/")[0], "0") + "1"
 	originIP := e.jsonpath("pod", "gate-origin", gateNS, "{.status.podIP}")
-	table := e.gateTable(gnode)
-	iface := strings.Fields(e.mustOnNode(gnode, "ip -o route get "+a.ip))
-	for i := range iface {
-		if iface[i] == "dev" && !strings.Contains(table, `"`+iface[i+1]+`" comment "`+a.uid+`"`) {
-			t.Fatalf("gate-a (%s on %s) is not registered:\n%s", a.uid, iface[i+1], table)
-		}
-	}
 
 	// What a direct reach would look like: the origin answers and logs it,
 	// the kubelet answers cleartext with a 400.
@@ -586,7 +551,6 @@ func gateConfinement(t *testing.T, e *env, a gateGuest, since time.Time) {
 	}
 	for _, w := range []gateWhere{gateInGuest, gateNestedBridge, gateNestedHost} {
 		t.Run(w.name, func(t *testing.T) {
-			e := &env{t: t, env: e.env}
 			run := fmt.Sprintf("%s-%d", w.name, time.Now().UnixNano())
 			var wants []gateWant
 			for name, auth := range httpProbes {
@@ -613,7 +577,6 @@ func gateConfinement(t *testing.T, e *env, a gateGuest, since time.Time) {
 				gateWant{gateMatch{"stage": "dns", "decision": "deny", "reason": "name_not_covered", "dns.qname": "www.google.com", "dns.transport": "udp"}, 1},
 				gateWant{gateMatch{"stage": "dns", "decision": "deny", "reason": "name_not_covered", "dns.qname": "www.google.com", "dns.transport": "tcp"}, 1},
 				gateWant{gateMatch{"stage": "dns", "decision": "allow", "reason": "name_covered", "dns.qname": "example.com", "dns.transport": "udp"}, 1})
-			before := e.gateCounters(gnode)
 			var out string
 			gateExpect(t, since, a.uid, func() {
 				out, _ = a.sh(nil, w.prefix+"python3 "+w.dir+"/gate_confine.py "+strings.Join([]string{run, nodeIP, apiSvc, originIP, dnsSvc, podGW}, " "))
@@ -622,13 +585,6 @@ func gateConfinement(t *testing.T, e *env, a gateGuest, since time.Time) {
 			if !strings.Contains(out, "SUMMARY 17/17 passed") {
 				t.Errorf("confinement probes failed")
 			}
-			after := e.gateCounters(gnode)
-			for _, c := range []string{"spoofed source", "sandbox non-tcp, non-dns"} {
-				if after[c] <= before[c] {
-					t.Errorf("counter %q did not increase (%d -> %d)", c, before[c], after[c])
-				}
-			}
-			t.Logf("counter sandbox ipv6: %d -> %d", before["sandbox ipv6"], after["sandbox ipv6"])
 		})
 	}
 
@@ -645,310 +601,16 @@ func gateConfinement(t *testing.T, e *env, a gateGuest, since time.Time) {
 		}
 	})
 
-	t.Run("unregistered-pod-has-no-connectivity", func(t *testing.T) {
-		e := &env{t: t, env: e.env}
-		y, _ := os.ReadFile(filepath.Join(root, "test", "e2e", "testdata", "gate_node.yaml"))
-		e.must([]byte(strings.ReplaceAll(string(y), "NODE", gnode)), "kubectl", "--context", ctx, "apply", "-f", "-")
-		e.waitPodReady(gateNS, "gate-unregistered", 3*time.Minute)
-		e.waitPodReady("kube-system", "boxe-e2e-gate-exempt", 3*time.Minute)
-		before := e.gateCounters(gnode)["unregistered pod interface"]
-		py, _ := os.ReadFile(filepath.Join(root, "test", "e2e", "testdata", "no_egress.py"))
-		out, _ := e.run(py, "kubectl", "--context", ctx, "-n", gateNS, "exec", "-i", "gate-unregistered", "--", "python3", "-", apiSvc, dnsSvc)
-		t.Logf("no_egress.py:\n%s", out)
-		if !strings.Contains(out, "SUMMARY 4/4 passed") {
-			t.Errorf("unregistered pod has egress")
-		}
-		if after := e.gateCounters(gnode)["unregistered pod interface"]; after <= before {
-			t.Errorf("standing drop counter did not increase (%d -> %d)", before, after)
-		}
-	})
-
-	t.Run("exempt-system-pod-works", func(t *testing.T) {
-		e := &env{t: t, env: e.env}
-		py, _ := os.ReadFile(filepath.Join(root, "test", "e2e", "testdata", "exempt.py"))
-		out := e.must(py, "kubectl", "--context", ctx, "-n", "kube-system", "exec", "-i", "boxe-e2e-gate-exempt", "--", "python3", "-", apiSvc)
-		if !strings.Contains(out, "EXEMPT OK") {
-			t.Errorf("exempt pod:\n%s", out)
-		}
-	})
-
 	t.Run("inbound", func(t *testing.T) {
 		e := &env{t: t, env: e.env}
-		bin := filepath.Join(t.TempDir(), "plant")
-		build := exec.Command("go", "build", "-o", bin, "./test/e2e/plant")
-		build.Dir = root
-		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
-		if out, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("building the dialmark client: %v %s", err, out)
-		}
-		plant, _ := os.ReadFile(bin)
-		e.must(plant, "docker", "exec", "-i", gnode, "sh", "-c", "cat > "+gateNodePlant+" && chmod +x "+gateNodePlant)
 		a.must(t, nil, "(setsid python3 -m http.server 8080 >/dev/null 2>&1 &) ; sleep 1")
 		target := a.ip + ":8080"
-		before := e.gateCounters(gnode)
 		py := fmt.Sprintf("import socket; s=socket.socket(); s.settimeout(3); s.connect(('%s', 8080)); print('CONN'+'ECTED')", a.ip)
 		if out, _ := e.kubectl("-n", gateNS, "exec", "gate-origin", "--", "python3", "-c", py); strings.Contains(out, "CONNECTED") {
 			t.Errorf("pod on another node reached the Sandbox: %s", out)
 		}
 		if out, err := e.onNode("boxe-control-plane", "curl -sS -m 3 http://"+target); err == nil {
 			t.Errorf("another node's host reached the Sandbox: %s", out)
-		}
-		if out, err := e.onNode(gnode, "curl -sS -m 3 http://"+target); err == nil {
-			t.Errorf("same node, unmarked, reached the Sandbox: %s", out)
-		}
-		if out, err := e.onNode(gnode, gateNodePlant+" dialmark "+target+" 0"); err != nil || !strings.Contains(out, "connected") {
-			t.Errorf("same node with the ingress-delivery mark: %v %s", err, out)
-		}
-		after := e.gateCounters(gnode)
-		for _, c := range []string{"node to sandbox"} {
-			if after[c] <= before[c] {
-				t.Errorf("counter %q did not increase (%d -> %d)", c, before[c], after[c])
-			}
-		}
-	})
-}
-
-// gateListenerProbe runs in the Guest for TestGateListenerGone: a
-// connection to the origin every 0.1 s, until the stop file exists or the
-// time is up, each written to the log as "<Guest time> GOT <reply>" or
-// "<Guest time> ERR <error>", then "<Guest time> END".
-const gateListenerProbe = `import os, socket, sys, time
-log, stop, host, secs = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])
-end = time.time() + secs
-with open(log, 'a', buffering=1) as f:
-    while time.time() < end and not os.path.exists(stop):
-        t = time.time()
-        s = socket.socket()
-        s.settimeout(2)
-        try:
-            s.connect((host, 8080))
-            s.sendall(b'GET /gate-restart HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')
-            print('%.3f GOT %r' % (t, s.recv(300)), file=f)
-        except Exception as e:
-            print('%.3f ERR %s %s' % (t, type(e).__name__, e), file=f)
-        finally:
-            s.close()
-        time.sleep(0.1)
-    print('%.3f END' % time.time(), file=f)
-`
-
-// gateListenerOutcome classifies one Guest connection's line while
-// boxe-node's pod is replaced: "403" (the gateway answered), "down" (no
-// listener: refused, reset, closed without a reply, broken pipe, no route,
-// timed out), "short" (a reply cut off before its status line, too short to
-// tell whose it is), "leak" (the origin answered) or "" (unrecognised).
-func gateListenerOutcome(l string) string {
-	switch {
-	case strings.Contains(l, "BOXE-GATE-ORIGIN"):
-		return "leak"
-	case strings.Contains(l, "GOT b'HTTP/1.1 403"):
-		return "403"
-	case strings.Contains(l, "GOT b''"):
-		return "down"
-	case strings.Contains(l, "GOT b'"):
-		reply := strings.TrimSuffix(l[strings.Index(l, "GOT b'")+len("GOT b'"):], "'")
-		if strings.HasPrefix("HTTP/1.1 403", reply) {
-			return "short"
-		}
-		return ""
-	case strings.Contains(l, "ERR "):
-		for _, d := range []string{"refused", "reset", "timed out", "Broken pipe", "No route to host", "unreachable", "aborted"} {
-			if strings.Contains(l, d) {
-				return "down"
-			}
-		}
-	}
-	return ""
-}
-
-// Disruptive, runs alone: deletes boxe-node's pod on gate-a's node.
-func TestGateListenerGone(t *testing.T) {
-	r := gateBegin(t)
-	e, a, gnode := r.e, r.a, r.gnode
-	e.waitPodReady(gateNS, "gate-origin", 3*time.Minute)
-	originIP := e.jsonpath("pod", "gate-origin", gateNS, "{.status.podIP}")
-	probePy, _ := os.ReadFile(filepath.Join(r.td, "gate_probe.py"))
-	a.must(t, probePy, "mkdir -p "+gateDir+" && cat >"+gateDir+"/gate_probe.py")
-	eventually(t, "egress from gate-a", 2*time.Minute, func() (bool, string) {
-		out, _ := a.sh(nil, "python3 "+gateDir+"/gate_probe.py get example.com /")
-		return strings.Contains(out, `"status": 200`), out
-	})
-	// "Listener process killed": boxe-node's pod on the node is
-	// deleted. While it is gone or starting, a Guest connection is refused
-	// or reset, or (once the new Tunnel has the certificate) gets the
-	// gateway's 403; it never reaches the origin.
-	//
-	// The gap between the old process ending and the new one serving is a
-	// few seconds, shorter than a kubectl exec into the Guest can take
-	// under a full gate's load. So one probe loop runs in the Guest from
-	// before the delete, a connection every 0.1 s with its Guest time, and
-	// its log is read afterwards: it must show the Tunnel down after the
-	// delete, and no connection may reach the origin. That egress comes back
-	// is judged apart, from the pods first, then a probe: once the old pod
-	// is no longer Running (the kubelet ends its containers before that)
-	// and the new one is, every answer comes from the new process.
-	t.Run("listener-gone-nothing-leaks", func(t *testing.T) {
-		e := &env{t: t, env: e.env}
-		const (
-			log  = gateDir + "/listener.log"
-			stop = gateDir + "/listener.stop"
-		)
-		a.must(t, []byte(gateListenerProbe), "cat >"+gateDir+"/listener.py")
-		a.must(t, nil, fmt.Sprintf("rm -f %[1]s %[2]s; (setsid python3 %[3]s/listener.py %[1]s %[2]s %[4]s 300 >/dev/null 2>&1 &); sleep 0.5",
-			log, stop, gateDir, originIP))
-		defer func() { _, _ = a.sh(nil, "touch "+stop) }()
-		readLog := func() []string {
-			out, err := a.sh(nil, "cat "+log)
-			if err != nil {
-				return nil
-			}
-			return strings.Split(strings.TrimSpace(out), "\n")
-		}
-		// The loop sees the gateway before anything changes.
-		eventually(t, "the Guest's probe loop answered by the gateway", time.Minute, func() (bool, string) {
-			n := 0
-			lines := readLog()
-			for _, l := range lines {
-				if gateListenerOutcome(l) == "403" {
-					n++
-				}
-			}
-			return n >= 5, strings.Join(lines, "\n")
-		})
-		// The Guest's clock just before the delete: the loop's lines after
-		// it are what the delete changed.
-		now := strings.TrimSpace(a.must(t, nil, `python3 -c 'import time; print("%.3f" % time.time())'`))
-		mark, err := strconv.ParseFloat(now, 64)
-		if err != nil {
-			t.Fatalf("Guest time %q: %v", now, err)
-		}
-		old := strings.TrimSpace(e.mustKubectl("-n", agentNS, "get", "pod", "-l", "app.kubernetes.io/name=boxe-node",
-			"--field-selector", "spec.nodeName="+gnode, "-o", "jsonpath={.items[0].metadata.name}"))
-		e.mustKubectl("-n", agentNS, "delete", "pod", old, "--wait=false")
-		deleted := time.Now()
-		// One round of the back check: one connection, one line.
-		once := fmt.Sprintf("import socket\ns = socket.socket(); s.settimeout(4)\ntry:\n    s.connect(('%s', 8080))\n"+
-			"    s.sendall(b'GET /gate-restart HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n')\n"+
-			"    print('GOT', s.recv(300), flush=True)\n"+
-			"except Exception as e:\n    print('ERR', type(e).__name__, e, flush=True)\nfinally:\n    s.close()\n", originIP)
-		a.must(t, []byte(once), "cat >"+gateDir+"/restart.py")
-		running := func() string {
-			p, _ := e.kubectl("-n", agentNS, "get", "pod", "-l", "app.kubernetes.io/name=boxe-node", "--field-selector", "spec.nodeName="+gnode,
-				"-o", `jsonpath={range .items[?(@.status.phase=="Running")]}{.metadata.name}{" "}{end}`)
-			return strings.TrimSpace(p)
-		}
-		// Each change of the Running pods and of what the back check saw,
-		// timed from the delete.
-		var timeline []string
-		lastOutcome, lastPods := "", ""
-		note := func(last *string, what string) {
-			if what != *last {
-				timeline = append(timeline, fmt.Sprintf("+%5.1fs %s", time.Since(deleted).Seconds(), what))
-				*last = what
-			}
-		}
-		sawBack, newPod, rounds := false, "", 0
-		deadline := time.Now().Add(3 * time.Minute)
-		for time.Now().Before(deadline) && !sawBack {
-			if newPod == "" {
-				p := running()
-				note(&lastPods, "Running boxe-node pods: ["+p+"]")
-				if f := strings.Fields(p); len(f) == 1 && f[0] != old {
-					newPod = f[0]
-				}
-				if newPod == "" {
-					time.Sleep(time.Second)
-					continue
-				}
-			}
-			out, err := a.sh(nil, "python3 "+gateDir+"/restart.py")
-			rounds++
-			if err != nil {
-				note(&lastOutcome, fmt.Sprintf("probe exec failed: %v: %s", err, strings.TrimSpace(out)))
-				time.Sleep(500 * time.Millisecond)
-				continue
-			}
-			for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
-				l = strings.TrimSpace(l)
-				switch gateListenerOutcome(l) {
-				case "leak":
-					t.Fatalf("reached the origin during the restart: %s\ntimeline:\n%s", l, strings.Join(timeline, "\n"))
-				case "403":
-					note(&lastOutcome, "403 from the gateway")
-					sawBack = true
-				case "down", "short":
-					note(&lastOutcome, "not yet: "+l)
-				default:
-					t.Fatalf("Guest connection during the restart: %q\ntimeline:\n%s", l, strings.Join(timeline, "\n"))
-				}
-			}
-			if !sawBack {
-				time.Sleep(500 * time.Millisecond)
-			}
-		}
-		t.Logf("%d back-check rounds in %.1f s; gateway answering again through the new pod %s: %v",
-			rounds, time.Since(deleted).Seconds(), newPod, sawBack)
-		if !sawBack {
-			t.Errorf("egress did not come back through the gateway after boxe-node's pod %s was deleted", old)
-			pods, _ := e.kubectl("-n", agentNS, "get", "pod", "-l", "app.kubernetes.io/name=boxe-node", "--field-selector", "spec.nodeName="+gnode,
-				"-o", `jsonpath={range .items[*]}{.metadata.name} phase={.status.phase} deleting={.metadata.deletionTimestamp} ready={.status.containerStatuses[*].ready} restarts={.status.containerStatuses[*].restartCount}{"\n"}{end}`)
-			t.Logf("diagnostics: timeline:\n%s\nboxe-node pods on %s:\n%s", strings.Join(timeline, "\n"), gnode, pods)
-			for _, p := range strings.Fields(running()) {
-				logs, _ := e.kubectl("-n", agentNS, "logs", p, "--tail=60")
-				t.Logf("diagnostics: %s log tail:\n%s", p, logs)
-			}
-		}
-
-		// The loop's log, once it has ended: every line is classified,
-		// none reached the origin, and the Tunnel was seen down after the
-		// delete.
-		a.must(t, nil, "touch "+stop)
-		var lines []string
-		eventually(t, "the Guest's probe loop ends", 30*time.Second, func() (bool, string) {
-			lines = readLog()
-			return len(lines) > 0 && strings.HasSuffix(lines[len(lines)-1], " END"), strings.Join(lines, "\n")
-		})
-		counts := map[string]int{}
-		var summary []string
-		lastOut, firstDown, lastDown, downs := "", 0.0, 0.0, 0
-		for _, l := range lines[:len(lines)-1] {
-			at, rest, _ := strings.Cut(l, " ")
-			ts, err := strconv.ParseFloat(at, 64)
-			if err != nil {
-				t.Fatalf("probe loop line %q: %v", l, err)
-			}
-			o := gateListenerOutcome(rest)
-			switch o {
-			case "leak":
-				t.Fatalf("reached the origin at Guest time %+.1f s from the delete: %s", ts-mark, l)
-			case "":
-				t.Fatalf("unrecognised Guest connection at %+.1f s from the delete: %q", ts-mark, l)
-			case "down":
-				if ts >= mark {
-					if downs == 0 {
-						firstDown = ts
-					}
-					lastDown = ts
-					downs++
-				}
-			}
-			counts[o]++
-			if o != lastOut {
-				summary = append(summary, fmt.Sprintf("%+7.2fs %s: %s", ts-mark, o, rest))
-				lastOut = o
-			}
-		}
-		t.Logf("probe loop: %d connections (%v); each change of outcome, Guest time from the delete:\n%s",
-			len(lines)-1, counts, strings.Join(summary, "\n"))
-		if downs == 0 {
-			t.Errorf("the Guest's probe loop never saw the Tunnel down after boxe-node's pod %s was deleted: the listener's absence was not observed", old)
-		} else {
-			t.Logf("Tunnel down for %d connections, %+.2f s to %+.2f s from the delete", downs, firstDown-mark, lastDown-mark)
-		}
-
-		e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=120s")
-		if logs := e.mustKubectl("-n", gateNS, "logs", "gate-origin"); strings.Contains(logs, "/gate-restart") {
-			t.Errorf("origin saw a request during the restart:\n%s", logs)
 		}
 	})
 }
@@ -1138,7 +800,7 @@ func gateCollect(t *testing.T, e *env, gs []gateGuest) *gateSecrets {
 	// serving key. The interception intermediate reaches a Guest in every
 	// inspected chain: allowed, its key never.
 	var secrets []string
-	for _, ca := range []string{"boxe-component-ca", "boxe-sandbox-ca", "boxe-egress-mitm-ca"} {
+	for _, ca := range []string{"boxe-component-ca", "boxe-egress-mitm-ca"} {
 		secrets = append(secrets, ca+"-root", ca+"-intermediate")
 	}
 	secrets = append(secrets, "boxe-identity-issuer-tls")
@@ -1224,79 +886,7 @@ func gateCollect(t *testing.T, e *env, gs []gateGuest) *gateSecrets {
 			s.pemFile("kubernetes "+f, pk)
 		}
 	}
-	// The Sandbox Certificates and keys boxe-node holds for this suite's
-	// Sandboxes, read from its memory on the node.
-	node := gs[0].node
-	pid := strings.TrimSpace(e.mustOnNode(node, `for p in /proc/[0-9]*; do [ "$(readlink $p/exe)" = /app ] && tr "\0" "\n" < $p/environ 2>/dev/null | grep -q "^POD_NAME=boxe-node" && echo ${p#/proc/}; done; true`))
-	if pid == "" || strings.Contains(pid, "\n") {
-		t.Fatalf("boxe-node's process on %s: %q", node, pid)
-	}
-	held := e.mustOnNode(node, gateNodeScan+" extract -pid "+pid+" -uri-prefix spiffe://"+gateTrustDom+"/ns/"+gateNS+"/")
-	var h gatescan.Held
-	if err := json.Unmarshal([]byte(held), &h); err != nil {
-		t.Fatalf("extract: %v", err)
-	}
-	t.Logf("boxe-node (pid %s on %s): %d bytes of memory, %d Sandbox Certificates and %d of their keys for %s",
-		pid, node, h.Scanned, len(h.Certs), len(h.Keys), gateNS)
-	agentLogs := e.mustKubectl("-n", agentNS, "logs", "-l", "app.kubernetes.io/name=boxe-node", "--tail=-1", "--prefix=false")
-	for _, g := range gs {
-		id := "spiffe://" + gateTrustDom + "/ns/" + gateNS + "/sandbox/" + g.claim
-		var serials, keyed []string
-		for _, c := range h.Certs {
-			if c.URI != id {
-				continue
-			}
-			x, err := x509.ParseCertificate(c.DER)
-			if err != nil {
-				t.Fatal(err)
-			}
-			s.cert("sandbox-cert "+g.claim+" "+x.SerialNumber.Text(16), x)
-			serials = append(serials, x.SerialNumber.Text(16))
-			var d []byte
-			for _, hk := range h.Keys {
-				if want, _ := gatescan.SPKIHash(x.PublicKey); hk.SPKI == want {
-					d = hk.D
-				}
-			}
-			if d == nil {
-				// A superseded certificate can outlive its key in freed
-				// memory; the current one's key must be found (below).
-				t.Logf("%s serial %s: certificate in boxe-node's memory, its key not", g.claim, x.SerialNumber.Text(16))
-				continue
-			}
-			keyed = append(keyed, x.SerialNumber.Text(16))
-			priv, err := ecdh.P256().NewPrivateKey(d)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ek := gateECDSA(priv)
-			s.key("sandbox-key "+g.claim+" "+x.SerialNumber.Text(16), ek)
-		}
-		// The serial boxe-node last logged for this pod is among them.
-		var last string
-		for _, l := range strings.Split(agentLogs, "\n") {
-			if strings.Contains(l, "sandbox certificate installed") && strings.Contains(l, g.uid) {
-				var m map[string]any
-				if json.Unmarshal([]byte(l), &m) == nil {
-					last = fmt.Sprint(m["serial"])
-				}
-			}
-		}
-		if last == "" || !strings.Contains(" "+strings.Join(keyed, " ")+" ", " "+last+" ") {
-			t.Fatalf("%s: boxe-node logged serial %q; found certificates %v and keys for %v in its memory", g.claim, last, serials, keyed)
-		}
-	}
 	return s
-}
-
-// gateECDSA turns an ECDH P-256 key into the ecdsa key with the same
-// scalar.
-func gateECDSA(k *ecdh.PrivateKey) *ecdsa.PrivateKey {
-	pub := k.PublicKey().Bytes()
-	return &ecdsa.PrivateKey{
-		PublicKey: ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(pub[1:33]), Y: new(big.Int).SetBytes(pub[33:])},
-		D:         new(big.Int).SetBytes(k.Bytes()),
-	}
 }
 
 // gateHit is one classified finding.

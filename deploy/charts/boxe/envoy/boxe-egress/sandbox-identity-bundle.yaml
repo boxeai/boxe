@@ -1,6 +1,0 @@
-resources:
-- "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret
-  name: sandbox_identity_bundle
-  validation_context:
-    trusted_ca: {filename: /var/run/boxe-id/sandbox-ca.pem}
-    watched_directory: {path: /var/run/boxe-id}

@@ -110,9 +110,9 @@ spec:
 ---
 # boxe-sandbox-owner: a pod with a controller owner reference to an
 # agent-sandbox Sandbox of its own name and UID binds as that Sandbox
-# (docs/dev/contracts/sandbox-binding.md): boxe-node would register it and
-# boxe-identity certify it under the Sandbox's identity while the Sandbox
-# has no pod of its own. agent-sandbox's controller creates every Sandbox's
+# (docs/dev/contracts/sandbox-binding.md): boxe-egress and boxe-identity would
+# authenticate it under the Sandbox's identity while the Sandbox has no pod of
+# its own. agent-sandbox's controller creates every Sandbox's
 # pod, so only it may create a pod with an owner reference into
 # agents.x-k8s.io, controller or not, or add one to a pod by update. Anyone
 # else, cluster admins included, is refused; nobody is exempt by namespace,

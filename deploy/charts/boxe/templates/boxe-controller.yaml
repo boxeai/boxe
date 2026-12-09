@@ -34,9 +34,8 @@ rules:
 # The boxe Sandbox reconciler: it reads boxe Sandboxes and
 # writes their status; creates claims (never updates one: it
 # never adopts); creates the rendered templates and empty warm pools;
-# reads SandboxClasses and writes their status; reads the certificate records
-# (Events) a Sandbox's status reports, and watches them and the claimed pods
-# to look at a Sandbox again as soon as either changes.
+# reads SandboxClasses and writes their status; and watches claimed pods
+# to look at a Sandbox again as soon as one changes.
 # Setting blockOwnerDeletion on an ownerReference needs update on the
 # owner's finalizers. Creating templates lets it write any pod label in any
 # namespace; it could already write any creator, and boxe-system is
@@ -62,9 +61,6 @@ rules:
 - apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxclasses/status]
   verbs: [patch]
-- apiGroups: [""]
-  resources: [events]
-  verbs: [list, watch]
 - apiGroups: [boxe.boxeai.github.io]
   resources: [egresspolicies]
   verbs: [list, watch]
@@ -84,6 +80,24 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata: {name: boxe-controller}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-controller}
+subjects: [{kind: ServiceAccount, name: boxe-controller, namespace: boxe-system}]
+---
+# Reads Service boxe-egress's ClusterIP to pass BOXE_EGRESS_ADDR to each
+# Sandbox's boxe-forwarder sidecar (so forwarder never depends on in-Guest DNS
+# to find the gateway).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: boxe-controller, namespace: boxe-system}
+rules:
+- apiGroups: [""]
+  resources: [services]
+  resourceNames: [boxe-egress]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: boxe-controller, namespace: boxe-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-controller}
 subjects: [{kind: ServiceAccount, name: boxe-controller, namespace: boxe-system}]
 ---
 apiVersion: apps/v1
@@ -114,8 +128,10 @@ spec:
         - --health-listen=:8081
         - --metrics-listen=:9091
         # The Sandbox renderer: which RuntimeClasses a SandboxClass
-        # may name.
+        # may name, and the in-Guest forwarder sidecar image.
         - --sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
+        - --forwarder-image={{ include "boxe.image" (list . "boxe-forwarder") }}
+        - --forwarder-pull-policy={{ .Values.image.pullPolicy }}
         ports:
         - {name: health, containerPort: 8081}
         - {name: metrics, containerPort: 9091}

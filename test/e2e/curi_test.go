@@ -107,7 +107,7 @@ func cuOrigin(t *testing.T, path string) []cuSeen {
 // Disruptive, runs alone: revoking and re-granting restarts the k8s provider,
 // which TestCredentials and TestGatePhase2 use in the parallel phase.
 func TestCredentialURIs(t *testing.T) {
-	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-credprovider-k8s", "deploy/boxe-identity", "ds/boxe-node"} {
+	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-credprovider-k8s", "deploy/boxe-identity"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=120s")
 	}
 	t.Cleanup(func() {
@@ -138,7 +138,7 @@ kubectl --context %[1]s -n %[2]s create secret generic cu-shared --from-file=key
 kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file=key=%[3]s/unlabelled --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
 		dlCtx, cuSharedNS, f))
 	e2eGrant(t, cuNS, cuSharedNS)
-	dlKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/curi/manifests.yaml")...)
+	e2eApplyBackendFile(t, "test/e2e/curi/manifests.yaml")
 	if got := dlKubectl(t, "-n", cuNS, "get", "egresspolicy", "cu-main", "-o", "jsonpath={.spec.rules[4].http.effects.replaceHeaders[0].sandboxJwt.expirationSeconds}"); got != "600" {
 		t.Fatalf("effects not stored as written (%q): is the CRD current?", got)
 	}
@@ -276,7 +276,7 @@ kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file
 		guest, _ := dlTry("-n", cuNS, "exec", cuPod, "-c", "c", "--", "sh", "-c",
 			"env; for f in $(find / -xdev -type f -size -1M 2>/dev/null | grep -v -e ^/proc -e ^/sys -e ^/usr -e ^/lib); do cat \"$f\" 2>/dev/null; done")
 		corpus.WriteString(guest)
-		for _, sel := range []string{"app.kubernetes.io/name=boxe-egress", "app.kubernetes.io/name=boxe-node", "app.kubernetes.io/name=boxe-credprovider-k8s"} {
+		for _, sel := range []string{"app.kubernetes.io/name=boxe-egress", "app.kubernetes.io/name=boxe-credprovider-k8s"} {
 			for _, p := range dlPods(t, sel) {
 				out, _ := dlTry("-n", dlInstallNS, "logs", p, "--all-containers", "--since-time="+since.Add(-time.Minute).UTC().Format(time.RFC3339))
 				corpus.WriteString(out)

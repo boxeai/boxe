@@ -15,37 +15,30 @@ Lasting architectural choices that shape boxe and would look surprising without 
 - **Tradeoffs:** Plain `helm upgrade` does not upgrade `crds/` (GitOps tools do; Helm users apply `crds/` first). Fixed `boxe-system` namespace because SPIFFE IDs and admission policies reference it. Init Jobs are hash-named because Job pod templates are immutable.
 - **Rejected:** Separate CRD chart (two releases to order), CRDs in `templates/` (uninstall wipes user objects), Helm hooks for init Jobs (deadlock with `--wait`), kustomize alongside Helm (drift).
 
-## Cilium NetworkPolicy fence guarded by admission
+## Cilium NetworkPolicy fence with zero sandbox-node DaemonSets
 
-- **Decision:** `boxe-controller` maintains a `boxe-fence` NetworkPolicy in each Team namespace (`boxe.dev/team: "true"`) limiting `boxe.dev/fenced: "true"` pods to `boxe-egress:8443` and denying all ingress, guarded by four admission policies (`boxe-fence-*`). Cilium is the supported CNI (`socketLB.hostNamespaceOnly=true`, `endpointRoutes.enabled=true`).
-- **Why:** Replaces `boxe-node`'s privileged nftables/BPF machinery and per-CNI refusal list with a standard Kubernetes primitive. Stamping `boxe.dev/fenced` at pod creation and locking it immutable closes the relabelling race; matching the NetworkPolicy writer guard on `boxe.dev/fenced` stops removing the Team label from opening the fence.
-- **Tradeoffs:** Team namespaces must be labelled `boxe.dev/team: "true"` before Sandbox pods are admitted. Until the Guest forwarder lands (see [roadmap](roadmap.md)), `boxe-node` continues running beside the fence.
-- **Rejected:** Reusing `boxe.dev/sandbox` (reserved for policy selection), fencing every non-system namespace on a shared cluster, kindnet (fails open when down).
+- **Decision:** `boxe-controller` maintains a `boxe-fence` NetworkPolicy in each Team namespace (`boxe.dev/team: "true"`) limiting `boxe.dev/fenced: "true"` pods to TCP `:8443` to `boxe-egress` and denying all ingress (conntrack permits replies), guarded by four admission policies (`boxe-fence-*`). Inside each VM, an unprivileged (`NET_ADMIN` only) native sidecar `boxe-forwarder` transparently redirects Guest TCP and DNS to `boxe-egress:8443`. Sandbox nodes run zero boxe DaemonSets; Kata's `privileged_without_host_devices = true` is a node-configuration prerequisite.
+- **Why:** Eliminates privileged host-node nftables/BPF DaemonSets, kernel-version coupling, and per-CNI refusal lists in favour of standard Kubernetes primitives. Stamping `boxe.dev/fenced` at pod creation and locking it immutable closes the relabelling race; matching the NetworkPolicy writer guard on `boxe.dev/fenced` stops removing the Team label from opening the fence.
+- **Tradeoffs:** Team namespaces must be labelled `boxe.dev/team: "true"` before Sandbox pods are admitted; Cilium requires `socketLB.hostNamespaceOnly=true`; `privileged_without_host_devices = true` is enforced as a cluster-setup prerequisite rather than probed via CRI at runtime.
+- **Rejected:** Privileged per-node DaemonSet with host-veth nftables/TCX, reusing `boxe.dev/sandbox` (reserved for policy selection), fencing every non-system namespace on a shared cluster, kindnet (fails open when down).
 
-## Host-veth confinement in `boxe-node` (being replaced by the Cilium fence)
+## Egress Gateway is `boxe-extproc` `:8443` front-end + stock loopback Envoy
 
-- **Decision:** `boxe-node` confines Kata pods in the node's root network namespace via an owned nftables table (`inet boxe`, `owner`+`persist` on kernels 6.9+), TCX head/egress BPF programs (6.6+, checking `skb->priority` `0x0b0e0001`), exact table checks, and veth quarantine on bypass hooks — leaving Kata unmodified.
-- **Why:** Kata mirrors pod `eth0` ↔ VM TAP via `tc`, bypassing pod-namespace netfilter, and runs all containers inside the VM. The host end of the veth is the only point the Guest cannot reach. TCX head programs keep AWS VPC CNI's per-veth `tc` programs from triggering quarantine; the egress priority stamp catches cross-device BPF/tc redirects into a Guest.
-- **Tradeoffs:** High kernel/CNI coupling (incompatible with bridge CNIs, XDP, or `bpf_redirect_peer` without the Cilium fence); kubelet cannot probe Sandboxes over TCP (exec probes only); skips CNI `NetworkPolicy` on Sandbox pods.
-- **Rejected:** Kata `l3forwarding` (experimental, IPv4-only, Rust-only), custom VM launcher, allowlisting third-party BPF programs by name.
+- **Decision:** `boxe-extproc` listens directly on `:8443` (TLS 1.3 + HTTP/2), authenticates Sandboxes via `TokenReview` + live pod source IP/UID/RuntimeClass/binding checks, serves `POST /dns-query` in-process, tracks active `CONNECT` streams per `podUID`, and proxies verified `CONNECT` streams over loopback mTLS (`127.0.0.1:8444`) to stock Envoy (`mitm_internal` + `ext_proc` + `boxe-certminter` SDS + matcher-only LDS).
+- **Why:** HTTP parsing discrepancies are the highest-risk bug class in an intercepting proxy; Envoy's codec is battle-tested while Go handles `TokenReview`, source-IP/UID checks, DNS relay, immediate narrowing cancellation, and SigV4 cleanly. Matcher-only LDS updates preserve open streams.
+- **Tradeoffs:** Adds one local loopback hop between `boxe-extproc` and Envoy and requires strict Envoy invariants (fixed filter chains, filter-state values in the connection-pool key, `max_session_keys: 0` on upstream clusters, buffered bodies for unsigned SigV4).
+- **Rejected:** Pure-Go MITM proxy (HTTP parser risk), separate DNS gateway service/port, Substrate's Rust dynamic module, full xDS bootstrap (loses fail-closed listeners when sidecars are down).
 
-## Egress Gateway is stock Envoy with Go `ext_proc` sidecars
+## SPIFFE-shaped identity without SPIRE or a Sandbox CA
 
-- **Decision:** `boxe-egress` pairs stock Envoy with Go sidecars: `ext_proc` for policy/credential decisions, an SDS cert minter, and an LDS server pushing only the egress SNI matcher table.
-- **Why:** HTTP parsing discrepancies are the highest-risk bug class in an intercepting proxy; Envoy's codec is battle-tested while Go handles policy, identity, and SigV4 cleanly. Matcher-only LDS updates preserve open tunnels.
-- **Tradeoffs:** Requires careful Envoy invariants (fixed filter chains, filter-state values in the connection-pool key, `max_session_keys: 0` on upstream clusters, buffered bodies for unsigned SigV4).
-- **Rejected:** Pure-Go proxy (parser risk), Substrate's Rust dynamic module (nested `filter_chain_matcher` suffices on stock Envoy), full xDS bootstrap (loses fail-closed listeners when sidecars are down).
-
-## SPIFFE-shaped identity without SPIRE
-
-- **Decision:** Component certs come from Kubernetes `PodCertificateRequest` via `boxe-podcert`; `boxe-identity` mints Sandbox Certificates and RS256 Sandbox Tokens. Sandbox SPIFFE IDs follow the Sandbox name; certificate extensions carry Sandbox, claim, and pod UIDs, checked live by `boxe-egress` on every connection.
-- **Why:** Avoids operating SPIRE while keeping issuance checks in boxe. Name-based SPIFFE IDs keep IAM trust policies and audit logs human-readable; live UID checks revoke stale certs immediately on pod/Sandbox replacement.
-- **Tradeoffs:** Requires Kubernetes 1.37+. No SPIFFE federation or Workload API.
-- **Rejected:** SPIRE (extra stateful system), `podCertificate` volumes in Sandboxes (exposes private keys to the Guest), UID-only identities (unreadable in IAM).
+- **Decision:** Component certs come from Kubernetes `PodCertificateRequest` via `boxe-podcert`. Sandboxes authenticate to `boxe-egress` with a projected ServiceAccount token (`audience: boxe-egress`, `expirationSeconds: 3600`, validated via `TokenReview` and bound to live `pod.Status.PodIP`, `pod.UID`, allowed `RuntimeClass`, and `Claimed` Sandbox). `boxe-identity` mints only RS256 Sandbox Tokens (`sub` = `spiffe://<trust-domain>/ns/<ns>/sandbox/<name>`) for external audiences (AWS STS, `sandboxJwt`).
+- **Why:** Avoids operating SPIRE and keeps the CA set minimal (no third per-Sandbox CA or node-side cert minting). Name-based SPIFFE IDs keep IAM trust policies and audit logs human-readable; live pod IP and UID checks prevent token replay across pods or Sandboxes.
+- **Tradeoffs:** Requires Kubernetes 1.37+. A root Guest can read its own `boxe-egress`-audience token (useless against the Kubernetes API and rejected from any other pod IP). No SPIFFE federation or Workload API.
+- **Rejected:** SPIRE (extra stateful system), per-Sandbox X.509 CA + node-held certs (required privileged node agent), `podCertificate` volumes in Sandboxes (exposes component-CA keys), UID-only identities (unreadable in IAM).
 
 ## Stable CA roots with cert-manager-renewed intermediates, joined into one Guest bundle
 
-- **Decision:** cert-manager (1.17+) manages three CAs (component, Sandbox, egress MITM; the token issuer's DNS-only TLS cert comes from the component CA). Each CA has a 10-year self-signed root (`rotationPolicy: Never`) and a 30-day intermediate renewed with a new key 10 days before expiry. Signers read only intermediate Secrets and serve leaf + intermediate; verifiers trust only the root. CronJob `boxe-ca-publish` publishes the root `ClusterTrustBundle`s and merges `boxe.dev/public-roots` + the MITM root into one `boxe.dev/guest-trust` bundle mounted directly into `main` (no init container).
+- **Decision:** cert-manager (1.17+) manages two CAs (component identity and egress MITM; the token issuer's DNS-only TLS cert comes from the component CA). Each CA has a 10-year self-signed root (`rotationPolicy: Never`) and a 30-day intermediate renewed with a new key 10 days before expiry. Signers read only intermediate Secrets and serve leaf + intermediate; verifiers trust only the root. CronJob `boxe-ca-publish` publishes the root `ClusterTrustBundle`s and merges `boxe.dev/public-roots` + the MITM root into one `boxe.dev/guest-trust` bundle mounted directly into `main` (no init container).
 - **Why:** Stable root keys mean routine intermediate renewals never change trust bundles or break long-lived Guest processes, eliminating custom pool age-in/age-out rotation. No CA signer, publisher, gateway, or controller service account can read a root Secret (`boxe-credprovider-k8s` holds cluster-wide `get` on Secrets for Team credentials and refuses `boxe-system` via its default-deny namespace policy). Joining the Guest bundle cluster-side avoids a ~2 s init-container startup penalty per cold Sandbox.
 - **Tradeoffs:** Root compromise requires an unoverlapped maintenance re-key (see [Operations](../guides/operations.md#runbook-a-compromised-ca-root)). `boxe-guest-init` still mirrors the `0600` projected files to `0644` in `/run/boxe/trust` for non-root nested containers.
 - **Rejected:** Rotating roots with a custom age-in/age-out pool job (broke long-lived Guest processes after age-in), giving signers root-Secret access, `trust-manager` (does not write `ClusterTrustBundle`s), per-pod init container or sidecar.
@@ -85,9 +78,9 @@ Lasting architectural choices that shape boxe and would look surprising without 
 - **Tradeoffs:** Misspelled policy fields are accepted by the API server and rejected as `Invalid` by controllers/gateways (`boxectl lint` catches them offline). Nothing detects a deliberate downgrade to an older, pruning CRD (see [security](../security.md#residual-risks)).
 - **Rejected:** Runtime schema sentinels and CRD revision guards (high complexity before any API version is released).
 
-## Narrowing resets tunnels; positive API freshness fails closed
+## Immediate narrowing cancellation; positive API freshness fails closed
 
-- **Decision:** On a policy narrowing, `boxe-node` resets all of that Sandbox's tunnels immediately and again after `-narrowing-window` (90 s default). `boxe-node` and `boxe-egress` track positive API freshness (active watches + 10 s heartbeat GET, stale after 30 s) and fail closed while stale.
-- **Why:** Open passthrough/WebSocket tunnels otherwise outlive policy removals, and client-go watches can die silently.
+- **Decision:** `boxe-extproc` tracks active `CONNECT` streams per `podUID` and cancels all open streams for a Sandbox immediately when its compiled policy slots narrow. `boxe-egress` tracks positive API freshness (active watches + 10 s heartbeat GET, stale after 30 s) and fails closed while stale.
+- **Why:** Open passthrough/WebSocket streams otherwise outlive policy removals, and client-go watches can die silently. Tracking streams directly in `boxe-extproc` eliminates any narrowing reset delay.
 - **Tradeoffs:** Narrowing cuts all streams of that Sandbox, not just affected hosts. API outages >30 s halt DNS and gateway decisions.
-- **Rejected:** Max connection duration, per-policy Envoy filter chains, in-memory `ext_proc` connection tracking, watch error handlers/bookmarks.
+- **Rejected:** Max connection duration, per-policy Envoy filter chains, delayed narrowing-window retries, watch error handlers/bookmarks.

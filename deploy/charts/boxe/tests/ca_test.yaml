@@ -25,15 +25,15 @@ tests:
   asserts:
   - equal: {path: kind, value: Issuer}
   - equal: {path: spec.ca.secretName, value: boxe-egress-mitm-ca-root}
-- it: has three CAs, each a root and an intermediate, and no token issuer CA
+- it: has two CAs, each a root and an intermediate, and no token issuer CA
   documentSelector: {path: kind, value: Certificate, matchMany: true}
   asserts:
-  - matchRegex: {path: metadata.name, pattern: '^boxe-(component|sandbox|egress-mitm)-ca-(root|intermediate)$'}
-- it: renders the self-signed Issuer, three CAs of three objects each, the component intermediate's Issuer and the publisher
+  - matchRegex: {path: metadata.name, pattern: '^boxe-(component|egress-mitm)-ca-(root|intermediate)$'}
+- it: renders the self-signed Issuer, two CAs of three objects each, the component intermediate's Issuer and the publisher
   asserts:
-  - hasDocuments: {count: 18}
+  - hasDocuments: {count: 15}
 - it: constrains no CA
-  documentSelector: {path: metadata.name, value: boxe-sandbox-ca-intermediate}
+  documentSelector: {path: kind, value: Certificate, matchMany: true}
   asserts:
   - notExists: {path: spec.nameConstraints}
 - it: gives the publisher each intermediate's Secret
@@ -51,10 +51,10 @@ tests:
   asserts:
   - lengthEqual: {path: rules, count: 1}
   - equal: {path: 'rules[0].verbs', value: [get]}
-  - equal: {path: 'rules[0].resourceNames', value: [boxe-component-ca-intermediate, boxe-sandbox-ca-intermediate, boxe-egress-mitm-ca-intermediate]}
-- it: lets the publisher publish the four bundles and read the public roots
+  - equal: {path: 'rules[0].resourceNames', value: [boxe-component-ca-intermediate, boxe-egress-mitm-ca-intermediate]}
+- it: lets the publisher publish the three bundles and read the public roots
   documentSelector: {path: kind, value: ClusterRole}
   asserts:
-  - equal: {path: 'rules[0].resourceNames', value: [boxe.dev/component-identity, boxe.dev/sandbox-identity, boxe.dev/egress-mitm, boxe.dev/guest-trust]}
+  - equal: {path: 'rules[0].resourceNames', value: [boxe.dev/component-identity, boxe.dev/egress-mitm, boxe.dev/guest-trust]}
   - equal: {path: 'rules[1].verbs', value: [create, list]}
   - contains: {path: 'rules[2].resourceNames', content: "boxe.dev:guest-trust:primary"}

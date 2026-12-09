@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Print what is on each sandbox node's pod veths of a kind cluster whose CNI
 # is Cilium (the e2e-cilium workflow): the TCX and tc chains in run order
-# (bpftool, from the node's cilium-agent), quarantine marks, the Sandbox
-# interfaces boxe-node registered, and the node's taints. Changes nothing.
+# (bpftool, from the node's cilium-agent) and the node's taints. Changes nothing.
 #
 # Summary lines start with a keyword, so a run's samples can be counted:
 #   == <node>
@@ -37,8 +36,4 @@ for node in $($K get nodes -l boxe.dev/sandbox-node=true -o jsonpath='{.items[*]
   for dev in $(docker exec "$node" ip -br link show type veth | awk '{ split($1, a, "@"); print a[1] }'); do
     docker exec "$node" tc qdisc show dev "$dev" | awk -v n="$node" -v d="$dev" '$2 == "clsact" || $2 == "ingress" { print "tc " n " " d " " $2 }'
   done
-  echo "-- inet boxe sets"
-  docker exec "$node" sh -c 'nft list map inet boxe sandbox_src; nft list set inet boxe node_iface; nft list set inet boxe exempt' 2>&1 | grep -E 'elements|^\s+[a-z0-9"]' | head -40
-  echo "-- inet boxe counters"
-  docker exec "$node" nft list table inet boxe 2>&1 | grep -E 'counter packets [1-9]' | head -40
 done

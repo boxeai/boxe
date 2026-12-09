@@ -290,11 +290,14 @@ func TestSandboxPodPolicy(t *testing.T) {
 		{"privileged in the VM", sandboxPod(func(p *corev1.Pod) {
 			agent(p).SecurityContext = &corev1.SecurityContext{Privileged: ptr.To(true)}
 		}), ""},
-		{"component-style volumes: ConfigMap, emptyDir, ClusterTrustBundle", sandboxPod(
+		{"component-style volumes: ConfigMap, emptyDir, ClusterTrustBundle, boxe-egress token", sandboxPod(
+			func(p *corev1.Pod) { p.Spec.ServiceAccountName = "default" },
 			volume("cm", corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: "x"}}}),
 			volume("scratch", corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}),
 			volume("bundle", projected(corev1.VolumeProjection{ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{
-				SignerName: ptr.To("boxe.dev/sandbox-identity"), LabelSelector: &metav1.LabelSelector{}, Path: "ca.pem"}})),
+				SignerName: ptr.To("boxe.dev/component-identity"), LabelSelector: &metav1.LabelSelector{}, Path: "ca.pem"}})),
+			volume("forwarder-tok", projected(corev1.VolumeProjection{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+				Audience: "boxe-egress", ExpirationSeconds: ptr.To[int64](3600), Path: "token"}})),
 		), ""},
 
 		// RuntimeClass.
@@ -310,9 +313,15 @@ func TestSandboxPodPolicy(t *testing.T) {
 			"must set automountServiceAccountToken: false"},
 		{"automountServiceAccountToken true", sandboxPod(func(p *corev1.Pod) { p.Spec.AutomountServiceAccountToken = ptr.To(true) }),
 			"must set automountServiceAccountToken: false"},
-		{"projected serviceAccountToken volume", sandboxPod(func(p *corev1.Pod) { p.Spec.ServiceAccountName = "default" }, volume("tok", projected(corev1.VolumeProjection{
+		{"projected serviceAccountToken volume with default audience", sandboxPod(func(p *corev1.Pod) { p.Spec.ServiceAccountName = "default" }, volume("tok", projected(corev1.VolumeProjection{
 			ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Path: "token", ExpirationSeconds: ptr.To[int64](3600)}}))),
-			"may not have a projected serviceAccountToken volume (no Kubernetes credentials in the Guest): tok"},
+			"may only project a serviceAccountToken volume with audience boxe-egress and expirationSeconds <= 3600 (no Kubernetes API credentials in the Guest): tok"},
+		{"projected serviceAccountToken volume with wrong audience", sandboxPod(func(p *corev1.Pod) { p.Spec.ServiceAccountName = "default" }, volume("tok", projected(corev1.VolumeProjection{
+			ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: "other", Path: "token", ExpirationSeconds: ptr.To[int64](3600)}}))),
+			"may only project a serviceAccountToken volume with audience boxe-egress and expirationSeconds <= 3600"},
+		{"projected serviceAccountToken volume with >3600s expiry", sandboxPod(func(p *corev1.Pod) { p.Spec.ServiceAccountName = "default" }, volume("tok", projected(corev1.VolumeProjection{
+			ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: "boxe-egress", Path: "token", ExpirationSeconds: ptr.To[int64](7200)}}))),
+			"may only project a serviceAccountToken volume with audience boxe-egress and expirationSeconds <= 3600"},
 		{"projected podCertificate volume", sandboxPod(volume("cert", projected(corev1.VolumeProjection{
 			PodCertificate: &corev1.PodCertificateProjection{SignerName: "boxe.dev/component-identity", KeyType: "ECDSAP256", CredentialBundlePath: "b.pem"}}))),
 			"may not have a projected podCertificate volume (no private key in the Guest): cert"},
@@ -354,9 +363,9 @@ func TestSandboxPodPolicy(t *testing.T) {
 
 		// Host namespaces and files.
 		{"hostNetwork", sandboxPod(func(p *corev1.Pod) { p.Spec.HostNetwork = true }),
-			"may not share the node's namespaces (boxe-node does not confine a host-network pod): hostNetwork"},
-		{"hostPID", sandboxPod(func(p *corev1.Pod) { p.Spec.HostPID = true }), "node's namespaces (boxe-node does not confine a host-network pod): hostPID"},
-		{"hostIPC", sandboxPod(func(p *corev1.Pod) { p.Spec.HostIPC = true }), "node's namespaces (boxe-node does not confine a host-network pod): hostIPC"},
+			"may not share the node's namespaces (a host-network pod bypasses the Sandbox fence): hostNetwork"},
+		{"hostPID", sandboxPod(func(p *corev1.Pod) { p.Spec.HostPID = true }), "node's namespaces (a host-network pod bypasses the Sandbox fence): hostPID"},
+		{"hostIPC", sandboxPod(func(p *corev1.Pod) { p.Spec.HostIPC = true }), "node's namespaces (a host-network pod bypasses the Sandbox fence): hostIPC"},
 		{"hostPath", sandboxPod(volume("node", corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/var/lib/kubelet"}})),
 			"may not mount hostPath volumes (the node's files in the Guest): node"},
 
@@ -520,7 +529,12 @@ func TestRepositoryManifestsAdmitted(t *testing.T) {
 					t.Fatalf("%s #%d: %v", f, i, err)
 				}
 				sb := &v1alpha1.Sandbox{ObjectMeta: metav1.ObjectMeta{Name: "m", Namespace: teamNS, UID: "u"}, Spec: v1alpha1.SandboxSpec{ClassName: c.Name}}
-				pt, ref := sandboxrender.Render(&c, sb, sandboxrender.Settings{RuntimeClasses: []string{"kata-qemu"}})
+				pt, ref := sandboxrender.Render(&c, sb, sandboxrender.Settings{
+					RuntimeClasses: []string{"kata-qemu"},
+					ForwarderImage: "localhost:5001/boxe/boxe-forwarder:dev",
+					EgressAddr:     "10.96.0.84:8443",
+					TrustDomain:    "boxe.local",
+				})
 				if ref != nil {
 					t.Errorf("%s: SandboxClass %s does not render: %v", f, c.Name, ref)
 					continue
@@ -550,8 +564,10 @@ func TestRepositoryManifestsAdmitted(t *testing.T) {
 			}
 			pod.Name, pod.Namespace, pod.GenerateName = "m", teamNS, ""
 			// Only the policy's verdict is wanted: other admission plugins
-			// look up the service account and the priority class.
-			pod.Spec.ServiceAccountName, pod.Spec.PriorityClassName, pod.Spec.Priority = "", "", nil
+			// look up the service account and the priority class. Use "default"
+			// (created in teamNS by startAPIServer) so projected serviceAccountToken
+			// volumes pass core Pod validation.
+			pod.Spec.ServiceAccountName, pod.Spec.PriorityClassName, pod.Spec.Priority = "default", "", nil
 			checked++
 			err := dryRun(ctx, pod)
 			switch want, ok := refused[f]; {

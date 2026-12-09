@@ -210,7 +210,7 @@ func TestEventsBudgetPerSandbox(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	e := &Events{W: out, Instance: "i", Limiter: &decisionlog.Limiter{Rate: 0, Burst: 1}, Metrics: decisionlog.NewMetrics(reg, "egress-gateway")}
 	emit := func(pod string) {
-		ev := e.newEvent(StageConnect, "deny", ReasonCertificateInvalid)
+		ev := e.newEvent(StageConnect, "deny", ReasonTokenInvalid)
 		if pod != "" {
 			ev.Sandbox = &EventSandbox{PodUID: pod}
 		}
@@ -224,10 +224,10 @@ func TestEventsBudgetPerSandbox(t *testing.T) {
 	if n := len(out.take(t)); n != 3 {
 		t.Fatalf("%d events written, want one per budget", n)
 	}
-	if got := testutil.ToFloat64(e.Metrics.Suppressed.WithLabelValues("egress-gateway", "connect", "deny", "certificate_invalid")); got != 2 {
+	if got := testutil.ToFloat64(e.Metrics.Suppressed.WithLabelValues("egress-gateway", "connect", "deny", "token_invalid")); got != 2 {
 		t.Fatalf("suppressed %v", got)
 	}
-	if got := testutil.ToFloat64(e.Metrics.Decisions.WithLabelValues("egress-gateway", "connect", "deny", "certificate_invalid", "", "Enforce")); got != 5 {
+	if got := testutil.ToFloat64(e.Metrics.Decisions.WithLabelValues("egress-gateway", "connect", "deny", "token_invalid", "", "Enforce")); got != 5 {
 		t.Fatalf("decisions %v", got)
 	}
 }

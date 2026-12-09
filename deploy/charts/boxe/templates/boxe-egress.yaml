@@ -1,27 +1,31 @@
-# boxe-egress: the Egress Gateway. Envoy v1.39.5 with three
+# boxe-egress: the Egress Gateway. Envoy v1.39.5 with two
 # sidecars in each pod (docs/dev/architecture.md section 2;
 # docs/dev/design-decisions.md, "Gateways are Envoy with a Go ext_proc"):
 #
-#   envoy        listener `egress` on :8443: mTLS HTTP/2 CONNECT from the
-#                Tunnel, client certificate verified against the Sandbox
-#                identity trust bundle only (docs/dev/contracts/tunnel-to-gateway.md).
-#                Internal listener mitm_listener: chain selection per policy,
-#                dialed port and server name; inspected TLS terminated with
-#                minted leaves; upstreams dialled by name through the dynamic
-#                forward proxy, never at the CONNECT's IP. Its bootstrap
-#                and file-watched secrets are the files under envoy/boxe-egress/
-#                in this chart, rendered into ConfigMap boxe-egress-envoy.
-#   extproc      cmd/boxe-extproc on 127.0.0.1:9001: ext_proc (CONNECT
-#                authentication and per-request decisions) and LDS for
-#                mitm_listener. It follows Envoy's connection log (emptyDir
-#                connlog) and turns Envoy's connection decisions into
-#                decision events; /metrics on :9091.
+#   extproc      cmd/boxe-extproc on :8443 (public front-end: TLS 1.3 + HTTP/2
+#                from in-Guest boxe-forwarder, authenticating per-pod audience-
+#                scoped ServiceAccount tokens via TokenReview + pod source IP
+#                binding, serving POST /dns-query in-process, tracking open
+#                CONNECT streams for immediate cancellation on policy narrowing,
+#                and forwarding authorized CONNECT tunnels over loopback mTLS to
+#                Envoy 127.0.0.1:8444), plus 127.0.0.1:9001 (ext_proc per-request
+#                decisions and LDS for mitm_listener), Envoy connection log tailing,
+#                and /metrics on :9091.
+#   envoy        listener `egress` on 127.0.0.1:8444: loopback mTLS HTTP/2
+#                CONNECT from extproc only. Internal listener mitm_listener:
+#                chain selection per policy, dialed port and server name;
+#                inspected TLS terminated with minted leaves; upstreams dialled
+#                by name through the dynamic forward proxy, never at the
+#                CONNECT's IP. Its bootstrap and file-watched secrets are the
+#                files under envoy/boxe-egress/ in this chart, rendered into
+#                ConfigMap boxe-egress-envoy.
 #   certminter   cmd/boxe-certminter on 127.0.0.1:9002: delta SDS, one
 #                15-minute leaf per server name from the MITM CA.
 #
-# All three gRPC links are mTLS with the pod's component certificate
-# (podCertificate, signer boxe.dev/component-identity), each side requiring
-# the other to be spiffe://boxe.local/ns/boxe-system/sa/boxe-egress.
+# All internal links (extproc <-> Envoy, certminter <-> Envoy) use mTLS with
+# the pod's component certificate (podCertificate, signer
+# boxe.dev/component-identity), each side requiring the other to be
+# spiffe://boxe.local/ns/boxe-system/sa/boxe-egress.
 #
 # Fail closed: ext_proc has failure_mode_allow false (status_on_error 503);
 # Envoy's access log emits the extproc_unavailable decision event.
@@ -41,8 +45,8 @@ apiVersion: v1
 kind: ServiceAccount
 metadata: {name: boxe-egress, namespace: boxe-system}
 ---
-# Watch caches for the CONNECT checks and policy selection: list and watch,
-# nothing else (the Pod and Sandbox watches are metadata-only).
+# Watch caches for the CONNECT/DNS checks and policy selection, plus
+# TokenReview creation to verify Sandbox forwarder Bearer tokens.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: boxe-egress}
@@ -56,6 +60,11 @@ rules:
 - apiGroups: [boxe.boxeai.github.io]
   resources: [egresspolicies]
   verbs: [list, watch]
+# TokenReview verifies projected ServiceAccount tokens presented by in-Guest
+# boxe-forwarder (audience boxe-egress).
+- apiGroups: [authentication.k8s.io]
+  resources: [tokenreviews]
+  verbs: [create]
 # The freshness heartbeat GETs the EgressPolicy CRD: that one CRD, by name.
 - apiGroups: [apiextensions.k8s.io]
   resources: [customresourcedefinitions]
@@ -121,7 +130,6 @@ spec:
         env:
         - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
         ports:
-        - {name: connect, containerPort: 8443}
         - {name: health, containerPort: 15021}
         readinessProbe:
           httpGet: {path: /ready, port: health}
@@ -141,7 +149,10 @@ spec:
         - run
         - --namespace=boxe-system
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
+        - --sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
         - --listen=127.0.0.1:9001
+        - --frontend-listen=:8443
+        - --envoy-addr=127.0.0.1:8444
         - --health-listen=:8081
         - --metrics-listen=:9091
         - --connection-log=/var/run/boxe-egress/connlog/connections.log
@@ -152,6 +163,7 @@ spec:
         env:
         {{- include "boxe.apiTimingEnv" . | nindent 8 }}
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
+        - {name: BOXE_SANDBOX_RUNTIME_CLASSES, valueFrom: {configMapKeyRef: {name: boxe-install, key: sandboxRuntimeClasses}}}
         - {name: BOXE_CREDENTIAL_PROVIDERS, valueFrom: {configMapKeyRef: {name: boxe-install, key: credentialProviders}}}
         - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
         - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
@@ -159,6 +171,7 @@ spec:
         # counters (docs/dev/contracts/decision-event.md, Metrics). Envoy's own
         # stats are on health :15021/stats/prometheus.
         ports:
+        - {name: connect, containerPort: 8443}
         - {name: extproc-health, containerPort: 8081}
         - {name: extproc-metrics, containerPort: 9091}
         readinessProbe:
@@ -199,11 +212,6 @@ spec:
               signerName: boxe.dev/component-identity
               labelSelector: {}
               path: ca.pem
-          # The egress listener's only client CA.
-          - clusterTrustBundle:
-              signerName: boxe.dev/sandbox-identity
-              labelSelector: {}
-              path: sandbox-ca.pem
       # Only the certminter container mounts it.
       - name: mitm-ca
         secret:
@@ -232,5 +240,3 @@ data:
     {{- include "boxe.envoyFile" (list . "boxe-egress/component-certificate.yaml") | nindent 4 }}
   component-bundle.yaml: |
     {{- include "boxe.envoyFile" (list . "boxe-egress/component-bundle.yaml") | nindent 4 }}
-  sandbox-identity-bundle.yaml: |
-    {{- include "boxe.envoyFile" (list . "boxe-egress/sandbox-identity-bundle.yaml") | nindent 4 }}

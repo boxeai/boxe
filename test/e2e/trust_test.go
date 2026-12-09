@@ -93,8 +93,8 @@ func TestTrustBundle(t *testing.T) {
 	}
 	td := filepath.Join(root, "test", "e2e", "trust")
 	e.mustKubectl("apply", "-f", filepath.Join(td, "policy.yaml"))
-	e.mustKubectl(append(asBoxeController, "-n", tbNS, "apply", "-f", filepath.Join(root, "test", "e2e", "testdata", "sandbox-base.yaml"))...)
-	e.mustKubectl(append(asBoxeController, "apply", "-f", filepath.Join(td, "sandbox.yaml"))...)
+	e2eApplyBackendFile(t, filepath.Join(root, "test", "e2e", "testdata", "sandbox-base.yaml"), "-n", tbNS)
+	e2eApplyBackendFile(t, filepath.Join(td, "sandbox.yaml"))
 
 	claimUID := eventually(t, "claim uid", time.Minute, func() (bool, string) {
 		uid := e.jsonpath("sandboxclaim", "trust", tbNS, "{.metadata.uid}")

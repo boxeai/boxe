@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -152,7 +151,7 @@ func TestCreateWritesOnlyTheClassSandbox(t *testing.T) {
 	if string(gotJSON) != string(wantJSON) {
 		t.Fatalf("Sandbox %s\nwant    %s", gotJSON, wantJSON)
 	}
-	for _, s := range []string{"Phase:        Ready", "spiffe://boxe.local/ns/research/sandbox/alice-coding", "issued, serial ab12", "coding"} {
+	for _, s := range []string{"Phase:      Ready", "spiffe://boxe.local/ns/research/sandbox/alice-coding", "coding"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("summary lacks %q:\n%s", s, out)
 		}
@@ -229,7 +228,7 @@ func TestBoxeSandboxReadFromStatus(t *testing.T) {
 		return true, nil, apierrors.NewForbidden(claimGVR.GroupResource(), "", errorString("no rights on claims"))
 	})
 	s := cliSummary(t, w)
-	if s.Kind != KindBoxeSandbox || s.Phase != "Ready" || !s.Bound || !s.Certificate.Issued || len(s.Warnings) != 0 ||
+	if s.Kind != KindBoxeSandbox || s.Phase != "Ready" || !s.Bound || !s.PodReady || len(s.Warnings) != 0 ||
 		s.SPIFFEID != "spiffe://boxe.local/ns/research/sandbox/alice-coding" || len(s.EgressPolicies) != 1 {
 		t.Fatalf("%+v", s)
 	}
@@ -242,21 +241,13 @@ func TestBoxeSandboxReadFromStatus(t *testing.T) {
 	}
 }
 
-// A status that has expired since it was written, is for an older
-// generation, or is missing, is not shown as wired.
+// A status that is for an older generation, or is missing, is not shown
+// as wired.
 func TestBoxeSandboxStatusOnlyTakesAway(t *testing.T) {
-	st := readyStatus(t)
-	past := metav1.NewTime(testNow.Add(-time.Minute))
-	st.Certificate.NotAfter = &past
-	w := newWorld(t, worldOpts{dyn: []runtime.Object{boxeObj(t, st)}})
-	s := cliSummary(t, w)
-	if s.Certificate.Issued || !hasWarning(s, prefixOf(warnCertExpired)) || ready(s) {
-		t.Fatalf("expired: %+v", s)
-	}
 	u := boxeObj(t, readyStatus(t))
 	u.SetGeneration(2)
-	s = cliSummary(t, newWorld(t, worldOpts{dyn: []runtime.Object{u}}))
-	if s.Certificate.Issued || !hasWarning(s, prefixOf(warnStale)) || ready(s) {
+	s := cliSummary(t, newWorld(t, worldOpts{dyn: []runtime.Object{u}}))
+	if s.PodReady || !hasWarning(s, prefixOf(warnStale)) || ready(s) {
 		t.Fatalf("stale: %+v", s)
 	}
 	s = cliSummary(t, newWorld(t, worldOpts{dyn: []runtime.Object{boxeObj(t, v1alpha1.SandboxStatus{})}}))
@@ -268,7 +259,7 @@ func TestBoxeSandboxStatusOnlyTakesAway(t *testing.T) {
 	bad := readyStatus(t)
 	bad.PodUID = "other"
 	o.dyn = append(o.dyn, boxeObj(t, bad))
-	w = newWorld(t, o)
+	w := newWorld(t, o)
 	if code, _, errOut := w.run("", "exec", testClaim, "--", "true"); code != ExitFailed || !strings.Contains(errOut, "no longer its pod") || len(w.exec.runs) != 0 {
 		t.Fatalf("exec: exit %d %s", code, errOut)
 	}
@@ -280,11 +271,11 @@ func TestSummaryOfAHealthySandbox(t *testing.T) {
 	if len(s.Warnings) != 0 {
 		t.Fatalf("warnings %v", s.Warnings)
 	}
-	if !s.Bound || s.Pod != sbxName || s.Node != testNode || s.Sandbox != sbxName || s.WarmPool != "coding" {
+	if !s.Bound || !s.PodReady || s.Pod != sbxName || s.Node != testNode || s.Sandbox != sbxName || s.WarmPool != "coding" {
 		t.Errorf("binding %+v", s)
 	}
-	if s.SPIFFEID != "spiffe://boxe.local/ns/research/sandbox/alice-coding" || !s.Certificate.Issued || s.Certificate.Serial != "ab12" {
-		t.Errorf("identity %s %+v", s.SPIFFEID, s.Certificate)
+	if s.SPIFFEID != "spiffe://boxe.local/ns/research/sandbox/alice-coding" {
+		t.Errorf("identity %s", s.SPIFFEID)
 	}
 	if len(s.Labels) != 2 || s.Labels["boxe.dev/profile"] != "coding" || s.Labels["boxe.dev/sandbox"] != testClaim {
 		t.Errorf("selection labels %v (only boxe.dev/ keys count, plus boxe.dev/sandbox from the binding)", s.Labels)
@@ -333,56 +324,19 @@ func TestWarnEgressPolicyNotAccepted(t *testing.T) {
 	}
 }
 
-// get warns when the certificate has not been issued: no record, a record
-// that expired, a record for the pod's predecessor, or one boxe-node did
-// not write.
-func TestWarnCertificateNotIssued(t *testing.T) {
-	forged := certEvent("ff", testNow.Add(time.Hour))
-	forged.ReportingController = "someone/else"
-	forged.Name = "forged"
-	oldPod := certEvent("old", testNow.Add(time.Hour))
-	oldPod.InvolvedObject.UID = "previous-pod"
-	oldPod.Name = "old"
-	otherNode := certEvent("node2", testNow.Add(time.Hour))
-	otherNode.ReportingInstance = "boxe-worker2"
-	otherNode.Name = "node2"
-	for name, events := range map[string][]runtime.Object{
-		"no record":         nil,
-		"forged record":     {forged},
-		"previous pod":      {oldPod},
-		"another node":      {otherNode},
-		"expired":           {certEvent("ab12", testNow.Add(-time.Minute))},
-		"forged and absent": {forged, oldPod, otherNode},
-	} {
-		t.Run(name, func(t *testing.T) {
-			o := standard(t)
-			o.kube = append([]runtime.Object{boundPodObj()}, events...)
-			s := getSummary(t, newWorld(t, o))
-			if s.Certificate.Issued {
-				t.Fatalf("issued: %+v", s.Certificate)
-			}
-			want := "boxe-node has not recorded a Sandbox Certificate for pod " + sbxName
-			if name == "expired" {
-				want = "the last Sandbox Certificate recorded for pod " + sbxName + " expired at"
-			}
-			if !hasWarning(s, want) {
-				t.Fatalf("warnings %v, want %q", s.Warnings, want)
-			}
-			if want := "spiffe://" + testTD + "/ns/" + testNS + "/sandbox/" + testClaim; s.SPIFFEID != want {
-				t.Errorf("SPIFFE ID %s, want the expected %s", s.SPIFFEID, want)
-			}
-		})
+// get warns when the bound pod is Running but not Ready yet.
+func TestWarnPodNotReady(t *testing.T) {
+	o := standard(t)
+	p := boundPodObj()
+	p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}}
+	o.kube = []runtime.Object{p}
+	s := getSummary(t, newWorld(t, o))
+	if !s.Bound || s.PodReady {
+		t.Fatalf("bound=%v ready=%v", s.Bound, s.PodReady)
 	}
-}
-
-func TestWarnCertificateUnreadable(t *testing.T) {
-	w := newWorld(t, standard(t))
-	w.kube.PrependReactor("list", "events", func(clienttesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "events"}, "", nil)
-	})
-	s := getSummary(t, w)
-	if s.Certificate.Known || !hasWarning(s, "cannot read the certificate record (Events in research): Forbidden") {
-		t.Fatalf("%+v %v", s.Certificate, s.Warnings)
+	want := fmt.Sprintf(warnPodNotReady, sbxName)
+	if !hasWarning(s, want) {
+		t.Fatalf("warnings %v, want %q", s.Warnings, want)
 	}
 }
 
@@ -390,7 +344,7 @@ func TestWarnNotBound(t *testing.T) {
 	o := standard(t)
 	o.kube = nil
 	s := getSummary(t, newWorld(t, o))
-	if s.Bound || !hasWarning(s, warnNotBound) || s.Certificate.Known {
+	if s.Bound || s.PodReady || !hasWarning(s, warnNotBound) {
 		t.Fatalf("%+v", s)
 	}
 	// Before binding, the template's labels say which policies will apply.
@@ -443,17 +397,17 @@ func TestCreateFailsWhenTheWaitTimesOut(t *testing.T) {
 		!strings.Contains(errOut, "boxectl sandbox delete x -n research") {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	// Bound, but no certificate recorded.
+	// Bound, but pod is not Ready yet.
 	w = newWorld(t, standard(t))
 	st := readyStatus(t)
-	st.Phase, st.Certificate = v1alpha1.SandboxPending, &v1alpha1.SandboxCertificate{Known: true}
-	st.Warnings = []string{fmt.Sprintf(warnCertNotIssued, sbxName)}
+	st.Phase = v1alpha1.SandboxPending
+	st.Warnings = []string{fmt.Sprintf(warnPodNotReady, sbxName)}
 	fakeController(w, &st, nil)
 	code, out, errOut := w.run("", "create", testClaim, "--class", "coding", "--timeout", "50ms")
-	if code != ExitFailed || !strings.Contains(errOut, "waiting for boxe-node to record the Sandbox Certificate") {
+	if code != ExitFailed || !strings.Contains(errOut, "waiting for the Sandbox pod to be Running and Ready") {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	if !strings.Contains(out, "boxe-node has not recorded a Sandbox Certificate") {
+	if !strings.Contains(out, fmt.Sprintf(warnPodNotReady, sbxName)) {
 		t.Errorf("timeout did not print the summary with its warning:\n%s", out)
 	}
 }
@@ -627,7 +581,7 @@ func TestList(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) != 3 || !strings.HasPrefix(lines[1], "alice-coding") || !strings.Contains(lines[1], "issued") ||
+	if len(lines) != 3 || !strings.HasPrefix(lines[1], "alice-coding") || !strings.Contains(lines[1], "Ready") ||
 		!strings.HasPrefix(lines[2], "pending") || !strings.Contains(lines[2], "NotReported") || strings.Contains(out, "stray") {
 		t.Fatalf("list:\n%s", out)
 	}

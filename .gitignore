@@ -12,7 +12,7 @@ __pycache__/
 /boxe-credprovider-k8s
 /boxe-extproc
 /boxe-identity
-/boxe-node
+/boxe-forwarder
 /boxe-podcert
 /boxectl
 /.gate-logs/

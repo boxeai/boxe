@@ -228,7 +228,7 @@ hack/image-push.sh boxe/e2e-token:dev`, bin))
 		stkRefused(t, egress("tok-cold", coldUID, 299), "InvalidArgument", "REQUEST_INVALID", "tok-cold")
 		stkRefused(t, egress("tok-cold", coldUID, 3601), "InvalidArgument", "REQUEST_INVALID", "tok-cold")
 	})
-	t.Run("boxe-node may not mint", func(t *testing.T) {
+	t.Run("non-minter component may not mint", func(t *testing.T) {
 		stkRefused(t, stkMint(t, stkInstallNS, stkNodeAgent, "tok-cold", coldUID, 900), "PermissionDenied", "CALLER_NOT_TOKEN_MINTER", "tok-cold")
 	})
 	t.Run("another service account may not mint", func(t *testing.T) {

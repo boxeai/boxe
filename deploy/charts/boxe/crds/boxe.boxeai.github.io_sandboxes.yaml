@@ -53,8 +53,8 @@ spec:
           segment of the SPIFFE ID), so it is a DNS label of at most 63 characters.
 
           The status reports what the claim, the agent-sandbox Sandbox, its pod,
-          the selecting policies and boxe-node's certificate record say. It never
-          decides: the gateway and boxe-node enforce from their own reads.
+          and the selecting policies say. It never decides: the gateway enforces
+          from its own reads.
 
           Kind name: shortName box, category boxe; never shortName sandbox,
           which agent-sandbox registers. Scripts and docs use the full resource
@@ -205,28 +205,6 @@ spec:
                   Binding is the pod's binding state (docs/dev/contracts/sandbox-binding.md),
                   or NotBound.
                 type: string
-              certificate:
-                description: |-
-                  SandboxCertificate is what boxe-node recorded about the Sandbox
-                  Certificate (internal/certrecord).
-                properties:
-                  issued:
-                    description: |-
-                      Issued: a record for the current pod whose certificate had not
-                      expired when the status was written.
-                    type: boolean
-                  known:
-                    description: 'Known: the record could be read.'
-                    type: boolean
-                  notAfter:
-                    format: date-time
-                    type: string
-                  recordedAt:
-                    format: date-time
-                    type: string
-                  serial:
-                    type: string
-                type: object
               claimUID:
                 description: ClaimUID is the UID of the SandboxClaim this Sandbox
                   controls.
@@ -361,9 +339,8 @@ spec:
               podUID:
                 type: string
               spiffeID:
-                description: |-
-                  SPIFFEID is the one boxe-node recorded for the pod's certificate,
-                  else the one the Sandbox will get.
+                description: SPIFFEID is the Sandbox's SPIFFE ID under the install's
+                  trust domain.
                 type: string
               warmPool:
                 description: |-

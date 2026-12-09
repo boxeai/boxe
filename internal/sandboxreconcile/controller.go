@@ -9,22 +9,20 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
 
-	"github.com/boxeai/boxe/internal/certrecord"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 	"github.com/boxeai/boxe/internal/sandboxcli"
 )
 
 // Controller runs the Reconciler for every boxe Sandbox: on each change to
-// a Sandbox, to a claim, to its agent-sandbox Sandbox, to a claimed pod or
-// to a certificate record of one (so a Sandbox turns Ready as soon as its pod and certificate are),
-// and again after the delay each reconcile asks for. The informers only say which Sandbox to look at; Reconcile reads
-// what it decides from the API server.
+// a Sandbox, to a claim, to its agent-sandbox Sandbox, or to a claimed pod
+// (so a Sandbox turns Ready as soon as its pod is Running and Ready),
+// and again after the delay each reconcile asks for. The informers only say
+// which Sandbox to look at; Reconcile reads what it decides from the API server.
 type Controller struct {
 	R       *Reconciler
 	Workers int
@@ -35,7 +33,7 @@ type Controller struct {
 // Ready reports whether the informers have synced.
 func (c *Controller) Ready() error {
 	if !c.synced.Load() {
-		return errors.New("the boxe Sandbox, SandboxClaim, SandboxClass, claimed pod and certificate record watches have not synced")
+		return errors.New("the boxe Sandbox, SandboxClaim, SandboxClass and claimed pod watches have not synced")
 	}
 	return nil
 }
@@ -88,9 +86,9 @@ func (c *Controller) Run(ctx context.Context) {
 		return nil, nil
 	}})
 
-	// A claimed pod's change (scheduled, running, Ready) and a certificate
-	// record for it are its claim's Sandbox's: the pod carries the claim's
-	// UID, and the claim the Sandbox's name.
+	// A claimed pod's change (scheduled, running, Ready) is its claim's
+	// Sandbox's: the pod carries the claim's UID, and the claim the
+	// Sandbox's name.
 	kf := informers.NewSharedInformerFactoryWithOptions(c.R.Kube, 10*time.Minute,
 		informers.WithTweakListOptions(func(o *metav1.ListOptions) { o.LabelSelector = sandboxbinding.LabelClaimUID }))
 	pods := kf.Core().V1().Pods().Informer()
@@ -119,28 +117,12 @@ func (c *Controller) Run(ctx context.Context) {
 		}
 	}
 	_, _ = agents.AddEventHandler(cache.ResourceEventHandlerFuncs{AddFunc: enqueueByClaimUID, UpdateFunc: func(_, n any) { enqueueByClaimUID(n) }})
-	ef := informers.NewSharedInformerFactoryWithOptions(c.R.Kube, 10*time.Minute,
-		informers.WithTweakListOptions(func(o *metav1.ListOptions) {
-			o.FieldSelector = fields.OneTermEqualSelector("reason", certrecord.Reason).String()
-		}))
-	records := ef.Core().V1().Events().Informer()
-	onRecord := func(o any) {
-		e, ok := o.(*corev1.Event)
-		if !ok || e.InvolvedObject.Kind != "Pod" {
-			return
-		}
-		if p, exists, _ := pods.GetStore().GetByKey(e.InvolvedObject.Namespace + "/" + e.InvolvedObject.Name); exists {
-			podOf(p, enqueueClaimOf)
-		}
-	}
-	_, _ = records.AddEventHandler(cache.ResourceEventHandlerFuncs{AddFunc: onRecord, UpdateFunc: func(_, n any) { onRecord(n) }})
 
 	f.Start(ctx.Done())
 	kf.Start(ctx.Done())
-	ef.Start(ctx.Done())
 	af.Start(ctx.Done())
 	if !cache.WaitForCacheSync(ctx.Done(), boxes.HasSynced, claims.HasSynced, classes.HasSynced,
-		pods.HasSynced, records.HasSynced, agents.HasSynced) {
+		pods.HasSynced, agents.HasSynced) {
 		return
 	}
 	c.synced.Store(true)

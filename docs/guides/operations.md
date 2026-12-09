@@ -16,7 +16,7 @@ Runbook for operating a boxe install in namespace `boxe-system`.
    boxectl events -n research --sandbox agent-1 --decision deny --since 1h
    ```
 
-   Pass `-f` to stream live events or `-o json` for raw NDJSON. Guests also see `boxe-deny-reason` in HTTP responses. DNS denials live in `boxe-node` logs (`"stage":"dns"`).
+   Pass `-f` to stream live events or `-o json` for raw NDJSON. Guests also see `boxe-deny-reason` in HTTP responses. DNS denials appear in the same `boxe-egress` `extproc` logs under `"stage":"dns"`.
 
 2. **Map the `reason`** (full table: [Decision events](../reference/decision-events.md)):
 
@@ -26,7 +26,7 @@ Runbook for operating a boxe install in namespace `boxe-system`.
    | `not_covered` / `name_not_covered` | Host/port/leg not matched (`NXDOMAIN` for DNS) | Policy `hosts`, `ports`, `http` vs `https` |
    | `route_not_matched` / `path_not_canonical` | Method/path disallowed or ambiguous (`..`, `%2F`) | Rule `routes` |
    | `policy_rejected` | Conflicting or invalid policies | `kubectl get egresspolicies` `Accepted` condition |
-   | `policy_unknown` | Stale API view or unreadable policy cache | [Gateway stale](#runbook-gateway-api-stale) or [`boxe-node` stale](#runbook-boxe-node-api-stale) |
+   | `policy_unknown` | Stale API view or unreadable policy cache | [Gateway stale](#runbook-gateway-api-stale) |
    | `credential_refused` (403) | Provider refused (missing grant, Secret/key, IAM role) | `boxe-egress` `credential not applied` logs; ConfigMap `boxe-credprovider-k8s-namespace-policy` |
    | `credential_provider_unknown` (500) | URI host not in `credentialProviders` | `boxe-install` ConfigMap |
    | `credential_unavailable` (503) | Provider down/slow or empty/control-char value | Provider pods/logs |
@@ -37,25 +37,17 @@ Runbook for operating a boxe install in namespace `boxe-system`.
 
 ## Decision events, metrics, and alerts
 
-Every enforcement point emits structured JSON `"msg":"boxe.decision"` lines (rate-limited at 100/s burst 1000 per Sandbox with 10 s `"boxe.decision.suppressed"` summaries; no secret values ever logged) and Prometheus `/metrics` (`:9091` on `boxe-extproc`, `boxe-controller`, `boxe-identity`; `:9465` on `boxe-node`; `:15021/stats/prometheus` on Envoy). Full schemas and metrics: [Decision events](../reference/decision-events.md).
+Every enforcement point emits structured JSON `"msg":"boxe.decision"` lines (rate-limited at 100/s burst 1000 per Sandbox with 10 s `"boxe.decision.suppressed"` summaries; no secret values ever logged) and Prometheus `/metrics` (`:9091` on `boxe-extproc`, `boxe-controller`, `boxe-identity`; `:15021/stats/prometheus` on Envoy). Full schemas and metrics: [Decision events](../reference/decision-events.md).
 
-Apply optional Prometheus Operator rules from [`deploy/monitoring/prometheus-rules.yaml`](../../deploy/monitoring/prometheus-rules.yaml) (also consider alerting on `extproc_unavailable` spikes, failed `boxe-ca-publish` Jobs, and sandbox nodes retaining `boxe.dev/not-enforcing`):
+Apply optional Prometheus Operator rules from [`deploy/monitoring/prometheus-rules.yaml`](../../deploy/monitoring/prometheus-rules.yaml) (also consider alerting on `extproc_unavailable` spikes and failed `boxe-ca-publish` Jobs):
 
 | Alert | Severity | Runbook |
 |---|---|---|
-| `BoxeNodeAPIStale` | critical | [boxe-node API stale](#runbook-boxe-node-api-stale) |
 | `BoxeGatewayAPIStale` | critical | [Gateway API stale](#runbook-gateway-api-stale) |
 | `BoxePoliciesRejected` | warning | [Rejected policies](#runbook-rejected-policies) |
 | `BoxeIdentityTokenNotReady` | critical | [Sandbox Tokens not ready](#runbook-sandbox-tokens-not-ready) |
 | `BoxeCredentialProviderFailing` | warning | [Credential Provider failing](#runbook-credential-provider-failing) |
 | `BoxeDecisionLogLagging`, `BoxeDecisionEventWriteErrors` | warning | [Decision log lagging](#runbook-decision-log-lagging) |
-
-### Runbook: boxe-node API stale
-
-`boxe-node` goes stale (`boxe_node_api_stale == 1`) after 30 s without established watches or a successful 10 s Node heartbeat GET. While stale, DNS returns `SERVFAIL` (existing nftables/tunnels continue).
-
-1. Check the alerting `boxe-node` pod's logs for the failing watch or `API heartbeat failed`.
-2. If all nodes are stale, fix API server reachability; if one node is stale, inspect its CNI/kube-proxy path to `kubernetes.default` and RBAC. Recovery is automatic once the API responds (no restart needed).
 
 ### Runbook: gateway API stale
 
@@ -70,7 +62,7 @@ Apply optional Prometheus Operator rules from [`deploy/monitoring/prometheus-rul
 
 ### Runbook: Sandbox Tokens not ready
 
-`boxe_identity_token_ready{component}` is `0` while token signing keys (`key_pool`) or the issuer TLS certificate (`issuer_certificate`, Secret `boxe-identity-issuer-tls`) are unusable (blocking `sandboxJwt` and AWS roles; Sandbox Certificates remain unaffected).
+`boxe_identity_token_ready{component}` is `0` while token signing keys (`key_pool`) or the issuer TLS certificate (`issuer_certificate`, Secret `boxe-identity-issuer-tls`) are unusable (blocking `sandboxJwt` and AWS roles).
 
 - `key_pool`: inspect with `go run ./cmd/boxe-identity keys list`; if the Secret is missing, delete the `boxe-identity-init` Job and run `helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values`, or activate a key ([below](#sandbox-token-signing-keys)).
 - `issuer_certificate`: check `kubectl -n boxe-system get certificate boxe-identity-issuer-tls boxe-component-ca-intermediate` and latest `CertificateRequest`s (`boxe-identity` reloads the Secret automatically within a minute).
@@ -84,38 +76,13 @@ Apply optional Prometheus Operator rules from [`deploy/monitoring/prometheus-rul
 
 Enforcement is unaffected, but decision events are delayed or failing to write. Check `extproc` CPU throttling and logs (`connection log` errors), or node container runtime stdout/log-rotation health. Restarting `extproc` resumes from its last offset; deleting the pod drops unread lines.
 
-## Node confinement operations
-
-### Node startup taint
-
-Sandbox nodes join with `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` removes it after verifying `inet boxe` and re-applies it on tamper, bypasses, or Cilium device conflicts. If a node stays tainted, inspect `kubectl -n boxe-system logs <boxe-node-pod>` (also ensure `boxe-podcert` is healthy so `boxe-node` has its component cert).
-
-### A quarantined pod interface
-
-When `boxe-node` finds a pre-netfilter bypass hook on a pod veth (XDP, ahead-of-head TCX, bridge/upper device, MPLS input, netdev chain, or failed `boxe_to_guest` attach), it sets the veth down with ifalias `boxe-quarantine …` and taints the node:
-
-```shell
-ip -o link show | grep boxe-quarantine
-tc qdisc show dev <veth>; ip -d link show <veth>; bpftool net show dev <veth>
-```
-
-Removing the offending hook lets `boxe-node` restore the link and routes automatically. After uninstalling boxe, clear any leftover quarantine manually on the node (or recreate the pod):
-
-```shell
-ip link set <veth> up && ip link set <veth> alias "" && ip route replace <pod IP> dev <veth> scope link
-```
-
-- **Table ownership:** On kernels 6.9+, `inet boxe` is owned (`boxe_node_table_owned == 1`) so external `nft` writes fail; stop `boxe-node` first to delete it manually. Set `node.tableOwner: require` to keep kernels <6.9 tainted.
-- **NetworkPolicy notices:** When `boxe-node`'s TCX head skips CNI NetworkPolicy programs on a Sandbox veth, it emits Warning Event `NotAppliedToSandboxes` on that `NetworkPolicy`. Exclude Sandbox pods (`boxe.dev/class` `DoesNotExist`) to silence it.
-
 ## Rotation
 
-cert-manager manages all three CAs: each has a 10-year self-signed root (`rotationPolicy: Never`, key stable across renewal) and a 30-day intermediate renewed with a new key 10 days before expiry. Signers read only intermediate Secrets (never roots) and serve leaf + intermediate; CronJob `boxe-ca-publish` publishes the root `ClusterTrustBundle`s and merges `boxe.dev/public-roots` + the MITM root into `boxe.dev:guest-trust:primary`. Intermediate renewals require no trust-bundle updates or restarts.
+cert-manager manages both CAs: each has a 10-year self-signed root (`rotationPolicy: Never`, key stable across renewal) and a 30-day intermediate renewed with a new key 10 days before expiry. Signers read only intermediate Secrets (never roots) and serve leaf + intermediate; CronJob `boxe-ca-publish` publishes the root `ClusterTrustBundle`s and merges `boxe.dev/public-roots` + the MITM root into `boxe.dev:guest-trust:primary`. Intermediate renewals require no trust-bundle updates or restarts.
 
 | CA / Key | Root / Intermediate Secret | Signer | Leaf TTL |
 |---|---|---|---|
 | Component CA | `boxe-component-ca-root` / `-intermediate` | `boxe-podcert` (plus cert-manager for `boxe-identity-issuer-tls`) | 24 h |
-| Sandbox CA | `boxe-sandbox-ca-root` / `-intermediate` | `boxe-identity` | 1 h |
 | Egress MITM CA | `boxe-egress-mitm-ca-root` / `-intermediate` | `boxe-egress` (`certminter`) | 15 m |
 | Sandbox Token keys | `boxe-identity-token-keys` | — | Manual CLI overlap (below) |
 
@@ -126,7 +93,7 @@ cert-manager manages all three CAs: each has a 10-year self-signed root (`rotati
 Re-keying a root has no overlap (certificates signed by the old root stop verifying once bundles reload); run in a maintenance window:
 
 ```shell
-CA=boxe-sandbox-ca   # or boxe-component-ca, boxe-egress-mitm-ca
+CA=boxe-egress-mitm-ca   # or boxe-component-ca
 kubectl -n boxe-system delete secret $CA-root
 kubectl -n boxe-system wait --for=condition=Ready certificate/$CA-root --timeout=2m
 kubectl -n boxe-system delete secret $CA-intermediate
@@ -135,7 +102,7 @@ kubectl -n boxe-system create job --from=cronjob/boxe-ca-publish ca-publish-now
 kubectl -n boxe-system wait --for=condition=Complete job/ca-publish-now --timeout=2m
 ```
 
-After bundles reload (~1–2 min), restart affected holders: all `boxe-system` workloads for Component CA (and delete `secret/boxe-identity-issuer-tls` to renew it immediately), or `boxe-egress` for Sandbox/MITM CA (long-lived Guest processes like `dockerd` need a restart or Sandbox recreation after a MITM root re-key).
+After bundles reload (~1–2 min), restart affected holders: all `boxe-system` workloads for Component CA (and delete `secret/boxe-identity-issuer-tls` to renew it immediately), or `boxe-egress` for MITM CA (long-lived Guest processes like `dockerd` need a restart or Sandbox recreation after a MITM root re-key).
 
 ### Sandbox Token signing keys
 

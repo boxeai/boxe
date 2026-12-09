@@ -1,8 +1,7 @@
 # SandboxClass docker: Docker in the Guest. Security level Privileged:
 # privileged: true and UID 0, inside the microVM only. That is safe only
 # while the Kata runtime sets privileged_without_host_devices = true
-# (kata-deploy does); boxe-node checks it on each node and registers no
-# privileged Sandbox where it is not set.
+# (kata-deploy does; see docs/install.md).
 #
 # Docker needs the block-backed disk (boxe-guest-init loop-mounts an ext4
 # image from it at /var/lib/docker, since overlayfs cannot sit on
