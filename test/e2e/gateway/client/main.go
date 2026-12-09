@@ -45,7 +45,7 @@ const (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: client serve|probe|hold|get [flags]")
+		fmt.Fprintln(os.Stderr, "usage: client serve|probe|hold|get|token [flags]")
 		os.Exit(2)
 	}
 	var out any
@@ -62,6 +62,16 @@ func main() {
 		err = hold(os.Args[2:])
 	case "get":
 		err = get(os.Args[2:])
+	case "token":
+		path := defaultTokenFile
+		if len(os.Args) > 2 {
+			path = os.Args[2]
+		}
+		var b []byte
+		b, err = os.ReadFile(path)
+		if err == nil {
+			fmt.Println(strings.TrimSpace(string(b)))
+		}
 	default:
 		os.Exit(2)
 	}

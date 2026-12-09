@@ -444,7 +444,9 @@ func (f *Forwarder) handleTCP(parent context.Context, guest *net.TCPConn) {
 	if err != nil {
 		cancel()
 		resetTCP(guest)
-		_ = <-up
+		if uerr := <-up; uerr != nil {
+			f.cfg.Log.Debug("CONNECT guest read ended after error", "authority", authority, "err", uerr)
+		}
 		return
 	}
 	_ = guest.CloseWrite()

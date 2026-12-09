@@ -311,17 +311,162 @@ func TestFrontendConnectDNSAndImmediateNarrowing(t *testing.T) {
 	clk.Step(NarrowingDebounce + time.Millisecond)
 
 	// The open CONNECT stream must terminate immediately!
-	readDone := make(chan error, 1)
+	readDone := make(chan struct{})
 	go func() {
-		_, rerr := io.ReadAll(connResp.Body)
-		readDone <- rerr
+		defer close(readDone)
+		_, _ = io.ReadAll(connResp.Body)
 	}()
 	select {
-	case _ = <-readDone:
+	case <-readDone:
 	case <-time.After(3 * time.Second):
 		t.Fatal("open CONNECT stream was not cancelled on policy narrowing")
 	}
 	_ = pw.Close()
+}
+
+// TestFrontendConnectClosesWithoutClientHalfClose verifies that when loopback
+// Envoy writes a response (such as HTTP/1.1 403 Connection: close) or closes
+// immediately (such as boxe_blackhole) and sends END_STREAM, the frontend
+// propagates EOF to the client immediately even if the client has not
+// half-closed its request body.
+func TestFrontendConnectClosesWithoutClientHalfClose(t *testing.T) {
+	caPool, cert := makeFrontendPKI(t)
+	w := newWorld(t)
+	w.cluster.pods["research/build-7"].Status.PodIP = "127.0.0.1"
+
+	var envoyMode atomic.Value
+	envoyMode.Store("403")
+	envoyH2 := h2conn.NewServer(h2conn.ServerConfig{
+		Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			rw.WriteHeader(http.StatusOK)
+			if fl, ok := rw.(http.Flusher); ok {
+				fl.Flush()
+			}
+			if envoyMode.Load() == "403" {
+				_, _ = rw.Write([]byte("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"))
+				if fl, ok := rw.(http.Flusher); ok {
+					fl.Flush()
+				}
+			}
+			// Return immediately (sends END_STREAM without reading r.Body to EOF).
+		}),
+	})
+	t.Cleanup(envoyH2.Close)
+	envoyLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = envoyLn.Close() })
+	go func() {
+		srvTLS := &tls.Config{
+			MinVersion:   tls.VersionTLS13,
+			MaxVersion:   tls.VersionTLS13,
+			NextProtos:   []string{h2conn.ALPN},
+			Certificates: []tls.Certificate{cert},
+			ClientAuth:   tls.RequireAndVerifyClientCert,
+			ClientCAs:    caPool,
+		}
+		for {
+			c, err := envoyLn.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				tc := tls.Server(c, srvTLS)
+				if err := tc.Handshake(); err != nil {
+					_ = c.Close()
+					return
+				}
+				envoyH2.ServeConn(tc)
+			}()
+		}
+	}()
+
+	tables := &Tables{Recent: time.Minute, Retain: time.Hour}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go envoyAcker(ctx, tables)
+
+	fe, err := NewFrontend(FrontendConfig{
+		ServerTLS: &tls.Config{Certificates: []tls.Certificate{cert}},
+		EnvoyAddr: envoyLn.Addr().String(),
+		EnvoyTLS: &tls.Config{
+			Certificates:       []tls.Certificate{cert},
+			RootCAs:            caPool,
+			InsecureSkipVerify: true, //nolint:gosec // test loopback
+		},
+		Auth:   w.auth(),
+		Tables: tables,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	feLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = fe.Serve(ctx, feLn) }()
+
+	raw, err := net.Dial("tcp4", feLn.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc := tls.Client(raw, &tls.Config{
+		MinVersion:         tls.VersionTLS13,
+		MaxVersion:         tls.VersionTLS13,
+		NextProtos:         []string{h2conn.ALPN},
+		InsecureSkipVerify: true, //nolint:gosec // test loopback
+	})
+	if err := tc.Handshake(); err != nil {
+		t.Fatal(err)
+	}
+	cc, err := h2conn.NewClient(http.HTTP2Config{}).NewClientConn(tc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cc.Close() })
+
+	for _, tcCase := range []struct {
+		mode string
+		want string
+	}{
+		{"403", "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"},
+		{"blackhole", ""},
+	} {
+		t.Run(tcCase.mode, func(t *testing.T) {
+			envoyMode.Store(tcCase.mode)
+			pr, pw := io.Pipe()
+			defer func() { _ = pw.Close() }() // NOT closed before reading response!
+			resp, err := cc.RoundTrip(&http.Request{
+				Method: http.MethodConnect,
+				URL:    &url.URL{Host: "203.0.113.10:47000"},
+				Host:   "203.0.113.10:47000",
+				Header: http.Header{"Proxy-Authorization": {"Bearer " + validToken}},
+				Body:   pr,
+			})
+			if err != nil || resp.StatusCode != http.StatusOK {
+				t.Fatalf("CONNECT: resp=%v err=%v", resp, err)
+			}
+			type result struct {
+				body string
+				err  error
+			}
+			ch := make(chan result, 1)
+			go func() {
+				b, rerr := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				ch <- result{string(b), rerr}
+			}()
+			select {
+			case got := <-ch:
+				if got.err != nil || got.body != tcCase.want {
+					t.Fatalf("got body=%q err=%v, want %q", got.body, got.err, tcCase.want)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("CONNECT response deadlocked waiting for client half-close")
+			}
+		})
+	}
 }
 
 type lockedWriter struct {

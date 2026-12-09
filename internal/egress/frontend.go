@@ -429,9 +429,14 @@ func (f *Frontend) handleConnect(w http.ResponseWriter, r *http.Request) {
 		// Policy narrowed or stream errored: abort the HTTP/2 stream with
 		// RST_STREAM so boxe-forwarder immediately resets the Guest TCP socket.
 		_ = r.Body.Close()
+		<-upDone
 		panic(http.ErrAbortHandler)
 	}
-	<-upDone
+	// Envoy closed its downstream side cleanly (e.g. HTTP 403 Connection: close
+	// or boxe_blackhole immediate close). Close pw and return immediately so
+	// HTTP/2 sends END_STREAM without deadlocking on clients waiting for EOF
+	// before half-closing their write side.
+	_ = pw.Close()
 }
 
 func (f *Frontend) closeEnvoyConns() {

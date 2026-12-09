@@ -379,7 +379,7 @@ func TestEgressGateway(t *testing.T) {
 			t.Errorf("invalid bearer token: %+v", p)
 		}
 		// Stolen token from gw-a presented from a different pod IP is refused.
-		aTok := strings.TrimSpace(gwKubectl(t, "-n", gwNS, "exec", "gw-a", "--", "cat", "/var/run/boxe-forwarder/token"))
+		aTok := strings.TrimSpace(gwKubectl(t, "-n", gwNS, "exec", "gw-a", "--", "/app", "token"))
 		if p := gwProbePod(t, gwInstallNS, gwClient, gw, "--token=raw:"+aTok); p.ConnectStatus != 403 || p.ConnectReason != "source_ip_mismatch" {
 			t.Errorf("stolen token from another IP: %+v", p)
 		}
@@ -400,7 +400,7 @@ func TestEgressGateway(t *testing.T) {
 		if p := gwProbePod(t, gwNS, "gw-recreate", gw); p.ConnectStatus != 200 {
 			t.Fatalf("before deletion: %+v", p)
 		}
-		oldTok := strings.TrimSpace(gwKubectl(t, "-n", gwNS, "exec", "gw-recreate", "--", "cat", "/var/run/boxe-forwarder/token"))
+		oldTok := strings.TrimSpace(gwKubectl(t, "-n", gwNS, "exec", "gw-recreate", "--", "/app", "token"))
 		// Deleting the claim deletes its Sandbox and the pod.
 		gwKubectl(t, "-n", gwNS, "delete", "sandboxclaims.extensions.agents.x-k8s.io", "gw-recreate", "--wait=true")
 		gwEventually(t, 2*time.Minute, "pod gw-recreate gone", func() (bool, string) {

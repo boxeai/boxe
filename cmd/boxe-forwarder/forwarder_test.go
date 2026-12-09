@@ -214,7 +214,8 @@ func TestForwarderMultiplexesTCPAndDNS(t *testing.T) {
 	dnsAddr := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(freePort())).String()
 	healthAddr := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(freePort())).String()
 
-	now := time.Now()
+	var nowUnix atomic.Int64
+	nowUnix.Store(time.Now().Unix())
 	f, err := New(Config{
 		EgressAddr:   gwAddr,
 		TrustDomain:  "boxe.local",
@@ -226,7 +227,7 @@ func TestForwarderMultiplexesTCPAndDNS(t *testing.T) {
 		HealthListen: healthAddr,
 		NoNFT:        true,
 		Mark:         0,
-		Now:          func() time.Time { return now },
+		Now:          func() time.Time { return time.Unix(nowUnix.Load(), 0) },
 		OriginalDst: func(*net.TCPConn) (netip.AddrPort, error) {
 			return netip.MustParseAddrPort("198.51.100.10:443"), nil
 		},
@@ -238,7 +239,12 @@ func TestForwarderMultiplexesTCPAndDNS(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- f.Run(ctx) }()
-	t.Cleanup(func() { cancel(); _ = <-done })
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("forwarder Run: %v", err)
+		}
+	})
 
 	// Wait for /readyz via probeReady.
 	deadline := time.Now().Add(5 * time.Second)
@@ -274,7 +280,7 @@ func TestForwarderMultiplexesTCPAndDNS(t *testing.T) {
 	if err := os.WriteFile(tokFile, []byte("tok-v2\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	now = now.Add(10 * time.Second)
+	nowUnix.Add(10)
 
 	// 3. UDP DNS query.
 	uc, err := net.Dial("udp4", dnsAddr)
