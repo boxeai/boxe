@@ -66,7 +66,7 @@ kubectl -n cert-manager rollout status deploy --timeout=180s
 kubectl get runtimeclass kata-qemu
 ```
 
-Pinned copies live under `deploy/agent-sandbox/`, `deploy/cert-manager/`, and [`deploy/kata/values.yaml`](../deploy/kata/values.yaml).
+A pinned copy of the agent-sandbox manifest lives under `deploy/agent-sandbox/`, and the Kata values in [`deploy/kata/values.yaml`](../deploy/kata/values.yaml). [`hack/cert-manager-up.sh`](../hack/cert-manager-up.sh) pins the cert-manager version and the manifest's SHA256, and checks it before applying.
 
 ## Choose the install settings
 

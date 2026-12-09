@@ -35,7 +35,7 @@ cmd/<binary>/          boxe-node, boxe-extproc, boxe-certminter,
                        boxe-credprovider-k8s, boxe-credprovider-aws, boxectl
 internal/<package>/    Core packages; pure decision logic kept free of I/O
 deploy/charts/boxe/    Helm chart (templates/, crds/, envoy/, tests/)
-deploy/                kind/, kata/, agent-sandbox/, cert-manager/, monitoring/
+deploy/                kind/, kata/, agent-sandbox/, monitoring/
 hack/                  Cluster, registry, release, fuzz, and mutation scripts
 test/e2e/              End-to-end suites in Kata pods on kind (build tag: e2e)
 images/sandbox-base/   Guest base image
