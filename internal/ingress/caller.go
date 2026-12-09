@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -111,10 +112,14 @@ func SandboxCaller(b sandboxbinding.Binding) *Caller {
 	}
 }
 
-// ParsePeerCert reads Envoy's %DOWNSTREAM_PEER_CERT% (URL-encoded PEM of the
-// leaf Envoy verified in the handshake). It returns the certificate and what
-// an event may record of it, or nil when there is none.
-func ParsePeerCert(encoded string) (*x509.Certificate, *EventPeer, error) {
+const maxPeerChainLen = 8
+
+// ParsePeerCert reads the peer chain Envoy's Lua filter copies from the TLS
+// connection (urlEncodedPemEncodedPeerCertificateChain: URL-encoded PEM of
+// the chain the Caller presented and Envoy verified in the handshake, leaf
+// first: the leaf and its intermediate). It returns the chain and what an
+// event may record of the leaf, or nil when there is none.
+func ParsePeerCert(encoded string) ([]*x509.Certificate, *EventPeer, error) {
 	if encoded == "" {
 		return nil, nil, nil
 	}
@@ -122,32 +127,48 @@ func ParsePeerCert(encoded string) (*x509.Certificate, *EventPeer, error) {
 	if err != nil {
 		return nil, nil, errors.New("peer certificate is not URL-encoded")
 	}
-	block, rest := pem.Decode([]byte(text))
-	if block == nil || block.Type != "CERTIFICATE" || len(strings.TrimSpace(string(rest))) > 0 {
-		return nil, nil, errors.New("peer certificate is not one PEM certificate")
+	var chain []*x509.Certificate
+	var peer *EventPeer
+	rest := []byte(text)
+	for len(strings.TrimSpace(string(rest))) > 0 {
+		if len(chain) >= maxPeerChainLen {
+			return nil, peer, fmt.Errorf("peer certificate chain exceeds %d certificates", maxPeerChainLen)
+		}
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil || block.Type != "CERTIFICATE" {
+			return nil, peer, errors.New("peer certificate chain is not PEM certificates")
+		}
+		if peer == nil {
+			sum := sha256.Sum256(block.Bytes)
+			peer = &EventPeer{CertSHA256: hex.EncodeToString(sum[:])}
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, peer, err
+		}
+		if len(chain) == 0 && len(cert.URIs) > 0 {
+			peer.URISAN = guestName(cert.URIs[0].String())
+		}
+		chain = append(chain, cert)
 	}
-	sum := sha256.Sum256(block.Bytes)
-	peer := &EventPeer{CertSHA256: hex.EncodeToString(sum[:])}
-	cert, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		return nil, peer, err
+	if len(chain) == 0 {
+		return nil, nil, errors.New("peer certificate chain is empty")
 	}
-	if len(cert.URIs) > 0 {
-		peer.URISAN = guestName(cert.URIs[0].String())
-	}
-	return cert, peer, nil
+	return chain, peer, nil
 }
 
-// AuthenticateService verifies a client certificate as a Service Caller:
-// it chains to the component trust bundle (never the Sandbox identity CA:
+// AuthenticateService verifies a client certificate chain (leaf first) as a
+// Service Caller: the leaf chains, through the presented intermediates, to
+// the component trust bundle (never the Sandbox identity CA:
 // a Sandbox Certificate is not a Service), is valid now for clientAuth,
 // and its single URI SAN is a component SPIFFE ID of this trust domain,
 // spiffe://<td>/ns/<namespace>/sa/<service-account>, exactly.
-func AuthenticateService(leaf *x509.Certificate, roots *x509.CertPool, trustDomain string, now time.Time) (spiffeid.ID, error) {
+func AuthenticateService(chain []*x509.Certificate, roots *x509.CertPool, trustDomain string, now time.Time) (spiffeid.ID, error) {
 	if roots == nil {
 		return spiffeid.ID{}, errors.New("component trust bundle not loaded")
 	}
-	id, err := tlsconfig.Verify([]*x509.Certificate{leaf}, roots, x509.ExtKeyUsageClientAuth, now)
+	id, err := tlsconfig.Verify(chain, roots, x509.ExtKeyUsageClientAuth, now)
 	if err != nil {
 		return spiffeid.ID{}, err
 	}

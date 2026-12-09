@@ -2,7 +2,6 @@ package main
 
 import (
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -20,11 +19,11 @@ import (
 	"github.com/boxeai/boxe/internal/localca"
 )
 
-type fixedPool struct{ p *localca.Pool }
+type fixedCA struct{ p *localca.CA }
 
-func (f fixedPool) Current() *localca.Pool { return f.p }
+func (f fixedCA) Current() *localca.CA { return f.p }
 
-func servingPool(t *testing.T, constrainTo string) *localca.Pool {
+func servingCA(t *testing.T, constrainTo string) *localca.CA {
 	t.Helper()
 	var ca *localca.CA
 	var err error
@@ -36,27 +35,27 @@ func servingPool(t *testing.T, constrainTo string) *localca.Pool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &localca.Pool{CAs: []*localca.CA{ca}, ActiveForSigning: ca.ID}
+	return ca
 }
 
 func TestServingMinterRefusesUnconstrainedCA(t *testing.T) {
-	m := newServingMinter(fixedPool{servingPool(t, "")}, ingress.DefaultDomain, defaultLimits, nil)
+	m := newServingMinter(fixedCA{servingCA(t, "")}, ingress.DefaultDomain, defaultLimits, nil)
 	if _, err := m.Mint("8080-a.research.sandboxes.internal"); !errors.Is(err, certminter.ErrCAUnconstrained) {
 		t.Fatalf("unconstrained CA: %v", err)
 	}
-	if err := checkConstrained(servingPool(t, ""), ingress.DefaultDomain); err == nil {
+	if err := checkConstrained(servingCA(t, ""), ingress.DefaultDomain); err == nil {
 		t.Fatal("readiness accepts an unconstrained CA")
 	}
-	if err := checkConstrained(servingPool(t, "other.internal"), ingress.DefaultDomain); err == nil {
+	if err := checkConstrained(servingCA(t, "other.internal"), ingress.DefaultDomain); err == nil {
 		t.Fatal("readiness accepts a CA constrained to another domain")
 	}
 	lim := defaultLimits
 	lim.AllowUnconstrainedCA = true
-	if _, err := newServingMinter(fixedPool{servingPool(t, "")}, ingress.DefaultDomain, lim, nil).Mint("8080-a.research.sandboxes.internal"); err != nil {
+	if _, err := newServingMinter(fixedCA{servingCA(t, "")}, ingress.DefaultDomain, lim, nil).Mint("8080-a.research.sandboxes.internal"); err != nil {
 		t.Fatalf("--allow-unconstrained-ca: %v", err)
 	}
 	// Names outside the scheme are refused by syntax, as before.
-	m = newServingMinter(fixedPool{servingPool(t, ingress.DefaultDomain)}, ingress.DefaultDomain, defaultLimits, nil)
+	m = newServingMinter(fixedCA{servingCA(t, ingress.DefaultDomain)}, ingress.DefaultDomain, defaultLimits, nil)
 	for _, n := range []string{"example.com", "sandboxes.internal", "8080-a.b.c.research.sandboxes.internal"} {
 		if _, err := m.Mint(n); !errors.Is(err, certminter.ErrNameRefused) {
 			t.Errorf("%s: %v", n, err)
@@ -72,11 +71,11 @@ func TestServingMinterRefusesUnconstrainedCA(t *testing.T) {
 // as soon as the flood stops.
 func TestJunkSNIFloodDoesNotStopRealHostname(t *testing.T) {
 	const real = "8080-alice-1.research.sandboxes.internal"
-	pool := servingPool(t, ingress.DefaultDomain)
+	pool := servingCA(t, ingress.DefaultDomain)
 	var offset atomic.Int64 // the minter's clock, ahead of the wall clock
 	clock := func() time.Time { return time.Now().Add(time.Duration(offset.Load())) }
 	metrics := certminter.NewMetrics(prometheus.NewRegistry(), "boxe_ingress_certs")
-	m := newServingMinter(fixedPool{pool}, ingress.DefaultDomain, defaultLimits, metrics)
+	m := newServingMinter(fixedCA{pool}, ingress.DefaultDomain, defaultLimits, metrics)
 	m.Now = clock
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -106,8 +105,7 @@ func TestJunkSNIFloodDoesNotStopRealHostname(t *testing.T) {
 			}()
 		}
 	}()
-	roots := x509.NewCertPool()
-	roots.AddCert(pool.TrustAnchors()[0])
+	roots := pool.Roots()
 	handshake := func(name string, verify bool) (time.Duration, error) {
 		start := time.Now()
 		c, err := net.DialTimeout("tcp", ln.Addr().String(), 5*time.Second)

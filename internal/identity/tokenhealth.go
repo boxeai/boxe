@@ -12,23 +12,23 @@ import (
 // Token-side components whose state TokenHealth reports, the values of the
 // component label of boxe_identity_token_ready.
 const (
-	TokenComponentKeyPool  = "key_pool"
-	TokenComponentIssuerCA = "issuer_ca"
+	TokenComponentKeyPool           = "key_pool"
+	TokenComponentIssuerCertificate = "issuer_certificate"
 )
 
 // TokenHealth makes the token side's degraded state visible without gating
 // /readyz on it (a token-side fault must not take certificate issuance
 // out of the Service). Check sets gauge boxe_identity_token_ready{component}
-// to 1 while the token key pool (component key_pool) or the issuer serving CA
-// pool (component issuer_ca) is loaded and has a usable active entry, 0
-// otherwise, and logs an error for a degraded component at most once per
+// to 1 while the token key pool (component key_pool) is loaded and has a
+// usable active key, or the issuer serving certificate (component
+// issuer_certificate) is loaded and unexpired, 0 otherwise, and logs an error for a degraded component at most once per
 // LogInterval, plus one info line when it recovers.
 type TokenHealth struct {
-	keys     TokenKeySource
-	issuerCA PoolSource
-	gauge    *prometheus.GaugeVec
-	log      *slog.Logger
-	now      func() time.Time
+	keys       TokenKeySource
+	issuerCert IssuerCertificate
+	gauge      *prometheus.GaugeVec
+	log        *slog.Logger
+	now        func() time.Time
 
 	// LogInterval is the least time between two error lines for one
 	// degraded component.
@@ -39,21 +39,27 @@ type TokenHealth struct {
 	lastLog map[string]time.Time
 }
 
-// NewTokenHealth returns a TokenHealth over keys and issuerCA, registering
+// IssuerCertificate reports why the issuer serving certificate cannot
+// serve, or "" when it can.
+type IssuerCertificate interface {
+	Problem() string
+}
+
+// NewTokenHealth returns a TokenHealth over keys and issuerCert, registering
 // its gauge with reg. Both gauges start at 0.
-func NewTokenHealth(keys TokenKeySource, issuerCA PoolSource, reg prometheus.Registerer, log *slog.Logger) (*TokenHealth, error) {
+func NewTokenHealth(keys TokenKeySource, issuerCert IssuerCertificate, reg prometheus.Registerer, log *slog.Logger) (*TokenHealth, error) {
 	g := prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "boxe_identity_token_ready",
-		Help: "1 while the token-side component (key_pool: token signing key pool; issuer_ca: issuer serving CA pool) is loaded and usable, else 0. Not part of /readyz.",
+		Help: "1 while the token-side component (key_pool: token signing key pool; issuer_certificate: issuer serving certificate) is loaded and usable, else 0. Not part of /readyz.",
 	}, []string{"component"})
 	if err := reg.Register(g); err != nil {
 		return nil, err
 	}
-	for _, c := range []string{TokenComponentKeyPool, TokenComponentIssuerCA} {
+	for _, c := range []string{TokenComponentKeyPool, TokenComponentIssuerCertificate} {
 		g.WithLabelValues(c).Set(0)
 	}
 	return &TokenHealth{
-		keys: keys, issuerCA: issuerCA, gauge: g, log: log, now: time.Now,
+		keys: keys, issuerCert: issuerCert, gauge: g, log: log, now: time.Now,
 		LogInterval: time.Minute,
 		ready:       map[string]bool{}, lastLog: map[string]time.Time{},
 	}, nil
@@ -64,7 +70,7 @@ func (h *TokenHealth) Check() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.observe(TokenComponentKeyPool, "token key pool unusable: MintSandboxToken and the issuer documents are refused (/readyz is unaffected)", h.keyPoolProblem())
-	h.observe(TokenComponentIssuerCA, "issuer serving CA unusable: the issuer fails every TLS handshake (/readyz is unaffected)", h.issuerCAProblem())
+	h.observe(TokenComponentIssuerCertificate, "issuer serving certificate unusable: the issuer fails every TLS handshake (/readyz is unaffected)", h.issuerCertProblem())
 }
 
 // Run calls Check every interval until ctx is done. The first check is one
@@ -97,18 +103,11 @@ func (h *TokenHealth) keyPoolProblem() string {
 	return ""
 }
 
-func (h *TokenHealth) issuerCAProblem() string {
-	if h.issuerCA == nil {
+func (h *TokenHealth) issuerCertProblem() string {
+	if h.issuerCert == nil {
 		return "not configured"
 	}
-	p := h.issuerCA.Current()
-	if p == nil {
-		return "not loaded"
-	}
-	if _, err := p.Active(); err != nil {
-		return err.Error()
-	}
-	return ""
+	return h.issuerCert.Problem()
 }
 
 // observe records component's state; problem is empty when it is usable.

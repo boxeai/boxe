@@ -3,15 +3,16 @@
 // docs/dev/contracts/component-certificate.md. It issues pods a certificate
 // carrying spiffe://<trust-domain>/ns/<ns>/sa/<service-account> and the
 // component pod identity extension, and refuses pods owned by a Sandbox.
-// cert-manager issues its CA root and boxe-ca rotate keeps the pool Secret
-// and the ClusterTrustBundle.
+// It signs with the component CA's intermediate, which cert-manager issues
+// from the component root and renews, and serves the chain leaf +
+// intermediate; boxe-ca publish publishes the root as the ClusterTrustBundle.
 //
 // Subcommands:
 //
-//	boxe-podcert run    run the signer. It reads the CA pool from the Secret
-//	                    through an informer, so a rotated pool is picked up
-//	                    without a restart, and signs nothing until a valid pool
-//	                    is present.
+//	boxe-podcert run    run the signer. It reads the intermediate's Secret
+//	                    through an informer, so a renewed intermediate is
+//	                    used without a restart, and signs nothing until a
+//	                    valid one is present.
 package main
 
 import (
@@ -73,8 +74,8 @@ func (c *common) register(fs *flag.FlagSet) {
 		ns = "boxe-system"
 	}
 	fs.StringVar(&c.kubeconfig, "kubeconfig", "", "kubeconfig file; empty means in-cluster")
-	fs.StringVar(&c.namespace, "namespace", ns, "namespace of the CA pool Secret")
-	fs.StringVar(&c.secret, "ca-secret", "boxe-podcert-ca", "name of the CA pool Secret")
+	fs.StringVar(&c.namespace, "namespace", ns, "namespace of the intermediate's Secret")
+	fs.StringVar(&c.secret, "ca-secret", "boxe-component-ca-intermediate", "name of the component CA intermediate's kubernetes.io/tls Secret")
 }
 
 func (c *common) client() (kubernetes.Interface, error) {
@@ -111,9 +112,9 @@ func runSigner(ctx context.Context, args []string) error {
 		return err
 	}
 	slog.Info("boxe-podcert starting", "version", version.Version, "secret", c.namespace+"/"+c.secret)
-	pools := localca.NewSecretWatcher(cs, c.namespace, c.secret)
-	go pools.Run(ctx)
-	podcert.NewController(cs, is, pools).Run(ctx, *workers)
+	cas := localca.NewSecretWatcher(cs, c.namespace, c.secret)
+	go cas.Run(ctx)
+	podcert.NewController(cs, is, cas).Run(ctx, *workers)
 	slog.Info("boxe-podcert stopping")
 	return nil
 }

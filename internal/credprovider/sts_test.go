@@ -159,7 +159,7 @@ func TestSTSClientTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	otherCA := filepath.Join(t.TempDir(), "other.pem")
-	if err := os.WriteFile(otherCA, []byte((&localca.Pool{CAs: []*localca.CA{other}}).TrustBundlePEM()), 0o600); err != nil {
+	if err := os.WriteFile(otherCA, localca.RootPEM(other.Root), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := NewSTSClient(srv.URL, otherCA, time.Hour)

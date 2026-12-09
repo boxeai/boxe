@@ -3,7 +3,6 @@ package identity
 import (
 	"context"
 	"crypto/ecdsa"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -30,9 +29,9 @@ import (
 	"github.com/boxeai/boxe/internal/tlsconfig"
 )
 
-// componentCred writes a component credential bundle (key, then leaf) signed
-// by ca for service account sa on node, as boxe-podcert would issue it, and
-// returns its path.
+// componentCred writes a component credential bundle (key, then leaf and
+// intermediate) signed by ca's intermediate for service account sa on node,
+// as boxe-podcert issues it and the kubelet writes it, and returns its path.
 func componentCred(t *testing.T, dir string, ca *localca.CA, sa, node string) string {
 	t.Helper()
 	key := p256(t)
@@ -52,18 +51,20 @@ func componentCred(t *testing.T, dir string, ca *localca.CA, sa, node string) st
 		ExtKeyUsage:     []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
 		ExtraExtensions: []pkix.Extension{ext},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.RootCertificate, &key.PublicKey, ca.SigningKey)
+	chain, err := ca.CreateCertificate(tmpl, &key.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return writeBundle(t, dir, sa, key, der)
+	return writeBundle(t, dir, sa, key, chain...)
 }
 
-func writeBundle(t *testing.T, dir, name string, key *ecdsa.PrivateKey, der []byte) string {
+func writeBundle(t *testing.T, dir, name string, key *ecdsa.PrivateKey, chain ...[]byte) string {
 	t.Helper()
 	k, _ := x509.MarshalPKCS8PrivateKey(key)
 	b := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: k})
-	b = append(b, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+	for _, der := range chain {
+		b = append(b, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+	}
 	p := filepath.Join(dir, name+".pem")
 	if err := os.WriteFile(p, b, 0o600); err != nil {
 		t.Fatal(err)
@@ -82,7 +83,7 @@ func TestOverMTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	bundle := filepath.Join(dir, "ca.pem")
-	if err := os.WriteFile(bundle, []byte((&localca.Pool{CAs: []*localca.CA{compCA}}).TrustBundlePEM()), 0o600); err != nil {
+	if err := os.WriteFile(bundle, localca.RootPEM(compCA.Root), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	serverSrc, err := tlsconfig.NewSource(componentCred(t, dir, compCA, "boxe-identity", "boxe-control-plane"), bundle)
@@ -179,7 +180,7 @@ func TestOverMTLS(t *testing.T) {
 		}
 	})
 	t.Run("certificate from another CA", func(t *testing.T) {
-		otherCA, _ := localca.GenerateCA("other", localca.KeyTypeECDSAP256, time.Hour)
+		otherCA, _ := localca.GenerateCA("other", localca.KeyTypeECDSAP256, 24*time.Hour)
 		src, err := tlsconfig.NewSource(componentCred(t, t.TempDir(), otherCA, "boxe-node", myNode), bundle)
 		if err != nil {
 			t.Fatal(err)

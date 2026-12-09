@@ -19,23 +19,42 @@ import (
 	"github.com/boxeai/boxe/internal/localca"
 )
 
-type fixedPool struct{ p *localca.Pool }
+type fixedCA struct{ p *localca.CA }
 
-func (f fixedPool) Current() *localca.Pool { return f.p }
+func (f fixedCA) Current() *localca.CA { return f.p }
 
-func newPool(t *testing.T) *localca.Pool {
+// verifyChain verifies a served chain (leaf first) against roots, with the
+// served intermediates.
+func verifyChain(chain [][]byte, roots *x509.CertPool, dns string, now time.Time) error {
+	leaf, err := x509.ParseCertificate(chain[0])
+	if err != nil {
+		return err
+	}
+	inter := x509.NewCertPool()
+	for _, d := range chain[1:] {
+		c, err := x509.ParseCertificate(d)
+		if err != nil {
+			return err
+		}
+		inter.AddCert(c)
+	}
+	_, err = leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, DNSName: dns, CurrentTime: now})
+	return err
+}
+
+func newCA(t *testing.T) *localca.CA {
 	t.Helper()
 	ca, err := localca.GenerateCA("egress-mitm-test", localca.KeyTypeECDSAP256, 24*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &localca.Pool{CAs: []*localca.CA{ca}, ActiveForSigning: ca.ID}
+	return ca
 }
 
 func TestMint(t *testing.T) {
-	pool := newPool(t)
+	pool := newCA(t)
 	now := time.Now()
-	m := &Minter{Pool: fixedPool{pool}, Now: func() time.Time { return now }}
+	m := &Minter{CA: fixedCA{pool}, Now: func() time.Time { return now }}
 	l, err := m.Mint("api.example.com")
 	if err != nil {
 		t.Fatal(err)
@@ -51,11 +70,10 @@ func TestMint(t *testing.T) {
 	if leaf.IsCA || len(leaf.DNSNames) != 1 || leaf.DNSNames[0] != "api.example.com" || len(leaf.IPAddresses) != 0 {
 		t.Fatalf("leaf %+v", leaf)
 	}
-	roots := x509.NewCertPool()
-	for _, r := range pool.TrustAnchors() {
-		roots.AddCert(r)
+	if len(pair.Certificate) != 2 {
+		t.Fatalf("served chain is %d certificates, want the leaf and the intermediate", len(pair.Certificate))
 	}
-	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: "api.example.com", CurrentTime: now}); err != nil {
+	if err := verifyChain(pair.Certificate, pool.Roots(), "api.example.com", now); err != nil {
 		t.Fatal(err)
 	}
 	// Reused while fresh, re-minted past a third of its life.
@@ -71,19 +89,19 @@ func TestMint(t *testing.T) {
 }
 
 func TestMintRefuses(t *testing.T) {
-	m := &Minter{Pool: fixedPool{newPool(t)}}
+	m := &Minter{CA: fixedCA{newCA(t)}}
 	for _, name := range []string{"", "1.2.3.4", "*.example.com", "example.com.", "a..b", "-a.com", "1.2.3", "a b.com", "::1"} {
 		if _, err := m.Mint(name); !errors.Is(err, ErrNameRefused) {
 			t.Errorf("%q: %v", name, err)
 		}
 	}
-	if _, err := (&Minter{Pool: fixedPool{nil}}).Mint("ok.example.com"); err == nil {
+	if _, err := (&Minter{CA: fixedCA{nil}}).Mint("ok.example.com"); err == nil {
 		t.Error("minted without a CA")
 	}
 }
 
 func TestMintAllow(t *testing.T) {
-	m := &Minter{Pool: fixedPool{newPool(t)}, Allow: func(n string) bool { return n == "ok.example.com" }}
+	m := &Minter{CA: fixedCA{newCA(t)}, Allow: func(n string) bool { return n == "ok.example.com" }}
 	if _, err := m.Mint("ok.example.com"); err != nil {
 		t.Fatal(err)
 	}
@@ -92,19 +110,19 @@ func TestMintAllow(t *testing.T) {
 	}
 }
 
-func newConstrainedPool(t *testing.T, domain string) *localca.Pool {
+func newConstrainedCA(t *testing.T, domain string) *localca.CA {
 	t.Helper()
 	ca, err := localca.GenerateConstrainedCA("ingress-serving-test", localca.KeyTypeECDSAP256, 24*time.Hour, domain)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &localca.Pool{CAs: []*localca.CA{ca}, ActiveForSigning: ca.ID}
+	return ca
 }
 
 func TestMintCapRefusesNewNamesNotRenewals(t *testing.T) {
 	now := time.Now()
 	reg := prometheus.NewRegistry()
-	m := &Minter{Pool: fixedPool{newPool(t)}, Now: func() time.Time { return now }, MaxLeaves: 3, Metrics: NewMetrics(reg, "t")}
+	m := &Minter{CA: fixedCA{newCA(t)}, Now: func() time.Time { return now }, MaxLeaves: 3, Metrics: NewMetrics(reg, "t")}
 	first := map[string]string{}
 	for _, n := range []string{"a.example.com", "b.example.com", "c.example.com"} {
 		l, err := m.Mint(n)
@@ -151,7 +169,7 @@ func TestMintCapRefusesNewNamesNotRenewals(t *testing.T) {
 
 func TestMintRateLimitsNewNames(t *testing.T) {
 	now := time.Now()
-	m := &Minter{Pool: fixedPool{newPool(t)}, Now: func() time.Time { return now }, NewNameRate: 2, NewNameBurst: 3,
+	m := &Minter{CA: fixedCA{newCA(t)}, Now: func() time.Time { return now }, NewNameRate: 2, NewNameBurst: 3,
 		Metrics: NewMetrics(prometheus.NewRegistry(), "t")}
 	for i := range 3 {
 		if _, err := m.Mint(fmt.Sprintf("n%d.example.com", i)); err != nil {
@@ -195,7 +213,7 @@ func TestMintsRunInParallel(t *testing.T) {
 	arrived.Add(n)
 	all := make(chan struct{})
 	go func() { arrived.Wait(); close(all) }()
-	m := &Minter{Pool: fixedPool{newPool(t)}}
+	m := &Minter{CA: fixedCA{newCA(t)}}
 	m.beforeSign = func(string) {
 		arrived.Done()
 		select {
@@ -227,7 +245,7 @@ func TestMintsRunInParallel(t *testing.T) {
 func TestSlowMintDoesNotBlockOthers(t *testing.T) {
 	release := make(chan struct{})
 	var slowSigns atomic.Int32
-	m := &Minter{Pool: fixedPool{newPool(t)}, Metrics: NewMetrics(prometheus.NewRegistry(), "t")}
+	m := &Minter{CA: fixedCA{newCA(t)}, Metrics: NewMetrics(prometheus.NewRegistry(), "t")}
 	if _, err := m.Mint("cached.example.com"); err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +290,7 @@ func TestSlowMintDoesNotBlockOthers(t *testing.T) {
 
 func TestServingKeySharedAndRotated(t *testing.T) {
 	now := time.Now()
-	m := &Minter{Pool: fixedPool{newPool(t)}, Now: func() time.Time { return now }, KeyLifetime: 30 * time.Minute}
+	m := &Minter{CA: fixedCA{newCA(t)}, Now: func() time.Time { return now }, KeyLifetime: 30 * time.Minute}
 	a, _ := m.Mint("a.example.com")
 	b, _ := m.Mint("b.example.com")
 	if string(a.KeyPEM) != string(b.KeyPEM) {
@@ -290,27 +308,25 @@ func TestServingKeySharedAndRotated(t *testing.T) {
 
 func TestRequireNameConstraint(t *testing.T) {
 	const domain = "sandboxes.internal"
-	m := &Minter{Pool: fixedPool{newPool(t)}, RequireNameConstraint: domain, Metrics: NewMetrics(prometheus.NewRegistry(), "t")}
+	m := &Minter{CA: fixedCA{newCA(t)}, RequireNameConstraint: domain, Metrics: NewMetrics(prometheus.NewRegistry(), "t")}
 	if _, err := m.Mint("8080-a.ns.sandboxes.internal"); !errors.Is(err, ErrCAUnconstrained) {
 		t.Fatalf("unconstrained CA: %v", err)
 	}
 	if got := testutil.ToFloat64(m.Metrics.Refusals.WithLabelValues(RefusedCAUnconstrained)); got != 1 {
 		t.Fatalf("refusals %v", got)
 	}
-	if _, err := (&Minter{Pool: fixedPool{newConstrainedPool(t, "other.internal")}, RequireNameConstraint: domain}).Mint("8080-a.ns.sandboxes.internal"); !errors.Is(err, ErrCAUnconstrained) {
+	if _, err := (&Minter{CA: fixedCA{newConstrainedCA(t, "other.internal")}, RequireNameConstraint: domain}).Mint("8080-a.ns.sandboxes.internal"); !errors.Is(err, ErrCAUnconstrained) {
 		t.Fatalf("CA constrained to another domain: %v", err)
 	}
-	pool := newConstrainedPool(t, domain)
-	m = &Minter{Pool: fixedPool{pool}, RequireNameConstraint: domain}
+	pool := newConstrainedCA(t, domain)
+	m = &Minter{CA: fixedCA{pool}, RequireNameConstraint: domain}
 	l, err := m.Mint("8080-a.ns.sandboxes.internal")
 	if err != nil {
 		t.Fatal(err)
 	}
-	roots := x509.NewCertPool()
-	roots.AddCert(pool.TrustAnchors()[0])
+	roots := pool.Roots()
 	pair, _ := tls.X509KeyPair(l.ChainPEM, l.KeyPEM)
-	leaf, _ := x509.ParseCertificate(pair.Certificate[0])
-	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: "8080-a.ns.sandboxes.internal"}); err != nil {
+	if err := verifyChain(pair.Certificate, roots, "8080-a.ns.sandboxes.internal", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	// The constraint itself: a leaf the CA signs outside the domain, or
@@ -328,9 +344,50 @@ func TestRequireNameConstraint(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c, _ := x509.ParseCertificate(chain[0])
-		if _, err := c.Verify(x509.VerifyOptions{Roots: roots}); err == nil {
+		if err := verifyChain(chain, roots, "", time.Now()); err == nil {
 			t.Errorf("a leaf for %v %v verified under the constrained root", tmpl.DNSNames, tmpl.IPAddresses)
 		}
+	}
+}
+
+// The ingress serving CA's constraints must be on the root and on the
+// intermediate: a constrained root above an unconstrained intermediate is
+// refused.
+func TestRequireNameConstraintOnBoth(t *testing.T) {
+	const domain = "sandboxes.internal"
+	r, err := localca.NewRoot("ingress-serving-test", localca.KeyTypeECDSAP256, 48*time.Hour, domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bare := &localca.Root{Certificate: r.Certificate, Key: r.Key}
+	ca, err := bare.NewIntermediate("ingress-serving-test", localca.KeyTypeECDSAP256, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&Minter{CA: fixedCA{ca}, RequireNameConstraint: domain}).Mint("8080-a.ns.sandboxes.internal"); !errors.Is(err, ErrCAUnconstrained) {
+		t.Fatalf("unconstrained intermediate: %v", err)
+	}
+}
+
+// A leaf never outlives the intermediate that signs it.
+func TestLeafCappedAtIntermediate(t *testing.T) {
+	r, err := localca.NewRoot("egress-mitm-test", localca.KeyTypeECDSAP256, 48*time.Hour, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := r.NewIntermediate("egress-mitm-test", localca.KeyTypeECDSAP256, 5*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := (&Minter{CA: fixedCA{ca}}).Mint("api.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !l.NotAfter.Equal(ca.Certificate.NotAfter) {
+		t.Fatalf("leaf ends %s, intermediate %s", l.NotAfter, ca.Certificate.NotAfter)
+	}
+	expired := func() time.Time { return ca.Certificate.NotAfter.Add(time.Second) }
+	if _, err := (&Minter{CA: fixedCA{ca}, Now: expired}).Mint("other.example.com"); err == nil {
+		t.Fatal("minted from an expired intermediate")
 	}
 }

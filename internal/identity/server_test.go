@@ -59,17 +59,17 @@ const (
 
 var yes = true
 
-type staticPool struct{ p *localca.Pool }
+type staticCA struct{ p *localca.CA }
 
-func (s staticPool) Current() *localca.Pool { return s.p }
+func (s staticCA) Current() *localca.CA { return s.p }
 
-func newPool(t *testing.T, kt localca.KeyType, validity time.Duration) *localca.Pool {
+func newCA(t *testing.T, kt localca.KeyType, validity time.Duration) *localca.CA {
 	t.Helper()
 	ca, err := localca.GenerateCA("sandbox-test", kt, validity)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &localca.Pool{CAs: []*localca.CA{ca}, ActiveForSigning: ca.ID}
+	return ca
 }
 
 // claimedPod is a running, claimed Sandbox pod on myNode.
@@ -134,7 +134,7 @@ type fixture struct {
 	srv  *Server
 	pods *k8sfake.Clientset
 	sbx  *metadatafake.FakeMetadataClient
-	pool *localca.Pool
+	ca   *localca.CA
 	now  time.Time
 }
 
@@ -143,10 +143,10 @@ func newFixture(t *testing.T, pods []runtime.Object, sandboxes []runtime.Object)
 	f := &fixture{
 		pods: k8sfake.NewClientset(pods...),
 		sbx:  metadatafake.NewSimpleMetadataClient(sandboxScheme()),
-		pool: newPool(t, localca.KeyTypeECDSAP256, 24*time.Hour),
+		ca:   newCA(t, localca.KeyTypeECDSAP256, 24*time.Hour),
 		now:  time.Now().UTC(),
 	}
-	srv, err := NewServer(td, installN, f.pods, f.sbx, staticPool{f.pool}, []string{"kata-qemu", "kata-clh"})
+	srv, err := NewServer(td, installN, f.pods, f.sbx, staticCA{f.ca}, []string{"kata-qemu", "kata-clh"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +328,7 @@ func TestIssueClaimed(t *testing.T) {
 // TestNewServerNeedsRuntimeClasses: with no allowed RuntimeClass the
 // server would refuse every certificate, so it does not start.
 func TestNewServerNeedsRuntimeClasses(t *testing.T) {
-	if _, err := NewServer(td, installN, k8sfake.NewClientset(), metadatafake.NewSimpleMetadataClient(sandboxScheme()), staticPool{}, nil); err == nil {
+	if _, err := NewServer(td, installN, k8sfake.NewClientset(), metadatafake.NewSimpleMetadataClient(sandboxScheme()), staticCA{}, nil); err == nil {
 		t.Fatal("NewServer accepted an empty RuntimeClass set")
 	}
 }
@@ -359,6 +359,31 @@ func TestSetLifetime(t *testing.T) {
 	now := f.now.Truncate(time.Second)
 	if !leaf.NotBefore.Equal(now.Add(-Backdate)) || !leaf.NotAfter.Equal(now.Add(3*time.Minute)) {
 		t.Errorf("validity %s..%s, want issue time %s -60s / +3m", leaf.NotBefore, leaf.NotAfter, now)
+	}
+	if want := leaf.NotBefore.Add(leaf.NotAfter.Sub(leaf.NotBefore) * 9 / 10); !resp.RefreshAfter.AsTime().Equal(want) {
+		t.Errorf("refresh_after %v, want %v", resp.RefreshAfter.AsTime(), want)
+	}
+}
+
+// TestCappedAtIntermediate: a Sandbox Certificate never outlives the
+// intermediate that signs it; within the intermediate's last hour the leaf
+// ends with it, and refresh_after stays at 90% of the shorter window.
+func TestCappedAtIntermediate(t *testing.T) {
+	f := defaultFixture(t)
+	f.ca = newCA(t, localca.KeyTypeECDSAP256, 30*time.Minute)
+	f.srv.cas = staticCA{f.ca}
+	key := p256(t)
+	req := request(t, func(r *identityv1.MintSandboxCertificateRequest) { r.CertificateSigningRequest = csrFor(t, key, nil) })
+	resp, err := f.srv.MintSandboxCertificate(nodeCtx(t), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(resp.CertificateChain[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !leaf.NotAfter.Equal(f.ca.Certificate.NotAfter) || !resp.NotAfter.AsTime().Equal(leaf.NotAfter) {
+		t.Fatalf("leaf ends %s, intermediate %s", leaf.NotAfter, f.ca.Certificate.NotAfter)
 	}
 	if want := leaf.NotBefore.Add(leaf.NotAfter.Sub(leaf.NotBefore) * 9 / 10); !resp.RefreshAfter.AsTime().Equal(want) {
 		t.Errorf("refresh_after %v, want %v", resp.RefreshAfter.AsTime(), want)
@@ -411,14 +436,14 @@ var (
 // Sandbox Certificate profile, and returns the leaf.
 func checkProfile(t *testing.T, f *fixture, resp *identityv1.MintSandboxCertificateResponse, key *ecdsa.PublicKey) *x509.Certificate {
 	t.Helper()
-	if len(resp.CertificateChain) != 1 {
-		t.Fatalf("chain has %d certificates; v1 signs leaves directly and never sends the root", len(resp.CertificateChain))
+	ca := f.ca
+	if len(resp.CertificateChain) != 2 || !bytes.Equal(resp.CertificateChain[1], ca.Certificate.Raw) {
+		t.Fatalf("chain has %d certificates; want the leaf and the intermediate, never the root", len(resp.CertificateChain))
 	}
 	leaf, err := x509.ParseCertificate(resp.CertificateChain[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	ca, _ := f.pool.Active()
 	if leaf.Version != 3 {
 		t.Errorf("version %d", leaf.Version)
 	}
@@ -428,8 +453,8 @@ func checkProfile(t *testing.T, f *fixture, resp *identityv1.MintSandboxCertific
 	if leaf.SignatureAlgorithm != x509.ECDSAWithSHA256 {
 		t.Errorf("signature algorithm %s", leaf.SignatureAlgorithm)
 	}
-	if !bytes.Equal(leaf.RawIssuer, ca.RootCertificate.RawSubject) {
-		t.Errorf("issuer %s is not the CA's subject", leaf.Issuer)
+	if !bytes.Equal(leaf.RawIssuer, ca.Certificate.RawSubject) {
+		t.Errorf("issuer %s is not the intermediate's subject", leaf.Issuer)
 	}
 	if !bytes.Equal(leaf.RawSubject, []byte{0x30, 0x00}) {
 		t.Errorf("subject %q is not empty", leaf.Subject)
@@ -453,8 +478,8 @@ func checkProfile(t *testing.T, f *fixture, resp *identityv1.MintSandboxCertific
 	if !slices.Equal(leaf.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}) || len(leaf.UnknownExtKeyUsage) != 0 {
 		t.Errorf("extended key usage %v %v", leaf.ExtKeyUsage, leaf.UnknownExtKeyUsage)
 	}
-	if len(leaf.SubjectKeyId) == 0 || !bytes.Equal(leaf.AuthorityKeyId, ca.RootCertificate.SubjectKeyId) {
-		t.Errorf("SKI %x AKI %x (CA SKI %x)", leaf.SubjectKeyId, leaf.AuthorityKeyId, ca.RootCertificate.SubjectKeyId)
+	if len(leaf.SubjectKeyId) == 0 || !bytes.Equal(leaf.AuthorityKeyId, ca.Certificate.SubjectKeyId) {
+		t.Errorf("SKI %x AKI %x (CA SKI %x)", leaf.SubjectKeyId, leaf.AuthorityKeyId, ca.Certificate.SubjectKeyId)
 	}
 	if len(leaf.Extensions) != len(profile) {
 		t.Errorf("%d extensions, want %d", len(leaf.Extensions), len(profile))
@@ -470,12 +495,18 @@ func checkProfile(t *testing.T, f *fixture, resp *identityv1.MintSandboxCertific
 	if len(leaf.CRLDistributionPoints)+len(leaf.OCSPServer)+len(leaf.IssuingCertificateURL) != 0 {
 		t.Errorf("revocation pointers present")
 	}
-	// The verifier rules accept it.
-	roots := x509.NewCertPool()
-	roots.AddCert(ca.RootCertificate)
-	v, err := sandboxcert.Verify([]*x509.Certificate{leaf}, roots, td, f.now)
+	// The verifier rules accept it with its intermediate, against the root
+	// alone, and not without the intermediate.
+	inter, err := x509.ParseCertificate(resp.CertificateChain[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := sandboxcert.Verify([]*x509.Certificate{leaf, inter}, ca.Roots(), td, f.now)
 	if err != nil {
 		t.Fatalf("issued certificate fails sandboxcert.Verify: %v", err)
+	}
+	if _, err := sandboxcert.Verify([]*x509.Certificate{leaf}, ca.Roots(), td, f.now); err == nil {
+		t.Fatal("the leaf verified without its intermediate")
 	}
 	if v.SPIFFEID.String() != resp.Identity.SpiffeId || v.Identity.PodUID != resp.Identity.PodUid ||
 		v.Identity.SandboxUID != resp.Identity.SandboxUid || v.Identity.Namespace != resp.Identity.Namespace ||
@@ -553,8 +584,8 @@ func TestChecks(t *testing.T) {
 			}
 		}
 	}
-	setPool := func(p *localca.Pool) func(t *testing.T, f *fixture) {
-		return func(t *testing.T, f *fixture) { f.srv.pools = staticPool{p} }
+	setCA := func(p *localca.CA) func(t *testing.T, f *fixture) {
+		return func(t *testing.T, f *fixture) { f.srv.cas = staticCA{p} }
 	}
 	badSig := func(t *testing.T) []byte {
 		der := csrFor(t, p256(t), nil)
@@ -720,11 +751,13 @@ func TestChecks(t *testing.T) {
 			code: codes.PermissionDenied, reason: identityv1.FailureReason_SANDBOX_IN_SYSTEM_NAMESPACE},
 
 		// 13. Signing.
-		{name: "CA not loaded", setup: setPool(nil), code: codes.Unavailable, reason: identityv1.FailureReason_DEPENDENCY_UNAVAILABLE},
-		{name: "CA pool with no active CA", setup: setPool(&localca.Pool{}), code: codes.Unavailable, reason: identityv1.FailureReason_DEPENDENCY_UNAVAILABLE},
-		{name: "CA expires before the leaf", setup: func(t *testing.T, f *fixture) { setPool(newPool(t, localca.KeyTypeECDSAP256, 30*time.Minute))(t, f) },
-			code: codes.Internal, reason: identityv1.FailureReason_SIGNING_FAILED},
-		{name: "Ed25519 CA cannot sign ecdsa-with-SHA256", setup: func(t *testing.T, f *fixture) { setPool(newPool(t, localca.KeyTypeED25519, 24*time.Hour))(t, f) },
+		{name: "CA not loaded", setup: setCA(nil), code: codes.Unavailable, reason: identityv1.FailureReason_DEPENDENCY_UNAVAILABLE},
+		{name: "CA expired", setup: func(t *testing.T, f *fixture) {
+			ca := newCA(t, localca.KeyTypeECDSAP256, 30*time.Minute)
+			f.now = ca.Certificate.NotAfter.Add(time.Second)
+			setCA(ca)(t, f)
+		}, code: codes.Internal, reason: identityv1.FailureReason_SIGNING_FAILED},
+		{name: "Ed25519 CA cannot sign ecdsa-with-SHA256", setup: func(t *testing.T, f *fixture) { setCA(newCA(t, localca.KeyTypeED25519, 24*time.Hour))(t, f) },
 			code: codes.Internal, reason: identityv1.FailureReason_SIGNING_FAILED},
 	}
 	seen := map[string]bool{}

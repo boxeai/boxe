@@ -25,7 +25,7 @@ cosign verify ghcr.io/boxeai/boxe/boxe-node:<version> \
 | Cilium 1.20+ | Enforces `boxe-fence`. Needs `socketLB.hostNamespaceOnly=true` (required for ClusterIP Services from Kata VMs) and `endpointRoutes.enabled=true` (needed while `boxe-node` runs beside the fence). |
 | Kata Containers | MicroVM `RuntimeClass` (e.g. `kata-qemu`). Set `privileged_without_host_devices = true` on the containerd handler for `Privileged` classes (set by `kata-deploy`). |
 | agent-sandbox (core + extensions) | Pod lifecycle backend. |
-| cert-manager 1.17+ (with webhook) | Issues boxe's five CA roots (1.17+ enables `nameConstraints` by default). |
+| cert-manager 1.17+ (with webhook) | Issues boxe's four CA roots and renewing intermediates (1.17+ enables `nameConstraints` by default). |
 | Separate sandbox and platform nodes | Sandbox nodes: label `boxe.dev/sandbox-node=true` and taints `boxe.dev/sandbox-node=true:NoSchedule` + `boxe.dev/not-enforcing:NoSchedule`. Gateways/controllers run on non-sandbox nodes. |
 | Node networking details | Exempt any system namespaces running on sandbox nodes via `node.exemptNamespaces` (default: `kube-system`, `local-path-storage`). Keep IPVS NodePorts outside `boxe-node`'s `-port-range` (`20000-29999`) and `net.mpls.conf.<veth>.input = 0`. |
 
@@ -84,7 +84,7 @@ See [Install settings](reference/install-settings.md) for all keys and flags. Pa
 
 ## Publish the public roots
 
-`boxe-ca-rotate` merges `boxe.dev/public-roots` bundles with boxe's MITM CA into `boxe.dev:guest-trust:primary`. Without public roots, no Guest trust bundle is created and Sandbox pods cannot start. Publish Mozilla's pinned roots before installing:
+`boxe-ca-publish` merges `boxe.dev/public-roots` bundles with boxe's MITM root into `boxe.dev:guest-trust:primary`. Without public roots, no Guest trust bundle is created and Sandbox pods cannot start. Publish Mozilla's pinned roots before installing:
 
 ```shell
 git clone --depth 1 --branch v<version> https://github.com/boxeai/boxe.git && cd boxe
@@ -117,7 +117,7 @@ helm upgrade --install boxe deploy/charts/boxe \
   --namespace boxe-system --create-namespace --server-side=true -f my-values.yaml
 ```
 
-The chart installs into `boxe-system` only and deploys CRDs (`crds/`), `boxe-install`, admission policies, cert-manager `Certificate`s + `boxe-ca-rotate`, one-time key init Jobs, and all boxe workloads.
+The chart installs into `boxe-system` only and deploys CRDs (`crds/`), `boxe-install`, admission policies, cert-manager `Certificate`s + `boxe-ca-publish`, one-time key init Jobs, and all boxe workloads.
 
 **Upgrading CRDs:** Helm does not upgrade `crds/`. For Flux, set `install.crds: CreateReplace` and `upgrade.crds: CreateReplace`; for Argo CD, enable `ServerSideApply=true`; with plain Helm, apply `crds/` before `helm upgrade` ([Upgrade](#upgrade)).
 
@@ -192,7 +192,7 @@ kubectl get clustertrustbundles
 kubectl get nodes -l boxe.dev/sandbox-node=true -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints[*].key
 ```
 
-Confirm all seven `ClusterTrustBundle`s exist (within 1–2 minutes) and every sandbox node keeps `boxe.dev/sandbox-node` without `boxe.dev/not-enforcing`.
+Confirm all six `ClusterTrustBundle`s exist (within 1–2 minutes) and every sandbox node keeps `boxe.dev/sandbox-node` without `boxe.dev/not-enforcing`.
 
 Build `boxectl` and verify end to end starting at [quickstart step 4](quickstart.md#4-create-a-sandbox):
 

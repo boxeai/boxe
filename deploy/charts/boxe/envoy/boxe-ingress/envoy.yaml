@@ -168,8 +168,22 @@ static_resources:
                   timeout: 0s
                   upgrade_configs: [{upgrade_type: websocket}]
           http_filters:
-          # The leaf Envoy verified in the handshake, for the ext_proc.
+          # The chain (leaf and intermediate) Envoy verified in the handshake,
+          # for the ext_proc. No access-log formatter gives the whole chain,
+          # so Lua reads it into dynamic metadata and set_filter_state copies
+          # it into filter state.
           # Filter state, not a header: the Caller cannot set it.
+          - name: envoy.filters.http.lua
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua
+              default_source_code:
+                inline_string: |
+                  function envoy_on_request(handle)
+                    local ssl = handle:streamInfo():downstreamSslConnection()
+                    if ssl ~= nil and ssl:peerCertificateValidated() then
+                      handle:streamInfo():dynamicMetadata():set("dev.boxe.ingress.tls", "peer_chain", ssl:urlEncodedPemEncodedPeerCertificateChain())
+                    end
+                  end
           - name: envoy.filters.http.set_filter_state
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.filters.http.set_filter_state.v3.Config
@@ -178,7 +192,7 @@ static_resources:
                 factory_key: envoy.string
                 skip_if_empty: true
                 format_string:
-                  text_format_source: {inline_string: "%DOWNSTREAM_PEER_CERT%"}
+                  text_format_source: {inline_string: "%DYNAMIC_METADATA(dev.boxe.ingress.tls:peer_chain)%"}
                   omit_empty_values: true
           - name: envoy.filters.http.ext_proc
             typed_config:

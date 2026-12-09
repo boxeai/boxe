@@ -234,9 +234,9 @@ func TestAWSProvider(t *testing.T) {
 
 	awpKubectl(t, "-n", awpInstallNS, "rollout", "status", "deploy/boxe-podcert", "--timeout=60s")
 	awpKubectl(t, "-n", awpInstallNS, "rollout", "status", "deploy/boxe-identity", "--timeout=60s")
-	awpEventually(t, time.Minute, "the issuer serving CA bundle is published", func() bool {
-		out, err := awpTry("kubectl", "--context", awpCtx, "get", "clustertrustbundle", "boxe.dev:token-issuer:primary", "-o", "jsonpath={.spec.signerName}")
-		return err == nil && out == "boxe.dev/token-issuer"
+	awpEventually(t, time.Minute, "the component bundle, which the issuer's certificate chains to, is published", func() bool {
+		out, err := awpTry("kubectl", "--context", awpCtx, "get", "clustertrustbundle", "boxe.dev:component-identity:primary", "-o", "jsonpath={.spec.signerName}")
+		return err == nil && out == "boxe.dev/component-identity"
 	})
 
 	t.Cleanup(func() {

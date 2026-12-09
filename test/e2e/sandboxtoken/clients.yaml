@@ -43,9 +43,10 @@ spec:
           signerName: boxe.dev/component-identity
           labelSelector: {}
           path: ca.pem
-      # The issuer's serving CA, as any relying party in the cluster mounts it.
+      # The issuer's serving certificate chains to the component root; a
+      # relying party in the cluster mounts the component bundle.
       - clusterTrustBundle:
-          signerName: boxe.dev/token-issuer
+          signerName: boxe.dev/component-identity
           labelSelector: {}
           path: issuer-ca.pem
 ---
@@ -78,9 +79,10 @@ spec:
           signerName: boxe.dev/component-identity
           labelSelector: {}
           path: ca.pem
-      # The issuer's serving CA, as any relying party in the cluster mounts it.
+      # The issuer's serving certificate chains to the component root; a
+      # relying party in the cluster mounts the component bundle.
       - clusterTrustBundle:
-          signerName: boxe.dev/token-issuer
+          signerName: boxe.dev/component-identity
           labelSelector: {}
           path: issuer-ca.pem
 ---
@@ -113,8 +115,9 @@ spec:
           signerName: boxe.dev/component-identity
           labelSelector: {}
           path: ca.pem
-      # The issuer's serving CA, as any relying party in the cluster mounts it.
+      # The issuer's serving certificate chains to the component root; a
+      # relying party in the cluster mounts the component bundle.
       - clusterTrustBundle:
-          signerName: boxe.dev/token-issuer
+          signerName: boxe.dev/component-identity
           labelSelector: {}
           path: issuer-ca.pem

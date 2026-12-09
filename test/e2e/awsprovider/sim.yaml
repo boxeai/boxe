@@ -2,8 +2,9 @@
 # aws Credential Provider e2e test (test/e2e/awsprovider_test.go). Pinned by
 # digest. Signature checks and IAM enforcement are on. It serves HTTPS on a
 # certificate from a CA the test generates (Secret awp-floci-tls, created by
-# the test), and trusts the boxe issuer's serving CA (the published
-# boxe.dev/token-issuer bundle) to fetch the discovery document and JWKS.
+# the test), and trusts the component root (the published
+# boxe.dev/component-identity bundle), which the boxe issuer's serving
+# certificate chains to, to fetch the discovery document and JWKS.
 # Bootstrap is through Floci's seeded deployer principal under a key ID of
 # our own; the test's setup deletes that key at once. Floci's built-in
 # test/test key is never used.
@@ -65,4 +66,4 @@ spec:
       - name: issuer
         projected:
           sources:
-          - clusterTrustBundle: {signerName: boxe.dev/token-issuer, labelSelector: {}, path: issuer-ca.pem}
+          - clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: issuer-ca.pem}

@@ -23,8 +23,9 @@ import (
 // relying party does (sandbox-token.md, Verifying): the discovery document
 // at <issuer>/.well-known/openid-configuration over HTTPS, its issuer equal
 // to the configured one, then jwks_uri, which must be under the issuer.
-// The server certificate is verified against CAFile (the issuer serving CA's
-// ClusterTrustBundle, mounted), re-read on every fetch.
+// The server certificate is verified against CAFile (the component CA's
+// ClusterTrustBundle, mounted: the component CA issues the issuer's serving
+// certificate), re-read on every fetch.
 //
 // Keys are refetched every Refresh (the issuer serves them with max-age 60)
 // and, rate-limited to once per MinRefetch, when a token names an unknown

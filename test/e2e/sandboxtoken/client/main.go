@@ -6,8 +6,9 @@
 //	client call    call MintSandboxToken once with the pod's component
 //	               certificate, then validate the token with
 //	               github.com/coreos/go-oidc given only the issuer URL (the
-//	               issuer's serving CA from the published
-//	               boxe.dev/token-issuer bundle is the only root trusted), and
+//	               component root from the published
+//	               boxe.dev/component-identity bundle is the only root
+//	               trusted: it issues the issuer's certificate), and
 //	               print one JSON line. The token itself is never printed.
 //	               With --sts-endpoint, it also
 //	               fetches the issuer's discovery document and JWKS directly
@@ -97,7 +98,7 @@ func call(args []string) (*result, error) {
 	addr := fs.String("addr", "boxe-identity.boxe-system.svc:9443", "identity service address")
 	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "component credential bundle")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component trust bundle")
-	issuerCA := fs.String("issuer-ca", "/var/run/boxe-id/issuer-ca.pem", "issuer serving CA bundle (boxe.dev/token-issuer)")
+	issuerCA := fs.String("issuer-ca", "/var/run/boxe-id/issuer-ca.pem", "the root the issuer's serving certificate chains to (the boxe.dev/component-identity bundle)")
 	issuer := fs.String("issuer", "https://boxe-identity-issuer.boxe-system.svc", "issuer URL")
 	td := fs.String("trust-domain", "boxe.local", "trust domain")
 	namespace := fs.String("namespace", "", "")

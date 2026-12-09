@@ -31,9 +31,9 @@ import (
 const (
 	tbNS     = "boxe-e2e-trust"
 	tbBundle = "/etc/boxe/trust/ca-bundle.pem"
-	// tbIssuer and tbIssuerCA are how curl -v prints the MITM root's
-	// subject: O=boxe, and a CN naming egress-mitm (cert-manager's
-	// "boxe egress-mitm CA", or an older pool's "egress-mitm-<date>").
+	// tbIssuer and tbIssuerCA are how curl -v prints the issuer of an
+	// interception leaf, the interception intermediate: O=boxe, and a CN
+	// naming egress-mitm ("boxe egress-mitm intermediate CA").
 	tbIssuer   = "issuer: O=boxe; CN="
 	tbIssuerCA = "egress-mitm"
 )

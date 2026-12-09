@@ -9,7 +9,8 @@
 //     a claim created cold and one a claim adopted from a warm pool, and
 //     validates each with github.com/coreos/go-oidc from the issuer URL
 //     https://boxe-identity-issuer.boxe-system.svc alone, trusting only the
-//     published boxe.dev/token-issuer bundle; and is refused for an
+//     published component bundle (the component CA issues the issuer's
+//     serving certificate); and is refused for an
 //     unclaimed warm-pool Sandbox, for an agent-sandbox Sandbox with no
 //     claim at all, for a stale UID after the Sandbox is deleted and
 //     re-created, for a Sandbox that does not exist, and for lifetimes
@@ -181,10 +182,11 @@ hack/image-push.sh boxe/e2e-token:dev`, bin))
 
 	stkKubectl(t, "-n", stkInstallNS, "rollout", "status", "deploy/boxe-podcert", "--timeout=60s")
 	stkKubectl(t, "-n", stkInstallNS, "rollout", "status", "deploy/boxe-identity", "--timeout=60s")
-	// The issuer serving CA is published for relying parties.
-	stkEventually(t, time.Minute, "ClusterTrustBundle boxe.dev:token-issuer:primary is published", func() bool {
-		out, err := stkTry("kubectl", "--context", stkCtx, "get", "clustertrustbundle", "boxe.dev:token-issuer:primary", "-o", "jsonpath={.spec.signerName}")
-		return err == nil && out == "boxe.dev/token-issuer"
+	// The component root, which the issuer's serving certificate chains
+	// to, is published for relying parties.
+	stkEventually(t, time.Minute, "ClusterTrustBundle boxe.dev:component-identity:primary is published", func() bool {
+		out, err := stkTry("kubectl", "--context", stkCtx, "get", "clustertrustbundle", "boxe.dev:component-identity:primary", "-o", "jsonpath={.spec.signerName}")
+		return err == nil && out == "boxe.dev/component-identity"
 	})
 
 	t.Cleanup(func() {

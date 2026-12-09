@@ -1,50 +1,76 @@
-suite: the CA roots and their rotation
+suite: the CA roots, intermediates and their publisher
 templates:
 - templates/boxe-ca.yaml
 release: {namespace: boxe-system}
 tests:
-- it: issues every root from cert-manager as a CA with a fresh key at each renewal
-  documentSelector: {path: kind, value: Certificate, matchMany: true}
+- it: issues every root self-signed, renewed with the same key
+  documentSelector: {path: metadata.name, value: boxe-component-ca-root}
   asserts:
   - equal: {path: spec.isCA, value: true}
-  - equal: {path: spec.privateKey, value: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always}}
+  - equal: {path: spec.duration, value: 87600h}
+  - equal: {path: spec.privateKey, value: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Never}}
   - equal: {path: spec.issuerRef, value: {name: boxe-selfsigned, kind: Issuer, group: cert-manager.io}}
-  - matchRegex: {path: spec.secretName, pattern: '-source$'}
+  - equal: {path: spec.secretName, value: boxe-component-ca-root}
+- it: issues each intermediate from its root's CA Issuer, with a new key at each renewal
+  documentSelector: {path: metadata.name, value: boxe-egress-mitm-ca-intermediate}
+  asserts:
+  - equal: {path: spec.isCA, value: true}
+  - equal: {path: spec.duration, value: 720h}
+  - equal: {path: spec.renewBefore, value: 240h}
+  - equal: {path: spec.privateKey, value: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always}}
+  - equal: {path: spec.issuerRef, value: {name: boxe-egress-mitm-ca, kind: Issuer, group: cert-manager.io}}
+  - equal: {path: spec.secretName, value: boxe-egress-mitm-ca-intermediate}
+- it: makes each root's Issuer a CA on the root's Secret
+  documentSelector: {path: metadata.name, value: boxe-egress-mitm-ca}
+  asserts:
+  - equal: {path: kind, value: Issuer}
+  - equal: {path: spec.ca.secretName, value: boxe-egress-mitm-ca-root}
+- it: has four CAs, each a root and an intermediate, and no token issuer CA
+  documentSelector: {path: kind, value: Certificate, matchMany: true}
+  asserts:
+  - matchRegex: {path: metadata.name, pattern: '^boxe-(component|sandbox|ingress-serving|egress-mitm)-ca-(root|intermediate)$'}
+- it: renders the self-signed Issuer, four CAs of three objects each, the component intermediate's Issuer and the publisher
+  asserts:
+  - hasDocuments: {count: 21}
 - it: constrains the ingress serving root to the ingress domain and no IP address
-  documentSelector: {path: metadata.name, value: boxe-ingress-serving-ca}
+  documentSelector: {path: metadata.name, value: boxe-ingress-serving-ca-root}
   set: {settings.ingressDomain: example.test}
   asserts:
   - equal:
       path: spec.nameConstraints
       value: {critical: true, permitted: {dnsDomains: [example.test]}, excluded: {ipRanges: [0.0.0.0/0, "::/0"]}}
-- it: constrains no other root
-  documentSelector: {path: metadata.name, value: boxe-podcert-ca}
+- it: constrains the ingress serving intermediate the same way
+  documentSelector: {path: metadata.name, value: boxe-ingress-serving-ca-intermediate}
+  set: {settings.ingressDomain: example.test}
+  asserts:
+  - equal:
+      path: spec.nameConstraints
+      value: {critical: true, permitted: {dnsDomains: [example.test]}, excluded: {ipRanges: [0.0.0.0/0, "::/0"]}}
+- it: constrains no other CA
+  documentSelector: {path: metadata.name, value: boxe-sandbox-ca-intermediate}
   asserts:
   - notExists: {path: spec.nameConstraints}
-- it: gives the rotation job the ingress domain and each CA's ages
+- it: gives the publisher the ingress domain and each intermediate's Secret
   documentSelector: {path: kind, value: ConfigMap}
-  set: {settings.ingressDomain: example.test, ca.egressMitm.ageIn: 72h}
+  set: {settings.ingressDomain: example.test}
   asserts:
-  - matchRegex: {path: 'data["config.json"]', pattern: '"ingressDomain":"example.test","name":"ingress-serving"'}
-  - matchRegex: {path: 'data["config.json"]', pattern: '"ageIn":"72h","ageOut":"30m","name":"egress-mitm"'}
-- it: runs the rotation job on schedule, never two at once
+  - matchRegex: {path: 'data["config.json"]', pattern: '"ingressDomain":"example.test","name":"ingress-serving","secret":"boxe-ingress-serving-ca-intermediate"'}
+  - matchRegex: {path: 'data["config.json"]', pattern: '"name":"egress-mitm","secret":"boxe-egress-mitm-ca-intermediate"'}
+- it: runs the publisher on schedule, never two at once
   documentSelector: {path: kind, value: CronJob}
   asserts:
   - equal: {path: spec.schedule, value: "* * * * *"}
   - equal: {path: spec.concurrencyPolicy, value: Forbid}
-  - equal: {path: 'spec.jobTemplate.spec.template.spec.containers[0].args', value: [rotate, --config=/etc/boxe-ca/config.json]}
-- it: lets the rotation job read only the source Secrets and write only the pools
+  - equal: {path: 'spec.jobTemplate.spec.template.spec.containers[0].args', value: [publish, --config=/etc/boxe-ca/config.json]}
+- it: lets the publisher read only the intermediates' Secrets, never a root's
   documentSelector: {path: kind, value: Role}
   asserts:
+  - lengthEqual: {path: rules, count: 1}
   - equal: {path: 'rules[0].verbs', value: [get]}
-  - contains: {path: 'rules[0].resourceNames', content: boxe-egress-mitm-ca-source}
-  - notContains: {path: 'rules[0].resourceNames', content: boxe-egress-mitm-ca}
-  - equal: {path: 'rules[1].verbs', value: [get, update]}
-  - contains: {path: 'rules[1].resourceNames', content: boxe-egress-mitm-ca}
-  - notContains: {path: 'rules[1].resourceNames', content: boxe-egress-mitm-ca-source}
-- it: lets the rotation job publish the Guest trust bundle and read the public roots
+  - equal: {path: 'rules[0].resourceNames', value: [boxe-component-ca-intermediate, boxe-sandbox-ca-intermediate, boxe-ingress-serving-ca-intermediate, boxe-egress-mitm-ca-intermediate]}
+- it: lets the publisher publish the five bundles and read the public roots
   documentSelector: {path: kind, value: ClusterRole}
   asserts:
-  - contains: {path: 'rules[0].resourceNames', content: boxe.dev/guest-trust}
+  - equal: {path: 'rules[0].resourceNames', value: [boxe.dev/component-identity, boxe.dev/sandbox-identity, boxe.dev/ingress-serving, boxe.dev/egress-mitm, boxe.dev/guest-trust]}
   - equal: {path: 'rules[1].verbs', value: [create, list]}
   - contains: {path: 'rules[2].resourceNames', content: "boxe.dev:guest-trust:primary"}

@@ -1,304 +1,285 @@
-// Copyright 2026 The Agent Substrate Authors
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-// Derived from github.com/agent-substrate/substrate internal/localca/localca.go.
-// Modified for boxe: the file-polling RefreshingPool is dropped (boxe keeps
-// pool state in a Secret that the signer watches; see secret.go), the active
-// CA is exposed so a signer can cap leaf lifetimes at the root's expiry, the
-// pre-ActiveForSigning fallback is removed, and a trust-bundle PEM helper,
-// name-constrained roots (GenerateConstrainedCA) and the rotation
-// timestamps AddedAt and RetiredAt (internal/carotation) are added.
-
-// Package localca implements a pool of local CAs whose state is serialised
-// into a Kubernetes Secret.
-//
-// A pool holds one or more CAs. One is active for signing; the others are
-// still trusted for verification. That makes the pool rotatable without
-// restarts:
-//
-//  1. (Steady state) The pool has one CA, active for signing.
-//  2. (Publish new root) Add a new CA, inactive. Its root is published in the
-//     trust bundle next to the old one.
-//  3. (Age in) Wait for trust in the new root to propagate.
-//  4. (Switch) Make the new CA active.
-//  5. (Age out) Wait for every certificate issued by the old CA to expire.
-//  6. (Clean up) Remove the old CA from the pool.
+// Package localca loads the signing CA a boxe signer holds: an intermediate
+// CA that cert-manager issues from a long-lived self-signed root and renews,
+// written to a kubernetes.io/tls Secret (tls.crt, tls.key, ca.crt). A signer
+// signs leaves with the intermediate, caps each leaf at the intermediate's
+// expiry and serves the chain leaf + intermediate; verifiers trust only the
+// root. The signer never holds the root's key.
 package localca
 
 import (
 	"bytes"
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/json"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"net"
 	"strings"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
 )
 
-// Pool is a collection of CAs, one of which is active for signing.
-type Pool struct {
-	CAs []*CA
+// ErrNoCA is returned when no valid CA has been loaded yet.
+var ErrNoCA = errors.New("no signing CA loaded")
 
-	// ActiveForSigning is the ID of the CA that signs.
-	ActiveForSigning string
+// CA is a signing intermediate and the root it chains to.
+type CA struct {
+	// ID names the intermediate in logs and conditions: its common name
+	// and a digest of the certificate.
+	ID string
+	// Key is the intermediate's private key.
+	Key crypto.Signer
+	// Certificate is the intermediate, the issuer of every leaf.
+	Certificate *x509.Certificate
+	// Root is the self-signed root the intermediate chains to, as
+	// published in the CA's ClusterTrustBundle.
+	Root *x509.Certificate
 }
 
-// Active returns the CA that is active for signing.
-func (p *Pool) Active() (*CA, error) {
-	if len(p.CAs) == 0 {
-		return nil, errors.New("pool has no CAs")
+// NotAfter is the end of the intermediate's validity (never after the
+// root's): no leaf may outlive it.
+func (ca *CA) NotAfter() time.Time {
+	if ca.Root.NotAfter.Before(ca.Certificate.NotAfter) {
+		return ca.Root.NotAfter
 	}
-	for _, ca := range p.CAs {
-		if ca.ID == p.ActiveForSigning {
-			return ca, nil
-		}
-	}
-	return nil, fmt.Errorf("active CA %q not in CA list", p.ActiveForSigning)
+	return ca.Certificate.NotAfter
 }
 
-// CreateCertificate signs the template with the active CA and returns the
-// chain, leaf first. There are no intermediates.
-func (p *Pool) CreateCertificate(template *x509.Certificate, subjectPublicKey crypto.PublicKey) ([][]byte, error) {
-	ca, err := p.Active()
-	if err != nil {
-		return nil, err
+// CreateCertificate signs template for subjectPublicKey with the
+// intermediate and returns the chain to serve, leaf first: the leaf and the
+// intermediate, never the root. A template that would outlive the
+// intermediate is refused: the caller caps notAfter at NotAfter first.
+func (ca *CA) CreateCertificate(template *x509.Certificate, subjectPublicKey crypto.PublicKey) ([][]byte, error) {
+	if template.NotAfter.After(ca.NotAfter()) {
+		return nil, fmt.Errorf("leaf would expire at %s, after its CA %q (%s)",
+			template.NotAfter.UTC().Format(time.RFC3339), ca.ID, ca.NotAfter().UTC().Format(time.RFC3339))
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, ca.RootCertificate, subjectPublicKey, ca.SigningKey)
+	der, err := x509.CreateCertificate(rand.Reader, template, ca.Certificate, subjectPublicKey, ca.Key)
 	if err != nil {
 		return nil, fmt.Errorf("while creating certificate: %w", err)
 	}
-	return [][]byte{der}, nil
+	return [][]byte{der, ca.Certificate.Raw}, nil
 }
 
-// TrustAnchors returns the root certificates of every CA in the pool.
-func (p *Pool) TrustAnchors() []*x509.Certificate {
-	var anchors []*x509.Certificate
-	for _, ca := range p.CAs {
-		anchors = append(anchors, ca.RootCertificate)
-	}
-	return anchors
+// Roots is a pool holding the root alone.
+func (ca *CA) Roots() *x509.CertPool {
+	p := x509.NewCertPool()
+	p.AddCert(ca.Root)
+	return p
 }
 
-// TrustBundlePEM returns every root of the pool as concatenated PEM, in pool
-// order, as published in a ClusterTrustBundle.
-func (p *Pool) TrustBundlePEM() string {
-	var b bytes.Buffer
-	for _, ca := range p.CAs {
-		_ = pem.Encode(&b, &pem.Block{Type: "CERTIFICATE", Bytes: ca.RootCertificate.Raw})
-	}
-	return b.String()
-}
-
-// CA is a certificate authority signing from a single self-signed root.
-type CA struct {
-	ID string
-
-	// SigningKey is the private key of RootCertificate.
-	SigningKey crypto.Signer
-
-	RootCertificate *x509.Certificate
-
-	// AddedAt is when the CA joined the pool; zero for a pool written
-	// before rotation recorded it. Rotation activates a new CA once its
-	// root has been published for the age-in period.
-	AddedAt time.Time
-	// RetiredAt is when the CA stopped signing; zero while it signs or has
-	// not signed yet. Rotation removes it once every certificate it signed
-	// has expired (the age-out period).
-	RetiredAt time.Time
-}
-
-type serializedPool struct {
-	CAs              []*serializedCA
-	ActiveForSigning string
-}
-
-type serializedCA struct {
-	ID                 string
-	SigningKeyPKCS8    []byte
-	RootCertificateDER []byte
-	AddedAt            time.Time `json:",omitzero"`
-	RetiredAt          time.Time `json:",omitzero"`
-}
-
-// Marshal serialises the pool, private keys included.
-func Marshal(pool *Pool) ([]byte, error) {
-	wire := &serializedPool{ActiveForSigning: pool.ActiveForSigning}
-	for _, ca := range pool.CAs {
-		key, err := x509.MarshalPKCS8PrivateKey(ca.SigningKey)
-		if err != nil {
-			return nil, fmt.Errorf("while serializing signing key for CA %q to PKCS#8: %w", ca.ID, err)
-		}
-		wire.CAs = append(wire.CAs, &serializedCA{
-			ID:                 ca.ID,
-			SigningKeyPKCS8:    key,
-			RootCertificateDER: ca.RootCertificate.Raw,
-			AddedAt:            ca.AddedAt,
-			RetiredAt:          ca.RetiredAt,
-		})
-	}
-	b, err := json.Marshal(wire)
-	if err != nil {
-		return nil, fmt.Errorf("while marshaling to JSON: %w", err)
-	}
-	return b, nil
-}
-
-// Unmarshal parses a pool written by Marshal and checks that it is usable:
-// every key matches its root, and the active CA exists.
-func Unmarshal(wireBytes []byte) (*Pool, error) {
-	wire := &serializedPool{}
-	if err := json.Unmarshal(wireBytes, wire); err != nil {
-		return nil, fmt.Errorf("while unmarshaling JSON: %w", err)
-	}
-	pool := &Pool{ActiveForSigning: wire.ActiveForSigning}
-	for _, w := range wire.CAs {
-		key, err := x509.ParsePKCS8PrivateKey(w.SigningKeyPKCS8)
-		if err != nil {
-			return nil, fmt.Errorf("CA %q: while parsing signing key: %w", w.ID, err)
-		}
-		signer, ok := key.(crypto.Signer)
-		if !ok {
-			return nil, fmt.Errorf("CA %q: key of type %T cannot sign", w.ID, key)
-		}
-		root, err := x509.ParseCertificate(w.RootCertificateDER)
-		if err != nil {
-			return nil, fmt.Errorf("CA %q: while parsing root certificate: %w", w.ID, err)
-		}
-		if !publicKeysEqual(signer.Public(), root.PublicKey) {
-			return nil, fmt.Errorf("CA %q: signing key does not match root certificate", w.ID)
-		}
-		pool.CAs = append(pool.CAs, &CA{ID: w.ID, SigningKey: signer, RootCertificate: root, AddedAt: w.AddedAt, RetiredAt: w.RetiredAt})
-	}
-	if _, err := pool.Active(); err != nil {
-		return nil, err
-	}
-	return pool, nil
-}
-
-func publicKeysEqual(a, b crypto.PublicKey) bool {
-	ka, ok := a.(interface{ Equal(crypto.PublicKey) bool })
-	return ok && ka.Equal(b)
-}
-
-// KeyType selects the algorithm of a generated CA key.
-type KeyType int
-
-const (
-	KeyTypeECDSAP256 KeyType = iota
-	KeyTypeED25519
-)
-
-// GenerateCA creates a self-signed CA with its own freshly generated key.
-func GenerateCA(id string, keyType KeyType, validity time.Duration) (*CA, error) {
-	return generateCA(id, keyType, validity, nil)
-}
-
-// GenerateConstrainedCA is GenerateCA with critical X.509 name constraints
-// on the root: the only permitted DNS subtree is dnsDomain (the domain and
-// every name under it), and every IPv4 and IPv6 address is excluded, so a
-// leaf it signs for any other name, or for an IP address, fails
-// verification in clients that enforce constraints on trust anchors (Go,
-// OpenSSL, BoringSSL).
-func GenerateConstrainedCA(id string, keyType KeyType, validity time.Duration, dnsDomain string) (*CA, error) {
-	if dnsDomain == "" || strings.HasPrefix(dnsDomain, ".") || strings.HasSuffix(dnsDomain, ".") {
-		return nil, fmt.Errorf("name constraint %q: want a DNS domain", dnsDomain)
-	}
-	return generateCA(id, keyType, validity, func(t *x509.Certificate) {
-		t.PermittedDNSDomainsCritical = true
-		t.PermittedDNSDomains = []string{dnsDomain}
-		t.ExcludedIPRanges = allIPs()
-	})
-}
-
-func allIPs() []*net.IPNet {
-	return []*net.IPNet{{IP: net.IPv4zero.To4(), Mask: net.CIDRMask(0, 32)}, {IP: net.IPv6zero, Mask: net.CIDRMask(0, 128)}}
-}
-
-// NameConstrainedTo reports whether the CA's root carries exactly the name
-// constraints GenerateConstrainedCA sets for dnsDomain: critical, the one
-// permitted DNS subtree dnsDomain, and every IP address excluded.
+// NameConstrainedTo reports whether both the root and the intermediate
+// carry exactly the name constraints of an ingress serving CA for
+// dnsDomain (see NameConstrainedTo).
 func (ca *CA) NameConstrainedTo(dnsDomain string) bool {
-	r := ca.RootCertificate
-	if !r.PermittedDNSDomainsCritical || len(r.PermittedDNSDomains) != 1 || !strings.EqualFold(r.PermittedDNSDomains[0], dnsDomain) {
+	return NameConstrainedTo(ca.Root, dnsDomain) && NameConstrainedTo(ca.Certificate, dnsDomain)
+}
+
+// NameConstrainedTo reports whether c carries exactly the name constraints
+// boxe requires of its ingress serving CA: critical, the one permitted DNS
+// subtree dnsDomain (the domain and every name under it), every IPv4 and
+// IPv6 address excluded, and nothing else. A leaf for any other name, or
+// for an IP address, then fails verification in clients that enforce
+// constraints (Go, OpenSSL, BoringSSL).
+func NameConstrainedTo(c *x509.Certificate, dnsDomain string) bool {
+	if !c.PermittedDNSDomainsCritical || len(c.PermittedDNSDomains) != 1 || !strings.EqualFold(c.PermittedDNSDomains[0], dnsDomain) {
+		return false
+	}
+	if len(c.ExcludedDNSDomains) != 0 || len(c.PermittedIPRanges) != 0 || len(c.PermittedEmailAddresses) != 0 ||
+		len(c.ExcludedEmailAddresses) != 0 || len(c.PermittedURIDomains) != 0 || len(c.ExcludedURIDomains) != 0 {
 		return false
 	}
 	v4, v6 := false, false
-	for _, n := range r.ExcludedIPRanges {
+	for _, n := range c.ExcludedIPRanges {
 		ones, bits := n.Mask.Size()
 		switch {
 		case ones == 0 && bits == 32:
 			v4 = true
 		case ones == 0 && bits == 128:
 			v6 = true
+		default:
+			return false
 		}
 	}
 	return v4 && v6
 }
 
-func generateCA(id string, keyType KeyType, validity time.Duration, constrain func(*x509.Certificate)) (*CA, error) {
-	var priv crypto.Signer
-	switch keyType {
-	case KeyTypeED25519:
-		_, k, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			return nil, fmt.Errorf("while generating root key: %w", err)
-		}
-		priv = k
-	case KeyTypeECDSAP256:
-		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			return nil, fmt.Errorf("while generating root key: %w", err)
-		}
-		priv = k
-	default:
-		return nil, errors.New("unsupported key type")
+// CheckRoot checks that root can serve as a boxe CA root at now: a
+// self-signed CA certificate allowed to sign certificates and valid now.
+// With constrainTo set, it must also carry exactly the ingress serving
+// name constraints for that domain.
+func CheckRoot(root *x509.Certificate, constrainTo string, now time.Time) error {
+	if !root.BasicConstraintsValid || !root.IsCA {
+		return errors.New("the root is not a CA certificate")
 	}
+	if root.KeyUsage&x509.KeyUsageCertSign == 0 {
+		return errors.New("the root may not sign certificates (no certSign key usage)")
+	}
+	if !selfSigned(root) {
+		return errors.New("the root is not self-signed")
+	}
+	if err := validAt(root, now); err != nil {
+		return fmt.Errorf("the root %w", err)
+	}
+	if constrainTo != "" && !NameConstrainedTo(root, constrainTo) {
+		return fmt.Errorf("the root is not name-constrained to %q: critical, that one permitted DNS domain, every IPv4 and IPv6 range excluded", constrainTo)
+	}
+	return nil
+}
 
-	notBefore := time.Now().Add(-time.Minute).Truncate(time.Second)
-	template := &x509.Certificate{
-		// Go's x509 code treats a parent whose Subject equals the template's
-		// as a self-signing operation, so give every root random content.
-		Subject: pkix.Name{
-			Organization: []string{"boxe"},
-			CommonName:   id + " " + rand.Text(),
-		},
-		NotBefore:             notBefore,
-		NotAfter:              notBefore.Add(validity),
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-		MaxPathLenZero:        true,
-		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+func selfSigned(c *x509.Certificate) bool {
+	return bytes.Equal(c.RawSubject, c.RawIssuer) && c.CheckSignatureFrom(c) == nil
+}
+
+type notYetValidError struct {
+	notBefore time.Time
+	notAfter  time.Time
+}
+
+func (e *notYetValidError) Error() string {
+	return fmt.Sprintf("is not valid now (%s to %s)", e.notBefore.UTC().Format(time.RFC3339), e.notAfter.UTC().Format(time.RFC3339))
+}
+
+func validAt(c *x509.Certificate, now time.Time) error {
+	if now.Before(c.NotBefore) {
+		return &notYetValidError{notBefore: c.NotBefore, notAfter: c.NotAfter}
 	}
-	if constrain != nil {
-		constrain(template)
+	if !now.Before(c.NotAfter) {
+		return fmt.Errorf("is not valid now (%s to %s)", c.NotBefore.UTC().Format(time.RFC3339), c.NotAfter.UTC().Format(time.RFC3339))
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, priv.Public(), priv)
+	return nil
+}
+
+// ParseChain reads the intermediate (the first certificate of tlsCrt) and
+// its root (the certificate of caCrt that signed it), and checks the pair
+// at now: the intermediate is a CA allowed to sign certificates, is not
+// self-signed, is valid now, and is signed by a root that passes CheckRoot.
+// No private key is read: this is what the trust bundle publisher uses.
+func ParseChain(tlsCrt, caCrt []byte, now time.Time) (intermediate, root *x509.Certificate, err error) {
+	certs, err := Certificates(tlsCrt)
 	if err != nil {
-		return nil, fmt.Errorf("while generating root certificate: %w", err)
+		return nil, nil, fmt.Errorf("%s: %w", corev1.TLSCertKey, err)
 	}
-	root, err := x509.ParseCertificate(der)
+	intermediate = certs[0]
+	if !intermediate.BasicConstraintsValid || !intermediate.IsCA {
+		return nil, nil, errors.New("the intermediate is not a CA certificate")
+	}
+	if intermediate.KeyUsage&x509.KeyUsageCertSign == 0 {
+		return nil, nil, errors.New("the intermediate may not sign certificates (no certSign key usage)")
+	}
+	if selfSigned(intermediate) {
+		return nil, nil, errors.New("the signing certificate is self-signed: a signer must hold an intermediate, never a root")
+	}
+	if err := validAt(intermediate, now); err != nil {
+		return nil, nil, fmt.Errorf("the intermediate %w", err)
+	}
+	roots, err := Certificates(caCrt)
 	if err != nil {
-		return nil, fmt.Errorf("while parsing root certificate: %w", err)
+		return nil, nil, fmt.Errorf("%s: %w", corev1.ServiceAccountRootCAKey, err)
 	}
-	return &CA{ID: id, SigningKey: priv, RootCertificate: root}, nil
+	var rootErr error
+	for _, r := range roots {
+		if intermediate.CheckSignatureFrom(r) == nil && bytes.Equal(intermediate.RawIssuer, r.RawSubject) {
+			if err := CheckRoot(r, "", now); err != nil {
+				rootErr = err
+				continue
+			}
+			root = r
+			break
+		}
+	}
+	if root == nil {
+		if rootErr != nil {
+			return nil, nil, rootErr
+		}
+		return nil, nil, fmt.Errorf("no certificate of %s signed the intermediate", corev1.ServiceAccountRootCAKey)
+	}
+	return intermediate, root, nil
+}
+
+// Parse reads a signing CA from the three PEM files of a kubernetes.io/tls
+// Secret cert-manager writes for an intermediate: tls.crt (the
+// intermediate first), tls.key (its key) and ca.crt (the root). It applies
+// ParseChain and checks the key matches the intermediate.
+func Parse(tlsCrt, tlsKey, caCrt []byte, now time.Time) (*CA, error) {
+	intermediate, root, err := ParseChain(tlsCrt, caCrt, now)
+	if err != nil {
+		return nil, err
+	}
+	key, err := ParseKey(tlsKey)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", corev1.TLSPrivateKeyKey, err)
+	}
+	pub, ok := key.Public().(interface{ Equal(crypto.PublicKey) bool })
+	if !ok || !pub.Equal(intermediate.PublicKey) {
+		return nil, errors.New("the private key does not match the intermediate")
+	}
+	sum := sha256.Sum256(intermediate.Raw)
+	return &CA{
+		ID:          intermediate.Subject.CommonName + " " + hex.EncodeToString(sum[:6]),
+		Key:         key,
+		Certificate: intermediate,
+		Root:        root,
+	}, nil
+}
+
+// FromSecret is Parse on a kubernetes.io/tls Secret's data.
+func FromSecret(s *corev1.Secret, now time.Time) (*CA, error) {
+	return Parse(s.Data[corev1.TLSCertKey], s.Data[corev1.TLSPrivateKeyKey], s.Data[corev1.ServiceAccountRootCAKey], now)
+}
+
+// Certificates parses every CERTIFICATE block of a PEM bundle; there must
+// be at least one.
+func Certificates(data []byte) ([]*x509.Certificate, error) {
+	var out []*x509.Certificate
+	for {
+		var b *pem.Block
+		b, data = pem.Decode(data)
+		if b == nil {
+			break
+		}
+		if b.Type != "CERTIFICATE" {
+			continue
+		}
+		c, err := x509.ParseCertificate(b.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no PEM certificate")
+	}
+	return out, nil
+}
+
+// ParseKey parses a PEM private key: PKCS#8, SEC 1 (EC) or PKCS#1 (RSA).
+func ParseKey(data []byte) (crypto.Signer, error) {
+	b, _ := pem.Decode(data)
+	if b == nil {
+		return nil, errors.New("no PEM private key")
+	}
+	var key any
+	var err error
+	switch b.Type {
+	case "PRIVATE KEY":
+		key, err = x509.ParsePKCS8PrivateKey(b.Bytes)
+	case "EC PRIVATE KEY":
+		key, err = x509.ParseECPrivateKey(b.Bytes)
+	case "RSA PRIVATE KEY":
+		key, err = x509.ParsePKCS1PrivateKey(b.Bytes)
+	default:
+		return nil, fmt.Errorf("unsupported PEM block %q", b.Type)
+	}
+	if err != nil {
+		return nil, err
+	}
+	signer, ok := key.(crypto.Signer)
+	if !ok {
+		return nil, fmt.Errorf("key of type %T cannot sign", key)
+	}
+	return signer, nil
 }

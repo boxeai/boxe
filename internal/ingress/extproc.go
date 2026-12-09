@@ -433,8 +433,8 @@ func (s *Server) Handle(attrs map[string]string, hdrs map[string][]string) *extp
 // of a refusal; so does one whose session cookie is invalid or expired.
 func (s *Server) authenticate(attrs map[string]string, hdrs map[string][]string, host, method, rawPath string, ev *Event) (*Caller, Reason, string, *personauth.Reply) {
 	tokens := hdrs[HeaderSandboxToken]
-	cert, peer, certErr := ParsePeerCert(attrs[AttrPeerCert])
-	hasCert := cert != nil || peer != nil || certErr != nil
+	chain, peer, certErr := ParsePeerCert(attrs[AttrPeerCert])
+	hasCert := chain != nil || peer != nil || certErr != nil
 	var sessions []string
 	if s.People != nil {
 		sessions, _, _, _ = personauth.Cookies(hdrs[HeaderCookie])
@@ -462,7 +462,7 @@ func (s *Server) authenticate(attrs map[string]string, hdrs map[string][]string,
 		if s.Roots != nil {
 			roots = s.Roots()
 		}
-		id, err := AuthenticateService(cert, roots, s.TrustDomain, s.now())
+		id, err := AuthenticateService(chain, roots, s.TrustDomain, s.now())
 		if err != nil {
 			return nil, ReasonCertificateInvalid, err.Error(), nil
 		}

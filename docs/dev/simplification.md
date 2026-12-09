@@ -29,14 +29,6 @@ Ordered by payoff. "Kind" says whether the item is mostly a decision or mostly e
 - **Costs:** people reach a Sandbox port through `kubectl port-forward` or their own ingress.
 - [ ] Decide: keep, make a separate module, or cut.
 
-### 4. Fewer CAs, and rotation by cert-manager
-
-- **Kind:** engineering, after a check.
-- **Removes:** some of the five CAs (component and Sandbox identity could share one, told apart by SPIFFE path), the per-minute rotation CronJob and the Guest bundle joiner (`internal/carotation`, 780 lines).
-- **Costs:** less separation between trust domains, and a dependency on trust-manager.
-- **Open:** whether trust-manager can reproduce the overlap rules the rotation job enforces (publish before sign, age-in, age-out). Not checked.
-- [ ] Check trust-manager, then decide.
-
 ### 5. Move the console and `boxectl` out of the security core
 
 - **Kind:** engineering, small risk.
@@ -46,5 +38,4 @@ Ordered by payoff. "Kind" says whether the item is mostly a decision or mostly e
 ## Suggested order
 
 1. Item 1: a decision that shrinks the surface at once.
-2. Item 4 at the API freeze.
-3. Item 5 whenever convenient.
+2. Item 5 whenever convenient.
