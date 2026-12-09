@@ -1,9 +1,11 @@
 # e2e (test/e2e/tunnel_test.go): two Sandboxes and a Sandbox running
-# dockerd, all on boxe-worker, created directly (Direct identities).
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+# dockerd, all on boxe-worker, each a template, an empty warm pool and a
+# claim of its name, written as boxe-controller (test/e2e/backend_test.go).
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: tun-a, namespace: boxe-e2e-tunnel}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     spec:
       runtimeClassName: kata-qemu
@@ -20,10 +22,21 @@ spec:
       volumes:
       - {name: t, configMap: {name: tunnel-probe}}
 ---
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: tun-a, namespace: boxe-e2e-tunnel}
+spec: {replicas: 0, sandboxTemplateRef: {name: tun-a}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: tun-a, namespace: boxe-e2e-tunnel}
+spec: {warmPoolRef: {name: tun-a}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: tun-b, namespace: boxe-e2e-tunnel}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     spec:
       runtimeClassName: kata-qemu
@@ -40,10 +53,21 @@ spec:
       volumes:
       - {name: t, configMap: {name: tunnel-probe}}
 ---
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: tun-b, namespace: boxe-e2e-tunnel}
+spec: {replicas: 0, sandboxTemplateRef: {name: tun-b}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: tun-b, namespace: boxe-e2e-tunnel}
+spec: {warmPoolRef: {name: tun-b}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: tun-docker, namespace: boxe-e2e-tunnel}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     spec:
       runtimeClassName: kata-qemu
@@ -61,3 +85,13 @@ spec:
       volumes:
       - {name: lib, emptyDir: {medium: Memory, sizeLimit: 1Gi}}
       - {name: t, configMap: {name: tunnel-probe}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: tun-docker, namespace: boxe-e2e-tunnel}
+spec: {replicas: 0, sandboxTemplateRef: {name: tun-docker}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: tun-docker, namespace: boxe-e2e-tunnel}
+spec: {warmPoolRef: {name: tun-docker}}

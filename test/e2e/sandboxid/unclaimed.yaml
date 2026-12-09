@@ -1,8 +1,11 @@
-# A direct Sandbox for the Sandbox Token e2e test; the test deletes and
-# re-creates it to show that the old UID is refused.
+# A Sandbox no claim or warm pool owns, on boxe-worker
+# (test/e2e/sandboxid_test.go). Only agent-sandbox's controller may create an
+# agent-sandbox Sandbox (boxe-backend-writer), so the test creates it
+# impersonating that controller; it has no identity, and boxe-identity
+# refuses it a certificate.
 apiVersion: agents.x-k8s.io/v1beta1
 kind: Sandbox
-metadata: {name: tok-direct, namespace: boxe-e2e-token}
+metadata: {name: id-noclaim, namespace: boxe-e2e-identity}
 spec:
   podTemplate:
     spec:

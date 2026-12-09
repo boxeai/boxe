@@ -1,13 +1,15 @@
 # The phase 4 gate (test/e2e/gate4_test.go), namespace boxe-e2e-gate4. ConfigMap
 # g4-scripts (probe.py, and agent.py from test/e2e/s2s) is created by the
 # test, which also replaces G4_B with B's per-run name, so B's ingress
-# hostname is one no boxe-ingress replica has certified before.
+# hostname is one no boxe-ingress replica has certified before. Each
+# Sandbox is a template, an empty warm pool and a claim of its name, applied
+# as boxe-controller (test/e2e/backend_test.go).
 #
-#   g4-a   Direct Sandbox on boxe-worker, profile e2e-g4-flood: the hostname-flood
+#   g4-a   Sandbox on boxe-worker, profile e2e-g4-flood: the hostname-flood
 #          flooder, with a wildcard sandboxToken rule over the namespace's
 #          ingress names
-#   G4_B   Direct Sandbox on boxe-worker (A's node), profile e2e-g4-target
-#   g4-c   Direct Sandbox on boxe-worker2, profile e2e-g4-caller: reaches
+#   G4_B   Sandbox on boxe-worker (A's node), profile e2e-g4-target
+#   g4-c   Sandbox on boxe-worker2, profile e2e-g4-caller: reaches
 #          B's port 8080 through both gateways
 #   g4-node-worker, g4-node-worker2   host-network listeners on each
 #          Sandbox node's own address
@@ -15,10 +17,11 @@
 # Every Sandbox Guest listens on TCP and UDP 47000 (undeclared) besides
 # agent.py on 8080, so a direct packet that arrived would be recorded.
 # Sandbox A.
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: g4-a, namespace: boxe-e2e-gate4}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata: {labels: {boxe.dev/profile: e2e-g4-flood}}
     spec:
@@ -49,11 +52,22 @@ spec:
           sources:
           - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
 ---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: g4-a, namespace: boxe-e2e-gate4}
+spec: {replicas: 0, sandboxTemplateRef: {name: g4-a}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: g4-a, namespace: boxe-e2e-gate4}
+spec: {warmPoolRef: {name: g4-a}}
+---
 # Sandbox B, on A's node.
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: G4_B, namespace: boxe-e2e-gate4}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata: {labels: {boxe.dev/profile: e2e-g4-target}}
     spec:
@@ -84,11 +98,22 @@ spec:
           sources:
           - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
 ---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: G4_B, namespace: boxe-e2e-gate4}
+spec: {replicas: 0, sandboxTemplateRef: {name: G4_B}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: G4_B, namespace: boxe-e2e-gate4}
+spec: {warmPoolRef: {name: G4_B}}
+---
 # Sandbox C, on the other node.
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: g4-c, namespace: boxe-e2e-gate4}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata: {labels: {boxe.dev/profile: e2e-g4-caller}}
     spec:
@@ -118,6 +143,16 @@ spec:
         projected:
           sources:
           - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: g4-c, namespace: boxe-e2e-gate4}
+spec: {replicas: 0, sandboxTemplateRef: {name: g4-c}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: g4-c, namespace: boxe-e2e-gate4}
+spec: {warmPoolRef: {name: g4-c}}
 ---
 # Listener on boxe-worker's own address (host network), TCP and UDP 47000.
 apiVersion: v1
@@ -172,7 +207,7 @@ spec:
   sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-g4-caller}}
   rules:
   - https:
-      hosts: [8080-G4_B.direct.boxe-e2e-gate4.sandboxes.internal]
+      hosts: [8080-G4_B.boxe-e2e-gate4.sandboxes.internal]
       routes:
       - methods: [GET]
         paths: [/echo]

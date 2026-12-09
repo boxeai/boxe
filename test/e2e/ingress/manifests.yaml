@@ -5,9 +5,13 @@
 #              the only declared port. Claims ig-target (the target) and
 #              ig-caller (a Sandbox Caller) adopt from it; it refills, so an
 #              unclaimed warm Sandbox exists too.
-#   ig-direct  Direct Sandbox on boxe-worker2, profile e2e-ingress-direct:
-#              the direct hostname form, delivery to the other node, and a
-#              Sandbox Caller the rules do not admit.
+#   ig-far     template, empty warm pool and claim on boxe-worker2, profile
+#              e2e-ingress-far: delivery to the other node, and a Sandbox
+#              Caller the rules do not admit.
+#
+# The templates, warm pools and claims are written as boxe-controller
+# (asBoxeController in test/e2e/backend_test.go), the only writer
+# boxe-backend-writer allows.
 #   ig-web     IngressPolicy: Service ig-service on 8080 and 9090 (9090 is
 #              named but declared by no template), Sandboxes of profile
 #              e2e-ingress on 8080.
@@ -50,12 +54,13 @@ spec:
   replicas: 1
   sandboxTemplateRef: {name: ig-web}
 ---
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
-metadata: {name: ig-direct, namespace: boxe-e2e-ingress}
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata: {name: ig-far, namespace: boxe-e2e-ingress}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
-    metadata: {labels: {boxe.dev/profile: e2e-ingress-direct}}
+    metadata: {labels: {boxe.dev/profile: e2e-ingress-far}}
     spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
@@ -73,6 +78,19 @@ spec:
         volumeMounts: [{name: echo, mountPath: /echo}]
       volumes:
       - {name: echo, configMap: {name: ig-echo}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: ig-far, namespace: boxe-e2e-ingress}
+spec:
+  replicas: 0
+  sandboxTemplateRef: {name: ig-far}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: ig-far, namespace: boxe-e2e-ingress}
+spec:
+  warmPoolRef: {name: ig-far}
 ---
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy

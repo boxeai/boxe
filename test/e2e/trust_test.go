@@ -1,7 +1,7 @@
 //go:build e2e
 
-// End-to-end: inside a Guest claimed from the sample template
-// (examples/sandbox-template) running the base image (images/sandbox-base),
+// End-to-end: inside a Guest claimed from the base-image template
+// (test/e2e/testdata/sandbox-base.yaml) running the base image (images/sandbox-base),
 // curl, Python requests, Node fetch, git clone over HTTPS, docker pull and a
 // docker build with network RUN steps all succeed against Inspect hosts with
 // no flags at all, and each connection really is intercepted by the boxe
@@ -93,8 +93,8 @@ func TestTrustBundle(t *testing.T) {
 	}
 	td := filepath.Join(root, "test", "e2e", "trust")
 	e.mustKubectl("apply", "-f", filepath.Join(td, "policy.yaml"))
-	e.mustKubectl("-n", tbNS, "apply", "-f", filepath.Join(root, "examples", "sandbox-template", "sandbox-template.yaml"))
-	e.mustKubectl("apply", "-f", filepath.Join(td, "sandbox.yaml"))
+	e.mustKubectl(append(asBoxeController, "-n", tbNS, "apply", "-f", filepath.Join(root, "test", "e2e", "testdata", "sandbox-base.yaml"))...)
+	e.mustKubectl(append(asBoxeController, "apply", "-f", filepath.Join(td, "sandbox.yaml"))...)
 
 	claimUID := eventually(t, "claim uid", time.Minute, func() (bool, string) {
 		uid := e.jsonpath("sandboxclaim", "trust", tbNS, "{.metadata.uid}")

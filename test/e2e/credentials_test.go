@@ -233,7 +233,7 @@ kubectl --context %[1]s -n %[2]s create configmap creds-probe --from-file=creds_
 	// The provider grants nothing by default, not even the Sandbox's
 	// own namespace.
 	e2eGrant(t, hcNS, hcNS)
-	dlKubectl(t, "apply", "-f", "test/e2e/testdata/creds.yaml")
+	dlKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/testdata/creds.yaml")...)
 	if got := dlKubectl(t, "-n", hcNS, "get", "egresspolicy", "cr-main", "-o", "jsonpath={.spec.rules[0].https.effects.replaceHeaders[0].prefix}"); got != "Bearer " {
 		t.Fatalf("credential not stored as written (%q): is the CRD current?", got)
 	}

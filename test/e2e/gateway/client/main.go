@@ -164,7 +164,7 @@ func clientCert(dir string) ([]tls.Certificate, error) {
 		return nil, nil
 	case "selfsigned":
 		key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		u, _ := url.Parse("spiffe://boxe.local/ns/x/direct/impostor")
+		u, _ := url.Parse("spiffe://boxe.local/ns/x/sandbox/impostor")
 		tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "impostor"},
 			NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), URIs: []*url.URL{u},
 			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, BasicConstraintsValid: true}

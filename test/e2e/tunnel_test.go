@@ -164,14 +164,17 @@ func tunRun(t *testing.T, e *env, pod, container string, prefix []string, dsts .
 	return ps
 }
 
-type tunSandbox struct{ name, podUID, sandboxUID, spiffeID string }
+type tunSandbox struct{ name, podUID, sandboxUID, claimUID, spiffeID string }
 
+// tunSandboxOf is the identity of the Sandbox claimed by the claim of the
+// same name (the fixtures' Sandbox, claim and pod share it).
 func tunSandboxOf(t *testing.T, e *env, name string) tunSandbox {
 	t.Helper()
 	return tunSandbox{
 		name: name, podUID: e.jsonpath("pod", name, tunNS, "{.metadata.uid}"),
 		sandboxUID: e.jsonpath("sandboxes.agents.x-k8s.io", name, tunNS, "{.metadata.uid}"),
-		spiffeID:   "spiffe://boxe.local/ns/" + tunNS + "/direct/" + name,
+		claimUID:   e.jsonpath("sandboxclaims.extensions.agents.x-k8s.io", name, tunNS, "{.metadata.uid}"),
+		spiffeID:   "spiffe://boxe.local/ns/" + tunNS + "/sandbox/" + name,
 	}
 }
 
@@ -187,7 +190,7 @@ func tunCheck(t *testing.T, e *env, p tunProbe, s tunSandbox) tunRecord {
 		t.Errorf("CONNECT for %s: %+v", p.Dst, r)
 	}
 	if r.SPIFFEID != s.spiffeID || r.Identity.Namespace != tunNS || r.Identity.SandboxName != s.name ||
-		r.Identity.SandboxUID != s.sandboxUID || r.Identity.PodUID != s.podUID || r.Identity.ClaimName != "" {
+		r.Identity.SandboxUID != s.sandboxUID || r.Identity.PodUID != s.podUID || r.Identity.ClaimName != s.name || r.Identity.ClaimUID != s.claimUID {
 		t.Errorf("CONNECT for %s from %s carried %s %+v; want %+v", p.Dst, s.name, r.SPIFFEID, r.Identity, s)
 	}
 	return r
@@ -206,7 +209,7 @@ func TestTunnel(t *testing.T) {
 	}
 	e.mustKubectl("-n", tunNS, "create", "configmap", "tunnel-probe",
 		"--from-file="+filepath.Join(root, "test", "e2e", "testdata", "tunnel_probe.py"))
-	e.mustKubectl("apply", "-f", filepath.Join(root, "test", "e2e", "testdata", "tunnel.yaml"))
+	e.mustKubectl(append(asBoxeController, "apply", "-f", filepath.Join(root, "test", "e2e", "testdata", "tunnel.yaml"))...)
 	for _, p := range []string{"tun-a", "tun-b", "tun-docker"} {
 		eventually(t, "pod "+p, 2*time.Minute, func() (bool, string) {
 			_, err := e.kubectl("-n", tunNS, "get", "pod", p)

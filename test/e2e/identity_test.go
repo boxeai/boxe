@@ -184,11 +184,12 @@ hack/image-push.sh boxe/e2e-peer:dev`, bin))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, err := paDryRun(paSandboxPod(t, string(sbx), "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08")); err == nil ||
+	// The first document is the template, whose pod the Sandbox would get.
+	if out, err := paDryRun(paSandboxPod(t, strings.Split(string(sbx), "\n---\n")[0], "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08")); err == nil ||
 		!strings.Contains(out, paDenied) || !strings.Contains(out, "may not have a projected podCertificate volume") {
 		t.Fatalf("the Sandbox's pod with a podCertificate volume was not refused at admission: %v\n%s", err, out)
 	}
-	kubectl(t, "apply", "-f", filepath.Join(root, "test/e2e/identity/sandbox.yaml"))
+	kubectl(t, append(asBoxeController, "apply", "-f", filepath.Join(root, "test/e2e/identity/sandbox.yaml"))...)
 	t.Logf("wants-component-cert: %s", paSandboxRefusal(t, idNS, "wants-component-cert"))
 	if out := kubectl(t, "-n", idNS, "get", "podcertificaterequests", "-o",
 		`jsonpath={range .items[?(@.spec.podName=="wants-component-cert")]}{.metadata.name}{"\n"}{end}`); strings.TrimSpace(out) != "" {

@@ -1,10 +1,12 @@
 # e2e: two Sandboxes on boxe-worker2 that one EgressPolicy selects (a
 # plain Guest, and a Guest running dockerd), and the policy. The test edits
-# the policy's hosts.
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+# the policy's hosts. Each Sandbox is a template, an empty warm pool and a
+# claim of its name, applied as boxe-controller (test/e2e/backend_test.go).
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: dns-guest, namespace: boxe-e2e-dns}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata: {labels: {boxe.dev/profile: dns-e2e}}
     spec:
@@ -22,10 +24,21 @@ spec:
       volumes:
       - {name: t, configMap: {name: dns-probe}}
 ---
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: dns-guest, namespace: boxe-e2e-dns}
+spec: {replicas: 0, sandboxTemplateRef: {name: dns-guest}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: dns-guest, namespace: boxe-e2e-dns}
+spec: {warmPoolRef: {name: dns-guest}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: dns-docker, namespace: boxe-e2e-dns}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata: {labels: {boxe.dev/profile: dns-e2e}}
     spec:
@@ -44,6 +57,16 @@ spec:
       volumes:
       - {name: lib, emptyDir: {medium: Memory, sizeLimit: 1Gi}}
       - {name: t, configMap: {name: dns-probe}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: dns-docker, namespace: boxe-e2e-dns}
+spec: {replicas: 0, sandboxTemplateRef: {name: dns-docker}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: dns-docker, namespace: boxe-e2e-dns}
+spec: {warmPoolRef: {name: dns-docker}}
 ---
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy

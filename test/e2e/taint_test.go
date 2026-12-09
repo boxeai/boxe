@@ -101,20 +101,33 @@ func (e *env) agentPod(nodeName string) string {
 		"--field-selector", "spec.nodeName="+nodeName+",status.phase=Running", "-o", "jsonpath={.items[0].metadata.name}"))
 }
 
+// taintSandbox is a claimed Sandbox on taintNode: a template, an empty warm
+// pool and a claim of its name, to apply as boxe-controller.
 func taintSandbox(name string) string {
-	return fmt.Sprintf(`apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
-metadata: {name: %s, namespace: %s}
+	return fmt.Sprintf(`apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata: {name: %[1]s, namespace: %[2]s}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
-      nodeSelector: {kubernetes.io/hostname: %s}
+      nodeSelector: {kubernetes.io/hostname: %[3]s}
       tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 0
       containers:
       - {name: main, image: python:3.13-alpine, command: [sleep, "3600"], resources: {limits: {memory: 256Mi}}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: %[1]s, namespace: %[2]s}
+spec: {replicas: 0, sandboxTemplateRef: {name: %[1]s}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: %[1]s, namespace: %[2]s}
+spec: {warmPoolRef: {name: %[1]s}}
 `, name, taintNS, taintNode)
 }
 
@@ -123,8 +136,8 @@ spec:
 // citing an untolerated taint.
 func (e *env) taintPending(t *testing.T, name string, hold time.Duration) {
 	t.Helper()
-	e.must([]byte(taintSandbox(name)), "kubectl", "--context", ctx, "apply", "-f", "-")
-	eventually(t, "pod "+name, time.Minute, func() (bool, string) {
+	e.must([]byte(taintSandbox(name)), "kubectl", append([]string{"--context", ctx}, append(asBoxeController, "apply", "-f", "-")...)...)
+	eventually(t, "pod "+name, 2*time.Minute, func() (bool, string) {
 		_, err := e.kubectl("-n", taintNS, "get", "pod", name)
 		return err == nil, ""
 	})
@@ -236,7 +249,7 @@ func TestNodeStartupTaint(t *testing.T) {
 	t.Run("reapplied-taint-removed-after-a-health-checked-reconcile", func(t *testing.T) {
 		mark := w.mark()
 		e.mustKubectl("taint", "node", taintNode, taintKey+":NoSchedule")
-		e.must([]byte(taintSandbox("taint-reapplied")), "kubectl", "--context", ctx, "apply", "-f", "-")
+		e.must([]byte(taintSandbox("taint-reapplied")), "kubectl", append([]string{"--context", ctx}, append(asBoxeController, "apply", "-f", "-")...)...)
 		e.waitScheduledAfterTaint(t, "taint-reapplied")
 		states, lines := w.since(mark)
 		t.Logf("taint watch:\n%s", strings.Join(lines, "\n"))

@@ -28,11 +28,13 @@
 //     holds it for pp-a's host only, and the next visit to pp-b starts a
 //     login) and, copied there by hand, is refused (401 session_invalid);
 //
-//   - claim pp-a, created through the API server with alice's own
-//     OIDC token, is stamped with her API server username and is reachable
-//     by alice under creator: {} and not by bob; mallory, whose token
-//     claims alice's email unverified, is refused by the API server and
-//     matches no creator at the gateway.
+//   - alice, with her own OIDC token and RBAC to create claims, is refused
+//     a SandboxClaim by admission (boxe-backend-writer); claim pp-a,
+//     written as boxe-controller with her API server username as its
+//     creator stamp (as boxe-controller copies a boxe Sandbox's), is
+//     reachable by alice under creator: {} and not by bob; mallory, whose
+//     token claims alice's email unverified, is refused by the API server
+//     and matches no creator at the gateway.
 //
 //     go test -tags e2e ./test/e2e/ -run People -count=1 -v
 package e2e
@@ -65,7 +67,7 @@ const (
 )
 
 var ppHostA = "8080-pp-a." + ppNS + ".sandboxes.internal"
-var ppHostB = "8080-pp-b.direct." + ppNS + ".sandboxes.internal"
+var ppHostB = "8080-pp-b." + ppNS + ".sandboxes.internal"
 
 type ppHop struct {
 	URL       string              `json:"url"`
@@ -319,7 +321,7 @@ func TestPeople(t *testing.T) {
 		e.mustKubectl("-n", ns, "create", "secret", "generic", "pp-oidc-client", "--from-file=client-secret="+secretFile)
 	}
 	e.mustKubectl("-n", ppNS, "create", "configmap", "pp-echo", "--from-file=echo.py="+filepath.Join(root, "test", "e2e", "ingress", "echo.py"))
-	e.mustKubectl("apply", "-f", filepath.Join(md, "manifests.yaml"))
+	e.mustKubectl(append(asBoxeController, "apply", "-f", filepath.Join(md, "manifests.yaml"))...)
 	e.must(ppGatewayDeployment(t), "kubectl", "--context", ctx, "apply", "-f", "-")
 	e.waitPodReady(ppNS, "pp-browser", 2*time.Minute)
 
@@ -337,11 +339,19 @@ func TestPeople(t *testing.T) {
 		t.Fatalf("the API server accepted mallory's unverified email: %s", out)
 	}
 
-	// Claim pp-a, created through the API server by alice.
+	// Claim pp-a: refused to alice herself (only boxe-controller writes
+	// claims), then written as boxe-controller with her stamp.
 	claim, _ := os.ReadFile(filepath.Join(md, "claim.yaml"))
-	if out, err := ppKubectlAs(e, aliceKC, string(claim), "create", "-f", "-"); err != nil {
-		t.Fatalf("alice creating claim pp-a: %v %s", err, out)
+	if out, err := ppKubectlAs(e, aliceKC, string(claim), "create", "-f", "-"); err == nil ||
+		!strings.Contains(out, "ValidatingAdmissionPolicy 'boxe-backend-writer'") {
+		t.Fatalf("alice creating claim pp-a: %v %s, want refused by boxe-backend-writer", err, out)
 	}
+	// The stamp is the API server's username for alice's token, as
+	// admission would stamp a boxe Sandbox she created.
+	if out, err := ppKubectlAs(e, aliceKC, "", "auth", "whoami", "-o", "jsonpath={.status.userInfo.username}"); err != nil || out != "oidc:alice@example.com" {
+		t.Fatalf("alice's API server username %q (%v), want oidc:alice@example.com", out, err)
+	}
+	e.must([]byte(claim), "kubectl", append(append([]string{"--context", ctx}, asBoxeController...), "create", "-f", "-")...)
 	stamp := e.jsonpath("sandboxclaim.extensions.agents.x-k8s.io", "pp-a", ppNS, `{.metadata.annotations.boxe\.dev/creator}`)
 	if stamp != "oidc:alice@example.com" {
 		t.Fatalf("claim pp-a stamped %q", stamp)
@@ -365,7 +375,7 @@ func TestPeople(t *testing.T) {
 	if s := e.jsonpath("pod", podA, ppNS, `{.metadata.annotations.boxe\.dev/creator}`); s != "oidc:alice@example.com" {
 		t.Fatalf("pod %s stamped %q", podA, s)
 	}
-	eventually(t, "pod pp-b", 2*time.Minute, func() (bool, string) {
+	eventually(t, "pod pp-b", 4*time.Minute, func() (bool, string) {
 		_, err := e.kubectl("-n", ppNS, "get", "pod", "pp-b")
 		return err == nil, ""
 	})

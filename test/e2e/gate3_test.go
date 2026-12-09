@@ -314,7 +314,7 @@ us-east-1.amazonaws.com:53 {
 	t.Logf("simulator: %s trusts %s:sub = %s, aud sts.amazonaws.com", setup.RoleARN, setup.OIDCProviderARN, aliceID)
 
 	e2eCreateTeamNS(t, g3NS)
-	dlKubectl(t, "apply", "-f", "test/e2e/gate3/manifests.yaml")
+	dlKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/gate3/manifests.yaml")...)
 	guests := map[string]*g3Guest{g3Alice: {claim: g3Alice, spiffe: aliceID}, g3Mallory: {claim: g3Mallory, spiffe: malloryID}}
 	for _, g := range guests {
 		dlEventually(t, 6*time.Minute, "claim "+g.claim+" is bound to a running pod", func() (bool, string) {

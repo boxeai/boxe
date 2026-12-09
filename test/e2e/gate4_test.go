@@ -17,9 +17,10 @@
 //     cap and rate, and its refusal counters are exported.
 //  2. On the pinned agent-sandbox version: the controller runs the
 //     version deploy/agent-sandbox pins; deleting a claim deletes its
-//     Sandbox and pod, and a later claim of the same name by someone else
-//     gets a new Sandbox stamped with its own creator, never the old one;
-//     the warm pool's refills are unstamped.
+//     Sandbox and pod, and a later claim of the same name for someone else
+//     (written as boxe-controller writes a boxe Sandbox's claim, with the
+//     creator's stamp) gets a new Sandbox stamped with its own creator,
+//     never the old one; the warm pool's refills are unstamped.
 //  3. No direct path between two Sandboxes, on one node (A and B) and
 //     across nodes (A and C, both ways), nor from a Sandbox to either
 //     node's own address: TCP gets the Egress Gateway's refusal and a
@@ -207,7 +208,7 @@ func g4Begin(t *testing.T) *g4Setup {
 		}
 	})
 
-	return &g4Setup{e: e, run: run, bName: bName, bHost: "8080-" + bName + ".direct." + g4NS + "." + g4Domain, scaled: scaled}
+	return &g4Setup{e: e, run: run, bName: bName, bHost: "8080-" + bName + "." + g4NS + "." + g4Domain, scaled: scaled}
 }
 
 // g4Start starts the Sandboxes A, B and C and the node listeners.
@@ -222,14 +223,14 @@ func g4Start(t *testing.T, r *g4Setup) {
 		t.Fatal(err)
 	}
 	manifests := strings.ReplaceAll(string(tmpl), "G4_B", bName)
-	if out, err := g4Kubectl(manifests, "apply", "-f", "-"); err != nil {
+	if out, err := g4Kubectl(manifests, append(asBoxeController, "apply", "-f", "-")...); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
 	guest := func(name string) g4Guest {
 		e.waitPodReady(g4NS, name, 6*time.Minute)
 		g := g4Guest{name: name, pod: name, podUID: g4Get(t, "pod", name, "{.metadata.uid}"), sbxUID: g4Get(t, "sandboxes.agents.x-k8s.io", name, "{.metadata.uid}"),
 			ip: g4Get(t, "pod", name, "{.status.podIP}"), node: g4Get(t, "pod", name, "{.spec.nodeName}"),
-			spiffe: "spiffe://boxe.local/ns/" + g4NS + "/direct/" + name}
+			spiffe: "spiffe://boxe.local/ns/" + g4NS + "/sandbox/" + name}
 		t.Logf("Sandbox %s: pod %s, %s on %s", name, g.podUID, g.ip, g.node)
 		return g
 	}
@@ -353,7 +354,7 @@ func g4D3(t *testing.T) {
 	}
 	t.Logf("agent-sandbox controller: %s (pinned)", pin)
 
-	if out, err := g4Kubectl("", "apply", "-f", "test/e2e/gate4/d3.yaml"); err != nil {
+	if out, err := g4Kubectl("", append(asBoxeController, "apply", "-f", "test/e2e/gate4/d3.yaml")...); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
 	defer func() {
@@ -383,9 +384,12 @@ func g4D3(t *testing.T) {
 		}
 		t.Logf("%s: warm %v unstamped", what, warm)
 	}
+	// claim writes claim g4-d3 for user as boxe-controller does for a boxe
+	// Sandbox of user's: the creator stamp copied into both places.
 	claim := func(user string) (sbx, sbxUID, podUID string) {
-		y := "apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxClaim\nmetadata: {name: g4-d3}\nspec:\n  warmPoolRef: {name: g4-warm}\n"
-		if out, err := g4Kubectl(y, "-n", g4NS, "--as="+user, "create", "-f", "-"); err != nil {
+		y := "apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxClaim\nmetadata: {name: g4-d3, annotations: {boxe.dev/creator: " + user + "}}\n" +
+			"spec:\n  warmPoolRef: {name: g4-warm}\n  additionalPodMetadata: {annotations: {boxe.dev/creator: " + user + "}}\n"
+		if out, err := g4Kubectl(y, append(asBoxeController, "-n", g4NS, "create", "-f", "-")...); err != nil {
 			t.Fatalf("claim as %s: %v\n%s", user, err, out)
 		}
 		dlEventually(t, 5*time.Minute, "claim g4-d3 by "+user+" adopts a Sandbox with a running pod", func() (bool, string) {

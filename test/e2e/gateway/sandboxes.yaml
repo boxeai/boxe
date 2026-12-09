@@ -1,10 +1,13 @@
 # Sandboxes on boxe-worker, where the stand-in Tunnel runs. gw-a and
 # gw-recreate are selected by EgressPolicy gw-a; gw-nopolicy by none.
-# gw-recreate is deleted and re-created under the same name by the test.
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+# Each is a template, an empty warm pool and a claim of its name, applied as
+# boxe-controller (test/e2e/backend_test.go). gw-recreate's claim is deleted
+# and re-created under the same name by the test.
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: gw-a, namespace: boxe-e2e-gateway}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata: {labels: {boxe.dev/profile: gw-a}}
     spec:
@@ -18,10 +21,21 @@ spec:
       containers:
       - {name: main, image: python:3.13-alpine, command: [sleep, "86400"], resources: {limits: {memory: 256Mi}}}
 ---
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: gw-a, namespace: boxe-e2e-gateway}
+spec: {replicas: 0, sandboxTemplateRef: {name: gw-a}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: gw-a, namespace: boxe-e2e-gateway}
+spec: {warmPoolRef: {name: gw-a}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: gw-recreate, namespace: boxe-e2e-gateway}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata: {labels: {boxe.dev/profile: gw-a}}
     spec:
@@ -35,10 +49,21 @@ spec:
       containers:
       - {name: main, image: python:3.13-alpine, command: [sleep, "86400"], resources: {limits: {memory: 256Mi}}}
 ---
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: gw-recreate, namespace: boxe-e2e-gateway}
+spec: {replicas: 0, sandboxTemplateRef: {name: gw-recreate}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: gw-recreate, namespace: boxe-e2e-gateway}
+spec: {warmPoolRef: {name: gw-recreate}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: gw-nopolicy, namespace: boxe-e2e-gateway}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata: {labels: {boxe.dev/profile: gw-none}}
     spec:
@@ -51,3 +76,13 @@ spec:
       terminationGracePeriodSeconds: 0
       containers:
       - {name: main, image: python:3.13-alpine, command: [sleep, "86400"], resources: {limits: {memory: 256Mi}}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: gw-nopolicy, namespace: boxe-e2e-gateway}
+spec: {replicas: 0, sandboxTemplateRef: {name: gw-nopolicy}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: gw-nopolicy, namespace: boxe-e2e-gateway}
+spec: {warmPoolRef: {name: gw-nopolicy}}

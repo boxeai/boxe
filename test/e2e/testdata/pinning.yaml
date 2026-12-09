@@ -5,6 +5,8 @@
 # credential is refused. The origin logs, per request, the Authorization
 # values it received and never echoes a header back. The test creates the
 # namespace, the Secret (a random value per run) and the origin's TLS Secret.
+# The Sandbox is a template, an empty warm pool and a claim of its name;
+# the test applies this file as boxe-controller (test/e2e/backend_test.go).
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: pin-main, namespace: boxe-e2e-pin}
@@ -18,10 +20,11 @@ spec:
   - https:
       hosts: [pin-plain.boxe-e2e-pin.svc.cluster.local]
 ---
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: pin-guest, namespace: boxe-e2e-pin}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata:
       labels: {boxe.dev/profile: pin-e2e}
@@ -47,6 +50,16 @@ spec:
         projected:
           sources:
           - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: pin-guest, namespace: boxe-e2e-pin}
+spec: {replicas: 0, sandboxTemplateRef: {name: pin-guest}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: pin-guest, namespace: boxe-e2e-pin}
+spec: {warmPoolRef: {name: pin-guest}}
 ---
 # Logs one JSON line per request: port, method, path, Host and the
 # Authorization values. Answers 200 "BOXE-PIN-ORIGIN" and nothing else.

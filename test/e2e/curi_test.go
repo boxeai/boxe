@@ -46,7 +46,7 @@ const (
 	cuNS       = "boxe-e2e-curi"
 	cuSharedNS = "boxe-e2e-curi-shared"
 	cuPod      = "cu-guest"
-	cuSPIFFE   = "spiffe://boxe.local/ns/" + cuNS + "/direct/" + cuPod
+	cuSPIFFE   = "spiffe://boxe.local/ns/" + cuNS + "/sandbox/" + cuPod
 )
 
 func cuHost(svc string) string { return svc + "." + cuNS + ".svc.cluster.local" }
@@ -138,7 +138,7 @@ kubectl --context %[1]s -n %[2]s create secret generic cu-shared --from-file=key
 kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file=key=%[3]s/unlabelled --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
 		dlCtx, cuSharedNS, f))
 	e2eGrant(t, cuNS, cuSharedNS)
-	dlKubectl(t, "apply", "-f", "test/e2e/curi/manifests.yaml")
+	dlKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/curi/manifests.yaml")...)
 	if got := dlKubectl(t, "-n", cuNS, "get", "egresspolicy", "cu-main", "-o", "jsonpath={.spec.rules[4].http.effects.replaceHeaders[0].sandboxJwt.expirationSeconds}"); got != "600" {
 		t.Fatalf("effects not stored as written (%q): is the CRD current?", got)
 	}

@@ -288,7 +288,8 @@ data:
 	}
 	awpKubectl(t, "-n", awpInstallNS, "rollout", "restart", "deploy/"+awpProvider)
 
-	awpKubectl(t, "apply", "-f", "test/e2e/awsprovider/clients.yaml", "-f", "test/e2e/awsprovider/sandboxes.yaml")
+	awpKubectl(t, "apply", "-f", "test/e2e/awsprovider/clients.yaml")
+	awpKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/awsprovider/sandboxes.yaml")...)
 	awpKubectl(t, "-n", awpInstallNS, "rollout", "status", "deploy/"+awpProvider, "--timeout=120s")
 	awpKubectl(t, "-n", awpSimNS, "rollout", "status", "deploy/floci", "--timeout=300s")
 	awpKubectl(t, "-n", awpInstallNS, "wait", "pod/"+awpGateway, "--for=condition=Ready", "--timeout=120s")
@@ -348,8 +349,8 @@ stringData: {AWS_ACCESS_KEY_ID: %q, AWS_SECRET_ACCESS_KEY: %q}
 	})
 	aUID := awpJSONPath(awpNS, "sandboxes.agents.x-k8s.io", "awp-a", "{.metadata.uid}")
 	bUID := awpJSONPath(awpOtherNS, "sandboxes.agents.x-k8s.io", "awp-b", "{.metadata.uid}")
-	aID := "spiffe://boxe.local/ns/" + awpNS + "/direct/awp-a"
-	bID := "spiffe://boxe.local/ns/" + awpOtherNS + "/direct/awp-b"
+	aID := "spiffe://boxe.local/ns/" + awpNS + "/sandbox/awp-a"
+	bID := "spiffe://boxe.local/ns/" + awpOtherNS + "/sandbox/awp-b"
 	gw := func(args ...string) awpResult { return awpFetch(t, awpInstallNS, awpGateway, args...) }
 	role := func(id, name, uid string) awpResult {
 		return gw("--sandbox="+id, "--sandbox-name="+name, "--sandbox-uid="+uid, "--role-arn="+setup.RoleARN)
@@ -424,8 +425,13 @@ stringData: {AWS_ACCESS_KEY_ID: %q, AWS_SECRET_ACCESS_KEY: %q}
 	})
 
 	// Delete and re-create awp-a: same name and SPIFFE ID, new UID.
-	awpKubectl(t, "-n", awpNS, "delete", "sandboxes.agents.x-k8s.io", "awp-a", "--wait=true", "--timeout=120s")
-	awpKubectl(t, "apply", "-f", "test/e2e/awsprovider/sandboxes.yaml")
+	// Deleting the claim deletes its Sandbox; applying it again (as
+	// boxe-controller) makes a new one of the same name.
+	awpKubectl(t, "-n", awpNS, "delete", "sandboxclaims.extensions.agents.x-k8s.io", "awp-a", "--wait=true", "--timeout=120s")
+	awpEventually(t, 2*time.Minute, "Sandbox awp-a is gone", func() bool {
+		return awpJSONPath(awpNS, "sandboxes.agents.x-k8s.io", "awp-a", "{.metadata.uid}") != aUID
+	})
+	awpKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/awsprovider/sandboxes.yaml")...)
 	var newUID string
 	awpEventually(t, time.Minute, "awp-a is re-created with a new UID", func() bool {
 		newUID = awpJSONPath(awpNS, "sandboxes.agents.x-k8s.io", "awp-a", "{.metadata.uid}")

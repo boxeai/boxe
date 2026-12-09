@@ -93,10 +93,7 @@ func (e igEcho) header(name string) []string {
 	return out
 }
 
-func igHost(port int, name string, direct bool) string {
-	if direct {
-		return fmt.Sprintf("%d-%s.direct.%s.%s", port, name, igNS, igDomain)
-	}
+func igHost(port int, name string) string {
 	return fmt.Sprintf("%d-%s.%s.%s", port, name, igNS, igDomain)
 }
 
@@ -371,14 +368,9 @@ func igIdentity(t *testing.T, e *env, pod, claim string) igSandbox {
 		t.Fatal(err)
 	}
 	sbxUID := strings.TrimSpace(e.mustKubectl("-n", igNS, "get", "sandboxes.agents.x-k8s.io", pod, "-o", "jsonpath={.metadata.uid}"))
-	s := igSandbox{labels: p.Labels, claim: sandboxtoken.SandboxClaim{Namespace: igNS, SandboxName: pod, SandboxUID: sbxUID}}
-	if claim != "" {
-		s.claim.ClaimName, s.claim.ClaimUID = claim, p.Labels["agents.x-k8s.io/claim-uid"]
-		s.spiffeID = "spiffe://boxe.local/ns/" + igNS + "/sandbox/" + claim
-	} else {
-		s.spiffeID = "spiffe://boxe.local/ns/" + igNS + "/direct/" + pod
-	}
-	return s
+	return igSandbox{labels: p.Labels, spiffeID: "spiffe://boxe.local/ns/" + igNS + "/sandbox/" + claim,
+		claim: sandboxtoken.SandboxClaim{Namespace: igNS, SandboxName: pod, SandboxUID: sbxUID,
+			ClaimName: claim, ClaimUID: p.Labels["agents.x-k8s.io/claim-uid"]}}
 }
 
 // Disruptive, runs alone: re-renders boxe-ingress and changes its ClusterRole.
@@ -428,7 +420,7 @@ func TestIngressGateway(t *testing.T) {
 		"--from-file=tls.crt="+write("tls.crt", certPEM), "--from-file=tls.key="+write("tls.key", keyPEM),
 		"--from-file=openid-configuration="+write("disc", disc), "--from-file=jwks.json="+write("jwks", jwks))
 	e.mustKubectl("-n", agentNS, "create", "configmap", "ig-e2e-issuer-ca", "--from-file=ca.pem="+write("ca.pem", caPEM))
-	e.mustKubectl("apply", "-f", filepath.Join(md, "manifests.yaml"))
+	e.mustKubectl(append(asBoxeController, "apply", "-f", filepath.Join(md, "manifests.yaml"))...)
 
 	// The test copy of the gateway: the production Deployment with only the
 	// token issuer and its CA changed, one replica, its own Service.
@@ -468,10 +460,11 @@ spec:
 `, igGateway, agentNS, igGateway)
 	e.must(append(append(depYAML, []byte("\n---\n")...), []byte(svc)...), "kubectl", "--context", ctx, "apply", "-f", "-")
 
-	e.mustKubectl("apply", "-f", filepath.Join(md, "claims.yaml"))
+	e.mustKubectl(append(asBoxeController, "apply", "-f", filepath.Join(md, "claims.yaml"))...)
 	target := igClaimPod(t, e, "ig-target")
 	caller := igClaimPod(t, e, "ig-caller")
-	for _, p := range []string{"ig-direct", "ig-service", "ig-other", "ig-anon", "ig-issuer"} {
+	igClaimPod(t, e, "ig-far")
+	for _, p := range []string{"ig-service", "ig-other", "ig-anon", "ig-issuer"} {
 		eventually(t, "pod "+p, 2*time.Minute, func() (bool, string) {
 			_, err := e.kubectl("-n", igNS, "get", "pod", p)
 			return err == nil, ""
@@ -510,7 +503,7 @@ spec:
 			if h2 {
 				args = append(args, "-h2")
 			}
-			r := svcGet(igHost(8080, "ig-target", false), args...)
+			r := svcGet(igHost(8080, "ig-target"), args...)
 			if r.Status != 200 {
 				t.Fatalf("h2=%v: %+v", h2, r)
 			}
@@ -534,7 +527,7 @@ spec:
 			if len(rid) != 1 || rid[0] == "caller-chosen" || rid[0] != r.Headers["x-request-id"] {
 				t.Fatalf("x-request-id %q (response %q)", rid, r.Headers["x-request-id"])
 			}
-			if r.PeerCert != igHost(8080, "ig-target", false) {
+			if r.PeerCert != igHost(8080, "ig-target") {
 				t.Fatalf("serving certificate names %q", r.PeerCert)
 			}
 			ev := igIngressEvent(t, e, rid[0])
@@ -553,9 +546,9 @@ spec:
 		}
 	})
 
-	t.Run("direct-sandbox-on-the-other-node", func(t *testing.T) {
-		r := svcGet(igHost(8080, "ig-direct", true))
-		if r.Status != 200 || r.echo(t).Hostname != "ig-direct" {
+	t.Run("sandbox-on-the-other-node", func(t *testing.T) {
+		r := svcGet(igHost(8080, "ig-far"))
+		if r.Status != 200 || r.echo(t).Hostname != "ig-far" {
 			t.Fatalf("%+v", r)
 		}
 		allowedReq++
@@ -577,7 +570,7 @@ spec:
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			held = svcGet(igHost(8080, "ig-target", false), "-path", "/hold?s=10")
+			held = svcGet(igHost(8080, "ig-target"), "-path", "/hold?s=10")
 		}()
 		eventually(t, "an open delivery stream", 8*time.Second, func() (bool, string) {
 			v := igMetric(t, e, nodePod, 9465, "boxe_ingress_delivery_open_streams")
@@ -616,29 +609,29 @@ spec:
 		anonGet := func(host string, extra ...string) igResult {
 			return igGet(t, e, "ig-anon", append([]string{"-addr", igProdAddr, "-host", host}, extra...)...)
 		}
-		refused(t, otherGet(igHost(8080, "ig-target", false)), 403, "caller_not_allowed")
-		refused(t, svcGet(igHost(8081, "ig-target", false)), 403, "caller_not_allowed")
+		refused(t, otherGet(igHost(8080, "ig-target")), 403, "caller_not_allowed")
+		refused(t, svcGet(igHost(8081, "ig-target")), 403, "caller_not_allowed")
 		// Unknown port: 9090 is named by a rule but declared by no template.
-		refused(t, svcGet(igHost(9090, "ig-target", false)), 403, "port_not_exposed")
-		// Unknown Sandbox, the wrong hostname form, an unclaimed one.
-		refused(t, svcGet(igHost(8080, "nobody", false)), 403, "sandbox_not_found")
-		refused(t, svcGet(igHost(8080, "ig-direct", false)), 403, "sandbox_not_found")
-		refused(t, svcGet(igHost(8080, warm, true)), 403, "sandbox_not_claimed")
+		refused(t, svcGet(igHost(9090, "ig-target")), 403, "port_not_exposed")
+		// Unknown Sandbox; an unclaimed warm one, which has no identity
+		// name, so no hostname names it.
+		refused(t, svcGet(igHost(8080, "nobody")), 403, "sandbox_not_found")
+		refused(t, svcGet(igHost(8080, warm)), 403, "sandbox_not_found")
 		// No credential; and the test issuer's token at the production
 		// gateway, which trusts only boxe-identity's keys.
-		refused(t, anonGet(igHost(8080, "ig-target", false)), 401, "caller_unauthenticated")
+		refused(t, anonGet(igHost(8080, "ig-target")), 401, "caller_unauthenticated")
 		tok := igSign(t, pool, igIdentity(t, e, caller, "ig-caller"), "boxe-ingress", time.Now())
-		refused(t, anonGet(igHost(8080, "ig-target", false), "-token", tok), 401, "token_invalid")
+		refused(t, anonGet(igHost(8080, "ig-target"), "-token", tok), 401, "token_invalid")
 		// A certificate of any CA but the component CA, here one shaped
 		// like a Sandbox Certificate, fails the TLS handshake: it is never
 		// a Service.
 		forged := igForeignCert(t, "spiffe://boxe.local/ns/"+igNS+"/sandbox/ig-caller")
-		r0 := igGet(t, e, "ig-anon", "-addr", igProdAddr, "-host", igHost(8080, "ig-target", false), "-certdata", forged)
+		r0 := igGet(t, e, "ig-anon", "-addr", igProdAddr, "-host", igHost(8080, "ig-target"), "-certdata", forged)
 		if r0.Status != 0 || r0.Err == "" {
 			t.Fatalf("a foreign client certificate got an HTTP answer: %+v", r0)
 		}
 		// The Host and the TLS server name must agree.
-		r := igGet(t, e, "ig-service", "-addr", igProdAddr, "-host", igHost(8080, "ig-target", false), "-sni", igHost(8080, "nobody", false))
+		r := igGet(t, e, "ig-service", "-addr", igProdAddr, "-host", igHost(8080, "ig-target"), "-sni", igHost(8080, "nobody"))
 		refused(t, r, 421, "host_sni_mismatch")
 	})
 
@@ -673,13 +666,13 @@ spec:
 		addr := ip + ":8443"
 		var r igResult
 		eventually(t, "policy_unknown", time.Minute, func() (bool, string) {
-			r = igGet(t, e, "ig-service", "-addr", addr, "-host", igHost(8080, "ig-target", false))
+			r = igGet(t, e, "ig-service", "-addr", addr, "-host", igHost(8080, "ig-target"))
 			return r.Reason == "policy_unknown", fmt.Sprintf("%+v", r)
 		})
 		refused(t, r, 503, "policy_unknown")
 		restoreRBAC()
 		eventually(t, "the policy cache back", 2*time.Minute, func() (bool, string) {
-			r = igGet(t, e, "ig-service", "-addr", addr, "-host", igHost(8080, "ig-target", false))
+			r = igGet(t, e, "ig-service", "-addr", addr, "-host", igHost(8080, "ig-target"))
 			return r.Status == 200, fmt.Sprintf("%+v", r)
 		})
 		allowedReq++
@@ -688,9 +681,9 @@ spec:
 
 	t.Run("sandbox-callers", func(t *testing.T) {
 		bob := igIdentity(t, e, caller, "ig-caller")
-		direct := igIdentity(t, e, "ig-direct", "")
+		far := igIdentity(t, e, "ig-far", "ig-far")
 		anonGet := func(tok string) igResult {
-			return igGet(t, e, "ig-anon", "-addr", igTestAddr, "-host", igHost(8080, "ig-target", false), "-path", "/headers", "-token", tok)
+			return igGet(t, e, "ig-anon", "-addr", igTestAddr, "-host", igHost(8080, "ig-target"), "-path", "/headers", "-token", tok)
 		}
 		var r igResult
 		eventually(t, "the test gateway loaded the test issuer's keys", time.Minute, func() (bool, string) {
@@ -717,14 +710,20 @@ spec:
 		refused(t, anonGet(igSign(t, pool, bob, "sts.amazonaws.com", time.Now())), 401, "token_wrong_audience")
 		refused(t, anonGet(igSign(t, pool, bob, "boxe-ingress", time.Now().Add(-20*time.Minute))), 401, "token_expired")
 		// The rules admit Sandboxes of profile e2e-ingress only.
-		refused(t, anonGet(igSign(t, pool, direct, "boxe-ingress", time.Now())), 403, "caller_not_allowed")
+		refused(t, anonGet(igSign(t, pool, far, "boxe-ingress", time.Now())), 403, "caller_not_allowed")
 		// Two credentials.
-		refused(t, igGet(t, e, "ig-service", "-addr", igTestAddr, "-host", igHost(8080, "ig-target", false),
+		refused(t, igGet(t, e, "ig-service", "-addr", igTestAddr, "-host", igHost(8080, "ig-target"),
 			"-token", igSign(t, pool, bob, "boxe-ingress", time.Now())), 401, "caller_ambiguous")
 		// A token for a Sandbox that is then deleted, and one re-created
 		// under the same name (new UID).
-		tok := igSign(t, pool, direct, "boxe-ingress", time.Now())
-		e.mustKubectl("-n", igNS, "delete", "sandboxes.agents.x-k8s.io", "ig-direct", "--wait=true", "--timeout=120s")
+		tok := igSign(t, pool, far, "boxe-ingress", time.Now())
+		// Deleting the claim deletes its Sandbox; re-applying it (as
+		// boxe-controller) makes a new one of the same name.
+		e.mustKubectl("-n", igNS, "delete", "sandboxclaims.extensions.agents.x-k8s.io", "ig-far", "--wait=true", "--timeout=120s")
+		eventually(t, "Sandbox ig-far gone", 2*time.Minute, func() (bool, string) {
+			_, err := e.kubectl("-n", igNS, "get", "sandboxes.agents.x-k8s.io", "ig-far")
+			return err != nil, ""
+		})
 		eventually(t, "deleted Sandbox refused", 30*time.Second, func() (bool, string) {
 			r = anonGet(tok)
 			return r.Reason == "caller_sandbox_not_found", fmt.Sprintf("%+v", r)
@@ -733,11 +732,11 @@ spec:
 		var manifests []byte
 		b, _ := os.ReadFile(filepath.Join(md, "manifests.yaml"))
 		for _, d := range strings.Split(string(b), "\n---\n") {
-			if strings.Contains(d, "kind: Sandbox\n") && strings.Contains(d, "name: ig-direct") {
+			if strings.Contains(d, "kind: SandboxClaim\n") && strings.Contains(d, "name: ig-far") {
 				manifests = []byte(d)
 			}
 		}
-		e.must(manifests, "kubectl", "--context", ctx, "apply", "-f", "-")
+		e.must(manifests, "kubectl", append(append([]string{"--context", ctx}, asBoxeController...), "apply", "-f", "-")...)
 		eventually(t, "re-created Sandbox refused", 30*time.Second, func() (bool, string) {
 			r = anonGet(tok)
 			return r.Reason == "caller_sandbox_uid_mismatch", fmt.Sprintf("%+v", r)

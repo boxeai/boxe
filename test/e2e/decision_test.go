@@ -302,7 +302,7 @@ func dlSetup(t *testing.T) string {
 	e2eCreateTeamNS(t, dlNS)
 	setup := exec.Command("bash", "-c", fmt.Sprintf(`set -e
 kubectl --context %[1]s -n %[2]s create configmap dl-probe --from-file=decision_probe.py=test/e2e/testdata/decision_probe.py --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
-kubectl --context %[1]s apply -f test/e2e/testdata/decision.yaml >/dev/null`, dlCtx, dlNS))
+kubectl --context %[1]s %[3]s apply -f test/e2e/testdata/decision.yaml >/dev/null`, dlCtx, dlNS, strings.Join(asBoxeController, " ")))
 	setup.Dir = dlRoot
 	if out, err := setup.CombinedOutput(); err != nil {
 		t.Fatalf("setup: %v\n%s", err, out)

@@ -1,12 +1,14 @@
-# The phase 4 gate's claim-deletion checks (test/e2e/gate4_test.go), namespace boxe-e2e-gate4: users
-# alice and bob may claim from warm pool g4-warm (one warm Sandbox).
+# The phase 4 gate's claim-deletion checks (test/e2e/gate4_test.go), namespace boxe-e2e-gate4: the
+# test writes claims for users alice and bob on warm pool g4-warm (one warm
+# Sandbox) as boxe-controller, and alice deletes hers. Applied as
+# boxe-controller (test/e2e/backend_test.go).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: g4-claimer, namespace: boxe-e2e-gate4}
 rules:
 - apiGroups: [extensions.agents.x-k8s.io]
   resources: [sandboxclaims]
-  verbs: [get, list, create, delete]
+  verbs: [get, list, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

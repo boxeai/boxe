@@ -5,6 +5,8 @@
 # through boxe-egress-upstream-ca) that logs, per request, the credential
 # headers it received. The origin never echoes a header back. The test
 # creates the Secrets (random values per run) and the origin's TLS Secret.
+# The Sandbox is a template, an empty warm pool and a claim of its name;
+# the test applies this file as boxe-controller (test/e2e/backend_test.go).
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: cr-main, namespace: boxe-e2e-creds}
@@ -54,10 +56,11 @@ spec:
       effects:
         replaceHeaders: [{header: Authorization, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-creds/cr-token/nokey"}]
 ---
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: creds-guest, namespace: boxe-e2e-creds}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata:
       labels: {boxe.dev/profile: creds-e2e}
@@ -83,6 +86,16 @@ spec:
         projected:
           sources:
           - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: creds-guest, namespace: boxe-e2e-creds}
+spec: {replicas: 0, sandboxTemplateRef: {name: creds-guest}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: creds-guest, namespace: boxe-e2e-creds}
+spec: {warmPoolRef: {name: creds-guest}}
 ---
 # Logs one JSON line per request: port, method, path, Host and the values of
 # the credential headers. Answers 200 "BOXE-CRED-ORIGIN" and nothing else.

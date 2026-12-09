@@ -2,8 +2,10 @@
 # The test creates ConfigMap fm-scripts (probe.py) and Secrets fm-token and
 # fm-static, and replaces FM_NODE (the Sandbox node the suite reboots last),
 # FM_OTHER (the other Sandbox node) and FM_LISTENER_IP (FM_OTHER's address).
+# fm-a is a template, an empty warm pool and a claim of its name, applied as
+# boxe-controller (test/e2e/backend_test.go).
 #
-#   fm-a          Direct Sandbox on FM_NODE, profile e2e-fm: serves 8080, and
+#   fm-a          Sandbox on FM_NODE, profile e2e-fm: serves 8080, and
 #                 from each container start sends UDP and TCP to
 #                 the listener for 240 s (the node-reboot check)
 #   fm-listener   host-network listener on FM_OTHER, TCP and UDP 47100:
@@ -44,7 +46,7 @@ spec:
         resignAwsSigV4: {credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-failure/fm-static"}
   # 5: this Sandbox's own port 8080, through both gateways.
   - https:
-      hosts: [8080-fm-a.direct.boxe-e2e-failure.sandboxes.internal]
+      hosts: [8080-fm-a.boxe-e2e-failure.sandboxes.internal]
       effects: {sandboxToken: {audience: boxe-ingress}}
 ---
 apiVersion: boxe.boxeai.github.io/v1alpha1
@@ -57,10 +59,11 @@ spec:
     from:
     - sandboxes: {matchLabels: {boxe.dev/profile: e2e-fm}}
 ---
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: fm-a, namespace: boxe-e2e-failure}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata: {labels: {boxe.dev/profile: e2e-fm}}
     spec:
@@ -90,6 +93,16 @@ spec:
         projected:
           sources:
           - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: fm-a, namespace: boxe-e2e-failure}
+spec: {replicas: 0, sandboxTemplateRef: {name: fm-a}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: fm-a, namespace: boxe-e2e-failure}
+spec: {warmPoolRef: {name: fm-a}}
 ---
 apiVersion: v1
 kind: Pod

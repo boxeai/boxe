@@ -223,7 +223,7 @@ func TestThreatMatrix(t *testing.T) {
 		}[disable]
 		var sbx string
 		for _, d := range strings.Split(manifests, "\n---\n") {
-			if strings.Contains(d, "\nkind: Sandbox\n") {
+			if strings.Contains(d, "\nkind: SandboxTemplate\n") {
 				sbx = d
 			}
 		}
@@ -234,7 +234,7 @@ func TestThreatMatrix(t *testing.T) {
 		}
 		paBypass(t, tmNS)
 	}
-	if out, err := g4Kubectl(manifests, "apply", "-f", "-"); err != nil {
+	if out, err := g4Kubectl(manifests, append(asBoxeController, "apply", "-f", "-")...); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
 	if out, err := g4Kubectl("", "apply", "-f", "test/e2e/threat/policy.yaml"); err != nil {
@@ -246,7 +246,7 @@ func TestThreatMatrix(t *testing.T) {
 	}
 	a := g4Guest{name: "tm-a", pod: "tm-a", podUID: tmGet("pod", "tm-a", "{.metadata.uid}"), sbxUID: tmGet("sandboxes.agents.x-k8s.io", "tm-a", "{.metadata.uid}"),
 		ip: tmGet("pod", "tm-a", "{.status.podIP}"), node: tmGet("pod", "tm-a", "{.spec.nodeName}"),
-		spiffe: "spiffe://boxe.local/ns/" + tmNS + "/direct/tm-a"}
+		spiffe: "spiffe://boxe.local/ns/" + tmNS + "/sandbox/tm-a"}
 	if a.node != tmNode {
 		t.Fatalf("tm-a on %s, want %s", a.node, tmNode)
 	}

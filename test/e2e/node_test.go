@@ -327,7 +327,7 @@ func TestNodeAgent(t *testing.T) {
 		"--from-file="+filepath.Join(root, "hack", "enforce-spike", "guest_test.py"),
 		"--from-file="+filepath.Join(td, "no_egress.py"))
 	e.mustKubectl("apply", "-f", filepath.Join(td, "others.yaml"))
-	e.mustKubectl("apply", "-f", filepath.Join(td, "sandboxes.yaml"))
+	e.mustKubectl(append(asBoxeController, "apply", "-f", filepath.Join(td, "sandboxes.yaml"))...)
 	for _, p := range [][2]string{{ns, "outsider"}, {ns, "unregistered"}, {"kube-system", "boxe-e2e-exempt"}} {
 		e.waitPodReady(p[0], p[1], 3*time.Minute)
 	}
@@ -529,7 +529,7 @@ func TestNodeAgent(t *testing.T) {
 	})
 
 	t.Run("unclaimed-warm-pool-pod-has-no-egress", func(t *testing.T) {
-		e.mustKubectl("apply", "-f", filepath.Join(td, "warmpool.yaml"))
+		e.mustKubectl(append(asBoxeController, "apply", "-f", filepath.Join(td, "warmpool.yaml"))...)
 		var warm string
 		eventually(t, "warm pool pod", 2*time.Minute, func() (bool, string) {
 			out, _ := e.kubectl("-n", ns, "get", "pod", "-l", "agents.x-k8s.io/warm-pool-sandbox", "-o", "jsonpath={.items[0].metadata.name}")
@@ -546,7 +546,7 @@ func TestNodeAgent(t *testing.T) {
 		e.noEgress(t, warm)
 
 		// Claiming it registers it in place.
-		e.mustKubectl("apply", "-f", filepath.Join(td, "claim.yaml"))
+		e.mustKubectl(append(asBoxeController, "apply", "-f", filepath.Join(td, "claim.yaml"))...)
 		eventually(t, "claim adoption", 2*time.Minute, func() (bool, string) {
 			out := e.jsonpath("pod", warm, ns, "{.metadata.labels.agents\\.x-k8s\\.io/claim-uid}")
 			return out != "", out
@@ -579,7 +579,8 @@ func TestNodeAgent(t *testing.T) {
 		if listening() == "" {
 			t.Fatalf("listeners on %v not open", ports)
 		}
-		e.mustKubectl("-n", ns, "delete", "sandboxes.agents.x-k8s.io", "sbx-a", "--wait=false")
+		// Deleting the claim deletes its Sandbox and the pod.
+		e.mustKubectl("-n", ns, "delete", "sandboxclaims.extensions.agents.x-k8s.io", "sbx-a", "--wait=false")
 		eventually(t, "rules for "+sbxIface+" removed", time.Minute, func() (bool, string) {
 			tb := e.table()
 			return !strings.Contains(tb, `"`+sbxIface+`"`) && !strings.Contains(tb, sbxUID), tb
