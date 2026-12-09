@@ -1,6 +1,7 @@
-# AWS for Sandboxes of the hand-written template
-# (examples/sandbox-template/sandbox-template.yaml), whose Guests sign with
-# Placeholder keys and AWS_REGION=eu-west-1. The Egress Gateway re-signs
+# AWS for Sandboxes labelled boxe.dev/profile: aws-agent, the label of a
+# SandboxClass whose env gives the Guest Placeholder keys and
+# AWS_REGION=eu-west-1 (examples/aws/class.yaml is such a class), so that
+# its Guests sign with them. The Egress Gateway re-signs
 # each request these rules allow with real credentials. See
 # docs/guides/credentials.md.
 #
@@ -25,7 +26,7 @@ kind: EgressPolicy
 metadata:
   name: aws
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: sandbox-base}}
+  sandboxSelector: {matchLabels: {boxe.dev/profile: aws-agent}}
   rules:
   # One bucket, virtual-hosted, read and write.
   - https:

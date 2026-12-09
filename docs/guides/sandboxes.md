@@ -75,7 +75,7 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sandbox-classes
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: team-agents}]
 ```
 
-Team members using `boxectl` also need namespace RBAC on `sandboxes.boxe.boxeai.github.io`, `pods`/`events` (`get`, `list`), `pods/exec` (`create`, `get`), `egresspolicies`/`ingresspolicies` (`get`, `list`), and optionally `sandboxpools` (see [`examples/model-agent/team.yaml`](../../examples/model-agent/team.yaml)). Never grant Teams write access to `SandboxClass`, `SandboxTemplate`, or agent-sandbox `Sandbox` objects.
+Team members using `boxectl` also need namespace RBAC on `sandboxes.boxe.boxeai.github.io`, `pods`/`events` (`get`, `list`), `pods/exec` (`create`, `get`), `egresspolicies`/`ingresspolicies` (`get`, `list`), and optionally `sandboxpools` (see [`examples/model-agent/team.yaml`](../../examples/model-agent/team.yaml)). `boxe-backend-writer` blocks anyone other than `boxe-controller` and `agent-sandbox` from writing backend objects directly.
 
 ## For Sandbox users
 
@@ -146,7 +146,3 @@ Every class-made Sandbox mounts `ClusterTrustBundle` `boxe.dev:guest-trust:prima
 
 - At `Root`/`Privileged`, the base image also syncs the system trust store and binds a world-readable copy (`/run/boxe/trust` → `/dev/boxe`) into nested Docker/BuildKit containers via a runc shim (disable with `BOXE_NESTED_TRUST=off`; `docker exec` and `buildx docker-container` need manual trust flags).
 - Clients that pin certificates need a `tlsPassthrough` rule (no credential injection).
-
-## Escape hatch: hand-written templates
-
-Platform admins can still author agent-sandbox `SandboxTemplate`, `SandboxWarmPool`, and direct `SandboxClaim` objects when a class cannot express a pod shape ([`examples/sandbox-template/`](../../examples/sandbox-template/)). Admission (`boxe-sandbox-pod`) and `boxe-node` still enforce all node confinement rules, and direct claims cannot target `boxe-*` warm pools.

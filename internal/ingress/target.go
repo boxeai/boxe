@@ -20,24 +20,12 @@ type Target struct {
 
 // ResolveTarget finds the live Sandbox a hostname names, from the watch
 // caches, and refuses a target without an identity before any policy is
-// read: a hostname of the claimed form resolves only to a pod in state
-// Claimed whose claim has that name, one of the direct form only to a pod in
-// state Direct with that name. Unclaimed and Ambiguous pods (a warm-pool
+// read: a hostname resolves only to a pod in state Claimed whose claim has
+// that name. Unclaimed and Ambiguous pods (a warm-pool
 // Sandbox, an adoption half-way) are sandbox_not_claimed and
 // binding_ambiguous; anything else is sandbox_not_found.
 func ResolveTarget(c Cluster, h Host, trustDomain string) (Target, Reason) {
-	var pods []*corev1.Pod
-	if h.Direct {
-		if p := c.Pod(h.Namespace, h.Name); p != nil {
-			pods = []*corev1.Pod{p}
-		}
-	} else {
-		pods = c.PodsByClaimName(h.Namespace, h.Name)
-	}
-	want := sandboxbinding.Claimed
-	if h.Direct {
-		want = sandboxbinding.Direct
-	}
+	pods := c.PodsByClaimName(h.Namespace, h.Name)
 	var found []Target
 	inactive, unclaimed, ambiguous := false, false, false
 	for _, p := range pods {
@@ -48,7 +36,7 @@ func ResolveTarget(c Cluster, h Host, trustDomain string) (Target, Reason) {
 			b = sandboxbinding.Compute(p, nil, trustDomain)
 		}
 		switch {
-		case b.State == want && b.IdentityName == h.Name && b.Namespace == h.Namespace:
+		case b.State == sandboxbinding.Claimed && b.IdentityName == h.Name && b.Namespace == h.Namespace:
 			if !b.Active {
 				inactive = true
 				continue

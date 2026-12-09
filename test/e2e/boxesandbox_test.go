@@ -16,12 +16,12 @@
 //     and its ports are TCP port numbers;
 //   - the claim names the rendered empty pool boxe-<uid>, and the template
 //     and pool are the Sandbox's;
-//   - an ordinary user's claim naming another creator is refused, even with
-//     a forged ownerReference to a boxe Sandbox, and so is her own claim
-//     with that ownerReference;
-//   - boxe-controller is refused when the claim lacks that ownerReference,
-//     the names differ, a stamp is missing or the stamps differ, and any
-//     other service account using its branch is refused;
+//   - there is one front door: a user whose Role lets her create
+//     SandboxClaims, SandboxTemplates, SandboxWarmPools and agent-sandbox
+//     Sandboxes, another service account and a cluster admin are all
+//     refused each of them (boxe-backend-writer), with or without a stamp
+//     or a forged boxe Sandbox owner, and may not relabel or re-point the
+//     boxe Sandbox's claim; boxe-controller's claim is admitted;
 //   - a pre-existing same-named claim is not adopted and survives the boxe
 //     Sandbox's deletion;
 //   - a boxe Sandbox with a missing or empty stamp (the stamp policies
@@ -150,7 +150,7 @@ func TestBoxeSandbox(t *testing.T) {
 		}
 	})
 	e2eCreateTeamNS(t, bxNS)
-	if out, err := crRun("", "--context", crCtx, "apply", "-f", "test/e2e/boxesandbox/objects.yaml"); err != nil {
+	if out, err := crRun("", append([]string{"--context", crCtx, "apply", "-f", "test/e2e/boxesandbox/objects.yaml"}, asBoxeController...)...); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
 
@@ -244,42 +244,45 @@ func TestBoxeSandbox(t *testing.T) {
 	})
 
 	uid := bxGet(t, bxRes, "bx-a", "{.metadata.uid}")
-	t.Run("ordinary-user-claims", func(t *testing.T) {
-		for _, y := range []string{
-			bxClaimYAML("bx-a2", "bob", "bob", "bx-a2", uid),
-			bxClaimYAML("bx-a2", bxAlice, bxAlice, "bx-a2", uid),
-			bxClaimYAML("bx-a2", "bob", "bob", "", ""),
-		} {
-			out, err := bxAs(bxAlice, y, "create", "--dry-run=server", "-f", "-")
-			crRefused(t, "boxe-creator-claim", out, err)
-		}
-	})
-
-	t.Run("controller-branch", func(t *testing.T) {
+	t.Run("one-front-door", func(t *testing.T) {
 		// The shape boxe-controller uses is admitted (dry run).
 		if out, err := bxAs(bxCtrl, bxClaimYAML("bx-a2", bxAlice, bxAlice, "bx-a2", uid), "create", "--dry-run=server", "-f", "-"); err != nil {
-			t.Fatalf("the controller's shape refused: %v %s", err, out)
+			t.Fatalf("the controller's claim refused: %v %s", err, out)
 		}
-		for name, y := range map[string]string{
-			"no-ownerReference":  bxClaimYAML("bx-a2", bxAlice, bxAlice, "", ""),
-			"names-differ":       bxClaimYAML("bx-a2", bxAlice, bxAlice, "bx-a", uid),
-			"meta-stamp-missing": bxClaimYAML("bx-a2", "-", bxAlice, "bx-a2", uid),
-			"pod-stamp-missing":  bxClaimYAML("bx-a2", bxAlice, "-", "bx-a2", uid),
-			"stamps-empty":       bxClaimYAML("bx-a2", "", "", "bx-a2", uid),
-			"stamps-differ":      bxClaimYAML("bx-a2", bxAlice, "bob", "bx-a2", uid),
-		} {
-			out, err := bxAs(bxCtrl, y, "create", "--dry-run=server", "-f", "-")
-			if err == nil || !strings.Contains(out, "ValidatingAdmissionPolicy 'boxe-creator-claim'") {
-				t.Errorf("%s: not refused by boxe-creator-claim: %v %s", name, err, out)
+		// Nobody else writes agent-sandbox's objects (boxe-backend-writer):
+		// not alice, whose Role lets her create all four kinds here, not
+		// another service account, not a cluster admin; with a stamp of
+		// her own or a forged boxe Sandbox owner, or none.
+		backend := map[string]string{
+			"claim":         bxClaimYAML("bx-a2", bxAlice, bxAlice, "", ""),
+			"claim-owned":   bxClaimYAML("bx-a2", bxAlice, bxAlice, "bx-a2", uid),
+			"claim-forged":  bxClaimYAML("bx-a2", "bob", "bob", "bx-a2", uid),
+			"template":      "apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxTemplate\nmetadata: {name: bx-own}\nspec: {podTemplate: {spec: {containers: [{name: main, image: x}]}}}\n",
+			"warm-pool":     "apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxWarmPool\nmetadata: {name: bx-own}\nspec: {replicas: 1, sandboxTemplateRef: {name: bx-tmpl}}\n",
+			"agent-sandbox": "apiVersion: agents.x-k8s.io/v1beta1\nkind: Sandbox\nmetadata: {name: bx-own}\nspec: {podTemplate: {spec: {containers: [{name: main, image: x}]}}}\n",
+		}
+		for _, who := range []string{bxAlice, "system:serviceaccount:" + bxNS + ":bx-portal", ""} {
+			for kind, y := range backend {
+				out, err := bxAs(who, y, "create", "--dry-run=server", "-f", "-")
+				if err == nil || !strings.Contains(out, "ValidatingAdmissionPolicy 'boxe-backend-writer'") {
+					t.Errorf("as %q, a %s: not refused by boxe-backend-writer: %v %s", who, kind, err, out)
+				}
 			}
 		}
-		// Any other service account using that branch is refused.
-		out, err := bxAs("system:serviceaccount:"+bxNS+":bx-portal", bxClaimYAML("bx-a2", bxAlice, bxAlice, "bx-a2", uid), "create", "--dry-run=server", "-f", "-")
-		crRefused(t, "boxe-creator-claim", out, err)
+		// Nor changes one: alice and a cluster admin may not relabel or
+		// re-point bx-a's claim.
+		for _, who := range []string{bxAlice, ""} {
+			out, err := bxAs(who, "", "label", bxClaim, "bx-a", "boxe.dev/class=other")
+			crRefused(t, "boxe-backend-writer", out, err)
+			out, err = bxAs(who, "", "patch", bxClaim, "bx-a", "--type=merge", "-p", `{"spec":{"warmPoolRef":{"name":"bx-tmpl"}}}`)
+			crRefused(t, "boxe-backend-writer", out, err)
+		}
 	})
 
 	t.Run("never-adopts", func(t *testing.T) {
-		bxMust(t, bxAlice, bxClaimYAML("bx-pre", "-", "-", "", ""), "create", "-f", "-")
+		// A leftover claim of the same name, which only boxe-controller
+		// can have written: written here as boxe-controller.
+		bxMust(t, "", bxClaimYAML("bx-pre", "-", "-", "", ""), append(asBoxeController, "create", "-f", "-")...)
 		claimUID := bxGet(t, bxClaim, "bx-pre", "{.metadata.uid}")
 		bxMust(t, bxAlice, bxBox("bx-pre", "-"), "create", "-f", "-")
 		bxClaimed(t, "bx-pre", "ClaimNotOwned")

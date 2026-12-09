@@ -15,9 +15,10 @@
 // Its creator stamp, in both places admission checks, is copied
 // from the boxe Sandbox's own stamp, read from the API server immediately
 // before the create. Its controller ownerReference names the boxe Sandbox
-// by UID, so deleting the Sandbox deletes the claim. The boxe-creator-claim
-// admission policy lets only boxe-controller write a creator other than its
-// own, and only on a claim of exactly that shape.
+// by UID, so deleting the Sandbox deletes the claim. The boxe-backend-writer
+// admission policy lets only boxe-controller create claims, templates and
+// warm pools, so nobody else can write a claim, or a backend object the
+// reconciler would take for its own.
 //
 // Fail closed, everywhere:
 //   - no claim while the Sandbox cannot be read, or carries no stamp;

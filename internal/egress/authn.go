@@ -128,7 +128,7 @@ func (a *Authenticator) Authenticate(r ConnectRequest) (*Accepted, *Refusal) {
 	// Step 10.
 	b := sandboxbinding.Compute(pod, sbx, a.TrustDomain)
 	switch b.State {
-	case sandboxbinding.Claimed, sandboxbinding.Direct:
+	case sandboxbinding.Claimed:
 	case sandboxbinding.Unclaimed:
 		return nil, &Refusal{Status: 403, Reason: ReasonSandboxNotClaimed, Peer: peer}
 	case sandboxbinding.Ambiguous:

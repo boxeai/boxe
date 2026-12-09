@@ -238,6 +238,13 @@ func TestSandboxTokenRefusals(t *testing.T) {
 	tok = mintToken(t, h.keys, "spiffe://boxe.local/ns/research/sandbox/alice-1", DefaultAudience,
 		sandboxtoken.SandboxClaim{Namespace: teamNS, SandboxName: "coding-y", SandboxUID: "sbx-b", ClaimName: "bob-1", ClaimUID: "claim-b"}, h.now)
 	h.refused(h.asSandbox(h.request(webHost), tok), ReasonTokenInvalid)
+	// A sub of the old direct form, and a token naming no claim.
+	tok = mintToken(t, h.keys, "spiffe://boxe.local/ns/research/direct/coding-y", DefaultAudience,
+		sandboxtoken.SandboxClaim{Namespace: teamNS, SandboxName: "coding-y", SandboxUID: "sbx-b"}, h.now)
+	h.refused(h.asSandbox(h.request(webHost), tok), ReasonTokenInvalid)
+	tok = mintToken(t, h.keys, "spiffe://boxe.local/ns/research/sandbox/coding-y", DefaultAudience,
+		sandboxtoken.SandboxClaim{Namespace: teamNS, SandboxName: "coding-y", SandboxUID: "sbx-b"}, h.now)
+	h.refused(h.asSandbox(h.request(webHost), tok), ReasonTokenInvalid)
 	// Two tokens.
 	r := h.asSandbox(h.request(webHost), h.bobToken(DefaultAudience, h.now))
 	r.hdrs[HeaderSandboxToken] = append(r.hdrs[HeaderSandboxToken], "x")
@@ -316,21 +323,25 @@ func TestRequestShape(t *testing.T) {
 func TestTargetsWithoutIdentityAndUnknownTargets(t *testing.T) {
 	h := newHarness(t)
 	h.c.add("pool-abcde", "sbx-w", "", "", "pool", map[string]string{"boxe.dev/profile": "coding"}, 8080)
-	h.c.add("direct-1", "sbx-d", "", "", "", map[string]string{"boxe.dev/profile": "coding"}, 8080)
+	h.c.add("orphan-1", "sbx-n", "", "", "", map[string]string{"boxe.dev/profile": "coding"}, 8080)
+	adopting := h.c.add("adopting", "sbx-a", "adopt-1", "claim-a", "", map[string]string{"boxe.dev/profile": "coding"}, 8080)
+	delete(adopting.Labels, "agents.x-k8s.io/claim-uid")
 	svc := func(host string) req { return h.asService(h.request(host), runnerID) }
 	h.refused(svc("8080-nobody.research.sandboxes.internal"), ReasonSandboxNotFound)
 	h.refused(svc("8080-alice-1.other.sandboxes.internal"), ReasonSandboxNotFound)
-	// A warm-pool Sandbox has no identity: refused before the engine.
-	h.refused(svc("8080-pool-abcde.direct.research.sandboxes.internal"), ReasonSandboxNotClaimed)
-	// The direct form reaches only Direct Sandboxes, the claimed form only claims.
-	h.allowed(svc("8080-direct-1.direct.research.sandboxes.internal"))
-	h.refused(svc("8080-direct-1.research.sandboxes.internal"), ReasonSandboxNotFound)
-	h.refused(svc("8080-coding-x.direct.research.sandboxes.internal"), ReasonSandboxNotFound)
+	// A warm-pool Sandbox and a Sandbox no claim owns have no identity and
+	// no claim name: nothing reaches them.
+	h.refused(svc("8080-pool-abcde.research.sandboxes.internal"), ReasonSandboxNotFound)
+	h.refused(svc("8080-orphan-1.research.sandboxes.internal"), ReasonSandboxNotFound)
+	// A hostname of the old direct form is outside the scheme.
+	h.refused(svc("8080-orphan-1.direct.research.sandboxes.internal"), ReasonHostUnknown)
+	// A Sandbox half-way through adoption has no identity yet: refused
+	// before the engine.
+	h.refused(svc("8080-adopt-1.research.sandboxes.internal"), ReasonSandboxNotClaimed)
 	// Ambiguous: the pod names a claim the Sandbox has no owner reference for.
 	p := h.c.add("odd", "sbx-o", "", "", "", nil, 8080)
 	p.Annotations["agents.x-k8s.io/claim-name"] = "odd-claim"
 	h.refused(svc("8080-odd-claim.research.sandboxes.internal"), ReasonBindingAmbiguous)
-	h.refused(svc("8080-odd.direct.research.sandboxes.internal"), ReasonBindingAmbiguous)
 	// Terminating.
 	h.c.pods[teamNS+"/coding-x"].DeletionTimestamp = &metav1.Time{Time: h.now}
 	h.refused(svc(webHost), ReasonPodNotActive)
@@ -472,7 +483,8 @@ func TestHostUnknownReadsNoClusterState(t *testing.T) {
 // response on the wire; the event keeps the precise reason.
 func TestPreAdmissionRefusalsIdentical(t *testing.T) {
 	h := newHarness(t)
-	h.c.add("pool-abcde", "sbx-w", "", "", "pool", map[string]string{"boxe.dev/profile": "coding"}, 8080)
+	adopting := h.c.add("adopting", "sbx-a", "adopt-1", "claim-a", "", map[string]string{"boxe.dev/profile": "coding"}, 8080)
+	delete(adopting.Labels, "agents.x-k8s.io/claim-uid")
 	p := h.c.add("odd", "sbx-o", "", "", "", nil, 8080)
 	p.Annotations["agents.x-k8s.io/claim-name"] = "odd-claim"
 	h.c.add("gone", "sbx-g", "gone-1", "claim-g", "", map[string]string{"boxe.dev/profile": "coding"}, 8080)
@@ -492,7 +504,7 @@ func TestPreAdmissionRefusalsIdentical(t *testing.T) {
 		reason Reason
 	}{
 		{"8080-nobody.research.sandboxes.internal", ReasonSandboxNotFound},
-		{"8080-pool-abcde.direct.research.sandboxes.internal", ReasonSandboxNotClaimed},
+		{"8080-adopt-1.research.sandboxes.internal", ReasonSandboxNotClaimed},
 		{"8080-odd-claim.research.sandboxes.internal", ReasonBindingAmbiguous},
 		{"8080-gone-1.research.sandboxes.internal", ReasonPodNotActive},
 		{"8080-plain-1.research.sandboxes.internal", ReasonNoIngressPolicy},

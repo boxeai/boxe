@@ -47,8 +47,8 @@ type IdentityServiceClient interface {
 	// MintSandboxCertificate signs a one-hour Sandbox Certificate for the
 	// Sandbox whose pod is named in the request, after checking that the caller
 	// is boxe-node on the node that pod is scheduled to, that the pod UID matches
-	// the live pod, and that the Sandbox has an identity (it is claimed, or was
-	// created without a claim). Only the public key is taken from the request;
+	// the live pod, and that the Sandbox has an identity (it is claimed). Only
+	// the public key is taken from the request;
 	// everything in the certificate comes from the live objects.
 	//
 	// Every refusal carries a gRPC status code and exactly one
@@ -59,8 +59,8 @@ type IdentityServiceClient interface {
 	// MintSandboxToken signs a Sandbox Token (an RS256 JWT, 5 to 60 minutes)
 	// naming the Sandbox in the request, for the audience in the request, after
 	// checking that the caller is boxe-egress or boxe-credprovider-aws, that the
-	// live Sandbox has the request's UID, that it has an identity (claimed, or
-	// created without a claim) and that its pod is running. Everything in the
+	// live Sandbox has the request's UID, that it has an identity (it is
+	// claimed) and that its pod is running. Everything in the
 	// token but the audience and lifetime comes from the live objects.
 	//
 	// Refusals have the same shape as MintSandboxCertificate's, with ErrorInfo
@@ -105,8 +105,8 @@ type IdentityServiceServer interface {
 	// MintSandboxCertificate signs a one-hour Sandbox Certificate for the
 	// Sandbox whose pod is named in the request, after checking that the caller
 	// is boxe-node on the node that pod is scheduled to, that the pod UID matches
-	// the live pod, and that the Sandbox has an identity (it is claimed, or was
-	// created without a claim). Only the public key is taken from the request;
+	// the live pod, and that the Sandbox has an identity (it is claimed). Only
+	// the public key is taken from the request;
 	// everything in the certificate comes from the live objects.
 	//
 	// Every refusal carries a gRPC status code and exactly one
@@ -117,8 +117,8 @@ type IdentityServiceServer interface {
 	// MintSandboxToken signs a Sandbox Token (an RS256 JWT, 5 to 60 minutes)
 	// naming the Sandbox in the request, for the audience in the request, after
 	// checking that the caller is boxe-egress or boxe-credprovider-aws, that the
-	// live Sandbox has the request's UID, that it has an identity (claimed, or
-	// created without a claim) and that its pod is running. Everything in the
+	// live Sandbox has the request's UID, that it has an identity (it is
+	// claimed) and that its pod is running. Everything in the
 	// token but the audience and lifetime comes from the live objects.
 	//
 	// Refusals have the same shape as MintSandboxCertificate's, with ErrorInfo

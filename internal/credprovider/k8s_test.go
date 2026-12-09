@@ -225,10 +225,10 @@ func TestFetchSecret(t *testing.T) {
 		if string(resp.OpaqueBytes) != secret1 {
 			t.Fatalf("value %q", resp.OpaqueBytes)
 		}
-		// A direct Sandbox in the same namespace too.
+		// A SPIFFE ID of the old direct form names no identity: refused.
 		resp, err = f.call(t, gw, req("spiffe://boxe.local/ns/research/direct/build-7", team, "anthropic", "api-key"))
-		if err != nil || string(resp.OpaqueBytes) != secret1 {
-			t.Fatalf("direct: %v %q", err, resp.GetOpaqueBytes())
+		if err == nil || len(resp.GetOpaqueBytes()) != 0 {
+			t.Fatalf("a direct-form SPIFFE ID was served: %v %q", err, resp.GetOpaqueBytes())
 		}
 	})
 

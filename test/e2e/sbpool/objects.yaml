@@ -5,7 +5,8 @@
 #
 # sp-alice may create Sandboxes, SandboxPools, SandboxClaims and
 # SandboxWarmPools here and use sp-warm; sp-bob may create the same and use
-# nothing. The EgressPolicy
+# nothing. RBAC lets them write claims and warm pools, so that the test
+# shows admission (boxe-backend-writer) refusing them. The EgressPolicy
 # selects boxe.dev/class: sp-warm.
 apiVersion: v1
 kind: Namespace

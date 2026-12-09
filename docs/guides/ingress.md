@@ -25,7 +25,7 @@ Full schema: [IngressPolicy reference](../reference/ingresspolicy.md).
 boxectl sandbox create b --class reviewer -n research --port 8080
 ```
 
-Each declared port gets hostname `https://<port>-<sandbox>.<namespace>.<ingress-domain>/` (visible in `boxectl sandbox get` and `status.hostnames`; directly created agent-sandbox Sandboxes use `.direct.<namespace>.`). Callers trust `ClusterTrustBundle` signer `boxe.dev/ingress-serving`. DNS setup: [DNS for the ingress domain](../install.md#dns-for-the-ingress-domain).
+Each declared port gets hostname `https://<port>-<sandbox>.<namespace>.<ingress-domain>/` (visible in `boxectl sandbox get` and `status.hostnames`). Callers trust `ClusterTrustBundle` signer `boxe.dev/ingress-serving`. DNS setup: [DNS for the ingress domain](../install.md#dns-for-the-ingress-domain).
 
 ## 2. Write and test an `IngressPolicy`
 

@@ -17,7 +17,7 @@ import (
 //   - A sandboxToken rule is https, names the install's audience exactly,
 //     and every one of its host patterns lies in the ingress domain: an
 //     exact name at least two labels below it (the scheme's hostnames,
-//     <port>-<claim>.<ns>.<domain> or <port>-<name>.direct.<ns>.<domain>),
+//     <port>-<claim>.<ns>.<domain>),
 //     or "*.<parent>" with parent at least one label below it.
 //   - Any other rule naming a pattern in the ingress domain (an exact name
 //     or a wildcard at or under it) is Invalid.
@@ -136,7 +136,7 @@ func (in Install) checkIngressHosts(field string, cred *Credential, patterns []H
 				errs = append(errs, fmt.Sprintf("%s.hosts: %s is not in the ingress domain %s: a Sandbox Token is attached only for hostnames of the ingress domain", field, p, in.IngressDomain))
 			case p.kind == kindExact && labelsBelow(p.name, in.IngressDomain) < 2,
 				p.kind == kindWildcard && labelsBelow(p.name, in.IngressDomain) < 1:
-				errs = append(errs, fmt.Sprintf("%s.hosts: %s matches no hostname of the ingress scheme (<port>-<sandbox>.<namespace>.%s, or <port>-<sandbox>.direct.<namespace>.%s)", field, p, in.IngressDomain, in.IngressDomain))
+				errs = append(errs, fmt.Sprintf("%s.hosts: %s matches no hostname of the ingress scheme (<port>-<sandbox>.<namespace>.%s)", field, p, in.IngressDomain))
 			}
 		}
 		return errs

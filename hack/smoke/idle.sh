@@ -6,10 +6,10 @@
 set -euo pipefail
 IDLE="${IDLE:-360}"
 kubectl --context kind-boxe apply -f "$(dirname "$0")/idle.yaml" >/dev/null
-kubectl --context kind-boxe -n boxe-smoke wait --for=condition=Ready pod/idle --timeout=180s >/dev/null
+kubectl --context kind-boxe -n boxe-smoke wait --for=jsonpath='{.status.phase}'=Ready sandboxes.boxe.boxeai.github.io/idle --timeout=180s >/dev/null
 kubectl --context kind-boxe -n boxe-smoke exec idle -- python3 -c "
 import socket, ssl, time, sys
-ctx = ssl.create_default_context(cafile='/trust/mitm.pem')
+ctx = ssl.create_default_context(cafile='/etc/boxe/trust/boxe-mitm.pem')
 s = ctx.wrap_socket(socket.create_connection(('example.com', 443), timeout=15), server_hostname='example.com')
 def req():
     s.sendall(b'GET / HTTP/1.1\r\nHost: example.com\r\nConnection: keep-alive\r\n\r\n')

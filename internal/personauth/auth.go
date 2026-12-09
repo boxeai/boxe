@@ -299,8 +299,8 @@ func (r Reply) Header(name string) []string {
 }
 
 // cookie formats a Set-Cookie value with the attributes every gateway
-// cookie has: host-only (never a Domain attribute, since
-// x.direct.<ns>.<domain> sits under <ns>.<domain>), Path=/, Secure,
+// cookie has: host-only (never a Domain attribute, so a Sandbox's cookie
+// never reaches another hostname), Path=/, Secure,
 // HttpOnly, SameSite=Lax. maxAge 0 deletes it.
 func cookie(name, value string, maxAge time.Duration) string {
 	return name + "=" + value + "; Path=/; Max-Age=" + strconv.Itoa(int(maxAge/time.Second)) + "; Secure; HttpOnly; SameSite=Lax"

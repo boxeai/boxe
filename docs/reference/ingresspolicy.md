@@ -61,4 +61,4 @@ spec:
 
 1. `boxe-ingress` authenticates exactly one credential (component mTLS cert, `boxe-sandbox-token`, or OIDC cookie/bearer token), resolves the hostname to a live Sandbox + port, evaluates selecting valid `IngressPolicy` rules, and verifies the port is declared in `spec.ports`.
 2. Pre-admission refusals return masked `403 not_allowed` (exact reason in [decision events](./decision-events.md); creators see exact reasons). Forwarded requests carry `boxe-caller` with all caller-supplied identity headers stripped.
-3. **Hostnames:** `<port>-<name>.<namespace>.<ingress-domain>` (or `<port>-<name>.direct.<namespace>.<ingress-domain>` for directly created agent-sandbox Sandboxes; `<port>-<name>` ≤63 chars; also listed in [`status.hostnames`](./sandbox.md#status)). Calling from another Sandbox also requires an `EgressPolicy` with [`sandboxToken`](./egresspolicy.md#the-ingress-domain).
+3. **Hostnames:** `<port>-<name>.<namespace>.<ingress-domain>` (`<port>-<name>` ≤63 chars; also listed in [`status.hostnames`](./sandbox.md#status)). Calling from another Sandbox also requires an `EgressPolicy` with [`sandboxToken`](./egresspolicy.md#the-ingress-domain).

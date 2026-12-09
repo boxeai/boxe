@@ -252,9 +252,9 @@ func (s *Server) mint(ctx context.Context, req *identityv1.MintSandboxCertificat
 		return nil, node, refuse(codes.Unavailable, identityv1.FailureReason_DEPENDENCY_UNAVAILABLE, "cannot read the Sandbox")
 	}
 	b := sandboxbinding.Compute(pod, &sbx.ObjectMeta, s.trustDomain)
-	// 11: Claimed or Direct.
+	// 11: Claimed.
 	switch b.State {
-	case sandboxbinding.Claimed, sandboxbinding.Direct:
+	case sandboxbinding.Claimed:
 	case sandboxbinding.NotSandbox:
 		return nil, node, refuse(codes.NotFound, identityv1.FailureReason_SANDBOX_NOT_FOUND, "pod is not this Sandbox's pod")
 	case sandboxbinding.Unclaimed:

@@ -46,9 +46,8 @@ func AWSServerID(trustDomain, installNamespace string) (spiffeid.ID, error) {
 }
 
 // SandboxNamespace returns the namespace of a Sandbox SPIFFE ID in
-// trustDomain: spiffe://<td>/ns/<ns>/sandbox/<claim> or
-// spiffe://<td>/ns/<ns>/direct/<sandbox>. Component IDs and anything else
-// are refused.
+// trustDomain: spiffe://<td>/ns/<ns>/sandbox/<claim>. Component IDs and
+// anything else are refused.
 func SandboxNamespace(trustDomain, raw string) (string, error) {
 	id, err := spiffeid.Parse(raw)
 	if err != nil {
@@ -58,8 +57,8 @@ func SandboxNamespace(trustDomain, raw string) (string, error) {
 		return "", fmt.Errorf("trust domain %q, want %q", id.TrustDomain, trustDomain)
 	}
 	seg := strings.Split(strings.TrimPrefix(id.Path, "/"), "/")
-	if len(seg) != 4 || seg[0] != "ns" || (seg[2] != "sandbox" && seg[2] != "direct") {
-		return "", fmt.Errorf("path %q is not /ns/<namespace>/sandbox/<name> or /ns/<namespace>/direct/<name>", id.Path)
+	if len(seg) != 4 || seg[0] != "ns" || seg[2] != "sandbox" {
+		return "", fmt.Errorf("path %q is not /ns/<namespace>/sandbox/<name>", id.Path)
 	}
 	if len(validation.IsDNS1123Label(seg[1])) != 0 {
 		return "", fmt.Errorf("namespace %q is not a DNS-1123 label", seg[1])
@@ -70,16 +69,15 @@ func SandboxNamespace(trustDomain, raw string) (string, error) {
 	return seg[1], nil
 }
 
-// SandboxIDName returns the namespace, the kind ("sandbox" for a Claimed
-// Sandbox, "direct" for a Direct one) and the last segment (claim name or
-// Sandbox name) of a Sandbox SPIFFE ID, after SandboxNamespace's checks.
-func SandboxIDName(trustDomain, raw string) (ns, kind, name string, err error) {
+// SandboxIDName returns the namespace and the last segment (the claim's
+// name) of a Sandbox SPIFFE ID, after SandboxNamespace's checks.
+func SandboxIDName(trustDomain, raw string) (ns, name string, err error) {
 	if ns, err = SandboxNamespace(trustDomain, raw); err != nil {
-		return "", "", "", err
+		return "", "", err
 	}
 	id, _ := spiffeid.Parse(raw)
 	seg := strings.Split(strings.TrimPrefix(id.Path, "/"), "/")
-	return ns, seg[2], seg[3], nil
+	return ns, seg[3], nil
 }
 
 // Refusal is a failed check: a gRPC code and a message safe to log. A

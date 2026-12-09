@@ -7,7 +7,7 @@ namespace: research
 
 tests:
 - name: one bucket and the regional STS and DynamoDB, re-signed as the role
-  labels: {boxe.dev/profile: sandbox-base}
+  labels: {boxe.dev/profile: aws-agent}
   allow:
   - request: PUT https://research-data.s3.eu-west-1.amazonaws.com/results/run-1.json
     rule: 0

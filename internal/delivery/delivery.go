@@ -371,7 +371,7 @@ func (d *Delivery) check(t Target) (reg nodeagent.Registration, b sandboxbinding
 		return reg, b, http.StatusForbidden, ReasonPodNotActive
 	}
 	switch b.State {
-	case sandboxbinding.Claimed, sandboxbinding.Direct:
+	case sandboxbinding.Claimed:
 	case sandboxbinding.Unclaimed:
 		return reg, b, http.StatusForbidden, ReasonSandboxNotClaimed
 	case sandboxbinding.Ambiguous:

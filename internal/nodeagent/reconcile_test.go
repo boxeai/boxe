@@ -137,18 +137,36 @@ func (w *world) pod(ns, name, uid, ip, iface string, index int, mutate ...func(*
 	return p
 }
 
-// sandbox makes a Direct Sandbox pod (or, with owners, a warm-pool one).
+// sandbox makes the pod of a Sandbox claimed by a claim of its own name
+// (or, with owners, a warm-pool one).
 func (w *world) sandbox(ns, name, uid, ip, iface string, index int, owners ...metav1.OwnerReference) *corev1.Pod {
 	sbxUID := types.UID("sbx-" + uid)
+	claimUID := "claim-" + uid
+	claimed := len(owners) == 0
+	if claimed {
+		owners = []metav1.OwnerReference{{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxClaim",
+			Name: name, UID: types.UID(claimUID), Controller: &yes}}
+	}
 	w.src.sandboxes[ns+"/"+name] = &metav1.ObjectMeta{Namespace: ns, Name: name, UID: sbxUID, OwnerReferences: owners}
 	return w.pod(ns, name, uid, ip, iface, index, func(p *corev1.Pod) {
 		p.OwnerReferences = []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox",
 			Name: name, UID: sbxUID, Controller: &yes}}
 		p.Spec.RuntimeClassName = ptr.To("kata-qemu")
-		if len(owners) > 0 {
+		if claimed {
+			p.Labels = map[string]string{sandboxbinding.LabelClaimUID: claimUID}
+			p.Annotations = map[string]string{sandboxbinding.AnnotationClaimName: name}
+		} else {
 			p.Labels = map[string]string{sandboxbinding.LabelWarmPoolSandbox: "x"}
 		}
 	})
+}
+
+// orphan makes the pod of a Sandbox no claim or warm pool owns.
+func (w *world) orphan(ns, name, uid, ip, iface string, index int) *corev1.Pod {
+	p := w.sandbox(ns, name, uid, ip, iface, index)
+	p.Labels, p.Annotations = nil, nil
+	w.src.sandboxes[ns+"/"+name].OwnerReferences = nil
+	return p
 }
 
 func (w *world) remove(p *corev1.Pod) {
@@ -201,8 +219,9 @@ func TestClassification(t *testing.T) {
 	w.pod("kube-system", "coredns", "dns", "10.244.1.2", "vethsys", 2)
 	w.pod("kube-system", "kube-proxy", "kp", "172.18.0.2", "", 0, func(p *corev1.Pod) { p.Spec.HostNetwork = true })
 	w.pod("kube-system", "done", "done", "10.244.1.3", "vethdone", 3, func(p *corev1.Pod) { p.Status.Phase = corev1.PodSucceeded })
-	w.sandbox("team", "direct", "d", "10.244.1.10", "vethd", 10)
+	w.sandbox("team", "claimed", "d", "10.244.1.10", "vethd", 10)
 	w.sandbox("team", "warm", "warm", "10.244.1.11", "vethwarm", 11, pool)
+	w.orphan("team", "orphan", "orphan", "10.244.1.16", "vethorphan", 16)
 	w.pod("team", "plain", "plain", "10.244.1.12", "vethplain", 12)
 	w.sandbox("team", "noip", "noip", "", "vethnoip", 13)
 	w.pod("team", "elsewhere", "else", "10.244.2.9", "vethelse", 14, func(p *corev1.Pod) { p.Spec.NodeName = "boxe-worker2" })
@@ -225,7 +244,7 @@ func TestClassification(t *testing.T) {
 		t.Fatalf("listeners %v", g.lis.log)
 	}
 	regs := g.Registrations()
-	if len(regs) != 1 || regs[0].Binding.SPIFFEID != "spiffe://boxe.local/ns/team/direct/direct" {
+	if len(regs) != 1 || regs[0].Binding.SPIFFEID != "spiffe://boxe.local/ns/team/sandbox/claimed" {
 		t.Fatalf("registrations %+v", regs)
 	}
 
@@ -235,7 +254,7 @@ func TestClassification(t *testing.T) {
 	}
 }
 
-// TestRuntimeClassNotAllowed: a Direct Sandbox pod under no
+// TestRuntimeClassNotAllowed: a claimed Sandbox pod under no
 // RuntimeClass (runc) or one outside the install's set is not registered,
 // so the standing drop applies and no Tunnel or certificate is asked for;
 // the refusal is logged once per pod with its reason. A pod whose

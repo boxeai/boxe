@@ -89,16 +89,21 @@ func TestReconcileInterfaceSwap(t *testing.T) {
 			lk := links{}
 			addPod := func(name, uid string, index int) {
 				sbxUID := types.UID("sbx-" + uid)
-				src.sandboxes["team/"+name] = &metav1.ObjectMeta{Namespace: "team", Name: name, UID: sbxUID}
+				claimUID := "claim-" + uid
+				src.sandboxes["team/"+name] = &metav1.ObjectMeta{Namespace: "team", Name: name, UID: sbxUID, OwnerReferences: []metav1.OwnerReference{
+					{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxClaim", Name: name, UID: types.UID(claimUID), Controller: &yes}}}
 				src.list = append(src.list, &corev1.Pod{
 					ObjectMeta: metav1.ObjectMeta{Namespace: "team", Name: name, UID: types.UID(uid),
+						Labels:      map[string]string{"agents.x-k8s.io/claim-uid": claimUID},
+						Annotations: map[string]string{"agents.x-k8s.io/claim-name": name},
 						OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox",
 							Name: name, UID: sbxUID, Controller: &yes}}},
 					Spec:   corev1.PodSpec{NodeName: "n", RuntimeClassName: &kata},
 					Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "127.0.0.1"},
 				})
 				lk[types.UID(uid)] = nodeagent.Interface{Name: "vethx", Index: index}
-				h.issuer.SetPod(sandboxcert.Identity{Version: 1, Namespace: "team", SandboxName: name, SandboxUID: string(sbxUID), PodUID: uid})
+				h.issuer.SetPod(sandboxcert.Identity{Version: 1, Namespace: "team", SandboxName: name, SandboxUID: string(sbxUID), PodUID: uid,
+					ClaimName: name, ClaimUID: claimUID})
 			}
 			rec := &recorder{Tunnel: h.tun}
 			base := 41000 + time.Now().Nanosecond()%5000
@@ -153,7 +158,7 @@ func TestReconcileInterfaceSwap(t *testing.T) {
 			c = h.dial(b, "192.0.2.71:443")
 			readLine(t, c)
 			got := h.record("192.0.2.71:443")
-			if got.Identity.PodUID != "uid-b" || got.Identity.SandboxName != "b" || got.SPIFFEID != "spiffe://boxe.local/ns/team/direct/b" {
+			if got.Identity.PodUID != "uid-b" || got.Identity.SandboxName != "b" || got.SPIFFEID != "spiffe://boxe.local/ns/team/sandbox/b" {
 				t.Fatalf("B's listener on vethx presented %s %+v", got.SPIFFEID, got.Identity)
 			}
 			if _, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", a.TunnelPort), time.Second); err == nil {

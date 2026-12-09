@@ -90,7 +90,7 @@ func TestOverMTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	f := newFixture(t, []runtime.Object{directPod()}, []runtime.Object{sandbox(direct, "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08")})
+	f := newFixture(t, []runtime.Object{secondPod()}, []runtime.Object{sandbox(second, "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08", secondOwner)})
 	authz := tlsconfig.AuthorizeMatch(func(id spiffeid.ID) bool { return id.TrustDomain == td })
 	gs := grpc.NewServer(grpc.Creds(credentials.NewTLS(serverSrc.ServerConfig(authz))))
 	identityv1.RegisterIdentityServiceServer(gs, f.srv)
@@ -111,7 +111,7 @@ func TestOverMTLS(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		req := &identityv1.MintSandboxCertificateRequest{
-			PodNamespace: ns, PodName: direct, PodUid: "4e1f2a3b-5c6d-4e7f-8a9b-0c1d2e3f4a05",
+			PodNamespace: ns, PodName: second, PodUid: "4e1f2a3b-5c6d-4e7f-8a9b-0c1d2e3f4a05",
 			CertificateSigningRequest: csrFor(t, p256(t), nil),
 		}
 		resp, err := identityv1.NewIdentityServiceClient(conn).MintSandboxCertificate(ctx, req)
@@ -132,7 +132,7 @@ func TestOverMTLS(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resp.Identity.SpiffeId != "spiffe://boxe.local/ns/research/direct/build-7" {
+		if resp.Identity.SpiffeId != "spiffe://boxe.local/ns/research/sandbox/build-7" {
 			t.Fatalf("identity %v", resp.Identity)
 		}
 	})
@@ -141,7 +141,7 @@ func TestOverMTLS(t *testing.T) {
 		assertRefused(t, err, codes.PermissionDenied, identityv1.FailureReason_CALLER_NOT_NODE_AGENT, req)
 	})
 	t.Run("Sandbox Tokens over mTLS", func(t *testing.T) {
-		running := directPod()
+		running := secondPod()
 		running.Status.Phase = corev1.PodRunning
 		if err := f.pods.Tracker().Update(corev1.SchemeGroupVersion.WithResource("pods"), running, ns); err != nil {
 			t.Fatal(err)
@@ -157,13 +157,13 @@ func TestOverMTLS(t *testing.T) {
 			defer func() { _ = conn.Close() }()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			req := tokenRequest(func(r *identityv1.MintSandboxTokenRequest) { r.SandboxName, r.SandboxUid = direct, directUID })
+			req := tokenRequest(func(r *identityv1.MintSandboxTokenRequest) { r.SandboxName, r.SandboxUid = second, secondUID })
 			resp, err := identityv1.NewIdentityServiceClient(conn).MintSandboxToken(ctx, req)
 			return resp, req, err
 		}
 		for _, sa := range []string{"boxe-egress", "boxe-credprovider-aws"} {
 			resp, _, err := mintToken(t, sa)
-			if err != nil || resp.Identity.SpiffeId != "spiffe://boxe.local/ns/research/direct/build-7" {
+			if err != nil || resp.Identity.SpiffeId != "spiffe://boxe.local/ns/research/sandbox/build-7" {
 				t.Fatalf("%s: %v %v", sa, resp, err)
 			}
 		}

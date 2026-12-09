@@ -36,14 +36,14 @@ import (
 )
 
 const (
-	roleARN   = "arn:aws:iam::000000000000:role/research-sandbox"
-	directID  = "spiffe://boxe.local/ns/research/direct/build-7"
-	directUID = "7307c1a2-5d0e-4b8e-9a51-0c8f2f6d1e01"
-	tokenText = "eyJhbGciOiJSUzI1NiJ9.SANDBOX-TOKEN-SECRET.sig"
-	stsSecret = "STS-SECRET-ACCESS-KEY-xyz"
-	stsToken  = "STS-SESSION-TOKEN-abc"
-	staticKey = "AKIASTATICKEY1"
-	staticSec = "static-secret-value/+="
+	roleARN    = "arn:aws:iam::000000000000:role/research-sandbox"
+	sandboxID  = "spiffe://boxe.local/ns/research/sandbox/build-7"
+	sandboxUID = "7307c1a2-5d0e-4b8e-9a51-0c8f2f6d1e01"
+	tokenText  = "eyJhbGciOiJSUzI1NiJ9.SANDBOX-TOKEN-SECRET.sig"
+	stsSecret  = "STS-SECRET-ACCESS-KEY-xyz"
+	stsToken   = "STS-SESSION-TOKEN-abc"
+	staticKey  = "AKIASTATICKEY1"
+	staticSec  = "static-secret-value/+="
 )
 
 // fakeMinter is boxe-identity: it knows one live Sandbox per (namespace,
@@ -158,9 +158,9 @@ func newAWSFixture(t *testing.T) *awsFixture {
 	c := newClock()
 	f := &awsFixture{minter: &fakeMinter{}, clock: c, logs: &syncBuffer{},
 		sts: &fakeSTS{now: c.Now, lifetime: time.Hour, trusted: "spiffe://boxe.local/ns/research/"}}
-	f.minter.set(team, "build-7", directUID, directID)
+	f.minter.set(team, "build-7", sandboxUID, sandboxID)
 	f.minter.set(team, "coding-x1", "uid-coding-x1", alice) // Claimed by "alice"
-	f.minter.set("other-team", "bob-box", "uid-bob", "spiffe://boxe.local/ns/other-team/direct/bob-box")
+	f.minter.set("other-team", "bob-box", "uid-bob", "spiffe://boxe.local/ns/other-team/sandbox/bob-box")
 	var err error
 	f.srv, err = NewAWSServer(td, installN, f.minter, f.sts, AWSConfig{Now: c.Now}, slog.New(slog.NewJSONHandler(f.logs, nil)))
 	if err != nil {
@@ -180,7 +180,7 @@ func roleReq(spiffe, name, uid, arn string) *credproviderv1.FetchAWSCredentialsR
 // which the k8s provider serves.
 func staticReq(spiffe, ns, name string) *credproviderv1.FetchAWSCredentialsRequest {
 	return &credproviderv1.FetchAWSCredentialsRequest{
-		SandboxSpiffeId: spiffe, SandboxName: "build-7", SandboxUid: directUID, Uri: credentialuri.K8s(ns, name),
+		SandboxSpiffeId: spiffe, SandboxName: "build-7", SandboxUid: sandboxUID, Uri: credentialuri.K8s(ns, name),
 	}
 }
 
@@ -207,7 +207,7 @@ func assertAWSRefused(t *testing.T, err error, code codes.Code) {
 
 func TestAWSRoleServed(t *testing.T) {
 	f := newAWSFixture(t)
-	resp, err := f.srv.FetchAWSCredentials(f.gw, roleReq(directID, "build-7", directUID, roleARN))
+	resp, err := f.srv.FetchAWSCredentials(f.gw, roleReq(sandboxID, "build-7", sandboxUID, roleARN))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,10 +216,10 @@ func TestAWSRoleServed(t *testing.T) {
 		t.Fatalf("response not the STS credentials")
 	}
 	m := f.minter.calls[0]
-	if m.Audience != "sts.amazonaws.com" || m.Namespace != team || m.SandboxName != "build-7" || m.SandboxUid != directUID || m.ExpirationSeconds != 600 {
+	if m.Audience != "sts.amazonaws.com" || m.Namespace != team || m.SandboxName != "build-7" || m.SandboxUid != sandboxUID || m.ExpirationSeconds != 600 {
 		t.Fatalf("mint request %v", m)
 	}
-	if got := f.sts.calls[0]; got != roleARN+"|build-7|"+tokenText+"."+directUID {
+	if got := f.sts.calls[0]; got != roleARN+"|build-7|"+tokenText+"."+sandboxUID {
 		t.Fatalf("STS call %q: want the role, the Sandbox name as session name, the minted token", got)
 	}
 	// A Claimed Sandbox: the session name is the claim's name (the identity
@@ -242,8 +242,8 @@ func TestAWSCacheKeyAndRefresh(t *testing.T) {
 		}
 		return resp.AccessKeyId
 	}
-	first := get(directID, "build-7", directUID, roleARN)
-	if again := get(directID, "build-7", directUID, roleARN); again != first || f.sts.count() != 1 || f.minter.n() != 1 {
+	first := get(sandboxID, "build-7", sandboxUID, roleARN)
+	if again := get(sandboxID, "build-7", sandboxUID, roleARN); again != first || f.sts.count() != 1 || f.minter.n() != 1 {
 		t.Fatalf("second call not served from the cache: %s vs %s, %d STS calls", again, first, f.sts.count())
 	}
 	// Another Sandbox, same role: its own entry.
@@ -255,16 +255,16 @@ func TestAWSCacheKeyAndRefresh(t *testing.T) {
 	}
 	// Still served from the cache with more than RefreshBefore (5m) left.
 	f.clock.add(54 * time.Minute)
-	if k := get(directID, "build-7", directUID, roleARN); k != first || f.sts.count() != 2 {
+	if k := get(sandboxID, "build-7", sandboxUID, roleARN); k != first || f.sts.count() != 2 {
 		t.Fatalf("refreshed too early")
 	}
 	// Within RefreshBefore of expiry: new credentials, before the old expire.
 	f.clock.add(time.Minute + time.Second)
-	refreshed := get(directID, "build-7", directUID, roleARN)
+	refreshed := get(sandboxID, "build-7", sandboxUID, roleARN)
 	if refreshed == first || f.sts.count() != 3 {
 		t.Fatalf("not refreshed before expiry: %s, %d STS calls", refreshed, f.sts.count())
 	}
-	if k := get(directID, "build-7", directUID, roleARN); k != refreshed {
+	if k := get(sandboxID, "build-7", sandboxUID, roleARN); k != refreshed {
 		t.Fatalf("refreshed credentials not cached")
 	}
 	// Sweep drops entries due for refresh (alice's).
@@ -278,7 +278,7 @@ func TestAWSCredentialsTooShortAreNotCached(t *testing.T) {
 	f := newAWSFixture(t)
 	f.sts.lifetime = 4 * time.Minute // less than RefreshBefore
 	for i := range 2 {
-		if _, err := f.srv.FetchAWSCredentials(f.gw, roleReq(directID, "build-7", directUID, roleARN)); err != nil {
+		if _, err := f.srv.FetchAWSCredentials(f.gw, roleReq(sandboxID, "build-7", sandboxUID, roleARN)); err != nil {
 			t.Fatal(err)
 		}
 		if f.sts.count() != i+1 {
@@ -286,7 +286,7 @@ func TestAWSCredentialsTooShortAreNotCached(t *testing.T) {
 		}
 	}
 	f.sts.lifetime = 30 * time.Second // less than MinValidity: not served at all
-	_, err := f.srv.FetchAWSCredentials(f.gw, roleReq(directID, "build-7", directUID, roleARN))
+	_, err := f.srv.FetchAWSCredentials(f.gw, roleReq(sandboxID, "build-7", sandboxUID, roleARN))
 	assertAWSRefused(t, err, codes.Unavailable)
 }
 
@@ -294,13 +294,13 @@ func TestAWSCredentialsTooShortAreNotCached(t *testing.T) {
 // UID) gets new credentials, never its predecessor's.
 func TestAWSRecreatedSandbox(t *testing.T) {
 	f := newAWSFixture(t)
-	old, err := f.srv.FetchAWSCredentials(f.gw, roleReq(directID, "build-7", directUID, roleARN))
+	old, err := f.srv.FetchAWSCredentials(f.gw, roleReq(sandboxID, "build-7", sandboxUID, roleARN))
 	if err != nil {
 		t.Fatal(err)
 	}
 	const newUID = "0a0a0a0a-new-uid"
-	f.minter.set(team, "build-7", newUID, directID)
-	fresh, err := f.srv.FetchAWSCredentials(f.gw, roleReq(directID, "build-7", newUID, roleARN))
+	f.minter.set(team, "build-7", newUID, sandboxID)
+	fresh, err := f.srv.FetchAWSCredentials(f.gw, roleReq(sandboxID, "build-7", newUID, roleARN))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestAWSRecreatedSandbox(t *testing.T) {
 	// A request naming the old UID once the cache entry is due: the identity
 	// service refuses the stale UID, and every entry for it is dropped.
 	f.clock.add(56 * time.Minute)
-	_, err = f.srv.FetchAWSCredentials(f.gw, roleReq(directID, "build-7", directUID, roleARN))
+	_, err = f.srv.FetchAWSCredentials(f.gw, roleReq(sandboxID, "build-7", sandboxUID, roleARN))
 	assertAWSRefused(t, err, codes.FailedPrecondition)
 	if HTTPStatus(err) != 403 {
 		t.Fatalf("HTTPStatus %d", HTTPStatus(err))
@@ -341,16 +341,17 @@ func TestAWSIdentityMismatch(t *testing.T) {
 	if f.sts.count() != 1 || f.srv.CacheLen() != 0 {
 		t.Fatalf("STS calls %d, cache %d: the mismatching token was used or the old entry kept", f.sts.count(), f.srv.CacheLen())
 	}
-	// A Direct SPIFFE ID with another Sandbox name is refused before minting.
+	// A SPIFFE ID of the old direct form names no identity: refused before
+	// minting.
 	n := f.minter.n()
-	_, err = f.srv.FetchAWSCredentials(f.gw, roleReq(directID, "coding-x1", "uid-coding-x1", roleARN))
-	assertAWSRefused(t, err, codes.PermissionDenied)
+	_, err = f.srv.FetchAWSCredentials(f.gw, roleReq("spiffe://boxe.local/ns/research/direct/build-7", "build-7", sandboxUID, roleARN))
+	assertAWSRefused(t, err, codes.InvalidArgument)
 	if f.minter.n() != n {
-		t.Fatal("minted for a mismatching Direct name")
+		t.Fatal("minted for a SPIFFE ID without a claim")
 	}
 	// STS reporting another subject.
-	f.sts.subject = "spiffe://boxe.local/ns/research/direct/other"
-	_, err = f.srv.FetchAWSCredentials(f.gw, roleReq(directID, "build-7", directUID, roleARN))
+	f.sts.subject = "spiffe://boxe.local/ns/research/sandbox/other"
+	_, err = f.srv.FetchAWSCredentials(f.gw, roleReq(sandboxID, "build-7", sandboxUID, roleARN))
 	assertAWSRefused(t, err, codes.PermissionDenied)
 	if f.srv.CacheLen() != 0 {
 		t.Fatal("cached credentials for the wrong subject")
@@ -360,34 +361,34 @@ func TestAWSIdentityMismatch(t *testing.T) {
 func TestAWSChecks(t *testing.T) {
 	f := newAWSFixture(t)
 	long := strings.Repeat("a", 65)
-	f.minter.set(team, long, "uid-long", "spiffe://boxe.local/ns/research/direct/"+long)
+	f.minter.set(team, long, "uid-long", "spiffe://boxe.local/ns/research/sandbox/"+long)
 	for name, c := range map[string]struct {
 		ctx  context.Context
 		req  *credproviderv1.FetchAWSCredentialsRequest
 		code codes.Code
 	}{
-		"no peer":                {context.Background(), roleReq(directID, "build-7", directUID, roleARN), codes.Unauthenticated},
-		"another component":      {peerCtx(installN, "boxe-node"), roleReq(directID, "build-7", directUID, roleARN), codes.Unauthenticated},
-		"the aws provider":       {peerCtx(installN, AWSServiceAccount), roleReq(directID, "build-7", directUID, roleARN), codes.Unauthenticated},
-		"egress elsewhere":       {peerCtx("team", GatewayServiceAccount), roleReq(directID, "build-7", directUID, roleARN), codes.Unauthenticated},
-		"gateway, other domain":  {peerCtxID(spiffeid.MustComponent("other.td", installN, GatewayServiceAccount).URL()), roleReq(directID, "build-7", directUID, roleARN), codes.Unauthenticated},
+		"no peer":                {context.Background(), roleReq(sandboxID, "build-7", sandboxUID, roleARN), codes.Unauthenticated},
+		"another component":      {peerCtx(installN, "boxe-node"), roleReq(sandboxID, "build-7", sandboxUID, roleARN), codes.Unauthenticated},
+		"the aws provider":       {peerCtx(installN, AWSServiceAccount), roleReq(sandboxID, "build-7", sandboxUID, roleARN), codes.Unauthenticated},
+		"egress elsewhere":       {peerCtx("team", GatewayServiceAccount), roleReq(sandboxID, "build-7", sandboxUID, roleARN), codes.Unauthenticated},
+		"gateway, other domain":  {peerCtxID(spiffeid.MustComponent("other.td", installN, GatewayServiceAccount).URL()), roleReq(sandboxID, "build-7", sandboxUID, roleARN), codes.Unauthenticated},
 		"bad caller, bad req":    {peerCtx(team, "intruder"), &credproviderv1.FetchAWSCredentialsRequest{}, codes.Unauthenticated},
-		"no URI":                 {f.gw, &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: directID}, codes.InvalidArgument},
-		"malformed URI":          {f.gw, &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: directID, Uri: credentialuri.AWSRole(roleARN) + "?x"}, codes.InvalidArgument},
-		"a k8s URI":              {f.gw, staticReq(directID, team, "s3-keys"), codes.InvalidArgument},
-		"not role/":              {f.gw, &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: directID, SandboxName: "build-7", SandboxUid: directUID, Uri: "boxe-secret://aws.boxe.dev/user/" + roleARN}, codes.InvalidArgument},
-		"not a role ARN":         {f.gw, roleReq(directID, "build-7", directUID, "arn:aws:iam::000000000000:user/bob"), codes.InvalidArgument},
-		"ARN short account":      {f.gw, roleReq(directID, "build-7", directUID, "arn:aws:iam::0000:role/r"), codes.InvalidArgument},
-		"ARN role name too long": {f.gw, roleReq(directID, "build-7", directUID, "arn:aws:iam::000000000000:role/"+long), codes.InvalidArgument},
-		"empty ARN":              {f.gw, roleReq(directID, "build-7", directUID, ""), codes.InvalidArgument},
-		"component SPIFFE ID":    {f.gw, roleReq("spiffe://boxe.local/ns/boxe-system/sa/boxe-egress", "build-7", directUID, roleARN), codes.InvalidArgument},
-		"other trust domain":     {f.gw, roleReq("spiffe://evil.td/ns/research/direct/build-7", "build-7", directUID, roleARN), codes.InvalidArgument},
-		"no sandbox name":        {f.gw, roleReq(directID, "", directUID, roleARN), codes.InvalidArgument},
-		"bad sandbox UID":        {f.gw, roleReq(directID, "build-7", "uid with space", roleARN), codes.InvalidArgument},
-		"no sandbox UID":         {f.gw, roleReq(directID, "build-7", "", roleARN), codes.InvalidArgument},
-		"session name too long":  {f.gw, roleReq("spiffe://boxe.local/ns/research/direct/"+long, long, "uid-long", roleARN), codes.FailedPrecondition},
-		"role trust refuses":     {f.gw, roleReq(directID, "build-7", directUID, "arn:aws:iam::000000000000:role/other-team"), codes.PermissionDenied},
-		"Sandbox not live":       {f.gw, roleReq("spiffe://boxe.local/ns/research/direct/gone", "gone", "uid-gone", roleARN), codes.FailedPrecondition},
+		"no URI":                 {f.gw, &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: sandboxID}, codes.InvalidArgument},
+		"malformed URI":          {f.gw, &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: sandboxID, Uri: credentialuri.AWSRole(roleARN) + "?x"}, codes.InvalidArgument},
+		"a k8s URI":              {f.gw, staticReq(sandboxID, team, "s3-keys"), codes.InvalidArgument},
+		"not role/":              {f.gw, &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: sandboxID, SandboxName: "build-7", SandboxUid: sandboxUID, Uri: "boxe-secret://aws.boxe.dev/user/" + roleARN}, codes.InvalidArgument},
+		"not a role ARN":         {f.gw, roleReq(sandboxID, "build-7", sandboxUID, "arn:aws:iam::000000000000:user/bob"), codes.InvalidArgument},
+		"ARN short account":      {f.gw, roleReq(sandboxID, "build-7", sandboxUID, "arn:aws:iam::0000:role/r"), codes.InvalidArgument},
+		"ARN role name too long": {f.gw, roleReq(sandboxID, "build-7", sandboxUID, "arn:aws:iam::000000000000:role/"+long), codes.InvalidArgument},
+		"empty ARN":              {f.gw, roleReq(sandboxID, "build-7", sandboxUID, ""), codes.InvalidArgument},
+		"component SPIFFE ID":    {f.gw, roleReq("spiffe://boxe.local/ns/boxe-system/sa/boxe-egress", "build-7", sandboxUID, roleARN), codes.InvalidArgument},
+		"other trust domain":     {f.gw, roleReq("spiffe://evil.td/ns/research/sandbox/build-7", "build-7", sandboxUID, roleARN), codes.InvalidArgument},
+		"no sandbox name":        {f.gw, roleReq(sandboxID, "", sandboxUID, roleARN), codes.InvalidArgument},
+		"bad sandbox UID":        {f.gw, roleReq(sandboxID, "build-7", "uid with space", roleARN), codes.InvalidArgument},
+		"no sandbox UID":         {f.gw, roleReq(sandboxID, "build-7", "", roleARN), codes.InvalidArgument},
+		"session name too long":  {f.gw, roleReq("spiffe://boxe.local/ns/research/sandbox/"+long, long, "uid-long", roleARN), codes.FailedPrecondition},
+		"role trust refuses":     {f.gw, roleReq(sandboxID, "build-7", sandboxUID, "arn:aws:iam::000000000000:role/other-team"), codes.PermissionDenied},
+		"Sandbox not live":       {f.gw, roleReq("spiffe://boxe.local/ns/research/sandbox/gone", "gone", "uid-gone", roleARN), codes.FailedPrecondition},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mints, sts := f.minter.n(), f.sts.count()
@@ -414,7 +415,7 @@ func TestAWSChecks(t *testing.T) {
 		t.Fatal("FetchSecret minted or called STS")
 	}
 	// HTTP mapping: a caller refusal is UNAUTHENTICATED, so 403.
-	_, err = f.srv.FetchAWSCredentials(peerCtx(installN, "boxe-node"), roleReq(directID, "build-7", directUID, roleARN))
+	_, err = f.srv.FetchAWSCredentials(peerCtx(installN, "boxe-node"), roleReq(sandboxID, "build-7", sandboxUID, roleARN))
 	if HTTPStatus(err) != 403 {
 		t.Fatalf("HTTPStatus %d", HTTPStatus(err))
 	}
@@ -424,12 +425,12 @@ func TestAWSChecks(t *testing.T) {
 // caller first, reading nothing (each provider serves its own URIs).
 func TestK8sRefusesAWSRole(t *testing.T) {
 	srv, c := newStatic(t, &syncBuffer{})
-	_, err := srv.FetchAWSCredentials(peerCtx(team, "intruder"), roleReq(directID, "build-7", directUID, roleARN))
+	_, err := srv.FetchAWSCredentials(peerCtx(team, "intruder"), roleReq(sandboxID, "build-7", sandboxUID, roleARN))
 	assertAWSRefused(t, err, codes.Unauthenticated)
-	_, err = srv.FetchAWSCredentials(peerCtx(installN, GatewayServiceAccount), roleReq(directID, "build-7", directUID, roleARN))
+	_, err = srv.FetchAWSCredentials(peerCtx(installN, GatewayServiceAccount), roleReq(sandboxID, "build-7", sandboxUID, roleARN))
 	assertAWSRefused(t, err, codes.InvalidArgument)
 	// A three-segment k8s URI is a Secret key, not static keys.
-	_, err = srv.FetchAWSCredentials(peerCtx(installN, GatewayServiceAccount), &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: directID, Uri: credentialuri.K8s(team, "s3-keys", "x")})
+	_, err = srv.FetchAWSCredentials(peerCtx(installN, GatewayServiceAccount), &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: sandboxID, Uri: credentialuri.K8s(team, "s3-keys", "x")})
 	assertAWSRefused(t, err, codes.InvalidArgument)
 	if secretReads(c) != 0 {
 		t.Fatal("read a Secret")
@@ -449,7 +450,7 @@ func TestAWSStatic(t *testing.T) {
 		secret(team, "bad-id", map[string]string{StaticAccessKeyIDKey: "AKIA/x", StaticSecretAccessKeyKey: staticSec}),
 		secret("other-team", "s3-keys", map[string]string{StaticAccessKeyIDKey: "AKIAOTHER", StaticSecretAccessKeyKey: "other"}),
 	)
-	resp, err := srv.FetchAWSCredentials(gw, staticReq(directID, team, "s3-keys"))
+	resp, err := srv.FetchAWSCredentials(gw, staticReq(sandboxID, team, "s3-keys"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -470,17 +471,17 @@ func TestAWSStatic(t *testing.T) {
 		req  *credproviderv1.FetchAWSCredentialsRequest
 		code codes.Code
 	}{
-		"ungranted namespace": {staticReq(directID, "other-team", "s3-keys"), codes.PermissionDenied},
-		"ungranted Sandbox":   {staticReq("spiffe://boxe.local/ns/other-team/direct/bob-box", team, "s3-keys"), codes.PermissionDenied},
-		"bad namespace":       {staticReq(directID, "Research", "s3-keys"), codes.InvalidArgument},
-		"bad name":            {staticReq(directID, team, "S3_keys"), codes.InvalidArgument},
-		"another caller":      {staticReq(directID, team, "s3-keys"), codes.Unauthenticated},
-		"missing Secret":      {staticReq(directID, team, "nope"), codes.PermissionDenied},
-		"no secret key":       {staticReq(directID, team, "no-secret"), codes.NotFound},
-		"no access key ID":    {staticReq(directID, team, "no-id"), codes.NotFound},
-		"trailing newline":    {staticReq(directID, team, "newline"), codes.FailedPrecondition},
-		"empty value":         {staticReq(directID, team, "empty"), codes.FailedPrecondition},
-		"bad access key ID":   {staticReq(directID, team, "bad-id"), codes.FailedPrecondition},
+		"ungranted namespace": {staticReq(sandboxID, "other-team", "s3-keys"), codes.PermissionDenied},
+		"ungranted Sandbox":   {staticReq("spiffe://boxe.local/ns/other-team/sandbox/bob-box", team, "s3-keys"), codes.PermissionDenied},
+		"bad namespace":       {staticReq(sandboxID, "Research", "s3-keys"), codes.InvalidArgument},
+		"bad name":            {staticReq(sandboxID, team, "S3_keys"), codes.InvalidArgument},
+		"another caller":      {staticReq(sandboxID, team, "s3-keys"), codes.Unauthenticated},
+		"missing Secret":      {staticReq(sandboxID, team, "nope"), codes.PermissionDenied},
+		"no secret key":       {staticReq(sandboxID, team, "no-secret"), codes.NotFound},
+		"no access key ID":    {staticReq(sandboxID, team, "no-id"), codes.NotFound},
+		"trailing newline":    {staticReq(sandboxID, team, "newline"), codes.FailedPrecondition},
+		"empty value":         {staticReq(sandboxID, team, "empty"), codes.FailedPrecondition},
+		"bad access key ID":   {staticReq(sandboxID, team, "bad-id"), codes.FailedPrecondition},
 	} {
 		t.Run(name, func(t *testing.T) {
 			reads := secretReads(client)
@@ -501,7 +502,7 @@ func TestAWSStatic(t *testing.T) {
 	client.PrependReactor("get", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, errors.New("connection refused")
 	})
-	_, err = srv.FetchAWSCredentials(gw, staticReq(directID, team, "s3-keys"))
+	_, err = srv.FetchAWSCredentials(gw, staticReq(sandboxID, team, "s3-keys"))
 	assertAWSRefused(t, err, codes.Unavailable)
 }
 
@@ -531,7 +532,7 @@ func TestAWSDependencyFailures(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newAWSFixture(t)
 			f.minter.failErr, f.minter.failN, f.sts.err, f.sts.badKey = c.mintErr, c.failN, c.stsErr, c.badKey
-			_, err := f.srv.FetchAWSCredentials(f.gw, roleReq(directID, "build-7", directUID, roleARN))
+			_, err := f.srv.FetchAWSCredentials(f.gw, roleReq(sandboxID, "build-7", sandboxUID, roleARN))
 			assertAWSRefused(t, err, c.code)
 			if f.minter.n() != c.mints {
 				t.Fatalf("%d mint calls, want %d", f.minter.n(), c.mints)
@@ -541,7 +542,7 @@ func TestAWSDependencyFailures(t *testing.T) {
 				t.Fatal("refusal cached")
 			}
 			f.minter.failErr, f.sts.err, f.sts.badKey = nil, nil, false
-			if _, err := f.srv.FetchAWSCredentials(f.gw, roleReq(directID, "build-7", directUID, roleARN)); err != nil {
+			if _, err := f.srv.FetchAWSCredentials(f.gw, roleReq(sandboxID, "build-7", sandboxUID, roleARN)); err != nil {
 				t.Fatalf("not asked again after the refusal: %v", err)
 			}
 		})
@@ -549,7 +550,7 @@ func TestAWSDependencyFailures(t *testing.T) {
 	// UNAVAILABLE once, then success within the same call.
 	f := newAWSFixture(t)
 	f.minter.failErr, f.minter.failN = status.Error(codes.Unavailable, "down"), 1
-	if _, err := f.srv.FetchAWSCredentials(f.gw, roleReq(directID, "build-7", directUID, roleARN)); err != nil || f.minter.n() != 2 {
+	if _, err := f.srv.FetchAWSCredentials(f.gw, roleReq(sandboxID, "build-7", sandboxUID, roleARN)); err != nil || f.minter.n() != 2 {
 		t.Fatalf("not retried: %v, %d mints", err, f.minter.n())
 	}
 }
@@ -563,7 +564,7 @@ func TestAWSSingleFlight(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			resp, err := f.srv.FetchAWSCredentials(f.gw, roleReq(directID, "build-7", directUID, roleARN))
+			resp, err := f.srv.FetchAWSCredentials(f.gw, roleReq(sandboxID, "build-7", sandboxUID, roleARN))
 			if err == nil {
 				keys[i] = resp.AccessKeyId
 			}
@@ -597,15 +598,15 @@ func TestAWSRedaction(t *testing.T) {
 			errs = append(errs, err.Error(), fmt.Sprintf("%+v", status.Convert(err).Proto()))
 		}
 	}
-	call(roleReq(directID, "build-7", directUID, roleARN))
-	call(roleReq(directID, "build-7", directUID, roleARN)) // cache hit
-	call(staticReq(directID, team, "s3-keys"))
-	call(staticReq(directID, team, "newline"))
-	f.sts.subject = "spiffe://boxe.local/ns/research/direct/other"
+	call(roleReq(sandboxID, "build-7", sandboxUID, roleARN))
+	call(roleReq(sandboxID, "build-7", sandboxUID, roleARN)) // cache hit
+	call(staticReq(sandboxID, team, "s3-keys"))
+	call(staticReq(sandboxID, team, "newline"))
+	f.sts.subject = "spiffe://boxe.local/ns/research/sandbox/other"
 	f.clock.add(2 * time.Hour)
-	call(roleReq(directID, "build-7", directUID, roleARN))
+	call(roleReq(sandboxID, "build-7", sandboxUID, roleARN))
 	f.sts.subject, f.sts.err = "", &STSError{HTTPStatus: 403, Code: "AccessDenied", Message: "denied"}
-	call(roleReq(directID, "build-7", directUID, roleARN))
+	call(roleReq(sandboxID, "build-7", sandboxUID, roleARN))
 	all := f.logs.String() + strings.Join(errs, "\n")
 	for _, s := range []string{stsSecret, stsToken, "ASIATEMP", tokenText, staticKey, staticSec, "rotated"} {
 		if strings.Contains(all, s) {
@@ -653,7 +654,7 @@ func TestAWSDecisionsD36D37(t *testing.T) {
 	f.minter.set(team, "coding-x9", "uid-coding-x9", claimed)
 	_, err := f.srv.FetchAWSCredentials(f.gw, roleReq(claimed, "coding-x9", "uid-coding-x9", roleARN))
 	assertAWSRefused(t, err, codes.FailedPrecondition)
-	resp, err := static.FetchAWSCredentials(f.gw, staticReq(directID, team, "s3-underscore"))
+	resp, err := static.FetchAWSCredentials(f.gw, staticReq(sandboxID, team, "s3-underscore"))
 	if err != nil || resp.AccessKeyId != "tid_AKIA-store_1" {
 		t.Fatalf("static key ID with '_' and '-': %v, %v", resp, err)
 	}

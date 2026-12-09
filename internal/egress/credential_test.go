@@ -141,7 +141,7 @@ func TestCredentialInjected(t *testing.T) {
 	if rm := resp.GetRequestHeaders().GetResponse().GetHeaderMutation().GetRemoveHeaders(); len(rm) != 2 || rm[0] != "x-request-id" || rm[1] != "boxe-sandbox-token" {
 		t.Fatalf("remove headers %v", rm)
 	}
-	want := fetchCall{apiURI, "spiffe://boxe.local/ns/research/direct/build-7"}
+	want := fetchCall{apiURI, "spiffe://boxe.local/ns/research/sandbox/build-7"}
 	if len(h.creds.calls) != 1 || h.creds.calls[0] != want {
 		t.Fatalf("fetch calls %+v, want %+v", h.creds.calls, want)
 	}

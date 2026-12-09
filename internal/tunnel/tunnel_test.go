@@ -133,13 +133,13 @@ func freePort(t *testing.T) uint16 {
 	return uint16(ln.Addr().(*net.TCPAddr).Port)
 }
 
-// sandbox returns a Direct registration for team/name with pod UID uid on
-// iface, and teaches the identity service about it.
+// sandbox returns a Claimed registration for team/name (claim name) with pod
+// UID uid on iface, and teaches the identity service about it.
 func (h *harness) sandbox(name, uid, iface string) nodeagent.Registration {
 	b := sandboxbinding.Binding{
-		State: sandboxbinding.Direct, Namespace: "team", SandboxName: name, SandboxUID: types.UID("sbx-" + uid),
-		PodName: name, PodUID: types.UID(uid), IdentityName: name,
-		SPIFFEID: "spiffe://" + td + "/ns/team/direct/" + name, PodIP: "127.0.0.1", Active: true,
+		State: sandboxbinding.Claimed, Namespace: "team", SandboxName: name, SandboxUID: types.UID("sbx-" + uid),
+		PodName: name, PodUID: types.UID(uid), ClaimName: name, ClaimUID: types.UID("claim-" + uid), IdentityName: name,
+		SPIFFEID: "spiffe://" + td + "/ns/team/sandbox/" + name, PodIP: "127.0.0.1", Active: true,
 	}
 	id, err := sandboxcert.FromBinding(b)
 	if err != nil {

@@ -32,7 +32,7 @@ const (
 	testAud    = "sts.amazonaws.com"
 	egressID   = "spiffe://boxe.local/ns/boxe-system/sa/boxe-egress"
 	awsID      = "spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-aws"
-	directUID  = "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08"
+	secondUID  = "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08"
 )
 
 // tokenOnlyReasons are the FailureReasons only MintSandboxToken returns.
@@ -97,11 +97,11 @@ func newTokenKeys(t *testing.T, keys ...*sandboxtoken.Key) *tokenKeys {
 
 func tokenFixture(t *testing.T) (*fixture, *tokenKeys) {
 	t.Helper()
-	runningDirect := directPod()
-	runningDirect.Status.Phase = corev1.PodRunning
+	runningSecond := secondPod()
+	runningSecond.Status.Phase = corev1.PodRunning
 	f := newFixture(t,
-		[]runtime.Object{claimedPod(), runningDirect},
-		[]runtime.Object{sandbox(podName, sbxUID, claimOwner), sandbox(direct, directUID)})
+		[]runtime.Object{claimedPod(), runningSecond},
+		[]runtime.Object{sandbox(podName, sbxUID, claimOwner), sandbox(second, secondUID, secondOwner)})
 	keys := newTokenKeys(t, tokenKey(t, 0))
 	if err := f.srv.EnableTokens(testIssuer, keys); err != nil {
 		t.Fatal(err)
@@ -158,11 +158,11 @@ func TestMintSandboxTokenClaimed(t *testing.T) {
 	}
 }
 
-func TestMintSandboxTokenDirectAndLifetimes(t *testing.T) {
+func TestMintSandboxTokenSecondAndLifetimes(t *testing.T) {
 	f, keys := tokenFixture(t)
 	for _, secs := range []int64{300, 3600} {
 		resp, err := f.srv.MintSandboxToken(minterCtx(t, egressID), tokenRequest(func(r *identityv1.MintSandboxTokenRequest) {
-			r.SandboxName, r.SandboxUid, r.ExpirationSeconds, r.Audience = direct, directUID, secs, "https://api.example.com/x"
+			r.SandboxName, r.SandboxUid, r.ExpirationSeconds, r.Audience = second, secondUID, secs, "https://api.example.com/x"
 		}))
 		if err != nil {
 			t.Fatal(err)
@@ -171,7 +171,8 @@ func TestMintSandboxTokenDirectAndLifetimes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if c.Subject != "spiffe://boxe.local/ns/research/direct/build-7" || c.Sandbox.ClaimName != "" || c.Sandbox.SandboxUID != directUID ||
+		if c.Subject != "spiffe://boxe.local/ns/research/sandbox/build-7" || c.Sandbox.ClaimName != second ||
+			c.Sandbox.ClaimUID != secondClaimUID || c.Sandbox.SandboxUID != secondUID ||
 			c.Expiry.Sub(c.IssuedAt) != time.Duration(secs)*time.Second {
 			t.Fatalf("claims %+v", c)
 		}
@@ -323,6 +324,10 @@ func TestMintSandboxTokenChecks(t *testing.T) {
 				p.Annotations = nil
 			}))(t, f, k)
 			setSandbox(sandbox(podName, sbxUID, poolOwner))(t, f, k)
+		}, code: codes.FailedPrecondition, reason: identityv1.FailureReason_SANDBOX_NOT_CLAIMED},
+		{name: "Sandbox with no owner", setup: func(t *testing.T, f *fixture, k *tokenKeys) {
+			setPod(claimedPod(func(p *corev1.Pod) { p.Labels, p.Annotations = nil, nil }))(t, f, k)
+			setSandbox(sandbox(podName, sbxUID))(t, f, k)
 		}, code: codes.FailedPrecondition, reason: identityv1.FailureReason_SANDBOX_NOT_CLAIMED},
 		{name: "adoption in progress", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Labels = nil })), code: codes.FailedPrecondition, reason: identityv1.FailureReason_SANDBOX_NOT_CLAIMED},
 		{name: "claim UID label of another claim", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Labels[sandboxbinding.LabelClaimUID] = "other" })),

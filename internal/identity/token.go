@@ -100,10 +100,10 @@ func (s *Server) mintToken(ctx context.Context, req *identityv1.MintSandboxToken
 	if pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning {
 		return nil, caller, refuse(codes.FailedPrecondition, identityv1.FailureReason_POD_NOT_RUNNING, "Sandbox's pod is not running")
 	}
-	// 7: the binding: Claimed or Direct.
+	// 7: the binding: Claimed.
 	b := sandboxbinding.Compute(pod, &sbx.ObjectMeta, s.trustDomain)
 	switch b.State {
-	case sandboxbinding.Claimed, sandboxbinding.Direct:
+	case sandboxbinding.Claimed:
 	case sandboxbinding.NotSandbox:
 		return nil, caller, refuse(codes.NotFound, identityv1.FailureReason_SANDBOX_NOT_FOUND, "pod is not this Sandbox's pod")
 	case sandboxbinding.Unclaimed:

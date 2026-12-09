@@ -1,27 +1,30 @@
-suite: the rendered-backend and Sandbox owner admission policies
-# What the chart installs for boxe-backend-warm-pool and boxe-sandbox-owner;
+suite: the backend-writer and Sandbox owner admission policies
+# What the chart installs for boxe-backend-writer and boxe-sandbox-owner;
 # internal/sandboxreconcile's envtest suites run their CEL in a
 # kube-apiserver.
 templates: [templates/boxe-sandbox-class.yaml]
 release: {namespace: boxe-system}
 tests:
-- it: refuses warm pools on a rendered template, failing closed, to anyone but boxe-controller
-  documentSelector: {path: 'spec.matchConstraints.resourceRules[0].resources[0]', value: sandboxwarmpools}
+- it: lets only the two controllers write agent-sandbox's objects, failing closed, with no parameter and no exemption
+  documentSelector: {path: 'spec.variables[0].name', value: boxeController}
   asserts:
   - isKind: {of: ValidatingAdmissionPolicy}
-  - equal: {path: metadata.name, value: boxe-backend-warm-pool}
+  - equal: {path: metadata.name, value: boxe-backend-writer}
   - equal: {path: spec.failurePolicy, value: Fail}
   - equal:
       path: spec.matchConstraints.resourceRules
       value:
-      - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxwarmpools]}
+      - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxtemplates, sandboxwarmpools, sandboxclaims]}
+      - {apiGroups: [agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxes]}
   - notExists: {path: spec.matchConstraints.namespaceSelector}
   - notExists: {path: spec.matchConditions}
-  - matchRegex: {path: 'spec.validations[0].expression', pattern: "startsWith\\('boxe-'\\)"}
-  - matchRegex: {path: 'spec.validations[0].expression', pattern: "== 'system:serviceaccount:boxe-system:boxe-controller'"}
+  - notExists: {path: spec.paramKind}
+  - equal: {path: 'spec.variables[0].expression', value: "request.userInfo.username == 'system:serviceaccount:boxe-system:boxe-controller'"}
+  - equal: {path: 'spec.variables[1].expression', value: "request.userInfo.username == 'system:serviceaccount:agent-sandbox-system:agent-sandbox-controller'"}
+  - equal: {path: 'spec.validations[0].expression', value: variables.writer || variables.bookkeeping}
   - equal: {path: 'spec.validations[0].reason', value: Forbidden}
 - it: refuses pods with a Sandbox owner, failing closed, to anyone but agent-sandbox's controller
-  documentSelector: {path: 'spec.matchConstraints.resourceRules[0].resources[0]', value: pods}
+  documentSelector: {path: 'spec.variables[0].name', value: sandboxRefs}
   asserts:
   - isKind: {of: ValidatingAdmissionPolicy}
   - equal: {path: metadata.name, value: boxe-sandbox-owner}
@@ -36,11 +39,11 @@ tests:
   - matchRegex: {path: 'spec.variables[0].expression', pattern: "startsWith\\('agents.x-k8s.io/'\\)"}
   - matchRegex: {path: 'spec.validations[0].expression', pattern: "== 'system:serviceaccount:agent-sandbox-system:agent-sandbox-controller'"}
   - equal: {path: 'spec.validations[0].reason', value: Forbidden}
-- it: binds the warm-pool guard to deny
-  documentSelector: {path: spec.policyName, value: boxe-backend-warm-pool}
+- it: binds the backend-writer guard to deny
+  documentSelector: {path: spec.policyName, value: boxe-backend-writer}
   asserts:
   - isKind: {of: ValidatingAdmissionPolicyBinding}
-  - equal: {path: metadata.name, value: boxe-backend-warm-pool}
+  - equal: {path: metadata.name, value: boxe-backend-writer}
   - equal: {path: spec.validationActions, value: [Deny]}
   - notExists: {path: spec.paramRef}
 - it: binds the owner guard to deny

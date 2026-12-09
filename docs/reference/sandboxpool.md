@@ -39,4 +39,4 @@ A Sandbox claims from a pool only when:
 1. Its `spec` is **strictly** `{className}` (any `image`, `command`, `args`, `env`, `resources`, or `ports` starts cold).
 2. A non-deleting pool of that class exists in the same namespace (first by name wins) whose rendered template hash matches the class right now.
 
-Unlike a Sandbox, a pool tracks live changes to its class (`Recreate` replaces stale warm VMs; label-only changes apply at claim adoption). Deleting a pool deletes unclaimed VMs only; running Sandboxes are unaffected. Only `boxe-controller` may claim from or target `boxe-*` warm pools/templates (`boxe-backend-claim`, `boxe-backend-warm-pool`).
+Unlike a Sandbox, a pool tracks live changes to its class (`Recreate` replaces stale warm VMs; label-only changes apply at claim adoption). Deleting a pool deletes unclaimed VMs only; running Sandboxes are unaffected. `boxe-backend-writer` restricts writes to agent-sandbox templates, warm pools, claims, and Sandboxes to `boxe-controller` and `agent-sandbox`.
