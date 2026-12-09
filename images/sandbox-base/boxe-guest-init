@@ -5,7 +5,7 @@
 #    tools that ignore the trust variables (dockerd's registry client among
 #    them reads it too), and keeps it in step: a background loop checks
 #    boxe-mitm.pem every 10 s and installs it again when it changed, so a
-#    process started after an interception CA rotation trusts the new root.
+#    process started after the MITM root is re-keyed trusts the new root.
 #    The source is the read-only projected volume, as at start.
 # 2. Keeps a copy of the trust files that every user can read in
 #    /run/boxe/trust, for nested containers (boxe-runc binds it): the kubelet
@@ -20,8 +20,9 @@
 #
 # Run as a user other than root (a SandboxClass at level NonRoot runs UID
 # 1000), it skips all three: the system store, mkfs, mount and dockerd need
-# root, and without dockerd there are no nested containers to copy for. The trust variables (SSL_CERT_FILE and the rest, set by the pod)
-# still point every tool at the joined bundle.
+# root, and without dockerd there are no nested containers to copy for. The
+# trust variables (SSL_CERT_FILE and the rest, set by the pod) still point
+# every tool at the joined bundle.
 set -eu
 TRUST_DIR=/etc/boxe/trust
 STORE=${BOXE_DOCKER_STORE:-/var/lib/boxe/docker-store}
@@ -51,10 +52,11 @@ mirror_trust() {
 }
 
 # install_mitm puts the roots in $MITM into the system store, replacing those
-# it installed before. The MITM bundle can hold more than one root
-# (rotation); update-ca-certificates wants one certificate per file, and
-# replaces /etc/ssl/certs/ca-certificates.crt by rename, so a reader never
-# sees half a store. A missing or empty bundle leaves the store as it is.
+# it installed before. The bundle holds every root the projection selects
+# for the egress-mitm signer, normally one; update-ca-certificates wants one
+# certificate per file, and replaces /etc/ssl/certs/ca-certificates.crt by
+# rename, so a reader never sees half a store. A missing or empty bundle
+# leaves the store as it is.
 install_mitm() {
 	[ -s "$MITM" ] || return 1
 	rm -f "$LOCAL"/boxe-egress-mitm-*.crt
@@ -67,10 +69,10 @@ install_mitm() {
 }
 
 # refresh_mitm installs the bundle again whenever it changes, and keeps the
-# nested containers' copy in step. The kubelet
-# replaces the projected file atomically, so each read is one whole version;
-# the checksum is taken before the install, so a change during an install
-# is installed again on the next pass.
+# nested containers' copy in step. The kubelet replaces the projected file
+# atomically, so each read is one whole version; the checksum is taken
+# before the install, so a change during an install is installed again on
+# the next pass.
 refresh_mitm() {
 	last=$1
 	while sleep 10; do
