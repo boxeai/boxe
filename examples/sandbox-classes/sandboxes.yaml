@@ -1,8 +1,8 @@
 # Sandboxes of the example classes in namespace agents (apply
 # use-grant.yaml first). A Sandbox names a class and, inside the class's
-# bounds, may choose image, command, args, env and resources.
-# Labels, security and policies come from the class. The
-# spec cannot be changed: delete the Sandbox and create another.
+# bounds, may choose image, command, args, env and resources; labels and
+# security come from the class. The spec is immutable: to change it,
+# delete the Sandbox and create another.
 #
 #   kubectl apply -f examples/sandbox-classes/sandboxes.yaml
 apiVersion: boxe.boxeai.github.io/v1alpha1
@@ -10,15 +10,14 @@ kind: Sandbox
 metadata: {name: alice-agent, namespace: agents}
 spec: {className: agent}
 ---
-# An opencode agent: another image (agent allows any), a model variable,
-# and more memory (up to the class's 8Gi).
+# Another image (class agent allows any), a model variable, and more
+# memory (up to the class's 8Gi).
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: Sandbox
 metadata: {name: alice-opencode, namespace: agents}
 spec:
   className: agent
   image: ghcr.io/acme/opencode:1.4
-  args: [serve, --port, "8080"]
   env:
   - {name: MODEL, value: sonnet}
   resources: {memory: 2Gi}

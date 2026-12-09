@@ -6,12 +6,8 @@
 #   boxectl test examples/egress-policies/model-api.tests.yaml
 #
 # The Secret is research/anthropic, key api-key; an admin must grant
-# namespace research to research's Sandboxes. A Secret shared by the whole organisation can live in
-# a namespace of its own, granted to each Team that uses it.
-#
-# The Guest must send the header (any value): a request without x-api-key
-# is forwarded with nothing added. Routes keep the key off every path that
-# could echo it back.
+# namespace research to research's Sandboxes. The Guest must send the
+# header (any value): a request without x-api-key gets nothing added.
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:

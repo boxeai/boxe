@@ -1,21 +1,34 @@
 # Examples
 
-Ready-to-apply manifests for boxe. Every `EgressPolicy` here has a `<name>.tests.yaml` beside it; check them all offline, with no cluster:
+Manifests to copy. Each file's header comment says what it shows and the commands to apply it. The values are placeholders: replace them with your own, and never commit a real credential.
+
+| Directory | What it shows | Walkthrough |
+|---|---|---|
+| [`quickstart/`](quickstart/) | A Team namespace with a SandboxClass and the grant to use it, a Sandbox, and an EgressPolicy with one inspected and one passed-through host | [Quickstart](../docs/quickstart.md) |
+| [`model-agent/`](model-agent/) | A first agent calling a model API: Team and Role, a class with a Placeholder key, the real key and the admin's grant, the EgressPolicy that injects it, and a minimal harness | [Sandboxes](../docs/guides/sandboxes.md), [Credentials](../docs/guides/credentials.md) |
+| [`sandbox-classes/`](sandbox-classes/) | One SandboxClass per security level (NonRoot, NonRoot with its own UID, Root, Privileged for Docker), the `use` grant, Sandboxes of them, and an EgressPolicy that selects by `boxe.dev/class` | [Sandboxes](../docs/guides/sandboxes.md) |
+| [`egress-policies/`](egress-policies/) | One EgressPolicy per job: a model API, read-only GitHub and git, package registries, Audit mode, one S3 bucket, an AWS role and static keys, a coding agent | [Egress](../docs/guides/egress.md), [Credentials](../docs/guides/credentials.md) |
+| [`aws/`](aws/) | The AWS side of SigV4 re-signing: the IAM OIDC provider, trust and permissions policies, and a class with Placeholder AWS keys for [`s3-single-bucket.yaml`](egress-policies/s3-single-bucket.yaml) | [Credential Providers](../docs/reference/credential-providers.md#awsboxedev) |
+| [`install-values/`](install-values/) | Helm values for a cluster other than the local kind cluster | [Install](../docs/install.md) |
+
+## Try them
+
+```sh
+# Quickstart: apply, then create a Sandbox.
+kubectl apply -f examples/quickstart/namespace.yaml -f examples/quickstart/egress-policy.yaml
+boxectl sandbox create demo --class quickstart -n quickstart -- sleep infinity
+
+# Model agent: put your key in credential.yaml first.
+kubectl apply -f examples/model-agent/team.yaml -f examples/model-agent/class.yaml \
+  -f examples/model-agent/credential.yaml -f examples/model-agent/egress-policy.yaml
+boxectl sandbox create agent-1 --class model-agent -n research
+```
+
+## Test the policies
+
+Every `EgressPolicy` here has a `<name>.tests.yaml` beside it. Check them all offline, with no cluster (`make policy-test` runs both):
 
 ```sh
 go run ./cmd/boxectl test $(find examples -name '*.tests.yaml')
 go run ./cmd/boxectl lint --fail-on warning -f examples/
 ```
-
-`make policy-test` runs both. Each file's header comment says what it shows and the commands to apply it.
-
-| Directory | What it shows | Walkthrough | How to try it |
-|---|---|---|---|
-| [`quickstart/`](quickstart/) | A Team namespace, a SandboxClass with curl and the grant to use it (`namespace.yaml`), a Sandbox (`sandbox.yaml`), and an EgressPolicy with one inspected and one passed-through host (`egress-policy.yaml`) | [Quickstart](../docs/quickstart.md) | `kubectl apply -f examples/quickstart/namespace.yaml -f examples/quickstart/egress-policy.yaml`, then `boxectl sandbox create demo --class quickstart -n quickstart -- sleep infinity` |
-| [`model-agent/`](model-agent/) | A first agent that calls a model API: a Team and its Role (`team.yaml`), a class with a Placeholder key (`class.yaml`), the real key as a Secret and the admin's grant (`credential.yaml`), the EgressPolicy that injects the key (`egress-policy.yaml`), and a minimal harness (`harness.py`) | [Sandboxes](../docs/guides/sandboxes.md), [Credentials](../docs/guides/credentials.md) | Put your key in `credential.yaml`, then apply `team.yaml`, `class.yaml`, `credential.yaml` and `egress-policy.yaml`; `boxectl sandbox create agent-1 --class model-agent -n research` |
-| [`sandbox-classes/`](sandbox-classes/) | SandboxClasses at each security level: `agent.yaml` (NonRoot), `custom-uid.yaml` (NonRoot with its own UID), `root.yaml` (Root plus a capability, locked images), `docker.yaml` (Privileged, Docker in the Guest); the grant to use them (`use-grant.yaml`); Sandboxes of them (`sandboxes.yaml`); and an EgressPolicy that selects by `boxe.dev/class` (`egress-policy.yaml`) | [Sandboxes](../docs/guides/sandboxes.md) | As a cluster admin, apply `use-grant.yaml` first (it creates namespace `agents`), then the classes and `egress-policy.yaml`, then `sandboxes.yaml` |
-| [`egress-policies/`](egress-policies/) | One EgressPolicy per job: a model API, read-only GitHub, read-only git, package registries, Audit mode, one S3 bucket, an AWS role and static keys, and a coding agent | [Egress](../docs/guides/egress.md), [Credentials](../docs/guides/credentials.md) | `boxectl test examples/egress-policies/<name>.tests.yaml`, then `kubectl apply -f` the policy |
-| [`aws/`](aws/) | An IAM role per Team for AWS SigV4 re-signing: the IAM OIDC provider command (`oidc-provider.sh`), trust policies for a namespace and for one Sandbox (`trust-policy.json`, `trust-policy-one-sandbox.json`), a one-bucket permissions policy (`permissions-policy.json`), and a SandboxClass with Placeholder AWS keys (`class.yaml`) that [`s3-single-bucket.yaml`](egress-policies/s3-single-bucket.yaml) selects | [Credential Providers](../docs/reference/credential-providers.md#awsboxedev) | Run the AWS commands in `class.yaml`'s header, then `kubectl apply -f examples/aws/class.yaml -f examples/egress-policies/s3-single-bucket.yaml` |
-| [`install-values/`](install-values/) | Values of the boxe Helm chart for a cluster other than the local kind cluster: registry images, settings, platform nodes | [Install](../docs/install.md) | Copy `values.yaml`, change the marked values, `helm upgrade --install boxe deploy/charts/boxe -n boxe-system -f <it>` |
-
-The examples use placeholder values only. Replace them with your own; never commit a real credential.
