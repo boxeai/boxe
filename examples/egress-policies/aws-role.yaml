@@ -1,9 +1,7 @@
-# AWS for Sandboxes labelled boxe.dev/profile: aws-agent, the label of a
-# SandboxClass whose env gives the Guest Placeholder keys and
-# AWS_REGION=eu-west-1 (examples/aws/class.yaml is such a class), so that
-# its Guests sign with them. The Egress Gateway re-signs
-# each request these rules allow with real credentials. See
-# docs/guides/credentials.md.
+# AWS for Sandboxes labelled boxe.dev/profile: aws-agent, whose class gives
+# the Guest Placeholder keys and AWS_REGION=eu-west-1 (like
+# examples/aws/class.yaml). The Egress Gateway re-signs each allowed
+# request with real credentials. See docs/guides/credentials.md.
 #
 #   boxectl test examples/egress-policies/aws-role.tests.yaml
 #   kubectl -n research apply -f examples/egress-policies/aws-role.yaml
@@ -15,8 +13,8 @@
 #     and a sub condition such as spiffe://<trust-domain>/ns/research/sandbox/*.
 #   - boxe-secret://k8s.boxe.dev/<namespace>/<secret>: static keys
 #     (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY) from a Secret in a granted
-#     namespace, for an S3-compatible store without STS; endpoint
-#     names the scope it expects.
+#     namespace, for an S3-compatible store without STS; endpoint gives
+#     the region and service to sign for.
 #
 # Use regional hostnames: the gateway checks the signature's region and
 # service against the hostname, and the global S3 endpoint accepts only

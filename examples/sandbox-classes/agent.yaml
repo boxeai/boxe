@@ -5,9 +5,8 @@
 # docs/guides/sandboxes.md.
 #
 #   kubectl apply -f examples/sandbox-classes/agent.yaml
-#   boxectl sandbox create my-agent --class agent -n agents
 #   boxectl sandbox create my-agent --class agent -n agents \
-#     --image ghcr.io/acme/opencode:1.4 --env MODEL=sonnet --memory 2Gi --port 8080
+#     --image ghcr.io/acme/opencode:1.4 --env MODEL=sonnet --memory 2Gi
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: agent}

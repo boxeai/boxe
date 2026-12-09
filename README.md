@@ -2,9 +2,13 @@
 
 # boxe
 
-Run untrusted agent workloads in microVMs on Kubernetes.
+Run untrusted agent workloads in Kata microVMs on Kubernetes.
 
-Each Sandbox is a Kata microVM. The agent inside can have real root, run Docker and use any harness. Everything it sends out goes through a shared gateway, which checks which Sandbox sent it and allows only the hosts, methods and paths that the Sandbox's policy names. The gateway adds real credentials on the way out, so they never enter the VM.
+Each Sandbox is a microVM made from an admin-defined `SandboxClass`. The agent inside can have real root, run Docker and use any harness. Everything it sends out goes through a shared Egress Gateway, which knows which Sandbox sent it, allows only the hosts, methods and paths an `EgressPolicy` names, and adds real credentials on the way out.
+
+- **The Guest is never trusted.** Enforcement runs on the node and in the gateway, outside the VM.
+- **Egress is default-deny, DNS included.** A Sandbox with no matching `EgressPolicy` reaches nothing.
+- **Real credentials never enter the VM.** The Guest holds Placeholders; the gateway injects keys or re-signs AWS SigV4 requests.
 
 ```yaml
 apiVersion: boxe.boxeai.github.io/v1alpha1
@@ -25,19 +29,30 @@ spec:
           credentialUri: boxe-secret://k8s.boxe.dev/research/anthropic/api-key
 ```
 
-**Status:** pre-release. It is built and tested end to end on a local kind cluster. EKS is the production target and is not tested yet.
+**Status:** pre-release. Tested end to end on a local kind cluster with Kata; EKS is the production target and is not tested yet.
 
 ## Documentation
 
 | | |
 |---|---|
-| [Overview](docs/overview.md) | What boxe is and how one request leaves a Sandbox |
 | [Quickstart](docs/quickstart.md) | A Sandbox on a local kind cluster, with one request allowed and one denied |
-| [Guides](docs/README.md#guides) | Sandboxes, egress, credentials, operations |
-| [API reference](docs/README.md#reference) | `Sandbox`, `SandboxClass`, `EgressPolicy`, `boxectl` |
-| [Examples](examples/README.md) | Ready-made classes and policies; every policy has tests that `boxectl test` runs |
-| [Developing boxe](docs/dev/README.md) | Environment, internals, design decisions, roadmap |
+| [Install](docs/install.md) | Deploy boxe on a Kubernetes cluster with the Helm chart |
+| [Security](docs/security.md) | Threat model, guarantees and residual risks |
+| [Architecture](docs/dev/architecture.md) | How boxe works inside |
+| [Overview](docs/overview.md) · [Guides](docs/README.md#guides) · [Reference](docs/README.md#reference) | Concepts, tasks, and the `Sandbox`, `SandboxClass`, `EgressPolicy` and `boxectl` reference |
+| [Examples](examples/README.md) | Classes and policies to copy; every policy has tests |
 
-The docs are also published as a website, which `hack/site.sh serve` builds and serves locally ([site/README.md](site/README.md)).
+The docs are also a website: `hack/site.sh serve` builds and serves it locally ([site/README.md](site/README.md)).
+
+## Developing
+
+boxe develops on kind with Kata inside a Lima VM; the [developer guide](docs/dev/README.md) has the details.
+
+```sh
+make test          # unit, envtest, chart and example-policy tests
+make policy-test   # boxectl test and lint on examples/
+make cluster-up    # Lima VM with kind, Kata and agent-sandbox
+make gate          # build, push, deploy and run the end-to-end suites
+```
 
 Some parts are forked from [Agent Substrate](https://github.com/agent-substrate/substrate); [NOTICE](NOTICE) lists them.
