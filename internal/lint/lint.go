@@ -25,6 +25,8 @@ import (
 	"slices"
 	"strings"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/policy"
 	"github.com/boxeai/boxe/internal/policyfile"
@@ -208,7 +210,7 @@ func (l *linter) validate() []*policyfile.Document {
 				valid = false
 			}
 		}
-		if _, err := selectorOf(d); err != nil {
+		if _, err := metav1.LabelSelectorAsSelector(&d.Policy.Spec.SandboxSelector); err != nil {
 			l.add(Compile, d, "spec.sandboxSelector", "%v; the policy selects no Sandbox", err)
 			valid = false
 		}
@@ -256,7 +258,7 @@ func Run(set *policyfile.Set) []Finding {
 
 func (l *linter) sorted() []Finding {
 	slices.SortStableFunc(l.findings, func(a, b Finding) int {
-		return cmp.Or(cmp.Compare(a.order, b.order), cmp.Compare(-Severity(a.Severity).Rank(), -Severity(b.Severity).Rank()),
+		return cmp.Or(cmp.Compare(a.order, b.order), cmp.Compare(b.Severity.Rank(), a.Severity.Rank()),
 			cmp.Compare(a.Field, b.Field), cmp.Compare(a.Code, b.Code))
 	})
 	return l.findings
@@ -498,7 +500,7 @@ func (l *linter) slotChecks(a, b *policyfile.Document, sandbox string) {
 				}
 				continue
 			}
-			if !moreSpecific(s.host, w.host) {
+			if !s.host.MoreSpecificThan(w.host) {
 				continue
 			}
 			what := "its routes add nothing there"
@@ -512,25 +514,6 @@ func (l *linter) slotChecks(a, b *policyfile.Document, sandbox string) {
 				s.host, w.host, w.port, where, ref(s), what)
 		}
 	}
-}
-
-// moreSpecific reports whether every name s matches is matched by w and s is
-// a more specific pattern: an exact name under "*.name" or "*", or a
-// wildcard under "*".
-func moreSpecific(s, w policy.HostPattern) bool {
-	if w.IsAny() {
-		return !s.IsAny()
-	}
-	parent, ok := w.WildcardParent()
-	if !ok {
-		return false
-	}
-	name, ok := s.ExactName()
-	if !ok {
-		return false
-	}
-	_, after, found := strings.Cut(name, ".")
-	return found && after == parent
 }
 
 func hostList(hs []policy.HostPattern) string {

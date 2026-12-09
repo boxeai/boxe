@@ -43,7 +43,7 @@ func (p *Policy) Slots() []Slot {
 		out = append(out, Slot{Pattern: k.pattern, Leg: k.leg, Port: k.port, Verdict: s.verdict, Reason: s.reason, Rule: s.rule})
 	}
 	for k, s := range p.audit {
-		if p.enforcingCovers(k) {
+		if _, covered := p.coveringSlot(k); covered {
 			continue
 		}
 		out = append(out, Slot{Pattern: k.pattern, Leg: k.leg, Port: k.port, Verdict: s.verdict, Reason: s.reason, Rule: s.rule, Audit: true})
@@ -64,13 +64,6 @@ func (p HostPattern) ExactName() (string, bool) { return p.name, p.kind == kindE
 // WildcardParent returns the name after "*." of a wildcard pattern: the
 // pattern matches the names with exactly one more label than it.
 func (p HostPattern) WildcardParent() (string, bool) { return p.name, p.kind == kindWildcard }
-
-// enforcingCovers reports whether an enforcing slot on k's leg and port
-// matches every name k's pattern matches.
-func (p *Policy) enforcingCovers(k slotKey) bool {
-	_, ok := p.coveringSlot(k)
-	return ok
-}
 
 // coveringSlot is the most specific enforcing slot on k's leg and port
 // that matches every name k's pattern matches.

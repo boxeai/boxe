@@ -55,7 +55,7 @@ func (p HostPattern) String() string {
 	return p.name
 }
 
-// Matches reports whether a destination matches the pattern. name must be
+// matches reports whether a destination matches the pattern. d must be
 // normalized (see normalizeHost); an IP literal destination has an empty
 // name and is matched by "*" alone.
 func (p HostPattern) matches(d destination) bool {
@@ -66,6 +66,20 @@ func (p HostPattern) matches(d destination) bool {
 		return d.name != "" && d.name == p.name
 	}
 	return d.name != "" && parentOf(d.name) == p.name
+}
+
+// MoreSpecificThan reports whether p is a different pattern from q that q
+// matches every name of, so that p, where both apply, takes those names from
+// q: an exact name one label below a wildcard, or any pattern but "*" under
+// "*".
+func (p HostPattern) MoreSpecificThan(q HostPattern) bool {
+	switch q.kind {
+	case kindAny:
+		return p.kind != kindAny
+	case kindWildcard:
+		return p.kind == kindExact && parentOf(p.name) == q.name
+	}
+	return false
 }
 
 // Matches reports whether host, a DNS name or IP literal as a client would

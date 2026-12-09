@@ -67,11 +67,11 @@ func TestCredentialOnAllowedRequests(t *testing.T) {
 	mustAccept(t, p)
 
 	want := &Credential{Headers: []HeaderEffect{{Header: "x-api-key", URI: k8sURI("anthropic", "api-key")}}}
-	if got := credOf(t, p, req(tls("api.example.com", 443), "POST", "/v1/messages")); !Same(got, want) {
+	if got := credOf(t, p, req(tls("api.example.com", 443), "POST", "/v1/messages")); !sameCredential(got, want) {
 		t.Errorf("api.example.com POST: credential %v, want %v (header name lower-cased)", got, want)
 	}
 	// The union of routes: the second policy's rule carries the same effect.
-	if got := credOf(t, p, req(tls("api.example.com", 443), "GET", "/v1/models")); !Same(got, want) {
+	if got := credOf(t, p, req(tls("api.example.com", 443), "GET", "/v1/models")); !sameCredential(got, want) {
 		t.Errorf("api.example.com GET (policy b): credential %v, want %v", got, want)
 	}
 	// A route denial has no credential.
@@ -454,7 +454,7 @@ func TestReplaceHeadersCompile(t *testing.T) {
 		{Header: "authorization", Prefix: "Bearer ", URI: "boxe-secret://vault.example.com/kv/team/openai"},
 		{Header: "x-caller", Prefix: "Bearer ", JWTAudience: "https://api.example.com", JWTExpirationSeconds: 900},
 	}}
-	if !Same(got, want) {
+	if !sameCredential(got, want) {
 		t.Fatalf("credential %+v, want %+v", got, want)
 	}
 	if got.Headers[1].IsJWT() != true || got.Headers[0].IsJWT() {

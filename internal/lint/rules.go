@@ -4,9 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
-
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/credentialuri"
 	"github.com/boxeai/boxe/internal/credprovider"
@@ -61,10 +58,6 @@ func ruleInfos(p *v1alpha1.EgressPolicy) []ruleInfo {
 		out[i] = r
 	}
 	return out
-}
-
-func selectorOf(d *policyfile.Document) (labels.Selector, error) {
-	return metav1.LabelSelectorAsSelector(&d.Policy.Spec.SandboxSelector)
 }
 
 // credential runs the checks on a rule's replaceHeaders and resignAwsSigV4

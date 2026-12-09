@@ -4,8 +4,8 @@
 // for a Verdict per connection and per inner request; the DNS relay
 // asks it which names to answer.
 //
-// Semantics (docs/dev/architecture.md section 6; docs/dev/design-decisions.md,
-// "One EgressPolicy holds hosts, routes and credentials"):
+// Semantics (docs/dev/architecture.md section 5; docs/dev/design-decisions.md,
+// "One EgressPolicy for hosts, routes, and credentials"):
 //
 //   - A hosts entry is an exact name, "*.name" (exactly one leftmost label) or
 //     "*". A destination named by an IP literal is matched by "*" only.
@@ -66,8 +66,7 @@
 //   - A route that does not compile rejects its policy as Invalid, which
 //     then keeps denying its hosts like any rejected policy.
 //
-// Audit (docs/reference/egresspolicy.md, "Audit
-// mode"):
+// Audit (docs/reference/egresspolicy.md, "Semantics summary"):
 //
 //   - An accepted Audit policy's rules give the same host verdicts as if it
 //     were enforced. What Audit relaxes is the request: a request on a slot
@@ -728,27 +727,4 @@ func (p *Policy) DecideName(name string) Decision {
 		return Decision{Verdict: Deny, Reason: ReasonPolicyRejected, Rule: rejected}
 	}
 	return Decision{Verdict: Deny, Reason: ReasonNoMatchingRule}
-}
-
-// DNSPatterns lists, sorted, the host patterns that allow something on some
-// leg and port. "*.name" covers exactly one label below name and "*" covers
-// every name. A name under a listed wildcard can still be uncovered, when a
-// more specific rejected pattern denies it on every port; CoversName is the
-// authority, this list is for display and cache sizing.
-func (p *Policy) DNSPatterns() []string {
-	if !p.Selected() {
-		return nil
-	}
-	seen := map[string]bool{}
-	for _, s := range p.Slots() {
-		if s.Verdict != Deny {
-			seen[s.Pattern.String()] = true
-		}
-	}
-	out := make([]string, 0, len(seen))
-	for name := range seen {
-		out = append(out, name)
-	}
-	slices.Sort(out)
-	return out
 }

@@ -84,7 +84,6 @@ func FuzzCompile(f *testing.F) {
 		}{
 			{"slots", p.Slots(), q.Slots()},
 			{"rejections", p.Rejections(), q.Rejections()},
-			{"DNS patterns", p.DNSPatterns(), q.DNSPatterns()},
 			{"shadowed audit", p.ShadowedAudit(), q.ShadowedAudit()},
 			{"decision", d, q.Decide(in)},
 			{"request decision", fmt.Sprint(rd), fmt.Sprint(q.DecideRequest(r))},

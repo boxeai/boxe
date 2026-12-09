@@ -155,7 +155,7 @@ type Request struct {
 }
 
 // DecideRequest decides one HTTP request
-// (docs/reference/egresspolicy.md, "Routes"). The request is allowed (Verdict
+// (docs/reference/egresspolicy.md, "Route fields"). The request is allowed (Verdict
 // Inspect, ReasonAllowed) when its destination's slot is Inspect and some
 // rule of that slot allows it: a rule with no routes allows every request;
 // otherwise a route must match the method and the canonical path. Routes of
@@ -201,10 +201,10 @@ func (p *Policy) DecideRequest(r Request) Decision {
 	}
 	// TRACE echoes the request, credential included, and CONNECT opens a
 	// tunnel: neither is ever allowed on a credential slot, whatever the
-	// credential.s type (replaceHeaders or resignAwsSigV4), even by a rule without
-	// routes, which otherwise allows any method. The compiler
-	// makes every rule of a slot agree on the credential, so the first
-	// rule's decides. A route denial, before any provider call.
+	// credential's type, even by a rule without routes, which otherwise
+	// allows any method. The compiler makes every rule of a slot agree on
+	// the credential, so the first rule's decides. A route denial, before
+	// any provider call.
 	if s.alts[0].cred != nil && neverCredentialed(r.Method) {
 		return deny(ReasonNoMatchingRoute, nil)
 	}

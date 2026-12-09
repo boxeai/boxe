@@ -39,13 +39,13 @@ func TestAWSSigV4Compiles(t *testing.T) {
 	)})
 	mustAccept(t, p)
 	got := credOf(t, p, req(tls("bk.s3.eu-west-1.amazonaws.com", 443), "PUT", "/key"))
-	if want := (&Credential{Type: CredentialAWSSigV4, URI: credentialuri.AWSRole(testRole)}); !Same(got, want) {
+	if want := (&Credential{Type: CredentialAWSSigV4, URI: credentialuri.AWSRole(testRole)}); !sameCredential(got, want) {
 		t.Errorf("role rule: %+v, want %+v", got, want)
 	}
 	got = credOf(t, p, req(tls("store.example.com", 443), "GET", "/"))
 	want := &Credential{Type: CredentialAWSSigV4, URI: "boxe-secret://k8s.boxe.dev/research/minio-keys",
 		Endpoint: AWSEndpoint{Region: "us-east-1", Service: "s3"}}
-	if !Same(got, want) {
+	if !sameCredential(got, want) {
 		t.Errorf("static rule: %+v, want %+v", got, want)
 	}
 	if got.String() != "resignAwsSigV4 from boxe-secret://k8s.boxe.dev/research/minio-keys (endpoint us-east-1/s3)" {
