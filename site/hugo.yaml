@@ -59,13 +59,10 @@ markup:
 
 params:
   github_repo: "https://github.com/boxeai/boxe"
-  github_project_repo: "https://github.com/boxeai/boxe"
-  github_subdir: "site"
   github_branch: "main"
 
   copyright:
     authors: "Samuel Torres"
-    from_year: 2026
 
   # Directories under the repository root that are mounted as static files at
   # the same path, so relative image links in included docs resolve on the site.
@@ -87,12 +84,6 @@ params:
     feedback:
       enable: false
 
-  links:
-    developer:
-      - name: "GitHub"
-        url: "https://github.com/boxeai/boxe"
-        icon: "fab fa-github"
-
 module:
   proxy: direct
   hugoVersion:
@@ -109,15 +100,11 @@ module:
       target: assets
     # Docs are rendered straight from the repository rather than copied. Each
     # matched file is available to the include-file shortcode as
-    # repo/<path from the repository root>. Keep the exclusions in step with
-    # notOnSite in tools/site-content.
+    # repo/<path from the repository root>.
     - source: ../docs
       target: assets/repo/docs
       files:
         - "**.md"
-        - "!plan/**"
-        - "!findings/**"
-        - "!decisions/**"
     - source: ../GLOSSARY.md
       target: assets/repo/GLOSSARY.md
     # The navbar logo, inlined by Docsy.
