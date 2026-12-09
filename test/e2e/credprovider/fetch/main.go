@@ -71,7 +71,8 @@ func main() {
 func call(args []string) (*result, error) {
 	fs := flag.NewFlagSet("call", flag.ExitOnError)
 	addr := fs.String("addr", "boxe-credprovider-k8s.boxe-system.svc:9443", "provider address")
-	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "component credential bundle")
+	certFile := fs.String("cert-file", "/var/run/boxe-id/tls.crt", "component certificate chain PEM")
+	keyFile := fs.String("key-file", "/var/run/boxe-id/tls.key", "component private key PEM")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component trust bundle")
 	td := fs.String("trust-domain", "boxe.local", "trust domain")
 	sandbox := fs.String("sandbox", "", "sandbox SPIFFE ID")
@@ -81,7 +82,7 @@ func call(args []string) (*result, error) {
 	rawURI := fs.String("uri", "", "the credential URI as is (overrides --namespace, --name and --key)")
 	_ = fs.Parse(args)
 
-	src, err := tlsconfig.NewSource(*cred, *trust)
+	src, err := tlsconfig.NewSource(*certFile, *keyFile, *trust)
 	if err != nil {
 		return nil, err
 	}

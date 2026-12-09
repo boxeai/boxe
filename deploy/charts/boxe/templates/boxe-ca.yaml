@@ -29,9 +29,10 @@
 # nothing else can publish a boxe root. See
 # docs/guides/operations.md#rotation.
 #
-# The component CA also issues the token issuer's HTTPS serving certificate
-# (Certificate boxe-identity-issuer-tls, in boxe-identity.yaml) through
-# Issuer boxe-component-ca-intermediate.
+# The component CA issues component identity certificates (boxe-egress-id,
+# boxe-identity-id, boxe-credprovider-k8s-id, boxe-credprovider-aws-id) and
+# the token issuer's HTTPS serving certificate (boxe-identity-issuer-tls)
+# through Issuer boxe-component-ca-intermediate.
 {{- $ca := .Values.ca }}
 {{- $cas := list
   (dict "name" "component-identity" "base" "boxe-component-ca")
@@ -84,8 +85,8 @@ spec:
   issuerRef: {name: {{ .base }}, kind: Issuer, group: cert-manager.io}
 {{- end }}
 ---
-# Issues the token issuer's serving certificate from the component
-# intermediate.
+# Issues component identity certificates and the token issuer's serving
+# certificate from the component intermediate.
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata: {name: boxe-component-ca-intermediate, namespace: boxe-system}

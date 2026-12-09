@@ -108,5 +108,5 @@ The upstream verifies the RS256 JWT against `https://boxe-identity-issuer.boxe-s
 ## Add a custom Credential Provider
 
 1. Implement `boxe.credprovider.v1.CredentialProviderService` ([`credprovider.proto`](../../api/proto/boxe/credprovider/v1/credprovider.proto); see [gRPC API reference](../reference/credential-providers.md#the-grpc-api)), accepting only caller `spiffe://<trust-domain>/ns/boxe-system/sa/boxe-egress` over TLS 1.3 mTLS with default-deny authorization.
-2. Deploy it in `boxe-system` with its own service account, a `podCertificate` volume (`boxe.dev/component-identity`), and a NetworkPolicy admitting port 9443 from `boxe.dev/credential-client: "true"` (see `deploy/charts/boxe/templates/boxe-credprovider-k8s.yaml`).
+2. Deploy it in `boxe-system` with its own service account, a cert-manager `Certificate` issued from `boxe-component-ca-intermediate` (URI `spiffe://<trust-domain>/ns/boxe-system/sa/<sa>`) projected alongside `ClusterTrustBundle` `boxe.dev/component-identity`, and a NetworkPolicy admitting port 9443 from `boxe.dev/credential-client: "true"` (see `deploy/charts/boxe/templates/boxe-credprovider-k8s.yaml`).
 3. Register it in `boxe-install`'s `credentialProviders` setting (`{"name":"vault.example.com","address":"...","serviceAccount":"..."}`) and restart `boxe-egress`.

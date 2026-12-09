@@ -175,7 +175,7 @@ func TestSigV4(t *testing.T) {
 	hcBash(t, fmt.Sprintf(`eval "$(hack/env.sh)"
 docker build -q -t %[1]s test/e2e/sigv4/guest >/dev/null
 hack/image-push.sh %[1]s`, svImage))
-	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-identity", "deploy/boxe-podcert"} {
+	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-identity"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=120s")
 	}
 
@@ -654,7 +654,7 @@ spec:
   volumes: [%s]
 `, name, ns, labels, sa, mounts, volumes)
 	}
-	id := `{name: id, projected: {sources: [{podCertificate: {signerName: boxe.dev/component-identity, keyType: ECDSAP256, credentialBundlePath: credentialbundle.pem}}, {clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: ca.pem}}]}}`
+	id := `{name: id, projected: {sources: [{secret: {name: boxe-egress-id, items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]}}, {clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: ca.pem}}]}}`
 	return pod("sv-setup", svSimNS, "default", "app: sv-setup", "{name: sim-ca, configMap: {name: sv-sim-ca}}",
 		"{name: sim-ca, mountPath: /var/run/sim-ca, readOnly: true}") + "---\n" +
 		pod(svGateway, dlInstallNS, "boxe-egress", `app: boxe-e2e-sv-client, boxe.dev/credential-client: "true"`, id,

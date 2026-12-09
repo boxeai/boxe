@@ -1,6 +1,5 @@
-# A Sandbox whose pod asks for a component certificate. Admission
-# (boxe-sandbox-pod) refuses the pod, so it is never created; under
-# that, boxe-podcert would deny the request (reason SandboxPod).
+# A Sandbox whose pod asks for a podCertificate volume. Admission
+# (boxe-sandbox-pod) refuses the pod as defense in depth.
 # The Sandbox is a template, an empty warm pool and a claim of its name;
 # the test applies this file as boxe-controller (test/e2e/backend_test.go).
 apiVersion: extensions.agents.x-k8s.io/v1beta1

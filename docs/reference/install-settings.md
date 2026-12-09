@@ -27,7 +27,7 @@ Common operator-tunable flags (Envoy timeouts/buffers live in `deploy/charts/box
 | `boxe-egress` (`extproc`) | `--sigv4-body-limit`, `--credential-timeout`, `--aws-credential-timeout`, `--token-timeout`, `--event-rate`/`burst`/`summary-interval` | `1048576`, `4s`/`4.5s`, `100`/`1000`/`10s` | SigV4 buffer cap, RPC deadlines, [event budget](./decision-events.md#event-budget). |
 | Freshness & timing (`boxe-egress`) | `-stale-after`, `-heartbeat-interval`, `-heartbeat-timeout`, `-resync`, `HTTP2_READ_IDLE_TIMEOUT_SECONDS`, `HTTP2_PING_TIMEOUT_SECONDS` | `timing.*`: `30s`, `10s`, `5s`, `30s`, `30`, `15` | API freshness bounds ([gateway runbook](../guides/operations.md#runbook-gateway-api-stale)). Keep production defaults. |
 | `boxe-credprovider-aws` | `--sts-endpoint`, `--sts-ca-file`, `--sts-duration`, `--refresh-before` | `credproviderAws.stsEndpoint` (`https://sts.amazonaws.com`), `1h`, `5m` | STS endpoint and caching ([all flags](./credential-providers.md#boxe-credprovider-aws-flags)). |
-| `boxe-podcert` / `boxe-controller` | `--max-lifetime` / `--resync` | `24h` / `30s` | Component cert cap / policy status resync. |
+| `boxe-controller` | `--resync` | `30s` | Policy status resync. |
 | Placement & images | `platform.*`, `image.*`, `envoy.image` | chart values | Control-plane placement (never on sandbox nodes) and image registry/tags. |
 
 ## Labels, annotations, and taints

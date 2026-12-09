@@ -37,7 +37,8 @@ type target struct {
 
 func main() {
 	listen := flag.String("listen", ":8443", "listen address")
-	cred := flag.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "podCertificate credential bundle")
+	certFile := flag.String("cert-file", "/var/run/boxe-id/tls.crt", "component certificate chain PEM")
+	keyFile := flag.String("key-file", "/var/run/boxe-id/tls.key", "component private key PEM")
 	trust := flag.String("trust-bundle", "/var/run/boxe-id/ca.pem", "ClusterTrustBundle projection")
 	allow := flag.String("allow", "", "comma-separated SPIFFE IDs allowed to call this peer; \"any\" allows every ID in the trust bundle")
 	dial := flag.String("dial", "", "comma-separated host:port=spiffe-id targets to call")
@@ -46,7 +47,7 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 
-	src, err := tlsconfig.NewSource(*cred, *trust, tlsconfig.WithOnRotate(func(l *x509.Certificate) {
+	src, err := tlsconfig.NewSource(*certFile, *keyFile, *trust, tlsconfig.WithOnRotate(func(l *x509.Certificate) {
 		id, _ := spiffeid.FromCertificate(l)
 		slog.Info("certificate loaded", "event", "rotated", "id", id.String(), "serial", l.SerialNumber.Text(16),
 			"not_before", l.NotBefore.UTC().Format(time.RFC3339), "not_after", l.NotAfter.UTC().Format(time.RFC3339))
@@ -88,14 +89,7 @@ func main() {
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			client, _ := tlsconfig.PeerID(r.TLS)
 			me := src.Leaf()
-			var node, nodeUID string
-			if p, err := tlsconfig.PeerPodIdentity(r.TLS); err == nil {
-				node, nodeUID = p.NodeName, p.NodeUID
-			} else {
-				slog.Info("no pod identity", "event", "no_pod_identity", "err", err.Error())
-			}
-			slog.Info("served", "event", "served", "client_id", client.String(), "client_serial", r.TLS.PeerCertificates[0].SerialNumber.Text(16),
-				"client_node", node, "client_node_uid", nodeUID)
+			slog.Info("served", "event", "served", "client_id", client.String(), "client_serial", r.TLS.PeerCertificates[0].SerialNumber.Text(16))
 			_ = json.NewEncoder(w).Encode(map[string]string{"server_serial": me.SerialNumber.Text(16), "client_id": client.String()})
 		}),
 	}

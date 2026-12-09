@@ -82,7 +82,7 @@ cert-manager manages both CAs: each has a 10-year self-signed root (`rotationPol
 
 | CA / Key | Root / Intermediate Secret | Signer | Leaf TTL |
 |---|---|---|---|
-| Component CA | `boxe-component-ca-root` / `-intermediate` | `boxe-podcert` (plus cert-manager for `boxe-identity-issuer-tls`) | 24 h |
+| Component CA | `boxe-component-ca-root` / `-intermediate` | cert-manager (`Issuer boxe-component-ca-intermediate`) | 24 h |
 | Egress MITM CA | `boxe-egress-mitm-ca-root` / `-intermediate` | `boxe-egress` (`certminter`) | 15 m |
 | Sandbox Token keys | `boxe-identity-token-keys` | — | Manual CLI overlap (below) |
 
@@ -102,7 +102,7 @@ kubectl -n boxe-system create job --from=cronjob/boxe-ca-publish ca-publish-now
 kubectl -n boxe-system wait --for=condition=Complete job/ca-publish-now --timeout=2m
 ```
 
-After bundles reload (~1–2 min), restart affected holders: all `boxe-system` workloads for Component CA (and delete `secret/boxe-identity-issuer-tls` to renew it immediately), or `boxe-egress` for MITM CA (long-lived Guest processes like `dockerd` need a restart or Sandbox recreation after a MITM root re-key).
+After bundles reload (~1–2 min), delete the component and issuer Secrets (`boxe-egress-id`, `boxe-identity-id`, `boxe-credprovider-k8s-id`, `boxe-credprovider-aws-id`, `boxe-identity-issuer-tls`) so cert-manager reissues them immediately for Component CA, or restart `boxe-egress` for MITM CA (long-lived Guest processes like `dockerd` need a restart or Sandbox recreation after a MITM root re-key).
 
 ### Sandbox Token signing keys
 

@@ -158,7 +158,6 @@ var required = map[string][]string{
 	"boxe/boxe-credprovider-aws:dev run": {"trust-domain"},
 	"boxe/boxe-credprovider-k8s:dev run": {"trust-domain"},
 	"boxe/boxe-identity:dev run":         {"trust-domain", "sandbox-runtime-classes"},
-	"boxe/boxe-podcert:dev run":          {"trust-domain"},
 	"boxe/boxe-identity:dev init":        nil,
 	"boxe/boxe-ca:dev rotate":            nil,
 }

@@ -18,7 +18,7 @@
 // on open tunnels), the policy-unknown and ext_proc-down denials, and the
 // decision events for each stage.
 //
-// Needs the cluster with boxe-podcert, boxe-identity and boxe-egress
+// Needs the cluster with boxe-identity and boxe-egress
 // deployed. The origins' certificate is from the e2e upstream CA, which
 // boxe-egress trusts. TestEgressGateway is isolated; TestEgressGatewayFailures
 // (the LDS update, ext_proc down, policy unknown) kills the processor and
@@ -301,7 +301,7 @@ func gwSetup(t *testing.T) gwSetupResult {
 docker build -q --build-arg CMD=%s -t boxe/%s:dev -f Dockerfile %s >/dev/null
 hack/image-push.sh boxe/%s:dev`, b.name, b.name, bin, b.name))
 	}
-	for _, d := range []string{"boxe-podcert", "boxe-identity", "boxe-egress"} {
+	for _, d := range []string{"boxe-identity", "boxe-egress"} {
 		gwKubectl(t, "-n", gwInstallNS, "rollout", "status", "deploy/"+d, "--timeout=120s")
 	}
 	if s := gwKubectl(t, "get", "clustertrustbundle", "boxe.dev:egress-mitm:primary", "-o", "jsonpath={.spec.signerName}"); s != "boxe.dev/egress-mitm" {

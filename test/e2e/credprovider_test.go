@@ -176,7 +176,6 @@ func cpProviderPods(t *testing.T) string {
 func TestCredentialProvider(t *testing.T) {
 	cpBuildImage(t, "test/e2e/credprovider/fetch", "e2e-fetch")
 
-	cpKubectl(t, "-n", cpInstallNS, "rollout", "status", "deploy/boxe-podcert", "--timeout=60s")
 	cpKubectl(t, "-n", cpInstallNS, "rollout", "status", "deploy/"+cpProvider, "--timeout=120s")
 
 	t.Cleanup(func() {

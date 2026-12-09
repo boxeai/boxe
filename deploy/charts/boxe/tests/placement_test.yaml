@@ -1,13 +1,11 @@
 suite: where the components run
-# platform.* places every Deployment and Job; boxe-node runs only on sandbox
-# nodes, whatever the platform values say.
+# platform.* places every Deployment and Job.
 templates:
 - templates/boxe-controller.yaml
 - templates/boxe-credprovider-aws.yaml
 - templates/boxe-credprovider-k8s.yaml
 - templates/boxe-egress.yaml
 - templates/boxe-identity.yaml
-- templates/boxe-podcert.yaml
 release: {namespace: boxe-system}
 tests:
 - it: places every Deployment and Job with the platform values

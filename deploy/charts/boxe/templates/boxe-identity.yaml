@@ -34,10 +34,11 @@
 # component: it has no SPIFFE ID and no clientAuth, and every component
 # verifier authorizes by SPIFFE ID.
 #
-# Its own server certificate is a component certificate from boxe-podcert
-# (spiffe://boxe.local/ns/boxe-system/sa/boxe-identity). It admits callers
-# whose component certificate chains to the component trust bundle and
-# authorizes MintSandboxToken for boxe-egress and boxe-credprovider-aws only.
+# Its own server certificate is a component certificate issued by cert-manager
+# (Certificate boxe-identity-id, spiffe://boxe.local/ns/boxe-system/sa/boxe-identity).
+# It admits callers whose component certificate chains to the component trust
+# bundle and authorizes MintSandboxToken for boxe-egress and
+# boxe-credprovider-aws only.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: boxe-identity, namespace: boxe-system}
@@ -140,6 +141,22 @@ spec:
   selector: {app.kubernetes.io/name: boxe-identity}
   ports: [{name: grpc, port: 9443, targetPort: grpc, appProtocol: grpc}]
 ---
+# Component certificate for boxe-identity.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: boxe-identity-id, namespace: boxe-system}
+spec:
+  secretName: boxe-identity-id
+  secretTemplate:
+    labels: {app.kubernetes.io/part-of: boxe}
+  uris:
+  - {{ printf "spiffe://%s/ns/boxe-system/sa/boxe-identity" .Values.settings.trustDomain | quote }}
+  duration: 24h
+  renewBefore: 8h
+  privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always}
+  usages: [digital signature, server auth, client auth]
+  issuerRef: {name: boxe-component-ca-intermediate, kind: Issuer, group: cert-manager.io}
+---
 # The issuer's serving certificate, from the component CA's intermediate.
 # cert-manager does not cap leaf expiry at the signing CA, so its 24h
 # duration relies on ca.intermediateRenewBefore (10d) renewing the
@@ -226,10 +243,9 @@ spec:
       - name: id
         projected:
           sources:
-          - podCertificate:
-              signerName: boxe.dev/component-identity
-              keyType: ECDSAP256
-              credentialBundlePath: credentialbundle.pem
+          - secret:
+              name: boxe-identity-id
+              items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
           - clusterTrustBundle:
               signerName: boxe.dev/component-identity
               labelSelector: {}

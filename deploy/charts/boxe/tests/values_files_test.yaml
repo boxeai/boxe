@@ -1,7 +1,7 @@
 suite: the values files
 # The kind values (make deploy, make gate) and the example for other
 # clusters (examples/install-values) render, and move what they say.
-templates: [templates/settings.yaml, templates/boxe-controller.yaml, templates/boxe-podcert.yaml]
+templates: [templates/settings.yaml, templates/boxe-controller.yaml, templates/boxe-identity.yaml]
 release: {namespace: boxe-system}
 tests:
 - it: places the kind install on the control-plane node, nothing else

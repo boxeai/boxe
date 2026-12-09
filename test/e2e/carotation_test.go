@@ -31,7 +31,7 @@
 // root is served in a chain. That a leaf never outlives its intermediate when
 // the intermediate ends first, and that verifiers refuse a chain without its
 // intermediate or from another root, are held by the unit tests of
-// internal/localca, internal/podcert, internal/identity, internal/certminter
+// internal/localca, internal/identity, internal/certminter
 // and internal/tlsconfig; re-keying a root is TestGuestTrust's.
 //
 // It suspends the CronJob boxe-ca-publish (the bundles must not change) and
@@ -44,10 +44,8 @@ package e2e
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/pem"
 	"fmt"
 	"os"
@@ -139,9 +137,8 @@ func carCerts(text []byte) []*x509.Certificate {
 	}
 }
 
-// carSecretCert is the first certificate of key in a boxe-system Secret,
-// or nil.
-func carSecretCert(secret, key string) *x509.Certificate {
+// carSecretCerts returns every certificate of key in a boxe-system Secret.
+func carSecretCerts(secret, key string) []*x509.Certificate {
 	out, err := carKubectlTry("", "-n", carSys, "get", "secret", secret, "-o", "jsonpath={.data."+strings.ReplaceAll(key, ".", `\.`)+"}")
 	if err != nil {
 		return nil
@@ -150,16 +147,16 @@ func carSecretCert(secret, key string) *x509.Certificate {
 	if err != nil {
 		return nil
 	}
-	if cs := carCerts(b); len(cs) > 0 {
+	return carCerts(b)
+}
+
+// carSecretCert is the first certificate of key in a boxe-system Secret,
+// or nil.
+func carSecretCert(secret, key string) *x509.Certificate {
+	if cs := carSecretCerts(secret, key); len(cs) > 0 {
 		return cs[0]
 	}
 	return nil
-}
-
-// carCAID is the ID a signer logs for an intermediate (localca.Parse).
-func carCAID(c *x509.Certificate) string {
-	sum := sha256.Sum256(c.Raw)
-	return c.Subject.CommonName + " " + hex.EncodeToString(sum[:6])
 }
 
 // carBundle is a ClusterTrustBundle's PEM.
@@ -194,17 +191,6 @@ func carRenew(t *testing.T, secret string) *x509.Certificate {
 		t.Fatalf("%s: the renewed intermediate does not chain to the root: %v", secret, err)
 	}
 	return renewed
-}
-
-// carLoaded waits until a Deployment's container logged that it loaded
-// the intermediate as its signing CA.
-func carLoaded(t *testing.T, deploy, container string, c *x509.Certificate) {
-	t.Helper()
-	id := carCAID(c)
-	carEventually(t, 3*time.Minute, deploy+" loads "+id, func() (bool, string) {
-		out, err := carKubectlTry("", "-n", carSys, "logs", "deploy/"+deploy, "-c", container, "--since=10m")
-		return err == nil && strings.Contains(out, id), ""
-	})
 }
 
 // Disruptive, runs alone: suspends the CronJob boxe-ca-publish and renews the cluster's intermediates.
@@ -337,26 +323,25 @@ spec:
 
 	t.Run("the component CA intermediate renews", func(t *testing.T) {
 		renewed := carRenew(t, "boxe-component-ca-intermediate")
-		carLoaded(t, "boxe-podcert", "signer", renewed)
-		// boxe-identity, restarted, gets a component certificate from the
-		// renewed intermediate; boxe-node's is still from the old one.
-		carKubectl(t, "", "-n", carSys, "rollout", "restart", "deploy/boxe-identity")
-		carKubectl(t, "", "-n", carSys, "rollout", "status", "deploy/boxe-identity", "--timeout=180s")
-		pod := strings.TrimSpace(carKubectl(t, "", "-n", carSys, "get", "pods", "-l", "app.kubernetes.io/name=boxe-identity",
-			"--field-selector=status.phase=Running", "-o", "jsonpath={.items[0].metadata.name}"))
+		// Delete boxe-identity-id so cert-manager reissues it from the renewed
+		// intermediate; boxe-identity reloads it without a restart.
+		carKubectl(t, "", "-n", carSys, "delete", "secret", "boxe-identity-id")
 		var chain []*x509.Certificate
-		carEventually(t, 2*time.Minute, pod+" has a component certificate", func() (bool, string) {
-			out, _ := carKubectlTry("", "-n", carSys, "get", "podcertificaterequests", "-o",
-				fmt.Sprintf(`jsonpath={range .items[?(@.spec.podName=="%s")]}{.status.certificateChain}{end}`, pod))
-			chain = carCerts([]byte(out))
-			return len(chain) >= 2, fmt.Sprintf("%d certificates", len(chain))
+		carEventually(t, 2*time.Minute, "cert-manager reissues boxe-identity-id from the renewed intermediate", func() (bool, string) {
+			chain = carSecretCerts("boxe-identity-id", "tls.crt")
+			return len(chain) >= 2 && chain[1].Equal(renewed), fmt.Sprintf("%d certificates", len(chain))
 		})
-		if !chain[1].Equal(renewed) || chain[0].CheckSignatureFrom(renewed) != nil {
-			t.Fatal("boxe-identity's component certificate is not from the renewed intermediate, served with it")
+		if err := chain[0].CheckSignatureFrom(renewed); err != nil {
+			t.Fatalf("boxe-identity's component certificate is not signed by the renewed intermediate: %v", err)
 		}
 		if chain[0].NotAfter.After(renewed.NotAfter) {
 			t.Fatalf("the component certificate ends %s, after its intermediate %s", chain[0].NotAfter, renewed.NotAfter)
 		}
+		serial := chain[0].SerialNumber.Text(16)
+		carEventually(t, 3*time.Minute, "boxe-identity loads component certificate "+serial, func() (bool, string) {
+			out, err := carKubectlTry("", "-n", carSys, "logs", "deploy/boxe-identity", "-c", "server", "--since=10m")
+			return err == nil && strings.Contains(out, "component certificate loaded") && strings.Contains(out, serial), ""
+		})
 		// A new Sandbox runs cleanly with the renewed component intermediate.
 		carSandbox(t, "car-c")
 	})

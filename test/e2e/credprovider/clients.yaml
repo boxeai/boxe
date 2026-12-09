@@ -25,6 +25,23 @@ apiVersion: v1
 kind: ServiceAccount
 metadata: {name: intruder, namespace: boxe-e2e-cred}
 ---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: intruder-selfsigned, namespace: boxe-e2e-cred}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: intruder-id, namespace: boxe-e2e-cred}
+spec:
+  secretName: intruder-id
+  uris: ["spiffe://boxe.local/ns/boxe-e2e-cred/sa/intruder"]
+  duration: 24h
+  privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8}
+  usages: [digital signature, client auth]
+  issuerRef: {name: intruder-selfsigned, kind: Issuer, group: cert-manager.io}
+---
 apiVersion: v1
 kind: Secret
 metadata:
@@ -69,10 +86,9 @@ spec:
   - name: id
     projected:
       sources:
-      - podCertificate:
-          signerName: boxe.dev/component-identity
-          keyType: ECDSAP256
-          credentialBundlePath: credentialbundle.pem
+      - secret:
+          name: boxe-egress-id
+          items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
       - clusterTrustBundle:
           signerName: boxe.dev/component-identity
           labelSelector: {}
@@ -106,10 +122,9 @@ spec:
   - name: id
     projected:
       sources:
-      - podCertificate:
-          signerName: boxe.dev/component-identity
-          keyType: ECDSAP256
-          credentialBundlePath: credentialbundle.pem
+      - secret:
+          name: boxe-identity-id
+          items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
       - clusterTrustBundle:
           signerName: boxe.dev/component-identity
           labelSelector: {}
@@ -138,10 +153,9 @@ spec:
   - name: id
     projected:
       sources:
-      - podCertificate:
-          signerName: boxe.dev/component-identity
-          keyType: ECDSAP256
-          credentialBundlePath: credentialbundle.pem
+      - secret:
+          name: intruder-id
+          items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
       - clusterTrustBundle:
           signerName: boxe.dev/component-identity
           labelSelector: {}

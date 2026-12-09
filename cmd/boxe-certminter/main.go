@@ -81,7 +81,8 @@ func runServer(ctx context.Context, args []string, log *slog.Logger) error {
 	healthListen := fs.String("health-listen", ":8082", "plain HTTP /readyz listen address")
 	caDir := fs.String("ca-dir", "/var/run/boxe-egress/mitm-ca", "the MITM CA intermediate's kubernetes.io/tls Secret, mounted (tls.crt, tls.key, ca.crt)")
 	reload := fs.Duration("ca-reload", 30*time.Second, "how often the intermediate's files are re-read")
-	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "podCertificate credential bundle")
+	certFile := fs.String("cert-file", "/var/run/boxe-id/tls.crt", "component certificate chain PEM")
+	keyFile := fs.String("key-file", "/var/run/boxe-id/tls.key", "component private key PEM")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity trust bundle")
 	_ = fs.Parse(args)
 	self, err := spiffeid.Component(*trustDomain, *installNS, "boxe-egress")
@@ -93,7 +94,7 @@ func runServer(ctx context.Context, args []string, log *slog.Logger) error {
 		return fmt.Errorf("loading the MITM CA intermediate: %w", err)
 	}
 	go ca.Every(ctx, *reload, log)
-	src, err := tlsconfig.NewSource(*cred, *trust, tlsconfig.WithOnRotate(func(leaf *x509.Certificate) {
+	src, err := tlsconfig.NewSource(*certFile, *keyFile, *trust, tlsconfig.WithOnRotate(func(leaf *x509.Certificate) {
 		id, _ := spiffeid.FromCertificate(leaf)
 		log.Info("component certificate loaded", "id", id.String(), "serial", leaf.SerialNumber.Text(16))
 	}))

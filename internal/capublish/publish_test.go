@@ -17,7 +17,6 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/boxeai/boxe/internal/localca"
-	"github.com/boxeai/boxe/internal/podcert"
 	"github.com/boxeai/boxe/internal/sandboxrender"
 )
 
@@ -292,11 +291,11 @@ func TestConfig(t *testing.T) {
 	}
 }
 
-// Known matches the trust bundle and signer names the signers and the
+// Known matches the trust bundle and signer names the chart and the
 // Sandbox renderer use.
 func TestKnownMatchesTheSigners(t *testing.T) {
-	if k := Known["component-identity"]; k.TrustBundle != podcert.TrustBundleName || k.Signer != podcert.SignerName {
-		t.Errorf("component-identity: %s %s, want %s %s", k.TrustBundle, k.Signer, podcert.TrustBundleName, podcert.SignerName)
+	if k := Known["component-identity"]; k.TrustBundle != "boxe.dev:component-identity:primary" || k.Signer != "boxe.dev/component-identity" {
+		t.Errorf("component-identity: %s %s, want boxe.dev:component-identity:primary boxe.dev/component-identity", k.TrustBundle, k.Signer)
 	}
 	if Known["egress-mitm"].Signer != sandboxrender.SignerEgressMITM || !Known["egress-mitm"].Guest {
 		t.Errorf("egress-mitm: %+v", Known["egress-mitm"])

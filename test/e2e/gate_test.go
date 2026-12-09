@@ -288,7 +288,7 @@ func gateBegin(t *testing.T) gateSetup {
 	suiteStart := time.Now().Add(-2 * time.Minute) // log reads tolerate clock skew
 
 	// The full stack.
-	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-identity", "deploy/boxe-podcert"} {
+	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-identity"} {
 		e.mustKubectl("-n", gateInstallNS, "rollout", "status", d, "--timeout=180s")
 	}
 	if _, err := e.kubectl("get", "clustertrustbundle", "boxe.dev:public-roots:mozilla"); err != nil {

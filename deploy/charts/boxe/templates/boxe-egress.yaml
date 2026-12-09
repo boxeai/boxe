@@ -23,8 +23,8 @@
 #                15-minute leaf per server name from the MITM CA.
 #
 # All internal links (extproc <-> Envoy, certminter <-> Envoy) use mTLS with
-# the pod's component certificate (podCertificate, signer
-# boxe.dev/component-identity), each side requiring the other to be
+# the component certificate (cert-manager Certificate boxe-egress-id, issued
+# from boxe-component-ca-intermediate), each side requiring the other to be
 # spiffe://boxe.local/ns/boxe-system/sa/boxe-egress.
 #
 # Fail closed: ext_proc has failure_mode_allow false (status_on_error 503);
@@ -84,6 +84,22 @@ metadata: {name: boxe-egress, namespace: boxe-system}
 spec:
   selector: {app.kubernetes.io/name: boxe-egress}
   ports: [{name: connect, port: 8443, targetPort: connect, appProtocol: http2}]
+---
+# Component certificate for boxe-egress (shared by envoy, extproc, certminter).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: boxe-egress-id, namespace: boxe-system}
+spec:
+  secretName: boxe-egress-id
+  secretTemplate:
+    labels: {app.kubernetes.io/part-of: boxe}
+  uris:
+  - {{ printf "spiffe://%s/ns/boxe-system/sa/boxe-egress" .Values.settings.trustDomain | quote }}
+  duration: 24h
+  renewBefore: 8h
+  privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always}
+  usages: [digital signature, server auth, client auth]
+  issuerRef: {name: boxe-component-ca-intermediate, kind: Issuer, group: cert-manager.io}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -204,10 +220,9 @@ spec:
       - name: id
         projected:
           sources:
-          - podCertificate:
-              signerName: boxe.dev/component-identity
-              keyType: ECDSAP256
-              credentialBundlePath: credentialbundle.pem
+          - secret:
+              name: boxe-egress-id
+              items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
           - clusterTrustBundle:
               signerName: boxe.dev/component-identity
               labelSelector: {}

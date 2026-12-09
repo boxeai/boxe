@@ -7,7 +7,6 @@ name: boxe
 featureGates:
   ClusterTrustBundle: true
   ClusterTrustBundleProjection: true
-  PodCertificateRequest: true
 runtimeConfig:
   "certificates.k8s.io/v1beta1": "true"
 # Registry hosts come from /etc/containerd/certs.d, where

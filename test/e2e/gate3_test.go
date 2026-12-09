@@ -188,7 +188,7 @@ func TestGatePhase3(t *testing.T) {
 	hcBash(t, fmt.Sprintf(`eval "$(hack/env.sh)"
 docker build -q -t %[1]s test/e2e/sigv4/guest >/dev/null
 hack/image-push.sh %[1]s`, svImage))
-	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-identity", "deploy/boxe-podcert"} {
+	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-identity"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=120s")
 	}
 	if td := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "configmap", "boxe-install", "-o", "jsonpath={.data.trustDomain}")); td != g3TD {
@@ -543,7 +543,7 @@ spec:
   - name: id
     projected:
       sources:
-      - podCertificate: {signerName: boxe.dev/component-identity, keyType: ECDSAP256, credentialBundlePath: credentialbundle.pem}
+      - secret: {name: boxe-egress-id, items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]}
       - clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: ca.pem}
       - clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: issuer-ca.pem}
   - {name: sim-ca, configMap: {name: g3-sim-ca}}

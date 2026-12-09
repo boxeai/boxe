@@ -2,7 +2,7 @@
 
 // End-to-end: MintSandboxToken and the issuer on the kind cluster.
 //
-// It needs boxe-podcert and boxe-identity deployed (make deploy). It builds the test client
+// It needs boxe-identity deployed (make deploy). It builds the test client
 // (test/e2e/sandboxtoken/client) and runs it on boxe-control-plane:
 //
 //   - as boxe-egress (an allowed minter), which gets tokens for a Sandbox
@@ -180,7 +180,6 @@ func TestSandboxToken(t *testing.T) {
 docker build -q --build-arg CMD=e2e-token -t boxe/e2e-token:dev -f Dockerfile %s >/dev/null
 hack/image-push.sh boxe/e2e-token:dev`, bin))
 
-	stkKubectl(t, "-n", stkInstallNS, "rollout", "status", "deploy/boxe-podcert", "--timeout=60s")
 	stkKubectl(t, "-n", stkInstallNS, "rollout", "status", "deploy/boxe-identity", "--timeout=60s")
 	// The component root, which the issuer's serving certificate chains
 	// to, is published for relying parties.
@@ -197,6 +196,7 @@ hack/image-push.sh boxe/e2e-token:dev`, bin))
 		_, _ = stkTry("kubectl", "--context", stkCtx, "delete", "namespace", stkNS, "--ignore-not-found", "--wait=false")
 	})
 	stkKubectl(t, "apply", "-f", "test/e2e/sandboxtoken/clients.yaml")
+	copyComponentIntermediateSecret(t, stkNS)
 	stkKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/sandboxtoken/cold.yaml", "-f", "test/e2e/sandboxtoken/pool.yaml")...)
 	// Only agent-sandbox's controller may create an agent-sandbox Sandbox;
 	// the test stands in for it to make one with no claim.
