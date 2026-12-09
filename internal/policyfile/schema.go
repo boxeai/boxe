@@ -47,11 +47,11 @@ type checker struct {
 	cel    *cel.Validator
 }
 
-var egressChecker = sync.OnceValues(func() (*checker, error) { return newChecker(crd.EgressPolicies) })
+var egressChecker = sync.OnceValues(newChecker)
 
-func newChecker(manifest []byte) (*checker, error) {
+func newChecker() (*checker, error) {
 	var v1 apiextensionsv1.CustomResourceDefinition
-	if err := yaml.UnmarshalStrict(manifest, &v1); err != nil {
+	if err := yaml.UnmarshalStrict(crd.EgressPolicies, &v1); err != nil {
 		return nil, fmt.Errorf("embedded CRD: %w", err)
 	}
 	var internal apiextensions.CustomResourceDefinition
@@ -100,7 +100,7 @@ func unpreserve(s *structuralschema.Structural) {
 	}
 }
 
-// validate checks obj, an object of kind, as the API server checks a create,
+// validate checks obj, an EgressPolicy, as the API server checks a create,
 // with the API server's own code: unknown fields (pruned from obj and
 // reported: the API server accepts them, but the gateways and
 // boxe-controller refuse the policy as Invalid), the name and namespace,

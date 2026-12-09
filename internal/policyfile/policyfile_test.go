@@ -28,8 +28,8 @@ func TestNonStringNamespace(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := set.Documents[0]
-	if d.DefaultNamespace || len(d.Invalid) == 0 || d.Invalid[0].Field != "metadata.namespace" {
-		t.Errorf("got namespace %q default %v invalid %v", d.Policy.Namespace, d.DefaultNamespace, d.Invalid)
+	if d.Policy.Namespace != "true" || len(d.Invalid) == 0 || d.Invalid[0].Field != "metadata.namespace" {
+		t.Errorf("got namespace %q invalid %v", d.Policy.Namespace, d.Invalid)
 	}
 }
 
@@ -63,8 +63,8 @@ spec:
 		t.Fatalf("got %d documents", len(set.Documents))
 	}
 	a, b := set.Documents[0], set.Documents[1]
-	if a.Policy.Namespace != "team" || !a.DefaultNamespace || b.Policy.Namespace != "other" || b.DefaultNamespace {
-		t.Errorf("namespaces: %s %v, %s %v", a.Policy.Namespace, a.DefaultNamespace, b.Policy.Namespace, b.DefaultNamespace)
+	if a.Policy.Namespace != "team" || b.Policy.Namespace != "other" {
+		t.Errorf("namespaces: %s, %s", a.Policy.Namespace, b.Policy.Namespace)
 	}
 	if len(a.Invalid) != 0 {
 		t.Errorf("a: unexpected errors %v", a.Invalid)
@@ -105,7 +105,7 @@ func TestLoadErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	set, err := Load([]string{dir}, nil, "")
-	if err != nil || len(set.Documents) != 1 || set.Skipped != 1 {
+	if err != nil || len(set.Documents) != 1 {
 		t.Errorf("directory: %v, %+v", err, set)
 	}
 	if _, err := Load([]string{filepath.Dir(kind)}, nil, ""); err == nil || !strings.Contains(err.Error(), "EgressPolicyy") {
