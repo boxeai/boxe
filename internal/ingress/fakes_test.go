@@ -166,7 +166,7 @@ func (s *syncBuffer) events(t *testing.T) []map[string]any {
 	return out
 }
 
-// peerAttr is %DOWNSTREAM_PEER_CHAIN% for cert: its whole chain.
+// peerAttr is the verified peer chain Envoy hands the ext_proc for cert: its whole chain.
 func peerAttr(cert *tls.Certificate) string {
 	var b []byte
 	for _, der := range cert.Certificate {

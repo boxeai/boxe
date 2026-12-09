@@ -111,7 +111,8 @@ func SandboxCaller(b sandboxbinding.Binding) *Caller {
 	}
 }
 
-// ParsePeerCert reads Envoy's %DOWNSTREAM_PEER_CHAIN% (URL-encoded PEM of
+// ParsePeerCert reads the peer chain Envoy's Lua filter copies from the TLS
+// connection (urlEncodedPemEncodedPeerCertificateChain: URL-encoded PEM of
 // the chain the Caller presented and Envoy verified in the handshake, leaf
 // first: the leaf and its intermediate). It returns the chain and what an
 // event may record of the leaf, or nil when there is none.
