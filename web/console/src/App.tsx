@@ -61,7 +61,7 @@ export function App() {
   const [error, setError] = useState<string>();
   const [team, setTeamState] = useState(readTeam);
   const [toastMsg, setToastMsg] = useState<string>();
-  const toastTimer = useRef<number>();
+  const toastTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     api.session().then(setSession, (e) => setError(errorText(e)));
