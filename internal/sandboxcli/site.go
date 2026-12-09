@@ -13,7 +13,7 @@ import (
 type site struct {
 	TrustDomain   string
 	IngressDomain string
-	// Warnings say why a value is unknown or overridden.
+	// Warnings say why a value is unknown.
 	Warnings []string
 }
 
@@ -25,8 +25,7 @@ const (
 // Warning texts. Tests match on these prefixes.
 const (
 	warnSettingsUnreadable = "cannot read the install settings (ConfigMap %s/%s): %v; the SPIFFE ID shows %s"
-	warnIngressUnknown     = "hostnames show %s: pass --ingress-domain"
-	warnIngressOverride    = "--ingress-domain %s differs from the install's published ingress domain %s: hostnames are under %s"
+	warnIngressUnknown     = "the ingress domain is unknown: hostnames show %s"
 )
 
 func (s site) trustDomain() string {
@@ -43,40 +42,19 @@ func (s site) ingressDomain() string {
 	return s.IngressDomain
 }
 
-// site reads the install's published settings with the user's own
-// credentials. --ingress-domain overrides the published ingress
-// domain. DECISION: when the settings cannot be read (an older
-// install, or RBAC), nothing is guessed: the trust domain and, without
-// --ingress-domain, the ingress domain are shown as placeholders, with a
-// warning, rather than defaulted to values that may be another install's.
-func (f *flags) site(ctx context.Context, c *Clients) site {
-	var override string
-	if f.ingressDomain != nil {
-		override = *f.ingressDomain
-	}
-	return readSite(ctx, c, override)
-}
-
-// ReadSite reads the install's published settings as the summary uses them,
-// with no override.
-func ReadSite(ctx context.Context, c *Clients) Site { return readSite(ctx, c, "") }
-
-func readSite(ctx context.Context, c *Clients, override string) site {
-	st := site{IngressDomain: override}
+// ReadSite reads the install's published settings with the user's own
+// credentials. DECISION: when they cannot be read (an older install, or
+// RBAC), nothing is guessed: the trust domain and the ingress domain are
+// shown as placeholders, with a warning, rather than defaulted to values
+// that may be another install's.
+func ReadSite(ctx context.Context, c *Clients) Site {
+	var st site
 	s, err := installsettings.Read(ctx, c.Kube)
 	if err != nil {
-		st.Warnings = append(st.Warnings, fmt.Sprintf(warnSettingsUnreadable, installsettings.Namespace, installsettings.Name, shortErr(err), unknownTrustDomain))
-		if override == "" {
-			st.Warnings = append(st.Warnings, fmt.Sprintf(warnIngressUnknown, unknownIngressDomain))
-		}
+		st.Warnings = append(st.Warnings, fmt.Sprintf(warnSettingsUnreadable, installsettings.Namespace, installsettings.Name, shortErr(err), unknownTrustDomain),
+			fmt.Sprintf(warnIngressUnknown, unknownIngressDomain))
 		return st
 	}
-	st.TrustDomain = s.TrustDomain
-	switch {
-	case override == "":
-		st.IngressDomain = s.IngressDomain
-	case override != s.IngressDomain:
-		st.Warnings = append(st.Warnings, fmt.Sprintf(warnIngressOverride, override, s.IngressDomain, override))
-	}
+	st.TrustDomain, st.IngressDomain = s.TrustDomain, s.IngressDomain
 	return st
 }

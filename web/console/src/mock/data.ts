@@ -91,16 +91,21 @@ export const CLASSES: MockClass[] = [
     disk: "20Gi at /var/lib/boxe/docker-store", labels: { "boxe.dev/profile": "ci-runner" }, env: ["BOXE_DOCKER"], useIn: ["research", "ci"] }),
   cls({ name: "locked", image: "ghcr.io/acme/notebook:2026.11", allowedImages: [], cpu: "4", memory: "8Gi", labels: { "boxe.dev/profile": "notebook" },
     runAsUser: 1001, runAsGroup: 100, samplePorts: [8888], useIn: ["data"] }),
+  cls({ name: "web-research", image: "boxe/sandbox-base:dev", cpu: "1", memory: "2Gi", labels: { "boxe.dev/profile": "research-web" },
+    samplePorts: [8080], useIn: ["research"] }),
+  cls({ name: "docs-writer", image: "boxe/sandbox-base:dev", cpu: "1", memory: "1Gi", labels: { "boxe.dev/profile": "docs" },
+    samplePorts: [3000], useIn: ["platform"] }),
+  cls({ name: "aws-readonly", image: "boxe/sandbox-base:dev", cpu: "1", memory: "1Gi", labels: { "boxe.dev/profile": "aws" }, useIn: ["platform"] }),
   cls({ name: "net-lab", image: "boxe/sandbox-base:dev", allowedImages: ["ghcr.io/acme/", "docker.io/library/alpine"], cpu: "1", memory: "1Gi",
     level: "Root", addCapabilities: ["NET_ADMIN", "NET_RAW"], accepted: "False",
     acceptedMessage: "runtimeClassName kata-fc is not one of the install's sandboxRuntimeClasses (kata-qemu)", runtimeClassName: "kata-fc", useIn: ["research"] }),
 ];
 
-/** Hand-written templates, for claims an admin writes directly, each with a warm pool. */
-export const TEMPLATES: { namespace: string; name: string; profile: string; ports: number[]; warmPool: number }[] = [
-  { namespace: "research", name: "web-research", profile: "research-web", ports: [8080], warmPool: 4 },
-  { namespace: "platform", name: "docs-writer", profile: "docs", ports: [3000], warmPool: 2 },
-  { namespace: "platform", name: "aws-readonly", profile: "aws", ports: [], warmPool: 4 },
+/** SandboxPools: warm VMs of a class, each pool's warm pool and template named boxe-<pool UID>. */
+export const POOLS: { namespace: string; className: string; uid: string; replicas: number }[] = [
+  { namespace: "research", className: "web-research", uid: uuid(), replicas: 4 },
+  { namespace: "platform", className: "docs-writer", uid: uuid(), replicas: 2 },
+  { namespace: "platform", className: "aws-readonly", uid: uuid(), replicas: 4 },
 ];
 
 export const SECRETS: { namespace: string; name: string; exists: boolean }[] = [
@@ -117,8 +122,8 @@ export const SECRETS: { namespace: string; name: string; exists: boolean }[] = [
 export const GRANTS: Record<string, string[]> = { research: ["research", "shared-keys"], platform: ["platform"], data: ["data"] };
 
 export type MockSandbox = {
-  /** A boxe Sandbox's class, or a direct claim's template. */
-  namespace: string; name: string; class?: string; template?: string; profile: string; state: SandboxState; detail?: string; creator: string;
+  /** class is the Sandbox's SandboxClass. */
+  namespace: string; name: string; class?: string; profile: string; state: SandboxState; detail?: string; creator: string;
   createdAt: string; requests: number; blocked: number; node: string; pod: string; podUID: string; sandboxName: string; readyAt?: number; ports: number[];
   uid: string; image?: string;
 };
@@ -132,11 +137,10 @@ function makeSandboxes(): MockSandbox[] {
   const add = (ns: string, kind: string, name: string, creator: string, ageMin: number, state: SandboxState, req: number, blocked: number, detail?: string) => {
     if (taken.has(ns + "/" + name)) return;
     taken.add(ns + "/" + name);
-    const c = CLASSES.find((x) => x.name === kind);
-    const t = TEMPLATES.find((x) => x.namespace === ns && x.name === kind);
-    const profile = c ? c.labels["boxe.dev/profile"] || "" : t!.profile;
-    out.push({ namespace: ns, name, ...(c ? { class: kind } : { template: kind }), profile, state, detail, creator, createdAt: new Date(Date.now() - ageMin * 60000).toISOString(), requests: req, blocked,
-      node: "sbx-" + (1 + ((R() * 3) | 0)), pod: kind + "-" + r5(), podUID: uuid(), sandboxName: kind + "-" + r5(), ports: (c ? c.samplePorts || [] : t!.ports).slice(), uid: uuid() });
+    const c = CLASSES.find((x) => x.name === kind)!;
+    const profile = c.labels["boxe.dev/profile"] || "";
+    out.push({ namespace: ns, name, class: kind, profile, state, detail, creator, createdAt: new Date(Date.now() - ageMin * 60000).toISOString(), requests: req, blocked,
+      node: "sbx-" + (1 + ((R() * 3) | 0)), pod: kind + "-" + r5(), podUID: uuid(), sandboxName: kind + "-" + r5(), ports: (c.samplePorts || []).slice(), uid: uuid() });
   };
   add("research", "agent", "review-bot", ME, 134, "Running", 212, 4);
   add("research", "agent", "coding-agent-3", "jon.park", 38, "Running", 96, 2);

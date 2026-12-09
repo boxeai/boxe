@@ -42,11 +42,7 @@ func writeSummary(w io.Writer, s Summary) {
 	if s.Phase != "" {
 		fmt.Fprintf(tw, "Phase:\t%s\n", s.Phase)
 	}
-	if s.Kind == KindBoxeSandbox {
-		fmt.Fprintf(tw, "Class:\t%s\n", orDash(s.Class))
-	} else {
-		fmt.Fprintf(tw, "Template:\t%s (warm pool %s)\n", orDash(s.Template), orDash(s.WarmPool))
-	}
+	fmt.Fprintf(tw, "Class:\t%s\n", orDash(s.Class))
 	fmt.Fprintf(tw, "Creator:\t%s\n", orDash(s.Creator))
 	if s.Bound {
 		fmt.Fprintf(tw, "State:\tbound: Sandbox %s, pod %s on %s (%s)\n", s.Sandbox, s.Pod, orDash(s.Node), orDash(s.PodPhase))
@@ -149,11 +145,7 @@ func printList(w io.Writer, ns string, ss []Summary) {
 		if s.Bound {
 			state = "Bound"
 		}
-		from := s.Class
-		if s.Kind != KindBoxeSandbox {
-			from = "template " + orDash(s.Template)
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\n", s.Name, orDash(from), state, cert,
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\n", s.Name, orDash(s.Class), state, cert,
 			policyNames(s.EgressPolicies), policyNames(s.IngressPolicies), len(s.Warnings))
 	}
 	_ = tw.Flush()

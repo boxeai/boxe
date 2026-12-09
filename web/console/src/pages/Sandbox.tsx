@@ -39,9 +39,7 @@ export function SandboxPage({ ns, name }: { ns: string; name: string }) {
   const exec = perm(session, ns, "exec");
   const events = perm(session, ns, "readEvents");
   const labels = s.labels || {};
-  const from = s.kind === "Sandbox" || s.class
-    ? (s.class ? <span>class <a href={href.cls(s.class)}>{s.class}</a></span> : null)
-    : s.template ? <span>from template {s.template}</span> : null;
+  const from = s.class ? <span>class <a href={href.cls(s.class)}>{s.class}</a></span> : null;
   const tabs: [typeof tab, string][] = [["activity", "Activity"], ["reach", "Can reach"], ["settings", "Settings"]];
 
   return (
@@ -156,9 +154,9 @@ function Settings({ s, st, onShell, onDeleted }: { s: SandboxSummary; st: Sandbo
             {life > 0 && <div className="meter" role="img" aria-label={`${Math.round(used / 60000)} of ${Math.round(life / 60000)} minutes used`} style={{ maxWidth: 320 }}><span style={{ width: Math.min(100, Math.max(0, (used / life) * 100)).toFixed(0) + "%" }} /></div>}</div>
             <div className="val">{life > 0 ? `${Math.round(used / 60000)} of ${Math.round(life / 60000)} min` : "Issued"}</div></div>
         ) : <div className="srow"><div><h3>Certificate</h3><p>{c.known ? "Not issued for the current VM." : "boxe-node hasn't recorded one yet."} Without it the Sandbox can't reach anything.</p></div><div className="val">None</div></div>}
-        <div className="srow"><div><h3>Labels</h3><p>Set by {s.class ? "the class " + s.class : s.template ? "the template " + s.template : "its class"}, never by the Sandbox. They decide which policies apply.</p></div><div className="val">{Object.entries(s.labels || {}).map(([k, v]) => <div key={k}>{k}={v}</div>)}{!Object.keys(s.labels || {}).length && "None"}</div></div>
-        <div className="srow"><div><h3>{s.class ? "Class" : "Template"}</h3><p>{s.class ? "Chosen when it was created. A later change to the class doesn't change it." : "A claim written directly, from a hand-written template."}</p></div>
-          <div className="val">{s.class ? <a href={href.cls(s.class)}>{s.class}</a> : s.template || "Unknown"}</div></div>
+        <div className="srow"><div><h3>Labels</h3><p>Set by {s.class ? "the class " + s.class : "its class"}, never by the Sandbox. They decide which policies apply.</p></div><div className="val">{Object.entries(s.labels || {}).map(([k, v]) => <div key={k}>{k}={v}</div>)}{!Object.keys(s.labels || {}).length && "None"}</div></div>
+        <div className="srow"><div><h3>Class</h3><p>Chosen when it was created. A later change to the class doesn't change it.</p></div>
+          <div className="val">{s.class ? <a href={href.cls(s.class)}>{s.class}</a> : "Unknown"}</div></div>
         <div className="srow"><div><h3>Runs on</h3></div><div className="val">{s.node || "Nothing"}{s.sandbox ? " / " + s.sandbox : ""}</div></div>
       </section>
       <section className="card">

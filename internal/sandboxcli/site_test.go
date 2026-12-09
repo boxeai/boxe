@@ -1,6 +1,7 @@
 package sandboxcli
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
@@ -29,7 +30,7 @@ func TestSummaryUsesPublishedSettings(t *testing.T) {
 		t.Errorf("hostnames %+v", s.Hostnames)
 	}
 	for _, w := range s.Warnings {
-		if strings.Contains(w, "install settings") || strings.Contains(w, "--ingress-domain") {
+		if strings.Contains(w, "install settings") || strings.Contains(w, "ingress domain") {
 			t.Errorf("warning %q with readable settings", w)
 		}
 	}
@@ -52,26 +53,8 @@ func TestRecordUnderAnotherTrustDomain(t *testing.T) {
 	}
 }
 
-// --ingress-domain overrides the published domain, with a warning when it
-// differs; equal to it, nothing is said.
-func TestIngressDomainOverride(t *testing.T) {
-	w := newWorld(t, standard(t))
-	code, out, errOut := w.run("", "get", testClaim, "--ingress-domain", "other.example")
-	if code != ExitOK || !strings.Contains(out, "https://8080-alice-coding.research.other.example/") ||
-		!strings.Contains(out, "--ingress-domain other.example differs from the install's published ingress domain sandboxes.internal") {
-		t.Fatalf("exit %d\n%s%s", code, out, errOut)
-	}
-	code, out, _ = w.run("", "get", testClaim, "--ingress-domain", "sandboxes.internal")
-	if code != ExitOK || strings.Contains(out, "Warnings:") {
-		t.Fatalf("override equal to the published domain: exit %d\n%s", code, out)
-	}
-	if code, _, _ := w.run("", "get", testClaim, "--ingress-domain", "nodots"); code != ExitUsage {
-		t.Errorf("a bad --ingress-domain: exit %d", code)
-	}
-}
-
 // Unreadable settings: nothing is guessed. Placeholders, and warnings that
-// say why; --ingress-domain still names the hostnames.
+// say why.
 func TestSettingsUnreadable(t *testing.T) {
 	for name, o := range map[string]worldOpts{"missing": {noSettings: true}, "forbidden": {}} {
 		t.Run(name, func(t *testing.T) {
@@ -88,12 +71,8 @@ func TestSettingsUnreadable(t *testing.T) {
 				len(s.Hostnames) != 1 || s.Hostnames[0].Host != "8080-alice-coding.research.<ingress-domain>" {
 				t.Fatalf("%s %+v", s.SPIFFEID, s.Hostnames)
 			}
-			if !hasWarning(s, "cannot read the install settings (ConfigMap boxe-system/boxe-install)") || !hasWarning(s, "hostnames show <ingress-domain>") {
+			if !hasWarning(s, "cannot read the install settings (ConfigMap boxe-system/boxe-install)") || !hasWarning(s, "the ingress domain is unknown: hostnames show <ingress-domain>") {
 				t.Fatalf("warnings %v", s.Warnings)
-			}
-			code, out, _ := w.run("", "get", testClaim, "--ingress-domain", "x.example", "-o", "json")
-			if code != ExitOK || !strings.Contains(out, "8080-alice-coding.research.x.example") || strings.Contains(out, "hostnames show") {
-				t.Fatalf("with --ingress-domain: exit %d\n%s", code, out)
 			}
 		})
 	}
@@ -138,7 +117,9 @@ func TestIngressPolicyStatusShown(t *testing.T) {
 			if ps.Accepted != tc.accepted || ps.Source != tc.src || ps.Reason != tc.reason {
 				t.Errorf("%+v, want %s %s %s", ps, tc.accepted, tc.src, tc.reason)
 			}
-			_, out, _ := w.run("", "get", testClaim)
+			var b bytes.Buffer
+			writeSummary(&b, s)
+			out := b.String()
 			if !strings.Contains(out, tc.inText) {
 				t.Errorf("text lacks %q:\n%s", tc.inText, out)
 			}

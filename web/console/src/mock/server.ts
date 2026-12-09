@@ -11,7 +11,7 @@ import type {
 import { toYAML } from "../lib/format";
 import { awsRoleOf, k8sSecretOf, parseURI } from "../lib/policy";
 import {
-  CLASSES, EGRESS, INGRESS, INGRESS_DOMAIN, ME, MOCK_MARKER, pick, r5, REJECTED, SANDBOXES, SECRETS, GRANTS, statusOf, TEAMS, TEMPLATES, TRAFFIC, TRUST, uuid, type MockSandbox,
+  CLASSES, EGRESS, INGRESS, INGRESS_DOMAIN, ME, MOCK_MARKER, pick, r5, REJECTED, SANDBOXES, SECRETS, GRANTS, statusOf, TEAMS, POOLS, TRAFFIC, TRUST, uuid, type MockSandbox,
 } from "./data";
 
 const deny = (reason: string) => ({ allowed: false, reason });
@@ -36,7 +36,7 @@ function selects(sel: LabelSelector | undefined, labels: Record<string, string>)
     e.operator === "In" ? (e.values || []).includes(labels[e.key] || "") : e.operator === "NotIn" ? !(e.values || []).includes(labels[e.key] || "") : e.operator === "Exists" ? e.key in labels : !(e.key in labels));
 }
 const classOf = (name?: string) => CLASSES.find((c) => c.name === name);
-/** A class-made Sandbox carries its class's labels and boxe.dev/sandbox; a direct claim its template's. */
+/** A Sandbox carries its class's labels and boxe.dev/sandbox. */
 const labelsOf = (s: MockSandbox): Record<string, string> => {
   const c = classOf(s.class);
   return c ? { ...c.labels, "boxe.dev/sandbox": s.name } : { "boxe.dev/profile": s.profile };
@@ -315,16 +315,15 @@ function checkEgress(o: EgressPolicy): CheckResult {
 function checkIngress(o: IngressPolicy): CheckResult {
   const invalid: CheckResult["invalid"] = [], findings: CheckResult["findings"] = [];
   if (!o.metadata.name) invalid.push({ field: "metadata.name", message: "Required: give the policy a name." });
-  const declared = new Set([
-    ...TEMPLATES.filter((t) => t.namespace === o.metadata.namespace && selects(o.spec.sandboxSelector, { "boxe.dev/profile": t.profile })).flatMap((t) => t.ports),
-    // A class-made Sandbox's ports are its own.
-    ...SANDBOXES.filter((s) => s.namespace === o.metadata.namespace && s.class).flatMap((s) => {
+  // A Sandbox's ports are its own.
+  const declared = new Set(
+    SANDBOXES.filter((s) => s.namespace === o.metadata.namespace && s.class).flatMap((s) => {
       const c = CLASSES.find((x) => x.name === s.class);
       return c && selects(o.spec.sandboxSelector, c.labels) ? s.ports : [];
-    })]);
+    }));
   o.spec.rules.forEach((r, i) => {
     if (!r.ports.length || r.ports.some((n) => !(n > 0 && n < 65536))) invalid.push({ field: `spec.rules[${i}].ports`, message: "Enter one or more ports, 1 to 65535." });
-    r.ports.filter((n) => n > 0 && !declared.has(n)).forEach((n) => findings.push({ code: "port-undeclared", severity: "warning", message: `Port ${n} isn't declared by any Sandbox or template it selects, so connections to it are refused anyway.` }));
+    r.ports.filter((n) => n > 0 && !declared.has(n)).forEach((n) => findings.push({ code: "port-undeclared", severity: "warning", message: `Port ${n} isn't declared by any Sandbox it selects, so connections to it are refused anyway.` }));
     if (!r.from.length) invalid.push({ field: `spec.rules[${i}].from`, message: "Add at least one kind of caller." });
     r.from.forEach((f, j) => {
       if (f.groups && !f.groups.length) invalid.push({ field: `spec.rules[${i}].from[${j}].groups`, message: "Name at least one group." });
@@ -352,7 +351,7 @@ function overview(ns: string | null): Overview {
     running: running.length, other: list.length - running.length, requests: series.reduce((n, b) => n + b.allowed + b.blocked, 0), blocked: series.reduce((n, b) => n + b.blocked, 0),
     wouldBlock: series.reduce((n, b) => n + b.wouldBlock, 0), since: new Date(now - 60 * 60000).toISOString(),
     policiesRejected: EGRESS.filter(inNs(ns)).filter((p) => REJECTED[p.metadata.namespace + "/" + p.metadata.name]).length, series,
-    mostBlocked: running.filter((s) => s.blocked).sort((a, b) => b.blocked - a.blocked).slice(0, 8).map((s) => ({ namespace: s.namespace, name: s.name, class: s.class, template: s.template, requests: s.requests, blocked: s.blocked })),
+    mostBlocked: running.filter((s) => s.blocked).sort((a, b) => b.blocked - a.blocked).slice(0, 8).map((s) => ({ namespace: s.namespace, name: s.name, class: s.class, requests: s.requests, blocked: s.blocked })),
     attention,
   };
 }
@@ -374,7 +373,7 @@ function sandboxes(q: URLSearchParams): SandboxList {
   rows = rows.slice().sort(sort === "oldest" ? (a, b) => a.createdAt.localeCompare(b.createdAt) : sort === "name" ? (a, b) => a.name.localeCompare(b.name)
     : sort === "blocked" ? (a, b) => b.blocked - a.blocked || a.name.localeCompare(b.name) : (a, b) => b.createdAt.localeCompare(a.createdAt));
   const page = Number(q.get("page") || 0), size = Number(q.get("size") || 50);
-  return { items: rows.slice(page * size, (page + 1) * size).map(({ namespace, name, class: cl, template, state, detail, creator, createdAt, requests, blocked }) => ({ namespace, name, class: cl, template, state, detail, creator, createdAt, requests, blocked })),
+  return { items: rows.slice(page * size, (page + 1) * size).map(({ namespace, name, class: cl, state, detail, creator, createdAt, requests, blocked }) => ({ namespace, name, class: cl, state, detail, creator, createdAt, requests, blocked })),
     total: rows.length, counts, mine, everyone };
 }
 
@@ -385,8 +384,7 @@ function summary(s: MockSandbox): SandboxSummary {
   const eg = egressFor(s.namespace, labels), ing = ingressFor(s.namespace, labels);
   const recorded = Date.now() - ((Math.random() * 40) | 0) * 60000;
   return {
-    ...(s.class ? { kind: "Sandbox", class: s.class, phase: running ? "Ready" : s.state === "Problem" ? "Failed" : "Pending", template: "boxe-" + s.uid, warmPool: "boxe-" + s.uid }
-      : { kind: "SandboxClaim", template: s.template, warmPool: s.template }),
+    kind: "Sandbox", class: s.class, phase: running ? "Ready" : s.state === "Problem" ? "Failed" : "Pending", warmPool: "boxe-" + s.uid,
     name: s.name, namespace: s.namespace, creator: s.creator, bound: running || s.state === "Problem" ? s.state !== "Problem" : false,
     state: s.state === "Problem" ? "Ambiguous" : running ? "Claimed" : "NotBound", sandbox: s.sandboxName, pod: running ? s.pod : undefined, podUID: running ? s.podUID : undefined,
     node: running ? s.node : undefined, podPhase: running ? "Running" : s.state === "Problem" ? "Failed" : "Pending",
@@ -468,7 +466,7 @@ function handle(method: string, url: URL, body: unknown): unknown {
     if (method === "DELETE") { SANDBOXES.splice(SANDBOXES.indexOf(s), 1); return [204, undefined]; }
   }
   if (method === "GET" && a === "classes") return classes(ns);
-  if (method === "GET" && a === "warmpools") return TEMPLATES.filter(inNs(ns)).map((t): WarmPool => ({ namespace: t.namespace, name: t.name, template: t.name, replicas: t.warmPool, ready: Math.max(0, t.warmPool - ((t.name.length % 3))) }));
+  if (method === "GET" && a === "warmpools") return POOLS.filter(inNs(ns)).map((p): WarmPool => ({ namespace: p.namespace, name: "boxe-" + p.uid, template: "boxe-" + p.uid, replicas: p.replicas, ready: Math.max(0, p.replicas - (p.className.length % 3)) }));
   if (method === "GET" && a === "events" && b === "recent") {
     const sb = q.get("sandbox"), limit = Number(q.get("limit") || 200);
     const pool = SANDBOXES.filter((s) => s.state === "Running" && (!sb || key(s.namespace, s.name) === sb) && (!ns || s.namespace === ns));

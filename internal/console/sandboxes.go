@@ -20,14 +20,12 @@ import (
 	"github.com/boxeai/boxe/internal/sandboxcli"
 )
 
-// SandboxRow is one Sandbox in the list: a boxe Sandbox, or a SandboxClaim
-// written directly.
+// SandboxRow is one boxe Sandbox in the list.
 type SandboxRow struct {
 	Namespace string `json:"namespace"`
 	Name      string `json:"name"`
-	// Class is a boxe Sandbox's SandboxClass; Template a direct claim's.
+	// Class is the Sandbox's SandboxClass.
 	Class     string `json:"class,omitempty"`
-	Template  string `json:"template,omitempty"`
 	State     string `json:"state"`
 	Detail    string `json:"detail,omitempty"`
 	Creator   string `json:"creator"`
@@ -36,41 +34,14 @@ type SandboxRow struct {
 	Blocked   int    `json:"blocked"`
 }
 
-// rows builds a row per boxe Sandbox in ns ("" for all), and one per
-// SandboxClaim no boxe Sandbox owns, from the caches.
+// rows builds a row per boxe Sandbox in ns ("" for all), from the cache.
 func (a *API) rows(ns string) []SandboxRow {
-	poolTemplate := map[string]string{} // ns/pool -> template
-	for _, p := range a.Cache.Pools(ns) {
-		t, _, _ := unstructured.NestedString(p.Object, "spec", "sandboxTemplateRef", "name")
-		poolTemplate[p.GetNamespace()+"/"+p.GetName()] = t
-	}
-	podsByClaim := map[string][]*corev1.Pod{}
-	for _, p := range a.Cache.Pods(ns) {
-		if uid := p.Labels[sandboxbinding.LabelClaimUID]; uid != "" {
-			podsByClaim[uid] = append(podsByClaim[uid], p)
-		}
-	}
 	tallies := a.Events.Tallies()
 	var out []SandboxRow
 	for _, sb := range a.Cache.Boxes(ns) {
 		row := SandboxRow{Namespace: sb.Namespace, Name: sb.Name, Class: sb.Spec.ClassName,
 			Creator: sb.Annotations[sandboxcli.AnnotationCreator], CreatedAt: sb.CreationTimestamp.UTC().Format(time.RFC3339)}
 		row.State, row.Detail = boxeState(sb)
-		t := tallies[row.Namespace+"/"+row.Name]
-		row.Requests, row.Blocked = t.Requests, t.Blocked
-		out = append(out, row)
-	}
-	for _, c := range a.Cache.Claims(ns) {
-		if sandboxcli.OwnedByBoxe(c.GetOwnerReferences()) {
-			continue // its boxe Sandbox has the row
-		}
-		pool, _, _ := unstructured.NestedString(c.Object, "spec", "warmPoolRef", "name")
-		row := SandboxRow{Namespace: c.GetNamespace(), Name: c.GetName(), Template: poolTemplate[c.GetNamespace()+"/"+pool],
-			Creator: c.GetAnnotations()[sandboxcli.AnnotationCreator], CreatedAt: c.GetCreationTimestamp().UTC().Format(time.RFC3339)}
-		if row.Template == "" {
-			row.Template = pool
-		}
-		row.State, row.Detail = claimState(c, podsByClaim[string(c.GetUID())])
 		t := tallies[row.Namespace+"/"+row.Name]
 		row.Requests, row.Blocked = t.Requests, t.Blocked
 		out = append(out, row)
@@ -103,41 +74,6 @@ func boxeState(sb *v1alpha1.Sandbox) (string, string) {
 		return "Starting", ready.Message
 	}
 	return "Starting", "waiting for a VM to be bound"
-}
-
-// claimState is the list's short state: Running when the claim's one live
-// pod is running and ready (its readiness is the Guest's own exec probe),
-// Problem when the binding is ambiguous or the pod failed, Starting
-// otherwise. The Sandbox page shows the full summary, certificate included.
-func claimState(c *unstructured.Unstructured, pods []*corev1.Pod) (string, string) {
-	if c.GetDeletionTimestamp() != nil {
-		return "Starting", "being deleted"
-	}
-	var live []*corev1.Pod
-	for _, p := range pods {
-		if p.DeletionTimestamp == nil && p.Status.Phase != corev1.PodSucceeded {
-			live = append(live, p)
-		}
-	}
-	switch {
-	case len(live) == 0:
-		return "Starting", "waiting for a VM to be bound"
-	case len(live) > 1:
-		return "Problem", fmt.Sprintf("%d pods carry this claim; boxe gives it no identity until one remains", len(live))
-	}
-	p := live[0]
-	if p.Status.Phase == corev1.PodFailed {
-		return "Problem", "the VM's pod failed: " + p.Status.Reason
-	}
-	if p.Status.Phase != corev1.PodRunning {
-		return "Starting", "pod " + strings.ToLower(string(p.Status.Phase))
-	}
-	for _, cond := range p.Status.Conditions {
-		if cond.Type == corev1.PodReady && cond.Status == corev1.ConditionTrue {
-			return "Running", ""
-		}
-	}
-	return "Starting", "the Guest is not ready yet"
 }
 
 func (a *API) listSandboxes(w http.ResponseWriter, r *http.Request) {
@@ -252,7 +188,7 @@ type sandboxDetail struct {
 
 func (a *API) getSandbox(w http.ResponseWriter, r *http.Request) {
 	ns, name := r.PathValue("namespace"), r.PathValue("name")
-	s, err := a.Clients.Get(r.Context(), ns, name, a.Site, a.Now())
+	s, err := a.Clients.Get(r.Context(), ns, name, a.Now())
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			writeError(w, http.StatusNotFound, "NotFound", fmt.Sprintf("no Sandbox %s in %s", name, ns), "")
@@ -295,7 +231,7 @@ func (a *API) createSandbox(w http.ResponseWriter, r *http.Request) {
 		writeKubeError(w, err, err.Error())
 		return
 	}
-	s, err := a.Clients.Get(r.Context(), in.Namespace, in.Name, a.Site, a.Now())
+	s, err := a.Clients.Get(r.Context(), in.Namespace, in.Name, a.Now())
 	if err != nil {
 		s = sandboxcli.Summary{Kind: sandboxcli.KindBoxeSandbox, Name: in.Name, Namespace: in.Namespace, Class: in.Class, State: "NotBound"}
 	}
@@ -304,7 +240,7 @@ func (a *API) createSandbox(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) deleteSandbox(w http.ResponseWriter, r *http.Request) {
-	if _, err := a.Clients.DeleteSandbox(r.Context(), r.PathValue("namespace"), r.PathValue("name")); err != nil {
+	if err := a.Clients.DeleteSandbox(r.Context(), r.PathValue("namespace"), r.PathValue("name")); err != nil {
 		writeKubeError(w, err, err.Error())
 		return
 	}
@@ -329,8 +265,8 @@ func (a *API) warmPools(w http.ResponseWriter, r *http.Request) {
 	out := []pool{}
 	for _, u := range a.Cache.Pools(ns) {
 		// DECISION: the empty pool boxe-controller renders for each
-		// class-made Sandbox (boxe-<uid>, replicas 0) is plumbing,
-		// not a warm pool anyone chose; only hand-written pools are shown.
+		// Sandbox (boxe-<uid>, replicas 0) is plumbing, not a warm pool
+		// anyone chose; only the SandboxPools' warm pools are shown.
 		if ownedByBoxeSandbox(u) {
 			continue
 		}
@@ -416,7 +352,6 @@ func (a *API) overview(w http.ResponseWriter, r *http.Request) {
 		Namespace string `json:"namespace"`
 		Name      string `json:"name"`
 		Class     string `json:"class,omitempty"`
-		Template  string `json:"template,omitempty"`
 		Requests  int    `json:"requests"`
 		Blocked   int    `json:"blocked"`
 	}
@@ -465,7 +400,7 @@ func (a *API) overview(w http.ResponseWriter, r *http.Request) {
 			running++
 		}
 		if row.Blocked > 0 {
-			tops = append(tops, top{row.Namespace, row.Name, row.Class, row.Template, row.Requests, row.Blocked})
+			tops = append(tops, top{row.Namespace, row.Name, row.Class, row.Requests, row.Blocked})
 		}
 	}
 	sort.SliceStable(tops, func(i, j int) bool { return tops[i].Blocked > tops[j].Blocked })

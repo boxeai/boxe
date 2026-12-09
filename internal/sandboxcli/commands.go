@@ -12,7 +12,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
@@ -194,11 +193,8 @@ func refused(err error, ns, name string) error {
 	return fmt.Errorf("creating Sandbox %s/%s: %s", ns, name, msg)
 }
 
-// DECISION: get, list, delete, shell and exec take a name that is a
-// boxe Sandbox's, or, when there is none of that name, a SandboxClaim's
-// written directly (direct claims keep working). A boxe Sandbox's
-// summary is its status, as boxe-controller wrote it; a direct claim's is
-// computed by boxectl from the cluster's objects.
+// get, list, delete, shell and exec take a boxe Sandbox's name. Its
+// summary is its status, as boxe-controller wrote it.
 func runGet(args []string, env Env) error {
 	f := newFlags(env, "get", "<name> [-n <namespace>] [-o text|json]").withOutput()
 	pos, after, err := f.parse(args)
@@ -219,24 +215,18 @@ func runGet(args []string, env Env) error {
 	ctx, cancel := background()
 	defer cancel()
 	sb, err := c.getBoxe(ctx, ns, name)
-	switch {
-	case err == nil:
-		return printSummary(env, f, SummaryOfSandbox(sb, env.Now()))
-	case !noBoxe(err):
-		return fmt.Errorf("reading Sandbox %s/%s: %v", ns, name, shortErr(err))
-	}
-	o, err := c.gather(ctx, ns, name)
 	if err != nil {
-		return claimErr(err, ns, name)
+		return boxeErr(err, ns, name)
 	}
-	return printSummary(env, f, Summarize(o, f.site(ctx, c), env.Now()))
+	return printSummary(env, f, SummaryOfSandbox(sb, env.Now()))
 }
 
-func claimErr(err error, ns, name string) error {
-	if apierrors.IsNotFound(err) {
-		return fmt.Errorf("no Sandbox or SandboxClaim %q in namespace %s", name, ns)
+// boxeErr explains a failed read of boxe Sandbox ns/name.
+func boxeErr(err error, ns, name string) error {
+	if noBoxe(err) {
+		return fmt.Errorf("no Sandbox %q in namespace %s", name, ns)
 	}
-	return fmt.Errorf("reading SandboxClaim %s/%s: %v", ns, name, shortErr(err))
+	return fmt.Errorf("reading Sandbox %s/%s: %v", ns, name, shortErr(err))
 }
 
 func runList(args []string, env Env) error {
@@ -267,29 +257,6 @@ func runList(args []string, env Env) error {
 		}
 	case !noBoxe(err):
 		return fmt.Errorf("listing Sandboxes in %s: %v", ns, shortErr(err))
-	}
-	// Claims written directly. A user with no rights on claims has none
-	// (claim create is opt-in), so a refusal lists none.
-	l, err := c.Dynamic.Resource(claimGVR).Namespace(ns).List(ctx, metav1.ListOptions{})
-	switch {
-	case err == nil:
-	case isPermanentAPI(err) || noBoxe(err):
-		l = &unstructured.UnstructuredList{}
-	default:
-		return fmt.Errorf("listing SandboxClaims in %s: %v", ns, shortErr(err))
-	}
-	var claims []*unstructured.Unstructured
-	for i := range l.Items {
-		if !ownedByBoxe(l.Items[i].GetOwnerReferences()) {
-			claims = append(claims, &l.Items[i])
-		}
-	}
-	if len(claims) > 0 {
-		d := c.namespaceData(ctx, ns, claims)
-		st := f.site(ctx, c)
-		for _, u := range claims {
-			out = append(out, Summarize(d.observe(u), st, env.Now()))
-		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	if f.json() {
@@ -326,25 +293,24 @@ func runDelete(args []string, env Env) error {
 	}
 	ctx, cancel := background()
 	defer cancel()
-	gvr, kind, err := c.deleteSandbox(ctx, ns, name)
-	if err != nil {
+	if err := c.deleteSandbox(ctx, ns, name); err != nil {
 		return err
 	}
 	if !*noWait {
 		wctx, wcancel := context.WithTimeout(ctx, *timeout)
 		defer wcancel()
 		for {
-			_, err := c.Dynamic.Resource(gvr).Namespace(ns).Get(wctx, name, metav1.GetOptions{})
+			_, err := c.Dynamic.Resource(BoxeSandboxGVR).Namespace(ns).Get(wctx, name, metav1.GetOptions{})
 			if apierrors.IsNotFound(err) {
 				break
 			}
 			select {
 			case <-wctx.Done():
-				return fmt.Errorf("timed out after %s waiting for %s %s/%s to be gone", *timeout, kind, ns, name)
+				return fmt.Errorf("timed out after %s waiting for Sandbox %s/%s to be gone", *timeout, ns, name)
 			case <-time.After(env.PollInterval):
 			}
 		}
 	}
-	fmt.Fprintf(env.Stdout, "%s %s/%s deleted\n", kind, ns, name)
+	fmt.Fprintf(env.Stdout, "Sandbox %s/%s deleted\n", ns, name)
 	return nil
 }

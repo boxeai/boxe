@@ -20,8 +20,9 @@ import (
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
-// The resources boxectl sandbox reads and writes: the boxe Sandbox and the
-// policies, and agent-sandbox's kinds as internal/sandboxbinding names them.
+// The resources boxectl sandbox and boxe-controller's summary read: the
+// boxe Sandbox and the policies, and agent-sandbox's kinds as
+// internal/sandboxbinding names them.
 var (
 	claimGVR    = sandboxbinding.ClaimGVR
 	templateGVR = sandboxbinding.TemplateGVR
@@ -90,79 +91,50 @@ func poolTemplate(u *unstructured.Unstructured) string {
 	return s
 }
 
-// gather reads one claim and everything its summary needs. A claim that
-// cannot be read is an error; anything else that cannot be read becomes a
-// warning in the summary.
+// gather reads a boxe Sandbox's claim and everything its summary needs. A
+// claim that cannot be read is an error; anything else that cannot be read
+// becomes a warning in the summary.
 func (c *Clients) gather(ctx context.Context, ns, name string) (observed, error) {
 	u, err := c.Dynamic.Resource(claimGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return observed{}, err
 	}
-	nsData := c.namespaceData(ctx, ns, []*unstructured.Unstructured{u})
-	return nsData.observe(u), nil
-}
-
-// nsData is what list and get read once per namespace.
-type nsData struct {
-	pools      map[string]string // pool -> template
-	templates  map[string]*templateInfo
-	pods       map[string][]*corev1.Pod // claim UID -> pods
-	sandboxes  map[string]*metav1.ObjectMeta
-	events     []corev1.Event
-	eventsErr  error
-	egress     []*v1alpha1.EgressPolicy
-	egressBad  map[policy.PolicyRef][]string
-	egressErr  error
-	ingress    []*v1alpha1.IngressPolicy
-	ingressBad map[ingresspolicy.PolicyRef]error
-	ingressErr error
-}
-
-func (c *Clients) namespaceData(ctx context.Context, ns string, claims []*unstructured.Unstructured) *nsData {
-	d := &nsData{pools: map[string]string{}, templates: map[string]*templateInfo{}, pods: map[string][]*corev1.Pod{},
-		sandboxes: map[string]*metav1.ObjectMeta{}}
-	// Pools and templates are optional context (labels before the claim is
-	// bound, declared ports); a user may not be allowed to read them.
-	if l, err := c.Dynamic.Resource(poolGVR).Namespace(ns).List(ctx, metav1.ListOptions{}); err == nil {
-		for i := range l.Items {
-			d.pools[l.Items[i].GetName()] = poolTemplate(&l.Items[i])
+	o := observed{claim: readClaim(u), sandboxes: map[string]*metav1.ObjectMeta{}}
+	// The pool and its template are optional context (labels before the
+	// claim is bound, declared ports).
+	if o.claim.WarmPool != "" {
+		if p, err := c.Dynamic.Resource(poolGVR).Namespace(ns).Get(ctx, o.claim.WarmPool, metav1.GetOptions{}); err == nil {
+			if t := poolTemplate(p); t != "" {
+				if tu, err := c.Dynamic.Resource(templateGVR).Namespace(ns).Get(ctx, t, metav1.GetOptions{}); err == nil {
+					o.template = readTemplate(tu)
+				}
+			}
 		}
 	}
-	if l, err := c.Dynamic.Resource(templateGVR).Namespace(ns).List(ctx, metav1.ListOptions{}); err == nil {
-		for i := range l.Items {
-			d.templates[l.Items[i].GetName()] = readTemplate(&l.Items[i])
-		}
-	}
-	selector := sandboxbinding.LabelClaimUID
-	if len(claims) == 1 {
-		selector += "=" + string(claims[0].GetUID())
-	}
+	selector := sandboxbinding.LabelClaimUID + "=" + o.claim.UID
 	if l, err := c.Kube.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: selector}); err == nil {
 		for i := range l.Items {
 			p := &l.Items[i]
-			uid := p.Labels[sandboxbinding.LabelClaimUID]
-			d.pods[uid] = append(d.pods[uid], p)
+			o.pods = append(o.pods, p)
 			if name := sandboxbinding.SandboxName(p); name != "" {
-				if _, done := d.sandboxes[name]; !done {
-					d.sandboxes[name] = c.sandboxMeta(ctx, ns, name)
+				if _, done := o.sandboxes[name]; !done {
+					o.sandboxes[name] = c.sandboxMeta(ctx, ns, name)
 				}
 			}
 		}
 	}
 	fs := "reason=" + certrecord.Reason
-	if len(claims) == 1 {
-		if ps := d.pods[string(claims[0].GetUID())]; len(ps) == 1 {
-			fs = certrecord.FieldSelector(ps[0].UID)
-		}
+	if len(o.pods) == 1 {
+		fs = certrecord.FieldSelector(o.pods[0].UID)
 	}
 	if l, err := c.Kube.CoreV1().Events(ns).List(ctx, metav1.ListOptions{FieldSelector: fs}); err != nil {
-		d.eventsErr = err
+		o.eventsErr = err
 	} else {
-		d.events = l.Items
+		o.events = l.Items
 	}
-	d.egress, d.egressBad, d.egressErr = c.listEgress(ctx, ns)
-	d.ingress, d.ingressBad, d.ingressErr = c.listIngress(ctx, ns)
-	return d
+	o.egress, o.egressBad, o.egressErr = c.listEgress(ctx, ns)
+	o.ingress, o.ingressBad, o.ingressErr = c.listIngress(ctx, ns)
+	return o, nil
 }
 
 func (c *Clients) sandboxMeta(ctx context.Context, ns, name string) *metav1.ObjectMeta {
@@ -179,19 +151,6 @@ func (c *Clients) sandboxMeta(ctx context.Context, ns, name string) *metav1.Obje
 		return nil
 	}
 	return &om
-}
-
-func (d *nsData) observe(u *unstructured.Unstructured) observed {
-	ci := readClaim(u)
-	o := observed{claim: ci, sandboxes: d.sandboxes, pods: d.pods[ci.UID],
-		events: d.events, eventsErr: d.eventsErr,
-		egress: d.egress, egressBad: d.egressBad, egressErr: d.egressErr,
-		ingress: d.ingress, ingressBad: d.ingressBad, ingressErr: d.ingressErr}
-	if t := d.pools[ci.WarmPool]; t != "" {
-		o.claim.Template = t
-		o.template = d.templates[t]
-	}
-	return o
 }
 
 // listEgress lists the EgressPolicies in ns, decoded as the Egress Gateway

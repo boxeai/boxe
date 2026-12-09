@@ -8,10 +8,10 @@
 // Certificate recorded by boxe-node (internal/certrecord). get, list and
 // create print the same summary: the SPIFFE ID, the Egress and Ingress
 // Policies that select the Sandbox with their Accepted condition, ingress
-// hostnames for its declared ports, and warnings. For a boxe Sandbox the
-// summary is its status; for a SandboxClaim written directly (still
-// supported) boxectl computes it from the cluster's objects. Either way it
-// reports; the gateways and the node still enforce on their own.
+// hostnames for its declared ports, and warnings. The summary is the boxe
+// Sandbox's status, which boxe-controller computes from its claim and the
+// cluster's objects (ClaimSummary). It reports; the gateways and the node
+// still enforce on their own.
 //
 // Nothing here sets labels, ports, security or a policy: a Sandbox names a
 // class, and the class (an admin's object) decides the labels policies
@@ -33,17 +33,6 @@ import (
 
 	"k8s.io/apimachinery/pkg/util/validation"
 )
-
-// validateDomain is ingress.ValidateDomain.
-func validateDomain(d string) error {
-	if errs := validation.IsDNS1123Subdomain(d); len(errs) > 0 {
-		return fmt.Errorf("ingress domain %q: %s", d, strings.Join(errs, "; "))
-	}
-	if !strings.Contains(d, ".") {
-		return fmt.Errorf("ingress domain %q: want at least two labels", d)
-	}
-	return nil
-}
 
 // Exit codes, as the rest of boxectl.
 const (
@@ -67,17 +56,13 @@ Usage:
 
 Every command takes --kubeconfig, --context and -n (client-go's usual rules
 otherwise: $KUBECONFIG, ~/.kube/config, the context's namespace). create,
-get, list and classes take -o text|json and --ingress-domain.
-
-The trust domain and the ingress domain come from the install's published
-settings (ConfigMap boxe-system/boxe-install, readable by any authenticated
-user); --ingress-domain overrides the ingress domain.
+get, list and classes take -o text|json.
 
 create writes a boxe Sandbox (sandboxes.boxe.boxeai.github.io) of a
 SandboxClass, which boxe-controller renders and turns into a SandboxClaim.
 classes lists the classes you may use in the namespace (RBAC verb use) and
-the policies each would get. get, list, delete, shell and exec also take the
-name of a SandboxClaim written directly.
+the policies each would get. get, list, delete, shell and exec take a boxe
+Sandbox's name; get and list print the status boxe-controller writes.
 
 A Sandbox's labels, security level and policies come from its class; no
 flag sets them. --port declares a TCP port the Sandbox serves (repeatable). --image, --env, --cpu and --memory must stay inside the
@@ -182,8 +167,7 @@ type flags struct {
 	context    string
 	namespace  string
 	// Set only by the commands that print a summary.
-	output        *string
-	ingressDomain *string
+	output *string
 }
 
 func newFlags(env Env, name, synopsis string) *flags {
@@ -200,15 +184,12 @@ func newFlags(env Env, name, synopsis string) *flags {
 	return f
 }
 
-// withOutput adds -o and --ingress-domain.
+// withOutput adds -o.
 func (f *flags) withOutput() *flags {
-	o, d := "text", ""
-	f.output, f.ingressDomain = &o, &d
+	o := "text"
+	f.output = &o
 	f.fs.StringVar(f.output, "o", "text", "output `format`: text or json.")
 	f.fs.StringVar(f.output, "output", "text", "output `format`, as -o.")
-	// The ingress domain is published (boxe-system/boxe-install);
-	// the flag only overrides it.
-	f.fs.StringVar(f.ingressDomain, "ingress-domain", "", "ingress `domain` the hostnames are under, overriding the install's published one (boxe-system/boxe-install).")
 	return f
 }
 
@@ -243,11 +224,6 @@ func (f *flags) parse(args []string) (positional, after []string, err error) {
 	if f.output != nil && *f.output != "text" && *f.output != "json" {
 		return nil, nil, errUsage{fmt.Sprintf("-o %q: the output format is text or json", *f.output)}
 	}
-	if f.ingressDomain != nil && *f.ingressDomain != "" {
-		if err := validateDomain(*f.ingressDomain); err != nil {
-			return nil, nil, errUsage{"--ingress-domain: " + err.Error()}
-		}
-	}
 	return positional, after, nil
 }
 
@@ -273,7 +249,7 @@ func (f *flags) connect(env Env) (*Clients, string, error) {
 
 func (f *flags) json() bool { return f.output != nil && *f.output == "json" }
 
-// oneName checks for exactly one positional argument, a claim name: a
+// oneName checks for exactly one positional argument, a Sandbox name: a
 // DNS-1123 label, since it becomes the last segment of the SPIFFE ID and
 // the first label of every ingress hostname.
 func oneName(pos []string, what string) (string, error) {
