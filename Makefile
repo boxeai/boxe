@@ -22,7 +22,7 @@ $(error VM=boxe but KUBECONFIG=$(KUBECONFIG) is another VM's; unset one of them)
 endif
 CTX := kind-boxe
 
-.PHONY: release release-dry-run build test render policy-test lint chart-lint chart-test lint-workflows vulncheck verify fuzz generate proto console-ui images sandbox-base-image registry-gc deploy e2e gate gate-full gate-deploy cluster-up cluster-down vm-up vm-down
+.PHONY: release release-dry-run build test render policy-test lint chart-lint chart-test lint-workflows vulncheck verify fuzz generate proto console-ui console-test images sandbox-base-image registry-gc deploy e2e gate gate-full gate-deploy cluster-up cluster-down vm-up vm-down
 
 build:
 	@mkdir -p $(OUT)
@@ -132,6 +132,9 @@ proto:
 # which is committed and embedded in boxectl.
 console-ui:
 	cd web/console && npm ci && npm run build
+
+console-test:
+	cd web/console && npm ci && npm test
 
 images: build
 	@eval "$$(hack/env.sh)"; for c in $(IMAGE_CMDS); do \
