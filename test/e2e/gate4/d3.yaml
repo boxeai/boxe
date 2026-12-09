@@ -1,4 +1,4 @@
-# The phase 4 gate's claim-deletion checks (test/e2e/gate4_test.go), namespace boxe-e2e-gate4: the
+# Sandbox isolation suite claim-deletion checks (test/e2e/isolation_test.go), namespace boxe-e2e-gate4: the
 # test writes claims for users alice and bob on warm pool g4-warm (one warm
 # Sandbox) as boxe-controller, and alice deletes hers. Applied as
 # boxe-controller (test/e2e/backend_test.go).

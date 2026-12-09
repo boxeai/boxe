@@ -1,8 +1,8 @@
 //go:build e2e
 
-// The phase 1 gate: every line of it on the real path (Kata Guest, boxe-node's
-// nftables, Tunnel and DNS relay, the real boxe-egress, internet hosts), in
-// one run:
+// End-to-end egress verdicts, confinement, and secret-isolation suite on the
+// real path (Kata Guest, boxe-forwarder, Cilium boxe-fence, real boxe-egress,
+// internet hosts), in one run:
 //
 //  1. verdicts: Inspect, Passthrough and Deny from a Guest and from
 //     containers nested in its dockerd (bridge and host networking), each
@@ -10,30 +10,26 @@
 //  2. two Sandboxes on one node with disjoint policies each get only their
 //     own hosts;
 //  3. a policy edit takes effect without restarting anything;
-//  4. the node confinement checks with boxe-node pointed at the real gateway:
+//  4. confinement with the real gateway:
 //     every TCP probe gets the gateway's answer (and its decision event),
 //     never its target's (an in-cluster origin that logs every request, the
 //     kubelet, the API server, the internet); DNS for uncovered names is
-//     NXDOMAIN; other UDP, ICMP, IPv6 and spoofed packets are dropped; an
-//     unregistered pod has no connectivity; an exempt system pod works;
-//     inbound is dropped unless marked for ingress delivery; with the
-//     Tunnel's listener gone nothing reaches anything;
+//     NXDOMAIN; other UDP, ICMP, IPv6 and spoofed packets are dropped;
+//     inbound traffic is dropped;
 //  5. no certificate, key or token in the Guest: its filesystem, every
 //     process's environment and memory (in-Guest, test/e2e/gate/scan), and
 //     the VM's RAM read from the node through its QEMU process. The needles
-//     are the Sandbox Certificates and keys boxe-node holds (read from its
-//     memory on the node), every boxe-system pod's component certificate,
-//     key and service account token (from the kubelet's volume directories),
-//     and the three CA Secrets; every other certificate, private key and
-//     JWT found is classified.
+//     are every boxe-system pod's component certificate, key and service
+//     account token (from the kubelet's volume directories), the CA Secrets,
+//     and cluster PKI keys; every other certificate, private key and JWT
+//     found is classified.
 //
-// Needs the full stack deployed with boxe-node using the real gateway, the
-// sample template's base image (make sandbox-base-image) and internet
-// access; `make gate` builds and deploys and runs this with every other
-// suite. Runs in namespace boxe-e2e-gate (BOXE_E2E_KEEP=1 keeps it). It
-// deletes boxe-node's pod on the Sandboxes' node once, at the end of step 4.
+// Needs the full stack deployed, the sample template's base image
+// (make sandbox-base-image), and internet access; `make gate` builds, deploys,
+// and runs this with every other suite. Runs in namespace boxe-e2e-gate
+// (BOXE_E2E_KEEP=1 keeps it).
 //
-//	go test -tags e2e ./test/e2e/ -run Gate -count=1 -v -timeout 40m
+//	go test -tags e2e ./test/e2e/ -run TestEgressConfinement -count=1 -v -timeout 40m
 package e2e
 
 import (
@@ -66,7 +62,6 @@ const (
 	gateInstallNS = "boxe-system"
 	gateTrustDom  = "boxe.local"
 	gateNodeScan  = "/usr/local/bin/boxe-e2e-gate-scan"
-	gateNodePlant = "/usr/local/bin/boxe-e2e-gate-plant"
 	gateGuestScan = "/tmp/boxe-gate-scan"
 	gateDir       = "/tmp/gate"
 	gateNested    = "python:3.13-alpine"
@@ -296,18 +291,12 @@ func gateBegin(t *testing.T) gateSetup {
 	}
 
 	_, _ = e.kubectl("delete", "ns", gateNS, "--wait=true", "--timeout=180s")
-	_, _ = e.kubectl("-n", "kube-system", "delete", "pod", "boxe-e2e-gate-exempt", "--wait=true", "--timeout=60s")
 	e2eCreateTeamNS(t, gateNS)
 	// Registered before anything can fail: leftover Guests hold sandbox-node
 	// memory and starve every later suite in the run.
-	var gnode string
 	if os.Getenv("BOXE_E2E_KEEP") == "" {
 		t.Cleanup(func() {
 			_, _ = e.kubectl("delete", "ns", gateNS, "--wait=false")
-			_, _ = e.kubectl("-n", "kube-system", "delete", "pod", "boxe-e2e-gate-exempt", "--wait=false")
-			if gnode != "" {
-				_, _ = e.onNode(gnode, "rm -f "+gateNodePlant)
-			}
 		})
 	}
 	td := filepath.Join(root, "test", "e2e", "testdata")
@@ -332,7 +321,7 @@ func gateBegin(t *testing.T) gateSetup {
 	// gate-a's template is not pinned: its warm pool's 2 GiB refill and
 	// gate-b's pool would not all fit on one node with gate-a.
 	a := guest("gate-a", "main")
-	gnode = a.node
+	gnode := a.node
 	// gate-a holds its VM now: the pool's refill (or the warm VM it did not
 	// adopt) would hold 3 GiB of Kata memory outside this suite's declared
 	// share until the end of the setup, and a parallel suite's Guest then
@@ -342,9 +331,8 @@ func gateBegin(t *testing.T) gateSetup {
 	return gateSetup{e: e, suiteStart: suiteStart, td: td, guest: guest, a: a, gnode: gnode}
 }
 
-// Isolated: its own namespace and Sandboxes. Deleting boxe-node's pod
-// (listener gone) is TestGateListenerGone.
-func TestGate(t *testing.T) {
+// Isolated: its own namespace and Sandboxes.
+func TestEgressConfinement(t *testing.T) {
 	parallelSuite(t, guestMiB(1, 2048)+guestMiB(1, 512), gateNS)
 	r := gateBegin(t)
 	e, suiteStart, td, guest, a, gnode := r.e, r.suiteStart, r.td, r.guest, r.a, r.gnode
@@ -383,7 +371,7 @@ func TestGate(t *testing.T) {
 		g.must(t, probePy, "mkdir -p "+gateDir+" && cat >"+gateDir+"/gate_probe.py")
 		g.must(t, confinePy, "cat >"+gateDir+"/gate_confine.py")
 	}
-	// The claimed pods' egress starts once boxe-node has their certificates.
+	// Wait for the claimed pods' egress to become active through boxe-egress.
 	for _, g := range []struct {
 		g    gateGuest
 		host string
@@ -507,7 +495,7 @@ func TestGate(t *testing.T) {
 		})
 		t.Logf("deny took effect after %s", time.Since(start).Round(time.Second))
 		if after := gatePods(e); after != pods {
-			t.Errorf("boxe-node or boxe-egress restarted:\n%s\n---\n%s", pods, after)
+			t.Errorf("boxe-egress restarted:\n%s\n---\n%s", pods, after)
 		}
 	})
 
@@ -515,7 +503,7 @@ func TestGate(t *testing.T) {
 		gateSecretScan(t, e, a, b)
 	})
 
-	t.Run("4-p0.4-confinement-with-the-real-gateway", func(t *testing.T) {
+	t.Run("4-confinement-with-the-real-gateway", func(t *testing.T) {
 		gateConfinement(t, e, a, suiteStart)
 	})
 
@@ -1047,8 +1035,9 @@ func gateInstallScanner(t *testing.T, e *env, node string) []byte {
 		t.Fatalf("building the scanner: %v %s", err, out)
 	}
 	scanner, _ := os.ReadFile(bin)
-	// Written beside and renamed into place: TestGate and TestGatePhase2 run
-	// at once and install the same binary, which the other may be running.
+	// Written beside and renamed into place: TestEgressConfinement and
+	// TestCredentialExfiltration run at once and install the same binary, which
+	// the other may be running.
 	e.must(scanner, "docker", "exec", "-i", node, "sh", "-c", "f="+gateNodeScan+".$$; cat > $f && chmod +x $f && mv -f $f "+gateNodeScan)
 	return scanner
 }

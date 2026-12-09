@@ -2,7 +2,7 @@
 line per request on stdout with the method, path, Host and, for each
 credential header, the SHA-256 of every value it received (never a value).
 A Bearer token in x-caller is verified as a relying party of the boxe
-issuer would (docs/dev/contracts/sandbox-token.md, Verifying): the discovery
+issuer would (docs/guides/credentials.md, Sandbox Tokens): the discovery
 document and JWKS over HTTPS against the issuer CA, RS256 with the key its
 kid names, iss, aud, nbf and exp. The line gives the outcome and the
 claims sub and sandbox.boxe.dev, never the token.

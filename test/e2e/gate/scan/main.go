@@ -1,16 +1,12 @@
-// Command scan is the phase 1 gate suite's secret scanner
-// (test/e2e/gate_test.go, package test/e2e/gate/gatescan). Linux only, run
-// as root.
+// Command scan is the egress confinement and credential-exfiltration e2e
+// secret scanner (test/e2e/confinement_test.go, package
+// test/e2e/gate/gatescan). Linux only, run as root.
 //
 //	scan scan [-fs ROOT -exclude P,...] [-procs | -pids PID,...] [-no-env] < needles.json > report.json
 //	    Scans files under ROOT, and the environment, command line and memory
 //	    of every process (or of PIDs), for the needles on stdin and for
 //	    anything shaped like a certificate, private key or JWT. Its own
 //	    process is never scanned.
-//	scan extract -pid PID -uri-prefix spiffe://... > held.json
-//	    Finds the certificates whose URI SAN starts with the prefix in the
-//	    memory of PID, and their private keys (test side only: run on the
-//	    node against boxe-node; the output holds key material).
 package main
 
 import (
@@ -26,15 +22,13 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: scan scan|extract ...")
+		fmt.Fprintln(os.Stderr, "usage: scan scan ...")
 		os.Exit(2)
 	}
 	var err error
 	switch os.Args[1] {
 	case "scan":
 		err = scan(os.Args[2:])
-	case "extract":
-		err = extract(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -84,16 +78,4 @@ func scan(args []string) error {
 	}
 	p.Close()
 	return json.NewEncoder(os.Stdout).Encode(e.Report())
-}
-
-func extract(args []string) error {
-	fs := flag.NewFlagSet("extract", flag.ExitOnError)
-	pid := fs.Int("pid", 0, "process")
-	prefix := fs.String("uri-prefix", "", "URI SAN prefix")
-	_ = fs.Parse(args)
-	h, err := gatescan.Extract(*pid, *prefix)
-	if err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(h)
 }

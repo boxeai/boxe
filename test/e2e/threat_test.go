@@ -8,8 +8,8 @@
 //
 //   - escape-the-sandbox: the Guest runs its own kernel (boot ID, kernel
 //     release and memory differ from its node's), sees none of the node's
-//     processes, and its node is a dedicated, tainted sandbox node on which
-//     the only boxe component is boxe-node.
+//     processes, and its node is a dedicated, tainted sandbox node running
+//     zero boxe DaemonSets.
 //   - reach-the-network-without-the-gateway: TCP to another node and to the
 //     internet gets the Egress Gateway's 403 with a not_covered decision
 //     event and never reaches the listener; UDP and ICMP are dropped and
@@ -33,21 +33,15 @@
 //
 //	kata   the Sandbox has no runtimeClassName (runc, no VM)
 //	token  the Sandbox mounts its service account token
-//	nft    boxe-node is kept off boxe-worker and the confinement rules it
-//	       leaves there are replaced in place by bare counters
-//	       (test/e2e/threat/nft.sh), restored by a cleanup registered
-//	       before the change
 //
 // kata and token are refused at admission first (boxe-sandbox-pod): the
 // run records that refusal, then bypasses the policy (paBypass, a cleanup
-// puts it back) to show the layers under it. Under kata, boxe-node then
-// leaves tm-a unregistered (standing drop, no Tunnel or certificate; logged
-// and checked), and escape-the-sandbox fails on the shared kernel.
+// puts it back) to show the layers under it. Under kata, boxe-egress
+// refuses the non-Kata pod, and escape-the-sandbox fails on the shared kernel.
 //
 // Namespace boxe-e2e-threat; BOXE_E2E_KEEP=1 keeps it.
 //
 //	go test -tags e2e ./test/e2e/ -run 'TestThreatMatrix$' -count=1 -v -timeout 20m
-//	BOXE_TM_DISABLE=nft go test -tags e2e ./test/e2e/ -run 'TestThreatMatrix$/reach-' -count=1 -v
 package e2e
 
 import (

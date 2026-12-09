@@ -9,7 +9,7 @@
 // fails certificate verification). A host outside the policy still fails,
 // from the Guest and from a nested container.
 //
-// Uses the real egress path (boxe-node Tunnel, DNS relay, boxe-egress) and
+// Uses the real egress path (boxe-forwarder, boxe-egress + DNS relay) and
 // real internet hosts (example.com, github.com, Docker Hub, Alpine's CDN,
 // PyPI), so it needs outbound internet from the cluster. It builds
 // localhost:5001/boxe/sandbox-base:dev, publishes the public-roots ClusterTrustBundle
@@ -107,7 +107,7 @@ func TestTrustBundle(t *testing.T) {
 		return err == nil && strings.TrimSpace(out) != "", strings.TrimSpace(out)
 	})
 	e.waitPodReady(tbNS, g.pod, 5*time.Minute)
-	// The claimed pod's egress starts once boxe-node registers it.
+	// Wait for the claimed pod's egress to become active through boxe-egress.
 	eventually(t, "egress from the Guest", time.Minute, func() (bool, string) {
 		out, err := g.sh(nil, "curl -sS -m 10 -o /dev/null -w '%{http_code}' https://example.com/")
 		return err == nil && out == "200", out

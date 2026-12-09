@@ -86,7 +86,7 @@ func TestFenceThreatMatrix(t *testing.T) {
 		}
 	})
 
-	// 1. Admission guards before touching boxe-node.
+	// 1. Admission guards.
 	t.Run("admission-guards", func(t *testing.T) {
 		// Admin cannot forge boxe.dev/fenced=true on a new namespace.
 		if out, err := g4Kubectl(`apiVersion: v1

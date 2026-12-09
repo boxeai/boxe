@@ -1,4 +1,4 @@
-"""e2e (test/e2e/gate2_test.go): the test upstreams on the control plane.
+"""e2e (test/e2e/credexfil_test.go): the test upstreams on the control plane.
 
   python3 gate2_upstream.py api
       TLS on 8443, the credential's upstream, for every model and Git host:

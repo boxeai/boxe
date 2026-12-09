@@ -1,10 +1,9 @@
 //go:build e2e
 
 // End-to-end: the Egress Gateway (deploy/charts/boxe/templates/boxe-egress.yaml) on the
-// kind cluster, driven by a stand-in for the node Tunnel:
-// test/e2e/gateway/client runs as boxe-node on boxe-worker, gets
-// genuine Sandbox Certificates from boxe-identity for real Kata Sandboxes
-// there, and opens HTTP/2 CONNECTs exactly as the tunnel contract says, to
+// kind cluster, driven by a stand-in for boxe-forwarder:
+// test/e2e/gateway/client runs inside real Kata Sandboxes and opens HTTP/2
+// CONNECTs presenting their projected audience-scoped ServiceAccount tokens to
 // an IP the Guest "dialed" that is never the real destination. Inside each
 // tunnel it speaks what a Guest would.
 //

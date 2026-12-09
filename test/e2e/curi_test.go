@@ -2,7 +2,7 @@
 
 // End-to-end: credential URIs, the k8s provider's namespace policy,
 // replaceHeaders and sandboxJwt, from inside a Kata Guest through
-// boxe-node's Tunnel and boxe-egress (test/e2e/curi). The test shows, from
+// boxe-forwarder and boxe-egress (test/e2e/curi). The test shows, from
 // the Guest:
 //
 //   - a namespace-policy grant of boxe-e2e-curi-shared to boxe-e2e-curi
@@ -22,8 +22,8 @@
 //     boxe issuer's JWKS (signature, iss, aud, lifetime) and names this
 //     Sandbox as sub, beside a provider's secret in another header;
 //   - no secret value and no token reaches the Guest: not in any response,
-//     its environment or its files, nor in the logs of boxe-egress,
-//     boxe-node or the k8s provider.
+//     its environment or its files, nor in the logs of boxe-egress
+//     or the k8s provider.
 //
 // Namespaces boxe-e2e-curi and boxe-e2e-curi-shared are deleted afterwards
 // (BOXE_E2E_KEEP=1 keeps them), and the grant is removed.
@@ -105,7 +105,7 @@ func cuOrigin(t *testing.T, path string) []cuSeen {
 }
 
 // Disruptive, runs alone: revoking and re-granting restarts the k8s provider,
-// which TestCredentials and TestGatePhase2 use in the parallel phase.
+// which TestCredentials and TestCredentialExfiltration use in the parallel phase.
 func TestCredentialURIs(t *testing.T) {
 	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-credprovider-k8s", "deploy/boxe-identity"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=120s")

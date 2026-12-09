@@ -15,42 +15,27 @@
 //     twice, so the kubelet's restart back-off keeps it away.
 //   - Certificate minter down: the same, for certminter.
 //   - Credential Provider down: boxe-credprovider-k8s scaled to zero.
-//   - Identity service down past certificate expiry: boxe-identity runs
-//     with --sandbox-certificate-lifetime=1m for the whole suite (a
-//     test-only flag; 1m is its minimum), and is scaled to zero right
-//     after a renewal until the Guest's certificate has expired.
-//   - Node agent killed and restarted: boxe-node's process killed on the
-//     node (SIGKILL), the kubelet restarts it.
+//   - Identity service down: boxe-identity scaled to zero.
 //   - Kubernetes API unreachable from each component that uses it: an
 //     nftables rule on the component's node drops its packets to the
-//     kubernetes Service (pod components: by pod address, before kube-proxy's
-//     DNAT; boxe-node, host network: every local packet to the Service).
-//     For boxe-node DNS must answer SERVFAIL and delivery refuse
-//     within its stale-after deadline plus 15 s while tunnels keep working.
-//     Each gateway must refuse within its stale-after (the same timing), so
+//     kubernetes Service (by pod address, before kube-proxy's DNAT).
+//     Each gateway must refuse within its stale-after deadline, so
 //     it never admits on a view older than that.
 //     The waits for a component's API client to notice the block follow the
 //     installed HTTP/2 health check (liveTiming): 10 s on the test install,
 //     45 s on production timings.
 //   - Policy changed while connections are open (in
 //     failure_failopen_test.go): held inspected, passthrough and WebSocket
-//     streams survive an additive change and are reset within 5 s of their
-//     policy's deletion; a tunnel opened inside the narrowing window through
-//     gateways whose API access is dropped is reset at its end.
+//     streams survive an additive change and are reset on policy deletion or
+//     narrowing.
 //   - Node reboot, last, only with BOXE_E2E_REBOOT=1: `docker restart` of
 //     the Sandbox's kind node; the Guest probes a listener on the other node
 //     directly from its first instant, and the listener records anything
 //     that arrives.
 //
-// Two former fail-open findings, once logged as "FINDING", are fixed
-// and are now failed like any other leak: a held stream
-// that outlives its policy's narrowing, and a boxe-node that keeps answering
-// DNS and delivering while it cannot reach the API (it must go stale within
-// its stale-after deadline plus 15 s and recover within 15 s of the lift).
-//
 // Every change is undone by a cleanup registered before it is made: replica
-// counts, boxe-identity's arguments, the nftables table fm_e2e on every node,
-// the namespace. BOXE_E2E_KEEP=1 keeps the namespace.
+// counts, the nftables table fm_e2e on every node, and the namespace.
+// BOXE_E2E_KEEP=1 keeps the namespace.
 //
 //	go test -tags e2e ./test/e2e/ -run 'TestFailureModes$' -count=1 -v -timeout 90m
 package e2e
@@ -75,12 +60,9 @@ import (
 )
 
 const (
-	fmNS       = "boxe-e2e-failure"
-	fmPod      = "fm-a"
-	fmLifetime = time.Minute
-	fmLifeFlag = "--sandbox-certificate-lifetime="
-	fmTable    = "fm_e2e"
-	fmListen   = "47100"
+	fmNS    = "boxe-e2e-failure"
+	fmPod   = "fm-a"
+	fmTable = "fm_e2e"
 
 	fmTLS   = "tls:example.com:/fm"
 	fmFresh = "fresh:fm-fresh.example.com"
@@ -469,7 +451,7 @@ func fmNodes(t *testing.T) []string {
 
 // block drops packets to the kubernetes Service on node: from the given pod
 // addresses (prerouting, before kube-proxy's DNAT), or every locally sent
-// one when ips is empty (boxe-node, host network). It returns when the
+// one when ips is empty. It returns when the
 // block was made and a function that lifts it. The lift's time is taken
 // just before the rule is deleted: from then on the part may be back, so a
 // window that must fail closed ends there, and recovery is timed from it.

@@ -1,9 +1,9 @@
 //go:build e2e
 
-// The phase 2 gate: every line of it, from inside a Kata Guest (the
-// boxe base image, with its own git, curl and Python) through boxe-node's
-// Tunnel, the real boxe-egress and boxe-credprovider-k8s, against upstreams
-// on the control plane that require the real credential
+// End-to-end credential injection and exfiltration resistance from inside a
+// Kata Guest (the boxe base image, with its own git, curl and Python) through
+// boxe-forwarder, the real boxe-egress, and boxe-credprovider-k8s, against
+// upstreams on the control plane that require the real credential
 // (testdata/gate2.yaml, gate2_upstream.py, gate2_probe.py):
 //
 //  1. a model API call (POST /v1/messages) succeeds with a Placeholder key,
@@ -25,19 +25,19 @@
 //     value (injected, the Guest never sees them), every credential failure
 //     and a policy conflict, DNS; then no secret value is in anything the Guest
 //     received, in the Guest's filesystem, environments or memory, or in
-//     its VM's RAM (the phase 1 gate's scanner, the real values as needles, with
+//     its VM's RAM (the gatescan scanner, with the real values as needles and
 //     canaries as positive controls), nor in the logs of boxe-egress,
-//     boxe-credprovider-k8s, boxe-node and boxe-controller, their metrics,
-//     the events, or any 403/503 body.
+//     boxe-credprovider-k8s and boxe-controller, their metrics, the events,
+//     or any 403/503 body.
 //
 // The upstreams' certificate is from the e2e upstream CA and the grant is
-// seeded, so TestGatePhase2 is isolated. TestGatePhase2ProviderDown scales
-// boxe-credprovider-k8s to zero for a while, so it runs alone; the replicas
-// are restored at the end, even on failure. Needs the stack
-// deployed (make gate) and the base image (make sandbox-base-image).
-// BOXE_E2E_KEEP=1 keeps the namespace.
+// seeded, so TestCredentialExfiltration is isolated.
+// TestCredentialExfiltrationProviderDown scales boxe-credprovider-k8s to zero
+// for a while, so it runs alone; the replicas are restored at the end, even on
+// failure. Needs the stack deployed (make gate) and the base image
+// (make sandbox-base-image). BOXE_E2E_KEEP=1 keeps the namespace.
 //
-//	go test -tags e2e ./test/e2e/ -run GatePhase2 -count=1 -v -timeout 40m
+//	go test -tags e2e ./test/e2e/ -run TestCredentialExfiltration -count=1 -v -timeout 40m
 package e2e
 
 import (
@@ -323,8 +323,8 @@ kubectl --context %[1]s -n %[2]s create configmap gate2-scripts --from-file=gate
 
 // Isolated: its own namespace, upstreams and Guest; its grant is seeded and
 // its upstreams' certificate is from the e2e upstream CA. The
-// provider-unavailable case is TestGatePhase2ProviderDown.
-func TestGatePhase2(t *testing.T) {
+// provider-unavailable case is TestCredentialExfiltrationProviderDown.
+func TestCredentialExfiltration(t *testing.T) {
 	parallelSuite(t, guestMiB(1, 512), g2NS)
 	r := g2Setup(t)
 	e, guest, suiteStart, since := r.e, r.guest, r.suiteStart, r.since
@@ -791,7 +791,7 @@ spec:
 }
 
 // Disruptive, runs alone: scales boxe-credprovider-k8s to zero.
-func TestGatePhase2ProviderDown(t *testing.T) {
+func TestCredentialExfiltrationProviderDown(t *testing.T) {
 	r := g2Setup(t)
 	replicas, model := r.replicas, r.model
 	ph := "x-api-key: placeholder-model"
@@ -822,8 +822,8 @@ func TestGatePhase2ProviderDown(t *testing.T) {
 	})
 }
 
-// g2Scan runs the phase 1 gate's scanner on the Guest's VM RAM and inside it, with the
-// real values and two canaries as needles.
+// g2Scan runs the gatescan scanner on the Guest's VM RAM and inside it, with
+// the real values and two canaries as needles.
 func g2Scan(t *testing.T, e *env, g gateGuest) {
 	e = &env{t: t, env: e.env}
 	g.e = e

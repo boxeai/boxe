@@ -1,4 +1,4 @@
-# The phase 4 gate (test/e2e/gate4_test.go), namespace boxe-e2e-gate4. ConfigMap
+# Sandbox isolation e2e suite (test/e2e/isolation_test.go), namespace boxe-e2e-gate4. ConfigMap
 # g4-scripts (probe.py) is created by the test, which also replaces G4_B with
 # B's per-run name. Each Sandbox is a template, an empty warm pool and a claim
 # of its name, applied as boxe-controller (test/e2e/backend_test.go).

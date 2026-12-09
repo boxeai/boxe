@@ -112,7 +112,7 @@ helm upgrade --install boxe deploy/charts/boxe \
   --namespace boxe-system --create-namespace --server-side=true -f my-values.yaml
 ```
 
-The chart installs into `boxe-system` only and deploys CRDs (`crds/`), `boxe-install`, admission policies, cert-manager `Certificate`s + `boxe-ca-publish`, one-time key init Jobs, and all boxe workloads.
+The chart installs into `boxe-system` only and deploys CRDs (`crds/`), `boxe-install`, admission policies, cert-manager `Certificate`s + `boxe-ca-publish`, the one-time token-key init Job, and all boxe workloads.
 
 **Upgrading CRDs:** Helm does not upgrade `crds/`. For Flux, set `install.crds: CreateReplace` and `upgrade.crds: CreateReplace`; for Argo CD, enable `ServerSideApply=true`; with plain Helm, apply `crds/` before `helm upgrade` ([Upgrade](#upgrade)).
 

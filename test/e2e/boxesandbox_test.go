@@ -45,12 +45,7 @@ import (
 	"time"
 )
 
-const (
-	crCtx          = "kind-boxe"
-	crAdmin        = "" // the kubeconfig's own user (cluster-admin on kind)
-	crBoxes        = "sandboxes.boxe.boxeai.github.io"
-	crAgentSandbox = "system:serviceaccount:agent-sandbox-system:agent-sandbox-controller"
-)
+const crCtx = "kind-boxe"
 
 var crRoot = func() string {
 	_, f, _, _ := runtime.Caller(0)

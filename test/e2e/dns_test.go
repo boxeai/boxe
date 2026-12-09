@@ -1,6 +1,6 @@
 //go:build e2e
 
-// End-to-end: the DNS relay in boxe-node, from a Kata Guest and from
+// End-to-end: the DNS relay in boxe-egress, from a Kata Guest and from
 // containers nested in a Guest's dockerd (default bridge, a user-defined
 // network with Docker's embedded DNS, and host networking). Covered names
 // resolve, uncovered names get NXDOMAIN, zone transfers and non-IN queries
@@ -8,7 +8,7 @@
 // each decision is logged as a decision event.
 //
 // Needs the boxe kind cluster with Kata and agent-sandbox, the CRDs
-// (kubectl apply --server-side -f deploy/charts/boxe/crds/) and boxe-node deployed.
+// (kubectl apply --server-side -f deploy/charts/boxe/crds/) and boxe-egress deployed.
 // Runs in namespace boxe-e2e-dns on boxe-worker2; BOXE_E2E_KEEP=1 keeps it.
 package e2e
 
@@ -36,7 +36,7 @@ const (
 	dnsAPIIP     = "10.96.0.1"
 	// dnsPolicyWindow is the documented bound for a policy edit to change
 	// the relay's answers (internal/dnsrelay: the next query after the
-	// EgressPolicy watch event reaches boxe-node). Measured from the end of
+	// EgressPolicy watch event reaches boxe-egress). Measured from the end of
 	// kubectl apply to the first changed answer seen through kubectl exec,
 	// so it includes the exec round trips.
 	dnsPolicyWindow = 5 * time.Second

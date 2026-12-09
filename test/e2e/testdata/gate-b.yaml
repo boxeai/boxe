@@ -1,4 +1,4 @@
-# Gate suite (test/e2e/gate_test.go): gate-b's template, warm pool and
+# Egress confinement suite (test/e2e/confinement_test.go): gate-b's template, warm pool and
 # claim. Applied after gate.yaml, once gate-a's pod is placed, with
 # GATE_NODE replaced by gate-a's node.
 apiVersion: extensions.agents.x-k8s.io/v1beta1
@@ -13,7 +13,7 @@ spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
       enableServiceLinks: false
-      # On gate-a's node: two Sandboxes behind one boxe-node. The test
+      # On gate-a's node: two Sandboxes sharing one sandbox node. The test
       # applies this file once gate-a's pod is placed and replaces GATE_NODE
       # with its node. (A podAffinity on sandbox-base pods also matched the
       # warm pool's refill, which can land on another node.)

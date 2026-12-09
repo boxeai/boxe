@@ -1,10 +1,9 @@
 //go:build e2e
 
-// The phase 3 gate: the lines of it that
-// no other suite proves exactly as written, on kind, against Floci (the
-// phase 3 simulator, test/e2e/awsprovider/sim.yaml) serving the real AWS
-// hostnames with signature checks, S3 auth and IAM enforcement on. The
-// other lines are proved by suites in the same `make gate` run:
+// End-to-end AWS STS OIDC role flow and trust-policy denial on kind, against
+// Floci (test/e2e/awsprovider/sim.yaml) serving the real AWS hostnames with
+// signature checks, S3 auth and IAM enforcement on. Other AWS checks are proved
+// by sibling suites in the same `make gate` run:
 //
 //   - S3 put, get, list, a 24 MiB multipart upload (cap 1 MiB) and delete
 //     with virtual-hosted addressing; DynamoDB and STS GetCallerIdentity;
@@ -47,7 +46,7 @@
 // e2e upstream CA, which boxe-egress trusts. BOXE_E2E_KEEP=1 keeps the
 // namespaces.
 //
-//	go test -tags e2e ./test/e2e/ -run 'TestGatePhase3$' -count=1 -v -timeout 40m
+//	go test -tags e2e ./test/e2e/ -run 'TestAWSOIDC$' -count=1 -v -timeout 40m
 package e2e
 
 import (
@@ -182,7 +181,7 @@ func g3ProviderLines(t *testing.T, since time.Time, msg, sandboxName string) []m
 }
 
 // Disruptive, runs alone: changes CoreDNS and boxe-credprovider-aws, and restarts boxe-egress.
-func TestGatePhase3(t *testing.T) {
+func TestAWSOIDC(t *testing.T) {
 	awpBuildImage(t, "test/e2e/awsprovider/client", "e2e-awsp")
 	awpBuildImage(t, "test/e2e/sandboxtoken/client", "e2e-token")
 	hcBash(t, fmt.Sprintf(`eval "$(hack/env.sh)"
@@ -331,7 +330,7 @@ us-east-1.amazonaws.com:53 {
 	alice, mallory := *guests[g3Alice], *guests[g3Mallory]
 
 	var aliceMint g3Mint
-	t.Run("D33-mint-and-both-issuer-documents-directly", func(t *testing.T) {
+	t.Run("mint-and-both-issuer-documents-directly", func(t *testing.T) {
 		aliceMint = g3MintAndExchange(t, alice)
 		if !aliceMint.OK || aliceMint.SPIFFEID != aliceID || aliceMint.SandboxUID != alice.uid || aliceMint.KeyID == "" {
 			t.Fatalf("MintSandboxToken: ok %v %s/%s %q, spiffe %s uid %s kid %q", aliceMint.OK, aliceMint.Code, aliceMint.Reason,

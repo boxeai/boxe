@@ -16,7 +16,7 @@ spec:
   # 1: a credential rule that follows section 6's advice (routes), one of
   # whose allowed routes, /echo, reflects request headers: the residual
   # risk. Cleartext keeps the run free of an upstream CA (and so of a
-  # boxe-egress restart); TestGatePhase2 covers the TLS leg.
+  # boxe-egress restart); TestCredentialExfiltration covers the TLS leg.
   - http:
       hosts: [tm-echo.boxe-e2e-threat.svc.cluster.local]
       allowCleartextCredential: true

@@ -6,23 +6,17 @@
 // (deploy/charts/boxe/templates/boxe-ca.yaml).
 //
 // Guest A makes an inspected HTTPS request every two seconds for the whole
-// test. The test renews, one after the other, the Sandbox CA's, the
-// interception CA's and the component CA's intermediate as cert-manager does
-// at renewBefore (its Secret is deleted, so cert-manager issues a new one
-// from the same root). For each:
+// test. The test renews the interception CA's and the component CA's
+// intermediates as cert-manager does at renewBefore (each Secret is deleted,
+// so cert-manager issues a new one from the same root). For each:
 //
 //   - the published bundle does not change: the root stays;
 //   - the signer loads the new intermediate without a restart;
-//   - Sandbox CA: B, started afterwards, gets a certificate from the new
-//     intermediate and reaches example.com, as A does on its certificate
-//     from the old one;
 //   - interception CA: the chain a Guest sees is the leaf and the new
 //     intermediate, and the leaf ends no later than the intermediate;
 //   - component CA: boxe-identity, restarted, gets a component certificate
 //     from the new intermediate, served with it, ending no later than it,
-//     and boxe-node (whose certificate is from the old intermediate) still
-//     gets Sandbox Certificates from it: C, started afterwards, reaches
-//     example.com.
+//     and C, started afterwards, reaches example.com.
 //
 // Not one of A's requests fails: a renewal has no gap. The negative cases:
 // no boxe service account other than boxe-credprovider-k8s (which holds
