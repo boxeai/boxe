@@ -1,8 +1,6 @@
 // Package certminter mints the Egress Gateway's MITM leaf certificates: one
 // per server name, from the MITM CA, served to Envoy over delta SDS as the
-// on-demand certificate of the inspected chain (architecture section 6). The
-// Ingress Gateway's serving leaves use it too, with a name filter,
-// the bounds below and a name-constrained CA.
+// on-demand certificate of the inspected chain (architecture section 6).
 //
 // Envoy asks only for server names its server-name table routed to the
 // inspected chain, so the minter decides nothing about policy; it refuses
@@ -56,18 +54,15 @@ type CASource interface {
 
 // Refusal reasons, the label of the refusals metric.
 const (
-	RefusedNotDNSName      = "not_dns_name"
-	RefusedNotAllowed      = "not_allowed"
-	RefusedRateLimited     = "rate_limited"
-	RefusedCapReached      = "cap_reached"
-	RefusedNoCA            = "no_ca"
-	RefusedCAUnconstrained = "ca_unconstrained"
-	RefusedError           = "error"
+	RefusedNotDNSName  = "not_dns_name"
+	RefusedRateLimited = "rate_limited"
+	RefusedCapReached  = "cap_reached"
+	RefusedNoCA        = "no_ca"
+	RefusedError       = "error"
 )
 
 // RefusalReasons lists every refusal reason.
-var RefusalReasons = []string{RefusedNotDNSName, RefusedNotAllowed, RefusedRateLimited, RefusedCapReached,
-	RefusedNoCA, RefusedCAUnconstrained, RefusedError}
+var RefusalReasons = []string{RefusedNotDNSName, RefusedRateLimited, RefusedCapReached, RefusedNoCA, RefusedError}
 
 var (
 	// ErrNameRefused is returned for a name the minter will not certify.
@@ -77,9 +72,6 @@ var (
 	// ErrCapReached is returned for a new name while MaxLeaves names hold
 	// a live leaf.
 	ErrCapReached = errors.New("live leaf cap reached")
-	// ErrCAUnconstrained is returned while the CA (its root or its
-	// intermediate) is not name-constrained to RequireNameConstraint.
-	ErrCAUnconstrained = errors.New("the CA is not name-constrained to the required domain")
 )
 
 // Minter mints and caches leaves. A cached leaf is reused while more than
@@ -104,9 +96,6 @@ var (
 type Minter struct {
 	CA  CASource
 	Now func() time.Time
-	// Allow, if set, must accept a name before it is certified (the Ingress
-	// Gateway certifies only names of its own hostname scheme).
-	Allow func(name string) bool
 	// MaxLeaves caps the names holding a live leaf (0: no cap).
 	MaxLeaves int
 	// NewNameRate is the sustained rate of new names per second (0: no
@@ -116,10 +105,6 @@ type Minter struct {
 	// KeyLifetime is how long one serving key is reused (0:
 	// DefaultKeyLifetime).
 	KeyLifetime time.Duration
-	// RequireNameConstraint, if set, refuses every mint while the CA's root
-	// and intermediate are not both name-constrained to exactly this DNS
-	// domain (localca.CA.NameConstrainedTo).
-	RequireNameConstraint string
 	// Metrics, if set, counts mints, hits and refusals and the live leaves.
 	Metrics *Metrics
 
@@ -165,9 +150,6 @@ func (m *Minter) refuse(reason string, err error) (*Leaf, error) {
 func (m *Minter) Mint(name string) (*Leaf, error) {
 	if !isDNSName(name) {
 		return m.refuse(RefusedNotDNSName, fmt.Errorf("%w: %q is not a DNS name", ErrNameRefused, name))
-	}
-	if m.Allow != nil && !m.Allow(name) {
-		return m.refuse(RefusedNotAllowed, fmt.Errorf("%w: %q is not allowed", ErrNameRefused, name))
 	}
 	now := m.now()
 	m.mu.Lock()
@@ -308,9 +290,6 @@ func (m *Minter) mint(name string, now time.Time) (string, *Leaf, error) {
 	ca := m.CA.Current()
 	if ca == nil {
 		return RefusedNoCA, nil, localca.ErrNoCA
-	}
-	if d := m.RequireNameConstraint; d != "" && !ca.NameConstrainedTo(d) {
-		return RefusedCAUnconstrained, nil, fmt.Errorf("%w: CA %q, domain %q", ErrCAUnconstrained, ca.ID, d)
 	}
 	key, err := m.servingKey(now)
 	if err != nil {

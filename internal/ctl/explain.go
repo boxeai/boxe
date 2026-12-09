@@ -22,7 +22,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
-	"github.com/boxeai/boxe/internal/lint"
 	"github.com/boxeai/boxe/internal/policy"
 )
 
@@ -171,7 +170,7 @@ func runExplain(args []string, env Env) error {
 		if ns == "" {
 			ns = "default"
 		}
-		l, err := load(c.policies, bytesReader(stdin), ns)
+		l, err := load(c.policies, bytes.NewReader(stdin), ns)
 		if err != nil {
 			return err
 		}
@@ -181,7 +180,7 @@ func runExplain(args []string, env Env) error {
 			return errFailed{}
 		}
 		sb := sandbox{Namespace: ns, Labels: lbls}
-		ex = explain(l, sb, req, asEnforce)
+		ex = explainPolicies(l.set.Policies(), nil, sb, req, asEnforce)
 	}
 
 	if c.json() {
@@ -191,17 +190,9 @@ func runExplain(args []string, env Env) error {
 	return nil
 }
 
-func explain(l *loaded, sb sandbox, req request, asEnforce bool) explanation {
-	return explainPolicies(l.set.Policies(), nil, sb, req, asEnforce)
-}
-
 func explainPolicies(all []*v1alpha1.EgressPolicy, invalid map[policy.PolicyRef][]string, sb sandbox, req request, asEnforce bool) explanation {
 	if asEnforce {
-		cloned := make([]*v1alpha1.EgressPolicy, len(all))
-		for i, pol := range all {
-			cloned[i] = lint.AsEnforce(pol)
-		}
-		all = cloned
+		all = allAsEnforce(all)
 	}
 	selected, selErrs := policy.Select(all, sb.Namespace, sb.Labels)
 	p := policy.CompileChecked(selected, invalid)
@@ -368,5 +359,3 @@ func readAll(env Env) ([]byte, error) {
 	}
 	return data, nil
 }
-
-func bytesReader(b []byte) io.Reader { return bytes.NewReader(b) }

@@ -17,17 +17,17 @@ const (
 	// MinLifetime and MaxLifetime bound a token's exp - iat.
 	MinLifetime = 5 * time.Minute
 	MaxLifetime = 60 * time.Minute
-	// NotBeforeSkew is how far nbf is set before iat, for clock skew. It is
+	// notBeforeSkew is how far nbf is set before iat, for clock skew. It is
 	// the same backdating the Sandbox Certificate uses.
-	NotBeforeSkew = 60 * time.Second
-	// ClaimSandbox is the private claim holding the Sandbox's identity.
-	ClaimSandbox = "sandbox.boxe.dev"
+	notBeforeSkew = 60 * time.Second
+	// claimSandbox is the private claim holding the Sandbox's identity.
+	claimSandbox = "sandbox.boxe.dev"
 	// MaxAudienceBytes bounds the aud claim.
 	MaxAudienceBytes = 256
 )
 
-// SandboxClaim is the value of the ClaimSandbox claim. Field meanings are
-// those of docs/dev/contracts/sandbox-binding.md.
+// SandboxClaim is the value of the claimSandbox claim: the Sandbox the
+// token speaks for and the agent-sandbox claim that backs it.
 type SandboxClaim struct {
 	Namespace   string `json:"namespace"`
 	SandboxName string `json:"sandboxName"`
@@ -74,7 +74,7 @@ func NewClaims(issuer, subject, audience string, sandbox SandboxClaim, now time.
 	now = now.UTC().Truncate(time.Second)
 	return &Claims{
 		Issuer: issuer, Subject: subject, Audience: audience,
-		IssuedAt: now, NotBefore: now.Add(-NotBeforeSkew), Expiry: now.Add(lifetime),
+		IssuedAt: now, NotBefore: now.Add(-notBeforeSkew), Expiry: now.Add(lifetime),
 		ID: rand.Text(), Sandbox: sandbox,
 	}, nil
 }
@@ -89,7 +89,7 @@ func (p *Pool) Sign(c *Claims) (token, kid string, err error) {
 	if c.Issuer == "" || c.Subject == "" || c.Audience == "" || c.ID == "" || c.Sandbox.SandboxUID == "" {
 		return "", "", errors.New("claims incomplete")
 	}
-	h, err := json.Marshal(wireHeader{Type: "JWT", Algorithm: Algorithm, KeyID: k.ID})
+	h, err := json.Marshal(wireHeader{Type: "JWT", Algorithm: algorithm, KeyID: k.ID})
 	if err != nil {
 		return "", "", err
 	}
@@ -111,13 +111,6 @@ func (p *Pool) Sign(c *Claims) (token, kid string, err error) {
 }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
-
-// Errors Verify wraps for the two refusals a relying party reports apart.
-var (
-	ErrAudience   = errors.New("wrong audience")
-	ErrExpired    = errors.New("expired")
-	ErrUnknownKey = errors.New("unknown kid")
-)
 
 // strict decodes only the canonical spelling b64 produces: non-zero padding
 // bits would give one signature several accepted token strings.
@@ -141,12 +134,12 @@ func Verify(token string, keys map[string]*rsa.PublicKey, issuer, audience strin
 	if err := json.Unmarshal(hb, &h); err != nil {
 		return nil, errors.New("header is not JSON")
 	}
-	if h.Type != "JWT" || h.Algorithm != Algorithm {
-		return nil, fmt.Errorf("header typ %q alg %q, want JWT %s", h.Type, h.Algorithm, Algorithm)
+	if h.Type != "JWT" || h.Algorithm != algorithm {
+		return nil, fmt.Errorf("header typ %q alg %q, want JWT %s", h.Type, h.Algorithm, algorithm)
 	}
 	pub, ok := keys[h.KeyID]
 	if !ok || pub == nil {
-		return nil, fmt.Errorf("%w %q", ErrUnknownKey, h.KeyID)
+		return nil, fmt.Errorf("unknown kid %q", h.KeyID)
 	}
 	sig, err := strict.DecodeString(parts[2])
 	if err != nil {
@@ -173,11 +166,11 @@ func Verify(token string, keys map[string]*rsa.PublicKey, issuer, audience strin
 	case c.Issuer != issuer:
 		return nil, fmt.Errorf("iss %q, want %q", c.Issuer, issuer)
 	case c.Audience != audience:
-		return nil, fmt.Errorf("%w: aud %q, want %q", ErrAudience, c.Audience, audience)
+		return nil, fmt.Errorf("wrong audience: aud %q, want %q", c.Audience, audience)
 	case now.Before(c.NotBefore):
 		return nil, errors.New("not yet valid")
 	case !now.Before(c.Expiry):
-		return nil, ErrExpired
+		return nil, errors.New("expired")
 	case c.Expiry.Sub(c.IssuedAt) < MinLifetime || c.Expiry.Sub(c.IssuedAt) > MaxLifetime:
 		return nil, errors.New("lifetime out of bounds")
 	case c.Subject == "" || c.ID == "" || c.Sandbox.Namespace == "" || c.Sandbox.SandboxName == "" || c.Sandbox.SandboxUID == "":

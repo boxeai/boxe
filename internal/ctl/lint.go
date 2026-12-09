@@ -7,6 +7,7 @@
 package ctl
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
 	"slices"
@@ -62,7 +63,7 @@ func runLint(args []string, env Env) error {
 			return err
 		}
 	}
-	l, err := load(c.policies, bytesReader(stdin), c.namespace)
+	l, err := load(c.policies, bytes.NewReader(stdin), c.namespace)
 	if err != nil {
 		return err
 	}

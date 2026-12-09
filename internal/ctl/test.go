@@ -8,6 +8,7 @@
 package ctl
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -140,7 +141,7 @@ func runTestFile(file string, c *common, stdin []byte, asEnforce bool) (testFile
 	if err != nil {
 		return testFileReport{}, err
 	}
-	l, err := load(paths, bytesReader(stdin), ns)
+	l, err := load(paths, bytes.NewReader(stdin), ns)
 	if err != nil {
 		return testFileReport{}, err
 	}

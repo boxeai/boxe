@@ -153,7 +153,7 @@ func TestRootRenewedWithSameKey(t *testing.T) {
 	}
 	// The signer accepts the intermediate with either root in ca.crt.
 	crt, key, _, _ := before.PEM()
-	if _, err := Parse(crt, key, RootPEM(renewed.Certificate), time.Now()); err != nil {
+	if _, err := parse(crt, key, RootPEM(renewed.Certificate), time.Now()); err != nil {
 		t.Fatalf("intermediate with the renewed root: %v", err)
 	}
 	// A root with a new key is a different trust anchor.
@@ -166,10 +166,10 @@ func TestRootRenewedWithSameKey(t *testing.T) {
 func TestNameConstraints(t *testing.T) {
 	r := mustRoot(t, 24*time.Hour, "sandboxes.internal")
 	ca := mustIntermediate(t, r, time.Hour)
-	if !ca.NameConstrainedTo("sandboxes.internal") || ca.NameConstrainedTo("other.internal") {
+	if !nameConstrainedTo(ca.Root, "sandboxes.internal") || nameConstrainedTo(ca.Root, "other.internal") {
 		t.Fatal("constraints not reported as set")
 	}
-	if !NameConstrainedTo(ca.Certificate, "sandboxes.internal") {
+	if !nameConstrainedTo(ca.Certificate, "sandboxes.internal") {
 		t.Fatal("the intermediate does not carry the root's constraints")
 	}
 	in := mint(t, ca, leafTemplate(time.Now().Add(10*time.Minute), "8080-a.ns.sandboxes.internal"))
@@ -181,15 +181,15 @@ func TestNameConstraints(t *testing.T) {
 		t.Fatal("an out-of-domain leaf verified")
 	}
 
-	// A constrained root with an unconstrained intermediate is not enough:
-	// both must carry them.
+	// An intermediate issued from a Root that does not record the
+	// constraint carries none of its own.
 	unconstrainedInter := &Root{Certificate: r.Certificate, Key: r.Key}
 	ca2 := mustIntermediate(t, unconstrainedInter, time.Hour)
-	if ca2.NameConstrainedTo("sandboxes.internal") {
+	if nameConstrainedTo(ca2.Certificate, "sandboxes.internal") {
 		t.Fatal("an unconstrained intermediate reported constrained")
 	}
 	plain := mustIntermediate(t, mustRoot(t, 24*time.Hour, ""), time.Hour)
-	if plain.NameConstrainedTo("sandboxes.internal") {
+	if nameConstrainedTo(plain.Root, "sandboxes.internal") {
 		t.Fatal("an unconstrained CA reported constrained")
 	}
 	if err := CheckRoot(plain.Root, "sandboxes.internal", time.Now()); err == nil {
@@ -210,7 +210,7 @@ func TestParseRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Parse(crt, key, root, time.Now()); err != nil {
+	if _, err := parse(crt, key, root, time.Now()); err != nil {
 		t.Fatalf("valid CA refused: %v", err)
 	}
 	other := mustIntermediate(t, r, time.Hour)
@@ -231,7 +231,7 @@ func TestParseRefuses(t *testing.T) {
 		"no certificate":              {nil, key, root, time.Now(), "no PEM certificate"},
 		"no key":                      {crt, nil, root, time.Now(), "no PEM private key"},
 	} {
-		if _, err := Parse(c.crt, c.key, c.root, c.now); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := parse(c.crt, c.key, c.root, c.now); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err %v, want %q", name, err, c.want)
 		}
 	}

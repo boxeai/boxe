@@ -29,7 +29,7 @@ func TestSubstrateRejections(t *testing.T) {
 		{"no host", "boxe-secret:///a/b", "DNS-1123"},
 		{"opaque", "boxe-secret:k8s.boxe.dev/a/b", "<provider>"},
 		{"empty", "", "empty"},
-		{"too long", "boxe-secret://k8s.boxe.dev/a/" + strings.Repeat("b", MaxLength), "longer"},
+		{"too long", "boxe-secret://k8s.boxe.dev/a/" + strings.Repeat("b", maxLength), "longer"},
 		// boxe's own, stricter than Substrate.
 		{"dot segment", "boxe-secret://k8s.boxe.dev/a/../b", "dot segment"},
 		{"single dot segment", "boxe-secret://k8s.boxe.dev/./a/b", "dot segment"},
@@ -45,7 +45,7 @@ func TestSubstrateRejections(t *testing.T) {
 			if !strings.Contains(err.Error(), c.want) {
 				t.Errorf("Parse(%q) = %v, want it to mention %q", c.uri, err, c.want)
 			}
-			if patternRE.MatchString(c.uri) && len(c.uri) <= MaxLength {
+			if patternRE.MatchString(c.uri) && len(c.uri) <= maxLength {
 				t.Errorf("the CRD pattern accepts %q", c.uri)
 			}
 		})

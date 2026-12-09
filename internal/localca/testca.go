@@ -41,8 +41,8 @@ type Root struct {
 }
 
 // NewRoot generates a self-signed root valid for validity. With
-// constrainTo set it carries the ingress serving name constraints for that
-// domain (see NameConstrainedTo).
+// constrainTo set it, and every intermediate it issues, is name-constrained
+// to that DNS domain (see nameConstrainedTo).
 func NewRoot(name string, keyType KeyType, validity time.Duration, constrainTo string) (*Root, error) {
 	if constrainTo != "" && (strings.HasPrefix(constrainTo, ".") || strings.HasSuffix(constrainTo, ".")) {
 		return nil, fmt.Errorf("name constraint %q: want a DNS domain", constrainTo)
@@ -107,19 +107,6 @@ func (r *Root) NewIntermediate(name string, keyType KeyType, validity time.Durat
 // from it valid for validity.
 func GenerateCA(name string, keyType KeyType, validity time.Duration) (*CA, error) {
 	r, err := NewRoot(name, keyType, 10*validity, "")
-	if err != nil {
-		return nil, err
-	}
-	return r.NewIntermediate(name, keyType, validity)
-}
-
-// GenerateConstrainedCA is GenerateCA with the ingress serving name
-// constraints for dnsDomain on both the root and the intermediate.
-func GenerateConstrainedCA(name string, keyType KeyType, validity time.Duration, dnsDomain string) (*CA, error) {
-	if dnsDomain == "" {
-		return nil, errors.New("no name constraint domain")
-	}
-	r, err := NewRoot(name, keyType, 10*validity, dnsDomain)
 	if err != nil {
 		return nil, err
 	}

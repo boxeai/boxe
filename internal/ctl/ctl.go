@@ -261,12 +261,20 @@ func (s sandbox) String() string { return s.Namespace + " " + lint.FormatLabels(
 func (l *loaded) compile(sb sandbox, asEnforce bool) (*policy.Policy, []*v1alpha1.EgressPolicy) {
 	all := l.set.Policies()
 	if asEnforce {
-		for i, p := range all {
-			all[i] = lint.AsEnforce(p)
-		}
+		all = allAsEnforce(all)
 	}
 	selected, _ := policy.Select(all, sb.Namespace, sb.Labels)
 	return policy.Compile(selected), selected
+}
+
+// allAsEnforce returns all with every Audit policy switched to Enforce,
+// leaving all itself unchanged.
+func allAsEnforce(all []*v1alpha1.EgressPolicy) []*v1alpha1.EgressPolicy {
+	out := make([]*v1alpha1.EgressPolicy, len(all))
+	for i, p := range all {
+		out[i] = lint.AsEnforce(p)
+	}
+	return out
 }
 
 func parseLabels(s string) (map[string]string, error) {

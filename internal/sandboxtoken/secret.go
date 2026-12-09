@@ -17,8 +17,8 @@ import (
 	"k8s.io/client-go/util/retry"
 )
 
-// SecretKey is the data key under which the serialised pool is stored.
-const SecretKey = "pool.json"
+// secretKey is the data key under which the serialised pool is stored.
+const secretKey = "pool.json"
 
 // EnsureSecret makes sure the Secret namespace/name holds a key pool. An
 // existing Secret is parsed and never overwritten; a missing one is created
@@ -44,7 +44,7 @@ func EnsureSecret(ctx context.Context, cs kubernetes.Interface, namespace, name 
 	if err != nil {
 		return nil, false, err
 	}
-	data, err := Marshal(pool)
+	data, err := marshalPool(pool)
 	if err != nil {
 		return nil, false, err
 	}
@@ -54,7 +54,7 @@ func EnsureSecret(ctx context.Context, cs kubernetes.Interface, namespace, name 
 			Labels: map[string]string{"app.kubernetes.io/part-of": "boxe", "boxe.dev/token-key-pool": name},
 		},
 		Type: corev1.SecretTypeOpaque,
-		Data: map[string][]byte{SecretKey: data},
+		Data: map[string][]byte{secretKey: data},
 	}
 	if _, err := api.Create(ctx, secret, metav1.CreateOptions{}); err != nil {
 		if apierrors.IsAlreadyExists(err) {
@@ -83,12 +83,12 @@ func UpdateSecret(ctx context.Context, cs kubernetes.Interface, namespace, name 
 		if err := change(p); err != nil {
 			return err
 		}
-		data, err := Marshal(p)
+		data, err := marshalPool(p)
 		if err != nil {
 			return err
 		}
 		s = s.DeepCopy()
-		s.Data[SecretKey] = data
+		s.Data[secretKey] = data
 		if _, err := api.Update(ctx, s, metav1.UpdateOptions{}); err != nil {
 			return err
 		}
@@ -108,11 +108,11 @@ func ReadSecret(ctx context.Context, cs kubernetes.Interface, namespace, name st
 }
 
 func poolFromSecret(s *corev1.Secret) (*Pool, error) {
-	data, ok := s.Data[SecretKey]
+	data, ok := s.Data[secretKey]
 	if !ok {
-		return nil, fmt.Errorf("no %q key", SecretKey)
+		return nil, fmt.Errorf("no %q key", secretKey)
 	}
-	return Unmarshal(data)
+	return unmarshalPool(data)
 }
 
 // SecretWatcher keeps the latest valid pool from one Secret, through an

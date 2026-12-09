@@ -71,20 +71,13 @@ func (ca *CA) Roots() *x509.CertPool {
 	return p
 }
 
-// NameConstrainedTo reports whether both the root and the intermediate
-// carry exactly the name constraints of an ingress serving CA for
-// dnsDomain (see NameConstrainedTo).
-func (ca *CA) NameConstrainedTo(dnsDomain string) bool {
-	return NameConstrainedTo(ca.Root, dnsDomain) && NameConstrainedTo(ca.Certificate, dnsDomain)
-}
-
-// NameConstrainedTo reports whether c carries exactly the name constraints
-// boxe requires of its ingress serving CA: critical, the one permitted DNS
+// nameConstrainedTo reports whether c carries exactly the name constraints
+// NewRoot writes for dnsDomain: critical, the one permitted DNS
 // subtree dnsDomain (the domain and every name under it), every IPv4 and
 // IPv6 address excluded, and nothing else. A leaf for any other name, or
 // for an IP address, then fails verification in clients that enforce
 // constraints (Go, OpenSSL, BoringSSL).
-func NameConstrainedTo(c *x509.Certificate, dnsDomain string) bool {
+func nameConstrainedTo(c *x509.Certificate, dnsDomain string) bool {
 	if !c.PermittedDNSDomainsCritical || len(c.PermittedDNSDomains) != 1 || !strings.EqualFold(c.PermittedDNSDomains[0], dnsDomain) {
 		return false
 	}
@@ -109,8 +102,8 @@ func NameConstrainedTo(c *x509.Certificate, dnsDomain string) bool {
 
 // CheckRoot checks that root can serve as a boxe CA root at now: a
 // self-signed CA certificate allowed to sign certificates and valid now.
-// With constrainTo set, it must also carry exactly the ingress serving
-// name constraints for that domain.
+// With constrainTo set, it must also carry exactly the name constraints
+// for that domain (see nameConstrainedTo).
 func CheckRoot(root *x509.Certificate, constrainTo string, now time.Time) error {
 	if !root.BasicConstraintsValid || !root.IsCA {
 		return errors.New("the root is not a CA certificate")
@@ -124,7 +117,7 @@ func CheckRoot(root *x509.Certificate, constrainTo string, now time.Time) error 
 	if err := validAt(root, now); err != nil {
 		return fmt.Errorf("the root %w", err)
 	}
-	if constrainTo != "" && !NameConstrainedTo(root, constrainTo) {
+	if constrainTo != "" && !nameConstrainedTo(root, constrainTo) {
 		return fmt.Errorf("the root is not name-constrained to %q: critical, that one permitted DNS domain, every IPv4 and IPv6 range excluded", constrainTo)
 	}
 	return nil
@@ -159,7 +152,7 @@ func validAt(c *x509.Certificate, now time.Time) error {
 // self-signed, is valid now, and is signed by a root that passes CheckRoot.
 // No private key is read: this is what the trust bundle publisher uses.
 func ParseChain(tlsCrt, caCrt []byte, now time.Time) (intermediate, root *x509.Certificate, err error) {
-	certs, err := Certificates(tlsCrt)
+	certs, err := certificates(tlsCrt)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", corev1.TLSCertKey, err)
 	}
@@ -176,7 +169,7 @@ func ParseChain(tlsCrt, caCrt []byte, now time.Time) (intermediate, root *x509.C
 	if err := validAt(intermediate, now); err != nil {
 		return nil, nil, fmt.Errorf("the intermediate %w", err)
 	}
-	roots, err := Certificates(caCrt)
+	roots, err := certificates(caCrt)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", corev1.ServiceAccountRootCAKey, err)
 	}
@@ -200,16 +193,16 @@ func ParseChain(tlsCrt, caCrt []byte, now time.Time) (intermediate, root *x509.C
 	return intermediate, root, nil
 }
 
-// Parse reads a signing CA from the three PEM files of a kubernetes.io/tls
+// parse reads a signing CA from the three PEM files of a kubernetes.io/tls
 // Secret cert-manager writes for an intermediate: tls.crt (the
 // intermediate first), tls.key (its key) and ca.crt (the root). It applies
 // ParseChain and checks the key matches the intermediate.
-func Parse(tlsCrt, tlsKey, caCrt []byte, now time.Time) (*CA, error) {
+func parse(tlsCrt, tlsKey, caCrt []byte, now time.Time) (*CA, error) {
 	intermediate, root, err := ParseChain(tlsCrt, caCrt, now)
 	if err != nil {
 		return nil, err
 	}
-	key, err := ParseKey(tlsKey)
+	key, err := parseKey(tlsKey)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", corev1.TLSPrivateKeyKey, err)
 	}
@@ -226,14 +219,14 @@ func Parse(tlsCrt, tlsKey, caCrt []byte, now time.Time) (*CA, error) {
 	}, nil
 }
 
-// FromSecret is Parse on a kubernetes.io/tls Secret's data.
-func FromSecret(s *corev1.Secret, now time.Time) (*CA, error) {
-	return Parse(s.Data[corev1.TLSCertKey], s.Data[corev1.TLSPrivateKeyKey], s.Data[corev1.ServiceAccountRootCAKey], now)
+// fromSecret is parse on a kubernetes.io/tls Secret's data.
+func fromSecret(s *corev1.Secret, now time.Time) (*CA, error) {
+	return parse(s.Data[corev1.TLSCertKey], s.Data[corev1.TLSPrivateKeyKey], s.Data[corev1.ServiceAccountRootCAKey], now)
 }
 
-// Certificates parses every CERTIFICATE block of a PEM bundle; there must
+// certificates parses every CERTIFICATE block of a PEM bundle; there must
 // be at least one.
-func Certificates(data []byte) ([]*x509.Certificate, error) {
+func certificates(data []byte) ([]*x509.Certificate, error) {
 	var out []*x509.Certificate
 	for {
 		var b *pem.Block
@@ -256,8 +249,8 @@ func Certificates(data []byte) ([]*x509.Certificate, error) {
 	return out, nil
 }
 
-// ParseKey parses a PEM private key: PKCS#8, SEC 1 (EC) or PKCS#1 (RSA).
-func ParseKey(data []byte) (crypto.Signer, error) {
+// parseKey parses a PEM private key: PKCS#8, SEC 1 (EC) or PKCS#1 (RSA).
+func parseKey(data []byte) (crypto.Signer, error) {
 	b, _ := pem.Decode(data)
 	if b == nil {
 		return nil, errors.New("no PEM private key")

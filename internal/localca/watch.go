@@ -84,7 +84,7 @@ func (w *SecretWatcher) update(obj any) {
 	}
 	w.cancelRetry()
 	now := w.clock()
-	ca, err := FromSecret(s, now)
+	ca, err := fromSecret(s, now)
 	if err != nil {
 		var nyv *notYetValidError
 		if errors.As(err, &nyv) {
@@ -128,9 +128,6 @@ func (w *SecretWatcher) Run(ctx context.Context) {
 	w.mu.Unlock()
 }
 
-// HasSynced reports whether the initial list has been delivered.
-func (w *SecretWatcher) HasSynced() bool { return w.informer.HasSynced() }
-
 // Current returns the latest valid CA, or nil if none has been seen.
 func (w *SecretWatcher) Current() *CA { return w.ca.Load() }
 
@@ -165,7 +162,7 @@ func (d *DirSource) Reload() error {
 	if d.ca != nil && bytes.Equal(raw[0], d.raw[0]) && bytes.Equal(raw[1], d.raw[1]) && bytes.Equal(raw[2], d.raw[2]) {
 		return nil
 	}
-	ca, err := Parse(raw[0], raw[1], raw[2], time.Now())
+	ca, err := parse(raw[0], raw[1], raw[2], time.Now())
 	if err != nil {
 		return err
 	}

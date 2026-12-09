@@ -40,7 +40,7 @@ func TestSecretLifecycle(t *testing.T) {
 	}
 	// An existing Secret that is not a pool is refused, not replaced.
 	_, _ = cs.CoreV1().Secrets("boxe-system").Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "junk", Namespace: "boxe-system"},
-		Data: map[string][]byte{SecretKey: []byte("{}")}}, metav1.CreateOptions{})
+		Data: map[string][]byte{secretKey: []byte("{}")}}, metav1.CreateOptions{})
 	if _, _, err := EnsureSecret(ctx, cs, "boxe-system", "junk", MinKeyBits); err == nil {
 		t.Fatal("junk Secret accepted")
 	}

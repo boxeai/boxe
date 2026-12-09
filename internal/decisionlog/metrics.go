@@ -13,7 +13,7 @@ import (
 )
 
 // Metrics are the counters derived from decision events. Every label has a
-// closed set of values (docs/dev/contracts/decision-event.md, Metrics): never a
+// closed set of values (docs/reference/decision-events.md, Metrics): never a
 // host, path, name or Sandbox.
 type Metrics struct {
 	// Decisions counts every decision, whether or not its event was
@@ -55,31 +55,6 @@ func NewMetrics(reg prometheus.Registerer, component string) *Metrics {
 	}
 	reg.MustRegister(m.Decisions, m.Suppressed, m.Summaries, m.WriteErrors)
 	return m
-}
-
-// ForComponent returns the counters of another component in the same
-// process (boxe-node's DNS relay and ingress delivery): the decision and
-// suppression counters are shared, since a registry holds each metric once,
-// and the summary and write-error counters are registered with reg for
-// component.
-func (m *Metrics) ForComponent(reg prometheus.Registerer, component string) *Metrics {
-	n := &Metrics{
-		component:  component,
-		Decisions:  m.Decisions,
-		Suppressed: m.Suppressed,
-		Summaries: prometheus.NewCounter(prometheus.CounterOpts{
-			Name:        "boxe_decision_event_summaries_total",
-			Help:        "boxe.decision.suppressed summary events written.",
-			ConstLabels: prometheus.Labels{"component": component},
-		}),
-		WriteErrors: prometheus.NewCounter(prometheus.CounterOpts{
-			Name:        "boxe_decision_event_write_errors_total",
-			Help:        "Decision events that could not be encoded or written to stdout.",
-			ConstLabels: prometheus.Labels{"component": component},
-		}),
-	}
-	reg.MustRegister(n.Summaries, n.WriteErrors)
-	return n
 }
 
 func (m *Metrics) decision(d Meta) {

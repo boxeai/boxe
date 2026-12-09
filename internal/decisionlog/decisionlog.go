@@ -1,4 +1,4 @@
-// Package decisionlog writes decision events (docs/dev/contracts/decision-event.md)
+// Package decisionlog writes decision events (docs/reference/decision-events.md)
 // for every producer: the egress gateway's boxe-extproc and the DNS relay in
 // boxe-node. It owns what the producers share: one JSON line per event, the
 // Prometheus counters derived from the same records, and the per-Sandbox
@@ -14,11 +14,11 @@ import (
 	"time"
 )
 
-// TimeFormat is the contract's time format: RFC 3339 UTC with milliseconds.
-const TimeFormat = "2006-01-02T15:04:05.000Z07:00"
+// timeFormat is the events' time format: RFC 3339 UTC with milliseconds.
+const timeFormat = "2006-01-02T15:04:05.000Z07:00"
 
 // Stamp formats t for an event's time field.
-func Stamp(t time.Time) string { return t.UTC().Format(TimeFormat) }
+func Stamp(t time.Time) string { return t.UTC().Format(timeFormat) }
 
 // Meta is what the writer needs to know about an event besides its body:
 // the bounded fields it counts by, and whose budget the event spends.

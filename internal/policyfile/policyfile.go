@@ -49,9 +49,6 @@ type Document struct {
 	Index int
 	// Policy is the decoded policy. Fields the schema refused may be zero.
 	Policy *v1alpha1.EgressPolicy
-	// DefaultNamespace is set when the manifest named no namespace and the
-	// loader's default was used, as kubectl would.
-	DefaultNamespace bool
 	// Invalid lists what the API server would refuse the manifest for. A
 	// policy with any is not one a cluster can hold.
 	Invalid []FieldError
@@ -81,9 +78,6 @@ func source(file string, index int) string {
 type Set struct {
 	// Documents are the EgressPolicies.
 	Documents []*Document
-	// Skipped counts documents under a directory that were not
-	// policies.
-	Skipped int
 	// namespace is the default for manifests that name none.
 	namespace string
 }
@@ -107,17 +101,6 @@ func (s *Set) Document(ref policy.PolicyRef) *Document {
 	return nil
 }
 
-// Invalid returns the documents the API server would refuse.
-func (s *Set) Invalid() []*Document {
-	var out []*Document
-	for _, d := range s.Documents {
-		if len(d.Invalid) > 0 {
-			out = append(out, d)
-		}
-	}
-	return out
-}
-
 // Load reads the policies in paths. A path is a file of one or more YAML or
 // JSON documents, "-" for stdin, or a directory, searched recursively for
 // .yaml, .yml and .json files. namespace is used for a manifest that names
@@ -130,9 +113,9 @@ func (s *Set) Invalid() []*Document {
 // is never skipped silently.
 //
 // Load returns an error for what makes the input unusable: an unreadable
-// file, malformed YAML, no policy at all, or two policies of one kind with
-// one namespace and name. What the API server would refuse a single policy for is
-// reported in its Document.
+// file, malformed YAML, no policy at all, or two policies with one
+// namespace and name. What the API server would refuse a single policy for
+// is reported in its Document.
 func Load(paths []string, stdin io.Reader, namespace string) (*Set, error) {
 	if len(paths) == 0 {
 		return nil, errors.New("no policy files given")
@@ -222,7 +205,6 @@ func (s *Set) loadFile(file string, data []byte, lenient bool) error {
 		raw, err := yaml.YAMLToJSONStrict(doc)
 		if err != nil {
 			if lenient {
-				s.Skipped++
 				continue
 			}
 			return fmt.Errorf("%s: document %d: %w", file, index, err)
@@ -249,7 +231,6 @@ func (s *Set) loadObject(file string, index int, obj any, lenient bool) error {
 	m, ok := obj.(map[string]any)
 	if !ok {
 		if lenient {
-			s.Skipped++
 			return nil
 		}
 		return errors.New("not an object")
@@ -271,7 +252,6 @@ func (s *Set) loadObject(file string, index int, obj any, lenient bool) error {
 		return nil
 	case gv.Group != v1alpha1.GroupVersion.Group:
 		if lenient {
-			s.Skipped++
 			return nil
 		}
 		return fmt.Errorf("apiVersion %q, kind %q is not an %s in %s", apiVersion, kind, Kind, v1alpha1.GroupVersion.Group)
@@ -279,7 +259,6 @@ func (s *Set) loadObject(file string, index int, obj any, lenient bool) error {
 		// A directory of manifests holds boxe's other kinds too: the
 		// Sandbox and the SandboxClass.
 		if lenient && (kind == "Sandbox" || kind == "SandboxClass") {
-			s.Skipped++
 			return nil
 		}
 		return fmt.Errorf("kind %q in %s is not %s", kind, v1alpha1.GroupVersion.Group, Kind)
@@ -303,10 +282,8 @@ func (s *Set) loadObject(file string, index int, obj any, lenient bool) error {
 			}
 		}
 	}
-	defaultNS := false
 	if ns, ok := meta["namespace"].(string); !ok || ns == "" {
 		meta["namespace"] = s.namespace
-		defaultNS = true
 	}
 	// Explicit nulls first: the API server drops them before it validates,
 	// so after this they read as omitted.
@@ -330,24 +307,20 @@ func (s *Set) loadObject(file string, index int, obj any, lenient bool) error {
 		})
 		return slices.Compact(invalid)
 	}
-	p, err := decodePolicy[v1alpha1.EgressPolicy](m, meta)
-	s.Documents = append(s.Documents, &Document{File: file, Index: index, Policy: p, DefaultNamespace: defaultNS, Invalid: sortInvalid(err), Nulls: nulls})
+	p, err := decodePolicy(m, meta)
+	s.Documents = append(s.Documents, &Document{File: file, Index: index, Policy: p, Invalid: sortInvalid(err), Nulls: nulls})
 	return nil
 }
 
 // decodePolicy decodes m strictly. When that fails it returns the error and
 // what a lenient decode gives, or a policy with only the name and namespace.
-func decodePolicy[T any, PT interface {
-	*T
-	SetName(string)
-	SetNamespace(string)
-}](m, meta map[string]any) (PT, error) {
-	p := PT(new(T))
+func decodePolicy(m, meta map[string]any) (*v1alpha1.EgressPolicy, error) {
+	p := &v1alpha1.EgressPolicy{}
 	err := runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(m, p, true)
 	if err == nil {
 		return p, nil
 	}
-	p = PT(new(T))
+	p = &v1alpha1.EgressPolicy{}
 	if err2 := runtime.DefaultUnstructuredConverter.FromUnstructured(m, p); err2 != nil {
 		name, _ := meta["name"].(string)
 		ns, _ := meta["namespace"].(string)

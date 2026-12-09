@@ -21,7 +21,6 @@
 package sandboxtoken
 
 import (
-	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -83,7 +82,7 @@ func (p *Pool) JWKS() ([]byte, error) {
 	for _, k := range p.Keys {
 		pub := k.SigningKey.PublicKey
 		set.Keys = append(set.Keys, jwk{
-			KeyType: "RSA", KeyID: k.ID, Use: "sig", Algorithm: Algorithm,
+			KeyType: "RSA", KeyID: k.ID, Use: "sig", Algorithm: algorithm,
 			N: base64.RawURLEncoding.EncodeToString(pub.N.Bytes()),
 			E: base64.RawURLEncoding.EncodeToString(big.NewInt(int64(pub.E)).Bytes()),
 		})
@@ -111,47 +110,7 @@ func Discovery(issuer string) ([]byte, error) {
 		JWKSURI:                          issuer + JWKSPath,
 		ResponseTypesSupported:           []string{"id_token"},
 		SubjectTypesSupported:            []string{"public"},
-		IDTokenSigningAlgValuesSupported: []string{Algorithm},
-		ClaimsSupported:                  []string{"iss", "sub", "aud", "exp", "nbf", "iat", "jti", ClaimSandbox},
+		IDTokenSigningAlgValuesSupported: []string{algorithm},
+		ClaimsSupported:                  []string{"iss", "sub", "aud", "exp", "nbf", "iat", "jti", claimSandbox},
 	})
-}
-
-// ParseJWKS reads a JWK set as JWKS writes it, for relying parties inside
-// boxe (the Ingress Gateway): every key must be RSA, use sig (or none), alg
-// RS256 (or none), at least 2048 bits, with a unique non-empty kid. Any
-// other key fails the whole set, so a malformed publication never leaves a
-// verifier with a partial view.
-func ParseJWKS(b []byte) (map[string]*rsa.PublicKey, error) {
-	var set struct {
-		Keys []jwk `json:"keys"`
-	}
-	if err := json.Unmarshal(b, &set); err != nil {
-		return nil, fmt.Errorf("JWKS: %w", err)
-	}
-	if len(set.Keys) == 0 {
-		return nil, errors.New("JWKS: no keys")
-	}
-	out := make(map[string]*rsa.PublicKey, len(set.Keys))
-	for _, k := range set.Keys {
-		if k.KeyType != "RSA" || (k.Use != "" && k.Use != "sig") || (k.Algorithm != "" && k.Algorithm != Algorithm) || k.KeyID == "" {
-			return nil, fmt.Errorf("JWKS: key %q: kty %q use %q alg %q not accepted", k.KeyID, k.KeyType, k.Use, k.Algorithm)
-		}
-		if _, dup := out[k.KeyID]; dup {
-			return nil, fmt.Errorf("JWKS: duplicate kid %q", k.KeyID)
-		}
-		n, err := base64.RawURLEncoding.DecodeString(k.N)
-		if err != nil {
-			return nil, fmt.Errorf("JWKS: key %q: n: %w", k.KeyID, err)
-		}
-		e, err := base64.RawURLEncoding.DecodeString(k.E)
-		if err != nil || len(e) == 0 || len(e) > 4 {
-			return nil, fmt.Errorf("JWKS: key %q: bad e", k.KeyID)
-		}
-		pub := &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: int(new(big.Int).SetBytes(e).Int64())}
-		if pub.N.BitLen() < 2048 || pub.E < 3 || pub.E%2 == 0 {
-			return nil, fmt.Errorf("JWKS: key %q: weak or malformed RSA key", k.KeyID)
-		}
-		out[k.KeyID] = pub
-	}
-	return out, nil
 }
