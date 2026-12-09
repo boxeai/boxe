@@ -1,15 +1,22 @@
 #!/bin/sh
 # runc shim for containers nested in the Guest (docker run, and BuildKit RUN
 # steps, which dockerd's builder runs through runc too). On create and run it
-# bind-mounts the Guest's trust directory read-only at /dev/boxe, so the
-# bundle is /dev/boxe/ca-bundle.pem, and sets each trust variable to that,
-# unless the container already sets the variable. Then it execs the real runc.
+# bind-mounts the Guest's trust files read-only at /dev/boxe, so the bundle
+# is /dev/boxe/ca-bundle.pem, and sets each trust variable to that, unless
+# the container already sets the variable. Then it execs the real runc.
 #
-# The directory, not the file: the kubelet replaces a projected file by
-# swapping a symlink to a new directory, and a bind of the file would keep
-# the version it was made from. Bound as a directory, a container that is
-# already running reads the current bundle, as the Guest does. Nothing is
-# added: it is the same read-only volume the Guest trusts.
+# The files are boxe-guest-init's copy in /run/boxe/trust, readable by every
+# user, so a container that runs as a user other than root can read them:
+# the projected files under /etc/boxe/trust are 0600, owned by root, in a
+# root Guest. Without that copy (boxe-guest-init did not run) it binds
+# /etc/boxe/trust itself.
+#
+# The directory, not the file: boxe-guest-init replaces a file in the copy
+# by rename (and the kubelet a projected file by swapping a symlink to a new
+# directory), and a bind of the file would keep the version it was made
+# from. Bound as a directory, a container that is already running reads the
+# current bundle, as the Guest does. Nothing is added: it is the same
+# certificates the Guest trusts.
 #
 # Under /dev because that is a tmpfs in every container runc starts here: the
 # mountpoint runc creates for the bind lands there and not in the root
@@ -21,7 +28,8 @@
 #
 # Convenience, not enforcement: a container that sets BOXE_NESTED_TRUST=off,
 # or any failure here, gets the container unchanged (and a warning).
-SRC=/etc/boxe/trust
+SRC=/run/boxe/trust
+[ -s "$SRC/ca-bundle.pem" ] || SRC=/etc/boxe/trust
 DST=/dev/boxe
 BUNDLE=$DST/ca-bundle.pem
 REAL=/usr/local/libexec/boxe/runc

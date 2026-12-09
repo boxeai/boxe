@@ -149,12 +149,14 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 - The Guest bundle is published before the interception pool is written, as the CA's own bundle is, so no certificate is signed by a root the Guest bundle lacks.
 - boxe guarantees the bundle at start. The kubelet keeps the file current, and with `kata-qemu` a running Guest sees a change within seconds, but whether it does depends on how the runtime shares volumes. The base image's system store and nested containers follow the file, but a process that has loaded its roots keeps what it had. So the interception CA keeps its 7-day age-in and the `TrustBundleStale` warning.
 - A mistake in the public roots reaches running Sandboxes, not only new ones.
+- The trust files are readable by root only at levels `Root` and `Privileged`. The kubelet makes a ClusterTrustBundle file `0600`, owned by that user, whenever every container of the pod runs as one UID, whatever the volume's `defaultMode`, and `main` runs as UID 0 there. So the base image's `boxe-guest-init` keeps a copy readable by every user in `/run/boxe/trust`, copied again within 10 s of a change, and its runc shim binds that copy into nested containers, which may run as any user. The copy holds the same public certificates; root in the Guest, who could already change it, controls dockerd and every nested container anyway.
 - No install setting names an init image. A hand-written template mounts the same volume.
 
 **Alternatives rejected.**
 - Keeping the init container: its cost is the kubelet's, not the join's, and nothing boxe controls shortens it.
 - A sidecar that keeps joining: one more process in every Guest for a file that changes a few times a year, and `main` would still wait for it to start.
 - Joining in the image's entrypoint: a Sandbox's `command` replaces the entrypoint, and a class may allow any image.
+- Making the trust files readable to all at the volume, for nested containers: `defaultMode` does not count once the kubelet chooses `0600`, and avoiding that means either no fixed UID for `main` at levels `Root` and `Privileged` (the image's user would decide) or a container that runs as another UID, which is what dropping the init container removed.
 - Two files and `SSL_CERT_DIR`: most of the trust variables take one file.
 - The admins' public-roots bundle carrying boxe's root: every rotation would need the admins' hand.
 - `boxe-controller` publishing the bundle: a second holder of `attest`, and a second writer of boxe bundles.
