@@ -250,7 +250,7 @@ kubectl --context kind-boxe -n boxe-system rollout restart deployment/boxe-credp
 
 ## Where next
 
-- [Sandboxes](guides/sandboxes.md) — `SandboxClass`es, security levels, and warm pools.
+- [Sandboxes](guides/sandboxes.md) — `SandboxClass`es, security levels, and Docker in the Guest.
 - [Egress](guides/egress.md) — routes, wildcards, Audit mode, and offline tests.
 - [Credentials](guides/credentials.md) — AWS SigV4 roles, Sandbox Tokens, and custom providers.
 - [Install](install.md) — deploy boxe on your own cluster.

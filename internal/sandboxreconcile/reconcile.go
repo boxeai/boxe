@@ -128,10 +128,6 @@ func (r *Reconciler) now() time.Time {
 // failure is a reason the Sandbox gets no working claim.
 type failure struct{ reason, message string }
 
-// errRequeue: an object was created or found missing in a race; look again
-// soon, with nothing to report yet.
-var errRequeue = errors.New("requeue")
-
 // Reconcile reconciles boxe Sandbox ns/name once and returns how soon to
 // look again (0: not until it changes).
 func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Duration, error) {
@@ -161,7 +157,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 	stamp := sb.Annotations[AnnotationCreator]
 	if stamp == "" {
 		return r.fail(ctx, &sb, failure{v1alpha1.ReasonNoCreator,
-			"the Sandbox has no boxe.dev/creator stamp, so boxe-controller makes no claim for it (were the creator-stamp admission policies installed when it was created?)"}, backend{class: sb.Status.Class, pool: sb.Status.Pool})
+			"the Sandbox has no boxe.dev/creator stamp, so boxe-controller makes no claim for it (were the creator-stamp admission policies installed when it was created?)"}, sb.Status.Class)
 	}
 
 	claims := r.Dynamic.Resource(sandboxbinding.ClaimGVR).Namespace(ns)
@@ -173,55 +169,18 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 		r.count("error")
 		return RequeueFailed, fmt.Errorf("reading SandboxClaim %s/%s: %w", ns, name, err)
 	}
-	own := sandboxrender.BackendName(sb.UID)
-	b := backend{class: sb.Status.Class, warmPool: own}
+	class, f, err := r.ensureBackend(ctx, &sb)
 	switch {
-	case claim != nil && controls(&sb, claim) && claimWarmPool(claim) != own:
-		// Claimed from a SandboxPool: nothing of the Sandbox's own to render.
-		b.warmPool = claimWarmPool(claim)
-		pool, found, err := r.poolOwning(ctx, ns, b.warmPool)
-		if err != nil {
-			r.count("error")
-			return RequeueFailed, err
-		}
-		b.pool = pool
-		if b.pool == "" {
-			b.pool = sb.Status.Pool
-		}
-		if !found && !claimBound(claim) {
-			// The pool went away before agent-sandbox gave the claim a
-			// VM: start again, which now starts cold.
-			return r.restartClaim(ctx, &sb, claim)
-		}
-	case claim == nil && sandboxrender.Exact(&sb):
-		pc, f, err := r.findPool(ctx, &sb)
-		switch {
-		case err != nil:
-			r.count("error")
-			return RequeueFailed, err
-		case f != nil:
-			return r.fail(ctx, &sb, *f, b)
-		case pc != nil:
-			b = backend{class: pc.class, warmPool: pc.warmPool, pool: pc.pool}
-		}
-	}
-	if b.pool == "" {
-		class, f, err := r.ensureBackend(ctx, &sb)
-		b.class = class
-		switch {
-		case errors.Is(err, errRequeue):
-			return RequeuePending, nil
-		case err != nil:
-			r.count("error")
-			return RequeueFailed, err
-		case f != nil:
-			return r.fail(ctx, &sb, *f, b)
-		}
+	case err != nil:
+		r.count("error")
+		return RequeueFailed, err
+	case f != nil:
+		return r.fail(ctx, &sb, *f, class)
 	}
 
 	if claim == nil {
-		if f := r.createClaim(ctx, &sb, stamp, b); f != nil {
-			return r.fail(ctx, &sb, *f, b)
+		if f := r.createClaim(ctx, &sb, stamp); f != nil {
+			return r.fail(ctx, &sb, *f, class)
 		}
 		claim, err = claims.Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
@@ -230,11 +189,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 	}
 	if !controls(&sb, claim) {
 		return r.fail(ctx, &sb, failure{v1alpha1.ReasonClaimNotOwned, fmt.Sprintf(
-			"a SandboxClaim named %s already exists in %s and is not this Sandbox's: boxe never adopts a claim; delete one of them, or use another name", name, ns)}, b)
+			"a SandboxClaim named %s already exists in %s and is not this Sandbox's: boxe never adopts a claim; delete one of them, or use another name", name, ns)}, class)
 	}
 	if !stamped(claim, stamp) {
 		return r.fail(ctx, &sb, failure{v1alpha1.ReasonCreatorMismatch,
-			"the SandboxClaim this Sandbox controls does not carry the Sandbox's creator stamp in both places"}, b)
+			"the SandboxClaim this Sandbox controls does not carry the Sandbox's creator stamp in both places"}, class)
 	}
 
 	c := &sandboxcli.Clients{Kube: r.Kube, Dynamic: r.Dynamic}
@@ -245,9 +204,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 	}
 	st := sandboxcli.StatusFromSummary(sum)
 	st.ClaimUID = string(claim.GetUID())
-	st.Class = b.class
-	st.Pool = b.pool
-	st.Launch = r.launch(ctx, ns, sum.Sandbox)
+	st.Class = class
 	claimed := metav1.Condition{Type: v1alpha1.ConditionClaimed, Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonClaimed,
 		Message: "SandboxClaim " + name + " is this Sandbox's"}
 	readyCond := metav1.Condition{Type: v1alpha1.ConditionReady}
@@ -363,18 +320,12 @@ func (r *Reconciler) readClass(ctx context.Context, name string) (*v1alpha1.Sand
 // create creates a backend object, or says why the API server refused it.
 // AlreadyExists (a race) is not a failure: the next look checks the owner.
 func (r *Reconciler) create(ctx context.Context, gvr schema.GroupVersionResource, sb *v1alpha1.Sandbox, obj *unstructured.Unstructured) *failure {
-	return r.createFor(ctx, gvr, sb.Namespace, "sandbox", sb.Name, obj)
-}
-
-// createFor creates a backend object of the object ns/owner (a "sandbox"
-// or a "pool", as logged), or says why the API server refused it.
-func (r *Reconciler) createFor(ctx context.Context, gvr schema.GroupVersionResource, ns, ownerKind, owner string, obj *unstructured.Unstructured) *failure {
-	_, err := r.Dynamic.Resource(gvr).Namespace(ns).Create(ctx, obj, metav1.CreateOptions{FieldManager: FieldManager})
+	_, err := r.Dynamic.Resource(gvr).Namespace(sb.Namespace).Create(ctx, obj, metav1.CreateOptions{FieldManager: FieldManager})
 	if err == nil || apierrors.IsAlreadyExists(err) {
 		return nil
 	}
 	msg := apiMessage(err)
-	r.Log.Warn("backend object create refused", "namespace", ns, ownerKind, owner, "kind", obj.GetKind(), "err", msg)
+	r.Log.Warn("backend object create refused", "namespace", sb.Namespace, "sandbox", sb.Name, "kind", obj.GetKind(), "err", msg)
 	return &failure{v1alpha1.ReasonBackendRefused, "the API server refused the " + obj.GetKind() + ": " + msg}
 }
 
@@ -388,14 +339,14 @@ func apiMessage(err error) string {
 
 // createClaim creates the Sandbox's claim, naming its rendered pool, or
 // says why there is none.
-func (r *Reconciler) createClaim(ctx context.Context, sb *v1alpha1.Sandbox, stamp string, b backend) *failure {
-	pool := b.warmPool
+func (r *Reconciler) createClaim(ctx context.Context, sb *v1alpha1.Sandbox, stamp string) *failure {
+	pool := sandboxrender.BackendName(sb.UID)
 	claim := NewClaim(sb, stamp, pool)
 	_, err := r.Dynamic.Resource(sandboxbinding.ClaimGVR).Namespace(sb.Namespace).Create(ctx, claim, metav1.CreateOptions{FieldManager: FieldManager})
 	switch {
 	case err == nil:
 		r.Log.Info("SandboxClaim created", "namespace", sb.Namespace, "sandbox", sb.Name, "sandbox_uid", string(sb.UID),
-			"warm_pool", pool, "sandbox_pool", b.pool, "creator", stamp)
+			"warm_pool", pool, "creator", stamp)
 		return nil
 	case apierrors.IsAlreadyExists(err):
 		// Someone else's, made between the read and the create; the next
@@ -448,8 +399,8 @@ func stamped(claim *unstructured.Unstructured, stamp string) bool {
 	return claim.GetAnnotations()[AnnotationCreator] == stamp && pod == stamp
 }
 
-func (r *Reconciler) fail(ctx context.Context, sb *v1alpha1.Sandbox, f failure, b backend) (time.Duration, error) {
-	st := v1alpha1.SandboxStatus{Phase: v1alpha1.SandboxFailed, Creator: sb.Annotations[AnnotationCreator], Class: b.class, Pool: b.pool}
+func (r *Reconciler) fail(ctx context.Context, sb *v1alpha1.Sandbox, f failure, class *v1alpha1.SandboxClassRef) (time.Duration, error) {
+	st := v1alpha1.SandboxStatus{Phase: v1alpha1.SandboxFailed, Creator: sb.Annotations[AnnotationCreator], Class: class}
 	claimed := metav1.Condition{Type: v1alpha1.ConditionClaimed, Status: metav1.ConditionFalse, Reason: f.reason, Message: f.message}
 	readyCond := metav1.Condition{Type: v1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: f.reason, Message: f.message}
 	if err := r.writeStatus(ctx, sb, st, claimed, readyCond); err != nil {
@@ -529,64 +480,4 @@ func (r *Reconciler) patchUnreadable(ctx context.Context, ns, name string, readE
 	_, err = r.Dynamic.Resource(sandboxcli.BoxeSandboxGVR).Namespace(ns).Patch(ctx, name, types.MergePatchType, patch,
 		metav1.PatchOptions{FieldManager: FieldManager}, "status")
 	return err
-}
-
-// backend is what a Sandbox's claim is made from: the class as read for
-// it, the warm pool the claim names, and the SandboxPool that warm pool
-// is (empty when it is the Sandbox's own).
-type backend struct {
-	class    *v1alpha1.SandboxClassRef
-	warmPool string
-	pool     string
-}
-
-func claimWarmPool(claim *unstructured.Unstructured) string {
-	s, _, _ := unstructured.NestedString(claim.Object, "spec", "warmPoolRef", "name")
-	return s
-}
-
-// claimBound reports whether agent-sandbox has given the claim a Sandbox.
-func claimBound(claim *unstructured.Unstructured) bool {
-	s, _, _ := unstructured.NestedString(claim.Object, "status", "sandbox", "name")
-	return s != ""
-}
-
-// restartClaim deletes the Sandbox's claim, by UID, so the next reconcile
-// makes another. Only for a claim no VM was given to yet.
-func (r *Reconciler) restartClaim(ctx context.Context, sb *v1alpha1.Sandbox, claim *unstructured.Unstructured) (time.Duration, error) {
-	uid := claim.GetUID()
-	err := r.Dynamic.Resource(sandboxbinding.ClaimGVR).Namespace(sb.Namespace).Delete(ctx, claim.GetName(),
-		metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}})
-	if err != nil && !apierrors.IsNotFound(err) {
-		r.count("error")
-		return RequeueFailed, fmt.Errorf("deleting SandboxClaim %s/%s: %w", sb.Namespace, claim.GetName(), err)
-	}
-	r.Log.Info("SandboxClaim deleted: its SandboxPool is gone and it has no VM yet", "namespace", sb.Namespace, "sandbox", sb.Name,
-		"warm_pool", claimWarmPool(claim))
-	return RequeuePending, nil
-}
-
-// launch is how agent-sandbox says the claim got agent-sandbox Sandbox
-// ns/name: Warm or Cold, or "" before it says.
-func (r *Reconciler) launch(ctx context.Context, ns, name string) string {
-	if name == "" {
-		return ""
-	}
-	s, err := r.Dynamic.Resource(sandboxbinding.SandboxGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return ""
-	}
-	return Launch(s.GetLabels()[sandboxbinding.LabelLaunchType])
-}
-
-// Launch is the status value for agent-sandbox's launch-type label value:
-// Warm or Cold, or "" for anything else.
-func Launch(v string) string {
-	switch v {
-	case "warm":
-		return "Warm"
-	case "cold":
-		return "Cold"
-	}
-	return ""
 }

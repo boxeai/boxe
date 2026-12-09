@@ -35,11 +35,9 @@ rules:
   resources: [sandboxes]
   verbs: [get, list, watch]
 # The boxe Sandbox reconciler: it reads boxe Sandboxes and
-# writes their status; creates and deletes claims (never updates one: it
-# never adopts); creates and deletes the rendered templates and warm pools,
-# and updates those a SandboxPool controls (its class rendered again, its
-# replicas); reads SandboxPools and writes their status; reads
-# SandboxClasses and writes their status; reads the certificate records
+# writes their status; creates claims (never updates one: it
+# never adopts); creates the rendered templates and empty warm pools;
+# reads SandboxClasses and writes their status; reads the certificate records
 # (Events) a Sandbox's status reports, and watches them and the claimed pods
 # to look at a Sandbox again as soon as either changes.
 # Setting blockOwnerDeletion on an ownerReference needs update on the
@@ -55,21 +53,12 @@ rules:
 - apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxes/finalizers]
   verbs: [update]
-- apiGroups: [boxe.boxeai.github.io]
-  resources: [sandboxpools]
-  verbs: [get, list, watch]
-- apiGroups: [boxe.boxeai.github.io]
-  resources: [sandboxpools/status]
-  verbs: [patch]
-- apiGroups: [boxe.boxeai.github.io]
-  resources: [sandboxpools/finalizers]
-  verbs: [update]
 - apiGroups: [extensions.agents.x-k8s.io]
   resources: [sandboxclaims]
-  verbs: [create, get, list, watch, delete]
+  verbs: [create, get, list, watch]
 - apiGroups: [extensions.agents.x-k8s.io]
   resources: [sandboxtemplates, sandboxwarmpools]
-  verbs: [create, get, list, watch, update, delete]
+  verbs: [create, get]
 - apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxclasses]
   verbs: [get, list, watch]

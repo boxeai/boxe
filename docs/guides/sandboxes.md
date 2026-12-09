@@ -1,12 +1,12 @@
 ---
 title: Sandboxes
 weight: 1
-description: Write SandboxClasses, grant Teams their use, create Sandboxes and SandboxPools, and run Docker in a Guest.
+description: Write SandboxClasses, grant Teams their use, create Sandboxes, and run Docker in a Guest.
 ---
 
 # Sandboxes
 
-A `Sandbox` is one microVM with one stable identity, created from a cluster-scoped `SandboxClass` written by platform admins. Full field references: [SandboxClass](../reference/sandboxclass.md), [Sandbox](../reference/sandbox.md), and [SandboxPool](../reference/sandboxpool.md).
+A `Sandbox` is one microVM with one stable identity, created from a cluster-scoped `SandboxClass` written by platform admins. Full field references: [SandboxClass](../reference/sandboxclass.md) and [Sandbox](../reference/sandbox.md).
 
 ## For platform admins
 
@@ -56,7 +56,7 @@ More examples: [`custom-uid.yaml`](../../examples/sandbox-classes/custom-uid.yam
 
 ### Grant `use` and Team RBAC
 
-Creating a `Sandbox` or `SandboxPool` of class `x` in namespace `n` requires RBAC verb `use` on `sandboxclasses` (`resourceNames: [x]`) in `n`, enforced by `boxe-sandbox-class-use` ([`examples/sandbox-classes/use-grant.yaml`](../../examples/sandbox-classes/use-grant.yaml)):
+Creating a `Sandbox` of class `x` in namespace `n` requires RBAC verb `use` on `sandboxclasses` (`resourceNames: [x]`) in `n`, enforced by `boxe-sandbox-class-use` ([`examples/sandbox-classes/use-grant.yaml`](../../examples/sandbox-classes/use-grant.yaml)):
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -75,7 +75,7 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sandbox-classes
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: team-agents}]
 ```
 
-Team members using `boxectl` also need namespace RBAC on `sandboxes.boxe.boxeai.github.io`, `pods`/`events` (`get`, `list`), `pods/exec` (`create`, `get`), `egresspolicies`/`ingresspolicies` (`get`, `list`), and optionally `sandboxpools` (see [`examples/model-agent/team.yaml`](../../examples/model-agent/team.yaml)). `boxe-backend-writer` blocks anyone other than `boxe-controller` and `agent-sandbox` from writing backend objects directly.
+Team members using `boxectl` also need namespace RBAC on `sandboxes.boxe.boxeai.github.io`, `pods`/`events` (`get`, `list`), `pods/exec` (`create`, `get`), and `egresspolicies`/`ingresspolicies` (`get`, `list`) (see [`examples/model-agent/team.yaml`](../../examples/model-agent/team.yaml)). `boxe-backend-writer` blocks anyone other than `boxe-controller` and `agent-sandbox` from writing backend objects directly.
 
 ## For Sandbox users
 
@@ -115,19 +115,6 @@ spec:
 - `spec.ports` only declares reachable TCP ports; an [IngressPolicy](ingress.md) still decides who can reach `https://<port>-<sandbox>.<namespace>.<ingress-domain>/`.
 
 If a Sandbox enters phase `Failed`, inspect its `Claimed` condition (`kubectl -n agents get box <name> -o jsonpath='{.status.conditions[?(@.type=="Claimed")]}'`). All failure reasons (`ClassNotFound`, `ImageNotAllowed`, `ResourcesNotAllowed`, etc.) are listed in the [Sandbox reference](../reference/sandbox.md#claimed).
-
-### Keep warm VMs with a SandboxPool
-
-```yaml
-apiVersion: boxe.boxeai.github.io/v1alpha1
-kind: SandboxPool
-metadata: {name: agent-warm, namespace: agents}
-spec:
-  className: agent
-  replicas: 3
-```
-
-Sandboxes in the same namespace whose spec is **strictly** `{className: agent}` claim a warm VM (`status.launch: Warm`); any override (image, args, env, resources, ports) starts cold. Unclaimed VMs have no identity or egress. Pools track live class changes automatically and require `use` on the class.
 
 ## Docker in the Guest
 

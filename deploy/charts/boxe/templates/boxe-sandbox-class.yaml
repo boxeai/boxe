@@ -1,13 +1,13 @@
 # SandboxClass admission and RBAC (docs/dev/architecture.md section 8).
 #
-# boxe-sandbox-class-use: creating a boxe Sandbox or a SandboxPool of class
+# boxe-sandbox-class-use: creating a boxe Sandbox of class
 # x in namespace n needs the verb use on sandboxclasses, resource name x, in
 # namespace n,
 # asked of the authorizer as the requesting user with their live groups. A
 # namespaced Role and RoleBinding grant it, the way PodSecurityPolicy's use
 # worked (TestSandboxClassUse in internal/sandboxreconcile shows a RoleBinding
 # is enough); a ClusterRoleBinding grants it in every namespace. No grant, no
-# Sandbox and no pool. A Sandbox's spec and a pool's className are
+# Sandbox. A Sandbox's spec is
 # immutable, so CREATE is the only check needed. Nobody is exempt; system:masters passes because RBAC allows it
 # everything.
 #
@@ -25,7 +25,7 @@ spec:
   failurePolicy: Fail
   matchConstraints:
     resourceRules:
-    - {apiGroups: [boxe.boxeai.github.io], apiVersions: ["*"], operations: [CREATE], resources: [sandboxes, sandboxpools]}
+    - {apiGroups: [boxe.boxeai.github.io], apiVersions: ["*"], operations: [CREATE], resources: [sandboxes]}
   variables:
   - name: class
     expression: object.spec.?className.orValue('')
@@ -35,7 +35,7 @@ spec:
       authorizer.group('boxe.boxeai.github.io').resource('sandboxclasses').namespace(request.namespace).name(variables.class).check('use').allowed()
     messageExpression: >-
       'you may not use SandboxClass ' + variables.class + ' in namespace ' + request.namespace +
-      ': a Sandbox or SandboxPool of a class needs the verb use on sandboxclasses.boxe.boxeai.github.io, resource name ' + variables.class +
+      ': a Sandbox of a class needs the verb use on sandboxclasses.boxe.boxeai.github.io, resource name ' + variables.class +
       ', in this namespace (boxectl sandbox classes lists the classes you may use)'
     reason: Forbidden
 ---
@@ -46,8 +46,8 @@ spec:
   policyName: boxe-sandbox-class-use
   validationActions: [Deny]
 ---
-# boxe-backend-writer: there is one front door, a boxe Sandbox or a
-# SandboxPool made from a SandboxClass. agent-sandbox's objects are its
+# boxe-backend-writer: there is one front door, a boxe Sandbox made from a
+# SandboxClass. agent-sandbox's objects are its
 # backend, written only by the two controllers that own them:
 # boxe-controller creates the SandboxTemplates, SandboxWarmPools and
 # SandboxClaims it renders, and agent-sandbox's controller creates the
@@ -98,7 +98,7 @@ spec:
     messageExpression: >-
       'only ' + (request.resource.group == 'agents.x-k8s.io' ? 'agent-sandbox\'s controller' : 'boxe-controller') +
       ' writes ' + request.resource.resource + ': they are the backend of a boxe Sandbox;' +
-      ' create a Sandbox or a SandboxPool of a SandboxClass instead'
+      ' create a Sandbox of a SandboxClass instead'
     reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

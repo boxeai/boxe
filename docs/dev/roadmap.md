@@ -48,7 +48,7 @@ Roughly by payoff:
 - Egress rate/bandwidth limits and quotas; hostname-bound raw TCP (SSH, databases).
 - Presigned URLs, SigV4A, and chunk-signed AWS uploads (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`).
 - Documented A2A sandbox-to-sandbox pattern; policy-aware model router.
-- `imagePullSecrets` and max Sandbox lifetime on `SandboxClass`; RAM snapshot/restore when Kata supports it.
+- `imagePullSecrets` and max Sandbox lifetime on `SandboxClass`; warm VM pools and RAM snapshot/restore when Kata supports it.
 - Follow upstream `agent-sandbox` identity and network-policy work if compatible.
 
 *(Never possible in this design: per-program egress rules, which would trust the Guest.)*

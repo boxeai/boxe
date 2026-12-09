@@ -55,4 +55,4 @@ spec:
 | `spec.placement.tolerations[].key`, `spec.placement.tolerations[].operator`, `spec.placement.tolerations[].value`, `spec.placement.tolerations[].effect`, `spec.placement.tolerations[].tolerationSeconds` | fields | key req / `Equal` | Standard Kubernetes toleration fields (`key` non-empty and not `boxe.dev/not-enforcing`). |
 | `status.observedGeneration`, `status.conditions` | int / list | — | `Accepted`: `True` (`Accepted`) or `False` (`Invalid`, listing every failure). Status reports only; checked again on every Sandbox render. |
 
-Changing or deleting a class does not affect running Sandboxes; new Sandboxes and live [SandboxPools](./sandboxpool.md) read the updated class.
+Changing or deleting a class does not affect running Sandboxes; new Sandboxes read the updated class.

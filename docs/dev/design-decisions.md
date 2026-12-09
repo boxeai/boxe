@@ -66,10 +66,10 @@ Lasting architectural choices that shape boxe and would look surprising without 
 
 ## CRD-only API, typed `SandboxClass`es, and `agent-sandbox` behind a single seam
 
-- **Decision:** boxe exposes only CRDs (`Sandbox`, `SandboxClass`, `SandboxPool`, `EgressPolicy`, `IngressPolicy`) with no custom API server. Sandboxes are created from cluster-scoped, typed `SandboxClass`es (never raw pod templates) gated by RBAC `use`. `boxe-controller` renders each Sandbox into a `SandboxTemplate`, empty `SandboxWarmPool`, and same-named `SandboxClaim` without adopting existing objects; `SandboxPool` serves warm starts only for Sandboxes whose spec is strictly `{className}`.
-- **Why:** Decouples users from agent-sandbox while keeping claims as the identity anchor. Typed classes ensure boxe owns every node-protecting pod field. Exact-match pooling prevents relabelling or mutating a pre-booted VM.
-- **Tradeoffs:** Sandboxes with custom fields or declared `spec.ports` start cold. Admins cannot run a pod shape `SandboxClass` cannot express; `boxe-backend-writer` enforces one front door so only `boxe-controller` and `agent-sandbox` write backend objects.
-- **Rejected:** Aggregated API server, raw pod templates on classes, hand-written `SandboxTemplate`/direct-claim escape hatch (needed 7 extra admission policies and a second identity shape), adopting pre-existing objects by name, matching pools via status fields.
+- **Decision:** boxe exposes only CRDs (`Sandbox`, `SandboxClass`, `EgressPolicy`, `IngressPolicy`) with no custom API server. Sandboxes are created from cluster-scoped, typed `SandboxClass`es (never raw pod templates) gated by RBAC `use`. `boxe-controller` renders each Sandbox into a `SandboxTemplate`, empty `SandboxWarmPool` (required by agent-sandbox's `SandboxClaim`), and same-named `SandboxClaim` without adopting existing objects.
+- **Why:** Decouples users from agent-sandbox while keeping claims as the identity anchor. Typed classes ensure boxe owns every node-protecting pod field. Cold-only starts avoid warm-pool template-tracking and relabelling complexity in v1.
+- **Tradeoffs:** Every Sandbox starts cold. Admins cannot run a pod shape `SandboxClass` cannot express; `boxe-backend-writer` enforces one front door so only `boxe-controller` and `agent-sandbox` write backend objects.
+- **Rejected:** Aggregated API server, raw pod templates on classes, hand-written `SandboxTemplate`/direct-claim escape hatch (needed 7 extra admission policies and a second identity shape), `SandboxPool` warm-pool CRD in v1, adopting pre-existing objects by name.
 
 ## Client-side `boxectl`
 

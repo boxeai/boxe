@@ -33,8 +33,8 @@ type Summary struct {
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 	// Class is the boxe Sandbox's SandboxClass.
 	Class string `json:"class,omitempty"`
-	// WarmPool is the pool the claim names: the one boxe-controller
-	// rendered (boxe-<Sandbox UID>), or a SandboxPool's.
+	// WarmPool is the empty SandboxWarmPool the claim names
+	// (boxe-<Sandbox UID>), rendered by boxe-controller.
 	WarmPool string `json:"warmPool,omitempty"`
 	// Creator is the claim's creator stamp (boxe.dev/creator).
 	Creator string `json:"creator,omitempty"`
