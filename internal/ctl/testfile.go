@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/yaml"
 
@@ -138,7 +139,7 @@ func parseTestFile(data []byte, namespace string) ([]string, string, []testCase,
 		if group.Labels == nil {
 			return nil, "", nil, fmt.Errorf("%s: labels is required (write labels: {} for a Sandbox with none)", at)
 		}
-		lbls, err := parseLabels(labelString(group.Labels))
+		lbls, err := parseLabels(labels.Set(group.Labels).String())
 		if err != nil {
 			return nil, "", nil, fmt.Errorf("%s: %w", at, err)
 		}
@@ -191,15 +192,6 @@ func parseTestFile(data []byte, namespace string) ([]string, string, []testCase,
 		return nil, "", nil, fmt.Errorf("policies[%d]: \"-\" (stdin) can only be given with -f", i)
 	}
 	return f.Policies, f.Namespace, cases, nil
-}
-
-func labelString(m map[string]string) string {
-	parts := make([]string, 0, len(m))
-	for k, v := range m {
-		parts = append(parts, k+"="+v)
-	}
-	slices.Sort(parts)
-	return strings.Join(parts, ",")
 }
 
 func joinReasons(rs []policy.Reason) string {
