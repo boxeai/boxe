@@ -10,6 +10,7 @@ package ctl
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,7 +19,10 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"k8s.io/apimachinery/pkg/util/validation"
+
 	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/lint"
 	"github.com/boxeai/boxe/internal/policy"
 )
 
@@ -68,62 +72,118 @@ var reasonText = map[policy.Reason]string{
 
 const explainHelp = `Decides one request from a Sandbox as the Egress Gateway would, and says why.
 
-The Sandbox is the namespace (-n) and labels (-l k=v,...). A request from it
-is "<METHOD> <URL>" (an HTTP request inside an http or https connection; the
-URL's port is the dialed port) or "TLS <host>[:<port>]" (a TLS connection by
-server name, which is how tlsPassthrough rules are decided), decided with
-the EgressPolicies in -f: the verdict and reason, the deciding rule and the
-host pattern that decided, the credential the gateway would inject,
-rejected policies, and Audit rules an Enforce rule shadows.
+Offline (-f): the Sandbox is the namespace (-n) and labels (-l k=v,...),
+decided against the EgressPolicies in -f.
 
-Exits 0 whatever the decision, and 1 if a policy is invalid.`
+Live (--sandbox): reads the named Sandbox's effective labels and all
+EgressPolicies in its namespace from Kubernetes (using --kubeconfig, --context,
+and -n / --namespace). Cannot be combined with -f or -l.
+
+A request is "<METHOD> <URL>" (an HTTP request inside an http or https
+connection; the URL's port is the dialed port) or "TLS <host>[:<port>]" (a TLS
+connection by server name, which is how tlsPassthrough rules are decided).
+
+Exits 0 whatever the decision, 1 if a policy is invalid or the cluster lookup
+fails, and 2 on bad usage.`
+
+type settableString struct {
+	val string
+	set bool
+}
+
+func (s *settableString) String() string { return s.val }
+func (s *settableString) Set(v string) error {
+	s.val, s.set = v, true
+	return nil
+}
 
 func runExplain(args []string, env Env) error {
-	var labelFlag string
+	var labelFlag settableString
 	var asEnforce bool
-	c := newFlags(env, "explain", "-f <policies>... [-n ns] [-l k=v,...] [--as-enforce] <METHOD> <URL> | TLS <host>[:<port>]", explainHelp, func(fs *flag.FlagSet) {
-		fs.StringVar(&labelFlag, "l", "", "The Sandbox's `labels`, as k=v,k2=v2.")
+	var sandboxFlag, kubeconfigFlag, contextFlag string
+	c := newFlags(env, "explain", "(-f <policies>... [-l k=v,...] | --sandbox <name>) [-n ns] [--as-enforce] <METHOD> <URL> | TLS <host>[:<port>]", explainHelp, func(fs *flag.FlagSet) {
+		fs.Var(&labelFlag, "l", "The Sandbox's `labels`, as k=v,k2=v2 (offline -f only).")
 		fs.BoolVar(&asEnforce, "as-enforce", false, "Decide as if every Audit policy were Enforce.")
+		fs.StringVar(&sandboxFlag, "sandbox", "", "Explain against a live Sandbox `name` and its namespace's EgressPolicies in Kubernetes.")
+		fs.StringVar(&kubeconfigFlag, "kubeconfig", "", "kubeconfig `file` (only with --sandbox).")
+		fs.StringVar(&contextFlag, "context", "", "kubeconfig `context` (only with --sandbox).")
 	})
+	c.fs.StringVar(&c.namespace, "namespace", "", "`Namespace`, as -n.")
 	rest, err := c.parse(args)
 	if err != nil {
 		return err
 	}
+	if sandboxFlag != "" {
+		if len(c.policies) > 0 {
+			return errors.New("explain: --sandbox cannot be combined with -f")
+		}
+		if labelFlag.set {
+			return errors.New("explain: --sandbox cannot be combined with -l")
+		}
+		if errs := validation.IsDNS1123Label(sandboxFlag); len(errs) > 0 {
+			return fmt.Errorf("explain: --sandbox %q: %s", sandboxFlag, strings.Join(errs, "; "))
+		}
+	} else {
+		if kubeconfigFlag != "" || contextFlag != "" {
+			return errors.New("explain: --kubeconfig and --context require --sandbox")
+		}
+		if len(c.policies) == 0 {
+			return errors.New("explain: -f <policies> or --sandbox <name> is required")
+		}
+	}
 	if len(rest) != 2 {
 		return errors.New("explain: give the request as <METHOD> <URL> or TLS <host>[:<port>]")
-	}
-	lbls, err := parseLabels(labelFlag)
-	if err != nil {
-		return err
 	}
 	req, err := parseRequest(rest[0], rest[1])
 	if err != nil {
 		return err
 	}
-	if len(c.policies) == 0 {
-		return errors.New("explain: -f <policies> is required")
-	}
-	var stdin []byte
-	if slices.Contains(c.policies, "-") {
-		if stdin, err = readAll(env); err != nil {
+
+	var ex explanation
+	if sandboxFlag != "" {
+		if env.ExplainLive == nil {
+			return errors.New("explain: live --sandbox support is not built in")
+		}
+		live, err := env.ExplainLive(context.Background(), LiveExplainRequest{
+			Kubeconfig: kubeconfigFlag,
+			Context:    contextFlag,
+			Namespace:  c.namespace,
+			Sandbox:    sandboxFlag,
+		})
+		if err != nil {
+			fmt.Fprintf(env.Stderr, "boxectl explain: %v\n", err)
+			return errFailed{}
+		}
+		sb := sandbox{Namespace: live.Namespace, Labels: live.Labels}
+		ex = explainPolicies(live.Policies, live.Invalid, sb, req, asEnforce)
+	} else {
+		lbls, err := parseLabels(labelFlag.val)
+		if err != nil {
 			return err
 		}
+		var stdin []byte
+		if slices.Contains(c.policies, "-") {
+			if stdin, err = readAll(env); err != nil {
+				return err
+			}
+		}
+		ns := c.namespace
+		if ns == "" {
+			ns = "default"
+		}
+		l, err := load(c.policies, bytesReader(stdin), ns)
+		if err != nil {
+			return err
+		}
+		if len(l.invalid) > 0 {
+			fmt.Fprintln(env.Stderr, "a cluster would not apply these policies as written:")
+			printInvalid(env.Stderr, l.invalid)
+			return errFailed{}
+		}
+		sb := sandbox{Namespace: ns, Labels: lbls}
+		ex = explain(l, sb, req, asEnforce)
 	}
-	ns := c.namespace
-	if ns == "" {
-		ns = "default"
-	}
-	l, err := load(c.policies, bytesReader(stdin), ns)
-	if err != nil {
-		return err
-	}
-	if len(l.invalid) > 0 {
-		fmt.Fprintln(env.Stderr, "a cluster would not apply these policies as written:")
-		printInvalid(env.Stderr, l.invalid)
-		return errFailed{}
-	}
-	sb := sandbox{Namespace: ns, Labels: lbls}
-	ex := explain(l, sb, req, asEnforce)
+
 	if c.json() {
 		return writeJSON(env.Stdout, ex)
 	}
@@ -132,12 +192,27 @@ func runExplain(args []string, env Env) error {
 }
 
 func explain(l *loaded, sb sandbox, req request, asEnforce bool) explanation {
-	p, selected := l.compile(sb, asEnforce)
+	return explainPolicies(l.set.Policies(), nil, sb, req, asEnforce)
+}
+
+func explainPolicies(all []*v1alpha1.EgressPolicy, invalid map[policy.PolicyRef][]string, sb sandbox, req request, asEnforce bool) explanation {
+	if asEnforce {
+		cloned := make([]*v1alpha1.EgressPolicy, len(all))
+		for i, pol := range all {
+			cloned[i] = lint.AsEnforce(pol)
+		}
+		all = cloned
+	}
+	selected, selErrs := policy.Select(all, sb.Namespace, sb.Labels)
+	p := policy.CompileChecked(selected, invalid)
 	got, d := decide(p, req)
 	ex := explanation{
 		Request: req.Text, Sandbox: sb, AsEnforce: asEnforce, Leg: req.Input.Leg.String(), Host: req.Input.Host, Port: req.Input.Port, Path: req.Path,
 		decision: got, ReasonText: reasonText[d.Reason], WouldDeny: d.WouldDeny,
 		Selected: []selectedEntry{}, Rejected: []rejectedEntry{}, Notes: []string{},
+	}
+	for _, err := range selErrs {
+		ex.Notes = append(ex.Notes, err.Error())
 	}
 	if d.PathError != nil {
 		ex.PathError = d.PathError.Error()

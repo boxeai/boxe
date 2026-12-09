@@ -73,7 +73,7 @@ Lasting architectural choices that shape boxe and would look surprising without 
 
 ## Client-side `boxectl`
 
-- **Decision:** `boxectl` talks directly to Kubernetes using the user's kubeconfig (`test`/`explain`/`lint` stay offline and never read it).
+- **Decision:** `boxectl` talks directly to Kubernetes using the user's kubeconfig (`test`, `lint`, and offline `explain -f` stay offline and never read it).
 - **Why:** No in-cluster server impersonating users or holding extra state; RBAC and audit logs remain native.
 - **Tradeoffs:** Read summaries reflect Kubernetes object freshness.
 - **Rejected:** In-cluster control API or web UI (impersonation threat model).
