@@ -1,0 +1,6 @@
+<h{{ .Level }} id="{{ .Anchor }}" class="bx-heading">
+  {{- .Text -}}
+  {{- if and (ge .Level 2) (le .Level 4) -}}
+    <a class="bx-heading-anchor" href="#{{ .Anchor }}" aria-label="Copy link to {{ .PlainText }}" title="Copy link to section"></a>
+  {{- end -}}
+</h{{ .Level }}>

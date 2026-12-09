@@ -1,0 +1,28 @@
+{{/* Section child listing rendered as a scannable card grid. */ -}}
+{{- $page := .Page -}}
+{{- $pages := slice -}}
+{{- range .Pages.ByWeight -}}
+  {{- if and (ne .Type "search") (ne .Params.hide_summary true) -}}
+    {{- $pages = $pages | append . -}}
+  {{- end -}}
+{{- end -}}
+{{- if and (not $page.Params.no_list) (gt (len $pages) 0) -}}
+<div class="section-index bx-section-grid">
+  {{- range $pages -}}
+  <a class="bx-index-card" href="{{ .RelPermalink }}">
+    <div class="bx-index-card__top">
+      <h3 class="bx-index-card__title">{{ .Title }}</h3>
+      <i class="fa-solid fa-arrow-right bx-index-card__arrow" aria-hidden="true"></i>
+    </div>
+    {{- with .Description -}}
+      <p class="bx-index-card__desc">{{ . | markdownify }}</p>
+    {{- end -}}
+    {{- if .Params.estimated_time -}}
+      <span class="bx-index-card__meta"><i class="fa-regular fa-clock" aria-hidden="true"></i> {{ .Params.estimated_time }}</span>
+    {{- else if gt .ReadingTime 0 -}}
+      <span class="bx-index-card__meta"><i class="fa-regular fa-clock" aria-hidden="true"></i> {{ .ReadingTime }} min read</span>
+    {{- end -}}
+  </a>
+  {{- end -}}
+</div>
+{{- end -}}

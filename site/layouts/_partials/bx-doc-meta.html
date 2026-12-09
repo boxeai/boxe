@@ -1,0 +1,125 @@
+{{/* Compact page metadata + "Tale of the Tape" spec header for Reference docs + mobile TOC. */ -}}
+{{- $hasToc := and (not .Params.notoc) (ne .TableOfContents `<nav id="TableOfContents"></nav>`) (ne .TableOfContents "") -}}
+{{- $est := .Params.estimated_time -}}
+{{- $rt := .ReadingTime -}}
+{{- $src := .Params.repo_source | default "" -}}
+
+{{- $tapes := dict
+  "docs/reference/sandbox.md" (slice
+    (dict "k" "Kind" "v" "Sandbox (box)")
+    (dict "k" "API Group" "v" "boxe.boxeai.github.io/v1alpha1")
+    (dict "k" "Scope" "v" "Namespaced")
+    (dict "k" "Isolation" "v" "Kata microVM")
+  )
+  "docs/reference/sandboxclass.md" (slice
+    (dict "k" "Kind" "v" "SandboxClass (boxclass)")
+    (dict "k" "API Group" "v" "boxe.boxeai.github.io/v1alpha1")
+    (dict "k" "Scope" "v" "Cluster · admin-only")
+    (dict "k" "Default" "v" "NonRoot · fail-closed")
+  )
+  "docs/reference/sandboxpool.md" (slice
+    (dict "k" "Kind" "v" "SandboxPool")
+    (dict "k" "API Group" "v" "boxe.boxeai.github.io/v1alpha1")
+    (dict "k" "Scope" "v" "Namespaced")
+    (dict "k" "Launch" "v" "Warm VM binding")
+  )
+  "docs/reference/egresspolicy.md" (slice
+    (dict "k" "Kind" "v" "EgressPolicy")
+    (dict "k" "API Group" "v" "boxe.boxeai.github.io/v1alpha1")
+    (dict "k" "Scope" "v" "Namespaced")
+    (dict "k" "Default" "v" "Default-deny (incl. DNS)")
+  )
+  "docs/reference/ingresspolicy.md" (slice
+    (dict "k" "Kind" "v" "IngressPolicy")
+    (dict "k" "API Group" "v" "boxe.boxeai.github.io/v1alpha1")
+    (dict "k" "Scope" "v" "Namespaced")
+    (dict "k" "Default" "v" "Default-deny (all ports)")
+  )
+  "docs/reference/boxectl.md" (slice
+    (dict "k" "Binary" "v" "boxectl")
+    (dict "k" "Modes" "v" "Offline policy + cluster CLI")
+    (dict "k" "Commands" "v" "explain · test · lint · sandbox")
+    (dict "k" "Engine" "v" "Same evaluator as gateway")
+  )
+  "docs/reference/credential-providers.md" (slice
+    (dict "k" "URI Scheme" "v" "boxe-secret://<provider>/<path>")
+    (dict "k" "Bundled" "v" "k8s.boxe.dev · aws.boxe.dev")
+    (dict "k" "Default" "v" "Default-deny (grants req.)")
+    (dict "k" "Boundary" "v" "Never enters Guest")
+  )
+  "docs/reference/decision-events.md" (slice
+    (dict "k" "Format" "v" "Structured JSON log")
+    (dict "k" "Emitters" "v" "boxe-egress · boxe-ingress")
+    (dict "k" "Secrets" "v" "URI only · never values")
+    (dict "k" "Coverage" "v" "Every allow & deny")
+  )
+  "docs/reference/install-settings.md" (slice
+    (dict "k" "Namespace" "v" "boxe-system")
+    (dict "k" "Config" "v" "boxe-install ConfigMap")
+    (dict "k" "Deploy" "v" "Helm chart (CRDs first)")
+    (dict "k" "Platforms" "v" "linux/amd64 · linux/arm64")
+  )
+  "docs/security.md" (slice
+    (dict "k" "Guest Model" "v" "Always hostile (real root)")
+    (dict "k" "Enforcement" "v" "Outside VM (node + gateways)")
+    (dict "k" "Failure Mode" "v" "Fail-closed")
+    (dict "k" "Proof" "v" "E2E Kata tests from Guest")
+  )
+  "GLOSSARY.md" (slice
+    (dict "k" "Scope" "v" "Canonical vocabulary")
+    (dict "k" "Domains" "v" "Workloads · Egress · Ingress · Identity")
+    (dict "k" "Convention" "v" "Capitalised terms across docs")
+    (dict "k" "Source" "v" "GLOSSARY.md")
+  )
+-}}
+{{- $tape := index $tapes $src -}}
+
+{{- if or $est (gt $rt 0) $src $hasToc $tape -}}
+<div class="bx-doc-meta">
+  <div class="bx-doc-meta__items">
+    {{- with .Parent -}}
+      {{- if ne .RelPermalink ("docs/" | relURL) -}}
+        <span class="bx-stamp bx-stamp--red">{{ .LinkTitle }}</span>
+      {{- end -}}
+    {{- end -}}
+    {{- if $est -}}
+      <span class="bx-doc-meta__item"><i class="fa-regular fa-clock" aria-hidden="true"></i> {{ $est }}</span>
+    {{- else if gt $rt 0 -}}
+      <span class="bx-doc-meta__item"><i class="fa-regular fa-clock" aria-hidden="true"></i> {{ $rt }} min read</span>
+    {{- end -}}
+    {{- with $src -}}
+      {{- $repo := site.Params.github_repo -}}
+      {{- $branch := site.Params.github_branch | default "main" -}}
+      <a class="bx-doc-meta__link d-xl-none" href="{{ printf "%s/edit/%s/%s" $repo $branch . }}" target="_blank" rel="noopener">
+        <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i> Edit on GitHub
+      </a>
+    {{- end -}}
+  </div>
+
+  {{- with $tape -}}
+  <div class="bx-tape-strip" aria-label="Specification summary">
+    <div class="bx-tape-strip__head">TALE OF THE TAPE</div>
+    <dl class="bx-tape-strip__grid">
+      {{- range . -}}
+      <div class="bx-tape-strip__cell">
+        <dt>{{ .k }}</dt>
+        <dd>{{ .v }}</dd>
+      </div>
+      {{- end -}}
+    </dl>
+  </div>
+  {{- end -}}
+
+  {{- if $hasToc -}}
+  <details class="bx-mobile-toc d-xl-none">
+    <summary class="bx-mobile-toc__summary">
+      <span>ON THIS PAGE</span>
+      <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+    </summary>
+    <div class="bx-mobile-toc__body">
+      {{ .TableOfContents }}
+    </div>
+  </details>
+  {{- end -}}
+</div>
+{{- end -}}

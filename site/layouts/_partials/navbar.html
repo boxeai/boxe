@@ -1,0 +1,57 @@
+{{ $baseURL := urls.Parse $.Site.Params.Baseurl -}}
+<nav class="td-navbar bx-navbar js-navbar-scroll" aria-label="Main navigation">
+  <div class="bx-navbar__inner">
+    <a class="navbar-brand bx-brand" href="{{ .Site.Home.RelPermalink }}">
+      <span class="bx-brand__mark">
+        {{- if ne .Site.Params.ui.navbar_logo false -}}
+          {{ with resources.Get "icons/logo.svg" -}}
+            {{ ( . | minify).Content | safeHTML -}}
+          {{ end -}}
+        {{- end -}}
+      </span>
+      <span class="bx-brand__word">
+        <span class="bx-brand__name">{{ .Site.Title }}</span>
+        <span class="bx-brand__sub">K8S SANDBOXES</span>
+      </span>
+    </a>
+
+    <div class="bx-navbar__nav" id="main_navbar">
+      <ul class="navbar-nav bx-nav-list">
+        {{- $p := . -}}
+        {{- range .Site.Menus.main -}}
+          {{- $isExternal := and .URL (ne $baseURL.Host (urls.Parse .URL).Host) (hasPrefix .URL "http") -}}
+          {{- $active := false -}}
+          {{- $href := "" -}}
+          {{- with .Page -}}
+            {{- $href = .RelPermalink -}}
+            {{- if eq .RelPermalink ("docs/" | relURL) -}}
+              {{- $active = or (eq $p.RelPermalink .RelPermalink) (hasPrefix $p.RelPermalink ("docs/get-started/" | relURL)) -}}
+            {{- else -}}
+              {{- $active = or (eq $p.RelPermalink .RelPermalink) ($p.IsDescendant .) -}}
+            {{- end -}}
+          {{- else -}}
+            {{- $href = .URL | relLangURL -}}
+          {{- end -}}
+          <li class="nav-item">
+            <a class="nav-link bx-nav-link{{ if $active }} active{{ end }}{{ if $isExternal }} bx-nav-link--ext{{ end }}"
+               href="{{ $href }}"
+               {{- if $isExternal }} target="_blank" rel="noopener"{{ end }}>
+              {{- .Pre -}}
+              <span>{{ .Name }}</span>
+              {{- .Post -}}
+            </a>
+          </li>
+        {{- end -}}
+      </ul>
+    </div>
+
+    <div class="bx-navbar__tools">
+      {{ partial "search-input.html" . }}
+      {{- if .Site.Params.ui.showLightDarkModeMenu -}}
+      <div class="td-light-dark-menu bx-theme-menu dropdown">
+        {{ partial "theme-toggler" . }}
+      </div>
+      {{- end -}}
+    </div>
+  </div>
+</nav>

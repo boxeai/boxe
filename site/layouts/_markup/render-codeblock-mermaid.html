@@ -1,0 +1,15 @@
+{{ .Page.Store.Set "hasmermaid" true -}}
+<figure class="bx-mermaid">
+  <div class="bx-mermaid__bar">
+    <span class="bx-mermaid__label"><i class="fa-solid fa-diagram-project" aria-hidden="true"></i> Diagram</span>
+    <button type="button" class="bx-mermaid__expand" data-bx-mermaid-expand aria-label="Expand diagram">
+      <i class="fa-solid fa-expand" aria-hidden="true"></i>
+      <span>Expand</span>
+    </button>
+  </div>
+  <div class="bx-mermaid__canvas">
+    <pre class="mermaid">
+{{- .Inner -}}
+    </pre>
+  </div>
+</figure>

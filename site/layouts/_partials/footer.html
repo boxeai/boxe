@@ -1,0 +1,51 @@
+<footer class="td-footer bx-footer d-print-none">
+  <div class="bx-footer__inner">
+    <div class="bx-footer__brand">
+      <a class="bx-footer__logo" href="{{ .Site.Home.RelPermalink }}">
+        {{ with resources.Get "icons/logo.svg" -}}
+          <span class="bx-footer__mark">{{ ( . | minify).Content | safeHTML }}</span>
+        {{ end -}}
+        <span class="bx-footer__word">boxe</span>
+      </a>
+      <p class="bx-footer__tagline">
+        Untrusted agent workloads in Kata microVMs on Kubernetes. Real root inside; authenticated, policed, and credentialed outside the VM.
+      </p>
+    </div>
+
+    <div class="bx-footer__cols">
+      <div class="bx-footer__col">
+        <p class="bx-footer__heading">Documentation</p>
+        <ul>
+          <li><a href="{{ "docs/get-started/overview/" | relURL }}">Overview</a></li>
+          <li><a href="{{ "docs/get-started/quickstart/" | relURL }}">Quickstart</a></li>
+          <li><a href="{{ "docs/get-started/install/" | relURL }}">Install</a></li>
+          <li><a href="{{ "docs/guides/" | relURL }}">Guides</a></li>
+        </ul>
+      </div>
+      <div class="bx-footer__col">
+        <p class="bx-footer__heading">Reference</p>
+        <ul>
+          <li><a href="{{ "docs/reference/egresspolicy/" | relURL }}">EgressPolicy</a></li>
+          <li><a href="{{ "docs/reference/sandbox/" | relURL }}">Sandbox API</a></li>
+          <li><a href="{{ "docs/reference/boxectl/" | relURL }}">boxectl CLI</a></li>
+          <li><a href="{{ "docs/reference/security/" | relURL }}">Security</a></li>
+          <li><a href="{{ "docs/reference/glossary/" | relURL }}">Glossary</a></li>
+        </ul>
+      </div>
+      <div class="bx-footer__col">
+        <p class="bx-footer__heading">Project</p>
+        <ul>
+          <li><a href="{{ "docs/develop/" | relURL }}">Developer guide</a></li>
+          <li><a href="{{ "docs/develop/architecture/" | relURL }}">Architecture</a></li>
+          <li><a href="{{ "docs/develop/contracts/" | relURL }}">Contracts</a></li>
+          <li><a href="{{ site.Params.github_repo }}" target="_blank" rel="noopener"><i class="fab fa-github me-1" aria-hidden="true"></i>GitHub</a></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="bx-footer__bottom">
+    <p>&copy; {{ now.Year }} {{ site.Params.copyright.authors | default "Samuel Torres" }} · Apache-2.0 License</p>
+    <p class="bx-footer__shortcuts">Press <kbd><span class="bx-kbd-mod">⌘</span>K</kbd> or <kbd>/</kbd> anywhere to search</p>
+  </div>
+</footer>

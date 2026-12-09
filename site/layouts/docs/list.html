@@ -1,0 +1,91 @@
+{{ define "main" }}
+{{- $isDocsRoot := eq .RelPermalink ("docs/" | relURL) -}}
+{{- if $isDocsRoot -}}
+<div class="td-content bx-hub">
+  <header class="bx-hub__hero">
+    <div class="bx-hub__top-bar">
+      <span>BOXE // MANUAL &amp; SPECIFICATION</span>
+      <span>PRE-RELEASE</span>
+    </div>
+    <h1>{{ .Title }}</h1>
+    <div class="bx-hub__lead">{{ .Content }}</div>
+    <div class="bx-hub__actions">
+      <a class="bx-btn bx-btn--primary" href="{{ "docs/get-started/quickstart/" | relURL }}">
+        Start on kind <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+      </a>
+      <a class="bx-btn bx-btn--ink" href="{{ "docs/get-started/overview/" | relURL }}">
+        Read the overview
+      </a>
+      <button type="button" class="bx-btn bx-btn--rule" data-bx-search-open>
+        <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> Search <kbd><span class="bx-kbd-mod">⌘</span>K</kbd>
+      </button>
+    </div>
+  </header>
+
+  <section class="bx-hub__grid" aria-label="Documentation sections">
+    {{- range $idx, $sec := .Sections.ByWeight -}}
+      <div class="bx-hub-card">
+        <div class="bx-hub-card__head">
+          <span class="bx-hub-card__num">{{ printf "%02d" (add $idx 1) }}</span>
+          <div>
+            <h2><a href="{{ $sec.RelPermalink }}">{{ $sec.Title }}</a></h2>
+            {{- with $sec.Description }}<p>{{ . | markdownify }}</p>{{ end -}}
+          </div>
+        </div>
+        <ul class="bx-hub-card__links">
+          {{- $children := $sec.RegularPages.ByWeight -}}
+          {{- range first 6 $children -}}
+          <li>
+            <a href="{{ .RelPermalink }}">
+              <span>{{ .LinkTitle }}</span>
+              <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+            </a>
+          </li>
+          {{- end -}}
+          {{- range $sec.Sections.ByWeight -}}
+          <li>
+            <a href="{{ .RelPermalink }}">
+              <span>{{ .LinkTitle }}</span>
+              <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+            </a>
+          </li>
+          {{- end -}}
+        </ul>
+        <a class="bx-hub-card__all" href="{{ $sec.RelPermalink }}">All {{ lower $sec.Title }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>
+      </div>
+    {{- end -}}
+  </section>
+
+  <section class="bx-hub__quick" aria-label="Quick references">
+    <p class="bx-hub__quick-label">QUICK REFERENCE INDEX</p>
+    <div class="bx-hub__chips">
+      <a class="bx-chip" href="{{ "docs/reference/egresspolicy/" | relURL }}"><code>EgressPolicy</code></a>
+      <a class="bx-chip" href="{{ "docs/reference/ingresspolicy/" | relURL }}"><code>IngressPolicy</code></a>
+      <a class="bx-chip" href="{{ "docs/reference/sandbox/" | relURL }}"><code>Sandbox</code></a>
+      <a class="bx-chip" href="{{ "docs/reference/sandboxclass/" | relURL }}"><code>SandboxClass</code></a>
+      <a class="bx-chip" href="{{ "docs/reference/sandboxpool/" | relURL }}"><code>SandboxPool</code></a>
+      <a class="bx-chip" href="{{ "docs/reference/boxectl/" | relURL }}"><code>boxectl</code></a>
+      <a class="bx-chip" href="{{ "docs/reference/security/" | relURL }}">Security model</a>
+      <a class="bx-chip" href="{{ "docs/reference/glossary/" | relURL }}">Glossary</a>
+    </div>
+  </section>
+</div>
+{{- else -}}
+<article class="td-content bx-content">
+  <header class="bx-doc-header">
+    <h1>{{ .Title }}</h1>
+    {{- with .Params.description }}
+      <p class="lead bx-doc-lead">{{ . | markdownify }}</p>
+    {{- end }}
+    {{ partial "bx-doc-meta.html" . }}
+  </header>
+  {{- if .Content }}
+  <div class="bx-prose">
+    {{ .Content }}
+  </div>
+  {{- end }}
+  {{ partial "section-index.html" . }}
+  {{ partial "bx-prev-next.html" . }}
+</article>
+{{- end -}}
+{{ end -}}

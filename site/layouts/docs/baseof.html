@@ -1,0 +1,39 @@
+<!doctype html>
+<html itemscope itemtype="http://schema.org/WebPage"
+    {{- with .Site.Language.Direction }} dir="{{ . }}" {{- end -}}
+    {{ with .Site.Language.Lang }} lang="{{ . }}" {{- end }}
+    class="no-js">
+  <head>
+    {{ partial "head.html" . }}
+  </head>
+  {{- $isDocsRoot := eq .RelPermalink ("docs/" | relURL) -}}
+  <body class="td-{{ .Kind }} bx-docs-body{{ if $isDocsRoot }} bx-docs-hub-page{{ end }}{{ with .Page.Params.body_class }} {{ . }}{{ end }}">
+    <header>
+      {{ partial "navbar.html" . }}
+    </header>
+    <div class="td-outer bx-outer">
+      <div class="td-main bx-docs-shell{{ if $isDocsRoot }} bx-docs-shell--hub{{ end }}">
+        <aside class="td-sidebar bx-sidebar d-print-none">
+          {{ partial "sidebar.html" . }}
+        </aside>
+        <main class="bx-main" role="main">
+          {{ partial "version-banner.html" . }}
+          {{ if and (not $isDocsRoot) (not (.Param "ui.breadcrumb_disable")) -}}
+            {{ partial "breadcrumb.html" . -}}
+          {{ end -}}
+          {{ block "main" . }}{{ end }}
+        </main>
+        {{ if not $isDocsRoot -}}
+        <aside class="td-sidebar-toc bx-rail d-none d-xl-block d-print-none" aria-label="On this page">
+          <div class="bx-rail__sticky">
+            {{ partial "toc.html" . }}
+            {{ partial "page-meta-links.html" . }}
+          </div>
+        </aside>
+        {{ end -}}
+      </div>
+      {{ partial "footer.html" . }}
+    </div>
+    {{ partial "scripts.html" . }}
+  </body>
+</html>

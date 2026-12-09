@@ -1,0 +1,27 @@
+{{/* Loaded at the end of <body> by Docsy's scripts.html. */ -}}
+{{ partial "bx-search-modal.html" . }}
+
+<div class="bx-lightbox" id="bx-mermaid-lightbox" role="dialog" aria-modal="true" aria-label="Diagram viewer" hidden>
+  <div class="bx-lightbox__backdrop" data-bx-lightbox-close></div>
+  <div class="bx-lightbox__panel">
+    <div class="bx-lightbox__bar">
+      <span class="bx-lightbox__title">Architecture diagram</span>
+      <div class="bx-lightbox__controls">
+        <button type="button" class="bx-lightbox__btn" data-bx-zoom="out" aria-label="Zoom out"><i class="fa-solid fa-minus" aria-hidden="true"></i></button>
+        <span class="bx-lightbox__readout" data-bx-zoom-readout>100%</span>
+        <button type="button" class="bx-lightbox__btn" data-bx-zoom="in" aria-label="Zoom in"><i class="fa-solid fa-plus" aria-hidden="true"></i></button>
+        <button type="button" class="bx-lightbox__btn" data-bx-zoom="reset" aria-label="Reset zoom">Reset</button>
+        <button type="button" class="bx-lightbox__btn bx-lightbox__close" data-bx-lightbox-close aria-label="Close diagram"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+      </div>
+    </div>
+    <div class="bx-lightbox__stage"></div>
+  </div>
+</div>
+
+{{- $bxJS := resources.Get "js/bx-site.js" -}}
+{{- if hugo.IsProduction -}}
+  {{- $bxJS = $bxJS | minify | fingerprint -}}
+  <script defer src="{{ $bxJS.RelPermalink }}" integrity="{{ $bxJS.Data.Integrity }}" crossorigin="anonymous"></script>
+{{- else -}}
+  <script defer src="{{ $bxJS.RelPermalink }}"></script>
+{{- end -}}
