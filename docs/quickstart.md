@@ -139,12 +139,10 @@ curl: (6) Could not resolve host: www.google.com
 
 ### 6. Read the decision event for the deny
 
-Read across all `boxe-egress` replicas:
+Read across all `boxe-egress` replicas (use `-o json` for raw NDJSON or `-f` to follow live):
 
 ```shell
-for p in $(kubectl --context kind-boxe -n boxe-system get pods -l app.kubernetes.io/name=boxe-egress -o name); do
-  kubectl --context kind-boxe -n boxe-system logs "$p" -c extproc --since=10m
-done | grep '"boxe.decision"' | grep '/ns/quickstart/sandbox/demo"' | grep '"reason":"route_not_matched"'
+boxectl events --context kind-boxe -n quickstart --sandbox demo --decision deny --since 10m
 ```
 
 The event records `"stage":"request"`, `"decision":"deny"`, `"reason":"route_not_matched"`, SPIFFE ID, policy/rule, method, and path (see [Decision events](reference/decision-events.md)). DNS denials appear in `boxe-node` logs under `"stage":"dns"`.
@@ -233,9 +231,7 @@ boxectl sandbox exec agent-1 -n research --context kind-boxe -- \
 Inspect the decision event — it logs the Credential URI and `"injected":true`, never the secret value:
 
 ```shell
-for p in $(kubectl --context kind-boxe -n boxe-system get pods -l app.kubernetes.io/name=boxe-egress -o name); do
-  kubectl --context kind-boxe -n boxe-system logs "$p" -c extproc --since=10m
-done | grep '"boxe.decision"' | grep '/ns/research/sandbox/agent-1"' | grep '"reason":"rule_matched"'
+boxectl events --context kind-boxe -n research --sandbox agent-1 --decision allow --since 10m -o json
 ```
 
 ### 7. Clean up

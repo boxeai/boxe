@@ -15,6 +15,7 @@
 package ctl
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -46,26 +47,46 @@ const (
 )
 
 const usage = `boxectl checks EgressPolicy files offline, with the code the Egress Gateway
-decides with.
+decides with, and inspects Sandboxes and decision events on your cluster.
 
 Usage:
-  boxectl test    [-f <policies>]... [--as-enforce] <test file>...
+  boxectl test     [-f <policies>]... [--as-enforce] <test file>...
   boxectl explain  -f <policies>... [-n <namespace>] [-l k=v,...] [--as-enforce] <METHOD> <URL>
   boxectl explain  -f <policies>... [-n <namespace>] [-l k=v,...] [--as-enforce] TLS <host>[:<port>]
+  boxectl explain  --sandbox <name> [-n <namespace>] [--as-enforce] <METHOD> <URL> | TLS <host>[:<port>]
   boxectl lint     -f <policies>... [--fail-on error|warning|info|never] [--list]
+  boxectl events   [-n <namespace>] [--sandbox <name>] [--decision allow|deny|audit] [-f] [--tail <n>] [--since <duration>]
   boxectl version
   boxectl sandbox  create|get|list|delete|shell|exec|classes ...  (boxectl sandbox help)
 
-Only the sandbox commands use a cluster, through your own kubeconfig; the
-others never read one.
+Only sandbox, events, and explain --sandbox use a cluster, through your own
+kubeconfig; the offline commands never read one.
 
 -f names a file of YAML or JSON documents, a directory (searched recursively),
 or - for stdin, and may be repeated. -n is the namespace of manifests that
 name none (default "default"). Every command but version takes -o text|json.
 
-Exit codes: 0 nothing wrong; 1 a test failed, a policy is invalid, or lint
-found something; 2 bad usage or unreadable input.
+Exit codes: 0 nothing wrong; 1 a test failed, a policy is invalid, a cluster
+command failed, or lint found something; 2 bad usage or unreadable input.
 `
+
+// LiveSandbox is a live Sandbox's effective labels and its namespace's
+// EgressPolicies, loaded from Kubernetes for "boxectl explain --sandbox".
+type LiveSandbox struct {
+	Namespace string
+	Labels    map[string]string
+	Policies  []*v1alpha1.EgressPolicy
+	Invalid   map[policy.PolicyRef][]string
+}
+
+// LiveExplainRequest names the Sandbox and cluster connection for
+// "boxectl explain --sandbox".
+type LiveExplainRequest struct {
+	Kubeconfig string
+	Context    string
+	Namespace  string
+	Sandbox    string
+}
 
 // Env is what a command reads and writes.
 type Env struct {
@@ -73,8 +94,14 @@ type Env struct {
 	Stdout, Stderr io.Writer
 	Version        string
 	// Sandbox runs "boxectl sandbox" with the arguments after it and returns
-	// its exit code (internal/sandboxcli). Only it may reach a cluster.
+	// its exit code (internal/sandboxcli).
 	Sandbox func(args []string) int
+	// Events runs "boxectl events" with the arguments after it and returns
+	// its exit code (internal/sandboxcli).
+	Events func(args []string) int
+	// ExplainLive loads a live Sandbox and its namespace's EgressPolicies
+	// from Kubernetes for "boxectl explain --sandbox".
+	ExplainLive func(ctx context.Context, req LiveExplainRequest) (*LiveSandbox, error)
 }
 
 // Run runs boxectl with args, the command line after the program name, and
@@ -98,6 +125,12 @@ func Run(args []string, env Env) int {
 			return ExitUsage
 		}
 		return env.Sandbox(rest)
+	case "events":
+		if env.Events == nil {
+			fmt.Fprintln(env.Stderr, "boxectl: the events command is not built in")
+			return ExitUsage
+		}
+		return env.Events(rest)
 	case "version":
 		fmt.Fprintf(env.Stdout, "%s (EgressPolicy %s)\n", env.Version, v1alpha1.GroupVersion)
 	case "help", "-h", "-help", "--help":

@@ -6,15 +6,16 @@ description: boxectl CLI commands, flags, exit codes, test-file formats, and lin
 
 # boxectl
 
-`boxectl` checks policies offline using the gateway's own decision code (`test`, `explain`, `lint`) and manages Sandboxes on your kubeconfig (`sandbox`). Build with `go build -o boxectl ./cmd/boxectl`.
+`boxectl` checks policies offline using the gateway's own decision code (`test`, `explain -f`, `lint`) and manages Sandboxes, live policy explanations, and decision events on your kubeconfig (`sandbox`, `explain --sandbox`, `events`). Build with `go build -o boxectl ./cmd/boxectl`.
 
 ## Commands and exit codes
 
 | Command | Uses cluster | Purpose |
 |---|---|---|
 | [`test`](#test) | no | Run offline EgressPolicy test files. |
-| [`explain`](#explain) | no | Evaluate one outbound request and explain why. |
+| [`explain`](#explain) | `--sandbox` only | Evaluate one outbound request and explain why (offline `-f` or live `--sandbox`). |
 | [`lint`](#lint) | no | Check policies for schema, compile, conflict, and risky-shape issues. |
+| [`events`](#events) | yes | Inspect or follow live `boxe.decision` events across all `boxe-egress` replicas. |
 | [`version`](#version) | no | Print build version and API version. |
 | [`sandbox`](#sandbox) | yes | `create`, `get`, `list`, `classes`, `exec`, `shell`, `delete`. |
 
@@ -83,9 +84,10 @@ Groups accept optional `name`, `namespace`, and `asEnforce: true`. An expectatio
 ```shell
 boxectl explain -f <policies>... [-n <ns>] [-l k=v,...] [--as-enforce] [-o text|json] <METHOD> <URL>
 boxectl explain -f <policies>... [-n <ns>] [-l k=v,...] [--as-enforce] [-o text|json] TLS <host>[:<port>]
+boxectl explain --sandbox <name> [-n <ns>] [--kubeconfig <file>] [--context <ctx>] [--as-enforce] [-o text|json] <METHOD> <URL> | TLS <host>[:<port>]
 ```
 
-Prints the decision, verdict/reason, deciding rule, credential effect, selected/rejected policies, and diagnostic notes.
+Prints the decision, verdict/reason, deciding rule, credential effect, selected/rejected policies, and diagnostic notes. With `--sandbox`, reads the live `Sandbox`'s effective labels (falling back to its pod or `SandboxClass` before controller status is reported) and all `EgressPolicy` objects in its namespace from Kubernetes instead of local files; `--sandbox` cannot be combined with `-f` or `-l`.
 
 ## `lint`
 
@@ -118,6 +120,18 @@ Exits `1` if any finding has severity ≥ `--fail-on` (default `error`; ranking 
 | `BX306` | `credential-every-path` | warning | Credential on rule omitting `routes`/`paths` or using `**` (reflection risk). |
 | `BX307` | `credential-uri` | error | Bundled provider URI path shape or RPC mismatch. |
 | `BX308` | `credential-provider` | info | Non-bundled provider URI must be registered in `credentialProviders`. |
+
+## `events`
+
+```shell
+boxectl events [-n <ns>] [--sandbox <name>] [--decision allow|deny|audit] [-f] [--tail <n>] [--since <duration>] [-o text|json]
+```
+
+Reads structured `"msg":"boxe.decision"` events from every `boxe-egress` pod (`extproc` container) in `boxe-system` using your kubeconfig (`--kubeconfig`, `--context`).
+
+- **Filters:** `-n`/`--namespace` (empty = all namespaces), `--sandbox <name>`, and `--decision <allow|deny|audit>` (where `audit` matches `Audit`-mode `would_deny` events) are combined with AND.
+- **Window & streaming:** By default fetches the last `--tail` lines (`100`) per pod (or logs newer than `--since`, e.g. `10m`), sorts chronologically, and exits. Pass `-f`/`--follow` to stream live events until interrupted.
+- **Output:** `-o text` prints one summary line per event (timestamp, decision/verdict, Sandbox `ns/name`, target, reason, policy/rule); `-o json` emits the raw NDJSON event lines.
 
 ## `version`
 

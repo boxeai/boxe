@@ -84,6 +84,9 @@ type Env struct {
 	// Terminal reports whether stdin is a terminal and puts it in raw mode,
 	// for shell (default: os.Stdin through golang.org/x/term).
 	Terminal Terminal
+	// Context, if set, replaces the default SIGINT-cancellable context
+	// (for tests).
+	Context context.Context
 }
 
 // errUsage: bad flags or arguments; the message is printed with the usage
@@ -271,4 +274,11 @@ func writeJSON(w io.Writer, v any) error {
 // background is the commands' context, cancelled by an interrupt.
 func background() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), os.Interrupt)
+}
+
+func (e Env) ctx() (context.Context, context.CancelFunc) {
+	if e.Context != nil {
+		return context.WithCancel(e.Context)
+	}
+	return background()
 }

@@ -2,12 +2,19 @@ package ctl
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/policy"
 )
 
 func runCmd(t *testing.T, stdin string, args ...string) (int, string, string) {
@@ -268,5 +275,135 @@ func TestAmendments(t *testing.T) {
 	}
 	if code, out, _ := runCmd(t, "", "test", "-n", "two", f); code != ExitOK {
 		t.Errorf("-n two: exit %d\n%s", code, out)
+	}
+}
+
+func TestExplainLive(t *testing.T) {
+	policies := []*v1alpha1.EgressPolicy{
+		{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "research", Name: "model-api"},
+			Spec: v1alpha1.EgressPolicySpec{
+				SandboxSelector: metav1.LabelSelector{MatchLabels: map[string]string{"boxe.dev/class": "model-agent"}},
+				Rules: []v1alpha1.EgressRule{{
+					HTTPS: &v1alpha1.HTTPSRule{
+						Hosts: []v1alpha1.HostPattern{"api.anthropic.com"},
+						Routes: []v1alpha1.Route{{
+							Methods: []v1alpha1.Method{"POST"},
+							Paths:   []string{"/v1/messages"},
+						}},
+					},
+				}},
+			},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "research", Name: "audit-pkg"},
+			Spec: v1alpha1.EgressPolicySpec{
+				SandboxSelector: metav1.LabelSelector{MatchLabels: map[string]string{"boxe.dev/sandbox": "agent-1"}},
+				EnforcementMode: v1alpha1.EnforcementModeAudit,
+				Rules: []v1alpha1.EgressRule{{
+					HTTPS: &v1alpha1.HTTPSRule{
+						Hosts:  []v1alpha1.HostPattern{"registry.npmjs.org"},
+						Routes: []v1alpha1.Route{{Methods: []v1alpha1.Method{"GET"}, Paths: []string{"/allowed"}}},
+					},
+				}},
+			},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "research", Name: "bad-policy"},
+			Spec: v1alpha1.EgressPolicySpec{
+				SandboxSelector: metav1.LabelSelector{MatchLabels: map[string]string{"boxe.dev/class": "model-agent"}},
+				Rules: []v1alpha1.EgressRule{{
+					HTTPS: &v1alpha1.HTTPSRule{Hosts: []v1alpha1.HostPattern{"broken.example.com"}},
+				}},
+			},
+		},
+	}
+
+	var gotReq LiveExplainRequest
+	calls := 0
+	runLive := func(live *LiveSandbox, liveErr error, args ...string) (int, string, string) {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		code := Run(args, Env{
+			Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut, Version: "test",
+			ExplainLive: func(_ context.Context, req LiveExplainRequest) (*LiveSandbox, error) {
+				calls++
+				gotReq = req
+				return live, liveErr
+			},
+		})
+		return code, out.String(), errOut.String()
+	}
+
+	live := &LiveSandbox{
+		Namespace: "research",
+		Labels:    map[string]string{"boxe.dev/class": "model-agent", "boxe.dev/sandbox": "agent-1"},
+		Policies:  policies,
+		Invalid: map[policy.PolicyRef][]string{
+			{Namespace: "research", Name: "bad-policy"}: {"fields this gateway does not know: extra"},
+		},
+	}
+
+	// Allow case + flag forwarding (--kubeconfig, --context, --namespace).
+	code, out, errOut := runLive(live, nil, "explain", "--sandbox", "agent-1", "--namespace", "research", "--kubeconfig", "/tmp/kc", "--context", "ctx", "POST", "https://api.anthropic.com/v1/messages")
+	if code != ExitOK || errOut != "" {
+		t.Fatalf("live allow: exit %d stderr=%q", code, errOut)
+	}
+	if gotReq.Sandbox != "agent-1" || gotReq.Namespace != "research" || gotReq.Kubeconfig != "/tmp/kc" || gotReq.Context != "ctx" {
+		t.Fatalf("unexpected LiveExplainRequest: %+v", gotReq)
+	}
+	if !strings.Contains(squash(out), "decision allow") || !strings.Contains(out, "research/model-api") {
+		t.Fatalf("live allow output:\n%s", out)
+	}
+
+	// Audit would-deny case + JSON output matches offline explanation schema.
+	code, out, errOut = runLive(live, nil, "explain", "--sandbox", "agent-1", "-o", "json", "GET", "https://registry.npmjs.org/other")
+	if code != ExitOK || errOut != "" {
+		t.Fatalf("live audit json: exit %d stderr=%q", code, errOut)
+	}
+	var ex explanation
+	if err := json.Unmarshal([]byte(out), &ex); err != nil {
+		t.Fatalf("invalid json: %v\n%s", err, out)
+	}
+	if ex.Decision != outcomeAudit || !ex.WouldDeny || ex.Policy != "research/audit-pkg" {
+		t.Fatalf("unexpected audit explanation: %+v", ex)
+	}
+
+	// --as-enforce turns audit into deny.
+	code, out, _ = runLive(live, nil, "explain", "--sandbox", "agent-1", "--as-enforce", "GET", "https://registry.npmjs.org/other")
+	if code != ExitOK || !strings.Contains(squash(out), "decision deny") {
+		t.Fatalf("live --as-enforce:\n%s", out)
+	}
+
+	// Cluster policy with unknown field is reported as PolicyRejected, not fatal.
+	code, out, _ = runLive(live, nil, "explain", "--sandbox", "agent-1", "GET", "https://broken.example.com/")
+	if code != ExitOK || !strings.Contains(out, "PolicyRejected") || !strings.Contains(out, "research/bad-policy") {
+		t.Fatalf("live rejected policy:\n%s", out)
+	}
+
+	// Cluster lookup error exits 1.
+	code, _, errOut = runLive(nil, errors.New(`no Sandbox "missing" in namespace research`), "explain", "--sandbox", "missing", "GET", "https://api.anthropic.com/")
+	if code != ExitFailed || !strings.Contains(errOut, `no Sandbox "missing"`) {
+		t.Fatalf("live error: exit %d stderr=%q", code, errOut)
+	}
+
+	// Usage errors exit 2 and never call ExplainLive.
+	callsBefore := calls
+	for _, args := range [][]string{
+		{"explain", "--sandbox", "agent-1", "-f", "p.yaml", "GET", "https://example.com/"},
+		{"explain", "--sandbox", "agent-1", "-l", "boxe.dev/class=x", "GET", "https://example.com/"},
+		{"explain", "--sandbox", "agent-1", "-l", "", "GET", "https://example.com/"},
+		{"explain", "--kubeconfig", "/tmp/kc", "-f", "p.yaml", "GET", "https://example.com/"},
+		{"explain", "--context", "ctx", "-f", "p.yaml", "GET", "https://example.com/"},
+		{"explain", "GET", "https://example.com/"},
+		{"explain", "--sandbox", "BAD_NAME", "GET", "https://example.com/"},
+	} {
+		code, _, _ := runLive(live, nil, args...)
+		if code != ExitUsage {
+			t.Errorf("%v: exit %d, want %d", args, code, ExitUsage)
+		}
+	}
+	if calls != callsBefore {
+		t.Errorf("usage errors called ExplainLive %d times", calls-callsBefore)
 	}
 }

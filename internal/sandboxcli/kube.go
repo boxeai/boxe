@@ -25,15 +25,29 @@ type Conn struct {
 	Context    string
 }
 
-// Clients are the clients the sandbox commands use, all authenticated as
-// the user. Nothing in them impersonates anyone.
+// Clients are the clients the cluster-facing boxectl commands use, all
+// authenticated as the user. Nothing in them impersonates anyone.
 type Clients struct {
 	Kube    kubernetes.Interface
 	Dynamic dynamic.Interface
 	Exec    Executor
+	Logs    LogStreamer
 	// Namespace is the kubeconfig context's namespace ("default" when it
 	// names none), used when -n is not given.
 	Namespace string
+}
+
+// LogStreamer opens a pod container's log stream through the Kubernetes API
+// (pods/log).
+type LogStreamer interface {
+	StreamLogs(ctx context.Context, namespace, pod string, opts *corev1.PodLogOptions) (io.ReadCloser, error)
+}
+
+func (c *Clients) logs() LogStreamer {
+	if c.Logs != nil {
+		return c.Logs
+	}
+	return &kubeLogs{kube: c.Kube}
 }
 
 // Factory builds the clients. Only the sandbox commands call it, and only
@@ -86,7 +100,7 @@ func KubeClients(c Conn) (*Clients, error) {
 	// (docs/dev/design-decisions.md, "`boxectl` is the front door, on the
 	// user's own credentials").
 	if cfg.Impersonate.UserName != "" || cfg.Impersonate.UID != "" || len(cfg.Impersonate.Groups) > 0 || len(cfg.Impersonate.Extra) > 0 {
-		return nil, errors.New("kubeconfig: the context impersonates another user; boxectl sandbox acts only as you")
+		return nil, errors.New("kubeconfig: the context impersonates another user; boxectl acts only as you")
 	}
 	cfg.UserAgent = "boxectl"
 	kube, err := kubernetes.NewForConfig(cfg)
@@ -97,7 +111,15 @@ func KubeClients(c Conn) (*Clients, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Clients{Kube: kube, Dynamic: dyn, Exec: &kubeExec{cfg: cfg, kube: kube}, Namespace: ns}, nil
+	return &Clients{Kube: kube, Dynamic: dyn, Exec: &kubeExec{cfg: cfg, kube: kube}, Logs: &kubeLogs{kube: kube}, Namespace: ns}, nil
+}
+
+type kubeLogs struct {
+	kube kubernetes.Interface
+}
+
+func (l *kubeLogs) StreamLogs(ctx context.Context, namespace, pod string, opts *corev1.PodLogOptions) (io.ReadCloser, error) {
+	return l.kube.CoreV1().Pods(namespace).GetLogs(pod, opts).Stream(ctx)
 }
 
 type kubeExec struct {

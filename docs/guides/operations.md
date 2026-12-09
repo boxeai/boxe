@@ -13,12 +13,10 @@ Runbook for operating a boxe install in namespace `boxe-system`.
 1. **Read decision events across every replica** (`kubectl logs deploy/...` reads only one pod):
 
    ```shell
-   for p in $(kubectl -n boxe-system get pods -l app.kubernetes.io/name=boxe-egress -o name); do
-     kubectl -n boxe-system logs "$p" -c extproc --since=1h
-   done | grep '"boxe.decision"' | grep '/ns/research/sandbox/agent-1"' | grep '"decision":"deny"'
+   boxectl events -n research --sandbox agent-1 --decision deny --since 1h
    ```
 
-   Guests also see `boxe-deny-reason` in HTTP responses. DNS denials live in `boxe-node` logs (`"stage":"dns"`).
+   Pass `-f` to stream live events or `-o json` for raw NDJSON. Guests also see `boxe-deny-reason` in HTTP responses. DNS denials live in `boxe-node` logs (`"stage":"dns"`).
 
 2. **Map the `reason`** (full table: [Decision events](../reference/decision-events.md)):
 
@@ -35,7 +33,7 @@ Runbook for operating a boxe install in namespace `boxe-system`.
    | `sigv4_invalid` / `body_too_large` | Unsignable AWS request or unsigned body >1 MiB | `credential.failure` field |
    | `extproc_unavailable` (503) | Envoy could not reach `extproc` | Gateway pod's `extproc` container |
 
-3. **Reproduce offline:** `boxectl explain -f policies/ -n <ns> -l <labels> <METHOD> <URL>`, add a test case, run `boxectl test`, and apply.
+3. **Explain live or offline:** run `boxectl explain --sandbox <name> -n <ns> <METHOD> <URL>` against the cluster, or reproduce offline with `boxectl explain -f policies/ -n <ns> -l <labels> <METHOD> <URL>`, add a test case, run `boxectl test`, and apply.
 
 ## Decision events, metrics, and alerts
 
