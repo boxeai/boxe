@@ -4,18 +4,18 @@
 # chain order, tc qdiscs, quarantine marks, taints).
 #
 #   on demand      the suites given, or the default list below
-#   pull request   when this workflow changes
+#   pull request   when this workflow or hack/cilium-up.sh changes
 #
-# Cilium runs as most installs run it: kube-proxy replacement, eBPF host
-# routing, VXLAN tunnelling, veth pod devices. Cilium is not supported on
-# sandbox nodes (docs/install.md): boxe-node keeps each node tainted
-# not-enforcing, so the suites fail until it is.
+# Cilium is installed by hack/kind-up.sh -> hack/cilium-up.sh (kube-proxy
+# replacement, legacy host routing for kind's Docker DNS DNAT, BPF masquerade,
+# VXLAN tunnelling, veth pod devices, socketLB hostns-only, endpoint routes).
 name: e2e-cilium
 
 on:
   pull_request:
     paths:
     - .github/workflows/e2e-cilium.yaml
+    - hack/cilium-up.sh
   workflow_dispatch:
     inputs:
       run:

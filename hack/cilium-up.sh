@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 # Install Cilium as the CNI on the boxe kind cluster (of the Lima VM $VM).
-# Idempotent. Full eBPF datapath (kube-proxy replacement, eBPF host routing,
-# BPF masquerade), plus:
+# Idempotent. Kube-proxy replacement and BPF masquerade, plus:
+#   - bpf.hostLegacyRouting=true: on kind clusters whose Docker host uses a
+#     loopback resolver (systemd-resolved, e.g. Ubuntu/Azure CI runners), kind
+#     forwards CoreDNS upstream queries via a host-netns iptables PREROUTING
+#     DNAT rule (172.18.0.1:53 -> 127.0.0.11:<port>). Cilium's eBPF host
+#     routing bypasses host netfilter via bpf_redirect_neigh, breaking all
+#     CoreDNS upstream and ndots search-domain lookups. Legacy host routing
+#     lets kind's DNAT run while keeping kube-proxy replacement, BPF
+#     masquerade, and Cilium NetworkPolicy enforcement intact.
 #   - socketLB.hostNamespaceOnly=true: Kata Guests' sockets live in the VM's
 #     kernel, where Cilium's socket hooks never see them, so without this
 #     ClusterIP Services do not work from a Guest.
@@ -25,6 +32,7 @@ helm --kube-context "$CTX" upgrade --install cilium cilium/cilium \
   --set ipam.mode=kubernetes \
   --set operator.replicas=1 \
   --set bpf.masquerade=true \
+  --set bpf.hostLegacyRouting=true \
   --set socketLB.hostNamespaceOnly=true \
   --set endpointRoutes.enabled=true \
   --set hubble.relay.enabled=false \

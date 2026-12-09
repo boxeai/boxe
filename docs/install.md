@@ -22,7 +22,7 @@ cosign verify ghcr.io/boxeai/boxe/boxe-node:<version> \
 |---|---|
 | Helm 4, Flux, or Argo CD | Installed with server-side apply. |
 | Kubernetes 1.37+ | Requires GA `PodCertificateRequest`, `ClusterTrustBundle` (with projection), `ValidatingAdmissionPolicy`, and `MutatingAdmissionPolicy`. |
-| Cilium 1.20+ | Enforces `boxe-fence`. Needs `socketLB.hostNamespaceOnly=true` (required for ClusterIP Services from Kata VMs) and `endpointRoutes.enabled=true` (needed while `boxe-node` runs beside the fence). |
+| Cilium 1.20+ | Enforces `boxe-fence`. Needs `socketLB.hostNamespaceOnly=true` (required for ClusterIP Services from Kata VMs) and `endpointRoutes.enabled=true` (needed while `boxe-node` runs beside the fence). On kind clusters whose Docker host uses `systemd-resolved`, also set `bpf.hostLegacyRouting=true` so kind's `DOCKER_OUTPUT` DNS DNAT works. |
 | Kata Containers | MicroVM `RuntimeClass` (e.g. `kata-qemu`). Set `privileged_without_host_devices = true` on the containerd handler for `Privileged` classes (set by `kata-deploy`). |
 | agent-sandbox (core + extensions) | Pod lifecycle backend. |
 | cert-manager 1.17+ (with webhook) | Issues boxe's three CA roots and renewing intermediates. |
@@ -41,7 +41,8 @@ helm upgrade --install cilium cilium/cilium --version 1.20.5 \
   --set kubeProxyReplacement=true \
   --set k8sServiceHost=boxe-control-plane --set k8sServicePort=6443 \
   --set ipam.mode=kubernetes --set operator.replicas=1 \
-  --set bpf.masquerade=true --set socketLB.hostNamespaceOnly=true \
+  --set bpf.masquerade=true --set bpf.hostLegacyRouting=true \
+  --set socketLB.hostNamespaceOnly=true \
   --set endpointRoutes.enabled=true \
   --set hubble.relay.enabled=false --set hubble.ui.enabled=false
 kubectl -n kube-system rollout status ds/cilium --timeout=5m
