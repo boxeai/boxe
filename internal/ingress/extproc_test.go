@@ -5,7 +5,6 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
-	"fmt"
 	"net/netip"
 	"strings"
 	"testing"
@@ -17,7 +16,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
-	"github.com/boxeai/boxe/internal/policyschema"
 	"github.com/boxeai/boxe/internal/sandboxtoken"
 	"github.com/boxeai/boxe/internal/spiffeid"
 	"github.com/boxeai/boxe/internal/tunnel/tunneltest"
@@ -372,9 +370,6 @@ func (e fakeErr) Error() string { return string(e) }
 
 const errFake = fakeErr("not synced")
 
-// errUntrusted is the guard's error for a pruned sentinel.
-var errUntrusted = fmt.Errorf("IngressPolicy (CRD generation 1) watch failing: %w", policyschema.ErrIngressSentinel)
-
 func TestDeliveryLogEmitsAllowWithDeliveryID(t *testing.T) {
 	h := newHarness(t)
 	_, md := h.allowed(h.asService(h.request(webHost), runnerID))
@@ -495,26 +490,17 @@ func TestPreAdmissionRefusalsIdentical(t *testing.T) {
 	cases := []struct {
 		host   string
 		reason Reason
-		// untrusted serves the case from an IngressPolicy cache that is not
-		// shown decoded under the current schema.
-		untrusted bool
 	}{
-		{"8080-nobody.research.sandboxes.internal", ReasonSandboxNotFound, false},
-		{"8080-pool-abcde.direct.research.sandboxes.internal", ReasonSandboxNotClaimed, false},
-		{"8080-odd-claim.research.sandboxes.internal", ReasonBindingAmbiguous, false},
-		{"8080-gone-1.research.sandboxes.internal", ReasonPodNotActive, false},
-		{"8080-plain-1.research.sandboxes.internal", ReasonNoIngressPolicy, false},
-		{"9000-alice-1.research.sandboxes.internal", ReasonCallerNotAllowed, false},
-		{"8080-broken-1.research.sandboxes.internal", ReasonIngressPolicyInvalid, false},
-		// A request the policies admit, refused while they are untrusted.
-		{webHost, ReasonIngressPolicyUntrusted, true},
+		{"8080-nobody.research.sandboxes.internal", ReasonSandboxNotFound},
+		{"8080-pool-abcde.direct.research.sandboxes.internal", ReasonSandboxNotClaimed},
+		{"8080-odd-claim.research.sandboxes.internal", ReasonBindingAmbiguous},
+		{"8080-gone-1.research.sandboxes.internal", ReasonPodNotActive},
+		{"8080-plain-1.research.sandboxes.internal", ReasonNoIngressPolicy},
+		{"9000-alice-1.research.sandboxes.internal", ReasonCallerNotAllowed},
+		{"8080-broken-1.research.sandboxes.internal", ReasonIngressPolicyInvalid},
 	}
 	var want []byte
 	for _, c := range cases {
-		h.pol.ready = nil
-		if c.untrusted {
-			h.pol.ready = errUntrusted
-		}
 		ev, im := h.refusedResponse(svc(c.host), c.reason)
 		if ev["reason"] != string(c.reason) {
 			t.Fatalf("%s: event reason %v", c.host, ev["reason"])

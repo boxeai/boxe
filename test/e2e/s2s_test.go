@@ -27,7 +27,7 @@
 // It relies on the run's zone for sandboxes.internal answering the
 // boxe-ingress Service address (e2eSeedDNS; the install's business per the
 // ingress gateway contract). Needs the stack
-// deployed from this tree (CRD schema revision 5, images rebuilt).
+// deployed from this tree (its CRDs applied, images rebuilt).
 // BOXE_E2E_KEEP=1 keeps the namespace.
 //
 //	go test -tags e2e ./test/e2e/ -run TestSandboxToSandbox -count=1 -v -timeout 60m
@@ -220,10 +220,6 @@ func s2sExpectedSchedule(seconds, every, gapAt, gap float64) []float64 {
 // Isolated: its own namespace; it adds a zone to CoreDNS and restores it, which no other isolated suite touches.
 func TestSandboxToSandbox(t *testing.T) {
 	parallelSuite(t, guestMiB(4, 256), s2sNS)
-	if got := strings.TrimSpace(dlKubectl(t, "get", "crd", "egresspolicies.boxe.boxeai.github.io",
-		"-o", `jsonpath={.metadata.annotations.boxe\.boxeai\.github\.io/schema-revision}`)); got != "7" {
-		t.Fatalf("EgressPolicy CRD schema revision %q, want 7: apply this tree's CRDs (make deploy)", got)
-	}
 
 	// Cluster DNS: the ingress domain is the boxe-ingress Service, for the
 	// Guests (through the DNS relay). boxe-egress never resolves it: it

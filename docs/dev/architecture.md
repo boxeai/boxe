@@ -106,7 +106,7 @@ Key Envoy and consistency invariants:
 - **Fixed filter chains:** Policy updates push only the internal listener's `filter_chain_matcher` over LDS (keeping open tunnels alive). Every identity/routing filter-state key is included in the connection-pool key, and upstream TLS session resumption is disabled (`max_session_keys: 0`) so SNI sessions never cross hosts.
 - **Policy compilation:** Effective policy is the union of selecting `EgressPolicy` objects in the Sandbox's namespace. Rules compile to `(hostPattern, leg, port)` slots; most-specific pattern wins; conflicts (`https` vs `tlsPassthrough`, or conflicting credential effects on one slot) reject every involved policy and deny their hosts. `Audit` rules only apply where no `Enforce` or rejected rule matches and never inject on would-deny.
 - **Narrowing resets & freshness:** When a Sandbox's compiled slots narrow, `boxe-node` resets its tunnels immediately and again after `-narrowing-window` (default 90 s). `boxe-node` and both gateways track positive API freshness (`internal/freshness`: active watches + 10 s heartbeat GET, stale after 30 s) and fail closed while stale.
-- **CRD skew guard (`internal/policyschema`):** Policy CRDs set `x-kubernetes-preserve-unknown-fields: true`, `EgressPolicy` carries a monotonic `schema-revision` guarded by `boxe-crd-revision`, and gateways/controller validate each unpaged policy LIST against `boxe-system/boxe-schema-sentinel` (plus canary fields) with strict decoding everywhere.
+- **Strict policy decoding:** Policy CRDs keep `x-kubernetes-preserve-unknown-fields: true`, and every reader decodes with `policy.Decode` / `ingresspolicy.Decode` so unknown or misspelled fields fail closed as `Invalid`. Fields whose absence widens access are only added in a new API version.
 
 ## 6. Credentials and Guest trust
 
@@ -137,6 +137,6 @@ All inbound traffic enters through `boxe-ingress` at `<port>-<sandbox>.<namespac
   - Pod & fence: `boxe-sandbox-pod`, `boxe-fence-pod-stamp`, `boxe-fence-pod-label`, `boxe-fence-netpol-writers`, `boxe-fence-namespace-label`.
   - Classes, labels & backend: `boxe-sandbox-class-use`, `boxe-backend-claim`, `boxe-backend-warm-pool`, `boxe-sandbox-owner`, `boxe-class-label`, `boxe-sandbox-label`.
   - Creator stamp: `boxe-creator-stamp-*` (3 mutating), `boxe-creator-*` (5 validating).
-  - Node & CRD: `boxe-node-own-node-taint`, `boxe-node-certificate-events`, `boxe-crd-revision`.
+  - Node: `boxe-node-own-node-taint`, `boxe-node-certificate-events`.
 - **Install settings:** Immutable ConfigMap `boxe-system/boxe-install` supplies `trustDomain`, `ingressDomain`, `ingressAudience`, `sandboxRuntimeClasses`, and `credentialProviders` to every component as required env vars. Authenticated users may `get` it for `boxectl`. See [install settings](../reference/install-settings.md).
 - **Observability:** Every enforcement point emits one structured decision event per decision (rate-limited per Sandbox at 100/s burst 1000 with suppression summaries; see [decision events](../reference/decision-events.md)). Prometheus metrics cover decisions, log health, freshness, policy state, and reconciles; optional alert rules live in [`deploy/monitoring/prometheus-rules.yaml`](../../deploy/monitoring/prometheus-rules.yaml).

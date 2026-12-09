@@ -7,9 +7,8 @@
 // test/e2e/ipstatus/objects.yaml; namespace boxe-e2e-ipstatus, deleted
 // afterwards (BOXE_E2E_KEEP=1 keeps it).
 //
-// It needs this build's boxe-controller image and deploy/charts/boxe/templates/settings.yaml,
-// deploy/charts/boxe/templates/ingress-schema-sentinel.yaml and deploy/charts/boxe/templates/boxe-controller.yaml
-// applied. It shows:
+// It needs this build's boxe-controller image and deploy/charts/boxe/templates/settings.yaml
+// and deploy/charts/boxe/templates/boxe-controller.yaml applied. It shows:
 //
 //   - a valid IngressPolicy gets Accepted=True with observedGeneration, a
 //     policy the gateway refuses (its selector does not parse; the CRD
@@ -146,7 +145,6 @@ func TestIngressPolicyStatus(t *testing.T) {
 	parallelSuite(t, guestMiB(1, 128), ipsNS)
 	for _, pre := range [][]string{
 		{"-n", "boxe-system", "get", "configmap", "boxe-install"},
-		{"-n", "boxe-system", "get", "ingresspolicy", "boxe-schema-sentinel"},
 	} {
 		if out, err := ipsRun("", "kubectl", append([]string{"--context", ipsCtx}, pre...)...); err != nil {
 			t.Fatalf("this build's chart is not installed (make deploy) (%s): %s", strings.Join(pre, " "), out)
@@ -182,9 +180,6 @@ func TestIngressPolicyStatus(t *testing.T) {
 		t.Errorf("Invalid message %q lacks the gateway's selector error", bad.Message)
 	}
 	t.Logf("ips-good: %+v\nips-bad: %+v", good, bad)
-	if out := ipsKubectl(t, "-n", "boxe-system", "get", "ingresspolicy", "boxe-schema-sentinel", "-o", "jsonpath={.status}"); strings.TrimSpace(out) != "" {
-		t.Errorf("the IngressPolicy schema sentinel got a status: %s", out)
-	}
 
 	// The user: the published settings, nothing else in boxe-system.
 	as := "--as=system:serviceaccount:" + ipsNS + ":ips-user"

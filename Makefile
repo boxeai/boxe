@@ -107,11 +107,9 @@ chart-test:
 	  { echo "helm-unittest $(HELM_UNITTEST_VERSION) is needed: helm plugin install https://github.com/helm-unittest/helm-unittest --version $(HELM_UNITTEST_VERSION) --verify=false"; exit 1; }
 	$(HELM) unittest deploy/charts/boxe
 
-# Deepcopy code in api/, the CRDs (the boxe chart's crds/) and the
-# EgressPolicy schema
-# and IngressPolicy schema sentinels' manifests are generated;
-# commit the output. hack/crd-preserve makes the two policy CRDs' spec
-# schemas non-pruning: every object node under spec is marked
+# Deepcopy code in api/ and the CRDs (the boxe chart's crds/) are
+# generated; commit the output. hack/crd-preserve makes the two policy CRDs'
+# spec schemas non-pruning: every object node under spec is marked
 # x-kubernetes-preserve-unknown-fields.
 CRDS := deploy/charts/boxe/crds
 CONTROLLER_GEN := go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.23.0
@@ -119,7 +117,6 @@ generate:
 	$(CONTROLLER_GEN) object paths=./api/...
 	$(CONTROLLER_GEN) crd paths=./api/... output:crd:artifacts:config=$(CRDS)
 	go run ./hack/crd-preserve $(CRDS)/boxe.boxeai.github.io_egresspolicies.yaml $(CRDS)/boxe.boxeai.github.io_ingresspolicies.yaml
-	go run ./hack/schema-sentinel deploy/charts/boxe/templates/schema-sentinel.yaml deploy/charts/boxe/templates/ingress-schema-sentinel.yaml
 
 # Lint the gRPC contracts under api/proto and regenerate their Go code (committed).
 BUF := go run github.com/bufbuild/buf/cmd/buf@v1.75.0

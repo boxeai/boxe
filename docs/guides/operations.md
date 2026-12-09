@@ -28,7 +28,7 @@ Runbook for operating a boxe install in namespace `boxe-system`.
    | `not_covered` / `name_not_covered` | Host/port/leg not matched (`NXDOMAIN` for DNS) | Policy `hosts`, `ports`, `http` vs `https` |
    | `route_not_matched` / `path_not_canonical` | Method/path disallowed or ambiguous (`..`, `%2F`) | Rule `routes` |
    | `policy_rejected` | Conflicting or invalid policies | `kubectl get egresspolicies` `Accepted` condition |
-   | `policy_unknown` | Stale API view or CRD skew guard | [CRD skew guard](#runbook-policy-schema-guard), [gateway](#runbook-gateway-api-stale), [`boxe-node`](#runbook-boxe-node-api-stale) |
+   | `policy_unknown` | Stale API view or unreadable policy cache | [Gateway stale](#runbook-gateway-api-stale) or [`boxe-node` stale](#runbook-boxe-node-api-stale) |
    | `credential_refused` (403) | Provider refused (missing grant, Secret/key, IAM role) | `boxe-egress` `credential not applied` logs; ConfigMap `boxe-credprovider-k8s-namespace-policy` |
    | `credential_provider_unknown` (500) | URI host not in `credentialProviders` | `boxe-install` ConfigMap |
    | `credential_unavailable` (503) | Provider down/slow or empty/control-char value | Provider pods/logs |
@@ -48,7 +48,6 @@ Apply optional Prometheus Operator rules from [`deploy/monitoring/prometheus-rul
 | `BoxeIngressNewNamesRateLimited`, `BoxeIngressLeafCapReached`, `BoxeIngressLiveLeavesNearCap`, `BoxeEgressSandboxCyclingIngressHostnames` | warning / critical | [Ingress minting limits](#runbook-ingress-minting-limits) |
 | `BoxeNodeAPIStale` | critical | [boxe-node API stale](#runbook-boxe-node-api-stale) |
 | `BoxeGatewayAPIStale` | critical | [Gateway API stale](#runbook-gateway-api-stale) |
-| `BoxeEgressPolicySchemaGuardDenying`, `BoxeIngressPolicySentinelInvalid` | critical | [Policy schema guard](#runbook-policy-schema-guard) |
 | `BoxePoliciesRejected` | warning | [Rejected policies](#runbook-rejected-policies) |
 | `BoxeIdentityTokenNotReady` | critical | [Sandbox Tokens not ready](#runbook-sandbox-tokens-not-ready) |
 | `BoxeCredentialProviderFailing` | warning | [Credential Provider failing](#runbook-credential-provider-failing) |
@@ -75,14 +74,6 @@ Apply optional Prometheus Operator rules from [`deploy/monitoring/prometheus-rul
 
 1. Check the alerting pod's `extproc` logs for the failing watch or heartbeat error.
 2. Fix API server reachability, node networking, or RBAC. Recovery is automatic once the API responds.
-
-### Runbook: policy schema guard
-
-Triggered when the `EgressPolicy` CRD revision is behind or `boxe-system/boxe-schema-sentinel` (EgressPolicy/IngressPolicy) is missing or pruned, causing gateways to deny all traffic.
-
-1. Apply the current release's CRDs: `kubectl apply --server-side -f deploy/charts/boxe/crds/`.
-2. If a sentinel was deleted or modified, restore it: `helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values`.
-3. Confirm the three schema gauges on `boxe-controller` return to `0`.
 
 ### Runbook: rejected policies
 
@@ -164,7 +155,7 @@ go run ./cmd/boxe-ingress-extproc session-key activate  # wait 30 m (--session-t
 go run ./cmd/boxe-ingress-extproc session-key retire    # --force skips waits
 ```
 
-## Upgrades and the CRD skew guard
+## Upgrades
 
 Always apply new CRDs first, then upgrade the Helm release (Flux `upgrade.crds: CreateReplace` and Argo CD do this automatically):
 
@@ -174,7 +165,7 @@ kubectl wait --for=condition=Established crd --all --timeout=60s
 helm -n boxe-system upgrade boxe deploy/charts/boxe -f my-values.yaml
 ```
 
-- **Why CRDs first & never downgrade:** Policy CRDs set `x-kubernetes-preserve-unknown-fields: true`, `EgressPolicy` carries a monotonic `schema-revision` guarded by `boxe-crd-revision`, and gateways reject policy lists unless `boxe-system/boxe-schema-sentinel` returns intact. Running new gateways on old CRDs fails closed until CRDs update; rolling back CRDs could prune widening fields on writes. **To roll back, run `helm -n boxe-system rollback boxe` and keep the newer CRDs.**
+- **Why CRDs first & never downgrade:** Policy CRDs keep `x-kubernetes-preserve-unknown-fields: true`, and every reader decodes strictly so unknown fields fail closed as `Invalid`. Applying an older, pruning CRD would silently drop newer fields on writes. **To roll back, run `helm -n boxe-system rollback boxe` and keep the newer CRDs.**
 - **Changing immutable `boxe-install` settings:** Delete `boxe-install` and immediately upgrade, then restart all boxe components and node kubelets (kubelets cache immutable ConfigMaps while pods reference them):
   ```shell
   kubectl -n boxe-system delete configmap boxe-install && \

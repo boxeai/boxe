@@ -421,7 +421,7 @@ func tcpPorts(cs []corev1.Container) []int32 {
 }
 
 // hostname is ingress.Host{Port, Name, Namespace}.String(domain) for a
-// claimed Sandbox (architecture section 8). It is written out rather than
+// claimed Sandbox (architecture section 7). It is written out rather than
 // imported so boxectl does not link the gateway; TestHostnameMatchesIngress
 // keeps the two equal.
 func hostname(port int32, claim, namespace, domain string) string {

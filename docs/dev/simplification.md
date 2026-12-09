@@ -38,14 +38,6 @@ Ordered by payoff. "Kind" says whether the item is mostly a decision or mostly e
 - **Open:** exactly which of the 18 policies go; not yet counted.
 - [ ] Decide.
 
-### 3. Retire the CRD skew guard when the API is frozen
-
-- **Kind:** decision; a security trade-off.
-- **Removes:** the schema sentinel, the canaries, the revision guard, the LIST gate and the status-write guards (`internal/policyschema`, 850 lines, plus logic in both gateways and the controller).
-- **Why it could go:** it exists because fields whose absence allows more were still being added to v1alpha1. The API rule already says such a field ships in a new version; a released API then has nothing to guard.
-- **Costs:** no protection against a deliberately downgraded CRD.
-- [ ] Decide, at the API freeze.
-
 ### 4. Fewer CAs, and rotation by cert-manager
 
 - **Kind:** engineering, after a check.
@@ -60,12 +52,8 @@ Ordered by payoff. "Kind" says whether the item is mostly a decision or mostly e
 - **Changes:** `console`, `sandboxcli`, `ctl`, `lint` and `policyfile` (about 9,000 lines) into their own module, so that what a reviewer audits is half the size. Nothing is cut.
 - [ ] Decide.
 
-## Left out on purpose
-
-- **Replacing Envoy with a Go proxy.** It would delete the xDS, SDS and connection-pool subtleties, but it rewrites the most security-sensitive path for a modest gain.
-
 ## Suggested order
 
 1. Items 1 and 2: decisions that shrink the surface at once.
-2. Items 3 and 4 at the API freeze.
+2. Item 4 at the API freeze.
 3. Item 5 whenever convenient.

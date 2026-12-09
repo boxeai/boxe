@@ -13,7 +13,6 @@ import (
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/policy"
-	"github.com/boxeai/boxe/internal/policyschema"
 )
 
 // Source reads the current Input (egress.Watcher.PolicyState, adapted). It
@@ -21,9 +20,9 @@ import (
 type Source func() (Input, error)
 
 // Patcher writes a JSON patch (application/json-patch+json) to an
-// EgressPolicy's status subresource. Its first op tests /spec: the
-// API server must refuse it, and the Patcher return an error, when the
-// policy as that API server decodes it differs.
+// EgressPolicy's status subresource. Its first op tests /metadata/uid, so a
+// policy deleted and re-created under the same name is not written from the
+// old one's verdict.
 type Patcher func(ctx context.Context, ref policy.PolicyRef, patch []byte) error
 
 // Metrics are boxe-controller's gauges and counters. Labels are bounded:
@@ -33,14 +32,6 @@ type Metrics struct {
 	// EgressPolicies by Accepted state ("accepted", "rejected"), reason and
 	// mode. Rejected policies are state="rejected".
 	Policies *prometheus.GaugeVec
-	// SchemaOutdated: boxe_egress_policy_crd_schema_outdated, 1 while the
-	// EgressPolicy CRD's schema revision is missing, unreadable or older
-	// than this build's (the gateway then denies all egress), else 0.
-	SchemaOutdated prometheus.Gauge
-	// SentinelInvalid: boxe_egress_policy_schema_sentinel_invalid, 1 while
-	// the EgressPolicy schema sentinel is missing or pruned (the gateway
-	// then denies all egress), else 0.
-	SentinelInvalid prometheus.Gauge
 	// Writes: boxe_egress_policy_status_writes_total{result}.
 	Writes *prometheus.CounterVec
 	// Syncs: boxe_egress_policy_status_syncs_total{result}: rounds that
@@ -55,14 +46,6 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "boxe_egress_policies",
 			Help: "EgressPolicies by Accepted state (accepted, rejected), reason and enforcement mode.",
 		}, []string{"state", "reason", "mode"}),
-		SchemaOutdated: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "boxe_egress_policy_crd_schema_outdated",
-			Help: "1 while the EgressPolicy CRD's schema revision is missing, unreadable or older than boxe's: boxe-egress then decides no policy and denies all egress.",
-		}),
-		SentinelInvalid: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "boxe_egress_policy_schema_sentinel_invalid",
-			Help: "1 while the EgressPolicy schema sentinel (boxe-system/boxe-schema-sentinel) is missing or pruned: boxe-egress then trusts no EgressPolicy LIST and denies all egress.",
-		}),
 		Writes: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "boxe_egress_policy_status_writes_total",
 			Help: "EgressPolicy status patches, by result (ok, error).",
@@ -77,7 +60,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m.Writes.WithLabelValues("error")
 	m.Syncs.WithLabelValues("ok")
 	m.Syncs.WithLabelValues("unready")
-	reg.MustRegister(m.Policies, m.SchemaOutdated, m.SentinelInvalid, m.Writes, m.Syncs)
+	reg.MustRegister(m.Policies, m.Writes, m.Syncs)
 	return m
 }
 
@@ -145,32 +128,12 @@ func (c *Controller) Sync(ctx context.Context) {
 		return
 	}
 	c.Metrics.Syncs.WithLabelValues("ok").Inc()
-	if in.SchemaErr != nil {
-		c.Metrics.SchemaOutdated.Set(1)
-	} else {
-		c.Metrics.SchemaOutdated.Set(0)
-	}
-	if in.SentinelErr != nil {
-		c.Metrics.SentinelInvalid.Set(1)
-	} else {
-		c.Metrics.SentinelInvalid.Set(0)
-	}
-	if in.SchemaErr != nil || in.SentinelErr != nil {
-		// The API server stores every write as it decodes the object,
-		// and under an older schema that prunes the policy for good. So no
-		// status is written from an untrusted state, not even to report it:
-		// the conditions go stale and the gauges and this log say why.
-		c.synced.Store(true)
-		c.Log.Warn("EgressPolicy status not written: the EgressPolicy schema is not trusted, and a write now would store pruned policies",
-			"schema", errString(in.SchemaErr), "sentinel", errString(in.SentinelErr))
-		return
-	}
 	statuses := Compute(in)
 	c.Metrics.Policies.Reset()
 	c.Metrics.zeroPolicies()
 	failed := false
 	for _, p := range in.Policies {
-		if p == nil || policyschema.IsSentinel(p.Namespace, p.Name) {
+		if p == nil {
 			continue
 		}
 		ref := policy.PolicyRef{Namespace: p.Namespace, Name: p.Name}
@@ -183,13 +146,13 @@ func (c *Controller) Sync(ctx context.Context) {
 			state = "rejected"
 		}
 		c.Metrics.Policies.WithLabelValues(state, st.Reason, string(st.Mode)).Inc()
-		patch, changed := c.patchFor(p, st, in.Specs[ref])
+		patch, changed := c.patchFor(p, st)
 		if !changed {
 			continue
 		}
 		if patch == nil {
 			failed = true
-			c.Log.Warn("EgressPolicy status not written: no spec as served to guard the write", "namespace", ref.Namespace, "name", ref.Name)
+			c.Log.Warn("EgressPolicy status not written: the patch could not be built", "namespace", ref.Namespace, "name", ref.Name)
 			continue
 		}
 		if err := c.Patch(ctx, ref, patch); err != nil {
@@ -211,11 +174,9 @@ func (c *Controller) Sync(ctx context.Context) {
 
 // patchFor is the status patch for p, and whether it changes anything.
 // lastTransitionTime moves only when the condition's status does. The patch
-// is a JSON patch whose first op tests /spec against spec, the policy's spec
-// as served, so the API server refuses the write if it decodes the
-// policy differently now, such as pruned by an older schema. With no spec
-// the patch is nil: the write is not made.
-func (c *Controller) patchFor(p *v1alpha1.EgressPolicy, st Status, spec json.RawMessage) ([]byte, bool) {
+// is a JSON patch whose first op tests /metadata/uid. A patch that cannot be
+// built is nil: the write is not made.
+func (c *Controller) patchFor(p *v1alpha1.EgressPolicy, st Status) ([]byte, bool) {
 	status := metav1.ConditionTrue
 	if !st.Accepted {
 		status = metav1.ConditionFalse
@@ -242,11 +203,8 @@ func (c *Controller) patchFor(p *v1alpha1.EgressPolicy, st Status, spec json.Raw
 	if old != nil && old.Status == want.Status && !old.LastTransitionTime.IsZero() {
 		want.LastTransitionTime = old.LastTransitionTime
 	}
-	if len(spec) == 0 {
-		return nil, true
-	}
 	b, err := json.Marshal([]map[string]any{
-		{"op": "test", "path": "/spec", "value": spec},
+		{"op": "test", "path": "/metadata/uid", "value": string(p.UID)},
 		{"op": "add", "path": "/status", "value": map[string]any{
 			"observedGeneration": p.Generation,
 			"conditions":         []metav1.Condition{want},
@@ -256,11 +214,4 @@ func (c *Controller) patchFor(p *v1alpha1.EgressPolicy, st Status, spec json.Raw
 		return nil, true
 	}
 	return b, true
-}
-
-func errString(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }

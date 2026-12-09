@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
@@ -24,7 +25,6 @@ import (
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/freshness"
 	"github.com/boxeai/boxe/internal/ingresspolicy"
-	"github.com/boxeai/boxe/internal/policyschema"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
@@ -45,19 +45,13 @@ type Cluster interface {
 	NodeAddress(name string) (netip.Addr, bool)
 }
 
-// Policies is the IngressPolicy cache, under the CRD skew guard.
+// Policies is the IngressPolicy cache.
 type Policies interface {
 	// PoliciesReady is nil when policies can be decided from the cache: it
-	// is synced from a LIST the gate trusted, its watch was opened under the
-	// IngressPolicy CRD's current generation and is not failing, and the
-	// schema sentinel in it is intact. An error that is
-	// policyschema.ErrUntrusted says the cache is not shown to be decoded
-	// under the current schema (ingress_policy_untrusted); any other says it
-	// cannot be read (policy_unknown).
+	// is synced and its watch is not failing.
 	PoliciesReady() error
-	// Policies returns every IngressPolicy in namespace but the schema
-	// sentinel, or PoliciesReady's error: nothing is ever decided from an
-	// untrusted cache.
+	// Policies returns every IngressPolicy in namespace, or PoliciesReady's
+	// error: nothing is ever decided from a cache that is not ready.
 	Policies(namespace string) ([]*v1alpha1.IngressPolicy, error)
 }
 
@@ -140,26 +134,17 @@ func reporting(list func(context.Context, metav1.ListOptions) (runtime.Object, e
 // a call succeeds again. With a freshness tracker (WithFreshness, the
 // gateway's), the view must also be proven fresh (internal/freshness), or
 // every decision is refused the same way.
-//
-// IngressPolicies are watched under the CRD skew guard, as boxe-egress
-// watches EgressPolicies (policyschema.Watch, the one copy of
-// that logic): the IngressPolicy CRD by name, a new IngressPolicy watch on
-// every change of its generation, every LIST through the gate (one unpaged
-// response holding an intact IngressPolicy schema sentinel) and the cached
-// sentinel held intact. Until all of that holds, no IngressPolicy is read.
 type Watcher struct {
 	TrustDomain string
 	Log         *slog.Logger
 
-	pods, sandboxes, nodes cache.SharedIndexInformer
-	podH, sbxH, nodeH      *health
-	pol                    *policyschema.Watch
+	pods, sandboxes, nodes, policies cache.SharedIndexInformer
+	podH, sbxH, nodeH, polH          *health
 	// fresh, if set, must judge the view fresh for anything to be decided.
 	fresh *freshness.Tracker
 
-	mu        sync.Mutex
-	memo      map[types.UID]convertedPolicy
-	memoCache *policyschema.Cache
+	mu   sync.Mutex
+	memo map[types.UID]convertedPolicy
 }
 
 type convertedPolicy struct {
@@ -171,7 +156,7 @@ type convertedPolicy struct {
 type WatcherOption func(*Watcher)
 
 // WithFreshness has t judge every watch the Watcher opens (Pod, Sandbox,
-// Node, the IngressPolicy CRD, IngressPolicy), and refuses every decision
+// Node, IngressPolicy), and refuses every decision
 // while t says the view is stale. The caller runs t's heartbeat.
 func WithFreshness(t *freshness.Tracker) WatcherOption {
 	return func(w *Watcher) { w.fresh = t }
@@ -187,16 +172,20 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, opts ...
 	if err != nil {
 		return nil, err
 	}
+	dc, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
 	w := &Watcher{
 		TrustDomain: trustDomain, Log: log,
 		podH: &health{name: "Pod", log: log}, sbxH: &health{name: "Sandbox", log: log},
-		nodeH: &health{name: "Node", log: log},
+		nodeH: &health{name: "Node", log: log}, polH: &health{name: "IngressPolicy", log: log},
 	}
 	for _, o := range opts {
 		o(w)
 	}
 	if w.fresh != nil {
-		for _, h := range []*health{w.podH, w.sbxH, w.nodeH} {
+		for _, h := range []*health{w.podH, w.sbxH, w.nodeH, w.polH} {
 			h.fresh = w.fresh.Watch(h.name)
 		}
 	}
@@ -241,19 +230,14 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, opts ...
 		return nil, err
 	}
 	// IngressPolicies unstructured, so that a field this build does not know
-	// is seen (and the policy refused) rather than dropped; the CRD by name,
-	// so RBAC grants it by resourceName.
-	crdLW, policyLW, err := policyschema.ClientListWatches(cfg, PolicyGVR, v1alpha1.IngressPolicyCRDName)
-	if err != nil {
-		return nil, err
-	}
-	if w.fresh != nil {
-		crdLW = w.fresh.Watch("IngressPolicy CRD").Wrap(crdLW)
-		policyLW = w.fresh.Watch("IngressPolicy").Wrap(policyLW)
-	}
-	if err := w.watchPolicies(crdLW, policyLW); err != nil {
-		return nil, err
-	}
+	// is seen (and the policy refused) rather than dropped.
+	w.watchPolicies(reporting(
+		func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			return dc.Resource(PolicyGVR).Namespace(metav1.NamespaceAll).List(ctx, o)
+		},
+		func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+			return dc.Resource(PolicyGVR).Namespace(metav1.NamespaceAll).Watch(ctx, o)
+		}, w.polH))
 	for _, x := range w.all() {
 		h := x.h
 		if err := x.inf.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *cache.Reflector, err error) {
@@ -266,18 +250,11 @@ func NewWatcher(cfg *rest.Config, trustDomain string, log *slog.Logger, opts ...
 	return w, nil
 }
 
-// watchPolicies sets the IngressPolicy side from these list-watches, under
-// the CRD skew guard.
-func (w *Watcher) watchPolicies(crdLW, policyLW cache.ListerWatcherWithContext) error {
-	pol, err := policyschema.NewWatch(policyschema.WatchConfig{
-		Schema: policyschema.Ingress, CRDName: v1alpha1.IngressPolicyCRDName, CRD: crdLW, Policies: policyLW,
-		Indexers: cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}, Log: w.Log,
-	})
-	if err != nil {
-		return err
-	}
-	w.pol = pol
-	return nil
+// watchPolicies sets the IngressPolicy informer, from this list-watch
+// (which reports to w.polH).
+func (w *Watcher) watchPolicies(lw *cache.ListWatch) {
+	w.policies = cache.NewSharedIndexInformer(lw, &unstructured.Unstructured{}, 0,
+		cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
 }
 
 func (w *Watcher) all() []struct {
@@ -287,13 +264,12 @@ func (w *Watcher) all() []struct {
 	return []struct {
 		inf cache.SharedIndexInformer
 		h   *health
-	}{{w.pods, w.podH}, {w.sandboxes, w.sbxH}, {w.nodes, w.nodeH}}
+	}{{w.pods, w.podH}, {w.sandboxes, w.sbxH}, {w.nodes, w.nodeH}, {w.policies, w.polH}}
 }
 
 // Run starts the informers; each cache reports synced once its first list
-// is in. The IngressPolicy watch opens once the CRD has been seen.
+// is in.
 func (w *Watcher) Run(ctx context.Context) {
-	w.pol.Run(ctx)
 	for _, x := range w.all() {
 		inf, h := x.inf, x.h
 		go inf.RunWithContext(ctx)
@@ -344,11 +320,11 @@ func (w *Watcher) freshErr() error {
 
 // Ready implements Cluster: the identity view (Pods, Sandboxes, Nodes). It
 // is not ready while the view is stale for any reason but the policy
-// watches, which PoliciesReady judges (so those refuse as policy_unknown).
+// watch, which PoliciesReady judges (so it refuses as policy_unknown).
 func (w *Watcher) Ready() error {
 	var fresh error
 	if w.fresh != nil {
-		fresh = w.fresh.ErrIgnoring("IngressPolicy CRD", "IngressPolicy")
+		fresh = w.fresh.ErrIgnoring("IngressPolicy")
 	}
 	return errors.Join(fresh, w.podH.ready(), w.sbxH.ready(), w.nodeH.ready())
 }
@@ -358,8 +334,7 @@ func (w *Watcher) PoliciesReady() error {
 	if err := w.freshErr(); err != nil {
 		return err
 	}
-	_, err := w.pol.Trusted()
-	return err
+	return w.polH.ready()
 }
 
 // Pod implements Cluster.
@@ -445,35 +420,25 @@ func InternalIP(n *corev1.Node) (netip.Addr, bool) {
 // that fails validation and whose selector cannot be parsed, so it allows
 // nothing and makes its namespace's denials PolicyInvalid.
 //
-// The schema sentinel is never a policy, whatever it selects. Conversions
-// are memoised per object version within one IngressPolicy watch: a new
-// watch (a CRD change) may serve the same version decoded under another
-// schema, so it starts a new memo.
+// Conversions are memoised per object version.
 func (w *Watcher) Policies(namespace string) ([]*v1alpha1.IngressPolicy, error) {
-	if err := w.freshErr(); err != nil {
+	if err := w.PoliciesReady(); err != nil {
 		return nil, err
 	}
-	c, err := w.pol.Trusted()
-	if err != nil {
-		return nil, err
-	}
-	objs, err := c.Indexer().ByIndex(cache.NamespaceIndex, namespace)
+	objs, err := w.policies.GetIndexer().ByIndex(cache.NamespaceIndex, namespace)
 	if err != nil {
 		return nil, err
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.memo == nil || w.memoCache != c {
-		w.memo, w.memoCache = map[types.UID]convertedPolicy{}, c
+	if w.memo == nil {
+		w.memo = map[types.UID]convertedPolicy{}
 	}
 	out := make([]*v1alpha1.IngressPolicy, 0, len(objs))
 	for _, o := range objs {
 		u, ok := o.(*unstructured.Unstructured)
 		if !ok {
 			return nil, fmt.Errorf("unexpected %T in the IngressPolicy cache", o)
-		}
-		if policyschema.Ingress.IsSentinel(u.GetNamespace(), u.GetName()) {
-			continue
 		}
 		if c, ok := w.memo[u.GetUID()]; ok && c.rv == u.GetResourceVersion() {
 			out = append(out, c.p)

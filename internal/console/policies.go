@@ -23,7 +23,6 @@ import (
 	"github.com/boxeai/boxe/internal/ctl"
 	"github.com/boxeai/boxe/internal/ingresspolicy"
 	"github.com/boxeai/boxe/internal/policy"
-	"github.com/boxeai/boxe/internal/policyschema"
 	"github.com/boxeai/boxe/internal/sandboxcli"
 )
 
@@ -48,30 +47,15 @@ func acceptedOf(conds []metav1.Condition, generation, observed int64) PolicyStat
 	return ps
 }
 
-// egressPolicies are the cluster's EgressPolicies in ns ("" all), without
-// the schema sentinel, which is never a policy, and the problems of each
-// the Egress Gateway rejects as Invalid for a field this build does not
-// know.
+// egressPolicies are the cluster's EgressPolicies in ns ("" all), and the
+// problems of each the Egress Gateway rejects as Invalid for a field this
+// build does not know.
 func (a *API) egressPolicies(ns string) ([]*v1alpha1.EgressPolicy, map[policy.PolicyRef][]string) {
-	var out []*v1alpha1.EgressPolicy
-	all, invalid := a.Cache.EgressPolicies(ns)
-	for _, p := range all {
-		if !policyschema.Egress.IsSentinel(p.Namespace, p.Name) {
-			out = append(out, p)
-		}
-	}
-	return out, invalid
+	return a.Cache.EgressPolicies(ns)
 }
 
 func (a *API) ingressPolicies(ns string) ([]*v1alpha1.IngressPolicy, map[ingresspolicy.PolicyRef]error) {
-	var out []*v1alpha1.IngressPolicy
-	all, invalid := a.Cache.IngressPolicies(ns)
-	for _, p := range all {
-		if !policyschema.Ingress.IsSentinel(p.Namespace, p.Name) {
-			out = append(out, p)
-		}
-	}
-	return out, invalid
+	return a.Cache.IngressPolicies(ns)
 }
 
 // undecodable shows a policy the gateway refuses for a field this build
@@ -354,9 +338,6 @@ func (a *API) explain(w http.ResponseWriter, r *http.Request) {
 	if len(unknown) > 0 {
 		var msgs []string
 		for _, ref := range slices.SortedFunc(maps.Keys(unknown), func(x, y policy.PolicyRef) int { return strings.Compare(x.String(), y.String()) }) {
-			if policyschema.Egress.IsSentinel(ref.Namespace, ref.Name) {
-				continue
-			}
 			msgs = append(msgs, ref.String()+": "+strings.Join(unknown[ref], "; "))
 		}
 		if len(msgs) > 0 {
@@ -816,7 +797,7 @@ func (a *API) credentials(w http.ResponseWriter, r *http.Request) {
 }
 
 // trustPolicy is the IAM trust policy a role needs so that only this
-// Team's Sandboxes can assume it (architecture section 6). The issuer is
+// Team's Sandboxes can assume it (architecture section 7). The issuer is
 // the install's public OIDC issuer, which the console cannot read; the
 // placeholder says so.
 func (a *API) trustPolicy(arn, ns string) string {

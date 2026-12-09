@@ -37,7 +37,7 @@ export type Session = {
 };
 
 export type Health = {
-  state: "ok" | "degraded" | "closed";
+  state: "ok" | "degraded";
   items: { name: string; ok: boolean; detail: string }[];
 };
 

@@ -92,13 +92,6 @@ rules:
 - apiGroups: [boxe.boxeai.github.io]
   resources: [ingresspolicies/status]
   verbs: [patch]
-# The CRD skew guard: the EgressPolicy CRD's annotation, reported by a
-# metric, and both CRDs' generations, on whose change the policy watches are
-# re-opened. Those two CRDs, by name.
-- apiGroups: [apiextensions.k8s.io]
-  resources: [customresourcedefinitions]
-  resourceNames: [egresspolicies.boxe.boxeai.github.io, ingresspolicies.boxe.boxeai.github.io]
-  verbs: [get, list, watch]
 # The per-namespace NetworkPolicy fence: writes boxe-fence in Team namespaces
 # and marks each namespace fenced (boxe.dev/fenced=true) once it is in place.
 - apiGroups: [""]

@@ -10,9 +10,9 @@ import (
 
 // Decode turns an EgressPolicy as the API server serves it into the typed
 // object, strictly: fields this build does not know are problems, which
-// reject the policy as Invalid (CompileInstall's invalid). Since schema revision 7 the API
-// server keeps unknown fields, so a misspelled field arrives here rather
-// than being pruned. The fields the build does know still name the hosts
+// reject the policy as Invalid (CompileInstall's invalid). The policy CRDs
+// keep unknown fields, so a misspelled field arrives here rather than being
+// pruned. The fields the build does know still name the hosts
 // the rejected policy keeps denying, and its selector, which selects as
 // written.
 //

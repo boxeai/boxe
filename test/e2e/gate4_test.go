@@ -187,10 +187,6 @@ type g4Setup struct {
 func g4Begin(t *testing.T) *g4Setup {
 	t.Helper()
 	e := &env{t: t, env: dockerEnv(t)}
-	if got := strings.TrimSpace(dlKubectl(t, "get", "crd", "egresspolicies.boxe.boxeai.github.io",
-		"-o", `jsonpath={.metadata.annotations.boxe\.boxeai\.github\.io/schema-revision}`)); got != "7" {
-		t.Fatalf("EgressPolicy CRD schema revision %q, want 7: apply this tree's CRDs (make deploy)", got)
-	}
 	run := g4Rand(t)
 	bName := "g4-b-" + run
 

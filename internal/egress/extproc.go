@@ -463,7 +463,7 @@ func eventReplaceHeaders(c *policy.Credential) *EventCredential {
 }
 
 // replaceHeaders applies a replaceHeaders effect to an allowed request
-// (docs/dev/architecture.md section 8), as Agent Substrate does:
+// (docs/dev/architecture.md section 6), as Agent Substrate does:
 //
 //  1. entries whose header the request does not carry are skipped: nothing
 //     to replace, so no injection and no fetch;
@@ -655,7 +655,7 @@ func refuse(status int, reason Reason) *extprocv3.ProcessingResponse {
 }
 
 // DECISION: the ingress hostname limit's refusal is 429, not 503 (docs/dev/architecture.md
-// section 8, "Sandbox Tokens as credentials").
+// section 6, "Credentials and Guest trust").
 // retryAfter is the Retry-After of an ingress_rate_limited refusal, the
 // default limit's refill interval.
 const retryAfter = "10"

@@ -50,6 +50,9 @@ CTX="$CTX" "$ROOT/hack/cert-manager-up.sh"
 # A branch may have installed the CRDs as a release of their own (boxe-crds):
 # forget that release, keeping the CRDs.
 kubectl --context "$CTX" -n "$NS" delete secret -l owner=helm,name=boxe-crds --ignore-not-found >/dev/null
+# Remove the retired boxe-crd-revision policy before applying CRDs that no
+# longer carry schema-revision, so upgrading an existing cluster succeeds.
+kubectl --context "$CTX" delete validatingadmissionpolicybinding,validatingadmissionpolicy boxe-crd-revision --ignore-not-found >/dev/null
 
 kubectl --context "$CTX" apply --server-side --force-conflicts --field-manager=helm -f "$CHART/crds/"
 kubectl --context "$CTX" wait --for=condition=Established crd --all --timeout=60s >/dev/null

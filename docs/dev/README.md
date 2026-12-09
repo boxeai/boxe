@@ -98,7 +98,7 @@ Stop your own processes by PID, never with broad `pkill` patterns.
 | `make lint-workflows` | `actionlint` and `zizmor` audit of `.github/`. |
 | `make verify` | Re-run `make generate proto` + `go mod tidy` and fail on drift. |
 | `make vulncheck` | Run `govulncheck`. |
-| `make generate` / `proto` | Regenerate deepcopy, CRDs, non-pruning markers, schema sentinels, and buf gRPC stubs. |
+| `make generate` / `proto` | Regenerate deepcopy, CRDs, non-pruning markers, and buf gRPC stubs. |
 | `make console-ui` / `console-test` | Rebuild `web/console` into `internal/console/ui/dist` (hash checked by Go test) / run Vitest UI tests. |
 | `make images` / `sandbox-base-image` | Build and push `:dev` images to `localhost:5001`. |
 | `make deploy` | Apply CRDs, Helm upgrade release `boxe` (`GATE_TIMING=production` for prod timings), restart components. |

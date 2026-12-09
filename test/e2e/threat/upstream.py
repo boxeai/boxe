@@ -1,6 +1,6 @@
 """Threat matrix (test/e2e/threat_test.go): an upstream behind an allowed
-credential rule whose /echo route reflects the request headers, the residual
-risk of architecture section 11.
+credential rule whose /echo route reflects the request headers, a residual
+risk of docs/security.md.
 
   GET /ok      200 "TM-OK", reflects nothing
   any /echo*   200, the body is the request line and every header as received

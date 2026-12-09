@@ -23,7 +23,7 @@ boxe assumes the Guest inside every Sandbox is hostile and keeps all enforcement
 6. **Destination integrity:** `boxe-egress` dials the policed hostname directly (never the Guest's IP), enforces `Host == SNI`, denies ambiguous paths (`..`, encoded `/`), and pins Credential Providers by `boxe-system` service account SPIFFE ID.
 7. **Default-deny ingress & isolation:** No pod-to-pod path exists. Inbound traffic enters only through `boxe-ingress` on declared `spec.ports` when an `IngressPolicy` allows the Caller.
 8. **Admin-controlled policy selection:** Policies select on class labels (`boxe.dev/class`, class `labels`) and derived `boxe.dev/sandbox`; Sandbox creators cannot set labels and need RBAC `use` on the `SandboxClass`.
-9. **Fail closed:** Unknown/stale API views, outdated CRDs, missing schema sentinels, unreachable ext_procs/providers, or unconfirmed `privileged_without_host_devices` all deny.
+9. **Fail closed:** Unknown/stale API views, policies with fields the component does not know, unreachable ext_procs/providers, or unconfirmed `privileged_without_host_devices` all deny.
 
 ## Threats, mitigations, and tests
 
@@ -67,6 +67,7 @@ Plan around these known limits:
   - Bridge CNIs (`cni0`, `docker0`), XDP on pod veths, and ahead-of-head TCX programs cause quarantine. `bpf_redirect_peer`, XDP redirects into a veth, `PACKET_QDISC_BYPASS`, and ARP skip the veth egress hook (Cilium is the supported CNI via `boxe-fence`; `boxe-node` emits `NotAppliedToSandboxes` when its TCX head skips CNI NetworkPolicy programs).
   - After a `boxe-node` restart, quarantined veth release restores only pod host routes from `ifalias`.
 - **Same-site ingress CSRF & ports:** All Sandboxes share one `<ingress-domain>` browser site, so `SameSite=Lax` cookies can be sent cross-Sandbox (host-only cookies still prevent reading across hostnames). Apps acting for People should check CSRF tokens or `Origin`. Namespace-wide `IngressPolicy` rules apply to any selected Sandbox that declares those ports.
+- **Older policy CRD downgrade:** An API server holding an older, pruning policy CRD silently drops newer widening fields (`routes`, `paths`, selectors) on writes; never apply an older CRD ([upgrades](guides/operations.md#upgrades)).
 - **Not yet tested end to end:** Real authoritative-DNS tunnelling, real-browser CSRF, and live AWS STS `sub` evaluation (tested against Floci).
 
 ## What boxe trusts

@@ -111,25 +111,6 @@ describe("boxe console UI", () => {
     }, { timeout: 2500 });
   });
 
-  it("shows the fail-closed banner when health reports closed", async () => {
-    const mockedFetch = window.fetch;
-    window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.endsWith("/api/health")) {
-        return new Response(JSON.stringify({
-          state: "closed",
-          items: [{ name: "Schema sentinel", ok: false, detail: "missing" }],
-        }), { status: 200, headers: { "Content-Type": "application/json" } });
-      }
-      return mockedFetch(input, init);
-    }) as typeof window.fetch;
-
-    render(<App />);
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("All egress is blocked.");
-    expect(screen.getByRole("button", { name: /All egress blocked/i })).toBeInTheDocument();
-  });
-
   it("shows a startup error alert when /api/session fails", async () => {
     window.fetch = (async () => new Response("upstream unavailable", { status: 503 })) as typeof window.fetch;
 

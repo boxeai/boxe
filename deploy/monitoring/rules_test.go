@@ -135,7 +135,7 @@ func TestRulesNameOnlyMetricsAndLabelsInTheCode(t *testing.T) {
 	}
 	// Each condition the operations guide promises an alert for has one.
 	for _, want := range []string{"BoxeIngressNewNamesRateLimited", "BoxeIngressLeafCapReached", "BoxeIngressLiveLeavesNearCap", "BoxeNodeAPIStale", "BoxeGatewayAPIStale",
-		"BoxeEgressPolicySchemaGuardDenying", "BoxeIngressPolicySentinelInvalid", "BoxePoliciesRejected", "BoxeIdentityTokenNotReady",
+		"BoxePoliciesRejected", "BoxeIdentityTokenNotReady",
 		"BoxeCredentialProviderFailing", "BoxeDecisionLogLagging", "BoxeDecisionEventWriteErrors"} {
 		if !slices.Contains(alerts, want) {
 			t.Errorf("no alert %s", want)

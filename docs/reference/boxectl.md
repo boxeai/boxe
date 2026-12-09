@@ -15,7 +15,7 @@ description: boxectl CLI commands, flags, exit codes, test-file formats, and lin
 | [`test`](#test) | no | Run offline EgressPolicy or IngressPolicy test files. |
 | [`explain`](#explain) | no | Evaluate one outbound request or inbound `INGRESS <port>` call and explain why. |
 | [`lint`](#lint) | no | Check policies for schema, compile, conflict, and risky-shape issues. |
-| [`version`](#version) | no | Print build version, API version, and schema revision. |
+| [`version`](#version) | no | Print build version and API version. |
 | [`sandbox`](#sandbox) | yes | `create`, `get`, `list`, `classes`, `exec`, `shell`, `delete`. |
 | [`console`](#console) | yes | Serve the local web UI on `127.0.0.1`. |
 
@@ -23,7 +23,7 @@ Exit codes: `0` success (for `explain`, any valid decision; for `lint`, no findi
 
 ## Policy input (`-f`) and common offline flags
 
-`-f <file|dir|->` is repeatable. Directories are walked recursively (skipping `.*` dirs and non-policy manifests, while still erroring on unknown kinds in `boxe.boxeai.github.io`); install schema sentinels are skipped automatically. Every policy is validated against its CRD OpenAPI schema + CEL rules (rejecting unknown fields) and compiled before `test` or `explain` runs.
+`-f <file|dir|->` is repeatable. Directories are walked recursively (skipping `.*` dirs and non-policy manifests, while still erroring on unknown kinds in `boxe.boxeai.github.io`). Every policy is validated against its CRD OpenAPI schema + CEL rules (rejecting unknown fields) and compiled before `test` or `explain` runs.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -150,7 +150,7 @@ Exits `1` if any finding has severity ≥ `--fail-on` (default `error`; ranking 
 
 ## `version`
 
-`boxectl version` prints build version, `EgressPolicy` API version, and schema revision.
+`boxectl version` prints build version and `EgressPolicy` API version.
 
 ## `sandbox`
 

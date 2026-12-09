@@ -123,32 +123,6 @@ spec:
         runbook_url: docs/guides/operations.md#runbook-gateway-api-stale
   - name: boxe-policy
     rules:
-    # The EgressPolicy CRD's schema revision is behind boxe's, or the schema
-    # sentinel is missing or pruned: boxe-egress decides no policy and
-    # denies all egress. Usually an upgrade that skipped the CRDs, or a
-    # deleted sentinel. Reported by boxe-controller (:9091/metrics).
-    - alert: BoxeEgressPolicySchemaGuardDenying
-      expr: max(boxe_egress_policy_crd_schema_outdated) == 1 or max(boxe_egress_policy_schema_sentinel_invalid) == 1
-      for: 1m
-      labels: {severity: critical}
-      annotations:
-        summary: boxe-egress denies all egress (CRD schema outdated or sentinel invalid)
-        description: >-
-          The EgressPolicy CRD's schema revision is missing or older than boxe's, or the schema sentinel
-          boxe-system/boxe-schema-sentinel is missing or pruned. boxe-egress trusts no policy and denies every request.
-        runbook_url: docs/guides/operations.md#runbook-policy-schema-guard
-    # The IngressPolicy schema sentinel is missing or pruned: boxe-ingress
-    # refuses every request (ingress_policy_untrusted).
-    - alert: BoxeIngressPolicySentinelInvalid
-      expr: max(boxe_ingress_policy_schema_sentinel_invalid) == 1
-      for: 1m
-      labels: {severity: critical}
-      annotations:
-        summary: boxe-ingress refuses all ingress (IngressPolicy sentinel invalid)
-        description: >-
-          The IngressPolicy schema sentinel boxe-system/boxe-schema-sentinel is missing or pruned. boxe-ingress trusts
-          no IngressPolicy and refuses every request as ingress_policy_untrusted.
-        runbook_url: docs/guides/operations.md#runbook-policy-schema-guard
     # A policy is rejected (Accepted False: Invalid or Conflict) and allows
     # nothing, for 15 minutes: long enough not to fire while someone fixes a
     # policy they just applied.

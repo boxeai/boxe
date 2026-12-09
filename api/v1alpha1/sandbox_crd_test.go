@@ -92,7 +92,7 @@ func TestSandboxCRDNames(t *testing.T) {
 }
 
 // noWidenField is one schema field and why its absence allows less
-// (docs/dev/architecture.md section 7).
+// (docs/dev/design-decisions.md, "A field whose absence allows more ships in a new API version").
 type noWidenField struct {
 	required bool
 	absent   string
@@ -115,9 +115,9 @@ var sandboxSpecFields = map[string]noWidenField{
 	"spec.ports":            {absent: "no port is declared, so ingress delivers to none"},
 }
 
-// walkSpec holds a schema to the no-widening rule (docs/dev/architecture.md
-// section 7): every field is listed in
-// fields, required exactly when listed so, with no default, no unknown
+// walkSpec holds a schema to the no-widening rule (docs/dev/design-decisions.md,
+// "A field whose absence allows more ships in a new API version"): every
+// field is listed in fields, required exactly when listed so, with no default, no unknown
 // fields, no free-form map and nothing but plain typed fields; lists only
 // where listed.
 func walkSpec(t *testing.T, fields map[string]noWidenField, path string, s apiextensionsv1.JSONSchemaProps, seen *[]string) {
@@ -156,7 +156,7 @@ func walkSpec(t *testing.T, fields map[string]noWidenField, path string, s apiex
 }
 
 // TestSandboxSchemaNoWidening holds the whole Sandbox schema to the rule
-// that no field's absence allows more (docs/dev/architecture.md section 7):
+// that no field's absence allows more (docs/dev/design-decisions.md, "A field whose absence allows more ships in a new API version"):
 //
 //   - the top level is apiVersion, kind, metadata, spec and status, and spec
 //     is required;

@@ -3,7 +3,6 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    boxe.boxeai.github.io/schema-revision: "7"
     controller-gen.kubebuilder.io/version: v0.23.0
   name: egresspolicies.boxe.boxeai.github.io
 spec:

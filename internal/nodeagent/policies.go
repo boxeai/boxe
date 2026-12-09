@@ -12,7 +12,6 @@ import (
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/policy"
-	"github.com/boxeai/boxe/internal/policyschema"
 )
 
 // ErrPolicyUnknown: the EgressPolicy cache cannot be trusted (not synced
@@ -31,8 +30,7 @@ var ErrPolicyUnknown = errors.New("egress policies unknown")
 // not know (a misspelling the API server keeps) is rejected as
 // Invalid here as there. It allows nothing, so the relay answers none of
 // its hosts and it adds no allowing slot, and the hosts it names stay
-// denied for every Sandbox its selector, as decoded, selects. The schema
-// sentinel is dropped, as by the gateway.
+// denied for every Sandbox its selector, as decoded, selects.
 type PolicyCache struct {
 	// List returns the cached EgressPolicies in a namespace, as served.
 	List func(namespace string) ([]*unstructured.Unstructured, error)
@@ -144,13 +142,7 @@ func (c *PolicyCache) Policy(namespace string, labels map[string]string) (*polic
 		if err != nil {
 			return nil, errors.Join(ErrPolicyUnknown, err)
 		}
-		served := make([]*unstructured.Unstructured, 0, len(objs))
-		for _, u := range objs {
-			if !policyschema.IsSentinel(u.GetNamespace(), u.GetName()) {
-				served = append(served, u)
-			}
-		}
-		dec.all, dec.invalid = policy.DecodeAll(served)
+		dec.all, dec.invalid = policy.DecodeAll(objs)
 		if c.Log != nil {
 			for ref, problems := range dec.invalid {
 				c.Log.Warn("EgressPolicy rejected: it holds what this build cannot decode", "namespace", ref.Namespace, "name", ref.Name, "problems", problems)

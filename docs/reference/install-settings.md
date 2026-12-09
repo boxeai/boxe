@@ -10,7 +10,7 @@ Install configuration lives in immutable ConfigMap `boxe-system/boxe-install` (r
 
 ## `boxe-install`
 
-Read once at container start (missing keys block startup and fail `boxe-sandbox-pod` admission closed). Authenticated users may `get` it for `boxectl`. Changing a value requires deleting and recreating the ConfigMap plus restarting components ([Operations](../guides/operations.md#upgrades-and-the-crd-skew-guard)).
+Read once at container start (missing keys block startup and fail `boxe-sandbox-pod` admission closed). Authenticated users may `get` it for `boxectl`. Changing a value requires deleting and recreating the ConfigMap plus restarting components ([Operations](../guides/operations.md#upgrades)).
 
 | Key | Default | Purpose |
 |---|---|---|
@@ -48,4 +48,4 @@ Policies select Sandboxes only on `boxe.dev/` labels; all other pod labels are i
 | `boxe.dev/creator` | Annotation on Sandboxes/claims/pods | Immutable requester username stamped at admission (`boxe-creator-*`); matched by `IngressPolicy` `creator: {}`. |
 | `boxe.dev/sandbox-node` | Node label (`"true"`) + taint (`NoSchedule`) | Dedicates nodes to Sandboxes and `boxe-node`. |
 | `boxe.dev/not-enforcing` | Node taint (`NoSchedule`) | Set at node join; removed/restored by `boxe-node` on its own node (`boxe-node-own-node-taint`); never tolerable by classes. |
-| `boxe.dev/credential-client`, `boxe.dev/trust-bundle`, `boxe.dev/ca-pool`, `boxe.dev/token-key-pool`, `app.kubernetes.io/part-of`, `boxe.boxeai.github.io/schema-*` | Internal `boxe-system` / CRD metadata | Internal NetworkPolicy targeting, bundle/pool markers, and CRD skew guard metadata. |
+| `boxe.dev/credential-client`, `boxe.dev/trust-bundle`, `boxe.dev/ca-pool`, `boxe.dev/token-key-pool`, `app.kubernetes.io/part-of` | Internal `boxe-system` metadata | Internal NetworkPolicy targeting and bundle/pool markers. |

@@ -77,8 +77,8 @@ export function Shell({ route, crumbs, children }: { route: Route; crumbs: Crumb
   const h = health.data;
   // Fail closed in the UI too: no answer is not "normal".
   const state = h?.state ?? (health.error ? "unknown" : "loading");
-  const bad = state === "closed" || state === "degraded" || state === "unknown";
-  const statusText = state === "ok" ? "All systems normal" : state === "closed" ? "All egress blocked" : state === "degraded" ? "Something needs a look" : state === "unknown" ? "Status unknown" : "Checking…";
+  const bad = state === "degraded" || state === "unknown";
+  const statusText = state === "ok" ? "All systems normal" : state === "degraded" ? "Something needs a look" : state === "unknown" ? "Status unknown" : "Checking…";
   const off = ov.data?.policiesRejected || 0;
 
   const nav = (t: Tab, label: string, hrefTo: string, extra?: ReactNode) => (
@@ -117,7 +117,7 @@ export function Shell({ route, crumbs, children }: { route: Route; crumbs: Crumb
           </button>
           {pop && (
             <div className="pop" id="statusPop" role="dialog" aria-label="boxe status">
-              <b>{state === "ok" ? "boxe is enforcing normally" : state === "closed" ? "boxe is blocking everything" : state === "degraded" ? "boxe is enforcing, with problems" : "boxe's status is unknown"}</b>
+              <b>{state === "ok" ? "boxe is enforcing normally" : state === "degraded" ? "boxe is enforcing, with problems" : "boxe's status is unknown"}</b>
               {h ? <ul>{h.items.map((it, i) => <li key={i} className={it.ok ? "" : "bad"}><span>{it.name}</span><span>{it.detail}</span></li>)}</ul>
                 : health.error ? <p className="muted" style={{ fontSize: "var(--s-2)" }}>{health.error}</p> : null}
               <p className="muted" style={{ fontSize: "var(--s-1)" }}>When anything is unknown, boxe blocks instead of guessing.</p>
@@ -149,10 +149,6 @@ export function Shell({ route, crumbs, children }: { route: Route; crumbs: Crumb
             <a className="btn primary" href="#new">New Sandbox</a>
           </div>
         </div></div>
-        {state === "closed" && (
-          <div className="banner" role="alert"><div className="banner-in"><b>All egress is blocked.</b>
-            <span>boxe can't trust its policy list because the schema sentinel is missing. Restore it by upgrading the release: <span className="mono">helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values</span>.</span></div></div>
-        )}
         {session.warnings.length > 0 && (
           <div className="warnbar"><div className="banner-in">{session.warnings.map((w, i) => <span key={i}>{w}</span>)}</div></div>
         )}
