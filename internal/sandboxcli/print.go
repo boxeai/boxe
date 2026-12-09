@@ -43,7 +43,6 @@ func writeSummary(w io.Writer, s Summary) {
 		fmt.Fprintf(tw, "Phase:\t%s\n", s.Phase)
 	}
 	fmt.Fprintf(tw, "Class:\t%s\n", orDash(s.Class))
-	fmt.Fprintf(tw, "Creator:\t%s\n", orDash(s.Creator))
 	if s.Bound {
 		fmt.Fprintf(tw, "State:\tbound: Sandbox %s, pod %s on %s (%s)\n", s.Sandbox, s.Pod, orDash(s.Node), orDash(s.PodPhase))
 	} else {
@@ -64,52 +63,23 @@ func writeSummary(w io.Writer, s Summary) {
 	_ = tw.Flush()
 
 	fmt.Fprintln(w, "\nEgress Policies:")
-	writePolicies(w, s.EgressPolicies, true)
-	fmt.Fprintln(w, "\nIngress Policies:")
-	writePolicies(w, s.IngressPolicies, false)
-	fmt.Fprintln(w, "\nIngress hostnames:")
-	if len(s.Hostnames) == 0 {
-		fmt.Fprintln(w, "  (no declared TCP ports)")
-	} else {
-		tw = tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "  PORT\tHOSTNAME\tOPENED BY")
-		for _, h := range s.Hostnames {
-			by := strings.Join(h.OpenedBy, ",")
-			if by == "" {
-				by = "(no rule)"
-			}
-			fmt.Fprintf(tw, "  %d\thttps://%s/\t%s\n", h.Port, h.Host, by)
-		}
-		_ = tw.Flush()
-	}
+	writePolicies(w, s.EgressPolicies)
 	writeWarnings(w, s.Warnings)
 }
 
-func writePolicies(w io.Writer, ps []PolicyStatus, mode bool) {
+func writePolicies(w io.Writer, ps []PolicyStatus) {
 	if len(ps) == 0 {
 		fmt.Fprintln(w, "  (none select this Sandbox)")
 		return
 	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	if mode {
-		fmt.Fprintln(tw, "  NAME\tMODE\tACCEPTED\tREASON")
-	} else {
-		fmt.Fprintln(tw, "  NAME\tPORTS\tACCEPTED\tREASON")
-	}
+	fmt.Fprintln(tw, "  NAME\tMODE\tACCEPTED\tREASON")
 	for _, p := range ps {
-		col := p.Mode
-		if !mode {
-			var ports []string
-			for _, port := range p.Ports {
-				ports = append(ports, fmt.Sprint(port))
-			}
-			col = orDash(strings.Join(ports, ","))
-		}
 		acc := p.Accepted
 		if p.Source == "computed" {
 			acc += " (computed)"
 		}
-		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", p.Name, col, acc, orDash(reasonText(p)))
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", p.Name, p.Mode, acc, orDash(reasonText(p)))
 	}
 	_ = tw.Flush()
 }
@@ -130,7 +100,7 @@ func printList(w io.Writer, ns string, ss []Summary) {
 		return
 	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tCLASS\tSTATE\tCERTIFICATE\tEGRESS\tINGRESS\tWARNINGS")
+	fmt.Fprintln(tw, "NAME\tCLASS\tSTATE\tCERTIFICATE\tEGRESS\tWARNINGS")
 	for _, s := range ss {
 		cert := "unknown"
 		switch {
@@ -145,8 +115,8 @@ func printList(w io.Writer, ns string, ss []Summary) {
 		if s.Bound {
 			state = "Bound"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\n", s.Name, orDash(s.Class), state, cert,
-			policyNames(s.EgressPolicies), policyNames(s.IngressPolicies), len(s.Warnings))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\n", s.Name, orDash(s.Class), state, cert,
+			policyNames(s.EgressPolicies), len(s.Warnings))
 	}
 	_ = tw.Flush()
 }

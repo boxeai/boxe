@@ -15,7 +15,6 @@ var docsReferencePages = []struct {
 	crd, page string
 }{
 	{"../../deploy/charts/boxe/crds/boxe.boxeai.github.io_egresspolicies.yaml", "../../docs/reference/egresspolicy.md"},
-	{"../../deploy/charts/boxe/crds/boxe.boxeai.github.io_ingresspolicies.yaml", "../../docs/reference/ingresspolicy.md"},
 	{"../../deploy/charts/boxe/crds/boxe.boxeai.github.io_sandboxes.yaml", "../../docs/reference/sandbox.md"},
 	{"../../deploy/charts/boxe/crds/boxe.boxeai.github.io_sandboxclasses.yaml", "../../docs/reference/sandboxclass.md"},
 }

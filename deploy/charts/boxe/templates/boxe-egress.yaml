@@ -37,16 +37,6 @@
 # Re-origination trusts the public roots of the Envoy image plus every key of
 # the optional ConfigMap boxe-egress-upstream-ca (PEM), concatenated at pod
 # start: restart boxe-egress after changing it.
-#
-# Sandbox to Sandbox: a request to an ingress hostname that a
-# sandboxToken rule allows goes to the Service boxe-ingress (cluster
-# egress_ingress), never to the name's DNS answer, verified against the
-# ingress serving CA only (ClusterTrustBundle signer boxe.dev/ingress-serving,
-# so the pod starts only once boxe-ca-publish published it), with no client
-# certificate, carrying the Sandbox Token boxe-extproc minted from
-# boxe-identity. --ingress-domain and --ingress-audience must equal
-# boxe-ingress's --ingress-domain and --token-audience, and boxe-node's
-# and boxe-controller's.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: boxe-egress, namespace: boxe-system}
@@ -142,7 +132,6 @@ spec:
         - {name: envoy-config, mountPath: /etc/envoy, readOnly: true}
         - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
         - {name: upstream-ca, mountPath: /var/run/boxe-egress/upstream-ca, readOnly: true}
-        - {name: ingress-ca, mountPath: /var/run/boxe-egress/ingress-ca, readOnly: true}
         - {name: connlog, mountPath: /var/run/boxe-egress/connlog}
         - {name: tmp, mountPath: /tmp}
       - name: extproc
@@ -158,17 +147,11 @@ spec:
         - --connection-log=/var/run/boxe-egress/connlog/connections.log
         - --sigv4-body-limit=1048576
         - --identity-addr=boxe-identity.boxe-system.svc:9443
-        - --ingress-domain=$(BOXE_INGRESS_DOMAIN)
-        - --ingress-audience=$(BOXE_INGRESS_AUDIENCE)
-        - --ingress-new-host-rate=0.1
-        - --ingress-new-host-burst=16
         - --credential-providers=$(BOXE_CREDENTIAL_PROVIDERS)
         {{- include "boxe.freshnessTimingArgs" . | nindent 8 }}
         env:
         {{- include "boxe.apiTimingEnv" . | nindent 8 }}
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
-        - {name: BOXE_INGRESS_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressDomain}}}
-        - {name: BOXE_INGRESS_AUDIENCE, valueFrom: {configMapKeyRef: {name: boxe-install, key: ingressAudience}}}
         - {name: BOXE_CREDENTIAL_PROVIDERS, valueFrom: {configMapKeyRef: {name: boxe-install, key: credentialProviders}}}
         - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
         - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
@@ -230,15 +213,6 @@ spec:
         configMap: {name: boxe-egress-upstream-ca, optional: true}
       - name: upstream-ca
         emptyDir: {sizeLimit: 2Mi}
-      # The only CA egress_ingress trusts: boxe-ingress's serving CA, itself
-      # name-constrained to the ingress domain. Envoy only.
-      - name: ingress-ca
-        projected:
-          sources:
-          - clusterTrustBundle:
-              signerName: boxe.dev/ingress-serving
-              labelSelector: {}
-              path: ca.pem
       - name: tmp
         emptyDir: {sizeLimit: 16Mi}
       # Envoy's connection log and boxe-extproc's offset in it. Outlives
@@ -258,7 +232,5 @@ data:
     {{- include "boxe.envoyFile" (list . "boxe-egress/component-certificate.yaml") | nindent 4 }}
   component-bundle.yaml: |
     {{- include "boxe.envoyFile" (list . "boxe-egress/component-bundle.yaml") | nindent 4 }}
-  ingress-serving-bundle.yaml: |
-    {{- include "boxe.envoyFile" (list . "boxe-egress/ingress-serving-bundle.yaml") | nindent 4 }}
   sandbox-identity-bundle.yaml: |
     {{- include "boxe.envoyFile" (list . "boxe-egress/sandbox-identity-bundle.yaml") | nindent 4 }}

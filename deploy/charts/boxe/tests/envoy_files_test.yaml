@@ -1,7 +1,7 @@
-suite: the gateways' Envoy configuration files
-# Each gateway's Envoy bootstrap and file-watched secrets are files under the
-# chart's envoy/ directory, rendered into its ConfigMap one key per file.
-templates: [templates/boxe-egress.yaml, templates/boxe-ingress.yaml]
+suite: the gateway's Envoy configuration files
+# The Egress Gateway's Envoy bootstrap and file-watched secrets are files under
+# the chart's envoy/ directory, rendered into its ConfigMap one key per file.
+templates: [templates/boxe-egress.yaml]
 release: {namespace: boxe-system}
 tests:
 - it: renders every file of envoy/boxe-egress/ into boxe-egress-envoy
@@ -11,12 +11,4 @@ tests:
   - matchRegex: {path: 'data["envoy.yaml"]', pattern: '(?m)^static_resources:$'}
   - matchRegex: {path: 'data["component-certificate.yaml"]', pattern: 'name: component_certificate'}
   - matchRegex: {path: 'data["component-bundle.yaml"]', pattern: 'name: component_bundle'}
-  - matchRegex: {path: 'data["ingress-serving-bundle.yaml"]', pattern: 'name: ingress_serving_bundle'}
   - matchRegex: {path: 'data["sandbox-identity-bundle.yaml"]', pattern: 'name: sandbox_identity_bundle'}
-- it: renders every file of envoy/boxe-ingress/ into boxe-ingress-envoy
-  template: templates/boxe-ingress.yaml
-  documentSelector: {path: metadata.name, value: boxe-ingress-envoy}
-  asserts:
-  - matchRegex: {path: 'data["envoy.yaml"]', pattern: '(?m)^static_resources:$'}
-  - matchRegex: {path: 'data["component-certificate.yaml"]', pattern: 'name: component_certificate'}
-  - matchRegex: {path: 'data["component-bundle.yaml"]', pattern: 'name: component_bundle'}

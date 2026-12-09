@@ -31,22 +31,22 @@ const (
 )
 
 // ClaimSummary reads a boxe Sandbox's claim ns/name, and everything its
-// summary needs, with c and summarizes it under trustDomain and
-// ingressDomain. boxe-controller writes the boxe Sandbox's status from it
+// summary needs, with c and summarizes it under trustDomain.
+// boxe-controller writes the boxe Sandbox's status from it
 // (internal/sandboxreconcile); boxectl reads that status.
-func ClaimSummary(ctx context.Context, c *Clients, ns, name, trustDomain, ingressDomain string, now time.Time) (Summary, error) {
+func ClaimSummary(ctx context.Context, c *Clients, ns, name, trustDomain string, now time.Time) (Summary, error) {
 	o, err := c.gather(ctx, ns, name)
 	if err != nil {
 		return Summary{}, err
 	}
-	return Summarize(o, site{TrustDomain: trustDomain, IngressDomain: ingressDomain}, now), nil
+	return Summarize(o, site{TrustDomain: trustDomain}, now), nil
 }
 
 // StatusFromSummary is the boxe Sandbox status boxe-controller writes for a
 // claim's summary. Phase and conditions are the reconciler's.
 func StatusFromSummary(s Summary) v1alpha1.SandboxStatus {
 	st := v1alpha1.SandboxStatus{
-		Creator: s.Creator, WarmPool: s.WarmPool, Binding: s.State, AgentSandbox: s.Sandbox,
+		WarmPool: s.WarmPool, Binding: s.State, AgentSandbox: s.Sandbox,
 		Pod: s.Pod, PodUID: s.PodUID, Node: s.Node, PodPhase: s.PodPhase, SPIFFEID: s.SPIFFEID,
 		Labels: s.Labels, Warnings: s.Warnings,
 	}
@@ -60,17 +60,9 @@ func StatusFromSummary(s Summary) v1alpha1.SandboxStatus {
 		t := metav1.NewTime(*c.At)
 		st.Certificate.RecordedAt = &t
 	}
-	conv := func(ps []PolicyStatus) []v1alpha1.SandboxPolicyStatus {
-		var out []v1alpha1.SandboxPolicyStatus
-		for _, p := range ps {
-			out = append(out, v1alpha1.SandboxPolicyStatus{Name: p.Name, Mode: p.Mode, Accepted: p.Accepted, Reason: p.Reason,
-				Message: p.Message, Source: p.Source, Ports: p.Ports})
-		}
-		return out
-	}
-	st.EgressPolicies, st.IngressPolicies = conv(s.EgressPolicies), conv(s.IngressPolicies)
-	for _, h := range s.Hostnames {
-		st.Hostnames = append(st.Hostnames, v1alpha1.SandboxHostname{Port: h.Port, Host: h.Host, OpenedBy: h.OpenedBy})
+	for _, p := range s.EgressPolicies {
+		st.EgressPolicies = append(st.EgressPolicies, v1alpha1.SandboxPolicyStatus{Name: p.Name, Mode: p.Mode, Accepted: p.Accepted, Reason: p.Reason,
+			Message: p.Message, Source: p.Source})
 	}
 	if len(st.Labels) == 0 {
 		st.Labels = nil
@@ -90,13 +82,9 @@ func SummaryOfSandbox(sb *v1alpha1.Sandbox, now time.Time) Summary {
 	st := sb.Status
 	s := Summary{
 		Kind: KindBoxeSandbox, Name: sb.Name, Namespace: sb.Namespace, Class: sb.Spec.ClassName, WarmPool: st.WarmPool,
-		Creator: st.Creator, State: st.Binding, Sandbox: st.AgentSandbox, Pod: st.Pod, PodUID: st.PodUID, Node: st.Node,
+		State: st.Binding, Sandbox: st.AgentSandbox, Pod: st.Pod, PodUID: st.PodUID, Node: st.Node,
 		PodPhase: st.PodPhase, SPIFFEID: st.SPIFFEID, Labels: map[string]string{}, Phase: string(st.Phase),
-		Conditions: st.Conditions, EgressPolicies: []PolicyStatus{}, IngressPolicies: []PolicyStatus{},
-		Hostnames: []Hostname{}, Warnings: []string{},
-	}
-	if s.Creator == "" {
-		s.Creator = sb.Annotations[annotationCreator]
+		Conditions: st.Conditions, EgressPolicies: []PolicyStatus{}, Warnings: []string{},
 	}
 	for k, v := range st.Labels {
 		s.Labels[k] = v
@@ -117,21 +105,9 @@ func SummaryOfSandbox(sb *v1alpha1.Sandbox, now time.Time) Summary {
 			s.Certificate.At = &t
 		}
 	}
-	conv := func(ps []v1alpha1.SandboxPolicyStatus) []PolicyStatus {
-		out := []PolicyStatus{}
-		for _, p := range ps {
-			out = append(out, PolicyStatus{Name: p.Name, Mode: p.Mode, Accepted: p.Accepted, Reason: p.Reason, Message: p.Message,
-				Source: p.Source, Ports: p.Ports})
-		}
-		return out
-	}
-	s.EgressPolicies, s.IngressPolicies = conv(st.EgressPolicies), conv(st.IngressPolicies)
-	for _, h := range st.Hostnames {
-		by := h.OpenedBy
-		if by == nil {
-			by = []string{}
-		}
-		s.Hostnames = append(s.Hostnames, Hostname{Port: h.Port, Host: h.Host, OpenedBy: by})
+	for _, p := range st.EgressPolicies {
+		s.EgressPolicies = append(s.EgressPolicies, PolicyStatus{Name: p.Name, Mode: p.Mode, Accepted: p.Accepted, Reason: p.Reason, Message: p.Message,
+			Source: p.Source})
 	}
 	s.Warnings = append(s.Warnings, st.Warnings...)
 	switch {

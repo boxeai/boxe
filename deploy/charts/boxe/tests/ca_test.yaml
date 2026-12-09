@@ -25,36 +25,20 @@ tests:
   asserts:
   - equal: {path: kind, value: Issuer}
   - equal: {path: spec.ca.secretName, value: boxe-egress-mitm-ca-root}
-- it: has four CAs, each a root and an intermediate, and no token issuer CA
+- it: has three CAs, each a root and an intermediate, and no token issuer CA
   documentSelector: {path: kind, value: Certificate, matchMany: true}
   asserts:
-  - matchRegex: {path: metadata.name, pattern: '^boxe-(component|sandbox|ingress-serving|egress-mitm)-ca-(root|intermediate)$'}
-- it: renders the self-signed Issuer, four CAs of three objects each, the component intermediate's Issuer and the publisher
+  - matchRegex: {path: metadata.name, pattern: '^boxe-(component|sandbox|egress-mitm)-ca-(root|intermediate)$'}
+- it: renders the self-signed Issuer, three CAs of three objects each, the component intermediate's Issuer and the publisher
   asserts:
-  - hasDocuments: {count: 21}
-- it: constrains the ingress serving root to the ingress domain and no IP address
-  documentSelector: {path: metadata.name, value: boxe-ingress-serving-ca-root}
-  set: {settings.ingressDomain: example.test}
-  asserts:
-  - equal:
-      path: spec.nameConstraints
-      value: {critical: true, permitted: {dnsDomains: [example.test]}, excluded: {ipRanges: [0.0.0.0/0, "::/0"]}}
-- it: constrains the ingress serving intermediate the same way
-  documentSelector: {path: metadata.name, value: boxe-ingress-serving-ca-intermediate}
-  set: {settings.ingressDomain: example.test}
-  asserts:
-  - equal:
-      path: spec.nameConstraints
-      value: {critical: true, permitted: {dnsDomains: [example.test]}, excluded: {ipRanges: [0.0.0.0/0, "::/0"]}}
-- it: constrains no other CA
+  - hasDocuments: {count: 18}
+- it: constrains no CA
   documentSelector: {path: metadata.name, value: boxe-sandbox-ca-intermediate}
   asserts:
   - notExists: {path: spec.nameConstraints}
-- it: gives the publisher the ingress domain and each intermediate's Secret
+- it: gives the publisher each intermediate's Secret
   documentSelector: {path: kind, value: ConfigMap}
-  set: {settings.ingressDomain: example.test}
   asserts:
-  - matchRegex: {path: 'data["config.json"]', pattern: '"ingressDomain":"example.test","name":"ingress-serving","secret":"boxe-ingress-serving-ca-intermediate"'}
   - matchRegex: {path: 'data["config.json"]', pattern: '"name":"egress-mitm","secret":"boxe-egress-mitm-ca-intermediate"'}
 - it: runs the publisher on schedule, never two at once
   documentSelector: {path: kind, value: CronJob}
@@ -67,10 +51,10 @@ tests:
   asserts:
   - lengthEqual: {path: rules, count: 1}
   - equal: {path: 'rules[0].verbs', value: [get]}
-  - equal: {path: 'rules[0].resourceNames', value: [boxe-component-ca-intermediate, boxe-sandbox-ca-intermediate, boxe-ingress-serving-ca-intermediate, boxe-egress-mitm-ca-intermediate]}
-- it: lets the publisher publish the five bundles and read the public roots
+  - equal: {path: 'rules[0].resourceNames', value: [boxe-component-ca-intermediate, boxe-sandbox-ca-intermediate, boxe-egress-mitm-ca-intermediate]}
+- it: lets the publisher publish the four bundles and read the public roots
   documentSelector: {path: kind, value: ClusterRole}
   asserts:
-  - equal: {path: 'rules[0].resourceNames', value: [boxe.dev/component-identity, boxe.dev/sandbox-identity, boxe.dev/ingress-serving, boxe.dev/egress-mitm, boxe.dev/guest-trust]}
+  - equal: {path: 'rules[0].resourceNames', value: [boxe.dev/component-identity, boxe.dev/sandbox-identity, boxe.dev/egress-mitm, boxe.dev/guest-trust]}
   - equal: {path: 'rules[1].verbs', value: [create, list]}
   - contains: {path: 'rules[2].resourceNames', content: "boxe.dev:guest-trust:primary"}

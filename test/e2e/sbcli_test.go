@@ -17,7 +17,7 @@
 //     SandboxClaims or agent-sandbox Sandboxes; boxe-controller makes the
 //     claim; create waits until the Sandbox's status says it is bound and
 //     boxe-node has recorded its certificate, then prints its SPIFFE ID, its
-//     Accepted EgressPolicy and IngressPolicy and its ingress hostname, with
+//     Accepted EgressPolicy, with
 //     no warnings; the SPIFFE ID and the policies are in the boxe Sandbox's
 //     own status;
 //
@@ -254,7 +254,7 @@ func TestSandboxCLI(t *testing.T) {
 
 	// create, as sbc-alice, waits for the Sandbox and prints its summary.
 	// The python image's CMD would exit; the args after -- replace it.
-	r = sbcBoxectl(t, bin, kc, "", "sandbox", "create", sbcClaim, "--class", sbcClass, "--port", "8080", "--timeout", "6m", "--", "sleep", "infinity")
+	r = sbcBoxectl(t, bin, kc, "", "sandbox", "create", sbcClaim, "--class", sbcClass, "--timeout", "6m", "--", "sleep", "infinity")
 	if r.code != 0 {
 		t.Fatalf("create: exit %d", r.code)
 	}
@@ -262,9 +262,7 @@ func TestSandboxCLI(t *testing.T) {
 		"Phase:        Ready",
 		"SPIFFE ID:    spiffe://boxe.local/ns/" + sbcNS + "/sandbox/" + sbcClaim,
 		"Certificate:  issued, serial",
-		"Creator:      " + sbcUser,
 		"Class:        " + sbcClass,
-		"https://8080-" + sbcClaim + "." + sbcNS + ".sandboxes.internal/",
 	} {
 		if !strings.Contains(r.out, want) {
 			t.Errorf("summary lacks %q", want)
@@ -285,9 +283,6 @@ func TestSandboxCLI(t *testing.T) {
 		EgressPolicies []struct {
 			Name, Accepted, Source string
 		} `json:"egressPolicies"`
-		IngressPolicies []struct {
-			Name, Accepted string
-		} `json:"ingressPolicies"`
 		Warnings []string `json:"warnings"`
 	}
 	r = sbcBoxectl(t, bin, kc, "", "sandbox", "get", sbcClaim, "-o", "json")
@@ -295,8 +290,7 @@ func TestSandboxCLI(t *testing.T) {
 		t.Fatalf("get -o json: exit %d %v", r.code, err)
 	}
 	if s.Kind != "Sandbox" || !s.Bound || !s.Certificate.Issued || len(s.Warnings) != 0 ||
-		len(s.EgressPolicies) != 1 || s.EgressPolicies[0].Name != "sbc" || s.EgressPolicies[0].Accepted != "True" || s.EgressPolicies[0].Source != "status" ||
-		len(s.IngressPolicies) != 1 || s.IngressPolicies[0].Accepted != "True" {
+		len(s.EgressPolicies) != 1 || s.EgressPolicies[0].Name != "sbc" || s.EgressPolicies[0].Accepted != "True" || s.EgressPolicies[0].Source != "status" {
 		t.Fatalf("summary %+v", s)
 	}
 
@@ -304,23 +298,8 @@ func TestSandboxCLI(t *testing.T) {
 	// own status, as boxe-controller wrote it.
 	const boxeRes = "sandboxes.boxe.boxeai.github.io"
 	if got := strings.TrimSpace(sbcAdmin(t, "", "-n", sbcNS, "get", boxeRes, sbcClaim, "-o",
-		`jsonpath={.status.phase} {.status.spiffeID} {.status.egressPolicies[*].name}={.status.egressPolicies[*].accepted} {.status.ingressPolicies[*].name}={.status.ingressPolicies[*].accepted}`)); got != "Ready spiffe://boxe.local/ns/"+sbcNS+"/sandbox/"+sbcClaim+" sbc=True sbc=True" {
+		`jsonpath={.status.phase} {.status.spiffeID} {.status.egressPolicies[*].name}={.status.egressPolicies[*].accepted}`)); got != "Ready spiffe://boxe.local/ns/"+sbcNS+"/sandbox/"+sbcClaim+" sbc=True" {
 		t.Fatalf("boxe Sandbox status %q", got)
-	}
-
-	// The boxe Sandbox's creator stamp names the user boxectl ran as; the
-	// claim's (both places) and the pod's equal it.
-	stamp := func(res, name, path string) string {
-		return strings.TrimSpace(sbcAdmin(t, "", "-n", sbcNS, "get", res, name, "-o", "jsonpath={"+path+`.annotations.boxe\.dev/creator}`))
-	}
-	if got := stamp(boxeRes, sbcClaim, ".metadata"); got != sbcUser {
-		t.Fatalf("boxe Sandbox creator stamp %q, want %q", got, sbcUser)
-	}
-	for _, got := range []string{stamp("sandboxclaims.extensions.agents.x-k8s.io", sbcClaim, ".metadata"),
-		stamp("sandboxclaims.extensions.agents.x-k8s.io", sbcClaim, ".spec.additionalPodMetadata"), stamp("pod", s.Pod, ".metadata")} {
-		if got != sbcUser {
-			t.Fatalf("claim or pod creator stamp %q, want the Sandbox's %q", got, sbcUser)
-		}
 	}
 	if got := sbcAdmin(t, "", "-n", sbcNS, "get", boxeRes, sbcClaim, "-o", "jsonpath={.metadata.managedFields[*].manager}"); !strings.Contains(got, "boxectl") {
 		t.Errorf("Sandbox not written by boxectl: managers %q", got)

@@ -1,8 +1,8 @@
 # The model-agent example, step 1 (order: team, class, credential,
 # egress-policy, then a Sandbox; see examples/README.md). Team namespace
 # research and the Role its members need for boxectl sandbox:
-# create, read and delete Sandboxes, read pods, Events and both policy
-# kinds, and exec into pods. It grants nothing that chooses labels (no
+# create, read and delete Sandboxes, read pods, Events and EgressPolicies,
+# and exec into pods. It grants nothing that chooses labels (no
 # SandboxClass, SandboxTemplate or SandboxClaim) and no access to Secrets.
 # Which classes the namespace may use is a separate grant (class.yaml).
 #
@@ -26,5 +26,5 @@ rules:
   resources: [pods/exec]
   verbs: [create, get]
 - apiGroups: [boxe.boxeai.github.io]
-  resources: [egresspolicies, ingresspolicies]
+  resources: [egresspolicies]
   verbs: [get, list]

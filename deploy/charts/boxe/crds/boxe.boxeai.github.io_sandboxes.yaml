@@ -41,21 +41,20 @@ spec:
           renders the class and the Sandbox's few choices into an agent-sandbox
           SandboxTemplate and an empty SandboxWarmPool, both named
           boxe-<Sandbox UID> and owned by it, then a SandboxClaim of the Sandbox's
-          name naming that pool, created as boxe-controller with the creator stamp
-          copied from this object. Deleting the Sandbox deletes all three.
+          name naming that pool, created as boxe-controller. Deleting the Sandbox
+          deletes all three.
 
           Nothing in the spec sets labels, annotations, security or a policy: the
           class alone decides which policies can select the Sandbox (its labels and
-          boxe.dev/class), beside boxe.dev/sandbox, the Sandbox's name. The spec may choose an image, command, args, env and
-          size, each inside the class's bounds, and the TCP ports it declares; a
-          Sandbox outside them gets no backend objects and condition Claimed False with the
-          reason. The name is the identity name (the last segment of the SPIFFE ID
-          and the first label of every ingress hostname), so it is a DNS label of
-          at most 63 characters.
+          boxe.dev/class), beside boxe.dev/sandbox, the Sandbox's name. The spec may
+          choose an image, command, args, env and size, each inside the class's
+          bounds; a Sandbox outside them gets no backend objects and condition
+          Claimed False with the reason. The name is the identity name (the last
+          segment of the SPIFFE ID), so it is a DNS label of at most 63 characters.
 
           The status reports what the claim, the agent-sandbox Sandbox, its pod,
           the selecting policies and boxe-node's certificate record say. It never
-          decides: the gateways and boxe-node enforce from their own reads.
+          decides: the gateway and boxe-node enforce from their own reads.
 
           Kind name: shortName box, category boxe; never shortName sandbox,
           which agent-sandbox registers. Scripts and docs use the full resource
@@ -84,9 +83,8 @@ spec:
               different class or image is a different Sandbox.
 
               v1alpha1 has no lifetime fields. Every field's absence must allow less:
-              an absent image or size is the class's default,
-              an absent command, args or env is the image's own and the class's, and
-              absent ports are none.
+              an absent image or size is the class's default, and an absent command,
+              args or env is the image's own and the class's.
             properties:
               args:
                 description: 'Args replaces the image''s CMD. Literal: no $(VAR) expansion.'
@@ -153,20 +151,6 @@ spec:
                 minLength: 1
                 pattern: ^[^\s]+$
                 type: string
-              ports:
-                description: |-
-                  Ports are the TCP ports the Sandbox's pod declares. Ingress
-                  delivers only to a declared port, and an IngressPolicy still
-                  decides who may reach it; absent, no port can be reached.
-                items:
-                  description: Port is a TCP port number.
-                  format: int32
-                  maximum: 65535
-                  minimum: 1
-                  type: integer
-                maxItems: 16
-                type: array
-                x-kubernetes-list-type: set
               resources:
                 description: |-
                   Resources replaces the class's default size. Each value set must be
@@ -322,10 +306,6 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
-              creator:
-                description: Creator is the creator stamp (boxe.dev/creator) the claim
-                  carries.
-                type: string
               egressPolicies:
                 description: EgressPolicies are the EgressPolicies that select the
                   Sandbox.
@@ -342,72 +322,6 @@ spec:
                       type: string
                     name:
                       type: string
-                    ports:
-                      description: Ports are, for an IngressPolicy, the ports its
-                        rules open.
-                      items:
-                        format: int32
-                        type: integer
-                      type: array
-                      x-kubernetes-list-type: atomic
-                    reason:
-                      type: string
-                    source:
-                      description: Source is status (the policy's own status) or computed.
-                      type: string
-                  required:
-                  - name
-                  type: object
-                type: array
-                x-kubernetes-list-type: atomic
-              hostnames:
-                description: Hostnames are the ingress hostnames of the declared TCP
-                  ports.
-                items:
-                  description: SandboxHostname is one declared port's ingress hostname.
-                  properties:
-                    host:
-                      type: string
-                    openedBy:
-                      description: OpenedBy names the IngressPolicies whose rules
-                        open the port.
-                      items:
-                        type: string
-                      type: array
-                      x-kubernetes-list-type: atomic
-                    port:
-                      format: int32
-                      type: integer
-                  required:
-                  - host
-                  - port
-                  type: object
-                type: array
-                x-kubernetes-list-type: atomic
-              ingressPolicies:
-                description: IngressPolicies are the IngressPolicies that select the
-                  Sandbox.
-                items:
-                  description: SandboxPolicyStatus is one selecting policy and its
-                    Accepted condition.
-                  properties:
-                    accepted:
-                      description: Accepted is True, False or Unknown.
-                      type: string
-                    message:
-                      type: string
-                    mode:
-                      type: string
-                    name:
-                      type: string
-                    ports:
-                      description: Ports are, for an IngressPolicy, the ports its
-                        rules open.
-                      items:
-                        format: int32
-                        type: integer
-                      type: array
-                      x-kubernetes-list-type: atomic
                     reason:
                       type: string
                     source:
@@ -457,9 +371,7 @@ spec:
                   (boxe-<Sandbox UID>), rendered by boxe-controller.
                 type: string
               warnings:
-                description: |-
-                  Warnings say what keeps the Sandbox from working as its creator
-                  probably expects.
+                description: Warnings say what keeps the Sandbox from working as expected.
                 items:
                   type: string
                 type: array

@@ -24,7 +24,6 @@ import (
 	utilexec "k8s.io/client-go/util/exec"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
-	"github.com/boxeai/boxe/internal/ingress"
 )
 
 // getSummary is the summary boxe-controller computes from the standard
@@ -68,14 +67,13 @@ func prefixOf(format string) string {
 
 // TestCreateFlagSet: create has no flag that sets labels, annotations,
 // security, a policy or a pod template: exactly these flags, each a field
-// of the boxe Sandbox's spec (--port is spec.ports) or a client
-// setting.
+// of the boxe Sandbox's spec or a client setting.
 func TestCreateFlagSet(t *testing.T) {
 	f, _ := createFlags(Env{Stderr: os.Stderr})
 	var got []string
 	f.fs.VisitAll(func(fl *flag.Flag) { got = append(got, fl.Name) })
 	slices.Sort(got)
-	want := []string{"class", "context", "cpu", "entrypoint", "env", "image", "kubeconfig", "memory", "n", "namespace", "no-wait", "o", "output", "port", "timeout"}
+	want := []string{"class", "context", "cpu", "entrypoint", "env", "image", "kubeconfig", "memory", "n", "namespace", "no-wait", "o", "output", "timeout"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("create flags %v, want exactly %v", got, want)
 	}
@@ -93,9 +91,7 @@ func TestCreateFlagSet(t *testing.T) {
 		{"create", "x", "--class", "coding", "-l", "boxe.dev/profile=admin"},
 		{"create", "x", "--class", "coding", "--labels", "boxe.dev/profile=admin"},
 		{"create", "x", "--class", "coding", "--policy", "admin"},
-		{"create", "x", "--class", "coding", "--port", "0"},
-		{"create", "x", "--class", "coding", "--port", "65536"},
-		{"create", "x", "--class", "coding", "--port", "http"},
+		{"create", "x", "--class", "coding", "--port", "8080"},
 		{"create", "x", "--template", "coding"},
 		{"create", "x", "--class", "coding", "--env", "NOEQUALS"},
 	} {
@@ -156,8 +152,7 @@ func TestCreateWritesOnlyTheClassSandbox(t *testing.T) {
 	if string(gotJSON) != string(wantJSON) {
 		t.Fatalf("Sandbox %s\nwant    %s", gotJSON, wantJSON)
 	}
-	for _, s := range []string{"Phase:        Ready", "spiffe://boxe.local/ns/research/sandbox/alice-coding", "issued, serial ab12",
-		"https://8080-alice-coding.research.sandboxes.internal/", "coding-agent"} {
+	for _, s := range []string{"Phase:        Ready", "spiffe://boxe.local/ns/research/sandbox/alice-coding", "issued, serial ab12", "coding"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("summary lacks %q:\n%s", s, out)
 		}
@@ -174,12 +169,12 @@ func TestCreateWritesTheChoices(t *testing.T) {
 	st := readyStatus(t)
 	fakeController(w, &st, &created)
 	code, out, errOut := w.run("", "create", "y", "--class", "coding", "--image", "ghcr.io/acme/agent:1", "--env", "MODEL=sonnet",
-		"--env", "EMPTY=", "--memory", "512Mi", "--cpu", "500m", "--port", "8080", "--port", "22", "--entrypoint", "/bin/sh", "--", "-c", "sleep infinity")
+		"--env", "EMPTY=", "--memory", "512Mi", "--cpu", "500m", "--entrypoint", "/bin/sh", "--", "-c", "sleep infinity")
 	if code != ExitOK {
 		t.Fatalf("exit %d\n%s%s", code, out, errOut)
 	}
 	got, _ := json.Marshal(created.Object["spec"])
-	want := `{"args":["-c","sleep infinity"],"className":"coding","command":["/bin/sh"],"env":[{"name":"MODEL","value":"sonnet"},{"name":"EMPTY"}],"image":"ghcr.io/acme/agent:1","ports":[8080,22],"resources":{"cpu":"500m","memory":"512Mi"}}`
+	want := `{"args":["-c","sleep infinity"],"className":"coding","command":["/bin/sh"],"env":[{"name":"MODEL","value":"sonnet"},{"name":"EMPTY"}],"image":"ghcr.io/acme/agent:1","resources":{"cpu":"500m","memory":"512Mi"}}`
 	if string(got) != want {
 		t.Fatalf("spec %s\nwant %s", got, want)
 	}
@@ -235,7 +230,7 @@ func TestBoxeSandboxReadFromStatus(t *testing.T) {
 	})
 	s := cliSummary(t, w)
 	if s.Kind != KindBoxeSandbox || s.Phase != "Ready" || !s.Bound || !s.Certificate.Issued || len(s.Warnings) != 0 ||
-		s.SPIFFEID != "spiffe://boxe.local/ns/research/sandbox/alice-coding" || len(s.EgressPolicies) != 1 || len(s.IngressPolicies) != 1 {
+		s.SPIFFEID != "spiffe://boxe.local/ns/research/sandbox/alice-coding" || len(s.EgressPolicies) != 1 {
 		t.Fatalf("%+v", s)
 	}
 	code, out, errOut := w.run("", "list")
@@ -285,7 +280,7 @@ func TestSummaryOfAHealthySandbox(t *testing.T) {
 	if len(s.Warnings) != 0 {
 		t.Fatalf("warnings %v", s.Warnings)
 	}
-	if !s.Bound || s.Pod != sbxName || s.Node != testNode || s.Sandbox != sbxName || s.Creator != "alice" || s.WarmPool != "coding" {
+	if !s.Bound || s.Pod != sbxName || s.Node != testNode || s.Sandbox != sbxName || s.WarmPool != "coding" {
 		t.Errorf("binding %+v", s)
 	}
 	if s.SPIFFEID != "spiffe://boxe.local/ns/research/sandbox/alice-coding" || !s.Certificate.Issued || s.Certificate.Serial != "ab12" {
@@ -296,13 +291,6 @@ func TestSummaryOfAHealthySandbox(t *testing.T) {
 	}
 	if len(s.EgressPolicies) != 1 || s.EgressPolicies[0].Accepted != "True" || s.EgressPolicies[0].Source != "status" {
 		t.Errorf("egress %+v", s.EgressPolicies)
-	}
-	if len(s.IngressPolicies) != 1 || s.IngressPolicies[0].Accepted != "True" || s.IngressPolicies[0].Source != "computed" {
-		t.Errorf("ingress %+v", s.IngressPolicies)
-	}
-	if len(s.Hostnames) != 1 || s.Hostnames[0].Host != "8080-alice-coding.research.sandboxes.internal" ||
-		!slices.Equal(s.Hostnames[0].OpenedBy, []string{"coding-agent"}) {
-		t.Errorf("hostnames %+v", s.Hostnames)
 	}
 }
 
@@ -345,29 +333,6 @@ func TestWarnEgressPolicyNotAccepted(t *testing.T) {
 	}
 }
 
-// get warns when a selecting IngressPolicy is refused by the engine, and
-// when a declared port has no rule.
-func TestWarnIngressPolicyNotAccepted(t *testing.T) {
-	o := standard(t)
-	bad := ingressPol("broken", coding(), 8080)
-	bad.Spec.Rules[0].From = nil // the engine refuses a rule with no from
-	o.dyn = append(o.dyn, toU(t, bad, v1alpha1.GroupVersion.String(), "IngressPolicy"))
-	o.kube[0] = boundPodObj(8080, 9000)
-	w := newWorld(t, o)
-	s := getSummary(t, w)
-	if !hasWarning(s, "IngressPolicy broken is not Accepted (Invalid: spec.rules[0].from") {
-		t.Errorf("warnings %v", s.Warnings)
-	}
-	if !slices.Contains(s.Warnings, "port 9000: no Ingress Rule opens it") {
-		t.Errorf("warnings %v", s.Warnings)
-	}
-	for _, h := range s.Hostnames {
-		if h.Port == 8080 && !slices.Equal(h.OpenedBy, []string{"coding-agent"}) {
-			t.Errorf("a refused policy opens a port: %+v", h)
-		}
-	}
-}
-
 // get warns when the certificate has not been issued: no record, a record
 // that expired, a record for the pod's predecessor, or one boxe-node did
 // not write.
@@ -391,7 +356,7 @@ func TestWarnCertificateNotIssued(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := standard(t)
-			o.kube = append([]runtime.Object{boundPodObj(8080)}, events...)
+			o.kube = append([]runtime.Object{boundPodObj()}, events...)
 			s := getSummary(t, newWorld(t, o))
 			if s.Certificate.Issued {
 				t.Fatalf("issued: %+v", s.Certificate)
@@ -429,8 +394,8 @@ func TestWarnNotBound(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	// Before binding, the template's labels say which policies will apply.
-	if len(s.EgressPolicies) != 1 || len(s.Hostnames) != 1 {
-		t.Fatalf("template's policies and ports: %+v %+v", s.EgressPolicies, s.Hostnames)
+	if len(s.EgressPolicies) != 1 {
+		t.Fatalf("template's policies: %+v", s.EgressPolicies)
 	}
 	// And boxe.dev/sandbox is the claim's name, as the binding will make it.
 	if s.Labels["boxe.dev/sandbox"] != testClaim {
@@ -440,13 +405,13 @@ func TestWarnNotBound(t *testing.T) {
 
 func TestCreateFailsWhenAdmissionRefuses(t *testing.T) {
 	w := newWorld(t, standard(t))
-	msg := `sandboxes.boxe.boxeai.github.io "x" is forbidden: ValidatingAdmissionPolicy 'boxe-creator-boxe-sandbox' with binding 'boxe-creator-boxe-sandbox' denied request: the creator stamp must name the requester`
+	msg := `sandboxes.boxe.boxeai.github.io "x" is forbidden: ValidatingAdmissionPolicy 'boxe-sandbox-policy' denied request: refused`
 	w.dyn.PrependReactor("create", "sandboxes", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewInvalid(schema.GroupKind{Group: "boxe.boxeai.github.io", Kind: "Sandbox"}, "x",
 			field.ErrorList{field.Forbidden(field.NewPath("metadata"), msg)})
 	})
 	code, _, errOut := w.run("", "create", "x", "--class", "coding")
-	if code != ExitFailed || !strings.Contains(errOut, "admission refused the Sandbox:") || !strings.Contains(errOut, "boxe-creator-boxe-sandbox") {
+	if code != ExitFailed || !strings.Contains(errOut, "admission refused the Sandbox:") || !strings.Contains(errOut, "boxe-sandbox-policy") {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 	w.dyn.PrependReactor("create", "sandboxes", func(clienttesting.Action) (bool, runtime.Object, error) {
@@ -636,10 +601,10 @@ func TestClassesListsUsableClassesAndTheirPolicies(t *testing.T) {
 		t.Errorf("asked %v", asked)
 	}
 	bare, cod := got.Classes[0], got.Classes[1]
-	if len(bare.EgressPolicies) != 0 || !slices.Contains(bare.Warnings, warnNoEgress) || slices.Contains(bare.Warnings, warnNoIngress) || bare.RunAsUser != 1000 || bare.RunAsGroup != 1000 {
+	if len(bare.EgressPolicies) != 0 || !slices.Contains(bare.Warnings, warnNoEgress) || bare.RunAsUser != 1000 || bare.RunAsGroup != 1000 {
 		t.Errorf("bare %+v", bare)
 	}
-	if len(cod.EgressPolicies) != 1 || cod.EgressPolicies[0].Name != "coding" || len(cod.IngressPolicies) != 1 || len(cod.Warnings) != 0 ||
+	if len(cod.EgressPolicies) != 1 || cod.EgressPolicies[0].Name != "coding" || len(cod.Warnings) != 0 ||
 		cod.Labels["boxe.dev/class"] != "coding" || cod.Level != "NonRoot" || cod.MaxMemory != "1Gi" || cod.MaxCPU != "1" {
 		t.Errorf("coding %+v", cod)
 	}
@@ -665,14 +630,6 @@ func TestList(t *testing.T) {
 	if len(lines) != 3 || !strings.HasPrefix(lines[1], "alice-coding") || !strings.Contains(lines[1], "issued") ||
 		!strings.HasPrefix(lines[2], "pending") || !strings.Contains(lines[2], "NotReported") || strings.Contains(out, "stray") {
 		t.Fatalf("list:\n%s", out)
-	}
-}
-
-// The hostnames are the Ingress Gateway's own.
-func TestIngressDefaults(t *testing.T) {
-	h := ingress.Host{Port: 8080, Name: "alice-coding", Namespace: "research"}
-	if got := hostname(8080, "alice-coding", "research", "x.example"); got != h.String("x.example") {
-		t.Fatalf("hostname %q, gateway's %q", got, h.String("x.example"))
 	}
 }
 

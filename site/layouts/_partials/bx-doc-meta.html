@@ -23,12 +23,6 @@
     (dict "k" "Scope" "v" "Namespaced")
     (dict "k" "Default" "v" "Default-deny (incl. DNS)")
   )
-  "docs/reference/ingresspolicy.md" (slice
-    (dict "k" "Kind" "v" "IngressPolicy")
-    (dict "k" "API Group" "v" "boxe.boxeai.github.io/v1alpha1")
-    (dict "k" "Scope" "v" "Namespaced")
-    (dict "k" "Default" "v" "Default-deny (all ports)")
-  )
   "docs/reference/boxectl.md" (slice
     (dict "k" "Binary" "v" "boxectl")
     (dict "k" "Modes" "v" "Offline policy + cluster CLI")
@@ -43,7 +37,7 @@
   )
   "docs/reference/decision-events.md" (slice
     (dict "k" "Format" "v" "Structured JSON log")
-    (dict "k" "Emitters" "v" "boxe-egress · boxe-ingress")
+    (dict "k" "Emitters" "v" "boxe-egress · boxe-node")
     (dict "k" "Secrets" "v" "URI only · never values")
     (dict "k" "Coverage" "v" "Every allow & deny")
   )
@@ -55,13 +49,13 @@
   )
   "docs/security.md" (slice
     (dict "k" "Guest Model" "v" "Always hostile (real root)")
-    (dict "k" "Enforcement" "v" "Outside VM (node + gateways)")
+    (dict "k" "Enforcement" "v" "Outside VM (node + gateway)")
     (dict "k" "Failure Mode" "v" "Fail-closed")
     (dict "k" "Proof" "v" "E2E Kata tests from Guest")
   )
   "GLOSSARY.md" (slice
     (dict "k" "Scope" "v" "Canonical vocabulary")
-    (dict "k" "Domains" "v" "Workloads · Egress · Ingress · Identity")
+    (dict "k" "Domains" "v" "Workloads · Egress · Identity")
     (dict "k" "Convention" "v" "Capitalised terms across docs")
     (dict "k" "Source" "v" "GLOSSARY.md")
   )

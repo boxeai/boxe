@@ -17,9 +17,9 @@ Lasting architectural choices that shape boxe and would look surprising without 
 
 ## Cilium NetworkPolicy fence guarded by admission
 
-- **Decision:** `boxe-controller` maintains a `boxe-fence` NetworkPolicy in each Team namespace (`boxe.dev/team: "true"`) limiting `boxe.dev/fenced: "true"` pods to `boxe-egress:8443` and ingress from the gateways, guarded by four admission policies (`boxe-fence-*`). Cilium is the supported CNI (`socketLB.hostNamespaceOnly=true`, `endpointRoutes.enabled=true`).
+- **Decision:** `boxe-controller` maintains a `boxe-fence` NetworkPolicy in each Team namespace (`boxe.dev/team: "true"`) limiting `boxe.dev/fenced: "true"` pods to `boxe-egress:8443` and denying all ingress, guarded by four admission policies (`boxe-fence-*`). Cilium is the supported CNI (`socketLB.hostNamespaceOnly=true`, `endpointRoutes.enabled=true`).
 - **Why:** Replaces `boxe-node`'s privileged nftables/BPF machinery and per-CNI refusal list with a standard Kubernetes primitive. Stamping `boxe.dev/fenced` at pod creation and locking it immutable closes the relabelling race; matching the NetworkPolicy writer guard on `boxe.dev/fenced` stops removing the Team label from opening the fence.
-- **Tradeoffs:** Team namespaces must be labelled `boxe.dev/team: "true"` before Sandbox pods are admitted. Until the Guest forwarder and direct ingress land (see [roadmap](roadmap.md)), `boxe-node` continues running beside the fence.
+- **Tradeoffs:** Team namespaces must be labelled `boxe.dev/team: "true"` before Sandbox pods are admitted. Until the Guest forwarder lands (see [roadmap](roadmap.md)), `boxe-node` continues running beside the fence.
 - **Rejected:** Reusing `boxe.dev/sandbox` (reserved for policy selection), fencing every non-system namespace on a shared cluster, kindnet (fails open when down).
 
 ## Host-veth confinement in `boxe-node` (being replaced by the Cilium fence)
@@ -29,9 +29,9 @@ Lasting architectural choices that shape boxe and would look surprising without 
 - **Tradeoffs:** High kernel/CNI coupling (incompatible with bridge CNIs, XDP, or `bpf_redirect_peer` without the Cilium fence); kubelet cannot probe Sandboxes over TCP (exec probes only); skips CNI `NetworkPolicy` on Sandbox pods.
 - **Rejected:** Kata `l3forwarding` (experimental, IPv4-only, Rust-only), custom VM launcher, allowlisting third-party BPF programs by name.
 
-## Gateways are stock Envoy with Go `ext_proc` sidecars
+## Egress Gateway is stock Envoy with Go `ext_proc` sidecars
 
-- **Decision:** Both gateways pair stock Envoy with Go sidecars: `ext_proc` for policy/credential decisions, SDS cert minters, and an LDS server pushing only the egress SNI matcher table.
+- **Decision:** `boxe-egress` pairs stock Envoy with Go sidecars: `ext_proc` for policy/credential decisions, an SDS cert minter, and an LDS server pushing only the egress SNI matcher table.
 - **Why:** HTTP parsing discrepancies are the highest-risk bug class in an intercepting proxy; Envoy's codec is battle-tested while Go handles policy, identity, and SigV4 cleanly. Matcher-only LDS updates preserve open tunnels.
 - **Tradeoffs:** Requires careful Envoy invariants (fixed filter chains, filter-state values in the connection-pool key, `max_session_keys: 0` on upstream clusters, buffered bodies for unsigned SigV4).
 - **Rejected:** Pure-Go proxy (parser risk), Substrate's Rust dynamic module (nested `filter_chain_matcher` suffices on stock Envoy), full xDS bootstrap (loses fail-closed listeners when sidecars are down).
@@ -45,7 +45,7 @@ Lasting architectural choices that shape boxe and would look surprising without 
 
 ## Stable CA roots with cert-manager-renewed intermediates, joined into one Guest bundle
 
-- **Decision:** cert-manager (1.17+) manages four CAs (component, Sandbox, ingress serving, egress MITM; the token issuer's DNS-only TLS cert comes from the component CA). Each CA has a 10-year self-signed root (`rotationPolicy: Never`) and a 30-day intermediate renewed with a new key 10 days before expiry. Signers read only intermediate Secrets and serve leaf + intermediate; verifiers trust only the root. CronJob `boxe-ca-publish` publishes the root `ClusterTrustBundle`s and merges `boxe.dev/public-roots` + the MITM root into one `boxe.dev/guest-trust` bundle mounted directly into `main` (no init container).
+- **Decision:** cert-manager (1.17+) manages three CAs (component, Sandbox, egress MITM; the token issuer's DNS-only TLS cert comes from the component CA). Each CA has a 10-year self-signed root (`rotationPolicy: Never`) and a 30-day intermediate renewed with a new key 10 days before expiry. Signers read only intermediate Secrets and serve leaf + intermediate; verifiers trust only the root. CronJob `boxe-ca-publish` publishes the root `ClusterTrustBundle`s and merges `boxe.dev/public-roots` + the MITM root into one `boxe.dev/guest-trust` bundle mounted directly into `main` (no init container).
 - **Why:** Stable root keys mean routine intermediate renewals never change trust bundles or break long-lived Guest processes, eliminating custom pool age-in/age-out rotation. No CA signer, publisher, gateway, or controller service account can read a root Secret (`boxe-credprovider-k8s` holds cluster-wide `get` on Secrets for Team credentials and refuses `boxe-system` via its default-deny namespace policy). Joining the Guest bundle cluster-side avoids a ~2 s init-container startup penalty per cold Sandbox.
 - **Tradeoffs:** Root compromise requires an unoverlapped maintenance re-key (see [Operations](../guides/operations.md#runbook-a-compromised-ca-root)). `boxe-guest-init` still mirrors the `0600` projected files to `0644` in `/run/boxe/trust` for non-root nested containers.
 - **Rejected:** Rotating roots with a custom age-in/age-out pool job (broke long-lived Guest processes after age-in), giving signers root-Secret access, `trust-manager` (does not write `ClusterTrustBundle`s), per-pod init container or sidecar.
@@ -66,7 +66,7 @@ Lasting architectural choices that shape boxe and would look surprising without 
 
 ## CRD-only API, typed `SandboxClass`es, and `agent-sandbox` behind a single seam
 
-- **Decision:** boxe exposes only CRDs (`Sandbox`, `SandboxClass`, `EgressPolicy`, `IngressPolicy`) with no custom API server. Sandboxes are created from cluster-scoped, typed `SandboxClass`es (never raw pod templates) gated by RBAC `use`. `boxe-controller` renders each Sandbox into a `SandboxTemplate`, empty `SandboxWarmPool` (required by agent-sandbox's `SandboxClaim`), and same-named `SandboxClaim` without adopting existing objects.
+- **Decision:** boxe exposes only CRDs (`Sandbox`, `SandboxClass`, `EgressPolicy`) with no custom API server. Sandboxes are created from cluster-scoped, typed `SandboxClass`es (never raw pod templates) gated by RBAC `use`. `boxe-controller` renders each Sandbox into a `SandboxTemplate`, empty `SandboxWarmPool` (required by agent-sandbox's `SandboxClaim`), and same-named `SandboxClaim` without adopting existing objects.
 - **Why:** Decouples users from agent-sandbox while keeping claims as the identity anchor. Typed classes ensure boxe owns every node-protecting pod field. Cold-only starts avoid warm-pool template-tracking and relabelling complexity in v1.
 - **Tradeoffs:** Every Sandbox starts cold. Admins cannot run a pod shape `SandboxClass` cannot express; `boxe-backend-writer` enforces one front door so only `boxe-controller` and `agent-sandbox` write backend objects.
 - **Rejected:** Aggregated API server, raw pod templates on classes, hand-written `SandboxTemplate`/direct-claim escape hatch (needed 7 extra admission policies and a second identity shape), `SandboxPool` warm-pool CRD in v1, adopting pre-existing objects by name.
@@ -74,34 +74,20 @@ Lasting architectural choices that shape boxe and would look surprising without 
 ## Client-side `boxectl`
 
 - **Decision:** `boxectl` talks directly to Kubernetes using the user's kubeconfig (`test`/`explain`/`lint` stay offline and never read it).
-- **Why:** No in-cluster server impersonating users or holding extra state; RBAC, creator stamps, and audit logs remain native.
+- **Why:** No in-cluster server impersonating users or holding extra state; RBAC and audit logs remain native.
 - **Tradeoffs:** Read summaries reflect Kubernetes object freshness.
-- **Rejected:** In-cluster control API or web UI behind `boxe-ingress` (impersonation threat model).
-
-## Creator stamping via in-process admission, without impersonation
-
-- **Decision:** `MutatingAdmissionPolicy` + `ValidatingAdmissionPolicy` stamp and lock `boxe.dev/creator` on boxe `Sandbox`es (and verify it on pods); `boxe-controller` copies the stamp onto claims it creates rather than impersonating users, and `boxe-backend-writer` prevents anyone else from creating claims or agent-sandbox Sandboxes.
-- **Why:** Gives `IngressPolicy`'s `creator` rule an unforgeable API-server record with no webhook in the write path and no unscoped impersonation power on `boxe-controller`.
-- **Tradeoffs:** External controllers acting for users must impersonate them.
-- **Rejected:** Mutating webhook, controller-wide user impersonation.
+- **Rejected:** In-cluster control API or web UI (impersonation threat model).
 
 ## Widening fields ship in a new API version; strict decoding everywhere
 
-- **Decision:** Any policy field whose absence allows more (`routes`, `paths`, selectors) is never added to a released API version — it ships in a new version. `Sandbox` and `SandboxClass` schemas are shaped so absence allows less (enforced by unit tests). Policy CRDs keep `x-kubernetes-preserve-unknown-fields: true` and all readers decode strictly (`policy.Decode` / `ingresspolicy.Decode`).
+- **Decision:** Any policy field whose absence allows more (`routes`, `paths`, selectors) is never added to a released API version — it ships in a new version. `Sandbox` and `SandboxClass` schemas are shaped so absence allows less (enforced by unit tests). Policy CRDs keep `x-kubernetes-preserve-unknown-fields: true` and all readers decode strictly (`policy.Decode`).
 - **Why:** Prevents silent policy widening across API upgrades without maintaining runtime schema sentinels, revision guards, or unpaged LIST gates.
 - **Tradeoffs:** Misspelled policy fields are accepted by the API server and rejected as `Invalid` by controllers/gateways (`boxectl lint` catches them offline). Nothing detects a deliberate downgrade to an older, pruning CRD (see [security](../security.md#residual-risks)).
 - **Rejected:** Runtime schema sentinels and CRD revision guards (high complexity before any API version is released).
 
 ## Narrowing resets tunnels; positive API freshness fails closed
 
-- **Decision:** On a policy narrowing, `boxe-node` resets all of that Sandbox's tunnels immediately and again after `-narrowing-window` (90 s default). `boxe-node` and both gateways track positive API freshness (active watches + 10 s heartbeat GET, stale after 30 s) and fail closed while stale.
+- **Decision:** On a policy narrowing, `boxe-node` resets all of that Sandbox's tunnels immediately and again after `-narrowing-window` (90 s default). `boxe-node` and `boxe-egress` track positive API freshness (active watches + 10 s heartbeat GET, stale after 30 s) and fail closed while stale.
 - **Why:** Open passthrough/WebSocket tunnels otherwise outlive policy removals, and client-go watches can die silently.
 - **Tradeoffs:** Narrowing cuts all streams of that Sandbox, not just affected hosts. API outages >30 s halt DNS and gateway decisions.
 - **Rejected:** Max connection duration, per-policy Envoy filter chains, in-memory `ext_proc` connection tracking, watch error handlers/bookmarks.
-
-## Per-hostname ingress certs and uniform refusals
-
-- **Decision:** `boxe-ingress` mints short-lived (15 min) leaves per exact hostname from a name-constrained CA (bounded by live-leaf cap and new-name rate limit) and returns uniform `403 not_allowed` between authentication and admission.
-- **Why:** Scopes host-only cookies and certs to one Sandbox port, limits blast radius, prevents minting exhaustion, and avoids leaking Sandbox existence.
-- **Tradeoffs:** Public CA trust for external callers remains open (see [roadmap](roadmap.md)).
-- **Rejected:** Per-namespace wildcard certificates.

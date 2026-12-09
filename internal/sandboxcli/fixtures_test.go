@@ -63,19 +63,12 @@ func uobj(apiVersion, kind, ns, name, uid string, spec map[string]any) *unstruct
 
 const extV = "extensions.agents.x-k8s.io/v1beta1"
 
-func templateObj(name string, labels map[string]string, ports ...int32) *unstructured.Unstructured {
-	var cp []any
-	for _, p := range ports {
-		cp = append(cp, map[string]any{"containerPort": int64(p)})
-	}
+func templateObj(name string, labels map[string]string) *unstructured.Unstructured {
 	l := map[string]any{}
 	for k, v := range labels {
 		l[k] = v
 	}
 	c := map[string]any{"name": "main", "image": "python"}
-	if cp != nil {
-		c["ports"] = cp
-	}
 	return uobj(extV, "SandboxTemplate", testNS, name, "", map[string]any{"podTemplate": map[string]any{
 		"metadata": map[string]any{"labels": l},
 		"spec":     map[string]any{"containers": []any{c}},
@@ -87,9 +80,7 @@ func poolObj(name, template string) *unstructured.Unstructured {
 }
 
 func claimObj(name, uid, pool string) *unstructured.Unstructured {
-	u := uobj(extV, "SandboxClaim", testNS, name, uid, map[string]any{"warmPoolRef": map[string]any{"name": pool}})
-	u.SetAnnotations(map[string]string{annotationCreator: "alice"})
-	return u
+	return uobj(extV, "SandboxClaim", testNS, name, uid, map[string]any{"warmPoolRef": map[string]any{"name": pool}})
 }
 
 func sandboxObj() *unstructured.Unstructured {
@@ -123,23 +114,19 @@ func classObj(name, profile string) *unstructured.Unstructured {
 }
 
 // boundPodObj is the claim's pod in binding state Claimed.
-func boundPodObj(ports ...int32) *corev1.Pod {
+func boundPodObj() *corev1.Pod {
 	yes := true
-	var cp []corev1.ContainerPort
-	for _, p := range ports {
-		cp = append(cp, corev1.ContainerPort{ContainerPort: p})
-	}
 	l := coding()
 	l[sandboxbinding.LabelClaimUID] = claimUID
 	l["app"] = "x"
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: testNS, Name: sbxName, UID: podUID, Labels: l,
-			Annotations: map[string]string{sandboxbinding.AnnotationClaimName: testClaim, annotationCreator: "alice"},
+			Annotations: map[string]string{sandboxbinding.AnnotationClaimName: testClaim},
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox",
 				Name: sbxName, UID: sbxUID, Controller: &yes}},
 		},
-		Spec:   corev1.PodSpec{NodeName: testNode, Containers: []corev1.Container{{Name: "main", Ports: cp}, {Name: "side"}}},
+		Spec:   corev1.PodSpec{NodeName: testNode, Containers: []corev1.Container{{Name: "main"}, {Name: "side"}}},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.0.0.5"},
 	}
 }
@@ -169,14 +156,6 @@ func egressPol(name string, sel map[string]string, accepted *metav1.Condition) *
 func acceptedCond(status metav1.ConditionStatus, reason, msg string, gen int64) *metav1.Condition {
 	return &metav1.Condition{Type: v1alpha1.ConditionAccepted, Status: status, Reason: reason, Message: msg, ObservedGeneration: gen,
 		LastTransitionTime: metav1.NewTime(testNow)}
-}
-
-func ingressPol(name string, sel map[string]string, ports ...v1alpha1.Port) *v1alpha1.IngressPolicy {
-	return &v1alpha1.IngressPolicy{
-		ObjectMeta: metav1.ObjectMeta{Namespace: testNS, Name: name, Generation: 1},
-		Spec: v1alpha1.IngressPolicySpec{SandboxSelector: v1alpha1.SandboxLabelSelector{MatchLabels: sel},
-			Rules: []v1alpha1.IngressRule{{Ports: ports, From: []v1alpha1.CallerSelector{{Creator: &v1alpha1.CreatorSelector{}}}}}},
-	}
 }
 
 // world is a fake cluster.
@@ -215,7 +194,7 @@ type worldOpts struct {
 	dyn  []runtime.Object
 	kube []runtime.Object
 	// settings is the published boxe-install ConfigMap's data; nil means
-	// the test install's (testTD, sandboxes.internal); noSettings leaves
+	// the test install's (testTD); noSettings leaves
 	// the ConfigMap out.
 	settings   map[string]string
 	noSettings bool
@@ -223,7 +202,7 @@ type worldOpts struct {
 
 func settingsCM(data map[string]string) *corev1.ConfigMap {
 	if data == nil {
-		data = map[string]string{"trustDomain": testTD, "ingressDomain": "sandboxes.internal", "ingressAudience": "boxe-ingress", "sandboxRuntimeClasses": "kata-qemu"}
+		data = map[string]string{"trustDomain": testTD, "sandboxRuntimeClasses": "kata-qemu"}
 	}
 	return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "boxe-system", Name: "boxe-install"}, Data: data}
 }
@@ -262,20 +241,18 @@ func newWorld(t *testing.T, o worldOpts) *world {
 }
 
 // standard is a healthy world: template, pool, claim bound to a running
-// pod with a current certificate record, an Accepted EgressPolicy and a
-// valid IngressPolicy opening the declared port.
+// pod with a current certificate record, and an Accepted EgressPolicy.
 func standard(t *testing.T) worldOpts {
 	return worldOpts{
 		dyn: []runtime.Object{
-			templateObj("coding", coding(), 8080),
+			templateObj("coding", coding()),
 			poolObj("coding", "coding"),
 			classObj("coding", "coding"),
 			claimObj(testClaim, claimUID, "coding"),
 			sandboxObj(),
 			toU(t, egressPol("coding", coding(), acceptedCond(metav1.ConditionTrue, v1alpha1.ReasonAccepted, "", 1)), v1alpha1.GroupVersion.String(), "EgressPolicy"),
-			toU(t, ingressPol("coding-agent", coding(), 8080), v1alpha1.GroupVersion.String(), "IngressPolicy"),
 		},
-		kube: []runtime.Object{boundPodObj(8080), certEvent("ab12", testNow.Add(30*time.Minute))},
+		kube: []runtime.Object{boundPodObj(), certEvent("ab12", testNow.Add(30*time.Minute))},
 	}
 }
 
@@ -323,8 +300,7 @@ var _ clienttesting.Action
 // boxeObj is a boxe Sandbox named testClaim with status st.
 func boxeObj(t *testing.T, st v1alpha1.SandboxStatus) *unstructured.Unstructured {
 	t.Helper()
-	sb := &v1alpha1.Sandbox{ObjectMeta: metav1.ObjectMeta{Namespace: testNS, Name: testClaim, UID: "boxe-uid-1",
-		Annotations: map[string]string{annotationCreator: "alice"}},
+	sb := &v1alpha1.Sandbox{ObjectMeta: metav1.ObjectMeta{Namespace: testNS, Name: testClaim, UID: "boxe-uid-1"},
 		Spec: v1alpha1.SandboxSpec{ClassName: "coding"}, Status: st}
 	return toU(t, sb, v1alpha1.GroupVersion.String(), "Sandbox")
 }
@@ -334,7 +310,7 @@ func boxeObj(t *testing.T, st v1alpha1.SandboxStatus) *unstructured.Unstructured
 func readyStatus(t *testing.T) v1alpha1.SandboxStatus {
 	t.Helper()
 	w := newWorld(t, standard(t))
-	s, err := ClaimSummary(context.Background(), &Clients{Kube: w.kube, Dynamic: w.dyn}, testNS, testClaim, testTD, "sandboxes.internal", testNow)
+	s, err := ClaimSummary(context.Background(), &Clients{Kube: w.kube, Dynamic: w.dyn}, testNS, testClaim, testTD, testNow)
 	if err != nil {
 		t.Fatal(err)
 	}

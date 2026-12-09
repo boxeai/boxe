@@ -15,8 +15,7 @@
 // compromised root) the previous root must stop being trusted at once.
 //
 // Fail closed: a CA whose Secret is missing or whose root is not a
-// self-signed CA valid now (for the ingress serving CA, with exactly the
-// ingress domain's name constraints), or does not sign its intermediate, is
+// self-signed CA valid now, or does not sign its intermediate, is
 // not published: its bundle stays as it was and the run fails.
 package capublish
 
@@ -48,14 +47,11 @@ import (
 // Known is each CA boxe publishes, by name.
 var Known = map[string]struct {
 	TrustBundle, Signer, BundleLabel string
-	// Constrained: the root must be name-constrained to the ingress domain.
-	Constrained bool
 	// Guest: the Guest trust bundle carries this CA's root.
 	Guest bool
 }{
 	"component-identity": {TrustBundle: "boxe.dev:component-identity:primary", Signer: "boxe.dev/component-identity", BundleLabel: "component-identity"},
 	"sandbox-identity":   {TrustBundle: "boxe.dev:sandbox-identity:primary", Signer: "boxe.dev/sandbox-identity", BundleLabel: "sandbox-identity"},
-	"ingress-serving":    {TrustBundle: "boxe.dev:ingress-serving:primary", Signer: "boxe.dev/ingress-serving", BundleLabel: "ingress-serving", Constrained: true},
 	"egress-mitm":        {TrustBundle: "boxe.dev:egress-mitm:primary", Signer: "boxe.dev/egress-mitm", BundleLabel: "egress-mitm", Guest: true},
 }
 
@@ -84,9 +80,6 @@ type CAConfig struct {
 	// Secret is the CA intermediate's kubernetes.io/tls Secret; its ca.crt
 	// is the root.
 	Secret string `json:"secret"`
-	// IngressDomain is required for ingress-serving: its root must be
-	// name-constrained to it.
-	IngressDomain string `json:"ingressDomain,omitempty"`
 }
 
 // LoadConfig reads and checks a Config file.
@@ -112,7 +105,7 @@ func (c *Config) Validate() error {
 	}
 	seen := map[string]bool{}
 	for _, ca := range c.CAs {
-		k, ok := Known[ca.Name]
+		_, ok := Known[ca.Name]
 		switch {
 		case !ok:
 			return fmt.Errorf("unknown CA %q", ca.Name)
@@ -120,10 +113,6 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("CA %q listed twice", ca.Name)
 		case ca.Secret == "":
 			return fmt.Errorf("CA %q: secret is required", ca.Name)
-		case k.Constrained && ca.IngressDomain == "":
-			return fmt.Errorf("CA %q: ingressDomain is required", ca.Name)
-		case !k.Constrained && ca.IngressDomain != "":
-			return fmt.Errorf("CA %q: ingressDomain applies to ingress-serving only", ca.Name)
 		}
 		seen[ca.Name] = true
 	}
@@ -187,11 +176,7 @@ func publishCA(ctx context.Context, cs kubernetes.Interface, namespace string, c
 	if err != nil {
 		return nil, fmt.Errorf("Secret %s/%s: %w", namespace, ca.Secret, err)
 	}
-	constrainTo := ""
-	if k.Constrained {
-		constrainTo = ca.IngressDomain
-	}
-	if err := localca.CheckRoot(root, constrainTo, now); err != nil {
+	if err := localca.CheckRoot(root, "", now); err != nil {
 		return nil, fmt.Errorf("Secret %s/%s: %w", namespace, ca.Secret, err)
 	}
 	pemRoot := localca.RootPEM(root)

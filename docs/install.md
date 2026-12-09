@@ -25,7 +25,7 @@ cosign verify ghcr.io/boxeai/boxe/boxe-node:<version> \
 | Cilium 1.20+ | Enforces `boxe-fence`. Needs `socketLB.hostNamespaceOnly=true` (required for ClusterIP Services from Kata VMs) and `endpointRoutes.enabled=true` (needed while `boxe-node` runs beside the fence). |
 | Kata Containers | MicroVM `RuntimeClass` (e.g. `kata-qemu`). Set `privileged_without_host_devices = true` on the containerd handler for `Privileged` classes (set by `kata-deploy`). |
 | agent-sandbox (core + extensions) | Pod lifecycle backend. |
-| cert-manager 1.17+ (with webhook) | Issues boxe's four CA roots and renewing intermediates (1.17+ enables `nameConstraints` by default). |
+| cert-manager 1.17+ (with webhook) | Issues boxe's three CA roots and renewing intermediates. |
 | Separate sandbox and platform nodes | Sandbox nodes: label `boxe.dev/sandbox-node=true` and taints `boxe.dev/sandbox-node=true:NoSchedule` + `boxe.dev/not-enforcing:NoSchedule`. Gateways/controllers run on non-sandbox nodes. |
 | Node networking details | Exempt any system namespaces running on sandbox nodes via `node.exemptNamespaces` (default: `kube-system`, `local-path-storage`). Keep IPVS NodePorts outside `boxe-node`'s `-port-range` (`20000-29999`) and `net.mpls.conf.<veth>.input = 0`. |
 
@@ -75,12 +75,10 @@ Chart `settings.*` values render into immutable ConfigMap `boxe-system/boxe-inst
 | Value | Default | Purpose |
 |---|---|---|
 | `settings.trustDomain` | `boxe.local` | SPIFFE trust domain for components and Sandboxes. |
-| `settings.ingressDomain` | `sandboxes.internal` | DNS domain for `<port>-<sandbox>.<namespace>.<ingressDomain>`. |
-| `settings.ingressAudience` | `boxe-ingress` | Sandbox Token audience accepted by `boxe-ingress`. |
 | `settings.sandboxRuntimeClasses` | `[kata-qemu]` | Allowed Kata `RuntimeClass`es for Sandbox pods. |
 | `settings.credentialProviders` | `k8s.boxe.dev`, `aws.boxe.dev` | Registered Credential Providers ([reference](reference/credential-providers.md#selecting-providers-credentialproviders)). |
 
-See [Install settings](reference/install-settings.md) for all keys and flags. Pass `--ingress-domain` and `--ingress-audience` to offline `boxectl` commands when using non-default values.
+See [Install settings](reference/install-settings.md) for all keys and flags.
 
 ## Publish the public roots
 
@@ -99,7 +97,6 @@ Create `my-values.yaml` with your settings (released charts need no `image.*` ov
 
 ```yaml
 settings:
-  ingressDomain: sandboxes.example.com
   sandboxRuntimeClasses: [kata-qemu]
 ```
 
@@ -123,7 +120,7 @@ The chart installs into `boxe-system` only and deploys CRDs (`crds/`), `boxe-ins
 
 ### Images and placement
 
-Released charts default to `ghcr.io/boxeai/boxe/<name>:<version>`; the repo chart defaults to kind's `localhost:5001/boxe/<name>:dev` ([local registry](dev/README.md#images-and-the-local-registry)). Copy [`examples/install-values/values.yaml`](../examples/install-values/values.yaml) to configure your registry, `platform.*` placement, `node.exemptNamespaces`, or OIDC, and preview with:
+Released charts default to `ghcr.io/boxeai/boxe/<name>:<version>`; the repo chart defaults to kind's `localhost:5001/boxe/<name>:dev` ([local registry](dev/README.md#images-and-the-local-registry)). Copy [`examples/install-values/values.yaml`](../examples/install-values/values.yaml) to configure your registry, `platform.*` placement, or `node.exemptNamespaces`, and preview with:
 
 ```shell
 helm template boxe deploy/charts/boxe -n boxe-system -f my-values.yaml | less
@@ -137,45 +134,6 @@ See [`deploy/charts/boxe/values.yaml`](../deploy/charts/boxe/values.yaml) for al
 
 No `SandboxClass` ships by default. Create one and grant RBAC `use` to Team namespaces ([Sandboxes guide](guides/sandboxes.md), [`examples/sandbox-classes/`](../examples/sandbox-classes/)).
 
-### DNS for the ingress domain
-
-`boxe-ingress` serves `<port>-<sandbox>.<namespace>.<ingress-domain>` and `login.<ingress-domain>` on port 443. Configure two resolvers:
-
-- **In-cluster DNS (for Sandbox-to-Sandbox calls):** Return the `boxe-ingress` ClusterIP for `*.<ingress-domain>` (CoreDNS example):
-
-  ```
-  sandboxes.internal:53 {
-      errors
-      template IN A {
-          answer "{{ .Name }} 30 IN A <ClusterIP of boxe-system/boxe-ingress>"
-      }
-      template IN AAAA {
-          rcode NOERROR
-      }
-  }
-  ```
-
-- **External DNS (for People and outside Services):** Point wildcard `*.<ingress-domain>` at a TCP-passthrough load balancer forwarding port 443 to `boxe-ingress`. Callers must trust `boxe.dev/ingress-serving`. For quick local tests: `kubectl -n boxe-system port-forward svc/boxe-ingress 8443:443`.
-
-Note: All Sandboxes share one browser site under `<ingress-domain>` (see [residual risks](security.md#residual-risks)).
-
-### OIDC for people
-
-People ingress is off by default. Create a Secret in `boxe-system` for the OIDC client secret, register `https://<loginHost>/callback` at the same OIDC issuer your API server trusts (matching `usernameClaim` and `usernamePrefix`), and set `ingress.oidc`:
-
-```yaml
-ingress:
-  oidc:
-    issuer: https://idp.example.com
-    clientID: boxe
-    clientSecret: {name: boxe-ingress-oidc, key: client-secret}
-    usernameClaim: email
-    usernamePrefix: "oidc:"        # required; "" for none
-    groupsClaim: groups
-```
-
-Optional keys: `ca`, `audiences`, `scopes`, `emailsVerified`, `sessionTTL` (default `30m`), and `loginHost` (default `login.<ingressDomain>`).
-
 ### AWS
 
 `boxe-credprovider-aws` calls `credproviderAws.stsEndpoint` (default `https://sts.amazonaws.com`). Real AWS STS requires the token issuer's OIDC discovery/JWKS URL to be publicly reachable over HTTPS (untested against real AWS; static keys in Kubernetes Secrets do not require this). See [Credentials](guides/credentials.md).
@@ -185,14 +143,14 @@ Optional keys: `ca`, `audiences`, `scopes`, `emailsVerified`, `sessionTTL` (defa
 ```shell
 helm -n boxe-system status boxe
 for d in ds/boxe-node deploy/boxe-podcert deploy/boxe-identity deploy/boxe-controller \
-         deploy/boxe-egress deploy/boxe-ingress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do
+         deploy/boxe-egress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do
   kubectl -n boxe-system rollout status $d --timeout=300s
 done
 kubectl get clustertrustbundles
 kubectl get nodes -l boxe.dev/sandbox-node=true -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints[*].key
 ```
 
-Confirm all six `ClusterTrustBundle`s exist (within 1–2 minutes) and every sandbox node keeps `boxe.dev/sandbox-node` without `boxe.dev/not-enforcing`.
+Confirm all five `ClusterTrustBundle`s exist (within 1–2 minutes) and every sandbox node keeps `boxe.dev/sandbox-node` without `boxe.dev/not-enforcing`.
 
 Build `boxectl` and verify end to end starting at [quickstart step 4](quickstart.md#4-create-a-sandbox):
 

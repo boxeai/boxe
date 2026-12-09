@@ -1,76 +1,68 @@
 //go:build e2e
 
-// The phase 4 gate: the lines of it
-// that no other suite proves, on kind, from Kata Guests. The other lines are
-// proved by suites that run in the same `make gate` run:
+// The phase 4 gate: on kind, from Kata Guests, in namespace boxe-e2e-gate4
+// (testdata in test/e2e/gate4):
 //
-//   - Sandbox A calls Sandbox B and B sees A; B's rule removed: denied; A's
-//     egress rule removed: no resolution; the two-agent A2A exchange with
-//     streaming: TestSandboxToSandbox (s2s_test.go).
-//   - The claimed-pod stamp, suspend and resume, unclaimed warm pod:
-//     TestCreatorStamp (creator_test.go).
-//
-// This suite adds, in namespace boxe-e2e-gate4 (testdata in test/e2e/gate4):
-//
-//  1. The ingress serving CA published to the cluster is
-//     name-constrained to the ingress domain, the running minter has its
-//     cap and rate, and its refusal counters are exported.
-//  2. On the pinned agent-sandbox version: the controller runs the
+//  1. On the pinned agent-sandbox version: the controller runs the
 //     version deploy/agent-sandbox pins; deleting a claim deletes its
-//     Sandbox and pod, and a later claim of the same name for someone else
-//     (written as boxe-controller writes a boxe Sandbox's claim, with the
-//     creator's stamp) gets a new Sandbox stamped with its own creator,
-//     never the old one; the warm pool's refills are unstamped.
-//  3. No direct path between two Sandboxes, on one node (A and B) and
+//     Sandbox and pod, and a later claim of the same name gets a new
+//     Sandbox, never the old one.
+//  2. No direct path between two Sandboxes, on one node (A and B) and
 //     across nodes (A and C, both ways), nor from a Sandbox to either
 //     node's own address: TCP gets the Egress Gateway's refusal and a
 //     decision event, never the listener; UDP and ICMP are dropped. Every
 //     Guest and both nodes run a TCP and UDP listener that records anything
 //     that arrives, with positive controls for each listener and for ICMP.
-//  4. Guest A, with a wildcard ingress-domain sandboxToken rule,
-//     cycles 240 new hostnames and is refused at boxe-egress with decision
-//     events naming it, while boxe_ingress_certs_refusals_total
-//     {reason="rate_limited"} stays flat on every boxe-ingress replica, and
-//     meanwhile Guest C reaches B under a hostname made for this run, so no
-//     replica certified it before.
-//  5. Shell access through the Kubernetes API works and is governed by RBAC
-//     alone: with boxe-egress and boxe-ingress scaled to zero, a user bound
-//     to pods/exec execs into a Guest (stdin and stdout), a user without it
-//     is refused, removing the binding refuses the first user and restoring
-//     it lets them in again; no decision event concerns the Guest meanwhile.
+//  3. Shell access through the Kubernetes API works and is governed by RBAC
+//     alone: with boxe-egress scaled to zero, a user bound to pods/exec
+//     execs into a Guest (stdin and stdout), a user without it is refused,
+//     removing the binding refuses the first user and restoring it lets
+//     them in again; no decision event concerns the Guest meanwhile.
 //
-// It relies on the run's zone for the ingress domain (e2eSeedDNS).
 // TestGatePhase4 is isolated; TestGatePhase4Shell, the shell check, scales
-// boxe-egress and boxe-ingress to zero for a while, so it runs alone; both
-// are restored at the end, even on failure. BOXE_E2E_KEEP=1 keeps the namespace.
+// boxe-egress to zero for a while, so it runs alone and is restored at the
+// end, even on failure. BOXE_E2E_KEEP=1 keeps the namespace.
 //
 //	go test -tags e2e ./test/e2e/ -run 'TestGatePhase4$' -count=1 -v -timeout 40m
 package e2e
 
 import (
 	"crypto/rand"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
 const (
-	g4NS     = "boxe-e2e-gate4"
-	g4Domain = "sandboxes.internal"
-	g4Port   = "47000"
-	g4CTB    = "boxe.dev:ingress-serving:primary"
-	g4Key    = `boxe\.dev/creator`
+	g4NS   = "boxe-e2e-gate4"
+	g4Port = "47000"
 )
+
+func s2sParse(out string) (map[string]any, error) {
+	var m map[string]any
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(l, "{") {
+			return m, json.Unmarshal([]byte(l), &m)
+		}
+	}
+	return nil, fmt.Errorf("no JSON object in %q", out)
+}
+
+func s2sNum(m map[string]any, key string) int {
+	if f, ok := m[key].(float64); ok {
+		return int(f)
+	}
+	return 0
+}
 
 // g4Kubectl runs kubectl with stdin (may be empty).
 func g4Kubectl(stdin string, args ...string) (string, error) {
@@ -114,13 +106,6 @@ func g4Probe(t *testing.T, pod string, args ...string) map[string]any {
 	return m
 }
 
-// g4Agent runs agent.py (test/e2e/s2s) in a Guest.
-func g4Agent(pod string, args ...string) map[string]any {
-	out, _ := g4Run(pod, "agent", append([]string{"python3", "/g4/agent.py"}, args...)...)
-	m, _ := s2sParse(out)
-	return m
-}
-
 // g4Heard is what pod's listener recorded.
 func g4Heard(t *testing.T, pod string) string {
 	t.Helper()
@@ -133,30 +118,6 @@ func g4Heard(t *testing.T, pod string) string {
 		t.Fatalf("heard in %s: %v\n%s", pod, err, out)
 	}
 	return out
-}
-
-// g4CertsMetric sums a series of every boxe-ingress certs container
-// (port 9092), keyed by pod.
-func g4CertsMetric(t *testing.T, series string) map[string]float64 {
-	t.Helper()
-	got := map[string]float64{}
-	for _, p := range dlPods(t, "app.kubernetes.io/name=boxe-ingress") {
-		body := dlKubectl(t, "get", "--raw", fmt.Sprintf("/api/v1/namespaces/%s/pods/%s:9092/proxy/metrics", dlInstallNS, p))
-		found := false
-		for _, l := range strings.Split(body, "\n") {
-			if strings.HasPrefix(l, series+" ") {
-				v, err := strconv.ParseFloat(strings.TrimSpace(l[len(series):]), 64)
-				if err == nil {
-					got[p] = v
-					found = true
-				}
-			}
-		}
-		if !found {
-			t.Fatalf("%s: no series %s on :9092", p, series)
-		}
-	}
-	return got
 }
 
 // g4ExecForbidden is the API server's RBAC refusal of an exec (create for
@@ -177,7 +138,6 @@ type g4Setup struct {
 	e       *env
 	run     string
 	bName   string
-	bHost   string
 	scaled  map[string]string // deployment -> replicas to restore
 	a, b, c g4Guest
 	nodeIP  map[string]string
@@ -208,7 +168,7 @@ func g4Begin(t *testing.T) *g4Setup {
 		}
 	})
 
-	return &g4Setup{e: e, run: run, bName: bName, bHost: "8080-" + bName + "." + g4NS + "." + g4Domain, scaled: scaled}
+	return &g4Setup{e: e, run: run, bName: bName, scaled: scaled}
 }
 
 // g4Start starts the Sandboxes A, B and C and the node listeners.
@@ -216,8 +176,7 @@ func g4Start(t *testing.T, r *g4Setup) {
 	t.Helper()
 	e, bName := r.e, r.bName
 	dlKubectl(t, "-n", g4NS, "create", "configmap", "g4-scripts",
-		"--from-file=probe.py="+filepath.Join(dlRoot, "test/e2e/gate4/probe.py"),
-		"--from-file=agent.py="+filepath.Join(dlRoot, "test/e2e/s2s/agent.py"))
+		"--from-file=probe.py="+filepath.Join(dlRoot, "test/e2e/gate4/probe.py"))
 	tmpl, err := os.ReadFile(filepath.Join(dlRoot, "test/e2e/gate4/manifests.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -249,95 +208,30 @@ func g4Start(t *testing.T, r *g4Setup) {
 
 }
 
-// Isolated: its own namespace; the ingress domain's zone is the run's
-// (e2eSeedDNS). The part that scales the gateways down is
+// Isolated: its own namespace. The part that scales the gateway down is
 // TestGatePhase4Shell.
 func TestGatePhase4(t *testing.T) {
 	parallelSuite(t, guestMiB(3, 256), g4NS)
 	r := g4Begin(t)
 	e, run := r.e, r.run
-	t.Run("D60-serving-CA-name-constrained-and-minting-bounded", func(t *testing.T) {
-		bundle := dlKubectl(t, "get", "clustertrustbundle", g4CTB, "-o", "jsonpath={.spec.trustBundle}")
-		n := 0
-		for rest := []byte(bundle); ; {
-			var b *pem.Block
-			b, rest = pem.Decode(rest)
-			if b == nil {
-				break
-			}
-			c, err := x509.ParseCertificate(b.Bytes)
-			if err != nil {
-				t.Fatalf("%s: %v", g4CTB, err)
-			}
-			n++
-			var excluded []string
-			for _, r := range c.ExcludedIPRanges {
-				excluded = append(excluded, r.String())
-			}
-			t.Logf("%s: CA %q, permitted DNS %v (critical %v), excluded IP %v", g4CTB, c.Subject.CommonName, c.PermittedDNSDomains, c.PermittedDNSDomainsCritical, excluded)
-			if !c.IsCA || !c.PermittedDNSDomainsCritical || len(c.PermittedDNSDomains) != 1 || c.PermittedDNSDomains[0] != g4Domain ||
-				!strings.Contains(" "+strings.Join(excluded, " ")+" ", " 0.0.0.0/0 ") || !strings.Contains(" "+strings.Join(excluded, " ")+" ", " ::/0 ") {
-				t.Errorf("serving CA %q is not name-constrained to %s alone with all IPs excluded", c.Subject.CommonName, g4Domain)
-			}
-		}
-		if n == 0 {
-			t.Fatalf("%s holds no certificate", g4CTB)
-		}
-		args := dlKubectl(t, "-n", dlInstallNS, "get", "deploy", "boxe-ingress", "-o", `jsonpath={.spec.template.spec.containers[?(@.name=="certs")].args}`)
-		for _, want := range []string{"--max-leaves=1024", "--new-name-rate=1", "--new-name-burst=64"} {
-			if !strings.Contains(args, `"`+want+`"`) {
-				t.Errorf("certs container args %s lack %s", args, want)
-			}
-		}
-		// The ingress domain comes from the install settings: the
-		// flag expands BOXE_INGRESS_DOMAIN, which is boxe-install's
-		// ingressDomain.
-		if !strings.Contains(args, `"--ingress-domain=`+g4Domain+`"`) {
-			envRef := dlKubectl(t, "-n", dlInstallNS, "get", "deploy", "boxe-ingress", "-o",
-				`jsonpath={.spec.template.spec.containers[?(@.name=="certs")].env[?(@.name=="BOXE_INGRESS_DOMAIN")].valueFrom.configMapKeyRef}`)
-			domain := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "configmap", "boxe-install", "-o", "jsonpath={.data.ingressDomain}"))
-			if !strings.Contains(args, `"--ingress-domain=$(BOXE_INGRESS_DOMAIN)"`) || !strings.Contains(envRef, `"name":"boxe-install"`) ||
-				!strings.Contains(envRef, `"key":"ingressDomain"`) || domain != g4Domain {
-				t.Errorf("certs container args %s, BOXE_INGRESS_DOMAIN from %s, boxe-install ingressDomain %q: want the ingress domain %s",
-					args, envRef, domain, g4Domain)
-			}
-		}
-		if strings.Contains(args, "allow-unconstrained-ca") {
-			t.Errorf("certs container runs with --allow-unconstrained-ca: %s", args)
-		}
-		for p, v := range g4CertsMetric(t, `boxe_ingress_certs_refusals_total{reason="ca_unconstrained"}`) {
-			if v != 0 {
-				t.Errorf("%s refused %v mints for an unconstrained CA", p, v)
-			}
-		}
-		t.Logf("live leaves %v, rate_limited %v", g4CertsMetric(t, "boxe_ingress_certs_live_leaves"),
-			g4CertsMetric(t, `boxe_ingress_certs_refusals_total{reason="rate_limited"}`))
-	})
 
 	t.Run("D3-claim-deletion-on-the-pinned-agent-sandbox", func(t *testing.T) {
 		g4D3(t)
 	})
 
-	// The Sandboxes of lines 3 to 5.
 	g4Start(t, r)
 	a, b, c, nodeIP := r.a, r.b, r.c, r.nodeIP
 	t.Run("no-direct-path-between-sandboxes-or-to-nodes", func(t *testing.T) {
 		g4Direct(t, e, run, []g4Guest{a, b, c}, nodeIP)
 	})
-
-	bHost := r.bHost
-	t.Run("D67-flood-refused-at-egress-certs-not-rate-limited-new-hostname-reached", func(t *testing.T) {
-		g4D67(t, run, a, b, c, bHost)
-	})
-
 }
 
-// Disruptive, runs alone: scales boxe-egress and boxe-ingress to zero.
+// Disruptive, runs alone: scales boxe-egress to zero.
 func TestGatePhase4Shell(t *testing.T) {
 	r := g4Begin(t)
 	g4Start(t, r)
 	t.Run("shell-access-through-the-kubernetes-api-is-rbac-alone", func(t *testing.T) {
-		g4Shell(t, r.run, r.b, r.c, r.bHost, r.scaled)
+		g4Shell(t, r.run, r.b, r.nodeIP[r.b.node], r.scaled)
 	})
 }
 
@@ -365,34 +259,13 @@ func g4D3(t *testing.T) {
 			return strings.TrimSpace(out) == "", out
 		})
 	}()
-	stamps := func(sbx string) (meta, tmpl, pod string) {
-		return g4Get(t, "sandboxes.agents.x-k8s.io", sbx, "{.metadata.annotations."+g4Key+"}"),
-			g4Get(t, "sandboxes.agents.x-k8s.io", sbx, "{.spec.podTemplate.metadata.annotations."+g4Key+"}"),
-			g4Get(t, "pod", sbx, "{.metadata.annotations."+g4Key+"}")
-	}
-	warmUnstamped := func(what string) {
-		var warm []string
-		dlEventually(t, 5*time.Minute, what+": a warm pod exists", func() (bool, string) {
-			out, _ := dlTry("-n", g4NS, "get", "pods", "-l", "agents.x-k8s.io/warm-pool-sandbox", "-o", "jsonpath={.items[*].metadata.name}")
-			warm = strings.Fields(out)
-			return len(warm) > 0, out
-		})
-		for _, w := range warm {
-			if m, tm, p := stamps(w); m != "" || tm != "" || p != "" {
-				t.Errorf("%s: unclaimed warm Sandbox %s stamped %q %q %q", what, w, m, tm, p)
-			}
-		}
-		t.Logf("%s: warm %v unstamped", what, warm)
-	}
-	// claim writes claim g4-d3 for user as boxe-controller does for a boxe
-	// Sandbox of user's: the creator stamp copied into both places.
-	claim := func(user string) (sbx, sbxUID, podUID string) {
-		y := "apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxClaim\nmetadata: {name: g4-d3, annotations: {boxe.dev/creator: " + user + "}}\n" +
-			"spec:\n  warmPoolRef: {name: g4-warm}\n  additionalPodMetadata: {annotations: {boxe.dev/creator: " + user + "}}\n"
+	claim := func(tag string) (sbx, sbxUID, podUID string) {
+		y := "apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxClaim\nmetadata: {name: g4-d3}\n" +
+			"spec:\n  warmPoolRef: {name: g4-warm}\n"
 		if out, err := g4Kubectl(y, append(asBoxeController, "-n", g4NS, "create", "-f", "-")...); err != nil {
-			t.Fatalf("claim as %s: %v\n%s", user, err, out)
+			t.Fatalf("claim (%s): %v\n%s", tag, err, out)
 		}
-		dlEventually(t, 5*time.Minute, "claim g4-d3 by "+user+" adopts a Sandbox with a running pod", func() (bool, string) {
+		dlEventually(t, 5*time.Minute, "claim g4-d3 ("+tag+") adopts a Sandbox with a running pod", func() (bool, string) {
 			uid := g4Get(t, "sandboxclaim", "g4-d3", "{.metadata.uid}")
 			sbx = g4Get(t, "sandboxclaim", "g4-d3", "{.status.sandbox.name}")
 			if sbx == "" {
@@ -400,39 +273,23 @@ func g4D3(t *testing.T) {
 			}
 			return g4Get(t, "pod", sbx, `{.metadata.labels.agents\.x-k8s\.io/claim-uid}`) == uid && g4Get(t, "pod", sbx, "{.status.phase}") == "Running", sbx
 		})
-		claimMeta := g4Get(t, "sandboxclaim", "g4-d3", "{.metadata.annotations."+g4Key+"}")
-		claimPod := g4Get(t, "sandboxclaim", "g4-d3", "{.spec.additionalPodMetadata.annotations."+g4Key+"}")
-		_, tm, p := stamps(sbx)
-		t.Logf("claim g4-d3 by %s: stamps claim %q/%q, Sandbox %s template %q, pod %q", user, claimMeta, claimPod, sbx, tm, p)
-		if claimMeta != user || claimPod != user || tm != user || p != claimMeta {
-			t.Fatalf("claim by %s: pod stamp %q, claim's %q", user, p, claimMeta)
-		}
 		return sbx, g4Get(t, "sandboxes.agents.x-k8s.io", sbx, "{.metadata.uid}"), g4Get(t, "pod", sbx, "{.metadata.uid}")
 	}
 
-	warmUnstamped("before any claim")
-	sbx1, sbxUID1, podUID1 := claim("alice")
+	sbx1, sbxUID1, podUID1 := claim("first")
 	if out, err := g4Kubectl("", "-n", g4NS, "--as=alice", "delete", "sandboxclaim", "g4-d3", "--wait=true", "--timeout=120s"); err != nil {
 		t.Fatalf("delete as alice: %v\n%s", err, out)
 	}
-	dlEventually(t, 3*time.Minute, "alice's Sandbox "+sbx1+" and its pod are deleted", func() (bool, string) {
+	dlEventually(t, 3*time.Minute, "first Sandbox "+sbx1+" and its pod are deleted", func() (bool, string) {
 		s := g4Get(t, "sandboxes.agents.x-k8s.io", sbx1, "{.metadata.uid}")
 		p := g4Get(t, "pod", sbx1, "{.metadata.uid}")
 		return s != sbxUID1 && p != podUID1, "sandbox " + s + " pod " + p
 	})
-	// The same claim name again, by bob: the identity name (and hostname)
-	// are the same, the Sandbox and its stamp must not be.
-	sbx2, sbxUID2, podUID2 := claim("bob")
+	// The same claim name again: the Sandbox must be new, never the old one.
+	sbx2, sbxUID2, podUID2 := claim("second")
 	if sbxUID2 == sbxUID1 || podUID2 == podUID1 {
-		t.Fatalf("bob's claim got alice's Sandbox %s (%s)", sbx2, sbxUID2)
+		t.Fatalf("second claim got first Sandbox %s (%s)", sbx2, sbxUID2)
 	}
-	list := dlKubectl(t, "-n", g4NS, "get", "pods,sandboxes.agents.x-k8s.io", "-o",
-		`jsonpath={range .items[*]}{.kind}/{.metadata.name}={.metadata.annotations.boxe\.dev/creator}{.spec.podTemplate.metadata.annotations.boxe\.dev/creator}{"\n"}{end}`)
-	t.Logf("stamps after bob's claim:\n%s", list)
-	if strings.Contains(list, "alice") {
-		t.Fatalf("a Sandbox or pod still records alice:\n%s", list)
-	}
-	warmUnstamped("after the refills")
 }
 
 // g4Direct: no direct path between Sandboxes, on one node and across
@@ -554,121 +411,6 @@ func g4Direct(t *testing.T, e *env, run string, guests []g4Guest, nodeIP map[str
 	}
 }
 
-// g4D67: the wildcard flood is held at boxe-egress, boxe-ingress's minter
-// never rate limits, and another Sandbox meanwhile reaches a new hostname.
-func g4D67(t *testing.T, run string, a, b, c g4Guest, bHost string) {
-	for _, p := range []string{"g4-flood", "g4-caller"} {
-		dlEventually(t, 2*time.Minute, "EgressPolicy "+p+" accepted", func() (bool, string) {
-			out, _ := dlTry("-n", g4NS, "get", "egresspolicy", p, "-o", `jsonpath={.status.conditions[?(@.type=="Accepted")].status}`)
-			return strings.TrimSpace(out) == "True", out
-		})
-	}
-	// Resolution only: neither touches boxe-ingress, so B's hostname stays
-	// uncertified until C's first request.
-	dlEventually(t, 2*time.Minute, "the wildcard name resolves in A", func() (bool, string) {
-		m := g4Agent(a.pod, "resolve", "8080-g4-warmup."+g4NS+"."+g4Domain)
-		return m != nil && m["ok"] == true, fmt.Sprint(m)
-	})
-	dlEventually(t, 2*time.Minute, "B's hostname resolves in C", func() (bool, string) {
-		m := g4Agent(c.pod, "resolve", bHost)
-		return m != nil && m["ok"] == true, fmt.Sprint(m)
-	})
-
-	ingressPods := strings.Join(dlPods(t, "app.kubernetes.io/name=boxe-ingress"), " ")
-	limited0 := g4CertsMetric(t, `boxe_ingress_certs_refusals_total{reason="rate_limited"}`)
-	mints0 := g4CertsMetric(t, "boxe_ingress_certs_mints_total")
-	egress0 := dlMetrics(t)[`boxe_egress_ingress_hosts_total{result="rate_limited"}`]
-	since := time.Now().Add(-time.Second)
-
-	const n = 240
-	type result struct {
-		out string
-		err error
-	}
-	done := make(chan result, 1)
-	start := time.Now()
-	go func() {
-		out, err := g4Run(a.pod, "agent", "python3", "/g4/agent.py", "cycle", "https://8080-g4-nx-"+run+"-%d."+g4NS+"."+g4Domain+"/", strconv.Itoa(n))
-		done <- result{out, err}
-	}()
-
-	// Meanwhile C calls B under a hostname made for this run.
-	wantCaller := fmt.Sprintf(`kind=sandbox, spiffe-id="%s", sandbox-uid="%s"`, c.spiffe, c.sbxUID)
-	var echo map[string]any
-	floodRunning := false
-	dlEventually(t, 2*time.Minute, "C reaches B at "+bHost, func() (bool, string) {
-		r := g4Agent(c.pod, "get", "https://"+bHost+"/echo")
-		if s2sNum(r, "status") != 200 {
-			return false, fmt.Sprint(r)
-		}
-		select {
-		case res := <-done:
-			done <- res
-		default:
-			floodRunning = true
-		}
-		echo = nil
-		_ = json.Unmarshal([]byte(dlStr(r, "body")), &echo)
-		return true, ""
-	})
-	reachedAt := time.Since(start)
-	if got := s2sHeaders(echo["headers"], "boxe-caller"); len(got) != 1 || got[0] != wantCaller {
-		t.Errorf("B saw boxe-caller %q, want exactly %q", got, wantCaller)
-	}
-
-	var res result
-	select {
-	case res = <-done:
-	case <-time.After(10 * time.Minute):
-		t.Fatal("the flood did not finish")
-	}
-	elapsed := time.Since(start)
-	var rs []map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(res.out)), &rs); err != nil {
-		t.Fatalf("cycle: %v %v\n%s", res.err, err, res.out)
-	}
-	limited, through := 0, 0
-	for _, r := range rs {
-		switch {
-		case s2sNum(r, "status") == 429 && dlStr(r, "reason") == "ingress_rate_limited":
-			limited++
-		case s2sNum(r, "status") != 0:
-			through++
-		}
-	}
-	t.Logf("flood: %d new hostnames in %.0f s, %d refused at boxe-egress, %d went through; C reached B after %.1f s (flood still running: %v)",
-		len(rs), elapsed.Seconds(), limited, through, reachedAt.Seconds(), floodRunning)
-	// Per egress replica: a burst of 16 plus one per 10 s; two replicas.
-	if limited == 0 || through > 2*(16+int(elapsed.Seconds()/10)+1) {
-		t.Errorf("%d refused, %d through", limited, through)
-	}
-	if !floodRunning {
-		t.Errorf("C reached B only after the flood had finished")
-	}
-	s2sWait(t, "refusals are decision events naming A", func() []map[string]any { return dlLines(t, "boxe.decision", since) },
-		func(evs []map[string]any) bool {
-			return s2sAny(evs, map[string]string{"stage": "request", "decision": "deny", "reason": "ingress_rate_limited",
-				"sandbox.spiffe_id": a.spiffe, "sandbox.sandbox_uid": a.sbxUID})
-		})
-	s2sWait(t, "boxe-ingress admitted C to B", func() []map[string]any { return s2sIngressEvents(t, since) },
-		func(evs []map[string]any) bool {
-			return s2sAny(evs, map[string]string{"decision": "allow", "caller.spiffe_id": c.spiffe, "destination.host": bHost})
-		})
-
-	if now := strings.Join(dlPods(t, "app.kubernetes.io/name=boxe-ingress"), " "); now != ingressPods {
-		t.Fatalf("boxe-ingress pods changed during the flood (%s -> %s): counters reset", ingressPods, now)
-	}
-	limited1 := g4CertsMetric(t, `boxe_ingress_certs_refusals_total{reason="rate_limited"}`)
-	mints1 := g4CertsMetric(t, "boxe_ingress_certs_mints_total")
-	for p, v := range limited1 {
-		t.Logf("%s: rate_limited %v -> %v, mints %v -> %v", p, limited0[p], v, mints0[p], mints1[p])
-		if v != limited0[p] {
-			t.Errorf("%s: boxe_ingress_certs_refusals_total{reason=\"rate_limited\"} moved %v -> %v", p, limited0[p], v)
-		}
-	}
-	t.Logf("boxe_egress_ingress_hosts_total{result=\"rate_limited\"}: %v -> %v", egress0, dlMetrics(t)[`boxe_egress_ingress_hosts_total{result="rate_limited"}`])
-}
-
 // g4GuestNTPNames are the NTP servers a Guest's own OS looks up on its own,
 // whatever the pod runs: on the amd64 runners Kata's guest image runs a time
 // daemon with Ubuntu's default sources (its NTS bootstrap name and pools 1-4).
@@ -712,15 +454,15 @@ func g4GuestNTPLookups(t *testing.T, pod string) func(map[string]any) bool {
 	}
 }
 
-// g4Shell: kubectl exec into a Guest is governed by RBAC alone, with both
-// gateways gone.
-func g4Shell(t *testing.T, run string, b, c g4Guest, bHost string, scaled map[string]string) {
-	for _, d := range []string{"boxe-egress", "boxe-ingress"} {
+// g4Shell: kubectl exec into a Guest is governed by RBAC alone, with the
+// gateway gone.
+func g4Shell(t *testing.T, run string, b g4Guest, bNodeIP string, scaled map[string]string) {
+	for _, d := range []string{"boxe-egress"} {
 		scaled[d] = strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "deploy", d, "-o", "jsonpath={.spec.replicas}"))
 		dlKubectl(t, "-n", dlInstallNS, "scale", "deploy/"+d, "--replicas=0")
 	}
-	dlEventually(t, 3*time.Minute, "no boxe-egress or boxe-ingress pod left", func() (bool, string) {
-		out, _ := dlTry("-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name in (boxe-egress,boxe-ingress)", "-o", "jsonpath={.items[*].metadata.name}")
+	dlEventually(t, 3*time.Minute, "no boxe-egress pod left", func() (bool, string) {
+		out, _ := dlTry("-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-egress", "-o", "jsonpath={.items[*].metadata.name}")
 		return strings.TrimSpace(out) == "", out
 	})
 	guestOSLookup := g4GuestNTPLookups(t, b.pod)
@@ -793,8 +535,8 @@ func g4Shell(t *testing.T, run string, b, c g4Guest, bHost string, scaled map[st
 		delete(scaled, d)
 	}
 	// The stack is back for the suites after this one.
-	dlEventually(t, 3*time.Minute, "C reaches B again through both gateways", func() (bool, string) {
-		r := g4Agent(c.pod, "get", "https://"+bHost+"/echo")
-		return s2sNum(r, "status") == 200, fmt.Sprint(r)
+	dlEventually(t, 3*time.Minute, "B reaches boxe-egress again", func() (bool, string) {
+		r := g4Probe(t, b.pod, "tcp", bNodeIP, g4Port, "g4s-"+run)
+		return strings.HasPrefix(dlStr(r, "response"), "HTTP/1.1 403"), fmt.Sprint(r)
 	})
 }

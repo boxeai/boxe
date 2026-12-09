@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
@@ -17,7 +16,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	identityv1 "github.com/boxeai/boxe/api/proto/boxe/identity/v1"
-	"github.com/boxeai/boxe/internal/ingress"
 	"github.com/boxeai/boxe/internal/policy"
 )
 
@@ -28,16 +26,8 @@ type TokenMinter interface {
 	MintSandboxToken(ctx context.Context, in *identityv1.MintSandboxTokenRequest, opts ...grpc.CallOption) (*identityv1.MintSandboxTokenResponse, error)
 }
 
-// Sandbox Token lifetimes for the sandboxToken credential.
-//
-// DECISION: tokens live 15 minutes and are reused until 2 minutes
-// before they expire. A token is checked by boxe-ingress only when a
-// request (an SSE or WebSocket handshake included) arrives, so the margin
-// covers clock skew and the trip, not the stream. Shorter than the
-// contract's 60-minute maximum because a token cannot be revoked
-// (sandbox-token.md): a stolen one, which only a compromised gateway could
-// leak, is good for at most 15 minutes, while a Sandbox's tokens cost one
-// mint per 13 minutes.
+// Default Sandbox Token lifetimes when a TokenRequest omits them.
+// sandboxJwt sets its own lifetime and a third of it as the cache margin.
 const (
 	TokenLifetime    = 15 * time.Minute
 	TokenCacheMargin = 2 * time.Minute
@@ -48,7 +38,7 @@ const (
 const defaultTokenCacheEntries = 10000
 
 // errNoMinter: the gateway runs without boxe-identity configured; every
-// sandboxToken request is refused with 503.
+// sandboxJwt request is refused with 503.
 var errNoMinter = status.Error(codes.Unavailable, "no token minter configured")
 
 // identityErrorDomain is the google.rpc.ErrorInfo domain of boxe-identity's
@@ -72,9 +62,9 @@ type TokenRequest struct {
 	SPIFFEID, ClaimUID string
 	Audience           string
 	// Lifetime is the token's expiration_seconds, and Margin how long
-	// before its expiry a cached token stops being reused. Zero values are
-	// the sandboxToken effect's TokenLifetime and TokenCacheMargin; a
-	// sandboxJwt sets its rule's lifetime and a third of it.
+	// before its expiry a cached token stops being reused. Zero values fall
+	// back to TokenLifetime and TokenCacheMargin; a sandboxJwt sets its
+	// rule's lifetime and a third of it.
 	Lifetime, Margin time.Duration
 }
 
@@ -118,8 +108,8 @@ func (Token) GoString() string { return "Token{REDACTED}" }
 // keyed by the Sandbox's UID, SPIFFE ID and claim UID, the audience and the
 // lifetime: a re-created Sandbox (new UID) or a re-created claim (new claim
 // UID) never meets its predecessor's token. An entry lapses at expire_time
-// minus the request's margin (TokenCacheMargin for sandboxToken, a third of
-// the lifetime for sandboxJwt). A refusal is never cached (POD_NOT_RUNNING denies
+// minus the request's margin (a third of the lifetime for sandboxJwt, or
+// TokenCacheMargin when unset). A refusal is never cached (POD_NOT_RUNNING denies
 // and the next request asks again); SANDBOX_UID_MISMATCH and
 // SANDBOX_NOT_FOUND drop every entry of the Sandbox UID.
 type Tokens struct {
@@ -304,76 +294,13 @@ func tokenStatus(err error) (int, Reason) {
 	return 503, ReasonCredentialUnavailable
 }
 
-// sandboxToken applies a sandboxToken credential to an allowed request to
-// an ingress hostname (docs/dev/contracts/ingress-gateway.md). In order,
-// each step before the next: the hostname must be one of the ingress
-// scheme (by syntax alone, never whether its Sandbox exists); the limit
-// on new hostnames; the token, from the cache or boxe-identity; the
-// request's headers must stay within Envoy's limit. It returns the header
-// to set, or a non-zero status and the reason to refuse with. The token is
-// never logged, counted or put in the event.
-func (s *Server) sandboxToken(ctx context.Context, c *policy.Credential, ev *Event, host, domain string, st headerStats) (*corev3.HeaderValueOption, int, Reason) {
-	if _, err := ingress.ParseHost(host, domain); err != nil {
-		return nil, 403, ReasonIngressHostInvalid
-	}
-	sbx := ev.Sandbox
-	if sbx == nil || sbx.SandboxUID == "" || sbx.SandboxName == "" || sbx.Namespace == "" || sbx.SPIFFEID == "" {
-		ev.Credential.Failure = failureSandboxIdentity
-		s.CredentialMetrics.count(failureSandboxIdentity)
-		return nil, 503, ReasonCredentialUnavailable
-	}
-	if !s.IngressLimiter.Allow(sbx.SandboxUID, host) {
-		s.Log.Info("request refused: too many new ingress hostnames for this Sandbox", "spiffe_id", sbx.SPIFFEID,
-			"sandbox_uid", sbx.SandboxUID, "host", ev.Destination.Host, "tunnel_id", ev.TunnelID, "request_id", ev.RequestID)
-		return nil, 429, ReasonIngressRateLimited
-	}
-	start := time.Now()
-	tok, cached, err := s.Tokens.Get(ctx, TokenRequest{
-		Namespace: sbx.Namespace, SandboxName: sbx.SandboxName, SandboxUID: sbx.SandboxUID,
-		SPIFFEID: sbx.SPIFFEID, ClaimUID: sbx.ClaimUID, Audience: c.Audience,
-	})
-	if !cached {
-		outcome := "ok"
-		if err != nil {
-			code, _ := tokenStatus(err)
-			outcome = strconv.Itoa(code)
-		}
-		s.CredentialMetrics.observe(outcome, time.Since(start))
-	}
-	if err != nil {
-		failure := tokenFailure(err)
-		ev.Credential.Failure = failure
-		s.CredentialMetrics.count(failure)
-		code, reason := tokenStatus(err)
-		level := slog.LevelInfo
-		if failure == identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER.String() || failure == failureProviderNotConfig {
-			level = slog.LevelError
-		}
-		s.Log.Log(ctx, level, "Sandbox Token not attached; request refused", "failure", failure, "grpc_code", grpcCode(err).String(),
-			"audience", c.Audience, "spiffe_id", sbx.SPIFFEID, "status", code, "tunnel_id", ev.TunnelID, "request_id", ev.RequestID)
-		return nil, code, reason
-	}
-	ev.Credential.Cached = cached
-	if st.bytes-st.valueBytes[policy.SandboxTokenHeader]+len(policy.SandboxTokenHeader)+len(tok.Value) > MaxRequestHeaderBytes {
-		ev.Credential.Failure = failureHeaderTooLarge
-		s.CredentialMetrics.count(failureHeaderTooLarge)
-		return nil, 403, ReasonCredentialRefused
-	}
-	s.CredentialMetrics.count("ok")
-	ev.Credential.Injected = true
-	return &corev3.HeaderValueOption{
-		Header:       &corev3.HeaderValue{Key: policy.SandboxTokenHeader, RawValue: []byte(tok.Value)},
-		AppendAction: corev3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
-	}, 0, ""
-}
-
 // sandboxJWT is one sandboxJwt entry: a Sandbox Token for the calling
 // Sandbox, its rule's audience and lifetime, from the cache or
 // boxe-identity, for any upstream that trusts the boxe issuer. No provider
 // is involved. It returns the token (the header's value after the prefix),
 // or a non-zero status and the reason to refuse with: 403
 // credential_refused when the Sandbox cannot have a token now, 503
-// credential_unavailable otherwise, as for sandboxToken.
+// credential_unavailable otherwise.
 func (s *Server) sandboxJWT(ctx context.Context, h policy.HeaderEffect, ev *Event, eh *EventHeader) ([]byte, int, Reason) {
 	sbx := ev.Sandbox
 	if sbx == nil || sbx.SandboxUID == "" || sbx.SandboxName == "" || sbx.Namespace == "" || sbx.SPIFFEID == "" {

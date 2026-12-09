@@ -15,16 +15,12 @@ tests:
       path: data
       value:
         trustDomain: boxe.local
-        ingressDomain: sandboxes.internal
-        ingressAudience: boxe-ingress
         sandboxRuntimeClasses: kata-qemu
         credentialProviders: '[{"name":"k8s.boxe.dev"},{"name":"aws.boxe.dev"}]'
 - it: publishes the values set
   documentSelector: {path: metadata.name, value: boxe-install}
   set:
     settings.trustDomain: corp.example
-    settings.ingressDomain: sbx.corp.example
-    settings.ingressAudience: corp-ingress
     settings.sandboxRuntimeClasses: [kata-clh, kata-qemu]
     settings.credentialProviders: {enabled: false}
   asserts:
@@ -32,8 +28,6 @@ tests:
       path: data
       value:
         trustDomain: corp.example
-        ingressDomain: sbx.corp.example
-        ingressAudience: corp-ingress
         sandboxRuntimeClasses: kata-clh,kata-qemu
         credentialProviders: '{"enabled":false}'
 - it: lets any authenticated user read boxe-install, and only it

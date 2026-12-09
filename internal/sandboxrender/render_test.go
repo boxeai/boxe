@@ -219,16 +219,9 @@ func TestSandboxChoices(t *testing.T) {
 		t.Errorf("resources %v", m.Resources.Limits)
 	}
 	if len(m.Ports) != 0 {
-		t.Errorf("no ports asked for, declared %v", m.Ports)
+		t.Errorf("unexpected ports %v", m.Ports)
 	}
-	// The Sandbox's own ports, as containerPorts, which the gateway and
-	// boxe-node read as the declared ports.
-	m = render(t, agentClass(), box(v1alpha1.SandboxSpec{Ports: []v1alpha1.Port{8080, 22}})).Spec.Containers[0]
-	if len(m.Ports) != 2 || m.Ports[0].ContainerPort != 8080 || m.Ports[1].ContainerPort != 22 ||
-		m.Ports[0].Protocol != corev1.ProtocolTCP || m.Ports[1].Protocol != corev1.ProtocolTCP {
-		t.Errorf("ports %v", m.Ports)
-	}
-	// No choice: the class's defaults, and no port.
+	// No choice: the class's defaults.
 	m = render(t, agentClass(), box(v1alpha1.SandboxSpec{})).Spec.Containers[0]
 	if m.Image != "boxe/sandbox-base:dev" || m.Command != nil || m.Resources.Limits.Memory().String() != "1Gi" || m.Ports != nil {
 		t.Errorf("defaults: %s %v %v %v", m.Image, m.Command, m.Resources.Limits, m.Ports)
@@ -287,9 +280,6 @@ func TestRefusals(t *testing.T) {
 		{"env the class sets", agentClass(), v1alpha1.SandboxSpec{Env: []v1alpha1.EnvVar{{Name: "BOXE_DOCKER", Value: "on"}}}, v1alpha1.ReasonEnvNotAllowed, "set by SandboxClass agent"},
 		{"env boxe sets", agentClass(), v1alpha1.SandboxSpec{Env: []v1alpha1.EnvVar{{Name: "SSL_CERT_FILE", Value: "/x"}}}, v1alpha1.ReasonEnvNotAllowed, "set by boxe"},
 		{"env twice", agentClass(), v1alpha1.SandboxSpec{Env: []v1alpha1.EnvVar{{Name: "A"}, {Name: "A"}}}, v1alpha1.ReasonEnvNotAllowed, "twice"},
-		{"port twice", agentClass(), v1alpha1.SandboxSpec{Ports: []v1alpha1.Port{80, 80}}, v1alpha1.ReasonPortsNotAllowed, "twice"},
-		{"port zero", agentClass(), v1alpha1.SandboxSpec{Ports: []v1alpha1.Port{0}}, v1alpha1.ReasonPortsNotAllowed, "not a TCP port"},
-		{"seventeen ports", agentClass(), v1alpha1.SandboxSpec{Ports: []v1alpha1.Port{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}}, v1alpha1.ReasonPortsNotAllowed, "at most 16"},
 	}
 	for _, tc := range cases {
 		_, r := Render(tc.class, box(tc.spec), settings)

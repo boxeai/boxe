@@ -89,9 +89,7 @@ jobs:
         test -c /dev/kvm
         # Kata guests are backed by 2 MB huge pages (deploy/kata/values.yaml):
         # the runner's memory less 5 GiB: 10 GiB, the pool the suites are
-        # sized for (the test VM's). TestIngressGateway's Guests alone need
-        # more than 9 GiB; the cluster and the tests leave about 2 GiB of
-        # the 5 free.
+        # sized for (the test VM's).
         pages=$(( ($(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1048576 - 5) * 512 ))
         sudo sysctl -q -w vm.nr_hugepages="${pages}" fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288
         grep -E 'HugePages_(Total|Free)' /proc/meminfo
@@ -104,7 +102,6 @@ jobs:
         hack/agent-sandbox-up.sh
         hack/cert-manager-up.sh
         hack/audit-up.sh
-        hack/oidc-up.sh
     # make gate-full builds and pushes this tree's images, installs the
     # chart and runs the suites, as the local gate does.
     - name: e2e

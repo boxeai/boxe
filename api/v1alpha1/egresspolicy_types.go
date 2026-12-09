@@ -86,7 +86,6 @@ type EgressRule struct {
 // with AllowCleartextCredential set, and only replaceHeaders.
 // +kubebuilder:validation:XValidation:rule="!has(self.effects) || (has(self.allowCleartextCredential) && self.allowCleartextCredential)",message="a credential on an http rule crosses cleartext: set allowCleartextCredential: true to accept that"
 // +kubebuilder:validation:XValidation:rule="!has(self.effects) || !has(self.effects.resignAwsSigV4)",message="resignAwsSigV4 is for https rules only"
-// +kubebuilder:validation:XValidation:rule="!has(self.effects) || !has(self.effects.sandboxToken)",message="sandboxToken is for https rules only"
 type HTTPRule struct {
 	// Hosts the rule allows, as named by the request's Host header.
 	// +required
@@ -220,18 +219,16 @@ type Route struct {
 
 // Effects are what the gateway does to a request a rule allows, with a
 // credential the Guest never sees. Exactly one kind is set: a rule
-// replaces headers, or re-signs AWS SigV4, or attaches a Sandbox Token for
-// another Sandbox; never two of them, since re-signing covers the headers a
-// replacement writes, and a sandboxToken request goes to another Sandbox,
-// which must never receive a secret. Within replaceHeaders, entries with a
-// credentialUri and entries with a sandboxJwt may be mixed: each replaces
-// its own header.
+// replaces headers or re-signs AWS SigV4; never both, since re-signing
+// covers the headers a replacement writes. Within replaceHeaders, entries
+// with a credentialUri and entries with a sandboxJwt may be mixed: each
+// replaces its own header.
 //
 // Every rule naming the same host pattern and port on a leg, across every
 // policy selecting a Sandbox, must give the same effects, or all none:
 // otherwise every policy involved is rejected and keeps denying its hosts.
 // The order of replaceHeaders entries does not matter.
-// +kubebuilder:validation:ExactlyOneOf=replaceHeaders;resignAwsSigV4;sandboxToken
+// +kubebuilder:validation:ExactlyOneOf=replaceHeaders;resignAwsSigV4
 type Effects struct {
 	// ReplaceHeaders replaces each named header, on requests that carry it,
 	// with Prefix plus a credential: the secret a credentialUri names, or a
@@ -251,11 +248,6 @@ type Effects struct {
 	// credentials for the Sandbox (https rules only).
 	// +optional
 	ResignAWSSigV4 *ResignAWSSigV4 `json:"resignAwsSigV4,omitempty"`
-	// SandboxToken attaches a Sandbox Token naming the calling Sandbox to
-	// the requests the rule allows, for another Sandbox's port behind the
-	// Ingress Gateway (https rules on ingress-domain hostnames only).
-	// +optional
-	SandboxToken *SandboxTokenEffect `json:"sandboxToken,omitempty"`
 }
 
 // ReplaceHeader replaces one request header with Prefix followed by a
@@ -300,9 +292,8 @@ type ReplaceHeader struct {
 // lifetime is left.
 type SandboxJWT struct {
 	// Audiences is the token's aud: exactly one value, the one the upstream
-	// checks (boxe-identity mints a single-string aud). The install's
-	// ingress audience (reserved for sandboxToken) and sts.amazonaws.com
-	// (reserved for the aws provider's role exchange) are refused.
+	// checks (boxe-identity mints a single-string aud). sts.amazonaws.com
+	// (reserved for the aws provider's role exchange) is refused.
 	// +required
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=1
@@ -317,27 +308,6 @@ type SandboxJWT struct {
 	// +kubebuilder:validation:Minimum=300
 	// +kubebuilder:validation:Maximum=3600
 	ExpirationSeconds int64 `json:"expirationSeconds"`
-}
-
-// SandboxTokenEffect attaches, in header boxe-sandbox-token, a Sandbox
-// Token naming the calling Sandbox, minted by boxe-identity for the
-// audience, to every request the rule allows (never on TRACE or CONNECT).
-// Any boxe-sandbox-token the Guest sends is removed first, on every
-// request to every destination. The rule's hosts must all be hostnames of
-// the install's ingress domain (<port>-<claim>.<namespace>.<domain>; a
-// wildcard covers one label), and every hostname of
-// the ingress domain is reached only through such a rule. The gateway
-// delivers these requests to the Ingress Gateway only, and limits how many
-// new ingress hostnames a Sandbox opens.
-type SandboxTokenEffect struct {
-	// Audience is the token's aud. It must equal the install's ingress
-	// audience (boxe-ingress unless the install changed it); any other
-	// value makes the policy Invalid.
-	// +required
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=256
-	// +kubebuilder:validation:Pattern=`^[!-~]+$`
-	Audience string `json:"audience"`
 }
 
 // ResignAWSSigV4 re-signs requests with AWS credentials the CredentialURI

@@ -20,15 +20,12 @@ type lintReport struct {
 	Summary  map[lint.Severity]int `json:"summary"`
 }
 
-const lintHelp = `Reports mistakes in a policy set that show without a request. For
-EgressPolicies: policies the API server or the compiler would refuse,
-conflicts between policies that can select one Sandbox (in any mode), rules
-that add nothing under the most-specific-pattern rule, Audit rules an
-Enforce rule shadows and what switching them would change, and credentials
-on cleartext rules. For IngressPolicies: policies the API server or the
-Ingress Gateway would refuse, selectors that match nothing, and from entries
-that admit nobody another entry does not already admit. --list prints every
-check.
+const lintHelp = `Reports mistakes in an EgressPolicy set that show without a request:
+policies the API server or the compiler would refuse, conflicts between
+policies that can select one Sandbox (in any mode), rules that add nothing
+under the most-specific-pattern rule, Audit rules an Enforce rule shadows
+and what switching them would change, and credentials on cleartext rules.
+--list prints every check.
 
 Two EgressPolicies can select one Sandbox when they are in one namespace and
 no label key's requirements, taken from both selectors, exclude each other.
@@ -65,11 +62,11 @@ func runLint(args []string, env Env) error {
 			return err
 		}
 	}
-	l, err := load(c.policies, bytesReader(stdin), c.namespace, c.install)
+	l, err := load(c.policies, bytesReader(stdin), c.namespace)
 	if err != nil {
 		return err
 	}
-	report := lintReport{Findings: lint.RunInstall(l.set, c.install), Summary: map[lint.Severity]int{lint.Error: 0, lint.Warning: 0, lint.Info: 0}}
+	report := lintReport{Findings: lint.Run(l.set), Summary: map[lint.Severity]int{lint.Error: 0, lint.Warning: 0, lint.Info: 0}}
 	failed := false
 	for _, f := range report.Findings {
 		report.Summary[f.Severity]++
@@ -89,7 +86,7 @@ func runLint(args []string, env Env) error {
 		if len(report.Findings) > 0 {
 			fmt.Fprintln(env.Stdout)
 		}
-		fmt.Fprintf(env.Stdout, "%d policies: %d errors, %d warnings, %d info\n", len(l.set.Documents)+len(l.set.Ingress),
+		fmt.Fprintf(env.Stdout, "%d policies: %d errors, %d warnings, %d info\n", len(l.set.Documents),
 			report.Summary[lint.Error], report.Summary[lint.Warning], report.Summary[lint.Info])
 	}
 	if failed {

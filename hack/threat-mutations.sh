@@ -31,7 +31,6 @@ MUTATIONS=(
   "routes|internal/policy/route.go|./internal/policy|^Test|the route match: a request no route allows is allowed"
   "canonical-path|internal/policy/route.go|./internal/policy|^Test|the canonical-path check: an ambiguous path is matched as sent"
   "dns-coverage|internal/dnsrelay/relay.go|./internal/dnsrelay|^Test|the DNS relay's coverage decision: every name is answered"
-  "ingress-default-deny|internal/ingresspolicy/ingresspolicy.go|./internal/ingresspolicy|^Test|ingress default deny: a Sandbox no IngressPolicy selects admits every Caller"
   "trace-connect|internal/policy/route.go|./internal/policy|^TestCredentialSlotRefusesTraceAndConnect$|TRACE and CONNECT refused on a credential slot even with routes omitted"
   "pod-runtime-class|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's allowed-RuntimeClass rule on Sandbox pods"
   "pod-token|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's automountServiceAccountToken: false rule on Sandbox pods"
@@ -72,9 +71,6 @@ old_new() {
   dns-coverage)
     OLD=$'\td := pol.DecideName(qr.q.Name.String())\n'
     NEW=$'\td := pol.DecideName(qr.q.Name.String())\n\td.Reason, d.Verdict = policy.ReasonAllowed, policy.Inspect\n' ;;
-  ingress-default-deny)
-    OLD=$'\treturn deny(ReasonNoPolicy)\n}'
-    NEW=$'\treturn Decision{Allowed: true, Reason: ReasonAllowed, Rule: &RuleRef{}}\n}' ;;
   trace-connect)
     OLD=$'\tif s.alts[0].cred != nil && neverCredentialed(r.Method) {'
     NEW=$'\tif false {' ;;

@@ -31,9 +31,6 @@ type Input struct {
 	// build does not know.
 	Invalid    map[policy.PolicyRef][]string
 	Selections []Selection
-	// Install is the install the policies are compiled for; the
-	// zero value is policy.DefaultInstall.
-	Install policy.Install
 }
 
 // Status is one policy's Accepted condition.
@@ -80,7 +77,7 @@ func Compute(in Input) map[policy.PolicyRef]Status {
 		key := policy.SelectionKey(sel.Namespace, selected)
 		compiled, ok := compiledBy[key]
 		if !ok {
-			compiled = policy.CompileInstall(in.Install.OrDefault(), selected, in.Invalid)
+			compiled = policy.CompileChecked(selected, in.Invalid)
 			compiledBy[key] = compiled
 		}
 		counted := map[policy.PolicyRef]bool{}
@@ -119,7 +116,7 @@ func Compute(in Input) map[policy.PolicyRef]Status {
 		st := Status{Accepted: true, Reason: v1alpha1.ReasonAccepted, Mode: mode}
 		_, selErrs := policy.Select([]*v1alpha1.EgressPolicy{p}, p.Namespace, nil)
 		var own []string
-		for _, r := range policy.CompileInstall(in.Install.OrDefault(), []*v1alpha1.EgressPolicy{p}, in.Invalid).Rejections() {
+		for _, r := range policy.CompileChecked([]*v1alpha1.EgressPolicy{p}, in.Invalid).Rejections() {
 			if r.Reason == v1alpha1.ReasonInvalid {
 				own = append(own, r.Message)
 			}

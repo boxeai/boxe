@@ -12,7 +12,6 @@ __pycache__/
 /boxe-credprovider-k8s
 /boxe-extproc
 /boxe-identity
-/boxe-ingress-extproc
 /boxe-node
 /boxe-podcert
 /boxectl

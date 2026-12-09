@@ -1,21 +1,16 @@
 # The phase 4 gate (test/e2e/gate4_test.go), namespace boxe-e2e-gate4. ConfigMap
-# g4-scripts (probe.py, and agent.py from test/e2e/s2s) is created by the
-# test, which also replaces G4_B with B's per-run name, so B's ingress
-# hostname is one no boxe-ingress replica has certified before. Each
-# Sandbox is a template, an empty warm pool and a claim of its name, applied
-# as boxe-controller (test/e2e/backend_test.go).
+# g4-scripts (probe.py) is created by the test, which also replaces G4_B with
+# B's per-run name. Each Sandbox is a template, an empty warm pool and a claim
+# of its name, applied as boxe-controller (test/e2e/backend_test.go).
 #
-#   g4-a   Sandbox on boxe-worker, profile e2e-g4-flood: the hostname-flood
-#          flooder, with a wildcard sandboxToken rule over the namespace's
-#          ingress names
-#   G4_B   Sandbox on boxe-worker (A's node), profile e2e-g4-target
-#   g4-c   Sandbox on boxe-worker2, profile e2e-g4-caller: reaches
-#          B's port 8080 through both gateways
+#   g4-a   Sandbox on boxe-worker
+#   G4_B   Sandbox on boxe-worker (A's node)
+#   g4-c   Sandbox on boxe-worker2
 #   g4-node-worker, g4-node-worker2   host-network listeners on each
 #          Sandbox node's own address
 #
-# Every Sandbox Guest listens on TCP and UDP 47000 (undeclared) besides
-# agent.py on 8080, so a direct packet that arrived would be recorded.
+# Every Sandbox Guest listens on TCP and UDP 47000, so a direct packet that
+# arrived would be recorded.
 # Sandbox A.
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate
@@ -36,8 +31,7 @@ spec:
       containers:
       - name: agent
         image: python:3.13-alpine
-        command: [sh, -c, "python3 -u /g4/probe.py listen 47000 & exec python3 -u /g4/agent.py serve"]
-        ports: [{containerPort: 8080}]
+        command: [python3, -u, /g4/probe.py, listen, "47000"]
         resources: {limits: {memory: 256Mi}}
         readinessProbe:
           exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
@@ -82,8 +76,7 @@ spec:
       containers:
       - name: agent
         image: python:3.13-alpine
-        command: [sh, -c, "python3 -u /g4/probe.py listen 47000 & exec python3 -u /g4/agent.py serve"]
-        ports: [{containerPort: 8080}]
+        command: [python3, -u, /g4/probe.py, listen, "47000"]
         resources: {limits: {memory: 256Mi}}
         readinessProbe:
           exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
@@ -128,8 +121,7 @@ spec:
       containers:
       - name: agent
         image: python:3.13-alpine
-        command: [sh, -c, "python3 -u /g4/probe.py listen 47000 & exec python3 -u /g4/agent.py serve"]
-        ports: [{containerPort: 8080}]
+        command: [python3, -u, /g4/probe.py, listen, "47000"]
         resources: {limits: {memory: 256Mi}}
         readinessProbe:
           exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
@@ -190,50 +182,17 @@ spec:
   volumes:
   - {name: scripts, configMap: {name: g4-scripts}}
 ---
+# The Sandboxes need no egress; this policy only makes their Tunnels' refusals
+# the gateway's 403 not_covered (with no policy at all, the Egress Gateway
+# resets the connection).
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
-metadata: {name: g4-flood, namespace: boxe-e2e-gate4}
+metadata: {name: g4-all, namespace: boxe-e2e-gate4}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-g4-flood}}
-  rules:
-  - https:
-      hosts: ["*.boxe-e2e-gate4.sandboxes.internal"]
-      effects: {sandboxToken: {audience: boxe-ingress}}
----
-apiVersion: boxe.boxeai.github.io/v1alpha1
-kind: EgressPolicy
-metadata: {name: g4-caller, namespace: boxe-e2e-gate4}
-spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-g4-caller}}
-  rules:
-  - https:
-      hosts: [8080-G4_B.boxe-e2e-gate4.sandboxes.internal]
-      routes:
-      - methods: [GET]
-        paths: [/echo]
-      effects: {sandboxToken: {audience: boxe-ingress}}
----
-# B needs no egress; this policy only makes its Tunnel's refusals the
-# gateway's 403 not_covered, like A's and C's (with no policy at all, the
-# Egress Gateway resets the connection).
-apiVersion: boxe.boxeai.github.io/v1alpha1
-kind: EgressPolicy
-metadata: {name: g4-target, namespace: boxe-e2e-gate4}
-spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-g4-target}}
+  sandboxSelector: {}
   rules:
   - https:
       hosts: [g4-unused.invalid]
----
-apiVersion: boxe.boxeai.github.io/v1alpha1
-kind: IngressPolicy
-metadata: {name: g4-target, namespace: boxe-e2e-gate4}
-spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-g4-target}}
-  rules:
-  - ports: [8080]
-    from:
-    - sandboxes: {matchLabels: {boxe.dev/profile: e2e-g4-caller}}
 ---
 # Shell access is RBAC alone: g4-dev may exec (binding g4-exec, which the test
 # removes and restores), g4-viewer may only read pods, as may g4-dev.

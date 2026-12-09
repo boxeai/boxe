@@ -1,5 +1,5 @@
-# boxe's four CAs: component, Sandbox, ingress serving and interception
-# (MITM). cert-manager (a prerequisite of this chart) issues each one as:
+# boxe's three CAs: component, Sandbox, and interception (MITM).
+# cert-manager (a prerequisite of this chart) issues each one as:
 #
 #   - a self-signed root, Certificate and Secret <ca>-root, valid
 #     ca.rootDuration and renewed with the same key and subject
@@ -23,10 +23,9 @@
 # root. Every Sandbox pod mounts it as /etc/boxe/trust/ca-bundle.pem.
 # Without public roots it never publishes one: an existing one keeps its
 # certificates and the run fails. A root that is not a self-signed CA valid
-# now (the ingress serving root: without exactly the ingress domain's name
-# constraints) is not published and the run fails.
+# now is not published and the run fails.
 #
-# The publisher is the only holder of attest on boxe's five signer names, so
+# The publisher is the only holder of attest on boxe's four signer names, so
 # nothing else can publish a boxe root. See
 # docs/guides/operations.md#rotation.
 #
@@ -37,7 +36,6 @@
 {{- $cas := list
   (dict "name" "component-identity" "base" "boxe-component-ca")
   (dict "name" "sandbox-identity" "base" "boxe-sandbox-ca")
-  (dict "name" "ingress-serving" "base" "boxe-ingress-serving-ca")
   (dict "name" "egress-mitm" "base" "boxe-egress-mitm-ca")
 }}
 apiVersion: cert-manager.io/v1
@@ -62,15 +60,6 @@ spec:
   # A renewal keeps the key and subject: chains keep verifying.
   privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Never}
   usages: [cert sign, digital signature]
-  {{- if eq .name "ingress-serving" }}
-  # The serving CA may sign only names under the ingress domain, and no IP
-  # address; the publisher and the certs container refuse a root without
-  # exactly these constraints.
-  nameConstraints:
-    critical: true
-    permitted: {dnsDomains: [{{ $.Values.settings.ingressDomain }}]}
-    excluded: {ipRanges: [0.0.0.0/0, "::/0"]}
-  {{- end }}
   issuerRef: {name: boxe-selfsigned, kind: Issuer, group: cert-manager.io}
 ---
 apiVersion: cert-manager.io/v1
@@ -93,15 +82,6 @@ spec:
   renewBefore: {{ $ca.intermediateRenewBefore }}
   privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always}
   usages: [cert sign, digital signature]
-  {{- if eq .name "ingress-serving" }}
-  # The same constraints as the root, so a client that ignores constraints
-  # on a trust anchor still enforces them; the certs container refuses an
-  # intermediate without them.
-  nameConstraints:
-    critical: true
-    permitted: {dnsDomains: [{{ $.Values.settings.ingressDomain }}]}
-    excluded: {ipRanges: [0.0.0.0/0, "::/0"]}
-  {{- end }}
   issuerRef: {name: {{ .base }}, kind: Issuer, group: cert-manager.io}
 {{- end }}
 ---
@@ -121,7 +101,6 @@ data:
     {{- $list := list }}
     {{- range $cas }}
     {{- $e := dict "name" .name "secret" (printf "%s-intermediate" .base) }}
-    {{- if eq .name "ingress-serving" }}{{ $_ := set $e "ingressDomain" $.Values.settings.ingressDomain }}{{ end }}
     {{- $list = append $list $e }}
     {{- end }}
     {{ dict "namespace" "boxe-system" "cas" $list | toJson }}
@@ -160,14 +139,14 @@ metadata: {name: boxe-ca-publish}
 rules:
 - apiGroups: [certificates.k8s.io]
   resources: [signers]
-  resourceNames: [boxe.dev/component-identity, boxe.dev/sandbox-identity, boxe.dev/ingress-serving, boxe.dev/egress-mitm, boxe.dev/guest-trust]
+  resourceNames: [boxe.dev/component-identity, boxe.dev/sandbox-identity, boxe.dev/egress-mitm, boxe.dev/guest-trust]
   verbs: [attest]
 - apiGroups: [certificates.k8s.io]
   resources: [clustertrustbundles]
   verbs: [create, list]
 - apiGroups: [certificates.k8s.io]
   resources: [clustertrustbundles]
-  resourceNames: ["boxe.dev:component-identity:primary", "boxe.dev:sandbox-identity:primary", "boxe.dev:ingress-serving:primary", "boxe.dev:egress-mitm:primary", "boxe.dev:guest-trust:primary"]
+  resourceNames: ["boxe.dev:component-identity:primary", "boxe.dev:sandbox-identity:primary", "boxe.dev:egress-mitm:primary", "boxe.dev:guest-trust:primary"]
   verbs: [get, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

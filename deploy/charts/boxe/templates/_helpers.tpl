@@ -43,8 +43,6 @@ boxe.settingsData: the data of ConfigMap boxe-install, from .Values.settings.
 */}}
 {{- define "boxe.settingsData" -}}
 trustDomain: {{ .Values.settings.trustDomain | quote }}
-ingressDomain: {{ .Values.settings.ingressDomain | quote }}
-ingressAudience: {{ .Values.settings.ingressAudience | quote }}
 sandboxRuntimeClasses: {{ join "," .Values.settings.sandboxRuntimeClasses | quote }}
 credentialProviders: {{ .Values.settings.credentialProviders | toJson | quote }}
 {{- end -}}
@@ -72,45 +70,6 @@ keys that differ. Needs a cluster (lookup); helm template skips it.
 {{- end -}}
 
 {{/*
-boxe.ingressOIDC: the extproc flags that turn People on, from
-.Values.ingress.oidc. Empty when no issuer is set.
-*/}}
-{{- define "boxe.ingressOIDCArgs" -}}
-{{- with .Values.ingress.oidc -}}
-{{- if .issuer -}}
-{{- if not .clientID }}{{ fail "ingress.oidc.clientID is required with ingress.oidc.issuer" }}{{ end -}}
-{{- if not .clientSecret.name }}{{ fail "ingress.oidc.clientSecret.name is required with ingress.oidc.issuer" }}{{ end -}}
-{{- if not .usernameClaim }}{{ fail "ingress.oidc.usernameClaim is required with ingress.oidc.issuer: the API server's username claim" }}{{ end -}}
-{{- if kindIs "invalid" .usernamePrefix }}{{ fail "ingress.oidc.usernamePrefix is required with ingress.oidc.issuer: the API server's username prefix, \"\" for none" }}{{ end }}
-- {{ printf "--oidc-issuer=%s" .issuer | quote }}
-- {{ printf "--oidc-client-id=%s" .clientID | quote }}
-- {{ printf "--oidc-client-secret-file=/var/run/boxe-ingress/oidc-client/%s" .clientSecret.key | quote }}
-- {{ printf "--oidc-username-claim=%s" .usernameClaim | quote }}
-- {{ printf "--oidc-username-prefix=%s" .usernamePrefix | quote }}
-{{- with .groupsClaim }}
-- {{ printf "--oidc-groups-claim=%s" . | quote }}
-{{- end }}
-{{- with .ca.configMap }}
-- {{ printf "--oidc-ca=/var/run/boxe-ingress/oidc-ca/%s" $.Values.ingress.oidc.ca.key | quote }}
-{{- end }}
-{{- with .audiences }}
-- {{ printf "--oidc-audiences=%s" (join "," .) | quote }}
-{{- end }}
-{{- with .scopes }}
-- {{ printf "--oidc-scopes=%s" (join "," .) | quote }}
-{{- end }}
-{{- if .emailsVerified }}
-- --oidc-emails-verified
-{{- end }}
-{{- with .sessionTTL }}
-- {{ printf "--session-ttl=%s" . | quote }}
-{{- end }}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-
-
-{{/*
 The API client timings (values timing.apiReadIdleSeconds and
 timing.apiPingTimeoutSeconds) as client-go's environment variables, for the
 env of every container that watches the API. Empty: client-go's defaults.
@@ -125,8 +84,8 @@ env of every container that watches the API. Empty: client-go's defaults.
 {{- end -}}
 
 {{/*
-The freshness timings as flags, for boxe-node and both gateways'
-processors. Empty values keep their defaults.
+The freshness timings as flags, for boxe-node and boxe-egress's processor.
+Empty values keep their defaults.
 */}}
 {{- define "boxe.freshnessTimingArgs" -}}
 {{- with .Values.timing.staleAfter }}

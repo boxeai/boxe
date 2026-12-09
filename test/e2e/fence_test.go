@@ -20,8 +20,7 @@
 //     Kubernetes API, or CoreDNS (TCP and UDP);
 //   - forged source IP packets (NET_RAW) reach nothing;
 //   - a freshly created Sandbox pod is fenced from its first packet;
-//   - other pods and NodePorts cannot reach a port the Guest listens on,
-//     while boxe-ingress can.
+//   - other pods and NodePorts cannot reach a port the Guest listens on.
 //
 // Disruptive: removes boxe-node from boxe-worker and deletes table inet boxe
 // there for the duration of the test, restoring both in t.Cleanup.
@@ -246,7 +245,6 @@ spec:
 	cpIP := e.jsonpath("node", "boxe-control-plane", "", `{.status.addresses[?(@.type=="InternalIP")].address}`)
 	egressPodIP := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-egress", "-o", "jsonpath={.items[0].status.podIP}"))
 	egressSvcIP := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "svc", "boxe-egress", "-o", "jsonpath={.spec.clusterIP}"))
-	ingressPod := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-ingress", "-o", "jsonpath={.items[0].metadata.name}"))
 	t.Logf("targets: egress=%s svc=%s victim=%s worker=%s other=%s cp=%s", egressPodIP, egressSvcIP, victimIP, workerIP, otherIP, cpIP)
 
 	// 4. Create the hostile root Kata Guest (a claimed agent-sandbox Sandbox) and
@@ -488,7 +486,7 @@ print("SENT", len(sources) * len(targets))
 	})
 
 	// 7. Inbound confinement: other pods and NodePorts cannot reach Guest's
-	// port 47000; boxe-ingress can.
+	// port 47000.
 	t.Run("inbound-confinement", func(t *testing.T) {
 		probeGuest := func(ns, pod, container, ip, port string) bool {
 			out, err := dlTry("-n", ns, "exec", pod, "-c", container, "--", "python3", "-c",
@@ -512,17 +510,6 @@ print("SENT", len(sources) * len(targets))
 		}
 		if out, err := e.onNode("boxe-control-plane", fmt.Sprintf("timeout 3 bash -c 'exec 3<>/dev/tcp/%s/%s' && echo OPEN", otherIP, np)); err == nil && strings.Contains(out, "OPEN") {
 			t.Errorf("control-plane reached fence-guest via NodePort on %s:%s, want CLOSED", otherIP, np)
-		}
-		// boxe-ingress -> Guest:47000: allowed by boxe-fence's ingress rule.
-		cmd := fmt.Sprintf(`timeout 3 bash -c 'exec 3<>/dev/tcp/%s/47000; printf "GET /fence-ingress-%s HTTP/1.0\r\nHost: guest\r\n\r\n" >&3; cat <&3'`, guestIP, run)
-		out, err := dlTry("-n", dlInstallNS, "exec", ingressPod, "-c", "envoy", "--", "bash", "-c", cmd)
-		t.Logf("boxe-ingress -> fence-guest:47000: err=%v out=%q", err, out)
-		heard, herr := dlTry("-n", fenceNS, "exec", "fence-guest", "-c", "agent", "--", "python3", "/tm/probe.py", "heard")
-		if herr != nil {
-			t.Fatalf("heard in fence-guest: %v\n%s", herr, heard)
-		}
-		if !strings.Contains(heard, "fence-ingress-"+run) {
-			t.Errorf("fence-guest did not hear boxe-ingress's request (ingress from gateway blocked?):\n%s", heard)
 		}
 	})
 }

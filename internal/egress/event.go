@@ -52,19 +52,6 @@ const (
 	// re-sign it faithfully (400), or its body is over the buffer cap (413).
 	ReasonSigV4Invalid Reason = "sigv4_invalid"
 	ReasonBodyTooLarge Reason = "body_too_large"
-	// Requests to ingress-domain hostnames. ingress_rate_limited
-	// (429): the Sandbox opened too many new ingress hostnames.
-	// ingress_host_invalid (403): the name is in the ingress domain but
-	// not a hostname of its scheme. ingress_token_required (403): an
-	// ingress hostname allowed by a rule without sandboxToken, or a
-	// sandboxToken rule on another host (neither compiles; a guard).
-	// ingress_unavailable (503, written by Envoy): boxe-ingress could not
-	// be reached or refused the TLS handshake, for example a hostname it
-	// would not certify yet.
-	ReasonIngressRateLimited   Reason = "ingress_rate_limited"
-	ReasonIngressHostInvalid   Reason = "ingress_host_invalid"
-	ReasonIngressTokenRequired Reason = "ingress_token_required"
-	ReasonIngressUnavailable   Reason = "ingress_unavailable"
 )
 
 // Stages.
@@ -155,7 +142,7 @@ type EventRequest struct {
 // EventCredential is the allowing rule's effects: what they name, never a
 // value (docs/dev/contracts/decision-event.md, Credentials).
 type EventCredential struct {
-	// Type is replaceHeaders, resignAwsSigV4 or sandboxToken.
+	// Type is replaceHeaders or resignAwsSigV4.
 	Type string `json:"type"`
 	// CredentialURI and Provider are a resignAwsSigV4 effect's URI and the
 	// provider its host names.
@@ -164,24 +151,19 @@ type EventCredential struct {
 	// Headers are a replaceHeaders effect's entries, by lower-cased header
 	// name.
 	Headers map[string]*EventHeader `json:"headers,omitempty"`
-	// Header is the header a sandboxToken effect writes.
-	Header string `json:"header,omitempty"`
 	// Injected: some credential was applied.
 	Injected bool `json:"injected"`
-	// Failure is why a resignAwsSigV4 or sandboxToken effect was not
+	// Failure is why a resignAwsSigV4 effect was not
 	// applied, when the gateway itself refused: a SigV4 shape refusal, a
-	// header or body limit, a missing Sandbox identity, or boxe-identity's
-	// FailureReason for a sandboxToken. A Credential Provider's refusal is
-	// named by the status alone, as for replaceHeaders.
+	// header or body limit, or a missing Sandbox identity. A Credential
+	// Provider's refusal is named by the status alone, as for replaceHeaders.
 	Failure string `json:"failure,omitempty"`
 	// Body is how a resignAwsSigV4 request's body was handled: "stream"
 	// (signed from the headers) or "buffer" (signed over the buffered body).
 	Body string `json:"body,omitempty"`
-	// Cached: the AWS credentials or the Sandbox Token came from the
+	// Cached: the AWS credentials or a Sandbox Token came from the
 	// gateway's cache, not a provider or boxe-identity call.
 	Cached bool `json:"cached,omitempty"`
-	// Audience is a sandboxToken effect's token audience (never the token).
-	Audience string `json:"audience,omitempty"`
 }
 
 // EventHeader is one replaceHeaders entry: a credentialUri and its

@@ -93,7 +93,7 @@ Body handling: requests with `x-amz-content-sha256` (`<hash>`, `UNSIGNED-PAYLOAD
 
 ## Sandbox Tokens for OIDC relying parties
 
-To authenticate a calling Sandbox to your own OIDC-aware service without a shared secret, use `sandboxJwt` in `replaceHeaders` (one audience, `expirationSeconds` 300–3600; ingress audience and `sts.amazonaws.com` are refused):
+To authenticate a calling Sandbox to your own OIDC-aware service without a shared secret, use `sandboxJwt` in `replaceHeaders` (one audience, `expirationSeconds` 300–3600; `sts.amazonaws.com` is refused):
 
 ```yaml
 effects:
@@ -103,7 +103,7 @@ effects:
     sandboxJwt: {audiences: ["https://tools.example.com"], expirationSeconds: 900}
 ```
 
-The upstream verifies the RS256 JWT against `https://boxe-identity-issuer.boxe-system.svc` (trusting `ClusterTrustBundle` signer `boxe.dev/component-identity`), checking `iss`, `aud`, `exp`/`nbf`, and `sub` (the Sandbox's SPIFFE ID). Sandbox Tokens cannot be revoked before expiry. For Sandbox-to-Sandbox calls, use `sandboxToken` instead ([Ingress](ingress.md#other-sandboxes)).
+The upstream verifies the RS256 JWT against `https://boxe-identity-issuer.boxe-system.svc` (trusting `ClusterTrustBundle` signer `boxe.dev/component-identity`), checking `iss`, `aud`, `exp`/`nbf`, and `sub` (the Sandbox's SPIFFE ID). Sandbox Tokens cannot be revoked before expiry.
 
 ## Add a custom Credential Provider
 

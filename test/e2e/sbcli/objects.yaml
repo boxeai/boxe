@@ -6,9 +6,8 @@
 # all on SandboxClaims or agent-sandbox Sandboxes, and cannot create
 # templates or Events, or impersonate anyone.
 #
-# The class is an admin's: it sets the boxe.dev/ label the policies select
-# on (and boxe sets boxe.dev/class). The EgressPolicy allows plain HTTP to the origin only; the
-# IngressPolicy opens the declared port to the creator.
+# The class is an admin's: it sets the boxe.dev/ label the policy selects
+# on (and boxe sets boxe.dev/class). The EgressPolicy allows plain HTTP to the origin only.
 apiVersion: v1
 kind: Namespace
 metadata: {name: boxe-e2e-sbcli, labels: {boxe.dev/team: "true"}}
@@ -31,7 +30,7 @@ rules:
   resources: [pods/exec]
   verbs: [create, get]
 - apiGroups: [boxe.boxeai.github.io]
-  resources: [egresspolicies, ingresspolicies]
+  resources: [egresspolicies]
   verbs: [get, list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -56,15 +55,6 @@ spec:
   sandboxSelector: {matchLabels: {boxe.dev/profile: sbc-e2e}}
   rules:
   - http: {hosts: [sbc-origin.boxe-e2e-sbcli.svc.cluster.local]}
----
-apiVersion: boxe.boxeai.github.io/v1alpha1
-kind: IngressPolicy
-metadata: {name: sbc, namespace: boxe-e2e-sbcli}
-spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: sbc-e2e}}
-  rules:
-  - ports: [8080]
-    from: [{creator: {}}]
 ---
 # Answers every GET with BOXE-SBC-ORIGIN.
 apiVersion: v1

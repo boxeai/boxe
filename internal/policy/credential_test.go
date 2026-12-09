@@ -379,8 +379,6 @@ func TestInvalidCredentialsReject(t *testing.T) {
 		{"sandboxJwt two audiences", withHeaders(httpsRule("api.example.com"), v1alpha1.ReplaceHeader{Header: "x", SandboxJWT: &v1alpha1.SandboxJWT{Audiences: []string{"a", "b"}, ExpirationSeconds: 300}}), "exactly one audience"},
 		{"sandboxJwt no audience", withHeaders(httpsRule("api.example.com"), v1alpha1.ReplaceHeader{Header: "x", SandboxJWT: &v1alpha1.SandboxJWT{ExpirationSeconds: 300}}), "exactly one audience"},
 		{"sandboxJwt audience with a space", withHeaders(httpsRule("api.example.com"), jwt("x", "a b", 300)), "printable ASCII"},
-		{"sandboxJwt ingress audience", withHeaders(httpsRule("api.example.com"), jwt("x", DefaultIngressAudience, 300)), "reserved for the sandboxToken effect"},
-		{"sandboxJwt ingress audience, other case", withHeaders(httpsRule("api.example.com"), jwt("x", "Boxe-Ingress", 300)), "reserved for the sandboxToken effect"},
 		{"sandboxJwt STS audience", withHeaders(httpsRule("api.example.com"), jwt("x", "sts.amazonaws.com", 300)), "reserved for the aws provider"},
 		{"sandboxJwt lifetime 299", withHeaders(httpsRule("api.example.com"), jwt("x", "aud", 299)), "300 to 3600"},
 		{"sandboxJwt lifetime 3601", withHeaders(httpsRule("api.example.com"), jwt("x", "aud", 3601)), "300 to 3600"},
@@ -465,38 +463,14 @@ func TestReplaceHeadersCompile(t *testing.T) {
 	if s := got.String(); s != "replaceHeaders authorization from boxe-secret://vault.example.com/kv/team/openai, x-caller from a Sandbox Token (audience https://api.example.com, 900s)" {
 		t.Errorf("String() = %q", s)
 	}
-	// The reservation follows the install: another install's ingress
-	// audience is an ordinary audience here, and this one's is refused.
-	in := Install{IngressDomain: "sb.example.org", IngressAudience: "my-ingress"}
-	for aud, ok := range map[string]bool{DefaultIngressAudience: true, "my-ingress": false, "MY-INGRESS": false, "sts.amazonaws.com": false} {
-		c := CompileInstall(in, []*v1alpha1.EgressPolicy{pol("a", withHeaders(httpsRule("api.example.com"), jwt("x", aud, 300)))}, nil)
-		if accepted := len(c.Rejections()) == 0; accepted != ok {
-			t.Errorf("audience %q under install %+v: accepted %v, want %v (%v)", aud, in, accepted, ok, c.Rejections())
-		}
-	}
-	// A sandboxJwt rule may not name an ingress-domain host: that domain is
-	// reached only through sandboxToken rules.
-	c := Compile([]*v1alpha1.EgressPolicy{pol("a", withHeaders(httpsRule("8080-b.research.sandboxes.internal"), jwt("x", "aud", 300)))})
-	if rs := c.Rejections(); len(rs) != 1 || !strings.Contains(rs[0].Message, "effects.sandboxToken") {
-		t.Errorf("sandboxJwt on an ingress hostname: %+v", rs)
-	}
 }
 
-// TestOneEffectKindPerRule: replaceHeaders, resignAwsSigV4 and
-// sandboxToken never combine on one rule.
+// TestOneEffectKindPerRule: replaceHeaders and resignAwsSigV4 never combine on one rule.
 func TestOneEffectKindPerRule(t *testing.T) {
 	rh := []v1alpha1.ReplaceHeader{{Header: "x", CredentialURI: k8sURI("s", "k")}}
 	aws := &v1alpha1.ResignAWSSigV4{CredentialURI: credentialuri.AWSRole("arn:aws:iam::123456789012:role/r")}
-	st := &v1alpha1.SandboxTokenEffect{Audience: DefaultIngressAudience}
-	for name, e := range map[string]*v1alpha1.Effects{
-		"replaceHeaders and resignAwsSigV4": {ReplaceHeaders: rh, ResignAWSSigV4: aws},
-		"replaceHeaders and sandboxToken":   {ReplaceHeaders: rh, SandboxToken: st},
-		"resignAwsSigV4 and sandboxToken":   {ResignAWSSigV4: aws, SandboxToken: st},
-		"all three":                         {ReplaceHeaders: rh, ResignAWSSigV4: aws, SandboxToken: st},
-	} {
-		p := Compile([]*v1alpha1.EgressPolicy{pol("a", withEffects(httpsRule("8080-b.research.sandboxes.internal"), e))})
-		if rs := p.Rejections(); len(rs) != 1 || !strings.Contains(rs[0].Message, "exactly one of replaceHeaders, resignAwsSigV4, sandboxToken") {
-			t.Errorf("%s: %+v", name, rs)
-		}
+	p := Compile([]*v1alpha1.EgressPolicy{pol("a", withEffects(httpsRule("api.example.com"), &v1alpha1.Effects{ReplaceHeaders: rh, ResignAWSSigV4: aws}))})
+	if rs := p.Rejections(); len(rs) != 1 || !strings.Contains(rs[0].Message, "exactly one of replaceHeaders, resignAwsSigV4") {
+		t.Errorf("replaceHeaders and resignAwsSigV4: %+v", rs)
 	}
 }

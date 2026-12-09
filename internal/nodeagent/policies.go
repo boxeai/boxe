@@ -35,10 +35,6 @@ type PolicyCache struct {
 	// List returns the cached EgressPolicies in a namespace, as served.
 	List func(namespace string) ([]*unstructured.Unstructured, error)
 	Log  *slog.Logger
-	// Install is the install the policies are compiled for: the
-	// DNS relay must answer an ingress hostname exactly when the Egress
-	// Gateway would allow it. The zero value is policy.DefaultInstall.
-	Install policy.Install
 	// OnChange, if set, is called after every change of the cache's
 	// contents (Changed, Synced) and when a failing watch recovers, outside
 	// the lock: boxe-node's narrowing comparison (Narrowing.Changed).
@@ -113,7 +109,7 @@ func (c *PolicyCache) WatchOK() {
 }
 
 // Policy returns the effective policy of a Sandbox in namespace with the
-// given selection labels: policy.CompileInstall of policy.Select over the
+// given selection labels: policy.CompileChecked of policy.Select over the
 // cache.
 func (c *PolicyCache) Policy(namespace string, labels map[string]string) (*policy.Policy, error) {
 	if c.Stale != nil {
@@ -159,7 +155,7 @@ func (c *PolicyCache) Policy(namespace string, labels map[string]string) (*polic
 	skey := policy.SelectionKey(namespace, selected)
 	p, ok := c.compiled[skey]
 	if !ok {
-		p = policy.CompileInstall(c.Install.OrDefault(), selected, dec.invalid)
+		p = policy.CompileChecked(selected, dec.invalid)
 		c.compiled[skey] = p
 	}
 	c.memo[key] = p

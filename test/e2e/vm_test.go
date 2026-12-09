@@ -32,11 +32,9 @@ func TestMain(m *testing.M) {
 			os.Setenv(k, v)
 		}
 	}
-	for _, seed := range []func() error{e2eSeedGrants, e2eSeedDNS} {
-		if err := seed(); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
+	if err := e2eSeedGrants(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 	os.Exit(m.Run())
 }

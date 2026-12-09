@@ -1,19 +1,18 @@
-# Alert rules for boxe, as a Prometheus Operator PrometheusRule: the
-# serving-certificate minting limits, boxe-node's API freshness, the policy
-# schema guard and rejected policies, Sandbox Token readiness, Credential
-# Provider failures and the decision log. Optional: it is not in
-# the boxe chart, because the PrometheusRule CRD exists only where
-# the Prometheus Operator is installed (kind has none). Apply it there with
+# Alert rules for boxe, as a Prometheus Operator PrometheusRule:
+# boxe-node's API freshness, the Egress Gateway's API freshness, rejected
+# policies, Sandbox Token readiness, Credential Provider failures and the
+# decision log. Optional: it is not in the boxe chart, because the
+# PrometheusRule CRD exists only where the Prometheus Operator is installed
+# (kind has none). Apply it there with
 #
 #   kubectl apply -f deploy/monitoring/prometheus-rules.yaml
 #
 # or copy spec.groups into a plain Prometheus rule file. Scrape targets are
-# the install's job: these rules expect boxe-ingress's certs container
-# (:9092/metrics) and extproc container (:9091/metrics), boxe-egress's
-# extproc container (:9091/metrics), boxe-controller and boxe-identity (:9091/metrics) and
+# the install's job: these rules expect boxe-egress's extproc container
+# (:9091/metrics), boxe-controller and boxe-identity (:9091/metrics) and
 # boxe-node (the node's address, :9465/metrics) to be scraped with a pod
-# label, as the Operator's PodMonitor and the usual
-# kubernetes_sd relabelling give.
+# label, as the Operator's PodMonitor and the usual kubernetes_sd
+# relabelling give.
 #
 # Each alert links its runbook in docs/guides/operations.md. Every metric and
 # label value named here is checked against the code by
@@ -21,77 +20,19 @@
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
-  name: boxe-ingress-minting
+  name: boxe-alerts
   namespace: boxe-system
   labels: {app.kubernetes.io/part-of: boxe}
 spec:
   groups:
-  - name: boxe-ingress-minting
-    rules:
-    # New hostnames refused by the new-name rate on a replica, for 10
-    # minutes without a break. A short burst of new names (64 by default)
-    # passes; a refusal that lasts is either a flood of junk server names at
-    # the listener or a legitimate load above --new-name-rate.
-    - alert: BoxeIngressNewNamesRateLimited
-      expr: sum by (namespace, pod) (increase(boxe_ingress_certs_refusals_total{reason="rate_limited"}[5m])) > 0
-      for: 10m
-      labels: {severity: warning}
-      annotations:
-        summary: boxe-ingress {{ $labels.pod }} is refusing new hostnames (rate_limited)
-        description: >-
-          The serving minter of {{ $labels.pod }} refused {{ $value | humanize }} new server names in the last 5 minutes
-          because the new-name rate is spent. Hostnames already in use keep working; a hostname this replica has not
-          certified fails its TLS handshake until the flood stops.
-        runbook_url: docs/guides/operations.md#runbook-ingress-minting-limits
-    # A new hostname refused because the replica holds --max-leaves live
-    # leaves. With the defaults the rate holds a flood below the cap, so
-    # reaching it means the rate was raised without the cap, or a load
-    # above the cap is legitimate.
-    - alert: BoxeIngressLeafCapReached
-      expr: sum by (namespace, pod) (increase(boxe_ingress_certs_refusals_total{reason="cap_reached"}[5m])) > 0
-      for: 1m
-      labels: {severity: critical}
-      annotations:
-        summary: boxe-ingress {{ $labels.pod }} has reached its live-leaf cap (cap_reached)
-        description: >-
-          The serving minter of {{ $labels.pod }} refused {{ $value | humanize }} new server names in the last 5 minutes
-          because --max-leaves names already hold a live leaf. New hostnames on this replica fail their TLS handshake
-          until leaves expire (15 minutes after they were minted).
-        runbook_url: docs/guides/operations.md#runbook-ingress-minting-limits
-    # Live leaves above 80% of the cap for 5 minutes: the next step is
-    # cap_reached.
-    - alert: BoxeIngressLiveLeavesNearCap
-      expr: (boxe_ingress_certs_live_leaves / (boxe_ingress_certs_max_leaves > 0)) > 0.8
-      for: 5m
-      labels: {severity: warning}
-      annotations:
-        summary: boxe-ingress {{ $labels.pod }} holds over 80% of its live-leaf cap
-        description: >-
-          {{ $labels.pod }} holds live leaves for {{ $value | humanizePercentage }} of --max-leaves names. Past the cap
-          every new hostname on this replica is refused (cap_reached).
-        runbook_url: docs/guides/operations.md#runbook-ingress-minting-limits
-    # A Guest opening new ingress hostnames faster than the per-Sandbox
-    # limit at the Egress Gateway (16, then one per 10 s). The decision
-    # events (reason ingress_rate_limited) name the Sandbox.
-    - alert: BoxeEgressSandboxCyclingIngressHostnames
-      expr: sum by (namespace, pod) (increase(boxe_egress_ingress_hosts_total{result="rate_limited"}[5m])) > 0
-      for: 5m
-      labels: {severity: warning}
-      annotations:
-        summary: a Sandbox behind boxe-egress {{ $labels.pod }} is cycling ingress hostnames (ingress_rate_limited)
-        description: >-
-          {{ $value | humanize }} requests to new ingress-domain hostnames were refused at {{ $labels.pod }} in the last
-          5 minutes by the per-Sandbox new-hostname limit. The decision events with reason ingress_rate_limited
-          name the Sandbox.
-        runbook_url: docs/guides/operations.md#runbook-ingress-minting-limits
   - name: boxe-node
     rules:
     # boxe-node cannot prove its view of the API fresh (a watch not
     # established, or no successful GET of its own Node, for 30 s). Its DNS
-    # relay answers SERVFAIL for every name and ingress delivery refuses, for
-    # every Sandbox on that node; Tunnel egress keeps working. The gauge is 1
-    # from start-up until the first proof, normally a second or two: the 1m
-    # keeps a restart from paging.
+    # relay answers SERVFAIL for every name, for every Sandbox on that node;
+    # Tunnel egress keeps working. The gauge is 1 from start-up until the
+    # first proof, normally a second or two: the 1m keeps a restart from
+    # paging.
     - alert: BoxeNodeAPIStale
       expr: max by (pod) (boxe_node_api_stale) == 1
       for: 1m
@@ -100,18 +41,18 @@ spec:
         summary: boxe-node {{ $labels.pod }} cannot reach the Kubernetes API (stale)
         description: >-
           boxe-node {{ $labels.pod }} has had no established watch or no successful heartbeat for at least 30 s. Every
-          Sandbox on its node gets SERVFAIL for every DNS name and no ingress delivery until the node reaches the API
-          again; the rule set and Tunnel egress are unchanged.
+          Sandbox on its node gets SERVFAIL for every DNS name until the node reaches the API again; the rule set and
+          Tunnel egress are unchanged.
         runbook_url: docs/guides/operations.md#runbook-boxe-node-api-stale
   - name: boxe-gateway-freshness
     rules:
-    # A gateway's processor cannot prove its view of the API fresh (a watch
-    # not established, or no successful GET of its policy CRD, for 30 s). It
-    # refuses every decision: boxe-egress every CONNECT and inner request,
-    # boxe-ingress every request to a Sandbox. The gauge is 1 from start-up until the
-    # first proof: the 1m keeps a restart from paging.
+    # boxe-egress's processor cannot prove its view of the API fresh (a
+    # watch not established, or no successful GET of the EgressPolicy CRD,
+    # for 30 s). It refuses every CONNECT and inner request. The gauge is 1
+    # from start-up until the first proof: the 1m keeps a restart from
+    # paging.
     - alert: BoxeGatewayAPIStale
-      expr: max by (pod) (boxe_egress_api_stale) == 1 or max by (pod) (boxe_ingress_api_stale) == 1
+      expr: max by (pod) (boxe_egress_api_stale) == 1
       for: 1m
       labels: {severity: critical}
       annotations:
@@ -127,7 +68,7 @@ spec:
     # nothing, for 15 minutes: long enough not to fire while someone fixes a
     # policy they just applied.
     - alert: BoxePoliciesRejected
-      expr: sum(boxe_egress_policies{state="rejected"}) > 0 or sum(boxe_ingress_policies{state="rejected"}) > 0
+      expr: sum(boxe_egress_policies{state="rejected"}) > 0
       for: 15m
       labels: {severity: warning}
       annotations:
@@ -139,9 +80,9 @@ spec:
   - name: boxe-credentials
     rules:
     # boxe-identity cannot mint Sandbox Tokens (no usable signing key) or
-    # serve its issuer (no usable issuer serving certificate). Sandbox-to-Sandbox
-    # calls, sandboxJwt credentials and AWS roles fail. /readyz does not
-    # show it. Reported by boxe-identity (:9091/metrics).
+    # serve its issuer (no usable issuer serving certificate). sandboxJwt
+    # credentials and AWS roles fail. /readyz does not show it. Reported by
+    # boxe-identity (:9091/metrics).
     - alert: BoxeIdentityTokenNotReady
       expr: min by (component) (boxe_identity_token_ready{component=~"key_pool|issuer_certificate"}) == 0
       for: 5m
@@ -150,8 +91,7 @@ spec:
         summary: boxe-identity's {{ $labels.component }} is unusable; Sandbox Tokens fail
         description: >-
           boxe-identity reports its {{ $labels.component }} unusable. MintSandboxToken is refused (key_pool) or the
-          issuer fails every TLS handshake (issuer_certificate): Sandbox-to-Sandbox calls, sandboxJwt credentials and AWS
-          roles fail.
+          issuer fails every TLS handshake (issuer_certificate): sandboxJwt credentials and AWS roles fail.
         runbook_url: docs/guides/operations.md#runbook-sandbox-tokens-not-ready
     # A Credential Provider answers 500 or 503 (or does not answer), for 10
     # minutes: credentialed requests get 503 credential_unavailable.
@@ -167,10 +107,10 @@ spec:
         runbook_url: docs/guides/operations.md#runbook-credential-provider-failing
   - name: boxe-decision-log
     rules:
-    # A gateway's decision log is more than 1 MiB behind Envoy's log for 10
-    # minutes: decision events are late.
+    # The Egress Gateway's decision log is more than 1 MiB behind Envoy's
+    # log for 10 minutes: decision events are late.
     - alert: BoxeDecisionLogLagging
-      expr: max by (namespace, pod) (boxe_egress_connection_log_lag_bytes) > 1048576 or max by (namespace, pod) (boxe_ingress_delivery_log_lag_bytes) > 1048576
+      expr: max by (namespace, pod) (boxe_egress_connection_log_lag_bytes) > 1048576
       for: 10m
       labels: {severity: warning}
       annotations:

@@ -51,8 +51,6 @@ type Narrowing struct {
 	// Slots returns the current slots of a Sandbox's effective policy; an
 	// error means the policy cannot be determined.
 	Slots func(namespace string, selectionLabels map[string]string) ([]policy.Slot, error)
-	// Install is the install the policies are compiled for.
-	Install policy.Install
 	// Reset resets the tunnels of the registration with pod UID podUID
 	// accepted at or after since (all, for the zero time) and returns how
 	// many (tunnel.Tunnel.ResetStreams).
@@ -218,7 +216,7 @@ func (n *Narrowing) compare(gen uint64) {
 			s.slots, s.known = slots, true
 			continue
 		}
-		additive := policy.Additive(n.Install, s.slots, slots)
+		additive := policy.Additive(s.slots, slots)
 		s.slots = slots
 		if additive {
 			continue

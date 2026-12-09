@@ -112,7 +112,6 @@ var sandboxSpecFields = map[string]noWidenField{
 	"spec.resources":        {absent: "the class's default size"},
 	"spec.resources.cpu":    {absent: "the class's default CPU"},
 	"spec.resources.memory": {absent: "the class's default memory"},
-	"spec.ports":            {absent: "no port is declared, so ingress delivers to none"},
 }
 
 // walkSpec holds a schema to the no-widening rule (docs/dev/design-decisions.md,
@@ -163,10 +162,9 @@ func walkSpec(t *testing.T, fields map[string]noWidenField, path string, s apiex
 //   - every spec field is listed in sandboxSpecFields, required as listed
 //     and, if optional, with its absent meaning; nothing in spec keeps
 //     unknown fields or takes free-form maps, so a spec cannot carry labels,
-//     annotations, security, a policy or anything that is not listed (the
-//     ports a Sandbox declares are its own);
+//     annotations, security, a policy or anything that is not listed;
 //   - status is a subresource, so the writer of a Sandbox cannot set it, and
-//     it is reporting only: nothing in boxe enforces on it (the gateways and
+//     it is reporting only: nothing in boxe enforces on it (the gateway and
 //     boxe-node never read the boxe Sandbox at all).
 func TestSandboxSchemaNoWidening(t *testing.T) {
 	c := sandboxCRD(t)
@@ -226,8 +224,8 @@ func TestSandboxSchemaNoWidening(t *testing.T) {
 
 // TestSandboxCRDSchema applies the CRD to a real kube-apiserver: the name is
 // a DNS label of at most 63 characters, the class is required and
-// well-formed, the spec has no field for labels, annotations, security or
-// a policy, its ports are TCP ports, at most 16 and each once, (strict field validation refuses them as unknown),
+// well-formed, the spec has no field for labels, annotations, security,
+// ports or a policy (strict field validation refuses them as unknown),
 // and it cannot change.
 func TestSandboxCRDSchema(t *testing.T) {
 	if testing.Short() {
@@ -281,12 +279,7 @@ func TestSandboxCRDSchema(t *testing.T) {
 		{name: "labels", obj: "l", spec: "{className: agent, labels: {boxe.dev/profile: x}}", reject: `unknown field "spec.labels"`},
 		{name: "annotations", obj: "a", spec: "{className: agent, annotations: {boxe.dev/creator: x}}", reject: `unknown field "spec.annotations"`},
 		{name: "policy", obj: "p", spec: "{className: agent, policy: x}", reject: `unknown field "spec.policy"`},
-		{name: "ports", obj: "po", spec: "{className: agent, ports: [22, 8080, 65535]}"},
-		{name: "port zero", obj: "p0", spec: "{className: agent, ports: [0]}", reject: "spec.ports[0]"},
-		{name: "port too large", obj: "p6", spec: "{className: agent, ports: [65536]}", reject: "spec.ports[0]"},
-		{name: "port repeated", obj: "pr", spec: "{className: agent, ports: [80, 80]}", reject: "Duplicate value"},
-		{name: "seventeen ports", obj: "p17", spec: "{className: agent, ports: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]}", reject: "spec.ports"},
-		{name: "a port with a name", obj: "pn", spec: "{className: agent, ports: [{containerPort: 22}]}", reject: "spec.ports[0]"},
+		{name: "ports", obj: "po", spec: "{className: agent, ports: [8080]}", reject: `unknown field "spec.ports"`},
 		{name: "security", obj: "se", spec: "{className: agent, security: {level: Privileged}}", reject: `unknown field "spec.security"`},
 		{name: "pod metadata", obj: "pm", spec: "{className: agent, additionalPodMetadata: {labels: {boxe.dev/profile: x}}}", reject: `unknown field "spec.additionalPodMetadata"`},
 		{name: "lifetime", obj: "lt", spec: "{className: agent, lifecycle: {shutdownTime: '2030-01-01T00:00:00Z'}}", reject: `unknown field "spec.lifecycle"`},

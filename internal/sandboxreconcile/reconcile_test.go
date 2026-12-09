@@ -51,16 +51,12 @@ func u(apiVersion, kind, name, uid string, spec map[string]any) *unstructured.Un
 
 var poolName = sandboxrender.BackendName(boxeUID)
 
-func boxeWith(stamp string, spec map[string]any) *unstructured.Unstructured {
-	o := u(v1alpha1.GroupVersion.String(), "Sandbox", name, boxeUID, spec)
-	if stamp != "" {
-		o.SetAnnotations(map[string]string{AnnotationCreator: stamp})
-	}
-	return o
+func boxeWith(_ string, spec map[string]any) *unstructured.Unstructured {
+	return u(v1alpha1.GroupVersion.String(), "Sandbox", name, boxeUID, spec)
 }
 
 func boxe(stamp string) *unstructured.Unstructured {
-	return boxeWith(stamp, map[string]any{"className": "coding", "ports": []any{int64(8080)}})
+	return boxeWith(stamp, map[string]any{"className": "coding", "env": []any{map[string]any{"name": "TASK", "value": "test"}}})
 }
 
 func sandboxOf(o *unstructured.Unstructured) *v1alpha1.Sandbox {
@@ -113,9 +109,9 @@ func pool() *unstructured.Unstructured { return sandboxrender.WarmPool(sandboxOf
 var renderSettings = sandboxrender.Settings{RuntimeClasses: []string{"kata-qemu"}}
 
 // ownedClaim is the claim boxe-controller makes for boxe("alice").
-func ownedClaim(stamp string) *unstructured.Unstructured {
+func ownedClaim(_ string) *unstructured.Unstructured {
 	sb := &v1alpha1.Sandbox{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, UID: boxeUID}}
-	c := NewClaim(sb, stamp, poolName)
+	c := NewClaim(sb, poolName)
 	c.SetUID(claimUID)
 	return c
 }
@@ -148,7 +144,7 @@ func newWorld(t *testing.T, kube []runtime.Object, objs ...*unstructured.Unstruc
 		}
 	}
 	w.kube = kubefake.NewClientset(kube...)
-	w.r = &Reconciler{Dynamic: w.dyn, Kube: w.kube, TrustDomain: "boxe.local", IngressDomain: "sandboxes.internal",
+	w.r = &Reconciler{Dynamic: w.dyn, Kube: w.kube, TrustDomain: "boxe.local",
 		Resync: 30 * time.Second, Render: renderSettings, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return now }}
 	return w
 }
@@ -211,10 +207,9 @@ func claimedReason(st v1alpha1.SandboxStatus) string {
 	return string(c.Status) + "/" + c.Reason
 }
 
-// The claim is the Sandbox's: same name, the stamp copied in both places,
-// a controller ownerReference by UID, the template's warm pool, and nothing
-// else.
-func TestCreatesTheClaimWithTheCopiedStamp(t *testing.T) {
+// The claim is the Sandbox's: same name, a controller ownerReference by
+// UID, the template's warm pool, and nothing else.
+func TestCreatesTheClaim(t *testing.T) {
 	w := newWorld(t, nil, boxe("alice"), class(classSpec()))
 	var created *unstructured.Unstructured
 	w.dyn.PrependReactor("create", "sandboxclaims", func(a clienttesting.Action) (bool, runtime.Object, error) {
@@ -227,17 +222,14 @@ func TestCreatesTheClaimWithTheCopiedStamp(t *testing.T) {
 	if created == nil {
 		t.Fatal("no claim")
 	}
-	if got := created.GetAnnotations(); len(got) != 1 || got[AnnotationCreator] != "alice" {
-		t.Fatalf("annotations %v", got)
-	}
-	if pod, _, _ := unstructured.NestedString(created.Object, "spec", "additionalPodMetadata", "annotations", AnnotationCreator); pod != "alice" {
-		t.Fatalf("pod stamp %q", pod)
+	if len(created.GetAnnotations()) != 0 {
+		t.Fatalf("annotations %v", created.GetAnnotations())
 	}
 	if len(created.GetLabels()) != 0 {
 		t.Fatalf("labels %v", created.GetLabels())
 	}
 	spec, _, _ := unstructured.NestedMap(created.Object, "spec")
-	if len(spec) != 2 || spec["warmPoolRef"].(map[string]any)["name"] != poolName {
+	if len(spec) != 1 || spec["warmPoolRef"].(map[string]any)["name"] != poolName {
 		t.Fatalf("spec %v", spec)
 	}
 	refs := created.GetOwnerReferences()
@@ -246,7 +238,7 @@ func TestCreatesTheClaimWithTheCopiedStamp(t *testing.T) {
 		t.Fatalf("ownerReferences %+v", refs)
 	}
 	st := w.status()
-	if st.Phase != v1alpha1.SandboxPending || claimedReason(st) != "True/Claimed" || st.Creator != "alice" ||
+	if st.Phase != v1alpha1.SandboxPending || claimedReason(st) != "True/Claimed" ||
 		st.Class == nil || st.Class.Name != "coding" || st.Class.UID != "class-uid" || st.Class.Generation != 2 {
 		t.Fatalf("status %+v", st)
 	}
@@ -262,8 +254,8 @@ func TestCreatesTheClaimWithTheCopiedStamp(t *testing.T) {
 	if l, _, _ := unstructured.NestedStringMap(tm.Object, "spec", "podTemplate", "metadata", "labels"); l["boxe.dev/class"] != "coding" || l["boxe.dev/profile"] != "coding" {
 		t.Fatalf("pod labels %v", l)
 	}
-	if st.Labels["boxe.dev/class"] != "coding" || len(st.Hostnames) != 1 {
-		t.Fatalf("before binding, the rendered template's labels and ports: %+v", st)
+	if st.Labels["boxe.dev/class"] != "coding" {
+		t.Fatalf("before binding, the rendered template's labels: %+v", st)
 	}
 }
 
@@ -379,26 +371,6 @@ func TestClassReadOnce(t *testing.T) {
 	}
 }
 
-// No stamp, or an empty one: no claim.
-func TestNoStampNoClaim(t *testing.T) {
-	for _, stamp := range []string{"", "empty"} {
-		b := boxe("")
-		if stamp == "empty" {
-			b.SetAnnotations(map[string]string{AnnotationCreator: ""})
-		}
-		w := newWorld(t, nil, b, class(classSpec()), template(), pool())
-		if err := w.reconcile(); err != nil {
-			t.Fatal(err)
-		}
-		if w.claim() != nil {
-			t.Fatalf("%q: a claim was made", stamp)
-		}
-		if st := w.status(); st.Phase != v1alpha1.SandboxFailed || claimedReason(st) != "False/NoCreator" {
-			t.Fatalf("%q: %+v", stamp, st)
-		}
-	}
-}
-
 // While the Sandbox cannot be read, there is no claim.
 func TestUnreadableNoClaim(t *testing.T) {
 	w := newWorld(t, nil, boxe("alice"), class(classSpec()), template(), pool())
@@ -429,7 +401,6 @@ func (e errString) Error() string { return string(e) }
 func TestNeverAdopts(t *testing.T) {
 	direct := u(extV, "SandboxClaim", name, "direct-uid", map[string]any{"warmPoolRef": map[string]any{"name": "coding"}})
 	_ = extV
-	direct.SetAnnotations(map[string]string{AnnotationCreator: "bob"})
 	forged := ownedClaim("alice")
 	forged.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox", Name: name, UID: "another-uid", Controller: ptr(true)}})
 	for _, c := range []*unstructured.Unstructured{direct, forged} {
@@ -478,23 +449,6 @@ func TestRefusedCreate(t *testing.T) {
 	}
 }
 
-// A controlled claim whose stamps are not the Sandbox's is never Ready.
-func TestCreatorMismatch(t *testing.T) {
-	for _, c := range []*unstructured.Unstructured{ownedClaim("bob"), func() *unstructured.Unstructured {
-		c := ownedClaim("alice")
-		unstructured.RemoveNestedField(c.Object, "spec", "additionalPodMetadata")
-		return c
-	}()} {
-		w := newWorld(t, nil, boxe("alice"), class(classSpec()), template(), pool(), c)
-		if err := w.reconcile(); err != nil {
-			t.Fatal(err)
-		}
-		if st := w.status(); st.Phase != v1alpha1.SandboxFailed || claimedReason(st) != "False/CreatorMismatch" {
-			t.Fatalf("%+v", st)
-		}
-	}
-}
-
 // A bound claim with a current certificate record is Ready, with the
 // SPIFFE ID and the claim's binding in the status; a second reconcile
 // writes nothing.
@@ -503,9 +457,9 @@ func TestReady(t *testing.T) {
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: sbxName, UID: podUID,
 			Labels:          map[string]string{"boxe.dev/profile": "coding", "boxe.dev/class": "coding", sandboxbinding.LabelClaimUID: claimUID},
-			Annotations:     map[string]string{sandboxbinding.AnnotationClaimName: name, AnnotationCreator: "alice"},
+			Annotations:     map[string]string{sandboxbinding.AnnotationClaimName: name},
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: sbxName, UID: sbxUID, Controller: &yes}}},
-		Spec:   corev1.PodSpec{NodeName: "boxe-worker", Containers: []corev1.Container{{Name: "main", Ports: []corev1.ContainerPort{{ContainerPort: 8080}}}}},
+		Spec:   corev1.PodSpec{NodeName: "boxe-worker", Containers: []corev1.Container{{Name: "main"}}},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.0.0.5"},
 	}
 	e := certrecord.Event(certrecord.Issued{Namespace: ns, PodName: sbxName, PodUID: podUID, NodeName: "boxe-worker",

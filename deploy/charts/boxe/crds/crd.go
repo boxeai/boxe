@@ -11,11 +11,6 @@ import _ "embed"
 //go:embed boxe.boxeai.github.io_egresspolicies.yaml
 var EgressPolicies []byte
 
-// IngressPolicies is the IngressPolicy CustomResourceDefinition manifest.
-//
-//go:embed boxe.boxeai.github.io_ingresspolicies.yaml
-var IngressPolicies []byte
-
 // Sandboxes is the boxe Sandbox CustomResourceDefinition manifest.
 //
 //go:embed boxe.boxeai.github.io_sandboxes.yaml

@@ -1,9 +1,7 @@
 // Command boxe-controller writes the status of every EgressPolicy: an
 // Accepted condition, True when the policy is in force for every Sandbox it
 // selects, False with the reason (Conflict, Invalid) and a message saying
-// what is wrong when it is not. It also writes every IngressPolicy's
-// Accepted condition: True, or False with reason Invalid and the
-// Ingress Gateway's own validation error (internal/ingressstatus).
+// what is wrong when it is not.
 //
 // It reads the same watch caches boxe-extproc decides from (Pods and
 // Sandboxes, metadata only; EgressPolicies)
@@ -14,15 +12,13 @@
 //
 // It is also the boxe Sandbox reconciler (internal/sandboxreconcile):
 // each boxe Sandbox becomes a same-named SandboxClaim, created as
-// boxe-controller with the Sandbox's creator stamp copied onto it and a
-// controller ownerReference to the Sandbox (no impersonation), and the
-// Sandbox's status reports what its claim, pod, policies and certificate
-// record say. It never adopts a claim it did not create.
+// boxe-controller with a controller ownerReference to the Sandbox (no
+// impersonation), and the Sandbox's status reports what its claim, pod,
+// policies and certificate record say. It never adopts a claim it did not
+// create.
 //
 // Metrics on -metrics-listen: boxe_egress_policies{state,reason,mode} and
 // the status write and sync counters (internal/policystatus);
-// boxe_ingress_policies{state,reason} and the IngressPolicy status write and
-// sync counters (internal/ingressstatus);
 // boxe_sandbox_reconciles_total{result} (internal/sandboxreconcile).
 package main
 
@@ -49,8 +45,6 @@ import (
 	"github.com/boxeai/boxe/internal/decisionlog"
 	"github.com/boxeai/boxe/internal/egress"
 	"github.com/boxeai/boxe/internal/fence"
-	"github.com/boxeai/boxe/internal/ingresspolicy"
-	"github.com/boxeai/boxe/internal/ingressstatus"
 	"github.com/boxeai/boxe/internal/installsettings"
 	"github.com/boxeai/boxe/internal/policy"
 	"github.com/boxeai/boxe/internal/policystatus"
@@ -91,16 +85,10 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
 	metricsListen := fs.String("metrics-listen", ":9091", "plain HTTP /metrics listen address (empty: none)")
 	resync := fs.Duration("resync", 30*time.Second, "how often every policy's status is recomputed without a change")
-	ingressDomain := fs.String("ingress-domain", policy.DefaultIngressDomain, "the install's ingress domain, reserved for sandboxToken rules (equal to boxe-ingress's and boxe-egress's)")
-	ingressAudience := fs.String("ingress-audience", policy.DefaultIngressAudience, "the only audience a sandboxToken rule may name (boxe-ingress's --token-audience)")
 	runtimeClasses := fs.String("sandbox-runtime-classes", "", "the install's sandboxRuntimeClasses (comma-separated): a SandboxClass on any other RuntimeClass is not accepted")
 	_ = fs.Parse(args)
 	rcs, err := installsettings.ParseRuntimeClasses(*runtimeClasses)
 	if err != nil {
-		return err
-	}
-	install := policy.Install{IngressDomain: *ingressDomain, IngressAudience: *ingressAudience}
-	if err := install.Validate(); err != nil {
 		return err
 	}
 	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
@@ -130,7 +118,6 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	watcher.Install = install
 	watcher.Run(ctx)
 
 	reg := decisionlog.NewRegistry()
@@ -143,7 +130,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 			if err != nil {
 				return policystatus.Input{}, err
 			}
-			in := policystatus.Input{Policies: st.Policies, Invalid: st.Invalid, Install: install}
+			in := policystatus.Input{Policies: st.Policies, Invalid: st.Invalid}
 			for _, s := range st.Selections {
 				in.Selections = append(in.Selections, policystatus.Selection{Namespace: s.Namespace, Labels: s.Labels})
 			}
@@ -156,30 +143,6 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 			return err
 		},
 	}
-	// IngressPolicy status, from its own watch.
-	ipoke := make(chan struct{}, 1)
-	iwatcher, err := ingressstatus.NewWatcher(cfg, log, func() {
-		select {
-		case ipoke <- struct{}{}:
-		default:
-		}
-	})
-	if err != nil {
-		return err
-	}
-	iwatcher.Run(ctx)
-	ic := &ingressstatus.Controller{
-		Metrics: ingressstatus.NewMetrics(reg),
-		Log:     log,
-		Source:  iwatcher.State,
-		Patch: func(ctx context.Context, r ingresspolicy.PolicyRef, patch []byte) error {
-			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			defer cancel()
-			_, err := dc.Resource(ingressstatus.PolicyGVR).Namespace(r.Namespace).Patch(ctx, r.Name, types.JSONPatchType, patch, metav1.PatchOptions{FieldManager: "boxe-controller"}, "status")
-			return err
-		},
-	}
-	go ic.Run(ctx, ipoke, 500*time.Millisecond, *resync)
 
 	// boxe Sandboxes.
 	kube, err := kubernetes.NewForConfig(cfg)
@@ -187,7 +150,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		return err
 	}
 	sc := &sandboxreconcile.Controller{Workers: 2, R: &sandboxreconcile.Reconciler{
-		Dynamic: dc, Kube: kube, TrustDomain: *trustDomain, IngressDomain: *ingressDomain, Resync: *resync,
+		Dynamic: dc, Kube: kube, TrustDomain: *trustDomain, Resync: *resync,
 		Render: sandboxrender.Settings{RuntimeClasses: rcs},
 		Log:    log, Metrics: sandboxreconcile.NewMetrics(reg),
 	}}
@@ -202,7 +165,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	decisionlog.Serve(ctx, *metricsListen, reg, log)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if err := errors.Join(c.Ready(), ic.Ready(), sc.Ready(), fc.Ready()); err != nil {
+		if err := errors.Join(c.Ready(), sc.Ready(), fc.Ready()); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}

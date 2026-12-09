@@ -259,7 +259,7 @@ func NoticeEvent(np *networkingv1.NetworkPolicy, node string, names []string, fi
 	}
 	note := fmt.Sprintf("Selects %s on node %s (%s%s). boxe-node's TCX head program on their host interfaces keeps every packet "+
 		"from the programs behind it (%s on %s), so a CNI that enforces NetworkPolicy with tc or TCX programs does not apply "+
-		"this policy to them. EgressPolicy and IngressPolicy confine Sandboxes.",
+		"this policy to them. EgressPolicy confines Sandboxes.",
 		pods, node, strings.Join(shown, ", "), more, skipped, names[0])
 	if len(note) > noticeMaxNote {
 		note = note[:noticeMaxNote]

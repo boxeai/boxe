@@ -7,7 +7,6 @@ templates: &workloads
 - templates/boxe-credprovider-k8s.yaml
 - templates/boxe-egress.yaml
 - templates/boxe-identity.yaml
-- templates/boxe-ingress.yaml
 - templates/boxe-node.yaml
 - templates/boxe-podcert.yaml
 release: {namespace: boxe-system}
@@ -61,9 +60,9 @@ tests:
   templates: [templates/boxe-node.yaml]
   asserts:
   - failedTemplate: {}
-- it: runs Envoy from envoy.image in both gateways
+- it: runs Envoy from envoy.image in the gateway
   set: {envoy.image: "envoy.example.com/envoy@sha256:0123"}
-  templates: [templates/boxe-egress.yaml, templates/boxe-ingress.yaml]
+  templates: [templates/boxe-egress.yaml]
   documentSelector: {path: kind, value: Deployment, matchMany: true}
   asserts:
   - equal:

@@ -43,7 +43,7 @@ func CheckCredentialTimeout(d time.Duration) error {
 
 // MaxRequestHeaderBytes is Envoy's request header limit on the inner
 // listeners (max_request_headers_kb, default 60 KiB, counted as the sum of
-// names and values). The sandboxToken and resignAwsSigV4 effects refuse a
+// names and values). The resignAwsSigV4 effect refuses a
 // request whose headers would pass it once they are written.
 const MaxRequestHeaderBytes = 60 * 1024
 
@@ -140,7 +140,7 @@ var errProviderUnknown = status.Error(codes.FailedPrecondition, "the credential 
 var errUnusableValue = status.Error(codes.Unavailable, "the provider served an unusable credential")
 
 // Gateway-side failures still named in credential.failure, by the
-// resignAwsSigV4 and sandboxToken effects.
+// resignAwsSigV4 effect.
 const (
 	failureHeaderTooLarge    = "HEADER_TOO_LARGE"
 	failureProviderNotConfig = "PROVIDER_NOT_CONFIGURED"

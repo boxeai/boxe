@@ -168,7 +168,8 @@ spec:
 		out, err := slAs(pool, "create", "-f", "-")
 		crRefused(t, "boxe-backend-writer", out, err)
 		slMust(t, pool, append(asBoxeController, "create", "-f", "-")...)
-		slMust(t, crClaimFrom("sl-steal", "sl-thief", "", ""), append(asBoxeController, "create", "-f", "-")...)
+		thiefClaim := "apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxClaim\nmetadata: {name: sl-thief}\nspec: {warmPoolRef: {name: sl-steal}}\n"
+		slMust(t, thiefClaim, append(asBoxeController, "create", "-f", "-")...)
 		var pod string
 		crEventually(t, 6*time.Minute, "sl-thief's pod running", func() bool {
 			claimUID := slGet("sandboxclaim", "sl-thief", "{.metadata.uid}")

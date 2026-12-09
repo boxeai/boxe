@@ -6,14 +6,12 @@
 // adapted to boxe: a request is decided for a Sandbox, named by namespace
 // and labels, against the EgressPolicies that select it.
 
-// Package ctl implements boxectl: checking EgressPolicy and IngressPolicy
-// files offline, with the code the gateways decide with.
+// Package ctl implements boxectl: checking EgressPolicy files offline,
+// with the code the Egress Gateway decides with.
 //
-// Every egress decision it reports comes from internal/policy (Select,
-// Compile, Decide, DecideRequest), and every ingress decision from
-// internal/ingresspolicy (Decide, Considered, Select), so what it says about
-// a policy set is what a gateway holding that set would do for a Sandbox
-// with those labels.
+// Every decision it reports comes from internal/policy (Select, Compile,
+// Decide, DecideRequest), so what it says about a policy set is what the
+// Egress Gateway holding that set would do for a Sandbox with those labels.
 package ctl
 
 import (
@@ -47,16 +45,13 @@ const (
 	ExitUsage = 2
 )
 
-const usage = `boxectl checks EgressPolicy and IngressPolicy files offline, with the code
-the Egress and Ingress Gateways decide with.
+const usage = `boxectl checks EgressPolicy files offline, with the code the Egress Gateway
+decides with.
 
 Usage:
   boxectl test    [-f <policies>]... [--as-enforce] <test file>...
   boxectl explain  -f <policies>... [-n <namespace>] [-l k=v,...] [--as-enforce] <METHOD> <URL>
   boxectl explain  -f <policies>... [-n <namespace>] [-l k=v,...] [--as-enforce] TLS <host>[:<port>]
-  boxectl explain  -f <policies>... [-n <namespace>] [-l k=v,...] [--creator <user>] <caller> INGRESS <port>
-                   caller: --person <user> [--email <addr>] [--groups g1,...] | --service <SPIFFE ID>
-                           | --sandbox [<namespace>/]<name> [--sandbox-labels k=v,...]
   boxectl lint     -f <policies>... [--fail-on error|warning|info|never] [--list]
   boxectl version
   boxectl sandbox  create|get|list|delete|shell|exec|classes ...  (boxectl sandbox help)
@@ -145,8 +140,6 @@ type common struct {
 	policies  stringList
 	namespace string
 	output    string
-	// install is the ingress domain and audience decisions assume.
-	install policy.Install
 }
 
 func newFlags(env Env, name, synopsis, help string, define func(*flag.FlagSet)) *common {
@@ -159,9 +152,6 @@ func newFlags(env Env, name, synopsis, help string, define func(*flag.FlagSet)) 
 	c.fs.Var(&c.policies, "f", "Policy `file`, directory, or - for stdin; repeatable.")
 	c.fs.StringVar(&c.namespace, "n", "", "`Namespace` of manifests that name none (default \"default\").")
 	c.fs.StringVar(&c.output, "o", "text", "Output `format`: text or json.")
-	c.install = policy.DefaultInstall()
-	c.fs.StringVar(&c.install.IngressDomain, "ingress-domain", policy.DefaultIngressDomain, "The install's ingress `domain` (settings.ingressDomain): sandboxToken rules must name hosts in it, and \"*\" matches none of its names.")
-	c.fs.StringVar(&c.install.IngressAudience, "ingress-audience", policy.DefaultIngressAudience, "The install's ingress `audience` (settings.ingressAudience), the only audience a sandboxToken rule may use.")
 	if define != nil {
 		define(c.fs)
 	}
@@ -187,9 +177,6 @@ func (c *common) parse(args []string) ([]string, error) {
 	if c.output != "text" && c.output != "json" {
 		return nil, fmt.Errorf("-o %q: the output format is text or json", c.output)
 	}
-	if err := c.install.Validate(); err != nil {
-		return nil, fmt.Errorf("--ingress-domain, --ingress-audience: %w", err)
-	}
 	if c.namespace != "" {
 		if errs := validation.IsDNS1123Label(c.namespace); len(errs) > 0 {
 			return nil, fmt.Errorf("-n %q: %s", c.namespace, strings.Join(errs, "; "))
@@ -211,47 +198,20 @@ func writeJSON(w io.Writer, v any) error {
 type loaded struct {
 	set *policyfile.Set
 	// invalid lists the EgressPolicies the API server or the compiler would
-	// refuse, ingressInvalid the IngressPolicies the API server or the
-	// Ingress Gateway would. Commands that report decisions refuse to while
-	// the list of their kind is not empty: a decision against a set no
-	// cluster can hold explains nothing.
-	invalid, ingressInvalid []lint.Finding
-	// egressRead and ingressRead count the policies of each kind read.
-	egressRead, ingressRead int
-	// install is the ingress domain and audience decisions assume.
-	install policy.Install
+	// refuse. Commands that report decisions refuse to while this list is
+	// not empty: a decision against a set no cluster can hold explains
+	// nothing.
+	invalid []lint.Finding
 }
 
-// load reads the EgressPolicies and IngressPolicies in paths.
-func load(paths []string, stdin io.Reader, namespace string, install policy.Install) (*loaded, error) {
+// load reads the EgressPolicies in paths.
+func load(paths []string, stdin io.Reader, namespace string) (*loaded, error) {
 	set, err := policyfile.Load(paths, stdin, namespace)
 	if err != nil {
 		return nil, err
 	}
-	egressRead, ingressRead := len(set.Documents), len(set.Ingress)
-	invalid, _ := lint.ValidateInstall(set, install)
-	ingressInvalid, _ := lint.ValidateIngress(set)
-	return &loaded{set: set, invalid: invalid, ingressInvalid: ingressInvalid, install: install, egressRead: egressRead, ingressRead: ingressRead}, nil
-}
-
-// loadEgress is load for a command that decides EgressPolicies: paths must
-// hold at least one.
-func loadEgress(paths []string, stdin io.Reader, namespace string, install policy.Install) (*loaded, error) {
-	l, err := load(paths, stdin, namespace, install)
-	if err == nil && l.egressRead == 0 {
-		err = fmt.Errorf("no %s found in %s", policyfile.Kind, strings.Join(paths, ", "))
-	}
-	return l, err
-}
-
-// loadIngress is load for a command that decides IngressPolicies: paths
-// must hold at least one.
-func loadIngress(paths []string, stdin io.Reader, namespace string) (*loaded, error) {
-	l, err := load(paths, stdin, namespace, policy.DefaultInstall())
-	if err == nil && l.ingressRead == 0 {
-		err = fmt.Errorf("no %s found in %s", policyfile.IngressKind, strings.Join(paths, ", "))
-	}
-	return l, err
+	invalid, _ := lint.Validate(set)
+	return &loaded{set: set, invalid: invalid}, nil
 }
 
 // sandbox is a Sandbox as policy selection sees it.
@@ -273,7 +233,7 @@ func (l *loaded) compile(sb sandbox, asEnforce bool) (*policy.Policy, []*v1alpha
 		}
 	}
 	selected, _ := policy.Select(all, sb.Namespace, sb.Labels)
-	return policy.CompileInstall(l.install, selected, nil), selected
+	return policy.Compile(selected), selected
 }
 
 func parseLabels(s string) (map[string]string, error) {

@@ -9,8 +9,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/yaml"
-
-	"github.com/boxeai/boxe/internal/policy"
 )
 
 type doc struct {
@@ -83,7 +81,7 @@ func TestPublishedSettings(t *testing.T) {
 	if cm.Immutable == nil || !*cm.Immutable {
 		t.Error("the ConfigMap is not immutable: an edit would reach only the pods that restart")
 	}
-	if s.TrustDomain != "boxe.local" || s.IngressDomain != policy.DefaultIngressDomain || s.IngressAudience != policy.DefaultIngressAudience || s.SandboxRuntimeClasses != "kata-qemu" {
+	if s.TrustDomain != "boxe.local" || s.SandboxRuntimeClasses != "kata-qemu" {
 		t.Errorf("settings %+v, want this build's defaults", s)
 	}
 }
@@ -145,9 +143,6 @@ func TestSettingsReadableByAnyone(t *testing.T) {
 // environment variable each must be given from.
 var settingFlags = map[string]string{
 	"trust-domain":            EnvTrustDomain,
-	"ingress-domain":          EnvIngressDomain,
-	"ingress-audience":        EnvIngressAudience,
-	"token-audience":          EnvIngressAudience,
 	"sandbox-runtime-classes": EnvSandboxRuntimeClasses,
 }
 
@@ -157,23 +152,20 @@ var flagRE = regexp.MustCompile(`^--?([a-z-]+)=(.*)$`)
 // when it takes none), the setting flags its process reads. A component
 // left to a flag's default would not follow the ConfigMap.
 var required = map[string][]string{
-	"boxe/boxe-controller:dev run":        {"trust-domain", "ingress-domain", "ingress-audience", "sandbox-runtime-classes"},
-	"boxe/boxe-extproc:dev run":           {"trust-domain", "ingress-domain", "ingress-audience"},
-	"boxe/boxe-certminter:dev run":        {"trust-domain"},
-	"boxe/boxe-credprovider-aws:dev run":  {"trust-domain"},
-	"boxe/boxe-credprovider-k8s:dev run":  {"trust-domain"},
-	"boxe/boxe-identity:dev run":          {"trust-domain", "sandbox-runtime-classes"},
-	"boxe/boxe-podcert:dev run":           {"trust-domain"},
-	"boxe/boxe-node:dev ":                 {"trust-domain", "ingress-domain", "ingress-audience", "sandbox-runtime-classes"},
-	"boxe/boxe-ingress-extproc:dev init":  nil,
-	"boxe/boxe-ingress-extproc:dev run":   {"trust-domain", "ingress-domain", "token-audience"},
-	"boxe/boxe-ingress-extproc:dev certs": {"trust-domain", "ingress-domain"},
-	"boxe/boxe-identity:dev init":         nil,
-	"boxe/boxe-ca:dev rotate":             nil,
+	"boxe/boxe-controller:dev run":       {"trust-domain", "sandbox-runtime-classes"},
+	"boxe/boxe-extproc:dev run":          {"trust-domain"},
+	"boxe/boxe-certminter:dev run":       {"trust-domain"},
+	"boxe/boxe-credprovider-aws:dev run": {"trust-domain"},
+	"boxe/boxe-credprovider-k8s:dev run": {"trust-domain"},
+	"boxe/boxe-identity:dev run":         {"trust-domain", "sandbox-runtime-classes"},
+	"boxe/boxe-podcert:dev run":          {"trust-domain"},
+	"boxe/boxe-node:dev ":                {"trust-domain", "sandbox-runtime-classes"},
+	"boxe/boxe-identity:dev init":        nil,
+	"boxe/boxe-ca:dev rotate":            nil,
 }
 
 // TestInstallSettingsSourced: every boxe component that takes the
-// trust domain, the ingress domain or the ingress audience is given it from
+// trust domain or sandbox runtime classes is given it from
 // the published ConfigMap and nowhere else: each such flag is
 // $(BOXE_...) with that variable from boxe-install's key, required (not
 // optional), and every process that reads one sets it.
@@ -256,7 +248,7 @@ func TestInstallSettingsSourced(t *testing.T) {
 			}
 		}
 	}
-	for _, k := range []string{"boxe/boxe-controller:dev run", "boxe/boxe-extproc:dev run", "boxe/boxe-node:dev ", "boxe/boxe-ingress-extproc:dev run"} {
+	for _, k := range []string{"boxe/boxe-controller:dev run", "boxe/boxe-extproc:dev run", "boxe/boxe-node:dev "} {
 		if !seen[k] {
 			t.Errorf("no manifest runs %s", k)
 		}

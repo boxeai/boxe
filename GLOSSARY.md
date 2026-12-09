@@ -23,10 +23,7 @@ A platform for running untrusted agent workloads in microVMs on Kubernetes, wher
 - **Credential Provider**: Service registered in `boxe-install`'s `credentialProviders` that resolves a Credential URI + Sandbox SPIFFE ID into a real credential under default-deny policy.
 - **Credential Grant**: Admin-defined namespace-policy entry (`boxe-system/boxe-credprovider-k8s-namespace-policy`) allowing Sandboxes in one namespace to read Secrets in named namespaces via `k8s.boxe.dev`. *(Avoid: binding, permission)*
 
-## Ingress and identity
+## Identity
 
-- **Ingress Gateway**: Shared service (`boxe-ingress`) through which all Callers reach a Sandbox's declared ports. *(Avoid: router)*
-- **Caller**: Entity making a request into a Sandbox: a Person (OIDC), a Service (component mTLS cert), or another Sandbox (Sandbox Token). *(Avoid: client, user)*
-- **Ingress Rule**: Rule in an `IngressPolicy` specifying which Callers may reach which Sandbox ports. Default-deny.
 - **Sandbox Certificate**: Short-lived X.509 certificate naming one Sandbox by SPIFFE ID and UIDs, held by the Tunnel and never present in the Guest. *(Avoid: SVID, actor cert)*
 - **Sandbox Token**: Short-lived signed RS256 JWT minted by `boxe-identity` for the Egress Gateway or AWS provider to present on a Sandbox's behalf. Never present in the Guest. *(Avoid: actor JWT, JWT-SVID)*

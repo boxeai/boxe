@@ -21,7 +21,6 @@ spec:
   args: [--serve, --port=8080]
   env: [{name: AGENT_MODE, value: review}]
   resources: {cpu: "2", memory: 4Gi}
-  ports: [8080]
 ```
 
 ## Spec
@@ -42,7 +41,6 @@ spec:
 | `spec.resources` | object | class default | Requests == limits; Kata sizes the VM from them. |
 | `spec.resources.cpu` | quantity | class default | >0 and ≤ class max. Enforced via in-Guest cgroup only; see [residual risks](../security.md#residual-risks). |
 | `spec.resources.memory` | quantity | class default | >0 and ≤ class max. |
-| `spec.ports` | []int | none | ≤16 unique TCP ports (1–65535) reachable via `boxe-ingress` when allowed by [IngressPolicy](./ingresspolicy.md). |
 
 ## Status
 
@@ -51,21 +49,18 @@ spec:
 | `status.observedGeneration` | int | Generation observed. |
 | `status.phase` | string | `Pending`, `Ready` (bound, running, valid cert), or `Failed` (`Claimed=False`). |
 | `status.class`, `status.class.name`, `status.class.uid`, `status.class.generation` | object | Snapshot of the class read at render time. |
-| `status.creator` | string | `boxe.dev/creator` stamp. |
 | `status.warmPool` | string | Owned empty backend `SandboxWarmPool` name (`boxe-<Sandbox UID>`). |
 | `status.claimUID`, `status.binding`, `status.agentSandbox`, `status.pod`, `status.podUID`, `status.node`, `status.podPhase` | string | Backend claim, binding state, agent-sandbox Sandbox, pod, and node info. |
 | `status.spiffeID` | string | `spiffe://<trust-domain>/ns/<namespace>/sandbox/<name>`. |
 | `status.certificate`, `status.certificate.issued`, `status.certificate.known`, `status.certificate.serial`, `status.certificate.notAfter`, `status.certificate.recordedAt` | object | Latest Sandbox Certificate recorded by `boxe-node`. |
 | `status.labels` | map | `boxe.dev/` selection labels (including derived `boxe.dev/sandbox`). |
-| `status.egressPolicies`, `status.egressPolicies[].name`, `status.egressPolicies[].mode`, `status.egressPolicies[].accepted`, `status.egressPolicies[].reason`, `status.egressPolicies[].message`, `status.egressPolicies[].source`, `status.egressPolicies[].ports` | list | Selecting `EgressPolicy` summaries (`ports` unused). |
-| `status.ingressPolicies`, `status.ingressPolicies[].name`, `status.ingressPolicies[].mode`, `status.ingressPolicies[].accepted`, `status.ingressPolicies[].reason`, `status.ingressPolicies[].message`, `status.ingressPolicies[].source`, `status.ingressPolicies[].ports` | list | Selecting `IngressPolicy` summaries (`mode` unused). |
-| `status.hostnames`, `status.hostnames[].port`, `status.hostnames[].host`, `status.hostnames[].openedBy` | list | Ingress hostname and opening policies per declared port. |
+| `status.egressPolicies`, `status.egressPolicies[].name`, `status.egressPolicies[].mode`, `status.egressPolicies[].accepted`, `status.egressPolicies[].reason`, `status.egressPolicies[].message`, `status.egressPolicies[].source` | list | Selecting `EgressPolicy` summaries. |
 | `status.warnings` | []string | Actionable warnings (e.g. no selecting `EgressPolicy`). |
 | `status.conditions` | []condition | `Claimed` and `Ready` conditions. |
 
 ### Claimed
 
-`True` (`Claimed`) once the owned same-named `SandboxClaim` exists with matching creator stamp. `False` reasons (sets `phase: Failed`): `NoCreator`, `SandboxUnreadable`, `ClassNotFound`, `ClassNotAccepted`, `ImageNotAllowed`, `ResourcesNotAllowed`, `EnvNotAllowed`, `PortsNotAllowed`, `BackendNotOwned`, `BackendRefused`, `ClaimNotOwned`, `CreatorMismatch`, `ClaimRefused`.
+`True` (`Claimed`) once the owned same-named `SandboxClaim` exists. `False` reasons (sets `phase: Failed`): `SandboxUnreadable`, `ClassNotFound`, `ClassNotAccepted`, `ImageNotAllowed`, `ResourcesNotAllowed`, `EnvNotAllowed`, `BackendNotOwned`, `BackendRefused`, `ClaimNotOwned`, `ClaimRefused`.
 
 `Ready` is `True` (`Ready`) when running with a valid cert; while `Pending`, reasons are `NotBound`, `CertificateNotIssued`, or `PodNotRunning`.
 

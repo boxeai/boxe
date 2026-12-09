@@ -1,6 +1,6 @@
 apiVersion: v2
 name: boxe
-description: boxe runs untrusted agent workloads in Kata microVMs on Kubernetes, with every byte of egress and ingress decided by policy.
+description: boxe runs untrusted agent workloads in Kata microVMs on Kubernetes, with every byte of egress decided by policy.
 type: application
 # In the repository: the kind build's. hack/release.sh packages a release
 # with both set to the release's version, the tag of its images.

@@ -30,10 +30,9 @@ const (
 	// namespace patches.
 	FieldManager = "boxe-controller"
 
-	// EgressApp and IngressApp are the app.kubernetes.io/name labels of the
-	// two gateways in the install namespace.
-	EgressApp  = "boxe-egress"
-	IngressApp = "boxe-ingress"
+	// EgressApp is the app.kubernetes.io/name label of the egress gateway
+	// in the install namespace.
+	EgressApp = "boxe-egress"
 	// EgressPort is the TCP port boxe-egress listens on for Sandbox tunnels.
 	EgressPort int32 = 8443
 
@@ -72,7 +71,7 @@ func WantFence(ns *corev1.Namespace) bool {
 // DesiredNetworkPolicy returns the exact boxe-fence NetworkPolicy for a Team
 // namespace: pods labelled boxe.dev/fenced=true may open TCP connections only
 // to boxe-egress's port in installNamespace, and accept connections only from
-// boxe-egress and boxe-ingress in installNamespace.
+// boxe-egress in installNamespace.
 func DesiredNetworkPolicy(namespace, installNamespace string) *networkingv1.NetworkPolicy {
 	if installNamespace == "" {
 		installNamespace = installsettings.Namespace
@@ -118,12 +117,6 @@ func DesiredNetworkPolicy(namespace, installNamespace string) *networkingv1.Netw
 							NamespaceSelector: nsSel.DeepCopy(),
 							PodSelector: &metav1.LabelSelector{
 								MatchLabels: map[string]string{"app.kubernetes.io/name": EgressApp},
-							},
-						},
-						{
-							NamespaceSelector: nsSel.DeepCopy(),
-							PodSelector: &metav1.LabelSelector{
-								MatchLabels: map[string]string{"app.kubernetes.io/name": IngressApp},
 							},
 						},
 					},

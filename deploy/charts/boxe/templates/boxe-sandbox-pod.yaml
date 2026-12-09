@@ -7,7 +7,7 @@
 # Which pods: any pod with an owner reference into agent-sandbox's API groups
 # (agents.x-k8s.io, extensions.agents.x-k8s.io; controller or not), any label
 # or annotation under agents.x-k8s.io/ (sandbox-name-hash, claim-uid,
-# warm-pool-sandbox, claim-name), or annotation boxe.dev/creator. That covers
+# warm-pool-sandbox, claim-name). That covers
 # every pod agent-sandbox creates for a Sandbox, warm or claimed (with a
 # Sandbox controller owner and the name-hash label), and a pod created by
 # hand with those markers to pass for one. boxe.dev/ labels alone do not make a pod a Sandbox's:
@@ -72,14 +72,14 @@ spec:
       object.metadata.?ownerReferences.orValue([]).exists(r,
         r.apiVersion.startsWith('agents.x-k8s.io/') || r.apiVersion.startsWith('extensions.agents.x-k8s.io/')) ||
       object.metadata.?labels.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/')) ||
-      object.metadata.?annotations.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/') || k == 'boxe.dev/creator')
+      object.metadata.?annotations.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/'))
   - name: on-update-newly-claims
     expression: >-
       request.operation == 'CREATE' || !(
         oldObject.metadata.?ownerReferences.orValue([]).exists(r,
           r.apiVersion.startsWith('agents.x-k8s.io/') || r.apiVersion.startsWith('extensions.agents.x-k8s.io/')) ||
         oldObject.metadata.?labels.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/')) ||
-        oldObject.metadata.?annotations.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/') || k == 'boxe.dev/creator'))
+        oldObject.metadata.?annotations.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/')))
   variables:
   - name: allowedText
     expression: params.?data[?'sandboxRuntimeClasses'].orValue('')

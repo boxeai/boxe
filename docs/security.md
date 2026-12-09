@@ -21,7 +21,7 @@ boxe assumes the Guest inside every Sandbox is hostile and keeps all enforcement
 4. **Unforgeable Sandbox identity:** Identity comes from the host-side arrival interface and a Sandbox Certificate held only by `boxe-node`, with Sandbox/pod UIDs checked live by `boxe-egress` on every connection.
 5. **Credentials stay out of the Guest:** Secrets live only in Credential Providers and `boxe-egress` memory, injected only on route-allowed requests carrying the target header (`TRACE`/`CONNECT` excluded), with `k8s` grants default-deny and `aws` roles scoped to Sandbox SPIFFE IDs.
 6. **Destination integrity:** `boxe-egress` dials the policed hostname directly (never the Guest's IP), enforces `Host == SNI`, denies ambiguous paths (`..`, encoded `/`), and pins Credential Providers by `boxe-system` service account SPIFFE ID.
-7. **Default-deny ingress & isolation:** No pod-to-pod path exists. Inbound traffic enters only through `boxe-ingress` on declared `spec.ports` when an `IngressPolicy` allows the Caller.
+7. **Inbound isolation:** No pod-to-pod or inbound network path reaches Sandbox pods (`boxe-fence` denies all ingress). Interactive access goes through Kubernetes `pods/exec` under RBAC.
 8. **Admin-controlled policy selection:** Policies select on class labels (`boxe.dev/class`, class `labels`) and derived `boxe.dev/sandbox`; Sandbox creators cannot set labels and need RBAC `use` on the `SandboxClass`.
 9. **Fail closed:** Unknown/stale API views, policies with fields the component does not know, unreachable ext_procs/providers, or unconfirmed `privileged_without_host_devices` all deny.
 
@@ -39,7 +39,7 @@ Every row is proven from inside a Kata Guest on kind in [`test/e2e/`](../test/e2
 | Redirect credential to wrong host/provider | Gateway dials policed host; `Host == SNI`; SPIFFE-pinned providers | `TestEgressGateway/upstream dialled by hostname`, `TestGatePhase2/3-the-real-secret-cannot-be-obtained`, `TestCredentialURIs`, `TestProviderPinning` |
 | Abuse allowed credential | Method/path routes, strict path canonicality, IAM role `sub` scoping | `TestRoutes`, `TestGatePhase2/2-read-only-git-host`, `TestSigV4` |
 | Exfiltrate over DNS | DNS relay answers only policy-covered names | `TestDNSRelay/guest`, `TestDNSRelay/nested-docker` |
-| Direct pod-to-pod / Sandbox-to-Sandbox | No pod-to-pod path; default-deny ingress | `TestGatePhase4/no-direct-path-between-sandboxes-or-to-nodes`, `TestSandboxToSandbox` |
+| Direct pod-to-pod / Sandbox-to-Sandbox | No pod-to-pod path; inbound denied by `boxe-fence` and nftables | `TestGatePhase4/no-direct-path-between-sandboxes-or-to-nodes`, `TestFenceThreatMatrix/inbound-confinement` |
 | Cross-Team secrets or IAM roles | `k8s` namespace policy checked pre-read; AWS `sub` trust policy | `TestCredentialProvider`, `TestCredentialURIs`, `TestGatePhase3/negative-trust-policy-refuses-a-sandbox-it-does-not-name` |
 | Tamper with policy | No k8s credentials; API unreachable | `TestThreatMatrix/tamper-with-policy` |
 | Exceed `SandboxClass` bounds or skip `use` | Controller validation + `boxe-sandbox-class-use`, `boxe-backend-writer` | `TestSandboxClass/out-of-bounds`, `TestSandboxClass/use-grant`, `TestBoxeSandbox` |
@@ -47,7 +47,7 @@ Every row is proven from inside a Kata Guest on kind in [`test/e2e/`](../test/e2
 | Forge `boxe.dev/class` or `boxe.dev/sandbox` | `boxe-class-label`, `boxe-sandbox-label`, derived identity binding | `TestSandboxClass/label-guard`, `TestSandboxLabel` |
 | Exceed Guest security level or touch host devices | Fixed renderer securityContext; CRI check for `privileged_without_host_devices = true` | `TestSandboxClass/nonroot`, `nonroot-uid`, `root`, `privileged-docker` (refusal: unit tests) |
 | Schedule before confinement is up | Startup taint `boxe.dev/not-enforcing` | `TestNodeStartupTaint` |
-| Node rule tamper, bypass hooks, or cross-device redirects | Owned nftables table (6.9+), exact diff, TCX head + `skb->priority` egress check (6.6+), veth quarantine, source-IP output drop, `SO_BINDTODEVICE` delivery | `TestNodeTamper`, `TestIngressDelivery/misrouted-delivery-stays-on-the-veth`, `internal/enforce` (`TestHeadProgram`, `TestScanBypasses`, `TestToGuestCheck`, `TestOtherTablesTraffic`) |
+| Node rule tamper, bypass hooks, or cross-device redirects | Owned nftables table (6.9+), exact diff, TCX head + `skb->priority` egress check (6.6+), veth quarantine, source-IP output drop | `TestNodeTamper`, `internal/enforce` (`TestHeadProgram`, `TestScanBypasses`, `TestToGuestCheck`, `TestOtherTablesTraffic`) |
 
 Fail-closed component outage and API-partition behaviour is proven in `TestFailureModes`.
 
@@ -66,10 +66,9 @@ Plan around these known limits:
   - Keep `boxe-node`'s `-port-range` (20000–29999) disjoint from IPVS NodePorts.
   - Bridge CNIs (`cni0`, `docker0`), XDP on pod veths, and ahead-of-head TCX programs cause quarantine. `bpf_redirect_peer`, XDP redirects into a veth, `PACKET_QDISC_BYPASS`, and ARP skip the veth egress hook (Cilium is the supported CNI via `boxe-fence`; `boxe-node` emits `NotAppliedToSandboxes` when its TCX head skips CNI NetworkPolicy programs).
   - After a `boxe-node` restart, quarantined veth release restores only pod host routes from `ifalias`.
-- **Same-site ingress CSRF & ports:** All Sandboxes share one `<ingress-domain>` browser site, so `SameSite=Lax` cookies can be sent cross-Sandbox (host-only cookies still prevent reading across hostnames). Apps acting for People should check CSRF tokens or `Origin`. Namespace-wide `IngressPolicy` rules apply to any selected Sandbox that declares those ports.
 - **Older policy CRD downgrade:** An API server holding an older, pruning policy CRD silently drops newer widening fields (`routes`, `paths`, selectors) on writes; never apply an older CRD ([upgrades](guides/operations.md#upgrades)).
-- **CA root re-key & cert-manager Issuers:** Re-keying a compromised CA root has no overlap and requires a maintenance window ([runbook](guides/operations.md#runbook-a-compromised-ca-root)). Anyone able to create cert-manager `Certificate` objects in `boxe-system` (cluster admins, the same group that can read CA Secrets there) can request certificates from boxe's `Issuer`s; intermediates carry no `maxPathLen` constraint (cert-manager limitation, though `ingress-serving` remains name-constrained).
-- **Not yet tested end to end:** Real authoritative-DNS tunnelling, real-browser CSRF, and live AWS STS `sub` evaluation (tested against Floci).
+- **CA root re-key & cert-manager Issuers:** Re-keying a compromised CA root has no overlap and requires a maintenance window ([runbook](guides/operations.md#runbook-a-compromised-ca-root)). Anyone able to create cert-manager `Certificate` objects in `boxe-system` (cluster admins, the same group that can read CA Secrets there) can request certificates from boxe's `Issuer`s; intermediates carry no `maxPathLen` constraint (cert-manager limitation).
+- **Not yet tested end to end:** Real authoritative-DNS tunnelling and live AWS STS `sub` evaluation (tested against Floci).
 
 ## What boxe trusts
 
@@ -77,9 +76,9 @@ Plan around these known limits:
 |---|---|
 | Kata Containers, Guest kernel, hypervisor | Provides the VM boundary (`TestThreatMatrix` checks presence, not hypervisor escapes). |
 | Node kernel, containerd, CNI | Enforces nftables/BPF/NetworkPolicy and reports `privileged_without_host_devices`. |
-| Envoy | Terminates TLS and parses HTTP on both gateways. |
+| Envoy | Terminates TLS and parses HTTP on `boxe-egress`. |
 | `boxe-node` | Privileged on sandbox nodes; holds active Sandbox Certificates in memory. |
-| Kubernetes API server & authorizer | Enforces CEL admission policies, RBAC `use`, creator stamps, and PodCertificate attestation. |
-| `agent-sandbox` controller | Propagates creator stamps and template labels onto pods. |
+| Kubernetes API server & authorizer | Enforces CEL admission policies, RBAC `use`, and PodCertificate attestation. |
+| `agent-sandbox` controller | Propagates template labels onto pods. |
 | Cluster admins (`SandboxClass`, `boxe-system`) | Control class labels, `boxe-install`, CAs, Credential Providers, and k8s namespace grants. |
 | Credential Providers | Enforce default-deny authorization before returning secrets. |
