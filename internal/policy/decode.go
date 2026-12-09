@@ -10,7 +10,7 @@ import (
 
 // Decode turns an EgressPolicy as the API server serves it into the typed
 // object, strictly: fields this build does not know are problems, which
-// reject the policy as Invalid (CompileInstall's invalid). The policy CRDs
+// reject the policy as Invalid (CompileChecked's invalid). The policy CRDs
 // keep unknown fields, so a misspelled field arrives here rather than being
 // pruned. The fields the build does know still name the hosts
 // the rejected policy keeps denying, and its selector, which selects as
@@ -39,7 +39,7 @@ func Decode(u *unstructured.Unstructured) (*v1alpha1.EgressPolicy, []string) {
 }
 
 // DecodeAll decodes each object with Decode: the policies, and the
-// problems of each Invalid one, keyed as CompileInstall's invalid.
+// problems of each Invalid one, keyed as CompileChecked's invalid.
 func DecodeAll(objs []*unstructured.Unstructured) ([]*v1alpha1.EgressPolicy, map[PolicyRef][]string) {
 	out := make([]*v1alpha1.EgressPolicy, 0, len(objs))
 	invalid := map[PolicyRef][]string{}

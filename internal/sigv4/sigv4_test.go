@@ -50,7 +50,7 @@ func replaceHeader(r Request, name, value string) Request {
 
 func TestParseAuthorization(t *testing.T) {
 	good := "AWS4-HMAC-SHA256 Credential=AKID/20261129/eu-west-1/sts/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=" + strings.Repeat("ab", 32)
-	a, err := ParseAuthorization(good)
+	a, err := parseAuthorization(good)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestParseAuthorization(t *testing.T) {
 		t.Fatalf("got %+v", a)
 	}
 	// No spaces after the commas is also what some clients send.
-	if _, err := ParseAuthorization(strings.ReplaceAll(good, ", ", ",")); err != nil {
+	if _, err := parseAuthorization(strings.ReplaceAll(good, ", ", ",")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -89,8 +89,8 @@ func TestParseAuthorization(t *testing.T) {
 		{"AWS4-HMAC-SHA256 Credential=/20261129/us-east-1/s3/aws4_request, SignedHeaders=host" + sig, ErrMalformedAuthorization},
 		{"AWS4-HMAC-SHA256 " + strings.Repeat("x", maxAuthorization), ErrMalformedAuthorization},
 	} {
-		if _, err := ParseAuthorization(tc.v); !errors.Is(err, tc.want) {
-			t.Errorf("ParseAuthorization(%.80q) = %v, want %v", tc.v, err, tc.want)
+		if _, err := parseAuthorization(tc.v); !errors.Is(err, tc.want) {
+			t.Errorf("parseAuthorization(%.80q) = %v, want %v", tc.v, err, tc.want)
 		}
 	}
 }

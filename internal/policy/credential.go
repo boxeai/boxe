@@ -10,11 +10,9 @@ import (
 	"github.com/boxeai/boxe/internal/credentialuri"
 )
 
-// CredentialType is the kind of a rule's effects: one kind per rule.
-//
-// DECISION: never two kinds on one rule
-// (docs/reference/egresspolicy.md, "Effect fields"):
-// re-signing covers what a header replacement writes.
+// CredentialType is the kind of a rule's effects: one kind per rule, never
+// two, because re-signing covers what a header replacement writes
+// (docs/reference/egresspolicy.md, "Effect fields").
 type CredentialType uint8
 
 const (
@@ -35,8 +33,8 @@ func (t CredentialType) String() string {
 }
 
 // Credential is a rule's compiled effects. Two rules' effects are the same
-// exactly when Same says so; the order of replaceHeaders entries is not
-// significant (Headers is sorted).
+// exactly when sameCredential says so; the order of replaceHeaders entries
+// is not significant (Headers is sorted).
 type Credential struct {
 	Type CredentialType
 	// Headers are the replaceHeaders entries, sorted by header.
@@ -102,9 +100,9 @@ func (c *Credential) String() string {
 	return "replaceHeaders " + strings.Join(parts, ", ")
 }
 
-// Same reports whether a and b are the same effects; nil is "no
+// sameCredential reports whether a and b are the same effects; nil is "no
 // credential", which differs from every effect.
-func Same(a, b *Credential) bool {
+func sameCredential(a, b *Credential) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
@@ -112,23 +110,18 @@ func Same(a, b *Credential) bool {
 		slices.Equal(a.Headers, b.Headers)
 }
 
-// sameCredential is Same.
-func sameCredential(a, b *Credential) bool { return Same(a, b) }
-
-// MaxReplaceHeaders is the most headers one rule replaces.
-const MaxReplaceHeaders = 8
-
-// MinJWTSeconds and MaxJWTSeconds bound a sandboxJwt lifetime, as
-// MintSandboxToken does.
 const (
-	MinJWTSeconds = 300
-	MaxJWTSeconds = 3600
+	// maxReplaceHeaders is the most headers one rule replaces.
+	maxReplaceHeaders = 8
+	// minJWTSeconds and maxJWTSeconds bound a sandboxJwt lifetime, as
+	// MintSandboxToken does.
+	minJWTSeconds = 300
+	maxJWTSeconds = 3600
+	// stsAudience is the aws provider's token audience. A sandboxJwt may
+	// not name it: an upstream given such a token could assume, at AWS STS,
+	// every role whose trust policy admits the Sandbox.
+	stsAudience = "sts.amazonaws.com"
 )
-
-// STSAudience is the aws provider's token audience. A sandboxJwt may
-// not name it: an upstream given such a token could assume, at AWS STS,
-// every role whose trust policy admits the Sandbox.
-const STSAudience = "sts.amazonaws.com"
 
 // CheckHeaderName reports why name cannot carry a credential, or nil: it
 // must be an HTTP field name, not Host, and not one of the gateway's own
@@ -198,8 +191,8 @@ func compileCredential(e *v1alpha1.Effects, kind RuleKind, cleartextOK bool) (*C
 
 func compileReplaceHeaders(rs []v1alpha1.ReplaceHeader) (*Credential, []string) {
 	var errs []string
-	if len(rs) == 0 || len(rs) > MaxReplaceHeaders {
-		errs = append(errs, fmt.Sprintf("effects.replaceHeaders: must have 1 to %d entries", MaxReplaceHeaders))
+	if len(rs) == 0 || len(rs) > maxReplaceHeaders {
+		errs = append(errs, fmt.Sprintf("effects.replaceHeaders: must have 1 to %d entries", maxReplaceHeaders))
 	}
 	c := &Credential{Type: CredentialReplaceHeaders}
 	seen := map[string]bool{}
@@ -229,12 +222,12 @@ func compileReplaceHeaders(rs []v1alpha1.ReplaceHeader) (*Credential, []string) 
 				errs = append(errs, field+".sandboxJwt.audiences: must have exactly one audience (a Sandbox Token has one aud)")
 			} else {
 				h.JWTAudience = j.Audiences[0]
-				if err := CheckJWTAudience(h.JWTAudience); err != nil {
+				if err := checkJWTAudience(h.JWTAudience); err != nil {
 					errs = append(errs, field+".sandboxJwt.audiences: "+err.Error())
 				}
 			}
-			if j.ExpirationSeconds < MinJWTSeconds || j.ExpirationSeconds > MaxJWTSeconds {
-				errs = append(errs, fmt.Sprintf("%s.sandboxJwt.expirationSeconds: must be %d to %d", field, MinJWTSeconds, MaxJWTSeconds))
+			if j.ExpirationSeconds < minJWTSeconds || j.ExpirationSeconds > maxJWTSeconds {
+				errs = append(errs, fmt.Sprintf("%s.sandboxJwt.expirationSeconds: must be %d to %d", field, minJWTSeconds, maxJWTSeconds))
 			}
 			h.JWTExpirationSeconds = j.ExpirationSeconds
 		}
@@ -247,28 +240,13 @@ func compileReplaceHeaders(rs []v1alpha1.ReplaceHeader) (*Credential, []string) 
 	return c, nil
 }
 
-// DECISION: exactly one audience (MintSandboxToken mints one),
-// and sts.amazonaws.com reserved (docs/reference/egresspolicy.md, "Effect
-// fields").
-//
-// CheckJWTAudience reports why a sandboxJwt may not name audience a, or
-// nil. Beyond CheckAudience, sts.amazonaws.com (the aws provider's
-// audience) is reserved, compared without regard to case, so that no
-// upstream receives a token it could exchange for the Sandbox's roles.
-func CheckJWTAudience(a string) error {
-	if err := CheckAudience(a); err != nil {
-		return err
-	}
-	if strings.EqualFold(a, STSAudience) {
-		return fmt.Errorf("%q is reserved for the aws provider's role exchange", a)
-	}
-	return nil
-}
-
-// CheckAudience reports why a is not a token audience the schema allows, or
-// nil: 1 to 256 bytes of printable ASCII without spaces (0x21-0x7E), as
-// MintSandboxToken requires.
-func CheckAudience(a string) error {
+// checkJWTAudience reports why a sandboxJwt may not name audience a, or
+// nil. a must be 1 to 256 bytes of printable ASCII without spaces
+// (0x21-0x7E), as MintSandboxToken requires, and not sts.amazonaws.com (the
+// aws provider's audience, compared without regard to case), so that no
+// upstream receives a token it could exchange for the Sandbox's roles. A
+// sandboxJwt has exactly one audience because MintSandboxToken mints one.
+func checkJWTAudience(a string) error {
 	if a == "" || len(a) > 256 {
 		return errors.New("must be 1 to 256 characters")
 	}
@@ -277,12 +255,11 @@ func CheckAudience(a string) error {
 			return errors.New("must be printable ASCII without spaces")
 		}
 	}
+	if strings.EqualFold(a, stsAudience) {
+		return fmt.Errorf("%q is reserved for the aws provider's role exchange", a)
+	}
 	return nil
 }
-
-// CheckRoleARN reports why arn cannot name a role, or nil: at most 2048
-// characters, the role name (after the last "/") at most 64.
-func CheckRoleARN(arn string) error { return credentialuri.CheckRoleARN(arn) }
 
 // isScopeName is a SigV4 scope region or service: 1 to 64 of [a-z0-9-], as
 // internal/sigv4 parses them.

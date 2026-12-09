@@ -7,13 +7,9 @@ import (
 	"google.golang.org/grpc/codes"
 )
 
-func TestSandboxNamespace(t *testing.T) {
-	for raw, want := range map[string]string{
-		"spiffe://boxe.local/ns/research/sandbox/alice": "research",
-	} {
-		if got, err := SandboxNamespace("boxe.local", raw); err != nil || got != want {
-			t.Errorf("SandboxNamespace(%q) = %q, %v; want %q", raw, got, err, want)
-		}
+func TestSandboxIdentity(t *testing.T) {
+	if ns, name, err := sandboxIdentity("boxe.local", "spiffe://boxe.local/ns/research/sandbox/alice"); err != nil || ns != "research" || name != "alice" {
+		t.Errorf("sandboxIdentity = %q, %q, %v; want research, alice", ns, name, err)
 	}
 	for _, raw := range []string{
 		"",
@@ -35,8 +31,8 @@ func TestSandboxNamespace(t *testing.T) {
 		"spiffe://boxe.local/ns/research/direct/coding-dcxp8",          // no claim: no identity
 		"spiffe://boxe.local/ns/research/sandbox/" + string([]byte{0}), // control
 	} {
-		if got, err := SandboxNamespace("boxe.local", raw); err == nil {
-			t.Errorf("SandboxNamespace(%q) = %q, want error", raw, got)
+		if ns, name, err := sandboxIdentity("boxe.local", raw); err == nil {
+			t.Errorf("sandboxIdentity(%q) = %q, %q, want error", raw, ns, name)
 		}
 	}
 }

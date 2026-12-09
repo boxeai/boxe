@@ -24,7 +24,7 @@ var bundled = map[string]struct{ address, serviceAccount string }{
 	credentialuri.ProviderAWS: {"boxe-credprovider-aws.boxe-system.svc:9443", AWSServiceAccount},
 }
 
-// ProviderConfig is one provider selection of the install setting
+// providerConfig is one provider selection of the install setting
 // credentialProviders, as Agent Substrate's --credential-provider: enabled
 // (default true; false turns injection off, and then no other key is
 // allowed), the provider's name (the host of the credential URIs it
@@ -33,7 +33,7 @@ var bundled = map[string]struct{ address, serviceAccount string }{
 // pins the server to that service account's component SPIFFE ID in
 // boxe-system. It defaults to the bundled provider's, and is required for
 // any other name.
-type ProviderConfig struct {
+type providerConfig struct {
 	Enabled        *bool  `json:"enabled,omitempty"`
 	Name           string `json:"name,omitempty"`
 	Address        string `json:"address,omitempty"`
@@ -55,7 +55,7 @@ type Registration struct {
 // in an array must differ.
 func ParseProviders(raw, trustDomain string) ([]Registration, error) {
 	raw2 := bytes.TrimSpace([]byte(raw))
-	var cfgs []ProviderConfig
+	var cfgs []providerConfig
 	switch {
 	case len(raw2) > 0 && raw2[0] == '[':
 		if err := strictJSON(raw2, &cfgs); err != nil {
@@ -70,7 +70,7 @@ func ParseProviders(raw, trustDomain string) ([]Registration, error) {
 			}
 		}
 	case len(raw2) > 0 && raw2[0] == '{':
-		var c ProviderConfig
+		var c providerConfig
 		if err := strictJSON(raw2, &c); err != nil {
 			return nil, err
 		}
@@ -80,7 +80,7 @@ func ParseProviders(raw, trustDomain string) ([]Registration, error) {
 			}
 			return nil, nil
 		}
-		cfgs = []ProviderConfig{c}
+		cfgs = []providerConfig{c}
 	default:
 		return nil, fmt.Errorf(`credentialProviders: must be a JSON object or array, such as {"name":"k8s.boxe.dev"} or {"enabled":false}`)
 	}
@@ -112,7 +112,7 @@ func strictJSON(raw []byte, v any) error {
 	return nil
 }
 
-func (c ProviderConfig) validate(trustDomain string) (Registration, error) {
+func (c providerConfig) validate(trustDomain string) (Registration, error) {
 	def := bundled[c.Name]
 	r := Registration{Name: c.Name, Address: c.Address}
 	if c.Name == "" {

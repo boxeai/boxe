@@ -233,7 +233,7 @@ func TestUnionAndNoPolicy(t *testing.T) {
 					t.Errorf("Decide(%+v) = %+v", in, d)
 				}
 			}
-			if none.CoversName("a.example.com") || len(none.DNSPatterns()) != 0 {
+			if none.CoversName("a.example.com") || len(none.Slots()) != 0 {
 				t.Error("no policy covers DNS names")
 			}
 		})
@@ -411,10 +411,6 @@ func TestDNSNames(t *testing.T) {
 		if got := p.CoversName(tc.name); got != tc.want {
 			t.Errorf("CoversName(%q) = %v, want %v", tc.name, got, tc.want)
 		}
-	}
-	want := []string{"*.cdn.example", "*.svc.example.org", "api.example.com", "pinned.example.com", "plain.example.net"}
-	if got := p.DNSPatterns(); !slices.Equal(got, want) {
-		t.Errorf("DNSPatterns() = %q, want %q", got, want)
 	}
 
 	t.Run("star covers every name", func(t *testing.T) {

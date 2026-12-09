@@ -42,24 +42,10 @@ func Additive(old, new []Slot) bool {
 			return false
 		}
 		for _, o := range old {
-			if o.Leg == s.Leg && o.Port == s.Port && o.Verdict != s.Verdict && moreSpecific(s.Pattern, o.Pattern) {
+			if o.Leg == s.Leg && o.Port == s.Port && o.Verdict != s.Verdict && s.Pattern.MoreSpecificThan(o.Pattern) {
 				return false
 			}
 		}
 	}
 	return true
-}
-
-// moreSpecific reports whether p is a different pattern from q that q
-// matches every name of, so that p, once added, takes those names from q:
-// an exact name one label below a wildcard, or any pattern but "*" under
-// "*".
-func moreSpecific(p, q HostPattern) bool {
-	switch q.kind {
-	case kindAny:
-		return p.kind != kindAny
-	case kindWildcard:
-		return p.kind == kindExact && parentOf(p.name) == q.name
-	}
-	return false
 }

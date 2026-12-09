@@ -41,13 +41,13 @@ type Authorization struct {
 	Signature     string   // 64 lowercase hex digits
 }
 
-// ParseAuthorization parses an Authorization header value of the form
+// parseAuthorization parses an Authorization header value of the form
 //
 //	AWS4-HMAC-SHA256 Credential=AKID/20150830/us-east-1/iam/aws4_request, SignedHeaders=host;x-amz-date, Signature=<64 hex>
 //
 // SigV4A headers fail with ErrSigV4A, other schemes with ErrAlgorithm, and
 // anything not exactly of this shape with ErrMalformedAuthorization.
-func ParseAuthorization(v string) (Authorization, error) {
+func parseAuthorization(v string) (Authorization, error) {
 	var a Authorization
 	if len(v) > maxAuthorization {
 		return a, errorf(ErrMalformedAuthorization, "longer than %d bytes", maxAuthorization)
@@ -56,7 +56,7 @@ func ParseAuthorization(v string) (Authorization, error) {
 	switch alg {
 	case AlgorithmHMAC:
 	case AlgorithmECDSA:
-		return a, errorf(ErrSigV4A, "multi-region (SigV4A) signatures cannot be re-signed in v1")
+		return a, errorf(ErrSigV4A, "multi-region (SigV4A) signatures cannot be re-signed")
 	default:
 		return a, errorf(ErrAlgorithm, "scheme %q; only %s is supported", truncate(alg, 32), AlgorithmHMAC)
 	}

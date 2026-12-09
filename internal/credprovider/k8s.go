@@ -20,17 +20,17 @@ import (
 	"github.com/boxeai/boxe/internal/tlsconfig"
 )
 
-// DefaultReadTimeout bounds each Secret GET, inside the caller's deadline.
-const DefaultReadTimeout = 3 * time.Second
+// secretReadTimeout bounds each Secret GET, inside the caller's deadline.
+const secretReadTimeout = 3 * time.Second
 
 // K8sServer implements boxe.credprovider.v1.CredentialProviderService over
 // Kubernetes Secrets, for URIs of provider k8s.boxe.dev: FetchSecret for
 // <namespace>/<secret>/<key>, FetchAWSCredentials for static AWS keys at
 // <namespace>/<secret>. Access is the namespace policy's, as Agent
 // Substrate's: a Sandbox namespace may read the Secrets of the namespaces
-// granted to it, narrowed by a grant's label selector when it has one. It keeps no copy of any
-// Secret: each call is one direct GET, so a rotated Secret is served on the
-// next call.
+// granted to it, narrowed by a grant's label selector when it has one. It
+// keeps no copy of any Secret: each call is one direct GET, so a rotated
+// Secret is served on the next call.
 type K8sServer struct {
 	credproviderv1.UnimplementedCredentialProviderServiceServer
 
@@ -38,7 +38,6 @@ type K8sServer struct {
 	gateway     spiffeid.ID
 	client      kubernetes.Interface
 	policy      *NamespacePolicy
-	readTimeout time.Duration
 	log         *slog.Logger
 }
 
@@ -56,7 +55,7 @@ func NewK8sServer(trustDomain, installNamespace string, client kubernetes.Interf
 	if log == nil {
 		log = slog.Default()
 	}
-	return &K8sServer{trustDomain: trustDomain, gateway: gw, client: client, policy: policy, readTimeout: DefaultReadTimeout, log: log}, nil
+	return &K8sServer{trustDomain: trustDomain, gateway: gw, client: client, policy: policy, log: log}, nil
 }
 
 // FetchSecret runs the contract's checks in order and serves on success.
@@ -72,9 +71,9 @@ func (s *K8sServer) FetchSecret(ctx context.Context, req *credproviderv1.FetchSe
 	return &credproviderv1.FetchSecretResponse{OpaqueBytes: value}, nil
 }
 
-// parseURI is check 2: the URI parses, names this provider and has the
-// shape parse wants.
-func parseURI[T any](raw string, parse func(credentialuri.URI) (T, error)) (T, *Refusal) {
+// parseURI is check 2: the URI parses, names provider and has the shape
+// parse wants.
+func parseURI[T any](raw, provider string, parse func(credentialuri.URI) (T, error)) (T, *Refusal) {
 	var zero T
 	if raw == "" {
 		return zero, Refuse(codes.InvalidArgument, "uri is missing")
@@ -83,8 +82,8 @@ func parseURI[T any](raw string, parse func(credentialuri.URI) (T, error)) (T, *
 	if err != nil {
 		return zero, Refuse(codes.InvalidArgument, "uri %v", err)
 	}
-	if u.Provider != credentialuri.ProviderK8s {
-		return zero, Refuse(codes.InvalidArgument, "uri names provider %s; this provider is %s", u.Provider, credentialuri.ProviderK8s)
+	if u.Provider != provider {
+		return zero, Refuse(codes.InvalidArgument, "uri names provider %s; this provider is %s", u.Provider, provider)
 	}
 	v, err := parse(u)
 	if err != nil {
@@ -96,7 +95,7 @@ func parseURI[T any](raw string, parse func(credentialuri.URI) (T, error)) (T, *
 // authorize is checks 3 and 4: the Sandbox identity, then the namespace
 // policy, before anything is read. It returns the Sandbox's namespace.
 func (s *K8sServer) authorize(spiffeID, secretNS string) (string, *Refusal) {
-	sbxNS, err := SandboxNamespace(s.trustDomain, spiffeID)
+	sbxNS, _, err := sandboxIdentity(s.trustDomain, spiffeID)
 	if err != nil {
 		return "", Refuse(codes.InvalidArgument, "sandbox_spiffe_id: %v", err)
 	}
@@ -111,7 +110,7 @@ func (s *K8sServer) authorize(spiffeID, secretNS string) (string, *Refusal) {
 // selector. A missing Secret is PERMISSION_DENIED, as a refused one is, so a
 // granted namespace's Secret names are not probed through the provider.
 func (s *K8sServer) secret(ctx context.Context, sbxNS, ns, name string) (*corev1.Secret, *Refusal) {
-	getCtx, cancel := context.WithTimeout(ctx, s.readTimeout)
+	getCtx, cancel := context.WithTimeout(ctx, secretReadTimeout)
 	defer cancel()
 	sec, err := s.client.CoreV1().Secrets(ns).Get(getCtx, name, metav1.GetOptions{})
 	switch {
@@ -135,11 +134,11 @@ func (s *K8sServer) secret(ctx context.Context, sbxNS, ns, name string) (*corev1
 
 func (s *K8sServer) fetch(ctx context.Context, req *credproviderv1.FetchSecretRequest) ([]byte, string, *Refusal) {
 	// 1: the caller is the Egress Gateway. Nothing else is looked at first.
-	if r := s.caller(ctx); r != nil {
+	if r := callerIs(ctx, s.gateway); r != nil {
 		return nil, "", r
 	}
 	// 2: the URI.
-	ref, r := parseURI(req.GetUri(), credentialuri.ParseK8sSecretKey)
+	ref, r := parseURI(req.GetUri(), credentialuri.ProviderK8s, credentialuri.ParseK8sSecretKey)
 	if r != nil {
 		return nil, "", r
 	}
@@ -177,10 +176,10 @@ func (s *K8sServer) FetchAWSCredentials(ctx context.Context, req *credproviderv1
 }
 
 func (s *K8sServer) static(ctx context.Context, req *credproviderv1.FetchAWSCredentialsRequest) (AWSCredentials, string, *Refusal) {
-	if r := s.caller(ctx); r != nil {
+	if r := callerIs(ctx, s.gateway); r != nil {
 		return AWSCredentials{}, "", r
 	}
-	ref, r := parseURI(req.GetUri(), credentialuri.ParseK8sSecret)
+	ref, r := parseURI(req.GetUri(), credentialuri.ProviderK8s, credentialuri.ParseK8sSecret)
 	if r != nil {
 		return AWSCredentials{}, "", r
 	}
@@ -224,13 +223,10 @@ func HandshakeAuthorizer(trustDomain string) tlsconfig.Authorizer {
 	return tlsconfig.AuthorizeMatch(func(id spiffeid.ID) bool { return id.TrustDomain == trustDomain })
 }
 
-// caller checks that the verified peer is exactly the Egress Gateway. The
-// server must be built on tlsconfig.Source.ServerConfig, which fails any
-// handshake whose client certificate does not chain to the component trust
-// bundle.
-func (s *K8sServer) caller(ctx context.Context) *Refusal { return callerIs(ctx, s.gateway) }
-
-// callerIs checks that the verified peer is exactly want.
+// callerIs checks that the verified peer is exactly want, the Egress
+// Gateway. The server must be built on tlsconfig.Source.ServerConfig, which
+// fails any handshake whose client certificate does not chain to the
+// component trust bundle.
 func callerIs(ctx context.Context, want spiffeid.ID) *Refusal {
 	no := Refuse(codes.Unauthenticated, "caller is not the Egress Gateway")
 	p, ok := peer.FromContext(ctx)

@@ -1,7 +1,6 @@
 package sigv4
 
 import (
-	"fmt"
 	"sort"
 	"strings"
 )
@@ -170,7 +169,7 @@ func canonicalQuery(raw string) (string, error) {
 		return "", nil
 	}
 	if strings.ContainsRune(raw, '+') {
-		return "", fmt.Errorf("%w: raw '+' in the query is ambiguous; send a space as %%20 and a plus as %%2B", ErrPath)
+		return "", errorf(ErrPath, "raw '+' in the query is ambiguous; send a space as %%20 and a plus as %%2B")
 	}
 	var params []queryParam
 	for p := range strings.SplitSeq(raw, "&") {

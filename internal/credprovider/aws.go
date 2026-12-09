@@ -39,8 +39,8 @@ const (
 	StaticAccessKeyIDKey     = "AWS_ACCESS_KEY_ID"
 	StaticSecretAccessKeyKey = "AWS_SECRET_ACCESS_KEY"
 
-	// IdentityErrorDomain is boxe-identity's ErrorInfo domain.
-	IdentityErrorDomain = "identity.boxe.dev"
+	// identityErrorDomain is boxe-identity's ErrorInfo domain.
+	identityErrorDomain = "identity.boxe.dev"
 )
 
 // AWSFetchBound is the aws provider's default bound on one fetch (token,
@@ -98,8 +98,7 @@ type TokenMinter interface {
 	MintSandboxToken(ctx context.Context, in *identityv1.MintSandboxTokenRequest, opts ...grpc.CallOption) (*identityv1.MintSandboxTokenResponse, error)
 }
 
-// AWSServer implements FetchAWSCredentials (docs/dev/contracts/credential-provider.md)
-// for URIs of provider aws.boxe.dev, role/<role ARN>: through a
+// AWSServer implements FetchAWSCredentials for URIs of provider aws.boxe.dev, role/<role ARN>: through a
 // Sandbox Token and AssumeRoleWithWebIdentity. It reads no Kubernetes
 // object: static keys are the k8s provider's.
 type AWSServer struct {
@@ -117,8 +116,7 @@ type AWSServer struct {
 	cache   map[cacheKey]*cacheEntry
 }
 
-// cacheKey is (Sandbox UID, role ARN), as the plan requires. A re-created
-// Sandbox has a new UID, so it never finds its predecessor's entry.
+// cacheKey is (Sandbox UID, role ARN). A re-created Sandbox has a new UID, so it never finds its predecessor's entry.
 type cacheKey struct{ sandboxUID, roleARN string }
 
 // cacheEntry also records whom the credentials were obtained for; a lookup
@@ -196,22 +194,12 @@ func (s *AWSServer) fetch(ctx context.Context, req *credproviderv1.FetchAWSCrede
 		return AWSCredentials{}, "", r
 	}
 	// 2: the URI: aws.boxe.dev, role/<role ARN>.
-	if req.GetUri() == "" {
-		return AWSCredentials{}, "", Refuse(codes.InvalidArgument, "uri is missing")
-	}
-	u, err := credentialuri.Parse(req.GetUri())
-	if err != nil {
-		return AWSCredentials{}, "", Refuse(codes.InvalidArgument, "uri %v", err)
-	}
-	if u.Provider != credentialuri.ProviderAWS {
-		return AWSCredentials{}, "", Refuse(codes.InvalidArgument, "uri names provider %s; this provider is %s", u.Provider, credentialuri.ProviderAWS)
-	}
-	roleARN, err := credentialuri.ParseAWSRole(u)
-	if err != nil {
-		return AWSCredentials{}, "", Refuse(codes.InvalidArgument, "uri %v", err)
+	roleARN, r := parseURI(req.GetUri(), credentialuri.ProviderAWS, credentialuri.ParseAWSRole)
+	if r != nil {
+		return AWSCredentials{}, "", r
 	}
 	// 3: the Sandbox identity.
-	sbxNS, idName, err := SandboxIDName(s.trustDomain, req.GetSandboxSpiffeId())
+	sbxNS, idName, err := sandboxIdentity(s.trustDomain, req.GetSandboxSpiffeId())
 	if err != nil {
 		return AWSCredentials{}, "", Refuse(codes.InvalidArgument, "sandbox_spiffe_id: %v", err)
 	}
@@ -231,11 +219,11 @@ func (s *AWSServer) fetch(ctx context.Context, req *credproviderv1.FetchAWSCrede
 		return AWSCredentials{}, "", Refuse(codes.FailedPrecondition,
 			"identity name %q is not a valid STS RoleSessionName (2 to 64 characters)", idName)
 	}
-	return s.role(ctx, roleARN, req.GetSandboxSpiffeId(), sbxNS, req.GetSandboxName(), req.GetSandboxUid())
+	return s.role(ctx, roleARN, req.GetSandboxSpiffeId(), sbxNS, req.GetSandboxName(), req.GetSandboxUid(), idName)
 }
 
 // role serves role credentials from the cache, or obtains new ones.
-func (s *AWSServer) role(ctx context.Context, roleARN, spiffeID, ns, name, uid string) (AWSCredentials, string, *Refusal) {
+func (s *AWSServer) role(ctx context.Context, roleARN, spiffeID, ns, name, uid, sessionName string) (AWSCredentials, string, *Refusal) {
 	key := cacheKey{sandboxUID: uid, roleARN: roleARN}
 	if c, ok := s.lookup(key, spiffeID, ns, name); ok {
 		return c, "cache", nil
@@ -251,7 +239,7 @@ func (s *AWSServer) role(ctx context.Context, roleARN, spiffeID, ns, name, uid s
 		}
 		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.CallTimeout)
 		defer cancel()
-		c, r := s.assume(fctx, roleARN, spiffeID, ns, name, uid)
+		c, r := s.assume(fctx, roleARN, spiffeID, ns, name, uid, sessionName)
 		if r != nil {
 			return nil, r
 		}
@@ -352,8 +340,9 @@ func (s *AWSServer) CacheLen() int {
 var mintBackoff = []time.Duration{200 * time.Millisecond, 600 * time.Millisecond}
 
 // assume mints a Sandbox Token, checks it names this Sandbox, and exchanges
-// it for role credentials. The token is dropped when this returns.
-func (s *AWSServer) assume(ctx context.Context, roleARN, spiffeID, ns, name, uid string) (AWSCredentials, *Refusal) {
+// it for role credentials under sessionName (the identity name, checked in
+// fetch). The token is dropped when this returns.
+func (s *AWSServer) assume(ctx context.Context, roleARN, spiffeID, ns, name, uid, sessionName string) (AWSCredentials, *Refusal) {
 	mreq := &identityv1.MintSandboxTokenRequest{
 		Namespace: ns, SandboxName: name, SandboxUid: uid,
 		Audience: STSAudience, ExpirationSeconds: int64(s.cfg.TokenLifetime / time.Second),
@@ -383,11 +372,6 @@ func (s *AWSServer) assume(ctx context.Context, roleARN, spiffeID, ns, name, uid
 		s.forgetUID(uid)
 		return AWSCredentials{}, Refuse(codes.PermissionDenied,
 			"the identity service names this Sandbox %s, not %s", id.GetSpiffeId(), spiffeID)
-	}
-	// The session name is the identity name, checked in fetch.
-	_, sessionName, err := SandboxIDName(s.trustDomain, spiffeID)
-	if err != nil {
-		return AWSCredentials{}, Refuse(codes.PermissionDenied, "sandbox_spiffe_id: %v", err)
 	}
 	res, err := s.sts.AssumeRoleWithWebIdentity(ctx, roleARN, sessionName, tok.GetToken())
 	tok.Token = ""
@@ -429,7 +413,7 @@ func (s *AWSServer) mintRefusal(err error, uid string) *Refusal {
 	st := status.Convert(err)
 	reason := ""
 	for _, d := range st.Details() {
-		if info, ok := d.(*errdetails.ErrorInfo); ok && info.Domain == IdentityErrorDomain {
+		if info, ok := d.(*errdetails.ErrorInfo); ok && info.Domain == identityErrorDomain {
 			reason = info.Reason
 		}
 	}
