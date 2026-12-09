@@ -194,7 +194,7 @@ func TestSandboxPodAdmission(t *testing.T) {
 	e := &env{t: t, env: dockerEnv(t)}
 	paRequireInstalled(t)
 	dlKubectl(t, "delete", "namespace", paNS, "--ignore-not-found", "--wait=true", "--timeout=180s")
-	dlKubectl(t, "create", "namespace", paNS)
+	e2eCreateTeamNS(t, paNS)
 	t.Cleanup(func() {
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = dlTry("delete", "namespace", paNS, "--ignore-not-found", "--wait=false")

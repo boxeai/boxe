@@ -6,7 +6,7 @@
 # boxe-egress will.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-gw}
+metadata: {name: boxe-e2e-gw, labels: {boxe.dev/team: "true"}}
 ---
 apiVersion: v1
 kind: ServiceAccount

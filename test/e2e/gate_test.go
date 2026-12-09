@@ -325,7 +325,7 @@ func gateBegin(t *testing.T) gateSetup {
 
 	_, _ = e.kubectl("delete", "ns", gateNS, "--wait=true", "--timeout=180s")
 	_, _ = e.kubectl("-n", "kube-system", "delete", "pod", "boxe-e2e-gate-exempt", "--wait=true", "--timeout=60s")
-	e.mustKubectl("create", "ns", gateNS)
+	e2eCreateTeamNS(t, gateNS)
 	// Registered before anything can fail: leftover Guests hold sandbox-node
 	// memory and starve every later suite in the run.
 	var gnode string
@@ -703,7 +703,7 @@ func gateConfinement(t *testing.T, e *env, a gateGuest, since time.Time) {
 			t.Errorf("same node with the ingress-delivery mark: %v %s", err, out)
 		}
 		after := e.gateCounters(gnode)
-		for _, c := range []string{"forward to sandbox", "node to sandbox"} {
+		for _, c := range []string{"node to sandbox"} {
 			if after[c] <= before[c] {
 				t.Errorf("counter %q did not increase (%d -> %d)", c, before[c], after[c])
 			}

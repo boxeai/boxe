@@ -1,0 +1,17 @@
+# The fence, portable form: Sandbox pods may talk only to the Egress Gateway on 8443,
+# and accept only from it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: boxe-fence, namespace: team-a}
+spec:
+  podSelector: {matchLabels: {boxe.dev/sandbox: "true"}}
+  policyTypes: [Ingress, Egress]
+  egress:
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: boxe-system}}
+      podSelector: {matchLabels: {app: boxe-egress}}
+    ports: [{port: 8443, protocol: TCP}]
+  ingress:
+  - from:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: boxe-system}}
+      podSelector: {matchLabels: {app: boxe-egress}}

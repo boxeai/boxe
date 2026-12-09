@@ -14,7 +14,7 @@
 # with Placeholder keys, never test/test.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-gate3}
+metadata: {name: boxe-e2e-gate3, labels: {boxe.dev/team: "true"}}
 ---
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy

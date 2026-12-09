@@ -16,7 +16,7 @@
 #   pp-browser   the browser and CLI Caller (test/e2e/people/oidc).
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-people}
+metadata: {name: boxe-e2e-people, labels: {boxe.dev/team: "true"}}
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate

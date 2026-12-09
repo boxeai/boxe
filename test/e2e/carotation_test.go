@@ -219,9 +219,10 @@ func TestCARotation(t *testing.T) {
 	}}})
 	carKubectl(t, "", "-n", carSys, "create", "configmap", "e2e-carot", "--from-literal=config.json="+string(cfg))
 
+	e2eCreateTeamNS(t, carNS)
 	carKubectl(t, fmt.Sprintf(`apiVersion: v1
 kind: Namespace
-metadata: {name: %[1]s}
+metadata: {name: %[1]s, labels: {boxe.dev/team: "true"}}
 ---
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass

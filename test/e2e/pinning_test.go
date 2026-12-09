@@ -468,8 +468,8 @@ kubectl --context %[1]s create clusterrolebinding %[3]s --clusterrole=%[4]s --se
 	secret := hcRandom("boxe-e2e-pin-")
 	pki := t.TempDir()
 	_, certFile, keyFile := e2eOriginPKI(t, pki, []string{pinHost("pin-origin"), pinHost("pin-plain")})
+	e2eCreateTeamNS(t, pinNS)
 	hcBash(t, fmt.Sprintf(`
-kubectl --context %[1]s create namespace %[2]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
 kubectl --context %[1]s -n %[2]s create secret tls pin-origin-tls --cert=%[3]s --key=%[4]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
 kubectl --context %[1]s -n %[2]s create configmap pin-probe --from-file=creds_probe.py=test/e2e/testdata/creds_probe.py --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
 		dlCtx, pinNS, certFile, keyFile))

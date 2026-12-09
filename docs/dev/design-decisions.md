@@ -28,6 +28,22 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 - Keeping kustomize manifests beside the chart: two sources of one install drift.
 - Rendering the chart in Go with the Helm SDK for tests: some thirty modules in `go.mod` for what `helm template` and `helm-unittest` do. The cost is that the Go tests read `make render`'s output, which must be rendered again after a chart change.
 
+## The fence: Cilium NetworkPolicy guarded by admission
+
+**Decision.** `boxe-controller` writes one NetworkPolicy (`boxe-fence`) into every Team namespace (`boxe.dev/team: "true"`): pods labelled `boxe.dev/fenced: "true"` may open TCP connections only to `boxe-egress`'s port (`8443`) and accept connections only from `boxe-egress` and `boxe-ingress`. Only after `boxe-fence` is in place does `boxe-controller` set `boxe.dev/fenced: "true"` on the namespace. Four admission policies enforce the boundary inside kube-apiserver: `boxe-fence-pod-stamp` stamps `boxe.dev/fenced: "true"` on every Sandbox pod at `CREATE` (rendered classes, warm pools and directly created agent-sandbox Sandboxes alike), `boxe-fence-pod-label` requires that label and a fenced namespace at `CREATE` and locks `boxe.dev/fenced` immutable on `UPDATE` for every pod, `boxe-fence-netpol-writers` lets only `boxe-controller` write NetworkPolicies or Cilium policy kinds in Team or fenced namespaces (whatever RBAC grants), and `boxe-fence-namespace-label` lets only `boxe-controller` touch `boxe.dev/fenced` on a Namespace. Cilium is the supported CNI, with `socketLB.hostNamespaceOnly=true` (required for ClusterIP Services from Kata VMs) and `endpointRoutes.enabled=true` (required while `boxe-node` runs beside the fence).
+
+**Why.** Relying on Cilium's NetworkPolicy with admission guarding who writes it replaces `boxe-node`'s privileged nftables table, TCX head/to-Guest programs, bypass scan and per-CNI refusal list with a single standard Kubernetes policy primitive. Stamping `boxe.dev/fenced: "true"` at pod creation and forbidding changes on `UPDATE` avoids the relabelling window where a pod runs unfenced while the CNI catches up. Matching `boxe-fence-netpol-writers` on `boxe.dev/fenced: "true"` (which only `boxe-controller` can change) in addition to `boxe.dev/team: "true"` means removing the Team label cannot open the guard. Using `boxe.dev/fenced` instead of `boxe.dev/sandbox` avoids colliding with the derived per-Sandbox policy selection label.
+
+**Consequences.**
+- Team namespaces must carry `boxe.dev/team: "true"` (and wait for `boxe-controller` to set `boxe.dev/fenced: "true"`) before Sandbox pods are admitted there. Non-Team namespaces remain untouched.
+- While `boxe-node` still runs (before the Guest forwarder and direct ingress land), `boxe-node` DNATs Sandbox redirects to `$HOST_IP` (`boxe-ruleset/v5`), treats Cilium's own host veths (`cilium_host`, `cilium_net`, `lxc_health`) as uplinks, and keeps its TCX head program ahead of `cil_from_container` so Stage 1 Guests without a forwarder still reach their Tunnel. `TestFenceThreatMatrix` removes `boxe-node` and `table inet boxe` on the Guest's node to prove the Cilium fence alone.
+- `boxe.dev/fenced` is reserved like `boxe.dev/class` and `boxe.dev/sandbox`: `SandboxClass` refuses it and `sandboxbinding.SelectionLabels` drops it so it never enters EgressPolicy or IngressPolicy selectors.
+
+**Alternatives rejected.**
+- Reusing `boxe.dev/sandbox` on pods: it is already the derived per-Sandbox selection label forbidden on pods by `boxe-sandbox-label`.
+- Fencing every non-system namespace automatically: blocks unrelated workloads in `default` or other namespaces on a shared cluster from managing their own NetworkPolicies.
+- Relying on kindnet for NetworkPolicy: kindnet's policy agent fails open while down and leaks packets at pod start.
+
 ## Enforce on the node, at the host end of the pod's interface
 
 **Decision.** `boxe-node` confines each Sandbox with nftables rules keyed on the host end of its pod's veth, in the node's root network namespace, with a standing drop for every unregistered pod interface. Kata is used unmodified.

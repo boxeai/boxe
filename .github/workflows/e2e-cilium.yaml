@@ -83,29 +83,11 @@ jobs:
       env:
         BOXE_NODE_SHM: 8G
       run: |
-        config="${RUNNER_TEMP}/kind-cilium.yaml"
-        { cat deploy/kind/cluster.yaml; printf 'networking:\n  disableDefaultCNI: true\n  kubeProxyMode: none\n'; } >"${config}"
-        kind create cluster --config "${config}"
-        helm install cilium cilium --repo https://helm.cilium.io --version "${CILIUM_VERSION}" \
-          --kube-context kind-boxe --namespace kube-system --wait --timeout 10m \
-          --set kubeProxyReplacement=true \
-          --set k8sServiceHost=boxe-control-plane --set k8sServicePort=6443 \
-          --set bpf.masquerade=true \
-          --set ipam.mode=kubernetes \
-          --set operator.replicas=1 \
-          --set hubble.relay.enabled=false --set hubble.ui.enabled=false
-        kubectl --context kind-boxe -n kube-system rollout status ds/cilium --timeout=5m
         hack/kind-up.sh
         hack/kata-up.sh
         hack/agent-sandbox-up.sh
         hack/cert-manager-up.sh
         hack/audit-up.sh
-        # hack/audit-up.sh restarted the API server: Cilium reports it down
-        # until it reconnects.
-        for _ in $(seq 1 36); do
-          kubectl --context kind-boxe -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg status --brief && break
-          sleep 5
-        done
         kubectl --context kind-boxe -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg status --verbose
     - name: deploy
       run: make gate-deploy

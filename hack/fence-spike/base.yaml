@@ -1,0 +1,29 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: boxe-system}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: team-a, labels: {boxe.dev/team: "true"}}
+---
+# Stand-in Egress Gateway: listens on 8443 (allowed) and 8080 (should not be reachable).
+apiVersion: v1
+kind: Pod
+metadata: {name: gw, namespace: boxe-system, labels: {app: boxe-egress}}
+spec:
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+  containers:
+  - name: gw
+    image: nicolaka/netshoot:v0.14
+    command: [sh, -c, "socat -v TCP-LISTEN:8443,fork,reuseaddr SYSTEM:'echo gw-8443-ok' & socat TCP-LISTEN:8080,fork,reuseaddr SYSTEM:'echo gw-8080-REACHED' & wait"]
+---
+# Unfenced ordinary pod in the Team namespace (spoof target, and a pod-to-pod target).
+apiVersion: v1
+kind: Pod
+metadata: {name: victim, namespace: team-a, labels: {app: victim}}
+spec:
+  nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
+  containers:
+  - name: v
+    image: nicolaka/netshoot:v0.14
+    command: [sh, -c, "socat TCP-LISTEN:9000,fork,reuseaddr SYSTEM:'echo victim-REACHED' & wait"]

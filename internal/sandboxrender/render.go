@@ -63,6 +63,9 @@ const (
 	// it from the identity name (sandboxbinding.SelectionLabels); no class,
 	// template or pod sets it, and the renderer never writes it.
 	LabelSandbox = sandboxbinding.LabelSandbox
+	// LabelFenced is the network-fence marker admission stamps on every
+	// Sandbox pod; a class may not set it.
+	LabelFenced = sandboxbinding.LabelFenced
 	// LabelSandboxNode is the node label Sandboxes run on.
 	LabelSandboxNode = "boxe.dev/sandbox-node"
 	// TaintNotEnforcing keeps Sandboxes off a node whose boxe-node is not
@@ -250,7 +253,7 @@ func ValidateClass(c *v1alpha1.SandboxClass, s Settings) error {
 		switch {
 		case !strings.HasPrefix(k, labelPrefix):
 			add("label %s: a class label key must start with %s", k, labelPrefix)
-		case k == LabelSandbox || k == LabelClass:
+		case k == LabelSandbox || k == LabelClass || k == LabelFenced:
 			add("label %s: boxe sets it; a class may not", k)
 		case len(validation.IsQualifiedName(k)) > 0:
 			add("label %s: %s", k, strings.Join(validation.IsQualifiedName(k), "; "))

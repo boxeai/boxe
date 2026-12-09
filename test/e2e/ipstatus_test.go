@@ -165,6 +165,7 @@ func TestIngressPolicyStatus(t *testing.T) {
 		t.Fatalf("published settings %v", settings)
 	}
 
+	e2eCreateTeamNS(t, ipsNS)
 	ipsKubectl(t, "apply", "-f", "test/e2e/ipstatus/objects.yaml")
 	t.Cleanup(func() {
 		if os.Getenv("BOXE_E2E_KEEP") != "" {

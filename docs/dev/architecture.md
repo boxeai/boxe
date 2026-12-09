@@ -23,7 +23,7 @@ boxe runs untrusted agent workloads in microVMs on Kubernetes. A Guest may have 
 The design rests on these constraints:
 
 - **The Guest is hostile at all times.** Nothing inside the VM is an enforcement point.
-- **No policy-enforcing CNI or service mesh.** Confinement holds with any CNI that gives each pod a veth whose host end is in the node's root network namespace (kind's default CNI, the AWS VPC CNI).
+- **Cilium as the CNI**, with `socketLB.hostNamespaceOnly=true` and `endpointRoutes.enabled=true`. `boxe-controller` maintains a per-namespace NetworkPolicy fence (`boxe-fence`) alongside `boxe-node`'s host-side rules; admission guards who may write NetworkPolicies and Cilium policy kinds in Team namespaces, locks the pod fence label immutable from creation, and admits Sandbox pods only in fenced namespaces.
 - **One organisation, Teams as namespaces.** Team members are trusted; hard multi-tenancy is not a goal.
 - **Tens to low hundreds of concurrent Sandboxes**, cold starts of a few seconds, shared gateways rather than a proxy per Sandbox.
 - **Kubernetes 1.37 or later**, where PodCertificateRequest, ClusterTrustBundle and MutatingAdmissionPolicy are GA and on by default.
@@ -62,7 +62,7 @@ Not supported: raw TCP and UDP egress, IPv6, protocol-aware rules (MCP, GraphQL)
 | `boxe-egress` | Deployment, 2+ replicas | Stock Envoy, `boxe-extproc` and `boxe-certminter`. `boxe-extproc` is the decision engine, the xDS server that pushes each policy's server-name table into Envoy, and the reader of Envoy's per-connection log, from which it writes decision events for verdicts Envoy makes alone (resuming without loss after a restart). `boxe-certminter` serves interception leaf certificates over SDS. |
 | `boxe-ingress` | Deployment, 2+ replicas | Stock Envoy and `boxe-ingress-extproc` as two sidecars: `run` authenticates Callers and applies IngressPolicies; `certs` mints serving certificates per hostname over SDS. Forwards to `boxe-node`. |
 | `boxe-identity` | Deployment | Mints Sandbox Certificates and Sandbox Tokens. Serves the token issuer's discovery document and JWKS. Holds the signing keys. |
-| `boxe-controller` | Deployment | Renders each `Sandbox` from its `SandboxClass` into agent-sandbox objects and writes its status; writes `Accepted` on classes and both policy kinds; copies the creator stamp onto the claims it creates. |
+| `boxe-controller` | Deployment | Renders each `Sandbox` from its `SandboxClass` into agent-sandbox objects and writes its status; writes `Accepted` on classes and both policy kinds; copies the creator stamp onto the claims it creates; writes NetworkPolicy `boxe-fence` into every Team namespace (`boxe.dev/team=true`) and marks each namespace `boxe.dev/fenced=true`. |
 | `boxe-podcert` | Deployment | Signs component certificates through the PodCertificate API (signer `boxe.dev/component-identity`). |
 | `boxe-ca rotate` | CronJob `boxe-ca-rotate`, every minute | Moves each CA pool onto the root cert-manager issues, with overlap, and publishes every boxe ClusterTrustBundle ([CA roots](#ca-roots-and-rotation)). |
 | Credential Providers | Deployments | `boxe-credprovider-k8s` reads Kubernetes Secrets of the namespaces its namespace policy grants; `boxe-credprovider-aws` exchanges a Sandbox Token for role credentials. Only providers touch secret stores. |
@@ -189,7 +189,7 @@ An unregistered pod stays behind the standing drop: no Tunnel, no certificate, n
 
 ### Startup taint
 
-Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` removes it only after its first successful apply and health check, re-checks the table and the pod interfaces on every kernel change event and every 2 seconds, and puts the taint back while the table is missing or not as built, or a pod interface has a bypass. It also keeps the taint, and records a Warning Event `CiliumNotSupported` on the node, while a device named `cilium_host`, `cilium_net` or `cilium_vxlan` exists in the node's network namespace (or it cannot tell), whatever `-node-interfaces` names: Cilium delivers to pods with BPF redirects, and with its eBPF host routing by `bpf_redirect_peer`, which the to-Guest check does not see. Nothing in enforcement changes. The `boxe-node-own-node-taint` admission policy lets `boxe-node` touch only that taint, on its own node. `boxe-node` cannot start without its component certificate, so a node whose enforcement never came up stays tainted and gets no Sandboxes.
+Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` removes it only after its first successful apply and health check, re-checks the table and the pod interfaces on every kernel change event and every 2 seconds, and puts the taint back while the table is missing or not as built, or a pod interface has a bypass. On Cilium nodes, `boxe-node` treats Cilium's own host veths (`cilium_host`, `cilium_net`, `lxc_health`) as uplinks so the standing drop and head programs leave Cilium's datapath alone, and uses DNAT to `$HOST_IP` (`-listener-address`, ruleset v5) for Sandbox redirects because Cilium leaves pod veths without an IPv4 address. The `boxe-node-own-node-taint` admission policy lets `boxe-node` touch only that taint, on its own node. `boxe-node` cannot start without its component certificate, so a node whose enforcement never came up stays tainted and gets no Sandboxes.
 
 After a reboot nothing re-taints the node before pods restart, so the taint does not order `boxe-node`'s first rule set before a Sandbox's first packet; what holds until a Sandbox is registered is the standing drop.
 
@@ -456,6 +456,10 @@ All of them run inside the API server (no webhook) and are in the `boxe` chart (
 | Policy | Kind | Guards |
 |---|---|---|
 | `boxe-sandbox-pod` | Validating | Every Sandbox pod: allowed RuntimeClass, no service account token or pod certificate, exec-only probes and hooks, no host namespaces or hostPath |
+| `boxe-fence-pod-stamp` | Mutating | Stamps `boxe.dev/fenced: "true"` on every Sandbox pod at `CREATE` |
+| `boxe-fence-pod-label` | Validating | Every Sandbox pod carries `boxe.dev/fenced: "true"` at `CREATE` and runs in a namespace carrying `boxe.dev/fenced: "true"`; `boxe.dev/fenced` is immutable on `UPDATE` for every pod |
+| `boxe-fence-netpol-writers` | Validating | Only `boxe-controller` writes NetworkPolicies or Cilium policy kinds in Team or fenced namespaces, whatever RBAC grants (namespace-controller deletes on terminating namespaces allowed) |
+| `boxe-fence-namespace-label` | Validating | Only `boxe-controller` sets, changes or removes `boxe.dev/fenced` on a Namespace |
 | `boxe-sandbox-class-use` | Validating | Creating a `Sandbox` or a `SandboxPool` needs `use` on its class in the namespace |
 | `boxe-backend-claim` | Validating | Only `boxe-controller` writes a claim naming a warm pool it rendered (`boxe-…`) |
 | `boxe-backend-warm-pool` | Validating | Only `boxe-controller` writes a warm pool naming a template it rendered (`boxe-…`) |

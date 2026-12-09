@@ -84,6 +84,7 @@ func TestSandboxLabel(t *testing.T) {
 		_, _ = crRun("", "--context", crCtx, "delete", "namespace", slNS, "--ignore-not-found", "--wait=false")
 		_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", "sl-agent", "--ignore-not-found")
 	})
+	e2eCreateTeamNS(t, slNS)
 	if out, err := crRun("", "--context", crCtx, "apply", "-f", "test/e2e/sblabel/objects.yaml"); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}

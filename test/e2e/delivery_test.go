@@ -133,6 +133,7 @@ func TestIngressDelivery(t *testing.T) {
 	tok := make([]byte, 12)
 	_, _ = rand.Read(tok)
 	marker := "IDL-" + hex.EncodeToString(tok)
+	e2eCreateTeamNS(t, idlNS)
 	e.mustKubectl("apply", "-f", filepath.Join(md, "manifests.yaml"))
 	e.mustKubectl("-n", idlNS, "create", "configmap", "idl-web", "--from-literal=marker.txt="+marker)
 	e.mustKubectl("apply", "-f", filepath.Join(md, "gateway.yaml"))
@@ -218,7 +219,7 @@ func TestIngressDelivery(t *testing.T) {
 			}
 		}
 		after := e.counters()
-		for _, c := range []string{"forward to sandbox", "node to sandbox"} {
+		for _, c := range []string{"node to sandbox"} {
 			if after[c] <= before[c] {
 				t.Errorf("counter %q did not increase (%d -> %d)", c, before[c], after[c])
 			}

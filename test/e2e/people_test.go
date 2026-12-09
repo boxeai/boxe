@@ -313,7 +313,7 @@ func TestPeople(t *testing.T) {
 	}
 	caFile, secretFile := write("ca.pem", get("ca.crt")), write("client-secret", get("client-secret"))
 	md := filepath.Join(root, "test", "e2e", "people")
-	e.mustKubectl("create", "ns", ppNS)
+	e2eCreateTeamNS(t, ppNS)
 	for _, ns := range []string{ppNS, agentNS} {
 		e.mustKubectl("-n", ns, "create", "configmap", "pp-oidc-ca", "--from-file=ca.pem="+caFile)
 		e.mustKubectl("-n", ns, "create", "secret", "generic", "pp-oidc-client", "--from-file=client-secret="+secretFile)

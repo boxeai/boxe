@@ -295,9 +295,10 @@ us-east-1.amazonaws.com:53 {
 	if setup.RoleARN != svRoleARN || !setup.Retired || setup.StaticKeyID == "" || setup.StaticKeyID == "test" {
 		t.Fatalf("setup: role %s, deployer retired %v, static user %s", setup.RoleARN, setup.Retired, setup.StaticUserARN)
 	}
+	e2eCreateTeamNS(t, svNS)
 	svApplyStdin(t, fmt.Sprintf(`apiVersion: v1
 kind: Namespace
-metadata: {name: %[1]s}
+metadata: {name: %[1]s, labels: {boxe.dev/team: "true"}}
 ---
 apiVersion: v1
 kind: Secret

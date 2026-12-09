@@ -269,6 +269,13 @@ func run(o options, log *slog.Logger) error {
 		return err
 	}
 	table := &enforce.Table{ListenerPorts: enforce.PortRange{Min: pr.Min, Max: pr.Max}, Owner: owner}
+	if o.listenerAddress != "" {
+		a, err := netip.ParseAddr(o.listenerAddress)
+		if err != nil {
+			return fmt.Errorf("-listener-address: %w", err)
+		}
+		table.ListenerAddr = a
+	}
 	go watchTable(ctx, table, o.tableCheck, poke, log)
 	// A broken subscription is made again; meanwhile the periodic check
 	// is the backstop. Each subscription pokes once, for what it missed.
@@ -288,12 +295,9 @@ func run(o options, log *slog.Logger) error {
 			// privileged_without_host_devices.
 			PrivilegedSafe: (&runtimecheck.Checker{CRI: cri, Kube: cs, TTL: time.Minute}).Safe,
 		},
-		Table: table,
-		Taint: taint,
-		// Cilium is not supported on sandbox nodes: its devices keep the
-		// node tainted, whatever -node-interfaces names.
-		CiliumDevices: func() ([]string, error) { return podnet.PresentLinks(nodeagent.CiliumDeviceNames) },
-		Event:         taint.Event,
+		Table:          table,
+		Taint:          taint,
+		CiliumOwnLinks: func() ([]string, error) { return podnet.PresentLinks(nodeagent.CiliumOwnVeths) },
 		Guard: &enforce.LinkGuard{AttachFailed: func(err error) {
 			log.Warn("attaching boxe's TCX program to a pod interface failed; without it a tc qdisc on the interface is a bypass, and so is an egress hook without the to-Guest check", "err", err)
 		}},

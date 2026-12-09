@@ -26,7 +26,7 @@ make cluster-up
 eval "$(hack/env.sh)"
 ```
 
-`make cluster-up` starts the Lima VM `boxe`, creates the kind cluster `boxe` in it, installs Kata on the sandbox nodes, agent-sandbox and cert-manager, and turns on the API server's audit log. Running it again is safe. `hack/env.sh` points `DOCKER_HOST` at the VM's Docker, which the image builds need.
+`make cluster-up` starts the Lima VM `boxe`, creates the kind cluster `boxe` in it with Cilium as the CNI, installs Kata on the sandbox nodes, agent-sandbox and cert-manager, and turns on the API server's audit log. Running it again is safe. `hack/env.sh` points `DOCKER_HOST` at the VM's Docker, which the image builds need.
 
 The kubectl context is `kind-boxe`. Pass it on every command:
 
@@ -95,7 +95,7 @@ boxectl test examples/quickstart/egress-policy.tests.yaml
 
 ### 4. Create a Sandbox
 
-[`examples/quickstart/namespace.yaml`](../examples/quickstart/namespace.yaml) holds the Team namespace `quickstart`, the SandboxClass `quickstart` (Kata, the `curlimages/curl` image, 512Mi of memory) and the RBAC grant of the verb `use` on that class in `quickstart`. Apply it and the policy:
+[`examples/quickstart/namespace.yaml`](../examples/quickstart/namespace.yaml) holds the Team namespace `quickstart` (labelled `boxe.dev/team: "true"`, which `boxe-controller` fences with NetworkPolicy `boxe-fence` and marks `boxe.dev/fenced: "true"`), the SandboxClass `quickstart` (Kata, the `curlimages/curl` image, 512Mi of memory) and the RBAC grant of the verb `use` on that class in `quickstart`. Apply it and the policy:
 
 ```shell
 kubectl --context kind-boxe apply -f examples/quickstart/namespace.yaml -f examples/quickstart/egress-policy.yaml

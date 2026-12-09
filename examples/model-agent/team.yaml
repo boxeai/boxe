@@ -10,7 +10,7 @@
 #   kubectl -n research create rolebinding sandbox-user-alice --role=sandbox-user --user=alice@example.com
 apiVersion: v1
 kind: Namespace
-metadata: {name: research}
+metadata: {name: research, labels: {boxe.dev/team: "true"}}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

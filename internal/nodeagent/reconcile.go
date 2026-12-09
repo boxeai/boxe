@@ -11,7 +11,6 @@ import (
 	"net/netip"
 	"reflect"
 	"slices"
-	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -155,16 +154,14 @@ type Reconciler struct {
 	// handed out: a pod veth with a bypass is quarantined and the node
 	// tainted until none is left.
 	Guard Guard
-	// CiliumDevices, if set, returns which of CiliumDeviceNames are links
-	// in the node's network namespace. While any is, or it fails, the node
-	// keeps its not-enforcing taint: Cilium is not supported on sandbox
-	// nodes. The check ignores NodeInterfaces and exempt pods.
-	CiliumDevices func() ([]string, error)
-	// Event, if set, records a Warning Event regarding the node.
-	Event     func(ctx context.Context, reason, note string) error
-	Metrics   *Metrics
-	Listeners Listeners
-	Source    Source
+	// CiliumOwnLinks, if set, returns which of CiliumOwnVeths exist in the
+	// node's network namespace. They are Cilium's own datapath veths (not
+	// pods) and are added to uplinks so the standing drop and head programs
+	// leave them alone.
+	CiliumOwnLinks func() ([]string, error)
+	Metrics        *Metrics
+	Listeners      Listeners
+	Source         Source
 	// Uplinks returns the node's uplink interfaces (from the default routes).
 	Uplinks func() ([]string, error)
 	Ports   *Allocator
@@ -184,24 +181,14 @@ type Reconciler struct {
 	bypassed map[enforce.Bypass]bool
 	// uplinks: the last uplinks Uplinks found, used while it fails.
 	uplinks []string
-	// cilium: the Cilium devices last reported in an Event, so each change
-	// is reported once.
-	cilium string
-	// ciliumErr: the last failure looking for them, so each is logged once.
-	ciliumErr string
 	// detachErr: the last failure of DetachHeads, so each is logged once.
 	detachErr string
 }
 
-// CiliumDeviceNames are devices Cilium creates in a node's network
-// namespace. Cilium delivers to pods with BPF redirects from its tunnel and
-// host devices, which skip the netfilter forward and output hooks boxe's
-// inbound drop relies on, so it is not supported on sandbox nodes.
-var CiliumDeviceNames = []string{"cilium_host", "cilium_net", "cilium_vxlan"}
-
-// ReasonCiliumNotSupported is the reason of the Event boxe-node records on
-// its node when it finds Cilium's devices there.
-const ReasonCiliumNotSupported = "CiliumNotSupported"
+// CiliumOwnVeths are the veths Cilium keeps in a node's network namespace
+// for itself: its host device pair and its health endpoint's. They are no
+// pod's, and Cilium's datapath runs on them.
+var CiliumOwnVeths = []string{"cilium_host", "cilium_net", "lxc_health"}
 
 // Result says whether some pods could not be resolved yet, so the caller
 // should retry soon.
@@ -312,6 +299,15 @@ func (r *Reconciler) Reconcile(ctx context.Context) (Result, error) {
 		r.uplinks = slices.Clone(uplinks)
 	}
 	uplinks = append(slices.Clone(uplinks), r.NodeInterfaces...)
+	if r.CiliumOwnLinks != nil {
+		cl, err := r.CiliumOwnLinks()
+		if err != nil {
+			r.addTaintFor(ctx, "finding Cilium's host interfaces failed")
+			failed = append(failed, fmt.Errorf("finding Cilium's host interfaces: %w", err))
+		} else {
+			uplinks = append(uplinks, cl...)
+		}
+	}
 	if len(uplinks) == 0 {
 		// Without the uplink named, the standing drop would cut the node off.
 		return res, errors.New("no uplink interface found; not touching the rule set")
@@ -345,7 +341,6 @@ func (r *Reconciler) Reconcile(ctx context.Context) (Result, error) {
 		return res, fmt.Errorf("computed an invalid state: %w", err)
 	}
 	g := r.guard(ctx, cur, desired)
-	noCilium := r.checkCilium(ctx)
 
 	// Listeners of registrations that go or change close before the rules change.
 	for uid, old := range r.regs {
@@ -386,7 +381,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) (Result, error) {
 	if len(failed) > 0 {
 		return res, errors.Join(failed...)
 	}
-	if g.clean() && rescanClean && noCilium {
+	if g.clean() && rescanClean {
 		r.removeTaint(ctx, checked)
 	}
 	return res, nil
@@ -497,54 +492,6 @@ func (r *Reconciler) guard(ctx context.Context, cur enforce.Current, desired enf
 		r.addTaintFor(ctx, "bypass on a pod interface")
 	}
 	return guardResult{scanned: !cur.ForeignOwner, bad: bad}
-}
-
-// checkCilium keeps the node tainted while Cilium's devices are on it, or
-// while it cannot tell, and records an Event each time the set found
-// changes. It changes no rule and no interface. It reports whether the node
-// is free of them.
-func (r *Reconciler) checkCilium(ctx context.Context) bool {
-	if r.CiliumDevices == nil {
-		return true
-	}
-	found, err := r.CiliumDevices()
-	if err != nil {
-		if err.Error() != r.ciliumErr {
-			r.Log.Error("looking for Cilium's devices failed; node kept tainted until it works", "err", err)
-			r.ciliumErr = err.Error()
-		}
-		r.addTaintFor(ctx, "looking for Cilium's devices failed")
-		return false
-	}
-	if r.ciliumErr != "" {
-		r.Log.Info("looking for Cilium's devices works again")
-		r.ciliumErr = ""
-	}
-	if len(found) == 0 {
-		if r.cilium != "" {
-			r.Log.Info("Cilium's devices gone from the node", "devices", r.cilium)
-			r.cilium = ""
-		}
-		return true
-	}
-	r.addTaintFor(ctx, "Cilium's devices on the node")
-	key := strings.Join(found, ",")
-	if key == r.cilium {
-		return false
-	}
-	note := fmt.Sprintf("Cilium is not supported on sandbox nodes: found %s. Node kept tainted %s; no Sandbox is scheduled here.",
-		key, NotEnforcingTaint.Key)
-	r.Log.Error("Cilium's devices on the node; Cilium is not supported on sandbox nodes, node kept tainted not-enforcing",
-		"devices", found)
-	if r.Event != nil {
-		if err := r.Event(ctx, ReasonCiliumNotSupported, note); err != nil {
-			// Tried again on the next reconcile.
-			r.Log.Error("recording the Cilium Event on the node failed", "err", err)
-			return false
-		}
-	}
-	r.cilium = key
-	return false
 }
 
 // release sets up again every interface quarantined earlier whose bypass is

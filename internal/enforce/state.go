@@ -49,7 +49,10 @@ const ToGuestPriority = 0x0b0e0001
 //
 // v4: the output chain stamps every packet it accepts towards a Sandbox
 // interface with ToGuestPriority.
-const RulesetVersion = "boxe-ruleset/v4"
+//
+// v5: with a listener address, a Sandbox's connections and DNS are sent to
+// that node address (dnat) instead of redirected.
+const RulesetVersion = "boxe-ruleset/v5"
 
 // PortRange is the inclusive listener port range the rule set protects.
 type PortRange struct{ Min, Max uint16 }

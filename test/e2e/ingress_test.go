@@ -422,7 +422,7 @@ func TestIngressGateway(t *testing.T) {
 		}
 		return p
 	}
-	e.mustKubectl("create", "ns", igNS)
+	e2eCreateTeamNS(t, igNS)
 	e.mustKubectl("-n", igNS, "create", "configmap", "ig-echo", "--from-file=echo.py="+filepath.Join(md, "echo.py"))
 	e.mustKubectl("-n", igNS, "create", "secret", "generic", "ig-issuer",
 		"--from-file=tls.crt="+write("tls.crt", certPEM), "--from-file=tls.key="+write("tls.key", keyPEM),

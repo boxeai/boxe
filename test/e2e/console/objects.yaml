@@ -5,7 +5,7 @@
 # through the console API.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-console}
+metadata: {name: boxe-e2e-console, labels: {boxe.dev/team: "true"}}
 ---
 # The class the console's Sandbox is made from. Cluster-scoped, so
 # deleting the namespace does not delete it: the test deletes it.

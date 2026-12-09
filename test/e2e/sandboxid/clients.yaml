@@ -12,7 +12,7 @@
 # certificate is valid but is not boxe-node's.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-identity}
+metadata: {name: boxe-e2e-identity, labels: {boxe.dev/team: "true"}}
 ---
 apiVersion: v1
 kind: ServiceAccount

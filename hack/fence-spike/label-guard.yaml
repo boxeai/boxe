@@ -1,0 +1,26 @@
+# Nobody but the platform (here kubernetes-admin; in boxe, agent-sandbox's
+# controller and boxe-controller) adds, changes or removes boxe.dev/sandbox on
+# an existing pod. A pod is fenced from creation or never: relabelling a
+# running pod leaves it unfenced while the CNI catches up (about 24 s on
+# Cilium).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: spike-sandbox-label}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules: [{apiGroups: [""], apiVersions: [v1], operations: [UPDATE], resources: [pods]}]
+  matchConditions:
+  - {name: not-admin, expression: 'request.userInfo.username != "kubernetes-admin"'}
+  validations:
+  - expression: >-
+      (has(oldObject.metadata.labels) && "boxe.dev/sandbox" in oldObject.metadata.labels)
+      == (has(object.metadata.labels) && "boxe.dev/sandbox" in object.metadata.labels)
+      && (!(has(oldObject.metadata.labels) && "boxe.dev/sandbox" in oldObject.metadata.labels)
+          || object.metadata.labels["boxe.dev/sandbox"] == oldObject.metadata.labels["boxe.dev/sandbox"])
+    message: boxe.dev/sandbox cannot be added, changed or removed on a running pod
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: spike-sandbox-label}
+spec: {policyName: spike-sandbox-label, validationActions: [Deny]}

@@ -219,8 +219,8 @@ func hcSetup(t *testing.T) hcRun {
 	}
 	pki := t.TempDir()
 	_, certFile, keyFile := e2eOriginPKI(t, pki, names)
+	e2eCreateTeamNS(t, hcNS)
 	hcBash(t, fmt.Sprintf(`
-kubectl --context %[1]s create namespace %[2]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
 kubectl --context %[1]s -n %[2]s create secret tls cred-origin-tls --cert=%[3]s --key=%[4]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
 kubectl --context %[1]s -n %[2]s create configmap creds-probe --from-file=creds_probe.py=test/e2e/testdata/creds_probe.py --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
 		dlCtx, hcNS, certFile, keyFile))

@@ -200,7 +200,7 @@ func TestTunnel(t *testing.T) {
 	tunGateway(t, e)
 
 	_, _ = e.kubectl("delete", "ns", tunNS, "--wait=true", "--timeout=120s")
-	e.mustKubectl("create", "ns", tunNS)
+	e2eCreateTeamNS(t, tunNS)
 	if os.Getenv("BOXE_E2E_KEEP") == "" {
 		t.Cleanup(func() { _, _ = e.kubectl("delete", "ns", tunNS, "--wait=false") })
 	}

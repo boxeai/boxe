@@ -183,14 +183,15 @@ spec:
                 description: |-
                   Labels are added to every pod of the class, for policies to select
                   on beside boxe.dev/class (which boxe sets). Each key starts with
-                  boxe.dev/; boxe.dev/sandbox and boxe.dev/class are refused.
+                  boxe.dev/; boxe.dev/sandbox, boxe.dev/class and boxe.dev/fenced are refused.
                 maxProperties: 8
                 type: object
                 x-kubernetes-validations:
                 - message: a class label key must start with boxe.dev/, and may not
-                    be boxe.dev/sandbox or boxe.dev/class (boxe sets those)
+                    be boxe.dev/sandbox, boxe.dev/class or boxe.dev/fenced (boxe sets
+                    those)
                   rule: self.all(k, k.startsWith('boxe.dev/') && k != 'boxe.dev/sandbox'
-                    && k != 'boxe.dev/class')
+                    && k != 'boxe.dev/class' && k != 'boxe.dev/fenced')
               placement:
                 description: |-
                   ClassPlacement narrows where the class's Sandboxes run. boxe always adds
