@@ -1,0 +1,10 @@
+{{- if not .Params.notoc -}}
+  {{- with .TableOfContents -}}
+    {{- if and (ne . `<nav id="TableOfContents"></nav>`) (ne . "") -}}
+      <div class="td-toc bx-toc">
+        <p class="bx-toc__heading">On this page</p>
+        {{ . }}
+      </div>
+    {{- end -}}
+  {{- end -}}
+{{- end -}}

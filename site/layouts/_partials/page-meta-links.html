@@ -1,11 +1,18 @@
 {{/* Source and edit links for a page, pointing at the repository file it
-     renders (repo_source) rather than its generated stub. Replaces Docsy's
-     list, whose child-page and issue links do not fit generated content. */ -}}
-{{ with .Params.repo_source -}}
-{{ $repo := site.Params.github_repo -}}
-{{ $branch := site.Params.github_branch | default "main" -}}
-<div class="td-page-meta ms-2 pb-1 pt-2 mb-0 bx-meta-links">
-  <a href="{{ printf "%s/blob/%s/%s" $repo $branch . }}" target="_blank" rel="noopener"><i class="fa-solid fa-file-lines fa-fw" aria-hidden="true"></i> View source</a>
-  <a href="{{ printf "%s/edit/%s/%s" $repo $branch . }}" target="_blank" rel="noopener"><i class="fa-solid fa-pen-to-square fa-fw" aria-hidden="true"></i> Edit this page</a>
+     renders (repo_source) rather than its generated stub. */ -}}
+{{- with .Params.repo_source -}}
+{{- $repo := site.Params.github_repo -}}
+{{- $branch := site.Params.github_branch | default "main" -}}
+<div class="bx-meta-links">
+  <p class="bx-meta-links__heading">Contribute</p>
+  <a href="{{ printf "%s/blob/%s/%s" $repo $branch . }}" target="_blank" rel="noopener">
+    <i class="fa-regular fa-file-lines fa-fw" aria-hidden="true"></i> View source
+  </a>
+  <a href="{{ printf "%s/edit/%s/%s" $repo $branch . }}" target="_blank" rel="noopener">
+    <i class="fa-solid fa-pen-to-square fa-fw" aria-hidden="true"></i> Edit this page
+  </a>
+  <a href="{{ printf "%s/issues/new" $repo }}" target="_blank" rel="noopener">
+    <i class="fa-regular fa-circle-dot fa-fw" aria-hidden="true"></i> Open an issue
+  </a>
 </div>
-{{ end -}}
+{{- end -}}

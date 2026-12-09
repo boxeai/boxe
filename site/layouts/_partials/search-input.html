@@ -1,0 +1,17 @@
+{{/* Command-palette search trigger button for the navbar. */ -}}
+{{- $idx := resources.Get "json/bx-search-index.json" | resources.ExecuteAsTemplate "bx-search-index.json" . -}}
+{{- if hugo.IsProduction -}}
+  {{- $idx = $idx | fingerprint "md5" -}}
+{{- end -}}
+<button
+  type="button"
+  class="bx-search-trigger"
+  data-bx-search-open
+  data-bx-search-index="{{ $idx.RelPermalink }}"
+  aria-label="Search documentation"
+  aria-keyshortcuts="Meta+K Control+K /"
+>
+  <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+  <span class="bx-search-trigger__text">Search docs…</span>
+  <kbd class="bx-search-trigger__kbd" aria-hidden="true"><span class="bx-kbd-mod">⌘</span>K</kbd>
+</button>

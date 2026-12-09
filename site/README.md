@@ -27,6 +27,13 @@ Which file goes where is the `sources` table in `tools/site-content/main.go`:
 
 `docs/README.md` is the index for reading on GitHub and sets `docsite: false`. Any other Markdown under `docs/` must be in the table or set `docsite: false` in its front matter, or the generator fails, so a new doc is never silently left out. Front matter in a doc (`title`, `linkTitle`, `weight`, `description`, `estimated_time`) is used as is; otherwise the title comes from the leading heading and the description from the first paragraph.
 
-## Theme
+## Theme and UI
 
-`assets/scss/_variables_project.scss` sets the palette, taken from the logo in `docs/assets/`. The logo files are mounted, not copied: `boxe-mark.svg` is the navbar logo and favicon. The home page is `layouts/_shortcodes/home.html`, styled in `assets/scss/_styles_project.scss`.
+`assets/scss/_variables_project.scss` and `assets/scss/_styles_project.scss` define the Ringside Editorial design system — matte boxing-canvas paper (light) and matte obsidian (dark), heavy structural ink rules, Barlow Condensed display headings, IBM Plex prose/mono typography, and knockout crimson accents taken from the logo in `docs/assets/`. The logo files are mounted, not copied: `boxe-mark.svg` is the navbar mark and favicon.
+
+Custom layouts and interactive enhancements live under `site/`:
+
+- **Home page & chrome**: `layouts/_shortcodes/home.html` (fight-card broadsheet, architectural Ring Boundary diagram, Tale of the Tape comparison, Round-by-Round request scorecard, and tabbed `boxectl` terminal), `layouts/_partials/navbar.html`, and `layouts/_partials/footer.html`.
+- **Documentation shell**: `layouts/docs/baseof.html`, `layouts/docs/list.html` (including the `/docs/` hub), `layouts/_td-content.html`, `layouts/_partials/bx-doc-meta.html` (with "Tale of the Tape" spec headers on Reference pages), `layouts/_partials/section-index.html`, `layouts/_partials/toc.html`, and `layouts/_partials/bx-prev-next.html`.
+- **Render hooks**: `layouts/_markup/render-codeblock.html` (language header + copy button), `layouts/_markup/render-table.html` (responsive scrollable tables), `layouts/_markup/render-heading.html` (permalink anchors), `layouts/_markup/render-blockquote.html` (GitHub alerts), and `layouts/_markup/render-codeblock-mermaid.html` + `layouts/_partials/scripts/mermaid.html` (themed Mermaid diagrams with zoom lightbox).
+- **Command-palette search**: `assets/json/bx-search-index.json`, `layouts/_partials/bx-search-modal.html`, and `assets/js/bx-site.js` (`⌘K` / `Ctrl+K` / `/`).

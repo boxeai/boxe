@@ -1,0 +1,41 @@
+{{- $lang := .Type | default "text" -}}
+{{- $labels := dict
+  "sh" "shell"
+  "bash" "bash"
+  "zsh" "zsh"
+  "shell" "shell"
+  "yaml" "yaml"
+  "yml" "yaml"
+  "json" "json"
+  "go" "go"
+  "proto" "protobuf"
+  "protobuf" "protobuf"
+  "dockerfile" "dockerfile"
+  "text" "output"
+  "txt" "output"
+  "plain" "text"
+  "http" "http"
+  "sql" "sql"
+  "makefile" "makefile"
+  "toml" "toml"
+  "hcl" "hcl"
+  "rego" "rego"
+-}}
+{{- $display := index $labels (lower $lang) | default (lower $lang) -}}
+<div class="bx-code" data-lang="{{ lower $lang }}">
+  <div class="bx-code__header">
+    <span class="bx-code__lang">{{ $display }}</span>
+    <button type="button" class="bx-code__copy" data-bx-copy aria-label="Copy code to clipboard">
+      <i class="fa-regular fa-copy bx-code__icon-copy" aria-hidden="true"></i>
+      <i class="fa-solid fa-check bx-code__icon-check" aria-hidden="true"></i>
+      <span class="bx-code__copy-label">Copy</span>
+    </button>
+  </div>
+  <div class="bx-code__body">
+    {{- if transform.CanHighlight $lang -}}
+      {{- highlight .Inner $lang .Options -}}
+    {{- else -}}
+      <pre class="chroma"><code>{{- .Inner -}}</code></pre>
+    {{- end -}}
+  </div>
+</div>

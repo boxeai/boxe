@@ -1,117 +1,367 @@
-{{/* The home page body, used by content/_index.md. */ -}}
+{{/* boxe home page — Ringside Editorial / Fight-Card Broadsheet. */ -}}
 {{ $docs := "docs/" | relURL -}}
 <div class="bx-home">
 
-<section class="bx-hero">
-  <div class="bx-hero__inner">
-    <div class="bx-hero__text">
-      <p class="bx-eyebrow">Agent sandboxes on Kubernetes</p>
-      <h1 class="bx-hero__title">Real root inside.<br><span>Nothing leaves unchecked.</span></h1>
-      <p class="bx-hero__lead">
-        boxe runs untrusted agent workloads in Kata microVMs. The Guest can be root,
-        run Docker and build images. Everything it sends out is authenticated,
-        policed and given its credentials outside the VM, and real credentials
-        never enter it.
-      </p>
-      <div class="bx-hero__cta">
-        <a class="bx-btn bx-btn--primary" href="{{ "docs/get-started/quickstart/" | relURL }}">Run it on kind</a>
-        <a class="bx-btn bx-btn--ghost" href="{{ "docs/get-started/overview/" | relURL }}">How it works</a>
+  {{/* ── 1. Broadsheet Masthead / Hero ─────────────────────────────── */}}
+  <section class="bx-masthead">
+    <div class="bx-wrap">
+      <div class="bx-dateline">
+        <span><span class="bx-dateline__sq" aria-hidden="true"></span>BOXE // KUBERNETES AGENT SANDBOXES</span>
+        <span>KATA MICROVMS + NODE-SIDE ENFORCEMENT</span>
+        <span class="bx-dateline__status">PRE-RELEASE · TESTED ON KIND</span>
       </div>
-      <p class="bx-hero__status"><span class="bx-dot" aria-hidden="true"></span>Pre-release: under active implementation, tested on kind. Not for production yet.</p>
-    </div>
-    <div class="bx-hero__art">
-      {{ with resources.Get "icons/logo.svg" }}<img src="{{ .RelPermalink }}" alt="The boxe mascot: a cardboard sandbox wearing boxing gloves" width="320" height="320">{{ end }}
-    </div>
-  </div>
-</section>
 
-<section class="bx-section">
-  <div class="bx-container">
-    <div class="bx-grid bx-grid--4">
-      <div class="bx-card">
-        <div class="bx-card__icon"><i class="fa-solid fa-cube" aria-hidden="true"></i></div>
-        <h3>A microVM per Sandbox</h3>
-        <p>Each Sandbox is a Kata pod with its own kernel. Stock Kata and stock agent-sandbox, no forks. The Guest is assumed hostile, always.</p>
-      </div>
-      <div class="bx-card">
-        <div class="bx-card__icon"><i class="fa-solid fa-route" aria-hidden="true"></i></div>
-        <h3>Host, method and path rules</h3>
-        <p>An EgressPolicy names hosts, and the methods and paths allowed on each. Paths an upstream could read differently are denied, not normalised.</p>
-      </div>
-      <div class="bx-card">
-        <div class="bx-card__icon"><i class="fa-solid fa-key" aria-hidden="true"></i></div>
-        <h3>Credentials stay outside</h3>
-        <p>The Egress Gateway injects headers from Kubernetes Secrets and re-signs AWS SigV4 with per-Sandbox role credentials. The Guest only holds placeholders.</p>
-      </div>
-      <div class="bx-card">
-        <div class="bx-card__icon"><i class="fa-solid fa-id-badge" aria-hidden="true"></i></div>
-        <h3>Identity per Sandbox</h3>
-        <p>Every connection carries a Sandbox Certificate held on the node, never in the VM. Ingress and sandbox-to-sandbox calls are authenticated too.</p>
+      <div class="bx-masthead__grid">
+        <div class="bx-masthead__copy">
+          <h1 class="bx-masthead__title">
+            REAL ROOT INSIDE.<br>
+            <span class="bx-masthead__punch">NOTHING LEAVES UNCHECKED.</span>
+          </h1>
+          <p class="bx-masthead__lead">
+            boxe puts untrusted agent workloads inside Kata microVMs. The Guest can be root,
+            run Docker, and build images. Everything it sends out is authenticated, policed,
+            and given its credentials outside the VM — real secrets never enter the ring.
+          </p>
+
+          <div class="bx-masthead__cmd" data-bx-cmd>
+            <div class="bx-masthead__cmd-line">
+              <span class="bx-prompt">$</span>
+              <code>boxectl sandbox create demo --class quickstart -n quickstart -- sleep infinity</code>
+            </div>
+            <button type="button" class="bx-cmd-copy" data-bx-copy aria-label="Copy quickstart command">
+              <i class="fa-regular fa-copy bx-code__icon-copy" aria-hidden="true"></i>
+              <i class="fa-solid fa-check bx-code__icon-check" aria-hidden="true"></i>
+              <span class="bx-code__copy-label">Copy</span>
+            </button>
+          </div>
+
+          <div class="bx-masthead__actions">
+            <a class="bx-btn bx-btn--primary" href="{{ "docs/get-started/quickstart/" | relURL }}">
+              Start on kind <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+            </a>
+            <a class="bx-btn bx-btn--ink" href="{{ "docs/get-started/overview/" | relURL }}">
+              How it works
+            </a>
+            <a class="bx-btn bx-btn--rule" href="{{ $docs }}">
+              Read the docs
+            </a>
+          </div>
+        </div>
+
+        {{/* Architectural Ring Boundary Diagram Card */}}
+        <div class="bx-ring-card" aria-label="boxe security boundary: untrusted Guest inside the microVM ring, enforcement outside the ropes">
+          <div class="bx-ring-card__head">
+            <span>FIG 01 // TRUST BOUNDARY</span>
+            <span class="bx-stamp bx-stamp--red">FAIL-CLOSED</span>
+          </div>
+
+          <div class="bx-ring-diagram">
+            <div class="bx-ring-diagram__outside-label">
+              <span>OUTSIDE THE ROPES · TRUSTED NODE &amp; GATEWAYS</span>
+            </div>
+
+            <div class="bx-ring-diagram__ropes">
+              <span class="bx-rope-corner bx-rope-corner--tl" aria-hidden="true"></span>
+              <span class="bx-rope-corner bx-rope-corner--tr" aria-hidden="true"></span>
+              <span class="bx-rope-corner bx-rope-corner--bl" aria-hidden="true"></span>
+              <span class="bx-rope-corner bx-rope-corner--br" aria-hidden="true"></span>
+
+              <div class="bx-ring-diagram__inside">
+                <div class="bx-ring-diagram__badge">INSIDE THE RING · KATA MICROVM (HOSTILE)</div>
+                <div class="bx-ring-diagram__center">
+                  <div class="bx-ring-diagram__mascot">
+                    {{ with resources.Get "icons/logo.svg" }}<img src="{{ .RelPermalink }}" alt="boxe mascot: a cardboard sandbox wearing red boxing gloves" width="164" height="164">{{ end }}
+                  </div>
+                  <ul class="bx-ring-diagram__facts">
+                    <li><strong>UID 0 / root</strong> + own kernel</li>
+                    <li><strong>Docker</strong> &amp; package installs</li>
+                    <li><strong>Placeholder</strong> keys only</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+
+            <div class="bx-ring-diagram__egress-bar">
+              <div class="bx-ring-diagram__node">
+                <span class="bx-ring-diagram__k">NODE</span>
+                <strong>nftables + Tunnel</strong>
+                <span>veth redirect · mTLS cert</span>
+              </div>
+              <span class="bx-ring-diagram__arrow" aria-hidden="true">→</span>
+              <div class="bx-ring-diagram__node">
+                <span class="bx-ring-diagram__k">GATEWAY</span>
+                <strong>EgressPolicy + Secrets</strong>
+                <span>host/method/path · SigV4</span>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
-  </div>
-</section>
+  </section>
 
-<section class="bx-section bx-section--band">
-  <div class="bx-container">
-    <h2 class="bx-section__title">The path of one request</h2>
-    <p class="bx-section__lead">The Guest dials whatever it likes. Every packet leaves the VM onto the node, where boxe enforces at the host end of the pod's veth, the one place the Guest cannot reach.</p>
-    <ol class="bx-flow">
-      <li><span class="bx-flow__n">1</span><strong>Guest</strong><span>opens a connection or asks DNS. It runs as root in its microVM.</span></li>
-      <li><span class="bx-flow__n">2</span><strong>nftables</strong><span>on the node sends TCP to the Sandbox's Tunnel and port 53 to its DNS relay. Everything else is dropped.</span></li>
-      <li><span class="bx-flow__n">3</span><strong>Tunnel</strong><span>opens an mTLS CONNECT to the gateway with the Sandbox Certificate.</span></li>
-      <li><span class="bx-flow__n">4</span><strong>Egress Gateway</strong><span>authenticates, terminates TLS, decides the method and path, and injects the credential.</span></li>
-      <li><span class="bx-flow__n">5</span><strong>Upstream</strong><span>is dialed by name from the policy, never the IP address the Guest supplied.</span></li>
-    </ol>
-    <p class="bx-section__more"><a href="{{ "docs/guides/egress/" | relURL }}">Read the egress guide <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a></p>
-  </div>
-</section>
+  {{/* ── 2. Tale of the Tape: Inside the Ring vs. Outside the Ropes ─── */}}
+  <section class="bx-band">
+    <div class="bx-wrap">
+      <div class="bx-band__head">
+        <span class="bx-kicker">TALE OF THE TAPE</span>
+        <h2>WHAT STAYS IN THE RING. WHAT STAYS OUTSIDE.</h2>
+      </div>
 
-<section class="bx-section">
-  <div class="bx-container bx-split">
-    <div class="bx-split__text">
-      <h2 class="bx-section__title">Check a policy before you ship it</h2>
-      <p><code>boxectl</code> decides requests offline, with the same code the Egress Gateway runs. It shows which rule decided, which route matched and which Secret would be injected. Test files make the decisions you expect part of CI.</p>
-      <ul class="bx-checks">
-        <li><code>boxectl explain</code>: why one request is allowed or denied</li>
-        <li><code>boxectl test</code>: assert allow, deny and audit cases</li>
-        <li><code>boxectl lint</code>: conflicts, shadowing and risky credentials</li>
-      </ul>
-      <p><a href="{{ "docs/guides/egress/" | relURL }}">Write your first EgressPolicy <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a></p>
+      <div class="bx-tape-split">
+        <div class="bx-corner-col bx-corner-col--red">
+          <div class="bx-corner-col__bar">
+            <span class="bx-corner-col__label">RED CORNER // INSIDE THE MICROVM</span>
+            <span class="bx-corner-col__tag">ASSUMED HOSTILE</span>
+          </div>
+          <dl class="bx-ledger">
+            <div class="bx-ledger__row">
+              <dt>Isolation</dt>
+              <dd>One Kata microVM per Sandbox with its own Linux kernel. Stock Kata and stock <code>agent-sandbox</code> — no forks.</dd>
+            </div>
+            <div class="bx-ledger__row">
+              <dt>Privileges</dt>
+              <dd>Class chooses <code>NonRoot</code>, <code>Root</code>, or <code>Privileged</code> inside the VM only. Agents can install packages and run Docker.</dd>
+            </div>
+            <div class="bx-ledger__row">
+              <dt>Credentials</dt>
+              <dd>Only worthless <strong>Placeholders</strong> live in the Guest. Real API keys, IAM roles, and Sandbox Certificates never enter VM memory.</dd>
+            </div>
+            <div class="bx-ledger__row">
+              <dt>Network</dt>
+              <dd>Default-deny, including DNS. With no matching <code>EgressPolicy</code>, zero packets leave; raw UDP, ICMP, and IPv6 are dropped.</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="bx-corner-col bx-corner-col--ink">
+          <div class="bx-corner-col__bar">
+            <span class="bx-corner-col__label">RINGSIDE // NODE &amp; GATEWAYS</span>
+            <span class="bx-corner-col__tag">ENFORCEMENT PLANE</span>
+          </div>
+          <dl class="bx-ledger">
+            <div class="bx-ledger__row">
+              <dt>Identity</dt>
+              <dd>Short-lived X.509 <strong>Sandbox Certificate</strong> held by the node-side Tunnel. Verified on every mTLS CONNECT to the gateway.</dd>
+            </div>
+            <div class="bx-ledger__row">
+              <dt>Policy</dt>
+              <dd><code>EgressPolicy</code> decides host, port, HTTP method, and canonical path. Ambiguous paths (<code>..</code>, <code>%2f</code>) are denied, never normalised.</dd>
+            </div>
+            <div class="bx-ledger__row">
+              <dt>Injection</dt>
+              <dd>Egress Gateway fetches real secrets via <code>boxe-secret://</code> Credential Providers — injecting headers or re-signing AWS SigV4.</dd>
+            </div>
+            <div class="bx-ledger__row">
+              <dt>Ingress</dt>
+              <dd>Ports are reachable only through <code>boxe-ingress</code> after Caller authentication and per-Sandbox <code>IngressPolicy</code> checks.</dd>
+            </div>
+          </dl>
+        </div>
+      </div>
     </div>
-    <div class="bx-split__code">
-<div class="bx-term"><div class="bx-term__bar"><span></span><span></span><span></span></div><pre><code><span class="bx-prompt">$</span> boxectl explain -f coding-agent.yaml -n research \
+  </section>
+
+  {{/* ── 3. Round by Round: The Path of One Request ─────────────────── */}}
+  <section class="bx-band bx-band--tinted">
+    <div class="bx-wrap">
+      <div class="bx-band__head bx-band__head--split">
+        <div>
+          <span class="bx-kicker">ROUND BY ROUND</span>
+          <h2>THE PATH OF ONE REQUEST</h2>
+        </div>
+        <p class="bx-band__note">
+          Every packet leaves the microVM onto the host end of the pod's veth — the one point the Guest cannot tamper with.
+        </p>
+      </div>
+
+      <ol class="bx-rounds">
+        <li class="bx-round bx-round--guest">
+          <span class="bx-round__num">RD 01</span>
+          <div class="bx-round__actor">
+            <strong>Guest</strong>
+            <span class="bx-stamp bx-stamp--red">UNTRUSTED VM</span>
+          </div>
+          <p class="bx-round__body">Dials <code>https://api.anthropic.com/v1/messages</code> or queries DNS with a Placeholder key, running as root in its own Kata microVM.</p>
+        </li>
+        <li class="bx-round">
+          <span class="bx-round__num">RD 02</span>
+          <div class="bx-round__actor">
+            <strong>nftables</strong>
+            <span class="bx-stamp">HOST NODE</span>
+          </div>
+          <p class="bx-round__body">At the host veth, <code>boxe-node</code> redirects TCP to the Sandbox's Tunnel and UDP/53 to its allowlisted DNS relay. Everything else is dropped.</p>
+        </li>
+        <li class="bx-round">
+          <span class="bx-round__num">RD 03</span>
+          <div class="bx-round__actor">
+            <strong>Tunnel</strong>
+            <span class="bx-stamp">HOST NODE</span>
+          </div>
+          <p class="bx-round__body">Opens an mTLS HTTP/2 CONNECT tunnel to the Egress Gateway presenting the node-held Sandbox Certificate.</p>
+        </li>
+        <li class="bx-round">
+          <span class="bx-round__num">RD 04</span>
+          <div class="bx-round__actor">
+            <strong>Egress Gateway</strong>
+            <span class="bx-stamp bx-stamp--blue">ENFORCEMENT</span>
+          </div>
+          <p class="bx-round__body">Verifies the certificate, terminates TLS, matches host, method, and path against the Team's <code>EgressPolicy</code>, and injects the real credential.</p>
+        </li>
+        <li class="bx-round">
+          <span class="bx-round__num">RD 05</span>
+          <div class="bx-round__actor">
+            <strong>Upstream</strong>
+            <span class="bx-stamp">DIALED BY NAME</span>
+          </div>
+          <p class="bx-round__body">Dialed by the hostname in policy — never the IP address the Guest connected to — and logged as one structured decision event.</p>
+        </li>
+      </ol>
+
+      <div class="bx-band__links">
+        <a href="{{ "docs/guides/egress/" | relURL }}">Read the egress guide <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>
+        <a href="{{ "docs/reference/security/" | relURL }}">Read the threat model &amp; Guest proofs <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>
+      </div>
+    </div>
+  </section>
+
+  {{/* ── 4. Ringside Judge: Offline Policy Testing (boxectl) ────────── */}}
+  <section class="bx-band">
+    <div class="bx-wrap">
+      <div class="bx-judge">
+        <div class="bx-judge__copy">
+          <span class="bx-kicker">OFFLINE POLICY VERIFICATION</span>
+          <h2>DECIDE EVERY REQUEST BEFORE IT HITS THE CLUSTER</h2>
+          <p>
+            <code>boxectl</code> runs the exact same policy evaluator the Egress Gateway executes — with zero cluster required. Trace verdicts, catch shadowed routes, and fail CI if a policy ever opens too wide.
+          </p>
+          <ul class="bx-judge__list">
+            <li><span><code>boxectl explain</code></span>Trace which policy, rule, route, and credential URI decided a request</li>
+            <li><span><code>boxectl test</code></span>Assert allow, deny, reason, and audit expectations in CI</li>
+            <li><span><code>boxectl lint</code></span>Flag rule conflicts, shadowed routes, and risky credential scopes</li>
+          </ul>
+          <div class="bx-band__links">
+            <a href="{{ "docs/guides/egress/" | relURL }}">Write your first EgressPolicy <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>
+            <a href="{{ "docs/reference/boxectl/" | relURL }}">boxectl reference <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>
+          </div>
+        </div>
+
+        <div class="bx-judge__term">
+          <div class="bx-term" data-bx-tabs>
+            <div class="bx-term__bar">
+              <div class="bx-term__tabs" role="tablist" aria-label="boxectl examples">
+                <button type="button" class="bx-term__tab is-active" role="tab" aria-selected="true" aria-controls="bx-tab-explain">01 EXPLAIN</button>
+                <button type="button" class="bx-term__tab" role="tab" aria-selected="false" aria-controls="bx-tab-test">02 TEST</button>
+                <button type="button" class="bx-term__tab" role="tab" aria-selected="false" aria-controls="bx-tab-policy">03 EGRESSPOLICY</button>
+              </div>
+              <button type="button" class="bx-code__copy bx-term__copy" data-bx-copy aria-label="Copy snippet">
+                <i class="fa-regular fa-copy bx-code__icon-copy" aria-hidden="true"></i>
+                <i class="fa-solid fa-check bx-code__icon-check" aria-hidden="true"></i>
+                <span class="bx-code__copy-label">Copy</span>
+              </button>
+            </div>
+
+            <div class="bx-term__pane" id="bx-tab-explain" role="tabpanel">
+<pre><code><span class="bx-prompt">$</span> boxectl explain -f coding-agent.yaml -n research \
     -l boxe.dev/profile=coding \
     POST https://api.anthropic.com/v1/messages
-request       POST https://api.anthropic.com/v1/messages
-sandbox       research {boxe.dev/profile=coding}
-decision      <span class="bx-ok">allow</span>
-verdict       Inspect
-rule          research/coding-agent rules[0].https
-template      /v1/messages
-credential    research/anthropic[api-key]
+<span class="bx-dim">request</span>       POST https://api.anthropic.com/v1/messages
+<span class="bx-dim">sandbox</span>       research {boxe.dev/profile=coding}
+<span class="bx-dim">decision</span>      <span class="bx-ok">allow</span>
+<span class="bx-dim">verdict</span>       Inspect
+<span class="bx-dim">rule</span>          research/coding-agent rules[0].https
+<span class="bx-dim">template</span>      /v1/messages
+<span class="bx-dim">credential</span>    boxe-secret://k8s.boxe.dev/research/anthropic/api-key
               (header x-api-key)
 
 <span class="bx-prompt">$</span> boxectl explain ... GET https://api.anthropic.com/v1/models
-decision      <span class="bx-no">deny</span>
-reason        NoMatchingRoute</code></pre></div>
-    </div>
-  </div>
-</section>
+<span class="bx-dim">decision</span>      <span class="bx-no">deny</span>
+<span class="bx-dim">reason</span>        NoMatchingRoute</code></pre>
+            </div>
 
-<section class="bx-section bx-section--band">
-  <div class="bx-container">
-    <h2 class="bx-section__title">Built from proven parts</h2>
-    <div class="bx-grid bx-grid--3 bx-built">
-      <a class="bx-built__item" href="https://github.com/kubernetes-sigs/agent-sandbox" target="_blank" rel="noopener"><strong>agent-sandbox</strong><span>Sandbox lifecycle: templates, claims, warm pools. Used unmodified.</span></a>
-      <a class="bx-built__item" href="https://github.com/kata-containers/kata-containers" target="_blank" rel="noopener"><strong>Kata Containers</strong><span>The microVM, as an ordinary RuntimeClass. Used unmodified.</span></a>
-      <a class="bx-built__item" href="https://github.com/agent-substrate/substrate" target="_blank" rel="noopener"><strong>Agent Substrate</strong><span>The security model: identity outside the sandbox, a node-side tunnel, MITM with credential injection.</span></a>
+            <div class="bx-term__pane" id="bx-tab-test" role="tabpanel" hidden>
+<pre><code><span class="bx-prompt">$</span> boxectl test examples/egress-policies/coding-agent.tests.yaml
+<span class="bx-ok">PASS</span>  the model API, with the key injected (6 cases)
+<span class="bx-ok">PASS</span>  read-only GitHub, one organisation (8 cases)
+<span class="bx-ok">PASS</span>  packages, any path, read-only methods (3 cases)
+<span class="bx-ok">PASS</span>  pinned host passes TLS through unopened (2 cases)
+
+<span class="bx-dim">19 assertions passed, 0 failed (4ms)</span></code></pre>
+            </div>
+
+            <div class="bx-term__pane" id="bx-tab-policy" role="tabpanel" hidden>
+<pre><code><span class="bx-yk">apiVersion</span>: boxe.boxeai.github.io/v1alpha1
+<span class="bx-yk">kind</span>: EgressPolicy
+<span class="bx-yk">metadata</span>:
+  <span class="bx-yk">name</span>: coding-agent
+  <span class="bx-yk">namespace</span>: research
+<span class="bx-yk">spec</span>:
+  <span class="bx-yk">sandboxSelector</span>:
+    <span class="bx-yk">matchLabels</span>: {boxe.dev/profile: coding}
+  <span class="bx-yk">rules</span>:
+  - <span class="bx-yk">https</span>:
+      <span class="bx-yk">hosts</span>: [api.anthropic.com]
+      <span class="bx-yk">routes</span>:
+      - <span class="bx-yk">methods</span>: [POST]
+        <span class="bx-yk">paths</span>: [/v1/messages, /v1/messages/count_tokens]
+      <span class="bx-yk">effects</span>:
+        <span class="bx-yk">replaceHeaders</span>:
+        - <span class="bx-yk">header</span>: x-api-key
+          <span class="bx-yk">credentialUri</span>: boxe-secret://k8s.boxe.dev/research/anthropic/api-key</code></pre>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
-    <div class="bx-hero__cta bx-center">
-      <a class="bx-btn bx-btn--primary" href="{{ $docs }}">Read the docs</a>
-      <a class="bx-btn bx-btn--ghost" href="https://github.com/boxeai/boxe" target="_blank" rel="noopener"><i class="fab fa-github" aria-hidden="true"></i> GitHub</a>
+  </section>
+
+  {{/* ── 5. Built on Stock Parts + Closing Broadsheet CTA ───────────── */}}
+  <section class="bx-band bx-band--tinted">
+    <div class="bx-wrap">
+      <div class="bx-band__head">
+        <span class="bx-kicker">COMPOSABLE FOUNDATION</span>
+        <h2>THREE PROVEN PIECES. ZERO FORKS.</h2>
+      </div>
+
+      <div class="bx-parts">
+        <a class="bx-part" href="https://github.com/kata-containers/kata-containers" target="_blank" rel="noopener">
+          <div class="bx-part__top">
+            <span class="bx-part__idx">01</span>
+            <strong>Kata Containers</strong>
+            <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
+          </div>
+          <p>Hardware-virtualized microVMs, scheduled as an ordinary Kubernetes <code>RuntimeClass</code>. Used unmodified.</p>
+        </a>
+        <a class="bx-part" href="https://github.com/kubernetes-sigs/agent-sandbox" target="_blank" rel="noopener">
+          <div class="bx-part__top">
+            <span class="bx-part__idx">02</span>
+            <strong>agent-sandbox</strong>
+            <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
+          </div>
+          <p>Sandbox lifecycle: templates, claims, and warm pools. <code>boxe-controller</code> renders the backend objects for you.</p>
+        </a>
+        <a class="bx-part" href="https://github.com/agent-substrate/substrate" target="_blank" rel="noopener">
+          <div class="bx-part__top">
+            <span class="bx-part__idx">03</span>
+            <strong>Agent Substrate</strong>
+            <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
+          </div>
+          <p>The security model: identity outside the sandbox, node-side Tunnel, and MITM credential injection.</p>
+        </a>
+      </div>
+
+      <div class="bx-closing">
+        <div class="bx-closing__copy">
+          <span class="bx-kicker">STEP INTO THE RING</span>
+          <h3>PUT YOUR FIRST AGENT IN A SANDBOX</h3>
+          <p>Bring up a local kind cluster with Kata and test one allowed and one denied request in ~30 minutes.</p>
+        </div>
+        <div class="bx-closing__actions">
+          <a class="bx-btn bx-btn--primary" href="{{ "docs/get-started/quickstart/" | relURL }}">Run the quickstart <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>
+          <a class="bx-btn bx-btn--ink" href="{{ $docs }}">Browse documentation</a>
+        </div>
+      </div>
     </div>
-  </div>
-</section>
+  </section>
 
 </div>

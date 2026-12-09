@@ -1,27 +1,42 @@
-// Docsy theme variables. The palette is taken from the logo
-// (docs/assets/boxe-logo.svg): cardboard ink, sand, and the gloves' red.
+// boxe theme variables — Ringside Editorial / Fight-Card Print.
+// Heavy condensed poster headings, crisp IBM Plex technical typography,
+// matte boxing-canvas paper, printer's ink structural rules, and knockout red.
 
-$boxe-ink: #3b2417;
-$boxe-ink-soft: #5a3a27;
-$boxe-tan: #d49a5c;
-$boxe-sand: #f7d99b;
-$boxe-cream: #f4e6d4;
-$boxe-paper: #fbf5ec;
-$boxe-red: #e5484d;
-$boxe-red-dark: #c23a3f;
+$boxe-ink: #14110f;
+$boxe-ink-mid: #2a2420;
+$boxe-ink-soft: #5c534b;
+$boxe-tan: #c48b28;
+$boxe-sand: #f4d58d;
+$boxe-cream: #ece5d8;
+$boxe-paper: #f6f2ea;
+$boxe-red: #d62828;
+$boxe-red-bright: #ef3e36;
+$boxe-red-dark: #a81c1c;
+$boxe-blue: #1d4ed8;
 
 $primary: $boxe-ink;
 $secondary: $boxe-red;
-$info: #4f7ea8;
-$success: #3f8a5a;
+$info: $boxe-blue;
+$success: #1f7a4c;
 $warning: $boxe-tan;
 $danger: $boxe-red-dark;
 $dark: $boxe-ink;
-$link-color: #b23c2f;
-$link-color-dark: #f19a8f;
+
+$body-bg: $boxe-paper;
+$body-color: $boxe-ink;
+$border-color: #d6cdc0;
+
+$body-bg-dark: #0f0e0d;
+$body-color-dark: #f2ede4;
+$border-color-dark: #2f2b27;
+
+$link-color: #bd2020;
+$link-hover-color: #8f1414;
+$link-color-dark: #ff6b63;
+$link-hover-color-dark: #ff9c96;
 
 $td-enable-google-fonts: true;
-$google_font_family: "Bricolage+Grotesque:500,700,800|Inter:400,500,600|JetBrains+Mono:400,500";
-$font-family-sans-serif: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
-$font-family-monospace: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-$headings-font-family: "Bricolage Grotesque", "Inter", system-ui, sans-serif;
+$google_font_family: "Barlow+Condensed:600,700,800|IBM+Plex+Sans:400,500,600,700|IBM+Plex+Mono:400,500,600";
+$font-family-sans-serif: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+$font-family-monospace: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+$headings-font-family: "Barlow Condensed", "IBM Plex Sans", system-ui, sans-serif;

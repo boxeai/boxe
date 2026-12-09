@@ -1,0 +1,61 @@
+{{/* Instant command-palette search modal (Cmd+K / Ctrl+K / /). */ -}}
+<div class="bx-search-modal" id="bx-search-modal" role="dialog" aria-modal="true" aria-labelledby="bx-search-label" hidden>
+  <div class="bx-search-modal__backdrop" data-bx-search-close></div>
+  <div class="bx-search-modal__panel">
+    <div class="bx-search-modal__header">
+      <i class="fa-solid fa-magnifying-glass bx-search-modal__icon" aria-hidden="true"></i>
+      <label id="bx-search-label" for="bx-search-input" class="visually-hidden">Search boxe documentation</label>
+      <input
+        id="bx-search-input"
+        class="bx-search-modal__input"
+        type="search"
+        placeholder="Search policies, API fields, commands, concepts…"
+        autocomplete="off"
+        spellcheck="false"
+      >
+      <button type="button" class="bx-search-modal__esc" data-bx-search-close aria-label="Close search">ESC</button>
+    </div>
+    <div class="bx-search-modal__body" id="bx-search-results" role="listbox" aria-label="Search results">
+      <div class="bx-search-modal__empty" data-bx-search-initial>
+        <p class="bx-search-modal__section-label">Popular starting points</p>
+        <div class="bx-search-quick">
+          <a class="bx-search-result" href="{{ "docs/get-started/overview/" | relURL }}" role="option">
+            <span class="bx-search-result__badge">Get started</span>
+            <span class="bx-search-result__title">Overview</span>
+            <span class="bx-search-result__desc">How one request leaves a Sandbox and the boxe security model</span>
+          </a>
+          <a class="bx-search-result" href="{{ "docs/get-started/quickstart/" | relURL }}" role="option">
+            <span class="bx-search-result__badge">Get started</span>
+            <span class="bx-search-result__title">Quickstart</span>
+            <span class="bx-search-result__desc">Bring up boxe on kind and run your first Sandbox</span>
+          </a>
+          <a class="bx-search-result" href="{{ "docs/reference/egresspolicy/" | relURL }}" role="option">
+            <span class="bx-search-result__badge">Reference</span>
+            <span class="bx-search-result__title">EgressPolicy</span>
+            <span class="bx-search-result__desc">Hosts, routes, credential injection, and AWS SigV4 re-signing</span>
+          </a>
+          <a class="bx-search-result" href="{{ "docs/reference/boxectl/" | relURL }}" role="option">
+            <span class="bx-search-result__badge">Reference</span>
+            <span class="bx-search-result__title">boxectl</span>
+            <span class="bx-search-result__desc">CLI commands for sandboxes, offline policy explain, test, and lint</span>
+          </a>
+          <a class="bx-search-result" href="{{ "docs/reference/security/" | relURL }}" role="option">
+            <span class="bx-search-result__badge">Reference</span>
+            <span class="bx-search-result__title">Security</span>
+            <span class="bx-search-result__desc">Threat model, guarantees, and end-to-end Guest proofs</span>
+          </a>
+          <a class="bx-search-result" href="{{ "docs/reference/glossary/" | relURL }}" role="option">
+            <span class="bx-search-result__badge">Reference</span>
+            <span class="bx-search-result__title">Glossary</span>
+            <span class="bx-search-result__desc">Canonical definitions for Sandbox, Guest, Tunnel, and Verdict</span>
+          </a>
+        </div>
+      </div>
+    </div>
+    <div class="bx-search-modal__footer">
+      <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
+      <span><kbd>↵</kbd> open</span>
+      <span><kbd>esc</kbd> close</span>
+    </div>
+  </div>
+</div>

@@ -23,9 +23,21 @@ security:
 
 menu:
   main:
+    - name: "Docs"
+      weight: 10
+      pageRef: "/docs"
+    - name: "Guides"
+      weight: 20
+      pageRef: "/docs/guides"
+    - name: "Reference"
+      weight: 30
+      pageRef: "/docs/reference"
+    - name: "Develop"
+      weight: 40
+      pageRef: "/docs/develop"
     - name: "GitHub"
       weight: 99
-      pre: "<i class='fab fa-github pe-2'></i>"
+      pre: "<i class='fab fa-github pe-1' aria-hidden='true'></i>"
       url: "https://github.com/boxeai/boxe"
 
 markup:
@@ -60,7 +72,8 @@ params:
   repo_static_dirs:
     - "docs/assets"
 
-  offlineSearch: true
+  offlineSearch: false
+  disable_click2copy_chroma: true
 
   ui:
     navbar_logo: true
@@ -69,6 +82,8 @@ params:
     sidebar_search_disable: true
     breadcrumb_disable: false
     showLightDarkModeMenu: true
+    readingtime:
+      enable: true
     feedback:
       enable: false
 

@@ -1,0 +1,102 @@
+{{ $version := .Site.Params.mermaid.version | default "11" -}}
+{{ $cdnurl := printf "https://cdn.jsdelivr.net/npm/mermaid@%s/dist/mermaid.esm.min.mjs" $version -}}
+
+<script type="module" async>
+  import mermaid from "{{ $cdnurl }}";
+
+  (function () {
+    const blocks = document.querySelectorAll('.mermaid');
+    if (!blocks.length) return;
+
+    const isDark = document.documentElement.getAttribute('data-bs-theme') === 'dark';
+
+    const themeVariables = isDark
+      ? {
+          fontFamily: '"IBM Plex Sans", system-ui, -apple-system, sans-serif',
+          fontSize: '14px',
+          background: '#171513',
+          primaryColor: '#221f1c',
+          primaryTextColor: '#f2ede4',
+          primaryBorderColor: '#8a8076',
+          secondaryColor: '#1b1917',
+          secondaryTextColor: '#f2ede4',
+          secondaryBorderColor: '#5a534c',
+          tertiaryColor: '#191715',
+          tertiaryTextColor: '#dcd4c8',
+          tertiaryBorderColor: '#48423c',
+          lineColor: '#ef3e36',
+          textColor: '#f2ede4',
+          clusterBkg: '#141210',
+          clusterBorder: '#5a534c',
+          edgeLabelBackground: '#221f1c',
+          nodeBorder: '#8a8076',
+          mainBkg: '#221f1c'
+        }
+      : {
+          fontFamily: '"IBM Plex Sans", system-ui, -apple-system, sans-serif',
+          fontSize: '14px',
+          background: '#fcfaf5',
+          primaryColor: '#f6f2ea',
+          primaryTextColor: '#14110f',
+          primaryBorderColor: '#14110f',
+          secondaryColor: '#ece5d8',
+          secondaryTextColor: '#14110f',
+          secondaryBorderColor: '#5c534b',
+          tertiaryColor: '#faf6ee',
+          tertiaryTextColor: '#14110f',
+          tertiaryBorderColor: '#8d8378',
+          lineColor: '#d62828',
+          textColor: '#14110f',
+          clusterBkg: '#f4efe5',
+          clusterBorder: '#8d8378',
+          edgeLabelBackground: '#fcfaf5',
+          nodeBorder: '#14110f',
+          mainBkg: '#f6f2ea'
+        };
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      themeVariables,
+      flowchart: {
+        htmlLabels: true,
+        curve: 'linear',
+        nodeSpacing: 36,
+        rankSpacing: 52,
+        padding: 16,
+        useMaxWidth: false
+      },
+      securityLevel: 'loose'
+    });
+
+    mermaid.run({ nodes: blocks }).then(() => {
+      blocks.forEach((el) => {
+        const svg = el.querySelector('svg');
+        if (!svg) return;
+        const vb = svg.getAttribute('viewBox');
+        if (vb) {
+          const parts = vb.split(/[\s,]+/).map(Number);
+          if (parts.length === 4 && parts[2] > 0) {
+            const naturalW = parts[2];
+            svg.style.width = '100%';
+            svg.style.maxWidth = naturalW + 'px';
+            svg.style.minWidth = Math.min(naturalW, 640) + 'px';
+            svg.style.height = 'auto';
+          }
+        }
+      });
+    });
+
+    const observer = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        if (m.type === 'attributes' && m.attributeName === 'data-bs-theme') {
+          location.reload();
+        }
+      }
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-bs-theme']
+    });
+  })();
+</script>

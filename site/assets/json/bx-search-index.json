@@ -1,0 +1,38 @@
+{{- $docs := slice -}}
+{{- range where site.Pages "Section" "docs" -}}
+  {{- if and (ne .RelPermalink ("docs/" | relURL)) (not .Params.exclude_search) -}}
+    {{- $section := "" -}}
+    {{- with .Parent -}}
+      {{- if ne .RelPermalink ("docs/" | relURL) -}}
+        {{- $section = .Title -}}
+        {{- with .Parent -}}
+          {{- if and (ne .RelPermalink ("docs/" | relURL)) (ne .Kind "home") -}}
+            {{- $section = printf "%s › %s" .Title $section -}}
+          {{- end -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+    {{- $headings := slice -}}
+    {{- range .Fragments.Headings -}}
+      {{- range .Headings -}}
+        {{- if .Title -}}
+          {{- $headings = $headings | append (dict "t" (.Title | plainify | htmlUnescape) "id" .ID) -}}
+        {{- end -}}
+        {{- range .Headings -}}
+          {{- if .Title -}}
+            {{- $headings = $headings | append (dict "t" (.Title | plainify | htmlUnescape) "id" .ID) -}}
+          {{- end -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+    {{- $docs = $docs | append (dict
+      "ref" .RelPermalink
+      "title" .Title
+      "section" $section
+      "description" ((.Description | default "") | plainify | htmlUnescape)
+      "headings" $headings
+      "body" (.Plain | htmlUnescape)
+    ) -}}
+  {{- end -}}
+{{- end -}}
+{{- $docs | jsonify -}}

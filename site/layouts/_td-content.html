@@ -1,0 +1,13 @@
+<article class="td-content bx-content">
+  <header class="bx-doc-header">
+    <h1>{{ .Title }}</h1>
+    {{- with .Params.description }}
+      <p class="lead bx-doc-lead">{{ . | markdownify }}</p>
+    {{- end }}
+    {{ partial "bx-doc-meta.html" . }}
+  </header>
+  <div class="bx-prose">
+    {{ .Content }}
+  </div>
+  {{ partial "bx-prev-next.html" . }}
+</article>

@@ -1,0 +1,66 @@
+{{/* Previous / Next page navigation in sidebar weight order across /docs/. */ -}}
+{{- $ordered := slice -}}
+{{- $docsRoot := site.GetPage "/docs" -}}
+{{- if $docsRoot -}}
+  {{- range $docsRoot.Sections.ByWeight -}}
+    {{- $sec := . -}}
+    {{- if $sec.Params.repo_source -}}
+      {{- $ordered = $ordered | append $sec -}}
+    {{- end -}}
+    {{- range $sec.RegularPages.ByWeight -}}
+      {{- $ordered = $ordered | append . -}}
+    {{- end -}}
+    {{- range $sec.Sections.ByWeight -}}
+      {{- $sub := . -}}
+      {{- if $sub.Params.repo_source -}}
+        {{- $ordered = $ordered | append $sub -}}
+      {{- end -}}
+      {{- range $sub.RegularPages.ByWeight -}}
+        {{- $ordered = $ordered | append . -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- $prev := false -}}
+{{- $next := false -}}
+{{- $cur := .RelPermalink -}}
+{{- range $i, $p := $ordered -}}
+  {{- if eq $p.RelPermalink $cur -}}
+    {{- if gt $i 0 -}}
+      {{- $prev = index $ordered (sub $i 1) -}}
+    {{- end -}}
+    {{- if lt (add $i 1) (len $ordered) -}}
+      {{- $next = index $ordered (add $i 1) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- if or $prev $next -}}
+<nav class="bx-pager" aria-label="Page navigation">
+  {{- if $prev -}}
+  <a class="bx-pager__card bx-pager__card--prev" href="{{ $prev.RelPermalink }}">
+    <span class="bx-pager__dir"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Previous</span>
+    <span class="bx-pager__title">{{ $prev.LinkTitle }}</span>
+    {{- with $prev.Parent -}}
+      {{- if ne .RelPermalink ("docs/" | relURL) -}}
+        <span class="bx-pager__sec">{{ .LinkTitle }}</span>
+      {{- end -}}
+    {{- end -}}
+  </a>
+  {{- else -}}
+  <div></div>
+  {{- end -}}
+  {{- if $next -}}
+  <a class="bx-pager__card bx-pager__card--next" href="{{ $next.RelPermalink }}">
+    <span class="bx-pager__dir">Next <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></span>
+    <span class="bx-pager__title">{{ $next.LinkTitle }}</span>
+    {{- with $next.Parent -}}
+      {{- if ne .RelPermalink ("docs/" | relURL) -}}
+        <span class="bx-pager__sec">{{ .LinkTitle }}</span>
+      {{- end -}}
+    {{- end -}}
+  </a>
+  {{- end -}}
+</nav>
+{{- end -}}

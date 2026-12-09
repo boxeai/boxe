@@ -60,6 +60,7 @@ type source struct {
 	Glob        string
 	Section     string
 	Slug        string
+	Title       string
 	Weight      int
 	Description string
 }
@@ -72,7 +73,7 @@ var sources = []source{
 	{Glob: "docs/reference/*.md", Section: "reference"},
 	{Glob: "docs/security.md", Section: "reference", Slug: "security", Weight: 90},
 	{
-		Glob: "GLOSSARY.md", Section: "reference", Slug: "glossary", Weight: 99,
+		Glob: "GLOSSARY.md", Section: "reference", Slug: "glossary", Title: "Glossary", Weight: 99,
 		Description: "The project's vocabulary. Terms in capitals across these docs are defined here.",
 	},
 	{Glob: "docs/dev/*.md", Section: "develop"},
@@ -149,15 +150,23 @@ func generate(repoDir, outDir string) error {
 				slug = base
 			}
 			defaults := map[string]any{"weight": src.Weight + i + 1}
+			overrides := map[string]any{}
+			if src.Title != "" {
+				defaults["title"] = src.Title
+				defaults["linkTitle"] = src.Title
+			}
 			if src.Description != "" {
 				defaults["description"] = src.Description
+			}
+			if src.Slug != "" && src.Weight > 0 {
+				overrides["weight"] = src.Weight
 			}
 			dst := filepath.Join(outDir, "docs", filepath.FromSlash(src.Section), slug+".md")
 			if strings.EqualFold(base, "README") {
 				dst = filepath.Join(outDir, "docs", filepath.FromSlash(src.Section), "_index.md")
-				defaults["weight"] = sectionWeight(src.Section)
+				overrides["weight"] = sectionWeight(src.Section)
 			}
-			if err := writeStub(dst, repoRel, slug, defaults, fm, body); err != nil {
+			if err := writeStub(dst, repoRel, slug, defaults, overrides, fm, body); err != nil {
 				return err
 			}
 		}
@@ -225,10 +234,7 @@ description: >
 	docsIndex := `---
 title: "Documentation"
 linkTitle: "Documentation"
-weight: 20
-menu:
-  main:
-    weight: 20
+weight: 10
 ---
 
 boxe runs each agent in its own Kata microVM on Kubernetes. The Guest has real
@@ -283,9 +289,10 @@ func excluded(fm map[string]any) bool {
 }
 
 // writeStub writes a page whose body is the source file. The source's own
-// front matter wins over defaults; title and description are inferred from
-// the body when neither sets them.
-func writeStub(dstPath, repoSource, fallbackSlug string, defaults, fm map[string]any, body string) error {
+// front matter wins over defaults; site-structure overrides (such as section
+// weights) win over source front matter. Title and description are inferred
+// from the body when neither sets them.
+func writeStub(dstPath, repoSource, fallbackSlug string, defaults, overrides, fm map[string]any, body string) error {
 	outFM := map[string]any{}
 	for k, v := range defaults {
 		outFM[k] = v
@@ -294,6 +301,9 @@ func writeStub(dstPath, repoSource, fallbackSlug string, defaults, fm map[string
 		if k != "docsite" {
 			outFM[k] = v
 		}
+	}
+	for k, v := range overrides {
+		outFM[k] = v
 	}
 	title, _ := outFM["title"].(string)
 	if strings.TrimSpace(title) == "" {
