@@ -6,7 +6,7 @@ description: How a Sandbox's traffic reaches its own Tunnel and DNS relay on the
 
 # Node listeners
 
-How a Sandbox's traffic reaches its own Tunnel and DNS relay on the node, and how ingress delivery is told apart. All parts run in `boxe-node` but are separate packages, so this is their contract. The rule set is in `internal/enforce` (version `boxe-ruleset/v3`).
+How a Sandbox's traffic reaches its own Tunnel and DNS relay on the node, and how ingress delivery is told apart. All parts run in `boxe-node` but are separate packages, so this is their contract. The rule set is in `internal/enforce` (version `boxe-ruleset/v4`).
 
 | Side | Who | Role |
 |---|---|---|
@@ -67,7 +67,15 @@ Ordering: rules may be installed before the listener is open; the Guest then get
 
 ## Startup taint
 
-Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` (which tolerates it) removes it from its own node only after the rule set is in place and a node connectivity check passes, and adds it back as soon as it finds table `inet boxe` missing or not exactly as it builds it, or a bypass on a pod interface (checked on the kernel's change events and every 2 seconds, `-table-check`), before rebuilding the table or quarantining the interface. It stays until the table is rebuilt and checked and no bypass is left. It also stays while a device named `cilium_host`, `cilium_net` or `cilium_vxlan` is in the node's network namespace, with a Warning Event `CiliumNotSupported` (reported as `boxe.dev/boxe-node`, in namespace `default`) regarding the node. A failed first install (transaction refused, or rolled back because the node lost its API server) leaves the taint. Sandboxes never tolerate it, so none is scheduled onto a node whose standing drop is not known to be in place. Pods already running are not evicted (`NoSchedule`); the rebuilt table confines them. A `ValidatingAdmissionPolicy` limits `boxe-node`'s `patch` on nodes to this taint on the node its service account token is bound to.
+Sandbox nodes join with the taint `boxe.dev/not-enforcing:NoSchedule`. `boxe-node` (which tolerates it) removes it from its own node only after the rule set is in place and a node connectivity check passes, and adds it back as soon as it finds table `inet boxe` missing or not exactly as it builds it, or a bypass on a pod interface (checked on the kernel's change events and every 2 seconds, `-table-check`), before rebuilding the table or quarantining the interface. It stays until the table is rebuilt and checked and no bypass is left. A pod veth whose egress hook cannot hold the to-Guest check (kernels with TCX) is such a bypass. The taint also stays while a device named `cilium_host`, `cilium_net` or `cilium_vxlan` is in the node's network namespace, with a Warning Event `CiliumNotSupported` (reported as `boxe.dev/boxe-node`, in namespace `default`) regarding the node. A failed first install (transaction refused, or rolled back because the node lost its API server) leaves the taint. Sandboxes never tolerate it, so none is scheduled onto a node whose standing drop is not known to be in place. Pods already running are not evicted (`NoSchedule`); the rebuilt table confines them. A `ValidatingAdmissionPolicy` limits `boxe-node`'s `patch` on nodes to this taint on the node its service account token is bound to.
+
+## To-Guest stamp
+
+- `0x0b0e0001` (tc class `b0e:1`), set as the packet priority (`skb->priority`, nftables `meta priority`) by the output chain on every packet it accepts towards a Sandbox interface: replies to redirected connections and ingress delivery. No other rule sets it, and the forward chain accepts nothing towards a Sandbox.
+- The to-Guest check, `boxe-node`'s TCX program `boxe_to_guest`, first on the egress hook of every pod veth the standing drop covers, passes a packet that carries it, after setting its priority back to 0, passes ARP, and drops every other packet. So a listener's answer and a delivery reach the Guest, and a packet that some other path put on the veth does not.
+- It is a property of the packet, not of the socket: the listeners and ingress delivery set nothing. A packet received from the network has priority 0, or 0 to 7 from its TOS once forwarded, and a socket can set at most 6 without `CAP_NET_ADMIN`, so nothing carries the stamp unless something privileged on the node set it: the node itself is trusted.
+- The priority is independent of the packet mark, so marks a CNI or kube-proxy set or rewrite on the way do not matter. A chain after boxe's or a tc qdisc that rewrites the priority cuts the Sandbox off from the node; it lets nothing in.
+- An interface that is not registered is never stamped for, so its pod receives nothing but ARP.
 
 ## Ingress-delivery mark
 

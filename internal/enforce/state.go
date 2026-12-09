@@ -24,6 +24,13 @@ const TableName = "boxe"
 // connection to a Sandbox (docs/dev/contracts/node-listeners.md).
 const IngressDeliveryMark = 0x0b0e
 
+// ToGuestPriority is the packet priority (skb->priority, tc class b0e:1)
+// the output chain sets on every packet it accepts towards a Sandbox
+// interface. The to-Guest check on the interface's TCX egress hook passes
+// only packets that carry it, so what reaches the veth some other way than
+// through that chain is dropped (docs/dev/contracts/node-listeners.md).
+const ToGuestPriority = 0x0b0e0001
+
 // RulesetVersion names the shape of the chains. It is stored in the comment
 // of the table's first rule, together with the listener port range. Read
 // compares the whole table with what this build creates, so any other
@@ -39,7 +46,10 @@ const IngressDeliveryMark = 0x0b0e
 // connection state alone; the output chain drops every packet with a
 // Sandbox's source address, and admits the ingress-delivery mark only
 // towards the Sandbox's own (interface, pod IP) pair.
-const RulesetVersion = "boxe-ruleset/v3"
+//
+// v4: the output chain stamps every packet it accepts towards a Sandbox
+// interface with ToGuestPriority.
+const RulesetVersion = "boxe-ruleset/v4"
 
 // PortRange is the inclusive listener port range the rule set protects.
 type PortRange struct{ Min, Max uint16 }

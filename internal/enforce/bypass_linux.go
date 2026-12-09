@@ -24,22 +24,25 @@ import (
 // whose name skip does not claim (the node's uplinks and exempt pods) for
 // the hooks that act before the inet prerouting hook: an XDP program, a
 // TCX program ahead of boxe's head program, a tc ingress or clsact qdisc
-// unless the head program runs first on both TCX hooks, a master device
+// unless boxe's programs run first on both TCX hooks, a master device
 // (bridge, bond, VRF), an upper device (macvlan, ipvlan, VLAN, which take
 // the packet under their own name), MPLS input (MPLS forwarding passes no
 // netfilter hook), and a netdev-family or inet ingress chain or flowtable
-// bound to it. An interface that cannot be checked is
-// reported too: the scan fails closed. It changes nothing.
+// bound to it. On a kernel with TCX, an egress hook without boxe's
+// to-Guest check first is reported as well. An interface that cannot be
+// checked is reported too: the scan fails closed. It changes nothing.
 func ScanBypasses(skip func(name string) bool) ([]Bypass, error) {
 	found, _, err := scanBypasses(skip, false)
 	return found, err
 }
 
-// AttachAndScan attaches boxe's head program first on both TCX hooks of
-// each veth skip does not claim that lacks it, then scans as ScanBypasses.
+// AttachAndScan attaches boxe's head programs first on the TCX hooks of
+// each veth skip does not claim that lacks them (the pass-only program on
+// ingress, the to-Guest check on egress), then scans as ScanBypasses.
 // Programs already on a hook stay, behind it. It also returns the attaches
-// that failed (a kernel without TCX is not one): those veths have no head
-// program, and the scan judges them without it.
+// that failed (a kernel without TCX is not one): the scan judges those
+// veths without the program, and one without the to-Guest check is a
+// bypass.
 func AttachAndScan(skip func(name string) bool) ([]Bypass, []error, error) {
 	return scanBypasses(skip, true)
 }
@@ -557,3 +560,5 @@ func (g *LinkGuard) Release(name string, podIP func(netip.Addr) bool) error {
 }
 
 func (*LinkGuard) Quarantined() ([]string, error) { return Quarantined() }
+
+func (*LinkGuard) DetachHeads(names []string) error { return DetachHeads(names) }

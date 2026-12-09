@@ -263,13 +263,15 @@ kubectl -n boxe-system logs <the boxe-node pod on that node>
 
 ### A quarantined pod interface
 
-`boxe-node` sets a pod's host-side veth down when it finds a hook on it that acts before its rules: an XDP program, a TCX program ahead of its own head program, a tc `ingress` or `clsact` qdisc when the head program is not first on both TCX hooks (a kernel before 6.6, or a failed attach, logged as `attaching boxe's TCX head program to a pod interface failed`), a master or upper device, or an nftables netdev chain or flowtable bound to it. The Sandbox has no network meanwhile, and the node is tainted. The log names the interface and the hook (`bypass of the rule set on a pod interface`), and `boxe_node_pod_interface_bypasses` and `boxe_node_quarantined_interfaces` count them.
+`boxe-node` sets a pod's host-side veth down when it finds a hook on it that acts before its rules: an XDP program, a TCX program ahead of its own head program, a tc `ingress` or `clsact` qdisc when its programs are not first on both TCX hooks (a kernel before 6.6, or a failed attach, logged as `attaching boxe's TCX program to a pod interface failed`), an egress hook that could not get the to-Guest check (kernels 6.6 and later), a master or upper device, or an nftables netdev chain or flowtable bound to it. The Sandbox has no network meanwhile, and the node is tainted. The log names the interface and the hook (`bypass of the rule set on a pod interface`), and `boxe_node_pod_interface_bypasses` and `boxe_node_quarantined_interfaces` count them.
 
 ```shell
 ip -o link show | grep boxe-quarantine          # on the node: quarantined veths
 tc qdisc show dev <veth>; ip -d link show <veth>
-bpftool net show dev <veth>                     # TCX programs, in order; boxe's is boxe_head
+bpftool net show dev <veth>                     # TCX programs, in order; boxe's are boxe_head (ingress) and boxe_to_guest (egress)
 ```
+
+`boxe_to_guest` drops every packet sent to the pod that `boxe-node`'s rules did not accept, such as one a CNI's BPF program on another device redirected into the veth. Nothing counts those drops.
 
 Remove the hook, or the tool that put it there. `boxe-node` checks the veth once more, sets it up, restores its routes and removes the taint within seconds. After a restart of `boxe-node` it restores only the host routes to the pod's own address from the mark and logs any other (`routes in its mark were not restored`). A CNI that attaches XDP programs to pod veths, or TCX programs ahead of boxe's, or enslaves them to a bridge (Flannel, the `bridge` plugin, Docker's `docker0`), cannot run on sandbox nodes.
 

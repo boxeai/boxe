@@ -93,6 +93,11 @@ type Guard interface {
 	Release(name string, podIP func(netip.Addr) bool) error
 	// Quarantined lists the interfaces Quarantine set down.
 	Quarantined() ([]string, error)
+	// DetachHeads takes boxe's own TCX programs off the named interfaces:
+	// those the standing drop does not cover (exempt pods, uplinks), where
+	// the to-Guest check would drop every packet, since the output chain
+	// stamps none for them.
+	DetachHeads(names []string) error
 }
 
 // Listeners are the registrations' consumers (Tunnel, DNS relay). Remove is
@@ -184,6 +189,8 @@ type Reconciler struct {
 	cilium string
 	// ciliumErr: the last failure looking for them, so each is logged once.
 	ciliumErr string
+	// detachErr: the last failure of DetachHeads, so each is logged once.
+	detachErr string
 }
 
 // CiliumDeviceNames are devices Cilium creates in a node's network
@@ -441,6 +448,17 @@ func (r *Reconciler) guard(ctx context.Context, cur enforce.Current, desired enf
 	}
 	for _, n := range desired.Exempt {
 		skip[n] = true
+	}
+	// A system pod's veth may have got boxe's programs before boxe-node
+	// knew whose it was. Nothing is stamped for it, so the to-Guest check
+	// would keep everything from the pod.
+	if err := r.Guard.DetachHeads(append(slices.Clone(desired.NodeInterfaces), desired.Exempt...)); err != nil {
+		if err.Error() != r.detachErr {
+			r.Log.Error("detaching boxe's TCX programs from an exempt or uplink interface failed; it may receive nothing", "err", err)
+			r.detachErr = err.Error()
+		}
+	} else {
+		r.detachErr = ""
 	}
 	pods, found, err := r.Guard.Scan(func(n string) bool { return skip[n] })
 	if err != nil {

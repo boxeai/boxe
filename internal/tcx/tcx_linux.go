@@ -6,6 +6,7 @@
 package tcx
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"runtime"
@@ -57,6 +58,41 @@ func Return(verdict int32) []Insn {
 	}
 }
 
+// Offsets of the fields of struct __sk_buff a program reads here.
+const (
+	skbProtocol = 16
+	skbPriority = 32
+)
+
+// PassStamped is the program that passes a packet whose skb->priority is
+// stamp, after setting that priority to 0, passes ARP, and drops every
+// other packet:
+//
+//	r2 = skb->protocol; if r2 == htons(ETH_P_ARP) goto pass
+//	r2 = skb->priority; if r2 != stamp goto drop
+//	skb->priority = 0
+//	pass: r0 = TCX_PASS; exit
+//	drop: r0 = TCX_DROP; exit
+func PassStamped(stamp uint32) []Insn {
+	const r1, r2 = 1, 2
+	ldx := func(off int16) Insn {
+		return Insn{Code: unix.BPF_LDX | unix.BPF_MEM | unix.BPF_W, Regs: r2 | r1<<4, Off: off}
+	}
+	var arp [2]byte
+	binary.BigEndian.PutUint16(arp[:], unix.ETH_P_ARP)
+	return []Insn{
+		ldx(skbProtocol),
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, Regs: r2, Off: 3, Imm: int32(binary.NativeEndian.Uint16(arp[:]))},
+		ldx(skbPriority),
+		{Code: unix.BPF_JMP | unix.BPF_JNE | unix.BPF_K, Regs: r2, Off: 3, Imm: int32(stamp)},
+		{Code: unix.BPF_ST | unix.BPF_MEM | unix.BPF_W, Regs: r1, Off: skbPriority},
+		{Code: unix.BPF_ALU64 | unix.BPF_MOV | unix.BPF_K, Imm: Pass},
+		{Code: unix.BPF_JMP | unix.BPF_EXIT},
+		{Code: unix.BPF_ALU64 | unix.BPF_MOV | unix.BPF_K, Imm: Drop},
+		{Code: unix.BPF_JMP | unix.BPF_EXIT},
+	}
+}
+
 // Load loads insns as a BPF_PROG_TYPE_SCHED_CLS program and returns its
 // file descriptor (close-on-exec).
 func Load(insns []Insn, name string) (int, error) {
@@ -103,6 +139,15 @@ func Attach(ifindex int, dir Direction, progFd int, first bool) error {
 	if errors.Is(err, unix.EINVAL) && !supported(ifindex) {
 		return ErrUnsupported
 	}
+	return err
+}
+
+// Replace puts the program progFd in the place the program oldFd holds on
+// the interface's hook, in one step: every packet runs one or the other.
+func Replace(ifindex int, dir Direction, progFd, oldFd int) error {
+	attr := attachAttr{targetIfindex: uint32(ifindex), attachBpfFd: uint32(progFd), attachType: uint32(dir),
+		attachFlags: unix.BPF_F_REPLACE, replaceBpfFd: uint32(oldFd)}
+	_, err := bpf(unix.BPF_PROG_ATTACH, unsafe.Pointer(&attr), unsafe.Sizeof(attr))
 	return err
 }
 

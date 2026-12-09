@@ -25,6 +25,13 @@ type fakeGuard struct {
 	released map[string]func(netip.Addr) bool
 	// releaseErr is what Release returns.
 	releaseErr error
+	// detached: the names the last DetachHeads got.
+	detached []string
+}
+
+func (f *fakeGuard) DetachHeads(names []string) error {
+	f.detached = slices.Clone(names)
+	return nil
 }
 
 func (f *fakeGuard) Scan(skip func(string) bool) ([]string, []enforce.Bypass, error) {
@@ -99,6 +106,11 @@ func TestGuardQuarantinesUntilTheBypassIsGone(t *testing.T) {
 	g, fg, taint, log := guardRig(t)
 	if !slices.Equal(fg.skipped, []string{"eth0", "vethsys"}) {
 		t.Fatalf("scan skipped %v, want the uplink and the exempt pod", fg.skipped)
+	}
+	// The same interfaces lose boxe's TCX programs: nothing is stamped for
+	// them, so the to-Guest check would keep everything from them.
+	if !slices.Equal(fg.detached, []string{"eth0", "vethsys"}) {
+		t.Fatalf("boxe's programs detached from %v, want the uplink and the exempt pod", fg.detached)
 	}
 	fg.found = []enforce.Bypass{{Interface: "vetha", What: "tc clsact qdisc"}, {Interface: "vetha", What: "XDP program 7 attached"}}
 	mustReconcile(t, g)

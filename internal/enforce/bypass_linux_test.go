@@ -9,9 +9,12 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/boxeai/boxe/internal/tcx"
 )
 
 // TestScanBypasses: each hook that would let a pod's packets skip the
@@ -53,6 +56,25 @@ ip link add vbxup type veth peer name eth1 netns %[1]s
 ip link set vbxup up
 `, podNS))
 	skip := func(n string) bool { return n == "vbxup" }
+	// On a kernel with TCX a pod veth carries the to-Guest check, without
+	// which the scan reports it; the cases below look at one hook each, on
+	// a veth that has the check and no ingress head program. The node's
+	// answers to the pod are stamped as table inet boxe stamps them.
+	if l, err := net.InterfaceByName("vbxpod"); err != nil {
+		t.Fatal(err)
+	} else if _, err := tcx.Programs(l.Index, tcx.Egress); err == nil {
+		if bs, err := ScanBypasses(skip); err != nil || !slices.Equal(bs, []Bypass{{Interface: "vbxpod", What: "no to-Guest check on the TCX egress hook"}}) {
+			t.Fatalf("veth without the to-Guest check: %v %v", bs, err)
+		}
+		fd, _, err := toGuestProgram.load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tcx.Attach(l.Index, tcx.Egress, fd, true); err != nil {
+			t.Fatal(err)
+		}
+		stampOutput(t, "vbxpod")
+	}
 	scan := func() []Bypass {
 		t.Helper()
 		bs, err := ScanBypasses(skip)

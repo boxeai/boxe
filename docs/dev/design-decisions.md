@@ -68,7 +68,7 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 
 ## boxe-node heads each pod veth's TCX chain
 
-**Decision.** On kernels with TCX (6.6 and later), `boxe-node` attaches its own program first on the TCX ingress and egress hooks of every pod veth it covers. The program returns only `TCX_PASS`. The bypass scan then accepts a tc qdisc, and TCX programs behind the head program, since no packet reaches them; it still quarantines a veth with any program ahead of the head program, and every hook that acts before TCX (XDP, a master or upper device, an nftables device hook). On older kernels a tc qdisc stays a bypass.
+**Decision.** On kernels with TCX (6.6 and later), `boxe-node` attaches its own program first on the TCX ingress and egress hooks of every pod veth it covers. Neither program ever returns `TCX_NEXT`: the ingress one returns `TCX_PASS`, the egress one passes or drops (the next decision). The bypass scan then accepts a tc qdisc, and TCX programs behind the head program, since no packet reaches them; it still quarantines a veth with any program ahead of the head program, and every hook that acts before TCX (XDP, a master or upper device, an nftables device hook). On older kernels a tc qdisc stays a bypass.
 
 **Why.** The AWS VPC CNI's network policy agent attaches its tc programs to every pod veth on every CNI ADD, whether or not a NetworkPolicy selects the pod, and it runs in every `aws-node` pod, so it cannot be turned off for a node pool. Without the head program every Sandbox on such a node was quarantined. The kernel runs the legacy tc hook only when the TCX chain returns `TCX_NEXT`, so a program that is first and returns `TCX_PASS` makes everything behind it unreachable, whatever it does.
 
@@ -77,12 +77,34 @@ Each section is one choice that shapes boxe and would look odd without its reaso
 - The head program is first only until another program attaches with `BPF_F_BEFORE`. `boxe-node` does not move itself back ahead: the veth is quarantined until that program is gone. A TCX attach sends no kernel event, so that is found by the 2-second check.
 - Between a veth's creation and the attach, the CNI's tc programs run. They see packets before the inet hooks for that time, as before.
 - The head program outlives `boxe-node` (it is attached without a BPF link), so a restart leaves no gap. It stays on the veths of pods that outlive an uninstall.
-- Cilium is not supported. It attaches at the tail of the TCX chain, behind the head program, but it delivers to pods with BPF redirects that skip the forward and output hooks, so `boxe-node` keeps a node with Cilium's devices tainted.
+- The programs make a pod unreachable where nothing is stamped for it, so `boxe-node` detaches them from exempt pods' veths and uplinks.
+- Cilium is not supported. It attaches at the tail of the TCX chain, behind the head program, but with eBPF host routing it delivers to pods by `bpf_redirect_peer`, which no hook on the veth's host end sees, so `boxe-node` keeps a node with Cilium's devices tainted.
 
 **Alternatives rejected.**
 - Trusting known programs by name or pin path: tied to one CNI, broken when it renames its programs, and the agent's programs can redirect (its TCP-reset-on-deny path calls `bpf_redirect`), behind a runtime flag.
 - Analysing a program's bytecode to prove it only filters: the agent's programs carry that redirect even when the flag is off, so they would be refused.
 - Moving the head program back ahead of a program that took its place: a race with whoever attached it, and that program ran meanwhile.
+
+## The veth's egress hook passes only what the output chain stamped
+
+**Decision.** The output chain of `inet boxe` sets the packet priority `0x0b0e0001` on every packet it accepts towards a Sandbox interface, and `boxe-node`'s program on the egress hook of each pod veth passes only ARP and packets with that priority. A veth whose egress hook cannot hold the program is quarantined. Cilium stays refused by its device names.
+
+**Why.** The inbound drop was two netfilter chains, which see only packets the kernel routes. A CNI with a BPF datapath hands packets to a pod's veth from its own devices, past both: with Cilium, the host of a Guest's node could read a port in the Guest, and other nodes' packets reached it. The veth's egress hook is the one place every packet sent through the veth's queue crosses, whoever sent it, and boxe already holds it. A stamp ties that hook to the rule set's verdict without a second copy of the rules in BPF: nftables decides, the hook only asks whether it decided.
+
+**Consequences.**
+- Inbound confinement no longer depends on the CNI routing through the kernel, for every delivery that crosses the hook.
+- A pod `boxe-node` has not registered receives nothing but ARP, and with the table gone no pod on the node whose veth has the program receives anything. A non-system pod that outlives an uninstall has no inbound traffic until it is recreated.
+- A failed attach of the egress program used to be logged only; it now quarantines the veth. The check is the last thing between a redirect and the Guest, so a veth without it is not known to be confined.
+- An upgrade replaces the earlier pass-only egress program in place. An older `boxe-node` started afterwards attaches its pass-only program ahead of the check and behaves as it did.
+- The priority is reset to 0 at the hook, so a qdisc on the veth never classifies by the stamp.
+- Not covered: `bpf_redirect_peer`, XDP redirects into the veth, packet sockets that bypass the qdisc, ARP, and kernels without TCX. Root on the node can set the stamp, as it can the delivery mark.
+
+**Alternatives rejected.**
+- The packet mark as the stamp: its 32 bits are shared with kube-proxy and the CNI, and a redirecting datapath writes them (Cilium uses all 32), so a redirected packet could carry the bit and a legitimate one could lose it. Nothing in the CNIs boxe runs with writes the priority.
+- Re-implementing the output chain's decision in the BPF program (conntrack lookups, the delivery mark, the per-interface address): two rule sets to keep equal, and conntrack from BPF needs kernel type information the bare program does without.
+- Detecting redirecting programs on other devices instead of dropping what they deliver: boxe cannot tell from a program whether it redirects, and a CNI may run without ever doing so to a Sandbox.
+- Dropping the Cilium refusal now that redirects are checked: the refusal covers the peer redirect, which the check cannot see.
+- A check on the pod end of the veth, which the peer redirect does cross: the stamp does not survive the crossing (the kernel clears mark and priority between namespaces), and the pod's namespace is where Kata's own tc mirroring lives.
 
 ## Gateways are Envoy with a Go ext_proc
 
