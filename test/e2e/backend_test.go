@@ -102,11 +102,11 @@ func e2eInjectForwarder(t *testing.T, manifestYAML string) string {
 		}
 		fwd := map[string]any{
 			"name":            sandboxrender.ContainerForwarder,
-			"image":           "localhost:5001/boxe/boxe-forwarder:dev",
+			"image":           "localhost:5001/boxe/boxe:dev",
 			"imagePullPolicy": "IfNotPresent",
 			"restartPolicy":   "Always",
 			"args": []any{
-				"run",
+				"forwarder",
 				"--egress-addr=" + egressAddr,
 				"--trust-domain=boxe.local",
 				"--token-file=" + sandboxrender.ForwarderDir + "/token",
@@ -128,12 +128,12 @@ func e2eInjectForwarder(t *testing.T, manifestYAML string) string {
 				"limits":   map[string]any{"memory": "64Mi"},
 			},
 			"startupProbe": map[string]any{
-				"exec":             map[string]any{"command": []any{"/app", "ready"}},
+				"exec":             map[string]any{"command": []any{"/app", "forwarder", "ready"}},
 				"periodSeconds":    1,
 				"failureThreshold": 30,
 			},
 			"readinessProbe": map[string]any{
-				"exec":          map[string]any{"command": []any{"/app", "ready"}},
+				"exec":          map[string]any{"command": []any{"/app", "forwarder", "ready"}},
 				"periodSeconds": 5,
 			},
 			"volumeMounts": []any{

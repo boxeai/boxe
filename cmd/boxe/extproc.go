@@ -1,25 +1,3 @@
-// Command boxe-extproc is the Egress Gateway's front-end and decision service
-// in each boxe-egress pod. It serves:
-//
-//   - Front-end (:8443, TLS 1.3 + HTTP/2 with component certificate): accepts
-//     HTTP/2 CONNECT and POST /dns-query from Sandbox boxe-forwarder sidecars,
-//     authenticating each Sandbox's projected serviceAccountToken (audience
-//     boxe-egress) via TokenReview against live Kubernetes state (pod UID,
-//     source IP, RuntimeClass, non-system namespace, Claimed binding, API
-//     freshness). Serves DNS in-process via internal/dnsrelay, tracks active
-//     CONNECT streams per podUID for immediate policy-narrowing cancellation,
-//     and forwards authenticated CONNECT streams over loopback mTLS to Envoy
-//     (127.0.0.1:8444).
-//   - gRPC (127.0.0.1:9001, mTLS with component certificate):
-//   - ext_proc: decides each inner HTTP request on Envoy's inspected and
-//     cleartext legs and applies credential effects (replaceHeaders,
-//     sandboxJwt, resignAwsSigV4);
-//   - LDS: pushes Envoy's internal listener mitm_listener with every live
-//     policy's server-name matcher table.
-//
-// Beside both servers it follows Envoy's connection log (emptyDir) to emit
-// connection-stage decision events and serves Prometheus metrics on :9091.
-// Decision events go to stdout as JSON lines; other logs go to stderr.
 package main
 
 import (
@@ -35,8 +13,6 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	extprocv3 "github.com/envoyproxy/go-control-plane/envoy/service/ext_proc/v3"
@@ -56,7 +32,7 @@ import (
 	"github.com/boxeai/boxe/internal/decisionlog"
 	"github.com/boxeai/boxe/internal/dnsrelay"
 	"github.com/boxeai/boxe/internal/egress"
-	"github.com/boxeai/boxe/internal/gatewayfresh"
+	"github.com/boxeai/boxe/internal/freshness"
 	"github.com/boxeai/boxe/internal/h2conn"
 	"github.com/boxeai/boxe/internal/installsettings"
 	"github.com/boxeai/boxe/internal/spiffeid"
@@ -64,31 +40,12 @@ import (
 	"github.com/boxeai/boxe/internal/version"
 )
 
-func main() {
-	level := slog.LevelInfo
-	if os.Getenv("BOXE_LOG_DEBUG") != "" {
-		level = slog.LevelDebug
-	}
-	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-	slog.SetDefault(log)
-	if len(os.Args) < 2 || os.Args[1] != "run" {
-		if len(os.Args) == 2 && os.Args[1] == "version" {
-			fmt.Println(version.Version)
-			return
-		}
-		fmt.Fprintln(os.Stderr, "usage: boxe-extproc run|version [flags]")
-		os.Exit(2)
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if err := run(ctx, os.Args[2:], log); err != nil {
-		log.Error("boxe-extproc failed", "err", err)
-		os.Exit(1)
-	}
-}
-
-func run(ctx context.Context, args []string, log *slog.Logger) error {
-	fs := flag.NewFlagSet("run", flag.ExitOnError)
+// runExtproc serves the Egress Gateway's front-end (:8443 TLS 1.3 + HTTP/2
+// CONNECT and POST /dns-query), loopback ext_proc + LDS gRPC server
+// (127.0.0.1:9001), Envoy connection log follower, and Prometheus metrics.
+// Decision events go to stdout as JSON lines; other logs go to stderr.
+func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
+	fs := flag.NewFlagSet("extproc", flag.ExitOnError)
 	ns := os.Getenv("POD_NAMESPACE")
 	if ns == "" {
 		ns = "boxe-system"
@@ -118,7 +75,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	bodyLimit := fs.Int("sigv4-body-limit", egress.DefaultSigV4BodyLimit, "largest request body buffered to sign a SigV4 request without a payload hash header (bytes); larger ones get 413")
 	identityAddr := fs.String("identity-addr", "boxe-identity."+ns+".svc:9443", "address of boxe-identity, which mints the Sandbox Tokens of sandboxJwt rules (empty: none, and every such request is refused with 503)")
 	tokenTimeout := fs.Duration("token-timeout", egress.CredentialTimeout, "deadline of one MintSandboxToken call; at most the inner ext_proc's message_timeout less "+egress.CredentialMargin.String())
-	freshFlags := gatewayfresh.Register(fs)
+	freshFlags := freshness.RegisterFlags(fs)
 	_ = fs.Parse(args)
 	if err := egress.CheckCredentialTimeout(*tokenTimeout); err != nil {
 		return fmt.Errorf("--token-timeout: %w", err)
@@ -209,7 +166,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	go fresh.Run(ctx, gatewayfresh.CRDHeartbeat(mc, v1alpha1.EgressPolicyCRDName))
+	go fresh.Run(ctx, freshness.CRDHeartbeat(mc, v1alpha1.EgressPolicyCRDName))
 	watcher.Run(ctx)
 	go egress.RunLive(ctx, watcher, tables, poke, 200*time.Millisecond)
 	go tables.Run(ctx, time.Minute)

@@ -14,7 +14,7 @@ import (
 var settings = Settings{
 	RuntimeClasses: []string{"kata-qemu"},
 	TrustDomain:    "boxe.local",
-	ForwarderImage: "localhost:5001/boxe/boxe-forwarder:dev",
+	ForwarderImage: "localhost:5001/boxe/boxe:dev",
 	EgressAddr:     "10.96.0.42:8443",
 }
 
@@ -97,13 +97,14 @@ func TestFixedRules(t *testing.T) {
 		}
 		fwd := s.InitContainers[0]
 		if fwd.RestartPolicy == nil || *fwd.RestartPolicy != corev1.ContainerRestartPolicyAlways ||
-			fwd.Image != settings.ForwarderImage || envOf(fwd)["BOXE_EGRESS_ADDR"] != settings.EgressAddr ||
+			fwd.Image != settings.ForwarderImage || !slices.Equal(fwd.Args, []string{"forwarder"}) ||
+			envOf(fwd)["BOXE_EGRESS_ADDR"] != settings.EgressAddr ||
 			fwd.SecurityContext == nil || *fwd.SecurityContext.Privileged || *fwd.SecurityContext.RunAsUser != 0 ||
 			!*fwd.SecurityContext.ReadOnlyRootFilesystem ||
 			!slices.Equal(fwd.SecurityContext.Capabilities.Drop, []corev1.Capability{"ALL"}) ||
 			!slices.Equal(fwd.SecurityContext.Capabilities.Add, []corev1.Capability{"NET_ADMIN"}) ||
-			fwd.StartupProbe == nil || fwd.StartupProbe.Exec == nil ||
-			fwd.ReadinessProbe == nil || fwd.ReadinessProbe.Exec == nil {
+			fwd.StartupProbe == nil || fwd.StartupProbe.Exec == nil || !slices.Equal(fwd.StartupProbe.Exec.Command, []string{"/app", "forwarder", "ready"}) ||
+			fwd.ReadinessProbe == nil || fwd.ReadinessProbe.Exec == nil || !slices.Equal(fwd.ReadinessProbe.Exec.Command, []string{"/app", "forwarder", "ready"}) {
 			t.Errorf("%s: bad forwarder sidecar %+v", c.Name, fwd)
 		}
 		for _, v := range s.Volumes {

@@ -148,18 +148,18 @@ var settingFlags = map[string]string{
 
 var flagRE = regexp.MustCompile(`^--?([a-z-]+)=(.*)$`)
 
-// required lists, for each image and subcommand (its first argument, or ""
-// when it takes none), the setting flags its process reads. A component
-// left to a flag's default would not follow the ConfigMap.
+// required lists, for each image and subcommand (the leading non-flag args),
+// the setting flags its process reads. A component left to a flag's default
+// would not follow the ConfigMap.
 var required = map[string][]string{
-	"boxe/boxe-controller:dev run":       {"trust-domain", "sandbox-runtime-classes"},
-	"boxe/boxe-extproc:dev run":          {"trust-domain", "sandbox-runtime-classes"},
-	"boxe/boxe-certminter:dev run":       {"trust-domain"},
-	"boxe/boxe-credprovider-aws:dev run": {"trust-domain"},
-	"boxe/boxe-credprovider-k8s:dev run": {"trust-domain"},
-	"boxe/boxe-identity:dev run":         {"trust-domain", "sandbox-runtime-classes"},
-	"boxe/boxe-identity:dev init":        nil,
-	"boxe/boxe-ca:dev rotate":            nil,
+	"boxe/boxe:dev controller":       {"trust-domain", "sandbox-runtime-classes"},
+	"boxe/boxe:dev extproc":          {"trust-domain", "sandbox-runtime-classes"},
+	"boxe/boxe:dev certminter":       {"trust-domain"},
+	"boxe/boxe:dev credprovider-aws": {"trust-domain"},
+	"boxe/boxe:dev credprovider-k8s": {"trust-domain"},
+	"boxe/boxe:dev identity":         {"trust-domain", "sandbox-runtime-classes"},
+	"boxe/boxe:dev identity init":    nil,
+	"boxe/boxe:dev ca-publish":       nil,
 }
 
 // TestInstallSettingsSourced: every boxe component that takes the
@@ -174,6 +174,8 @@ func TestInstallSettingsSourced(t *testing.T) {
 		switch d.m["kind"] {
 		case "Deployment", "DaemonSet", "Job", "StatefulSet":
 			spec = at(d.m, "spec", "template", "spec")
+		case "CronJob":
+			spec = at(d.m, "spec", "jobTemplate", "spec", "template", "spec")
 		default:
 			continue
 		}
@@ -228,11 +230,14 @@ func TestInstallSettingsSourced(t *testing.T) {
 			if !strings.HasPrefix(image, "boxe/") {
 				continue
 			}
-			sub := ""
-			if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-				sub = args[0]
+			var subParts []string
+			for _, a := range args {
+				if strings.HasPrefix(a, "-") {
+					break
+				}
+				subParts = append(subParts, a)
 			}
-			key := image + " " + sub
+			key := image + " " + strings.Join(subParts, " ")
 			want, known := required[key]
 			if !known {
 				t.Errorf("%s: %q is not in required: list the setting flags it reads", where, key)
@@ -246,51 +251,49 @@ func TestInstallSettingsSourced(t *testing.T) {
 			}
 		}
 	}
-	for _, k := range []string{"boxe/boxe-controller:dev run", "boxe/boxe-extproc:dev run", "boxe/boxe-identity:dev run"} {
+	for _, k := range []string{"boxe/boxe:dev controller", "boxe/boxe:dev extproc", "boxe/boxe:dev identity", "boxe/boxe:dev ca-publish"} {
 		if !seen[k] {
 			t.Errorf("no manifest runs %s", k)
 		}
 	}
 }
 
-// TestRequiredCoversBinaries: every binary that registers a setting flag
-// is listed in required with it, so a new flag of that kind cannot be left
-// to its default.
+// TestRequiredCoversBinaries: every server subcommand in cmd/boxe that
+// registers a setting flag is listed in required with it, so a new flag of
+// that kind cannot be left to its default.
 func TestRequiredCoversBinaries(t *testing.T) {
-	dirs, err := filepath.Glob("../../cmd/*")
+	files, err := filepath.Glob("../../cmd/boxe/*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range dirs {
-		bin := filepath.Base(dir)
-		// boxectl is a CLI; boxe-forwarder is rendered into Sandbox pods by
-		// boxe-controller (checked in internal/sandboxrender), not a chart pod.
-		if bin == "boxectl" || bin == "boxe-forwarder" {
+	if len(files) == 0 {
+		t.Fatal("no Go files in cmd/boxe")
+	}
+	for _, f := range files {
+		base := filepath.Base(f)
+		// Skip tests, dispatcher, and forwarder (rendered into Sandbox pods
+		// by boxe-controller and checked in internal/sandboxrender).
+		if strings.HasSuffix(base, "_test.go") || base == "main.go" || strings.HasPrefix(base, "forwarder") || base == "identity_keys.go" {
 			continue
 		}
-		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
-		var src strings.Builder
-		for _, f := range files {
-			if strings.HasSuffix(f, "_test.go") {
-				continue
-			}
-			b, err := os.ReadFile(f)
-			if err != nil {
-				t.Fatal(err)
-			}
-			src.Write(b)
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sub := strings.ReplaceAll(strings.TrimSuffix(base, ".go"), "_", "-")
+		key := "boxe/boxe:dev " + sub
+		fs, ok := required[key]
+		if !ok {
+			t.Errorf("cmd/boxe/%s has no %q entry in required", base, key)
+			continue
 		}
 		listed := map[string]bool{}
-		for k, fs := range required {
-			if strings.HasPrefix(k, "boxe/"+bin+":dev ") {
-				for _, f := range fs {
-					listed[f] = true
-				}
-			}
+		for _, fl := range fs {
+			listed[fl] = true
 		}
-		for f := range settingFlags {
-			if strings.Contains(src.String(), `"`+f+`"`) && !listed[f] {
-				t.Errorf("cmd/%s registers --%s but no entry of required lists it", bin, f)
+		for fl := range settingFlags {
+			if strings.Contains(string(b), `"`+fl+`"`) && !listed[fl] {
+				t.Errorf("cmd/boxe/%s registers --%s but required[%q] does not list it", base, fl, key)
 			}
 		}
 	}

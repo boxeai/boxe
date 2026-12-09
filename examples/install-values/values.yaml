@@ -13,7 +13,7 @@ settings:
   sandboxRuntimeClasses: [kata-clh]             # change: your Kata RuntimeClasses
 
 image:
-  registry: registry.example.com/boxe           # change: where you pushed the images
+  registry: registry.example.com/boxe           # change: where you pushed the image
   tag: v0.0.0                                   # change: the release you install
   pullPolicy: IfNotPresent                      # Always for a moving tag
 

@@ -13,7 +13,7 @@ import (
 
 	"github.com/boxeai/boxe/internal/decisionlog"
 	"github.com/boxeai/boxe/internal/egress"
-	"github.com/boxeai/boxe/internal/gatewayfresh"
+	"github.com/boxeai/boxe/internal/freshness"
 	"github.com/boxeai/boxe/internal/identity"
 	"github.com/boxeai/boxe/internal/policystatus"
 )
@@ -57,7 +57,7 @@ func codeMetrics(t *testing.T) map[string]family {
 	egress.NewCredentialMetrics(reg)
 	egress.NewConnLogMetrics(reg)
 	policystatus.NewMetrics(reg)
-	if _, err := gatewayfresh.StaleGauge(reg, "boxe-egress"); err != nil {
+	if _, err := freshness.StaleGauge(reg, "boxe-egress"); err != nil {
 		t.Fatal(err)
 	}
 	decisionlog.NewMetrics(reg, "boxe-egress")

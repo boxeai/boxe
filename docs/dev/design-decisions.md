@@ -15,6 +15,13 @@ Lasting architectural choices that shape boxe and would look surprising without 
 - **Tradeoffs:** Plain `helm upgrade` does not upgrade `crds/` (GitOps tools do; Helm users apply `crds/` first). Fixed `boxe-system` namespace because SPIFFE IDs and admission policies reference it. Init Jobs are hash-named because Job pod templates are immutable.
 - **Rejected:** Separate CRD chart (two releases to order), CRDs in `templates/` (uninstall wipes user objects), Helm hooks for init Jobs (deadlock with `--wait`), kustomize alongside Helm (drift).
 
+## One multi-command server binary (`boxe`) and image, isolated per workload
+
+- **Decision:** Every cluster component (`ca-publish`, `certminter`, `controller`, `credprovider-aws`, `credprovider-k8s`, `extproc`, `identity`) and the in-Guest `forwarder` sidecar ship as subcommands of one Go binary (`cmd/boxe`) and one distroless container image (`<registry>/boxe:<tag>`), while `boxectl` remains a separate user CLI binary. Each workload keeps its own Deployment/CronJob, ServiceAccount, RBAC, NetworkPolicy, and secret mounts.
+- **Why:** Keeps release and dev builds to one server image, shares image layers across every node (including sandbox nodes pulling the forwarder), and avoids duplicate entrypoint wrappers without weakening any runtime privilege boundary.
+- **Tradeoffs:** Every component image carries code for the other subcommands; security isolation relies on Kubernetes RBAC, SPIFFE mTLS, and per-container mounts rather than binary omission.
+- **Rejected:** Separate container images per subcommand (8× build/push/sign/pull overhead), folding `boxectl` into the server binary (couples workstation CLI dependencies and UX to server releases).
+
 ## Cilium NetworkPolicy fence with zero sandbox-node DaemonSets
 
 - **Decision:** `boxe-controller` maintains a `boxe-fence` NetworkPolicy in each Team namespace (`boxe.dev/team: "true"`) limiting `boxe.dev/fenced: "true"` pods to TCP `:8443` to `boxe-egress` and denying all ingress (conntrack permits replies), guarded by four admission policies (`boxe-fence-*`). Inside each VM, an unprivileged (`NET_ADMIN` only) native sidecar `boxe-forwarder` transparently redirects Guest TCP and DNS to `boxe-egress:8443`. Sandbox nodes run zero boxe DaemonSets; Kata's `privileged_without_host_devices = true` is a node-configuration prerequisite.

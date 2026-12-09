@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and publish a boxe release: every component image and the Guest base
+# Build and publish a boxe release: the boxe server image and the Guest base
 # image for linux/amd64 and linux/arm64, and the boxe chart, to one OCI
 # registry.
 #
@@ -12,7 +12,7 @@
 # ghcr.io/<owner>/boxe with <owner> the GitHub owner of this repository
 # ($GITHUB_REPOSITORY_OWNER in Actions, else the origin remote):
 #
-#   <registry>/<component>:<version>   each cmd/ binary but boxectl
+#   <registry>/boxe:<version>          cmd/boxe (all server components + forwarder)
 #   <registry>/sandbox-base:<version>  images/sandbox-base
 #   <registry>/charts/boxe:<version>   the chart: helm install oci://<registry>/charts/boxe
 #
@@ -130,7 +130,7 @@ if ! diff -u "$OUT/component-images.txt" "$OUT/chart-boxe-images.txt" >"$OUT/ima
   cat "$OUT/images.diff" >&2
   die "the packaged chart's images (+) differ from the images this release builds (-)"
 fi
-echo "chart $chart: version and appVersion $version, renders the ${#components[@]} component images at $REGISTRY/<name>:$version"
+echo "chart $chart: version and appVersion $version, renders ${#components[@]} component image(s) at $REGISTRY/<name>:$version"
 
 # 2. The binaries for every architecture, with the version stamped in.
 for a in "${arches[@]}"; do

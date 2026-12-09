@@ -10,11 +10,10 @@ policies all name boxe-system.
 {{- end -}}
 
 {{/*
-boxe.image: the image of one boxe component, (list . "<name>").
+boxe.image: the single boxe server image, <registry>/boxe:<tag>.
 */}}
 {{- define "boxe.image" -}}
-{{- $root := index . 0 -}}
-{{- printf "%s/%s:%s" $root.Values.image.registry (index . 1) (include "boxe.imageTag" $root) -}}
+{{- printf "%s/boxe:%s" .Values.image.registry (include "boxe.imageTag" .) -}}
 {{- end -}}
 
 {{- define "boxe.imageTag" -}}

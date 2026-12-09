@@ -2,7 +2,7 @@
 # sidecars in each pod (docs/dev/architecture.md section 2;
 # docs/dev/design-decisions.md, "Gateways are Envoy with a Go ext_proc"):
 #
-#   extproc      cmd/boxe-extproc on :8443 (public front-end: TLS 1.3 + HTTP/2
+#   extproc      cmd/boxe extproc on :8443 (public front-end: TLS 1.3 + HTTP/2
 #                from in-Guest boxe-forwarder, authenticating per-pod audience-
 #                scoped ServiceAccount tokens via TokenReview + pod source IP
 #                binding, serving POST /dns-query in-process, tracking open
@@ -19,7 +19,7 @@
 #                CONNECT's IP. Its bootstrap and file-watched secrets are the
 #                files under envoy/boxe-egress/ in this chart, rendered into
 #                ConfigMap boxe-egress-envoy.
-#   certminter   cmd/boxe-certminter on 127.0.0.1:9002: delta SDS, one
+#   certminter   cmd/boxe certminter on 127.0.0.1:9002: delta SDS, one
 #                15-minute leaf per server name from the MITM CA.
 #
 # All internal links (extproc <-> Envoy, certminter <-> Envoy) use mTLS with
@@ -159,10 +159,10 @@ spec:
         - {name: connlog, mountPath: /var/run/boxe-egress/connlog}
         - {name: tmp, mountPath: /tmp}
       - name: extproc
-        image: {{ include "boxe.image" (list . "boxe-extproc") }}
+        image: {{ include "boxe.image" . }}
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         args:
-        - run
+        - extproc
         - --namespace=boxe-system
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
         - --sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
@@ -199,9 +199,9 @@ spec:
         - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
         - {name: connlog, mountPath: /var/run/boxe-egress/connlog}
       - name: certminter
-        image: {{ include "boxe.image" (list . "boxe-certminter") }}
+        image: {{ include "boxe.image" . }}
         imagePullPolicy: {{ .Values.image.pullPolicy }}
-        args: [run, --namespace=boxe-system, --trust-domain=$(BOXE_TRUST_DOMAIN), --listen=127.0.0.1:9002, --health-listen=:8082]
+        args: [certminter, --namespace=boxe-system, --trust-domain=$(BOXE_TRUST_DOMAIN), --listen=127.0.0.1:9002, --health-listen=:8082]
         env:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}

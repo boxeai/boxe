@@ -1,13 +1,13 @@
 # boxe-identity: the identity service. Issues Sandbox Tokens (RS256 JWTs) to
 # boxe-egress and boxe-credprovider-aws over gRPC with mTLS, and serves the
 # token issuer's OIDC discovery document and JWKS over HTTPS on its own port
-# and Service (boxe-identity-issuer, port 443). See cmd/boxe-identity,
+# and Service (boxe-identity-issuer, port 443). See cmd/boxe (identity),
 # docs/dev/contracts/identity-service.md and docs/dev/contracts/sandbox-token.md.
 #
 # Install order is handled by the objects themselves:
 # - cert-manager issues the issuer's serving certificate, below, from the
 #   component CA's intermediate.
-# - Job boxe-identity-init runs `boxe-identity init`, which creates the token
+# - Job boxe-identity-init runs `boxe identity init`, which creates the token
 #   signing key pool Secret boxe-identity-token-keys if it does not exist, and
 #   never touches an existing one. It has its own service account: the server
 #   cannot create Secrets.
@@ -16,7 +16,7 @@
 #   signing key pool loads (/readyz gates on the token key pool). It watches
 #   the Secret, so rotated keys take effect without a restart. The issuer
 #   serving certificate is re-read every 30 seconds. Rotate token keys with
-#   `boxe-identity keys` (see the contract).
+#   `boxe identity keys` (see the contract).
 # - A missing or unusable token key pool or issuer serving certificate is
 #   logged as an error at most once a minute and shows as
 #   boxe_identity_token_ready{component="key_pool"|"issuer_certificate"} 0
@@ -118,9 +118,9 @@ template:
     securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
     containers:
     - name: init
-      image: {{ include "boxe.image" (list . "boxe-identity") }}
+      image: {{ include "boxe.image" . }}
       imagePullPolicy: {{ .Values.image.pullPolicy }}
-      args: [init, --namespace=boxe-system, --token-key-secret=boxe-identity-token-keys]
+      args: [identity, init, --namespace=boxe-system, --token-key-secret=boxe-identity-token-keys]
       # A 4096-bit RSA key is generated on first install.
       resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
@@ -199,7 +199,7 @@ spec:
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: server
-        image: {{ include "boxe.image" (list . "boxe-identity") }}
+        image: {{ include "boxe.image" . }}
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         # The install settings (deploy/charts/boxe/templates/settings.yaml).
         env:
@@ -207,7 +207,7 @@ spec:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         - {name: BOXE_SANDBOX_RUNTIME_CLASSES, valueFrom: {configMapKeyRef: {name: boxe-install, key: sandboxRuntimeClasses}}}
         args:
-        - run
+        - identity
         - --namespace=boxe-system
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
         # Refuses a Sandbox Token to a Sandbox pod on any other RuntimeClass.

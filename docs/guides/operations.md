@@ -64,7 +64,7 @@ Apply optional Prometheus Operator rules from [`deploy/monitoring/prometheus-rul
 
 `boxe_identity_token_ready{component}` is `0` while token signing keys (`key_pool`) or the issuer TLS certificate (`issuer_certificate`, Secret `boxe-identity-issuer-tls`) are unusable (blocking `sandboxJwt` and AWS roles).
 
-- `key_pool`: inspect with `go run ./cmd/boxe-identity keys list`; if the Secret is missing, delete the `boxe-identity-init` Job and run `helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values`, or activate a key ([below](#sandbox-token-signing-keys)).
+- `key_pool`: inspect with `go run ./cmd/boxe identity keys list`; if the Secret is missing, delete the `boxe-identity-init` Job and run `helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values`, or activate a key ([below](#sandbox-token-signing-keys)).
 - `issuer_certificate`: check `kubectl -n boxe-system get certificate boxe-identity-issuer-tls boxe-component-ca-intermediate` and latest `CertificateRequest`s (`boxe-identity` reloads the Secret automatically within a minute).
 
 ### Runbook: Credential Provider failing
@@ -107,10 +107,10 @@ After bundles reload (~1–2 min), delete the component and issuer Secrets (`box
 ### Sandbox Token signing keys
 
 ```shell
-go run ./cmd/boxe-identity keys list
-go run ./cmd/boxe-identity keys add                          # wait >=60 s for JWKS refresh
-go run ./cmd/boxe-identity keys activate --key-id <new kid>  # verify all replicas log active
-go run ./cmd/boxe-identity keys retire --key-id <old kid>    # --force on compromise
+go run ./cmd/boxe identity keys list
+go run ./cmd/boxe identity keys add                          # wait >=60 s for JWKS refresh
+go run ./cmd/boxe identity keys activate --key-id <new kid>  # verify all replicas log active
+go run ./cmd/boxe identity keys retire --key-id <old kid>    # --force on compromise
 ```
 
 ## Upgrades

@@ -1,21 +1,3 @@
-// Command boxe-identity is the Sandbox Token identity service and OIDC issuer.
-// It signs Sandbox Tokens (RS256) for boxe-egress and boxe-credprovider-aws,
-// and serves the OIDC discovery document and JWKS over HTTPS on a separate
-// port with a serving certificate cert-manager issues from the component CA's
-// intermediate.
-//
-// Subcommands:
-//
-//	boxe-identity init   create the token key pool Secret if it does not
-//	                     exist; never touches an existing one. Run once at
-//	                     install (the chart runs it as a Job).
-//	boxe-identity run    serve gRPC with mTLS on the component certificate,
-//	                     and the issuer over HTTPS. /readyz gates on the
-//	                     token signing key pool being loaded with an active
-//	                     key.
-//	boxe-identity keys list|add|activate|retire
-//	                     rotate the token signing keys in their Secret, from
-//	                     an operator's kubeconfig.
 package main
 
 import (
@@ -29,8 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/signal"
-	"syscall"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -52,46 +33,35 @@ import (
 	"github.com/boxeai/boxe/internal/version"
 )
 
-func main() {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
-	if len(os.Args) < 2 {
-		usage()
+// runIdentity dispatches `boxe identity`:
+//
+//	boxe identity [flags]                            serve gRPC and OIDC issuer
+//	boxe identity init [flags]                       create token key pool Secret if absent
+//	boxe identity keys list|add|activate|retire ...  rotate token signing keys
+func runIdentity(ctx context.Context, args []string, log *slog.Logger) error {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		switch args[0] {
+		case "init":
+			return runIdentityInit(ctx, args[1:], log)
+		case "keys":
+			return runIdentityKeys(ctx, args[1:])
+		case "run":
+			return runIdentityServer(ctx, args[1:], log)
+		default:
+			return usageError("usage: boxe identity [init|keys|flags]\n")
+		}
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	var err error
-	switch os.Args[1] {
-	case "init":
-		err = runInit(ctx, os.Args[2:])
-	case "run":
-		err = runServer(ctx, os.Args[2:])
-	case "keys":
-		err = runKeys(ctx, os.Args[2:])
-	case "version":
-		fmt.Println(version.Version)
-	default:
-		usage()
-	}
-	if err != nil {
-		slog.Error("boxe-identity failed", "command", os.Args[1], "err", err)
-		os.Exit(1)
-	}
+	return runIdentityServer(ctx, args, log)
 }
 
-func usage() {
-	fmt.Fprintln(os.Stderr, "usage: boxe-identity init|run|keys|version [flags]")
-	os.Exit(2)
-}
-
-type common struct {
+type identityCommon struct {
 	kubeconfig  string
 	kubecontext string
 	namespace   string
 	tokenSecret string
 }
 
-func (c *common) register(fs *flag.FlagSet) {
+func (c *identityCommon) register(fs *flag.FlagSet) {
 	ns := os.Getenv("POD_NAMESPACE")
 	if ns == "" {
 		ns = "boxe-system"
@@ -102,7 +72,7 @@ func (c *common) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.tokenSecret, "token-key-secret", "boxe-identity-token-keys", "name of the token signing key pool Secret")
 }
 
-func (c *common) config() (*rest.Config, error) {
+func (c *identityCommon) config() (*rest.Config, error) {
 	if c.kubeconfig == "" && c.kubecontext == "" {
 		return rest.InClusterConfig()
 	}
@@ -112,9 +82,9 @@ func (c *common) config() (*rest.Config, error) {
 		&clientcmd.ConfigOverrides{CurrentContext: c.kubecontext}).ClientConfig()
 }
 
-func runInit(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("init", flag.ExitOnError)
-	var c common
+func runIdentityInit(ctx context.Context, args []string, log *slog.Logger) error {
+	fs := flag.NewFlagSet("identity init", flag.ExitOnError)
+	var c identityCommon
 	c.register(fs)
 	_ = fs.Parse(args)
 
@@ -130,13 +100,13 @@ func runInit(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	slog.Info("token key pool Secret ready", "secret", c.namespace+"/"+c.tokenSecret, "created", created, "active", keys.Active, "keys", len(keys.Keys))
+	log.Info("token key pool Secret ready", "secret", c.namespace+"/"+c.tokenSecret, "created", created, "active", keys.Active, "keys", len(keys.Keys))
 	return nil
 }
 
-func runServer(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("run", flag.ExitOnError)
-	var c common
+func runIdentityServer(ctx context.Context, args []string, log *slog.Logger) error {
+	fs := flag.NewFlagSet("identity", flag.ExitOnError)
+	var c identityCommon
 	c.register(fs)
 	trustDomain := fs.String("trust-domain", "boxe.local", "SPIFFE trust domain")
 	runtimeClasses := fs.String("sandbox-runtime-classes", "", "the install's sandboxRuntimeClasses (comma-separated, required): a Sandbox pod under any other RuntimeClass is refused a token")
@@ -181,7 +151,7 @@ func runServer(ctx context.Context, args []string) error {
 	}
 	src, err := tlsconfig.NewSource(*certFile, *keyFile, *trust, tlsconfig.WithOnRotate(func(leaf *x509.Certificate) {
 		id, _ := spiffeid.FromCertificate(leaf)
-		slog.Info("component certificate loaded", "id", id.String(), "serial", leaf.SerialNumber.Text(16),
+		log.Info("component certificate loaded", "id", id.String(), "serial", leaf.SerialNumber.Text(16),
 			"not_after", leaf.NotAfter.UTC().Format(time.RFC3339))
 	}))
 	if err != nil {
@@ -190,7 +160,7 @@ func runServer(ctx context.Context, args []string) error {
 
 	servingCert := &identity.ServingCertificate{Dir: *issuerTLS, Host: issuerURL.Hostname()}
 	if err := servingCert.Reload(); err != nil {
-		slog.Error("issuer serving certificate not loaded; the issuer fails every handshake until it is", "err", err)
+		log.Error("issuer serving certificate not loaded; the issuer fails every handshake until it is", "err", err)
 	}
 	go servingCert.Every(ctx, *issuerReload)
 	tokenKeys := sandboxtoken.NewSecretWatcher(cs, c.namespace, c.tokenSecret)
@@ -198,12 +168,12 @@ func runServer(ctx context.Context, args []string) error {
 
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	tokenHealth, err := identity.NewTokenHealth(tokenKeys, servingCert, reg, slog.Default())
+	tokenHealth, err := identity.NewTokenHealth(tokenKeys, servingCert, reg, log)
 	if err != nil {
 		return err
 	}
 	go tokenHealth.Run(ctx, *healthInterval)
-	decisionlog.Serve(ctx, *metricsListen, reg, slog.Default())
+	decisionlog.Serve(ctx, *metricsListen, reg, log)
 
 	srv, err := identity.NewServer(*trustDomain, c.namespace, cs, mc, allowedRC)
 	if err != nil {
@@ -223,7 +193,7 @@ func runServer(ctx context.Context, args []string) error {
 	}
 	go func() {
 		if err := issuerSrv.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("issuer server", "err", err)
+			log.Error("issuer server", "err", err)
 		}
 	}()
 	authz := tlsconfig.AuthorizeMatch(func(id spiffeid.ID) bool { return id.TrustDomain == *trustDomain })
@@ -256,7 +226,7 @@ func runServer(ctx context.Context, args []string) error {
 	})}
 	go func() {
 		if err := health.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("health server", "err", err)
+			log.Error("health server", "err", err)
 		}
 	}()
 	go func() {
@@ -266,7 +236,7 @@ func runServer(ctx context.Context, args []string) error {
 		gs.GracefulStop()
 	}()
 
-	slog.Info("boxe-identity serving", "version", version.Version, "listen", *listen, "token_secret", c.namespace+"/"+c.tokenSecret,
+	log.Info("boxe-identity serving", "version", version.Version, "listen", *listen, "token_secret", c.namespace+"/"+c.tokenSecret,
 		"trust_domain", *trustDomain, "issuer", *issuer, "issuer_listen", *issuerListen, "issuer_tls_dir", *issuerTLS,
 		"metrics_listen", *metricsListen, "sandbox_runtime_classes", allowedRC)
 	return gs.Serve(lis)

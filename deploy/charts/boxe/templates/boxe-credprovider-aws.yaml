@@ -3,7 +3,7 @@
 # Serves
 # FetchAWSCredentials for boxe-secret://aws.boxe.dev/role/<role ARN> to the
 # Egress Gateway over gRPC with mTLS. See
-# cmd/boxe-credprovider-aws and docs/dev/contracts/credential-provider.md.
+# cmd/boxe (credprovider-aws) and docs/dev/contracts/credential-provider.md.
 #
 # Its server certificate is a component certificate issued by cert-manager
 # (Certificate boxe-credprovider-aws-id,
@@ -71,13 +71,13 @@ spec:
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: server
-        image: {{ include "boxe.image" (list . "boxe-credprovider-aws") }}
+        image: {{ include "boxe.image" . }}
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         # The install settings (deploy/charts/boxe/templates/settings.yaml).
         env:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         args:
-        - run
+        - credprovider-aws
         - --namespace=boxe-system
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
         - --listen=:9443

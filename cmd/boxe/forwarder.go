@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/binary"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -25,7 +26,6 @@ import (
 
 	"github.com/boxeai/boxe/internal/dnsrelay"
 	"github.com/boxeai/boxe/internal/h2conn"
-	"github.com/boxeai/boxe/internal/origdst"
 	"github.com/boxeai/boxe/internal/spiffeid"
 	"github.com/boxeai/boxe/internal/tlsconfig"
 )
@@ -42,8 +42,85 @@ const (
 	defaultForwarderMark   = uint32(0x0b0e)
 )
 
-// Config configures a Forwarder.
-type Config struct {
+// runForwarder runs the in-Guest transparent TCP/DNS forwarder sidecar:
+// installs VM-local nftables (inet boxe_guest), listens for redirected TCP
+// and DNS, and serves /readyz on 127.0.0.1:15021.
+func runForwarder(ctx context.Context, args []string, log *slog.Logger) error {
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		if args[0] == "run" {
+			args = args[1:]
+		} else {
+			return usageError("usage: boxe forwarder [ready | flags]\n")
+		}
+	}
+	fs := flag.NewFlagSet("forwarder", flag.ExitOnError)
+	defaultTD := os.Getenv("BOXE_TRUST_DOMAIN")
+	if defaultTD == "" {
+		defaultTD = "boxe.local"
+	}
+	egressAddr := fs.String("egress-addr", os.Getenv("BOXE_EGRESS_ADDR"), "boxe-egress address (host:port, default $BOXE_EGRESS_ADDR)")
+	trustDomain := fs.String("trust-domain", defaultTD, "SPIFFE trust domain")
+	installNS := fs.String("namespace", "boxe-system", "install namespace of boxe-egress")
+	tokenFile := fs.String("token-file", "/var/run/boxe-forwarder/token", "projected serviceAccountToken file (audience boxe-egress)")
+	caFile := fs.String("ca-file", "/var/run/boxe-forwarder/ca.pem", "component identity CA trust bundle")
+	tcpListen := fs.String("tcp-listen", ":15001", "local TCP redirect listen address")
+	dnsListen := fs.String("dns-listen", ":15053", "local DNS (UDP+TCP) redirect listen address")
+	healthListen := fs.String("health-listen", "127.0.0.1:15021", "loopback HTTP /readyz listen address")
+	noNFT := fs.Bool("no-nft", false, "do not install nftables rules (for tests)")
+	_ = fs.Parse(args)
+
+	if *egressAddr == "" {
+		return errors.New("--egress-addr (or BOXE_EGRESS_ADDR) is required")
+	}
+	f, err := newForwarder(forwarderConfig{
+		EgressAddr:   *egressAddr,
+		TrustDomain:  *trustDomain,
+		InstallNS:    *installNS,
+		TokenFile:    *tokenFile,
+		CAFile:       *caFile,
+		TCPListen:    *tcpListen,
+		DNSListen:    *dnsListen,
+		HealthListen: *healthListen,
+		NoNFT:        *noNFT,
+		Log:          log,
+	})
+	if err != nil {
+		return err
+	}
+	return f.Run(ctx)
+}
+
+// runForwarderReady is the exec probe: exits 0 when /readyz returns 200.
+func runForwarderReady(args []string) error {
+	fs := flag.NewFlagSet("forwarder ready", flag.ExitOnError)
+	addr := fs.String("addr", "127.0.0.1:15021", "forwarder health address")
+	timeout := fs.Duration("timeout", 2*time.Second, "probe timeout")
+	_ = fs.Parse(args)
+
+	return probeReady(*addr, *timeout)
+}
+
+func probeReady(addr string, timeout time.Duration) error {
+	c := &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			DialContext: (&net.Dialer{Timeout: timeout}).DialContext,
+		},
+	}
+	resp, err := c.Get("http://" + addr + "/readyz")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("readyz returned status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// forwarderConfig configures a Forwarder.
+type forwarderConfig struct {
 	EgressAddr      string
 	TrustDomain     string
 	InstallNS       string
@@ -66,7 +143,7 @@ type Config struct {
 // Forwarder redirects Guest TCP and DNS traffic over TLS 1.3 + HTTP/2 to
 // boxe-egress.
 type Forwarder struct {
-	cfg       Config
+	cfg       forwarderConfig
 	gatewayID spiffeid.ID
 	bundle    *tlsconfig.Bundle
 	tokens    *tokenSource
@@ -84,8 +161,8 @@ type dialCall struct {
 	err  error
 }
 
-// New validates cfg and loads initial trust and token material.
-func New(cfg Config) (*Forwarder, error) {
+// newForwarder validates cfg and loads initial trust and token material.
+func newForwarder(cfg forwarderConfig) (*Forwarder, error) {
 	if cfg.EgressAddr == "" {
 		return nil, errors.New("egress address is required")
 	}
@@ -115,7 +192,7 @@ func New(cfg Config) (*Forwarder, error) {
 		cfg.DNSTimeout = defaultDNSTimeout
 	}
 	if cfg.OriginalDst == nil {
-		cfg.OriginalDst = origdst.Of
+		cfg.OriginalDst = origDst
 	}
 	if !cfg.NoNFT && cfg.Mark == 0 {
 		cfg.Mark = defaultForwarderMark

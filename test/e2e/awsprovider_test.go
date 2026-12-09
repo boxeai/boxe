@@ -229,7 +229,7 @@ func awpRefused(t *testing.T, r awpResult, code string, httpStatus int) {
 
 // Disruptive, runs alone: re-renders and restarts boxe-credprovider-aws.
 func TestAWSProvider(t *testing.T) {
-	awpBuildImage(t, "cmd/boxe-credprovider-aws", awpProvider)
+	awpBuildImage(t, "cmd/boxe", "boxe")
 	awpBuildImage(t, "test/e2e/awsprovider/client", "e2e-awsp")
 
 	awpKubectl(t, "-n", awpInstallNS, "rollout", "status", "deploy/boxe-identity", "--timeout=60s")

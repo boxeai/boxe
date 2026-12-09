@@ -21,10 +21,10 @@ settings:
   - {name: k8s.boxe.dev}
   - {name: aws.boxe.dev}
 
-# The boxe component images: <registry>/<component>:<tag>. In the repository
-# the default is the local kind build that `make images` pushes to the test
-# VM's registry, which no other cluster can pull; a released chart's default
-# is the registry it was released to (hack/release.sh sets this line).
+# The boxe server image: <registry>/boxe:<tag>. In the repository the default
+# is the local kind build that `make images` pushes to the test VM's registry,
+# which no other cluster can pull; a released chart's default is the registry
+# it was released to (hack/release.sh sets this line).
 image:
   registry: localhost:5001/boxe
   # Empty: the chart's appVersion.

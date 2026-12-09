@@ -1,19 +1,3 @@
-// Command boxe-certminter holds the Egress Gateway's MITM CA and mints the
-// leaf certificates Envoy presents to the Guest on inspected connections: one
-// per server name, 15 minutes, served over delta SDS (internal/certminter).
-// It signs with the MITM CA's intermediate, which cert-manager issues from
-// the MITM root and renews, and serves the chain leaf + intermediate.
-// boxe-ca publish publishes the root as ClusterTrustBundle
-// boxe.dev:egress-mitm:primary (signer boxe.dev/egress-mitm), which the
-// Guests' trust bundle is made from.
-//
-// Subcommands:
-//
-//	boxe-certminter run    serve delta SDS to the Envoy in the same pod, mTLS
-//	                       with the component certificate, the peer required
-//	                       to be boxe-egress. The intermediate is read from its
-//	                       Secret mounted as files, so the running pod needs no
-//	                       Secret or ClusterTrustBundle API access.
 package main
 
 import (
@@ -26,8 +10,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	secretv3 "github.com/envoyproxy/go-control-plane/envoy/service/secret/v3"
@@ -41,36 +23,12 @@ import (
 	"github.com/boxeai/boxe/internal/version"
 )
 
-func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	slog.SetDefault(log)
-	if len(os.Args) < 2 {
-		usage()
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	var err error
-	switch os.Args[1] {
-	case "run":
-		err = runServer(ctx, os.Args[2:], log)
-	case "version":
-		fmt.Println(version.Version)
-	default:
-		usage()
-	}
-	if err != nil {
-		log.Error("boxe-certminter failed", "command", os.Args[1], "err", err)
-		os.Exit(1)
-	}
-}
-
-func usage() {
-	fmt.Fprintln(os.Stderr, "usage: boxe-certminter run|version [flags]")
-	os.Exit(2)
-}
-
-func runServer(ctx context.Context, args []string, log *slog.Logger) error {
-	fs := flag.NewFlagSet("run", flag.ExitOnError)
+// runCertminter serves delta SDS MITM leaf certificates to the Envoy in the
+// same pod over mTLS with the component certificate, the peer required to be
+// boxe-egress. The MITM CA intermediate is read from its Secret mounted as
+// files, so the running pod needs no Secret or ClusterTrustBundle API access.
+func runCertminter(ctx context.Context, args []string, log *slog.Logger) error {
+	fs := flag.NewFlagSet("certminter", flag.ExitOnError)
 	ns := os.Getenv("POD_NAMESPACE")
 	if ns == "" {
 		ns = "boxe-system"

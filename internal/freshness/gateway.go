@@ -1,10 +1,4 @@
-// Package gatewayfresh is a gateway processor's freshness judgement
-// (internal/freshness): the same three timings as boxe-node, as flags with
-// the same defaults; a gauge, 1 while the view is stale; and a heartbeat
-// that GETs the gateway's own policy CRD, which its ClusterRole already
-// grants by name. While the view is stale the gateway's watcher refuses
-// every decision (internal/egress and internal/ingress, WithFreshness).
-package gatewayfresh
+package freshness
 
 import (
 	"context"
@@ -18,29 +12,27 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/metadata"
 	"k8s.io/utils/clock"
-
-	"github.com/boxeai/boxe/internal/freshness"
 )
 
-// Flags are the timings' flags.
+// Flags are the freshness timings' CLI flags.
 type Flags struct {
 	StaleAfter, HeartbeatEvery, HeartbeatTimeout *time.Duration
 }
 
-// Register adds -stale-after, -heartbeat-interval and -heartbeat-timeout
-// to fs, as boxe-node has them.
-func Register(fs *flag.FlagSet) *Flags {
+// RegisterFlags adds -stale-after, -heartbeat-interval and -heartbeat-timeout
+// to fs, defaulting to StaleAfter, HeartbeatEvery and HeartbeatTimeout.
+func RegisterFlags(fs *flag.FlagSet) *Flags {
 	return &Flags{
-		StaleAfter: fs.Duration("stale-after", freshness.StaleAfter,
+		StaleAfter: fs.Duration("stale-after", StaleAfter,
 			"the view of the API is stale once a watch or the heartbeat has not been proven for this long: every decision is refused (shorter only on test clusters)"),
-		HeartbeatEvery:   fs.Duration("heartbeat-interval", freshness.HeartbeatEvery, "how often the policy CRD is read to prove the API reachable"),
-		HeartbeatTimeout: fs.Duration("heartbeat-timeout", freshness.HeartbeatTimeout, "deadline of each heartbeat read"),
+		HeartbeatEvery:   fs.Duration("heartbeat-interval", HeartbeatEvery, "how often the policy CRD is read to prove the API reachable"),
+		HeartbeatTimeout: fs.Duration("heartbeat-timeout", HeartbeatTimeout, "deadline of each heartbeat read"),
 	}
 }
 
 // StaleGauge registers subject's gauge on reg, <subject>_api_stale with
-// dashes as underscores (boxe_egress_api_stale, boxe_ingress_api_stale): 1
-// while its view of the API is stale, from the start until proven fresh.
+// dashes as underscores (e.g. boxe_egress_api_stale): 1 while its view of
+// the API is stale, from the start until proven fresh.
 func StaleGauge(reg prometheus.Registerer, subject string) (prometheus.Gauge, error) {
 	g := prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: strings.ReplaceAll(subject, "-", "_") + "_api_stale",
@@ -55,10 +47,10 @@ func StaleGauge(reg prometheus.Registerer, subject string) (prometheus.Gauge, er
 
 // New returns subject's tracker (clk nil: the real clock) with the flags'
 // timings, stale until proven fresh, with its StaleGauge on reg.
-func (f *Flags) New(clk clock.WithTicker, subject string, reg prometheus.Registerer, log *slog.Logger) (*freshness.Tracker, error) {
-	t := freshness.New(clk, log)
+func (f *Flags) New(clk clock.WithTicker, subject string, reg prometheus.Registerer, log *slog.Logger) (*Tracker, error) {
+	t := New(clk, log)
 	t.Subject, t.Effect = subject, "every decision is refused until it is fresh"
-	if err := t.SetTiming(freshness.Timing{StaleAfter: *f.StaleAfter, HeartbeatEvery: *f.HeartbeatEvery, HeartbeatTimeout: *f.HeartbeatTimeout}); err != nil {
+	if err := t.SetTiming(Timing{StaleAfter: *f.StaleAfter, HeartbeatEvery: *f.HeartbeatEvery, HeartbeatTimeout: *f.HeartbeatTimeout}); err != nil {
 		return nil, err
 	}
 	g, err := StaleGauge(reg, subject)
@@ -72,7 +64,7 @@ func (f *Flags) New(clk clock.WithTicker, subject string, reg prometheus.Registe
 			g.Set(0)
 		}
 	}
-	if tm := t.Timing(); tm != (freshness.Timing{StaleAfter: freshness.StaleAfter, HeartbeatEvery: freshness.HeartbeatEvery, HeartbeatTimeout: freshness.HeartbeatTimeout}) && log != nil {
+	if tm := t.Timing(); tm != (Timing{StaleAfter: StaleAfter, HeartbeatEvery: HeartbeatEvery, HeartbeatTimeout: HeartbeatTimeout}) && log != nil {
 		log.Warn("freshness timings differ from the defaults (a test cluster)", "staleAfter", tm.StaleAfter.String(),
 			"heartbeatInterval", tm.HeartbeatEvery.String(), "heartbeatTimeout", tm.HeartbeatTimeout.String())
 	}

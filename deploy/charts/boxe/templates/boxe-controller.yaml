@@ -2,7 +2,7 @@
 # reconciles each boxe Sandbox into a SandboxClaim (rendering its
 # SandboxClass into a SandboxTemplate and an empty SandboxWarmPool first),
 # writes each SandboxClass's Accepted condition, and maintains per-Team
-# NetworkPolicy fences. See cmd/boxe-controller, internal/policystatus,
+# NetworkPolicy fences. See cmd/boxe (controller), internal/policystatus,
 # internal/sandboxreconcile and internal/fence.
 #
 # The Sandbox reconciler creates claims as itself: the boxe-backend-writer
@@ -115,7 +115,7 @@ spec:
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
       - name: controller
-        image: {{ include "boxe.image" (list . "boxe-controller") }}
+        image: {{ include "boxe.image" . }}
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         # The install settings (deploy/charts/boxe/templates/settings.yaml).
         env:
@@ -123,14 +123,14 @@ spec:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         - {name: BOXE_SANDBOX_RUNTIME_CLASSES, valueFrom: {configMapKeyRef: {name: boxe-install, key: sandboxRuntimeClasses}}}
         args:
-        - run
+        - controller
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
         - --health-listen=:8081
         - --metrics-listen=:9091
         # The Sandbox renderer: which RuntimeClasses a SandboxClass
         # may name, and the in-Guest forwarder sidecar image.
         - --sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
-        - --forwarder-image={{ include "boxe.image" (list . "boxe-forwarder") }}
+        - --forwarder-image={{ include "boxe.image" . }}
         - --forwarder-pull-policy={{ .Values.image.pullPolicy }}
         ports:
         - {name: health, containerPort: 8081}

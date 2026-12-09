@@ -45,7 +45,8 @@ tests:
   asserts:
   - equal: {path: spec.schedule, value: "* * * * *"}
   - equal: {path: spec.concurrencyPolicy, value: Forbid}
-  - equal: {path: 'spec.jobTemplate.spec.template.spec.containers[0].args', value: [publish, --config=/etc/boxe-ca/config.json]}
+  - equal: {path: 'spec.jobTemplate.spec.template.spec.containers[0].image', value: localhost:5001/boxe/boxe:dev}
+  - equal: {path: 'spec.jobTemplate.spec.template.spec.containers[0].args', value: [ca-publish, --config=/etc/boxe-ca/config.json]}
 - it: lets the publisher read only the intermediates' Secrets, never a root's
   documentSelector: {path: kind, value: Role}
   asserts:
