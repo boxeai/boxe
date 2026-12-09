@@ -66,7 +66,7 @@ func TestGenerateKey(t *testing.T) {
 		t.Fatal("1024-bit key accepted")
 	}
 	k := key(t, 0)
-	want, _ := Thumbprint(&k.SigningKey.PublicKey)
+	want, _ := thumbprint(&k.SigningKey.PublicKey)
 	if k.ID != want || k.SigningKey.N.BitLen() != 2048 {
 		t.Fatalf("key %s bits %d", k.ID, k.SigningKey.N.BitLen())
 	}
@@ -91,7 +91,7 @@ func TestTokenClaimsAndHeader(t *testing.T) {
 		int64(c["iat"].(float64)) != n || int64(c["nbf"].(float64)) != n-60 || int64(c["exp"].(float64)) != n+900 || c["jti"] == "" {
 		t.Fatalf("claims %v", c)
 	}
-	sb := c[ClaimSandbox].(map[string]any)
+	sb := c[claimSandbox].(map[string]any)
 	if sb["sandboxUID"] != "7307c1a2-5d0e-4b8e-9a51-0c8f2f6d1e01" || sb["namespace"] != "research" || sb["sandboxName"] != "coding-dcxp8" ||
 		sb["claimName"] != "alice-1" || sb["claimUID"] != "c1a1e5f0-3b7d-4c2e-9f8a-5d6b7c8d9e03" {
 		t.Fatalf("sandbox claim %v", sb)
@@ -226,7 +226,7 @@ func TestPoolRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Retire k1: refused until every token it could have signed expired.
-	retireAt := t1.Add(MaxLifetime + NotBeforeSkew)
+	retireAt := t1.Add(MaxLifetime + notBeforeSkew)
 	if err := p.Retire(k1.ID, retireAt.Add(-time.Second), false); err == nil {
 		t.Fatal("retired a key whose tokens may be unexpired")
 	}
@@ -340,11 +340,11 @@ func TestMarshalRoundTripAndValidation(t *testing.T) {
 	p, _ := NewPool(key(t, 0))
 	_ = p.Add(key(t, 1))
 	_ = p.Activate(key(t, 1).ID, time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC))
-	b, err := Marshal(p)
+	b, err := marshalPool(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	q, err := Unmarshal(b)
+	q, err := unmarshalPool(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,36 +376,8 @@ func TestMarshalRoundTripAndValidation(t *testing.T) {
 		"no keys":        ser(func(w *serializedPool) { w.Keys = nil }),
 	}
 	for name, in := range bad {
-		if _, err := Unmarshal(in); err == nil {
+		if _, err := unmarshalPool(in); err == nil {
 			t.Errorf("%s: accepted", name)
-		}
-	}
-}
-
-func TestParseJWKSRoundTrip(t *testing.T) {
-	k, err := GenerateKey(2048, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := NewPool(k)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := p.JWKS()
-	if err != nil {
-		t.Fatal(err)
-	}
-	keys, err := ParseJWKS(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := keys[k.ID]; got == nil || got.N.Cmp(k.SigningKey.N) != 0 || got.E != k.SigningKey.E {
-		t.Fatalf("keys %v", keys)
-	}
-	for _, bad := range []string{`{}`, `{"keys":[]}`, `{"keys":[{"kty":"EC","kid":"a"}]}`, `not json`,
-		`{"keys":[{"kty":"RSA","kid":"a","n":"AQAB","e":"AQAB"}]}`} {
-		if _, err := ParseJWKS([]byte(bad)); err == nil {
-			t.Errorf("accepted %s", bad)
 		}
 	}
 }

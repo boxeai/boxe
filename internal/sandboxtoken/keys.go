@@ -14,15 +14,14 @@
 
 // Derived from github.com/agent-substrate/substrate
 // internal/localjwtauthority/localjwtauthority.go and thumbprint.go.
-// Modified for boxe: RS256 only (the phase 3 simulator verifies only RS256);
-// no file-polling RefreshingPool (the pool
+// Modified for boxe: RS256 only; no file-polling RefreshingPool (the pool
 // lives in a Secret that boxe-identity watches, see secret.go); no
 // first-key fallback when no key is active; each key records when it stopped
 // signing, and Retire refuses a key whose tokens may still be unexpired.
 
 // Package sandboxtoken is the Sandbox Token: its claims, its RS256 signing
 // key pool with rotation, its verification, and the OIDC discovery document
-// and JWKS that publish the keys, to docs/dev/contracts/sandbox-token.md.
+// and JWKS that publish the keys.
 package sandboxtoken
 
 import (
@@ -40,8 +39,8 @@ import (
 )
 
 const (
-	// Algorithm is the only JWS algorithm boxe signs or accepts.
-	Algorithm = "RS256"
+	// algorithm is the only JWS algorithm boxe signs or accepts.
+	algorithm = "RS256"
 	// KeyBits is the size of a generated signing key.
 	KeyBits = 4096
 	// MinKeyBits is the smallest RSA key a pool may hold.
@@ -51,7 +50,7 @@ const (
 // Key is one signing key of a pool.
 type Key struct {
 	// ID is the JWS kid: by default the unpadded base64url SHA-256 of the
-	// public key's PKIX DER encoding (Thumbprint).
+	// public key's PKIX DER encoding (thumbprint).
 	ID string
 	// SigningKey is the private key. It never leaves boxe-identity and the
 	// pool Secret.
@@ -74,7 +73,7 @@ type Key struct {
 //  2. Wait until relying parties have refetched the JWKS.
 //  3. Activate it. The previous key stops signing and records SignedUntil.
 //  4. Retire the previous key once every token it signed has expired:
-//     Retire refuses before SignedUntil + MaxLifetime + NotBeforeSkew.
+//     Retire refuses before SignedUntil + MaxLifetime + notBeforeSkew.
 type Pool struct {
 	Keys []*Key
 	// Active is the ID of the key that signs.
@@ -139,7 +138,7 @@ func (k *Key) RetireAfter() time.Time {
 	if k.SignedUntil.IsZero() {
 		return time.Time{}
 	}
-	return k.SignedUntil.Add(MaxLifetime + NotBeforeSkew)
+	return k.SignedUntil.Add(MaxLifetime + notBeforeSkew)
 }
 
 // Retire removes key id, which must not be active. Unless force is set it
@@ -176,7 +175,7 @@ func checkKey(k *Key) error {
 }
 
 // GenerateKey generates an RSA signing key of bits bits (KeyBits in
-// production) whose ID is its Thumbprint.
+// production) whose ID is its thumbprint.
 func GenerateKey(bits int, now time.Time) (*Key, error) {
 	if bits < MinKeyBits {
 		return nil, fmt.Errorf("RSA key size %d is below %d", bits, MinKeyBits)
@@ -185,7 +184,7 @@ func GenerateKey(bits int, now time.Time) (*Key, error) {
 	if err != nil {
 		return nil, fmt.Errorf("while generating key: %w", err)
 	}
-	id, err := Thumbprint(&priv.PublicKey)
+	id, err := thumbprint(&priv.PublicKey)
 	if err != nil {
 		return nil, err
 	}
@@ -202,9 +201,9 @@ func NewPool(k *Key) (*Pool, error) {
 	return p, nil
 }
 
-// Thumbprint is the unpadded base64url SHA-256 of a public key's PKIX
+// thumbprint is the unpadded base64url SHA-256 of a public key's PKIX
 // (SubjectPublicKeyInfo) DER encoding.
-func Thumbprint(pub crypto.PublicKey) (string, error) {
+func thumbprint(pub crypto.PublicKey) (string, error) {
 	der, err := x509.MarshalPKIXPublicKey(pub)
 	if err != nil {
 		return "", fmt.Errorf("while encoding the public key: %w", err)
@@ -226,8 +225,8 @@ type serializedKey struct {
 	SignedUntil     time.Time `json:",omitzero"`
 }
 
-// Marshal serialises the pool, private keys included.
-func Marshal(p *Pool) ([]byte, error) {
+// marshalPool serialises the pool, private keys included.
+func marshalPool(p *Pool) ([]byte, error) {
 	if err := p.validate(); err != nil {
 		return nil, err
 	}
@@ -238,24 +237,24 @@ func Marshal(p *Pool) ([]byte, error) {
 			return nil, fmt.Errorf("key %q: while serialising to PKCS#8: %w", k.ID, err)
 		}
 		wire.Keys = append(wire.Keys, &serializedKey{
-			ID: k.ID, Algorithm: Algorithm, SigningKeyPKCS8: der, CreatedAt: k.CreatedAt, SignedUntil: k.SignedUntil,
+			ID: k.ID, Algorithm: algorithm, SigningKeyPKCS8: der, CreatedAt: k.CreatedAt, SignedUntil: k.SignedUntil,
 		})
 	}
 	return json.Marshal(wire)
 }
 
-// Unmarshal parses a pool written by Marshal and checks that it is usable:
+// unmarshalPool parses a pool written by marshalPool and checks that it is usable:
 // every key is RSA of at least MinKeyBits for RS256, IDs are unique, and the
 // active key exists.
-func Unmarshal(b []byte) (*Pool, error) {
+func unmarshalPool(b []byte) (*Pool, error) {
 	wire := &serializedPool{}
 	if err := json.Unmarshal(b, wire); err != nil {
 		return nil, fmt.Errorf("while unmarshaling JSON: %w", err)
 	}
 	p := &Pool{Active: wire.Active}
 	for _, w := range wire.Keys {
-		if w.Algorithm != Algorithm {
-			return nil, fmt.Errorf("key %q: algorithm %q, want %s", w.ID, w.Algorithm, Algorithm)
+		if w.Algorithm != algorithm {
+			return nil, fmt.Errorf("key %q: algorithm %q, want %s", w.ID, w.Algorithm, algorithm)
 		}
 		parsed, err := x509.ParsePKCS8PrivateKey(w.SigningKeyPKCS8)
 		if err != nil {
