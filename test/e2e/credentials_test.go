@@ -502,7 +502,7 @@ spec:
 		}
 		// The schema is non-pruning, so the API server accepts the old
 		// credential field and keeps it; boxe rejects such a policy as
-		// Invalid (TestWatcherCRDSkewGuard) and boxectl lint reports it.
+		// Invalid (policy.Decode) and boxectl lint reports it.
 		doc := fmt.Sprintf("apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: cr-bad, namespace: %s}\nspec:\n  sandboxSelector: {}\n  rules: [{https: {hosts: [a.example.com], credential: {header: {name: x, secretRef: {name: s, key: k}}}}}]\n", hcNS)
 		f := filepath.Join(t.TempDir(), "old.yaml")
 		if err := os.WriteFile(f, []byte(doc), 0o600); err != nil {

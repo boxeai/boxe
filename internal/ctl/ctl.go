@@ -33,7 +33,6 @@ import (
 	"github.com/boxeai/boxe/internal/lint"
 	"github.com/boxeai/boxe/internal/policy"
 	"github.com/boxeai/boxe/internal/policyfile"
-	"github.com/boxeai/boxe/internal/policyschema"
 )
 
 // Exit codes, part of the command's interface.
@@ -115,7 +114,7 @@ func Run(args []string, env Env) int {
 		}
 		return env.Console(rest)
 	case "version":
-		fmt.Fprintf(env.Stdout, "%s (EgressPolicy %s, schema revision %d)\n", env.Version, v1alpha1.GroupVersion, v1alpha1.SchemaRevision)
+		fmt.Fprintf(env.Stdout, "%s (EgressPolicy %s)\n", env.Version, v1alpha1.GroupVersion)
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(env.Stdout, usage)
 	default:
@@ -227,41 +226,19 @@ type loaded struct {
 	// the list of their kind is not empty: a decision against a set no
 	// cluster can hold explains nothing.
 	invalid, ingressInvalid []lint.Finding
-	// egressRead and ingressRead count the policies of each kind read,
-	// the schema sentinels included.
+	// egressRead and ingressRead count the policies of each kind read.
 	egressRead, ingressRead int
 	// install is the ingress domain and audience decisions assume.
 	install policy.Install
 }
 
-// load reads the EgressPolicies and IngressPolicies in paths. The schema
-// sentinels are dropped, as the gateways drop them: they are not policies,
-// so they are neither linted nor decided from, and a directory of install
-// manifests lints clean.
+// load reads the EgressPolicies and IngressPolicies in paths.
 func load(paths []string, stdin io.Reader, namespace string, install policy.Install) (*loaded, error) {
 	set, err := policyfile.Load(paths, stdin, namespace)
 	if err != nil {
 		return nil, err
 	}
 	egressRead, ingressRead := len(set.Documents), len(set.Ingress)
-	docs := set.Documents[:0]
-	for _, d := range set.Documents {
-		if policyschema.IsSentinel(d.Policy.Namespace, d.Policy.Name) {
-			set.Skipped++
-			continue
-		}
-		docs = append(docs, d)
-	}
-	set.Documents = docs
-	ingress := set.Ingress[:0]
-	for _, d := range set.Ingress {
-		if policyschema.Ingress.IsSentinel(d.Policy.Namespace, d.Policy.Name) {
-			set.Skipped++
-			continue
-		}
-		ingress = append(ingress, d)
-	}
-	set.Ingress = ingress
 	invalid, _ := lint.ValidateInstall(set, install)
 	ingressInvalid, _ := lint.ValidateIngress(set)
 	return &loaded{set: set, invalid: invalid, ingressInvalid: ingressInvalid, install: install, egressRead: egressRead, ingressRead: ingressRead}, nil

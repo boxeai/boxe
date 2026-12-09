@@ -452,7 +452,6 @@ function handle(method: string, url: URL, body: unknown): unknown {
   const [a, b, c] = p;
   if (method === "GET" && a === "session") return session();
   if (method === "GET" && a === "health") return { state: "ok", items: [
-    { name: "Egress schema sentinel", ok: true, detail: "Present" }, { name: "Ingress schema sentinel", ok: true, detail: "Present" },
     { name: "Egress gateway", ok: true, detail: "2 of 2 ready" }, { name: "Ingress gateway", ok: true, detail: "2 of 2 ready" },
     { name: "Sandbox nodes", ok: true, detail: "3 of 3 enforcing" }, { name: "Decision events", ok: true, detail: "Following 7 pods" }] };
   if (method === "GET" && a === "overview") return overview(ns);

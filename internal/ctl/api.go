@@ -63,8 +63,7 @@ func LintPolicies(policies []*v1alpha1.EgressPolicy) (invalid, findings []lint.F
 }
 
 // loadObjects writes policies as one multi-document manifest and loads it as
-// boxectl loads -f -: schema and CEL checks, unknown fields refused, the
-// schema sentinel dropped. Only what a person writes is kept: name,
+// boxectl loads -f -: schema and CEL checks, unknown fields refused. Only what a person writes is kept: name,
 // namespace, labels, annotations and spec.
 func loadObjects(policies []*v1alpha1.EgressPolicy, namespace string) (*loaded, error) {
 	if len(policies) == 0 {

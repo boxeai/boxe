@@ -11,7 +11,6 @@ import (
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/policy"
-	"github.com/boxeai/boxe/internal/policyschema"
 )
 
 // served is p as the API server serves it.
@@ -181,10 +180,9 @@ func typoPolicy(t *testing.T) *unstructured.Unstructured {
 // this build does not know is Invalid: the relay answers none of its hosts,
 // for the Sandboxes it was meant for or any other (its selector, as
 // decoded, is empty), and it adds no allowing slot, only the deny the
-// gateway decides for its hosts. The schema sentinel is no policy.
+// gateway decides for its hosts.
 func TestPolicyCacheUnknownFieldInvalid(t *testing.T) {
-	store := []*unstructured.Unstructured{typoPolicy(t), policyschema.Sentinel()}
-	store[1].SetNamespace("team") // in the queried namespace, still dropped by name
+	store := []*unstructured.Unstructured{typoPolicy(t)}
 	c := &PolicyCache{List: listOf(&store)}
 	c.Synced()
 	for _, labels := range []map[string]string{{"boxe.dev/profile": "coding"}, {"boxe.dev/profile": "other"}, {}} {

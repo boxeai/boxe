@@ -2,18 +2,15 @@ package egress
 
 import (
 	"bytes"
-
 	"context"
-	"errors"
 	"fmt"
-	"github.com/prometheus/client_golang/prometheus"
 	"log/slog"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -26,17 +23,15 @@ import (
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/policy"
-	"github.com/boxeai/boxe/internal/policyschema"
 	"github.com/boxeai/boxe/internal/policystatus"
 )
 
-// TestWatcherCRDSkewGuard runs the Watcher against a real kube-apiserver
-// holding the generated CRDs and checks the CRD skew guard: policies are
-// undeterminable (ErrPolicyUnknown) while the EgressPolicy CRD's schema
-// revision is older, missing or unreadable, and decided again once it is
-// current; and a policy holding a field this build does not know (written
-// under a newer CRD) is rejected as Invalid and keeps denying its host.
-func TestWatcherCRDSkewGuard(t *testing.T) {
+// TestWatcherEnvtest runs the Watcher against a real kube-apiserver
+// holding the generated CRDs: a policy holding a field this build does not
+// know (written under a newer CRD) is rejected as Invalid and keeps denying
+// its host, boxe-controller's status round over the same caches reports it,
+// and once it is gone the other policy decides again.
+func TestWatcherEnvtest(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a kube-apiserver")
 	}
@@ -73,60 +68,11 @@ func TestWatcherCRDSkewGuard(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	// The schema sentinel, as the install manifests create it.
-	if err := c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.SchemaSentinelNamespace}}); err != nil {
-		t.Fatal(err)
-	}
-	sentinelManifest, err := os.ReadFile("../../deploy/charts/boxe/templates/schema-sentinel.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	createSentinel := func() {
-		t.Helper()
-		u := mustUnstructured(t, string(sentinelManifest))
-		if err := c.Create(ctx, u, client.FieldValidation("Strict")); err != nil {
-			t.Fatal(err)
-		}
-	}
-	createSentinel()
-
-	w, err := NewWatcher(cfg, "boxe.local", slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.Run(ctx)
-
 	const ns = "team"
 	if err := c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}); err != nil {
 		t.Fatal(err)
 	}
 	labels := map[string]string{"boxe.dev/profile": "x"}
-	create := func(manifest string) {
-		t.Helper()
-		u := &unstructured.Unstructured{}
-		if err := yaml.Unmarshal([]byte(manifest), &u.Object); err != nil {
-			t.Fatal(err)
-		}
-		if err := c.Create(ctx, u); err != nil {
-			t.Fatal(err)
-		}
-	}
-	create(`
-apiVersion: boxe.boxeai.github.io/v1alpha1
-kind: EgressPolicy
-metadata: {name: a, namespace: team}
-spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: x}}
-  rules:
-  - https: {hosts: [api.example.com], routes: [{methods: [GET], paths: [/ok]}]}
-`)
-	decide := func() (policy.Decision, error) {
-		p, err := w.Policy(ns, labels)
-		if err != nil {
-			return policy.Decision{}, err
-		}
-		return p.DecideRequest(policy.Request{Input: policy.Input{Leg: policy.LegTLS, Host: "api.example.com", Port: 443}, Method: "GET", Path: "/ok"}), nil
-	}
 	waitFor := func(what string, cond func() (bool, string)) {
 		t.Helper()
 		deadline := time.Now().Add(20 * time.Second)
@@ -141,99 +87,12 @@ spec:
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
-	allowed := func() (bool, string) {
-		d, err := decide()
-		return err == nil && d.Verdict == policy.Inspect, fmt_(d, err)
-	}
-	unknown := func() (bool, string) {
-		d, err := decide()
-		// boxe-controller still sees the policies, and the skew.
-		st, serr := w.PolicyState()
-		return errors.Is(err, ErrPolicyUnknown) && w.PoliciesReady() != nil && serr == nil && st.SchemaErr != nil && len(st.Policies) == 1,
-			fmt.Sprintf("%s; state %v %v", fmt_(d, err), serr, st.SchemaErr)
-	}
-	waitFor("allowed under the current CRD", allowed)
-
-	// The sentinel deleted: policies unknown; re-created: decided again.
-	if err := c.Delete(ctx, mustUnstructured(t, string(sentinelManifest))); err != nil {
-		t.Fatal(err)
-	}
-	waitFor("sentinel deleted: policies unknown", func() (bool, string) {
-		_, err := w.Policy(ns, labels)
-		return errors.Is(err, ErrPolicyUnknown) && errors.Is(err, policyschema.ErrSentinel), fmt.Sprint(err)
-	})
-	createSentinel()
-	waitFor("sentinel re-created: allowed", allowed)
-
-	crdKey := types.NamespacedName{Name: v1alpha1.EgressPolicyCRDName}
-	setAnnotation := func(value *string) {
-		t.Helper()
-		crd := &unstructured.Unstructured{}
-		crd.SetGroupVersionKind(crdGVR.GroupVersion().WithKind("CustomResourceDefinition"))
-		if err := c.Get(ctx, crdKey, crd); err != nil {
-			t.Fatal(err)
-		}
-		a := crd.GetAnnotations()
-		if a == nil {
-			a = map[string]string{}
-		}
-		if value == nil {
-			delete(a, v1alpha1.SchemaRevisionAnnotation)
-		} else {
-			a[v1alpha1.SchemaRevisionAnnotation] = *value
-		}
-		crd.SetAnnotations(a)
-		if err := c.Update(ctx, crd); err != nil {
-			t.Fatal(err)
-		}
-	}
-	str := func(s string) *string { return &s }
-	for _, tc := range []struct {
-		name  string
-		value *string
-	}{{"older revision", str("1")}, {"revision 3, which prunes credential.awsSigV4", str("3")}, {"revision 4, which prunes credential.sandboxToken", str("4")}, {"revision 5, which has no effects", str("5")}, {"revision 6, which prunes", str("6")}, {"missing", nil}, {"unreadable", str("two")}} {
-		setAnnotation(tc.value)
-		waitFor(tc.name+": policies unknown", unknown)
-		setAnnotation(str(strconv.Itoa(v1alpha1.SchemaRevision)))
-		waitFor(tc.name+": allowed again once current", allowed)
-	}
-	setAnnotation(str(strconv.Itoa(v1alpha1.SchemaRevision + 1)))
-	waitFor("a newer revision is accepted", allowed)
-
-	// A misspelled field under the current, non-pruning CRD. The API
-	// server accepts and keeps it; the policy is rejected as Invalid, the
-	// field named, and keeps denying its host, whose route would otherwise
-	// be allowed.
-	create(`
-apiVersion: boxe.boxeai.github.io/v1alpha1
-kind: EgressPolicy
-metadata: {name: typo, namespace: team}
-spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: x}}
-  rules:
-  - https: {hosts: [api.example.com], rotues: [{methods: [GET], paths: [/ok]}]}
-`)
-	waitFor("the misspelled policy is rejected and its host denied", func() (bool, string) {
-		p, err := w.Policy(ns, labels)
-		if err != nil {
-			return false, err.Error()
-		}
-		rej := p.Rejections()
-		d := p.DecideRequest(policy.Request{Input: policy.Input{Leg: policy.LegTLS, Host: "api.example.com", Port: 443}, Method: "GET", Path: "/ok"})
-		ok := len(rej) == 1 && rej[0].Policy.Name == "typo" && rej[0].Reason == v1alpha1.ReasonInvalid &&
-			strings.Contains(rej[0].Message, "rotues") && d.Verdict == policy.Deny && d.Reason == policy.ReasonPolicyRejected
-		return ok, fmt.Sprintf("%s, rejections %+v", fmt_(d, nil), rej)
-	})
-	if err := c.Delete(ctx, mustUnstructured(t, `{apiVersion: boxe.boxeai.github.io/v1alpha1, kind: EgressPolicy, metadata: {name: typo, namespace: team}}`)); err != nil {
-		t.Fatal(err)
-	}
-	waitFor("allowed once the misspelled policy is gone", allowed)
 
 	// A newer CRD: add a field this build does not know, and a policy
 	// using it.
 	crd := &unstructured.Unstructured{}
-	crd.SetGroupVersionKind(crdGVR.GroupVersion().WithKind("CustomResourceDefinition"))
-	if err := c.Get(ctx, crdKey, crd); err != nil {
+	crd.SetGroupVersionKind(apiextensionsv1.SchemeGroupVersion.WithKind("CustomResourceDefinition"))
+	if err := c.Get(ctx, types.NamespacedName{Name: v1alpha1.EgressPolicyCRDName}, crd); err != nil {
 		t.Fatal(err)
 	}
 	versions, _, _ := unstructured.NestedSlice(crd.Object, "spec", "versions")
@@ -279,11 +138,29 @@ spec:
 		}
 		return false, "futureField pruned"
 	})
-	// A watch opened before the CRD changed keeps delivering objects decoded
-	// (and pruned) under the old schema: the Watcher must have replaced it.
-	reopened := w.pol.Opened()
-	if reopened < 2 {
-		t.Fatalf("EgressPolicy watch opened %d times; want it re-opened after the CRD's generation changed", reopened)
+	if err := c.Create(ctx, mustUnstructured(t, `
+apiVersion: boxe.boxeai.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: a, namespace: team}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: x}}
+  rules:
+  - https: {hosts: [api.example.com], routes: [{methods: [GET], paths: [/ok]}]}
+`)); err != nil {
+		t.Fatal(err)
+	}
+
+	w, err := NewWatcher(cfg, "boxe.local", slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Run(ctx)
+	decide := func() (policy.Decision, error) {
+		p, err := w.Policy(ns, labels)
+		if err != nil {
+			return policy.Decision{}, err
+		}
+		return p.DecideRequest(policy.Request{Input: policy.Input{Leg: policy.LegTLS, Host: "api.example.com", Port: 443}, Method: "GET", Path: "/ok"}), nil
 	}
 	waitFor("the policy with an unknown field is rejected and its host denied", func() (bool, string) {
 		p, err := w.Policy(ns, labels)
@@ -309,7 +186,7 @@ spec:
 		Log:     slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)),
 		Source: func() (policystatus.Input, error) {
 			st, err := w.PolicyState()
-			return policystatus.Input{SchemaErr: st.SchemaErr, SentinelErr: st.SentinelErr, Policies: st.Policies, Specs: st.Specs, Invalid: st.Invalid}, err
+			return policystatus.Input{Policies: st.Policies, Invalid: st.Invalid}, err
 		},
 		Patch: func(ctx context.Context, r policy.PolicyRef, patch []byte) error {
 			_, err := dc.Resource(policyGVR).Namespace(r.Namespace).Patch(ctx, r.Name, types.JSONPatchType, patch, metav1.PatchOptions{}, "status")
@@ -334,6 +211,14 @@ spec:
 		bs, br, bm := cond("b")
 		return as == "True" && ar == "Accepted" && bs == "False" && br == "Invalid" && strings.Contains(bm, "futureField"),
 			fmt.Sprintf("a %s/%s, b %s/%s %s", as, ar, bs, br, bm)
+	})
+
+	if err := c.Delete(ctx, mustUnstructured(t, `{apiVersion: boxe.boxeai.github.io/v1alpha1, kind: EgressPolicy, metadata: {name: b, namespace: team}}`)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("allowed once the policy with an unknown field is gone", func() (bool, string) {
+		d, err := decide()
+		return err == nil && d.Verdict == policy.Inspect, fmt_(d, err)
 	})
 }
 

@@ -88,7 +88,7 @@ var sandboxClassFields = map[string]noWidenField{
 }
 
 // TestSandboxClassSchemaNoWidening holds the SandboxClass schema to the
-// no-widening rule (docs/dev/architecture.md section 7), as TestSandboxSchemaNoWidening does the Sandbox's: every
+// no-widening rule (docs/dev/design-decisions.md, "A field whose absence allows more ships in a new API version"), as TestSandboxSchemaNoWidening does the Sandbox's: every
 // field listed with its absent meaning, no defaults, no unknown fields, and
 // no selector or other field whose absence matches everything. The two
 // maps (labels, nodeSelector) only add.

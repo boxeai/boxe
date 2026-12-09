@@ -64,14 +64,11 @@ rules:
 - apiGroups: [boxe.boxeai.github.io]
   resources: [egresspolicies]
   verbs: [list, watch]
-# The EgressPolicy CRD's schema-revision annotation (the CRD skew guard,
-# internal/egress/schema.go): that one CRD, by name. The informer lists and
-# watches it with fieldSelector metadata.name=, which the API server
-# authorizes as a request for that name.
+# The freshness heartbeat GETs the EgressPolicy CRD: that one CRD, by name.
 - apiGroups: [apiextensions.k8s.io]
   resources: [customresourcedefinitions]
   resourceNames: [egresspolicies.boxe.boxeai.github.io]
-  verbs: [get, list, watch]
+  verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

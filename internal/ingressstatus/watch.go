@@ -4,91 +4,132 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
+	"sync/atomic"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
-	"github.com/boxeai/boxe/internal/policyschema"
 )
 
 // PolicyGVR is IngressPolicy.
 var PolicyGVR = v1alpha1.GroupVersion.WithResource("ingresspolicies")
 
-var crdGVR = policyschema.CRDGVR
-
-// Watcher holds boxe-controller's IngressPolicy caches: the IngressPolicy
-// CRD (metadata only, by name) and IngressPolicies, unstructured, in all
-// namespaces, under the CRD skew guard (policyschema.Watch, the same one
-// boxe-egress and boxe-ingress decide through):
-//
-//   - every LIST passes the LIST gate (policyschema.Ingress.ListWatch): one
-//     unpaged response whose IngressPolicy schema sentinel is intact, or
-//     nothing of it enters the cache and the reflector lists again;
-//   - the sentinel in the cache must stay intact (a delete or a pruned watch
-//     event after a trusted LIST);
-//   - every change of the CRD's generation replaces the IngressPolicy watch
-//     with a new one, because a watch opened under one schema can keep
-//     delivering objects decoded under it.
+// Watcher holds boxe-controller's IngressPolicy cache: IngressPolicies,
+// unstructured (so a field this build does not know is seen, and the policy
+// reported Invalid, rather than dropped), in all namespaces.
 type Watcher struct {
 	Log *slog.Logger
-	pol *policyschema.Watch
+	inf cache.SharedIndexInformer
+
+	synced  atomic.Bool
+	mu      sync.Mutex
+	failing error
 }
 
-// NewWatcher builds the informers. onChange is called (from informer
+// NewWatcher builds the informer. onChange is called (from informer
 // goroutines) after every change.
 func NewWatcher(cfg *rest.Config, log *slog.Logger, onChange func()) (*Watcher, error) {
-	crdLW, policyLW, err := policyschema.ClientListWatches(cfg, PolicyGVR, v1alpha1.IngressPolicyCRDName)
+	dc, err := dynamic.NewForConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return newWatcher(crdLW, policyLW, log, onChange)
+	return newWatcher(&cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			return dc.Resource(PolicyGVR).Namespace(metav1.NamespaceAll).List(ctx, o)
+		},
+		WatchFuncWithContext: func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+			return dc.Resource(PolicyGVR).Namespace(metav1.NamespaceAll).Watch(ctx, o)
+		},
+	}, log, onChange)
 }
 
-func newWatcher(crdLW, policyLW cache.ListerWatcherWithContext, log *slog.Logger, onChange func()) (*Watcher, error) {
-	pol, err := policyschema.NewWatch(policyschema.WatchConfig{
-		Schema: policyschema.Ingress, CRDName: v1alpha1.IngressPolicyCRDName, CRD: crdLW, Policies: policyLW,
-		Log: log, OnChange: onChange,
-	})
-	if err != nil {
+func newWatcher(lw cache.ListerWatcherWithContext, log *slog.Logger, onChange func()) (*Watcher, error) {
+	w := &Watcher{Log: log}
+	reported := &cache.ListWatch{
+		ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
+			obj, err := lw.ListWithContext(ctx, o)
+			w.report(err)
+			return obj, err
+		},
+		WatchFuncWithContext: func(ctx context.Context, o metav1.ListOptions) (watch.Interface, error) {
+			wi, err := lw.WatchWithContext(ctx, o)
+			w.report(err)
+			return wi, err
+		},
+	}
+	w.inf = cache.NewSharedIndexInformer(reported, &unstructured.Unstructured{}, 0, cache.Indexers{})
+	if err := w.inf.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *cache.Reflector, err error) {
+		w.report(err)
+		cache.DefaultWatchErrorHandler(ctx, r, err)
+	}); err != nil {
 		return nil, err
 	}
-	return &Watcher{Log: log, pol: pol}, nil
+	changed := func() {
+		if onChange != nil {
+			onChange()
+		}
+	}
+	if _, err := w.inf.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    func(any) { changed() },
+		UpdateFunc: func(any, any) { changed() },
+		DeleteFunc: func(any) { changed() },
+	}); err != nil {
+		return nil, err
+	}
+	return w, nil
 }
 
-// Run starts the CRD informer; the IngressPolicy watch starts once the CRD
-// has been seen.
-func (w *Watcher) Run(ctx context.Context) { w.pol.Run(ctx) }
+// report records the outcome of a list or watch call: a failing call makes
+// the cache unreadable until a call succeeds again.
+func (w *Watcher) report(err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch {
+	case err != nil && w.failing == nil && w.Log != nil:
+		w.Log.Warn("IngressPolicy watch failing; no status is written until it recovers", "err", err)
+	case err == nil && w.failing != nil && w.Log != nil:
+		w.Log.Info("IngressPolicy watch recovered")
+	}
+	w.failing = err
+}
 
-// State is the controller's Input. It is an error while the caches cannot
-// be read (the CRD not synced or absent, the watch not open, opened under
-// an older generation, failing for another reason than the LIST gate, or
-// not synced). While the gate refuses LISTs, or the cached sentinel is not
-// intact, it carries SentinelErr and no policies: the controller writes
-// nothing then.
+// Run starts the informer.
+func (w *Watcher) Run(ctx context.Context) {
+	go w.inf.RunWithContext(ctx)
+	go func() {
+		if cache.WaitForCacheSync(ctx.Done(), w.inf.HasSynced) {
+			w.synced.Store(true)
+			if w.Log != nil {
+				w.Log.Info("cache synced", "cache", "IngressPolicy")
+			}
+		}
+	}()
+}
+
+// State is the controller's Input. It is an error while the cache is not
+// synced or its watch is failing.
 func (w *Watcher) State() (Input, error) {
-	c, err := w.pol.Current()
-	if err != nil {
-		return Input{}, err
+	w.mu.Lock()
+	failing := w.failing
+	w.mu.Unlock()
+	if failing != nil {
+		return Input{}, fmt.Errorf("IngressPolicy watch failing: %w", failing)
 	}
-	if rj := c.Refused(); rj != nil {
-		return Input{SentinelErr: rj.Err}, nil
+	if !w.synced.Load() {
+		return Input{}, fmt.Errorf("IngressPolicy cache not synced")
 	}
-	if err := c.Healthy(); err != nil {
-		return Input{}, err
-	}
-	in := Input{SentinelErr: c.Sentinel()}
-	if in.SentinelErr != nil {
-		return in, nil
-	}
-	for _, o := range c.Indexer().List() {
+	var in Input
+	for _, o := range w.inf.GetStore().List() {
 		u, isU := o.(*unstructured.Unstructured)
 		if !isU {
 			return Input{}, fmt.Errorf("unexpected %T in the IngressPolicy cache", o)
-		}
-		if policyschema.Ingress.IsSentinel(u.GetNamespace(), u.GetName()) {
-			continue
 		}
 		in.Policies = append(in.Policies, u)
 	}

@@ -9,7 +9,6 @@
 package policystatus
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -26,24 +25,8 @@ type Selection struct {
 
 // Input is what the status depends on.
 type Input struct {
-	// SchemaErr is the CRD skew guard's verdict (non-nil: the gateway
-	// decides no policy).
-	SchemaErr error
-	// SentinelErr is the LIST gate's verdict on the schema sentinel
-	// (non-nil: the gateway decides no policy).
-	//
-	// While either is set the controller writes no status: every
-	// write stores the policy as the API server decodes it, which under an
-	// older schema is pruned.
-	SentinelErr error
-	// Policies are every EgressPolicy but the schema sentinel, which gets
-	// no status.
+	// Policies are every EgressPolicy.
 	Policies []*v1alpha1.EgressPolicy
-	// Specs is each policy's spec exactly as served in the trusted LIST
-	// (the unstructured object, unknown fields included). Every status
-	// write is guarded by a JSON-patch test of /spec against it; a
-	// policy without one is not written.
-	Specs map[policy.PolicyRef]json.RawMessage
 	// Invalid holds problems found before compiling, such as fields this
 	// build does not know.
 	Invalid    map[policy.PolicyRef][]string

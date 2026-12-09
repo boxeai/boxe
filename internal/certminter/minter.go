@@ -1,6 +1,6 @@
 // Package certminter mints the Egress Gateway's MITM leaf certificates: one
 // per server name, from the MITM CA, served to Envoy over delta SDS as the
-// on-demand certificate of the inspected chain (architecture section 7). The
+// on-demand certificate of the inspected chain (architecture section 8). The
 // Ingress Gateway's serving leaves use it too, with a name filter,
 // the bounds below and a name-constrained CA.
 //

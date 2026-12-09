@@ -28,6 +28,7 @@ Open for the fence: testing AWS VPC CNI strict mode with `hack/fence-spike/run.s
 - **Node-level CPU cap on EKS:** Validate `sandbox_cgroup_only = true` with Cloud Hypervisor (without huge pages) and add a node-side e2e check; locally on kind, CPU limits are enforced inside the Guest only.
 - **AWS `sub` check live red run:** Run the cross-Team IAM role threat-matrix row with its AWS trust-policy mitigation removed.
 - **Known e2e flakes to resolve:** `TestFailureModes/api-unreachable/boxe-ingress` recovery timeout under full-gate load; `TestCARotation` intermittent failure on amd64; `TestCredentialURIs` intermittent `503` in full runs; Kata huge-page pool accounting when suites leave extra warm-pool VMs running.
+- **Older policy CRD downgrade:** Nothing prevents applying an older, pruning CRD after release; decide whether `x-kubernetes-preserve-unknown-fields` stays once v1alpha1 freezes.
 
 *(Made moot once fence Stage 4 lands: `google/nftables` release pin, IPVS on the listener range, `bpf_redirect_peer` bypasses, and `boxe-node` nftables coexistence on EKS.)*
 

@@ -66,7 +66,7 @@ spec:
   # 10: a credential rule with routes omitted, on an upstream that echoes
   # TRACE: TRACE and CONNECT never get a credential. The suite sends
   # no other credentialed request here: this upstream would echo the secret,
-  # the residual risk architecture section 11 states.
+  # a residual risk docs/security.md states.
   - https:
       hosts: [cred-echo.boxe-e2e-gate2.svc.cluster.local]
       effects:

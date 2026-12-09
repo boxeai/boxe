@@ -132,7 +132,6 @@ func TestHelmRelease(t *testing.T) {
 		for _, o := range [][]string{
 			{"validatingadmissionpolicy", "boxe-sandbox-pod", "boxe"},
 			{"-n", dlInstallNS, "configmap", "boxe-install", "boxe"},
-			{"-n", dlInstallNS, "egresspolicy", "boxe-schema-sentinel", "boxe"},
 		} {
 			release := o[len(o)-1]
 			args := append(append([]string{"get"}, o[:len(o)-1]...), "-o", `jsonpath={.metadata.annotations.meta\.helm\.sh/release-name}`)

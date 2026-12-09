@@ -20,7 +20,6 @@ A platform for running untrusted agent workloads in microVMs on Kubernetes, wher
 - **Egress Gateway**: Shared Envoy + `ext_proc` service (`boxe-egress`) that authenticates tunnels by Sandbox Certificate, applies Egress Policies, and injects real credentials. *(Avoid: proxy, PEP, router)*
 - **Egress Policy**: Team-owned allow rules (`EgressPolicy`) for outbound traffic. Default-deny; a Sandbox with no matching policy has no egress, including DNS.
 - **Verdict**: Policy outcome for a destination: `Inspect` (terminate TLS, match routes, optionally inject credentials), `Passthrough` (opaque TLS by SNI, no injection), or `Deny`.
-- **Schema sentinel**: Install-created `boxe-system/boxe-schema-sentinel` EgressPolicy/IngressPolicy used to verify the API server is not pruning policy fields.
 - **Placeholder**: Worthless value sent by the Guest where a real credential belongs, replaced or re-signed by the Egress Gateway. *(Avoid: phantom credential, dummy key)*
 - **Credential URI**: How a policy names a credential: `boxe-secret://<provider>/<path>`. *(Avoid: secretRef)*
 - **Credential Provider**: Service registered in `boxe-install`'s `credentialProviders` that resolves a Credential URI + Sandbox SPIFFE ID into a real credential under default-deny policy.

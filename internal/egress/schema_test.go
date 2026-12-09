@@ -1,39 +1,14 @@
 package egress
 
 import (
-	"strconv"
 	"strings"
 	"testing"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 )
-
-func TestCheckSchemaRevision(t *testing.T) {
-	meta := func(a map[string]string) *metav1.ObjectMeta { return &metav1.ObjectMeta{Annotations: a} }
-	key := v1alpha1.SchemaRevisionAnnotation
-	for _, tc := range []struct {
-		name string
-		crd  *metav1.ObjectMeta
-		ok   bool
-	}{
-		{"current", meta(map[string]string{key: strconv.Itoa(v1alpha1.SchemaRevision)}), true},
-		{"newer", meta(map[string]string{key: strconv.Itoa(v1alpha1.SchemaRevision + 1)}), true},
-		{"previous", meta(map[string]string{key: strconv.Itoa(v1alpha1.SchemaRevision - 1)}), false},
-		{"older", meta(map[string]string{key: "1"}), false},
-		{"missing", meta(nil), false},
-		{"empty", meta(map[string]string{key: ""}), false},
-		{"unreadable", meta(map[string]string{key: "two"}), false},
-		{"no CRD", nil, false},
-	} {
-		if err := checkSchemaRevision(tc.crd); (err == nil) != tc.ok {
-			t.Errorf("%s: err = %v, want ok %v", tc.name, err, tc.ok)
-		}
-	}
-}
 
 func TestDecodePolicy(t *testing.T) {
 	decode := func(manifest string) (*v1alpha1.EgressPolicy, []string) {

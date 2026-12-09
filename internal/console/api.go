@@ -14,7 +14,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
-	"github.com/boxeai/boxe/internal/policyschema"
 	"github.com/boxeai/boxe/internal/sandboxcli"
 )
 
@@ -204,34 +203,6 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 			state = "degraded"
 		}
 	}
-	sentinel := func(label string, present bool, closes bool) {
-		if present {
-			items = append(items, item{label, true, "present"})
-			return
-		}
-		items = append(items, item{label, false, "missing: the gateway trusts no policy list until it is re-applied"})
-		if closes {
-			state = "closed"
-		} else {
-			degrade()
-		}
-	}
-	egressSentinel, ingressSentinel := false, false
-	egressPols, _ := a.Cache.EgressPolicies(systemNamespace)
-	for _, p := range egressPols {
-		if policyschema.Egress.IsSentinel(p.Namespace, p.Name) {
-			egressSentinel = true
-		}
-	}
-	ingressPols, _ := a.Cache.IngressPolicies(systemNamespace)
-	for _, p := range ingressPols {
-		if policyschema.Ingress.IsSentinel(p.Namespace, p.Name) {
-			ingressSentinel = true
-		}
-	}
-	sentinel("EgressPolicy schema sentinel", egressSentinel, true)
-	sentinel("IngressPolicy schema sentinel", ingressSentinel, false)
-
 	ctx := r.Context()
 	if deps, err := a.Clients.Kube.AppsV1().Deployments(systemNamespace).List(ctx, metav1.ListOptions{}); err != nil {
 		items = append(items, item{"boxe Deployments", false, "cannot read: " + err.Error()})

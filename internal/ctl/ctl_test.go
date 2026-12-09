@@ -209,24 +209,6 @@ func TestExplain(t *testing.T) {
 	}
 }
 
-// TestSentinelIgnored: boxectl drops the schema sentinel, so the
-// install manifests lint clean and no decision comes from it.
-func TestSentinelIgnored(t *testing.T) {
-	sentinel := "../../deploy/charts/boxe/templates/schema-sentinel.yaml"
-	ingressSentinel := "../../deploy/charts/boxe/templates/ingress-schema-sentinel.yaml"
-	if code, out, errOut := runCmd(t, "", "lint", "--fail-on", "info", "-f", sentinel, "-f", ingressSentinel); code != ExitOK || !strings.Contains(out, "0 policies") {
-		t.Errorf("lint of the sentinels: exit %d\n%s%s", code, out, errOut)
-	}
-	if code, out, errOut := runCmd(t, "", "lint", "--fail-on", "info", "-f", sentinel, "-f", "../../examples/egress-policies/coding-agent.yaml"); code == ExitUsage || strings.Contains(out, "boxe-schema-sentinel") {
-		t.Errorf("lint with the sentinel: exit %d\n%s%s", code, out, errOut)
-	}
-	code, out, errOut := runCmd(t, "", "explain", "-f", sentinel, "-n", "boxe-system", "-l", "boxe.boxeai.github.io/schema-sentinel=never",
-		"GET", "http://sentinel.invalid/boxe-schema-sentinel")
-	if code != ExitOK || !strings.Contains(out, "NoPolicy") || strings.Contains(out, "boxe-schema-sentinel ") {
-		t.Errorf("explain with the sentinel: exit %d\n%s%s", code, out, errOut)
-	}
-}
-
 func TestLintExit(t *testing.T) {
 	if code, out, _ := runCmd(t, "", "lint", "-f", "../lint/testdata/mixed.yaml"); code != ExitFailed || !strings.Contains(out, "BX101") {
 		t.Errorf("lint mixed: exit %d\n%s", code, out)
@@ -272,8 +254,8 @@ func TestAmendments(t *testing.T) {
 	if code != ExitFailed || !strings.Contains(out, "cred/keyed-trial: spec.rules[0].https: error BX101") {
 		t.Errorf("credential on switch: exit %d\n%s", code, out)
 	}
-	// version names the schema revision.
-	if code, out, _ := runCmd(t, "", "version"); code != ExitOK || !strings.Contains(out, "schema revision 7") {
+	// version names the API version.
+	if code, out, _ := runCmd(t, "", "version"); code != ExitOK || !strings.Contains(out, "boxe.boxeai.github.io/v1alpha1") {
 		t.Errorf("version: %q", out)
 	}
 	// -n sets the default namespace of the groups as well as the

@@ -39,10 +39,9 @@ func (e FieldError) String() string {
 // checker holds the validators built from the embedded CRD's served version.
 type checker struct {
 	structural *structuralschema.Structural
-	// strict is structural without its preserve markers: the schema as it
-	// was before revision 7, which prunes, so that unknown fields are found and
-	// reported. The API server keeps them since schema revision 7;
-	// boxe refuses such a policy as Invalid.
+	// strict is structural without its preserve markers, a schema that
+	// prunes, so that unknown fields are found and reported. The API server
+	// keeps them; boxe refuses such a policy as Invalid.
 	strict *structuralschema.Structural
 	schema apiservervalidation.SchemaCreateValidator
 	cel    *cel.Validator

@@ -1,51 +1,13 @@
 package egress
 
 import (
-	"fmt"
-	"strconv"
-
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/policy"
 )
 
-// The CRD skew guard (docs/dev/architecture.md section 7). An API server holding
-// an older EgressPolicy CRD prunes fields it does not know, and a pruned
-// field whose absence allows more (routes, paths) silently widens a policy.
-// The gateway cannot see what was pruned, so it reads the CRD itself and
-// decides no policy while the CRD's schema revision is missing, unreadable or
-// older than v1alpha1.SchemaRevision. The reverse skew, a newer CRD under
-// this gateway, shows as fields this build does not know: such a policy is
-// rejected as Invalid (decodePolicy).
-
-var crdGVR = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
-
 var policyGVR = v1alpha1.GroupVersion.WithResource("egresspolicies")
-
-// checkSchemaRevision says whether the EgressPolicy CRD, as last watched
-// (crd is nil when it does not exist), carries a schema revision this build
-// can decide policies under.
-func checkSchemaRevision(crd *metav1.ObjectMeta) error {
-	if crd == nil {
-		return fmt.Errorf("CRD %s not found", v1alpha1.EgressPolicyCRDName)
-	}
-	raw, ok := crd.Annotations[v1alpha1.SchemaRevisionAnnotation]
-	if !ok {
-		return fmt.Errorf("CRD %s has no %s annotation", v1alpha1.EgressPolicyCRDName, v1alpha1.SchemaRevisionAnnotation)
-	}
-	rev, err := strconv.Atoi(raw)
-	if err != nil {
-		return fmt.Errorf("CRD %s: %s %q is not a number", v1alpha1.EgressPolicyCRDName, v1alpha1.SchemaRevisionAnnotation, raw)
-	}
-	if rev < v1alpha1.SchemaRevision {
-		return fmt.Errorf("CRD %s has schema revision %d, older than this gateway's %d: it may have pruned fields that narrow policies",
-			v1alpha1.EgressPolicyCRDName, rev, v1alpha1.SchemaRevision)
-	}
-	return nil
-}
 
 // decodePolicy is policy.Decode, the decoder every component shares:
 // fields this build does not know (from a newer CRD, or misspelled)

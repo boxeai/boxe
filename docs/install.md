@@ -70,7 +70,7 @@ Pinned copies live under `deploy/agent-sandbox/`, `deploy/cert-manager/`, and [`
 
 ## Choose the install settings
 
-Chart `settings.*` values render into immutable ConfigMap `boxe-system/boxe-install` (read by every component and `boxectl`). Choose these before installing — changing them later requires deleting the ConfigMap, upgrading, and restarting components ([Operations](guides/operations.md#upgrades-and-the-crd-skew-guard)):
+Chart `settings.*` values render into immutable ConfigMap `boxe-system/boxe-install` (read by every component and `boxectl`). Choose these before installing — changing them later requires deleting the ConfigMap, upgrading, and restarting components ([Operations](guides/operations.md#upgrades)):
 
 | Value | Default | Purpose |
 |---|---|---|
@@ -117,7 +117,7 @@ helm upgrade --install boxe deploy/charts/boxe \
   --namespace boxe-system --create-namespace --server-side=true -f my-values.yaml
 ```
 
-The chart installs into `boxe-system` only and deploys CRDs (`crds/`), `boxe-install`, schema sentinels (never delete them), admission policies, cert-manager `Certificate`s + `boxe-ca-rotate`, one-time key init Jobs, and all boxe workloads.
+The chart installs into `boxe-system` only and deploys CRDs (`crds/`), `boxe-install`, admission policies, cert-manager `Certificate`s + `boxe-ca-rotate`, one-time key init Jobs, and all boxe workloads.
 
 **Upgrading CRDs:** Helm does not upgrade `crds/`. For Flux, set `install.crds: CreateReplace` and `upgrade.crds: CreateReplace`; for Argo CD, enable `ServerSideApply=true`; with plain Helm, apply `crds/` before `helm upgrade` ([Upgrade](#upgrade)).
 
@@ -192,19 +192,7 @@ kubectl get clustertrustbundles
 kubectl get nodes -l boxe.dev/sandbox-node=true -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints[*].key
 ```
 
-Confirm all seven `ClusterTrustBundle`s exist (within 1–2 minutes) and every sandbox node keeps `boxe.dev/sandbox-node` without `boxe.dev/not-enforcing`. Then verify the CRD skew-guard gauges are all `0`:
-
-```shell
-kubectl -n boxe-system port-forward deploy/boxe-controller 9091:9091 >/dev/null & sleep 3
-curl -s localhost:9091/metrics | grep -E '^boxe_(egress_policy_crd_schema_outdated|egress_policy_schema_sentinel_invalid|ingress_policy_schema_sentinel_invalid) '
-kill $!
-```
-
-```text
-boxe_egress_policy_crd_schema_outdated 0
-boxe_egress_policy_schema_sentinel_invalid 0
-boxe_ingress_policy_schema_sentinel_invalid 0
-```
+Confirm all seven `ClusterTrustBundle`s exist (within 1–2 minutes) and every sandbox node keeps `boxe.dev/sandbox-node` without `boxe.dev/not-enforcing`.
 
 Build `boxectl` and verify end to end starting at [quickstart step 4](quickstart.md#4-create-a-sandbox):
 
@@ -214,7 +202,7 @@ go build -o bin/boxectl ./cmd/boxectl && export PATH="$PWD/bin:$PATH"
 
 ## Upgrade
 
-Always apply the new release's CRDs first (never downgrade CRDs), then upgrade the Helm release with the same values ([Operations](guides/operations.md#upgrades-and-the-crd-skew-guard)):
+Always apply the new release's CRDs first (never downgrade CRDs), then upgrade the Helm release with the same values ([Operations](guides/operations.md#upgrades)):
 
 ```shell
 helm pull oci://ghcr.io/boxeai/boxe/charts/boxe --version <version> --untar --untardir boxe-<version>

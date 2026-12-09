@@ -135,13 +135,9 @@ func (s *fmSuite) nodeMetric(name string) (float64, bool) {
 }
 
 // keeps are the held streams of the narrowing cases: inspected and passthrough,
-// and a WebSocket through both gateways when the sandboxToken rule exists.
+// and a WebSocket through both gateways.
 func (s *fmSuite) keeps(every time.Duration, secs int) map[string]*fmKeep {
-	ks := map[string]*fmKeep{fmKeepTLS: s.keep("tls", every, secs), fmKeepPass: s.keep("pass", every, secs)}
-	if s.noEffects == "" {
-		ks[fmKeepWS] = s.keep(fmWS, every, secs)
-	}
-	return ks
+	return map[string]*fmKeep{fmKeepTLS: s.keep("tls", every, secs), fmKeepPass: s.keep("pass", every, secs), fmKeepWS: s.keep(fmWS, every, secs)}
 }
 
 // policyDeleted: the policy of held streams is deleted; every held

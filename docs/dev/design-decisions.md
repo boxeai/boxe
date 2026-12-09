@@ -11,7 +11,7 @@ Lasting architectural choices that shape boxe and would look surprising without 
 ## One Helm chart with CRDs in `crds/`
 
 - **Decision:** boxe installs from one Helm chart (`deploy/charts/boxe`), released as `boxe` in `boxe-system` only, with CRDs in `crds/` and plain Envoy configs in `envoy/`.
-- **Why:** Helm is standard for Kubernetes and GitOps (Flux, Argo CD), derives shared values like the trust domain into Envoy configs, establishes CRDs before schema sentinels, and refuses to delete CRDs on uninstall.
+- **Why:** Helm is standard for Kubernetes and GitOps (Flux, Argo CD), derives shared values like the trust domain into Envoy configs, establishes CRDs before templates, and refuses to delete CRDs on uninstall.
 - **Tradeoffs:** Plain `helm upgrade` does not upgrade `crds/` (GitOps tools do; Helm users apply `crds/` first). Fixed `boxe-system` namespace because SPIFFE IDs and admission policies reference it. Init Jobs are hash-named because Job pod templates are immutable.
 - **Rejected:** Separate CRD chart (two releases to order), CRDs in `templates/` (uninstall wipes user objects), Helm hooks for init Jobs (deadlock with `--wait`), kustomize alongside Helm (drift).
 
@@ -85,12 +85,12 @@ Lasting architectural choices that shape boxe and would look surprising without 
 - **Tradeoffs:** External controllers acting for users must impersonate them.
 - **Rejected:** Mutating webhook, controller-wide user impersonation.
 
-## Non-pruning policy CRDs with schema sentinels
+## Widening fields ship in a new API version; strict decoding everywhere
 
-- **Decision:** Policy CRDs set `x-kubernetes-preserve-unknown-fields: true`, `EgressPolicy` carries a monotonic `schema-revision` guarded by admission, and gateways/controller accept a policy LIST only when `boxe-system/boxe-schema-sentinel` and its canaries return intact, using strict decoding everywhere.
-- **Why:** An API server holding an older CRD silently prunes unknown fields; pruning a widening field (`routes`, `paths`) silently allows more traffic.
-- **Tradeoffs:** Misspelled fields are accepted by the API server and rejected later as `Invalid`. A missing sentinel fails all egress/ingress closed. (Candidate for retirement once the API freezes; see [simplification](simplification.md).)
-- **Rejected:** Per-policy field annotations, guarding CRD updates alone, time-based cache settle windows.
+- **Decision:** Any policy field whose absence allows more (`routes`, `paths`, selectors) is never added to a released API version — it ships in a new version. `Sandbox` and `SandboxClass` schemas are shaped so absence allows less (enforced by unit tests). Policy CRDs keep `x-kubernetes-preserve-unknown-fields: true` and all readers decode strictly (`policy.Decode` / `ingresspolicy.Decode`).
+- **Why:** Prevents silent policy widening across API upgrades without maintaining runtime schema sentinels, revision guards, or unpaged LIST gates.
+- **Tradeoffs:** Misspelled policy fields are accepted by the API server and rejected as `Invalid` by controllers/gateways (`boxectl lint` catches them offline). Nothing detects a deliberate downgrade to an older, pruning CRD (see [security](../security.md#residual-risks)).
+- **Rejected:** Runtime schema sentinels and CRD revision guards (high complexity before any API version is released).
 
 ## Narrowing resets tunnels; positive API freshness fails closed
 

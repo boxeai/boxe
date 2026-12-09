@@ -26,8 +26,7 @@ var docsReferencePages = []struct {
 // written as the schema golden tests write it ("[]" is every item of a
 // list), for example `spec.rules[].https.routes[].methods`. The fields of
 // a metav1.Condition (under status.conditions[]) are not listed: the page
-// documents status.conditions and its types and reasons. The schema
-// sentinel's canary is not a field of the API and is not in the CRD.
+// documents status.conditions and its types and reasons.
 func TestDocsReference(t *testing.T) {
 	for _, p := range docsReferencePages {
 		t.Run(filepath.Base(p.page), func(t *testing.T) {
@@ -93,4 +92,9 @@ func crdFieldPaths(t *testing.T, file string) []string {
 	}
 	slices.Sort(fields)
 	return fields
+}
+
+type schemaNode struct {
+	Properties map[string]schemaNode `json:"properties"`
+	Items      *schemaNode           `json:"items"`
 }

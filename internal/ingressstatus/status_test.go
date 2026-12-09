@@ -1,7 +1,6 @@
 package ingressstatus
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,7 +23,6 @@ import (
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/ingress"
 	"github.com/boxeai/boxe/internal/ingresspolicy"
-	"github.com/boxeai/boxe/internal/policyschema"
 )
 
 func obj(t *testing.T, s string) *unstructured.Unstructured {
@@ -43,7 +41,7 @@ func obj(t *testing.T, s string) *unstructured.Unstructured {
 const goodPolicy = `
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
-metadata: {name: good, namespace: team, generation: 3}
+metadata: {name: good, namespace: team, generation: 3, uid: u-good}
 spec:
   sandboxSelector: {matchLabels: {boxe.dev/profile: x}}
   rules:
@@ -56,7 +54,7 @@ spec:
 const badValue = `
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
-metadata: {name: bad, namespace: team, generation: 1}
+metadata: {name: bad, namespace: team, generation: 1, uid: u-bad}
 spec:
   sandboxSelector: {matchLabels: {boxe.dev/profile: "not a value!"}}
   rules:
@@ -68,7 +66,7 @@ spec:
 const unknownField = `
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
-metadata: {name: newer, namespace: team, generation: 1}
+metadata: {name: newer, namespace: team, generation: 1, uid: u-newer}
 spec:
   sandboxSelector: {}
   rules:
@@ -158,12 +156,11 @@ func newController(t *testing.T, in *Input, p *fakePatcher) (*Controller, *Metri
 	}, m
 }
 
-// TestStatusWrites: one guarded patch per policy whose condition changes,
-// none for the sentinel, none again once written.
+// TestStatusWrites: one patch per policy whose condition changes, none
+// again once written.
 func TestStatusWrites(t *testing.T) {
 	good, bad := obj(t, goodPolicy), obj(t, badValue)
-	sentinel := policyschema.Ingress.Sentinel()
-	in := &Input{Policies: []*unstructured.Unstructured{good, bad, sentinel}}
+	in := &Input{Policies: []*unstructured.Unstructured{good, bad}}
 	p := &fakePatcher{}
 	c, m := newController(t, in, p)
 	c.Sync(context.Background())
@@ -174,9 +171,6 @@ func TestStatusWrites(t *testing.T) {
 	for _, call := range p.calls {
 		byName[call.ref.Name] = call
 	}
-	if _, ok := byName[sentinel.GetName()]; ok && len(byName) != 2 {
-		t.Fatal("the sentinel got a status")
-	}
 	for name, want := range map[string]struct {
 		u      *unstructured.Unstructured
 		status string
@@ -186,8 +180,8 @@ func TestStatusWrites(t *testing.T) {
 		if !ok {
 			t.Fatalf("no patch for %s", name)
 		}
-		if call.patch[0]["op"] != "test" || call.patch[0]["path"] != "/spec" {
-			t.Fatalf("%s: first op %v, want the /spec test", name, call.patch[0])
+		if call.patch[0]["op"] != "test" || call.patch[0]["path"] != "/metadata/uid" || call.patch[0]["value"] != string(want.u.GetUID()) {
+			t.Fatalf("%s: first op %v, want the /metadata/uid test", name, call.patch[0])
 		}
 		st := call.patch[1]["value"].(map[string]any)
 		cond := st["conditions"].([]any)[0].(map[string]any)
@@ -232,9 +226,10 @@ func TestStatusWrites(t *testing.T) {
 	}
 }
 
-// TestStatusPatchGuardsServedSpec: the first op tests /spec against
-// the spec exactly as served, fields this build does not know included.
-func TestStatusPatchGuardsServedSpec(t *testing.T) {
+// TestStatusPatchTestsUID: the first op tests /metadata/uid, so a policy
+// re-created under the same name is not written from the old one's verdict;
+// the second adds the status.
+func TestStatusPatchTestsUID(t *testing.T) {
 	u := obj(t, unknownField)
 	p := &fakePatcher{}
 	c, _ := newController(t, &Input{Policies: []*unstructured.Unstructured{u}}, p)
@@ -250,53 +245,19 @@ func TestStatusPatchGuardsServedSpec(t *testing.T) {
 	if err := json.Unmarshal(p.calls[0].raw, &ops); err != nil {
 		t.Fatal(err)
 	}
-	want, _ := json.Marshal(u.Object["spec"])
-	if len(ops) != 2 || ops[0].Op != "test" || ops[0].Path != "/spec" || !bytes.Equal(ops[0].Value, want) {
-		t.Fatalf("ops %s, want the test of /spec against %s first", p.calls[0].raw, want)
+	if len(ops) != 2 || ops[0].Op != "test" || ops[0].Path != "/metadata/uid" || string(ops[0].Value) != `"u-newer"` {
+		t.Fatalf("ops %s, want the test of /metadata/uid first", p.calls[0].raw)
 	}
 	if ops[1].Op != "add" || ops[1].Path != "/status" {
 		t.Errorf("second op %s %s", ops[1].Op, ops[1].Path)
 	}
-	if !bytes.Contains(ops[0].Value, []byte(`"when"`)) {
-		t.Error("the guard dropped a field this build does not know")
-	}
-}
-
-// TestNoWritesUntrusted: while the sentinel is missing or pruned the
-// controller writes nothing, the gauge says why, and a pending change is
-// written once trusted again.
-func TestNoWritesUntrusted(t *testing.T) {
-	for _, sentinelErr := range []error{
-		policyschema.Ingress.CheckSentinel(nil),
-		policyschema.Ingress.CheckSentinel(pruned(policyschema.Ingress.Sentinel(), "spec.sandboxSelector.matchLabels")),
-	} {
-		if !errors.Is(sentinelErr, policyschema.ErrIngressSentinel) {
-			t.Fatalf("not a sentinel error: %v", sentinelErr)
-		}
-		in := &Input{SentinelErr: sentinelErr, Policies: []*unstructured.Unstructured{obj(t, goodPolicy)}}
-		p := &fakePatcher{}
-		c, m := newController(t, in, p)
-		c.Sync(context.Background())
-		if len(p.calls) != 0 {
-			t.Fatalf("%d patches under %v", len(p.calls), sentinelErr)
-		}
-		if testutil.ToFloat64(m.SentinelInvalid) != 1 || testutil.ToFloat64(m.Writes.WithLabelValues("ok")) != 0 {
-			t.Error("gauge or writes counter wrong while untrusted")
-		}
-		in.SentinelErr = nil
-		c.Sync(context.Background())
-		if len(p.calls) != 1 || testutil.ToFloat64(m.SentinelInvalid) != 0 {
-			t.Errorf("after trust returned: %d patches, gauge %v", len(p.calls), testutil.ToFloat64(m.SentinelInvalid))
-		}
-	}
 }
 
 // TestPatchErrorsRetried: a refused patch (such as the 422 of a failed
-// /spec test) is not counted as written and is made again next round; a
-// policy with no served spec is never written.
+// /metadata/uid test) is not counted as written and is made again next
+// round.
 func TestPatchErrorsRetried(t *testing.T) {
-	noSpec := obj(t, `{apiVersion: boxe.boxeai.github.io/v1alpha1, kind: IngressPolicy, metadata: {name: nospec, namespace: team}}`)
-	in := &Input{Policies: []*unstructured.Unstructured{obj(t, goodPolicy), noSpec}}
+	in := &Input{Policies: []*unstructured.Unstructured{obj(t, goodPolicy)}}
 	p := &fakePatcher{err: errors.New("the server rejected our request due to an error in our request (422)")}
 	c, m := newController(t, in, p)
 	c.Sync(context.Background())
@@ -304,95 +265,44 @@ func TestPatchErrorsRetried(t *testing.T) {
 	if len(p.calls) != 2 {
 		t.Fatalf("%d patches, want the one policy twice", len(p.calls))
 	}
-	for _, call := range p.calls {
-		if call.ref.Name == "nospec" {
-			t.Fatal("a policy without a served spec was written")
-		}
-	}
 	if testutil.ToFloat64(m.Writes.WithLabelValues("error")) != 2 || c.Ready() == nil {
 		t.Error("errors not counted, or ready after failed writes")
 	}
 }
 
-// --- Watcher, against fake ListerWatchers.
+// --- Watcher, against a fake ListerWatcher.
 
 type fakeLW struct {
-	mu       sync.Mutex
-	list     func() []unstructured.Unstructured
-	lists    []metav1.ListOptions
-	watchers []*watch.FakeWatcher
-	meta     bool
+	mu      sync.Mutex
+	list    func() []unstructured.Unstructured
+	listErr error
+	lists   int
 }
 
-func (f *fakeLW) ListWithContext(_ context.Context, o metav1.ListOptions) (runtime.Object, error) {
+func (f *fakeLW) ListWithContext(context.Context, metav1.ListOptions) (runtime.Object, error) {
 	f.mu.Lock()
-	f.lists = append(f.lists, o)
-	n, list := len(f.lists), f.list
-	f.mu.Unlock()
-	items := list()
-	if f.meta {
-		l := &metav1.PartialObjectMetadataList{}
-		l.ResourceVersion = strconv.Itoa(n)
-		for _, it := range items {
-			l.Items = append(l.Items, metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{Name: it.GetName(), Generation: it.GetGeneration(), ResourceVersion: "1"}})
-		}
-		return l, nil
+	defer f.mu.Unlock()
+	f.lists++
+	if f.listErr != nil {
+		return nil, f.listErr
 	}
-	l := &unstructured.UnstructuredList{Items: items}
-	l.SetResourceVersion(strconv.Itoa(n))
+	l := &unstructured.UnstructuredList{Items: f.list()}
+	l.SetResourceVersion(strconv.Itoa(f.lists))
 	return l, nil
 }
 
+// WatchWithContext refuses a streamed LIST (WatchList), as an API server
+// without it does, so the reflector falls back to a LIST.
 func (f *fakeLW) WatchWithContext(_ context.Context, o metav1.ListOptions) (watch.Interface, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	if o.SendInitialEvents != nil && *o.SendInitialEvents {
 		return nil, errors.New("WatchList not supported")
 	}
-	fw := watch.NewFakeWithChanSize(16, false)
-	f.watchers = append(f.watchers, fw)
-	return fw, nil
-}
-
-func (f *fakeLW) set(list func() []unstructured.Unstructured) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.list = list
-}
-
-func (f *fakeLW) nLists() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.lists)
-}
-
-func (f *fakeLW) lastWatcher() *watch.FakeWatcher {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.watchers) == 0 {
-		return nil
-	}
-	return f.watchers[len(f.watchers)-1]
-}
-
-func pruned(u *unstructured.Unstructured, fields ...string) *unstructured.Unstructured {
-	u = u.DeepCopy()
-	for _, f := range fields {
-		policyschema.PruneField(u.Object, f)
-	}
-	return u
-}
-
-func crdItem(gen int64) unstructured.Unstructured {
-	u := unstructured.Unstructured{Object: map[string]any{}}
-	u.SetName(v1alpha1.IngressPolicyCRDName)
-	u.SetGeneration(gen)
-	return u
+	return watch.NewFakeWithChanSize(16, false), nil
 }
 
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
@@ -401,96 +311,32 @@ func eventually(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-func startWatcher(t *testing.T, crd, pol *fakeLW) *Watcher {
-	t.Helper()
-	w, err := newWatcher(crd, pol, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+// TestWatcherState: State fails while the LISTs fail (nothing is computed
+// or written then), and once one succeeds it is the policies as served.
+func TestWatcherState(t *testing.T) {
+	good := obj(t, goodPolicy)
+	pol := &fakeLW{list: func() []unstructured.Unstructured { return []unstructured.Unstructured{*good} }, listErr: errors.New("connection refused")}
+	w, err := newWatcher(pol, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	w.Run(ctx)
-	return w
-}
-
-// TestWatcherListGate: a LIST whose sentinel is pruned (any one field) or
-// missing gives SentinelErr and no policies; an intact one gives the
-// policies as served, without the sentinel; LISTs are unpaged.
-func TestWatcherListGate(t *testing.T) {
-	good := obj(t, goodPolicy)
-	sentinel := policyschema.Ingress.Sentinel()
-	for _, tc := range []struct {
-		name  string
-		items []unstructured.Unstructured
-	}{
-		{"missing", []unstructured.Unstructured{*good}},
-		{"pruned matchLabels", []unstructured.Unstructured{*pruned(good, "spec.sandboxSelector.matchLabels"), *pruned(sentinel, "spec.sandboxSelector.matchLabels")}},
-		{"pruned sandboxes selector", []unstructured.Unstructured{*good, *pruned(sentinel, "spec.rules[].from[].sandboxes.matchExpressions")}},
-		{"pruned emails", []unstructured.Unstructured{*good, *pruned(sentinel, "spec.rules[].from[].emails")}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			crd := &fakeLW{meta: true, list: func() []unstructured.Unstructured { return []unstructured.Unstructured{crdItem(1)} }}
-			pol := &fakeLW{list: func() []unstructured.Unstructured { return tc.items }}
-			w := startWatcher(t, crd, pol)
-			var in Input
-			eventually(t, "a refused LIST", func() bool {
-				var err error
-				in, err = w.State()
-				return err == nil && in.SentinelErr != nil
-			})
-			if !errors.Is(in.SentinelErr, policyschema.ErrIngressSentinel) || len(in.Policies) != 0 {
-				t.Fatalf("state %+v", in)
-			}
-			// Intact again: the policies, as served.
-			pol.set(func() []unstructured.Unstructured { return []unstructured.Unstructured{*good, *sentinel} })
-			eventually(t, "a trusted LIST", func() bool {
-				var err error
-				in, err = w.State()
-				return err == nil && in.SentinelErr == nil
-			})
-			if len(in.Policies) != 1 || in.Policies[0].GetName() != "good" {
-				t.Fatalf("policies %v", in.Policies)
-			}
-			for _, o := range pol.lists {
-				if o.Limit != 0 || o.Continue != "" {
-					t.Errorf("paged LIST %+v", o)
-				}
-			}
-		})
+	eventually(t, "a failed LIST", func() bool { pol.mu.Lock(); defer pol.mu.Unlock(); return pol.lists > 0 })
+	if _, err := w.State(); err == nil {
+		t.Fatal("state read while the LISTs fail")
 	}
-}
-
-// TestWatcherCachedSentinel: after a trusted LIST, the sentinel deleted or
-// pruned by a watch event makes the state untrusted again; and a CRD
-// generation change re-opens the watch (a new LIST).
-func TestWatcherCachedSentinel(t *testing.T) {
-	good := obj(t, goodPolicy)
-	sentinel := policyschema.Ingress.Sentinel()
-	sentinel.SetResourceVersion("1")
-	crd := &fakeLW{meta: true, list: func() []unstructured.Unstructured { return []unstructured.Unstructured{crdItem(1)} }}
-	pol := &fakeLW{list: func() []unstructured.Unstructured { return []unstructured.Unstructured{*good, *sentinel} }}
-	w := startWatcher(t, crd, pol)
-	trusted := func() bool { in, err := w.State(); return err == nil && in.SentinelErr == nil }
-	untrusted := func() bool { in, err := w.State(); return err == nil && in.SentinelErr != nil }
-	eventually(t, "trusted", trusted)
-
-	p := pruned(sentinel, "spec.rules[].from[].sandboxes.matchLabels")
-	p.SetResourceVersion("2")
-	eventually(t, "a policy watch", func() bool { return pol.lastWatcher() != nil })
-	pol.lastWatcher().Modify(p)
-	eventually(t, "untrusted after a pruned watch event", untrusted)
-	s3 := sentinel.DeepCopy()
-	s3.SetResourceVersion("3")
-	pol.lastWatcher().Modify(s3)
-	eventually(t, "trusted again", trusted)
-	pol.lastWatcher().Delete(s3)
-	eventually(t, "untrusted after the sentinel is deleted", untrusted)
-
-	// A CRD change re-opens the watch with a new LIST.
-	before := pol.nLists()
-	eventually(t, "a CRD watch", func() bool { return crd.lastWatcher() != nil })
-	c2 := crdItem(2)
-	crd.lastWatcher().Modify(&metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{Name: c2.GetName(), Generation: 2, ResourceVersion: "2"}})
-	eventually(t, "a new LIST after the CRD change", func() bool { return pol.nLists() > before })
-	eventually(t, "trusted under the new generation", trusted)
+	pol.mu.Lock()
+	pol.listErr = nil
+	pol.mu.Unlock()
+	var in Input
+	eventually(t, "a successful LIST", func() bool {
+		var err error
+		in, err = w.State()
+		return err == nil
+	})
+	if len(in.Policies) != 1 || in.Policies[0].GetName() != "good" {
+		t.Fatalf("policies %v", in.Policies)
+	}
 }

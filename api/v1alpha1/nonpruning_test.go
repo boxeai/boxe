@@ -1,15 +1,11 @@
 package v1alpha1_test
 
 import (
-	"errors"
 	"os"
 	"slices"
 	"testing"
 
 	"sigs.k8s.io/yaml"
-
-	"github.com/boxeai/boxe/api/v1alpha1"
-	"github.com/boxeai/boxe/internal/policyschema"
 )
 
 // fullNode is a schema node with what the non-pruning tests look at.
@@ -22,7 +18,7 @@ type fullNode struct {
 }
 
 // objectNodes reads a CRD and returns the object nodes of its spec schema,
-// "spec" included, in the path syntax of v1alpha1.SchemaCanaryNodes, split
+// "spec" included, in the path syntax spec.rules[].https, split
 // by whether each carries x-kubernetes-preserve-unknown-fields: true.
 func objectNodes(t *testing.T, file string) (marked, unmarked []string) {
 	t.Helper()
@@ -87,70 +83,25 @@ func objectNodes(t *testing.T, file string) (marked, unmarked []string) {
 	return marked, unmarked
 }
 
-// TestCRDNonPruning: every object node of the EgressPolicy spec schema
-// carries x-kubernetes-preserve-unknown-fields (a node without it prunes
-// again, TestNonPruningUnderSkew); the sentinel sets the canary at each of
-// them it can reach; and the LIST gate refuses the sentinel with any one
-// canary pruned.
+// TestCRDNonPruning: every object node of the policy CRDs' spec schemas
+// carries x-kubernetes-preserve-unknown-fields (hack/crd-preserve), so a
+// field the schema does not know is kept and the components reject the
+// policy as Invalid.
 func TestCRDNonPruning(t *testing.T) {
-	marked, unmarked := objectNodes(t, "../../deploy/charts/boxe/crds/boxe.boxeai.github.io_egresspolicies.yaml")
-	if len(unmarked) > 0 {
-		t.Errorf("EgressPolicy spec object nodes without the preserve marker: %v; run make generate", unmarked)
-	}
-	// The CRD refuses these on http rules: no stored policy holds
-	// them, and the sentinel cannot set them.
-	unreachable := []string{
-		"spec.rules[].http.effects.resignAwsSigV4",
-		"spec.rules[].http.effects.resignAwsSigV4.endpoint",
-		"spec.rules[].http.effects.sandboxToken",
-	}
-	want := slices.DeleteFunc(slices.Clone(marked), func(n string) bool { return slices.Contains(unreachable, n) })
-	if got := slices.Sorted(slices.Values(v1alpha1.SchemaCanaryNodes)); !slices.Equal(got, want) {
-		t.Errorf("v1alpha1.SchemaCanaryNodes = %v\nwant every marked node but the unreachable %v", got, want)
-	}
-	canariesChecked(t, policyschema.Egress, v1alpha1.SchemaCanaryNodes)
-}
-
-// TestIngressCRDNonPruning is TestCRDNonPruning for IngressPolicy: every
-// object node is marked, and every one carries the canary.
-func TestIngressCRDNonPruning(t *testing.T) {
-	marked, unmarked := objectNodes(t, "../../deploy/charts/boxe/crds/boxe.boxeai.github.io_ingresspolicies.yaml")
-	if len(unmarked) > 0 {
-		t.Errorf("IngressPolicy spec object nodes without the preserve marker: %v; run make generate", unmarked)
-	}
-	if got := slices.Sorted(slices.Values(v1alpha1.IngressSchemaCanaryNodes)); !slices.Equal(got, marked) {
-		t.Errorf("v1alpha1.IngressSchemaCanaryNodes = %v\nwant every marked node %v", got, marked)
-	}
-	canariesChecked(t, policyschema.Ingress, v1alpha1.IngressSchemaCanaryNodes)
-}
-
-func canariesChecked(t *testing.T, s *policyschema.Schema, nodes []string) {
-	t.Helper()
-	if err := s.CheckSentinel(s.Sentinel()); err != nil {
-		t.Fatalf("the %s sentinel fails its own check: %v", s.Kind, err)
-	}
-	for _, n := range nodes {
-		u := s.Sentinel()
-		policyschema.PruneField(u.Object, n+"."+v1alpha1.SchemaCanaryField)
-		if !errors.Is(s.CheckSentinel(u), s.Err) {
-			t.Errorf("%s: the sentinel's canary at %s pruned, and the check still passes", s.Kind, n)
+	for _, f := range []string{
+		"../../deploy/charts/boxe/crds/boxe.boxeai.github.io_egresspolicies.yaml",
+		"../../deploy/charts/boxe/crds/boxe.boxeai.github.io_ingresspolicies.yaml",
+	} {
+		if _, unmarked := objectNodes(t, f); len(unmarked) > 0 {
+			t.Errorf("%s: spec object nodes without the preserve marker: %v; run make generate", f, unmarked)
 		}
-	}
-	// A sentinel as an older install wrote it, with no canary at all, is
-	// what a pruning API server serves: refused.
-	u := s.Sentinel()
-	for _, n := range nodes {
-		policyschema.PruneField(u.Object, n+"."+v1alpha1.SchemaCanaryField)
-	}
-	if !errors.Is(s.CheckSentinel(u), s.Err) {
-		t.Errorf("%s: a sentinel without canaries passes the check", s.Kind)
 	}
 }
 
 // TestOtherCRDsPrune: only the two policy kinds are non-pruning. Sandbox and
 // SandboxClass are shaped so that a pruned field allows less
-// (docs/dev/architecture.md section 7), and keep refusing unknown fields at
-// the API server.
+// (docs/dev/design-decisions.md), and keep refusing unknown fields at the
+// API server.
 func TestOtherCRDsPrune(t *testing.T) {
 	for _, f := range []string{
 		"../../deploy/charts/boxe/crds/boxe.boxeai.github.io_sandboxes.yaml",

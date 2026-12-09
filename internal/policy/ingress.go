@@ -37,7 +37,7 @@ type Install struct {
 }
 
 // Defaults of an install, as boxe-ingress's own (--ingress-domain,
-// --token-audience) and architecture section 8.
+// --token-audience) and architecture section 9.
 const (
 	DefaultIngressDomain   = "sandboxes.internal"
 	DefaultIngressAudience = "boxe-ingress"

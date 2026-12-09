@@ -219,8 +219,7 @@ func (c *Cache) Pools(ns string) []*unstructured.Unstructured { return unstructu
 // EgressPolicies returns the cached EgressPolicies in ns ("" for all),
 // decoded as the Egress Gateway decodes them (policy.Decode): invalid
 // holds the problems of each that holds a field this build does not know,
-// which the gateway rejects as Invalid. The schema sentinel is included;
-// callers drop it where it is not a policy.
+// which the gateway rejects as Invalid.
 func (c *Cache) EgressPolicies(ns string) ([]*v1alpha1.EgressPolicy, map[policy.PolicyRef][]string) {
 	return policy.DecodeAll(unstructuredOf(c.egress, ns))
 }

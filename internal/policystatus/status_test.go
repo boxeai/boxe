@@ -13,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/policy"
@@ -20,7 +21,7 @@ import (
 
 func pol(ns, name string, labels map[string]string, rules ...v1alpha1.EgressRule) *v1alpha1.EgressPolicy {
 	return &v1alpha1.EgressPolicy{
-		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, Generation: 3},
+		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, Generation: 3, UID: types.UID("u-" + ns + "-" + name)},
 		Spec:       v1alpha1.EgressPolicySpec{SandboxSelector: metav1.LabelSelector{MatchLabels: labels}, Rules: rules},
 	}
 }
@@ -107,34 +108,11 @@ func TestCompute(t *testing.T) {
 		t.Errorf("a policy of another namespace was rejected: %+v", st)
 	}
 
-	// No condition reports the skew; Compute is never asked to under
-	// it, and even if it were it would not produce one.
-	in.SchemaErr = errors.New("CRD egresspolicies.boxe.boxeai.github.io has schema revision 1, older than this gateway's 2")
-	in.SentinelErr = errors.New("sentinel pruned")
-	for r, st := range Compute(in) {
-		if st.Reason == "SchemaOutdated" || st.Reason == "SchemaSentinelInvalid" {
-			t.Errorf("%s under schema skew: %+v", r, st)
-		}
-	}
 }
 
-// specsOf is each policy's spec as a served LIST would hold it.
-func specsOf(t *testing.T, ps ...*v1alpha1.EgressPolicy) map[policy.PolicyRef]json.RawMessage {
-	t.Helper()
-	out := map[policy.PolicyRef]json.RawMessage{}
-	for _, p := range ps {
-		b, err := json.Marshal(p.Spec)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out[ref(p.Namespace, p.Name)] = b
-	}
-	return out
-}
-
-// statusOf checks a status patch is a JSON patch whose first op tests /spec
-// against spec, and returns the status it writes.
-func statusOf(t *testing.T, b []byte, spec json.RawMessage) v1alpha1.EgressPolicyStatus {
+// statusOf checks a status patch is a JSON patch whose first op tests
+// /metadata/uid against uid, and returns the status it writes.
+func statusOf(t *testing.T, b []byte, uid string) v1alpha1.EgressPolicyStatus {
 	t.Helper()
 	var ops []struct {
 		Op    string          `json:"op"`
@@ -144,11 +122,11 @@ func statusOf(t *testing.T, b []byte, spec json.RawMessage) v1alpha1.EgressPolic
 	if err := json.Unmarshal(b, &ops); err != nil {
 		t.Fatalf("not a JSON patch: %v\n%s", err, b)
 	}
-	if len(ops) != 2 || ops[0].Op != "test" || ops[0].Path != "/spec" || ops[1].Op != "add" || ops[1].Path != "/status" {
+	if len(ops) != 2 || ops[0].Op != "test" || ops[0].Path != "/metadata/uid" || ops[1].Op != "add" || ops[1].Path != "/status" {
 		t.Fatalf("patch ops %s", b)
 	}
-	if !bytes.Equal(ops[0].Value, spec) {
-		t.Fatalf("test op value %s, want the spec as served %s", ops[0].Value, spec)
+	if want, _ := json.Marshal(uid); !bytes.Equal(ops[0].Value, want) {
+		t.Fatalf("test op value %s, want the policy's uid %s", ops[0].Value, want)
 	}
 	var st v1alpha1.EgressPolicyStatus
 	if err := json.Unmarshal(ops[1].Value, &st); err != nil {
@@ -175,7 +153,7 @@ func TestControllerSync(t *testing.T) {
 	ok := pol("team", "ok", coding, https("api.example.com"))
 	a := pol("team", "a", coding, https("x.example.com"))
 	b := pol("team", "b", coding, pass("x.example.com"))
-	in := Input{Policies: []*v1alpha1.EgressPolicy{ok, a, b}, Specs: specsOf(t, ok, a, b), Selections: []Selection{{Namespace: "team", Labels: coding}}}
+	in := Input{Policies: []*v1alpha1.EgressPolicy{ok, a, b}, Selections: []Selection{{Namespace: "team", Labels: coding}}}
 	reg := prometheus.NewRegistry()
 	m := NewMetrics(reg)
 	log := &patchLog{patches: map[policy.PolicyRef][]byte{}}
@@ -189,7 +167,7 @@ func TestControllerSync(t *testing.T) {
 	var body struct {
 		Status v1alpha1.EgressPolicyStatus `json:"status"`
 	}
-	body.Status = statusOf(t, log.patches[ref("team", "a")], in.Specs[ref("team", "a")])
+	body.Status = statusOf(t, log.patches[ref("team", "a")], uidOf(in, "a"))
 	cond := body.Status.Conditions
 	if body.Status.ObservedGeneration != 3 || len(cond) != 1 || cond[0].Type != "Accepted" || cond[0].Status != metav1.ConditionFalse ||
 		cond[0].Reason != "Conflict" || cond[0].ObservedGeneration != 3 || !cond[0].LastTransitionTime.Time.Equal(now) {
@@ -208,7 +186,7 @@ func TestControllerSync(t *testing.T) {
 	// Written status, read back: nothing changes, nothing is written.
 	for _, p := range in.Policies {
 		r := ref(p.Namespace, p.Name)
-		p.Status = statusOf(t, log.patches[r], in.Specs[r])
+		p.Status = statusOf(t, log.patches[r], string(p.UID))
 	}
 	log.patches = map[policy.PolicyRef][]byte{}
 	now = now.Add(time.Hour)
@@ -221,16 +199,15 @@ func TestControllerSync(t *testing.T) {
 	// is left alone.
 	b.Spec.Rules = []v1alpha1.EgressRule{pass("y.example.com")}
 	b.Generation = 4
-	in.Specs = specsOf(t, ok, a, b)
 	c.Sync(context.Background())
 	if len(log.patches) != 2 {
 		t.Fatalf("%d patches after the fix, want 2", len(log.patches))
 	}
-	body.Status = statusOf(t, log.patches[ref("team", "a")], in.Specs[ref("team", "a")])
+	body.Status = statusOf(t, log.patches[ref("team", "a")], uidOf(in, "a"))
 	if body.Status.Conditions[0].Status != metav1.ConditionTrue || !body.Status.Conditions[0].LastTransitionTime.Time.Equal(now) {
 		t.Fatalf("after the fix %+v", body.Status)
 	}
-	body.Status = statusOf(t, log.patches[ref("team", "b")], in.Specs[ref("team", "b")])
+	body.Status = statusOf(t, log.patches[ref("team", "b")], uidOf(in, "b"))
 	if body.Status.ObservedGeneration != 4 {
 		t.Fatalf("observedGeneration %d", body.Status.ObservedGeneration)
 	}
@@ -238,63 +215,9 @@ func TestControllerSync(t *testing.T) {
 		t.Errorf("rejected gauge %v after the fix", v)
 	}
 
-	// Under schema skew or a missing or pruned sentinel, nothing is
-	// written, a missing sentinel included; the gauges say why.
-	sentinel := v1alpha1.SchemaSentinel()
-	in.Policies = append(in.Policies, sentinel)
-	b.Spec.Rules = []v1alpha1.EgressRule{pass("z.example.com")}
-	b.Generation = 5 // a change that would otherwise be written
-	for _, tc := range []struct {
-		name                string
-		schema, sentinelErr error
-		outdated, invalid   float64
-	}{
-		{"schema outdated", errors.New("CRD has no annotation"), nil, 1, 0},
-		{"sentinel pruned", nil, errors.New("EgressPolicy schema sentinel missing or pruned: spec.rules[0].http.routes absent"), 0, 1},
-		{"sentinel missing", nil, errors.New("EgressPolicy schema sentinel missing or pruned: boxe-system/boxe-schema-sentinel not found"), 0, 1},
-		{"both", errors.New("revision 1"), errors.New("pruned"), 1, 1},
-	} {
-		in.SchemaErr, in.SentinelErr = tc.schema, tc.sentinelErr
-		log.patches = map[policy.PolicyRef][]byte{}
-		okBefore, errBefore := testutil.ToFloat64(m.Writes.WithLabelValues("ok")), testutil.ToFloat64(m.Writes.WithLabelValues("error"))
-		c.Sync(context.Background())
-		if len(log.patches) != 0 {
-			t.Errorf("%s: %d status patches, want none", tc.name, len(log.patches))
-		}
-		if testutil.ToFloat64(m.SchemaOutdated) != tc.outdated || testutil.ToFloat64(m.SentinelInvalid) != tc.invalid {
-			t.Errorf("%s: gauges outdated %v invalid %v", tc.name, testutil.ToFloat64(m.SchemaOutdated), testutil.ToFloat64(m.SentinelInvalid))
-		}
-		if testutil.ToFloat64(m.Writes.WithLabelValues("ok")) != okBefore || testutil.ToFloat64(m.Writes.WithLabelValues("error")) != errBefore {
-			t.Errorf("%s: the writes counter moved", tc.name)
-		}
-	}
-	// Trusted again: the pending change is written, the sentinel never.
-	in.SchemaErr, in.SentinelErr = nil, nil
-	in.Policies = in.Policies[:len(in.Policies)-1]
-	in.Specs = specsOf(t, ok, a, b)
-	c.Sync(context.Background())
-	if testutil.ToFloat64(m.SchemaOutdated) != 0 || testutil.ToFloat64(m.SentinelInvalid) != 0 {
-		t.Errorf("gauges not cleared")
-	}
-	if _, ok := log.patches[ref("team", "b")]; !ok {
-		t.Errorf("the pending change was not written once trusted")
-	}
-	if _, ok := log.patches[ref(sentinel.Namespace, sentinel.Name)]; ok {
-		t.Errorf("a status was written to the sentinel")
-	}
-	// A policy with no served spec is not written (nothing to guard with).
-	b.Generation = 6
-	delete(in.Specs, ref("team", "b"))
-	log.patches = map[policy.PolicyRef][]byte{}
-	c.Sync(context.Background())
-	if _, ok := log.patches[ref("team", "b")]; ok || c.Ready() == nil {
-		t.Errorf("a status written without a served spec (ready %v)", c.Ready())
-	}
-	in.Specs = specsOf(t, ok, a, b)
-
 	// A failed write leaves the controller unready; an unreadable source too.
 	log.fail = true
-	in.SchemaErr = nil
+	b.Generation = 5
 	c.Sync(context.Background())
 	if c.Ready() == nil || testutil.ToFloat64(m.Writes.WithLabelValues("error")) == 0 {
 		t.Errorf("failed writes not reported")
@@ -306,15 +229,25 @@ func TestControllerSync(t *testing.T) {
 	}
 }
 
-// TestStatusPatchGuardsServedSpec: the /spec test op carries the spec as
-// served, byte for byte, fields this build does not know included.
-func TestStatusPatchGuardsServedSpec(t *testing.T) {
+// uidOf is the uid of the policy name in team.
+func uidOf(in Input, name string) string {
+	for _, p := range in.Policies {
+		if p.Namespace == "team" && p.Name == name {
+			return string(p.UID)
+		}
+	}
+	return ""
+}
+
+// TestStatusPatchTestsUID: the first op tests /metadata/uid, so a policy
+// re-created under the same name is not written from the old one's verdict.
+func TestStatusPatchTestsUID(t *testing.T) {
 	p := pol("team", "a", nil, https("api.example.com"))
-	served := json.RawMessage(`{"futureField":{"x":[1,2]},"rules":[{"https":{"hosts":["api.example.com"],"futureRuleField":true}}],"sandboxSelector":{}}`)
+	p.UID = "u-a"
 	log := &patchLog{patches: map[policy.PolicyRef][]byte{}}
 	c := &Controller{Source: func() (Input, error) {
-		return Input{Policies: []*v1alpha1.EgressPolicy{p}, Specs: map[policy.PolicyRef]json.RawMessage{ref("team", "a"): served}}, nil
+		return Input{Policies: []*v1alpha1.EgressPolicy{p}}, nil
 	}, Patch: log.patch, Metrics: NewMetrics(prometheus.NewRegistry()), Log: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))}
 	c.Sync(context.Background())
-	statusOf(t, log.patches[ref("team", "a")], served)
+	statusOf(t, log.patches[ref("team", "a")], "u-a")
 }

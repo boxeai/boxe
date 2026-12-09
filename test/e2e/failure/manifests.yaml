@@ -25,11 +25,7 @@ spec:
   # Rules 3 to 5 are the suite's only credential configuration (with the
   # Secrets fm-token and fm-static and the grant of boxe-e2e-failure to
   # itself, created by the test): convert them here
-  # when the credential API changes. On a cluster whose
-  # EgressPolicy CRD is another schema revision than this tree's, the test
-  # leaves out everything between the fm:effects markers and skips the
-  # cases that need it.
-  # fm:effects-begin
+  # when the credential API changes.
   # 3: a replaceHeaders credential (boxe-credprovider-k8s).
   - https:
       hosts: [www.example.com]
@@ -50,7 +46,6 @@ spec:
   - https:
       hosts: [8080-fm-a.direct.boxe-e2e-failure.sandboxes.internal]
       effects: {sandboxToken: {audience: boxe-ingress}}
-  # fm:effects-end
 ---
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy
