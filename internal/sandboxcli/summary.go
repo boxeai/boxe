@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -100,6 +99,8 @@ type templateInfo struct {
 	Labels map[string]string
 }
 
+const unknownTrustDomain = "<trust-domain>"
+
 // Warning texts. Tests match on these prefixes.
 const (
 	warnNotBound          = "the claim is not bound to a Sandbox yet"
@@ -112,16 +113,17 @@ const (
 	warnPodNotReady       = "pod %s is not Ready yet"
 )
 
-// Summarize builds the summary. st names the trust domain.
-func Summarize(o observed, st site, _ time.Time) Summary {
+// Summarize builds the summary under trustDomain (placeholder when empty).
+func Summarize(o observed, trustDomain string) Summary {
 	s := Summary{
 		Kind: KindBoxeSandbox, Name: o.claim.Name, Namespace: o.claim.Namespace, WarmPool: o.claim.WarmPool,
 		Sandbox: o.claim.SandboxName, Labels: map[string]string{},
 		EgressPolicies: []PolicyStatus{}, Warnings: []string{},
 	}
 	warn := func(f string, a ...any) { s.Warnings = append(s.Warnings, fmt.Sprintf(f, a...)) }
-	s.Warnings = append(s.Warnings, st.Warnings...)
-	trustDomain := st.trustDomain()
+	if trustDomain == "" {
+		trustDomain = unknownTrustDomain
+	}
 
 	// Binding: the one live pod in state Claimed for this claim.
 	var bound []sandboxbinding.Binding

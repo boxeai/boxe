@@ -94,10 +94,9 @@ func runCreate(args []string, env Env) error {
 	if o.noWait {
 		return nil
 	}
-	timeout := &o.timeout
 
-	fmt.Fprintf(env.Stderr, "waiting up to %s for the Sandbox to be bound and Ready\n", *timeout)
-	wctx, wcancel := context.WithTimeout(ctx, *timeout)
+	fmt.Fprintf(env.Stderr, "waiting up to %s for the Sandbox to be bound and Ready\n", o.timeout)
+	wctx, wcancel := context.WithTimeout(ctx, o.timeout)
 	defer wcancel()
 	// Look again as soon as the Sandbox changes; the poll is the fallback
 	// when the watch cannot be opened or drops.
@@ -107,7 +106,7 @@ func runCreate(args []string, env Env) error {
 		got, err := c.getBoxe(wctx, ns, name)
 		switch {
 		case err == nil:
-			last = SummaryOfSandbox(got, env.Now())
+			last = SummaryOfSandbox(got)
 			if ready(last) {
 				return printSummary(env, f, last)
 			}
@@ -130,7 +129,7 @@ func runCreate(args []string, env Env) error {
 				_ = printSummary(env, f, last)
 			}
 			return fmt.Errorf("timed out after %s waiting for %s; the Sandbox stays (boxectl sandbox delete %s -n %s removes it)",
-				*timeout, pending(last), name, ns)
+				o.timeout, pending(last), name, ns)
 		case <-changed:
 		case <-time.After(env.PollInterval):
 		}
@@ -202,7 +201,7 @@ func runGet(args []string, env Env) error {
 	if err != nil {
 		return boxeErr(err, ns, name)
 	}
-	return printSummary(env, f, SummaryOfSandbox(sb, env.Now()))
+	return printSummary(env, f, SummaryOfSandbox(sb))
 }
 
 // boxeErr explains a failed read of boxe Sandbox ns/name.
@@ -237,7 +236,7 @@ func runList(args []string, env Env) error {
 			if err := runtime.DefaultUnstructuredConverter.FromUnstructured(boxes.Items[i].Object, &sb); err != nil {
 				return fmt.Errorf("Sandbox %s: %w", boxes.Items[i].GetName(), err)
 			}
-			out = append(out, SummaryOfSandbox(&sb, env.Now()))
+			out = append(out, SummaryOfSandbox(&sb))
 		}
 	case !noBoxe(err):
 		return fmt.Errorf("listing Sandboxes in %s: %v", ns, shortErr(err))

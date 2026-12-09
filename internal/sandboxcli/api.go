@@ -7,9 +7,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// Site is what the summary knows about the install (ReadSite).
-type Site = site
-
 // deleteSandbox deletes a boxe Sandbox in the foreground: it is gone only
 // once the claim it owns is, so waiting for it waits for the claim, even
 // for a user who may not read claims.

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -175,7 +174,7 @@ func boundPod(ctx context.Context, c *Clients, ns, name string) (*corev1.Pod, er
 // on claims for it.
 func boxePod(ctx context.Context, c *Clients, sb *v1alpha1.Sandbox) (*corev1.Pod, error) {
 	ns, name, st := sb.Namespace, sb.Name, sb.Status
-	s := SummaryOfSandbox(sb, time.Now())
+	s := SummaryOfSandbox(sb)
 	if !s.Bound || st.ClaimUID == "" || st.PodUID == "" {
 		return nil, fmt.Errorf("Sandbox %s/%s is not bound to a running Sandbox (state %s)", ns, name, s.State)
 	}

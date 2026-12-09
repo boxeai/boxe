@@ -26,8 +26,7 @@ import (
 )
 
 // getSummary is the summary boxe-controller computes from the standard
-// claim, under the install's published settings, for the boxe Sandbox's
-// status.
+// claim, under testTD, for the boxe Sandbox's status.
 func getSummary(t *testing.T, w *world) Summary {
 	t.Helper()
 	c := &Clients{Kube: w.kube, Dynamic: w.dyn}
@@ -35,7 +34,7 @@ func getSummary(t *testing.T, w *world) Summary {
 	if err != nil {
 		t.Fatalf("gather: %v", err)
 	}
-	return Summarize(o, ReadSite(context.Background(), c), testNow)
+	return Summarize(o, testTD)
 }
 
 // cliSummary is what boxectl sandbox get -o json prints for the boxe

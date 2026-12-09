@@ -34,12 +34,12 @@ const (
 // summary needs, with c and summarizes it under trustDomain.
 // boxe-controller writes the boxe Sandbox's status from it
 // (internal/sandboxreconcile); boxectl reads that status.
-func ClaimSummary(ctx context.Context, c *Clients, ns, name, trustDomain string, now time.Time) (Summary, error) {
+func ClaimSummary(ctx context.Context, c *Clients, ns, name, trustDomain string, _ time.Time) (Summary, error) {
 	o, err := c.gather(ctx, ns, name)
 	if err != nil {
 		return Summary{}, err
 	}
-	return Summarize(o, site{TrustDomain: trustDomain}, now), nil
+	return Summarize(o, trustDomain), nil
 }
 
 // StatusFromSummary is the boxe Sandbox status boxe-controller writes for a
@@ -66,7 +66,7 @@ func StatusFromSummary(s Summary) v1alpha1.SandboxStatus {
 // SummaryOfSandbox is what boxectl prints for a boxe Sandbox: its status,
 // as boxe-controller wrote it. A status for an older generation, or none,
 // is reported as such.
-func SummaryOfSandbox(sb *v1alpha1.Sandbox, _ time.Time) Summary {
+func SummaryOfSandbox(sb *v1alpha1.Sandbox) Summary {
 	st := sb.Status
 	s := Summary{
 		Kind: KindBoxeSandbox, Name: sb.Name, Namespace: sb.Namespace, Class: sb.Spec.ClassName, WarmPool: st.WarmPool,
