@@ -22,8 +22,8 @@ tests:
     credential: none
   - request: TRACE https://8080-reviewer-1.research.sandboxes.internal/v1/review
     reason: NoMatchingRoute
-  # An agent-sandbox Sandbox created without a claim has one more label.
-  - request: POST https://8080-builder.direct.research.sandboxes.internal/v1/review
+  # A name with one more label: the wildcard covers one.
+  - request: POST https://8080-builder.extra.research.sandboxes.internal/v1/review
     reason: NoMatchingRule
   # Another Team.
   - request: POST https://8080-reviewer-1.finance.sandboxes.internal/v1/review

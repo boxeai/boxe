@@ -1,10 +1,13 @@
 # A Sandbox whose pod asks for a component certificate. Admission
 # (boxe-sandbox-pod) refuses the pod, so it is never created; under
 # that, boxe-podcert would deny the request (reason SandboxPod).
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+# The Sandbox is a template, an empty warm pool and a claim of its name;
+# the test applies this file as boxe-controller (test/e2e/backend_test.go).
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: wants-component-cert, namespace: boxe-e2e-compid}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     spec:
       runtimeClassName: kata-qemu
@@ -26,3 +29,13 @@ spec:
               keyType: ECDSAP256
               maxExpirationSeconds: 3600
               credentialBundlePath: credentialbundle.pem
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: wants-component-cert, namespace: boxe-e2e-compid}
+spec: {replicas: 0, sandboxTemplateRef: {name: wants-component-cert}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: wants-component-cert, namespace: boxe-e2e-compid}
+spec: {warmPoolRef: {name: wants-component-cert}}

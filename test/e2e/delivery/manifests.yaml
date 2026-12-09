@@ -1,20 +1,25 @@
 # Ingress delivery e2e (test/e2e/delivery_test.go), namespace
 # boxe-e2e-delivery. ConfigMap idl-web (marker.txt) is created by the test.
 #
-#   idl-a     Direct Sandbox on boxe-worker: serves /t on 8080 (declared),
-#             declares 8081 with nothing listening
+#   idl-a     template, empty warm pool and claim on boxe-worker: serves
+#             /t on 8080 (declared), declares 8081 with nothing listening
 #   idl-far   the same on boxe-worker2, for the wrong-node refusal
 #   idl-warm  warm pool on boxe-worker, never claimed
 #   intruder  a valid component certificate that is not the gateway's
 #   idl-outsider  an ordinary pod on the control plane, for the direct path
+#
+# The templates, warm pools and claims are written as boxe-controller
+# (asBoxeController in test/e2e/backend_test.go), the only writer
+# boxe-backend-writer allows.
 apiVersion: v1
 kind: Namespace
 metadata: {name: boxe-e2e-delivery, labels: {boxe.dev/team: "true"}}
 ---
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: idl-a, namespace: boxe-e2e-delivery}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata: {labels: {boxe.dev/profile: e2e-delivery}}
     spec:
@@ -33,10 +38,24 @@ spec:
       volumes:
       - {name: t, configMap: {name: idl-web}}
 ---
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: idl-a, namespace: boxe-e2e-delivery}
+spec:
+  replicas: 0
+  sandboxTemplateRef: {name: idl-a}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: idl-a, namespace: boxe-e2e-delivery}
+spec:
+  warmPoolRef: {name: idl-a}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: idl-far, namespace: boxe-e2e-delivery}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata: {labels: {boxe.dev/profile: e2e-delivery}}
     spec:
@@ -54,6 +73,19 @@ spec:
         volumeMounts: [{name: t, mountPath: /t}]
       volumes:
       - {name: t, configMap: {name: idl-web}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: idl-far, namespace: boxe-e2e-delivery}
+spec:
+  replicas: 0
+  sandboxTemplateRef: {name: idl-far}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: idl-far, namespace: boxe-e2e-delivery}
+spec:
+  warmPoolRef: {name: idl-far}
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate

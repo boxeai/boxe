@@ -124,7 +124,7 @@ func TestConnectAccepted(t *testing.T) {
 		t.Fatalf("refused: %v", resp)
 	}
 	md := resp.GetDynamicMetadata().GetFields()[MetadataNamespace].GetStructValue().GetFields()
-	if md["identity"].GetStringValue() != "spiffe://boxe.local/ns/research/direct/build-7 sbx-uid pod-uid" ||
+	if md["identity"].GetStringValue() != "spiffe://boxe.local/ns/research/sandbox/build-7 sbx-uid pod-uid" ||
 		md["dialed_port"].GetStringValue() != "443" || !strings.HasPrefix(md["policy"].GetStringValue(), "p-") {
 		t.Fatalf("metadata %v", md)
 	}
@@ -165,7 +165,7 @@ func TestConnectRefusedEmitsEvent(t *testing.T) {
 	expectFields(t, evs[0], map[string]any{
 		"stage": "connect", "decision": "deny", "reason": "sandbox_uid_mismatch", "mode": "Enforce", "schema": 1,
 		"component": "egress-gateway", "instance": "boxe-egress-x", "tunnel_id": "tunnel-1",
-		"peer.uri_san": "spiffe://boxe.local/ns/research/direct/build-7", "sandbox": nil,
+		"peer.uri_san": "spiffe://boxe.local/ns/research/sandbox/build-7", "sandbox": nil,
 		"destination.authority": "203.0.113.10:443", "destination.port": 443, "time": "2026-11-28T12:00:00.000Z",
 	})
 	if len(evField(evs[0], "peer.cert_sha256").(string)) != 64 {
@@ -181,8 +181,8 @@ func TestConnectNoPolicyReportsSandbox(t *testing.T) {
 		t.Fatalf("%v", resp)
 	}
 	expectFields(t, h.events(t)[0], map[string]any{"reason": "no_egress_policy", "peer": nil,
-		"sandbox.spiffe_id": "spiffe://boxe.local/ns/research/direct/build-7", "sandbox.sandbox_uid": "sbx-uid", "sandbox.pod_uid": "pod-uid",
-		"sandbox.name": "build-7", "sandbox.namespace": "research", "sandbox.claim_uid": nil})
+		"sandbox.spiffe_id": "spiffe://boxe.local/ns/research/sandbox/build-7", "sandbox.sandbox_uid": "sbx-uid", "sandbox.pod_uid": "pod-uid",
+		"sandbox.name": "build-7", "sandbox.namespace": "research", "sandbox.claim_uid": "claim-uid"})
 }
 
 // Envoy never acknowledging the table is a policy that cannot be
@@ -207,12 +207,12 @@ func TestConnectPolicyUnknown(t *testing.T) {
 }
 
 func requestAttrs(chain, sni, port string) map[string]string {
-	sbx, _ := json.Marshal(EventSandbox{SPIFFEID: "spiffe://boxe.local/ns/research/direct/build-7", Namespace: "research",
-		Name: "build-7", SandboxName: "build-7", SandboxUID: "sbx-uid", PodUID: "pod-uid"})
+	sbx, _ := json.Marshal(EventSandbox{SPIFFEID: "spiffe://boxe.local/ns/research/sandbox/build-7", Namespace: "research",
+		Name: "build-7", SandboxName: "build-7", SandboxUID: "sbx-uid", PodUID: "pod-uid", ClaimUID: "claim-uid"})
 	return map[string]string{
 		"xds.filter_chain_name":                      chain,
 		"connection.requested_server_name":           sni,
-		"filter_state['dev.boxe.identity']":          "spiffe://boxe.local/ns/research/direct/build-7 sbx-uid pod-uid",
+		"filter_state['dev.boxe.identity']":          "spiffe://boxe.local/ns/research/sandbox/build-7 sbx-uid pod-uid",
 		"filter_state['dev.boxe.sandbox']":           string(sbx),
 		"filter_state['dev.boxe.tunnel_id']":         "tunnel-1",
 		"filter_state['dev.boxe.connect.authority']": "203.0.113.10:" + port,

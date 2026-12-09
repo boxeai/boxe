@@ -6,10 +6,9 @@
 # internal/ingressstatus and internal/sandboxreconcile.
 #
 # The Sandbox reconciler creates claims as itself, copying the boxe
-# Sandbox's creator stamp: the boxe-creator-claim admission policy lets this
-# service account, and no other, write a creator other than its own, and
-# only on a claim controlled by the same-named boxe Sandbox. It has no
-# impersonate rule (TestBoxeControllerCannotImpersonate): it can only ever
+# Sandbox's creator stamp: the boxe-backend-writer admission policy lets
+# this service account, and no other, create claims, templates and warm
+# pools. It has no impersonate rule (TestBoxeControllerCannotImpersonate): it can only ever
 # act as itself.
 #
 # It reads what boxe-egress reads (Pods and Sandboxes, metadata only;

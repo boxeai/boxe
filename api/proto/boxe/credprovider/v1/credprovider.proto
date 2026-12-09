@@ -63,8 +63,7 @@ message FetchSecretRequest {
   // The SPIFFE ID of the Sandbox on whose behalf the credential is fetched,
   // taken by the gateway from the verified Sandbox Certificate of the
   // connection the request arrived on. Required:
-  // spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim name> or
-  // spiffe://<trust-domain>/ns/<namespace>/direct/<Sandbox name>, in the
+  // spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim name>, in the
   // provider's trust domain.
   string sandbox_spiffe_id = 2;
 }

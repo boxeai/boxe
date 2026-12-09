@@ -1,196 +1,35 @@
 # Creator stamping (docs/dev/contracts/creator-stamp.md). Admission records
-# the requesting user as annotation boxe.dev/creator on every new SandboxClaim
-# and on every Sandbox a person (or a controller impersonating one) creates
-# directly, in the place agent-sandbox copies onto the Sandbox's pod, and
-# refuses any later change. No webhook, no boxe process: a
+# the requesting user as annotation boxe.dev/creator on every new boxe
+# Sandbox and refuses any later change. No webhook, no boxe process: a
 # MutatingAdmissionPolicy fills the stamp in and ValidatingAdmissionPolicies
 # enforce it, all in kube-apiserver (admissionregistration.k8s.io/v1, GA and
 # on by default in Kubernetes 1.37, no feature gate).
 #
 # Where the stamp lives:
+# - boxe Sandbox: metadata.annotations.
 # - SandboxClaim: metadata.annotations and spec.additionalPodMetadata.annotations.
-#   On adoption the agent-sandbox controller copies the latter into the
-#   Sandbox's spec.podTemplate.metadata.annotations and onto the pod.
-# - Sandbox created directly: metadata.annotations and
-#   spec.podTemplate.metadata.annotations; the controller creates the pod
-#   from the latter.
+#   boxe-controller, the only writer of claims (boxe-backend-writer),
+#   creates a boxe Sandbox's claim as itself and copies the Sandbox's stamp
+#   into both places. On adoption the agent-sandbox controller copies the
+#   latter into the Sandbox's spec.podTemplate.metadata.annotations and onto
+#   the pod.
 # - Pod: metadata.annotations, written only by the agent-sandbox controller.
 #
-# The boxe Sandbox is stamped the same way, in metadata.annotations.
-# boxe-controller then creates its claim as itself and copies the stamp onto
-# it: the one writer allowed to name someone else, and only on a
-# claim controlled by the same-named boxe Sandbox (boxe-creator-claim).
+# Any "on behalf of" is Kubernetes user impersonation: a controller acting
+# for alice sends Impersonate-User: alice, so request.userInfo is alice and
+# the stamp says alice. It needs RBAC verb impersonate on users (scope it
+# with resourceNames), and the audit log records both identities. A request
+# may not name anyone but its own user in the annotation, so there is no
+# other way to act for someone.
 #
-# Any other "on behalf of" is Kubernetes user impersonation: a controller
-# acting for alice sends Impersonate-User: alice, so request.userInfo is
-# alice and the stamp says alice. It needs RBAC verb impersonate on users
-# (scope it with resourceNames), and the audit log records both identities.
-# A request may not name anyone but its own user in the annotation, so
-# there is no other way to act for someone. Platforms should write boxe
-# Sandboxes instead.
+# Fail closed: the validating policy refuses a boxe Sandbox whose stamp is
+# missing, so if the mutating policy is absent or broken, creation fails
+# instead of producing an unstamped object.
 #
-# Fail closed: the validating policies refuse a claim or direct Sandbox whose
-# stamp is missing, so if the mutating policy is absent or broken, creation
-# fails instead of producing an unstamped object.
-#
-# The only exemption is the agent-sandbox controller
-# (system:serviceaccount:agent-sandbox-system:agent-sandbox-controller): it
-# creates warm-pool Sandboxes (which have no creator until claimed) and
-# propagates a claim's stamp onto the adopted Sandbox's pod template and pod.
-# It may add the stamp where it is absent there; nobody, the controller
-# included, may change or remove a stamp once set.
-apiVersion: admissionregistration.k8s.io/v1
-kind: MutatingAdmissionPolicy
-metadata: {name: boxe-creator-stamp-claim}
-spec:
-  failurePolicy: Fail
-  reinvocationPolicy: Never
-  matchConstraints:
-    resourceRules:
-    - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE], resources: [sandboxclaims]}
-  # A request that names someone else is left as it is, so that
-  # boxe-creator-claim refuses it rather than this policy overwriting it.
-  matchConditions:
-  # boxe-controller copies a boxe Sandbox's stamp onto the claim; a
-  # claim it forgot to stamp is refused by boxe-creator-claim, never stamped
-  # with the controller's own name.
-  - name: not-boxe-controller
-    expression: request.userInfo.username != 'system:serviceaccount:boxe-system:boxe-controller'
-  - name: names-no-one-else
-    expression: >-
-      object.metadata.?annotations[?'boxe.dev/creator'].orValue(request.userInfo.username) == request.userInfo.username &&
-      object.spec.?additionalPodMetadata.?annotations[?'boxe.dev/creator'].orValue(request.userInfo.username) == request.userInfo.username
-  mutations:
-  - patchType: ApplyConfiguration
-    applyConfiguration:
-      expression: >-
-        Object{
-          metadata: Object.metadata{annotations: {'boxe.dev/creator': request.userInfo.username}},
-          spec: Object.spec{additionalPodMetadata: Object.spec.additionalPodMetadata{annotations: {'boxe.dev/creator': request.userInfo.username}}}
-        }
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: MutatingAdmissionPolicyBinding
-metadata: {name: boxe-creator-stamp-claim}
-spec:
-  policyName: boxe-creator-stamp-claim
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: MutatingAdmissionPolicy
-metadata: {name: boxe-creator-stamp-sandbox}
-spec:
-  failurePolicy: Fail
-  reinvocationPolicy: Never
-  matchConstraints:
-    resourceRules:
-    - {apiGroups: [agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE], resources: [sandboxes]}
-  matchConditions:
-  # Warm-pool Sandboxes are created by the controller and have no creator.
-  - name: not-agent-sandbox-controller
-    expression: request.userInfo.username != 'system:serviceaccount:agent-sandbox-system:agent-sandbox-controller'
-  - name: names-no-one-else
-    expression: >-
-      object.metadata.?annotations[?'boxe.dev/creator'].orValue(request.userInfo.username) == request.userInfo.username &&
-      object.spec.?podTemplate.?metadata.?annotations[?'boxe.dev/creator'].orValue(request.userInfo.username) == request.userInfo.username
-  mutations:
-  - patchType: ApplyConfiguration
-    applyConfiguration:
-      expression: >-
-        Object{
-          metadata: Object.metadata{annotations: {'boxe.dev/creator': request.userInfo.username}},
-          spec: Object.spec{podTemplate: Object.spec.podTemplate{metadata: Object.spec.podTemplate.metadata{annotations: {'boxe.dev/creator': request.userInfo.username}}}}
-        }
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: MutatingAdmissionPolicyBinding
-metadata: {name: boxe-creator-stamp-sandbox}
-spec:
-  policyName: boxe-creator-stamp-sandbox
----
-# A claim's stamp is its requester's username at creation, in both places,
-# and never changes. The one exception is boxe-controller
-# (system:serviceaccount:boxe-system:boxe-controller), which creates the
-# claim of a boxe Sandbox as itself and copies the Sandbox's stamp onto it:
-# it may write a creator other than itself, but only when both stamps are
-# present, non-empty and equal, and the claim's one controller
-# ownerReference is a boxe Sandbox of the claim's own name. Admission cannot
-# read the boxe Sandbox, so it cannot check the copied value: boxe-controller
-# is trusted to propagate it, as the agent-sandbox controller is.
-#
-# Only boxe-controller may create a claim with an ownerReference to a
-# boxe Sandbox, and nobody may add one later (the garbage collector may
-# still remove one). Otherwise a user could plant a claim the reconciler
-# would take for a Sandbox's own, or have someone's claim garbage-collected
-# with a Sandbox of theirs.
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata: {name: boxe-creator-claim}
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-    - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxclaims]}
-  variables:
-  - name: meta
-    expression: object.metadata.?annotations[?'boxe.dev/creator']
-  - name: pod
-    expression: object.spec.?additionalPodMetadata.?annotations[?'boxe.dev/creator']
-  - name: boxeController
-    expression: request.userInfo.username == 'system:serviceaccount:boxe-system:boxe-controller'
-  - name: boxeRefs
-    expression: >-
-      object.metadata.?ownerReferences.orValue([]).filter(r,
-        r.apiVersion.startsWith('boxe.boxeai.github.io/') && r.kind == 'Sandbox')
-  validations:
-  - expression: >-
-      request.operation != 'CREATE' || variables.boxeController ||
-      (variables.meta.orValue('') == request.userInfo.username && variables.pod.orValue('') == request.userInfo.username)
-    messageExpression: >-
-      'boxe.dev/creator on a new SandboxClaim must be the requesting user, ' + request.userInfo.username
-    reason: Forbidden
-  - expression: request.operation != 'CREATE' || variables.boxeController || size(variables.boxeRefs) == 0
-    message: only boxe-controller may create a SandboxClaim owned by a boxe Sandbox
-    reason: Forbidden
-  - expression: >-
-      request.operation != 'CREATE' || !variables.boxeController || (
-        variables.meta.orValue('') != '' && variables.pod.orValue('') != '' &&
-        variables.meta.orValue('') == variables.pod.orValue(''))
-    message: a SandboxClaim boxe-controller creates must carry one non-empty boxe.dev/creator, the same in metadata and in additionalPodMetadata
-    reason: Forbidden
-  - expression: >-
-      request.operation != 'CREATE' || !variables.boxeController || (
-        size(variables.boxeRefs) == 1 &&
-        object.metadata.ownerReferences.filter(r, has(r.controller) && r.controller).size() == 1 &&
-        has(variables.boxeRefs[0].controller) && variables.boxeRefs[0].controller &&
-        variables.boxeRefs[0].name == object.metadata.name && variables.boxeRefs[0].uid != '')
-    message: a SandboxClaim boxe-controller creates must have exactly one controller ownerReference, to the boxe Sandbox of the claim's own name
-    reason: Forbidden
-  - expression: >-
-      request.operation != 'UPDATE' || (
-        variables.meta.hasValue() == oldObject.metadata.?annotations[?'boxe.dev/creator'].hasValue() &&
-        variables.meta.orValue('') == oldObject.metadata.?annotations[?'boxe.dev/creator'].orValue('') &&
-        variables.pod.hasValue() == oldObject.spec.?additionalPodMetadata.?annotations[?'boxe.dev/creator'].hasValue() &&
-        variables.pod.orValue('') == oldObject.spec.?additionalPodMetadata.?annotations[?'boxe.dev/creator'].orValue(''))
-    message: boxe.dev/creator cannot be changed or removed
-    reason: Forbidden
-  - expression: >-
-      request.operation != 'UPDATE' || variables.boxeRefs.all(r,
-        oldObject.metadata.?ownerReferences.orValue([]).exists(o,
-          o.apiVersion == r.apiVersion && o.kind == r.kind && o.name == r.name && o.uid == r.uid))
-    message: an ownerReference to a boxe Sandbox cannot be added to a SandboxClaim
-    reason: Forbidden
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata: {name: boxe-creator-claim}
-spec:
-  policyName: boxe-creator-claim
-  validationActions: [Deny]
----
 # A boxe Sandbox carries its requester's username in
 # metadata.annotations, filled in at CREATE when left out and refused when it
 # names anyone else, and never changed or removed. It has no pod template:
-# boxe-controller copies the stamp onto the claim (boxe-creator-claim).
+# boxe-controller copies the stamp onto the claim.
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicy
 metadata: {name: boxe-creator-stamp-boxe-sandbox}
@@ -246,87 +85,10 @@ spec:
   policyName: boxe-creator-boxe-sandbox
   validationActions: [Deny]
 ---
-# A directly created Sandbox carries its requester's username in both
-# places. A warm-pool Sandbox (created by the agent-sandbox controller) has
-# no metadata stamp; the controller may add the pod-template stamp once, when
-# a claim adopts it. Nobody may change or remove either stamp once set.
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata: {name: boxe-creator-sandbox}
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-    - {apiGroups: [agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxes]}
-  variables:
-  - name: controller
-    expression: request.userInfo.username == 'system:serviceaccount:agent-sandbox-system:agent-sandbox-controller'
-  - name: meta
-    expression: object.metadata.?annotations[?'boxe.dev/creator']
-  - name: tmpl
-    expression: object.spec.?podTemplate.?metadata.?annotations[?'boxe.dev/creator']
-  validations:
-  - expression: >-
-      request.operation != 'CREATE' || variables.controller ||
-      (variables.meta.orValue('') == request.userInfo.username && variables.tmpl.orValue('') == request.userInfo.username)
-    messageExpression: >-
-      'boxe.dev/creator on a new Sandbox must be the requesting user, ' + request.userInfo.username
-    reason: Forbidden
-  # The controller may create a Sandbox whose pod template
-  # already carries a stamp (it copies it from a claim, which was stamped at
-  # admission, e.g. when no warm Sandbox is free); it may never set the
-  # Sandbox's own stamp. Refusing it would close nothing, since the controller
-  # may add the same stamp by update.
-  - expression: request.operation != 'CREATE' || !variables.controller || !variables.meta.hasValue()
-    message: the agent-sandbox controller may not set boxe.dev/creator on a Sandbox
-    reason: Forbidden
-  - expression: >-
-      request.operation != 'UPDATE' || (
-        variables.meta.hasValue() == oldObject.metadata.?annotations[?'boxe.dev/creator'].hasValue() &&
-        variables.meta.orValue('') == oldObject.metadata.?annotations[?'boxe.dev/creator'].orValue(''))
-    message: boxe.dev/creator cannot be changed or removed
-    reason: Forbidden
-  - expression: >-
-      request.operation != 'UPDATE' || (
-        oldObject.spec.?podTemplate.?metadata.?annotations[?'boxe.dev/creator'].hasValue() ?
-          variables.tmpl == oldObject.spec.?podTemplate.?metadata.?annotations[?'boxe.dev/creator'] :
-          (!variables.tmpl.hasValue() || variables.controller))
-    message: boxe.dev/creator in the pod template cannot be changed or removed, and only the agent-sandbox controller may add it
-    reason: Forbidden
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata: {name: boxe-creator-sandbox}
-spec:
-  policyName: boxe-creator-sandbox
-  validationActions: [Deny]
----
-# A template's pods are warm-pool pods, which have no creator; a stamp in a
-# template would give every claimed Sandbox of the pool a creator nobody
-# requested.
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata: {name: boxe-creator-template}
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-    - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxtemplates]}
-  validations:
-  - expression: "!object.spec.?podTemplate.?metadata.?annotations[?'boxe.dev/creator'].hasValue()"
-    message: a SandboxTemplate may not set boxe.dev/creator
-    reason: Forbidden
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata: {name: boxe-creator-template}
-spec:
-  policyName: boxe-creator-template
-  validationActions: [Deny]
----
 # Only the agent-sandbox controller puts the stamp on a pod (when it creates
 # a Sandbox's pod, or adopts a warm one), and nobody changes or removes it.
-# So a pod's boxe.dev/creator always came from a stamped claim or Sandbox.
+# So a pod's boxe.dev/creator always came from a claim boxe-controller
+# stamped from a boxe Sandbox.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: boxe-creator-pod}

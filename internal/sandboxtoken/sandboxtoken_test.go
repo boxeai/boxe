@@ -96,13 +96,17 @@ func TestTokenClaimsAndHeader(t *testing.T) {
 		sb["claimName"] != "alice-1" || sb["claimUID"] != "c1a1e5f0-3b7d-4c2e-9f8a-5d6b7c8d9e03" {
 		t.Fatalf("sandbox claim %v", sb)
 	}
-	// Direct: no claim fields at all.
+	// Empty claim fields are left out, not sent empty (a verifier then
+	// refuses the token: only a claimed Sandbox has an identity).
 	d := SandboxClaim{Namespace: "research", SandboxName: "build-7", SandboxUID: "u"}
-	cl, _ := NewClaims(iss, "spiffe://boxe.local/ns/research/direct/build-7", aud, d, now, MinLifetime)
+	cl, _ := NewClaims(iss, "spiffe://boxe.local/ns/research/sandbox/build-7", aud, d, now, MinLifetime)
 	tok2, _, _ := p.Sign(cl)
 	cb, _ = base64.RawURLEncoding.DecodeString(strings.Split(tok2, ".")[1])
 	if strings.Contains(string(cb), "claimName") || strings.Contains(string(cb), "claimUID") {
-		t.Fatalf("direct claims %s", cb)
+		t.Fatalf("claimless claims %s", cb)
+	}
+	if _, err := Verify(tok2, p.PublicKeys(), iss, aud, now); err == nil {
+		t.Fatal("Verify accepted a claimless token")
 	}
 }
 

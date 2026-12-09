@@ -27,7 +27,22 @@ import (
 	"github.com/boxeai/boxe/internal/ingress"
 )
 
+// getSummary is the summary boxe-controller computes from the standard
+// claim, under the install's published settings, for the boxe Sandbox's
+// status.
 func getSummary(t *testing.T, w *world) Summary {
+	t.Helper()
+	c := &Clients{Kube: w.kube, Dynamic: w.dyn}
+	o, err := c.gather(context.Background(), testNS, testClaim)
+	if err != nil {
+		t.Fatalf("gather: %v", err)
+	}
+	return Summarize(o, ReadSite(context.Background(), c), testNow)
+}
+
+// cliSummary is what boxectl sandbox get -o json prints for the boxe
+// Sandbox named testClaim.
+func cliSummary(t *testing.T, w *world) Summary {
 	t.Helper()
 	code, out, errOut := w.run("", "get", testClaim, "-o", "json")
 	if code != ExitOK {
@@ -60,7 +75,7 @@ func TestCreateFlagSet(t *testing.T) {
 	var got []string
 	f.fs.VisitAll(func(fl *flag.Flag) { got = append(got, fl.Name) })
 	slices.Sort(got)
-	want := []string{"class", "context", "cpu", "entrypoint", "env", "image", "ingress-domain", "kubeconfig", "memory", "n", "namespace", "no-wait", "o", "output", "port", "timeout"}
+	want := []string{"class", "context", "cpu", "entrypoint", "env", "image", "kubeconfig", "memory", "n", "namespace", "no-wait", "o", "output", "port", "timeout"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("create flags %v, want exactly %v", got, want)
 	}
@@ -218,7 +233,7 @@ func TestBoxeSandboxReadFromStatus(t *testing.T) {
 	w.dyn.PrependReactor("*", "sandboxclaims", func(clienttesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(claimGVR.GroupResource(), "", errorString("no rights on claims"))
 	})
-	s := getSummary(t, w)
+	s := cliSummary(t, w)
 	if s.Kind != KindBoxeSandbox || s.Phase != "Ready" || !s.Bound || !s.Certificate.Issued || len(s.Warnings) != 0 ||
 		s.SPIFFEID != "spiffe://boxe.local/ns/research/sandbox/alice-coding" || len(s.EgressPolicies) != 1 || len(s.IngressPolicies) != 1 {
 		t.Fatalf("%+v", s)
@@ -239,17 +254,17 @@ func TestBoxeSandboxStatusOnlyTakesAway(t *testing.T) {
 	past := metav1.NewTime(testNow.Add(-time.Minute))
 	st.Certificate.NotAfter = &past
 	w := newWorld(t, worldOpts{dyn: []runtime.Object{boxeObj(t, st)}})
-	s := getSummary(t, w)
+	s := cliSummary(t, w)
 	if s.Certificate.Issued || !hasWarning(s, prefixOf(warnCertExpired)) || ready(s) {
 		t.Fatalf("expired: %+v", s)
 	}
 	u := boxeObj(t, readyStatus(t))
 	u.SetGeneration(2)
-	s = getSummary(t, newWorld(t, worldOpts{dyn: []runtime.Object{u}}))
+	s = cliSummary(t, newWorld(t, worldOpts{dyn: []runtime.Object{u}}))
 	if s.Certificate.Issued || !hasWarning(s, prefixOf(warnStale)) || ready(s) {
 		t.Fatalf("stale: %+v", s)
 	}
-	s = getSummary(t, newWorld(t, worldOpts{dyn: []runtime.Object{boxeObj(t, v1alpha1.SandboxStatus{})}}))
+	s = cliSummary(t, newWorld(t, worldOpts{dyn: []runtime.Object{boxeObj(t, v1alpha1.SandboxStatus{})}}))
 	if s.Bound || !hasWarning(s, warnNotReported) {
 		t.Fatalf("unreported: %+v", s)
 	}
@@ -270,7 +285,7 @@ func TestSummaryOfAHealthySandbox(t *testing.T) {
 	if len(s.Warnings) != 0 {
 		t.Fatalf("warnings %v", s.Warnings)
 	}
-	if !s.Bound || s.Pod != sbxName || s.Node != testNode || s.Sandbox != sbxName || s.Creator != "alice" || s.Template != "coding" {
+	if !s.Bound || s.Pod != sbxName || s.Node != testNode || s.Sandbox != sbxName || s.Creator != "alice" || s.WarmPool != "coding" {
 		t.Errorf("binding %+v", s)
 	}
 	if s.SPIFFEID != "spiffe://boxe.local/ns/research/sandbox/alice-coding" || !s.Certificate.Issued || s.Certificate.Serial != "ab12" {
@@ -501,7 +516,6 @@ func TestUsageErrorsNeverConnect(t *testing.T) {
 		{"get"},
 		{"get", "a", "b"},
 		{"get", "x", "-n", "Bad NS"},
-		{"get", "x", "--ingress-domain", "nodots"},
 		{"list", "extra"},
 		{"exec", "x"},
 		{"shell", "x", "--", "ls"},
@@ -520,28 +534,37 @@ func TestUsageErrorsNeverConnect(t *testing.T) {
 func TestGetNotFound(t *testing.T) {
 	w := newWorld(t, standard(t))
 	code, _, errOut := w.run("", "get", "nosuch")
-	if code != ExitFailed || !strings.Contains(errOut, `no Sandbox or SandboxClaim "nosuch" in namespace research`) {
+	if code != ExitFailed || !strings.Contains(errOut, `no Sandbox "nosuch" in namespace research`) {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 }
 
-func TestDeleteRemovesTheClaim(t *testing.T) {
-	w := newWorld(t, standard(t))
+// delete deletes the boxe Sandbox; a claim of that name is not touched.
+func TestDeleteRemovesTheSandbox(t *testing.T) {
+	o := standard(t)
+	o.dyn = append(o.dyn, boxeObj(t, readyStatus(t)))
+	w := newWorld(t, o)
 	code, out, errOut := w.run("", "delete", testClaim)
-	if code != ExitOK || !strings.Contains(out, "deleted") {
+	if code != ExitOK || !strings.Contains(out, "Sandbox research/alice-coding deleted") {
 		t.Fatalf("exit %d: %s%s", code, out, errOut)
 	}
-	if _, err := w.dyn.Resource(claimGVR).Namespace(testNS).Get(context.Background(), testClaim, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("claim still there: %v", err)
+	if _, err := w.dyn.Resource(BoxeSandboxGVR).Namespace(testNS).Get(context.Background(), testClaim, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("Sandbox still there: %v", err)
 	}
 	code, _, errOut = w.run("", "delete", testClaim)
-	if code != ExitFailed || !strings.Contains(errOut, "no Sandbox or SandboxClaim") {
+	if code != ExitFailed || !strings.Contains(errOut, `no Sandbox "alice-coding"`) {
 		t.Fatalf("second delete: exit %d: %s", code, errOut)
+	}
+	// Only a boxe Sandbox is a Sandbox: a claim of the name is not deleted.
+	if _, err := w.dyn.Resource(claimGVR).Namespace(testNS).Get(context.Background(), testClaim, metav1.GetOptions{}); err != nil {
+		t.Fatalf("delete touched the claim: %v", err)
 	}
 }
 
 func TestExecRunsInTheBoundPod(t *testing.T) {
-	w := newWorld(t, standard(t))
+	o := standard(t)
+	o.dyn = append(o.dyn, boxeObj(t, readyStatus(t)))
+	w := newWorld(t, o)
 	w.exec.out = "hello\n"
 	code, out, errOut := w.run("", "exec", testClaim, "-c", "side", "--", "echo", "-n", "hello")
 	if code != ExitOK || out != "hello\n" {
@@ -567,13 +590,20 @@ func TestExecRunsInTheBoundPod(t *testing.T) {
 	}
 }
 
-func TestExecRefusesAnUnboundClaim(t *testing.T) {
+func TestExecRefusesAnUnboundSandbox(t *testing.T) {
 	o := standard(t)
 	o.kube = nil
+	o.dyn = append(o.dyn, boxeObj(t, v1alpha1.SandboxStatus{}))
 	w := newWorld(t, o)
 	code, _, errOut := w.run("", "shell", testClaim)
 	if code != ExitFailed || !strings.Contains(errOut, "is not bound to a running Sandbox") || len(w.exec.runs) != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	// A claim of the name, with no boxe Sandbox, is no Sandbox.
+	w = newWorld(t, standard(t))
+	code, _, errOut = w.run("", "exec", testClaim, "--", "true")
+	if code != ExitFailed || !strings.Contains(errOut, `no Sandbox "alice-coding"`) || len(w.exec.runs) != 0 {
+		t.Fatalf("a claim alone: exit %d: %s", code, errOut)
 	}
 }
 
@@ -620,9 +650,12 @@ func TestClassesListsUsableClassesAndTheirPolicies(t *testing.T) {
 	}
 }
 
+// list lists the boxe Sandboxes; a claim of no boxe Sandbox is not one.
 func TestList(t *testing.T) {
 	o := standard(t)
-	o.dyn = append(o.dyn, claimObj("pending", "uid-pending", "coding"))
+	pending := boxeObj(t, v1alpha1.SandboxStatus{})
+	pending.SetName("pending")
+	o.dyn = append(o.dyn, boxeObj(t, readyStatus(t)), pending, claimObj("stray", "uid-stray", "coding"))
 	w := newWorld(t, o)
 	code, out, errOut := w.run("", "list")
 	if code != ExitOK {
@@ -630,21 +663,16 @@ func TestList(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if len(lines) != 3 || !strings.HasPrefix(lines[1], "alice-coding") || !strings.Contains(lines[1], "issued") ||
-		!strings.HasPrefix(lines[2], "pending") || !strings.Contains(lines[2], "NotBound") {
+		!strings.HasPrefix(lines[2], "pending") || !strings.Contains(lines[2], "NotReported") || strings.Contains(out, "stray") {
 		t.Fatalf("list:\n%s", out)
 	}
 }
 
-// The hostnames and the domain check are the Ingress Gateway's own.
+// The hostnames are the Ingress Gateway's own.
 func TestIngressDefaults(t *testing.T) {
 	h := ingress.Host{Port: 8080, Name: "alice-coding", Namespace: "research"}
 	if got := hostname(8080, "alice-coding", "research", "x.example"); got != h.String("x.example") {
 		t.Fatalf("hostname %q, gateway's %q", got, h.String("x.example"))
-	}
-	for _, d := range []string{"sandboxes.internal", "nodots", "UPPER.case", "a..b", "x.example."} {
-		if (validateDomain(d) == nil) != (ingress.ValidateDomain(d) == nil) {
-			t.Errorf("%q: boxectl %v, gateway %v", d, validateDomain(d), ingress.ValidateDomain(d))
-		}
 	}
 }
 

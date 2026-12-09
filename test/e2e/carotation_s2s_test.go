@@ -5,8 +5,8 @@
 // another through both gateways (carotation_test.go covers the Sandbox CA,
 // guesttrust_test.go the interception CA).
 //
-// Guest A (direct Sandbox cars-a, boxe-worker) calls Guest B (cars-b,
-// boxe-worker2) at https://8080-cars-b.direct.<ns>.<ingress domain>/echo:
+// Guest A (Sandbox cars-a, boxe-worker) calls Guest B (cars-b,
+// boxe-worker2) at https://8080-cars-b.<ns>.<ingress domain>/echo:
 // A's Tunnel carries it to boxe-egress, which mints a Sandbox Token for A on
 // boxe-identity (component mTLS) and sends the request to boxe-ingress
 // (verified against the ingress serving bundle), which verifies the token
@@ -520,7 +520,7 @@ func TestCARotationS2S(t *testing.T) {
 	if domain == "" {
 		t.Fatal("no ingress domain in the rotation configuration")
 	}
-	hostB := "8080-cars-b.direct." + ctsNS + "." + domain
+	hostB := "8080-cars-b." + ctsNS + "." + domain
 
 	// The probe image.
 	bin := t.TempDir()
@@ -551,11 +551,24 @@ hack/image-push.sh boxe/e2e-carprobe:dev`, bin))
 	_, _ = carKubectlTry("", "delete", "namespace", ctsNS, "--ignore-not-found", "--wait=true", "--timeout=180s")
 	e2eCreateTeamNS(t, ctsNS)
 	carKubectl(t, "", "-n", ctsNS, "create", "configmap", "s2s-agent", "--from-file=agent.py="+filepath.Join(dlRoot, "test/e2e/s2s/agent.py"))
+	// A Guest is a template, an empty warm pool and a claim of its name,
+	// applied as boxe-controller (backend_test.go).
 	guest := func(name, node, profile string) string {
-		return fmt.Sprintf(`apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+		return fmt.Sprintf(`apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: %[1]s, namespace: %[4]s}
+spec: {replicas: 0, sandboxTemplateRef: {name: %[1]s}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: %[1]s, namespace: %[4]s}
+spec: {warmPoolRef: {name: %[1]s}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: %[1]s, namespace: %[4]s}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata: {labels: {boxe.dev/profile: %[3]s}}
     spec:
@@ -613,7 +626,7 @@ spec:
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: %[3]s, namespace: %[1]s}
-`, ctsNS, hostB, ctsProbe), "apply", "-f", "-")
+`, ctsNS, hostB, ctsProbe), append(asBoxeController, "apply", "-f", "-")...)
 	for _, p := range []string{"cars-a", "cars-b"} {
 		carEventually(t, 5*time.Minute, "pod "+p+" exists", func() (bool, string) {
 			out, err := carKubectlTry("", "-n", ctsNS, "get", "pod", p, "-o", "name")
@@ -803,7 +816,7 @@ metadata: {name: %[3]s, namespace: %[1]s}
 		// A name no replica certified yet gets a leaf of the new root,
 		// which the Caller accepts; B's leaf, from the old root, is still
 		// served and accepted, by the Caller and by boxe-egress.
-		serves("8080-cars-new%d.direct."+ctsNS+"."+domain, newSKI, true, "for a new name once the new root signs")
+		serves("8080-cars-new%d."+ctsNS+"."+domain, newSKI, true, "for a new name once the new root signs")
 		serves(hostB, oldSKI, true, "for B after the new root signs")
 		ctsReaches(t, hostB, "on the old root's leaf with the new ingress root signing")
 

@@ -1,17 +1,16 @@
 # Sandbox pod admission (docs/dev/contracts/sandbox-pod-admission.md).
 # Every pod that is, or claims to be, a Sandbox's pod must be a Kata VM with
 # no Kubernetes credentials that the kubelet never connects into. The threat
-# table (docs/security.md rows 1, 3 and 11) rests on these fields; before
-# this policy they rested on trusted template authors.
+# table (docs/security.md rows 1, 3 and 11) rests on these fields, and the
+# renderer that writes them is not trusted to be right.
 #
 # Which pods: any pod with an owner reference into agent-sandbox's API groups
 # (agents.x-k8s.io, extensions.agents.x-k8s.io; controller or not), any label
 # or annotation under agents.x-k8s.io/ (sandbox-name-hash, claim-uid,
 # warm-pool-sandbox, claim-name), or annotation boxe.dev/creator. That covers
-# pods from SandboxTemplates (warm pools), from SandboxClaims and from Direct
-# Sandboxes (agent-sandbox creates them all, with a Sandbox controller owner
-# and the name-hash label), and a pod created by hand with those markers to
-# pass for one. boxe.dev/ labels alone do not make a pod a Sandbox's:
+# every pod agent-sandbox creates for a Sandbox, warm or claimed (with a
+# Sandbox controller owner and the name-hash label), and a pod created by
+# hand with those markers to pass for one. boxe.dev/ labels alone do not make a pod a Sandbox's:
 # components and their clients carry them (boxe.dev/credential-client), and a
 # pod without the owner reference is NotSandbox to boxe (no identity, no
 # egress, docs/dev/contracts/sandbox-binding.md).

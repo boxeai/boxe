@@ -16,26 +16,24 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-// State is a pod's binding state. Only Claimed and Direct have an identity.
+// State is a pod's binding state. Only Claimed has an identity.
 type State string
 
 const (
 	// NotSandbox: the pod is not a Sandbox's pod, or its Sandbox does not exist.
 	NotSandbox State = "NotSandbox"
-	// Unclaimed: a warm-pool Sandbox nobody has claimed yet, or one whose
-	// adoption is half-way.
+	// Unclaimed: a Sandbox no claim owns: a warm-pool Sandbox nobody has
+	// claimed yet, one whose adoption is half-way, or one with no owner at
+	// all.
 	Unclaimed State = "Unclaimed"
 	// Claimed: adopted by a SandboxClaim. The identity name is the claim's name.
 	Claimed State = "Claimed"
-	// Direct: a Sandbox created without a claim or a warm pool. The identity
-	// name is the Sandbox's name.
-	Direct State = "Direct"
 	// Ambiguous: owners, labels and annotations contradict each other.
 	Ambiguous State = "Ambiguous"
 )
 
 // HasIdentity reports whether a pod in this state has a Sandbox identity.
-func (s State) HasIdentity() bool { return s == Claimed || s == Direct }
+func (s State) HasIdentity() bool { return s == Claimed }
 
 // The agent-sandbox API groups, kinds and keys the contract relies on.
 const (
@@ -83,12 +81,11 @@ var (
 type Binding struct {
 	State State
 
-	Namespace   string
-	SandboxName string
-	SandboxUID  types.UID
-	PodName     string
-	PodUID      types.UID
-	// ClaimName and ClaimUID are empty for Direct.
+	Namespace    string
+	SandboxName  string
+	SandboxUID   types.UID
+	PodName      string
+	PodUID       types.UID
 	ClaimName    string
 	ClaimUID     types.UID
 	IdentityName string
@@ -128,20 +125,11 @@ func Compute(pod *corev1.Pod, sandbox *metav1.ObjectMeta, trustDomain string) Bi
 	}
 	b.SandboxName = sandbox.Name
 	b.SandboxUID = sandbox.UID
-	b.IdentityName = sandbox.Name
-	if b.State == Claimed {
-		claim, _ := sandboxOwners(sandbox)
-		b.ClaimName, b.ClaimUID = claim[0].Name, claim[0].UID
-		b.IdentityName = b.ClaimName
-	}
+	claim, _ := sandboxOwners(sandbox)
+	b.ClaimName, b.ClaimUID = claim[0].Name, claim[0].UID
+	b.IdentityName = b.ClaimName
 	b.SelectionLabels = SelectionLabels(pod.Labels, b.IdentityName)
-	// Claimed Sandboxes are named after their claim; Sandboxes created without one
-	// get their own path segment so the two can never collide.
-	segment := "/sandbox/"
-	if b.State == Direct {
-		segment = "/direct/"
-	}
-	b.SPIFFEID = "spiffe://" + trustDomain + "/ns/" + b.Namespace + segment + b.IdentityName
+	b.SPIFFEID = "spiffe://" + trustDomain + "/ns/" + b.Namespace + "/sandbox/" + b.IdentityName
 	return b
 }
 
@@ -187,11 +175,13 @@ func state(pod *corev1.Pod, sandbox *metav1.ObjectMeta) State {
 		}
 		return Unclaimed
 	case len(pools) == 0 && len(claims) == 0:
-		// Step 4: direct.
+		// Step 4: no owner. Only agent-sandbox's controller creates
+		// Sandboxes, always for a claim or a warm pool, so this is one
+		// whose owner is gone (orphaned): no identity.
 		if hasClaimUID || hasClaimName || hasWarm {
 			return Ambiguous
 		}
-		return Direct
+		return Unclaimed
 	default:
 		return Ambiguous
 	}

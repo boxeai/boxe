@@ -66,7 +66,8 @@ func (f *fakePolicies) Policy(ns string, labels map[string]string) (*policy.Poli
 	return policy.Compile(sel), nil
 }
 
-// world is one direct Sandbox "build-7" in "research", its pod, and a CA.
+// world is one Sandbox "build-7" in "research", claimed by a claim of the
+// same name, its pod, and a CA.
 type world struct {
 	cluster  *fakeCluster
 	policies *fakePolicies
@@ -88,11 +89,16 @@ func newWorld(t *testing.T) *world {
 	ca, _ := x509.ParseCertificate(der)
 	w := &world{caKey: key, ca: ca, id: sandboxcert.Identity{
 		Version: 1, Namespace: "research", SandboxName: "build-7", SandboxUID: "sbx-uid", PodUID: "pod-uid",
+		ClaimName: "build-7", ClaimUID: "claim-uid",
 	}}
 	w.cluster = &fakeCluster{
-		sandboxes: map[string]*metav1.ObjectMeta{"research/build-7": {Namespace: "research", Name: "build-7", UID: "sbx-uid"}},
+		sandboxes: map[string]*metav1.ObjectMeta{"research/build-7": {Namespace: "research", Name: "build-7", UID: "sbx-uid",
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxClaim",
+				Name: "build-7", UID: "claim-uid", Controller: ptr.To(true)}}}},
 		pods: map[string]*corev1.Pod{"research/build-7": {ObjectMeta: metav1.ObjectMeta{
-			Namespace: "research", Name: "build-7", UID: "pod-uid", Labels: map[string]string{"boxe.dev/profile": "coding", "other": "x"},
+			Namespace: "research", Name: "build-7", UID: "pod-uid",
+			Labels:          map[string]string{"boxe.dev/profile": "coding", "other": "x", "agents.x-k8s.io/claim-uid": "claim-uid"},
+			Annotations:     map[string]string{"agents.x-k8s.io/claim-name": "build-7"},
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: "build-7", UID: "sbx-uid", Controller: ptr.To(true)}},
 		}}},
 	}

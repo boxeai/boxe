@@ -475,7 +475,7 @@ kubectl --context %[1]s -n %[2]s create configmap pin-probe --from-file=creds_pr
 		dlCtx, pinNS, certFile, keyFile))
 	hcSecretIn(t, pinNS, "pin-token", "token", secret)
 	e2eGrant(t, pinNS, pinNS)
-	dlKubectl(t, "apply", "-f", "test/e2e/testdata/pinning.yaml")
+	dlKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/testdata/pinning.yaml")...)
 	dlEventually(t, 5*time.Minute, "Sandbox pod exists", func() (bool, string) {
 		out, err := dlTry("-n", pinNS, "get", "pod", pinPod)
 		return err == nil, out

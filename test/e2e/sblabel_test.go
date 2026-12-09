@@ -10,12 +10,12 @@
 //     carries no boxe.dev/sandbox, its status reports it;
 //   - a warm pool naming sl-a's own rendered SandboxTemplate
 //     (boxe-<sl-a's UID>) is refused to a cluster admin
-//     (boxe-backend-warm-pool); made anyway as boxe-controller (standing in
+//     (boxe-backend-writer); made anyway as boxe-controller (standing in
 //     for a bug in it), a claim from it is selected under its own name,
 //     sl-thief: it reaches sl-thief's origin and not sl-a's;
-//   - admission refuses a pod, a SandboxTemplate and a SandboxClaim (in
-//     spec.additionalPodMetadata.labels) that set boxe.dev/sandbox
-//     (boxe-sandbox-label).
+//   - admission refuses a pod that sets boxe.dev/sandbox
+//     (boxe-sandbox-label), and a cluster admin's SandboxTemplate or
+//     SandboxClaim, which could carry it to a pod (boxe-backend-writer).
 //
 // BOXE_E2E_KEEP=1 keeps the namespace and the class.
 //
@@ -112,7 +112,7 @@ spec:
     spec: {containers: [{name: main, image: x}]}
 `
 		out, err = slAs(tmpl, "create", "--dry-run=server", "-f", "-")
-		crRefused(t, "boxe-sandbox-label", out, err)
+		crRefused(t, "boxe-backend-writer", out, err)
 		// agent-sandbox copies a claim's additionalPodMetadata onto the pod.
 		claim := `apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxClaim
@@ -122,7 +122,7 @@ spec:
   additionalPodMetadata: {labels: {boxe.dev/sandbox: sl-a}}
 `
 		out, err = slAs(claim, "create", "--dry-run=server", "-f", "-")
-		crRefused(t, "boxe-sandbox-label", out, err)
+		crRefused(t, "boxe-backend-writer", out, err)
 	})
 
 	for _, n := range []string{"sl-a", "sl-b"} {
@@ -156,8 +156,8 @@ spec:
 		slDenied(t, podB, "sl-origin-a")
 	})
 
-	// Only boxe-controller may point a warm pool at sl-a's rendered
-	// template: a cluster admin is refused. Done anyway (here as
+	// Only boxe-controller may write a warm pool, and so point one at
+	// sl-a's rendered template: a cluster admin is refused. Done anyway (here as
 	// boxe-controller), the pod has sl-a's template and labels, but its
 	// binding names the claim, sl-thief, so sl-a's policy does not select
 	// it.
@@ -166,9 +166,9 @@ spec:
 		pool := "apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxWarmPool\nmetadata: {name: sl-steal}\n" +
 			"spec: {replicas: 0, sandboxTemplateRef: {name: boxe-" + uid + "}}\n"
 		out, err := slAs(pool, "create", "-f", "-")
-		crRefused(t, "boxe-backend-warm-pool", out, err)
-		slMust(t, pool, "create", "--as=system:serviceaccount:boxe-system:boxe-controller", "-f", "-")
-		slMust(t, crClaimFrom("sl-steal", "sl-thief", "", ""), "create", "-f", "-")
+		crRefused(t, "boxe-backend-writer", out, err)
+		slMust(t, pool, append(asBoxeController, "create", "-f", "-")...)
+		slMust(t, crClaimFrom("sl-steal", "sl-thief", "", ""), append(asBoxeController, "create", "-f", "-")...)
 		var pod string
 		crEventually(t, 6*time.Minute, "sl-thief's pod running", func() bool {
 			claimUID := slGet("sandboxclaim", "sl-thief", "{.metadata.uid}")

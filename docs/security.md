@@ -42,7 +42,7 @@ Every row is proven from inside a Kata Guest on kind in [`test/e2e/`](../test/e2
 | Direct pod-to-pod / Sandbox-to-Sandbox | No pod-to-pod path; default-deny ingress | `TestGatePhase4/no-direct-path-between-sandboxes-or-to-nodes`, `TestSandboxToSandbox` |
 | Cross-Team secrets or IAM roles | `k8s` namespace policy checked pre-read; AWS `sub` trust policy | `TestCredentialProvider`, `TestCredentialURIs`, `TestGatePhase3/negative-trust-policy-refuses-a-sandbox-it-does-not-name` |
 | Tamper with policy | No k8s credentials; API unreachable | `TestThreatMatrix/tamper-with-policy` |
-| Exceed `SandboxClass` bounds or skip `use` | Controller validation + `boxe-sandbox-class-use`, `boxe-backend-claim`, `boxe-backend-warm-pool` | `TestSandboxClass/out-of-bounds`, `TestSandboxClass/use-grant`, `TestSandboxPool` |
+| Exceed `SandboxClass` bounds or skip `use` | Controller validation + `boxe-sandbox-class-use`, `boxe-backend-writer` | `TestSandboxClass/out-of-bounds`, `TestSandboxClass/use-grant`, `TestSandboxPool`, `TestBoxeSandbox` |
 | Act from unclaimed warm VM | Unclaimed VMs get no identity or egress | `TestSandboxPool/warm-vm-has-no-identity` |
 | Forge `boxe.dev/class` or `boxe.dev/sandbox` | `boxe-class-label`, `boxe-sandbox-label`, derived identity binding | `TestSandboxClass/label-guard`, `TestSandboxLabel` |
 | Exceed Guest security level or touch host devices | Fixed renderer securityContext; CRI check for `privileged_without_host_devices = true` | `TestSandboxClass/nonroot`, `nonroot-uid`, `root`, `privileged-docker` (refusal: unit tests) |
@@ -80,5 +80,5 @@ Plan around these known limits:
 | `boxe-node` | Privileged on sandbox nodes; holds active Sandbox Certificates in memory. |
 | Kubernetes API server & authorizer | Enforces CEL admission policies, RBAC `use`, creator stamps, and PodCertificate attestation. |
 | `agent-sandbox` controller | Propagates creator stamps and template labels onto pods. |
-| Cluster admins (`SandboxClass`, `boxe-system`, escape-hatch templates) | Control class labels, `boxe-install`, CAs, Credential Providers, and k8s namespace grants. |
+| Cluster admins (`SandboxClass`, `boxe-system`) | Control class labels, `boxe-install`, CAs, Credential Providers, and k8s namespace grants. |
 | Credential Providers | Enforce default-deny authorization before returning secrets. |

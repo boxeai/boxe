@@ -102,9 +102,11 @@ func fmBroke(ticks []fmTick) (lastOK, failed fmTick, broke bool) {
 	return lastOK, fmTick{}, false
 }
 
+// applyManifests applies m as boxe-controller, since the suite's manifests
+// hold fm-a's template, warm pool and claim.
 func (s *fmSuite) applyManifests(t *testing.T, m string) {
 	t.Helper()
-	cmd := exec.Command("kubectl", "--context", dlCtx, "apply", "-f", "-")
+	cmd := exec.Command("kubectl", append([]string{"--context", dlCtx}, append(asBoxeController, "apply", "-f", "-")...)...)
 	cmd.Stdin = strings.NewReader(m)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Errorf("kubectl apply: %v\n%s", err, out)

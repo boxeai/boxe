@@ -5,6 +5,8 @@
 # so both are rejected. One origin on the control plane answers every
 # request on port 80 and logs its request line; it is also
 # wild.sub.boxe-e2e-audit.svc.cluster.local (hostname and subdomain).
+# The Sandbox is a template, an empty warm pool and a claim of its name;
+# the test applies this file as boxe-controller (test/e2e/backend_test.go).
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: audit-a, namespace: boxe-e2e-audit}
@@ -61,10 +63,11 @@ spec:
   - http:
       hosts: [rej-audit.boxe-e2e-audit.svc.cluster.local]
 ---
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: audit-guest, namespace: boxe-e2e-audit}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata:
       labels: {boxe.dev/profile: audit-e2e}
@@ -85,6 +88,16 @@ spec:
         - {name: t, mountPath: /t, readOnly: true}
       volumes:
       - {name: t, configMap: {name: audit-probe}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: audit-guest, namespace: boxe-e2e-audit}
+spec: {replicas: 0, sandboxTemplateRef: {name: audit-guest}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: audit-guest, namespace: boxe-e2e-audit}
+spec: {warmPoolRef: {name: audit-guest}}
 ---
 apiVersion: v1
 kind: Pod

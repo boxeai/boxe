@@ -513,9 +513,7 @@ func (x *MintSandboxCertificateResponse) GetRefreshAfter() *timestamppb.Timestam
 // meanings are those of docs/dev/contracts/sandbox-binding.md.
 type SandboxIdentity struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim_name> for a claimed
-	// Sandbox, spiffe://<trust-domain>/ns/<namespace>/direct/<sandbox_name> for
-	// one created without a claim.
+	// spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim_name>.
 	SpiffeId string `protobuf:"bytes,1,opt,name=spiffe_id,json=spiffeId,proto3" json:"spiffe_id,omitempty"`
 	// Namespace of the Sandbox, its pod and its claim.
 	Namespace string `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
@@ -525,8 +523,7 @@ type SandboxIdentity struct {
 	// metadata.uid of the pod the certificate was issued for.
 	PodUid string `protobuf:"bytes,5,opt,name=pod_uid,json=podUid,proto3" json:"pod_uid,omitempty"`
 	// metadata.name and metadata.uid of the SandboxClaim that owns the Sandbox.
-	// Both empty for a Sandbox created without a claim; never one without the
-	// other.
+	// Always set: only a claimed Sandbox has an identity.
 	ClaimName     string `protobuf:"bytes,6,opt,name=claim_name,json=claimName,proto3" json:"claim_name,omitempty"`
 	ClaimUid      string `protobuf:"bytes,7,opt,name=claim_uid,json=claimUid,proto3" json:"claim_uid,omitempty"`
 	unknownFields protoimpl.UnknownFields

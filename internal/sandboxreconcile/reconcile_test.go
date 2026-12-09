@@ -465,7 +465,7 @@ func ptr[T any](v T) *T { return &v }
 func TestRefusedCreate(t *testing.T) {
 	w := newWorld(t, nil, boxe("alice"), class(classSpec()), template(), pool())
 	w.dyn.PrependReactor("create", "sandboxclaims", func(clienttesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewForbidden(sandboxbinding.ClaimGVR.GroupResource(), name, errString("ValidatingAdmissionPolicy 'boxe-creator-claim' denied request"))
+		return true, nil, apierrors.NewForbidden(sandboxbinding.ClaimGVR.GroupResource(), name, errString("ValidatingAdmissionPolicy 'boxe-backend-writer' denied request"))
 	})
 	if err := w.reconcile(); err != nil {
 		t.Fatal(err)
@@ -475,7 +475,7 @@ func TestRefusedCreate(t *testing.T) {
 	}
 	st := w.status()
 	c := meta.FindStatusCondition(st.Conditions, v1alpha1.ConditionClaimed)
-	if st.Phase != v1alpha1.SandboxFailed || c.Reason != v1alpha1.ReasonClaimRefused || !strings.Contains(c.Message, "boxe-creator-claim") {
+	if st.Phase != v1alpha1.SandboxFailed || c.Reason != v1alpha1.ReasonClaimRefused || !strings.Contains(c.Message, "boxe-backend-writer") {
 		t.Fatalf("%+v", st)
 	}
 }

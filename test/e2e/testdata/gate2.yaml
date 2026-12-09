@@ -6,6 +6,8 @@
 # everything back. Their TLS certificate comes from the test's CA, which
 # boxe-egress trusts through boxe-egress-upstream-ca. The test creates the
 # Secrets (random values per run), the TLS Secret and the scripts ConfigMap.
+# The Sandbox is a template, an empty warm pool and a claim of its name;
+# the test applies this file as boxe-controller (test/e2e/backend_test.go).
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: g2-main, namespace: boxe-e2e-gate2}
@@ -87,10 +89,11 @@ spec:
       effects:
         replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-model/api-key"}]
 ---
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: gate2-guest, namespace: boxe-e2e-gate2}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata:
       labels: {boxe.dev/profile: gate2}
@@ -126,6 +129,16 @@ spec:
           sources:
           - clusterTrustBundle: {signerName: boxe.dev/guest-trust, labelSelector: {}, path: ca-bundle.pem}
           - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: boxe-mitm.pem}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: gate2-guest, namespace: boxe-e2e-gate2}
+spec: {replicas: 0, sandboxTemplateRef: {name: gate2-guest}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: gate2-guest, namespace: boxe-e2e-gate2}
+spec: {warmPoolRef: {name: gate2-guest}}
 ---
 apiVersion: v1
 kind: Pod

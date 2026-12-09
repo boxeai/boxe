@@ -1,13 +1,15 @@
 # Objects for the boxe Sandbox e2e test (test/e2e/boxesandbox_test.go),
-# namespace boxe-e2e-boxesandbox. alice may create boxe Sandboxes and, for
-# the cases that need a claim written directly, SandboxClaims; bob may only
-# read boxe Sandboxes. ServiceAccount bx-portal may create claims: it stands
-# for any other service account trying boxe-controller's admission branch.
+# namespace boxe-e2e-boxesandbox, applied as boxe-controller (the template
+# and pool are agent-sandbox objects). alice may create boxe Sandboxes and,
+# so that admission (not RBAC) is what refuses her, agent-sandbox's
+# SandboxClaims, SandboxTemplates, SandboxWarmPools and Sandboxes; bob may
+# only read boxe Sandboxes. ServiceAccount bx-portal may create claims: it
+# stands for any other service account writing one.
 #
 # Class bx-e2e's pods can never be scheduled (placement names a node label
 # no node has), so no Guest starts: the test is about admission and the
 # reconciler. alice may use the class here. The template and pool
-# serve the claims the test writes directly. The Sandbox that does reach
+# serve the claim the test writes as boxe-controller. The Sandbox that does reach
 # its Guest is TestSandboxCLI's; classes are TestSandboxClass's.
 apiVersion: v1
 kind: Namespace
@@ -21,7 +23,10 @@ rules:
   resources: [sandboxes]
   verbs: [get, list, create, delete]
 - apiGroups: [extensions.agents.x-k8s.io]
-  resources: [sandboxclaims]
+  resources: [sandboxclaims, sandboxtemplates, sandboxwarmpools]
+  verbs: [get, list, create, update, patch]
+- apiGroups: [agents.x-k8s.io]
+  resources: [sandboxes]
   verbs: [get, list, create]
 - apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxclasses]
@@ -57,7 +62,10 @@ kind: Role
 metadata: {name: bx-portal, namespace: boxe-e2e-boxesandbox}
 rules:
 - apiGroups: [extensions.agents.x-k8s.io]
-  resources: [sandboxclaims]
+  resources: [sandboxclaims, sandboxtemplates, sandboxwarmpools]
+  verbs: [get, create]
+- apiGroups: [agents.x-k8s.io]
+  resources: [sandboxes]
   verbs: [get, create]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

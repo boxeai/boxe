@@ -25,8 +25,8 @@ service IdentityService {
   // MintSandboxCertificate signs a one-hour Sandbox Certificate for the
   // Sandbox whose pod is named in the request, after checking that the caller
   // is boxe-node on the node that pod is scheduled to, that the pod UID matches
-  // the live pod, and that the Sandbox has an identity (it is claimed, or was
-  // created without a claim). Only the public key is taken from the request;
+  // the live pod, and that the Sandbox has an identity (it is claimed). Only
+  // the public key is taken from the request;
   // everything in the certificate comes from the live objects.
   //
   // Every refusal carries a gRPC status code and exactly one
@@ -38,8 +38,8 @@ service IdentityService {
   // MintSandboxToken signs a Sandbox Token (an RS256 JWT, 5 to 60 minutes)
   // naming the Sandbox in the request, for the audience in the request, after
   // checking that the caller is boxe-egress or boxe-credprovider-aws, that the
-  // live Sandbox has the request's UID, that it has an identity (claimed, or
-  // created without a claim) and that its pod is running. Everything in the
+  // live Sandbox has the request's UID, that it has an identity (it is
+  // claimed) and that its pod is running. Everything in the
   // token but the audience and lifetime comes from the live objects.
   //
   // Refusals have the same shape as MintSandboxCertificate's, with ErrorInfo
@@ -131,9 +131,7 @@ message MintSandboxCertificateResponse {
 // SandboxIdentity is the identity one Sandbox Certificate names. Field
 // meanings are those of docs/dev/contracts/sandbox-binding.md.
 message SandboxIdentity {
-  // spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim_name> for a claimed
-  // Sandbox, spiffe://<trust-domain>/ns/<namespace>/direct/<sandbox_name> for
-  // one created without a claim.
+  // spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim_name>.
   string spiffe_id = 1;
 
   // Namespace of the Sandbox, its pod and its claim.
@@ -147,8 +145,7 @@ message SandboxIdentity {
   string pod_uid = 5;
 
   // metadata.name and metadata.uid of the SandboxClaim that owns the Sandbox.
-  // Both empty for a Sandbox created without a claim; never one without the
-  // other.
+  // Always set: only a claimed Sandbox has an identity.
   string claim_name = 6;
   string claim_uid = 7;
 }

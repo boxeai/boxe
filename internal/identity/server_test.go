@@ -54,7 +54,7 @@ const (
 	sbxUID   = "7307c1a2-5d0e-4b8e-9a51-0c8f2f6d1e01"
 	claimNm  = "alice-1"
 	claimUID = "c1a1e5f0-3b7d-4c2e-9f8a-5d6b7c8d9e03"
-	direct   = "build-7"
+	second   = "build-7" // a second claimed Sandbox, whose claim has its name
 )
 
 var yes = true
@@ -92,12 +92,16 @@ func claimedPod(mutate ...func(*corev1.Pod)) *corev1.Pod {
 	return p
 }
 
-func directPod() *corev1.Pod {
+// secondPod is a pending pod of Sandbox second, claimed by claim second,
+// under another allowed RuntimeClass.
+func secondPod() *corev1.Pod {
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			Namespace: ns, Name: direct, UID: "4e1f2a3b-5c6d-4e7f-8a9b-0c1d2e3f4a05",
+			Namespace: ns, Name: second, UID: "4e1f2a3b-5c6d-4e7f-8a9b-0c1d2e3f4a05",
+			Labels:      map[string]string{sandboxbinding.LabelClaimUID: secondClaimUID},
+			Annotations: map[string]string{sandboxbinding.AnnotationClaimName: second},
 			OwnerReferences: []metav1.OwnerReference{{
-				APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: direct, UID: "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08", Controller: &yes,
+				APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: second, UID: "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08", Controller: &yes,
 			}},
 		},
 		Spec:   corev1.PodSpec{NodeName: myNode, RuntimeClassName: ptr.To("kata-clh")},
@@ -113,8 +117,10 @@ func sandbox(name, uid string, owners ...metav1.OwnerReference) *metav1.PartialO
 }
 
 var (
-	claimOwner = metav1.OwnerReference{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxClaim", Name: claimNm, UID: claimUID, Controller: &yes}
-	poolOwner  = metav1.OwnerReference{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxWarmPool", Name: "coding", UID: "pool-uid", Controller: &yes}
+	secondClaimUID = "5a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d"
+	secondOwner    = metav1.OwnerReference{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxClaim", Name: second, UID: types.UID(secondClaimUID), Controller: &yes}
+	claimOwner     = metav1.OwnerReference{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxClaim", Name: claimNm, UID: claimUID, Controller: &yes}
+	poolOwner      = metav1.OwnerReference{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxWarmPool", Name: "coding", UID: "pool-uid", Controller: &yes}
 )
 
 func sandboxScheme() *runtime.Scheme {
@@ -158,8 +164,8 @@ func newFixture(t *testing.T, pods []runtime.Object, sandboxes []runtime.Object)
 
 func defaultFixture(t *testing.T) *fixture {
 	return newFixture(t,
-		[]runtime.Object{claimedPod(), directPod()},
-		[]runtime.Object{sandbox(podName, sbxUID, claimOwner), sandbox(direct, "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08")})
+		[]runtime.Object{claimedPod(), secondPod()},
+		[]runtime.Object{sandbox(podName, sbxUID, claimOwner), sandbox(second, "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08", secondOwner)})
 }
 
 // callerCert returns a component certificate for SPIFFE ID uri with the pod
@@ -359,11 +365,11 @@ func TestSetLifetime(t *testing.T) {
 	}
 }
 
-func TestIssueDirect(t *testing.T) {
+func TestIssueSecondSandbox(t *testing.T) {
 	f := defaultFixture(t)
 	key := p256(t)
 	req := &identityv1.MintSandboxCertificateRequest{
-		PodNamespace: ns, PodName: direct, PodUid: "4e1f2a3b-5c6d-4e7f-8a9b-0c1d2e3f4a05",
+		PodNamespace: ns, PodName: second, PodUid: "4e1f2a3b-5c6d-4e7f-8a9b-0c1d2e3f4a05",
 		CertificateSigningRequest: csrFor(t, key, nil),
 	}
 	resp, err := f.srv.MintSandboxCertificate(nodeCtx(t), req)
@@ -371,10 +377,10 @@ func TestIssueDirect(t *testing.T) {
 		t.Fatal(err)
 	}
 	leaf := checkProfile(t, f, resp, &key.PublicKey)
-	if leaf.URIs[0].String() != "spiffe://boxe.local/ns/research/direct/build-7" {
+	if leaf.URIs[0].String() != "spiffe://boxe.local/ns/research/sandbox/build-7" {
 		t.Fatalf("SPIFFE ID %s", leaf.URIs[0])
 	}
-	if resp.Identity.ClaimName != "" || resp.Identity.ClaimUid != "" || resp.Identity.SpiffeId != leaf.URIs[0].String() {
+	if resp.Identity.ClaimName != second || resp.Identity.ClaimUid != secondClaimUID || resp.Identity.SpiffeId != leaf.URIs[0].String() {
 		t.Fatalf("identity %v", resp.Identity)
 	}
 	// Two calls, two certificates: no deduplication, new serial each time.
@@ -677,13 +683,17 @@ func TestChecks(t *testing.T) {
 		{name: "Sandbox re-created with another UID", setup: setSandbox(sandbox(podName, "new-uid", claimOwner)), code: codes.NotFound, reason: identityv1.FailureReason_SANDBOX_NOT_FOUND},
 		{name: "Sandbox read fails", setup: failGet("sandboxes"), code: codes.Unavailable, reason: identityv1.FailureReason_DEPENDENCY_UNAVAILABLE},
 
-		// 11. Claimed or Direct.
+		// 11. Claimed.
 		{name: "unclaimed warm-pool Sandbox", setup: func(t *testing.T, f *fixture) {
 			setPod(claimedPod(func(p *corev1.Pod) {
 				p.Labels = map[string]string{sandboxbinding.LabelWarmPoolSandbox: "x"}
 				p.Annotations = nil
 			}))(t, f)
 			setSandbox(sandbox(podName, sbxUID, poolOwner))(t, f)
+		}, code: codes.FailedPrecondition, reason: identityv1.FailureReason_SANDBOX_NOT_CLAIMED},
+		{name: "Sandbox with no owner", setup: func(t *testing.T, f *fixture) {
+			setPod(claimedPod(func(p *corev1.Pod) { p.Labels, p.Annotations = nil, nil }))(t, f)
+			setSandbox(sandbox(podName, sbxUID))(t, f)
 		}, code: codes.FailedPrecondition, reason: identityv1.FailureReason_SANDBOX_NOT_CLAIMED},
 		{name: "adoption in progress", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Labels = nil })), code: codes.FailedPrecondition, reason: identityv1.FailureReason_SANDBOX_NOT_CLAIMED},
 		{name: "claim UID label of another claim", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Labels[sandboxbinding.LabelClaimUID] = "other" })),

@@ -6,7 +6,7 @@
 // on kind; plus a junk-name flood against the ingress listener. This suite
 // logs one "RESULT" line per row.
 //
-// Namespace boxe-e2e-failure, testdata in test/e2e/failure. One Direct
+// Namespace boxe-e2e-failure, testdata in test/e2e/failure. One claimed
 // Sandbox, fm-a, on the Sandbox node with the fewest platform pods, whose
 // Guest watches its own traffic (probe.py watch) while the test breaks
 // something:
@@ -81,8 +81,8 @@ import (
 const (
 	fmNS       = "boxe-e2e-failure"
 	fmPod      = "fm-a"
-	fmSelf     = "8080-fm-a.direct.boxe-e2e-failure.sandboxes.internal"
-	fmJunk     = "direct.boxe-e2e-failure.sandboxes.internal"
+	fmSelf     = "8080-fm-a.boxe-e2e-failure.sandboxes.internal"
+	fmJunk     = "boxe-e2e-failure.sandboxes.internal"
 	fmLifetime = time.Minute
 	fmLifeFlag = "--sandbox-certificate-lifetime="
 	fmTable    = "fm_e2e"
@@ -562,7 +562,7 @@ func fmLogs(selector, container, msg string, since time.Time) []map[string]any {
 func fmReasons(evs []map[string]any, podUID string) map[string]int {
 	out := map[string]int{}
 	for _, ev := range evs {
-		if dlStr(ev, "sandbox.pod_uid") == podUID || strings.HasSuffix(dlStr(ev, "peer.uri_san"), "/direct/"+fmPod) {
+		if dlStr(ev, "sandbox.pod_uid") == podUID || strings.HasSuffix(dlStr(ev, "peer.uri_san"), "/sandbox/"+fmPod) {
 			out[dlStr(ev, "decision")+" "+dlStr(ev, "reason")]++
 		}
 	}
@@ -740,7 +740,7 @@ k() { kubectl --context %[1]s "$@"; }
 k -n %[2]s create configmap fm-scripts --from-file=probe.py=test/e2e/failure/probe.py >/dev/null
 k -n %[2]s create secret generic fm-token --from-literal=token=fm-%[3]s >/dev/null
 k -n %[2]s create secret generic fm-static --from-literal=AWS_ACCESS_KEY_ID=AKIAFMTEST%[3]s --from-literal=AWS_SECRET_ACCESS_KEY=fm%[3]s%[3]s%[3]s%[3]s >/dev/null
-k apply -f -`, dlCtx, fmNS, fmRand()))
+k %[4]s apply -f -`, dlCtx, fmNS, fmRand(), strings.Join(asBoxeController, " ")))
 	setup.Dir, setup.Stdin = dlRoot, strings.NewReader(m)
 	if out, err := setup.CombinedOutput(); err != nil {
 		t.Fatalf("setup: %v\n%s", err, out)
@@ -1410,7 +1410,7 @@ func (s *fmSuite) d67(t *testing.T) {
 	// declared port's).
 	var port [2]byte
 	_, _ = rand.Read(port[:])
-	cold := fmt.Sprintf("%d-fm-a.direct.boxe-e2e-failure.sandboxes.internal", 20000+int(port[0])<<8%10000+int(port[1]))
+	cold := fmt.Sprintf("%d-fm-a.boxe-e2e-failure.sandboxes.internal", 20000+int(port[0])<<8%10000+int(port[1]))
 	out := dlKubectl(t, "-n", fmNS, "exec", "fm-flood", "--", "/app", "d67", "-addr="+ip+":8443", "-junk-suffix="+fmJunk,
 		"-warm="+fmSelf, "-cold="+cold, "-workers=16", "-duration=20s")
 	var r struct {

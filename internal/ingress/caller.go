@@ -170,7 +170,6 @@ func AuthenticateService(leaf *x509.Certificate, roots *x509.CertPool, trustDoma
 type TokenSubject struct {
 	SPIFFEID  string
 	Namespace string
-	Direct    bool
 	Name      string // identity name
 	Claims    sandboxtoken.SandboxClaim
 }
@@ -178,8 +177,7 @@ type TokenSubject struct {
 // VerifyToken checks a Sandbox Token for this gateway: signature against
 // keys, issuer, audience, validity (sandboxtoken.Verify), then that sub is
 // a Sandbox SPIFFE ID of this trust domain consistent with the Sandbox
-// claim: the namespace, and the claim's name (Claimed, /sandbox/) or the
-// Sandbox's name with no claim (Direct, /direct/).
+// claim: the namespace, and the claim's name and UID.
 func VerifyToken(token string, keys map[string]*rsa.PublicKey, issuer, audience, trustDomain string, now time.Time) (*TokenSubject, Reason, error) {
 	c, err := sandboxtoken.Verify(token, keys, issuer, audience, now)
 	switch {
@@ -197,16 +195,14 @@ func VerifyToken(token string, keys map[string]*rsa.PublicKey, issuer, audience,
 		return nil, ReasonTokenInvalid, errors.New("sub is not a SPIFFE ID of this trust domain")
 	}
 	segs := strings.Split(strings.TrimPrefix(id.Path, "/"), "/")
-	if len(segs) != 4 || segs[0] != "ns" || (segs[2] != "sandbox" && segs[2] != "direct") {
+	if len(segs) != 4 || segs[0] != "ns" || segs[2] != "sandbox" {
 		return nil, ReasonTokenInvalid, errors.New("sub is not a Sandbox SPIFFE ID")
 	}
-	s := &TokenSubject{SPIFFEID: c.Subject, Namespace: segs[1], Direct: segs[2] == "direct", Name: segs[3], Claims: c.Sandbox}
+	s := &TokenSubject{SPIFFEID: c.Subject, Namespace: segs[1], Name: segs[3], Claims: c.Sandbox}
 	switch {
 	case c.Sandbox.Namespace != s.Namespace:
 		return nil, ReasonTokenInvalid, errors.New("sub and the Sandbox claim name different namespaces")
-	case s.Direct && (c.Sandbox.ClaimName != "" || c.Sandbox.SandboxName != s.Name):
-		return nil, ReasonTokenInvalid, errors.New("a direct sub must name the Sandbox and no claim")
-	case !s.Direct && (c.Sandbox.ClaimName != s.Name || c.Sandbox.ClaimUID == ""):
+	case c.Sandbox.ClaimName != s.Name || c.Sandbox.ClaimUID == "":
 		return nil, ReasonTokenInvalid, errors.New("a claimed sub must name the claim")
 	}
 	return s, "", nil
@@ -214,8 +210,8 @@ func VerifyToken(token string, keys map[string]*rsa.PublicKey, issuer, audience,
 
 // ResolveSandboxCaller finds the live Sandbox a verified token names: the
 // Sandbox object with the claim's name and UID, its pod, and a binding with
-// an identity (Claimed or Direct, active) equal to the token's: the same
-// SPIFFE ID and, for a claim, the same claim UID. A deleted Sandbox, a
+// an identity (Claimed, active) equal to the token's: the same SPIFFE ID
+// and the same claim UID. A deleted Sandbox, a
 // re-created one (new UID) and one without an identity are refused, so a
 // token outliving its Sandbox (no revocation, sandbox-token.md) admits
 // nobody.

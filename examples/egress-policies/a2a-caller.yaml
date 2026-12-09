@@ -8,10 +8,8 @@
 #
 #   boxectl test examples/egress-policies/a2a-caller.tests.yaml
 #
-# A wildcard covers one DNS label, so it never matches the hostname of an
-# agent-sandbox Sandbox created without a claim
-# (<port>-<name>.direct.research.sandboxes.internal). The audience must be
-# the install's ingress audience.
+# A wildcard covers one DNS label. The audience must be the install's
+# ingress audience.
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:

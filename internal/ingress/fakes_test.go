@@ -72,8 +72,9 @@ func (f *fakeCluster) NodeAddress(name string) (netip.Addr, bool) {
 	return a, ok
 }
 
-// add puts a Sandbox and its running pod on boxe-worker. claim "" makes it
-// Direct; pool non-empty makes it an unclaimed warm-pool Sandbox.
+// add puts a Sandbox and its running pod on boxe-worker. claim "" and pool
+// "" make a Sandbox no claim owns (no identity); pool non-empty makes it an
+// unclaimed warm-pool Sandbox.
 func (f *fakeCluster) add(name, uid, claim, claimUID, pool string, labels map[string]string, ports ...int32) *corev1.Pod {
 	f.mu.Lock()
 	defer f.mu.Unlock()

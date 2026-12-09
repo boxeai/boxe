@@ -5,14 +5,20 @@
 #
 #   pp-a         template and empty warm pool (claims are cold-created)
 #                on boxe-worker, profile e2e-people-a, echo.py on 8080.
-#                Claim pp-a is created by OIDC user alice through the API
-#                server (her token), so its stamp is her API server username.
-#   pp-b         Direct Sandbox on boxe-worker2, profile e2e-people-b,
-#                created by the test's own (admin) user.
+#                Claim pp-a (claim.yaml) carries OIDC user alice's API server
+#                username as its creator stamp.
+#   pp-b         template, empty warm pool and claim on boxe-worker2,
+#                profile e2e-people-b, with no creator stamp.
 #   pp-creator   IngressPolicy: every Sandbox's creator on 8080.
 #   pp-team-b    IngressPolicy: group team-b on 8080 of profile e2e-people-b.
 #   pp-claimers  Role and RoleBinding: alice and bob (by their API server
-#                usernames) may create and read claims here.
+#                usernames) may create and read claims here, so that
+#                alice's own claim is refused by admission
+#                (boxe-backend-writer), not by RBAC.
+#
+# The templates, warm pools and claims are written as boxe-controller
+# (asBoxeController in test/e2e/backend_test.go), the only writer
+# boxe-backend-writer allows.
 #   pp-browser   the browser and CLI Caller (test/e2e/people/oidc).
 apiVersion: v1
 kind: Namespace
@@ -53,10 +59,11 @@ spec:
   replicas: 0
   sandboxTemplateRef: {name: pp-a}
 ---
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: pp-b, namespace: boxe-e2e-people}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata: {labels: {boxe.dev/profile: e2e-people-b}}
     spec:
@@ -79,6 +86,19 @@ spec:
         volumeMounts: [{name: echo, mountPath: /echo}]
       volumes:
       - {name: echo, configMap: {name: pp-echo}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: pp-b, namespace: boxe-e2e-people}
+spec:
+  replicas: 0
+  sandboxTemplateRef: {name: pp-b}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: pp-b, namespace: boxe-e2e-people}
+spec:
+  warmPoolRef: {name: pp-b}
 ---
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: IngressPolicy

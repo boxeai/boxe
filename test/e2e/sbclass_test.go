@@ -27,9 +27,9 @@
 //     ResourcesNotAllowed and no backend object or claim;
 //   - the use grant is enforced: a user without use on a class is refused
 //     at admission (boxe-sandbox-class-use), one with it is not;
-//   - nobody but boxe-controller may put boxe.dev/class in a template, and
-//     nobody, a cluster admin included, in a SandboxClaim's
-//     spec.additionalPodMetadata.labels.
+//   - nobody but agent-sandbox's controller may put boxe.dev/class on a
+//     pod (boxe-class-label), and a cluster admin may write neither a
+//     template nor a claim that would carry it there (boxe-backend-writer).
 //
 // BOXE_E2E_KEEP=1 keeps the namespace and classes.
 //
@@ -178,11 +178,11 @@ spec:
     spec: {containers: [{name: main, image: x}]}
 `
 		out, err := scAs("", y, "create", "--dry-run=server", "-f", "-")
-		crRefused(t, "boxe-class-label", out, err)
+		crRefused(t, "boxe-backend-writer", out, err)
 		// agent-sandbox copies a claim's additionalPodMetadata labels onto
 		// the claimed pod: a claim on a warm pool of an unlabelled template
 		// would otherwise put its pod in any class. Refused to a cluster
-		// admin; the same claim without the label is admitted.
+		// admin, with the label or without.
 		claim := func(labels string) string {
 			return `apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxClaim
@@ -193,10 +193,16 @@ spec:
 `
 		}
 		out, err = scAs("", claim("boxe.dev/class: sc-nonroot"), "create", "--dry-run=server", "-f", "-")
+		crRefused(t, "boxe-backend-writer", out, err)
+		out, err = scAs("", claim("app: x"), "create", "--dry-run=server", "-f", "-")
+		crRefused(t, "boxe-backend-writer", out, err)
+		pod := `apiVersion: v1
+kind: Pod
+metadata: {name: sc-forged, labels: {boxe.dev/class: sc-nonroot}}
+spec: {containers: [{name: main, image: x}]}
+`
+		out, err = scAs("", pod, "create", "--dry-run=server", "-f", "-")
 		crRefused(t, "boxe-class-label", out, err)
-		if out, err := scAs("", claim("app: x"), "create", "--dry-run=server", "-f", "-"); err != nil {
-			t.Errorf("a claim with other pod labels refused: %v %s", err, out)
-		}
 	})
 
 	// Four running Guests, created together (cold starts in parallel).

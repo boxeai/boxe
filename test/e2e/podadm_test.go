@@ -6,11 +6,13 @@
 //   - the policy and its binding are installed, the binding reads
 //     boxe-system/boxe-install as its parameter, and the API server
 //     type-checked every expression without a warning;
-//   - a Direct Sandbox under runc, one that mounts its service account
-//     token, one with an HTTP readiness probe and one with a TCP readiness
-//     probe each get no pod: the pod agent-sandbox would create is refused
-//     with the rule's message (shown by a server-side dry run of that pod,
-//     and on the Sandbox, where agent-sandbox reports it);
+//   - a Sandbox under runc, one that mounts its service account token, one
+//     with an HTTP readiness probe and one with a TCP readiness probe each
+//     get no pod: the pod agent-sandbox would create is refused with the
+//     rule's message (shown by a server-side dry run of that pod, and on the
+//     Sandbox, where agent-sandbox reports it). Their templates are written
+//     as boxe-controller (asBoxeController), standing in for a renderer
+//     that got the pod wrong: the policy does not trust it;
 //   - a compliant Sandbox is admitted, runs under kata-qemu and gets its
 //     Sandbox Certificate;
 //   - a pod created by hand with a Sandbox's labels (no owner) is refused;
@@ -49,7 +51,8 @@ const (
 	paDenied = "ValidatingAdmissionPolicy '" + paPolicy + "' with binding '" + paPolicy + "' denied request"
 )
 
-// paSandbox is a Direct Sandbox; probe is the agent container's
+// paSandbox is the agent-sandbox Sandbox agent-sandbox makes for a claim
+// (paBackend writes it as one); probe is the agent container's
 // readinessProbe (YAML flow), and replace edits the pod spec text.
 func paSandbox(name, probe string, replace ...string) string {
 	spec := `      runtimeClassName: kata-qemu
@@ -78,6 +81,46 @@ spec:
 }
 
 const paExecProbe = `{exec: {command: [sh, -c, "true"]}, periodSeconds: 2}`
+
+// paBackend turns a paSandbox manifest into what makes agent-sandbox create
+// that Sandbox: a SandboxTemplate with its pod template, an empty warm pool
+// and a claim, all of its name. agent-sandbox then creates the Sandbox and
+// its pod of the same name, cold. Apply it with asBoxeController.
+func paBackend(t *testing.T, sandbox string) string {
+	t.Helper()
+	var s map[string]any
+	if err := yaml.Unmarshal([]byte(sandbox), &s); err != nil {
+		t.Fatal(err)
+	}
+	meta, _ := s["metadata"].(map[string]any)
+	tmpl, _ := s["spec"].(map[string]any)["podTemplate"].(map[string]any)
+	name, ns := meta["name"], meta["namespace"]
+	md := map[string]any{"name": name, "namespace": ns}
+	var docs []string
+	for _, o := range []map[string]any{
+		{"apiVersion": "extensions.agents.x-k8s.io/v1beta1", "kind": "SandboxTemplate", "metadata": md,
+			"spec": map[string]any{"networkPolicyManagement": "Unmanaged", "podTemplate": tmpl}},
+		{"apiVersion": "extensions.agents.x-k8s.io/v1beta1", "kind": "SandboxWarmPool", "metadata": md,
+			"spec": map[string]any{"replicas": 0, "sandboxTemplateRef": map[string]any{"name": name}}},
+		{"apiVersion": "extensions.agents.x-k8s.io/v1beta1", "kind": "SandboxClaim", "metadata": md,
+			"spec": map[string]any{"warmPoolRef": map[string]any{"name": name}}},
+	} {
+		b, err := yaml.Marshal(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs = append(docs, string(b))
+	}
+	return strings.Join(docs, "---\n")
+}
+
+// paApply writes sandbox's backend (paBackend) as boxe-controller.
+func paApply(t *testing.T, sandbox string) {
+	t.Helper()
+	if out, err := g4Kubectl(paBackend(t, sandbox), append(asBoxeController, "apply", "-f", "-")...); err != nil {
+		t.Fatalf("apply: %v\n%s", err, out)
+	}
+}
 
 // paSandboxPod is the pod agent-sandbox creates for a Sandbox manifest: its
 // pod template, named after the Sandbox, with a Sandbox controller owner
@@ -239,10 +282,8 @@ func TestSandboxPodAdmission(t *testing.T) {
 			if err == nil || !strings.Contains(out, paDenied) || !strings.Contains(out, c.want) {
 				t.Fatalf("admitted or refused otherwise (%v): %s\nwant: %s", err, out, c.want)
 			}
-			// The Sandbox itself: accepted, but agent-sandbox gets no pod.
-			if out, err := g4Kubectl(c.sandbox, "apply", "-f", "-"); err != nil {
-				t.Fatalf("apply: %v\n%s", err, out)
-			}
+			// The Sandbox itself: made, but agent-sandbox gets no pod.
+			paApply(t, c.sandbox)
 			name := c.sbx
 			got := paSandboxRefusal(t, paNS, name)
 			t.Logf("Sandbox %s reports: %s", name, got)
@@ -260,9 +301,11 @@ func TestSandboxPodAdmission(t *testing.T) {
 		if out, err := paDryRun(paSandboxPod(t, s, "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08")); err != nil {
 			t.Fatalf("dry run refused: %v\n%s", err, out)
 		}
-		if out, err := g4Kubectl(s, "apply", "-f", "-"); err != nil {
-			t.Fatalf("apply: %v\n%s", err, out)
-		}
+		paApply(t, s)
+		dlEventually(t, 3*time.Minute, "pod pa-ok exists", func() (bool, string) {
+			out, err := dlTry("-n", paNS, "get", "pod", "pa-ok")
+			return err == nil, out
+		})
 		e.waitPodReady(paNS, "pa-ok", 5*time.Minute)
 		if rc := e.jsonpath("pod", "pa-ok", paNS, "{.spec.runtimeClassName}"); rc != "kata-qemu" {
 			t.Errorf("pa-ok runs under %q", rc)
@@ -317,9 +360,7 @@ spec:
 		// to it by UID: what the binding would take for its pod.
 		const name = "pa-podless"
 		sbx := paSandbox(name, paExecProbe, "      runtimeClassName: kata-qemu\n", "")
-		if out, err := g4Kubectl(sbx, "apply", "-f", "-"); err != nil {
-			t.Fatalf("apply: %v\n%s", err, out)
-		}
+		paApply(t, sbx)
 		t.Logf("Sandbox %s reports: %s", name, paSandboxRefusal(t, paNS, name))
 		uid := strings.TrimSpace(dlKubectl(t, "-n", paNS, "get", "sandboxes.agents.x-k8s.io", name, "-o", "jsonpath={.metadata.uid}"))
 		pod := paSandboxPod(t, paSandbox(name, paExecProbe), uid)

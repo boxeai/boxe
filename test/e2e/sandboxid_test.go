@@ -7,9 +7,10 @@
 //
 //   - as boxe-node on boxe-worker (service account boxe-node in boxe-system,
 //     host network, its component certificate attesting boxe-worker), which
-//     gets a verified certificate for a direct and for a claimed Sandbox on its
-//     own node, and is refused for a Sandbox on boxe-worker2, for a wrong pod
-//     UID, for an unclaimed warm-pool Sandbox and for a pod that does not
+//     gets a verified certificate for a Sandbox claimed cold and for one
+//     claimed from a warm pool, on its own node, and is refused for a Sandbox
+//     on boxe-worker2, for a wrong pod UID, for an unclaimed warm-pool
+//     Sandbox, for a Sandbox no claim owns and for a pod that does not
 //     exist;
 //   - as another component on the control plane, which is refused as not
 //     boxe-node.
@@ -170,7 +171,11 @@ hack/image-push.sh boxe/e2e-mint:dev`, bin))
 		_, _ = sidTry("kubectl", "--context", sidCtx, "delete", "namespace", sidNS, "--ignore-not-found", "--wait=false")
 	})
 	sidKubectl(t, "apply", "-f", "test/e2e/sandboxid/clients.yaml")
-	sidKubectl(t, "apply", "-f", "test/e2e/sandboxid/sandboxes.yaml")
+	sidKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/sandboxid/sandboxes.yaml")...)
+	// Only agent-sandbox's controller may create an agent-sandbox Sandbox:
+	// this one stands in for one whose claim is gone (orphaned).
+	sidKubectl(t, "--as=system:serviceaccount:agent-sandbox-system:agent-sandbox-controller", "--as-group=system:masters",
+		"apply", "-f", "test/e2e/sandboxid/unclaimed.yaml")
 	sidKubectl(t, "-n", sidInstallNS, "wait", "pod/"+sidNodeClient, "--for=condition=Ready", "--timeout=120s")
 	sidKubectl(t, "-n", sidNS, "wait", "pod/"+sidIntruder, "--for=condition=Ready", "--timeout=120s")
 	// The stand-in's component certificate attests its node: kube-apiserver
@@ -179,38 +184,43 @@ hack/image-push.sh boxe/e2e-mint:dev`, bin))
 		t.Fatalf("node client on %q", n)
 	}
 
-	for _, p := range []string{"id-direct-a", "id-direct-b"} {
+	for _, p := range []string{"id-a", "id-b", "id-noclaim"} {
 		sidEventually(t, 5*time.Minute, "pod "+p+" exists", func() bool {
 			_, err := sidTry("kubectl", "--context", sidCtx, "-n", sidNS, "get", "pod", p)
 			return err == nil
 		})
 		sidKubectl(t, "-n", sidNS, "wait", "pod/"+p, "--for=condition=Ready", "--timeout=300s")
 	}
-	aUID := sidJSONPath(t, sidNS, "pod", "id-direct-a", "{.metadata.uid}")
-	aSbxUID := sidJSONPath(t, sidNS, "sandboxes.agents.x-k8s.io", "id-direct-a", "{.metadata.uid}")
-	bUID := sidJSONPath(t, sidNS, "pod", "id-direct-b", "{.metadata.uid}")
-	if n := sidJSONPath(t, sidNS, "pod", "id-direct-b", "{.spec.nodeName}"); n == sidNode {
-		t.Fatalf("id-direct-b is on %s", n)
+	aUID := sidJSONPath(t, sidNS, "pod", "id-a", "{.metadata.uid}")
+	aSbxUID := sidJSONPath(t, sidNS, "sandboxes.agents.x-k8s.io", "id-a", "{.metadata.uid}")
+	aClaimUID := sidJSONPath(t, sidNS, "sandboxclaim", "id-a", "{.metadata.uid}")
+	bUID := sidJSONPath(t, sidNS, "pod", "id-b", "{.metadata.uid}")
+	if n := sidJSONPath(t, sidNS, "pod", "id-b", "{.spec.nodeName}"); n == sidNode {
+		t.Fatalf("id-b is on %s", n)
 	}
+	noClaimUID := sidJSONPath(t, sidNS, "pod", "id-noclaim", "{.metadata.uid}")
 
 	node := func(namespace, name, uid string) sidResult {
 		return sidMint(t, sidInstallNS, sidNodeClient, namespace, name, uid)
 	}
 
-	t.Run("direct Sandbox on the caller's node", func(t *testing.T) {
-		sidIssued(t, node(sidNS, "id-direct-a", aUID), "spiffe://boxe.local/ns/"+sidNS+"/direct/id-direct-a", aUID, aSbxUID, "", "")
+	t.Run("cold-claimed Sandbox on the caller's node", func(t *testing.T) {
+		sidIssued(t, node(sidNS, "id-a", aUID), "spiffe://boxe.local/ns/"+sidNS+"/sandbox/id-a", aUID, aSbxUID, "id-a", aClaimUID)
+	})
+	t.Run("Sandbox no claim owns", func(t *testing.T) {
+		sidRefused(t, node(sidNS, "id-noclaim", noClaimUID), "FailedPrecondition", "SANDBOX_NOT_CLAIMED", sidNS, "id-noclaim")
 	})
 	t.Run("Sandbox on the other node", func(t *testing.T) {
-		sidRefused(t, node(sidNS, "id-direct-b", bUID), "PermissionDenied", "POD_NOT_ON_CALLER_NODE", sidNS, "id-direct-b")
+		sidRefused(t, node(sidNS, "id-b", bUID), "PermissionDenied", "POD_NOT_ON_CALLER_NODE", sidNS, "id-b")
 	})
 	t.Run("wrong pod UID", func(t *testing.T) {
-		sidRefused(t, node(sidNS, "id-direct-a", "00000000-0000-4000-8000-000000000000"), "Aborted", "POD_UID_MISMATCH", sidNS, "id-direct-a")
+		sidRefused(t, node(sidNS, "id-a", "00000000-0000-4000-8000-000000000000"), "Aborted", "POD_UID_MISMATCH", sidNS, "id-a")
 	})
 	t.Run("no such pod", func(t *testing.T) {
 		sidRefused(t, node(sidNS, "id-nope", aUID), "NotFound", "POD_NOT_FOUND", sidNS, "id-nope")
 	})
 	t.Run("caller is not boxe-node", func(t *testing.T) {
-		sidRefused(t, sidMint(t, sidNS, sidIntruder, sidNS, "id-direct-a", aUID), "PermissionDenied", "CALLER_NOT_NODE_AGENT", sidNS, "id-direct-a")
+		sidRefused(t, sidMint(t, sidNS, sidIntruder, sidNS, "id-a", aUID), "PermissionDenied", "CALLER_NOT_NODE_AGENT", sidNS, "id-a")
 	})
 
 	// The warm pool's Sandbox, unclaimed, then claimed.
@@ -226,7 +236,7 @@ hack/image-push.sh boxe/e2e-mint:dev`, bin))
 		sidRefused(t, node(sidNS, warm, warmUID), "FailedPrecondition", "SANDBOX_NOT_CLAIMED", sidNS, warm)
 	})
 
-	sidKubectl(t, "apply", "-f", "test/e2e/sandboxid/claim.yaml")
+	sidKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/sandboxid/claim.yaml")...)
 	var claimUID string
 	sidEventually(t, 2*time.Minute, "claim id-alice adopts "+warm, func() bool {
 		claimUID = sidJSONPath(t, sidNS, "sandboxclaim", "id-alice", "{.metadata.uid}")

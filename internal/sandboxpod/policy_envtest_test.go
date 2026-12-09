@@ -197,7 +197,7 @@ func exec(cmd ...string) corev1.ProbeHandler {
 	return corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: cmd}}
 }
 
-// sandboxPod is a compliant Direct Sandbox pod as agent-sandbox creates it:
+// sandboxPod is a compliant Sandbox pod as agent-sandbox creates it:
 // a Sandbox controller owner reference of the same name and the name-hash
 // label.
 func sandboxPod(mutate ...func(*corev1.Pod)) *corev1.Pod {

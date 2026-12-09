@@ -224,7 +224,7 @@ func TestDNSRelay(t *testing.T) {
 	}
 	td := filepath.Join(root, "test", "e2e", "testdata")
 	e.mustKubectl("-n", dnsNS, "create", "configmap", "dns-probe", "--from-file="+filepath.Join(td, "dns_probe.py"))
-	e.mustKubectl("apply", "-f", filepath.Join(td, "dns.yaml"))
+	e.mustKubectl(append(asBoxeController, "apply", "-f", filepath.Join(td, "dns.yaml"))...)
 	for _, p := range []string{"dns-guest", "dns-docker"} {
 		dnsEventually(t, "pod "+p, 2*time.Minute, time.Second, func() (bool, string) {
 			_, err := e.kubectl("-n", dnsNS, "get", "pod", p)
@@ -369,9 +369,8 @@ func TestDNSRelay(t *testing.T) {
 		for _, ev := range evs {
 			if ev.Level != "INFO" || ev.Schema != 1 || ev.Component != "dns-relay" || ev.Stage != "dns" || ev.Mode != "Enforce" ||
 				ev.Instance != agentPod || ev.Node != dnsNode || ev.Sandbox.Namespace != dnsNS || ev.DNS.Transport == "" ||
-				// Claimed Sandboxes are .../sandbox/<claim>, direct ones .../direct/<Sandbox name>.
-				(ev.Sandbox.SPIFFEID != "spiffe://boxe.local/ns/"+dnsNS+"/sandbox/"+ev.Sandbox.Name &&
-					ev.Sandbox.SPIFFEID != "spiffe://boxe.local/ns/"+dnsNS+"/direct/"+ev.Sandbox.SandboxName) ||
+				// Every Sandbox is claimed: .../sandbox/<claim>.
+				ev.Sandbox.SPIFFEID != "spiffe://boxe.local/ns/"+dnsNS+"/sandbox/"+ev.Sandbox.Name ||
 				(ev.DNS.QName != "" && ev.Destination.Host != ev.DNS.QName) {
 				t.Errorf("event does not follow the contract: %+v", ev)
 			}

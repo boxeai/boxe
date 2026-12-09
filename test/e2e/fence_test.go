@@ -249,7 +249,7 @@ spec:
 	ingressPod := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-ingress", "-o", "jsonpath={.items[0].metadata.name}"))
 	t.Logf("targets: egress=%s svc=%s victim=%s worker=%s other=%s cp=%s", egressPodIP, egressSvcIP, victimIP, workerIP, otherIP, cpIP)
 
-	// 4. Create the hostile root Kata Guest (Direct agent-sandbox Sandbox) and
+	// 4. Create the hostile root Kata Guest (a claimed agent-sandbox Sandbox) and
 	// an unfenced Kata control pod on boxe-worker. Both blast victim and
 	// worker2 from their first instruction to prove first-packet fencing.
 	blastCmd := func(tag string) string {
@@ -263,10 +263,11 @@ for i in range(1, 20):
     time.sleep(0.05)
 ' && exec python3 -u /tm/probe.py listen 47000`, victimIP, otherIP, tag)
 	}
-	podsYAML := fmt.Sprintf(`apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+	podsYAML := fmt.Sprintf(`apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: fence-guest, namespace: %[1]s}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata: {labels: {boxe.dev/profile: e2e-fence}}
     spec:
@@ -289,6 +290,17 @@ spec:
           periodSeconds: 2
         volumeMounts: [{name: scripts, mountPath: /tm, readOnly: true}]
       volumes: [{name: scripts, configMap: {name: fence-scripts}}]
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: fence-guest, namespace: %[1]s}
+spec: {replicas: 0, sandboxTemplateRef: {name: fence-guest}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: fence-guest, namespace: %[1]s}
+spec:
+  warmPoolRef: {name: fence-guest}
 ---
 apiVersion: v1
 kind: Pod
@@ -314,7 +326,7 @@ spec:
     volumeMounts: [{name: scripts, mountPath: /tm, readOnly: true}]
   volumes: [{name: scripts, configMap: {name: fence-scripts}}]
 `, fenceNS, tmNode, blastCmd("first-fenced-"+run), blastCmd("first-open-"+run))
-	if out, err := g4Kubectl(podsYAML, "apply", "-f", "-"); err != nil {
+	if out, err := g4Kubectl(podsYAML, append(asBoxeController, "apply", "-f", "-")...); err != nil {
 		t.Fatalf("apply guest and control: %v\n%s", err, out)
 	}
 	e.waitPodReady(fenceNS, "fence-guest", 5*time.Minute)

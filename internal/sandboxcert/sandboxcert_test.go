@@ -22,10 +22,11 @@ import (
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
-// The test vectors of docs/dev/contracts/sandbox-certificate.md, copied verbatim.
+// The test vector of docs/dev/contracts/sandbox-certificate.md, copied
+// verbatim, and an identity without the claim fields, which is refused.
 const (
-	claimedHex = "3081960201010c0872657365617263680c0c636f64696e672d64637870380c2437333037633161322d356430652d346238652d396135312d3063386632663664316530310c2437643332613962342d316636632d346532612d386233642d3261366339653066346231328007616c6963652d31812463316131653566302d336237642d346332652d396638612d356436623763386439653033"
-	directHex  = "30620201010c0872657365617263680c076275696c642d370c2430623565376333612d396432662d346131622d386336652d3366346135623663376430380c2434653166326133622d356336642d346537662d386139622d306331643265336634613035"
+	claimedHex   = "3081960201010c0872657365617263680c0c636f64696e672d64637870380c2437333037633161322d356430652d346238652d396135312d3063386632663664316530310c2437643332613962342d316636632d346532612d386233642d3261366339653066346231328007616c6963652d31812463316131653566302d336237642d346332652d396638612d356436623763386439653033"
+	claimlessHex = "30620201010c0872657365617263680c076275696c642d370c2430623565376333612d396432662d346131622d386336652d3366346135623663376430380c2434653166326133622d356336642d346537662d386139622d306331643265336634613035"
 )
 
 var (
@@ -34,7 +35,7 @@ var (
 		SandboxUID: "7307c1a2-5d0e-4b8e-9a51-0c8f2f6d1e01", PodUID: "7d32a9b4-1f6c-4e2a-8b3d-2a6c9e0f4b12",
 		ClaimName: "alice-1", ClaimUID: "c1a1e5f0-3b7d-4c2e-9f8a-5d6b7c8d9e03",
 	}
-	direct = Identity{
+	claimless = Identity{
 		Version: 1, Namespace: "research", SandboxName: "build-7",
 		SandboxUID: "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08", PodUID: "4e1f2a3b-5c6d-4e7f-8a9b-0c1d2e3f4a05",
 	}
@@ -48,7 +49,6 @@ func TestVectors(t *testing.T) {
 		spiffe string
 	}{
 		{"claimed", claimed, claimedHex, "spiffe://boxe.local/ns/research/sandbox/alice-1"},
-		{"direct", direct, directHex, "spiffe://boxe.local/ns/research/direct/build-7"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			der, err := tc.id.Marshal()
@@ -132,6 +132,7 @@ func TestUnmarshalRejects(t *testing.T) {
 		{"empty podUID", mustDER(with(func(i *Identity) { i.PodUID = "" }))},
 		{"claimName without claimUID", mustDER(with(func(i *Identity) { i.ClaimUID = "" }))},
 		{"claimUID without claimName", mustDER(with(func(i *Identity) { i.ClaimName = "" }))},
+		{"no claim", mustDER(with(func(i *Identity) { i.ClaimName, i.ClaimUID = "", "" }))},
 		{"PrintableString namespace", mustDER(printable{1, "research", "a", "b", "c"})},
 		{"explicitly empty claim fields", mustDER(explicitEmptyClaim{1, "research", "a", "b", "c", "", ""})},
 		{"extra field", mustDER(extraField{claimed, "x"})},
@@ -143,6 +144,13 @@ func TestUnmarshalRejects(t *testing.T) {
 			}
 		})
 	}
+	// An identity without a claim is well-formed DER but names no identity.
+	if id, err := Unmarshal(mustHex(claimlessHex)); err == nil {
+		t.Fatalf("accepted an identity without a claim: %+v", id)
+	}
+	if _, err := claimless.Marshal(); err == nil {
+		t.Fatal("Marshal accepted an identity without a claim")
+	}
 	// Marshal refuses what Unmarshal refuses.
 	if _, err := with(func(i *Identity) { i.PodUID = "" }).Marshal(); err == nil {
 		t.Fatal("Marshal accepted an empty podUID")
@@ -153,15 +161,19 @@ func TestFromBinding(t *testing.T) {
 	yes := true
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
 		Namespace: "research", Name: "build-7", UID: "pod-uid",
+		Labels:          map[string]string{sandboxbinding.LabelClaimUID: "claim-uid"},
+		Annotations:     map[string]string{sandboxbinding.AnnotationClaimName: "alice-1"},
 		OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: "build-7", UID: "sbx-uid", Controller: &yes}},
 	}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
-	sbx := &metav1.ObjectMeta{Namespace: "research", Name: "build-7", UID: "sbx-uid"}
+	sbx := &metav1.ObjectMeta{Namespace: "research", Name: "build-7", UID: "sbx-uid", OwnerReferences: []metav1.OwnerReference{
+		{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxClaim", Name: "alice-1", UID: "claim-uid", Controller: &yes}}}
 	b := sandboxbinding.Compute(pod, sbx, "boxe.local")
 	id, err := FromBinding(b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Identity{Version: 1, Namespace: "research", SandboxName: "build-7", SandboxUID: "sbx-uid", PodUID: "pod-uid"}
+	want := Identity{Version: 1, Namespace: "research", SandboxName: "build-7", SandboxUID: "sbx-uid", PodUID: "pod-uid",
+		ClaimName: "alice-1", ClaimUID: "claim-uid"}
 	if id != want {
 		t.Fatalf("got %+v", id)
 	}
@@ -170,6 +182,12 @@ func TestFromBinding(t *testing.T) {
 	}
 	if _, err := FromBinding(sandboxbinding.Compute(pod, nil, "boxe.local")); err == nil {
 		t.Fatal("FromBinding accepted NotSandbox")
+	}
+	// A Sandbox no claim owns has no identity.
+	orphanPod := pod.DeepCopy()
+	orphanPod.Labels, orphanPod.Annotations = nil, nil
+	if _, err := FromBinding(sandboxbinding.Compute(orphanPod, &metav1.ObjectMeta{Namespace: "research", Name: "build-7", UID: "sbx-uid"}, "boxe.local")); err == nil {
+		t.Fatal("FromBinding accepted a Sandbox without a claim")
 	}
 }
 
@@ -237,15 +255,6 @@ func TestVerify(t *testing.T) {
 		t.Fatalf("verified %+v", v)
 	}
 
-	directExt, _ := direct.Extension()
-	directCert := ca.issue(t, func(c *x509.Certificate) {
-		c.ExtraExtensions = []pkix.Extension{directExt}
-		c.URIs = []*url.URL{{Scheme: "spiffe", Host: "boxe.local", Path: "/ns/research/direct/build-7"}}
-	})
-	if v, err := Verify([]*x509.Certificate{directCert}, ca.pool, "boxe.local", now); err != nil || v.Identity != direct {
-		t.Fatalf("direct: %+v %v", v, err)
-	}
-
 	uri := func(s string) func(*x509.Certificate) {
 		return func(c *x509.Certificate) { u, _ := url.Parse(s); c.URIs = []*url.URL{u} }
 	}
@@ -272,12 +281,16 @@ func TestVerify(t *testing.T) {
 	}{
 		{"no extension", []*x509.Certificate{ca.issue(t, func(c *x509.Certificate) { c.ExtraExtensions = nil })}, ca.pool, now, "missing"},
 		{"version 2", []*x509.Certificate{ca.issue(t, ext(Identity{2, "research", "s", "u", "p", "alice-1", "c"}))}, ca.pool, now, "version"},
-		{"claim name only", []*x509.Certificate{ca.issue(t, ext(Identity{1, "research", "s", "u", "p", "alice-1", ""}))}, ca.pool, now, "both"},
+		{"claim name only", []*x509.Certificate{ca.issue(t, ext(Identity{1, "research", "s", "u", "p", "alice-1", ""}))}, ca.pool, now, "claimUID is empty"},
 		{"claimed cert with direct path", []*x509.Certificate{ca.issue(t, uri("spiffe://boxe.local/ns/research/direct/coding-dcxp8"))}, ca.pool, now, "does not match"},
-		{"direct cert with sandbox path", []*x509.Certificate{ca.issue(t, func(c *x509.Certificate) {
-			c.ExtraExtensions = []pkix.Extension{directExt}
+		{"claimless cert with a direct path", []*x509.Certificate{ca.issue(t, func(c *x509.Certificate) {
+			c.ExtraExtensions = []pkix.Extension{{Id: boxex509.OIDSandboxIdentity, Value: mustHex(claimlessHex)}}
+			uri("spiffe://boxe.local/ns/research/direct/build-7")(c)
+		})}, ca.pool, now, "claimName is empty"},
+		{"claimless cert with sandbox path", []*x509.Certificate{ca.issue(t, func(c *x509.Certificate) {
+			c.ExtraExtensions = []pkix.Extension{{Id: boxex509.OIDSandboxIdentity, Value: mustHex(claimlessHex)}}
 			uri("spiffe://boxe.local/ns/research/sandbox/build-7")(c)
-		})}, ca.pool, now, "does not match"},
+		})}, ca.pool, now, "claimName is empty"},
 		{"wrong claim name", []*x509.Certificate{ca.issue(t, uri("spiffe://boxe.local/ns/research/sandbox/bob"))}, ca.pool, now, "does not match"},
 		{"wrong namespace", []*x509.Certificate{ca.issue(t, uri("spiffe://boxe.local/ns/other/sandbox/alice-1"))}, ca.pool, now, "does not match"},
 		{"wrong trust domain", []*x509.Certificate{ca.issue(t, uri("spiffe://example.org/ns/research/sandbox/alice-1"))}, ca.pool, now, "does not match"},
@@ -352,7 +365,7 @@ func TestVerifyIntermediate(t *testing.T) {
 }
 
 func FuzzUnmarshal(f *testing.F) {
-	for _, h := range []string{claimedHex, directHex} {
+	for _, h := range []string{claimedHex, claimlessHex} {
 		b, _ := hex.DecodeString(h)
 		f.Add(b)
 	}
@@ -373,4 +386,12 @@ func FuzzUnmarshal(f *testing.F) {
 			t.Fatalf("not canonical: %x re-encodes as %x", der, again)
 		}
 	})
+}
+
+func mustHex(h string) []byte {
+	b, err := hex.DecodeString(h)
+	if err != nil {
+		panic(err)
+	}
+	return b
 }

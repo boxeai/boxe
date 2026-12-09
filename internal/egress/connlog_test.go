@@ -53,7 +53,7 @@ func (s *syncBuffer) take(t *testing.T) []map[string]any {
 // record is a connection-log line. src is "listener", or "connected" and
 // "ended" for the passthrough tcp_proxy's two records.
 func record(key, src, chain, sni, port, upstream string) string {
-	sbx, _ := json.Marshal(EventSandbox{SPIFFEID: "spiffe://boxe.local/ns/team/direct/s", Namespace: "team", Name: "s", SandboxName: "s", SandboxUID: "su", PodUID: "pu"})
+	sbx, _ := json.Marshal(EventSandbox{SPIFFEID: "spiffe://boxe.local/ns/team/sandbox/s", Namespace: "team", Name: "s", SandboxName: "s", SandboxUID: "su", PodUID: "pu"})
 	m := map[string]any{"src": src, "start": "2026-11-28T10:15:02.118Z", "chain": chain, "policy": key, "sandbox": string(sbx),
 		"tunnel_id": "t1", "authority": "203.0.113.10:" + port, "port": port}
 	switch src {

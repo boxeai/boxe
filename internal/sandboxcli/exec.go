@@ -90,7 +90,7 @@ func runShell(args []string, env Env) error {
 	if len(after) > 0 {
 		return errUsage{"shell takes no command; use exec"}
 	}
-	name, err := oneName(pos, "claim name")
+	name, err := oneName(pos, "Sandbox name")
 	if err != nil {
 		return err
 	}
@@ -107,7 +107,7 @@ func runExec(args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	name, err := oneName(pos, "claim name")
+	name, err := oneName(pos, "Sandbox name")
 	if err != nil {
 		return err
 	}
@@ -117,7 +117,7 @@ func runExec(args []string, env Env) error {
 	return execIn(f, env, name, *container, after, *stdin, *tty && *stdin && env.Terminal.IsTerminal(env.Stdin))
 }
 
-// execIn runs command in the claim's bound pod through pods/exec, as the
+// execIn runs command in the Sandbox's bound pod through pods/exec, as the
 // user.
 func execIn(f *flags, env Env, name, container string, command []string, stdin, tty bool) error {
 	c, ns, err := f.connect(env)
@@ -159,31 +159,14 @@ func execIn(f *flags, env Env, name, container string, command []string, stdin, 
 	return fmt.Errorf("exec in pod %s/%s: %v", ns, pod.Name, shortErr(err))
 }
 
-// boundPod is the Sandbox's live pod with an identity: a boxe Sandbox's
-// from its status, re-checked against the pod itself; else a direct claim's.
+// boundPod is the boxe Sandbox's live pod with an identity, from its
+// status, re-checked against the pod itself.
 func boundPod(ctx context.Context, c *Clients, ns, name string) (*corev1.Pod, error) {
 	sb, err := c.getBoxe(ctx, ns, name)
-	switch {
-	case err == nil:
-		return boxePod(ctx, c, sb)
-	case !noBoxe(err):
-		return nil, fmt.Errorf("reading Sandbox %s/%s: %v", ns, name, shortErr(err))
-	}
-	o, err := c.gather(ctx, ns, name)
 	if err != nil {
-		return nil, claimErr(err, ns, name)
+		return nil, boxeErr(err, ns, name)
 	}
-	// Only the binding is read here: no trust domain or hostnames needed.
-	s := Summarize(o, site{}, time.Now())
-	if !s.Bound {
-		return nil, fmt.Errorf("SandboxClaim %s/%s is not bound to a running Sandbox (state %s)", ns, name, s.State)
-	}
-	for _, p := range o.pods {
-		if p.Name == s.Pod && string(p.UID) == s.PodUID {
-			return p, nil
-		}
-	}
-	return nil, fmt.Errorf("SandboxClaim %s/%s: pod %s not found", ns, name, s.Pod)
+	return boxePod(ctx, c, sb)
 }
 
 // boxePod is the pod a boxe Sandbox's status names, when that pod is still

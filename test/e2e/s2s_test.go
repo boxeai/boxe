@@ -234,7 +234,7 @@ func TestSandboxToSandbox(t *testing.T) {
 	dlKubectl(t, "delete", "namespace", s2sNS, "--ignore-not-found", "--wait=true", "--timeout=180s")
 	e2eCreateTeamNS(t, s2sNS)
 	dlKubectl(t, "-n", s2sNS, "create", "configmap", "s2s-agent", "--from-file=agent.py="+filepath.Join(dlRoot, "test/e2e/s2s/agent.py"))
-	dlKubectl(t, "apply", "-f", "test/e2e/s2s/manifests.yaml")
+	dlKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/s2s/manifests.yaml")...)
 	if got := dlKubectl(t, "-n", s2sNS, "get", "egresspolicy", "s2s-a", "-o", "jsonpath={.spec.rules[0].https.effects.sandboxToken.audience}"); got != "boxe-ingress" {
 		t.Fatalf("sandboxToken not stored as written (%q): is the CRD current?", got)
 	}
@@ -487,7 +487,7 @@ func TestSandboxToSandbox(t *testing.T) {
 	t.Run("with B's ingress rule removed the call is denied, the WebSocket too", func(t *testing.T) {
 		dlKubectl(t, "-n", s2sNS, "delete", "ingresspolicy", "s2s-b")
 		defer func() {
-			dlKubectl(t, "apply", "-f", "test/e2e/s2s/manifests.yaml")
+			dlKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/s2s/manifests.yaml")...)
 			dlEventually(t, time.Minute, "B reachable again", func() (bool, string) {
 				m, _ := s2sParse(func() string { o, _ := s2sTry(podA, "get", s2sURL+"/echo"); return o }())
 				return s2sNum(m, "status") == 200, fmt.Sprint(m)
@@ -513,7 +513,7 @@ func TestSandboxToSandbox(t *testing.T) {
 			t.Fatalf("does not resolve with the rule: %v", r)
 		}
 		dlKubectl(t, "-n", s2sNS, "delete", "egresspolicy", "s2s-a")
-		defer dlKubectl(t, "apply", "-f", "test/e2e/s2s/manifests.yaml")
+		defer dlKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/s2s/manifests.yaml")...)
 		dlEventually(t, time.Minute, "the name no longer resolves in A", func() (bool, string) {
 			m, _ := s2sParse(func() string { o, _ := s2sTry(podA, "resolve", s2sHostB); return o }())
 			return m != nil && m["ok"] == false, fmt.Sprint(m)

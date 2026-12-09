@@ -52,8 +52,7 @@ export type Overview = {
   since: string;
   policiesRejected: number;
   series: { t: string; allowed: number; blocked: number; wouldBlock: number }[];
-  /** class for a boxe Sandbox, template for a claim written directly. */
-  mostBlocked: { namespace: string; name: string; class?: string; template?: string; requests: number; blocked: number }[];
+  mostBlocked: { namespace: string; name: string; class?: string; requests: number; blocked: number }[];
   attention: { kind: AttentionKind; title: string; detail: string; link?: string }[];
 };
 
@@ -62,10 +61,8 @@ export type SandboxState = "Running" | "Starting" | "Problem";
 export type SandboxRow = {
   namespace: string;
   name: string;
-  /** A boxe Sandbox's SandboxClass. */
+  /** The Sandbox's SandboxClass. */
   class?: string;
-  /** A SandboxClaim written directly: the template of its warm pool. */
-  template?: string;
   state: SandboxState;
   detail?: string;
   creator: string;
@@ -84,15 +81,14 @@ export type SandboxList = {
 
 /** internal/sandboxcli.Summary, plus createdAt and ports. */
 export type SandboxSummary = {
-  /** "Sandbox" for a boxe Sandbox, "SandboxClaim" for a claim written directly. */
-  kind?: "Sandbox" | "SandboxClaim" | string;
+  /** Always "Sandbox": a boxe Sandbox. */
+  kind?: "Sandbox" | string;
   name: string;
   namespace: string;
-  /** A boxe Sandbox's SandboxClass. */
+  /** The Sandbox's SandboxClass. */
   class?: string;
   phase?: string;
-  /** A direct claim's template; for a boxe Sandbox, the one boxe-controller rendered (boxe-<uid>). */
-  template?: string;
+  /** The warm pool its claim names: the one boxe-controller rendered (boxe-<uid>), or a SandboxPool's. */
   warmPool?: string;
   creator?: string;
   bound: boolean;

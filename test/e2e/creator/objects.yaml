@@ -1,46 +1,45 @@
 # Objects for the creator stamping e2e test (test/e2e/creator_test.go).
-# Users alice and bob may claim (and patch pods, so that a refused pod change
-# is refused by admission, not RBAC); carol, a team lead, may create
-# Sandboxes directly. ServiceAccount portal stands for a controller acting for
-# users: it may impersonate alice and carol, and nobody else.
+# Users alice and carol may create boxe Sandboxes of class cr-agent (and
+# alice may patch pods, so that a refused pod change is refused by
+# admission, not RBAC). ServiceAccount portal stands for a controller acting
+# for users: it may impersonate alice and carol, and nobody else, and create
+# boxe Sandboxes itself.
 apiVersion: v1
 kind: Namespace
 metadata: {name: boxe-e2e-creator, labels: {boxe.dev/team: "true"}}
 ---
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata: {name: claimer, namespace: boxe-e2e-creator}
-rules:
-- apiGroups: [extensions.agents.x-k8s.io]
-  resources: [sandboxclaims]
-  verbs: [get, list, create, update, patch]
-- apiGroups: [""]
-  resources: [pods]
-  verbs: [get, list, patch]
+apiVersion: boxe.boxeai.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: cr-agent}
+spec:
+  runtimeClassName: kata-qemu
+  image: {default: "python:3.13-alpine"}
+  resources: {default: {cpu: 250m, memory: 256Mi}}
+  labels: {boxe.dev/profile: cr-e2e}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: sandboxer, namespace: boxe-e2e-creator}
 rules:
-- apiGroups: [agents.x-k8s.io]
+- apiGroups: [boxe.boxeai.github.io]
   resources: [sandboxes]
-  verbs: [get, list, create, update, patch]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata: {name: claimer, namespace: boxe-e2e-creator}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: claimer}
-subjects:
-- {apiGroup: rbac.authorization.k8s.io, kind: User, name: alice}
-- {apiGroup: rbac.authorization.k8s.io, kind: User, name: bob}
-- {kind: ServiceAccount, name: portal, namespace: boxe-e2e-creator}
+  verbs: [get, list, create, delete]
+- apiGroups: [boxe.boxeai.github.io]
+  resources: [sandboxclasses]
+  resourceNames: [cr-agent]
+  verbs: [use]
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [get, list, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: {name: sandboxer, namespace: boxe-e2e-creator}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sandboxer}
 subjects:
+- {apiGroup: rbac.authorization.k8s.io, kind: User, name: alice}
 - {apiGroup: rbac.authorization.k8s.io, kind: User, name: carol}
+- {kind: ServiceAccount, name: portal, namespace: boxe-e2e-creator}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -60,47 +59,3 @@ kind: ClusterRoleBinding
 metadata: {name: boxe-e2e-creator-portal}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-e2e-creator-portal}
 subjects: [{kind: ServiceAccount, name: portal, namespace: boxe-e2e-creator}]
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: cr-warm, namespace: boxe-e2e-creator}
-spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
-      terminationGracePeriodSeconds: 0
-      containers:
-      - {name: main, image: python:3.13-alpine, command: [sleep, "3600"], resources: {limits: {memory: 256Mi}}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: cr-warm, namespace: boxe-e2e-creator}
-spec:
-  replicas: 2
-  sandboxTemplateRef: {name: cr-warm}
----
-# A pool that never holds a warm Sandbox, for the cold-claim case: a claim against it
-# is served by a Sandbox the controller makes on demand.
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: cr-empty, namespace: boxe-e2e-creator}
-spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
-      terminationGracePeriodSeconds: 0
-      containers:
-      - {name: main, image: python:3.13-alpine, command: [sleep, "3600"], resources: {limits: {memory: 256Mi}}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: cr-empty, namespace: boxe-e2e-creator}
-spec:
-  replicas: 0
-  sandboxTemplateRef: {name: cr-empty}

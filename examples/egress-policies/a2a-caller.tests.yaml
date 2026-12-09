@@ -23,8 +23,8 @@ tests:
   # Never a token on TRACE.
   - request: TRACE https://8080-planner.research.sandboxes.internal/
     reason: NoMatchingRoute
-  # An agent-sandbox Sandbox created without a claim has one more label.
-  - request: POST https://8080-builder.direct.research.sandboxes.internal/
+  # A name with one more label: the wildcard covers one.
+  - request: POST https://8080-builder.extra.research.sandboxes.internal/
     reason: NoMatchingRule
   # Another Team's namespace.
   - request: POST https://8080-planner.finance.sandboxes.internal/

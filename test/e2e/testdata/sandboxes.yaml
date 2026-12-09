@@ -1,9 +1,12 @@
 # e2e: the enforcement spike's pods (hack/enforce-spike/pods.yaml,
-# docker-pod.yaml) as agent-sandbox Sandboxes, so boxe-node registers them.
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+# docker-pod.yaml) as claimed agent-sandbox Sandboxes (a template, an empty
+# warm pool and a claim each, written as boxe-controller), so boxe-node
+# registers them.
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: sbx-a, namespace: boxe-e2e-node}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata: {labels: {app: sbx-a, boxe.dev/profile: e2e}}
     spec:
@@ -21,10 +24,21 @@ spec:
       volumes:
       - {name: t, configMap: {name: guest-test}}
 ---
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: sbx-a, namespace: boxe-e2e-node}
+spec: {replicas: 0, sandboxTemplateRef: {name: sbx-a}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: sbx-a, namespace: boxe-e2e-node}
+spec: {warmPoolRef: {name: sbx-a}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: sbx-docker, namespace: boxe-e2e-node}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     spec:
       runtimeClassName: kata-qemu
@@ -42,3 +56,13 @@ spec:
       volumes:
       - {name: lib, emptyDir: {medium: Memory, sizeLimit: 1Gi}}
       - {name: t, configMap: {name: guest-test}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: sbx-docker, namespace: boxe-e2e-node}
+spec: {replicas: 0, sandboxTemplateRef: {name: sbx-docker}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: sbx-docker, namespace: boxe-e2e-node}
+spec: {warmPoolRef: {name: sbx-docker}}

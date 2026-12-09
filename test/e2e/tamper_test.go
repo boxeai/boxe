@@ -82,20 +82,33 @@ import (
 
 const tamperNS = "boxe-e2e-tamper"
 
+// tamperSandbox is a claimed Sandbox on taintNode: a template, an empty
+// warm pool and a claim of its name, to apply as boxe-controller.
 func tamperSandbox(name string) string {
-	return fmt.Sprintf(`apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
-metadata: {name: %s, namespace: %s}
+	return fmt.Sprintf(`apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata: {name: %[1]s, namespace: %[2]s}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
-      nodeSelector: {kubernetes.io/hostname: %s}
+      nodeSelector: {kubernetes.io/hostname: %[3]s}
       tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 0
       containers:
       - {name: main, image: python:3.13-alpine, command: [sh, -c, "python3 -m http.server 8080 & exec sleep 3600"], resources: {limits: {memory: 256Mi}}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: %[1]s, namespace: %[2]s}
+spec: {replicas: 0, sandboxTemplateRef: {name: %[1]s}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: %[1]s, namespace: %[2]s}
+spec: {warmPoolRef: {name: %[1]s}}
 `, name, tamperNS, taintNode)
 }
 
@@ -269,7 +282,7 @@ func TestNodeTamper(t *testing.T) {
 		`jsonpath={.status.addresses[?(@.type=="InternalIP")].address}`)) + ":47999"
 
 	const guest = "tamper-a"
-	e.must([]byte(tamperSandbox(guest)), "kubectl", "--context", ctx, "apply", "-f", "-")
+	e.must([]byte(tamperSandbox(guest)), "kubectl", append([]string{"--context", ctx}, append(asBoxeController, "apply", "-f", "-")...)...)
 	e.waitPodReady(tamperNS, guest, 4*time.Minute)
 	uid := e.jsonpath("pod", guest, tamperNS, "{.metadata.uid}")
 	veth := e.hostVeth(t, uid)

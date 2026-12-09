@@ -20,12 +20,11 @@ import (
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
-// Summary is what get, list and create print for one claim. It reports what
-// the cluster's objects say; it decides nothing.
+// Summary is what get, list and create print for one boxe Sandbox, and
+// what boxe-controller computes from its claim to write its status. It
+// reports what the cluster's objects say; it decides nothing.
 type Summary struct {
-	// Kind is what the summary is of: Sandbox, a boxe Sandbox, read from
-	// the status boxe-controller writes; or SandboxClaim, a claim written
-	// directly, which boxectl reads and summarizes itself.
+	// Kind is always Sandbox: a boxe Sandbox.
 	Kind      string `json:"kind"`
 	Name      string `json:"name"`
 	Namespace string `json:"namespace"`
@@ -34,9 +33,8 @@ type Summary struct {
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 	// Class is the boxe Sandbox's SandboxClass.
 	Class string `json:"class,omitempty"`
-	// Template and WarmPool are what the claim was made from: for a boxe
-	// Sandbox, the pool boxe-controller rendered (boxe-<Sandbox UID>).
-	Template string `json:"template,omitempty"`
+	// WarmPool is the pool the claim names: the one boxe-controller
+	// rendered (boxe-<Sandbox UID>), or a SandboxPool's.
 	WarmPool string `json:"warmPool,omitempty"`
 	// Creator is the claim's creator stamp (boxe.dev/creator).
 	Creator string `json:"creator,omitempty"`
@@ -129,7 +127,6 @@ type claimInfo struct {
 	Name, Namespace string
 	UID             string
 	WarmPool        string
-	Template        string
 	Creator         string
 	SandboxName     string
 	// Ready is the claim's Ready condition, if any, for the not-bound
@@ -167,12 +164,9 @@ const (
 // expired.
 func Summarize(o observed, st site, now time.Time) Summary {
 	s := Summary{
-		Kind: KindClaim, Name: o.claim.Name, Namespace: o.claim.Namespace, WarmPool: o.claim.WarmPool, Template: o.claim.Template,
+		Kind: KindBoxeSandbox, Name: o.claim.Name, Namespace: o.claim.Namespace, WarmPool: o.claim.WarmPool,
 		Creator: o.claim.Creator, Sandbox: o.claim.SandboxName, Labels: map[string]string{},
 		EgressPolicies: []PolicyStatus{}, IngressPolicies: []PolicyStatus{}, Hostnames: []Hostname{}, Warnings: []string{},
-	}
-	if o.template != nil {
-		s.Template = o.template.Name
 	}
 	warn := func(f string, a ...any) { s.Warnings = append(s.Warnings, fmt.Sprintf(f, a...)) }
 	s.Warnings = append(s.Warnings, st.Warnings...)

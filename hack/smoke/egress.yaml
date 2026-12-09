@@ -1,8 +1,37 @@
 # First full-path check: a Kata Sandbox whose traffic goes through boxe-node's
 # Tunnel and the real boxe-egress gateway to the internet. Run hack/smoke/run.sh.
+# The class's pods carry boxe.dev/profile: smoke, which the policy selects,
+# and the gateway's interception roots at /etc/boxe/trust/boxe-mitm.pem.
 apiVersion: v1
 kind: Namespace
 metadata: {name: boxe-smoke}
+---
+apiVersion: boxe.boxeai.github.io/v1alpha1
+kind: SandboxClass
+metadata: {name: smoke}
+spec:
+  runtimeClassName: kata-qemu
+  image:
+    default: curlimages/curl:8.17.0
+    allowed: ["*"]
+  resources:
+    default: {cpu: 500m, memory: 512Mi}
+  labels: {boxe.dev/profile: smoke}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: use-smoke, namespace: boxe-smoke}
+rules:
+- apiGroups: [boxe.boxeai.github.io]
+  resources: [sandboxclasses]
+  resourceNames: [smoke]
+  verbs: [use]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: use-smoke, namespace: boxe-smoke}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: use-smoke}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}]
 ---
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
@@ -13,27 +42,9 @@ spec:
   - https: {hosts: [example.com]}
   - tlsPassthrough: {hosts: [www.example.org], ports: [443]}
 ---
-apiVersion: agents.x-k8s.io/v1beta1
+apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: Sandbox
 metadata: {name: smoke, namespace: boxe-smoke}
 spec:
-  podTemplate:
-    metadata:
-      labels: {boxe.dev/profile: smoke}
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      nodeSelector: {boxe.dev/sandbox-node: "true"}
-      tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
-      containers:
-      - name: main
-        image: curlimages/curl:8.17.0
-        command: [sleep, infinity]
-        resources: {limits: {memory: 512Mi}}
-        volumeMounts: [{name: trust, mountPath: /trust, readOnly: true}]
-      volumes:
-      - name: trust
-        projected:
-          sources:
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+  className: smoke
+  command: [sleep, infinity]

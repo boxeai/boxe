@@ -11,11 +11,10 @@
 //     it to an origin the class's EgressPolicy allows fails;
 //   - nobody but boxe-controller may claim from the pool directly: sp-alice,
 //     who may use the class and create claims, is refused
-//     (boxe-backend-claim);
-//   - nobody but boxe-controller may write a warm pool on the pool's
-//     rendered template: sp-alice, who may create warm pools, and a cluster
-//     admin are refused (boxe-backend-warm-pool); a warm pool on a
-//     hand-written template is not;
+//     (boxe-backend-writer);
+//   - nobody but boxe-controller may write a warm pool, on the pool's
+//     rendered template or any other: sp-alice, who may create warm pools,
+//     and a cluster admin are refused (boxe-backend-writer);
 //   - a Sandbox whose spec is exactly {className} takes that warm VM: its
 //     pod UID is the warm pod's, its status says pool sp-pool and launch
 //     Warm, and from inside the Guest it has its SPIFFE ID, a recorded
@@ -127,8 +126,7 @@ func TestSandboxPool(t *testing.T) {
 	parallelSuite(t, guestMiB(3, 512), spNS)
 	for _, pre := range [][]string{
 		{"get", "crd", spPools},
-		{"get", "validatingadmissionpolicy", "boxe-backend-claim"},
-		{"get", "validatingadmissionpolicy", "boxe-backend-warm-pool"},
+		{"get", "validatingadmissionpolicy", "boxe-backend-writer"},
 		{"get", "validatingadmissionpolicy", "boxe-sandbox-class-use"},
 	} {
 		if out, err := crRun("", append([]string{"--context", crCtx}, pre...)...); err != nil {
@@ -187,10 +185,10 @@ func TestSandboxPool(t *testing.T) {
 	t.Run("direct-claim-refused", func(t *testing.T) {
 		claim := fmt.Sprintf("apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxClaim\nmetadata: {name: sp-direct}\nspec: {warmPoolRef: {name: %s}}\n", warmPool)
 		out, err := spAs(spAlice, claim, "create", "--dry-run=server", "-f", "-")
-		crRefused(t, "boxe-backend-claim", out, err)
+		crRefused(t, "boxe-backend-writer", out, err)
 	})
 
-	t.Run("warm-pool-on-rendered-template-refused", func(t *testing.T) {
+	t.Run("warm-pool-refused", func(t *testing.T) {
 		// The pool's template is named as its warm pool is.
 		if got := spGet("sandboxtemplates.extensions.agents.x-k8s.io", warmPool, "{.metadata.name}"); got != warmPool {
 			t.Fatalf("the pool's template %s: %q", warmPool, got)
@@ -200,10 +198,9 @@ func TestSandboxPool(t *testing.T) {
 		}
 		for _, who := range []string{spAlice, ""} {
 			out, err := spAs(who, wp("sp-steal", warmPool), "create", "-f", "-")
-			crRefused(t, "boxe-backend-warm-pool", out, err)
-		}
-		if out, err := spAs(spAlice, wp("sp-hand", "sp-hand-template"), "create", "--dry-run=server", "-f", "-"); err != nil {
-			t.Errorf("a warm pool on a hand-written template was refused: %v\n%s", err, out)
+			crRefused(t, "boxe-backend-writer", out, err)
+			out, err = spAs(who, wp("sp-hand", "sp-hand-template"), "create", "--dry-run=server", "-f", "-")
+			crRefused(t, "boxe-backend-writer", out, err)
 		}
 		if out, err := spAs("", "", "get", "sandboxwarmpools.extensions.agents.x-k8s.io", "sp-steal"); err == nil {
 			t.Errorf("warm pool sp-steal exists: %s", out)

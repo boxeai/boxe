@@ -142,9 +142,10 @@ type fixture struct {
 	cancel context.CancelFunc
 }
 
+// claim is a SandboxClaim: a boxe Sandbox's backend, never a row of its own.
 func claim(ns, name, uid, pool, creator string) *unstructured.Unstructured {
 	u := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": sandboxcli.ClaimGVR.GroupVersion().String(), "kind": "SandboxClaim",
+		"apiVersion": "extensions.agents.x-k8s.io/v1beta1", "kind": "SandboxClaim",
 		"metadata": map[string]any{"name": name, "namespace": ns, "uid": uid, "creationTimestamp": time.Now().UTC().Format(time.RFC3339),
 			"annotations": map[string]any{sandboxcli.AnnotationCreator: creator}},
 		"spec": map[string]any{"warmPoolRef": map[string]any{"name": pool}},
@@ -270,11 +271,16 @@ func egressObj(ns, name, secret string) *unstructured.Unstructured {
 	})
 }
 
+// standardObjects: Sandbox review-bot (maria's, Ready) and other-bot
+// (jon's, starting), both of class coding; SandboxPool coding's warm pool
+// and template; an EgressPolicy.
 func standardObjects() []runtime.Object {
+	pool := object(sandboxcli.PoolGVR, "SandboxWarmPool", "research", "coding", map[string]any{"replicas": int64(2), "sandboxTemplateRef": map[string]any{"name": "coding-agent"}})
+	pool.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "SandboxPool", Name: "coding", UID: "p-coding", Controller: ptr(true)}})
 	return []runtime.Object{
-		claim("research", "review-bot", "u1", "coding", "maria"),
-		claim("research", "other-bot", "u2", "coding", "jon"),
-		object(sandboxcli.PoolGVR, "SandboxWarmPool", "research", "coding", map[string]any{"replicas": int64(2), "sandboxTemplateRef": map[string]any{"name": "coding-agent"}}),
+		boxeSandbox("research", "review-bot", "coding", "maria", v1alpha1.SandboxReady),
+		boxeSandbox("research", "other-bot", "coding", "jon", v1alpha1.SandboxPending),
+		pool,
 		object(sandboxcli.TemplateGVR, "SandboxTemplate", "research", "coding-agent", map[string]any{"podTemplate": map[string]any{
 			"metadata": map[string]any{"labels": map[string]any{"boxe.dev/profile": "coding"}},
 			"spec":     map[string]any{"containers": []any{map[string]any{"name": "main", "image": "x", "ports": []any{map[string]any{"containerPort": int64(8080)}}}}}}}),
@@ -396,10 +402,13 @@ func boxeSandbox(ns, name, class, creator string, phase v1alpha1.SandboxPhase) *
 	}}
 }
 
+// A Sandbox is listed once, by its boxe Sandbox: its claim, or any other
+// claim, is no row.
 func TestBoxeSandboxesAreListedOnce(t *testing.T) {
 	owned := claim("research", "boxe-bot", "u3", "coding", "maria")
 	owned.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox", Name: "boxe-bot", UID: "b-boxe-bot", Controller: ptr(true)}})
-	objs := append(standardObjects(), boxeSandbox("research", "boxe-bot", "agent", "maria", v1alpha1.SandboxReady), owned)
+	objs := append(standardObjects(), boxeSandbox("research", "boxe-bot", "agent", "maria", v1alpha1.SandboxReady), owned,
+		claim("research", "stray", "u4", "coding", "maria"))
 	f := newFixture(t, objs, nil, nil, nil)
 	_, body := f.call(t, "GET", "/api/sandboxes?q=boxe-bot", nil)
 	var out struct {
@@ -407,7 +416,7 @@ func TestBoxeSandboxesAreListedOnce(t *testing.T) {
 		Total int
 	}
 	_ = json.Unmarshal(body, &out)
-	if out.Total != 1 || out.Items[0].Class != "agent" || out.Items[0].Template != "" || out.Items[0].State != "Running" || out.Items[0].Creator != "maria" {
+	if out.Total != 1 || out.Items[0].Class != "agent" || out.Items[0].State != "Running" || out.Items[0].Creator != "maria" {
 		t.Errorf("boxe Sandbox row: %s", body)
 	}
 	_, body = f.call(t, "GET", "/api/sandboxes?class=agent&owner=all", nil)
@@ -418,6 +427,14 @@ func TestBoxeSandboxesAreListedOnce(t *testing.T) {
 	code, body := f.call(t, "GET", "/api/sandboxes/research/boxe-bot", nil)
 	if code != 200 || !strings.Contains(string(body), `"kind":"Sandbox"`) {
 		t.Errorf("get: %d %s", code, body)
+	}
+	_, body = f.call(t, "GET", "/api/sandboxes?owner=all", nil)
+	_ = json.Unmarshal(body, &out)
+	if out.Total != 3 || strings.Contains(string(body), "stray") {
+		t.Errorf("all: %s", body)
+	}
+	if code, body := f.call(t, "GET", "/api/sandboxes/research/stray", nil); code != http.StatusNotFound {
+		t.Errorf("get a claim of no boxe Sandbox: %d %s", code, body)
 	}
 }
 
@@ -471,7 +488,7 @@ func TestSandboxListFiltersAndCounts(t *testing.T) {
 	if out.Total != 1 || out.Mine != 1 || out.Everyone != 2 || out.Items[0].Name != "review-bot" {
 		t.Fatalf("owner=me: %s", body)
 	}
-	if r := out.Items[0]; r.State != "Running" || r.Template != "coding-agent" || r.Blocked != 1 || r.Requests != 1 {
+	if r := out.Items[0]; r.State != "Running" || r.Class != "coding" || r.Blocked != 1 || r.Requests != 1 {
 		t.Errorf("row %+v", r)
 	}
 	_, body = f.call(t, "GET", "/api/sandboxes?state=Starting", nil)

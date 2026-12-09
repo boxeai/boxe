@@ -324,10 +324,8 @@ type SandboxJWT struct {
 // audience, to every request the rule allows (never on TRACE or CONNECT).
 // Any boxe-sandbox-token the Guest sends is removed first, on every
 // request to every destination. The rule's hosts must all be hostnames of
-// the install's ingress domain (<port>-<claim>.<namespace>.<domain>, or
-// <port>-<name>.direct.<namespace>.<domain> for a Direct Sandbox; a
-// wildcard covers one label, so "*.<namespace>.<domain>" never covers the
-// direct form, which a rule must name explicitly), and every hostname of
+// the install's ingress domain (<port>-<claim>.<namespace>.<domain>; a
+// wildcard covers one label), and every hostname of
 // the ingress domain is reached only through such a rule. The gateway
 // delivers these requests to the Ingress Gateway only, and limits how many
 // new ingress hostnames a Sandbox opens.

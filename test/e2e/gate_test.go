@@ -339,11 +339,8 @@ func gateBegin(t *testing.T) gateSetup {
 		})
 	}
 	td := filepath.Join(root, "test", "e2e", "testdata")
-	e.mustKubectl("-n", gateNS, "apply", "-f", filepath.Join(root, "examples", "sandbox-template", "sandbox-template.yaml"))
-	// The cluster's rule for test Sandboxes: tolerate the startup taint too.
-	e.mustKubectl("-n", gateNS, "patch", "sandboxtemplate", "sandbox-base", "--type=json", "-p",
-		`[{"op":"add","path":"/spec/podTemplate/spec/tolerations/-","value":{"key":"boxe.dev/not-enforcing","operator":"Exists","effect":"NoSchedule"}}]`)
-	e.mustKubectl("apply", "-f", filepath.Join(td, "gate.yaml"))
+	e.mustKubectl(append(asBoxeController, "-n", gateNS, "apply", "-f", filepath.Join(td, "sandbox-base.yaml"))...)
+	e.mustKubectl(append(asBoxeController, "apply", "-f", filepath.Join(td, "gate.yaml"))...)
 
 	guest := func(claim, container string) gateGuest {
 		uid := eventually(t, "claim "+claim, time.Minute, func() (bool, string) {
@@ -369,7 +366,7 @@ func gateBegin(t *testing.T) gateSetup {
 	// share until the end of the setup, and a parallel suite's Guest then
 	// fails to start (QEMU cannot map its RAM) and its pod waits out the
 	// kubelet's 4-minute sandbox deadline.
-	e.mustKubectl("-n", gateNS, "patch", "sandboxwarmpool", "sandbox-base", "--type=merge", "-p", `{"spec":{"replicas":0}}`)
+	e.mustKubectl(append(asBoxeController, "-n", gateNS, "patch", "sandboxwarmpool", "sandbox-base", "--type=merge", "-p", `{"spec":{"replicas":0}}`)...)
 	return gateSetup{e: e, suiteStart: suiteStart, td: td, guest: guest, a: a, gnode: gnode}
 }
 
@@ -392,16 +389,16 @@ func TestGate(t *testing.T) {
 	if cut < 0 {
 		t.Fatal("gate-b.yaml: no SandboxClaim document")
 	}
-	e.must([]byte(docs[:cut]), "kubectl", "--context", ctx, "apply", "-f", "-")
+	e.must([]byte(docs[:cut]), "kubectl", append([]string{"--context", ctx}, append(asBoxeController, "apply", "-f", "-")...)...)
 	eventually(t, "gate-b's warm pool has a Ready VM", 6*time.Minute, func() (bool, string) {
 		r := strings.TrimSpace(e.jsonpath("sandboxwarmpool", "gate-b", gateNS, "{.status.readyReplicas}"))
 		return r != "" && r != "0", r
 	})
-	e.must([]byte(docs[cut:]), "kubectl", "--context", ctx, "apply", "-f", "-")
+	e.must([]byte(docs[cut:]), "kubectl", append([]string{"--context", ctx}, append(asBoxeController, "apply", "-f", "-")...)...)
 	b := guest("gate-b", "main")
 	// gate-b holds its VM: its pool's refill would only hold Kata memory the
 	// parallel suites need.
-	e.mustKubectl("-n", gateNS, "patch", "sandboxwarmpool", "gate-b", "--type=merge", "-p", `{"spec":{"replicas":0}}`)
+	e.mustKubectl(append(asBoxeController, "-n", gateNS, "patch", "sandboxwarmpool", "gate-b", "--type=merge", "-p", `{"spec":{"replicas":0}}`)...)
 	e.waitPodReady(gateNS, "gate-origin", 3*time.Minute)
 	if a.node != gnode || b.node != gnode {
 		t.Fatalf("gate-a on %s, gate-b on %s: want both on %s", a.node, b.node, gnode)

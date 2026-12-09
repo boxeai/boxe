@@ -6,11 +6,17 @@
 #   sv-alice  a claimed Sandbox (SPIFFE ID .../sandbox/sv-alice), policy
 #             sv-role: S3 (virtual-hosted and path-style), STS and DynamoDB
 #             in us-east-1, re-signed as role sv-agent, whose trust policy
-#             admits spiffe://boxe.local/ns/boxe-e2e-sigv4/sandbox/*.
-#   sv-bob    a direct Sandbox (.../direct/sv-bob), policy sv-static:
+#             admits spiffe://boxe.local/ns/boxe-e2e-sigv4/sandbox/sv-alice
+#             only.
+#   sv-bob    a claimed Sandbox of its own template and empty warm pool
+#             (.../sandbox/sv-bob), policy sv-static:
 #             path-style S3 limited by its routes to bucket sv-one, signed
 #             with static keys from Secret sv-static (created by the test);
 #             and STS as role sv-agent, which its SPIFFE ID does not match.
+#
+# The templates, warm pools and claims are written as boxe-controller
+# (asBoxeController in test/e2e/backend_test.go), the only writer
+# boxe-backend-writer allows.
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: sv-role, namespace: boxe-e2e-sigv4}
@@ -119,10 +125,11 @@ metadata: {name: sv-alice, namespace: boxe-e2e-sigv4}
 spec:
   warmPoolRef: {name: sv-guest}
 ---
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: sv-bob, namespace: boxe-e2e-sigv4}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata: {labels: {boxe.dev/profile: sv-static}}
     spec:
@@ -163,3 +170,16 @@ spec:
           sources:
           - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
       - {name: cfg, configMap: {name: sv-aws-config}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: sv-bob, namespace: boxe-e2e-sigv4}
+spec:
+  replicas: 0
+  sandboxTemplateRef: {name: sv-bob}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: sv-bob, namespace: boxe-e2e-sigv4}
+spec:
+  warmPoolRef: {name: sv-bob}

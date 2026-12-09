@@ -25,11 +25,8 @@ var BoxeSandboxGVR = v1alpha1.GroupVersion.WithResource("sandboxes")
 // SandboxPoolGVR is the boxe SandboxPool.
 var SandboxPoolGVR = v1alpha1.GroupVersion.WithResource("sandboxpools")
 
-// The kinds a Summary can be of.
-const (
-	KindBoxeSandbox = "Sandbox"
-	KindClaim       = sandboxbinding.KindSandboxClaim
-)
+// KindBoxeSandbox is the kind a Summary is of: a boxe Sandbox.
+const KindBoxeSandbox = "Sandbox"
 
 // Warning texts for a boxe Sandbox. Tests match on these prefixes.
 const (
@@ -37,9 +34,10 @@ const (
 	warnStale       = "boxe-controller's status is for generation %d, the Sandbox is at %d"
 )
 
-// ClaimSummary reads claim ns/name, and everything its summary needs, with
-// c and summarizes it under trustDomain and ingressDomain. boxe-controller
-// writes a boxe Sandbox's status from it (internal/sandboxreconcile).
+// ClaimSummary reads a boxe Sandbox's claim ns/name, and everything its
+// summary needs, with c and summarizes it under trustDomain and
+// ingressDomain. boxe-controller writes the boxe Sandbox's status from it
+// (internal/sandboxreconcile); boxectl and the console read that status.
 func ClaimSummary(ctx context.Context, c *Clients, ns, name, trustDomain, ingressDomain string, now time.Time) (Summary, error) {
 	o, err := c.gather(ctx, ns, name)
 	if err != nil {
@@ -226,7 +224,7 @@ func noBoxe(err error) bool {
 	return meta.IsNoMatchError(err)
 }
 
-// ownedByBoxe reports whether a claim is controlled by a boxe Sandbox.
+// ownedByBoxe reports whether an object is controlled by a boxe Sandbox.
 func ownedByBoxe(refs []metav1.OwnerReference) bool {
 	for _, r := range refs {
 		gv, err := schema.ParseGroupVersion(r.APIVersion)

@@ -35,7 +35,8 @@ const Version = 1
 //	  claimUID     [1] IMPLICIT UTF8String OPTIONAL
 //	}
 //
-// ClaimName and ClaimUID are both empty for a Sandbox created without a claim.
+// The claim fields are OPTIONAL in the encoding but required: Validate
+// refuses an identity without them, since only a claimed Sandbox has one.
 // Identity is comparable: two values name the same Sandbox instance and pod
 // exactly when they are ==.
 type Identity struct {
@@ -48,8 +49,8 @@ type Identity struct {
 	ClaimUID    string `asn1:"optional,utf8,tag:1"`
 }
 
-// FromBinding returns the identity a certificate for a Claimed or Direct
-// binding carries. It fails for any other state.
+// FromBinding returns the identity a certificate for a Claimed binding
+// carries. It fails for any other state.
 func FromBinding(b sandboxbinding.Binding) (Identity, error) {
 	if !b.State.HasIdentity() {
 		return Identity{}, fmt.Errorf("binding state %s has no identity", b.State)
@@ -66,25 +67,21 @@ func FromBinding(b sandboxbinding.Binding) (Identity, error) {
 	return id, id.Validate()
 }
 
-// Claimed reports whether the identity names a claim.
-func (id Identity) Claimed() bool { return id.ClaimName != "" }
-
-// Validate checks the rules that do not involve the certificate: version 1,
-// the four required fields non-empty, and the claim fields both set or both
-// empty.
+// Validate checks the rules that do not involve the certificate: version 1
+// and all six fields non-empty. A Sandbox has an identity only through its
+// claim, so an identity without one is refused.
 func (id Identity) Validate() error {
 	if id.Version != Version {
 		return fmt.Errorf("sandbox identity: unknown version %d", id.Version)
 	}
-	for name, v := range map[string]string{
-		"namespace": id.Namespace, "sandboxName": id.SandboxName, "sandboxUID": id.SandboxUID, "podUID": id.PodUID,
+	// In a fixed order, so the error names the same field every time.
+	for _, f := range []struct{ name, v string }{
+		{"namespace", id.Namespace}, {"sandboxName", id.SandboxName}, {"sandboxUID", id.SandboxUID},
+		{"podUID", id.PodUID}, {"claimName", id.ClaimName}, {"claimUID", id.ClaimUID},
 	} {
-		if v == "" {
-			return fmt.Errorf("sandbox identity: %s is empty", name)
+		if f.v == "" {
+			return fmt.Errorf("sandbox identity: %s is empty", f.name)
 		}
-	}
-	if (id.ClaimName == "") != (id.ClaimUID == "") {
-		return errors.New("sandbox identity: claimName and claimUID must be both present or both absent")
 	}
 	return nil
 }
@@ -131,18 +128,13 @@ func Unmarshal(der []byte) (Identity, error) {
 }
 
 // SPIFFEID returns the SPIFFE ID a certificate with this identity must carry:
-// spiffe://<td>/ns/<namespace>/sandbox/<claimName> when claimed, and
-// spiffe://<td>/ns/<namespace>/direct/<sandboxName> otherwise.
+// spiffe://<td>/ns/<namespace>/sandbox/<claimName>.
 func (id Identity) SPIFFEID(trustDomain string) (spiffeid.ID, error) {
 	if err := spiffeid.ValidateTrustDomain(trustDomain); err != nil {
 		return spiffeid.ID{}, err
 	}
-	kind, name := "direct", id.SandboxName
-	if id.Claimed() {
-		kind, name = "sandbox", id.ClaimName
-	}
 	// Parse checks that namespace and name are valid path segments.
-	return spiffeid.Parse("spiffe://" + trustDomain + "/ns/" + id.Namespace + "/" + kind + "/" + name)
+	return spiffeid.Parse("spiffe://" + trustDomain + "/ns/" + id.Namespace + "/sandbox/" + id.ClaimName)
 }
 
 // FromCertificate returns the identity in a certificate's one Sandbox identity

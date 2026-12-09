@@ -73,7 +73,7 @@ func ingressSamplePolicy() *policy.Policy {
 	a.Spec.EnforcementMode = v1alpha1.EnforcementModeAudit
 	return policy.Compile([]*v1alpha1.EgressPolicy{
 		egressPolicy("team", "a",
-			tok(httpsRule(nil, "8080-b.research.sandboxes.internal", "*.direct.research.sandboxes.internal")),
+			tok(httpsRule(nil, "8080-b.research.sandboxes.internal", "*.team.sandboxes.internal")),
 			httpsRule(nil, "*"),
 			passRule([]v1alpha1.Port{8443}, "*"),
 			tok(httpsRule([]v1alpha1.Port{8443}, "*.research.sandboxes.internal")),
@@ -121,7 +121,7 @@ func tableMatchesDecide(t *testing.T, p *policy.Policy) {
 		"pinned2.example.com", "q.example.net", "x.audit.example.org", "y.audit.example.org", "e.example.com",
 		// The ingress domain, which "*" never matches.
 		"sandboxes.internal", "x.sandboxes.internal", "8080-b.research.sandboxes.internal", "8080-c.research.sandboxes.internal",
-		"8080-b.direct.research.sandboxes.internal", "8080-d.direct.research.sandboxes.internal", "a.b.c.sandboxes.internal",
+		"8080-b.team.sandboxes.internal", "8080-d.x.research.sandboxes.internal", "a.b.c.sandboxes.internal",
 		"xsandboxes.internal", "sandboxes.internal.example.com", "9000-x.audit.sandboxes.internal",
 	}
 	rng := rand.New(rand.NewPCG(1, 2))

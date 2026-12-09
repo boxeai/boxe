@@ -76,13 +76,15 @@ func (f *fakeSource) Sandbox(ns, name string) *metav1.ObjectMeta {
 
 func ptr[T any](v T) *T { return &v }
 
-// sandboxPod is a Direct Sandbox's running pod on this node exposing
-// guestPort.
+// sandboxPod is the running pod, on this node and exposing guestPort, of a
+// Sandbox claimed by a claim of its own name.
 func sandboxPod() (*corev1.Pod, *metav1.ObjectMeta) {
-	sbx := &metav1.ObjectMeta{Namespace: testNS, Name: sbxName, UID: sbxUID}
+	sbx := &metav1.ObjectMeta{Namespace: testNS, Name: sbxName, UID: sbxUID, OwnerReferences: []metav1.OwnerReference{
+		{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxClaim", Name: sbxName, UID: claimUID}}}
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: testNS, Name: sbxName, UID: podUID,
-			Labels: map[string]string{"boxe.dev/profile": "e2e"},
+			Labels:      map[string]string{"boxe.dev/profile": "e2e", "agents.x-k8s.io/claim-uid": string(claimUID)},
+			Annotations: map[string]string{"agents.x-k8s.io/claim-name": sbxName},
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox",
 				Name: sbxName, UID: sbxUID, Controller: ptr(true)}}},
 		Spec: corev1.PodSpec{NodeName: thisNode, Containers: []corev1.Container{{Name: "c",
@@ -396,7 +398,7 @@ func TestDeliversToTheSandboxPort(t *testing.T) {
 	if ev["msg"] != "boxe.decision" || ev["component"] != "ingress-delivery" || ev["stage"] != "delivery" ||
 		ev["decision"] != "allow" || ev["reason"] != "delivery_accepted" || ev["node"] != thisNode ||
 		ev["delivery_id"] != resp.Header.Get(HeaderDeliveryID) || peer["spiffe_id"] != ingressID.String() ||
-		sb["spiffe_id"] != "spiffe://boxe.local/ns/team/direct/agent-1" || sb["pod_uid"] != string(podUID) ||
+		sb["spiffe_id"] != "spiffe://boxe.local/ns/team/sandbox/agent-1" || sb["pod_uid"] != string(podUID) ||
 		ev["target"] != nil {
 		t.Fatalf("event %v", ev)
 	}
@@ -555,14 +557,20 @@ func TestRefusals(t *testing.T) {
 		{"unclaimed warm pod", good(), func(_ *harness, pod *corev1.Pod, sbx *metav1.ObjectMeta) {
 			sbx.OwnerReferences = []metav1.OwnerReference{{APIVersion: "extensions.agents.x-k8s.io/v1beta1",
 				Kind: "SandboxWarmPool", Name: "pool", UID: claimUID}}
+			delete(pod.Labels, "agents.x-k8s.io/claim-uid")
+			pod.Annotations = nil
 			pod.Labels["agents.x-k8s.io/warm-pool-sandbox"] = "pool"
 		}, 403, ReasonSandboxNotClaimed, false},
-		{"adoption half-way", good(), func(_ *harness, _ *corev1.Pod, sbx *metav1.ObjectMeta) {
-			sbx.OwnerReferences = []metav1.OwnerReference{{APIVersion: "extensions.agents.x-k8s.io/v1beta1",
-				Kind: "SandboxClaim", Name: "alice", UID: claimUID}}
+		{"adoption half-way", good(), func(_ *harness, pod *corev1.Pod, _ *metav1.ObjectMeta) {
+			delete(pod.Labels, "agents.x-k8s.io/claim-uid")
+		}, 403, ReasonSandboxNotClaimed, false},
+		{"sandbox with no owner", good(), func(_ *harness, pod *corev1.Pod, sbx *metav1.ObjectMeta) {
+			sbx.OwnerReferences = nil
+			delete(pod.Labels, "agents.x-k8s.io/claim-uid")
+			pod.Annotations = nil
 		}, 403, ReasonSandboxNotClaimed, false},
 		{"ambiguous", good(), func(_ *harness, pod *corev1.Pod, _ *metav1.ObjectMeta) {
-			pod.Labels["agents.x-k8s.io/claim-uid"] = string(claimUID)
+			pod.Labels["agents.x-k8s.io/claim-uid"] = string(otherUID)
 		}, 403, ReasonBindingAmbiguous, false},
 		{"pod not owned by the sandbox", good(), func(_ *harness, pod *corev1.Pod, _ *metav1.ObjectMeta) {
 			pod.OwnerReferences = nil

@@ -9,8 +9,8 @@ import (
 
 // Ingress hostnames of the default install (sandboxes.internal).
 const (
-	ingB      = "8080-b.research.sandboxes.internal"
-	ingDirect = "8080-b.direct.research.sandboxes.internal"
+	ingB    = "8080-b.research.sandboxes.internal"
+	ingDeep = "8080-b.x.research.sandboxes.internal" // not of the scheme, one label too many
 )
 
 // withToken sets a sandboxToken credential on an https (or, for the
@@ -21,12 +21,12 @@ func withToken(rule v1alpha1.EgressRule, audience string) v1alpha1.EgressRule {
 
 func TestSandboxTokenCompiles(t *testing.T) {
 	p := Compile([]*v1alpha1.EgressPolicy{pol("a",
-		withToken(httpsRule(ingB+" *.direct.research.sandboxes.internal"), DefaultIngressAudience),
+		withToken(httpsRule(ingB+" *.x.research.sandboxes.internal"), DefaultIngressAudience),
 		withToken(httpsRule("*.other.sandboxes.internal"), DefaultIngressAudience),
 	)})
 	mustAccept(t, p)
 	want := Credential{Type: CredentialSandboxToken, Audience: DefaultIngressAudience}
-	for _, h := range []string{ingB, ingDirect, "9000-x.other.sandboxes.internal", "8080-B.Research.Sandboxes.Internal."} {
+	for _, h := range []string{ingB, ingDeep, "9000-x.other.sandboxes.internal", "8080-B.Research.Sandboxes.Internal."} {
 		if got := credOf(t, p, req(tls(h, 443), "GET", "/")); !Same(got, &want) {
 			t.Errorf("%s: %+v, want %+v", h, got, want)
 		}
@@ -37,12 +37,12 @@ func TestSandboxTokenCompiles(t *testing.T) {
 	if !p.IsIngressName(ingB) || p.IsIngressName("api.example.com") || p.Install() != DefaultInstall() {
 		t.Errorf("install: %+v", p.Install())
 	}
-	// A wildcard covers one label, so "*.<ns>.<domain>" never covers
-	// a Direct Sandbox's hostname, which needs its own pattern.
+	// A wildcard covers one label, so "*.<ns>.<domain>" never covers a
+	// name one label deeper, which needs its own pattern.
 	q := Compile([]*v1alpha1.EgressPolicy{pol("a", withToken(httpsRule("*.research.sandboxes.internal"), DefaultIngressAudience))})
 	mustAccept(t, q)
-	if d := q.DecideRequest(req(tls(ingDirect, 443), "GET", "/")); d.Verdict != Deny {
-		t.Errorf("direct hostname under *.<ns>.<domain>: %+v", d)
+	if d := q.DecideRequest(req(tls(ingDeep, 443), "GET", "/")); d.Verdict != Deny {
+		t.Errorf("deeper hostname under *.<ns>.<domain>: %+v", d)
 	}
 	if d := q.DecideRequest(req(tls(ingB, 443), "GET", "/")); d.Verdict != Inspect || d.Credential == nil {
 		t.Errorf("claimed hostname under *.<ns>.<domain>: %+v", d)
@@ -152,7 +152,7 @@ func TestAnyNeverMatchesIngressNames(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := Compile([]*v1alpha1.EgressPolicy{pol("a", tc.rule)})
 			mustAccept(t, p)
-			for _, h := range []string{ingB, ingDirect, "sandboxes.internal", "x.sandboxes.internal", "8080-B.research.SANDBOXES.internal."} {
+			for _, h := range []string{ingB, ingDeep, "sandboxes.internal", "x.sandboxes.internal", "8080-B.research.SANDBOXES.internal."} {
 				for _, in := range []Input{tls(h, 443), {Leg: LegCleartext, Host: h, Port: 80}} {
 					if d := p.Decide(in); d.Verdict != Deny || d.Reason != ReasonNoMatchingRule {
 						t.Errorf("%v: %+v", in, d)

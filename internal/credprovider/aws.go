@@ -211,7 +211,7 @@ func (s *AWSServer) fetch(ctx context.Context, req *credproviderv1.FetchAWSCrede
 		return AWSCredentials{}, "", Refuse(codes.InvalidArgument, "uri %v", err)
 	}
 	// 3: the Sandbox identity.
-	sbxNS, kind, idName, err := SandboxIDName(s.trustDomain, req.GetSandboxSpiffeId())
+	sbxNS, idName, err := SandboxIDName(s.trustDomain, req.GetSandboxSpiffeId())
 	if err != nil {
 		return AWSCredentials{}, "", Refuse(codes.InvalidArgument, "sandbox_spiffe_id: %v", err)
 	}
@@ -221,13 +221,8 @@ func (s *AWSServer) fetch(ctx context.Context, req *credproviderv1.FetchAWSCrede
 	if !sandboxUIDRe.MatchString(req.GetSandboxUid()) {
 		return AWSCredentials{}, "", Refuse(codes.InvalidArgument, "sandbox_uid is not 1 to 128 characters of [A-Za-z0-9-]")
 	}
-	// A Direct Sandbox's SPIFFE ID names the Sandbox itself.
-	if kind == "direct" && idName != req.GetSandboxName() {
-		return AWSCredentials{}, "", Refuse(codes.PermissionDenied,
-			"sandbox_name %q is not the Direct Sandbox %q of sandbox_spiffe_id", req.GetSandboxName(), idName)
-	}
-	// 4: the session name is the identity name (the claim's name, or a Direct
-	// Sandbox's own name: the last segment of the SPIFFE ID), so CloudTrail
+	// 4: the session name is the identity name (the claim's name, the last
+	// segment of the SPIFFE ID), so CloudTrail
 	// shows the name people know rather than a warm pool's generated one.
 	// One that is not a valid RoleSessionName (2 to 64
 	// characters) is refused, not truncated: a truncated name could equal
@@ -390,7 +385,7 @@ func (s *AWSServer) assume(ctx context.Context, roleARN, spiffeID, ns, name, uid
 			"the identity service names this Sandbox %s, not %s", id.GetSpiffeId(), spiffeID)
 	}
 	// The session name is the identity name, checked in fetch.
-	_, _, sessionName, err := SandboxIDName(s.trustDomain, spiffeID)
+	_, sessionName, err := SandboxIDName(s.trustDomain, spiffeID)
 	if err != nil {
 		return AWSCredentials{}, Refuse(codes.PermissionDenied, "sandbox_spiffe_id: %v", err)
 	}

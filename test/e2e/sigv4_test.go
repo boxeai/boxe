@@ -18,7 +18,7 @@
 //     the same calls, including a 2 MiB put_object that sends
 //     Expect: 100-continue; role credentials are served from the gateway's
 //     cache after the first request;
-//   - sv-bob, a direct Sandbox: a route rule with static keys limits it to
+//   - sv-bob, a Sandbox of its own template: a route rule with static keys limits it to
 //     bucket sv-one (path-style); sv-two is refused route_not_matched and
 //     never reaches the store; the role rule's trust policy does not match
 //     its SPIFFE ID, so STS refuses the role (403 credential_refused) and
@@ -283,7 +283,7 @@ us-east-1.amazonaws.com:53 {
 	dlEventually(t, 2*time.Minute, "simulator setup", func() (bool, string) {
 		var err error
 		out, err = dlTry("-n", svSimNS, "exec", "sv-setup", "--", "/app", "setup", "--endpoint="+svEndpoint, "--ca=/var/run/sim-ca/ca.pem",
-			"--deployer-key-id="+awpDeployer, "--role="+svRole, "--sub=spiffe://boxe.local/ns/"+svNS+"/sandbox/*", "--policy="+perms)
+			"--deployer-key-id="+awpDeployer, "--role="+svRole, "--sub=spiffe://boxe.local/ns/"+svNS+"/sandbox/"+svAlice, "--policy="+perms)
 		if err != nil && !strings.Contains(out, "connection refused") {
 			t.Fatalf("setup: %v\n%s", err, out)
 		}
@@ -307,7 +307,7 @@ stringData: {AWS_ACCESS_KEY_ID: %[2]q, AWS_SECRET_ACCESS_KEY: %[3]q}
 `, svNS, setup.StaticKeyID, setup.StaticSecret))
 	// Static keys are the k8s provider's, under its namespace policy.
 	e2eGrant(t, svNS, svNS)
-	dlKubectl(t, "apply", "-f", "test/e2e/sigv4/sandboxes.yaml")
+	dlKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/sigv4/sandboxes.yaml")...)
 	if got := dlKubectl(t, "-n", svNS, "get", "egresspolicy", "sv-role", "-o", "jsonpath={.spec.rules[0].https.effects.resignAwsSigV4.credentialUri}"); got != "boxe-secret://aws.boxe.dev/role/"+svRoleARN {
 		t.Fatalf("resignAwsSigV4 not stored as written (%q): is the CRD current?", got)
 	}
@@ -321,6 +321,7 @@ stringData: {AWS_ACCESS_KEY_ID: %[2]q, AWS_SECRET_ACCESS_KEY: %[3]q}
 		alicePod = strings.TrimSpace(out)
 		return err == nil && uid != "" && alicePod != "" && !strings.Contains(alicePod, " "), out
 	})
+	dlKubectl(t, "-n", svNS, "wait", "pod/"+svBob, "--for=create", "--timeout=300s")
 	dlKubectl(t, "-n", svNS, "wait", "pod/"+alicePod, "pod/"+svBob, "--for=condition=Ready", "--timeout=300s")
 	aliceUID := strings.TrimSpace(dlKubectl(t, "-n", svNS, "get", "sandboxes.agents.x-k8s.io", alicePod, "-o", "jsonpath={.metadata.uid}"))
 	t.Logf("sv-alice is Sandbox %s (%s)", alicePod, aliceUID)

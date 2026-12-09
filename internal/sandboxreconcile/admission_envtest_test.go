@@ -22,7 +22,6 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
-	"github.com/boxeai/boxe/internal/sandboxbinding"
 	"github.com/boxeai/boxe/internal/sandboxcli"
 )
 
@@ -45,8 +44,7 @@ func decodeAll(t *testing.T, b []byte) []*unstructured.Unstructured {
 }
 
 // TestCreatorStampAdmission runs deploy/charts/boxe/templates/boxe-creator.yaml in a real
-// kube-apiserver (envtest, 1.37) against the boxe Sandbox and claim
-// rules. test/e2e's TestBoxeSandbox shows the same on kind.
+// kube-apiserver (envtest, 1.37) against the boxe Sandbox rules. test/e2e's TestBoxeSandbox shows the same on kind.
 func TestCreatorStampAdmission(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a kube-apiserver")
@@ -112,9 +110,6 @@ func TestCreatorStampAdmission(t *testing.T) {
 	boxes := func(d dynamic.Interface) dynamic.ResourceInterface {
 		return d.Resource(sandboxcli.BoxeSandboxGVR).Namespace(ns)
 	}
-	claims := func(d dynamic.Interface) dynamic.ResourceInterface {
-		return d.Resource(sandboxbinding.ClaimGVR).Namespace(ns)
-	}
 	newBox := func(n, stamp string) *unstructured.Unstructured {
 		o := u(v1alpha1.GroupVersion.String(), "Sandbox", n, "", map[string]any{"className": "coding"})
 		o.SetNamespace(ns)
@@ -128,12 +123,10 @@ func TestCreatorStampAdmission(t *testing.T) {
 	for {
 		_, err := boxes(as("alice")).Create(ctx, newBox("probe", "bob"), metav1.CreateOptions{DryRun: []string{"All"}})
 		if err != nil && strings.Contains(err.Error(), "boxe-creator-boxe-sandbox") {
-			// And the mutating policies can type their patches (a CRD's
-			// schema reaches them a moment later).
-			probe := u(extV, "SandboxClaim", "probe", "", map[string]any{"warmPoolRef": map[string]any{"name": "x"}})
+			// And the mutating policy can type its patch (a CRD's schema
+			// reaches it a moment later).
 			_, err = boxes(as("alice")).Create(ctx, newBox("probe", "-"), metav1.CreateOptions{DryRun: []string{"All"}})
-			_, err2 := claims(as("alice")).Create(ctx, probe, metav1.CreateOptions{DryRun: []string{"All"}})
-			if err == nil && err2 == nil {
+			if err == nil {
 				break
 			}
 		}
@@ -177,79 +170,4 @@ func TestCreatorStampAdmission(t *testing.T) {
 		t.Fatalf("an unrelated update refused: %v", err)
 	}
 
-	sb := &v1alpha1.Sandbox{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "a", UID: alice.GetUID()}}
-	good := func() *unstructured.Unstructured { return NewClaim(sb, "alice", "coding") }
-	ctrl := as(controllerSA, "system:serviceaccounts", "system:serviceaccounts:boxe-system")
-	dry := metav1.CreateOptions{DryRun: []string{"All"}}
-	if _, err := claims(ctrl).Create(ctx, good(), dry); err != nil {
-		t.Fatalf("the controller's claim refused: %v", err)
-	}
-	// boxe-controller is refused for any other shape.
-	for name, mutate := range map[string]func(c *unstructured.Unstructured){
-		"no ownerReference": func(c *unstructured.Unstructured) { c.SetOwnerReferences(nil) },
-		"names differ":      func(c *unstructured.Unstructured) { c.SetName("other") },
-		"not controller": func(c *unstructured.Unstructured) {
-			r := c.GetOwnerReferences()
-			f := false
-			r[0].Controller = &f
-			c.SetOwnerReferences(r)
-		},
-		"another kind": func(c *unstructured.Unstructured) {
-			r := c.GetOwnerReferences()
-			r[0].APIVersion = "agents.x-k8s.io/v1beta1"
-			c.SetOwnerReferences(r)
-		},
-		"metadata stamp missing": func(c *unstructured.Unstructured) { c.SetAnnotations(nil) },
-		"pod stamp missing": func(c *unstructured.Unstructured) {
-			unstructured.RemoveNestedField(c.Object, "spec", "additionalPodMetadata")
-		},
-		"stamps empty": func(c *unstructured.Unstructured) {
-			c.SetAnnotations(map[string]string{AnnotationCreator: ""})
-			_ = unstructured.SetNestedField(c.Object, "", "spec", "additionalPodMetadata", "annotations", AnnotationCreator)
-		},
-		"stamps differ": func(c *unstructured.Unstructured) {
-			_ = unstructured.SetNestedField(c.Object, "bob", "spec", "additionalPodMetadata", "annotations", AnnotationCreator)
-		},
-	} {
-		t.Run("controller/"+name, func(t *testing.T) {
-			c := good()
-			mutate(c)
-			_, err := claims(ctrl).Create(ctx, c, dry)
-			refused(t, "boxe-creator-claim", err)
-		})
-	}
-	// Nobody else may use the controller branch: an ordinary user, or
-	// another service account, naming alice with a forged ownerReference;
-	// nor an ordinary user's own claim with that ownerReference.
-	for user, c := range map[string]*unstructured.Unstructured{
-		"bob": good(), "system:serviceaccount:boxe-system:portal": good(),
-		"system:serviceaccount:other:boxe-controller": good(),
-		"alice": good(),
-	} {
-		t.Run("not-controller/"+user, func(t *testing.T) {
-			_, err := claims(as(user)).Create(ctx, c, dry)
-			refused(t, "boxe-creator-claim", err)
-		})
-	}
-	// An ordinary claim still works, and is stamped.
-	plain := u(extV, "SandboxClaim", "plain", "", map[string]any{"warmPoolRef": map[string]any{"name": "coding"}})
-	plain.SetNamespace(ns)
-	pc, err := claims(as("bob")).Create(ctx, plain, metav1.CreateOptions{})
-	if err != nil || pc.GetAnnotations()[AnnotationCreator] != "bob" {
-		t.Fatalf("a direct claim: %v %v", err, pc)
-	}
-	// Nobody may add a boxe Sandbox ownerReference to it later.
-	pc.SetOwnerReferences(good().GetOwnerReferences())
-	_, err = claims(admin).Update(ctx, pc, metav1.UpdateOptions{})
-	refused(t, "boxe-creator-claim", err)
-	// The controller's claim, created for real, may lose its ownerReference
-	// (the garbage collector orphaning it), not gain another.
-	cc, err := claims(ctrl).Create(ctx, good(), metav1.CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cc.SetOwnerReferences(nil)
-	if _, err := claims(admin).Update(ctx, cc, metav1.UpdateOptions{}); err != nil {
-		t.Fatalf("removing the ownerReference refused: %v", err)
-	}
 }

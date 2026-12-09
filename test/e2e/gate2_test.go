@@ -299,7 +299,7 @@ kubectl --context %[1]s -n %[2]s create configmap gate2-scripts --from-file=gate
 	// The provider grants nothing by default, not even the Sandbox's
 	// own namespace.
 	e2eGrant(t, g2NS, g2NS)
-	dlKubectl(t, "apply", "-f", "test/e2e/testdata/gate2.yaml")
+	dlKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/testdata/gate2.yaml")...)
 
 	dlEventually(t, 5*time.Minute, "Sandbox pod exists", func() (bool, string) {
 		out, err := dlTry("-n", g2NS, "get", "pod", g2Pod)

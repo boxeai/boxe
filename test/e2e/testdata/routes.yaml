@@ -3,6 +3,8 @@
 # (their routes add up), and an origin on the control plane that answers
 # every request and logs its request line, so the test can show which
 # requests reached it.
+# The Sandbox is a template, an empty warm pool and a claim of its name;
+# the test applies this file as boxe-controller (test/e2e/backend_test.go).
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: routes-a, namespace: boxe-e2e-routes}
@@ -44,10 +46,11 @@ spec:
       - methods: [DELETE]
         paths: [/union]
 ---
-apiVersion: agents.x-k8s.io/v1beta1
-kind: Sandbox
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
 metadata: {name: routes-guest, namespace: boxe-e2e-routes}
 spec:
+  networkPolicyManagement: Unmanaged
   podTemplate:
     metadata:
       labels: {boxe.dev/profile: routes-e2e}
@@ -73,6 +76,16 @@ spec:
         projected:
           sources:
           - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: {name: routes-guest, namespace: boxe-e2e-routes}
+spec: {replicas: 0, sandboxTemplateRef: {name: routes-guest}}
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata: {name: routes-guest, namespace: boxe-e2e-routes}
+spec: {warmPoolRef: {name: routes-guest}}
 ---
 # Answers "200 BOXE-ROUTE-ORIGIN" to every method and logs each request line.
 apiVersion: v1

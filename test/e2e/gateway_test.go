@@ -339,7 +339,7 @@ kubectl --context %[1]s -n %[2]s create secret tls gw-origin-tls --cert=%[3]s --
 	_, _ = gwKubectlTry("-n", gwInstallNS, "delete", "pod", gwClient, "--ignore-not-found", "--wait=true")
 	gwKubectl(t, "apply", "-f", "test/e2e/gateway/manifests.yaml")
 	gwKubectl(t, "apply", "-f", "test/e2e/gateway/policy.yaml")
-	gwKubectl(t, "apply", "-f", "test/e2e/gateway/sandboxes.yaml")
+	gwKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/gateway/sandboxes.yaml")...)
 	gwKubectl(t, "-n", gwInstallNS, "wait", "pod/"+gwClient, "--for=condition=Ready", "--timeout=120s")
 	// A re-run brings a new origin certificate.
 	gwKubectl(t, "-n", gwNS, "rollout", "restart", "deploy/gw-origin", "deploy/gw-attacker")
@@ -400,7 +400,8 @@ func TestEgressGateway(t *testing.T) {
 		if p := gwProbeRun(t, "--cert=/work/recreate-old"); p.ConnectStatus != 200 {
 			t.Fatalf("before deletion: %+v", p)
 		}
-		gwKubectl(t, "-n", gwNS, "delete", "sandboxes.agents.x-k8s.io", "gw-recreate", "--wait=true")
+		// Deleting the claim deletes its Sandbox and the pod.
+		gwKubectl(t, "-n", gwNS, "delete", "sandboxclaims.extensions.agents.x-k8s.io", "gw-recreate", "--wait=true")
 		gwEventually(t, 2*time.Minute, "pod gw-recreate gone", func() (bool, string) {
 			out, err := gwKubectlTry("-n", gwNS, "get", "pod", "gw-recreate")
 			return err != nil, out
@@ -409,7 +410,7 @@ func TestEgressGateway(t *testing.T) {
 			p := gwProbeRun(t, "--cert=/work/recreate-old")
 			return p.ConnectStatus == 403 && p.ConnectReason == "sandbox_not_found", p.ConnectReason
 		})
-		gwKubectl(t, "apply", "-f", "test/e2e/gateway/sandboxes.yaml")
+		gwKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/gateway/sandboxes.yaml")...)
 		gwEventually(t, 5*time.Minute, "gw-recreate re-created", func() (bool, string) {
 			out, err := gwKubectlTry("-n", gwNS, "get", "pod", "gw-recreate")
 			return err == nil, out

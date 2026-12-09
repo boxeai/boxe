@@ -31,7 +31,7 @@ import (
 const (
 	tokB     = "8080-b.research.sandboxes.internal"
 	tokValue = "eyJ0eXAiOiJKV1QifQ.REAL-SANDBOX-TOKEN.sig"
-	tokSPIFF = "spiffe://boxe.local/ns/research/direct/build-7"
+	tokSPIFF = "spiffe://boxe.local/ns/research/sandbox/build-7"
 )
 
 // fakeMinter answers MintSandboxToken with a token naming the asked-for
@@ -54,7 +54,8 @@ func (f *fakeMinter) MintSandboxToken(_ context.Context, in *identityv1.MintSand
 	}
 	id := f.identity
 	if id == nil {
-		id = &identityv1.SandboxIdentity{SpiffeId: tokSPIFF, Namespace: in.Namespace, SandboxName: in.SandboxName, SandboxUid: in.SandboxUid}
+		id = &identityv1.SandboxIdentity{SpiffeId: tokSPIFF, Namespace: in.Namespace, SandboxName: in.SandboxName, SandboxUid: in.SandboxUid,
+			ClaimName: "build-7", ClaimUid: "claim-uid"}
 	}
 	exp := f.expire
 	if exp.IsZero() {
@@ -85,13 +86,13 @@ type tokHarness struct {
 }
 
 // newTokHarness adds to the world's policy a sandboxToken rule for tokB and
-// for the Direct Sandboxes of research (rule 3), and one for every claimed
-// hostname of namespace "other" with routes (rule 4).
+// for every hostname of research (rule 3), and one for every hostname of
+// namespace "other" with routes (rule 4).
 func newTokHarness(t *testing.T) *tokHarness {
 	t.Helper()
 	h := newHarness(t, true)
 	tok := &v1alpha1.Effects{SandboxToken: &v1alpha1.SandboxTokenEffect{Audience: policy.DefaultIngressAudience}}
-	r3 := httpsRule(nil, tokB, "*.direct.research.sandboxes.internal")
+	r3 := httpsRule(nil, tokB, "*.research.sandboxes.internal")
 	r3.HTTPS.Effects = tok
 	r4 := httpsRule(nil, "*.other.sandboxes.internal")
 	r4.HTTPS.Effects = tok
@@ -165,7 +166,7 @@ func metaField(resp *extprocv3.ProcessingResponse, key string) any {
 // names the credential and never the token.
 func TestSandboxTokenAttached(t *testing.T) {
 	h := newTokHarness(t)
-	for _, host := range []string{tokB, "8080-b.direct.research.sandboxes.internal"} {
+	for _, host := range []string{tokB, "8080-c.research.sandboxes.internal"} {
 		resp := h.get(host, "/x", map[string]string{policy.SandboxTokenHeader: "forged-by-the-guest"})
 		if resp.GetImmediateResponse() != nil {
 			t.Fatalf("%s refused: %v", host, resp)
@@ -271,7 +272,7 @@ func TestSandboxTokenOnlyOnMatchingRequests(t *testing.T) {
 		{"trace", "trace", tokB, "/", 403, ReasonRouteNotMatched},
 		{"not a hostname of the scheme", "GET", "web.other.sandboxes.internal", "/ok", 403, ReasonIngressHostInvalid},
 		{"port with a leading zero", "GET", "08080-x.other.sandboxes.internal", "/ok", 403, ReasonIngressHostInvalid},
-		{"no rule", "GET", "9090-b.research.sandboxes.internal", "/", 403, ReasonNotCovered},
+		{"no rule", "GET", "9090-b.nobody.sandboxes.internal", "/", 403, ReasonNotCovered},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := h.srv.handle(context.Background(), requestAttrs(ChainMITM, tc.host, "443"), hdrs(tc.method, tc.host, tc.path))
@@ -393,7 +394,7 @@ func TestSandboxTokenCache(t *testing.T) {
 
 	// A refusal about the Sandbox drops its cached tokens.
 	toks := &Tokens{Minter: &fakeMinter{}, Now: func() time.Time { return now }}
-	r := TokenRequest{Namespace: "research", SandboxName: "build-7", SandboxUID: "sbx-uid", SPIFFEID: tokSPIFF, Audience: "boxe-ingress"}
+	r := TokenRequest{Namespace: "research", SandboxName: "build-7", SandboxUID: "sbx-uid", ClaimUID: "claim-uid", SPIFFEID: tokSPIFF, Audience: "boxe-ingress"}
 	if _, _, err := toks.Get(context.Background(), r); err != nil || toks.Len() != 1 {
 		t.Fatalf("get: %v, %d entries", err, toks.Len())
 	}
@@ -426,9 +427,10 @@ func TestSandboxTokenIdentityChecked(t *testing.T) {
 		name string
 		id   *identityv1.SandboxIdentity
 	}{
-		{"another UID", &identityv1.SandboxIdentity{SpiffeId: tokSPIFF, Namespace: "research", SandboxName: "build-7", SandboxUid: "other"}},
-		{"another SPIFFE ID", &identityv1.SandboxIdentity{SpiffeId: "spiffe://boxe.local/ns/research/direct/other", Namespace: "research", SandboxName: "build-7", SandboxUid: "sbx-uid"}},
-		{"a claim", &identityv1.SandboxIdentity{SpiffeId: tokSPIFF, Namespace: "research", SandboxName: "build-7", SandboxUid: "sbx-uid", ClaimUid: "c"}},
+		{"another UID", &identityv1.SandboxIdentity{SpiffeId: tokSPIFF, Namespace: "research", SandboxName: "build-7", SandboxUid: "other", ClaimName: "build-7", ClaimUid: "claim-uid"}},
+		{"another SPIFFE ID", &identityv1.SandboxIdentity{SpiffeId: "spiffe://boxe.local/ns/research/sandbox/other", Namespace: "research", SandboxName: "build-7", SandboxUid: "sbx-uid", ClaimName: "build-7", ClaimUid: "claim-uid"}},
+		{"another claim", &identityv1.SandboxIdentity{SpiffeId: tokSPIFF, Namespace: "research", SandboxName: "build-7", SandboxUid: "sbx-uid", ClaimName: "build-7", ClaimUid: "c"}},
+		{"no claim", &identityv1.SandboxIdentity{SpiffeId: tokSPIFF, Namespace: "research", SandboxName: "build-7", SandboxUid: "sbx-uid"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newTokHarness(t)
@@ -555,14 +557,14 @@ func TestIngressLimiter(t *testing.T) {
 func TestIngressRateLimited(t *testing.T) {
 	h := newTokHarness(t)
 	for i := range DefaultIngressNewHostBurst {
-		host := fmt.Sprintf("8080-peer%d.direct.research.sandboxes.internal", i)
+		host := fmt.Sprintf("8080-peer%d.research.sandboxes.internal", i)
 		if resp := h.get(host, "/", nil); resp.GetImmediateResponse() != nil {
 			t.Fatalf("%s refused: %v", host, resp)
 		}
 	}
 	h.events(t)
 	mints := h.minter.count()
-	resp := h.get("8080-one-more.direct.research.sandboxes.internal", "/", nil)
+	resp := h.get("8080-one-more.research.sandboxes.internal", "/", nil)
 	ir := resp.GetImmediateResponse()
 	if ir == nil || ir.GetStatus().GetCode() != 429 || reasonOf(ir) != string(ReasonIngressRateLimited) {
 		t.Fatalf("got %v", resp)
@@ -583,7 +585,7 @@ func TestIngressRateLimited(t *testing.T) {
 		t.Fatalf("minted for a refused request")
 	}
 	// A hostname already open is still served.
-	if resp := h.get("8080-peer0.direct.research.sandboxes.internal", "/", nil); resp.GetImmediateResponse() != nil {
+	if resp := h.get("8080-peer0.research.sandboxes.internal", "/", nil); resp.GetImmediateResponse() != nil {
 		t.Fatalf("repeat refused: %v", resp)
 	}
 }

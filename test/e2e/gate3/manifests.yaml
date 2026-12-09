@@ -11,7 +11,9 @@
 #               policy does not match.
 #
 # The Guests run the unmodified AWS CLI v2 and boto3 (the TestSigV4 image)
-# with Placeholder keys, never test/test.
+# with Placeholder keys, never test/test. The template, warm pool and claims
+# are written as boxe-controller (asBoxeController in
+# test/e2e/backend_test.go), the only writer boxe-backend-writer allows.
 apiVersion: v1
 kind: Namespace
 metadata: {name: boxe-e2e-gate3, labels: {boxe.dev/team: "true"}}

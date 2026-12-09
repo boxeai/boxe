@@ -46,7 +46,7 @@ const (
 	testSessionTok  = "IQoJb3JpZ2luX2VjEREAL-SESSION-TOKEN-7a1b"
 	placeholderKey  = "AKIABOXEPLACEHOLDER"
 	placeholderSec  = "boxe-placeholder-not-a-secret"
-	testSandboxID   = "spiffe://boxe.local/ns/research/direct/build-7"
+	testSandboxID   = "spiffe://boxe.local/ns/research/sandbox/build-7"
 	testSandboxUID  = "sbx-uid"
 	testSandboxName = "build-7"
 )
@@ -789,7 +789,7 @@ func TestAWSCacheKeys(t *testing.T) {
 		t.Fatal("a re-created Sandbox (same SPIFFE ID, new UID) got its predecessor's credentials")
 	}
 	other := base
-	other.SandboxSPIFFEID = "spiffe://boxe.local/ns/other/direct/build-7"
+	other.SandboxSPIFFEID = "spiffe://boxe.local/ns/other/sandbox/build-7"
 	if _, ok := c.get(other, now); ok {
 		t.Fatal("another SPIFFE ID hit")
 	}

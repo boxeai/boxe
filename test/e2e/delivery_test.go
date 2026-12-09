@@ -134,14 +134,14 @@ func TestIngressDelivery(t *testing.T) {
 	_, _ = rand.Read(tok)
 	marker := "IDL-" + hex.EncodeToString(tok)
 	e2eCreateTeamNS(t, idlNS)
-	e.mustKubectl("apply", "-f", filepath.Join(md, "manifests.yaml"))
+	e.mustKubectl(append(asBoxeController, "apply", "-f", filepath.Join(md, "manifests.yaml"))...)
 	e.mustKubectl("-n", idlNS, "create", "configmap", "idl-web", "--from-literal=marker.txt="+marker)
 	e.mustKubectl("apply", "-f", filepath.Join(md, "gateway.yaml"))
 	e.waitPodReady(agentNS, idlClient, 2*time.Minute)
 	e.waitPodReady(idlNS, "intruder", 2*time.Minute)
 	e.waitPodReady(idlNS, "idl-outsider", 3*time.Minute)
 	for _, p := range []string{"idl-a", "idl-far"} {
-		eventually(t, "pod "+p, 2*time.Minute, func() (bool, string) {
+		eventually(t, "pod "+p, 4*time.Minute, func() (bool, string) {
 			_, err := e.kubectl("-n", idlNS, "get", "pod", p)
 			return err == nil, ""
 		})
@@ -193,7 +193,7 @@ func TestIngressDelivery(t *testing.T) {
 			sb, _ := ev["sandbox"].(map[string]any)
 			peer, _ := ev["peer"].(map[string]any)
 			if ev["decision"] != "allow" || ev["reason"] != "delivery_accepted" || sb["pod_uid"] != tg.podUID ||
-				sb["spiffe_id"] != "spiffe://boxe.local/ns/"+idlNS+"/direct/"+tg.name ||
+				sb["spiffe_id"] != "spiffe://boxe.local/ns/"+idlNS+"/sandbox/"+tg.name ||
 				peer["spiffe_id"] != "spiffe://boxe.local/ns/boxe-system/sa/boxe-ingress" {
 				t.Fatalf("%s: event %v", tg.name, ev)
 			}
@@ -289,7 +289,8 @@ func TestIngressDelivery(t *testing.T) {
 	})
 
 	t.Run("deleted-sandbox-refused", func(t *testing.T) {
-		e.mustKubectl("-n", idlNS, "delete", "sandboxes.agents.x-k8s.io", "idl-far", "--wait=false")
+		// Deleting the claim deletes its Sandbox.
+		e.mustKubectl("-n", idlNS, "delete", "sandboxclaims.extensions.agents.x-k8s.io", "idl-far", "--wait=false")
 		eventually(t, "delivery to the deleted Sandbox refused", 90*time.Second, func() (bool, string) {
 			r := idlProbe(t, e, idlClient, agentNS, "pod", far, get)
 			if r.Handshake == "ok" && r.Status >= 400 && !strings.Contains(r.Body, marker) {

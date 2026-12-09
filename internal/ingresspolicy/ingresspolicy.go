@@ -179,7 +179,7 @@ type Service struct {
 // subject the gateway resolved to a live Sandbox.
 type SandboxCaller struct {
 	// SPIFFEID is the token's sub:
-	// spiffe://<td>/ns/<Namespace>/sandbox/<claim> or .../direct/<name>.
+	// spiffe://<td>/ns/<Namespace>/sandbox/<claim>.
 	SPIFFEID string
 	// Namespace is the calling Sandbox's namespace. It must equal the
 	// namespace in SPIFFEID.
@@ -564,7 +564,7 @@ func validateCaller(c Caller) error {
 			return errors.New("sandbox: namespace and sandbox UID required")
 		}
 		segs := strings.Split(strings.TrimPrefix(id.Path, "/"), "/")
-		if len(segs) != 4 || segs[0] != "ns" || segs[1] != s.Namespace || (segs[2] != "sandbox" && segs[2] != "direct") {
+		if len(segs) != 4 || segs[0] != "ns" || segs[1] != s.Namespace || segs[2] != "sandbox" {
 			return fmt.Errorf("sandbox: SPIFFE ID %q does not name a Sandbox in namespace %q", s.SPIFFEID, s.Namespace)
 		}
 	default:

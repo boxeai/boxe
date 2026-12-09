@@ -53,8 +53,7 @@ type FetchSecretRequest struct {
 	// The SPIFFE ID of the Sandbox on whose behalf the credential is fetched,
 	// taken by the gateway from the verified Sandbox Certificate of the
 	// connection the request arrived on. Required:
-	// spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim name> or
-	// spiffe://<trust-domain>/ns/<namespace>/direct/<Sandbox name>, in the
+	// spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim name>, in the
 	// provider's trust domain.
 	SandboxSpiffeId string `protobuf:"bytes,2,opt,name=sandbox_spiffe_id,json=sandboxSpiffeId,proto3" json:"sandbox_spiffe_id,omitempty"`
 	unknownFields   protoimpl.UnknownFields

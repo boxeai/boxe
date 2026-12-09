@@ -1,5 +1,6 @@
-# A Sandbox from the sample template (examples/sandbox-template), claimed through
-# a warm pool. The template itself is applied into the namespace by the test.
+# A Sandbox from the base-image template (test/e2e/testdata/sandbox-base.yaml),
+# claimed through a warm pool. The test applies the template into the
+# namespace, and this file, as boxe-controller (test/e2e/backend_test.go).
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxWarmPool
 metadata: {name: sandbox-base, namespace: boxe-e2e-trust}

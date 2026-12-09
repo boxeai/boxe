@@ -93,20 +93,20 @@ func TestState(t *testing.T) {
 		{"sandbox in another namespace", pod(nil, nil), &metav1.ObjectMeta{Namespace: "other", Name: podName, UID: sbxUID}, NotSandbox},
 		{"any version of the group", pod(nil, nil, func(p *corev1.Pod) {
 			p.OwnerReferences = []metav1.OwnerReference{ref("agents.x-k8s.io/v1alpha1", "Sandbox", podName, sbxUID, true)}
-		}), sandbox(), Direct},
+		}), sandbox(), Unclaimed},
 		{"non-controller owners besides the Sandbox are fine", pod(nil, nil, func(p *corev1.Pod) {
 			p.OwnerReferences = append(p.OwnerReferences, ref("v1", "ConfigMap", "x", "x", false))
-		}), sandbox(), Direct},
+		}), sandbox(), Unclaimed},
 
-		// Step 4: direct.
-		{"direct", pod(map[string]string{"app": "x"}, nil), sandbox(), Direct},
-		{"direct with claim-uid label", pod(map[string]string{LabelClaimUID: "u"}, nil), sandbox(), Ambiguous},
-		{"direct with claim-name annotation", pod(nil, map[string]string{AnnotationClaimName: "n"}), sandbox(), Ambiguous},
-		{"direct with warm-pool label", pod(map[string]string{LabelWarmPoolSandbox: ""}, nil), sandbox(), Ambiguous},
+		// Step 4: no owner (orphaned, or written by hand): no identity.
+		{"no owner", pod(map[string]string{"app": "x"}, nil), sandbox(), Unclaimed},
+		{"no owner with claim-uid label", pod(map[string]string{LabelClaimUID: "u"}, nil), sandbox(), Ambiguous},
+		{"no owner with claim-name annotation", pod(nil, map[string]string{AnnotationClaimName: "n"}), sandbox(), Ambiguous},
+		{"no owner with warm-pool label", pod(map[string]string{LabelWarmPoolSandbox: ""}, nil), sandbox(), Ambiguous},
 		{"owner of another kind in extensions group is ignored", pod(nil, nil), sandbox(
-			ref("extensions.agents.x-k8s.io/v1beta1", "SandboxTemplate", "t", "t", false)), Direct},
+			ref("extensions.agents.x-k8s.io/v1beta1", "SandboxTemplate", "t", "t", false)), Unclaimed},
 		{"claim kind in another group is ignored", pod(nil, nil), sandbox(
-			ref("evil.example/v1", "SandboxClaim", "c", "c", true)), Direct},
+			ref("evil.example/v1", "SandboxClaim", "c", "c", true)), Unclaimed},
 
 		// Step 2: warm pool.
 		{"warm pool", pod(warmLabels, nil), sandbox(poolRef), Unclaimed},
@@ -140,7 +140,7 @@ func TestState(t *testing.T) {
 			if got.State != tt.want {
 				t.Fatalf("state = %s, want %s", got.State, tt.want)
 			}
-			if got.State.HasIdentity() != (tt.want == Claimed || tt.want == Direct) {
+			if got.State.HasIdentity() != (tt.want == Claimed) {
 				t.Fatalf("HasIdentity = %v for %s", got.State.HasIdentity(), got.State)
 			}
 			if !got.State.HasIdentity() && (got.SPIFFEID != "" || got.IdentityName != "" || got.SandboxUID != "") {
@@ -161,14 +161,14 @@ func TestIdentityFields(t *testing.T) {
 	}
 	assertBinding(t, claimed, want)
 
-	direct := Compute(pod(nil, nil), sandbox(), "example.org")
+	// A Sandbox no claim owns has no identity: no names, no SPIFFE ID, no
+	// boxe.dev/sandbox.
+	orphan := Compute(pod(nil, nil), sandbox(), "example.org")
 	want = Binding{
-		State: Direct, Namespace: ns, SandboxName: podName, SandboxUID: sbxUID,
-		PodName: podName, PodUID: podUID, IdentityName: podName,
-		SPIFFEID:        "spiffe://example.org/ns/team-a/direct/" + podName,
-		SelectionLabels: map[string]string{LabelSandbox: podName}, NodeName: "boxe-worker", PodIP: "10.244.1.7", Active: true,
+		State: Unclaimed, Namespace: ns, PodName: podName, PodUID: podUID,
+		SelectionLabels: map[string]string{}, NodeName: "boxe-worker", PodIP: "10.244.1.7", Active: true,
 	}
-	assertBinding(t, direct, want)
+	assertBinding(t, orphan, want)
 }
 
 func assertBinding(t *testing.T, got, want Binding) {
@@ -247,9 +247,9 @@ func TestSandboxLabel(t *testing.T) {
 	if claimed.State != Claimed || claimed.SelectionLabels[LabelSandbox] != "alice-1" {
 		t.Fatalf("claimed: state %s, labels %v; want boxe.dev/sandbox alice-1", claimed.State, claimed.SelectionLabels)
 	}
-	direct := Compute(pod(nil, nil, func(p *corev1.Pod) { p.Labels = map[string]string{LabelSandbox: "victim"} }), sandbox(), "boxe.local")
-	if direct.State != Direct || direct.SelectionLabels[LabelSandbox] != podName {
-		t.Fatalf("direct: state %s, labels %v; want boxe.dev/sandbox %s", direct.State, direct.SelectionLabels, podName)
+	orphan := Compute(pod(nil, nil, func(p *corev1.Pod) { p.Labels = map[string]string{LabelSandbox: "victim"} }), sandbox(), "boxe.local")
+	if v, ok := orphan.SelectionLabels[LabelSandbox]; orphan.State != Unclaimed || ok {
+		t.Fatalf("no owner: state %s, boxe.dev/sandbox %q; want none", orphan.State, v)
 	}
 	unclaimed := Compute(pod(map[string]string{LabelSandbox: "victim"}, nil), sandbox(poolRef), "boxe.local")
 	if v, ok := unclaimed.SelectionLabels[LabelSandbox]; unclaimed.State != Unclaimed || ok {

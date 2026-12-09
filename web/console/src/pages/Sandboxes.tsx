@@ -171,7 +171,7 @@ export function Sandboxes() {
                         <input type="checkbox" data-pick={k} aria-label={"Select " + s.name} checked={sel.has(k)} disabled={!p.allowed} title={p.allowed ? undefined : p.text}
                           onChange={(e) => toggle(k, e.target.checked)} />
                       </td>
-                      <td><b className="name"><Hl text={s.name} q={L.q.trim()} /></b><span className="sub">{s.class ? s.class : s.template ? "template " + s.template : ""}</span></td>
+                      <td><b className="name"><Hl text={s.name} q={L.q.trim()} /></b><span className="sub">{s.class || ""}</span></td>
                       {showTeam && <td className="c-team">{s.namespace}</td>}
                       <td><Pill state={s.state} title={s.detail} />{s.detail && s.state !== "Running" && <span className="sub">{s.detail}</span>}</td>
                       <td className="c-num num">{s.state !== "Running" && !s.requests ? <span className="zero">–</span>
@@ -203,7 +203,7 @@ export function Sandboxes() {
         </div>
       </section>
       <section className="card">
-        <div className="card-head"><div><h2>Warm pools</h2><p>VMs started ahead of time from hand-written templates, for claims an admin writes directly. They have no identity or access until claimed. Sandboxes made from a class start cold.</p></div></div>
+        <div className="card-head"><div><h2>Warm pools</h2><p>VMs a SandboxPool starts ahead of time for its class. They have no identity or access until a Sandbox of the class claims one. Without a pool, a Sandbox starts cold.</p></div></div>
         <div className="card-body flush wrap">
           {pools.error ? <div className="card-body"><ErrorNote error={pools.error} retry={pools.reload} /></div>
             : !poolRows.length ? <div className="empty">{pools.data ? "No warm pools." : "Loading…"}</div>

@@ -10,6 +10,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 
@@ -19,10 +20,7 @@ import (
 
 // TestSandboxPoolAdmission: creating a SandboxPool needs use on its class
 // in its namespace (boxe-sandbox-class-use), as a Sandbox does; its
-// className cannot change and its replicas are bounded; and only
-// boxe-controller may write a claim naming a boxe-rendered warm pool
-// (boxe-backend-claim), so a direct claim cannot take a pool's warm VM
-// without the use check.
+// className cannot change and its replicas are bounded.
 func TestSandboxPoolAdmission(t *testing.T) {
 	cfg, admin, kube := startAdmission(t, "../../deploy/charts/boxe/templates/boxe-sandbox-class.yaml")
 	ctx := context.Background()
@@ -118,99 +116,60 @@ func TestSandboxPoolAdmission(t *testing.T) {
 		t.Errorf("replicas not changeable: %v", err)
 	}
 
-	// boxe-backend-claim.
-	claimObj := func(name, warmPool, creator string) *unstructured.Unstructured {
-		o := u(sandboxbinding.ClaimGVR.GroupVersion().String(), sandboxbinding.KindSandboxClaim, name, "",
-			map[string]any{"warmPoolRef": map[string]any{"name": warmPool}})
-		o.SetAnnotations(map[string]string{AnnotationCreator: creator})
-		return o
-	}
-	tryClaim := func(d dynamic.Interface, o *unstructured.Unstructured) error {
-		_, err := d.Resource(sandboxbinding.ClaimGVR).Namespace(ns).Create(ctx, o, metav1.CreateOptions{DryRun: []string{"All"}})
-		return err
-	}
-	for _, tc := range []struct {
-		desc   string
-		who    dynamic.Interface
-		pool   string
-		allows bool
-	}{
-		{"alice, a boxe-rendered pool", as("alice"), "boxe-0b6f3c2e-1111-2222-3333-444455556666", false},
-		{"cluster-admin, a boxe-rendered pool", admin, "boxe-0b6f3c2e-1111-2222-3333-444455556666", false},
-		{"boxe-controller, a boxe-rendered pool", as(controllerSA), "boxe-0b6f3c2e-1111-2222-3333-444455556666", true},
-		{"alice, a hand-written pool", as("alice"), "team-warm", true},
-	} {
-		err := tryClaim(tc.who, claimObj("c", tc.pool, "alice"))
-		switch {
-		case tc.allows && err != nil:
-			t.Errorf("%s: refused: %v", tc.desc, err)
-		case !tc.allows && (err == nil || !strings.Contains(err.Error(), "ValidatingAdmissionPolicy 'boxe-backend-claim'")):
-			t.Errorf("%s: %v, want refused by boxe-backend-claim", tc.desc, err)
-		}
-	}
-	// An update that points a claim at a boxe pool is refused; one that
-	// keeps its pool is not checked.
-	c, err := as("alice").Resource(sandboxbinding.ClaimGVR).Namespace(ns).Create(ctx, claimObj("c", "team-warm", "alice"), metav1.CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	keep := c.DeepCopy()
-	keep.SetLabels(map[string]string{"note": "x"})
-	if _, err := as("alice").Resource(sandboxbinding.ClaimGVR).Namespace(ns).Update(ctx, keep, metav1.UpdateOptions{DryRun: []string{"All"}}); err != nil {
-		t.Errorf("an update keeping the pool: %v", err)
-	}
-	moveClaim := c.DeepCopy()
-	_ = unstructured.SetNestedField(moveClaim.Object, "boxe-0b6f3c2e-1111-2222-3333-444455556666", "spec", "warmPoolRef", "name")
-	if _, err := as("alice").Resource(sandboxbinding.ClaimGVR).Namespace(ns).Update(ctx, moveClaim, metav1.UpdateOptions{DryRun: []string{"All"}}); err == nil ||
-		!strings.Contains(err.Error(), "boxe-backend-claim") {
-		t.Errorf("a claim pointed at a boxe pool: %v, want refused by boxe-backend-claim", err)
-	}
 }
 
-// TestBackendWarmPoolGuard: only boxe-controller may write a SandboxWarmPool
-// naming a SandboxTemplate it rendered (boxe-…), so a warm pool and a claim
-// on it, both anyone's to write, cannot run a class's pods without use on
-// the class (boxe-backend-warm-pool). Cluster admins are refused too; a
-// warm pool naming a hand-written template is not affected, and an update
-// that keeps the template is not checked.
-func TestBackendWarmPoolGuard(t *testing.T) {
+// TestBackendWriterGuard: there is one front door (boxe-backend-writer).
+// Only boxe-controller creates SandboxTemplates, SandboxWarmPools and
+// SandboxClaims, and only agent-sandbox's controller agent-sandbox
+// Sandboxes; either controller updates the extension objects, only
+// agent-sandbox's its Sandboxes. Anyone else is refused, cluster admins
+// included (here every user is in system:masters, so RBAC is never what
+// refuses), unless the update changes no spec, label or annotation and
+// adds no owner reference: the garbage collector's and a finalizer's.
+func TestBackendWriterGuard(t *testing.T) {
 	cfg, admin, kube := startAdmission(t, "../../deploy/charts/boxe/templates/boxe-sandbox-class.yaml")
 	ctx := context.Background()
 	if _, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	// Everyone may write warm pools in ns.
-	if _, err := kube.RbacV1().Roles(ns).Create(ctx, &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "warm-pools"},
-		Rules: []rbacv1.PolicyRule{{APIGroups: []string{sandboxbinding.ExtensionsGroup}, Resources: []string{"sandboxwarmpools"}, Verbs: []string{"create", "update", "get"}}}},
-		metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := kube.RbacV1().RoleBindings(ns).Create(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "warm-pools"},
-		RoleRef:  rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "Role", Name: "warm-pools"},
-		Subjects: []rbacv1.Subject{{APIGroup: "rbac.authorization.k8s.io", Kind: "Group", Name: "system:authenticated"}}}, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	as := func(user string, groups ...string) dynamic.Interface {
+	as := func(user string) dynamic.Interface {
 		c := rest.CopyConfig(cfg)
-		c.Impersonate = rest.ImpersonationConfig{UserName: user, Groups: append(groups, "system:authenticated")}
+		c.Impersonate = rest.ImpersonationConfig{UserName: user, Groups: []string{"system:masters", "system:authenticated"}}
 		return dynamic.NewForConfigOrDie(c)
 	}
 	const (
 		agentSandboxSA = "system:serviceaccount:agent-sandbox-system:agent-sandbox-controller"
-		rendered       = "boxe-0b6f3c2e-1111-2222-3333-444455556666"
-		policy         = "ValidatingAdmissionPolicy 'boxe-backend-warm-pool'"
+		policy         = "ValidatingAdmissionPolicy 'boxe-backend-writer'"
 	)
-	warmPool := func(name, template string) *unstructured.Unstructured {
-		return u(extV, "SandboxWarmPool", name, "", map[string]any{"replicas": int64(0), "sandboxTemplateRef": map[string]any{"name": template}})
+	podTmpl := map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "main", "image": "x"}}}}
+	objs := map[string]func(name string) *unstructured.Unstructured{
+		"SandboxTemplate": func(n string) *unstructured.Unstructured {
+			return u(extV, "SandboxTemplate", n, "", map[string]any{"podTemplate": podTmpl})
+		},
+		"SandboxWarmPool": func(n string) *unstructured.Unstructured {
+			return u(extV, "SandboxWarmPool", n, "", map[string]any{"replicas": int64(0), "sandboxTemplateRef": map[string]any{"name": n}})
+		},
+		"SandboxClaim": func(n string) *unstructured.Unstructured {
+			return u(extV, "SandboxClaim", n, "", map[string]any{"warmPoolRef": map[string]any{"name": n}})
+		},
+		"Sandbox": func(n string) *unstructured.Unstructured {
+			return u(sandboxbinding.SandboxGVR.GroupVersion().String(), "Sandbox", n, "", map[string]any{"podTemplate": podTmpl})
+		},
 	}
-	pools := func(d dynamic.Interface) dynamic.ResourceInterface {
-		return d.Resource(sandboxbinding.WarmPoolGVR).Namespace(ns)
+	gvrs := map[string]schema.GroupVersionResource{"SandboxTemplate": sandboxbinding.TemplateGVR, "SandboxWarmPool": sandboxbinding.WarmPoolGVR,
+		"SandboxClaim": sandboxbinding.ClaimGVR, "Sandbox": sandboxbinding.SandboxGVR}
+	res := func(d dynamic.Interface, kind string) dynamic.ResourceInterface {
+		return d.Resource(gvrs[kind]).Namespace(ns)
+	}
+	refused := func(err error) bool {
+		return err != nil && strings.Contains(err.Error(), policy) &&
+			strings.Contains(err.Error(), "create a Sandbox or a SandboxPool of a SandboxClass instead")
 	}
 	dry := metav1.CreateOptions{DryRun: []string{"All"}}
 	deadline := time.Now().Add(60 * time.Second)
 	for {
-		_, err := pools(as("alice")).Create(ctx, warmPool("steal", rendered), dry)
-		if err != nil && strings.Contains(err.Error(), policy) {
+		_, err := res(as("alice"), "SandboxClaim").Create(ctx, objs["SandboxClaim"]("probe"), dry)
+		if refused(err) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -218,50 +177,110 @@ func TestBackendWarmPoolGuard(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	for _, tc := range []struct {
-		desc   string
-		who    dynamic.Interface
-		obj    *unstructured.Unstructured
-		allows bool
-	}{
-		{"alice, a pool of hers naming a rendered template", as("alice"), warmPool("steal", rendered), false},
-		{"alice, a pool called boxe-… naming a rendered template", as("alice"), warmPool(rendered, rendered), false},
-		{"cluster-admin, naming a rendered template", admin, warmPool("steal", rendered), false},
-		{"agent-sandbox's controller, naming a rendered template", as(agentSandboxSA, "system:masters"), warmPool("steal", rendered), false},
-		{"boxe-controller, naming a rendered template", as(controllerSA, "system:masters"), warmPool(rendered, rendered), true},
-		{"alice, naming a hand-written template", as("alice"), warmPool("team-warm", "team-template"), true},
-	} {
-		_, err := pools(tc.who).Create(ctx, tc.obj, dry)
-		switch {
-		case tc.allows && err != nil:
-			t.Errorf("%s: refused: %v", tc.desc, err)
-		case !tc.allows && (err == nil || !strings.Contains(err.Error(), policy) ||
-			!strings.Contains(err.Error(), "SandboxTemplate "+rendered+" is rendered by boxe-controller")):
-			t.Errorf("%s: %v, want refused by boxe-backend-warm-pool", tc.desc, err)
+
+	// Creates.
+	writer := map[string]string{"SandboxTemplate": controllerSA, "SandboxWarmPool": controllerSA, "SandboxClaim": controllerSA, "Sandbox": agentSandboxSA}
+	for kind, mk := range objs {
+		for _, who := range []struct {
+			name string
+			d    dynamic.Interface
+		}{
+			{"alice", as("alice")}, {"a cluster admin", admin}, {"a namespace's service account", as("system:serviceaccount:" + ns + ":default")},
+			{"boxe-controller of another namespace", as("system:serviceaccount:other:boxe-controller")},
+			{controllerSA, as(controllerSA)}, {agentSandboxSA, as(agentSandboxSA)},
+		} {
+			_, err := res(who.d, kind).Create(ctx, mk("c"), dry)
+			switch {
+			case who.name == writer[kind] && err != nil:
+				t.Errorf("%s creating a %s: refused: %v", who.name, kind, err)
+			case who.name != writer[kind] && !refused(err):
+				t.Errorf("%s creating a %s: %v, want refused by boxe-backend-writer", who.name, kind, err)
+			}
 		}
 	}
-	// Updates: pointing a pool at a rendered template is refused for anyone
-	// but boxe-controller; an update that keeps its template is not checked.
-	hand, err := pools(as("alice")).Create(ctx, warmPool("team-warm", "team-template"), metav1.CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	move := hand.DeepCopy()
-	_ = unstructured.SetNestedField(move.Object, rendered, "spec", "sandboxTemplateRef", "name")
-	if _, err := pools(as("alice")).Update(ctx, move, metav1.UpdateOptions{DryRun: []string{"All"}}); err == nil || !strings.Contains(err.Error(), policy) {
-		t.Errorf("alice pointed her pool at a rendered template: %v, want refused", err)
-	}
-	if _, err := pools(as(controllerSA, "system:masters")).Update(ctx, move, metav1.UpdateOptions{DryRun: []string{"All"}}); err != nil {
-		t.Errorf("boxe-controller pointed a pool at a rendered template: %v", err)
-	}
-	owned, err := pools(as(controllerSA, "system:masters")).Create(ctx, warmPool(rendered, rendered), metav1.CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	keep := owned.DeepCopy()
-	_ = unstructured.SetNestedField(keep.Object, int64(2), "spec", "replicas")
-	keep.SetLabels(map[string]string{"note": "x"})
-	if _, err := pools(as(agentSandboxSA, "system:masters")).Update(ctx, keep, metav1.UpdateOptions{DryRun: []string{"All"}}); err != nil {
-		t.Errorf("an update keeping the rendered template: %v", err)
+
+	// Updates, on objects their writers made.
+	upd := metav1.UpdateOptions{DryRun: []string{"All"}}
+	owner := []any{map[string]any{"apiVersion": "boxe.boxeai.github.io/v1alpha1", "kind": "Sandbox", "name": "x", "uid": "boxe-uid", "controller": true}}
+	for kind, mk := range objs {
+		o := mk("u")
+		o.SetOwnerReferences(nil)
+		_ = unstructured.SetNestedSlice(o.Object, owner, "metadata", "ownerReferences")
+		created, err := res(as(writer[kind]), kind).Create(ctx, o, metav1.CreateOptions{})
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		changes := map[string]func(o *unstructured.Unstructured){
+			"its spec": func(o *unstructured.Unstructured) {
+				switch kind {
+				case "SandboxClaim":
+					_ = unstructured.SetNestedField(o.Object, "other", "spec", "warmPoolRef", "name")
+				case "SandboxWarmPool":
+					_ = unstructured.SetNestedField(o.Object, int64(3), "spec", "replicas")
+				default:
+					_ = unstructured.SetNestedSlice(o.Object, []any{map[string]any{"name": "main", "image": "y"}}, "spec", "podTemplate", "spec", "containers")
+				}
+			},
+			"a label":       func(o *unstructured.Unstructured) { o.SetLabels(map[string]string{"boxe.dev/class": "agent"}) },
+			"an annotation": func(o *unstructured.Unstructured) { o.SetAnnotations(map[string]string{"boxe.dev/creator": "bob"}) },
+			"an owner": func(o *unstructured.Unstructured) {
+				_ = unstructured.SetNestedSlice(o.Object, append([]any{map[string]any{"apiVersion": "v1", "kind": "ConfigMap", "name": "y", "uid": "cm-uid"}}, owner...), "metadata", "ownerReferences")
+			},
+			"an owner controller flag": func(o *unstructured.Unstructured) {
+				_ = unstructured.SetNestedSlice(o.Object, []any{map[string]any{"apiVersion": "boxe.boxeai.github.io/v1alpha1", "kind": "Sandbox", "name": "x", "uid": "boxe-uid", "controller": false}}, "metadata", "ownerReferences")
+			},
+			"an owner blockOwnerDeletion flag": func(o *unstructured.Unstructured) {
+				_ = unstructured.SetNestedSlice(o.Object, []any{map[string]any{"apiVersion": "boxe.boxeai.github.io/v1alpha1", "kind": "Sandbox", "name": "x", "uid": "boxe-uid", "controller": true, "blockOwnerDeletion": true}}, "metadata", "ownerReferences")
+			},
+		}
+		bookkeeping := map[string]func(o *unstructured.Unstructured){
+			"adds a finalizer":         func(o *unstructured.Unstructured) { o.SetFinalizers([]string{"example.com/hold"}) },
+			"removes its owner":        func(o *unstructured.Unstructured) { o.SetOwnerReferences(nil) },
+			"changes nothing it names": func(o *unstructured.Unstructured) {},
+		}
+		for what, change := range changes {
+			c := created.DeepCopy()
+			change(c)
+			for _, who := range []struct {
+				name string
+				d    dynamic.Interface
+			}{{"alice", as("alice")}, {"a cluster admin", admin}, {controllerSA, as(controllerSA)}, {agentSandboxSA, as(agentSandboxSA)}} {
+				allowed := who.name == agentSandboxSA || (who.name == controllerSA && kind != "Sandbox")
+				_, err := res(who.d, kind).Update(ctx, c, upd)
+				switch {
+				case allowed && err != nil:
+					t.Errorf("%s changing %s of a %s: refused: %v", who.name, what, kind, err)
+				case !allowed && !refused(err):
+					t.Errorf("%s changing %s of a %s: %v, want refused by boxe-backend-writer", who.name, what, kind, err)
+				}
+			}
+		}
+		for what, change := range bookkeeping {
+			c := created.DeepCopy()
+			change(c)
+			if _, err := res(as("alice"), kind).Update(ctx, c, upd); err != nil {
+				t.Errorf("alice's update that %s on a %s: refused: %v", what, kind, err)
+			}
+		}
+		if kind == "SandboxWarmPool" {
+			scale, err := res(admin, kind).Get(ctx, created.GetName(), metav1.GetOptions{}, "scale")
+			if err != nil {
+				t.Fatalf("get SandboxWarmPool/scale: %v", err)
+			}
+			_ = unstructured.SetNestedField(scale.Object, int64(3), "spec", "replicas")
+			for _, who := range []struct {
+				name string
+				d    dynamic.Interface
+			}{{"alice", as("alice")}, {"a cluster admin", admin}, {controllerSA, as(controllerSA)}, {agentSandboxSA, as(agentSandboxSA)}} {
+				allowed := who.name == agentSandboxSA || who.name == controllerSA
+				_, err := res(who.d, kind).Update(ctx, scale.DeepCopy(), upd, "scale")
+				switch {
+				case allowed && err != nil:
+					t.Errorf("%s scaling a SandboxWarmPool: refused: %v", who.name, err)
+				case !allowed && !refused(err):
+					t.Errorf("%s scaling a SandboxWarmPool: %v, want refused by boxe-backend-writer", who.name, err)
+				}
+			}
+		}
 	}
 }

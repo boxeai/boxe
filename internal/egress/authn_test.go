@@ -18,8 +18,8 @@ func TestAuthenticateAccepts(t *testing.T) {
 	if ref != nil {
 		t.Fatalf("refused: %+v", ref)
 	}
-	if ok.Identity != "spiffe://boxe.local/ns/research/direct/build-7 sbx-uid pod-uid" || ok.Port != 443 ||
-		ok.Sandbox.Name != "build-7" || ok.Sandbox.SandboxUID != "sbx-uid" || ok.Sandbox.ClaimUID != "" {
+	if ok.Identity != "spiffe://boxe.local/ns/research/sandbox/build-7 sbx-uid pod-uid" || ok.Port != 443 ||
+		ok.Sandbox.Name != "build-7" || ok.Sandbox.SandboxUID != "sbx-uid" || ok.Sandbox.ClaimUID != "claim-uid" {
 		t.Fatalf("accepted %+v", ok)
 	}
 	if !ok.Policy.Selected() {
@@ -54,12 +54,12 @@ func TestAuthenticateRefusals(t *testing.T) {
 		}, 403, ReasonCertificateInvalid, false},
 		{"SPIFFE ID disagrees with the extension", func(t *testing.T, w *world, r *ConnectRequest) {
 			r.PeerCert = w.leaf(t, w.id, func(c *x509.Certificate) {
-				c.URIs[0], _ = url.Parse("spiffe://boxe.local/ns/research/direct/other")
+				c.URIs[0], _ = url.Parse("spiffe://boxe.local/ns/research/sandbox/other")
 			})
 		}, 403, ReasonCertificateInvalid, false},
 		{"other trust domain", func(t *testing.T, w *world, r *ConnectRequest) {
 			r.PeerCert = w.leaf(t, w.id, func(c *x509.Certificate) {
-				c.URIs[0], _ = url.Parse("spiffe://evil.local/ns/research/direct/build-7")
+				c.URIs[0], _ = url.Parse("spiffe://evil.local/ns/research/sandbox/build-7")
 			})
 		}, 403, ReasonCertificateInvalid, false},
 		{"no clientAuth", func(t *testing.T, w *world, r *ConnectRequest) {
@@ -79,6 +79,18 @@ func TestAuthenticateRefusals(t *testing.T) {
 		}, 403, ReasonPodNotActive, false},
 		{"warm pool, unclaimed", func(_ *testing.T, w *world, _ *ConnectRequest) {
 			w.cluster.sandboxes["research/build-7"].OwnerReferences = []metav1.OwnerReference{{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxWarmPool", Name: "pool", UID: "pool-uid"}}
+			pod := w.cluster.pods["research/build-7"]
+			delete(pod.Labels, "agents.x-k8s.io/claim-uid")
+			pod.Annotations = nil
+		}, 403, ReasonSandboxNotClaimed, false},
+		{"no owner (claim orphaned it)", func(_ *testing.T, w *world, _ *ConnectRequest) {
+			w.cluster.sandboxes["research/build-7"].OwnerReferences = nil
+			pod := w.cluster.pods["research/build-7"]
+			delete(pod.Labels, "agents.x-k8s.io/claim-uid")
+			pod.Annotations = nil
+		}, 403, ReasonSandboxNotClaimed, false},
+		{"adoption half-way", func(_ *testing.T, w *world, _ *ConnectRequest) {
+			delete(w.cluster.pods["research/build-7"].Labels, "agents.x-k8s.io/claim-uid")
 		}, 403, ReasonSandboxNotClaimed, false},
 		{"ambiguous", func(_ *testing.T, w *world, _ *ConnectRequest) {
 			w.cluster.pods["research/build-7"].Labels["agents.x-k8s.io/warm-pool-sandbox"] = "x"
@@ -86,10 +98,10 @@ func TestAuthenticateRefusals(t *testing.T) {
 		{"pod not owned by the Sandbox", func(_ *testing.T, w *world, _ *ConnectRequest) {
 			w.cluster.pods["research/build-7"].OwnerReferences[0].UID = "someone-else"
 		}, 403, ReasonSandboxNotFound, false},
-		{"claimed since the certificate (direct cert, claimed binding)", func(_ *testing.T, w *world, _ *ConnectRequest) {
-			w.cluster.sandboxes["research/build-7"].OwnerReferences = []metav1.OwnerReference{{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxClaim", Name: "alice", UID: "claim-uid"}}
+		{"claimed by another claim since the certificate", func(_ *testing.T, w *world, _ *ConnectRequest) {
+			w.cluster.sandboxes["research/build-7"].OwnerReferences = []metav1.OwnerReference{{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxClaim", Name: "alice", UID: "claim-uid-2"}}
 			pod := w.cluster.pods["research/build-7"]
-			pod.Labels["agents.x-k8s.io/claim-uid"] = "claim-uid"
+			pod.Labels["agents.x-k8s.io/claim-uid"] = "claim-uid-2"
 			pod.Annotations = map[string]string{"agents.x-k8s.io/claim-name": "alice"}
 		}, 403, ReasonClaimMismatch, false},
 		{"policies unknown", func(_ *testing.T, w *world, _ *ConnectRequest) {
@@ -147,7 +159,7 @@ func TestParsePeerRecordsUnverifiedClaims(t *testing.T) {
 	id := w.id
 	cert := w.leaf(t, id, nil)
 	leaf, peer := parsePeer(cert)
-	if leaf == nil || peer.URISAN != "spiffe://boxe.local/ns/research/direct/build-7" || len(peer.CertSHA256) != 64 {
+	if leaf == nil || peer.URISAN != "spiffe://boxe.local/ns/research/sandbox/build-7" || len(peer.CertSHA256) != 64 {
 		t.Fatalf("%+v", peer)
 	}
 	if _, err := sandboxcert.VerifyLeaf(leaf, td); err != nil {

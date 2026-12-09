@@ -2,13 +2,14 @@
 #
 # Two Sandboxes, both claimed through warm pools, on one sandbox node, with
 # disjoint policies (all real internet hosts):
-#   gate-a  the sample template (examples/sandbox-template, applied by the test),
+#   gate-a  the base-image template (testdata/sandbox-base.yaml, applied by the test),
 #           dockerd inside; policy gate-a: example.com Inspect,
 #           www.example.org Passthrough
 #   gate-b  template gate-b in gate-b.yaml (Python, the same joined trust bundle);
 #           policy gate-b: example.org Inspect, www.example.net Passthrough
 # and an origin on the control plane that answers BOXE-GATE-ORIGIN to
-# anything that reaches it, for the confinement probes.
+# anything that reaches it, for the confinement probes. The test applies it
+# as boxe-controller (test/e2e/backend_test.go).
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata: {name: gate-a, namespace: boxe-e2e-gate}
