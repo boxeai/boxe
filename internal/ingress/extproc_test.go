@@ -2,10 +2,16 @@ package ingress
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"math/big"
 	"net/netip"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +22,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/localca"
 	"github.com/boxeai/boxe/internal/sandboxtoken"
 	"github.com/boxeai/boxe/internal/spiffeid"
 	"github.com/boxeai/boxe/internal/tunnel/tunneltest"
@@ -559,4 +566,31 @@ func TestPolicyUnknownIndependentOfTarget(t *testing.T) {
 	if !proto.Equal(a, b) {
 		t.Fatalf("existing %v, missing %v", a, b)
 	}
+}
+
+// A component certificate signed by the component CA's intermediate
+// authenticates with the chain Envoy passes (leaf and intermediate) against
+// the root alone, and not with the leaf alone.
+func TestServiceCertificateFromIntermediate(t *testing.T) {
+	h := newHarness(t)
+	ca, err := localca.GenerateCA("component-test", localca.KeyTypeECDSAP256, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.s.Roots = ca.Roots
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	chain, err := ca.CreateCertificate(&x509.Certificate{
+		SerialNumber: big.NewInt(9), NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
+		URIs: []*url.URL{spiffeid.MustParse(runnerID).URL()}, KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, BasicConstraintsValid: true,
+	}, &key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := h.request(webHost)
+	r.attrs[AttrPeerCert] = peerAttr(&tls.Certificate{Certificate: chain})
+	h.allowed(r)
+	r = h.request(webHost)
+	r.attrs[AttrPeerCert] = peerAttr(&tls.Certificate{Certificate: chain[:1]})
+	h.refused(r, ReasonCertificateInvalid)
 }

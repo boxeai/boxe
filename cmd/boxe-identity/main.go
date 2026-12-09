@@ -1,13 +1,14 @@
 // Command boxe-identity is the identity service: MintSandboxCertificate, to
 // docs/dev/contracts/identity-service.md, and MintSandboxToken with its OIDC
 // issuer, to docs/dev/contracts/sandbox-token.md. It issues Sandbox Certificates
-// (docs/dev/contracts/sandbox-certificate.md) from its own Sandbox CA to boxe-node,
-// for the Sandboxes on boxe-node's own node. It signs Sandbox
-// Tokens (RS256) for boxe-egress and boxe-credprovider-aws, and serves the
-// discovery document and JWKS over HTTPS on a separate port, with a serving
-// certificate from its own issuer serving CA. cert-manager issues both CA
-// roots and boxe-ca rotate keeps their pool Secrets and ClusterTrustBundles
-// (boxe.dev:sandbox-identity:primary, boxe.dev:token-issuer:primary).
+// (docs/dev/contracts/sandbox-certificate.md) to boxe-node, for the
+// Sandboxes on boxe-node's own node, signed by the Sandbox CA's intermediate
+// (cert-manager issues it from the Sandbox root and renews it; boxe-ca
+// publish publishes the root as boxe.dev:sandbox-identity:primary). It signs
+// Sandbox Tokens (RS256) for boxe-egress and boxe-credprovider-aws, and
+// serves the discovery document and JWKS over HTTPS on a separate port with
+// a serving certificate cert-manager issues from the component CA's
+// intermediate; it holds no CA for it.
 //
 // Subcommands:
 //
@@ -15,17 +16,19 @@
 //	                     exist; never touches an existing one. Run once at
 //	                     install (the chart runs it as a Job).
 //	boxe-identity run    serve gRPC with mTLS on the component certificate,
-//	                     and the issuer over HTTPS. Every pool is read from
-//	                     its Secret through an informer, so a rotated pool is
-//	                     used without a restart; until a valid pool is loaded
-//	                     the requests that need it are refused with
+//	                     and the issuer over HTTPS. The Sandbox CA
+//	                     intermediate and the token key pool are read from
+//	                     their Secrets through informers, and the issuer
+//	                     serving certificate from its mounted Secret, so a
+//	                     renewal is used without a restart; until each is
+//	                     loaded the requests that need it are refused with
 //	                     UNAVAILABLE / DEPENDENCY_UNAVAILABLE (the issuer
 //	                     answers 503, or fails the handshake without a
-//	                     serving CA). /readyz gates on the Sandbox CA
-//	                     only; while the token key pool or issuer serving
-//	                     CA is unusable an error is logged once a minute and
-//	                     boxe_identity_token_ready{component} on
-//	                     -metrics-listen is 0.
+//	                     serving certificate). /readyz gates on the Sandbox
+//	                     CA only; while the token key pool or the issuer
+//	                     serving certificate is unusable an error is logged
+//	                     once a minute and boxe_identity_token_ready{component}
+//	                     on -metrics-listen is 0.
 //	boxe-identity keys list|add|activate|retire
 //	                     rotate the token signing keys in their Secret, from
 //	                     an operator's kubeconfig (see docs/dev/contracts/sandbox-token.md).
@@ -43,8 +46,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"slices"
-	"strings"
 	"syscall"
 	"time"
 
@@ -52,7 +53,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
@@ -107,7 +107,6 @@ type common struct {
 	namespace   string
 	secret      string
 	tokenSecret string
-	issuerCA    string
 }
 
 func (c *common) register(fs *flag.FlagSet) {
@@ -116,11 +115,10 @@ func (c *common) register(fs *flag.FlagSet) {
 		ns = "boxe-system"
 	}
 	fs.StringVar(&c.kubeconfig, "kubeconfig", "", "kubeconfig file; empty means in-cluster")
-	fs.StringVar(&c.namespace, "namespace", ns, "install namespace: of the CA pool Secret and of boxe-node's SPIFFE ID")
+	fs.StringVar(&c.namespace, "namespace", ns, "install namespace: of the Secrets and of boxe-node's SPIFFE ID")
 	fs.StringVar(&c.kubecontext, "context", "", "kubeconfig context; empty means the current one")
-	fs.StringVar(&c.secret, "ca-secret", "boxe-identity-ca", "name of the Sandbox CA pool Secret")
+	fs.StringVar(&c.secret, "ca-secret", "boxe-sandbox-ca-intermediate", "name of the Sandbox CA intermediate's kubernetes.io/tls Secret")
 	fs.StringVar(&c.tokenSecret, "token-key-secret", "boxe-identity-token-keys", "name of the token signing key pool Secret")
-	fs.StringVar(&c.issuerCA, "issuer-ca-secret", "boxe-identity-issuer-ca", "name of the issuer serving CA pool Secret")
 }
 
 func (c *common) config() (*rest.Config, error) {
@@ -164,12 +162,13 @@ func runServer(ctx context.Context, args []string) error {
 	listen := fs.String("listen", ":9443", "gRPC listen address")
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
 	metricsListen := fs.String("metrics-listen", ":9091", "plain HTTP /metrics listen address (empty: none)")
-	healthInterval := fs.Duration("token-health-interval", 10*time.Second, "how often the token key pool and issuer serving CA are checked for boxe_identity_token_ready and the degraded-state log")
+	healthInterval := fs.Duration("token-health-interval", 10*time.Second, "how often the token key pool and the issuer serving certificate are checked for boxe_identity_token_ready and the degraded-state log")
 	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "podCertificate credential bundle")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity ClusterTrustBundle projection")
 	issuer := fs.String("issuer", "https://boxe-identity-issuer."+c.namespace+".svc", "Sandbox Token issuer URL, https://<host>[:port]: the iss claim, and where the discovery document is served")
 	issuerListen := fs.String("issuer-listen", ":8443", "HTTPS listen address of the issuer (discovery document and JWKS)")
-	issuerNames := fs.String("issuer-dns-names", "", "comma-separated DNS names of the issuer serving certificate; empty means the issuer's host and boxe-identity-issuer.<namespace>.svc[.cluster.local]")
+	issuerTLS := fs.String("issuer-tls-dir", "/var/run/boxe-identity/issuer-tls", "the issuer serving certificate's kubernetes.io/tls Secret, mounted (tls.crt: leaf and intermediate; tls.key); it must name the issuer's host")
+	issuerReload := fs.Duration("issuer-tls-reload", 30*time.Second, "how often the issuer serving certificate's files are re-read")
 	// Test only: the failure-mode suite needs a Sandbox Certificate
 	// to expire while boxe-identity is down. It can only shorten the
 	// profile's hour, never lengthen it.
@@ -185,7 +184,7 @@ func runServer(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("--sandbox-runtime-classes: %w", err)
 	}
-	dnsNames, err := servingNames(*issuer, *issuerNames, c.namespace)
+	issuerURL, err := url.Parse(*issuer)
 	if err != nil {
 		return err
 	}
@@ -211,27 +210,30 @@ func runServer(ctx context.Context, args []string) error {
 		return fmt.Errorf("loading component certificate: %w", err)
 	}
 
-	pools := localca.NewSecretWatcher(cs, c.namespace, c.secret)
-	go pools.Run(ctx)
+	cas := localca.NewSecretWatcher(cs, c.namespace, c.secret)
+	go cas.Run(ctx)
 
-	issuerPools := localca.NewSecretWatcher(cs, c.namespace, c.issuerCA)
-	go issuerPools.Run(ctx)
+	servingCert := &identity.ServingCertificate{Dir: *issuerTLS, Host: issuerURL.Hostname()}
+	if err := servingCert.Reload(); err != nil {
+		slog.Error("issuer serving certificate not loaded; the issuer fails every handshake until it is", "err", err)
+	}
+	go servingCert.Every(ctx, *issuerReload)
 	tokenKeys := sandboxtoken.NewSecretWatcher(cs, c.namespace, c.tokenSecret)
 	go tokenKeys.Run(ctx)
 
 	// The token side does not gate /readyz; its degraded state is an
 	// error log line, at most once a minute per component, and gauge
-	// boxe_identity_token_ready{component="key_pool|issuer_ca"}.
+	// boxe_identity_token_ready{component="key_pool|issuer_certificate"}.
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	tokenHealth, err := identity.NewTokenHealth(tokenKeys, issuerPools, reg, slog.Default())
+	tokenHealth, err := identity.NewTokenHealth(tokenKeys, servingCert, reg, slog.Default())
 	if err != nil {
 		return err
 	}
 	go tokenHealth.Run(ctx, *healthInterval)
 	decisionlog.Serve(ctx, *metricsListen, reg, slog.Default())
 
-	srv, err := identity.NewServer(*trustDomain, c.namespace, cs, mc, pools, allowedRC)
+	srv, err := identity.NewServer(*trustDomain, c.namespace, cs, mc, cas, allowedRC)
 	if err != nil {
 		return err
 	}
@@ -244,16 +246,12 @@ func runServer(ctx context.Context, args []string) error {
 	if err := srv.EnableTokens(*issuer, tokenKeys); err != nil {
 		return err
 	}
-	servingCerts, err := identity.NewServingCertificates(issuerPools, dnsNames)
-	if err != nil {
-		return err
-	}
 	issuerHandler, err := identity.IssuerHandler(*issuer, tokenKeys)
 	if err != nil {
 		return err
 	}
 	issuerSrv := &http.Server{
-		Addr: *issuerListen, Handler: issuerHandler, TLSConfig: identity.IssuerTLSConfig(servingCerts),
+		Addr: *issuerListen, Handler: issuerHandler, TLSConfig: identity.IssuerTLSConfig(servingCert),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second,
 		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
 	}
@@ -283,8 +281,8 @@ func runServer(ctx context.Context, args []string) error {
 			http.NotFound(w, r)
 			return
 		}
-		if pools.Current() == nil {
-			http.Error(w, "Sandbox CA not loaded", http.StatusServiceUnavailable)
+		if ca := cas.Current(); ca == nil || !time.Now().Before(ca.NotAfter()) {
+			http.Error(w, "Sandbox CA not loaded or expired", http.StatusServiceUnavailable)
 			return
 		}
 		_, _ = w.Write([]byte("ok\n"))
@@ -302,33 +300,6 @@ func runServer(ctx context.Context, args []string) error {
 	}()
 
 	slog.Info("boxe-identity serving", "version", version.Version, "listen", *listen, "secret", c.namespace+"/"+c.secret, "trust_domain", *trustDomain,
-		"issuer", *issuer, "issuer_listen", *issuerListen, "issuer_dns_names", dnsNames, "metrics_listen", *metricsListen, "sandbox_runtime_classes", allowedRC)
+		"issuer", *issuer, "issuer_listen", *issuerListen, "issuer_tls_dir", *issuerTLS, "metrics_listen", *metricsListen, "sandbox_runtime_classes", allowedRC)
 	return gs.Serve(lis)
-}
-
-// servingNames returns the issuer serving certificate's DNS names: the flag's
-// list, or by default the issuer's host and the in-cluster names of the
-// boxe-identity-issuer Service.
-func servingNames(issuer, flagValue, namespace string) ([]string, error) {
-	var names []string
-	if flagValue != "" {
-		names = strings.Split(flagValue, ",")
-	} else {
-		u, err := url.Parse(issuer)
-		if err != nil {
-			return nil, err
-		}
-		names = []string{u.Hostname(), "boxe-identity-issuer." + namespace + ".svc", "boxe-identity-issuer." + namespace + ".svc.cluster.local"}
-	}
-	var out []string
-	for _, n := range names {
-		n = strings.TrimSpace(n)
-		if len(validation.IsDNS1123Subdomain(n)) != 0 {
-			return nil, fmt.Errorf("issuer DNS name %q is not a DNS name", n)
-		}
-		if !slices.Contains(out, n) {
-			out = append(out, n)
-		}
-	}
-	return out, nil
 }

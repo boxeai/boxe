@@ -43,12 +43,12 @@ Lasting architectural choices that shape boxe and would look surprising without 
 - **Tradeoffs:** Requires Kubernetes 1.37+. No SPIFFE federation or Workload API.
 - **Rejected:** SPIRE (extra stateful system), `podCertificate` volumes in Sandboxes (exposes private keys to the Guest), UID-only identities (unreadable in IAM).
 
-## CA roots from cert-manager, rotated by `boxe-ca-rotate`, joined into one Guest bundle
+## Stable CA roots with cert-manager-renewed intermediates, joined into one Guest bundle
 
-- **Decision:** cert-manager (1.17+) issues all five CA roots into source Secrets. CronJob `boxe-ca-rotate` copies them into CA pools with age-in/age-out overlap, publishes `ClusterTrustBundle`s before signing, and merges `boxe.dev/public-roots` + MITM roots into one `boxe.dev/guest-trust` bundle mounted directly into `main` (no init container).
-- **Why:** Gives operators standard cert-manager tooling while preventing in-place renewal from signing before verifiers trust the new root. Joining the Guest bundle cluster-side avoids a ~2 s init-container startup penalty on every cold Sandbox.
-- **Tradeoffs:** CronJob runs every minute (1-minute lag). Long-lived Guest processes that cache trust roots at start still fail inspected TLS after the 7-day MITM age-in (`TrustBundleStale` warning). `boxe-guest-init` mirrors the `0600` projected files to `0644` in `/run/boxe/trust` for non-root nested containers.
-- **Rejected:** Signers reading cert-manager Secrets directly (no overlap), giving gateways Secret write access, `trust-manager` (does not write `ClusterTrustBundle`s), per-pod init container or sidecar.
+- **Decision:** cert-manager (1.17+) manages four CAs (component, Sandbox, ingress serving, egress MITM; the token issuer's DNS-only TLS cert comes from the component CA). Each CA has a 10-year self-signed root (`rotationPolicy: Never`) and a 30-day intermediate renewed with a new key 10 days before expiry. Signers read only intermediate Secrets and serve leaf + intermediate; verifiers trust only the root. CronJob `boxe-ca-publish` publishes the root `ClusterTrustBundle`s and merges `boxe.dev/public-roots` + the MITM root into one `boxe.dev/guest-trust` bundle mounted directly into `main` (no init container).
+- **Why:** Stable root keys mean routine intermediate renewals never change trust bundles or break long-lived Guest processes, eliminating custom pool age-in/age-out rotation. No boxe service account can read a root Secret. Joining the Guest bundle cluster-side avoids a ~2 s init-container startup penalty per cold Sandbox.
+- **Tradeoffs:** Root compromise requires an unoverlapped maintenance re-key (see [Operations](../guides/operations.md#runbook-a-compromised-ca-root)). `boxe-guest-init` still mirrors the `0600` projected files to `0644` in `/run/boxe/trust` for non-root nested containers.
+- **Rejected:** Rotating roots with a custom age-in/age-out pool job (broke long-lived Guest processes after age-in), giving signers root-Secret access, `trust-manager` (does not write `ClusterTrustBundle`s), per-pod init container or sidecar.
 
 ## One `EgressPolicy` for hosts, routes, and credentials
 

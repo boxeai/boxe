@@ -57,7 +57,7 @@ Core constraints:
 | `boxe-identity` | Deployment | Mints Sandbox Certificates and RS256 Sandbox Tokens; serves the OIDC discovery document and JWKS (`api/proto/boxe/identity/v1/`). |
 | `boxe-controller` | Deployment | Reconciles `Sandbox`, `SandboxPool`, and `SandboxClass` into agent-sandbox objects; reconciles per-Team `boxe-fence` NetworkPolicies; writes policy/Sandbox status. |
 | `boxe-podcert` | Deployment | Signs component `PodCertificateRequest`s (signer `boxe.dev/component-identity`). |
-| `boxe-ca rotate` | CronJob (every minute) | Rotates the 5 CA pools from cert-manager source Secrets with overlap and publishes all boxe `ClusterTrustBundle`s. |
+| `boxe-ca publish` | CronJob `boxe-ca-publish` (every minute) | Publishes each CA root from its intermediate Secret into its `ClusterTrustBundle` and merges public + MITM roots into the Guest trust bundle. |
 | Credential Providers | Deployments (`boxe-credprovider-k8s`, `boxe-credprovider-aws`) | Resolve Credential URIs over mTLS gRPC (`api/proto/boxe/credprovider/v1/`). Only providers touch secret stores. |
 | `boxectl` | CLI | Offline policy `test`/`explain`/`lint`, Sandbox lifecycle commands on the user's kubeconfig, and local web console (`boxectl console`). |
 
@@ -71,8 +71,8 @@ Two tiers, both SPIFFE-shaped without SPIRE:
 - **Sandbox identity:** `spiffe://<trust-domain>/ns/<namespace>/sandbox/<name>` (after the `SandboxClaim`, which shares the boxe `Sandbox`'s name). Stable across recreation by name; UIDs (`sandbox`, `claim`, `pod`) in the certificate extension distinguish instances. An unclaimed agent-sandbox Sandbox has no identity and fails closed.
   - `boxe-node` generates a key pair per bound Sandbox pod on its node and calls `MintSandboxCertificate` on `boxe-identity`. `boxe-identity` verifies caller identity, node match, pod binding, allowed `RuntimeClass`, and non-system namespace, then issues a 1 h cert (renewed at 90% wall-clock lifetime).
   - `boxe-egress` verifies the certificate's Sandbox and pod UIDs against live Kubernetes state on every connection. Unclaimed warm-pool VMs get no identity and no egress.
-- **Sandbox Tokens:** Short-lived RS256 JWTs (5–60 min) minted by `boxe-identity` (`sub` = Sandbox SPIFFE ID, UIDs claim, single `aud`), requested only by `boxe-egress` and `boxe-credprovider-aws`. Served at `https://boxe-identity-issuer.boxe-system.svc` locally (publish externally for AWS IAM OIDC).
-- **CA rotation:** cert-manager issues 5 self-signed roots into `<pool>-source` Secrets (component, Sandbox, token-issuer serving, ingress serving, egress MITM). `boxe-ca-rotate` moves each pool Secret onto new roots with age-in/age-out overlap and publishes the `ClusterTrustBundle` before signing begins. The MITM CA uses a 7-day age-in and emits `TrustBundleStale` Warning Events on pods older than the new root.
+- **Sandbox Tokens:** Short-lived RS256 JWTs (5–60 min) minted by `boxe-identity` (`sub` = Sandbox SPIFFE ID, UIDs claim, single `aud`), requested only by `boxe-egress` and `boxe-credprovider-aws`. Served at `https://boxe-identity-issuer.boxe-system.svc` with a DNS-only TLS cert (`boxe-identity-issuer-tls`) signed by the component CA (publish externally for AWS IAM OIDC).
+- **CA hierarchy:** cert-manager manages four CAs (component, Sandbox, ingress serving, egress MITM): each is a 10-year self-signed root (`rotationPolicy: Never`, key stable across renewal) and a 30-day intermediate renewed with a new key 10 days before expiry. Signers read only their intermediate Secret (never roots), cap leaf lifetimes at the intermediate's expiry, and serve leaf + intermediate; verifiers trust only the root, so intermediate renewals need no trust-bundle changes. `boxe-ca-publish` publishes the root `ClusterTrustBundle`s and joins public roots + the MITM root into `boxe.dev:guest-trust:primary`.
 
 ## 4. Confinement
 
@@ -114,7 +114,7 @@ Key Envoy and consistency invariants:
   - **`k8s.boxe.dev` (`boxe-credprovider-k8s`):** Reads Secrets live (no cache), permitted only by admin-owned ConfigMap `boxe-system/boxe-credprovider-k8s-namespace-policy` (default-deny).
   - **`aws.boxe.dev` (`boxe-credprovider-aws`):** Mints a Sandbox Token (`aud: sts.amazonaws.com`), calls `AssumeRoleWithWebIdentity` with the Sandbox name as session name, and caches per `(Sandbox UID, role)`. No Kubernetes RBAC.
 - **Effects:** `replaceHeaders` overwrites named headers (never on `TRACE`/`CONNECT`), `resignAwsSigV4` (`internal/sigv4`) re-signs AWS requests (streaming when `x-amz-content-sha256` is present, buffered up to `--sigv4-body-limit` otherwise), `sandboxToken` attaches a 15-minute token for ingress-domain hosts, and `sandboxJwt` injects a Sandbox Token for external audiences.
-- **Guest trust bundle:** `boxe-ca-rotate` merges `boxe.dev/public-roots` bundles with the MITM CA pool into `ClusterTrustBundle` `boxe.dev:guest-trust:primary`, mounted read-only at `/etc/boxe/trust/ca-bundle.pem` alongside `boxe-mitm.pem` (no init container). Standard trust env vars (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, etc.) point to it. In the base image, `boxe-guest-init` syncs the system store and a world-readable copy in `/run/boxe/trust` for nested containers via a runc wrapper.
+- **Guest trust bundle:** `boxe-ca-publish` merges `boxe.dev/public-roots` bundles with the MITM root into `ClusterTrustBundle` `boxe.dev:guest-trust:primary`, mounted read-only at `/etc/boxe/trust/ca-bundle.pem` alongside `boxe-mitm.pem` (no init container). Standard trust env vars (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, etc.) point to it. In the base image, `boxe-guest-init` syncs the system store and a world-readable copy in `/run/boxe/trust` for nested containers via a runc wrapper.
 
 ## 7. Ingress
 

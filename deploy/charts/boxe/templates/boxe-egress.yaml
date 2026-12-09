@@ -26,11 +26,13 @@
 # Fail closed: ext_proc has failure_mode_allow false (status_on_error 503);
 # Envoy's access log emits the extproc_unavailable decision event.
 #
-# The MITM CA: cert-manager issues its root (boxe-ca.yaml) and the
-# boxe-ca-rotate CronJob keeps the CA pool Secret boxe-egress-mitm-ca and
-# ClusterTrustBundle boxe.dev:egress-mitm:primary, signer boxe.dev/egress-mitm,
-# which every Guest's trust bundle is made from. The gateway pod mounts the
-# Secret as a file and holds no Secret or ClusterTrustBundle permission at all.
+# The MITM CA: cert-manager issues its root and intermediate (boxe-ca.yaml)
+# and the boxe-ca-publish CronJob publishes the root as ClusterTrustBundle
+# boxe.dev:egress-mitm:primary, signer boxe.dev/egress-mitm, which every
+# Guest's trust bundle is made from. The certminter container mounts the
+# intermediate's Secret boxe-egress-mitm-ca-intermediate as files, re-reads
+# it every 30 seconds and serves each leaf with the intermediate; the
+# gateway pod holds no Secret or ClusterTrustBundle permission at all.
 #
 # Re-origination trusts the public roots of the Envoy image plus every key of
 # the optional ConfigMap boxe-egress-upstream-ca (PEM), concatenated at pod
@@ -40,7 +42,7 @@
 # sandboxToken rule allows goes to the Service boxe-ingress (cluster
 # egress_ingress), never to the name's DNS answer, verified against the
 # ingress serving CA only (ClusterTrustBundle signer boxe.dev/ingress-serving,
-# so the pod starts only once boxe-ca-rotate published it), with no client
+# so the pod starts only once boxe-ca-publish published it), with no client
 # certificate, carrying the Sandbox Token boxe-extproc minted from
 # boxe-identity. --ingress-domain and --ingress-audience must equal
 # boxe-ingress's --ingress-domain and --token-audience, and boxe-node's
@@ -222,8 +224,8 @@ spec:
       # Only the certminter container mounts it.
       - name: mitm-ca
         secret:
-          secretName: boxe-egress-mitm-ca
-          items: [{key: pool.json, path: pool.json}]
+          secretName: boxe-egress-mitm-ca-intermediate
+          items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}, {key: ca.crt, path: ca.crt}]
       - name: upstream-extra
         configMap: {name: boxe-egress-upstream-ca, optional: true}
       - name: upstream-ca

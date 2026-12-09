@@ -1,7 +1,7 @@
 // Package podcert implements boxe's PodCertificate signer: it issues component
 // certificates carrying spiffe://<trust-domain>/ns/<ns>/sa/<sa> for
 // PodCertificateRequests (certificates.k8s.io/v1) addressed to its signer
-// name, and publishes the CA pool's roots as a ClusterTrustBundle.
+// name, signed by the component CA's intermediate and served with it.
 //
 // The shape (informer, work queue, separate trust bundle reconciliation)
 // follows Substrate's cmd/podcertcontroller, rewritten for the v1 API.
@@ -89,15 +89,15 @@ type RequestError struct {
 
 func (e *RequestError) Error() string { return e.Reason + ": " + e.Message }
 
-// Issue signs a certificate for pcr with pool's active CA and returns the
-// status to write. A *RequestError means the request must be denied or failed;
+// Issue signs a certificate for pcr with the intermediate ca and returns the
+// status to write; the chain is the leaf and the intermediate. A *RequestError means the request must be denied or failed;
 // any other error is transient.
-func (is *Issuer) Issue(pcr *certsv1.PodCertificateRequest, pool *localca.Pool) (*certsv1.PodCertificateRequestStatus, error) {
+func (is *Issuer) Issue(pcr *certsv1.PodCertificateRequest, ca *localca.CA) (*certsv1.PodCertificateRequestStatus, error) {
 	if pcr.Spec.SignerName != SignerName {
 		return nil, fmt.Errorf("signer %q is not %q", pcr.Spec.SignerName, SignerName)
 	}
-	if pool == nil {
-		return nil, localca.ErrNoPool
+	if ca == nil {
+		return nil, localca.ErrNoCA
 	}
 
 	// The kubelet sends a stub PKCS#10 request. kube-apiserver checks its
@@ -128,11 +128,6 @@ func (is *Issuer) Issue(pcr *certsv1.PodCertificateRequest, pool *localca.Pool) 
 		return nil, &RequestError{Type: certsv1.PodCertificateRequestConditionTypeDenied, Reason: "InvalidIdentity", Message: err.Error()}
 	}
 
-	ca, err := pool.Active()
-	if err != nil {
-		return nil, err
-	}
-
 	lifetime := defaultRequestedLifetime
 	if pcr.Spec.MaxExpirationSeconds != nil {
 		lifetime = time.Duration(*pcr.Spec.MaxExpirationSeconds) * time.Second
@@ -144,12 +139,12 @@ func (is *Issuer) Issue(pcr *certsv1.PodCertificateRequest, pool *localca.Pool) 
 	now := is.now()
 	notBefore := now.Add(-backdate).Truncate(time.Second)
 	notAfter := notBefore.Add(lifetime)
-	if caEnd := ca.RootCertificate.NotAfter; notAfter.After(caEnd) {
+	if caEnd := ca.NotAfter(); notAfter.After(caEnd) {
 		notAfter = caEnd.Truncate(time.Second)
 	}
 	if notAfter.Sub(notBefore) < MinLifetime {
 		return nil, &RequestError{Type: certsv1.PodCertificateRequestConditionTypeFailed, Reason: "CAExpiring",
-			Message: fmt.Sprintf("active CA %q expires at %s, too soon for a certificate of at least %s", ca.ID, ca.RootCertificate.NotAfter.Format(time.RFC3339), MinLifetime)}
+			Message: fmt.Sprintf("CA %q expires at %s, too soon for a certificate of at least %s", ca.ID, ca.NotAfter().Format(time.RFC3339), MinLifetime)}
 	}
 	refresh := is.refreshAt(notBefore, notAfter)
 
@@ -183,7 +178,7 @@ func (is *Issuer) Issue(pcr *certsv1.PodCertificateRequest, pool *localca.Pool) 
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
 		ExtraExtensions:       []pkix.Extension{podExt},
 	}
-	chain, err := pool.CreateCertificate(template, csr.PublicKey)
+	chain, err := ca.CreateCertificate(template, csr.PublicKey)
 	if err != nil {
 		return nil, err
 	}

@@ -168,7 +168,8 @@ static_resources:
                   timeout: 0s
                   upgrade_configs: [{upgrade_type: websocket}]
           http_filters:
-          # The leaf Envoy verified in the handshake, for the ext_proc.
+          # The chain (leaf and intermediate) Envoy verified in the handshake,
+          # for the ext_proc.
           # Filter state, not a header: the Caller cannot set it.
           - name: envoy.filters.http.set_filter_state
             typed_config:
@@ -178,7 +179,7 @@ static_resources:
                 factory_key: envoy.string
                 skip_if_empty: true
                 format_string:
-                  text_format_source: {inline_string: "%DOWNSTREAM_PEER_CERT%"}
+                  text_format_source: {inline_string: "%DOWNSTREAM_PEER_CHAIN%"}
                   omit_empty_values: true
           - name: envoy.filters.http.ext_proc
             typed_config:

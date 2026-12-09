@@ -22,7 +22,7 @@ Open for the fence: testing AWS VPC CNI strict mode with `hack/fence-spike/run.s
 
 ### Operations, hardening, and testing
 
-- **Long-lived processes on MITM CA rotation:** Processes (such as `dockerd`) older than the 7-day age-in keep cached roots and fail inspected TLS after rotation; today only a pod-level `TrustBundleStale` warning is emitted.
+- **Restrict cert-manager CA `Issuer` callers:** Anyone with RBAC to create `Certificate`s in `boxe-system` can request certs from boxe's CA `Issuer`s; consider an admission check limiting issuers to boxe's own `Certificate`s.
 - **Console IngressPolicy parity:** Add `boxectl lint` IngressPolicy checks and `boxectl explain` to `web/console`, plus a full console e2e walk-through.
 - **GitOps install verification:** Test installing and upgrading the chart through Flux (`crds: CreateReplace`) and Argo CD.
 - **Node-level CPU cap on EKS:** Validate `sandbox_cgroup_only = true` with Cloud Hypervisor (without huge pages) and add a node-side e2e check; locally on kind, CPU limits are enforced inside the Guest only.

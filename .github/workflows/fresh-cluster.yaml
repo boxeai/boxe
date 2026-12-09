@@ -141,7 +141,7 @@ jobs:
     - name: verify
       run: |
         python3 "${DOC_RUN}" "${GUIDE}" '## Verify the install'
-        for b in component-identity sandbox-identity token-issuer egress-mitm ingress-serving guest-trust; do
+        for b in component-identity sandbox-identity egress-mitm ingress-serving guest-trust; do
           kubectl get clustertrustbundle "boxe.dev:${b}:primary" -o name
         done
         kubectl get clustertrustbundle boxe.dev:public-roots:mozilla -o name

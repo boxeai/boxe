@@ -1,16 +1,18 @@
 // Command boxe-certminter holds the Egress Gateway's MITM CA and mints the
 // leaf certificates Envoy presents to the Guest on inspected connections: one
 // per server name, 15 minutes, served over delta SDS (internal/certminter).
-// cert-manager issues the MITM CA root and boxe-ca rotate keeps the pool
-// Secret and its ClusterTrustBundle boxe.dev:egress-mitm:primary (signer
-// boxe.dev/egress-mitm), which the Guests' trust bundle is made from.
+// It signs with the MITM CA's intermediate, which cert-manager issues from
+// the MITM root and renews, and serves the chain leaf + intermediate.
+// boxe-ca publish publishes the root as ClusterTrustBundle
+// boxe.dev:egress-mitm:primary (signer boxe.dev/egress-mitm), which the
+// Guests' trust bundle is made from.
 //
 // Subcommands:
 //
 //	boxe-certminter run    serve delta SDS to the Envoy in the same pod, mTLS
 //	                       with the component certificate, the peer required
-//	                       to be boxe-egress. The pool is read from the Secret
-//	                       mounted as a file, so the running pod needs no
+//	                       to be boxe-egress. The intermediate is read from its
+//	                       Secret mounted as files, so the running pod needs no
 //	                       Secret or ClusterTrustBundle API access.
 package main
 
@@ -33,6 +35,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"github.com/boxeai/boxe/internal/certminter"
+	"github.com/boxeai/boxe/internal/localca"
 	"github.com/boxeai/boxe/internal/spiffeid"
 	"github.com/boxeai/boxe/internal/tlsconfig"
 	"github.com/boxeai/boxe/internal/version"
@@ -76,8 +79,8 @@ func runServer(ctx context.Context, args []string, log *slog.Logger) error {
 	installNS := fs.String("namespace", ns, "install namespace, part of boxe-egress's SPIFFE ID")
 	listen := fs.String("listen", "127.0.0.1:9002", "delta SDS listen address")
 	healthListen := fs.String("health-listen", ":8082", "plain HTTP /readyz listen address")
-	poolFile := fs.String("ca-pool", "/var/run/boxe-egress/mitm-ca/pool.json", "MITM CA pool (the Secret's pool.json, mounted)")
-	reload := fs.Duration("ca-reload", 30*time.Second, "how often the pool file is re-read")
+	caDir := fs.String("ca-dir", "/var/run/boxe-egress/mitm-ca", "the MITM CA intermediate's kubernetes.io/tls Secret, mounted (tls.crt, tls.key, ca.crt)")
+	reload := fs.Duration("ca-reload", 30*time.Second, "how often the intermediate's files are re-read")
 	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "podCertificate credential bundle")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity trust bundle")
 	_ = fs.Parse(args)
@@ -85,24 +88,11 @@ func runServer(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	pool := &certminter.FilePool{Path: *poolFile}
-	if err := pool.Reload(); err != nil {
-		return fmt.Errorf("loading the MITM CA pool: %w", err)
+	ca := &localca.DirSource{Dir: *caDir}
+	if err := ca.Reload(); err != nil {
+		return fmt.Errorf("loading the MITM CA intermediate: %w", err)
 	}
-	go func() {
-		t := time.NewTicker(*reload)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				if err := pool.Reload(); err != nil {
-					log.Error("reloading the MITM CA pool; keeping the previous one", "err", err)
-				}
-			}
-		}
-	}()
+	go ca.Every(ctx, *reload, log)
 	src, err := tlsconfig.NewSource(*cred, *trust, tlsconfig.WithOnRotate(func(leaf *x509.Certificate) {
 		id, _ := spiffeid.FromCertificate(leaf)
 		log.Info("component certificate loaded", "id", id.String(), "serial", leaf.SerialNumber.Text(16))
@@ -111,7 +101,7 @@ func runServer(ctx context.Context, args []string, log *slog.Logger) error {
 		return fmt.Errorf("loading component certificate: %w", err)
 	}
 	gs := grpc.NewServer(grpc.Creds(credentials.NewTLS(src.ServerConfig(tlsconfig.AuthorizeIDs(self)))))
-	secretv3.RegisterSecretDiscoveryServiceServer(gs, &certminter.SDS{Minter: &certminter.Minter{Pool: pool}, Log: log})
+	secretv3.RegisterSecretDiscoveryServiceServer(gs, &certminter.SDS{Minter: &certminter.Minter{CA: ca}, Log: log})
 	lis, err := net.Listen("tcp", *listen)
 	if err != nil {
 		return err
@@ -121,8 +111,8 @@ func runServer(ctx context.Context, args []string, log *slog.Logger) error {
 			http.NotFound(w, r)
 			return
 		}
-		if pool.Current() == nil {
-			http.Error(w, "MITM CA not loaded", http.StatusServiceUnavailable)
+		if c := ca.Current(); c == nil || !time.Now().Before(c.NotAfter()) {
+			http.Error(w, "MITM CA not loaded or expired", http.StatusServiceUnavailable)
 			return
 		}
 		_, _ = w.Write([]byte("ok\n"))

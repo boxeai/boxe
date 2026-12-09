@@ -48,8 +48,9 @@ type leafOpts struct {
 	notAfter  time.Time
 }
 
-// issue returns a kubelet-style credential bundle (PKCS#8 key, then the chain)
-// for a leaf signed by ca.
+// issue returns a kubelet-style credential bundle (PKCS#8 key, then the
+// chain: the leaf and the intermediate) for a leaf signed by ca's
+// intermediate; peers verify it against the root alone.
 func issue(t *testing.T, ca *localca.CA, o leafOpts) []byte {
 	t.Helper()
 	key := o.key
@@ -63,8 +64,7 @@ func issue(t *testing.T, ca *localca.CA, o leafOpts) []byte {
 		o.notAfter = time.Now().Add(time.Hour)
 	}
 	serial, _ := rand.Int(rand.Reader, big.NewInt(1<<62))
-	pool := &localca.Pool{CAs: []*localca.CA{ca}, ActiveForSigning: ca.ID}
-	chain, err := pool.CreateCertificate(&x509.Certificate{
+	chain, err := ca.CreateCertificate(&x509.Certificate{
 		SerialNumber:    serial,
 		Subject:         pkix.Name{CommonName: rand.Text()},
 		NotBefore:       o.notBefore,
@@ -89,8 +89,13 @@ func issueFor(t *testing.T, ca *localca.CA, id spiffeid.ID) []byte {
 	return issue(t, ca, leafOpts{uris: []*url.URL{id.URL()}})
 }
 
+// bundle is the roots of cas, as their ClusterTrustBundles hold them.
 func bundle(cas ...*localca.CA) []byte {
-	return []byte((&localca.Pool{CAs: cas}).TrustBundlePEM())
+	var out []byte
+	for _, ca := range cas {
+		out = append(out, localca.RootPEM(ca.Root)...)
+	}
+	return out
 }
 
 // writeAtomic replaces path the way the kubelet's atomic writer does: the new
@@ -277,28 +282,41 @@ func TestUntrustedCARefused(t *testing.T) {
 
 func TestVerifyRejects(t *testing.T) {
 	ca := newCA(t, "ca")
-	roots := x509.NewCertPool()
-	roots.AddCert(ca.RootCertificate)
+	roots := ca.Roots()
+	// leaf is the chain a peer presents: the leaf and the intermediate.
 	leaf := func(b []byte) []*x509.Certificate {
 		c, err := ParseCredentialBundle(b)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return []*x509.Certificate{c.Leaf}
+		chain := []*x509.Certificate{c.Leaf}
+		for _, der := range c.Certificate[1:] {
+			ic, err := x509.ParseCertificate(der)
+			if err != nil {
+				t.Fatal(err)
+			}
+			chain = append(chain, ic)
+		}
+		if len(chain) != 2 {
+			t.Fatalf("credential bundle chain of %d certificates", len(chain))
+		}
+		return chain
 	}
 	now := time.Now()
 	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	rsaKey, _ := rsa.GenerateKey(rand.Reader, 2048)
 	for name, chain := range map[string][]*x509.Certificate{
-		"no URI":       leaf(issue(t, ca, leafOpts{})),
-		"two URIs":     leaf(issue(t, ca, leafOpts{uris: []*url.URL{idA.URL(), idB.URL()}})),
-		"not SPIFFE":   leaf(issue(t, ca, leafOpts{uris: []*url.URL{{Scheme: "https", Host: "boxe.local", Path: "/a"}}})),
-		"expired":      leaf(issue(t, ca, leafOpts{uris: []*url.URL{idA.URL()}, notBefore: now.Add(-2 * time.Hour), notAfter: now.Add(-time.Hour)})),
-		"not yet":      leaf(issue(t, ca, leafOpts{uris: []*url.URL{idA.URL()}, notBefore: now.Add(time.Hour), notAfter: now.Add(2 * time.Hour)})),
-		"empty":        nil,
-		"P-384 key":    leaf(issue(t, ca, leafOpts{uris: []*url.URL{idA.URL()}, key: p384})),
-		"RSA key":      leaf(issue(t, ca, leafOpts{uris: []*url.URL{idA.URL()}, key: rsaKey})),
-		"root as leaf": {ca.RootCertificate},
+		"no URI":               leaf(issue(t, ca, leafOpts{})),
+		"two URIs":             leaf(issue(t, ca, leafOpts{uris: []*url.URL{idA.URL(), idB.URL()}})),
+		"not SPIFFE":           leaf(issue(t, ca, leafOpts{uris: []*url.URL{{Scheme: "https", Host: "boxe.local", Path: "/a"}}})),
+		"expired":              leaf(issue(t, ca, leafOpts{uris: []*url.URL{idA.URL()}, notBefore: now.Add(-2 * time.Hour), notAfter: now.Add(-time.Hour)})),
+		"not yet":              leaf(issue(t, ca, leafOpts{uris: []*url.URL{idA.URL()}, notBefore: now.Add(time.Hour), notAfter: now.Add(2 * time.Hour)})),
+		"empty":                nil,
+		"P-384 key":            leaf(issue(t, ca, leafOpts{uris: []*url.URL{idA.URL()}, key: p384})),
+		"RSA key":              leaf(issue(t, ca, leafOpts{uris: []*url.URL{idA.URL()}, key: rsaKey})),
+		"root as leaf":         {ca.Root},
+		"intermediate as leaf": {ca.Certificate},
+		"no intermediate":      leaf(issueFor(t, ca, idA))[:1],
 	} {
 		if id, err := Verify(chain, roots, x509.ExtKeyUsageClientAuth, now); err == nil {
 			t.Errorf("%s: verified as %v", name, id)
@@ -420,7 +438,7 @@ func TestBundleReloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	has := func(ca *localca.CA) bool {
-		_, err := ca.RootCertificate.Verify(x509.VerifyOptions{Roots: bd.Roots()})
+		_, err := ca.Root.Verify(x509.VerifyOptions{Roots: bd.Roots()})
 		return err == nil
 	}
 	if !has(a) || has(b) {
@@ -443,7 +461,7 @@ func TestSourceCertificateAndRoots(t *testing.T) {
 	if c.src.Certificate() == nil || c.src.Certificate().Leaf == nil {
 		t.Fatal("no certificate")
 	}
-	if _, err := ca.RootCertificate.Verify(x509.VerifyOptions{Roots: c.src.Roots()}); err != nil {
+	if _, err := ca.Root.Verify(x509.VerifyOptions{Roots: c.src.Roots()}); err != nil {
 		t.Fatalf("roots: %v", err)
 	}
 }

@@ -33,7 +33,7 @@ func (f *fakeStream) Send(r *discovery.DeltaDiscoveryResponse) error {
 // hold up the response for another name, and a refused name is removed.
 func TestSDSAnswersEachNameWhenReady(t *testing.T) {
 	release := make(chan struct{})
-	m := &Minter{Pool: fixedPool{newPool(t)}}
+	m := &Minter{CA: fixedCA{newCA(t)}}
 	m.beforeSign = func(name string) {
 		if name == "slow.example.com" {
 			<-release

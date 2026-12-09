@@ -61,13 +61,13 @@ func TestPeopleConfiguration(t *testing.T) {
 // The login host is certified only when configured.
 func TestServingMinterLoginHost(t *testing.T) {
 	const login = "login." + ingress.DefaultDomain
-	m := newServingMinter(fixedPool{servingPool(t, ingress.DefaultDomain)}, ingress.DefaultDomain, defaultLimits, nil)
+	m := newServingMinter(fixedCA{servingCA(t, ingress.DefaultDomain)}, ingress.DefaultDomain, defaultLimits, nil)
 	if _, err := m.Mint(login); !errors.Is(err, certminter.ErrNameRefused) {
 		t.Fatalf("login host minted without People: %v", err)
 	}
 	lim := defaultLimits
 	lim.LoginHost = login
-	m = newServingMinter(fixedPool{servingPool(t, ingress.DefaultDomain)}, ingress.DefaultDomain, lim, nil)
+	m = newServingMinter(fixedCA{servingCA(t, ingress.DefaultDomain)}, ingress.DefaultDomain, lim, nil)
 	if _, err := m.Mint(login); err != nil {
 		t.Fatal(err)
 	}

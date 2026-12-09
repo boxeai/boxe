@@ -22,22 +22,6 @@
       "type": "string",
       "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+$"
     },
-    "ages": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "ageIn",
-        "ageOut"
-      ],
-      "properties": {
-        "ageIn": {
-          "$ref": "#/definitions/duration"
-        },
-        "ageOut": {
-          "$ref": "#/definitions/duration"
-        }
-      }
-    },
     "provider": {
       "type": "object",
       "additionalProperties": false,
@@ -279,39 +263,27 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "duration",
-        "renewBefore",
-        "rotateSchedule",
-        "componentIdentity",
-        "sandboxIdentity",
-        "tokenIssuer",
-        "ingressServing",
-        "egressMitm"
+        "rootDuration",
+        "rootRenewBefore",
+        "intermediateDuration",
+        "intermediateRenewBefore",
+        "publishSchedule"
       ],
       "properties": {
-        "duration": {
+        "rootDuration": {
           "$ref": "#/definitions/duration"
         },
-        "renewBefore": {
+        "rootRenewBefore": {
           "$ref": "#/definitions/duration"
         },
-        "rotateSchedule": {
+        "intermediateDuration": {
+          "$ref": "#/definitions/duration"
+        },
+        "intermediateRenewBefore": {
+          "$ref": "#/definitions/duration"
+        },
+        "publishSchedule": {
           "$ref": "#/definitions/nonEmpty"
-        },
-        "componentIdentity": {
-          "$ref": "#/definitions/ages"
-        },
-        "sandboxIdentity": {
-          "$ref": "#/definitions/ages"
-        },
-        "tokenIssuer": {
-          "$ref": "#/definitions/ages"
-        },
-        "ingressServing": {
-          "$ref": "#/definitions/ages"
-        },
-        "egressMitm": {
-          "$ref": "#/definitions/ages"
         }
       }
     },

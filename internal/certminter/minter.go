@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,9 +48,10 @@ type Leaf struct {
 	NotAfter  time.Time
 }
 
-// PoolSource returns the current MITM CA pool, or nil if none is loaded.
-type PoolSource interface {
-	Current() *localca.Pool
+// CASource returns the current signing intermediate, or nil if none is
+// loaded.
+type CASource interface {
+	Current() *localca.CA
 }
 
 // Refusal reasons, the label of the refusals metric.
@@ -77,9 +77,9 @@ var (
 	// ErrCapReached is returned for a new name while MaxLeaves names hold
 	// a live leaf.
 	ErrCapReached = errors.New("live leaf cap reached")
-	// ErrCAUnconstrained is returned while the active CA is not
-	// name-constrained to RequireNameConstraint.
-	ErrCAUnconstrained = errors.New("the active CA is not name-constrained to the required domain")
+	// ErrCAUnconstrained is returned while the CA (its root or its
+	// intermediate) is not name-constrained to RequireNameConstraint.
+	ErrCAUnconstrained = errors.New("the CA is not name-constrained to the required domain")
 )
 
 // Minter mints and caches leaves. A cached leaf is reused while more than
@@ -102,8 +102,8 @@ var (
 // minter forgets, so evicting would bound the minter's memory but not
 // Envoy's, and would let a flood push out the leaves of hostnames in use.
 type Minter struct {
-	Pool PoolSource
-	Now  func() time.Time
+	CA  CASource
+	Now func() time.Time
 	// Allow, if set, must accept a name before it is certified (the Ingress
 	// Gateway certifies only names of its own hostname scheme).
 	Allow func(name string) bool
@@ -116,8 +116,9 @@ type Minter struct {
 	// KeyLifetime is how long one serving key is reused (0:
 	// DefaultKeyLifetime).
 	KeyLifetime time.Duration
-	// RequireNameConstraint, if set, refuses every mint while the active CA
-	// is not name-constrained to this DNS domain (localca.CA.NameConstrainedTo).
+	// RequireNameConstraint, if set, refuses every mint while the CA's root
+	// and intermediate are not both name-constrained to exactly this DNS
+	// domain (localca.CA.NameConstrainedTo).
 	RequireNameConstraint string
 	// Metrics, if set, counts mints, hits and refusals and the live leaves.
 	Metrics *Metrics
@@ -232,8 +233,8 @@ func (m *Minter) Mint(name string) (*Leaf, error) {
 }
 
 // prune drops expired leaves from the old end. Leaves all live
-// LeafLifetime, so mint order is expiry order, except leaves cut short by a
-// root about to expire, which go when they reach the old end or are looked
+// LeafLifetime, so mint order is expiry order, except leaves cut short by an
+// intermediate about to expire, which go when they reach the old end or are looked
 // up. Called with mu held.
 func (m *Minter) prune(now time.Time) {
 	n := len(m.entries)
@@ -304,13 +305,9 @@ func (m *Minter) servingKey(now time.Time) (*servingKey, error) {
 
 // mint signs a leaf for name, with no lock held.
 func (m *Minter) mint(name string, now time.Time) (string, *Leaf, error) {
-	pool := m.Pool.Current()
-	if pool == nil {
-		return RefusedNoCA, nil, errors.New("no CA loaded")
-	}
-	ca, err := pool.Active()
-	if err != nil {
-		return RefusedNoCA, nil, err
+	ca := m.CA.Current()
+	if ca == nil {
+		return RefusedNoCA, nil, localca.ErrNoCA
 	}
 	if d := m.RequireNameConstraint; d != "" && !ca.NameConstrainedTo(d) {
 		return RefusedCAUnconstrained, nil, fmt.Errorf("%w: CA %q, domain %q", ErrCAUnconstrained, ca.ID, d)
@@ -325,11 +322,11 @@ func (m *Minter) mint(name string, now time.Time) (string, *Leaf, error) {
 	}
 	notBefore := now.Add(-backdate)
 	notAfter := notBefore.Add(LeafLifetime)
-	if root := ca.RootCertificate.NotAfter; notAfter.After(root) {
-		notAfter = root
+	if end := ca.NotAfter(); notAfter.After(end) {
+		notAfter = end
 	}
 	if !notAfter.After(now) {
-		return RefusedNoCA, nil, errors.New("the CA root has expired")
+		return RefusedNoCA, nil, fmt.Errorf("the CA %q has expired", ca.ID)
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial,
@@ -343,7 +340,7 @@ func (m *Minter) mint(name string, now time.Time) (string, *Leaf, error) {
 	if m.beforeSign != nil {
 		m.beforeSign(name)
 	}
-	chain, err := pool.CreateCertificate(tmpl, key.key.Public())
+	chain, err := ca.CreateCertificate(tmpl, key.key.Public())
 	if err != nil {
 		return RefusedError, nil, err
 	}
@@ -388,40 +385,4 @@ func isDNSName(name string) bool {
 	}
 	last := labels[len(labels)-1]
 	return strings.Trim(last, "0123456789") != ""
-}
-
-// FilePool reloads a pool serialised by localca.Marshal from a file (the
-// MITM CA Secret mounted as a volume), keeping the last good one.
-type FilePool struct {
-	Path string
-
-	mu   sync.Mutex
-	pool *localca.Pool
-	raw  []byte
-}
-
-// Reload reads the file; on any error the previous pool stays.
-func (f *FilePool) Reload() error {
-	b, err := os.ReadFile(f.Path)
-	if err != nil {
-		return err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.pool != nil && string(b) == string(f.raw) {
-		return nil
-	}
-	p, err := localca.Unmarshal(b)
-	if err != nil {
-		return err
-	}
-	f.pool, f.raw = p, b
-	return nil
-}
-
-// Current implements PoolSource.
-func (f *FilePool) Current() *localca.Pool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.pool
 }

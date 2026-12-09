@@ -103,7 +103,7 @@ effects:
     sandboxJwt: {audiences: ["https://tools.example.com"], expirationSeconds: 900}
 ```
 
-The upstream verifies the RS256 JWT against `https://boxe-identity-issuer.boxe-system.svc` (trusting `ClusterTrustBundle` signer `boxe.dev/token-issuer`), checking `iss`, `aud`, `exp`/`nbf`, and `sub` (the Sandbox's SPIFFE ID). Sandbox Tokens cannot be revoked before expiry. For Sandbox-to-Sandbox calls, use `sandboxToken` instead ([Ingress](ingress.md#other-sandboxes)).
+The upstream verifies the RS256 JWT against `https://boxe-identity-issuer.boxe-system.svc` (trusting `ClusterTrustBundle` signer `boxe.dev/component-identity`), checking `iss`, `aud`, `exp`/`nbf`, and `sub` (the Sandbox's SPIFFE ID). Sandbox Tokens cannot be revoked before expiry. For Sandbox-to-Sandbox calls, use `sandboxToken` instead ([Ingress](ingress.md#other-sandboxes)).
 
 ## Add a custom Credential Provider
 

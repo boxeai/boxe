@@ -70,9 +70,10 @@ const (
 // SandboxGVR is the agent-sandbox Sandbox resource read for each request.
 var SandboxGVR = sandboxbinding.SandboxGVR
 
-// PoolSource yields the current Sandbox CA pool, or nil when none is loaded.
-type PoolSource interface {
-	Current() *localca.Pool
+// CASource yields the current Sandbox CA intermediate, or nil when none is
+// loaded.
+type CASource interface {
+	Current() *localca.CA
 }
 
 // Server implements boxe.identity.v1.IdentityService.
@@ -83,7 +84,7 @@ type Server struct {
 	nodeAgent   spiffeid.ID
 	pods        kubernetes.Interface
 	sandboxes   metadata.Interface
-	pools       PoolSource
+	cas         CASource
 	now         func() time.Time
 	// runtimeClasses: the install's sandboxRuntimeClasses.
 	runtimeClasses []string
@@ -101,7 +102,7 @@ type Server struct {
 // namespace. pods and sandboxes must be direct API clients, not caches.
 // runtimeClasses are the install's sandboxRuntimeClasses: a Sandbox pod on
 // any other RuntimeClass is refused a certificate. At least one is required.
-func NewServer(trustDomain, installNamespace string, pods kubernetes.Interface, sandboxes metadata.Interface, pools PoolSource, runtimeClasses []string) (*Server, error) {
+func NewServer(trustDomain, installNamespace string, pods kubernetes.Interface, sandboxes metadata.Interface, cas CASource, runtimeClasses []string) (*Server, error) {
 	if len(runtimeClasses) == 0 {
 		return nil, errors.New("no sandbox runtime classes: every Sandbox Certificate would be refused")
 	}
@@ -119,7 +120,7 @@ func NewServer(trustDomain, installNamespace string, pods kubernetes.Interface, 
 	}
 	return &Server{
 		trustDomain: trustDomain, nodeAgent: nodeAgent,
-		pods: pods, sandboxes: sandboxes, pools: pools, now: time.Now,
+		pods: pods, sandboxes: sandboxes, cas: cas, now: time.Now,
 		tokenMinters: minters, runtimeClasses: slices.Clone(runtimeClasses),
 		lifetime: Lifetime,
 	}, nil
@@ -352,15 +353,11 @@ func (s *Server) sign(b sandboxbinding.Binding, key *ecdsa.PublicKey) (*identity
 		slog.Error("signing Sandbox Certificate", "err", fmt.Sprintf(format, args...))
 		return refuse(codes.Internal, identityv1.FailureReason_SIGNING_FAILED, "signing failed")
 	}
-	var pool *localca.Pool
-	if s.pools != nil {
-		pool = s.pools.Current()
+	var ca *localca.CA
+	if s.cas != nil {
+		ca = s.cas.Current()
 	}
-	if pool == nil {
-		return nil, refuse(codes.Unavailable, identityv1.FailureReason_DEPENDENCY_UNAVAILABLE, "Sandbox CA not loaded")
-	}
-	ca, err := pool.Active()
-	if err != nil {
+	if ca == nil {
 		return nil, refuse(codes.Unavailable, identityv1.FailureReason_DEPENDENCY_UNAVAILABLE, "Sandbox CA not loaded")
 	}
 	want, err := sandboxcert.FromBinding(b)
@@ -384,11 +381,15 @@ func (s *Server) sign(b sandboxbinding.Binding, key *ecdsa.PublicKey) (*identity
 		return nil, failed("key identifier: %v", err)
 	}
 	now := s.now().UTC().Truncate(time.Second)
+	// A leaf never outlives the intermediate that signs it.
 	notBefore, notAfter := now.Add(-Backdate), now.Add(s.lifetime)
-	if notAfter.After(ca.RootCertificate.NotAfter) {
-		return nil, failed("Sandbox CA %q expires at %s, before the leaf would", ca.ID, ca.RootCertificate.NotAfter)
+	if end := ca.NotAfter().UTC().Truncate(time.Second); notAfter.After(end) {
+		notAfter = end
 	}
-	if len(ca.RootCertificate.SubjectKeyId) == 0 {
+	if !notAfter.After(now) {
+		return nil, failed("Sandbox CA %q expired at %s", ca.ID, ca.NotAfter())
+	}
+	if len(ca.Certificate.SubjectKeyId) == 0 {
 		return nil, failed("Sandbox CA %q has no subject key identifier", ca.ID)
 	}
 	tmpl := &x509.Certificate{
@@ -404,7 +405,7 @@ func (s *Server) sign(b sandboxbinding.Binding, key *ecdsa.PublicKey) (*identity
 		SubjectKeyId:          skid,
 		ExtraExtensions:       []pkix.Extension{ext},
 	}
-	chainDER, err := pool.CreateCertificate(tmpl, key)
+	chainDER, err := ca.CreateCertificate(tmpl, key)
 	if err != nil {
 		return nil, failed("%v", err)
 	}
@@ -417,11 +418,7 @@ func (s *Server) sign(b sandboxbinding.Binding, key *ecdsa.PublicKey) (*identity
 		}
 		chain = append(chain, c)
 	}
-	roots := x509.NewCertPool()
-	for _, r := range pool.TrustAnchors() {
-		roots.AddCert(r)
-	}
-	v, err := sandboxcert.Verify(chain, roots, s.trustDomain, now)
+	v, err := sandboxcert.Verify(chain, ca.Roots(), s.trustDomain, now)
 	if err != nil || v.Identity != want || !key.Equal(chain[0].PublicKey) {
 		return nil, failed("issued certificate fails verification: %v", err)
 	}

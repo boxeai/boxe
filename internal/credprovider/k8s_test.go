@@ -75,8 +75,9 @@ func secret(ns, name string, data map[string]string) *corev1.Secret {
 	return s
 }
 
-// componentCred writes a credential bundle (key, then leaf) for service
-// account sa in namespace ns, signed by ca, and returns its path.
+// componentCred writes a credential bundle (key, then leaf and
+// intermediate) for service account sa in namespace ns, signed by ca's
+// intermediate, and returns its path.
 func componentCred(t *testing.T, dir string, ca *localca.CA, ns, sa string) string {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -91,13 +92,15 @@ func componentCred(t *testing.T, dir string, ca *localca.CA, ns, sa string) stri
 		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.RootCertificate, &key.PublicKey, ca.SigningKey)
+	chain, err := ca.CreateCertificate(tmpl, &key.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	k, _ := x509.MarshalPKCS8PrivateKey(key)
 	b := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: k})
-	b = append(b, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+	for _, der := range chain {
+		b = append(b, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+	}
 	p := filepath.Join(dir, ns+"-"+sa+".pem")
 	if err := os.WriteFile(p, b, 0o600); err != nil {
 		t.Fatal(err)
@@ -127,7 +130,7 @@ func newFixture(t *testing.T, objs ...runtime.Object) *fixture {
 		t.Fatal(err)
 	}
 	f.bundle = filepath.Join(f.dir, "ca.pem")
-	if err := os.WriteFile(f.bundle, []byte((&localca.Pool{CAs: []*localca.CA{f.ca}}).TrustBundlePEM()), 0o600); err != nil {
+	if err := os.WriteFile(f.bundle, localca.RootPEM(f.ca.Root), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	src, err := tlsconfig.NewSource(componentCred(t, f.dir, f.ca, installN, ServiceAccount), f.bundle)
@@ -273,7 +276,7 @@ func TestFetchSecret(t *testing.T) {
 	})
 
 	t.Run("gateway certificate from another CA", func(t *testing.T) {
-		other, _ := localca.GenerateCA("other", localca.KeyTypeECDSAP256, time.Hour)
+		other, _ := localca.GenerateCA("other", localca.KeyTypeECDSAP256, 24*time.Hour)
 		src, err := tlsconfig.NewSource(componentCred(t, t.TempDir(), other, installN, GatewayServiceAccount), f.bundle)
 		if err != nil {
 			t.Fatal(err)

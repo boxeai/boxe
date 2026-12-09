@@ -5,10 +5,11 @@
 // Subcommands:
 //
 //	init    create the People session key Secret if it does not exist
-//	        (never touching an existing one). Run as a Job. The serving CA
-//	        root is issued by cert-manager, name-constrained to the ingress
-//	        domain, and boxe-ca rotate keeps its pool Secret and
-//	        ClusterTrustBundle boxe.dev:ingress-serving:primary.
+//	        (never touching an existing one). Run as a Job. The serving CA's
+//	        root and intermediate are issued by cert-manager, both
+//	        name-constrained to the ingress domain, and boxe-ca publish
+//	        publishes the root as ClusterTrustBundle
+//	        boxe.dev:ingress-serving:primary.
 //	run     the ext_proc: authenticates each Caller request (Service by
 //	        component certificate, Sandbox by Sandbox Token), resolves the
 //	        target Sandbox from the hostname, decides with
@@ -16,7 +17,8 @@
 //	        Envoy the delivery target. Follows Envoy's delivery log and writes
 //	        the allow events with the node's delivery_id; serves metrics.
 //	certs   delta SDS for Envoy's on-demand serving certificate: one leaf per
-//	        ingress hostname, from the serving CA mounted as a file, within
+//	        ingress hostname, signed by the serving CA's intermediate (its
+//	        Secret mounted as files) and served with it, within
 //	        bounds (a cap on live leaves, a rate on new names);
 //	        refuses to run with a CA not name-constrained to the ingress
 //	        domain; serves metrics.
@@ -191,7 +193,7 @@ func runExtProc(ctx context.Context, args []string, log *slog.Logger) error {
 	installNS := fs.String("namespace", podNamespace(), "install namespace, part of boxe-ingress's SPIFFE ID")
 	domain := fs.String("ingress-domain", ingress.DefaultDomain, "the ingress domain: hostnames are <port>-<sandbox>.<namespace>.<domain>")
 	issuer := fs.String("token-issuer", "https://boxe-identity-issuer.boxe-system.svc", "Sandbox Token issuer URL")
-	issuerCA := fs.String("token-issuer-ca", "/var/run/boxe-ingress/issuer-ca/issuer-ca.pem", "CA bundle the issuer's HTTPS certificate is verified against")
+	issuerCA := fs.String("token-issuer-ca", "/var/run/boxe-id/ca.pem", "CA bundle the issuer's HTTPS certificate is verified against (the component trust bundle: the component CA issues it)")
 	audience := fs.String("token-audience", ingress.DefaultAudience, "audience a Sandbox Token must carry")
 	listen := fs.String("listen", "127.0.0.1:9001", "ext_proc gRPC listen address")
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
@@ -325,8 +327,8 @@ func runCerts(ctx context.Context, args []string, log *slog.Logger) error {
 	domain := fs.String("ingress-domain", ingress.DefaultDomain, "the ingress domain; only its hostnames are certified")
 	listen := fs.String("listen", "127.0.0.1:9002", "delta SDS listen address")
 	healthListen := fs.String("health-listen", ":8082", "plain HTTP /readyz listen address")
-	poolFile := fs.String("ca-pool", "/var/run/boxe-ingress/serving-ca/pool.json", "serving CA pool (the Secret's pool.json, mounted)")
-	reload := fs.Duration("ca-reload", 30*time.Second, "how often the pool file is re-read")
+	caDir := fs.String("ca-dir", "/var/run/boxe-ingress/serving-ca", "the serving CA intermediate's kubernetes.io/tls Secret, mounted (tls.crt, tls.key, ca.crt)")
+	reload := fs.Duration("ca-reload", 30*time.Second, "how often the intermediate's files are re-read")
 	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "podCertificate credential bundle")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity trust bundle")
 	metricsListen := fs.String("metrics-listen", ":9092", "plain HTTP /metrics listen address (empty: none)")
@@ -343,36 +345,23 @@ func runCerts(ctx context.Context, args []string, log *slog.Logger) error {
 	if err := ingress.ValidateDomain(*domain); err != nil {
 		return err
 	}
-	pool := &certminter.FilePool{Path: *poolFile}
-	if err := pool.Reload(); err != nil {
-		return fmt.Errorf("loading the serving CA pool: %w", err)
+	ca := &localca.DirSource{Dir: *caDir}
+	if err := ca.Reload(); err != nil {
+		return fmt.Errorf("loading the serving CA intermediate: %w", err)
 	}
-	if err := checkConstrained(pool.Current(), *domain); err != nil {
+	if err := checkConstrained(ca.Current(), *domain); err != nil {
 		if !lim.AllowUnconstrainedCA {
 			return fmt.Errorf("refusing to mint: %w (pass --allow-unconstrained-ca to run anyway)", err)
 		}
 		log.Warn("minting from a serving CA that is not name-constrained; allowed by --allow-unconstrained-ca", "err", err)
 	}
-	go func() {
-		t := time.NewTicker(*reload)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				if err := pool.Reload(); err != nil {
-					log.Error("reloading the serving CA pool; keeping the previous one", "err", err)
-				}
-			}
-		}
-	}()
+	go ca.Every(ctx, *reload, log)
 	creds, err := componentTLS(*cred, *trust, *trustDomain, *installNS, log)
 	if err != nil {
 		return err
 	}
 	reg := decisionlog.NewRegistry()
-	minter := newServingMinter(pool, *domain, lim, certminter.NewMetrics(reg, certminter.IngressMetricsPrefix))
+	minter := newServingMinter(ca, *domain, lim, certminter.NewMetrics(reg, certminter.IngressMetricsPrefix))
 	decisionlog.Serve(ctx, *metricsListen, reg, log)
 	gs := grpc.NewServer(creds)
 	secretv3.RegisterSecretDiscoveryServiceServer(gs, &certminter.SDS{Minter: minter, Log: log})
@@ -381,9 +370,12 @@ func runCerts(ctx context.Context, args []string, log *slog.Logger) error {
 		return err
 	}
 	serveHealth(ctx, *healthListen, func() error {
-		p := pool.Current()
+		p := ca.Current()
 		if p == nil {
 			return errors.New("serving CA not loaded")
+		}
+		if !time.Now().Before(p.NotAfter()) {
+			return fmt.Errorf("serving CA %q has expired", p.ID)
 		}
 		if lim.AllowUnconstrainedCA {
 			return nil
@@ -418,13 +410,11 @@ type mintLimits struct {
 // now 256Mi.
 var defaultLimits = mintLimits{MaxLeaves: 1024, NewNameRate: 1, NewNameBurst: 64}
 
-func checkConstrained(p *localca.Pool, domain string) error {
-	if p == nil {
+// checkConstrained requires the root and the intermediate to carry exactly
+// the ingress domain's name constraints.
+func checkConstrained(ca *localca.CA, domain string) error {
+	if ca == nil {
 		return errors.New("serving CA not loaded")
-	}
-	ca, err := p.Active()
-	if err != nil {
-		return err
 	}
 	if !ca.NameConstrainedTo(domain) {
 		return fmt.Errorf("%w: CA %q, domain %q", certminter.ErrCAUnconstrained, ca.ID, domain)
@@ -444,9 +434,9 @@ func checkConstrained(p *localca.Pool, domain string) error {
 // Sandbox exists is decided per request after the Caller is
 // authenticated, so the handshake reveals nothing. For the same reason
 // the bounds cannot prefer names of live Sandboxes.
-func newServingMinter(pool certminter.PoolSource, domain string, lim mintLimits, metrics *certminter.Metrics) *certminter.Minter {
+func newServingMinter(ca certminter.CASource, domain string, lim mintLimits, metrics *certminter.Metrics) *certminter.Minter {
 	m := &certminter.Minter{
-		Pool: pool,
+		CA: ca,
 		Allow: func(name string) bool {
 			if lim.LoginHost != "" && name == lim.LoginHost {
 				return true

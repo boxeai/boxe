@@ -20,9 +20,10 @@ import (
 	"github.com/boxeai/boxe/internal/localca"
 )
 
-// PoolSource yields the current CA pool, or nil when none is loaded.
-type PoolSource interface {
-	Current() *localca.Pool
+// CASource yields the current signing intermediate, or nil when none is
+// loaded.
+type CASource interface {
+	Current() *localca.CA
 	Changed() <-chan struct{}
 }
 
@@ -30,7 +31,7 @@ type PoolSource interface {
 type Controller struct {
 	cs       kubernetes.Interface
 	issuer   *Issuer
-	pools    PoolSource
+	cas      CASource
 	informer cache.SharedIndexInformer
 	lister   certslisters.PodCertificateRequestLister
 	queue    workqueue.TypedRateLimitingInterface[string]
@@ -38,7 +39,7 @@ type Controller struct {
 
 // NewController builds a controller. The informer lists and watches only
 // requests whose spec.signerName is SignerName.
-func NewController(cs kubernetes.Interface, issuer *Issuer, pools PoolSource) *Controller {
+func NewController(cs kubernetes.Interface, issuer *Issuer, cas CASource) *Controller {
 	f := informers.NewSharedInformerFactoryWithOptions(cs, 0,
 		informers.WithTweakListOptions(func(o *metav1.ListOptions) {
 			o.FieldSelector = fields.OneTermEqualSelector("spec.signerName", SignerName).String()
@@ -47,7 +48,7 @@ func NewController(cs kubernetes.Interface, issuer *Issuer, pools PoolSource) *C
 	c := &Controller{
 		cs:       cs,
 		issuer:   issuer,
-		pools:    pools,
+		cas:      cas,
 		informer: pcrs.Informer(),
 		lister:   pcrs.Lister(),
 		queue:    workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]()),
@@ -64,8 +65,8 @@ func NewController(cs kubernetes.Interface, issuer *Issuer, pools PoolSource) *C
 	return c
 }
 
-// Run processes requests until ctx is done. It waits for a CA pool before
-// signing anything.
+// Run processes requests until ctx is done. It signs nothing until a CA
+// is loaded.
 func (c *Controller) Run(ctx context.Context, workers int) {
 	defer c.queue.ShutDown()
 	go c.informer.Run(ctx.Done())
@@ -116,7 +117,7 @@ func (c *Controller) handle(ctx context.Context, key string) error {
 	err = c.checkPod(ctx, pcr)
 	var status *certsv1.PodCertificateRequestStatus
 	if err == nil {
-		status, err = c.issuer.Issue(pcr, c.pools.Current())
+		status, err = c.issuer.Issue(pcr, c.cas.Current())
 	}
 	var reqErr *RequestError
 	switch {

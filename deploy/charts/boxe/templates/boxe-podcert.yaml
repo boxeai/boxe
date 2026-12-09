@@ -1,11 +1,13 @@
 # boxe-podcert: the PodCertificate signer for component identity
 # (signer boxe.dev/component-identity). See cmd/boxe-podcert.
 #
-# cert-manager issues the CA root (boxe-ca.yaml) and the boxe-ca-rotate
-# CronJob keeps the CA pool Secret boxe-podcert-ca and ClusterTrustBundle
-# boxe.dev:component-identity:primary. Deployment boxe-podcert signs nothing
-# until that Secret holds a valid pool, and watches it, so a rotated pool is
-# used without a restart.
+# cert-manager issues the component CA's root and intermediate
+# (boxe-ca.yaml); the boxe-ca-publish CronJob publishes the root as
+# ClusterTrustBundle boxe.dev:component-identity:primary. Deployment
+# boxe-podcert reads only the intermediate's Secret
+# boxe-component-ca-intermediate, signs nothing until it holds a valid
+# intermediate, and watches it, so a renewed intermediate is used without a
+# restart. Each certificate is served with the intermediate.
 #
 # Pods get a component certificate with a projected volume:
 #   - podCertificate: {signerName: boxe.dev/component-identity, keyType: ECDSAP256,
@@ -47,14 +49,14 @@ metadata: {name: boxe-podcert}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-podcert}
 subjects: [{kind: ServiceAccount, name: boxe-podcert, namespace: boxe-system}]
 ---
-# The signer reads only its own CA Secret.
+# The signer reads only its intermediate's Secret, never the root's.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: boxe-podcert, namespace: boxe-system}
 rules:
 - apiGroups: [""]
   resources: [secrets]
-  resourceNames: [boxe-podcert-ca]
+  resourceNames: [boxe-component-ca-intermediate]
   verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -87,7 +89,7 @@ spec:
         args:
         - run
         - --namespace=boxe-system
-        - --ca-secret=boxe-podcert-ca
+        - --ca-secret=boxe-component-ca-intermediate
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
         - --max-lifetime=24h
         - --refresh-fraction=0.5

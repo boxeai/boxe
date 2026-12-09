@@ -166,8 +166,13 @@ func (s *syncBuffer) events(t *testing.T) []map[string]any {
 	return out
 }
 
+// peerAttr is %DOWNSTREAM_PEER_CHAIN% for cert: its whole chain.
 func peerAttr(cert *tls.Certificate) string {
-	return url.PathEscape(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]})))
+	var b []byte
+	for _, der := range cert.Certificate {
+		b = append(b, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+	}
+	return url.PathEscape(string(b))
 }
 
 func mintToken(t *testing.T, p *sandboxtoken.Pool, sub, aud string, sc sandboxtoken.SandboxClaim, iat time.Time) string {

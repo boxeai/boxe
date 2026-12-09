@@ -1,16 +1,17 @@
-// Command boxe-ca rotates boxe's CA pools from the roots cert-manager issues
-// (internal/carotation).
+// Command boxe-ca publishes boxe's CA roots as ClusterTrustBundles
+// (internal/capublish). cert-manager issues and renews every root and
+// intermediate; this is the only holder of attest on boxe's signer names, so
+// the only writer of their bundles.
 //
 // Subcommands:
 //
-//	boxe-ca rotate    run one rotation step for every CA in --config: read
-//	                  the cert-manager source Secret and the pool Secret,
-//	                  add a new root inactive, activate it after its age-in,
-//	                  remove a retired root after its age-out, and keep the
-//	                  CA's ClusterTrustBundle equal to the pool's roots. The
-//	                  chart runs it as a CronJob every minute. A CA that
-//	                  fails is left as it was and the others still run; the
-//	                  exit status is non-zero if any failed.
+//	boxe-ca publish   for every CA in --config, read the intermediate's
+//	                  Secret, check its root (ca.crt) and publish it as the
+//	                  CA's ClusterTrustBundle; publish the Guest trust
+//	                  bundle from the public roots and the interception
+//	                  root. The chart runs it as a CronJob every minute. A
+//	                  CA that fails is left as it was and the others still
+//	                  run; the exit status is non-zero if any failed.
 //	boxe-ca version
 package main
 
@@ -28,7 +29,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/boxeai/boxe/internal/carotation"
+	"github.com/boxeai/boxe/internal/capublish"
 	"github.com/boxeai/boxe/internal/version"
 )
 
@@ -42,8 +43,8 @@ func main() {
 	defer stop()
 	var err error
 	switch os.Args[1] {
-	case "rotate":
-		err = runRotate(ctx, os.Args[2:], log)
+	case "publish":
+		err = runPublish(ctx, os.Args[2:], log)
 	case "version":
 		fmt.Println(version.Version)
 	default:
@@ -56,22 +57,21 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: boxe-ca rotate|version [flags]")
+	fmt.Fprintln(os.Stderr, "usage: boxe-ca publish|version [flags]")
 	os.Exit(2)
 }
 
-func runRotate(ctx context.Context, args []string, log *slog.Logger) error {
-	fs := flag.NewFlagSet("rotate", flag.ExitOnError)
+func runPublish(ctx context.Context, args []string, log *slog.Logger) error {
+	fs := flag.NewFlagSet("publish", flag.ExitOnError)
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file; empty means in-cluster")
-	config := fs.String("config", "/etc/boxe-ca/config.json", "rotation configuration (JSON): namespace and the CAs with their Secrets and age-in/age-out")
-	only := fs.String("ca", "", "rotate only this CA (default: every CA in the configuration)")
+	config := fs.String("config", "/etc/boxe-ca/config.json", "publisher configuration (JSON): namespace and the CAs with their intermediate Secrets")
+	only := fs.String("ca", "", "publish only this CA (default: every CA in the configuration)")
 	_ = fs.Parse(args)
 
-	cfg, err := carotation.LoadConfig(*config)
+	cfg, err := capublish.LoadConfig(*config)
 	if err != nil {
 		return err
 	}
-	specs, _ := cfg.Specs()
 	var rc *rest.Config
 	if *kubeconfig == "" {
 		rc, err = rest.InClusterConfig()
@@ -85,22 +85,5 @@ func runRotate(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	failed, ran := 0, 0
-	for _, s := range specs {
-		if *only != "" && s.Name != *only {
-			continue
-		}
-		ran++
-		if err := carotation.Step(ctx, cs, cfg.Namespace, s, time.Now(), log); err != nil {
-			log.Error("CA rotation step failed; the pool is left as it was", "ca", s.Name, "err", err)
-			failed++
-		}
-	}
-	if *only != "" && ran == 0 {
-		return fmt.Errorf("CA %q is not in %s", *only, *config)
-	}
-	if failed > 0 {
-		return fmt.Errorf("%d of %d CAs failed", failed, ran)
-	}
-	return nil
+	return capublish.Publish(ctx, cs, cfg, *only, time.Now(), log)
 }

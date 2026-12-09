@@ -139,18 +139,18 @@ spec:
   - name: boxe-credentials
     rules:
     # boxe-identity cannot mint Sandbox Tokens (no usable signing key) or
-    # serve its issuer (no usable issuer serving CA). Sandbox-to-Sandbox
+    # serve its issuer (no usable issuer serving certificate). Sandbox-to-Sandbox
     # calls, sandboxJwt credentials and AWS roles fail. /readyz does not
     # show it. Reported by boxe-identity (:9091/metrics).
     - alert: BoxeIdentityTokenNotReady
-      expr: min by (component) (boxe_identity_token_ready{component=~"key_pool|issuer_ca"}) == 0
+      expr: min by (component) (boxe_identity_token_ready{component=~"key_pool|issuer_certificate"}) == 0
       for: 5m
       labels: {severity: critical}
       annotations:
         summary: boxe-identity's {{ $labels.component }} is unusable; Sandbox Tokens fail
         description: >-
           boxe-identity reports its {{ $labels.component }} unusable. MintSandboxToken is refused (key_pool) or the
-          issuer fails every TLS handshake (issuer_ca): Sandbox-to-Sandbox calls, sandboxJwt credentials and AWS
+          issuer fails every TLS handshake (issuer_certificate): Sandbox-to-Sandbox calls, sandboxJwt credentials and AWS
           roles fail.
         runbook_url: docs/guides/operations.md#runbook-sandbox-tokens-not-ready
     # A Credential Provider answers 500 or 503 (or does not answer), for 10

@@ -41,7 +41,7 @@ Runbook for operating a boxe install in namespace `boxe-system`.
 
 Every enforcement point emits structured JSON `"msg":"boxe.decision"` lines (rate-limited at 100/s burst 1000 per Sandbox with 10 s `"boxe.decision.suppressed"` summaries; no secret values ever logged) and Prometheus `/metrics` (`:9091` on `boxe-extproc`, `boxe-ingress-extproc`, `boxe-controller`, `boxe-identity`; `:9092` on `boxe-ingress` `certs`; `:9465` on `boxe-node`; `:15021/stats/prometheus` on Envoy). Full schemas and metrics: [Decision events](../reference/decision-events.md).
 
-Apply optional Prometheus Operator rules from [`deploy/monitoring/prometheus-rules.yaml`](../../deploy/monitoring/prometheus-rules.yaml) (also consider alerting on `boxe_ingress_token_keys == 0`, `extproc_unavailable` spikes, failed `boxe-ca-rotate` Jobs, and sandbox nodes retaining `boxe.dev/not-enforcing`):
+Apply optional Prometheus Operator rules from [`deploy/monitoring/prometheus-rules.yaml`](../../deploy/monitoring/prometheus-rules.yaml) (also consider alerting on `boxe_ingress_token_keys == 0`, `extproc_unavailable` spikes, failed `boxe-ca-publish` Jobs, and sandbox nodes retaining `boxe.dev/not-enforcing`):
 
 | Alert | Severity | Runbook |
 |---|---|---|
@@ -81,10 +81,10 @@ Apply optional Prometheus Operator rules from [`deploy/monitoring/prometheus-rul
 
 ### Runbook: Sandbox Tokens not ready
 
-`boxe_identity_token_ready{component}` is `0` while token signing keys (`key_pool`) or the issuer serving CA (`issuer_ca`) are unusable (blocking Sandbox-to-Sandbox calls, `sandboxJwt`, and AWS roles; Sandbox Certificates remain unaffected).
+`boxe_identity_token_ready{component}` is `0` while token signing keys (`key_pool`) or the issuer TLS certificate (`issuer_certificate`, Secret `boxe-identity-issuer-tls`) are unusable (blocking Sandbox-to-Sandbox calls, `sandboxJwt`, and AWS roles; Sandbox Certificates remain unaffected).
 
 - `key_pool`: inspect with `go run ./cmd/boxe-identity keys list`; if the Secret is missing, delete the `boxe-identity-init` Job and run `helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values`, or activate a key ([below](#sandbox-token-signing-keys)).
-- `issuer_ca`: check `kubectl -n boxe-system get certificate boxe-identity-issuer-ca` and the latest `boxe-ca-rotate` Job logs.
+- `issuer_certificate`: check `kubectl -n boxe-system get certificate boxe-identity-issuer-tls boxe-component-ca-intermediate` and latest `CertificateRequest`s (`boxe-identity` reloads the Secret automatically within a minute).
 
 ### Runbook: Credential Provider failing
 
@@ -121,22 +121,34 @@ ip link set <veth> up && ip link set <veth> alias "" && ip route replace <pod IP
 
 ## Rotation
 
-cert-manager issues and renews all five CA roots (`ca.duration` 5y, `ca.renewBefore` 90d) into `<pool>-source` Secrets; CronJob `boxe-ca-rotate` rotates each pool Secret with overlap and publishes its `ClusterTrustBundle` before signing begins:
+cert-manager manages all four CAs: each has a 10-year self-signed root (`rotationPolicy: Never`, key stable across renewal) and a 30-day intermediate renewed with a new key 10 days before expiry. Signers read only intermediate Secrets (never roots) and serve leaf + intermediate; CronJob `boxe-ca-publish` publishes the root `ClusterTrustBundle`s and merges `boxe.dev/public-roots` + the MITM root into `boxe.dev:guest-trust:primary`. Intermediate renewals require no trust-bundle updates or restarts.
 
-| CA / Key | Pool Secret | Leaf TTL | Age-in / Age-out |
+| CA / Key | Root / Intermediate Secret | Signer | Leaf TTL |
 |---|---|---|---|
-| Component CA | `boxe-podcert-ca` | 24 h | 10 m / 25 h |
-| Sandbox CA | `boxe-identity-ca` | 1 h | 10 m / 2 h |
-| Token issuer serving CA | `boxe-identity-issuer-ca` | 24 h | 10 m / 25 h |
-| Ingress serving CA | `boxe-ingress-serving-ca` | 15 m | 24 h / 30 m |
-| Egress MITM CA | `boxe-egress-mitm-ca` | 15 m | 7 d / 30 m |
+| Component CA | `boxe-component-ca-root` / `-intermediate` | `boxe-podcert` (plus cert-manager for `boxe-identity-issuer-tls`) | 24 h |
+| Sandbox CA | `boxe-sandbox-ca-root` / `-intermediate` | `boxe-identity` | 1 h |
+| Ingress serving CA | `boxe-ingress-serving-ca-root` / `-intermediate` | `boxe-ingress` (`certs`) | 15 m |
+| Egress MITM CA | `boxe-egress-mitm-ca-root` / `-intermediate` | `boxe-egress` (`certminter`) | 15 m |
 | Sandbox Token keys / People session key | `boxe-identity-token-keys` / `boxe-ingress-session-key` | — | Manual CLI overlap (below) |
 
-- **Force CA rotation:** `cmctl renew -n boxe-system <certificate>` (or delete `<pool>-source`).
-- **Compromised CA:** Temporarily set that CA's `ageIn` and `ageOut` to `1m`, trigger renewal, wait for `boxe-ca-rotate` to log `removed`, restore values, and restart components holding long-lived mTLS connections (`boxe-egress` for Sandbox CA; all components for Component CA).
-- **MITM CA & Guest processes:** Running processes older than the 7-day age-in (e.g. `dockerd`) keep cached roots and receive `TrustBundleStale` Warning Events until restarted or recreated.
-- **Public roots:** Re-run `hack/public-roots.sh` after updating pins; if `boxe.dev/public-roots` bundles are missing, `boxe-ca-rotate` keeps existing Guest roots and fails the Job.
-- **Ingress serving CA:** Distribute the updated `boxe.dev:ingress-serving:primary` bundle to external Callers during the 24 h age-in. After changing `ingressDomain`, briefly set `ca.ingressServing.ageIn: 0s`.
+- **Public roots:** Re-run `hack/public-roots.sh` after updating pins; if `boxe.dev/public-roots` bundles are missing, `boxe-ca-publish` keeps existing Guest roots and fails the Job.
+- **Changing `ingressDomain`:** Requires re-keying the ingress serving CA so its name constraints match the new domain (below).
+
+### Runbook: a compromised CA root
+
+Re-keying a root has no overlap (certificates signed by the old root stop verifying once bundles reload); run in a maintenance window:
+
+```shell
+CA=boxe-sandbox-ca   # or boxe-component-ca, boxe-ingress-serving-ca, boxe-egress-mitm-ca
+kubectl -n boxe-system delete secret $CA-root
+kubectl -n boxe-system wait --for=condition=Ready certificate/$CA-root --timeout=2m
+kubectl -n boxe-system delete secret $CA-intermediate
+kubectl -n boxe-system wait --for=condition=Ready certificate/$CA-intermediate --timeout=2m
+kubectl -n boxe-system create job --from=cronjob/boxe-ca-publish ca-publish-now
+kubectl -n boxe-system wait --for=condition=Complete job/ca-publish-now --timeout=2m
+```
+
+After bundles reload (~1–2 min), restart affected holders: all `boxe-system` workloads for Component CA (and delete `boxe-identity-issuer-tls` to renew it immediately), `boxe-egress` for Sandbox/MITM CA (long-lived Guest processes like `dockerd` need a restart or Sandbox recreation after a MITM root re-key), or `boxe-ingress` + external Callers for Ingress serving CA.
 
 ### Sandbox Token signing keys
 

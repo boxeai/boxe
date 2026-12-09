@@ -38,13 +38,17 @@
 # to the delivery leg exists only for requests the ext_proc allowed (dynamic
 # metadata dev.boxe.ingress:node).
 #
-# The serving CA: cert-manager issues its root, name-constrained to the
-# ingress domain (boxe-ca.yaml), and the boxe-ca-rotate CronJob keeps the CA
-# pool Secret boxe-ingress-serving-ca and ClusterTrustBundle
+# The serving CA: cert-manager issues its root and intermediate, both
+# name-constrained to the ingress domain (boxe-ca.yaml), and the
+# boxe-ca-publish CronJob publishes the root as ClusterTrustBundle
 # boxe.dev:ingress-serving:primary, signer boxe.dev/ingress-serving, for
-# Callers to trust. Only the certs container mounts the Secret; the running
-# gateway's service account has no Secret or ClusterTrustBundle permission at
-# all. Job boxe-ingress-init runs `boxe-ingress-extproc init`, which creates
+# Callers to trust. Only the certs container mounts the intermediate's
+# Secret boxe-ingress-serving-ca-intermediate, and serves each leaf with the
+# intermediate; the running gateway's service account has no Secret or
+# ClusterTrustBundle permission at all.
+#
+# The token issuer's serving certificate comes from the component CA, so
+# the extproc container verifies it against the component trust bundle. Job boxe-ingress-init runs `boxe-ingress-extproc init`, which creates
 # Secret boxe-ingress-session-key, mounted only by the extproc container.
 #
 # Timeouts (docs/dev/contracts/ingress-delivery.md "Stream ends"): the
@@ -191,7 +195,7 @@ spec:
         - --ingress-domain=$(BOXE_INGRESS_DOMAIN)
         - --token-issuer=https://boxe-identity-issuer.boxe-system.svc
         - --token-audience=$(BOXE_INGRESS_AUDIENCE)
-        - --token-issuer-ca=/var/run/boxe-ingress/issuer-ca/issuer-ca.pem
+        - --token-issuer-ca=/var/run/boxe-id/ca.pem
         - --listen=127.0.0.1:9001
         - --health-listen=:8081
         - --metrics-listen=:9091
@@ -227,7 +231,6 @@ spec:
         securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
         volumeMounts:
         - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
-        - {name: issuer-ca, mountPath: /var/run/boxe-ingress/issuer-ca, readOnly: true}
         - {name: log, mountPath: /var/run/boxe-ingress/log}
         - {name: session-key, mountPath: /var/run/boxe-ingress/session-key, readOnly: true}
         {{- if .Values.ingress.oidc.issuer }}
@@ -285,20 +288,13 @@ spec:
               signerName: boxe.dev/component-identity
               keyType: ECDSAP256
               credentialBundlePath: credentialbundle.pem
-          # Service Callers' only CA, and the CA of boxe-node and of the
-          # sidecars' gRPC links.
+          # Service Callers' only CA, the CA of boxe-node, of the
+          # sidecars' gRPC links and of the token issuer's serving
+          # certificate.
           - clusterTrustBundle:
               signerName: boxe.dev/component-identity
               labelSelector: {}
               path: ca.pem
-      # The Sandbox Token issuer's serving CA (sandbox-token.md).
-      - name: issuer-ca
-        projected:
-          sources:
-          - clusterTrustBundle:
-              signerName: boxe.dev/token-issuer
-              labelSelector: {}
-              path: issuer-ca.pem
       # The People session key, only the extproc container mounts
       # it. Optional: without People configured it is never read.
       - name: session-key
@@ -309,8 +305,8 @@ spec:
       # Only the certs container mounts it.
       - name: serving-ca
         secret:
-          secretName: boxe-ingress-serving-ca
-          items: [{key: pool.json, path: pool.json}]
+          secretName: boxe-ingress-serving-ca-intermediate
+          items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}, {key: ca.crt, path: ca.crt}]
       - name: tmp
         emptyDir: {sizeLimit: 16Mi}
       # Envoy's delivery log and boxe-ingress-extproc's offset in it.

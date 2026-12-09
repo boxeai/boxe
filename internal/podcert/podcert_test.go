@@ -25,13 +25,13 @@ import (
 	"github.com/boxeai/boxe/internal/localca"
 )
 
-func testPool(t *testing.T, validity time.Duration) *localca.Pool {
+func testCA(t *testing.T, validity time.Duration) *localca.CA {
 	t.Helper()
 	ca, err := localca.GenerateCA("test", localca.KeyTypeECDSAP256, validity)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &localca.Pool{CAs: []*localca.CA{ca}, ActiveForSigning: "test"}
+	return ca
 }
 
 func testPCR(t *testing.T, maxSeconds int32) (*certsv1.PodCertificateRequest, *ecdsa.PrivateKey) {
@@ -57,21 +57,35 @@ func testPCR(t *testing.T, maxSeconds int32) (*certsv1.PodCertificateRequest, *e
 	}, key
 }
 
-func parseChain(t *testing.T, s string) *x509.Certificate {
+// parseChain returns the leaf of a PEM chain and a pool of the rest.
+func parseChain(t *testing.T, s string) (*x509.Certificate, *x509.CertPool) {
 	t.Helper()
-	blk, _ := pem.Decode([]byte(s))
-	if blk == nil {
+	var chain []*x509.Certificate
+	rest := []byte(s)
+	for {
+		var blk *pem.Block
+		blk, rest = pem.Decode(rest)
+		if blk == nil {
+			break
+		}
+		c, err := x509.ParseCertificate(blk.Bytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		chain = append(chain, c)
+	}
+	if len(chain) == 0 {
 		t.Fatal("no PEM in chain")
 	}
-	c, err := x509.ParseCertificate(blk.Bytes)
-	if err != nil {
-		t.Fatal(err)
+	inter := x509.NewCertPool()
+	for _, c := range chain[1:] {
+		inter.AddCert(c)
 	}
-	return c
+	return chain[0], inter
 }
 
 func TestIssue(t *testing.T) {
-	pool := testPool(t, 365*24*time.Hour)
+	pool := testCA(t, 365*24*time.Hour)
 	now := time.Now().Add(time.Hour).Truncate(time.Second).Add(123)
 	is := &Issuer{TrustDomain: "boxe.local", MaxLifetime: 24 * time.Hour, RefreshFraction: 0.5, Now: func() time.Time { return now }}
 
@@ -80,15 +94,18 @@ func TestIssue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leaf := parseChain(t, st.CertificateChain)
+	leaf, inter := parseChain(t, st.CertificateChain)
 	if got := leaf.URIs[0].String(); got != "spiffe://boxe.local/ns/boxe-system/sa/boxe-node" || len(leaf.URIs) != 1 {
 		t.Fatalf("URIs = %v", leaf.URIs)
 	}
 	if !leaf.PublicKey.(*ecdsa.PublicKey).Equal(&key.PublicKey) {
 		t.Fatal("leaf key is not the requester's key")
 	}
-	if _, err := leaf.Verify(x509.VerifyOptions{Roots: rootsOf(pool), CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
-		t.Fatalf("verify: %v", err)
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: pool.Roots(), Intermediates: inter, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		t.Fatalf("verify against the root with the served intermediate: %v", err)
+	}
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: pool.Roots(), CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err == nil {
+		t.Fatal("the leaf verified without its intermediate: it is not signed by the intermediate")
 	}
 	if !leaf.NotBefore.Equal(st.NotBefore.Time) || !leaf.NotAfter.Equal(st.NotAfter.Time) {
 		t.Fatalf("status times %v..%v differ from leaf %v..%v", st.NotBefore, st.NotAfter, leaf.NotBefore, leaf.NotAfter)
@@ -126,7 +143,7 @@ func TestIssue(t *testing.T) {
 
 func TestIssueKeyTypes(t *testing.T) {
 	is := &Issuer{TrustDomain: "boxe.local", MaxLifetime: 24 * time.Hour}
-	pool := testPool(t, 365*24*time.Hour)
+	pool := testCA(t, 365*24*time.Hour)
 	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	rsaKey, _ := rsa.GenerateKey(rand.Reader, 2048)
 	_, edKey, _ := ed25519.GenerateKey(rand.Reader)
@@ -211,7 +228,7 @@ func TestCheckPod(t *testing.T) {
 }
 
 func TestIssueRefreshClamp(t *testing.T) {
-	pool := testPool(t, 365*24*time.Hour)
+	pool := testCA(t, 365*24*time.Hour)
 	is := &Issuer{TrustDomain: "boxe.local", MaxLifetime: 24 * time.Hour, RefreshFraction: 0}
 	pcr, _ := testPCR(t, 3600)
 	st, err := is.Issue(pcr, pool)
@@ -228,7 +245,7 @@ func TestIssueRefreshClamp(t *testing.T) {
 
 func TestIssueRefusals(t *testing.T) {
 	is := &Issuer{TrustDomain: "boxe.local", MaxLifetime: 24 * time.Hour}
-	pool := testPool(t, 365*24*time.Hour)
+	pool := testCA(t, 365*24*time.Hour)
 
 	pcr, _ := testPCR(t, 3600)
 	pcr.Spec.StubPKCS10Request[len(pcr.Spec.StubPKCS10Request)-1] ^= 0xff
@@ -243,8 +260,8 @@ func TestIssueRefusals(t *testing.T) {
 	}
 
 	pcr, _ = testPCR(t, 3600)
-	if _, err := is.Issue(pcr, nil); !errors.Is(err, localca.ErrNoPool) {
-		t.Errorf("no pool: err = %v", err)
+	if _, err := is.Issue(pcr, nil); !errors.Is(err, localca.ErrNoCA) {
+		t.Errorf("no CA: err = %v", err)
 	}
 
 	pcr, _ = testPCR(t, 3600)
@@ -256,8 +273,22 @@ func TestIssueRefusals(t *testing.T) {
 	// A CA that expires within the minimum lifetime cannot issue.
 	pcr, _ = testPCR(t, 3600)
 	var reqErr *RequestError
-	if _, err := is.Issue(pcr, testPool(t, 30*time.Minute)); !errors.As(err, &reqErr) || reqErr.Type != certsv1.PodCertificateRequestConditionTypeFailed {
+	if _, err := is.Issue(pcr, testCA(t, 30*time.Minute)); !errors.As(err, &reqErr) || reqErr.Type != certsv1.PodCertificateRequestConditionTypeFailed {
 		t.Errorf("expiring CA: err = %v, want Failed", err)
+	}
+
+	// A leaf never outlives its intermediate: one that ends in 10h caps a
+	// 24h request.
+	short := testCA(t, 10*time.Hour)
+	is.Now = time.Now
+	pcr, _ = testPCR(t, 24*3600)
+	st, err := is.Issue(pcr, short)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, _ := parseChain(t, st.CertificateChain)
+	if leaf.NotAfter.After(short.Certificate.NotAfter) || !st.NotAfter.Time.Equal(leaf.NotAfter) {
+		t.Fatalf("leaf ends %s, after its intermediate %s", leaf.NotAfter, short.Certificate.NotAfter)
 	}
 }
 
@@ -279,25 +310,17 @@ func TestIssuerValidate(t *testing.T) {
 	}
 }
 
-func rootsOf(pool *localca.Pool) *x509.CertPool {
-	p := x509.NewCertPool()
-	for _, r := range pool.TrustAnchors() {
-		p.AddCert(r)
-	}
-	return p
-}
+type staticPools struct{ p *localca.CA }
 
-type staticPools struct{ p *localca.Pool }
-
-func (s staticPools) Current() *localca.Pool   { return s.p }
+func (s staticPools) Current() *localca.CA     { return s.p }
 func (s staticPools) Changed() <-chan struct{} { return nil }
 
-// The signer issues and denies; it publishes no trust bundle (the rotation
-// job does, internal/carotation).
+// The signer issues and denies; it publishes no trust bundle (boxe-ca
+// publish does).
 func TestControllerIssues(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	pool := testPool(t, 365*24*time.Hour)
+	pool := testCA(t, 365*24*time.Hour)
 	pcr, _ := testPCR(t, 3600)
 	done := pcr.DeepCopy()
 	done.Name = "already-issued"
