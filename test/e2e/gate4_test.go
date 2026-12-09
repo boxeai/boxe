@@ -669,6 +669,49 @@ func g4D67(t *testing.T, run string, a, b, c g4Guest, bHost string) {
 	t.Logf("boxe_egress_ingress_hosts_total{result=\"rate_limited\"}: %v -> %v", egress0, dlMetrics(t)[`boxe_egress_ingress_hosts_total{result="rate_limited"}`])
 }
 
+// g4GuestNTPNames are the NTP servers a Guest's own OS looks up on its own,
+// whatever the pod runs: on the amd64 runners Kata's guest image runs a time
+// daemon with Ubuntu's default sources (its NTS bootstrap name and pools 1-4).
+// No exec causes them.
+var g4GuestNTPNames = []string{"ntp-bootstrap.ubuntu.com", "1.ntp.ubuntu.com", "2.ntp.ubuntu.com", "3.ntp.ubuntu.com", "4.ntp.ubuntu.com"}
+
+// g4GuestNTPLookups returns a matcher for exactly the decision events the
+// DNS relay writes for the Guest OS's NTP lookups from pod: an A or AAAA
+// query over UDP for one of g4GuestNTPNames, bare or with one of the pod's
+// own search domains (read from its resolv.conf), denied as
+// name_not_covered with NXDOMAIN. Anything else about the pod, including any
+// other name, query type or outcome, does not match.
+func g4GuestNTPLookups(t *testing.T, pod string) func(map[string]any) bool {
+	t.Helper()
+	conf, err := g4Run(pod, "agent", "cat", "/etc/resolv.conf")
+	if err != nil {
+		t.Fatalf("%s: resolv.conf: %v\n%s", pod, err, conf)
+	}
+	suffixes := []string{""}
+	for _, l := range strings.Split(conf, "\n") {
+		if f := strings.Fields(l); len(f) > 1 && f[0] == "search" {
+			for _, d := range f[1:] {
+				suffixes = append(suffixes, "."+strings.TrimSuffix(d, "."))
+			}
+		}
+	}
+	names := map[string]bool{}
+	for _, n := range g4GuestNTPNames {
+		for _, s := range suffixes {
+			names[n+s] = true
+		}
+	}
+	return func(ev map[string]any) bool {
+		q := dlStr(ev, "dns.qname")
+		return names[q] && dlStr(ev, "destination.host") == q &&
+			(dlStr(ev, "dns.qtype") == "A" || dlStr(ev, "dns.qtype") == "AAAA") &&
+			dlStr(ev, "dns.qclass") == "IN" && dlStr(ev, "dns.transport") == "udp" &&
+			dlStr(ev, "dns.rcode") == "NXDOMAIN" &&
+			dlStr(ev, "component") == "dns-relay" && dlStr(ev, "stage") == "dns" &&
+			dlStr(ev, "decision") == "deny" && dlStr(ev, "reason") == "name_not_covered"
+	}
+}
+
 // g4Shell: kubectl exec into a Guest is governed by RBAC alone, with both
 // gateways gone.
 func g4Shell(t *testing.T, run string, b, c g4Guest, bHost string, scaled map[string]string) {
@@ -680,6 +723,7 @@ func g4Shell(t *testing.T, run string, b, c g4Guest, bHost string, scaled map[st
 		out, _ := dlTry("-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name in (boxe-egress,boxe-ingress)", "-o", "jsonpath={.items[*].metadata.name}")
 		return strings.TrimSpace(out) == "", out
 	})
+	guestOSLookup := g4GuestNTPLookups(t, b.pod)
 	since := time.Now().Add(-time.Second)
 
 	execAs := func(user string) (string, error) {
@@ -725,12 +769,21 @@ func g4Shell(t *testing.T, run string, b, c g4Guest, bHost string, scaled map[st
 	})
 	works("after the binding is restored")
 
-	// Only boxe-node is left to write decision events: none concerns B.
+	// Only boxe-node is left to write decision events: none concerns B, save
+	// the Guest OS's own NTP lookups (g4GuestNTPLookups).
+	ntp := 0
 	for _, ev := range dlLines(t, "boxe.decision", since) {
-		if raw, _ := json.Marshal(ev); strings.Contains(string(raw), b.podUID) || strings.Contains(string(raw), b.sbxUID) {
-			t.Errorf("a decision event about B during the exec: %s", raw)
+		raw, _ := json.Marshal(ev)
+		if !strings.Contains(string(raw), b.podUID) && !strings.Contains(string(raw), b.sbxUID) {
+			continue
 		}
+		if dlStr(ev, "sandbox.pod_uid") == b.podUID && guestOSLookup(ev) {
+			ntp++
+			continue
+		}
+		t.Errorf("a decision event about B during the exec: %s", raw)
 	}
+	t.Logf("B's Guest OS NTP lookups denied by the DNS relay meanwhile: %d", ntp)
 
 	for d, n := range scaled {
 		dlKubectl(t, "-n", dlInstallNS, "scale", "deploy/"+d, "--replicas="+n)
