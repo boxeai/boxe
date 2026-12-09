@@ -200,6 +200,7 @@ func TestConsole(t *testing.T) {
 		// Cluster-scoped: the namespace's deletion does not take it.
 		_, _ = sbcRun("", "kubectl", "--context", conCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", conClass, "--ignore-not-found", "--wait=false")
 	})
+	e2eCreateTeamNS(t, conNS)
 	sbcAdmin(t, "", "apply", "-f", "test/e2e/console/objects.yaml")
 	sbcAdmin(t, "", "-n", conNS, "wait", "--for=condition=Ready", "pod/con-origin", "--timeout=3m")
 	waitServiceEndpoints(t, conNS, 2*time.Minute)

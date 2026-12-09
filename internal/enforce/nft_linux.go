@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
 	"sync/atomic"
 
 	"github.com/google/nftables"
@@ -91,6 +92,13 @@ type Table struct {
 	// DefaultListenerPorts. It is part of the table's shape: a table built
 	// for another range is not current.
 	ListenerPorts PortRange
+	// ListenerAddr, if set, is the node address a Sandbox's connections and
+	// DNS are sent to (dnat), where the listeners accept them. Unset, they
+	// are redirected, which sends them to the first address of the
+	// interface they arrived on and drops them when it has none, as the
+	// host end of a pod's veth has under Cilium. It is part of the table's
+	// shape.
+	ListenerAddr netip.Addr
 	// Owner is the ownership mode; empty means OwnerAuto.
 	Owner OwnerMode
 
@@ -159,7 +167,11 @@ func (t *Table) flagsMismatch(have *nftables.Table) mismatch {
 // range, in the comment of the first rule.
 func (t *Table) versionComment() string {
 	p := t.ports()
-	return fmt.Sprintf("node uplink; %s; listeners %d-%d", RulesetVersion, p.Min, p.Max)
+	s := fmt.Sprintf("node uplink; %s; listeners %d-%d", RulesetVersion, p.Min, p.Max)
+	if t.ListenerAddr.IsValid() {
+		s += " at " + t.ListenerAddr.String()
+	}
+	return s
 }
 
 // conn opens a short-lived connection, for reading.
@@ -319,6 +331,9 @@ func (t *Table) Apply(cur Current, to Elements) error {
 func (t *Table) rebuild(exists bool, to Elements) error {
 	if !t.ports().Valid() {
 		return fmt.Errorf("invalid listener port range %d-%d", t.ports().Min, t.ports().Max)
+	}
+	if a := t.ListenerAddr; a.IsValid() && (!a.Is4() || a.IsUnspecified() || a.IsLoopback()) {
+		return fmt.Errorf("invalid listener address %s: want an IPv4 address of the node", a)
 	}
 	c, err := t.ownerConn()
 	if err != nil {
@@ -526,11 +541,11 @@ func (t *Table) rules(tb *nftables.Table, ss map[string]*nftables.Set) map[strin
 		},
 		chainRedirect: {
 			r("", iif(), in(ss[SetSandboxSrc]), l4proto(unix.IPPROTO_UDP), dport(1), eq(1, port(53)),
-				iif(), mapTo(ss[SetDNSPort]), redirect()),
+				iif(), mapTo(ss[SetDNSPort]), t.toListener()),
 			r("", iif(), in(ss[SetSandboxSrc]), l4proto(unix.IPPROTO_TCP), dport(1), eq(1, port(53)),
-				iif(), mapTo(ss[SetDNSPort]), redirect()),
+				iif(), mapTo(ss[SetDNSPort]), t.toListener()),
 			r("", iif(), in(ss[SetSandboxSrc]), l4proto(unix.IPPROTO_TCP),
-				iif(), mapTo(ss[SetTunnelPort]), redirect()),
+				iif(), mapTo(ss[SetTunnelPort]), t.toListener()),
 		},
 		chainInput: {
 			// From a Sandbox, never by connection state alone: another
@@ -653,6 +668,19 @@ func stamp() []expr.Any {
 	return []expr.Any{
 		&expr.Immediate{Register: 1, Data: binaryutil.NativeEndian.PutUint32(ToGuestPriority)},
 		&expr.Meta{Key: expr.MetaKeyPRIORITY, SourceRegister: true, Register: 1},
+	}
+}
+
+// toListener sends the packet to the port in register 1: at ListenerAddr
+// when it is set, else at the receiving interface's address.
+func (t *Table) toListener() []expr.Any {
+	if !t.ListenerAddr.IsValid() {
+		return []expr.Any{redirect()}
+	}
+	a := t.ListenerAddr.As4()
+	return []expr.Any{
+		&expr.Immediate{Register: 2, Data: a[:]},
+		&expr.NAT{Type: expr.NATTypeDestNAT, Family: unix.NFPROTO_IPV4, RegAddrMin: 2, RegAddrMax: 2, RegProtoMin: 1, RegProtoMax: 1, Specified: true},
 	}
 }
 

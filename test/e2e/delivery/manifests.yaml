@@ -9,7 +9,7 @@
 #   idl-outsider  an ordinary pod on the control plane, for the direct path
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-delivery}
+metadata: {name: boxe-e2e-delivery, labels: {boxe.dev/team: "true"}}
 ---
 apiVersion: agents.x-k8s.io/v1beta1
 kind: Sandbox

@@ -20,12 +20,16 @@ if ! kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
     mkdir -p "$(dirname "$KUBECONFIG")"
     config="$(mktemp)"
     trap 'rm -f "$config"' EXIT
-    { cat "$ROOT/deploy/kind/cluster.yaml"; printf 'networking:\n  apiServerAddress: 127.0.0.1\n  apiServerPort: %s\n' "$port"; } > "$config"
+    { cat "$ROOT/deploy/kind/cluster.yaml"; printf '  apiServerAddress: 127.0.0.1\n  apiServerPort: %s\n' "$port"; } > "$config"
   fi
-  kind create cluster --config "$config" --wait 180s
+  kind create cluster --config "$config"
 fi
 # A VM's own kubeconfig file, rewritten if it went missing.
 [ "$VM" = boxe ] || kind export kubeconfig --name "$CLUSTER" >/dev/null
+
+# Cilium is the cluster's CNI (disableDefaultCNI in deploy/kind/cluster.yaml);
+# nodes become Ready once it is running.
+"$ROOT/hack/cilium-up.sh"
 
 # Sandbox nodes need three things kind's node image lacks for Kata:
 # - /dev/kvm usable by the VMM;

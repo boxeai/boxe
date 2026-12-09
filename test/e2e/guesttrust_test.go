@@ -130,9 +130,10 @@ func TestGuestTrust(t *testing.T) {
 			_, _ = carKubectlTry("", "delete", "sandboxclass.boxe.boxeai.github.io", "e2e-gtrust", "e2e-gtrust-docker", "--ignore-not-found")
 		}
 	})
+	e2eCreateTeamNS(t, gtNS)
 	carKubectl(t, fmt.Sprintf(`apiVersion: v1
 kind: Namespace
-metadata: {name: %[1]s}
+metadata: {name: %[1]s, labels: {boxe.dev/team: "true"}}
 ---
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass

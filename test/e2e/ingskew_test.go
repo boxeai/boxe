@@ -192,7 +192,7 @@ func TestIngressCRDSkew(t *testing.T) {
 	if os.Getenv("BOXE_E2E_KEEP") == "" {
 		t.Cleanup(func() { _, _ = e.kubectl("delete", "ns", iskNS, "--wait=false") })
 	}
-	e.mustKubectl("create", "ns", iskNS)
+	e2eCreateTeamNS(t, iskNS)
 	e.mustKubectl("-n", iskNS, "create", "configmap", "isk-echo", "--from-file=echo.py="+filepath.Join(root, "test", "e2e", "ingress", "echo.py"))
 	e.must([]byte(iskManifests+iskCaller("isk-allowed")+iskCaller("isk-other")), "kubectl", "--context", ctx, "apply", "-f", "-")
 	for _, p := range []string{"isk-web", "isk-allowed", "isk-other"} {

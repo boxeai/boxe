@@ -1,3 +1,4 @@
+#!/bin/sh
 # Runs inside a pod (sh). Prints "open|closed <name>" per target. Targets come
 # from the environment, set by run.sh.
 t() { if timeout 4 nc -z -w 3 "$2" "$3" 2>/dev/null; then echo "open $1"; else echo "closed $1"; fi; }

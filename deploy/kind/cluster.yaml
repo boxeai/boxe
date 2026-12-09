@@ -47,3 +47,8 @@ nodes:
   extraMounts: *kvm
   labels: *sandbox
   kubeadmConfigPatches: *sandboxJoin
+# Cilium replaces kindnet and kube-proxy (hack/cilium-up.sh). Kept last so
+# hack/kind-up.sh can append apiServerAddress/apiServerPort for other VMs.
+networking:
+  disableDefaultCNI: true
+  kubeProxyMode: none

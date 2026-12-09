@@ -1,0 +1,52 @@
+suite: the fence admission policies
+templates: [templates/boxe-fence.yaml]
+release: {namespace: boxe-system}
+tests:
+- it: stamps boxe.dev/fenced=true on new Sandbox pods, failing closed
+  documentIndex: 0
+  asserts:
+  - isKind: {of: MutatingAdmissionPolicy}
+  - equal: {path: metadata.name, value: boxe-fence-pod-stamp}
+  - equal: {path: spec.failurePolicy, value: Fail}
+  - equal:
+      path: spec.matchConstraints.resourceRules
+      value:
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [pods]}
+- it: validates the fence pod label at CREATE and immutability at UPDATE, failing closed
+  documentIndex: 2
+  asserts:
+  - isKind: {of: ValidatingAdmissionPolicy}
+  - equal: {path: metadata.name, value: boxe-fence-pod-label}
+  - equal: {path: spec.failurePolicy, value: Fail}
+  - equal:
+      path: spec.matchConstraints.resourceRules
+      value:
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
+  - notExists: {path: spec.matchConstraints.namespaceSelector}
+- it: guards NetworkPolicies and Cilium policy kinds in Team and fenced namespaces, failing closed
+  documentIndex: 4
+  asserts:
+  - isKind: {of: ValidatingAdmissionPolicy}
+  - equal: {path: metadata.name, value: boxe-fence-netpol-writers}
+  - equal: {path: spec.failurePolicy, value: Fail}
+  - equal:
+      path: spec.matchConstraints.resourceRules
+      value:
+      - {apiGroups: [networking.k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [networkpolicies]}
+      - {apiGroups: [cilium.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [ciliumnetworkpolicies, ciliumlocalredirectpolicies]}
+- it: guards boxe.dev/fenced on namespaces so only boxe-controller writes it, failing closed
+  documentIndex: 6
+  asserts:
+  - isKind: {of: ValidatingAdmissionPolicy}
+  - equal: {path: metadata.name, value: boxe-fence-namespace-label}
+  - equal: {path: spec.failurePolicy, value: Fail}
+  - equal:
+      path: spec.matchConstraints.resourceRules
+      value:
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [namespaces]}
+- it: binds the validating policies to Deny
+  documentSelector: {path: spec.policyName, value: boxe-fence-netpol-writers}
+  asserts:
+  - isKind: {of: ValidatingAdmissionPolicyBinding}
+  - equal: {path: spec.validationActions, value: [Deny]}
+  - notExists: {path: spec.paramRef}

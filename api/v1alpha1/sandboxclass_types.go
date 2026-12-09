@@ -62,10 +62,10 @@ type SandboxClassSpec struct {
 	Resources ClassResources `json:"resources"`
 	// Labels are added to every pod of the class, for policies to select
 	// on beside boxe.dev/class (which boxe sets). Each key starts with
-	// boxe.dev/; boxe.dev/sandbox and boxe.dev/class are refused.
+	// boxe.dev/; boxe.dev/sandbox, boxe.dev/class and boxe.dev/fenced are refused.
 	// +optional
 	// +kubebuilder:validation:MaxProperties=8
-	// +kubebuilder:validation:XValidation:rule="self.all(k, k.startsWith('boxe.dev/') && k != 'boxe.dev/sandbox' && k != 'boxe.dev/class')",message="a class label key must start with boxe.dev/, and may not be boxe.dev/sandbox or boxe.dev/class (boxe sets those)"
+	// +kubebuilder:validation:XValidation:rule="self.all(k, k.startsWith('boxe.dev/') && k != 'boxe.dev/sandbox' && k != 'boxe.dev/class' && k != 'boxe.dev/fenced')",message="a class label key must start with boxe.dev/, and may not be boxe.dev/sandbox, boxe.dev/class or boxe.dev/fenced (boxe sets those)"
 	Labels map[string]LabelValue `json:"labels,omitempty"`
 	// Env is set in container main of every Sandbox of the class, after
 	// boxe's own trust variables. Literal values: no $(VAR) expansion. A

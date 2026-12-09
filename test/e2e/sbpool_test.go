@@ -146,6 +146,7 @@ func TestSandboxPool(t *testing.T) {
 		_, _ = crRun("", "--context", crCtx, "delete", "namespace", spNS, "--ignore-not-found", "--wait=false")
 		_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", "sp-warm", "--ignore-not-found")
 	})
+	e2eCreateTeamNS(t, spNS)
 	if out, err := crRun("", "--context", crCtx, "apply", "-f", "test/e2e/sbpool/objects.yaml"); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}

@@ -285,8 +285,8 @@ func g2Setup(t *testing.T) g2Run {
 	_, certFile, keyFile := e2eOriginPKI(t, pki, names)
 
 	_, _ = dlTry("delete", "namespace", g2NS, "--ignore-not-found", "--wait=true", "--timeout=180s")
+	e2eCreateTeamNS(t, g2NS)
 	hcBash(t, fmt.Sprintf(`
-kubectl --context %[1]s create namespace %[2]s >/dev/null
 kubectl --context %[1]s -n %[2]s create secret tls gate2-upstream-tls --cert=%[3]s --key=%[4]s >/dev/null
 kubectl --context %[1]s -n %[2]s create configmap gate2-scripts --from-file=gate2_upstream.py=test/e2e/testdata/gate2_upstream.py --from-file=gate2_probe.py=test/e2e/testdata/gate2_probe.py >/dev/null`,
 		dlCtx, g2NS, certFile, keyFile))

@@ -331,8 +331,8 @@ hack/image-push.sh boxe/%s:dev`, b.name, b.name, bin, b.name))
 	}
 	_, certFile, keyFile := e2eOriginPKI(t, pki, names)
 	gwKubectl(t, "apply", "-f", "test/e2e/gateway/manifests.yaml", "--dry-run=client", "-o", "name")
+	e2eCreateTeamNS(t, gwNS)
 	gwRun(t, "bash", "-c", fmt.Sprintf(`set -e
-kubectl --context %[1]s create namespace %[2]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
 kubectl --context %[1]s -n %[2]s create secret tls gw-origin-tls --cert=%[3]s --key=%[4]s --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
 		gwCtx, gwNS, certFile, keyFile))
 

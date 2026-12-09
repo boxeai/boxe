@@ -5,7 +5,7 @@
 #   kubectl --context kind-boxe apply -f examples/quickstart/namespace.yaml
 apiVersion: v1
 kind: Namespace
-metadata: {name: quickstart}
+metadata: {name: quickstart, labels: {boxe.dev/team: "true"}}
 ---
 # Cluster-scoped; only a platform admin writes classes. boxe renders the pod:
 # Kata, no service account token, UID 1000 with no capabilities (security

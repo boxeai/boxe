@@ -31,7 +31,7 @@ cosign verify ghcr.io/boxeai/boxe/boxe-node:<version> \
 | cert-manager 1.17 or later, with its webhook | It issues and renews boxe's five CA roots. The ingress serving root uses `nameConstraints`, on by default from 1.17. The kind cluster runs the pinned release in `deploy/cert-manager/` |
 | Dedicated sandbox nodes, labelled `boxe.dev/sandbox-node=true` and joining with the taints `boxe.dev/sandbox-node=true:NoSchedule` and `boxe.dev/not-enforcing:NoSchedule` | `boxe-node` runs only there and removes `not-enforcing` once its rules are in place, so no Sandbox lands on a node before the node can confine it |
 | Other nodes for the gateways and controllers | Platform components never run on sandbox nodes |
-| A CNI that gives each pod a veth whose host end is in the node's root network namespace, not enslaved to a bridge and with no XDP program on it | Enforcement sits on that host end. `boxe-node` puts its own TCX programs first on each pod veth, which keep every packet from tc programs and later TCX programs and drop what reaches a Sandbox's veth without passing its rules, and quarantines (sets down) a pod veth with a master, an XDP program or a TCX program ahead of its own, because those act before its rules: bridge-based CNIs (Flannel's `cni0`, the `bridge` plugin) and Docker's `docker0` on the node are not supported on sandbox nodes. The AWS VPC CNI's network policy agent is, on kernels 6.6 and later (Amazon Linux 2023's 6.12 kernel, not its 6.1), but NetworkPolicy then does not apply to Sandbox pods (`boxe-node` writes a Warning Event on each NetworkPolicy that selects one); on older kernels its tc programs get every pod veth quarantined. Cilium is not supported on sandbox nodes: it delivers to pods with BPF redirects from its tunnel and host devices, past the node's forward and output hooks, and with eBPF host routing past the veth's egress hook too, where boxe drops traffic to a Sandbox. A node with a device named `cilium_host`, `cilium_net` or `cilium_vxlan` keeps the taint `boxe.dev/not-enforcing` and gets a Warning Event `CiliumNotSupported`, whatever `-node-interfaces` names. kind's default CNI qualifies |
+| Cilium 1.20 or later, with `socketLB.hostNamespaceOnly=true` and `endpointRoutes.enabled=true` | Cilium enforces the per-namespace NetworkPolicy fence (`boxe-fence`) alongside `boxe-node`. Without `socketLB.hostNamespaceOnly=true`, ClusterIP Services do not work from inside a Kata VM, whose sockets live in the Guest kernel where Cilium's socket hooks never run. `endpointRoutes.enabled=true` gives each pod a host route to its veth, which `boxe-node` needs while it runs beside the fence |
 | With kube-proxy in IPVS mode, a NodePort range apart from `boxe-node`'s listener range (`-port-range`, default 20000-29999) | IPVS takes a connection to a virtual service after `boxe-node`'s input rules, so a NodePort inside the listener range would take a Sandbox's redirected connections ([security](security.md#residual-risks)). The default NodePort range, 30000-32767, is apart |
 | MPLS input off on pod veths (`net.mpls.conf.<veth>.input = 0`, the default) | MPLS forwarding passes no netfilter hook. `boxe-node` quarantines a pod veth with MPLS input on |
 
@@ -39,9 +39,20 @@ System pods that must run on sandbox nodes need a namespace `boxe-node` exempts,
 
 ### Install the prerequisites
 
-On a cluster that has none of Kata, agent-sandbox and cert-manager yet, these install the versions boxe is tested with. Kata goes on the sandbox nodes only, with the QEMU runtime, whose RuntimeClass is `kata-qemu` (the default of `settings.sandboxRuntimeClasses`). Its installer tolerates both sandbox node taints, so Kata is in place before `boxe-node` lifts `not-enforcing`:
+On a cluster that has none of Cilium, Kata, agent-sandbox and cert-manager yet, these install the versions boxe is tested with. Cilium runs with `socketLB.hostNamespaceOnly=true` and `endpointRoutes.enabled=true`. Kata goes on the sandbox nodes only, with the QEMU runtime, whose RuntimeClass is `kata-qemu` (the default of `settings.sandboxRuntimeClasses`). Its installer tolerates both sandbox node taints, so Kata is in place before `boxe-node` lifts `not-enforcing`:
 
 ```shell
+helm repo add cilium https://helm.cilium.io
+helm repo update cilium
+helm upgrade --install cilium cilium/cilium --version 1.20.5 \
+  --namespace kube-system --wait --timeout 10m \
+  --set kubeProxyReplacement=true \
+  --set k8sServiceHost=boxe-control-plane --set k8sServicePort=6443 \
+  --set ipam.mode=kubernetes --set operator.replicas=1 \
+  --set bpf.masquerade=true --set socketLB.hostNamespaceOnly=true \
+  --set endpointRoutes.enabled=true \
+  --set hubble.relay.enabled=false --set hubble.ui.enabled=false
+kubectl -n kube-system rollout status ds/cilium --timeout=5m
 cat > kata-values.yaml <<'EOF'
 deploymentMode: daemonset
 nodeSelector: {boxe.dev/sandbox-node: "true"}
@@ -211,7 +222,7 @@ kubectl get nodes -l boxe.dev/sandbox-node=true -o custom-columns=NAME:.metadata
 ```
 
 - `clustertrustbundles` lists the component identity, Sandbox identity, token issuer, egress MITM, ingress serving, public roots and Guest trust bundles. The CAs appear within a minute or two of the install.
-- Every sandbox node lists `boxe.dev/sandbox-node` and no longer `boxe.dev/not-enforcing`. A node that keeps `not-enforcing` has no enforcing rule set: read the log of the `boxe-node` pod on it. `boxe-node` cannot start without its component certificate, so a node also stays tainted while `boxe-podcert` is down. A node running Cilium stays tainted and has a `CiliumNotSupported` Event (`kubectl get events -n default --field-selector reason=CiliumNotSupported`).
+- Every sandbox node lists `boxe.dev/sandbox-node` and no longer `boxe.dev/not-enforcing`. A node that keeps `not-enforcing` has no enforcing rule set: read the log of the `boxe-node` pod on it. `boxe-node` cannot start without its component certificate, so a node also stays tainted while `boxe-podcert` is down.
 
 Check that the CRD skew guard is not denying everything. All three gauges must be `0`:
 

@@ -314,7 +314,7 @@ func TestNodeAgent(t *testing.T) {
 
 	// Workloads.
 	_, _ = e.kubectl("delete", "ns", ns, "--wait=true", "--timeout=120s")
-	e.mustKubectl("create", "ns", ns)
+	e2eCreateTeamNS(t, ns)
 	if os.Getenv("BOXE_E2E_KEEP") == "" {
 		t.Cleanup(func() {
 			_, _ = e.kubectl("delete", "ns", ns, "--wait=false")
@@ -402,7 +402,7 @@ func TestNodeAgent(t *testing.T) {
 			t.Errorf("same node with the ingress-delivery mark: %v %s", err, out)
 		}
 		after := e.counters()
-		for _, c := range []string{"forward to sandbox", "node to sandbox"} {
+		for _, c := range []string{"node to sandbox"} {
 			if after[c] <= before[c] {
 				t.Errorf("counter %q did not increase (%d -> %d)", c, before[c], after[c])
 			}
@@ -442,14 +442,14 @@ func TestNodeAgent(t *testing.T) {
 		e.guestTest(t, ns, "sbx-a", "c")
 	})
 
-	t.Run("kube-proxy-and-kindnet-restart", func(t *testing.T) {
+	t.Run("cilium-restart", func(t *testing.T) {
 		before := e.elements()
-		for _, app := range []string{"k8s-app=kube-proxy", "app=kindnet"} {
+		for _, app := range []string{"k8s-app=cilium"} {
 			name := strings.TrimSpace(e.mustKubectl("-n", "kube-system", "get", "pod", "-l", app,
 				"--field-selector", "spec.nodeName="+node, "-o", "jsonpath={.items[0].metadata.name}"))
 			e.mustKubectl("-n", "kube-system", "delete", "pod", name, "--wait=true")
 		}
-		for _, app := range []string{"k8s-app=kube-proxy", "app=kindnet"} {
+		for _, app := range []string{"k8s-app=cilium"} {
 			eventually(t, app+" back", 2*time.Minute, func() (bool, string) {
 				out, _ := e.kubectl("-n", "kube-system", "get", "pod", "-l", app, "--field-selector", "spec.nodeName="+node,
 					"-o", `jsonpath={.items[0].status.conditions[?(@.type=="Ready")].status}`)

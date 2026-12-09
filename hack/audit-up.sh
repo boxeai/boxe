@@ -42,6 +42,20 @@ wait_apiserver() {
   return 1
 }
 
+wait_cilium() {
+  if ! $K -n kube-system get ds cilium >/dev/null 2>&1; then
+    return 0
+  fi
+  for _ in $(seq 1 36); do
+    if $K -n kube-system exec ds/cilium -c cilium-agent -- cilium-dbg status --brief >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 5
+  done
+  echo "cilium-agent did not reconnect to kube-apiserver after 180 s" >&2
+  return 1
+}
+
 docker cp "$NODE:$MANIFEST" "$TMP/kube-apiserver.yaml"
 cp "$TMP/kube-apiserver.yaml" "$TMP/kube-apiserver.orig.yaml"
 
@@ -96,6 +110,7 @@ if grep -q -- "--audit-policy-file=" "$TMP/kube-apiserver.yaml"; then
   docker exec "$NODE" sh -c 'crictl ps --name kube-apiserver -q | xargs -r crictl stop' >/dev/null
   sleep 15
   wait_apiserver
+  wait_cilium
   exit 0
 fi
 python3 - "$TMP/kube-apiserver.yaml" "$DIR" "$LOGDIR" > "$TMP/new.yaml" <<'PY'
@@ -131,4 +146,5 @@ if ! wait_apiserver; then
   wait_apiserver
   exit 1
 fi
+wait_cilium
 echo "audit log at $NODE:$LOGDIR/audit.log"

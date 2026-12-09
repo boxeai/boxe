@@ -120,6 +120,7 @@ func TestCredentialURIs(t *testing.T) {
 		"token":      hcRandom("boxe-e2e-curi-token-"),
 		"unlabelled": hcRandom("boxe-e2e-curi-unlabelled-"),
 	}
+	e2eCreateTeamNS(t, cuNS)
 	hcBash(t, fmt.Sprintf(`
 for ns in %[2]s %[3]s; do kubectl --context %[1]s create namespace $ns --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null; done
 kubectl --context %[1]s -n %[2]s create configmap cu-scripts --from-file=creds_probe.py=test/e2e/testdata/creds_probe.py --from-file=origin.py=test/e2e/curi/origin.py --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,

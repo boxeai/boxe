@@ -11,11 +11,11 @@
 # with GetCallerIdentity.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-awsp}
+metadata: {name: boxe-e2e-awsp, labels: {boxe.dev/team: "true"}}
 ---
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-awsp-other}
+metadata: {name: boxe-e2e-awsp-other, labels: {boxe.dev/team: "true"}}
 ---
 apiVersion: v1
 kind: ServiceAccount

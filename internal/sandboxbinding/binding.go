@@ -58,6 +58,9 @@ const (
 	// LabelSandbox is the per-Sandbox selection label. Its value is the
 	// binding's identity name; a pod's own label of this key never counts.
 	LabelSandbox = "boxe.dev/sandbox"
+	// LabelFenced is the network-fence marker stamped on every Sandbox pod
+	// at creation; policies do not select on it.
+	LabelFenced = "boxe.dev/fenced"
 
 	// Version is the agent-sandbox API version boxe reads and writes, as
 	// deploy/agent-sandbox installs it.
@@ -247,7 +250,7 @@ func group(apiVersion string) string {
 func SelectionLabels(labels map[string]string, identityName string) map[string]string {
 	out := map[string]string{}
 	for k, v := range labels {
-		if strings.HasPrefix(k, SelectionLabelPrefix) && k != LabelSandbox {
+		if strings.HasPrefix(k, SelectionLabelPrefix) && k != LabelSandbox && k != LabelFenced {
 			out[k] = v
 		}
 	}

@@ -16,8 +16,7 @@ port=$(( 16440 + ${VM#boxe} ))
 kind delete cluster --name boxe >/dev/null 2>&1 || true
 cfg="$(mktemp)"; trap 'rm -f "$cfg"' EXIT
 { cat "$ROOT/deploy/kind/cluster.yaml"
-  printf 'networking:\n  apiServerAddress: 127.0.0.1\n  apiServerPort: %s\n' "$port"
-  [ "$CNI" = cilium ] && printf '  disableDefaultCNI: true\n  kubeProxyMode: none\n'
+  printf '  apiServerAddress: 127.0.0.1\n  apiServerPort: %s\n' "$port"
   true; } >"$cfg"
 kind create cluster --config "$cfg"
 kind export kubeconfig --name boxe >/dev/null

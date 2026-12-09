@@ -87,7 +87,7 @@ func TestTrustBundle(t *testing.T) {
 	e.mustKubectl("get", "clustertrustbundle", "boxe.dev:egress-mitm:primary")
 
 	_, _ = e.kubectl("delete", "ns", tbNS, "--wait=true", "--timeout=120s")
-	e.mustKubectl("create", "ns", tbNS)
+	e2eCreateTeamNS(t, tbNS)
 	if os.Getenv("BOXE_E2E_KEEP") == "" {
 		t.Cleanup(func() { _, _ = e.kubectl("delete", "ns", tbNS, "--wait=false") })
 	}

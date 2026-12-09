@@ -15,11 +15,11 @@
 # The Secret values are test values, not credentials.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-cred}
+metadata: {name: boxe-e2e-cred, labels: {boxe.dev/team: "true"}}
 ---
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-cred-other}
+metadata: {name: boxe-e2e-cred-other, labels: {boxe.dev/team: "true"}}
 ---
 apiVersion: v1
 kind: ServiceAccount

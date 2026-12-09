@@ -149,6 +149,7 @@ func TestBoxeSandbox(t *testing.T) {
 			_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", "bx-e2e", "--ignore-not-found")
 		}
 	})
+	e2eCreateTeamNS(t, bxNS)
 	if out, err := crRun("", "--context", crCtx, "apply", "-f", "test/e2e/boxesandbox/objects.yaml"); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}

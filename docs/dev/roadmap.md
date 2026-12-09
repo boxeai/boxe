@@ -20,17 +20,8 @@ Decided: Sandboxes are confined by the CNI's NetworkPolicy, with admission decid
 - a Team member with every verb on network policies cannot open the fence;
 - only the gateways reach a Guest's port.
 
-Each stage below lands with its docs and e2e tests:
+Each remaining stage below lands with its docs and e2e tests (stage 1 — the per-namespace NetworkPolicy fence in `boxe-controller`, the four fence admission guards, Cilium with `socketLB.hostNamespaceOnly=true` on kind and CI, and `TestFenceThreatMatrix` proving the fence alone with `boxe-node`'s rule set off — is built):
 
-1. **The fence beside `boxe-node`.**
-   - `boxe-controller` writes one NetworkPolicy per Team namespace: Sandbox-labelled pods may open connections only to `boxe-egress`'s port and accept them only from the gateways.
-   - It then marks the namespace fenced.
-   - Admission:
-     - only `boxe-controller` writes NetworkPolicies and Cilium's policy kinds in Team namespaces, whatever RBAC grants;
-     - the Sandbox label is set at pod creation only (warm-pool pods included) and never added, changed or removed afterwards;
-     - Sandbox pods are admitted only in fenced namespaces.
-   - The install requires Cilium with `socketLB.hostNamespaceOnly=true`, without which ClusterIP Services do not work from a Guest. The kind clusters and CI move to Cilium.
-   - The e2e threat matrix runs with `boxe-node`'s rule set off, proving the fence alone.
 2. **The Guest dials out.**
    - An untrusted forwarder in `boxe-guest-init` takes every TCP connection and DNS query through an in-Guest redirect and opens one stream each to `boxe-egress`.
    - The gateway attributes streams with a pod-bound projected token (audience `boxe-egress`, no RBAC), checked against the live pod UID and the connection's source address. The DNS relay moves into the gateway. The tunnel contract is rewritten.
@@ -46,7 +37,6 @@ This makes moot, once stage 4 lands: the google/nftables release, IPVS on the li
 
 Open:
 - the AWS VPC CNI in strict mode, run with the spike suite;
-- whether the Team-namespace label the admission guards match on is safe from Team admins;
 - abuse of the reply direction;
 - a node can reach its own pods (NetworkPolicy allows it for kubelet probes), so root and host-network processes on a Sandbox node can reach a Guest's ports.
 

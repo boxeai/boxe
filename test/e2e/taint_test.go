@@ -170,7 +170,7 @@ func TestNodeStartupTaint(t *testing.T) {
 		t.Fatalf("%s is tainted %s before the test", taintNode, taintKey)
 	}
 	_, _ = e.kubectl("delete", "ns", taintNS, "--wait=true", "--timeout=120s")
-	e.mustKubectl("create", "ns", taintNS)
+	e2eCreateTeamNS(t, taintNS)
 	t.Cleanup(func() {
 		if t.Failed() && e.tainted() {
 			t.Logf("leaving %s tainted: the agent did not remove it", taintNode)
@@ -223,7 +223,7 @@ func TestNodeStartupTaint(t *testing.T) {
 		if applied < 0 || removed < applied {
 			t.Errorf("new agent did not apply the rule set before removing the taint:\n%s", logs)
 		}
-		if out := e.mustOnNode(taintNode, "nft list table inet boxe"); !strings.Contains(out, "boxe-ruleset/v4") {
+		if out := e.mustOnNode(taintNode, "nft list table inet boxe"); !strings.Contains(out, "boxe-ruleset/v5") {
 			t.Errorf("table not rebuilt:\n%s", out)
 		}
 		states, lines := w.since(mark)

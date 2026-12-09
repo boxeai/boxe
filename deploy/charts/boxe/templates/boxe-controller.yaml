@@ -99,6 +99,14 @@ rules:
   resources: [customresourcedefinitions]
   resourceNames: [egresspolicies.boxe.boxeai.github.io, ingresspolicies.boxe.boxeai.github.io]
   verbs: [get, list, watch]
+# The per-namespace NetworkPolicy fence: writes boxe-fence in Team namespaces
+# and marks each namespace fenced (boxe.dev/fenced=true) once it is in place.
+- apiGroups: [""]
+  resources: [namespaces]
+  verbs: [get, list, watch, patch]
+- apiGroups: [networking.k8s.io]
+  resources: [networkpolicies]
+  verbs: [get, list, watch, create, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

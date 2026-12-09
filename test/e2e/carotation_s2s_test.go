@@ -549,7 +549,7 @@ hack/image-push.sh boxe/e2e-carprobe:dev`, bin))
 
 	// The two Guests, their policies and the Caller.
 	_, _ = carKubectlTry("", "delete", "namespace", ctsNS, "--ignore-not-found", "--wait=true", "--timeout=180s")
-	carKubectl(t, "", "create", "namespace", ctsNS)
+	e2eCreateTeamNS(t, ctsNS)
 	carKubectl(t, "", "-n", ctsNS, "create", "configmap", "s2s-agent", "--from-file=agent.py="+filepath.Join(dlRoot, "test/e2e/s2s/agent.py"))
 	guest := func(name, node, profile string) string {
 		return fmt.Sprintf(`apiVersion: agents.x-k8s.io/v1beta1

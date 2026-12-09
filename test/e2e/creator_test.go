@@ -260,6 +260,7 @@ func TestCreatorStamp(t *testing.T) {
 		_, _ = crRun("", "--context", crCtx, "delete", "namespace", crNS, "--ignore-not-found", "--wait=false")
 		_, _ = crRun("", "--context", crCtx, "delete", "clusterrolebinding,clusterrole", "boxe-e2e-creator-portal", "--ignore-not-found")
 	})
+	e2eCreateTeamNS(t, crNS)
 	if out, err := crRun("", "--context", crCtx, "apply", "-f", "test/e2e/creator/objects.yaml"); err != nil {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}

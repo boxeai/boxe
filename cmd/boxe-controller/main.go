@@ -49,6 +49,7 @@ import (
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/decisionlog"
 	"github.com/boxeai/boxe/internal/egress"
+	"github.com/boxeai/boxe/internal/fence"
 	"github.com/boxeai/boxe/internal/ingresspolicy"
 	"github.com/boxeai/boxe/internal/ingressstatus"
 	"github.com/boxeai/boxe/internal/installsettings"
@@ -193,10 +194,16 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	}}
 	go sc.Run(ctx)
 
+	// Per-namespace NetworkPolicy fence.
+	fc := &fence.Controller{Workers: 2, R: &fence.Reconciler{
+		Kube: kube, Log: log, Metrics: fence.NewMetrics(reg),
+	}}
+	go fc.Run(ctx)
+
 	decisionlog.Serve(ctx, *metricsListen, reg, log)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if err := errors.Join(c.Ready(), ic.Ready(), sc.Ready()); err != nil {
+		if err := errors.Join(c.Ready(), ic.Ready(), sc.Ready(), fc.Ready()); err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}

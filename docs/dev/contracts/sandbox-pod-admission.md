@@ -82,3 +82,16 @@ Six more policies, in [`deploy/charts/boxe/templates/boxe-sandbox-class.yaml`](.
 | `boxe-sandbox-owner` | CREATE and UPDATE of pods | An owner reference whose `apiVersion` is in group `agents.x-k8s.io`, controller or not, only by agent-sandbox's controller, at create or added by update (one whose `apiVersion`, `kind`, `name` and `uid` were not all there before). Refused with `only the agent-sandbox controller may give a pod an owner reference to Sandbox <name>: …`. Such a pod would [bind](sandbox-binding.md) as that Sandbox. An update that adds none is not checked |
 
 All six are `failurePolicy: Fail`, and nobody else is exempt, cluster admins included. `TestSandboxClassUse`, `TestClassLabelGuard`, `TestSandboxLabelGuard`, `TestSandboxPoolAdmission`, `TestBackendWarmPoolGuard` and `TestSandboxOwnerGuard` (`internal/sandboxreconcile`) run them in an envtest kube-apiserver; the first shows that a namespaced RoleBinding satisfies the `use` check. On kind, `TestSandboxPool/warm-pool-on-rendered-template-refused`, `TestSandboxLabel/template-reuse` and `TestSandboxPodAdmission/refused-pod-owned-by-a-podless-sandbox` show the last two refusing.
+
+## Fence admission policies
+
+Four more policies, in [`deploy/charts/boxe/templates/boxe-fence.yaml`](../../../deploy/charts/boxe/templates/boxe-fence.yaml), guard the per-namespace NetworkPolicy fence (`boxe-fence`) maintained by `boxe-controller`. All four are `failurePolicy: Fail` and take no parameter.
+
+| Policy | Kind | Matches | Rule |
+|---|---|---|---|
+| `boxe-fence-pod-stamp` | Mutating | `CREATE` of pods outside `kube-system` and `boxe-system` matching the Sandbox-pod condition when `boxe.dev/fenced` is absent | Stamps `boxe.dev/fenced: "true"` on the pod |
+| `boxe-fence-pod-label` | Validating | `CREATE` and `UPDATE` of pods | On `CREATE` of any Sandbox pod: requires `boxe.dev/fenced: "true"` on the pod and `boxe.dev/fenced: "true"` on the namespace (`namespaceObject`). On `UPDATE` of any pod: refuses adding, changing or removing `boxe.dev/fenced`, and refuses turning a running unfenced pod into a Sandbox pod |
+| `boxe-fence-netpol-writers` | Validating | `CREATE`, `UPDATE` and `DELETE` of `networkpolicies.networking.k8s.io`, `ciliumnetworkpolicies.cilium.io` and `ciliumlocalredirectpolicies.cilium.io` | In namespaces carrying `boxe.dev/fenced: "true"` or `boxe.dev/team: "true"`, allows only `boxe-controller` (and `kube-system:namespace-controller` deleting resources in a terminating namespace) |
+| `boxe-fence-namespace-label` | Validating | `CREATE` and `UPDATE` of `namespaces` | Allows only `boxe-controller` to set, change or remove `boxe.dev/fenced` on a Namespace |
+
+`TestFenceAdmission` (`internal/fence`) runs all four in an envtest kube-apiserver; `TestFenceThreatMatrix` proves them end to end on kind with `boxe-node`'s rule set off.

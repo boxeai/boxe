@@ -236,7 +236,7 @@ func TestSandboxToSandbox(t *testing.T) {
 	})
 
 	dlKubectl(t, "delete", "namespace", s2sNS, "--ignore-not-found", "--wait=true", "--timeout=180s")
-	dlKubectl(t, "create", "namespace", s2sNS)
+	e2eCreateTeamNS(t, s2sNS)
 	dlKubectl(t, "-n", s2sNS, "create", "configmap", "s2s-agent", "--from-file=agent.py="+filepath.Join(dlRoot, "test/e2e/s2s/agent.py"))
 	dlKubectl(t, "apply", "-f", "test/e2e/s2s/manifests.yaml")
 	if got := dlKubectl(t, "-n", s2sNS, "get", "egresspolicy", "s2s-a", "-o", "jsonpath={.spec.rules[0].https.effects.sandboxToken.audience}"); got != "boxe-ingress" {
