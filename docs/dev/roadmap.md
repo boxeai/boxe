@@ -10,6 +10,46 @@ Everything on this page is open; nothing here is built. When you finish an item,
 
 ## Before v1
 
+### The fence: Cilium NetworkPolicy instead of `boxe-node`
+
+Decided: Sandboxes are confined by the CNI's NetworkPolicy, with admission deciding who writes it, and `boxe-node` goes. This reverses the constraint "no policy-enforcing CNI" (architecture §1). The supported CNI is Cilium. `hack/fence-spike/run.sh` shows the fence from a root Kata Guest with `NET_ADMIN` and `NET_RAW` on Cilium 1.20 with eBPF host routing:
+- the Guest reaches only the gateway;
+- forged source addresses reach nothing;
+- a pod is fenced from its first packet;
+- running Sandboxes stay fenced with the agent stopped, and new pods are not scheduled;
+- a Team member with every verb on network policies cannot open the fence;
+- only the gateways reach a Guest's port.
+
+Each stage below lands with its docs and e2e tests:
+
+1. **The fence beside `boxe-node`.**
+   - `boxe-controller` writes one NetworkPolicy per Team namespace: Sandbox-labelled pods may open connections only to `boxe-egress`'s port and accept them only from the gateways.
+   - It then marks the namespace fenced.
+   - Admission:
+     - only `boxe-controller` writes NetworkPolicies and Cilium's policy kinds in Team namespaces, whatever RBAC grants;
+     - the Sandbox label is set at pod creation only (warm-pool pods included) and never added, changed or removed afterwards;
+     - Sandbox pods are admitted only in fenced namespaces.
+   - The install requires Cilium with `socketLB.hostNamespaceOnly=true`, without which ClusterIP Services do not work from a Guest. The kind clusters and CI move to Cilium.
+   - The e2e threat matrix runs with `boxe-node`'s rule set off, proving the fence alone.
+2. **The Guest dials out.**
+   - An untrusted forwarder in `boxe-guest-init` takes every TCP connection and DNS query through an in-Guest redirect and opens one stream each to `boxe-egress`.
+   - The gateway attributes streams with a pod-bound projected token (audience `boxe-egress`, no RBAC), checked against the live pod UID and the connection's source address. The DNS relay moves into the gateway. The tunnel contract is rewritten.
+   - At `NonRoot` the redirect is installed by an init container with `NET_ADMIN` inside the VM.
+   - Per-Sandbox limits on streams and resets.
+3. **Ingress without delivery.** `boxe-ingress` connects to the Sandbox's declared ports itself, re-checking the live binding and UIDs before each connection.
+4. **Remove `boxe-node`.**
+   - Delete `internal/enforce`, `internal/nodeagent`, `cmd/boxe-node`, `internal/delivery`, Sandbox Certificates for egress, the startup taint, and the node-listeners and ingress-delivery contracts.
+   - The `privileged_without_host_devices` check needs a new home.
+   - Rewrite the architecture, security and install docs, and record the reason in design decisions.
+
+This makes moot, once stage 4 lands: the google/nftables release, IPVS on the listener range, deliveries the to-Guest check does not see, Cilium on sandbox nodes, and the nftables parts of the EKS suite.
+
+Open:
+- the AWS VPC CNI in strict mode, run with the spike suite;
+- whether the Team-namespace label the admission guards match on is safe from Team admins;
+- abuse of the reply direction;
+- a node can reach its own pods (NetworkPolicy allows it for kubelet probes), so root and host-network processes on a Sandbox node can reach a Guest's ports.
+
 ### Rotation and operations
 
 - **Processes that outlive an interception root.** A Guest's bundle file, the base image's system store and nested containers follow the Guest bundle, but a process keeps the roots it loaded, so one older than the interception CA's 7-day age-in (`dockerd` among them, for pulls through inspected registries) fails inspected TLS once a new root signs; it is only warned (`TrustBundleStale`), per pod rather than per process.
