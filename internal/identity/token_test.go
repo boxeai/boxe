@@ -21,6 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/utils/ptr"
 
 	identityv1 "github.com/boxeai/boxe/api/proto/boxe/identity/v1"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
@@ -35,19 +36,13 @@ const (
 	secondUID  = "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08"
 )
 
-// tokenOnlyReasons are the FailureReasons only MintSandboxToken returns.
-var tokenOnlyReasons = map[string]bool{
-	identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER.String(): true,
-	identityv1.FailureReason_SANDBOX_UID_MISMATCH.String():    true,
-	identityv1.FailureReason_POD_NOT_RUNNING.String():         true,
-}
-
 // tokenReasons are the FailureReasons MintSandboxToken can return.
 var tokenReasons = []identityv1.FailureReason{
 	identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER, identityv1.FailureReason_REQUEST_INVALID,
 	identityv1.FailureReason_SANDBOX_NOT_FOUND, identityv1.FailureReason_SANDBOX_UID_MISMATCH,
 	identityv1.FailureReason_POD_NOT_FOUND, identityv1.FailureReason_POD_NOT_RUNNING,
 	identityv1.FailureReason_SANDBOX_NOT_CLAIMED, identityv1.FailureReason_BINDING_AMBIGUOUS,
+	identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED, identityv1.FailureReason_SANDBOX_IN_SYSTEM_NAMESPACE,
 	identityv1.FailureReason_DEPENDENCY_UNAVAILABLE, identityv1.FailureReason_SIGNING_FAILED,
 }
 
@@ -334,7 +329,18 @@ func TestMintSandboxTokenChecks(t *testing.T) {
 			code: codes.FailedPrecondition, reason: identityv1.FailureReason_BINDING_AMBIGUOUS},
 		{name: "claim and warm pool owners", setup: setSandbox(sandbox(podName, sbxUID, claimOwner, poolOwner)), code: codes.FailedPrecondition, reason: identityv1.FailureReason_BINDING_AMBIGUOUS},
 
-		// 8. Signing.
+		// 8. RuntimeClass and system namespace.
+		{name: "disallowed runtimeClass", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = ptr.To("runc") })), code: codes.PermissionDenied, reason: identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED},
+		{name: "unset runtimeClass", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = nil })), code: codes.PermissionDenied, reason: identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED},
+		{name: "pod in kube-system", req: req(func(r *identityv1.MintSandboxTokenRequest) { r.Namespace = "kube-system" }), setup: func(t *testing.T, f *fixture, _ *tokenKeys) {
+			p := claimedPod(func(p *corev1.Pod) { p.Namespace = "kube-system" })
+			s := sandbox(podName, sbxUID, claimOwner)
+			s.Namespace = "kube-system"
+			_ = f.pods.Tracker().Add(p)
+			_ = f.sbx.Tracker().Create(SandboxGVR, s, s.Namespace)
+		}, code: codes.PermissionDenied, reason: identityv1.FailureReason_SANDBOX_IN_SYSTEM_NAMESPACE},
+
+		// 9. Signing.
 		{name: "keys not loaded", setup: setKeys(nil), code: codes.Unavailable, reason: identityv1.FailureReason_DEPENDENCY_UNAVAILABLE},
 		{name: "tokens not enabled", setup: func(t *testing.T, f *fixture, _ *tokenKeys) { f.srv.tokenKeys, f.srv.issuer = nil, "" },
 			code: codes.Unavailable, reason: identityv1.FailureReason_DEPENDENCY_UNAVAILABLE},
@@ -380,16 +386,6 @@ func TestMintSandboxTokenChecks(t *testing.T) {
 			t.Errorf("no test for %s", r)
 		}
 	}
-}
-
-// The certificate RPC still refuses the token minters, and the token RPC is
-// not reachable by boxe-node: the two caller sets are disjoint.
-func TestCallerSetsDisjoint(t *testing.T) {
-	f, _ := tokenFixture(t)
-	_, err := f.srv.MintSandboxCertificate(minterCtx(t, egressID), request(t))
-	assertRefused(t, err, codes.PermissionDenied, identityv1.FailureReason_CALLER_NOT_NODE_AGENT, request(t))
-	_, err = f.srv.MintSandboxToken(nodeCtx(t), tokenRequest())
-	assertTokenRefused(t, err, codes.PermissionDenied, identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER, tokenRequest())
 }
 
 func TestEnableTokensValidatesIssuer(t *testing.T) {

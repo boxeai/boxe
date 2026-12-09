@@ -65,7 +65,6 @@ spec:
       nodeSelector: {boxe.dev/sandbox-node: "true"}
       tolerations:
       - {key: boxe.dev/sandbox-node, operator: Exists}
-      - {key: boxe.dev/not-enforcing, operator: Exists}
       terminationGracePeriodSeconds: 0
       automountServiceAccountToken: false
       containers:

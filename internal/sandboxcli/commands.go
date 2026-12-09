@@ -52,7 +52,7 @@ func createFlags(env Env) (*flags, *createOpts) {
 	f.fs.StringVar(&o.memory, "memory", "", "memory `quantity` instead of the class's default, at most its max.")
 	f.fs.StringVar(&o.entrypoint, "entrypoint", "", "the `command` to run instead of the image's ENTRYPOINT; the arguments after -- replace its CMD.")
 	f.fs.BoolVar(&o.noWait, "no-wait", false, "return once the Sandbox is created, without waiting for it.")
-	f.fs.DurationVar(&o.timeout, "timeout", defaultTimeout, "how long to wait for the Sandbox to be bound and its certificate issued.")
+	f.fs.DurationVar(&o.timeout, "timeout", defaultTimeout, "how long to wait for the Sandbox to be bound and Ready.")
 	return f, o
 }
 
@@ -96,7 +96,7 @@ func runCreate(args []string, env Env) error {
 	}
 	timeout := &o.timeout
 
-	fmt.Fprintf(env.Stderr, "waiting up to %s for the Sandbox to be bound and its certificate issued\n", *timeout)
+	fmt.Fprintf(env.Stderr, "waiting up to %s for the Sandbox to be bound and Ready\n", *timeout)
 	wctx, wcancel := context.WithTimeout(ctx, *timeout)
 	defer wcancel()
 	// Look again as soon as the Sandbox changes; the poll is the fallback
@@ -147,7 +147,7 @@ func pending(s Summary) string {
 	case !s.Bound:
 		return "the claim to be bound to a Sandbox"
 	default:
-		return "boxe-node to record the Sandbox Certificate"
+		return "the Sandbox pod to be Running and Ready"
 	}
 }
 

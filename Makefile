@@ -202,7 +202,7 @@ e2e:
 # boxe-identity and boxe-podcert are not restarted by default (they hold the
 # CAs' signers; add them to GATE_RESTART for a full redeploy).
 GATE_RUN ?=
-GATE_RESTART ?= ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws
+GATE_RESTART ?= deploy/boxe-egress deploy/boxe-controller deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws
 gate:
 	@hack/e2e-select.sh --check
 	@sel='$(value GATE_RUN)'; [ -n "$$sel" ] || sel="$$(hack/e2e-select.sh -v)"; \
@@ -226,7 +226,7 @@ gate-deploy: registry-gc images sandbox-base-image
 	CTX=$(CTX) hack/prune-netpol.sh
 	CTX=$(CTX) hack/e2e-upstream-ca.sh
 	kubectl --context $(CTX) -n boxe-system rollout restart $(GATE_RESTART)
-	for d in ds/boxe-node deploy/boxe-egress deploy/boxe-controller deploy/boxe-identity deploy/boxe-podcert deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do \
+	for d in deploy/boxe-egress deploy/boxe-controller deploy/boxe-identity deploy/boxe-podcert deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do \
 	  kubectl --context $(CTX) -n boxe-system rollout status $$d --timeout=300s || exit 1; done
 
 vm-up:

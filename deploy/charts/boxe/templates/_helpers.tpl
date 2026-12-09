@@ -84,7 +84,7 @@ env of every container that watches the API. Empty: client-go's defaults.
 {{- end -}}
 
 {{/*
-The freshness timings as flags, for boxe-node and boxe-egress's processor.
+The freshness timings as flags, for boxe-egress's processor.
 Empty values keep their defaults.
 */}}
 {{- define "boxe.freshnessTimingArgs" -}}
@@ -96,19 +96,6 @@ Empty values keep their defaults.
 {{- end }}
 {{- with .Values.timing.heartbeatTimeout }}
 - {{ printf "-heartbeat-timeout=%s" . | quote }}
-{{- end }}
-{{- end -}}
-
-{{/*
-boxe-node's fail-closed timings as flags. Empty values keep its defaults.
-*/}}
-{{- define "boxe.nodeTimingArgs" -}}
-{{- include "boxe.freshnessTimingArgs" . }}
-{{- with .Values.timing.narrowingWindow }}
-- {{ printf "-narrowing-window=%s" . | quote }}
-{{- end }}
-{{- with .Values.timing.resync }}
-- {{ printf "-resync=%s" . | quote }}
 {{- end }}
 {{- end -}}
 

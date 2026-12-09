@@ -11,7 +11,12 @@ import (
 	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
-var settings = Settings{RuntimeClasses: []string{"kata-qemu"}}
+var settings = Settings{
+	RuntimeClasses: []string{"kata-qemu"},
+	TrustDomain:    "boxe.local",
+	ForwarderImage: "localhost:5001/boxe/boxe-forwarder:dev",
+	EgressAddr:     "10.96.0.42:8443",
+}
 
 func q(s string) *v1alpha1.Quantity { v := v1alpha1.Quantity(s); return &v }
 
@@ -87,8 +92,19 @@ func TestFixedRules(t *testing.T) {
 		if s.Tolerations[0].Key != LabelSandboxNode || s.Tolerations[0].Operator != corev1.TolerationOpExists {
 			t.Errorf("%s: tolerations %v", c.Name, s.Tolerations)
 		}
-		if len(s.Containers) != 1 || s.Containers[0].Name != ContainerMain || len(s.InitContainers) != 0 {
-			t.Errorf("%s: containers", c.Name)
+		if len(s.Containers) != 1 || s.Containers[0].Name != ContainerMain || len(s.InitContainers) != 1 || s.InitContainers[0].Name != ContainerForwarder {
+			t.Errorf("%s: containers=%v initContainers=%v", c.Name, s.Containers, s.InitContainers)
+		}
+		fwd := s.InitContainers[0]
+		if fwd.RestartPolicy == nil || *fwd.RestartPolicy != corev1.ContainerRestartPolicyAlways ||
+			fwd.Image != settings.ForwarderImage || envOf(fwd)["BOXE_EGRESS_ADDR"] != settings.EgressAddr ||
+			fwd.SecurityContext == nil || *fwd.SecurityContext.Privileged || *fwd.SecurityContext.RunAsUser != 0 ||
+			!*fwd.SecurityContext.ReadOnlyRootFilesystem ||
+			!slices.Equal(fwd.SecurityContext.Capabilities.Drop, []corev1.Capability{"ALL"}) ||
+			!slices.Equal(fwd.SecurityContext.Capabilities.Add, []corev1.Capability{"NET_ADMIN"}) ||
+			fwd.StartupProbe == nil || fwd.StartupProbe.Exec == nil ||
+			fwd.ReadinessProbe == nil || fwd.ReadinessProbe.Exec == nil {
+			t.Errorf("%s: bad forwarder sidecar %+v", c.Name, fwd)
 		}
 		for _, v := range s.Volumes {
 			if v.HostPath != nil {
@@ -96,8 +112,14 @@ func TestFixedRules(t *testing.T) {
 			}
 			if v.Projected != nil {
 				for _, src := range v.Projected.Sources {
-					if src.ServiceAccountToken != nil || src.PodCertificate != nil {
-						t.Errorf("%s: credential volume %s", c.Name, v.Name)
+					if src.PodCertificate != nil {
+						t.Errorf("%s: podCertificate volume %s", c.Name, v.Name)
+					}
+					if src.ServiceAccountToken != nil {
+						if v.Name != VolumeForwarder || src.ServiceAccountToken.Audience != ForwarderAudience ||
+							src.ServiceAccountToken.ExpirationSeconds == nil || *src.ServiceAccountToken.ExpirationSeconds > 3600 {
+							t.Errorf("%s: unexpected token volume %s: %+v", c.Name, v.Name, src.ServiceAccountToken)
+						}
 					}
 				}
 			}
@@ -330,9 +352,6 @@ func TestValidateClass(t *testing.T) {
 		"wildcard toleration": {mut(func(s *v1alpha1.SandboxClassSpec) {
 			s.Placement = &v1alpha1.ClassPlacement{Tolerations: []corev1.Toleration{{Operator: corev1.TolerationOpExists}}}
 		}), "wildcard"},
-		"not-enforcing toleration": {mut(func(s *v1alpha1.SandboxClassSpec) {
-			s.Placement = &v1alpha1.ClassPlacement{Tolerations: []corev1.Toleration{{Key: TaintNotEnforcing, Operator: corev1.TolerationOpExists}}}
-		}), TaintNotEnforcing},
 		"uid zero": {mut(func(s *v1alpha1.SandboxClassSpec) { s.Security = &v1alpha1.ClassSecurity{RunAsUser: ptr(int64(0))} }), "0 is root"},
 		"gid zero": {mut(func(s *v1alpha1.SandboxClassSpec) { s.Security = &v1alpha1.ClassSecurity{RunAsGroup: ptr(int64(0))} }), "0 is root"},
 		"uid too large": {mut(func(s *v1alpha1.SandboxClassSpec) {

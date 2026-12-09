@@ -136,12 +136,12 @@ func TestAudit(t *testing.T) {
 	})
 	e2eCreateTeamNS(t, auNS)
 	setup := exec.Command("bash", "-c", fmt.Sprintf(`set -e
-kubectl --context %[1]s -n %[2]s create configmap audit-probe --from-file=routes_probe.py=test/e2e/testdata/routes_probe.py --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
-kubectl --context %[1]s %[3]s apply -f test/e2e/testdata/audit.yaml >/dev/null`, dlCtx, auNS, strings.Join(asBoxeController, " ")))
+kubectl --context %[1]s -n %[2]s create configmap audit-probe --from-file=routes_probe.py=test/e2e/testdata/routes_probe.py --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`, dlCtx, auNS))
 	setup.Dir = dlRoot
 	if out, err := setup.CombinedOutput(); err != nil {
 		t.Fatalf("setup: %v\n%s", err, out)
 	}
+	e2eApplyBackendFile(t, "test/e2e/testdata/audit.yaml")
 	if got := strings.TrimSpace(dlKubectl(t, "-n", auNS, "get", "egresspolicy", "audit-a", "-o", "jsonpath={.spec.enforcementMode}")); got != "Audit" {
 		t.Fatalf("enforcementMode stored as %q", got)
 	}

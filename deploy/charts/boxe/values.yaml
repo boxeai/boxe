@@ -44,20 +44,7 @@ platform:
   - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
   affinity: {}
 
-# boxe-node, the DaemonSet on sandbox nodes (label boxe.dev/sandbox-node:
-# "true").
-node:
-  # Namespaces whose pods on sandbox nodes boxe-node leaves alone. Any other
-  # unregistered pod's traffic is dropped. Add the Kata installer's.
-  exemptNamespaces: [kube-system, local-path-storage]
-  # Whether boxe-node owns table inet boxe, so that no other process, root
-  # included, can change or delete it: auto (when the kernel supports owned,
-  # persistent tables, 6.9 and later), require (the node stays tainted
-  # not-enforcing without it) or never.
-  tableOwner: auto
-
-# How fast boxe notices it has lost the Kubernetes API, and the narrowing
-# window that covers a gateway deciding on a view not yet judged stale. Leave every field
+# How fast boxe notices it has lost the Kubernetes API. Leave every field
 # empty in production: empty is the default, which the security claims are
 # measured with. A test cluster shortens them so its failure tests run
 # faster (deploy/kind/boxe-values.yaml).
@@ -68,21 +55,13 @@ timing:
   # apiPingTimeoutSeconds (default 15).
   apiReadIdleSeconds: ""
   apiPingTimeoutSeconds: ""
-  # boxe-node and boxe-egress's processor: a view is stale once a watch or
-  # the heartbeat has not been proven for staleAfter (default 30s); the
-  # heartbeat (boxe-node: its Node; boxe-egress: the EgressPolicy CRD) runs
-  # every heartbeatInterval (10s) with heartbeatTimeout (5s) deadlines. A
-  # stale gateway refuses every decision.
+  # boxe-egress's processor: a view is stale once a watch or the heartbeat
+  # (GET on the EgressPolicy CRD) has not been proven for staleAfter (default
+  # 30s); the heartbeat runs every heartbeatInterval (10s) with
+  # heartbeatTimeout (5s) deadlines. A stale gateway refuses every decision.
   staleAfter: ""
   heartbeatInterval: ""
   heartbeatTimeout: ""
-  # boxe-node: tunnels opened this long after a policy narrows are reset as
-  # well (default 90s). Keep it above staleAfter, the longest a gateway
-  # admits on a stale view.
-  narrowingWindow: ""
-  # boxe-node: how often it reconciles its whole node besides the watch
-  # events (default 30s).
-  resync: ""
 
 # boxe-credprovider-aws, the AWS Credential Provider.
 credproviderAws:

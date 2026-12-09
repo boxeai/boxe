@@ -7,7 +7,6 @@ templates: &workloads
 - templates/boxe-credprovider-k8s.yaml
 - templates/boxe-egress.yaml
 - templates/boxe-identity.yaml
-- templates/boxe-node.yaml
 - templates/boxe-podcert.yaml
 release: {namespace: boxe-system}
 tests:
@@ -57,7 +56,7 @@ tests:
       pattern: ^localhost:5001/boxe/boxe-[a-z0-9-]+:1\.2\.4$
 - it: refuses an empty registry
   set: {image.registry: ""}
-  templates: [templates/boxe-node.yaml]
+  templates: [templates/boxe-controller.yaml]
   asserts:
   - failedTemplate: {}
 - it: runs Envoy from envoy.image in the gateway

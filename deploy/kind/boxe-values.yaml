@@ -14,7 +14,3 @@ timing:
   staleAfter: 10s
   heartbeatInterval: 3s
   heartbeatTimeout: 2s
-  # Three times the gateways' stale admission on these timings, at most
-  # staleAfter (TestFailureModes measures and checks both).
-  narrowingWindow: 30s
-  resync: 5s

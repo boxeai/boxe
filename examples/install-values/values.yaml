@@ -21,7 +21,3 @@ image:
 platform:
   nodeSelector: {node-role.example.com/platform: "true"}   # change
   tolerations: []
-
-node:
-  # Pods on sandbox nodes boxe-node leaves alone: add the Kata installer's.
-  exemptNamespaces: [kube-system, kata-system]  # change

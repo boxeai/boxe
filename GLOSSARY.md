@@ -14,8 +14,8 @@ A platform for running untrusted agent workloads in microVMs on Kubernetes, wher
 
 ## Egress and credentials
 
-- **Tunnel**: Trusted per-Sandbox endpoint on the node, outside the VM, carrying outbound TCP to the Egress Gateway under the Sandbox Certificate. *(Avoid: sidecar, agent, atunnel)*
-- **Egress Gateway**: Shared Envoy + `ext_proc` service (`boxe-egress`) that authenticates tunnels by Sandbox Certificate, applies Egress Policies, and injects real credentials. *(Avoid: proxy, PEP, router)*
+- **Forwarder**: Native sidecar (`boxe-forwarder`) running inside the microVM that transparently redirects Guest TCP and DNS to the Egress Gateway over HTTP/2 + TLS 1.3. Convenience component only; never an enforcement point. *(Avoid: tunnel, agent, atunnel)*
+- **Egress Gateway**: Shared `boxe-egress` service (`boxe-extproc` `:8443` front-end + loopback Envoy) that authenticates Sandboxes by projected audience-scoped ServiceAccount token and pod source IP, serves DNS queries in-process, applies Egress Policies, and injects real credentials. *(Avoid: proxy, PEP, router)*
 - **Egress Policy**: Team-owned allow rules (`EgressPolicy`) for outbound traffic. Default-deny; a Sandbox with no matching policy has no egress, including DNS.
 - **Verdict**: Policy outcome for a destination: `Inspect` (terminate TLS, match routes, optionally inject credentials), `Passthrough` (opaque TLS by SNI, no injection), or `Deny`.
 - **Placeholder**: Worthless value sent by the Guest where a real credential belongs, replaced or re-signed by the Egress Gateway. *(Avoid: phantom credential, dummy key)*
@@ -25,5 +25,4 @@ A platform for running untrusted agent workloads in microVMs on Kubernetes, wher
 
 ## Identity
 
-- **Sandbox Certificate**: Short-lived X.509 certificate naming one Sandbox by SPIFFE ID and UIDs, held by the Tunnel and never present in the Guest. *(Avoid: SVID, actor cert)*
 - **Sandbox Token**: Short-lived signed RS256 JWT minted by `boxe-identity` for the Egress Gateway or AWS provider to present on a Sandbox's behalf. Never present in the Guest. *(Avoid: actor JWT, JWT-SVID)*

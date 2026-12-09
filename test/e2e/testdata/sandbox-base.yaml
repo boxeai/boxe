@@ -29,7 +29,6 @@ spec:
       # The cluster's rule for test Sandboxes: tolerate the startup taint too.
       tolerations:
       - {key: boxe.dev/sandbox-node, operator: Exists, effect: NoSchedule}
-      - {key: boxe.dev/not-enforcing, operator: Exists, effect: NoSchedule}
       containers:
       - name: main
         image: localhost:5001/boxe/sandbox-base:dev

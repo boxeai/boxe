@@ -1,15 +1,10 @@
 package egress
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
+	"context"
 	"errors"
-	"math/big"
-	"net/url"
+	"fmt"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -20,12 +15,18 @@ import (
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/policy"
-	"github.com/boxeai/boxe/internal/sandboxcert"
 )
 
-const td = "boxe.local"
+const (
+	td         = "boxe.local"
+	validToken = "pod-token-build-7"
+	podIPStr   = "10.244.1.15"
+)
 
-var now = time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+var (
+	now   = time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	podIP = netip.MustParseAddr(podIPStr)
+)
 
 // fakeCluster is a Cluster backed by maps.
 type fakeCluster struct {
@@ -66,41 +67,53 @@ func (f *fakePolicies) Policy(ns string, labels map[string]string) (*policy.Poli
 	return policy.Compile(sel), nil
 }
 
+// fakeReviewer validates bearer tokens against a map or returns an error.
+type fakeReviewer struct {
+	tokens map[string]TokenInfo
+	err    error
+}
+
+func (r *fakeReviewer) Review(_ context.Context, token string) (TokenInfo, error) {
+	if r.err != nil {
+		return TokenInfo{}, r.err
+	}
+	info, ok := r.tokens[token]
+	if !ok {
+		return TokenInfo{}, fmt.Errorf("%w: unknown token", ErrTokenInvalid)
+	}
+	return info, nil
+}
+
 // world is one Sandbox "build-7" in "research", claimed by a claim of the
-// same name, its pod, and a CA.
+// same name, its pod, and a fake TokenReviewer.
 type world struct {
 	cluster  *fakeCluster
 	policies *fakePolicies
-	caKey    *ecdsa.PrivateKey
-	ca       *x509.Certificate
-	id       sandboxcert.Identity
+	reviewer *fakeReviewer
 }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "sandbox CA"},
-		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour * 24), IsCA: true, BasicConstraintsValid: true,
-		KeyUsage: x509.KeyUsageCertSign}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ca, _ := x509.ParseCertificate(der)
-	w := &world{caKey: key, ca: ca, id: sandboxcert.Identity{
-		Version: 1, Namespace: "research", SandboxName: "build-7", SandboxUID: "sbx-uid", PodUID: "pod-uid",
-		ClaimName: "build-7", ClaimUID: "claim-uid",
-	}}
+	w := &world{}
 	w.cluster = &fakeCluster{
 		sandboxes: map[string]*metav1.ObjectMeta{"research/build-7": {Namespace: "research", Name: "build-7", UID: "sbx-uid",
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxClaim",
 				Name: "build-7", UID: "claim-uid", Controller: ptr.To(true)}}}},
-		pods: map[string]*corev1.Pod{"research/build-7": {ObjectMeta: metav1.ObjectMeta{
-			Namespace: "research", Name: "build-7", UID: "pod-uid",
-			Labels:          map[string]string{"boxe.dev/profile": "coding", "other": "x", "agents.x-k8s.io/claim-uid": "claim-uid"},
-			Annotations:     map[string]string{"agents.x-k8s.io/claim-name": "build-7"},
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: "build-7", UID: "sbx-uid", Controller: ptr.To(true)}},
-		}}},
+		pods: map[string]*corev1.Pod{"research/build-7": {
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: "research", Name: "build-7", UID: "pod-uid",
+				Labels:          map[string]string{"boxe.dev/profile": "coding", "other": "x", "agents.x-k8s.io/claim-uid": "claim-uid"},
+				Annotations:     map[string]string{"agents.x-k8s.io/claim-name": "build-7"},
+				OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: "build-7", UID: "sbx-uid", Controller: ptr.To(true)}},
+			},
+			Spec:   corev1.PodSpec{RuntimeClassName: ptr.To("kata-qemu"), NodeName: "worker-1"},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: podIPStr},
+		}},
+	}
+	w.reviewer = &fakeReviewer{
+		tokens: map[string]TokenInfo{
+			validToken: {Namespace: "research", PodName: "build-7", PodUID: "pod-uid", ExpiresAt: now.Add(time.Hour)},
+		},
 	}
 	p := egressPolicy("research", "coding",
 		httpsRule(nil, "api.example.com"),
@@ -111,35 +124,28 @@ func newWorld(t *testing.T) *world {
 	return w
 }
 
-// leaf issues a Sandbox Certificate for id, optionally altered.
-func (w *world) leaf(t *testing.T, id sandboxcert.Identity, mutate func(*x509.Certificate)) string {
-	t.Helper()
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	ext, err := id.Extension()
-	if err != nil {
-		t.Fatal(err)
-	}
-	sid, _ := id.SPIFFEID(td)
-	u, _ := url.Parse(sid.String())
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour),
-		URIs: []*url.URL{u}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, KeyUsage: x509.KeyUsageDigitalSignature,
-		BasicConstraintsValid: true, ExtraExtensions: []pkix.Extension{ext}}
-	if mutate != nil {
-		mutate(tmpl)
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, w.ca, key.Public(), w.caKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return url.PathEscape(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})))
-}
-
 func (w *world) auth() *Authenticator {
-	return &Authenticator{TrustDomain: td, Cluster: w.cluster, Policies: w.policies}
+	return &Authenticator{
+		TrustDomain:           td,
+		AllowedRuntimeClasses: []string{"kata-qemu"},
+		Reviewer:              w.reviewer,
+		Cluster:               w.cluster,
+		Policies:              w.policies,
+	}
 }
 
-func connectReq(cert string) ConnectRequest {
-	return ConnectRequest{Method: "CONNECT", Authority: "203.0.113.10:443", PeerCert: cert, Now: now}
+func connectReq(token string) ConnectRequest {
+	auth := ""
+	if token != "" {
+		auth = "Bearer " + token
+	}
+	return ConnectRequest{
+		Method:     "CONNECT",
+		Authority:  "203.0.113.10:443",
+		AuthHeader: auth,
+		SourceIP:   podIP,
+		Now:        now,
+	}
 }
 
 var _ = types.UID("")

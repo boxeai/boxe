@@ -1,15 +1,12 @@
 package egress
 
 import (
-	"crypto/sha256"
-	"crypto/x509"
-	"encoding/hex"
-	"encoding/pem"
+	"context"
 	"errors"
 	"net"
 	"net/netip"
-	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -17,14 +14,14 @@ import (
 
 	"github.com/boxeai/boxe/internal/policy"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
-	"github.com/boxeai/boxe/internal/sandboxcert"
+	"github.com/boxeai/boxe/internal/sandboxpod"
 )
 
 // Cluster is the gateway's view of Pods and Sandboxes: watch caches
 // (internal/egress Watcher), never a direct API call per request.
 type Cluster interface {
-	// Ready is nil when the Pod and Sandbox caches are synced and their
-	// list and watch calls are not failing (tunnel step 4).
+	// Ready is nil when the Pod and Sandbox caches are synced, fresh, and
+	// their list and watch calls are not failing.
 	Ready() error
 	Sandbox(namespace, name string) (*metav1.ObjectMeta, bool)
 	Pod(namespace, name string) (*corev1.Pod, bool)
@@ -35,25 +32,24 @@ type Cluster interface {
 type Policies interface {
 	// Policy returns the compiled policy of the Sandbox in namespace with
 	// the given selection labels, or an error when it cannot be determined
-	// (the EgressPolicy cache is not synced or failing).
+	// (the EgressPolicy cache is not synced, stale, or failing).
 	Policy(namespace string, labels map[string]string) (*policy.Policy, error)
 }
 
 // ErrPolicyUnknown: the effective policy cannot be determined.
 var ErrPolicyUnknown = errors.New("egress policy unknown")
 
-// ConnectRequest is what the CONNECT leg's ext_proc sees.
+// ConnectRequest is one incoming CONNECT request on :8443.
 type ConnectRequest struct {
 	Method, Protocol, Authority, Path string
-	// PeerCert is Envoy's %DOWNSTREAM_PEER_CERT%: the verified leaf as
-	// URL-encoded PEM.
-	PeerCert string
+	// AuthHeader is the Proxy-Authorization header value ("Bearer <token>").
+	AuthHeader string
+	// SourceIP is the peer's IPv4 address from the TCP connection.
+	SourceIP netip.Addr
 	Now      time.Time
 }
 
-// Refusal is a refused CONNECT: the status, the contract's reason, and what
-// the certificate claimed (for steps 2 to 11) or the authenticated Sandbox
-// (steps 12 and 13).
+// Refusal is a refused CONNECT or DNS authentication check.
 type Refusal struct {
 	Status  int
 	Reason  Reason
@@ -62,7 +58,15 @@ type Refusal struct {
 	Sandbox *EventSandbox
 }
 
-// Accepted is an authenticated tunnel.
+// AuthenticatedSandbox is the verified Sandbox identity from a bearer token
+// and live Kubernetes state (shared by CONNECT and POST /dns-query).
+type AuthenticatedSandbox struct {
+	Binding  sandboxbinding.Binding
+	Sandbox  EventSandbox
+	Identity string // "<spiffeID> <sandboxUID> <podUID>"
+}
+
+// Accepted is an authenticated and policy-selected CONNECT tunnel.
 type Accepted struct {
 	Binding  sandboxbinding.Binding
 	Sandbox  EventSandbox
@@ -71,91 +75,124 @@ type Accepted struct {
 	Identity string // "<spiffeID> <sandboxUID> <podUID>"
 }
 
-// Authenticator runs tunnel steps 2 to 13 of
-// docs/dev/contracts/tunnel-to-gateway.md, in order; the first failure decides.
-// Step 1 (the chain against the Sandbox trust bundle, and its validity at
-// the handshake) is Envoy's.
+// Authenticator verifies Sandbox pod bearer tokens against TokenReview and
+// live Kubernetes state (freshness, pod UID, phase, source IP, RuntimeClass,
+// non-system namespace, Claimed binding, and effective EgressPolicy).
 type Authenticator struct {
-	TrustDomain string
-	Cluster     Cluster
-	Policies    Policies
+	TrustDomain           string
+	AllowedRuntimeClasses []string
+	Reviewer              TokenReviewer
+	Cluster               Cluster
+	Policies              Policies
 }
 
-// Authenticate decides one CONNECT.
-func (a *Authenticator) Authenticate(r ConnectRequest) (*Accepted, *Refusal) {
-	leaf, peer := parsePeer(r.PeerCert)
-
-	// Step 2.
-	port, ok := parseConnect(r)
+// AuthenticateSandbox verifies the bearer token and binds it to the live
+// Sandbox pod and source IP. Used for both CONNECT and POST /dns-query.
+func (a *Authenticator) AuthenticateSandbox(ctx context.Context, authHeader string, sourceIP netip.Addr) (*AuthenticatedSandbox, *Refusal) {
+	token, ok := parseBearer(authHeader)
 	if !ok {
-		return nil, &Refusal{Status: 400, Reason: ReasonConnectMalformed, Peer: peer}
+		return nil, &Refusal{Status: 403, Reason: ReasonTokenInvalid, Detail: "missing or malformed bearer token"}
 	}
-	// Step 3.
-	if leaf == nil {
-		return nil, &Refusal{Status: 403, Reason: ReasonCertificateInvalid, Detail: "no peer certificate", Peer: peer}
-	}
-	v, err := sandboxcert.VerifyLeaf(leaf, a.TrustDomain)
-	if err == nil && (r.Now.Before(leaf.NotBefore) || r.Now.After(leaf.NotAfter)) {
-		err = errors.New("certificate is not valid now")
-	}
-	if err != nil {
-		return nil, &Refusal{Status: 403, Reason: ReasonCertificateInvalid, Detail: err.Error(), Peer: peer}
-	}
-	id := v.Identity
-	// Step 4.
 	if err := a.Cluster.Ready(); err != nil {
-		return nil, &Refusal{Status: 503, Reason: ReasonIdentityStateUnknown, Detail: err.Error(), Peer: peer}
+		return nil, &Refusal{Status: 503, Reason: ReasonIdentityStateUnknown, Detail: err.Error()}
 	}
-	// Steps 5 and 6.
-	sbx, ok := a.Cluster.Sandbox(id.Namespace, id.SandboxName)
+	if a.Reviewer == nil {
+		return nil, &Refusal{Status: 503, Reason: ReasonIdentityStateUnknown, Detail: "token reviewer not configured"}
+	}
+	tok, err := a.Reviewer.Review(ctx, token)
+	if err != nil {
+		if errors.Is(err, ErrTokenInvalid) {
+			return nil, &Refusal{Status: 403, Reason: ReasonTokenInvalid, Detail: err.Error()}
+		}
+		return nil, &Refusal{Status: 503, Reason: ReasonIdentityStateUnknown, Detail: err.Error()}
+	}
+
+	pod, ok := a.Cluster.Pod(tok.Namespace, tok.PodName)
 	if !ok {
-		return nil, &Refusal{Status: 403, Reason: ReasonSandboxNotFound, Peer: peer}
+		return nil, &Refusal{Status: 403, Reason: ReasonPodNotFound}
 	}
-	if string(sbx.UID) != id.SandboxUID {
-		return nil, &Refusal{Status: 403, Reason: ReasonSandboxUIDMismatch, Peer: peer}
+	if string(pod.UID) != tok.PodUID {
+		return nil, &Refusal{Status: 403, Reason: ReasonPodUIDMismatch}
 	}
-	// Steps 7, 8 and 9.
-	pod, ok := a.Cluster.Pod(id.Namespace, id.SandboxName)
+	if pod.DeletionTimestamp != nil || (pod.Status.Phase != corev1.PodRunning && pod.Status.Phase != corev1.PodPending) {
+		return nil, &Refusal{Status: 403, Reason: ReasonPodNotActive}
+	}
+	podIP, err := netip.ParseAddr(pod.Status.PodIP)
+	if err != nil || !podIP.Is4() || !sourceIP.IsValid() || sourceIP.Unmap() != podIP.Unmap() {
+		return nil, &Refusal{Status: 403, Reason: ReasonSourceIPMismatch, Detail: "source IP does not match pod status.podIP"}
+	}
+	if !sandboxpod.RuntimeClassAllowed(pod, a.AllowedRuntimeClasses) {
+		return nil, &Refusal{Status: 403, Reason: ReasonRuntimeClassNotAllowed}
+	}
+	if sandboxpod.InSystemNamespace(pod) {
+		return nil, &Refusal{Status: 403, Reason: ReasonSandboxInSystemNamespace}
+	}
+
+	sbxName := sandboxbinding.SandboxName(pod)
+	if sbxName == "" {
+		return nil, &Refusal{Status: 403, Reason: ReasonSandboxNotFound}
+	}
+	sbx, ok := a.Cluster.Sandbox(pod.Namespace, sbxName)
 	if !ok {
-		return nil, &Refusal{Status: 403, Reason: ReasonPodNotFound, Peer: peer}
+		return nil, &Refusal{Status: 403, Reason: ReasonSandboxNotFound}
 	}
-	if string(pod.UID) != id.PodUID {
-		return nil, &Refusal{Status: 403, Reason: ReasonPodUIDMismatch, Peer: peer}
-	}
-	if pod.DeletionTimestamp != nil {
-		return nil, &Refusal{Status: 403, Reason: ReasonPodNotActive, Peer: peer}
-	}
-	// Step 10.
 	b := sandboxbinding.Compute(pod, sbx, a.TrustDomain)
 	switch b.State {
 	case sandboxbinding.Claimed:
 	case sandboxbinding.Unclaimed:
-		return nil, &Refusal{Status: 403, Reason: ReasonSandboxNotClaimed, Peer: peer}
+		return nil, &Refusal{Status: 403, Reason: ReasonSandboxNotClaimed}
 	case sandboxbinding.Ambiguous:
-		return nil, &Refusal{Status: 403, Reason: ReasonBindingAmbiguous, Peer: peer}
+		return nil, &Refusal{Status: 403, Reason: ReasonBindingAmbiguous}
 	default:
-		return nil, &Refusal{Status: 403, Reason: ReasonSandboxNotFound, Peer: peer}
+		return nil, &Refusal{Status: 403, Reason: ReasonSandboxNotFound}
 	}
-	// Step 11. The UIDs were compared above; the binding derives the rest
-	// from the same objects, so it must agree with the certificate exactly.
-	if b.ClaimName != id.ClaimName || string(b.ClaimUID) != id.ClaimUID ||
-		string(b.SandboxUID) != id.SandboxUID || string(b.PodUID) != id.PodUID || b.SPIFFEID != v.SPIFFEID.String() {
-		return nil, &Refusal{Status: 403, Reason: ReasonClaimMismatch, Peer: peer}
-	}
-	sandbox := sandboxOf(b)
-	// Step 12.
-	p, err := a.Policies.Policy(b.Namespace, b.SelectionLabels)
-	if err != nil {
-		return nil, &Refusal{Status: 503, Reason: ReasonPolicyUnknown, Detail: err.Error(), Sandbox: &sandbox}
-	}
-	// Step 13.
-	if !p.Selected() {
-		return nil, &Refusal{Status: 403, Reason: ReasonNoEgressPolicy, Sandbox: &sandbox}
-	}
-	return &Accepted{
-		Binding: b, Sandbox: sandbox, Policy: p, Port: port,
+	return &AuthenticatedSandbox{
+		Binding:  b,
+		Sandbox:  sandboxOf(b),
 		Identity: b.SPIFFEID + " " + string(b.SandboxUID) + " " + string(b.PodUID),
 	}, nil
+}
+
+// Authenticate decides one CONNECT request.
+func (a *Authenticator) Authenticate(ctx context.Context, r ConnectRequest) (*Accepted, *Refusal) {
+	port, ok := parseConnect(r)
+	if !ok {
+		return nil, &Refusal{Status: 400, Reason: ReasonConnectMalformed}
+	}
+	as, ref := a.AuthenticateSandbox(ctx, r.AuthHeader, r.SourceIP)
+	if ref != nil {
+		return nil, ref
+	}
+	p, err := a.Policies.Policy(as.Binding.Namespace, as.Binding.SelectionLabels)
+	if err != nil {
+		sbx := as.Sandbox
+		return nil, &Refusal{Status: 503, Reason: ReasonPolicyUnknown, Detail: err.Error(), Sandbox: &sbx}
+	}
+	if !p.Selected() {
+		sbx := as.Sandbox
+		return nil, &Refusal{Status: 403, Reason: ReasonNoEgressPolicy, Sandbox: &sbx}
+	}
+	return &Accepted{
+		Binding:  as.Binding,
+		Sandbox:  as.Sandbox,
+		Policy:   p,
+		Port:     port,
+		Identity: as.Identity,
+	}, nil
+}
+
+func parseBearer(h string) (string, bool) {
+	if len(h) < len("Bearer ")+1 {
+		return "", false
+	}
+	if !strings.EqualFold(h[:len("Bearer ")], "Bearer ") {
+		return "", false
+	}
+	tok := strings.TrimSpace(h[len("Bearer "):])
+	if tok == "" || strings.ContainsAny(tok, " \t\r\n") {
+		return "", false
+	}
+	return tok, true
 }
 
 func sandboxOf(b sandboxbinding.Binding) EventSandbox {
@@ -166,11 +203,6 @@ func sandboxOf(b sandboxbinding.Binding) EventSandbox {
 	}
 }
 
-// parseConnect is tunnel step 2: a classic CONNECT (no :protocol or :path)
-// to an IPv4 a.b.c.d:port with port 1-65535, both spelled canonically. It
-// returns the port. :scheme is not checked: Envoy fills it in itself before
-// the ext_proc sees the headers (and its HTTP/2 codec refuses a client's
-// CONNECT that carries one).
 func parseConnect(r ConnectRequest) (uint16, bool) {
 	if r.Method != "CONNECT" || r.Protocol != "" || r.Path != "" {
 		return 0, false
@@ -192,37 +224,4 @@ func parseAuthority(authority string) (uint16, bool) {
 		return 0, false
 	}
 	return uint16(port), true
-}
-
-// parsePeer decodes %DOWNSTREAM_PEER_CERT% and the unverified claims the
-// decision event records for refusals.
-func parsePeer(encoded string) (*x509.Certificate, *EventPeer) {
-	if encoded == "" {
-		return nil, nil
-	}
-	pemText, err := url.PathUnescape(encoded)
-	if err != nil {
-		return nil, nil
-	}
-	block, rest := pem.Decode([]byte(pemText))
-	if block == nil || block.Type != "CERTIFICATE" || len(rest) > 0 && len(trimSpace(rest)) > 0 {
-		return nil, nil
-	}
-	sum := sha256.Sum256(block.Bytes)
-	peer := &EventPeer{CertSHA256: hex.EncodeToString(sum[:])}
-	cert, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		return nil, peer
-	}
-	if len(cert.URIs) > 0 {
-		peer.URISAN = guestName(cert.URIs[0].String())
-	}
-	return cert, peer
-}
-
-func trimSpace(b []byte) []byte {
-	for len(b) > 0 && (b[0] == '\n' || b[0] == '\r' || b[0] == ' ' || b[0] == '\t') {
-		b = b[1:]
-	}
-	return b
 }

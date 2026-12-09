@@ -51,7 +51,6 @@ var Known = map[string]struct {
 	Guest bool
 }{
 	"component-identity": {TrustBundle: "boxe.dev:component-identity:primary", Signer: "boxe.dev/component-identity", BundleLabel: "component-identity"},
-	"sandbox-identity":   {TrustBundle: "boxe.dev:sandbox-identity:primary", Signer: "boxe.dev/sandbox-identity", BundleLabel: "sandbox-identity"},
 	"egress-mitm":        {TrustBundle: "boxe.dev:egress-mitm:primary", Signer: "boxe.dev/egress-mitm", BundleLabel: "egress-mitm", Guest: true},
 }
 

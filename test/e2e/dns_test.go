@@ -214,7 +214,7 @@ type dnsEvent struct {
 func TestDNSRelay(t *testing.T) {
 	parallelSuite(t, guestMiB(1, 512)+guestMiB(1, 2048), dnsNS)
 	e := &env{t: t, env: dockerEnv(t)}
-	e.mustKubectl("-n", agentNS, "rollout", "status", "ds/"+agentDS, "--timeout=60s")
+	e.mustKubectl("-n", agentNS, "rollout", "status", "deploy/boxe-egress", "--timeout=60s")
 	e.mustKubectl("get", "crd", "egresspolicies.boxe.boxeai.github.io")
 
 	_, _ = e.kubectl("delete", "ns", dnsNS, "--wait=true", "--timeout=120s")
@@ -224,7 +224,7 @@ func TestDNSRelay(t *testing.T) {
 	}
 	td := filepath.Join(root, "test", "e2e", "testdata")
 	e.mustKubectl("-n", dnsNS, "create", "configmap", "dns-probe", "--from-file="+filepath.Join(td, "dns_probe.py"))
-	e.mustKubectl(append(asBoxeController, "apply", "-f", filepath.Join(td, "dns.yaml"))...)
+	e2eApplyBackendFile(t, filepath.Join(td, "dns.yaml"))
 	for _, p := range []string{"dns-guest", "dns-docker"} {
 		dnsEventually(t, "pod "+p, 2*time.Minute, time.Second, func() (bool, string) {
 			_, err := e.kubectl("-n", dnsNS, "get", "pod", p)
@@ -234,8 +234,6 @@ func TestDNSRelay(t *testing.T) {
 	}
 	guestUID := e.jsonpath("pod", "dns-guest", dnsNS, "{.metadata.uid}")
 	dockerUID := e.jsonpath("pod", "dns-docker", dnsNS, "{.metadata.uid}")
-	agentPod := strings.TrimSpace(e.mustKubectl("-n", agentNS, "get", "pod", "-l", "app.kubernetes.io/name=boxe-node",
-		"--field-selector", "spec.nodeName="+dnsNode, "-o", "jsonpath={.items[0].metadata.name}"))
 
 	guest := dnsProber{e: e, pod: "dns-guest", cont: "c"}
 	// The registration and relay come up shortly after the pod is ready.
@@ -338,21 +336,28 @@ func TestDNSRelay(t *testing.T) {
 	})
 
 	t.Run("decision-events", func(t *testing.T) {
-		logs := e.mustKubectl("-n", agentNS, "logs", agentPod)
+		egressPods := strings.Fields(e.mustKubectl("-n", agentNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-egress",
+			"--field-selector=status.phase=Running", "-o", "jsonpath={.items[*].metadata.name}"))
 		var evs []dnsEvent
-		sc := bufio.NewScanner(strings.NewReader(logs))
-		sc.Buffer(make([]byte, 1<<20), 1<<20)
-		for sc.Scan() {
-			l := sc.Text()
-			if !strings.Contains(l, `"msg":"boxe.decision"`) {
+		for _, ep := range egressPods {
+			logs, err := e.kubectl("-n", agentNS, "logs", ep, "-c", "extproc")
+			if err != nil {
 				continue
 			}
-			var ev dnsEvent
-			if err := json.Unmarshal([]byte(l), &ev); err != nil {
-				t.Fatalf("decision event %q: %v", l, err)
-			}
-			if ev.Sandbox.PodUID == guestUID || ev.Sandbox.PodUID == dockerUID {
-				evs = append(evs, ev)
+			sc := bufio.NewScanner(strings.NewReader(logs))
+			sc.Buffer(make([]byte, 1<<20), 1<<20)
+			for sc.Scan() {
+				l := sc.Text()
+				if !strings.Contains(l, `"msg":"boxe.decision"`) {
+					continue
+				}
+				var ev dnsEvent
+				if err := json.Unmarshal([]byte(l), &ev); err != nil {
+					t.Fatalf("decision event %q: %v", l, err)
+				}
+				if ev.Stage == "dns" && (ev.Sandbox.PodUID == guestUID || ev.Sandbox.PodUID == dockerUID) {
+					evs = append(evs, ev)
+				}
 			}
 		}
 		t.Logf("%d decision events for the test's Sandboxes", len(evs))
@@ -368,7 +373,7 @@ func TestDNSRelay(t *testing.T) {
 		}
 		for _, ev := range evs {
 			if ev.Level != "INFO" || ev.Schema != 1 || ev.Component != "dns-relay" || ev.Stage != "dns" || ev.Mode != "Enforce" ||
-				ev.Instance != agentPod || ev.Node != dnsNode || ev.Sandbox.Namespace != dnsNS || ev.DNS.Transport == "" ||
+				!slices.Contains(egressPods, ev.Instance) || ev.Node != dnsNode || ev.Sandbox.Namespace != dnsNS || ev.DNS.Transport == "" ||
 				// Every Sandbox is claimed: .../sandbox/<claim>.
 				ev.Sandbox.SPIFFEID != "spiffe://boxe.local/ns/"+dnsNS+"/sandbox/"+ev.Sandbox.Name ||
 				(ev.DNS.QName != "" && ev.Destination.Host != ev.DNS.QName) {

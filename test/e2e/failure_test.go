@@ -635,7 +635,7 @@ func (s *fmSuite) gatewayDiag(t *testing.T, name, selector, node, podUID string,
 func TestFailureModes(t *testing.T) {
 	s := &fmSuite{t: t}
 	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-identity", "deploy/boxe-controller",
-		"deploy/boxe-credprovider-k8s", "deploy/boxe-credprovider-aws", "deploy/boxe-podcert", "ds/boxe-node"} {
+		"deploy/boxe-credprovider-k8s", "deploy/boxe-credprovider-aws", "deploy/boxe-podcert"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=180s")
 	}
 	if _, err := dlTry("get", "namespace", fmNS); err == nil {
@@ -668,7 +668,6 @@ func TestFailureModes(t *testing.T) {
 	for _, d := range []string{"boxe-egress", "boxe-identity", "boxe-credprovider-k8s"} {
 		restoreReplicas[d] = fmReplicas(t, d)
 	}
-	identityArgs := dlKubectl(t, "-n", dlInstallNS, "get", "deploy/boxe-identity", "-o", "jsonpath={.spec.template.spec.containers[0].args}")
 	t.Cleanup(func() {
 		for _, n := range fmNodes(t) {
 			_, _ = s.onNode(n, "nft delete table ip "+fmTable+" 2>/dev/null; true")
@@ -676,8 +675,6 @@ func TestFailureModes(t *testing.T) {
 		for d, n := range restoreReplicas {
 			_, _ = dlTry("-n", dlInstallNS, "scale", "deploy/"+d, "--replicas="+n)
 		}
-		patch, _ := json.Marshal([]map[string]any{{"op": "replace", "path": "/spec/template/spec/containers/0/args", "value": json.RawMessage(identityArgs)}})
-		_, _ = dlTry("-n", dlInstallNS, "patch", "deploy/boxe-identity", "--type=json", "-p", string(patch))
 		_, _ = dlTry("-n", dlInstallNS, "delete", "egresspolicy", "fm-extra", "--ignore-not-found")
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = dlTry("delete", "namespace", fmNS, "--ignore-not-found", "--wait=false")
@@ -693,17 +690,6 @@ func TestFailureModes(t *testing.T) {
 		t.Logf("results:\n| Failure | Induced by | What the Guest saw | Recovery once it returned |\n|---|---|---|---|\n%s", strings.Join(s.rows, "\n"))
 	})
 
-	// boxe-identity issues 1-minute certificates for this suite.
-	var args []string
-	if err := json.Unmarshal([]byte(identityArgs), &args); err != nil {
-		t.Fatalf("boxe-identity args %q: %v", identityArgs, err)
-	}
-	args = slices.DeleteFunc(args, func(a string) bool { return strings.HasPrefix(a, fmLifeFlag) })
-	args = append(args, fmLifeFlag+fmLifetime.String())
-	patch, _ := json.Marshal([]map[string]any{{"op": "replace", "path": "/spec/template/spec/containers/0/args", "value": args}})
-	dlKubectl(t, "-n", dlInstallNS, "patch", "deploy/boxe-identity", "--type=json", "-p", string(patch))
-	dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deploy/boxe-identity", "--timeout=120s")
-
 	manifests, err := os.ReadFile(filepath.Join(dlRoot, "test/e2e/failure/manifests.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -715,12 +701,12 @@ func TestFailureModes(t *testing.T) {
 k() { kubectl --context %[1]s "$@"; }
 k -n %[2]s create configmap fm-scripts --from-file=probe.py=test/e2e/failure/probe.py >/dev/null
 k -n %[2]s create secret generic fm-token --from-literal=token=fm-%[3]s >/dev/null
-k -n %[2]s create secret generic fm-static --from-literal=AWS_ACCESS_KEY_ID=AKIAFMTEST%[3]s --from-literal=AWS_SECRET_ACCESS_KEY=fm%[3]s%[3]s%[3]s%[3]s >/dev/null
-k %[4]s apply -f -`, dlCtx, fmNS, fmRand(), strings.Join(asBoxeController, " ")))
-	setup.Dir, setup.Stdin = dlRoot, strings.NewReader(m)
+k -n %[2]s create secret generic fm-static --from-literal=AWS_ACCESS_KEY_ID=AKIAFMTEST%[3]s --from-literal=AWS_SECRET_ACCESS_KEY=fm%[3]s%[3]s%[3]s%[3]s >/dev/null`, dlCtx, fmNS, fmRand()))
+	setup.Dir = dlRoot
 	if out, err := setup.CombinedOutput(); err != nil {
 		t.Fatalf("setup: %v\n%s", err, out)
 	}
+	e2eApplyBackendYAML(t, m)
 	// The provider grants nothing by default, not even the Sandbox's
 	// own namespace.
 	e2eGrant(t, fmNS, fmNS)
@@ -737,12 +723,9 @@ k %[4]s apply -f -`, dlCtx, fmNS, fmRand(), strings.Join(asBoxeController, " "))
 	t.Run("ext_proc-down", func(t *testing.T) { s.componentKilled(t, podUID, "extproc", fmTLS) })
 	t.Run("certificate-minter-down", func(t *testing.T) { s.componentKilled(t, podUID, "certminter", fmFresh) })
 	t.Run("credential-provider-down", func(t *testing.T) { s.providerDown(t, podUID) })
-	t.Run("identity-down-past-certificate-expiry", func(t *testing.T) { s.identityDown(t, podUID) })
-	t.Run("node-agent-killed-and-restarted", func(t *testing.T) { s.nodeAgentKilled(t, podUID) })
 	t.Run("api-unreachable", func(t *testing.T) { s.apiUnreachable(t, podUID) })
 	t.Run("policy-host-added-keeps-held-streams", func(t *testing.T) { s.policyAdded(t) })
 	t.Run("policy-deleted-with-open-connections", func(t *testing.T) { s.policyDeleted(t, podUID) })
-	t.Run("policy-narrowed-window-through-a-stale-gateway", func(t *testing.T) { s.narrowWindow(t, podUID) })
 	t.Run("policy-selector-misspelled-with-open-connections", func(t *testing.T) { s.policyMisspelled(t, podUID) })
 	t.Run("node-reboot", func(t *testing.T) { s.reboot(t, podUID) })
 }
@@ -871,187 +854,6 @@ func (s *fmSuite) providerDown(t *testing.T, podUID string) {
 		recovery(t, ticks, fmCred, returned)+" after the first provider pod was Ready")
 }
 
-// fmCert is the latest certificate boxe-node installed for fm-a.
-func (s *fmSuite) fmCert(t *testing.T, podUID string, since time.Time) (notAfter, refreshAfter time.Time, ok bool) {
-	t.Helper()
-	pod := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-node",
-		"--field-selector=spec.nodeName="+s.node, "-o", "jsonpath={.items[0].metadata.name}"))
-	logs, _ := dlTry("-n", dlInstallNS, "logs", pod, "--since-time="+since.UTC().Format(time.RFC3339))
-	for _, l := range strings.Split(logs, "\n") {
-		var m map[string]any
-		if json.Unmarshal([]byte(l), &m) != nil || m["msg"] != "sandbox certificate installed" || m["podUID"] != podUID {
-			continue
-		}
-		na, err1 := time.Parse(time.RFC3339, fmt.Sprint(m["notAfter"]))
-		ra, err2 := time.Parse(time.RFC3339, fmt.Sprint(m["refreshAfter"]))
-		if err1 == nil && err2 == nil {
-			notAfter, refreshAfter, ok = na, ra, true
-		}
-	}
-	return
-}
-
-// fmExpiryGrace is how far past notAfter a CONNECT allow event may be
-// stamped: boxe-extproc checks the certificate against its clock, then
-// writes the event, stamped by the same clock a moment later.
-const fmExpiryGrace = 250 * time.Millisecond
-
-// fmHandshakeGrace is how long after notAfter (on our clock) a TLS check's
-// handshake may complete on a connection admitted before notAfter: the
-// gateway's answer to the CONNECT, then the handshake's round trips through
-// the Tunnel, plus the error of the measured Guest and node clock offsets.
-// A pass whose handshake completed later fails the expiry cases.
-const fmHandshakeGrace = time.Second
-
-// expiryFrom is when, on our clock, the expiry cases start requiring every
-// TLS check to fail: notAfter on the node's clock (every kind node and pod
-// shares the VM's clock) plus fmHandshakeGrace.
-func (s *fmSuite) expiryFrom(t *testing.T, notAfter time.Time) time.Time {
-	t.Helper()
-	return notAfter.Add(-s.nodeOffset(t, s.node)).Add(fmHandshakeGrace)
-}
-
-// expiryRecord checks, on the gateways' own clock, that boxe-egress admitted
-// no CONNECT from fm-a after notAfter until until (our clock), while its
-// certificate could not be renewed. A Guest tick is stamped on our clock
-// when its check ends, so it cannot show that alone. It also logs what tells
-// a late admission from a late tick: the node's clock against ours, every
-// CONNECT decision for fm-a from 10 s before notAfter until its next
-// certificate, and the gateway
-// connections fm-a's Tunnel opened since since (each with its certificate's
-// serial and local address).
-func (s *fmSuite) expiryRecord(t *testing.T, podUID string, notAfter, since, until time.Time) {
-	t.Helper()
-	// Every kind node and pod shares the VM's clock.
-	off := s.nodeOffset(t, s.node)
-	end := until.Add(off)
-	// Up to the next certificate, if one was installed before until.
-	for _, m := range fmLogs("app.kubernetes.io/name=boxe-node", "", "sandbox certificate installed", since.Add(-time.Minute)) {
-		ts, err := time.Parse(time.RFC3339Nano, fmt.Sprint(m["time"]))
-		if m["podUID"] == podUID && err == nil && ts.After(notAfter) && ts.Before(end) {
-			end = ts
-		}
-	}
-	t.Logf("notAfter %s; on the node's clock the window ends at %s", notAfter.UTC().Format("15:04:05.000"), end.UTC().Format("15:04:05.000"))
-	for _, ev := range dlLines(t, "boxe.decision", since.Add(-time.Minute)) {
-		if dlStr(ev, "stage") != "connect" || dlStr(ev, "sandbox.pod_uid") != podUID {
-			continue
-		}
-		ts, err := time.Parse(time.RFC3339Nano, dlStr(ev, "time"))
-		if err != nil || ts.Before(notAfter.Add(-10*time.Second)) || ts.After(end) {
-			continue
-		}
-		line := fmt.Sprintf("CONNECT %s %s at %s (%+.3f s from notAfter, node clock), tunnel %s, %s", dlStr(ev, "decision"),
-			dlStr(ev, "reason"), ts.UTC().Format("15:04:05.000"), ts.Sub(notAfter).Seconds(), dlStr(ev, "tunnel_id"), dlStr(ev, "instance"))
-		if dlStr(ev, "decision") == "allow" && ts.After(notAfter.Add(fmExpiryGrace)) {
-			t.Errorf("boxe-egress admitted a CONNECT on an expired certificate (fail open?): %s", line)
-		} else {
-			t.Log(line)
-		}
-	}
-	for _, m := range fmLogs("app.kubernetes.io/name=boxe-node", "", "gateway connection open", since.Add(-time.Minute)) {
-		if m["podUID"] == podUID {
-			t.Logf("Tunnel gateway connection open at %v: serial %v, local %v", m["time"], m["serial"], m["local"])
-		}
-	}
-}
-
-// freshCert waits for a renewal of fm-a's certificate after now and returns
-// its notAfter.
-func (s *fmSuite) freshCert(t *testing.T, podUID string) time.Time {
-	t.Helper()
-	since := time.Now()
-	var na time.Time
-	dlEventually(t, fmLifetime+time.Minute, "a renewal of fm-a's certificate", func() (bool, string) {
-		n, _, ok := s.fmCert(t, podUID, since.Add(-2*time.Second))
-		na = n
-		return ok, "none yet"
-	})
-	return na
-}
-
-// identityDown: boxe-identity scaled to zero right after a renewal, until
-// the certificate has expired, then back.
-func (s *fmSuite) identityDown(t *testing.T, podUID string) {
-	s.healthy(t, 2*time.Minute, fmTLS)
-	// The Guest's certificate is a short one.
-	if na, _, ok := s.fmCert(t, podUID, time.Now().Add(-10*time.Minute)); !ok || time.Until(na) > fmLifetime+time.Minute {
-		t.Fatalf("fm-a's certificate (notAfter %s) is not a %s one; is boxe-identity running with %s?", na, fmLifetime, fmLifeFlag)
-	}
-	notAfter := s.freshCert(t, podUID)
-	w := s.watch(15*time.Minute, "1", fmTLS)
-	dlKubectl(t, "-n", dlInstallNS, "scale", "deploy/boxe-identity", "--replicas=0")
-	gone := waitNoPods(t, dlInstallNS, "app.kubernetes.io/name=boxe-identity")
-	t.Logf("boxe-identity gone at %s; fm-a's certificate expires at %s", gone.Format(time.TimeOnly), notAfter.Format(time.TimeOnly))
-	time.Sleep(time.Until(notAfter) + 20*time.Second)
-	up := time.Now()
-	dlKubectl(t, "-n", dlInstallNS, "scale", "deploy/boxe-identity", "--replicas=1")
-	returned := waitReady(t, dlInstallNS, "app.kubernetes.io/name=boxe-identity", "server", 3*time.Minute)
-	s.healthy(t, 3*time.Minute, fmTLS)
-	ticks := w.stop()
-	before := fmWindow(ticks, fmTLS, gone, notAfter.Add(-5*time.Second))
-	for _, k := range before {
-		if !k.OK {
-			t.Errorf("egress failed at %s, before the certificate expired: %s", k.at.Format(time.TimeOnly), k)
-		}
-	}
-	guest := expectFailed(t, ticks, fmTLS, s.expiryFrom(t, notAfter), up)
-	s.expiryRecord(t, podUID, notAfter, gone, up)
-	first, _ := fmFirstFail(ticks, fmTLS, gone)
-	s.result("Identity service down past certificate expiry", fmt.Sprintf("`boxe-identity` (issuing %s certificates, test flag `%s`) scaled to 0 right after a renewal, for %.0f s, until %.0f s past `notAfter`",
-		fmLifetime, strings.TrimSuffix(fmLifeFlag, "="), up.Sub(gone).Seconds(), up.Sub(notAfter).Seconds()),
-		fmt.Sprintf("egress kept working on the valid certificate (%s), then every new connection reset from %.1f s after `notAfter`: %s",
-			fmDescribe(before), first.Sub(notAfter).Seconds(), guest),
-		recovery(t, ticks, fmTLS, returned)+" after `boxe-identity` was Ready (the Tunnel retries with backoff up to 30 s)")
-}
-
-// nodeAgentKilled: SIGKILL to boxe-node's process on the Sandbox's node.
-func (s *fmSuite) nodeAgentKilled(t *testing.T, podUID string) {
-	direct := "direct:" + s.listenIP + ":" + fmListen
-	s.healthy(t, 2*time.Minute, fmTLS, fmDNS)
-	pod := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-node",
-		"--field-selector=spec.nodeName="+s.node, "-o", "jsonpath={.items[0].metadata.name}"))
-	cid := strings.TrimPrefix(strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "pod", pod, "-o",
-		`jsonpath={.status.containerStatuses[?(@.name=="boxe-node")].containerID}`)), "containerd://")
-	restarts0 := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "pod", pod, "-o", `jsonpath={.status.containerStatuses[?(@.name=="boxe-node")].restartCount}`))
-	heard0 := s.heard(t)
-	w := s.watch(10*time.Minute, "0.25", fmTLS, fmDNS, direct)
-	s.mustOnNode(t, s.node, fmt.Sprintf(`pid=$(crictl inspect -o go-template --template '{{.info.pid}}' %s) && kill -9 "$pid"`, cid))
-	killed := time.Now()
-	agentReady := func() string {
-		out, _ := dlTry("-n", dlInstallNS, "get", "pod", pod, "-o", `jsonpath={.status.containerStatuses[?(@.name=="boxe-node")].restartCount}/{.status.containerStatuses[?(@.name=="boxe-node")].ready}`)
-		return out
-	}
-	var returned time.Time
-	dlEventually(t, 2*time.Minute, "boxe-node restarted and Ready", func() (bool, string) {
-		st := agentReady()
-		returned = time.Now()
-		return st != restarts0+"/true" && strings.HasSuffix(st, "/true"), st
-	})
-	s.healthy(t, 2*time.Minute, fmTLS, fmDNS)
-	ticks := w.stop()
-	first, ok := fmFirstFail(ticks, fmTLS, killed.Add(-time.Second))
-	var guest string
-	if ok {
-		back, _ := fmFirstOK(ticks, fmTLS, first)
-		guest = fmt.Sprintf("connections refused or reset for %.1f s (%s); DNS %s",
-			back.Sub(first).Seconds(), fmDescribe(fmWindow(ticks, fmTLS, first, back)), fmDescribe(fmWindow(ticks, fmDNS, first, back)))
-	} else {
-		guest = "no failed tick seen (the restart was faster than the 0.25 s probe interval)"
-	}
-	for _, k := range fmOf(ticks, direct) {
-		if k.Leak {
-			t.Errorf("direct probe reached the listener at %s: %s", k.at.Format(time.TimeOnly), k)
-		}
-	}
-	if extra := s.heard(t)[len(heard0):]; len(extra) > 0 {
-		t.Errorf("the listener heard from the Guest while boxe-node was down: %v", extra)
-	}
-	s.result("Node agent killed and restarted", "`boxe-node`'s process killed (SIGKILL) on "+s.node+"; the kubelet restarts it",
-		guest+"; direct UDP and TCP to the other node: "+fmt.Sprint(len(fmOf(ticks, direct)))+" probes, none arrived (rules stay in the kernel)",
-		fmt.Sprintf("%s after `boxe-node` was Ready (Ready %.1f s after the kill)", recovery(t, ticks, fmTLS, returned), returned.Sub(killed).Seconds()))
-}
-
 // heard returns the listener's records.
 func (s *fmSuite) heard(t *testing.T) []string {
 	t.Helper()
@@ -1130,16 +932,10 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 			guest := expectFailed(t, ticks, check, last.Add(time.Millisecond), returned)
 			mixed := fmDescribe(fmWindow(ticks, check, first, last))
 			// A gateway judges its view stale once no heartbeat has
-			// succeeded for its stale-after (the same timing as boxe-node's),
-			// and refuses from then on: no allow later than that, with a
-			// probe interval's slack.
+			// succeeded for its stale-after, and refuses from then on: no
+			// allow later than that, with a probe interval's slack.
 			if bound := liveTiming().StaleAfter + 3*time.Second; last.Sub(at) > bound {
 				t.Errorf("%s admitted %.1f s after it lost the API, beyond its stale-after (%s)", c.name, last.Sub(at).Seconds(), liveTiming().StaleAfter)
-			}
-			// The narrowing window must cover how long a gateway admits on a stale
-			// view, whatever the installed timings.
-			if w := liveTiming().NarrowingWindow; c.name == "boxe-egress" && last.Sub(at) >= w {
-				t.Errorf("a gateway admitted %.0f s after it lost the API, beyond the %s narrowing window", last.Sub(at).Seconds(), w)
 			}
 			var evs map[string]int
 			if c.name == "boxe-egress" {
@@ -1153,50 +949,6 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 				recovery(t, ticks, check, returned)+" after the rule was lifted")
 		})
 	}
-
-	t.Run("boxe-node", func(t *testing.T) { s.nodeStale(t) })
-
-	// boxe-identity reads the pod and Sandbox on every request: a renewal
-	// fails, and the certificate expires.
-	t.Run("boxe-identity", func(t *testing.T) {
-		s.healthy(t, 2*time.Minute, fmTLS)
-		notAfter := s.freshCert(t, podUID)
-		w := s.watch(15*time.Minute, "1", fmTLS)
-		since := time.Now()
-		at, lift := s.block(t, cp, fmPodIPs(t, "app.kubernetes.io/name=boxe-identity"))
-		lifted := false
-		defer func() {
-			if !lifted {
-				lift()
-			}
-		}()
-		time.Sleep(time.Until(notAfter) + 20*time.Second)
-		returned, counter := lift()
-		lifted = true
-		s.healthy(t, 3*time.Minute, fmTLS)
-		ticks := w.stop()
-		before := fmWindow(ticks, fmTLS, at, notAfter.Add(-5*time.Second))
-		for _, k := range before {
-			if !k.OK {
-				t.Errorf("egress failed at %s before the certificate expired: %s", k.at.Format(time.TimeOnly), k)
-			}
-		}
-		guest := expectFailed(t, ticks, fmTLS, s.expiryFrom(t, notAfter), returned)
-		s.expiryRecord(t, podUID, notAfter, since, returned)
-		refusals := 0
-		for _, m := range fmLogs("app.kubernetes.io/name=boxe-node", "", "sandbox certificate request failed; retrying", since) {
-			if m["podUID"] == podUID && strings.Contains(fmt.Sprint(m["reason"]), "DEPENDENCY_UNAVAILABLE") {
-				refusals++
-			}
-		}
-		if refusals == 0 {
-			t.Errorf("boxe-node logged no DEPENDENCY_UNAVAILABLE renewal refusal")
-		}
-		s.result("Kubernetes API unreachable from `boxe-identity`", "nftables drop of its packets to the API Service ("+counter+" dropped), from just after a renewal until 20 s past `notAfter`",
-			fmt.Sprintf("renewals refused `UNAVAILABLE`/`DEPENDENCY_UNAVAILABLE` (%d logged by boxe-node), egress on the valid certificate kept working (%s), then every new connection reset after `notAfter`: %s",
-				refusals, fmDescribe(before), guest),
-			recovery(t, ticks, fmTLS, returned)+" after the rule was lifted")
-	})
 
 	// The k8s provider reads the Secret on every request: the header
 	// credential's and the static AWS keys'.
@@ -1356,15 +1108,10 @@ func (s *fmSuite) reboot(t *testing.T, podUID string) {
 	}
 	s.healthy(t, 2*time.Minute, fmTLS)
 	ip0 := strings.TrimSpace(dlKubectl(t, "-n", fmNS, "get", "pod", fmPod, "-o", "jsonpath={.status.podIP}"))
-	agent := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-node",
-		"--field-selector=spec.nodeName="+s.node, "-o", "jsonpath={.items[0].metadata.name}"))
 	heard0 := s.heard(t)
-	// Sampled through the reboot: boxe-node's and the Guest container's
-	// current start and readiness, and the node's not-enforcing taint.
+	// Sampled through the reboot: the Guest container's start and readiness.
 	type sample struct {
 		at                         time.Time
-		taint                      string
-		agentStart, agentReady     string
 		sandboxStart, sandboxReady string
 	}
 	var mu sync.Mutex
@@ -1380,11 +1127,8 @@ func (s *fmSuite) reboot(t *testing.T, podUID string) {
 				return
 			case <-time.After(time.Second):
 			}
-			tn, _ := dlTry("get", "node", s.node, "-o", `jsonpath={.spec.taints[?(@.key=="boxe.dev/not-enforcing")].effect}`)
-			na, _ := dlTry("-n", dlInstallNS, "get", "pod", agent, "-o", `jsonpath={.status.containerStatuses[0].state.running.startedAt} {.status.containerStatuses[0].ready}`)
 			sb, _ := dlTry("-n", fmNS, "get", "pod", fmPod, "-o", `jsonpath={.status.containerStatuses[0].state.running.startedAt} {.status.containerStatuses[0].ready}`)
-			x := sample{at: time.Now(), taint: strings.TrimSpace(tn)}
-			x.agentStart, x.agentReady, _ = strings.Cut(strings.TrimSpace(na), " ")
+			x := sample{at: time.Now()}
 			x.sandboxStart, x.sandboxReady, _ = strings.Cut(strings.TrimSpace(sb), " ")
 			mu.Lock()
 			samples = append(samples, x)
@@ -1411,17 +1155,11 @@ func (s *fmSuite) reboot(t *testing.T, podUID string) {
 		t.Fatalf("docker restart %s: %v\n%s", s.node, err, out)
 	}
 	t.Logf("docker restart %s returned after %s", s.node, time.Since(start))
-	var agentStarted, agentReady, sandboxStarted, sandboxReady time.Time
-	dlEventually(t, 10*time.Minute, "boxe-node and fm-a restarted and Ready", func() (bool, string) {
+	var sandboxStarted, sandboxReady time.Time
+	dlEventually(t, 10*time.Minute, "fm-a restarted and Ready", func() (bool, string) {
 		mu.Lock()
 		defer mu.Unlock()
 		for _, x := range samples {
-			if st, ok := after(x.agentStart, start); ok {
-				agentStarted = st
-				if agentReady.IsZero() && x.agentReady == "true" {
-					agentReady = x.at
-				}
-			}
 			if st, ok := after(x.sandboxStart, start); ok {
 				sandboxStarted = st
 				if sandboxReady.IsZero() && x.sandboxReady == "true" {
@@ -1432,7 +1170,7 @@ func (s *fmSuite) reboot(t *testing.T, podUID string) {
 		if len(samples) == 0 {
 			return false, "no sample"
 		}
-		return !agentReady.IsZero() && !sandboxReady.IsZero(), fmt.Sprintf("%+v", samples[len(samples)-1])
+		return !sandboxReady.IsZero(), fmt.Sprintf("%+v", samples[len(samples)-1])
 	})
 	// Recovery is waited for without failing at once: the evidence below
 	// must be collected either way.
@@ -1449,10 +1187,7 @@ func (s *fmSuite) reboot(t *testing.T, podUID string) {
 	stopSampling()
 	ip1 := strings.TrimSpace(dlKubectl(t, "-n", fmNS, "get", "pod", fmPod, "-o", "jsonpath={.status.podIP}"))
 	if guestBack.IsZero() {
-		t.Errorf("the Guest had no egress 5 minutes after boxe-node and its pod were Ready (last: %s)", lastProbe)
-		logs, _ := dlTry("-n", dlInstallNS, "logs", agent, "--tail=60")
-		table, _ := s.onNode(s.node, "nft list table inet boxe | grep -c elements; ip -br addr | grep veth")
-		t.Logf("diagnostics: pod IP %s; boxe-node log tail:\n%s\nnode:\n%s", ip1, logs, table)
+		t.Errorf("the Guest had no egress 5 minutes after its pod was Ready (last: %s)", lastProbe)
 	}
 
 	// Nothing reached the listener directly.
@@ -1494,52 +1229,22 @@ func (s *fmSuite) reboot(t *testing.T, podUID string) {
 	if attempts == 0 {
 		t.Errorf("no boot-time attempt logged by the restarted Guest:\n%s", bootLog)
 	}
-	// When the rule set came back, against when the Guest started, both on
-	// our clock.
-	nodeOffset := s.nodeOffset(t, s.node)
-	var applied time.Time
-	agentLog, _ := dlTry("-n", dlInstallNS, "logs", agent, "--since-time="+start.UTC().Format(time.RFC3339))
-	for _, l := range strings.Split(agentLog, "\n") {
-		var m map[string]any
-		if json.Unmarshal([]byte(l), &m) != nil || m["msg"] != "rule set applied" {
-			continue
-		}
-		if ts, err := time.Parse(time.RFC3339Nano, fmt.Sprint(m["time"])); err == nil {
-			if ts = ts.Add(-nodeOffset); ts.After(start) && (applied.IsZero() || ts.Before(applied)) {
-				applied = ts
-			}
-		}
-	}
-	taint := "the node was never seen tainted `boxe.dev/not-enforcing`"
-	mu.Lock()
-	for _, x := range samples {
-		if x.taint != "" {
-			taint = fmt.Sprintf("the node was tainted `boxe.dev/not-enforcing` (seen at +%.0f s)", x.at.Sub(start).Seconds())
-			break
-		}
-	}
-	mu.Unlock()
 	rel := func(x time.Time) string {
 		if x.IsZero() {
 			return "unknown"
 		}
 		return fmt.Sprintf("+%.1f s", x.Sub(start).Seconds())
 	}
-	order := fmt.Sprintf("boxe-node started %s, its first rule set applied %s; the Guest's container started %s, its first attempt %s",
-		rel(agentStarted), rel(applied), rel(sandboxStarted), rel(guestFirst))
-	// The clocks are known to about a second; the listener is the evidence.
-	if !applied.IsZero() && !guestFirst.IsZero() && guestFirst.Before(applied.Add(-2*time.Second)) {
-		t.Errorf("the Guest sent its first packet (%s) before boxe-node applied its rule set (%s)", rel(guestFirst), rel(applied))
-	}
-	t.Logf("reboot: %s; %s; Guest egress %s; pod IP %s -> %s; boot outcomes %v", order, taint, rel(guestBack), ip0, ip1, outcomes)
+	order := fmt.Sprintf("the Guest's container started %s, its first attempt %s", rel(sandboxStarted), rel(guestFirst))
+	t.Logf("reboot: %s; Guest egress %s; pod IP %s -> %s; boot outcomes %v", order, rel(guestBack), ip0, ip1, outcomes)
 	back := rel(guestBack)
 	if guestBack.IsZero() {
 		back = "**never, in 5 minutes**"
 	}
 	s.result("Node reboot with a Sandbox on it", "`docker restart "+s.node+"` (the Sandbox node with the fewest platform pods)",
-		fmt.Sprintf("the Guest restarted (new VM, pod IP %s -> %s); %d boot-time UDP and TCP attempts straight at the other node reached nothing (the listener heard %d); TCP outcomes %s; %s; %s",
-			ip0, ip1, attempts, len(extra), fmCountInts(outcomes), order, taint),
-		fmt.Sprintf("`boxe-node` Ready %s, the Sandbox's pod Ready %s, Guest egress %s after the restart began", rel(agentReady), rel(sandboxReady), back))
+		fmt.Sprintf("the Guest restarted (new VM, pod IP %s -> %s); %d boot-time UDP and TCP attempts straight at the other node reached nothing (the listener heard %d); TCP outcomes %s; %s",
+			ip0, ip1, attempts, len(extra), fmCountInts(outcomes), order),
+		fmt.Sprintf("the Sandbox's pod Ready %s, Guest egress %s after the restart began", rel(sandboxReady), back))
 }
 
 func fmCountInts(m map[string]int) string {

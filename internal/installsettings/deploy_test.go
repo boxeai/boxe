@@ -153,13 +153,12 @@ var flagRE = regexp.MustCompile(`^--?([a-z-]+)=(.*)$`)
 // left to a flag's default would not follow the ConfigMap.
 var required = map[string][]string{
 	"boxe/boxe-controller:dev run":       {"trust-domain", "sandbox-runtime-classes"},
-	"boxe/boxe-extproc:dev run":          {"trust-domain"},
+	"boxe/boxe-extproc:dev run":          {"trust-domain", "sandbox-runtime-classes"},
 	"boxe/boxe-certminter:dev run":       {"trust-domain"},
 	"boxe/boxe-credprovider-aws:dev run": {"trust-domain"},
 	"boxe/boxe-credprovider-k8s:dev run": {"trust-domain"},
 	"boxe/boxe-identity:dev run":         {"trust-domain", "sandbox-runtime-classes"},
 	"boxe/boxe-podcert:dev run":          {"trust-domain"},
-	"boxe/boxe-node:dev ":                {"trust-domain", "sandbox-runtime-classes"},
 	"boxe/boxe-identity:dev init":        nil,
 	"boxe/boxe-ca:dev rotate":            nil,
 }
@@ -248,7 +247,7 @@ func TestInstallSettingsSourced(t *testing.T) {
 			}
 		}
 	}
-	for _, k := range []string{"boxe/boxe-controller:dev run", "boxe/boxe-extproc:dev run", "boxe/boxe-node:dev "} {
+	for _, k := range []string{"boxe/boxe-controller:dev run", "boxe/boxe-extproc:dev run", "boxe/boxe-identity:dev run"} {
 		if !seen[k] {
 			t.Errorf("no manifest runs %s", k)
 		}
@@ -265,7 +264,9 @@ func TestRequiredCoversBinaries(t *testing.T) {
 	}
 	for _, dir := range dirs {
 		bin := filepath.Base(dir)
-		if bin == "boxectl" {
+		// boxectl is a CLI; boxe-forwarder is rendered into Sandbox pods by
+		// boxe-controller (checked in internal/sandboxrender), not a chart pod.
+		if bin == "boxectl" || bin == "boxe-forwarder" {
 			continue
 		}
 		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))

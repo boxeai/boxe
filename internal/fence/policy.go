@@ -70,8 +70,8 @@ func WantFence(ns *corev1.Namespace) bool {
 
 // DesiredNetworkPolicy returns the exact boxe-fence NetworkPolicy for a Team
 // namespace: pods labelled boxe.dev/fenced=true may open TCP connections only
-// to boxe-egress's port in installNamespace, and accept connections only from
-// boxe-egress in installNamespace.
+// to boxe-egress's port in installNamespace, and accept no inbound connections
+// (conntrack permits replies to outbound connections).
 func DesiredNetworkPolicy(namespace, installNamespace string) *networkingv1.NetworkPolicy {
 	if installNamespace == "" {
 		installNamespace = installsettings.Namespace
@@ -107,18 +107,6 @@ func DesiredNetworkPolicy(namespace, installNamespace string) *networkingv1.Netw
 					},
 					Ports: []networkingv1.NetworkPolicyPort{
 						{Protocol: &tcp, Port: &port},
-					},
-				},
-			},
-			Ingress: []networkingv1.NetworkPolicyIngressRule{
-				{
-					From: []networkingv1.NetworkPolicyPeer{
-						{
-							NamespaceSelector: nsSel.DeepCopy(),
-							PodSelector: &metav1.LabelSelector{
-								MatchLabels: map[string]string{"app.kubernetes.io/name": EgressApp},
-							},
-						},
 					},
 				},
 			},

@@ -31,20 +31,6 @@ func TestSummaryUsesPublishedSettings(t *testing.T) {
 	}
 }
 
-// With the trust domain known, a certificate record under another trust
-// domain is a mismatch, not this Sandbox's identity.
-func TestRecordUnderAnotherTrustDomain(t *testing.T) {
-	o := standard(t)
-	o.settings = otherInstall // the record names boxe.local
-	s := getSummary(t, newWorld(t, o))
-	if s.Certificate.Issued || !hasWarning(s, "the certificate record names spiffe://boxe.local/") {
-		t.Fatalf("%+v %v", s.Certificate, s.Warnings)
-	}
-	if s.SPIFFEID != "spiffe://example.org/ns/research/sandbox/alice-coding" {
-		t.Errorf("SPIFFE ID %s", s.SPIFFEID)
-	}
-}
-
 // Unreadable settings: nothing is guessed. Placeholders, and warnings that
 // say why.
 func TestSettingsUnreadable(t *testing.T) {

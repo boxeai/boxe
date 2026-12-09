@@ -1,18 +1,16 @@
 # Alert rules for boxe, as a Prometheus Operator PrometheusRule:
-# boxe-node's API freshness, the Egress Gateway's API freshness, rejected
-# policies, Sandbox Token readiness, Credential Provider failures and the
-# decision log. Optional: it is not in the boxe chart, because the
-# PrometheusRule CRD exists only where the Prometheus Operator is installed
-# (kind has none). Apply it there with
+# the Egress Gateway's API freshness, rejected policies, Sandbox Token
+# readiness, Credential Provider failures and the decision log. Optional: it
+# is not in the boxe chart, because the PrometheusRule CRD exists only where
+# the Prometheus Operator is installed (kind has none). Apply it there with
 #
 #   kubectl apply -f deploy/monitoring/prometheus-rules.yaml
 #
 # or copy spec.groups into a plain Prometheus rule file. Scrape targets are
 # the install's job: these rules expect boxe-egress's extproc container
-# (:9091/metrics), boxe-controller and boxe-identity (:9091/metrics) and
-# boxe-node (the node's address, :9465/metrics) to be scraped with a pod
-# label, as the Operator's PodMonitor and the usual kubernetes_sd
-# relabelling give.
+# (:9091/metrics), boxe-controller and boxe-identity (:9091/metrics) to be
+# scraped with a pod label, as the Operator's PodMonitor and the usual
+# kubernetes_sd relabelling give.
 #
 # Each alert links its runbook in docs/guides/operations.md. Every metric and
 # label value named here is checked against the code by
@@ -25,25 +23,6 @@ metadata:
   labels: {app.kubernetes.io/part-of: boxe}
 spec:
   groups:
-  - name: boxe-node
-    rules:
-    # boxe-node cannot prove its view of the API fresh (a watch not
-    # established, or no successful GET of its own Node, for 30 s). Its DNS
-    # relay answers SERVFAIL for every name, for every Sandbox on that node;
-    # Tunnel egress keeps working. The gauge is 1 from start-up until the
-    # first proof, normally a second or two: the 1m keeps a restart from
-    # paging.
-    - alert: BoxeNodeAPIStale
-      expr: max by (pod) (boxe_node_api_stale) == 1
-      for: 1m
-      labels: {severity: critical}
-      annotations:
-        summary: boxe-node {{ $labels.pod }} cannot reach the Kubernetes API (stale)
-        description: >-
-          boxe-node {{ $labels.pod }} has had no established watch or no successful heartbeat for at least 30 s. Every
-          Sandbox on its node gets SERVFAIL for every DNS name until the node reaches the API again; the rule set and
-          Tunnel egress are unchanged.
-        runbook_url: docs/guides/operations.md#runbook-boxe-node-api-stale
   - name: boxe-gateway-freshness
     rules:
     # boxe-egress's processor cannot prove its view of the API fresh (a

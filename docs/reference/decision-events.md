@@ -13,7 +13,7 @@ Every enforcement decision (allow or deny) writes one UTF-8 JSON line with `"msg
 | `component` | Pod / container | Stages |
 |---|---|---|
 | `egress-gateway` | `boxe-egress` (`extproc`; Envoy emits `extproc_unavailable` and select `body_too_large`) | `connect` (tunnel CONNECT), `connection` (TLS SNI verdict), `request` (HTTP request) |
-| `dns-relay` | `boxe-node` | `dns` (DNS query) |
+| `dns-relay` | `boxe-egress` (`extproc`, `POST /dns-query`) | `dns` (DNS query) |
 
 Read across all replicas (`kubectl logs deploy/...` reads only one pod). Guests also see `boxe-deny-reason` in HTTP responses.
 
@@ -50,7 +50,7 @@ Keys are `snake_case`; empty fields are omitted. Untrusted strings (`destination
 
 ### `egress-gateway` (`connect`, `connection`, `request`)
 
-- **`connect`:** `connect_accepted` (allow); denies: `connect_malformed` (400), `certificate_invalid`, `sandbox_not_found`, `sandbox_uid_mismatch`, `pod_not_found`, `pod_uid_mismatch`, `pod_not_active`, `sandbox_not_claimed`, `binding_ambiguous`, `claim_mismatch`, `no_egress_policy` (403); `identity_state_unknown`, `policy_unknown`, `extproc_unavailable` (503).
+- **`connect`:** `connect_accepted` (allow); denies: `connect_malformed` (400), `token_invalid`, `source_ip_mismatch`, `runtime_class_not_allowed`, `sandbox_in_system_namespace`, `sandbox_not_found`, `sandbox_uid_mismatch`, `pod_not_found`, `pod_uid_mismatch`, `pod_not_active`, `sandbox_not_claimed`, `binding_ambiguous`, `no_egress_policy` (403); `rate_limited` (429); `identity_state_unknown`, `policy_unknown`, `extproc_unavailable` (503).
 - **`connection` (TLS):** `rule_matched` (allow); denies (connection closed): `not_covered`, `policy_rejected`, `sni_missing`, `protocol_unsupported`, `policy_unknown`.
 - **`request`:** `rule_matched` (allow); denies:
   - `403`: `request_malformed`, `policy_unknown`, `host_sni_mismatch`, `not_covered`, `policy_rejected`, `route_not_matched` (or Audit `would_deny`), `path_not_canonical` (or Audit `would_deny`), `credential_refused`
@@ -70,13 +70,12 @@ Each producer enforces a per-Sandbox token bucket (`--event-rate` default `100`/
 
 ## Metrics
 
-All metric labels use bounded enums (never hosts, paths, or Sandbox names). Endpoints: `:9091/metrics` (`boxe-extproc`, `boxe-controller`, `boxe-identity`), `:9465/metrics` (`boxe-node`), `:15021/stats/prometheus` (Envoy).
+All metric labels use bounded enums (never hosts, paths, or Sandbox names). Endpoints: `:9091/metrics` (`boxe-extproc`, `boxe-controller`, `boxe-identity`), `:15021/stats/prometheus` (Envoy).
 
 | Group | Metrics |
 |---|---|
 | Decisions (all enforcers) | `boxe_decisions_total{component,stage,decision,reason,verdict,mode}`, `boxe_decision_events_suppressed_total{component,stage,decision,reason}`, `boxe_decision_event_summaries_total{component}`, `boxe_decision_event_write_errors_total{component}` |
 | `boxe-egress` | `boxe_egress_api_stale`, `boxe_egress_connection_records_total{result}`, `boxe_egress_connection_log_lag_bytes`, `boxe_egress_connection_rule_unrecovered_total`, `boxe_credential_fetches_total{result}`, `boxe_credential_fetch_duration_seconds{outcome}` |
-| `boxe-node` | `boxe_node_api_stale`, `boxe_node_table_owned`, `boxe_node_pod_interface_bypasses`, `boxe_node_quarantined_interfaces`, `boxe_node_policy_narrowings_total`, `boxe_node_tunnel_policy_resets_total{phase}` |
-| `boxe-controller` & `boxe-identity` | `boxe_egress_policies{state,reason,mode}`, `boxe_egress_policy_{status_writes_total,status_syncs_total}`, `boxe_sandbox_reconciles_total{result}`, `boxe_identity_token_ready{component}` |
+| `boxe-controller` & `boxe-identity` | `boxe_egress_policies{state,reason,mode}`, `boxe_egress_policy_{status_writes_total,status_syncs_total}`, `boxe_fence_reconciles_total{result}`, `boxe_sandbox_reconciles_total{result}`, `boxe_identity_token_ready{component}` |
 
 Alerts and runbooks: [Operations](../guides/operations.md).

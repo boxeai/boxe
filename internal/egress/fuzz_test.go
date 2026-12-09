@@ -202,24 +202,22 @@ func FuzzParseAuthority(f *testing.F) {
 	})
 }
 
-// FuzzParsePeer decodes arbitrary %DOWNSTREAM_PEER_CERT% values: no panic,
-// a certificate only with its event claims, and those bounded.
-func FuzzParsePeer(f *testing.F) {
-	w := newWorld(&testing.T{})
-	good := w.leaf(&testing.T{}, w.id, nil)
-	f.Add(good)
-	f.Add(good + "%0A%0A")
-	f.Add(good + good)
-	f.Add(good[:len(good)/2])
-	f.Add("%zz")
-	f.Add("-----BEGIN CERTIFICATE-----%0AAAAA%0A-----END CERTIFICATE-----%0A")
-	f.Fuzz(func(t *testing.T, encoded string) {
-		cert, peer := parsePeer(encoded)
-		if cert != nil && peer == nil {
-			t.Fatal("certificate without event claims")
-		}
-		if peer != nil && (len(peer.CertSHA256) != 64 || len(peer.URISAN) > maxName || !utf8.ValidString(peer.URISAN)) {
-			t.Fatalf("peer %+v", peer)
+// FuzzParseBearer parses arbitrary Authorization / Proxy-Authorization headers
+// and JWT expiry extraction without panicking.
+func FuzzParseBearer(f *testing.F) {
+	f.Add("Bearer eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE3MDAwMDAwMDB9.sig")
+	f.Add("bearer tok")
+	f.Add("Basic abc")
+	f.Add("Bearer ")
+	f.Add("Bearer a b")
+	f.Add("")
+	f.Fuzz(func(t *testing.T, header string) {
+		tok, ok := parseBearer(header)
+		if ok {
+			if tok == "" || strings.ContainsAny(tok, " \t\r\n") {
+				t.Fatalf("accepted bad token %q from %q", tok, header)
+			}
+			_ = jwtExpiry(tok)
 		}
 	})
 }

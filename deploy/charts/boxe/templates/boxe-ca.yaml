@@ -1,4 +1,4 @@
-# boxe's three CAs: component, Sandbox, and interception (MITM).
+# boxe's two CAs: component and interception (MITM).
 # cert-manager (a prerequisite of this chart) issues each one as:
 #
 #   - a self-signed root, Certificate and Secret <ca>-root, valid
@@ -25,7 +25,7 @@
 # certificates and the run fails. A root that is not a self-signed CA valid
 # now is not published and the run fails.
 #
-# The publisher is the only holder of attest on boxe's four signer names, so
+# The publisher is the only holder of attest on boxe's three signer names, so
 # nothing else can publish a boxe root. See
 # docs/guides/operations.md#rotation.
 #
@@ -35,7 +35,6 @@
 {{- $ca := .Values.ca }}
 {{- $cas := list
   (dict "name" "component-identity" "base" "boxe-component-ca")
-  (dict "name" "sandbox-identity" "base" "boxe-sandbox-ca")
   (dict "name" "egress-mitm" "base" "boxe-egress-mitm-ca")
 }}
 apiVersion: cert-manager.io/v1
@@ -139,14 +138,14 @@ metadata: {name: boxe-ca-publish}
 rules:
 - apiGroups: [certificates.k8s.io]
   resources: [signers]
-  resourceNames: [boxe.dev/component-identity, boxe.dev/sandbox-identity, boxe.dev/egress-mitm, boxe.dev/guest-trust]
+  resourceNames: [boxe.dev/component-identity, boxe.dev/egress-mitm, boxe.dev/guest-trust]
   verbs: [attest]
 - apiGroups: [certificates.k8s.io]
   resources: [clustertrustbundles]
   verbs: [create, list]
 - apiGroups: [certificates.k8s.io]
   resources: [clustertrustbundles]
-  resourceNames: ["boxe.dev:component-identity:primary", "boxe.dev:sandbox-identity:primary", "boxe.dev:egress-mitm:primary", "boxe.dev:guest-trust:primary"]
+  resourceNames: ["boxe.dev:component-identity:primary", "boxe.dev:egress-mitm:primary", "boxe.dev:guest-trust:primary"]
   verbs: [get, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

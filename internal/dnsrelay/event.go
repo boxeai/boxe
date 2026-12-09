@@ -115,9 +115,13 @@ func (e *Events) Run(ctx context.Context, interval time.Duration) {
 }
 
 func (e *Events) newEvent(b sandboxbinding.Binding, transport string) *Event {
+	var instance, node string
+	if e != nil {
+		instance, node = e.Instance, e.Node
+	}
 	ev := &Event{
 		Level: "INFO", Msg: "boxe.decision", Schema: 1, Component: "dns-relay",
-		Instance: e.Instance, Stage: "dns", Decision: "deny", Mode: "Enforce", Node: e.Node,
+		Instance: instance, Stage: "dns", Decision: "deny", Mode: "Enforce", Node: node,
 		Sandbox: &EventSandbox{
 			SPIFFEID: b.SPIFFEID, Namespace: b.Namespace, Name: b.IdentityName,
 			SandboxName: b.SandboxName, SandboxUID: string(b.SandboxUID), PodUID: string(b.PodUID),

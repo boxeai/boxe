@@ -39,6 +39,4 @@ if [ "$CNI" = cilium ]; then
 fi
 "$ROOT/hack/kind-up.sh"
 "$ROOT/hack/kata-up.sh"
-# No boxe-node here to lift its startup taint.
-kubectl --context $CTX taint nodes -l boxe.dev/sandbox-node=true boxe.dev/not-enforcing:NoSchedule- >/dev/null 2>&1 || true
 kubectl --context $CTX get nodes -o wide

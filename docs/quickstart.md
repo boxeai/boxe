@@ -41,7 +41,7 @@ make deploy              # install CRDs and the boxe Helm chart
 Wait for rollouts and build `boxectl`:
 
 ```shell
-for d in ds/boxe-node deploy/boxe-podcert deploy/boxe-identity deploy/boxe-controller \
+for d in deploy/boxe-podcert deploy/boxe-identity deploy/boxe-controller \
          deploy/boxe-egress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do
   kubectl --context kind-boxe -n boxe-system rollout status $d --timeout=300s
 done
@@ -145,7 +145,7 @@ Read across all `boxe-egress` replicas (use `-o json` for raw NDJSON or `-f` to 
 boxectl events --context kind-boxe -n quickstart --sandbox demo --decision deny --since 10m
 ```
 
-The event records `"stage":"request"`, `"decision":"deny"`, `"reason":"route_not_matched"`, SPIFFE ID, policy/rule, method, and path (see [Decision events](reference/decision-events.md)). DNS denials appear in `boxe-node` logs under `"stage":"dns"`.
+The event records `"stage":"request"`, `"decision":"deny"`, `"reason":"route_not_matched"`, SPIFFE ID, policy/rule, method, and path (see [Decision events](reference/decision-events.md)). DNS denials appear in the same `boxe-egress` `extproc` logs under `"stage":"dns"`.
 
 ### 7. Clean up
 

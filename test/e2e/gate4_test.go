@@ -182,9 +182,7 @@ func g4Start(t *testing.T, r *g4Setup) {
 		t.Fatal(err)
 	}
 	manifests := strings.ReplaceAll(string(tmpl), "G4_B", bName)
-	if out, err := g4Kubectl(manifests, append(asBoxeController, "apply", "-f", "-")...); err != nil {
-		t.Fatalf("apply: %v\n%s", err, out)
-	}
+	e2eApplyBackendYAML(t, manifests)
 	guest := func(name string) g4Guest {
 		e.waitPodReady(g4NS, name, 6*time.Minute)
 		g := g4Guest{name: name, pod: name, podUID: g4Get(t, "pod", name, "{.metadata.uid}"), sbxUID: g4Get(t, "sandboxes.agents.x-k8s.io", name, "{.metadata.uid}"),
@@ -248,9 +246,7 @@ func g4D3(t *testing.T) {
 	}
 	t.Logf("agent-sandbox controller: %s (pinned)", pin)
 
-	if out, err := g4Kubectl("", append(asBoxeController, "apply", "-f", "test/e2e/gate4/d3.yaml")...); err != nil {
-		t.Fatalf("apply: %v\n%s", err, out)
-	}
+	e2eApplyBackendFile(t, "test/e2e/gate4/d3.yaml")
 	defer func() {
 		_, _ = dlTry("-n", g4NS, "delete", "sandboxclaim", "--all", "--wait=true", "--timeout=120s")
 		_, _ = dlTry("-n", g4NS, "delete", "sandboxwarmpool,sandboxtemplate", "g4-warm", "--wait=true", "--timeout=120s")
@@ -299,17 +295,13 @@ func g4Direct(t *testing.T, e *env, run string, guests []g4Guest, nodeIP map[str
 	a, b, c := guests[0], guests[1], guests[2]
 	since := time.Now().Add(-5 * time.Second)
 
-	// Each Guest's Tunnel is up: a TCP probe gets the Egress Gateway's
-	// answer (the pods are Ready before boxe-node has their certificates).
+	// Each Guest's forwarder is up: a TCP probe gets the Egress Gateway's 403 answer.
 	for _, g := range guests {
 		dlEventually(t, 3*time.Minute, g.name+"'s egress goes to the Egress Gateway", func() (bool, string) {
 			r := g4Probe(t, g.pod, "tcp", nodeIP[g.node], g4Port, "g4w-"+g.name+"-"+run)
 			return strings.HasPrefix(dlStr(r, "response"), "HTTP/1.1 403"), fmt.Sprint(r)
 		})
 	}
-	// The red run (docs/security.md): BOXE_TM_DISABLE=nft takes the
-	// node confinement away on both nodes from here on; no-op otherwise.
-	tmDisableNFT(t, "boxe-worker", "boxe-worker2")
 
 	// Positive controls: every listener hears what reaches it.
 	for _, g := range guests {
@@ -331,10 +323,6 @@ func g4Direct(t *testing.T, e *env, run string, guests []g4Guest, nodeIP map[str
 		}
 	}
 
-	before := map[string]map[string]int{}
-	for n := range nodeIP {
-		before[n] = e.gateCounters(n)
-	}
 	type probe struct {
 		from  g4Guest
 		ip    string
@@ -401,14 +389,6 @@ func g4Direct(t *testing.T, e *env, run string, guests []g4Guest, nodeIP map[str
 		}
 		return len(miss) == 0, strings.Join(miss, " ")
 	})
-	for n := range nodeIP {
-		after := e.gateCounters(n)
-		c := "sandbox non-tcp, non-dns"
-		t.Logf("%s: counter %q %d -> %d", n, c, before[n][c], after[c])
-		if after[c] <= before[n][c] {
-			t.Errorf("%s: counter %q did not increase", n, c)
-		}
-	}
 }
 
 // g4GuestNTPNames are the NTP servers a Guest's own OS looks up on its own,

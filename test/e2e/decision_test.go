@@ -178,16 +178,13 @@ func dlPods(t *testing.T, selector string) []string {
 }
 
 // dlLines reads the JSON lines with the given msg from every producer: both
-// containers of each boxe-egress pod and each boxe-node pod.
+// containers of each boxe-egress pod.
 func dlLines(t *testing.T, msg string, since time.Time) []map[string]any {
 	t.Helper()
 	type src struct{ pod, container string }
 	var srcs []src
 	for _, p := range dlPods(t, "app.kubernetes.io/name=boxe-egress") {
 		srcs = append(srcs, src{p, "extproc"}, src{p, "envoy"})
-	}
-	for _, p := range dlPods(t, "app.kubernetes.io/name=boxe-node") {
-		srcs = append(srcs, src{p, "boxe-node"})
 	}
 	var out []map[string]any
 	for _, s := range srcs {
@@ -265,9 +262,6 @@ func dlMetrics(t *testing.T) map[string]float64 {
 	for _, p := range dlPods(t, "app.kubernetes.io/name=boxe-egress") {
 		read(p, 9091)
 	}
-	for _, p := range dlPods(t, "app.kubernetes.io/name=boxe-node") {
-		read(p, 9465)
-	}
 	return sum
 }
 
@@ -291,9 +285,7 @@ func dlKillExtproc(t *testing.T, pod string) {
 // through the gateway and returns the Sandbox pod's UID.
 func dlSetup(t *testing.T) string {
 	t.Helper()
-	for _, d := range []string{"deploy/boxe-egress", "ds/boxe-node"} {
-		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=120s")
-	}
+	dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deploy/boxe-egress", "--timeout=120s")
 	t.Cleanup(func() {
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = dlTry("delete", "namespace", dlNS, "--ignore-not-found", "--wait=false")
@@ -301,12 +293,12 @@ func dlSetup(t *testing.T) string {
 	})
 	e2eCreateTeamNS(t, dlNS)
 	setup := exec.Command("bash", "-c", fmt.Sprintf(`set -e
-kubectl --context %[1]s -n %[2]s create configmap dl-probe --from-file=decision_probe.py=test/e2e/testdata/decision_probe.py --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null
-kubectl --context %[1]s %[3]s apply -f test/e2e/testdata/decision.yaml >/dev/null`, dlCtx, dlNS, strings.Join(asBoxeController, " ")))
+kubectl --context %[1]s -n %[2]s create configmap dl-probe --from-file=decision_probe.py=test/e2e/testdata/decision_probe.py --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`, dlCtx, dlNS))
 	setup.Dir = dlRoot
 	if out, err := setup.CombinedOutput(); err != nil {
 		t.Fatalf("setup: %v\n%s", err, out)
 	}
+	e2eApplyBackendFile(t, "test/e2e/testdata/decision.yaml")
 	dlEventually(t, 5*time.Minute, "Sandbox pod exists", func() (bool, string) {
 		out, err := dlTry("-n", dlNS, "get", "pod", dlPod)
 		return err == nil, out

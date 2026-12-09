@@ -267,13 +267,11 @@ type ClassPlacement struct {
 	// +kubebuilder:validation:MaxProperties=8
 	// +kubebuilder:validation:XValidation:rule="!('boxe.dev/sandbox-node' in self)",message="placement.nodeSelector may not set boxe.dev/sandbox-node (boxe sets it)"
 	NodeSelector map[string]LabelValue `json:"nodeSelector,omitempty"`
-	// Tolerations are added to boxe's own. Each names a key; none may
-	// tolerate boxe.dev/not-enforcing, the taint that keeps Sandboxes off
-	// a node whose boxe-node is not enforcing yet.
+	// Tolerations are added to boxe's own. Each names a key (no wildcard).
 	// +optional
 	// +kubebuilder:validation:MaxItems=8
 	// +listType=atomic
-	// +kubebuilder:validation:XValidation:rule="self.all(t, has(t.key) && t.key != '' && t.key != 'boxe.dev/not-enforcing')",message="every placement.tolerations entry names a key (no wildcard), and none may be boxe.dev/not-enforcing"
+	// +kubebuilder:validation:XValidation:rule="self.all(t, has(t.key) && t.key != '')",message="every placement.tolerations entry names a key (no wildcard)"
 	Tolerations []corev1.Toleration `json:"tolerations,omitempty"`
 }
 

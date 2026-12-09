@@ -50,16 +50,6 @@ func StatusFromSummary(s Summary) v1alpha1.SandboxStatus {
 		Pod: s.Pod, PodUID: s.PodUID, Node: s.Node, PodPhase: s.PodPhase, SPIFFEID: s.SPIFFEID,
 		Labels: s.Labels, Warnings: s.Warnings,
 	}
-	c := s.Certificate
-	st.Certificate = &v1alpha1.SandboxCertificate{Issued: c.Issued, Known: c.Known, Serial: c.Serial}
-	if c.NotAfter != nil {
-		t := metav1.NewTime(*c.NotAfter)
-		st.Certificate.NotAfter = &t
-	}
-	if c.At != nil {
-		t := metav1.NewTime(*c.At)
-		st.Certificate.RecordedAt = &t
-	}
 	for _, p := range s.EgressPolicies {
 		st.EgressPolicies = append(st.EgressPolicies, v1alpha1.SandboxPolicyStatus{Name: p.Name, Mode: p.Mode, Accepted: p.Accepted, Reason: p.Reason,
 			Message: p.Message, Source: p.Source})
@@ -74,11 +64,9 @@ func StatusFromSummary(s Summary) v1alpha1.SandboxStatus {
 }
 
 // SummaryOfSandbox is what boxectl prints for a boxe Sandbox: its status,
-// as boxe-controller wrote it. It adds two checks of its own, each of which
-// only takes away: a status for an older generation, or none, is reported
-// as such; and a certificate that has expired since the status was written
-// is not shown as issued.
-func SummaryOfSandbox(sb *v1alpha1.Sandbox, now time.Time) Summary {
+// as boxe-controller wrote it. A status for an older generation, or none,
+// is reported as such.
+func SummaryOfSandbox(sb *v1alpha1.Sandbox, _ time.Time) Summary {
 	st := sb.Status
 	s := Summary{
 		Kind: KindBoxeSandbox, Name: sb.Name, Namespace: sb.Namespace, Class: sb.Spec.ClassName, WarmPool: st.WarmPool,
@@ -90,21 +78,7 @@ func SummaryOfSandbox(sb *v1alpha1.Sandbox, now time.Time) Summary {
 		s.Labels[k] = v
 	}
 	s.Bound = st.Binding == string(sandboxbinding.Claimed) && st.Pod != ""
-	expired := false
-	if c := st.Certificate; c != nil {
-		s.Certificate = Certificate{Issued: c.Issued, Known: c.Known, Serial: c.Serial}
-		if c.NotAfter != nil {
-			t := c.NotAfter.Time
-			s.Certificate.NotAfter = &t
-			if c.Issued && !now.Before(t) {
-				s.Certificate.Issued, expired = false, true
-			}
-		}
-		if c.RecordedAt != nil {
-			t := c.RecordedAt.Time
-			s.Certificate.At = &t
-		}
-	}
+	s.PodReady = st.Phase == v1alpha1.SandboxReady && s.Bound
 	for _, p := range st.EgressPolicies {
 		s.EgressPolicies = append(s.EgressPolicies, PolicyStatus{Name: p.Name, Mode: p.Mode, Accepted: p.Accepted, Reason: p.Reason, Message: p.Message,
 			Source: p.Source})
@@ -113,13 +87,10 @@ func SummaryOfSandbox(sb *v1alpha1.Sandbox, now time.Time) Summary {
 	switch {
 	case len(st.Conditions) == 0:
 		s.Warnings = append(s.Warnings, warnNotReported)
-		s.State, s.Bound, s.Certificate.Issued = "NotReported", false, false
+		s.State, s.Bound, s.PodReady = "NotReported", false, false
 	case st.ObservedGeneration < sb.Generation:
 		s.Warnings = append(s.Warnings, fmt.Sprintf(warnStale, st.ObservedGeneration, sb.Generation))
-		s.Certificate.Issued = false
-	}
-	if expired {
-		s.Warnings = append(s.Warnings, fmt.Sprintf(warnCertExpired, s.Pod, st.Certificate.NotAfter.UTC().Format(time.RFC3339)))
+		s.PodReady = false
 	}
 	if c := meta.FindStatusCondition(st.Conditions, v1alpha1.ConditionClaimed); c != nil && c.Status != metav1.ConditionTrue {
 		s.Warnings = append(s.Warnings, fmt.Sprintf("boxe-controller made no claim (%s): %s", c.Reason, c.Message))
@@ -131,9 +102,9 @@ func SummaryOfSandbox(sb *v1alpha1.Sandbox, now time.Time) Summary {
 }
 
 // ready reports whether a boxe Sandbox's summary says it is wired: phase
-// Ready for the current generation, bound, and its certificate current.
+// Ready for the current generation and bound.
 func ready(s Summary) bool {
-	if s.Phase != string(v1alpha1.SandboxReady) || !s.Bound || !s.Certificate.Issued {
+	if s.Phase != string(v1alpha1.SandboxReady) || !s.Bound {
 		return false
 	}
 	stale := warnStale[:strings.IndexByte(warnStale, '%')]

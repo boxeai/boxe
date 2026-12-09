@@ -206,7 +206,6 @@ func TestSandboxClassCRDSchema(t *testing.T) {
 		{name: "disk zero", obj: "x28", spec: "{" + base + ", disk: {mountPath: /data, size: '0'}}", reject: "disk.size must be above zero"},
 		{name: "selector on sandbox-node", obj: "x29", spec: "{" + base + ", placement: {nodeSelector: {boxe.dev/sandbox-node: 'false'}}}", reject: "may not set boxe.dev/sandbox-node"},
 		{name: "wildcard toleration", obj: "x30", spec: "{" + base + ", placement: {tolerations: [{operator: Exists}]}}", reject: "names a key (no wildcard)"},
-		{name: "not-enforcing toleration", obj: "x31", spec: "{" + base + ", placement: {tolerations: [{key: boxe.dev/not-enforcing, operator: Exists}]}}", reject: "boxe.dev/not-enforcing"},
 		{name: "pod template", obj: "x32", spec: "{" + base + ", podTemplate: {}}", reject: `unknown field "spec.podTemplate"`},
 		{name: "image pull secrets", obj: "x33", spec: "{" + base + ", imagePullSecrets: [{name: x}]}", reject: `unknown field "spec.imagePullSecrets"`},
 		{name: "annotations", obj: "x34", spec: "{" + base + ", annotations: {io.katacontainers.config.hypervisor.default_memory: '1'}}", reject: `unknown field "spec.annotations"`},

@@ -34,6 +34,7 @@ import (
 	"syscall"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
@@ -86,7 +87,13 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	metricsListen := fs.String("metrics-listen", ":9091", "plain HTTP /metrics listen address (empty: none)")
 	resync := fs.Duration("resync", 30*time.Second, "how often every policy's status is recomputed without a change")
 	runtimeClasses := fs.String("sandbox-runtime-classes", "", "the install's sandboxRuntimeClasses (comma-separated): a SandboxClass on any other RuntimeClass is not accepted")
+	forwarderImage := fs.String("forwarder-image", "", "container image for the boxe-forwarder native sidecar in Sandbox pods")
+	forwarderPullPolicy := fs.String("forwarder-pull-policy", string(corev1.PullIfNotPresent), "imagePullPolicy for boxe-forwarder")
+	egressAddr := fs.String("egress-addr", os.Getenv("BOXE_EGRESS_ADDR"), "override BOXE_EGRESS_ADDR for boxe-forwarder (empty: read Service boxe-system/boxe-egress clusterIP:8443)")
 	_ = fs.Parse(args)
+	if *forwarderImage == "" {
+		return errors.New("--forwarder-image is required")
+	}
 	rcs, err := installsettings.ParseRuntimeClasses(*runtimeClasses)
 	if err != nil {
 		return err
@@ -151,8 +158,14 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	sc := &sandboxreconcile.Controller{Workers: 2, R: &sandboxreconcile.Reconciler{
 		Dynamic: dc, Kube: kube, TrustDomain: *trustDomain, Resync: *resync,
-		Render: sandboxrender.Settings{RuntimeClasses: rcs},
-		Log:    log, Metrics: sandboxreconcile.NewMetrics(reg),
+		Render: sandboxrender.Settings{
+			RuntimeClasses:      rcs,
+			TrustDomain:         *trustDomain,
+			ForwarderImage:      *forwarderImage,
+			ForwarderPullPolicy: corev1.PullPolicy(*forwarderPullPolicy),
+			EgressAddr:          *egressAddr,
+		},
+		Log: log, Metrics: sandboxreconcile.NewMetrics(reg),
 	}}
 	go sc.Run(ctx)
 

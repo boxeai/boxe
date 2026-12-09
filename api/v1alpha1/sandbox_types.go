@@ -22,8 +22,8 @@ import (
 // segment of the SPIFFE ID), so it is a DNS label of at most 63 characters.
 //
 // The status reports what the claim, the agent-sandbox Sandbox, its pod,
-// the selecting policies and boxe-node's certificate record say. It never
-// decides: the gateway and boxe-node enforce from their own reads.
+// and the selecting policies say. It never decides: the gateway enforces
+// from its own reads.
 //
 // Kind name: shortName box, category boxe; never shortName sandbox,
 // which agent-sandbox registers. Scripts and docs use the full resource
@@ -104,10 +104,9 @@ type SandboxPhase string
 
 const (
 	// SandboxPending: the claim exists, and the Sandbox is not yet bound
-	// to a pod with an identity, or boxe-node has not recorded its
-	// certificate.
+	// to a running, ready pod with an identity.
 	SandboxPending SandboxPhase = "Pending"
-	// SandboxReady: bound, with a recorded, unexpired Sandbox Certificate.
+	// SandboxReady: bound to a running, ready pod with an identity.
 	SandboxReady SandboxPhase = "Ready"
 	// SandboxFailed: boxe-controller made no claim, or the claim of this
 	// name is not this Sandbox's (condition Claimed is False).
@@ -134,8 +133,8 @@ const (
 	ReasonClaimNotOwned       = "ClaimNotOwned"
 	ReasonClaimRefused        = "ClaimRefused"
 	ReasonNotBound            = "NotBound"
-	ReasonCertificatePending  = "CertificateNotIssued"
 	ReasonPodNotRunning       = "PodNotRunning"
+	ReasonPodNotReady         = "PodNotReady"
 	ReasonReady               = "Ready"
 )
 
@@ -174,12 +173,9 @@ type SandboxStatus struct {
 	Node string `json:"node,omitempty"`
 	// +optional
 	PodPhase string `json:"podPhase,omitempty"`
-	// SPIFFEID is the one boxe-node recorded for the pod's certificate,
-	// else the one the Sandbox will get.
+	// SPIFFEID is the Sandbox's SPIFFE ID under the install's trust domain.
 	// +optional
 	SPIFFEID string `json:"spiffeID,omitempty"`
-	// +optional
-	Certificate *SandboxCertificate `json:"certificate,omitempty"`
 	// Labels are the boxe.dev/ labels policies select on: the pod's once
 	// bound, the rendered template's before.
 	// +optional
@@ -206,24 +202,6 @@ type SandboxClassRef struct {
 	UID string `json:"uid,omitempty"`
 	// +optional
 	Generation int64 `json:"generation,omitempty"`
-}
-
-// SandboxCertificate is what boxe-node recorded about the Sandbox
-// Certificate (internal/certrecord).
-type SandboxCertificate struct {
-	// Issued: a record for the current pod whose certificate had not
-	// expired when the status was written.
-	// +optional
-	Issued bool `json:"issued,omitempty"`
-	// Known: the record could be read.
-	// +optional
-	Known bool `json:"known,omitempty"`
-	// +optional
-	Serial string `json:"serial,omitempty"`
-	// +optional
-	NotAfter *metav1.Time `json:"notAfter,omitempty"`
-	// +optional
-	RecordedAt *metav1.Time `json:"recordedAt,omitempty"`
 }
 
 // SandboxPolicyStatus is one selecting policy and its Accepted condition.

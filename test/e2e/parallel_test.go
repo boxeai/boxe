@@ -128,25 +128,21 @@ func parallelSuite(t *testing.T, poolMiB int64, namespaces ...string) {
 type e2eTiming struct {
 	// Production: no timing value is set; every component has its default.
 	Production bool
-	// StaleAfter is boxe-node's freshness deadline.
+	// StaleAfter is boxe-egress's freshness deadline.
 	StaleAfter time.Duration
-	// NarrowingWindow is boxe-node's narrowing window.
-	NarrowingWindow time.Duration
-	// Resync is boxe-node's full reconcile interval.
-	Resync time.Duration
 	// APIBound is how long a component's API client takes at most to
 	// notice a dead connection: HTTP/2 read idle plus ping timeout.
 	APIBound time.Duration
 }
 
-// liveTiming reads the timing from the installed boxe-node DaemonSet: its
-// flags and its client-go environment.
+// liveTiming reads the timing from the installed boxe-egress Deployment's
+// extproc container: its flags and its client-go environment.
 var liveTiming = sync.OnceValue(func() e2eTiming {
-	tm := e2eTiming{StaleAfter: 30 * time.Second, NarrowingWindow: 90 * time.Second, Resync: 30 * time.Second}
+	tm := e2eTiming{StaleAfter: 30 * time.Second}
 	readIdle, ping := 30, 15
-	out, err := dlTry("-n", dlInstallNS, "get", "ds", "boxe-node", "-o", "jsonpath={.spec.template.spec.containers[0].args} {.spec.template.spec.containers[0].env}")
+	out, err := dlTry("-n", dlInstallNS, "get", "deploy", "boxe-egress", "-o", `jsonpath={.spec.template.spec.containers[?(@.name=="extproc")].args} {.spec.template.spec.containers[?(@.name=="extproc")].env}`)
 	if err != nil {
-		panic("reading boxe-node's timing: " + err.Error() + "\n" + out)
+		panic("reading boxe-egress's timing: " + err.Error() + "\n" + out)
 	}
 	argsJSON, envJSON, _ := strings.Cut(strings.TrimSpace(out), " ")
 	var args []string
@@ -163,10 +159,6 @@ var liveTiming = sync.OnceValue(func() e2eTiming {
 		switch k {
 		case "stale-after":
 			tm.StaleAfter, set = d, true
-		case "narrowing-window":
-			tm.NarrowingWindow, set = d, true
-		case "resync":
-			tm.Resync, set = d, true
 		case "heartbeat-interval", "heartbeat-timeout":
 			set = true
 		}

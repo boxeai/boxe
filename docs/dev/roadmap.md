@@ -10,25 +10,15 @@ Open work only. Remove an item in the same commit that finishes it; the rest of 
 
 ## Before v1
 
-### The fence: Cilium NetworkPolicy replacing `boxe-node`
-
-Decided: confine Sandboxes with Cilium NetworkPolicy guarded by admission and remove `boxe-node`. Stage 1 (per-Team `boxe-fence` NetworkPolicy, four `boxe-fence-*` admission policies, Cilium on kind/CI, and `TestFenceThreatMatrix`) is built. Remaining stages:
-
-2. **In-Guest forwarder:** `boxe-guest-init` redirects TCP and DNS to `boxe-egress` using a pod-bound projected token (`aud: boxe-egress`, no RBAC) verified against live pod UID and source IP; DNS relay moves into `boxe-egress`; per-Sandbox stream/reset limits.
-3. **Remove `boxe-node`:** Delete `cmd/boxe-node`, `internal/enforce`, `internal/nodeagent`, egress Sandbox Certificates, and the startup taint; find a new home for the `privileged_without_host_devices` check; update architecture, security, and install docs.
-
-Open for the fence: testing AWS VPC CNI strict mode with `hack/fence-spike/run.sh`, reply-direction abuse, and host-to-pod access on sandbox nodes (allowed by NetworkPolicy for kubelet probes).
-
 ### Operations, hardening, and testing
 
+- **Fence CNI & edge cases:** Test AWS VPC CNI strict mode with `hack/fence-spike/run.sh`, evaluate reply-direction abuse, and review host-to-pod access on sandbox nodes (allowed by NetworkPolicy for kubelet probes).
 - **Restrict cert-manager CA `Issuer` callers:** Anyone with RBAC to create `Certificate`s in `boxe-system` can request certs from boxe's CA `Issuer`s; consider an admission check limiting issuers to boxe's own `Certificate`s.
 - **GitOps install verification:** Test installing and upgrading the chart through Flux (`crds: CreateReplace`) and Argo CD.
 - **Node-level CPU cap on EKS:** Validate `sandbox_cgroup_only = true` with Cloud Hypervisor (without huge pages) and add a node-side e2e check; locally on kind, CPU limits are enforced inside the Guest only.
 - **AWS `sub` check live red run:** Run the cross-Team IAM role threat-matrix row with its AWS trust-policy mitigation removed.
 - **Known e2e flakes to resolve:** `TestCARotation` intermittent failure on amd64; `TestCredentialURIs` intermittent `503` in full runs; Kata huge-page pool accounting when suites leave extra warm-pool VMs running.
 - **Older policy CRD downgrade:** Nothing prevents applying an older, pruning CRD after release; decide whether `x-kubernetes-preserve-unknown-fields` stays once v1alpha1 freezes.
-
-*(Made moot once fence Stage 3 lands: `google/nftables` release pin, IPVS on the listener range, `bpf_redirect_peer` bypasses, and `boxe-node` nftables coexistence on EKS.)*
 
 ### EKS and real AWS
 

@@ -4,13 +4,12 @@
 // create writes a boxe Sandbox (sandboxes.boxe.boxeai.github.io), as
 // the user, naming a SandboxClass and, inside its bounds, an image, env,
 // command and size, and waits until boxe-controller reports
-// it wired: its claim bound to a pod with an identity, and a Sandbox
-// Certificate recorded by boxe-node (internal/certrecord). get, list and
-// create print the same summary: the SPIFFE ID, the Egress Policies that
-// select the Sandbox with their Accepted condition, and warnings. The
+// it wired: its claim bound to a Running, Ready pod with an identity. get,
+// list and create print the same summary: the SPIFFE ID, the Egress Policies
+// that select the Sandbox with their Accepted condition, and warnings. The
 // summary is the boxe Sandbox's status, which boxe-controller computes
 // from its claim and the cluster's objects (ClaimSummary). It reports; the
-// gateway and the node still enforce on their own.
+// gateway and the fence still enforce on their own.
 //
 // Nothing here sets labels, security or a policy: a Sandbox names a
 // class, and the class (an admin's object) decides the labels policies

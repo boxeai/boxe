@@ -46,13 +46,13 @@ spec:
 | `spec.env` | list | none | ≤32 unique vars (cannot set boxe trust vars listed in [Sandbox](./sandbox.md#what-boxe-makes-from-a-sandbox); Sandboxes cannot override). |
 | `spec.env[].name`, `spec.env[].value` | string | yes / `""` | Name: 1–256 printable ASCII (no space/`=`); value: literal ≤8192 B. |
 | `spec.disk`, `spec.disk.mountPath`, `spec.disk.size` | object | none | One `emptyDir` volume. Path: absolute 2–256 chars, not `/` or under `/etc/boxe`, `/proc`, `/sys`, `/dev`; size >0. |
-| `spec.security`, `spec.security.level` | object / string | `NonRoot` | Guest privilege level: `NonRoot`, `Root`, or `Privileged` (requires CRI `privileged_without_host_devices = true`). |
+| `spec.security`, `spec.security.level` | object / string | `NonRoot` | Guest privilege level: `NonRoot`, `Root`, or `Privileged` (requires sandbox-node `privileged_without_host_devices = true`). |
 | `spec.security.addCapabilities` | []string | none | `Root` only; ≤41 unique Linux capability names without `CAP_` (`ALL` refused). |
 | `spec.security.runAsUser`, `spec.security.runAsGroup` | int | `1000` | `NonRoot` only; 1–2147483647 (`fsGroup` matches `runAsGroup`). |
 | `spec.readyCommand` | []string | none | Exec readiness probe (5 s period; ≤16 items, ≤1024 B each). |
 | `spec.placement`, `spec.placement.nodeSelector` | object / map | none | ≤8 labels ANDed with boxe's `boxe.dev/sandbox-node: "true"` (may not set `boxe.dev/sandbox-node`). |
-| `spec.placement.tolerations` | list | none | ≤8 tolerations added to boxe's own; wildcard keys and `boxe.dev/not-enforcing` refused. |
-| `spec.placement.tolerations[].key`, `spec.placement.tolerations[].operator`, `spec.placement.tolerations[].value`, `spec.placement.tolerations[].effect`, `spec.placement.tolerations[].tolerationSeconds` | fields | key req / `Equal` | Standard Kubernetes toleration fields (`key` non-empty and not `boxe.dev/not-enforcing`). |
+| `spec.placement.tolerations` | list | none | ≤8 tolerations added to boxe's own; wildcard keys refused. |
+| `spec.placement.tolerations[].key`, `spec.placement.tolerations[].operator`, `spec.placement.tolerations[].value`, `spec.placement.tolerations[].effect`, `spec.placement.tolerations[].tolerationSeconds` | fields | key req / `Equal` | Standard Kubernetes toleration fields (`key` non-empty). |
 | `status.observedGeneration`, `status.conditions` | int / list | — | `Accepted`: `True` (`Accepted`) or `False` (`Invalid`, listing every failure). Status reports only; checked again on every Sandbox render. |
 
 Changing or deleting a class does not affect running Sandboxes; new Sandboxes read the updated class.

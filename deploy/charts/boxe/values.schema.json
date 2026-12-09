@@ -8,7 +8,6 @@
     "image",
     "envoy",
     "platform",
-    "node",
     "credproviderAws",
     "ca"
   ],
@@ -134,30 +133,6 @@
         }
       }
     },
-    "node": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "exemptNamespaces",
-        "tableOwner"
-      ],
-      "properties": {
-        "exemptNamespaces": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
-          }
-        },
-        "tableOwner": {
-          "enum": [
-            "auto",
-            "require",
-            "never"
-          ]
-        }
-      }
-    },
     "credproviderAws": {
       "type": "object",
       "additionalProperties": false,
@@ -236,14 +211,6 @@
           "pattern": "^$|^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$"
         },
         "heartbeatTimeout": {
-          "type": "string",
-          "pattern": "^$|^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$"
-        },
-        "narrowingWindow": {
-          "type": "string",
-          "pattern": "^$|^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$"
-        },
-        "resync": {
           "type": "string",
           "pattern": "^$|^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$"
         }

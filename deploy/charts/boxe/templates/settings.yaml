@@ -9,8 +9,8 @@
 # sandboxRuntimeClasses: comma-separated, no spaces. The admission policy
 # boxe-sandbox-pod (boxe-sandbox-pod.yaml) reads this ConfigMap as its
 # parameter and refuses a Sandbox pod on any other RuntimeClass (or none);
-# boxe-node and boxe-identity read the same key and refuse to register or
-# certify one. kata-qemu on kind; Kata with Cloud Hypervisor on EKS.
+# boxe-egress and boxe-identity read the same key and refuse egress or Sandbox
+# Tokens to one. kata-qemu on kind; Kata with Cloud Hypervisor on EKS.
 #
 # The values come from .Values.settings. Immutable: an upgrade that changes a
 # value is refused (boxe.settingsGuard); to change one, delete the ConfigMap,

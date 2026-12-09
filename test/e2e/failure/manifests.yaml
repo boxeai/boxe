@@ -55,7 +55,6 @@ spec:
       nodeSelector: {kubernetes.io/hostname: FM_NODE}
       tolerations:
       - {key: boxe.dev/sandbox-node, operator: Exists}
-      - {key: boxe.dev/not-enforcing, operator: Exists}
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 0

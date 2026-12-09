@@ -21,7 +21,7 @@ import (
 	clienttesting "k8s.io/client-go/testing"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
-	"github.com/boxeai/boxe/internal/certrecord"
+	"github.com/boxeai/boxe/internal/installsettings"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 	"github.com/boxeai/boxe/internal/sandboxcli"
 	"github.com/boxeai/boxe/internal/sandboxrender"
@@ -93,7 +93,12 @@ func template() *unstructured.Unstructured {
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(class(classSpec()).Object, &c); err != nil {
 		panic(err)
 	}
-	pod, ref := sandboxrender.Render(&c, sb, renderSettings)
+	pod, ref := sandboxrender.Render(&c, sb, sandboxrender.Settings{
+		RuntimeClasses: renderSettings.RuntimeClasses,
+		ForwarderImage: renderSettings.ForwarderImage,
+		TrustDomain:    renderSettings.TrustDomain,
+		EgressAddr:     "10.96.0.84:8443",
+	})
 	if ref != nil {
 		panic(ref)
 	}
@@ -106,7 +111,18 @@ func template() *unstructured.Unstructured {
 
 func pool() *unstructured.Unstructured { return sandboxrender.WarmPool(sandboxOf(boxe("alice"))) }
 
-var renderSettings = sandboxrender.Settings{RuntimeClasses: []string{"kata-qemu"}}
+var renderSettings = sandboxrender.Settings{
+	RuntimeClasses: []string{"kata-qemu"},
+	ForwarderImage: "localhost:5001/boxe/boxe-forwarder:dev",
+	TrustDomain:    "boxe.local",
+}
+
+func egressService() *corev1.Service {
+	return &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Namespace: installsettings.Namespace, Name: "boxe-egress"},
+		Spec:       corev1.ServiceSpec{ClusterIP: "10.96.0.84"},
+	}
+}
 
 // ownedClaim is the claim boxe-controller makes for boxe("alice").
 func ownedClaim(_ string) *unstructured.Unstructured {
@@ -143,6 +159,7 @@ func newWorld(t *testing.T, kube []runtime.Object, objs ...*unstructured.Unstruc
 			t.Fatal(err)
 		}
 	}
+	kube = append([]runtime.Object{egressService()}, kube...)
 	w.kube = kubefake.NewClientset(kube...)
 	w.r = &Reconciler{Dynamic: w.dyn, Kube: w.kube, TrustDomain: "boxe.local",
 		Resync: 30 * time.Second, Render: renderSettings, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return now }}
@@ -449,7 +466,7 @@ func TestRefusedCreate(t *testing.T) {
 	}
 }
 
-// A bound claim with a current certificate record is Ready, with the
+// A bound claim with a Running, Ready pod is Ready, with the
 // SPIFFE ID and the claim's binding in the status; a second reconcile
 // writes nothing.
 func TestReady(t *testing.T) {
@@ -459,23 +476,22 @@ func TestReady(t *testing.T) {
 			Labels:          map[string]string{"boxe.dev/profile": "coding", "boxe.dev/class": "coding", sandboxbinding.LabelClaimUID: claimUID},
 			Annotations:     map[string]string{sandboxbinding.AnnotationClaimName: name},
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: sbxName, UID: sbxUID, Controller: &yes}}},
-		Spec:   corev1.PodSpec{NodeName: "boxe-worker", Containers: []corev1.Container{{Name: "main"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.0.0.5"},
+		Spec: corev1.PodSpec{NodeName: "boxe-worker", Containers: []corev1.Container{{Name: "main"}}},
+		Status: corev1.PodStatus{
+			Phase: corev1.PodRunning, PodIP: "10.0.0.5",
+			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
+		},
 	}
-	e := certrecord.Event(certrecord.Issued{Namespace: ns, PodName: sbxName, PodUID: podUID, NodeName: "boxe-worker",
-		SPIFFEID: "spiffe://boxe.local/ns/" + ns + "/sandbox/" + name, Serial: "ab12", NotAfter: now.Add(time.Hour)}, now.Add(-time.Minute))
-	ev := &corev1.Event{ObjectMeta: e.ObjectMeta, EventTime: e.EventTime, ReportingController: e.ReportingController,
-		ReportingInstance: e.ReportingInstance, Action: e.Action, Reason: e.Reason, Type: e.Type, InvolvedObject: e.Regarding, Message: e.Note}
 	sbx := u("agents.x-k8s.io/v1beta1", "Sandbox", sbxName, sbxUID, map[string]any{})
 	sbx.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: extV, Kind: "SandboxClaim", Name: name, UID: claimUID}})
-	w := newWorld(t, []runtime.Object{pod, ev}, boxe("alice"), class(classSpec()), template(), pool(), ownedClaim("alice"), sbx)
+	w := newWorld(t, []runtime.Object{pod}, boxe("alice"), class(classSpec()), template(), pool(), ownedClaim("alice"), sbx)
 	after, err := w.r.Reconcile(context.Background(), ns, name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	st := w.status()
 	if st.Phase != v1alpha1.SandboxReady || st.SPIFFEID != "spiffe://boxe.local/ns/research/sandbox/alice-coding" ||
-		st.Pod != sbxName || st.ClaimUID != claimUID || st.Certificate == nil || !st.Certificate.Issued || after != 30*time.Second {
+		st.Pod != sbxName || st.ClaimUID != claimUID || after != 30*time.Second {
 		t.Fatalf("%+v (requeue %s)", st, after)
 	}
 	var patches int

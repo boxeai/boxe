@@ -1,39 +1,30 @@
-// Command boxe-extproc is the Egress Gateway's decision service, a sidecar of
-// Envoy in each boxe-egress pod (docs/dev/contracts/tunnel-to-gateway.md). On one
-// gRPC server, mTLS with the component certificate and the peer required to
-// be boxe-egress itself, it serves:
+// Command boxe-extproc is the Egress Gateway's front-end and decision service
+// in each boxe-egress pod. It serves:
 //
-//   - ext_proc (egress mode): authenticates each CONNECT (tunnel steps 2 to
-//     13 against watch caches of Pods, Sandboxes and EgressPolicies) and
-//     decides each inner HTTP request on the inspected and cleartext legs,
-//     and applies the allowing rule's effects: replaceHeaders writes each
-//     header the request carries with a credential fetched, for each
-//     request, from the Credential Provider its credentialUri names among
-//     those --credential-providers selects (never cached), or a
-//     sandboxJwt Sandbox Token minted by boxe-identity (reused until a
-//     third of its lifetime is left); resignAwsSigV4 re-signs the request
-//     with credentials from the provider its URI names (expiring
-//     credentials cached until 5 minutes before they expire), buffering the
-//     body only for a request without a payload hash header, up to
-//     --sigv4-body-limit;
-//   - LDS: the internal listener mitm_listener, whose filter_chain_matcher
-//     holds every live policy's server-name table (stock Envoy picks
-//     the chain itself, so the table must be pushed);
+//   - Front-end (:8443, TLS 1.3 + HTTP/2 with component certificate): accepts
+//     HTTP/2 CONNECT and POST /dns-query from Sandbox boxe-forwarder sidecars,
+//     authenticating each Sandbox's projected serviceAccountToken (audience
+//     boxe-egress) via TokenReview against live Kubernetes state (pod UID,
+//     source IP, RuntimeClass, non-system namespace, Claimed binding, API
+//     freshness). Serves DNS in-process via internal/dnsrelay, tracks active
+//     CONNECT streams per podUID for immediate policy-narrowing cancellation,
+//     and forwards authenticated CONNECT streams over loopback mTLS to Envoy
+//     (127.0.0.1:8444).
+//   - gRPC (127.0.0.1:9001, mTLS with component certificate):
+//   - ext_proc: decides each inner HTTP request on Envoy's inspected and
+//     cleartext legs and applies credential effects (replaceHeaders,
+//     sandboxJwt, resignAwsSigV4);
+//   - LDS: pushes Envoy's internal listener mitm_listener with every live
+//     policy's server-name matcher table.
 //
-// Beside the gRPC server it follows Envoy's connection log (a file on the
-// pod's emptyDir) and emits the connection-stage decision events Envoy
-// decides alone, and serves Prometheus metrics derived from every decision.
-//
-// Decision events go to stdout as JSON lines (docs/dev/contracts/decision-event.md);
-// other logs go to stderr.
-//
-// The xDS server is in this binary, not its own, because the CONNECT leg
-// returns a policy key only once Envoy has acknowledged a listener holding
-// that key's table: the decision path and the push path share state.
+// Beside both servers it follows Envoy's connection log (emptyDir) to emit
+// connection-stage decision events and serves Prometheus metrics on :9091.
+// Decision events go to stdout as JSON lines; other logs go to stderr.
 package main
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"flag"
@@ -42,6 +33,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"syscall"
@@ -52,6 +44,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -61,8 +54,11 @@ import (
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/credprovider"
 	"github.com/boxeai/boxe/internal/decisionlog"
+	"github.com/boxeai/boxe/internal/dnsrelay"
 	"github.com/boxeai/boxe/internal/egress"
 	"github.com/boxeai/boxe/internal/gatewayfresh"
+	"github.com/boxeai/boxe/internal/h2conn"
+	"github.com/boxeai/boxe/internal/installsettings"
 	"github.com/boxeai/boxe/internal/spiffeid"
 	"github.com/boxeai/boxe/internal/tlsconfig"
 	"github.com/boxeai/boxe/internal/version"
@@ -100,7 +96,11 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file; empty means in-cluster")
 	trustDomain := fs.String("trust-domain", "boxe.local", "SPIFFE trust domain")
 	installNS := fs.String("namespace", ns, "install namespace, part of boxe-egress's SPIFFE ID")
+	runtimeClasses := fs.String("sandbox-runtime-classes", "", "the install's sandboxRuntimeClasses (comma-separated, required)")
 	listen := fs.String("listen", "127.0.0.1:9001", "gRPC listen address (ext_proc, LDS)")
+	frontendListen := fs.String("frontend-listen", ":8443", "TLS 1.3 + HTTP/2 front-end listen address for Sandbox forwarders")
+	envoyAddr := fs.String("envoy-addr", "127.0.0.1:8444", "loopback Envoy egress listener address")
+	dnsUpstreams := fs.String("dns-upstreams", "", "comma-separated IPv4[:port] DNS upstreams (empty: read /etc/resolv.conf)")
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
 	metricsListen := fs.String("metrics-listen", ":9091", "plain HTTP /metrics listen address (empty: none)")
 	connLog := fs.String("connection-log", "/var/run/boxe-egress/connlog/connections.log", "Envoy's connection log to follow (empty: none)")
@@ -122,9 +122,6 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	if err := egress.CheckCredentialTimeout(*tokenTimeout); err != nil {
 		return fmt.Errorf("--token-timeout: %w", err)
 	}
-	// The gateway's deadline must fire before Envoy's, so the Guest gets the
-	// gateway's 503 with an event; the aws one must also outlast the
-	// provider's own bound, so the Guest gets the provider's reason.
 	if err := egress.CheckCredentialTimeout(*credTimeout); err != nil {
 		return err
 	}
@@ -136,6 +133,10 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
 		return err
+	}
+	allowedRC, err := installsettings.ParseRuntimeClasses(*runtimeClasses)
+	if err != nil {
+		return fmt.Errorf("--sandbox-runtime-classes: %w", err)
 	}
 	if *installNS != credprovider.InstallNamespace {
 		return fmt.Errorf("--namespace %q: CredentialProviders are pinned to service accounts of %s", *installNS, credprovider.InstallNamespace)
@@ -149,12 +150,22 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		return err
 	}
 
+	upstreams, err := loadDNSUpstreams(*dnsUpstreams)
+	if err != nil {
+		return err
+	}
+	log.Info("dns relay upstreams", "upstreams", upstreams)
+
 	var cfg *rest.Config
 	if *kubeconfig == "" {
 		cfg, err = rest.InClusterConfig()
 	} else {
 		cfg, err = clientcmd.BuildConfigFromFlags("", *kubeconfig)
 	}
+	if err != nil {
+		return err
+	}
+	kc, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return err
 	}
@@ -167,18 +178,16 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		return fmt.Errorf("loading component certificate: %w", err)
 	}
 
-	// Retain: a compiled policy stays known for a day after its last use,
-	// so an inspected connection's event at its close (possibly long after
-	// a policy change) still names its rule.
 	tables := &egress.Tables{Log: log, Recent: *recent, Retain: 24 * time.Hour, BodyLimit: uint32(*bodyLimit)}
 	reg := decisionlog.NewRegistry()
-	// The view of the API must be proven fresh (every watch established,
-	// a GET of the EgressPolicy CRD answered, within -stale-after), or
-	// every CONNECT and inner request is refused (identity_state_unknown,
-	// policy_unknown) and the pod is not ready.
 	fresh, err := freshFlags.New(nil, "boxe-egress", reg, log.With("component", "freshness"))
 	if err != nil {
 		return err
+	}
+	tracker := &egress.StreamTracker{
+		TrustDomain: *trustDomain,
+		Metrics:     egress.NewNarrowingMetrics(reg),
+		Log:         log.With("component", "narrowing"),
 	}
 	poke := make(chan struct{}, 1)
 	watcher, err := egress.NewWatcher(cfg, *trustDomain, log, func() {
@@ -186,10 +195,15 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		case poke <- struct{}{}:
 		default:
 		}
+		tracker.Changed()
 	}, egress.WithFreshness(fresh))
 	if err != nil {
 		return err
 	}
+	tracker.Cluster = watcher
+	tracker.Policies = watcher
+	defer tracker.Close()
+
 	mc, err := metadata.NewForConfig(cfg)
 	if err != nil {
 		return err
@@ -199,18 +213,20 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	go egress.RunLive(ctx, watcher, tables, poke, 200*time.Millisecond)
 	go tables.Run(ctx, time.Minute)
 
-	events := &egress.Events{W: os.Stdout, Instance: *instance, Metrics: decisionlog.NewMetrics(reg, "egress-gateway")}
+	egressMetrics := decisionlog.NewMetrics(reg, "egress-gateway")
+	events := &egress.Events{W: os.Stdout, Instance: *instance, Metrics: egressMetrics}
+	dnsEvents := &dnsrelay.Events{W: os.Stdout, Instance: *instance, Metrics: egressMetrics.ForComponent(reg, "dns-relay")}
 	if *eventRate > 0 {
 		events.Limiter = &decisionlog.Limiter{Rate: *eventRate, Burst: *eventBurst, MaxKeys: 65536}
+		dnsEvents.Limiter = &decisionlog.Limiter{Rate: *eventRate, Burst: *eventBurst, MaxKeys: 65536}
 	}
 	go events.Run(ctx, *summaryEvery)
+	go dnsEvents.Run(ctx, *summaryEvery)
 	decisionlog.Serve(ctx, *metricsListen, reg, log)
+
 	if *connLog != "" {
 		cl := &egress.ConnLog{Path: *connLog, Tables: tables, Events: events, Log: log, Metrics: egress.NewConnLogMetrics(reg)}
 		go func() {
-			// Records are re-decided against the compiled policy their key
-			// names: wait until the live Sandboxes' policies are known, so
-			// records written while this process was down get their rule.
 			for {
 				if t, p, ok := watcher.LiveTables(); ok {
 					tables.SetLive(t, p)
@@ -223,27 +239,17 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 				}
 			}
 			if err := cl.Run(ctx); err != nil {
-				// Without it connection-stage events stop: fail, and let the
-				// kubelet restart this container.
 				log.Error("connection log", "err", err)
 				os.Exit(1)
 			}
 		}()
 	}
+
 	gs := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(src.ServerConfig(tlsconfig.AuthorizeIDs(self)))),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second, PermitWithoutStream: true}),
-		// A buffered SigV4 body arrives in one ext_proc message.
 		grpc.MaxRecvMsgSize(*bodyLimit+1<<20),
 	)
-	// The Credential Providers --credential-providers selects (the install
-	// setting credentialProviders, as Agent Substrate's
-	// --credential-provider), fixed until a restart. Each is dialled over
-	// mTLS with the component certificate, the server required to be
-	// exactly the component SPIFFE ID of its service account in
-	// boxe-system. No secret is cached: each injected request is one call.
-	// The Sandbox SPIFFE ID, name and UID the gateway sends come only from
-	// the tunnel's verified Sandbox Certificate.
 	regs, err := credprovider.ParseProviders(*credProviders, *trustDomain)
 	if err != nil {
 		return err
@@ -267,10 +273,7 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	pc := &egress.ProviderCredentials{Timeout: *credTimeout, AWSTimeout: *awsTimeout, Registry: providers}
 	log.Info("sigv4", "body_limit", *bodyLimit)
 	creds := egress.Credentials(pc)
-	// boxe-identity, pinned to its own SPIFFE ID, for the Sandbox Tokens
-	// of sandboxJwt rules (boxe-egress is an allowed minter). The Sandbox
-	// named in every mint comes only from the tunnel's verified Sandbox
-	// Certificate.
+
 	tokens := &egress.Tokens{Timeout: *tokenTimeout}
 	if *identityAddr != "" {
 		identityID, err := spiffeid.Component(*trustDomain, *installNS, "boxe-identity")
@@ -287,8 +290,23 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	} else {
 		log.Warn("no token minter: requests that need a Sandbox Token are refused")
 	}
+
+	auth := &egress.Authenticator{
+		TrustDomain:           *trustDomain,
+		AllowedRuntimeClasses: allowedRC,
+		Reviewer:              &egress.KubeTokenReviewer{Client: kc},
+		Cluster:               watcher,
+		Policies:              watcher,
+	}
+	dns := dnsrelay.New(dnsrelay.Config{
+		Upstreams: upstreams,
+		Policies:  watcher,
+		Events:    dnsEvents,
+		Log:       log.With("component", "dns-relay"),
+	})
+
 	extprocv3.RegisterExternalProcessorServer(gs, &egress.Server{
-		Auth:   &egress.Authenticator{TrustDomain: *trustDomain, Cluster: watcher, Policies: watcher},
+		Auth:   auth,
 		Tables: tables, Events: events, Log: log,
 		Credentials: creds, CredentialMetrics: egress.NewCredentialMetrics(reg),
 		AWSCache: &egress.AWSCache{}, SigV4BodyLimit: *bodyLimit,
@@ -300,6 +318,44 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+
+	var feLn net.Listener
+	var fe *egress.Frontend
+	if *frontendListen != "" {
+		feLn, err = net.Listen("tcp", *frontendListen)
+		if err != nil {
+			return fmt.Errorf("frontend listen %s: %w", *frontendListen, err)
+		}
+		feTLS := &tls.Config{
+			MinVersion: tls.VersionTLS13,
+			MaxVersion: tls.VersionTLS13,
+			NextProtos: []string{h2conn.ALPN},
+			GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+				return src.Certificate(), nil
+			},
+		}
+		fe, err = egress.NewFrontend(egress.FrontendConfig{
+			ListenAddr: *frontendListen,
+			ServerTLS:  feTLS,
+			EnvoyAddr:  *envoyAddr,
+			EnvoyTLS:   src.ClientConfig(tlsconfig.AuthorizeIDs(self)),
+			Auth:       auth,
+			Tables:     tables,
+			DNS:        dns,
+			Events:     events,
+			Tracker:    tracker,
+			Log:        log.With("component", "frontend"),
+		})
+		if err != nil {
+			return err
+		}
+		go func() {
+			if err := fe.Serve(ctx, feLn); err != nil {
+				log.Error("frontend server", "err", err)
+			}
+		}()
+	}
+
 	health := &http.Server{Addr: *healthListen, ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/readyz" {
 			http.NotFound(w, r)
@@ -319,10 +375,25 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 	go func() {
 		<-ctx.Done()
 		_ = health.Close()
-		// LDS streams never end on their own; Envoy fails
-		// closed while this process is gone.
 		gs.Stop()
 	}()
-	log.Info("boxe-extproc serving", "version", version.Version, "listen", *listen, "trust_domain", *trustDomain, "peer", self.String())
+	log.Info("boxe-extproc serving", "version", version.Version, "listen", *listen, "frontend_listen", *frontendListen,
+		"envoy_addr", *envoyAddr, "trust_domain", *trustDomain, "peer", self.String(), "sandbox_runtime_classes", allowedRC)
 	return gs.Serve(lis)
+}
+
+func loadDNSUpstreams(flagVal string) ([]netip.AddrPort, error) {
+	if flagVal != "" {
+		return dnsrelay.ParseUpstreams(flagVal)
+	}
+	f, err := os.Open("/etc/resolv.conf")
+	if err != nil {
+		return nil, fmt.Errorf("reading /etc/resolv.conf: %w", err)
+	}
+	defer f.Close()
+	ups := dnsrelay.ResolvConfUpstreams(f)
+	if len(ups) == 0 {
+		return nil, errors.New("no IPv4 nameservers found in /etc/resolv.conf")
+	}
+	return ups, nil
 }

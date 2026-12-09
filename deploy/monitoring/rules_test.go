@@ -15,7 +15,6 @@ import (
 	"github.com/boxeai/boxe/internal/egress"
 	"github.com/boxeai/boxe/internal/gatewayfresh"
 	"github.com/boxeai/boxe/internal/identity"
-	"github.com/boxeai/boxe/internal/nodeagent"
 	"github.com/boxeai/boxe/internal/policystatus"
 )
 
@@ -57,7 +56,6 @@ func codeMetrics(t *testing.T) map[string]family {
 	reg := prometheus.NewRegistry()
 	egress.NewCredentialMetrics(reg)
 	egress.NewConnLogMetrics(reg)
-	nodeagent.NewMetrics(reg)
 	policystatus.NewMetrics(reg)
 	if _, err := gatewayfresh.StaleGauge(reg, "boxe-egress"); err != nil {
 		t.Fatal(err)
@@ -125,7 +123,7 @@ func TestRulesNameOnlyMetricsAndLabelsInTheCode(t *testing.T) {
 		}
 	}
 	// Each condition the operations guide promises an alert for has one.
-	for _, want := range []string{"BoxeNodeAPIStale", "BoxeGatewayAPIStale",
+	for _, want := range []string{"BoxeGatewayAPIStale",
 		"BoxePoliciesRejected", "BoxeIdentityTokenNotReady",
 		"BoxeCredentialProviderFailing", "BoxeDecisionLogLagging", "BoxeDecisionEventWriteErrors"} {
 		if !slices.Contains(alerts, want) {

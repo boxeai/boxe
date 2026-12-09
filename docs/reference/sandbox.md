@@ -47,12 +47,11 @@ spec:
 | Field | Type | Description |
 |---|---|---|
 | `status.observedGeneration` | int | Generation observed. |
-| `status.phase` | string | `Pending`, `Ready` (bound, running, valid cert), or `Failed` (`Claimed=False`). |
+| `status.phase` | string | `Pending`, `Ready` (bound, running, pod Ready), or `Failed` (`Claimed=False`). |
 | `status.class`, `status.class.name`, `status.class.uid`, `status.class.generation` | object | Snapshot of the class read at render time. |
 | `status.warmPool` | string | Owned empty backend `SandboxWarmPool` name (`boxe-<Sandbox UID>`). |
 | `status.claimUID`, `status.binding`, `status.agentSandbox`, `status.pod`, `status.podUID`, `status.node`, `status.podPhase` | string | Backend claim, binding state, agent-sandbox Sandbox, pod, and node info. |
 | `status.spiffeID` | string | `spiffe://<trust-domain>/ns/<namespace>/sandbox/<name>`. |
-| `status.certificate`, `status.certificate.issued`, `status.certificate.known`, `status.certificate.serial`, `status.certificate.notAfter`, `status.certificate.recordedAt` | object | Latest Sandbox Certificate recorded by `boxe-node`. |
 | `status.labels` | map | `boxe.dev/` selection labels (including derived `boxe.dev/sandbox`). |
 | `status.egressPolicies`, `status.egressPolicies[].name`, `status.egressPolicies[].mode`, `status.egressPolicies[].accepted`, `status.egressPolicies[].reason`, `status.egressPolicies[].message`, `status.egressPolicies[].source` | list | Selecting `EgressPolicy` summaries. |
 | `status.warnings` | []string | Actionable warnings (e.g. no selecting `EgressPolicy`). |
@@ -62,11 +61,11 @@ spec:
 
 `True` (`Claimed`) once the owned same-named `SandboxClaim` exists. `False` reasons (sets `phase: Failed`): `SandboxUnreadable`, `ClassNotFound`, `ClassNotAccepted`, `ImageNotAllowed`, `ResourcesNotAllowed`, `EnvNotAllowed`, `BackendNotOwned`, `BackendRefused`, `ClaimNotOwned`, `ClaimRefused`.
 
-`Ready` is `True` (`Ready`) when running with a valid cert; while `Pending`, reasons are `NotBound`, `CertificateNotIssued`, or `PodNotRunning`.
+`Ready` is `True` (`Ready`) when bound and the pod is `Running` and `Ready`; while `Pending`, reasons are `NotBound`, `PodNotRunning`, or `PodNotReady`.
 
 ## What boxe makes from a Sandbox
 
-`boxe-controller` reads the class once and creates a `SandboxTemplate` + empty `SandboxWarmPool` (`boxe-<Sandbox UID>`) plus a same-named `SandboxClaim`, never adopting pre-existing objects. Every rendered pod enforces the class's RuntimeClass, no service-account token, single container `main`, trust bundle `/etc/boxe/trust/ca-bundle.pem` with standard trust env vars (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `PIP_CERT`, `AWS_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `DENO_CERT`, `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`), `boxe.dev/class` + class labels, no pod annotations, literal `$` escaping, and boxe's sandbox-node selector/toleration.
+`boxe-controller` reads the class once and creates a `SandboxTemplate` + empty `SandboxWarmPool` (`boxe-<Sandbox UID>`) plus a same-named `SandboxClaim`, never adopting pre-existing objects. Every rendered pod enforces the class's RuntimeClass, `automountServiceAccountToken: false`, native sidecar `boxe-forwarder` (with a projected `audience: boxe-egress` token and component CA trust bundle), main container `main`, trust bundle `/etc/boxe/trust/ca-bundle.pem` with standard trust env vars (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `PIP_CERT`, `AWS_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `DENO_CERT`, `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`), `boxe.dev/class` + class labels, no pod annotations, literal `$` escaping, and boxe's sandbox-node selector/toleration.
 
 ## Who may create one
 

@@ -175,7 +175,7 @@ func TestSigV4(t *testing.T) {
 	hcBash(t, fmt.Sprintf(`eval "$(hack/env.sh)"
 docker build -q -t %[1]s test/e2e/sigv4/guest >/dev/null
 hack/image-push.sh %[1]s`, svImage))
-	for _, d := range []string{"deploy/boxe-egress", "ds/boxe-node", "deploy/boxe-identity", "deploy/boxe-podcert"} {
+	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-identity", "deploy/boxe-podcert"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=120s")
 	}
 
@@ -307,7 +307,7 @@ stringData: {AWS_ACCESS_KEY_ID: %[2]q, AWS_SECRET_ACCESS_KEY: %[3]q}
 `, svNS, setup.StaticKeyID, setup.StaticSecret))
 	// Static keys are the k8s provider's, under its namespace policy.
 	e2eGrant(t, svNS, svNS)
-	dlKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/sigv4/sandboxes.yaml")...)
+	e2eApplyBackendFile(t, "test/e2e/sigv4/sandboxes.yaml")
 	if got := dlKubectl(t, "-n", svNS, "get", "egresspolicy", "sv-role", "-o", "jsonpath={.spec.rules[0].https.effects.resignAwsSigV4.credentialUri}"); got != "boxe-secret://aws.boxe.dev/role/"+svRoleARN {
 		t.Fatalf("resignAwsSigV4 not stored as written (%q): is the CRD current?", got)
 	}
@@ -577,7 +577,6 @@ EOF`)
 			{"app.kubernetes.io/name=boxe-egress", "envoy"},
 			{"app.kubernetes.io/name=boxe-egress", "certminter"},
 			{"app.kubernetes.io/name=boxe-credprovider-aws", "server"},
-			{"app.kubernetes.io/name=boxe-node", ""},
 		} {
 			for _, p := range dlPods(t, sel.selector) {
 				args := []string{"-n", dlInstallNS, "logs", p, "--since-time=" + since.Add(-time.Minute).UTC().Format(time.RFC3339)}

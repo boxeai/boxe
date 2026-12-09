@@ -1,7 +1,6 @@
 # boxe on a kind cluster whose CNI is Cilium, with Kata, on a GitHub-hosted
 # runner: the e2e suites that prove confinement on the node, and a record of
-# what Cilium and boxe-node put on each sandbox node's pod veths (the TCX
-# chain order, tc qdiscs, quarantine marks, taints).
+# Cilium's per-endpoint state on each sandbox node's pod veths.
 #
 #   on demand      the suites given, or the default list below
 #   pull request   when this workflow or hack/cilium-up.sh changes
@@ -42,9 +41,8 @@ jobs:
       KUBECTL_SHA256: 65691ff77eb6fa44c908b77a1082c9f092c3b9733b5cefabec0d1104890e21a8
       KIND_VERSION: v0.33.0
       CILIUM_VERSION: 1.20.5
-      # The suites that show confinement from inside a Guest, the
-      # node's rule set and bypass scan.
-      DEFAULT_RUN: ^(TestThreatMatrix|TestNodeAgent|TestNodeTamper|TestEgressGateway|TestCredentials|TestSandboxPodAdmission)$
+      # The suites that show confinement from inside a Guest.
+      DEFAULT_RUN: ^(TestThreatMatrix|TestFenceThreatMatrix|TestEgressGateway|TestCredentials|TestSandboxPodAdmission)$
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:

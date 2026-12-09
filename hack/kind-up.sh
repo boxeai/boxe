@@ -36,9 +36,7 @@ fi
 # - a D-Bus system bus, which Kata's Rust runtime uses to create systemd cgroups;
 # - a /dev/shm large enough to back guest memory (Docker gives containers 64 MB,
 #   and Kata maps the whole guest RAM from a file there).
-# Also /var/run/netns, which boxe-node mounts as a hostPath Directory: nothing
-# creates it on a fresh node until the first named netns. Not persistent
-# across node restarts: re-run this script after restarting the VM.
+# Not persistent across node restarts: re-run this script after restarting the VM.
 for node in $(kind get nodes --name "$CLUSTER"); do
   [ "$(docker exec "$node" sh -c 'test -c /dev/kvm && echo y')" = y ] || continue
   docker exec "$node" chmod 666 /dev/kvm
@@ -48,13 +46,11 @@ for node in $(kind get nodes --name "$CLUSTER"); do
       systemctl start dbus.socket dbus.service'
   fi
   docker exec "$node" mount -o remount,size="${BOXE_NODE_SHM:-12G}" /dev/shm
-  docker exec "$node" mkdir -p /var/run/netns
 done
 
 # Taint the sandbox nodes so only workloads that tolerate it run there. New
-# nodes get this taint, and the startup taint boxe.dev/not-enforcing, from
-# the JoinConfiguration in deploy/kind/cluster.yaml; this covers clusters
-# created before that.
+# nodes get this taint from the JoinConfiguration in deploy/kind/cluster.yaml;
+# this covers clusters created before that.
 kubectl --context "$CONTEXT" taint nodes -l boxe.dev/sandbox-node=true \
   boxe.dev/sandbox-node=true:NoSchedule --overwrite >/dev/null
 

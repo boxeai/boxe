@@ -212,10 +212,8 @@ spec:
                         (boxe sets it)
                       rule: '!(''boxe.dev/sandbox-node'' in self)'
                   tolerations:
-                    description: |-
-                      Tolerations are added to boxe's own. Each names a key; none may
-                      tolerate boxe.dev/not-enforcing, the taint that keeps Sandboxes off
-                      a node whose boxe-node is not enforcing yet.
+                    description: Tolerations are added to boxe's own. Each names a
+                      key (no wildcard).
                     items:
                       description: |-
                         The pod this Toleration is attached to tolerates any taint that matches
@@ -257,9 +255,8 @@ spec:
                     type: array
                     x-kubernetes-list-type: atomic
                     x-kubernetes-validations:
-                    - message: every placement.tolerations entry names a key (no wildcard),
-                        and none may be boxe.dev/not-enforcing
-                      rule: self.all(t, has(t.key) && t.key != '' && t.key != 'boxe.dev/not-enforcing')
+                    - message: every placement.tolerations entry names a key (no wildcard)
+                      rule: self.all(t, has(t.key) && t.key != '')
                 type: object
               readyCommand:
                 description: ReadyCommand is container main's exec readiness probe.

@@ -29,9 +29,6 @@ import (
 	"github.com/boxeai/boxe/internal/tlsconfig"
 )
 
-// componentCred writes a component credential bundle (key, then leaf and
-// intermediate) signed by ca's intermediate for service account sa on node,
-// as boxe-podcert issues it and the kubelet writes it, and returns its path.
 func componentCred(t *testing.T, dir string, ca *localca.CA, sa, node string) string {
 	t.Helper()
 	key := p256(t)
@@ -72,10 +69,9 @@ func writeBundle(t *testing.T, dir, name string, key *ecdsa.PrivateKey, chain ..
 	return p
 }
 
-// TestOverMTLS runs the service as cmd/boxe-identity does, over real mTLS
-// with component certificates: boxe-node gets a certificate, another
-// component is refused by check 1, and a client without a trusted
-// certificate fails the handshake (UNAVAILABLE from its own stack).
+// TestOverMTLS runs MintSandboxToken over real component mTLS: boxe-egress and
+// boxe-credprovider-aws succeed, other components are refused with
+// CALLER_NOT_TOKEN_MINTER, and untrusted/missing certs fail the handshake.
 func TestOverMTLS(t *testing.T) {
 	dir := t.TempDir()
 	compCA, err := localca.GenerateCA("component-test", localca.KeyTypeECDSAP256, 24*time.Hour)
@@ -91,7 +87,12 @@ func TestOverMTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	f := newFixture(t, []runtime.Object{secondPod()}, []runtime.Object{sandbox(second, "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08", secondOwner)})
+	running := secondPod()
+	running.Status.Phase = corev1.PodRunning
+	f := newFixture(t, []runtime.Object{running}, []runtime.Object{sandbox(second, secondUID, secondOwner)})
+	if err := f.srv.EnableTokens(testIssuer, newTokenKeys(t, tokenKey(t, 0))); err != nil {
+		t.Fatal(err)
+	}
 	authz := tlsconfig.AuthorizeMatch(func(id spiffeid.ID) bool { return id.TrustDomain == td })
 	gs := grpc.NewServer(grpc.Creds(credentials.NewTLS(serverSrc.ServerConfig(authz))))
 	identityv1.RegisterIdentityServiceServer(gs, f.srv)
@@ -102,23 +103,6 @@ func TestOverMTLS(t *testing.T) {
 	go func() { _ = gs.Serve(lis) }()
 	t.Cleanup(gs.Stop)
 
-	call := func(t *testing.T, cfg *tls.Config) (*identityv1.MintSandboxCertificateResponse, *identityv1.MintSandboxCertificateRequest, error) {
-		t.Helper()
-		conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(cfg)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = conn.Close() }()
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		req := &identityv1.MintSandboxCertificateRequest{
-			PodNamespace: ns, PodName: second, PodUid: "4e1f2a3b-5c6d-4e7f-8a9b-0c1d2e3f4a05",
-			CertificateSigningRequest: csrFor(t, p256(t), nil),
-		}
-		resp, err := identityv1.NewIdentityServiceClient(conn).MintSandboxCertificate(ctx, req)
-		return resp, req, err
-	}
-	// Clients accept the server only as boxe-identity.
 	serverID := tlsconfig.AuthorizeIDs(spiffeid.MustComponent(td, installN, "boxe-identity"))
 	client := func(t *testing.T, sa string) *tls.Config {
 		src, err := tlsconfig.NewSource(componentCred(t, dir, compCA, sa, myNode), bundle)
@@ -127,51 +111,31 @@ func TestOverMTLS(t *testing.T) {
 		}
 		return src.ClientConfig(serverID)
 	}
-
-	t.Run("boxe-node", func(t *testing.T) {
-		resp, _, err := call(t, client(t, "boxe-node"))
+	call := func(t *testing.T, cfg *tls.Config) (*identityv1.MintSandboxTokenResponse, *identityv1.MintSandboxTokenRequest, error) {
+		t.Helper()
+		conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(cfg)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resp.Identity.SpiffeId != "spiffe://boxe.local/ns/research/sandbox/build-7" {
-			t.Fatalf("identity %v", resp.Identity)
-		}
-	})
-	t.Run("another component", func(t *testing.T) {
-		_, req, err := call(t, client(t, "boxe-egress"))
-		assertRefused(t, err, codes.PermissionDenied, identityv1.FailureReason_CALLER_NOT_NODE_AGENT, req)
-	})
-	t.Run("Sandbox Tokens over mTLS", func(t *testing.T) {
-		running := secondPod()
-		running.Status.Phase = corev1.PodRunning
-		if err := f.pods.Tracker().Update(corev1.SchemeGroupVersion.WithResource("pods"), running, ns); err != nil {
-			t.Fatal(err)
-		}
-		if err := f.srv.EnableTokens(testIssuer, newTokenKeys(t, tokenKey(t, 0))); err != nil {
-			t.Fatal(err)
-		}
-		mintToken := func(t *testing.T, sa string) (*identityv1.MintSandboxTokenResponse, *identityv1.MintSandboxTokenRequest, error) {
-			conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(client(t, sa))))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = conn.Close() }()
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			req := tokenRequest(func(r *identityv1.MintSandboxTokenRequest) { r.SandboxName, r.SandboxUid = second, secondUID })
-			resp, err := identityv1.NewIdentityServiceClient(conn).MintSandboxToken(ctx, req)
-			return resp, req, err
-		}
-		for _, sa := range []string{"boxe-egress", "boxe-credprovider-aws"} {
-			resp, _, err := mintToken(t, sa)
+		defer func() { _ = conn.Close() }()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		req := tokenRequest(func(r *identityv1.MintSandboxTokenRequest) { r.SandboxName, r.SandboxUid = second, secondUID })
+		resp, err := identityv1.NewIdentityServiceClient(conn).MintSandboxToken(ctx, req)
+		return resp, req, err
+	}
+
+	for _, sa := range []string{"boxe-egress", "boxe-credprovider-aws"} {
+		t.Run("allowed "+sa, func(t *testing.T) {
+			resp, _, err := call(t, client(t, sa))
 			if err != nil || resp.Identity.SpiffeId != "spiffe://boxe.local/ns/research/sandbox/build-7" {
 				t.Fatalf("%s: %v %v", sa, resp, err)
 			}
-		}
-		for _, sa := range []string{"boxe-node", "boxe-controller"} {
-			_, req, err := mintToken(t, sa)
-			assertTokenRefused(t, err, codes.PermissionDenied, identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER, req)
-		}
+		})
+	}
+	t.Run("disallowed component", func(t *testing.T) {
+		_, req, err := call(t, client(t, "boxe-controller"))
+		assertTokenRefused(t, err, codes.PermissionDenied, identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER, req)
 	})
 	t.Run("no client certificate", func(t *testing.T) {
 		_, _, err := call(t, &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true}) //nolint:gosec // test
@@ -181,7 +145,7 @@ func TestOverMTLS(t *testing.T) {
 	})
 	t.Run("certificate from another CA", func(t *testing.T) {
 		otherCA, _ := localca.GenerateCA("other", localca.KeyTypeECDSAP256, 24*time.Hour)
-		src, err := tlsconfig.NewSource(componentCred(t, t.TempDir(), otherCA, "boxe-node", myNode), bundle)
+		src, err := tlsconfig.NewSource(componentCred(t, t.TempDir(), otherCA, "boxe-egress", myNode), bundle)
 		if err != nil {
 			t.Fatal(err)
 		}

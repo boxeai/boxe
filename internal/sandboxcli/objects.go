@@ -13,7 +13,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
-	"github.com/boxeai/boxe/internal/certrecord"
 	"github.com/boxeai/boxe/internal/policy"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
@@ -106,15 +105,6 @@ func (c *Clients) gather(ctx context.Context, ns, name string) (observed, error)
 				}
 			}
 		}
-	}
-	fs := "reason=" + certrecord.Reason
-	if len(o.pods) == 1 {
-		fs = certrecord.FieldSelector(o.pods[0].UID)
-	}
-	if l, err := c.Kube.CoreV1().Events(ns).List(ctx, metav1.ListOptions{FieldSelector: fs}); err != nil {
-		o.eventsErr = err
-	} else {
-		o.events = l.Items
 	}
 	o.egress, o.egressBad, o.egressErr = c.listEgress(ctx, ns)
 	return o, nil

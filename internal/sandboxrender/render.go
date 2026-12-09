@@ -11,8 +11,8 @@
 // renderer to be right:
 //
 //   - the class's RuntimeClass, which must be one of the install's;
-//   - automountServiceAccountToken false, and no token or pod-certificate
-//     volume;
+//   - automountServiceAccountToken false, no pod-certificate volume, and
+//     only the boxe-forwarder projected token (audience boxe-egress, 1 h);
 //   - no host namespaces and no hostPath;
 //   - exec-only probes;
 //   - no pod annotations at all, so no io.katacontainers.* setting can be
@@ -21,16 +21,17 @@
 //     toleration, which placement only narrows or adds to.
 //
 // Also fixed, for simplicity: no service links, one container named main,
-// the trust init container with the two ClusterTrustBundles and the CA
-// variables, networkPolicyManagement Unmanaged, requests equal to limits.
+// the boxe-forwarder native sidecar (initContainer with restartPolicy Always)
+// that redirects VM TCP and DNS to boxe-egress, the trust volume with the two
+// ClusterTrustBundles and the CA variables, networkPolicyManagement Unmanaged,
+// requests equal to limits on main.
 //
 // The security level decides what agent code may do to its own
 // Guest, never to the node: NonRoot (the class's UID and GID, 1000 when
 // absent; no capabilities), Root (UID 0,
 // the runtime's default capabilities plus the class's additions) or
-// Privileged (privileged: true inside the VM, which is safe only while the
-// Kata runtime sets privileged_without_host_devices; boxe-node checks that,
-// internal/nodeagent).
+// Privileged (privileged: true inside the VM, which requires Kata
+// privileged_without_host_devices = true on sandbox nodes).
 package sandboxrender
 
 import (
@@ -68,22 +69,29 @@ const (
 	LabelFenced = sandboxbinding.LabelFenced
 	// LabelSandboxNode is the node label Sandboxes run on.
 	LabelSandboxNode = "boxe.dev/sandbox-node"
-	// TaintNotEnforcing keeps Sandboxes off a node whose boxe-node is not
-	// enforcing yet; no class may tolerate it.
-	TaintNotEnforcing = "boxe.dev/not-enforcing"
-	labelPrefix       = "boxe.dev/"
+	labelPrefix      = "boxe.dev/"
 )
 
 // The pod's fixed names.
 const (
-	ContainerMain = "main"
-	VolumeTrust   = "trust"
-	VolumeDisk    = "disk"
-	TrustDir      = "/etc/boxe/trust"
-	TrustBundle   = TrustDir + "/ca-bundle.pem"
+	ContainerMain      = "main"
+	ContainerForwarder = "boxe-forwarder"
+	VolumeTrust        = "trust"
+	VolumeForwarder    = "boxe-forwarder"
+	VolumeDisk         = "disk"
+	TrustDir           = "/etc/boxe/trust"
+	TrustBundle        = TrustDir + "/ca-bundle.pem"
 	// MITMBundle is the interception roots alone, which the base image
 	// installs into the system store.
 	MITMBundle = TrustDir + "/boxe-mitm.pem"
+	// ForwarderDir is where boxe-forwarder mounts its audience-scoped token
+	// and the component CA trust bundle.
+	ForwarderDir = "/var/run/boxe-forwarder"
+	// ForwarderAudience is the projected ServiceAccountToken audience accepted
+	// by boxe-egress.
+	ForwarderAudience = "boxe-egress"
+	// ForwarderTokenExpirationSeconds is the projected token lifetime (1 h).
+	ForwarderTokenExpirationSeconds int64 = 3600
 	// NonRootUID is the UID and GID of level NonRoot when the class sets
 	// neither security.runAsUser nor security.runAsGroup.
 	NonRootUID int64 = 1000
@@ -92,13 +100,14 @@ const (
 )
 
 // The ClusterTrustBundle signers a Sandbox pod mounts: the Guest bundle
-// (the public roots and the interception roots, joined by the CA rotation
-// job), and the interception roots alone. The public roots' own signer is
-// the platform admins'.
+// (the public roots and the interception roots, joined by boxe-ca-publish),
+// the interception roots alone, and the component identity roots for
+// boxe-forwarder to verify boxe-egress.
 const (
-	SignerGuestTrust  = "boxe.dev/guest-trust"
-	SignerEgressMITM  = "boxe.dev/egress-mitm"
-	SignerPublicRoots = "boxe.dev/public-roots"
+	SignerGuestTrust        = "boxe.dev/guest-trust"
+	SignerEgressMITM        = "boxe.dev/egress-mitm"
+	SignerComponentIdentity = "boxe.dev/component-identity"
+	SignerPublicRoots       = "boxe.dev/public-roots"
 )
 
 // TrustEnv are the variables boxe sets in container main, every one
@@ -111,11 +120,19 @@ var TrustEnv = []string{"SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUN
 type Settings struct {
 	// RuntimeClasses is the install's sandboxRuntimeClasses.
 	RuntimeClasses []string
+	// TrustDomain is the install's SPIFFE trust domain (default boxe.local).
+	TrustDomain string
+	// ForwarderImage is the boxe-forwarder sidecar image.
+	ForwarderImage string
+	// ForwarderPullPolicy is the pull policy for boxe-forwarder.
+	ForwarderPullPolicy corev1.PullPolicy
+	// EgressAddr is boxe-egress's ClusterIP:8443 address passed as BOXE_EGRESS_ADDR.
+	EgressAddr string
 }
 
 // SettingsFrom takes the renderer's settings from the install's.
 func SettingsFrom(s installsettings.Settings) Settings {
-	return Settings{RuntimeClasses: s.RuntimeClasses()}
+	return Settings{RuntimeClasses: s.RuntimeClasses(), TrustDomain: s.TrustDomain}
 }
 
 // Refusal is why a Sandbox gets no backend objects: a Claimed reason
@@ -319,14 +336,9 @@ func ValidateClass(c *v1alpha1.SandboxClass, s Settings) error {
 			add("placement.tolerations has %d entries, at most 8", len(pl.Tolerations))
 		}
 		for i, t := range pl.Tolerations {
-			// DECISION: no wildcard toleration and none of the
-			// not-enforcing taint: either would let Sandboxes onto a node
-			// whose boxe-node has no standing drop yet.
-			switch t.Key {
-			case "":
+			// DECISION: no wildcard toleration.
+			if t.Key == "" {
 				add("placement.tolerations[%d] names no key (a wildcard)", i)
-			case TaintNotEnforcing:
-				add("placement.tolerations[%d] tolerates %s", i, TaintNotEnforcing)
 			}
 			switch t.Operator {
 			case "", corev1.TolerationOpEqual, corev1.TolerationOpExists:
@@ -583,16 +595,83 @@ func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.
 	}
 	volumes := []corev1.Volume{
 		// The Guest bundle and the interception roots alone, straight from
-		// their ClusterTrustBundles: no container runs before main.
+		// their ClusterTrustBundles.
 		{Name: VolumeTrust, VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{
 			{ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{SignerName: ptr(SignerGuestTrust), LabelSelector: &metav1.LabelSelector{}, Path: "ca-bundle.pem"}},
 			{ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{SignerName: ptr(SignerEgressMITM), LabelSelector: &metav1.LabelSelector{}, Path: "boxe-mitm.pem"}},
+		}}}},
+		// The forwarder's audience-scoped pod token and component CA bundle.
+		{Name: VolumeForwarder, VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: []corev1.VolumeProjection{
+			{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
+				Audience:          ForwarderAudience,
+				ExpirationSeconds: ptr(ForwarderTokenExpirationSeconds),
+				Path:              "token",
+			}},
+			{ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{
+				SignerName:    ptr(SignerComponentIdentity),
+				LabelSelector: &metav1.LabelSelector{},
+				Path:          "ca.pem",
+			}},
 		}}}},
 	}
 	if d := sp.Disk; d != nil {
 		size, _ := d.Size.Parse()
 		volumes = append(volumes, corev1.Volume{Name: VolumeDisk, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &size}}})
 		main.VolumeMounts = append(main.VolumeMounts, corev1.VolumeMount{Name: VolumeDisk, MountPath: d.MountPath})
+	}
+	td := s.TrustDomain
+	if td == "" {
+		td = "boxe.local"
+	}
+	fwdImage := s.ForwarderImage
+	if fwdImage == "" {
+		return corev1.PodTemplateSpec{}, refuse(v1alpha1.ReasonBackendRefused, "boxe-controller has no forwarder image configured")
+	}
+	if s.EgressAddr == "" {
+		return corev1.PodTemplateSpec{}, refuse(v1alpha1.ReasonBackendRefused, "boxe-controller has no boxe-egress address configured")
+	}
+	forwarder := corev1.Container{
+		Name:            ContainerForwarder,
+		Image:           fwdImage,
+		ImagePullPolicy: s.ForwarderPullPolicy,
+		RestartPolicy:   ptr(corev1.ContainerRestartPolicyAlways),
+		Args:            []string{"run"},
+		Env: []corev1.EnvVar{
+			{Name: "BOXE_EGRESS_ADDR", Value: s.EgressAddr},
+			{Name: "BOXE_TRUST_DOMAIN", Value: td},
+		},
+		Resources: corev1.ResourceRequirements{
+			Requests: corev1.ResourceList{
+				corev1.ResourceCPU:    resource.MustParse("10m"),
+				corev1.ResourceMemory: resource.MustParse("32Mi"),
+			},
+			Limits: corev1.ResourceList{
+				corev1.ResourceMemory: resource.MustParse("64Mi"),
+			},
+		},
+		SecurityContext: &corev1.SecurityContext{
+			RunAsNonRoot:             ptr(false),
+			RunAsUser:                ptr(int64(0)),
+			RunAsGroup:               ptr(int64(0)),
+			Privileged:               ptr(false),
+			AllowPrivilegeEscalation: ptr(false),
+			ReadOnlyRootFilesystem:   ptr(true),
+			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}, Add: []corev1.Capability{"NET_ADMIN"}},
+			SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+		},
+		StartupProbe: &corev1.Probe{
+			ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"/app", "ready"}}},
+			PeriodSeconds:    1,
+			FailureThreshold: 30,
+		},
+		ReadinessProbe: &corev1.Probe{
+			ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"/app", "ready"}}},
+			PeriodSeconds:    5,
+			FailureThreshold: 3,
+		},
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: VolumeForwarder, MountPath: ForwarderDir, ReadOnly: true},
+		},
 	}
 	pod := corev1.PodTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{Labels: labels},
@@ -602,6 +681,7 @@ func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.
 			EnableServiceLinks:           ptr(false),
 			NodeSelector:                 nodeSel,
 			Tolerations:                  tol,
+			InitContainers:               []corev1.Container{forwarder},
 			Containers:                   []corev1.Container{main},
 			Volumes:                      volumes,
 		},

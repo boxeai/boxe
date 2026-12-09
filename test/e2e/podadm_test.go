@@ -60,7 +60,6 @@ func paSandbox(name, probe string, replace ...string) string {
       nodeSelector: {kubernetes.io/hostname: boxe-worker}
       tolerations:
       - {key: boxe.dev/sandbox-node, operator: Exists}
-      - {key: boxe.dev/not-enforcing, operator: Exists}
       enableServiceLinks: false
       terminationGracePeriodSeconds: 0
       containers:
@@ -310,10 +309,9 @@ func TestSandboxPodAdmission(t *testing.T) {
 		if rc := e.jsonpath("pod", "pa-ok", paNS, "{.spec.runtimeClassName}"); rc != "kata-qemu" {
 			t.Errorf("pa-ok runs under %q", rc)
 		}
-		dlEventually(t, 2*time.Minute, "pa-ok's Sandbox Certificate", func() (bool, string) {
-			out, _ := dlTry("-n", paNS, "get", "events", "--field-selector", "involvedObject.name=pa-ok,reason=SandboxCertificateIssued", "-o", "name")
-			return strings.TrimSpace(out) != "", out
-		})
+		if fenced := e.jsonpath("pod", "pa-ok", paNS, "{.metadata.labels['boxe\\.dev/fenced']}"); fenced != "true" {
+			t.Errorf("pa-ok boxe.dev/fenced = %q, want true", fenced)
+		}
 	})
 
 	t.Run("refused-impersonating-pod", func(t *testing.T) {
