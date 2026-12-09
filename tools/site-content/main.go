@@ -49,7 +49,6 @@ var sections = []section{
 	{"guides", "Guides", 2, "Task-oriented guides: Sandboxes, egress, credentials, ingress and operations."},
 	{"reference", "Reference", 3, "The API, `boxectl`, install settings, decision events, security and the glossary."},
 	{"develop", "Develop", 4, "For contributors: the environment, the internals, design decisions and the roadmap."},
-	{"develop/contracts", "Contracts", 10, ""},
 }
 
 // source maps repository Markdown onto the site. Glob is relative to the
@@ -77,7 +76,6 @@ var sources = []source{
 		Description: "The project's vocabulary. Terms in capitals across these docs are defined here.",
 	},
 	{Glob: "docs/dev/*.md", Section: "develop"},
-	{Glob: "docs/dev/contracts/*.md", Section: "develop/contracts"},
 }
 
 // notOnSite lists docs/ paths that are not pages: the logo files. Any other
