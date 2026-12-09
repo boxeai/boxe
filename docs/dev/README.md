@@ -31,7 +31,7 @@ One Go module (`github.com/boxeai/boxe`). Everything is Go except Envoy.
 api/v1alpha1/          CRDs: Sandbox, SandboxClass, EgressPolicy
 api/proto/             gRPC APIs (buf; generated code committed)
 cmd/<binary>/          boxe-forwarder, boxe-extproc, boxe-certminter,
-                       boxe-identity, boxe-controller, boxe-podcert, boxe-ca,
+                       boxe-identity, boxe-controller, boxe-ca,
                        boxe-credprovider-k8s, boxe-credprovider-aws, boxectl
 internal/<package>/    Core packages; pure decision logic kept free of I/O
 deploy/charts/boxe/    Helm chart (templates/, crds/, envoy/, tests/)

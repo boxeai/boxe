@@ -199,8 +199,8 @@ e2e:
 # suite; run it on demand and before a release, with GATE_TIMING=production.
 # GATE_RUN narrows either run (-run), e.g. GATE_RUN='^TestTunnel$' (read
 # unexpanded, so a $ needs no doubling).
-# boxe-identity and boxe-podcert are not restarted by default (they hold the
-# CAs' signers; add them to GATE_RESTART for a full redeploy).
+# boxe-identity is not restarted by default (add it to GATE_RESTART for a full
+# redeploy).
 GATE_RUN ?=
 GATE_RESTART ?= deploy/boxe-egress deploy/boxe-controller deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws
 gate:
@@ -226,7 +226,7 @@ gate-deploy: registry-gc images sandbox-base-image
 	CTX=$(CTX) hack/prune-netpol.sh
 	CTX=$(CTX) hack/e2e-upstream-ca.sh
 	kubectl --context $(CTX) -n boxe-system rollout restart $(GATE_RESTART)
-	for d in deploy/boxe-egress deploy/boxe-controller deploy/boxe-identity deploy/boxe-podcert deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do \
+	for d in deploy/boxe-egress deploy/boxe-controller deploy/boxe-identity deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do \
 	  kubectl --context $(CTX) -n boxe-system rollout status $$d --timeout=300s || exit 1; done
 
 vm-up:

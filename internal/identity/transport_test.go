@@ -5,7 +5,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/tls"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
 	"net"
@@ -23,50 +22,45 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 
 	identityv1 "github.com/boxeai/boxe/api/proto/boxe/identity/v1"
-	"github.com/boxeai/boxe/internal/boxex509"
 	"github.com/boxeai/boxe/internal/localca"
 	"github.com/boxeai/boxe/internal/spiffeid"
 	"github.com/boxeai/boxe/internal/tlsconfig"
 )
 
-func componentCred(t *testing.T, dir string, ca *localca.CA, sa, node string) string {
+func componentCred(t *testing.T, dir string, ca *localca.CA, sa string) (certPath, keyPath string) {
 	t.Helper()
 	key := p256(t)
-	pid := boxex509.ComponentPodIdentity{
-		Namespace: installN, ServiceAccountName: sa, ServiceAccountUID: sa + "-uid",
-		PodName: sa + "-pod", PodUID: sa + "-pod-uid", NodeName: node, NodeUID: node + "-uid",
-	}
-	ext, err := pid.Extension()
-	if err != nil {
-		t.Fatal(err)
-	}
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(time.Now().UnixNano()),
 		NotBefore:    time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
 		URIs:                  []*url.URL{spiffeid.MustComponent(td, installN, sa).URL()},
 		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:     []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
-		ExtraExtensions: []pkix.Extension{ext},
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
 	}
 	chain, err := ca.CreateCertificate(tmpl, &key.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return writeBundle(t, dir, sa, key, chain...)
+	return writeKeyPair(t, dir, sa, key, chain...)
 }
 
-func writeBundle(t *testing.T, dir, name string, key *ecdsa.PrivateKey, chain ...[]byte) string {
+func writeKeyPair(t *testing.T, dir, name string, key *ecdsa.PrivateKey, chain ...[]byte) (string, string) {
 	t.Helper()
 	k, _ := x509.MarshalPKCS8PrivateKey(key)
-	b := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: k})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: k})
+	var certPEM []byte
 	for _, der := range chain {
-		b = append(b, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+		certPEM = append(certPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
 	}
-	p := filepath.Join(dir, name+".pem")
-	if err := os.WriteFile(p, b, 0o600); err != nil {
+	cp := filepath.Join(dir, name+".crt")
+	kp := filepath.Join(dir, name+".key")
+	if err := os.WriteFile(cp, certPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return p
+	if err := os.WriteFile(kp, keyPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return cp, kp
 }
 
 // TestOverMTLS runs MintSandboxToken over real component mTLS: boxe-egress and
@@ -82,7 +76,8 @@ func TestOverMTLS(t *testing.T) {
 	if err := os.WriteFile(bundle, localca.RootPEM(compCA.Root), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	serverSrc, err := tlsconfig.NewSource(componentCred(t, dir, compCA, "boxe-identity", "boxe-control-plane"), bundle)
+	certFile, keyFile := componentCred(t, dir, compCA, "boxe-identity")
+	serverSrc, err := tlsconfig.NewSource(certFile, keyFile, bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +100,8 @@ func TestOverMTLS(t *testing.T) {
 
 	serverID := tlsconfig.AuthorizeIDs(spiffeid.MustComponent(td, installN, "boxe-identity"))
 	client := func(t *testing.T, sa string) *tls.Config {
-		src, err := tlsconfig.NewSource(componentCred(t, dir, compCA, sa, myNode), bundle)
+		cf, kf := componentCred(t, dir, compCA, sa)
+		src, err := tlsconfig.NewSource(cf, kf, bundle)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -145,7 +141,8 @@ func TestOverMTLS(t *testing.T) {
 	})
 	t.Run("certificate from another CA", func(t *testing.T) {
 		otherCA, _ := localca.GenerateCA("other", localca.KeyTypeECDSAP256, 24*time.Hour)
-		src, err := tlsconfig.NewSource(componentCred(t, t.TempDir(), otherCA, "boxe-egress", myNode), bundle)
+		cf, kf := componentCred(t, t.TempDir(), otherCA, "boxe-egress")
+		src, err := tlsconfig.NewSource(cf, kf, bundle)
 		if err != nil {
 			t.Fatal(err)
 		}

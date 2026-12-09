@@ -96,7 +96,8 @@ func main() {
 func call(args []string) (*result, error) {
 	fs := flag.NewFlagSet("call", flag.ExitOnError)
 	addr := fs.String("addr", "boxe-identity.boxe-system.svc:9443", "identity service address")
-	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "component credential bundle")
+	certFile := fs.String("cert-file", "/var/run/boxe-id/tls.crt", "component certificate chain PEM")
+	keyFile := fs.String("key-file", "/var/run/boxe-id/tls.key", "component private key PEM")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component trust bundle")
 	issuerCA := fs.String("issuer-ca", "/var/run/boxe-id/issuer-ca.pem", "the root the issuer's serving certificate chains to (the boxe.dev/component-identity bundle)")
 	issuer := fs.String("issuer", "https://boxe-identity-issuer.boxe-system.svc", "issuer URL")
@@ -112,7 +113,7 @@ func call(args []string) (*result, error) {
 	session := fs.String("session-name", "", "RoleSessionName for AssumeRoleWithWebIdentity")
 	_ = fs.Parse(args)
 
-	src, err := tlsconfig.NewSource(*cred, *trust)
+	src, err := tlsconfig.NewSource(*certFile, *keyFile, *trust)
 	if err != nil {
 		return nil, err
 	}

@@ -1,11 +1,11 @@
 # Callers for the Sandbox Token e2e test (test/e2e/sandboxtoken_test.go), all
 # on boxe-control-plane (ordinary pods on sandbox nodes have no network).
 #
-# boxe-e2e-token-egress stands in for the Egress Gateway: service account
-# boxe-egress in the install namespace, so its component certificate carries
-# spiffe://boxe.local/ns/boxe-system/sa/boxe-egress, an allowed minter.
-# boxe-e2e-token-node runs as boxe-podcert: a real component, but not a minter.
-# intruder is another service account in the test namespace.
+# boxe-e2e-token-egress stands in for the Egress Gateway: mounts Secret
+# boxe-egress-id (spiffe://boxe.local/ns/boxe-system/sa/boxe-egress, an allowed
+# minter). boxe-e2e-token-node mounts boxe-credprovider-k8s-id: a real
+# component, but not a minter. intruder is issued a component certificate in
+# boxe-e2e-token from a copy of boxe-component-ca-intermediate.
 apiVersion: v1
 kind: Namespace
 metadata: {name: boxe-e2e-token, labels: {boxe.dev/team: "true"}}
@@ -13,6 +13,23 @@ metadata: {name: boxe-e2e-token, labels: {boxe.dev/team: "true"}}
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: intruder, namespace: boxe-e2e-token}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: e2e-component-ca, namespace: boxe-e2e-token}
+spec:
+  ca: {secretName: boxe-component-ca-intermediate}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: intruder-id, namespace: boxe-e2e-token}
+spec:
+  secretName: intruder-id
+  uris: ["spiffe://boxe.local/ns/boxe-e2e-token/sa/intruder"]
+  duration: 24h
+  privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8}
+  usages: [digital signature, client auth]
+  issuerRef: {name: e2e-component-ca, kind: Issuer, group: cert-manager.io}
 ---
 apiVersion: v1
 kind: Pod
@@ -35,10 +52,9 @@ spec:
   - name: id
     projected:
       sources:
-      - podCertificate:
-          signerName: boxe.dev/component-identity
-          keyType: ECDSAP256
-          credentialBundlePath: credentialbundle.pem
+      - secret:
+          name: boxe-egress-id
+          items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
       - clusterTrustBundle:
           signerName: boxe.dev/component-identity
           labelSelector: {}
@@ -54,7 +70,7 @@ apiVersion: v1
 kind: Pod
 metadata: {name: boxe-e2e-token-node, namespace: boxe-system, labels: {app: boxe-e2e-token-client}}
 spec:
-  serviceAccountName: boxe-podcert
+  serviceAccountName: boxe-credprovider-k8s
   nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
   tolerations: [{key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}]
   terminationGracePeriodSeconds: 1
@@ -71,10 +87,9 @@ spec:
   - name: id
     projected:
       sources:
-      - podCertificate:
-          signerName: boxe.dev/component-identity
-          keyType: ECDSAP256
-          credentialBundlePath: credentialbundle.pem
+      - secret:
+          name: boxe-credprovider-k8s-id
+          items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
       - clusterTrustBundle:
           signerName: boxe.dev/component-identity
           labelSelector: {}
@@ -107,10 +122,9 @@ spec:
   - name: id
     projected:
       sources:
-      - podCertificate:
-          signerName: boxe.dev/component-identity
-          keyType: ECDSAP256
-          credentialBundlePath: credentialbundle.pem
+      - secret:
+          name: intruder-id
+          items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
       - clusterTrustBundle:
           signerName: boxe.dev/component-identity
           labelSelector: {}

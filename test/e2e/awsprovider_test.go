@@ -3,7 +3,7 @@
 // End-to-end: the aws Credential Provider against the Floci simulator
 // on the kind cluster.
 //
-// It needs boxe-podcert and boxe-identity deployed (with the issuer). It
+// It needs boxe-identity deployed (with the issuer). It
 // builds and loads the provider image and the test client
 // (test/e2e/awsprovider/client), deploys Floci (test/e2e/awsprovider/sim.yaml,
 // pinned by digest) with a certificate from a CA the test generates and
@@ -232,7 +232,6 @@ func TestAWSProvider(t *testing.T) {
 	awpBuildImage(t, "cmd/boxe-credprovider-aws", awpProvider)
 	awpBuildImage(t, "test/e2e/awsprovider/client", "e2e-awsp")
 
-	awpKubectl(t, "-n", awpInstallNS, "rollout", "status", "deploy/boxe-podcert", "--timeout=60s")
 	awpKubectl(t, "-n", awpInstallNS, "rollout", "status", "deploy/boxe-identity", "--timeout=60s")
 	awpEventually(t, time.Minute, "the component bundle, which the issuer's certificate chains to, is published", func() bool {
 		out, err := awpTry("kubectl", "--context", awpCtx, "get", "clustertrustbundle", "boxe.dev:component-identity:primary", "-o", "jsonpath={.spec.signerName}")

@@ -71,7 +71,7 @@ Plan around these known limits:
 | Kata Containers, Guest kernel, hypervisor | Provides the VM boundary (`TestThreatMatrix` checks presence, not hypervisor escapes). |
 | Node kernel, containerd, Cilium | Enforces `boxe-fence` NetworkPolicy and `privileged_without_host_devices = true` for `Privileged` classes. |
 | Envoy & `boxe-extproc` | Authenticates Sandboxes on `:8443`, serves DNS, terminates TLS, and parses HTTP on `boxe-egress`. |
-| Kubernetes API server & authorizer | Enforces CEL admission policies, RBAC `use`, `TokenReview`, and `PodCertificate` attestation. |
+| Kubernetes API server & authorizer | Enforces CEL admission policies, RBAC `use`, and `TokenReview`. |
 | `agent-sandbox` controller | Propagates template labels onto pods. |
 | Cluster admins (`SandboxClass`, `boxe-system`) | Control class labels, `boxe-install`, CAs, Credential Providers, and k8s namespace grants. |
 | Credential Providers | Enforce default-deny authorization before returning secrets. |

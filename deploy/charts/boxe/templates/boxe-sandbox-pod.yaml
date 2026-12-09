@@ -34,7 +34,7 @@
 #   and expirationSeconds <= 3600 (for the in-Guest boxe-forwarder sidecar;
 #   rejected by the Kubernetes API server because of its audience).
 # - No projected podCertificate source: it would put a private key in the
-#   Guest (docs/dev/architecture.md section 2; the podcert signer refuses too).
+#   Guest (defense in depth; docs/dev/architecture.md section 2).
 # - Every probe (liveness, readiness, startup) and lifecycle hook (postStart,
 #   preStop) of every container and init container is exec (hooks: exec or
 #   sleep). The kubelet cannot open connections into a Sandbox (section 4).

@@ -22,7 +22,7 @@ Core constraints:
 - **The Guest is hostile.** Nothing inside the VM is an enforcement point.
 - **One organisation, Teams as namespaces.** Team members are trusted; hard multi-tenancy is not a goal.
 - **Scale:** tens to low hundreds of concurrent Sandboxes, shared gateways rather than per-Sandbox proxies.
-- **Kubernetes 1.37+**, where `PodCertificateRequest`, `ClusterTrustBundle`, and `MutatingAdmissionPolicy` are GA.
+- **Kubernetes 1.37+**, where `ClusterTrustBundle` (with projection), `ValidatingAdmissionPolicy`, and `MutatingAdmissionPolicy` are GA.
 - **Not supported:** raw TCP/UDP egress, IPv6, protocol-aware rules (MCP/GraphQL), per-program rules, RAM snapshots, VM reuse across Sandboxes, GPU passthrough.
 
 ## 2. Components
@@ -30,7 +30,7 @@ Core constraints:
 ```
 ┌─────────────── control plane nodes ───────────────┐
 │ agent-sandbox · boxe-controller · boxe-identity   │
-│ boxe-podcert · credential providers (k8s, aws)    │
+│ credential providers (k8s, aws)                   │
 └───────────────────────────────────────────────────┘
                                         Internet / AWS
                                               ▲
@@ -55,7 +55,6 @@ Core constraints:
 | `boxe-egress` | Deployment (2+ replicas) | `boxe-extproc` (`:8443` TLS 1.3 + H2 front-end, `TokenReview` + live pod/IP/Sandbox auth, in-process DNS relay, immediate narrowing cancellation, policy engine, LDS matcher server, connection-log reader) + stock Envoy on `127.0.0.1:8444` (mTLS loopback, TLS MITM, HTTP routing) + `boxe-certminter` (MITM leaf certs over SDS). |
 | `boxe-identity` | Deployment | Mints RS256 Sandbox Tokens and serves the OIDC discovery document and JWKS (`api/proto/boxe/identity/v1/`). |
 | `boxe-controller` | Deployment | Reconciles `Sandbox` and `SandboxClass` into agent-sandbox objects (resolving `boxe-egress`'s ClusterIP for `boxe-forwarder`); reconciles per-Team `boxe-fence` NetworkPolicies; writes policy/Sandbox status. |
-| `boxe-podcert` | Deployment | Signs component `PodCertificateRequest`s (signer `boxe.dev/component-identity`). |
 | `boxe-ca publish` | CronJob `boxe-ca-publish` (every minute) | Publishes each CA root from its intermediate Secret into its `ClusterTrustBundle` and merges public + MITM roots into the Guest trust bundle. |
 | Credential Providers | Deployments (`boxe-credprovider-k8s`, `boxe-credprovider-aws`) | Resolve Credential URIs over mTLS gRPC (`api/proto/boxe/credprovider/v1/`). Only providers touch secret stores. |
 | `boxectl` | CLI | Offline policy `test`/`explain`/`lint` and Sandbox lifecycle commands on the user's kubeconfig. |
@@ -66,7 +65,7 @@ Zero boxe DaemonSets run on sandbox nodes. Control plane and gateway run on sepa
 
 Two tiers, both SPIFFE-shaped without SPIRE:
 
-- **Component identity:** Every boxe pod gets an X.509 certificate via the Kubernetes `PodCertificate` API (`spiffe://<trust-domain>/ns/<ns>/sa/<sa>` plus a pod/node identity extension), signed by `boxe-podcert`. All component-to-component RPCs (including `boxe-extproc` → loopback Envoy `127.0.0.1:8444`) use mTLS. Sandbox pods are forbidden from mounting `podCertificate` volumes (enforced by admission and `boxe-podcert`).
+- **Component identity:** The four mTLS Deployments (`boxe-egress`, `boxe-identity`, `boxe-credprovider-k8s`, `boxe-credprovider-aws`) each get an X.509 certificate (`spiffe://<trust-domain>/ns/boxe-system/sa/<sa>`, 24 h duration, 8 h `renewBefore`) via a cert-manager `Certificate` issued from `Issuer boxe-component-ca-intermediate`, projected alongside `ClusterTrustBundle boxe.dev:component-identity:primary` (`ca.pem`). All component-to-component RPCs (including `boxe-extproc` → loopback Envoy `127.0.0.1:8444`) use mTLS. Sandbox pods are forbidden from mounting `podCertificate` volumes (defense in depth at admission).
 - **Sandbox identity:** `spiffe://<trust-domain>/ns/<namespace>/sandbox/<name>` (after the `SandboxClaim`, which shares the boxe `Sandbox`'s name). Stable across recreation by name; UIDs (`sandbox`, `claim`, `pod`) distinguish instances. An unclaimed agent-sandbox Sandbox has no identity and fails closed.
   - `boxe-forwarder` mounts a projected ServiceAccount token (`audience: boxe-egress`, `expirationSeconds: 3600`) and presents it on every HTTP/2 `CONNECT` and `POST /dns-query` to `boxe-egress:8443`.
   - `boxe-egress` verifies the token via Kubernetes `TokenReview` (positive-cached by token SHA-256 for `min(exp, 5m)`) and checks live against its trimmed Pod informer + Sandbox watches that `freshness` is green, `pod.UID == token.podUID`, `pod.Namespace`/`pod.Name` match, `DeletionTimestamp == nil`, `Status.Phase` is active, **`sourceIP == pod.Status.PodIP`**, `RuntimeClassAllowed`, `!InSystemNamespace`, and `sandboxbinding.Compute(...) == Claimed`.

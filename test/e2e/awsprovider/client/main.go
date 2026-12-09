@@ -309,7 +309,8 @@ type revealed struct {
 func fetch(args []string) (*fetchResult, error) {
 	fs := flag.NewFlagSet("fetch", flag.ExitOnError)
 	addr := fs.String("addr", "", "provider address (default: the aws provider for a role, the k8s provider for static keys)")
-	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "component credential bundle")
+	certFile := fs.String("cert-file", "/var/run/boxe-id/tls.crt", "component certificate chain PEM")
+	keyFile := fs.String("key-file", "/var/run/boxe-id/tls.key", "component private key PEM")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component trust bundle")
 	td := fs.String("trust-domain", "boxe.local", "trust domain")
 	sandbox := fs.String("sandbox", "", "Sandbox SPIFFE ID")
@@ -324,7 +325,7 @@ func fetch(args []string) (*fetchResult, error) {
 	reveal := fs.Bool("reveal", false, "print the credentials themselves (a test's leak scan needs them; never for logging)")
 	_ = fs.Parse(args)
 
-	src, err := tlsconfig.NewSource(*cred, *trust)
+	src, err := tlsconfig.NewSource(*certFile, *keyFile, *trust)
 	if err != nil {
 		return nil, err
 	}

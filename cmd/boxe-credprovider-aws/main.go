@@ -80,7 +80,8 @@ func run(ctx context.Context, args []string) error {
 	trustDomain := fs.String("trust-domain", "boxe.local", "SPIFFE trust domain")
 	listen := fs.String("listen", ":9443", "gRPC listen address")
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
-	cred := fs.String("credential-bundle", "/var/run/boxe-id/credentialbundle.pem", "podCertificate credential bundle")
+	certFile := fs.String("cert-file", "/var/run/boxe-id/tls.crt", "component certificate chain PEM")
+	keyFile := fs.String("key-file", "/var/run/boxe-id/tls.key", "component private key PEM")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity ClusterTrustBundle projection")
 	identityAddr := fs.String("identity-addr", "", "boxe-identity gRPC address; default boxe-identity.<namespace>.svc:9443")
 	stsEndpoint := fs.String("sts-endpoint", "https://sts.amazonaws.com", "STS endpoint (https), for example a regional endpoint or a simulator")
@@ -96,7 +97,7 @@ func run(ctx context.Context, args []string) error {
 		*identityAddr = "boxe-identity." + *namespace + ".svc:9443"
 	}
 
-	src, err := tlsconfig.NewSource(*cred, *trust, tlsconfig.WithOnRotate(func(leaf *x509.Certificate) {
+	src, err := tlsconfig.NewSource(*certFile, *keyFile, *trust, tlsconfig.WithOnRotate(func(leaf *x509.Certificate) {
 		id, _ := spiffeid.FromCertificate(leaf)
 		slog.Info("component certificate loaded", "id", id.String(), "serial", leaf.SerialNumber.Text(16),
 			"not_after", leaf.NotAfter.UTC().Format(time.RFC3339))

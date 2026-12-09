@@ -75,10 +75,10 @@ func secret(ns, name string, data map[string]string) *corev1.Secret {
 	return s
 }
 
-// componentCred writes a credential bundle (key, then leaf and
-// intermediate) for service account sa in namespace ns, signed by ca's
-// intermediate, and returns its path.
-func componentCred(t *testing.T, dir string, ca *localca.CA, ns, sa string) string {
+// componentCred writes a certificate chain (leaf and intermediate) and
+// private key for service account sa in namespace ns, signed by ca's
+// intermediate, and returns their paths.
+func componentCred(t *testing.T, dir string, ca *localca.CA, ns, sa string) (certPath, keyPath string) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -97,15 +97,20 @@ func componentCred(t *testing.T, dir string, ca *localca.CA, ns, sa string) stri
 		t.Fatal(err)
 	}
 	k, _ := x509.MarshalPKCS8PrivateKey(key)
-	b := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: k})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: k})
+	var certPEM []byte
 	for _, der := range chain {
-		b = append(b, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+		certPEM = append(certPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
 	}
-	p := filepath.Join(dir, ns+"-"+sa+".pem")
-	if err := os.WriteFile(p, b, 0o600); err != nil {
+	cp := filepath.Join(dir, ns+"-"+sa+".crt")
+	kp := filepath.Join(dir, ns+"-"+sa+".key")
+	if err := os.WriteFile(cp, certPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return p
+	if err := os.WriteFile(kp, keyPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return cp, kp
 }
 
 type fixture struct {
@@ -133,7 +138,8 @@ func newFixture(t *testing.T, objs ...runtime.Object) *fixture {
 	if err := os.WriteFile(f.bundle, localca.RootPEM(f.ca.Root), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	src, err := tlsconfig.NewSource(componentCred(t, f.dir, f.ca, installN, ServiceAccount), f.bundle)
+	cf, kf := componentCred(t, f.dir, f.ca, installN, ServiceAccount)
+	src, err := tlsconfig.NewSource(cf, kf, f.bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +163,8 @@ func newFixture(t *testing.T, objs ...runtime.Object) *fixture {
 // only as boxe-credprovider-k8s.
 func (f *fixture) clientConfig(t *testing.T, ns, sa string) *tls.Config {
 	t.Helper()
-	src, err := tlsconfig.NewSource(componentCred(t, t.TempDir(), f.ca, ns, sa), f.bundle)
+	cf, kf := componentCred(t, t.TempDir(), f.ca, ns, sa)
+	src, err := tlsconfig.NewSource(cf, kf, f.bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +284,8 @@ func TestFetchSecret(t *testing.T) {
 
 	t.Run("gateway certificate from another CA", func(t *testing.T) {
 		other, _ := localca.GenerateCA("other", localca.KeyTypeECDSAP256, 24*time.Hour)
-		src, err := tlsconfig.NewSource(componentCred(t, t.TempDir(), other, installN, GatewayServiceAccount), f.bundle)
+		cf, kf := componentCred(t, t.TempDir(), other, installN, GatewayServiceAccount)
+		src, err := tlsconfig.NewSource(cf, kf, f.bundle)
 		if err != nil {
 			t.Fatal(err)
 		}

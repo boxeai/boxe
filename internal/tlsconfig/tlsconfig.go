@@ -1,12 +1,12 @@
 // Package tlsconfig gives boxe components mTLS server and client
 // configurations built on their component certificate.
 //
-// The certificate comes from a podCertificate projected volume (the kubelet's
-// credential bundle: a PEM private key followed by the certificate chain) and
-// the roots from a clusterTrustBundle projection. The kubelet rewrites both
-// files when it refreshes the certificate or the bundle changes; a Source
-// re-reads them at most every RefreshInterval, so rotated material is used by
-// the next handshake without a restart.
+// The certificate chain (tls.crt) and private key (tls.key) come from a
+// cert-manager Secret projected alongside the roots (ca.pem) from a
+// clusterTrustBundle projection. The kubelet swaps both atomically when a
+// certificate renews or the bundle changes; a Source re-reads them at most
+// every RefreshInterval, so rotated material is used by the next handshake
+// without a restart.
 //
 // Peers are authenticated by SPIFFE ID, not by DNS name: a peer's certificate
 // must chain to the trust bundle, carry exactly one URI SAN that is a SPIFFE ID,
@@ -29,7 +29,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/boxeai/boxe/internal/boxex509"
 	"github.com/boxeai/boxe/internal/spiffeid"
 )
 
@@ -39,14 +38,15 @@ const DefaultRefreshInterval = 5 * time.Second
 // Source holds a component's current certificate and trust bundle, reloaded
 // from files.
 type Source struct {
-	credentialPath, bundlePath string
-	refreshInterval            time.Duration
-	onRotate                   func(leaf *x509.Certificate)
-	now                        func() time.Time
+	certPath, keyPath, bundlePath string
+	refreshInterval               time.Duration
+	onRotate                      func(leaf *x509.Certificate)
+	now                           func() time.Time
 
 	mu        sync.Mutex
 	lastCheck time.Time
-	credRaw   []byte
+	certRaw   []byte
+	keyRaw    []byte
 	bundleRaw []byte
 	cert      *tls.Certificate
 	roots     *x509.CertPool
@@ -66,11 +66,13 @@ func WithOnRotate(f func(leaf *x509.Certificate)) Option { return func(s *Source
 // withClock is for tests.
 func withClock(now func() time.Time) Option { return func(s *Source) { s.now = now } }
 
-// NewSource loads credentialBundlePath and trustBundlePath and fails if either
-// is missing or invalid.
-func NewSource(credentialBundlePath, trustBundlePath string, opts ...Option) (*Source, error) {
+// NewSource loads certPath (PEM certificate chain), keyPath (PEM private key),
+// and trustBundlePath (PEM root certificates) and fails if any is missing or
+// invalid.
+func NewSource(certPath, keyPath, trustBundlePath string, opts ...Option) (*Source, error) {
 	s := &Source{
-		credentialPath:  credentialBundlePath,
+		certPath:        certPath,
+		keyPath:         keyPath,
 		bundlePath:      trustBundlePath,
 		refreshInterval: DefaultRefreshInterval,
 		now:             time.Now,
@@ -99,7 +101,8 @@ func (s *Source) current() (*tls.Certificate, *x509.CertPool) {
 	if s.now().Sub(s.lastCheck) >= s.refreshInterval {
 		var err error
 		if rotated, err = s.reloadLocked(); err != nil {
-			slog.Error("reloading component certificate; keeping the previous one", "credentialBundle", s.credentialPath, "trustBundle", s.bundlePath, "err", err)
+			slog.Error("reloading component certificate; keeping the previous one",
+				"cert", s.certPath, "key", s.keyPath, "trustBundle", s.bundlePath, "err", err)
 		}
 	}
 	cert, roots := s.cert, s.roots
@@ -114,24 +117,40 @@ func (s *Source) notify(leaf *x509.Certificate) {
 	}
 }
 
-// reloadLocked re-reads both files and returns the new leaf if it changed.
+// reloadLocked re-reads the certificate, key, and trust bundle files and
+// returns the new leaf if it changed.
 func (s *Source) reloadLocked() (*x509.Certificate, error) {
 	s.lastCheck = s.now()
-	credRaw, err := os.ReadFile(s.credentialPath)
+	certRaw, err := os.ReadFile(s.certPath)
 	if err != nil {
-		return nil, fmt.Errorf("reading credential bundle: %w", err)
+		return nil, fmt.Errorf("reading certificate: %w", err)
+	}
+	keyRaw, err := os.ReadFile(s.keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("reading private key: %w", err)
 	}
 	bundleRaw, err := os.ReadFile(s.bundlePath)
 	if err != nil {
 		return nil, fmt.Errorf("reading trust bundle: %w", err)
 	}
-	if s.cert != nil && bytes.Equal(credRaw, s.credRaw) && bytes.Equal(bundleRaw, s.bundleRaw) {
+	if s.cert != nil && bytes.Equal(certRaw, s.certRaw) && bytes.Equal(keyRaw, s.keyRaw) && bytes.Equal(bundleRaw, s.bundleRaw) {
 		return nil, nil
 	}
 
-	cert, err := ParseCredentialBundle(credRaw)
+	cert, err := tls.X509KeyPair(certRaw, keyRaw)
 	if err != nil {
-		return nil, fmt.Errorf("credential bundle %s: %w", s.credentialPath, err)
+		// Retry once immediately in case certPath and keyPath straddled a
+		// kubelet ..data symlink swap during certificate rotation.
+		if c2, err1 := os.ReadFile(s.certPath); err1 == nil {
+			if k2, err2 := os.ReadFile(s.keyPath); err2 == nil {
+				if pair, err3 := tls.X509KeyPair(c2, k2); err3 == nil {
+					certRaw, keyRaw, cert, err = c2, k2, pair, nil
+				}
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("key pair %s / %s: %w", s.certPath, s.keyPath, err)
+		}
 	}
 	roots := x509.NewCertPool()
 	if n, err := addPEMCerts(roots, bundleRaw); err != nil {
@@ -144,7 +163,7 @@ func (s *Source) reloadLocked() (*x509.Certificate, error) {
 	if s.cert == nil || !bytes.Equal(cert.Leaf.Raw, s.cert.Leaf.Raw) {
 		rotated = cert.Leaf
 	}
-	s.credRaw, s.bundleRaw, s.cert, s.roots = credRaw, bundleRaw, cert, roots
+	s.certRaw, s.keyRaw, s.bundleRaw, s.cert, s.roots = certRaw, keyRaw, bundleRaw, &cert, roots
 	return rotated, nil
 }
 
@@ -160,9 +179,7 @@ func (s *Source) Certificate() *tls.Certificate {
 	return c
 }
 
-// Roots returns the current trust bundle, for verifying a peer this Source
-// does not present its own certificate to (the Tunnel verifies the gateway's
-// component certificate while presenting a Sandbox Certificate).
+// Roots returns the current trust bundle.
 func (s *Source) Roots() *x509.CertPool {
 	_, r := s.current()
 	return r
@@ -226,38 +243,6 @@ func (b *Bundle) reloadLocked() error {
 
 // ID returns the SPIFFE ID of the current certificate.
 func (s *Source) ID() (spiffeid.ID, error) { return spiffeid.FromCertificate(s.Leaf()) }
-
-// ParseCredentialBundle parses a kubelet podCertificate credential bundle: one
-// PEM private key and one or more PEM certificates, leaf first.
-func ParseCredentialBundle(b []byte) (*tls.Certificate, error) {
-	var keyPEM, certPEM []byte
-	for {
-		var blk *pem.Block
-		blk, b = pem.Decode(b)
-		if blk == nil {
-			break
-		}
-		switch blk.Type {
-		case "CERTIFICATE":
-			certPEM = append(certPEM, pem.EncodeToMemory(blk)...)
-		case "PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY":
-			if keyPEM != nil {
-				return nil, errors.New("more than one private key")
-			}
-			keyPEM = pem.EncodeToMemory(blk)
-		default:
-			return nil, fmt.Errorf("unexpected PEM block %q", blk.Type)
-		}
-	}
-	if keyPEM == nil || certPEM == nil {
-		return nil, errors.New("need a private key and a certificate")
-	}
-	cert, err := tls.X509KeyPair(certPEM, keyPEM)
-	if err != nil {
-		return nil, err
-	}
-	return &cert, nil
-}
 
 func addPEMCerts(pool *x509.CertPool, b []byte) (int, error) {
 	n := 0
@@ -397,17 +382,6 @@ func Verify(chain []*x509.Certificate, roots *x509.CertPool, usage x509.ExtKeyUs
 		return spiffeid.ID{}, fmt.Errorf("peer certificate: %w", err)
 	}
 	return id, nil
-}
-
-// PeerPodIdentity returns the component pod identity extension of a
-// connection's verified peer, checked against its SPIFFE ID. A server that
-// needs the caller's node (boxe-identity) must treat an error as
-// unauthenticated.
-func PeerPodIdentity(cs *tls.ConnectionState) (*boxex509.ComponentPodIdentity, error) {
-	if cs == nil || len(cs.PeerCertificates) == 0 {
-		return nil, errors.New("no peer certificate")
-	}
-	return boxex509.ComponentPodIdentityFromCertificate(cs.PeerCertificates[0])
 }
 
 // PeerID returns the SPIFFE ID of the peer of a connection made with a

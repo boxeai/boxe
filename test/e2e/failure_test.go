@@ -635,7 +635,7 @@ func (s *fmSuite) gatewayDiag(t *testing.T, name, selector, node, podUID string,
 func TestFailureModes(t *testing.T) {
 	s := &fmSuite{t: t}
 	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-identity", "deploy/boxe-controller",
-		"deploy/boxe-credprovider-k8s", "deploy/boxe-credprovider-aws", "deploy/boxe-podcert"} {
+		"deploy/boxe-credprovider-k8s", "deploy/boxe-credprovider-aws"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=180s")
 	}
 	if _, err := dlTry("get", "namespace", fmNS); err == nil {
@@ -1049,52 +1049,6 @@ spec:
 		s.result("Kubernetes API unreachable from `boxe-controller`", fmt.Sprintf("nftables drop of its packets to the API Service (%s dropped), %.0f s; a new EgressPolicy applied %.0f s in", counter, returned.Sub(at).Seconds(), applied.Sub(at).Seconds()),
 			"nothing changes for the Guest, the gateway decides on its own: "+guest+"; the new policy got no status for "+fmt.Sprintf("%.0f s", returned.Sub(applied).Seconds()),
 			fmt.Sprintf("status `Accepted=True` %.1f s after the rule was lifted", statusAt.Sub(returned).Seconds()))
-	})
-
-	// boxe-podcert: a new component pod cannot get its certificate.
-	t.Run("boxe-podcert", func(t *testing.T) {
-		s.healthy(t, 2*time.Minute, fmCred)
-		w := s.watch(10*time.Minute, "1", fmCred)
-		at, lift := s.block(t, cp, fmPodIPs(t, "app.kubernetes.io/name=boxe-podcert"))
-		lifted := false
-		defer func() {
-			if !lifted {
-				lift()
-			}
-		}()
-		time.Sleep(liveTiming().APIBound + 15*time.Second)
-		before := dlPods(t, "app.kubernetes.io/name=boxe-credprovider-k8s")
-		victim := before[0]
-		deletedAt := time.Now()
-		dlKubectl(t, "-n", dlInstallNS, "delete", "pod", victim, "--wait=true")
-		time.Sleep(30 * time.Second)
-		var fresh string
-		for _, p := range strings.Fields(dlKubectl(t, "-n", dlInstallNS, "get", "pods", "-l", "app.kubernetes.io/name=boxe-credprovider-k8s",
-			"-o", "jsonpath={.items[*].metadata.name}")) {
-			if !slices.Contains(before, p) {
-				fresh = p
-			}
-		}
-		if fresh == "" {
-			t.Fatalf("no replacement for %s", victim)
-		}
-		if ready, _ := dlTry("-n", dlInstallNS, "get", "pod", fresh, "-o", `jsonpath={.status.containerStatuses[0].ready}`); ready == "true" {
-			t.Errorf("%s became Ready while boxe-podcert could not reach the API", fresh)
-		}
-		state := dlKubectl(t, "-n", dlInstallNS, "get", "pod", fresh, "-o", `jsonpath={.status.phase} {.status.containerStatuses[0].state}`)
-		returned, counter := lift()
-		lifted = true
-		readyAt := time.Time{}
-		dlEventually(t, 5*time.Minute, fresh+" Ready", func() (bool, string) {
-			out, _ := dlTry("-n", dlInstallNS, "get", "pod", fresh, "-o", `jsonpath={.status.containerStatuses[0].ready}`)
-			readyAt = time.Now()
-			return out == "true", out
-		})
-		ticks := w.stop()
-		guest := fmDescribe(fmWindow(ticks, fmCred, at, returned))
-		s.result("Kubernetes API unreachable from `boxe-podcert`", fmt.Sprintf("nftables drop of its packets to the API Service (%s dropped); a `boxe-credprovider-k8s` pod deleted %.0f s in", counter, deletedAt.Sub(at).Seconds()),
-			"the replacement pod cannot start without its component certificate ("+fresh+": "+strings.TrimSpace(state)+" 30 s after the deletion); the Guest's credentialed requests meanwhile, on the remaining replica: "+guest,
-			fmt.Sprintf("replacement pod Ready %.1f s after the rule was lifted", readyAt.Sub(returned).Seconds()))
 	})
 }
 

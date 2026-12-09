@@ -6,8 +6,9 @@
 # the Egress Gateway over gRPC with mTLS. See cmd/boxe-credprovider-k8s and
 # docs/dev/contracts/credential-provider.md.
 #
-# Its server certificate is a component certificate from boxe-podcert
-# (spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-k8s). It admits any
+# Its server certificate is a component certificate issued by cert-manager
+# (Certificate boxe-credprovider-k8s-id,
+# spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-k8s). It admits any
 # component certificate that chains to the component trust bundle and refuses
 # every caller but boxe-egress (spiffe://boxe.local/ns/boxe-system/sa/boxe-egress)
 # with UNAUTHENTICATED, before reading anything.
@@ -66,6 +67,22 @@ spec:
   selector: {app.kubernetes.io/name: boxe-credprovider-k8s}
   ports: [{name: grpc, port: 9443, targetPort: grpc, appProtocol: grpc}]
 ---
+# Component certificate for boxe-credprovider-k8s.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: boxe-credprovider-k8s-id, namespace: boxe-system}
+spec:
+  secretName: boxe-credprovider-k8s-id
+  secretTemplate:
+    labels: {app.kubernetes.io/part-of: boxe}
+  uris:
+  - {{ printf "spiffe://%s/ns/boxe-system/sa/boxe-credprovider-k8s" .Values.settings.trustDomain | quote }}
+  duration: 24h
+  renewBefore: 8h
+  privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always}
+  usages: [digital signature, server auth, client auth]
+  issuerRef: {name: boxe-component-ca-intermediate, kind: Issuer, group: cert-manager.io}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: boxe-credprovider-k8s, namespace: boxe-system}
@@ -112,10 +129,9 @@ spec:
       - name: id
         projected:
           sources:
-          - podCertificate:
-              signerName: boxe.dev/component-identity
-              keyType: ECDSAP256
-              credentialBundlePath: credentialbundle.pem
+          - secret:
+              name: boxe-credprovider-k8s-id
+              items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
           - clusterTrustBundle:
               signerName: boxe.dev/component-identity
               labelSelector: {}

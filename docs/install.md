@@ -21,7 +21,7 @@ cosign verify ghcr.io/boxeai/boxe/boxe-egress:<version> \
 | Requirement | Notes |
 |---|---|
 | Helm 4, Flux, or Argo CD | Installed with server-side apply. |
-| Kubernetes 1.37+ | Requires GA `PodCertificateRequest`, `ClusterTrustBundle` (with projection), `ValidatingAdmissionPolicy`, and `MutatingAdmissionPolicy`. |
+| Kubernetes 1.37+ | Requires GA `ClusterTrustBundle` (with projection), `ValidatingAdmissionPolicy`, and `MutatingAdmissionPolicy`. |
 | Cilium 1.20+ | Enforces `boxe-fence`. Needs `socketLB.hostNamespaceOnly=true` (required for ClusterIP Services from Kata VMs). On kind clusters whose Docker host uses `systemd-resolved`, also set `bpf.hostLegacyRouting=true` so kind's `DOCKER_OUTPUT` DNS DNAT works. |
 | Kata Containers | MicroVM `RuntimeClass` (e.g. `kata-qemu`). **Sandbox-node prerequisite:** set `privileged_without_host_devices = true` on the containerd Kata handler (default in `kata-deploy`) before enabling `Privileged` classes. |
 | agent-sandbox (core + extensions) | Pod lifecycle backend. |
@@ -140,7 +140,7 @@ No `SandboxClass` ships by default. Create one and grant RBAC `use` to Team name
 
 ```shell
 helm -n boxe-system status boxe
-for d in deploy/boxe-podcert deploy/boxe-identity deploy/boxe-controller \
+for d in deploy/boxe-identity deploy/boxe-controller \
          deploy/boxe-egress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do
   kubectl -n boxe-system rollout status $d --timeout=300s
 done

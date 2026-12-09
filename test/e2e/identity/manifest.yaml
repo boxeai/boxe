@@ -18,6 +18,48 @@ apiVersion: v1
 kind: ServiceAccount
 metadata: {name: intruder, namespace: boxe-e2e-compid}
 ---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: e2e-component-ca, namespace: boxe-e2e-compid}
+spec:
+  ca: {secretName: boxe-component-ca-intermediate}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: peer-a-id, namespace: boxe-e2e-compid}
+spec:
+  secretName: peer-a-id
+  uris: ["spiffe://boxe.local/ns/boxe-e2e-compid/sa/peer-a"]
+  duration: 24h
+  renewBefore: 8h
+  privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always}
+  usages: [digital signature, server auth, client auth]
+  issuerRef: {name: e2e-component-ca, kind: Issuer, group: cert-manager.io}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: peer-b-id, namespace: boxe-e2e-compid}
+spec:
+  secretName: peer-b-id
+  uris: ["spiffe://boxe.local/ns/boxe-e2e-compid/sa/peer-b"]
+  duration: 24h
+  renewBefore: 8h
+  privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always}
+  usages: [digital signature, server auth, client auth]
+  issuerRef: {name: e2e-component-ca, kind: Issuer, group: cert-manager.io}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: peer-c-id, namespace: boxe-e2e-compid}
+spec:
+  secretName: peer-c-id
+  uris: ["spiffe://boxe.local/ns/boxe-e2e-compid/sa/intruder"]
+  duration: 24h
+  renewBefore: 8h
+  privateKey: {algorithm: ECDSA, size: 256, encoding: PKCS8, rotationPolicy: Always}
+  usages: [digital signature, server auth, client auth]
+  issuerRef: {name: e2e-component-ca, kind: Issuer, group: cert-manager.io}
+---
 apiVersion: v1
 kind: Service
 metadata: {name: peer-a, namespace: boxe-e2e-compid}
@@ -58,11 +100,9 @@ spec:
       - name: id
         projected:
           sources:
-          - podCertificate:
-              signerName: boxe.dev/component-identity
-              keyType: ECDSAP256
-              maxExpirationSeconds: 3600
-              credentialBundlePath: credentialbundle.pem
+          - secret:
+              name: peer-a-id
+              items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
           - clusterTrustBundle:
               signerName: boxe.dev/component-identity
               labelSelector: {}
@@ -93,11 +133,9 @@ spec:
       - name: id
         projected:
           sources:
-          - podCertificate:
-              signerName: boxe.dev/component-identity
-              keyType: ECDSAP256
-              maxExpirationSeconds: 3600
-              credentialBundlePath: credentialbundle.pem
+          - secret:
+              name: peer-b-id
+              items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
           - clusterTrustBundle:
               signerName: boxe.dev/component-identity
               labelSelector: {}
@@ -128,11 +166,9 @@ spec:
       - name: id
         projected:
           sources:
-          - podCertificate:
-              signerName: boxe.dev/component-identity
-              keyType: ECDSAP256
-              maxExpirationSeconds: 3600
-              credentialBundlePath: credentialbundle.pem
+          - secret:
+              name: peer-c-id
+              items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
           - clusterTrustBundle:
               signerName: boxe.dev/component-identity
               labelSelector: {}

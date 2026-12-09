@@ -1,7 +1,11 @@
-suite: the trust domain in Envoy's configuration
-# Envoy's configuration cannot read environment variables, so the chart
-# writes the trust domain into the SPIFFE IDs it names.
-templates: [templates/boxe-egress.yaml]
+suite: the trust domain in Envoy's configuration and component certificates
+# Envoy's configuration and cert-manager Certificates cannot read environment
+# variables, so the chart writes the trust domain into their SPIFFE IDs.
+templates:
+- templates/boxe-egress.yaml
+- templates/boxe-identity.yaml
+- templates/boxe-credprovider-k8s.yaml
+- templates/boxe-credprovider-aws.yaml
 release: {namespace: boxe-system}
 set: {settings.trustDomain: corp.example}
 tests:
@@ -11,3 +15,28 @@ tests:
   asserts:
   - matchRegex: {path: 'data["envoy.yaml"]', pattern: 'exact: "spiffe://corp\.example/ns/boxe-system/sa/boxe-egress"'}
   - notMatchRegex: {path: 'data["envoy.yaml"]', pattern: 'spiffe://boxe\.local/'}
+- it: issues component Certificates with SPIFFE URIs in the trust domain set and no DNS names
+  documentSelector: {path: metadata.name, value: boxe-egress-id}
+  template: templates/boxe-egress.yaml
+  asserts:
+  - equal: {path: spec.uris, value: ["spiffe://corp.example/ns/boxe-system/sa/boxe-egress"]}
+  - notExists: {path: spec.dnsNames}
+  - equal: {path: spec.issuerRef.name, value: boxe-component-ca-intermediate}
+- it: issues boxe-identity component Certificate in the trust domain set
+  documentSelector: {path: metadata.name, value: boxe-identity-id}
+  template: templates/boxe-identity.yaml
+  asserts:
+  - equal: {path: spec.uris, value: ["spiffe://corp.example/ns/boxe-system/sa/boxe-identity"]}
+  - notExists: {path: spec.dnsNames}
+- it: issues boxe-credprovider-k8s component Certificate in the trust domain set
+  documentSelector: {path: metadata.name, value: boxe-credprovider-k8s-id}
+  template: templates/boxe-credprovider-k8s.yaml
+  asserts:
+  - equal: {path: spec.uris, value: ["spiffe://corp.example/ns/boxe-system/sa/boxe-credprovider-k8s"]}
+  - notExists: {path: spec.dnsNames}
+- it: issues boxe-credprovider-aws component Certificate in the trust domain set
+  documentSelector: {path: metadata.name, value: boxe-credprovider-aws-id}
+  template: templates/boxe-credprovider-aws.yaml
+  asserts:
+  - equal: {path: spec.uris, value: ["spiffe://corp.example/ns/boxe-system/sa/boxe-credprovider-aws"]}
+  - notExists: {path: spec.dnsNames}

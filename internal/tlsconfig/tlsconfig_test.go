@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/boxeai/boxe/internal/boxex509"
 	"github.com/boxeai/boxe/internal/localca"
 	"github.com/boxeai/boxe/internal/spiffeid"
 )
@@ -48,10 +47,14 @@ type leafOpts struct {
 	notAfter  time.Time
 }
 
-// issue returns a kubelet-style credential bundle (PKCS#8 key, then the
-// chain: the leaf and the intermediate) for a leaf signed by ca's
-// intermediate; peers verify it against the root alone.
-func issue(t *testing.T, ca *localca.CA, o leafOpts) []byte {
+type keyPair struct {
+	certPEM, keyPEM []byte
+}
+
+// issue returns PEM-encoded certificate chain (leaf + intermediate) and
+// PKCS#8 private key for a leaf signed by ca's intermediate; peers verify it
+// against the root alone.
+func issue(t *testing.T, ca *localca.CA, o leafOpts) keyPair {
 	t.Helper()
 	key := o.key
 	if key == nil {
@@ -78,14 +81,15 @@ func issue(t *testing.T, ca *localca.CA, o leafOpts) []byte {
 		t.Fatal(err)
 	}
 	der, _ := x509.MarshalPKCS8PrivateKey(key)
-	out := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	var certPEM []byte
 	for _, c := range chain {
-		out = append(out, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c})...)
+		certPEM = append(certPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c})...)
 	}
-	return out
+	return keyPair{certPEM: certPEM, keyPEM: keyPEM}
 }
 
-func issueFor(t *testing.T, ca *localca.CA, id spiffeid.ID) []byte {
+func issueFor(t *testing.T, ca *localca.CA, id spiffeid.ID) keyPair {
 	return issue(t, ca, leafOpts{uris: []*url.URL{id.URL()}})
 }
 
@@ -112,17 +116,22 @@ func writeAtomic(t *testing.T, path string, b []byte) {
 }
 
 type component struct {
-	src              *Source
-	credPath, ctPath string
+	src                       *Source
+	certPath, keyPath, ctPath string
 }
 
-func newComponent(t *testing.T, cred, trust []byte) *component {
+func newComponent(t *testing.T, kp keyPair, trust []byte) *component {
 	t.Helper()
 	dir := t.TempDir()
-	c := &component{credPath: filepath.Join(dir, "credentialbundle.pem"), ctPath: filepath.Join(dir, "ca.pem")}
-	writeAtomic(t, c.credPath, cred)
+	c := &component{
+		certPath: filepath.Join(dir, "tls.crt"),
+		keyPath:  filepath.Join(dir, "tls.key"),
+		ctPath:   filepath.Join(dir, "ca.pem"),
+	}
+	writeAtomic(t, c.certPath, kp.certPEM)
+	writeAtomic(t, c.keyPath, kp.keyPEM)
 	writeAtomic(t, c.ctPath, trust)
-	src, err := NewSource(c.credPath, c.ctPath, WithRefreshInterval(0))
+	src, err := NewSource(c.certPath, c.keyPath, c.ctPath, WithRefreshInterval(0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,29 +219,6 @@ func TestMutualAuthentication(t *testing.T) {
 	if id, _ := a.src.ID(); id != idA {
 		t.Errorf("Source.ID = %v", id)
 	}
-	// These test certificates carry no pod identity extension.
-	if _, err := PeerPodIdentity(&r.server); err == nil {
-		t.Error("PeerPodIdentity succeeded without the extension")
-	}
-}
-
-func TestPeerPodIdentity(t *testing.T) {
-	ca := newCA(t, "ca")
-	ext, err := boxex509.ComponentPodIdentity{Namespace: "boxe-system", ServiceAccountName: "b", ServiceAccountUID: "sa",
-		PodName: "b-1", PodUID: "pu", NodeName: "boxe-worker2", NodeUID: "nu"}.Extension()
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := newComponent(t, issueFor(t, ca, idA), bundle(ca))
-	b := newComponent(t, issue(t, ca, leafOpts{uris: []*url.URL{idB.URL()}, exts: []pkix.Extension{ext}}), bundle(ca))
-	r := handshake(t, a.src.ServerConfig(AuthorizeIDs(idB)), b.src.ClientConfig(AuthorizeIDs(idA)))
-	if !ok(r) {
-		t.Fatal(r.serverErr, r.clientErr, r.readErr)
-	}
-	p, err := PeerPodIdentity(&r.server)
-	if err != nil || p.NodeName != "boxe-worker2" || p.NodeUID != "nu" {
-		t.Fatalf("PeerPodIdentity = %+v, %v", p, err)
-	}
 }
 
 func TestUnauthorizedPeerRefused(t *testing.T) {
@@ -284,8 +270,8 @@ func TestVerifyRejects(t *testing.T) {
 	ca := newCA(t, "ca")
 	roots := ca.Roots()
 	// leaf is the chain a peer presents: the leaf and the intermediate.
-	leaf := func(b []byte) []*x509.Certificate {
-		c, err := ParseCredentialBundle(b)
+	leaf := func(kp keyPair) []*x509.Certificate {
+		c, err := tls.X509KeyPair(kp.certPEM, kp.keyPEM)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -298,7 +284,7 @@ func TestVerifyRejects(t *testing.T) {
 			chain = append(chain, ic)
 		}
 		if len(chain) != 2 {
-			t.Fatalf("credential bundle chain of %d certificates", len(chain))
+			t.Fatalf("certificate chain of %d certificates", len(chain))
 		}
 		return chain
 	}
@@ -335,12 +321,14 @@ func TestRotationWithoutRestart(t *testing.T) {
 	ca := newCA(t, "ca")
 	var rotations []*big.Int
 	dir := t.TempDir()
-	credPath, ctPath := filepath.Join(dir, "cred.pem"), filepath.Join(dir, "ca.pem")
-	writeAtomic(t, credPath, issueFor(t, ca, idA))
+	certPath, keyPath, ctPath := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), filepath.Join(dir, "ca.pem")
+	kp1 := issueFor(t, ca, idA)
+	writeAtomic(t, certPath, kp1.certPEM)
+	writeAtomic(t, keyPath, kp1.keyPEM)
 	writeAtomic(t, ctPath, bundle(ca))
 	now := time.Now()
 	clock := func() time.Time { return now }
-	a, err := NewSource(credPath, ctPath, WithRefreshInterval(5*time.Second), withClock(clock),
+	a, err := NewSource(certPath, keyPath, ctPath, WithRefreshInterval(5*time.Second), withClock(clock),
 		WithOnRotate(func(l *x509.Certificate) { rotations = append(rotations, l.SerialNumber) }))
 	if err != nil {
 		t.Fatal(err)
@@ -355,7 +343,9 @@ func TestRotationWithoutRestart(t *testing.T) {
 	}
 	first := r.client.PeerCertificates[0].SerialNumber
 
-	writeAtomic(t, credPath, issueFor(t, ca, idA))
+	kp2 := issueFor(t, ca, idA)
+	writeAtomic(t, certPath, kp2.certPEM)
+	writeAtomic(t, keyPath, kp2.keyPEM)
 	// Within the refresh interval the old certificate is still served.
 	r = handshake(t, serverCfg, clientCfg)
 	if !ok(r) || r.client.PeerCertificates[0].SerialNumber.Cmp(first) != 0 {
@@ -375,7 +365,7 @@ func TestRotationWithoutRestart(t *testing.T) {
 	}
 
 	// A broken rewrite keeps the last good certificate.
-	writeAtomic(t, credPath, []byte("not pem"))
+	writeAtomic(t, certPath, []byte("not pem"))
 	now = now.Add(5 * time.Second)
 	r = handshake(t, serverCfg, clientCfg)
 	if !ok(r) || r.client.PeerCertificates[0].SerialNumber.Cmp(second) != 0 {
@@ -393,7 +383,9 @@ func TestCARotation(t *testing.T) {
 	// Publish the new root next to the old one, then move B to the new CA.
 	writeAtomic(t, a.ctPath, bundle(oldCA, newCA_))
 	writeAtomic(t, b.ctPath, bundle(oldCA, newCA_))
-	writeAtomic(t, b.credPath, issueFor(t, newCA_, idB))
+	kp := issueFor(t, newCA_, idB)
+	writeAtomic(t, b.certPath, kp.certPEM)
+	writeAtomic(t, b.keyPath, kp.keyPEM)
 	if r := handshake(t, serverCfg, clientCfg); !ok(r) {
 		t.Fatalf("mixed CAs during rotation: %v %v", r.serverErr, r.clientErr)
 	}
@@ -408,16 +400,28 @@ func TestCARotation(t *testing.T) {
 func TestNewSourceRequiresValidFiles(t *testing.T) {
 	ca := newCA(t, "ca")
 	dir := t.TempDir()
-	good, trust := filepath.Join(dir, "good"), filepath.Join(dir, "ca")
-	writeAtomic(t, good, issueFor(t, ca, idA))
+	goodCert, goodKey, trust := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), filepath.Join(dir, "ca")
+	kp1 := issueFor(t, ca, idA)
+	kp2 := issueFor(t, ca, idA)
+	writeAtomic(t, goodCert, kp1.certPEM)
+	writeAtomic(t, goodKey, kp1.keyPEM)
 	writeAtomic(t, trust, bundle(ca))
+	otherKey := filepath.Join(dir, "other.key")
+	writeAtomic(t, otherKey, kp2.keyPEM)
 	empty := filepath.Join(dir, "empty")
 	writeAtomic(t, empty, nil)
-	keyOnly := filepath.Join(dir, "keyonly")
-	writeAtomic(t, keyOnly, []byte(strings.SplitAfter(string(issueFor(t, ca, idA)), "-----END PRIVATE KEY-----\n")[0]))
-	for _, c := range [][2]string{{filepath.Join(dir, "missing"), trust}, {good, filepath.Join(dir, "missing")}, {good, empty}, {empty, trust}, {keyOnly, trust}} {
-		if _, err := NewSource(c[0], c[1]); err == nil {
-			t.Errorf("NewSource(%s, %s) succeeded", c[0], c[1])
+	missing := filepath.Join(dir, "missing")
+	for _, c := range [][3]string{
+		{missing, goodKey, trust},
+		{goodCert, missing, trust},
+		{goodCert, goodKey, missing},
+		{goodCert, goodKey, empty},
+		{empty, goodKey, trust},
+		{goodCert, empty, trust},
+		{goodCert, otherKey, trust},
+	} {
+		if _, err := NewSource(c[0], c[1], c[2]); err == nil {
+			t.Errorf("NewSource(%s, %s, %s) succeeded", c[0], c[1], c[2])
 		}
 	}
 }

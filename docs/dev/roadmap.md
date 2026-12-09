@@ -23,7 +23,7 @@ Open work only. Remove an item in the same commit that finishes it; the rest of 
 ### EKS and real AWS
 
 Everything so far runs on kind with AWS simulated by Floci. Remaining validation on a real cluster/account:
-- **EKS 1.37+ cluster** with nested-virtualisation Intel sandbox nodes, Kata + Cloud Hypervisor, IMDS hop limit 1, PodCertificates, and block-mode PVC for Guest Docker storage.
+- **EKS 1.37+ cluster** with nested-virtualisation Intel sandbox nodes, Kata + Cloud Hypervisor, IMDS hop limit 1, and block-mode PVC for Guest Docker storage.
 - **Full e2e suite and threat matrix** on EKS (including Cloud Hypervisor RAM secret scanning).
 - **Real IRSA-style AWS flow:** Public HTTPS discovery/JWKS endpoint registered as an IAM OIDC provider, live S3 access, cross-namespace role refusal, CloudTrail session-name check, and key rotation.
 

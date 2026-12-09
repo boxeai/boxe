@@ -7,7 +7,6 @@ templates: &workloads
 - templates/boxe-credprovider-k8s.yaml
 - templates/boxe-egress.yaml
 - templates/boxe-identity.yaml
-- templates/boxe-podcert.yaml
 release: {namespace: boxe-system}
 tests:
 - it: takes every boxe image from the registry and tag set

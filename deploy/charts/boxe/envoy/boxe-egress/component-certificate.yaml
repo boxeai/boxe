@@ -2,6 +2,6 @@ resources:
 - "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret
   name: component_certificate
   tls_certificate:
-    certificate_chain: {filename: /var/run/boxe-id/credentialbundle.pem}
-    private_key: {filename: /var/run/boxe-id/credentialbundle.pem}
+    certificate_chain: {filename: /var/run/boxe-id/tls.crt}
+    private_key: {filename: /var/run/boxe-id/tls.key}
     watched_directory: {path: /var/run/boxe-id}
