@@ -36,5 +36,4 @@ New to boxe? Read the [overview](overview.md), then run the [quickstart](quickst
 - [Developer guide](dev/README.md): repository layout, the local environment, tests and gates, working rules.
 - [Architecture](dev/architecture.md): how each component works inside.
 - [Design decisions](dev/design-decisions.md): the choices that shape boxe, and why.
-- [Contracts](dev/contracts/README.md): the wire formats between components.
 - [Roadmap](dev/roadmap.md): open work and open questions.
