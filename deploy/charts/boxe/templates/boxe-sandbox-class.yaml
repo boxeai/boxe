@@ -59,9 +59,11 @@ spec:
 # a policy label, a class's warm pool or a claim's identity name. An update
 # that changes none of those is not checked: the garbage collector removing
 # an owner reference or a finalizer, a storage migration, an admin clearing
-# a stuck finalizer. Status subresources are not matched: a write there
-# changes only status, which nothing enforces on. The policy reads no
-# parameter, so it cannot be switched off by a missing setting.
+# a stuck finalizer. sandboxwarmpools/scale is matched too so nobody else
+# can change a warm pool's replicas through the scale subresource; status
+# subresources are not matched: a write there changes only status, which
+# nothing enforces on. The policy reads no parameter, so it cannot be
+# switched off by a missing setting.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: boxe-backend-writer}
@@ -69,7 +71,7 @@ spec:
   failurePolicy: Fail
   matchConstraints:
     resourceRules:
-    - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxtemplates, sandboxwarmpools, sandboxclaims]}
+    - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxtemplates, sandboxwarmpools, sandboxwarmpools/scale, sandboxclaims]}
     - {apiGroups: [agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxes]}
   variables:
   - name: boxeController
@@ -88,7 +90,9 @@ spec:
       object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
       object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
       object.metadata.?ownerReferences.orValue([]).all(r, oldObject.metadata.?ownerReferences.orValue([]).exists(o,
-        o.apiVersion == r.apiVersion && o.kind == r.kind && o.name == r.name && o.uid == r.uid))
+        o.apiVersion == r.apiVersion && o.kind == r.kind && o.name == r.name && o.uid == r.uid &&
+        o.?controller.orValue(false) == r.?controller.orValue(false) &&
+        o.?blockOwnerDeletion.orValue(false) == r.?blockOwnerDeletion.orValue(false)))
   validations:
   - expression: variables.writer || variables.bookkeeping
     messageExpression: >-

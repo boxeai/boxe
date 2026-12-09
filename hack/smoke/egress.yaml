@@ -47,4 +47,4 @@ kind: Sandbox
 metadata: {name: smoke, namespace: boxe-smoke}
 spec:
   className: smoke
-  args: [sleep, infinity]
+  command: [sleep, infinity]

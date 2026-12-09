@@ -82,7 +82,7 @@ const (
 	fmNS       = "boxe-e2e-failure"
 	fmPod      = "fm-a"
 	fmSelf     = "8080-fm-a.boxe-e2e-failure.sandboxes.internal"
-	fmJunk     = "direct.boxe-e2e-failure.sandboxes.internal"
+	fmJunk     = "boxe-e2e-failure.sandboxes.internal"
 	fmLifetime = time.Minute
 	fmLifeFlag = "--sandbox-certificate-lifetime="
 	fmTable    = "fm_e2e"

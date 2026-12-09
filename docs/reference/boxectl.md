@@ -165,7 +165,7 @@ boxectl sandbox shell   <name> [-c <container>]
 boxectl sandbox delete  <name> [--no-wait] [--timeout 2m]
 ```
 
-Common flags: `--kubeconfig`, `--context`, `-n`/`--namespace` (plus `-o text|json` and `--ingress-domain` on `create`, `get`, `list`, `classes`). All commands run on your kubeconfig without impersonation, reading trust/ingress domains from `boxe-system/boxe-install`.
+Common flags: `--kubeconfig`, `--context`, `-n`/`--namespace` (plus `-o text|json` on `create`, `get`, `list`, `classes`). All commands run on your kubeconfig without impersonation, reading trust/ingress domains from `boxe-system/boxe-install`.
 
 ### `sandbox create`
 

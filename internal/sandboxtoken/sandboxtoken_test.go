@@ -105,6 +105,9 @@ func TestTokenClaimsAndHeader(t *testing.T) {
 	if strings.Contains(string(cb), "claimName") || strings.Contains(string(cb), "claimUID") {
 		t.Fatalf("claimless claims %s", cb)
 	}
+	if _, err := Verify(tok2, p.PublicKeys(), iss, aud, now); err == nil {
+		t.Fatal("Verify accepted a claimless token")
+	}
 }
 
 func TestLifetimeBounds(t *testing.T) {

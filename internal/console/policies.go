@@ -462,7 +462,7 @@ func (a *API) checkIngress(w http.ResponseWriter, r *http.Request) {
 			for _, port := range rule.Ports {
 				if !declared[int32(port)] {
 					out.Findings = append(out.Findings, finding{"port-not-declared", "warning",
-						fmt.Sprintf("port %d is not declared by any Sandbox or template this policy selects, so connections to it are refused", port)})
+						fmt.Sprintf("port %d is not declared by any Sandbox this policy selects, so connections to it are refused", port)})
 				}
 			}
 		}

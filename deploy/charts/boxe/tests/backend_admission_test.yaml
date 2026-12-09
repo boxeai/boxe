@@ -14,7 +14,7 @@ tests:
   - equal:
       path: spec.matchConstraints.resourceRules
       value:
-      - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxtemplates, sandboxwarmpools, sandboxclaims]}
+      - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxtemplates, sandboxwarmpools, sandboxwarmpools/scale, sandboxclaims]}
       - {apiGroups: [agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxes]}
   - notExists: {path: spec.matchConstraints.namespaceSelector}
   - notExists: {path: spec.matchConditions}

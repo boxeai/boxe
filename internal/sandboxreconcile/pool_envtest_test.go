@@ -226,6 +226,12 @@ func TestBackendWriterGuard(t *testing.T) {
 			"an owner": func(o *unstructured.Unstructured) {
 				_ = unstructured.SetNestedSlice(o.Object, append([]any{map[string]any{"apiVersion": "v1", "kind": "ConfigMap", "name": "y", "uid": "cm-uid"}}, owner...), "metadata", "ownerReferences")
 			},
+			"an owner controller flag": func(o *unstructured.Unstructured) {
+				_ = unstructured.SetNestedSlice(o.Object, []any{map[string]any{"apiVersion": "boxe.boxeai.github.io/v1alpha1", "kind": "Sandbox", "name": "x", "uid": "boxe-uid", "controller": false}}, "metadata", "ownerReferences")
+			},
+			"an owner blockOwnerDeletion flag": func(o *unstructured.Unstructured) {
+				_ = unstructured.SetNestedSlice(o.Object, []any{map[string]any{"apiVersion": "boxe.boxeai.github.io/v1alpha1", "kind": "Sandbox", "name": "x", "uid": "boxe-uid", "controller": true, "blockOwnerDeletion": true}}, "metadata", "ownerReferences")
+			},
 		}
 		bookkeeping := map[string]func(o *unstructured.Unstructured){
 			"adds a finalizer":         func(o *unstructured.Unstructured) { o.SetFinalizers([]string{"example.com/hold"}) },
@@ -254,6 +260,26 @@ func TestBackendWriterGuard(t *testing.T) {
 			change(c)
 			if _, err := res(as("alice"), kind).Update(ctx, c, upd); err != nil {
 				t.Errorf("alice's update that %s on a %s: refused: %v", what, kind, err)
+			}
+		}
+		if kind == "SandboxWarmPool" {
+			scale, err := res(admin, kind).Get(ctx, created.GetName(), metav1.GetOptions{}, "scale")
+			if err != nil {
+				t.Fatalf("get SandboxWarmPool/scale: %v", err)
+			}
+			_ = unstructured.SetNestedField(scale.Object, int64(3), "spec", "replicas")
+			for _, who := range []struct {
+				name string
+				d    dynamic.Interface
+			}{{"alice", as("alice")}, {"a cluster admin", admin}, {controllerSA, as(controllerSA)}, {agentSandboxSA, as(agentSandboxSA)}} {
+				allowed := who.name == agentSandboxSA || who.name == controllerSA
+				_, err := res(who.d, kind).Update(ctx, scale.DeepCopy(), upd, "scale")
+				switch {
+				case allowed && err != nil:
+					t.Errorf("%s scaling a SandboxWarmPool: refused: %v", who.name, err)
+				case !allowed && !refused(err):
+					t.Errorf("%s scaling a SandboxWarmPool: %v, want refused by boxe-backend-writer", who.name, err)
+				}
 			}
 		}
 	}

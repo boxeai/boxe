@@ -182,8 +182,8 @@ func Verify(token string, keys map[string]*rsa.PublicKey, issuer, audience strin
 		return nil, errors.New("lifetime out of bounds")
 	case c.Subject == "" || c.ID == "" || c.Sandbox.Namespace == "" || c.Sandbox.SandboxName == "" || c.Sandbox.SandboxUID == "":
 		return nil, errors.New("required claim missing")
-	case (c.Sandbox.ClaimName == "") != (c.Sandbox.ClaimUID == ""):
-		return nil, errors.New("claimName and claimUID must be both present or both absent")
+	case c.Sandbox.ClaimName == "" || c.Sandbox.ClaimUID == "":
+		return nil, errors.New("claimName and claimUID are required")
 	}
 	return c, nil
 }

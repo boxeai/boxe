@@ -62,7 +62,10 @@ kind: Role
 metadata: {name: bx-portal, namespace: boxe-e2e-boxesandbox}
 rules:
 - apiGroups: [extensions.agents.x-k8s.io]
-  resources: [sandboxclaims]
+  resources: [sandboxclaims, sandboxtemplates, sandboxwarmpools]
+  verbs: [get, create]
+- apiGroups: [agents.x-k8s.io]
+  resources: [sandboxes]
   verbs: [get, create]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

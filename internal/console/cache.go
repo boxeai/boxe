@@ -77,8 +77,8 @@ type Cache struct {
 	// Namespaces is the scope: empty for every namespace.
 	Namespaces []string
 
-	boxes, sandboxes, templates, pools, egress, ingress, pods, secrets, grants *resource
-	all                                                                        []*resource
+	boxes, templates, pools, egress, ingress, pods, secrets, grants *resource
+	all                                                             []*resource
 }
 
 // NewCache builds the informers for namespaces (empty: all). Start them with
@@ -98,7 +98,6 @@ func NewCache(dyn dynamic.Interface, kube kubernetes.Interface, meta metadata.In
 		return r
 	}
 	c.boxes = dynRes("Sandboxes", sandboxcli.BoxeSandboxGVR)
-	c.sandboxes = dynRes("agent-sandbox Sandboxes", sandboxcli.SandboxGVR)
 	c.templates = dynRes("SandboxTemplates", sandboxcli.TemplateGVR)
 	c.pools = dynRes("SandboxWarmPools", sandboxcli.PoolGVR)
 	c.egress = dynRes("EgressPolicies", sandboxcli.EgressGVR)
@@ -121,7 +120,7 @@ func NewCache(dyn dynamic.Interface, kube kubernetes.Interface, meta metadata.In
 			o.FieldSelector = "metadata.name=" + credprovider.NamespacePolicyConfigMap
 		}))
 	c.grants.informers = append(c.grants.informers, gf.Core().V1().ConfigMaps().Informer())
-	c.all = []*resource{c.boxes, c.sandboxes, c.templates, c.pools, c.egress, c.ingress, c.pods, c.secrets, c.grants}
+	c.all = []*resource{c.boxes, c.templates, c.pools, c.egress, c.ingress, c.pods, c.secrets, c.grants}
 	for _, r := range c.all {
 		for _, i := range r.informers {
 			_ = i.SetWatchErrorHandlerWithContext(func(_ context.Context, _ *cache.Reflector, err error) { r.setErr(err) })
@@ -193,9 +192,8 @@ func unstructuredOf(r *resource, ns string) []*unstructured.Unstructured {
 	return out
 }
 
-// Boxes (boxe Sandboxes), Sandboxes (agent-sandbox's), Templates
-// and Pools return the cached objects in ns ("" for all), sorted by
-// namespace and name.
+// Boxes (boxe Sandboxes), Templates and Pools return the cached objects
+// in ns ("" for all), sorted by namespace and name.
 func (c *Cache) Boxes(ns string) []*v1alpha1.Sandbox {
 	var out []*v1alpha1.Sandbox
 	for _, u := range unstructuredOf(c.boxes, ns) {
@@ -205,9 +203,6 @@ func (c *Cache) Boxes(ns string) []*v1alpha1.Sandbox {
 		}
 	}
 	return out
-}
-func (c *Cache) Sandboxes(ns string) []*unstructured.Unstructured {
-	return unstructuredOf(c.sandboxes, ns)
 }
 func (c *Cache) Templates(ns string) []*unstructured.Unstructured {
 	return unstructuredOf(c.templates, ns)
