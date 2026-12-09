@@ -186,3 +186,135 @@ spec:
           volumes:
           - name: config
             configMap: {name: boxe-ca-publish}
+---
+# boxe-ca-issuer-guard: restrict who can obtain certificates from boxe's CA
+# Issuers in boxe-system (boxe-component-ca, boxe-component-ca-intermediate,
+# boxe-egress-mitm-ca).
+#
+# - Certificates referencing a guarded Issuer must be one of boxe's seven
+#   expected Certificates paired with its exact Issuer, matching secretName,
+#   and strict subject constraints (intermediate CAs: isCA=true and no SANs;
+#   boxe-identity-issuer-tls: DNS-only for the issuer Service, no isCA/URIs;
+#   the four component identity certs: exact single SPIFFE URI for that
+#   ServiceAccount in settings.trustDomain, no isCA/DNS/IP/email/other SANs).
+# - CertificateRequests referencing a guarded Issuer are admitted only when
+#   created or updated by cert-manager's controller
+#   (system:serviceaccount:cert-manager:cert-manager), preventing anyone from
+#   bypassing Certificate checks with a raw CSR.
+#
+# Scoped to namespace boxe-system (cert-manager Issuers are namespace-scoped).
+# Unrelated Issuers (including boxe-selfsigned) and other namespaces are
+# unaffected. Fails closed.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: boxe-ca-issuer-guard}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [cert-manager.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [certificates, certificaterequests]}
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: boxe-system
+  matchConditions:
+  - name: references-boxe-ca-issuer
+    expression: >-
+      object.?spec.?issuerRef.?name.orValue('') in ['boxe-component-ca', 'boxe-component-ca-intermediate', 'boxe-egress-mitm-ca'] &&
+      object.?spec.?issuerRef.?kind.orValue('') in ['', 'Issuer'] &&
+      object.?spec.?issuerRef.?group.orValue('') in ['', 'cert-manager.io']
+  variables:
+  - name: issuerName
+    expression: object.?spec.?issuerRef.?name.orValue('')
+  - name: certName
+    expression: object.metadata.?name.orValue('')
+  - name: isCA
+    expression: object.?spec.?isCA.orValue(false)
+  - name: uris
+    expression: object.?spec.?uris.orValue([])
+  - name: dnsNames
+    expression: object.?spec.?dnsNames.orValue([])
+  - name: ipAddresses
+    expression: object.?spec.?ipAddresses.orValue([])
+  - name: emailAddresses
+    expression: object.?spec.?emailAddresses.orValue([])
+  - name: otherNames
+    expression: object.?spec.?otherNames.orValue([])
+  - name: commonName
+    expression: object.?spec.?commonName.orValue('')
+  - name: literalSubject
+    expression: object.?spec.?literalSubject.orValue('')
+  - name: usages
+    expression: object.?spec.?usages.orValue([])
+  - name: secretMatches
+    expression: variables.certName != '' && object.?spec.?secretName.orValue('') == variables.certName
+  - name: componentURIs
+    expression: >-
+      {
+        'boxe-egress-id': 'spiffe://{{ .Values.settings.trustDomain }}/ns/boxe-system/sa/boxe-egress',
+        'boxe-identity-id': 'spiffe://{{ .Values.settings.trustDomain }}/ns/boxe-system/sa/boxe-identity',
+        'boxe-credprovider-k8s-id': 'spiffe://{{ .Values.settings.trustDomain }}/ns/boxe-system/sa/boxe-credprovider-k8s',
+        'boxe-credprovider-aws-id': 'spiffe://{{ .Values.settings.trustDomain }}/ns/boxe-system/sa/boxe-credprovider-aws'
+      }
+  - name: validIntermediateCert
+    expression: >-
+      variables.isCA &&
+      size(variables.uris) == 0 &&
+      size(variables.dnsNames) == 0 &&
+      size(variables.ipAddresses) == 0 &&
+      size(variables.emailAddresses) == 0 &&
+      size(variables.otherNames) == 0 &&
+      variables.literalSubject == '' &&
+      ((variables.certName == 'boxe-component-ca-intermediate' && variables.issuerName == 'boxe-component-ca') ||
+       (variables.certName == 'boxe-egress-mitm-ca-intermediate' && variables.issuerName == 'boxe-egress-mitm-ca'))
+  - name: validIssuerTLSCert
+    expression: >-
+      variables.certName == 'boxe-identity-issuer-tls' &&
+      variables.issuerName == 'boxe-component-ca-intermediate' &&
+      !variables.isCA &&
+      !('cert sign' in variables.usages) &&
+      size(variables.uris) == 0 &&
+      size(variables.ipAddresses) == 0 &&
+      size(variables.emailAddresses) == 0 &&
+      size(variables.otherNames) == 0 &&
+      variables.commonName == '' &&
+      variables.literalSubject == '' &&
+      !object.?spec.?subject.hasValue() &&
+      size(variables.dnsNames) > 0 &&
+      variables.dnsNames.all(d, d in ['boxe-identity-issuer.boxe-system.svc', 'boxe-identity-issuer.boxe-system.svc.cluster.local'])
+  - name: validComponentCert
+    expression: >-
+      variables.certName in variables.componentURIs &&
+      variables.issuerName == 'boxe-component-ca-intermediate' &&
+      !variables.isCA &&
+      !('cert sign' in variables.usages) &&
+      size(variables.dnsNames) == 0 &&
+      size(variables.ipAddresses) == 0 &&
+      size(variables.emailAddresses) == 0 &&
+      size(variables.otherNames) == 0 &&
+      variables.commonName == '' &&
+      variables.literalSubject == '' &&
+      !object.?spec.?subject.hasValue() &&
+      variables.uris == [variables.componentURIs[variables.certName]]
+  validations:
+  - expression: >-
+      request.resource.resource != 'certificates' ||
+      (variables.secretMatches &&
+       (variables.validIntermediateCert || variables.validIssuerTLSCert || variables.validComponentCert))
+    messageExpression: >-
+      'Certificate ' + variables.certName + ' may not reference boxe CA Issuer ' + variables.issuerName +
+      ' with these subject, secretName, or CA settings'
+    reason: Forbidden
+  - expression: >-
+      request.resource.resource != 'certificaterequests' ||
+      request.userInfo.username == 'system:serviceaccount:cert-manager:cert-manager'
+    messageExpression: >-
+      'only cert-manager (system:serviceaccount:cert-manager:cert-manager) may submit CertificateRequests to boxe CA Issuer ' +
+      variables.issuerName
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: boxe-ca-issuer-guard}
+spec:
+  policyName: boxe-ca-issuer-guard
+  validationActions: [Deny]

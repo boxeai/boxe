@@ -13,7 +13,6 @@ Open work only. Remove an item in the same commit that finishes it; the rest of 
 ### Operations, hardening, and testing
 
 - **Fence CNI & edge cases:** Test AWS VPC CNI strict mode with `hack/fence-spike/run.sh`, evaluate reply-direction abuse, and review host-to-pod access on sandbox nodes (allowed by NetworkPolicy for kubelet probes).
-- **Restrict cert-manager CA `Issuer` callers:** Anyone with RBAC to create `Certificate`s in `boxe-system` can request certs from boxe's CA `Issuer`s; consider an admission check limiting issuers to boxe's own `Certificate`s.
 - **GitOps install verification:** Test installing and upgrading the chart through Flux (`crds: CreateReplace`) and Argo CD.
 - **Node-level CPU cap on EKS:** Validate `sandbox_cgroup_only = true` with Cloud Hypervisor (without huge pages) and add a node-side e2e check; locally on kind, CPU limits are enforced inside the Guest only.
 - **AWS `sub` check live red run:** Run the cross-Team IAM role threat-matrix row with its AWS trust-policy mitigation removed.

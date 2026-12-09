@@ -29,9 +29,9 @@ tests:
   documentSelector: {path: kind, value: Certificate, matchMany: true}
   asserts:
   - matchRegex: {path: metadata.name, pattern: '^boxe-(component|egress-mitm)-ca-(root|intermediate)$'}
-- it: renders the self-signed Issuer, two CAs of three objects each, the component intermediate's Issuer and the publisher
+- it: renders the self-signed Issuer, two CAs of three objects each, the component intermediate's Issuer, the publisher and the CA issuer guard
   asserts:
-  - hasDocuments: {count: 15}
+  - hasDocuments: {count: 17}
 - it: constrains no CA
   documentSelector: {path: kind, value: Certificate, matchMany: true}
   asserts:
@@ -59,3 +59,37 @@ tests:
   - equal: {path: 'rules[0].resourceNames', value: [boxe.dev/component-identity, boxe.dev/egress-mitm, boxe.dev/guest-trust]}
   - equal: {path: 'rules[1].verbs', value: [create, list]}
   - contains: {path: 'rules[2].resourceNames', content: "boxe.dev:guest-trust:primary"}
+- it: guards boxe's CA Issuers in boxe-system, failing closed
+  documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+  asserts:
+  - equal: {path: metadata.name, value: boxe-ca-issuer-guard}
+  - equal: {path: spec.failurePolicy, value: Fail}
+  - equal:
+      path: spec.matchConstraints.resourceRules
+      value:
+      - {apiGroups: [cert-manager.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [certificates, certificaterequests]}
+  - equal:
+      path: spec.matchConstraints.namespaceSelector.matchLabels
+      value: {"kubernetes.io/metadata.name": boxe-system}
+  - equal: {path: 'spec.matchConditions[0].name', value: references-boxe-ca-issuer}
+  - matchRegex: {path: 'spec.matchConditions[0].expression', pattern: "'boxe-component-ca'.*'boxe-component-ca-intermediate'.*'boxe-egress-mitm-ca'"}
+  - notExists: {path: spec.paramKind}
+  - equal: {path: 'spec.validations[0].reason', value: Forbidden}
+  - equal: {path: 'spec.validations[1].reason', value: Forbidden}
+  - matchRegex: {path: 'spec.validations[1].expression', pattern: "== 'system:serviceaccount:cert-manager:cert-manager'"}
+- it: binds the CA issuer guard to deny
+  documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding}
+  asserts:
+  - equal: {path: metadata.name, value: boxe-ca-issuer-guard}
+  - equal: {path: spec.policyName, value: boxe-ca-issuer-guard}
+  - equal: {path: spec.validationActions, value: [Deny]}
+  - notExists: {path: spec.paramRef}
+- it: renders the CA issuer guard with the configured trustDomain
+  set: {settings.trustDomain: corp.example}
+  documentSelector: {path: kind, value: ValidatingAdmissionPolicy}
+  asserts:
+  - matchRegex: {path: 'spec.variables[12].expression', pattern: "spiffe://corp\\.example/ns/boxe-system/sa/boxe-egress"}
+  - matchRegex: {path: 'spec.variables[12].expression', pattern: "spiffe://corp\\.example/ns/boxe-system/sa/boxe-identity"}
+  - matchRegex: {path: 'spec.variables[12].expression', pattern: "spiffe://corp\\.example/ns/boxe-system/sa/boxe-credprovider-k8s"}
+  - matchRegex: {path: 'spec.variables[12].expression', pattern: "spiffe://corp\\.example/ns/boxe-system/sa/boxe-credprovider-aws"}
+  - notMatchRegex: {path: 'spec.variables[12].expression', pattern: "spiffe://boxe\\.local/"}
