@@ -963,15 +963,16 @@ type gateSecrets struct {
 	tokens map[string]string
 	// allowed: the Guest's trust bundle, by DER hash.
 	bundle map[string]string
-	// Subject key identifiers of the boxe CAs.
-	mitmSKI string
+	// Subject key identifiers of the boxe CAs: the interception root and
+	// intermediate, and the others' roots and intermediates.
+	mitmSKI map[string]bool
 	boxeSKI map[string]string
 	// What the needles were built from, for the report.
 	sources []string
 }
 
 func newGateSecrets() *gateSecrets {
-	return &gateSecrets{spki: map[string]string{}, certs: map[string]string{}, tokens: map[string]string{}, bundle: map[string]string{}, boxeSKI: map[string]string{}}
+	return &gateSecrets{spki: map[string]string{}, certs: map[string]string{}, tokens: map[string]string{}, bundle: map[string]string{}, mitmSKI: map[string]bool{}, boxeSKI: map[string]string{}}
 }
 
 func (s *gateSecrets) blob(name string, b []byte) {
@@ -1105,25 +1106,11 @@ func (s *gateSecrets) token(name string, tok []byte) {
 	s.sources = append(s.sources, "token "+name)
 }
 
-// pool adds a localca pool (the CA Secrets' pool.json).
-func (s *gateSecrets) pool(name string, b []byte) {
-	var p struct {
-		CAs []struct {
-			ID                 string
-			SigningKeyPKCS8    []byte
-			RootCertificateDER []byte
-		}
-	}
-	if json.Unmarshal(b, &p) != nil {
-		return
-	}
-	for _, ca := range p.CAs {
-		if k, err := x509.ParsePKCS8PrivateKey(ca.SigningKeyPKCS8); err == nil {
-			s.key(name+" "+ca.ID+" key", k)
-		}
-		if c, err := x509.ParseCertificate(ca.RootCertificateDER); err == nil {
-			s.cert(name+" "+ca.ID+" root", c)
-		}
+// caSecret adds a CA's kubernetes.io/tls Secret, as cert-manager writes
+// it: the key (tls.key) and the certificates (tls.crt, ca.crt).
+func (s *gateSecrets) caSecret(name string, data map[string][]byte) {
+	for _, f := range []string{"tls.key", "tls.crt", "ca.crt"} {
+		s.pemFile(name+" "+f, data[f])
 	}
 }
 
@@ -1143,27 +1130,53 @@ func gateCollect(t *testing.T, e *env, gs []gateGuest) *gateSecrets {
 			sum := sha256.Sum256(blk.Bytes)
 			s.bundle[hex.EncodeToString(sum[:])] = ctb
 			if c, err := x509.ParseCertificate(blk.Bytes); err == nil && ctb == "boxe.dev:egress-mitm:primary" {
-				s.mitmSKI = hex.EncodeToString(c.SubjectKeyId)
+				s.mitmSKI[hex.EncodeToString(c.SubjectKeyId)] = true
 			}
 		}
 	}
-	// The CA Secrets.
-	for _, sec := range []string{"boxe-podcert-ca", "boxe-identity-ca", "boxe-egress-mitm-ca"} {
-		v := e.mustKubectl("-n", gateInstallNS, "get", "secret", sec, "-o", "jsonpath={.data.pool\\.json}")
-		b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(v))
-		if err != nil {
+	// The CA Secrets: the roots and intermediates, and the token issuer's
+	// serving key. The interception intermediate reaches a Guest in every
+	// inspected chain: allowed, its key never.
+	var secrets []string
+	for _, ca := range []string{"boxe-component-ca", "boxe-sandbox-ca", "boxe-egress-mitm-ca"} {
+		secrets = append(secrets, ca+"-root", ca+"-intermediate")
+	}
+	secrets = append(secrets, "boxe-identity-issuer-tls")
+	datas := map[string]map[string][]byte{}
+	for _, sec := range secrets {
+		var raw map[string]string
+		if err := json.Unmarshal([]byte(e.mustKubectl("-n", gateInstallNS, "get", "secret", sec, "-o", "jsonpath={.data}")), &raw); err != nil {
 			t.Fatalf("secret %s: %v", sec, err)
 		}
-		var p struct {
-			CAs []struct{ RootCertificateDER []byte }
-		}
-		_ = json.Unmarshal(b, &p)
-		for _, ca := range p.CAs {
-			if c, err := x509.ParseCertificate(ca.RootCertificateDER); err == nil && sec != "boxe-egress-mitm-ca" {
-				s.boxeSKI[hex.EncodeToString(c.SubjectKeyId)] = sec
+		data := map[string][]byte{}
+		for k, v := range raw {
+			b, err := base64.StdEncoding.DecodeString(v)
+			if err != nil {
+				t.Fatalf("secret %s %s: %v", sec, k, err)
 			}
+			data[k] = b
 		}
-		s.pool(sec, b)
+		datas[sec] = data
+		blk, _ := pem.Decode(data["tls.crt"])
+		if blk == nil {
+			t.Fatalf("secret %s: no tls.crt", sec)
+		}
+		c, err := x509.ParseCertificate(blk.Bytes)
+		if err != nil || !c.IsCA {
+			continue
+		}
+		if strings.HasPrefix(sec, "boxe-egress-mitm-ca") {
+			s.mitmSKI[hex.EncodeToString(c.SubjectKeyId)] = true
+			if sec == "boxe-egress-mitm-ca-intermediate" {
+				sum := sha256.Sum256(c.Raw)
+				s.bundle[hex.EncodeToString(sum[:])] = "the interception intermediate, served in every inspected chain"
+			}
+		} else {
+			s.boxeSKI[hex.EncodeToString(c.SubjectKeyId)] = sec
+		}
+	}
+	for _, sec := range secrets {
+		s.caSecret(sec, datas[sec])
 	}
 	// Every boxe-system pod's mounted credentials, read where the kubelet
 	// keeps them.
@@ -1195,8 +1208,6 @@ func gateCollect(t *testing.T, e *env, gs []gateGuest) *gateSecrets {
 			switch {
 			case filepath.Base(path) == "token":
 				s.token(name, b)
-			case strings.Contains(string(b), "SigningKeyPKCS8"):
-				s.pool(name, b)
 			case strings.Contains(string(b), "-----BEGIN "):
 				s.pemFile(name, b)
 			case strings.Contains(path, "kubernetes.io~secret"):
@@ -1311,7 +1322,7 @@ func (s *gateSecrets) classify(scan string, f *gatescan.Finding) gateHit {
 			h.class = "trust bundle certificate (" + s.bundle[f.ID] + "): public CA certificate, allowed"
 		case s.certs[f.ID] != "":
 			h.class, h.bad = "SECRET certificate: "+s.certs[f.ID], true
-		case d["aki"] != "" && d["aki"] == s.mitmSKI:
+		case d["aki"] != "" && s.mitmSKI[d["aki"]]:
 			h.class = "MITM leaf for " + d["dns"] + " from boxe-certminter (public certificate the gateway presented on an inspected connection): expected"
 		case s.boxeSKI[d["aki"]] != "" || s.boxeSKI[d["ski"]] != "" || strings.Contains(d["uris"], "spiffe://"):
 			h.class, h.bad = "boxe-issued certificate (component or Sandbox identity)", true

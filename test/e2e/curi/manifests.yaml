@@ -112,7 +112,7 @@ spec:
   - name: issuer-ca
     projected:
       sources:
-      - clusterTrustBundle: {signerName: boxe.dev/token-issuer, labelSelector: {}, path: issuer-ca.pem}
+      - clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: issuer-ca.pem}
 ---
 apiVersion: v1
 kind: Service

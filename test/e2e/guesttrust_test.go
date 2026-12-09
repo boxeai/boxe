@@ -5,30 +5,32 @@
 // public roots (every boxe.dev/public-roots ClusterTrustBundle) plus the
 // interception roots, and boxe-mitm.pem the interception roots alone;
 // inspected HTTPS works through the Egress Gateway. A public root published
-// later is in the bundle of a Sandbox started after the next rotation run,
+// later is in the bundle of a Sandbox started after the next publisher run,
 // and, with kata-qemu, in a running Guest's file within minutes; withdrawn,
 // it leaves both.
 // The negative case: with no Guest bundle (the CronJob suspended and the
 // bundle deleted), a Sandbox pod cannot mount its trust volume and never
 // starts; once the job publishes the bundle it does.
 //
-// It also rotates the interception CA with a 30 s age-in and a 30 s
-// age-out: the new root is in the Guest bundle before it signs, and once it
-// signs a Sandbox started after it and a new process in one started before
-// it complete inspected TLS. In a base-image Sandbox started before the
-// rotation, the system store follows the bundle (a new process that reads
-// only the system store trusts the new root, and the retired root leaves
-// the store), and so does a nested container already running as a user
-// other than root (the projected files are root's only; it reads
-// boxe-guest-init's copy): a new process in it trusts the new root through
-// the trust variables (a nested container with its own mount under
-// /dev/boxe gets neither the bundle nor the variables). The negative cases:
-// the roots each had loaded before the rotation, kept as a copy, fail the
-// new root's leaf, and a nested container with BOXE_NESTED_TRUST=off, whose
-// only roots are its image's, fails inspected TLS. Sandboxes elsewhere on the cluster whose
-// processes loaded the old root lose inspected TLS after the short age-out.
+// It also re-keys the interception root as the operations guide's runbook
+// for a compromised root does (its Secrets deleted, cert-manager issues a
+// new root and intermediate): once the publisher runs, the Guest bundle
+// holds the new root and not the old one, and a Sandbox started after it
+// and a new process in one started before it complete inspected TLS. In a
+// base-image Sandbox started before the re-key, the system store follows
+// the bundle (a new process that reads only the system store trusts the
+// new root, and the old root leaves the store), and so does a nested
+// container already running as a user other than root (the projected files
+// are root's only; it reads boxe-guest-init's copy): a new process in it
+// trusts the new root through the trust variables (a nested container with
+// its own mount under /dev/boxe gets neither the bundle nor the variables).
+// The negative cases: the roots each had loaded before the re-key, kept as
+// a copy, fail the new root's leaf, and a nested container with
+// BOXE_NESTED_TRUST=off, whose only roots are its image's, fails inspected
+// TLS. Sandboxes elsewhere on the cluster whose processes loaded the old
+// root lose inspected TLS: a re-key has no overlap.
 //
-// It suspends the CronJob boxe-ca-rotate and runs the job itself, so it
+// It suspends the CronJob boxe-ca-publish and runs the job itself, so it
 // runs alone. Needs the base image (make sandbox-base-image) and internet
 // access to example.com and Docker Hub. Namespace boxe-e2e-gtrust
 // (BOXE_E2E_KEEP=1 keeps it).
@@ -76,16 +78,16 @@ func gtBundles(t *testing.T, signer string) string {
 		fmt.Sprintf(`jsonpath={range .items[?(@.spec.signerName=="%s")]}{.spec.trustBundle}{"\n"}{end}`, signer))
 }
 
-// gtRotate runs the rotation job once, from the CronJob's own template.
-func gtRotate(t *testing.T, wantOK bool) {
+// gtPublish runs the publisher once, from the CronJob's own template.
+func gtPublish(t *testing.T, wantOK bool) {
 	t.Helper()
 	name := fmt.Sprintf("e2e-gtrust-%d", time.Now().UnixNano())
-	carKubectl(t, "", "-n", carSys, "create", "job", name, "--from=cronjob/boxe-ca-rotate")
+	carKubectl(t, "", "-n", carSys, "create", "job", name, "--from=cronjob/boxe-ca-publish")
 	_, err := carKubectlTry("", "-n", carSys, "wait", "--for=condition=Complete", "job/"+name, "--timeout=90s")
 	logs, _ := carKubectlTry("", "-n", carSys, "logs", "job/"+name)
-	t.Logf("rotation run: %s", strings.TrimSpace(logs))
+	t.Logf("publisher run: %s", strings.TrimSpace(logs))
 	if wantOK && err != nil {
-		t.Fatalf("rotation run failed: %v", err)
+		t.Fatalf("publisher run failed: %v", err)
 	}
 }
 
@@ -119,12 +121,12 @@ func gtExec(t *testing.T, sandbox, cmd string) string {
 	return carKubectl(t, "", "-n", gtNS, "exec", sandbox, "-c", "main", "--", "sh", "-c", cmd)
 }
 
-// Disruptive, runs alone: suspends the CronJob boxe-ca-rotate, deletes the Guest trust bundle and rotates the interception CA.
+// Disruptive, runs alone: suspends the CronJob boxe-ca-publish, deletes the Guest trust bundle and re-keys the interception CA.
 func TestGuestTrust(t *testing.T) {
-	carKubectl(t, "", "-n", carSys, "patch", "cronjob", "boxe-ca-rotate", "-p", `{"spec":{"suspend":true}}`)
+	carKubectl(t, "", "-n", carSys, "patch", "cronjob", "boxe-ca-publish", "-p", `{"spec":{"suspend":true}}`)
 	t.Cleanup(func() {
 		_, _ = carKubectlTry("", "delete", "clustertrustbundle", "boxe.dev:public-roots:e2e-gtrust", "--ignore-not-found")
-		_, _ = carKubectlTry("", "-n", carSys, "patch", "cronjob", "boxe-ca-rotate", "-p", `{"spec":{"suspend":false}}`)
+		_, _ = carKubectlTry("", "-n", carSys, "patch", "cronjob", "boxe-ca-publish", "-p", `{"spec":{"suspend":false}}`)
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = carKubectlTry("", "delete", "namespace", gtNS, "--ignore-not-found", "--wait=false")
 			_, _ = carKubectlTry("", "delete", "sandboxclass.boxe.boxeai.github.io", "e2e-gtrust", "e2e-gtrust-docker", "--ignore-not-found")
@@ -197,7 +199,7 @@ spec:
 		logs, _ := carKubectlTry("", "-n", carSys, "logs", "deploy/boxe-controller", "--tail=60")
 		t.Fatalf("SandboxClass e2e-gtrust not Accepted: %v\n%s\n%s\n%s", err, class, pods, logs)
 	}
-	gtRotate(t, true)
+	gtPublish(t, true)
 
 	t.Run("the bundle is the public roots plus the interception roots, with no init container", func(t *testing.T) {
 		gtSandbox(t, "gt-a", true)
@@ -227,10 +229,10 @@ spec:
   signerName: boxe.dev/public-roots
   trustBundle: |
 %s`, indent(ca, "    ")), "apply", "-f", "-")
-		gtRotate(t, true)
+		gtPublish(t, true)
 		fp := gtFingerprints(ca)[0]
 		if !slices.Contains(gtFingerprints(gtBundles(t, "boxe.dev/guest-trust")), fp) {
-			t.Fatal("the Guest bundle lacks the new public root after a rotation run")
+			t.Fatal("the Guest bundle lacks the new public root after a publisher run")
 		}
 		gtSandbox(t, "gt-b", true)
 		if !slices.Contains(gtFingerprints(gtExec(t, "gt-b", "cat /etc/boxe/trust/ca-bundle.pem")), fp) {
@@ -243,7 +245,7 @@ spec:
 		}
 		carEventually(t, 2*time.Minute, "a running Guest's bundle gains the new public root", inRunning)
 		carKubectl(t, "", "delete", "clustertrustbundle", "boxe.dev:public-roots:e2e-gtrust")
-		gtRotate(t, true)
+		gtPublish(t, true)
 		if slices.Contains(gtFingerprints(gtBundles(t, "boxe.dev/guest-trust")), fp) {
 			t.Fatal("the Guest bundle keeps a public root that was withdrawn")
 		}
@@ -253,70 +255,28 @@ spec:
 		})
 	})
 
-	// The interception CA rotates with short ages: the new root is in the
-	// Guest bundle before it signs; once it signs, a Sandbox started after
-	// it, and a new process in a Guest started before it (the file follows
-	// with kata-qemu), complete inspected TLS. In a base-image Guest started
-	// before it, so do a new process that reads only the system store and a
-	// new process in a nested container already running; what each had
-	// loaded before does not.
-	t.Run("the interception CA rotates", func(t *testing.T) {
-		const cm = "e2e-gtrust-mitm"
-		cfg := fmt.Sprintf(`{"namespace":%q,"cas":[{"name":"egress-mitm","sourceSecret":"boxe-egress-mitm-ca-source","poolSecret":"boxe-egress-mitm-ca","ageIn":"30s","ageOut":"30s"}]}`, carSys)
-		carKubectl(t, "", "-n", carSys, "create", "configmap", cm, "--from-literal=config.json="+cfg)
-		t.Cleanup(func() { _, _ = carKubectlTry("", "-n", carSys, "delete", "configmap", cm, "--ignore-not-found") })
-		image := strings.TrimSpace(carKubectl(t, "", "-n", carSys, "get", "cronjob", "boxe-ca-rotate", "-o",
-			"jsonpath={.spec.jobTemplate.spec.template.spec.containers[0].image}"))
-		step := func() {
-			t.Helper()
-			name := fmt.Sprintf("e2e-gtrust-mitm-%d", time.Now().UnixNano())
-			carKubectl(t, fmt.Sprintf(`apiVersion: batch/v1
-kind: Job
-metadata: {name: %s, namespace: %s}
-spec:
-  backoffLimit: 0
-  ttlSecondsAfterFinished: 600
-  template:
-    spec:
-      serviceAccountName: boxe-ca-rotate
-      restartPolicy: Never
-      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
-      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
-      containers:
-      - name: rotate
-        image: %s
-        args: [rotate, --config=/etc/boxe-ca/config.json, --ca=egress-mitm]
-        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
-        volumeMounts: [{name: config, mountPath: /etc/boxe-ca, readOnly: true}]
-      volumes: [{name: config, configMap: {name: %s}}]
-`, name, carSys, image, cm), "apply", "-f", "-")
-			if out, err := carKubectlTry("", "-n", carSys, "wait", "--for=condition=Complete", "job/"+name, "--timeout=120s"); err != nil {
-				logs, _ := carKubectlTry("", "-n", carSys, "logs", "job/"+name)
-				t.Fatalf("rotation run failed: %v %s\n%s", err, out, logs)
-			}
-		}
+	// The interception root is re-keyed, as the runbook for a compromised
+	// root does: once published, the Guest bundle holds the new root only; a
+	// Sandbox started after it, and a new process in a Guest started before
+	// it (the file follows with kata-qemu), complete inspected TLS. In a
+	// base-image Guest started before it, so do a new process that reads
+	// only the system store and a new process in a nested container already
+	// running; what each had loaded before does not.
+	t.Run("the interception root is re-keyed", func(t *testing.T) {
 		pool := func() []string {
 			return gtFingerprints(gtBundles(t, "boxe.dev/egress-mitm"))
 		}
-		// Finish any rotation under way first, with these ages.
-		for n := 0; len(pool()) != 1; n++ {
-			if n > 8 {
-				t.Fatalf("the interception pool did not settle: %d roots", len(pool()))
-			}
-			step()
-			if len(pool()) != 1 {
-				time.Sleep(30 * time.Second)
-			}
+		secretCrt := func(secret, key string) string {
+			out, _ := carKubectlTry("", "-n", carSys, "get", "secret", secret, "-o", "jsonpath={.data."+strings.ReplaceAll(key, ".", `\.`)+"}")
+			return strings.TrimSpace(out)
 		}
-		// boxe-certminter caches each host's leaf for 15 minutes, longer than
-		// this test's age-out (the install's is 30 minutes): restart the
-		// gateways so no leaf of a root the settling removed is served.
+		// boxe-certminter caches each host's leaf for 15 minutes: restart
+		// the gateways so no leaf of the old intermediate is served.
 		restartEgress := func() {
 			t.Helper()
 			carKubectl(t, "", "-n", carSys, "rollout", "restart", "deploy/boxe-egress")
 			carKubectl(t, "", "-n", carSys, "rollout", "status", "deploy/boxe-egress", "--timeout=300s")
 		}
-		restartEgress()
 		gtSandbox(t, "gt-m1", true)
 		gtSandboxOf(t, "gt-d", "e2e-gtrust-docker", true)
 		// Its 2 GiB would leave no room in the VM's Kata memory for the
@@ -369,31 +329,32 @@ spec:
 		}
 		gtExec(t, "gt-d", "cp /etc/ssl/certs/ca-certificates.crt /tmp/store-before.pem && docker exec long cp /dev/boxe/ca-bundle.pem /tmp/bundle-before.pem")
 		before := pool()
-		old := strings.TrimSpace(carKubectl(t, "", "-n", carSys, "get", "secret", "boxe-egress-mitm-ca-source", "-o", `jsonpath={.data.tls\.crt}`))
-		carKubectl(t, "", "-n", carSys, "delete", "secret", "boxe-egress-mitm-ca-source")
+		if len(before) != 1 {
+			t.Fatalf("the interception bundle holds %d roots, want one", len(before))
+		}
+		// Re-key: a new root (its Secret deleted, cert-manager issues it
+		// with a new key), then a new intermediate from it.
+		oldRoot := secretCrt("boxe-egress-mitm-ca-root", "tls.crt")
+		carKubectl(t, "", "-n", carSys, "delete", "secret", "boxe-egress-mitm-ca-root")
 		carEventually(t, 2*time.Minute, "cert-manager issues a new interception root", func() (bool, string) {
-			crt, err := carKubectlTry("", "-n", carSys, "get", "secret", "boxe-egress-mitm-ca-source", "-o", `jsonpath={.data.tls\.crt}`)
-			return err == nil && crt != "" && strings.TrimSpace(crt) != old, ""
+			crt := secretCrt("boxe-egress-mitm-ca-root", "tls.crt")
+			return crt != "" && crt != oldRoot, ""
 		})
-		step() // added: trusted, not signing
-		addedAt := time.Now()
+		newRoot := secretCrt("boxe-egress-mitm-ca-root", "tls.crt")
+		carKubectl(t, "", "-n", carSys, "delete", "secret", "boxe-egress-mitm-ca-intermediate")
+		carEventually(t, 2*time.Minute, "cert-manager issues an intermediate from the new root", func() (bool, string) {
+			return secretCrt("boxe-egress-mitm-ca-intermediate", "ca.crt") == newRoot, ""
+		})
+		gtPublish(t, true)
 		after := pool()
-		if len(after) != 2 {
-			t.Fatalf("after the add the interception bundle holds %d roots, want 2", len(after))
+		if len(after) != 1 || after[0] == before[0] {
+			t.Fatalf("after the re-key the interception bundle holds %d roots (old one kept: %v), want only the new one", len(after), slices.Contains(after, before[0]))
 		}
-		var added string
-		for _, fp := range after {
-			if !slices.Contains(before, fp) {
-				added = fp
-			}
+		added := after[0]
+		if g := gtFingerprints(gtBundles(t, "boxe.dev/guest-trust")); !slices.Contains(g, added) || slices.Contains(g, before[0]) {
+			t.Fatal("the Guest bundle does not hold the new interception root alone")
 		}
-		if !slices.Contains(gtFingerprints(gtBundles(t, "boxe.dev/guest-trust")), added) {
-			t.Fatal("the Guest bundle lacks the new interception root before it signs")
-		}
-		time.Sleep(time.Until(addedAt.Add(32 * time.Second))) // the age-in
-		step()                                                // activated: the new root signs
-		activatedAt := time.Now()
-		// Restarted gateways mount the pool as it is now and hold no cached
+		// Restarted gateways mount the new intermediate and hold no cached
 		// leaf, so example.com's leaf is the new root's.
 		restartEgress()
 		gtSandbox(t, "gt-m2", true)
@@ -433,14 +394,8 @@ spec:
 		if out := gtExec(t, "gt-d", "docker exec long sh -c '"+frozenCurl("/tmp/bundle-before.pem")+"'"); !strings.Contains(out, "rc=60") {
 			t.Fatalf("the nested container's bundle as it was before the rotation still verifies the gateway:\n%s", out)
 		}
-		// After the age-out the retired root leaves the store and the
-		// nested container's bundle.
-		time.Sleep(time.Until(activatedAt.Add(32 * time.Second)))
-		step() // retired root removed
-		if p := pool(); len(p) != 1 || p[0] != added {
-			t.Fatalf("after the age-out the interception bundle holds %d roots, want only the new one", len(p))
-		}
-		carEventually(t, 3*time.Minute, "the retired root leaves gt-d's system store and its nested container's bundle", func() (bool, string) {
+		// The old root leaves the store and the nested container's bundle.
+		carEventually(t, 3*time.Minute, "the old root leaves gt-d's system store and its nested container's bundle", func() (bool, string) {
 			s, n := storeFPs(), nestedFPs()
 			return !slices.Contains(s, before[0]) && !slices.Contains(n, before[0]) && slices.Contains(s, added), ""
 		})
@@ -449,7 +404,7 @@ spec:
 	t.Run("no Guest bundle, no Sandbox pod", func(t *testing.T) {
 		t.Cleanup(func() {
 			if _, err := carKubectlTry("", "get", "clustertrustbundle", "boxe.dev:guest-trust:primary"); err != nil {
-				gtRotate(t, false)
+				gtPublish(t, false)
 			}
 		})
 		carKubectl(t, "", "delete", "clustertrustbundle", "boxe.dev:guest-trust:primary")
@@ -468,7 +423,7 @@ spec:
 		if !strings.Contains(events, "matched zero ClusterTrustBundles") {
 			t.Fatalf("no FailedMount for the Guest bundle; events: %s", events)
 		}
-		gtRotate(t, true)
+		gtPublish(t, true)
 		carKubectl(t, "", "-n", gtNS, "wait", "--for=condition=Ready", "sandbox.boxe.boxeai.github.io/gt-c", "--timeout=300s")
 	})
 }

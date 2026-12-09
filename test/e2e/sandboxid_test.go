@@ -126,12 +126,14 @@ func sidRefused(t *testing.T, r sidResult, code, reason, namespace, name string)
 	}
 }
 
+// sidIssued checks an issued certificate: verified against the Sandbox
+// trust bundle and served as the leaf and the Sandbox CA's intermediate.
 func sidIssued(t *testing.T, r sidResult, spiffeID, podUID, sandboxUID, claimName, claimUID string) {
 	t.Helper()
 	if !r.OK || !r.Verified {
 		t.Fatalf("not issued and verified: %+v", r)
 	}
-	if r.SPIFFEID != spiffeID || r.PodUID != podUID || r.SandboxUID != sandboxUID || r.ClaimName != claimName || r.ClaimUID != claimUID || r.ChainLength != 1 {
+	if r.SPIFFEID != spiffeID || r.PodUID != podUID || r.SandboxUID != sandboxUID || r.ClaimName != claimName || r.ClaimUID != claimUID || r.ChainLength != 2 {
 		t.Fatalf("issued %+v, want %s pod %s sandbox %s claim %s/%s", r, spiffeID, podUID, sandboxUID, claimName, claimUID)
 	}
 }

@@ -545,7 +545,7 @@ spec:
       sources:
       - podCertificate: {signerName: boxe.dev/component-identity, keyType: ECDSAP256, credentialBundlePath: credentialbundle.pem}
       - clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: ca.pem}
-      - clusterTrustBundle: {signerName: boxe.dev/token-issuer, labelSelector: {}, path: issuer-ca.pem}
+      - clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: issuer-ca.pem}
   - {name: sim-ca, configMap: {name: g3-sim-ca}}
 `, g3SimNS, dlInstallNS, common, locked, g3Outside, svImage, g3Minter)
 }

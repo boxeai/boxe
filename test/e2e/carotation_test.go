@@ -1,57 +1,64 @@
 //go:build e2e
 
-// CA rotation end to end, for the Sandbox CA, from inside Kata Guests through
-// the real Egress Gateway: the gateway verifies every Sandbox Certificate
-// against ClusterTrustBundle boxe.dev:sandbox-identity:primary, which
-// boxe-ca-rotate keeps (internal/carotation).
+// CA intermediate renewal end to end, from inside a Kata Guest through the
+// real Egress Gateway. Each boxe CA is a root that verifiers trust and an
+// intermediate the signer holds, which cert-manager renews with a new key
+// (deploy/charts/boxe/templates/boxe-ca.yaml).
 //
-//  1. Guest A gets its certificate from the current CA (CA1).
-//  2. cert-manager issues a new root (its source Secret is deleted, so it
-//     issues again). A rotation run adds it, inactive: the bundle holds both
-//     roots, CA1 still signs, A keeps working.
-//  3. After the age-in a run activates it. Guest B, created now, gets a
-//     certificate from CA2 and works; A, on CA1, still works.
-//  4. After the age-out a run removes CA1. The negative case: once the
-//     gateways have loaded the new bundle and are restarted (a connection
-//     made before keeps working: the bundle is checked at the handshake),
-//     A's certificate, still unexpired, is refused, because its root left
-//     the bundle; B keeps working. So the overlap is what kept A working
-//     through the rotation.
+// Guest A makes an inspected HTTPS request every two seconds for the whole
+// test. The test renews, one after the other, the Sandbox CA's, the
+// interception CA's and the component CA's intermediate as cert-manager does
+// at renewBefore (its Secret is deleted, so cert-manager issues a new one
+// from the same root). For each:
 //
-// The rotation runs are Jobs the test starts with a short age-in and
-// age-out, as the boxe-ca-rotate service account, while the CronJob is
-// suspended. A rotation already under way is finished first with those
-// ages, so Sandboxes older than the test whose certificate came from a
-// retired root lose egress until boxe-node renews it. The cluster ends on
-// the new Sandbox CA, as after any rotation.
-// Needs internet access to example.com. Namespace boxe-e2e-carot
-// (BOXE_E2E_KEEP=1 keeps it).
+//   - the published bundle does not change: the root stays;
+//   - the signer loads the new intermediate without a restart;
+//   - Sandbox CA: B, started afterwards, gets a certificate from the new
+//     intermediate and reaches example.com, as A does on its certificate
+//     from the old one;
+//   - interception CA: the chain a Guest sees is the leaf and the new
+//     intermediate, and the leaf ends no later than the intermediate;
+//   - component CA: boxe-identity, restarted, gets a component certificate
+//     from the new intermediate, served with it, ending no later than it,
+//     and boxe-node (whose certificate is from the old intermediate) still
+//     gets Sandbox Certificates from it: C, started afterwards, reaches
+//     example.com.
+//
+// Not one of A's requests fails: a renewal has no gap. The negative cases:
+// no boxe service account can read a CA root's Secret, and no root is
+// served in a chain. That a leaf never outlives its intermediate when the
+// intermediate ends first, and that verifiers refuse a chain without its
+// intermediate or from another root, are held by the unit tests of
+// internal/localca, internal/podcert, internal/identity, internal/certminter
+// and internal/tlsconfig; re-keying a root is TestGuestTrust's.
+//
+// It suspends the CronJob boxe-ca-publish (the bundles must not change) and
+// renews the cluster's intermediates, so it runs alone. Needs internet
+// access to example.com. Namespace boxe-e2e-carot (BOXE_E2E_KEEP=1 keeps
+// it).
 //
 //	go test -tags e2e ./test/e2e/ -run TestCARotation -count=1 -v
 package e2e
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/hex"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
 const (
-	carNS     = "boxe-e2e-carot"
-	carSys    = "boxe-system"
-	carPool   = "boxe-identity-ca"
-	carSource = "boxe-identity-ca-source"
-	carBundle = "boxe.dev:sandbox-identity:primary"
-	// The rotate Job's ages. The test waits on the gateways themselves for
-	// propagation, so the ages only need to outlast one rotate Job run (the
-	// "before the age-in ends" check).
-	carAgeIn  = 30 * time.Second
-	carAgeOut = 30 * time.Second
+	carNS  = "boxe-e2e-carot"
+	carSys = "boxe-system"
 )
 
 func carKubectlTry(stdin string, args ...string) (string, error) {
@@ -90,89 +97,6 @@ func carEventually(t *testing.T, timeout time.Duration, what string, cond func()
 	}
 }
 
-type carPoolState struct {
-	Active string
-	CAs    []string
-}
-
-func carReadPool(t *testing.T) carPoolState {
-	t.Helper()
-	b64 := carKubectl(t, "", "-n", carSys, "get", "secret", carPool, "-o", `jsonpath={.data.pool\.json}`)
-	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var p struct {
-		ActiveForSigning string
-		CAs              []struct{ ID string }
-	}
-	if err := json.Unmarshal(raw, &p); err != nil {
-		t.Fatal(err)
-	}
-	s := carPoolState{Active: p.ActiveForSigning}
-	for _, c := range p.CAs {
-		s.CAs = append(s.CAs, c.ID)
-	}
-	return s
-}
-
-func carBundleRoots(t *testing.T) int {
-	t.Helper()
-	return strings.Count(carKubectl(t, "", "get", "clustertrustbundle", carBundle, "-o", "jsonpath={.spec.trustBundle}"), "BEGIN CERTIFICATE")
-}
-
-// carRotate runs one rotation step for the Sandbox CA as a Job, with the
-// test's ages, and fails the test if the run fails.
-// carGatewayRoots waits until every boxe-egress pod's mounted Sandbox CA
-// bundle holds want roots.
-func carGatewayRoots(t *testing.T, want string) {
-	t.Helper()
-	carEventually(t, 3*time.Minute, "every gateway holds "+want+" Sandbox CA root(s)", func() (bool, string) {
-		pods := strings.Fields(carKubectl(t, "", "-n", carSys, "get", "pods", "-l", "app.kubernetes.io/name=boxe-egress", "-o", "name"))
-		var counts []string
-		ok := len(pods) > 0
-		for _, p := range pods {
-			n, err := carKubectlTry("", "-n", carSys, "exec", p, "-c", "envoy", "--", "sh", "-c", "grep -c BEGIN /var/run/boxe-id/sandbox-ca.pem")
-			n = strings.TrimSpace(n)
-			counts = append(counts, p+"="+n)
-			ok = ok && err == nil && n == want
-		}
-		return ok, strings.Join(counts, " ")
-	})
-}
-
-func carRotate(t *testing.T, image string, n int) {
-	t.Helper()
-	name := fmt.Sprintf("e2e-carot-%d-%d", time.Now().Unix(), n)
-	job := fmt.Sprintf(`apiVersion: batch/v1
-kind: Job
-metadata: {name: %s, namespace: %s, labels: {app.kubernetes.io/name: e2e-carot}}
-spec:
-  backoffLimit: 0
-  ttlSecondsAfterFinished: 600
-  template:
-    spec:
-      serviceAccountName: boxe-ca-rotate
-      restartPolicy: Never
-      nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
-      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
-      containers:
-      - name: rotate
-        image: %s
-        args: [rotate, --config=/etc/boxe-ca/config.json, --ca=sandbox-identity]
-        securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
-        volumeMounts: [{name: config, mountPath: /etc/boxe-ca, readOnly: true}]
-      volumes: [{name: config, configMap: {name: e2e-carot}}]
-`, name, carSys, image)
-	carKubectl(t, job, "apply", "-f", "-")
-	out, err := carKubectlTry("", "-n", carSys, "wait", "--for=condition=Complete", "job/"+name, "--timeout=120s")
-	logs, _ := carKubectlTry("", "-n", carSys, "logs", "job/"+name)
-	t.Logf("rotation run %d: %s", n, strings.TrimSpace(logs))
-	if err != nil {
-		t.Fatalf("rotation run %d did not complete: %v\n%s", n, err, out)
-	}
-}
-
 // carCurl is one HTTPS request from a Guest through the Egress Gateway; it
 // returns the HTTP status, or "000" when the connection failed.
 func carCurl(sandbox string) string {
@@ -198,26 +122,112 @@ spec:
 	})
 }
 
-// Disruptive, runs alone: suspends the CronJob boxe-ca-rotate and rotates the cluster's Sandbox CA.
-func TestCARotation(t *testing.T) {
-	image := strings.TrimSpace(carKubectl(t, "", "-n", carSys, "get", "cronjob", "boxe-ca-rotate", "-o",
-		"jsonpath={.spec.jobTemplate.spec.template.spec.containers[0].image}"))
+// carCerts parses every certificate of PEM text (other text is skipped).
+func carCerts(text []byte) []*x509.Certificate {
+	var out []*x509.Certificate
+	for {
+		var b *pem.Block
+		b, text = pem.Decode(text)
+		if b == nil {
+			return out
+		}
+		if c, err := x509.ParseCertificate(b.Bytes); err == nil {
+			out = append(out, c)
+		}
+	}
+}
 
-	// The CronJob stays out of the way while the test steps the rotation.
-	carKubectl(t, "", "-n", carSys, "patch", "cronjob", "boxe-ca-rotate", "-p", `{"spec":{"suspend":true}}`)
+// carSecretCert is the first certificate of key in a boxe-system Secret,
+// or nil.
+func carSecretCert(secret, key string) *x509.Certificate {
+	out, err := carKubectlTry("", "-n", carSys, "get", "secret", secret, "-o", "jsonpath={.data."+strings.ReplaceAll(key, ".", `\.`)+"}")
+	if err != nil {
+		return nil
+	}
+	b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(out))
+	if err != nil {
+		return nil
+	}
+	if cs := carCerts(b); len(cs) > 0 {
+		return cs[0]
+	}
+	return nil
+}
+
+// carCAID is the ID a signer logs for an intermediate (localca.Parse).
+func carCAID(c *x509.Certificate) string {
+	sum := sha256.Sum256(c.Raw)
+	return c.Subject.CommonName + " " + hex.EncodeToString(sum[:6])
+}
+
+// carBundle is a ClusterTrustBundle's PEM.
+func carBundle(t *testing.T, name string) string {
+	t.Helper()
+	return carKubectl(t, "", "get", "clustertrustbundle", name, "-o", "jsonpath={.spec.trustBundle}")
+}
+
+// carRenew renews an intermediate as cert-manager does at renewBefore: its
+// Secret is deleted and cert-manager issues a new one, with a new key,
+// from the same root. It returns the new intermediate.
+func carRenew(t *testing.T, secret string) *x509.Certificate {
+	t.Helper()
+	old := carSecretCert(secret, "tls.crt")
+	root := carSecretCert(secret, "ca.crt")
+	if old == nil || root == nil {
+		t.Fatalf("no intermediate in Secret %s", secret)
+	}
+	carKubectl(t, "", "-n", carSys, "delete", "secret", secret)
+	var renewed *x509.Certificate
+	carEventually(t, 2*time.Minute, "cert-manager issues a new "+secret, func() (bool, string) {
+		renewed = carSecretCert(secret, "tls.crt")
+		return renewed != nil && !renewed.Equal(old), ""
+	})
+	if r := carSecretCert(secret, "ca.crt"); r == nil || !r.Equal(root) {
+		t.Fatalf("%s: the renewed intermediate is not from the same root", secret)
+	}
+	if bytes.Equal(renewed.RawSubjectPublicKeyInfo, old.RawSubjectPublicKeyInfo) {
+		t.Fatalf("%s: renewed with the same key", secret)
+	}
+	if err := renewed.CheckSignatureFrom(root); err != nil {
+		t.Fatalf("%s: the renewed intermediate does not chain to the root: %v", secret, err)
+	}
+	return renewed
+}
+
+// carLoaded waits until a Deployment's container logged that it loaded
+// the intermediate as its signing CA.
+func carLoaded(t *testing.T, deploy, container string, c *x509.Certificate) {
+	t.Helper()
+	id := carCAID(c)
+	carEventually(t, 3*time.Minute, deploy+" loads "+id, func() (bool, string) {
+		out, err := carKubectlTry("", "-n", carSys, "logs", "deploy/"+deploy, "-c", container, "--since=10m")
+		return err == nil && strings.Contains(out, id), ""
+	})
+}
+
+// Disruptive, runs alone: suspends the CronJob boxe-ca-publish and renews the cluster's intermediates.
+func TestCARotation(t *testing.T) {
+	// The bundles must not change while the intermediates renew: the
+	// publisher is suspended so that nothing else could explain it.
+	carKubectl(t, "", "-n", carSys, "patch", "cronjob", "boxe-ca-publish", "-p", `{"spec":{"suspend":true}}`)
 	t.Cleanup(func() {
-		_, _ = carKubectlTry("", "-n", carSys, "patch", "cronjob", "boxe-ca-rotate", "-p", `{"spec":{"suspend":false}}`)
-		_, _ = carKubectlTry("", "-n", carSys, "delete", "configmap", "e2e-carot", "--ignore-not-found")
+		_, _ = carKubectlTry("", "-n", carSys, "patch", "cronjob", "boxe-ca-publish", "-p", `{"spec":{"suspend":false}}`)
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = carKubectlTry("", "delete", "namespace", carNS, "--ignore-not-found", "--wait=false")
 			_, _ = carKubectlTry("", "delete", "sandboxclass.boxe.boxeai.github.io", "e2e-carot", "--ignore-not-found")
 		}
 	})
-	cfg, _ := json.Marshal(map[string]any{"namespace": carSys, "cas": []map[string]string{{
-		"name": "sandbox-identity", "sourceSecret": carSource, "poolSecret": carPool,
-		"ageIn": carAgeIn.String(), "ageOut": carAgeOut.String(),
-	}}})
-	carKubectl(t, "", "-n", carSys, "create", "configmap", "e2e-carot", "--from-literal=config.json="+string(cfg))
+
+	// The negative case first: no boxe service account can read a root.
+	sas := strings.Fields(carKubectl(t, "", "-n", carSys, "get", "serviceaccounts", "-o", `jsonpath={.items[*].metadata.name}`))
+	for _, ca := range []string{"boxe-component-ca", "boxe-sandbox-ca", "boxe-ingress-serving-ca", "boxe-egress-mitm-ca"} {
+		for _, sa := range sas {
+			out, _ := carKubectlTry("", "auth", "can-i", "get", "secret/"+ca+"-root", "-n", carSys, "--as=system:serviceaccount:"+carSys+":"+sa)
+			if strings.TrimSpace(out) != "no" {
+				t.Errorf("service account %s can read the root Secret %s-root: %s", sa, ca, out)
+			}
+		}
+	}
 
 	e2eCreateTeamNS(t, carNS)
 	carKubectl(t, fmt.Sprintf(`apiVersion: v1
@@ -256,81 +266,119 @@ spec:
       routes: [{methods: [GET]}]
 `, carNS), "apply", "-f", "-")
 
-	// A rotation already under way (an upgrade from init-Job pools starts
-	// one) is finished first, with the test's short ages.
-	for n := 0; len(carReadPool(t).CAs) != 1; n++ {
-		if n > 8 {
-			t.Fatalf("the Sandbox CA pool did not settle to one CA: %+v", carReadPool(t))
-		}
-		carRotate(t, image, 100+n)
-		if len(carReadPool(t).CAs) != 1 {
-			time.Sleep(carAgeIn)
-		}
+	bundles := map[string]string{}
+	for _, b := range []string{"boxe.dev:component-identity:primary", "boxe.dev:sandbox-identity:primary", "boxe.dev:egress-mitm:primary", "boxe.dev:guest-trust:primary"} {
+		bundles[b] = carBundle(t, b)
 	}
 
-	// 1. A on the current CA.
-	before := carReadPool(t)
+	// A, on the current intermediates, requests every two seconds until the
+	// end; every request must succeed.
 	carSandbox(t, "car-a")
+	var (
+		mu       sync.Mutex
+		requests int
+		failures []string
+	)
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(2 * time.Second):
+			}
+			code := carCurl("car-a")
+			mu.Lock()
+			requests++
+			if code != "200" {
+				failures = append(failures, time.Now().Format(time.TimeOnly)+" "+code)
+			}
+			mu.Unlock()
+		}
+	}()
+	var once sync.Once
+	halt := func() { once.Do(func() { close(stop); <-done }) }
+	t.Cleanup(halt)
 
-	// 2. A new root from cert-manager joins, inactive.
-	oldCrt := carKubectl(t, "", "-n", carSys, "get", "secret", carSource, "-o", `jsonpath={.data.tls\.crt}`)
-	carKubectl(t, "", "-n", carSys, "delete", "secret", carSource)
-	carEventually(t, 2*time.Minute, "cert-manager issues a new Sandbox CA root", func() (bool, string) {
-		crt, err := carKubectlTry("", "-n", carSys, "get", "secret", carSource, "-o", `jsonpath={.data.tls\.crt}`)
-		return err == nil && crt != "" && crt != oldCrt, strings.TrimSpace(crt)
+	t.Run("the Sandbox CA intermediate renews", func(t *testing.T) {
+		renewed := carRenew(t, "boxe-sandbox-ca-intermediate")
+		carLoaded(t, "boxe-identity", "server", renewed)
+		// B's certificate is signed by the renewed intermediate; the
+		// gateway verifies it against the unchanged root.
+		carSandbox(t, "car-b")
+		if code := carCurl("car-a"); code != "200" {
+			t.Fatalf("A, on the old intermediate, failed after the renewal: %s", code)
+		}
 	})
-	carRotate(t, image, 1)
-	addedAt := time.Now()
-	added := carReadPool(t)
-	if added.Active != before.Active || len(added.CAs) != 2 || carBundleRoots(t) != 2 {
-		t.Fatalf("after the add: pool %+v, bundle %d roots; want both roots trusted and %s still signing", added, carBundleRoots(t), before.Active)
-	}
-	newCA := added.CAs[1]
-	if code := carCurl("car-a"); code != "200" {
-		t.Fatalf("A failed with the new root added: %s", code)
-	}
-	carRotate(t, image, 2) // before the age-in ends: no change
-	if p := carReadPool(t); p.Active != before.Active {
-		t.Fatalf("activated before the age-in ended: %+v", p)
-	}
-	if time.Since(addedAt) >= carAgeIn {
-		t.Fatalf("the second rotate ran %s after the add, past the %s age-in: the no-change check proved nothing", time.Since(addedAt).Round(time.Second), carAgeIn)
-	}
 
-	// 3. After the age-in the new CA signs; B gets a certificate from it.
-	// The age-in is what lets every gateway trust the new root before it
-	// signs: wait for them to hold both roots, then for the age-in.
-	carGatewayRoots(t, "2")
-	time.Sleep(time.Until(addedAt.Add(carAgeIn + 2*time.Second)))
-	carRotate(t, image, 3)
-	activatedAt := time.Now()
-	if p := carReadPool(t); p.Active != newCA || len(p.CAs) != 2 || carBundleRoots(t) != 2 {
-		t.Fatalf("after the age-in: pool %+v; want %s signing, both trusted", p, newCA)
-	}
-	carSandbox(t, "car-b")
-	if code := carCurl("car-a"); code != "200" {
-		t.Fatalf("A (old CA) failed after the new CA started signing: %s", code)
-	}
-
-	// 4. After the age-out the old root leaves; A's certificate is refused.
-	time.Sleep(time.Until(activatedAt.Add(carAgeOut + 2*time.Second)))
-	carRotate(t, image, 4)
-	if p := carReadPool(t); p.Active != newCA || len(p.CAs) != 1 || carBundleRoots(t) != 1 {
-		t.Fatalf("after the age-out: pool %+v, bundle %d roots; want only %s", p, carBundleRoots(t), newCA)
-	}
-	// The bundle is checked at the TLS handshake: a gateway connection A's
-	// Tunnel made before Envoy loaded the new bundle keeps carrying its
-	// CONNECTs until it closes or A's certificate expires. Wait for every
-	// gateway to hold only the new root, then restart them, so A must
-	// handshake again with its old certificate.
-	carGatewayRoots(t, "1")
-	carKubectl(t, "", "-n", carSys, "rollout", "restart", "deploy/boxe-egress")
-	carKubectl(t, "", "-n", carSys, "rollout", "status", "deploy/boxe-egress", "--timeout=300s")
-	carEventually(t, 3*time.Minute, "the gateway refuses A's certificate once its root left the bundle", func() (bool, string) {
-		code := carCurl("car-a")
-		return code == "000", code
+	t.Run("the interception CA intermediate renews", func(t *testing.T) {
+		renewed := carRenew(t, "boxe-egress-mitm-ca-intermediate")
+		// The chain a Guest is served: the leaf and the intermediate, from
+		// the renewed intermediate once boxe-certminter re-read its Secret
+		// and the leaf it cached (15 minutes at most) was replaced.
+		var chain []*x509.Certificate
+		carEventually(t, 20*time.Minute, "a Guest is served a leaf from the renewed interception intermediate", func() (bool, string) {
+			out, _ := exec.Command("kubectl", "--context", "kind-boxe", "-n", carNS, "exec", "car-b", "-c", "main", "--",
+				"curl", "-s", "-o", "/dev/null", "-m", "10", "-w", "%{certs}", "https://example.com/").Output()
+			chain = carCerts(out)
+			return len(chain) == 2 && chain[1].Equal(renewed), fmt.Sprintf("%d certificates", len(chain))
+		})
+		leaf := chain[0]
+		if err := leaf.CheckSignatureFrom(renewed); err != nil {
+			t.Fatalf("the leaf is not signed by the renewed intermediate: %v", err)
+		}
+		if leaf.NotAfter.After(renewed.NotAfter) {
+			t.Fatalf("the leaf ends %s, after its intermediate %s", leaf.NotAfter, renewed.NotAfter)
+		}
+		for _, c := range chain {
+			if c.IsCA && bytes.Equal(c.RawSubject, c.RawIssuer) {
+				t.Fatal("a root was served in the chain")
+			}
+		}
 	})
-	if code := carCurl("car-b"); code != "200" {
-		t.Fatalf("B (new CA) failed after the old root was removed: %s", code)
+
+	t.Run("the component CA intermediate renews", func(t *testing.T) {
+		renewed := carRenew(t, "boxe-component-ca-intermediate")
+		carLoaded(t, "boxe-podcert", "signer", renewed)
+		// boxe-identity, restarted, gets a component certificate from the
+		// renewed intermediate; boxe-node's is still from the old one.
+		carKubectl(t, "", "-n", carSys, "rollout", "restart", "deploy/boxe-identity")
+		carKubectl(t, "", "-n", carSys, "rollout", "status", "deploy/boxe-identity", "--timeout=180s")
+		pod := strings.TrimSpace(carKubectl(t, "", "-n", carSys, "get", "pods", "-l", "app.kubernetes.io/name=boxe-identity",
+			"--field-selector=status.phase=Running", "-o", "jsonpath={.items[0].metadata.name}"))
+		var chain []*x509.Certificate
+		carEventually(t, 2*time.Minute, pod+" has a component certificate", func() (bool, string) {
+			out, _ := carKubectlTry("", "-n", carSys, "get", "podcertificaterequests", "-o",
+				fmt.Sprintf(`jsonpath={range .items[?(@.spec.podName=="%s")]}{.status.certificateChain}{end}`, pod))
+			chain = carCerts([]byte(out))
+			return len(chain) >= 2, fmt.Sprintf("%d certificates", len(chain))
+		})
+		if !chain[1].Equal(renewed) || chain[0].CheckSignatureFrom(renewed) != nil {
+			t.Fatal("boxe-identity's component certificate is not from the renewed intermediate, served with it")
+		}
+		if chain[0].NotAfter.After(renewed.NotAfter) {
+			t.Fatalf("the component certificate ends %s, after its intermediate %s", chain[0].NotAfter, renewed.NotAfter)
+		}
+		// boxe-node (old intermediate) and boxe-identity (new) authenticate
+		// each other: C gets its Sandbox Certificate.
+		carSandbox(t, "car-c")
+	})
+
+	halt()
+	for b, before := range bundles {
+		if after := carBundle(t, b); after != before {
+			t.Errorf("ClusterTrustBundle %s changed while only intermediates renewed", b)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	t.Logf("A made %d requests during the renewals", requests)
+	if requests < 30 {
+		t.Errorf("only %d requests from A: the no-gap check proved little", requests)
+	}
+	if len(failures) > 0 {
+		t.Fatalf("A's requests failed during the renewals (%d of %d): %v", len(failures), requests, failures)
 	}
 }
