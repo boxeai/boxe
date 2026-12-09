@@ -29,7 +29,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/boxeai/boxe/internal/credprovider"
 	"github.com/boxeai/boxe/internal/spiffeid"
 )
 
@@ -48,7 +47,7 @@ const (
 	// KeyCredentialProviders selects the Credential Providers the Egress
 	// Gateway calls, as Agent Substrate's --credential-provider: a JSON
 	// object or array of {enabled, name, address, serviceAccount}
-	// (credprovider.ParseProviders).
+	// (ParseCredentialProviders).
 	KeyCredentialProviders = "credentialProviders"
 )
 
@@ -92,7 +91,7 @@ func (s Settings) Validate() error {
 	// Only boxe-egress reads credentialProviders, and refuses to start
 	// without a valid one; other readers do not need it.
 	if s.CredentialProviders != "" {
-		if _, err := credprovider.ParseProviders(s.CredentialProviders, s.TrustDomain); err != nil {
+		if _, err := ParseCredentialProviders(s.CredentialProviders, s.TrustDomain); err != nil {
 			return err
 		}
 	}

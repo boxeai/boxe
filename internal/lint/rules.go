@@ -6,7 +6,6 @@ import (
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/credentialuri"
-	"github.com/boxeai/boxe/internal/credprovider"
 	"github.com/boxeai/boxe/internal/policy"
 	"github.com/boxeai/boxe/internal/policyfile"
 )
@@ -107,7 +106,7 @@ func (l *linter) uri(d *policyfile.Document, field, raw string, aws bool) {
 				return
 			}
 			ns, name = ref.Namespace, ref.Name
-			key = credprovider.StaticAccessKeyIDKey + " and " + credprovider.StaticSecretAccessKeyKey
+			key = "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"
 		} else {
 			ref, err := credentialuri.ParseK8sSecretKey(u)
 			if err != nil {

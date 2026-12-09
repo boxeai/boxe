@@ -76,8 +76,6 @@ type Env struct {
 	Stdout, Stderr io.Writer
 	// NewClients builds the cluster clients. Required.
 	NewClients Factory
-	// Now is the clock (default time.Now).
-	Now func() time.Time
 	// PollInterval is how often create and delete look again (default 1s).
 	PollInterval time.Duration
 	// Terminal reports whether stdin is a terminal and puts it in raw mode,
@@ -99,15 +97,9 @@ type errExit struct{ code int }
 
 func (e errExit) Error() string { return fmt.Sprintf("command exited %d", e.code) }
 
-// errQuiet: the failure has already been printed.
-var errQuiet = errors.New("failed")
-
 // Run runs boxectl sandbox with args, the command line after "sandbox", and
 // returns the exit code.
 func Run(args []string, env Env) int {
-	if env.Now == nil {
-		env.Now = time.Now
-	}
 	if env.PollInterval <= 0 {
 		env.PollInterval = time.Second
 	}
@@ -149,8 +141,6 @@ func Run(args []string, env Env) int {
 		return ExitOK
 	case errors.As(err, &exit):
 		return exit.code
-	case errors.Is(err, errQuiet):
-		return ExitFailed
 	case errors.As(err, &usage):
 		if usage.msg != "" {
 			fmt.Fprintf(env.Stderr, "boxectl sandbox %s: %s\n", cmd, usage.msg)
@@ -251,8 +241,7 @@ func (f *flags) connect(env Env) (*Clients, string, error) {
 func (f *flags) json() bool { return f.output != nil && *f.output == "json" }
 
 // oneName checks for exactly one positional argument, a Sandbox name: a
-// DNS-1123 label, since it becomes the last segment of the SPIFFE ID and
-// the first label of every ingress hostname.
+// DNS-1123 label, since it becomes the last segment of the SPIFFE ID.
 func oneName(pos []string, what string) (string, error) {
 	if len(pos) != 1 {
 		return "", errUsage{fmt.Sprintf("want exactly one %s, got %d arguments", what, len(pos))}

@@ -20,7 +20,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 
-	"github.com/boxeai/boxe/internal/egress"
 	"github.com/boxeai/boxe/internal/installsettings"
 )
 
@@ -28,7 +27,64 @@ const (
 	egressPodSelector = "app.kubernetes.io/name=boxe-egress"
 	egressContainer   = "extproc"
 	defaultEventsTail = int64(100)
+
+	// Decision event stages (docs/reference/decision-events.md).
+	stageConnect    = "connect"
+	stageConnection = "connection"
 )
+
+// decisionEvent is the read-only JSON projection of a boxe.decision log line
+// that "boxectl events" filters and formats. Kept local so boxectl never
+// depends on the Egress Gateway's enforcement packages.
+type decisionEvent struct {
+	Time        string            `json:"time"`
+	Msg         string            `json:"msg"`
+	Stage       string            `json:"stage"`
+	Decision    string            `json:"decision"`
+	Reason      string            `json:"reason"`
+	WouldDeny   bool              `json:"would_deny,omitempty"`
+	Sandbox     *eventSandbox     `json:"sandbox,omitempty"`
+	Peer        *eventPeer        `json:"peer,omitempty"`
+	Verdict     string            `json:"verdict,omitempty"`
+	Policy      *eventPolicy      `json:"policy,omitempty"`
+	Rule        *eventRule        `json:"rule,omitempty"`
+	Destination *eventDestination `json:"destination,omitempty"`
+	Request     *eventRequest     `json:"request,omitempty"`
+}
+
+type eventSandbox struct {
+	SPIFFEID    string `json:"spiffe_id"`
+	Namespace   string `json:"namespace"`
+	Name        string `json:"name"`
+	SandboxName string `json:"sandbox_name"`
+}
+
+type eventPeer struct {
+	URISAN string `json:"uri_san,omitempty"`
+}
+
+type eventPolicy struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+	Rejected  bool   `json:"rejected,omitempty"`
+}
+
+type eventRule struct {
+	Index int `json:"index"`
+}
+
+type eventDestination struct {
+	Authority string `json:"authority,omitempty"`
+	Host      string `json:"host,omitempty"`
+	Port      int    `json:"port,omitempty"`
+	SNI       string `json:"sni,omitempty"`
+	Transport string `json:"transport,omitempty"`
+}
+
+type eventRequest struct {
+	Method string `json:"method,omitempty"`
+	Path   string `json:"path,omitempty"`
+}
 
 const eventsHelp = `Streams or inspects structured boxe.decision events from every boxe-egress
 replica in boxe-system (container extproc).
@@ -61,8 +117,6 @@ func RunEvents(args []string, env Env) int {
 	switch {
 	case err == nil, errors.Is(err, flag.ErrHelp):
 		return ExitOK
-	case errors.Is(err, errQuiet):
-		return ExitFailed
 	case errors.As(err, &usage):
 		if usage.msg != "" {
 			fmt.Fprintf(env.Stderr, "boxectl events: %s\n", usage.msg)
@@ -201,7 +255,7 @@ func buildPodLogOptions(o *eventsOpts) *corev1.PodLogOptions {
 }
 
 type eventRecord struct {
-	ev  *egress.Event
+	ev  *decisionEvent
 	raw []byte
 }
 
@@ -339,12 +393,12 @@ func readLines(r io.Reader, fn func([]byte)) error {
 	}
 }
 
-func parseDecisionEvent(line []byte) (*egress.Event, []byte, bool) {
+func parseDecisionEvent(line []byte) (*decisionEvent, []byte, bool) {
 	trimmed := bytes.TrimSpace(line)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return nil, nil, false
 	}
-	var ev egress.Event
+	var ev decisionEvent
 	if err := json.Unmarshal(trimmed, &ev); err != nil {
 		return nil, nil, false
 	}
@@ -356,14 +410,14 @@ func parseDecisionEvent(line []byte) (*egress.Event, []byte, bool) {
 	return &ev, raw, true
 }
 
-func eventOutcome(ev *egress.Event) string {
+func eventOutcome(ev *decisionEvent) string {
 	if ev.WouldDeny {
 		return "audit"
 	}
 	return ev.Decision
 }
 
-func matchesEventFilter(ev *egress.Event, o *eventsOpts) bool {
+func matchesEventFilter(ev *decisionEvent, o *eventsOpts) bool {
 	if o.namespace != "" {
 		if ev.Sandbox == nil || ev.Sandbox.Namespace != o.namespace {
 			return false
@@ -398,7 +452,7 @@ func writeEventRecord(w io.Writer, rec eventRecord, asJSON bool) error {
 
 // formatEventLine renders one decision event as a scannable single line:
 // <time>  <decision[(verdict)]>  <sandbox>  <target>  <reason>  [<policy[rule]>]
-func formatEventLine(ev *egress.Event) string {
+func formatEventLine(ev *decisionEvent) string {
 	ts := orDash(ev.Time)
 	dec := orDash(eventOutcome(ev))
 	if ev.Verdict != "" {
@@ -406,7 +460,7 @@ func formatEventLine(ev *egress.Event) string {
 	}
 	sbx := formatEventSandbox(ev)
 	target := formatEventTarget(ev)
-	reason := orDash(string(ev.Reason))
+	reason := orDash(ev.Reason)
 
 	cols := []string{ts, dec, sbx, target, reason}
 	if pol := formatEventPolicy(ev); pol != "" {
@@ -415,7 +469,7 @@ func formatEventLine(ev *egress.Event) string {
 	return strings.Join(cols, "  ")
 }
 
-func formatEventSandbox(ev *egress.Event) string {
+func formatEventSandbox(ev *decisionEvent) string {
 	if ev.Sandbox != nil {
 		name := ev.Sandbox.Name
 		if name == "" {
@@ -436,7 +490,7 @@ func formatEventSandbox(ev *egress.Event) string {
 	return "-"
 }
 
-func formatEventTarget(ev *egress.Event) string {
+func formatEventTarget(ev *decisionEvent) string {
 	dest := ev.Destination
 	if ev.Request != nil && ev.Request.Method != "" {
 		path := ev.Request.Path
@@ -467,7 +521,7 @@ func formatEventTarget(ev *egress.Event) string {
 	}
 
 	switch ev.Stage {
-	case egress.StageConnection:
+	case stageConnection:
 		if dest == nil {
 			return "TLS -"
 		}
@@ -485,7 +539,7 @@ func formatEventTarget(ev *egress.Event) string {
 			return "TLS " + dest.Authority
 		}
 		return "TLS -"
-	case egress.StageConnect:
+	case stageConnect:
 		if dest == nil {
 			return "CONNECT -"
 		}
@@ -529,7 +583,7 @@ func joinHostPort(host string, port int) string {
 	return net.JoinHostPort(host, strconv.Itoa(port))
 }
 
-func formatEventPolicy(ev *egress.Event) string {
+func formatEventPolicy(ev *decisionEvent) string {
 	if ev.Policy == nil {
 		return ""
 	}

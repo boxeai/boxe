@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"github.com/boxeai/boxe/internal/lint"
@@ -74,12 +75,9 @@ func runTest(args []string, env Env) error {
 		return errors.New("test: no test file given")
 	}
 	var stdin []byte
-	for _, p := range c.policies {
-		if p == "-" {
-			if stdin, err = readAll(env); err != nil {
-				return err
-			}
-			break
+	if slices.Contains(c.policies, "-") {
+		if stdin, err = readAll(env); err != nil {
+			return err
 		}
 	}
 	report := testReport{Files: []testFileReport{}}
