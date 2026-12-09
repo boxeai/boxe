@@ -720,7 +720,7 @@ func template(name, ns string, owner metav1.OwnerReference, pod corev1.PodTempla
 
 // WarmPool is the empty SandboxWarmPool naming sb's template. It never
 // holds a VM: agent-sandbox's claim must name a pool, and from an empty one
-// it creates the Sandbox cold. Warm VMs are a SandboxPool's (PoolWarmPool).
+// it creates the Sandbox cold.
 func WarmPool(sb *v1alpha1.Sandbox) *unstructured.Unstructured {
 	u := &unstructured.Unstructured{Object: map[string]any{
 		"spec": map[string]any{"replicas": int64(0), "sandboxTemplateRef": map[string]any{"name": BackendName(sb.UID)}},

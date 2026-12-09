@@ -18,7 +18,6 @@ var docsReferencePages = []struct {
 	{"../../deploy/charts/boxe/crds/boxe.boxeai.github.io_ingresspolicies.yaml", "../../docs/reference/ingresspolicy.md"},
 	{"../../deploy/charts/boxe/crds/boxe.boxeai.github.io_sandboxes.yaml", "../../docs/reference/sandbox.md"},
 	{"../../deploy/charts/boxe/crds/boxe.boxeai.github.io_sandboxclasses.yaml", "../../docs/reference/sandboxclass.md"},
-	{"../../deploy/charts/boxe/crds/boxe.boxeai.github.io_sandboxpools.yaml", "../../docs/reference/sandboxpool.md"},
 }
 
 // TestDocsReference holds every API reference page to its CRD: each field

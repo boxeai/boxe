@@ -28,7 +28,7 @@ Read first:
 One Go module (`github.com/boxeai/boxe`). Everything is Go except Envoy.
 
 ```
-api/v1alpha1/          CRDs: Sandbox, SandboxClass, SandboxPool, EgressPolicy, IngressPolicy
+api/v1alpha1/          CRDs: Sandbox, SandboxClass, EgressPolicy, IngressPolicy
 api/proto/             gRPC APIs (buf; generated code committed)
 cmd/<binary>/          boxe-node, boxe-extproc, boxe-certminter, boxe-ingress-extproc,
                        boxe-identity, boxe-controller, boxe-podcert, boxe-ca,

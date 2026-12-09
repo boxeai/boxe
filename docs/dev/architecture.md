@@ -13,7 +13,7 @@ How boxe works inside. For user concepts, read [the overview](../overview.md); f
 | Piece | Role | How used |
 |---|---|---|
 | [Kata Containers](https://github.com/kata-containers/kata-containers) | MicroVM boundary (`RuntimeClass`) | Unmodified |
-| [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox) | Sandbox pod lifecycle (claims, templates, warm pools) | Unmodified backend behind boxe CRDs |
+| [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox) | Sandbox pod lifecycle (templates, claims) | Unmodified backend behind boxe CRDs |
 | [Agent Substrate](https://github.com/agent-substrate/substrate) | External identity, node tunnel, shared gateway with credential injection | Reimplemented without scale machinery |
 | [ate-gress](https://github.com/ate-tooling/ate-gress) | Method/path matcher and offline policy testing | Copied into `internal/pathmatch`, `internal/policy`, `internal/ctl` |
 | [cert-manager](https://cert-manager.io) | Issuing and renewing boxe's CA roots | Unmodified prerequisite |
@@ -55,7 +55,7 @@ Core constraints:
 | `boxe-egress` | Deployment (2+ replicas) | Stock Envoy + `boxe-extproc` (policy engine, LDS matcher server, connection-log reader) + `boxe-certminter` (MITM leaf certs over SDS). |
 | `boxe-ingress` | Deployment (2+ replicas) | Stock Envoy + `boxe-ingress-extproc` (`run` authenticates Callers and evaluates IngressPolicies; `certs` mints per-hostname serving certs over SDS). |
 | `boxe-identity` | Deployment | Mints Sandbox Certificates and RS256 Sandbox Tokens; serves the OIDC discovery document and JWKS (`api/proto/boxe/identity/v1/`). |
-| `boxe-controller` | Deployment | Reconciles `Sandbox`, `SandboxPool`, and `SandboxClass` into agent-sandbox objects; reconciles per-Team `boxe-fence` NetworkPolicies; writes policy/Sandbox status. |
+| `boxe-controller` | Deployment | Reconciles `Sandbox` and `SandboxClass` into agent-sandbox objects; reconciles per-Team `boxe-fence` NetworkPolicies; writes policy/Sandbox status. |
 | `boxe-podcert` | Deployment | Signs component `PodCertificateRequest`s (signer `boxe.dev/component-identity`). |
 | `boxe-ca publish` | CronJob `boxe-ca-publish` (every minute) | Publishes each CA root from its intermediate Secret into its `ClusterTrustBundle` and merges public + MITM roots into the Guest trust bundle. |
 | Credential Providers | Deployments (`boxe-credprovider-k8s`, `boxe-credprovider-aws`) | Resolve Credential URIs over mTLS gRPC (`api/proto/boxe/credprovider/v1/`). Only providers touch secret stores. |
@@ -124,12 +124,11 @@ All inbound traffic enters through `boxe-ingress` at `<port>-<sandbox>.<namespac
 - **Serving certs:** Minted on demand per exact hostname (15 min leaves) from a name-constrained ingress CA, bounded by `--max-leaves` (1024) and `--new-name-rate` (1/s, burst 64).
 - **Creator stamp:** Admission policies stamp immutable `boxe.dev/creator` from the API requester so `IngressPolicy` `creator` rules work without impersonation.
 
-## 8. Sandboxes, classes, and pools
+## 8. Sandboxes and classes
 
 - **`Sandbox` & `SandboxClass`:** A cluster-scoped, admin-only `SandboxClass` fixes typed pod settings (RuntimeClass, allowed images, resource bounds, security level `NonRoot`/`Root`/`Privileged`, class labels, placement) — never a raw pod template. Using a class requires RBAC `use` in the target namespace (`boxe-sandbox-class-use`). A `Sandbox` spec is immutable and chooses only image/command/args/env/resources within class bounds plus `spec.ports`.
 - **Rendering (`internal/sandboxrender`, `internal/sandboxreconcile`):** `boxe-controller` reads the class once and renders a `SandboxTemplate`, an empty `SandboxWarmPool` (both named `boxe-<Sandbox UID>`), and a same-named `SandboxClaim` controlled by the Sandbox. It never adopts pre-existing objects. All agent-sandbox coupling is isolated to `internal/sandboxbinding`, `internal/sandboxrender`, and `internal/sandboxreconcile`.
-- **Warm starts (`SandboxPool`):** Renders `{className, replicas}` into a live-tracked `SandboxTemplate` + `SandboxWarmPool` (`Recreate`). Only a Sandbox whose spec is exactly `{className}` claims from a matching pool after verifying live template hash equality.
-- **Policy selection:** Policies select on `boxe.dev/class`, class `labels`, and derived `boxe.dev/sandbox` (never set on pods). A `Sandbox` or `SandboxPool` made from a `SandboxClass` is the only way to create a Sandbox; `boxe-backend-writer` blocks anyone other than `boxe-controller` / `agent-sandbox` from writing agent-sandbox objects directly.
+- **Policy selection:** Policies select on `boxe.dev/class`, class `labels`, and derived `boxe.dev/sandbox` (never set on pods). A `Sandbox` made from a `SandboxClass` is the only way to create a Sandbox; `boxe-backend-writer` blocks anyone other than `boxe-controller` / `agent-sandbox` from writing agent-sandbox objects directly.
 
 ## 9. Admission policies, install settings, and observability
 

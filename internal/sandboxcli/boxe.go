@@ -21,9 +21,6 @@ import (
 // version and resource: a bare "sandboxes" also names agent-sandbox's kind.
 var BoxeSandboxGVR = v1alpha1.GroupVersion.WithResource("sandboxes")
 
-// SandboxPoolGVR is the boxe SandboxPool.
-var SandboxPoolGVR = v1alpha1.GroupVersion.WithResource("sandboxpools")
-
 // KindBoxeSandbox is the kind a Summary is of: a boxe Sandbox.
 const KindBoxeSandbox = "Sandbox"
 

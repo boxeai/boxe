@@ -52,7 +52,7 @@ spec:
 | `status.phase` | string | `Pending`, `Ready` (bound, running, valid cert), or `Failed` (`Claimed=False`). |
 | `status.class`, `status.class.name`, `status.class.uid`, `status.class.generation` | object | Snapshot of the class read at render time. |
 | `status.creator` | string | `boxe.dev/creator` stamp. |
-| `status.warmPool`, `status.pool`, `status.launch` | string | Backend `SandboxWarmPool` name, [SandboxPool](./sandboxpool.md#which-sandboxes-start-warm) name (if pooled), and `Warm`/`Cold`. |
+| `status.warmPool` | string | Owned empty backend `SandboxWarmPool` name (`boxe-<Sandbox UID>`). |
 | `status.claimUID`, `status.binding`, `status.agentSandbox`, `status.pod`, `status.podUID`, `status.node`, `status.podPhase` | string | Backend claim, binding state, agent-sandbox Sandbox, pod, and node info. |
 | `status.spiffeID` | string | `spiffe://<trust-domain>/ns/<namespace>/sandbox/<name>`. |
 | `status.certificate`, `status.certificate.issued`, `status.certificate.known`, `status.certificate.serial`, `status.certificate.notAfter`, `status.certificate.recordedAt` | object | Latest Sandbox Certificate recorded by `boxe-node`. |
@@ -71,7 +71,7 @@ spec:
 
 ## What boxe makes from a Sandbox
 
-`boxe-controller` reads the class once and creates a `SandboxTemplate` + empty `SandboxWarmPool` (`boxe-<Sandbox UID>`) plus a same-named `SandboxClaim` (or claims from a matching [SandboxPool](./sandboxpool.md) when spec is strictly `{className}`), never adopting pre-existing objects. Every rendered pod enforces the class's RuntimeClass, no service-account token, single container `main`, trust bundle `/etc/boxe/trust/ca-bundle.pem` with standard trust env vars (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `PIP_CERT`, `AWS_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `DENO_CERT`, `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`), `boxe.dev/class` + class labels, no pod annotations, literal `$` escaping, and boxe's sandbox-node selector/toleration.
+`boxe-controller` reads the class once and creates a `SandboxTemplate` + empty `SandboxWarmPool` (`boxe-<Sandbox UID>`) plus a same-named `SandboxClaim`, never adopting pre-existing objects. Every rendered pod enforces the class's RuntimeClass, no service-account token, single container `main`, trust bundle `/etc/boxe/trust/ca-bundle.pem` with standard trust env vars (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `PIP_CERT`, `AWS_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `DENO_CERT`, `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`), `boxe.dev/class` + class labels, no pod annotations, literal `$` escaping, and boxe's sandbox-node selector/toleration.
 
 ## Who may create one
 

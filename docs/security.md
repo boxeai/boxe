@@ -42,8 +42,8 @@ Every row is proven from inside a Kata Guest on kind in [`test/e2e/`](../test/e2
 | Direct pod-to-pod / Sandbox-to-Sandbox | No pod-to-pod path; default-deny ingress | `TestGatePhase4/no-direct-path-between-sandboxes-or-to-nodes`, `TestSandboxToSandbox` |
 | Cross-Team secrets or IAM roles | `k8s` namespace policy checked pre-read; AWS `sub` trust policy | `TestCredentialProvider`, `TestCredentialURIs`, `TestGatePhase3/negative-trust-policy-refuses-a-sandbox-it-does-not-name` |
 | Tamper with policy | No k8s credentials; API unreachable | `TestThreatMatrix/tamper-with-policy` |
-| Exceed `SandboxClass` bounds or skip `use` | Controller validation + `boxe-sandbox-class-use`, `boxe-backend-writer` | `TestSandboxClass/out-of-bounds`, `TestSandboxClass/use-grant`, `TestSandboxPool`, `TestBoxeSandbox` |
-| Act from unclaimed warm VM | Unclaimed VMs get no identity or egress | `TestSandboxPool/warm-vm-has-no-identity` |
+| Exceed `SandboxClass` bounds or skip `use` | Controller validation + `boxe-sandbox-class-use`, `boxe-backend-writer` | `TestSandboxClass/out-of-bounds`, `TestSandboxClass/use-grant`, `TestBoxeSandbox` |
+| Act from unclaimed warm VM | Unclaimed VMs get no identity or egress | `TestNodeAgent/unclaimed-warm-pool-pod-has-no-egress`, `TestSandboxIdentity/unclaimed warm-pool Sandbox`, `TestSandboxToken/unclaimed warm-pool Sandbox` |
 | Forge `boxe.dev/class` or `boxe.dev/sandbox` | `boxe-class-label`, `boxe-sandbox-label`, derived identity binding | `TestSandboxClass/label-guard`, `TestSandboxLabel` |
 | Exceed Guest security level or touch host devices | Fixed renderer securityContext; CRI check for `privileged_without_host_devices = true` | `TestSandboxClass/nonroot`, `nonroot-uid`, `root`, `privileged-docker` (refusal: unit tests) |
 | Schedule before confinement is up | Startup taint `boxe.dev/not-enforcing` | `TestNodeStartupTaint` |
