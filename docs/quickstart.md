@@ -32,7 +32,7 @@ kubectl --context kind-boxe get nodes
 ### 2. Install boxe
 
 ```shell
-make images              # build and push component images to the VM's registry
+make images              # build and push the boxe server image to the VM's registry
 make sandbox-base-image  # build and push the Guest base image
 hack/public-roots.sh     # publish Mozilla public CA roots for Guests
 make deploy              # install CRDs and the boxe Helm chart

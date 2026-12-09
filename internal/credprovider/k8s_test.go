@@ -124,7 +124,7 @@ type fixture struct {
 }
 
 // newFixture serves a K8sServer over real mTLS exactly as
-// cmd/boxe-credprovider-k8s does. Its namespace policy grants research its
+// `boxe credprovider-k8s` does. Its namespace policy grants research its
 // own namespace and nothing else (a test that needs another sets it).
 func newFixture(t *testing.T, objs ...runtime.Object) *fixture {
 	t.Helper()

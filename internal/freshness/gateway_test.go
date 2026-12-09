@@ -1,4 +1,4 @@
-package gatewayfresh
+package freshness
 
 import (
 	"context"
@@ -15,12 +15,10 @@ import (
 	metadatafake "k8s.io/client-go/metadata/fake"
 	"k8s.io/client-go/tools/cache"
 	clocktesting "k8s.io/utils/clock/testing"
-
-	"github.com/boxeai/boxe/internal/freshness"
 )
 
 // listed is a list-watch whose List succeeds: wrapped, it establishes its
-// freshness.Watch.
+// Watch.
 var listed = &cache.ListWatch{
 	ListWithContextFunc: func(context.Context, metav1.ListOptions) (runtime.Object, error) {
 		return &metav1.List{}, nil
@@ -30,10 +28,10 @@ var listed = &cache.ListWatch{
 	},
 }
 
-func TestFlagsDefaultToBoxeNodes(t *testing.T) {
+func TestFlagsDefaults(t *testing.T) {
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
-	f := Register(fs)
-	if *f.StaleAfter != freshness.StaleAfter || *f.HeartbeatEvery != freshness.HeartbeatEvery || *f.HeartbeatTimeout != freshness.HeartbeatTimeout {
+	f := RegisterFlags(fs)
+	if *f.StaleAfter != StaleAfter || *f.HeartbeatEvery != HeartbeatEvery || *f.HeartbeatTimeout != HeartbeatTimeout {
 		t.Fatalf("defaults %s %s %s", *f.StaleAfter, *f.HeartbeatEvery, *f.HeartbeatTimeout)
 	}
 	if err := fs.Parse([]string{"-stale-after=10s", "-heartbeat-interval=3s", "-heartbeat-timeout=2s"}); err != nil {
@@ -43,14 +41,14 @@ func TestFlagsDefaultToBoxeNodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tm := tr.Timing(); tm != (freshness.Timing{StaleAfter: 10 * time.Second, HeartbeatEvery: 3 * time.Second, HeartbeatTimeout: 2 * time.Second}) {
+	if tm := tr.Timing(); tm != (Timing{StaleAfter: 10 * time.Second, HeartbeatEvery: 3 * time.Second, HeartbeatTimeout: 2 * time.Second}) {
 		t.Fatalf("timing %+v", tm)
 	}
 }
 
 func TestBadTimingsRefused(t *testing.T) {
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
-	f := Register(fs)
+	f := RegisterFlags(fs)
 	_ = fs.Parse([]string{"-stale-after=5s", "-heartbeat-interval=10s"})
 	if _, err := f.New(nil, "boxe-egress", prometheus.NewRegistry(), nil); err == nil {
 		t.Fatal("a heartbeat interval above stale-after was accepted")
@@ -60,7 +58,7 @@ func TestBadTimingsRefused(t *testing.T) {
 func TestGaugeFollowsTheTracker(t *testing.T) {
 	clk := clocktesting.NewFakeClock(time.Unix(1_000_000, 0))
 	reg := prometheus.NewRegistry()
-	tr, err := Register(flag.NewFlagSet("t", flag.ContinueOnError)).New(clk, "boxe-ingress", reg, nil)
+	tr, err := RegisterFlags(flag.NewFlagSet("t", flag.ContinueOnError)).New(clk, "boxe-egress", reg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,18 +72,18 @@ func TestGaugeFollowsTheTracker(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, mf := range mfs {
-			if mf.GetName() == "boxe_ingress_api_stale" {
+			if mf.GetName() == "boxe_egress_api_stale" {
 				got = mf.GetMetric()[0].GetGauge().GetValue()
 			}
 		}
 		if got != v {
-			t.Fatalf("boxe_ingress_api_stale = %v, want %v (%v)", got, v, tr.Err())
+			t.Fatalf("boxe_egress_api_stale = %v, want %v (%v)", got, v, tr.Err())
 		}
 	}
 	// Stale until proven: the gauge starts at 1, the error names the
 	// subject.
-	if err := tr.Err(); err == nil || !strings.HasPrefix(err.Error(), "boxe-ingress's view of the API is stale") {
-		t.Fatalf("new tracker: %v, want stale, named boxe-ingress", err)
+	if err := tr.Err(); err == nil || !strings.HasPrefix(err.Error(), "boxe-egress's view of the API is stale") {
+		t.Fatalf("new tracker: %v, want stale, named boxe-egress", err)
 	}
 	want(1)
 	if _, err := pods.Wrap(listed).ListWithContext(context.Background(), metav1.ListOptions{}); err != nil {
@@ -95,7 +93,7 @@ func TestGaugeFollowsTheTracker(t *testing.T) {
 	tr.Heartbeat(nil)
 	want(0)
 	// No heartbeat for stale-after: stale again, until one succeeds.
-	clk.Step(freshness.StaleAfter + time.Second)
+	clk.Step(StaleAfter + time.Second)
 	want(1)
 	tr.Heartbeat(errors.New("timeout"))
 	want(1)

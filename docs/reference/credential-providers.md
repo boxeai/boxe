@@ -38,7 +38,7 @@ Key `credentialProviders` in immutable ConfigMap `boxe-system/boxe-install` (fla
 - **URIs:** `boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>` (`FetchSecret`) or `boxe-secret://k8s.boxe.dev/<namespace>/<secret>` (`FetchAWSCredentials`, reads `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY`; ignores `AWS_SESSION_TOKEN`).
 - **Checks (in order, pre-read):** caller is `boxe-egress` (`UNAUTHENTICATED`) → URI/path valid (`INVALID_ARGUMENT`) → Sandbox SPIFFE ID valid (`INVALID_ARGUMENT`) → namespace policy allows (`PERMISSION_DENIED`) → GET Secret (missing/denied both return `PERMISSION_DENIED` to prevent existence probing) → key present (`NOT_FOUND`) → static key format (`FAILED_PRECONDITION`).
 - **RBAC & network:** ClusterRole grants `get` on `secrets` only (no `list`/`watch`); NetworkPolicy admits `:9443` only from `boxe-system` pods labelled `boxe.dev/credential-client: "true"`.
-- **Key flags (`boxe-credprovider-k8s run`):** `--namespace`, `--trust-domain`, `--listen` (`:9443`), `--health-listen` (`:8081`), `--namespace-policy-file` (`/etc/boxe-credprovider-k8s/namespace-policy.yaml`), `--cert-file`, `--key-file`, `--trust-bundle`, `--kubeconfig`.
+- **Key flags (`boxe credprovider-k8s`):** `--namespace`, `--trust-domain`, `--listen` (`:9443`), `--health-listen` (`:8081`), `--namespace-policy-file` (`/etc/boxe-credprovider-k8s/namespace-policy.yaml`), `--cert-file`, `--key-file`, `--trust-bundle`, `--kubeconfig`.
 
 ### The namespace policy
 

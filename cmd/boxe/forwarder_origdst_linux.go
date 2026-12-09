@@ -1,6 +1,6 @@
 //go:build linux
 
-package origdst
+package main
 
 import (
 	"encoding/binary"
@@ -12,9 +12,10 @@ import (
 
 const soOriginalDst = 80 // SO_ORIGINAL_DST, linux/netfilter_ipv4.h
 
-// Of returns the IPv4 address and port the peer dialed before the redirect.
-// A connection that was not redirected (no conntrack NAT entry) is an error.
-func Of(c *net.TCPConn) (netip.AddrPort, error) {
+// origDst returns the IPv4 address and port the peer dialed before nftables
+// redirected the TCP connection (SO_ORIGINAL_DST). A connection that was not
+// redirected (no conntrack NAT entry) is an error.
+func origDst(c *net.TCPConn) (netip.AddrPort, error) {
 	rc, err := c.SyscallConn()
 	if err != nil {
 		return netip.AddrPort{}, err

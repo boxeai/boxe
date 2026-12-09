@@ -11,7 +11,7 @@ boxe installs as one Helm release (`boxe`) in namespace `boxe-system`, from `oci
 Releases publish the chart and `linux/amd64` + `linux/arm64` images to `ghcr.io/boxeai/boxe` (cosign-signed with SLSA provenance and SBOMs). A released chart defaults to its own version's images. Verify a release signature before installing:
 
 ```shell
-cosign verify ghcr.io/boxeai/boxe/boxe-egress:<version> \
+cosign verify ghcr.io/boxeai/boxe/boxe:<version> \
   --certificate-identity-regexp '^https://github.com/boxeai/boxe/\.github/workflows/release\.yaml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -118,7 +118,7 @@ The chart installs into `boxe-system` only and deploys CRDs (`crds/`), `boxe-ins
 
 ### Images and placement
 
-Released charts default to `ghcr.io/boxeai/boxe/<name>:<version>`; the repo chart defaults to kind's `localhost:5001/boxe/<name>:dev` ([local registry](dev/README.md#images-and-the-local-registry)). Copy [`examples/install-values/values.yaml`](../examples/install-values/values.yaml) to configure your registry or `platform.*` placement, and preview with:
+Released charts default to `ghcr.io/boxeai/boxe/boxe:<version>`; the repo chart defaults to kind's `localhost:5001/boxe/boxe:dev` ([local registry](dev/README.md#images-and-the-local-registry)). Copy [`examples/install-values/values.yaml`](../examples/install-values/values.yaml) to configure your registry or `platform.*` placement, and preview with:
 
 ```shell
 helm template boxe deploy/charts/boxe -n boxe-system -f my-values.yaml | less

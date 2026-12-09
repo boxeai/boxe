@@ -1,6 +1,7 @@
-# Binaries under cmd/ are built for linux/$(ARCH) into bin/linux_$(ARCH)/, each
-# packaged as image boxe/<name>:dev and pushed to the VM's local registry as
-# localhost:5001/boxe/<name>:dev, the boxe chart's default images
+# Binaries under cmd/ are built for linux/$(ARCH) into bin/linux_$(ARCH)/.
+# cmd/boxe is the single multi-command server binary, packaged as image
+# boxe/boxe:dev and pushed to the VM's local registry as
+# localhost:5001/boxe/boxe:dev, the boxe chart's default image
 # (hack/registry-up.sh, hack/image-push.sh).
 ARCH ?= $(shell go env GOARCH)
 CMDS := $(notdir $(wildcard cmd/*))
@@ -135,7 +136,7 @@ sandbox-base-image:
 	@eval "$$(hack/env.sh)"; docker build -q --platform linux/$(ARCH) -t boxe/sandbox-base:dev images/sandbox-base >/dev/null && \
 	  hack/image-push.sh boxe/sandbox-base:dev
 
-# A release (hack/release.sh, docs/dev/README.md#releases): every component
+# A release (hack/release.sh, docs/dev/README.md#releases): the boxe server
 # image and the Guest base image for linux/amd64 and linux/arm64, tagged
 # <registry>/<name>:<version>, and the chart with version and appVersion set,
 # pushed to RELEASE_REGISTRY (default ghcr.io/<owner>/boxe, from the

@@ -55,11 +55,11 @@ Core constraints:
 | `boxe-egress` | Deployment (2+ replicas) | `boxe-extproc` (`:8443` TLS 1.3 + H2 front-end, `TokenReview` + live pod/IP/Sandbox auth, in-process DNS relay, immediate narrowing cancellation, policy engine, LDS matcher server, connection-log reader) + stock Envoy on `127.0.0.1:8444` (mTLS loopback, TLS MITM, HTTP routing) + `boxe-certminter` (MITM leaf certs over SDS). |
 | `boxe-identity` | Deployment | Mints RS256 Sandbox Tokens and serves the OIDC discovery document and JWKS (`api/proto/boxe/identity/v1/`). |
 | `boxe-controller` | Deployment | Reconciles `Sandbox` and `SandboxClass` into agent-sandbox objects (resolving `boxe-egress`'s ClusterIP for `boxe-forwarder`); reconciles per-Team `boxe-fence` NetworkPolicies; writes policy/Sandbox status. |
-| `boxe-ca publish` | CronJob `boxe-ca-publish` (every minute) | Publishes each CA root from its intermediate Secret into its `ClusterTrustBundle` and merges public + MITM roots into the Guest trust bundle. |
+| `boxe ca-publish` | CronJob `boxe-ca-publish` (every minute) | Publishes each CA root from its intermediate Secret into its `ClusterTrustBundle` and merges public + MITM roots into the Guest trust bundle. |
 | Credential Providers | Deployments (`boxe-credprovider-k8s`, `boxe-credprovider-aws`) | Resolve Credential URIs over mTLS gRPC (`api/proto/boxe/credprovider/v1/`). Only providers touch secret stores. |
 | `boxectl` | CLI | Offline policy `test`/`explain`/`lint` and Sandbox lifecycle commands on the user's kubeconfig. |
 
-Zero boxe DaemonSets run on sandbox nodes. Control plane and gateway run on separate nodes from dedicated, tainted sandbox nodes.
+All cluster components and the `boxe-forwarder` sidecar share one multi-command server binary and container image (`cmd/boxe`, image `<registry>/boxe:<tag>`), dispatched by subcommand while keeping each workload's Deployment/CronJob, ServiceAccount, RBAC, and volume mounts strictly isolated. Zero boxe DaemonSets run on sandbox nodes. Control plane and gateway run on separate nodes from dedicated, tainted sandbox nodes.
 
 ## 3. Identity and CAs
 

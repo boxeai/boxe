@@ -30,9 +30,10 @@ One Go module (`github.com/boxeai/boxe`). Everything is Go except Envoy.
 ```
 api/v1alpha1/          CRDs: Sandbox, SandboxClass, EgressPolicy
 api/proto/             gRPC APIs (buf; generated code committed)
-cmd/<binary>/          boxe-forwarder, boxe-extproc, boxe-certminter,
-                       boxe-identity, boxe-controller, boxe-ca,
-                       boxe-credprovider-k8s, boxe-credprovider-aws, boxectl
+cmd/boxe/              Single multi-command server binary (`ca-publish`, `certminter`,
+                       `controller`, `credprovider-aws`, `credprovider-k8s`,
+                       `extproc`, `forwarder`, `identity`, `version`)
+cmd/boxectl/           Workstation and CI CLI binary
 internal/<package>/    Core packages; pure decision logic kept free of I/O
 deploy/charts/boxe/    Helm chart (templates/, crds/, envoy/, tests/)
 deploy/                kind/, kata/, agent-sandbox/, monitoring/
@@ -98,7 +99,7 @@ Stop your own processes by PID, never with broad `pkill` patterns.
 | `make verify` | Re-run `make generate proto` + `go mod tidy` and fail on drift. |
 | `make vulncheck` | Run `govulncheck`. |
 | `make generate` / `proto` | Regenerate deepcopy, CRDs, non-pruning markers, and buf gRPC stubs. |
-| `make images` / `sandbox-base-image` | Build and push `:dev` images to `localhost:5001`. |
+| `make images` / `sandbox-base-image` | Build and push `:dev` images (`boxe`, `sandbox-base`) to `localhost:5001`. |
 | `make deploy` | Apply CRDs, Helm upgrade release `boxe` (`GATE_TIMING=production` for prod timings), restart components. |
 | `make e2e` / `gate` / `gate-full` | Run e2e suites (see [The gate](#the-gate)). |
 | `make fuzz` | Run native Go fuzz targets (`FUZZTIME=60s`, `FUZZ=<pattern>`). |

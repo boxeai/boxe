@@ -1,9 +1,9 @@
 // Package credprovider is the Credential Provider contract
 // (docs/reference/credential-providers.md): the pure checks every provider
 // runs (who may call), the refusal statuses, the gateway's mapping of a refusal to an HTTP status, the Kubernetes
-// Secrets provider that cmd/boxe-credprovider-k8s serves (k8s.boxe.dev,
+// Secrets provider that `boxe credprovider-k8s` serves (k8s.boxe.dev,
 // with its grant table) and the AWS role provider that
-// cmd/boxe-credprovider-aws serves (aws.boxe.dev).
+// `boxe credprovider-aws` serves (aws.boxe.dev).
 package credprovider
 
 import (

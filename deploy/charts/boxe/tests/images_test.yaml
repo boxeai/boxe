@@ -13,9 +13,9 @@ tests:
   set: {image.registry: registry.example.com/boxe, image.tag: v1.2.3, image.pullPolicy: Always}
   documentSelector: &pods {path: spec.template.spec.containers, matchMany: true, skipEmptyTemplates: true}
   asserts:
-  - matchRegex:
+  - equal:
       path: spec.template.spec.containers[?(@.name != "envoy")].image
-      pattern: ^registry\.example\.com/boxe/boxe-[a-z0-9-]+:v1\.2\.3$
+      value: registry.example.com/boxe/boxe:v1.2.3
   - equal:
       path: spec.template.spec.containers[*].imagePullPolicy
       value: Always
@@ -23,15 +23,15 @@ tests:
   chart: {appVersion: "7.7.7"}
   documentSelector: *pods
   asserts:
-  - matchRegex:
+  - equal:
       path: spec.template.spec.containers[?(@.name != "envoy")].image
-      pattern: ^localhost:5001/boxe/boxe-[a-z0-9-]+:7\.7\.7$
+      value: localhost:5001/boxe/boxe:7.7.7
 - it: defaults to the local kind registry at the chart's appVersion
   documentSelector: *pods
   asserts:
-  - matchRegex:
+  - equal:
       path: spec.template.spec.containers[?(@.name != "envoy")].image
-      pattern: ^localhost:5001/boxe/boxe-[a-z0-9-]+:dev$
+      value: localhost:5001/boxe/boxe:dev
   - equal:
       path: spec.template.spec.containers[*].imagePullPolicy
       value: IfNotPresent
@@ -42,17 +42,17 @@ tests:
   set: {image.registry: ghcr.io/example/boxe}
   documentSelector: *pods
   asserts:
-  - matchRegex:
+  - equal:
       path: spec.template.spec.containers[?(@.name != "envoy")].image
-      pattern: ^ghcr\.io/example/boxe/boxe-[a-z0-9-]+:1\.2\.3-rc\.1$
+      value: ghcr.io/example/boxe/boxe:1.2.3-rc.1
 - it: takes a tag set over the chart's appVersion
   chart: {appVersion: 1.2.3}
   set: {image.tag: 1.2.4}
   documentSelector: *pods
   asserts:
-  - matchRegex:
+  - equal:
       path: spec.template.spec.containers[?(@.name != "envoy")].image
-      pattern: ^localhost:5001/boxe/boxe-[a-z0-9-]+:1\.2\.4$
+      value: localhost:5001/boxe/boxe:1.2.4
 - it: refuses an empty registry
   set: {image.registry: ""}
   templates: [templates/boxe-controller.yaml]

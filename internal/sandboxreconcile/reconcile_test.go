@@ -113,7 +113,7 @@ func pool() *unstructured.Unstructured { return sandboxrender.WarmPool(sandboxOf
 
 var renderSettings = sandboxrender.Settings{
 	RuntimeClasses: []string{"kata-qemu"},
-	ForwarderImage: "localhost:5001/boxe/boxe-forwarder:dev",
+	ForwarderImage: "localhost:5001/boxe/boxe:dev",
 	TrustDomain:    "boxe.local",
 }
 

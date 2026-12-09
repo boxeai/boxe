@@ -216,7 +216,7 @@ func TestForwarderMultiplexesTCPAndDNS(t *testing.T) {
 
 	var nowUnix atomic.Int64
 	nowUnix.Store(time.Now().Unix())
-	f, err := New(Config{
+	f, err := newForwarder(forwarderConfig{
 		EgressAddr:   gwAddr,
 		TrustDomain:  "boxe.local",
 		InstallNS:    "boxe-system",
@@ -246,10 +246,11 @@ func TestForwarderMultiplexesTCPAndDNS(t *testing.T) {
 		}
 	})
 
-	// Wait for /readyz via probeReady.
+	// Wait for /readyz via `boxe forwarder ready --addr=...`.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if err := probeReady(healthAddr, time.Second); err == nil {
+		var out, errBuf bytes.Buffer
+		if code := runMain(context.Background(), []string{"forwarder", "ready", "--addr=" + healthAddr}, &out, &errBuf); code == 0 {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -352,7 +353,7 @@ func TestForwarderRejectsWrongGatewaySPIFFEID(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	f, err := New(Config{
+	f, err := newForwarder(forwarderConfig{
 		EgressAddr:  gwAddr,
 		TrustDomain: "boxe.local",
 		InstallNS:   "boxe-system",

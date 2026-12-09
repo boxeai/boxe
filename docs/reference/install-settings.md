@@ -28,7 +28,7 @@ Common operator-tunable flags (Envoy timeouts/buffers live in `deploy/charts/box
 | Freshness & timing (`boxe-egress`) | `-stale-after`, `-heartbeat-interval`, `-heartbeat-timeout`, `-resync`, `HTTP2_READ_IDLE_TIMEOUT_SECONDS`, `HTTP2_PING_TIMEOUT_SECONDS` | `timing.*`: `30s`, `10s`, `5s`, `30s`, `30`, `15` | API freshness bounds ([gateway runbook](../guides/operations.md#runbook-gateway-api-stale)). Keep production defaults. |
 | `boxe-credprovider-aws` | `--sts-endpoint`, `--sts-ca-file`, `--sts-duration`, `--refresh-before` | `credproviderAws.stsEndpoint` (`https://sts.amazonaws.com`), `1h`, `5m` | STS endpoint and caching ([all flags](./credential-providers.md#boxe-credprovider-aws-flags)). |
 | `boxe-controller` | `--resync` | `30s` | Policy status resync. |
-| Placement & images | `platform.*`, `image.*`, `envoy.image` | chart values | Control-plane placement (never on sandbox nodes) and image registry/tags. |
+| Placement & images | `platform.*`, `image.*`, `envoy.image` | chart values | Control-plane placement (never on sandbox nodes) and the single `boxe` server image (`<registry>/boxe:<tag>`) + Envoy image. |
 
 ## Labels, annotations, and taints
 

@@ -1,37 +1,12 @@
-// Command boxe-controller writes the status of every EgressPolicy: an
-// Accepted condition, True when the policy is in force for every Sandbox it
-// selects, False with the reason (Conflict, Invalid) and a message saying
-// what is wrong when it is not.
-//
-// It reads the same watch caches boxe-extproc decides from (Pods and
-// Sandboxes, metadata only; EgressPolicies)
-// and compiles each live Sandbox's policies with internal/policy, so the
-// condition says what the gateway does. It is reporting only: the gateway
-// never reads the status, and denies by itself. It reads no Secret
-// and needs no component certificate: it talks only to the API server.
-//
-// It is also the boxe Sandbox reconciler (internal/sandboxreconcile):
-// each boxe Sandbox becomes a same-named SandboxClaim, created as
-// boxe-controller with a controller ownerReference to the Sandbox (no
-// impersonation), and the Sandbox's status reports what its claim, pod,
-// policies and certificate record say. It never adopts a claim it did not
-// create.
-//
-// Metrics on -metrics-listen: boxe_egress_policies{state,reason,mode} and
-// the status write and sync counters (internal/policystatus);
-// boxe_sandbox_reconciles_total{result} (internal/sandboxreconcile).
 package main
 
 import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -55,27 +30,11 @@ import (
 	"github.com/boxeai/boxe/internal/version"
 )
 
-func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	slog.SetDefault(log)
-	if len(os.Args) < 2 || os.Args[1] != "run" {
-		if len(os.Args) == 2 && os.Args[1] == "version" {
-			fmt.Println(version.Version)
-			return
-		}
-		fmt.Fprintln(os.Stderr, "usage: boxe-controller run|version [flags]")
-		os.Exit(2)
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if err := run(ctx, os.Args[2:], log); err != nil {
-		log.Error("boxe-controller failed", "err", err)
-		os.Exit(1)
-	}
-}
-
-func run(ctx context.Context, args []string, log *slog.Logger) error {
-	fs := flag.NewFlagSet("run", flag.ExitOnError)
+// runController writes each EgressPolicy's Accepted condition, reconciles
+// Sandboxes and SandboxClasses (internal/sandboxreconcile), and maintains
+// per-Team NetworkPolicy fences (internal/fence).
+func runController(ctx context.Context, args []string, log *slog.Logger) error {
+	fs := flag.NewFlagSet("controller", flag.ExitOnError)
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file; empty means in-cluster")
 	// A Sandbox's reconcile makes a dozen API calls, and every change to its
 	// pod, agent Sandbox or certificate record starts one: client-go's

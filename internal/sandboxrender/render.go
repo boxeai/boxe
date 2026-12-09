@@ -635,7 +635,7 @@ func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.
 		Image:           fwdImage,
 		ImagePullPolicy: s.ForwarderPullPolicy,
 		RestartPolicy:   ptr(corev1.ContainerRestartPolicyAlways),
-		Args:            []string{"run"},
+		Args:            []string{"forwarder"},
 		Env: []corev1.EnvVar{
 			{Name: "BOXE_EGRESS_ADDR", Value: s.EgressAddr},
 			{Name: "BOXE_TRUST_DOMAIN", Value: td},
@@ -660,12 +660,12 @@ func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.
 			SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
 		StartupProbe: &corev1.Probe{
-			ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"/app", "ready"}}},
+			ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"/app", "forwarder", "ready"}}},
 			PeriodSeconds:    1,
 			FailureThreshold: 30,
 		},
 		ReadinessProbe: &corev1.Probe{
-			ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"/app", "ready"}}},
+			ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"/app", "forwarder", "ready"}}},
 			PeriodSeconds:    5,
 			FailureThreshold: 3,
 		},

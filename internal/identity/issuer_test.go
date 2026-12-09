@@ -69,7 +69,7 @@ func componentCA(t *testing.T) *localca.CA {
 	return ca
 }
 
-// issuerServer runs the issuer as cmd/boxe-identity does: IssuerHandler over
+// issuerServer runs the issuer as `boxe identity` does: IssuerHandler over
 // TLS with the serving certificate cert-manager issues from the component
 // CA's intermediate, named issuer.boxe.test. It returns an HTTP client that
 // resolves that name to the server and trusts only the component root, as

@@ -14,7 +14,7 @@ import (
 	"github.com/boxeai/boxe/internal/sandboxtoken"
 )
 
-// runKeys rotates the token signing keys in the pool Secret:
+// runIdentityKeys rotates the token signing keys in the pool Secret:
 //
 //	keys list                         every key, its state and when it may be retired
 //	keys add                          generate a key; published, not signing
@@ -24,13 +24,13 @@ import (
 //	                                  every token it signed has expired
 //
 // boxe-identity picks up each change from its informer without a restart.
-func runKeys(ctx context.Context, args []string) error {
+func runIdentityKeys(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: boxe-identity keys list|add|activate|retire [flags]")
+		return usageError("usage: boxe identity keys list|add|activate|retire [flags]\n")
 	}
 	verb := args[0]
-	fs := flag.NewFlagSet("keys "+verb, flag.ExitOnError)
-	var c common
+	fs := flag.NewFlagSet("identity keys "+verb, flag.ExitOnError)
+	var c identityCommon
 	c.register(fs)
 	keyID := fs.String("key-id", "", "key ID (kid), for activate and retire")
 	force := fs.Bool("force", false, "retire: remove the key even if tokens it signed may be unexpired (compromised key)")
