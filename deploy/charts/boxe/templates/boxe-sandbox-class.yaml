@@ -1,4 +1,4 @@
-# SandboxClass admission and RBAC (docs/dev/architecture.md section 10).
+# SandboxClass admission and RBAC (docs/dev/architecture.md section 8).
 #
 # boxe-sandbox-class-use: creating a boxe Sandbox or a SandboxPool of class
 # x in namespace n needs the verb use on sandboxclasses, resource name x, in

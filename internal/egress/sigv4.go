@@ -103,7 +103,7 @@ func sigv4Request(hdrs map[string]string, list []sigv4.Header) sigv4.Request {
 }
 
 // awsSigV4 applies an awsSigV4 credential to an allowed request
-// (architecture section 7). It returns the signing mutation for a request
+// (architecture section 6). It returns the signing mutation for a request
 // that streams; or a pendingSign for one whose body must be buffered first;
 // or a non-zero status and reason to refuse with. The order is: parse and
 // check the Guest's signature (400 on any refusal), refuse a body

@@ -5,7 +5,7 @@
 // policies, and asks Decide; docs/dev/contracts/ingress-decision.md is the
 // contract both sides build against.
 //
-// Semantics (docs/dev/architecture.md section 9):
+// Semantics (docs/dev/architecture.md section 7):
 //
 //   - Default deny. A target no policy selects is reachable by nobody; a
 //     selected one only on a port some rule names, by a Caller some from

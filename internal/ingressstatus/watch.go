@@ -25,8 +25,9 @@ var PolicyGVR = v1alpha1.GroupVersion.WithResource("ingresspolicies")
 // unstructured (so a field this build does not know is seen, and the policy
 // reported Invalid, rather than dropped), in all namespaces.
 type Watcher struct {
-	Log *slog.Logger
-	inf cache.SharedIndexInformer
+	Log      *slog.Logger
+	inf      cache.SharedIndexInformer
+	onChange func()
 
 	synced  atomic.Bool
 	mu      sync.Mutex
@@ -51,7 +52,7 @@ func NewWatcher(cfg *rest.Config, log *slog.Logger, onChange func()) (*Watcher, 
 }
 
 func newWatcher(lw cache.ListerWatcherWithContext, log *slog.Logger, onChange func()) (*Watcher, error) {
-	w := &Watcher{Log: log}
+	w := &Watcher{Log: log, onChange: onChange}
 	reported := &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, o metav1.ListOptions) (runtime.Object, error) {
 			obj, err := lw.ListWithContext(ctx, o)
@@ -71,33 +72,38 @@ func newWatcher(lw cache.ListerWatcherWithContext, log *slog.Logger, onChange fu
 	}); err != nil {
 		return nil, err
 	}
-	changed := func() {
-		if onChange != nil {
-			onChange()
-		}
-	}
 	if _, err := w.inf.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    func(any) { changed() },
-		UpdateFunc: func(any, any) { changed() },
-		DeleteFunc: func(any) { changed() },
+		AddFunc:    func(any) { w.changed() },
+		UpdateFunc: func(any, any) { w.changed() },
+		DeleteFunc: func(any) { w.changed() },
 	}); err != nil {
 		return nil, err
 	}
 	return w, nil
 }
 
+func (w *Watcher) changed() {
+	if w.onChange != nil {
+		w.onChange()
+	}
+}
+
 // report records the outcome of a list or watch call: a failing call makes
 // the cache unreadable until a call succeeds again.
 func (w *Watcher) report(err error) {
 	w.mu.Lock()
-	defer w.mu.Unlock()
+	recovered := err == nil && w.failing != nil
 	switch {
 	case err != nil && w.failing == nil && w.Log != nil:
 		w.Log.Warn("IngressPolicy watch failing; no status is written until it recovers", "err", err)
-	case err == nil && w.failing != nil && w.Log != nil:
+	case recovered && w.Log != nil:
 		w.Log.Info("IngressPolicy watch recovered")
 	}
 	w.failing = err
+	w.mu.Unlock()
+	if recovered && w.synced.Load() {
+		w.changed()
+	}
 }
 
 // Run starts the informer.
@@ -106,6 +112,7 @@ func (w *Watcher) Run(ctx context.Context) {
 	go func() {
 		if cache.WaitForCacheSync(ctx.Done(), w.inf.HasSynced) {
 			w.synced.Store(true)
+			w.changed()
 			if w.Log != nil {
 				w.Log.Info("cache synced", "cache", "IngressPolicy")
 			}

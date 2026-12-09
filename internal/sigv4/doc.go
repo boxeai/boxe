@@ -1,6 +1,6 @@
 // Package sigv4 re-signs AWS Signature Version 4 requests that a Guest signed
 // with Placeholder keys, so that the Egress Gateway can send them on with
-// real, short-lived credentials (architecture section 7, "AWS SigV4").
+// real, short-lived credentials (architecture section 6).
 //
 // The package is pure: it does no I/O, keeps no state and reads no clock.
 // The caller hands it the request's headers (and, when needed, its body) and

@@ -9,7 +9,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-// DefaultDomain is the default ingress domain (architecture section 9).
+// DefaultDomain is the default ingress domain (architecture section 7).
 const DefaultDomain = "sandboxes.internal"
 
 // DirectLabel is the label that puts a directly created Sandbox's hostnames

@@ -1,6 +1,6 @@
 // Package sandboxrender turns a SandboxClass, a Sandbox and the install's
 // settings into the pod a Sandbox runs
-// (docs/dev/architecture.md section 10), or into a typed refusal. It is
+// (docs/dev/architecture.md section 8), or into a typed refusal. It is
 // pure: no API calls, no clock. boxe-controller's reconciler
 // (internal/sandboxreconcile) is its only caller in the product; boxectl
 // and the tests use it to say in advance what a class allows.

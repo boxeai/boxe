@@ -126,6 +126,9 @@ func routesEnforced(w *Watcher) (bool, string) {
 func TestPolicyWatchFailClosed(t *testing.T) {
 	lw := &fakePolicyLW{items: []*unstructured.Unstructured{routesPolicy(t)}, listErr: errors.New("connection refused")}
 	w := policyWatcher(t, lw)
+	// Mark pod and sandbox caches synced so PolicyState exercises w.polH.
+	w.podH.synced.Store(true)
+	w.sbxH.synced.Store(true)
 	waitUntil(t, 10*time.Second, "a failed LIST", func() (bool, string) {
 		lw.mu.Lock()
 		defer lw.mu.Unlock()

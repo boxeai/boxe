@@ -88,6 +88,42 @@ func TestWatcherEnvtest(t *testing.T) {
 		}
 	}
 
+	w, err := NewWatcher(cfg, "boxe.local", slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Run(ctx)
+
+	// Before mutating the CRD, verify x-kubernetes-preserve-unknown-fields
+	// keeps a misspelled field under the unmodified generated CRD so the
+	// policy fails closed as Invalid rather than silently widening.
+	typo := mustUnstructured(t, `
+apiVersion: boxe.boxeai.github.io/v1alpha1
+kind: EgressPolicy
+metadata: {name: typo, namespace: team}
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: x}}
+  rules:
+  - https: {hosts: [typo.example.com], rotues: [{methods: [GET]}]}
+`)
+	if err := c.Create(ctx, typo); err != nil {
+		t.Fatalf("creating policy with misspelled field: %v", err)
+	}
+	waitFor("the policy with a misspelled field is rejected and its host denied", func() (bool, string) {
+		p, err := w.Policy(ns, labels)
+		if err != nil {
+			return false, err.Error()
+		}
+		rej := p.Rejections()
+		d := p.DecideRequest(policy.Request{Input: policy.Input{Leg: policy.LegTLS, Host: "typo.example.com", Port: 443}, Method: "GET", Path: "/"})
+		ok := len(rej) == 1 && rej[0].Policy.Name == "typo" && rej[0].Reason == v1alpha1.ReasonInvalid &&
+			strings.Contains(rej[0].Message, "rotues") && d.Verdict == policy.Deny && d.Reason == policy.ReasonPolicyRejected
+		return ok, fmt.Sprintf("%s, rejections %+v", fmt_(d, nil), rej)
+	})
+	if err := c.Delete(ctx, typo); err != nil {
+		t.Fatal(err)
+	}
+
 	// A newer CRD: add a field this build does not know, and a policy
 	// using it.
 	crd := &unstructured.Unstructured{}
@@ -150,11 +186,6 @@ spec:
 		t.Fatal(err)
 	}
 
-	w, err := NewWatcher(cfg, "boxe.local", slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.Run(ctx)
 	decide := func() (policy.Decision, error) {
 		p, err := w.Policy(ns, labels)
 		if err != nil {
