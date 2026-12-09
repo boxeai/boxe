@@ -40,6 +40,15 @@
 //     label route to the control plane, gets the veth quarantined and the
 //     node tainted; the Guest's MPLS frames go nowhere. With it off again,
 //     the veth is released and the taint goes.
+//   - redirect-into-veth-dropped: frames addressed to the Guest are sent
+//     out of another device on the node, whose tc filter redirects them
+//     into the Guest's host veth, as a CNI's BPF datapath delivers to a
+//     pod. No route and no netfilter hook sees them, so boxe's forward and
+//     output chains do not. The to-Guest check on the veth's egress hook
+//     drops them: the Guest's listener gets nothing, the veth is not quarantined, the node not
+//     tainted, the Guest's own egress goes on. The control: the same
+//     frames, stamped by hand with the priority boxe's output chain sets,
+//     do reach the Guest's listener.
 //   - agent-off-tamper-rebuilt: with boxe-node kept off the node, the table
 //     is left unowned. The standing drop is replaced by an accept with the
 //     same comment (each chain keeps its rule count) and the table set
@@ -58,6 +67,7 @@ package e2e
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,6 +76,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/boxeai/boxe/internal/enforce"
 )
 
 const tamperNS = "boxe-e2e-tamper"
@@ -605,6 +617,58 @@ print("sent")`, cp))
 		if states, _ := w.since(mark); !slicesContains(states, true) {
 			t.Errorf("taint states %v, want tainted, then untainted", states)
 		}
+	})
+
+	t.Run("redirect-into-veth-dropped", func(t *testing.T) {
+		const dev, port = "bxe2einj", "47993"
+		stamp := fmt.Sprintf("%x:%x", enforce.ToGuestPriority>>16, enforce.ToGuestPriority&0xffff)
+		mac := e.guestPy(tamperNS, guest, "print(open('/sys/class/net/eth0/address').read().strip())")
+		if _, err := net.ParseMAC(mac); err != nil {
+			t.Fatalf("the Guest's MAC: %q", mac)
+		}
+		// A listener in the Guest that records every datagram it gets.
+		e.mustKubectl("-n", tamperNS, "exec", guest, "--", "sh", "-c", `nohup python3 -c '
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("0.0.0.0", `+port+`)); s.settimeout(120)
+print("listening", flush=True)
+while True:
+    d, a = s.recvfrom(2048); print("datagram", d.decode(), a[0], flush=True)
+' > /tmp/inject.log 2>&1 &`)
+		received := func() string { return e.guestPy(tamperNS, guest, "print(open('/tmp/inject.log').read())") }
+		eventually(t, "the Guest's listener up", 30*time.Second, func() (bool, string) {
+			out := received()
+			return strings.Contains(out, "listening"), out
+		})
+		_, _ = e.onNode(taintNode, "ip link del "+dev+" 2>/dev/null")
+		t.Cleanup(func() { _, _ = e.onNode(taintNode, "ip link del "+dev+" 2>/dev/null") })
+		e.mustOnNode(taintNode, "ip link add "+dev+" type dummy && ip link set "+dev+" up && tc qdisc add dev "+dev+" clsact && "+
+			"tc filter add dev "+dev+" egress matchall action mirred egress redirect dev "+veth)
+		inject := func(text string) {
+			t.Helper()
+			e.mustOnNode(taintNode, strings.Join([]string{plantBin, "inject", dev, mac, cp, podIP, port, text, "5"}, " "))
+			time.Sleep(2 * time.Second)
+		}
+		mark := w.mark()
+		inject("UNSTAMPED")
+		if out := received(); strings.Contains(out, "UNSTAMPED") {
+			t.Errorf("frames redirected into the Guest's veth reached the Guest:\n%s", out)
+		}
+		// The control: the same path delivers once the frames carry the
+		// stamp boxe's output chain sets, which takes CAP_NET_ADMIN on the
+		// node. So the check, and nothing else, kept the others out.
+		e.mustOnNode(taintNode, "tc filter del dev "+dev+" egress && tc filter add dev "+dev+
+			" egress matchall action skbedit priority "+stamp+" pipe action mirred egress redirect dev "+veth)
+		inject("STAMPED")
+		if out := received(); !strings.Contains(out, "datagram STAMPED "+cp) {
+			t.Errorf("control: stamped frames redirected into the Guest's veth did not reach the Guest:\n%s", out)
+		}
+		if out := e.mustOnNode(taintNode, "ip -o link show "+veth); strings.Contains(out, "boxe-quarantine") || strings.Contains(out, "state DOWN") {
+			t.Errorf("veth quarantined:\n%s", out)
+		}
+		if states, lines := w.since(mark); slicesContains(states, true) {
+			t.Errorf("node tainted: %v\n%s", states, strings.Join(lines, "\n"))
+		}
+		e.confined(t, guest, target)
 	})
 
 	t.Run("agent-off-tamper-rebuilt", func(t *testing.T) {

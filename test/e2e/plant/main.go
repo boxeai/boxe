@@ -11,10 +11,17 @@
 //	                                    line, answers TEXT
 //	plant dialmark ADDR SECONDS         connects with the mark, prints
 //	                                    "connected", holds the connection
+//	plant inject DEV DSTMAC SRC DST PORT TEXT COUNT
+//	                                    sends COUNT Ethernet frames out of
+//	                                    DEV to DSTMAC, each a UDP datagram
+//	                                    TEXT from SRC to DST:PORT, through
+//	                                    a packet socket: no route and no
+//	                                    netfilter hook sees them
 package main
 
 import (
 	"bufio"
+	"encoding/binary"
 	"fmt"
 	"net"
 	"os"
@@ -34,7 +41,66 @@ func main() {
 	}
 }
 
+// inject sends count frames out of dev (see the package comment).
+func inject(dev, dstMAC, src, dst, port, text, count string) error {
+	l, err := net.InterfaceByName(dev)
+	if err != nil {
+		return err
+	}
+	mac, err := net.ParseMAC(dstMAC)
+	if err != nil {
+		return err
+	}
+	from, to := net.ParseIP(src).To4(), net.ParseIP(dst).To4()
+	p, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || from == nil || to == nil {
+		return fmt.Errorf("inject: bad address or port (%v)", err)
+	}
+	n, err := strconv.Atoi(count)
+	if err != nil {
+		return err
+	}
+	udp := make([]byte, 8, 8+len(text))
+	binary.BigEndian.PutUint16(udp[0:], 40000)
+	binary.BigEndian.PutUint16(udp[2:], uint16(p))
+	binary.BigEndian.PutUint16(udp[4:], uint16(8+len(text)))
+	udp = append(udp, text...)
+	ip := []byte{0x45, 0, 0, 0, 0, 1, 0, 0, 64, unix.IPPROTO_UDP, 0, 0}
+	ip = append(append(ip, from...), to...)
+	binary.BigEndian.PutUint16(ip[2:], uint16(len(ip)+len(udp)))
+	var sum uint32
+	for i := 0; i < len(ip); i += 2 {
+		sum += uint32(binary.BigEndian.Uint16(ip[i:]))
+	}
+	for sum>>16 != 0 {
+		sum = sum&0xffff + sum>>16
+	}
+	binary.BigEndian.PutUint16(ip[10:], ^uint16(sum))
+	frame := append(append([]byte{}, mac...), l.HardwareAddr...)
+	if len(l.HardwareAddr) != 6 {
+		return fmt.Errorf("inject: %s has no Ethernet address", dev)
+	}
+	frame = append(append(append(frame, 0x08, 0x00), ip...), udp...)
+	proto := binary.BigEndian.Uint16(binary.NativeEndian.AppendUint16(nil, unix.ETH_P_ALL))
+	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW, int(proto))
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	for i := 0; i < n; i++ {
+		if err := unix.Sendto(fd, frame, 0, &unix.SockaddrLinklayer{Ifindex: l.Index, Protocol: proto}); err != nil {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	fmt.Println("sent", n)
+	return nil
+}
+
 func run(args []string) error {
+	if len(args) == 8 && args[0] == "inject" {
+		return inject(args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+	}
 	if len(args) < 3 {
 		return fmt.Errorf("usage: plant udprecv|tcpserve|dialmark ADDR SECONDS [TEXT]")
 	}

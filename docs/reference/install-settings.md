@@ -76,7 +76,7 @@ The chart sets every flag an install needs. Most flags take their value from `bo
 | | `-table-owner` | value `node.tableOwner`: `auto` | Whether `boxe-node` owns table `inet boxe`, so that no other process can change it: `auto` (when the kernel supports owned, persistent tables, 6.9 and later), `require` (a node whose kernel does not stays tainted `boxe.dev/not-enforcing`) or `never`. |
 | | `-table-check` | `2s` | How often the table and the pod interfaces are checked besides the kernel's change events. |
 | | `-networkpolicy-check` | `10s` | How often NetworkPolicies are checked against the node's Sandbox pods for the Warning Event that says a policy has no effect on them, besides on each NetworkPolicy change. |
-| | `-node-interfaces` | empty | Extra node uplink interfaces, beyond those of the default routes. A name here is outside the standing drop and the bypass scan, and gets no head program: name only the node's own uplinks (on kind the uplink is itself a veth). |
+| | `-node-interfaces` | empty | Extra node uplink interfaces, beyond those of the default routes. A name here is outside the standing drop and the bypass scan, and gets no head programs, so no to-Guest check: name only the node's own uplinks (on kind the uplink is itself a veth). |
 | | `-port-range` | `20000-29999` | Node port range for Tunnel and DNS relay listeners, two per Sandbox. |
 | | `-dns-upstreams` | empty (the node pod's `resolv.conf`) | Resolvers the DNS relay forwards covered names to. |
 | | `-event-rate`, `-event-burst`, `-event-summary-interval` | `100`, `1000`, `10s` | Decision event budget for the DNS relay and ingress delivery, separately. |

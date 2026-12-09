@@ -295,7 +295,7 @@ func run(o options, log *slog.Logger) error {
 		CiliumDevices: func() ([]string, error) { return podnet.PresentLinks(nodeagent.CiliumDeviceNames) },
 		Event:         taint.Event,
 		Guard: &enforce.LinkGuard{AttachFailed: func(err error) {
-			log.Warn("attaching boxe's TCX head program to a pod interface failed; a tc qdisc on it is then a bypass", "err", err)
+			log.Warn("attaching boxe's TCX program to a pod interface failed; without it a tc qdisc on the interface is a bypass, and so is an egress hook without the to-Guest check", "err", err)
 		}},
 		Metrics:   nodeMetrics,
 		Resolver:  &podnet.Resolver{CRI: cri, Timeout: 5 * time.Second},

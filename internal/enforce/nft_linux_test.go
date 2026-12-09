@@ -74,7 +74,7 @@ func TestTableLifecycle(t *testing.T) {
 		`udp dport 20000-29999 counter packets 0 bytes 0 drop comment "listener port, udp, not from a sandbox"`,
 		`ip saddr @sandbox_ip counter packets 0 bytes 0 drop comment "sandbox source address leaving the node"`,
 		`meta mark 0x00000b0e`,
-		`oifname . ip daddr @sandbox_addr accept comment "ingress delivery"`,
+		`oifname . ip daddr @sandbox_addr meta priority set b0e:1 accept comment "ingress delivery"`,
 		`"vethaaaa" comment "uid-a" : 10.244.1.12`,
 		`"vethaaaa" . 20000`,
 		`10.244.1.13`,

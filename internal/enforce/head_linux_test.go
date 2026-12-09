@@ -11,16 +11,43 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/google/nftables"
+
 	"github.com/boxeai/boxe/internal/tcx"
 	"golang.org/x/sys/unix"
 )
 
-// TestHeadProgram: boxe's head program, first on both TCX hooks of a pod
-// veth, keeps the legacy tc hook from every packet in both directions (a
+// stampClass is ToGuestPriority as tc and nft write a priority: b0e:1.
+var stampClass = fmt.Sprintf("%x:%x", ToGuestPriority>>16, ToGuestPriority&0xffff)
+
+// stampOutput makes every packet the node sends out of dev carry the
+// to-Guest stamp, as table inet boxe does for what it accepts towards a
+// registered Sandbox interface, for tests that run without that table.
+func stampOutput(t *testing.T, dev string) {
+	t.Helper()
+	c, err := nftables.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb := c.AddTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: "bxstamp"})
+	ch := c.AddChain(&nftables.Chain{Name: "out", Table: tb, Type: nftables.ChainTypeFilter,
+		Hooknum: nftables.ChainHookOutput, Priority: nftables.ChainPriorityFilter})
+	c.AddRule(&nftables.Rule{Table: tb, Chain: ch, Exprs: flatten([]any{oif(), eq(1, ifname(dev)), stamp()})})
+	if err := c.Flush(); err != nil {
+		t.Fatalf("stamping output to %s: %v", dev, err)
+	}
+	t.Cleanup(func() { _ = exec.Command("nft", "delete", "table", "inet", "bxstamp").Run() })
+}
+
+// TestHeadProgram: boxe's head programs, first on both TCX hooks of a pod
+// veth, keep the legacy tc hook from every packet in both directions (a
 // clsact qdisc whose filters drop everything drops nothing), so the scan
-// accepts the qdisc; without it the same qdisc drops the pod's traffic and
-// is a bypass. A TCX program behind boxe's is never reached and accepted;
-// one ahead of it is a bypass that attaching does not hide.
+// accepts the qdisc; without them the same qdisc drops the pod's traffic
+// and is a bypass. A TCX program behind boxe's is never reached and
+// accepted; one ahead of it is a bypass that attaching does not hide. An
+// egress hook without the to-Guest check is a bypass by itself; one that
+// holds the pass-only program gets the check in its place. DetachHeads
+// takes both programs off.
 func TestHeadProgram(t *testing.T) {
 	requireScratchNetns(t)
 	podNS := "bxhd" + strconv.Itoa(os.Getpid())
@@ -73,12 +100,17 @@ ip -n %[1]s route add 10.98.2.1/32 dev eth0
 		}
 		return bs
 	}
-	_, tag, err := loadHead()
-	if err != nil {
-		t.Fatal(err)
+	stampOutput(t, "vbxhd")
+	fds, tags := map[tcx.Direction]int{}, map[tcx.Direction][8]byte{}
+	for _, dir := range []tcx.Direction{tcx.Ingress, tcx.Egress} {
+		fd, tag, err := headFor(dir).load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fds[dir], tags[dir] = fd, tag
 	}
-	// chain returns, for one hook, "boxe" for each program tagged as the
-	// head program and its ID for any other.
+	// chain returns, for one hook, "boxe" for each program tagged as
+	// boxe's program for that hook and its ID for any other.
 	chain := func(dir tcx.Direction) []string {
 		t.Helper()
 		ids, err := tcx.Programs(l.Index, dir)
@@ -91,7 +123,7 @@ ip -n %[1]s route add 10.98.2.1/32 dev eth0
 			if err != nil {
 				t.Fatal(err)
 			}
-			if info.Tag == tag {
+			if info.Tag == tags[dir] {
 				out = append(out, "boxe")
 			} else {
 				out = append(out, strconv.Itoa(int(id)))
@@ -145,9 +177,9 @@ tc filter add dev vbxhd egress matchall action drop`)
 	}
 
 	// The control: without the head program the filters run.
-	fd, _, _ := loadHead()
+	fd := fds[tcx.Ingress]
 	for _, dir := range []tcx.Direction{tcx.Ingress, tcx.Egress} {
-		if err := tcx.Detach(l.Index, dir, fd); err != nil {
+		if err := tcx.Detach(l.Index, dir, fds[dir]); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -157,14 +189,17 @@ tc filter add dev vbxhd egress matchall action drop`)
 	if s := skipped(); s != "" {
 		t.Fatalf("without the head program nothing is skipped, got %q", s)
 	}
-	want := []Bypass{{Interface: "vbxhd", What: "tc clsact qdisc"}}
+	// An egress hook without the to-Guest check is a bypass by itself.
+	noCheck := Bypass{Interface: "vbxhd", What: "no to-Guest check on the TCX egress hook"}
+	want := []Bypass{noCheck, {Interface: "vbxhd", What: "tc clsact qdisc"}}
 	if bs := scan(false); !slices.Equal(bs, want) {
-		t.Fatalf("clsact without the head program: %v, want %v", bs, want)
+		t.Fatalf("clsact without the head programs: %v, want %v", bs, want)
 	}
 	// Only the egress hook headed: the qdisc's ingress side is reachable.
-	if err := tcx.Attach(l.Index, tcx.Egress, fd, true); err != nil {
+	if err := tcx.Attach(l.Index, tcx.Egress, fds[tcx.Egress], true); err != nil {
 		t.Fatal(err)
 	}
+	want = want[1:]
 	if bs := scan(false); !slices.Equal(bs, want) {
 		t.Fatalf("clsact with only egress headed: %v, want %v", bs, want)
 	}
@@ -240,29 +275,60 @@ tc filter add dev vbxhd egress matchall action drop`)
 		t.Fatal(err)
 	}
 
-	// An earlier boxe-node's head program (another load of the same
-	// instructions) counts as boxe's: no second one is attached.
+	// An earlier boxe-node's head programs (another load of the same
+	// instructions) count as boxe's: no second one is attached.
+	before := map[tcx.Direction][]uint32{}
 	for _, dir := range []tcx.Direction{tcx.Ingress, tcx.Egress} {
-		if err := tcx.Detach(l.Index, dir, fd); err != nil {
+		if err := tcx.Detach(l.Index, dir, fds[dir]); err != nil {
 			t.Fatal(err)
 		}
-	}
-	oldFd, err := tcx.Load(headInsns, headName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, dir := range []tcx.Direction{tcx.Ingress, tcx.Egress} {
+		p := headFor(dir)
+		oldFd, err := tcx.Load(p.insns, p.name)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := tcx.Attach(l.Index, dir, oldFd, true); err != nil {
 			t.Fatal(err)
 		}
+		unix.Close(oldFd) // the attachment holds the program
+		before[dir], _ = tcx.Programs(l.Index, dir)
 	}
-	unix.Close(oldFd) // the attachment holds the program
 	if bs := scan(true); len(bs) != 0 {
-		t.Fatalf("earlier head program: %v", bs)
+		t.Fatalf("earlier head programs: %v", bs)
 	}
 	for _, dir := range []tcx.Direction{tcx.Ingress, tcx.Egress} {
-		if ids, _ := tcx.Programs(l.Index, dir); len(ids) != 1 {
-			t.Fatalf("%s: %d programs, want the earlier head program alone", dir, len(ids))
+		if ids, _ := tcx.Programs(l.Index, dir); !slices.Equal(ids, before[dir]) {
+			t.Fatalf("%s: programs %v, want the earlier head program alone %v", dir, ids, before[dir])
 		}
+	}
+
+	// A boxe-node from before the to-Guest check left the pass-only
+	// program on egress: the check takes its place, and nothing stays
+	// behind it.
+	ids, _ := tcx.Programs(l.Index, tcx.Egress)
+	checkFd, err := tcx.FdByID(ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tcx.Replace(l.Index, tcx.Egress, fds[tcx.Ingress], checkFd); err != nil {
+		t.Fatalf("putting the pass-only program on egress: %v", err)
+	}
+	unix.Close(checkFd)
+	if bs := scan(false); !slices.Equal(bs, []Bypass{{Interface: "vbxhd", What: "1 TCX egress programs"}}) {
+		t.Fatalf("pass-only program on egress: %v", bs)
+	}
+	if bs := scan(true); len(bs) != 0 || !slices.Equal(chain(tcx.Egress), []string{"boxe"}) || !reaches() {
+		t.Fatalf("after replacing the pass-only program: %v, egress chain %v, reaches %v", bs, chain(tcx.Egress), reaches())
+	}
+
+	// DetachHeads takes both programs off a veth, and leaves others alone.
+	if err := tcx.Attach(l.Index, tcx.Ingress, nextFd, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := DetachHeads([]string{"vbxhd", "lo", "bx-no-such"}); err != nil {
+		t.Fatal(err)
+	}
+	if in, eg := chain(tcx.Ingress), chain(tcx.Egress); len(in) != 1 || in[0] == "boxe" || len(eg) != 0 {
+		t.Fatalf("after DetachHeads: ingress %v, egress %v", in, eg)
 	}
 }

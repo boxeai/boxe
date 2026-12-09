@@ -566,13 +566,15 @@ func (t *Table) rules(tb *nftables.Table, ss map[string]*nftables.Set) map[strin
 				&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 12, Len: 4},
 				in(ss[SetSandboxIP]), counter(), drop()),
 			r("", oif(), notIn(ss[SetSandboxSrc]), accept()),
-			r("", ctEstablishedRelated(), accept()),
+			// Every packet accepted from here on leaves by a Sandbox
+			// interface and is stamped for the to-Guest check on it.
+			r("", ctEstablishedRelated(), stamp(), accept()),
 			// Ingress delivery, only to the pod IP of the Sandbox whose
 			// interface the packet leaves by.
 			r(CommentIngressDeliv, meta(expr.MetaKeyMARK, 1), eq(1, binaryutil.NativeEndian.PutUint32(IngressDeliveryMark)),
 				nfproto(unix.NFPROTO_IPV4), oif(),
 				&expr.Payload{DestRegister: 2, Base: expr.PayloadBaseNetworkHeader, Offset: 16, Len: 4},
-				in(ss[SetSandboxAddr]), accept()),
+				in(ss[SetSandboxAddr]), stamp(), accept()),
 			r(CommentNodeToSandbox, counter(), drop()),
 		},
 	}
@@ -644,6 +646,14 @@ func l4proto(p byte) []expr.Any {
 
 func dport(reg uint32) *expr.Payload {
 	return &expr.Payload{DestRegister: reg, Base: expr.PayloadBaseTransportHeader, Offset: 2, Len: 2}
+}
+
+// stamp sets the packet's priority to ToGuestPriority.
+func stamp() []expr.Any {
+	return []expr.Any{
+		&expr.Immediate{Register: 1, Data: binaryutil.NativeEndian.PutUint32(ToGuestPriority)},
+		&expr.Meta{Key: expr.MetaKeyPRIORITY, SourceRegister: true, Register: 1},
+	}
 }
 
 func redirect() *expr.Redir {
