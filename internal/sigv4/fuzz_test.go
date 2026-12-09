@@ -15,7 +15,7 @@ func FuzzParseAuthorization(f *testing.F) {
 	f.Add("AWS AKID:sig")
 	f.Add("AWS4-HMAC-SHA256 Credential=//////, SignedHeaders=;;, Signature=")
 	f.Fuzz(func(t *testing.T, v string) {
-		a, err := ParseAuthorization(v)
+		a, err := parseAuthorization(v)
 		if err != nil {
 			return
 		}
@@ -28,7 +28,7 @@ func FuzzParseAuthorization(f *testing.F) {
 		}
 		again := a.Algorithm + " Credential=" + a.AccessKeyID + "/" + a.Scope.String() +
 			", SignedHeaders=" + strings.Join(a.SignedHeaders, ";") + ", Signature=" + a.Signature
-		b, err := ParseAuthorization(again)
+		b, err := parseAuthorization(again)
 		if err != nil || !slices.Equal(a.SignedHeaders, b.SignedHeaders) || a.Scope != b.Scope || a.AccessKeyID != b.AccessKeyID {
 			t.Fatalf("re-parse of %q: %v", again, err)
 		}
@@ -78,7 +78,7 @@ func FuzzParse(f *testing.F) {
 			if err != nil {
 				t.Fatalf("Parse accepted but signing failed: %v", err)
 			}
-			a, err := ParseAuthorization(m.Set[0].Value)
+			a, err := parseAuthorization(m.Set[0].Value)
 			if err != nil || a.Scope.Region != "us-west-2" || a.Scope.Service != service || a.AccessKeyID != testCreds.AccessKeyID {
 				t.Fatalf("own Authorization %q: %v", m.Set[0].Value, err)
 			}

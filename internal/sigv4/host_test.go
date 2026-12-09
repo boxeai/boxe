@@ -58,8 +58,8 @@ func TestCheckHost(t *testing.T) {
 		{"bucket.vpce-0123456789abcdef0-abcdefgh.s3.us-west-2.vpce.amazonaws.com", "us-west-2", "s3"},
 	}
 	for _, tc := range ok {
-		if err := CheckHost(tc.host, Scope{Date: "20261129", Region: tc.region, Service: tc.service}); err != nil {
-			t.Errorf("CheckHost(%s, %s/%s) = %v, want ok", tc.host, tc.region, tc.service, err)
+		if err := checkHost(tc.host, Scope{Date: "20261129", Region: tc.region, Service: tc.service}); err != nil {
+			t.Errorf("checkHost(%s, %s/%s) = %v, want ok", tc.host, tc.region, tc.service, err)
 		}
 	}
 
@@ -112,9 +112,9 @@ func TestCheckHost(t *testing.T) {
 		{"evil.sts.us-west-2.vpce.amazonaws.com", "us-west-2", "sts"},
 	}
 	for _, tc := range bad {
-		err := CheckHost(tc.host, Scope{Date: "20261129", Region: tc.region, Service: tc.service})
+		err := checkHost(tc.host, Scope{Date: "20261129", Region: tc.region, Service: tc.service})
 		if !errors.Is(err, ErrHostMismatch) {
-			t.Errorf("CheckHost(%s, %s/%s) = %v, want ErrHostMismatch", tc.host, tc.region, tc.service, err)
+			t.Errorf("checkHost(%s, %s/%s) = %v, want ErrHostMismatch", tc.host, tc.region, tc.service, err)
 		}
 	}
 }

@@ -75,7 +75,7 @@ type Options struct {
 	EndOfStream bool
 	// Endpoint, when set, is the scope expected at a custom endpoint; the
 	// hostname is then not checked. When nil the hostname must be a
-	// recognised AWS endpoint for the scope (see CheckHost).
+	// recognised AWS endpoint for the scope (see the package doc, Hostnames).
 	Endpoint *Endpoint
 }
 
@@ -135,7 +135,7 @@ func Parse(req Request, opts Options) (*Inbound, error) {
 	default:
 		return nil, errorf(ErrHeader, "authorization repeated")
 	}
-	auth, err := ParseAuthorization(av[0])
+	auth, err := parseAuthorization(av[0])
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +190,7 @@ func Parse(req Request, opts Options) (*Inbound, error) {
 			return nil, errorf(ErrHostMismatch, "scope %s/%s, endpoint expects %s/%s",
 				auth.Scope.Region, auth.Scope.Service, opts.Endpoint.Region, opts.Endpoint.Service)
 		}
-	} else if err := CheckHost(host, auth.Scope); err != nil {
+	} else if err := checkHost(host, auth.Scope); err != nil {
 		return nil, err
 	}
 
@@ -240,9 +240,7 @@ func (c Credentials) GoString() string { return c.String() }
 
 // Validate reports why c cannot sign (Sign and SignBody check the same), or
 // nil. The error never contains the secret or the session token.
-func (c Credentials) Validate() error { return c.validate() }
-
-func (c Credentials) validate() error {
+func (c Credentials) Validate() error {
 	if !isAccessKeyID(c.AccessKeyID) {
 		return errorf(ErrCredentials, "missing or invalid access key ID")
 	}
@@ -316,7 +314,7 @@ type signed struct {
 }
 
 func (in *Inbound) sign(c Credentials, now time.Time, payloadHash string) (Mutation, signed, error) {
-	if err := c.validate(); err != nil {
+	if err := c.Validate(); err != nil {
 		return Mutation{}, signed{}, err
 	}
 	now = now.UTC()

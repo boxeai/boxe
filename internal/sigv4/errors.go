@@ -12,7 +12,7 @@ var (
 	// ErrNoAuthorization: the request has no Authorization header.
 	ErrNoAuthorization = errors.New("sigv4: request has no Authorization header")
 	// ErrSigV4A: the Guest signed with SigV4A (AWS4-ECDSA-P256-SHA256), used
-	// for multi-region access points. Not supported in v1.
+	// for multi-region access points. Not supported.
 	ErrSigV4A = errors.New("sigv4: SigV4A (AWS4-ECDSA-P256-SHA256) is not supported")
 	// ErrAlgorithm: the Authorization header uses a scheme other than
 	// AWS4-HMAC-SHA256 or AWS4-ECDSA-P256-SHA256 (for example SigV2).
@@ -23,14 +23,14 @@ var (
 	// ErrStreamingSigned: a chunk-signed streaming upload
 	// (STREAMING-AWS4-HMAC-SHA256-PAYLOAD and its variants). Every chunk's
 	// signature chains from the seed signature the gateway replaces, so the
-	// body would have to be re-signed chunk by chunk. Not supported in v1.
+	// body would have to be re-signed chunk by chunk. Not supported.
 	ErrStreamingSigned = errors.New("sigv4: chunk-signed streaming payloads are not supported")
 	// ErrPayloadHash: x-amz-content-sha256 is neither a SHA-256 hex digest nor
 	// a supported literal.
 	ErrPayloadHash = errors.New("sigv4: invalid x-amz-content-sha256")
 	// ErrPresigned: the request carries query-string authentication
 	// (X-Amz-Signature and friends). Presigned URLs made inside the Guest are
-	// not supported in v1.
+	// not supported.
 	ErrPresigned = errors.New("sigv4: presigned (query-string) authentication is not supported")
 	// ErrHeader: a header the signature depends on is missing, repeated where
 	// it must be unique, or malformed.

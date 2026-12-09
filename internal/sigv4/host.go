@@ -101,11 +101,11 @@ var aliasPrefixes = func() map[string]bool {
 	return m
 }()
 
-// CheckHost reports whether a request to host may carry a signature with
+// checkHost reports whether a request to host may carry a signature with
 // scope's region and service. host is the :authority (a port is ignored).
 // It returns an error wrapping ErrHostMismatch when it may not, including
 // for hostnames that are not recognised AWS endpoints.
-func CheckHost(host string, scope Scope) error {
+func checkHost(host string, scope Scope) error {
 	h := strings.TrimSuffix(strings.ToLower(stripPort(host)), ".")
 	if h == "" {
 		return errorf(ErrHostMismatch, "empty host")
