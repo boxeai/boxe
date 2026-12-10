@@ -2,8 +2,9 @@
 # from nothing, on a GitHub-hosted runner (linux/amd64, /dev/kvm). On demand
 # only: run it after changing either doc, and before a release.
 #
-#   install      a bare kind cluster; docs/install.md from its prerequisites
-#                to its verification, installing a published release, then
+#   install      a bare kind cluster with the documented prerequisites
+#                installed; docs/install.md from publishing public roots
+#                to verification, installing a published release, then
 #                the quickstart from step 4, as the guide says
 #   quickstart   docs/quickstart.md, both parts, from this tree
 #
@@ -117,10 +118,40 @@ jobs:
           apt-get update -qq >/dev/null && apt-get install -y -qq dbus >/dev/null
           systemctl start dbus.socket dbus.service'
         docker exec boxe-worker2 mount -o remount,size=8G /dev/shm
-    # docs/install.md, "Install the prerequisites".
+    # Install the prerequisites documented in docs/install.md on this kind
+    # cluster before running the guide from "Publish the public roots" onward.
     - name: prerequisites
       working-directory: ${{ runner.temp }}/guide
-      run: python3 "${DOC_RUN}" "${GUIDE}" '### Install the prerequisites'
+      run: |
+        helm repo add cilium https://helm.cilium.io
+        helm repo update cilium
+        helm upgrade --install cilium cilium/cilium --version 1.20.5 \
+          --namespace kube-system --wait --timeout 10m \
+          --set kubeProxyReplacement=true \
+          --set k8sServiceHost=boxe-control-plane --set k8sServicePort=6443 \
+          --set ipam.mode=kubernetes --set operator.replicas=1 \
+          --set bpf.masquerade=true --set bpf.hostLegacyRouting=true \
+          --set socketLB.hostNamespaceOnly=true \
+          --set hubble.relay.enabled=false --set hubble.ui.enabled=false
+        kubectl -n kube-system rollout status ds/cilium --timeout=5m
+        cat > kata-values.yaml <<'EOF'
+        deploymentMode: daemonset
+        nodeSelector: {boxe.dev/sandbox-node: "true"}
+        tolerations:
+        - {key: boxe.dev/sandbox-node, operator: Exists}
+        shims:
+          disableAll: true
+          qemu: {enabled: true}
+        defaultShim: {amd64: qemu, arm64: qemu}
+        EOF
+        helm upgrade --install kata-deploy oci://ghcr.io/kata-containers/kata-deploy-charts/kata-deploy --version 4.4.0 \
+          --namespace kube-system -f kata-values.yaml --wait --timeout 15m
+        kubectl -n kube-system rollout status ds/kata-deploy --timeout=15m
+        kubectl apply --server-side -f https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.12/sandbox-with-extensions.yaml
+        kubectl apply --server-side -f https://github.com/cert-manager/cert-manager/releases/download/v1.20.2/cert-manager.yaml
+        kubectl -n agent-sandbox-system rollout status deploy --timeout=180s
+        kubectl -n cert-manager rollout status deploy --timeout=180s
+        kubectl get runtimeclass kata-qemu
     # "Publish the public roots": clones the release and enters the clone,
     # where the rest of the guide runs.
     - name: public roots
