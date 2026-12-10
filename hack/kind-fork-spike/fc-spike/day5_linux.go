@@ -746,8 +746,11 @@ func runDays4And5(
 			}
 			// Write positive-control sentinel into clone 1 for Day 5 RAM/disk scan.
 			if id == 1 {
-				if resp, err := vm.vsockCall(guestReq{Op: "write_sentinel", Sentinel: scanSentinel}, 10*time.Second); err != nil || !resp.OK {
-					bootErrs[idx] = fmt.Errorf("write_sentinel: err=%v resp=%+v", err, resp)
+				if resp, err := vm.vsockCall(guestReq{Op: "write_sentinel", Sentinel: scanSentinel}, 10*time.Second); err != nil {
+					bootErrs[idx] = fmt.Errorf("write_sentinel: %w", err)
+					return
+				} else if !resp.OK {
+					bootErrs[idx] = fmt.Errorf("write_sentinel not ok: %+v", resp)
 					return
 				}
 			}
@@ -1018,10 +1021,31 @@ func runRogueCgroupContainment(fenced []*fencedClone, cloneCGs []string, memMiB 
 
 	dirtyTargetMiB := rogueLimitMiB + 1024
 	log.Printf("  rogue containment: clone-%d idle=%.1fMiB memory.max=%dMiB, dirtying %dMiB inside Guest", fenced[rogueIdx].id, curMiB, rogueLimitMiB, dirtyTargetMiB)
+	var polledPeak float64
+	stopPoll := make(chan struct{})
+	pollDone := make(chan struct{})
+	go func() {
+		defer close(pollDone)
+		t := time.NewTicker(25 * time.Millisecond)
+		defer t.Stop()
+		for {
+			cur, _, _ := readCgroupMemStats(rogueCG)
+			if cur > polledPeak {
+				polledPeak = cur
+			}
+			select {
+			case <-stopPoll:
+				return
+			case <-t.C:
+			}
+		}
+	}()
 	_, _ = fenced[rogueIdx].vm.vsockCall(guestReq{Op: "dirty_mem", SizeMiB: dirtyTargetMiB}, 15*time.Second)
 
 	// Allow kernel OOM reaper a brief moment to settle.
 	time.Sleep(500 * time.Millisecond)
+	close(stopPoll)
+	<-pollDone
 	if peakFD != nil {
 		if _, err := peakFD.Seek(0, io.SeekStart); err == nil {
 			if b, rerr := io.ReadAll(peakFD); rerr == nil {
@@ -1032,7 +1056,9 @@ func runRogueCgroupContainment(fenced []*fencedClone, cloneCGs []string, memMiB 
 		}
 	}
 	if d5.RoguePeakMiB == 0 {
-		d5.RoguePeakMiB = readCgroupSingleMiB(filepath.Join(rogueCG, "memory.peak"))
+		// On kernels < 6.12 (where memory.peak is read-only and retains pre-limit scan_mem spikes),
+		// use the sampled memory.current peak during the rogue phase.
+		d5.RoguePeakMiB = polledPeak
 	}
 	d5.RogueOOMKills = readCgroupEvent(filepath.Join(rogueCG, "memory.events"), "oom_kill")
 	procAlive := fenced[rogueIdx].vm.cmd.ProcessState == nil && syscall.Kill(fenced[rogueIdx].vm.cmd.Process.Pid, 0) == nil

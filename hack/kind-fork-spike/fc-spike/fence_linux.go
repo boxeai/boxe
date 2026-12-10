@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -103,7 +104,7 @@ ip netns exec %q sh -c '
   ip route add default via %s
 '`, ns, vh, ns, vh, vn, vn, ns, hostIP, vh, vh, ns, vn, peerIP, vn, hostIP)
 	if out, err := exec.Command("bash", "-c", script).CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("setup peer netns: %v: %s", err, strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("setup peer netns: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 
 	selfExe, err := os.Executable()
@@ -204,7 +205,10 @@ func runPeerSinkMode(listenIP string) error {
 	for {
 		c, err := ln8443.Accept()
 		if err != nil {
-			return nil
+			if errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return err
 		}
 		n := hits.Add(1)
 		_, _ = fmt.Fprintf(c, "%d\n", n)
@@ -264,7 +268,7 @@ NFT
 
 	out, err := exec.Command("bash", "-c", script).CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("setup fenced netns %s: %v: %s", ns, err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("setup fenced netns %s: %w: %s", ns, err, strings.TrimSpace(string(out)))
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if len(lines) == 0 {
@@ -278,7 +282,7 @@ var nftPacketsRe = regexp.MustCompile(`counter packets (\d+) bytes \d+`)
 func readNftDropCount(ns string) (int64, error) {
 	out, err := exec.Command("ip", "netns", "exec", ns, "nft", "list", "table", "netdev", "boxe_fence").CombinedOutput()
 	if err != nil {
-		return 0, fmt.Errorf("nft list: %v: %s", err, strings.TrimSpace(string(out)))
+		return 0, fmt.Errorf("nft list: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	var total int64
 	for _, line := range strings.Split(string(out), "\n") {

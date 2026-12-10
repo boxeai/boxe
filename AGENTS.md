@@ -15,16 +15,16 @@ Run `make check` before finishing any change. It enforces unit/envtest/chart sui
 ## Rules (not auto-checked)
 
 - **Fail closed.** Any error, timeout, or unknown state in an enforcement path denies.
-- **Prove security claims from inside a Guest.** Confinement and credential properties are done when an e2e test in a Kata pod on kind proves both positive and negative cases.
+- **Prove security claims from inside a Guest.** Confinement and credential properties are done when an e2e test in a Firecracker Guest on `boxe-fc-dev` (or CI) proves both positive and negative cases.
 - **Real credentials stay out of the Guest and out of logs.** Log Credential URIs, never values.
 - **The architecture wins.** When implementation shows the design is wrong or unbuildable, stop and report it to the user before working around it.
 - **Keep docs current.** Update affected docs and `docs/dev/roadmap.md` in the same commit as code changes (current state only; only lasting architectural choices in `docs/dev/design-decisions.md`).
 
 ## Environment
 
-- Use kind cluster `boxe` on Lima VM `boxe` (`eval "$(hack/env.sh)"`, always pass `--context kind-boxe`). Leave Docker Desktop's default context and unrelated `substrate` cluster alone.
-- Run cluster gates under the VM lock (`hack/cluster-lock.sh run <label> make gate`; enforced by `Makefile`). Never run heavy gates on `boxe` and `boxe2` concurrently. Run `make gate` before merge; `make gate-full GATE_TIMING=production` on request or before release.
-- Local Sandboxes use RuntimeClass `kata-qemu` and must set a memory limit.
+- On `feat/firecracker-runner`, cluster gates target the two-node `kubeadm` cluster `boxe-fc-dev` on Proxmox VMs `boxe-fc-1`/`boxe-fc-2` (`KUBECONFIG=~/.kube/boxe-fc-dev.config`, `--context boxe-fc-dev`; provisioned via `hack/fc-dev/proxmox-up.sh` and `hack/fc-dev/cluster-up.sh`). Leave Docker Desktop's default context, local Lima `boxe`/`boxe2`, and unrelated clusters alone.
+- Run `make gate` before merge; `make gate-full GATE_TIMING=production` on request or before release.
+- Sandboxes run on `x86_64` sandbox nodes (`boxe.ai/sandbox-node=true`) with `/dev/kvm`, XFS `reflink=1`, and a memory limit enforced by host cgroup v2 (`MemoryMax`).
 
 ## Reference code
 

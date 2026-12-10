@@ -645,7 +645,7 @@ func runDay3LiveFork(runID, runDir, tplSnapDir, fcBin string, nClones, dirtyMiB 
 		return Day3LiveForkResult{}, fmt.Errorf("fixup live origin: %w", err)
 	}
 	if readyOK, _, _, err := waitKindHealthy(vm, kindTimeout, 0); !readyOK || err != nil {
-		return Day3LiveForkResult{}, fmt.Errorf("wait kind before deploy: ready=%v err=%v", readyOK, err)
+		return Day3LiveForkResult{}, fmt.Errorf("wait kind before deploy: ready=%v err=%w", readyOK, err)
 	}
 
 	tDeploy := time.Now()
@@ -709,7 +709,7 @@ done
 		log.Printf("==> Day 3b: dirtying %d MiB in Guest RAM", dirtyMiB)
 		resp, err := vm.vsockCall(guestReq{Op: "dirty_mem", SizeMiB: dirtyMiB}, 60*time.Second)
 		if err != nil || !resp.OK {
-			return Day3LiveForkResult{}, fmt.Errorf("dirty_mem: err=%v resp=%+v", err, resp)
+			return Day3LiveForkResult{}, fmt.Errorf("dirty_mem: err=%w resp=%+v", err, resp)
 		}
 	}
 	if _, err := vm.vsockCall(guestReq{Op: "prep_snapshot"}, 15*time.Second); err != nil {
@@ -1203,7 +1203,7 @@ func (vm *vmInstance) waitVsockPing(timeout time.Duration) error {
 		lastErr = err
 		time.Sleep(2 * time.Millisecond)
 	}
-	return fmt.Errorf("vsock ping timeout after %s: %v", timeout, lastErr)
+	return fmt.Errorf("vsock ping timeout after %s: %w", timeout, lastErr)
 }
 
 func (vm *vmInstance) exec(cmd string, timeoutSec int) (guestResp, error) {
@@ -1454,7 +1454,7 @@ func waitKindHealthy(vm *vmInstance, timeout time.Duration, baseRestarts int) (b
 		time.Sleep(250 * time.Millisecond)
 	}
 	dumpKindDiagnostics(vm)
-	return false, lastDelta, lastCrash, fmt.Errorf("kind not healthy within %s: %v", timeout, lastErr)
+	return false, lastDelta, lastCrash, fmt.Errorf("kind not healthy within %s: %w", timeout, lastErr)
 }
 
 func dumpKindDiagnostics(vm *vmInstance) {
@@ -1507,7 +1507,7 @@ ip netns exec %q sh -c '
 
 	out, err := exec.Command("bash", "-c", script).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

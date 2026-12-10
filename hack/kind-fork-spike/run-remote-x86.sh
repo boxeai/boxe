@@ -30,6 +30,11 @@ fi
 SSH_HOST="$1"
 shift
 
+SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+if [ -n "${SSH_JUMP:-}" ]; then
+  SSH_OPTS+=(-J "$SSH_JUMP")
+fi
+
 CLEANUP_REMOTE=0
 SPIKE_ARGS=()
 while [ $# -gt 0 ]; do
@@ -53,7 +58,7 @@ done
 if [ "$CLEANUP_REMOTE" = 1 ]; then
   echo "==> Cleaning up $SPIKE_WORKDIR and $XFS_IMG on $SSH_HOST"
   # shellcheck disable=SC2029 # positional args expand locally
-  ssh -o BatchMode=yes "$SSH_HOST" bash -s -- "$SPIKE_WORKDIR" "$XFS_IMG" <<'EOF'
+  ssh "${SSH_OPTS[@]}" "$SSH_HOST" bash -s -- "$SPIKE_WORKDIR" "$XFS_IMG" <<'EOF'
 set -euo pipefail
 SPIKE_WORKDIR="$1"; XFS_IMG="$2"
 for ns in $(ip netns list | awk '{print $1}' | grep '^fc-run-' || true); do
@@ -142,7 +147,7 @@ rootfs_tar_hash="$(sha256_of "$ROOTFS_TAR")"
 # 4. Prepare remote XFS reflink workspace & Firecracker binary (no packages installed).
 echo "==> Preparing XFS reflink workdir & Firecracker $FC_VERSION on $SSH_HOST"
 # shellcheck disable=SC2029 # positional args expand locally
-ssh -o BatchMode=yes "$SSH_HOST" bash -s -- "$SPIKE_WORKDIR" "$XFS_IMG" "$XFS_SIZE_GIB" "$FC_VERSION" <<'EOF'
+ssh "${SSH_OPTS[@]}" "$SSH_HOST" bash -s -- "$SPIKE_WORKDIR" "$XFS_IMG" "$XFS_SIZE_GIB" "$FC_VERSION" <<'EOF'
 set -euo pipefail
 SPIKE_WORKDIR="$1"; XFS_IMG="$2"; XFS_SIZE_GIB="$3"; FC_VERSION="$4"
 for c in mkfs.xfs mkfs.ext4 ip iptables curl tar; do
@@ -190,26 +195,32 @@ EOF
 
 # 5. Upload changed artifacts over SSH & materialize ext4 images remotely.
 remote_hash() {
-  ssh -o BatchMode=yes "$SSH_HOST" "cat '$1' 2>/dev/null || true"
+  ssh "${SSH_OPTS[@]}" "$SSH_HOST" bash -s -- "$1" <<'EOF'
+cat "$1" 2>/dev/null || true
+EOF
 }
 
 if [ "$(remote_hash "$SPIKE_WORKDIR/bin/.fc-spike.sha256")" != "$fc_spike_hash" ]; then
   echo "==> Uploading fc-spike to $SSH_HOST"
-  scp -q -o BatchMode=yes "$CACHE/fc-spike" "${SSH_HOST}:$SPIKE_WORKDIR/bin/fc-spike.tmp"
-  ssh -o BatchMode=yes "$SSH_HOST" "chmod 0755 '$SPIKE_WORKDIR/bin/fc-spike.tmp' && mv '$SPIKE_WORKDIR/bin/fc-spike.tmp' '$SPIKE_WORKDIR/bin/fc-spike' && printf '%s\n' '$fc_spike_hash' > '$SPIKE_WORKDIR/bin/.fc-spike.sha256'"
+  scp -q "${SSH_OPTS[@]}" "$CACHE/fc-spike" "${SSH_HOST}:$SPIKE_WORKDIR/bin/fc-spike.tmp"
+  ssh "${SSH_OPTS[@]}" "$SSH_HOST" bash -s -- "$SPIKE_WORKDIR" "$fc_spike_hash" <<'EOF'
+chmod 0755 "$1/bin/fc-spike.tmp" && mv "$1/bin/fc-spike.tmp" "$1/bin/fc-spike" && printf '%s\n' "$2" > "$1/bin/.fc-spike.sha256"
+EOF
 fi
 
 if [ "$(remote_hash "$SPIKE_WORKDIR/artifacts/.kernel.sha256")" != "$kernel_hash" ]; then
   echo "==> Uploading kernel-x86_64-$KERNEL_SERIES to $SSH_HOST"
-  scp -q -o BatchMode=yes "$KERNEL_OUT" "${SSH_HOST}:$SPIKE_WORKDIR/artifacts/kernel-x86_64-${KERNEL_SERIES}.tmp"
-  ssh -o BatchMode=yes "$SSH_HOST" "mv '$SPIKE_WORKDIR/artifacts/kernel-x86_64-${KERNEL_SERIES}.tmp' '$SPIKE_WORKDIR/artifacts/kernel-x86_64-${KERNEL_SERIES}' && printf '%s\n' '$kernel_hash' > '$SPIKE_WORKDIR/artifacts/.kernel.sha256'"
+  scp -q "${SSH_OPTS[@]}" "$KERNEL_OUT" "${SSH_HOST}:$SPIKE_WORKDIR/artifacts/kernel-x86_64-${KERNEL_SERIES}.tmp"
+  ssh "${SSH_OPTS[@]}" "$SSH_HOST" bash -s -- "$SPIKE_WORKDIR" "$KERNEL_SERIES" "$kernel_hash" <<'EOF'
+mv "$1/artifacts/kernel-x86_64-$2.tmp" "$1/artifacts/kernel-x86_64-$2" && printf '%s\n' "$3" > "$1/artifacts/.kernel.sha256"
+EOF
 fi
 
 if [ "$(remote_hash "$SPIKE_WORKDIR/artifacts/.rootfs-tar.sha256")" != "$rootfs_tar_hash" ]; then
   echo "==> Uploading rootfs tarball and creating ext4 images on $SSH_HOST"
-  scp -q -o BatchMode=yes "$ROOTFS_TAR" "${SSH_HOST}:$SPIKE_WORKDIR/artifacts/rootfs-x86_64.tar.gz"
+  scp -q "${SSH_OPTS[@]}" "$ROOTFS_TAR" "${SSH_HOST}:$SPIKE_WORKDIR/artifacts/rootfs-x86_64.tar.gz"
   # shellcheck disable=SC2029 # positional args expand locally
-  ssh -o BatchMode=yes "$SSH_HOST" bash -s -- "$SPIKE_WORKDIR" "$ROOTFS_SIZE_GIB" "$DOCKER_DISK_SIZE_GIB" "$rootfs_tar_hash" <<'EOF'
+  ssh "${SSH_OPTS[@]}" "$SSH_HOST" bash -s -- "$SPIKE_WORKDIR" "$ROOTFS_SIZE_GIB" "$DOCKER_DISK_SIZE_GIB" "$rootfs_tar_hash" <<'EOF'
 set -euo pipefail
 SPIKE_WORKDIR="$1"; ROOTFS_SIZE_GIB="$2"; DOCKER_DISK_SIZE_GIB="$3"; rootfs_tar_hash="$4"
 tmp_tree="$(mktemp -d "$SPIKE_WORKDIR/artifacts/.tree-XXXXXX")"
@@ -237,6 +248,6 @@ done
 
 echo "==> Running fc-spike on $SSH_HOST"
 # shellcheck disable=SC2029 # args_q is already shell-quoted
-ssh -o BatchMode=yes "$SSH_HOST" "$SPIKE_WORKDIR/bin/fc-spike --workdir '$SPIKE_WORKDIR' --report-json '$SPIKE_WORKDIR/report.json'$args_q"
-scp -q -o BatchMode=yes "${SSH_HOST}:$SPIKE_WORKDIR/report.json" "$REPORT_JSON"
+ssh "${SSH_OPTS[@]}" "$SSH_HOST" "$SPIKE_WORKDIR/bin/fc-spike --workdir '$SPIKE_WORKDIR' --report-json '$SPIKE_WORKDIR/report.json'$args_q"
+scp -q "${SSH_OPTS[@]}" "${SSH_HOST}:$SPIKE_WORKDIR/report.json" "$REPORT_JSON"
 echo "Remote report saved locally to $REPORT_JSON"
