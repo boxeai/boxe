@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -39,6 +40,7 @@ type CreateRequest struct {
 	Env          []v1alpha1.EnvVar `json:"env,omitempty"`
 	CPU          string            `json:"cpu,omitempty"`
 	Memory       string            `json:"memory,omitempty"`
+	TTL          time.Duration     `json:"ttl,omitempty"`
 }
 
 // Spec is the boxe Sandbox spec the request asks for.
@@ -64,6 +66,9 @@ func (r CreateRequest) Spec() v1alpha1.SandboxSpec {
 			q := v1alpha1.Quantity(r.Memory)
 			s.Resources.Memory = &q
 		}
+	}
+	if r.TTL > 0 {
+		s.TTL = &metav1.Duration{Duration: r.TTL}
 	}
 	return s
 }
@@ -103,7 +108,7 @@ func (c *Clients) precheck(ctx context.Context, r CreateRequest) *APIError {
 	sb := &v1alpha1.Sandbox{ObjectMeta: metav1.ObjectMeta{Name: r.Name, Namespace: r.Namespace}, Spec: r.Spec()}
 	if _, ref := sandboxrender.Resolve(cl, sb); ref != nil {
 		field := map[string]string{v1alpha1.ReasonImageNotAllowed: "image", v1alpha1.ReasonResourcesNotAllowed: "resources",
-			v1alpha1.ReasonEnvNotAllowed: "env"}[ref.Reason]
+			v1alpha1.ReasonEnvNotAllowed: "env", v1alpha1.ReasonTTLNotAllowed: "ttl"}[ref.Reason]
 		if field == "" {
 			field = "className"
 		}
@@ -159,10 +164,11 @@ type ClassSummary struct {
 	Labels        map[string]string `json:"labels"`
 	// RunAsUser and RunAsGroup are the UID and GID agent code runs as, at
 	// level NonRoot only; 0 at the other levels, which run as root.
-	RunAsUser  int64    `json:"runAsUser,omitempty"`
-	RunAsGroup int64    `json:"runAsGroup,omitempty"`
-	Env        []string `json:"env"`
-	Disk       string   `json:"disk,omitempty"`
+	RunAsUser   int64    `json:"runAsUser,omitempty"`
+	RunAsGroup  int64    `json:"runAsGroup,omitempty"`
+	Env         []string `json:"env"`
+	Disk        string   `json:"disk,omitempty"`
+	MaxLifetime string   `json:"maxLifetime,omitempty"`
 	// Accepted is the class's Accepted condition: True, False or Unknown.
 	Accepted        string         `json:"accepted"`
 	AcceptedMessage string         `json:"acceptedMessage,omitempty"`
@@ -216,6 +222,9 @@ func SummarizeClass(cl *v1alpha1.SandboxClass) ClassSummary {
 	}
 	if d := cl.Spec.Disk; d != nil {
 		s.Disk = string(d.Size) + " at " + d.MountPath
+	}
+	if cl.Spec.MaxLifetime != nil {
+		s.MaxLifetime = cl.Spec.MaxLifetime.Duration.String()
 	}
 	if c := meta.FindStatusCondition(cl.Status.Conditions, v1alpha1.ConditionAccepted); c != nil && c.ObservedGeneration == cl.Generation {
 		s.Accepted = string(c.Status)

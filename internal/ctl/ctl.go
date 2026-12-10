@@ -55,9 +55,11 @@ Usage:
   boxectl explain  -f <policies>... [-n <namespace>] [-l k=v,...] [--as-enforce] <METHOD> <URL>
   boxectl explain  -f <policies>... [-n <namespace>] [-l k=v,...] [--as-enforce] TLS <host>[:<port>]
   boxectl explain  --sandbox <name> [-n <namespace>] [--as-enforce] <METHOD> <URL> | TLS <host>[:<port>]
-  boxectl lint     -f <policies>... [--fail-on error|warning|info|never] [--list]
+  boxectl lint     -f <policies>... [--cluster] [--fail-on error|warning|info|never] [--list]
+  boxectl lint     --cluster [-n <namespace>] [--fail-on error|warning|info|never]
   boxectl events   [-n <namespace>] [--sandbox <name>] [--decision allow|deny|audit] [-f] [--tail <n>] [--since <duration>]
   boxectl doctor   [-n <namespace>] [--context <context>] [--kubeconfig <file>]
+  boxectl advise   [--sandbox <name>] [-n <namespace>] [--events <file|->] [--name <policy>] [--selector k=v,...] [--mode Enforce|Audit]
   boxectl version
   boxectl sandbox  create|get|list|delete|shell|exec|classes ...  (boxectl sandbox help)
 
@@ -92,6 +94,23 @@ type LiveExplainRequest struct {
 	Sandbox    string
 }
 
+// LiveLintRequest names the cluster connection and namespaces for
+// "boxectl lint --cluster".
+type LiveLintRequest struct {
+	Kubeconfig      string
+	Context         string
+	Namespace       string
+	ExtraNamespaces []string
+	LoadPolicies    bool
+}
+
+// LiveLintData holds live cluster context and optionally cluster policies
+// for "boxectl lint --cluster".
+type LiveLintData struct {
+	Context  *lint.ClusterContext
+	Policies *policyfile.Set
+}
+
 // Env is what a command reads and writes.
 type Env struct {
 	Stdin          io.Reader
@@ -106,9 +125,15 @@ type Env struct {
 	// Doctor runs "boxectl doctor" with the arguments after it and returns
 	// its exit code (internal/sandboxcli).
 	Doctor func(args []string) int
+	// Advise runs "boxectl advise" with the arguments after it and returns
+	// its exit code (internal/sandboxcli).
+	Advise func(args []string) int
 	// ExplainLive loads a live Sandbox and its namespace's EgressPolicies
 	// from Kubernetes for "boxectl explain --sandbox".
 	ExplainLive func(ctx context.Context, req LiveExplainRequest) (*LiveSandbox, error)
+	// LintCluster loads live cluster context (and optionally policies) for
+	// "boxectl lint --cluster".
+	LintCluster func(ctx context.Context, req LiveLintRequest) (*LiveLintData, error)
 }
 
 // Run runs boxectl with args, the command line after the program name, and
@@ -144,6 +169,12 @@ func Run(args []string, env Env) int {
 			return ExitUsage
 		}
 		return env.Doctor(rest)
+	case "advise":
+		if env.Advise == nil {
+			fmt.Fprintln(env.Stderr, "boxectl: the advise command is not built in")
+			return ExitUsage
+		}
+		return env.Advise(rest)
 	case "version":
 		fmt.Fprintf(env.Stdout, "%s (EgressPolicy %s)\n", env.Version, v1alpha1.GroupVersion)
 	case "help", "-h", "-help", "--help":

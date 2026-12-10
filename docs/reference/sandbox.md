@@ -43,6 +43,7 @@ spec:
 | `spec.resources.memory` | quantity | class default | >0 and ≤ class max. |
 | `spec.fromSnapshot` | string | none | Ready `SandboxSnapshot` name in the same namespace (template resume or live N-way fork). Cannot be combined with `image`, `command`, `args`, or `env`. |
 | `spec.paused` | bool | `false` | Pause vCPUs in place and immediately close the host egress terminator (keeps RAM and disk). Only mutable field on `spec`. |
+| `spec.ttl` | duration | class `maxLifetime` (if set) | >0 and ≤ class `maxLifetime` (when set); `boxe-controller` deletes the Sandbox once elapsed from `creationTimestamp`. |
 
 ## Status
 
@@ -56,11 +57,12 @@ spec:
 | `status.labels` | map | `boxe.ai/` selection labels (including derived `boxe.ai/sandbox`). |
 | `status.egressPolicies`, `status.egressPolicies[].name`, `status.egressPolicies[].mode`, `status.egressPolicies[].accepted`, `status.egressPolicies[].reason`, `status.egressPolicies[].message`, `status.egressPolicies[].source` | list | Selecting `EgressPolicy` summaries. |
 | `status.warnings` | []string | Actionable warnings (e.g. no selecting `EgressPolicy`). |
+| `status.expiresAt` | time | When `boxe-controller` will delete the Sandbox (`creationTimestamp` + effective TTL), when a lifetime applies. |
 | `status.conditions` | []condition | `PodCreated` and `Ready` conditions. |
 
 ### PodCreated
 
-`True` (`PodCreated`) once the owned same-named Pod exists. `False` reasons (sets `phase: Failed`): `SandboxUnreadable`, `ClassNotFound`, `ClassNotAccepted`, `ImageNotAllowed`, `ResourcesNotAllowed`, `EnvNotAllowed`, `PodNotOwned`, `PodRefused`.
+`True` (`PodCreated`) once the owned same-named Pod exists. `False` reasons (sets `phase: Failed`): `SandboxUnreadable`, `ClassNotFound`, `ClassNotAccepted`, `ImageNotAllowed`, `ResourcesNotAllowed`, `EnvNotAllowed`, `TTLNotAllowed`, `PodNotOwned`, `PodRefused`.
 
 `Ready` is `True` (`Ready`) when bound and the pod is `Running` and `Ready`; while `Pending`, reasons are `NotBound`, `PodNotRunning`, or `PodNotReady`.
 

@@ -55,6 +55,7 @@ current-context: c
 		{"lint", "-f", examples},
 		{"explain", "-f", examples, "-n", "default", "-l", "boxe.ai/profile=coding", "GET", "https://example.com/"},
 		{"explain", "-f", examples, "TLS", "example.com"},
+		{"advise", "--events", "-"},
 	} {
 		var out, errOut bytes.Buffer
 		code := run(args, strings.NewReader(""), &out, &errOut, factory)
@@ -70,6 +71,8 @@ current-context: c
 		{"explain", "--sandbox", "x", "-l", "a=b", "GET", "https://example.com/"},
 		{"events", "--decision", "bogus"},
 		{"doctor", "extra"},
+		{"lint", "--kubeconfig", "x", "-f", examples},
+		{"advise", "--events", "-", "--kubeconfig", "x"},
 	} {
 		var out, errOut bytes.Buffer
 		if code := run(args, strings.NewReader(""), &out, &errOut, factory); code != 2 {

@@ -76,9 +76,9 @@ spec:
               SandboxSpec is what the Sandbox is made from. Every field except paused is
               immutable: a different class, image, or snapshot is a different Sandbox.
 
-              v1alpha1 has no lifetime fields. Every field's absence must allow less:
-              an absent image or size is the class's default, and an absent command,
-              args or env is the image's own and the class's.
+              Every field's absence must allow less: an absent image or size is the
+              class's default, an absent ttl is the class's maxLifetime (when set),
+              and an absent command, args or env is the image's own and the class's.
             properties:
               args:
                 description: 'Args replaces the image''s CMD. Literal: no $(VAR) expansion.'
@@ -213,6 +213,17 @@ spec:
                   rule: '!has(self.cpu) || quantity(self.cpu).isGreaterThan(quantity(''0''))'
                 - message: memory must be above zero
                   rule: '!has(self.memory) || quantity(self.memory).isGreaterThan(quantity(''0''))'
+              ttl:
+                description: |-
+                  TTL is how long the Sandbox may live from its creationTimestamp before
+                  boxe-controller deletes it. Must be above zero and at most the class's
+                  maxLifetime (when set), else the Sandbox is refused (TTLNotAllowed).
+                type: string
+                x-kubernetes-validations:
+                - message: spec.ttl is immutable
+                  rule: self == oldSelf
+                - message: ttl must be above zero
+                  rule: duration(self) > duration('0s')
             required:
             - className
             type: object
@@ -338,6 +349,13 @@ spec:
                   type: object
                 type: array
                 x-kubernetes-list-type: atomic
+              expiresAt:
+                description: |-
+                  ExpiresAt is when boxe-controller will delete the Sandbox, computed
+                  from creationTimestamp plus the effective TTL (spec.ttl or the class's
+                  maxLifetime). Absent when neither sets a lifetime.
+                format: date-time
+                type: string
               labels:
                 additionalProperties:
                   type: string

@@ -124,8 +124,12 @@ func execIn(f *flags, env Env, name, container string, command []string, stdin, 
 	if err != nil {
 		return err
 	}
-	ctx, cancel := background()
+	ctx, cancel := env.ctx()
 	defer cancel()
+	return execInConnected(ctx, c, ns, env, name, container, command, stdin, tty)
+}
+
+func execInConnected(ctx context.Context, c *Clients, ns string, env Env, name, container string, command []string, stdin, tty bool) error {
 	pod, err := boundPod(ctx, c, ns, name)
 	if err != nil {
 		return err
@@ -148,13 +152,7 @@ func execIn(f *flags, env Env, name, container string, command []string, stdin, 
 	if c.Exec == nil {
 		return errors.New("no exec client configured")
 	}
-	wrapped := []string{"/app", "guest-exec", "--sock", podspec.AnchorSockPath}
-	if tty {
-		wrapped = append(wrapped, "--tty")
-	}
-	wrapped = append(wrapped, "--")
-	wrapped = append(wrapped, command...)
-	err = c.Exec.Exec(ctx, ns, pod.Name, container, wrapped, s)
+	err = c.Exec.Exec(ctx, ns, pod.Name, container, guestExecCmd(command, tty), s)
 	var code utilexec.ExitError
 	switch {
 	case err == nil:
@@ -163,6 +161,15 @@ func execIn(f *flags, env Env, name, container string, command []string, stdin, 
 		return errExit{code.ExitStatus()}
 	}
 	return fmt.Errorf("exec in pod %s/%s: %w", ns, pod.Name, shortErr(err))
+}
+
+func guestExecCmd(command []string, tty bool) []string {
+	wrapped := []string{"/app", "guest-exec", "--sock", podspec.AnchorSockPath}
+	if tty {
+		wrapped = append(wrapped, "--tty")
+	}
+	wrapped = append(wrapped, "--")
+	return append(wrapped, command...)
 }
 
 // boundPod is the boxe Sandbox's live pod with an identity, from its

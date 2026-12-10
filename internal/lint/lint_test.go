@@ -130,6 +130,9 @@ func TestRun(t *testing.T) {
 		}
 	}
 	for _, c := range Checks {
+		if strings.HasPrefix(c.Code, "BX4") {
+			continue // cluster-only checks; exercised by TestRunWithCluster
+		}
 		if !codes[c.Code] {
 			t.Errorf("check %s (%s) is never exercised by testdata", c.Code, c.Name)
 		}

@@ -44,9 +44,9 @@ type Sandbox struct {
 // SandboxSpec is what the Sandbox is made from. Every field except paused is
 // immutable: a different class, image, or snapshot is a different Sandbox.
 //
-// v1alpha1 has no lifetime fields. Every field's absence must allow less:
-// an absent image or size is the class's default, and an absent command,
-// args or env is the image's own and the class's.
+// Every field's absence must allow less: an absent image or size is the
+// class's default, an absent ttl is the class's maxLifetime (when set),
+// and an absent command, args or env is the image's own and the class's.
 //
 // +kubebuilder:validation:XValidation:rule="has(self.image) == has(oldSelf.image) && has(self.command) == has(oldSelf.command) && has(self.args) == has(oldSelf.args) && has(self.env) == has(oldSelf.env) && has(self.resources) == has(oldSelf.resources) && has(self.fromSnapshot) == has(oldSelf.fromSnapshot)",message="only spec.paused may be changed on an existing Sandbox; delete it and create another"
 // +kubebuilder:validation:XValidation:rule="!has(self.fromSnapshot) || (!has(self.image) && !has(self.command) && !has(self.args) && !has(self.env) && !has(self.resources))",message="fromSnapshot cannot be combined with image, command, args, env, or resources"
@@ -109,6 +109,13 @@ type SandboxSpec struct {
 	// closes its host-side egress terminator while retaining RAM and disk.
 	// +optional
 	Paused bool `json:"paused,omitempty"`
+	// TTL is how long the Sandbox may live from its creationTimestamp before
+	// boxe-controller deletes it. Must be above zero and at most the class's
+	// maxLifetime (when set), else the Sandbox is refused (TTLNotAllowed).
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.ttl is immutable"
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="ttl must be above zero"
+	TTL *metav1.Duration `json:"ttl,omitempty"`
 }
 
 // SandboxPhase summarises the Sandbox's state for people. Read the
@@ -144,6 +151,7 @@ const (
 	ReasonImageNotAllowed     = "ImageNotAllowed"
 	ReasonResourcesNotAllowed = "ResourcesNotAllowed"
 	ReasonEnvNotAllowed       = "EnvNotAllowed"
+	ReasonTTLNotAllowed       = "TTLNotAllowed"
 	ReasonSnapshotNotFound    = "SnapshotNotFound"
 	ReasonSnapshotNotReady    = "SnapshotNotReady"
 	ReasonClassChanged        = "ClassChanged"
@@ -196,6 +204,11 @@ type SandboxStatus struct {
 	// +optional
 	// +listType=atomic
 	Warnings []string `json:"warnings,omitempty"`
+	// ExpiresAt is when boxe-controller will delete the Sandbox, computed
+	// from creationTimestamp plus the effective TTL (spec.ttl or the class's
+	// maxLifetime). Absent when neither sets a lifetime.
+	// +optional
+	ExpiresAt *metav1.Time `json:"expiresAt,omitempty"`
 	// +optional
 	// +listType=map
 	// +listMapKey=type

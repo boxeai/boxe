@@ -76,6 +76,7 @@ var sandboxClassFields = map[string]noWidenField{
 	"spec.security.level":                            {absent: "NonRoot"},
 	"spec.security.addCapabilities":                  {absent: "the runtime's default set only; there is no drop field"},
 	"spec.readyCommand":                              {absent: "no readiness probe; grants nothing"},
+	"spec.maxLifetime":                               {absent: "no class lifetime cap; a Sandbox may still set spec.ttl"},
 	"spec.placement":                                 {absent: "boxe's own node selector and toleration only"},
 	"spec.placement.nodeSelector":                    {absent: "boxe's own selector only; each entry narrows"},
 	"spec.placement.tolerations":                     {absent: "boxe's own toleration only, so fewer nodes"},

@@ -14,11 +14,12 @@ description: boxectl CLI commands, flags, exit codes, test-file formats, and lin
 |---|---|---|
 | [`test`](#test) | no | Run offline EgressPolicy test files. |
 | [`explain`](#explain) | `--sandbox` only | Evaluate one outbound request and explain why (offline `-f` or live `--sandbox`). |
-| [`lint`](#lint) | no | Check policies for schema, compile, conflict, and risky-shape issues. |
+| [`lint`](#lint) | `--cluster` only | Check policies for schema, compile, conflict, risky-shape, and (with `--cluster`) live cluster issues. |
 | [`events`](#events) | yes | Inspect or follow live `boxe.decision` events across all `boxe-egress` replicas. |
 | [`doctor`](#doctor) | yes (read-only) | Check that the boxe install is healthy and a namespace is ready for Sandboxes. |
+| [`advise`](#advise) | unless `--events` | Synthesise a minimal `EgressPolicy` from denied and Audit `would_deny` decision events. |
 | [`version`](#version) | no | Print build version and API version. |
-| [`sandbox`](#sandbox) | yes | `create` (including `--from-snapshot`), `get`, `list`, `classes`, `snapshot`, `pause`, `resume`, `exec`, `shell`, `delete`. |
+| [`sandbox`](#sandbox) | yes | `create` (including `--from-snapshot`, `--ttl`), `run`, `cp`, `get`, `list`, `classes`, `snapshot`, `pause`, `resume`, `exec`, `shell`, `delete`. |
 
 Exit codes: `0` success (for `explain`, any valid decision; for `lint`, no findings ≥ `--fail-on`); `1` test/policy/command failure or a failed `doctor` check; `2` usage/flag/malformed-input error; `sandbox exec`/`shell` propagate the command's own non-zero exit code.
 
@@ -93,11 +94,12 @@ Prints the decision, verdict/reason, deciding rule, credential effect, selected/
 ## `lint`
 
 ```shell
-boxectl lint -f <policies>... [-n <ns>] [--fail-on error|warning|info|never] [-o text|json]
+boxectl lint -f <policies>... [--cluster] [--kubeconfig <file>] [--context <ctx>] [-n <ns>] [--fail-on error|warning|info|never] [-o text|json]
+boxectl lint --cluster [-n <ns>] [--kubeconfig <file>] [--context <ctx>] [--fail-on error|warning|info|never] [-o text|json]
 boxectl lint --list [-o text|json]
 ```
 
-Exits `1` if any finding has severity ≥ `--fail-on` (default `error`; ranking `error > warning > info`). Run `boxectl lint --list` for live descriptions.
+Exits `1` if any finding has severity ≥ `--fail-on` (default `error`; ranking `error > warning > info`). With `--cluster`, checks policies against live `boxe-system/boxe-install` providers, `SandboxClass`es, `Sandbox`es, and namespace fence labels (and when `-f` is omitted, loads `EgressPolicy` objects from `-n`). Run `boxectl lint --list` for live descriptions.
 
 | Code | Name | Severity | Summary |
 |---|---|---|---|
@@ -121,6 +123,9 @@ Exits `1` if any finding has severity ≥ `--fail-on` (default `error`; ranking 
 | `BX306` | `credential-every-path` | warning | Credential on rule omitting `routes`/`paths` or using `**` (reflection risk). |
 | `BX307` | `credential-uri` | error | Bundled provider URI path shape or RPC mismatch. |
 | `BX308` | `credential-provider` | info | Non-bundled provider URI must be registered in `credentialProviders`. |
+| `BX401` | `cluster-provider-missing` | error | (`--cluster`) Credential URI provider is not registered in `boxe-install`'s `credentialProviders`. |
+| `BX402` | `cluster-selector-unmatched` | warning | (`--cluster`) `sandboxSelector` matches no `SandboxClass` and no `Sandbox` in the namespace. |
+| `BX403` | `cluster-namespace-unfenced` | warning | (`--cluster`) Policy namespace is missing `boxe.ai/enabled=true`. |
 
 ## `events`
 
@@ -161,6 +166,16 @@ Each check reports a status, a one-line finding, and for `warn`/`fail` a one-lin
 
 Exits `1` when any check is `fail`; `warn` and `unknown` exit `0`. `-o json` emits `{"namespace", "ok", "checks": [{"name", "status", "finding", "fix"}]}`, where `ok` is `false` only when a check failed and `fix` is empty unless the status is `warn` or `fail`.
 
+## `advise`
+
+```shell
+boxectl advise [--sandbox <name>] [-n <ns>] [--events <file|->] [--name <policy>]
+               [--selector k=v,...] [--mode Enforce|Audit] [--tail <n>] [--since <duration>]
+               [-o yaml|json] [--kubeconfig <file>] [--context <ctx>]
+```
+
+Synthesises a minimal `EgressPolicy` from denied and Audit `would_deny` `boxe.decision` events (read live from `boxe-egress` pods, or offline from NDJSON via `--events <file|->`). Prints the generated policy YAML/JSON to stdout and summary/review notes to stderr.
+
 ## `version`
 
 `boxectl version` prints build version and `EgressPolicy` API version.
@@ -169,7 +184,11 @@ Exits `1` when any check is `fail`; `warn` and `unknown` exit `0`. `-o json` emi
 
 ```shell
 boxectl sandbox create    <name> --class <class> [--from-snapshot <snap>] [--image <ref>] [--env K=V]... [--cpu <q>] [--memory <q>]
-                          [--entrypoint <cmd>] [--no-wait] [--timeout 5m] [-- args...]
+                          [--ttl <duration>] [--entrypoint <cmd>] [--no-wait] [--timeout 5m] [-- args...]
+boxectl sandbox run       [name] --class <class> [--image <ref>] [--env K=V]... [--cpu <q>] [--memory <q>]
+                          [--ttl <duration>] [--entrypoint <cmd>] [--timeout 5m] [-c <container>] [-i] [-t] [--keep]
+                          -- <command> [args...]
+boxectl sandbox cp        [-c <container>] <src> <dst>
 boxectl sandbox get       <name>
 boxectl sandbox list
 boxectl sandbox classes
@@ -189,9 +208,11 @@ Validates choices against the `SandboxClass` locally (when readable), creates th
 
 ### `sandbox snapshot`, `pause`, `resume`, `get`, `list`, `classes`, `exec`, `shell`, `delete`
 
+- **`run`:** Creates an ephemeral Sandbox (auto-naming `run-<hex>` when `[name]` is omitted), waits for Ready, executes `<command> [args...]`, propagates its exit code, and deletes the Sandbox on exit (unless `--keep` is set).
+- **`cp`:** Copies files or directories between the local host and a Sandbox (`<local> <sandbox>:<path>` or `<sandbox>:<path> <local>`). Downloads from a Sandbox validate tar entries against path traversal, symlink/hardlink escapes, device nodes, and setuid/setgid bits.
 - **`snapshot`:** Creates a `SandboxSnapshot` from `--from <sandbox>` in the same namespace and waits until `Ready` (unless `--no-wait`).
 - **`pause` / `resume`:** Toggles `spec.paused` on the Sandbox (`true` closes egress immediately and pauses vCPUs; `false` resumes with a fresh `instance_uid` and clock/entropy fixup).
-- **`get` / `list`:** Show Sandbox phase (`Pending`, `Ready`, `Paused`, `Failed`), class, binding, SPIFFE ID, pod readiness, labels, selecting policies, and warnings.
+- **`get` / `list`:** Show Sandbox phase (`Pending`, `Ready`, `Paused`, `Failed`), class, binding, SPIFFE ID, pod readiness, labels, expiry, selecting policies, and warnings.
 - **`classes`:** Lists `SandboxClass`es you hold RBAC `use` on in the namespace, with bounds, labels, and matching policies.
 - **`exec` / `shell`:** Run a command or interactive `bash`/`sh` inside the Firecracker Guest via the Anchor Pod's `guest-exec` bridge over `pods/exec`.
 - **`delete`:** Deletes the Sandbox and waits up to `--timeout` (`2m`) for removal.

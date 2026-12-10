@@ -107,6 +107,12 @@ var (
 		"A credential URI names a bundled provider (k8s.boxe.ai, aws.boxe.ai) with a path it refuses, or an RPC it does not serve: every request the rule allows gets 403."}
 	CredentialProvider = Check{"BX308", "credential-provider", Info,
 		"A credential URI names a provider other than the bundled ones, which the install setting credentialProviders must select by that name; not checkable offline."}
+	ClusterProviderMissing = Check{"BX401", "cluster-provider-missing", Error,
+		"A credential URI names a provider that is not registered in the cluster's boxe-system/boxe-install credentialProviders."}
+	ClusterSelectorUnmatched = Check{"BX402", "cluster-selector-unmatched", Warning,
+		"The policy's sandboxSelector matches no SandboxClass and no Sandbox in its namespace."}
+	ClusterNamespaceUnfenced = Check{"BX403", "cluster-namespace-unfenced", Warning,
+		"The policy's namespace does not carry boxe.ai/enabled=true, so Sandboxes cannot run there yet."}
 )
 
 // Checks lists every check, in code order.
@@ -116,6 +122,7 @@ var Checks = []Check{
 	SpecificShadows, RoutesAddNothing, EmptyRoutes,
 	CleartextCredential, CredentialSecretGrant, CredentialUnused, CredentialHeader, CredentialMismatch, CredentialEveryPath,
 	CredentialURI, CredentialProvider,
+	ClusterProviderMissing, ClusterSelectorUnmatched, ClusterNamespaceUnfenced,
 }
 
 // Finding is one thing lint found.

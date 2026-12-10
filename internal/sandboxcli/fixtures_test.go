@@ -120,6 +120,7 @@ type fakeExec struct {
 	runs []execRun
 	err  error
 	out  string
+	fn   func(context.Context, string, string, string, []string, Streams) error
 }
 
 type execRun struct {
@@ -128,14 +129,20 @@ type execRun struct {
 	stdin, tty         bool
 }
 
-func (f *fakeExec) Exec(_ context.Context, ns, pod, container string, command []string, s Streams) error {
+func (f *fakeExec) Exec(ctx context.Context, ns, pod, container string, command []string, s Streams) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.runs = append(f.runs, execRun{ns, pod, container, command, s.Stdin != nil, s.TTY})
-	if f.out != "" && s.Stdout != nil {
-		_, _ = s.Stdout.Write([]byte(f.out))
+	fn := f.fn
+	out := f.out
+	err := f.err
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, ns, pod, container, command, s)
 	}
-	return f.err
+	if out != "" && s.Stdout != nil {
+		_, _ = s.Stdout.Write([]byte(out))
+	}
+	return err
 }
 
 type worldOpts struct {

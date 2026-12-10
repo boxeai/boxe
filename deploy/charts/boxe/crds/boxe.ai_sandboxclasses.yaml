@@ -189,6 +189,16 @@ spec:
                     those)
                   rule: self.all(k, k.startsWith('boxe.ai/') && k != 'boxe.ai/sandbox'
                     && k != 'boxe.ai/class' && k != 'boxe.ai/fenced')
+              maxLifetime:
+                description: |-
+                  MaxLifetime bounds how long a Sandbox of this class may live from its
+                  creationTimestamp before boxe-controller deletes it. A Sandbox of the
+                  class may set a shorter spec.ttl, or omit spec.ttl to inherit
+                  maxLifetime; setting a longer spec.ttl is refused (TTLNotAllowed).
+                type: string
+                x-kubernetes-validations:
+                - message: maxLifetime must be above zero
+                  rule: duration(self) > duration('0s')
               placement:
                 description: |-
                   ClassPlacement narrows where the class's Sandboxes run. boxe always adds

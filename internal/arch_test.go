@@ -38,6 +38,7 @@ func repoRoot(t *testing.T) string {
 // --- 1. Pure decision packages stay free of I/O ---
 
 var pureDecisionPackages = []string{
+	"github.com/boxeai/boxe/internal/advise",
 	"github.com/boxeai/boxe/internal/pathmatch",
 	"github.com/boxeai/boxe/internal/policy",
 	"github.com/boxeai/boxe/internal/credentialuri",
@@ -351,7 +352,7 @@ func TestNoticeMatchesDerivedFiles(t *testing.T) {
 			}
 			rel = filepath.ToSlash(rel)
 			if d.IsDir() {
-				if d.Name() == "node_modules" {
+				if d.Name() == "node_modules" || (dir == "site" && (d.Name() == "public" || d.Name() == "resources")) {
 					return filepath.SkipDir
 				}
 				repoFiles = append(repoFiles, rel)

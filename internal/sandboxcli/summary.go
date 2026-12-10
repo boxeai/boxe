@@ -45,6 +45,8 @@ type Summary struct {
 
 	EgressPolicies []PolicyStatus `json:"egressPolicies"`
 
+	ExpiresAt *metav1.Time `json:"expiresAt,omitempty"`
+
 	Warnings []string `json:"warnings"`
 }
 

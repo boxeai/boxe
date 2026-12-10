@@ -44,7 +44,10 @@ const Usage = `boxectl sandbox creates and inspects Sandboxes on your own kubeco
 
 Usage:
   boxectl sandbox create    <name> --class <class> [--from-snapshot <snap>] [--image <ref>] [--env NAME=VALUE]... [--cpu <q>] [--memory <q>]
-                            [--entrypoint <cmd>] [-n <namespace>] [--no-wait] [--timeout <duration>] [-- args...]
+                            [--ttl <duration>] [--entrypoint <cmd>] [-n <namespace>] [--no-wait] [--timeout <duration>] [-- args...]
+  boxectl sandbox run       [name] --class <class> [--image <ref>] [--env NAME=VALUE]... [--cpu <q>] [--memory <q>]
+                            [--ttl <duration>] [--entrypoint <cmd>] [-n <namespace>] [--timeout <duration>] [-c <container>] [-i] [-t] [--keep] -- <command> [args...]
+  boxectl sandbox cp        [-n <namespace>] [-c <container>] <src> <dst>
   boxectl sandbox get       <name> [-n <namespace>]
   boxectl sandbox list      [-n <namespace>]
   boxectl sandbox delete    <name> [-n <namespace>] [--no-wait] [--timeout <duration>]
@@ -118,6 +121,10 @@ func Run(args []string, env Env) int {
 	switch cmd {
 	case "create":
 		err = runCreate(rest, env)
+	case "run":
+		err = runSandboxRun(rest, env)
+	case "cp":
+		err = runCp(rest, env)
 	case "get":
 		err = runGet(rest, env)
 	case "list":

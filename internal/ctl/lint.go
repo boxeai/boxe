@@ -8,12 +8,14 @@ package ctl
 
 import (
 	"bytes"
+	"context"
 	"flag"
 	"fmt"
 	"slices"
 	"text/tabwriter"
 
 	"github.com/boxeai/boxe/internal/lint"
+	"github.com/boxeai/boxe/internal/policyfile"
 )
 
 type lintReport struct {
@@ -36,9 +38,14 @@ Exits 1 if there is a finding at or above --fail-on, and 0 otherwise.`
 func runLint(args []string, env Env) error {
 	var failOn string
 	var list bool
-	c := newFlags(env, "lint", "-f <policies>... [--fail-on error|warning|info|never] [--list]", lintHelp, func(fs *flag.FlagSet) {
+	var cluster bool
+	var kubeconfig, kubeCtx string
+	c := newFlags(env, "lint", "-f <policies>... [--cluster] [--fail-on error|warning|info|never] [--list]", lintHelp, func(fs *flag.FlagSet) {
 		fs.StringVar(&failOn, "fail-on", "error", "Lowest `severity` that makes the exit code 1: error, warning, info, or never.")
 		fs.BoolVar(&list, "list", false, "Print the checks and exit.")
+		fs.BoolVar(&cluster, "cluster", false, "Check against live cluster state (boxe-install providers, SandboxClasses, Sandboxes, namespace fence); without -f, lints EgressPolicies in -n.")
+		fs.StringVar(&kubeconfig, "kubeconfig", "", "kubeconfig `file` (for --cluster).")
+		fs.StringVar(&kubeCtx, "context", "", "kubeconfig `context` (for --cluster).")
 	})
 	rest, err := c.parse(args)
 	if err != nil {
@@ -54,20 +61,56 @@ func runLint(args []string, env Env) error {
 	if !ok {
 		return fmt.Errorf("lint: --fail-on %q is not error, warning, info or never", failOn)
 	}
-	if len(c.policies) == 0 {
-		return fmt.Errorf("lint: -f <policies> is required")
+	if len(c.policies) == 0 && !cluster {
+		return fmt.Errorf("lint: -f <policies> is required (or pass --cluster)")
 	}
-	var stdin []byte
-	if slices.Contains(c.policies, "-") {
-		if stdin, err = readAll(env); err != nil {
+	if !cluster && (kubeconfig != "" || kubeCtx != "") {
+		return fmt.Errorf("lint: --kubeconfig and --context require --cluster")
+	}
+
+	var set *policyfile.Set
+	var extraNS []string
+	if len(c.policies) > 0 {
+		var stdin []byte
+		if slices.Contains(c.policies, "-") {
+			if stdin, err = readAll(env); err != nil {
+				return err
+			}
+		}
+		l, err := load(c.policies, bytes.NewReader(stdin), c.namespace)
+		if err != nil {
 			return err
 		}
+		set = l.set
+		for _, d := range set.Documents {
+			if d.Policy != nil && d.Policy.Namespace != "" && !slices.Contains(extraNS, d.Policy.Namespace) {
+				extraNS = append(extraNS, d.Policy.Namespace)
+			}
+		}
 	}
-	l, err := load(c.policies, bytes.NewReader(stdin), c.namespace)
-	if err != nil {
-		return err
+
+	var clusterCtx *lint.ClusterContext
+	if cluster {
+		if env.LintCluster == nil {
+			return fmt.Errorf("lint --cluster: cluster support is not built in")
+		}
+		data, err := env.LintCluster(context.Background(), LiveLintRequest{
+			Kubeconfig:      kubeconfig,
+			Context:         kubeCtx,
+			Namespace:       c.namespace,
+			ExtraNamespaces: extraNS,
+			LoadPolicies:    set == nil,
+		})
+		if err != nil {
+			return err
+		}
+		clusterCtx = data.Context
+		if set == nil {
+			set = data.Policies
+		}
 	}
-	report := lintReport{Findings: lint.Run(l.set), Summary: map[lint.Severity]int{lint.Error: 0, lint.Warning: 0, lint.Info: 0}}
+
+	report := lintReport{Findings: lint.RunWithCluster(set, clusterCtx), Summary: map[lint.Severity]int{lint.Error: 0, lint.Warning: 0, lint.Info: 0}}
 	failed := false
 	for _, f := range report.Findings {
 		report.Summary[f.Severity]++
@@ -87,7 +130,7 @@ func runLint(args []string, env Env) error {
 		if len(report.Findings) > 0 {
 			fmt.Fprintln(env.Stdout)
 		}
-		fmt.Fprintf(env.Stdout, "%d policies: %d errors, %d warnings, %d info\n", len(l.set.Documents),
+		fmt.Fprintf(env.Stdout, "%d policies: %d errors, %d warnings, %d info\n", len(set.Documents),
 			report.Summary[lint.Error], report.Summary[lint.Warning], report.Summary[lint.Info])
 	}
 	if failed {

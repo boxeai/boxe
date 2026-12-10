@@ -36,7 +36,7 @@ rules:
 # boxe.ai/runner-snapshot finalizer, and writes status subresources.
 - apiGroups: [boxe.ai]
   resources: [sandboxes]
-  verbs: [get, list, watch]
+  verbs: [get, list, watch, delete]
 - apiGroups: [boxe.ai]
   resources: [sandboxes/status]
   verbs: [patch]

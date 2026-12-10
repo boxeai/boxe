@@ -39,6 +39,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, clients sandb
 		Doctor: func(args []string) int {
 			return sandboxcli.RunDoctor(args, sbEnv)
 		},
+		Advise: func(args []string) int {
+			return sandboxcli.RunAdvise(args, sbEnv)
+		},
 		ExplainLive: func(ctx context.Context, req ctl.LiveExplainRequest) (*ctl.LiveSandbox, error) {
 			c, err := clients(sandboxcli.Conn{Kubeconfig: req.Kubeconfig, Context: req.Context})
 			if err != nil {
@@ -56,6 +59,19 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, clients sandb
 				Policies:  sp.Policies,
 				Invalid:   sp.Invalid,
 			}, nil
+		},
+		LintCluster: func(ctx context.Context, req ctl.LiveLintRequest) (*ctl.LiveLintData, error) {
+			c, err := clients(sandboxcli.Conn{Kubeconfig: req.Kubeconfig, Context: req.Context})
+			if err != nil {
+				return nil, err
+			}
+			sigCtx, cancel := signal.NotifyContext(ctx, os.Interrupt)
+			defer cancel()
+			res, err := sandboxcli.LoadClusterLint(sigCtx, c, req.Namespace, req.ExtraNamespaces, req.LoadPolicies)
+			if err != nil {
+				return nil, err
+			}
+			return &ctl.LiveLintData{Context: res.Context, Policies: res.Policies}, nil
 		},
 	})
 }

@@ -78,6 +78,13 @@ type SandboxClassSpec struct {
 	// +kubebuilder:validation:MaxItems=16
 	// +listType=atomic
 	ReadyCommand []CommandArg1K `json:"readyCommand,omitempty"`
+	// MaxLifetime bounds how long a Sandbox of this class may live from its
+	// creationTimestamp before boxe-controller deletes it. A Sandbox of the
+	// class may set a shorter spec.ttl, or omit spec.ttl to inherit
+	// maxLifetime; setting a longer spec.ttl is refused (TTLNotAllowed).
+	// +optional
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="maxLifetime must be above zero"
+	MaxLifetime *metav1.Duration `json:"maxLifetime,omitempty"`
 	// +optional
 	Placement *ClassPlacement `json:"placement,omitempty"`
 }

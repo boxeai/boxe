@@ -68,7 +68,7 @@ func SummaryOfSandbox(sb *v1alpha1.Sandbox) Summary {
 		Kind: KindBoxeSandbox, Name: sb.Name, Namespace: sb.Namespace, Class: sb.Spec.ClassName,
 		State: st.Binding, Sandbox: sb.Name, Pod: st.Pod, PodUID: st.PodUID, Node: st.Node,
 		PodPhase: st.PodPhase, SPIFFEID: st.SPIFFEID, Labels: map[string]string{}, Phase: string(st.Phase),
-		Conditions: st.Conditions, EgressPolicies: []PolicyStatus{}, Warnings: []string{},
+		Conditions: st.Conditions, EgressPolicies: []PolicyStatus{}, ExpiresAt: st.ExpiresAt, Warnings: []string{},
 	}
 	for k, v := range st.Labels {
 		s.Labels[k] = v

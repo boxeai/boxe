@@ -48,6 +48,7 @@ spec:
 | `spec.security.addCapabilities` | []string | none | `Root` only; ≤41 unique Linux capability names without `CAP_` (`ALL` refused). |
 | `spec.security.runAsUser`, `spec.security.runAsGroup` | int | `1000` | `NonRoot` only; 1–2147483647 (`fsGroup` matches `runAsGroup`). |
 | `spec.readyCommand` | []string | none | Exec readiness probe (5 s period; ≤16 items, ≤1024 B each). |
+| `spec.maxLifetime` | duration | none | >0; maximum lifetime from `creationTimestamp` before `boxe-controller` deletes a Sandbox of this class (Sandboxes inherit it when `spec.ttl` is omitted, or may request a shorter `spec.ttl`). |
 | `spec.placement`, `spec.placement.nodeSelector` | object / map | none | ≤8 labels ANDed with boxe's `boxe.ai/sandbox-node: "true"` (may not set `boxe.ai/sandbox-node`). |
 | `spec.placement.tolerations` | list | none | ≤8 tolerations added to boxe's own; wildcard keys refused. |
 | `spec.placement.tolerations[].key`, `spec.placement.tolerations[].operator`, `spec.placement.tolerations[].value`, `spec.placement.tolerations[].effect`, `spec.placement.tolerations[].tolerationSeconds` | fields | key req / `Equal` | Standard Kubernetes toleration fields (`key` non-empty). |

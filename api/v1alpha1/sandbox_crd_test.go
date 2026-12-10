@@ -69,6 +69,7 @@ var sandboxSpecFields = map[string]noWidenField{
 	"spec.resources.memory": {absent: "the class's default memory"},
 	"spec.fromSnapshot":     {absent: "cold boot from image; grants nothing"},
 	"spec.paused":           {absent: "running (not paused); grants nothing"},
+	"spec.ttl":              {absent: "the class's maxLifetime when set, else no automatic expiry"},
 }
 
 // walkSpec holds a schema to the no-widening rule (docs/dev/design-decisions.md,

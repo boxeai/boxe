@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
 )
 
 func printSummary(env Env, f *flags, s Summary) error {
@@ -49,6 +50,9 @@ func writeSummary(w io.Writer, s Summary) {
 	}
 	fmt.Fprintf(tw, "SPIFFE ID:\t%s\n", s.SPIFFEID)
 	fmt.Fprintf(tw, "Labels:\t%s\n", labelsText(s.Labels))
+	if s.ExpiresAt != nil {
+		fmt.Fprintf(tw, "Expires:\t%s\n", s.ExpiresAt.UTC().Format(time.RFC3339))
+	}
 	_ = tw.Flush()
 
 	fmt.Fprintln(w, "\nEgress Policies:")

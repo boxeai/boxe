@@ -127,19 +127,31 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 		return 0, nil
 	}
 
+	expiresAt := existingExpiresAt(&sb)
+	if expiresAt != nil && !r.now().Before(expiresAt.Time) {
+		return r.reapExpired(ctx, &sb, expiresAt.Time)
+	}
+
 	pods := r.Kube.CoreV1().Pods(ns)
 	pod, err := pods.Get(ctx, name, metav1.GetOptions{})
 	class := sb.Status.Class
+	var ttl time.Duration
 	switch {
 	case err == nil:
 		if !sandboxrender.Controls(&sb, pod) {
 			if pod.DeletionTimestamp != nil {
-				return RequeuePending, nil
+				return requeueWithExpiry(RequeuePending, expiresAt, r.now()), nil
 			}
-			return r.fail(ctx, &sb, failure{
+			after, ferr := r.fail(ctx, &sb, failure{
 				v1alpha1.ReasonPodNotOwned,
 				fmt.Sprintf("a Pod named %s already exists in %s and is not this Sandbox's: boxe never adopts a Pod; delete one of them, or use another name", name, ns),
-			}, class, RequeueFailed)
+			}, class, expiresAt, RequeueFailed)
+			return requeueWithExpiry(after, expiresAt, r.now()), ferr
+		}
+		if sb.Status.ObservedGeneration == 0 && sb.Status.ExpiresAt == nil && sb.Spec.TTL == nil {
+			if c, _, cerr := r.readClass(ctx, sb.Spec.ClassName); cerr == nil && c != nil && c.Spec.MaxLifetime != nil && c.Spec.MaxLifetime.Duration > 0 {
+				ttl = c.Spec.MaxLifetime.Duration
+			}
 		}
 		if rawSpec := pod.Annotations[podspec.AnnotationVMSpec]; rawSpec != "" {
 			if vmSpec, uerr := podspec.Unmarshal(rawSpec); uerr == nil && vmSpec.Paused != sb.Spec.Paused {
@@ -147,7 +159,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 				updated, merr := vmSpec.Marshal()
 				if merr != nil {
 					r.count("error")
-					return RequeuePending, fmt.Errorf("marshalling paused vm-spec for %s/%s: %w", ns, name, merr)
+					return requeueWithExpiry(RequeuePending, expiresAt, r.now()), fmt.Errorf("marshalling paused vm-spec for %s/%s: %w", ns, name, merr)
 				}
 				patch, _ := json.Marshal(map[string]any{
 					"metadata": map[string]any{
@@ -157,32 +169,48 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 				patched, perr := pods.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{FieldManager: FieldManager})
 				if perr != nil {
 					r.count("error")
-					return RequeuePending, fmt.Errorf("patching paused state on Anchor Pod %s/%s: %w", ns, name, perr)
+					return requeueWithExpiry(RequeuePending, expiresAt, r.now()), fmt.Errorf("patching paused state on Anchor Pod %s/%s: %w", ns, name, perr)
 				}
 				pod = patched
 			}
 		}
 	case apierrors.IsNotFound(err):
 		var f *failure
-		pod, class, f, err = r.createPod(ctx, &sb)
+		pod, class, ttl, f, err = r.createPod(ctx, &sb)
+		if expiresAt == nil && ttl > 0 && !sb.CreationTimestamp.IsZero() {
+			t := metav1.NewTime(sb.CreationTimestamp.Add(ttl))
+			expiresAt = &t
+		}
+		if expiresAt != nil && !r.now().Before(expiresAt.Time) {
+			return r.reapExpired(ctx, &sb, expiresAt.Time)
+		}
 		switch {
 		case err != nil:
 			r.count("error")
-			return RequeueFailed, err
+			return requeueWithExpiry(RequeueFailed, expiresAt, r.now()), err
 		case f != nil:
-			return r.fail(ctx, &sb, *f, class, RequeueFailed)
+			after, ferr := r.fail(ctx, &sb, *f, class, expiresAt, RequeueFailed)
+			return requeueWithExpiry(after, expiresAt, r.now()), ferr
 		case pod == nil:
-			return RequeuePending, nil
+			return requeueWithExpiry(RequeuePending, expiresAt, r.now()), nil
 		}
 	default:
 		r.count("error")
-		return RequeueFailed, fmt.Errorf("reading Pod %s/%s: %w", ns, name, err)
+		return requeueWithExpiry(RequeueFailed, expiresAt, r.now()), fmt.Errorf("reading Pod %s/%s: %w", ns, name, err)
+	}
+	if expiresAt == nil && ttl > 0 && !sb.CreationTimestamp.IsZero() {
+		t := metav1.NewTime(sb.CreationTimestamp.Add(ttl))
+		expiresAt = &t
+	}
+	if expiresAt != nil && !r.now().Before(expiresAt.Time) {
+		return r.reapExpired(ctx, &sb, expiresAt.Time)
 	}
 
 	c := &sandboxcli.Clients{Kube: r.Kube, Dynamic: r.Dynamic}
 	sum := sandboxcli.SandboxSummary(ctx, c, &sb, pod, r.TrustDomain)
 	st := sandboxcli.StatusFromSummary(sum)
 	st.Class = class
+	st.ExpiresAt = expiresAt
 	podCreated := metav1.Condition{
 		Type:    v1alpha1.ConditionPodCreated,
 		Status:  metav1.ConditionTrue,
@@ -209,20 +237,20 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 	}
 	if err := r.writeStatus(ctx, &sb, st, podCreated, readyCond); err != nil {
 		r.count("error")
-		return RequeuePending, err
+		return requeueWithExpiry(RequeuePending, expiresAt, r.now()), err
 	}
 	r.count(string(st.Phase))
 	if st.Phase == v1alpha1.SandboxReady || st.Phase == v1alpha1.SandboxPaused {
-		return r.Resync, nil
+		return requeueWithExpiry(r.Resync, expiresAt, r.now()), nil
 	}
-	return RequeuePending, nil
+	return requeueWithExpiry(RequeuePending, expiresAt, r.now()), nil
 }
 
-func (r *Reconciler) createPod(ctx context.Context, sb *v1alpha1.Sandbox) (*corev1.Pod, *v1alpha1.SandboxClassRef, *failure, error) {
+func (r *Reconciler) createPod(ctx context.Context, sb *v1alpha1.Sandbox) (*corev1.Pod, *v1alpha1.SandboxClassRef, time.Duration, *failure, error) {
 	class := sb.Status.Class
 	c, f, err := r.readClass(ctx, sb.Spec.ClassName)
 	if f != nil || err != nil {
-		return nil, class, f, err
+		return nil, class, 0, f, err
 	}
 	class = &v1alpha1.SandboxClassRef{Name: c.Name, UID: string(c.UID), Generation: c.Generation}
 	var pinNode, snapUID string
@@ -230,23 +258,23 @@ func (r *Reconciler) createPod(ctx context.Context, sb *v1alpha1.Sandbox) (*core
 	if sb.Spec.FromSnapshot != nil {
 		su, serr := r.Dynamic.Resource(SnapshotGVR).Namespace(sb.Namespace).Get(ctx, *sb.Spec.FromSnapshot, metav1.GetOptions{})
 		if apierrors.IsNotFound(serr) {
-			return nil, class, &failure{v1alpha1.ReasonSnapshotNotFound, fmt.Sprintf("SandboxSnapshot %s/%s not found", sb.Namespace, *sb.Spec.FromSnapshot)}, nil
+			return nil, class, 0, &failure{v1alpha1.ReasonSnapshotNotFound, fmt.Sprintf("SandboxSnapshot %s/%s not found", sb.Namespace, *sb.Spec.FromSnapshot)}, nil
 		}
 		if serr != nil {
-			return nil, class, nil, fmt.Errorf("reading SandboxSnapshot %s/%s: %w", sb.Namespace, *sb.Spec.FromSnapshot, serr)
+			return nil, class, 0, nil, fmt.Errorf("reading SandboxSnapshot %s/%s: %w", sb.Namespace, *sb.Spec.FromSnapshot, serr)
 		}
 		var snap v1alpha1.SandboxSnapshot
 		if derr := runtime.DefaultUnstructuredConverter.FromUnstructured(su.Object, &snap); derr != nil {
-			return nil, class, nil, derr
+			return nil, class, 0, nil, derr
 		}
 		if snap.DeletionTimestamp != nil {
-			return nil, class, &failure{v1alpha1.ReasonSnapshotNotReady, fmt.Sprintf("SandboxSnapshot %s/%s is being deleted", sb.Namespace, snap.Name)}, nil
+			return nil, class, 0, &failure{v1alpha1.ReasonSnapshotNotReady, fmt.Sprintf("SandboxSnapshot %s/%s is being deleted", sb.Namespace, snap.Name)}, nil
 		}
 		if snap.Status.Phase != v1alpha1.SnapshotReady || snap.Status.Node == "" {
-			return nil, class, &failure{v1alpha1.ReasonSnapshotNotReady, fmt.Sprintf("SandboxSnapshot %s/%s is %q, not Ready", sb.Namespace, snap.Name, snap.Status.Phase)}, nil
+			return nil, class, 0, &failure{v1alpha1.ReasonSnapshotNotReady, fmt.Sprintf("SandboxSnapshot %s/%s is %q, not Ready", sb.Namespace, snap.Name, snap.Status.Phase)}, nil
 		}
 		if snap.Status.Class == nil || snap.Status.Class.Name != c.Name || snap.Status.Class.UID != string(c.UID) || snap.Status.Class.Generation != c.Generation {
-			return nil, class, &failure{v1alpha1.ReasonClassChanged, fmt.Sprintf("SandboxClass %s changed since SandboxSnapshot %s was taken", c.Name, snap.Name)}, nil
+			return nil, class, 0, &failure{v1alpha1.ReasonClassChanged, fmt.Sprintf("SandboxClass %s changed since SandboxSnapshot %s was taken", c.Name, snap.Name)}, nil
 		}
 		pinNode = snap.Status.Node
 		snapUID = string(snap.UID)
@@ -263,42 +291,46 @@ func (r *Reconciler) createPod(ctx context.Context, sb *v1alpha1.Sandbox) (*core
 	}
 	pod, ref := sandboxrender.Pod(c, renderSB, r.Render)
 	if ref != nil {
-		return nil, class, &failure{ref.Reason, ref.Message}, nil //nolint:nilerr // typed render refusal recorded in Sandbox status, not a controller error
+		return nil, class, 0, &failure{ref.Reason, ref.Message}, nil //nolint:nilerr // typed render refusal recorded in Sandbox status, not a controller error
+	}
+	var ttl time.Duration
+	if res, _ := sandboxrender.Resolve(c, renderSB); res.TTL > 0 {
+		ttl = res.TTL
 	}
 	if pinNode != "" {
 		if pod.Spec.NodeSelector == nil {
 			pod.Spec.NodeSelector = map[string]string{}
 		}
 		if existing, ok := pod.Spec.NodeSelector["kubernetes.io/hostname"]; ok && existing != pinNode {
-			return nil, class, &failure{v1alpha1.ReasonSnapshotNotReady, fmt.Sprintf("class placement pins node %q, conflicting with snapshot node %q", existing, pinNode)}, nil
+			return nil, class, ttl, &failure{v1alpha1.ReasonSnapshotNotReady, fmt.Sprintf("class placement pins node %q, conflicting with snapshot node %q", existing, pinNode)}, nil
 		}
 		pod.Spec.NodeSelector["kubernetes.io/hostname"] = pinNode
 		vmSpec, uerr := podspec.Unmarshal(pod.Annotations[podspec.AnnotationVMSpec])
 		if uerr != nil {
-			return nil, class, nil, fmt.Errorf("decoding rendered vm-spec: %w", uerr)
+			return nil, class, ttl, nil, fmt.Errorf("decoding rendered vm-spec: %w", uerr)
 		}
 		vmSpec.FromSnapshot = snapUID
 		updated, merr := vmSpec.Marshal()
 		if merr != nil {
-			return nil, class, nil, fmt.Errorf("encoding snapshot vm-spec: %w", merr)
+			return nil, class, ttl, nil, fmt.Errorf("encoding snapshot vm-spec: %w", merr)
 		}
 		pod.Annotations[podspec.AnnotationVMSpec] = updated
 	}
 	if err := r.ensureAnchorDenyAllNetPol(ctx, sb.Namespace); err != nil {
-		return nil, class, nil, fmt.Errorf("reconcile anchor NetworkPolicy in %s: %w", sb.Namespace, err)
+		return nil, class, ttl, nil, fmt.Errorf("reconcile anchor NetworkPolicy in %s: %w", sb.Namespace, err)
 	}
 	created, err := r.Kube.CoreV1().Pods(sb.Namespace).Create(ctx, pod, metav1.CreateOptions{FieldManager: FieldManager})
 	switch {
 	case err == nil:
 		r.Log.Info("Sandbox Pod created", "namespace", sb.Namespace, "sandbox", sb.Name, "sandbox_uid", string(sb.UID),
 			"class", c.Name, "class_uid", string(c.UID), "class_generation", c.Generation, "level", sandboxrender.Level(c))
-		return created, class, nil, nil
+		return created, class, ttl, nil, nil
 	case apierrors.IsAlreadyExists(err):
-		return nil, class, nil, nil
+		return nil, class, ttl, nil, nil
 	}
 	msg := apiMessage(err)
 	r.Log.Warn("Sandbox Pod create refused", "namespace", sb.Namespace, "sandbox", sb.Name, "err", msg)
-	return nil, class, &failure{v1alpha1.ReasonPodRefused, "the API server refused the Pod: " + msg}, nil //nolint:nilerr // API server refusal recorded in Sandbox status
+	return nil, class, ttl, &failure{v1alpha1.ReasonPodRefused, "the API server refused the Pod: " + msg}, nil //nolint:nilerr // API server refusal recorded in Sandbox status
 }
 
 // AnchorDenyAllNetPolName is the per-namespace deny-all NetworkPolicy that
@@ -378,8 +410,55 @@ func apiMessage(err error) string {
 	return err.Error()
 }
 
-func (r *Reconciler) fail(ctx context.Context, sb *v1alpha1.Sandbox, f failure, class *v1alpha1.SandboxClassRef, requeue time.Duration) (time.Duration, error) {
-	st := v1alpha1.SandboxStatus{Phase: v1alpha1.SandboxFailed, Class: class}
+func existingExpiresAt(sb *v1alpha1.Sandbox) *metav1.Time {
+	if sb.Status.ExpiresAt != nil {
+		t := *sb.Status.ExpiresAt
+		return &t
+	}
+	if sb.Spec.TTL != nil && sb.Spec.TTL.Duration > 0 && !sb.CreationTimestamp.IsZero() {
+		t := metav1.NewTime(sb.CreationTimestamp.Add(sb.Spec.TTL.Duration))
+		return &t
+	}
+	return nil
+}
+
+func requeueWithExpiry(after time.Duration, expiresAt *metav1.Time, now time.Time) time.Duration {
+	if expiresAt == nil {
+		return after
+	}
+	rem := expiresAt.Sub(now)
+	if rem <= 0 {
+		return time.Second
+	}
+	if after <= 0 || rem < after {
+		return rem
+	}
+	return after
+}
+
+// reapExpired deletes an expired Sandbox, guarded by its UID so a recreated
+// Sandbox of the same name is never deleted.
+func (r *Reconciler) reapExpired(ctx context.Context, sb *v1alpha1.Sandbox, expiresAt time.Time) (time.Duration, error) {
+	uid := sb.UID
+	err := r.Dynamic.Resource(sandboxcli.BoxeSandboxGVR).Namespace(sb.Namespace).Delete(ctx, sb.Name, metav1.DeleteOptions{
+		Preconditions: &metav1.Preconditions{UID: &uid},
+	})
+	switch {
+	case err == nil:
+		r.Log.Info("Sandbox expired; reaped", "namespace", sb.Namespace, "sandbox", sb.Name, "sandbox_uid", string(sb.UID),
+			"expires_at", expiresAt.UTC().Format(time.RFC3339))
+		r.count("expired")
+		return 0, nil
+	case apierrors.IsNotFound(err), apierrors.IsConflict(err):
+		return 0, nil
+	default:
+		r.count("error")
+		return RequeueFailed, fmt.Errorf("reaping expired Sandbox %s/%s: %w", sb.Namespace, sb.Name, err)
+	}
+}
+
+func (r *Reconciler) fail(ctx context.Context, sb *v1alpha1.Sandbox, f failure, class *v1alpha1.SandboxClassRef, expiresAt *metav1.Time, requeue time.Duration) (time.Duration, error) {
+	st := v1alpha1.SandboxStatus{Phase: v1alpha1.SandboxFailed, Class: class, ExpiresAt: expiresAt}
 	podCreated := metav1.Condition{Type: v1alpha1.ConditionPodCreated, Status: metav1.ConditionFalse, Reason: f.reason, Message: f.message}
 	readyCond := metav1.Condition{Type: v1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: f.reason, Message: f.message}
 	if err := r.writeStatus(ctx, sb, st, podCreated, readyCond); err != nil {

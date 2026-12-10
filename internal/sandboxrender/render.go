@@ -40,6 +40,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -149,6 +150,9 @@ type Resolved struct {
 	Level  v1alpha1.SecurityLevel
 	// UID and GID are level NonRoot's; unused at the other levels.
 	UID, GID int64
+	// TTL is the effective lifetime from creationTimestamp (0 when neither
+	// the Sandbox nor its class sets one).
+	TTL time.Duration
 }
 
 // IDs are the UID and GID of the class's level NonRoot: its runAsUser and
@@ -303,6 +307,9 @@ func ValidateClass(c *v1alpha1.SandboxClass, s Settings) error {
 		if len(a) > 1024 {
 			add("readyCommand[%d] is longer than 1024 bytes", i)
 		}
+	}
+	if sp.MaxLifetime != nil && sp.MaxLifetime.Duration <= 0 {
+		add("maxLifetime %s must be above zero", sp.MaxLifetime.Duration)
 	}
 	if pl := sp.Placement; pl != nil {
 		if len(pl.NodeSelector) > 8 {
@@ -506,6 +513,18 @@ func Resolve(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox) (Resolved, *Refusal
 	}
 	if len(sb.Spec.Command) > 64 || len(sb.Spec.Args) > 64 {
 		return r, refuse(v1alpha1.ReasonClassNotAccepted, "command and args are at most 64 items each")
+	}
+	if c.Spec.MaxLifetime != nil {
+		r.TTL = c.Spec.MaxLifetime.Duration
+	}
+	if sb.Spec.TTL != nil {
+		if sb.Spec.TTL.Duration <= 0 {
+			return r, refuse(v1alpha1.ReasonTTLNotAllowed, "ttl %s must be above zero", sb.Spec.TTL.Duration)
+		}
+		if c.Spec.MaxLifetime != nil && sb.Spec.TTL.Duration > c.Spec.MaxLifetime.Duration {
+			return r, refuse(v1alpha1.ReasonTTLNotAllowed, "ttl %s is above SandboxClass %s's maxLifetime %s", sb.Spec.TTL.Duration, c.Name, c.Spec.MaxLifetime.Duration)
+		}
+		r.TTL = sb.Spec.TTL.Duration
 	}
 	return r, nil
 }

@@ -442,3 +442,58 @@ func TestClassAccepted(t *testing.T) {
 		}
 	}
 }
+
+func TestTTLReaping(t *testing.T) {
+	created := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	now := created.Add(5 * time.Minute)
+
+	spec := classSpec()
+	spec["maxLifetime"] = "10m"
+	sb := boxe("alice")
+	sb.SetCreationTimestamp(metav1.NewTime(created))
+
+	w := newWorld(t, nil, sb, class(spec))
+	w.r.Now = func() time.Time { return now }
+
+	// First reconcile: renders backend, computes ExpiresAt = created + 10m,
+	// and caps requeue to remaining lifetime (or Pending interval if shorter).
+	after, err := w.r.Reconcile(context.Background(), ns, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := w.status()
+	if st.ExpiresAt == nil || !st.ExpiresAt.Time.Equal(created.Add(10*time.Minute)) {
+		t.Fatalf("ExpiresAt = %v, want %v", st.ExpiresAt, created.Add(10*time.Minute))
+	}
+	if after <= 0 || after > 5*time.Minute {
+		t.Fatalf("after = %s, want <= 5m", after)
+	}
+
+	// Advance past ExpiresAt: reconciler deletes the Sandbox with UID precondition.
+	now = created.Add(10 * time.Minute)
+	after, err = w.r.Reconcile(context.Background(), ns, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after != 0 {
+		t.Fatalf("after = %s, want 0 after reaping", after)
+	}
+	if _, err := w.dyn.Resource(sandboxcli.BoxeSandboxGVR).Namespace(ns).Get(context.Background(), name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected Sandbox to be deleted, got err=%v", err)
+	}
+}
+
+func TestTTLRefused(t *testing.T) {
+	spec := classSpec()
+	spec["maxLifetime"] = "10m"
+	sb := boxeWith("alice", map[string]any{"className": "coding", "ttl": "1h"})
+	w := newWorld(t, nil, sb, class(spec))
+	if err := w.reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	st := w.status()
+	cond := meta.FindStatusCondition(st.Conditions, v1alpha1.ConditionPodCreated)
+	if st.Phase != v1alpha1.SandboxFailed || cond == nil || cond.Reason != v1alpha1.ReasonTTLNotAllowed {
+		t.Fatalf("got phase=%s cond=%+v, want Failed/TTLNotAllowed", st.Phase, cond)
+	}
+}

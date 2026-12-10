@@ -27,13 +27,12 @@ Everything so far runs on `boxe-fc-dev` with AWS simulated by Floci. Remaining v
 ## After v1
 
 Roughly by payoff:
-- Policy advisor turning denied decision events into proposed rules.
 - Refreshing Credential Providers (OAuth refresh, GitHub App tokens, token exchange) and Vault / AWS Secrets Manager providers.
 - Protocol-aware rules (MCP, GraphQL) and route query-string constraints (requires a new API version once v1alpha1 freezes).
 - Egress rate/bandwidth limits and quotas; hostname-bound raw TCP (SSH, databases).
 - Presigned URLs, SigV4A, and chunk-signed AWS uploads (`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`).
 - Sandbox ingress (if demand warrants a dedicated design); policy-aware model router.
-- `imagePullSecrets` and max Sandbox lifetime on `SandboxClass`.
+- `imagePullSecrets` on `SandboxClass`.
 - Per-node pre-baked class templates (replicating or baking snapshots on each sandbox node) and disk-backed hibernate built on `SandboxSnapshot` if there is demand.
 
 *(Never possible in this design: per-program egress rules, which would trust the Guest.)*
