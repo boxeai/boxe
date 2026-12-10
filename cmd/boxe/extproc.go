@@ -135,6 +135,7 @@ func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("loading component certificate: %w", err)
 	}
+	go src.Watch(ctx)
 
 	tables := &egress.Tables{Log: log, Recent: *recent, Retain: 24 * time.Hour, BodyLimit: uint32(*bodyLimit)}
 	reg := decisionlog.NewRegistry()

@@ -61,6 +61,7 @@ func runCredproviderAWS(ctx context.Context, args []string, log *slog.Logger) er
 	if err != nil {
 		return fmt.Errorf("loading component certificate: %w", err)
 	}
+	go src.Watch(ctx)
 	identityID, err := spiffeid.Component(*trustDomain, *namespace, "boxe-identity")
 	if err != nil {
 		return err

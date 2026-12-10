@@ -15,6 +15,7 @@ package tlsconfig
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -109,6 +110,40 @@ func (s *Source) current() (*tls.Certificate, *x509.CertPool) {
 	s.mu.Unlock()
 	s.notify(rotated)
 	return cert, roots
+}
+
+// Reload re-reads the certificate, key, and trust bundle files immediately,
+// invoking OnRotate if the leaf changed. Errors are logged and the previous
+// material is kept.
+func (s *Source) Reload() {
+	s.mu.Lock()
+	rotated, err := s.reloadLocked()
+	if err != nil {
+		slog.Error("reloading component certificate; keeping the previous one",
+			"cert", s.certPath, "key", s.keyPath, "trustBundle", s.bundlePath, "err", err)
+	}
+	s.mu.Unlock()
+	s.notify(rotated)
+}
+
+// Watch periodically reloads the certificate, key, and trust bundle files
+// until ctx is cancelled, so rotations take effect and invoke OnRotate even
+// when no TLS handshake is taking place.
+func (s *Source) Watch(ctx context.Context) {
+	interval := s.refreshInterval
+	if interval <= 0 {
+		interval = DefaultRefreshInterval
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.Reload()
+		}
+	}
 }
 
 func (s *Source) notify(leaf *x509.Certificate) {

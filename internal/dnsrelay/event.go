@@ -23,6 +23,7 @@ const (
 	ReasonPolicyUnknown  Reason = "policy_unknown"
 	ReasonQueryRefused   Reason = "query_refused"
 	ReasonQueryMalformed Reason = "query_malformed"
+	ReasonRateLimited    Reason = "rate_limited"
 )
 
 // Event is one decision event of stage dns, field for field as the contract

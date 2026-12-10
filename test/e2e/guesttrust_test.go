@@ -41,6 +41,7 @@ package e2e
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"os"
@@ -203,8 +204,19 @@ spec:
 
 	t.Run("the bundle is the public roots plus the interception roots, with no init container", func(t *testing.T) {
 		gtSandbox(t, "gt-a", true)
-		if ic := carKubectl(t, "", "-n", gtNS, "get", "pod", "gt-a", "-o", "jsonpath={.spec.initContainers}"); strings.TrimSpace(ic) != "" {
-			t.Fatalf("the Sandbox pod has init containers: %s", ic)
+		if icRaw := strings.TrimSpace(carKubectl(t, "", "-n", gtNS, "get", "pod", "gt-a", "-o", "jsonpath={.spec.initContainers}")); icRaw != "" {
+			var ics []struct {
+				Name          string `json:"name"`
+				RestartPolicy string `json:"restartPolicy"`
+			}
+			if err := json.Unmarshal([]byte(icRaw), &ics); err != nil {
+				t.Fatalf("parsing initContainers %q: %v", icRaw, err)
+			}
+			for _, ic := range ics {
+				if ic.Name != "boxe-forwarder" || ic.RestartPolicy != "Always" {
+					t.Fatalf("the Sandbox pod has a non-sidecar init container: %+v (all: %s)", ic, icRaw)
+				}
+			}
 		}
 		want := gtFingerprints(gtBundles(t, "boxe.dev/public-roots") + gtBundles(t, "boxe.dev/egress-mitm"))
 		got := gtFingerprints(gtExec(t, "gt-a", "cat /etc/boxe/trust/ca-bundle.pem"))

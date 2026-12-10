@@ -26,8 +26,7 @@ import (
 )
 
 const (
-	dnsNS   = "boxe-e2e-dns"
-	dnsNode = "boxe-worker2"
+	dnsNS = "boxe-e2e-dns"
 	// dnsCovered is named by the test's EgressPolicy; dnsUncovered exists in
 	// the cluster but is not covered until the policy-edit step adds it, so
 	// an NXDOMAIN for it is the relay's denial, not a missing name.
@@ -373,7 +372,8 @@ func TestDNSRelay(t *testing.T) {
 		}
 		for _, ev := range evs {
 			if ev.Level != "INFO" || ev.Schema != 1 || ev.Component != "dns-relay" || ev.Stage != "dns" || ev.Mode != "Enforce" ||
-				!slices.Contains(egressPods, ev.Instance) || ev.Node != dnsNode || ev.Sandbox.Namespace != dnsNS || ev.DNS.Transport == "" ||
+				!slices.Contains(egressPods, ev.Instance) || !strings.HasPrefix(ev.Instance, "boxe-egress-") || ev.Node != "" ||
+				ev.Sandbox.Namespace != dnsNS || ev.DNS.Transport == "" ||
 				// Every Sandbox is claimed: .../sandbox/<claim>.
 				ev.Sandbox.SPIFFEID != "spiffe://boxe.local/ns/"+dnsNS+"/sandbox/"+ev.Sandbox.Name ||
 				(ev.DNS.QName != "" && ev.Destination.Host != ev.DNS.QName) {

@@ -18,6 +18,7 @@ done
 # read namespace Secrets.
 kubectl --context "$CTX" delete clusterrolebinding boxe-e2e-pin-provider --ignore-not-found >/dev/null
 kubectl --context "$CTX" -n boxe-system delete serviceaccount boxe-e2e-pin-provider --ignore-not-found >/dev/null
+kubectl --context "$CTX" -n boxe-system delete secret boxe-e2e-pin-provider-id --ignore-not-found >/dev/null
 left="$(kubectl --context "$CTX" get namespaces -o name | sed -n 's|^namespace/\(boxe-e2e-.*\)$|\1|p')"
 [ -n "$left" ] || exit 0
 echo "deleting e2e namespaces a previous run left: ${left//$'\n'/ }"

@@ -84,6 +84,22 @@ func New(cfg Config) *Relay {
 	return &Relay{cfg: cfg}
 }
 
+// RecordRateLimited emits a dns-relay deny decision event when boxe-egress
+// refuses a Sandbox's DNS query at its rate or connection limiter before
+// forwarding to Handle, so no refused query is dropped silently.
+func (r *Relay) RecordRateLimited(b sandboxbinding.Binding, transport string) {
+	if r == nil || r.cfg.Events == nil {
+		return
+	}
+	if transport != "tcp" {
+		transport = "udp"
+	}
+	ev := r.cfg.Events.newEvent(b, transport)
+	ev.Reason = ReasonRateLimited
+	ev.DNS.RCode = rcodeName(dnsmessage.RCodeServerFailure)
+	r.cfg.Events.emit(ev)
+}
+
 // Handle decides one DNS query for an authenticated Sandbox binding b and
 // returns the wire-format DNS answer, or nil when nothing should be sent
 // (truncated header or response bit set). transport is "udp" or "tcp" (any
