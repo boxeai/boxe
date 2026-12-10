@@ -9,7 +9,13 @@
     (dict "k" "Kind" "v" "Sandbox (box)")
     (dict "k" "API Group" "v" "boxe.ai/v1alpha1")
     (dict "k" "Scope" "v" "Namespaced")
-    (dict "k" "Isolation" "v" "Kata microVM")
+    (dict "k" "Isolation" "v" "Firecracker microVM")
+  )
+  "docs/reference/sandboxsnapshot.md" (slice
+    (dict "k" "Kind" "v" "SandboxSnapshot (boxsnap)")
+    (dict "k" "API Group" "v" "boxe.ai/v1alpha1")
+    (dict "k" "Scope" "v" "Namespaced")
+    (dict "k" "Storage" "v" "Memory + XFS reflink disk")
   )
   "docs/reference/sandboxclass.md" (slice
     (dict "k" "Kind" "v" "SandboxClass (boxclass)")
@@ -51,7 +57,7 @@
     (dict "k" "Guest Model" "v" "Always hostile (real root)")
     (dict "k" "Enforcement" "v" "Outside VM (node + gateway)")
     (dict "k" "Failure Mode" "v" "Fail-closed")
-    (dict "k" "Proof" "v" "E2E Kata tests from Guest")
+    (dict "k" "Proof" "v" "E2E Firecracker tests from Guest")
   )
   "GLOSSARY.md" (slice
     (dict "k" "Scope" "v" "Canonical vocabulary")

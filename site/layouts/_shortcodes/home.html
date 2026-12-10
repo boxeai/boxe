@@ -7,8 +7,8 @@
     <div class="bx-wrap">
       <div class="bx-dateline">
         <span><span class="bx-dateline__sq" aria-hidden="true"></span>BOXE // KUBERNETES AGENT SANDBOXES</span>
-        <span>KATA MICROVMS + EXTERNAL ENFORCEMENT</span>
-        <span class="bx-dateline__status">PRE-RELEASE · TESTED ON KIND</span>
+        <span>FIRECRACKER MICROVMS + EXTERNAL ENFORCEMENT</span>
+        <span class="bx-dateline__status">PRE-RELEASE · LINUX KVM + KUBERNETES</span>
       </div>
 
       <div class="bx-masthead__grid">
@@ -18,8 +18,8 @@
             <span class="bx-masthead__punch">NOTHING LEAVES UNCHECKED.</span>
           </h1>
           <p class="bx-masthead__lead">
-            boxe puts untrusted agent workloads inside Kata microVMs. The Guest can be root,
-            run Docker, and build images. Everything it sends out is authenticated, policed,
+            boxe puts untrusted agent workloads inside Firecracker microVMs. The Guest can be root,
+            run Docker and <code>kind</code>, and snapshot or fork in milliseconds. Everything it sends out is authenticated, policed,
             and given its credentials outside the VM — real secrets never enter the ring.
           </p>
 
@@ -37,7 +37,7 @@
 
           <div class="bx-masthead__actions">
             <a class="bx-btn bx-btn--primary" href="{{ "docs/get-started/quickstart/" | relURL }}">
-              Start on kind <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+              Run the quickstart <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
             </a>
             <a class="bx-btn bx-btn--ink" href="{{ "docs/get-started/overview/" | relURL }}">
               How it works
@@ -67,14 +67,14 @@
               <span class="bx-rope-corner bx-rope-corner--br" aria-hidden="true"></span>
 
               <div class="bx-ring-diagram__inside">
-                <div class="bx-ring-diagram__badge">INSIDE THE RING · KATA MICROVM (HOSTILE)</div>
+                <div class="bx-ring-diagram__badge">INSIDE THE RING · FIRECRACKER MICROVM (HOSTILE)</div>
                 <div class="bx-ring-diagram__center">
                   <div class="bx-ring-diagram__mascot">
                     {{ with resources.Get "icons/logo.svg" }}<img src="{{ .RelPermalink }}" alt="boxe mascot: a cardboard sandbox wearing red boxing gloves" width="164" height="164">{{ end }}
                   </div>
                   <ul class="bx-ring-diagram__facts">
                     <li><strong>UID 0 / root</strong> + own kernel</li>
-                    <li><strong>Docker</strong> &amp; package installs</li>
+                    <li><strong>Docker</strong>, <code>kind</code> &amp; snapshots</li>
                     <li><strong>Placeholder</strong> keys only</li>
                   </ul>
                 </div>
@@ -84,8 +84,8 @@
             <div class="bx-ring-diagram__egress-bar">
               <div class="bx-ring-diagram__node">
                 <span class="bx-ring-diagram__k">NODE FENCE</span>
-                <strong>Cilium NetworkPolicy</strong>
-                <span>TCP 8443 only · zero DaemonSets</span>
+                <strong>Host nftables + netns</strong>
+                <span>Per-VM tap · default-deny</span>
               </div>
               <span class="bx-ring-diagram__arrow" aria-hidden="true">→</span>
               <div class="bx-ring-diagram__node">
@@ -117,7 +117,7 @@
           <dl class="bx-ledger">
             <div class="bx-ledger__row">
               <dt>Isolation</dt>
-              <dd>One Kata microVM per Sandbox with its own Linux kernel. Stock Kata Containers — no forks.</dd>
+              <dd>One jailed Firecracker microVM per Sandbox with its own Linux kernel, XFS reflink disk, and fast snapshot/fork.</dd>
             </div>
             <div class="bx-ledger__row">
               <dt>Privileges</dt>
@@ -142,7 +142,7 @@
           <dl class="bx-ledger">
             <div class="bx-ledger__row">
               <dt>Identity</dt>
-              <dd>Projected <code>audience: boxe-egress</code> token verified via <code>TokenReview</code> and bound live to pod source IP, UID, Kata RuntimeClass, and Sandbox.</dd>
+              <dd>Channel-bound by <code>boxe-runner</code> over component mTLS with fresh per-restore instance UIDs and a node-authorizer check at <code>boxe-egress</code>.</dd>
             </div>
             <div class="bx-ledger__row">
               <dt>Policy</dt>
@@ -154,7 +154,7 @@
             </div>
             <div class="bx-ledger__row">
               <dt>Access</dt>
-              <dd>No inbound network path to Sandbox pods. Interactive access goes through Kubernetes <code>pods/exec</code> under RBAC.</dd>
+              <dd>No inbound network path to Sandbox VMs. Interactive access and PTY sessions go through <code>boxectl sandbox exec</code> (vsock) under Kubernetes RBAC.</dd>
             </div>
           </dl>
         </div>
@@ -171,7 +171,7 @@
           <h2>THE PATH OF ONE REQUEST</h2>
         </div>
         <p class="bx-band__note">
-          Cilium <code>boxe-fence</code> allows Sandbox pods to reach only <code>boxe-egress:8443</code> — with zero DaemonSets on sandbox nodes.
+          Each Firecracker microVM sits in its own host netns and tap with default-deny <code>nftables</code> — only the per-VM terminator and DNS relay are reachable.
         </p>
       </div>
 
@@ -182,23 +182,23 @@
             <strong>Guest</strong>
             <span class="bx-stamp bx-stamp--red">UNTRUSTED VM</span>
           </div>
-          <p class="bx-round__body">Dials <code>https://api.anthropic.com/v1/messages</code> or queries DNS with a Placeholder key, running as root in its own Kata microVM.</p>
+          <p class="bx-round__body">Dials <code>https://api.anthropic.com/v1/messages</code> or queries DNS with a Placeholder key, running as root in its own Firecracker microVM.</p>
         </li>
         <li class="bx-round">
           <span class="bx-round__num">RD 02</span>
           <div class="bx-round__actor">
             <strong>Forwarder</strong>
-            <span class="bx-stamp">NATIVE SIDECAR</span>
+            <span class="bx-stamp">INSIDE GUEST</span>
           </div>
-          <p class="bx-round__body">Inside the VM, <code>boxe-forwarder</code> redirects Guest TCP and DNS over TLS 1.3 + HTTP/2 to <code>boxe-egress:8443</code> with its pod-bound projected token.</p>
+          <p class="bx-round__body">Inside the VM, <code>boxe-forwarder</code> redirects Guest TCP and DNS over the VM tap to the host-side terminator.</p>
         </li>
         <li class="bx-round">
           <span class="bx-round__num">RD 03</span>
           <div class="bx-round__actor">
-            <strong>Cilium Fence</strong>
+            <strong>Host Fence &amp; Terminator</strong>
             <span class="bx-stamp">HOST NODE</span>
           </div>
-          <p class="bx-round__body">Admission-guarded <code>boxe-fence</code> NetworkPolicy allows only TCP <code>8443</code> to <code>boxe-egress</code> and drops every other egress or ingress packet.</p>
+          <p class="bx-round__body">Per-VM <code>nftables</code> drops all other IPv4/IPv6/ARP/ICMP traffic; the terminator opens component mTLS to <code>boxe-egress:8443</code> with the Sandbox's node-bound identity.</p>
         </li>
         <li class="bx-round">
           <span class="bx-round__num">RD 04</span>
@@ -206,7 +206,7 @@
             <strong>Egress Gateway</strong>
             <span class="bx-stamp bx-stamp--blue">ENFORCEMENT</span>
           </div>
-          <p class="bx-round__body">Verifies the token and live pod IP/UID, serves DNS, terminates TLS, matches host, method, and path against <code>EgressPolicy</code>, and injects the real credential.</p>
+          <p class="bx-round__body">Enforces the node-authorizer check against the Anchor Pod, serves DNS, terminates TLS, matches host, method, and path against <code>EgressPolicy</code>, and injects the real credential.</p>
         </li>
         <li class="bx-round">
           <span class="bx-round__num">RD 05</span>
@@ -327,13 +327,13 @@
       </div>
 
       <div class="bx-parts">
-        <a class="bx-part" href="https://github.com/kata-containers/kata-containers" target="_blank" rel="noopener">
+        <a class="bx-part" href="https://github.com/firecracker-microvm/firecracker" target="_blank" rel="noopener">
           <div class="bx-part__top">
             <span class="bx-part__idx">01</span>
-            <strong>Kata Containers</strong>
+            <strong>Firecracker</strong>
             <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
           </div>
-          <p>Hardware-virtualized microVMs, scheduled as an ordinary Kubernetes <code>RuntimeClass</code>. Used unmodified.</p>
+          <p>Hardware-virtualized microVMs with jailer isolation, KVM, and memory+disk snapshots. Used unmodified.</p>
         </a>
         <a class="bx-part" href="https://github.com/agent-substrate/substrate" target="_blank" rel="noopener">
           <div class="bx-part__top">
@@ -349,7 +349,7 @@
         <div class="bx-closing__copy">
           <span class="bx-kicker">STEP INTO THE RING</span>
           <h3>PUT YOUR FIRST AGENT IN A SANDBOX</h3>
-          <p>Bring up a local kind cluster with Kata and test one allowed and one denied request in ~30 minutes.</p>
+          <p>Bring up a local Firecracker cluster on Mac or Linux and test one allowed and one denied request.</p>
         </div>
         <div class="bx-closing__actions">
           <a class="bx-btn bx-btn--primary" href="{{ "docs/get-started/quickstart/" | relURL }}">Run the quickstart <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>
