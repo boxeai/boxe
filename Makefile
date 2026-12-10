@@ -23,10 +23,10 @@ $(error VM=boxe but KUBECONFIG=$(KUBECONFIG) is another VM's; unset one of them)
 endif
 CTX := kind-boxe
 
-.PHONY: release release-dry-run build check test render policy-test lint chart-lint chart-test lint-workflows vulncheck verify fuzz generate proto images sandbox-base-image registry-gc deploy e2e gate gate-full gate-deploy cluster-up cluster-down vm-up vm-down
+.PHONY: release release-dry-run build check test render policy-test threat-mutations lint chart-lint chart-test lint-workflows vulncheck verify fuzz generate proto images sandbox-base-image registry-gc deploy e2e gate gate-full gate-deploy cluster-up cluster-down vm-up vm-down
 
 # Single local verification entry point (no cluster required).
-check: test policy-test build lint verify
+check: test policy-test threat-mutations build lint verify
 
 build:
 	@mkdir -p $(OUT)
@@ -46,6 +46,11 @@ RENDERED := bin/chart
 render:
 	@rm -rf $(RENDERED)
 	$(HELM) template boxe deploy/charts/boxe --namespace boxe-system -f deploy/kind/boxe-values.yaml --output-dir $(RENDERED) >/dev/null
+
+# Each core mitigation of docs/security.md's threat matrix, removed in a
+# scratch copy of the tree: the unit tests that guard it must then fail.
+threat-mutations:
+	hack/threat-mutations.sh
 
 policy-test:
 	go run ./cmd/boxectl test $$(find examples -name '*.tests.yaml' | sort)

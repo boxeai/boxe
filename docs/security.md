@@ -27,7 +27,7 @@ boxe assumes the Guest inside every Sandbox is hostile and keeps all enforcement
 
 ## Threats, mitigations, and tests
 
-Every row is proven from inside a Kata Guest on kind in [`test/e2e/`](../test/e2e/) (positive and negative cases). Core threat-matrix rows are also validated with their mitigation disabled via `hack/threat-mutations.sh` to verify the test fails without it.
+Every row is proven from inside a Kata Guest on kind in [`test/e2e/`](../test/e2e/) (positive and negative cases). Core threat-matrix rows are also validated with their mitigation disabled by `make threat-mutations` (part of `make check` and CI), which fails unless the guarding test fails without it.
 
 | Threat | Mitigation | End-to-end test |
 |---|---|---|

@@ -110,7 +110,7 @@ Stop your own processes by PID, never with broad `pkill` patterns.
 
 ## Testing and the gate
 
-Test cheapest layers first: unit (`go test ./internal/...`) → chart (`make chart-test`) → install-vs-code & envtest (`make test`) → offline policy (`make policy-test`) → threat mutations (`hack/threat-mutations.sh`) → fuzz (`make fuzz`) → e2e (`make e2e`).
+Test cheapest layers first: unit (`go test ./internal/...`) → chart (`make chart-test`) → install-vs-code & envtest (`make test`) → offline policy (`make policy-test`) → threat mutations (`make threat-mutations`) → fuzz (`make fuzz`) → e2e (`make e2e`).
 
 ### The gate
 
