@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -178,6 +179,7 @@ func runGuestAgent(ctx context.Context, args []string, log *slog.Logger) error {
 		log:  log,
 		logs: newLogHub(),
 	}
+	initGuestIdentityFiles()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ping", func(w http.ResponseWriter, _ *http.Request) {
@@ -559,18 +561,15 @@ func (a *guestAgentServer) handleFixup(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.BootID != "" {
 		const bootIDFile = "/run/boxe/boot_id"
-		if err := os.MkdirAll("/run/boxe", 0o755); err == nil {
-			if err := os.WriteFile(bootIDFile, []byte(req.BootID+"\n"), 0o444); err == nil {
-				_ = unix.Unmount("/proc/sys/kernel/random/boot_id", unix.MNT_DETACH)
-				_ = unix.Mount(bootIDFile, "/proc/sys/kernel/random/boot_id", "", unix.MS_BIND, "")
-			}
-		}
+		_ = os.MkdirAll("/run/boxe", 0o755)
+		_ = os.WriteFile(bootIDFile, []byte(req.BootID+"\n"), 0o644)
+		bindBootIDInContainer(bootIDFile)
 	}
 	if req.MachineID != "" {
-		_ = os.WriteFile("/etc/machine-id", []byte(req.MachineID+"\n"), 0o444)
-		if st, err := os.Stat(filepath.Join(guestRootfsDir, "etc")); err == nil && st.IsDir() {
-			_ = os.WriteFile(filepath.Join(guestRootfsDir, "etc", "machine-id"), []byte(req.MachineID+"\n"), 0o444)
-		}
+		const machIDFile = "/run/boxe/machine-id"
+		_ = os.MkdirAll("/run/boxe", 0o755)
+		_ = os.WriteFile(machIDFile, []byte(req.MachineID+"\n"), 0o644)
+		_ = os.WriteFile("/etc/machine-id", []byte(req.MachineID+"\n"), 0o644)
 	}
 	if req.Hostname != "" {
 		_ = unix.Sethostname([]byte(req.Hostname))
@@ -605,4 +604,62 @@ func reseedKernelEntropy(seed []byte) error {
 		return fmt.Errorf("RNDRESEEDCRNG: %w", errno)
 	}
 	return nil
+}
+
+func initGuestIdentityFiles() {
+	_ = os.MkdirAll("/run/boxe", 0o755)
+	if cur, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil && len(cur) > 0 {
+		_ = os.WriteFile("/run/boxe/boot_id", cur, 0o644)
+	} else {
+		_ = os.WriteFile("/run/boxe/boot_id", []byte("00000000-0000-0000-0000-000000000000\n"), 0o644)
+	}
+	_ = unix.Mount("/run/boxe/boot_id", "/proc/sys/kernel/random/boot_id", "", unix.MS_BIND, "")
+	if cur, err := os.ReadFile("/etc/machine-id"); err == nil && len(strings.TrimSpace(string(cur))) > 0 {
+		_ = os.WriteFile("/run/boxe/machine-id", cur, 0o644)
+	} else {
+		_ = os.WriteFile("/run/boxe/machine-id", []byte("00000000000000000000000000000000\n"), 0o644)
+	}
+}
+
+func bindBootIDInContainer(src string) {
+	out, err := exec.Command("runc", "state", guestContainer).Output()
+	if err != nil {
+		return
+	}
+	var st struct {
+		Pid int `json:"pid"`
+	}
+	if err := json.Unmarshal(out, &st); err != nil || st.Pid <= 0 {
+		return
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return
+	}
+	ctrPath := fmt.Sprintf("/proc/%d/root/dev/shm/.boxe-boot-id", st.Pid)
+	if err := os.WriteFile(ctrPath, data, 0o444); err != nil {
+		return
+	}
+	mntFD, err := unix.Open(fmt.Sprintf("/proc/%d/ns/mnt", st.Pid), unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		// Lock OS thread and intentionally do NOT unlock: when this goroutine
+		// exits, the Go runtime terminates the OS thread so the container's
+		// mount namespace never leaks back to guest-agent.
+		runtime.LockOSThread()
+		defer close(done)
+		defer func() { _ = unix.Close(mntFD) }()
+		if err := unix.Unshare(unix.CLONE_FS); err != nil {
+			return
+		}
+		if err := unix.Setns(mntFD, unix.CLONE_NEWNS); err != nil {
+			return
+		}
+		_ = unix.Unmount("/proc/sys/kernel/random/boot_id", unix.MNT_DETACH)
+		_ = unix.Mount("/dev/shm/.boxe-boot-id", "/proc/sys/kernel/random/boot_id", "", unix.MS_BIND, "")
+	}()
+	<-done
 }

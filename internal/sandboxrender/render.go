@@ -620,10 +620,15 @@ func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.
 		Args:            []string{"anchor", "--sock", podspec.AnchorSockPath},
 		Resources:       corev1.ResourceRequirements{Requests: res, Limits: res.DeepCopy()},
 		SecurityContext: anchorSC,
-		ReadinessProbe: &corev1.Probe{
+		StartupProbe: &corev1.Probe{
 			ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"/app", "anchor", "ready", "--sock", podspec.AnchorSockPath}}},
 			PeriodSeconds:    2,
 			FailureThreshold: 90,
+		},
+		ReadinessProbe: &corev1.Probe{
+			ProbeHandler:     corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: []string{"/app", "anchor", "ready", "--sock", podspec.AnchorSockPath}}},
+			PeriodSeconds:    2,
+			FailureThreshold: 3,
 		},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: podspec.VolumeRunnerSock, MountPath: podspec.AnchorSockDir},
