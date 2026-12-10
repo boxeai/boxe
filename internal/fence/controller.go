@@ -16,7 +16,7 @@ import (
 )
 
 // Controller watches Namespaces and boxe-fence NetworkPolicies and runs
-// Reconciler whenever a Team namespace is created, changed, or its fence
+// Reconciler whenever a sandbox namespace is created, changed, or its fence
 // NetworkPolicy is modified or deleted.
 type Controller struct {
 	R       *Reconciler

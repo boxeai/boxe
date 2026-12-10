@@ -291,7 +291,7 @@ func gateBegin(t *testing.T) gateSetup {
 	}
 
 	_, _ = e.kubectl("delete", "ns", gateNS, "--wait=true", "--timeout=180s")
-	e2eCreateTeamNS(t, gateNS)
+	e2eCreateSandboxNS(t, gateNS)
 	// Registered before anything can fail: leftover Guests hold sandbox-node
 	// memory and starve every later suite in the run.
 	if os.Getenv("BOXE_E2E_KEEP") == "" {

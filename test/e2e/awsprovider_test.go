@@ -26,7 +26,7 @@
 //     namespace's are refused before any read (PERMISSION_DENIED); a URI
 //     sent to the provider of the other kind is refused (INVALID_ARGUMENT);
 //     every refusal is a plain gRPC status with no details;
-//   - a Team pod without the client label cannot reach the provider (its
+//   - a sandbox-namespace pod without the client label cannot reach the provider (its
 //     NetworkPolicy); a labelled boxe-system pod with another component
 //     identity is refused as not the Egress Gateway (the RPC check,
 //     UNAUTHENTICATED);
@@ -410,7 +410,7 @@ stringData: {AWS_ACCESS_KEY_ID: %q, AWS_SECRET_ACCESS_KEY: %q}
 			"--addr=boxe-credprovider-k8s.boxe-system.svc:9443")
 		awpRefused(t, r, "InvalidArgument", 403)
 	})
-	t.Run("NetworkPolicy: an unlabelled Team pod cannot connect", func(t *testing.T) {
+	t.Run("NetworkPolicy: an unlabelled sandbox-namespace pod cannot connect", func(t *testing.T) {
 		r := awpFetch(t, awpNS, "intruder", "--sandbox="+aID, "--sandbox-name=awp-a", "--sandbox-uid="+aUID, "--role-arn="+setup.RoleARN)
 		if r.OK || (r.Code != "Unavailable" && r.Code != "DeadlineExceeded") {
 			t.Fatalf("want a connection failure with no provider answer, got %+v", r)

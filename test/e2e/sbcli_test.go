@@ -201,7 +201,7 @@ func TestSandboxCLI(t *testing.T) {
 		_, _ = sbcRun("", "kubectl", "--context", sbcCtx, "delete", "namespace", sbcNS, "--ignore-not-found", "--wait=false")
 		_, _ = sbcRun("", "kubectl", "--context", sbcCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", sbcClass, "--ignore-not-found")
 	})
-	e2eCreateTeamNS(t, sbcNS)
+	e2eCreateSandboxNS(t, sbcNS)
 	sbcAdmin(t, "", "apply", "-f", "test/e2e/sbcli/objects.yaml")
 	sbcAdmin(t, "", "-n", sbcNS, "wait", "--for=condition=Ready", "pod/sbc-origin", "--timeout=3m")
 	waitServiceEndpoints(t, sbcNS, 2*time.Minute)

@@ -1,16 +1,16 @@
-# The model-agent example, step 1 (order: team, class, credential,
-# egress-policy, then a Sandbox; see examples/README.md). Team namespace
+# The model-agent example, step 1 (order: namespace, class, credential,
+# egress-policy, then a Sandbox; see examples/README.md). Sandbox namespace
 # research and the Role its members need for boxectl sandbox:
 # create, read and delete Sandboxes, read pods, Events and EgressPolicies,
 # and exec into pods. It grants nothing that chooses labels (no
 # SandboxClass, SandboxTemplate or SandboxClaim) and no access to Secrets.
 # Which classes the namespace may use is a separate grant (class.yaml).
 #
-#   kubectl apply -f examples/model-agent/team.yaml
+#   kubectl apply -f examples/model-agent/namespace.yaml
 #   kubectl -n research create rolebinding sandbox-user-alice --role=sandbox-user --user=alice@example.com
 apiVersion: v1
 kind: Namespace
-metadata: {name: research, labels: {boxe.dev/team: "true"}}
+metadata: {name: research, labels: {boxe.dev/enabled: "true"}}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

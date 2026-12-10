@@ -147,7 +147,7 @@ func TestThreatMatrix(t *testing.T) {
 	redact := func(s string) string { return strings.ReplaceAll(s, secret, "<REAL-SECRET>") }
 
 	dlKubectl(t, "delete", "namespace", tmNS, "--ignore-not-found", "--wait=true", "--timeout=180s")
-	e2eCreateTeamNS(t, tmNS)
+	e2eCreateSandboxNS(t, tmNS)
 	// Registered before anything can fail or be weakened: a leftover Guest
 	// starves later suites, and a weakened node makes them pass or fail for
 	// the wrong reason.

@@ -4,7 +4,7 @@
 # and A calls C's address expecting B's identity (A must refuse it).
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-compid, labels: {boxe.dev/team: "true"}}
+metadata: {name: boxe-e2e-compid, labels: {boxe.dev/enabled: "true"}}
 ---
 apiVersion: v1
 kind: ServiceAccount

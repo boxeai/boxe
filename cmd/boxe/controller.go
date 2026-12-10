@@ -32,7 +32,7 @@ import (
 
 // runController writes each EgressPolicy's Accepted condition, reconciles
 // Sandboxes and SandboxClasses (internal/sandboxreconcile), and maintains
-// per-Team NetworkPolicy fences (internal/fence).
+// per-namespace NetworkPolicy fences (internal/fence).
 func runController(ctx context.Context, args []string, log *slog.Logger) error {
 	fs := flag.NewFlagSet("controller", flag.ExitOnError)
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file; empty means in-cluster")

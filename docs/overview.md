@@ -21,10 +21,10 @@ On top, boxe adds method/path routes, typed `SandboxClass`es, and offline policy
 ## Who it is for
 
 - **Platform admins** running one Kubernetes cluster for one organisation who want isolated machines for agents without exposing keys.
-- **Teams** (one namespace each) authoring policies and owning Secrets.
+- **Namespace owners** (one namespace per team, project, or environment) authoring policies and owning Secrets.
 - **Agent developers** launching Sandboxes with `boxectl` and running harnesses unchanged with Placeholder keys.
 
-Team members are trusted (hard multi-tenancy between hostile Teams is not a goal). The Guest is never trusted.
+Namespace users are trusted (hard multi-tenancy between hostile namespaces is not a goal). The Guest is never trusted.
 
 ## How it works
 

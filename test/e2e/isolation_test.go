@@ -153,7 +153,7 @@ func g4Begin(t *testing.T) *g4Setup {
 	bName := "g4-b-" + run
 
 	dlKubectl(t, "delete", "namespace", g4NS, "--ignore-not-found", "--wait=true", "--timeout=180s")
-	e2eCreateTeamNS(t, g4NS)
+	e2eCreateSandboxNS(t, g4NS)
 	// Registered before anything can fail: leftover Guests starve every
 	// later suite, and a gateway left at zero replicas fails them all.
 	scaled := map[string]string{} // deployment -> replicas to restore

@@ -20,7 +20,7 @@
 //
 // Not one of A's requests fails: a renewal has no gap. The negative cases:
 // no boxe service account other than boxe-credprovider-k8s (which holds
-// cluster-wide get on Secrets for Team credentials and refuses boxe-system
+// cluster-wide get on Secrets for namespace Secrets and refuses boxe-system
 // via its default-deny namespace policy) can read a CA root's Secret, and no
 // root is served in a chain. That a leaf never outlives its intermediate when
 // the intermediate ends first, and that verifiers refuse a chain without its
@@ -202,7 +202,7 @@ func TestCARotation(t *testing.T) {
 
 	// The negative case first: no boxe service account except
 	// boxe-credprovider-k8s (which holds cluster-wide get on Secrets for
-	// Team credentials and refuses boxe-system by default) can read a root.
+	// namespace Secrets and refuses boxe-system by default) can read a root.
 	sas := strings.Fields(carKubectl(t, "", "-n", carSys, "get", "serviceaccounts", "-o", `jsonpath={.items[*].metadata.name}`))
 	for _, ca := range []string{"boxe-component-ca", "boxe-egress-mitm-ca"} {
 		for _, sa := range sas {
@@ -216,10 +216,10 @@ func TestCARotation(t *testing.T) {
 		}
 	}
 
-	e2eCreateTeamNS(t, carNS)
+	e2eCreateSandboxNS(t, carNS)
 	carKubectl(t, fmt.Sprintf(`apiVersion: v1
 kind: Namespace
-metadata: {name: %[1]s, labels: {boxe.dev/team: "true"}}
+metadata: {name: %[1]s, labels: {boxe.dev/enabled: "true"}}
 ---
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass

@@ -39,7 +39,7 @@ Policies select Sandboxes only on `boxe.dev/` labels; all other pod labels are i
 | `boxe.dev/class` | Label on Sandbox pods/templates | SandboxClass name. Set only by `boxe-controller` / `agent-sandbox` (`boxe-class-label`). |
 | `boxe.dev/<custom>` | Label on Sandbox pods | Up to 8 class-defined policy selection labels. |
 | `boxe.dev/sandbox` | Derived selection label (never on pods) | Sandbox identity name (≤63 chars). Forbidden on objects (`boxe-sandbox-label`). |
-| `boxe.dev/team: "true"` | Label on Team Namespaces | Opts a namespace into `boxe-controller`'s `boxe-fence` NetworkPolicy (admin-set). |
+| `boxe.dev/enabled: "true"` | Label on sandbox namespaces | Opts a namespace into `boxe-controller`'s `boxe-fence` NetworkPolicy (admin-set). |
 | `boxe.dev/fenced: "true"` | Label on fenced Namespaces & Sandbox pods | Marks fenced namespaces (`boxe-controller` only) and stamps Sandbox pods immutably at `CREATE` (`boxe-fence-*`). Ignored by policy selectors. |
 | `boxe.dev/sandbox-node` | Node label (`"true"`) + taint (`NoSchedule`) | Dedicates nodes to Sandbox microVMs. |
 | `boxe.dev/credential-client`, `boxe.dev/trust-bundle`, `boxe.dev/token-key-pool`, `app.kubernetes.io/part-of` | Internal `boxe-system` metadata | Internal NetworkPolicy targeting and bundle/pool markers. |

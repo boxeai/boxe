@@ -678,7 +678,7 @@ func TestFailureModes(t *testing.T) {
 	}
 	m := strings.NewReplacer("FM_NODE", s.node, "FM_OTHER", s.other, "FM_LISTENER_IP", s.listenIP).Replace(string(manifests))
 	s.manifests = m
-	e2eCreateTeamNS(t, fmNS)
+	e2eCreateSandboxNS(t, fmNS)
 	setup := exec.Command("bash", "-c", fmt.Sprintf(`set -e
 k() { kubectl --context %[1]s "$@"; }
 k -n %[2]s create configmap fm-scripts --from-file=probe.py=test/e2e/failure/probe.py >/dev/null

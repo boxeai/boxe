@@ -19,7 +19,7 @@
 # so it has no RBAC and no service account token: the role's trust policy
 # decides. Static AWS keys are boxe-credprovider-k8s's, under its grant
 # table. internal/credprovider/rbac_test.go checks that boxe-credprovider-k8s
-# is the only reader of Team Secrets.
+# is the only reader of namespace Secrets.
 #
 # Two layers decide who may fetch, as for
 # boxe-credprovider-k8s: the NetworkPolicy below admits port 9443 only from

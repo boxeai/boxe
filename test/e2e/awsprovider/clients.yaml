@@ -3,7 +3,7 @@
 # boxe-egress in the install namespace) and carries boxe.dev/credential-client,
 # which the provider's NetworkPolicy requires. intruder is another
 # component identity, spiffe://boxe.local/ns/boxe-e2e-awsp/sa/intruder, in a
-# Team namespace without the label: the NetworkPolicy keeps it from
+# sandbox namespace without the label: the NetworkPolicy keeps it from
 # connecting. boxe-e2e-awsp-intruder has the label in boxe-system but its own
 # service account: it reaches the port, and the RPC refuses it as not the
 # gateway. The gateway stand-in trusts the simulator's test CA (ConfigMap
@@ -11,11 +11,11 @@
 # with GetCallerIdentity.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-awsp, labels: {boxe.dev/team: "true"}}
+metadata: {name: boxe-e2e-awsp, labels: {boxe.dev/enabled: "true"}}
 ---
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-awsp-other, labels: {boxe.dev/team: "true"}}
+metadata: {name: boxe-e2e-awsp-other, labels: {boxe.dev/enabled: "true"}}
 ---
 apiVersion: v1
 kind: ServiceAccount

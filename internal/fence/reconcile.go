@@ -27,7 +27,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	return m
 }
 
-// Reconciler writes boxe-fence into Team namespaces and marks them fenced.
+// Reconciler writes boxe-fence into sandbox namespaces and marks them fenced.
 type Reconciler struct {
 	Kube             kubernetes.Interface
 	InstallNamespace string

@@ -13,14 +13,14 @@
 # every caller but boxe-egress (spiffe://boxe.local/ns/boxe-system/sa/boxe-egress)
 # with UNAUTHENTICATED, before reading anything.
 #
-# It is the only principal boxe gives read access to Team Secrets: get, by
-# name, cluster-wide (Teams are namespaces created after install). No list
+# It is the only principal boxe gives read access to namespace Secrets: get, by
+# name, cluster-wide (sandbox namespaces are created after install). No list
 # and no watch, which would return every Secret's data; each call is one
 # direct GET, which is also why a rotated Secret is served without a
 # restart. The provider itself serves a Secret only to a Sandbox whose
 # namespace its namespace policy grants the Secret's namespace.
 # internal/credprovider/rbac_test.go and test/e2e/credprovider_test.go check
-# that no other boxe service account can read Team Secrets.
+# that no other boxe service account can read namespace Secrets.
 #
 # The namespace policy, as Agent Substrate's: the ConfigMap
 # boxe-credprovider-k8s-namespace-policy (key namespace-policy.yaml) in

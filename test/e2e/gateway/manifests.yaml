@@ -14,7 +14,7 @@
 # test/e2e/gateway/client).
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-gateway, labels: {boxe.dev/team: "true"}}
+metadata: {name: boxe-e2e-gateway, labels: {boxe.dev/enabled: "true"}}
 ---
 apiVersion: apps/v1
 kind: Deployment

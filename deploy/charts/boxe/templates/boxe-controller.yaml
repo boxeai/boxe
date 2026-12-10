@@ -1,7 +1,7 @@
 # boxe-controller: writes each EgressPolicy's Accepted condition,
 # reconciles each boxe Sandbox into a SandboxClaim (rendering its
 # SandboxClass into a SandboxTemplate and an empty SandboxWarmPool first),
-# writes each SandboxClass's Accepted condition, and maintains per-Team
+# writes each SandboxClass's Accepted condition, and maintains per-namespace
 # NetworkPolicy fences. See cmd/boxe (controller), internal/policystatus,
 # internal/sandboxreconcile and internal/fence.
 #
@@ -67,7 +67,7 @@ rules:
 - apiGroups: [boxe.boxeai.github.io]
   resources: [egresspolicies/status]
   verbs: [patch]
-# The per-namespace NetworkPolicy fence: writes boxe-fence in Team namespaces
+# The per-namespace NetworkPolicy fence: writes boxe-fence in sandbox namespaces
 # and marks each namespace fenced (boxe.dev/fenced=true) once it is in place.
 - apiGroups: [""]
   resources: [namespaces]
