@@ -8,7 +8,9 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.49.0
 	github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2
 	github.com/coreos/go-oidc/v3 v3.21.0
+	github.com/coreos/go-systemd/v22 v22.8.0
 	github.com/envoyproxy/go-control-plane/envoy v1.40.0
+	github.com/godbus/dbus/v5 v5.1.0
 	github.com/google/nftables v0.3.1-0.20261118114458-97a5c85e1ae2
 	github.com/prometheus/client_golang v1.25.0
 	go.yaml.in/yaml/v3 v3.0.6

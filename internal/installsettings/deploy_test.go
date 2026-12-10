@@ -160,6 +160,7 @@ var required = map[string][]string{
 	"boxe/boxe:dev identity":         {"trust-domain", "sandbox-runtime-classes"},
 	"boxe/boxe:dev identity init":    nil,
 	"boxe/boxe:dev ca-publish":       nil,
+	"boxe/boxe:dev runner":           nil,
 }
 
 // TestInstallSettingsSourced: every boxe component that takes the

@@ -10,6 +10,7 @@
 //	boxe forwarder [ready | flags] in-Guest transparent TCP/DNS forwarder sidecar
 //	boxe identity [init | keys ... | flags]
 //	                               Sandbox Token identity service, OIDC issuer, key pool init and rotation
+//	boxe runner [flags]            sandbox-node Firecracker VM runner DaemonSet
 //	boxe version                   print the binary version
 package main
 
@@ -37,6 +38,7 @@ commands:
   extproc            serve the Egress Gateway front-end, DNS relay, ext_proc, and LDS
   forwarder          run the in-Guest TCP/DNS forwarder (or 'forwarder ready' to probe)
   identity           serve Sandbox Tokens and OIDC issuer (or 'identity init' / 'identity keys')
+  runner             run the sandbox-node Firecracker VM runner DaemonSet
   version            print the binary version
 `
 
@@ -98,6 +100,9 @@ func runMain(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "identity":
 		log = jsonLogger(stdout, slog.LevelInfo)
 		err = runIdentity(ctx, rest, log)
+	case "runner":
+		log = jsonLogger(stdout, slog.LevelInfo)
+		err = runRunner(ctx, rest, log)
 	default:
 		_, _ = io.WriteString(stderr, usageText)
 		return 2
