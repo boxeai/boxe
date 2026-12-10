@@ -51,7 +51,7 @@ It reads (never writes) the CRDs, `boxe-install`, the `boxe-system` Deployments 
 
 Every enforcement point emits structured JSON `"msg":"boxe.decision"` lines (rate-limited at 100/s burst 1000 per Sandbox with 10 s `"boxe.decision.suppressed"` summaries; no secret values ever logged) and Prometheus `/metrics` (`:9091` on `boxe-extproc`, `boxe-controller`, `boxe-identity`; `:15021/stats/prometheus` on Envoy). Full schemas and metrics: [Decision events](../reference/decision-events.md).
 
-Apply optional Prometheus Operator rules from [`deploy/monitoring/prometheus-rules.yaml`](../../deploy/monitoring/prometheus-rules.yaml) (also consider alerting on `extproc_unavailable` spikes and failed `boxe-ca-publish` Jobs):
+Apply optional Prometheus Operator rules from [`deploy/monitoring/prometheus-rules.yaml`](../../deploy/monitoring/prometheus-rules.yaml) (also consider alerting on `extproc_unavailable` spikes and `boxe-ca-publish` unavailability):
 
 | Alert | Severity | Runbook |
 |---|---|---|
@@ -90,7 +90,7 @@ Enforcement is unaffected, but decision events are delayed or failing to write. 
 
 ## Rotation
 
-cert-manager manages both CAs: each has a 10-year self-signed root (`rotationPolicy: Never`, key stable across renewal) and a 30-day intermediate renewed with a new key 10 days before expiry. Signers read only intermediate Secrets (never roots) and serve leaf + intermediate; CronJob `boxe-ca-publish` publishes the root `ClusterTrustBundle`s and merges `boxe.ai/public-roots` + the MITM root into `boxe.ai:guest-trust:primary`. Intermediate renewals require no trust-bundle updates or restarts.
+cert-manager manages both CAs: each has a 10-year self-signed root (`rotationPolicy: Never`, key stable across renewal) and a 30-day intermediate renewed with a new key 10 days before expiry. Signers read only intermediate Secrets (never roots) and serve leaf + intermediate; Deployment `boxe-ca-publish` watches the intermediate Secrets and `ClusterTrustBundle`s, publishing the root bundles and merging `boxe.ai/public-roots` + the MITM root into `boxe.ai:guest-trust:primary`. Intermediate renewals require no trust-bundle updates or restarts.
 
 | CA / Key | Root / Intermediate Secret | Signer | Leaf TTL |
 |---|---|---|---|
@@ -98,7 +98,7 @@ cert-manager manages both CAs: each has a 10-year self-signed root (`rotationPol
 | Egress MITM CA | `boxe-egress-mitm-ca-root` / `-intermediate` | `boxe-egress` (`certminter`) | 15 m |
 | Sandbox Token keys | `boxe-identity-token-keys` | — | Manual CLI overlap (below) |
 
-- **Public roots:** Re-run `hack/public-roots.sh` after updating pins; if `boxe.ai/public-roots` bundles are missing, `boxe-ca-publish` keeps existing Guest roots and fails the Job.
+- **Public roots:** Re-run `hack/public-roots.sh` after updating pins; if `boxe.ai/public-roots` bundles are missing, `boxe-ca-publish` keeps existing Guest roots and marks itself unready (`/readyz` returns 503).
 
 ### Runbook: a compromised CA root
 
@@ -110,8 +110,7 @@ kubectl -n boxe-system delete secret $CA-root
 kubectl -n boxe-system wait --for=condition=Ready certificate/$CA-root --timeout=2m
 kubectl -n boxe-system delete secret $CA-intermediate
 kubectl -n boxe-system wait --for=condition=Ready certificate/$CA-intermediate --timeout=2m
-kubectl -n boxe-system create job --from=cronjob/boxe-ca-publish ca-publish-now
-kubectl -n boxe-system wait --for=condition=Complete job/ca-publish-now --timeout=2m
+kubectl -n boxe-system rollout status deployment/boxe-ca-publish --timeout=2m
 ```
 
 After bundles reload (~1–2 min), delete the component and issuer Secrets (`boxe-egress-id`, `boxe-runner-id`, `boxe-identity-id`, `boxe-credprovider-k8s-id`, `boxe-credprovider-aws-id`, `boxe-identity-issuer-tls`) so cert-manager reissues them immediately for Component CA, or restart `boxe-egress` for MITM CA (long-lived Guest processes like `dockerd` need a restart or Sandbox recreation after a MITM root re-key).
@@ -137,4 +136,4 @@ helm -n boxe-system upgrade boxe deploy/charts/boxe -f my-values.yaml
 
 - **Why CRDs first & never downgrade:** Policy CRDs keep `x-kubernetes-preserve-unknown-fields: true`, and every reader decodes strictly so unknown fields fail closed as `Invalid`. Applying an older, pruning CRD would silently drop newer fields on writes. **To roll back, run `helm -n boxe-system rollback boxe` and keep the newer CRDs.**
 - **Changing `boxe-install` settings:** Change `settings.credentialProviders` in your values and upgrade; `boxe-controller`, `boxe-egress`, `boxe-identity`, and `boxe-runner` restart with the new values (active connections do not survive a `boxe-egress` restart; Firecracker VMs survive a `boxe-runner` rollout in their host systemd scopes). `settings.trustDomain` is fixed at install: the chart and admission policy `boxe-install-settings` refuse to change it, because every identity and CA carries it. Changing it means reinstalling boxe.
-- **Restarts:** Restart deployments whose config/images changed (active connections do not survive a `boxe-egress` restart).
+- **Live-reloaded and auto-rolled ConfigMaps:** Edits to `boxe-credprovider-k8s-namespace-policy` and `boxe-egress-upstream-ca` are watched live and take effect without restarting Deployments. Changes to `boxe-egress-envoy` roll `boxe-egress` automatically on `helm upgrade` via `boxe.ai/envoy-config-checksum` (active connections do not survive a `boxe-egress` restart).

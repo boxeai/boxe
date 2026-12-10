@@ -6,9 +6,9 @@
 // Secrets in which namespaces. Nothing is granted by default, not even a
 // Sandbox's own namespace, so every suite whose Sandboxes use a
 // k8s.boxe.ai credential grants its namespace through e2eGrant, which
-// removes the grant when the test ends. The provider reads the policy once
-// at start, so every change restarts it and waits until every new pod has
-// loaded the change.
+// removes the grant when the test ends. The provider watches the ConfigMap
+// live, so every change takes effect without restarting it; helpers wait until
+// every running pod has logged the updated policy.
 //
 // The grants no suite changes while it runs (e2eSeeded: a Sandbox
 // namespace reading its own Secrets) are written once, before any suite
@@ -58,7 +58,7 @@ type e2ePolicyFile struct {
 var e2eSeeded = []string{awpNS, hcNS, g2NS, fmNS, svNS, tmNS}
 
 // e2eSeedGrants writes e2eSeeded's grants into the policy, keeping every
-// other entry, and restarts the provider if that changed anything.
+// other entry. The provider watches the ConfigMap live, so no restart is needed.
 func e2eSeedGrants() error {
 	e2ePolicyMu.Lock()
 	defer e2ePolicyMu.Unlock()
@@ -85,18 +85,7 @@ func e2eSeedGrants() error {
 	if !changed {
 		return nil
 	}
-	if err := e2eWritePolicy(file); err != nil {
-		return err
-	}
-	for _, args := range [][]string{
-		{"-n", dlInstallNS, "rollout", "restart", "deployment/boxe-credprovider-k8s"},
-		{"-n", dlInstallNS, "rollout", "status", "deployment/boxe-credprovider-k8s", "--timeout=180s"},
-	} {
-		if out, err := dlTry(args...); err != nil {
-			return fmt.Errorf("seeding the namespace policy: %v: %s", err, out)
-		}
-	}
-	return nil
+	return e2eWritePolicy(file)
 }
 
 func e2eSameEntry(a, b e2ePolicyEntry) bool {
@@ -147,8 +136,7 @@ func e2eRevoke(t *testing.T, sandboxNS string) {
 	e2eSetGrants(t, sandboxNS)
 }
 
-// e2eRevokeTry removes sandboxNS's entries and restarts the provider,
-// without waiting: for cleanups. The next grant's restart waits.
+// e2eRevokeTry removes sandboxNS's entries without waiting: for cleanups.
 func e2eRevokeTry(sandboxNS string) {
 	e2ePolicyMu.Lock()
 	defer e2ePolicyMu.Unlock()
@@ -160,15 +148,12 @@ func e2eRevokeTry(sandboxNS string) {
 		return
 	}
 	file.Policies = slices.DeleteFunc(file.Policies, func(e e2ePolicyEntry) bool { return e.Namespace == sandboxNS })
-	if e2eWritePolicy(file) != nil {
-		return
-	}
-	_, _ = dlTry("-n", dlInstallNS, "rollout", "restart", "deployment/boxe-credprovider-k8s")
+	_ = e2eWritePolicy(file)
 }
 
 // e2eSetGrants replaces sandboxNS's entries with entries (none revokes),
-// leaving every other namespace's entries as they are, then restarts the
-// provider and waits until every pod has loaded the change.
+// leaving every other namespace's entries as they are, then waits until every
+// running provider pod has loaded the change via its ConfigMap watch.
 func e2eSetGrants(t *testing.T, sandboxNS string, entries ...e2ePolicyEntry) {
 	t.Helper()
 	e2ePolicyMu.Lock()
@@ -193,8 +178,6 @@ func e2eSetGrants(t *testing.T, sandboxNS string, entries ...e2ePolicyEntry) {
 		if err := e2eWritePolicy(file); err != nil {
 			t.Fatal(err)
 		}
-		dlKubectl(t, "-n", dlInstallNS, "rollout", "restart", "deployment/boxe-credprovider-k8s")
-		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", "deployment/boxe-credprovider-k8s", "--timeout=180s")
 	}
 	var want []string
 	for _, e := range entries {

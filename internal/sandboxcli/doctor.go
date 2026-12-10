@@ -45,6 +45,7 @@ const (
 // boxe-system. optionalComponents are deployed only when enabled (or already
 // present in the namespace).
 var coreComponents = []string{
+	"boxe-ca-publish",
 	"boxe-controller",
 	"boxe-egress",
 	"boxe-credprovider-k8s",
@@ -376,7 +377,7 @@ func checkTrustBundles(ctx context.Context, c *Clients) Check {
 	}
 	if len(missing) > 0 {
 		return failed(name, "ClusterTrustBundle "+strings.Join(missing, ", ")+" does not exist",
-			fmt.Sprintf("run the publisher and read its log: kubectl -n %s create job --from=cronjob/boxe-ca-publish ca-publish-now", installsettings.Namespace))
+			fmt.Sprintf("check the publisher logs: kubectl -n %s logs deployment/boxe-ca-publish", installsettings.Namespace))
 	}
 	return passed(name, "component-identity, egress-mitm, guest-trust and public-roots bundles exist")
 }

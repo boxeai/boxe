@@ -17,7 +17,7 @@ Lasting architectural choices that shape boxe and would look surprising without 
 
 ## One multi-command server binary (`boxe`) and image, isolated per workload
 
-- **Decision:** Every cluster component (`ca-publish`, `certminter`, `controller`, `credprovider-aws`, `credprovider-k8s`, `extproc`, `identity`) and the in-Guest `forwarder` sidecar ship as subcommands of one Go binary (`cmd/boxe`) and one distroless container image (`<registry>/boxe:<tag>`), while `boxectl` remains a separate user CLI binary. Each workload keeps its own Deployment/CronJob, ServiceAccount, RBAC, NetworkPolicy, and secret mounts.
+- **Decision:** Every cluster component (`ca-publish`, `certminter`, `controller`, `credprovider-aws`, `credprovider-k8s`, `extproc`, `identity`) and the in-Guest `forwarder` sidecar ship as subcommands of one Go binary (`cmd/boxe`) and one distroless container image (`<registry>/boxe:<tag>`), while `boxectl` remains a separate user CLI binary. Each workload keeps its own Deployment, ServiceAccount, RBAC, NetworkPolicy, and secret mounts.
 - **Why:** Keeps release and dev builds to one server image, shares image layers across every node (including sandbox nodes pulling the forwarder), and avoids duplicate entrypoint wrappers without weakening any runtime privilege boundary.
 - **Tradeoffs:** Every component image carries code for the other subcommands; security isolation relies on Kubernetes RBAC, SPIFFE mTLS, and per-container mounts rather than binary omission.
 - **Rejected:** Separate container images per subcommand (8× build/push/sign/pull overhead), folding `boxectl` into the server binary (couples workstation CLI dependencies and UX to server releases).
@@ -45,7 +45,7 @@ Lasting architectural choices that shape boxe and would look surprising without 
 
 ## Stable CA roots with cert-manager-renewed intermediates, joined into one Guest bundle
 
-- **Decision:** cert-manager (1.17+) manages two CAs (component identity and egress MITM; the token issuer's DNS-only TLS cert comes from the component CA). Each CA has a 10-year self-signed root (`rotationPolicy: Never`) and a 30-day intermediate renewed with a new key 10 days before expiry. Signers read only intermediate Secrets and serve leaf + intermediate; verifiers trust only the root. CronJob `boxe-ca-publish` publishes the root `ClusterTrustBundle`s and merges `boxe.ai/public-roots` + the MITM root into one `boxe.ai/guest-trust` bundle mounted directly into `main` (no init container).
+- **Decision:** cert-manager (1.17+) manages two CAs (component identity and egress MITM; the token issuer's DNS-only TLS cert comes from the component CA). Each CA has a 10-year self-signed root (`rotationPolicy: Never`) and a 30-day intermediate renewed with a new key 10 days before expiry. Signers read only intermediate Secrets and serve leaf + intermediate; verifiers trust only the root. Deployment `boxe-ca-publish` watches the intermediate Secrets and `ClusterTrustBundle`s, publishing the root bundles and merging `boxe.ai/public-roots` + the MITM root into one `boxe.ai/guest-trust` bundle mounted directly into `main` (no init container).
 - **Why:** Stable root keys mean routine intermediate renewals never change trust bundles or break long-lived Guest processes, eliminating custom pool age-in/age-out rotation. No CA signer, publisher, gateway, or controller service account can read a root Secret (`boxe-credprovider-k8s` holds cluster-wide `get` on Secrets for namespace Secrets and refuses `boxe-system` via its default-deny namespace policy). Joining the Guest bundle cluster-side avoids a ~2 s init-container startup penalty per cold Sandbox.
 - **Tradeoffs:** Root compromise requires an unoverlapped maintenance re-key (see [Operations](../guides/operations.md#runbook-a-compromised-ca-root)). `boxe-guest-init` still mirrors the `0600` projected files to `0644` in `/run/boxe/trust` for non-root nested containers.
 - **Rejected:** Rotating roots with a custom age-in/age-out pool job (broke long-lived Guest processes after age-in), giving signers root-Secret access, `trust-manager` (does not write `ClusterTrustBundle`s), per-pod init container or sidecar.
@@ -59,9 +59,9 @@ Lasting architectural choices that shape boxe and would look surprising without 
 
 ## Pluggable Credential Providers via URIs and static admin config
 
-- **Decision:** Policies reference `boxe-secret://<provider>/<path>`. Providers are registered in `boxe-install`'s `credentialProviders` setting (with pinned `boxe-system` service accounts); `k8s.boxe.ai` grants live in ConfigMap `boxe-system/boxe-credprovider-k8s-namespace-policy` (read at start, default-deny). Error semantics match Agent Substrate (plain gRPC codes → 403/503).
-- **Why:** Decouples the policy API from secret backends, makes secret access an explicit cluster-admin grant, and keeps one model shared with Agent Substrate without extra CRDs or status controllers for rare admin config changes.
-- **Tradeoffs:** Provider selection and grant changes require restarting `boxe-egress` or `boxe-credprovider-k8s`. No per-failure status object.
+- **Decision:** Policies reference `boxe-secret://<provider>/<path>`. Providers are registered in `boxe-install`'s `credentialProviders` setting (with pinned `boxe-system` service accounts); `k8s.boxe.ai` grants live in ConfigMap `boxe-system/boxe-credprovider-k8s-namespace-policy` (watched live via a single-ConfigMap read-only Role, default-deny, fails closed on parse errors). Error semantics match Agent Substrate (plain gRPC codes → 403/503).
+- **Why:** Decouples the policy API from secret backends, makes secret access an explicit cluster-admin grant, and keeps one model shared with Agent Substrate without extra CRDs or status controllers for admin config changes.
+- **Tradeoffs:** Provider selection changes roll `boxe-egress` automatically on `helm upgrade`; grant edits apply live without restarts. No per-failure status object.
 - **Rejected:** Direct Secret references in policies, `CredentialProvider`/`CredentialGrant` CRDs, namespaced grants.
 
 ## CRD-only API, typed `SandboxClass`es, Anchor Pods, and single-node `SandboxSnapshot`s

@@ -13,4 +13,11 @@ tests:
   - notMatchRegex: {path: 'data["envoy.yaml"]', pattern: 'port_value: 15000'}
   - matchRegex: {path: 'data["component-certificate.yaml"]', pattern: 'name: component_certificate'}
   - matchRegex: {path: 'data["component-bundle.yaml"]', pattern: 'name: component_bundle'}
+  - matchRegex: {path: 'data["upstream-bundle.yaml"]', pattern: 'name: upstream_bundle'}
   - notExists: {path: 'data["sandbox-identity-bundle.yaml"]'}
+- it: annotates boxe-egress with envoy-config and settings checksums
+  template: templates/boxe-egress.yaml
+  documentSelector: {path: kind, value: Deployment}
+  asserts:
+  - matchRegex: {path: 'spec.template.metadata.annotations["boxe.ai/envoy-config-checksum"]', pattern: '^[0-9a-f]{64}$'}
+  - matchRegex: {path: 'spec.template.metadata.annotations["boxe.ai/settings-checksum"]', pattern: '^[0-9a-f]{64}$'}

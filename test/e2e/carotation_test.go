@@ -28,7 +28,7 @@
 // internal/localca, internal/identity, internal/certminter
 // and internal/tlsconfig; re-keying a root is TestGuestTrust's.
 //
-// It suspends the CronJob boxe-ca-publish (the bundles must not change) and
+// It scales Deployment boxe-ca-publish to zero (the bundles must not change) and
 // renews the cluster's intermediates, so it runs alone. Needs internet
 // access to example.com. Namespace boxe-e2e-carot (BOXE_E2E_KEEP=1 keeps
 // it).
@@ -199,13 +199,15 @@ func carLastLines(out string, err error, n int) string {
 	return strings.Join(lines, " | ")
 }
 
-// Disruptive, runs alone: suspends the CronJob boxe-ca-publish and renews the cluster's intermediates.
+// Disruptive, runs alone: scales Deployment boxe-ca-publish to zero and renews the cluster's intermediates.
 func TestCARotation(t *testing.T) {
 	// The bundles must not change while the intermediates renew: the
-	// publisher is suspended so that nothing else could explain it.
-	carKubectl(t, "", "-n", carSys, "patch", "cronjob", "boxe-ca-publish", "-p", `{"spec":{"suspend":true}}`)
+	// publisher is scaled to zero so that nothing else could explain it.
+	carKubectl(t, "", "-n", carSys, "scale", "deployment", "boxe-ca-publish", "--replicas=0")
+	_, _ = carKubectlTry("", "-n", carSys, "wait", "--for=delete", "pod", "-l", "app.kubernetes.io/name=boxe-ca-publish", "--timeout=60s")
 	t.Cleanup(func() {
-		_, _ = carKubectlTry("", "-n", carSys, "patch", "cronjob", "boxe-ca-publish", "-p", `{"spec":{"suspend":false}}`)
+		_, _ = carKubectlTry("", "-n", carSys, "scale", "deployment", "boxe-ca-publish", "--replicas=1")
+		_, _ = carKubectlTry("", "-n", carSys, "rollout", "status", "deployment/boxe-ca-publish", "--timeout=120s")
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = carKubectlTry("", "delete", "namespace", carNS, "--ignore-not-found", "--wait=false")
 			_, _ = carKubectlTry("", "delete", "sandboxclass.boxe.ai", "e2e-carot", "--ignore-not-found")

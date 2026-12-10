@@ -55,8 +55,8 @@ old_new() {
     OLD=$'\tif tok.NodeName != "" && tok.NodeName != runnerNode {'
     NEW=$'\tif false && tok.NodeName != "" && tok.NodeName != runnerNode {' ;;
   secret-namespace)
-    OLD=$'\tif !s.policy.Allowed(sbxNS, secretNS) {'
-    NEW=$'\tif false && !s.policy.Allowed(sbxNS, secretNS) {' ;;
+    OLD=$'\tif !pol.Allowed(sbxNS, secretNS) {'
+    NEW=$'\tif false && !pol.Allowed(sbxNS, secretNS) {' ;;
   host-sni)
     OLD=$'\tif tls && norm != strings.TrimSuffix(sni, ".") {'
     NEW=$'\tif false {' ;;

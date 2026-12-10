@@ -40,24 +40,25 @@ tests:
   documentSelector: {path: kind, value: ConfigMap}
   asserts:
   - matchRegex: {path: 'data["config.json"]', pattern: '"name":"egress-mitm","secret":"boxe-egress-mitm-ca-intermediate"'}
-- it: runs the publisher on schedule, never two at once
-  documentSelector: {path: kind, value: CronJob}
+- it: runs the publisher as a single-replica Deployment watching for changes
+  documentSelector: {path: kind, value: Deployment}
   asserts:
-  - equal: {path: spec.schedule, value: "* * * * *"}
-  - equal: {path: spec.concurrencyPolicy, value: Forbid}
-  - equal: {path: 'spec.jobTemplate.spec.template.spec.containers[0].image', value: localhost:5001/boxe/boxe:dev}
-  - equal: {path: 'spec.jobTemplate.spec.template.spec.containers[0].args', value: [ca-publish, --config=/etc/boxe-ca/config.json]}
-- it: lets the publisher read only the intermediates' Secrets, never a root's
+  - equal: {path: spec.replicas, value: 1}
+  - equal: {path: spec.strategy.type, value: Recreate}
+  - equal: {path: 'spec.template.spec.containers[0].image', value: localhost:5001/boxe/boxe:dev}
+  - equal: {path: 'spec.template.spec.containers[0].args', value: [ca-publish, --config=/etc/boxe-ca/config.json, --watch, --health-listen=:8081]}
+  - equal: {path: 'spec.template.spec.containers[0].readinessProbe.httpGet.path', value: /readyz}
+- it: lets the publisher read and watch only the intermediates' Secrets, never a root's
   documentSelector: {path: kind, value: Role}
   asserts:
   - lengthEqual: {path: rules, count: 1}
-  - equal: {path: 'rules[0].verbs', value: [get]}
+  - equal: {path: 'rules[0].verbs', value: [get, watch]}
   - equal: {path: 'rules[0].resourceNames', value: [boxe-component-ca-intermediate, boxe-egress-mitm-ca-intermediate]}
-- it: lets the publisher publish the three bundles and read the public roots
+- it: lets the publisher publish the three bundles and watch the public roots
   documentSelector: {path: kind, value: ClusterRole}
   asserts:
   - equal: {path: 'rules[0].resourceNames', value: [boxe.ai/component-identity, boxe.ai/egress-mitm, boxe.ai/guest-trust]}
-  - equal: {path: 'rules[1].verbs', value: [create, list]}
+  - equal: {path: 'rules[1].verbs', value: [create, list, watch]}
   - contains: {path: 'rules[2].resourceNames', content: "boxe.ai:guest-trust:primary"}
 - it: guards boxe's CA Issuers in boxe-system, failing closed
   documentSelector: {path: kind, value: ValidatingAdmissionPolicy}

@@ -37,12 +37,12 @@ Key `credentialProviders` in ConfigMap `boxe-system/boxe-install` (flag `--crede
 
 - **URIs:** `boxe-secret://k8s.boxe.ai/<namespace>/<secret>/<key>` (`FetchSecret`) or `boxe-secret://k8s.boxe.ai/<namespace>/<secret>` (`FetchAWSCredentials`, reads `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY`; ignores `AWS_SESSION_TOKEN`).
 - **Checks (in order, pre-read):** caller is `boxe-egress` (`UNAUTHENTICATED`) → URI/path valid (`INVALID_ARGUMENT`) → Sandbox SPIFFE ID valid (`INVALID_ARGUMENT`) → namespace policy allows (`PERMISSION_DENIED`) → GET Secret (missing/denied both return `PERMISSION_DENIED` to prevent existence probing) → key present (`NOT_FOUND`) → static key format (`FAILED_PRECONDITION`).
-- **RBAC & network:** ClusterRole grants `get` on `secrets` only (no `list`/`watch`); NetworkPolicy admits `:9443` only from `boxe-system` pods labelled `boxe.ai/credential-client: "true"`.
-- **Key flags (`boxe credprovider-k8s`):** `--trust-domain`, `--listen` (`:9443`), `--health-listen` (`:8081`), `--namespace-policy-file` (`/etc/boxe-credprovider-k8s/namespace-policy.yaml`), `--cert-file`, `--key-file`, `--trust-bundle`, `--kubeconfig`.
+- **RBAC & network:** ClusterRole grants `get` on `secrets` only (no `list`/`watch`); a namespaced Role grants `get`, `list`, `watch` on ConfigMap `boxe-system/boxe-credprovider-k8s-namespace-policy` only; NetworkPolicy admits `:9443` only from `boxe-system` pods labelled `boxe.ai/credential-client: "true"`.
+- **Key flags (`boxe credprovider-k8s`):** `--trust-domain`, `--listen` (`:9443`), `--health-listen` (`:8081`), `--namespace-policy-configmap` (`boxe-credprovider-k8s-namespace-policy`), `--cert-file`, `--key-file`, `--trust-bundle`, `--kubeconfig`.
 
 ### The namespace policy
 
-Admin-only ConfigMap `boxe-system/boxe-credprovider-k8s-namespace-policy`, key `namespace-policy.yaml` (not shipped by install; parsed strictly at start — restart Deployment after edits; default-deny):
+Admin-only ConfigMap `boxe-system/boxe-credprovider-k8s-namespace-policy`, key `namespace-policy.yaml` (not shipped by install; watched live and parsed strictly — edits take effect without restarting the Deployment, and an invalid policy fails closed by denying all grants until fixed; default-deny):
 
 ```yaml
 policies:

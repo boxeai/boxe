@@ -31,7 +31,7 @@
 # Envoy's access log emits the extproc_unavailable decision event.
 #
 # The MITM CA: cert-manager issues its root and intermediate (boxe-ca.yaml)
-# and the boxe-ca-publish CronJob publishes the root as ClusterTrustBundle
+# and the boxe-ca-publish Deployment publishes the root as ClusterTrustBundle
 # boxe.ai:egress-mitm:primary, signer boxe.ai/egress-mitm, which every
 # Guest's trust bundle is made from. The certminter container mounts the
 # intermediate's Secret boxe-egress-mitm-ca-intermediate as files, re-reads
@@ -39,8 +39,10 @@
 # gateway pod holds no Secret or ClusterTrustBundle permission at all.
 #
 # Re-origination trusts the public roots of the Envoy image plus every key of
-# the optional ConfigMap boxe-egress-upstream-ca (PEM), concatenated at pod
-# start: restart boxe-egress after changing it.
+# the optional ConfigMap boxe-egress-upstream-ca (PEM). The upstream-ca init
+# container writes base.pem and the initial ca.pem before Envoy starts, and
+# boxe-extproc watches boxe-egress-upstream-ca to atomically rewrite ca.pem so
+# Envoy's file-watched SDS reloads upstream roots without restarting.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: boxe-egress, namespace: boxe-system}
@@ -75,6 +77,23 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata: {name: boxe-egress}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-egress}
+subjects: [{kind: ServiceAccount, name: boxe-egress, namespace: boxe-system}]
+---
+# Read-only watch on the optional upstream CA ConfigMap so extra upstream
+# roots take effect via Envoy SDS without restarting boxe-egress.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: boxe-egress, namespace: boxe-system}
+rules:
+- apiGroups: [""]
+  resources: [configmaps]
+  resourceNames: [boxe-egress-upstream-ca]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: boxe-egress, namespace: boxe-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-egress}
 subjects: [{kind: ServiceAccount, name: boxe-egress, namespace: boxe-system}]
 ---
 # The address boxe-forwarder dials: boxe-egress.boxe-system.svc:8443.
@@ -154,7 +173,9 @@ spec:
     # admits to its gRPC port.
     metadata:
       labels: {app.kubernetes.io/name: boxe-egress, boxe.ai/credential-client: "true"}
-      annotations: { {{- include "boxe.settingsChecksum" . -}} }
+      annotations:
+        {{- include "boxe.settingsChecksum" . | nindent 8 }}
+        {{- include "boxe.envoyConfigChecksum" . | nindent 8 }}
     spec:
       serviceAccountName: boxe-egress
       {{- include "boxe.platformPlacement" . | nindent 6 }}
@@ -168,8 +189,10 @@ spec:
         args:
         - |
           set -e
+          base=/var/run/boxe-egress/upstream-ca/base.pem
           out=/var/run/boxe-egress/upstream-ca/ca.pem
-          cat /etc/ssl/certs/ca-certificates.crt > "$out"
+          cat /etc/ssl/certs/ca-certificates.crt > "$base"
+          cp "$base" "$out"
           for f in /var/run/boxe-egress/upstream-extra/*; do
             [ -f "$f" ] && { echo; cat "$f"; } >> "$out"
           done
@@ -215,6 +238,8 @@ spec:
         - --health-listen=:8081
         - --metrics-listen=:9091
         - --connection-log=/var/run/boxe-egress/connlog/connections.log
+        - --upstream-ca-dir=/var/run/boxe-egress/upstream-ca
+        - --upstream-ca-configmap=boxe-egress-upstream-ca
         - --sigv4-body-limit=1048576
         {{- if include "boxe.identityEnabled" . }}
         - --identity-addr=boxe-identity.boxe-system.svc:9443
@@ -244,6 +269,7 @@ spec:
         volumeMounts:
         - {name: id, mountPath: /var/run/boxe-id, readOnly: true}
         - {name: connlog, mountPath: /var/run/boxe-egress/connlog}
+        - {name: upstream-ca, mountPath: /var/run/boxe-egress/upstream-ca}
       - name: certminter
         image: {{ include "boxe.image" . }}
         imagePullPolicy: {{ .Values.image.pullPolicy }}
@@ -300,3 +326,5 @@ data:
     {{- include "boxe.envoyFile" (list . "boxe-egress/component-certificate.yaml") | nindent 4 }}
   component-bundle.yaml: |
     {{- include "boxe.envoyFile" (list . "boxe-egress/component-bundle.yaml") | nindent 4 }}
+  upstream-bundle.yaml: |
+    {{- include "boxe.envoyFile" (list . "boxe-egress/upstream-bundle.yaml") | nindent 4 }}

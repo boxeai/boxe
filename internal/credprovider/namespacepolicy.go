@@ -1,20 +1,30 @@
 package credprovider
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"sort"
+	"sync/atomic"
+	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/informers"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/yaml"
 )
 
 // The namespace policy of the k8s provider (its Credential Grants), shaped
 // after Agent Substrate's k8s-credential-provider-namespace-policy: which
-// namespaces' Secrets the Sandboxes of each namespace may read. Default deny: a namespace absent from the policy, or
-// a Secret namespace not listed for it, is refused. Read once at start
-// from the ConfigMap boxe-credprovider-k8s-namespace-policy (key
-// namespace-policy.yaml); edit it, then restart the provider.
+// namespaces' Secrets the Sandboxes of each namespace may read. Default deny:
+// a namespace absent from the policy, or a Secret namespace not listed for it,
+// is refused. Watched live from ConfigMap boxe-credprovider-k8s-namespace-policy
+// (key namespace-policy.yaml), so edits apply without restarting the provider.
 const (
 	NamespacePolicyConfigMap = "boxe-credprovider-k8s-namespace-policy"
 	NamespacePolicyKey       = "namespace-policy.yaml"
@@ -164,3 +174,90 @@ func (a *NamespacePolicy) AllowedSecret(sandboxNS, secretNS string, labels map[s
 	}
 	return false
 }
+
+// EmptyNamespacePolicy returns a policy that grants nothing (default deny).
+func EmptyNamespacePolicy() *NamespacePolicy {
+	return &NamespacePolicy{allowed: map[string]map[string][]grant{}}
+}
+
+// NamespacePolicyWatcher watches the namespace policy ConfigMap in the install
+// namespace and atomically publishes each update. Missing, deleted, or invalid
+// ConfigMaps fail closed to an empty policy (default deny).
+type NamespacePolicyWatcher struct {
+	namespace, name string
+	log             *slog.Logger
+	onChange        func(*NamespacePolicy)
+	policy          atomic.Pointer[NamespacePolicy]
+	informer        cache.SharedIndexInformer
+}
+
+// NewNamespacePolicyWatcher returns a watcher for ConfigMap namespace/name.
+// Call Run to start it. onChange, if non-nil, is called whenever the effective
+// policy changes (including initial load, delete, and fail-closed on parse error).
+func NewNamespacePolicyWatcher(cs kubernetes.Interface, namespace, name string, log *slog.Logger, onChange func(*NamespacePolicy)) *NamespacePolicyWatcher {
+	if log == nil {
+		log = slog.Default()
+	}
+	w := &NamespacePolicyWatcher{
+		namespace: namespace,
+		name:      name,
+		log:       log,
+		onChange:  onChange,
+	}
+	w.policy.Store(EmptyNamespacePolicy())
+	f := informers.NewSharedInformerFactoryWithOptions(cs, 10*time.Minute,
+		informers.WithNamespace(namespace),
+		informers.WithTweakListOptions(func(o *metav1.ListOptions) {
+			o.FieldSelector = fields.OneTermEqualSelector("metadata.name", name).String()
+		}))
+	w.informer = f.Core().V1().ConfigMaps().Informer()
+	_, _ = w.informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    w.update,
+		UpdateFunc: func(_, obj any) { w.update(obj) },
+		DeleteFunc: func(any) {
+			w.apply(EmptyNamespacePolicy())
+			w.log.Info("namespace policy ConfigMap deleted; denying all grants", "configmap", w.namespace+"/"+w.name)
+		},
+	})
+	return w
+}
+
+func (w *NamespacePolicyWatcher) update(obj any) {
+	cm, ok := obj.(*corev1.ConfigMap)
+	if !ok || cm.Name != w.name {
+		return
+	}
+	raw, ok := cm.Data[NamespacePolicyKey]
+	if !ok || raw == "" {
+		p := EmptyNamespacePolicy()
+		w.apply(p)
+		w.log.Info("namespace policy loaded", "configmap", w.namespace+"/"+w.name, "resource_version", cm.ResourceVersion, "grants", p.Grants())
+		return
+	}
+	p, err := ParseNamespacePolicy([]byte(raw))
+	if err != nil {
+		// Fail closed: an invalid edit (for example, a typo while revoking a
+		// grant) must not keep granting the previous policy.
+		w.apply(EmptyNamespacePolicy())
+		w.log.Error("namespace policy ConfigMap is invalid; denying all grants", "configmap", w.namespace+"/"+w.name, "resource_version", cm.ResourceVersion, "err", err)
+		return
+	}
+	w.apply(p)
+	w.log.Info("namespace policy loaded", "configmap", w.namespace+"/"+w.name, "resource_version", cm.ResourceVersion, "grants", p.Grants())
+}
+
+func (w *NamespacePolicyWatcher) apply(p *NamespacePolicy) {
+	w.policy.Store(p)
+	if w.onChange != nil {
+		w.onChange(p)
+	}
+}
+
+// Run runs the informer until ctx is done.
+func (w *NamespacePolicyWatcher) Run(ctx context.Context) { w.informer.Run(ctx.Done()) }
+
+// HasSynced reports whether the informer's initial list has completed.
+func (w *NamespacePolicyWatcher) HasSynced() bool { return w.informer.HasSynced() }
+
+// Current returns the latest effective policy (never nil; empty on missing or invalid).
+func (w *NamespacePolicyWatcher) Current() *NamespacePolicy { return w.policy.Load() }

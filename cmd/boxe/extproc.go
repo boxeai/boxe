@@ -56,6 +56,8 @@ func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address")
 	metricsListen := fs.String("metrics-listen", ":9091", "plain HTTP /metrics listen address (empty: none)")
 	connLog := fs.String("connection-log", "/var/run/boxe-egress/connlog/connections.log", "Envoy's connection log to follow (empty: none)")
+	upstreamCADir := fs.String("upstream-ca-dir", "", "directory holding base.pem and ca.pem for upstream TLS trust; empty disables live upstream CA reload")
+	upstreamCAConfigMap := fs.String("upstream-ca-configmap", egress.UpstreamCAConfigMap, "optional ConfigMap in "+installsettings.Namespace+" holding extra upstream CA PEM certificates, watched live when --upstream-ca-dir is set")
 	eventRate := fs.Float64("event-rate", 100, "decision events per second each Sandbox may write before they are suppressed into summaries (0: no limit)")
 	eventBurst := fs.Int("event-burst", 1000, "decision events a Sandbox may write at once")
 	summaryEvery := fs.Duration("event-summary-interval", 10*time.Second, "how often suppressed events are summarised")
@@ -149,6 +151,10 @@ func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	go fresh.Run(ctx, freshness.CRDHeartbeat(mc, v1alpha1.EgressPolicyCRDName))
 	watcher.Run(ctx)
+	if *upstreamCADir != "" && *upstreamCAConfigMap != "" {
+		caWatcher := egress.NewUpstreamCAWatcher(kc, installsettings.Namespace, *upstreamCAConfigMap, *upstreamCADir, log.With("component", "upstream-ca"))
+		go caWatcher.Run(ctx)
+	}
 	go egress.RunLive(ctx, watcher, tables, poke, 200*time.Millisecond)
 	go tables.Run(ctx, time.Minute)
 

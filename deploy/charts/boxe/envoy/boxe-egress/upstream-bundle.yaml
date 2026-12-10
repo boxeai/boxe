@@ -1,0 +1,6 @@
+resources:
+- "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret
+  name: upstream_bundle
+  validation_context:
+    trusted_ca: {filename: /var/run/boxe-egress/upstream-ca/ca.pem}
+    watched_directory: {path: /var/run/boxe-egress/upstream-ca}

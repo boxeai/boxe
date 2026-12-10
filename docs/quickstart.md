@@ -169,13 +169,11 @@ kubectl --context "$BOXE_CONTEXT" apply -f examples/model-agent/namespace.yaml -
 
 ### 2. The key and the grant
 
-Create Secret `research/anthropic` and the `k8s` provider namespace policy granting `research` access to its own Secrets, then restart `boxe-credprovider-k8s`:
+Create Secret `research/anthropic` and the `k8s` provider namespace policy granting `research` access to its own Secrets (`boxe-credprovider-k8s` watches the ConfigMap live, so no restart is needed):
 
 ```shell
 sed "s/REPLACE-ME-with-your-anthropic-api-key/$ANTHROPIC_API_KEY/" examples/model-agent/credential.yaml \
   | kubectl --context "$BOXE_CONTEXT" apply -f -
-kubectl --context "$BOXE_CONTEXT" -n boxe-system rollout restart deployment/boxe-credprovider-k8s
-kubectl --context "$BOXE_CONTEXT" -n boxe-system rollout status deployment/boxe-credprovider-k8s --timeout=300s
 ```
 
 ### 3. The policy
@@ -235,7 +233,6 @@ boxectl sandbox delete agent-1 -n research --context "$BOXE_CONTEXT"
 kubectl --context "$BOXE_CONTEXT" delete -f examples/model-agent/egress-policy.yaml -f examples/model-agent/class.yaml
 kubectl --context "$BOXE_CONTEXT" delete -f examples/model-agent/namespace.yaml   # the namespace, with the Secret
 kubectl --context "$BOXE_CONTEXT" -n boxe-system delete configmap boxe-credprovider-k8s-namespace-policy
-kubectl --context "$BOXE_CONTEXT" -n boxe-system rollout restart deployment/boxe-credprovider-k8s
 ```
 
 ## Where next

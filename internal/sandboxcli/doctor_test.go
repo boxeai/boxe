@@ -284,7 +284,7 @@ func TestDoctorChecks(t *testing.T) {
 			finding: "boxe-controller has 0 of 0 replicas available", fix: "kubectl -n boxe-system describe"},
 		{name: "components refused", check: "components", status: CheckUnknown,
 			arrange: forbidKube("list", "deployments"), finding: "cannot list deployments.apps in boxe-system: Forbidden"},
-		{name: "default 3-component install without add-ons", check: "components", status: CheckOK,
+		{name: "default 4-component install without add-ons", check: "components", status: CheckOK,
 			arrange: func(t *testing.T, w *world) {
 				setSettings(map[string]string{
 					installsettings.KeyTrustDomain:           testTD,
@@ -295,7 +295,7 @@ func TestDoctorChecks(t *testing.T) {
 					must(t, w.kube.AppsV1().Deployments(sysNS).Delete(ctx, opt, metav1.DeleteOptions{}))
 				}
 			},
-			finding: "3 of 3 Deployments + boxe-runner DaemonSet available"},
+			finding: "4 of 4 Deployments + boxe-runner DaemonSet available"},
 		{name: "installed optional identity add-on unhealthy", check: "components", status: CheckFail,
 			arrange: func(t *testing.T, w *world) {
 				setSettings(map[string]string{
@@ -330,7 +330,7 @@ func TestDoctorChecks(t *testing.T) {
 
 		{name: "guest trust bundle missing", check: "trust-bundles", status: CheckFail,
 			arrange: deleteBundle(bundleGuestTrust),
-			finding: "ClusterTrustBundle boxe.ai:guest-trust:primary does not exist", fix: "cronjob/boxe-ca-publish"},
+			finding: "ClusterTrustBundle boxe.ai:guest-trust:primary does not exist", fix: "deployment/boxe-ca-publish"},
 		{name: "public roots missing", check: "trust-bundles", status: CheckFail,
 			arrange: deleteBundle(publicRoots),
 			finding: "no ClusterTrustBundle of signer boxe.ai/public-roots", fix: "hack/public-roots.sh"},
