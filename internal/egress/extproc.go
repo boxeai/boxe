@@ -20,7 +20,6 @@ import (
 
 	"github.com/boxeai/boxe/internal/credprovider"
 	"github.com/boxeai/boxe/internal/policy"
-	"github.com/boxeai/boxe/internal/sandboxbinding"
 	"github.com/boxeai/boxe/internal/sigv4"
 )
 
@@ -482,8 +481,8 @@ func forwardMetadata(norm string) *structpb.Struct {
 }
 
 // policyOf is the live effective policy of the tunnel's Sandbox: the same
-// pod (by UID) still bound to the same Sandbox. Policy changes apply to new
-// requests on open tunnels.
+// pod (by UID), still active and bound to the same Sandbox. Policy changes
+// apply to new requests on open tunnels.
 func (s *Server) policyOf(sbx *EventSandbox, identity string) (*policy.Policy, error) {
 	_, sandboxUID, podUID, ok := splitIdentityKey(identity)
 	if !ok || sbx == nil {
@@ -493,19 +492,15 @@ func (s *Server) policyOf(sbx *EventSandbox, identity string) (*policy.Policy, e
 	if err := c.Ready(); err != nil {
 		return nil, err
 	}
-	pod, ok := c.PodByUID(podUID)
-	if !ok || pod.DeletionTimestamp != nil {
+	b, revoked := liveBinding(c, s.Auth.TrustDomain, podUID, sandboxUID, sbx.SPIFFEID)
+	switch revoked {
+	case "":
+		return s.Auth.Policies.Policy(b.Namespace, b.SelectionLabels)
+	case revokedPod:
 		return nil, errors.New("the tunnel's pod is gone")
+	default:
+		return nil, errors.New("the tunnel's Sandbox is gone or no longer has its identity")
 	}
-	sb, ok := c.Sandbox(pod.Namespace, pod.Name)
-	if !ok || string(sb.UID) != sandboxUID {
-		return nil, errors.New("the tunnel's Sandbox is gone")
-	}
-	b := sandboxbinding.Compute(pod, sb, s.Auth.TrustDomain)
-	if !b.State.HasIdentity() || b.SPIFFEID != sbx.SPIFFEID {
-		return nil, errors.New("the tunnel's Sandbox no longer has its identity")
-	}
-	return s.Auth.Policies.Policy(b.Namespace, b.SelectionLabels)
 }
 
 // hostOf is the host part of a Host or :authority: no port, IPv6 brackets
