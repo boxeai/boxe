@@ -59,9 +59,9 @@ func sandbox(owners ...metav1.OwnerReference) *metav1.ObjectMeta {
 }
 
 var (
-	claimedLabels = map[string]string{LabelClaimUID: string(claimUID), "boxe.dev/profile": "coding"}
+	claimedLabels = map[string]string{LabelClaimUID: string(claimUID), "boxe.ai/profile": "coding"}
 	claimedAnns   = map[string]string{AnnotationClaimName: "alice-1"}
-	warmLabels    = map[string]string{LabelWarmPoolSandbox: "abc", "boxe.dev/profile": "coding"}
+	warmLabels    = map[string]string{LabelWarmPoolSandbox: "abc", "boxe.ai/profile": "coding"}
 )
 
 func TestState(t *testing.T) {
@@ -156,13 +156,13 @@ func TestIdentityFields(t *testing.T) {
 		State: Claimed, Namespace: ns, SandboxName: podName, SandboxUID: sbxUID,
 		PodName: podName, PodUID: podUID, ClaimName: "alice-1", ClaimUID: claimUID,
 		IdentityName: "alice-1", SPIFFEID: "spiffe://boxe.local/ns/team-a/sandbox/alice-1",
-		SelectionLabels: map[string]string{"boxe.dev/profile": "coding", LabelSandbox: "alice-1"},
+		SelectionLabels: map[string]string{"boxe.ai/profile": "coding", LabelSandbox: "alice-1"},
 		NodeName:        "boxe-worker", PodIP: "10.244.1.7", Active: true,
 	}
 	assertBinding(t, claimed, want)
 
 	// A Sandbox no claim owns has no identity: no names, no SPIFFE ID, no
-	// boxe.dev/sandbox.
+	// boxe.ai/sandbox.
 	orphan := Compute(pod(nil, nil), sandbox(), "example.org")
 	want = Binding{
 		State: Unclaimed, Namespace: ns, PodName: podName, PodUID: podUID,
@@ -216,44 +216,44 @@ func TestCommonFields(t *testing.T) {
 
 func TestSelectionLabels(t *testing.T) {
 	p := pod(map[string]string{
-		"boxe.dev/profile":        "coding",
-		"boxe.dev/":               "empty-name",
-		"x.boxe.dev/profile":      "no",
-		"boxe.dev.evil/profile":   "no",
-		"sandbox.users.io/team":   "no",
-		LabelWarmPoolSandbox:      "no",
-		"app.kubernetes.io/name":  "no",
-		"boxe.devprofile":         "no",
-		"BOXE.DEV/profile":        "no",
-		"boxe.dev/sub/structured": "yes",
+		"boxe.ai/profile":        "coding",
+		"boxe.ai/":               "empty-name",
+		"x.boxe.ai/profile":      "no",
+		"boxe.ai.evil/profile":   "no",
+		"sandbox.users.io/team":  "no",
+		LabelWarmPoolSandbox:     "no",
+		"app.kubernetes.io/name": "no",
+		"boxe.aiprofile":         "no",
+		"BOXE.DEV/profile":       "no",
+		"boxe.ai/sub/structured": "yes",
 	}, nil)
 	// Selection labels are reported in every state, including Ambiguous.
 	b := Compute(p, sandbox(), "boxe.local")
 	if b.State != Ambiguous {
 		t.Fatalf("state = %s", b.State)
 	}
-	want := map[string]string{"boxe.dev/profile": "coding", "boxe.dev/": "empty-name", "boxe.dev/sub/structured": "yes"}
+	want := map[string]string{"boxe.ai/profile": "coding", "boxe.ai/": "empty-name", "boxe.ai/sub/structured": "yes"}
 	if !maps.Equal(b.SelectionLabels, want) {
 		t.Fatalf("selection labels = %v, want %v", b.SelectionLabels, want)
 	}
 }
 
-// TestSandboxLabel: boxe.dev/sandbox comes from the identity name, never
+// TestSandboxLabel: boxe.ai/sandbox comes from the identity name, never
 // from the pod, and only when the binding has an identity and the name fits
 // in a label value.
 func TestSandboxLabel(t *testing.T) {
 	forged := func(p *corev1.Pod) { p.Labels = maps.Clone(p.Labels); p.Labels[LabelSandbox] = "victim" }
 	claimed := Compute(pod(claimedLabels, claimedAnns, forged), sandbox(claimRef), "boxe.local")
 	if claimed.State != Claimed || claimed.SelectionLabels[LabelSandbox] != "alice-1" {
-		t.Fatalf("claimed: state %s, labels %v; want boxe.dev/sandbox alice-1", claimed.State, claimed.SelectionLabels)
+		t.Fatalf("claimed: state %s, labels %v; want boxe.ai/sandbox alice-1", claimed.State, claimed.SelectionLabels)
 	}
 	orphan := Compute(pod(nil, nil, func(p *corev1.Pod) { p.Labels = map[string]string{LabelSandbox: "victim"} }), sandbox(), "boxe.local")
 	if v, ok := orphan.SelectionLabels[LabelSandbox]; orphan.State != Unclaimed || ok {
-		t.Fatalf("no owner: state %s, boxe.dev/sandbox %q; want none", orphan.State, v)
+		t.Fatalf("no owner: state %s, boxe.ai/sandbox %q; want none", orphan.State, v)
 	}
 	unclaimed := Compute(pod(map[string]string{LabelSandbox: "victim"}, nil), sandbox(poolRef), "boxe.local")
 	if v, ok := unclaimed.SelectionLabels[LabelSandbox]; unclaimed.State != Unclaimed || ok {
-		t.Fatalf("unclaimed: state %s, boxe.dev/sandbox %q; want none", unclaimed.State, v)
+		t.Fatalf("unclaimed: state %s, boxe.ai/sandbox %q; want none", unclaimed.State, v)
 	}
 
 	for _, tt := range []struct {
@@ -264,8 +264,8 @@ func TestSandboxLabel(t *testing.T) {
 		{strings.Repeat("a", 64), false},
 		{"a.b-c", true},
 	} {
-		got := SelectionLabels(map[string]string{LabelSandbox: "victim", "boxe.dev/class": "agent"}, tt.name)
-		want := map[string]string{"boxe.dev/class": "agent"}
+		got := SelectionLabels(map[string]string{LabelSandbox: "victim", "boxe.ai/class": "agent"}, tt.name)
+		want := map[string]string{"boxe.ai/class": "agent"}
 		if tt.want {
 			want[LabelSandbox] = tt.name
 		}

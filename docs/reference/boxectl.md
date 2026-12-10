@@ -23,7 +23,7 @@ Exit codes: `0` success (for `explain`, any valid decision; for `lint`, no findi
 
 ## Policy input (`-f`) and common offline flags
 
-`-f <file|dir|->` is repeatable. Directories are walked recursively (skipping `.*` dirs and non-policy manifests, while still erroring on unknown kinds in `boxe.boxeai.github.io`). Every policy is validated against its CRD OpenAPI schema + CEL rules (rejecting unknown fields) and compiled before `test` or `explain` runs.
+`-f <file|dir|->` is repeatable. Directories are walked recursively (skipping `.*` dirs and non-policy manifests, while still erroring on unknown kinds in `boxe.ai`). Every policy is validated against its CRD OpenAPI schema + CEL rules (rejecting unknown fields) and compiled before `test` or `explain` runs.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -61,7 +61,7 @@ policies: [coding-agent.yaml]   # relative to this file; overridden by -f
 namespace: agents               # default namespace; overridden by -n
 tests:
 - name: model API with injected key
-  labels: {boxe.dev/class: coding-agent}
+  labels: {boxe.ai/class: coding-agent}
   allow:
   - request: POST https://api.anthropic.com/v1/messages
     verdict: Inspect            # optional: Deny | Inspect | Passthrough
@@ -70,7 +70,7 @@ tests:
     host: api.anthropic.com     # optional: matched host pattern
     template: /v1/messages      # optional: matched route path template
     mode: Enforce               # optional: Enforce | Audit
-    credential: x-api-key=boxe-secret://k8s.boxe.dev/agents/anthropic/api-key
+    credential: x-api-key=boxe-secret://k8s.boxe.ai/agents/anthropic/api-key
   deny:
   - {request: GET https://api.anthropic.com/v1/models, reason: NoMatchingRoute}
   audit:                        # HTTP requests only
@@ -113,7 +113,7 @@ Exits `1` if any finding has severity ≥ `--fail-on` (default `error`; ranking 
 | `BX202` | `routes-add-nothing` | warning | Routes shadowed by another rule on the same slot that omits `routes`. |
 | `BX203` | `empty-routes` | warning / error | `routes: []` denies all requests (error on wildcards in `Enforce`). |
 | `BX301` | `cleartext-credential` | warning | Credential injected on cleartext `http` rule. |
-| `BX302` | `credential-secret-grant` | info | Reminder that `k8s.boxe.dev` requires an admin namespace grant (not checkable offline). |
+| `BX302` | `credential-secret-grant` | info | Reminder that `k8s.boxe.ai` requires an admin namespace grant (not checkable offline). |
 | `BX303` | `credential-unused` | warning | Credential on a rule with `routes: []`. |
 | `BX304` | `credential-header` | error | Invalid or reserved header name/prefix. |
 | `BX305` | `credential-mismatch` | error | One rule specifies a credential and an overlapping rule specifies none. |
@@ -154,7 +154,7 @@ Common flags: `--kubeconfig`, `--context`, `-n`/`--namespace` (plus `-o text|jso
 
 ### `sandbox create`
 
-Validates choices against the `SandboxClass` locally (when readable), creates the `Sandbox`, waits up to `--timeout` (`5m`) for pod binding and readiness (unless `--no-wait`), and prints the summary (same format as `sandbox get`). Requires `create` on `sandboxes.boxe.boxeai.github.io` and `use` on the class.
+Validates choices against the `SandboxClass` locally (when readable), creates the `Sandbox`, waits up to `--timeout` (`5m`) for pod binding and readiness (unless `--no-wait`), and prints the summary (same format as `sandbox get`). Requires `create` on `sandboxes.boxe.ai` and `use` on the class.
 
 ### `sandbox get`, `list`, `classes`, `exec`, `shell`, `delete`
 

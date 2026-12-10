@@ -20,7 +20,7 @@ const (
 	// notBeforeSkew is how far nbf is set before iat, for clock skew.
 	notBeforeSkew = 60 * time.Second
 	// claimSandbox is the private claim holding the Sandbox's identity.
-	claimSandbox = "sandbox.boxe.dev"
+	claimSandbox = "sandbox.boxe.ai"
 	// MaxAudienceBytes bounds the aud claim.
 	MaxAudienceBytes = 256
 )
@@ -61,7 +61,7 @@ type wireClaims struct {
 	NotBefore int64        `json:"nbf"`
 	IssuedAt  int64        `json:"iat"`
 	ID        string       `json:"jti"`
-	Sandbox   SandboxClaim `json:"sandbox.boxe.dev"`
+	Sandbox   SandboxClaim `json:"sandbox.boxe.ai"`
 }
 
 // NewClaims fills the time and ID claims for a token issued at now with the

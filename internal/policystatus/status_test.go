@@ -41,8 +41,8 @@ func pass(host string) v1alpha1.EgressRule {
 func ref(ns, name string) policy.PolicyRef { return policy.PolicyRef{Namespace: ns, Name: name} }
 
 func TestCompute(t *testing.T) {
-	coding := map[string]string{"boxe.dev/profile": "coding"}
-	build := map[string]string{"boxe.dev/profile": "build"}
+	coding := map[string]string{"boxe.ai/profile": "coding"}
+	build := map[string]string{"boxe.ai/profile": "build"}
 	auditP := pol("team", "audit", coding, https("a.example.com"))
 	auditP.Spec.EnforcementMode = v1alpha1.EnforcementModeAudit
 	// Shadowed by team/ok's api.example.com for the coding Sandbox.
@@ -149,7 +149,7 @@ func (l *patchLog) patch(_ context.Context, r policy.PolicyRef, b []byte) error 
 }
 
 func TestControllerSync(t *testing.T) {
-	coding := map[string]string{"boxe.dev/profile": "coding"}
+	coding := map[string]string{"boxe.ai/profile": "coding"}
 	ok := pol("team", "ok", coding, https("api.example.com"))
 	a := pol("team", "a", coding, https("x.example.com"))
 	b := pol("team", "b", coding, pass("x.example.com"))

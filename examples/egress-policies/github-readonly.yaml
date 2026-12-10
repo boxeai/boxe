@@ -8,14 +8,14 @@
 #
 # Paths are listed one depth at a time so "**" cannot expose unrelated
 # endpoints (lint BX306); caseInsensitive matches GitHub owner/repo casing.
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata:
   name: github-readonly
   namespace: research
 spec:
   sandboxSelector:
-    matchLabels: {boxe.dev/profile: github-reader}
+    matchLabels: {boxe.ai/profile: github-reader}
   rules:
   - https:
       hosts: [api.github.com]
@@ -40,4 +40,4 @@ spec:
         replaceHeaders:
         - header: Authorization
           prefix: "Bearer "
-          credentialUri: boxe-secret://k8s.boxe.dev/research/github-readonly/token
+          credentialUri: boxe-secret://k8s.boxe.ai/research/github-readonly/token

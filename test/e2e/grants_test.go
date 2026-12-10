@@ -5,7 +5,7 @@
 // namespace-policy.yaml), which says which Sandbox namespaces may read
 // Secrets in which namespaces. Nothing is granted by default, not even a
 // Sandbox's own namespace, so every suite whose Sandboxes use a
-// k8s.boxe.dev credential grants its namespace through e2eGrant, which
+// k8s.boxe.ai credential grants its namespace through e2eGrant, which
 // removes the grant when the test ends. The provider reads the policy once
 // at start, so every change restarts it and waits until every new pod has
 // loaded the change.

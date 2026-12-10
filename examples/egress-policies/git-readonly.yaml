@@ -7,14 +7,14 @@
 #     --from-literal=basic-auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64)"
 #   # In Guest: git config --global http.https://github.com/.extraHeader "Authorization: Basic placeholder"
 #   boxectl test examples/egress-policies/git-readonly.tests.yaml
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata:
   name: git-readonly
   namespace: research
 spec:
   sandboxSelector:
-    matchLabels: {boxe.dev/profile: git-reader}
+    matchLabels: {boxe.ai/profile: git-reader}
   rules:
   - https:
       hosts: [github.com]
@@ -27,4 +27,4 @@ spec:
         replaceHeaders:
         - header: Authorization
           prefix: "Basic "
-          credentialUri: boxe-secret://k8s.boxe.dev/research/github-git/basic-auth
+          credentialUri: boxe-secret://k8s.boxe.ai/research/github-git/basic-auth

@@ -7,14 +7,14 @@ namespace: research
 
 tests:
 - name: model API, with the key injected
-  labels: {boxe.dev/profile: coding}
+  labels: {boxe.ai/profile: coding}
   allow:
   - request: POST https://api.anthropic.com/v1/messages
     policy: coding-agent
     rule: 0
     host: api.anthropic.com
     template: /v1/messages
-    credential: x-api-key=boxe-secret://k8s.boxe.dev/research/anthropic/api-key
+    credential: x-api-key=boxe-secret://k8s.boxe.ai/research/anthropic/api-key
   - POST https://api.anthropic.com/v1/messages/count_tokens?beta=true
   deny:
   - request: GET https://api.anthropic.com/v1/models
@@ -28,12 +28,12 @@ tests:
     reason: NoMatchingRule
 
 - name: read-only GitHub API, one organisation
-  labels: {boxe.dev/profile: coding}
+  labels: {boxe.ai/profile: coding}
   allow:
   - request: GET https://api.github.com/repos/acme/widget
     rule: 1
     template: /repos/acme/*
-    credential: authorization=boxe-secret://k8s.boxe.dev/research/github-readonly/token
+    credential: authorization=boxe-secret://k8s.boxe.ai/research/github-readonly/token
   - GET https://api.github.com/repos/Acme/widget/pulls?state=open
   - GET https://api.github.com/repos/acme/widget/issues/7
   - HEAD https://api.github.com/repos/acme/widget/contents/README.md
@@ -49,16 +49,16 @@ tests:
     reason: NoMatchingRoute
 
 - name: git clone and fetch over HTTPS, never push
-  labels: {boxe.dev/profile: coding}
+  labels: {boxe.ai/profile: coding}
   allow:
   - request: GET https://github.com/acme/widget.git/info/refs?service=git-upload-pack
     rule: 2
     template: /acme/*/info/refs
-    credential: authorization=boxe-secret://k8s.boxe.dev/research/github-git/basic-auth
+    credential: authorization=boxe-secret://k8s.boxe.ai/research/github-git/basic-auth
   - request: POST https://github.com/acme/widget.git/git-upload-pack
     rule: 2
     template: /acme/*/git-upload-pack
-    credential: authorization=boxe-secret://k8s.boxe.dev/research/github-git/basic-auth
+    credential: authorization=boxe-secret://k8s.boxe.ai/research/github-git/basic-auth
   deny:
   - request: POST https://github.com/acme/widget.git/git-receive-pack
     reason: NoMatchingRoute
@@ -67,7 +67,7 @@ tests:
     reason: NoMatchingRoute
 
 - name: package downloads, read-only methods
-  labels: {boxe.dev/profile: coding}
+  labels: {boxe.ai/profile: coding}
   allow:
   - request: GET https://pypi.org/simple/requests/
     rule: 3
@@ -85,7 +85,7 @@ tests:
     reason: NoMatchingRule
 
 - name: unselected Sandbox has no egress
-  labels: {boxe.dev/profile: web}
+  labels: {boxe.ai/profile: web}
   deny:
   - request: POST https://api.anthropic.com/v1/messages
     reason: NoPolicy
@@ -94,7 +94,7 @@ tests:
 
 - name: another namespace with the same label has no egress
   namespace: billing
-  labels: {boxe.dev/profile: coding}
+  labels: {boxe.ai/profile: coding}
   deny:
   - request: GET https://pypi.org/simple/
     reason: NoPolicy

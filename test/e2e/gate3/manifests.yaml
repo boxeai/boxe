@@ -16,18 +16,18 @@
 # test/e2e/backend_test.go), the only writer boxe-backend-writer allows.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-gate3, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: boxe-e2e-gate3, labels: {boxe.ai/enabled: "true"}}
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: g3-role, namespace: boxe-e2e-gate3}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: g3-role}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: g3-role}}
   rules:
   - https:
       hosts: ["*.s3.us-east-1.amazonaws.com", sts.us-east-1.amazonaws.com]
       effects:
-        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::000000000000:role/g3-agent"}
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.ai/role/arn:aws:iam::000000000000:role/g3-agent"}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -44,12 +44,12 @@ metadata: {name: g3-guest, namespace: boxe-e2e-gate3}
 spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
-    metadata: {labels: {boxe.dev/profile: g3-role}}
+    metadata: {labels: {boxe.ai/profile: g3-role}}
     spec:
       runtimeClassName: kata-qemu
-      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      nodeSelector: {boxe.ai/sandbox-node: "true"}
       tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.ai/sandbox-node, operator: Exists}
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 0
@@ -80,7 +80,7 @@ spec:
       - name: trust
         projected:
           sources:
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
       - {name: cfg, configMap: {name: g3-aws-config}}
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1

@@ -132,7 +132,7 @@ func FuzzRequest(f *testing.F) {
 			chain = ChainMITM
 		}
 		attrs := requestAttrs(chain, sni, port)
-		attrs["filter_state['dev.boxe.connect.port']"] = port
+		attrs["filter_state['ai.boxe.connect.port']"] = port
 		hd := hdrs(method, authority, path)
 		if upgrade != "" {
 			hd["upgrade"] = upgrade

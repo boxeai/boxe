@@ -107,7 +107,7 @@ func TestCRDHeartbeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	crd := &metav1.PartialObjectMetadata{TypeMeta: metav1.TypeMeta{APIVersion: "apiextensions.k8s.io/v1", Kind: "CustomResourceDefinition"},
-		ObjectMeta: metav1.ObjectMeta{Name: "egresspolicies.boxe.boxeai.github.io"}}
+		ObjectMeta: metav1.ObjectMeta{Name: "egresspolicies.boxe.ai"}}
 	mc := metadatafake.NewSimpleMetadataClient(scheme, crd)
 	if err := CRDHeartbeat(mc, crd.Name)(context.Background()); err != nil {
 		t.Fatalf("GET of an existing CRD: %v", err)

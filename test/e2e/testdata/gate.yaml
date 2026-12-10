@@ -10,20 +10,20 @@
 # and an origin on the control plane that answers BOXE-GATE-ORIGIN to
 # anything that reaches it, for the confinement probes. The test applies it
 # as boxe-controller (test/e2e/backend_test.go).
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: gate-a, namespace: boxe-e2e-gate}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: sandbox-base}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: sandbox-base}}
   rules:
   - https: {hosts: [example.com]}
   - tlsPassthrough: {hosts: [www.example.org], ports: [443]}
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: gate-b, namespace: boxe-e2e-gate}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: gate-b}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: gate-b}}
   rules:
   - https: {hosts: [example.org]}
   - tlsPassthrough: {hosts: [www.example.net], ports: [443]}

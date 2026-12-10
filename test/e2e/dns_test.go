@@ -213,7 +213,7 @@ func TestDNSRelay(t *testing.T) {
 	parallelSuite(t, guestMiB(1, 512)+guestMiB(1, 2048), dnsNS)
 	e := &env{t: t, env: dockerEnv(t)}
 	e.mustKubectl("-n", agentNS, "rollout", "status", "deploy/boxe-egress", "--timeout=60s")
-	e.mustKubectl("get", "crd", "egresspolicies.boxe.boxeai.github.io")
+	e.mustKubectl("get", "crd", "egresspolicies.boxe.ai")
 
 	_, _ = e.kubectl("delete", "ns", dnsNS, "--wait=true", "--timeout=120s")
 	e2eCreateSandboxNS(t, dnsNS)

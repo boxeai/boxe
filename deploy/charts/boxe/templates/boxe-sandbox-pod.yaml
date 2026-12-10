@@ -10,8 +10,8 @@
 # warm-pool-sandbox, claim-name). That covers
 # every pod agent-sandbox creates for a Sandbox, warm or claimed (with a
 # Sandbox controller owner and the name-hash label), and a pod created by
-# hand with those markers to pass for one. boxe.dev/ labels alone do not make a pod a Sandbox's:
-# components and their clients carry them (boxe.dev/credential-client), and a
+# hand with those markers to pass for one. boxe.ai/ labels alone do not make a pod a Sandbox's:
+# components and their clients carry them (boxe.ai/credential-client), and a
 # pod without the owner reference is NotSandbox to boxe (no identity, no
 # egress, internal/sandboxbinding).
 #

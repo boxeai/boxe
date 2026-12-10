@@ -4,8 +4,8 @@
 //	boxe ca-publish [flags]        publish CA roots and Guest trust ClusterTrustBundles
 //	boxe certminter [flags]        serve delta SDS MITM leaf certificates to Envoy
 //	boxe controller [flags]        reconcile Sandboxes, SandboxClasses, EgressPolicy status, and NetworkPolicy fences
-//	boxe credprovider-aws [flags]  AWS STS Credential Provider (aws.boxe.dev)
-//	boxe credprovider-k8s [flags]  Kubernetes Secrets Credential Provider (k8s.boxe.dev)
+//	boxe credprovider-aws [flags]  AWS STS Credential Provider (aws.boxe.ai)
+//	boxe credprovider-k8s [flags]  Kubernetes Secrets Credential Provider (k8s.boxe.ai)
 //	boxe extproc [flags]           Egress Gateway front-end, DNS relay, ext_proc, and LDS
 //	boxe forwarder [ready | flags] in-Guest transparent TCP/DNS forwarder sidecar
 //	boxe identity [init | keys ... | flags]
@@ -32,8 +32,8 @@ commands:
   ca-publish         publish CA roots and Guest trust ClusterTrustBundles
   certminter         serve delta SDS MITM leaf certificates to Envoy
   controller         reconcile Sandboxes, SandboxClasses, EgressPolicy status, and fences
-  credprovider-aws   serve AWS STS credentials (aws.boxe.dev)
-  credprovider-k8s   serve Kubernetes Secret credentials (k8s.boxe.dev)
+  credprovider-aws   serve AWS STS credentials (aws.boxe.ai)
+  credprovider-k8s   serve Kubernetes Secret credentials (k8s.boxe.ai)
   extproc            serve the Egress Gateway front-end, DNS relay, ext_proc, and LDS
   forwarder          run the in-Guest TCP/DNS forwarder (or 'forwarder ready' to probe)
   identity           serve Sandbox Tokens and OIDC issuer (or 'identity init' / 'identity keys')

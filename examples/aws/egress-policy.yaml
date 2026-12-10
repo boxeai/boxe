@@ -1,6 +1,6 @@
 # Single S3 bucket access via a per-namespace IAM role. The Guest's AWS SDK
 # signs with Placeholder keys; the Egress Gateway strips that signature and
-# re-signs using temporary STS credentials from boxe-secret://aws.boxe.dev/role/<role ARN>.
+# re-signs using temporary STS credentials from boxe-secret://aws.boxe.ai/role/<role ARN>.
 # See docs/guides/credentials.md.
 #
 #   boxectl test examples/aws/egress-policy.tests.yaml
@@ -11,14 +11,14 @@
 #      spiffe://<trust-domain>/ns/research/sandbox/*.
 #   2. Role permissions: scoped to this bucket (routes ignore ?acl/?policy).
 #   3. These rules: restrict S3 egress to this bucket's regional hostnames.
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata:
   name: data-agent-s3
   namespace: research
 spec:
   sandboxSelector:
-    matchLabels: {boxe.dev/profile: data-agent}
+    matchLabels: {boxe.ai/profile: data-agent}
   rules:
   # Virtual-hosted style: bucket is the host.
   - https:
@@ -26,7 +26,7 @@ spec:
       routes:
       - methods: [GET, HEAD, PUT, POST, DELETE]
       effects:
-        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox"}
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.ai/role/arn:aws:iam::123456789012:role/research-sandbox"}
   # Path-style: bucket is the first path segment.
   - https:
       hosts: [s3.eu-west-1.amazonaws.com]
@@ -34,4 +34,4 @@ spec:
       - methods: [GET, HEAD, PUT, POST, DELETE]
         paths: [/research-data, /research-data/, /research-data/**]
       effects:
-        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox"}
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.ai/role/arn:aws:iam::123456789012:role/research-sandbox"}

@@ -212,7 +212,7 @@ func testBinding() sandboxbinding.Binding {
 		ClaimUID:        "claim-uid",
 		IdentityName:    "alice",
 		SPIFFEID:        "spiffe://boxe.local/ns/team/sandbox/alice",
-		SelectionLabels: map[string]string{"boxe.dev/sandbox": "alice"},
+		SelectionLabels: map[string]string{"boxe.ai/sandbox": "alice"},
 	}
 }
 

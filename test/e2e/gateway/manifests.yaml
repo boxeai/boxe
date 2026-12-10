@@ -14,7 +14,7 @@
 # test/e2e/gateway/client).
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-gateway, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: boxe-e2e-gateway, labels: {boxe.ai/enabled: "true"}}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -122,6 +122,6 @@ spec:
     projected:
       sources:
       - clusterTrustBundle:
-          signerName: boxe.dev/component-identity
+          signerName: boxe.ai/component-identity
           labelSelector: {}
           path: ca.pem

@@ -15,7 +15,7 @@ import (
 //
 // Nothing in the spec sets labels, annotations, security or a policy: the
 // class alone decides which policies can select the Sandbox (its labels and
-// boxe.dev/class), beside boxe.dev/sandbox, the Sandbox's name. The spec may
+// boxe.ai/class), beside boxe.ai/sandbox, the Sandbox's name. The spec may
 // choose an image, command, args, env and size, each inside the class's
 // bounds; a Sandbox outside them gets no backend objects and condition
 // Claimed False with the reason. The name is the identity name (the last
@@ -27,7 +27,7 @@ import (
 //
 // Kind name: shortName box, category boxe; never shortName sandbox,
 // which agent-sandbox registers. Scripts and docs use the full resource
-// name sandboxes.boxe.boxeai.github.io.
+// name sandboxes.boxe.ai.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
@@ -176,7 +176,7 @@ type SandboxStatus struct {
 	// SPIFFEID is the Sandbox's SPIFFE ID under the install's trust domain.
 	// +optional
 	SPIFFEID string `json:"spiffeID,omitempty"`
-	// Labels are the boxe.dev/ labels policies select on: the pod's once
+	// Labels are the boxe.ai/ labels policies select on: the pod's once
 	// bound, the rendered template's before.
 	// +optional
 	Labels map[string]string `json:"labels,omitempty"`

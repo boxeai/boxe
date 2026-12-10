@@ -18,7 +18,7 @@ func (f closerFunc) Close() error { return f() }
 // pinned identity; a dial error stops the gateway and closes what was
 // opened; no selection registers nothing.
 func TestDialProviders(t *testing.T) {
-	regs, err := installsettings.ParseCredentialProviders(`[{"name":"k8s.boxe.dev"},{"name":"aws.boxe.dev"}]`, "boxe.local")
+	regs, err := installsettings.ParseCredentialProviders(`[{"name":"k8s.boxe.ai"},{"name":"aws.boxe.ai"}]`, "boxe.local")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestDialProviders(t *testing.T) {
 	if err != nil || len(closers) != 2 || len(dialled) != 2 {
 		t.Fatalf("%v %d %d", err, len(closers), len(dialled))
 	}
-	if reg.lookup("k8s.boxe.dev") == nil || reg.lookup("aws.boxe.dev") == nil || reg.lookup("vault.example.com") != nil {
+	if reg.lookup("k8s.boxe.ai") == nil || reg.lookup("aws.boxe.ai") == nil || reg.lookup("vault.example.com") != nil {
 		t.Fatal("registry by name")
 	}
 	if dialled[0].SPIFFEID.String() != "spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-k8s" {

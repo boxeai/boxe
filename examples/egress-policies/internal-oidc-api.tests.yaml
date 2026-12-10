@@ -7,7 +7,7 @@ namespace: research
 
 tests:
 - name: MCP and tool calls receive a Sandbox Token
-  labels: {boxe.dev/profile: internal-tools}
+  labels: {boxe.ai/profile: internal-tools}
   allow:
   - request: POST https://tools.internal.example.com/mcp
     policy: internal-oidc-api
@@ -38,7 +38,7 @@ tests:
     reason: NoMatchingRule
 
 - name: unselected profile has no egress
-  labels: {boxe.dev/profile: web}
+  labels: {boxe.ai/profile: web}
   deny:
   - request: POST https://tools.internal.example.com/mcp
     reason: NoPolicy

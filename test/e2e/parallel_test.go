@@ -59,7 +59,7 @@ var kataPool = sync.OnceValues(func() (*semaphore.Weighted, int64) {
 		return semaphore.NewWeighted(v), v
 	}
 	pool := int64(10 * 1024)
-	if out, err := dlTry("get", "nodes", "-l", "boxe.dev/sandbox-node=true", "-o", `jsonpath={.items[0].status.capacity.hugepages-2Mi}`); err == nil {
+	if out, err := dlTry("get", "nodes", "-l", "boxe.ai/sandbox-node=true", "-o", `jsonpath={.items[0].status.capacity.hugepages-2Mi}`); err == nil {
 		if q, err := resource.ParseQuantity(strings.TrimSpace(out)); err == nil && q.Value() > 0 {
 			pool = q.Value() >> 20
 		}

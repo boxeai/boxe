@@ -115,7 +115,7 @@ type stkResult struct {
 			SandboxUID  string `json:"sandboxUID"`
 			ClaimName   string `json:"claimName"`
 			ClaimUID    string `json:"claimUID"`
-		} `json:"sandbox.boxe.dev"`
+		} `json:"sandbox.boxe.ai"`
 	} `json:"claims"`
 	Lifetime int64 `json:"lifetime"`
 }
@@ -139,7 +139,7 @@ func stkRefused(t *testing.T, r stkResult, code, reason, name string) {
 	if r.OK {
 		t.Fatalf("minted, want %s/%s", code, reason)
 	}
-	if r.Code != code || r.Reason != reason || r.Domain != "identity.boxe.dev" || r.Details != 1 {
+	if r.Code != code || r.Reason != reason || r.Domain != "identity.boxe.ai" || r.Details != 1 {
 		t.Fatalf("refused with %s/%s (domain %q, %d details), want %s/%s", r.Code, r.Reason, r.Domain, r.Details, code, reason)
 	}
 	if len(r.Metadata) != 2 || r.Metadata["namespace"] != stkNS || r.Metadata["sandbox_name"] != name {
@@ -182,9 +182,9 @@ hack/image-push.sh boxe/e2e-token:dev`, bin))
 	stkKubectl(t, "-n", stkInstallNS, "rollout", "status", "deploy/boxe-identity", "--timeout=60s")
 	// The component root, which the issuer's serving certificate chains
 	// to, is published for relying parties.
-	stkEventually(t, time.Minute, "ClusterTrustBundle boxe.dev:component-identity:primary is published", func() bool {
-		out, err := stkTry("kubectl", "--context", stkCtx, "get", "clustertrustbundle", "boxe.dev:component-identity:primary", "-o", "jsonpath={.spec.signerName}")
-		return err == nil && out == "boxe.dev/component-identity"
+	stkEventually(t, time.Minute, "ClusterTrustBundle boxe.ai:component-identity:primary is published", func() bool {
+		out, err := stkTry("kubectl", "--context", stkCtx, "get", "clustertrustbundle", "boxe.ai:component-identity:primary", "-o", "jsonpath={.spec.signerName}")
+		return err == nil && out == "boxe.ai/component-identity"
 	})
 
 	t.Cleanup(func() {

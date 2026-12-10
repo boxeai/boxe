@@ -286,7 +286,7 @@ func gateBegin(t *testing.T) gateSetup {
 	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-identity"} {
 		e.mustKubectl("-n", gateInstallNS, "rollout", "status", d, "--timeout=180s")
 	}
-	if _, err := e.kubectl("get", "clustertrustbundle", "boxe.dev:public-roots:mozilla"); err != nil {
+	if _, err := e.kubectl("get", "clustertrustbundle", "boxe.ai:public-roots:mozilla"); err != nil {
 		e.must(nil, filepath.Join(root, "hack", "public-roots.sh"))
 	}
 
@@ -771,7 +771,7 @@ func gateCollect(t *testing.T, e *env, gs []gateGuest) *gateSecrets {
 	// The Guest's trust bundles: public roots, the MITM root, and the
 	// component-identity root (mounted by boxe-forwarder to verify
 	// boxe-egress; public CA certificates, allowed).
-	for _, ctb := range []string{"boxe.dev:public-roots:mozilla", "boxe.dev:egress-mitm:primary", "boxe.dev:component-identity:primary"} {
+	for _, ctb := range []string{"boxe.ai:public-roots:mozilla", "boxe.ai:egress-mitm:primary", "boxe.ai:component-identity:primary"} {
 		b := []byte(e.mustKubectl("get", "clustertrustbundle", ctb, "-o", "jsonpath={.spec.trustBundle}"))
 		for {
 			var blk *pem.Block
@@ -781,7 +781,7 @@ func gateCollect(t *testing.T, e *env, gs []gateGuest) *gateSecrets {
 			}
 			sum := sha256.Sum256(blk.Bytes)
 			s.bundle[hex.EncodeToString(sum[:])] = ctb
-			if c, err := x509.ParseCertificate(blk.Bytes); err == nil && ctb == "boxe.dev:egress-mitm:primary" {
+			if c, err := x509.ParseCertificate(blk.Bytes); err == nil && ctb == "boxe.ai:egress-mitm:primary" {
 				s.mitmSKI[hex.EncodeToString(c.SubjectKeyId)] = true
 			}
 		}

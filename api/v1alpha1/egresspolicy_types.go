@@ -29,7 +29,7 @@ type EgressPolicy struct {
 // EgressPolicySpec is what an EgressPolicy allows and for whom.
 type EgressPolicySpec struct {
 	// SandboxSelector selects Sandboxes in the policy's namespace by label.
-	// Policies select on labels the SandboxClass sets (boxe.dev/*), which
+	// Policies select on labels the SandboxClass sets (boxe.ai/*), which
 	// a Sandbox cannot choose. An empty selector
 	// selects every Sandbox in the namespace.
 	// +required
@@ -273,7 +273,7 @@ type ReplaceHeader struct {
 	// The host picks the Credential Provider selected under that name in
 	// the install, and that provider decides, by its own policy, whether
 	// the calling Sandbox may have it. For the bundled Kubernetes provider:
-	// boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>, served only if
+	// boxe-secret://k8s.boxe.ai/<namespace>/<secret>/<key>, served only if
 	// the provider's namespace policy lets the Sandbox's namespace read that
 	// namespace. A URI naming no selected provider is refused (500).
 	// +optional
@@ -311,9 +311,9 @@ type SandboxJWT struct {
 }
 
 // ResignAWSSigV4 re-signs requests with AWS credentials the CredentialURI
-// names: boxe-secret://aws.boxe.dev/role/<role ARN> for an IAM role
+// names: boxe-secret://aws.boxe.ai/role/<role ARN> for an IAM role
 // the Sandbox assumes with its Sandbox Token, or
-// boxe-secret://k8s.boxe.dev/<namespace>/<secret> for fixed keys in a
+// boxe-secret://k8s.boxe.ai/<namespace>/<secret> for fixed keys in a
 // Secret (AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, for S3-compatible
 // stores without STS; served under a Credential Grant as any k8s
 // credential).

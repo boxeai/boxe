@@ -340,7 +340,7 @@ func classReader(t *testing.T, name any) {
 			continue
 		}
 		b, _ := yaml.Marshal(at(d.m, "rules"))
-		want := "- apiGroups:\n  - boxe.boxeai.github.io\n  resources:\n  - sandboxclasses\n  verbs:\n  - get\n  - list\n  - watch\n"
+		want := "- apiGroups:\n  - boxe.ai\n  resources:\n  - sandboxclasses\n  verbs:\n  - get\n  - list\n  - watch\n"
 		if string(b) != want {
 			t.Errorf("ClusterRole %v grants\n%s\nwant\n%s", name, b, want)
 		}

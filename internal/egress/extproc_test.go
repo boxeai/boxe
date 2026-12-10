@@ -118,13 +118,13 @@ func requestAttrs(chain, sni, port string) map[string]string {
 	sbx, _ := json.Marshal(EventSandbox{SPIFFEID: "spiffe://boxe.local/ns/research/sandbox/build-7", Namespace: "research",
 		Name: "build-7", SandboxName: "build-7", SandboxUID: "sbx-uid", PodUID: "pod-uid", ClaimUID: "claim-uid"})
 	return map[string]string{
-		"xds.filter_chain_name":                      chain,
-		"connection.requested_server_name":           sni,
-		"filter_state['dev.boxe.identity']":          "spiffe://boxe.local/ns/research/sandbox/build-7 sbx-uid pod-uid",
-		"filter_state['dev.boxe.sandbox']":           string(sbx),
-		"filter_state['dev.boxe.tunnel_id']":         "tunnel-1",
-		"filter_state['dev.boxe.connect.authority']": "203.0.113.10:" + port,
-		"filter_state['dev.boxe.connect.port']":      port,
+		"xds.filter_chain_name":                     chain,
+		"connection.requested_server_name":          sni,
+		"filter_state['ai.boxe.identity']":          "spiffe://boxe.local/ns/research/sandbox/build-7 sbx-uid pod-uid",
+		"filter_state['ai.boxe.sandbox']":           string(sbx),
+		"filter_state['ai.boxe.tunnel_id']":         "tunnel-1",
+		"filter_state['ai.boxe.connect.authority']": "203.0.113.10:" + port,
+		"filter_state['ai.boxe.connect.port']":      port,
 	}
 }
 
@@ -274,7 +274,7 @@ func TestRequests(t *testing.T) {
 			reason: "policy_rejected", fields: map[string]any{"policy.rejected": true, "would_deny": nil}},
 		{name: "no identity in filter state", attrs: func() map[string]string {
 			a := requestAttrs(ChainMITM, "api.example.com", "443")
-			delete(a, "filter_state['dev.boxe.identity']")
+			delete(a, "filter_state['ai.boxe.identity']")
 			return a
 		}(), hdrs: hdrs("GET", "api.example.com", "/"), reason: "policy_unknown"},
 		{name: "unknown chain", attrs: requestAttrs("egress_passthrough", "api.example.com", "443"), hdrs: hdrs("GET", "api.example.com", "/"), reason: ""},

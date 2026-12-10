@@ -1,7 +1,7 @@
 ---
 title: Credential Providers
 weight: 6
-description: Credential URIs, credentialProviders registration, bundled providers (k8s.boxe.dev and aws.boxe.dev), and the gRPC provider API.
+description: Credential URIs, credentialProviders registration, bundled providers (k8s.boxe.ai and aws.boxe.ai), and the gRPC provider API.
 ---
 
 # Credential Providers
@@ -10,8 +10,8 @@ Credential Providers resolve a Credential URI (`boxe-secret://<provider>/<path>`
 
 | Provider | Component | RPCs | Decides by |
 |---|---|---|---|
-| `k8s.boxe.dev` | `boxe-credprovider-k8s` | `FetchSecret`, `FetchAWSCredentials` (static keys) | Admin ConfigMap `boxe-credprovider-k8s-namespace-policy` |
-| `aws.boxe.dev` | `boxe-credprovider-aws` | `FetchAWSCredentials` (STS role) | IAM role trust policy on Sandbox Token `sub` + `aud` |
+| `k8s.boxe.ai` | `boxe-credprovider-k8s` | `FetchSecret`, `FetchAWSCredentials` (static keys) | Admin ConfigMap `boxe-credprovider-k8s-namespace-policy` |
+| `aws.boxe.ai` | `boxe-credprovider-aws` | `FetchAWSCredentials` (STS role) | IAM role trust policy on Sandbox Token `sub` + `aud` |
 
 ## Credential URIs, status mapping, timeouts, and caching
 
@@ -33,11 +33,11 @@ Key `credentialProviders` in immutable ConfigMap `boxe-system/boxe-install` (fla
 - `address`: `<host>:<port>` (defaulted for bundled providers to `boxe-credprovider-{k8s,aws}.boxe-system.svc:9443`).
 - `serviceAccount`: service account in `boxe-system` pinned via component SPIFFE ID `spiffe://<trustDomain>/ns/boxe-system/sa/<serviceAccount>` (defaulted for bundled providers).
 
-## `k8s.boxe.dev`
+## `k8s.boxe.ai`
 
-- **URIs:** `boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>` (`FetchSecret`) or `boxe-secret://k8s.boxe.dev/<namespace>/<secret>` (`FetchAWSCredentials`, reads `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY`; ignores `AWS_SESSION_TOKEN`).
+- **URIs:** `boxe-secret://k8s.boxe.ai/<namespace>/<secret>/<key>` (`FetchSecret`) or `boxe-secret://k8s.boxe.ai/<namespace>/<secret>` (`FetchAWSCredentials`, reads `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY`; ignores `AWS_SESSION_TOKEN`).
 - **Checks (in order, pre-read):** caller is `boxe-egress` (`UNAUTHENTICATED`) → URI/path valid (`INVALID_ARGUMENT`) → Sandbox SPIFFE ID valid (`INVALID_ARGUMENT`) → namespace policy allows (`PERMISSION_DENIED`) → GET Secret (missing/denied both return `PERMISSION_DENIED` to prevent existence probing) → key present (`NOT_FOUND`) → static key format (`FAILED_PRECONDITION`).
-- **RBAC & network:** ClusterRole grants `get` on `secrets` only (no `list`/`watch`); NetworkPolicy admits `:9443` only from `boxe-system` pods labelled `boxe.dev/credential-client: "true"`.
+- **RBAC & network:** ClusterRole grants `get` on `secrets` only (no `list`/`watch`); NetworkPolicy admits `:9443` only from `boxe-system` pods labelled `boxe.ai/credential-client: "true"`.
 - **Key flags (`boxe credprovider-k8s`):** `--trust-domain`, `--listen` (`:9443`), `--health-listen` (`:8081`), `--namespace-policy-file` (`/etc/boxe-credprovider-k8s/namespace-policy.yaml`), `--cert-file`, `--key-file`, `--trust-bundle`, `--kubeconfig`.
 
 ### The namespace policy
@@ -54,12 +54,12 @@ policies:
 
 Grants are additive across entries.
 
-## `aws.boxe.dev`
+## `aws.boxe.ai`
 
-- **URI:** `boxe-secret://aws.boxe.dev/role/<role ARN>` (`FetchAWSCredentials` only; ARN ≤2048 chars, role name ≤64 chars).
+- **URI:** `boxe-secret://aws.boxe.ai/role/<role ARN>` (`FetchAWSCredentials` only; ARN ≤2048 chars, role name ≤64 chars).
 - **Flow:** Validates Sandbox name as STS `RoleSessionName` (2–64 of `[A-Za-z0-9+=,.@_-]`, never truncated) → calls `boxe-identity` `MintSandboxToken` (`aud: sts.amazonaws.com`, retried twice on `UNAVAILABLE`) → calls STS `AssumeRoleWithWebIdentity` (unsigned, no redirects/proxy) → verifies `SubjectFromWebIdentityToken` matches Sandbox SPIFFE ID and expiry >1 min.
 - **IAM setup:** Register boxe's token issuer as an IAM OIDC provider (`sts.amazonaws.com`) and scope role trust policies on `<issuer>:aud` + `<issuer>:sub` (`spiffe://<trustDomain>/ns/<ns>/sandbox/*` or exact Sandbox SPIFFE ID — always end namespace prefixes with `/` because `*` matches `/`). Real AWS STS requires a publicly reachable HTTPS issuer URL; currently tested against Floci. Examples: [`examples/aws/`](../../examples/aws/).
-- **RBAC & network:** Zero Kubernetes RBAC (`automountServiceAccountToken: false`); NetworkPolicy admits `:9443` only from `boxe.dev/credential-client: "true"`.
+- **RBAC & network:** Zero Kubernetes RBAC (`automountServiceAccountToken: false`); NetworkPolicy admits `:9443` only from `boxe.ai/credential-client: "true"`.
 
 ### `boxe-credprovider-aws` flags
 
@@ -84,7 +84,7 @@ On `resignAwsSigV4` rules (`boxe-egress`):
 
 Source of truth: [`api/proto/boxe/credprovider/v1/credprovider.proto`](../../api/proto/boxe/credprovider/v1/credprovider.proto).
 
-- **Transport:** gRPC over TLS 1.3 mTLS using `boxe.dev/component-identity` certificates. The server must verify client SPIFFE ID == `spiffe://<trustDomain>/ns/boxe-system/sa/boxe-egress` as its first check (returning `UNAUTHENTICATED` otherwise) and refuse unimplemented RPCs with `INVALID_ARGUMENT`.
+- **Transport:** gRPC over TLS 1.3 mTLS using `boxe.ai/component-identity` certificates. The server must verify client SPIFFE ID == `spiffe://<trustDomain>/ns/boxe-system/sa/boxe-egress` as its first check (returning `UNAUTHENTICATED` otherwise) and refuse unimplemented RPCs with `INVALID_ARGUMENT`.
 - **`FetchSecret(uri, sandbox_spiffe_id)` → `(opaque_bytes)`** (`debug_redact`; never log responses).
 - **`FetchAWSCredentials(uri, sandbox_spiffe_id, sandbox_name, sandbox_uid)` → `(access_key_id, secret_access_key, session_token, expire_time)`** (omit `expire_time` for static keys; never return credentials expiring within 1 min).
 - **Porting an Agent Substrate provider:** Rename proto package to `boxe.credprovider.v1`, `actor_spiffe_id` → `sandbox_spiffe_id`, and scheme `ate-secret` → `boxe-secret`.

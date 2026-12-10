@@ -22,7 +22,7 @@ import (
 
 const watchTestNS = "team"
 
-var watchTestLabels = map[string]string{"boxe.dev/profile": "x"}
+var watchTestLabels = map[string]string{"boxe.ai/profile": "x"}
 
 // fakePolicyLW serves EgressPolicy LISTs of items, or fails them with
 // listErr.
@@ -41,7 +41,7 @@ func (f *fakePolicyLW) ListWithContext(context.Context, metav1.ListOptions) (run
 		return nil, f.listErr
 	}
 	l := &unstructured.UnstructuredList{}
-	l.SetAPIVersion("boxe.boxeai.github.io/v1alpha1")
+	l.SetAPIVersion("boxe.ai/v1alpha1")
 	l.SetKind("EgressPolicyList")
 	l.SetResourceVersion(strconv.Itoa(f.lists))
 	for _, o := range f.items {
@@ -62,11 +62,11 @@ func (f *fakePolicyLW) WatchWithContext(_ context.Context, o metav1.ListOptions)
 // routesPolicy is one policy with a route on its https rule.
 func routesPolicy(t *testing.T) *unstructured.Unstructured {
 	return mustUnstructured(t, `
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: a, namespace: team, resourceVersion: "1"}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: x}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: x}}
   rules:
   - https: {hosts: [api.example.com], routes: [{methods: [GET], paths: [/ok]}]}
 `)
@@ -146,23 +146,23 @@ func TestPolicyWatchFailClosed(t *testing.T) {
 	waitUntil(t, 30*time.Second, "routes enforced", func() (bool, string) { return routesEnforced(w) })
 }
 
-// Sandboxes that differ only in boxe.dev/sandbox select the same policies
+// Sandboxes that differ only in boxe.ai/sandbox select the same policies
 // and share one compiled policy; a policy naming one of them by
-// boxe.dev/sandbox gives that one its own.
+// boxe.ai/sandbox gives that one its own.
 func TestPolicySharedAcrossSandboxLabels(t *testing.T) {
 	one := mustUnstructured(t, `
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: one, namespace: team, resourceVersion: "1"}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/sandbox: s3}}
+  sandboxSelector: {matchLabels: {boxe.ai/sandbox: s3}}
   rules:
   - http: {hosts: [one.example.com]}
 `)
 	w := policyWatcher(t, &fakePolicyLW{items: []*unstructured.Unstructured{routesPolicy(t), one}})
 	waitUntil(t, 10*time.Second, "routes enforced", func() (bool, string) { return routesEnforced(w) })
 	sbx := func(name string) map[string]string {
-		return map[string]string{"boxe.dev/profile": "x", "boxe.dev/sandbox": name}
+		return map[string]string{"boxe.ai/profile": "x", "boxe.ai/sandbox": name}
 	}
 	p1, err1 := w.Policy(watchTestNS, sbx("s1"))
 	p2, err2 := w.Policy(watchTestNS, sbx("s2"))

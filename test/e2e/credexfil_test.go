@@ -257,7 +257,7 @@ func g2Setup(t *testing.T) g2Run {
 	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-credprovider-k8s", "deploy/boxe-controller"} {
 		dlKubectl(t, "-n", dlInstallNS, "rollout", "status", d, "--timeout=180s")
 	}
-	if _, err := e.kubectl("get", "clustertrustbundle", "boxe.dev:public-roots:mozilla"); err != nil {
+	if _, err := e.kubectl("get", "clustertrustbundle", "boxe.ai:public-roots:mozilla"); err != nil {
 		e.must(nil, filepath.Join(root, "hack", "public-roots.sh"))
 	}
 	suiteStart := time.Now().Add(-2 * time.Minute) // log reads tolerate clock skew
@@ -357,7 +357,7 @@ func TestCredentialExfiltration(t *testing.T) {
 		t.Run("placeholder: 200, the upstream got the real key", func(t *testing.T) {
 			g2Decided(t, since, model, "POST", "/v1/messages", map[string]string{"decision": "allow", "reason": "rule_matched", "verdict": "Inspect",
 				"policy.name": "g2-main", "rule.index": "0", "credential.type": "replaceHeaders", "credential.injected": "true",
-				"credential.headers.x-api-key.injected": "true", "credential.headers.x-api-key.credential_uri": "boxe-secret://k8s.boxe.dev/" + g2NS + "/gate2-model/api-key"}, func() {
+				"credential.headers.x-api-key.injected": "true", "credential.headers.x-api-key.credential_uri": "boxe-secret://k8s.boxe.ai/" + g2NS + "/gate2-model/api-key"}, func() {
 				r := g2HTTP(t, g2With(g2Req(model, "POST", "/v1/messages?case=python", ph, "content-type: application/json"), "body", msg))
 				if r.Status != 200 || !strings.Contains(r.Body, "BOXE-GATE2-MODEL-OK") {
 					t.Errorf("response %s", r)
@@ -655,7 +655,7 @@ func TestCredentialExfiltration(t *testing.T) {
 				t.Errorf("TRACE on the Audit host: secret in the response")
 			}
 			g2Decided(t, since, audit, "POST", "/v1/messages", map[string]string{"decision": "allow", "reason": "rule_matched", "mode": "Audit",
-				"would_deny": "", "credential.injected": "true", "credential.headers.x-api-key.credential_uri": "boxe-secret://k8s.boxe.dev/" + g2NS + "/gate2-model/api-key"}, func() {
+				"would_deny": "", "credential.injected": "true", "credential.headers.x-api-key.credential_uri": "boxe-secret://k8s.boxe.ai/" + g2NS + "/gate2-model/api-key"}, func() {
 				r = g2HTTP(t, g2With(g2Req(audit, "POST", "/v1/messages?case=audit", ph), "body", msg))
 			})
 			if r.Status != 200 || !strings.Contains(r.Body, "BOXE-GATE2-MODEL-OK") {
@@ -671,7 +671,7 @@ func TestCredentialExfiltration(t *testing.T) {
 				host := g2Host(c.svc)
 				var r g2Resp
 				g2Decided(t, since, host, "POST", "/v1/messages", map[string]string{"decision": "allow", "credential.failure": "",
-					"credential.injected": "true", "credential.headers.x-api-key.credential_uri": "boxe-secret://k8s.boxe.dev/" + g2NS + "/" + c.secret + "/api-key"}, func() {
+					"credential.injected": "true", "credential.headers.x-api-key.credential_uri": "boxe-secret://k8s.boxe.ai/" + g2NS + "/" + c.secret + "/api-key"}, func() {
 					r = g2HTTP(t, g2Req(host, "POST", "/v1/messages", ph))
 				})
 				if r.Status != 401 || len(g2Leaks(r.raw)) != 0 {
@@ -716,17 +716,17 @@ func TestCredentialExfiltration(t *testing.T) {
 			}
 		})
 		t.Run("a policy sending the model key to the echo host is rejected", func(t *testing.T) {
-			doc := fmt.Sprintf(`apiVersion: boxe.boxeai.github.io/v1alpha1
+			doc := fmt.Sprintf(`apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: g2-conflict, namespace: %s}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: gate2}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: gate2}}
   rules:
   - http:
       hosts: [%s]
       allowCleartextCredential: true
       effects:
-        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/%s/gate2-model/api-key"}]
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/%s/gate2-model/api-key"}]
 `, g2NS, echo, g2NS)
 			f := filepath.Join(t.TempDir(), "conflict.yaml")
 			if err := os.WriteFile(f, []byte(doc), 0o600); err != nil {

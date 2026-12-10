@@ -43,7 +43,7 @@ var errNoMinter = status.Error(codes.Unavailable, "no token minter configured")
 
 // identityErrorDomain is the google.rpc.ErrorInfo domain of boxe-identity's
 // refusals.
-const identityErrorDomain = "identity.boxe.dev"
+const identityErrorDomain = "identity.boxe.ai"
 
 // Gateway-side Sandbox Token failures in credential.failure, beside
 // boxe-identity's FailureReason names.

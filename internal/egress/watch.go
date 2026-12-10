@@ -121,7 +121,7 @@ type Watcher struct {
 	memo map[string]*policy.Policy
 	// decoded holds each namespace's decoded policies, and compiled each
 	// distinct selection's compiled policy (policy.SelectionKey), so
-	// Sandboxes that differ only in boxe.dev/sandbox share one compile.
+	// Sandboxes that differ only in boxe.ai/sandbox share one compile.
 	decoded  map[string]decodedPolicies
 	compiled map[string]*policy.Policy
 	gen      uint64 // bumped with every change, which clears the three maps

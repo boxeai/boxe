@@ -31,7 +31,7 @@ const (
 type Table struct {
 	// Key identifies the table's content (and so the deciding rules): equal
 	// keys give equal answers. It is the policy key the CONNECT leg returns
-	// and Envoy stores as dev.boxe.policy.
+	// and Envoy stores as ai.boxe.policy.
 	Key   string
 	Ports []PortTable
 }
@@ -125,10 +125,10 @@ func NewTable(p *policy.Policy) Table {
 	return t
 }
 
-// portString is how the dialed port appears in dev.boxe.connect.port.
+// portString is how the dialed port appears in ai.boxe.connect.port.
 func portString(p uint16) string { return strconv.Itoa(int(p)) }
 
-// splitIdentityKey parses dev.boxe.identity: "<spiffeID> <sandboxUID> <podUID>".
+// splitIdentityKey parses ai.boxe.identity: "<spiffeID> <sandboxUID> <podUID>".
 func splitIdentityKey(s string) (spiffeID, sandboxUID, podUID string, ok bool) {
 	parts := strings.Split(s, " ")
 	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {

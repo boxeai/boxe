@@ -5,11 +5,11 @@
 # requests reached it.
 # The Sandbox is a template, an empty warm pool and a claim of its name;
 # the test applies this file as boxe-controller (test/e2e/backend_test.go).
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: routes-a, namespace: boxe-e2e-routes}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: routes-e2e}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: routes-e2e}}
   rules:
   - http:
       hosts: [route-origin.boxe-e2e-routes.svc.cluster.local]
@@ -34,11 +34,11 @@ spec:
       routes:
       - methods: [PUT]
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: routes-b, namespace: boxe-e2e-routes}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: routes-e2e}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: routes-e2e}}
   rules:
   - http:
       hosts: [route-origin.boxe-e2e-routes.svc.cluster.local]
@@ -53,13 +53,13 @@ spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
     metadata:
-      labels: {boxe.dev/profile: routes-e2e}
+      labels: {boxe.ai/profile: routes-e2e}
     spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
-      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      nodeSelector: {boxe.ai/sandbox-node: "true"}
       tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.ai/sandbox-node, operator: Exists}
       terminationGracePeriodSeconds: 0
       containers:
       - name: c
@@ -74,7 +74,7 @@ spec:
       - name: trust
         projected:
           sources:
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxWarmPool

@@ -271,8 +271,8 @@ func TestCredentials(t *testing.T) {
 		}
 		hcExpect(t, hcEvent(t, since, origin, "/ok/inject"), hcMerge(ref, map[string]string{"decision": "allow", "reason": "rule_matched",
 			"rule.index": "0", "credential.injected": "true", "credential.headers.authorization.injected": "true",
-			"credential.headers.authorization.credential_uri": "boxe-secret://k8s.boxe.dev/" + hcNS + "/cr-token/token",
-			"credential.headers.authorization.provider":       "k8s.boxe.dev", "credential.failure": "",
+			"credential.headers.authorization.credential_uri": "boxe-secret://k8s.boxe.ai/" + hcNS + "/cr-token/token",
+			"credential.headers.authorization.provider":       "k8s.boxe.ai", "credential.failure": "",
 			"credential.headers.authorization.failure": ""}))
 	})
 
@@ -299,7 +299,7 @@ func TestCredentials(t *testing.T) {
 		}
 		hcExpect(t, hcEvent(t, since, origin, "/clear/inject"), map[string]string{"rule.index": "1", "rule.type": "http",
 			"credential.injected": "true", "credential.headers.x-api-key.injected": "true",
-			"credential.headers.x-api-key.credential_uri": "boxe-secret://k8s.boxe.dev/" + hcNS + "/cr-key/key"})
+			"credential.headers.x-api-key.credential_uri": "boxe-secret://k8s.boxe.ai/" + hcNS + "/cr-key/key"})
 	})
 
 	t.Run("without the header nothing is injected", func(t *testing.T) {
@@ -443,17 +443,17 @@ func TestCredentials(t *testing.T) {
 	})
 
 	t.Run("two policies with different credentials for one host: both rejected", func(t *testing.T) {
-		conflict := fmt.Sprintf(`apiVersion: boxe.boxeai.github.io/v1alpha1
+		conflict := fmt.Sprintf(`apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: cr-conflict, namespace: %s}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: creds-e2e}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: creds-e2e}}
   rules:
   - http:
       hosts: [%s]
       allowCleartextCredential: true
       effects:
-        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/%s/cr-token/token"}]
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/%s/cr-token/token"}]
 `, hcNS, origin, hcNS)
 		f := filepath.Join(t.TempDir(), "conflict.yaml")
 		if err := os.WriteFile(f, []byte(conflict), 0o600); err != nil {
@@ -484,13 +484,13 @@ spec:
 
 	t.Run("admission refuses unsafe credentials", func(t *testing.T) {
 		for _, c := range []struct{ name, rule, want string }{
-			{"http without opt-in", `{http: {hosts: [a.example.com], effects: {replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k"}]}}}`, "allowCleartextCredential"},
-			{"prefix with LF", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: authorization, prefix: "Bearer\n", credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k"}]}}}`, "prefix"},
-			{"prefix with CR", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: authorization, prefix: "a\rb", credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k"}]}}}`, "prefix"},
-			{"the Host header", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: Host, credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k"}]}}}`, "cannot carry a credential"},
-			{"a URI with a query", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: x, credentialUri: "boxe-secret://k8s.boxe.dev/n/s/k?x"}]}}}`, "credentialUri"},
+			{"http without opt-in", `{http: {hosts: [a.example.com], effects: {replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/n/s/k"}]}}}`, "allowCleartextCredential"},
+			{"prefix with LF", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: authorization, prefix: "Bearer\n", credentialUri: "boxe-secret://k8s.boxe.ai/n/s/k"}]}}}`, "prefix"},
+			{"prefix with CR", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: authorization, prefix: "a\rb", credentialUri: "boxe-secret://k8s.boxe.ai/n/s/k"}]}}}`, "prefix"},
+			{"the Host header", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: Host, credentialUri: "boxe-secret://k8s.boxe.ai/n/s/k"}]}}}`, "cannot carry a credential"},
+			{"a URI with a query", `{https: {hosts: [a.example.com], effects: {replaceHeaders: [{header: x, credentialUri: "boxe-secret://k8s.boxe.ai/n/s/k?x"}]}}}`, "credentialUri"},
 		} {
-			doc := fmt.Sprintf("apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: cr-bad, namespace: %s}\nspec:\n  sandboxSelector: {}\n  rules: [%s]\n", hcNS, c.rule)
+			doc := fmt.Sprintf("apiVersion: boxe.ai/v1alpha1\nkind: EgressPolicy\nmetadata: {name: cr-bad, namespace: %s}\nspec:\n  sandboxSelector: {}\n  rules: [%s]\n", hcNS, c.rule)
 			f := filepath.Join(t.TempDir(), "bad.yaml")
 			if err := os.WriteFile(f, []byte(doc), 0o600); err != nil {
 				t.Fatal(err)
@@ -503,7 +503,7 @@ spec:
 		// The schema is non-pruning, so the API server accepts the old
 		// credential field and keeps it; boxe rejects such a policy as
 		// Invalid (policy.Decode) and boxectl lint reports it.
-		doc := fmt.Sprintf("apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: cr-bad, namespace: %s}\nspec:\n  sandboxSelector: {}\n  rules: [{https: {hosts: [a.example.com], credential: {header: {name: x, secretRef: {name: s, key: k}}}}}]\n", hcNS)
+		doc := fmt.Sprintf("apiVersion: boxe.ai/v1alpha1\nkind: EgressPolicy\nmetadata: {name: cr-bad, namespace: %s}\nspec:\n  sandboxSelector: {}\n  rules: [{https: {hosts: [a.example.com], credential: {header: {name: x, secretRef: {name: s, key: k}}}}}]\n", hcNS)
 		f := filepath.Join(t.TempDir(), "old.yaml")
 		if err := os.WriteFile(f, []byte(doc), 0o600); err != nil {
 			t.Fatal(err)

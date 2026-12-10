@@ -26,7 +26,7 @@ import (
 )
 
 // runCredproviderK8s serves the Kubernetes Secrets Credential Provider
-// (k8s.boxe.dev): FetchSecret and FetchAWSCredentials for static keys over
+// (k8s.boxe.ai): FetchSecret and FetchAWSCredentials for static keys over
 // mTLS gRPC to the Egress Gateway under the namespace policy.
 func runCredproviderK8s(ctx context.Context, args []string, log *slog.Logger) error {
 	fs := flag.NewFlagSet("credprovider-k8s", flag.ExitOnError)

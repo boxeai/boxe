@@ -14,7 +14,7 @@
 #   kind: Role
 #   metadata: {name: use-agent, namespace: research}
 #   rules:
-#   - apiGroups: [boxe.boxeai.github.io]
+#   - apiGroups: [boxe.ai]
 #     resources: [sandboxclasses]
 #     resourceNames: [agent]
 #     verbs: [use]
@@ -25,17 +25,17 @@ spec:
   failurePolicy: Fail
   matchConstraints:
     resourceRules:
-    - {apiGroups: [boxe.boxeai.github.io], apiVersions: ["*"], operations: [CREATE], resources: [sandboxes]}
+    - {apiGroups: [boxe.ai], apiVersions: ["*"], operations: [CREATE], resources: [sandboxes]}
   variables:
   - name: class
     expression: object.spec.?className.orValue('')
   validations:
   - expression: >-
       variables.class != '' &&
-      authorizer.group('boxe.boxeai.github.io').resource('sandboxclasses').namespace(request.namespace).name(variables.class).check('use').allowed()
+      authorizer.group('boxe.ai').resource('sandboxclasses').namespace(request.namespace).name(variables.class).check('use').allowed()
     messageExpression: >-
       'you may not use SandboxClass ' + variables.class + ' in namespace ' + request.namespace +
-      ': a Sandbox of a class needs the verb use on sandboxclasses.boxe.boxeai.github.io, resource name ' + variables.class +
+      ': a Sandbox of a class needs the verb use on sandboxclasses.boxe.ai, resource name ' + variables.class +
       ', in this namespace (boxectl sandbox classes lists the classes you may use)'
     reason: Forbidden
 ---
@@ -153,7 +153,7 @@ spec:
   policyName: boxe-sandbox-owner
   validationActions: [Deny]
 ---
-# boxe-class-label: the selection label boxe.dev/class is boxe's.
+# boxe-class-label: the selection label boxe.ai/class is boxe's.
 # Policies select a class's Sandboxes on it, so nobody may give it to a pod
 # that is not a Sandbox of that class. boxe-controller writes it into the
 # SandboxTemplates it renders, and agent-sandbox's controller copies it onto
@@ -171,17 +171,17 @@ spec:
     - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
   variables:
   - name: label
-    expression: object.metadata.?labels[?'boxe.dev/class']
+    expression: object.metadata.?labels[?'boxe.ai/class']
   - name: oldLabel
     expression: >-
-      request.operation != 'UPDATE' ? optional.none() : oldObject.metadata.?labels[?'boxe.dev/class']
+      request.operation != 'UPDATE' ? optional.none() : oldObject.metadata.?labels[?'boxe.ai/class']
   validations:
   - expression: >-
       !variables.label.hasValue() ||
       (variables.oldLabel.hasValue() && variables.oldLabel.value() == variables.label.value()) ||
       request.userInfo.username == 'system:serviceaccount:agent-sandbox-system:agent-sandbox-controller'
     message: >-
-      boxe.dev/class is the SandboxClass selection label: only the agent-sandbox controller may set it on a pod;
+      boxe.ai/class is the SandboxClass selection label: only the agent-sandbox controller may set it on a pod;
       a policy selects a class's Sandboxes on it
     reason: Forbidden
 ---
@@ -192,7 +192,7 @@ spec:
   policyName: boxe-class-label
   validationActions: [Deny]
 ---
-# boxe-sandbox-label: the per-Sandbox selection label boxe.dev/sandbox is
+# boxe-sandbox-label: the per-Sandbox selection label boxe.ai/sandbox is
 # derived from a pod's binding (its identity name), never read from the pod,
 # so nobody sets it on a pod: not agent-sandbox, not a user. Adding or
 # changing it is refused, so the pod's labels never seem to name a Sandbox
@@ -209,16 +209,16 @@ spec:
     - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
   variables:
   - name: label
-    expression: object.metadata.?labels[?'boxe.dev/sandbox']
+    expression: object.metadata.?labels[?'boxe.ai/sandbox']
   - name: oldLabel
     expression: >-
-      request.operation != 'UPDATE' ? optional.none() : oldObject.metadata.?labels[?'boxe.dev/sandbox']
+      request.operation != 'UPDATE' ? optional.none() : oldObject.metadata.?labels[?'boxe.ai/sandbox']
   validations:
   - expression: >-
       !variables.label.hasValue() ||
       (variables.oldLabel.hasValue() && variables.oldLabel.value() == variables.label.value())
     message: >-
-      boxe.dev/sandbox is the per-Sandbox selection label: boxe derives it from the pod's Sandbox identity,
+      boxe.ai/sandbox is the per-Sandbox selection label: boxe derives it from the pod's Sandbox identity,
       so no pod may set it
     reason: Forbidden
 ---
@@ -238,7 +238,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: boxe-sandboxclass-reader}
 rules:
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxclasses]
   verbs: [get, list, watch]
 ---

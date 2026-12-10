@@ -4,11 +4,11 @@
 #   kubectl apply -f examples/quickstart/namespace.yaml
 apiVersion: v1
 kind: Namespace
-metadata: {name: quickstart, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: quickstart, labels: {boxe.ai/enabled: "true"}}
 ---
 # Cluster-scoped, admin-only. Renders a Kata pod with UID 1000 (NonRoot)
-# and the Guest trust bundle, labelled boxe.dev/class: quickstart.
-apiVersion: boxe.boxeai.github.io/v1alpha1
+# and the Guest trust bundle, labelled boxe.ai/class: quickstart.
+apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: quickstart}
 spec:
@@ -23,7 +23,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: use-quickstart, namespace: quickstart}
 rules:
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxclasses]
   resourceNames: [quickstart]
   verbs: [use]

@@ -3,14 +3,14 @@
 # class, sl-agent (deleted by the test; the namespace does not take it).
 #
 # One origin pod behind two Services, sl-origin-a and sl-origin-t. Two
-# EgressPolicies, each selecting one Sandbox by boxe.dev/sandbox: sl-a may
+# EgressPolicies, each selecting one Sandbox by boxe.ai/sandbox: sl-a may
 # reach sl-origin-a, sl-thief may reach sl-origin-t. No policy selects the
 # class, so a Sandbox no per-Sandbox policy names has no egress.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-sblabel, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: boxe-e2e-sblabel, labels: {boxe.ai/enabled: "true"}}
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: sl-agent}
 spec:
@@ -18,19 +18,19 @@ spec:
   image: {default: "python:3.13-alpine"}
   resources: {default: {cpu: 250m, memory: 256Mi}}
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: sl-a, namespace: boxe-e2e-sblabel}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/sandbox: sl-a}}
+  sandboxSelector: {matchLabels: {boxe.ai/sandbox: sl-a}}
   rules:
   - http: {hosts: [sl-origin-a.boxe-e2e-sblabel.svc.cluster.local]}
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: sl-thief, namespace: boxe-e2e-sblabel}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/sandbox: sl-thief}}
+  sandboxSelector: {matchLabels: {boxe.ai/sandbox: sl-thief}}
   rules:
   - http: {hosts: [sl-origin-t.boxe-e2e-sblabel.svc.cluster.local]}
 ---

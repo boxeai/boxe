@@ -303,7 +303,7 @@ hack/image-push.sh boxe/%s:dev`, b.name, b.name, bin, b.name))
 	for _, d := range []string{"boxe-identity", "boxe-egress"} {
 		gwKubectl(t, "-n", gwInstallNS, "rollout", "status", "deploy/"+d, "--timeout=120s")
 	}
-	if s := gwKubectl(t, "get", "clustertrustbundle", "boxe.dev:egress-mitm:primary", "-o", "jsonpath={.spec.signerName}"); s != "boxe.dev/egress-mitm" {
+	if s := gwKubectl(t, "get", "clustertrustbundle", "boxe.ai:egress-mitm:primary", "-o", "jsonpath={.spec.signerName}"); s != "boxe.ai/egress-mitm" {
 		t.Fatalf("MITM trust bundle signer %q", s)
 	}
 

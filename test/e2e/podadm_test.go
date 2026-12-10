@@ -59,7 +59,7 @@ func paSandbox(name, probe string, replace ...string) string {
       automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/hostname: boxe-worker}
       tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.ai/sandbox-node, operator: Exists}
       enableServiceLinks: false
       terminationGracePeriodSeconds: 0
       containers:
@@ -74,7 +74,7 @@ kind: Sandbox
 metadata: {name: %s, namespace: %s}
 spec:
   podTemplate:
-    metadata: {labels: {boxe.dev/profile: e2e-podadm}}
+    metadata: {labels: {boxe.ai/profile: e2e-podadm}}
     spec:
 %s`, name, paNS, spec)
 }
@@ -309,8 +309,8 @@ func TestSandboxPodAdmission(t *testing.T) {
 		if rc := e.jsonpath("pod", "pa-ok", paNS, "{.spec.runtimeClassName}"); rc != "kata-qemu" {
 			t.Errorf("pa-ok runs under %q", rc)
 		}
-		if fenced := e.jsonpath("pod", "pa-ok", paNS, "{.metadata.labels['boxe\\.dev/fenced']}"); fenced != "true" {
-			t.Errorf("pa-ok boxe.dev/fenced = %q, want true", fenced)
+		if fenced := e.jsonpath("pod", "pa-ok", paNS, "{.metadata.labels['boxe\\.ai/fenced']}"); fenced != "true" {
+			t.Errorf("pa-ok boxe.ai/fenced = %q, want true", fenced)
 		}
 	})
 
@@ -322,7 +322,7 @@ kind: Pod
 metadata:
   name: pa-impostor
   namespace: %s
-  labels: {agents.x-k8s.io/claim-uid: 7d6c5b4a-0000-4000-8000-000000000001, boxe.dev/profile: e2e-podadm}
+  labels: {agents.x-k8s.io/claim-uid: 7d6c5b4a-0000-4000-8000-000000000001, boxe.ai/profile: e2e-podadm}
   annotations: {agents.x-k8s.io/claim-name: someone-else}
 spec:
   automountServiceAccountToken: false
@@ -338,7 +338,7 @@ spec:
 	t.Run("plain-pod-unaffected", func(t *testing.T) {
 		pod := fmt.Sprintf(`apiVersion: v1
 kind: Pod
-metadata: {name: pa-plain, namespace: %s, labels: {boxe.dev/credential-client: "true"}}
+metadata: {name: pa-plain, namespace: %s, labels: {boxe.ai/credential-client: "true"}}
 spec:
   containers:
   - name: c

@@ -8,11 +8,11 @@
 # Secrets (random values per run), the TLS Secret and the scripts ConfigMap.
 # The Sandbox is a template, an empty warm pool and a claim of its name;
 # the test applies this file as boxe-controller (test/e2e/backend_test.go).
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: g2-main, namespace: boxe-e2e-gate2}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: gate2}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: gate2}}
   rules:
   # 0: the model API: one route, the real key in x-api-key.
   - https:
@@ -21,7 +21,7 @@ spec:
       - methods: [POST]
         paths: [/v1/messages]
       effects:
-        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-model/api-key"}]
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-gate2/gate2-model/api-key"}]
   # 1: a read-only Git host: fetch and clone, never push.
   - https:
       hosts: [git-host.boxe-e2e-gate2.svc.cluster.local]
@@ -31,7 +31,7 @@ spec:
       - methods: [POST]
         paths: [/repo.git/git-upload-pack]
       effects:
-        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-git/token"}]
+        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-gate2/gate2-git/token"}]
   # 2: the model API's host again, through a passthrough rule on 8443.
   - tlsPassthrough:
       hosts: [model-api.boxe-e2e-gate2.svc.cluster.local]
@@ -46,25 +46,25 @@ spec:
       hosts: [model-unlabelled.boxe-e2e-gate2.svc.cluster.local]
       routes: [{methods: [POST], paths: [/v1/messages]}]
       effects:
-        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-unlabelled/api-key"}]
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-gate2/gate2-unlabelled/api-key"}]
   # 6-8: the credential failures (missing Secret, missing key, a value with
   # a control character); 9: a 4000-byte value, injected.
   - https:
       hosts: [model-missing.boxe-e2e-gate2.svc.cluster.local]
       effects:
-        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-nosuch/api-key"}]
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-gate2/gate2-nosuch/api-key"}]
   - https:
       hosts: [model-nokey.boxe-e2e-gate2.svc.cluster.local]
       effects:
-        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-model/nokey"}]
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-gate2/gate2-model/nokey"}]
   - https:
       hosts: [model-badvalue.boxe-e2e-gate2.svc.cluster.local]
       effects:
-        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-badvalue/api-key"}]
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-gate2/gate2-badvalue/api-key"}]
   - https:
       hosts: [model-big.boxe-e2e-gate2.svc.cluster.local]
       effects:
-        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-long/api-key"}]
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-gate2/gate2-long/api-key"}]
   # 10: a credential rule with routes omitted, on an upstream that echoes
   # TRACE: TRACE and CONNECT never get a credential. The suite sends
   # no other credentialed request here: this upstream would echo the secret,
@@ -72,22 +72,22 @@ spec:
   - https:
       hosts: [cred-echo.boxe-e2e-gate2.svc.cluster.local]
       effects:
-        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-model/api-key"}]
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-gate2/gate2-model/api-key"}]
 ---
 # Audit: a would-deny request on the model API's Audit host reaches the
 # upstream without the secret; a route-matched one carries it.
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: g2-audit, namespace: boxe-e2e-gate2}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: gate2}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: gate2}}
   enforcementMode: Audit
   rules:
   - https:
       hosts: [model-audit.boxe-e2e-gate2.svc.cluster.local]
       routes: [{methods: [POST], paths: [/v1/messages]}]
       effects:
-        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-gate2/gate2-model/api-key"}]
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-gate2/gate2-model/api-key"}]
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate
@@ -96,14 +96,14 @@ spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
     metadata:
-      labels: {boxe.dev/profile: gate2}
+      labels: {boxe.ai/profile: gate2}
     spec:
       runtimeClassName: kata-qemu
       automountServiceAccountToken: false
       enableServiceLinks: false
-      nodeSelector: {boxe.dev/sandbox-node: "true"}
+      nodeSelector: {boxe.ai/sandbox-node: "true"}
       tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.ai/sandbox-node, operator: Exists}
       terminationGracePeriodSeconds: 0
       containers:
       - name: main
@@ -126,8 +126,8 @@ spec:
       - name: trust
         projected:
           sources:
-          - clusterTrustBundle: {signerName: boxe.dev/guest-trust, labelSelector: {}, path: ca-bundle.pem}
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: boxe-mitm.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/guest-trust, labelSelector: {}, path: ca-bundle.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: boxe-mitm.pem}
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxWarmPool

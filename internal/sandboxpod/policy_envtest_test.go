@@ -204,7 +204,7 @@ func sandboxPod(mutate ...func(*corev1.Pod)) *corev1.Pod {
 	p := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: teamNS, Name: "sbx",
-			Labels: map[string]string{"agents.x-k8s.io/sandbox-name-hash": "3eeb8be6", "boxe.dev/profile": "coding"},
+			Labels: map[string]string{"agents.x-k8s.io/sandbox-name-hash": "3eeb8be6", "boxe.ai/profile": "coding"},
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: "sbx",
 				UID: "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08", Controller: ptr.To(true)}},
 		},
@@ -295,7 +295,7 @@ func TestSandboxPodPolicy(t *testing.T) {
 			volume("cm", corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: "x"}}}),
 			volume("scratch", corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}),
 			volume("bundle", projected(corev1.VolumeProjection{ClusterTrustBundle: &corev1.ClusterTrustBundleProjection{
-				SignerName: ptr.To("boxe.dev/component-identity"), LabelSelector: &metav1.LabelSelector{}, Path: "ca.pem"}})),
+				SignerName: ptr.To("boxe.ai/component-identity"), LabelSelector: &metav1.LabelSelector{}, Path: "ca.pem"}})),
 			volume("forwarder-tok", projected(corev1.VolumeProjection{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{
 				Audience: "boxe-egress", ExpirationSeconds: ptr.To[int64](3600), Path: "token"}})),
 		), ""},
@@ -323,7 +323,7 @@ func TestSandboxPodPolicy(t *testing.T) {
 			ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Audience: "boxe-egress", Path: "token", ExpirationSeconds: ptr.To[int64](7200)}}))),
 			"may only project a serviceAccountToken volume with audience boxe-egress and expirationSeconds <= 3600"},
 		{"projected podCertificate volume", sandboxPod(volume("cert", projected(corev1.VolumeProjection{
-			PodCertificate: &corev1.PodCertificateProjection{SignerName: "boxe.dev/component-identity", KeyType: "ECDSAP256", CredentialBundlePath: "b.pem"}}))),
+			PodCertificate: &corev1.PodCertificateProjection{SignerName: "boxe.ai/component-identity", KeyType: "ECDSAP256", CredentialBundlePath: "b.pem"}}))),
 			"may not have a projected podCertificate volume (no private key in the Guest): cert"},
 
 		// Probes, each kind, on a container and an init container.
@@ -371,7 +371,7 @@ func TestSandboxPodPolicy(t *testing.T) {
 
 		// Claiming to be a Sandbox pod, without being agent-sandbox's.
 		{"labels only: claim-uid", plainPod(func(p *corev1.Pod) {
-			p.Labels = map[string]string{"agents.x-k8s.io/claim-uid": "u", "boxe.dev/profile": "coding"}
+			p.Labels = map[string]string{"agents.x-k8s.io/claim-uid": "u", "boxe.ai/profile": "coding"}
 			p.Spec.RuntimeClassName = nil
 		}), "not the node's default runtime"},
 		{"labels only: warm-pool-sandbox", plainPod(func(p *corev1.Pod) {
@@ -401,11 +401,11 @@ func TestSandboxPodPolicy(t *testing.T) {
 			agent(p).LivenessProbe = &corev1.Probe{ProbeHandler: tcp()}
 			volume("node", corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/var"}})(p)
 		}), ""},
-		{"component pod with boxe.dev labels and a podCertificate", plainPod(func(p *corev1.Pod) {
-			p.Labels = map[string]string{"boxe.dev/credential-client": "true", "app.kubernetes.io/name": "boxe-egress"}
+		{"component pod with boxe.ai labels and a podCertificate", plainPod(func(p *corev1.Pod) {
+			p.Labels = map[string]string{"boxe.ai/credential-client": "true", "app.kubernetes.io/name": "boxe-egress"}
 			p.Spec.RuntimeClassName, p.Spec.AutomountServiceAccountToken = nil, nil
 			volume("id", projected(corev1.VolumeProjection{PodCertificate: &corev1.PodCertificateProjection{
-				SignerName: "boxe.dev/component-identity", KeyType: "ECDSAP256", CredentialBundlePath: "b.pem"}}))(p)
+				SignerName: "boxe.ai/component-identity", KeyType: "ECDSAP256", CredentialBundlePath: "b.pem"}}))(p)
 		}), ""},
 		{"pod owned by a ReplicaSet", plainPod(func(p *corev1.Pod) {
 			p.OwnerReferences = []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "rs", UID: "u", Controller: ptr.To(true)}}

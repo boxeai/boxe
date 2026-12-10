@@ -6,12 +6,12 @@ description: Sandbox CRD schema, immutable spec bounds, status fields, phases, c
 
 # Sandbox
 
-Namespaced CRD (`boxe.boxeai.github.io/v1alpha1`, kind `Sandbox`, resource `sandboxes.boxe.boxeai.github.io`, short name `box`, category `boxe`). Use `box` or the full resource name with `kubectl` (bare `sandbox` collides with agent-sandbox). Walkthrough: [Sandboxes guide](../guides/sandboxes.md) and [`boxectl sandbox create`](./boxectl.md#sandbox-create).
+Namespaced CRD (`boxe.ai/v1alpha1`, kind `Sandbox`, resource `sandboxes.boxe.ai`, short name `box`, category `boxe`). Use `box` or the full resource name with `kubectl` (bare `sandbox` collides with agent-sandbox). Walkthrough: [Sandboxes guide](../guides/sandboxes.md) and [`boxectl sandbox create`](./boxectl.md#sandbox-create).
 
 ## Example
 
 ```yaml
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: Sandbox
 metadata: {name: alice-1, namespace: research}
 spec:
@@ -52,7 +52,7 @@ spec:
 | `status.warmPool` | string | Owned empty backend `SandboxWarmPool` name (`boxe-<Sandbox UID>`). |
 | `status.claimUID`, `status.binding`, `status.agentSandbox`, `status.pod`, `status.podUID`, `status.node`, `status.podPhase` | string | Backend claim, binding state, agent-sandbox Sandbox, pod, and node info. |
 | `status.spiffeID` | string | `spiffe://<trust-domain>/ns/<namespace>/sandbox/<name>`. |
-| `status.labels` | map | `boxe.dev/` selection labels (including derived `boxe.dev/sandbox`). |
+| `status.labels` | map | `boxe.ai/` selection labels (including derived `boxe.ai/sandbox`). |
 | `status.egressPolicies`, `status.egressPolicies[].name`, `status.egressPolicies[].mode`, `status.egressPolicies[].accepted`, `status.egressPolicies[].reason`, `status.egressPolicies[].message`, `status.egressPolicies[].source` | list | Selecting `EgressPolicy` summaries. |
 | `status.warnings` | []string | Actionable warnings (e.g. no selecting `EgressPolicy`). |
 | `status.conditions` | []condition | `Claimed` and `Ready` conditions. |
@@ -65,8 +65,8 @@ spec:
 
 ## What boxe makes from a Sandbox
 
-`boxe-controller` reads the class once and creates a `SandboxTemplate` + empty `SandboxWarmPool` (`boxe-<Sandbox UID>`) plus a same-named `SandboxClaim`, never adopting pre-existing objects. Every rendered pod enforces the class's RuntimeClass, `automountServiceAccountToken: false`, native sidecar `boxe-forwarder` (with a projected `audience: boxe-egress` token and component CA trust bundle), main container `main`, trust bundle `/etc/boxe/trust/ca-bundle.pem` with standard trust env vars (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `PIP_CERT`, `AWS_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `DENO_CERT`, `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`), `boxe.dev/class` + class labels, no pod annotations, literal `$` escaping, and boxe's sandbox-node selector/toleration.
+`boxe-controller` reads the class once and creates a `SandboxTemplate` + empty `SandboxWarmPool` (`boxe-<Sandbox UID>`) plus a same-named `SandboxClaim`, never adopting pre-existing objects. Every rendered pod enforces the class's RuntimeClass, `automountServiceAccountToken: false`, native sidecar `boxe-forwarder` (with a projected `audience: boxe-egress` token and component CA trust bundle), main container `main`, trust bundle `/etc/boxe/trust/ca-bundle.pem` with standard trust env vars (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `PIP_CERT`, `AWS_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `DENO_CERT`, `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`), `boxe.ai/class` + class labels, no pod annotations, literal `$` escaping, and boxe's sandbox-node selector/toleration.
 
 ## Who may create one
 
-Users need namespace RBAC `create`/`get`/`list`/`delete` on `sandboxes.boxe.boxeai.github.io`, `create` on `pods/exec` (for `exec`/`shell`), and verb `use` on `sandboxclasses` (`resourceNames: [<class>]`) in the namespace. No rights on agent-sandbox kinds are needed. More examples: [`examples/sandbox-classes/sandboxes.yaml`](../../examples/sandbox-classes/sandboxes.yaml).
+Users need namespace RBAC `create`/`get`/`list`/`delete` on `sandboxes.boxe.ai`, `create` on `pods/exec` (for `exec`/`shell`), and verb `use` on `sandboxclasses` (`resourceNames: [<class>]`) in the namespace. No rights on agent-sandbox kinds are needed. More examples: [`examples/sandbox-classes/sandboxes.yaml`](../../examples/sandbox-classes/sandboxes.yaml).

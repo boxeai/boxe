@@ -4,7 +4,7 @@
 # and A calls C's address expecting B's identity (A must refuse it).
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-compid, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: boxe-e2e-compid, labels: {boxe.ai/enabled: "true"}}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -85,7 +85,7 @@ spec:
     spec:
       serviceAccountName: peer-a
       nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
-      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      tolerations: [{key: boxe.ai/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 1
       containers:
       - name: peer
@@ -104,7 +104,7 @@ spec:
               name: peer-a-id
               items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
           - clusterTrustBundle:
-              signerName: boxe.dev/component-identity
+              signerName: boxe.ai/component-identity
               labelSelector: {}
               path: ca.pem
 ---
@@ -118,7 +118,7 @@ spec:
     spec:
       serviceAccountName: peer-b
       nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
-      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      tolerations: [{key: boxe.ai/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 1
       containers:
       - name: peer
@@ -137,7 +137,7 @@ spec:
               name: peer-b-id
               items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
           - clusterTrustBundle:
-              signerName: boxe.dev/component-identity
+              signerName: boxe.ai/component-identity
               labelSelector: {}
               path: ca.pem
 ---
@@ -151,7 +151,7 @@ spec:
     spec:
       serviceAccountName: intruder
       nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
-      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
+      tolerations: [{key: boxe.ai/sandbox-node, operator: Exists}]
       terminationGracePeriodSeconds: 1
       containers:
       - name: peer
@@ -170,6 +170,6 @@ spec:
               name: peer-c-id
               items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
           - clusterTrustBundle:
-              signerName: boxe.dev/component-identity
+              signerName: boxe.ai/component-identity
               labelSelector: {}
               path: ca.pem

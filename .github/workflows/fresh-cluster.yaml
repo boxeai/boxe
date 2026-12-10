@@ -100,13 +100,13 @@ jobs:
           extraMounts:
           - {hostPath: /dev/kvm, containerPath: /dev/kvm}
           labels:
-            boxe.dev/sandbox-node: "true"
+            boxe.ai/sandbox-node: "true"
           kubeadmConfigPatches:
           - |
             kind: JoinConfiguration
             nodeRegistration:
               taints:
-              - {key: boxe.dev/sandbox-node, value: "true", effect: NoSchedule}
+              - {key: boxe.ai/sandbox-node, value: "true", effect: NoSchedule}
         EOF
         kind create cluster --config "${RUNNER_TEMP}/kind.yaml"
         kubectl version
@@ -136,9 +136,9 @@ jobs:
         kubectl -n kube-system rollout status ds/cilium --timeout=5m
         cat > kata-values.yaml <<'EOF'
         deploymentMode: daemonset
-        nodeSelector: {boxe.dev/sandbox-node: "true"}
+        nodeSelector: {boxe.ai/sandbox-node: "true"}
         tolerations:
-        - {key: boxe.dev/sandbox-node, operator: Exists}
+        - {key: boxe.ai/sandbox-node, operator: Exists}
         shims:
           disableAll: true
           qemu: {enabled: true}
@@ -171,9 +171,9 @@ jobs:
       run: |
         python3 "${DOC_RUN}" "${GUIDE}" '## Verify the install'
         for b in component-identity egress-mitm guest-trust; do
-          kubectl get clustertrustbundle "boxe.dev:${b}:primary" -o name
+          kubectl get clustertrustbundle "boxe.ai:${b}:primary" -o name
         done
-        kubectl get clustertrustbundle boxe.dev:public-roots:mozilla -o name
+        kubectl get clustertrustbundle boxe.ai:public-roots:mozilla -o name
     # The quickstart from step 4, as "Verify the install" says.
     - name: quickstart
       run: |
@@ -272,7 +272,7 @@ jobs:
         grep -qx '403 route_not_matched' <<<"${out}"
         python3 "${DOC_RUN}" "${QUICKSTART}" '### 5. Run the harness' --expect '1=HTTP 401'
         python3 "${DOC_RUN}" "${QUICKSTART}" '### 6. See that the key never entered the Guest' \
-          --expect '1="credential_uri":"boxe-secret://k8s.boxe.dev/research/anthropic/api-key","provider":"k8s.boxe.dev","injected":true'
+          --expect '1="credential_uri":"boxe-secret://k8s.boxe.ai/research/anthropic/api-key","provider":"k8s.boxe.ai","injected":true'
         python3 "${DOC_RUN}" "${QUICKSTART}" '### 7. Clean up' --occurrence 2
     - if: failure()
       name: diagnostics

@@ -89,7 +89,7 @@ type Event struct {
 }
 
 // EventSandbox is an authenticated Sandbox. The CONNECT leg also hands it to
-// Envoy (filter state dev.boxe.sandbox, as this JSON) so the later stages
+// Envoy (filter state ai.boxe.sandbox, as this JSON) so the later stages
 // report the identity the tunnel was authenticated with.
 type EventSandbox struct {
 	SPIFFEID    string `json:"spiffe_id"`

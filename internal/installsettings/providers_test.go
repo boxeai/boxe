@@ -3,14 +3,14 @@ package installsettings
 import "testing"
 
 func TestParseCredentialProviders(t *testing.T) {
-	regs, err := ParseCredentialProviders(`[{"name":"k8s.boxe.dev"},{"name":"aws.boxe.dev"},
+	regs, err := ParseCredentialProviders(`[{"name":"k8s.boxe.ai"},{"name":"aws.boxe.ai"},
 		{"name":"vault.example.com","address":"vault-provider.boxe-system.svc:50051","serviceAccount":"vault-provider"}]`, "boxe.local")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []ProviderRegistration{
-		{Name: "k8s.boxe.dev", Address: "boxe-credprovider-k8s.boxe-system.svc:9443"},
-		{Name: "aws.boxe.dev", Address: "boxe-credprovider-aws.boxe-system.svc:9443"},
+		{Name: "k8s.boxe.ai", Address: "boxe-credprovider-k8s.boxe-system.svc:9443"},
+		{Name: "aws.boxe.ai", Address: "boxe-credprovider-aws.boxe-system.svc:9443"},
 		{Name: "vault.example.com", Address: "vault-provider.boxe-system.svc:50051"},
 	}
 	ids := []string{"spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-k8s", "spiffe://boxe.local/ns/boxe-system/sa/boxe-credprovider-aws",
@@ -24,7 +24,7 @@ func TestParseCredentialProviders(t *testing.T) {
 		}
 	}
 	// A single object, as Substrate's flag takes.
-	if regs, err := ParseCredentialProviders(`{"name":"k8s.boxe.dev","address":"other.boxe-system.svc:1"}`, "boxe.local"); err != nil || len(regs) != 1 || regs[0].Address != "other.boxe-system.svc:1" {
+	if regs, err := ParseCredentialProviders(`{"name":"k8s.boxe.ai","address":"other.boxe-system.svc:1"}`, "boxe.local"); err != nil || len(regs) != 1 || regs[0].Address != "other.boxe-system.svc:1" {
 		t.Errorf("one object: %+v %v", regs, err)
 	}
 	// Turned off.
@@ -34,21 +34,21 @@ func TestParseCredentialProviders(t *testing.T) {
 	for name, raw := range map[string]string{
 		"empty":                       ``,
 		"empty array":                 `[]`,
-		"a string":                    `"k8s.boxe.dev"`,
-		"unknown key":                 `{"name":"k8s.boxe.dev","rpcs":["FetchSecret"]}`,
-		"enabled false with a name":   `{"enabled":false,"name":"k8s.boxe.dev"}`,
-		"array entry enabled false":   `[{"name":"k8s.boxe.dev"},{"enabled":false}]`,
+		"a string":                    `"k8s.boxe.ai"`,
+		"unknown key":                 `{"name":"k8s.boxe.ai","rpcs":["FetchSecret"]}`,
+		"enabled false with a name":   `{"enabled":false,"name":"k8s.boxe.ai"}`,
+		"array entry enabled false":   `[{"name":"k8s.boxe.ai"},{"enabled":false}]`,
 		"no name":                     `{"address":"a.b:1"}`,
-		"name twice":                  `[{"name":"k8s.boxe.dev"},{"name":"k8s.boxe.dev"}]`,
-		"upper-case name":             `{"name":"K8s.boxe.dev"}`,
+		"name twice":                  `[{"name":"k8s.boxe.ai"},{"name":"k8s.boxe.ai"}]`,
+		"upper-case name":             `{"name":"K8s.boxe.ai"}`,
 		"third party without address": `{"name":"vault.example.com","serviceAccount":"v"}`,
 		"third party without sa":      `{"name":"vault.example.com","address":"v.boxe-system.svc:1"}`,
-		"address without port":        `{"name":"k8s.boxe.dev","address":"a.b"}`,
-		"address port zero":           `{"name":"k8s.boxe.dev","address":"a.b:0"}`,
-		"address leading zero":        `{"name":"k8s.boxe.dev","address":"a.b:080"}`,
-		"address IP literal":          `{"name":"k8s.boxe.dev","address":"[::1]:9443"}`,
-		"bad service account":         `{"name":"k8s.boxe.dev","serviceAccount":"Bad_SA"}`,
-		"trailing data":               `{"name":"k8s.boxe.dev"} {}`,
+		"address without port":        `{"name":"k8s.boxe.ai","address":"a.b"}`,
+		"address port zero":           `{"name":"k8s.boxe.ai","address":"a.b:0"}`,
+		"address leading zero":        `{"name":"k8s.boxe.ai","address":"a.b:080"}`,
+		"address IP literal":          `{"name":"k8s.boxe.ai","address":"[::1]:9443"}`,
+		"bad service account":         `{"name":"k8s.boxe.ai","serviceAccount":"Bad_SA"}`,
+		"trailing data":               `{"name":"k8s.boxe.ai"} {}`,
 	} {
 		if regs, err := ParseCredentialProviders(raw, "boxe.local"); err == nil {
 			t.Errorf("%s: accepted: %+v", name, regs)

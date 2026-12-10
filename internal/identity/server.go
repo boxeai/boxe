@@ -23,7 +23,7 @@ import (
 
 const (
 	// ErrorDomain is the google.rpc.ErrorInfo domain of every refusal.
-	ErrorDomain = "identity.boxe.dev"
+	ErrorDomain = "identity.boxe.ai"
 
 	// apiTimeout bounds each GET, inside the caller's own deadline.
 	apiTimeout = 5 * time.Second

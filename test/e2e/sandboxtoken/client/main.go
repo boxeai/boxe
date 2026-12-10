@@ -7,7 +7,7 @@
 //	               certificate, then validate the token with
 //	               github.com/coreos/go-oidc given only the issuer URL (the
 //	               component root from the published
-//	               boxe.dev/component-identity bundle is the only root
+//	               boxe.ai/component-identity bundle is the only root
 //	               trusted: it issues the issuer's certificate), and
 //	               print one JSON line. The token itself is never printed.
 //	               With --sts-endpoint, it also
@@ -99,7 +99,7 @@ func call(args []string) (*result, error) {
 	certFile := fs.String("cert-file", "/var/run/boxe-id/tls.crt", "component certificate chain PEM")
 	keyFile := fs.String("key-file", "/var/run/boxe-id/tls.key", "component private key PEM")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component trust bundle")
-	issuerCA := fs.String("issuer-ca", "/var/run/boxe-id/issuer-ca.pem", "the root the issuer's serving certificate chains to (the boxe.dev/component-identity bundle)")
+	issuerCA := fs.String("issuer-ca", "/var/run/boxe-id/issuer-ca.pem", "the root the issuer's serving certificate chains to (the boxe.ai/component-identity bundle)")
 	issuer := fs.String("issuer", "https://boxe-identity-issuer.boxe-system.svc", "issuer URL")
 	td := fs.String("trust-domain", "boxe.local", "trust domain")
 	namespace := fs.String("namespace", "", "")

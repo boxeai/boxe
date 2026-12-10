@@ -24,7 +24,7 @@ type PolicyState struct {
 	// Selections are the distinct namespace and selection labels of every
 	// Sandbox that could open a tunnel now (bound with an identity, pod not
 	// deleting), as LiveTables finds them: one per Sandbox, since each has
-	// its own boxe.dev/sandbox.
+	// its own boxe.ai/sandbox.
 	Selections []Selection
 }
 

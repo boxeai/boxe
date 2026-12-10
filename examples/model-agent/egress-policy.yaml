@@ -4,14 +4,14 @@
 #
 #   boxectl test examples/model-agent/egress-policy.tests.yaml
 #   kubectl apply -f examples/model-agent/egress-policy.yaml
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata:
   name: model-agent
   namespace: research
 spec:
   sandboxSelector:
-    matchLabels: {boxe.dev/class: model-agent}
+    matchLabels: {boxe.ai/class: model-agent}
   rules:
   - https:
       hosts: [api.anthropic.com]
@@ -21,4 +21,4 @@ spec:
       effects:
         replaceHeaders:
         - header: x-api-key
-          credentialUri: boxe-secret://k8s.boxe.dev/research/anthropic/api-key
+          credentialUri: boxe-secret://k8s.boxe.ai/research/anthropic/api-key

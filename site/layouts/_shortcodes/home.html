@@ -263,15 +263,15 @@
 
             <div class="bx-term__pane" id="bx-tab-explain" role="tabpanel">
 <pre><code><span class="bx-prompt">$</span> boxectl explain -f coding-agent.yaml -n research \
-    -l boxe.dev/profile=coding \
+    -l boxe.ai/profile=coding \
     POST https://api.anthropic.com/v1/messages
 <span class="bx-dim">request</span>       POST https://api.anthropic.com/v1/messages
-<span class="bx-dim">sandbox</span>       research {boxe.dev/profile=coding}
+<span class="bx-dim">sandbox</span>       research {boxe.ai/profile=coding}
 <span class="bx-dim">decision</span>      <span class="bx-ok">allow</span>
 <span class="bx-dim">verdict</span>       Inspect
 <span class="bx-dim">rule</span>          research/coding-agent rules[0].https api.anthropic.com:443
 <span class="bx-dim">template</span>      /v1/messages
-<span class="bx-dim">credential</span>    x-api-key=boxe-secret://k8s.boxe.dev/research/anthropic/api-key
+<span class="bx-dim">credential</span>    x-api-key=boxe-secret://k8s.boxe.ai/research/anthropic/api-key
 
 <span class="bx-prompt">$</span> boxectl explain ... GET https://api.anthropic.com/v1/models
 <span class="bx-dim">decision</span>      <span class="bx-no">deny</span>
@@ -293,14 +293,14 @@
             </div>
 
             <div class="bx-term__pane" id="bx-tab-policy" role="tabpanel" hidden>
-<pre><code><span class="bx-yk">apiVersion</span>: boxe.boxeai.github.io/v1alpha1
+<pre><code><span class="bx-yk">apiVersion</span>: boxe.ai/v1alpha1
 <span class="bx-yk">kind</span>: EgressPolicy
 <span class="bx-yk">metadata</span>:
   <span class="bx-yk">name</span>: coding-agent
   <span class="bx-yk">namespace</span>: research
 <span class="bx-yk">spec</span>:
   <span class="bx-yk">sandboxSelector</span>:
-    <span class="bx-yk">matchLabels</span>: {boxe.dev/profile: coding}
+    <span class="bx-yk">matchLabels</span>: {boxe.ai/profile: coding}
   <span class="bx-yk">rules</span>:
   - <span class="bx-yk">https</span>:
       <span class="bx-yk">hosts</span>: [api.anthropic.com]
@@ -310,7 +310,7 @@
       <span class="bx-yk">effects</span>:
         <span class="bx-yk">replaceHeaders</span>:
         - <span class="bx-yk">header</span>: x-api-key
-          <span class="bx-yk">credentialUri</span>: boxe-secret://k8s.boxe.dev/research/anthropic/api-key</code></pre>
+          <span class="bx-yk">credentialUri</span>: boxe-secret://k8s.boxe.ai/research/anthropic/api-key</code></pre>
             </div>
           </div>
         </div>

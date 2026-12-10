@@ -72,7 +72,7 @@ func TestWatcherEnvtest(t *testing.T) {
 	if err := c.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}); err != nil {
 		t.Fatal(err)
 	}
-	labels := map[string]string{"boxe.dev/profile": "x"}
+	labels := map[string]string{"boxe.ai/profile": "x"}
 	waitFor := func(what string, cond func() (bool, string)) {
 		t.Helper()
 		deadline := time.Now().Add(20 * time.Second)
@@ -98,11 +98,11 @@ func TestWatcherEnvtest(t *testing.T) {
 	// keeps a misspelled field under the unmodified generated CRD so the
 	// policy fails closed as Invalid rather than silently widening.
 	typo := mustUnstructured(t, `
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: typo, namespace: team}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: x}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: x}}
   rules:
   - https: {hosts: [typo.example.com], rotues: [{methods: [GET]}]}
 `)
@@ -146,11 +146,11 @@ spec:
 	}
 	waitFor("the newer CRD is served", func() (bool, string) {
 		err := c.Create(ctx, mustUnstructured(t, `
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: b, namespace: team}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: x}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: x}}
   rules:
   - https: {hosts: [api.example.com], futureField: true}
 `))
@@ -159,7 +159,7 @@ spec:
 		}
 		// Until the API server serves the newer schema it prunes the field:
 		// start again.
-		got := mustUnstructured(t, `{apiVersion: boxe.boxeai.github.io/v1alpha1, kind: EgressPolicy}`)
+		got := mustUnstructured(t, `{apiVersion: boxe.ai/v1alpha1, kind: EgressPolicy}`)
 		if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: "b"}, got); err != nil {
 			return false, err.Error()
 		}
@@ -175,11 +175,11 @@ spec:
 		return false, "futureField pruned"
 	})
 	if err := c.Create(ctx, mustUnstructured(t, `
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: a, namespace: team}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: x}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: x}}
   rules:
   - https: {hosts: [api.example.com], routes: [{methods: [GET], paths: [/ok]}]}
 `)); err != nil {
@@ -244,7 +244,7 @@ spec:
 			fmt.Sprintf("a %s/%s, b %s/%s %s", as, ar, bs, br, bm)
 	})
 
-	if err := c.Delete(ctx, mustUnstructured(t, `{apiVersion: boxe.boxeai.github.io/v1alpha1, kind: EgressPolicy, metadata: {name: b, namespace: team}}`)); err != nil {
+	if err := c.Delete(ctx, mustUnstructured(t, `{apiVersion: boxe.ai/v1alpha1, kind: EgressPolicy, metadata: {name: b, namespace: team}}`)); err != nil {
 		t.Fatal(err)
 	}
 	waitFor("allowed once the policy with an unknown field is gone", func() (bool, string) {

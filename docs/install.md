@@ -25,7 +25,7 @@ Install and manage cluster prerequisites with your normal tooling (Helm, Flux, A
 - **Kubernetes 1.37+** with GA `ClusterTrustBundle` (including volume projection), `ValidatingAdmissionPolicy`, and `MutatingAdmissionPolicy`.
 - **Helm 4, Flux, or Argo CD** configured for server-side apply.
 - **Separate sandbox and platform nodes:**
-  - Dedicate nodes for Sandbox microVMs with label `boxe.dev/sandbox-node=true` and taint `boxe.dev/sandbox-node=true:NoSchedule`.
+  - Dedicate nodes for Sandbox microVMs with label `boxe.ai/sandbox-node=true` and taint `boxe.ai/sandbox-node=true:NoSchedule`.
   - Run boxe's gateways, controllers, Credential Providers, `agent-sandbox`, and `cert-manager` on non-sandbox nodes. Zero boxe DaemonSets run on sandbox nodes.
 
 ### Cilium (1.20+)
@@ -39,7 +39,7 @@ Cilium enforces boxe's `boxe-fence` `NetworkPolicy` at the pod boundary.
 
 Kata provides the microVM boundary for Sandbox pods.
 
-- Scope Kata node components to sandbox nodes (`boxe.dev/sandbox-node: "true"` nodeSelector and toleration for taint `boxe.dev/sandbox-node`) and expose at least one microVM `RuntimeClass` (for example `kata-qemu` or `kata-clh`).
+- Scope Kata node components to sandbox nodes (`boxe.ai/sandbox-node: "true"` nodeSelector and toleration for taint `boxe.ai/sandbox-node`) and expose at least one microVM `RuntimeClass` (for example `kata-qemu` or `kata-clh`).
 - Set **`privileged_without_host_devices = true`** on containerd's Kata runtime handler before enabling `Privileged` `SandboxClass`es (the default in `kata-deploy`; verify on sandbox nodes).
 - List every exposed `RuntimeClass` you want Sandboxes to use in `settings.sandboxRuntimeClasses` when installing boxe.
 
@@ -67,20 +67,20 @@ Chart `settings.*` values render into immutable ConfigMap `boxe-system/boxe-inst
 |---|---|---|
 | `settings.trustDomain` | `boxe.local` | SPIFFE trust domain for components and Sandboxes. |
 | `settings.sandboxRuntimeClasses` | `[kata-qemu]` | Allowed Kata `RuntimeClass`es for Sandbox pods. |
-| `settings.credentialProviders` | `k8s.boxe.dev`, `aws.boxe.dev` | Registered Credential Providers ([reference](reference/credential-providers.md#selecting-providers-credentialproviders)). |
+| `settings.credentialProviders` | `k8s.boxe.ai`, `aws.boxe.ai` | Registered Credential Providers ([reference](reference/credential-providers.md#selecting-providers-credentialproviders)). |
 
 See [Install settings](reference/install-settings.md) for all keys and flags.
 
 ## Publish the public roots
 
-`boxe-ca-publish` merges `boxe.dev/public-roots` bundles with boxe's MITM root into `boxe.dev:guest-trust:primary`. Without public roots, no Guest trust bundle is created and Sandbox pods cannot start. Publish Mozilla's pinned roots before installing:
+`boxe-ca-publish` merges `boxe.ai/public-roots` bundles with boxe's MITM root into `boxe.ai:guest-trust:primary`. Without public roots, no Guest trust bundle is created and Sandbox pods cannot start. Publish Mozilla's pinned roots before installing:
 
 ```shell
 git clone --depth 1 --branch v<version> https://github.com/boxeai/boxe.git && cd boxe
 BOXE_CONTEXT=<your context> hack/public-roots.sh
 ```
 
-Restrict writes on signer `boxe.dev/public-roots` to platform admins; changes propagate to Guest trust bundles within a minute.
+Restrict writes on signer `boxe.ai/public-roots` to platform admins; changes propagate to Guest trust bundles within a minute.
 
 ## Install
 
@@ -127,7 +127,7 @@ No `SandboxClass` ships by default. Create one and grant RBAC `use` to sandbox n
 
 ### Configure credentials
 
-No Kubernetes Secret is readable until a cluster admin grants namespace access in `boxe-system/boxe-credprovider-k8s-namespace-policy`. See [Credentials](guides/credentials.md) to configure grants, Sandbox Tokens, or optional AWS IAM roles (`aws.boxe.dev` calls `credproviderAws.stsEndpoint` and requires a publicly reachable HTTPS OIDC discovery/JWKS URL when calling real AWS STS).
+No Kubernetes Secret is readable until a cluster admin grants namespace access in `boxe-system/boxe-credprovider-k8s-namespace-policy`. See [Credentials](guides/credentials.md) to configure grants, Sandbox Tokens, or optional AWS IAM roles (`aws.boxe.ai` calls `credproviderAws.stsEndpoint` and requires a publicly reachable HTTPS OIDC discovery/JWKS URL when calling real AWS STS).
 
 ## Verify the install
 
@@ -138,10 +138,10 @@ for d in deploy/boxe-identity deploy/boxe-controller \
   kubectl -n boxe-system rollout status $d --timeout=300s
 done
 kubectl get clustertrustbundles
-kubectl get nodes -l boxe.dev/sandbox-node=true -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints[*].key
+kubectl get nodes -l boxe.ai/sandbox-node=true -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints[*].key
 ```
 
-Confirm all four `ClusterTrustBundle`s exist (`component-identity`, `egress-mitm`, `guest-trust`, `public-roots`, within 1–2 minutes) and every sandbox node keeps `boxe.dev/sandbox-node`.
+Confirm all four `ClusterTrustBundle`s exist (`component-identity`, `egress-mitm`, `guest-trust`, `public-roots`, within 1–2 minutes) and every sandbox node keeps `boxe.ai/sandbox-node`.
 
 Build `boxectl` and verify end to end starting at [quickstart step 4](quickstart.md#4-create-a-sandbox):
 
@@ -170,4 +170,4 @@ kubectl delete -f deploy/charts/boxe/crds/   # deletes all Sandboxes, classes, a
 kubectl delete namespace boxe-system         # deletes CAs, keys, and k8s namespace policy
 ```
 
-Remove the `boxe.dev/sandbox-node` label and taint from sandbox nodes if returning them to general use.
+Remove the `boxe.ai/sandbox-node` label and taint from sandbox nodes if returning them to general use.

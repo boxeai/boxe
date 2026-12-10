@@ -91,7 +91,7 @@ func crEventually(t *testing.T, timeout time.Duration, what string, cond func() 
 
 const (
 	bxNS    = "boxe-e2e-boxesandbox"
-	bxRes   = "sandboxes.boxe.boxeai.github.io"
+	bxRes   = "sandboxes.boxe.ai"
 	bxClaim = "sandboxclaims.extensions.agents.x-k8s.io"
 	bxCtrl  = "system:serviceaccount:boxe-system:boxe-controller"
 	bxAlice = "bx-alice"
@@ -115,7 +115,7 @@ func bxMust(t *testing.T, user, stdin string, args ...string) string {
 }
 
 func bxBox(name string) string {
-	return fmt.Sprintf("apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: Sandbox\nmetadata:\n  name: %s\nspec: {className: bx-e2e}\n", name)
+	return fmt.Sprintf("apiVersion: boxe.ai/v1alpha1\nkind: Sandbox\nmetadata:\n  name: %s\nspec: {className: bx-e2e}\n", name)
 }
 
 // bxClaimYAML is a claim named name and, when ownerUID is set, a controller
@@ -123,7 +123,7 @@ func bxBox(name string) string {
 func bxClaimYAML(name, owner, ownerUID string) string {
 	s := fmt.Sprintf("apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxClaim\nmetadata:\n  name: %s\n", name)
 	if ownerUID != "" {
-		s += fmt.Sprintf("  ownerReferences: [{apiVersion: boxe.boxeai.github.io/v1alpha1, kind: Sandbox, name: %s, uid: %s, controller: true, blockOwnerDeletion: true}]\n", owner, ownerUID)
+		s += fmt.Sprintf("  ownerReferences: [{apiVersion: boxe.ai/v1alpha1, kind: Sandbox, name: %s, uid: %s, controller: true, blockOwnerDeletion: true}]\n", owner, ownerUID)
 	}
 	return s + "spec:\n  warmPoolRef: {name: bx-tmpl}\n"
 }
@@ -169,7 +169,7 @@ func TestBoxeSandbox(t *testing.T) {
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = crRun("", "--context", crCtx, "delete", "namespace", bxNS, "--ignore-not-found", "--wait=false")
 			// Cluster-scoped: the namespace does not take it.
-			_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.boxeai.github.io", "bx-e2e", "--ignore-not-found")
+			_, _ = crRun("", "--context", crCtx, "delete", "sandboxclasses.boxe.ai", "bx-e2e", "--ignore-not-found")
 		}
 	})
 	e2eCreateSandboxNS(t, bxNS)
@@ -200,7 +200,7 @@ func TestBoxeSandbox(t *testing.T) {
 		if got := bxGet(t, "sandboxwarmpools.extensions.agents.x-k8s.io", "boxe-"+uid, "{.spec.replicas}"); got != "0" {
 			t.Errorf("pool replicas %q", got)
 		}
-		if got := bxGet(t, bxRes, "bx-a", "{.status.class.name} {.status.labels.boxe\\.dev/class}"); got != "bx-e2e bx-e2e" {
+		if got := bxGet(t, bxRes, "bx-a", "{.status.class.name} {.status.labels.boxe\\.ai/class}"); got != "bx-e2e bx-e2e" {
 			t.Errorf("status class and labels %q", got)
 		}
 		bxMust(t, "", "", "label", bxRes, "bx-a", "unrelated=yes")
@@ -222,7 +222,7 @@ func TestBoxeSandbox(t *testing.T) {
 		if err == nil || !strings.Contains(out, "at most 63 characters") {
 			t.Fatalf("a 64-character name: %v %s", err, out)
 		}
-		for _, field := range []string{"labels: {boxe.dev/profile: admin}", "annotations: {example.com/a: b}", "policy: admin", "sandboxSelector: {}",
+		for _, field := range []string{"labels: {boxe.ai/profile: admin}", "annotations: {example.com/a: b}", "policy: admin", "sandboxSelector: {}",
 			"template: bx-tmpl", "security: {level: Privileged}", "ports: [8080]"} {
 			y := strings.Replace(bxBox("bx-spec"), "spec: {className: bx-e2e}", "spec: {className: bx-e2e, "+field+"}", 1)
 			out, err := bxAs(bxAlice, y, "create", "--validate=strict", "-f", "-")
@@ -260,7 +260,7 @@ func TestBoxeSandbox(t *testing.T) {
 		// Nor changes one: alice and a cluster admin may not relabel or
 		// re-point bx-a's claim.
 		for _, who := range []string{bxAlice, ""} {
-			out, err := bxAs(who, "", "label", bxClaim, "bx-a", "boxe.dev/class=other")
+			out, err := bxAs(who, "", "label", bxClaim, "bx-a", "boxe.ai/class=other")
 			crRefused(t, "boxe-backend-writer", out, err)
 			out, err = bxAs(who, "", "patch", bxClaim, "bx-a", "--type=merge", "-p", `{"spec":{"warmPoolRef":{"name":"bx-tmpl"}}}`)
 			crRefused(t, "boxe-backend-writer", out, err)
@@ -353,7 +353,7 @@ func TestBoxeSandbox(t *testing.T) {
 		}
 
 		// It cannot read the Sandbox: no claim.
-		without("boxe.boxeai.github.io", "sandboxes", "get")
+		without("boxe.ai", "sandboxes", "get")
 		bxMust(t, bxAlice, bxBox("bx-unread"), "create", "-f", "-")
 		bxClaimed(t, "bx-unread", "SandboxUnreadable")
 		bxNoClaim(t, "bx-unread")

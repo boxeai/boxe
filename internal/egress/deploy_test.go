@@ -161,7 +161,7 @@ func TestUpstreamsDialledByName(t *testing.T) {
 	l := string(listenerTemplate)
 	for _, want := range []string{
 		"object_key: envoy.upstream.dynamic_host",
-		`inline_string: "%DYNAMIC_METADATA(dev.boxe.egress:host)%"`,
+		`inline_string: "%DYNAMIC_METADATA(ai.boxe.egress:host)%"`,
 		"name: envoy.filters.network.sni_dynamic_forward_proxy",
 	} {
 		if !strings.Contains(l, want) {

@@ -26,7 +26,7 @@ import (
 
 // MetadataNamespace is the dynamic-metadata namespace Envoy accepts from the
 // ext_proc (metadata_options.receiving_namespaces).
-const MetadataNamespace = "dev.boxe.egress"
+const MetadataNamespace = "ai.boxe.egress"
 
 // DenyReasonHeader carries the reason on every refusal.
 const DenyReasonHeader = "boxe-deny-reason"
@@ -188,10 +188,10 @@ func (s *Server) handleHeaders(ctx context.Context, attrs map[string]string, hdr
 func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[string]string, st headerStats, list []sigv4.Header, eos bool) (*extprocv3.ProcessingResponse, *pendingSign) {
 	tls := chain == ChainMITM
 	ev := s.Events.newEvent(StageRequest, "deny", ReasonRequestMalformed)
-	ev.TunnelID = attrs["filter_state['dev.boxe.tunnel_id']"]
+	ev.TunnelID = attrs["filter_state['ai.boxe.tunnel_id']"]
 	ev.RequestID = hdrs["x-request-id"]
-	authority := attrs["filter_state['dev.boxe.connect.authority']"]
-	port, portOK := parsePort(attrs["filter_state['dev.boxe.connect.port']"])
+	authority := attrs["filter_state['ai.boxe.connect.authority']"]
+	port, portOK := parsePort(attrs["filter_state['ai.boxe.connect.port']"])
 	sni := strings.ToLower(attrs["connection.requested_server_name"])
 	ev.Destination = &EventDestination{Authority: guestName(authority), Port: int(port), Transport: "cleartext"}
 	if tls {
@@ -199,7 +199,7 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 		ev.Destination.SNI = guestName(sni)
 	}
 	var sbx EventSandbox
-	if err := json.Unmarshal([]byte(attrs["filter_state['dev.boxe.sandbox']"]), &sbx); err == nil && sbx.SPIFFEID != "" {
+	if err := json.Unmarshal([]byte(attrs["filter_state['ai.boxe.sandbox']"]), &sbx); err == nil && sbx.SPIFFEID != "" {
 		ev.Sandbox = &sbx
 	}
 	method, rawPath := hdrs[":method"], hdrs[":path"]
@@ -226,7 +226,7 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 	if method == "" || method == "CONNECT" || host == "" || !portOK {
 		return deny(ReasonRequestMalformed), nil
 	}
-	pol, err := s.policyOf(ev.Sandbox, attrs["filter_state['dev.boxe.identity']"])
+	pol, err := s.policyOf(ev.Sandbox, attrs["filter_state['ai.boxe.identity']"])
 	if err != nil {
 		s.Log.Info("request refused: policy unknown", "err", err, "tunnel_id", ev.TunnelID)
 		return deny(ReasonPolicyUnknown), nil
@@ -319,7 +319,7 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 		}
 	}
 	resp := &extprocv3.ProcessingResponse{
-		// The route matches on dev.boxe.egress:host, so it must be
+		// The route matches on ai.boxe.egress:host, so it must be
 		// recomputed now that the metadata is set. Envoy clears the route
 		// cache only for a response that mutates headers; removing Envoy's
 		// own x-request-id (generated for this request, never the Guest's)

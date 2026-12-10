@@ -86,42 +86,42 @@ static_resources:
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.filters.http.set_filter_state.v3.Config
               on_request_headers:
-              - object_key: dev.boxe.tunnel_id
+              - object_key: ai.boxe.tunnel_id
                 factory_key: envoy.hashable_string
                 shared_with_upstream: TRANSITIVE
                 skip_if_empty: true
                 format_string:
                   text_format_source: {inline_string: "%REQ(x-boxe-tunnel-id)%"}
                   omit_empty_values: true
-              - object_key: dev.boxe.connect.authority
+              - object_key: ai.boxe.connect.authority
                 factory_key: envoy.hashable_string
                 shared_with_upstream: TRANSITIVE
                 skip_if_empty: true
                 format_string:
                   text_format_source: {inline_string: "%REQ(:AUTHORITY)%"}
                   omit_empty_values: true
-              - object_key: dev.boxe.identity
+              - object_key: ai.boxe.identity
                 factory_key: envoy.hashable_string
                 shared_with_upstream: TRANSITIVE
                 skip_if_empty: true
                 format_string:
                   text_format_source: {inline_string: "%REQ(x-boxe-identity)%"}
                   omit_empty_values: true
-              - object_key: dev.boxe.sandbox
+              - object_key: ai.boxe.sandbox
                 factory_key: envoy.hashable_string
                 shared_with_upstream: TRANSITIVE
                 skip_if_empty: true
                 format_string:
                   text_format_source: {inline_string: "%REQ(x-boxe-sandbox)%"}
                   omit_empty_values: true
-              - object_key: dev.boxe.policy
+              - object_key: ai.boxe.policy
                 factory_key: envoy.hashable_string
                 shared_with_upstream: TRANSITIVE
                 skip_if_empty: true
                 format_string:
                   text_format_source: {inline_string: "%REQ(x-boxe-policy)%"}
                   omit_empty_values: true
-              - object_key: dev.boxe.connect.port
+              - object_key: ai.boxe.connect.port
                 factory_key: envoy.hashable_string
                 shared_with_upstream: TRANSITIVE
                 skip_if_empty: true

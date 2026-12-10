@@ -30,7 +30,7 @@ Example (`request` allow with injected credential):
  "tunnel_id":"...","request_id":"...",
  "destination":{"authority":"160.79.104.10:443","host":"api.anthropic.com","port":443,"sni":"api.anthropic.com","transport":"tls"},
  "request":{"method":"POST","path":"/v1/messages","query_present":false},
- "credential":{"type":"replaceHeaders","headers":{"x-api-key":{"credential_uri":"boxe-secret://k8s.boxe.dev/research/model-api/key","provider":"k8s.boxe.dev","injected":true}},"injected":true}}
+ "credential":{"type":"replaceHeaders","headers":{"x-api-key":{"credential_uri":"boxe-secret://k8s.boxe.ai/research/model-api/key","provider":"k8s.boxe.ai","injected":true}},"injected":true}}
 ```
 
 ## Schema fields

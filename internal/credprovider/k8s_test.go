@@ -196,7 +196,7 @@ func (f *fixture) callAWS(t *testing.T, cfg *tls.Config, req *credproviderv1.Fet
 	return credproviderv1.NewCredentialProviderServiceClient(conn).FetchAWSCredentials(ctx, req)
 }
 
-// req is a FetchSecret for k8s.boxe.dev/<ns>/<name>/<key>.
+// req is a FetchSecret for k8s.boxe.ai/<ns>/<name>/<key>.
 func req(sandbox, ns, name, key string) *credproviderv1.FetchSecretRequest {
 	return &credproviderv1.FetchSecretRequest{SandboxSpiffeId: sandbox, Uri: credentialuri.K8s(ns, name, key)}
 }
@@ -322,10 +322,10 @@ func TestFetchSecret(t *testing.T) {
 		"other trust domain":   {req("spiffe://evil.example/ns/research/sandbox/alice", team, "anthropic", "api-key"), codes.InvalidArgument},
 		"no Sandbox ID":        {req("", team, "anthropic", "api-key"), codes.InvalidArgument},
 		"no URI":               {&credproviderv1.FetchSecretRequest{SandboxSpiffeId: alice}, codes.InvalidArgument},
-		"malformed URI":        {&credproviderv1.FetchSecretRequest{SandboxSpiffeId: alice, Uri: "boxe-secret://k8s.boxe.dev/research/anthropic/api-key?x"}, codes.InvalidArgument},
-		"another scheme":       {&credproviderv1.FetchSecretRequest{SandboxSpiffeId: alice, Uri: "ate-secret://k8s.boxe.dev/research/anthropic/api-key"}, codes.InvalidArgument},
+		"malformed URI":        {&credproviderv1.FetchSecretRequest{SandboxSpiffeId: alice, Uri: "boxe-secret://k8s.boxe.ai/research/anthropic/api-key?x"}, codes.InvalidArgument},
+		"another scheme":       {&credproviderv1.FetchSecretRequest{SandboxSpiffeId: alice, Uri: "ate-secret://k8s.boxe.ai/research/anthropic/api-key"}, codes.InvalidArgument},
 		"another provider":     {&credproviderv1.FetchSecretRequest{SandboxSpiffeId: alice, Uri: "boxe-secret://vault.example.com/research/anthropic/api-key"}, codes.InvalidArgument},
-		"two segments":         {&credproviderv1.FetchSecretRequest{SandboxSpiffeId: alice, Uri: "boxe-secret://k8s.boxe.dev/research/anthropic"}, codes.InvalidArgument},
+		"two segments":         {&credproviderv1.FetchSecretRequest{SandboxSpiffeId: alice, Uri: "boxe-secret://k8s.boxe.ai/research/anthropic"}, codes.InvalidArgument},
 		"bad key":              {req(alice, team, "anthropic", "a:b"), codes.InvalidArgument},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -363,7 +363,7 @@ func TestFetchSecret(t *testing.T) {
 			t.Errorf("log contains secret value %q", v)
 		}
 	}
-	if !strings.Contains(logs, `"uri":"boxe-secret://k8s.boxe.dev/research/anthropic/api-key"`) || !strings.Contains(logs, `"code":"PermissionDenied"`) {
+	if !strings.Contains(logs, `"uri":"boxe-secret://k8s.boxe.ai/research/anthropic/api-key"`) || !strings.Contains(logs, `"code":"PermissionDenied"`) {
 		t.Errorf("log lacks the references and reasons:\n%s", logs)
 	}
 }
@@ -468,12 +468,12 @@ func TestNamespacePolicy(t *testing.T) {
 
 	t.Run("a secretSelector narrows the grant; grants add up", func(t *testing.T) {
 		sec, _ := f.client.CoreV1().Secrets("shared-keys").Get(context.Background(), "openai", metav1.GetOptions{})
-		sec.Labels = map[string]string{"boxe.dev/owner": "research"}
+		sec.Labels = map[string]string{"boxe.ai/owner": "research"}
 		if _, err := f.client.CoreV1().Secrets("shared-keys").Update(context.Background(), sec, metav1.UpdateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		f.setPolicy(t, `policies:
-- {namespace: `+team+`, allowedNamespaces: [shared-keys], secretSelector: {matchLabels: {boxe.dev/owner: research}}}`)
+- {namespace: `+team+`, allowedNamespaces: [shared-keys], secretSelector: {matchLabels: {boxe.ai/owner: research}}}`)
 		if _, err := f.call(t, gw, shared); err != nil {
 			t.Fatal(err)
 		}
@@ -484,7 +484,7 @@ func TestNamespacePolicy(t *testing.T) {
 		assertRefused(t, err, codes.PermissionDenied)
 		// A second, broader policy for the namespace adds to the first.
 		f.setPolicy(t, `policies:
-- {namespace: `+team+`, allowedNamespaces: [shared-keys], secretSelector: {matchLabels: {boxe.dev/owner: research}}}
+- {namespace: `+team+`, allowedNamespaces: [shared-keys], secretSelector: {matchLabels: {boxe.ai/owner: research}}}
 - {namespace: `+team+`, allowedNamespaces: [shared-keys]}`)
 		if _, err := f.call(t, gw, req(alice, "shared-keys", "unlabelled", "key")); err != nil {
 			t.Fatal(err)

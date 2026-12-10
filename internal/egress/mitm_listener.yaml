@@ -60,11 +60,11 @@ access_log:
         start: "%START_TIME(%Y-%m-%dT%H:%M:%S.%3fZ)%"
         chain: "%FILTER_CHAIN_NAME%"
         sni: "%REQUESTED_SERVER_NAME%"
-        policy: "%FILTER_STATE(dev.boxe.policy:PLAIN)%"
-        sandbox: "%FILTER_STATE(dev.boxe.sandbox:PLAIN)%"
-        tunnel_id: "%FILTER_STATE(dev.boxe.tunnel_id:PLAIN)%"
-        authority: "%FILTER_STATE(dev.boxe.connect.authority:PLAIN)%"
-        port: "%FILTER_STATE(dev.boxe.connect.port:PLAIN)%"
+        policy: "%FILTER_STATE(ai.boxe.policy:PLAIN)%"
+        sandbox: "%FILTER_STATE(ai.boxe.sandbox:PLAIN)%"
+        tunnel_id: "%FILTER_STATE(ai.boxe.tunnel_id:PLAIN)%"
+        authority: "%FILTER_STATE(ai.boxe.connect.authority:PLAIN)%"
+        port: "%FILTER_STATE(ai.boxe.connect.port:PLAIN)%"
 listener_filters:
 - name: envoy.filters.listener.tls_inspector
   typed_config:
@@ -140,17 +140,17 @@ filter_chains:
               decision: deny
               reason: extproc_unavailable
               mode: Enforce
-              tunnel_id: "%FILTER_STATE(dev.boxe.tunnel_id:PLAIN)%"
+              tunnel_id: "%FILTER_STATE(ai.boxe.tunnel_id:PLAIN)%"
               request_id: "%STREAM_ID%"
               destination:
-                authority: "%FILTER_STATE(dev.boxe.connect.authority:PLAIN)%"
+                authority: "%FILTER_STATE(ai.boxe.connect.authority:PLAIN)%"
                 port: "%FILTER_STATE(envoy.upstream.dynamic_port:TYPED)%"
                 sni: "%REQUESTED_SERVER_NAME%"
                 transport: tls
               request:
                 method: "%REQ(:METHOD)%"
                 path: "%REQ_WITHOUT_QUERY(:PATH):2048%"
-                query_present: "%FILTER_STATE(dev.boxe.log.query_present:TYPED)%"
+                query_present: "%FILTER_STATE(ai.boxe.log.query_present:TYPED)%"
       - name: envoy.access_loggers.file
         filter: *extproc_failed
         typed_config: &count_request_unavailable
@@ -185,18 +185,18 @@ filter_chains:
               reason: body_too_large
               mode: Enforce
               verdict: Inspect
-              tunnel_id: "%FILTER_STATE(dev.boxe.tunnel_id:PLAIN)%"
+              tunnel_id: "%FILTER_STATE(ai.boxe.tunnel_id:PLAIN)%"
               request_id: "%STREAM_ID%"
               destination:
-                authority: "%FILTER_STATE(dev.boxe.connect.authority:PLAIN)%"
-                host: "%DYNAMIC_METADATA(dev.boxe.egress:host)%"
+                authority: "%FILTER_STATE(ai.boxe.connect.authority:PLAIN)%"
+                host: "%DYNAMIC_METADATA(ai.boxe.egress:host)%"
                 port: "%FILTER_STATE(envoy.upstream.dynamic_port:TYPED)%"
                 sni: "%REQUESTED_SERVER_NAME%"
                 transport: tls
               request:
                 method: "%REQ(:METHOD)%"
                 path: "%REQ_WITHOUT_QUERY(:PATH):2048%"
-                query_present: "%FILTER_STATE(dev.boxe.log.query_present:TYPED)%"
+                query_present: "%FILTER_STATE(ai.boxe.log.query_present:TYPED)%"
               credential: {type: resignAwsSigV4, injected: false, failure: BODY_TOO_LARGE, body: buffer}
       - name: envoy.access_loggers.file
         filter: *body_too_large
@@ -209,11 +209,11 @@ filter_chains:
         - name: all
           domains: ["*"]
           routes:
-          # Only a request boxe-extproc allowed has dev.boxe.egress:host.
+          # Only a request boxe-extproc allowed has ai.boxe.egress:host.
           - match:
               prefix: "/"
               dynamic_metadata:
-              - filter: dev.boxe.egress
+              - filter: ai.boxe.egress
                 path: [{key: host}]
                 value: {present_match: true}
             request_headers_to_remove: [x-request-id]
@@ -228,7 +228,7 @@ filter_chains:
         typed_config:
           "@type": type.googleapis.com/envoy.extensions.filters.http.set_filter_state.v3.Config
           on_request_headers:
-          - object_key: dev.boxe.log.query_present
+          - object_key: ai.boxe.log.query_present
             factory_key: envoy.tcp_proxy.disable_tunneling
             format_string: {text_format_source: {inline_string: "%CEL(request.path.matches('[?]'))%"}}
       - name: envoy.filters.http.ext_proc
@@ -255,11 +255,11 @@ filter_chains:
           request_attributes:
           - xds.filter_chain_name
           - connection.requested_server_name
-          - filter_state['dev.boxe.identity']
-          - filter_state['dev.boxe.sandbox']
-          - filter_state['dev.boxe.tunnel_id']
-          - filter_state['dev.boxe.connect.authority']
-          - filter_state['dev.boxe.connect.port']
+          - filter_state['ai.boxe.identity']
+          - filter_state['ai.boxe.sandbox']
+          - filter_state['ai.boxe.tunnel_id']
+          - filter_state['ai.boxe.connect.authority']
+          - filter_state['ai.boxe.connect.port']
           processing_mode:
             request_header_mode: SEND
             response_header_mode: SKIP
@@ -269,7 +269,7 @@ filter_chains:
             response_trailer_mode: SKIP
           mutation_rules: {disallow_system: true, disallow_is_error: true}
           metadata_options:
-            receiving_namespaces: {untyped: [dev.boxe.egress]}
+            receiving_namespaces: {untyped: [ai.boxe.egress]}
       # Dial the name boxe-extproc decided on, on the port the Guest dialed
       # (envoy.upstream.dynamic_port, set on the CONNECT leg).
       - name: envoy.filters.http.set_filter_state
@@ -279,7 +279,7 @@ filter_chains:
           - object_key: envoy.upstream.dynamic_host
             skip_if_empty: true
             format_string:
-              text_format_source: {inline_string: "%DYNAMIC_METADATA(dev.boxe.egress:host)%"}
+              text_format_source: {inline_string: "%DYNAMIC_METADATA(ai.boxe.egress:host)%"}
               omit_empty_values: true
       - name: envoy.filters.http.dynamic_forward_proxy
         typed_config:
@@ -325,16 +325,16 @@ filter_chains:
               decision: deny
               reason: extproc_unavailable
               mode: Enforce
-              tunnel_id: "%FILTER_STATE(dev.boxe.tunnel_id:PLAIN)%"
+              tunnel_id: "%FILTER_STATE(ai.boxe.tunnel_id:PLAIN)%"
               request_id: "%STREAM_ID%"
               destination:
-                authority: "%FILTER_STATE(dev.boxe.connect.authority:PLAIN)%"
+                authority: "%FILTER_STATE(ai.boxe.connect.authority:PLAIN)%"
                 port: "%FILTER_STATE(envoy.upstream.dynamic_port:TYPED)%"
                 transport: cleartext
               request:
                 method: "%REQ(:METHOD)%"
                 path: "%REQ_WITHOUT_QUERY(:PATH):2048%"
-                query_present: "%FILTER_STATE(dev.boxe.log.query_present:TYPED)%"
+                query_present: "%FILTER_STATE(ai.boxe.log.query_present:TYPED)%"
       - name: envoy.access_loggers.file
         filter: *extproc_failed
         typed_config: *count_request_unavailable
@@ -346,7 +346,7 @@ filter_chains:
           - match:
               prefix: "/"
               dynamic_metadata:
-              - filter: dev.boxe.egress
+              - filter: ai.boxe.egress
                 path: [{key: host}]
                 value: {present_match: true}
             request_headers_to_remove: [x-request-id]
@@ -389,11 +389,11 @@ filter_chains:
               start: "%START_TIME(%Y-%m-%dT%H:%M:%S.%3fZ)%"
               chain: "%FILTER_CHAIN_NAME%"
               sni: "%REQUESTED_SERVER_NAME%"
-              policy: "%FILTER_STATE(dev.boxe.policy:PLAIN)%"
-              sandbox: "%FILTER_STATE(dev.boxe.sandbox:PLAIN)%"
-              tunnel_id: "%FILTER_STATE(dev.boxe.tunnel_id:PLAIN)%"
-              authority: "%FILTER_STATE(dev.boxe.connect.authority:PLAIN)%"
-              port: "%FILTER_STATE(dev.boxe.connect.port:PLAIN)%"
+              policy: "%FILTER_STATE(ai.boxe.policy:PLAIN)%"
+              sandbox: "%FILTER_STATE(ai.boxe.sandbox:PLAIN)%"
+              tunnel_id: "%FILTER_STATE(ai.boxe.tunnel_id:PLAIN)%"
+              authority: "%FILTER_STATE(ai.boxe.connect.authority:PLAIN)%"
+              port: "%FILTER_STATE(ai.boxe.connect.port:PLAIN)%"
 
 - name: deny_tls
   filters: &deny

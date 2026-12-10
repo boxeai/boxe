@@ -666,7 +666,7 @@ func TestFailureModes(t *testing.T) {
 	s.apiIP = strings.TrimSpace(dlKubectl(t, "-n", "default", "get", "svc", "kubernetes", "-o", "jsonpath={.spec.clusterIP}"))
 
 	// The Sandbox node with the fewest platform pods is rebooted at the end.
-	sbxNodes := strings.Fields(dlKubectl(t, "get", "nodes", "-l", "boxe.dev/sandbox-node=true", "-o", "jsonpath={.items[*].metadata.name}"))
+	sbxNodes := strings.Fields(dlKubectl(t, "get", "nodes", "-l", "boxe.ai/sandbox-node=true", "-o", "jsonpath={.items[*].metadata.name}"))
 	if len(sbxNodes) < 2 {
 		t.Fatalf("need two Sandbox nodes, have %v", sbxNodes)
 	}
@@ -1030,11 +1030,11 @@ func (s *fmSuite) apiUnreachable(t *testing.T, podUID string) {
 		// 15 s), then add a policy.
 		time.Sleep(liveTiming().APIBound + 15*time.Second)
 		applyPolicy := exec.Command("kubectl", "--context", dlCtx, "apply", "-f", "-")
-		applyPolicy.Stdin = strings.NewReader(fmt.Sprintf(`apiVersion: boxe.boxeai.github.io/v1alpha1
+		applyPolicy.Stdin = strings.NewReader(fmt.Sprintf(`apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: fm-extra, namespace: %s}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-fm-none}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: e2e-fm-none}}
   rules:
   - https: {hosts: [fm-extra.invalid]}
 `, fmNS))

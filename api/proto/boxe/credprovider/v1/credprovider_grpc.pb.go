@@ -5,8 +5,8 @@
 //
 // Server: a Credential Provider registered in the install setting
 // credentialProviders under its URI host. The
-// bundled ones: boxe-credprovider-k8s (k8s.boxe.dev) serves FetchSecret, and
-// FetchAWSCredentials for static keys; boxe-credprovider-aws (aws.boxe.dev)
+// bundled ones: boxe-credprovider-k8s (k8s.boxe.ai) serves FetchSecret, and
+// FetchAWSCredentials for static keys; boxe-credprovider-aws (aws.boxe.ai)
 // serves FetchAWSCredentials for roles. Client: the Egress Gateway's
 // ext_proc. Transport: gRPC over mTLS with component certificates; a
 // provider answers only the Egress Gateway's SPIFFE ID, and the gateway

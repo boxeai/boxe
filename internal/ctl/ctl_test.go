@@ -80,7 +80,7 @@ func writeFile(t *testing.T, dir, name, data string) string {
 
 func TestTestMismatch(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, dir, "p.yaml", `apiVersion: boxe.boxeai.github.io/v1alpha1
+	writeFile(t, dir, "p.yaml", `apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: p, namespace: ns}
 spec:
@@ -141,7 +141,7 @@ tests:
 		}
 	}
 	// A policy the API server would refuse fails the file, unrun.
-	writeFile(t, dir, "p.yaml", "apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: p, namespace: ns}\nspec: {sandboxSelector: {}, rules: [{https: {hosts: [x.example.com], extra: 1}}]}\n")
+	writeFile(t, dir, "p.yaml", "apiVersion: boxe.ai/v1alpha1\nkind: EgressPolicy\nmetadata: {name: p, namespace: ns}\nspec: {sandboxSelector: {}, rules: [{https: {hosts: [x.example.com], extra: 1}}]}\n")
 	code, out, _ = runCmd(t, "", "test", good)
 	if code != ExitFailed || !strings.Contains(out, "not run") || !strings.Contains(out, "unknown field") {
 		t.Errorf("invalid policy: exit %d\n%s", code, out)
@@ -179,7 +179,7 @@ func TestExplain(t *testing.T) {
 			[]string{"decision      deny", `method "TRACE" not supported by routes`}},
 		// A credential, with the reminder that a Credential Grant must allow it.
 		{[]string{"-n", "u", "-l", "role=human", "GET", "http://c.example.org/"},
-			[]string{"credential    authorization=boxe-secret://k8s.boxe.dev/u/c/token (replaces header authorization from boxe-secret://k8s.boxe.dev/u/c/token (each only when the request carries it))",
+			[]string{"credential    authorization=boxe-secret://k8s.boxe.ai/u/c/token (replaces header authorization from boxe-secret://k8s.boxe.ai/u/c/token (each only when the request carries it))",
 				"namespace policy must grant"}},
 		// TRACE never gets past a credential rule, routes or not.
 		{[]string{"-n", "u", "-l", "role=human", "TRACE", "http://c.example.org/"},
@@ -207,7 +207,7 @@ func TestExplain(t *testing.T) {
 	// JSON carries the same fields.
 	code, out, _ := runCmd(t, "", "explain", "-o", "json", "-f", "../lint/testdata/mixed.yaml", "-n", "u", "-l", "role=human", "GET", "http://c.example.org/")
 	var e explanation
-	if code != ExitOK || json.Unmarshal([]byte(out), &e) != nil || e.Credential != "authorization=boxe-secret://k8s.boxe.dev/u/c/token" || e.Rule == nil || *e.Rule != 2 || e.decision.Host != "c.example.org" {
+	if code != ExitOK || json.Unmarshal([]byte(out), &e) != nil || e.Credential != "authorization=boxe-secret://k8s.boxe.ai/u/c/token" || e.Rule == nil || *e.Rule != 2 || e.decision.Host != "c.example.org" {
 		t.Errorf("json: exit %d %+v\n%s", code, e, out)
 	}
 	// An invalid set is refused.
@@ -262,13 +262,13 @@ func TestAmendments(t *testing.T) {
 		t.Errorf("credential on switch: exit %d\n%s", code, out)
 	}
 	// version names the API version.
-	if code, out, _ := runCmd(t, "", "version"); code != ExitOK || !strings.Contains(out, "boxe.boxeai.github.io/v1alpha1") {
+	if code, out, _ := runCmd(t, "", "version"); code != ExitOK || !strings.Contains(out, "boxe.ai/v1alpha1") {
 		t.Errorf("version: %q", out)
 	}
 	// -n sets the default namespace of the groups as well as the
 	// policies.
 	dir := t.TempDir()
-	writeFile(t, dir, "p.yaml", "apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: EgressPolicy\nmetadata: {name: p}\nspec: {sandboxSelector: {}, rules: [{https: {hosts: [x.example.com]}}]}\n")
+	writeFile(t, dir, "p.yaml", "apiVersion: boxe.ai/v1alpha1\nkind: EgressPolicy\nmetadata: {name: p}\nspec: {sandboxSelector: {}, rules: [{https: {hosts: [x.example.com]}}]}\n")
 	f := writeFile(t, dir, "t.tests.yaml", "policies: [p.yaml]\nnamespace: one\ntests: [{labels: {}, allow: [{request: GET https://x.example.com/, policy: two/p}]}]\n")
 	if code, out, _ := runCmd(t, "", "test", f); code != ExitFailed {
 		t.Errorf("without -n the policy is in one, the group too, and policy two/p is not it: exit %d\n%s", code, out)
@@ -283,7 +283,7 @@ func TestExplainLive(t *testing.T) {
 		{
 			ObjectMeta: metav1.ObjectMeta{Namespace: "research", Name: "model-api"},
 			Spec: v1alpha1.EgressPolicySpec{
-				SandboxSelector: metav1.LabelSelector{MatchLabels: map[string]string{"boxe.dev/class": "model-agent"}},
+				SandboxSelector: metav1.LabelSelector{MatchLabels: map[string]string{"boxe.ai/class": "model-agent"}},
 				Rules: []v1alpha1.EgressRule{{
 					HTTPS: &v1alpha1.HTTPSRule{
 						Hosts: []v1alpha1.HostPattern{"api.anthropic.com"},
@@ -298,7 +298,7 @@ func TestExplainLive(t *testing.T) {
 		{
 			ObjectMeta: metav1.ObjectMeta{Namespace: "research", Name: "audit-pkg"},
 			Spec: v1alpha1.EgressPolicySpec{
-				SandboxSelector: metav1.LabelSelector{MatchLabels: map[string]string{"boxe.dev/sandbox": "agent-1"}},
+				SandboxSelector: metav1.LabelSelector{MatchLabels: map[string]string{"boxe.ai/sandbox": "agent-1"}},
 				EnforcementMode: v1alpha1.EnforcementModeAudit,
 				Rules: []v1alpha1.EgressRule{{
 					HTTPS: &v1alpha1.HTTPSRule{
@@ -311,7 +311,7 @@ func TestExplainLive(t *testing.T) {
 		{
 			ObjectMeta: metav1.ObjectMeta{Namespace: "research", Name: "bad-policy"},
 			Spec: v1alpha1.EgressPolicySpec{
-				SandboxSelector: metav1.LabelSelector{MatchLabels: map[string]string{"boxe.dev/class": "model-agent"}},
+				SandboxSelector: metav1.LabelSelector{MatchLabels: map[string]string{"boxe.ai/class": "model-agent"}},
 				Rules: []v1alpha1.EgressRule{{
 					HTTPS: &v1alpha1.HTTPSRule{Hosts: []v1alpha1.HostPattern{"broken.example.com"}},
 				}},
@@ -337,7 +337,7 @@ func TestExplainLive(t *testing.T) {
 
 	live := &LiveSandbox{
 		Namespace: "research",
-		Labels:    map[string]string{"boxe.dev/class": "model-agent", "boxe.dev/sandbox": "agent-1"},
+		Labels:    map[string]string{"boxe.ai/class": "model-agent", "boxe.ai/sandbox": "agent-1"},
 		Policies:  policies,
 		Invalid: map[policy.PolicyRef][]string{
 			{Namespace: "research", Name: "bad-policy"}: {"fields this gateway does not know: extra"},
@@ -391,7 +391,7 @@ func TestExplainLive(t *testing.T) {
 	callsBefore := calls
 	for _, args := range [][]string{
 		{"explain", "--sandbox", "agent-1", "-f", "p.yaml", "GET", "https://example.com/"},
-		{"explain", "--sandbox", "agent-1", "-l", "boxe.dev/class=x", "GET", "https://example.com/"},
+		{"explain", "--sandbox", "agent-1", "-l", "boxe.ai/class=x", "GET", "https://example.com/"},
 		{"explain", "--sandbox", "agent-1", "-l", "", "GET", "https://example.com/"},
 		{"explain", "--kubeconfig", "/tmp/kc", "-f", "p.yaml", "GET", "https://example.com/"},
 		{"explain", "--context", "ctx", "-f", "p.yaml", "GET", "https://example.com/"},

@@ -18,8 +18,8 @@ settings:
   # serviceAccount (both defaulted for the two bundled providers).
   # {enabled: false} turns credential injection off.
   credentialProviders:
-  - {name: k8s.boxe.dev}
-  - {name: aws.boxe.dev}
+  - {name: k8s.boxe.ai}
+  - {name: aws.boxe.ai}
 
 # The boxe server image: <registry>/boxe:<tag>. In the repository the default
 # is the local kind build that `make images` pushes to the test VM's registry,

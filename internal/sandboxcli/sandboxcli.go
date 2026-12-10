@@ -1,7 +1,7 @@
 // Package sandboxcli implements boxectl sandbox: creating, inspecting, entering and deleting Sandboxes on the user's
 // own kubeconfig.
 //
-// create writes a boxe Sandbox (sandboxes.boxe.boxeai.github.io), as
+// create writes a boxe Sandbox (sandboxes.boxe.ai), as
 // the user, naming a SandboxClass and, inside its bounds, an image, env,
 // command and size, and waits until boxe-controller reports
 // it wired: its claim bound to a Running, Ready pod with an identity. get,
@@ -56,7 +56,7 @@ Every command takes --kubeconfig, --context and -n (client-go's usual rules
 otherwise: $KUBECONFIG, ~/.kube/config, the context's namespace). create,
 get, list and classes take -o text|json.
 
-create writes a boxe Sandbox (sandboxes.boxe.boxeai.github.io) of a
+create writes a boxe Sandbox (sandboxes.boxe.ai) of a
 SandboxClass, which boxe-controller renders and turns into a SandboxClaim.
 classes lists the classes you may use in the namespace (RBAC verb use) and
 the policies each would get. get, list, delete, shell and exec take a boxe

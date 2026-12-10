@@ -147,7 +147,7 @@ func TestGoOIDCValidatesWithIssuerURLOnly(t *testing.T) {
 			t.Fatalf("go-oidc refused the token of key %s: %v", resp.KeyId, err)
 		}
 		var extra struct {
-			Sandbox sandboxtoken.SandboxClaim `json:"sandbox.boxe.dev"`
+			Sandbox sandboxtoken.SandboxClaim `json:"sandbox.boxe.ai"`
 		}
 		if err := idt.Claims(&extra); err != nil {
 			t.Fatal(err)

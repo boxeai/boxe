@@ -99,7 +99,7 @@ func call(args []string) (*result, error) {
 	defer cancel()
 	uri := *rawURI
 	if uri == "" {
-		uri = "boxe-secret://k8s.boxe.dev/" + *ns + "/" + *name + "/" + *key
+		uri = "boxe-secret://k8s.boxe.ai/" + *ns + "/" + *name + "/" + *key
 	}
 	resp, err := credproviderv1.NewCredentialProviderServiceClient(conn).FetchSecret(ctx, &credproviderv1.FetchSecretRequest{
 		SandboxSpiffeId: *sandbox, Uri: uri,

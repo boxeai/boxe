@@ -5,8 +5,8 @@
 //
 // Server: a Credential Provider registered in the install setting
 // credentialProviders under its URI host. The
-// bundled ones: boxe-credprovider-k8s (k8s.boxe.dev) serves FetchSecret, and
-// FetchAWSCredentials for static keys; boxe-credprovider-aws (aws.boxe.dev)
+// bundled ones: boxe-credprovider-k8s (k8s.boxe.ai) serves FetchSecret, and
+// FetchAWSCredentials for static keys; boxe-credprovider-aws (aws.boxe.ai)
 // serves FetchAWSCredentials for roles. Client: the Egress Gateway's
 // ext_proc. Transport: gRPC over mTLS with component certificates; a
 // provider answers only the Egress Gateway's SPIFFE ID, and the gateway
@@ -77,8 +77,8 @@ message FetchSecretResponse {
 
 message FetchAWSCredentialsRequest {
   // The credential URI of a resignAwsSigV4 effect: for the aws provider
-  // boxe-secret://aws.boxe.dev/role/<role ARN>; for the k8s provider's
-  // static keys boxe-secret://k8s.boxe.dev/<namespace>/<secret>. Required.
+  // boxe-secret://aws.boxe.ai/role/<role ARN>; for the k8s provider's
+  // static keys boxe-secret://k8s.boxe.ai/<namespace>/<secret>. Required.
   string uri = 1;
 
   // As FetchSecretRequest.sandbox_spiffe_id. Required.

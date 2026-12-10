@@ -230,8 +230,8 @@ func TestCredentialProvider(t *testing.T) {
 	t.Run("a URI the provider cannot serve", func(t *testing.T) {
 		for _, uri := range []string{
 			"boxe-secret://vault.example.com/" + cpNS + "/anthropic/api-key",
-			"boxe-secret://k8s.boxe.dev/" + cpNS + "/anthropic",
-			"boxe-secret://k8s.boxe.dev/" + cpNS + "/anthropic/api-key?x",
+			"boxe-secret://k8s.boxe.ai/" + cpNS + "/anthropic",
+			"boxe-secret://k8s.boxe.ai/" + cpNS + "/anthropic/api-key?x",
 		} {
 			out := cpKubectl(t, "-n", cpInstallNS, "exec", cpGateway, "--", "/app", "call", "--sandbox="+cpSandbox, "--uri="+uri)
 			var r cpResult

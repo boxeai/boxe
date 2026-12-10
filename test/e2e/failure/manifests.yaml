@@ -10,11 +10,11 @@
 #                 the listener for 240 s (the node-reboot check)
 #   fm-listener   host-network listener on FM_OTHER, TCP and UDP 47100:
 #                 records anything that reaches it directly
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: fm, namespace: boxe-e2e-failure}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-fm}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: e2e-fm}}
   rules:
   # 0: inspected, no credential.
   - https: {hosts: [example.com]}
@@ -33,7 +33,7 @@ spec:
       - methods: [GET]
         paths: [/fm, /fm/**]
       effects:
-        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-failure/fm-token/token"}]
+        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-failure/fm-token/token"}]
   # 4: AWS SigV4 with static keys (boxe-credprovider-k8s reads the Secret).
   - https:
       hosts: [s3.us-east-1.amazonaws.com]
@@ -41,7 +41,7 @@ spec:
       - methods: [GET]
         paths: [/fm-none, /fm-none/**]
       effects:
-        resignAwsSigV4: {credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-failure/fm-static"}
+        resignAwsSigV4: {credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-failure/fm-static"}
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate
@@ -49,12 +49,12 @@ metadata: {name: fm-a, namespace: boxe-e2e-failure}
 spec:
   networkPolicyManagement: Unmanaged
   podTemplate:
-    metadata: {labels: {boxe.dev/profile: e2e-fm}}
+    metadata: {labels: {boxe.ai/profile: e2e-fm}}
     spec:
       runtimeClassName: kata-qemu
       nodeSelector: {kubernetes.io/hostname: FM_NODE}
       tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
+      - {key: boxe.ai/sandbox-node, operator: Exists}
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 0
@@ -75,7 +75,7 @@ spec:
       - name: trust
         projected:
           sources:
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxWarmPool

@@ -39,8 +39,8 @@ import (
 
 const (
 	testRoleARN     = "arn:aws:iam::123456789012:role/research-sandbox"
-	testRoleURI     = "boxe-secret://aws.boxe.dev/role/" + testRoleARN
-	testStaticURI   = "boxe-secret://k8s.boxe.dev/research/minio"
+	testRoleURI     = "boxe-secret://aws.boxe.ai/role/" + testRoleARN
+	testStaticURI   = "boxe-secret://k8s.boxe.ai/research/minio"
 	testAccessKey   = "ASIAREALKEY0000001"
 	testSecretKey   = "real/secret+key-9f2c1e7d0a"
 	testSessionTok  = "IQoJb3JpZ2luX2VjEREAL-SESSION-TOKEN-7a1b"
@@ -357,7 +357,7 @@ func TestSigV4SDKRoundTrip(t *testing.T) {
 					body = "buffer"
 				}
 				expectFields(t, evs[0], map[string]any{"decision": "allow", "reason": "rule_matched", "credential.type": "resignAwsSigV4",
-					"credential.injected": true, "credential.body": body, "credential.credential_uri": testRoleURI, "credential.provider": "aws.boxe.dev", "credential.failure": nil})
+					"credential.injected": true, "credential.body": body, "credential.credential_uri": testRoleURI, "credential.provider": "aws.boxe.ai", "credential.failure": nil})
 				if len(h.creds.awsCalls) != 1 {
 					t.Fatalf("%d provider calls", len(h.creds.awsCalls))
 				}
@@ -459,7 +459,7 @@ func TestSigV4Request(t *testing.T) {
 		if h.creds.awsCalls[0] != want {
 			t.Fatalf("call %+v, want %+v", h.creds.awsCalls[0], want)
 		}
-		expectFields(t, h.events(t)[0], map[string]any{"credential.credential_uri": testStaticURI, "credential.provider": "k8s.boxe.dev",
+		expectFields(t, h.events(t)[0], map[string]any{"credential.credential_uri": testStaticURI, "credential.provider": "k8s.boxe.ai",
 			"credential.headers": nil})
 		g = guestSign(t, "GET", "https://store.example.com/bk/key", "s3", "eu-west-1", sigv4.EmptySHA256, nil)
 		h.expectRefused(t, g, 400, "sigv4_invalid", "SIGV4_HOST_MISMATCH")
@@ -640,15 +640,15 @@ func TestSigV4Request(t *testing.T) {
 	t.Run("a role URI goes to the aws provider, static keys to the k8s one", func(t *testing.T) {
 		h := newAWSHarness(t)
 		p, cs := registry()
-		cs["aws.boxe.dev"].awsResp = &credproviderv1.FetchAWSCredentialsResponse{AccessKeyId: "AKIAROLE", SecretAccessKey: testSecretKey, SessionToken: testSessionTok}
-		cs["k8s.boxe.dev"].awsResp = &credproviderv1.FetchAWSCredentialsResponse{AccessKeyId: "AKIASTATIC", SecretAccessKey: testSecretKey}
+		cs["aws.boxe.ai"].awsResp = &credproviderv1.FetchAWSCredentialsResponse{AccessKeyId: "AKIAROLE", SecretAccessKey: testSecretKey, SessionToken: testSessionTok}
+		cs["k8s.boxe.ai"].awsResp = &credproviderv1.FetchAWSCredentialsResponse{AccessKeyId: "AKIASTATIC", SecretAccessKey: testSecretKey}
 		h.srv.Credentials = p
 		h.run(t, guestSign(t, "GET", bucket, "s3", "us-east-1", sigv4.EmptySHA256, nil))
-		if r := cs["aws.boxe.dev"].awsReq; r.GetUri() != testRoleURI || r.GetSandboxUid() != testSandboxUID || cs["k8s.boxe.dev"].awsReq != nil {
+		if r := cs["aws.boxe.ai"].awsReq; r.GetUri() != testRoleURI || r.GetSandboxUid() != testSandboxUID || cs["k8s.boxe.ai"].awsReq != nil {
 			t.Fatalf("role request %v", r)
 		}
 		h.run(t, guestSign(t, "GET", "https://store.example.com/bk/k", "s3", "us-east-1", sigv4.EmptySHA256, nil))
-		if r := cs["k8s.boxe.dev"].awsReq; r.GetUri() != testStaticURI {
+		if r := cs["k8s.boxe.ai"].awsReq; r.GetUri() != testStaticURI {
 			t.Fatalf("static request %v", r)
 		}
 		h.events(t)

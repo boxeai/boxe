@@ -251,7 +251,7 @@ func TestSandboxCRDSchema(t *testing.T) {
 	ctx := context.Background()
 	create := func(name, spec string) error {
 		u := &unstructured.Unstructured{}
-		if err := yaml.Unmarshal([]byte("apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: Sandbox\nmetadata: {name: \""+name+"\", namespace: default}\nspec: "+spec), &u.Object); err != nil {
+		if err := yaml.Unmarshal([]byte("apiVersion: boxe.ai/v1alpha1\nkind: Sandbox\nmetadata: {name: \""+name+"\", namespace: default}\nspec: "+spec), &u.Object); err != nil {
 			t.Fatal(err)
 		}
 		return c.Create(ctx, u, client.FieldValidation("Strict"))
@@ -276,12 +276,12 @@ func TestSandboxCRDSchema(t *testing.T) {
 		{name: "zero memory", obj: "zm", spec: "{className: agent, resources: {memory: '0'}}", reject: "memory must be above zero"},
 		{name: "not a quantity", obj: "nq", spec: "{className: agent, resources: {cpu: lots}}", reject: "not a resource quantity"},
 		{name: "template", obj: "t", spec: "{className: agent, template: coding}", reject: `unknown field "spec.template"`},
-		{name: "labels", obj: "l", spec: "{className: agent, labels: {boxe.dev/profile: x}}", reject: `unknown field "spec.labels"`},
-		{name: "annotations", obj: "a", spec: "{className: agent, annotations: {boxe.dev/creator: x}}", reject: `unknown field "spec.annotations"`},
+		{name: "labels", obj: "l", spec: "{className: agent, labels: {boxe.ai/profile: x}}", reject: `unknown field "spec.labels"`},
+		{name: "annotations", obj: "a", spec: "{className: agent, annotations: {boxe.ai/creator: x}}", reject: `unknown field "spec.annotations"`},
 		{name: "policy", obj: "p", spec: "{className: agent, policy: x}", reject: `unknown field "spec.policy"`},
 		{name: "ports", obj: "po", spec: "{className: agent, ports: [8080]}", reject: `unknown field "spec.ports"`},
 		{name: "security", obj: "se", spec: "{className: agent, security: {level: Privileged}}", reject: `unknown field "spec.security"`},
-		{name: "pod metadata", obj: "pm", spec: "{className: agent, additionalPodMetadata: {labels: {boxe.dev/profile: x}}}", reject: `unknown field "spec.additionalPodMetadata"`},
+		{name: "pod metadata", obj: "pm", spec: "{className: agent, additionalPodMetadata: {labels: {boxe.ai/profile: x}}}", reject: `unknown field "spec.additionalPodMetadata"`},
 		{name: "lifetime", obj: "lt", spec: "{className: agent, lifecycle: {shutdownTime: '2030-01-01T00:00:00Z'}}", reject: `unknown field "spec.lifecycle"`},
 	}
 	for _, tc := range cases {

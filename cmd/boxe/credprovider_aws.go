@@ -23,8 +23,8 @@ import (
 	"github.com/boxeai/boxe/internal/version"
 )
 
-// runCredproviderAWS serves the AWS Credential Provider (aws.boxe.dev):
-// FetchAWSCredentials for boxe-secret://aws.boxe.dev/role/<role ARN> over
+// runCredproviderAWS serves the AWS Credential Provider (aws.boxe.ai):
+// FetchAWSCredentials for boxe-secret://aws.boxe.ai/role/<role ARN> over
 // mTLS gRPC to the Egress Gateway. Credentials and tokens are never logged.
 func runCredproviderAWS(ctx context.Context, args []string, log *slog.Logger) error {
 	fs := flag.NewFlagSet("credprovider-aws", flag.ExitOnError)

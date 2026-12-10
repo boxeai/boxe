@@ -11,12 +11,12 @@ Each Sandbox is a microVM made from an admin-defined `SandboxClass`. The agent i
 - **Real credentials never enter the VM.** The Guest holds Placeholders; the gateway injects real credentials from external Credential Providers.
 
 ```yaml
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: model-api, namespace: research}
 spec:
   sandboxSelector:
-    matchLabels: {boxe.dev/class: model-agent}
+    matchLabels: {boxe.ai/class: model-agent}
   rules:
   - https:
       hosts: [api.anthropic.com]
@@ -26,7 +26,7 @@ spec:
       effects:
         replaceHeaders:
         - header: x-api-key
-          credentialUri: boxe-secret://k8s.boxe.dev/research/anthropic/api-key
+          credentialUri: boxe-secret://k8s.boxe.ai/research/anthropic/api-key
 ```
 
 **Status:** pre-release. Tested end to end on a local kind cluster with Kata; EKS is the production target and is not tested yet.

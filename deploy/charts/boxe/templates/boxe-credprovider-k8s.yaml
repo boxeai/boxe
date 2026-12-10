@@ -1,7 +1,7 @@
 # boxe-credprovider-k8s: the Kubernetes Secrets Credential Provider,
-# selected as k8s.boxe.dev by the install setting credentialProviders
+# selected as k8s.boxe.ai by the install setting credentialProviders
 # (namespace.yaml).
-# Serves FetchSecret (boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>)
+# Serves FetchSecret (boxe-secret://k8s.boxe.ai/<namespace>/<secret>/<key>)
 # and FetchAWSCredentials for static keys (.../<namespace>/<secret>) to
 # the Egress Gateway over gRPC with mTLS. See cmd/boxe (credprovider-k8s) and
 # docs/reference/credential-providers.md.
@@ -34,7 +34,7 @@
 #
 # Two layers decide who may fetch. The NetworkPolicy
 # below admits port 9443 only from pods in boxe-system labelled
-# boxe.dev/credential-client: "true", which the boxe-egress pod template sets
+# boxe.ai/credential-client: "true", which the boxe-egress pod template sets
 # (a dedicated label: app.kubernetes.io/name: boxe-egress is the gateway
 # Service's selector, so a pod carrying it would receive tunnels). The RPC
 # then refuses every caller but boxe-egress's component identity with
@@ -132,7 +132,7 @@ spec:
               name: boxe-credprovider-k8s-id
               items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
           - clusterTrustBundle:
-              signerName: boxe.dev/component-identity
+              signerName: boxe.ai/component-identity
               labelSelector: {}
               path: ca.pem
 ---
@@ -146,6 +146,6 @@ spec:
   policyTypes: [Ingress]
   ingress:
   - from:
-    - podSelector: {matchLabels: {boxe.dev/credential-client: "true"}}
+    - podSelector: {matchLabels: {boxe.ai/credential-client: "true"}}
     ports: [{protocol: TCP, port: 9443}]
   - ports: [{protocol: TCP, port: 8081}]

@@ -15,9 +15,9 @@ A `Sandbox` is one microVM with one stable identity, created from a cluster-scop
 A `SandboxClass` exposes typed fields only (never a pod template), and leaving any field out allows less. Example ([`examples/sandbox-classes/agent.yaml`](../../examples/sandbox-classes/agent.yaml)):
 
 ```yaml
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
-metadata: {name: agent}               # adds label boxe.dev/class: agent
+metadata: {name: agent}               # adds label boxe.ai/class: agent
 spec:
   runtimeClassName: kata-qemu         # must be in boxe-install sandboxRuntimeClasses
   image:
@@ -27,16 +27,16 @@ spec:
     default: {cpu: "1", memory: 1Gi}  # requests == limits
     max: {cpu: "4", memory: 8Gi}      # omit to cap at default
   env: [{name: BOXE_DOCKER, value: "off"}]
-  labels: {boxe.dev/profile: coding}
+  labels: {boxe.ai/profile: coding}
 ```
 
 boxe always enforces the node-protecting pod fields (Kata `RuntimeClass`, no default service-account token, no host namespaces/`hostPath`, exec-only probes, no pod annotations, `boxe-forwarder` sidecar, trust bundle mounted directly).
 
-Every pod gets `boxe.dev/class: <class>` plus the class's `labels` (`boxe.dev/*`) for policy selection; `boxe.dev/sandbox: <name>` is derived from identity for single-Sandbox policies. Apply and verify acceptance:
+Every pod gets `boxe.ai/class: <class>` plus the class's `labels` (`boxe.ai/*`) for policy selection; `boxe.ai/sandbox: <name>` is derived from identity for single-Sandbox policies. Apply and verify acceptance:
 
 ```shell
 kubectl apply -f examples/sandbox-classes/agent.yaml
-kubectl get sandboxclasses.boxe.boxeai.github.io agent \
+kubectl get sandboxclasses.boxe.ai agent \
   -o jsonpath='{.status.conditions[?(@.type=="Accepted")].status} {.status.conditions[?(@.type=="Accepted")].message}{"\n"}'
 ```
 
@@ -63,7 +63,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: sandbox-classes, namespace: agents}
 rules:
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxclasses]
   resourceNames: [agent, docker]
   verbs: [use]
@@ -75,7 +75,7 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sandbox-classes
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: agent-developers}]
 ```
 
-Sandbox users using `boxectl` also need namespace RBAC on `sandboxes.boxe.boxeai.github.io`, `pods`/`events` (`get`, `list`), `pods/exec` (`create`, `get`), and `egresspolicies` (`get`, `list`) (see [`examples/model-agent/namespace.yaml`](../../examples/model-agent/namespace.yaml)). `boxe-backend-writer` blocks anyone other than `boxe-controller` and `agent-sandbox` from writing backend objects directly.
+Sandbox users using `boxectl` also need namespace RBAC on `sandboxes.boxe.ai`, `pods`/`events` (`get`, `list`), `pods/exec` (`create`, `get`), and `egresspolicies` (`get`, `list`) (see [`examples/model-agent/namespace.yaml`](../../examples/model-agent/namespace.yaml)). `boxe-backend-writer` blocks anyone other than `boxe-controller` and `agent-sandbox` from writing backend objects directly.
 
 ## For Sandbox users
 
@@ -98,7 +98,7 @@ boxectl sandbox delete alice-agent -n agents
 Or apply YAML directly ([`examples/sandbox-classes/sandboxes.yaml`](../../examples/sandbox-classes/sandboxes.yaml)):
 
 ```yaml
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: Sandbox
 metadata: {name: alice-opencode, namespace: agents}
 spec:
@@ -127,7 +127,7 @@ Ensure every sandbox node's containerd Kata handler sets `privileged_without_hos
 
 ## The trust bundle
 
-Every class-made Sandbox mounts `ClusterTrustBundle` `boxe.dev:guest-trust:primary` (public roots + boxe MITM roots) read-only at `/etc/boxe/trust/ca-bundle.pem` with standard trust env vars set (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `PIP_CERT`, `AWS_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `DENO_CERT`, `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`).
+Every class-made Sandbox mounts `ClusterTrustBundle` `boxe.ai:guest-trust:primary` (public roots + boxe MITM roots) read-only at `/etc/boxe/trust/ca-bundle.pem` with standard trust env vars set (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `PIP_CERT`, `AWS_CA_BUNDLE`, `CARGO_HTTP_CAINFO`, `DENO_CERT`, `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`).
 
 - At `Root`/`Privileged`, the base image also syncs the system trust store and binds a world-readable copy (`/run/boxe/trust` → `/dev/boxe`) into nested Docker/BuildKit containers via a runc shim (disable with `BOXE_NESTED_TRUST=off`; `docker exec` and `buildx docker-container` need manual trust flags).
 - Clients that pin certificates need a `tlsPassthrough` rule (no credential injection).

@@ -7,7 +7,7 @@
 //
 //   - a namespace-policy grant of boxe-e2e-curi-shared to boxe-e2e-curi
 //     lets the Sandbox's requests carry a Secret of that other namespace
-//     (an organisation's shared key), named by boxe-secret://k8s.boxe.dev/...;
+//     (an organisation's shared key), named by boxe-secret://k8s.boxe.ai/...;
 //   - removing the grant, then restarting the provider (which reads the
 //     policy at start), refuses the next request (403 credential_refused,
 //     with no failure named in the event); granting again serves it again;
@@ -134,7 +134,7 @@ kubectl --context %[1]s -n %[2]s create configmap cu-scripts --from-file=creds_p
 		}
 	}
 	hcBash(t, fmt.Sprintf(`
-kubectl --context %[1]s -n %[2]s create secret generic cu-shared --from-file=key=%[3]s/key --from-file=token=%[3]s/token --dry-run=client -o yaml | kubectl --context %[1]s label --local -f - boxe.dev/e2e-curi=shared -o yaml | kubectl --context %[1]s apply -f - >/dev/null
+kubectl --context %[1]s -n %[2]s create secret generic cu-shared --from-file=key=%[3]s/key --from-file=token=%[3]s/token --dry-run=client -o yaml | kubectl --context %[1]s label --local -f - boxe.ai/e2e-curi=shared -o yaml | kubectl --context %[1]s apply -f - >/dev/null
 kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file=key=%[3]s/unlabelled --dry-run=client -o yaml | kubectl --context %[1]s apply -f - >/dev/null`,
 		dlCtx, cuSharedNS, f))
 	e2eGrant(t, cuNS, cuSharedNS)
@@ -154,7 +154,7 @@ kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file
 		return r.Status == 200 && strings.Contains(r.Body, "BOXE-CURI-ORIGIN"), r.raw
 	})
 	since := time.Now().Add(-2 * time.Second)
-	sharedURI := "boxe-secret://k8s.boxe.dev/" + cuSharedNS + "/cu-shared/key"
+	sharedURI := "boxe-secret://k8s.boxe.ai/" + cuSharedNS + "/cu-shared/key"
 
 	t.Run("a grant enables a cross-namespace shared Secret", func(t *testing.T) {
 		r := cuProbe(t, shared, "/shared/ok", "X-Api-Key: placeholder-shared")
@@ -164,7 +164,7 @@ kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file
 		}
 		hcExpect(t, hcEvent(t, since, shared, "/shared/ok"), map[string]string{"decision": "allow", "credential.type": "replaceHeaders",
 			"credential.injected": "true", "credential.headers.x-api-key.credential_uri": sharedURI,
-			"credential.headers.x-api-key.provider": "k8s.boxe.dev", "credential.headers.x-api-key.injected": "true"})
+			"credential.headers.x-api-key.provider": "k8s.boxe.ai", "credential.headers.x-api-key.injected": "true"})
 	})
 
 	t.Run("removing the grant refuses it after a restart", func(t *testing.T) {
@@ -195,7 +195,7 @@ kubectl --context %[1]s -n %[2]s create secret generic cu-unlabelled --from-file
 	})
 
 	t.Run("a secretSelector narrows the grant to labelled Secrets", func(t *testing.T) {
-		e2eGrantSelected(t, cuNS, map[string]string{"boxe.dev/e2e-curi": "shared"}, cuSharedNS)
+		e2eGrantSelected(t, cuNS, map[string]string{"boxe.ai/e2e-curi": "shared"}, cuSharedNS)
 		r := cuProbe(t, shared, "/selected/labelled", "X-Api-Key: placeholder-labelled")
 		if seen := cuOrigin(t, "/selected/labelled"); r.Status != 200 || len(seen) != 1 || strings.Join(seen[0].SHA["x-api-key"], ",") != cuSHA(secrets["key"]) {
 			t.Fatalf("labelled Secret: %s, origin saw %+v", r.raw, seen)
