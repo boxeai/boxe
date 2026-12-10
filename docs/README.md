@@ -16,13 +16,13 @@ New to boxe? Read the [overview](overview.md), then run the [quickstart](quickst
 
 - [Sandboxes](guides/sandboxes.md): write SandboxClasses, grant them to Teams, create Sandboxes, run Docker in the Guest.
 - [Egress](guides/egress.md): write Egress Policies, roll them out in Audit mode, test them offline.
-- [Credentials](guides/credentials.md): inject API keys and tokens, re-sign AWS requests, hand out Sandbox Tokens.
+- [Credentials](guides/credentials.md): inject secrets into headers, mint Sandbox Tokens, re-sign AWS SigV4 requests, or add a Credential Provider.
 - [Operations](guides/operations.md): decision events, metrics and alerts, rotation, upgrades, troubleshooting a denial.
 
 ## Reference
 
 - API: [`Sandbox`](reference/sandbox.md), [`SandboxClass`](reference/sandboxclass.md), [`EgressPolicy`](reference/egresspolicy.md)
-- [Credential Providers](reference/credential-providers.md): credential URIs, the `credentialProviders` setting and the namespace policy, the Kubernetes and AWS providers with their flags and refusals, AWS IAM setup, and the gRPC API for writing a provider.
+- [Credential Providers](reference/credential-providers.md): credential URIs, `credentialProviders` registration, bundled providers (`k8s.boxe.dev`, `aws.boxe.dev`), namespace policy, and the gRPC API.
 - [`boxectl`](reference/boxectl.md): every command, flag and lint code, and the test-file format.
 - [Install settings](reference/install-settings.md): the `boxe-install` keys, and the labels, annotations and taints boxe uses.
 - [Decision events](reference/decision-events.md): what each decision records, every reason and status code.

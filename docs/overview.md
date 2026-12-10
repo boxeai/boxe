@@ -16,7 +16,7 @@ boxe builds on three unmodified foundations:
 | [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox) | Pod lifecycle backend behind boxe's `Sandbox` and `SandboxClass` CRDs. |
 | [Agent Substrate](https://github.com/agent-substrate/substrate) | Security model: external identity, shared gateway with credential injection (reimplemented). |
 
-On top, boxe adds method/path routes and AWS SigV4 re-signing with per-Sandbox IAM roles.
+On top, boxe adds method/path routes, typed `SandboxClass`es, and offline policy testing (`boxectl`).
 
 ## Who it is for
 
@@ -70,7 +70,7 @@ flowchart LR
 
 ## Status
 
-Pre-release. Tested end to end on kind + Kata (`kata-qemu`), with AWS simulated by Floci; EKS and real AWS validation remain open ([roadmap](dev/roadmap.md)). Releases publish the chart and cosign-signed `linux/amd64` + `linux/arm64` images ([Install](install.md)).
+Pre-release. Tested end to end on kind + Kata (`kata-qemu`); EKS validation remains open ([roadmap](dev/roadmap.md)). Releases publish the chart and cosign-signed `linux/amd64` + `linux/arm64` images ([Install](install.md)).
 
 ## Where next
 

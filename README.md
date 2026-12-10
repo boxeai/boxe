@@ -8,7 +8,7 @@ Each Sandbox is a microVM made from an admin-defined `SandboxClass`. The agent i
 
 - **The Guest is never trusted.** Enforcement runs on the node and in the gateway, outside the VM.
 - **Egress is default-deny, DNS included.** A Sandbox with no matching `EgressPolicy` reaches nothing.
-- **Real credentials never enter the VM.** The Guest holds Placeholders; the gateway injects keys or re-signs AWS SigV4 requests.
+- **Real credentials never enter the VM.** The Guest holds Placeholders; the gateway injects real credentials from external Credential Providers.
 
 ```yaml
 apiVersion: boxe.boxeai.github.io/v1alpha1

@@ -32,7 +32,7 @@ Core constraints:
 │ agent-sandbox · boxe-controller · boxe-identity   │
 │ credential providers (k8s, aws)                   │
 └───────────────────────────────────────────────────┘
-                                        Internet / AWS
+                                           Internet
                                               ▲
                                               │
                                       ┌──────────────┐

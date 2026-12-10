@@ -241,7 +241,7 @@
             '<div class="bx-search-modal__none">' +
             '<i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>' +
             "<p>No docs matched <strong>" + escapeHtml(query) + "</strong>.</p>" +
-            '<p class="bx-search-modal__hint">Try searching for <code>EgressPolicy</code>, <code>Sandbox</code>, <code>boxectl</code>, or <code>SigV4</code>.</p>' +
+            '<p class="bx-search-modal__hint">Try searching for <code>EgressPolicy</code>, <code>Sandbox</code>, <code>SandboxClass</code>, or <code>boxectl</code>.</p>' +
             "</div>";
           activeIdx = -1;
           return;
