@@ -17,6 +17,7 @@ Open work only. Remove an item in the same commit that finishes it; the rest of 
 - **Node-level CPU cap on EKS:** Validate `sandbox_cgroup_only = true` with Cloud Hypervisor (without huge pages) and add a node-side e2e check; locally on kind, CPU limits are enforced inside the Guest only.
 - **AWS `sub` check live red run:** Run the cross-namespace IAM role threat-matrix row with its AWS trust-policy mitigation removed.
 - **Known e2e flakes to resolve:** `TestCARotation` intermittent failure on amd64; `TestCredentialURIs` intermittent `503` in full runs.
+- **Changing install settings:** Changing `boxe-install` means deleting an immutable ConfigMap, upgrading, and restarting every component and the node kubelets. Decide whether settings that are safe to change (RuntimeClasses, Credential Providers) move out of the immutable ConfigMap, leaving only the trust domain fixed.
 - **Older policy CRD downgrade:** Nothing prevents applying an older, pruning CRD after release; decide whether `x-kubernetes-preserve-unknown-fields` stays once v1alpha1 freezes.
 
 ### EKS and real AWS

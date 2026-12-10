@@ -47,7 +47,8 @@ const (
 )
 
 const usage = `boxectl checks EgressPolicy files offline, with the code the Egress Gateway
-decides with, and inspects Sandboxes and decision events on your cluster.
+decides with, and inspects Sandboxes, decision events, and the boxe install
+on your cluster.
 
 Usage:
   boxectl test     [-f <policies>]... [--as-enforce] <test file>...
@@ -56,18 +57,21 @@ Usage:
   boxectl explain  --sandbox <name> [-n <namespace>] [--as-enforce] <METHOD> <URL> | TLS <host>[:<port>]
   boxectl lint     -f <policies>... [--fail-on error|warning|info|never] [--list]
   boxectl events   [-n <namespace>] [--sandbox <name>] [--decision allow|deny|audit] [-f] [--tail <n>] [--since <duration>]
+  boxectl doctor   [-n <namespace>] [--context <context>] [--kubeconfig <file>]
   boxectl version
   boxectl sandbox  create|get|list|delete|shell|exec|classes ...  (boxectl sandbox help)
 
-Only sandbox, events, and explain --sandbox use a cluster, through your own
-kubeconfig; the offline commands never read one.
+Only sandbox, events, doctor, and explain --sandbox use a cluster, through
+your own kubeconfig; the offline commands never read one. doctor only reads:
+it checks the install and whether a namespace is ready for Sandboxes.
 
 -f names a file of YAML or JSON documents, a directory (searched recursively),
 or - for stdin, and may be repeated. -n is the namespace of manifests that
 name none (default "default"). Every command but version takes -o text|json.
 
 Exit codes: 0 nothing wrong; 1 a test failed, a policy is invalid, a cluster
-command failed, or lint found something; 2 bad usage or unreadable input.
+command failed, a doctor check failed, or lint found something; 2 bad usage
+or unreadable input.
 `
 
 // LiveSandbox is a live Sandbox's effective labels and its namespace's
@@ -99,6 +103,9 @@ type Env struct {
 	// Events runs "boxectl events" with the arguments after it and returns
 	// its exit code (internal/sandboxcli).
 	Events func(args []string) int
+	// Doctor runs "boxectl doctor" with the arguments after it and returns
+	// its exit code (internal/sandboxcli).
+	Doctor func(args []string) int
 	// ExplainLive loads a live Sandbox and its namespace's EgressPolicies
 	// from Kubernetes for "boxectl explain --sandbox".
 	ExplainLive func(ctx context.Context, req LiveExplainRequest) (*LiveSandbox, error)
@@ -131,6 +138,12 @@ func Run(args []string, env Env) int {
 			return ExitUsage
 		}
 		return env.Events(rest)
+	case "doctor":
+		if env.Doctor == nil {
+			fmt.Fprintln(env.Stderr, "boxectl: the doctor command is not built in")
+			return ExitUsage
+		}
+		return env.Doctor(rest)
 	case "version":
 		fmt.Fprintf(env.Stdout, "%s (EgressPolicy %s)\n", env.Version, v1alpha1.GroupVersion)
 	case "help", "-h", "-help", "--help":

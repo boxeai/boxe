@@ -69,6 +69,7 @@ current-context: c
 		{"explain", "--sandbox", "x", "-f", examples, "GET", "https://example.com/"},
 		{"explain", "--sandbox", "x", "-l", "a=b", "GET", "https://example.com/"},
 		{"events", "--decision", "bogus"},
+		{"doctor", "extra"},
 	} {
 		var out, errOut bytes.Buffer
 		if code := run(args, strings.NewReader(""), &out, &errOut, factory); code != 2 {

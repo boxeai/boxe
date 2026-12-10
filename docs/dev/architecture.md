@@ -57,7 +57,7 @@ Core constraints:
 | `boxe-controller` | Deployment | Reconciles `Sandbox` and `SandboxClass` into agent-sandbox objects (resolving `boxe-egress`'s ClusterIP for `boxe-forwarder`); reconciles per-namespace `boxe-fence` NetworkPolicies; writes policy/Sandbox status. |
 | `boxe ca-publish` | CronJob `boxe-ca-publish` (every minute) | Publishes each CA root from its intermediate Secret into its `ClusterTrustBundle` and merges public + MITM roots into the Guest trust bundle. |
 | Credential Providers | Deployments (`boxe-credprovider-k8s`, `boxe-credprovider-aws`) | Resolve Credential URIs over mTLS gRPC (`api/proto/boxe/credprovider/v1/`). Only providers touch secret stores. |
-| `boxectl` | CLI | Offline policy `test`/`explain`/`lint` and Sandbox lifecycle commands on the user's kubeconfig. |
+| `boxectl` | CLI | Offline policy `test`/`explain`/`lint`, and Sandbox lifecycle commands and read-only install checks (`doctor`) on the user's kubeconfig. |
 
 All cluster components and the `boxe-forwarder` sidecar share one multi-command server binary and container image (`cmd/boxe`, image `<registry>/boxe:<tag>`), dispatched by subcommand while keeping each workload's Deployment/CronJob, ServiceAccount, RBAC, and volume mounts strictly isolated. Zero boxe DaemonSets run on sandbox nodes. Control plane and gateway run on separate nodes from dedicated, tainted sandbox nodes.
 

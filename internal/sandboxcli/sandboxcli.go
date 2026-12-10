@@ -162,10 +162,16 @@ type flags struct {
 }
 
 func newFlags(env Env, name, synopsis string) *flags {
-	f := &flags{fs: flag.NewFlagSet("boxectl sandbox "+name, flag.ContinueOnError)}
+	return newCommandFlags(env, "sandbox "+name, synopsis)
+}
+
+// newCommandFlags is newFlags for a command named in full after "boxectl":
+// "sandbox get", or the top-level "doctor".
+func newCommandFlags(env Env, command, synopsis string) *flags {
+	f := &flags{fs: flag.NewFlagSet("boxectl "+command, flag.ContinueOnError)}
 	f.fs.SetOutput(env.Stderr)
 	f.fs.Usage = func() {
-		fmt.Fprintf(env.Stderr, "Usage: boxectl sandbox %s %s\n\nFlags:\n", name, synopsis)
+		fmt.Fprintf(env.Stderr, "Usage: boxectl %s %s\n\nFlags:\n", command, synopsis)
 		f.fs.PrintDefaults()
 	}
 	f.fs.StringVar(&f.kubeconfig, "kubeconfig", "", "kubeconfig `file` (default: client-go's rules, $KUBECONFIG or ~/.kube/config).")
