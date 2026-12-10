@@ -1,14 +1,11 @@
-# The quickstart's Sandbox, as YAML. It is the same object as
-#
+# Quickstart Sandbox as YAML (equivalent to:
 #   boxectl sandbox create demo --class quickstart -n quickstart -- sleep infinity
+# ). Apply namespace.yaml first.
 #
-# which also waits until the Sandbox is ready. Apply namespace.yaml first.
-#
-#   kubectl --context kind-boxe apply -f examples/quickstart/sandbox.yaml
+#   kubectl apply -f examples/quickstart/sandbox.yaml
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: Sandbox
 metadata: {name: demo, namespace: quickstart}
 spec:
   className: quickstart
-  # Replaces the image's CMD, so the Guest keeps running.
   args: [sleep, infinity]

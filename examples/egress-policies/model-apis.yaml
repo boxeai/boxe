@@ -1,0 +1,46 @@
+# Inference-only access to Anthropic, OpenAI, and Google Gemini APIs.
+# Each provider allows only inference endpoints and injects its own Secret
+# header when the Guest sends a Placeholder (see docs/guides/credentials.md).
+#
+#   boxectl test examples/egress-policies/model-apis.tests.yaml
+#   kubectl apply -f examples/egress-policies/model-apis.yaml
+apiVersion: boxe.boxeai.github.io/v1alpha1
+kind: EgressPolicy
+metadata:
+  name: model-apis
+  namespace: research
+spec:
+  sandboxSelector:
+    matchLabels: {boxe.dev/profile: model-agent}
+  rules:
+  # Anthropic Messages API
+  - https:
+      hosts: [api.anthropic.com]
+      routes:
+      - methods: [POST]
+        paths: [/v1/messages, /v1/messages/count_tokens]
+      effects:
+        replaceHeaders:
+        - header: x-api-key
+          credentialUri: boxe-secret://k8s.boxe.dev/research/anthropic/api-key
+  # OpenAI Responses, Chat Completions, and Embeddings
+  - https:
+      hosts: [api.openai.com]
+      routes:
+      - methods: [POST]
+        paths: [/v1/responses, /v1/chat/completions, /v1/embeddings]
+      effects:
+        replaceHeaders:
+        - header: Authorization
+          prefix: "Bearer "
+          credentialUri: boxe-secret://k8s.boxe.dev/research/openai/api-key
+  # Google Gemini generateContent / streamGenerateContent
+  - https:
+      hosts: [generativelanguage.googleapis.com]
+      routes:
+      - methods: [POST]
+        paths: [/v1beta/models/*]
+      effects:
+        replaceHeaders:
+        - header: x-goog-api-key
+          credentialUri: boxe-secret://k8s.boxe.dev/research/gemini/api-key

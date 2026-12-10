@@ -1,0 +1,44 @@
+# Tests for examples/egress-policies/internal-oidc-api.yaml:
+#
+#   boxectl test examples/egress-policies/internal-oidc-api.tests.yaml
+policies:
+- internal-oidc-api.yaml
+namespace: research
+
+tests:
+- name: MCP and tool calls receive a Sandbox Token
+  labels: {boxe.dev/profile: internal-tools}
+  allow:
+  - request: POST https://tools.internal.example.com/mcp
+    policy: internal-oidc-api
+    rule: 0
+    template: /mcp
+    credential: authorization=sandboxJwt:https://tools.internal.example.com
+  - request: GET https://tools.internal.example.com/v1/tools
+    template: /v1/tools
+    credential: authorization=sandboxJwt:https://tools.internal.example.com
+  - request: POST https://tools.internal.example.com/v1/tools/search
+    template: /v1/tools/*
+    credential: authorization=sandboxJwt:https://tools.internal.example.com
+  deny:
+  - request: GET https://tools.internal.example.com/mcp
+    reason: NoMatchingRoute
+    credential: none
+  - request: DELETE https://tools.internal.example.com/v1/tools/search
+    reason: NoMatchingRoute
+  - request: GET https://tools.internal.example.com/debug/headers
+    reason: NoMatchingRoute
+  - request: POST https://tools.internal.example.com/v1/tools/../admin
+    reason: PathNotCanonical
+  - request: TRACE https://tools.internal.example.com/mcp
+    reason: NoMatchingRoute
+  - request: POST http://tools.internal.example.com/mcp
+    reason: NoMatchingRule
+  - request: GET https://other.internal.example.com/v1/tools
+    reason: NoMatchingRule
+
+- name: unselected profile has no egress
+  labels: {boxe.dev/profile: web}
+  deny:
+  - request: POST https://tools.internal.example.com/mcp
+    reason: NoPolicy

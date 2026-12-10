@@ -1,0 +1,22 @@
+# Example Helm values for deploying boxe outside the local kind cluster
+# (docs/install.md). Copy, adjust the values marked "change", preview the
+# rendered manifests, and install:
+#
+#   helm template boxe deploy/charts/boxe -n boxe-system -f my-values.yaml | less
+#   helm upgrade --install boxe deploy/charts/boxe -n boxe-system -f my-values.yaml
+#
+# Only overrides from deploy/charts/boxe/values.yaml are set here.
+
+# Immutable install settings (decide before installing).
+settings:
+  sandboxRuntimeClasses: [kata-clh]             # change: your Kata RuntimeClasses
+
+image:
+  registry: registry.example.com/boxe           # change: image registry
+  tag: v0.0.0                                   # change: release version
+  pullPolicy: IfNotPresent                      # use Always for a moving tag
+
+# Gateways and controllers run on platform nodes, never on sandbox nodes.
+platform:
+  nodeSelector: {node-role.example.com/platform: "true"}   # change
+  tolerations: []

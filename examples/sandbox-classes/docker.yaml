@@ -1,12 +1,7 @@
-# SandboxClass docker: Docker in the Guest. Security level Privileged:
-# privileged: true and UID 0, inside the microVM only. That is safe only
-# while the Kata runtime sets privileged_without_host_devices = true
-# (kata-deploy does; see docs/install.md).
-#
-# Docker needs the block-backed disk (boxe-guest-init loop-mounts an ext4
-# image from it at /var/lib/docker, since overlayfs cannot sit on
-# virtio-fs) and about 2Gi of memory; the image must be built on
-# images/sandbox-base. The ready command waits for dockerd.
+# SandboxClass docker: nested Docker inside the microVM (Privileged).
+# Requires Kata runtime privileged_without_host_devices = true (docs/install.md),
+# a block-backed disk for ext4 /var/lib/docker, ~2Gi memory, and an image based
+# on images/sandbox-base. Replace localhost:5001/boxe/sandbox-base:dev outside kind.
 #
 #   kubectl apply -f examples/sandbox-classes/docker.yaml
 #   boxectl sandbox create builder --class docker -n agents
@@ -25,4 +20,4 @@ spec:
   security: {level: Privileged}
   disk: {mountPath: /var/lib/boxe/docker-store, size: 20Gi}
   readyCommand: [boxe-guest-ready]
-  labels: {boxe.dev/profile: coding-agent}
+  labels: {boxe.dev/profile: builder}

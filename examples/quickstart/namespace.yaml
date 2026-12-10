@@ -1,18 +1,13 @@
-# The quickstart's sandbox namespace, a SandboxClass with curl in it, and the
-# grant that lets the namespace use the class. Walkthrough:
-# docs/quickstart.md.
+# Quickstart sandbox namespace, curl SandboxClass, and RBAC use grant.
+# Walkthrough: docs/quickstart.md.
 #
-#   kubectl --context kind-boxe apply -f examples/quickstart/namespace.yaml
+#   kubectl apply -f examples/quickstart/namespace.yaml
 apiVersion: v1
 kind: Namespace
 metadata: {name: quickstart, labels: {boxe.dev/enabled: "true"}}
 ---
-# Cluster-scoped; only a platform admin writes classes. boxe renders the pod:
-# Kata, no service account token, UID 1000 with no capabilities (security
-# level NonRoot, the default), and a CA bundle that trusts the Egress
-# Gateway, which CURL_CA_BUNDLE and the other trust variables name. Every
-# pod gets the label boxe.dev/class: quickstart, which egress-policy.yaml
-# selects.
+# Cluster-scoped, admin-only. Renders a Kata pod with UID 1000 (NonRoot)
+# and the Guest trust bundle, labelled boxe.dev/class: quickstart.
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: SandboxClass
 metadata: {name: quickstart}
@@ -21,12 +16,9 @@ spec:
   image:
     default: curlimages/curl:8.17.0
     allowed: ["*"]
-  # Kata sizes the VM from the memory limit.
   resources:
     default: {cpu: 500m, memory: 512Mi}
 ---
-# Anyone authenticated may make Sandboxes of class quickstart in this
-# namespace: the verb use on the class, by name.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: use-quickstart, namespace: quickstart}

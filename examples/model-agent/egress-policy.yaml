@@ -1,14 +1,9 @@
-# Egress for the model-agent walkthrough: Sandboxes of class model-agent may
-# call Anthropic's Messages API and nothing else. The Egress Gateway replaces
-# the Guest's Placeholder x-api-key with the Secret from credential.yaml.
-# See docs/guides/egress.md and docs/guides/credentials.md.
+# Model-agent EgressPolicy: allows POST /v1/messages and /v1/messages/count_tokens
+# on api.anthropic.com and replaces the Guest's Placeholder x-api-key header
+# (requires the Guest to send x-api-key).
 #
 #   boxectl test examples/model-agent/egress-policy.tests.yaml
 #   kubectl apply -f examples/model-agent/egress-policy.yaml
-#
-# The Guest must send the header (any value): a request without x-api-key
-# is forwarded with nothing added. Every other path and method on the host
-# is denied, so the key never goes where a response could echo it back.
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:

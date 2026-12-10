@@ -1,23 +1,12 @@
-# Git over smart HTTP, read-only: git clone and git fetch of the acme
-# organisation's repositories on github.com, with a token injected; git push
-# is denied at its POST. See docs/guides/egress.md.
+# Git over smart HTTP, read-only: clone and fetch for acme repositories on
+# github.com with HTTP Basic auth injected; push (POST .../git-receive-pack)
+# is denied. Note: routes ignore query strings, so GET .../info/refs also
+# allows ?service=git-receive-pack (ref advertisement, read-only).
 #
-#   boxectl test examples/egress-policies/git-readonly.tests.yaml
-#
-# Routes never see the query string, so the GET /<repo>/info/refs route
-# also allows ?service=git-receive-pack, with the token. That is a read of
-# ref names and object IDs, which may list more than a clone does
-# (receive.hideRefs can differ from uploadpack.hideRefs). The push itself,
-# POST /<repo>/git-receive-pack, is denied.
-#
-# GitHub takes HTTP Basic with user x-access-token and the token as the
-# password, so the Secret holds base64("x-access-token:<token>"):
 #   kubectl -n research create secret generic github-git \
 #     --from-literal=basic-auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64)"
-# The Guest sends a Placeholder Authorization header on every request:
-#   git config --global http.https://github.com/.extraHeader "Authorization: Basic placeholder"
-#
-# "*" is one path segment, so it matches both widget and widget.git.
+#   # In Guest: git config --global http.https://github.com/.extraHeader "Authorization: Basic placeholder"
+#   boxectl test examples/egress-policies/git-readonly.tests.yaml
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:

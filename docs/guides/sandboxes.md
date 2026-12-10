@@ -27,7 +27,7 @@ spec:
     default: {cpu: "1", memory: 1Gi}  # requests == limits
     max: {cpu: "4", memory: 8Gi}      # omit to cap at default
   env: [{name: BOXE_DOCKER, value: "off"}]
-  labels: {boxe.dev/profile: coding-agent}
+  labels: {boxe.dev/profile: coding}
 ```
 
 boxe always enforces the node-protecting pod fields (Kata `RuntimeClass`, no default service-account token, no host namespaces/`hostPath`, exec-only probes, no pod annotations, `boxe-forwarder` sidecar, trust bundle mounted directly).
@@ -56,7 +56,7 @@ More examples: [`custom-uid.yaml`](../../examples/sandbox-classes/custom-uid.yam
 
 ### Grant `use` and namespace RBAC
 
-Creating a `Sandbox` of class `x` in namespace `n` requires RBAC verb `use` on `sandboxclasses` (`resourceNames: [x]`) in `n`, enforced by `boxe-sandbox-class-use` ([`examples/sandbox-classes/use-grant.yaml`](../../examples/sandbox-classes/use-grant.yaml)):
+Creating a `Sandbox` of class `x` in namespace `n` requires RBAC verb `use` on `sandboxclasses` (`resourceNames: [x]`) in `n`, enforced by `boxe-sandbox-class-use` ([`examples/sandbox-classes/namespace-rbac.yaml`](../../examples/sandbox-classes/namespace-rbac.yaml), which also includes the `sandbox-user` Role):
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1

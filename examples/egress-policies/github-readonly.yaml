@@ -1,17 +1,13 @@
-# Read-only GitHub REST API for one organisation: GET and HEAD on the acme
-# organisation's repositories, pull requests, issues, commits and top-level
-# contents, with a token injected. No write method, no other organisation,
-# no user endpoints. See docs/guides/egress.md.
+# Read-only GitHub REST API for one organisation: GET and HEAD on acme's
+# repositories, branches, tags, pull requests, issues, commits, comments,
+# and top-level contents, with a Bearer token injected. Pair with a
+# fine-grained read-only token:
 #
+#   kubectl -n research create secret generic github-readonly --from-literal=token="$GITHUB_TOKEN"
 #   boxectl test examples/egress-policies/github-readonly.tests.yaml
 #
-# Use a fine-grained read-only token as well: the policy narrows what the
-# Guest may ask, the token narrows what GitHub would do.
-#   kubectl -n research create secret generic github-readonly --from-literal=token="$GITHUB_TOKEN"
-#
-# Paths are listed one depth at a time on purpose: a "**" path would send
-# the token on every path below it (lint BX306). caseInsensitive because
-# GitHub's owner and repository names are.
+# Paths are listed one depth at a time so "**" cannot expose unrelated
+# endpoints (lint BX306); caseInsensitive matches GitHub owner/repo casing.
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
@@ -27,11 +23,15 @@ spec:
       - methods: [GET, HEAD]
         paths:
         - /repos/acme/*
+        - /repos/acme/*/branches
+        - /repos/acme/*/tags
         - /repos/acme/*/pulls
         - /repos/acme/*/pulls/*
         - /repos/acme/*/pulls/*/files
+        - /repos/acme/*/pulls/*/comments
         - /repos/acme/*/issues
         - /repos/acme/*/issues/*
+        - /repos/acme/*/issues/*/comments
         - /repos/acme/*/commits
         - /repos/acme/*/commits/*
         - /repos/acme/*/contents/*

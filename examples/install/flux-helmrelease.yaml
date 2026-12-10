@@ -1,8 +1,7 @@
-# boxe from its OCI chart with Flux (docs/install.md). Pin the release in
-# ref.tag; to upgrade, change it. CreateReplace applies the chart's crds/ on
-# install and on every upgrade, which plain Helm never does.
+# Install and upgrade boxe from its OCI Helm chart using Flux (docs/install.md).
+# CreateReplace applies crds/ on install and every upgrade, which plain Helm skips.
 #
-#   kubectl apply -f examples/gitops/flux-helmrelease.yaml
+#   kubectl apply -f examples/install/flux-helmrelease.yaml
 #   flux -n flux-system get helmreleases boxe
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: OCIRepository
@@ -13,7 +12,7 @@ spec:
   interval: 10m
   url: oci://ghcr.io/boxeai/boxe/charts/boxe
   ref:
-    tag: 0.0.2                         # change: the release, without v
+    tag: 0.1.0                         # change: release version, without v
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
@@ -37,7 +36,7 @@ spec:
   upgrade:
     crds: CreateReplace
     serverSideApply: enabled
-  # Install settings: immutable once installed (docs/install.md).
+  # Immutable install settings (docs/install.md).
   values:
     settings:
       trustDomain: boxe.local          # change

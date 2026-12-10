@@ -1,0 +1,23 @@
+# Rolling out API routes in Audit mode before enforcing them (docs/guides/egress.md).
+# Listed routes are allowed; other requests to api.github.com are forwarded
+# without credentials and logged as would-deny with their Enforce reason.
+# Unlisted hosts remain denied. Flip enforcementMode to Enforce once verified.
+#
+#   boxectl test examples/egress-policies/audit-rollout.tests.yaml
+#   boxectl test --as-enforce examples/egress-policies/audit-rollout.tests.yaml
+apiVersion: boxe.boxeai.github.io/v1alpha1
+kind: EgressPolicy
+metadata:
+  name: audit-rollout
+  namespace: research
+spec:
+  sandboxSelector:
+    matchLabels: {boxe.dev/profile: rollout}
+  enforcementMode: Audit
+  rules:
+  - https:
+      hosts: [api.github.com]
+      routes:
+      - methods: [GET, HEAD]
+        paths: [/repos/acme/*, /repos/acme/*/pulls, /repos/acme/*/issues]
+        caseInsensitive: true

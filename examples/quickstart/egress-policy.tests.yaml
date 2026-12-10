@@ -1,4 +1,4 @@
-# Tests for egress-policy.yaml:
+# Tests for examples/quickstart/egress-policy.yaml:
 #
 #   boxectl test examples/quickstart/egress-policy.tests.yaml
 policies: [egress-policy.yaml]

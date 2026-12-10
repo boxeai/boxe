@@ -1,0 +1,46 @@
+# Sandbox namespace agents and full namespace RBAC for group agent-developers:
+#   - sandbox-classes: verb use on SandboxClasses agent and docker
+#   - sandbox-user: manage Sandboxes, read pods/events/EgressPolicies, and exec
+#
+#   kubectl apply -f examples/sandbox-classes/namespace-rbac.yaml
+apiVersion: v1
+kind: Namespace
+metadata: {name: agents, labels: {boxe.dev/enabled: "true"}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: sandbox-classes, namespace: agents}
+rules:
+- apiGroups: [boxe.boxeai.github.io]
+  resources: [sandboxclasses]
+  resourceNames: [agent, docker]
+  verbs: [use]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: sandbox-classes, namespace: agents}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sandbox-classes}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: agent-developers}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: sandbox-user, namespace: agents}
+rules:
+- apiGroups: [boxe.boxeai.github.io]
+  resources: [sandboxes]
+  verbs: [get, list, watch, create, delete]
+- apiGroups: [""]
+  resources: [pods, events]
+  verbs: [get, list]
+- apiGroups: [""]
+  resources: [pods/exec]
+  verbs: [create, get]
+- apiGroups: [boxe.boxeai.github.io]
+  resources: [egresspolicies]
+  verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: sandbox-user, namespace: agents}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sandbox-user}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: agent-developers}]

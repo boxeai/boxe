@@ -1,8 +1,6 @@
-# SandboxClass agent: a coding agent (opencode, Claude Code, a Python
-# harness) with nothing extra. Security level NonRoot, the default: UID
-# 1000, no capabilities, no privilege escalation, seccomp RuntimeDefault.
-# Any image may be chosen; the boxe base image is the default. See
-# docs/guides/sandboxes.md.
+# SandboxClass agent: default NonRoot coding agent (UID 1000, no capabilities,
+# RuntimeDefault seccomp). Allows any image; defaults to sandbox-base.
+# Replace localhost:5001/boxe/sandbox-base:dev outside the local kind VM.
 #
 #   kubectl apply -f examples/sandbox-classes/agent.yaml
 #   boxectl sandbox create my-agent --class agent -n agents \
@@ -24,4 +22,4 @@ spec:
   - {name: BOXE_DOCKER, value: "off"}
   # boxe sets boxe.dev/class: agent itself; class labels like this one
   # group several classes under one policy.
-  labels: {boxe.dev/profile: coding-agent}
+  labels: {boxe.dev/profile: coding}

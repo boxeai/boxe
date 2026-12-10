@@ -1,0 +1,45 @@
+# AWS SigV4 re-signing for Sandboxes labelled boxe.dev/profile: aws-agent
+# (set Placeholder AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and
+# AWS_REGION=eu-west-1 on the class). See docs/guides/credentials.md.
+#
+#   boxectl test examples/egress-policies/aws-sigv4.tests.yaml
+#   kubectl apply -f examples/egress-policies/aws-sigv4.yaml
+#
+# Supports two credential sources:
+#   - boxe-secret://aws.boxe.dev/role/<role ARN>: STS AssumeRoleWithWebIdentity
+#     using the Sandbox Token (for real AWS endpoints, use regional hostnames).
+#   - boxe-secret://k8s.boxe.dev/<namespace>/<secret>: static keys from a
+#     granted Secret, with endpoint: {region, service} for custom S3 stores.
+apiVersion: boxe.boxeai.github.io/v1alpha1
+kind: EgressPolicy
+metadata:
+  name: aws-sigv4
+  namespace: research
+spec:
+  sandboxSelector: {matchLabels: {boxe.dev/profile: aws-agent}}
+  rules:
+  # One bucket, virtual-hosted, read and write.
+  - https:
+      hosts: [research-data.s3.eu-west-1.amazonaws.com]
+      effects:
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox"}
+  # Regional STS (GetCallerIdentity) and DynamoDB with the same role.
+  - https:
+      hosts: [sts.eu-west-1.amazonaws.com, dynamodb.eu-west-1.amazonaws.com]
+      effects:
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox"}
+  # Path-style S3 scoped to one bucket.
+  - https:
+      hosts: [s3.eu-west-1.amazonaws.com]
+      routes:
+      - methods: [GET, HEAD, PUT, POST, DELETE]
+        paths: [/research-data, /research-data/, /research-data/**]
+      effects:
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox"}
+  # S3-compatible store with static keys from a Kubernetes Secret.
+  - https:
+      hosts: [store.example.com]
+      effects:
+        resignAwsSigV4:
+          credentialUri: "boxe-secret://k8s.boxe.dev/research/store-keys"
+          endpoint: {region: us-east-1, service: s3}

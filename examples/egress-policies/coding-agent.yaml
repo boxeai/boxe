@@ -1,13 +1,9 @@
-# A coding agent's egress: a model API with an injected key, read-only
-# GitHub for one organisation, package downloads, and one pinned host passed
-# through unopened. See docs/guides/egress.md.
+# Realistic coding agent egress: Anthropic Messages API, read-only GitHub REST API
+# and git clone/fetch for one organization, plus Python/npm/Go package downloads.
+# See docs/guides/egress.md and docs/guides/credentials.md.
 #
 #   boxectl test examples/egress-policies/coding-agent.tests.yaml
-#
-# Each credential URI, boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>,
-# names a Secret in a namespace an admin granted to research
-# (examples/model-agent/credential.yaml shows both; docs/guides/credentials.md
-# explains them).
+#   kubectl apply -f examples/egress-policies/coding-agent.yaml
 apiVersion: boxe.boxeai.github.io/v1alpha1
 kind: EgressPolicy
 metadata:
@@ -30,7 +26,13 @@ spec:
       hosts: [api.github.com]
       routes:
       - methods: [GET, HEAD]
-        paths: [/repos/acme/*, /repos/acme/*/pulls, /repos/acme/*/contents/*]
+        paths:
+        - /repos/acme/*
+        - /repos/acme/*/pulls
+        - /repos/acme/*/pulls/*
+        - /repos/acme/*/issues
+        - /repos/acme/*/issues/*
+        - /repos/acme/*/contents/*
         caseInsensitive: true
       effects:
         replaceHeaders:
@@ -38,9 +40,18 @@ spec:
           prefix: "Bearer "
           credentialUri: boxe-secret://k8s.boxe.dev/research/github-readonly/token
   - https:
-      hosts: [pypi.org, files.pythonhosted.org]
+      hosts: [github.com]
+      routes:
+      - methods: [GET]
+        paths: [/acme/*/info/refs]
+      - methods: [POST]
+        paths: [/acme/*/git-upload-pack]
+      effects:
+        replaceHeaders:
+        - header: Authorization
+          prefix: "Basic "
+          credentialUri: boxe-secret://k8s.boxe.dev/research/github-git/basic-auth
+  - https:
+      hosts: [pypi.org, files.pythonhosted.org, registry.npmjs.org, proxy.golang.org, sum.golang.org]
       routes:
       - methods: [GET, HEAD]
-  - tlsPassthrough:
-      hosts: [pinned.example.com]
-      ports: [443]
