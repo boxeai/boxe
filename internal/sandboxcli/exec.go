@@ -15,6 +15,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/runner/podspec"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
@@ -147,7 +148,13 @@ func execIn(f *flags, env Env, name, container string, command []string, stdin, 
 	if c.Exec == nil {
 		return errors.New("no exec client configured")
 	}
-	err = c.Exec.Exec(ctx, ns, pod.Name, container, command, s)
+	wrapped := []string{"/app", "guest-exec", "--sock", podspec.AnchorSockPath}
+	if tty {
+		wrapped = append(wrapped, "--tty")
+	}
+	wrapped = append(wrapped, "--")
+	wrapped = append(wrapped, command...)
+	err = c.Exec.Exec(ctx, ns, pod.Name, container, wrapped, s)
 	var code utilexec.ExitError
 	switch {
 	case err == nil:

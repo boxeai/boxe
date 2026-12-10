@@ -9,7 +9,6 @@ apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: model-agent}
 spec:
-  runtimeClassName: kata-qemu
   image:
     default: localhost:5001/boxe/sandbox-base:dev
     allowed: ["*"]

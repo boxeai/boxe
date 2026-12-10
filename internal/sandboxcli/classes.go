@@ -141,7 +141,6 @@ func ptrTo[T any](v T) *T { return &v }
 // gets, and the policies that would select it in the namespace.
 type ClassSummary struct {
 	Name         string   `json:"name"`
-	RuntimeClass string   `json:"runtimeClassName"`
 	Level        string   `json:"level"`
 	Capabilities []string `json:"addCapabilities"`
 	Image        string   `json:"image"`
@@ -179,7 +178,7 @@ type Classes struct {
 // SummarizeClass is what a Sandbox of cl gets. Its labels are the ones the
 // rendered pod carries (the class's, plus boxe.ai/class).
 func SummarizeClass(cl *v1alpha1.SandboxClass) ClassSummary {
-	s := ClassSummary{Name: cl.Name, RuntimeClass: cl.Spec.RuntimeClassName, Level: string(sandboxrender.Level(cl)),
+	s := ClassSummary{Name: cl.Name, Level: string(sandboxrender.Level(cl)),
 		Capabilities: []string{}, Image: cl.Spec.Image.Default, AllowedImages: []string{},
 		CPU: string(cl.Spec.Resources.Default.CPU), Memory: string(cl.Spec.Resources.Default.Memory),
 		Labels: map[string]string{sandboxrender.LabelClass: cl.Name}, Env: []string{},
@@ -334,7 +333,7 @@ func printClasses(w io.Writer, cs Classes) {
 			fmt.Fprintln(w)
 		}
 		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-		fmt.Fprintf(tw, "Class:\t%s (%s, RuntimeClass %s)\n", s.Name, s.Level, s.RuntimeClass)
+		fmt.Fprintf(tw, "Class:\t%s (%s)\n", s.Name, s.Level)
 		if s.RunAsUser != 0 {
 			fmt.Fprintf(tw, "Runs as:\tUID %d, GID %d\n", s.RunAsUser, s.RunAsGroup)
 		}

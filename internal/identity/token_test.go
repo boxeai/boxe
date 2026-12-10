@@ -21,7 +21,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	k8stesting "k8s.io/client-go/testing"
-	"k8s.io/utils/ptr"
 
 	identityv1 "github.com/boxeai/boxe/api/proto/boxe/identity/v1"
 	"github.com/boxeai/boxe/api/v1alpha1"
@@ -42,7 +41,7 @@ var tokenReasons = []identityv1.FailureReason{
 	identityv1.FailureReason_SANDBOX_NOT_FOUND, identityv1.FailureReason_SANDBOX_UID_MISMATCH,
 	identityv1.FailureReason_POD_NOT_FOUND, identityv1.FailureReason_POD_NOT_RUNNING,
 	identityv1.FailureReason_BINDING_AMBIGUOUS,
-	identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED, identityv1.FailureReason_SANDBOX_IN_SYSTEM_NAMESPACE,
+	identityv1.FailureReason_SANDBOX_IN_SYSTEM_NAMESPACE,
 	identityv1.FailureReason_DEPENDENCY_UNAVAILABLE, identityv1.FailureReason_SIGNING_FAILED,
 }
 
@@ -317,9 +316,7 @@ func TestMintSandboxTokenChecks(t *testing.T) {
 		})), code: codes.FailedPrecondition, reason: identityv1.FailureReason_BINDING_AMBIGUOUS},
 		{name: "non-controller Sandbox owner on pod", setup: setPod(boundPod(func(p *corev1.Pod) { p.OwnerReferences[0].Controller = nil })), code: codes.FailedPrecondition, reason: identityv1.FailureReason_BINDING_AMBIGUOUS},
 
-		// 8. RuntimeClass and system namespace.
-		{name: "disallowed runtimeClass", setup: setPod(boundPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = ptr.To("runc") })), code: codes.PermissionDenied, reason: identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED},
-		{name: "unset runtimeClass", setup: setPod(boundPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = nil })), code: codes.PermissionDenied, reason: identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED},
+		// 8. System namespace.
 		{name: "pod in kube-system", req: req(func(r *identityv1.MintSandboxTokenRequest) { r.Namespace = "kube-system" }), setup: func(t *testing.T, f *fixture, _ *tokenKeys) {
 			p := boundPod(func(p *corev1.Pod) { p.Namespace = "kube-system" })
 			s := sandbox(podName, sbxUID)

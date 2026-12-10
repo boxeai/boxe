@@ -7,7 +7,6 @@ apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: python-locked}
 spec:
-  runtimeClassName: kata-qemu
   image:
     default: python:3.13-alpine
     allowed: [ghcr.io/acme/]

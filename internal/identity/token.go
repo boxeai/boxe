@@ -109,17 +109,12 @@ func (s *Server) mintToken(ctx context.Context, req *identityv1.MintSandboxToken
 	default:
 		return nil, caller, refuse(codes.FailedPrecondition, identityv1.FailureReason_BINDING_AMBIGUOUS, "Sandbox binding is ambiguous")
 	}
-	// 8: an allowed RuntimeClass.
-	if !sandboxpod.RuntimeClassAllowed(pod, s.runtimeClasses) {
-		return nil, caller, refuse(codes.PermissionDenied, identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED,
-			"pod runs under RuntimeClass %q, not one of the install's sandboxRuntimeClasses", sandboxpod.RuntimeClass(pod))
-	}
-	// 9: not in a system namespace.
+	// 8: not in a system namespace.
 	if sandboxpod.InSystemNamespace(pod) {
 		return nil, caller, refuse(codes.PermissionDenied, identityv1.FailureReason_SANDBOX_IN_SYSTEM_NAMESPACE,
 			"pod is in %s, where no Sandbox may run", pod.Namespace)
 	}
-	// 10: sign.
+	// 9: sign.
 	resp, r := s.signToken(b, req)
 	return resp, caller, r
 }

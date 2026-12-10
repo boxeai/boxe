@@ -17,6 +17,11 @@ const (
 	// boxe-runner binds guest.sock.
 	VolumeRunnerSock = "runner-sock"
 
+	// AnchorSockDir and AnchorSockPath are the mount directory and socket path
+	// inside the Anchor Pod container.
+	AnchorSockDir  = "/var/run/boxe-runner"
+	AnchorSockPath = AnchorSockDir + "/guest.sock"
+
 	// AnchorUID and AnchorGID are the non-root user/group of distroless
 	// /boxe anchor containers.
 	AnchorUID = 65532

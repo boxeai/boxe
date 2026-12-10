@@ -24,7 +24,6 @@ import (
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/capublish"
-	"github.com/boxeai/boxe/internal/fence"
 	"github.com/boxeai/boxe/internal/installsettings"
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
@@ -496,8 +495,8 @@ func TestDoctorUsageAndConnect(t *testing.T) {
 // server-only packages that own those names; this holds each name to its
 // owner, and the component list to the chart's Deployments.
 func TestDoctorNamesMatchInstall(t *testing.T) {
-	if labelEnabled != fence.LabelEnabled {
-		t.Errorf("labelEnabled %q, internal/fence has %q", labelEnabled, fence.LabelEnabled)
+	if labelEnabled != "boxe.ai/enabled" {
+		t.Errorf("labelEnabled %q, want boxe.ai/enabled", labelEnabled)
 	}
 	for got, want := range map[string]string{
 		bundleComponentIdentity: capublish.Known["component-identity"].TrustBundle,

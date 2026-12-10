@@ -19,9 +19,6 @@ spec:
   scope: Cluster
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .spec.runtimeClassName
-      name: Runtime
-      type: string
     - jsonPath: .spec.security.level
       name: Level
       type: string
@@ -351,15 +348,6 @@ spec:
                 - message: resources.max.memory must be at least resources.default.memory
                   rule: '!has(self.max) || !has(self.max.memory) || quantity(self.max.memory).compareTo(quantity(self.default.memory))
                     >= 0'
-              runtimeClassName:
-                description: |-
-                  RuntimeClassName is the RuntimeClass every Sandbox of the class runs
-                  under. It must be one of the install's sandboxRuntimeClasses
-                  (boxe-system/boxe-install), else the class is not Accepted.
-                maxLength: 253
-                minLength: 1
-                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
-                type: string
               security:
                 description: |-
                   Security is the level the Guest's agent code runs at. Absent
@@ -459,7 +447,6 @@ spec:
             required:
             - image
             - resources
-            - runtimeClassName
             type: object
           status:
             description: SandboxClassStatus is what boxe-controller last decided about

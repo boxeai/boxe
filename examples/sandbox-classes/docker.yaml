@@ -10,7 +10,6 @@ apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: docker}
 spec:
-  runtimeClassName: kata-qemu
   image:
     default: localhost:5001/boxe/sandbox-base:dev
     allowed: ["*"]

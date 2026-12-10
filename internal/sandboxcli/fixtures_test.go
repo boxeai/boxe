@@ -52,7 +52,7 @@ func coding() map[string]string { return map[string]string{"boxe.ai/profile": "c
 func classObj(name, profile string) *unstructured.Unstructured {
 	q := v1alpha1.Quantity("1Gi")
 	c := &v1alpha1.SandboxClass{ObjectMeta: metav1.ObjectMeta{Name: name, Generation: 1},
-		Spec: v1alpha1.SandboxClassSpec{RuntimeClassName: "kata-qemu",
+		Spec: v1alpha1.SandboxClassSpec{
 			Image:     v1alpha1.ClassImage{Default: "python:3.13-alpine", Allowed: []v1alpha1.ImagePattern{"ghcr.io/acme/"}},
 			Resources: v1alpha1.ClassResources{Default: v1alpha1.Resources{CPU: "1", Memory: "256Mi"}, Max: &v1alpha1.ResourcesMax{Memory: &q}},
 			Labels:    map[string]v1alpha1.LabelValue{"boxe.ai/profile": v1alpha1.LabelValue(profile)},

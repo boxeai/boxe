@@ -202,7 +202,7 @@ func TestCreatesThePod(t *testing.T) {
 	if created == nil {
 		t.Fatal("no Pod created")
 	}
-	if len(created.Annotations) != 0 {
+	if len(created.Annotations) != 1 || created.Annotations["boxe.ai/vm-spec"] == "" {
 		t.Fatalf("annotations %v", created.Annotations)
 	}
 	if created.Labels["boxe.ai/class"] != "coding" || created.Labels["boxe.ai/profile"] != "coding" {
@@ -224,8 +224,8 @@ func TestCreatesThePod(t *testing.T) {
 }
 
 func TestClassRefusals(t *testing.T) {
-	notInstalled := classSpec()
-	notInstalled["runtimeClassName"] = "runc"
+	badImage := classSpec()
+	badImage["image"] = map[string]any{"default": "not a valid image!!"}
 	for _, tc := range []struct {
 		desc   string
 		spec   map[string]any
@@ -234,7 +234,7 @@ func TestClassRefusals(t *testing.T) {
 	}{
 		{"no class", map[string]any{"className": "coding"}, nil, v1alpha1.ReasonClassNotFound},
 		{"a Sandbox from an older boxe", map[string]any{"template": "coding"}, class(classSpec()), v1alpha1.ReasonClassNotFound},
-		{"runtime class not installed", map[string]any{"className": "coding"}, class(notInstalled), v1alpha1.ReasonClassNotAccepted},
+		{"invalid class image", map[string]any{"className": "coding"}, class(badImage), v1alpha1.ReasonClassNotAccepted},
 		{"image outside allowed", map[string]any{"className": "coding", "image": "docker.io/library/python:3"}, class(classSpec()), v1alpha1.ReasonImageNotAllowed},
 		{"memory above max", map[string]any{"className": "coding", "resources": map[string]any{"memory": "2Gi"}}, class(classSpec()), v1alpha1.ReasonResourcesNotAllowed},
 		{"cpu above default, no max", map[string]any{"className": "coding", "resources": map[string]any{"cpu": "2"}}, class(classSpec()), v1alpha1.ReasonResourcesNotAllowed},
@@ -421,14 +421,14 @@ func TestReady(t *testing.T) {
 
 func TestClassAccepted(t *testing.T) {
 	bad := classSpec()
-	bad["runtimeClassName"] = "runc"
+	bad["image"] = map[string]any{"default": "not a valid image!!"}
 	for _, tc := range []struct {
 		spec map[string]any
 		want string
 		msg  string
 	}{
 		{classSpec(), "True/Accepted", "makes Sandboxes"},
-		{bad, "False/Invalid", "not one of the install's sandboxRuntimeClasses"},
+		{bad, "False/Invalid", "image.default"},
 	} {
 		w := newWorld(t, nil, class(tc.spec))
 		if err := w.r.ReconcileClass(context.Background(), "coding"); err != nil {

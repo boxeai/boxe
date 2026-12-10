@@ -57,7 +57,6 @@ kind: ValidatingAdmissionPolicy
 metadata: {name: boxe-sandbox-pod}
 spec:
   failurePolicy: Fail
-  paramKind: {apiVersion: v1, kind: ConfigMap}
   matchConstraints:
     resourceRules:
     - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
@@ -77,12 +76,6 @@ spec:
         oldObject.metadata.?labels[?'boxe.ai/class'].hasValue() ||
         oldObject.metadata.?labels[?'boxe.ai/sandbox'].hasValue())
   variables:
-  - name: allowedText
-    expression: params.?data[?'sandboxRuntimeClasses'].orValue('')
-  - name: allowed
-    expression: variables.allowedText.split(',')
-  - name: runtimeClass
-    expression: object.spec.?runtimeClassName.orValue('')
   - name: containers
     expression: object.spec.containers + object.spec.?initContainers.orValue([])
   - name: volumes
@@ -104,9 +97,7 @@ spec:
   - name: tokenVolumes
     expression: >-
       variables.volumes.filter(v, has(v.projected) && has(v.projected.sources) &&
-        v.projected.sources.exists(s, has(s.serviceAccountToken) &&
-          !(s.serviceAccountToken.?audience.orValue('') == 'boxe-egress' &&
-            s.serviceAccountToken.?expirationSeconds.orValue(3600) <= 3600))).map(v, v.name)
+        v.projected.sources.exists(s, has(s.serviceAccountToken))).map(v, v.name)
   - name: podCertVolumes
     expression: >-
       variables.volumes.filter(v, has(v.projected) && has(v.projected.sources) &&
@@ -118,19 +109,25 @@ spec:
       (object.spec.?hostIPC.orValue(false) ? ['hostIPC'] : [])
   - name: hostPaths
     expression: variables.volumes.filter(v, has(v.hostPath)).map(v, v.name)
+  - name: privilegedContainers
+    expression: >-
+      variables.containers.filter(c,
+        c.?securityContext.?privileged.orValue(false) ||
+        c.?securityContext.?allowPrivilegeEscalation.orValue(true) != false ||
+        c.?securityContext.?runAsNonRoot.orValue(false) != true ||
+        c.?securityContext.?readOnlyRootFilesystem.orValue(false) != true).map(c, c.name)
   validations:
-  - expression: variables.runtimeClass != '' && variables.runtimeClass in variables.allowed
+  - expression: size(variables.privilegedContainers) == 0
     messageExpression: >-
-      'a Sandbox pod must run under one of the install\'s sandboxRuntimeClasses [' + variables.allowedText +
-      '] (ConfigMap boxe-system/boxe-install), not ' +
-      (variables.runtimeClass == '' ? 'the node\'s default runtime (no runtimeClassName)' : 'RuntimeClass ' + variables.runtimeClass)
+      'a Sandbox Anchor Pod must run strictly unprivileged (runAsNonRoot, readOnlyRootFilesystem, allowPrivilegeEscalation: false): ' +
+      variables.privilegedContainers.join(', ')
     reason: Forbidden
   - expression: object.spec.?automountServiceAccountToken.orValue(true) == false
-    message: 'a Sandbox pod must set automountServiceAccountToken: false (no Kubernetes credentials in the Guest)'
+    message: 'a Sandbox pod must set automountServiceAccountToken: false (no Kubernetes credentials in the Anchor Pod)'
     reason: Forbidden
   - expression: size(variables.tokenVolumes) == 0
     messageExpression: >-
-      'a Sandbox pod may only project a serviceAccountToken volume with audience boxe-egress and expirationSeconds <= 3600 (no Kubernetes API credentials in the Guest): ' +
+      'a Sandbox Anchor Pod may not project any serviceAccountToken volume (egress identity is bound to the host channel): ' +
       variables.tokenVolumes.join(', ')
     reason: Forbidden
   - expression: size(variables.podCertVolumes) == 0
@@ -163,7 +160,3 @@ metadata: {name: boxe-sandbox-pod}
 spec:
   policyName: boxe-sandbox-pod
   validationActions: [Deny]
-  paramRef:
-    name: boxe-install
-    namespace: boxe-system
-    parameterNotFoundAction: Deny
