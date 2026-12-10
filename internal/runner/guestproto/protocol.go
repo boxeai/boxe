@@ -57,6 +57,7 @@ type FixupRequest struct {
 	MachineID   string `json:"machine_id,omitempty"`
 	Hostname    string `json:"hostname,omitempty"`
 	UnixNano    int64  `json:"unix_nano,omitempty"`
+	CABundlePEM string `json:"ca_bundle_pem,omitempty"`
 }
 
 // ExecStart is the first JSON line sent by a client after upgrading POST /exec.

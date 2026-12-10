@@ -27,6 +27,9 @@ rules:
 - apiGroups: [""]
   resources: [nodes]
   verbs: [get]
+- apiGroups: [networking.k8s.io]
+  resources: [networkpolicies]
+  verbs: [get, create, update, patch]
 # The boxe Sandbox reconciler: reads Sandboxes, SandboxClasses, and
 # SandboxSnapshots, creates Anchor Pods directly owned by the Sandbox, patches
 # boxe.ai/vm-spec on owned Anchor Pods for spec.paused, owns the

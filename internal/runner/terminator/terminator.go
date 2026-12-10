@@ -125,6 +125,14 @@ func (t *Terminator) Addr() net.Addr {
 	return t.ln.Addr()
 }
 
+// UDPAddr returns the bound UDP DNS listener address, if any.
+func (t *Terminator) UDPAddr() net.Addr {
+	if t == nil || t.udpConn == nil {
+		return nil
+	}
+	return t.udpConn.LocalAddr()
+}
+
 // Close immediately closes all listeners and cancels every open upstream stream
 // for this VM (used on pause, deletion, or shutdown).
 func (t *Terminator) Close() {

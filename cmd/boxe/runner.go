@@ -25,6 +25,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	"github.com/boxeai/boxe/internal/decisionlog"
 	"github.com/boxeai/boxe/internal/installsettings"
 	"github.com/boxeai/boxe/internal/runner/firecracker"
 	"github.com/boxeai/boxe/internal/runner/image"
@@ -75,6 +76,8 @@ func runRunnerDaemon(ctx context.Context, args []string, log *slog.Logger) error
 	trustBundle := fs.String("trust-bundle", "/var/run/boxe-certs/ca.pem", "component CA trust bundle")
 	guestTrustBundle := fs.String("guest-trust-bundle", "/var/run/boxe-guest-trust/ca-bundle.pem", "Guest trust bundle (public + MITM roots) injected into Firecracker Guests")
 	egressToken := fs.String("egress-token", "/var/run/secrets/boxe-egress/token", "projected node-bound SA token file (audience boxe-egress)")
+	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz and /healthz listen address (empty: none)")
+	metricsListen := fs.String("metrics-listen", ":9091", "plain HTTP /metrics listen address (empty: none)")
 	if err := fs.Parse(args); err != nil {
 		return usageError(err.Error() + "\n")
 	}
@@ -104,6 +107,7 @@ func runRunnerDaemon(ctx context.Context, args []string, log *slog.Logger) error
 			}
 			egressTLS = src.ClientConfig(tlsconfig.AuthorizeIDs(egressID))
 		}
+		reg := decisionlog.NewRegistry()
 		rec, err := node.New(ctx, node.Config{
 			NodeName:       *nodeName,
 			DataDir:        *dataDir,
@@ -118,9 +122,36 @@ func runRunnerDaemon(ctx context.Context, args []string, log *slog.Logger) error
 			Kube:           kube,
 			Dynamic:        dyn,
 			Log:            log,
+			Metrics:        node.NewMetrics(reg),
 		})
 		if err != nil {
 			return err
+		}
+		if *metricsListen != "" {
+			decisionlog.Serve(ctx, *metricsListen, reg, log)
+		}
+		if *healthListen != "" {
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte("ok\n"))
+			})
+			mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+				if err := rec.Ready(); err != nil {
+					http.Error(w, err.Error(), http.StatusServiceUnavailable)
+					return
+				}
+				_, _ = w.Write([]byte("ok\n"))
+			})
+			health := &http.Server{Addr: *healthListen, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+			go func() {
+				<-ctx.Done()
+				_ = health.Close()
+			}()
+			go func() {
+				if err := health.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					log.Error("runner health server", "err", err)
+				}
+			}()
 		}
 		log.Info("boxe-runner started", "node", *nodeName, "data_dir", *dataDir, "firecracker_version", *fcVersion, "egress_addr", *egressAddr, "pid", os.Getpid())
 		return rec.Run(ctx)

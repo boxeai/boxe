@@ -43,9 +43,38 @@ const (
 )
 
 type snapshotMeta struct {
-	HasDisk   bool `json:"has_disk"`
-	VCPUs     int  `json:"vcpus"`
-	MemoryMiB int  `json:"memory_mib"`
+	HasDisk   bool                             `json:"has_disk"`
+	VCPUs     int                              `json:"vcpus"`
+	MemoryMiB int                              `json:"memory_mib"`
+	Runtime   *v1alpha1.SandboxSnapshotRuntime `json:"runtime,omitempty"`
+}
+
+func (r *Reconciler) nodeRuntime() v1alpha1.SandboxSnapshotRuntime {
+	arch := runtime.GOARCH
+	switch arch {
+	case "amd64":
+		arch = "x86_64"
+	case "arm64":
+		arch = "aarch64"
+	}
+	return v1alpha1.SandboxSnapshotRuntime{
+		Firecracker: r.cfg.FirecrackerVer,
+		GuestKernel: guestKernelVersion,
+		Arch:        arch,
+	}
+}
+
+func checkRuntimeCompatible(snapRT *v1alpha1.SandboxSnapshotRuntime, nodeRT v1alpha1.SandboxSnapshotRuntime) error {
+	if snapRT == nil {
+		return fmt.Errorf("snapshot runtime metadata missing; node runs firecracker=%s kernel=%s arch=%s",
+			nodeRT.Firecracker, nodeRT.GuestKernel, nodeRT.Arch)
+	}
+	if snapRT.Firecracker != nodeRT.Firecracker || snapRT.GuestKernel != nodeRT.GuestKernel || snapRT.Arch != nodeRT.Arch {
+		return fmt.Errorf("snapshot runtime (firecracker=%s, kernel=%s, arch=%s) incompatible with node (firecracker=%s, kernel=%s, arch=%s)",
+			snapRT.Firecracker, snapRT.GuestKernel, snapRT.Arch,
+			nodeRT.Firecracker, nodeRT.GuestKernel, nodeRT.Arch)
+	}
+	return nil
 }
 
 func (r *Reconciler) snapshotDir(snapUID string) string {
@@ -135,10 +164,30 @@ func (r *Reconciler) reconcileSnapshotObj(ctx context.Context, obj any) {
 		return
 	}
 
+	if snap.Status.Phase == v1alpha1.SnapshotReady {
+		if err := checkRuntimeCompatible(snap.Status.Runtime, r.nodeRuntime()); err != nil {
+			r.cfg.Log.Warn("marking snapshot incompatible with node runtime", "snapshot", snap.Namespace+"/"+snap.Name, "uid", snapUID, "err", err)
+			st := snap.Status
+			st.Phase = v1alpha1.SnapshotIncompatible
+			meta.SetStatusCondition(&st.Conditions, metav1.Condition{
+				Type:               v1alpha1.ConditionReady,
+				Status:             metav1.ConditionFalse,
+				Reason:             "RuntimeIncompatible",
+				Message:            err.Error(),
+				ObservedGeneration: snap.Generation,
+			})
+			_ = r.patchSnapshotStatus(ctx, snap.Namespace, snap.Name, st)
+			r.emitEvent(ctx, v1alpha1.GroupVersion.String(), "SandboxSnapshot", snap.Namespace, snap.Name, snap.UID, "RuntimeIncompatible", err.Error())
+		}
+		return
+	}
+
 	if snap.Status.Phase != v1alpha1.SnapshotPending || snap.Status.SourcePodUID == "" {
 		return
 	}
 	if err := r.createSnapshot(ctx, &snap); err != nil {
+		r.recordSnapshot("error")
+		r.emitEvent(ctx, v1alpha1.GroupVersion.String(), "SandboxSnapshot", snap.Namespace, snap.Name, snap.UID, "SnapshotFailed", err.Error())
 		r.cfg.Log.Error("create snapshot failed", "snapshot", snap.Namespace+"/"+snap.Name, "uid", snapUID, "err", err)
 		st := snap.Status
 		st.Phase = v1alpha1.SnapshotFailed
@@ -150,6 +199,8 @@ func (r *Reconciler) reconcileSnapshotObj(ctx context.Context, obj any) {
 			ObservedGeneration: snap.Generation,
 		})
 		_ = r.patchSnapshotStatus(ctx, snap.Namespace, snap.Name, st)
+	} else {
+		r.recordSnapshot("ok")
 	}
 }
 
@@ -210,7 +261,7 @@ func (r *Reconciler) createSnapshot(ctx context.Context, snap *v1alpha1.SandboxS
 	defer func() {
 		if !resumed {
 			_ = fc.PatchVMState(context.Background(), "Resumed")
-			if err := sendGuestFixup(context.Background(), vm.spec.VsockHostPath(), ""); err == nil {
+			if err := r.sendGuestFixup(context.Background(), vm.spec.VsockHostPath(), ""); err == nil {
 				if nsPath, nerr := fence.NetNSPath(srcPodUID); nerr == nil && vm.pod != nil {
 					if newTerm, terr := r.startTerminator(vm.pod, nsPath); terr == nil {
 						vm.term = newTerm
@@ -263,7 +314,8 @@ func (r *Reconciler) createSnapshot(ctx context.Context, snap *v1alpha1.SandboxS
 		}
 		hasDisk = true
 	}
-	metaBytes, _ := json.Marshal(snapshotMeta{HasDisk: hasDisk})
+	nodeRT := r.nodeRuntime()
+	metaBytes, _ := json.Marshal(snapshotMeta{HasDisk: hasDisk, Runtime: &nodeRT})
 	if err := os.WriteFile(filepath.Join(dir, "meta.json"), metaBytes, 0o600); err != nil {
 		return err
 	}
@@ -276,7 +328,7 @@ func (r *Reconciler) createSnapshot(ctx context.Context, snap *v1alpha1.SandboxS
 			return fmt.Errorf("resume source VM: %w", err)
 		}
 		resumed = true
-		if err := sendGuestFixup(ctx, vm.spec.VsockHostPath(), ""); err != nil {
+		if err := r.sendGuestFixup(ctx, vm.spec.VsockHostPath(), ""); err != nil {
 			r.cfg.Log.Error("source VM post-snapshot fixup failed; leaving egress closed", "pod_uid", srcPodUID, "err", err)
 		} else if nsPath, err := fence.NetNSPath(srcPodUID); err == nil && vm.pod != nil {
 			if newTerm, terr := r.startTerminator(vm.pod, nsPath); terr == nil {
@@ -291,21 +343,10 @@ func (r *Reconciler) createSnapshot(ctx context.Context, snap *v1alpha1.SandboxS
 		}
 	}
 
-	arch := runtime.GOARCH
-	switch arch {
-	case "amd64":
-		arch = "x86_64"
-	case "arm64":
-		arch = "aarch64"
-	}
 	st := snap.Status
 	st.Phase = v1alpha1.SnapshotReady
 	st.SizeBytes = totalBytes
-	st.Runtime = &v1alpha1.SandboxSnapshotRuntime{
-		Firecracker: r.cfg.FirecrackerVer,
-		GuestKernel: guestKernelVersion,
-		Arch:        arch,
-	}
+	st.Runtime = &nodeRT
 	meta.SetStatusCondition(&st.Conditions, metav1.Condition{
 		Type:               v1alpha1.ConditionReady,
 		Status:             metav1.ConditionTrue,
@@ -347,6 +388,14 @@ func (r *Reconciler) launchFromSnapshot(ctx context.Context, pod *corev1.Pod, vm
 	snapDir := r.snapshotDir(vmSpec.FromSnapshot)
 	if _, err := os.Stat(filepath.Join(snapDir, "snap.vmstate")); err != nil {
 		return fmt.Errorf("snapshot %s not found on node %s: %w", vmSpec.FromSnapshot, r.cfg.NodeName, err)
+	}
+	if metaBytes, merr := os.ReadFile(filepath.Join(snapDir, "meta.json")); merr == nil {
+		var sm snapshotMeta
+		if jerr := json.Unmarshal(metaBytes, &sm); jerr == nil && sm.Runtime != nil {
+			if cerr := checkRuntimeCompatible(sm.Runtime, r.nodeRuntime()); cerr != nil {
+				return fmt.Errorf("refusing restore of snapshot %s: %w", vmSpec.FromSnapshot, cerr)
+			}
+		}
 	}
 
 	sockDir := filepath.Dir(r.anchorSockHostPath(podUID))
@@ -432,7 +481,7 @@ func (r *Reconciler) launchFromSnapshot(ctx context.Context, pod *corev1.Pod, vm
 
 	// Step 5: run clone fixups BEFORE opening the terminator so zero Guest
 	// packets leave before entropy/boot_id/machine-id/clock/ARP are rotated.
-	if err := sendGuestFixup(ctx, spec.VsockHostPath(), vmSpec.Hostname); err != nil {
+	if err := r.sendGuestFixup(ctx, spec.VsockHostPath(), vmSpec.Hostname); err != nil {
 		return fmt.Errorf("post-restore fixup: %w", err)
 	}
 
@@ -464,6 +513,7 @@ func (r *Reconciler) launchFromSnapshot(ctx context.Context, pod *corev1.Pod, vm
 		term:      term,
 		paused:    vmSpec.Paused,
 	}
+	r.updateVMsActiveLocked()
 	r.mu.Unlock()
 
 	r.cfg.Log.Info("restored_sandbox_vm",
@@ -516,7 +566,7 @@ func (r *Reconciler) setPausedLocked(ctx context.Context, pod *corev1.Pod, wantP
 		r.cfg.Log.Error("resume VM failed", "pod_uid", podUID, "err", err)
 		return
 	}
-	if err := sendGuestFixup(ctx, vm.spec.VsockHostPath(), ""); err != nil {
+	if err := r.sendGuestFixup(ctx, vm.spec.VsockHostPath(), ""); err != nil {
 		r.cfg.Log.Error("post-resume fixup failed; re-pausing VM", "pod_uid", podUID, "err", err)
 		_ = fc.PatchVMState(context.Background(), "Paused")
 		return
@@ -558,7 +608,7 @@ func (r *Reconciler) setPausedLocked(ctx context.Context, pod *corev1.Pod, wantP
 	r.cfg.Log.Info("resumed_sandbox_vm", "pod", pod.Namespace+"/"+pod.Name, "pod_uid", podUID)
 }
 
-func sendGuestFixup(ctx context.Context, udsPath, hostname string) error {
+func (r *Reconciler) sendGuestFixup(ctx context.Context, udsPath, hostname string) error {
 	seed := make([]byte, 64)
 	if _, err := rand.Read(seed); err != nil {
 		return fmt.Errorf("generate entropy seed: %w", err)
@@ -573,12 +623,22 @@ func sendGuestFixup(ctx context.Context, udsPath, hostname string) error {
 	}
 	machineID := hex.EncodeToString(b16[:])
 
+	var caBundlePEM string
+	if r.cfg.GuestTrustPath != "" {
+		if b, berr := os.ReadFile(r.cfg.GuestTrustPath); berr == nil {
+			caBundlePEM = string(b)
+		} else {
+			r.cfg.Log.Warn("guest trust bundle unreadable during fixup", "path", r.cfg.GuestTrustPath, "err", berr)
+		}
+	}
+
 	reqBody := guestproto.FixupRequest{
 		EntropySeed: seed,
 		BootID:      bootID,
 		MachineID:   machineID,
 		Hostname:    hostname,
 		UnixNano:    time.Now().UnixNano(),
+		CABundlePEM: caBundlePEM,
 	}
 	b, err := json.Marshal(reqBody)
 	if err != nil {

@@ -27,10 +27,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -282,6 +284,9 @@ func (r *Reconciler) createPod(ctx context.Context, sb *v1alpha1.Sandbox) (*core
 		}
 		pod.Annotations[podspec.AnnotationVMSpec] = updated
 	}
+	if err := r.ensureAnchorDenyAllNetPol(ctx, sb.Namespace); err != nil {
+		return nil, class, nil, fmt.Errorf("reconcile anchor NetworkPolicy in %s: %w", sb.Namespace, err)
+	}
 	created, err := r.Kube.CoreV1().Pods(sb.Namespace).Create(ctx, pod, metav1.CreateOptions{FieldManager: FieldManager})
 	switch {
 	case err == nil:
@@ -294,6 +299,58 @@ func (r *Reconciler) createPod(ctx context.Context, sb *v1alpha1.Sandbox) (*core
 	msg := apiMessage(err)
 	r.Log.Warn("Sandbox Pod create refused", "namespace", sb.Namespace, "sandbox", sb.Name, "err", msg)
 	return nil, class, &failure{v1alpha1.ReasonPodRefused, "the API server refused the Pod: " + msg}, nil //nolint:nilerr // API server refusal recorded in Sandbox status
+}
+
+// AnchorDenyAllNetPolName is the per-namespace deny-all NetworkPolicy that
+// boxe-controller reconciles for Anchor Pods before creating any Pod in a
+// Sandbox namespace.
+const AnchorDenyAllNetPolName = "boxe-anchor-deny-all"
+
+func anchorDenyAllNetPol(ns string) *networkingv1.NetworkPolicy {
+	return &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      AnchorDenyAllNetPolName,
+			Namespace: ns,
+			Labels: map[string]string{
+				"app.kubernetes.io/part-of":    "boxe",
+				"app.kubernetes.io/managed-by": FieldManager,
+			},
+		},
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{
+				MatchExpressions: []metav1.LabelSelectorRequirement{{
+					Key:      "boxe.ai/class",
+					Operator: metav1.LabelSelectorOpExists,
+				}},
+			},
+			PolicyTypes: []networkingv1.PolicyType{
+				networkingv1.PolicyTypeIngress,
+				networkingv1.PolicyTypeEgress,
+			},
+		},
+	}
+}
+
+func (r *Reconciler) ensureAnchorDenyAllNetPol(ctx context.Context, ns string) error {
+	npClient := r.Kube.NetworkingV1().NetworkPolicies(ns)
+	desired := anchorDenyAllNetPol(ns)
+	existing, err := npClient.Get(ctx, AnchorDenyAllNetPolName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		if _, cerr := npClient.Create(ctx, desired, metav1.CreateOptions{FieldManager: FieldManager}); cerr != nil && !apierrors.IsAlreadyExists(cerr) {
+			return cerr
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if reflect.DeepEqual(existing.Spec, desired.Spec) {
+		return nil
+	}
+	updated := existing.DeepCopy()
+	updated.Spec = desired.Spec
+	_, err = npClient.Update(ctx, updated, metav1.UpdateOptions{FieldManager: FieldManager})
+	return err
 }
 
 // readClass reads the SandboxClass live.

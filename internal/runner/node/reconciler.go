@@ -19,11 +19,14 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
@@ -69,6 +72,40 @@ type Config struct {
 	Kube           kubernetes.Interface
 	Dynamic        dynamic.Interface
 	Log            *slog.Logger
+	Metrics        *Metrics
+}
+
+// Metrics holds Prometheus collectors for boxe-runner.
+type Metrics struct {
+	VMsActive      prometheus.Gauge
+	VMLaunches     *prometheus.CounterVec
+	Snapshots      *prometheus.CounterVec
+	VMBootDuration prometheus.Histogram
+}
+
+// NewMetrics registers boxe-runner's Prometheus metrics on reg.
+func NewMetrics(reg prometheus.Registerer) *Metrics {
+	m := &Metrics{
+		VMsActive: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "boxe_runner_vms_active",
+			Help: "Number of active Firecracker microVMs currently tracked by boxe-runner on this node.",
+		}),
+		VMLaunches: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "boxe_runner_vm_launches_total",
+			Help: "Firecracker microVM launch and snapshot-restore attempts by result (ok, error).",
+		}, []string{"result"}),
+		Snapshots: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "boxe_runner_snapshots_total",
+			Help: "SandboxSnapshot creation attempts on this node by result (ok, error).",
+		}, []string{"result"}),
+		VMBootDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "boxe_runner_vm_boot_duration_seconds",
+			Help:    "Wall-clock duration of Firecracker microVM launch or snapshot restore in seconds.",
+			Buckets: prometheus.DefBuckets,
+		}),
+	}
+	reg.MustRegister(m.VMsActive, m.VMLaunches, m.Snapshots, m.VMBootDuration)
+	return m
 }
 
 type managedVM struct {
@@ -101,6 +138,69 @@ type Reconciler struct {
 
 	snapMu   sync.Mutex
 	snapBusy map[string]bool // snapshotUID currently processing
+
+	ready atomic.Bool
+}
+
+// Ready reports nil once boxe-runner's Pod informer has synced.
+func (r *Reconciler) Ready() error {
+	if !r.ready.Load() {
+		return fmt.Errorf("boxe-runner pod informer not yet synced")
+	}
+	return nil
+}
+
+func (r *Reconciler) updateVMsActiveLocked() {
+	if r.cfg.Metrics != nil {
+		r.cfg.Metrics.VMsActive.Set(float64(len(r.vms)))
+	}
+}
+
+func (r *Reconciler) recordVMLaunch(result string, dur time.Duration) {
+	if r.cfg.Metrics != nil {
+		r.cfg.Metrics.VMLaunches.WithLabelValues(result).Inc()
+		if result == "ok" {
+			r.cfg.Metrics.VMBootDuration.Observe(dur.Seconds())
+		}
+	}
+}
+
+func (r *Reconciler) recordSnapshot(result string) {
+	if r.cfg.Metrics != nil {
+		r.cfg.Metrics.Snapshots.WithLabelValues(result).Inc()
+	}
+}
+
+func (r *Reconciler) emitEvent(ctx context.Context, apiVersion, kind, ns, name string, uid types.UID, reason, msg string) {
+	if r.cfg.Kube == nil || ns == "" || name == "" {
+		return
+	}
+	now := metav1.Now()
+	ev := &corev1.Event{
+		ObjectMeta: metav1.ObjectMeta{
+			GenerateName: name + "-",
+			Namespace:    ns,
+		},
+		InvolvedObject: corev1.ObjectReference{
+			APIVersion: apiVersion,
+			Kind:       kind,
+			Namespace:  ns,
+			Name:       name,
+			UID:        uid,
+		},
+		Reason:         reason,
+		Message:        msg,
+		Source:         corev1.EventSource{Component: "boxe-runner", Host: r.cfg.NodeName},
+		FirstTimestamp: now,
+		LastTimestamp:  now,
+		Count:          1,
+		Type:           corev1.EventTypeWarning,
+	}
+	ectx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, err := r.cfg.Kube.CoreV1().Events(ns).Create(ectx, ev, metav1.CreateOptions{}); err != nil {
+		r.cfg.Log.Debug("emit warning event failed", "kind", kind, "object", ns+"/"+name, "reason", reason, "err", err)
+	}
 }
 
 // New creates a node Reconciler connected to host systemd.
@@ -230,7 +330,9 @@ func (r *Reconciler) Run(ctx context.Context) error {
 		return fmt.Errorf("pod informer cache sync failed: %w", ctx.Err())
 	}
 
+	r.ready.Store(true)
 	r.cfg.Log.Info("boxe-runner pod informer synced", "node", r.cfg.NodeName)
+	r.sweepStartupOrphans(ctx)
 	r.syncHostUnits(ctx)
 	r.startSnapshotInformer(ctx, stopCh)
 
@@ -293,6 +395,63 @@ func (r *Reconciler) jailerSpec(podUID string) firecracker.JailerSpec {
 
 func (r *Reconciler) anchorSockHostPath(podUID string) string {
 	return filepath.Join(r.cfg.KubeletPodsDir, podUID, "volumes", "kubernetes.io~empty-dir", podspec.VolumeRunnerSock, "guest.sock")
+}
+
+// sweepStartupOrphans cleans up leftover builder microVM units (boxe-vm-img-*.service),
+// their jailer chroots, and stale .layout-* / .in-*.tar temp files under <DataDir>/images/
+// left behind if boxe-runner crashed mid-image-build.
+func (r *Reconciler) sweepStartupOrphans(ctx context.Context) {
+	if r.mgr != nil {
+		units, err := r.mgr.ListVMServices(ctx)
+		if err != nil {
+			r.cfg.Log.Warn("startup orphan sweep: list host VM services failed", "err", err)
+		} else {
+			for _, u := range units {
+				if !strings.HasPrefix(u.VMID, "img-") {
+					continue
+				}
+				r.cfg.Log.Info("sweeping orphaned builder VM unit", "unit", u.UnitName, "vm_id", u.VMID, "state", u.ActiveState)
+				if err := r.mgr.StopVMService(ctx, u.VMID); err != nil {
+					r.cfg.Log.Warn("stop orphaned builder VM unit failed", "vm_id", u.VMID, "err", err)
+				}
+				if err := r.jailerSpec(u.VMID).CleanupChroot(); err != nil {
+					r.cfg.Log.Warn("cleanup orphaned builder chroot failed", "vm_id", u.VMID, "err", err)
+				}
+			}
+		}
+	}
+	r.sweepOrphanDirs()
+}
+
+func (r *Reconciler) sweepOrphanDirs() {
+	if r.cfg.DataDir == "" {
+		return
+	}
+	jailerDir := filepath.Join(r.cfg.DataDir, "jailer", "firecracker")
+	if entries, err := os.ReadDir(jailerDir); err == nil {
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), "img-") {
+				p := filepath.Join(jailerDir, e.Name())
+				r.cfg.Log.Info("removing leftover builder jailer chroot", "path", p)
+				if err := os.RemoveAll(p); err != nil {
+					r.cfg.Log.Warn("remove leftover builder chroot failed", "path", p, "err", err)
+				}
+			}
+		}
+	}
+	imagesDir := filepath.Join(r.cfg.DataDir, "images")
+	if entries, err := os.ReadDir(imagesDir); err == nil {
+		for _, e := range entries {
+			name := e.Name()
+			if strings.HasPrefix(name, ".layout-") || (strings.HasPrefix(name, ".in-") && strings.HasSuffix(name, ".tar")) {
+				p := filepath.Join(imagesDir, name)
+				r.cfg.Log.Info("removing stale image build temp artifact", "path", p)
+				if err := os.RemoveAll(p); err != nil {
+					r.cfg.Log.Warn("remove stale image build temp artifact failed", "path", p, "err", err)
+				}
+			}
+		}
+	}
 }
 
 // syncHostUnits re-adopts surviving host boxe-vm-*.service units whose Anchor
@@ -390,6 +549,7 @@ func (r *Reconciler) adoptVMLocked(ctx context.Context, pod *corev1.Pod, u syste
 		term:      term,
 		paused:    isPaused,
 	}
+	r.updateVMsActiveLocked()
 	r.mu.Unlock()
 
 	r.cfg.Log.Info("adopted_vm",
@@ -435,8 +595,13 @@ func (r *Reconciler) reconcilePod(ctx context.Context, pod *corev1.Pod) {
 		return
 	}
 
+	start := time.Now()
 	if err := r.launchVM(ctx, pod); err != nil {
+		r.recordVMLaunch("error", time.Since(start))
+		r.emitEvent(ctx, "v1", "Pod", pod.Namespace, pod.Name, pod.UID, "VMLaunchFailed", err.Error())
 		r.cfg.Log.Error("launch Sandbox VM failed", "pod", pod.Namespace+"/"+pod.Name, "pod_uid", podUID, "err", err)
+	} else {
+		r.recordVMLaunch("ok", time.Since(start))
 	}
 }
 
@@ -609,6 +774,7 @@ func (r *Reconciler) launchVM(ctx context.Context, pod *corev1.Pod) error {
 		br:        br,
 		term:      term,
 	}
+	r.updateVMsActiveLocked()
 	r.mu.Unlock()
 
 	r.cfg.Log.Info("started_sandbox_vm",
@@ -650,6 +816,7 @@ func (r *Reconciler) stopVMLocked(ctx context.Context, podUID, reason string) {
 	r.mu.Lock()
 	vm := r.vms[podUID]
 	delete(r.vms, podUID)
+	r.updateVMsActiveLocked()
 	r.mu.Unlock()
 
 	spec := r.jailerSpec(podUID)

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -277,20 +278,8 @@ func (a *guestAgentServer) startWorkload(req guestproto.StartRequest) error {
 		}
 	}
 
-	if req.CABundlePEM != "" {
-		trustDir := filepath.Join(guestRootfsDir, "etc", "boxe", "trust")
-		if err := os.MkdirAll(trustDir, 0o755); err != nil {
-			return fmt.Errorf("mkdir guest trust dir: %w", err)
-		}
-		if err := os.WriteFile(filepath.Join(trustDir, "ca-bundle.pem"), []byte(req.CABundlePEM), 0o644); err != nil {
-			return fmt.Errorf("write guest ca-bundle.pem: %w", err)
-		}
-		// Also sync standard system CA bundle path so tools that ignore SSL_CERT_FILE
-		// (e.g. BusyBox/Alpine wget) trust the MITM CA automatically.
-		sysCertsDir := filepath.Join(guestRootfsDir, "etc", "ssl", "certs")
-		if err := os.MkdirAll(sysCertsDir, 0o755); err == nil {
-			_ = os.WriteFile(filepath.Join(sysCertsDir, "ca-certificates.crt"), []byte(req.CABundlePEM), 0o644)
-		}
+	if err := writeGuestTrustBundle(req.CABundlePEM); err != nil {
+		return err
 	}
 
 	specBytes, err := buildOCISpec(req, guestRootfsDir)
@@ -476,6 +465,23 @@ func (a *guestAgentServer) handleExec(w http.ResponseWriter, r *http.Request) {
 	execCtx, execCancel := context.WithCancel(context.Background())
 	defer execCancel()
 
+	var writeMu sync.Mutex
+	send := func(f guestproto.ExecFrame) bool {
+		writeMu.Lock()
+		werr := guestproto.WriteFrame(conn, f)
+		writeMu.Unlock()
+		if werr != nil {
+			execCancel()
+			return false
+		}
+		return true
+	}
+
+	if start.TTY {
+		a.handleExecTTY(execCtx, execCancel, brw.Reader, send, start)
+		return
+	}
+
 	runcArgs := append([]string{"exec", guestContainer}, start.Command...)
 	cmd := exec.CommandContext(execCtx, "runc", runcArgs...)
 	stdinPipe, err := cmd.StdinPipe()
@@ -496,18 +502,6 @@ func (a *guestAgentServer) handleExec(w http.ResponseWriter, r *http.Request) {
 	if err := cmd.Start(); err != nil {
 		_ = guestproto.WriteFrame(conn, guestproto.ExecFrame{Type: "error", Message: err.Error()})
 		return
-	}
-
-	var writeMu sync.Mutex
-	send := func(f guestproto.ExecFrame) bool {
-		writeMu.Lock()
-		werr := guestproto.WriteFrame(conn, f)
-		writeMu.Unlock()
-		if werr != nil {
-			execCancel()
-			return false
-		}
-		return true
 	}
 
 	// Pump stdin frames from client -> process stdin.
@@ -555,21 +549,112 @@ func (a *guestAgentServer) handleExec(w http.ResponseWriter, r *http.Request) {
 	go pumpOut("stderr", stderrPipe)
 	wg.Wait()
 
-	waitErr := cmd.Wait()
-	code := 0
-	if waitErr != nil {
-		var ee *exec.ExitError
-		if errors.As(waitErr, &ee) {
-			if ws, ok := ee.Sys().(syscall.WaitStatus); ok {
-				code = ws.ExitStatus()
-			} else {
-				code = ee.ExitCode()
+	send(guestproto.ExecFrame{Type: "exit", ExitCode: commandExitCode(cmd.Wait())})
+}
+
+func openLinuxPTY(cols, rows uint16) (ptmx, pts *os.File, err error) {
+	ptmx, err = os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open /dev/ptmx: %w", err)
+	}
+	var unlock int32
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, ptmx.Fd(), unix.TIOCSPTLCK, uintptr(unsafe.Pointer(&unlock))); errno != 0 {
+		_ = ptmx.Close()
+		return nil, nil, fmt.Errorf("TIOCSPTLCK: %w", errno)
+	}
+	var ptyNum uint32
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, ptmx.Fd(), unix.TIOCGPTN, uintptr(unsafe.Pointer(&ptyNum))); errno != 0 {
+		_ = ptmx.Close()
+		return nil, nil, fmt.Errorf("TIOCGPTN: %w", errno)
+	}
+	if cols > 0 || rows > 0 {
+		_ = unix.IoctlSetWinsize(int(ptmx.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: rows, Col: cols})
+	}
+	pts, err = os.OpenFile(fmt.Sprintf("/dev/pts/%d", ptyNum), os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		_ = ptmx.Close()
+		return nil, nil, fmt.Errorf("open /dev/pts/%d: %w", ptyNum, err)
+	}
+	return ptmx, pts, nil
+}
+
+func (a *guestAgentServer) handleExecTTY(execCtx context.Context, execCancel context.CancelFunc, br *bufio.Reader, send func(guestproto.ExecFrame) bool, start guestproto.ExecStart) {
+	ptmx, pts, err := openLinuxPTY(start.Cols, start.Rows)
+	if err != nil {
+		send(guestproto.ExecFrame{Type: "error", Message: err.Error()})
+		return
+	}
+	defer func() { _ = ptmx.Close() }()
+
+	runcArgs := append([]string{"exec", "--tty", guestContainer}, start.Command...)
+	cmd := exec.CommandContext(execCtx, "runc", runcArgs...)
+	cmd.Stdin = pts
+	cmd.Stdout = pts
+	cmd.Stderr = pts
+	if err := cmd.Start(); err != nil {
+		_ = pts.Close()
+		send(guestproto.ExecFrame{Type: "error", Message: err.Error()})
+		return
+	}
+	// Close the slave side in the parent immediately so reading ptmx sees EOF/EIO
+	// as soon as the container process exits.
+	_ = pts.Close()
+
+	// Pump stdin and resize frames from client -> ptmx.
+	go func() {
+		for {
+			f, rerr := guestproto.ReadFrame(br)
+			if rerr != nil {
+				if !errors.Is(rerr, io.EOF) {
+					execCancel()
+				}
+				return
 			}
-		} else {
-			code = 1
+			switch f.Type {
+			case "stdin":
+				if b, derr := f.DecodeData(); derr == nil && len(b) > 0 {
+					if _, werr := ptmx.Write(b); werr != nil {
+						return
+					}
+				}
+			case "resize":
+				if f.Cols > 0 || f.Rows > 0 {
+					_ = unix.IoctlSetWinsize(int(ptmx.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: f.Rows, Col: f.Cols})
+				}
+			case "eof":
+				return
+			}
+		}
+	}()
+
+	buf := make([]byte, 16*1024)
+	for {
+		n, rerr := ptmx.Read(buf)
+		if n > 0 {
+			if !send(guestproto.DataFrame("stdout", buf[:n])) {
+				break
+			}
+		}
+		if rerr != nil {
+			break
 		}
 	}
-	send(guestproto.ExecFrame{Type: "exit", ExitCode: code})
+
+	send(guestproto.ExecFrame{Type: "exit", ExitCode: commandExitCode(cmd.Wait())})
+}
+
+func commandExitCode(waitErr error) int {
+	if waitErr == nil {
+		return 0
+	}
+	var ee *exec.ExitError
+	if errors.As(waitErr, &ee) {
+		if ws, ok := ee.Sys().(syscall.WaitStatus); ok {
+			return ws.ExitStatus()
+		}
+		return ee.ExitCode()
+	}
+	return 1
 }
 
 const (
@@ -632,6 +717,12 @@ func (a *guestAgentServer) handleFixup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.CABundlePEM != "" {
+		if err := writeGuestTrustBundle(req.CABundlePEM); err != nil {
+			http.Error(w, "refresh guest trust bundle: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 	// Flush eth0 neighbor table and restore the constant gateway ARP entry.
 	_ = exec.Command("ip", "neigh", "flush", "dev", "eth0").Run()
 	if out, err := exec.Command("ip", "neigh", "replace", "10.200.0.1", "lladdr", "02:fc:00:00:00:01", "nud", "permanent", "dev", "eth0").CombinedOutput(); err != nil {
@@ -641,6 +732,26 @@ func (a *guestAgentServer) handleFixup(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = io.WriteString(w, `{"ok":true}`)
+}
+
+func writeGuestTrustBundle(caBundlePEM string) error {
+	if caBundlePEM == "" {
+		return nil
+	}
+	trustDir := filepath.Join(guestRootfsDir, "etc", "boxe", "trust")
+	if err := os.MkdirAll(trustDir, 0o755); err != nil {
+		return fmt.Errorf("mkdir guest trust dir: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(trustDir, "ca-bundle.pem"), []byte(caBundlePEM), 0o644); err != nil {
+		return fmt.Errorf("write guest ca-bundle.pem: %w", err)
+	}
+	// Also sync standard system CA bundle path so tools that ignore SSL_CERT_FILE
+	// (e.g. BusyBox/Alpine wget) trust the MITM CA automatically.
+	sysCertsDir := filepath.Join(guestRootfsDir, "etc", "ssl", "certs")
+	if err := os.MkdirAll(sysCertsDir, 0o755); err == nil {
+		_ = os.WriteFile(filepath.Join(sysCertsDir, "ca-certificates.crt"), []byte(caBundlePEM), 0o644)
+	}
+	return nil
 }
 
 func reseedKernelEntropy(seed []byte) error {
