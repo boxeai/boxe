@@ -31,7 +31,7 @@ Lasting architectural choices that shape boxe and would look surprising without 
 
 ## Egress Gateway is `boxe-extproc` `:8443` front-end + stock loopback Envoy
 
-- **Decision:** `boxe-extproc` listens directly on `:8443` (TLS 1.3 + HTTP/2), authenticates Sandboxes via `TokenReview` + live pod source IP/UID/RuntimeClass/binding checks, serves `POST /dns-query` in-process, tracks active `CONNECT` streams per `podUID`, and proxies verified `CONNECT` streams over loopback mTLS (`127.0.0.1:8444`) to stock Envoy (`mitm_internal` + `ext_proc` + `boxe-certminter` SDS + matcher-only LDS).
+- **Decision:** `boxe-extproc` listens directly on `:8443` (TLS 1.3 + HTTP/2), authenticates Sandboxes via `TokenReview` + live pod source IP/UID/RuntimeClass/binding checks, serves `POST /dns-query` in-process, tracks active `CONNECT` streams per `podUID`, and proxies verified `CONNECT` streams over loopback mTLS (`127.0.0.1:8444`) to stock Envoy (`mitm_listener` + `ext_proc` + `boxe-certminter` SDS + matcher-only LDS).
 - **Why:** HTTP parsing discrepancies are the highest-risk bug class in an intercepting proxy; Envoy's codec is battle-tested while Go handles `TokenReview`, source-IP/UID checks, DNS relay, immediate narrowing cancellation, and SigV4 cleanly. Matcher-only LDS updates preserve open streams.
 - **Tradeoffs:** Adds one local loopback hop between `boxe-extproc` and Envoy and requires strict Envoy invariants (fixed filter chains, filter-state values in the connection-pool key, `max_session_keys: 0` on upstream clusters, buffered bodies for unsigned SigV4).
 - **Rejected:** Pure-Go MITM proxy (HTTP parser risk), separate DNS gateway service/port, Substrate's Rust dynamic module, full xDS bootstrap (loses fail-closed listeners when sidecars are down).

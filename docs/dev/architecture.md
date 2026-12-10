@@ -86,7 +86,7 @@ Inside the VM, `boxe-forwarder` installs VM-local nftables (`inet boxe_guest`) r
 2. **Authenticate, DNS, & rate limits (`boxe-extproc` `:8443`):** Enforces pre-auth per-IP connection limits and post-auth per-`podUID` connection/stream/rate limits, runs fail-closed `Authenticator` checks on every stream:
    - `POST /dns-query`: handled in-process by `internal/dnsrelay` (`DecideName` + forwarding to `boxe-egress`'s `/etc/resolv.conf`; `NXDOMAIN` for uncovered names, `SERVFAIL` when stale).
    - `CONNECT`: forwards over loopback mTLS (`127.0.0.1:8444`, verifying `boxe-egress`'s component cert) to Envoy with verified `x-boxe-{identity,sandbox,policy,dialed-port,tunnel-id}` headers, tracking the active stream by `podUID`.
-3. **Classify (`boxe-egress` Envoy on `127.0.0.1:8444`):** Copies verified headers into `TRANSITIVE` filter state and routes to `mitm_internal`, inspecting the stream's initial bytes:
+3. **Classify (`boxe-egress` Envoy on `127.0.0.1:8444`):** Copies verified headers into `TRANSITIVE` filter state and routes via `mitm_internal` to `mitm_listener`, inspecting the stream's initial bytes:
    - `https` rule: terminate TLS with a 15-minute leaf minted by `boxe-certminter` over SDS, then evaluate each HTTP request via `ext_proc`.
    - `tlsPassthrough` rule: tunnel opaque bytes (no inspection, no credentials).
    - `http` rule: evaluate cleartext HTTP requests via `ext_proc`.

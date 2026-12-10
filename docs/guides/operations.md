@@ -64,7 +64,7 @@ Apply optional Prometheus Operator rules from [`deploy/monitoring/prometheus-rul
 
 `boxe_identity_token_ready{component}` is `0` while token signing keys (`key_pool`) or the issuer TLS certificate (`issuer_certificate`, Secret `boxe-identity-issuer-tls`) are unusable (blocking `sandboxJwt` and AWS roles).
 
-- `key_pool`: inspect with `go run ./cmd/boxe identity keys list`; if the Secret is missing, delete the `boxe-identity-init` Job and run `helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values`, or activate a key ([below](#sandbox-token-signing-keys)).
+- `key_pool`: inspect with `go run ./cmd/boxe identity keys list`; if the Secret is missing, delete any existing `boxe-identity-init-*` Job (`kubectl -n boxe-system delete job -l app.kubernetes.io/name=boxe-identity-init`) and run `helm -n boxe-system upgrade boxe deploy/charts/boxe --reuse-values`, or activate a key ([below](#sandbox-token-signing-keys)).
 - `issuer_certificate`: check `kubectl -n boxe-system get certificate boxe-identity-issuer-tls boxe-component-ca-intermediate` and latest `CertificateRequest`s (`boxe-identity` reloads the Secret automatically within a minute).
 
 ### Runbook: Credential Provider failing
@@ -129,7 +129,7 @@ helm -n boxe-system upgrade boxe deploy/charts/boxe -f my-values.yaml
   kubectl -n boxe-system delete configmap boxe-install && \
     helm -n boxe-system upgrade boxe deploy/charts/boxe -f my-values.yaml
   ```
-- **Restarts & agent-sandbox:** Restart deployments whose config/images changed (tunnels do not survive a `boxe-egress` restart). After upgrading `agent-sandbox`, verify `TestSandboxIsolation`.
+- **Restarts & agent-sandbox:** Restart deployments whose config/images changed (active connections do not survive a `boxe-egress` restart). After upgrading `agent-sandbox`, verify `TestSandboxIsolation`.
 
 ## Known limitations
 

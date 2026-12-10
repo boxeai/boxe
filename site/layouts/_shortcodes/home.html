@@ -7,7 +7,7 @@
     <div class="bx-wrap">
       <div class="bx-dateline">
         <span><span class="bx-dateline__sq" aria-hidden="true"></span>BOXE // KUBERNETES AGENT SANDBOXES</span>
-        <span>KATA MICROVMS + NODE-SIDE ENFORCEMENT</span>
+        <span>KATA MICROVMS + EXTERNAL ENFORCEMENT</span>
         <span class="bx-dateline__status">PRE-RELEASE · TESTED ON KIND</span>
       </div>
 
@@ -83,9 +83,9 @@
 
             <div class="bx-ring-diagram__egress-bar">
               <div class="bx-ring-diagram__node">
-                <span class="bx-ring-diagram__k">NODE</span>
-                <strong>nftables + Tunnel</strong>
-                <span>veth redirect · mTLS cert</span>
+                <span class="bx-ring-diagram__k">NODE FENCE</span>
+                <strong>Cilium NetworkPolicy</strong>
+                <span>TCP 8443 only · zero DaemonSets</span>
               </div>
               <span class="bx-ring-diagram__arrow" aria-hidden="true">→</span>
               <div class="bx-ring-diagram__node">
@@ -349,7 +349,7 @@
             <strong>Agent Substrate</strong>
             <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>
           </div>
-          <p>The security model boxe reimplements: identity outside the Sandbox, a node-side Tunnel, and credential injection at the gateway.</p>
+          <p>The security model boxe reimplements: external Sandbox identity, default-deny egress policy, and credential injection at a shared gateway.</p>
         </a>
       </div>
 
