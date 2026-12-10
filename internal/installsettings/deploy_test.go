@@ -271,9 +271,10 @@ func TestRequiredCoversBinaries(t *testing.T) {
 	}
 	for _, f := range files {
 		base := filepath.Base(f)
-		// Skip tests, dispatcher, and forwarder (rendered into Sandbox pods
-		// by boxe-controller and checked in internal/sandboxrender).
-		if strings.HasSuffix(base, "_test.go") || base == "main.go" || strings.HasPrefix(base, "forwarder") || base == "identity_keys.go" {
+		// Skip tests, the dispatcher, helpers that are not subcommands, and
+		// forwarder (rendered into Sandbox pods by boxe-controller and
+		// checked in internal/sandboxrender).
+		if strings.HasSuffix(base, "_test.go") || base == "main.go" || base == "setup.go" || strings.HasPrefix(base, "forwarder") || base == "identity_keys.go" {
 			continue
 		}
 		b, err := os.ReadFile(f)

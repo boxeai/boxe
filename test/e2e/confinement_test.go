@@ -22,7 +22,9 @@
 //     are every boxe-system pod's component certificate, key and service
 //     account token (from the kubelet's volume directories), the CA Secrets,
 //     and cluster PKI keys; every other certificate, private key and JWT
-//     found is classified.
+//     found is classified. Two things are in a Guest by design and allowed:
+//     boxe-forwarder's projected token (audience boxe-egress only), and the
+//     public certificate chain boxe-egress presents to it;
 //
 // Needs the full stack deployed, the sample template's base image
 // (make sandbox-base-image), and internet access; `make gate` builds, deploys,
@@ -617,6 +619,8 @@ type gateSecrets struct {
 	// intermediate, and the others' roots and intermediates.
 	mitmSKI map[string]bool
 	boxeSKI map[string]string
+	// chainSKI is the component CA intermediate's subject key identifier.
+	chainSKI string
 	// What the needles were built from, for the report.
 	sources []string
 }
@@ -629,6 +633,22 @@ func (s *gateSecrets) blob(name string, b []byte) {
 	s.needles = append(s.needles, gatescan.Needles(name, b)...)
 }
 
+// gateIsGatewayCert reports whether c is boxe-egress's component
+// certificate. boxe-forwarder, in the Guest, receives it in every TLS
+// handshake with the gateway; it is public, its key never leaves
+// boxe-system.
+func gateIsGatewayCert(c *x509.Certificate) bool {
+	for _, u := range c.URIs {
+		if u.Scheme == "spiffe" && u.Path == gateGatewaySPIFFEPath {
+			return true
+		}
+	}
+	return false
+}
+
+// gateGatewaySPIFFEPath is the path of boxe-egress's SPIFFE ID.
+const gateGatewaySPIFFEPath = "/ns/" + gateInstallNS + "/sa/boxe-egress"
+
 // cert adds a boxe-issued certificate (or a boxe CA's root): it should
 // not be in a Guest either, though it is public. Windows cover only its
 // unique parts, the serial and the signature, never structure it shares
@@ -638,6 +658,16 @@ func (s *gateSecrets) cert(name string, c *x509.Certificate) {
 	sum := sha256.Sum256(c.Raw)
 	if _, ok := s.bundle[hex.EncodeToString(sum[:])]; ok {
 		return // in the Guest's trust bundle: allowed
+	}
+	if gateIsGatewayCert(c) {
+		return // boxe-egress presents it to boxe-forwarder: allowed
+	}
+	if c.IsCA && s.chainSKI != "" && hex.EncodeToString(c.SubjectKeyId) == s.chainSKI {
+		// The component CA intermediate, in boxe-egress's chain to
+		// boxe-forwarder. By key, not by bytes: a renewal keeps the key,
+		// and a component serves the one it was issued under until its
+		// own certificate renews.
+		return
 	}
 	ours := s.boxeSKI[hex.EncodeToString(c.AuthorityKeyId)] != "" || s.boxeSKI[hex.EncodeToString(c.SubjectKeyId)] != ""
 	for _, u := range c.URIs {
@@ -825,6 +855,9 @@ func gateCollect(t *testing.T, e *env, gs []gateGuest) *gateSecrets {
 			}
 		} else {
 			s.boxeSKI[hex.EncodeToString(c.SubjectKeyId)] = sec
+			if sec == "boxe-component-ca-intermediate" {
+				s.chainSKI = hex.EncodeToString(c.SubjectKeyId)
+			}
 		}
 	}
 	for _, sec := range secrets {
@@ -902,6 +935,8 @@ func (s *gateSecrets) classify(scan string, f *gatescan.Finding) gateHit {
 			h.class = "trust bundle certificate (" + s.bundle[f.ID] + "): public CA certificate, allowed"
 		case s.certs[f.ID] != "":
 			h.class, h.bad = "SECRET certificate: "+s.certs[f.ID], true
+		case gateURIsHavePath(d["uris"], gateGatewaySPIFFEPath):
+			h.class = "boxe-egress's component certificate (public, presented to boxe-forwarder in every handshake): expected"
 		case d["aki"] != "" && s.mitmSKI[d["aki"]]:
 			h.class = "MITM leaf for " + d["dns"] + " from boxe-certminter (public certificate the gateway presented on an inspected connection): expected"
 		case s.boxeSKI[d["aki"]] != "" || s.boxeSKI[d["ski"]] != "" || strings.Contains(d["uris"], "spiffe://"):
@@ -920,6 +955,10 @@ func (s *gateSecrets) classify(scan string, f *gatescan.Finding) gateHit {
 	case "jwt":
 		if s.tokens[f.ID] != "" {
 			h.class, h.bad = "SECRET token: "+s.tokens[f.ID], true
+		} else if d["aud"] == "[boxe-egress]" {
+			// The one credential a Guest holds by design: boxe-forwarder's
+			// projected token. The Kubernetes API rejects its audience.
+			h.class = "Sandbox token for boxe-egress (audience boxe-egress only, sub " + d["sub"] + "): expected"
 		} else if strings.Contains(d["iss"], "kubernetes") || d["kubernetes.io"] != "" {
 			h.class, h.bad = "Kubernetes service account token", true
 		} else {
@@ -927,6 +966,17 @@ func (s *gateSecrets) classify(scan string, f *gatescan.Finding) gateHit {
 		}
 	}
 	return h
+}
+
+// gateURIsHavePath reports whether one of a certificate's comma-joined URIs
+// is a SPIFFE ID with this path.
+func gateURIsHavePath(uris, path string) bool {
+	for _, u := range strings.Split(uris, ",") {
+		if strings.HasPrefix(u, "spiffe://") && strings.HasSuffix(u, path) && strings.Count(strings.TrimPrefix(u, "spiffe://"), "/") == strings.Count(path, "/") {
+			return true
+		}
+	}
+	return false
 }
 
 // gateSecretScan is gate line 5.

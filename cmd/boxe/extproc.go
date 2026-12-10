@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -22,8 +21,6 @@ import (
 	"google.golang.org/grpc/keepalive"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 
 	credproviderv1 "github.com/boxeai/boxe/api/proto/boxe/credprovider/v1"
 	identityv1 "github.com/boxeai/boxe/api/proto/boxe/identity/v1"
@@ -107,12 +104,7 @@ func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	log.Info("dns relay upstreams", "upstreams", upstreams)
 
-	var cfg *rest.Config
-	if *kubeconfig == "" {
-		cfg, err = rest.InClusterConfig()
-	} else {
-		cfg, err = clientcmd.BuildConfigFromFlags("", *kubeconfig)
-	}
+	cfg, err := kubeConfig(*kubeconfig)
 	if err != nil {
 		return err
 	}
@@ -120,15 +112,10 @@ func runExtproc(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	src, err := tlsconfig.NewSource(*certFile, *keyFile, *trust, tlsconfig.WithOnRotate(func(leaf *x509.Certificate) {
-		id, _ := spiffeid.FromCertificate(leaf)
-		log.Info("component certificate loaded", "id", id.String(), "serial", leaf.SerialNumber.Text(16),
-			"not_after", leaf.NotAfter.UTC().Format(time.RFC3339))
-	}))
+	src, err := componentCertificate(ctx, log, *certFile, *keyFile, *trust)
 	if err != nil {
-		return fmt.Errorf("loading component certificate: %w", err)
+		return err
 	}
-	go src.Watch(ctx)
 
 	tables := &egress.Tables{Log: log, Recent: recentTables, Retain: 24 * time.Hour, BodyLimit: uint32(*bodyLimit)}
 	reg := decisionlog.NewRegistry()

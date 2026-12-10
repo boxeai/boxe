@@ -472,27 +472,14 @@ func (w *Watcher) LiveTables() (map[string]Table, map[string]*policy.Policy, boo
 		return nil, nil, false
 	}
 	tables, policies := map[string]Table{}, map[string]*policy.Policy{}
-	for _, obj := range w.pods.GetStore().List() {
-		pod, ok := podOf(obj)
-		if !ok || pod.DeletionTimestamp != nil {
-			continue
-		}
-		name := sandboxbinding.SandboxName(pod)
-		if name == "" {
-			continue
-		}
-		sbx, _ := w.Sandbox(pod.Namespace, name)
-		b := sandboxbinding.Compute(pod, sbx, w.TrustDomain)
-		if !b.State.HasIdentity() {
-			continue
-		}
+	w.identified(func(b sandboxbinding.Binding) {
 		p, err := w.Policy(b.Namespace, b.SelectionLabels)
 		if err != nil || !p.Selected() {
-			continue
+			return
 		}
 		t := NewTable(p)
 		tables[t.Key], policies[t.Key] = t, p
-	}
+	})
 	return tables, policies, true
 }
 

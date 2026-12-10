@@ -187,6 +187,18 @@ func carRenew(t *testing.T, secret string) *x509.Certificate {
 	return renewed
 }
 
+// carLastLines is the end of a kubectl logs output, for a timeout's message.
+func carLastLines(out string, err error, n int) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	if err != nil {
+		return fmt.Sprintf("kubectl logs: %v: %s", err, strings.Join(lines, " | "))
+	}
+	return strings.Join(lines, " | ")
+}
+
 // Disruptive, runs alone: suspends the CronJob boxe-ca-publish and renews the cluster's intermediates.
 func TestCARotation(t *testing.T) {
 	// The bundles must not change while the intermediates renew: the
@@ -334,7 +346,7 @@ spec:
 		serial := chain[0].SerialNumber.Text(16)
 		carEventually(t, 3*time.Minute, "boxe-identity loads component certificate "+serial, func() (bool, string) {
 			out, err := carKubectlTry("", "-n", carSys, "logs", "deploy/boxe-identity", "-c", "server", "--since=10m")
-			return err == nil && strings.Contains(out, "component certificate loaded") && strings.Contains(out, serial), ""
+			return err == nil && strings.Contains(out, "component certificate loaded") && strings.Contains(out, serial), carLastLines(out, err, 3)
 		})
 		// A new Sandbox runs cleanly with the renewed component intermediate.
 		carSandbox(t, "car-c")

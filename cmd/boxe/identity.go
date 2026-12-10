@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -142,15 +141,10 @@ func runIdentityServer(ctx context.Context, args []string, log *slog.Logger) err
 	if err != nil {
 		return err
 	}
-	src, err := tlsconfig.NewSource(*certFile, *keyFile, *trust, tlsconfig.WithOnRotate(func(leaf *x509.Certificate) {
-		id, _ := spiffeid.FromCertificate(leaf)
-		log.Info("component certificate loaded", "id", id.String(), "serial", leaf.SerialNumber.Text(16),
-			"not_after", leaf.NotAfter.UTC().Format(time.RFC3339))
-	}))
+	src, err := componentCertificate(ctx, log, *certFile, *keyFile, *trust)
 	if err != nil {
-		return fmt.Errorf("loading component certificate: %w", err)
+		return err
 	}
-	go src.Watch(ctx)
 
 	servingCert := &identity.ServingCertificate{Dir: *issuerTLS, Host: issuerURL.Hostname()}
 	if err := servingCert.Reload(); err != nil {

@@ -35,6 +35,7 @@ MUTATIONS=(
   "pod-runtime-class|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's allowed-RuntimeClass rule on Sandbox pods"
   "pod-token|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's automountServiceAccountToken: false rule on Sandbox pods"
   "pod-probes|deploy/charts/boxe/templates/boxe-sandbox-pod.yaml|./internal/sandboxpod|^TestSandboxPodPolicy$|admission's exec-only probe rule on Sandbox pods"
+  "class-own-labels|deploy/charts/boxe/templates/boxe-sandbox-class.yaml|./internal/sandboxreconcile|^TestClassOwnLabelGuard$|admission's guard on a class's own boxe.ai/ labels on a Sandbox pod"
   "egress-runtime-class|internal/egress/authn.go|./internal/egress|^TestAuthenticate|boxe-egress's refusal of a Sandbox pod off the allowed RuntimeClasses"
   "identity-runtime-class|internal/identity/token.go|./internal/identity|^TestMintSandboxToken|boxe-identity's refusal to mint a Sandbox Token for a pod off the allowed RuntimeClasses"
 )
@@ -78,6 +79,9 @@ old_new() {
   pod-probes)
     OLD=$'  - expression: size(variables.badProbes) == 0\n'
     NEW=$'  - expression: "true"\n' ;;
+  class-own-labels)
+    OLD=$'      size(variables.newClassLabels) == 0 ||'
+    NEW=$'      true ||' ;;
   egress-runtime-class)
     OLD=$'\tif !sandboxpod.RuntimeClassAllowed(pod, a.AllowedRuntimeClasses) {'
     NEW=$'\tif false {' ;;

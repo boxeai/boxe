@@ -37,7 +37,7 @@ Policies select Sandboxes only on `boxe.ai/` labels; all other pod labels are ig
 | Key | Target | Meaning & enforcement |
 |---|---|---|
 | `boxe.ai/class` | Label on Sandbox pods/templates | SandboxClass name. Set only by `boxe-controller` / `agent-sandbox` (`boxe-class-label`). |
-| `boxe.ai/<custom>` | Label on Sandbox pods | Up to 8 class-defined policy selection labels. |
+| `boxe.ai/<custom>` | Label on Sandbox pods | Up to 8 class-defined policy selection labels. On a Sandbox pod, set only by `agent-sandbox` (`boxe-class-label`). |
 | `boxe.ai/sandbox` | Derived selection label (never on pods) | Sandbox identity name (≤63 chars). Forbidden on objects (`boxe-sandbox-label`). |
 | `boxe.ai/enabled: "true"` | Label on sandbox namespaces | Opts a namespace into `boxe-controller`'s `boxe-fence` NetworkPolicy (admin-set). |
 | `boxe.ai/fenced: "true"` | Label on fenced Namespaces & Sandbox pods | Marks fenced namespaces (`boxe-controller` only) and stamps Sandbox pods immutably at `CREATE` (`boxe-fence-*`). Ignored by policy selectors. |

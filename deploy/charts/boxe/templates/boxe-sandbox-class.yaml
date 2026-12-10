@@ -153,14 +153,19 @@ spec:
   policyName: boxe-sandbox-owner
   validationActions: [Deny]
 ---
-# boxe-class-label: the selection label boxe.ai/class is boxe's.
-# Policies select a class's Sandboxes on it, so nobody may give it to a pod
-# that is not a Sandbox of that class. boxe-controller writes it into the
-# SandboxTemplates it renders, and agent-sandbox's controller copies it onto
-# the pod it creates from one (boxe-backend-writer keeps those objects
-# theirs). Anyone else adding or changing it on a pod is refused. An update
-# that leaves it as it was is not checked (kubelet, garbage collector,
-# finalizers).
+# boxe-class-label: the class labels are boxe's: boxe.ai/class and the
+# boxe.ai/ labels a SandboxClass adds. Policies select a class's Sandboxes on
+# them, so nobody may give one to a pod that is not a Sandbox of that class.
+# boxe-controller writes them into the SandboxTemplates it renders, and
+# agent-sandbox's controller copies them onto the pod it creates from one
+# (boxe-backend-writer keeps those objects theirs). Anyone else adding or
+# changing boxe.ai/class on any pod, or any other boxe.ai/ label on a
+# Sandbox's pod, is refused. Other pods may carry boxe.ai/ labels (the
+# components' own do): a pod that is not a Sandbox's is not selected by any
+# policy, and boxe-sandbox-owner keeps it from becoming one. boxe.ai/sandbox
+# and boxe.ai/fenced have their own policies. An update that leaves a label
+# as it was, or removes one, is not checked (kubelet, garbage collector,
+# finalizers; a policy only ever allows, so a missing label grants nothing).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: boxe-class-label}
@@ -175,6 +180,17 @@ spec:
   - name: oldLabel
     expression: >-
       request.operation != 'UPDATE' ? optional.none() : oldObject.metadata.?labels[?'boxe.ai/class']
+  - name: isSandboxPod
+    expression: >-
+      object.metadata.?ownerReferences.orValue([]).exists(r, r.apiVersion.startsWith('agents.x-k8s.io/'))
+  - name: oldLabels
+    expression: >-
+      request.operation != 'UPDATE' ? {} : oldObject.metadata.?labels.orValue({})
+  - name: newClassLabels
+    expression: >-
+      !variables.isSandboxPod ? [] : object.metadata.?labels.orValue({}).filter(k,
+        k.startsWith('boxe.ai/') && !(k in ['boxe.ai/class', 'boxe.ai/sandbox', 'boxe.ai/fenced']) &&
+        !(k in variables.oldLabels && variables.oldLabels[k] == object.metadata.labels[k]))
   validations:
   - expression: >-
       !variables.label.hasValue() ||
@@ -183,6 +199,13 @@ spec:
     message: >-
       boxe.ai/class is the SandboxClass selection label: only the agent-sandbox controller may set it on a pod;
       a policy selects a class's Sandboxes on it
+    reason: Forbidden
+  - expression: >-
+      size(variables.newClassLabels) == 0 ||
+      request.userInfo.username == 'system:serviceaccount:agent-sandbox-system:agent-sandbox-controller'
+    messageExpression: >-
+      variables.newClassLabels[0] + ' on a Sandbox pod is a class label: only the agent-sandbox controller may set it;
+      a policy selects Sandboxes on it'
     reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

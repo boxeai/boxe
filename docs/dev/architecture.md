@@ -57,7 +57,7 @@ Core constraints:
 | `boxe-controller` | Deployment | Reconciles `Sandbox` and `SandboxClass` into agent-sandbox objects (resolving `boxe-egress`'s ClusterIP for `boxe-forwarder`); reconciles per-namespace `boxe-fence` NetworkPolicies; writes policy/Sandbox status. |
 | `boxe ca-publish` | CronJob `boxe-ca-publish` (every minute) | Publishes each CA root from its intermediate Secret into its `ClusterTrustBundle` and merges public + MITM roots into the Guest trust bundle. |
 | Credential Providers | Deployments (`boxe-credprovider-k8s`, `boxe-credprovider-aws`) | Resolve Credential URIs over mTLS gRPC (`api/proto/boxe/credprovider/v1/`). Only providers touch secret stores. |
-| `boxectl` | CLI | Offline policy `test`/`explain`/`lint` and Sandbox lifecycle commands on the user's kubeconfig. |
+| `boxectl` | CLI | Offline policy `test`/`explain`/`lint`, and Sandbox lifecycle commands and read-only install checks (`doctor`) on the user's kubeconfig. |
 
 All cluster components and the `boxe-forwarder` sidecar share one multi-command server binary and container image (`cmd/boxe`, image `<registry>/boxe:<tag>`), dispatched by subcommand while keeping each workload's Deployment/CronJob, ServiceAccount, RBAC, and volume mounts strictly isolated. Zero boxe DaemonSets run on sandbox nodes. Control plane and gateway run on separate nodes from dedicated, tainted sandbox nodes.
 
@@ -117,7 +117,7 @@ Key Envoy and consistency invariants:
 
 - **Admission policies (`deploy/charts/boxe/templates/`):** All run in-process via CEL `ValidatingAdmissionPolicy` / `MutatingAdmissionPolicy` (no webhooks):
   - Pod & fence: `boxe-sandbox-pod` (allows `projected.sources[].serviceAccountToken` only with `audience == 'boxe-egress'` and `expirationSeconds <= 3600`), `boxe-fence-pod-stamp`, `boxe-fence-pod-label`, `boxe-fence-netpol-writers`, `boxe-fence-namespace-label`.
-  - Classes, labels & backend: `boxe-sandbox-class-use`, `boxe-backend-writer` (only `boxe-controller` creates templates/warm pools/claims and only `agent-sandbox` writes its Sandboxes), `boxe-sandbox-owner`, `boxe-class-label` (pods), `boxe-sandbox-label` (pods).
+  - Classes, labels & backend: `boxe-sandbox-class-use`, `boxe-backend-writer` (only `boxe-controller` creates templates/warm pools/claims and only `agent-sandbox` writes its Sandboxes), `boxe-sandbox-owner`, `boxe-class-label` (`boxe.ai/class` on any pod, a class's own `boxe.ai/` labels on Sandbox pods), `boxe-sandbox-label` (pods).
   - CA issuers: `boxe-ca-issuer-guard` (scoped to `boxe-system`; restricts `Certificate`s referencing boxe's CA `Issuer`s to boxe's seven expected certificates with exact issuer, `secretName`, and subject/CA constraints, and restricts `CertificateRequest`s to `system:serviceaccount:cert-manager:cert-manager`).
 - **Install settings:** Immutable ConfigMap `boxe-system/boxe-install` supplies `trustDomain`, `sandboxRuntimeClasses`, and `credentialProviders` to every component as required env vars. Authenticated users may `get` it for `boxectl`. See [install settings](../reference/install-settings.md).
 - **Observability:** Every enforcement point emits one structured decision event per decision (rate-limited per Sandbox at 100/s burst 1000 with suppression summaries; see [decision events](../reference/decision-events.md)). Prometheus metrics cover decisions, log health, freshness, policy state, and reconciles; optional alert rules live in [`deploy/monitoring/prometheus-rules.yaml`](../../deploy/monitoring/prometheus-rules.yaml).

@@ -7,8 +7,6 @@ import (
 	"time"
 
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/boxeai/boxe/internal/capublish"
 )
@@ -27,12 +25,7 @@ func runCAPublish(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	var rc *rest.Config
-	if *kubeconfig == "" {
-		rc, err = rest.InClusterConfig()
-	} else {
-		rc, err = clientcmd.BuildConfigFromFlags("", *kubeconfig)
-	}
+	rc, err := kubeConfig(*kubeconfig)
 	if err != nil {
 		return err
 	}

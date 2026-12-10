@@ -14,8 +14,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/decisionlog"
@@ -60,12 +58,7 @@ func runController(ctx context.Context, args []string, log *slog.Logger) error {
 	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
 		return err
 	}
-	var cfg *rest.Config
-	if *kubeconfig == "" {
-		cfg, err = rest.InClusterConfig()
-	} else {
-		cfg, err = clientcmd.BuildConfigFromFlags("", *kubeconfig)
-	}
+	cfg, err := kubeConfig(*kubeconfig)
 	if err != nil {
 		return err
 	}

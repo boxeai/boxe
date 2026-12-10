@@ -8,6 +8,16 @@ description: Troubleshoot denials, read decision events and metrics, handle aler
 
 Runbook for operating a boxe install in namespace `boxe-system`.
 
+## Check the install first
+
+Before any other troubleshooting, run [`boxectl doctor`](../reference/boxectl.md#doctor) against the cluster and the sandbox namespace in question:
+
+```shell
+boxectl doctor -n research
+```
+
+It reads (never writes) the CRDs, `agent-sandbox`, `boxe-install`, the `boxe-system` Deployments, RuntimeClasses, sandbox nodes, trust bundles, and the namespace's labels, `SandboxClass` access, and `EgressPolicy` status, and prints a fix under each `warn` or `fail`. A check your RBAC cannot read is `unknown`, not a pass. It exits `1` when any check fails.
+
 ## Troubleshoot a denied request
 
 1. **Read decision events across every replica** (`kubectl logs deploy/...` reads only one pod):

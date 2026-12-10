@@ -143,7 +143,7 @@ kubectl get nodes -l boxe.ai/sandbox-node=true -o custom-columns=NAME:.metadata.
 
 Confirm all four `ClusterTrustBundle`s exist (`component-identity`, `egress-mitm`, `guest-trust`, `public-roots`, within 1–2 minutes) and every sandbox node keeps `boxe.ai/sandbox-node`.
 
-Build `boxectl` and verify end to end starting at [quickstart step 4](quickstart.md#4-create-a-sandbox):
+Build `boxectl` (each GitHub release also carries it prebuilt for Linux and macOS, with checksums signed by `cosign`) and verify end to end starting at [quickstart step 4](quickstart.md#4-create-a-sandbox); `boxectl doctor -n <namespace>` runs the checks on this page, and a namespace's, in one command:
 
 ```shell
 go build -o bin/boxectl ./cmd/boxectl && export PATH="$PWD/bin:$PATH"
