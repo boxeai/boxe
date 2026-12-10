@@ -67,6 +67,8 @@ var sandboxSpecFields = map[string]noWidenField{
 	"spec.resources":        {absent: "the class's default size"},
 	"spec.resources.cpu":    {absent: "the class's default CPU"},
 	"spec.resources.memory": {absent: "the class's default memory"},
+	"spec.fromSnapshot":     {absent: "cold boot from image; grants nothing"},
+	"spec.paused":           {absent: "running (not paused); grants nothing"},
 }
 
 // walkSpec holds a schema to the no-widening rule (docs/dev/design-decisions.md,
@@ -252,17 +254,22 @@ func TestSandboxCRDSchema(t *testing.T) {
 			}
 		})
 	}
-	t.Run("spec is immutable", func(t *testing.T) {
+	t.Run("spec is immutable except paused", func(t *testing.T) {
 		u := &unstructured.Unstructured{}
 		u.SetAPIVersion(v1alpha1.GroupVersion.String())
 		u.SetKind("Sandbox")
 		if err := c.Get(ctx, client.ObjectKey{Namespace: "default", Name: "ok"}, u); err != nil {
 			t.Fatal(err)
 		}
-		_ = unstructured.SetNestedField(u.Object, "other", "spec", "className")
-		err := c.Update(ctx, u)
-		if err == nil || !strings.Contains(err.Error(), "spec cannot be changed") {
+		bad := u.DeepCopy()
+		_ = unstructured.SetNestedField(bad.Object, "other", "spec", "className")
+		err := c.Update(ctx, bad)
+		if err == nil || !strings.Contains(err.Error(), "spec.className is immutable") {
 			t.Fatalf("class changed: %v", err)
+		}
+		_ = unstructured.SetNestedField(u.Object, true, "spec", "paused")
+		if err := c.Update(ctx, u); err != nil {
+			t.Fatalf("toggling spec.paused refused: %v", err)
 		}
 	})
 }

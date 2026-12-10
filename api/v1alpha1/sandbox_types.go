@@ -41,14 +41,15 @@ type Sandbox struct {
 	Status SandboxStatus `json:"status,omitempty"`
 }
 
-// SandboxSpec is what the Sandbox is made from. It is immutable: a
-// different class or image is a different Sandbox.
+// SandboxSpec is what the Sandbox is made from. Every field except paused is
+// immutable: a different class, image, or snapshot is a different Sandbox.
 //
 // v1alpha1 has no lifetime fields. Every field's absence must allow less:
 // an absent image or size is the class's default, and an absent command,
 // args or env is the image's own and the class's.
 //
-// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="a Sandbox's spec cannot be changed; delete it and create another"
+// +kubebuilder:validation:XValidation:rule="has(self.image) == has(oldSelf.image) && has(self.command) == has(oldSelf.command) && has(self.args) == has(oldSelf.args) && has(self.env) == has(oldSelf.env) && has(self.resources) == has(oldSelf.resources) && has(self.fromSnapshot) == has(oldSelf.fromSnapshot)",message="only spec.paused may be changed on an existing Sandbox; delete it and create another"
+// +kubebuilder:validation:XValidation:rule="!has(self.fromSnapshot) || (!has(self.image) && !has(self.command) && !has(self.args) && !has(self.env))",message="fromSnapshot cannot be combined with image, command, args, or env"
 type SandboxSpec struct {
 	// ClassName names the SandboxClass the Sandbox is made from. The
 	// requester needs the verb use on that class in the Sandbox's
@@ -57,6 +58,7 @@ type SandboxSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.className is immutable"
 	ClassName string `json:"className"`
 	// Image replaces the class's default image. It must equal the default
 	// or match the class's image.allowed, else the Sandbox is refused
@@ -65,17 +67,20 @@ type SandboxSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=512
 	// +kubebuilder:validation:Pattern=`^[^\s]+$`
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.image is immutable"
 	Image string `json:"image,omitempty"`
 	// Command replaces the image's ENTRYPOINT. Literal: no $(VAR)
 	// expansion.
 	// +optional
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.command is immutable"
 	Command []CommandArg `json:"command,omitempty"`
 	// Args replaces the image's CMD. Literal: no $(VAR) expansion.
 	// +optional
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.args is immutable"
 	Args []CommandArg `json:"args,omitempty"`
 	// Env adds variables to container main. A name the class or boxe
 	// already sets is refused (EnvNotAllowed): env only adds.
@@ -83,17 +88,32 @@ type SandboxSpec struct {
 	// +kubebuilder:validation:MaxItems=32
 	// +listType=map
 	// +listMapKey=name
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.env is immutable"
 	Env []EnvVar `json:"env,omitempty"`
 	// Resources replaces the class's default size. Each value set must be
 	// above zero and at most the class's max (its default when the class
 	// sets no max), else the Sandbox is refused (ResourcesNotAllowed).
 	// +optional
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.resources is immutable"
 	Resources *ResourcesMax `json:"resources,omitempty"`
+	// FromSnapshot names a Ready SandboxSnapshot in the same namespace to
+	// restore (template resume or live N-way fork). Cannot be combined with
+	// image, command, args, or env.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec.fromSnapshot is immutable"
+	FromSnapshot *string `json:"fromSnapshot,omitempty"`
+	// Paused suspends the Firecracker VM's vCPUs in place and immediately
+	// closes its host-side egress terminator while retaining RAM and disk.
+	// +optional
+	Paused bool `json:"paused,omitempty"`
 }
 
 // SandboxPhase summarises the Sandbox's state for people. Read the
 // conditions for the reason.
-// +kubebuilder:validation:Enum=Pending;Ready;Failed
+// +kubebuilder:validation:Enum=Pending;Ready;Paused;Failed
 type SandboxPhase string
 
 const (
@@ -102,6 +122,8 @@ const (
 	SandboxPending SandboxPhase = "Pending"
 	// SandboxReady: bound to a running, ready Pod with an identity.
 	SandboxReady SandboxPhase = "Ready"
+	// SandboxPaused: vCPUs paused in place and host egress terminator closed.
+	SandboxPaused SandboxPhase = "Paused"
 	// SandboxFailed: boxe-controller created no Pod, or the Pod of this
 	// name is not this Sandbox's (condition PodCreated is False).
 	SandboxFailed SandboxPhase = "Failed"
@@ -122,6 +144,10 @@ const (
 	ReasonImageNotAllowed     = "ImageNotAllowed"
 	ReasonResourcesNotAllowed = "ResourcesNotAllowed"
 	ReasonEnvNotAllowed       = "EnvNotAllowed"
+	ReasonSnapshotNotFound    = "SnapshotNotFound"
+	ReasonSnapshotNotReady    = "SnapshotNotReady"
+	ReasonClassChanged        = "ClassChanged"
+	ReasonPaused              = "Paused"
 	ReasonPodNotOwned         = "PodNotOwned"
 	ReasonPodRefused          = "PodRefused"
 	ReasonNotBound            = "NotBound"

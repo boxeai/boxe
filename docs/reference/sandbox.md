@@ -41,6 +41,8 @@ spec:
 | `spec.resources` | object | class default | Requests == limits; Kata sizes the VM from them. |
 | `spec.resources.cpu` | quantity | class default | >0 and ≤ class max. Enforced via in-Guest cgroup only; see [residual risks](../security.md#residual-risks). |
 | `spec.resources.memory` | quantity | class default | >0 and ≤ class max. |
+| `spec.fromSnapshot` | string | none | Ready `SandboxSnapshot` name in the same namespace (template resume or live N-way fork). Cannot be combined with `image`, `command`, `args`, or `env`. |
+| `spec.paused` | bool | `false` | Pause vCPUs in place and immediately close the host egress terminator (keeps RAM and disk). Only mutable field on `spec`. |
 
 ## Status
 
