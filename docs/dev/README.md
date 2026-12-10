@@ -126,9 +126,9 @@ Key e2e environment switches: `BOXE_E2E_KEEP=1` (keep namespaces), `BOXE_E2E_REB
 
 ## Releases
 
-Tagged `v<MAJOR.MINOR.PATCH[-PRERELEASE]>`. `hack/release.sh` builds `linux/amd64` and `linux/arm64` binaries and images (`Dockerfile.release`), verifies and packages the Helm chart, and pushes to `RELEASE_REGISTRY` (default `ghcr.io/<owner>/boxe`) with SLSA provenance, SBOMs, and `bin/release/<version>/digests.txt`.
+Tagged `v<MAJOR.MINOR.PATCH[-PRERELEASE]>`. `hack/release.sh` builds `linux/amd64` and `linux/arm64` binaries and images (`Dockerfile.release`), verifies and packages the Helm chart, and pushes to `RELEASE_REGISTRY` (default `ghcr.io/<owner>/boxe`) with SLSA provenance, SBOMs, and `bin/release/<version>/digests.txt`. It also builds `boxectl` for Linux and macOS (`amd64`, `arm64`) into `bin/release/<version>/boxectl/` with a checksums file.
 
-To cut a release: run `make gate-full GATE_TIMING=production`, then push an annotated `v*` tag. `.github/workflows/release.yaml` re-runs CI checks, publishes images and chart via `hack/release.sh`, and keyless-signs every digest with `cosign`. First-time packages on GHCR must be switched to public in GitHub settings.
+To cut a release: run `make gate-full GATE_TIMING=production`, then push an annotated `v*` tag. `.github/workflows/release.yaml` re-runs CI checks, publishes images and chart via `hack/release.sh`, keyless-signs every digest with `cosign`, and creates the GitHub release with the `boxectl` binaries, their checksums, and the checksums' `cosign` bundle. First-time packages on GHCR must be switched to public in GitHub settings.
 
 ## Docs and website
 

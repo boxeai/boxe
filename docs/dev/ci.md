@@ -14,7 +14,7 @@ description: GitHub Actions workflows, schedules, rules, and local commands.
 | [`fuzz`](../../.github/workflows/fuzz.yaml) | Affected targets (3 min each) | | Nightly: all targets (10 min each) | | All targets |
 | [`e2e`](../../.github/workflows/e2e.yaml) | Smoke suites when runner/cluster config changes | | Nightly smoke; Sunday full (`linux/amd64`, production timings) | | Smoke, full, or `-f run=<regexp>` |
 | [`fresh-cluster`](../../.github/workflows/fresh-cluster.yaml) | | | | | Runs `docs/install.md` & `docs/quickstart.md` via `hack/doc-run.py` |
-| [`release`](../../.github/workflows/release.yaml) | | | | Multi-arch images, chart, cosign | |
+| [`release`](../../.github/workflows/release.yaml) | | | | Multi-arch images, chart, `boxectl` binaries, cosign | |
 | [`site`](../../.github/workflows/site.yaml) | Build check (on doc/site changes) | Build & deploy to Pages | | | Yes |
 
 The local kind gate ([the gate](README.md#the-gate)) is the arm64 pre-merge check; `e2e` covers `linux/amd64`.
@@ -22,7 +22,7 @@ The local kind gate ([the gate](README.md#the-gate)) is the arm64 pre-merge chec
 ## Key jobs and rules
 
 - **`ci`:** `Lint` runs `make verify lint vulncheck` (golangci-lint for `GOOS=linux` via `.golangci.yaml`, shellcheck, `helm lint --strict`). `Test` runs `make test policy-test build`. `Workflow audit` runs `make lint-workflows` (`actionlint` + `zizmor` pedantic). `Release build` runs `make release-dry-run VERSION=0.0.0-ci`.
-- **Workflow security rules:** Read-only `GITHUB_TOKEN` everywhere except `release` (`packages: write`, `id-token: write`) and `site` deploy (`pages: write`, `id-token: write`); all actions pinned by commit SHA; `persist-credentials: false`; event inputs passed via `env:`; no cache restored in `release`.
+- **Workflow security rules:** Read-only `GITHUB_TOKEN` everywhere except `release` (`contents: write` for the GitHub release, `packages: write`, `id-token: write`) and `site` deploy (`pages: write`, `id-token: write`); all actions pinned by commit SHA; `persist-credentials: false`; event inputs passed via `env:`; no cache restored in `release`.
 - **Fuzzing (`hack/fuzz.sh`):** Auto-discovers all `Fuzz*` targets. Nightly runs persist corpus in GitHub Actions cache; PR runs restore without saving. Treat any `FuzzDecide` crash as a potential policy bypass and fix before public discussion.
 - **e2e runner:** GitHub-hosted `ubuntu-latest` (4 CPUs, 16 GiB, `/dev/kvm`) using `BOXE_DOCKER=host` with a 10 GiB huge-page pool for Kata. Failed runs upload pod logs, events, kind logs, and `hugepages.txt` as `e2e-diagnostics` (7 days).
 - **`fresh-cluster`:** Executes shell blocks in [install.md](../install.md) and [quickstart.md](../quickstart.md) with [`hack/doc-run.py`](../../hack/doc-run.py) and verifies expected output blocks. Run it on demand after editing either guide (`gh workflow run fresh-cluster.yaml --ref <branch>`).
