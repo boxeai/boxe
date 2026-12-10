@@ -604,3 +604,33 @@ func (t *StreamTracker) ActiveCount(podUID string) int {
 	}
 	return 0
 }
+
+// The limiter forgets a pod once it is idle and its bucket has refilled,
+// and not before: a pod that reconnects mid-bucket keeps its spent tokens.
+func TestFrontendLimiterPrunesIdlePods(t *testing.T) {
+	l := newFrontendLimiter(1, 1, 1, 1000, 2, 1000, 2)
+	releaseConn, ok := l.acquirePodConn("busy", "10.0.0.1:1")
+	if !ok {
+		t.Fatal("first connection refused")
+	}
+	l.allowRate("spent")
+	l.allowRate("spent")
+	l.allowDNSRate("dns-spent")
+	l.allowDNSRate("dns-spent")
+	l.prune()
+	if _, ok := l.pods["busy"]; !ok {
+		t.Error("a pod holding a connection was forgotten")
+	}
+	if _, ok := l.pods["spent"]; !ok {
+		t.Error("a pod with a spent bucket was forgotten")
+	}
+	if _, ok := l.pods["dns-spent"]; !ok {
+		t.Error("a pod with a spent DNS bucket was forgotten")
+	}
+	releaseConn()
+	time.Sleep(10 * time.Millisecond) // the buckets refill at 1000 tokens a second
+	l.prune()
+	if len(l.pods) != 0 {
+		t.Errorf("idle pods kept: %d", len(l.pods))
+	}
+}

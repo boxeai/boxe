@@ -144,6 +144,7 @@ func (f *Frontend) Serve(ctx context.Context, ln net.Listener) error {
 	srvTLS.MaxVersion = tls.VersionTLS13
 	srvTLS.NextProtos = []string{h2conn.ALPN}
 
+	go f.limiter.run(ctx, time.Minute)
 	for {
 		raw, err := ln.Accept()
 		if err != nil {
@@ -576,6 +577,34 @@ func newFrontendLimiter(maxIP, maxPodConns, maxPodStreams int, rps float64, burs
 		dnsBurst:         dnsBurst,
 		ipConns:          map[netip.Addr]int{},
 		pods:             map[string]*podLimit{},
+	}
+}
+
+// prune forgets every pod that holds no connection or stream and whose rate
+// buckets have refilled: forgetting it changes no later decision, and without
+// it pods grows by one entry for every pod UID ever seen.
+func (l *frontendLimiter) prune() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for uid, p := range l.pods {
+		if len(p.conns) == 0 && p.streams == 0 &&
+			p.limiter.Tokens() >= float64(l.burst) && p.dnsLimiter.Tokens() >= float64(l.dnsBurst) {
+			delete(l.pods, uid)
+		}
+	}
+}
+
+// run prunes every interval until ctx is done.
+func (l *frontendLimiter) run(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			l.prune()
+		}
 	}
 }
 
