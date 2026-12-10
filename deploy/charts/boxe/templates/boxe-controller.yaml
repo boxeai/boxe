@@ -1,20 +1,16 @@
-# boxe-controller: writes each EgressPolicy's Accepted condition,
-# reconciles each boxe Sandbox into a SandboxClaim (rendering its
-# SandboxClass into a SandboxTemplate and an empty SandboxWarmPool first),
-# writes each SandboxClass's Accepted condition, and maintains per-namespace
-# NetworkPolicy fences. See cmd/boxe (controller), internal/policystatus,
-# internal/sandboxreconcile and internal/fence.
+# boxe-controller: writes each EgressPolicy's Accepted condition, reconciles
+# each boxe Sandbox directly into a Kata Pod of the same name owned by the
+# Sandbox, writes each SandboxClass's Accepted condition, and maintains
+# per-namespace NetworkPolicy fences. See cmd/boxe (controller),
+# internal/policystatus, internal/sandboxreconcile and internal/fence.
 #
-# The Sandbox reconciler creates claims as itself: the boxe-backend-writer
-# admission policy lets this service account, and no other, create claims,
-# templates and warm pools. It has no impersonate rule
-# (TestBoxeControllerCannotImpersonate): it can only ever act as itself.
-#
-# It reads what boxe-egress reads (Pods and Sandboxes, metadata only;
-# EgressPolicies), and writes only the status subresource of EgressPolicy.
-# It reads no Secret and holds no component certificate: it talks only to
-# the API server. One replica, Recreate: the status it writes is reporting
-# only (the gateway never reads it), so a gap during a restart costs
+# It reads what boxe-egress reads (Pods and Sandboxes; EgressPolicies),
+# creates Pods (never updates or patches existing Pods: it never adopts), and
+# writes only the status subresource of EgressPolicy, SandboxClass, and Sandbox.
+# It has no impersonate rule (TestBoxeControllerCannotImpersonate): it can only
+# ever act as itself. It reads no Secret and holds no component certificate: it
+# talks only to the API server. One replica, Recreate: the status it writes is
+# reporting only (the gateway never reads it), so a gap during a restart costs
 # nothing but freshness.
 apiVersion: v1
 kind: ServiceAccount
@@ -27,48 +23,34 @@ metadata: {name: boxe-controller}
 rules:
 - apiGroups: [""]
   resources: [pods]
-  verbs: [list, watch]
-- apiGroups: [agents.x-k8s.io]
+  verbs: [create, get, list, watch]
+# The boxe Sandbox reconciler: reads Sandboxes and SandboxClasses, creates
+# Kata Pods directly owned by the Sandbox (never updates existing Pods: it
+# never adopts), and writes Sandbox/SandboxClass/EgressPolicy status. Setting
+# blockOwnerDeletion on a Pod's ownerReference needs update on sandboxes/finalizers.
+- apiGroups: [boxe.ai]
   resources: [sandboxes]
   verbs: [get, list, watch]
-# The boxe Sandbox reconciler: it reads boxe Sandboxes and
-# writes their status; creates claims (never updates one: it
-# never adopts); creates the rendered templates and empty warm pools;
-# reads SandboxClasses and writes their status; and watches claimed pods
-# to look at a Sandbox again as soon as one changes.
-# Setting blockOwnerDeletion on an ownerReference needs update on the
-# owner's finalizers. Creating templates lets it write any pod label in any
-# namespace; it could already write any creator, and boxe-system is
-# admin-only.
-- apiGroups: [boxe.boxeai.github.io]
-  resources: [sandboxes]
-  verbs: [get, list, watch]
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxes/status]
   verbs: [patch]
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxes/finalizers]
   verbs: [update]
-- apiGroups: [extensions.agents.x-k8s.io]
-  resources: [sandboxclaims]
-  verbs: [create, get, list, watch]
-- apiGroups: [extensions.agents.x-k8s.io]
-  resources: [sandboxtemplates, sandboxwarmpools]
-  verbs: [create, get]
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxclasses]
   verbs: [get, list, watch]
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxclasses/status]
   verbs: [patch]
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [egresspolicies]
   verbs: [list, watch]
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [egresspolicies/status]
   verbs: [patch]
 # The per-namespace NetworkPolicy fence: writes boxe-fence in sandbox namespaces
-# and marks each namespace fenced (boxe.dev/fenced=true) once it is in place.
+# and marks each namespace fenced (boxe.ai/fenced=true) once it is in place.
 - apiGroups: [""]
   resources: [namespaces]
   verbs: [get, list, watch, patch]
@@ -108,7 +90,9 @@ spec:
   strategy: {type: Recreate}
   selector: {matchLabels: {app.kubernetes.io/name: boxe-controller}}
   template:
-    metadata: {labels: {app.kubernetes.io/name: boxe-controller}}
+    metadata:
+      labels: {app.kubernetes.io/name: boxe-controller}
+      annotations: { {{- include "boxe.settingsChecksum" . -}} }
     spec:
       serviceAccountName: boxe-controller
       {{- include "boxe.platformPlacement" . | nindent 6 }}

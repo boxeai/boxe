@@ -1,34 +1,28 @@
 # Objects for the boxe Sandbox e2e test (test/e2e/boxesandbox_test.go),
-# namespace boxe-e2e-boxesandbox, applied as boxe-controller (the template
-# and pool are agent-sandbox objects). alice may create boxe Sandboxes and,
-# so that admission (not RBAC) is what refuses her, agent-sandbox's
-# SandboxClaims, SandboxTemplates, SandboxWarmPools and Sandboxes; bob may
-# only read boxe Sandboxes. ServiceAccount bx-portal may create claims: it
-# stands for any other service account writing one.
+# namespace boxe-e2e-boxesandbox. alice may create boxe Sandboxes and, so that
+# admission (not RBAC) is what refuses her forging a Sandbox Pod or its labels,
+# Pods; bob may only read boxe Sandboxes. ServiceAccount bx-portal may create
+# Pods: it stands for any other service account trying to forge one.
 #
 # Class bx-e2e's pods can never be scheduled (placement names a node label
 # no node has), so no Guest starts: the test is about admission and the
-# reconciler. alice may use the class here. The template and pool
-# serve the claim the test writes as boxe-controller. The Sandbox that does reach
+# reconciler. alice may use the class here. The Sandbox that does reach
 # its Guest is TestSandboxCLI's; classes are TestSandboxClass's.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-boxesandbox, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: boxe-e2e-boxesandbox, labels: {boxe.ai/enabled: "true"}}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: bx-user, namespace: boxe-e2e-boxesandbox}
 rules:
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxes]
   verbs: [get, list, create, delete]
-- apiGroups: [extensions.agents.x-k8s.io]
-  resources: [sandboxclaims, sandboxtemplates, sandboxwarmpools]
-  verbs: [get, list, create, update, patch]
-- apiGroups: [agents.x-k8s.io]
-  resources: [sandboxes]
-  verbs: [get, list, create]
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [get, list, create, update, patch, delete]
+- apiGroups: [boxe.ai]
   resources: [sandboxclasses]
   resourceNames: [bx-e2e]
   verbs: [use]
@@ -37,7 +31,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: bx-reader, namespace: boxe-e2e-boxesandbox}
 rules:
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxes]
   verbs: [get, list]
 ---
@@ -61,11 +55,8 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: bx-portal, namespace: boxe-e2e-boxesandbox}
 rules:
-- apiGroups: [extensions.agents.x-k8s.io]
-  resources: [sandboxclaims, sandboxtemplates, sandboxwarmpools]
-  verbs: [get, create]
-- apiGroups: [agents.x-k8s.io]
-  resources: [sandboxes]
+- apiGroups: [""]
+  resources: [pods]
   verbs: [get, create]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -74,39 +65,13 @@ metadata: {name: bx-portal, namespace: boxe-e2e-boxesandbox}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: bx-portal}
 subjects: [{kind: ServiceAccount, name: bx-portal, namespace: boxe-e2e-boxesandbox}]
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: bx-e2e}
 spec:
   runtimeClassName: kata-qemu
   image: {default: "python:3.13-alpine"}
   resources: {default: {cpu: 250m, memory: 256Mi}}
-  labels: {boxe.dev/profile: bx-e2e}
+  labels: {boxe.ai/profile: bx-e2e}
   placement:
-    nodeSelector: {boxe.dev/bx-e2e-never: "true"}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: bx-tmpl, namespace: boxe-e2e-boxesandbox}
-spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata:
-      labels: {boxe.dev/profile: bx-e2e}
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      nodeSelector: {boxe.dev/bx-e2e-never: "true"}
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: main
-        image: python:3.13-alpine
-        command: [sleep, infinity]
-        resources: {limits: {memory: 256Mi}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: bx-tmpl, namespace: boxe-e2e-boxesandbox}
-spec:
-  replicas: 0
-  sandboxTemplateRef: {name: bx-tmpl}
+    nodeSelector: {boxe.ai/bx-e2e-never: "true"}

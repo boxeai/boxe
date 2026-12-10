@@ -17,7 +17,7 @@ func write(t *testing.T, name, data string) string {
 	return p
 }
 
-const head = "apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: EgressPolicy\n"
+const head = "apiVersion: boxe.ai/v1alpha1\nkind: EgressPolicy\n"
 
 // An unquoted y is a YAML bool; the API server refuses it as a namespace,
 // so it is an error and never replaced by the default.
@@ -91,7 +91,7 @@ spec:
 func TestLoadErrors(t *testing.T) {
 	dup := write(t, "dup.yaml", head+"metadata: {name: a}\nspec: {sandboxSelector: {}, rules: [{https: {hosts: [a.b]}}]}\n---\n"+head+"metadata: {name: a}\nspec: {sandboxSelector: {}, rules: [{https: {hosts: [a.b]}}]}\n")
 	other := write(t, "cm.yaml", "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: a}\n")
-	kind := write(t, "kind.yaml", "apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: EgressPolicyy\nmetadata: {name: a}\n")
+	kind := write(t, "kind.yaml", "apiVersion: boxe.ai/v1alpha1\nkind: EgressPolicyy\nmetadata: {name: a}\n")
 	twice := write(t, "twice.yaml", head+"metadata: {name: a}\nmetadata: {name: b}\n")
 	for name, p := range map[string]string{"duplicate": dup, "other kind": other, "mistyped kind": kind, "repeated key": twice} {
 		if _, err := Load([]string{p}, nil, ""); err == nil {

@@ -12,7 +12,7 @@ import (
 )
 
 // Reason is a decision event reason the relay emits
-// (docs/dev/contracts/decision-event.md, stage dns).
+// (docs/reference/decision-events.md, stage dns).
 type Reason string
 
 const (
@@ -40,7 +40,6 @@ type Event struct {
 	Reason      Reason            `json:"reason"`
 	Mode        string            `json:"mode"`
 	Sandbox     *EventSandbox     `json:"sandbox,omitempty"`
-	Node        string            `json:"node,omitempty"`
 	Policy      *EventPolicy      `json:"policy,omitempty"`
 	Rule        *EventRule        `json:"rule,omitempty"`
 	Destination *EventDestination `json:"destination,omitempty"`
@@ -55,7 +54,6 @@ type EventSandbox struct {
 	SandboxName string `json:"sandbox_name"`
 	SandboxUID  string `json:"sandbox_uid"`
 	PodUID      string `json:"pod_uid"`
-	ClaimUID    string `json:"claim_uid,omitempty"`
 }
 
 // EventPolicy is the Egress Policy whose rule decided.
@@ -92,11 +90,11 @@ type EventDNS struct {
 // Limiter, suppressed into summaries.
 type Events struct {
 	W io.Writer
-	// Instance is the emitting pod's name; Node the relay's node.
-	Instance, Node string
-	Now            func() time.Time
-	Limiter        *decisionlog.Limiter
-	Metrics        *decisionlog.Metrics
+	// Instance is the emitting pod's name.
+	Instance string
+	Now      func() time.Time
+	Limiter  *decisionlog.Limiter
+	Metrics  *decisionlog.Metrics
 
 	once sync.Once
 	w    *decisionlog.Writer
@@ -116,17 +114,16 @@ func (e *Events) Run(ctx context.Context, interval time.Duration) {
 }
 
 func (e *Events) newEvent(b sandboxbinding.Binding, transport string) *Event {
-	var instance, node string
+	var instance string
 	if e != nil {
-		instance, node = e.Instance, e.Node
+		instance = e.Instance
 	}
 	ev := &Event{
 		Level: "INFO", Msg: "boxe.decision", Schema: 1, Component: "dns-relay",
-		Instance: instance, Stage: "dns", Decision: "deny", Mode: "Enforce", Node: node,
+		Instance: instance, Stage: "dns", Decision: "deny", Mode: "Enforce",
 		Sandbox: &EventSandbox{
 			SPIFFEID: b.SPIFFEID, Namespace: b.Namespace, Name: b.IdentityName,
 			SandboxName: b.SandboxName, SandboxUID: string(b.SandboxUID), PodUID: string(b.PodUID),
-			ClaimUID: string(b.ClaimUID),
 		},
 		DNS: EventDNS{Transport: transport},
 	}

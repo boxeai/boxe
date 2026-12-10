@@ -10,7 +10,7 @@ import (
 	"github.com/boxeai/boxe/internal/credentialuri"
 )
 
-// k8sURI is the k8s.boxe.dev URI of a key of a Secret in the test
+// k8sURI is the k8s.boxe.ai URI of a key of a Secret in the test
 // namespace.
 func k8sURI(secret, key string) string { return credentialuri.K8s(ns, secret, key) }
 
@@ -201,7 +201,7 @@ func TestCredentialConflicts(t *testing.T) {
 				pol("b", withCred(httpsRule("api.example.com"), "x-api-key", "", "two", "k")),
 			},
 			rejected: []string{"a", "b"},
-			message:  "api.example.com:443 is named with different credentials: credential replaceHeaders x-api-key from boxe-secret://k8s.boxe.dev/research/one/k on https rule research/a rules[0], credential replaceHeaders x-api-key from boxe-secret://k8s.boxe.dev/research/two/k on https rule research/b rules[0]; give every rule naming it the same credential",
+			message:  "api.example.com:443 is named with different credentials: credential replaceHeaders x-api-key from boxe-secret://k8s.boxe.ai/research/one/k on https rule research/a rules[0], credential replaceHeaders x-api-key from boxe-secret://k8s.boxe.ai/research/two/k on https rule research/b rules[0]; give every rule naming it the same credential",
 		},
 		{
 			name: "different keys in one policy",
@@ -234,7 +234,7 @@ func TestCredentialConflicts(t *testing.T) {
 				pol("b", withRoutes(httpsRule("api.example.com"), rt("GET", "-"))),
 			},
 			rejected: []string{"a", "b"},
-			message: "api.example.com:443 is named with different credentials: credential replaceHeaders x-api-key from boxe-secret://k8s.boxe.dev/research/s/k on https rule research/a rules[0], none on https rule research/b rules[0]; " +
+			message: "api.example.com:443 is named with different credentials: credential replaceHeaders x-api-key from boxe-secret://k8s.boxe.ai/research/s/k on https rule research/a rules[0], none on https rule research/b rules[0]; " +
 				"give every rule naming it the same credential, for example by putting the credential on the namespace-wide rule too, or by excluding those Sandboxes from the namespace-wide policy's sandboxSelector with a NotIn expression",
 		},
 		{
@@ -373,9 +373,9 @@ func TestInvalidCredentialsReject(t *testing.T) {
 			v1alpha1.ReplaceHeader{Header: "X-Api-Key", CredentialURI: k8sURI("s", "k")}, jwt("x-api-key", "aud", 300)), "replaced by another entry too"},
 		{"neither URI nor JWT", bad(func(h *v1alpha1.ReplaceHeader) { h.CredentialURI = "" }), "exactly one of credentialUri, sandboxJwt"},
 		{"both URI and JWT", bad(func(h *v1alpha1.ReplaceHeader) { h.SandboxJWT = jwt("x", "aud", 300).SandboxJWT }), "exactly one of credentialUri, sandboxJwt"},
-		{"bad URI", bad(func(h *v1alpha1.ReplaceHeader) { h.CredentialURI = "boxe-secret://k8s.boxe.dev/a/b/" }), "credentialUri"},
+		{"bad URI", bad(func(h *v1alpha1.ReplaceHeader) { h.CredentialURI = "boxe-secret://k8s.boxe.ai/a/b/" }), "credentialUri"},
 		{"URI of another scheme", bad(func(h *v1alpha1.ReplaceHeader) { h.CredentialURI = "ate-secret://k8s.io/default/a/b/c" }), "credentialUri"},
-		{"URI with a query", bad(func(h *v1alpha1.ReplaceHeader) { h.CredentialURI = "boxe-secret://k8s.boxe.dev/a/b/c?x" }), "credentialUri"},
+		{"URI with a query", bad(func(h *v1alpha1.ReplaceHeader) { h.CredentialURI = "boxe-secret://k8s.boxe.ai/a/b/c?x" }), "credentialUri"},
 		{"sandboxJwt two audiences", withHeaders(httpsRule("api.example.com"), v1alpha1.ReplaceHeader{Header: "x", SandboxJWT: &v1alpha1.SandboxJWT{Audiences: []string{"a", "b"}, ExpirationSeconds: 300}}), "exactly one audience"},
 		{"sandboxJwt no audience", withHeaders(httpsRule("api.example.com"), v1alpha1.ReplaceHeader{Header: "x", SandboxJWT: &v1alpha1.SandboxJWT{ExpirationSeconds: 300}}), "exactly one audience"},
 		{"sandboxJwt audience with a space", withHeaders(httpsRule("api.example.com"), jwt("x", "a b", 300)), "printable ASCII"},
@@ -427,7 +427,7 @@ func TestInvalidCredentialsReject(t *testing.T) {
 // TestCRDReservedHeaders holds the CRD's CEL rule on header names to the
 // compiler's: Host and the gateway's own prefixes.
 func TestCRDReservedHeaders(t *testing.T) {
-	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.boxeai.github.io_egresspolicies.yaml")
+	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.ai_egresspolicies.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

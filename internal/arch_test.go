@@ -88,33 +88,25 @@ func TestPurePackagesStayFreeOfIO(t *testing.T) {
 	}
 }
 
-// --- 2. agent-sandbox coupling stays behind its three packages ---
+// --- 2. No agent-sandbox references anywhere in product, charts, or scripts ---
 
-func checkAgentSandboxCoupling(repoRelPath, src string) string {
-	if strings.HasSuffix(repoRelPath, "_test.go") || !strings.HasSuffix(repoRelPath, ".go") {
+var forbiddenAgentSandboxGroup = "agents." + "x-k8s.io"
+
+func checkNoAgentSandboxReferences(repoRelPath, src string) string {
+	if repoRelPath == "internal/arch_test.go" {
 		return ""
 	}
-	allowed := []string{
-		"internal/sandboxbinding/",
-		"internal/sandboxrender/",
-		"internal/sandboxreconcile/",
-	}
-	for _, prefix := range allowed {
-		if strings.HasPrefix(repoRelPath, prefix) {
-			return ""
-		}
-	}
-	if strings.Contains(src, "agents.x-k8s.io") {
-		return fmt.Sprintf("%s references agents.x-k8s.io outside internal/sandbox{binding,render,reconcile}", repoRelPath)
+	if strings.Contains(src, forbiddenAgentSandboxGroup) {
+		return fmt.Sprintf("%s references %s after agent-sandbox removal", repoRelPath, forbiddenAgentSandboxGroup)
 	}
 	return ""
 }
 
-func TestAgentSandboxCouplingIsolated(t *testing.T) {
+func TestNoAgentSandboxReferences(t *testing.T) {
 	root := repoRoot(t)
-	for _, dir := range []string{"api", "cmd", "internal"} {
+	for _, dir := range []string{"api", "cmd", "internal", "deploy/charts/boxe", "hack"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			if err != nil || d.IsDir() {
 				return err
 			}
 			b, err := os.ReadFile(path)
@@ -125,7 +117,7 @@ func TestAgentSandboxCouplingIsolated(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if msg := checkAgentSandboxCoupling(filepath.ToSlash(rel), string(b)); msg != "" {
+			if msg := checkNoAgentSandboxReferences(filepath.ToSlash(rel), string(b)); msg != "" {
 				t.Error(msg)
 			}
 			return nil
@@ -541,11 +533,8 @@ func TestArchChecksCatchMistakes(t *testing.T) {
 		t.Error("checkPurePackageDeps did not catch forbidden client-go dependency")
 	}
 
-	if got := checkAgentSandboxCoupling("internal/egress/bad.go", `const g = "agents.x-k8s.io/v1beta1"`); got == "" {
-		t.Error("checkAgentSandboxCoupling did not catch agents.x-k8s.io leak")
-	}
-	if got := checkAgentSandboxCoupling("internal/sandboxbinding/ok.go", `const g = "agents.x-k8s.io"`); got != "" {
-		t.Errorf("checkAgentSandboxCoupling rejected allowed package: %s", got)
+	if got := checkNoAgentSandboxReferences("internal/egress/bad.go", `const g = "agents.x-k8s.io/v1beta1"`); got == "" {
+		t.Error("checkNoAgentSandboxReferences did not catch agents.x-k8s.io leak")
 	}
 
 	if got := checkStrictPolicyDecoding("internal/egress/bad.go", "package egress\nfunc bad() { _ = runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &v1alpha1.EgressPolicy{}) }\n"); got == "" {

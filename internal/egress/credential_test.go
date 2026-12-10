@@ -33,8 +33,8 @@ type fetchCall struct {
 
 // The URIs of the credential harness's rules.
 const (
-	apiURI   = "boxe-secret://k8s.boxe.dev/research/anthropic/api-key"
-	clearURI = "boxe-secret://k8s.boxe.dev/research/clear/k"
+	apiURI   = "boxe-secret://k8s.boxe.ai/research/anthropic/api-key"
+	clearURI = "boxe-secret://k8s.boxe.ai/research/clear/k"
 )
 
 // fakeCredentials answers every Fetch with values[uri], or else value, or
@@ -148,7 +148,7 @@ func TestCredentialInjected(t *testing.T) {
 	evs := h.events(t)
 	expectFields(t, evs[0], map[string]any{"decision": "allow", "reason": "rule_matched", "credential.type": "replaceHeaders",
 		"credential.injected": true, "credential.failure": nil,
-		"credential.headers.authorization.credential_uri": apiURI, "credential.headers.authorization.provider": "k8s.boxe.dev",
+		"credential.headers.authorization.credential_uri": apiURI, "credential.headers.authorization.provider": "k8s.boxe.ai",
 		"credential.headers.authorization.injected": true})
 	h.noLeak(t, resp, evs)
 	if n := testutil.CollectAndCount(h.metrics.Latency, "boxe_credential_fetch_duration_seconds"); n != 1 {
@@ -224,7 +224,7 @@ func TestCredentialNotApplied(t *testing.T) {
 		{name: "conflicting credentials", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("GET", "api.example.com", "/"),
 			setup: func(w *world) {
 				r := httpsRule(nil, "api.example.com")
-				r.HTTPS.Effects = replace(v1alpha1.ReplaceHeader{Header: "authorization", CredentialURI: "boxe-secret://k8s.boxe.dev/research/other/k"})
+				r.HTTPS.Effects = replace(v1alpha1.ReplaceHeader{Header: "authorization", CredentialURI: "boxe-secret://k8s.boxe.ai/research/other/k"})
 				w.policies.policies[0].Spec.Rules = append(w.policies.policies[0].Spec.Rules, r)
 			}, reason: "policy_rejected"},
 		{name: "policy unknown", attrs: requestAttrs(ChainMITM, "api.example.com", "443"), hdrs: hdrs("GET", "api.example.com", "/"),
@@ -437,13 +437,13 @@ func (f *fakeProviderClient) FetchAWSCredentials(ctx context.Context, in *credpr
 // registry selects the k8s and aws providers and a third-party one.
 func registry() (*ProviderCredentials, map[string]*fakeProviderClient) {
 	cs := map[string]*fakeProviderClient{
-		"k8s.boxe.dev":      {resp: &credproviderv1.FetchSecretResponse{OpaqueBytes: []byte(testSecret)}},
-		"aws.boxe.dev":      {},
+		"k8s.boxe.ai":       {resp: &credproviderv1.FetchSecretResponse{OpaqueBytes: []byte(testSecret)}},
+		"aws.boxe.ai":       {},
 		"vault.example.com": {resp: &credproviderv1.FetchSecretResponse{OpaqueBytes: []byte("vault-" + testSecret)}},
 	}
 	return &ProviderCredentials{Registry: NewProviderRegistry(map[string]*Provider{
-		"k8s.boxe.dev":      {Name: "k8s.boxe.dev", Client: cs["k8s.boxe.dev"]},
-		"aws.boxe.dev":      {Name: "aws.boxe.dev", Client: cs["aws.boxe.dev"]},
+		"k8s.boxe.ai":       {Name: "k8s.boxe.ai", Client: cs["k8s.boxe.ai"]},
+		"aws.boxe.ai":       {Name: "aws.boxe.ai", Client: cs["aws.boxe.ai"]},
 		"vault.example.com": {Name: "vault.example.com", Client: cs["vault.example.com"]},
 	})}, cs
 }
@@ -457,10 +457,10 @@ func TestProviderRouting(t *testing.T) {
 	if err != nil || string(v) != testSecret {
 		t.Fatalf("%q %v", v, err)
 	}
-	if r := cs["k8s.boxe.dev"].req; r.GetUri() != apiURI || r.GetSandboxSpiffeId() != sbx {
+	if r := cs["k8s.boxe.ai"].req; r.GetUri() != apiURI || r.GetSandboxSpiffeId() != sbx {
 		t.Fatalf("request %v", r)
 	}
-	if d := cs["k8s.boxe.dev"].deadline; d <= 0 || d > CredentialTimeout {
+	if d := cs["k8s.boxe.ai"].deadline; d <= 0 || d > CredentialTimeout {
 		t.Fatalf("deadline %v", d)
 	}
 	vault := "boxe-secret://vault.example.com/kv/team/openai"
@@ -484,8 +484,8 @@ func TestProviderRouting(t *testing.T) {
 	}{
 		"unregistered host":              {"boxe-secret://evil.example.com/a/b", "FetchSecret", errProviderUnknown},
 		"unregistered host, AWS":         {"boxe-secret://evil.example.com/a/b", "FetchAWSCredentials", errProviderUnknown},
-		"a host that differs in a label": {"boxe-secret://k8s.boxe.dev.evil.com/research/a/b", "FetchSecret", errProviderUnknown},
-		"not a URI":                      {"k8s.boxe.dev/research/a/b", "FetchSecret", errProviderUnknown},
+		"a host that differs in a label": {"boxe-secret://k8s.boxe.ai.evil.com/research/a/b", "FetchSecret", errProviderUnknown},
+		"not a URI":                      {"k8s.boxe.ai/research/a/b", "FetchSecret", errProviderUnknown},
 	} {
 		var err error
 		if c.rpc == "FetchSecret" {
@@ -503,7 +503,7 @@ func TestProviderRouting(t *testing.T) {
 	if code, reason := refusalOf(errProviderUnknown); code != 500 || reason != ReasonCredentialProviderUnknown {
 		t.Errorf("unknown provider: %d %s", code, reason)
 	}
-	cs["k8s.boxe.dev"].err = refusal(codes.NotFound)
+	cs["k8s.boxe.ai"].err = refusal(codes.NotFound)
 	if _, err := p.Fetch(context.Background(), apiURI, sbx); credprovider.HTTPStatus(err) != 403 {
 		t.Fatalf("refusal: %v", err)
 	}

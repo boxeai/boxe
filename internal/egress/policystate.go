@@ -24,7 +24,7 @@ type PolicyState struct {
 	// Selections are the distinct namespace and selection labels of every
 	// Sandbox that could open a tunnel now (bound with an identity, pod not
 	// deleting), as LiveTables finds them: one per Sandbox, since each has
-	// its own boxe.dev/sandbox.
+	// its own boxe.ai/sandbox.
 	Selections []Selection
 }
 
@@ -52,27 +52,14 @@ func (w *Watcher) PolicyState() (PolicyState, error) {
 		st.Policies = append(st.Policies, p)
 	}
 	seen := map[string]bool{}
-	for _, obj := range w.pods.GetStore().List() {
-		pod, ok := podOf(obj)
-		if !ok || pod.DeletionTimestamp != nil {
-			continue
-		}
-		name := sandboxbinding.SandboxName(pod)
-		if name == "" {
-			continue
-		}
-		sbx, _ := w.Sandbox(pod.Namespace, name)
-		b := sandboxbinding.Compute(pod, sbx, w.TrustDomain)
-		if !b.State.HasIdentity() {
-			continue
-		}
+	w.identified(func(b sandboxbinding.Binding) {
 		key := memoKey(b.Namespace, b.SelectionLabels)
 		if seen[key] {
-			continue
+			return
 		}
 		seen[key] = true
 		st.Selections = append(st.Selections, Selection{Namespace: b.Namespace, Labels: maps.Clone(b.SelectionLabels)})
-	}
+	})
 	slices.SortFunc(st.Selections, func(a, b Selection) int {
 		return strings.Compare(memoKey(a.Namespace, a.Labels), memoKey(b.Namespace, b.Labels))
 	})

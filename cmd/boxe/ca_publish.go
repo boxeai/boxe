@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/boxeai/boxe/internal/capublish"
 	"github.com/boxeai/boxe/internal/version"
@@ -23,7 +21,6 @@ func runCAPublish(ctx context.Context, args []string, log *slog.Logger) error {
 	fs := flag.NewFlagSet("ca-publish", flag.ExitOnError)
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file; empty means in-cluster")
 	config := fs.String("config", "/etc/boxe-ca/config.json", "publisher configuration (JSON): namespace and the CAs with their intermediate Secrets")
-	only := fs.String("ca", "", "publish only this CA (default: every CA in the configuration)")
 	watchMode := fs.Bool("watch", false, "watch intermediate Secrets and ClusterTrustBundles continuously instead of running once")
 	resync := fs.Duration("resync", 5*time.Minute, "how often to republish without a watch event (with --watch)")
 	healthListen := fs.String("health-listen", ":8081", "plain HTTP /readyz listen address (with --watch; empty: none)")
@@ -33,12 +30,7 @@ func runCAPublish(ctx context.Context, args []string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	var rc *rest.Config
-	if *kubeconfig == "" {
-		rc, err = rest.InClusterConfig()
-	} else {
-		rc, err = clientcmd.BuildConfigFromFlags("", *kubeconfig)
-	}
+	rc, err := kubeConfig(*kubeconfig)
 	if err != nil {
 		return err
 	}
@@ -47,12 +39,11 @@ func runCAPublish(ctx context.Context, args []string, log *slog.Logger) error {
 		return err
 	}
 	if !*watchMode {
-		return capublish.Publish(ctx, cs, cfg, *only, time.Now(), log)
+		return capublish.Publish(ctx, cs, cfg, time.Now(), log)
 	}
 	w := &capublish.Watcher{
 		CS:     cs,
 		Config: cfg,
-		Only:   *only,
 		Resync: *resync,
 		Log:    log,
 	}

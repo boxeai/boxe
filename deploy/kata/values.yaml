@@ -2,9 +2,9 @@
 # (the chart's Cloud Hypervisor shims are amd64-only).
 deploymentMode: daemonset
 nodeSelector:
-  boxe.dev/sandbox-node: "true"
+  boxe.ai/sandbox-node: "true"
 tolerations:
-- key: boxe.dev/sandbox-node
+- key: boxe.ai/sandbox-node
   operator: Exists
 shims:
   disableAll: true

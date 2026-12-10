@@ -44,7 +44,6 @@ type decisionEvent struct {
 	Reason      string            `json:"reason"`
 	WouldDeny   bool              `json:"would_deny,omitempty"`
 	Sandbox     *eventSandbox     `json:"sandbox,omitempty"`
-	Peer        *eventPeer        `json:"peer,omitempty"`
 	Verdict     string            `json:"verdict,omitempty"`
 	Policy      *eventPolicy      `json:"policy,omitempty"`
 	Rule        *eventRule        `json:"rule,omitempty"`
@@ -57,10 +56,6 @@ type eventSandbox struct {
 	Namespace   string `json:"namespace"`
 	Name        string `json:"name"`
 	SandboxName string `json:"sandbox_name"`
-}
-
-type eventPeer struct {
-	URISAN string `json:"uri_san,omitempty"`
 }
 
 type eventPolicy struct {
@@ -215,7 +210,7 @@ func runEvents(args []string, env Env) error {
 		LabelSelector: egressPodSelector,
 	})
 	if err != nil {
-		return fmt.Errorf("listing boxe-egress pods in %s: %v", installsettings.Namespace, shortErr(err))
+		return fmt.Errorf("listing boxe-egress pods in %s: %w", installsettings.Namespace, shortErr(err))
 	}
 	if len(pods.Items) == 0 {
 		return fmt.Errorf("no boxe-egress pods found in namespace %s", installsettings.Namespace)
@@ -292,7 +287,7 @@ func fetchEvents(ctx context.Context, logs LogStreamer, pods []string, opts *cor
 	var all []eventRecord
 	for _, r := range results {
 		if r.err != nil {
-			return fmt.Errorf("reading logs from %s/%s: %v", installsettings.Namespace, r.pod, shortErr(r.err))
+			return fmt.Errorf("reading logs from %s/%s: %w", installsettings.Namespace, r.pod, shortErr(r.err))
 		}
 		all = append(all, r.records...)
 	}
@@ -325,7 +320,7 @@ func followEvents(ctx context.Context, logs LogStreamer, pods []string, opts *co
 					return
 				}
 				mu.Lock()
-				errList = append(errList, fmt.Errorf("reading logs from %s/%s: %v", installsettings.Namespace, podName, shortErr(err)))
+				errList = append(errList, fmt.Errorf("reading logs from %s/%s: %w", installsettings.Namespace, podName, shortErr(err)))
 				mu.Unlock()
 				return
 			}
@@ -356,7 +351,7 @@ func followEvents(ctx context.Context, logs LogStreamer, pods []string, opts *co
 			})
 			if err != nil && ctx.Err() == nil {
 				mu.Lock()
-				errList = append(errList, fmt.Errorf("reading logs from %s/%s: %v", installsettings.Namespace, podName, shortErr(err)))
+				errList = append(errList, fmt.Errorf("reading logs from %s/%s: %w", installsettings.Namespace, podName, shortErr(err)))
 				mu.Unlock()
 			}
 		}(pod)
@@ -364,7 +359,7 @@ func followEvents(ctx context.Context, logs LogStreamer, pods []string, opts *co
 	wg.Wait()
 
 	if ctx.Err() != nil {
-		return nil
+		return nil //nolint:nilerr // caller cancelled/exited cleanly (e.g. SIGINT)
 	}
 	if len(errList) > 0 {
 		if okCount == 0 {
@@ -483,9 +478,6 @@ func formatEventSandbox(ev *decisionEvent) string {
 		case ev.Sandbox.SPIFFEID != "":
 			return ev.Sandbox.SPIFFEID
 		}
-	}
-	if ev.Peer != nil && ev.Peer.URISAN != "" {
-		return ev.Peer.URISAN
 	}
 	return "-"
 }

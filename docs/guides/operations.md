@@ -8,6 +8,16 @@ description: Troubleshoot denials, read decision events and metrics, handle aler
 
 Runbook for operating a boxe install in namespace `boxe-system`.
 
+## Check the install first
+
+Before any other troubleshooting, run [`boxectl doctor`](../reference/boxectl.md#doctor) against the cluster and the sandbox namespace in question:
+
+```shell
+boxectl doctor -n research
+```
+
+It reads (never writes) the CRDs, `boxe-install`, the `boxe-system` Deployments, RuntimeClasses, sandbox nodes, trust bundles, and the namespace's labels, `SandboxClass` access, and `EgressPolicy` status, and prints a fix under each `warn` or `fail`. A check your RBAC cannot read is `unknown`, not a pass. It exits `1` when any check fails.
+
 ## Troubleshoot a denied request
 
 1. **Read decision events across every replica** (`kubectl logs deploy/...` reads only one pod):
@@ -24,6 +34,7 @@ Runbook for operating a boxe install in namespace `boxe-system`.
    |---|---|---|
    | `no_egress_policy` | No `EgressPolicy` selects the Sandbox | Compare `boxectl sandbox get` labels vs. selectors |
    | `not_covered` / `name_not_covered` | Host/port/leg not matched (`NXDOMAIN` for DNS) | Policy `hosts`, `ports`, `http` vs `https` |
+   | `ssrf_blocked` (403) | Upstream host is loopback, link-local/IMDS, or unspecified | Policy target host (blocked even under `*`) |
    | `route_not_matched` / `path_not_canonical` | Method/path disallowed or ambiguous (`..`, `%2F`) | Rule `routes` |
    | `policy_rejected` | Conflicting or invalid policies | `kubectl get egresspolicies` `Accepted` condition |
    | `policy_unknown` | Stale API view or unreadable policy cache | [Gateway stale](#runbook-gateway-api-stale) |
@@ -78,7 +89,7 @@ Enforcement is unaffected, but decision events are delayed or failing to write. 
 
 ## Rotation
 
-cert-manager manages both CAs: each has a 10-year self-signed root (`rotationPolicy: Never`, key stable across renewal) and a 30-day intermediate renewed with a new key 10 days before expiry. Signers read only intermediate Secrets (never roots) and serve leaf + intermediate; Deployment `boxe-ca-publish` watches the intermediate Secrets and `ClusterTrustBundle`s, publishing the root bundles and merging `boxe.dev/public-roots` + the MITM root into `boxe.dev:guest-trust:primary`. Intermediate renewals require no trust-bundle updates or restarts.
+cert-manager manages both CAs: each has a 10-year self-signed root (`rotationPolicy: Never`, key stable across renewal) and a 30-day intermediate renewed with a new key 10 days before expiry. Signers read only intermediate Secrets (never roots) and serve leaf + intermediate; Deployment `boxe-ca-publish` watches the intermediate Secrets and `ClusterTrustBundle`s, publishing the root bundles and merging `boxe.ai/public-roots` + the MITM root into `boxe.ai:guest-trust:primary`. Intermediate renewals require no trust-bundle updates or restarts.
 
 | CA / Key | Root / Intermediate Secret | Signer | Leaf TTL |
 |---|---|---|---|
@@ -86,7 +97,7 @@ cert-manager manages both CAs: each has a 10-year self-signed root (`rotationPol
 | Egress MITM CA | `boxe-egress-mitm-ca-root` / `-intermediate` | `boxe-egress` (`certminter`) | 15 m |
 | Sandbox Token keys | `boxe-identity-token-keys` | — | Manual CLI overlap (below) |
 
-- **Public roots:** Re-run `hack/public-roots.sh` after updating pins; if `boxe.dev/public-roots` bundles are missing, `boxe-ca-publish` keeps existing Guest roots and marks itself unready (`/readyz` returns 503).
+- **Public roots:** Re-run `hack/public-roots.sh` after updating pins; if `boxe.ai/public-roots` bundles are missing, `boxe-ca-publish` keeps existing Guest roots and marks itself unready (`/readyz` returns 503).
 
 ### Runbook: a compromised CA root
 
@@ -114,7 +125,7 @@ go run ./cmd/boxe identity keys retire --key-id <old kid>    # --force on compro
 
 ## Upgrades
 
-Always apply new CRDs first, then upgrade the Helm release (Flux `upgrade.crds: CreateReplace` and Argo CD do this automatically):
+Always apply new CRDs first, then upgrade the Helm release:
 
 ```shell
 kubectl apply --server-side -f deploy/charts/boxe/crds/
@@ -123,12 +134,8 @@ helm -n boxe-system upgrade boxe deploy/charts/boxe -f my-values.yaml
 ```
 
 - **Why CRDs first & never downgrade:** Policy CRDs keep `x-kubernetes-preserve-unknown-fields: true`, and every reader decodes strictly so unknown fields fail closed as `Invalid`. Applying an older, pruning CRD would silently drop newer fields on writes. **To roll back, run `helm -n boxe-system rollback boxe` and keep the newer CRDs.**
-- **Changing immutable `boxe-install` settings:** Delete `boxe-install` and immediately upgrade, then restart all boxe components and node kubelets (kubelets cache immutable ConfigMaps while pods reference them):
-  ```shell
-  kubectl -n boxe-system delete configmap boxe-install && \
-    helm -n boxe-system upgrade boxe deploy/charts/boxe -f my-values.yaml
-  ```
-- **Restarts & agent-sandbox:** Restart deployments whose config/images changed (active connections do not survive a `boxe-egress` restart). After upgrading `agent-sandbox`, verify `TestSandboxIsolation`.
+- **Changing `boxe-install` settings:** Change `settings.sandboxRuntimeClasses` or `settings.credentialProviders` in your values and upgrade. Admission enforces the new RuntimeClasses at once; `boxe-controller`, `boxe-egress`, and `boxe-identity` restart with the new values (active connections do not survive a `boxe-egress` restart). `settings.trustDomain` is fixed at install: the chart and admission policy `boxe-install-settings` refuse to change it, because every identity and CA carries it. Changing it means reinstalling boxe.
+- **Restarts:** Restart deployments whose config/images changed (active connections do not survive a `boxe-egress` restart).
 
 ## Known limitations
 

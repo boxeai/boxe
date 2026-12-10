@@ -53,7 +53,7 @@ current-context: c
 		{"help"},
 		append([]string{"test"}, tests...),
 		{"lint", "-f", examples},
-		{"explain", "-f", examples, "-n", "default", "-l", "boxe.dev/profile=coding", "GET", "https://example.com/"},
+		{"explain", "-f", examples, "-n", "default", "-l", "boxe.ai/profile=coding", "GET", "https://example.com/"},
 		{"explain", "-f", examples, "TLS", "example.com"},
 	} {
 		var out, errOut bytes.Buffer
@@ -69,6 +69,7 @@ current-context: c
 		{"explain", "--sandbox", "x", "-f", examples, "GET", "https://example.com/"},
 		{"explain", "--sandbox", "x", "-l", "a=b", "GET", "https://example.com/"},
 		{"events", "--decision", "bogus"},
+		{"doctor", "extra"},
 	} {
 		var out, errOut bytes.Buffer
 		if code := run(args, strings.NewReader(""), &out, &errOut, factory); code != 2 {

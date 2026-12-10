@@ -1,78 +1,59 @@
 # e2e: two Sandboxes on boxe-worker2 that one EgressPolicy selects (a
 # plain Guest, and a Guest running dockerd), and the policy. The test edits
-# the policy's hosts. Each Sandbox is a template, an empty warm pool and a
-# claim of its name, applied as boxe-controller (test/e2e/backend_test.go).
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: dns-guest, namespace: boxe-e2e-dns}
+# the policy's hosts. Applied as boxe-controller (test/e2e/backend_test.go).
+apiVersion: v1
+kind: Pod
+metadata:
+  name: dns-guest
+  namespace: boxe-e2e-dns
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: dns-e2e
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata: {labels: {boxe.dev/profile: dns-e2e}}
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      nodeSelector: {kubernetes.io/hostname: boxe-worker2}
-      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: c
-        image: python:3.13-alpine
-        command: [sleep, infinity]
-        resources: {limits: {memory: 512Mi}}
-        volumeMounts: [{name: t, mountPath: /t}]
-      volumes:
-      - {name: t, configMap: {name: dns-probe}}
+  runtimeClassName: kata-qemu
+  automountServiceAccountToken: false
+  nodeSelector: {kubernetes.io/hostname: boxe-worker2}
+  tolerations: [{key: boxe.ai/sandbox-node, operator: Exists}]
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: c
+    image: python:3.13-alpine
+    command: [sleep, infinity]
+    resources: {limits: {memory: 512Mi}}
+    volumeMounts: [{name: t, mountPath: /t}]
+  volumes:
+  - {name: t, configMap: {name: dns-probe}}
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: dns-guest, namespace: boxe-e2e-dns}
-spec: {replicas: 0, sandboxTemplateRef: {name: dns-guest}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: dns-guest, namespace: boxe-e2e-dns}
-spec: {warmPoolRef: {name: dns-guest}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: dns-docker, namespace: boxe-e2e-dns}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: dns-docker
+  namespace: boxe-e2e-dns
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: dns-e2e
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata: {labels: {boxe.dev/profile: dns-e2e}}
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      nodeSelector: {kubernetes.io/hostname: boxe-worker2}
-      tolerations: [{key: boxe.dev/sandbox-node, operator: Exists}]
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: docker
-        image: docker:29-dind
-        securityContext: {privileged: true}
-        env: [{name: DOCKER_TLS_CERTDIR, value: ""}]
-        resources: {limits: {cpu: "2", memory: 2Gi}}
-        volumeMounts: [{name: lib, mountPath: /var/lib/docker}, {name: t, mountPath: /t}]
-      volumes:
-      - {name: lib, emptyDir: {medium: Memory, sizeLimit: 1Gi}}
-      - {name: t, configMap: {name: dns-probe}}
+  runtimeClassName: kata-qemu
+  automountServiceAccountToken: false
+  nodeSelector: {kubernetes.io/hostname: boxe-worker2}
+  tolerations: [{key: boxe.ai/sandbox-node, operator: Exists}]
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: docker
+    image: docker:29-dind
+    securityContext: {privileged: true}
+    env: [{name: DOCKER_TLS_CERTDIR, value: ""}]
+    resources: {limits: {cpu: "2", memory: 2Gi}}
+    volumeMounts: [{name: lib, mountPath: /var/lib/docker}, {name: t, mountPath: /t}]
+  volumes:
+  - {name: lib, emptyDir: {medium: Memory, sizeLimit: 1Gi}}
+  - {name: t, configMap: {name: dns-probe}}
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: dns-docker, namespace: boxe-e2e-dns}
-spec: {replicas: 0, sandboxTemplateRef: {name: dns-docker}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: dns-docker, namespace: boxe-e2e-dns}
-spec: {warmPoolRef: {name: dns-docker}}
----
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: dns-e2e, namespace: boxe-e2e-dns}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: dns-e2e}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: dns-e2e}}
   rules:
   - https:
       hosts: [kubernetes.default.svc.cluster.local]

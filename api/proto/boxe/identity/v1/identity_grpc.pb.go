@@ -44,7 +44,7 @@ type IdentityServiceClient interface {
 	// comes from the live objects.
 	//
 	// Every refusal carries a gRPC status code and exactly one
-	// google.rpc.ErrorInfo detail with domain "identity.boxe.dev", reason set
+	// google.rpc.ErrorInfo detail with domain "identity.boxe.ai", reason set
 	// to the name of a FailureReason value, and metadata namespace and
 	// sandbox_name.
 	MintSandboxToken(ctx context.Context, in *MintSandboxTokenRequest, opts ...grpc.CallOption) (*MintSandboxTokenResponse, error)
@@ -83,7 +83,7 @@ type IdentityServiceServer interface {
 	// comes from the live objects.
 	//
 	// Every refusal carries a gRPC status code and exactly one
-	// google.rpc.ErrorInfo detail with domain "identity.boxe.dev", reason set
+	// google.rpc.ErrorInfo detail with domain "identity.boxe.ai", reason set
 	// to the name of a FailureReason value, and metadata namespace and
 	// sandbox_name.
 	MintSandboxToken(context.Context, *MintSandboxTokenRequest) (*MintSandboxTokenResponse, error)

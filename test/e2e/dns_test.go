@@ -7,7 +7,7 @@
 // are refused, a policy edit changes the answer within dnsPolicyWindow, and
 // each decision is logged as a decision event.
 //
-// Needs the boxe kind cluster with Kata and agent-sandbox, the CRDs
+// Needs the boxe kind cluster with Kata, the CRDs
 // (kubectl apply --server-side -f deploy/charts/boxe/crds/) and boxe-egress deployed.
 // Runs in namespace boxe-e2e-dns on boxe-worker2; BOXE_E2E_KEEP=1 keeps it.
 package e2e
@@ -179,7 +179,6 @@ type dnsEvent struct {
 	Decision  string `json:"decision"`
 	Reason    string `json:"reason"`
 	Mode      string `json:"mode"`
-	Node      string `json:"node"`
 	Sandbox   struct {
 		SPIFFEID    string `json:"spiffe_id"`
 		Namespace   string `json:"namespace"`
@@ -214,7 +213,7 @@ func TestDNSRelay(t *testing.T) {
 	parallelSuite(t, guestMiB(1, 512)+guestMiB(1, 2048), dnsNS)
 	e := &env{t: t, env: dockerEnv(t)}
 	e.mustKubectl("-n", agentNS, "rollout", "status", "deploy/boxe-egress", "--timeout=60s")
-	e.mustKubectl("get", "crd", "egresspolicies.boxe.boxeai.github.io")
+	e.mustKubectl("get", "crd", "egresspolicies.boxe.ai")
 
 	_, _ = e.kubectl("delete", "ns", dnsNS, "--wait=true", "--timeout=120s")
 	e2eCreateSandboxNS(t, dnsNS)
@@ -372,7 +371,7 @@ func TestDNSRelay(t *testing.T) {
 		}
 		for _, ev := range evs {
 			if ev.Level != "INFO" || ev.Schema != 1 || ev.Component != "dns-relay" || ev.Stage != "dns" || ev.Mode != "Enforce" ||
-				!slices.Contains(egressPods, ev.Instance) || !strings.HasPrefix(ev.Instance, "boxe-egress-") || ev.Node != "" ||
+				!slices.Contains(egressPods, ev.Instance) || !strings.HasPrefix(ev.Instance, "boxe-egress-") ||
 				ev.Sandbox.Namespace != dnsNS || ev.DNS.Transport == "" ||
 				// Every Sandbox is claimed: .../sandbox/<claim>.
 				ev.Sandbox.SPIFFEID != "spiffe://boxe.local/ns/"+dnsNS+"/sandbox/"+ev.Sandbox.Name ||

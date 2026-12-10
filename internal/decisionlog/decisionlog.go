@@ -1,6 +1,6 @@
 // Package decisionlog writes decision events (docs/reference/decision-events.md)
-// for every producer: the egress gateway's boxe-extproc and the DNS relay in
-// boxe-node. It owns what the producers share: one JSON line per event, the
+// for every producer: the Egress Gateway's boxe-extproc and its in-process
+// DNS relay. It owns what the producers share: one JSON line per event, the
 // Prometheus counters derived from the same records, and the per-Sandbox
 // event budget that keeps a Guest from flooding the log, with the suppressed
 // decisions counted and reported in periodic summary events.

@@ -37,7 +37,7 @@ func Select(policies []*v1alpha1.EgressPolicy, namespace string, sandboxLabels m
 // sorted policy names. Sandboxes with different labels that select the same
 // policies get the same key, so a cache of compiled policies keyed by it
 // compiles each distinct selection once, not once per Sandbox (every
-// Sandbox has its own boxe.dev/sandbox label).
+// Sandbox has its own boxe.ai/sandbox label).
 func SelectionKey(namespace string, selected []*v1alpha1.EgressPolicy) string {
 	names := make([]string, 0, len(selected))
 	for _, p := range selected {

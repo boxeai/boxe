@@ -1,33 +1,31 @@
 # AWS OIDC e2e suite (test/e2e/awsoidc_test.go), namespace boxe-e2e-gate3:
-# two claimed Kata Guests from one warm pool, under one Egress Policy that
-# re-signs S3 and STS in us-east-1 as role g3-agent. The role's trust policy
-# (made by the test's simulator setup) admits only
+# two Kata Guests under one Egress Policy that re-signs S3 and STS in
+# us-east-1 as role g3-agent. The role's trust policy (made by the test's
+# simulator setup) admits only
 # spiffe://boxe.local/ns/boxe-e2e-gate3/sandbox/g3-alice, so:
 #
 #   g3-alice    gets the role's credentials;
-#   g3-mallory  a claimed Sandbox like g3-alice in every other respect
-#               (same template, policy and namespace; minted a Sandbox
-#               Token like any claimed Sandbox), whose SPIFFE ID the trust
-#               policy does not match.
+#   g3-mallory  a Sandbox like g3-alice in every other respect (same spec,
+#               policy and namespace; minted a Sandbox Token), whose SPIFFE ID
+#               the trust policy does not match.
 #
 # The Guests run the unmodified AWS CLI v2 and boto3 (the TestSigV4 image)
-# with Placeholder keys, never test/test. The template, warm pool and claims
-# are written as boxe-controller (asBoxeController in
-# test/e2e/backend_test.go), the only writer boxe-backend-writer allows.
+# with Placeholder keys, never test/test. Applied as boxe-controller
+# (asBoxeController in test/e2e/backend_test.go).
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-gate3, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: boxe-e2e-gate3, labels: {boxe.ai/enabled: "true"}}
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: g3-role, namespace: boxe-e2e-gate3}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: g3-role}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: g3-role}}
   rules:
   - https:
       hosts: ["*.s3.us-east-1.amazonaws.com", sts.us-east-1.amazonaws.com]
       effects:
-        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::000000000000:role/g3-agent"}
+        resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.ai/role/arn:aws:iam::000000000000:role/g3-agent"}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -38,66 +36,94 @@ data:
     s3 =
       addressing_style = virtual
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: g3-guest, namespace: boxe-e2e-gate3}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: g3-alice
+  namespace: boxe-e2e-gate3
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: g3-role
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata: {labels: {boxe.dev/profile: g3-role}}
-    spec:
-      runtimeClassName: kata-qemu
-      nodeSelector: {boxe.dev/sandbox-node: "true"}
-      tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
-      automountServiceAccountToken: false
-      enableServiceLinks: false
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: c
-        image: localhost:5001/boxe/e2e-sv-guest:dev
-        imagePullPolicy: IfNotPresent
-        env:
-        - {name: AWS_ACCESS_KEY_ID, value: AKIABOXEPLACEHOLDER}
-        - {name: AWS_SECRET_ACCESS_KEY, value: boxe-placeholder-not-a-secret}
-        - {name: AWS_REGION, value: us-east-1}
-        - {name: AWS_DEFAULT_REGION, value: us-east-1}
-        - {name: AWS_STS_REGIONAL_ENDPOINTS, value: regional}
-        - {name: AWS_S3_US_EAST_1_REGIONAL_ENDPOINT, value: regional}
-        - {name: AWS_EC2_METADATA_DISABLED, value: "true"}
-        - {name: AWS_CA_BUNDLE, value: /trust/mitm.pem}
-        - {name: AWS_CONFIG_FILE, value: /cfg/virtual}
-        - {name: AWS_MAX_ATTEMPTS, value: "1"}
-        - {name: AWS_PAGER, value: ""}
-        resources: {limits: {memory: 1Gi}}
-        readinessProbe:
-          exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
-          periodSeconds: 2
-        volumeMounts:
-        - {name: trust, mountPath: /trust, readOnly: true}
-        - {name: cfg, mountPath: /cfg, readOnly: true}
-      volumes:
-      - name: trust
-        projected:
-          sources:
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
-      - {name: cfg, configMap: {name: g3-aws-config}}
+  runtimeClassName: kata-qemu
+  nodeSelector: {boxe.ai/sandbox-node: "true"}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists}
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: c
+    image: localhost:5001/boxe/e2e-sv-guest:dev
+    imagePullPolicy: IfNotPresent
+    env:
+    - {name: AWS_ACCESS_KEY_ID, value: AKIABOXEPLACEHOLDER}
+    - {name: AWS_SECRET_ACCESS_KEY, value: boxe-placeholder-not-a-secret}
+    - {name: AWS_REGION, value: us-east-1}
+    - {name: AWS_DEFAULT_REGION, value: us-east-1}
+    - {name: AWS_STS_REGIONAL_ENDPOINTS, value: regional}
+    - {name: AWS_S3_US_EAST_1_REGIONAL_ENDPOINT, value: regional}
+    - {name: AWS_EC2_METADATA_DISABLED, value: "true"}
+    - {name: AWS_CA_BUNDLE, value: /trust/mitm.pem}
+    - {name: AWS_CONFIG_FILE, value: /cfg/virtual}
+    - {name: AWS_MAX_ATTEMPTS, value: "1"}
+    - {name: AWS_PAGER, value: ""}
+    resources: {limits: {memory: 1Gi}}
+    readinessProbe:
+      exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
+      periodSeconds: 2
+    volumeMounts:
+    - {name: trust, mountPath: /trust, readOnly: true}
+    - {name: cfg, mountPath: /cfg, readOnly: true}
+  volumes:
+  - name: trust
+    projected:
+      sources:
+      - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
+  - {name: cfg, configMap: {name: g3-aws-config}}
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: g3-guest, namespace: boxe-e2e-gate3}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: g3-mallory
+  namespace: boxe-e2e-gate3
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: g3-role
 spec:
-  replicas: 2
-  sandboxTemplateRef: {name: g3-guest}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: g3-alice, namespace: boxe-e2e-gate3}
-spec:
-  warmPoolRef: {name: g3-guest}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: g3-mallory, namespace: boxe-e2e-gate3}
-spec:
-  warmPoolRef: {name: g3-guest}
+  runtimeClassName: kata-qemu
+  nodeSelector: {boxe.ai/sandbox-node: "true"}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists}
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: c
+    image: localhost:5001/boxe/e2e-sv-guest:dev
+    imagePullPolicy: IfNotPresent
+    env:
+    - {name: AWS_ACCESS_KEY_ID, value: AKIABOXEPLACEHOLDER}
+    - {name: AWS_SECRET_ACCESS_KEY, value: boxe-placeholder-not-a-secret}
+    - {name: AWS_REGION, value: us-east-1}
+    - {name: AWS_DEFAULT_REGION, value: us-east-1}
+    - {name: AWS_STS_REGIONAL_ENDPOINTS, value: regional}
+    - {name: AWS_S3_US_EAST_1_REGIONAL_ENDPOINT, value: regional}
+    - {name: AWS_EC2_METADATA_DISABLED, value: "true"}
+    - {name: AWS_CA_BUNDLE, value: /trust/mitm.pem}
+    - {name: AWS_CONFIG_FILE, value: /cfg/virtual}
+    - {name: AWS_MAX_ATTEMPTS, value: "1"}
+    - {name: AWS_PAGER, value: ""}
+    resources: {limits: {memory: 1Gi}}
+    readinessProbe:
+      exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
+      periodSeconds: 2
+    volumeMounts:
+    - {name: trust, mountPath: /trust, readOnly: true}
+    - {name: cfg, mountPath: /cfg, readOnly: true}
+  volumes:
+  - name: trust
+    projected:
+      sources:
+      - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
+  - {name: cfg, configMap: {name: g3-aws-config}}

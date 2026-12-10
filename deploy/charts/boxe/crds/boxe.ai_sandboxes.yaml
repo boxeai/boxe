@@ -1,0 +1,348 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: sandboxes.boxe.ai
+spec:
+  group: boxe.ai
+  names:
+    categories:
+    - boxe
+    kind: Sandbox
+    listKind: SandboxList
+    plural: sandboxes
+    shortNames:
+    - box
+    singular: sandbox
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.className
+      name: Class
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.spiffeID
+      name: SPIFFE ID
+      priority: 1
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          Sandbox is a boxe Sandbox: one microVM with one identity, made from a
+          SandboxClass an admin wrote. boxe-controller renders the class and the
+          Sandbox's choices into a Pod of the same name owned by the Sandbox. Deleting
+          the Sandbox deletes the Pod.
+
+          Nothing in the spec sets labels, annotations, security or a policy: the
+          class alone decides which policies can select the Sandbox (its labels and
+          boxe.ai/class), beside boxe.ai/sandbox, the Sandbox's name. The spec may
+          choose an image, command, args, env and size, each inside the class's
+          bounds; a Sandbox outside them gets no Pod and condition PodCreated False
+          with the reason. The name is the identity name (the last segment of the
+          SPIFFE ID), so it is a DNS label of at most 63 characters.
+
+          The status reports what the Pod and the selecting policies say. It never
+          decides: the gateway enforces from its own reads.
+
+          Kind name: shortName box, category boxe.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              SandboxSpec is what the Sandbox is made from. It is immutable: a
+              different class or image is a different Sandbox.
+
+              v1alpha1 has no lifetime fields. Every field's absence must allow less:
+              an absent image or size is the class's default, and an absent command,
+              args or env is the image's own and the class's.
+            properties:
+              args:
+                description: 'Args replaces the image''s CMD. Literal: no $(VAR) expansion.'
+                items:
+                  description: CommandArg is one item of a command or its arguments.
+                  maxLength: 4096
+                  type: string
+                maxItems: 64
+                type: array
+                x-kubernetes-list-type: atomic
+              className:
+                description: |-
+                  ClassName names the SandboxClass the Sandbox is made from. The
+                  requester needs the verb use on that class in the Sandbox's
+                  namespace.
+                maxLength: 63
+                minLength: 1
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
+              command:
+                description: |-
+                  Command replaces the image's ENTRYPOINT. Literal: no $(VAR)
+                  expansion.
+                items:
+                  description: CommandArg is one item of a command or its arguments.
+                  maxLength: 4096
+                  type: string
+                maxItems: 64
+                type: array
+                x-kubernetes-list-type: atomic
+              env:
+                description: |-
+                  Env adds variables to container main. A name the class or boxe
+                  already sets is refused (EnvNotAllowed): env only adds.
+                items:
+                  description: |-
+                    EnvVar is a literal environment variable: no $(VAR) expansion and no
+                    valueFrom.
+                  properties:
+                    name:
+                      description: Name is 1-256 printable ASCII characters, with
+                        no space and no "=".
+                      maxLength: 256
+                      minLength: 1
+                      pattern: ^[!-<>-~]+$
+                      type: string
+                    value:
+                      maxLength: 8192
+                      type: string
+                  required:
+                  - name
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              image:
+                description: |-
+                  Image replaces the class's default image. It must equal the default
+                  or match the class's image.allowed, else the Sandbox is refused
+                  (ImageNotAllowed).
+                maxLength: 512
+                minLength: 1
+                pattern: ^[^\s]+$
+                type: string
+              resources:
+                description: |-
+                  Resources replaces the class's default size. Each value set must be
+                  above zero and at most the class's max (its default when the class
+                  sets no max), else the Sandbox is refused (ResourcesNotAllowed).
+                properties:
+                  cpu:
+                    description: |-
+                      Quantity is a resource quantity written as a string ("500m", "2Gi").
+                      It is a plain string, not resource.Quantity (no int-or-string), so CEL's
+                      quantity() reads it directly.
+                    maxLength: 32
+                    minLength: 1
+                    type: string
+                    x-kubernetes-validations:
+                    - message: not a resource quantity
+                      rule: isQuantity(self)
+                  memory:
+                    description: |-
+                      Quantity is a resource quantity written as a string ("500m", "2Gi").
+                      It is a plain string, not resource.Quantity (no int-or-string), so CEL's
+                      quantity() reads it directly.
+                    maxLength: 32
+                    minLength: 1
+                    type: string
+                    x-kubernetes-validations:
+                    - message: not a resource quantity
+                      rule: isQuantity(self)
+                type: object
+                x-kubernetes-validations:
+                - message: cpu must be above zero
+                  rule: '!has(self.cpu) || quantity(self.cpu).isGreaterThan(quantity(''0''))'
+                - message: memory must be above zero
+                  rule: '!has(self.memory) || quantity(self.memory).isGreaterThan(quantity(''0''))'
+            required:
+            - className
+            type: object
+            x-kubernetes-validations:
+            - message: a Sandbox's spec cannot be changed; delete it and create another
+              rule: self == oldSelf
+          status:
+            description: |-
+              SandboxStatus is what boxe-controller last observed. It reports; it never
+              decides.
+            properties:
+              binding:
+                description: |-
+                  Binding is the pod's binding state (Bound, Ambiguous or NotSandbox),
+                  or NotBound.
+                type: string
+              class:
+                description: |-
+                  Class is the SandboxClass as boxe-controller last read it to render
+                  the Sandbox's Pod. A later change to the class does not change a
+                  Sandbox already rendered.
+                properties:
+                  generation:
+                    format: int64
+                    type: integer
+                  name:
+                    type: string
+                  uid:
+                    type: string
+                required:
+                - name
+                type: object
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              egressPolicies:
+                description: EgressPolicies are the EgressPolicies that select the
+                  Sandbox.
+                items:
+                  description: SandboxPolicyStatus is one selecting policy and its
+                    Accepted condition.
+                  properties:
+                    accepted:
+                      description: Accepted is True, False or Unknown.
+                      type: string
+                    message:
+                      type: string
+                    mode:
+                      type: string
+                    name:
+                      type: string
+                    reason:
+                      type: string
+                    source:
+                      description: Source is status (the policy's own status) or computed.
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
+              labels:
+                additionalProperties:
+                  type: string
+                description: |-
+                  Labels are the boxe.ai/ labels policies select on: the pod's once
+                  bound, the rendered template's before.
+                type: object
+              node:
+                type: string
+              observedGeneration:
+                description: ObservedGeneration is the generation this status is for.
+                format: int64
+                type: integer
+              phase:
+                description: |-
+                  SandboxPhase summarises the Sandbox's state for people. Read the
+                  conditions for the reason.
+                enum:
+                - Pending
+                - Ready
+                - Failed
+                type: string
+              pod:
+                type: string
+              podPhase:
+                type: string
+              podUID:
+                type: string
+              spiffeID:
+                description: SPIFFEID is the Sandbox's SPIFFE ID under the install's
+                  trust domain.
+                type: string
+              warnings:
+                description: Warnings say what keeps the Sandbox from working as expected.
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: atomic
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: 'a Sandbox name is its identity name: a DNS label (lower-case letters,
+            digits and ''-'') of at most 63 characters'
+          rule: size(self.metadata.name) <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
+    served: true
+    storage: true
+    subresources:
+      status: {}

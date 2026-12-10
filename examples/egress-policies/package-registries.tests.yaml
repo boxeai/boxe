@@ -7,7 +7,7 @@ namespace: research
 
 tests:
 - name: downloads from language and container registries
-  labels: {boxe.dev/profile: builder}
+  labels: {boxe.ai/profile: builder}
   allow:
   - request: GET https://pypi.org/simple/requests/
     rule: 0

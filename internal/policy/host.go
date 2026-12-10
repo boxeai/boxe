@@ -51,6 +51,8 @@ func (p HostPattern) String() string {
 		return "*"
 	case kindWildcard:
 		return "*." + p.name
+	case kindExact:
+		return p.name
 	}
 	return p.name
 }
@@ -64,8 +66,10 @@ func (p HostPattern) matches(d destination) bool {
 		return true
 	case kindExact:
 		return d.name != "" && d.name == p.name
+	case kindWildcard:
+		return d.name != "" && parentOf(d.name) == p.name
 	}
-	return d.name != "" && parentOf(d.name) == p.name
+	return false
 }
 
 // MoreSpecificThan reports whether p is a different pattern from q that q
@@ -78,6 +82,8 @@ func (p HostPattern) MoreSpecificThan(q HostPattern) bool {
 		return p.kind != kindAny
 	case kindWildcard:
 		return p.kind == kindExact && parentOf(p.name) == q.name
+	case kindExact:
+		return false
 	}
 	return false
 }

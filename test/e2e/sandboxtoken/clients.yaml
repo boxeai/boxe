@@ -8,7 +8,7 @@
 # boxe-e2e-token from a copy of boxe-component-ca-intermediate.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-token, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: boxe-e2e-token, labels: {boxe.ai/enabled: "true"}}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -56,13 +56,13 @@ spec:
           name: boxe-egress-id
           items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
       - clusterTrustBundle:
-          signerName: boxe.dev/component-identity
+          signerName: boxe.ai/component-identity
           labelSelector: {}
           path: ca.pem
       # The issuer's serving certificate chains to the component root; a
       # relying party in the cluster mounts the component bundle.
       - clusterTrustBundle:
-          signerName: boxe.dev/component-identity
+          signerName: boxe.ai/component-identity
           labelSelector: {}
           path: issuer-ca.pem
 ---
@@ -91,13 +91,13 @@ spec:
           name: boxe-credprovider-k8s-id
           items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
       - clusterTrustBundle:
-          signerName: boxe.dev/component-identity
+          signerName: boxe.ai/component-identity
           labelSelector: {}
           path: ca.pem
       # The issuer's serving certificate chains to the component root; a
       # relying party in the cluster mounts the component bundle.
       - clusterTrustBundle:
-          signerName: boxe.dev/component-identity
+          signerName: boxe.ai/component-identity
           labelSelector: {}
           path: issuer-ca.pem
 ---
@@ -126,12 +126,12 @@ spec:
           name: intruder-id
           items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
       - clusterTrustBundle:
-          signerName: boxe.dev/component-identity
+          signerName: boxe.ai/component-identity
           labelSelector: {}
           path: ca.pem
       # The issuer's serving certificate chains to the component root; a
       # relying party in the cluster mounts the component bundle.
       - clusterTrustBundle:
-          signerName: boxe.dev/component-identity
+          signerName: boxe.ai/component-identity
           labelSelector: {}
           path: issuer-ca.pem

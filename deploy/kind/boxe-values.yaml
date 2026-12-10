@@ -1,6 +1,11 @@
 # Values of the boxe chart for the kind test cluster (make deploy, make gate):
-# the platform components on the control-plane node. The images are the
+# the platform components on the control-plane node and both bundled
+# Credential Providers enabled so every e2e suite runs. The images are the
 # chart's default, the local kind build.
+settings:
+  credentialProviders:
+  - {name: k8s.boxe.ai}
+  - {name: aws.boxe.ai}
 platform:
   nodeSelector: {kubernetes.io/hostname: boxe-control-plane}
 # Short fail-closed timings, so the gate's failure tests wait less. They

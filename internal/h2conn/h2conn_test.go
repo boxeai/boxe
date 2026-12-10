@@ -103,7 +103,7 @@ func TestConnectEchoAndContext(t *testing.T) {
 	})})
 	defer srv.Close()
 	go srv.ServeConn(s)
-	cc, err := NewClient(http.HTTP2Config{}).NewClientConnWait(c, 2*time.Second)
+	cc, err := NewClient(http.HTTP2Config{}).NewClientConn(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +113,7 @@ func TestConnectEchoAndContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
@@ -134,7 +135,7 @@ func TestMaxConcurrentStreams(t *testing.T) {
 		})})
 	defer srv.Close()
 	go srv.ServeConn(s)
-	cc, err := NewClient(http.HTTP2Config{}).NewClientConnWait(c, 2*time.Second)
+	cc, err := NewClient(http.HTTP2Config{}).NewClientConn(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +169,7 @@ func TestIdleTimeoutClosesConnection(t *testing.T) {
 	defer srv.Close()
 	done := make(chan struct{})
 	go func() { srv.ServeConn(s); close(done) }()
-	cc, err := NewClient(http.HTTP2Config{}).NewClientConnWait(c, 2*time.Second)
+	cc, err := NewClient(http.HTTP2Config{}).NewClientConn(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +202,7 @@ func TestPeerGoneClosesConnection(t *testing.T) {
 	srv := NewServer(ServerConfig{Handler: http.NotFoundHandler()})
 	defer srv.Close()
 	go srv.ServeConn(s)
-	cc, err := NewClient(http.HTTP2Config{}).NewClientConnWait(c, 2*time.Second)
+	cc, err := NewClient(http.HTTP2Config{}).NewClientConn(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,14 +231,5 @@ func TestClosedServerClosesNewConnections(t *testing.T) {
 	srv.ServeConn(s)
 	if _, err := s.Write([]byte("x")); err == nil {
 		t.Fatal("server connection still open")
-	}
-}
-
-func TestClientRefusedByServerAlert(t *testing.T) {
-	// A server that closes right after the handshake: the wait sees it.
-	c, s := pair(t)
-	_ = s.Close()
-	if _, err := NewClient(http.HTTP2Config{}).NewClientConnWait(c, 2*time.Second); err == nil {
-		t.Fatal("no error from a server that closed")
 	}
 }

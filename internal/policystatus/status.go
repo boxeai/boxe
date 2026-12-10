@@ -70,7 +70,7 @@ func Compute(in Input) map[policy.PolicyRef]Status {
 	shadows := map[policy.PolicyRef][]string{}
 	shadowSandboxes := map[policy.PolicyRef]int{}
 	// Sandboxes that select the same policies (most differ only in
-	// boxe.dev/sandbox) share one compile; each still counts.
+	// boxe.ai/sandbox) share one compile; each still counts.
 	compiledBy := map[string]*policy.Policy{}
 	for _, sel := range in.Selections {
 		selected, _ := policy.Select(byNS[sel.Namespace], sel.Namespace, sel.Labels)

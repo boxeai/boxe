@@ -2519,7 +2519,7 @@ table.bx-table--wide {
 // 5. Built on Stock Parts + Closing CTA
 .bx-parts {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   border: 2px solid var(--bx-rule-heavy);
   background: var(--bx-surface);
   box-shadow: 5px 5px 0 var(--bx-shadow-ink);

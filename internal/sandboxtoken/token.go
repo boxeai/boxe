@@ -17,23 +17,20 @@ const (
 	// MinLifetime and MaxLifetime bound a token's exp - iat.
 	MinLifetime = 5 * time.Minute
 	MaxLifetime = 60 * time.Minute
-	// notBeforeSkew is how far nbf is set before iat, for clock skew. It is
-	// the same backdating the Sandbox Certificate uses.
+	// notBeforeSkew is how far nbf is set before iat, for clock skew.
 	notBeforeSkew = 60 * time.Second
 	// claimSandbox is the private claim holding the Sandbox's identity.
-	claimSandbox = "sandbox.boxe.dev"
+	claimSandbox = "sandbox.boxe.ai"
 	// MaxAudienceBytes bounds the aud claim.
 	MaxAudienceBytes = 256
 )
 
 // SandboxClaim is the value of the claimSandbox claim: the Sandbox the
-// token speaks for and the agent-sandbox claim that backs it.
+// token speaks for.
 type SandboxClaim struct {
 	Namespace   string `json:"namespace"`
 	SandboxName string `json:"sandboxName"`
 	SandboxUID  string `json:"sandboxUID"`
-	ClaimName   string `json:"claimName,omitempty"`
-	ClaimUID    string `json:"claimUID,omitempty"`
 }
 
 // Claims are a Sandbox Token's claims. Times have one-second resolution.
@@ -62,7 +59,7 @@ type wireClaims struct {
 	NotBefore int64        `json:"nbf"`
 	IssuedAt  int64        `json:"iat"`
 	ID        string       `json:"jti"`
-	Sandbox   SandboxClaim `json:"sandbox.boxe.dev"`
+	Sandbox   SandboxClaim `json:"sandbox.boxe.ai"`
 }
 
 // NewClaims fills the time and ID claims for a token issued at now with the
@@ -175,8 +172,6 @@ func Verify(token string, keys map[string]*rsa.PublicKey, issuer, audience strin
 		return nil, errors.New("lifetime out of bounds")
 	case c.Subject == "" || c.ID == "" || c.Sandbox.Namespace == "" || c.Sandbox.SandboxName == "" || c.Sandbox.SandboxUID == "":
 		return nil, errors.New("required claim missing")
-	case c.Sandbox.ClaimName == "" || c.Sandbox.ClaimUID == "":
-		return nil, errors.New("claimName and claimUID are required")
 	}
 	return c, nil
 }

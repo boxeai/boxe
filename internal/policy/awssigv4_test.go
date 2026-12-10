@@ -19,12 +19,12 @@ func withAWS(rule v1alpha1.EgressRule, a v1alpha1.ResignAWSSigV4) v1alpha1.Egres
 	return withEffects(rule, &v1alpha1.Effects{ResignAWSSigV4: &a})
 }
 
-// role is the aws.boxe.dev URI of a role.
+// role is the aws.boxe.ai URI of a role.
 func role(arn string) v1alpha1.ResignAWSSigV4 {
 	return v1alpha1.ResignAWSSigV4{CredentialURI: credentialuri.AWSRole(arn)}
 }
 
-// static is the k8s.boxe.dev URI of static keys in the test namespace.
+// static is the k8s.boxe.ai URI of static keys in the test namespace.
 func static(name string) v1alpha1.ResignAWSSigV4 {
 	return v1alpha1.ResignAWSSigV4{CredentialURI: credentialuri.K8s(ns, name)}
 }
@@ -43,12 +43,12 @@ func TestAWSSigV4Compiles(t *testing.T) {
 		t.Errorf("role rule: %+v, want %+v", got, want)
 	}
 	got = credOf(t, p, req(tls("store.example.com", 443), "GET", "/"))
-	want := &Credential{Type: CredentialAWSSigV4, URI: "boxe-secret://k8s.boxe.dev/research/minio-keys",
+	want := &Credential{Type: CredentialAWSSigV4, URI: "boxe-secret://k8s.boxe.ai/research/minio-keys",
 		Endpoint: AWSEndpoint{Region: "us-east-1", Service: "s3"}}
 	if !sameCredential(got, want) {
 		t.Errorf("static rule: %+v, want %+v", got, want)
 	}
-	if got.String() != "resignAwsSigV4 from boxe-secret://k8s.boxe.dev/research/minio-keys (endpoint us-east-1/s3)" {
+	if got.String() != "resignAwsSigV4 from boxe-secret://k8s.boxe.ai/research/minio-keys (endpoint us-east-1/s3)" {
 		t.Errorf("String() = %q", got.String())
 	}
 	// Authorization is not reserved: a header credential may write it.
@@ -73,7 +73,7 @@ func TestAWSSigV4Invalid(t *testing.T) {
 		{"on an http rule", withAWS(httpRule("a.example.com"), role(testRole)), "https rules only"},
 		{"replaceHeaders and resignAwsSigV4 on one rule", headerAndAWS, "exactly one of replaceHeaders, resignAwsSigV4"},
 		{"no URI", withAWS(httpsRule("a.example.com"), v1alpha1.ResignAWSSigV4{}), "credentialUri: is empty"},
-		{"bad URI", withAWS(httpsRule("a.example.com"), v1alpha1.ResignAWSSigV4{CredentialURI: "boxe-secret://aws.boxe.dev/role"}), "credentialUri"},
+		{"bad URI", withAWS(httpsRule("a.example.com"), v1alpha1.ResignAWSSigV4{CredentialURI: "boxe-secret://aws.boxe.ai/role"}), "credentialUri"},
 		{"a raw ARN", withAWS(httpsRule("a.example.com"), v1alpha1.ResignAWSSigV4{CredentialURI: testRole}), "credentialUri"},
 		{"endpoint region", withAWS(httpsRule("a.example.com"), badEP), "endpoint.region"},
 		{"endpoint without service", withAWS(httpsRule("a.example.com"), noSvc), "endpoint.service"},
@@ -108,7 +108,7 @@ func TestAWSSigV4Conflicts(t *testing.T) {
 		message  string
 	}{
 		{"header versus awsSigV4", withCred(httpsRule(host), "authorization", "", "s", "k"), withAWS(httpsRule(host), role(testRole)), true,
-			host + ":443 is named with different credentials: credential replaceHeaders authorization from boxe-secret://k8s.boxe.dev/research/s/k on https rule research/a rules[0], credential resignAwsSigV4 from boxe-secret://aws.boxe.dev/role/" + testRole + " on https rule research/b rules[0]"},
+			host + ":443 is named with different credentials: credential replaceHeaders authorization from boxe-secret://k8s.boxe.ai/research/s/k on https rule research/a rules[0], credential resignAwsSigV4 from boxe-secret://aws.boxe.ai/role/" + testRole + " on https rule research/b rules[0]"},
 		{"two roles", withAWS(httpsRule(host), role(testRole)), withAWS(httpsRule(host), role(testRole+"-2")), true, ""},
 		{"role versus static keys", withAWS(httpsRule(host), role(testRole)), withAWS(httpsRule(host), static("s")), true, ""},
 		{"other static Secrets", withAWS(httpsRule(host), static("s")), withAWS(httpsRule(host), static("t")), true, ""},
@@ -167,7 +167,7 @@ func TestAWSSampleCompiles(t *testing.T) {
 	p.Namespace = ns
 	c := Compile([]*v1alpha1.EgressPolicy{&p})
 	mustAccept(t, c)
-	if got := credOf(t, c, req(tls("research-data.s3.eu-west-1.amazonaws.com", 443), "PUT", "/k")); got == nil || got.Type != CredentialAWSSigV4 || !strings.HasPrefix(got.URI, "boxe-secret://aws.boxe.dev/role/") {
+	if got := credOf(t, c, req(tls("research-data.s3.eu-west-1.amazonaws.com", 443), "PUT", "/k")); got == nil || got.Type != CredentialAWSSigV4 || !strings.HasPrefix(got.URI, "boxe-secret://aws.boxe.ai/role/") {
 		t.Errorf("bucket: %v", got)
 	}
 	if d := c.DecideRequest(req(tls("s3.eu-west-1.amazonaws.com", 443), "GET", "/other-bucket/k")); d.Verdict != Deny {

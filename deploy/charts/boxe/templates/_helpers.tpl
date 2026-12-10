@@ -47,23 +47,27 @@ credentialProviders: {{ .Values.settings.credentialProviders | toJson | quote }}
 {{- end -}}
 
 {{/*
-boxe.settingsGuard: boxe-install is immutable, so an upgrade that changes it
-would fail half-applied. Refuse it before anything is applied, naming the
-keys that differ. Needs a cluster (lookup); helm template skips it.
+boxe.settingsChecksum: a pod-template annotation carrying the hash of the
+settings a restart picks up, for the components that read
+sandboxRuntimeClasses or credentialProviders: an upgrade that changes
+either rolls them.
+*/}}
+{{- define "boxe.settingsChecksum" -}}
+boxe.ai/settings-checksum: {{ include "boxe.settingsData" . | sha256sum | quote }}
+{{- end -}}
+
+{{/*
+boxe.settingsGuard: the trust domain is fixed at install, and admission
+(boxe-install-settings) refuses an update that changes it, which would
+leave the upgrade half-applied. Refuse it before anything is applied.
+Needs a cluster (lookup); helm template skips it.
 */}}
 {{- define "boxe.settingsGuard" -}}
 {{- $have := lookup "v1" "ConfigMap" "boxe-system" "boxe-install" -}}
 {{- if $have -}}
-{{- $want := include "boxe.settingsData" . | fromYaml -}}
-{{- $haveData := $have.data | default dict -}}
-{{- $diff := list -}}
-{{- range $k := keys $want $haveData | uniq | sortAlpha -}}
-{{- if ne (toString (get $want $k)) (toString (get $haveData $k)) -}}
-{{- $diff = append $diff $k -}}
-{{- end -}}
-{{- end -}}
-{{- if $diff -}}
-{{- fail (printf "the install settings are immutable and these differ from ConfigMap boxe-system/boxe-install: %s. To change them, delete that ConfigMap, upgrade, then restart every boxe component (docs/reference/install-settings.md)" (join ", " $diff)) -}}
+{{- $was := get ($have.data | default dict) "trustDomain" | toString -}}
+{{- if and $was (ne $was (toString .Values.settings.trustDomain)) -}}
+{{- fail (printf "settings.trustDomain is fixed at install: ConfigMap boxe-system/boxe-install has %q, this upgrade %q. Every identity and CA carries the trust domain; reinstall boxe to change it (docs/reference/install-settings.md)" $was (toString .Values.settings.trustDomain)) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -108,4 +112,27 @@ from the chart's envoy/ directory, rendered as a template (the trust domain).
 {{- $body := $root.Files.Get $path -}}
 {{- if not $body }}{{ fail (printf "chart file %s is missing or empty" $path) }}{{ end -}}
 {{- tpl $body $root | trimSuffix "\n" -}}
+{{- end -}}
+
+{{/*
+boxe.awsEnabled reports whether aws.boxe.ai is enabled in settings.credentialProviders.
+*/}}
+{{- define "boxe.awsEnabled" -}}
+{{- $cps := .Values.settings.credentialProviders -}}
+{{- $list := ternary (list $cps) $cps (kindIs "map" $cps) -}}
+{{- range $list -}}
+{{- if and (eq (.name | default "") "aws.boxe.ai") (or (not (hasKey . "enabled")) .enabled) -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+boxe.identityEnabled reports whether boxe-identity should be deployed (explicitly
+via addons.identity.enabled, or automatically when aws.boxe.ai is enabled).
+*/}}
+{{- define "boxe.identityEnabled" -}}
+{{- if or ((.Values.addons).identity).enabled (include "boxe.awsEnabled" .) -}}
+true
+{{- end -}}
 {{- end -}}

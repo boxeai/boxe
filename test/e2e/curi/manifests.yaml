@@ -3,15 +3,13 @@
 # lives in boxe-e2e-curi; the shared Secrets in boxe-e2e-curi-shared, which
 # the test grants boxe-e2e-curi in the namespace policy. Every rule is
 # cleartext (opted in), so the run needs no upstream CA and no boxe-egress
-# restart; TestCredentials covers the TLS leg with the same code. The
-# Sandbox's template, empty warm pool and claim are written as
-# boxe-controller (asBoxeController in test/e2e/backend_test.go), the only
-# writer boxe-backend-writer allows.
-apiVersion: boxe.boxeai.github.io/v1alpha1
+# restart; TestCredentials covers the TLS leg with the same code. Applied as
+# boxe-controller (asBoxeController in test/e2e/backend_test.go).
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: cu-main, namespace: boxe-e2e-curi}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-curi}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: e2e-curi}}
   rules:
   # 0: a Secret of another namespace, shared through a grant.
   - http:
@@ -19,14 +17,14 @@ spec:
       allowCleartextCredential: true
       effects:
         replaceHeaders:
-        - {header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-curi-shared/cu-shared/key"}
+        - {header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-curi-shared/cu-shared/key"}
   # 1: a Secret without the shared one's label, in the granted namespace.
   - http:
       hosts: [cu-unlabelled.boxe-e2e-curi.svc.cluster.local]
       allowCleartextCredential: true
       effects:
         replaceHeaders:
-        - {header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-curi-shared/cu-unlabelled/key"}
+        - {header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-curi-shared/cu-unlabelled/key"}
   # 2: a provider the install does not select.
   - http:
       hosts: [cu-unknown.boxe-e2e-curi.svc.cluster.local]
@@ -40,8 +38,8 @@ spec:
       allowCleartextCredential: true
       effects:
         replaceHeaders:
-        - {header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-curi-shared/cu-shared/token"}
-        - {header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-curi-shared/cu-shared/key"}
+        - {header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-curi-shared/cu-shared/token"}
+        - {header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-curi-shared/cu-shared/key"}
   # 4: a Sandbox Token for an upstream that trusts the boxe issuer, beside
   # a provider's secret.
   - http:
@@ -50,44 +48,31 @@ spec:
       effects:
         replaceHeaders:
         - {header: x-caller, prefix: "Bearer ", sandboxJwt: {audiences: ["https://cu-jwt.example"], expirationSeconds: 600}}
-        - {header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-curi-shared/cu-shared/key"}
+        - {header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-curi-shared/cu-shared/key"}
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: cu-guest, namespace: boxe-e2e-curi}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cu-guest
+  namespace: boxe-e2e-curi
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: e2e-curi
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata:
-      labels: {boxe.dev/profile: e2e-curi}
-    spec:
-      runtimeClassName: kata-qemu
-      nodeSelector: {boxe.dev/sandbox-node: "true"}
-      tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
-      terminationGracePeriodSeconds: 0
-      automountServiceAccountToken: false
-      containers:
-      - name: c
-        image: python:3.13-alpine
-        command: [sleep, infinity]
-        resources: {limits: {memory: 512Mi}}
-        volumeMounts: [{name: t, mountPath: /t, readOnly: true}]
-      volumes:
-      - {name: t, configMap: {name: cu-scripts}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: cu-guest, namespace: boxe-e2e-curi}
-spec:
-  replicas: 0
-  sandboxTemplateRef: {name: cu-guest}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: cu-guest, namespace: boxe-e2e-curi}
-spec:
-  warmPoolRef: {name: cu-guest}
+  runtimeClassName: kata-qemu
+  nodeSelector: {boxe.ai/sandbox-node: "true"}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists}
+  terminationGracePeriodSeconds: 0
+  automountServiceAccountToken: false
+  containers:
+  - name: c
+    image: python:3.13-alpine
+    command: [sleep, infinity]
+    resources: {limits: {memory: 512Mi}}
+    volumeMounts: [{name: t, mountPath: /t, readOnly: true}]
+  volumes:
+  - {name: t, configMap: {name: cu-scripts}}
 ---
 apiVersion: v1
 kind: Pod
@@ -111,7 +96,7 @@ spec:
   - name: issuer-ca
     projected:
       sources:
-      - clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: issuer-ca.pem}
+      - clusterTrustBundle: {signerName: boxe.ai/component-identity, labelSelector: {}, path: issuer-ca.pem}
 ---
 apiVersion: v1
 kind: Service

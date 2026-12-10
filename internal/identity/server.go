@@ -23,13 +23,13 @@ import (
 
 const (
 	// ErrorDomain is the google.rpc.ErrorInfo domain of every refusal.
-	ErrorDomain = "identity.boxe.dev"
+	ErrorDomain = "identity.boxe.ai"
 
 	// apiTimeout bounds each GET, inside the caller's own deadline.
 	apiTimeout = 5 * time.Second
 )
 
-// SandboxGVR is the agent-sandbox Sandbox resource read for each request.
+// SandboxGVR is the boxe Sandbox resource read for each request.
 var SandboxGVR = sandboxbinding.SandboxGVR
 
 // Server implements boxe.identity.v1.IdentityService.

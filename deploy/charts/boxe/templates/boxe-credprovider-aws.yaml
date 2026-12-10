@@ -1,9 +1,10 @@
+{{- if include "boxe.awsEnabled" . }}
 # boxe-credprovider-aws: the AWS Credential Provider, selected as
-# aws.boxe.dev by the install setting credentialProviders (namespace.yaml).
+# aws.boxe.ai by the install setting credentialProviders (namespace.yaml).
 # Serves
-# FetchAWSCredentials for boxe-secret://aws.boxe.dev/role/<role ARN> to the
+# FetchAWSCredentials for boxe-secret://aws.boxe.ai/role/<role ARN> to the
 # Egress Gateway over gRPC with mTLS. See
-# cmd/boxe (credprovider-aws) and docs/dev/contracts/credential-provider.md.
+# cmd/boxe (credprovider-aws) and docs/reference/credential-providers.md.
 #
 # Its server certificate is a component certificate issued by cert-manager
 # (Certificate boxe-credprovider-aws-id,
@@ -23,7 +24,7 @@
 #
 # Two layers decide who may fetch, as for
 # boxe-credprovider-k8s: the NetworkPolicy below admits port 9443 only from
-# pods in boxe-system labelled boxe.dev/credential-client: "true", which the
+# pods in boxe-system labelled boxe.ai/credential-client: "true", which the
 # boxe-egress pod template sets, and the RPC refuses every caller but
 # boxe-egress's component identity with UNAUTHENTICATED. A CNI that does not enforce NetworkPolicy leaves
 # only the RPC check, which is enough on its own.
@@ -78,7 +79,6 @@ spec:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
         args:
         - credprovider-aws
-        - --namespace=boxe-system
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
         - --listen=:9443
         - --health-listen=:8081
@@ -102,7 +102,7 @@ spec:
               name: boxe-credprovider-aws-id
               items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
           - clusterTrustBundle:
-              signerName: boxe.dev/component-identity
+              signerName: boxe.ai/component-identity
               labelSelector: {}
               path: ca.pem
 ---
@@ -116,6 +116,7 @@ spec:
   policyTypes: [Ingress]
   ingress:
   - from:
-    - podSelector: {matchLabels: {boxe.dev/credential-client: "true"}}
+    - podSelector: {matchLabels: {boxe.ai/credential-client: "true"}}
     ports: [{protocol: TCP, port: 9443}]
   - ports: [{protocol: TCP, port: 8081}]
+{{- end }}

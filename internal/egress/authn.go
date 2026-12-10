@@ -54,7 +54,6 @@ type Refusal struct {
 	Status  int
 	Reason  Reason
 	Detail  string
-	Peer    *EventPeer
 	Sandbox *EventSandbox
 }
 
@@ -77,7 +76,7 @@ type Accepted struct {
 
 // Authenticator verifies Sandbox pod bearer tokens against TokenReview and
 // live Kubernetes state (freshness, pod UID, phase, source IP, RuntimeClass,
-// non-system namespace, Claimed binding, and effective EgressPolicy).
+// non-system namespace, Bound binding, and effective EgressPolicy).
 type Authenticator struct {
 	TrustDomain           string
 	AllowedRuntimeClasses []string
@@ -128,19 +127,13 @@ func (a *Authenticator) AuthenticateSandbox(ctx context.Context, authHeader stri
 		return nil, &Refusal{Status: 403, Reason: ReasonSandboxInSystemNamespace}
 	}
 
-	sbxName := sandboxbinding.SandboxName(pod)
-	if sbxName == "" {
-		return nil, &Refusal{Status: 403, Reason: ReasonSandboxNotFound}
-	}
-	sbx, ok := a.Cluster.Sandbox(pod.Namespace, sbxName)
-	if !ok {
-		return nil, &Refusal{Status: 403, Reason: ReasonSandboxNotFound}
+	var sbx *metav1.ObjectMeta
+	if sbxName := sandboxbinding.SandboxName(pod); sbxName != "" {
+		sbx, _ = a.Cluster.Sandbox(pod.Namespace, sbxName)
 	}
 	b := sandboxbinding.Compute(pod, sbx, a.TrustDomain)
 	switch b.State {
-	case sandboxbinding.Claimed:
-	case sandboxbinding.Unclaimed:
-		return nil, &Refusal{Status: 403, Reason: ReasonSandboxNotClaimed}
+	case sandboxbinding.Bound:
 	case sandboxbinding.Ambiguous:
 		return nil, &Refusal{Status: 403, Reason: ReasonBindingAmbiguous}
 	default:
@@ -199,7 +192,6 @@ func sandboxOf(b sandboxbinding.Binding) EventSandbox {
 	return EventSandbox{
 		SPIFFEID: b.SPIFFEID, Namespace: b.Namespace, Name: b.IdentityName,
 		SandboxName: b.SandboxName, SandboxUID: string(b.SandboxUID), PodUID: string(b.PodUID),
-		ClaimUID: string(b.ClaimUID),
 	}
 }
 

@@ -26,6 +26,7 @@ import (
 
 	"github.com/boxeai/boxe/internal/dnsrelay"
 	"github.com/boxeai/boxe/internal/h2conn"
+	"github.com/boxeai/boxe/internal/installsettings"
 	"github.com/boxeai/boxe/internal/spiffeid"
 	"github.com/boxeai/boxe/internal/tlsconfig"
 )
@@ -60,13 +61,9 @@ func runForwarder(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	egressAddr := fs.String("egress-addr", os.Getenv("BOXE_EGRESS_ADDR"), "boxe-egress address (host:port, default $BOXE_EGRESS_ADDR)")
 	trustDomain := fs.String("trust-domain", defaultTD, "SPIFFE trust domain")
-	installNS := fs.String("namespace", "boxe-system", "install namespace of boxe-egress")
 	tokenFile := fs.String("token-file", "/var/run/boxe-forwarder/token", "projected serviceAccountToken file (audience boxe-egress)")
 	caFile := fs.String("ca-file", "/var/run/boxe-forwarder/ca.pem", "component identity CA trust bundle")
-	tcpListen := fs.String("tcp-listen", ":15001", "local TCP redirect listen address")
-	dnsListen := fs.String("dns-listen", ":15053", "local DNS (UDP+TCP) redirect listen address")
 	healthListen := fs.String("health-listen", "127.0.0.1:15021", "loopback HTTP /readyz listen address")
-	noNFT := fs.Bool("no-nft", false, "do not install nftables rules (for tests)")
 	_ = fs.Parse(args)
 
 	if *egressAddr == "" {
@@ -75,13 +72,11 @@ func runForwarder(ctx context.Context, args []string, log *slog.Logger) error {
 	f, err := newForwarder(forwarderConfig{
 		EgressAddr:   *egressAddr,
 		TrustDomain:  *trustDomain,
-		InstallNS:    *installNS,
 		TokenFile:    *tokenFile,
 		CAFile:       *caFile,
-		TCPListen:    *tcpListen,
-		DNSListen:    *dnsListen,
+		TCPListen:    ":15001",
+		DNSListen:    ":15053",
 		HealthListen: *healthListen,
-		NoNFT:        *noNFT,
 		Log:          log,
 	})
 	if err != nil {
@@ -123,7 +118,6 @@ func probeReady(addr string, timeout time.Duration) error {
 type forwarderConfig struct {
 	EgressAddr      string
 	TrustDomain     string
-	InstallNS       string
 	TokenFile       string
 	CAFile          string
 	TCPListen       string
@@ -149,16 +143,10 @@ type Forwarder struct {
 	tokens    *tokenSource
 	h2        *h2conn.Client
 
-	mu      sync.Mutex
-	conns   []*http.ClientConn
-	dialing *dialCall
+	// conns are the HTTP/2 connections to boxe-egress.
+	conns h2conn.Pool
 
 	ready atomic.Bool
-}
-
-type dialCall struct {
-	done chan struct{}
-	err  error
 }
 
 // newForwarder validates cfg and loads initial trust and token material.
@@ -175,10 +163,7 @@ func newForwarder(cfg forwarderConfig) (*Forwarder, error) {
 	if err := spiffeid.ValidateTrustDomain(cfg.TrustDomain); err != nil {
 		return nil, err
 	}
-	if cfg.InstallNS == "" {
-		cfg.InstallNS = "boxe-system"
-	}
-	gwID, err := spiffeid.Component(cfg.TrustDomain, cfg.InstallNS, "boxe-egress")
+	gwID, err := spiffeid.Component(cfg.TrustDomain, installsettings.Namespace, "boxe-egress")
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +206,7 @@ func newForwarder(cfg forwarderConfig) (*Forwarder, error) {
 	if err != nil {
 		return nil, fmt.Errorf("loading service account token: %w", err)
 	}
-	return &Forwarder{
+	f := &Forwarder{
 		cfg:       cfg,
 		gatewayID: gwID,
 		bundle:    bundle,
@@ -230,7 +215,9 @@ func newForwarder(cfg forwarderConfig) (*Forwarder, error) {
 			SendPingTimeout: 30 * time.Second,
 			PingTimeout:     15 * time.Second,
 		}),
-	}, nil
+	}
+	f.conns.Dial = f.dial
+	return f, nil
 }
 
 // Run starts listeners, installs VM-local nftables (unless NoNFT), marks ready,
@@ -310,72 +297,9 @@ func (f *Forwarder) Run(ctx context.Context) error {
 	_ = tcpLn.Close()
 	_ = dnsUDP.Close()
 	_ = dnsTCP.Close()
-	f.closeConns()
+	f.conns.Close()
 	wg.Wait()
 	return nil
-}
-
-func (f *Forwarder) closeConns() {
-	f.mu.Lock()
-	conns := f.conns
-	f.conns = nil
-	f.mu.Unlock()
-	for _, cc := range conns {
-		_ = cc.Close()
-	}
-}
-
-// reserveConn returns a pooled HTTP/2 connection to boxe-egress with a stream
-// reserved on it, dialing a new TLS 1.3 + ALPN h2 connection when needed.
-func (f *Forwarder) reserveConn(ctx context.Context) (*http.ClientConn, error) {
-	for range 3 {
-		f.mu.Lock()
-		kept := f.conns[:0]
-		var got *http.ClientConn
-		for _, cc := range f.conns {
-			if cc.Err() != nil {
-				continue
-			}
-			kept = append(kept, cc)
-			if got == nil && cc.Reserve() == nil {
-				got = cc
-			}
-		}
-		f.conns = kept
-		if got != nil {
-			f.mu.Unlock()
-			return got, nil
-		}
-		if d := f.dialing; d != nil {
-			f.mu.Unlock()
-			select {
-			case <-d.done:
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-			if d.err != nil {
-				return nil, d.err
-			}
-			continue
-		}
-		d := &dialCall{done: make(chan struct{})}
-		f.dialing = d
-		f.mu.Unlock()
-
-		cc, err := f.dial(ctx)
-		f.mu.Lock()
-		f.dialing = nil
-		if err == nil {
-			f.conns = append(f.conns, cc)
-		}
-		d.err = err
-		close(d.done)
-		f.mu.Unlock()
-		if err != nil {
-			return nil, err
-		}
-	}
-	return nil, errors.New("no gateway connection with room for a stream")
 }
 
 func (f *Forwarder) dial(ctx context.Context) (*http.ClientConn, error) {
@@ -461,7 +385,7 @@ func (f *Forwarder) handleTCP(parent context.Context, guest *net.TCPConn) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 
-	cc, err := f.reserveConn(ctx)
+	cc, err := f.conns.Reserve(ctx)
 	if err != nil {
 		f.cfg.Log.Warn("boxe-egress unavailable; resetting connection", "authority", authority, "err", err)
 		resetTCP(guest)
@@ -653,7 +577,7 @@ func (f *Forwarder) forwardDNS(parent context.Context, raw []byte, transport str
 	ctx, cancel := context.WithTimeout(parent, f.cfg.DNSTimeout)
 	defer cancel()
 
-	cc, err := f.reserveConn(ctx)
+	cc, err := f.conns.Reserve(ctx)
 	if err != nil {
 		f.cfg.Log.Debug("boxe-egress unavailable for DNS", "err", err)
 		return servfail(raw)

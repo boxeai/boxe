@@ -188,13 +188,16 @@ hack/image-push.sh boxe/e2e-peer:dev`, bin))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The first document is the template, whose pod the Sandbox would get.
-	if out, err := paDryRun(paSandboxPod(t, strings.Split(string(sbx), "\n---\n")[0], "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08")); err == nil ||
+	uid := e2eEnsureManualSandbox(t, idNS, "wants-component-cert")
+	owned := paSandboxPod(t, string(sbx), uid)
+	if out, err := paDryRun(owned); err == nil ||
 		!strings.Contains(out, paDenied) || !strings.Contains(out, "may not have a projected podCertificate volume") {
 		t.Fatalf("the Sandbox's pod with a podCertificate volume was not refused at admission: %v\n%s", err, out)
 	}
-	kubectl(t, append(asBoxeController, "apply", "-f", filepath.Join(root, "test/e2e/identity/sandbox.yaml"))...)
-	t.Logf("wants-component-cert: %s", paSandboxRefusal(t, idNS, "wants-component-cert"))
+	if out, err := g4Kubectl(owned, append(asBoxeController, "create", "-f", "-")...); err == nil ||
+		!strings.Contains(out, paDenied) || !strings.Contains(out, "may not have a projected podCertificate volume") {
+		t.Fatalf("live create of wants-component-cert was not refused at admission: %v\n%s", err, out)
+	}
 
 	// C, another service account, is refused as a client by A and B...
 	idEventually(t, 60*time.Second, "C's calls to A and B fail", func() bool {

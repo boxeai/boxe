@@ -25,7 +25,7 @@ var bundledProviders = map[string]struct{ address, serviceAccount string }{
 // (default true; false turns injection off, and then no other key is
 // allowed), the provider's name (the host of the credential URIs it
 // serves) and the address the gateway dials (defaulted for the bundled
-// k8s.boxe.dev and aws.boxe.dev). boxe adds serviceAccount: the gateway
+// k8s.boxe.ai and aws.boxe.ai). boxe adds serviceAccount: the gateway
 // pins the server to that service account's component SPIFFE ID in
 // boxe-system. It defaults to the bundled provider's, and is required for
 // any other name.
@@ -78,14 +78,14 @@ func ParseCredentialProviders(raw, trustDomain string) ([]ProviderRegistration, 
 		}
 		cfgs = []providerConfig{c}
 	default:
-		return nil, fmt.Errorf(`credentialProviders: must be a JSON object or array, such as {"name":"k8s.boxe.dev"} or {"enabled":false}`)
+		return nil, fmt.Errorf(`credentialProviders: must be a JSON object or array, such as {"name":"k8s.boxe.ai"} or {"enabled":false}`)
 	}
 	seen := map[string]bool{}
 	out := make([]ProviderRegistration, 0, len(cfgs))
 	for i, c := range cfgs {
 		r, err := c.validate(trustDomain)
 		if err != nil {
-			return nil, fmt.Errorf("credentialProviders[%d]: %v", i, err)
+			return nil, fmt.Errorf("credentialProviders[%d]: %w", i, err)
 		}
 		if seen[r.Name] {
 			return nil, fmt.Errorf("credentialProviders[%d]: name %s listed twice", i, r.Name)
@@ -100,7 +100,7 @@ func strictJSON(raw []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		return fmt.Errorf("credentialProviders: %v (keys: enabled, name, address, serviceAccount)", err)
+		return fmt.Errorf("credentialProviders: %w (keys: enabled, name, address, serviceAccount)", err)
 	}
 	if dec.More() {
 		return fmt.Errorf("credentialProviders: trailing data after the JSON value")
@@ -140,7 +140,7 @@ func (c providerConfig) validate(trustDomain string) (ProviderRegistration, erro
 	}
 	id, err := spiffeid.Component(trustDomain, Namespace, sa)
 	if err != nil {
-		return r, fmt.Errorf("serviceAccount: %v", err)
+		return r, fmt.Errorf("serviceAccount: %w", err)
 	}
 	r.SPIFFEID = id
 	return r, nil

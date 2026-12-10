@@ -35,22 +35,22 @@ const (
 	HeaderTunnelID   = "x-boxe-tunnel-id"
 )
 
-// Default DoS / concurrency limits on :8443.
+// DoS and concurrency limits on :8443: per source IP before authentication,
+// per pod UID after it.
 const (
-	DefaultMaxConnsPerIP        = 16
-	DefaultMaxConnsPerPod       = 8
-	DefaultMaxStreamsPerPod     = 100
-	DefaultRequestsPerSecPod    = 200.0
-	DefaultRequestsBurstPod     = 400
-	DefaultDNSRequestsPerSecPod = 1000.0
-	DefaultDNSRequestsBurstPod  = 3000
-	DefaultHandshakeTimeout     = 10 * time.Second
-	DefaultUpstreamDialTimeout  = 5 * time.Second
+	maxConnsPerIP        = 16
+	maxConnsPerPod       = 8
+	maxStreamsPerPod     = 100
+	requestsPerSecPod    = 200.0
+	requestsBurstPod     = 400
+	dnsRequestsPerSecPod = 1000.0
+	dnsRequestsBurstPod  = 3000
+	handshakeTimeout     = 10 * time.Second
+	upstreamDialTimeout  = 5 * time.Second
 )
 
 // FrontendConfig configures boxe-extproc's :8443 front-end listener.
 type FrontendConfig struct {
-	ListenAddr string
 	// ServerTLS presents boxe-egress's component certificate (TLS 1.3 + ALPN h2,
 	// no client certificate required because Sandboxes authenticate via bearer
 	// tokens).
@@ -67,16 +67,6 @@ type FrontendConfig struct {
 	Events  *Events
 	Tracker *StreamTracker
 	Log     *slog.Logger
-
-	TableWait         time.Duration
-	HandshakeTimeout  time.Duration
-	MaxConnsPerIP     int
-	MaxConnsPerPod    int
-	MaxStreamsPerPod  int
-	RequestsPerSec    float64
-	RequestsBurst     int
-	DNSRequestsPerSec float64
-	DNSRequestsBurst  int
 }
 
 // Frontend terminates TLS 1.3 + HTTP/2 from Sandbox boxe-forwarder sidecars on
@@ -90,14 +80,8 @@ type Frontend struct {
 	limiter  *frontendLimiter
 	h2Server *h2conn.Server
 
-	envoyMu    sync.Mutex
-	envoyConns []*http.ClientConn
-	envoyDial  *envoyDialCall
-}
-
-type envoyDialCall struct {
-	done chan struct{}
-	err  error
+	// envoyConns are the HTTP/2 connections to loopback Envoy.
+	envoyConns h2conn.Pool
 }
 
 // NewFrontend constructs a Frontend.
@@ -111,33 +95,6 @@ func NewFrontend(cfg FrontendConfig) (*Frontend, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	if cfg.TableWait <= 0 {
-		cfg.TableWait = tableWait
-	}
-	if cfg.HandshakeTimeout <= 0 {
-		cfg.HandshakeTimeout = DefaultHandshakeTimeout
-	}
-	if cfg.MaxConnsPerIP <= 0 {
-		cfg.MaxConnsPerIP = DefaultMaxConnsPerIP
-	}
-	if cfg.MaxConnsPerPod <= 0 {
-		cfg.MaxConnsPerPod = DefaultMaxConnsPerPod
-	}
-	if cfg.MaxStreamsPerPod <= 0 {
-		cfg.MaxStreamsPerPod = DefaultMaxStreamsPerPod
-	}
-	if cfg.RequestsPerSec <= 0 {
-		cfg.RequestsPerSec = DefaultRequestsPerSecPod
-	}
-	if cfg.RequestsBurst <= 0 {
-		cfg.RequestsBurst = DefaultRequestsBurstPod
-	}
-	if cfg.DNSRequestsPerSec <= 0 {
-		cfg.DNSRequestsPerSec = DefaultDNSRequestsPerSecPod
-	}
-	if cfg.DNSRequestsBurst <= 0 {
-		cfg.DNSRequestsBurst = DefaultDNSRequestsBurstPod
-	}
 	var tlsCfg *tls.Config
 	if cfg.EnvoyTLS != nil {
 		tlsCfg = cfg.EnvoyTLS.Clone()
@@ -145,15 +102,17 @@ func NewFrontend(cfg FrontendConfig) (*Frontend, error) {
 		tlsCfg.MaxVersion = tls.VersionTLS13
 		tlsCfg.NextProtos = []string{h2conn.ALPN}
 	}
-	return &Frontend{
+	f := &Frontend{
 		cfg:      cfg,
 		envoyTLS: tlsCfg,
 		envoyH2: h2conn.NewClient(http.HTTP2Config{
 			SendPingTimeout: 30 * time.Second,
 			PingTimeout:     15 * time.Second,
 		}),
-		limiter: newFrontendLimiter(cfg.MaxConnsPerIP, cfg.MaxConnsPerPod, cfg.MaxStreamsPerPod, cfg.RequestsPerSec, cfg.RequestsBurst, cfg.DNSRequestsPerSec, cfg.DNSRequestsBurst),
-	}, nil
+		limiter: newFrontendLimiter(maxConnsPerIP, maxConnsPerPod, maxStreamsPerPod, requestsPerSecPod, requestsBurstPod, dnsRequestsPerSecPod, dnsRequestsBurstPod),
+	}
+	f.envoyConns.Dial = f.dialEnvoy
+	return f, nil
 }
 
 // Serve accepts TLS 1.3 + HTTP/2 connections on ln until ctx is cancelled.
@@ -163,12 +122,12 @@ func (f *Frontend) Serve(ctx context.Context, ln net.Listener) error {
 		Handler:     http.HandlerFunc(f.serveHTTP),
 		IdleTimeout: 30 * time.Second,
 		HTTP2: http.HTTP2Config{
-			MaxConcurrentStreams: f.cfg.MaxStreamsPerPod + 64,
+			MaxConcurrentStreams: maxStreamsPerPod + 64,
 		},
 	})
 	defer func() {
 		f.h2Server.Close()
-		f.closeEnvoyConns()
+		f.envoyConns.Close()
 	}()
 
 	go func() {
@@ -181,6 +140,7 @@ func (f *Frontend) Serve(ctx context.Context, ln net.Listener) error {
 	srvTLS.MaxVersion = tls.VersionTLS13
 	srvTLS.NextProtos = []string{h2conn.ALPN}
 
+	go f.limiter.run(ctx, time.Minute)
 	for {
 		raw, err := ln.Accept()
 		if err != nil {
@@ -198,7 +158,7 @@ func (f *Frontend) Serve(ctx context.Context, ln net.Listener) error {
 		go func(c net.Conn, ip netip.Addr) {
 			defer f.limiter.releaseIP(ip)
 			tc := tls.Server(c, srvTLS)
-			hctx, cancel := context.WithTimeout(ctx, f.cfg.HandshakeTimeout)
+			hctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 			err := tc.HandshakeContext(hctx)
 			cancel()
 			if err != nil {
@@ -312,7 +272,7 @@ func (f *Frontend) handleConnect(w http.ResponseWriter, r *http.Request) {
 	defer releaseStream()
 
 	table := NewTable(acc.Policy)
-	wctx, wcancel := context.WithTimeout(r.Context(), f.cfg.TableWait)
+	wctx, wcancel := context.WithTimeout(r.Context(), tableWait)
 	err := f.cfg.Tables.Ensure(wctx, table, acc.Policy)
 	wcancel()
 	if err != nil {
@@ -330,7 +290,7 @@ func (f *Frontend) handleConnect(w http.ResponseWriter, r *http.Request) {
 		defer unreg()
 	}
 
-	cc, err := f.reserveEnvoyConn(streamCtx)
+	cc, err := f.envoyConns.Reserve(streamCtx)
 	if err != nil {
 		sbx := acc.Sandbox
 		ref = &Refusal{Status: http.StatusServiceUnavailable, Reason: ReasonExtprocUnavailable, Detail: err.Error(), Sandbox: &sbx}
@@ -451,74 +411,13 @@ func (f *Frontend) handleConnect(w http.ResponseWriter, r *http.Request) {
 	_ = pw.Close()
 }
 
-func (f *Frontend) closeEnvoyConns() {
-	f.envoyMu.Lock()
-	conns := f.envoyConns
-	f.envoyConns = nil
-	f.envoyMu.Unlock()
-	for _, cc := range conns {
-		_ = cc.Close()
-	}
-}
-
-func (f *Frontend) reserveEnvoyConn(ctx context.Context) (*http.ClientConn, error) {
-	for range 3 {
-		f.envoyMu.Lock()
-		kept := f.envoyConns[:0]
-		var got *http.ClientConn
-		for _, cc := range f.envoyConns {
-			if cc.Err() != nil {
-				continue
-			}
-			kept = append(kept, cc)
-			if got == nil && cc.Reserve() == nil {
-				got = cc
-			}
-		}
-		f.envoyConns = kept
-		if got != nil {
-			f.envoyMu.Unlock()
-			return got, nil
-		}
-		if d := f.envoyDial; d != nil {
-			f.envoyMu.Unlock()
-			select {
-			case <-d.done:
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-			if d.err != nil {
-				return nil, d.err
-			}
-			continue
-		}
-		d := &envoyDialCall{done: make(chan struct{})}
-		f.envoyDial = d
-		f.envoyMu.Unlock()
-
-		cc, err := f.dialEnvoy(ctx)
-		f.envoyMu.Lock()
-		f.envoyDial = nil
-		if err == nil {
-			f.envoyConns = append(f.envoyConns, cc)
-		}
-		d.err = err
-		close(d.done)
-		f.envoyMu.Unlock()
-		if err != nil {
-			return nil, err
-		}
-	}
-	return nil, errors.New("no loopback Envoy connection with room for a stream")
-}
-
 func (f *Frontend) dialEnvoy(ctx context.Context) (*http.ClientConn, error) {
 	if f.envoyTLS == nil {
 		return nil, errors.New("EnvoyTLS not configured")
 	}
-	dctx, cancel := context.WithTimeout(ctx, DefaultUpstreamDialTimeout)
+	dctx, cancel := context.WithTimeout(ctx, upstreamDialTimeout)
 	defer cancel()
-	raw, err := (&net.Dialer{Timeout: DefaultUpstreamDialTimeout, KeepAlive: 30 * time.Second}).DialContext(dctx, "tcp", f.cfg.EnvoyAddr)
+	raw, err := (&net.Dialer{Timeout: upstreamDialTimeout, KeepAlive: 30 * time.Second}).DialContext(dctx, "tcp", f.cfg.EnvoyAddr)
 	if err != nil {
 		return nil, fmt.Errorf("dialing loopback Envoy %s: %w", f.cfg.EnvoyAddr, err)
 	}
@@ -538,7 +437,7 @@ func (f *Frontend) emitConnectDeny(tunnelID string, r ConnectRequest, ref *Refus
 	if f.cfg.Events != nil {
 		ev := f.cfg.Events.newEvent(StageConnect, "deny", ref.Reason)
 		ev.TunnelID = tunnelID
-		ev.Peer, ev.Sandbox = ref.Peer, ref.Sandbox
+		ev.Sandbox = ref.Sandbox
 		ev.Destination = &EventDestination{Authority: guestName(r.Authority)}
 		if port, ok := parseAuthority(r.Authority); ok {
 			ev.Destination.Port = int(port)
@@ -613,6 +512,34 @@ func newFrontendLimiter(maxIP, maxPodConns, maxPodStreams int, rps float64, burs
 		dnsBurst:         dnsBurst,
 		ipConns:          map[netip.Addr]int{},
 		pods:             map[string]*podLimit{},
+	}
+}
+
+// prune forgets every pod that holds no connection or stream and whose rate
+// buckets have refilled: forgetting it changes no later decision, and without
+// it pods grows by one entry for every pod UID ever seen.
+func (l *frontendLimiter) prune() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for uid, p := range l.pods {
+		if len(p.conns) == 0 && p.streams == 0 &&
+			p.limiter.Tokens() >= float64(l.burst) && p.dnsLimiter.Tokens() >= float64(l.dnsBurst) {
+			delete(l.pods, uid)
+		}
+	}
+}
+
+// run prunes every interval until ctx is done.
+func (l *frontendLimiter) run(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			l.prune()
+		}
 	}
 }
 

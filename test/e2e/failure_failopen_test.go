@@ -81,7 +81,7 @@ func fmBroke(ticks []fmTick) (lastOK, failed fmTick, broke bool) {
 }
 
 // applyManifests applies m as boxe-controller (injecting boxe-forwarder into
-// SandboxTemplates).
+// Sandbox Pods).
 func (s *fmSuite) applyManifests(t *testing.T, m string) {
 	t.Helper()
 	e2eApplyBackendYAML(t, m)
@@ -162,11 +162,11 @@ func (s *fmSuite) policyDeleted(t *testing.T, podUID string) {
 
 // fmAdded is an additive EgressPolicy for e2e-fm: a passthrough host no
 // existing rule covers.
-const fmAdded = `apiVersion: boxe.boxeai.github.io/v1alpha1
+const fmAdded = `apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: fm-added, namespace: boxe-e2e-failure}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-fm}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: e2e-fm}}
   rules:
   - tlsPassthrough: {hosts: [www.example.net], ports: [443]}
 `
@@ -207,11 +207,11 @@ func (s *fmSuite) policyAdded(t *testing.T) {
 // for the Sandboxes of profile selector, under the key selectorKey:
 // matchLabels, or a misspelling the API server keeps (the schema does not prune).
 func fmTypo(selectorKey, profile string) string {
-	return `apiVersion: boxe.boxeai.github.io/v1alpha1
+	return `apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: fm-typo, namespace: boxe-e2e-failure}
 spec:
-  sandboxSelector: {` + selectorKey + `: {boxe.dev/profile: ` + profile + `}}
+  sandboxSelector: {` + selectorKey + `: {boxe.ai/profile: ` + profile + `}}
   rules:
   - tlsPassthrough: {hosts: [www.example.net], ports: [443]}
 `

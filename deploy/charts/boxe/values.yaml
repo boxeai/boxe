@@ -1,12 +1,12 @@
 # Values of the boxe chart. Install it into namespace boxe-system only. Its
 # CRDs are in crds/, which Helm installs but never upgrades: apply them
-# before each upgrade, or let Flux or Argo CD do it (docs/install.md).
+# before each upgrade (docs/install.md).
 
-# The install settings, published as the immutable ConfigMap
-# boxe-system/boxe-install that every component reads. Decide them before
-# installing: an upgrade that changes one is refused, and changing one means
-# recreating the ConfigMap and restarting every component (for the trust
-# domain, new CAs as well). See docs/reference/install-settings.md.
+# The install settings, published as ConfigMap
+# boxe-system/boxe-install that every component reads. Decide the trust
+# domain before installing: it is fixed, and an upgrade that changes it is
+# refused. An upgrade may change the others; the components that read them
+# restart. See docs/reference/install-settings.md.
 settings:
   # The SPIFFE trust domain of every component and Sandbox.
   trustDomain: boxe.local
@@ -18,8 +18,16 @@ settings:
   # serviceAccount (both defaulted for the two bundled providers).
   # {enabled: false} turns credential injection off.
   credentialProviders:
-  - {name: k8s.boxe.dev}
-  - {name: aws.boxe.dev}
+  - {name: k8s.boxe.ai}
+
+# Optional add-ons.
+# - aws.boxe.ai: add {name: aws.boxe.ai} to settings.credentialProviders above to
+#   deploy boxe-credprovider-aws (STS role assumption) and boxe-identity.
+# - addons.identity.enabled: deploy boxe-identity alone for sandboxJwt rules
+#   without deploying boxe-credprovider-aws.
+addons:
+  identity:
+    enabled: false
 
 # The boxe server image: <registry>/boxe:<tag>. In the repository the default
 # is the local kind build that `make images` pushes to the test VM's registry,
@@ -35,6 +43,13 @@ image:
 # Envoy, in the Egress Gateway. Pinned by digest.
 envoy:
   image: envoyproxy/envoy:v1.39.5@sha256:8fc594a5d85eb76dca24155cfb9208882406873932b20cf33649a0a611194c43
+
+# Egress Gateway upstream protections. Loopback (127.0.0.0/8), link-local /
+# IMDS (169.254.0.0/16), and unspecified (0.0.0.0/8) are always blocked by
+# boxe-egress's NetworkPolicy; add cluster/VPC private CIDRs here in
+# production (for example 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).
+egress:
+  blockedCidrs: []
 
 # Where the gateway, controllers and init Jobs run. They must not run on
 # sandbox nodes, whose taints they do not tolerate.

@@ -5,7 +5,7 @@
 #
 # ANTHROPIC_API_KEY is a Placeholder replaced at the Egress Gateway.
 # Replace localhost:5001/boxe/sandbox-base:dev outside the local kind VM.
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: model-agent}
 spec:
@@ -26,7 +26,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: use-model-agent, namespace: research}
 rules:
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxclasses]
   resourceNames: [model-agent]
   verbs: [use]

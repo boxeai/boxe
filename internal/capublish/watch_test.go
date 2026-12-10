@@ -55,7 +55,7 @@ func TestWatcherReconcilesEvents(t *testing.T) {
 	})
 
 	comp, mitm := newRoot(t, ""), newRoot(t, "")
-	pub1 := publicBundle(t, "boxe.dev:public-roots:mozilla", 1)
+	pub1 := publicBundle(t, "boxe.ai:public-roots:mozilla", 1)
 	if _, err := cs.CoreV1().Secrets(ns).Create(ctx, secret(t, "comp", intermediate(t, comp)), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestWatcherReconcilesEvents(t *testing.T) {
 	})
 
 	// Adding a second public-roots bundle updates GuestTrustBundle automatically.
-	pub2 := publicBundle(t, "boxe.dev:public-roots:extra", 1)
+	pub2 := publicBundle(t, "boxe.ai:public-roots:extra", 1)
 	if _, err := cs.CertificatesV1().ClusterTrustBundles().Create(ctx, pub2, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}

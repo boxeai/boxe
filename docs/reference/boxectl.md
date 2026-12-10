@@ -6,7 +6,7 @@ description: boxectl CLI commands, flags, exit codes, test-file formats, and lin
 
 # boxectl
 
-`boxectl` checks policies offline using the gateway's own decision code (`test`, `explain -f`, `lint`) and manages Sandboxes, live policy explanations, and decision events on your kubeconfig (`sandbox`, `explain --sandbox`, `events`). Build with `go build -o boxectl ./cmd/boxectl`.
+`boxectl` checks policies offline using the gateway's own decision code (`test`, `explain -f`, `lint`) and manages Sandboxes, live policy explanations, decision events, and install health checks on your kubeconfig (`sandbox`, `explain --sandbox`, `events`, `doctor`). Build with `go build -o boxectl ./cmd/boxectl`.
 
 ## Commands and exit codes
 
@@ -16,14 +16,15 @@ description: boxectl CLI commands, flags, exit codes, test-file formats, and lin
 | [`explain`](#explain) | `--sandbox` only | Evaluate one outbound request and explain why (offline `-f` or live `--sandbox`). |
 | [`lint`](#lint) | no | Check policies for schema, compile, conflict, and risky-shape issues. |
 | [`events`](#events) | yes | Inspect or follow live `boxe.decision` events across all `boxe-egress` replicas. |
+| [`doctor`](#doctor) | yes (read-only) | Check that the boxe install is healthy and a namespace is ready for Sandboxes. |
 | [`version`](#version) | no | Print build version and API version. |
 | [`sandbox`](#sandbox) | yes | `create`, `get`, `list`, `classes`, `exec`, `shell`, `delete`. |
 
-Exit codes: `0` success (for `explain`, any valid decision; for `lint`, no findings ≥ `--fail-on`); `1` test/policy/command failure; `2` usage/flag/malformed-input error; `sandbox exec`/`shell` propagate the command's own non-zero exit code.
+Exit codes: `0` success (for `explain`, any valid decision; for `lint`, no findings ≥ `--fail-on`); `1` test/policy/command failure or a failed `doctor` check; `2` usage/flag/malformed-input error; `sandbox exec`/`shell` propagate the command's own non-zero exit code.
 
 ## Policy input (`-f`) and common offline flags
 
-`-f <file|dir|->` is repeatable. Directories are walked recursively (skipping `.*` dirs and non-policy manifests, while still erroring on unknown kinds in `boxe.boxeai.github.io`). Every policy is validated against its CRD OpenAPI schema + CEL rules (rejecting unknown fields) and compiled before `test` or `explain` runs.
+`-f <file|dir|->` is repeatable. Directories are walked recursively (skipping `.*` dirs and non-policy manifests, while still erroring on unknown kinds in `boxe.ai`). Every policy is validated against its CRD OpenAPI schema + CEL rules (rejecting unknown fields) and compiled before `test` or `explain` runs.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -61,7 +62,7 @@ policies: [coding-agent.yaml]   # relative to this file; overridden by -f
 namespace: agents               # default namespace; overridden by -n
 tests:
 - name: model API with injected key
-  labels: {boxe.dev/class: coding-agent}
+  labels: {boxe.ai/class: coding-agent}
   allow:
   - request: POST https://api.anthropic.com/v1/messages
     verdict: Inspect            # optional: Deny | Inspect | Passthrough
@@ -70,7 +71,7 @@ tests:
     host: api.anthropic.com     # optional: matched host pattern
     template: /v1/messages      # optional: matched route path template
     mode: Enforce               # optional: Enforce | Audit
-    credential: x-api-key=boxe-secret://k8s.boxe.dev/agents/anthropic/api-key
+    credential: x-api-key=boxe-secret://k8s.boxe.ai/agents/anthropic/api-key
   deny:
   - {request: GET https://api.anthropic.com/v1/models, reason: NoMatchingRoute}
   audit:                        # HTTP requests only
@@ -113,7 +114,7 @@ Exits `1` if any finding has severity ≥ `--fail-on` (default `error`; ranking 
 | `BX202` | `routes-add-nothing` | warning | Routes shadowed by another rule on the same slot that omits `routes`. |
 | `BX203` | `empty-routes` | warning / error | `routes: []` denies all requests (error on wildcards in `Enforce`). |
 | `BX301` | `cleartext-credential` | warning | Credential injected on cleartext `http` rule. |
-| `BX302` | `credential-secret-grant` | info | Reminder that `k8s.boxe.dev` requires an admin namespace grant (not checkable offline). |
+| `BX302` | `credential-secret-grant` | info | Reminder that `k8s.boxe.ai` requires an admin namespace grant (not checkable offline). |
 | `BX303` | `credential-unused` | warning | Credential on a rule with `routes: []`. |
 | `BX304` | `credential-header` | error | Invalid or reserved header name/prefix. |
 | `BX305` | `credential-mismatch` | error | One rule specifies a credential and an overlapping rule specifies none. |
@@ -132,6 +133,33 @@ Reads structured `"msg":"boxe.decision"` events from every `boxe-egress` pod (`e
 - **Filters:** `-n`/`--namespace` (empty = all namespaces), `--sandbox <name>`, and `--decision <allow|deny|audit>` (where `audit` matches `Audit`-mode `would_deny` events) are combined with AND.
 - **Window & streaming:** By default fetches the last `--tail` lines (`100`) per pod (or logs newer than `--since`, e.g. `10m`), sorts chronologically, and exits. Pass `-f`/`--follow` to stream live events until interrupted.
 - **Output:** `-o text` prints one summary line per event (timestamp, decision/verdict, Sandbox `ns/name`, target, reason, policy/rule); `-o json` emits the raw NDJSON event lines.
+
+## `doctor`
+
+```shell
+boxectl doctor [-n <ns>] [--kubeconfig <file>] [--context <ctx>] [-o text|json]
+```
+
+Checks the install and one namespace (`-n`/`--namespace`, default the context's) with your own kubeconfig and RBAC. It only reads: the single request it creates is a `SelfSubjectAccessReview`, which stores nothing.
+
+| Check | Passes when |
+|---|---|
+| `api` | `sandboxes`, `sandboxclasses`, and `egresspolicies` are served in `boxe.ai/v1alpha1`. |
+| `install-settings` | ConfigMap `boxe-system/boxe-install` exists and validates (reports `trustDomain` and `sandboxRuntimeClasses`). |
+| `components` | Core Deployments `boxe-controller`, `boxe-egress`, and `boxe-credprovider-k8s` — plus optional `boxe-identity` and `boxe-credprovider-aws` when enabled or installed — have every replica available. |
+| `runtime-classes` | Every `RuntimeClass` in `sandboxRuntimeClasses` exists. |
+| `sandbox-nodes` | A node labelled `boxe.ai/sandbox-node=true` is Ready and carries taint `boxe.ai/sandbox-node:NoSchedule` (`warn` when another labelled node lacks the taint). |
+| `trust-bundles` | `ClusterTrustBundle`s `boxe.ai:component-identity:primary`, `boxe.ai:egress-mitm:primary`, and `boxe.ai:guest-trust:primary` exist, with at least one of signer `boxe.ai/public-roots`. |
+| `namespace` | The namespace is labelled `boxe.ai/enabled=true` and `boxe.ai/fenced=true` (`warn` when fenced but no longer enabled). |
+| `sandbox-classes` | You hold RBAC `use` on at least one `SandboxClass` in the namespace. |
+| `egress-policies` | Every `EgressPolicy` in the namespace is `Accepted` (`warn` when there is none, or any is not). |
+
+Each check reports a status, a one-line finding, and for `warn`/`fail` a one-line fix:
+
+- `ok`, `warn`, `fail`.
+- `unknown`: the check could not be made because your RBAC refuses the read (the finding names the verb and resource) or the API server did not answer. It is neither a pass nor a failure; `runtime-classes` is `unknown` whenever the install settings are.
+
+Exits `1` when any check is `fail`; `warn` and `unknown` exit `0`. `-o json` emits `{"namespace", "ok", "checks": [{"name", "status", "finding", "fix"}]}`, where `ok` is `false` only when a check failed and `fix` is empty unless the status is `warn` or `fail`.
 
 ## `version`
 
@@ -154,7 +182,7 @@ Common flags: `--kubeconfig`, `--context`, `-n`/`--namespace` (plus `-o text|jso
 
 ### `sandbox create`
 
-Validates choices against the `SandboxClass` locally (when readable), creates the `Sandbox`, waits up to `--timeout` (`5m`) for pod binding and readiness (unless `--no-wait`), and prints the summary (same format as `sandbox get`). Requires `create` on `sandboxes.boxe.boxeai.github.io` and `use` on the class.
+Validates choices against the `SandboxClass` locally (when readable), creates the `Sandbox`, waits up to `--timeout` (`5m`) for pod binding and readiness (unless `--no-wait`), and prints the summary (same format as `sandbox get`). Requires `create` on `sandboxes.boxe.ai` and `use` on the class.
 
 ### `sandbox get`, `list`, `classes`, `exec`, `shell`, `delete`
 
@@ -163,4 +191,4 @@ Validates choices against the `SandboxClass` locally (when readable), creates th
 - **`exec` / `shell`:** Run a command or interactive `bash`/`sh` via `pods/exec`. Avoid piping stdin via `exec -i` into Kata pods (output after EOF is dropped); pass scripts as arguments or use `shell`.
 - **`delete`:** Deletes the Sandbox and waits up to `--timeout` (`2m`) for removal.
 
-With `kubectl`, use short names `box` and `boxclass` (bare `sandbox` collides with agent-sandbox).
+With `kubectl`, use short names `box` and `boxclass`.

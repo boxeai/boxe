@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
+	"github.com/boxeai/boxe/internal/sigv4"
 )
 
 // envoyAcker plays Envoy's side of LDS: it acknowledges every snapshot.
@@ -52,7 +55,7 @@ func newHarness(t *testing.T, ack bool) *harness {
 	}
 	return &harness{w: w, out: out, tables: tables, srv: &Server{
 		Auth: w.auth(), Tables: tables, Events: &Events{W: out, Instance: "boxe-egress-x", Now: func() time.Time { return now }},
-		Log: log, Now: func() time.Time { return now }, TableWait: 200 * time.Millisecond,
+		Log: log, Now: func() time.Time { return now },
 	}}
 }
 
@@ -113,15 +116,15 @@ func fmtAny(v any) string {
 
 func requestAttrs(chain, sni, port string) map[string]string {
 	sbx, _ := json.Marshal(EventSandbox{SPIFFEID: "spiffe://boxe.local/ns/research/sandbox/build-7", Namespace: "research",
-		Name: "build-7", SandboxName: "build-7", SandboxUID: "sbx-uid", PodUID: "pod-uid", ClaimUID: "claim-uid"})
+		Name: "build-7", SandboxName: "build-7", SandboxUID: "sbx-uid", PodUID: "pod-uid"})
 	return map[string]string{
-		"xds.filter_chain_name":                      chain,
-		"connection.requested_server_name":           sni,
-		"filter_state['dev.boxe.identity']":          "spiffe://boxe.local/ns/research/sandbox/build-7 sbx-uid pod-uid",
-		"filter_state['dev.boxe.sandbox']":           string(sbx),
-		"filter_state['dev.boxe.tunnel_id']":         "tunnel-1",
-		"filter_state['dev.boxe.connect.authority']": "203.0.113.10:" + port,
-		"filter_state['dev.boxe.connect.port']":      port,
+		"xds.filter_chain_name":                     chain,
+		"connection.requested_server_name":          sni,
+		"filter_state['ai.boxe.identity']":          "spiffe://boxe.local/ns/research/sandbox/build-7 sbx-uid pod-uid",
+		"filter_state['ai.boxe.sandbox']":           string(sbx),
+		"filter_state['ai.boxe.tunnel_id']":         "tunnel-1",
+		"filter_state['ai.boxe.connect.authority']": "203.0.113.10:" + port,
+		"filter_state['ai.boxe.connect.port']":      port,
 	}
 }
 
@@ -155,7 +158,9 @@ func inAudit(setup func(*world)) func(*world) {
 // withEnforce adds an Enforce policy selecting the Sandbox, after setup.
 func withEnforce(setup func(*world), rules ...v1alpha1.EgressRule) func(*world) {
 	return func(w *world) {
-		setup(w)
+		if setup != nil {
+			setup(w)
+		}
 		p := egressPolicy("research", "zz-enforce", rules...)
 		p.Spec.SandboxSelector = metav1.LabelSelector{}
 		w.policies.policies = append(w.policies.policies, p)
@@ -271,10 +276,25 @@ func TestRequests(t *testing.T) {
 			reason: "policy_rejected", fields: map[string]any{"policy.rejected": true, "would_deny": nil}},
 		{name: "no identity in filter state", attrs: func() map[string]string {
 			a := requestAttrs(ChainMITM, "api.example.com", "443")
-			delete(a, "filter_state['dev.boxe.identity']")
+			delete(a, "filter_state['ai.boxe.identity']")
 			return a
 		}(), hdrs: hdrs("GET", "api.example.com", "/"), reason: "policy_unknown"},
 		{name: "unknown chain", attrs: requestAttrs("egress_passthrough", "api.example.com", "443"), hdrs: hdrs("GET", "api.example.com", "/"), reason: ""},
+		// SSRF targets are refused even when a wildcard policy allows "*".
+		{name: "SSRF: IMDS IP blocked under wildcard", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("GET", "169.254.169.254", "/latest/meta-data/"),
+			setup: withEnforce(nil, httpRule("*")), reason: "ssrf_blocked"},
+		{name: "SSRF: loopback IP blocked under wildcard", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("GET", "127.0.0.1:15000", "/quitquitquit"),
+			setup: withEnforce(nil, httpRule("*")), reason: "ssrf_blocked"},
+		{name: "SSRF: IPv6 loopback blocked under wildcard", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("GET", "[::1]:80", "/"),
+			setup: withEnforce(nil, httpRule("*")), reason: "ssrf_blocked"},
+		{name: "SSRF: localhost blocked under wildcard", attrs: requestAttrs(ChainMITM, "localhost", "443"), hdrs: hdrs("GET", "localhost", "/"),
+			setup: withEnforce(nil, httpsRule(nil, "*")), reason: "ssrf_blocked"},
+		{name: "SSRF: subdomain of localhost blocked", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("GET", "api.localhost", "/"),
+			setup: withEnforce(nil, httpRule("*")), reason: "ssrf_blocked"},
+		{name: "SSRF: unspecified IP blocked", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("GET", "0.0.0.0", "/"),
+			setup: withEnforce(nil, httpRule("*")), reason: "ssrf_blocked"},
+		{name: "public IP allowed under wildcard", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("GET", "1.1.1.1", "/"),
+			setup: withEnforce(nil, httpRule("*")), allowed: true, reason: "rule_matched"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, true)
@@ -346,4 +366,17 @@ func (f *fakeStream) Recv() (*extprocv3.ProcessingRequest, error) {
 func (f *fakeStream) Send(r *extprocv3.ProcessingResponse) error {
 	f.sent = append(f.sent, r)
 	return nil
+}
+
+// handle is handleHeaders for headers that each occur once, sorted by
+// name, with a body to follow.
+func (s *Server) handle(ctx context.Context, attrs map[string]string, hdrs map[string]string) *extprocv3.ProcessingResponse {
+	var st headerStats
+	var list []sigv4.Header
+	for _, k := range slices.Sorted(maps.Keys(hdrs)) {
+		st.add(k, hdrs[k])
+		list = append(list, sigv4.Header{Name: k, Value: hdrs[k]})
+	}
+	resp, _ := s.handleHeaders(ctx, attrs, hdrs, st, list, false)
+	return resp
 }

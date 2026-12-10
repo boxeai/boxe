@@ -9,8 +9,9 @@
 //     cluster's CRDs are the chart's;
 //   - upgrading again with the same values changes no workload (the init
 //     Jobs are named by their spec, so nothing is replaced);
-//   - an upgrade that changes an install setting is refused before anything
+//   - an upgrade that changes the trust domain is refused before anything
 //     is applied: the release revision and boxe-install stay as they were;
+//     and the API server refuses a cluster admin's own change to it;
 //   - the chart refuses any namespace but boxe-system, against the API server.
 package e2e
 
@@ -119,7 +120,11 @@ func TestHelmRelease(t *testing.T) {
 			}
 		}
 		// The boxe release's manifest is this tree's render, object for object.
-		rendered, err := renderInstall()
+		var renderArgs []string
+		if slices.Contains(strings.Fields(dlKubectl(t, "api-versions")), "cilium.io/v2") {
+			renderArgs = append(renderArgs, "--api-versions=cilium.io/v2")
+		}
+		rendered, err := renderInstall(renderArgs...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -179,19 +184,18 @@ func TestHelmRelease(t *testing.T) {
 		}
 	})
 
-	t.Run("settings-change-refused", func(t *testing.T) {
+	t.Run("trust-domain-change-refused", func(t *testing.T) {
 		cm := func() string {
 			return dlKubectl(t, "-n", dlInstallNS, "get", "configmap", "boxe-install", "-o", "jsonpath={.metadata.uid} {.data}")
 		}
 		before, rev := cm(), helmRelease(t, "boxe").Revision
 		out, err := upgrade("--set", "settings.trustDomain=other.example")
 		if err == nil {
-			// Put the settings back before failing: boxe-install is immutable,
-			// so the upgrade cannot have changed it, but the release may have.
+			// Put the settings back before failing.
 			_, _ = upgrade()
 			t.Fatalf("an upgrade changing the trust domain succeeded:\n%s", out)
 		}
-		if !strings.Contains(out, "immutable") || !strings.Contains(out, "trustDomain") {
+		if !strings.Contains(out, "settings.trustDomain is fixed at install") {
 			t.Errorf("refusal does not name the setting:\n%s", out)
 		}
 		if got := helmRelease(t, "boxe"); got.Revision != rev || got.Status != "deployed" {
@@ -199,6 +203,20 @@ func TestHelmRelease(t *testing.T) {
 		}
 		if got := cm(); got != before {
 			t.Errorf("boxe-install changed:\n%s\n%s", before, got)
+		}
+		// Past the chart: admission refuses the change itself, to a cluster
+		// admin too, and lets the same admin change another setting.
+		patch := func(data string) (string, error) {
+			return dlTry("-n", dlInstallNS, "patch", "configmap", "boxe-install", "--type=merge", "--dry-run=server", "-p", `{"data":`+data+`}`)
+		}
+		if out, err := patch(`{"trustDomain":"other.example"}`); err == nil || !strings.Contains(out, "boxe-install-settings") {
+			t.Errorf("patching the trust domain: want a refusal by boxe-install-settings, got %v\n%s", err, out)
+		}
+		if out, err := patch(`{"trustDomain":null}`); err == nil || !strings.Contains(out, "boxe-install-settings") {
+			t.Errorf("removing the trust domain: want a refusal by boxe-install-settings, got %v\n%s", err, out)
+		}
+		if out, err := patch(`{"sandboxRuntimeClasses":"kata-qemu,kata-clh"}`); err != nil {
+			t.Errorf("patching sandboxRuntimeClasses (dry run): %v\n%s", err, out)
 		}
 	})
 

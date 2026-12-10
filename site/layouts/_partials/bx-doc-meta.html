@@ -7,19 +7,19 @@
 {{- $tapes := dict
   "docs/reference/sandbox.md" (slice
     (dict "k" "Kind" "v" "Sandbox (box)")
-    (dict "k" "API Group" "v" "boxe.boxeai.github.io/v1alpha1")
+    (dict "k" "API Group" "v" "boxe.ai/v1alpha1")
     (dict "k" "Scope" "v" "Namespaced")
     (dict "k" "Isolation" "v" "Kata microVM")
   )
   "docs/reference/sandboxclass.md" (slice
     (dict "k" "Kind" "v" "SandboxClass (boxclass)")
-    (dict "k" "API Group" "v" "boxe.boxeai.github.io/v1alpha1")
+    (dict "k" "API Group" "v" "boxe.ai/v1alpha1")
     (dict "k" "Scope" "v" "Cluster · admin-only")
     (dict "k" "Default" "v" "NonRoot · fail-closed")
   )
   "docs/reference/egresspolicy.md" (slice
     (dict "k" "Kind" "v" "EgressPolicy")
-    (dict "k" "API Group" "v" "boxe.boxeai.github.io/v1alpha1")
+    (dict "k" "API Group" "v" "boxe.ai/v1alpha1")
     (dict "k" "Scope" "v" "Namespaced")
     (dict "k" "Default" "v" "Default-deny (incl. DNS)")
   )
@@ -31,7 +31,7 @@
   )
   "docs/reference/credential-providers.md" (slice
     (dict "k" "URI Scheme" "v" "boxe-secret://<provider>/<path>")
-    (dict "k" "Bundled" "v" "k8s.boxe.dev · aws.boxe.dev")
+    (dict "k" "Bundled" "v" "k8s.boxe.ai · aws.boxe.ai")
     (dict "k" "Default" "v" "Default-deny (grants req.)")
     (dict "k" "Boundary" "v" "Never enters Guest")
   )

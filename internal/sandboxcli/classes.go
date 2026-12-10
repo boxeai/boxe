@@ -88,7 +88,7 @@ func (c *Clients) precheck(ctx context.Context, r CreateRequest) *APIError {
 		return &APIError{Reason: v1alpha1.ReasonClassNotFound, Field: "className",
 			Message: fmt.Sprintf("SandboxClass %q does not exist (boxectl sandbox classes -n %s lists the ones you may use)", r.Class, r.Namespace)}
 	case err != nil:
-		return nil
+		return nil //nolint:nilerr // best-effort precheck; unreadable class is left to boxe-controller
 	}
 	if cond := meta.FindStatusCondition(cl.Status.Conditions, v1alpha1.ConditionAccepted); cond != nil &&
 		cond.Status == metav1.ConditionFalse && cond.ObservedGeneration == cl.Generation {
@@ -177,7 +177,7 @@ type Classes struct {
 }
 
 // SummarizeClass is what a Sandbox of cl gets. Its labels are the ones the
-// rendered pod carries (the class's, plus boxe.dev/class).
+// rendered pod carries (the class's, plus boxe.ai/class).
 func SummarizeClass(cl *v1alpha1.SandboxClass) ClassSummary {
 	s := ClassSummary{Name: cl.Name, RuntimeClass: cl.Spec.RuntimeClassName, Level: string(sandboxrender.Level(cl)),
 		Capabilities: []string{}, Image: cl.Spec.Image.Default, AllowedImages: []string{},
@@ -234,7 +234,7 @@ func (c *Clients) ListClasses(ctx context.Context, ns string) (Classes, error) {
 	l, err := c.Dynamic.Resource(ClassGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		if meta.IsNoMatchError(err) || apierrors.IsNotFound(err) {
-			return out, &APIError{Err: err, Message: "this cluster has no SandboxClass kind (sandboxclasses.boxe.boxeai.github.io): install boxe's CRDs"}
+			return out, &APIError{Err: err, Message: "this cluster has no SandboxClass kind (sandboxclasses.boxe.ai): install boxe's CRDs"}
 		}
 		return out, &APIError{Err: err, Message: fmt.Sprintf("listing SandboxClasses: %v", shortErr(err))}
 	}
@@ -322,7 +322,7 @@ func runClasses(args []string, env Env) error {
 
 func printClasses(w io.Writer, cs Classes) {
 	if cs.CanCreate != nil && !*cs.CanCreate {
-		fmt.Fprintf(w, "You may not create Sandboxes (sandboxes.boxe.boxeai.github.io) in namespace %s.\n\n", cs.Namespace)
+		fmt.Fprintf(w, "You may not create Sandboxes (sandboxes.boxe.ai) in namespace %s.\n\n", cs.Namespace)
 	}
 	if len(cs.Classes) == 0 {
 		fmt.Fprintf(w, "No SandboxClasses you may use in namespace %s.\n", cs.Namespace)

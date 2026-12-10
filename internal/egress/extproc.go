@@ -6,8 +6,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"maps"
 	"net"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,13 +21,12 @@ import (
 
 	"github.com/boxeai/boxe/internal/credprovider"
 	"github.com/boxeai/boxe/internal/policy"
-	"github.com/boxeai/boxe/internal/sandboxbinding"
 	"github.com/boxeai/boxe/internal/sigv4"
 )
 
 // MetadataNamespace is the dynamic-metadata namespace Envoy accepts from the
 // ext_proc (metadata_options.receiving_namespaces).
-const MetadataNamespace = "dev.boxe.egress"
+const MetadataNamespace = "ai.boxe.egress"
 
 // DenyReasonHeader carries the reason on every refusal.
 const DenyReasonHeader = "boxe-deny-reason"
@@ -50,9 +49,6 @@ type Server struct {
 	Events *Events
 	Log    *slog.Logger
 	Now    func() time.Time
-	// TableWait bounds how long a CONNECT waits for Envoy to acknowledge a
-	// listener holding its table (default tableWait).
-	TableWait time.Duration
 	// Credentials serves the credential effects of rules. Nil
 	// refuses every request that needs one with 503.
 	Credentials Credentials
@@ -176,19 +172,6 @@ func headerList(h *extprocv3.HttpHeaders) []sigv4.Header {
 	return out
 }
 
-// handle is handleHeaders for headers that each occur once, sorted by
-// name, with a body to follow.
-func (s *Server) handle(ctx context.Context, attrs map[string]string, hdrs map[string]string) *extprocv3.ProcessingResponse {
-	var st headerStats
-	var list []sigv4.Header
-	for _, k := range slices.Sorted(maps.Keys(hdrs)) {
-		st.add(k, hdrs[k])
-		list = append(list, sigv4.Header{Name: k, Value: hdrs[k]})
-	}
-	resp, _ := s.handleHeaders(ctx, attrs, hdrs, st, list, false)
-	return resp
-}
-
 func (s *Server) handleHeaders(ctx context.Context, attrs map[string]string, hdrs map[string]string, st headerStats, list []sigv4.Header, eos bool) (*extprocv3.ProcessingResponse, *pendingSign) {
 	switch chain := attrs["xds.filter_chain_name"]; chain {
 	case ChainMITM, ChainCleartext:
@@ -205,10 +188,10 @@ func (s *Server) handleHeaders(ctx context.Context, attrs map[string]string, hdr
 func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[string]string, st headerStats, list []sigv4.Header, eos bool) (*extprocv3.ProcessingResponse, *pendingSign) {
 	tls := chain == ChainMITM
 	ev := s.Events.newEvent(StageRequest, "deny", ReasonRequestMalformed)
-	ev.TunnelID = attrs["filter_state['dev.boxe.tunnel_id']"]
+	ev.TunnelID = attrs["filter_state['ai.boxe.tunnel_id']"]
 	ev.RequestID = hdrs["x-request-id"]
-	authority := attrs["filter_state['dev.boxe.connect.authority']"]
-	port, portOK := parsePort(attrs["filter_state['dev.boxe.connect.port']"])
+	authority := attrs["filter_state['ai.boxe.connect.authority']"]
+	port, portOK := parsePort(attrs["filter_state['ai.boxe.connect.port']"])
 	sni := strings.ToLower(attrs["connection.requested_server_name"])
 	ev.Destination = &EventDestination{Authority: guestName(authority), Port: int(port), Transport: "cleartext"}
 	if tls {
@@ -216,7 +199,7 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 		ev.Destination.SNI = guestName(sni)
 	}
 	var sbx EventSandbox
-	if err := json.Unmarshal([]byte(attrs["filter_state['dev.boxe.sandbox']"]), &sbx); err == nil && sbx.SPIFFEID != "" {
+	if err := json.Unmarshal([]byte(attrs["filter_state['ai.boxe.sandbox']"]), &sbx); err == nil && sbx.SPIFFEID != "" {
 		ev.Sandbox = &sbx
 	}
 	method, rawPath := hdrs[":method"], hdrs[":path"]
@@ -243,7 +226,7 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 	if method == "" || method == "CONNECT" || host == "" || !portOK {
 		return deny(ReasonRequestMalformed), nil
 	}
-	pol, err := s.policyOf(ev.Sandbox, attrs["filter_state['dev.boxe.identity']"])
+	pol, err := s.policyOf(ev.Sandbox, attrs["filter_state['ai.boxe.identity']"])
 	if err != nil {
 		s.Log.Info("request refused: policy unknown", "err", err, "tunnel_id", ev.TunnelID)
 		return deny(ReasonPolicyUnknown), nil
@@ -269,6 +252,9 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 		// No rule, or the host is now a passthrough host: either way no
 		// rule lets this request be inspected.
 		return deny(ReasonNotCovered), nil
+	}
+	if isBlockedUpstreamHost(norm) {
+		return deny(ReasonSSRFBlocked), nil
 	}
 	// The host is inspected; its rules' routes decide the request. The
 	// event keeps the host verdict (Inspect) and names, on a route denial,
@@ -336,7 +322,7 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 		}
 	}
 	resp := &extprocv3.ProcessingResponse{
-		// The route matches on dev.boxe.egress:host, so it must be
+		// The route matches on ai.boxe.egress:host, so it must be
 		// recomputed now that the metadata is set. Envoy clears the route
 		// cache only for a response that mutates headers; removing Envoy's
 		// own x-request-id (generated for this request, never the Guest's)
@@ -499,8 +485,8 @@ func forwardMetadata(norm string) *structpb.Struct {
 }
 
 // policyOf is the live effective policy of the tunnel's Sandbox: the same
-// pod (by UID) still bound to the same Sandbox. Policy changes apply to new
-// requests on open tunnels.
+// pod (by UID), still active and bound to the same Sandbox. Policy changes
+// apply to new requests on open tunnels.
 func (s *Server) policyOf(sbx *EventSandbox, identity string) (*policy.Policy, error) {
 	_, sandboxUID, podUID, ok := splitIdentityKey(identity)
 	if !ok || sbx == nil {
@@ -510,19 +496,34 @@ func (s *Server) policyOf(sbx *EventSandbox, identity string) (*policy.Policy, e
 	if err := c.Ready(); err != nil {
 		return nil, err
 	}
-	pod, ok := c.PodByUID(podUID)
-	if !ok || pod.DeletionTimestamp != nil {
+	b, revoked := liveBinding(c, s.Auth.TrustDomain, podUID, sandboxUID, sbx.SPIFFEID)
+	switch revoked {
+	case "":
+		return s.Auth.Policies.Policy(b.Namespace, b.SelectionLabels)
+	case revokedPod:
 		return nil, errors.New("the tunnel's pod is gone")
+	default:
+		return nil, errors.New("the tunnel's Sandbox is gone or no longer has its identity")
 	}
-	sb, ok := c.Sandbox(pod.Namespace, pod.Name)
-	if !ok || string(sb.UID) != sandboxUID {
-		return nil, errors.New("the tunnel's Sandbox is gone")
+}
+
+// isBlockedUpstreamHost reports whether host names a loopback, link-local
+// (IMDS 169.254.0.0/16), unspecified, or multicast address, or localhost, which
+// boxe-egress must never dial even when an EgressPolicy allows "*".
+func isBlockedUpstreamHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
 	}
-	b := sandboxbinding.Compute(pod, sb, s.Auth.TrustDomain)
-	if !b.State.HasIdentity() || b.SPIFFEID != sbx.SPIFFEID {
-		return nil, errors.New("the tunnel's Sandbox no longer has its identity")
+	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		h = h[1 : len(h)-1]
 	}
-	return s.Auth.Policies.Policy(b.Namespace, b.SelectionLabels)
+	addr, err := netip.ParseAddr(h)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified() || addr.IsMulticast()
 }
 
 // hostOf is the host part of a Host or :authority: no port, IPv6 brackets

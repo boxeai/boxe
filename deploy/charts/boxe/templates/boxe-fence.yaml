@@ -1,27 +1,26 @@
 # Per-namespace NetworkPolicy fence admission guards.
 #
 # boxe-controller writes NetworkPolicy boxe-fence into every sandbox namespace
-# (boxe.dev/enabled=true) and only then sets boxe.dev/fenced=true on the
+# (boxe.ai/enabled=true) and only then sets boxe.ai/fenced=true on the
 # namespace. Four admission policies enforce the fence invariants inside
 # kube-apiserver (admissionregistration.k8s.io/v1, fail closed):
 #
-# 1. boxe-fence-pod-stamp (MutatingAdmissionPolicy): stamps boxe.dev/fenced=true
-#    on every Sandbox pod at CREATE (rendered classes, warm-pool pods and
-#    directly created agent-sandbox Sandboxes alike), when the label is absent.
+# 1. boxe-fence-pod-stamp (MutatingAdmissionPolicy): stamps boxe.ai/fenced=true
+#    on every Sandbox pod at CREATE, when the label is absent.
 # 2. boxe-fence-pod-label (ValidatingAdmissionPolicy):
-#    - at CREATE, every Sandbox pod must carry boxe.dev/fenced=true (fails
+#    - at CREATE, every Sandbox pod must carry boxe.ai/fenced=true (fails
 #      closed if boxe-fence-pod-stamp is absent) and must be in a namespace
-#      carrying boxe.dev/fenced=true;
-#    - at UPDATE, nobody may add, change or remove boxe.dev/fenced on any
+#      carrying boxe.ai/fenced=true;
+#    - at UPDATE, nobody may add, change or remove boxe.ai/fenced on any
 #      existing pod (a pod is fenced from its first packet or never), and a
-#      running pod without boxe.dev/fenced=true cannot become a Sandbox pod.
+#      running pod without boxe.ai/fenced=true cannot become a Sandbox pod.
 # 3. boxe-fence-netpol-writers (ValidatingAdmissionPolicy): only
 #    boxe-controller may create, update or delete NetworkPolicies or Cilium
 #    network policies in enabled or fenced namespaces, whatever RBAC grants
 #    (except kube-system:namespace-controller deleting resources in a
 #    terminating namespace).
 # 4. boxe-fence-namespace-label (ValidatingAdmissionPolicy): only
-#    boxe-controller may set, change or remove boxe.dev/fenced on a Namespace.
+#    boxe-controller may set, change or remove boxe.ai/fenced on a Namespace.
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicy
 metadata: {name: boxe-fence-pod-stamp}
@@ -37,17 +36,16 @@ spec:
   matchConditions:
   - name: is-or-claims-a-sandbox-pod
     expression: >-
-      object.metadata.?ownerReferences.orValue([]).exists(r,
-        r.apiVersion.startsWith('agents.x-k8s.io/') || r.apiVersion.startsWith('extensions.agents.x-k8s.io/')) ||
-      object.metadata.?labels.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/')) ||
-      object.metadata.?annotations.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/'))
+      object.metadata.?ownerReferences.orValue([]).exists(r, r.apiVersion.startsWith('boxe.ai/')) ||
+      object.metadata.?labels[?'boxe.ai/class'].hasValue() ||
+      object.metadata.?labels[?'boxe.ai/sandbox'].hasValue()
   - name: fence-label-absent
-    expression: "!object.metadata.?labels[?'boxe.dev/fenced'].hasValue()"
+    expression: "!object.metadata.?labels[?'boxe.ai/fenced'].hasValue()"
   mutations:
   - patchType: ApplyConfiguration
     applyConfiguration:
       expression: >-
-        Object{metadata: Object.metadata{labels: {'boxe.dev/fenced': 'true'}}}
+        Object{metadata: Object.metadata{labels: {'boxe.ai/fenced': 'true'}}}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicyBinding
@@ -66,39 +64,38 @@ spec:
   variables:
   - name: isSandboxPod
     expression: >-
-      object.metadata.?ownerReferences.orValue([]).exists(r,
-        r.apiVersion.startsWith('agents.x-k8s.io/') || r.apiVersion.startsWith('extensions.agents.x-k8s.io/')) ||
-      object.metadata.?labels.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/')) ||
-      object.metadata.?annotations.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/'))
+      object.metadata.?ownerReferences.orValue([]).exists(r, r.apiVersion.startsWith('boxe.ai/')) ||
+      object.metadata.?labels[?'boxe.ai/class'].hasValue() ||
+      object.metadata.?labels[?'boxe.ai/sandbox'].hasValue()
   - name: fenced
-    expression: object.metadata.?labels[?'boxe.dev/fenced']
+    expression: object.metadata.?labels[?'boxe.ai/fenced']
   - name: oldFenced
     expression: >-
-      request.operation == 'UPDATE' ? oldObject.metadata.?labels[?'boxe.dev/fenced'] : optional.none()
+      request.operation == 'UPDATE' ? oldObject.metadata.?labels[?'boxe.ai/fenced'] : optional.none()
   - name: nsFenced
     expression: >-
-      has(namespaceObject.metadata.labels) && 'boxe.dev/fenced' in namespaceObject.metadata.labels &&
-      namespaceObject.metadata.labels['boxe.dev/fenced'] == 'true'
+      has(namespaceObject.metadata.labels) && 'boxe.ai/fenced' in namespaceObject.metadata.labels &&
+      namespaceObject.metadata.labels['boxe.ai/fenced'] == 'true'
   validations:
   - expression: >-
       request.operation != 'CREATE' || !variables.isSandboxPod || variables.fenced.orValue('') == 'true'
-    message: a Sandbox pod must carry label boxe.dev/fenced=true at creation
+    message: a Sandbox pod must carry label boxe.ai/fenced=true at creation
     reason: Forbidden
   - expression: >-
       request.operation != 'CREATE' || !variables.isSandboxPod || variables.nsFenced
     messageExpression: >-
       'Sandbox pods are admitted only in fenced namespaces: namespace ' + request.namespace +
-      ' does not carry boxe.dev/fenced=true (label it boxe.dev/enabled=true and wait for boxe-controller to fence it)'
+      ' does not carry boxe.ai/fenced=true (label it boxe.ai/enabled=true and wait for boxe-controller to fence it)'
     reason: Forbidden
   - expression: >-
       request.operation != 'UPDATE' || (
         variables.fenced.hasValue() == variables.oldFenced.hasValue() &&
         variables.fenced.orValue('') == variables.oldFenced.orValue(''))
-    message: label boxe.dev/fenced cannot be added, changed or removed on an existing pod
+    message: label boxe.ai/fenced cannot be added, changed or removed on an existing pod
     reason: Forbidden
   - expression: >-
       request.operation != 'UPDATE' || !variables.isSandboxPod || variables.fenced.orValue('') == 'true'
-    message: an existing pod without label boxe.dev/fenced=true cannot become a Sandbox pod
+    message: an existing pod without label boxe.ai/fenced=true cannot become a Sandbox pod
     reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -120,8 +117,8 @@ spec:
   variables:
   - name: guarded
     expression: >-
-      (has(namespaceObject.metadata.labels) && 'boxe.dev/fenced' in namespaceObject.metadata.labels && namespaceObject.metadata.labels['boxe.dev/fenced'] == 'true') ||
-      (has(namespaceObject.metadata.labels) && 'boxe.dev/enabled' in namespaceObject.metadata.labels && namespaceObject.metadata.labels['boxe.dev/enabled'] == 'true')
+      (has(namespaceObject.metadata.labels) && 'boxe.ai/fenced' in namespaceObject.metadata.labels && namespaceObject.metadata.labels['boxe.ai/fenced'] == 'true') ||
+      (has(namespaceObject.metadata.labels) && 'boxe.ai/enabled' in namespaceObject.metadata.labels && namespaceObject.metadata.labels['boxe.ai/enabled'] == 'true')
   validations:
   - expression: >-
       !variables.guarded ||
@@ -149,10 +146,10 @@ spec:
     - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [namespaces]}
   variables:
   - name: label
-    expression: object.metadata.?labels[?'boxe.dev/fenced']
+    expression: object.metadata.?labels[?'boxe.ai/fenced']
   - name: oldLabel
     expression: >-
-      request.operation == 'UPDATE' ? oldObject.metadata.?labels[?'boxe.dev/fenced'] : optional.none()
+      request.operation == 'UPDATE' ? oldObject.metadata.?labels[?'boxe.ai/fenced'] : optional.none()
   - name: unchanged
     expression: >-
       request.operation == 'UPDATE' &&
@@ -163,7 +160,7 @@ spec:
       (request.operation == 'CREATE' && !variables.label.hasValue()) ||
       variables.unchanged ||
       request.userInfo.username == 'system:serviceaccount:boxe-system:boxe-controller'
-    message: only boxe-controller may set, change or remove label boxe.dev/fenced on a namespace
+    message: only boxe-controller may set, change or remove label boxe.ai/fenced on a namespace
     reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

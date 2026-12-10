@@ -43,7 +43,7 @@ type creds struct {
 	SessionToken    string `json:"session_token,omitempty"`
 }
 
-// Never test/test: the phase 3 simulator treats that pair as admin.
+// Never test/test: the AWS simulator the e2e suites use treats that pair as admin.
 var (
 	placeholder      = creds{"AKIDBOXEPLACEHOLDER", "boxe-placeholder-secret-not-a-real-key", ""}
 	placeholderToken = "boxe-placeholder-session-token"

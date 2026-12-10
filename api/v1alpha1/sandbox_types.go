@@ -6,28 +6,22 @@ import (
 )
 
 // Sandbox is a boxe Sandbox: one microVM with one identity, made from a
-// SandboxClass an admin wrote. boxe-controller
-// renders the class and the Sandbox's few choices into an agent-sandbox
-// SandboxTemplate and an empty SandboxWarmPool, both named
-// boxe-<Sandbox UID> and owned by it, then a SandboxClaim of the Sandbox's
-// name naming that pool, created as boxe-controller. Deleting the Sandbox
-// deletes all three.
+// SandboxClass an admin wrote. boxe-controller renders the class and the
+// Sandbox's choices into a Pod of the same name owned by the Sandbox. Deleting
+// the Sandbox deletes the Pod.
 //
 // Nothing in the spec sets labels, annotations, security or a policy: the
 // class alone decides which policies can select the Sandbox (its labels and
-// boxe.dev/class), beside boxe.dev/sandbox, the Sandbox's name. The spec may
+// boxe.ai/class), beside boxe.ai/sandbox, the Sandbox's name. The spec may
 // choose an image, command, args, env and size, each inside the class's
-// bounds; a Sandbox outside them gets no backend objects and condition
-// Claimed False with the reason. The name is the identity name (the last
-// segment of the SPIFFE ID), so it is a DNS label of at most 63 characters.
+// bounds; a Sandbox outside them gets no Pod and condition PodCreated False
+// with the reason. The name is the identity name (the last segment of the
+// SPIFFE ID), so it is a DNS label of at most 63 characters.
 //
-// The status reports what the claim, the agent-sandbox Sandbox, its pod,
-// and the selecting policies say. It never decides: the gateway enforces
-// from its own reads.
+// The status reports what the Pod and the selecting policies say. It never
+// decides: the gateway enforces from its own reads.
 //
-// Kind name: shortName box, category boxe; never shortName sandbox,
-// which agent-sandbox registers. Scripts and docs use the full resource
-// name sandboxes.boxe.boxeai.github.io.
+// Kind name: shortName box, category boxe.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
@@ -103,35 +97,33 @@ type SandboxSpec struct {
 type SandboxPhase string
 
 const (
-	// SandboxPending: the claim exists, and the Sandbox is not yet bound
-	// to a running, ready pod with an identity.
+	// SandboxPending: the Pod exists or is being created, and the Sandbox is
+	// not yet bound to a running, ready Pod with an identity.
 	SandboxPending SandboxPhase = "Pending"
-	// SandboxReady: bound to a running, ready pod with an identity.
+	// SandboxReady: bound to a running, ready Pod with an identity.
 	SandboxReady SandboxPhase = "Ready"
-	// SandboxFailed: boxe-controller made no claim, or the claim of this
-	// name is not this Sandbox's (condition Claimed is False).
+	// SandboxFailed: boxe-controller created no Pod, or the Pod of this
+	// name is not this Sandbox's (condition PodCreated is False).
 	SandboxFailed SandboxPhase = "Failed"
 )
 
 // Sandbox condition types and reasons.
 const (
-	// ConditionClaimed is True when the same-named SandboxClaim exists and is
+	// ConditionPodCreated is True when the same-named Pod exists and is
 	// controlled by this Sandbox.
-	ConditionClaimed = "Claimed"
+	ConditionPodCreated = "PodCreated"
 	// ConditionReady is True when the phase is Ready.
 	ConditionReady = "Ready"
 
-	ReasonClaimed             = "Claimed"
+	ReasonPodCreated          = "PodCreated"
 	ReasonSandboxUnreadable   = "SandboxUnreadable"
 	ReasonClassNotFound       = "ClassNotFound"
 	ReasonClassNotAccepted    = "ClassNotAccepted"
 	ReasonImageNotAllowed     = "ImageNotAllowed"
 	ReasonResourcesNotAllowed = "ResourcesNotAllowed"
 	ReasonEnvNotAllowed       = "EnvNotAllowed"
-	ReasonBackendNotOwned     = "BackendNotOwned"
-	ReasonBackendRefused      = "BackendRefused"
-	ReasonClaimNotOwned       = "ClaimNotOwned"
-	ReasonClaimRefused        = "ClaimRefused"
+	ReasonPodNotOwned         = "PodNotOwned"
+	ReasonPodRefused          = "PodRefused"
 	ReasonNotBound            = "NotBound"
 	ReasonPodNotRunning       = "PodNotRunning"
 	ReasonPodNotReady         = "PodNotReady"
@@ -147,24 +139,14 @@ type SandboxStatus struct {
 	// +optional
 	Phase SandboxPhase `json:"phase,omitempty"`
 	// Class is the SandboxClass as boxe-controller last read it to render
-	// the Sandbox's backend objects. A later change to the class
-	// does not change a Sandbox already rendered.
+	// the Sandbox's Pod. A later change to the class does not change a
+	// Sandbox already rendered.
 	// +optional
 	Class *SandboxClassRef `json:"class,omitempty"`
-	// WarmPool is the empty SandboxWarmPool the claim names
-	// (boxe-<Sandbox UID>), rendered by boxe-controller.
-	// +optional
-	WarmPool string `json:"warmPool,omitempty"`
-	// ClaimUID is the UID of the SandboxClaim this Sandbox controls.
-	// +optional
-	ClaimUID string `json:"claimUID,omitempty"`
-	// Binding is the pod's binding state (docs/dev/contracts/sandbox-binding.md),
+	// Binding is the pod's binding state (Bound, Ambiguous or NotSandbox),
 	// or NotBound.
 	// +optional
 	Binding string `json:"binding,omitempty"`
-	// AgentSandbox is the agent-sandbox Sandbox the claim is bound to.
-	// +optional
-	AgentSandbox string `json:"agentSandbox,omitempty"`
 	// +optional
 	Pod string `json:"pod,omitempty"`
 	// +optional
@@ -176,7 +158,7 @@ type SandboxStatus struct {
 	// SPIFFEID is the Sandbox's SPIFFE ID under the install's trust domain.
 	// +optional
 	SPIFFEID string `json:"spiffeID,omitempty"`
-	// Labels are the boxe.dev/ labels policies select on: the pod's once
+	// Labels are the boxe.ai/ labels policies select on: the pod's once
 	// bound, the rendered template's before.
 	// +optional
 	Labels map[string]string `json:"labels,omitempty"`

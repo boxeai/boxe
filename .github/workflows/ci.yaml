@@ -56,7 +56,7 @@ jobs:
     - run: helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.3.0 --verify=false
     # make test renders the chart, runs its helm-unittest suites and go test;
     # policy-test runs every example policy's tests through boxectl.
-    - run: make test policy-test build
+    - run: make test policy-test threat-mutations build
 
   workflows:
     name: Workflow audit

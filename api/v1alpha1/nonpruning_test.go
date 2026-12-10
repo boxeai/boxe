@@ -89,7 +89,7 @@ func objectNodes(t *testing.T, file string) (marked, unmarked []string) {
 // policy as Invalid.
 func TestCRDNonPruning(t *testing.T) {
 	for _, f := range []string{
-		"../../deploy/charts/boxe/crds/boxe.boxeai.github.io_egresspolicies.yaml",
+		"../../deploy/charts/boxe/crds/boxe.ai_egresspolicies.yaml",
 	} {
 		if _, unmarked := objectNodes(t, f); len(unmarked) > 0 {
 			t.Errorf("%s: spec object nodes without the preserve marker: %v; run make generate", f, unmarked)
@@ -103,8 +103,8 @@ func TestCRDNonPruning(t *testing.T) {
 // API server.
 func TestOtherCRDsPrune(t *testing.T) {
 	for _, f := range []string{
-		"../../deploy/charts/boxe/crds/boxe.boxeai.github.io_sandboxes.yaml",
-		"../../deploy/charts/boxe/crds/boxe.boxeai.github.io_sandboxclasses.yaml",
+		"../../deploy/charts/boxe/crds/boxe.ai_sandboxes.yaml",
+		"../../deploy/charts/boxe/crds/boxe.ai_sandboxclasses.yaml",
 	} {
 		if marked, _ := objectNodes(t, f); len(marked) > 0 {
 			t.Errorf("%s: spec nodes keep unknown fields: %v", f, marked)

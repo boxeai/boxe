@@ -5,9 +5,10 @@
 node:
   cluster: boxe-egress
 admin:
-  # Loopback only. The health listener below proxies /ready and
-  # /stats/prometheus to it and nothing else.
-  address: {socket_address: {address: 127.0.0.1, port_value: 15000}}
+  # Unix domain socket in /tmp (not TCP loopback, so SSRF via an allowed
+  # cleartext rule cannot reach it). The health listener below proxies /ready
+  # and /stats/prometheus to it and nothing else.
+  address: {pipe: {path: /tmp/envoy-admin.sock}}
 bootstrap_extensions:
 - name: envoy.bootstrap.internal_listener
   typed_config:
@@ -58,7 +59,7 @@ static_resources:
           "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
           stat_prefix: egress_connect
           codec_type: HTTP2
-          # Tunnel lifetime: a tunnel with no traffic in either direction for
+          # CONNECT stream lifetime: a stream with no traffic in either direction for
           # this long is reset. The inner legs have no idle timeout of their
           # own, so this is the only one.
           stream_idle_timeout: 3600s
@@ -86,42 +87,42 @@ static_resources:
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.filters.http.set_filter_state.v3.Config
               on_request_headers:
-              - object_key: dev.boxe.tunnel_id
+              - object_key: ai.boxe.tunnel_id
                 factory_key: envoy.hashable_string
                 shared_with_upstream: TRANSITIVE
                 skip_if_empty: true
                 format_string:
                   text_format_source: {inline_string: "%REQ(x-boxe-tunnel-id)%"}
                   omit_empty_values: true
-              - object_key: dev.boxe.connect.authority
+              - object_key: ai.boxe.connect.authority
                 factory_key: envoy.hashable_string
                 shared_with_upstream: TRANSITIVE
                 skip_if_empty: true
                 format_string:
                   text_format_source: {inline_string: "%REQ(:AUTHORITY)%"}
                   omit_empty_values: true
-              - object_key: dev.boxe.identity
+              - object_key: ai.boxe.identity
                 factory_key: envoy.hashable_string
                 shared_with_upstream: TRANSITIVE
                 skip_if_empty: true
                 format_string:
                   text_format_source: {inline_string: "%REQ(x-boxe-identity)%"}
                   omit_empty_values: true
-              - object_key: dev.boxe.sandbox
+              - object_key: ai.boxe.sandbox
                 factory_key: envoy.hashable_string
                 shared_with_upstream: TRANSITIVE
                 skip_if_empty: true
                 format_string:
                   text_format_source: {inline_string: "%REQ(x-boxe-sandbox)%"}
                   omit_empty_values: true
-              - object_key: dev.boxe.policy
+              - object_key: ai.boxe.policy
                 factory_key: envoy.hashable_string
                 shared_with_upstream: TRANSITIVE
                 skip_if_empty: true
                 format_string:
                   text_format_source: {inline_string: "%REQ(x-boxe-policy)%"}
                   omit_empty_values: true
-              - object_key: dev.boxe.connect.port
+              - object_key: ai.boxe.connect.port
                 factory_key: envoy.hashable_string
                 shared_with_upstream: TRANSITIVE
                 skip_if_empty: true
@@ -168,7 +169,7 @@ static_resources:
     connect_timeout: 0.25s
     load_assignment:
       cluster_name: envoy_admin
-      endpoints: [{lb_endpoints: [{endpoint: {address: {socket_address: {address: 127.0.0.1, port_value: 15000}}}}]}]
+      endpoints: [{lb_endpoints: [{endpoint: {address: {pipe: {path: /tmp/envoy-admin.sock}}}}]}]
 
   # The only way into mitm_listener. Pools by the hashable filter state above.
   - name: mitm_internal

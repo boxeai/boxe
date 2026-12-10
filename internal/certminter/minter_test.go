@@ -286,7 +286,7 @@ func TestServingKeySharedAndRotated(t *testing.T) {
 
 // A leaf never outlives the intermediate that signs it.
 func TestLeafCappedAtIntermediate(t *testing.T) {
-	r, err := localca.NewRoot("egress-mitm-test", localca.KeyTypeECDSAP256, 48*time.Hour, "")
+	r, err := localca.NewRoot("egress-mitm-test", localca.KeyTypeECDSAP256, 48*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

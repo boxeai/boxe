@@ -1,6 +1,6 @@
 """e2e: one HTTP/1.1 request from inside a Sandbox, printing one JSON
 line with the status, boxe-deny-reason, every response header and the body,
-so the test can show nothing the Guest receives holds a secret. The Tunnel
+so the test can show nothing the Guest receives holds a secret. boxe-forwarder
 carries every TCP connection to the gateway, which dials by name, so the
 probe dials a TEST-NET address.
 

@@ -31,7 +31,6 @@ const (
 type Watcher struct {
 	CS       kubernetes.Interface
 	Config   *Config
-	Only     string
 	Resync   time.Duration
 	Debounce time.Duration
 	RetryMin time.Duration
@@ -98,9 +97,6 @@ func (w *Watcher) Run(ctx context.Context) error {
 
 	managedBundles := map[string]bool{GuestTrustBundle: true}
 	for _, ca := range w.Config.CAs {
-		if w.Only != "" && ca.Name != w.Only {
-			continue
-		}
 		if k, ok := Known[ca.Name]; ok {
 			managedBundles[k.TrustBundle] = true
 		}
@@ -139,9 +135,6 @@ func (w *Watcher) Run(ctx context.Context) error {
 
 	// Watch each configured intermediate Secret by name (matches RBAC resourceNames).
 	for _, ca := range w.Config.CAs {
-		if w.Only != "" && ca.Name != w.Only {
-			continue
-		}
 		secretName := ca.Secret
 		wg.Add(1)
 		go func() {
@@ -162,7 +155,7 @@ func (w *Watcher) Run(ctx context.Context) error {
 
 	retry := retryMin
 	runOnce := func() time.Duration {
-		err := Publish(ctx, w.CS, w.Config, w.Only, nowFn(), log)
+		err := Publish(ctx, w.CS, w.Config, nowFn(), log)
 		w.setStatus(err)
 		if err != nil {
 			d := retry

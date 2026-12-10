@@ -5,7 +5,7 @@ A Bearer token in x-caller is verified as a relying party of the boxe
 issuer would (docs/guides/credentials.md, Sandbox Tokens): the discovery
 document and JWKS over HTTPS against the issuer CA, RS256 with the key its
 kid names, iss, aud, nbf and exp. The line gives the outcome and the
-claims sub and sandbox.boxe.dev, never the token.
+claims sub and sandbox.boxe.ai, never the token.
 
 Usage: python3 origin.py ISSUER AUDIENCE ISSUER_CA_FILE
 """
@@ -51,7 +51,7 @@ def verify(token):
             return {"ok": False, "error": "aud " + str(claims.get("aud"))}
         if not (claims.get("nbf", 0) <= now < claims.get("exp", 0)):
             return {"ok": False, "error": "lifetime"}
-        return {"ok": True, "sub": claims.get("sub"), "sandbox": claims.get("sandbox.boxe.dev"),
+        return {"ok": True, "sub": claims.get("sub"), "sandbox": claims.get("sandbox.boxe.ai"),
                 "lifetime": claims["exp"] - claims["iat"]}
     except Exception as ex:
         return {"ok": False, "error": repr(ex)[:200]}

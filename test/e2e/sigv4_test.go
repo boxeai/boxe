@@ -256,8 +256,8 @@ us-east-1.amazonaws.com:53 {
 	dlKubectl(t, "-n", dlInstallNS, "rollout", "restart", "deploy/boxe-egress")
 	dlKubectl(t, "apply", "-f", installManifest("boxe-credprovider-aws.yaml"))
 	dlKubectl(t, "-n", dlInstallNS, "patch", "deploy/boxe-credprovider-aws", "--type=json", "-p", `[
- {"op":"test","path":"/spec/template/spec/containers/0/args/6","value":"--sts-endpoint=https://sts.amazonaws.com"},
- {"op":"replace","path":"/spec/template/spec/containers/0/args/6","value":"--sts-endpoint=`+svEndpoint+`"},
+ {"op":"test","path":"/spec/template/spec/containers/0/args/5","value":"--sts-endpoint=https://sts.amazonaws.com"},
+ {"op":"replace","path":"/spec/template/spec/containers/0/args/5","value":"--sts-endpoint=`+svEndpoint+`"},
  {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--sts-ca-file=`+svCAPath+`"},
  {"op":"add","path":"/spec/template/spec/containers/0/volumeMounts/-","value":{"name":"sim-ca","mountPath":"/var/run/sim-ca","readOnly":true}},
  {"op":"add","path":"/spec/template/spec/volumes/-","value":{"name":"sim-ca","configMap":{"name":"sv-sim-ca"}}}]`)
@@ -298,7 +298,7 @@ us-east-1.amazonaws.com:53 {
 	e2eCreateSandboxNS(t, svNS)
 	svApplyStdin(t, fmt.Sprintf(`apiVersion: v1
 kind: Namespace
-metadata: {name: %[1]s, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: %[1]s, labels: {boxe.ai/enabled: "true"}}
 ---
 apiVersion: v1
 kind: Secret
@@ -308,22 +308,13 @@ stringData: {AWS_ACCESS_KEY_ID: %[2]q, AWS_SECRET_ACCESS_KEY: %[3]q}
 	// Static keys are the k8s provider's, under its namespace policy.
 	e2eGrant(t, svNS, svNS)
 	e2eApplyBackendFile(t, "test/e2e/sigv4/sandboxes.yaml")
-	if got := dlKubectl(t, "-n", svNS, "get", "egresspolicy", "sv-role", "-o", "jsonpath={.spec.rules[0].https.effects.resignAwsSigV4.credentialUri}"); got != "boxe-secret://aws.boxe.dev/role/"+svRoleARN {
+	if got := dlKubectl(t, "-n", svNS, "get", "egresspolicy", "sv-role", "-o", "jsonpath={.spec.rules[0].https.effects.resignAwsSigV4.credentialUri}"); got != "boxe-secret://aws.boxe.ai/role/"+svRoleARN {
 		t.Fatalf("resignAwsSigV4 not stored as written (%q): is the CRD current?", got)
 	}
 
-	// sv-alice: the claim adopts the warm pool's Sandbox.
-	var alicePod string
-	dlEventually(t, 5*time.Minute, "claim sv-alice is bound to a running pod", func() (bool, string) {
-		uid := strings.TrimSpace(dlKubectl(t, "-n", svNS, "get", "sandboxclaim", svAlice, "-o", "jsonpath={.metadata.uid}"))
-		out, err := dlTry("-n", svNS, "get", "pods", "-l", "agents.x-k8s.io/claim-uid="+uid, "--field-selector=status.phase=Running",
-			"-o", "jsonpath={.items[*].metadata.name}")
-		alicePod = strings.TrimSpace(out)
-		return err == nil && uid != "" && alicePod != "" && !strings.Contains(alicePod, " "), out
-	})
-	dlKubectl(t, "-n", svNS, "wait", "pod/"+svBob, "--for=create", "--timeout=300s")
+	alicePod := svAlice
 	dlKubectl(t, "-n", svNS, "wait", "pod/"+alicePod, "pod/"+svBob, "--for=condition=Ready", "--timeout=300s")
-	aliceUID := strings.TrimSpace(dlKubectl(t, "-n", svNS, "get", "sandboxes.agents.x-k8s.io", alicePod, "-o", "jsonpath={.metadata.uid}"))
+	aliceUID := strings.TrimSpace(dlKubectl(t, "-n", svNS, "get", "sandboxes.boxe.ai", alicePod, "-o", "jsonpath={.metadata.uid}"))
 	t.Logf("sv-alice is Sandbox %s (%s)", alicePod, aliceUID)
 
 	sessionARN := "arn:aws:sts::000000000000:assumed-role/" + svRole + "/" + svAlice
@@ -347,7 +338,7 @@ stringData: {AWS_ACCESS_KEY_ID: %[2]q, AWS_SECRET_ACCESS_KEY: %[3]q}
 		}
 		svWaitEvents(t, since, "sts.us-east-1.amazonaws.com", "/", "STS allowed and signed over its buffered body", func(evs []map[string]any) bool {
 			return svAny(evs, map[string]string{"decision": "allow", "reason": "rule_matched", "credential.type": "resignAwsSigV4",
-				"credential.credential_uri": "boxe-secret://aws.boxe.dev/role/" + svRoleARN, "credential.injected": "true", "credential.body": "buffer"})
+				"credential.credential_uri": "boxe-secret://aws.boxe.ai/role/" + svRoleARN, "credential.injected": "true", "credential.body": "buffer"})
 		})
 	})
 
@@ -469,7 +460,7 @@ aws dynamodb put-item --table-name sv-table --item file:///work/big.json 2>&1`)
 			t.Fatalf("list %q", got)
 		}
 		svWaitEvents(t, since, "s3.us-east-1.amazonaws.com", "/sv-one", "path-style requests signed with the static keys", func(evs []map[string]any) bool {
-			return svAll(evs, map[string]string{"decision": "allow", "credential.credential_uri": "boxe-secret://k8s.boxe.dev/" + svNS + "/sv-static", "credential.provider": "k8s.boxe.dev",
+			return svAll(evs, map[string]string{"decision": "allow", "credential.credential_uri": "boxe-secret://k8s.boxe.ai/" + svNS + "/sv-static", "credential.provider": "k8s.boxe.ai",
 				"credential.injected": "true", "policy.name": "sv-static"})
 		})
 		t0 := time.Now().Add(-time.Second)
@@ -654,10 +645,10 @@ spec:
   volumes: [%s]
 `, name, ns, labels, sa, mounts, volumes)
 	}
-	id := `{name: id, projected: {sources: [{secret: {name: boxe-egress-id, items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]}}, {clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: ca.pem}}]}}`
+	id := `{name: id, projected: {sources: [{secret: {name: boxe-egress-id, items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]}}, {clusterTrustBundle: {signerName: boxe.ai/component-identity, labelSelector: {}, path: ca.pem}}]}}`
 	return pod("sv-setup", svSimNS, "default", "app: sv-setup", "{name: sim-ca, configMap: {name: sv-sim-ca}}",
 		"{name: sim-ca, mountPath: /var/run/sim-ca, readOnly: true}") + "---\n" +
-		pod(svGateway, dlInstallNS, "boxe-egress", `app: boxe-e2e-sv-client, boxe.dev/credential-client: "true"`, id,
+		pod(svGateway, dlInstallNS, "boxe-egress", `app: boxe-e2e-sv-client, boxe.ai/credential-client: "true"`, id,
 			"{name: id, mountPath: /var/run/boxe-id, readOnly: true}")
 }
 

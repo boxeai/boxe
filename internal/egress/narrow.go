@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	corev1 "k8s.io/api/core/v1"
 	kclock "k8s.io/utils/clock"
 
 	"github.com/boxeai/boxe/internal/policy"
@@ -127,16 +126,6 @@ func (t *StreamTracker) Register(b sandboxbinding.Binding, pol *policy.Policy, c
 	}
 }
 
-// ActiveCount returns the number of active streams currently tracked for podUID.
-func (t *StreamTracker) ActiveCount(podUID string) int {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if tp, ok := t.pods[podUID]; ok {
-		return len(tp.streams)
-	}
-	return 0
-}
-
 // Changed schedules a debounced check of all tracked Sandboxes.
 func (t *StreamTracker) Changed() {
 	t.mu.Lock()
@@ -197,20 +186,9 @@ func (t *StreamTracker) evaluate(gen uint64) {
 		if !clusterReady {
 			continue
 		}
-		pod, ok := t.Cluster.PodByUID(uid)
-		if !ok || pod.DeletionTimestamp != nil || (pod.Status.Phase != corev1.PodRunning && pod.Status.Phase != corev1.PodPending) {
-			t.cancelAllLocked(uid, tp, "pod_revoked")
-			continue
-		}
-		sbxName := sandboxbinding.SandboxName(pod)
-		sbx, ok := t.Cluster.Sandbox(pod.Namespace, sbxName)
-		if !ok || string(sbx.UID) != tp.sbxUID {
-			t.cancelAllLocked(uid, tp, "binding_revoked")
-			continue
-		}
-		b := sandboxbinding.Compute(pod, sbx, t.TrustDomain)
-		if !b.State.HasIdentity() || b.SPIFFEID != tp.spiffeID {
-			t.cancelAllLocked(uid, tp, "binding_revoked")
+		b, revoked := liveBinding(t.Cluster, t.TrustDomain, uid, tp.sbxUID, tp.spiffeID)
+		if revoked != "" {
+			t.cancelAllLocked(uid, tp, revoked)
 			continue
 		}
 		pol, err := t.Policies.Policy(b.Namespace, b.SelectionLabels)

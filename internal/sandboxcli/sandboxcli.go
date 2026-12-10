@@ -1,7 +1,7 @@
 // Package sandboxcli implements boxectl sandbox: creating, inspecting, entering and deleting Sandboxes on the user's
 // own kubeconfig.
 //
-// create writes a boxe Sandbox (sandboxes.boxe.boxeai.github.io), as
+// create writes a boxe Sandbox (sandboxes.boxe.ai), as
 // the user, naming a SandboxClass and, inside its bounds, an image, env,
 // command and size, and waits until boxe-controller reports
 // it wired: its claim bound to a Running, Ready pod with an identity. get,
@@ -56,7 +56,7 @@ Every command takes --kubeconfig, --context and -n (client-go's usual rules
 otherwise: $KUBECONFIG, ~/.kube/config, the context's namespace). create,
 get, list and classes take -o text|json.
 
-create writes a boxe Sandbox (sandboxes.boxe.boxeai.github.io) of a
+create writes a boxe Sandbox (sandboxes.boxe.ai) of a
 SandboxClass, which boxe-controller renders and turns into a SandboxClaim.
 classes lists the classes you may use in the namespace (RBAC verb use) and
 the policies each would get. get, list, delete, shell and exec take a boxe
@@ -162,10 +162,16 @@ type flags struct {
 }
 
 func newFlags(env Env, name, synopsis string) *flags {
-	f := &flags{fs: flag.NewFlagSet("boxectl sandbox "+name, flag.ContinueOnError)}
+	return newCommandFlags(env, "sandbox "+name, synopsis)
+}
+
+// newCommandFlags is newFlags for a command named in full after "boxectl":
+// "sandbox get", or the top-level "doctor".
+func newCommandFlags(env Env, command, synopsis string) *flags {
+	f := &flags{fs: flag.NewFlagSet("boxectl "+command, flag.ContinueOnError)}
 	f.fs.SetOutput(env.Stderr)
 	f.fs.Usage = func() {
-		fmt.Fprintf(env.Stderr, "Usage: boxectl sandbox %s %s\n\nFlags:\n", name, synopsis)
+		fmt.Fprintf(env.Stderr, "Usage: boxectl %s %s\n\nFlags:\n", command, synopsis)
 		f.fs.PrintDefaults()
 	}
 	f.fs.StringVar(&f.kubeconfig, "kubeconfig", "", "kubeconfig `file` (default: client-go's rules, $KUBECONFIG or ~/.kube/config).")

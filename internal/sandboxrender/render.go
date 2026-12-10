@@ -17,14 +17,14 @@
 //   - exec-only probes;
 //   - no pod annotations at all, so no io.katacontainers.* setting can be
 //     asked for;
-//   - boxe's node selector (boxe.dev/sandbox-node: "true") and its
+//   - boxe's node selector (boxe.ai/sandbox-node: "true") and its
 //     toleration, which placement only narrows or adds to.
 //
 // Also fixed, for simplicity: no service links, one container named main,
 // the boxe-forwarder native sidecar (initContainer with restartPolicy Always)
 // that redirects VM TCP and DNS to boxe-egress, the trust volume with the two
-// ClusterTrustBundles and the CA variables, networkPolicyManagement Unmanaged,
-// requests equal to limits on main.
+// ClusterTrustBundles and the CA variables, and requests equal to limits
+// on main.
 //
 // The security level decides what agent code may do to its own
 // Guest, never to the node: NonRoot (the class's UID and GID, 1000 when
@@ -35,7 +35,6 @@
 package sandboxrender
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -45,9 +44,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
@@ -59,7 +56,7 @@ import (
 const (
 	// LabelClass is set on every class-made pod: its value is the class's
 	// name, so a policy can select a class with no label an admin wrote.
-	LabelClass = "boxe.dev/class"
+	LabelClass = "boxe.ai/class"
 	// LabelSandbox is the per-Sandbox selection label. The binding derives
 	// it from the identity name (sandboxbinding.SelectionLabels); no class,
 	// template or pod sets it, and the renderer never writes it.
@@ -68,8 +65,8 @@ const (
 	// Sandbox pod; a class may not set it.
 	LabelFenced = sandboxbinding.LabelFenced
 	// LabelSandboxNode is the node label Sandboxes run on.
-	LabelSandboxNode = "boxe.dev/sandbox-node"
-	labelPrefix      = "boxe.dev/"
+	LabelSandboxNode = "boxe.ai/sandbox-node"
+	labelPrefix      = "boxe.ai/"
 )
 
 // The pod's fixed names.
@@ -104,10 +101,10 @@ const (
 // the interception roots alone, and the component identity roots for
 // boxe-forwarder to verify boxe-egress.
 const (
-	SignerGuestTrust        = "boxe.dev/guest-trust"
-	SignerEgressMITM        = "boxe.dev/egress-mitm"
-	SignerComponentIdentity = "boxe.dev/component-identity"
-	SignerPublicRoots       = "boxe.dev/public-roots"
+	SignerGuestTrust        = "boxe.ai/guest-trust"
+	SignerEgressMITM        = "boxe.ai/egress-mitm"
+	SignerComponentIdentity = "boxe.ai/component-identity"
+	SignerPublicRoots       = "boxe.ai/public-roots"
 )
 
 // TrustEnv are the variables boxe sets in container main, every one
@@ -128,11 +125,6 @@ type Settings struct {
 	ForwarderPullPolicy corev1.PullPolicy
 	// EgressAddr is boxe-egress's ClusterIP:8443 address passed as BOXE_EGRESS_ADDR.
 	EgressAddr string
-}
-
-// SettingsFrom takes the renderer's settings from the install's.
-func SettingsFrom(s installsettings.Settings) Settings {
-	return Settings{RuntimeClasses: s.RuntimeClasses(), TrustDomain: s.TrustDomain}
 }
 
 // Refusal is why a Sandbox gets no backend objects: a Claimed reason
@@ -625,10 +617,10 @@ func Render(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (corev1.
 	}
 	fwdImage := s.ForwarderImage
 	if fwdImage == "" {
-		return corev1.PodTemplateSpec{}, refuse(v1alpha1.ReasonBackendRefused, "boxe-controller has no forwarder image configured")
+		return corev1.PodTemplateSpec{}, refuse(v1alpha1.ReasonPodRefused, "boxe-controller has no forwarder image configured")
 	}
 	if s.EgressAddr == "" {
-		return corev1.PodTemplateSpec{}, refuse(v1alpha1.ReasonBackendRefused, "boxe-controller has no boxe-egress address configured")
+		return corev1.PodTemplateSpec{}, refuse(v1alpha1.ReasonPodRefused, "boxe-controller has no boxe-egress address configured")
 	}
 	forwarder := corev1.Container{
 		Name:            ContainerForwarder,
@@ -716,6 +708,7 @@ func mainSecurity(r Resolved, sec *v1alpha1.ClassSecurity) *corev1.SecurityConte
 	case v1alpha1.SecurityPrivileged:
 		return &corev1.SecurityContext{RunAsNonRoot: ptr(false), RunAsUser: ptr(int64(0)), RunAsGroup: ptr(int64(0)), Privileged: ptr(true),
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined}}
+	case v1alpha1.SecurityNonRoot:
 	}
 	// The class's IDs, still with every capability dropped (SETUID
 	// and SETGID included) and no privilege escalation.
@@ -726,65 +719,33 @@ func oneLine(err error) string { return strings.ReplaceAll(err.Error(), "\n", ";
 
 func ptr[T any](v T) *T { return &v }
 
-// BackendName is the name of the SandboxTemplate and SandboxWarmPool
-// boxe-controller renders for the Sandbox with this UID: unique per
-// Sandbox, so a re-created Sandbox of the same name never meets another's.
-func BackendName(uid types.UID) string { return "boxe-" + string(uid) }
-
-// The agent-sandbox kinds the backend objects are.
-var (
-	TemplateGVK = schema.GroupVersionKind{Group: "extensions.agents.x-k8s.io", Version: "v1beta1", Kind: "SandboxTemplate"}
-	WarmPoolGVK = schema.GroupVersionKind{Group: "extensions.agents.x-k8s.io", Version: "v1beta1", Kind: "SandboxWarmPool"}
-)
-
-// OwnerRef is the controller ownerReference every backend object carries:
-// the boxe Sandbox, by UID.
+// OwnerRef is the controller ownerReference the Sandbox's Pod carries.
 func OwnerRef(sb *v1alpha1.Sandbox) metav1.OwnerReference {
-	return metav1.OwnerReference{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox", Name: sb.Name, UID: sb.UID,
-		Controller: ptr(true), BlockOwnerDeletion: ptr(true)}
+	return metav1.OwnerReference{
+		APIVersion:         v1alpha1.GroupVersion.String(),
+		Kind:               "Sandbox",
+		Name:               sb.Name,
+		UID:                sb.UID,
+		Controller:         ptr(true),
+		BlockOwnerDeletion: ptr(true),
+	}
 }
 
-// Template is the SandboxTemplate holding pod, owned by sb. It carries no
-// labels, annotations or creator stamp of its own: the stamp travels on the
-// claim, and the pod's labels are pod's.
-func Template(sb *v1alpha1.Sandbox, pod corev1.PodTemplateSpec) (*unstructured.Unstructured, error) {
-	return template(BackendName(sb.UID), sb.Namespace, OwnerRef(sb), pod)
-}
-
-func template(name, ns string, owner metav1.OwnerReference, pod corev1.PodTemplateSpec) (*unstructured.Unstructured, error) {
-	b, err := json.Marshal(pod)
-	if err != nil {
-		return nil, err
+// Pod renders the typed Kata Pod owned directly by Sandbox sb.
+func Pod(c *v1alpha1.SandboxClass, sb *v1alpha1.Sandbox, s Settings) (*corev1.Pod, *Refusal) {
+	tpl, ref := Render(c, sb, s)
+	if ref != nil {
+		return nil, ref
 	}
-	var pt map[string]any
-	if err := json.Unmarshal(b, &pt); err != nil {
-		return nil, err
-	}
-	if md, ok := pt["metadata"].(map[string]any); ok {
-		delete(md, "creationTimestamp")
-	}
-	u := &unstructured.Unstructured{Object: map[string]any{
-		"spec": map[string]any{"networkPolicyManagement": "Unmanaged", "podTemplate": pt},
-	}}
-	u.SetGroupVersionKind(TemplateGVK)
-	u.SetName(name)
-	u.SetNamespace(ns)
-	u.SetOwnerReferences([]metav1.OwnerReference{owner})
-	return u, nil
-}
-
-// WarmPool is the empty SandboxWarmPool naming sb's template. It never
-// holds a VM: agent-sandbox's claim must name a pool, and from an empty one
-// it creates the Sandbox cold.
-func WarmPool(sb *v1alpha1.Sandbox) *unstructured.Unstructured {
-	u := &unstructured.Unstructured{Object: map[string]any{
-		"spec": map[string]any{"replicas": int64(0), "sandboxTemplateRef": map[string]any{"name": BackendName(sb.UID)}},
-	}}
-	u.SetGroupVersionKind(WarmPoolGVK)
-	u.SetName(BackendName(sb.UID))
-	u.SetNamespace(sb.Namespace)
-	u.SetOwnerReferences([]metav1.OwnerReference{OwnerRef(sb)})
-	return u
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            sb.Name,
+			Namespace:       sb.Namespace,
+			Labels:          tpl.Labels,
+			OwnerReferences: []metav1.OwnerReference{OwnerRef(sb)},
+		},
+		Spec: tpl.Spec,
+	}, nil
 }
 
 // Controls reports whether o's controller is sb, by UID.

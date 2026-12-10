@@ -1,12 +1,12 @@
 // Command boxectl checks EgressPolicy files without a cluster (test, lint,
-// and offline explain) and inspects Sandboxes, decision events, and live
-// Sandbox policies on the user's own kubeconfig (sandbox, events, explain
-// --sandbox). It decides with internal/policy, the code the Egress Gateway
+// and offline explain) and inspects Sandboxes, decision events, live
+// Sandbox policies, and the install's health on the user's own kubeconfig
+// (sandbox, events, explain --sandbox, doctor). It decides with internal/policy, the code the Egress Gateway
 // decides with, so a policy set that passes here behaves the same once
 // applied.
 //
 // Cluster clients are built only when a cluster-facing command runs
-// (docs/dev/design-decisions.md, "Client-side boxectl").
+// (docs/dev/design-decisions.md, "Client-side `boxectl`").
 package main
 
 import (
@@ -35,6 +35,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, clients sandb
 		},
 		Events: func(args []string) int {
 			return sandboxcli.RunEvents(args, sbEnv)
+		},
+		Doctor: func(args []string) int {
+			return sandboxcli.RunDoctor(args, sbEnv)
 		},
 		ExplainLive: func(ctx context.Context, req ctl.LiveExplainRequest) (*ctl.LiveSandbox, error) {
 			c, err := clients(sandboxcli.Conn{Kubeconfig: req.Kubeconfig, Context: req.Context})

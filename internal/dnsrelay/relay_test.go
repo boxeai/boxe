@@ -202,17 +202,15 @@ func aReply(q []byte, ip [4]byte) []byte {
 
 func testBinding() sandboxbinding.Binding {
 	return sandboxbinding.Binding{
-		State:           sandboxbinding.Claimed,
+		State:           sandboxbinding.Bound,
 		Namespace:       testNS,
-		SandboxName:     "sbx-1",
+		SandboxName:     "alice",
 		SandboxUID:      "sbx-uid",
-		PodName:         "sbx-1",
+		PodName:         "alice",
 		PodUID:          "pod-uid",
-		ClaimName:       "alice",
-		ClaimUID:        "claim-uid",
 		IdentityName:    "alice",
 		SPIFFEID:        "spiffe://boxe.local/ns/team/sandbox/alice",
-		SelectionLabels: map[string]string{"boxe.dev/sandbox": "alice"},
+		SelectionLabels: map[string]string{"boxe.ai/sandbox": "alice"},
 	}
 }
 
@@ -301,11 +299,7 @@ func TestRelayMalformedAndRefused(t *testing.T) {
 	}
 }
 
-func TestParseAndResolvConfUpstreams(t *testing.T) {
-	ups, err := ParseUpstreams("10.96.0.10, 1.1.1.1:5353")
-	if err != nil || len(ups) != 2 || ups[0] != netip.MustParseAddrPort("10.96.0.10:53") || ups[1] != netip.MustParseAddrPort("1.1.1.1:5353") {
-		t.Fatalf("ParseUpstreams: %v %v", ups, err)
-	}
+func TestResolvConfUpstreams(t *testing.T) {
 	rc := ResolvConfUpstreams(strings.NewReader("# comment\nnameserver 10.96.0.10\nnameserver ::1\nnameserver 8.8.8.8\n"))
 	if len(rc) != 2 || rc[0] != netip.MustParseAddrPort("10.96.0.10:53") || rc[1] != netip.MustParseAddrPort("8.8.8.8:53") {
 		t.Fatalf("ResolvConfUpstreams: %v", rc)
@@ -403,4 +397,20 @@ func newHarness(t testing.TB, h func([]byte) [][]byte, pols ...*v1alpha1.EgressP
 	buf := &syncBuffer{}
 	ev := &Events{W: buf, Instance: "boxe-egress-0"}
 	return &harness{up: up, relay: New(Config{Upstreams: []netip.AddrPort{up.addr}, Policies: ps, Events: ev}), events: buf}
+}
+
+func TestRelayLocalhostBlocked(t *testing.T) {
+	h := newHarness(t, echoA, egress("wild", https("*")))
+	b := testBinding()
+	for _, qname := range []string{"localhost.", "LOCALHOST.", "api.localhost."} {
+		ans := h.relay.Handle(context.Background(), b, makeQuery(t, 0x1111, qname, dnsmessage.TypeA), "udp")
+		var p dnsmessage.Parser
+		hdr, err := p.Start(ans)
+		if err != nil || hdr.RCode != dnsmessage.RCodeNameError {
+			t.Fatalf("%s: got hdr=%+v err=%v, want NXDOMAIN", qname, hdr, err)
+		}
+	}
+	if h.up.count() != 0 {
+		t.Fatalf("localhost query reached upstream %d times", h.up.count())
+	}
 }

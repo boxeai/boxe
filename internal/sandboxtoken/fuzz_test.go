@@ -25,8 +25,6 @@ func checkAccepted(t *testing.T, c *Claims, now time.Time) {
 		t.Fatalf("accepted lifetime %s", c.Expiry.Sub(c.IssuedAt))
 	case c.Subject == "" || c.ID == "" || c.Sandbox.Namespace == "" || c.Sandbox.SandboxName == "" || c.Sandbox.SandboxUID == "":
 		t.Fatalf("accepted without a required claim: %+v", c)
-	case (c.Sandbox.ClaimName == "") != (c.Sandbox.ClaimUID == ""):
-		t.Fatalf("accepted half a claim: %+v", c.Sandbox)
 	}
 }
 
@@ -121,7 +119,7 @@ func FuzzVerifySigned(f *testing.F) {
 	f.Add([]byte(`{"typ":"JWT","alg":"RS256","kid":"`+p.Active+`","kid":"x"}`), b, int64(0))
 	f.Add([]byte(`{"TYP":"JWT","ALG":"RS256","KID":"`+p.Active+`"}`), b, int64(0))
 	f.Add(h, []byte(`{"iss":"`+iss+`","aud":["`+aud+`"]}`), int64(0))
-	f.Add(h, []byte(`{"iss":"`+iss+`","aud":"`+aud+`","exp":9223372036854775807,"iat":-9223372036854775808,"nbf":0,"sub":"s","jti":"j","sandbox.boxe.dev":{"namespace":"n","sandboxName":"s","sandboxUID":"u"}}`), int64(0))
+	f.Add(h, []byte(`{"iss":"`+iss+`","aud":"`+aud+`","exp":9223372036854775807,"iat":-9223372036854775808,"nbf":0,"sub":"s","jti":"j","sandbox.boxe.ai":{"namespace":"n","sandboxName":"s","sandboxUID":"u"}}`), int64(0))
 	f.Add(h, []byte(`null`), int64(0))
 	keys := p.PublicKeys()
 	f.Fuzz(func(t *testing.T, header, payload []byte, offset int64) {

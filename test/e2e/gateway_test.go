@@ -146,7 +146,7 @@ func gwInfo(t *testing.T, sandbox string) gwSandboxInfo {
 	t.Helper()
 	return gwSandboxInfo{
 		SPIFFEID:   "spiffe://boxe.local/ns/" + gwNS + "/sandbox/" + sandbox,
-		SandboxUID: strings.TrimSpace(gwKubectl(t, "-n", gwNS, "get", "sandboxes.agents.x-k8s.io", sandbox, "-o", "jsonpath={.metadata.uid}")),
+		SandboxUID: strings.TrimSpace(gwKubectl(t, "-n", gwNS, "get", "sandboxes.boxe.ai", sandbox, "-o", "jsonpath={.metadata.uid}")),
 		PodUID:     strings.TrimSpace(gwKubectl(t, "-n", gwNS, "get", "pod", sandbox, "-o", "jsonpath={.metadata.uid}")),
 	}
 }
@@ -303,7 +303,7 @@ hack/image-push.sh boxe/%s:dev`, b.name, b.name, bin, b.name))
 	for _, d := range []string{"boxe-identity", "boxe-egress"} {
 		gwKubectl(t, "-n", gwInstallNS, "rollout", "status", "deploy/"+d, "--timeout=120s")
 	}
-	if s := gwKubectl(t, "get", "clustertrustbundle", "boxe.dev:egress-mitm:primary", "-o", "jsonpath={.spec.signerName}"); s != "boxe.dev/egress-mitm" {
+	if s := gwKubectl(t, "get", "clustertrustbundle", "boxe.ai:egress-mitm:primary", "-o", "jsonpath={.spec.signerName}"); s != "boxe.ai/egress-mitm" {
 		t.Fatalf("MITM trust bundle signer %q", s)
 	}
 
@@ -333,7 +333,7 @@ kubectl --context %[1]s -n %[2]s create configmap gw-upstream-ca --from-file=ca.
 	_, _ = gwKubectlTry("-n", gwInstallNS, "delete", "pod", gwClient, "--ignore-not-found", "--wait=true")
 	gwKubectl(t, "apply", "-f", "test/e2e/gateway/manifests.yaml")
 	gwKubectl(t, "apply", "-f", "test/e2e/gateway/policy.yaml")
-	gwKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/gateway/sandboxes.yaml")...)
+	e2eApplyBackendFile(t, "test/e2e/gateway/sandboxes.yaml")
 	gwKubectl(t, "-n", gwInstallNS, "wait", "pod/"+gwClient, "--for=condition=Ready", "--timeout=120s")
 	// A re-run brings a new origin certificate.
 	gwKubectl(t, "-n", gwNS, "rollout", "restart", "deploy/gw-origin", "deploy/gw-attacker")
@@ -400,8 +400,8 @@ func TestEgressGateway(t *testing.T) {
 			t.Fatalf("before deletion: %+v", p)
 		}
 		oldTok := strings.TrimSpace(gwKubectl(t, "-n", gwNS, "exec", "gw-recreate", "--", "/app", "token"))
-		// Deleting the claim deletes its Sandbox and the pod.
-		gwKubectl(t, "-n", gwNS, "delete", "sandboxclaims.extensions.agents.x-k8s.io", "gw-recreate", "--wait=true")
+		// Deleting the Sandbox removes its owned Pod.
+		gwKubectl(t, "-n", gwNS, "delete", "sandboxes.boxe.ai", "gw-recreate", "--wait=true")
 		gwEventually(t, 2*time.Minute, "pod gw-recreate gone", func() (bool, string) {
 			out, err := gwKubectlTry("-n", gwNS, "get", "pod", "gw-recreate")
 			return err != nil, out
@@ -410,7 +410,7 @@ func TestEgressGateway(t *testing.T) {
 			p := gwProbePod(t, gwInstallNS, gwClient, gw, "--token=raw:"+oldTok)
 			return p.ConnectStatus == 403, p.ConnectReason
 		})
-		gwKubectl(t, append(asBoxeController, "apply", "-f", "test/e2e/gateway/sandboxes.yaml")...)
+		e2eApplyBackendFile(t, "test/e2e/gateway/sandboxes.yaml")
 		gwEventually(t, 5*time.Minute, "gw-recreate re-created", func() (bool, string) {
 			out, err := gwKubectlTry("-n", gwNS, "get", "pod", "gw-recreate")
 			return err == nil, out

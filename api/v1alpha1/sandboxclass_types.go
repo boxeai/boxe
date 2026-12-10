@@ -24,7 +24,7 @@ import (
 // sandboxClassFields in sandboxclass_crd_test.go for each one's absent
 // meaning.
 //
-// The name becomes the value of the pod label boxe.dev/class, so it is a
+// The name becomes the value of the pod label boxe.ai/class, so it is a
 // DNS label of at most 63 characters.
 //
 // +kubebuilder:object:root=true
@@ -61,11 +61,11 @@ type SandboxClassSpec struct {
 	// +required
 	Resources ClassResources `json:"resources"`
 	// Labels are added to every pod of the class, for policies to select
-	// on beside boxe.dev/class (which boxe sets). Each key starts with
-	// boxe.dev/; boxe.dev/sandbox, boxe.dev/class and boxe.dev/fenced are refused.
+	// on beside boxe.ai/class (which boxe sets). Each key starts with
+	// boxe.ai/; boxe.ai/sandbox, boxe.ai/class and boxe.ai/fenced are refused.
 	// +optional
 	// +kubebuilder:validation:MaxProperties=8
-	// +kubebuilder:validation:XValidation:rule="self.all(k, k.startsWith('boxe.dev/') && k != 'boxe.dev/sandbox' && k != 'boxe.dev/class' && k != 'boxe.dev/fenced')",message="a class label key must start with boxe.dev/, and may not be boxe.dev/sandbox, boxe.dev/class or boxe.dev/fenced (boxe sets those)"
+	// +kubebuilder:validation:XValidation:rule="self.all(k, k.startsWith('boxe.ai/') && k != 'boxe.ai/sandbox' && k != 'boxe.ai/class' && k != 'boxe.ai/fenced')",message="a class label key must start with boxe.ai/, and may not be boxe.ai/sandbox, boxe.ai/class or boxe.ai/fenced (boxe sets those)"
 	Labels map[string]LabelValue `json:"labels,omitempty"`
 	// Env is set in container main of every Sandbox of the class, after
 	// boxe's own trust variables. Literal values: no $(VAR) expansion. A
@@ -259,13 +259,13 @@ var Capabilities = []Capability{"CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH", "FOW
 	"SYSLOG", "WAKE_ALARM", "BLOCK_SUSPEND", "AUDIT_READ", "PERFMON", "BPF", "CHECKPOINT_RESTORE"}
 
 // ClassPlacement narrows where the class's Sandboxes run. boxe always adds
-// its own node selector (boxe.dev/sandbox-node: "true") and toleration,
+// its own node selector (boxe.ai/sandbox-node: "true") and toleration,
 // which a class cannot remove or override.
 type ClassPlacement struct {
 	// NodeSelector is ANDed with boxe's own.
 	// +optional
 	// +kubebuilder:validation:MaxProperties=8
-	// +kubebuilder:validation:XValidation:rule="!('boxe.dev/sandbox-node' in self)",message="placement.nodeSelector may not set boxe.dev/sandbox-node (boxe sets it)"
+	// +kubebuilder:validation:XValidation:rule="!('boxe.ai/sandbox-node' in self)",message="placement.nodeSelector may not set boxe.ai/sandbox-node (boxe sets it)"
 	NodeSelector map[string]LabelValue `json:"nodeSelector,omitempty"`
 	// Tolerations are added to boxe's own. Each names a key (no wildcard).
 	// +optional

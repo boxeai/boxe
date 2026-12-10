@@ -1,0 +1,33 @@
+suite: the Sandbox owner admission policy
+# What the chart installs for boxe-sandbox-owner (and that legacy
+# boxe-backend-writer is absent); internal/sandboxreconcile's envtest suites
+# run the CEL in a kube-apiserver.
+templates: [templates/boxe-sandbox-class.yaml]
+release: {namespace: boxe-system}
+tests:
+- it: refuses pods with a Sandbox owner, failing closed, to anyone but boxe-controller
+  documentSelector: {path: 'spec.variables[0].name', value: sandboxRefs}
+  asserts:
+  - isKind: {of: ValidatingAdmissionPolicy}
+  - equal: {path: metadata.name, value: boxe-sandbox-owner}
+  - equal: {path: spec.failurePolicy, value: Fail}
+  - equal:
+      path: spec.matchConstraints.resourceRules
+      value:
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
+  - notExists: {path: spec.matchConstraints.namespaceSelector}
+  - notExists: {path: spec.matchConditions}
+  - notExists: {path: spec.paramKind}
+  - matchRegex: {path: 'spec.variables[0].expression', pattern: "startsWith\\('boxe.ai/'\\)"}
+  - matchRegex: {path: 'spec.validations[0].expression', pattern: "== 'system:serviceaccount:boxe-system:boxe-controller'"}
+  - equal: {path: 'spec.validations[0].reason', value: Forbidden}
+- it: binds the owner guard to deny
+  documentSelector: {path: spec.policyName, value: boxe-sandbox-owner}
+  asserts:
+  - isKind: {of: ValidatingAdmissionPolicyBinding}
+  - equal: {path: metadata.name, value: boxe-sandbox-owner}
+  - equal: {path: spec.validationActions, value: [Deny]}
+  - notExists: {path: spec.paramRef}
+- it: installs the 4 admission policies, bindings, and sandboxclass reader RBAC (no boxe-backend-writer)
+  asserts:
+  - hasDocuments: {count: 10}

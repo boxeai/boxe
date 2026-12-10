@@ -9,6 +9,8 @@ tests:
   documentSelector: {path: metadata.name, value: boxe-egress-envoy}
   asserts:
   - matchRegex: {path: 'data["envoy.yaml"]', pattern: '(?m)^static_resources:$'}
+  - matchRegex: {path: 'data["envoy.yaml"]', pattern: 'path: /tmp/envoy-admin\.sock'}
+  - notMatchRegex: {path: 'data["envoy.yaml"]', pattern: 'port_value: 15000'}
   - matchRegex: {path: 'data["component-certificate.yaml"]', pattern: 'name: component_certificate'}
   - matchRegex: {path: 'data["component-bundle.yaml"]', pattern: 'name: component_bundle'}
   - notExists: {path: 'data["sandbox-identity-bundle.yaml"]'}

@@ -5,14 +5,14 @@
 #
 #   boxectl test examples/egress-policies/audit-rollout.tests.yaml
 #   boxectl test --as-enforce examples/egress-policies/audit-rollout.tests.yaml
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata:
   name: audit-rollout
   namespace: research
 spec:
   sandboxSelector:
-    matchLabels: {boxe.dev/profile: rollout}
+    matchLabels: {boxe.ai/profile: rollout}
   enforcementMode: Audit
   rules:
   - https:

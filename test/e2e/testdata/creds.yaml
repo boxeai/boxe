@@ -1,5 +1,5 @@
 # e2e (test/e2e/credentials_test.go), namespace boxe-e2e-creds: one Kata
-# Sandbox behind the real Tunnel and boxe-egress, a policy whose rules carry
+# Sandbox behind the real boxe-forwarder and boxe-egress, a policy whose rules carry
 # header credentials, and an origin on the control plane (HTTP on 8080, TLS
 # on 8443 with a certificate from the test's CA, which boxe-egress trusts
 # through boxe-egress-upstream-ca) that logs, per request, the credential
@@ -7,11 +7,11 @@
 # creates the Secrets (random values per run) and the origin's TLS Secret.
 # The Sandbox is a template, an empty warm pool and a claim of its name;
 # the test applies this file as boxe-controller (test/e2e/backend_test.go).
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: cr-main, namespace: boxe-e2e-creds}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: creds-e2e}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: creds-e2e}}
   rules:
   # 0: inspected, with routes, Authorization: Bearer <cr-token/token>.
   - https:
@@ -20,13 +20,13 @@ spec:
       - methods: [GET, POST]
         paths: [/ok, /ok/**]
       effects:
-        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-creds/cr-token/token"}]
+        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-creds/cr-token/token"}]
   # 1: cleartext, opted in, x-api-key: <cr-key/key>.
   - http:
       hosts: [cred-origin.boxe-e2e-creds.svc.cluster.local]
       allowCleartextCredential: true
       effects:
-        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-creds/cr-key/key"}]
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-creds/cr-key/key"}]
   # 2: another allowed host, no credential.
   - https:
       hosts: [cred-other.boxe-e2e-creds.svc.cluster.local]
@@ -39,62 +39,52 @@ spec:
   - https:
       hosts: [cred-unlabelled.boxe-e2e-creds.svc.cluster.local]
       effects:
-        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-creds/cr-unlabelled/token"}]
+        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-creds/cr-unlabelled/token"}]
   # 5: no such Secret.
   - https:
       hosts: [cred-missing.boxe-e2e-creds.svc.cluster.local]
       effects:
-        replaceHeaders: [{header: Authorization, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-creds/cr-nosuch/token"}]
+        replaceHeaders: [{header: Authorization, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-creds/cr-nosuch/token"}]
   # 6: a value with an inner control character: 503.
   - https:
       hosts: [cred-badvalue.boxe-e2e-creds.svc.cluster.local]
       effects:
-        replaceHeaders: [{header: Authorization, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-creds/cr-badvalue/token"}]
+        replaceHeaders: [{header: Authorization, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-creds/cr-badvalue/token"}]
   # 7: no such key.
   - https:
       hosts: [cred-nokey.boxe-e2e-creds.svc.cluster.local]
       effects:
-        replaceHeaders: [{header: Authorization, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-creds/cr-token/nokey"}]
+        replaceHeaders: [{header: Authorization, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-creds/cr-token/nokey"}]
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: creds-guest, namespace: boxe-e2e-creds}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: creds-guest
+  namespace: boxe-e2e-creds
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: creds-e2e
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata:
-      labels: {boxe.dev/profile: creds-e2e}
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      nodeSelector: {boxe.dev/sandbox-node: "true"}
-      tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: c
-        image: python:3.13-alpine
-        command: [sleep, infinity]
-        resources: {limits: {memory: 512Mi}}
-        volumeMounts:
-        - {name: t, mountPath: /t, readOnly: true}
-        - {name: trust, mountPath: /trust, readOnly: true}
-      volumes:
-      - {name: t, configMap: {name: creds-probe}}
-      - name: trust
-        projected:
-          sources:
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: mitm.pem}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: creds-guest, namespace: boxe-e2e-creds}
-spec: {replicas: 0, sandboxTemplateRef: {name: creds-guest}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: creds-guest, namespace: boxe-e2e-creds}
-spec: {warmPoolRef: {name: creds-guest}}
+  runtimeClassName: kata-qemu
+  automountServiceAccountToken: false
+  nodeSelector: {boxe.ai/sandbox-node: "true"}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists}
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: c
+    image: python:3.13-alpine
+    command: [sleep, infinity]
+    resources: {limits: {memory: 512Mi}}
+    volumeMounts:
+    - {name: t, mountPath: /t, readOnly: true}
+    - {name: trust, mountPath: /trust, readOnly: true}
+  volumes:
+  - {name: t, configMap: {name: creds-probe}}
+  - name: trust
+    projected:
+      sources:
+      - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
 ---
 # Logs one JSON line per request: port, method, path, Host and the values of
 # the credential headers. Answers 200 "BOXE-CRED-ORIGIN" and nothing else.
@@ -192,18 +182,18 @@ spec:
 ---
 # An Audit policy: a route miss on its credential host is
 # forwarded as a would-deny, with nothing injected.
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: cr-audit, namespace: boxe-e2e-creds}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: creds-e2e}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: creds-e2e}}
   enforcementMode: Audit
   rules:
   - https:
       hosts: [cred-audit.boxe-e2e-creds.svc.cluster.local]
       routes: [{methods: [GET], paths: [/ok/**]}]
       effects:
-        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-creds/cr-token/token"}]
+        replaceHeaders: [{header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-creds/cr-token/token"}]
 ---
 apiVersion: v1
 kind: Service

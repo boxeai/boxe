@@ -4,14 +4,14 @@
 #
 #   boxectl test examples/egress-policies/package-registries.tests.yaml
 #   kubectl apply -f examples/egress-policies/package-registries.yaml
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata:
   name: package-registries
   namespace: research
 spec:
   sandboxSelector:
-    matchLabels: {boxe.dev/profile: builder}
+    matchLabels: {boxe.ai/profile: builder}
   rules:
   # PyPI: index and package files.
   - https:

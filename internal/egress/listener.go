@@ -78,8 +78,8 @@ func template() (*listenerv3.Listener, error) {
 //	  raw_buffer: application protocol http/1.0, http/1.1, h2c -> egress_cleartext
 //	              anything else                                  -> deny_protocol_unsupported
 //	  tls:        server name present? no                        -> deny_sni_missing
-//	              dev.boxe.policy (unknown key                   -> deny_policy_unknown)
-//	                dev.boxe.connect.port (no rule on the port   -> deny_tls)
+//	              ai.boxe.policy (unknown key                   -> deny_policy_unknown)
+//	                ai.boxe.connect.port (no rule on the port   -> deny_tls)
 //	                  server name: exact, then wildcards, then "*" (none -> deny_tls)
 //	  anything else (nothing sent in time)                       -> deny_protocol_unsupported
 func BuildListener(tables []Table) (*listenerv3.Listener, error) {
@@ -98,7 +98,7 @@ func BuildListener(tables []Table) (*listenerv3.Listener, error) {
 		byPolicy = onAction(ChainPolicyUnknown)
 	} else {
 		byPolicy = onMatcher(&matcherv3.Matcher{
-			MatcherType: tree(input("policy", &netinputs.FilterStateInput{Key: "dev.boxe.policy"}), policies),
+			MatcherType: tree(input("policy", &netinputs.FilterStateInput{Key: "ai.boxe.policy"}), policies),
 			OnNoMatch:   onAction(ChainPolicyUnknown),
 		})
 	}
@@ -139,7 +139,7 @@ func portsMatcher(t Table) *matcherv3.Matcher {
 		ports[portString(pt.Port)] = onMatcher(namesMatcher(pt))
 	}
 	return &matcherv3.Matcher{
-		MatcherType: tree(input("port", &netinputs.FilterStateInput{Key: "dev.boxe.connect.port"}), ports),
+		MatcherType: tree(input("port", &netinputs.FilterStateInput{Key: "ai.boxe.connect.port"}), ports),
 		OnNoMatch:   onAction(ChainDenyTLS),
 	}
 }

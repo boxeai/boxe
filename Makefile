@@ -23,10 +23,10 @@ $(error VM=boxe but KUBECONFIG=$(KUBECONFIG) is another VM's; unset one of them)
 endif
 CTX := kind-boxe
 
-.PHONY: release release-dry-run build check test render policy-test lint chart-lint chart-test lint-workflows vulncheck verify fuzz generate proto images sandbox-base-image registry-gc deploy e2e gate gate-full gate-deploy cluster-up cluster-down vm-up vm-down
+.PHONY: release release-dry-run build check test render policy-test threat-mutations lint chart-lint chart-test lint-workflows vulncheck verify fuzz generate proto images sandbox-base-image registry-gc deploy e2e gate gate-full gate-deploy cluster-up cluster-down vm-up vm-down
 
 # Single local verification entry point (no cluster required).
-check: test policy-test build lint verify
+check: test policy-test threat-mutations build lint verify
 
 build:
 	@mkdir -p $(OUT)
@@ -46,6 +46,11 @@ RENDERED := bin/chart
 render:
 	@rm -rf $(RENDERED)
 	$(HELM) template boxe deploy/charts/boxe --namespace boxe-system -f deploy/kind/boxe-values.yaml --output-dir $(RENDERED) >/dev/null
+
+# Each core mitigation of docs/security.md's threat matrix, removed in a
+# scratch copy of the tree: the unit tests that guard it must then fail.
+threat-mutations:
+	hack/threat-mutations.sh
 
 policy-test:
 	go run ./cmd/boxectl test $$(find examples -name '*.tests.yaml' | sort)
@@ -120,7 +125,7 @@ CONTROLLER_GEN := go run sigs.k8s.io/controller-tools/cmd/controller-gen@v0.23.0
 generate:
 	$(CONTROLLER_GEN) object paths=./api/...
 	$(CONTROLLER_GEN) crd paths=./api/... output:crd:artifacts:config=$(CRDS)
-	go run ./hack/crd-preserve $(CRDS)/boxe.boxeai.github.io_egresspolicies.yaml
+	go run ./hack/crd-preserve $(CRDS)/boxe.ai_egresspolicies.yaml
 
 # Lint the gRPC contracts under api/proto and regenerate their Go code (committed).
 BUF := go run github.com/bufbuild/buf/cmd/buf@v1.75.0
@@ -170,12 +175,6 @@ registry-gc:
 	$(CHECK_CLUSTER_LOCK)
 	hack/registry-up.sh gc
 
-# boxe-credprovider-aws's ClusterRole (static AWS keys are
-# boxe-credprovider-k8s's) and two CRDs are gone; installs from before the charts
-# may still hold them, and no release owns them.
-PRUNE_RBAC = kubectl --context $(CTX) delete clusterrolebinding,clusterrole boxe-credprovider-aws --ignore-not-found && \
-	kubectl --context $(CTX) delete crd credentialproviders.boxe.boxeai.github.io credentialgrants.boxe.boxeai.github.io --ignore-not-found
-
 # The fail-closed timings the kind cluster is installed with: test (the
 # short ones in deploy/kind/boxe-values.yaml, for iterating) or production
 # (the defaults, deploy/kind/timing-production.yaml; the verdict before a
@@ -192,11 +191,10 @@ E2E = go test -tags e2e ./test/e2e/ -count=1 -v -parallel $(E2E_PARALLEL) -timeo
 
 # Install the chart as Helm release boxe (hack/helm-deploy.sh): the CRDs
 # first, then the release with deploy/kind/boxe-values.yaml, replacing
-# boxe-install when this tree's settings differ. Then restart the components so they run the
-# images last pushed.
+# boxe-install when its trust domain differs. Then restart the components
+# so they run the images last pushed.
 deploy:
 	$(CHECK_CLUSTER_LOCK)
-	$(PRUNE_RBAC)
 	CTX=$(CTX) BOXE_TIMING=$(GATE_TIMING) hack/helm-deploy.sh
 	CTX=$(CTX) hack/e2e-upstream-ca.sh
 	kubectl --context $(CTX) -n boxe-system rollout restart daemonset,deployment >/dev/null 2>&1 || true
@@ -229,10 +227,8 @@ gate-full: gate-deploy
 	$(E2E) $(if $(value GATE_RUN),-run '$(value GATE_RUN)')
 
 gate-deploy: registry-gc images sandbox-base-image
-	CTX=$(CTX) hack/kubelet-sync.sh
 	CTX=$(CTX) hack/e2e-clean.sh
 	hack/public-roots.sh
-	$(PRUNE_RBAC)
 	# The gate owns the cluster for its run (callers hold the cluster lock):
 	# hack/helm-deploy.sh forces the CRDs and every object to this tree's
 	# version, even over a newer one another branch installed. Each init Job
@@ -253,7 +249,6 @@ vm-down:
 cluster-up: vm-up
 	hack/kind-up.sh
 	hack/kata-up.sh
-	hack/agent-sandbox-up.sh
 	hack/cert-manager-up.sh
 	hack/audit-up.sh
 

@@ -215,7 +215,7 @@ func TestRejections(t *testing.T) {
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("Parse = %v, want %v", err, tc.want)
 			}
-			if err.Error() == tc.want.Error() && tc.want != ErrNoAuthorization {
+			if err.Error() == tc.want.Error() && !errors.Is(tc.want, ErrNoAuthorization) {
 				t.Errorf("error %q has no detail", err)
 			}
 		})

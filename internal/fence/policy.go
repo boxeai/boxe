@@ -18,11 +18,11 @@ import (
 const (
 	// LabelEnabled marks a Kubernetes namespace as a sandbox namespace to be
 	// fenced by boxe-controller.
-	LabelEnabled = "boxe.dev/enabled"
+	LabelEnabled = "boxe.ai/enabled"
 	// LabelFenced marks a sandbox namespace as fenced (set by boxe-controller
 	// only after boxe-fence exists), and marks every Sandbox pod (stamped at
 	// pod creation and locked immutable by admission) so boxe-fence selects it.
-	LabelFenced = "boxe.dev/fenced"
+	LabelFenced = "boxe.ai/fenced"
 	// NetworkPolicyName is the single NetworkPolicy boxe-controller maintains
 	// in each sandbox namespace.
 	NetworkPolicyName = "boxe-fence"
@@ -41,13 +41,12 @@ const (
 )
 
 // SystemNamespaces are never fenced by boxe-controller, even if labelled
-// boxe.dev/enabled=true.
+// boxe.ai/enabled=true.
 var SystemNamespaces = []string{
 	"kube-system",
 	"kube-public",
 	"kube-node-lease",
 	installsettings.Namespace,
-	"agent-sandbox-system",
 	"cert-manager",
 }
 
@@ -58,8 +57,8 @@ func IsSystemNamespace(name string) bool {
 }
 
 // WantFence reports whether boxe-controller must maintain boxe-fence in ns:
-// non-system, not terminating, and labelled boxe.dev/enabled=true or already
-// marked boxe.dev/fenced=true (so removing boxe.dev/enabled never drops the fence
+// non-system, not terminating, and labelled boxe.ai/enabled=true or already
+// marked boxe.ai/fenced=true (so removing boxe.ai/enabled never drops the fence
 // on a namespace that may still hold running Sandboxes).
 func WantFence(ns *corev1.Namespace) bool {
 	if ns == nil || ns.DeletionTimestamp != nil || IsSystemNamespace(ns.Name) {
@@ -69,7 +68,7 @@ func WantFence(ns *corev1.Namespace) bool {
 }
 
 // DesiredNetworkPolicy returns the exact boxe-fence NetworkPolicy for a sandbox
-// namespace: pods labelled boxe.dev/fenced=true may open TCP connections only
+// namespace: pods labelled boxe.ai/fenced=true may open TCP connections only
 // to boxe-egress's port in installNamespace, and accept no inbound connections
 // (conntrack permits replies to outbound connections).
 func DesiredNetworkPolicy(namespace, installNamespace string) *networkingv1.NetworkPolicy {

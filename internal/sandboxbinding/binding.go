@@ -1,8 +1,8 @@
 // Package sandboxbinding maps a pod to its Sandbox, the Sandbox's identity,
 // the labels policies select on and whether it has an identity at all. It is
-// the whole of docs/dev/contracts/sandbox-binding.md: a pure function of one Pod
-// and one Sandbox, shared by boxe-node, boxe-identity and boxe-egress so they
-// all compute the same result from the same objects.
+// a pure function of one Pod and one Sandbox, shared by boxe-egress,
+// boxe-identity and boxe-controller so they all compute the same result from
+// the same objects.
 package sandboxbinding
 
 import (
@@ -14,64 +14,44 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
-// State is a pod's binding state. Only Claimed has an identity.
+// State is a pod's binding state. Only Bound has an identity.
 type State string
 
 const (
 	// NotSandbox: the pod is not a Sandbox's pod, or its Sandbox does not exist.
 	NotSandbox State = "NotSandbox"
-	// Unclaimed: a Sandbox no claim owns: a warm-pool Sandbox nobody has
-	// claimed yet, one whose adoption is half-way, or one with no owner at
-	// all.
-	Unclaimed State = "Unclaimed"
-	// Claimed: adopted by a SandboxClaim. The identity name is the claim's name.
-	Claimed State = "Claimed"
-	// Ambiguous: owners, labels and annotations contradict each other.
+	// Bound: owned by a Sandbox of the pod's name in its namespace.
+	Bound State = "Bound"
+	// Ambiguous: the pod's owner references are malformed or contradictory.
 	Ambiguous State = "Ambiguous"
 )
 
 // HasIdentity reports whether a pod in this state has a Sandbox identity.
-func (s State) HasIdentity() bool { return s == Claimed }
+func (s State) HasIdentity() bool { return s == Bound }
 
-// The agent-sandbox API groups, kinds and keys the contract relies on.
+// SandboxGroup, KindSandbox, and selection labels the binding contract relies on.
 const (
-	SandboxGroup    = "agents.x-k8s.io"
-	ExtensionsGroup = "extensions.agents.x-k8s.io"
-
-	KindSandbox         = "Sandbox"
-	KindSandboxClaim    = "SandboxClaim"
-	KindSandboxWarmPool = "SandboxWarmPool"
-
-	LabelClaimUID        = "agents.x-k8s.io/claim-uid"
-	LabelWarmPoolSandbox = "agents.x-k8s.io/warm-pool-sandbox"
-	AnnotationClaimName  = "agents.x-k8s.io/claim-name"
+	SandboxGroup   = "boxe.ai"
+	SandboxVersion = "v1alpha1"
+	KindSandbox    = "Sandbox"
 
 	// SelectionLabelPrefix is the only label prefix Egress Policies select on.
-	SelectionLabelPrefix = "boxe.dev/"
+	SelectionLabelPrefix = "boxe.ai/"
 	// LabelSandbox is the per-Sandbox selection label. Its value is the
 	// binding's identity name; a pod's own label of this key never counts.
-	LabelSandbox = "boxe.dev/sandbox"
+	LabelSandbox = "boxe.ai/sandbox"
 	// LabelFenced is the network-fence marker stamped on every Sandbox pod
 	// at creation; policies do not select on it.
-	LabelFenced = "boxe.dev/fenced"
-
-	// Version is the agent-sandbox API version boxe reads and writes, as
-	// deploy/agent-sandbox installs it.
-	Version = "v1beta1"
+	LabelFenced = "boxe.ai/fenced"
 )
 
-// The agent-sandbox resources. They are named here and nowhere else in
-// boxe, so that agent-sandbox stays a backend reached only through this
-// package and the boxe Sandbox reconciler (docs/dev/design-decisions.md,
-// "boxe owns its resource API as CRDs").
-var (
-	SandboxGVR  = schema.GroupVersionResource{Group: SandboxGroup, Version: Version, Resource: "sandboxes"}
-	ClaimGVR    = schema.GroupVersionResource{Group: ExtensionsGroup, Version: Version, Resource: "sandboxclaims"}
-	TemplateGVR = schema.GroupVersionResource{Group: ExtensionsGroup, Version: Version, Resource: "sandboxtemplates"}
-	WarmPoolGVR = schema.GroupVersionResource{Group: ExtensionsGroup, Version: Version, Resource: "sandboxwarmpools"}
-)
+// SandboxGVR is the boxe Sandbox resource read by boxe-egress, boxe-identity,
+// and boxe-controller.
+var SandboxGVR = v1alpha1.GroupVersion.WithResource("sandboxes")
 
 // Binding is the result of the algorithm for one pod. The identity fields
 // (SandboxName through SPIFFEID) are set only when State.HasIdentity().
@@ -83,12 +63,10 @@ type Binding struct {
 	SandboxUID   types.UID
 	PodName      string
 	PodUID       types.UID
-	ClaimName    string
-	ClaimUID     types.UID
 	IdentityName string
 	SPIFFEID     string
 
-	// Set in every state: the pod's boxe.dev/ labels, plus LabelSandbox
+	// Set in every state: the pod's boxe.ai/ labels, plus LabelSandbox
 	// when the binding has an identity (see SelectionLabels).
 	SelectionLabels map[string]string
 	NodeName        string
@@ -98,10 +76,10 @@ type Binding struct {
 	Active bool
 }
 
-// Compute applies the contract's algorithm. sandbox is the Sandbox in the
-// pod's namespace with the name the pod's controller owner reference gives,
-// or nil when there is none or it does not exist. trustDomain is the
-// install's trust domain, used only for SPIFFEID.
+// Compute applies the binding algorithm. sandbox is the Sandbox in the pod's
+// namespace named by the pod's controller owner reference, or nil when there is
+// none or it does not exist. trustDomain is the install's trust domain, used
+// only for SPIFFEID.
 func Compute(pod *corev1.Pod, sandbox *metav1.ObjectMeta, trustDomain string) Binding {
 	if pod == nil {
 		return Binding{State: NotSandbox}
@@ -122,9 +100,7 @@ func Compute(pod *corev1.Pod, sandbox *metav1.ObjectMeta, trustDomain string) Bi
 	}
 	b.SandboxName = sandbox.Name
 	b.SandboxUID = sandbox.UID
-	claim, _ := sandboxOwners(sandbox)
-	b.ClaimName, b.ClaimUID = claim[0].Name, claim[0].UID
-	b.IdentityName = b.ClaimName
+	b.IdentityName = sandbox.Name
 	b.SelectionLabels = SelectionLabels(pod.Labels, b.IdentityName)
 	b.SPIFFEID = "spiffe://" + trustDomain + "/ns/" + b.Namespace + "/sandbox/" + b.IdentityName
 	return b
@@ -134,91 +110,54 @@ func Compute(pod *corev1.Pod, sandbox *metav1.ObjectMeta, trustDomain string) Bi
 // reference points at, for looking the Sandbox up, or "" if the pod has no
 // single Sandbox controller. It does not decide the state; Compute does.
 func SandboxName(pod *corev1.Pod) string {
-	if ref, ok := sandboxController(pod); ok {
+	ref, ok, _ := sandboxController(pod)
+	if ok {
 		return ref.Name
 	}
 	return ""
 }
 
 func state(pod *corev1.Pod, sandbox *metav1.ObjectMeta) State {
-	// Step 1: owning Sandbox.
-	ref, ok := sandboxController(pod)
+	ref, ok, ambiguous := sandboxController(pod)
+	if ambiguous {
+		return Ambiguous
+	}
 	if !ok || sandbox == nil || sandbox.Namespace != pod.Namespace ||
 		sandbox.Name != ref.Name || sandbox.UID == "" || sandbox.UID != ref.UID {
 		return NotSandbox
 	}
-
-	// Step 2: Sandbox owners.
-	claims, pools := sandboxOwners(sandbox)
-	_, hasClaimUID := pod.Labels[LabelClaimUID]
-	_, hasWarm := pod.Labels[LabelWarmPoolSandbox]
-	_, hasClaimName := pod.Annotations[AnnotationClaimName]
-	switch {
-	case len(claims) == 1 && len(pools) == 0:
-		// Step 3: claimed.
-		c := claims[0]
-		switch {
-		case !hasClaimUID:
-			return Unclaimed
-		case pod.Labels[LabelClaimUID] == string(c.UID) && c.UID != "" &&
-			pod.Annotations[AnnotationClaimName] == c.Name && hasClaimName && !hasWarm:
-			return Claimed
-		default:
-			return Ambiguous
-		}
-	case len(pools) == 1 && len(claims) == 0:
-		if hasClaimUID || hasClaimName {
-			return Ambiguous
-		}
-		return Unclaimed
-	case len(pools) == 0 && len(claims) == 0:
-		// Step 4: no owner. Only agent-sandbox's controller creates
-		// Sandboxes, always for a claim or a warm pool, so this is one
-		// whose owner is gone (orphaned): no identity.
-		if hasClaimUID || hasClaimName || hasWarm {
-			return Ambiguous
-		}
-		return Unclaimed
-	default:
-		return Ambiguous
-	}
+	return Bound
 }
 
-// sandboxController returns the pod's controller owner reference when the
-// pod has exactly one, and it is a Sandbox in group agents.x-k8s.io named
-// after the pod.
-func sandboxController(pod *corev1.Pod) (metav1.OwnerReference, bool) {
-	var ctrl []metav1.OwnerReference
+// sandboxController returns the pod's single controller owner reference when it
+// is a boxe.ai/v1alpha1 Sandbox named after the pod. ambiguous is true when
+// the pod carries multiple boxe.ai/ owner references, multiple controllers, or
+// a malformed/non-controller Sandbox owner reference.
+func sandboxController(pod *corev1.Pod) (ref metav1.OwnerReference, ok, ambiguous bool) {
+	if pod == nil {
+		return metav1.OwnerReference{}, false, false
+	}
+	var boxeRefs, ctrls []metav1.OwnerReference
 	for _, r := range pod.OwnerReferences {
+		if group(r.APIVersion) == SandboxGroup {
+			boxeRefs = append(boxeRefs, r)
+		}
 		if r.Controller != nil && *r.Controller {
-			ctrl = append(ctrl, r)
+			ctrls = append(ctrls, r)
 		}
 	}
-	if len(ctrl) != 1 {
-		return metav1.OwnerReference{}, false
+	if len(boxeRefs) == 0 {
+		return metav1.OwnerReference{}, false, false
 	}
-	r := ctrl[0]
-	if r.Kind != KindSandbox || group(r.APIVersion) != SandboxGroup || r.Name != pod.Name {
-		return metav1.OwnerReference{}, false
+	if len(boxeRefs) > 1 || len(ctrls) != 1 {
+		return metav1.OwnerReference{}, false, true
 	}
-	return r, true
-}
-
-// sandboxOwners collects the Sandbox's owner references, controller or not,
-// of kind SandboxClaim and SandboxWarmPool in group extensions.agents.x-k8s.io.
-func sandboxOwners(sandbox *metav1.ObjectMeta) (claims, pools []metav1.OwnerReference) {
-	for _, r := range sandbox.OwnerReferences {
-		if group(r.APIVersion) != ExtensionsGroup {
-			continue
-		}
-		switch r.Kind {
-		case KindSandboxClaim:
-			claims = append(claims, r)
-		case KindSandboxWarmPool:
-			pools = append(pools, r)
-		}
+	r := boxeRefs[0]
+	if r.Controller == nil || !*r.Controller || r.Kind != KindSandbox ||
+		r.APIVersion != v1alpha1.GroupVersion.String() || r.Name != pod.Name || r.UID == "" {
+		return metav1.OwnerReference{}, false, true
 	}
-	return claims, pools
+	return r, true, false
 }
 
 func group(apiVersion string) string {
@@ -231,9 +170,10 @@ func group(apiVersion string) string {
 
 // SelectionLabels is what policies select on for a pod with these labels
 // and this identity name: the labels whose key has the prefix
-// SelectionLabelPrefix, without LabelSandbox, plus LabelSandbox set to
-// identityName when that is a valid label value (at most 63 characters).
-// identityName is "" for a pod with no identity, which gets no LabelSandbox.
+// SelectionLabelPrefix, without LabelSandbox or LabelFenced, plus
+// LabelSandbox set to identityName when that is a valid label value (at most
+// 63 characters). identityName is "" for a pod with no identity, which gets
+// no LabelSandbox.
 func SelectionLabels(labels map[string]string, identityName string) map[string]string {
 	out := map[string]string{}
 	for k, v := range labels {

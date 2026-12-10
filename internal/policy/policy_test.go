@@ -477,12 +477,12 @@ func TestSelect(t *testing.T) {
 		p.Namespace, p.Spec.SandboxSelector = namespace, sel
 		return p
 	}
-	coding := metav1.LabelSelector{MatchLabels: map[string]string{"boxe.dev/profile": "coding"}}
+	coding := metav1.LabelSelector{MatchLabels: map[string]string{"boxe.ai/profile": "coding"}}
 	policies := []*v1alpha1.EgressPolicy{
 		mk(ns, "coding", coding),
 		mk(ns, "all", metav1.LabelSelector{}),
 		mk("other", "elsewhere", metav1.LabelSelector{}),
-		mk(ns, "expr", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{Key: "boxe.dev/tier", Operator: metav1.LabelSelectorOpIn, Values: []string{"gold"}}}}),
+		mk(ns, "expr", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{Key: "boxe.ai/tier", Operator: metav1.LabelSelectorOpIn, Values: []string{"gold"}}}}),
 		mk(ns, "broken", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{Key: "k", Operator: "Bogus"}}}),
 		nil,
 	}
@@ -490,8 +490,8 @@ func TestSelect(t *testing.T) {
 		labels map[string]string
 		want   []string
 	}{
-		{map[string]string{"boxe.dev/profile": "coding"}, []string{"coding", "all"}},
-		{map[string]string{"boxe.dev/profile": "browsing", "boxe.dev/tier": "gold"}, []string{"all", "expr"}},
+		{map[string]string{"boxe.ai/profile": "coding"}, []string{"coding", "all"}},
+		{map[string]string{"boxe.ai/profile": "browsing", "boxe.ai/tier": "gold"}, []string{"all", "expr"}},
 		{nil, []string{"all"}},
 	} {
 		got, errs := Select(policies, ns, tc.labels)

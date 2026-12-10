@@ -3,14 +3,14 @@
 # digest. Signature checks and IAM enforcement are on. It serves HTTPS on a
 # certificate from a CA the test generates (Secret awp-floci-tls, created by
 # the test), and trusts the component root (the published
-# boxe.dev/component-identity bundle), which the boxe issuer's serving
+# boxe.ai/component-identity bundle), which the boxe issuer's serving
 # certificate chains to, to fetch the discovery document and JWKS.
 # Bootstrap is through Floci's seeded deployer principal under a key ID of
 # our own; the test's setup deletes that key at once. Floci's built-in
 # test/test key is never used.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-awsp-sim, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: boxe-e2e-awsp-sim, labels: {boxe.ai/enabled: "true"}}
 ---
 apiVersion: v1
 kind: Service
@@ -66,4 +66,4 @@ spec:
       - name: issuer
         projected:
           sources:
-          - clusterTrustBundle: {signerName: boxe.dev/component-identity, labelSelector: {}, path: issuer-ca.pem}
+          - clusterTrustBundle: {signerName: boxe.ai/component-identity, labelSelector: {}, path: issuer-ca.pem}

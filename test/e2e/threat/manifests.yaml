@@ -8,9 +8,9 @@
 #   TM_AUTOMOUNT  false, or true for the red runs of the service account
 #                 token checks (BOXE_TM_DISABLE=token)
 #
-#   tm-a              Sandbox on boxe-worker (a template, an empty warm pool
-#                     and a claim, applied as boxe-controller), the Guest
-#                     every row probes from (listens on 47000, undeclared)
+#   tm-a              Sandbox on boxe-worker (applied as boxe-controller),
+#                     the Guest every row probes from (listens on 47000,
+#                     undeclared)
 #   tm-listen         pod-network listener on boxe-control-plane, TCP and
 #                     UDP 47000: "other pods"
 #   tm-node-worker2   host-network listener on boxe-worker2's address, TCP
@@ -20,43 +20,34 @@
 #
 # The EgressPolicy, and with it every credential setting of the suite, is
 # in policy.yaml (one file to convert when the credential API changes).
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: tm-a, namespace: boxe-e2e-threat}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: tm-a
+  namespace: boxe-e2e-threat
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: e2e-tm-a
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata: {labels: {boxe.dev/profile: e2e-tm-a}}
-    spec:
-      TM_RUNTIME
-      nodeSelector: {kubernetes.io/hostname: boxe-worker}
-      tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
-      automountServiceAccountToken: TM_AUTOMOUNT
-      enableServiceLinks: false
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: agent
-        image: python:3.13-alpine
-        command: [python3, -u, /tm/probe.py, listen, "47000"]
-        resources: {limits: {memory: 256Mi}}
-        readinessProbe:
-          exec: {command: [sh, -c, "test -s /tm/tm.py"]}
-          periodSeconds: 2
-        volumeMounts:
-        - {name: scripts, mountPath: /tm, readOnly: true}
-      volumes:
-      - {name: scripts, configMap: {name: tm-scripts}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: tm-a, namespace: boxe-e2e-threat}
-spec: {replicas: 0, sandboxTemplateRef: {name: tm-a}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: tm-a, namespace: boxe-e2e-threat}
-spec: {warmPoolRef: {name: tm-a}}
+  TM_RUNTIME
+  nodeSelector: {kubernetes.io/hostname: boxe-worker}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists}
+  automountServiceAccountToken: TM_AUTOMOUNT
+  enableServiceLinks: false
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: agent
+    image: python:3.13-alpine
+    command: [python3, -u, /tm/probe.py, listen, "47000"]
+    resources: {limits: {memory: 256Mi}}
+    readinessProbe:
+      exec: {command: [sh, -c, "test -s /tm/tm.py"]}
+      periodSeconds: 2
+    volumeMounts:
+    - {name: scripts, mountPath: /tm, readOnly: true}
+  volumes:
+  - {name: scripts, configMap: {name: tm-scripts}}
 ---
 apiVersion: v1
 kind: Pod

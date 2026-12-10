@@ -44,8 +44,7 @@ func (s *Server) EnableTokens(issuer string, keys TokenKeySource) error {
 	return nil
 }
 
-// MintSandboxToken runs the checks of docs/dev/contracts/sandbox-token.md in
-// order and signs on success.
+// MintSandboxToken runs mintToken's checks in order and signs on success.
 func (s *Server) MintSandboxToken(ctx context.Context, req *identityv1.MintSandboxTokenRequest) (*identityv1.MintSandboxTokenResponse, error) {
 	resp, caller, r := s.mintToken(ctx, req)
 	log := slog.With("namespace", req.GetNamespace(), "sandbox_name", req.GetSandboxName(), "sandbox_uid", req.GetSandboxUid(),
@@ -101,14 +100,12 @@ func (s *Server) mintToken(ctx context.Context, req *identityv1.MintSandboxToken
 	if pod.DeletionTimestamp != nil || pod.Status.Phase != corev1.PodRunning {
 		return nil, caller, refuse(codes.FailedPrecondition, identityv1.FailureReason_POD_NOT_RUNNING, "Sandbox's pod is not running")
 	}
-	// 7: the binding: Claimed.
+	// 7: the binding: Bound.
 	b := sandboxbinding.Compute(pod, &sbx.ObjectMeta, s.trustDomain)
 	switch b.State {
-	case sandboxbinding.Claimed:
+	case sandboxbinding.Bound:
 	case sandboxbinding.NotSandbox:
 		return nil, caller, refuse(codes.NotFound, identityv1.FailureReason_SANDBOX_NOT_FOUND, "pod is not this Sandbox's pod")
-	case sandboxbinding.Unclaimed:
-		return nil, caller, refuse(codes.FailedPrecondition, identityv1.FailureReason_SANDBOX_NOT_CLAIMED, "Sandbox is not claimed")
 	default:
 		return nil, caller, refuse(codes.FailedPrecondition, identityv1.FailureReason_BINDING_AMBIGUOUS, "Sandbox binding is ambiguous")
 	}
@@ -216,7 +213,6 @@ func (s *Server) signToken(b sandboxbinding.Binding, req *identityv1.MintSandbox
 	now := s.now()
 	claims, err := sandboxtoken.NewClaims(s.issuer, b.SPIFFEID, req.Audience, sandboxtoken.SandboxClaim{
 		Namespace: b.Namespace, SandboxName: b.SandboxName, SandboxUID: string(b.SandboxUID),
-		ClaimName: b.ClaimName, ClaimUID: string(b.ClaimUID),
 	}, now, time.Duration(req.ExpirationSeconds)*time.Second)
 	if err != nil {
 		return nil, failed("claims", err)
@@ -233,7 +229,7 @@ func (s *Server) signToken(b sandboxbinding.Binding, req *identityv1.MintSandbox
 		Token: token,
 		Identity: &identityv1.SandboxIdentity{
 			SpiffeId: b.SPIFFEID, Namespace: b.Namespace, SandboxName: b.SandboxName, SandboxUid: string(b.SandboxUID),
-			PodUid: string(b.PodUID), ClaimName: b.ClaimName, ClaimUid: string(b.ClaimUID),
+			PodUid: string(b.PodUID),
 		},
 		IssuedAt:   timestamppb.New(claims.IssuedAt),
 		ExpireTime: timestamppb.New(claims.Expiry),

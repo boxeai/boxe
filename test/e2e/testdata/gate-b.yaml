@@ -1,51 +1,35 @@
-# Egress confinement suite (test/e2e/confinement_test.go): gate-b's template, warm pool and
-# claim. Applied after gate.yaml, once gate-a's pod is placed, with
-# GATE_NODE replaced by gate-a's node.
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: gate-b, namespace: boxe-e2e-gate}
+# Egress confinement suite (test/e2e/confinement_test.go): gate-b's Pod.
+# Applied after gate.yaml, once gate-a's pod is placed, with GATE_NODE
+# replaced by gate-a's node.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gate-b
+  namespace: boxe-e2e-gate
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: gate-b
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata:
-      labels: {boxe.dev/profile: gate-b}
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      enableServiceLinks: false
-      # On gate-a's node: two Sandboxes sharing one sandbox node. The test
-      # applies this file once gate-a's pod is placed and replaces GATE_NODE
-      # with its node. (A podAffinity on sandbox-base pods also matched the
-      # warm pool's refill, which can land on another node.)
-      nodeSelector: {boxe.dev/sandbox-node: "true", kubernetes.io/hostname: GATE_NODE}
-      tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists, effect: NoSchedule}
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: main
-        image: python:3.13-alpine
-        command: [sleep, infinity]
-        env:
-        - {name: SSL_CERT_FILE, value: /etc/boxe/trust/ca-bundle.pem}
-        resources: {limits: {memory: 512Mi}}
-        volumeMounts:
-        - {name: trust, mountPath: /etc/boxe/trust, readOnly: true}
-      volumes:
-      - name: trust
-        projected:
-          sources:
-          - clusterTrustBundle: {signerName: boxe.dev/guest-trust, labelSelector: {}, path: ca-bundle.pem}
-          - clusterTrustBundle: {signerName: boxe.dev/egress-mitm, labelSelector: {}, path: boxe-mitm.pem}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: gate-b, namespace: boxe-e2e-gate}
-spec:
-  replicas: 1
-  sandboxTemplateRef: {name: gate-b}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: gate-b, namespace: boxe-e2e-gate}
-spec:
-  warmPoolRef: {name: gate-b}
+  runtimeClassName: kata-qemu
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  # On gate-a's node: two Sandboxes sharing one sandbox node.
+  nodeSelector: {boxe.ai/sandbox-node: "true", kubernetes.io/hostname: GATE_NODE}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists, effect: NoSchedule}
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: main
+    image: python:3.13-alpine
+    command: [sleep, infinity]
+    env:
+    - {name: SSL_CERT_FILE, value: /etc/boxe/trust/ca-bundle.pem}
+    resources: {limits: {memory: 512Mi}}
+    volumeMounts:
+    - {name: trust, mountPath: /etc/boxe/trust, readOnly: true}
+  volumes:
+  - name: trust
+    projected:
+      sources:
+      - clusterTrustBundle: {signerName: boxe.ai/guest-trust, labelSelector: {}, path: ca-bundle.pem}
+      - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: boxe-mitm.pem}

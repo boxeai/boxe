@@ -99,7 +99,6 @@ jobs:
       run: |
         hack/kind-up.sh
         hack/kata-up.sh
-        hack/agent-sandbox-up.sh
         hack/cert-manager-up.sh
         hack/audit-up.sh
     # make gate-full builds and pushes this tree's images, installs the

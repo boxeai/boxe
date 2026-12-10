@@ -74,12 +74,12 @@ func published(t *testing.T) (*corev1.ConfigMap, Settings) {
 	return nil, Settings{}
 }
 
-// TestPublishedSettings: the ConfigMap is valid, immutable, and holds this
+// TestPublishedSettings: the ConfigMap is valid, mutable, and holds this
 // build's defaults (the values every flag defaults to).
 func TestPublishedSettings(t *testing.T) {
 	cm, s := published(t)
-	if cm.Immutable == nil || !*cm.Immutable {
-		t.Error("the ConfigMap is not immutable: an edit would reach only the pods that restart")
+	if cm.Immutable != nil && *cm.Immutable {
+		t.Error("the ConfigMap is immutable: an upgrade could not change sandboxRuntimeClasses or credentialProviders")
 	}
 	if s.TrustDomain != "boxe.local" || s.SandboxRuntimeClasses != "kata-qemu" {
 		t.Errorf("settings %+v, want this build's defaults", s)
@@ -271,9 +271,10 @@ func TestRequiredCoversBinaries(t *testing.T) {
 	}
 	for _, f := range files {
 		base := filepath.Base(f)
-		// Skip tests, dispatcher, and forwarder (rendered into Sandbox pods
-		// by boxe-controller and checked in internal/sandboxrender).
-		if strings.HasSuffix(base, "_test.go") || base == "main.go" || strings.HasPrefix(base, "forwarder") || base == "identity_keys.go" {
+		// Skip tests, the dispatcher, helpers that are not subcommands, and
+		// forwarder (rendered into Sandbox pods by boxe-controller and
+		// checked in internal/sandboxrender).
+		if strings.HasSuffix(base, "_test.go") || base == "main.go" || base == "setup.go" || strings.HasPrefix(base, "forwarder") || base == "identity_keys.go" {
 			continue
 		}
 		b, err := os.ReadFile(f)
@@ -340,7 +341,7 @@ func classReader(t *testing.T, name any) {
 			continue
 		}
 		b, _ := yaml.Marshal(at(d.m, "rules"))
-		want := "- apiGroups:\n  - boxe.boxeai.github.io\n  resources:\n  - sandboxclasses\n  verbs:\n  - get\n  - list\n  - watch\n"
+		want := "- apiGroups:\n  - boxe.ai\n  resources:\n  - sandboxclasses\n  verbs:\n  - get\n  - list\n  - watch\n"
 		if string(b) != want {
 			t.Errorf("ClusterRole %v grants\n%s\nwant\n%s", name, b, want)
 		}

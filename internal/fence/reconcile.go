@@ -52,7 +52,7 @@ var fencedNamespacePatch = []byte(`{"metadata":{"labels":{"` + LabelFenced + `":
 
 // Reconcile brings namespace's fence to the desired state: ensures NetworkPolicy
 // boxe-fence exists with the exact spec first, and only then sets
-// boxe.dev/fenced=true on the namespace.
+// boxe.ai/fenced=true on the namespace.
 func (r *Reconciler) Reconcile(ctx context.Context, namespace string) error {
 	ns, err := r.Kube.CoreV1().Namespaces().Get(ctx, namespace, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {

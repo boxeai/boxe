@@ -50,21 +50,21 @@ var Known = map[string]struct {
 	// Guest: the Guest trust bundle carries this CA's root.
 	Guest bool
 }{
-	"component-identity": {TrustBundle: "boxe.dev:component-identity:primary", Signer: "boxe.dev/component-identity", BundleLabel: "component-identity"},
-	"egress-mitm":        {TrustBundle: "boxe.dev:egress-mitm:primary", Signer: "boxe.dev/egress-mitm", BundleLabel: "egress-mitm", Guest: true},
+	"component-identity": {TrustBundle: "boxe.ai:component-identity:primary", Signer: "boxe.ai/component-identity", BundleLabel: "component-identity"},
+	"egress-mitm":        {TrustBundle: "boxe.ai:egress-mitm:primary", Signer: "boxe.ai/egress-mitm", BundleLabel: "egress-mitm", Guest: true},
 }
 
 // The Guest trust bundle: what every Sandbox's /etc/boxe/trust/ca-bundle.pem
 // is, mounted straight from this ClusterTrustBundle.
 const (
-	GuestTrustBundle = "boxe.dev:guest-trust:primary"
-	GuestSigner      = "boxe.dev/guest-trust"
+	GuestTrustBundle = "boxe.ai:guest-trust:primary"
+	GuestSigner      = "boxe.ai/guest-trust"
 	// PublicRootsSigner is the platform admins' signer for the public
 	// roots Guests trust (hack/public-roots.sh); boxe only reads it.
-	PublicRootsSigner = "boxe.dev/public-roots"
+	PublicRootsSigner = "boxe.ai/public-roots"
 )
 
-var guestLabels = map[string]string{"app.kubernetes.io/part-of": "boxe", "boxe.dev/trust-bundle": "guest-trust"}
+var guestLabels = map[string]string{"app.kubernetes.io/part-of": "boxe", "boxe.ai/trust-bundle": "guest-trust"}
 
 // Config is the publisher's configuration file (JSON).
 type Config struct {
@@ -118,20 +118,15 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// Publish publishes every CA of cfg (or only the one named only), and the
+// Publish publishes every CA of cfg, and the
 // Guest trust bundle with the egress-mitm CA. A CA that fails is left as it
 // was and the others still run; the error names every failure.
-func Publish(ctx context.Context, cs kubernetes.Interface, cfg *Config, only string, now time.Time, log *slog.Logger) error {
+func Publish(ctx context.Context, cs kubernetes.Interface, cfg *Config, now time.Time, log *slog.Logger) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
 	var errs []error
-	ran := 0
 	for _, ca := range cfg.CAs {
-		if only != "" && ca.Name != only {
-			continue
-		}
-		ran++
 		k := Known[ca.Name]
 		root, err := publishCA(ctx, cs, cfg.Namespace, ca, now, log)
 		if err != nil {
@@ -155,9 +150,6 @@ func Publish(ctx context.Context, cs kubernetes.Interface, cfg *Config, only str
 			errs = append(errs, err)
 		}
 	}
-	if only != "" && ran == 0 {
-		return fmt.Errorf("CA %q is not configured", only)
-	}
 	return errors.Join(errs...)
 }
 
@@ -175,11 +167,11 @@ func publishCA(ctx context.Context, cs kubernetes.Interface, namespace string, c
 	if err != nil {
 		return nil, fmt.Errorf("Secret %s/%s: %w", namespace, ca.Secret, err)
 	}
-	if err := localca.CheckRoot(root, "", now); err != nil {
+	if err := localca.CheckRoot(root, now); err != nil {
 		return nil, fmt.Errorf("Secret %s/%s: %w", namespace, ca.Secret, err)
 	}
 	pemRoot := localca.RootPEM(root)
-	labels := map[string]string{"app.kubernetes.io/part-of": "boxe", "boxe.dev/trust-bundle": k.BundleLabel}
+	labels := map[string]string{"app.kubernetes.io/part-of": "boxe", "boxe.ai/trust-bundle": k.BundleLabel}
 	changed, err := EnsureBundlePEM(ctx, cs, k.TrustBundle, k.Signer, labels, string(pemRoot), log)
 	if err != nil {
 		return nil, fmt.Errorf("publishing ClusterTrustBundle %s: %w", k.TrustBundle, err)

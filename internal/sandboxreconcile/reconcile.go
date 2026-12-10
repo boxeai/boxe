@@ -1,36 +1,22 @@
 // Package sandboxreconcile is boxe-controller's Sandbox reconciler: it
-// renders each boxe Sandbox's SandboxClass into an agent-sandbox SandboxTemplate and an empty
-// SandboxWarmPool, both named boxe-<Sandbox UID> and owned by the Sandbox,
-// then creates a SandboxClaim of the Sandbox's name naming that pool, and
-// writes the Sandbox's status. It also writes each SandboxClass's Accepted
-// condition (classes.go).
+// renders each boxe Sandbox's SandboxClass into a Kata Pod of the Sandbox's
+// name owned by the Sandbox, and writes the Sandbox's status. It also writes
+// each SandboxClass's Accepted condition (classes.go).
 //
-// The class is read once, when the backend objects are first rendered:
-// a later change to the class, or its deletion, does not touch a
-// Sandbox already rendered. A backend object that must be rendered again
-// (someone deleted it) is checked against the class as it then is, and the
-// Sandbox fails closed if it no longer fits.
-//
-// The claim is created as boxe-controller itself, never by impersonation.
-// Its controller ownerReference names the boxe Sandbox
-// by UID, so deleting the Sandbox deletes the claim. The boxe-backend-writer
-// admission policy lets only boxe-controller create claims, templates and
-// warm pools, so nobody else can write a claim, or a backend object the
-// reconciler would take for its own.
+// The class is read once, when the Pod is created: a later change to the
+// class, or its deletion, does not touch a Sandbox whose Pod already exists.
+// If the Pod is deleted, it is rendered again against the class as it then
+// is, and the Sandbox fails closed if it no longer fits.
 //
 // Fail closed, everywhere:
-//   - no claim while the Sandbox cannot be read;
-//   - no backend objects for a class that does not exist or is not valid,
-//     or for a Sandbox outside its class's bounds (ClassNotFound,
-//     ClassNotAccepted, ImageNotAllowed, ResourcesNotAllowed,
-//     EnvNotAllowed);
-//   - a template or pool of the expected name that this Sandbox does not
-//     control (by UID) is never adopted (BackendNotOwned);
-//   - an existing claim of the same name that this Sandbox does not control
-//     (by UID) is never adopted: the Sandbox reports ClaimNotOwned and the
-//     claim is left alone, so it survives the Sandbox's deletion;
-//   - a refused create leaves no claim and a Failed status with the API
-//     server's reason.
+//   - no Pod while the Sandbox cannot be read;
+//   - no Pod for a class that does not exist or is not valid, or for a
+//     Sandbox outside its class's bounds (ClassNotFound, ClassNotAccepted,
+//     ImageNotAllowed, ResourcesNotAllowed, EnvNotAllowed);
+//   - an existing active Pod of the same name that this Sandbox does not
+//     control (by UID) is never adopted (PodNotOwned); if the old Pod is
+//     still terminating (deletionTimestamp set), wait for it to disappear;
+//   - a refused create leaves no Pod and a Failed status with the reason.
 //
 // The status reports; it never decides. Nothing in boxe enforces on it.
 package sandboxreconcile
@@ -42,6 +28,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -49,16 +36,13 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/installsettings"
-	"github.com/boxeai/boxe/internal/sandboxbinding"
 	"github.com/boxeai/boxe/internal/sandboxcli"
 	"github.com/boxeai/boxe/internal/sandboxrender"
 )
@@ -66,7 +50,7 @@ import (
 // ClassGVR is the SandboxClass.
 var ClassGVR = v1alpha1.GroupVersion.WithResource("sandboxclasses")
 
-// FieldManager is boxe-controller's field manager on claims and status.
+// FieldManager is boxe-controller's field manager on Pods and status.
 const FieldManager = "boxe-controller"
 
 // How soon a Sandbox is looked at again, by phase.
@@ -83,8 +67,7 @@ type Reconciler struct {
 	TrustDomain string
 	// Resync is how soon a Ready Sandbox is looked at again.
 	Resync time.Duration
-	// Render is the install settings the renderer needs: the
-	// sandboxRuntimeClasses and the trust init image.
+	// Render is the install settings the renderer needs.
 	Render  sandboxrender.Settings
 	Log     *slog.Logger
 	Now     func() time.Time
@@ -119,22 +102,18 @@ func (r *Reconciler) now() time.Time {
 	return r.Now()
 }
 
-// failure is a reason the Sandbox gets no working claim.
 type failure struct{ reason, message string }
 
 // Reconcile reconciles boxe Sandbox ns/name once and returns how soon to
 // look again (0: not until it changes).
 func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Duration, error) {
-	res := sandboxcli.BoxeSandboxGVR
-	// Read live, never from a cache.
-	u, err := r.Dynamic.Resource(res).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
+	u, err := r.Dynamic.Resource(sandboxcli.BoxeSandboxGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err):
 		return 0, nil
 	case err != nil:
 		r.count("error")
-		r.Log.Warn("Sandbox unreadable; no claim", "namespace", ns, "sandbox", name, "err", err)
-		// Say so if the status can be written; no claim either way.
+		r.Log.Warn("Sandbox unreadable; no Pod created", "namespace", ns, "sandbox", name, "err", err)
 		_ = r.patchUnreadable(ctx, ns, name, err)
 		return RequeueFailed, fmt.Errorf("reading Sandbox %s/%s: %w", ns, name, err)
 	}
@@ -144,53 +123,55 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 		return RequeueFailed, fmt.Errorf("Sandbox %s/%s: %w", ns, name, err)
 	}
 	if sb.DeletionTimestamp != nil {
-		// The garbage collector deletes the claim it owns.
+		// The garbage collector deletes the Pod it owns.
 		return 0, nil
 	}
 
-	claims := r.Dynamic.Resource(sandboxbinding.ClaimGVR).Namespace(ns)
-	claim, err := claims.Get(ctx, name, metav1.GetOptions{})
+	pods := r.Kube.CoreV1().Pods(ns)
+	pod, err := pods.Get(ctx, name, metav1.GetOptions{})
+	class := sb.Status.Class
 	switch {
-	case apierrors.IsNotFound(err):
-		claim = nil
-	case err != nil:
-		r.count("error")
-		return RequeueFailed, fmt.Errorf("reading SandboxClaim %s/%s: %w", ns, name, err)
-	}
-	class, f, err := r.ensureBackend(ctx, &sb)
-	switch {
-	case err != nil:
-		r.count("error")
-		return RequeueFailed, err
-	case f != nil:
-		return r.fail(ctx, &sb, *f, class)
-	}
-
-	if claim == nil {
-		if f := r.createClaim(ctx, &sb); f != nil {
-			return r.fail(ctx, &sb, *f, class)
+	case err == nil:
+		if !sandboxrender.Controls(&sb, pod) {
+			if pod.DeletionTimestamp != nil {
+				return RequeuePending, nil
+			}
+			return r.fail(ctx, &sb, failure{
+				v1alpha1.ReasonPodNotOwned,
+				fmt.Sprintf("a Pod named %s already exists in %s and is not this Sandbox's: boxe never adopts a Pod; delete one of them, or use another name", name, ns),
+			}, class, RequeueFailed)
 		}
-		claim, err = claims.Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
+	case apierrors.IsNotFound(err):
+		var f *failure
+		pod, class, f, err = r.createPod(ctx, &sb)
+		switch {
+		case err != nil:
+			r.count("error")
+			return RequeueFailed, err
+		case f != nil:
+			requeue := RequeueFailed
+			if strings.Contains(f.message, "boxe.ai/fenced") {
+				requeue = RequeuePending
+			}
+			return r.fail(ctx, &sb, *f, class, requeue)
+		case pod == nil:
 			return RequeuePending, nil
 		}
-	}
-	if !controls(&sb, claim) {
-		return r.fail(ctx, &sb, failure{v1alpha1.ReasonClaimNotOwned, fmt.Sprintf(
-			"a SandboxClaim named %s already exists in %s and is not this Sandbox's: boxe never adopts a claim; delete one of them, or use another name", name, ns)}, class)
+	default:
+		r.count("error")
+		return RequeueFailed, fmt.Errorf("reading Pod %s/%s: %w", ns, name, err)
 	}
 
 	c := &sandboxcli.Clients{Kube: r.Kube, Dynamic: r.Dynamic}
-	sum, err := sandboxcli.ClaimSummary(ctx, c, ns, name, r.TrustDomain, r.now())
-	if err != nil {
-		r.count("error")
-		return RequeuePending, fmt.Errorf("summarizing SandboxClaim %s/%s: %w", ns, name, err)
-	}
+	sum := sandboxcli.SandboxSummary(ctx, c, &sb, pod, r.TrustDomain)
 	st := sandboxcli.StatusFromSummary(sum)
-	st.ClaimUID = string(claim.GetUID())
 	st.Class = class
-	claimed := metav1.Condition{Type: v1alpha1.ConditionClaimed, Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonClaimed,
-		Message: "SandboxClaim " + name + " is this Sandbox's"}
+	podCreated := metav1.Condition{
+		Type:    v1alpha1.ConditionPodCreated,
+		Status:  metav1.ConditionTrue,
+		Reason:  v1alpha1.ReasonPodCreated,
+		Message: "Pod " + name + " is this Sandbox's",
+	}
 	readyCond := metav1.Condition{Type: v1alpha1.ConditionReady}
 	switch {
 	case sum.Bound && sum.PodPhase != string(corev1.PodRunning):
@@ -204,9 +185,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 		readyCond.Status, readyCond.Reason, readyCond.Message = metav1.ConditionTrue, v1alpha1.ReasonReady, "bound, pod Running and Ready"
 	default:
 		st.Phase = v1alpha1.SandboxPending
-		readyCond.Status, readyCond.Reason, readyCond.Message = metav1.ConditionFalse, v1alpha1.ReasonNotBound, "the claim is not bound to a Sandbox with an identity yet"
+		readyCond.Status, readyCond.Reason, readyCond.Message = metav1.ConditionFalse, v1alpha1.ReasonNotBound, "the Pod is not bound to this Sandbox"
 	}
-	if err := r.writeStatus(ctx, &sb, st, claimed, readyCond); err != nil {
+	if err := r.writeStatus(ctx, &sb, st, podCreated, readyCond); err != nil {
 		r.count("error")
 		return RequeuePending, err
 	}
@@ -217,62 +198,33 @@ func (r *Reconciler) Reconcile(ctx context.Context, ns, name string) (time.Durat
 	return RequeuePending, nil
 }
 
-// ensureBackend makes sure the Sandbox's SandboxTemplate and
-// SandboxWarmPool exist and are its own, rendering the template from the
-// class when it is missing. It returns the class as last read for a render
-// (this time, or as the status already records it), or why there are no
-// backend objects.
-func (r *Reconciler) ensureBackend(ctx context.Context, sb *v1alpha1.Sandbox) (*v1alpha1.SandboxClassRef, *failure, error) {
+func (r *Reconciler) createPod(ctx context.Context, sb *v1alpha1.Sandbox) (*corev1.Pod, *v1alpha1.SandboxClassRef, *failure, error) {
 	class := sb.Status.Class
-	name := sandboxrender.BackendName(sb.UID)
-	tmpls := r.Dynamic.Resource(sandboxbinding.TemplateGVR).Namespace(sb.Namespace)
-	t, err := tmpls.Get(ctx, name, metav1.GetOptions{})
+	c, f, err := r.readClass(ctx, sb.Spec.ClassName)
+	if f != nil || err != nil {
+		return nil, class, f, err
+	}
+	class = &v1alpha1.SandboxClassRef{Name: c.Name, UID: string(c.UID), Generation: c.Generation}
+	settings, err := r.renderSettings(ctx)
+	if err != nil {
+		return nil, class, nil, err
+	}
+	pod, ref := sandboxrender.Pod(c, sb, settings)
+	if ref != nil {
+		return nil, class, &failure{ref.Reason, ref.Message}, nil //nolint:nilerr // typed render refusal recorded in Sandbox status, not a controller error
+	}
+	created, err := r.Kube.CoreV1().Pods(sb.Namespace).Create(ctx, pod, metav1.CreateOptions{FieldManager: FieldManager})
 	switch {
 	case err == nil:
-		if !sandboxrender.Controls(sb, t) {
-			return class, notOwned("SandboxTemplate", name, sb.Namespace), nil
-		}
-	case apierrors.IsNotFound(err):
-		c, f, err := r.readClass(ctx, sb.Spec.ClassName)
-		if f != nil || err != nil {
-			return class, f, err
-		}
-		class = &v1alpha1.SandboxClassRef{Name: c.Name, UID: string(c.UID), Generation: c.Generation}
-		settings, err := r.renderSettings(ctx)
-		if err != nil {
-			return class, nil, err
-		}
-		pod, ref := sandboxrender.Render(c, sb, settings)
-		if ref != nil {
-			return class, &failure{ref.Reason, ref.Message}, nil
-		}
-		obj, err := sandboxrender.Template(sb, pod)
-		if err != nil {
-			return class, nil, err
-		}
-		if f := r.create(ctx, sandboxbinding.TemplateGVR, sb, obj); f != nil {
-			return class, f, nil
-		}
-		r.Log.Info("SandboxTemplate rendered", "namespace", sb.Namespace, "sandbox", sb.Name, "sandbox_uid", string(sb.UID),
-			"template", name, "class", c.Name, "class_uid", string(c.UID), "class_generation", c.Generation, "level", sandboxrender.Level(c))
-	default:
-		return class, nil, fmt.Errorf("reading SandboxTemplate %s/%s: %w", sb.Namespace, name, err)
+		r.Log.Info("Sandbox Pod created", "namespace", sb.Namespace, "sandbox", sb.Name, "sandbox_uid", string(sb.UID),
+			"class", c.Name, "class_uid", string(c.UID), "class_generation", c.Generation, "level", sandboxrender.Level(c))
+		return created, class, nil, nil
+	case apierrors.IsAlreadyExists(err):
+		return nil, class, nil, nil
 	}
-	pools := r.Dynamic.Resource(sandboxbinding.WarmPoolGVR).Namespace(sb.Namespace)
-	p, err := pools.Get(ctx, name, metav1.GetOptions{})
-	switch {
-	case err == nil:
-		if !sandboxrender.Controls(sb, p) {
-			return class, notOwned("SandboxWarmPool", name, sb.Namespace), nil
-		}
-	case apierrors.IsNotFound(err):
-		if f := r.create(ctx, sandboxbinding.WarmPoolGVR, sb, sandboxrender.WarmPool(sb)); f != nil {
-			return class, f, nil
-		}
-	default:
-		return class, nil, fmt.Errorf("reading SandboxWarmPool %s/%s: %w", sb.Namespace, name, err)
-	}
-	return class, nil, nil
+	msg := apiMessage(err)
+	r.Log.Warn("Sandbox Pod create refused", "namespace", sb.Namespace, "sandbox", sb.Name, "err", msg)
+	return nil, class, &failure{v1alpha1.ReasonPodRefused, "the API server refused the Pod: " + msg}, nil //nolint:nilerr // API server refusal recorded in Sandbox status
 }
 
 func (r *Reconciler) renderSettings(ctx context.Context) (sandboxrender.Settings, error) {
@@ -291,18 +243,8 @@ func (r *Reconciler) renderSettings(ctx context.Context) (sandboxrender.Settings
 	return s, nil
 }
 
-func notOwned(kind, name, ns string) *failure {
-	return &failure{v1alpha1.ReasonBackendNotOwned, fmt.Sprintf(
-		"a %s named %s already exists in %s and is not this Sandbox's: boxe never adopts one; delete it, or the Sandbox", kind, name, ns)}
-}
-
 // readClass reads the SandboxClass live.
 func (r *Reconciler) readClass(ctx context.Context, name string) (*v1alpha1.SandboxClass, *failure, error) {
-	if name == "" {
-		// A Sandbox stored by an older boxe (spec.template, no className).
-		return nil, &failure{v1alpha1.ReasonClassNotFound,
-			"the Sandbox names no SandboxClass (made by an older boxe?): delete it and create it again from a class"}, nil
-	}
 	u, err := r.Dynamic.Resource(ClassGVR).Get(ctx, name, metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err):
@@ -318,18 +260,6 @@ func (r *Reconciler) readClass(ctx context.Context, name string) (*v1alpha1.Sand
 	return &c, nil, nil
 }
 
-// create creates a backend object, or says why the API server refused it.
-// AlreadyExists (a race) is not a failure: the next look checks the owner.
-func (r *Reconciler) create(ctx context.Context, gvr schema.GroupVersionResource, sb *v1alpha1.Sandbox, obj *unstructured.Unstructured) *failure {
-	_, err := r.Dynamic.Resource(gvr).Namespace(sb.Namespace).Create(ctx, obj, metav1.CreateOptions{FieldManager: FieldManager})
-	if err == nil || apierrors.IsAlreadyExists(err) {
-		return nil
-	}
-	msg := apiMessage(err)
-	r.Log.Warn("backend object create refused", "namespace", sb.Namespace, "sandbox", sb.Name, "kind", obj.GetKind(), "err", msg)
-	return &failure{v1alpha1.ReasonBackendRefused, "the API server refused the " + obj.GetKind() + ": " + msg}
-}
-
 func apiMessage(err error) string {
 	var st apierrors.APIStatus
 	if errors.As(err, &st) && st.Status().Message != "" {
@@ -338,69 +268,16 @@ func apiMessage(err error) string {
 	return err.Error()
 }
 
-// createClaim creates the Sandbox's claim, naming its rendered pool, or
-// says why there is none.
-func (r *Reconciler) createClaim(ctx context.Context, sb *v1alpha1.Sandbox) *failure {
-	pool := sandboxrender.BackendName(sb.UID)
-	claim := NewClaim(sb, pool)
-	_, err := r.Dynamic.Resource(sandboxbinding.ClaimGVR).Namespace(sb.Namespace).Create(ctx, claim, metav1.CreateOptions{FieldManager: FieldManager})
-	switch {
-	case err == nil:
-		r.Log.Info("SandboxClaim created", "namespace", sb.Namespace, "sandbox", sb.Name, "sandbox_uid", string(sb.UID),
-			"warm_pool", pool)
-		return nil
-	case apierrors.IsAlreadyExists(err):
-		// Someone else's, made between the read and the create; the next
-		// look reports it as not owned.
-		return nil
-	}
-	msg := apiMessage(err)
-	r.Log.Warn("SandboxClaim create refused", "namespace", sb.Namespace, "sandbox", sb.Name, "err", msg)
-	return &failure{v1alpha1.ReasonClaimRefused, "the API server refused the SandboxClaim: " + msg}
-}
-
-// NewClaim is the claim boxe-controller writes for sb: same name and
-// namespace, a controller ownerReference to sb by UID, and the warm pool
-// (the rendered, empty boxe-<Sandbox UID>). DECISION: claims stay the
-// backend and the identity anchor. Nothing else: no labels, annotations
-// or pod metadata of the Sandbox's choosing.
-func NewClaim(sb *v1alpha1.Sandbox, pool string) *unstructured.Unstructured {
-	return &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": sandboxbinding.ClaimGVR.GroupVersion().String(),
-		"kind":       sandboxbinding.KindSandboxClaim,
-		"metadata": map[string]any{
-			"name": sb.Name, "namespace": sb.Namespace,
-			"ownerReferences": []any{map[string]any{
-				"apiVersion": v1alpha1.GroupVersion.String(), "kind": "Sandbox", "name": sb.Name, "uid": string(sb.UID),
-				"controller": true, "blockOwnerDeletion": true,
-			}},
-		},
-		"spec": map[string]any{
-			"warmPoolRef": map[string]any{"name": pool},
-		},
-	}}
-}
-
-// controls reports whether claim's controller is sb, by UID.
-func controls(sb *v1alpha1.Sandbox, claim *unstructured.Unstructured) bool {
-	ref := metav1.GetControllerOfNoCopy(claim)
-	if ref == nil || ref.UID == "" || ref.UID != sb.UID || ref.Kind != "Sandbox" || ref.Name != sb.Name {
-		return false
-	}
-	gv, err := schema.ParseGroupVersion(ref.APIVersion)
-	return err == nil && gv.Group == v1alpha1.GroupVersion.Group
-}
-
-func (r *Reconciler) fail(ctx context.Context, sb *v1alpha1.Sandbox, f failure, class *v1alpha1.SandboxClassRef) (time.Duration, error) {
+func (r *Reconciler) fail(ctx context.Context, sb *v1alpha1.Sandbox, f failure, class *v1alpha1.SandboxClassRef, requeue time.Duration) (time.Duration, error) {
 	st := v1alpha1.SandboxStatus{Phase: v1alpha1.SandboxFailed, Class: class}
-	claimed := metav1.Condition{Type: v1alpha1.ConditionClaimed, Status: metav1.ConditionFalse, Reason: f.reason, Message: f.message}
+	podCreated := metav1.Condition{Type: v1alpha1.ConditionPodCreated, Status: metav1.ConditionFalse, Reason: f.reason, Message: f.message}
 	readyCond := metav1.Condition{Type: v1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: f.reason, Message: f.message}
-	if err := r.writeStatus(ctx, sb, st, claimed, readyCond); err != nil {
+	if err := r.writeStatus(ctx, sb, st, podCreated, readyCond); err != nil {
 		r.count("error")
-		return RequeueFailed, err
+		return requeue, err
 	}
 	r.count(string(v1alpha1.SandboxFailed))
-	return RequeueFailed, nil
+	return requeue, nil
 }
 
 // writeStatus replaces sb's status with st and the two conditions, keeping
@@ -428,9 +305,7 @@ func equalStatus(a, b v1alpha1.SandboxStatus) bool {
 	return string(ja) == string(jb)
 }
 
-// PatchStatus replaces the status of the boxe Sandbox ns/name whose UID is
-// uid (a JSON patch that tests the UID first, so a recreated Sandbox of the
-// same name is never given another's status).
+// PatchStatus replaces the status of the boxe Sandbox ns/name whose UID is uid.
 func PatchStatus(ctx context.Context, dyn dynamic.Interface, ns, name string, uid types.UID, st v1alpha1.SandboxStatus) error {
 	patch, err := json.Marshal([]map[string]any{
 		{"op": "test", "path": "/metadata/uid", "value": string(uid)},
@@ -446,20 +321,14 @@ func PatchStatus(ctx context.Context, dyn dynamic.Interface, ns, name string, ui
 	return err
 }
 
-// patchUnreadable reports, as far as it can, that the Sandbox could not be
-// read: a merge patch of the Claimed condition and phase only.
 func (r *Reconciler) patchUnreadable(ctx context.Context, ns, name string, readErr error) error {
-	msg := readErr.Error()
-	var as apierrors.APIStatus
-	if errors.As(readErr, &as) && as.Status().Message != "" {
-		msg = as.Status().Message
-	}
+	msg := apiMessage(readErr)
 	now := metav1.NewTime(r.now())
 	patch, err := json.Marshal(map[string]any{"status": map[string]any{
 		"phase": v1alpha1.SandboxFailed,
 		"conditions": []metav1.Condition{
-			{Type: v1alpha1.ConditionClaimed, Status: metav1.ConditionFalse, Reason: v1alpha1.ReasonSandboxUnreadable,
-				Message: "boxe-controller cannot read the Sandbox, so it makes no claim: " + msg, LastTransitionTime: now},
+			{Type: v1alpha1.ConditionPodCreated, Status: metav1.ConditionFalse, Reason: v1alpha1.ReasonSandboxUnreadable,
+				Message: "boxe-controller cannot read the Sandbox, so it creates no Pod: " + msg, LastTransitionTime: now},
 			{Type: v1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: v1alpha1.ReasonSandboxUnreadable,
 				Message: "boxe-controller cannot read the Sandbox", LastTransitionTime: now},
 		},

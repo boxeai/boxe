@@ -30,7 +30,7 @@ const (
 
 	// StaticAccessKeyIDKey and StaticSecretAccessKeyKey are the Secret data
 	// keys of static AWS keys, which the k8s provider serves for a
-	// k8s.boxe.dev/<namespace>/<secret> URI.
+	// k8s.boxe.ai/<namespace>/<secret> URI.
 	// DECISION: fixed key names (the AWS environment variable names),
 	// not chosen by the reference, and no session token: static keys are for
 	// S3-compatible stores, and a reference that names arbitrary keys would
@@ -40,7 +40,7 @@ const (
 	StaticSecretAccessKeyKey = "AWS_SECRET_ACCESS_KEY"
 
 	// identityErrorDomain is boxe-identity's ErrorInfo domain.
-	identityErrorDomain = "identity.boxe.dev"
+	identityErrorDomain = "identity.boxe.ai"
 )
 
 // AWSFetchBound is the aws provider's default bound on one fetch (token,
@@ -98,7 +98,7 @@ type TokenMinter interface {
 	MintSandboxToken(ctx context.Context, in *identityv1.MintSandboxTokenRequest, opts ...grpc.CallOption) (*identityv1.MintSandboxTokenResponse, error)
 }
 
-// AWSServer implements FetchAWSCredentials for URIs of provider aws.boxe.dev, role/<role ARN>: through a
+// AWSServer implements FetchAWSCredentials for URIs of provider aws.boxe.ai, role/<role ARN>: through a
 // Sandbox Token and AssumeRoleWithWebIdentity. It reads no Kubernetes
 // object: static keys are the k8s provider's.
 type AWSServer struct {
@@ -193,7 +193,7 @@ func (s *AWSServer) fetch(ctx context.Context, req *credproviderv1.FetchAWSCrede
 	if r := callerIs(ctx, s.gateway); r != nil {
 		return AWSCredentials{}, "", r
 	}
-	// 2: the URI: aws.boxe.dev, role/<role ARN>.
+	// 2: the URI: aws.boxe.ai, role/<role ARN>.
 	roleARN, r := parseURI(req.GetUri(), credentialuri.ProviderAWS, credentialuri.ParseAWSRole)
 	if r != nil {
 		return AWSCredentials{}, "", r

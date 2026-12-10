@@ -17,7 +17,7 @@
 #     - --audit-log-maxsize=50 and --audit-log-maxbackup=2
 #     two volumeMounts and two hostPath volumes (boxe-audit-policy, boxe-audit-log)
 # It leaves every other line alone, so it composes with hack/oidc-up.sh.
-# The policy logs only writes to boxe Sandboxes and SandboxClaims, at
+# The policy logs only writes to boxe Sandboxes and Pods, at
 # Metadata level: who did what, never a body.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

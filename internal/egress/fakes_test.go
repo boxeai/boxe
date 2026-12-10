@@ -84,8 +84,7 @@ func (r *fakeReviewer) Review(_ context.Context, token string) (TokenInfo, error
 	return info, nil
 }
 
-// world is one Sandbox "build-7" in "research", claimed by a claim of the
-// same name, its pod, and a fake TokenReviewer.
+// world is one Sandbox "build-7" in "research", its bound pod, and a fake TokenReviewer.
 type world struct {
 	cluster  *fakeCluster
 	policies *fakePolicies
@@ -96,15 +95,12 @@ func newWorld(t *testing.T) *world {
 	t.Helper()
 	w := &world{}
 	w.cluster = &fakeCluster{
-		sandboxes: map[string]*metav1.ObjectMeta{"research/build-7": {Namespace: "research", Name: "build-7", UID: "sbx-uid",
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxClaim",
-				Name: "build-7", UID: "claim-uid", Controller: ptr.To(true)}}}},
+		sandboxes: map[string]*metav1.ObjectMeta{"research/build-7": {Namespace: "research", Name: "build-7", UID: "sbx-uid"}},
 		pods: map[string]*corev1.Pod{"research/build-7": {
 			ObjectMeta: metav1.ObjectMeta{
 				Namespace: "research", Name: "build-7", UID: "pod-uid",
-				Labels:          map[string]string{"boxe.dev/profile": "coding", "other": "x", "agents.x-k8s.io/claim-uid": "claim-uid"},
-				Annotations:     map[string]string{"agents.x-k8s.io/claim-name": "build-7"},
-				OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: "build-7", UID: "sbx-uid", Controller: ptr.To(true)}},
+				Labels:          map[string]string{"boxe.ai/profile": "coding", "other": "x"},
+				OwnerReferences: []metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox", Name: "build-7", UID: "sbx-uid", Controller: ptr.To(true)}},
 			},
 			Spec:   corev1.PodSpec{RuntimeClassName: ptr.To("kata-qemu"), NodeName: "worker-1"},
 			Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: podIPStr},
@@ -119,7 +115,7 @@ func newWorld(t *testing.T) *world {
 		httpsRule(nil, "api.example.com"),
 		passRule([]v1alpha1.Port{443}, "pinned.example.com"),
 		httpRule("plain.example.com"))
-	p.Spec.SandboxSelector = metav1.LabelSelector{MatchLabels: map[string]string{"boxe.dev/profile": "coding"}}
+	p.Spec.SandboxSelector = metav1.LabelSelector{MatchLabels: map[string]string{"boxe.ai/profile": "coding"}}
 	w.policies = &fakePolicies{policies: []*v1alpha1.EgressPolicy{p}}
 	return w
 }

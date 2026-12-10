@@ -32,7 +32,7 @@
 #
 # The MITM CA: cert-manager issues its root and intermediate (boxe-ca.yaml)
 # and the boxe-ca-publish Deployment publishes the root as ClusterTrustBundle
-# boxe.dev:egress-mitm:primary, signer boxe.dev/egress-mitm, which every
+# boxe.ai:egress-mitm:primary, signer boxe.ai/egress-mitm, which every
 # Guest's trust bundle is made from. The certminter container mounts the
 # intermediate's Secret boxe-egress-mitm-ca-intermediate as files, re-reads
 # it every 30 seconds and serves each leaf with the intermediate; the
@@ -54,10 +54,10 @@ rules:
 - apiGroups: [""]
   resources: [pods]
   verbs: [list, watch]
-- apiGroups: [agents.x-k8s.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxes]
   verbs: [list, watch]
-- apiGroups: [boxe.boxeai.github.io]
+- apiGroups: [boxe.ai]
   resources: [egresspolicies]
   verbs: [list, watch]
 # TokenReview verifies projected ServiceAccount tokens presented by in-Guest
@@ -68,7 +68,7 @@ rules:
 # The freshness heartbeat GETs the EgressPolicy CRD: that one CRD, by name.
 - apiGroups: [apiextensions.k8s.io]
   resources: [customresourcedefinitions]
-  resourceNames: [egresspolicies.boxe.boxeai.github.io]
+  resourceNames: [egresspolicies.boxe.ai]
   verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -77,13 +77,47 @@ metadata: {name: boxe-egress}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-egress}
 subjects: [{kind: ServiceAccount, name: boxe-egress, namespace: boxe-system}]
 ---
-# The address in docs/dev/contracts/README.md: boxe-egress.boxe-system.svc:8443.
+# The address boxe-forwarder dials: boxe-egress.boxe-system.svc:8443.
 apiVersion: v1
 kind: Service
 metadata: {name: boxe-egress, namespace: boxe-system}
 spec:
   selector: {app.kubernetes.io/name: boxe-egress}
   ports: [{name: connect, port: 8443, targetPort: connect, appProtocol: http2}]
+---
+# Block SSRF destinations (IMDS, loopback, unspecified, and operator-blocked
+# CIDRs) while staying CNI-agnostic: allow cluster pods and external IPs outside
+# the blocked CIDRs with standard NetworkPolicy, plus Cilium's kube-apiserver
+# entity when Cilium is installed (Cilium's ipBlock 0.0.0.0/0 excludes host IPs).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: boxe-egress, namespace: boxe-system}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: boxe-egress}}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector: {}
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 169.254.0.0/16
+        - 127.0.0.0/8
+        - 0.0.0.0/8
+        {{- range .Values.egress.blockedCidrs }}
+        - {{ . | quote }}
+        {{- end }}
+{{- if .Capabilities.APIVersions.Has "cilium.io/v2" }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: boxe-egress-apiserver, namespace: boxe-system}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: boxe-egress}}
+  egress:
+  - toEntities: [kube-apiserver]
+{{- end }}
 ---
 # Component certificate for boxe-egress (shared by envoy, extproc, certminter).
 apiVersion: cert-manager.io/v1
@@ -108,9 +142,11 @@ spec:
   replicas: 2
   selector: {matchLabels: {app.kubernetes.io/name: boxe-egress}}
   template:
-    # boxe.dev/credential-client: the only pods the provider's NetworkPolicy
+    # boxe.ai/credential-client: the only pods the provider's NetworkPolicy
     # admits to its gRPC port.
-    metadata: {labels: {app.kubernetes.io/name: boxe-egress, boxe.dev/credential-client: "true"}}
+    metadata:
+      labels: {app.kubernetes.io/name: boxe-egress, boxe.ai/credential-client: "true"}
+      annotations: { {{- include "boxe.settingsChecksum" . -}} }
     spec:
       serviceAccountName: boxe-egress
       {{- include "boxe.platformPlacement" . | nindent 6 }}
@@ -163,7 +199,6 @@ spec:
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         args:
         - extproc
-        - --namespace=boxe-system
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
         - --sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
         - --listen=127.0.0.1:9001
@@ -173,7 +208,11 @@ spec:
         - --metrics-listen=:9091
         - --connection-log=/var/run/boxe-egress/connlog/connections.log
         - --sigv4-body-limit=1048576
+        {{- if include "boxe.identityEnabled" . }}
         - --identity-addr=boxe-identity.boxe-system.svc:9443
+        {{- else }}
+        - --identity-addr=
+        {{- end }}
         - --credential-providers=$(BOXE_CREDENTIAL_PROVIDERS)
         {{- include "boxe.freshnessTimingArgs" . | nindent 8 }}
         env:
@@ -182,9 +221,8 @@ spec:
         - {name: BOXE_SANDBOX_RUNTIME_CLASSES, valueFrom: {configMapKeyRef: {name: boxe-install, key: sandboxRuntimeClasses}}}
         - {name: BOXE_CREDENTIAL_PROVIDERS, valueFrom: {configMapKeyRef: {name: boxe-install, key: credentialProviders}}}
         - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
-        - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
         # /metrics: boxe_decisions_total and the event and connection-log
-        # counters (docs/dev/contracts/decision-event.md, Metrics). Envoy's own
+        # counters (docs/reference/decision-events.md, Metrics). Envoy's own
         # stats are on health :15021/stats/prometheus.
         ports:
         - {name: connect, containerPort: 8443}
@@ -201,10 +239,9 @@ spec:
       - name: certminter
         image: {{ include "boxe.image" . }}
         imagePullPolicy: {{ .Values.image.pullPolicy }}
-        args: [certminter, --namespace=boxe-system, --trust-domain=$(BOXE_TRUST_DOMAIN), --listen=127.0.0.1:9002, --health-listen=:8082]
+        args: [certminter, --trust-domain=$(BOXE_TRUST_DOMAIN), --listen=127.0.0.1:9002, --health-listen=:8082]
         env:
         - {name: BOXE_TRUST_DOMAIN, valueFrom: {configMapKeyRef: {name: boxe-install, key: trustDomain}}}
-        - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
         ports: [{name: minter-health, containerPort: 8082}]
         readinessProbe:
           httpGet: {path: /readyz, port: minter-health}
@@ -224,7 +261,7 @@ spec:
               name: boxe-egress-id
               items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
           - clusterTrustBundle:
-              signerName: boxe.dev/component-identity
+              signerName: boxe.ai/component-identity
               labelSelector: {}
               path: ca.pem
       # Only the certminter container mounts it.

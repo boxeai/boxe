@@ -131,7 +131,7 @@ func fakeAPI(t *testing.T) *httptest.Server {
 // with a real client-go reflector over HTTP/2 and its health check
 // shortened (HTTP2_READ_IDLE_TIMEOUT_SECONDS, HTTP2_PING_TIMEOUT_SECONDS),
 // a black-holed API connection ends the watch by closing its channel; the
-// informer's watch error handler (what boxe-node's WatchHealth listened to)
+// informer's watch error handler (what a watch-error listener would see)
 // is not called for that, while a List/Watch-call wrapper only learns of it
 // once a re-dial times out. The freshness wrapper sees the close at once.
 func TestClientGoPartition(t *testing.T) {

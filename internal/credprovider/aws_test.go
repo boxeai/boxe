@@ -175,7 +175,7 @@ func roleReq(spiffe, name, uid, arn string) *credproviderv1.FetchAWSCredentialsR
 	}
 }
 
-// staticReq is a FetchAWSCredentials for static keys, k8s.boxe.dev/<ns>/<name>,
+// staticReq is a FetchAWSCredentials for static keys, k8s.boxe.ai/<ns>/<name>,
 // which the k8s provider serves.
 func staticReq(spiffe, ns, name string) *credproviderv1.FetchAWSCredentialsRequest {
 	return &credproviderv1.FetchAWSCredentialsRequest{
@@ -367,7 +367,7 @@ func TestAWSChecks(t *testing.T) {
 		code codes.Code
 	}{
 		"no peer":                {context.Background(), roleReq(sandboxID, "build-7", sandboxUID, roleARN), codes.Unauthenticated},
-		"another component":      {peerCtx(installN, "boxe-node"), roleReq(sandboxID, "build-7", sandboxUID, roleARN), codes.Unauthenticated},
+		"another component":      {peerCtx(installN, "boxe-controller"), roleReq(sandboxID, "build-7", sandboxUID, roleARN), codes.Unauthenticated},
 		"the aws provider":       {peerCtx(installN, AWSServiceAccount), roleReq(sandboxID, "build-7", sandboxUID, roleARN), codes.Unauthenticated},
 		"egress elsewhere":       {peerCtx("team", GatewayServiceAccount), roleReq(sandboxID, "build-7", sandboxUID, roleARN), codes.Unauthenticated},
 		"gateway, other domain":  {peerCtxID(spiffeid.MustComponent("other.td", installN, GatewayServiceAccount).URL()), roleReq(sandboxID, "build-7", sandboxUID, roleARN), codes.Unauthenticated},
@@ -375,7 +375,7 @@ func TestAWSChecks(t *testing.T) {
 		"no URI":                 {f.gw, &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: sandboxID}, codes.InvalidArgument},
 		"malformed URI":          {f.gw, &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: sandboxID, Uri: credentialuri.AWSRole(roleARN) + "?x"}, codes.InvalidArgument},
 		"a k8s URI":              {f.gw, staticReq(sandboxID, team, "s3-keys"), codes.InvalidArgument},
-		"not role/":              {f.gw, &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: sandboxID, SandboxName: "build-7", SandboxUid: sandboxUID, Uri: "boxe-secret://aws.boxe.dev/user/" + roleARN}, codes.InvalidArgument},
+		"not role/":              {f.gw, &credproviderv1.FetchAWSCredentialsRequest{SandboxSpiffeId: sandboxID, SandboxName: "build-7", SandboxUid: sandboxUID, Uri: "boxe-secret://aws.boxe.ai/user/" + roleARN}, codes.InvalidArgument},
 		"not a role ARN":         {f.gw, roleReq(sandboxID, "build-7", sandboxUID, "arn:aws:iam::000000000000:user/bob"), codes.InvalidArgument},
 		"ARN short account":      {f.gw, roleReq(sandboxID, "build-7", sandboxUID, "arn:aws:iam::0000:role/r"), codes.InvalidArgument},
 		"ARN role name too long": {f.gw, roleReq(sandboxID, "build-7", sandboxUID, "arn:aws:iam::000000000000:role/"+long), codes.InvalidArgument},
@@ -414,13 +414,13 @@ func TestAWSChecks(t *testing.T) {
 		t.Fatal("FetchSecret minted or called STS")
 	}
 	// HTTP mapping: a caller refusal is UNAUTHENTICATED, so 403.
-	_, err = f.srv.FetchAWSCredentials(peerCtx(installN, "boxe-node"), roleReq(sandboxID, "build-7", sandboxUID, roleARN))
+	_, err = f.srv.FetchAWSCredentials(peerCtx(installN, "boxe-controller"), roleReq(sandboxID, "build-7", sandboxUID, roleARN))
 	if HTTPStatus(err) != 403 {
 		t.Fatalf("HTTPStatus %d", HTTPStatus(err))
 	}
 }
 
-// The k8s provider refuses an aws.boxe.dev URI on FetchAWSCredentials,
+// The k8s provider refuses an aws.boxe.ai URI on FetchAWSCredentials,
 // caller first, reading nothing (each provider serves its own URIs).
 func TestK8sRefusesAWSRole(t *testing.T) {
 	srv, c := newStatic(t, &syncBuffer{})
@@ -519,7 +519,7 @@ func TestAWSDependencyFailures(t *testing.T) {
 		"identity internal":                         {mintErr: identityStatus(codes.Internal, "SIGNING_FAILED"), code: codes.Unavailable, mints: 1},
 		"identity deadline":                         {mintErr: status.Error(codes.DeadlineExceeded, "slow"), code: codes.DeadlineExceeded, mints: 1},
 		"pod not running":                           {mintErr: identityStatus(codes.FailedPrecondition, "POD_NOT_RUNNING"), code: codes.FailedPrecondition, mints: 1},
-		"not claimed":                               {mintErr: identityStatus(codes.FailedPrecondition, "SANDBOX_NOT_CLAIMED"), code: codes.FailedPrecondition, mints: 1},
+		"ambiguous binding":                         {mintErr: identityStatus(codes.FailedPrecondition, "BINDING_AMBIGUOUS"), code: codes.FailedPrecondition, mints: 1},
 		"STS throttled":                             {stsErr: &STSError{HTTPStatus: 400, Code: "Throttling"}, code: codes.Unavailable, mints: 1},
 		"IdP unreachable from STS":                  {stsErr: &STSError{HTTPStatus: 400, Code: "IDPCommunicationError"}, code: codes.Unavailable, mints: 1},
 		"STS 500":                                   {stsErr: &STSError{HTTPStatus: 500, Code: "InternalFailure"}, code: codes.Unavailable, mints: 1},
@@ -590,7 +590,7 @@ func TestAWSRedaction(t *testing.T) {
 	var errs []string
 	call := func(r *credproviderv1.FetchAWSCredentialsRequest) {
 		srv := credproviderv1.CredentialProviderServiceServer(f.srv)
-		if strings.HasPrefix(r.Uri, "boxe-secret://k8s.boxe.dev/") {
+		if strings.HasPrefix(r.Uri, "boxe-secret://k8s.boxe.ai/") {
 			srv = static
 		}
 		if _, err := srv.FetchAWSCredentials(f.gw, r); err != nil {

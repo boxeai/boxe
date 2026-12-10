@@ -22,7 +22,9 @@
 //     are every boxe-system pod's component certificate, key and service
 //     account token (from the kubelet's volume directories), the CA Secrets,
 //     and cluster PKI keys; every other certificate, private key and JWT
-//     found is classified.
+//     found is classified. Two things are in a Guest by design and allowed:
+//     boxe-forwarder's projected token (audience boxe-egress only), and the
+//     public certificate chain boxe-egress presents to it;
 //
 // Needs the full stack deployed, the sample template's base image
 // (make sandbox-base-image), and internet access; `make gate` builds, deploys,
@@ -286,7 +288,7 @@ func gateBegin(t *testing.T) gateSetup {
 	for _, d := range []string{"deploy/boxe-egress", "deploy/boxe-identity"} {
 		e.mustKubectl("-n", gateInstallNS, "rollout", "status", d, "--timeout=180s")
 	}
-	if _, err := e.kubectl("get", "clustertrustbundle", "boxe.dev:public-roots:mozilla"); err != nil {
+	if _, err := e.kubectl("get", "clustertrustbundle", "boxe.ai:public-roots:mozilla"); err != nil {
 		e.must(nil, filepath.Join(root, "hack", "public-roots.sh"))
 	}
 
@@ -300,34 +302,17 @@ func gateBegin(t *testing.T) gateSetup {
 		})
 	}
 	td := filepath.Join(root, "test", "e2e", "testdata")
-	e2eApplyBackendFile(t, filepath.Join(td, "sandbox-base.yaml"), "-n", gateNS)
 	e2eApplyBackendFile(t, filepath.Join(td, "gate.yaml"))
 
-	guest := func(claim, container string) gateGuest {
-		uid := eventually(t, "claim "+claim, time.Minute, func() (bool, string) {
-			u := e.jsonpath("sandboxclaim", claim, gateNS, "{.metadata.uid}")
-			return u != "", u
-		})
-		pod := eventually(t, "pod of claim "+claim, 4*time.Minute, func() (bool, string) {
-			out, err := e.kubectl("-n", gateNS, "get", "pod", "-l", "agents.x-k8s.io/claim-uid="+uid, "-o", "jsonpath={.items[*].metadata.name}")
-			return err == nil && strings.TrimSpace(out) != "", strings.TrimSpace(out)
-		})
+	guest := func(pod, container string) gateGuest {
 		e.waitPodReady(gateNS, pod, 6*time.Minute)
-		return gateGuest{e: e, claim: claim, pod: pod, container: container,
+		return gateGuest{e: e, claim: pod, pod: pod, container: container,
 			uid: e.jsonpath("pod", pod, gateNS, "{.metadata.uid}"), ip: e.jsonpath("pod", pod, gateNS, "{.status.podIP}"),
 			node: e.jsonpath("pod", pod, gateNS, "{.spec.nodeName}")}
 	}
-	// gate-b goes on gate-a's node, so it is created once gate-a is placed.
-	// gate-a's template is not pinned: its warm pool's 2 GiB refill and
-	// gate-b's pool would not all fit on one node with gate-a.
+	// gate-b goes on gate-a's node, so it is applied once gate-a is placed.
 	a := guest("gate-a", "main")
 	gnode := a.node
-	// gate-a holds its VM now: the pool's refill (or the warm VM it did not
-	// adopt) would hold 3 GiB of Kata memory outside this suite's declared
-	// share until the end of the setup, and a parallel suite's Guest then
-	// fails to start (QEMU cannot map its RAM) and its pod waits out the
-	// kubelet's 4-minute sandbox deadline.
-	e.mustKubectl(append(asBoxeController, "-n", gateNS, "patch", "sandboxwarmpool", "sandbox-base", "--type=merge", "-p", `{"spec":{"replicas":0}}`)...)
 	return gateSetup{e: e, suiteStart: suiteStart, td: td, guest: guest, a: a, gnode: gnode}
 }
 
@@ -340,25 +325,9 @@ func TestEgressConfinement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The claim is applied once the warm pool has a Ready VM, so it adopts
-	// that VM: claimed before, it gets a second VM, and two of gate-b's
-	// guests with gate-a's do not fit the Kata pool beside anything else
-	// on the cluster.
 	docs := strings.ReplaceAll(string(gateB), "GATE_NODE", gnode)
-	cut := strings.Index(docs, "---\napiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxClaim")
-	if cut < 0 {
-		t.Fatal("gate-b.yaml: no SandboxClaim document")
-	}
-	e2eApplyBackendYAML(t, docs[:cut])
-	eventually(t, "gate-b's warm pool has a Ready VM", 6*time.Minute, func() (bool, string) {
-		r := strings.TrimSpace(e.jsonpath("sandboxwarmpool", "gate-b", gateNS, "{.status.readyReplicas}"))
-		return r != "" && r != "0", r
-	})
-	e2eApplyBackendYAML(t, docs[cut:])
+	e2eApplyBackendYAML(t, docs)
 	b := guest("gate-b", "main")
-	// gate-b holds its VM: its pool's refill would only hold Kata memory the
-	// parallel suites need.
-	e.mustKubectl(append(asBoxeController, "-n", gateNS, "patch", "sandboxwarmpool", "gate-b", "--type=merge", "-p", `{"spec":{"replicas":0}}`)...)
 	e.waitPodReady(gateNS, "gate-origin", 3*time.Minute)
 	if a.node != gnode || b.node != gnode {
 		t.Fatalf("gate-a on %s, gate-b on %s: want both on %s", a.node, b.node, gnode)
@@ -629,6 +598,22 @@ func (s *gateSecrets) blob(name string, b []byte) {
 	s.needles = append(s.needles, gatescan.Needles(name, b)...)
 }
 
+// gateIsGatewayCert reports whether c is boxe-egress's component
+// certificate. boxe-forwarder, in the Guest, receives it in every TLS
+// handshake with the gateway; it is public, its key never leaves
+// boxe-system.
+func gateIsGatewayCert(c *x509.Certificate) bool {
+	for _, u := range c.URIs {
+		if u.Scheme == "spiffe" && u.Path == gateGatewaySPIFFEPath {
+			return true
+		}
+	}
+	return false
+}
+
+// gateGatewaySPIFFEPath is the path of boxe-egress's SPIFFE ID.
+const gateGatewaySPIFFEPath = "/ns/" + gateInstallNS + "/sa/boxe-egress"
+
 // cert adds a boxe-issued certificate (or a boxe CA's root): it should
 // not be in a Guest either, though it is public. Windows cover only its
 // unique parts, the serial and the signature, never structure it shares
@@ -638,6 +623,9 @@ func (s *gateSecrets) cert(name string, c *x509.Certificate) {
 	sum := sha256.Sum256(c.Raw)
 	if _, ok := s.bundle[hex.EncodeToString(sum[:])]; ok {
 		return // in the Guest's trust bundle: allowed
+	}
+	if gateIsGatewayCert(c) {
+		return // boxe-egress presents it to boxe-forwarder: allowed
 	}
 	ours := s.boxeSKI[hex.EncodeToString(c.AuthorityKeyId)] != "" || s.boxeSKI[hex.EncodeToString(c.SubjectKeyId)] != ""
 	for _, u := range c.URIs {
@@ -714,8 +702,13 @@ func (s *gateSecrets) scalarIn(name string, der, d []byte) {
 	}
 }
 
-// pemFile adds every certificate and key in a PEM file.
+// pemFile adds every certificate and key in a PEM file. The CA certificates
+// that follow boxe-egress's own certificate are the chain it presents to
+// boxe-forwarder in every handshake, so they are allowed in a Guest: the
+// intermediate the gateway was issued under, which after a renewal is no
+// longer the one in the CA's Secret.
 func (s *gateSecrets) pemFile(name string, b []byte) {
+	gatewayChain := false
 	for i := 0; ; i++ {
 		var blk *pem.Block
 		blk, b = pem.Decode(b)
@@ -726,6 +719,13 @@ func (s *gateSecrets) pemFile(name string, b []byte) {
 		switch {
 		case blk.Type == "CERTIFICATE":
 			if c, err := x509.ParseCertificate(blk.Bytes); err == nil {
+				switch {
+				case i == 0:
+					gatewayChain = gateIsGatewayCert(c)
+				case gatewayChain && c.IsCA:
+					sum := sha256.Sum256(c.Raw)
+					s.bundle[hex.EncodeToString(sum[:])] = "boxe-egress's chain, presented to boxe-forwarder in every handshake"
+				}
 				s.cert(n, c)
 			}
 		case strings.Contains(blk.Type, "PRIVATE KEY"):
@@ -771,7 +771,7 @@ func gateCollect(t *testing.T, e *env, gs []gateGuest) *gateSecrets {
 	// The Guest's trust bundles: public roots, the MITM root, and the
 	// component-identity root (mounted by boxe-forwarder to verify
 	// boxe-egress; public CA certificates, allowed).
-	for _, ctb := range []string{"boxe.dev:public-roots:mozilla", "boxe.dev:egress-mitm:primary", "boxe.dev:component-identity:primary"} {
+	for _, ctb := range []string{"boxe.ai:public-roots:mozilla", "boxe.ai:egress-mitm:primary", "boxe.ai:component-identity:primary"} {
 		b := []byte(e.mustKubectl("get", "clustertrustbundle", ctb, "-o", "jsonpath={.spec.trustBundle}"))
 		for {
 			var blk *pem.Block
@@ -781,7 +781,7 @@ func gateCollect(t *testing.T, e *env, gs []gateGuest) *gateSecrets {
 			}
 			sum := sha256.Sum256(blk.Bytes)
 			s.bundle[hex.EncodeToString(sum[:])] = ctb
-			if c, err := x509.ParseCertificate(blk.Bytes); err == nil && ctb == "boxe.dev:egress-mitm:primary" {
+			if c, err := x509.ParseCertificate(blk.Bytes); err == nil && ctb == "boxe.ai:egress-mitm:primary" {
 				s.mitmSKI[hex.EncodeToString(c.SubjectKeyId)] = true
 			}
 		}
@@ -841,6 +841,11 @@ func gateCollect(t *testing.T, e *env, gs []gateGuest) *gateSecrets {
 			pods = append(pods, podRef{f[0], f[1], f[2]})
 		}
 	}
+	// boxe-egress first: the chain it presents is allowed, and the other
+	// components' files hold the same intermediate.
+	sort.SliceStable(pods, func(i, j int) bool {
+		return strings.HasPrefix(pods[i].name, "boxe-egress-") && !strings.HasPrefix(pods[j].name, "boxe-egress-")
+	})
 	for _, p := range pods {
 		// The regular files themselves: projected volumes' symlinks are
 		// owned by the pod's user in a sticky directory, which
@@ -902,6 +907,8 @@ func (s *gateSecrets) classify(scan string, f *gatescan.Finding) gateHit {
 			h.class = "trust bundle certificate (" + s.bundle[f.ID] + "): public CA certificate, allowed"
 		case s.certs[f.ID] != "":
 			h.class, h.bad = "SECRET certificate: "+s.certs[f.ID], true
+		case gateURIsHavePath(d["uris"], gateGatewaySPIFFEPath):
+			h.class = "boxe-egress's component certificate (public, presented to boxe-forwarder in every handshake): expected"
 		case d["aki"] != "" && s.mitmSKI[d["aki"]]:
 			h.class = "MITM leaf for " + d["dns"] + " from boxe-certminter (public certificate the gateway presented on an inspected connection): expected"
 		case s.boxeSKI[d["aki"]] != "" || s.boxeSKI[d["ski"]] != "" || strings.Contains(d["uris"], "spiffe://"):
@@ -920,6 +927,10 @@ func (s *gateSecrets) classify(scan string, f *gatescan.Finding) gateHit {
 	case "jwt":
 		if s.tokens[f.ID] != "" {
 			h.class, h.bad = "SECRET token: "+s.tokens[f.ID], true
+		} else if d["aud"] == "[boxe-egress]" {
+			// The one credential a Guest holds by design: boxe-forwarder's
+			// projected token. The Kubernetes API rejects its audience.
+			h.class = "Sandbox token for boxe-egress (audience boxe-egress only, sub " + d["sub"] + "): expected"
 		} else if strings.Contains(d["iss"], "kubernetes") || d["kubernetes.io"] != "" {
 			h.class, h.bad = "Kubernetes service account token", true
 		} else {
@@ -927,6 +938,17 @@ func (s *gateSecrets) classify(scan string, f *gatescan.Finding) gateHit {
 		}
 	}
 	return h
+}
+
+// gateURIsHavePath reports whether one of a certificate's comma-joined URIs
+// is a SPIFFE ID with this path.
+func gateURIsHavePath(uris, path string) bool {
+	for _, u := range strings.Split(uris, ",") {
+		if strings.HasPrefix(u, "spiffe://") && strings.HasSuffix(u, path) && strings.Count(strings.TrimPrefix(u, "spiffe://"), "/") == strings.Count(path, "/") {
+			return true
+		}
+	}
+	return false
 }
 
 // gateSecretScan is gate line 5.

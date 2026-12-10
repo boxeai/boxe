@@ -11,6 +11,7 @@ import (
 
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/boxeai/boxe/internal/installsettings"
 	"github.com/boxeai/boxe/internal/sandboxtoken"
 )
 
@@ -49,13 +50,13 @@ func runIdentityKeys(ctx context.Context, args []string) error {
 	var pool *sandboxtoken.Pool
 	switch verb {
 	case "list":
-		pool, err = sandboxtoken.ReadSecret(ctx, cs, c.namespace, c.tokenSecret)
+		pool, err = sandboxtoken.ReadSecret(ctx, cs, installsettings.Namespace, c.tokenSecret)
 	case "add":
 		var k *sandboxtoken.Key
 		if k, err = sandboxtoken.GenerateKey(*bits, now); err != nil {
 			return err
 		}
-		pool, err = sandboxtoken.UpdateSecret(ctx, cs, c.namespace, c.tokenSecret, func(p *sandboxtoken.Pool) error { return p.Add(k) })
+		pool, err = sandboxtoken.UpdateSecret(ctx, cs, installsettings.Namespace, c.tokenSecret, func(p *sandboxtoken.Pool) error { return p.Add(k) })
 		if err == nil {
 			fmt.Fprintf(os.Stderr, "added %s (not signing); activate it once relying parties have refetched the JWKS\n", k.ID)
 		}
@@ -63,7 +64,7 @@ func runIdentityKeys(ctx context.Context, args []string) error {
 		if *keyID == "" {
 			return errors.New("--key-id is required")
 		}
-		pool, err = sandboxtoken.UpdateSecret(ctx, cs, c.namespace, c.tokenSecret, func(p *sandboxtoken.Pool) error {
+		pool, err = sandboxtoken.UpdateSecret(ctx, cs, installsettings.Namespace, c.tokenSecret, func(p *sandboxtoken.Pool) error {
 			if verb == "activate" {
 				return p.Activate(*keyID, now)
 			}

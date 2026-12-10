@@ -2,7 +2,7 @@
 
 // The Guest trust bundle, from inside Kata Guests: a class-made Sandbox pod
 // has no init container; its /etc/boxe/trust/ca-bundle.pem is exactly the
-// public roots (every boxe.dev/public-roots ClusterTrustBundle) plus the
+// public roots (every boxe.ai/public-roots ClusterTrustBundle) plus the
 // interception roots, and boxe-mitm.pem the interception roots alone;
 // inspected HTTPS works through the Egress Gateway. A public root published
 // later is in the bundle of a Sandbox started after the next publisher run,
@@ -97,7 +97,7 @@ func gtSandbox(t *testing.T, name string, wait bool) {
 
 func gtSandboxOf(t *testing.T, name, class string, wait bool) {
 	t.Helper()
-	carKubectl(t, fmt.Sprintf(`apiVersion: boxe.boxeai.github.io/v1alpha1
+	carKubectl(t, fmt.Sprintf(`apiVersion: boxe.ai/v1alpha1
 kind: Sandbox
 metadata: {name: %s, namespace: %s}
 spec:
@@ -107,9 +107,9 @@ spec:
 	if !wait {
 		return
 	}
-	if out, err := carKubectlTry("", "-n", gtNS, "wait", "--for=condition=Ready", "sandbox.boxe.boxeai.github.io/"+name, "--timeout=300s"); err != nil {
-		st, _ := carKubectlTry("", "-n", gtNS, "get", "sandbox.boxe.boxeai.github.io/"+name, "-o", "jsonpath={.status}")
-		pods, _ := carKubectlTry("", "-n", gtNS, "get", "pods,sandboxclaims", "-o", "wide")
+	if out, err := carKubectlTry("", "-n", gtNS, "wait", "--for=condition=Ready", "sandbox.boxe.ai/"+name, "--timeout=300s"); err != nil {
+		st, _ := carKubectlTry("", "-n", gtNS, "get", "sandbox.boxe.ai/"+name, "-o", "jsonpath={.status}")
+		pods, _ := carKubectlTry("", "-n", gtNS, "get", "pods,sandboxes.boxe.ai", "-o", "wide")
 		ev, _ := carKubectlTry("", "-n", gtNS, "get", "events", "--sort-by=.lastTimestamp")
 		t.Fatalf("Sandbox %s not Ready: %v %s\nstatus: %s\n%s\n%s", name, err, out, st, pods, ev)
 	}
@@ -123,20 +123,20 @@ func gtExec(t *testing.T, sandbox, cmd string) string {
 // Disruptive, runs alone: deletes the Guest trust bundle and re-keys the interception CA.
 func TestGuestTrust(t *testing.T) {
 	t.Cleanup(func() {
-		_, _ = carKubectlTry("", "delete", "clustertrustbundle", "boxe.dev:public-roots:e2e-gtrust", "--ignore-not-found")
+		_, _ = carKubectlTry("", "delete", "clustertrustbundle", "boxe.ai:public-roots:e2e-gtrust", "--ignore-not-found")
 		_, _ = carKubectlTry("", "-n", carSys, "scale", "deployment", "boxe-ca-publish", "--replicas=1")
 		_, _ = carKubectlTry("", "-n", carSys, "rollout", "status", "deployment/boxe-ca-publish", "--timeout=120s")
 		if os.Getenv("BOXE_E2E_KEEP") == "" {
 			_, _ = carKubectlTry("", "delete", "namespace", gtNS, "--ignore-not-found", "--wait=false")
-			_, _ = carKubectlTry("", "delete", "sandboxclass.boxe.boxeai.github.io", "e2e-gtrust", "e2e-gtrust-docker", "--ignore-not-found")
+			_, _ = carKubectlTry("", "delete", "sandboxclass.boxe.ai", "e2e-gtrust", "e2e-gtrust-docker", "--ignore-not-found")
 		}
 	})
 	e2eCreateSandboxNS(t, gtNS)
 	carKubectl(t, fmt.Sprintf(`apiVersion: v1
 kind: Namespace
-metadata: {name: %[1]s, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: %[1]s, labels: {boxe.ai/enabled: "true"}}
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: e2e-gtrust}
 spec:
@@ -145,7 +145,7 @@ spec:
   resources:
     default: {cpu: 500m, memory: 512Mi}
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: e2e-gtrust-docker}
 spec:
@@ -161,7 +161,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: use-e2e-gtrust, namespace: %[1]s}
 rules:
-- {apiGroups: [boxe.boxeai.github.io], resources: [sandboxclasses], resourceNames: [e2e-gtrust, e2e-gtrust-docker], verbs: [use]}
+- {apiGroups: [boxe.ai], resources: [sandboxclasses], resourceNames: [e2e-gtrust, e2e-gtrust-docker], verbs: [use]}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -169,21 +169,21 @@ metadata: {name: use-e2e-gtrust, namespace: %[1]s}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: use-e2e-gtrust}
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}]
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: e2e-gtrust, namespace: %[1]s}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/class: e2e-gtrust}}
+  sandboxSelector: {matchLabels: {boxe.ai/class: e2e-gtrust}}
   rules:
   - https:
       hosts: [example.com]
       routes: [{methods: [GET]}]
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: e2e-gtrust-docker, namespace: %[1]s}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/class: e2e-gtrust-docker}}
+  sandboxSelector: {matchLabels: {boxe.ai/class: e2e-gtrust-docker}}
   rules:
   - https:
       hosts: [example.com]
@@ -192,8 +192,8 @@ spec:
   - https:
       hosts: [registry-1.docker.io, auth.docker.io, production.cloudflare.docker.com, production.cloudfront.docker.com]
 `, gtNS), "apply", "-f", "-")
-	if _, err := carKubectlTry("", "wait", "--for=condition=Accepted", "sandboxclass.boxe.boxeai.github.io/e2e-gtrust", "sandboxclass.boxe.boxeai.github.io/e2e-gtrust-docker", "--timeout=60s"); err != nil {
-		class, _ := carKubectlTry("", "get", "sandboxclass.boxe.boxeai.github.io/e2e-gtrust", "-o", "yaml")
+	if _, err := carKubectlTry("", "wait", "--for=condition=Accepted", "sandboxclass.boxe.ai/e2e-gtrust", "sandboxclass.boxe.ai/e2e-gtrust-docker", "--timeout=60s"); err != nil {
+		class, _ := carKubectlTry("", "get", "sandboxclass.boxe.ai/e2e-gtrust", "-o", "yaml")
 		pods, _ := carKubectlTry("", "-n", carSys, "get", "pods", "-l", "app.kubernetes.io/name=boxe-controller", "-o", "wide")
 		logs, _ := carKubectlTry("", "-n", carSys, "logs", "deploy/boxe-controller", "--tail=60")
 		t.Fatalf("SandboxClass e2e-gtrust not Accepted: %v\n%s\n%s\n%s", err, class, pods, logs)
@@ -216,12 +216,12 @@ spec:
 				}
 			}
 		}
-		want := gtFingerprints(gtBundles(t, "boxe.dev/public-roots") + gtBundles(t, "boxe.dev/egress-mitm"))
+		want := gtFingerprints(gtBundles(t, "boxe.ai/public-roots") + gtBundles(t, "boxe.ai/egress-mitm"))
 		got := gtFingerprints(gtExec(t, "gt-a", "cat /etc/boxe/trust/ca-bundle.pem"))
 		if !slices.Equal(got, want) {
 			t.Fatalf("the Guest bundle holds %d roots, want the %d public and interception roots", len(got), len(want))
 		}
-		if m := gtFingerprints(gtExec(t, "gt-a", "cat /etc/boxe/trust/boxe-mitm.pem")); !slices.Equal(m, gtFingerprints(gtBundles(t, "boxe.dev/egress-mitm"))) {
+		if m := gtFingerprints(gtExec(t, "gt-a", "cat /etc/boxe/trust/boxe-mitm.pem")); !slices.Equal(m, gtFingerprints(gtBundles(t, "boxe.ai/egress-mitm"))) {
 			t.Fatalf("boxe-mitm.pem is not the interception bundle")
 		}
 		out := gtExec(t, "gt-a", "curl -sS -m 20 -v -o /dev/null -w 'status=%{http_code}' https://example.com/ 2>&1")
@@ -234,14 +234,14 @@ spec:
 		ca := newE2ECA(t)
 		carKubectl(t, fmt.Sprintf(`apiVersion: certificates.k8s.io/v1
 kind: ClusterTrustBundle
-metadata: {name: "boxe.dev:public-roots:e2e-gtrust"}
+metadata: {name: "boxe.ai:public-roots:e2e-gtrust"}
 spec:
-  signerName: boxe.dev/public-roots
+  signerName: boxe.ai/public-roots
   trustBundle: |
 %s`, indent(ca, "    ")), "apply", "-f", "-")
 		fp := gtFingerprints(ca)[0]
 		carEventually(t, 30*time.Second, "the Guest bundle gains the new public root", func() (bool, string) {
-			got := gtFingerprints(gtBundles(t, "boxe.dev/guest-trust"))
+			got := gtFingerprints(gtBundles(t, "boxe.ai/guest-trust"))
 			return slices.Contains(got, fp), fmt.Sprintf("%d roots", len(got))
 		})
 		gtSandbox(t, "gt-b", true)
@@ -254,9 +254,9 @@ spec:
 			return slices.Contains(got, fp), fmt.Sprintf("%d roots", len(got))
 		}
 		carEventually(t, 2*time.Minute, "a running Guest's bundle gains the new public root", inRunning)
-		carKubectl(t, "", "delete", "clustertrustbundle", "boxe.dev:public-roots:e2e-gtrust")
+		carKubectl(t, "", "delete", "clustertrustbundle", "boxe.ai:public-roots:e2e-gtrust")
 		carEventually(t, 30*time.Second, "the Guest bundle drops the withdrawn public root", func() (bool, string) {
-			got := gtFingerprints(gtBundles(t, "boxe.dev/guest-trust"))
+			got := gtFingerprints(gtBundles(t, "boxe.ai/guest-trust"))
 			return !slices.Contains(got, fp), fmt.Sprintf("%d roots", len(got))
 		})
 		carEventually(t, 2*time.Minute, "a running Guest's bundle loses the withdrawn root", func() (bool, string) {
@@ -274,7 +274,7 @@ spec:
 	// running; what each had loaded before does not.
 	t.Run("the interception root is re-keyed", func(t *testing.T) {
 		pool := func() []string {
-			return gtFingerprints(gtBundles(t, "boxe.dev/egress-mitm"))
+			return gtFingerprints(gtBundles(t, "boxe.ai/egress-mitm"))
 		}
 		secretCrt := func(secret, key string) string {
 			out, err := carKubectlTry("", "-n", carSys, "get", "secret", secret, "-o", "jsonpath={.data."+strings.ReplaceAll(key, ".", `\.`)+"}")
@@ -295,7 +295,7 @@ spec:
 		// Its 2 GiB would leave no room in the VM's Kata memory for the
 		// next case's Sandbox.
 		t.Cleanup(func() {
-			_, _ = carKubectlTry("", "-n", gtNS, "delete", "sandbox.boxe.boxeai.github.io", "gt-d", "--wait=true", "--timeout=120s")
+			_, _ = carKubectlTry("", "-n", gtNS, "delete", "sandbox.boxe.ai", "gt-d", "--wait=true", "--timeout=120s")
 		})
 		// The system store only (no trust variables), a frozen copy of the
 		// Guest's trust (the negative case), and a new process in the
@@ -364,7 +364,7 @@ spec:
 			return len(after) == 1 && after[0] != before[0], fmt.Sprintf("%v", after)
 		})
 		added := after[0]
-		if g := gtFingerprints(gtBundles(t, "boxe.dev/guest-trust")); !slices.Contains(g, added) || slices.Contains(g, before[0]) {
+		if g := gtFingerprints(gtBundles(t, "boxe.ai/guest-trust")); !slices.Contains(g, added) || slices.Contains(g, before[0]) {
 			t.Fatal("the Guest bundle does not hold the new interception root alone")
 		}
 		// Restarted gateways mount the new intermediate and hold no cached
@@ -420,7 +420,7 @@ spec:
 			_, _ = carKubectlTry("", "-n", carSys, "scale", "deployment", "boxe-ca-publish", "--replicas=1")
 			_, _ = carKubectlTry("", "-n", carSys, "rollout", "status", "deployment/boxe-ca-publish", "--timeout=120s")
 		})
-		carKubectl(t, "", "delete", "clustertrustbundle", "boxe.dev:guest-trust:primary")
+		carKubectl(t, "", "delete", "clustertrustbundle", "boxe.ai:guest-trust:primary")
 		gtSandbox(t, "gt-c", false)
 		// Once the kubelet has failed to mount the bundle, the container
 		// cannot have started.
@@ -437,7 +437,7 @@ spec:
 			t.Fatalf("no FailedMount for the Guest bundle; events: %s", events)
 		}
 		gtScalePublisher(t, 1)
-		carKubectl(t, "", "-n", gtNS, "wait", "--for=condition=Ready", "sandbox.boxe.boxeai.github.io/gt-c", "--timeout=300s")
+		carKubectl(t, "", "-n", gtNS, "wait", "--for=condition=Ready", "sandbox.boxe.ai/gt-c", "--timeout=300s")
 	})
 }
 

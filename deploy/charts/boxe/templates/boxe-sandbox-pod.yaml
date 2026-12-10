@@ -1,19 +1,16 @@
-# Sandbox pod admission (docs/dev/contracts/sandbox-pod-admission.md).
+# Sandbox pod admission (docs/dev/architecture.md, section 8).
 # Every pod that is, or claims to be, a Sandbox's pod must be a Kata VM with
 # no Kubernetes credentials that the kubelet never connects into. The threat
 # table (docs/security.md rows 1, 3 and 11) rests on these fields, and the
 # renderer that writes them is not trusted to be right.
 #
-# Which pods: any pod with an owner reference into agent-sandbox's API groups
-# (agents.x-k8s.io, extensions.agents.x-k8s.io; controller or not), any label
-# or annotation under agents.x-k8s.io/ (sandbox-name-hash, claim-uid,
-# warm-pool-sandbox, claim-name). That covers
-# every pod agent-sandbox creates for a Sandbox, warm or claimed (with a
-# Sandbox controller owner and the name-hash label), and a pod created by
-# hand with those markers to pass for one. boxe.dev/ labels alone do not make a pod a Sandbox's:
-# components and their clients carry them (boxe.dev/credential-client), and a
-# pod without the owner reference is NotSandbox to boxe (no identity, no
-# egress, docs/dev/contracts/sandbox-binding.md).
+# Which pods: any pod with an owner reference into boxe.ai/ (controller or not)
+# or carrying label boxe.ai/class or boxe.ai/sandbox. That covers every pod
+# boxe-controller creates for a Sandbox and any pod created by hand with those
+# markers to pass for one. Other boxe.ai/ labels alone (such as
+# boxe.ai/credential-client on component pods) do not make a pod a Sandbox's,
+# and a pod without a Sandbox owner reference is NotSandbox to boxe (no
+# identity, no egress, internal/sandboxbinding).
 #
 # On UPDATE the policy applies only when the update makes a pod claim to be a
 # Sandbox's: the fields it checks cannot change on a pod, so an update of a
@@ -54,7 +51,7 @@
 # Sandbox's gets no egress and no Sandbox Tokens. Only cluster admins create
 # objects in these namespaces.
 #
-# Elsewhere the agent-sandbox controller is not exempt: nothing is.
+# Elsewhere boxe-controller is not exempt: nothing is.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: boxe-sandbox-pod}
@@ -70,17 +67,15 @@ spec:
   matchConditions:
   - name: is-or-claims-a-sandbox-pod
     expression: >-
-      object.metadata.?ownerReferences.orValue([]).exists(r,
-        r.apiVersion.startsWith('agents.x-k8s.io/') || r.apiVersion.startsWith('extensions.agents.x-k8s.io/')) ||
-      object.metadata.?labels.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/')) ||
-      object.metadata.?annotations.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/'))
+      object.metadata.?ownerReferences.orValue([]).exists(r, r.apiVersion.startsWith('boxe.ai/')) ||
+      object.metadata.?labels[?'boxe.ai/class'].hasValue() ||
+      object.metadata.?labels[?'boxe.ai/sandbox'].hasValue()
   - name: on-update-newly-claims
     expression: >-
       request.operation == 'CREATE' || !(
-        oldObject.metadata.?ownerReferences.orValue([]).exists(r,
-          r.apiVersion.startsWith('agents.x-k8s.io/') || r.apiVersion.startsWith('extensions.agents.x-k8s.io/')) ||
-        oldObject.metadata.?labels.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/')) ||
-        oldObject.metadata.?annotations.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/')))
+        oldObject.metadata.?ownerReferences.orValue([]).exists(r, r.apiVersion.startsWith('boxe.ai/')) ||
+        oldObject.metadata.?labels[?'boxe.ai/class'].hasValue() ||
+        oldObject.metadata.?labels[?'boxe.ai/sandbox'].hasValue())
   variables:
   - name: allowedText
     expression: params.?data[?'sandboxRuntimeClasses'].orValue('')

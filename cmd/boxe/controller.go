@@ -14,8 +14,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/decisionlog"
@@ -37,7 +35,7 @@ func runController(ctx context.Context, args []string, log *slog.Logger) error {
 	fs := flag.NewFlagSet("controller", flag.ExitOnError)
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file; empty means in-cluster")
 	// A Sandbox's reconcile makes a dozen API calls, and every change to its
-	// pod, agent Sandbox or certificate record starts one: client-go's
+	// pod or agent-sandbox Sandbox starts one: client-go's
 	// default of 5 requests a second made each start wait on the limiter.
 	kubeQPS := fs.Float64("kube-api-qps", 50, "requests per second to the API server, sustained")
 	kubeBurst := fs.Int("kube-api-burst", 100, "requests to the API server in a burst")
@@ -60,12 +58,7 @@ func runController(ctx context.Context, args []string, log *slog.Logger) error {
 	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
 		return err
 	}
-	var cfg *rest.Config
-	if *kubeconfig == "" {
-		cfg, err = rest.InClusterConfig()
-	} else {
-		cfg, err = clientcmd.BuildConfigFromFlags("", *kubeconfig)
-	}
+	cfg, err := kubeConfig(*kubeconfig)
 	if err != nil {
 		return err
 	}

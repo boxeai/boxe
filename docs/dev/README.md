@@ -38,7 +38,7 @@ cmd/boxe/              Single multi-command server binary (`ca-publish`, `certmi
 cmd/boxectl/           Workstation and CI CLI binary
 internal/<package>/    Core packages; pure decision logic kept free of I/O
 deploy/charts/boxe/    Helm chart (templates/, crds/, envoy/, tests/)
-deploy/                kind/, kata/, agent-sandbox/, monitoring/
+deploy/                kind/, kata/, monitoring/
 hack/                  Cluster, registry, release, fuzz, and mutation scripts
 test/e2e/              End-to-end suites in Kata pods on kind (build tag: e2e)
 images/sandbox-base/   Guest base image
@@ -53,7 +53,7 @@ Forked code keeps its licence header and is listed in [`NOTICE`](../../NOTICE).
 boxe develops on kind inside a Lima VM (Kata requires `/dev/kvm`, which Docker Desktop lacks). On Apple Silicon, nested virtualisation is used.
 
 ```sh
-make cluster-up              # Lima VM, kind + Cilium, Kata, agent-sandbox, cert-manager, audit log
+make cluster-up              # Lima VM, kind + Cilium, Kata, cert-manager, audit log
 eval "$(hack/env.sh)"        # sets DOCKER_HOST for the VM's Docker
 make deploy                  # or `make gate`, which builds, pushes, deploys, and runs e2e
 kubectl --context kind-boxe get nodes
@@ -91,7 +91,7 @@ Stop your own processes by PID, never with broad `pkill` patterns.
 
 | Target | Purpose |
 |---|---|
-| `make check` | Single local entry point: `test`, `policy-test`, `build`, `lint`, `verify` (no cluster needed). |
+| `make check` | Single local entry point: `test`, `policy-test`, `threat-mutations`, `build`, `lint`, `verify` (no cluster needed). |
 | `make build` | Build all `cmd/` binaries for `linux/$(ARCH)` into `bin/linux_$(ARCH)/`. |
 | `make test` | `make render`, `make chart-test`, and `go test ./...` (unit, envtest, example policies). |
 | `make render` | Render chart with `deploy/kind/boxe-values.yaml` into `bin/chart/boxe/templates/` (read by Go install-consistency tests). |
@@ -110,13 +110,13 @@ Stop your own processes by PID, never with broad `pkill` patterns.
 
 ## Testing and the gate
 
-Test cheapest layers first: unit (`go test ./internal/...`) → chart (`make chart-test`) → install-vs-code & envtest (`make test`) → offline policy (`make policy-test`) → threat mutations (`hack/threat-mutations.sh`) → fuzz (`make fuzz`) → e2e (`make e2e`).
+Test cheapest layers first: unit (`go test ./internal/...`) → chart (`make chart-test`) → install-vs-code & envtest (`make test`) → offline policy (`make policy-test`) → threat mutations (`make threat-mutations`) → fuzz (`make fuzz`) → e2e (`make e2e`).
 
 ### The gate
 
 `make gate` is the pre-merge check; `make gate-full GATE_TIMING=production` is the full release check. Hold the cluster lock for both.
 
-1. **Deploy (`make gate-deploy`):** GCs the VM registry, builds/pushes all images, cleans leftover `boxe-e2e-` namespaces, publishes public roots, Helm-upgrades `boxe` (replacing immutable `boxe-install` + restarting kubelets if settings changed), installs the e2e upstream CA, and restarts components.
+1. **Deploy (`make gate-deploy`):** GCs the VM registry, builds/pushes all images, cleans leftover `boxe-e2e-` namespaces, publishes public roots, Helm-upgrades `boxe` (replacing `boxe-install` if its trust domain differs), installs the e2e upstream CA, and restarts components.
 2. **Suite selection (`hack/e2e-select.sh`):**
    - `make gate` runs the smoke suites plus suites mapped to changed paths in `test/e2e/select.conf` (every suite if a changed path is unmapped; nothing and no deploy if only docs changed). `GATE_RUN=<regexp>` overrides selection.
    - `make gate-full` runs every suite: **Disruptive** suites sequentially first, then **Isolated** suites in parallel (`E2E_PARALLEL=4`, bounded by the 10 GiB Kata huge-page pool in `test/e2e/parallel_test.go`).
@@ -126,9 +126,9 @@ Key e2e environment switches: `BOXE_E2E_KEEP=1` (keep namespaces), `BOXE_E2E_REB
 
 ## Releases
 
-Tagged `v<MAJOR.MINOR.PATCH[-PRERELEASE]>`. `hack/release.sh` builds `linux/amd64` and `linux/arm64` binaries and images (`Dockerfile.release`), verifies and packages the Helm chart, and pushes to `RELEASE_REGISTRY` (default `ghcr.io/<owner>/boxe`) with SLSA provenance, SBOMs, and `bin/release/<version>/digests.txt`.
+Tagged `v<MAJOR.MINOR.PATCH[-PRERELEASE]>`. `hack/release.sh` builds `linux/amd64` and `linux/arm64` binaries and images (`Dockerfile.release`), verifies and packages the Helm chart, and pushes to `RELEASE_REGISTRY` (default `ghcr.io/<owner>/boxe`) with SLSA provenance, SBOMs, and `bin/release/<version>/digests.txt`. It also builds `boxectl` for Linux and macOS (`amd64`, `arm64`) into `bin/release/<version>/boxectl/` with a checksums file.
 
-To cut a release: run `make gate-full GATE_TIMING=production`, then push an annotated `v*` tag. `.github/workflows/release.yaml` re-runs CI checks, publishes images and chart via `hack/release.sh`, and keyless-signs every digest with `cosign`. First-time packages on GHCR must be switched to public in GitHub settings.
+To cut a release: run `make gate-full GATE_TIMING=production`, then push an annotated `v*` tag. `.github/workflows/release.yaml` re-runs CI checks, publishes images and chart via `hack/release.sh`, keyless-signs every digest with `cosign`, and creates the GitHub release with the `boxectl` binaries, their checksums, and the checksums' `cosign` bundle. First-time packages on GHCR must be switched to public in GitHub settings.
 
 ## Docs and website
 

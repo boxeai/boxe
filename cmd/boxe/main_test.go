@@ -42,8 +42,6 @@ func TestDispatchUsageAndVersion(t *testing.T) {
 
 	t.Run("invalid sub-subcommands exit 2", func(t *testing.T) {
 		for _, args := range [][]string{
-			{"ca"},
-			{"ca", "bogus"},
 			{"forwarder", "bogus"},
 			{"identity", "bogus"},
 			{"identity", "keys"},

@@ -2,7 +2,15 @@
 version: "2"
 
 linters:
+  enable:
+    - bodyclose
+    - errorlint
+    - exhaustive
+    - nilerr
+    - unconvert
   settings:
+    exhaustive:
+      default-signifies-exhaustive: true
     staticcheck:
       checks:
         - all

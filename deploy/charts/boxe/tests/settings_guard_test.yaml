@@ -1,6 +1,6 @@
-suite: the immutable settings guard
-# On a cluster that holds boxe-install, an upgrade whose settings differ is
-# refused before anything is applied, naming the keys.
+suite: the trust domain guard
+# On a cluster that holds boxe-install, an upgrade that changes the trust
+# domain is refused before anything is applied; the other settings change.
 templates: [templates/settings.yaml]
 release: {namespace: boxe-system, upgrade: true}
 kubernetesProvider:
@@ -13,13 +13,19 @@ kubernetesProvider:
     data:
       trustDomain: boxe.local
       sandboxRuntimeClasses: kata-qemu
-      credentialProviders: '[{"name":"k8s.boxe.dev"},{"name":"aws.boxe.dev"}]'
+      credentialProviders: '[{"name":"k8s.boxe.ai"},{"name":"aws.boxe.ai"}]'
 tests:
 - it: upgrades with the same settings
   asserts:
   - notFailedTemplate: {}
-- it: refuses changed settings, naming them
+- it: upgrades with other RuntimeClasses and Credential Providers
+  set:
+    settings.sandboxRuntimeClasses: [kata-clh, kata-qemu]
+    settings.credentialProviders: [{name: k8s.boxe.ai}]
+  asserts:
+  - notFailedTemplate: {}
+- it: refuses another trust domain
   set: {settings.trustDomain: other.example, image.tag: v9}
   asserts:
   - failedTemplate:
-      errorPattern: "the install settings are immutable and these differ from ConfigMap boxe-system/boxe-install: trustDomain\\."
+      errorPattern: 'settings.trustDomain is fixed at install: ConfigMap boxe-system/boxe-install has "boxe.local", this upgrade "other.example"'

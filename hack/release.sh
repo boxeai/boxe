@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build and publish a boxe release: the boxe server image and the Guest base
 # image for linux/amd64 and linux/arm64, and the boxe chart, to one OCI
-# registry.
+# registry; and build boxectl for Linux and macOS, for the GitHub release.
 #
 #   hack/release.sh [--dry-run] VERSION
 #
@@ -15,6 +15,12 @@
 #   <registry>/boxe:<version>          cmd/boxe (all server components + forwarder)
 #   <registry>/sandbox-base:<version>  images/sandbox-base
 #   <registry>/charts/boxe:<version>   the chart: helm install oci://<registry>/charts/boxe
+#
+# boxectl, the client CLI, is not an image: it is built for linux and darwin,
+# amd64 and arm64, into bin/release/<version>/boxectl/ as
+# boxectl_<version>_<os>_<arch> with their SHA-256 sums in
+# boxectl_<version>_checksums.txt (.github/workflows/release.yaml attaches
+# them to the GitHub release and signs the checksums with cosign).
 #
 # The packaged chart has version and appVersion set to the version, and its
 # image.registry default set to the registry, so its default images are the
@@ -72,7 +78,7 @@ revision="$(git rev-parse HEAD)"
 if ! $dry_run && [ -n "$(git status --porcelain)" ]; then
   die "the tree has uncommitted changes; a release is built from a commit"
 fi
-for t in docker "$HELM" jq; do command -v "$t" >/dev/null || die "$t is needed"; done
+for t in docker "$HELM" jq go sha256sum; do command -v "$t" >/dev/null || die "$t is needed"; done
 docker buildx version >/dev/null 2>&1 || die "docker buildx is needed"
 
 # The component images: every cmd/ binary but boxectl, as in the Makefile.
@@ -136,6 +142,19 @@ echo "chart $chart: version and appVersion $version, renders ${#components[@]} c
 for a in "${arches[@]}"; do
   "$MAKE" --no-print-directory build ARCH="$a" VERSION="$version" >/dev/null
 done
+
+# boxectl for the machines people run it on. -trimpath keeps the build
+# directory out of the binaries, so the same commit gives the same files.
+ldflags="-s -w -X github.com/boxeai/boxe/internal/version.Version=$version"
+mkdir -p "$OUT/boxectl"
+for os in linux darwin; do
+  for a in amd64 arm64; do
+    CGO_ENABLED=0 GOOS="$os" GOARCH="$a" go build -trimpath -ldflags "$ldflags" \
+      -o "$OUT/boxectl/boxectl_${version}_${os}_$a" ./cmd/boxectl
+  done
+done
+(cd "$OUT/boxectl" && sha256sum boxectl_"${version}"_*_* >"boxectl_${version}_checksums.txt")
+echo "boxectl $version built for linux and darwin, amd64 and arm64, in $OUT/boxectl"
 
 # 3. The images. A dry run builds into the build cache only.
 if $dry_run; then

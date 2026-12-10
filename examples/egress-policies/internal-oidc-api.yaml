@@ -6,14 +6,14 @@
 #
 #   boxectl test examples/egress-policies/internal-oidc-api.tests.yaml
 #   kubectl apply -f examples/egress-policies/internal-oidc-api.yaml
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata:
   name: internal-oidc-api
   namespace: research
 spec:
   sandboxSelector:
-    matchLabels: {boxe.dev/profile: internal-tools}
+    matchLabels: {boxe.ai/profile: internal-tools}
   rules:
   - https:
       hosts: [tools.internal.example.com]

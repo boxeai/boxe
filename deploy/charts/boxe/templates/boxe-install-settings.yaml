@@ -1,0 +1,41 @@
+# The trust domain of ConfigMap boxe-system/boxe-install is fixed at install.
+# Every SPIFFE ID, the CAs' name constraints and the trust bundles carry it,
+# so changing it is a reinstall, not a setting: an update that changes or
+# removes the key is refused. The ConfigMap's other keys
+# (sandboxRuntimeClasses, credentialProviders) may change; who may write
+# ConfigMaps in boxe-system is RBAC's to say, as it is for the components
+# themselves.
+#
+# Nobody is exempt. Deleting the ConfigMap is not refused (helm uninstall
+# does it); while it is missing boxe-sandbox-pod refuses every Sandbox pod
+# and no component starts.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: boxe-install-settings}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels: {kubernetes.io/metadata.name: boxe-system}
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [UPDATE]
+      resources: [configmaps]
+      resourceNames: [boxe-install]
+  validations:
+  - expression: >-
+      !has(oldObject.data) || !('trustDomain' in oldObject.data) ||
+      (has(object.data) && 'trustDomain' in object.data &&
+      object.data['trustDomain'] == oldObject.data['trustDomain'])
+    message: >-
+      the trust domain of ConfigMap boxe-system/boxe-install is fixed at
+      install: every identity and CA carries it. Reinstall boxe to change it
+    reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: boxe-install-settings}
+spec:
+  policyName: boxe-install-settings
+  validationActions: [Deny]

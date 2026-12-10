@@ -5,9 +5,9 @@
 # quarter of one.
 apiVersion: v1
 kind: Namespace
-metadata: {name: boxe-e2e-cpulimit, labels: {boxe.dev/enabled: "true"}}
+metadata: {name: boxe-e2e-cpulimit, labels: {boxe.ai/enabled: "true"}}
 ---
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: cl-agent}
 spec:
@@ -17,7 +17,7 @@ spec:
 ---
 # The same size at the Privileged level: root, privileged and seccomp
 # Unconfined inside its VM, so it can remount its cgroup filesystem.
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: cl-priv}
 spec:

@@ -7,11 +7,11 @@ namespace: research
 
 tests:
 - name: reads in the acme organisation, with the token
-  labels: {boxe.dev/profile: github-reader}
+  labels: {boxe.ai/profile: github-reader}
   allow:
   - request: GET https://api.github.com/repos/acme/widget
     template: /repos/acme/*
-    credential: authorization=boxe-secret://k8s.boxe.dev/research/github-readonly/token
+    credential: authorization=boxe-secret://k8s.boxe.ai/research/github-readonly/token
   - GET https://api.github.com/repos/acme/widget/branches
   - GET https://api.github.com/repos/acme/widget/tags
   - GET https://api.github.com/repos/acme/widget/pulls?state=open

@@ -75,7 +75,7 @@ func TestCRDSchema(t *testing.T) {
 		reject string
 	}{
 		{name: "architecture example, hosts and ports only", spec: `
-sandboxSelector: {matchLabels: {boxe.dev/profile: coding}}
+sandboxSelector: {matchLabels: {boxe.ai/profile: coding}}
 enforcementMode: Enforce
 rules:
 - https: {hosts: [api.anthropic.com]}
@@ -110,7 +110,7 @@ rules:
     hosts: [api.github.com]
     effects:
       replaceHeaders:
-      - {header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.dev/shared/github-readonly/token"}
+      - {header: Authorization, prefix: "Bearer ", credentialUri: "boxe-secret://k8s.boxe.ai/shared/github-readonly/token"}
 - https:
     hosts: [api.anthropic.com]
     effects:
@@ -167,10 +167,10 @@ sandboxSelector: {}
 rules:
 - https:
     hosts: ["*.s3.eu-west-1.amazonaws.com", sts.eu-west-1.amazonaws.com]
-    effects: {resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.dev/role/arn:aws:iam::123456789012:role/research-sandbox"}}
+    effects: {resignAwsSigV4: {credentialUri: "boxe-secret://aws.boxe.ai/role/arn:aws:iam::123456789012:role/research-sandbox"}}
 - https:
     hosts: [store.example.com]
-    effects: {resignAwsSigV4: {credentialUri: "boxe-secret://k8s.boxe.dev/team/minio-keys", endpoint: {region: us-east-1, service: s3}}}`},
+    effects: {resignAwsSigV4: {credentialUri: "boxe-secret://k8s.boxe.ai/team/minio-keys", endpoint: {region: us-east-1, service: s3}}}`},
 		{name: "resignAwsSigV4 on http", spec: `{sandboxSelector: {}, rules: [{http: {hosts: [a.b], allowCleartextCredential: true, effects: {resignAwsSigV4: {credentialUri: "URI"}}}}]}`,
 			reject: "resignAwsSigV4 is for https rules only"},
 		{name: "replaceHeaders and resignAwsSigV4", spec: `{sandboxSelector: {}, rules: [{https: {hosts: [a.b], effects: {replaceHeaders: [{header: x, credentialUri: "URI"}], resignAwsSigV4: {credentialUri: "URI"}}}}]}`,
@@ -198,22 +198,22 @@ rules:
 	// (Substrate's rejection list, and boxe's own). Every effect that takes
 	// a URI has the same pattern.
 	for _, uri := range []string{
-		"https://k8s.boxe.dev/ns/name/key",
-		"boxe-secret://k8s.boxe.dev/provider",
-		"boxe-secret://k8s.boxe.dev//provider/secret",
-		"boxe-secret://k8s.boxe.dev/provider/secret/",
-		"boxe-secret://k8s.boxe.dev:443/provider/secret",
-		"boxe-secret://k8s.boxe.dev/provider/sec%2Fret",
-		"boxe-secret://k8s.boxe.dev/provider/sec%2Dret",
-		"boxe-secret://user@k8s.boxe.dev/a/b",
-		"boxe-secret://k8s.boxe.dev/a/b?x=1",
-		"boxe-secret://k8s.boxe.dev/a/b?",
-		"boxe-secret://k8s.boxe.dev/a/b#f",
-		"boxe-secret://K8s.boxe.dev/a/b",
-		"boxe-secret://k8s_boxe.dev/a/b",
-		"boxe-secret://k8s.boxe.dev/a/../b",
-		"boxe-secret://k8s.boxe.dev/a/b c",
-		"boxe-secret://k8s.boxe.dev/a/" + strings.Repeat("b", 4096),
+		"https://k8s.boxe.ai/ns/name/key",
+		"boxe-secret://k8s.boxe.ai/provider",
+		"boxe-secret://k8s.boxe.ai//provider/secret",
+		"boxe-secret://k8s.boxe.ai/provider/secret/",
+		"boxe-secret://k8s.boxe.ai:443/provider/secret",
+		"boxe-secret://k8s.boxe.ai/provider/sec%2Fret",
+		"boxe-secret://k8s.boxe.ai/provider/sec%2Dret",
+		"boxe-secret://user@k8s.boxe.ai/a/b",
+		"boxe-secret://k8s.boxe.ai/a/b?x=1",
+		"boxe-secret://k8s.boxe.ai/a/b?",
+		"boxe-secret://k8s.boxe.ai/a/b#f",
+		"boxe-secret://K8s.boxe.ai/a/b",
+		"boxe-secret://k8s_boxe.ai/a/b",
+		"boxe-secret://k8s.boxe.ai/a/../b",
+		"boxe-secret://k8s.boxe.ai/a/b c",
+		"boxe-secret://k8s.boxe.ai/a/" + strings.Repeat("b", 4096),
 	} {
 		cases = append(cases,
 			struct{ name, spec, reject string }{name: fmt.Sprintf("credentialUri %q", uri), spec: HDR(fmt.Sprintf(`{header: x, credentialUri: %q}`, uri)), reject: "credentialUri"},
@@ -245,7 +245,7 @@ rules:
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var spec map[string]any
-			if err := yaml.Unmarshal([]byte(strings.ReplaceAll(tc.spec, `"URI"`, `"boxe-secret://k8s.boxe.dev/team/s/k"`)), &spec); err != nil {
+			if err := yaml.Unmarshal([]byte(strings.ReplaceAll(tc.spec, `"URI"`, `"boxe-secret://k8s.boxe.ai/team/s/k"`)), &spec); err != nil {
 				t.Fatal(err)
 			}
 			obj := &unstructured.Unstructured{Object: map[string]any{"spec": spec}}
@@ -303,7 +303,7 @@ rules:
 // place it appears, to internal/credentialuri.Pattern, which Parse and its
 // tests share.
 func TestCredentialURIPattern(t *testing.T) {
-	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.boxeai.github.io_egresspolicies.yaml")
+	b, err := os.ReadFile("../../deploy/charts/boxe/crds/boxe.ai_egresspolicies.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -219,7 +219,6 @@ func TestForwarderMultiplexesTCPAndDNS(t *testing.T) {
 	f, err := newForwarder(forwarderConfig{
 		EgressAddr:   gwAddr,
 		TrustDomain:  "boxe.local",
-		InstallNS:    "boxe-system",
 		TokenFile:    tokFile,
 		CAFile:       caFile,
 		TCPListen:    tcpAddr,
@@ -356,7 +355,6 @@ func TestForwarderRejectsWrongGatewaySPIFFEID(t *testing.T) {
 	f, err := newForwarder(forwarderConfig{
 		EgressAddr:  gwAddr,
 		TrustDomain: "boxe.local",
-		InstallNS:   "boxe-system",
 		TokenFile:   tokFile,
 		CAFile:      caFile,
 		NoNFT:       true,

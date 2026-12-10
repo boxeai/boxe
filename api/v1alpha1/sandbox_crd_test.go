@@ -1,7 +1,6 @@
 package v1alpha1_test
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"slices"
@@ -11,8 +10,6 @@ import (
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/yaml"
@@ -34,9 +31,7 @@ func sandboxCRD(t *testing.T) *apiextensionsv1.CustomResourceDefinition {
 }
 
 // TestSandboxCRDNames holds the kind's names: kind Sandbox, plural
-// sandboxes, shortName box, category boxe, and no short name or category
-// that agent-sandbox's kinds use (read from the manifest this repo
-// installs, plus agent-sandbox's own kind names).
+// sandboxes, shortName box, category boxe.
 func TestSandboxCRDNames(t *testing.T) {
 	c := sandboxCRD(t)
 	n := c.Spec.Names
@@ -48,46 +43,6 @@ func TestSandboxCRDNames(t *testing.T) {
 	}
 	if c.Spec.Scope != apiextensionsv1.NamespaceScoped {
 		t.Fatalf("scope %s", c.Spec.Scope)
-	}
-	taken := map[string]string{"sandbox": "a kind name", "sandboxclaim": "a kind name", "sandboxtemplate": "a kind name", "swp": "a kind name"}
-	b, err := os.ReadFile("../../deploy/agent-sandbox/sandbox-with-extensions.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dec := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(b), 4096)
-	found := 0
-	for {
-		var u unstructured.Unstructured
-		if err := dec.Decode(&u.Object); err != nil {
-			break
-		}
-		if u.GetKind() != "CustomResourceDefinition" {
-			continue
-		}
-		var other apiextensionsv1.CustomResourceDefinition
-		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &other); err != nil {
-			t.Fatal(err)
-		}
-		found++
-		for _, s := range other.Spec.Names.ShortNames {
-			taken[s] = other.Name
-		}
-		for _, s := range other.Spec.Names.Categories {
-			taken["category "+s] = other.Name
-		}
-	}
-	if found < 4 {
-		t.Fatalf("read %d agent-sandbox CRDs, want at least 4", found)
-	}
-	for _, s := range n.ShortNames {
-		if by, ok := taken[s]; ok {
-			t.Errorf("shortName %q is agent-sandbox's (%s)", s, by)
-		}
-	}
-	for _, s := range n.Categories {
-		if by, ok := taken["category "+s]; ok {
-			t.Errorf("category %q is agent-sandbox's (%s)", s, by)
-		}
 	}
 }
 
@@ -164,8 +119,8 @@ func walkSpec(t *testing.T, fields map[string]noWidenField, path string, s apiex
 //     unknown fields or takes free-form maps, so a spec cannot carry labels,
 //     annotations, security, a policy or anything that is not listed;
 //   - status is a subresource, so the writer of a Sandbox cannot set it, and
-//     it is reporting only: nothing in boxe enforces on it (the gateway and
-//     boxe-node never read the boxe Sandbox at all).
+//     it is reporting only: nothing in boxe enforces on it (the gateway never
+//     reads the boxe Sandbox at all).
 func TestSandboxSchemaNoWidening(t *testing.T) {
 	c := sandboxCRD(t)
 	v := c.Spec.Versions[0]
@@ -251,7 +206,7 @@ func TestSandboxCRDSchema(t *testing.T) {
 	ctx := context.Background()
 	create := func(name, spec string) error {
 		u := &unstructured.Unstructured{}
-		if err := yaml.Unmarshal([]byte("apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: Sandbox\nmetadata: {name: \""+name+"\", namespace: default}\nspec: "+spec), &u.Object); err != nil {
+		if err := yaml.Unmarshal([]byte("apiVersion: boxe.ai/v1alpha1\nkind: Sandbox\nmetadata: {name: \""+name+"\", namespace: default}\nspec: "+spec), &u.Object); err != nil {
 			t.Fatal(err)
 		}
 		return c.Create(ctx, u, client.FieldValidation("Strict"))
@@ -276,12 +231,12 @@ func TestSandboxCRDSchema(t *testing.T) {
 		{name: "zero memory", obj: "zm", spec: "{className: agent, resources: {memory: '0'}}", reject: "memory must be above zero"},
 		{name: "not a quantity", obj: "nq", spec: "{className: agent, resources: {cpu: lots}}", reject: "not a resource quantity"},
 		{name: "template", obj: "t", spec: "{className: agent, template: coding}", reject: `unknown field "spec.template"`},
-		{name: "labels", obj: "l", spec: "{className: agent, labels: {boxe.dev/profile: x}}", reject: `unknown field "spec.labels"`},
-		{name: "annotations", obj: "a", spec: "{className: agent, annotations: {boxe.dev/creator: x}}", reject: `unknown field "spec.annotations"`},
+		{name: "labels", obj: "l", spec: "{className: agent, labels: {boxe.ai/profile: x}}", reject: `unknown field "spec.labels"`},
+		{name: "annotations", obj: "a", spec: "{className: agent, annotations: {boxe.ai/creator: x}}", reject: `unknown field "spec.annotations"`},
 		{name: "policy", obj: "p", spec: "{className: agent, policy: x}", reject: `unknown field "spec.policy"`},
 		{name: "ports", obj: "po", spec: "{className: agent, ports: [8080]}", reject: `unknown field "spec.ports"`},
 		{name: "security", obj: "se", spec: "{className: agent, security: {level: Privileged}}", reject: `unknown field "spec.security"`},
-		{name: "pod metadata", obj: "pm", spec: "{className: agent, additionalPodMetadata: {labels: {boxe.dev/profile: x}}}", reject: `unknown field "spec.additionalPodMetadata"`},
+		{name: "pod metadata", obj: "pm", spec: "{className: agent, additionalPodMetadata: {labels: {boxe.ai/profile: x}}}", reject: `unknown field "spec.additionalPodMetadata"`},
 		{name: "lifetime", obj: "lt", spec: "{className: agent, lifecycle: {shutdownTime: '2030-01-01T00:00:00Z'}}", reject: `unknown field "spec.lifecycle"`},
 	}
 	for _, tc := range cases {

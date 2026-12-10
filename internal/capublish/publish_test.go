@@ -38,9 +38,9 @@ func secret(t *testing.T, name string, ca *localca.CA) *corev1.Secret {
 	}
 }
 
-func newRoot(t *testing.T, constrainTo string) *localca.Root {
+func newRoot(t *testing.T) *localca.Root {
 	t.Helper()
-	r, err := localca.NewRoot("test", localca.KeyTypeECDSAP256, 48*time.Hour, constrainTo)
+	r, err := localca.NewRoot("test", localca.KeyTypeECDSAP256, 48*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func publicBundle(t *testing.T, name string, n int) *certsv1.ClusterTrustBundle 
 	t.Helper()
 	var roots []byte
 	for range n {
-		roots = append(roots, localca.RootPEM(newRoot(t, "").Certificate)...)
+		roots = append(roots, localca.RootPEM(newRoot(t).Certificate)...)
 	}
 	return &certsv1.ClusterTrustBundle{ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: certsv1.ClusterTrustBundleSpec{SignerName: PublicRootsSigner, TrustBundle: string(roots)}}
@@ -81,21 +81,21 @@ func config(cas ...CAConfig) *Config { return &Config{Namespace: ns, CAs: cas} }
 // with its signer and labels; a second run writes nothing.
 func TestPublishesRoots(t *testing.T) {
 	ctx := context.Background()
-	comp, mitm := newRoot(t, ""), newRoot(t, "")
-	cs := fake.NewClientset(secret(t, "comp", intermediate(t, comp)), secret(t, "mitm", intermediate(t, mitm)), publicBundle(t, "boxe.dev:public-roots:mozilla", 1))
+	comp, mitm := newRoot(t), newRoot(t)
+	cs := fake.NewClientset(secret(t, "comp", intermediate(t, comp)), secret(t, "mitm", intermediate(t, mitm)), publicBundle(t, "boxe.ai:public-roots:mozilla", 1))
 	cfg := config(CAConfig{Name: "component-identity", Secret: "comp"}, CAConfig{Name: "egress-mitm", Secret: "mitm"})
-	if err := Publish(ctx, cs, cfg, "", time.Now(), quiet); err != nil {
+	if err := Publish(ctx, cs, cfg, time.Now(), quiet); err != nil {
 		t.Fatal(err)
 	}
 	for name, root := range map[string]*localca.Root{"component-identity": comp, "egress-mitm": mitm} {
 		b, ok := bundle(t, cs, Known[name].TrustBundle)
 		if !ok || b.Spec.SignerName != Known[name].Signer || b.Spec.TrustBundle != string(localca.RootPEM(root.Certificate)) ||
-			b.Labels["boxe.dev/trust-bundle"] != Known[name].BundleLabel {
+			b.Labels["boxe.ai/trust-bundle"] != Known[name].BundleLabel {
 			t.Fatalf("%s: bundle %+v", name, b)
 		}
 	}
 	n := len(cs.Actions())
-	if err := Publish(ctx, cs, cfg, "", time.Now(), quiet); err != nil {
+	if err := Publish(ctx, cs, cfg, time.Now(), quiet); err != nil {
 		t.Fatal(err)
 	}
 	for _, a := range cs.Actions()[n:] {
@@ -109,15 +109,15 @@ func TestPublishesRoots(t *testing.T) {
 // intermediate changes nothing.
 func TestRenewals(t *testing.T) {
 	ctx := context.Background()
-	r := newRoot(t, "")
+	r := newRoot(t)
 	cs := fake.NewClientset(secret(t, "comp", intermediate(t, r)))
 	cfg := config(CAConfig{Name: "component-identity", Secret: "comp"})
-	if err := Publish(ctx, cs, cfg, "", time.Now(), quiet); err != nil {
+	if err := Publish(ctx, cs, cfg, time.Now(), quiet); err != nil {
 		t.Fatal(err)
 	}
 	_, _ = cs.CoreV1().Secrets(ns).Update(ctx, secret(t, "comp", intermediate(t, r)), metav1.UpdateOptions{})
 	n := len(cs.Actions())
-	if err := Publish(ctx, cs, cfg, "", time.Now(), quiet); err != nil {
+	if err := Publish(ctx, cs, cfg, time.Now(), quiet); err != nil {
 		t.Fatal(err)
 	}
 	for _, a := range cs.Actions()[n:] {
@@ -130,7 +130,7 @@ func TestRenewals(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _ = cs.CoreV1().Secrets(ns).Update(ctx, secret(t, "comp", intermediate(t, renewed)), metav1.UpdateOptions{})
-	if err := Publish(ctx, cs, cfg, "", time.Now(), quiet); err != nil {
+	if err := Publish(ctx, cs, cfg, time.Now(), quiet); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := bundle(t, cs, Known["component-identity"].TrustBundle); b.Spec.TrustBundle != string(localca.RootPEM(renewed.Certificate)) {
@@ -143,8 +143,8 @@ func TestRenewals(t *testing.T) {
 // and the run fails.
 func TestRefusesUnusableRoots(t *testing.T) {
 	ctx := context.Background()
-	good := newRoot(t, "")
-	other := newRoot(t, "")
+	good := newRoot(t)
+	other := newRoot(t)
 	expiring := intermediate(t, good)
 
 	// A root that is not self-signed: an intermediate of good, presented in
@@ -174,12 +174,12 @@ func TestRefusesUnusableRoots(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			published := publicBundle(t, Known[c.cfg.Name].TrustBundle, 1)
 			published.Spec.SignerName = Known[c.cfg.Name].Signer
-			cs := fake.NewClientset(published, secret(t, "mitm", intermediate(t, good)), publicBundle(t, "boxe.dev:public-roots:mozilla", 1))
+			cs := fake.NewClientset(published, secret(t, "mitm", intermediate(t, good)), publicBundle(t, "boxe.ai:public-roots:mozilla", 1))
 			for _, s := range c.objs {
 				_, _ = cs.CoreV1().Secrets(ns).Create(ctx, s, metav1.CreateOptions{})
 			}
 			cfg := config(c.cfg, CAConfig{Name: "egress-mitm", Secret: "mitm"})
-			err := Publish(ctx, cs, cfg, "", c.now, quiet)
+			err := Publish(ctx, cs, cfg, c.now, quiet)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("err %v, want %q", err, c.want)
 			}
@@ -197,10 +197,10 @@ func TestRefusesUnusableRoots(t *testing.T) {
 // interception root replaces the old one in the Guest bundle.
 func TestGuestBundle(t *testing.T) {
 	ctx := context.Background()
-	a, b := newRoot(t, ""), newRoot(t, "")
-	cs := fake.NewClientset(secret(t, "mitm", intermediate(t, a)), publicBundle(t, "boxe.dev:public-roots:mozilla", 3), publicBundle(t, "boxe.dev:public-roots:corp", 1))
+	a, b := newRoot(t), newRoot(t)
+	cs := fake.NewClientset(secret(t, "mitm", intermediate(t, a)), publicBundle(t, "boxe.ai:public-roots:mozilla", 3), publicBundle(t, "boxe.ai:public-roots:corp", 1))
 	cfg := config(CAConfig{Name: "egress-mitm", Secret: "mitm"})
-	if err := Publish(ctx, cs, cfg, "", time.Now(), quiet); err != nil {
+	if err := Publish(ctx, cs, cfg, time.Now(), quiet); err != nil {
 		t.Fatal(err)
 	}
 	g, ok := bundle(t, cs, GuestTrustBundle)
@@ -209,7 +209,7 @@ func TestGuestBundle(t *testing.T) {
 		t.Fatalf("Guest bundle %v", g)
 	}
 	_, _ = cs.CoreV1().Secrets(ns).Update(ctx, secret(t, "mitm", intermediate(t, b)), metav1.UpdateOptions{})
-	if err := Publish(ctx, cs, cfg, "", time.Now(), quiet); err != nil {
+	if err := Publish(ctx, cs, cfg, time.Now(), quiet); err != nil {
 		t.Fatal(err)
 	}
 	g, _ = bundle(t, cs, GuestTrustBundle)
@@ -224,11 +224,11 @@ func TestGuestBundle(t *testing.T) {
 // and the run fails.
 func TestGuestBundleWithoutPublicRoots(t *testing.T) {
 	ctx := context.Background()
-	a, b := newRoot(t, ""), newRoot(t, "")
+	a, b := newRoot(t), newRoot(t)
 	cfg := config(CAConfig{Name: "egress-mitm", Secret: "mitm"})
 
 	cs := fake.NewClientset(secret(t, "mitm", intermediate(t, a)))
-	if err := Publish(ctx, cs, cfg, "", time.Now(), quiet); err == nil || !strings.Contains(err.Error(), "not created") {
+	if err := Publish(ctx, cs, cfg, time.Now(), quiet); err == nil || !strings.Contains(err.Error(), "not created") {
 		t.Fatalf("no public roots, no Guest bundle: %v", err)
 	}
 	if _, ok := bundle(t, cs, GuestTrustBundle); ok {
@@ -238,14 +238,14 @@ func TestGuestBundleWithoutPublicRoots(t *testing.T) {
 		t.Fatal("the interception root waited on the public roots")
 	}
 
-	pub := publicBundle(t, "boxe.dev:public-roots:mozilla", 2)
+	pub := publicBundle(t, "boxe.ai:public-roots:mozilla", 2)
 	cs = fake.NewClientset(secret(t, "mitm", intermediate(t, a)), pub)
-	if err := Publish(ctx, cs, cfg, "", time.Now(), quiet); err != nil {
+	if err := Publish(ctx, cs, cfg, time.Now(), quiet); err != nil {
 		t.Fatal(err)
 	}
 	_ = cs.CertificatesV1().ClusterTrustBundles().Delete(ctx, pub.Name, metav1.DeleteOptions{})
 	_, _ = cs.CoreV1().Secrets(ns).Update(ctx, secret(t, "mitm", intermediate(t, b)), metav1.UpdateOptions{})
-	if err := Publish(ctx, cs, cfg, "", time.Now(), quiet); err == nil || !strings.Contains(err.Error(), "kept") {
+	if err := Publish(ctx, cs, cfg, time.Now(), quiet); err == nil || !strings.Contains(err.Error(), "kept") {
 		t.Fatalf("public roots gone: %v, want the run to fail", err)
 	}
 	g, _ := bundle(t, cs, GuestTrustBundle)
@@ -258,15 +258,15 @@ func TestGuestBundleWithoutPublicRoots(t *testing.T) {
 // follows the public roots with the interception root as last published.
 func TestGuestBundleFollowsPublicRootsWhenMITMFails(t *testing.T) {
 	ctx := context.Background()
-	a := newRoot(t, "")
+	a := newRoot(t)
 	cfg := config(CAConfig{Name: "egress-mitm", Secret: "mitm"})
-	cs := fake.NewClientset(secret(t, "mitm", intermediate(t, a)), publicBundle(t, "boxe.dev:public-roots:mozilla", 1))
-	if err := Publish(ctx, cs, cfg, "", time.Now(), quiet); err != nil {
+	cs := fake.NewClientset(secret(t, "mitm", intermediate(t, a)), publicBundle(t, "boxe.ai:public-roots:mozilla", 1))
+	if err := Publish(ctx, cs, cfg, time.Now(), quiet); err != nil {
 		t.Fatal(err)
 	}
 	_ = cs.CoreV1().Secrets(ns).Delete(ctx, "mitm", metav1.DeleteOptions{})
-	_, _ = cs.CertificatesV1().ClusterTrustBundles().Create(ctx, publicBundle(t, "boxe.dev:public-roots:corp", 1), metav1.CreateOptions{})
-	if err := Publish(ctx, cs, cfg, "", time.Now(), quiet); err == nil {
+	_, _ = cs.CertificatesV1().ClusterTrustBundles().Create(ctx, publicBundle(t, "boxe.ai:public-roots:corp", 1), metav1.CreateOptions{})
+	if err := Publish(ctx, cs, cfg, time.Now(), quiet); err == nil {
 		t.Fatal("a missing interception Secret passed")
 	}
 	g, _ := bundle(t, cs, GuestTrustBundle)
@@ -286,16 +286,13 @@ func TestConfig(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if err := Publish(context.Background(), fake.NewClientset(), config(CAConfig{Name: "egress-mitm", Secret: "s"}), "component-identity", time.Now(), quiet); err == nil {
-		t.Fatal("publishing an unconfigured CA passed")
-	}
 }
 
 // Known matches the trust bundle and signer names the chart and the
 // Sandbox renderer use.
 func TestKnownMatchesTheSigners(t *testing.T) {
-	if k := Known["component-identity"]; k.TrustBundle != "boxe.dev:component-identity:primary" || k.Signer != "boxe.dev/component-identity" {
-		t.Errorf("component-identity: %s %s, want boxe.dev:component-identity:primary boxe.dev/component-identity", k.TrustBundle, k.Signer)
+	if k := Known["component-identity"]; k.TrustBundle != "boxe.ai:component-identity:primary" || k.Signer != "boxe.ai/component-identity" {
+		t.Errorf("component-identity: %s %s, want boxe.ai:component-identity:primary boxe.ai/component-identity", k.TrustBundle, k.Signer)
 	}
 	if Known["egress-mitm"].Signer != sandboxrender.SignerEgressMITM || !Known["egress-mitm"].Guest {
 		t.Errorf("egress-mitm: %+v", Known["egress-mitm"])

@@ -1,8 +1,31 @@
+{{- define "boxe.job.boxe-identity-init" -}}
+backoffLimit: 10
+# Removed after it finishes. The next install or upgrade runs
+# it again, harmlessly: it never overwrites what it created. The name ends
+# in a hash of this spec, because a Job's template cannot change in place.
+ttlSecondsAfterFinished: 300
+template:
+  metadata: {labels: {app.kubernetes.io/name: boxe-identity-init}}
+  spec:
+    serviceAccountName: boxe-identity-init
+    restartPolicy: OnFailure
+    {{- include "boxe.platformPlacement" . | nindent 4 }}
+    securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+    containers:
+    - name: init
+      image: {{ include "boxe.image" . }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      args: [identity, init, --token-key-secret=boxe-identity-token-keys]
+      # A 4096-bit RSA key is generated on first install.
+      resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+{{- end -}}
+{{- if include "boxe.identityEnabled" . }}
 # boxe-identity: the identity service. Issues Sandbox Tokens (RS256 JWTs) to
 # boxe-egress and boxe-credprovider-aws over gRPC with mTLS, and serves the
 # token issuer's OIDC discovery document and JWKS over HTTPS on its own port
-# and Service (boxe-identity-issuer, port 443). See cmd/boxe (identity),
-# docs/dev/contracts/identity-service.md and docs/dev/contracts/sandbox-token.md.
+# and Service (boxe-identity-issuer, port 443). See cmd/boxe (identity) and
+# docs/dev/architecture.md, section 3.
 #
 # Install order is handled by the objects themselves:
 # - cert-manager issues the issuer's serving certificate, below, from the
@@ -29,7 +52,7 @@
 # boxe-identity-issuer-tls) for boxe-identity-issuer.boxe-system.svc[.cluster.local],
 # serverAuth only, and boxe-identity mounts its Secret; it holds no CA. A pod
 # that must reach the issuer trusts the component bundle, a
-# clusterTrustBundle projection with signerName boxe.dev/component-identity
+# clusterTrustBundle projection with signerName boxe.ai/component-identity
 # (Floci: FLOCI_TLS_EXTRA_CA_PATH at that file). It cannot pass as a
 # component: it has no SPIFFE ID and no clientAuth, and every component
 # verifier authorizes by SPIFFE ID.
@@ -55,7 +78,7 @@ rules:
 - apiGroups: [""]
   resources: [pods]
   verbs: [get]
-- apiGroups: [agents.x-k8s.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxes]
   verbs: [get]
 ---
@@ -103,28 +126,6 @@ metadata: {name: boxe-identity-init, namespace: boxe-system}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-identity-init}
 subjects: [{kind: ServiceAccount, name: boxe-identity-init, namespace: boxe-system}]
 ---
-{{- define "boxe.job.boxe-identity-init" -}}
-backoffLimit: 10
-# Removed after it finishes. The next install or upgrade runs
-# it again, harmlessly: it never overwrites what it created. The name ends
-# in a hash of this spec, because a Job's template cannot change in place.
-ttlSecondsAfterFinished: 300
-template:
-  metadata: {labels: {app.kubernetes.io/name: boxe-identity-init}}
-  spec:
-    serviceAccountName: boxe-identity-init
-    restartPolicy: OnFailure
-    {{- include "boxe.platformPlacement" . | nindent 4 }}
-    securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
-    containers:
-    - name: init
-      image: {{ include "boxe.image" . }}
-      imagePullPolicy: {{ .Values.image.pullPolicy }}
-      args: [identity, init, --namespace=boxe-system, --token-key-secret=boxe-identity-token-keys]
-      # A 4096-bit RSA key is generated on first install.
-      resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
-      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
-{{- end }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -192,7 +193,9 @@ spec:
   replicas: 1
   selector: {matchLabels: {app.kubernetes.io/name: boxe-identity}}
   template:
-    metadata: {labels: {app.kubernetes.io/name: boxe-identity}}
+    metadata:
+      labels: {app.kubernetes.io/name: boxe-identity}
+      annotations: { {{- include "boxe.settingsChecksum" . -}} }
     spec:
       serviceAccountName: boxe-identity
       {{- include "boxe.platformPlacement" . | nindent 6 }}
@@ -208,7 +211,6 @@ spec:
         - {name: BOXE_SANDBOX_RUNTIME_CLASSES, valueFrom: {configMapKeyRef: {name: boxe-install, key: sandboxRuntimeClasses}}}
         args:
         - identity
-        - --namespace=boxe-system
         - --trust-domain=$(BOXE_TRUST_DOMAIN)
         # Refuses a Sandbox Token to a Sandbox pod on any other RuntimeClass.
         - --sandbox-runtime-classes=$(BOXE_SANDBOX_RUNTIME_CLASSES)
@@ -247,6 +249,7 @@ spec:
               name: boxe-identity-id
               items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
           - clusterTrustBundle:
-              signerName: boxe.dev/component-identity
+              signerName: boxe.ai/component-identity
               labelSelector: {}
               path: ca.pem
+{{- end }}

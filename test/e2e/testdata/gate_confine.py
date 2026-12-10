@@ -75,7 +75,7 @@ def tls_nosni_probe(name, host, port):
 def raw_probe(name, host, port, data):
     s = socket.socket(); s.settimeout(10)
     try:
-        # Always accepted, by the Sandbox's Tunnel listener; a refusal
+        # Always accepted, by boxe-forwarder's listener; a refusal
         # here would mean the connection went somewhere else.
         s.connect((host, port))
     except Exception as e:

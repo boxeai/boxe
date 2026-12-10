@@ -30,7 +30,7 @@ import (
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
-// SandboxGVR is agent-sandbox's Sandbox, as internal/sandboxbinding names it.
+// SandboxGVR is the boxe Sandbox resource, as internal/sandboxbinding names it.
 var SandboxGVR = sandboxbinding.SandboxGVR
 
 const podUIDIndex = "uid"
@@ -121,7 +121,7 @@ type Watcher struct {
 	memo map[string]*policy.Policy
 	// decoded holds each namespace's decoded policies, and compiled each
 	// distinct selection's compiled policy (policy.SelectionKey), so
-	// Sandboxes that differ only in boxe.dev/sandbox share one compile.
+	// Sandboxes that differ only in boxe.ai/sandbox share one compile.
 	decoded  map[string]decodedPolicies
 	compiled map[string]*policy.Policy
 	gen      uint64 // bumped with every change, which clears the three maps
@@ -472,27 +472,14 @@ func (w *Watcher) LiveTables() (map[string]Table, map[string]*policy.Policy, boo
 		return nil, nil, false
 	}
 	tables, policies := map[string]Table{}, map[string]*policy.Policy{}
-	for _, obj := range w.pods.GetStore().List() {
-		pod, ok := podOf(obj)
-		if !ok || pod.DeletionTimestamp != nil {
-			continue
-		}
-		name := sandboxbinding.SandboxName(pod)
-		if name == "" {
-			continue
-		}
-		sbx, _ := w.Sandbox(pod.Namespace, name)
-		b := sandboxbinding.Compute(pod, sbx, w.TrustDomain)
-		if !b.State.HasIdentity() {
-			continue
-		}
+	w.identified(func(b sandboxbinding.Binding) {
 		p, err := w.Policy(b.Namespace, b.SelectionLabels)
 		if err != nil || !p.Selected() {
-			continue
+			return
 		}
 		t := NewTable(p)
 		tables[t.Key], policies[t.Key] = t, p
-	}
+	})
 	return tables, policies, true
 }
 

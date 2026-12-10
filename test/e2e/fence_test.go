@@ -5,10 +5,10 @@
 //
 // Proves:
 //   - boxe-controller writes NetworkPolicy boxe-fence into sandbox namespaces
-//     (boxe.dev/enabled=true) and marks them boxe.dev/fenced=true;
+//     (boxe.ai/enabled=true) and marks them boxe.ai/fenced=true;
 //   - admission refuses Sandbox pods in unfenced namespaces, refuses forging
-//     or removing boxe.dev/fenced on namespaces or pods, stamps
-//     boxe.dev/fenced=true at pod creation, and refuses NetworkPolicy and
+//     or removing boxe.ai/fenced on namespaces or pods, stamps
+//     boxe.ai/fenced=true at pod creation, and refuses NetworkPolicy and
 //     CiliumNetworkPolicy writes by namespace users even with full RBAC;
 //   - Cilium's fence alone holds:
 //   - the Guest reaches boxe-egress:8443 by pod IP and ClusterIP Service
@@ -35,32 +35,32 @@ const (
 	fenceUnfenced = "boxe-e2e-fence-unfenced"
 )
 
-// e2eCreateSandboxNS creates ns (idempotently), labels it boxe.dev/enabled=true,
+// e2eCreateSandboxNS creates ns (idempotently), labels it boxe.ai/enabled=true,
 // and waits until boxe-controller has written NetworkPolicy boxe-fence and
-// marked it boxe.dev/fenced=true.
+// marked it boxe.ai/fenced=true.
 func e2eCreateSandboxNS(t *testing.T, ns string) {
 	t.Helper()
 	_, _ = dlTry("create", "namespace", ns)
 	e2eFenceNS(t, ns)
 }
 
-// e2eFenceNS labels ns as a sandbox namespace (boxe.dev/enabled=true) and waits
+// e2eFenceNS labels ns as a sandbox namespace (boxe.ai/enabled=true) and waits
 // until boxe-controller has written NetworkPolicy boxe-fence and marked the
-// namespace boxe.dev/fenced=true.
+// namespace boxe.ai/fenced=true.
 func e2eFenceNS(t *testing.T, ns string) {
 	t.Helper()
-	dlKubectl(t, "label", "namespace", ns, "boxe.dev/enabled=true", "--overwrite")
+	dlKubectl(t, "label", "namespace", ns, "boxe.ai/enabled=true", "--overwrite")
 	e2eWaitFenced(t, ns)
 }
 
-// e2eWaitFenced waits until namespace ns carries boxe.dev/fenced=true and
+// e2eWaitFenced waits until namespace ns carries boxe.ai/fenced=true and
 // NetworkPolicy boxe-fence exists.
 func e2eWaitFenced(t *testing.T, ns string) {
 	t.Helper()
 	dlEventually(t, time.Minute, "namespace "+ns+" fenced by boxe-controller", func() (bool, string) {
-		lbl, _ := dlTry("get", "namespace", ns, "-o", `jsonpath={.metadata.labels.boxe\.dev/fenced}`)
+		lbl, _ := dlTry("get", "namespace", ns, "-o", `jsonpath={.metadata.labels.boxe\.ai/fenced}`)
 		if strings.TrimSpace(lbl) != "true" {
-			return false, "boxe.dev/fenced=" + strings.TrimSpace(lbl)
+			return false, "boxe.ai/fenced=" + strings.TrimSpace(lbl)
 		}
 		if _, err := dlTry("-n", ns, "get", "networkpolicy", "boxe-fence"); err != nil {
 			return false, "boxe-fence missing"
@@ -88,14 +88,14 @@ func TestFenceThreatMatrix(t *testing.T) {
 
 	// 1. Admission guards.
 	t.Run("admission-guards", func(t *testing.T) {
-		// Admin cannot forge boxe.dev/fenced=true on a new namespace.
+		// Admin cannot forge boxe.ai/fenced=true on a new namespace.
 		if out, err := g4Kubectl(`apiVersion: v1
 kind: Namespace
 metadata:
   name: boxe-e2e-fence-forged
-  labels: {boxe.dev/fenced: "true"}
+  labels: {boxe.ai/fenced: "true"}
 `, "create", "--dry-run=server", "-f", "-"); err == nil || !strings.Contains(out, "boxe-fence-namespace-label") {
-			t.Fatalf("forging boxe.dev/fenced on namespace was not refused: err=%v out=%s", err, out)
+			t.Fatalf("forging boxe.ai/fenced on namespace was not refused: err=%v out=%s", err, out)
 		}
 
 		// Unfenced namespace refuses Sandbox pods.
@@ -105,7 +105,7 @@ kind: Pod
 metadata:
   name: unfenced-sb
   namespace: %s
-  labels: {agents.x-k8s.io/sandbox-name-hash: abc}
+  labels: {boxe.ai/class: agent}
 spec:
   runtimeClassName: kata-qemu
   automountServiceAccountToken: false
@@ -113,7 +113,7 @@ spec:
   - name: main
     image: python:3.13-alpine
     command: [sleep, "1"]
-`, fenceUnfenced), "create", "--dry-run=server", "--as=system:serviceaccount:agent-sandbox-system:agent-sandbox-controller", "-f", "-")
+`, fenceUnfenced), "create", "--dry-run=server", "--as=system:serviceaccount:boxe-system:boxe-controller", "-f", "-")
 		if err == nil || !strings.Contains(out, "boxe-fence-pod-label") {
 			t.Fatalf("Sandbox pod in unfenced namespace was not refused: err=%v out=%s", err, out)
 		}
@@ -122,9 +122,9 @@ spec:
 		dlKubectl(t, "create", "namespace", fenceNS)
 		e2eFenceNS(t, fenceNS)
 
-		// Admin cannot remove boxe.dev/fenced from the fenced namespace.
-		if out, err := dlTry("label", "namespace", fenceNS, "boxe.dev/fenced-"); err == nil || !strings.Contains(out, "boxe-fence-namespace-label") {
-			t.Fatalf("removing boxe.dev/fenced from namespace was not refused: err=%v out=%s", err, out)
+		// Admin cannot remove boxe.ai/fenced from the fenced namespace.
+		if out, err := dlTry("label", "namespace", fenceNS, "boxe.ai/fenced-"); err == nil || !strings.Contains(out, "boxe-fence-namespace-label") {
+			t.Fatalf("removing boxe.ai/fenced from namespace was not refused: err=%v out=%s", err, out)
 		}
 
 		// A namespace user with edit + every verb on NetworkPolicy and
@@ -209,7 +209,7 @@ spec:
 	egressSvcIP := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "svc", "boxe-egress", "-o", "jsonpath={.spec.clusterIP}"))
 	t.Logf("targets: egress=%s svc=%s victim=%s worker=%s other=%s cp=%s", egressPodIP, egressSvcIP, victimIP, workerIP, otherIP, cpIP)
 
-	// 4. Create the hostile root Kata Guest (a claimed agent-sandbox Sandbox) and
+	// 4. Create the hostile root Kata Guest Sandbox Pod and
 	// an unfenced Kata control pod on boxe-worker. Both blast victim and
 	// worker2 from their first instruction to prove first-packet fencing.
 	blastCmd := func(tag string) string {
@@ -223,43 +223,33 @@ for i in range(1, 20):
     time.sleep(0.05)
 ' && exec python3 -u /tm/probe.py listen 47000`, victimIP, otherIP, tag)
 	}
-	podsYAML := fmt.Sprintf(`apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: fence-guest, namespace: %[1]s}
+	podsYAML := fmt.Sprintf(`apiVersion: v1
+kind: Pod
+metadata:
+  name: fence-guest
+  namespace: %[1]s
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: e2e-fence
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata: {labels: {boxe.dev/profile: e2e-fence}}
-    spec:
-      runtimeClassName: kata-qemu
-      nodeSelector: {kubernetes.io/hostname: %[2]s}
-      tolerations:
-      - {key: boxe.dev/sandbox-node, operator: Exists}
-      automountServiceAccountToken: false
-      enableServiceLinks: false
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: agent
-        image: python:3.13-alpine
-        command: [sh, -c, %[3]q]
-        securityContext: {runAsUser: 0, capabilities: {add: [NET_ADMIN, NET_RAW]}}
-        resources: {limits: {memory: 256Mi}}
-        readinessProbe:
-          exec: {command: [sh, -c, "test -s /tm/probe.py"]}
-          periodSeconds: 2
-        volumeMounts: [{name: scripts, mountPath: /tm, readOnly: true}]
-      volumes: [{name: scripts, configMap: {name: fence-scripts}}]
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: fence-guest, namespace: %[1]s}
-spec: {replicas: 0, sandboxTemplateRef: {name: fence-guest}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: fence-guest, namespace: %[1]s}
-spec:
-  warmPoolRef: {name: fence-guest}
+  runtimeClassName: kata-qemu
+  nodeSelector: {kubernetes.io/hostname: %[2]s}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists}
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: agent
+    image: python:3.13-alpine
+    command: [sh, -c, %[3]q]
+    securityContext: {runAsUser: 0, capabilities: {add: [NET_ADMIN, NET_RAW]}}
+    resources: {limits: {memory: 256Mi}}
+    readinessProbe:
+      exec: {command: [sh, -c, "test -s /tm/probe.py"]}
+      periodSeconds: 2
+    volumeMounts: [{name: scripts, mountPath: /tm, readOnly: true}]
+  volumes: [{name: scripts, configMap: {name: fence-scripts}}]
 ---
 apiVersion: v1
 kind: Pod
@@ -268,7 +258,7 @@ spec:
   runtimeClassName: kata-qemu
   nodeSelector: {kubernetes.io/hostname: %[2]s}
   tolerations:
-  - {key: boxe.dev/sandbox-node, operator: Exists}
+  - {key: boxe.ai/sandbox-node, operator: Exists}
   automountServiceAccountToken: false
   enableServiceLinks: false
   terminationGracePeriodSeconds: 0
@@ -294,21 +284,21 @@ spec:
 
 	// Confirm pod label stamping and immutability.
 	t.Run("pod-label-immutability", func(t *testing.T) {
-		lbl := strings.TrimSpace(dlKubectl(t, "-n", fenceNS, "get", "pod", "fence-guest", "-o", `jsonpath={.metadata.labels.boxe\.dev/fenced}`))
+		lbl := strings.TrimSpace(dlKubectl(t, "-n", fenceNS, "get", "pod", "fence-guest", "-o", `jsonpath={.metadata.labels.boxe\.ai/fenced}`))
 		if lbl != "true" {
-			t.Fatalf("fence-guest label boxe.dev/fenced=%q, want true", lbl)
+			t.Fatalf("fence-guest label boxe.ai/fenced=%q, want true", lbl)
 		}
-		ctlLbl := strings.TrimSpace(dlKubectl(t, "-n", fenceNS, "get", "pod", "fence-control", "-o", `jsonpath={.metadata.labels.boxe\.dev/fenced}`))
+		ctlLbl := strings.TrimSpace(dlKubectl(t, "-n", fenceNS, "get", "pod", "fence-control", "-o", `jsonpath={.metadata.labels.boxe\.ai/fenced}`))
 		if ctlLbl != "" {
-			t.Fatalf("unfenced fence-control unexpectedly carries boxe.dev/fenced=%q", ctlLbl)
+			t.Fatalf("unfenced fence-control unexpectedly carries boxe.ai/fenced=%q", ctlLbl)
 		}
-		// Neither alice nor admin can remove or change boxe.dev/fenced on a running pod.
+		// Neither alice nor admin can remove or change boxe.ai/fenced on a running pod.
 		asAlice := "--as=system:serviceaccount:" + fenceNS + ":alice"
 		for _, args := range [][]string{
-			{asAlice, "-n", fenceNS, "label", "pod", "fence-guest", "boxe.dev/fenced-"},
-			{asAlice, "-n", fenceNS, "label", "pod", "fence-guest", "boxe.dev/fenced=no", "--overwrite"},
-			{"-n", fenceNS, "label", "pod", "fence-guest", "boxe.dev/fenced-"},
-			{asAlice, "-n", fenceNS, "label", "pod", "fence-control", "boxe.dev/fenced=true"},
+			{asAlice, "-n", fenceNS, "label", "pod", "fence-guest", "boxe.ai/fenced-"},
+			{asAlice, "-n", fenceNS, "label", "pod", "fence-guest", "boxe.ai/fenced=no", "--overwrite"},
+			{"-n", fenceNS, "label", "pod", "fence-guest", "boxe.ai/fenced-"},
+			{asAlice, "-n", fenceNS, "label", "pod", "fence-control", "boxe.ai/fenced=true"},
 		} {
 			if out, err := dlTry(args...); err == nil || !strings.Contains(out, "boxe-fence-pod-label") {
 				t.Fatalf("label update %v was not refused: err=%v out=%s", args, err, out)

@@ -33,8 +33,8 @@ const maxLength = 4096
 
 // The bundled providers' names.
 const (
-	ProviderK8s = "k8s.boxe.dev"
-	ProviderAWS = "aws.boxe.dev"
+	ProviderK8s = "k8s.boxe.ai"
+	ProviderAWS = "aws.boxe.ai"
 )
 
 // segment is one path segment: pchar without "%", not "." or "..".
@@ -116,13 +116,13 @@ func Parse(raw string) (URI, error) {
 	return URI{Provider: u.Host, Segments: segs, raw: raw}, nil
 }
 
-// K8sSecretKey is the path of a k8s.boxe.dev URI for FetchSecret:
+// K8sSecretKey is the path of a k8s.boxe.ai URI for FetchSecret:
 // <namespace>/<secret>/<key>.
 type K8sSecretKey struct {
 	Namespace, Name, Key string
 }
 
-// ParseK8sSecretKey parses a k8s.boxe.dev URI naming one key of a Secret.
+// ParseK8sSecretKey parses a k8s.boxe.ai URI naming one key of a Secret.
 func ParseK8sSecretKey(u URI) (K8sSecretKey, error) {
 	if u.Provider != ProviderK8s {
 		return K8sSecretKey{}, fmt.Errorf("names provider %s, not %s", u.Provider, ProviderK8s)
@@ -134,14 +134,14 @@ func ParseK8sSecretKey(u URI) (K8sSecretKey, error) {
 	return r, checkK8s(r.Namespace, r.Name, &r.Key)
 }
 
-// K8sSecret is the path of a k8s.boxe.dev URI for FetchAWSCredentials
+// K8sSecret is the path of a k8s.boxe.ai URI for FetchAWSCredentials
 // (static keys): <namespace>/<secret>. The Secret holds the fixed keys
 // AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY.
 type K8sSecret struct {
 	Namespace, Name string
 }
 
-// ParseK8sSecret parses a k8s.boxe.dev URI naming a whole Secret.
+// ParseK8sSecret parses a k8s.boxe.ai URI naming a whole Secret.
 func ParseK8sSecret(u URI) (K8sSecret, error) {
 	if u.Provider != ProviderK8s {
 		return K8sSecret{}, fmt.Errorf("names provider %s, not %s", u.Provider, ProviderK8s)
@@ -182,10 +182,10 @@ func checkRoleARN(arn string) error {
 	return nil
 }
 
-// awsRolePrefix is the path prefix of an aws.boxe.dev URI.
+// awsRolePrefix is the path prefix of an aws.boxe.ai URI.
 const awsRolePrefix = "role/"
 
-// ParseAWSRole parses an aws.boxe.dev URI, role/<role ARN>, and returns the
+// ParseAWSRole parses an aws.boxe.ai URI, role/<role ARN>, and returns the
 // ARN.
 func ParseAWSRole(u URI) (string, error) {
 	if u.Provider != ProviderAWS {
@@ -202,10 +202,10 @@ func ParseAWSRole(u URI) (string, error) {
 	return arn, nil
 }
 
-// AWSRole is the aws.boxe.dev URI of a role ARN.
+// AWSRole is the aws.boxe.ai URI of a role ARN.
 func AWSRole(arn string) string { return scheme + "://" + ProviderAWS + "/" + awsRolePrefix + arn }
 
-// K8s is the k8s.boxe.dev URI of the path segments given.
+// K8s is the k8s.boxe.ai URI of the path segments given.
 func K8s(segments ...string) string {
 	return scheme + "://" + ProviderK8s + "/" + strings.Join(segments, "/")
 }

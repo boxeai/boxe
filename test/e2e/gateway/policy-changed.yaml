@@ -1,10 +1,10 @@
 # EgressPolicy gw-a after the policy-change step: gw-pass is no longer
 # passed through and gw-other is now inspected.
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: gw-a, namespace: boxe-e2e-gateway}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: gw-a}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: gw-a}}
   rules:
   - https: {hosts: [gw-https.boxe-e2e-gateway.svc.cluster.local, example.com, gw-other.boxe-e2e-gateway.svc.cluster.local]}
   - http: {hosts: [gw-plain.boxe-e2e-gateway.svc.cluster.local]}

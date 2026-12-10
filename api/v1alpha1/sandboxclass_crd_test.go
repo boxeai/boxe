@@ -64,7 +64,7 @@ var sandboxClassFields = map[string]noWidenField{
 	"spec.resources.max":                             {absent: "the maximum is the default"},
 	"spec.resources.max.cpu":                         {absent: "the CPU maximum is the default"},
 	"spec.resources.max.memory":                      {absent: "the memory maximum is the default"},
-	"spec.labels":                                    {absent: "only boxe.dev/class: fewer policies select the Sandbox, and with none it has no egress"},
+	"spec.labels":                                    {absent: "only boxe.ai/class: fewer policies select the Sandbox, and with none it has no egress"},
 	"spec.env":                                       {absent: "nothing is added; grants nothing"},
 	"spec.env[].name":                                {required: true},
 	"spec.env[].value":                               {absent: "the empty string"},
@@ -153,7 +153,7 @@ func TestSandboxClassCRDSchema(t *testing.T) {
 	const base = "runtimeClassName: kata-qemu, image: {default: 'boxe/sandbox-base:dev'}, resources: {default: {cpu: '1', memory: 1Gi}}"
 	create := func(name, spec string) error {
 		u := &unstructured.Unstructured{}
-		if err := yaml.Unmarshal([]byte("apiVersion: boxe.boxeai.github.io/v1alpha1\nkind: SandboxClass\nmetadata: {name: \""+name+"\"}\nspec: "+spec), &u.Object); err != nil {
+		if err := yaml.Unmarshal([]byte("apiVersion: boxe.ai/v1alpha1\nkind: SandboxClass\nmetadata: {name: \""+name+"\"}\nspec: "+spec), &u.Object); err != nil {
 			t.Fatal(err)
 		}
 		return c.Create(ctx, u, client.FieldValidation("Strict"))
@@ -164,7 +164,7 @@ func TestSandboxClassCRDSchema(t *testing.T) {
 		{name: "minimal", obj: "minimal", spec: "{" + base + "}"},
 		{name: "agent example", obj: "agent", spec: "{runtimeClassName: kata-qemu, image: {default: 'boxe/sandbox-base:dev', allowed: ['*']}, resources: {default: {cpu: '1', memory: 1Gi}, max: {cpu: '4', memory: 8Gi}}, env: [{name: BOXE_DOCKER, value: 'off'}]}"},
 		{name: "docker example", obj: "docker", spec: "{runtimeClassName: kata-qemu, image: {default: 'boxe/sandbox-base:dev', allowed: ['*']}, resources: {default: {cpu: '2', memory: 2Gi}, max: {cpu: '8', memory: 16Gi}}, security: {level: Privileged}, disk: {mountPath: /var/lib/boxe/docker-store, size: 20Gi}, readyCommand: [boxe-guest-ready]}"},
-		{name: "every field", obj: "every", spec: "{" + base + ", labels: {boxe.dev/profile: coding, boxe.dev/tier: ''}, security: {level: Root, addCapabilities: [NET_ADMIN, SYS_PTRACE]}, placement: {nodeSelector: {pool: agents}, tolerations: [{key: dedicated, operator: Equal, value: agents, effect: NoSchedule}]}}"},
+		{name: "every field", obj: "every", spec: "{" + base + ", labels: {boxe.ai/profile: coding, boxe.ai/tier: ''}, security: {level: Root, addCapabilities: [NET_ADMIN, SYS_PTRACE]}, placement: {nodeSelector: {pool: agents}, tolerations: [{key: dedicated, operator: Equal, value: agents, effect: NoSchedule}]}}"},
 		{name: "allow list", obj: "allow", spec: "{runtimeClassName: kata-qemu, image: {default: 'ghcr.io/acme/agent:1', allowed: ['ghcr.io/acme/', 'docker.io/library/python', 'localhost:5000/x']}, resources: {default: {cpu: 500m, memory: 512Mi}}}"},
 		{name: "64 characters", obj: strings.Repeat("a", 64), spec: "{" + base + "}", reject: "at most 63 characters"},
 		{name: "dotted name", obj: "a.b", spec: "{" + base + "}", reject: "a DNS label"},
@@ -178,11 +178,11 @@ func TestSandboxClassCRDSchema(t *testing.T) {
 		{name: "star not alone", obj: "x8", spec: "{runtimeClassName: kata-qemu, image: {default: x, allowed: ['*', 'ghcr.io/']}, resources: {default: {cpu: '1', memory: 1Gi}}}", reject: "must be the only entry"},
 		{name: "allowed with a tag", obj: "x9", spec: "{runtimeClassName: kata-qemu, image: {default: x, allowed: ['ghcr.io/acme/agent:1']}, resources: {default: {cpu: '1', memory: 1Gi}}}", reject: "spec.image.allowed[0]"},
 		{name: "allowed with a digest", obj: "x10", spec: "{runtimeClassName: kata-qemu, image: {default: x, allowed: ['ghcr.io/acme/agent@sha256:00']}, resources: {default: {cpu: '1', memory: 1Gi}}}", reject: "spec.image.allowed[0]"},
-		{name: "label outside boxe.dev", obj: "x11", spec: "{" + base + ", labels: {app: x}}", reject: "must start with boxe.dev/"},
-		{name: "label boxe.dev/class", obj: "x12", spec: "{" + base + ", labels: {boxe.dev/class: other}}", reject: "may not be boxe.dev/sandbox, boxe.dev/class or boxe.dev/fenced"},
-		{name: "label boxe.dev/sandbox", obj: "x13", spec: "{" + base + ", labels: {boxe.dev/sandbox: someone}}", reject: "may not be boxe.dev/sandbox, boxe.dev/class or boxe.dev/fenced"},
-		{name: "label boxe.dev/fenced", obj: "x13b", spec: "{" + base + ", labels: {boxe.dev/fenced: 'false'}}", reject: "may not be boxe.dev/sandbox, boxe.dev/class or boxe.dev/fenced"},
-		{name: "bad label value", obj: "x14", spec: "{" + base + ", labels: {boxe.dev/p: 'not a value!'}}", reject: "spec.labels"},
+		{name: "label outside boxe.ai", obj: "x11", spec: "{" + base + ", labels: {app: x}}", reject: "must start with boxe.ai/"},
+		{name: "label boxe.ai/class", obj: "x12", spec: "{" + base + ", labels: {boxe.ai/class: other}}", reject: "may not be boxe.ai/sandbox, boxe.ai/class or boxe.ai/fenced"},
+		{name: "label boxe.ai/sandbox", obj: "x13", spec: "{" + base + ", labels: {boxe.ai/sandbox: someone}}", reject: "may not be boxe.ai/sandbox, boxe.ai/class or boxe.ai/fenced"},
+		{name: "label boxe.ai/fenced", obj: "x13b", spec: "{" + base + ", labels: {boxe.ai/fenced: 'false'}}", reject: "may not be boxe.ai/sandbox, boxe.ai/class or boxe.ai/fenced"},
+		{name: "bad label value", obj: "x14", spec: "{" + base + ", labels: {boxe.ai/p: 'not a value!'}}", reject: "spec.labels"},
 		{name: "ports moved to the Sandbox", obj: "x15", spec: "{" + base + ", ports: [8080]}", reject: `unknown field "spec.ports"`},
 		{name: "uid and gid at NonRoot", obj: "x16", spec: "{" + base + ", security: {runAsUser: 4242, runAsGroup: 5151}}"},
 		{name: "uid at explicit NonRoot", obj: "x16b", spec: "{" + base + ", security: {level: NonRoot, runAsUser: 2147483647}}"},
@@ -204,7 +204,7 @@ func TestSandboxClassCRDSchema(t *testing.T) {
 		{name: "disk with ..", obj: "x26", spec: "{" + base + ", disk: {mountPath: /var/../etc/boxe, size: 1Gi}}", reject: "hold . or .. segments"},
 		{name: "disk relative", obj: "x27", spec: "{" + base + ", disk: {mountPath: data, size: 1Gi}}", reject: "spec.disk.mountPath"},
 		{name: "disk zero", obj: "x28", spec: "{" + base + ", disk: {mountPath: /data, size: '0'}}", reject: "disk.size must be above zero"},
-		{name: "selector on sandbox-node", obj: "x29", spec: "{" + base + ", placement: {nodeSelector: {boxe.dev/sandbox-node: 'false'}}}", reject: "may not set boxe.dev/sandbox-node"},
+		{name: "selector on sandbox-node", obj: "x29", spec: "{" + base + ", placement: {nodeSelector: {boxe.ai/sandbox-node: 'false'}}}", reject: "may not set boxe.ai/sandbox-node"},
 		{name: "wildcard toleration", obj: "x30", spec: "{" + base + ", placement: {tolerations: [{operator: Exists}]}}", reject: "names a key (no wildcard)"},
 		{name: "pod template", obj: "x32", spec: "{" + base + ", podTemplate: {}}", reject: `unknown field "spec.podTemplate"`},
 		{name: "image pull secrets", obj: "x33", spec: "{" + base + ", imagePullSecrets: [{name: x}]}", reject: `unknown field "spec.imagePullSecrets"`},

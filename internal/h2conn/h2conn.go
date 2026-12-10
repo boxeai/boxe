@@ -2,13 +2,13 @@
 // already dialed or accepted and handshaken itself, one connection at a
 // time.
 //
-// The tunnel and ingress delivery make their own TLS connections: each
-// gateway connection presents one Sandbox's certificate and verifies the
-// gateway's SPIFFE ID, and each accepted connection is handshaken under a
-// deadline with its failures counted. net/http's HTTP/2 has no call that takes
-// such a connection, so Client hands it to http.Transport.NewClientConn
-// through the dial context, and Server hands it to http.Server.Serve through
-// a listener it feeds.
+// boxe-forwarder and the Egress Gateway make their own TLS connections:
+// boxe-forwarder verifies the gateway's SPIFFE ID as it dials, and the
+// gateway handshakes each accepted connection under a deadline with its
+// failures counted. net/http's HTTP/2 has no call that takes such a
+// connection, so Client hands it to http.Transport.NewClientConn through the
+// dial context, and Server hands it to http.Server.Serve through a listener
+// it feeds.
 package h2conn
 
 import (
@@ -65,65 +65,18 @@ func NewClient(conf http.HTTP2Config) *Client {
 // ALPN h2. tc belongs to the returned connection from then on; on an error it
 // is closed.
 func (c *Client) NewClientConn(tc *tls.Conn) (*http.ClientConn, error) {
-	return c.newClientConn(tc, tc)
-}
-
-func (c *Client) newClientConn(tc *tls.Conn, nc net.Conn) (*http.ClientConn, error) {
 	if p := tc.ConnectionState().NegotiatedProtocol; p != ALPN {
 		_ = tc.Close()
 		return nil, fmt.Errorf("negotiated ALPN %q, want h2", p)
 	}
 	// The connection outlives this call: no deadline or cancellation here.
-	ctx := context.WithValue(context.Background(), preDialed{}, nc)
+	ctx := context.WithValue(context.Background(), preDialed{}, net.Conn(tc))
 	cc, err := c.t.NewClientConn(ctx, "https", tc.RemoteAddr().String())
 	if err != nil {
 		_ = tc.Close()
 		return nil, err
 	}
 	return cc, nil
-}
-
-// NewClientConnWait is NewClientConn that then waits, up to timeout, for the
-// server's first bytes (its SETTINGS). Under TLS 1.3 a server's refusal of
-// the client certificate arrives only then, as an alert; this returns it as
-// an error. A server that sends nothing within timeout is an error too.
-func (c *Client) NewClientConnWait(tc *tls.Conn, timeout time.Duration) (*http.ClientConn, error) {
-	fr := &firstRead{Conn: tc, done: make(chan error, 1)}
-	cc, err := c.newClientConn(tc, fr)
-	if err != nil {
-		return nil, err
-	}
-	select {
-	case err = <-fr.done:
-	case <-time.After(timeout):
-		err = fmt.Errorf("no response from the server within %s", timeout)
-	}
-	if err != nil {
-		_ = cc.Close()
-		return nil, err
-	}
-	return cc, nil
-}
-
-// firstRead reports the outcome of the first read on a TLS connection.
-type firstRead struct {
-	*tls.Conn
-	once sync.Once
-	done chan error
-}
-
-func (f *firstRead) Read(p []byte) (int, error) {
-	n, err := f.Conn.Read(p)
-	f.once.Do(func() {
-		if n > 0 {
-			f.done <- nil
-		} else if err != nil {
-			f.done <- err
-		} else {
-			f.done <- errors.New("empty read")
-		}
-	})
-	return n, err
 }
 
 // Server serves HTTP/2 on handshaken TLS connections with net/http's server.

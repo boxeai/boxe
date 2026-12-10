@@ -12,7 +12,7 @@ import (
 
 // ClientLabel marks the pods the provider's NetworkPolicy admits to its gRPC
 // port. Only the boxe-egress pod template sets it.
-const ClientLabel = "boxe.dev/credential-client"
+const ClientLabel = "boxe.ai/credential-client"
 
 func docs(t *testing.T, file, kind string) []string {
 	t.Helper()

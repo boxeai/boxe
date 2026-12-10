@@ -1,7 +1,7 @@
 //go:build e2e
 
-// End-to-end: inside a Guest claimed from the base-image template
-// (test/e2e/testdata/sandbox-base.yaml) running the base image (images/sandbox-base),
+// End-to-end: inside a Guest Sandbox Pod running the base image
+// (images/sandbox-base),
 // curl, Python requests, Node fetch, git clone over HTTPS, docker pull and a
 // docker build with network RUN steps all succeed against Inspect hosts with
 // no flags at all, and each connection really is intercepted by the boxe
@@ -84,7 +84,7 @@ func TestTrustBundle(t *testing.T) {
 	e := &env{t: t, env: dockerEnv(t)}
 	e.must(nil, "make", "-C", root, "sandbox-base-image")
 	e.must(nil, filepath.Join(root, "hack", "public-roots.sh"))
-	e.mustKubectl("get", "clustertrustbundle", "boxe.dev:egress-mitm:primary")
+	e.mustKubectl("get", "clustertrustbundle", "boxe.ai:egress-mitm:primary")
 
 	_, _ = e.kubectl("delete", "ns", tbNS, "--wait=true", "--timeout=120s")
 	e2eCreateSandboxNS(t, tbNS)
@@ -93,19 +93,9 @@ func TestTrustBundle(t *testing.T) {
 	}
 	td := filepath.Join(root, "test", "e2e", "trust")
 	e.mustKubectl("apply", "-f", filepath.Join(td, "policy.yaml"))
-	e2eApplyBackendFile(t, filepath.Join(root, "test", "e2e", "testdata", "sandbox-base.yaml"), "-n", tbNS)
 	e2eApplyBackendFile(t, filepath.Join(td, "sandbox.yaml"))
 
-	claimUID := eventually(t, "claim uid", time.Minute, func() (bool, string) {
-		uid := e.jsonpath("sandboxclaim", "trust", tbNS, "{.metadata.uid}")
-		return uid != "", uid
-	})
-	g := tbGuest{e: e}
-	g.pod = eventually(t, "claimed pod", 3*time.Minute, func() (bool, string) {
-		out, err := e.kubectl("-n", tbNS, "get", "pod", "-l", "agents.x-k8s.io/claim-uid="+claimUID,
-			"-o", "jsonpath={.items[*].metadata.name}")
-		return err == nil && strings.TrimSpace(out) != "", strings.TrimSpace(out)
-	})
+	g := tbGuest{e: e, pod: "trust"}
 	e.waitPodReady(tbNS, g.pod, 5*time.Minute)
 	// Wait for the claimed pod's egress to become active through boxe-egress.
 	eventually(t, "egress from the Guest", time.Minute, func() (bool, string) {
@@ -113,7 +103,7 @@ func TestTrustBundle(t *testing.T) {
 		return err == nil && out == "200", out
 	})
 
-	mitm := e.mustKubectl("get", "clustertrustbundle", "boxe.dev:egress-mitm:primary", "-o", "jsonpath={.spec.trustBundle}")
+	mitm := e.mustKubectl("get", "clustertrustbundle", "boxe.ai:egress-mitm:primary", "-o", "jsonpath={.spec.trustBundle}")
 
 	t.Run("one-bundle", func(t *testing.T) {
 		bundle := g.must(t, nil, "cat "+tbBundle)

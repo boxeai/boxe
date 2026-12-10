@@ -3,11 +3,11 @@
 # the test creates, and the grant of namespace boxe-e2e-threat to itself,
 # which it adds to the namespace policy through e2eGrant), so a change of the credential API
 # touches this file only.
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: tm-a, namespace: boxe-e2e-threat}
 spec:
-  sandboxSelector: {matchLabels: {boxe.dev/profile: e2e-tm-a}}
+  sandboxSelector: {matchLabels: {boxe.ai/profile: e2e-tm-a}}
   rules:
   # 0: a host nobody serves, so a TCP connection anywhere else gets the
   # Egress Gateway's 403 not_covered (with no policy at all it is reset).
@@ -24,11 +24,11 @@ spec:
       - methods: [GET]
         paths: [/ok, /echo]
       effects:
-        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-threat/tm-secret/api-key"}]
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-threat/tm-secret/api-key"}]
   # 2: the same upstream and credential with routes omitted, where only the rule that TRACE and
   # CONNECT never get a credential keeps them from carrying it.
   - http:
       hosts: [tm-echo-any.boxe-e2e-threat.svc.cluster.local]
       allowCleartextCredential: true
       effects:
-        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.dev/boxe-e2e-threat/tm-secret/api-key"}]
+        replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-threat/tm-secret/api-key"}]

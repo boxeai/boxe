@@ -10,7 +10,7 @@ New to boxe? Read the [overview](overview.md), then run the [quickstart](quickst
 
 - [Overview](overview.md): what boxe is, the model, one request end to end, what it does not do.
 - [Quickstart](quickstart.md): a local kind cluster, a first Sandbox, then a first agent calling a model API with a key it never sees.
-- [Install](install.md): install boxe on a cluster that runs Kata Containers and agent-sandbox.
+- [Install](install.md): install boxe on a cluster that runs Kata Containers.
 
 ## Guides
 
@@ -22,7 +22,7 @@ New to boxe? Read the [overview](overview.md), then run the [quickstart](quickst
 ## Reference
 
 - API: [`Sandbox`](reference/sandbox.md), [`SandboxClass`](reference/sandboxclass.md), [`EgressPolicy`](reference/egresspolicy.md)
-- [Credential Providers](reference/credential-providers.md): credential URIs, `credentialProviders` registration, bundled providers (`k8s.boxe.dev`, `aws.boxe.dev`), namespace policy, and the gRPC API.
+- [Credential Providers](reference/credential-providers.md): credential URIs, `credentialProviders` registration, bundled providers (`k8s.boxe.ai`, `aws.boxe.ai`), namespace policy, and the gRPC API.
 - [`boxectl`](reference/boxectl.md): every command, flag and lint code, and the test-file format.
 - [Install settings](reference/install-settings.md): the `boxe-install` keys, and the labels, annotations and taints boxe uses.
 - [Decision events](reference/decision-events.md): what each decision records, every reason and status code.

@@ -5,7 +5,7 @@
 #   kubectl apply -f examples/sandbox-classes/agent.yaml
 #   boxectl sandbox create my-agent --class agent -n agents \
 #     --image ghcr.io/acme/opencode:1.4 --env MODEL=sonnet --memory 2Gi
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: SandboxClass
 metadata: {name: agent}
 spec:
@@ -20,6 +20,6 @@ spec:
   # dockerd never starts as UID 1000; this says so.
   env:
   - {name: BOXE_DOCKER, value: "off"}
-  # boxe sets boxe.dev/class: agent itself; class labels like this one
+  # boxe sets boxe.ai/class: agent itself; class labels like this one
   # group several classes under one policy.
-  labels: {boxe.dev/profile: coding}
+  labels: {boxe.ai/profile: coding}

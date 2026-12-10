@@ -6,17 +6,17 @@ Run untrusted agent workloads in Kata microVMs on Kubernetes.
 
 Each Sandbox is a microVM made from an admin-defined `SandboxClass`. The agent inside can have real root, run Docker and use any harness. Everything it sends out goes through a shared Egress Gateway, which knows which Sandbox sent it, allows only the hosts, methods and paths an `EgressPolicy` names, and adds real credentials on the way out.
 
-- **The Guest is never trusted.** Enforcement runs on the node and in the gateway, outside the VM.
+- **The Guest is never trusted.** Enforcement runs outside the VM: a Cilium NetworkPolicy at the pod boundary and the gateway.
 - **Egress is default-deny, DNS included.** A Sandbox with no matching `EgressPolicy` reaches nothing.
 - **Real credentials never enter the VM.** The Guest holds Placeholders; the gateway injects real credentials from external Credential Providers.
 
 ```yaml
-apiVersion: boxe.boxeai.github.io/v1alpha1
+apiVersion: boxe.ai/v1alpha1
 kind: EgressPolicy
 metadata: {name: model-api, namespace: research}
 spec:
   sandboxSelector:
-    matchLabels: {boxe.dev/class: model-agent}
+    matchLabels: {boxe.ai/class: model-agent}
   rules:
   - https:
       hosts: [api.anthropic.com]
@@ -26,7 +26,7 @@ spec:
       effects:
         replaceHeaders:
         - header: x-api-key
-          credentialUri: boxe-secret://k8s.boxe.dev/research/anthropic/api-key
+          credentialUri: boxe-secret://k8s.boxe.ai/research/anthropic/api-key
 ```
 
 **Status:** pre-release. Tested end to end on a local kind cluster with Kata; EKS is the production target and is not tested yet.
@@ -51,8 +51,10 @@ boxe develops on kind with Kata inside a Lima VM; the [developer guide](docs/dev
 ```sh
 make test          # unit, envtest, chart and example-policy tests
 make policy-test   # boxectl test and lint on examples/
-make cluster-up    # Lima VM with kind, Kata and agent-sandbox
+make cluster-up    # Lima VM with kind and Kata
 make gate          # build, push, deploy and run the end-to-end suites
 ```
 
-Some parts are forked from [Agent Substrate](https://github.com/agent-substrate/substrate); [NOTICE](NOTICE) lists them.
+## License
+
+boxe is licensed under the [Apache License 2.0](LICENSE). Some parts are forked from [Agent Substrate](https://github.com/agent-substrate/substrate) and [ate-gress](https://github.com/ate-tooling/ate-gress); [NOTICE](NOTICE) lists them.
