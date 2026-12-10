@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -37,13 +38,13 @@ type K8sServer struct {
 	trustDomain string
 	gateway     spiffeid.ID
 	client      kubernetes.Interface
-	policy      *NamespacePolicy
+	policy      atomic.Pointer[NamespacePolicy]
 	log         *slog.Logger
 }
 
 // NewK8sServer returns the provider for trustDomain, answering only the
 // Egress Gateway of installNamespace. client must be a direct API client;
-// policy is the namespace policy (LoadNamespacePolicy).
+// policy is the initial namespace policy (may be replaced live via SetPolicy).
 func NewK8sServer(trustDomain, installNamespace string, client kubernetes.Interface, policy *NamespacePolicy, log *slog.Logger) (*K8sServer, error) {
 	gw, err := GatewayID(trustDomain, installNamespace)
 	if err != nil {
@@ -55,7 +56,18 @@ func NewK8sServer(trustDomain, installNamespace string, client kubernetes.Interf
 	if log == nil {
 		log = slog.Default()
 	}
-	return &K8sServer{trustDomain: trustDomain, gateway: gw, client: client, policy: policy, log: log}, nil
+	s := &K8sServer{trustDomain: trustDomain, gateway: gw, client: client, log: log}
+	s.policy.Store(policy)
+	return s, nil
+}
+
+// SetPolicy atomically replaces the active namespace policy. A nil policy
+// installs an empty (default-deny) policy.
+func (s *K8sServer) SetPolicy(policy *NamespacePolicy) {
+	if policy == nil {
+		policy = EmptyNamespacePolicy()
+	}
+	s.policy.Store(policy)
 }
 
 // FetchSecret runs the contract's checks in order and serves on success.
@@ -94,12 +106,12 @@ func parseURI[T any](raw, provider string, parse func(credentialuri.URI) (T, err
 
 // authorize is checks 3 and 4: the Sandbox identity, then the namespace
 // policy, before anything is read. It returns the Sandbox's namespace.
-func (s *K8sServer) authorize(spiffeID, secretNS string) (string, *Refusal) {
+func (s *K8sServer) authorize(pol *NamespacePolicy, spiffeID, secretNS string) (string, *Refusal) {
 	sbxNS, _, err := sandboxIdentity(s.trustDomain, spiffeID)
 	if err != nil {
 		return "", Refuse(codes.InvalidArgument, "sandbox_spiffe_id: %v", err)
 	}
-	if !s.policy.Allowed(sbxNS, secretNS) {
+	if !pol.Allowed(sbxNS, secretNS) {
 		return "", Refuse(codes.PermissionDenied,
 			"namespace %q is not permitted to resolve Secrets in namespace %q", sbxNS, secretNS)
 	}
@@ -109,7 +121,7 @@ func (s *K8sServer) authorize(spiffeID, secretNS string) (string, *Refusal) {
 // secret is checks 5 and 6: one direct GET, then the grant's label
 // selector. A missing Secret is PERMISSION_DENIED, as a refused one is, so a
 // granted namespace's Secret names are not probed through the provider.
-func (s *K8sServer) secret(ctx context.Context, sbxNS, ns, name string) (*corev1.Secret, *Refusal) {
+func (s *K8sServer) secret(ctx context.Context, pol *NamespacePolicy, sbxNS, ns, name string) (*corev1.Secret, *Refusal) {
 	getCtx, cancel := context.WithTimeout(ctx, secretReadTimeout)
 	defer cancel()
 	sec, err := s.client.CoreV1().Secrets(ns).Get(getCtx, name, metav1.GetOptions{})
@@ -126,7 +138,7 @@ func (s *K8sServer) secret(ctx context.Context, sbxNS, ns, name string) (*corev1
 		s.log.Error("reading Secret", "secret_namespace", ns, "secret_name", name, "err", err)
 		return nil, Refuse(codes.Unavailable, "cannot read Secret %s/%s", ns, name)
 	}
-	if !s.policy.AllowedSecret(sbxNS, ns, sec.Labels) {
+	if !pol.AllowedSecret(sbxNS, ns, sec.Labels) {
 		return nil, Refuse(codes.PermissionDenied, "namespace %q is not permitted to resolve Secret %s/%s", sbxNS, ns, name)
 	}
 	return sec, nil
@@ -142,13 +154,14 @@ func (s *K8sServer) fetch(ctx context.Context, req *credproviderv1.FetchSecretRe
 	if r != nil {
 		return nil, "", r
 	}
+	pol := s.policy.Load()
 	// 3, 4: the Sandbox, and the namespace policy, before anything is read.
-	sbxNS, r := s.authorize(req.GetSandboxSpiffeId(), ref.Namespace)
+	sbxNS, r := s.authorize(pol, req.GetSandboxSpiffeId(), ref.Namespace)
 	if r != nil {
 		return nil, "", r
 	}
 	// 5, 6: the live Secret, and the grant's label selector.
-	sec, r := s.secret(ctx, sbxNS, ref.Namespace, ref.Name)
+	sec, r := s.secret(ctx, pol, sbxNS, ref.Namespace, ref.Name)
 	if r != nil {
 		return nil, "", r
 	}
@@ -183,11 +196,12 @@ func (s *K8sServer) static(ctx context.Context, req *credproviderv1.FetchAWSCred
 	if r != nil {
 		return AWSCredentials{}, "", r
 	}
-	sbxNS, r := s.authorize(req.GetSandboxSpiffeId(), ref.Namespace)
+	pol := s.policy.Load()
+	sbxNS, r := s.authorize(pol, req.GetSandboxSpiffeId(), ref.Namespace)
 	if r != nil {
 		return AWSCredentials{}, "", r
 	}
-	sec, r := s.secret(ctx, sbxNS, ref.Namespace, ref.Name)
+	sec, r := s.secret(ctx, pol, sbxNS, ref.Namespace, ref.Name)
 	if r != nil {
 		return AWSCredentials{}, "", r
 	}

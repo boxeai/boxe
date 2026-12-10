@@ -59,9 +59,9 @@ Lasting architectural choices that shape boxe and would look surprising without 
 
 ## Pluggable Credential Providers via URIs and static admin config
 
-- **Decision:** Policies reference `boxe-secret://<provider>/<path>`. Providers are registered in `boxe-install`'s `credentialProviders` setting (with pinned `boxe-system` service accounts); `k8s.boxe.ai` grants live in ConfigMap `boxe-system/boxe-credprovider-k8s-namespace-policy` (read at start, default-deny). Error semantics match Agent Substrate (plain gRPC codes → 403/503).
-- **Why:** Decouples the policy API from secret backends, makes secret access an explicit cluster-admin grant, and keeps one model shared with Agent Substrate without extra CRDs or status controllers for rare admin config changes.
-- **Tradeoffs:** Provider selection and grant changes require restarting `boxe-egress` or `boxe-credprovider-k8s`. No per-failure status object.
+- **Decision:** Policies reference `boxe-secret://<provider>/<path>`. Providers are registered in `boxe-install`'s `credentialProviders` setting (with pinned `boxe-system` service accounts); `k8s.boxe.ai` grants live in ConfigMap `boxe-system/boxe-credprovider-k8s-namespace-policy` (watched live via a single-ConfigMap read-only Role, default-deny, fails closed on parse errors). Error semantics match Agent Substrate (plain gRPC codes → 403/503).
+- **Why:** Decouples the policy API from secret backends, makes secret access an explicit cluster-admin grant, and keeps one model shared with Agent Substrate without extra CRDs or status controllers for admin config changes.
+- **Tradeoffs:** Provider selection changes roll `boxe-egress` automatically on `helm upgrade`; grant edits apply live without restarts. No per-failure status object.
 - **Rejected:** Direct Secret references in policies, `CredentialProvider`/`CredentialGrant` CRDs, namespaced grants.
 
 ## CRD-only API, typed `SandboxClass`es, and direct `Sandbox` → `Pod` rendering

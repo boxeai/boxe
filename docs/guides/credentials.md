@@ -24,7 +24,7 @@ Bundled providers:
    ```
    (Trailing CR/LF are trimmed by the gateway; empty values or remaining control characters fail closed with `503`.)
 
-2. **Grant access as a cluster admin** via ConfigMap `boxe-system/boxe-credprovider-k8s-namespace-policy` (nothing is granted by default, not even a Sandbox's own namespace; optional `secretSelector.matchLabels` narrows which Secrets match), then restart `boxe-credprovider-k8s`:
+2. **Grant access as a cluster admin** via ConfigMap `boxe-system/boxe-credprovider-k8s-namespace-policy` (nothing is granted by default, not even a Sandbox's own namespace; optional `secretSelector.matchLabels` narrows which Secrets match). `boxe-credprovider-k8s` watches the ConfigMap live, so edits apply immediately without restarting the Deployment:
    ```yaml
    apiVersion: v1
    kind: ConfigMap
@@ -34,9 +34,6 @@ Bundled providers:
        policies:
        - namespace: research
          allowedNamespaces: [research, shared-keys]
-   ```
-   ```shell
-   kubectl -n boxe-system rollout restart deployment/boxe-credprovider-k8s
    ```
 
 3. **Reference it in `replaceHeaders`:**

@@ -32,8 +32,8 @@ func runCredproviderK8s(ctx context.Context, args []string, log *slog.Logger) er
 	certFile := fs.String("cert-file", "/var/run/boxe-id/tls.crt", "component certificate chain PEM")
 	keyFile := fs.String("key-file", "/var/run/boxe-id/tls.key", "component private key PEM")
 	trust := fs.String("trust-bundle", "/var/run/boxe-id/ca.pem", "component identity ClusterTrustBundle projection")
-	policyFile := fs.String("namespace-policy-file", "/etc/boxe-credprovider-k8s/namespace-policy.yaml",
-		"the namespace policy (ConfigMap "+credprovider.NamespacePolicyConfigMap+", key "+credprovider.NamespacePolicyKey+"), read once at start; missing grants nothing")
+	policyConfigMap := fs.String("namespace-policy-configmap", credprovider.NamespacePolicyConfigMap,
+		"the namespace policy ConfigMap in "+installsettings.Namespace+" (key "+credprovider.NamespacePolicyKey+"), watched live; missing or invalid grants nothing")
 	_ = fs.Parse(args)
 	if err := spiffeid.ValidateTrustDomain(*trustDomain); err != nil {
 		return err
@@ -51,18 +51,14 @@ func runCredproviderK8s(ctx context.Context, args []string, log *slog.Logger) er
 	if err != nil {
 		return err
 	}
-	// Read once, as Agent Substrate's provider does: an edit applies after
-	// a restart. A policy that does not parse stops the provider (fail
-	// closed); a missing one grants nothing (default deny).
-	policy, err := credprovider.LoadNamespacePolicy(*policyFile)
+	// Start default-deny; the ConfigMap informer publishes grants as soon as
+	// it syncs and on every edit or deletion without restarting the provider.
+	srv, err := credprovider.NewK8sServer(*trustDomain, installsettings.Namespace, cs, credprovider.EmptyNamespacePolicy(), log)
 	if err != nil {
 		return err
 	}
-	log.Info("namespace policy loaded", "file", *policyFile, "grants", policy.Grants())
-	srv, err := credprovider.NewK8sServer(*trustDomain, installsettings.Namespace, cs, policy, log)
-	if err != nil {
-		return err
-	}
+	policyWatcher := credprovider.NewNamespacePolicyWatcher(cs, installsettings.Namespace, *policyConfigMap, log, srv.SetPolicy)
+	go policyWatcher.Run(ctx)
 	gw, _ := credprovider.GatewayID(*trustDomain, installsettings.Namespace)
 
 	gs := grpc.NewServer(
@@ -79,6 +75,10 @@ func runCredproviderK8s(ctx context.Context, args []string, log *slog.Logger) er
 	health := &http.Server{Addr: *healthListen, ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/readyz" {
 			http.NotFound(w, r)
+			return
+		}
+		if !policyWatcher.HasSynced() {
+			http.Error(w, "namespace policy watch not synced", http.StatusServiceUnavailable)
 			return
 		}
 		_, _ = w.Write([]byte("ok\n"))

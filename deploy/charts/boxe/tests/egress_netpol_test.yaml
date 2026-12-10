@@ -32,12 +32,12 @@ tests:
       content: 172.16.0.0/12
 - it: omits kube-apiserver Cilium shim when cilium.io/v2 is absent
   asserts:
-  - hasDocuments: {count: 8}
+  - hasDocuments: {count: 10}
 - it: adds kube-apiserver Cilium shim when cilium.io/v2 is installed
   capabilities:
     apiVersions: [cilium.io/v2]
   asserts:
-  - hasDocuments: {count: 9}
+  - hasDocuments: {count: 11}
 - it: configures kube-apiserver Cilium shim rules when cilium.io/v2 is installed
   capabilities:
     apiVersions: [cilium.io/v2]
