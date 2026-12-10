@@ -170,12 +170,6 @@ registry-gc:
 	$(CHECK_CLUSTER_LOCK)
 	hack/registry-up.sh gc
 
-# boxe-credprovider-aws's ClusterRole (static AWS keys are
-# boxe-credprovider-k8s's) and two CRDs are gone; installs from before the charts
-# may still hold them, and no release owns them.
-PRUNE_RBAC = kubectl --context $(CTX) delete clusterrolebinding,clusterrole boxe-credprovider-aws --ignore-not-found && \
-	kubectl --context $(CTX) delete crd credentialproviders.boxe.ai credentialgrants.boxe.ai --ignore-not-found
-
 # The fail-closed timings the kind cluster is installed with: test (the
 # short ones in deploy/kind/boxe-values.yaml, for iterating) or production
 # (the defaults, deploy/kind/timing-production.yaml; the verdict before a
@@ -196,7 +190,6 @@ E2E = go test -tags e2e ./test/e2e/ -count=1 -v -parallel $(E2E_PARALLEL) -timeo
 # images last pushed.
 deploy:
 	$(CHECK_CLUSTER_LOCK)
-	$(PRUNE_RBAC)
 	CTX=$(CTX) BOXE_TIMING=$(GATE_TIMING) hack/helm-deploy.sh
 	CTX=$(CTX) hack/e2e-upstream-ca.sh
 	kubectl --context $(CTX) -n boxe-system rollout restart daemonset,deployment >/dev/null 2>&1 || true
@@ -229,10 +222,8 @@ gate-full: gate-deploy
 	$(E2E) $(if $(value GATE_RUN),-run '$(value GATE_RUN)')
 
 gate-deploy: registry-gc images sandbox-base-image
-	CTX=$(CTX) hack/kubelet-sync.sh
 	CTX=$(CTX) hack/e2e-clean.sh
 	hack/public-roots.sh
-	$(PRUNE_RBAC)
 	# The gate owns the cluster for its run (callers hold the cluster lock):
 	# hack/helm-deploy.sh forces the CRDs and every object to this tree's
 	# version, even over a newer one another branch installed. Each init Job

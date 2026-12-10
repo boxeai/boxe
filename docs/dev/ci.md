@@ -13,7 +13,6 @@ description: GitHub Actions workflows, schedules, rules, and local commands.
 | [`ci`](../../.github/workflows/ci.yaml) | Lint, Test, Workflow audit, Release build | Same + 20 s fuzz | | Same as `main` (gates release) | |
 | [`fuzz`](../../.github/workflows/fuzz.yaml) | Affected targets (3 min each) | | Nightly: all targets (10 min each) | | All targets |
 | [`e2e`](../../.github/workflows/e2e.yaml) | Smoke suites when runner/cluster config changes | | Nightly smoke; Sunday full (`linux/amd64`, production timings) | | Smoke, full, or `-f run=<regexp>` |
-| [`e2e-cilium`](../../.github/workflows/e2e-cilium.yaml) | When workflow or Cilium setup changes | | | | Given suites |
 | [`fresh-cluster`](../../.github/workflows/fresh-cluster.yaml) | | | | | Runs `docs/install.md` & `docs/quickstart.md` via `hack/doc-run.py` |
 | [`release`](../../.github/workflows/release.yaml) | | | | Multi-arch images, chart, cosign | |
 | [`site`](../../.github/workflows/site.yaml) | Build check (on doc/site changes) | Build & deploy to Pages | | | Yes |

@@ -22,8 +22,7 @@ kubeadmConfigPatches:
   maxParallelImagePulls: 4
   # How soon a running pod's projected volumes (trust bundles, rotated CA
   # pools) follow their source: 10 s, not the 1 minute default, so the e2e
-  # suites that wait on a mounted file wait less (hack/kubelet-sync.sh sets
-  # it on an existing cluster).
+  # suites that wait on a mounted file wait less.
   syncFrequency: 10s
 nodes:
 - role: control-plane
