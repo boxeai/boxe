@@ -29,7 +29,7 @@ const (
 	apiTimeout = 5 * time.Second
 )
 
-// SandboxGVR is the agent-sandbox Sandbox resource read for each request.
+// SandboxGVR is the boxe Sandbox resource read for each request.
 var SandboxGVR = sandboxbinding.SandboxGVR
 
 // Server implements boxe.identity.v1.IdentityService.

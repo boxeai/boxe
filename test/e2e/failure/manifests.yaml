@@ -2,8 +2,7 @@
 # The test creates ConfigMap fm-scripts (probe.py) and Secrets fm-token and
 # fm-static, and replaces FM_NODE (the Sandbox node the suite reboots last),
 # FM_OTHER (the other Sandbox node) and FM_LISTENER_IP (FM_OTHER's address).
-# fm-a is a template, an empty warm pool and a claim of its name, applied as
-# boxe-controller (test/e2e/backend_test.go).
+# fm-a is a Sandbox Pod applied as boxe-controller (test/e2e/backend_test.go).
 #
 #   fm-a          Sandbox on FM_NODE, profile e2e-fm: serves 8080, and
 #                 from each container start sends UDP and TCP to
@@ -43,49 +42,40 @@ spec:
       effects:
         resignAwsSigV4: {credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-failure/fm-static"}
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: fm-a, namespace: boxe-e2e-failure}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fm-a
+  namespace: boxe-e2e-failure
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: e2e-fm
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata: {labels: {boxe.ai/profile: e2e-fm}}
-    spec:
-      runtimeClassName: kata-qemu
-      nodeSelector: {kubernetes.io/hostname: FM_NODE}
-      tolerations:
-      - {key: boxe.ai/sandbox-node, operator: Exists}
-      automountServiceAccountToken: false
-      enableServiceLinks: false
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: c
-        image: python:3.13-alpine
-        command: [sh, -c, "python3 -u /fm/probe.py boot FM_LISTENER_IP 47100 fm-boot 240 & exec python3 -u /fm/probe.py serve 8080"]
-        ports: [{containerPort: 8080}]
-        resources: {limits: {memory: 256Mi}}
-        readinessProbe:
-          exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
-          periodSeconds: 2
-        volumeMounts:
-        - {name: scripts, mountPath: /fm, readOnly: true}
-        - {name: trust, mountPath: /trust, readOnly: true}
-      volumes:
-      - {name: scripts, configMap: {name: fm-scripts}}
-      - name: trust
-        projected:
-          sources:
-          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: fm-a, namespace: boxe-e2e-failure}
-spec: {replicas: 0, sandboxTemplateRef: {name: fm-a}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: fm-a, namespace: boxe-e2e-failure}
-spec: {warmPoolRef: {name: fm-a}}
+  runtimeClassName: kata-qemu
+  nodeSelector: {kubernetes.io/hostname: FM_NODE}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists}
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: c
+    image: python:3.13-alpine
+    command: [sh, -c, "python3 -u /fm/probe.py boot FM_LISTENER_IP 47100 fm-boot 240 & exec python3 -u /fm/probe.py serve 8080"]
+    ports: [{containerPort: 8080}]
+    resources: {limits: {memory: 256Mi}}
+    readinessProbe:
+      exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
+      periodSeconds: 2
+    volumeMounts:
+    - {name: scripts, mountPath: /fm, readOnly: true}
+    - {name: trust, mountPath: /trust, readOnly: true}
+  volumes:
+  - {name: scripts, configMap: {name: fm-scripts}}
+  - name: trust
+    projected:
+      sources:
+      - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
 ---
 apiVersion: v1
 kind: Pod

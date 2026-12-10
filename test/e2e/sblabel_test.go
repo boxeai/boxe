@@ -8,14 +8,9 @@
 //     reach its origin, and Sandbox sl-b, of the same class, is denied;
 //   - the label comes from the binding, not from the pod: sl-a's pod
 //     carries no boxe.ai/sandbox, its status reports it;
-//   - a warm pool naming sl-a's own rendered SandboxTemplate
-//     (boxe-<sl-a's UID>) is refused to a cluster admin
-//     (boxe-backend-writer); made anyway as boxe-controller (standing in
-//     for a bug in it), a claim from it is selected under its own name,
-//     sl-thief: it reaches sl-thief's origin and not sl-a's;
-//   - admission refuses a pod that sets boxe.ai/sandbox
-//     (boxe-sandbox-label), and a cluster admin's SandboxTemplate or
-//     SandboxClaim, which could carry it to a pod (boxe-backend-writer).
+//   - another Sandbox sl-thief of the same class sl-agent is selected under
+//     its own name, sl-thief, reaching sl-thief's origin and not sl-a's;
+//   - admission refuses a pod that sets boxe.ai/sandbox (boxe-sandbox-label).
 //
 // BOXE_E2E_KEEP=1 keeps the namespace and the class.
 //
@@ -99,30 +94,13 @@ func TestSandboxLabel(t *testing.T) {
 		pod := `apiVersion: v1
 kind: Pod
 metadata: {name: sl-forged, labels: {boxe.ai/sandbox: sl-a}}
-spec: {containers: [{name: main, image: x}]}
+spec:
+  runtimeClassName: kata-qemu
+  automountServiceAccountToken: false
+  containers: [{name: main, image: x}]
 `
 		out, err := slAs(pod, "create", "--dry-run=server", "-f", "-")
 		crRefused(t, "boxe-sandbox-label", out, err)
-		tmpl := `apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: sl-forged}
-spec:
-  podTemplate:
-    metadata: {labels: {boxe.ai/sandbox: sl-a}}
-    spec: {containers: [{name: main, image: x}]}
-`
-		out, err = slAs(tmpl, "create", "--dry-run=server", "-f", "-")
-		crRefused(t, "boxe-backend-writer", out, err)
-		// agent-sandbox copies a claim's additionalPodMetadata onto the pod.
-		claim := `apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: sl-forged}
-spec:
-  warmPoolRef: {name: sl-any}
-  additionalPodMetadata: {labels: {boxe.ai/sandbox: sl-a}}
-`
-		out, err = slAs(claim, "create", "--dry-run=server", "-f", "-")
-		crRefused(t, "boxe-backend-writer", out, err)
 	})
 
 	for _, n := range []string{"sl-a", "sl-b"} {
@@ -131,8 +109,8 @@ spec:
 	ready := func(name string) string {
 		t.Helper()
 		crEventually(t, 6*time.Minute, "Sandbox "+name+" Ready", func() bool {
-			if r := slGet(scRes, name, `{.status.conditions[?(@.type=="Claimed")].status}`); r == "False" {
-				t.Fatalf("Sandbox %s: %s", name, slGet(scRes, name, `{.status.conditions[?(@.type=="Claimed")].message}`))
+			if r := slGet(scRes, name, `{.status.conditions[?(@.type=="PodCreated")].status}`); r == "False" {
+				t.Fatalf("Sandbox %s: %s", name, slGet(scRes, name, `{.status.conditions[?(@.type=="PodCreated")].message}`))
 			}
 			return slGet(scRes, name, "{.status.phase}") == "Ready"
 		})
@@ -156,28 +134,13 @@ spec:
 		slDenied(t, podB, "sl-origin-a")
 	})
 
-	// Only boxe-controller may write a warm pool, and so point one at
-	// sl-a's rendered template: a cluster admin is refused. Done anyway (here as
-	// boxe-controller), the pod has sl-a's template and labels, but its
-	// binding names the claim, sl-thief, so sl-a's policy does not select
-	// it.
-	t.Run("template-reuse", func(t *testing.T) {
-		uid := slGet(scRes, "sl-a", "{.metadata.uid}")
-		pool := "apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxWarmPool\nmetadata: {name: sl-steal}\n" +
-			"spec: {replicas: 0, sandboxTemplateRef: {name: boxe-" + uid + "}}\n"
-		out, err := slAs(pool, "create", "-f", "-")
-		crRefused(t, "boxe-backend-writer", out, err)
-		slMust(t, pool, append(asBoxeController, "create", "-f", "-")...)
-		thiefClaim := "apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxClaim\nmetadata: {name: sl-thief}\nspec: {warmPoolRef: {name: sl-steal}}\n"
-		slMust(t, thiefClaim, append(asBoxeController, "create", "-f", "-")...)
-		var pod string
-		crEventually(t, 6*time.Minute, "sl-thief's pod running", func() bool {
-			claimUID := slGet("sandboxclaim", "sl-thief", "{.metadata.uid}")
-			pod = slGet("sandboxclaim", "sl-thief", "{.status.sandbox.name}")
-			return pod != "" && slGet("pod", pod, `{.metadata.labels.agents\.x-k8s\.io/claim-uid} {.status.phase}`) == claimUID+" Running"
-		})
+	// Another Sandbox of the same class shares the class label, but its binding
+	// names sl-thief, so sl-a's policy does not select it.
+	t.Run("forged-label-and-distinct-sandbox", func(t *testing.T) {
+		slMust(t, scBox("sl-thief", "{className: sl-agent, args: [sleep, infinity]}"), "create", "-f", "-")
+		pod := ready("sl-thief")
 		if got := slGet("pod", pod, `{.metadata.labels.boxe\.ai/class} {.metadata.labels.boxe\.ai/sandbox}`); got != "sl-agent" {
-			t.Errorf("sl-thief's pod labels %q, want sl-a's template's (class sl-agent, no boxe.ai/sandbox)", got)
+			t.Errorf("sl-thief's pod labels %q, want class sl-agent and no boxe.ai/sandbox", got)
 		}
 		// Its own policy applies (so it has an identity and egress at all),
 		// sl-a's does not.

@@ -6,25 +6,23 @@
 // credentials and the audit log, is TestSandboxCLI's. It shows every
 // negative case of the boxe Sandbox's admission and reconciler:
 //
-//   - a boxe Sandbox's claim is boxe-controller's, owned by it;
+//   - a boxe Sandbox creates a Pod of its own name, owned by it;
 //   - a user without boxe Sandbox create gets nothing;
 //   - a name of more than 63 characters is refused, and the spec has no
 //     field for labels, annotations, a policy, a template or security;
-//   - the claim names the rendered empty pool boxe-<uid>, and the template
-//     and pool are the Sandbox's;
-//   - there is one front door: a user whose Role lets her create
-//     SandboxClaims, SandboxTemplates, SandboxWarmPools and agent-sandbox
-//     Sandboxes, another service account and a cluster admin are all
-//     refused each of them (boxe-backend-writer), with or without a
-//     forged boxe Sandbox owner, and may not relabel or re-point the
-//     boxe Sandbox's claim; boxe-controller's claim is admitted;
-//   - a pre-existing same-named claim is not adopted and survives the boxe
+//   - the Pod is boxe-controller's (managedFields), carrying class labels;
+//   - there is one front door: a user whose Role lets her create Pods,
+//     another service account and a cluster admin are all refused creating a
+//     Pod with a boxe.ai/ ownerReference (boxe-sandbox-owner) or class label
+//     (boxe-class-label), and may not relabel bx-a's Pod; boxe-controller's
+//     Pod is admitted;
+//   - a pre-existing same-named Pod is not adopted and survives the boxe
 //     Sandbox's deletion;
 //   - boxe-controller's ClusterRole has no impersonate rule, and it may not
 //     impersonate;
-//   - while boxe-controller cannot read the boxe Sandbox it writes no claim,
-//     and a refused claim create leaves a Failed status and no claim (its
-//     RBAC narrowed for the test, then restored).
+//   - while boxe-controller cannot read the boxe Sandbox it writes no Pod,
+//     and a refused Pod create leaves a Failed status and no Pod (its RBAC
+//     narrowed for the test, then restored).
 //
 // The test changes cluster-wide objects for a while (boxe-controller's
 // ClusterRole) and restores them: run it only while holding the cluster
@@ -92,7 +90,6 @@ func crEventually(t *testing.T, timeout time.Duration, what string, cond func() 
 const (
 	bxNS    = "boxe-e2e-boxesandbox"
 	bxRes   = "sandboxes.boxe.ai"
-	bxClaim = "sandboxclaims.extensions.agents.x-k8s.io"
 	bxCtrl  = "system:serviceaccount:boxe-system:boxe-controller"
 	bxAlice = "bx-alice"
 )
@@ -118,14 +115,17 @@ func bxBox(name string) string {
 	return fmt.Sprintf("apiVersion: boxe.ai/v1alpha1\nkind: Sandbox\nmetadata:\n  name: %s\nspec: {className: bx-e2e}\n", name)
 }
 
-// bxClaimYAML is a claim named name and, when ownerUID is set, a controller
-// ownerReference to boxe Sandbox owner.
-func bxClaimYAML(name, owner, ownerUID string) string {
-	s := fmt.Sprintf("apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxClaim\nmetadata:\n  name: %s\n", name)
+// bxPodYAML builds a Sandbox-shaped Pod named name, with classLabel when set
+// and a controller ownerReference to boxe Sandbox owner when ownerUID is set.
+func bxPodYAML(name, classLabel, owner, ownerUID string) string {
+	s := fmt.Sprintf("apiVersion: v1\nkind: Pod\nmetadata:\n  name: %s\n", name)
+	if classLabel != "" {
+		s += fmt.Sprintf("  labels: {boxe.ai/class: %s}\n", classLabel)
+	}
 	if ownerUID != "" {
 		s += fmt.Sprintf("  ownerReferences: [{apiVersion: boxe.ai/v1alpha1, kind: Sandbox, name: %s, uid: %s, controller: true, blockOwnerDeletion: true}]\n", owner, ownerUID)
 	}
-	return s + "spec:\n  warmPoolRef: {name: bx-tmpl}\n"
+	return s + "spec:\n  runtimeClassName: kata-qemu\n  automountServiceAccountToken: false\n  nodeSelector: {boxe.ai/bx-e2e-never: \"true\"}\n  containers: [{name: main, image: x, resources: {limits: {memory: 128Mi}}}]\n"
 }
 
 func bxGet(t *testing.T, res, name, path string) string {
@@ -139,21 +139,21 @@ func bxExists(res, name string) bool {
 	return err == nil && strings.TrimSpace(out) != ""
 }
 
-// bxClaimed waits for the boxe Sandbox's Claimed condition to have reason.
-func bxClaimed(t *testing.T, name, reason string) {
+// bxPodCreated waits for the boxe Sandbox's PodCreated condition to have reason.
+func bxPodCreated(t *testing.T, name, reason string) {
 	t.Helper()
-	crEventually(t, 90*time.Second, "Sandbox "+name+" Claimed reason "+reason, func() bool {
-		return bxGet(t, bxRes, name, `{.status.conditions[?(@.type=="Claimed")].reason}`) == reason
+	crEventually(t, 90*time.Second, "Sandbox "+name+" PodCreated reason "+reason, func() bool {
+		return bxGet(t, bxRes, name, `{.status.conditions[?(@.type=="PodCreated")].reason}`) == reason
 	})
 }
 
-// bxNoClaim checks that no claim named name appears for a while: boxe-controller
+// bxNoPod checks that no Pod named name appears for a while: boxe-controller
 // reacts to a Sandbox's change within a second, so 6 s is many reconciles.
-func bxNoClaim(t *testing.T, name string) {
+func bxNoPod(t *testing.T, name string) {
 	t.Helper()
 	for range 3 {
-		if bxExists(bxClaim, name) {
-			t.Fatalf("a SandboxClaim %s exists", name)
+		if bxExists("pod", name) {
+			t.Fatalf("a Pod %s exists", name)
 		}
 		time.Sleep(2 * time.Second)
 	}
@@ -177,29 +177,15 @@ func TestBoxeSandbox(t *testing.T) {
 		t.Fatalf("apply: %v\n%s", err, out)
 	}
 
-	t.Run("claimed", func(t *testing.T) {
+	t.Run("pod-created", func(t *testing.T) {
 		bxMust(t, bxAlice, bxBox("bx-a"), "create", "-f", "-")
 		uid := bxGet(t, bxRes, "bx-a", "{.metadata.uid}")
-		crEventually(t, 60*time.Second, "boxe-controller claims bx-a", func() bool { return bxExists(bxClaim, "bx-a") })
-		got := bxGet(t, bxClaim, "bx-a", "{.metadata.ownerReferences[0].kind} {.metadata.ownerReferences[0].uid} {.metadata.ownerReferences[0].controller} {.metadata.managedFields[?(@.manager==\"boxe-controller\")].manager}")
+		crEventually(t, 60*time.Second, "boxe-controller creates Pod bx-a", func() bool { return bxExists("pod", "bx-a") })
+		got := bxGet(t, "pod", "bx-a", "{.metadata.ownerReferences[0].kind} {.metadata.ownerReferences[0].uid} {.metadata.ownerReferences[0].controller} {.metadata.managedFields[?(@.manager==\"boxe-controller\")].manager}")
 		if want := "Sandbox " + uid + " true boxe-controller"; got != want {
-			t.Fatalf("claim %q, want %q", got, want)
+			t.Fatalf("Pod %q, want %q", got, want)
 		}
-		bxClaimed(t, "bx-a", "Claimed")
-		// The claim names the rendered, empty pool boxe-<uid>; the
-		// template and pool are the Sandbox's, made by boxe-controller.
-		if got := bxGet(t, bxClaim, "bx-a", "{.spec.warmPoolRef.name}"); got != "boxe-"+uid {
-			t.Errorf("claim pool %q, want boxe-%s", got, uid)
-		}
-		for _, res := range []string{"sandboxtemplates.extensions.agents.x-k8s.io", "sandboxwarmpools.extensions.agents.x-k8s.io"} {
-			got := bxGet(t, res, "boxe-"+uid, "{.metadata.ownerReferences[0].uid} {.metadata.managedFields[?(@.manager==\"boxe-controller\")].manager}")
-			if got != uid+" boxe-controller" {
-				t.Errorf("%s boxe-%s: %q", res, uid, got)
-			}
-		}
-		if got := bxGet(t, "sandboxwarmpools.extensions.agents.x-k8s.io", "boxe-"+uid, "{.spec.replicas}"); got != "0" {
-			t.Errorf("pool replicas %q", got)
-		}
+		bxPodCreated(t, "bx-a", "PodCreated")
 		if got := bxGet(t, bxRes, "bx-a", "{.status.class.name} {.status.labels.boxe\\.ai/class}"); got != "bx-e2e bx-e2e" {
 			t.Errorf("status class and labels %q", got)
 		}
@@ -211,7 +197,7 @@ func TestBoxeSandbox(t *testing.T) {
 		if err == nil || !strings.Contains(out, "forbidden") {
 			t.Fatalf("bob created a Sandbox: %v %s", err, out)
 		}
-		if bxExists(bxRes, "bx-bob") || bxExists(bxClaim, "bx-bob") {
+		if bxExists(bxRes, "bx-bob") || bxExists("pod", "bx-bob") {
 			t.Fatal("bob got something")
 		}
 	})
@@ -235,55 +221,42 @@ func TestBoxeSandbox(t *testing.T) {
 	uid := bxGet(t, bxRes, "bx-a", "{.metadata.uid}")
 	t.Run("one-front-door", func(t *testing.T) {
 		// The shape boxe-controller uses is admitted (dry run).
-		if out, err := bxAs(bxCtrl, bxClaimYAML("bx-a2", "bx-a2", uid), "create", "--dry-run=server", "-f", "-"); err != nil {
-			t.Fatalf("the controller's claim refused: %v %s", err, out)
+		if out, err := bxAs(bxCtrl, bxPodYAML("bx-a2", "bx-e2e", "bx-a2", uid), "create", "--dry-run=server", "-f", "-"); err != nil {
+			t.Fatalf("the controller's Pod refused: %v %s", err, out)
 		}
-		// Nobody else writes agent-sandbox's objects (boxe-backend-writer):
-		// not alice, whose Role lets her create all four kinds here, not
-		// another service account, not a cluster admin; with a forged boxe
-		// Sandbox owner, or none.
-		backend := map[string]string{
-			"claim":         bxClaimYAML("bx-a2", "", ""),
-			"claim-owned":   bxClaimYAML("bx-a2", "bx-a2", uid),
-			"template":      "apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxTemplate\nmetadata: {name: bx-own}\nspec: {podTemplate: {spec: {containers: [{name: main, image: x}]}}}\n",
-			"warm-pool":     "apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxWarmPool\nmetadata: {name: bx-own}\nspec: {replicas: 1, sandboxTemplateRef: {name: bx-tmpl}}\n",
-			"agent-sandbox": "apiVersion: agents.x-k8s.io/v1beta1\nkind: Sandbox\nmetadata: {name: bx-own}\nspec: {podTemplate: {spec: {containers: [{name: main, image: x}]}}}\n",
-		}
+		// Nobody else writes Sandbox-owned Pods (boxe-sandbox-owner) or class
+		// labels (boxe-class-label): not alice, not bx-portal, not a cluster
+		// admin.
 		for _, who := range []string{bxAlice, "system:serviceaccount:" + bxNS + ":bx-portal", ""} {
-			for kind, y := range backend {
-				out, err := bxAs(who, y, "create", "--dry-run=server", "-f", "-")
-				if err == nil || !strings.Contains(out, "ValidatingAdmissionPolicy 'boxe-backend-writer'") {
-					t.Errorf("as %q, a %s: not refused by boxe-backend-writer: %v %s", who, kind, err, out)
-				}
-			}
+			out, err := bxAs(who, bxPodYAML("bx-a2", "", "bx-a2", uid), "create", "--dry-run=server", "-f", "-")
+			crRefused(t, "boxe-sandbox-owner", out, err)
+			out, err = bxAs(who, bxPodYAML("bx-a2", "bx-e2e", "", ""), "create", "--dry-run=server", "-f", "-")
+			crRefused(t, "boxe-class-label", out, err)
 		}
-		// Nor changes one: alice and a cluster admin may not relabel or
-		// re-point bx-a's claim.
+		// Nor changes one: alice and a cluster admin may not relabel bx-a's Pod.
 		for _, who := range []string{bxAlice, ""} {
-			out, err := bxAs(who, "", "label", bxClaim, "bx-a", "boxe.ai/class=other")
-			crRefused(t, "boxe-backend-writer", out, err)
-			out, err = bxAs(who, "", "patch", bxClaim, "bx-a", "--type=merge", "-p", `{"spec":{"warmPoolRef":{"name":"bx-tmpl"}}}`)
-			crRefused(t, "boxe-backend-writer", out, err)
+			out, err := bxAs(who, "", "label", "pod", "bx-a", "--overwrite", "boxe.ai/class=other")
+			crRefused(t, "boxe-class-label", out, err)
 		}
 	})
 
 	t.Run("never-adopts", func(t *testing.T) {
-		// A leftover claim of the same name, which only boxe-controller
-		// can have written: written here as boxe-controller.
-		bxMust(t, "", bxClaimYAML("bx-pre", "", ""), append(asBoxeController, "create", "-f", "-")...)
-		claimUID := bxGet(t, bxClaim, "bx-pre", "{.metadata.uid}")
+		// A pre-existing foreign plain Pod of the same name (no Sandbox
+		// ownerReference or class label).
+		bxMust(t, bxAlice, bxPodYAML("bx-pre", "", "", ""), "create", "-f", "-")
+		podUID := bxGet(t, "pod", "bx-pre", "{.metadata.uid}")
 		bxMust(t, bxAlice, bxBox("bx-pre"), "create", "-f", "-")
-		bxClaimed(t, "bx-pre", "ClaimNotOwned")
+		bxPodCreated(t, "bx-pre", "PodNotOwned")
 		if got := bxGet(t, bxRes, "bx-pre", "{.status.phase}"); got != "Failed" {
 			t.Errorf("phase %q", got)
 		}
-		if got := bxGet(t, bxClaim, "bx-pre", "{.metadata.uid} {.metadata.ownerReferences}"); got != claimUID {
-			t.Fatalf("claim changed: %q", got)
+		if got := bxGet(t, "pod", "bx-pre", "{.metadata.uid} {.metadata.ownerReferences}"); got != podUID {
+			t.Fatalf("Pod changed: %q", got)
 		}
 		bxMust(t, bxAlice, "", "delete", bxRes, "bx-pre", "--wait=true", "--timeout=60s")
 		time.Sleep(5 * time.Second) // the garbage collector's turn
-		if got := bxGet(t, bxClaim, "bx-pre", "{.metadata.uid}"); got != claimUID {
-			t.Fatalf("the pre-existing claim did not survive the Sandbox's deletion: %q", got)
+		if got := bxGet(t, "pod", "bx-pre", "{.metadata.uid}"); got != podUID {
+			t.Fatalf("the pre-existing Pod did not survive the Sandbox's deletion: %q", got)
 		}
 	})
 
@@ -346,27 +319,31 @@ func TestBoxeSandbox(t *testing.T) {
 			delete(o["metadata"].(map[string]any), "resourceVersion")
 			b, _ := json.Marshal(o)
 			bxMust(t, "", string(b), "replace", "-f", "-")
+			target := resource
+			if group != "" {
+				target = resource + "." + group
+			}
 			crEventually(t, 30*time.Second, "boxe-controller lost "+verb+" "+resource, func() bool {
-				out, _ := crRun("", "--context", crCtx, "auth", "can-i", verb, resource+"."+group, "-n", bxNS, "--as="+bxCtrl)
+				out, _ := crRun("", "--context", crCtx, "auth", "can-i", verb, target, "-n", bxNS, "--as="+bxCtrl)
 				return strings.TrimSpace(out) == "no"
 			})
 		}
 
-		// It cannot read the Sandbox: no claim.
+		// It cannot read the Sandbox: no Pod.
 		without("boxe.ai", "sandboxes", "get")
 		bxMust(t, bxAlice, bxBox("bx-unread"), "create", "-f", "-")
-		bxClaimed(t, "bx-unread", "SandboxUnreadable")
-		bxNoClaim(t, "bx-unread")
+		bxPodCreated(t, "bx-unread", "SandboxUnreadable")
+		bxNoPod(t, "bx-unread")
 		bxMust(t, bxAlice, "", "delete", bxRes, "bx-unread", "--wait=false")
 		restore()
 
-		// Its claim create is refused: no claim, and a Failed status with
-		// the API server's reason.
-		without("extensions.agents.x-k8s.io", "sandboxclaims", "create")
+		// Its Pod create is refused: no Pod, and a Failed status with the API
+		// server's reason.
+		without("", "pods", "create")
 		bxMust(t, bxAlice, bxBox("bx-refused"), "create", "-f", "-")
-		bxClaimed(t, "bx-refused", "ClaimRefused")
-		bxNoClaim(t, "bx-refused")
-		if got := bxGet(t, bxRes, "bx-refused", `{.status.phase} {.status.conditions[?(@.type=="Claimed")].message}`); !strings.HasPrefix(got, "Failed ") || !strings.Contains(got, "forbidden") {
+		bxPodCreated(t, "bx-refused", "PodRefused")
+		bxNoPod(t, "bx-refused")
+		if got := bxGet(t, bxRes, "bx-refused", `{.status.phase} {.status.conditions[?(@.type=="PodCreated")].message}`); !strings.HasPrefix(got, "Failed ") || !strings.Contains(got, "forbidden") {
 			t.Errorf("status %q", got)
 		}
 		restore()

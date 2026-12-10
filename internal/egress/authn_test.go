@@ -18,7 +18,7 @@ func TestAuthenticateAccepts(t *testing.T) {
 		t.Fatalf("refused: %+v", ref)
 	}
 	if ok.Identity != "spiffe://boxe.local/ns/research/sandbox/build-7 sbx-uid pod-uid" || ok.Port != 443 ||
-		ok.Sandbox.Name != "build-7" || ok.Sandbox.SandboxUID != "sbx-uid" || ok.Sandbox.ClaimUID != "claim-uid" {
+		ok.Sandbox.Name != "build-7" || ok.Sandbox.SandboxUID != "sbx-uid" {
 		t.Fatalf("accepted %+v", ok)
 	}
 	if !ok.Policy.Selected() {
@@ -73,14 +73,8 @@ func TestAuthenticateRefusals(t *testing.T) {
 			w.reviewer.tokens[validToken] = TokenInfo{Namespace: "kube-system", PodName: "build-7", PodUID: "pod-uid"}
 		}, 403, ReasonSandboxInSystemNamespace, false},
 		{"Sandbox gone", func(_ *testing.T, w *world, _ *ConnectRequest) { delete(w.cluster.sandboxes, "research/build-7") }, 403, ReasonSandboxNotFound, false},
-		{"warm pool, unclaimed", func(_ *testing.T, w *world, _ *ConnectRequest) {
-			w.cluster.sandboxes["research/build-7"].OwnerReferences = []metav1.OwnerReference{{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxWarmPool", Name: "pool", UID: "pool-uid"}}
-			pod := w.cluster.pods["research/build-7"]
-			delete(pod.Labels, "agents.x-k8s.io/claim-uid")
-			pod.Annotations = nil
-		}, 403, ReasonSandboxNotClaimed, false},
 		{"ambiguous binding", func(_ *testing.T, w *world, _ *ConnectRequest) {
-			w.cluster.pods["research/build-7"].Labels["agents.x-k8s.io/warm-pool-sandbox"] = "x"
+			w.cluster.pods["research/build-7"].OwnerReferences[0].Controller = nil
 		}, 403, ReasonBindingAmbiguous, false},
 		{"pod not owned by Sandbox", func(_ *testing.T, w *world, _ *ConnectRequest) {
 			w.cluster.pods["research/build-7"].OwnerReferences[0].UID = "someone-else"

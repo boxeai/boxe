@@ -145,7 +145,6 @@ Checks the install and one namespace (`-n`/`--namespace`, default the context's)
 | Check | Passes when |
 |---|---|
 | `api` | `sandboxes`, `sandboxclasses`, and `egresspolicies` are served in `boxe.ai/v1alpha1`. |
-| `agent-sandbox` | API groups `agents.x-k8s.io` and `extensions.agents.x-k8s.io` are served. |
 | `install-settings` | ConfigMap `boxe-system/boxe-install` exists and validates (reports `trustDomain` and `sandboxRuntimeClasses`). |
 | `components` | Deployments `boxe-controller`, `boxe-egress`, `boxe-identity`, `boxe-credprovider-k8s`, and `boxe-credprovider-aws` have every replica available. |
 | `runtime-classes` | Every `RuntimeClass` in `sandboxRuntimeClasses` exists. |
@@ -192,4 +191,4 @@ Validates choices against the `SandboxClass` locally (when readable), creates th
 - **`exec` / `shell`:** Run a command or interactive `bash`/`sh` via `pods/exec`. Avoid piping stdin via `exec -i` into Kata pods (output after EOF is dropped); pass scripts as arguments or use `shell`.
 - **`delete`:** Deletes the Sandbox and waits up to `--timeout` (`2m`) for removal.
 
-With `kubectl`, use short names `box` and `boxclass` (bare `sandbox` collides with agent-sandbox).
+With `kubectl`, use short names `box` and `boxclass`.

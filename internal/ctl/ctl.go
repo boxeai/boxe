@@ -366,7 +366,7 @@ func splitHostPort(authority string, def uint16) (string, uint16, error) {
 	host, portText, err := net.SplitHostPort(authority)
 	if err != nil {
 		// No port.
-		return authority, def, nil
+		return authority, def, nil //nolint:nilerr // SplitHostPort error means authority has no port
 	}
 	n, err := strconv.ParseUint(portText, 10, 16)
 	if err != nil || n == 0 {

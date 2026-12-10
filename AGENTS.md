@@ -10,7 +10,7 @@ Read before working:
 
 ## Verification
 
-Run `make check` before finishing any change. It enforces unit/envtest/chart suites, `examples/` policy tests, threat-matrix mutations, `docs/` reference & site-content coverage, pure-package and `boxectl` dependency boundaries, `agent-sandbox` isolation, strict `EgressPolicy` decoding, `NOTICE` sync, `GLOSSARY.md` vocabulary, script guardrails, `golangci-lint`, `shellcheck`, `helm lint`, and generated-file/`go.mod` drift (`make verify`).
+Run `make check` before finishing any change. It enforces unit/envtest/chart suites, `examples/` policy tests, threat-matrix mutations, `docs/` reference & site-content coverage, pure-package and `boxectl` dependency boundaries, `agent-sandbox` removal guard, strict `EgressPolicy` decoding, `NOTICE` sync, `GLOSSARY.md` vocabulary, script guardrails, `golangci-lint`, `shellcheck`, `helm lint`, and generated-file/`go.mod` drift (`make verify`).
 
 ## Rules (not auto-checked)
 

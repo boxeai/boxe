@@ -84,7 +84,7 @@ func TestOverMTLS(t *testing.T) {
 
 	running := secondPod()
 	running.Status.Phase = corev1.PodRunning
-	f := newFixture(t, []runtime.Object{running}, []runtime.Object{sandbox(second, secondUID, secondOwner)})
+	f := newFixture(t, []runtime.Object{running}, []runtime.Object{sandbox(second, secondUID)})
 	if err := f.srv.EnableTokens(testIssuer, newTokenKeys(t, tokenKey(t, 0))); err != nil {
 		t.Fatal(err)
 	}

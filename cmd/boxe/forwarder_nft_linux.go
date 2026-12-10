@@ -18,6 +18,44 @@ const (
 	natRangeProtoSpecified = 0x2
 )
 
+type nftChainRules struct {
+	output     [][]expr.Any
+	prerouting [][]expr.Any
+}
+
+// buildNFTRules constructs the Guest NAT chains for table inet boxe_guest:
+//
+//   - output: skip our own marked egress sockets, skip anything whose route
+//     does not leave via eth0 (so loopback, docker0, kind bridges, and local
+//     services stay inside the VM), skip local/loopback addresses, then
+//     redirect UDP/TCP :53 to dnsPort and other TCP to tcpPort.
+//   - prerouting (nested Docker / kind bridges): skip inbound eth0 traffic,
+//     skip local/loopback addresses and any packet whose FIB output interface
+//     is not eth0 (so intra-bridge container-to-container and kind node/API
+//     traffic stays inside the VM), then redirect UDP/TCP :53 and other TCP.
+func buildNFTRules(tcpPort, dnsPort uint16, mark uint32) nftChainRules {
+	return nftChainRules{
+		output: [][]expr.Any{
+			markReturn(mark),
+			ifnameNeqReturn(expr.MetaKeyOIFNAME, "eth0"),
+			fibLocalReturn(),
+			loopbackNetReturn(),
+			redirectPort(unix.IPPROTO_UDP, 53, dnsPort),
+			redirectPort(unix.IPPROTO_TCP, 53, dnsPort),
+			redirectTCP(tcpPort),
+		},
+		prerouting: [][]expr.Any{
+			ifnameReturn(expr.MetaKeyIIFNAME, "eth0"),
+			fibLocalReturn(),
+			loopbackNetReturn(),
+			fibOIFNeqReturn("eth0"),
+			redirectPort(unix.IPPROTO_UDP, 53, dnsPort),
+			redirectPort(unix.IPPROTO_TCP, 53, dnsPort),
+			redirectTCP(tcpPort),
+		},
+	}
+}
+
 // dialControl marks boxe-forwarder's egress sockets with mark (skipped when 0).
 func dialControl(mark uint32, c syscall.RawConn) error {
 	if mark == 0 {
@@ -33,7 +71,7 @@ func dialControl(mark uint32, c syscall.RawConn) error {
 }
 
 // installNFT installs table inet boxe_guest with output and prerouting NAT
-// chains redirecting DNS (UDP/TCP 53) to dnsPort and other TCP to tcpPort.
+// chains redirecting outbound DNS (UDP/TCP 53) to dnsPort and other TCP to tcpPort.
 func installNFT(tcpPort, dnsPort uint16, mark uint32) error {
 	c, err := nftables.New()
 	if err != nil {
@@ -63,30 +101,11 @@ func installNFT(tcpPort, dnsPort uint16, mark uint32) error {
 		Policy:   &accept,
 	})
 
-	// output: skip our own marked egress sockets, redirect UDP/TCP :53,
-	// skip lo, local addresses, and 127.0.0.0/8, then redirect other TCP.
-	for _, exprs := range [][]expr.Any{
-		markReturn(mark),
-		redirectPort(unix.IPPROTO_UDP, 53, dnsPort),
-		redirectPort(unix.IPPROTO_TCP, 53, dnsPort),
-		ifnameReturn(expr.MetaKeyOIFNAME, "lo"),
-		fibLocalReturn(),
-		loopbackNetReturn(),
-		redirectTCP(tcpPort),
-	} {
+	rules := buildNFTRules(tcpPort, dnsPort, mark)
+	for _, exprs := range rules.output {
 		c.AddRule(&nftables.Rule{Table: tb, Chain: outChain, Exprs: exprs})
 	}
-
-	// prerouting (nested Docker bridges): skip eth0, redirect UDP/TCP :53,
-	// skip local addresses and 127.0.0.0/8, then redirect other TCP.
-	for _, exprs := range [][]expr.Any{
-		ifnameReturn(expr.MetaKeyIIFNAME, "eth0"),
-		redirectPort(unix.IPPROTO_UDP, 53, dnsPort),
-		redirectPort(unix.IPPROTO_TCP, 53, dnsPort),
-		fibLocalReturn(),
-		loopbackNetReturn(),
-		redirectTCP(tcpPort),
-	} {
+	for _, exprs := range rules.prerouting {
 		c.AddRule(&nftables.Rule{Table: tb, Chain: preChain, Exprs: exprs})
 	}
 
@@ -118,10 +137,28 @@ func ifnameReturn(key expr.MetaKey, name string) []expr.Any {
 	}
 }
 
+func ifnameNeqReturn(key expr.MetaKey, name string) []expr.Any {
+	return []expr.Any{
+		&expr.Meta{Key: key, Register: 1},
+		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: ifname(name)},
+		&expr.Verdict{Kind: expr.VerdictReturn},
+	}
+}
+
 func fibLocalReturn() []expr.Any {
 	return []expr.Any{
 		&expr.Fib{Register: 1, FlagDADDR: true, ResultADDRTYPE: true},
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: binaryutil.NativeEndian.PutUint32(unix.RTN_LOCAL)},
+		&expr.Verdict{Kind: expr.VerdictReturn},
+	}
+}
+
+func fibOIFNeqReturn(name string) []expr.Any {
+	return []expr.Any{
+		&expr.Meta{Key: expr.MetaKeyNFPROTO, Register: 1},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.NFPROTO_IPV4}},
+		&expr.Fib{Register: 1, FlagDADDR: true, ResultOIFNAME: true},
+		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: ifname(name)},
 		&expr.Verdict{Kind: expr.VerdictReturn},
 	}
 }

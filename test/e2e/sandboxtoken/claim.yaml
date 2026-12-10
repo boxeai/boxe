@@ -1,5 +1,0 @@
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: tok-alice, namespace: boxe-e2e-token}
-spec:
-  warmPoolRef: {name: tok-warm}

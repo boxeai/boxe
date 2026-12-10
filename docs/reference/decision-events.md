@@ -53,7 +53,7 @@ Keys are `snake_case`; empty fields are omitted. Untrusted strings (`destination
 - **`connect`:** `connect_accepted` (allow); denies: `connect_malformed` (400), `token_invalid`, `source_ip_mismatch`, `runtime_class_not_allowed`, `sandbox_in_system_namespace`, `sandbox_not_found`, `pod_not_found`, `pod_uid_mismatch`, `pod_not_active`, `sandbox_not_claimed`, `binding_ambiguous`, `no_egress_policy` (403); `rate_limited` (429); `identity_state_unknown`, `policy_unknown`, `extproc_unavailable` (503).
 - **`connection` (TLS):** `rule_matched` (allow); denies (connection closed): `not_covered`, `policy_rejected`, `sni_missing`, `protocol_unsupported`, `policy_unknown`.
 - **`request`:** `rule_matched` (allow); denies:
-  - `403`: `request_malformed`, `policy_unknown`, `host_sni_mismatch`, `not_covered`, `policy_rejected`, `route_not_matched` (or Audit `would_deny`), `path_not_canonical` (or Audit `would_deny`), `credential_refused`
+  - `403`: `request_malformed`, `policy_unknown`, `host_sni_mismatch`, `ssrf_blocked`, `not_covered`, `policy_rejected`, `route_not_matched` (or Audit `would_deny`), `path_not_canonical` (or Audit `would_deny`), `credential_refused`
   - `400`: `sigv4_invalid` · `413`: `body_too_large` · `500`: `credential_provider_unknown` · `503`: `credential_unavailable`, `extproc_unavailable`.
 
 ### `dns-relay` (`dns`)

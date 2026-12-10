@@ -8,12 +8,11 @@ description: What boxe is, who it is for, how a request leaves a Sandbox, and wh
 
 boxe runs untrusted agent workloads in microVMs on Kubernetes. The code inside (the Guest) can have root, install packages, run Docker, and run any agent harness. Everything leaving the VM is authenticated, policed, and credentialed outside it — real credentials never enter the Guest.
 
-boxe builds on three unmodified foundations:
+boxe builds on two unmodified foundations:
 
 | Piece | Role |
 |---|---|
 | [Kata Containers](https://github.com/kata-containers/kata-containers) | MicroVM isolation via a standard Kubernetes `RuntimeClass`. |
-| [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox) | Pod lifecycle backend behind boxe's `Sandbox` and `SandboxClass` CRDs. |
 | [Agent Substrate](https://github.com/agent-substrate/substrate) | Security model: external identity, shared gateway with credential injection (reimplemented). |
 
 On top, boxe adds method/path routes, typed `SandboxClass`es, and offline policy testing (`boxectl`).

@@ -116,7 +116,7 @@ func fmtAny(v any) string {
 
 func requestAttrs(chain, sni, port string) map[string]string {
 	sbx, _ := json.Marshal(EventSandbox{SPIFFEID: "spiffe://boxe.local/ns/research/sandbox/build-7", Namespace: "research",
-		Name: "build-7", SandboxName: "build-7", SandboxUID: "sbx-uid", PodUID: "pod-uid", ClaimUID: "claim-uid"})
+		Name: "build-7", SandboxName: "build-7", SandboxUID: "sbx-uid", PodUID: "pod-uid"})
 	return map[string]string{
 		"xds.filter_chain_name":                     chain,
 		"connection.requested_server_name":          sni,
@@ -158,7 +158,9 @@ func inAudit(setup func(*world)) func(*world) {
 // withEnforce adds an Enforce policy selecting the Sandbox, after setup.
 func withEnforce(setup func(*world), rules ...v1alpha1.EgressRule) func(*world) {
 	return func(w *world) {
-		setup(w)
+		if setup != nil {
+			setup(w)
+		}
 		p := egressPolicy("research", "zz-enforce", rules...)
 		p.Spec.SandboxSelector = metav1.LabelSelector{}
 		w.policies.policies = append(w.policies.policies, p)
@@ -278,6 +280,21 @@ func TestRequests(t *testing.T) {
 			return a
 		}(), hdrs: hdrs("GET", "api.example.com", "/"), reason: "policy_unknown"},
 		{name: "unknown chain", attrs: requestAttrs("egress_passthrough", "api.example.com", "443"), hdrs: hdrs("GET", "api.example.com", "/"), reason: ""},
+		// SSRF targets are refused even when a wildcard policy allows "*".
+		{name: "SSRF: IMDS IP blocked under wildcard", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("GET", "169.254.169.254", "/latest/meta-data/"),
+			setup: withEnforce(nil, httpRule("*")), reason: "ssrf_blocked"},
+		{name: "SSRF: loopback IP blocked under wildcard", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("GET", "127.0.0.1:15000", "/quitquitquit"),
+			setup: withEnforce(nil, httpRule("*")), reason: "ssrf_blocked"},
+		{name: "SSRF: IPv6 loopback blocked under wildcard", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("GET", "[::1]:80", "/"),
+			setup: withEnforce(nil, httpRule("*")), reason: "ssrf_blocked"},
+		{name: "SSRF: localhost blocked under wildcard", attrs: requestAttrs(ChainMITM, "localhost", "443"), hdrs: hdrs("GET", "localhost", "/"),
+			setup: withEnforce(nil, httpsRule(nil, "*")), reason: "ssrf_blocked"},
+		{name: "SSRF: subdomain of localhost blocked", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("GET", "api.localhost", "/"),
+			setup: withEnforce(nil, httpRule("*")), reason: "ssrf_blocked"},
+		{name: "SSRF: unspecified IP blocked", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("GET", "0.0.0.0", "/"),
+			setup: withEnforce(nil, httpRule("*")), reason: "ssrf_blocked"},
+		{name: "public IP allowed under wildcard", attrs: requestAttrs(ChainCleartext, "", "80"), hdrs: hdrs("GET", "1.1.1.1", "/"),
+			setup: withEnforce(nil, httpRule("*")), allowed: true, reason: "rule_matched"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, true)

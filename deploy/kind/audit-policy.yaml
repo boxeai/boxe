@@ -1,8 +1,7 @@
 # The kind test cluster's API server audit policy, installed by
 # hack/audit-up.sh. It records, at Metadata level (who, what, when; never a
-# request or response body), every write to boxe Sandboxes and to
-# agent-sandbox SandboxClaims, so an e2e test can show who created a
-# Sandbox and who created its claim. Nothing else is logged.
+# request or response body), every write to boxe Sandboxes, so an e2e test can
+# show who created a Sandbox. Nothing else is logged.
 apiVersion: audit.k8s.io/v1
 kind: Policy
 omitStages: [RequestReceived]
@@ -12,6 +11,4 @@ rules:
   resources:
   - group: boxe.ai
     resources: [sandboxes]
-  - group: extensions.agents.x-k8s.io
-    resources: [sandboxclaims]
 - level: None

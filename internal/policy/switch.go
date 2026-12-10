@@ -107,6 +107,7 @@ func representatives(before, after *Policy, pattern HostPattern, leg Leg, port u
 				case kindWildcard:
 					parents[k.pattern.name] = true
 					wildParents = append(wildParents, k.pattern.name)
+				case kindAny:
 				}
 			}
 		}
@@ -160,6 +161,8 @@ func verdictRank(v Verdict) int {
 		return 1
 	case Passthrough:
 		return 2
+	case Deny:
+		return 0
 	}
 	return 0
 }

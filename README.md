@@ -51,7 +51,7 @@ boxe develops on kind with Kata inside a Lima VM; the [developer guide](docs/dev
 ```sh
 make test          # unit, envtest, chart and example-policy tests
 make policy-test   # boxectl test and lint on examples/
-make cluster-up    # Lima VM with kind, Kata and agent-sandbox
+make cluster-up    # Lima VM with kind and Kata
 make gate          # build, push, deploy and run the end-to-end suites
 ```
 

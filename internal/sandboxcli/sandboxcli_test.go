@@ -25,16 +25,19 @@ import (
 	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
-// getSummary is the summary boxe-controller computes from the standard
-// claim, under testTD, for the boxe Sandbox's status.
+// getSummary is the summary boxe-controller computes for a Sandbox and its Pod.
 func getSummary(t *testing.T, w *world) Summary {
 	t.Helper()
 	c := &Clients{Kube: w.kube, Dynamic: w.dyn}
-	o, err := c.gather(context.Background(), testNS, testClaim)
+	sb := &v1alpha1.Sandbox{ObjectMeta: metav1.ObjectMeta{Namespace: testNS, Name: testClaim, UID: sbxUID}, Spec: v1alpha1.SandboxSpec{ClassName: "coding"}}
+	pod, err := w.kube.CoreV1().Pods(testNS).Get(context.Background(), testClaim, metav1.GetOptions{})
 	if err != nil {
-		t.Fatalf("gather: %v", err)
+		if !apierrors.IsNotFound(err) {
+			t.Fatalf("get pod: %v", err)
+		}
+		pod = nil
 	}
-	return Summarize(o, testTD)
+	return SandboxSummary(context.Background(), c, sb, pod, testTD)
 }
 
 // cliSummary is what boxectl sandbox get -o json prints for the boxe
@@ -216,15 +219,10 @@ func TestCreateRefusesWhatTheClassDoesNotAllow(t *testing.T) {
 	}
 }
 
-// get, list and exec read a boxe Sandbox's status, and need no rights on
-// claims.
 func TestBoxeSandboxReadFromStatus(t *testing.T) {
 	o := standard(t)
 	o.dyn = append(o.dyn, boxeObj(t, readyStatus(t)))
 	w := newWorld(t, o)
-	w.dyn.PrependReactor("*", "sandboxclaims", func(clienttesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewForbidden(claimGVR.GroupResource(), "", errorString("no rights on claims"))
-	})
 	s := cliSummary(t, w)
 	if s.Kind != KindBoxeSandbox || s.Phase != "Ready" || !s.Bound || !s.PodReady || len(s.Warnings) != 0 ||
 		s.SPIFFEID != "spiffe://boxe.local/ns/research/sandbox/alice-coding" || len(s.EgressPolicies) != 1 {
@@ -269,7 +267,7 @@ func TestSummaryOfAHealthySandbox(t *testing.T) {
 	if len(s.Warnings) != 0 {
 		t.Fatalf("warnings %v", s.Warnings)
 	}
-	if !s.Bound || !s.PodReady || s.Pod != sbxName || s.Node != testNode || s.Sandbox != sbxName || s.WarmPool != "coding" {
+	if !s.Bound || !s.PodReady || s.Pod != sbxName || s.Node != testNode || s.Sandbox != sbxName {
 		t.Errorf("binding %+v", s)
 	}
 	if s.SPIFFEID != "spiffe://boxe.local/ns/research/sandbox/alice-coding" {
@@ -345,14 +343,6 @@ func TestWarnNotBound(t *testing.T) {
 	if s.Bound || s.PodReady || !hasWarning(s, warnNotBound) {
 		t.Fatalf("%+v", s)
 	}
-	// Before binding, the template's labels say which policies will apply.
-	if len(s.EgressPolicies) != 1 {
-		t.Fatalf("template's policies: %+v", s.EgressPolicies)
-	}
-	// And boxe.ai/sandbox is the claim's name, as the binding will make it.
-	if s.Labels["boxe.ai/sandbox"] != testClaim {
-		t.Fatalf("labels before binding %v, want boxe.ai/sandbox %s (the claim's name)", s.Labels, testClaim)
-	}
 }
 
 func TestCreateFailsWhenAdmissionRefuses(t *testing.T) {
@@ -410,14 +400,16 @@ func TestCreateFailsWhenTheWaitTimesOut(t *testing.T) {
 	}
 }
 
-// A Claimed condition False is final: create stops waiting and says why.
-func TestCreateFailsWhenNoClaimIsMade(t *testing.T) {
+// A PodCreated condition False is final: create stops waiting and says why.
+func TestCreateFailsWhenNoPodIsCreated(t *testing.T) {
 	w := newWorld(t, standard(t))
-	st := v1alpha1.SandboxStatus{Phase: v1alpha1.SandboxFailed, Conditions: []metav1.Condition{{Type: v1alpha1.ConditionClaimed,
-		Status: metav1.ConditionFalse, Reason: v1alpha1.ReasonClaimNotOwned, Message: "a SandboxClaim named x exists", LastTransitionTime: metav1.NewTime(testNow)}}}
+	st := v1alpha1.SandboxStatus{Phase: v1alpha1.SandboxFailed, Conditions: []metav1.Condition{{
+		Type: v1alpha1.ConditionPodCreated, Status: metav1.ConditionFalse, Reason: v1alpha1.ReasonPodNotOwned,
+		Message: "a Pod named x exists", LastTransitionTime: metav1.NewTime(testNow),
+	}}}
 	fakeController(w, &st, nil)
 	code, _, errOut := w.run("", "create", "x", "--class", "coding", "--timeout", "1m")
-	if code != ExitFailed || !strings.Contains(errOut, "boxe-controller made no claim for Sandbox research/x (ClaimNotOwned)") {
+	if code != ExitFailed || !strings.Contains(errOut, "boxe-controller created no Pod for Sandbox research/x (PodNotOwned)") {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
 }
@@ -472,10 +464,6 @@ func TestDeleteRemovesTheSandbox(t *testing.T) {
 	if code != ExitFailed || !strings.Contains(errOut, `no Sandbox "alice-coding"`) {
 		t.Fatalf("second delete: exit %d: %s", code, errOut)
 	}
-	// Only a boxe Sandbox is a Sandbox: a claim of the name is not deleted.
-	if _, err := w.dyn.Resource(claimGVR).Namespace(testNS).Get(context.Background(), testClaim, metav1.GetOptions{}); err != nil {
-		t.Fatalf("delete touched the claim: %v", err)
-	}
 }
 
 func TestExecRunsInTheBoundPod(t *testing.T) {
@@ -513,14 +501,13 @@ func TestExecRefusesAnUnboundSandbox(t *testing.T) {
 	o.dyn = append(o.dyn, boxeObj(t, v1alpha1.SandboxStatus{}))
 	w := newWorld(t, o)
 	code, _, errOut := w.run("", "shell", testClaim)
-	if code != ExitFailed || !strings.Contains(errOut, "is not bound to a running Sandbox") || len(w.exec.runs) != 0 {
+	if code != ExitFailed || !strings.Contains(errOut, "is not bound to a running Pod") || len(w.exec.runs) != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	// A claim of the name, with no boxe Sandbox, is no Sandbox.
 	w = newWorld(t, standard(t))
 	code, _, errOut = w.run("", "exec", testClaim, "--", "true")
 	if code != ExitFailed || !strings.Contains(errOut, `no Sandbox "alice-coding"`) || len(w.exec.runs) != 0 {
-		t.Fatalf("a claim alone: exit %d: %s", code, errOut)
+		t.Fatalf("missing Sandbox: exit %d: %s", code, errOut)
 	}
 }
 
@@ -567,12 +554,11 @@ func TestClassesListsUsableClassesAndTheirPolicies(t *testing.T) {
 	}
 }
 
-// list lists the boxe Sandboxes; a claim of no boxe Sandbox is not one.
 func TestList(t *testing.T) {
 	o := standard(t)
 	pending := boxeObj(t, v1alpha1.SandboxStatus{})
 	pending.SetName("pending")
-	o.dyn = append(o.dyn, boxeObj(t, readyStatus(t)), pending, claimObj("stray", "uid-stray", "coding"))
+	o.dyn = append(o.dyn, boxeObj(t, readyStatus(t)), pending)
 	w := newWorld(t, o)
 	code, out, errOut := w.run("", "list")
 	if code != ExitOK {
@@ -580,7 +566,7 @@ func TestList(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if len(lines) != 3 || !strings.HasPrefix(lines[1], "alice-coding") || !strings.Contains(lines[1], "Ready") ||
-		!strings.HasPrefix(lines[2], "pending") || !strings.Contains(lines[2], "NotReported") || strings.Contains(out, "stray") {
+		!strings.HasPrefix(lines[2], "pending") || !strings.Contains(lines[2], "NotReported") {
 		t.Fatalf("list:\n%s", out)
 	}
 }

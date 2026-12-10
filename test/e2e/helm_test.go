@@ -120,7 +120,11 @@ func TestHelmRelease(t *testing.T) {
 			}
 		}
 		// The boxe release's manifest is this tree's render, object for object.
-		rendered, err := renderInstall()
+		var renderArgs []string
+		if slices.Contains(strings.Fields(dlKubectl(t, "api-versions")), "cilium.io/v2") {
+			renderArgs = append(renderArgs, "--api-versions=cilium.io/v2")
+		}
+		rendered, err := renderInstall(renderArgs...)
 		if err != nil {
 			t.Fatal(err)
 		}

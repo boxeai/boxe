@@ -6,8 +6,7 @@
 # kube-apiserver (admissionregistration.k8s.io/v1, fail closed):
 #
 # 1. boxe-fence-pod-stamp (MutatingAdmissionPolicy): stamps boxe.ai/fenced=true
-#    on every Sandbox pod at CREATE (rendered classes, warm-pool pods and
-#    directly created agent-sandbox Sandboxes alike), when the label is absent.
+#    on every Sandbox pod at CREATE, when the label is absent.
 # 2. boxe-fence-pod-label (ValidatingAdmissionPolicy):
 #    - at CREATE, every Sandbox pod must carry boxe.ai/fenced=true (fails
 #      closed if boxe-fence-pod-stamp is absent) and must be in a namespace
@@ -37,10 +36,9 @@ spec:
   matchConditions:
   - name: is-or-claims-a-sandbox-pod
     expression: >-
-      object.metadata.?ownerReferences.orValue([]).exists(r,
-        r.apiVersion.startsWith('agents.x-k8s.io/') || r.apiVersion.startsWith('extensions.agents.x-k8s.io/')) ||
-      object.metadata.?labels.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/')) ||
-      object.metadata.?annotations.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/'))
+      object.metadata.?ownerReferences.orValue([]).exists(r, r.apiVersion.startsWith('boxe.ai/')) ||
+      object.metadata.?labels[?'boxe.ai/class'].hasValue() ||
+      object.metadata.?labels[?'boxe.ai/sandbox'].hasValue()
   - name: fence-label-absent
     expression: "!object.metadata.?labels[?'boxe.ai/fenced'].hasValue()"
   mutations:
@@ -66,10 +64,9 @@ spec:
   variables:
   - name: isSandboxPod
     expression: >-
-      object.metadata.?ownerReferences.orValue([]).exists(r,
-        r.apiVersion.startsWith('agents.x-k8s.io/') || r.apiVersion.startsWith('extensions.agents.x-k8s.io/')) ||
-      object.metadata.?labels.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/')) ||
-      object.metadata.?annotations.orValue({}).exists(k, k.startsWith('agents.x-k8s.io/'))
+      object.metadata.?ownerReferences.orValue([]).exists(r, r.apiVersion.startsWith('boxe.ai/')) ||
+      object.metadata.?labels[?'boxe.ai/class'].hasValue() ||
+      object.metadata.?labels[?'boxe.ai/sandbox'].hasValue()
   - name: fenced
     expression: object.metadata.?labels[?'boxe.ai/fenced']
   - name: oldFenced

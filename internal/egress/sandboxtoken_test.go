@@ -48,8 +48,7 @@ func (f *fakeMinter) MintSandboxToken(_ context.Context, in *identityv1.MintSand
 	}
 	id := f.identity
 	if id == nil {
-		id = &identityv1.SandboxIdentity{SpiffeId: tokSPIFF, Namespace: in.Namespace, SandboxName: in.SandboxName, SandboxUid: in.SandboxUid,
-			ClaimName: "build-7", ClaimUid: "claim-uid"}
+		id = &identityv1.SandboxIdentity{SpiffeId: tokSPIFF, Namespace: in.Namespace, SandboxName: in.SandboxName, SandboxUid: in.SandboxUid}
 	}
 	exp := f.expire
 	if exp.IsZero() {
@@ -117,7 +116,7 @@ func (h *tokHarness) noTokenLeak(t *testing.T, resp *extprocv3.ProcessingRespons
 func TestSandboxTokenCache(t *testing.T) {
 	// A refusal about the Sandbox drops its cached tokens.
 	toks := &Tokens{Minter: &fakeMinter{}, Now: func() time.Time { return now }}
-	r := TokenRequest{Namespace: "research", SandboxName: "build-7", SandboxUID: "sbx-uid", ClaimUID: "claim-uid", SPIFFEID: tokSPIFF, Audience: "https://api.example.com", Lifetime: 900 * time.Second, Margin: 300 * time.Second}
+	r := TokenRequest{Namespace: "research", SandboxName: "build-7", SandboxUID: "sbx-uid", SPIFFEID: tokSPIFF, Audience: "https://api.example.com", Lifetime: 900 * time.Second, Margin: 300 * time.Second}
 	if _, _, err := toks.Get(context.Background(), r); err != nil || toks.Len() != 1 {
 		t.Fatalf("get: %v, %d entries", err, toks.Len())
 	}
@@ -127,12 +126,12 @@ func TestSandboxTokenCache(t *testing.T) {
 	if _, _, err := toks.Get(context.Background(), other); err == nil || toks.Len() != 0 {
 		t.Fatalf("after SANDBOX_UID_MISMATCH: %v, %d entries", err, toks.Len())
 	}
-	// Keys: another UID, SPIFFE ID or claim UID never meets the entry.
+	// Keys: another UID or SPIFFE ID never meets the entry.
 	toks = &Tokens{Minter: &fakeMinter{}, Now: func() time.Time { return now }}
 	_, _, _ = toks.Get(context.Background(), r)
 	for _, mut := range []func(*TokenRequest){
 		func(r *TokenRequest) { r.SandboxUID = "sbx-uid-2" },
-		func(r *TokenRequest) { r.ClaimUID = "claim-2" },
+		func(r *TokenRequest) { r.SPIFFEID = "spiffe://boxe.local/ns/research/sandbox/other" },
 	} {
 		k := r
 		mut(&k)
@@ -142,10 +141,9 @@ func TestSandboxTokenCache(t *testing.T) {
 	}
 	// A token naming another identity is discarded and never cached.
 	for _, id := range []*identityv1.SandboxIdentity{
-		{SpiffeId: tokSPIFF, Namespace: "research", SandboxName: "build-7", SandboxUid: "other", ClaimName: "build-7", ClaimUid: "claim-uid"},
-		{SpiffeId: "spiffe://boxe.local/ns/research/sandbox/other", Namespace: "research", SandboxName: "build-7", SandboxUid: "sbx-uid", ClaimName: "build-7", ClaimUid: "claim-uid"},
-		{SpiffeId: tokSPIFF, Namespace: "research", SandboxName: "build-7", SandboxUid: "sbx-uid", ClaimName: "build-7", ClaimUid: "c"},
-		{SpiffeId: tokSPIFF, Namespace: "research", SandboxName: "build-7", SandboxUid: "sbx-uid"},
+		{SpiffeId: tokSPIFF, Namespace: "research", SandboxName: "build-7", SandboxUid: "other"},
+		{SpiffeId: "spiffe://boxe.local/ns/research/sandbox/other", Namespace: "research", SandboxName: "build-7", SandboxUid: "sbx-uid"},
+		{SpiffeId: tokSPIFF, Namespace: "research", SandboxName: "other", SandboxUid: "sbx-uid"},
 	} {
 		toks = &Tokens{Minter: &fakeMinter{identity: id}, Now: func() time.Time { return now }}
 		if _, _, err := toks.Get(context.Background(), r); err == nil || toks.Len() != 0 {

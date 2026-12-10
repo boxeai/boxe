@@ -23,7 +23,7 @@ import (
 	metadatafake "k8s.io/client-go/metadata/fake"
 	"k8s.io/utils/ptr"
 
-	"github.com/boxeai/boxe/internal/sandboxbinding"
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
 const (
@@ -34,17 +34,8 @@ const (
 	second           = "build-7"
 	podUID           = "11111111-2222-3333-4444-555555555555"
 	sbxUID           = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-	claimNm          = "alice-1"
-	claimUID         = "cccccccc-dddd-eeee-ffff-000000000000"
-	secondClaimUID   = "99999999-8888-7777-6666-555555555555"
 	myNode           = "boxe-worker"
 	otherComponentID = "spiffe://boxe.local/ns/boxe-system/sa/boxe-controller"
-)
-
-var (
-	claimOwner  = metav1.OwnerReference{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxClaim", Name: claimNm, UID: claimUID, Controller: ptr.To(true)}
-	secondOwner = metav1.OwnerReference{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxClaim", Name: second, UID: secondClaimUID, Controller: ptr.To(true)}
-	poolOwner   = metav1.OwnerReference{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxWarmPool", Name: "warm-pool", UID: "77777777-6666-5555-4444-333333333333"}
 )
 
 type fixture struct {
@@ -73,13 +64,11 @@ func newFixture(t *testing.T, pods []runtime.Object, sandboxes []runtime.Object)
 	return &fixture{pods: ps, sbx: ms, srv: srv, now: now}
 }
 
-func claimedPod(mutate ...func(*corev1.Pod)) *corev1.Pod {
+func boundPod(mutate ...func(*corev1.Pod)) *corev1.Pod {
 	p := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: ns, Name: podName, UID: podUID,
-			Labels:          map[string]string{sandboxbinding.LabelClaimUID: claimUID},
-			Annotations:     map[string]string{sandboxbinding.AnnotationClaimName: claimNm},
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: podName, UID: sbxUID, Controller: ptr.To(true)}},
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox", Name: podName, UID: sbxUID, Controller: ptr.To(true)}},
 		},
 		Spec:   corev1.PodSpec{NodeName: myNode, RuntimeClassName: ptr.To("kata-qemu")},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning},
@@ -94,9 +83,7 @@ func secondPod() *corev1.Pod {
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: ns, Name: second, UID: "4e1f2a3b-5c6d-4e7f-8a9b-0c1d2e3f4a05",
-			Labels:          map[string]string{sandboxbinding.LabelClaimUID: secondClaimUID},
-			Annotations:     map[string]string{sandboxbinding.AnnotationClaimName: second},
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: second, UID: secondUID, Controller: ptr.To(true)}},
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox", Name: second, UID: secondUID, Controller: ptr.To(true)}},
 		},
 		Spec:   corev1.PodSpec{NodeName: myNode, RuntimeClassName: ptr.To("kata-qemu")},
 		Status: corev1.PodStatus{Phase: corev1.PodPending},
@@ -105,7 +92,7 @@ func secondPod() *corev1.Pod {
 
 func sandbox(name string, uid types.UID, owners ...metav1.OwnerReference) *metav1.PartialObjectMetadata {
 	return &metav1.PartialObjectMetadata{
-		TypeMeta: metav1.TypeMeta{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox"},
+		TypeMeta: metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox"},
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace:       ns,
 			Name:            name,

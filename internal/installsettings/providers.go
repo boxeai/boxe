@@ -85,7 +85,7 @@ func ParseCredentialProviders(raw, trustDomain string) ([]ProviderRegistration, 
 	for i, c := range cfgs {
 		r, err := c.validate(trustDomain)
 		if err != nil {
-			return nil, fmt.Errorf("credentialProviders[%d]: %v", i, err)
+			return nil, fmt.Errorf("credentialProviders[%d]: %w", i, err)
 		}
 		if seen[r.Name] {
 			return nil, fmt.Errorf("credentialProviders[%d]: name %s listed twice", i, r.Name)
@@ -100,7 +100,7 @@ func strictJSON(raw []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		return fmt.Errorf("credentialProviders: %v (keys: enabled, name, address, serviceAccount)", err)
+		return fmt.Errorf("credentialProviders: %w (keys: enabled, name, address, serviceAccount)", err)
 	}
 	if dec.More() {
 		return fmt.Errorf("credentialProviders: trailing data after the JSON value")
@@ -140,7 +140,7 @@ func (c providerConfig) validate(trustDomain string) (ProviderRegistration, erro
 	}
 	id, err := spiffeid.Component(trustDomain, Namespace, sa)
 	if err != nil {
-		return r, fmt.Errorf("serviceAccount: %v", err)
+		return r, fmt.Errorf("serviceAccount: %w", err)
 	}
 	r.SPIFFEID = id
 	return r, nil

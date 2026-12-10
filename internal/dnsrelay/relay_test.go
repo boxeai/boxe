@@ -202,14 +202,12 @@ func aReply(q []byte, ip [4]byte) []byte {
 
 func testBinding() sandboxbinding.Binding {
 	return sandboxbinding.Binding{
-		State:           sandboxbinding.Claimed,
+		State:           sandboxbinding.Bound,
 		Namespace:       testNS,
-		SandboxName:     "sbx-1",
+		SandboxName:     "alice",
 		SandboxUID:      "sbx-uid",
-		PodName:         "sbx-1",
+		PodName:         "alice",
 		PodUID:          "pod-uid",
-		ClaimName:       "alice",
-		ClaimUID:        "claim-uid",
 		IdentityName:    "alice",
 		SPIFFEID:        "spiffe://boxe.local/ns/team/sandbox/alice",
 		SelectionLabels: map[string]string{"boxe.ai/sandbox": "alice"},
@@ -399,4 +397,20 @@ func newHarness(t testing.TB, h func([]byte) [][]byte, pols ...*v1alpha1.EgressP
 	buf := &syncBuffer{}
 	ev := &Events{W: buf, Instance: "boxe-egress-0"}
 	return &harness{up: up, relay: New(Config{Upstreams: []netip.AddrPort{up.addr}, Policies: ps, Events: ev}), events: buf}
+}
+
+func TestRelayLocalhostBlocked(t *testing.T) {
+	h := newHarness(t, echoA, egress("wild", https("*")))
+	b := testBinding()
+	for _, qname := range []string{"localhost.", "LOCALHOST.", "api.localhost."} {
+		ans := h.relay.Handle(context.Background(), b, makeQuery(t, 0x1111, qname, dnsmessage.TypeA), "udp")
+		var p dnsmessage.Parser
+		hdr, err := p.Start(ans)
+		if err != nil || hdr.RCode != dnsmessage.RCodeNameError {
+			t.Fatalf("%s: got hdr=%+v err=%v, want NXDOMAIN", qname, hdr, err)
+		}
+	}
+	if h.up.count() != 0 {
+		t.Fatalf("localhost query reached upstream %d times", h.up.count())
+	}
 }

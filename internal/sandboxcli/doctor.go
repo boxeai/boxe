@@ -156,7 +156,6 @@ func diagnose(ctx context.Context, c *Clients, ns string) Diagnosis {
 	settings, runtimeClasses := checkInstallSettings(ctx, c)
 	d := Diagnosis{Namespace: ns, OK: true, Checks: []Check{
 		checkAPI(ctx, c),
-		checkAgentSandbox(ctx, c),
 		settings,
 		checkComponents(ctx, c),
 		checkRuntimeClasses(ctx, c, runtimeClasses),
@@ -197,27 +196,6 @@ func checkAPI(ctx context.Context, c *Clients) Check {
 		return failed(name, "the API server does not serve "+strings.Join(missing, ", "), fix)
 	}
 	return passed(name, "sandboxes, sandboxclasses and egresspolicies are served at "+gv)
-}
-
-// checkAgentSandbox asks discovery for agent-sandbox's two API groups: boxe
-// renders a class into its extensions kinds and reads its core Sandbox.
-func checkAgentSandbox(ctx context.Context, c *Clients) Check {
-	const name = "agent-sandbox"
-	l, err := discovery.ToDiscoveryInterfaceWithContext(c.Kube.Discovery()).ServerGroupsWithContext(ctx)
-	if err != nil {
-		return unreadable(name, "discover the API groups", err)
-	}
-	var missing []string
-	for _, g := range []string{sandboxbinding.SandboxGVR.Group, sandboxbinding.ClaimGVR.Group} {
-		if !slices.ContainsFunc(l.Groups, func(a metav1.APIGroup) bool { return a.Name == g }) {
-			missing = append(missing, g)
-		}
-	}
-	if len(missing) > 0 {
-		return failed(name, "the API server does not serve "+strings.Join(missing, ", "),
-			"install agent-sandbox, core and extensions (docs/install.md, Prerequisites)")
-	}
-	return passed(name, sandboxbinding.SandboxGVR.Group+" and "+sandboxbinding.ClaimGVR.Group+" are served")
 }
 
 // checkInstallSettings reads boxe-system/boxe-install as the components do,

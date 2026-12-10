@@ -22,13 +22,12 @@
 //   - identity is unchanged: the SPIFFE ID is
 //     spiffe://<td>/ns/<ns>/sandbox/<name>;
 //   - an image outside the class's allowed list, and resources above its
-//     max, are refused with condition Claimed False ImageNotAllowed or
-//     ResourcesNotAllowed and no backend object or claim;
+//     max, are refused with condition PodCreated False ImageNotAllowed or
+//     ResourcesNotAllowed and no Pod;
 //   - the use grant is enforced: a user without use on a class is refused
 //     at admission (boxe-sandbox-class-use), one with it is not;
-//   - nobody but agent-sandbox's controller may put boxe.ai/class on a
-//     pod (boxe-class-label), and a cluster admin may write neither a
-//     template nor a claim that would carry it there (boxe-backend-writer).
+//   - nobody but boxe-controller may put boxe.ai/class on a pod
+//     (boxe-class-label).
 //
 // BOXE_E2E_KEEP=1 keeps the namespace and classes.
 //
@@ -80,8 +79,8 @@ func scBox(name, spec string) string {
 func scReady(t *testing.T, name string) string {
 	t.Helper()
 	crEventually(t, 6*time.Minute, "Sandbox "+name+" Ready", func() bool {
-		if r := scGet(name, `{.status.conditions[?(@.type=="Claimed")].status}`); r == "False" {
-			t.Fatalf("Sandbox %s: %s", name, scGet(name, `{.status.conditions[?(@.type=="Claimed")].message}`))
+		if r := scGet(name, `{.status.conditions[?(@.type=="PodCreated")].status}`); r == "False" {
+			t.Fatalf("Sandbox %s: %s", name, scGet(name, `{.status.conditions[?(@.type=="PodCreated")].message}`))
 		}
 		return scGet(name, "{.status.phase}") == "Ready"
 	})
@@ -151,56 +150,25 @@ func TestSandboxClass(t *testing.T) {
 		} {
 			scMust(t, "sc-alice", scBox(c.name, c.spec), "create", "-f", "-")
 			crEventually(t, time.Minute, c.name+" "+c.reason, func() bool {
-				return scGet(c.name, `{.status.conditions[?(@.type=="Claimed")].reason}`) == c.reason
+				return scGet(c.name, `{.status.conditions[?(@.type=="PodCreated")].reason}`) == c.reason
 			})
-			uid := scGet(c.name, "{.metadata.uid}")
 			if got := scGet(c.name, "{.status.phase}"); got != "Failed" {
 				t.Errorf("%s: phase %q", c.name, got)
 			}
-			t.Logf("%s: %s", c.name, scGet(c.name, `{.status.conditions[?(@.type=="Claimed")].message}`))
-			for _, res := range []string{"sandboxclaims.extensions.agents.x-k8s.io/" + c.name, "sandboxtemplates.extensions.agents.x-k8s.io/boxe-" + uid,
-				"sandboxwarmpools.extensions.agents.x-k8s.io/boxe-" + uid} {
-				if out, err := scAs("", "", "get", res, "-o", "name"); err == nil {
-					t.Errorf("%s: %s exists: %s", c.name, res, out)
-				}
+			t.Logf("%s: %s", c.name, scGet(c.name, `{.status.conditions[?(@.type=="PodCreated")].message}`))
+			if out, err := scAs("", "", "get", "pod/"+c.name, "-o", "name"); err == nil {
+				t.Errorf("%s: pod/%s exists: %s", c.name, c.name, out)
 			}
 		}
 	})
 
 	t.Run("label-guard", func(t *testing.T) {
-		y := `apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: sc-forged}
-spec:
-  podTemplate:
-    metadata: {labels: {boxe.ai/class: sc-nonroot}}
-    spec: {containers: [{name: main, image: x}]}
-`
-		out, err := scAs("", y, "create", "--dry-run=server", "-f", "-")
-		crRefused(t, "boxe-backend-writer", out, err)
-		// agent-sandbox copies a claim's additionalPodMetadata labels onto
-		// the claimed pod: a claim on a warm pool of an unlabelled template
-		// would otherwise put its pod in any class. Refused to a cluster
-		// admin, with the label or without.
-		claim := func(labels string) string {
-			return `apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: sc-forged}
-spec:
-  warmPoolRef: {name: sc-unlabelled}
-  additionalPodMetadata: {labels: {` + labels + `}}
-`
-		}
-		out, err = scAs("", claim("boxe.ai/class: sc-nonroot"), "create", "--dry-run=server", "-f", "-")
-		crRefused(t, "boxe-backend-writer", out, err)
-		out, err = scAs("", claim("app: x"), "create", "--dry-run=server", "-f", "-")
-		crRefused(t, "boxe-backend-writer", out, err)
 		pod := `apiVersion: v1
 kind: Pod
 metadata: {name: sc-forged, labels: {boxe.ai/class: sc-nonroot}}
 spec: {containers: [{name: main, image: x}]}
 `
-		out, err = scAs("", pod, "create", "--dry-run=server", "-f", "-")
+		out, err := scAs("", pod, "create", "--dry-run=server", "-f", "-")
 		crRefused(t, "boxe-class-label", out, err)
 	})
 
@@ -336,15 +304,14 @@ spec: {containers: [{name: main, image: x}]}
 
 	// Changing the class does not touch a rendered Sandbox.
 	t.Run("class-change", func(t *testing.T) {
-		uid := scGet("sc-nr", "{.metadata.uid}")
-		before := strings.TrimSpace(scMust(t, "", "", "get", "sandboxtemplates.extensions.agents.x-k8s.io", "boxe-"+uid, "-o", "jsonpath={.metadata.resourceVersion}"))
+		before := strings.TrimSpace(scMust(t, "", "", "get", "pod", "sc-nr", "-o", "jsonpath={.metadata.resourceVersion}"))
 		if out, err := crRun("", "--context", crCtx, "patch", "sandboxclasses.boxe.ai", "sc-nonroot", "--type=merge", "-p", `{"spec":{"env":[{"name":"SC_CHANGED","value":"1"}]}}`); err != nil {
 			t.Fatalf("patch class: %v %s", err, out)
 		}
 		time.Sleep(5 * time.Second)
-		after := strings.TrimSpace(scMust(t, "", "", "get", "sandboxtemplates.extensions.agents.x-k8s.io", "boxe-"+uid, "-o", "jsonpath={.metadata.resourceVersion}"))
+		after := strings.TrimSpace(scMust(t, "", "", "get", "pod", "sc-nr", "-o", "jsonpath={.metadata.resourceVersion}"))
 		if before != after || scGet("sc-nr", "{.status.phase}") != "Ready" {
-			t.Errorf("a class change touched a rendered Sandbox: template %s -> %s, phase %s", before, after, scGet("sc-nr", "{.status.phase}"))
+			t.Errorf("a class change touched a rendered Sandbox: pod %s -> %s, phase %s", before, after, scGet("sc-nr", "{.status.phase}"))
 		}
 	})
 }

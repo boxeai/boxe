@@ -57,8 +57,8 @@ func clHeld(t *testing.T, name, class, script string) {
 		t.Fatalf("create Sandbox: %v\n%s", err, out)
 	}
 	crEventually(t, 6*time.Minute, "Sandbox "+name+" Ready", func() bool {
-		if r := clGet(scRes, name, `{.status.conditions[?(@.type=="Claimed")].status}`); r == "False" {
-			t.Fatalf("Sandbox %s: %s", name, clGet(scRes, name, `{.status.conditions[?(@.type=="Claimed")].message}`))
+		if r := clGet(scRes, name, `{.status.conditions[?(@.type=="PodCreated")].status}`); r == "False" {
+			t.Fatalf("Sandbox %s: %s", name, clGet(scRes, name, `{.status.conditions[?(@.type=="PodCreated")].message}`))
 		}
 		return clGet(scRes, name, "{.status.phase}") == "Ready"
 	})

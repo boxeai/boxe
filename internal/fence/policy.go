@@ -47,7 +47,6 @@ var SystemNamespaces = []string{
 	"kube-public",
 	"kube-node-lease",
 	installsettings.Namespace,
-	"agent-sandbox-system",
 	"cert-manager",
 }
 

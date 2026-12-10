@@ -16,7 +16,7 @@ Before any other troubleshooting, run [`boxectl doctor`](../reference/boxectl.md
 boxectl doctor -n research
 ```
 
-It reads (never writes) the CRDs, `agent-sandbox`, `boxe-install`, the `boxe-system` Deployments, RuntimeClasses, sandbox nodes, trust bundles, and the namespace's labels, `SandboxClass` access, and `EgressPolicy` status, and prints a fix under each `warn` or `fail`. A check your RBAC cannot read is `unknown`, not a pass. It exits `1` when any check fails.
+It reads (never writes) the CRDs, `boxe-install`, the `boxe-system` Deployments, RuntimeClasses, sandbox nodes, trust bundles, and the namespace's labels, `SandboxClass` access, and `EgressPolicy` status, and prints a fix under each `warn` or `fail`. A check your RBAC cannot read is `unknown`, not a pass. It exits `1` when any check fails.
 
 ## Troubleshoot a denied request
 
@@ -125,7 +125,7 @@ go run ./cmd/boxe identity keys retire --key-id <old kid>    # --force on compro
 
 ## Upgrades
 
-Always apply new CRDs first, then upgrade the Helm release (Flux `upgrade.crds: CreateReplace` and Argo CD do this automatically):
+Always apply new CRDs first, then upgrade the Helm release:
 
 ```shell
 kubectl apply --server-side -f deploy/charts/boxe/crds/
@@ -135,7 +135,7 @@ helm -n boxe-system upgrade boxe deploy/charts/boxe -f my-values.yaml
 
 - **Why CRDs first & never downgrade:** Policy CRDs keep `x-kubernetes-preserve-unknown-fields: true`, and every reader decodes strictly so unknown fields fail closed as `Invalid`. Applying an older, pruning CRD would silently drop newer fields on writes. **To roll back, run `helm -n boxe-system rollback boxe` and keep the newer CRDs.**
 - **Changing `boxe-install` settings:** Change `settings.sandboxRuntimeClasses` or `settings.credentialProviders` in your values and upgrade. Admission enforces the new RuntimeClasses at once; `boxe-controller`, `boxe-egress`, and `boxe-identity` restart with the new values (active connections do not survive a `boxe-egress` restart). `settings.trustDomain` is fixed at install: the chart and admission policy `boxe-install-settings` refuse to change it, because every identity and CA carries it. Changing it means reinstalling boxe.
-- **Restarts & agent-sandbox:** Restart deployments whose config/images changed (active connections do not survive a `boxe-egress` restart). After upgrading `agent-sandbox`, verify `TestSandboxIsolation`.
+- **Restarts:** Restart deployments whose config/images changed (active connections do not survive a `boxe-egress` restart).
 
 ## Known limitations
 

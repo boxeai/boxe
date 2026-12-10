@@ -1,0 +1,54 @@
+suite: optional add-ons (AWS SigV4 and boxe-identity)
+# By default, only the core control plane and k8s provider deploy (3 Deployments).
+# Adding aws.boxe.ai or enabling addons.identity.enabled opts into boxe-identity
+# and boxe-credprovider-aws.
+templates:
+- templates/boxe-controller.yaml
+- templates/boxe-credprovider-k8s.yaml
+- templates/boxe-credprovider-aws.yaml
+- templates/boxe-egress.yaml
+- templates/boxe-identity.yaml
+release: {namespace: boxe-system}
+tests:
+- it: renders only core Deployments by default and disables --identity-addr
+  asserts:
+  - hasDocuments:
+      count: 0
+    template: templates/boxe-credprovider-aws.yaml
+  - hasDocuments:
+      count: 0
+    template: templates/boxe-identity.yaml
+  - contains:
+      path: 'spec.template.spec.containers[?(@.name == "extproc")].args'
+      content: "--identity-addr="
+    template: templates/boxe-egress.yaml
+    documentSelector: {path: kind, value: Deployment}
+- it: deploys boxe-identity alone when addons.identity.enabled is true
+  set: {addons.identity.enabled: true}
+  asserts:
+  - hasDocuments:
+      count: 0
+    template: templates/boxe-credprovider-aws.yaml
+  - equal: {path: metadata.name, value: boxe-identity}
+    template: templates/boxe-identity.yaml
+    documentSelector: {path: kind, value: Deployment}
+  - contains:
+      path: 'spec.template.spec.containers[?(@.name == "extproc")].args'
+      content: "--identity-addr=boxe-identity.boxe-system.svc:9443"
+    template: templates/boxe-egress.yaml
+    documentSelector: {path: kind, value: Deployment}
+- it: deploys both boxe-credprovider-aws and boxe-identity when aws.boxe.ai is enabled
+  set:
+    settings.credentialProviders: [{name: k8s.boxe.ai}, {name: aws.boxe.ai}]
+  asserts:
+  - equal: {path: metadata.name, value: boxe-credprovider-aws}
+    template: templates/boxe-credprovider-aws.yaml
+    documentSelector: {path: kind, value: Deployment}
+  - equal: {path: metadata.name, value: boxe-identity}
+    template: templates/boxe-identity.yaml
+    documentSelector: {path: kind, value: Deployment}
+  - contains:
+      path: 'spec.template.spec.containers[?(@.name == "extproc")].args'
+      content: "--identity-addr=boxe-identity.boxe-system.svc:9443"
+    template: templates/boxe-egress.yaml
+    documentSelector: {path: kind, value: Deployment}

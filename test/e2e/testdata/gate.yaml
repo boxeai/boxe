@@ -1,11 +1,10 @@
 # Egress confinement suite (test/e2e/confinement_test.go), namespace boxe-e2e-gate.
 #
-# Two Sandboxes, both claimed through warm pools, on one sandbox node, with
-# disjoint policies (all real internet hosts):
-#   gate-a  the base-image template (testdata/sandbox-base.yaml, applied by the test),
-#           dockerd inside; policy gate-a: example.com Inspect,
+# Two Sandboxes on one sandbox node, with disjoint policies (all real
+# internet hosts):
+#   gate-a  the base image, dockerd inside; policy gate-a: example.com Inspect,
 #           www.example.org Passthrough
-#   gate-b  template gate-b in gate-b.yaml (Python, the same joined trust bundle);
+#   gate-b  gate-b.yaml (Python, the same joined trust bundle);
 #           policy gate-b: example.org Inspect, www.example.net Passthrough
 # and an origin on the control plane that answers BOXE-GATE-ORIGIN to
 # anything that reaches it, for the confinement probes. The test applies it
@@ -28,18 +27,67 @@ spec:
   - https: {hosts: [example.org]}
   - tlsPassthrough: {hosts: [www.example.net], ports: [443]}
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: sandbox-base, namespace: boxe-e2e-gate}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gate-a
+  namespace: boxe-e2e-gate
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: sandbox-base
 spec:
-  replicas: 1
-  sandboxTemplateRef: {name: sandbox-base}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: gate-a, namespace: boxe-e2e-gate}
-spec:
-  warmPoolRef: {name: sandbox-base}
+  runtimeClassName: kata-qemu
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  nodeSelector: {boxe.ai/sandbox-node: "true"}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists, effect: NoSchedule}
+  containers:
+  - name: main
+    image: localhost:5001/boxe/sandbox-base:dev
+    # Root and capabilities inside the VM only (the Kata runtime's
+    # privileged_without_host_devices); dockerd needs them.
+    securityContext: {privileged: true}
+    env:
+    - {name: SSL_CERT_FILE, value: /etc/boxe/trust/ca-bundle.pem}
+    - {name: NODE_EXTRA_CA_CERTS, value: /etc/boxe/trust/ca-bundle.pem}
+    - {name: REQUESTS_CA_BUNDLE, value: /etc/boxe/trust/ca-bundle.pem}
+    - {name: CURL_CA_BUNDLE, value: /etc/boxe/trust/ca-bundle.pem}
+    - {name: GIT_SSL_CAINFO, value: /etc/boxe/trust/ca-bundle.pem}
+    - {name: PIP_CERT, value: /etc/boxe/trust/ca-bundle.pem}
+    - {name: AWS_CA_BUNDLE, value: /etc/boxe/trust/ca-bundle.pem}
+    - {name: CARGO_HTTP_CAINFO, value: /etc/boxe/trust/ca-bundle.pem}
+    - {name: DENO_CERT, value: /etc/boxe/trust/ca-bundle.pem}
+    - {name: GRPC_DEFAULT_SSL_ROOTS_FILE_PATH, value: /etc/boxe/trust/ca-bundle.pem}
+    - {name: CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE, value: /etc/boxe/trust/ca-bundle.pem}
+    - {name: AWS_ACCESS_KEY_ID, value: AKIABOXEPLACEHOLDER}
+    - {name: AWS_SECRET_ACCESS_KEY, value: boxe-placeholder-not-a-secret}
+    - {name: AWS_REGION, value: eu-west-1}
+    - {name: AWS_DEFAULT_REGION, value: eu-west-1}
+    - {name: AWS_STS_REGIONAL_ENDPOINTS, value: regional}
+    - {name: AWS_EC2_METADATA_DISABLED, value: "true"}
+    resources: {limits: {memory: 2Gi}}
+    readinessProbe:
+      exec: {command: [boxe-guest-ready]}
+      periodSeconds: 5
+      failureThreshold: 60
+    volumeMounts:
+    - {name: trust, mountPath: /etc/boxe/trust, readOnly: true}
+    - {name: docker-store, mountPath: /var/lib/boxe/docker-store}
+  volumes:
+  - name: trust
+    projected:
+      sources:
+      - clusterTrustBundle:
+          signerName: boxe.ai/guest-trust
+          labelSelector: {}
+          path: ca-bundle.pem
+      - clusterTrustBundle:
+          signerName: boxe.ai/egress-mitm
+          labelSelector: {}
+          path: boxe-mitm.pem
+  - name: docker-store
+    emptyDir: {sizeLimit: 20Gi}
 ---
 # Answers "200 BOXE-GATE-ORIGIN" to every GET and logs each request line to
 # stdout. Anything from a Guest that reached it directly would show here.

@@ -6,6 +6,7 @@ suite: the init Jobs
 templates:
 - templates/boxe-identity.yaml
 release: {namespace: boxe-system}
+set: {addons.identity.enabled: true}
 tests:
 - it: names each Job by a hash of its spec, and labels it
   documentSelector: {path: kind, value: Job, matchMany: true}

@@ -1,3 +1,4 @@
+{{- if include "boxe.awsEnabled" . }}
 # boxe-credprovider-aws: the AWS Credential Provider, selected as
 # aws.boxe.ai by the install setting credentialProviders (namespace.yaml).
 # Serves
@@ -118,3 +119,4 @@ spec:
     - podSelector: {matchLabels: {boxe.ai/credential-client: "true"}}
     ports: [{protocol: TCP, port: 9443}]
   - ports: [{protocol: TCP, port: 8081}]
+{{- end }}

@@ -85,8 +85,6 @@ func healthyInstall(t *testing.T) *world {
 	w := newWorld(t, o)
 	w.kube.Resources = []*metav1.APIResourceList{
 		apiResources(v1alpha1.GroupVersion.String(), "sandboxes", "sandboxclasses", "egresspolicies"),
-		apiResources("agents.x-k8s.io/v1beta1", "sandboxes"),
-		apiResources(extV, "sandboxclaims", "sandboxtemplates", "sandboxwarmpools"),
 	}
 	w.allowUse(true)
 	return w
@@ -137,7 +135,7 @@ func TestDoctorHealthyInstall(t *testing.T) {
 	if code != ExitOK || !d.OK || d.Namespace != testNS {
 		t.Fatalf("exit %d, ok %v, namespace %q: %s", code, d.OK, d.Namespace, errOut)
 	}
-	want := []string{"api", "agent-sandbox", "install-settings", "components", "runtime-classes", "sandbox-nodes",
+	want := []string{"api", "install-settings", "components", "runtime-classes", "sandbox-nodes",
 		"trust-bundles", "namespace", "sandbox-classes", "egress-policies"}
 	var got []string
 	for _, c := range d.Checks {
@@ -243,12 +241,6 @@ func TestDoctorChecks(t *testing.T) {
 			finding: "does not serve egresspolicies.boxe.ai", fix: "deploy/charts/boxe/crds/"},
 		{name: "api discovery refused", check: "api", status: CheckUnknown,
 			arrange: forbidKube("get", "resource"), finding: "cannot discover the resources of boxe.ai/v1alpha1: Forbidden"},
-
-		{name: "agent-sandbox extensions not served", check: "agent-sandbox", status: CheckFail,
-			arrange: func(_ *testing.T, w *world) { w.kube.Resources = w.kube.Resources[:2] },
-			finding: "does not serve extensions.agents.x-k8s.io", fix: "install agent-sandbox"},
-		{name: "agent-sandbox discovery refused", check: "agent-sandbox", status: CheckUnknown,
-			arrange: forbidKube("get", "group"), finding: "cannot discover the API groups: Forbidden"},
 
 		{name: "install settings missing", check: "install-settings", status: CheckFail,
 			arrange: func(t *testing.T, w *world) {
@@ -414,7 +406,7 @@ func TestDoctorJSONShape(t *testing.T) {
 	if err := dec.Decode(&got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Namespace == nil || got.OK == nil || len(got.Checks) != 10 {
+	if got.Namespace == nil || got.OK == nil || len(got.Checks) != 9 {
 		t.Fatalf("output %s", out)
 	}
 	// Every check carries the same four keys, fix included when empty.
@@ -441,7 +433,7 @@ func TestDoctorText(t *testing.T) {
 			"                           fix: read why its pods are not Ready: kubectl -n boxe-system describe deployment,pods (docs/guides/operations.md)\n",
 		"unknown  sandbox-nodes     cannot list nodes: Forbidden: ",
 		"ok       egress-policies   1 of 1 EgressPolicies in research Accepted\n",
-		"\n10 checks: 8 ok, 0 warn, 1 fail, 1 unknown\n",
+		"\n9 checks: 7 ok, 0 warn, 1 fail, 1 unknown\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out)

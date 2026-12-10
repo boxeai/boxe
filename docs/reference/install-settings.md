@@ -16,7 +16,7 @@ Read once at container start (missing keys block startup and fail `boxe-sandbox-
 |---|---|---|
 | `trustDomain` | `boxe.local` | SPIFFE trust domain for components and Sandboxes. Fixed at install. |
 | `sandboxRuntimeClasses` | `kata-qemu` | Comma-separated allowed Kata `RuntimeClass`es (enforced by admission, `boxe-controller`, `boxe-egress`, `boxe-identity`). |
-| `credentialProviders` | `[{"name":"k8s.boxe.ai"},{"name":"aws.boxe.ai"}]` | JSON object/array of enabled providers ([details](./credential-providers.md#selecting-providers-credentialproviders)). |
+| `credentialProviders` | `[{"name":"k8s.boxe.ai"}]` | JSON object/array of enabled providers (add `aws.boxe.ai` or set `addons.identity.enabled=true` to deploy optional identity/AWS STS add-ons; [details](./credential-providers.md#selecting-providers-credentialproviders)). |
 
 ## Component flags
 
@@ -36,8 +36,8 @@ Policies select Sandboxes only on `boxe.ai/` labels; all other pod labels are ig
 
 | Key | Target | Meaning & enforcement |
 |---|---|---|
-| `boxe.ai/class` | Label on Sandbox pods/templates | SandboxClass name. Set only by `boxe-controller` / `agent-sandbox` (`boxe-class-label`). |
-| `boxe.ai/<custom>` | Label on Sandbox pods | Up to 8 class-defined policy selection labels. On a Sandbox pod, set only by `agent-sandbox` (`boxe-class-label`). |
+| `boxe.ai/class` | Label on Sandbox pods | SandboxClass name. Set only by `boxe-controller` (`boxe-class-label`). |
+| `boxe.ai/<custom>` | Label on Sandbox pods | Up to 8 class-defined policy selection labels. On a Sandbox pod, set only by `boxe-controller` (`boxe-class-label`). |
 | `boxe.ai/sandbox` | Derived selection label (never on pods) | Sandbox identity name (≤63 chars). Forbidden on objects (`boxe-sandbox-label`). |
 | `boxe.ai/enabled: "true"` | Label on sandbox namespaces | Opts a namespace into `boxe-controller`'s `boxe-fence` NetworkPolicy (admin-set). |
 | `boxe.ai/fenced: "true"` | Label on fenced Namespaces & Sandbox pods | Marks fenced namespaces (`boxe-controller` only) and stamps Sandbox pods immutably at `CREATE` (`boxe-fence-*`). Ignored by policy selectors. |

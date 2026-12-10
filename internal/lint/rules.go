@@ -149,7 +149,7 @@ func everyPath(routes []v1alpha1.Route) string {
 			return fmt.Sprintf("routes[%d] omits paths", i)
 		}
 		for _, p := range rt.Paths {
-			if strings.Contains(string(p), "**") {
+			if strings.Contains(p, "**") {
 				return fmt.Sprintf("routes[%d] has the path %q", i, p)
 			}
 		}

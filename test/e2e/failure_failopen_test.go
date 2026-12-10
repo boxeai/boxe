@@ -81,7 +81,7 @@ func fmBroke(ticks []fmTick) (lastOK, failed fmTick, broke bool) {
 }
 
 // applyManifests applies m as boxe-controller (injecting boxe-forwarder into
-// SandboxTemplates).
+// Sandbox Pods).
 func (s *fmSuite) applyManifests(t *testing.T, m string) {
 	t.Helper()
 	e2eApplyBackendYAML(t, m)

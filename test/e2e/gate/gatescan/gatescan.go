@@ -453,7 +453,7 @@ func parseKey(der []byte) (string, string, error) {
 		var err2, err3 error
 		if k, err2 = x509.ParseECPrivateKey(der); err2 != nil {
 			if k, err3 = x509.ParsePKCS1PrivateKey(der); err3 != nil {
-				return "", "", fmt.Errorf("not PKCS#8 (%v), SEC1 (%v) or PKCS#1 (%v)", err, err2, err3)
+				return "", "", fmt.Errorf("not PKCS#8 (%w), SEC1 (%w) or PKCS#1 (%w)", err, err2, err3)
 			}
 		}
 	}

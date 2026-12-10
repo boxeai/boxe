@@ -7,7 +7,7 @@
 // are refused, a policy edit changes the answer within dnsPolicyWindow, and
 // each decision is logged as a decision event.
 //
-// Needs the boxe kind cluster with Kata and agent-sandbox, the CRDs
+// Needs the boxe kind cluster with Kata, the CRDs
 // (kubectl apply --server-side -f deploy/charts/boxe/crds/) and boxe-egress deployed.
 // Runs in namespace boxe-e2e-dns on boxe-worker2; BOXE_E2E_KEEP=1 keeps it.
 package e2e

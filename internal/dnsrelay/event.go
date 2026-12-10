@@ -54,7 +54,6 @@ type EventSandbox struct {
 	SandboxName string `json:"sandbox_name"`
 	SandboxUID  string `json:"sandbox_uid"`
 	PodUID      string `json:"pod_uid"`
-	ClaimUID    string `json:"claim_uid,omitempty"`
 }
 
 // EventPolicy is the Egress Policy whose rule decided.
@@ -125,7 +124,6 @@ func (e *Events) newEvent(b sandboxbinding.Binding, transport string) *Event {
 		Sandbox: &EventSandbox{
 			SPIFFEID: b.SPIFFEID, Namespace: b.Namespace, Name: b.IdentityName,
 			SandboxName: b.SandboxName, SandboxUID: string(b.SandboxUID), PodUID: string(b.PodUID),
-			ClaimUID: string(b.ClaimUID),
 		},
 		DNS: EventDNS{Transport: transport},
 	}

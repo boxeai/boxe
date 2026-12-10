@@ -1,11 +1,15 @@
 package sigv4
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
-	"path/filepath"
+	"path"
 	"slices"
 	"strings"
 	"testing"
@@ -62,18 +66,66 @@ func parseRawRequest(t *testing.T, raw string) (method, target string, headers [
 // Authorization over the same headers the reference signer signs, is parsed,
 // and is re-signed with the suite's credentials and time. The canonical
 // request, string to sign and signature must equal the suite's.
+func loadVectorArchive(t *testing.T, archivePath string) (dirs []string, files map[string]string) {
+	t.Helper()
+	f, err := os.Open(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	files = map[string]string{}
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		b, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clean := path.Clean(hdr.Name)
+		files[clean] = string(b)
+		if path.Base(clean) == "context.json" {
+			dirs = append(dirs, path.Dir(clean))
+		}
+	}
+	slices.Sort(dirs)
+	return dirs, files
+}
+
 func TestAWSTestSuite(t *testing.T) {
-	dirs, err := filepath.Glob("testdata/aws-sig-v4-test-suite/v4/*/context.json")
-	if err != nil || len(dirs) == 0 {
-		t.Fatalf("no vectors: %v", err)
+	dirs, files := loadVectorArchive(t, "testdata/aws-sig-v4-test-suite/v4.tar.gz")
+	if len(dirs) != 38 {
+		t.Fatalf("got %d vectors, want 38", len(dirs))
+	}
+	readMem := func(t *testing.T, name string) string {
+		t.Helper()
+		v, ok := files[name]
+		if !ok {
+			t.Fatalf("missing archive entry %q", name)
+		}
+		return v
 	}
 	ran := 0
-	for _, ctxFile := range dirs {
-		dir := filepath.Dir(ctxFile)
-		t.Run(filepath.Base(dir), func(t *testing.T) {
+	for _, dir := range dirs {
+		t.Run(path.Base(dir), func(t *testing.T) {
 			var vc vectorContext
-			readJSON(t, ctxFile, &vc)
-			raw := readFile(t, filepath.Join(dir, "request.txt"))
+			if err := json.Unmarshal([]byte(readMem(t, path.Join(dir, "context.json"))), &vc); err != nil {
+				t.Fatalf("context.json: %v", err)
+			}
+			raw := readMem(t, path.Join(dir, "request.txt"))
 			method, target, headers, body := parseRawRequest(t, raw)
 
 			if vc.SignBody {
@@ -125,17 +177,17 @@ func TestAWSTestSuite(t *testing.T) {
 			if err != nil {
 				t.Fatalf("sign: %v", err)
 			}
-			if want := readFile(t, filepath.Join(dir, "header-canonical-request.txt")); s.canonicalRequest != want {
+			if want := readMem(t, path.Join(dir, "header-canonical-request.txt")); s.canonicalRequest != want {
 				t.Errorf("canonical request\n got: %q\nwant: %q", s.canonicalRequest, want)
 			}
-			if want := readFile(t, filepath.Join(dir, "header-string-to-sign.txt")); s.stringToSign != want {
+			if want := readMem(t, path.Join(dir, "header-string-to-sign.txt")); s.stringToSign != want {
 				t.Errorf("string to sign\n got: %q\nwant: %q", s.stringToSign, want)
 			}
-			if want := readFile(t, filepath.Join(dir, "header-signature.txt")); s.signature != want {
+			if want := readMem(t, path.Join(dir, "header-signature.txt")); s.signature != want {
 				t.Errorf("signature got %s want %s", s.signature, want)
 			}
 			wantAuth := ""
-			for l := range strings.SplitSeq(readFile(t, filepath.Join(dir, "header-signed-request.txt")), "\n") {
+			for l := range strings.SplitSeq(readMem(t, path.Join(dir, "header-signed-request.txt")), "\n") {
 				if v, ok := strings.CutPrefix(l, "Authorization:"); ok {
 					wantAuth = v
 				}
@@ -157,18 +209,13 @@ func placeholderAuth(ts time.Time, region, service string, signed []string) stri
 		"/aws4_request, SignedHeaders=" + strings.Join(signed, ";") + ", Signature=" + strings.Repeat("0", 64)
 }
 
-func readFile(t *testing.T, name string) string {
+func readJSON(t *testing.T, name string, v any) {
 	t.Helper()
 	b, err := os.ReadFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(b)
-}
-
-func readJSON(t *testing.T, name string, v any) {
-	t.Helper()
-	if err := json.Unmarshal([]byte(readFile(t, name)), v); err != nil {
+	if err := json.Unmarshal(b, v); err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
 }

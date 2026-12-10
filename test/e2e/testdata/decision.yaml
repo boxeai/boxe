@@ -13,42 +13,32 @@ spec:
   - tlsPassthrough: {hosts: [www.example.org], ports: [443]}
   - http: {hosts: [example.com]}
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: dl-guest, namespace: boxe-e2e-decision}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: dl-guest
+  namespace: boxe-e2e-decision
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: dl-e2e
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata:
-      labels: {boxe.ai/profile: dl-e2e}
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      nodeSelector: {boxe.ai/sandbox-node: "true"}
-      tolerations:
-      - {key: boxe.ai/sandbox-node, operator: Exists}
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: c
-        image: python:3.13-alpine
-        command: [sleep, infinity]
-        resources: {limits: {memory: 512Mi}}
-        volumeMounts:
-        - {name: t, mountPath: /t, readOnly: true}
-        - {name: trust, mountPath: /trust, readOnly: true}
-      volumes:
-      - {name: t, configMap: {name: dl-probe}}
-      - name: trust
-        projected:
-          sources:
-          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: dl-guest, namespace: boxe-e2e-decision}
-spec: {replicas: 0, sandboxTemplateRef: {name: dl-guest}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: dl-guest, namespace: boxe-e2e-decision}
-spec: {warmPoolRef: {name: dl-guest}}
+  runtimeClassName: kata-qemu
+  automountServiceAccountToken: false
+  nodeSelector: {boxe.ai/sandbox-node: "true"}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists}
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: c
+    image: python:3.13-alpine
+    command: [sleep, infinity]
+    resources: {limits: {memory: 512Mi}}
+    volumeMounts:
+    - {name: t, mountPath: /t, readOnly: true}
+    - {name: trust, mountPath: /trust, readOnly: true}
+  volumes:
+  - {name: t, configMap: {name: dl-probe}}
+  - name: trust
+    projected:
+      sources:
+      - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}

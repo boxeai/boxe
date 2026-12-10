@@ -87,6 +87,8 @@ func chainFor(s policy.Slot) string {
 		return ChainMITM
 	case policy.Passthrough:
 		return ChainPassthrough
+	case policy.Deny:
+		return ChainDenyTLS
 	}
 	return ChainDenyTLS
 }

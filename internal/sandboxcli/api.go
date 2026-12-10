@@ -7,9 +7,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// deleteSandbox deletes a boxe Sandbox in the foreground: it is gone only
-// once the claim it owns is, so waiting for it waits for the claim, even
-// for a user who may not read claims.
+// deleteSandbox deletes a boxe Sandbox in the foreground so its owned Pod
+// is gone before delete returns.
 func (c *Clients) deleteSandbox(ctx context.Context, ns, name string) error {
 	fg := metav1.DeletePropagationForeground
 	err := c.Dynamic.Resource(BoxeSandboxGVR).Namespace(ns).Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: &fg})
@@ -28,7 +27,7 @@ type APIError struct {
 	Err     error
 	Message string
 	// Reason is set when boxectl refused the request itself, before
-	// writing anything: a Claimed reason (ClassNotFound,
+	// writing anything: a PodCreated reason (ClassNotFound,
 	// ClassNotAccepted, ImageNotAllowed, ResourcesNotAllowed,
 	// EnvNotAllowed), or Invalid. Field names the request field at fault.
 	Reason, Field string

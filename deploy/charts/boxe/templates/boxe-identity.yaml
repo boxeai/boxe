@@ -1,3 +1,26 @@
+{{- define "boxe.job.boxe-identity-init" -}}
+backoffLimit: 10
+# Removed after it finishes. The next install or upgrade runs
+# it again, harmlessly: it never overwrites what it created. The name ends
+# in a hash of this spec, because a Job's template cannot change in place.
+ttlSecondsAfterFinished: 300
+template:
+  metadata: {labels: {app.kubernetes.io/name: boxe-identity-init}}
+  spec:
+    serviceAccountName: boxe-identity-init
+    restartPolicy: OnFailure
+    {{- include "boxe.platformPlacement" . | nindent 4 }}
+    securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+    containers:
+    - name: init
+      image: {{ include "boxe.image" . }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      args: [identity, init, --token-key-secret=boxe-identity-token-keys]
+      # A 4096-bit RSA key is generated on first install.
+      resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+{{- end -}}
+{{- if include "boxe.identityEnabled" . }}
 # boxe-identity: the identity service. Issues Sandbox Tokens (RS256 JWTs) to
 # boxe-egress and boxe-credprovider-aws over gRPC with mTLS, and serves the
 # token issuer's OIDC discovery document and JWKS over HTTPS on its own port
@@ -55,7 +78,7 @@ rules:
 - apiGroups: [""]
   resources: [pods]
   verbs: [get]
-- apiGroups: [agents.x-k8s.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxes]
   verbs: [get]
 ---
@@ -103,28 +126,6 @@ metadata: {name: boxe-identity-init, namespace: boxe-system}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxe-identity-init}
 subjects: [{kind: ServiceAccount, name: boxe-identity-init, namespace: boxe-system}]
 ---
-{{- define "boxe.job.boxe-identity-init" -}}
-backoffLimit: 10
-# Removed after it finishes. The next install or upgrade runs
-# it again, harmlessly: it never overwrites what it created. The name ends
-# in a hash of this spec, because a Job's template cannot change in place.
-ttlSecondsAfterFinished: 300
-template:
-  metadata: {labels: {app.kubernetes.io/name: boxe-identity-init}}
-  spec:
-    serviceAccountName: boxe-identity-init
-    restartPolicy: OnFailure
-    {{- include "boxe.platformPlacement" . | nindent 4 }}
-    securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
-    containers:
-    - name: init
-      image: {{ include "boxe.image" . }}
-      imagePullPolicy: {{ .Values.image.pullPolicy }}
-      args: [identity, init, --token-key-secret=boxe-identity-token-keys]
-      # A 4096-bit RSA key is generated on first install.
-      resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
-      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
-{{- end }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -251,3 +252,4 @@ spec:
               signerName: boxe.ai/component-identity
               labelSelector: {}
               path: ca.pem
+{{- end }}

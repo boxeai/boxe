@@ -89,55 +89,45 @@ spec:
       effects:
         replaceHeaders: [{header: x-api-key, credentialUri: "boxe-secret://k8s.boxe.ai/boxe-e2e-gate2/gate2-model/api-key"}]
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: gate2-guest, namespace: boxe-e2e-gate2}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gate2-guest
+  namespace: boxe-e2e-gate2
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: gate2
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata:
-      labels: {boxe.ai/profile: gate2}
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      enableServiceLinks: false
-      nodeSelector: {boxe.ai/sandbox-node: "true"}
-      tolerations:
-      - {key: boxe.ai/sandbox-node, operator: Exists}
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: main
-        image: localhost:5001/boxe/sandbox-base:dev
-        env:
-        - {name: BOXE_DOCKER, value: "off"}
-        - {name: SSL_CERT_FILE, value: /etc/boxe/trust/ca-bundle.pem}
-        - {name: CURL_CA_BUNDLE, value: /etc/boxe/trust/ca-bundle.pem}
-        - {name: GIT_SSL_CAINFO, value: /etc/boxe/trust/ca-bundle.pem}
-        - {name: GIT_TERMINAL_PROMPT, value: "0"}
-        # The Placeholders the platform gives the Guest.
-        - {name: ANTHROPIC_API_KEY, value: placeholder-model-env}
-        - {name: GIT_TOKEN, value: placeholder-git-env}
-        resources: {limits: {memory: 1Gi}}
-        volumeMounts:
-        - {name: trust, mountPath: /etc/boxe/trust, readOnly: true}
-        - {name: t, mountPath: /t, readOnly: true}
-      volumes:
-      - {name: t, configMap: {name: gate2-scripts}}
-      - name: trust
-        projected:
-          sources:
-          - clusterTrustBundle: {signerName: boxe.ai/guest-trust, labelSelector: {}, path: ca-bundle.pem}
-          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: boxe-mitm.pem}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: gate2-guest, namespace: boxe-e2e-gate2}
-spec: {replicas: 0, sandboxTemplateRef: {name: gate2-guest}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: gate2-guest, namespace: boxe-e2e-gate2}
-spec: {warmPoolRef: {name: gate2-guest}}
+  runtimeClassName: kata-qemu
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  nodeSelector: {boxe.ai/sandbox-node: "true"}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists}
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: main
+    image: localhost:5001/boxe/sandbox-base:dev
+    env:
+    - {name: BOXE_DOCKER, value: "off"}
+    - {name: SSL_CERT_FILE, value: /etc/boxe/trust/ca-bundle.pem}
+    - {name: CURL_CA_BUNDLE, value: /etc/boxe/trust/ca-bundle.pem}
+    - {name: GIT_SSL_CAINFO, value: /etc/boxe/trust/ca-bundle.pem}
+    - {name: GIT_TERMINAL_PROMPT, value: "0"}
+    # The Placeholders the platform gives the Guest.
+    - {name: ANTHROPIC_API_KEY, value: placeholder-model-env}
+    - {name: GIT_TOKEN, value: placeholder-git-env}
+    resources: {limits: {memory: 1Gi}}
+    volumeMounts:
+    - {name: trust, mountPath: /etc/boxe/trust, readOnly: true}
+    - {name: t, mountPath: /t, readOnly: true}
+  volumes:
+  - {name: t, configMap: {name: gate2-scripts}}
+  - name: trust
+    projected:
+      sources:
+      - clusterTrustBundle: {signerName: boxe.ai/guest-trust, labelSelector: {}, path: ca-bundle.pem}
+      - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: boxe-mitm.pem}
 ---
 apiVersion: v1
 kind: Pod

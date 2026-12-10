@@ -11,9 +11,13 @@ tests:
   asserts:
   - failedTemplate: {errorPattern: "additional properties 'registy' not allowed"}
 - it: refuses an unknown section
+  set: {unknownSection.replicas: 3}
+  asserts:
+  - failedTemplate: {errorPattern: "additional properties 'unknownSection' not allowed"}
+- it: refuses an unknown key under egress
   set: {egress.replicas: 3}
   asserts:
-  - failedTemplate: {errorPattern: "additional properties 'egress' not allowed"}
+  - failedTemplate: {errorPattern: "additional properties 'replicas' not allowed"}
 - it: refuses an unknown pull policy
   set: {image.pullPolicy: Sometimes}
   asserts:

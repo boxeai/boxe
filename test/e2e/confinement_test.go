@@ -302,34 +302,17 @@ func gateBegin(t *testing.T) gateSetup {
 		})
 	}
 	td := filepath.Join(root, "test", "e2e", "testdata")
-	e2eApplyBackendFile(t, filepath.Join(td, "sandbox-base.yaml"), "-n", gateNS)
 	e2eApplyBackendFile(t, filepath.Join(td, "gate.yaml"))
 
-	guest := func(claim, container string) gateGuest {
-		uid := eventually(t, "claim "+claim, time.Minute, func() (bool, string) {
-			u := e.jsonpath("sandboxclaim", claim, gateNS, "{.metadata.uid}")
-			return u != "", u
-		})
-		pod := eventually(t, "pod of claim "+claim, 4*time.Minute, func() (bool, string) {
-			out, err := e.kubectl("-n", gateNS, "get", "pod", "-l", "agents.x-k8s.io/claim-uid="+uid, "-o", "jsonpath={.items[*].metadata.name}")
-			return err == nil && strings.TrimSpace(out) != "", strings.TrimSpace(out)
-		})
+	guest := func(pod, container string) gateGuest {
 		e.waitPodReady(gateNS, pod, 6*time.Minute)
-		return gateGuest{e: e, claim: claim, pod: pod, container: container,
+		return gateGuest{e: e, claim: pod, pod: pod, container: container,
 			uid: e.jsonpath("pod", pod, gateNS, "{.metadata.uid}"), ip: e.jsonpath("pod", pod, gateNS, "{.status.podIP}"),
 			node: e.jsonpath("pod", pod, gateNS, "{.spec.nodeName}")}
 	}
-	// gate-b goes on gate-a's node, so it is created once gate-a is placed.
-	// gate-a's template is not pinned: its warm pool's 2 GiB refill and
-	// gate-b's pool would not all fit on one node with gate-a.
+	// gate-b goes on gate-a's node, so it is applied once gate-a is placed.
 	a := guest("gate-a", "main")
 	gnode := a.node
-	// gate-a holds its VM now: the pool's refill (or the warm VM it did not
-	// adopt) would hold 3 GiB of Kata memory outside this suite's declared
-	// share until the end of the setup, and a parallel suite's Guest then
-	// fails to start (QEMU cannot map its RAM) and its pod waits out the
-	// kubelet's 4-minute sandbox deadline.
-	e.mustKubectl(append(asBoxeController, "-n", gateNS, "patch", "sandboxwarmpool", "sandbox-base", "--type=merge", "-p", `{"spec":{"replicas":0}}`)...)
 	return gateSetup{e: e, suiteStart: suiteStart, td: td, guest: guest, a: a, gnode: gnode}
 }
 
@@ -342,25 +325,9 @@ func TestEgressConfinement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The claim is applied once the warm pool has a Ready VM, so it adopts
-	// that VM: claimed before, it gets a second VM, and two of gate-b's
-	// guests with gate-a's do not fit the Kata pool beside anything else
-	// on the cluster.
 	docs := strings.ReplaceAll(string(gateB), "GATE_NODE", gnode)
-	cut := strings.Index(docs, "---\napiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxClaim")
-	if cut < 0 {
-		t.Fatal("gate-b.yaml: no SandboxClaim document")
-	}
-	e2eApplyBackendYAML(t, docs[:cut])
-	eventually(t, "gate-b's warm pool has a Ready VM", 6*time.Minute, func() (bool, string) {
-		r := strings.TrimSpace(e.jsonpath("sandboxwarmpool", "gate-b", gateNS, "{.status.readyReplicas}"))
-		return r != "" && r != "0", r
-	})
-	e2eApplyBackendYAML(t, docs[cut:])
+	e2eApplyBackendYAML(t, docs)
 	b := guest("gate-b", "main")
-	// gate-b holds its VM: its pool's refill would only hold Kata memory the
-	// parallel suites need.
-	e.mustKubectl(append(asBoxeController, "-n", gateNS, "patch", "sandboxwarmpool", "gate-b", "--type=merge", "-p", `{"spec":{"replicas":0}}`)...)
 	e.waitPodReady(gateNS, "gate-origin", 3*time.Minute)
 	if a.node != gnode || b.node != gnode {
 		t.Fatalf("gate-a on %s, gate-b on %s: want both on %s", a.node, b.node, gnode)

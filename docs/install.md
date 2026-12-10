@@ -1,7 +1,7 @@
 ---
 title: Install
 weight: 3
-description: Install boxe with Helm on a Kubernetes cluster running Cilium, Kata Containers, agent-sandbox, and cert-manager.
+description: Install boxe with Helm on a Kubernetes cluster running Cilium, Kata Containers, and cert-manager.
 ---
 
 # Install
@@ -18,15 +18,15 @@ cosign verify ghcr.io/boxeai/boxe/boxe:<version> \
 
 ## Prerequisites
 
-Install and manage cluster prerequisites with your normal tooling (Helm, Flux, Argo CD, Terraform, or cloud add-ons). boxe requires the following versions and settings:
+Install and manage cluster prerequisites with your normal tooling (Helm, Terraform, or cloud add-ons). boxe requires the following versions and settings:
 
 ### Cluster and nodes
 
 - **Kubernetes 1.37+** with GA `ClusterTrustBundle` (including volume projection), `ValidatingAdmissionPolicy`, and `MutatingAdmissionPolicy`.
-- **Helm 4, Flux, or Argo CD** configured for server-side apply.
+- **Helm 4** configured for server-side apply.
 - **Separate sandbox and platform nodes:**
   - Dedicate nodes for Sandbox microVMs with label `boxe.ai/sandbox-node=true` and taint `boxe.ai/sandbox-node=true:NoSchedule`.
-  - Run boxe's gateways, controllers, Credential Providers, `agent-sandbox`, and `cert-manager` on non-sandbox nodes. Zero boxe DaemonSets run on sandbox nodes.
+  - Run boxe's gateways, controllers, Credential Providers, and `cert-manager` on non-sandbox nodes. Zero boxe DaemonSets run on sandbox nodes.
 
 ### Cilium (1.20+)
 
@@ -43,13 +43,6 @@ Kata provides the microVM boundary for Sandbox pods.
 - Set **`privileged_without_host_devices = true`** on containerd's Kata runtime handler before enabling `Privileged` `SandboxClass`es (the default in `kata-deploy`; verify on sandbox nodes).
 - List every exposed `RuntimeClass` you want Sandboxes to use in `settings.sandboxRuntimeClasses` when installing boxe.
 
-### agent-sandbox (core + extensions)
-
-Pod lifecycle backend managed by `boxe-controller`.
-
-- Install **both core and extensions** (boxe renders `SandboxTemplate`, `SandboxWarmPool`, and `SandboxClaim`).
-- Keep the default controller identity `system:serviceaccount:agent-sandbox-system:agent-sandbox-controller` (enforced by boxe's admission policies).
-
 ### cert-manager (1.17+)
 
 Issues boxe's two CA roots, renewing intermediates (`component-identity`, `egress-mitm`), and component mTLS certificates.
@@ -57,7 +50,7 @@ Issues boxe's two CA roots, renewing intermediates (`component-identity`, `egres
 - Install with the **webhook enabled**.
 - Keep the default controller identity `system:serviceaccount:cert-manager:cert-manager` (enforced by `boxe-ca-issuer-guard`).
 
-For a working reference setup on kind, see [`hack/cilium-up.sh`](../hack/cilium-up.sh), [`deploy/kata/values.yaml`](../deploy/kata/values.yaml), `deploy/agent-sandbox/`, and [`hack/cert-manager-up.sh`](../hack/cert-manager-up.sh).
+For a working reference setup on kind, see [`hack/cilium-up.sh`](../hack/cilium-up.sh), [`deploy/kata/values.yaml`](../deploy/kata/values.yaml), and [`hack/cert-manager-up.sh`](../hack/cert-manager-up.sh).
 
 ## Choose the install settings
 
@@ -67,7 +60,7 @@ Chart `settings.*` values render into ConfigMap `boxe-system/boxe-install` (read
 |---|---|---|
 | `settings.trustDomain` | `boxe.local` | SPIFFE trust domain for components and Sandboxes. |
 | `settings.sandboxRuntimeClasses` | `[kata-qemu]` | Allowed Kata `RuntimeClass`es for Sandbox pods. |
-| `settings.credentialProviders` | `k8s.boxe.ai`, `aws.boxe.ai` | Registered Credential Providers ([reference](reference/credential-providers.md#selecting-providers-credentialproviders)). |
+| `settings.credentialProviders` | `[k8s.boxe.ai]` | Registered Credential Providers; add `aws.boxe.ai` (or set `addons.identity.enabled=true` for `sandboxJwt` alone) to deploy optional identity/STS add-ons ([reference](reference/credential-providers.md#selecting-providers-credentialproviders)). |
 
 See [Install settings](reference/install-settings.md) for all keys and flags.
 
@@ -107,7 +100,7 @@ helm upgrade --install boxe deploy/charts/boxe \
 
 The chart installs into `boxe-system` only and deploys CRDs (`crds/`), `boxe-install`, admission policies, cert-manager `Certificate`s + `boxe-ca-publish`, the one-time token-key init Job, and all boxe workloads.
 
-**Upgrading CRDs:** Helm does not upgrade `crds/`. For Flux, set `install.crds: CreateReplace` and `upgrade.crds: CreateReplace` (see [`examples/install/flux-helmrelease.yaml`](../examples/install/flux-helmrelease.yaml)); for Argo CD, enable `ServerSideApply=true` (see [`examples/install/argocd-application.yaml`](../examples/install/argocd-application.yaml)); with plain Helm, apply `crds/` before `helm upgrade` ([Upgrade](#upgrade)).
+**Upgrading CRDs:** Helm does not upgrade `crds/`, so apply `crds/` before `helm upgrade` ([Upgrade](#upgrade)).
 
 ### Images and placement
 
@@ -133,10 +126,10 @@ No Kubernetes Secret is readable until a cluster admin grants namespace access i
 
 ```shell
 helm -n boxe-system status boxe
-for d in deploy/boxe-identity deploy/boxe-controller \
-         deploy/boxe-egress deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws; do
+for d in deploy/boxe-controller deploy/boxe-egress deploy/boxe-credprovider-k8s; do
   kubectl -n boxe-system rollout status $d --timeout=300s
 done
+# If addons.identity.enabled=true or aws.boxe.ai is enabled, also check deploy/boxe-identity (and deploy/boxe-credprovider-aws).
 kubectl get clustertrustbundles
 kubectl get nodes -l boxe.ai/sandbox-node=true -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints[*].key
 ```

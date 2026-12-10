@@ -47,7 +47,7 @@ func ResolveSandboxPolicies(ctx context.Context, c *Clients, ns, name string) (*
 	}
 	policies, invalid, err := c.listEgress(ctx, ns)
 	if err != nil {
-		return nil, fmt.Errorf("listing EgressPolicies in %s: %v", ns, err)
+		return nil, fmt.Errorf("listing EgressPolicies in %s: %w", ns, err)
 	}
 	return &SandboxPolicies{
 		Namespace: ns,
@@ -67,7 +67,7 @@ func (c *Clients) resolveSandboxLabels(ctx context.Context, sb *v1alpha1.Sandbox
 		if err == nil {
 			return sandboxbinding.SelectionLabels(pod.Labels, sb.Name), nil
 		}
-		fallbackErr = fmt.Errorf("pod %s: %v", sb.Status.Pod, shortErr(err))
+		fallbackErr = fmt.Errorf("pod %s: %w", sb.Status.Pod, shortErr(err))
 	}
 	if sb.Spec.ClassName != "" {
 		cl, err := c.ReadClass(ctx, sb.Spec.ClassName)
@@ -78,11 +78,11 @@ func (c *Clients) resolveSandboxLabels(ctx context.Context, sb *v1alpha1.Sandbox
 			}
 			return sandboxbinding.SelectionLabels(raw, sb.Name), nil
 		}
-		return nil, fmt.Errorf("Sandbox %s/%s has no reported labels yet and SandboxClass %q could not be read: %v",
+		return nil, fmt.Errorf("Sandbox %s/%s has no reported labels yet and SandboxClass %q could not be read: %w",
 			sb.Namespace, sb.Name, sb.Spec.ClassName, shortErr(err))
 	}
 	if fallbackErr != nil {
-		return nil, fmt.Errorf("Sandbox %s/%s has no reported labels yet (%v)", sb.Namespace, sb.Name, fallbackErr)
+		return nil, fmt.Errorf("Sandbox %s/%s has no reported labels yet (%w)", sb.Namespace, sb.Name, fallbackErr)
 	}
 	return nil, fmt.Errorf("Sandbox %s/%s has no reported labels and names no SandboxClass", sb.Namespace, sb.Name)
 }

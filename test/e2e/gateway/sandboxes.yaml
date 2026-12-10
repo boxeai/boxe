@@ -2,131 +2,104 @@
 # boxe-egress token and trust bundles, so CONNECT probes originate from each
 # Sandbox pod's own IP. gw-a and gw-recreate are selected by EgressPolicy
 # gw-a; gw-nopolicy by none.
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: gw-a, namespace: boxe-e2e-gateway}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gw-a
+  namespace: boxe-e2e-gateway
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: gw-a
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata: {labels: {boxe.ai/profile: gw-a}}
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      nodeSelector: {kubernetes.io/hostname: boxe-worker}
-      tolerations:
-      - {key: boxe.ai/sandbox-node, operator: Exists}
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: main
-        image: localhost:5001/boxe/e2e-gw-client:dev
-        imagePullPolicy: IfNotPresent
-        args: [serve]
-        resources: {limits: {memory: 256Mi}}
-        volumeMounts:
-        - {name: boxe-forwarder, mountPath: /var/run/boxe-forwarder, readOnly: true}
-        - {name: upstream-ca, mountPath: /etc/upstream-ca, readOnly: true}
-      volumes:
-      - name: boxe-forwarder
-        projected:
-          sources:
-          - serviceAccountToken: {audience: boxe-egress, expirationSeconds: 3600, path: token}
-          - clusterTrustBundle: {signerName: boxe.ai/component-identity, labelSelector: {}, path: ca.pem}
-          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm-ca.pem}
-      - name: upstream-ca
-        configMap: {name: gw-upstream-ca}
+  runtimeClassName: kata-qemu
+  automountServiceAccountToken: false
+  nodeSelector: {kubernetes.io/hostname: boxe-worker}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists}
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: main
+    image: localhost:5001/boxe/e2e-gw-client:dev
+    imagePullPolicy: IfNotPresent
+    args: [serve]
+    resources: {limits: {memory: 256Mi}}
+    volumeMounts:
+    - {name: boxe-forwarder, mountPath: /var/run/boxe-forwarder, readOnly: true}
+    - {name: upstream-ca, mountPath: /etc/upstream-ca, readOnly: true}
+  volumes:
+  - name: boxe-forwarder
+    projected:
+      sources:
+      - serviceAccountToken: {audience: boxe-egress, expirationSeconds: 3600, path: token}
+      - clusterTrustBundle: {signerName: boxe.ai/component-identity, labelSelector: {}, path: ca.pem}
+      - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm-ca.pem}
+  - name: upstream-ca
+    configMap: {name: gw-upstream-ca}
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: gw-a, namespace: boxe-e2e-gateway}
-spec: {replicas: 0, sandboxTemplateRef: {name: gw-a}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: gw-a, namespace: boxe-e2e-gateway}
-spec: {warmPoolRef: {name: gw-a}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: gw-recreate, namespace: boxe-e2e-gateway}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gw-recreate
+  namespace: boxe-e2e-gateway
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: gw-a
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata: {labels: {boxe.ai/profile: gw-a}}
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      nodeSelector: {kubernetes.io/hostname: boxe-worker}
-      tolerations:
-      - {key: boxe.ai/sandbox-node, operator: Exists}
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: main
-        image: localhost:5001/boxe/e2e-gw-client:dev
-        imagePullPolicy: IfNotPresent
-        args: [serve]
-        resources: {limits: {memory: 256Mi}}
-        volumeMounts:
-        - {name: boxe-forwarder, mountPath: /var/run/boxe-forwarder, readOnly: true}
-        - {name: upstream-ca, mountPath: /etc/upstream-ca, readOnly: true}
-      volumes:
-      - name: boxe-forwarder
-        projected:
-          sources:
-          - serviceAccountToken: {audience: boxe-egress, expirationSeconds: 3600, path: token}
-          - clusterTrustBundle: {signerName: boxe.ai/component-identity, labelSelector: {}, path: ca.pem}
-          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm-ca.pem}
-      - name: upstream-ca
-        configMap: {name: gw-upstream-ca}
+  runtimeClassName: kata-qemu
+  automountServiceAccountToken: false
+  nodeSelector: {kubernetes.io/hostname: boxe-worker}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists}
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: main
+    image: localhost:5001/boxe/e2e-gw-client:dev
+    imagePullPolicy: IfNotPresent
+    args: [serve]
+    resources: {limits: {memory: 256Mi}}
+    volumeMounts:
+    - {name: boxe-forwarder, mountPath: /var/run/boxe-forwarder, readOnly: true}
+    - {name: upstream-ca, mountPath: /etc/upstream-ca, readOnly: true}
+  volumes:
+  - name: boxe-forwarder
+    projected:
+      sources:
+      - serviceAccountToken: {audience: boxe-egress, expirationSeconds: 3600, path: token}
+      - clusterTrustBundle: {signerName: boxe.ai/component-identity, labelSelector: {}, path: ca.pem}
+      - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm-ca.pem}
+  - name: upstream-ca
+    configMap: {name: gw-upstream-ca}
 ---
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: gw-recreate, namespace: boxe-e2e-gateway}
-spec: {replicas: 0, sandboxTemplateRef: {name: gw-recreate}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: gw-recreate, namespace: boxe-e2e-gateway}
-spec: {warmPoolRef: {name: gw-recreate}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: gw-nopolicy, namespace: boxe-e2e-gateway}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gw-nopolicy
+  namespace: boxe-e2e-gateway
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: gw-none
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata: {labels: {boxe.ai/profile: gw-none}}
-    spec:
-      runtimeClassName: kata-qemu
-      automountServiceAccountToken: false
-      nodeSelector: {kubernetes.io/hostname: boxe-worker}
-      tolerations:
-      - {key: boxe.ai/sandbox-node, operator: Exists}
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: main
-        image: localhost:5001/boxe/e2e-gw-client:dev
-        imagePullPolicy: IfNotPresent
-        args: [serve]
-        resources: {limits: {memory: 256Mi}}
-        volumeMounts:
-        - {name: boxe-forwarder, mountPath: /var/run/boxe-forwarder, readOnly: true}
-        - {name: upstream-ca, mountPath: /etc/upstream-ca, readOnly: true}
-      volumes:
-      - name: boxe-forwarder
-        projected:
-          sources:
-          - serviceAccountToken: {audience: boxe-egress, expirationSeconds: 3600, path: token}
-          - clusterTrustBundle: {signerName: boxe.ai/component-identity, labelSelector: {}, path: ca.pem}
-          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm-ca.pem}
-      - name: upstream-ca
-        configMap: {name: gw-upstream-ca}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: gw-nopolicy, namespace: boxe-e2e-gateway}
-spec: {replicas: 0, sandboxTemplateRef: {name: gw-nopolicy}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: gw-nopolicy, namespace: boxe-e2e-gateway}
-spec: {warmPoolRef: {name: gw-nopolicy}}
+  runtimeClassName: kata-qemu
+  automountServiceAccountToken: false
+  nodeSelector: {kubernetes.io/hostname: boxe-worker}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists}
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: main
+    image: localhost:5001/boxe/e2e-gw-client:dev
+    imagePullPolicy: IfNotPresent
+    args: [serve]
+    resources: {limits: {memory: 256Mi}}
+    volumeMounts:
+    - {name: boxe-forwarder, mountPath: /var/run/boxe-forwarder, readOnly: true}
+    - {name: upstream-ca, mountPath: /etc/upstream-ca, readOnly: true}
+  volumes:
+  - name: boxe-forwarder
+    projected:
+      sources:
+      - serviceAccountToken: {audience: boxe-egress, expirationSeconds: 3600, path: token}
+      - clusterTrustBundle: {signerName: boxe.ai/component-identity, labelSelector: {}, path: ca.pem}
+      - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm-ca.pem}
+  - name: upstream-ca
+    configMap: {name: gw-upstream-ca}

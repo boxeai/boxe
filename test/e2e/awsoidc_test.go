@@ -316,15 +316,13 @@ us-east-1.amazonaws.com:53 {
 	e2eApplyBackendFile(t, "test/e2e/gate3/manifests.yaml")
 	guests := map[string]*g3Guest{g3Alice: {claim: g3Alice, spiffe: aliceID}, g3Mallory: {claim: g3Mallory, spiffe: malloryID}}
 	for _, g := range guests {
-		dlEventually(t, 6*time.Minute, "claim "+g.claim+" is bound to a running pod", func() (bool, string) {
-			uid := strings.TrimSpace(dlKubectl(t, "-n", g3NS, "get", "sandboxclaim", g.claim, "-o", "jsonpath={.metadata.uid}"))
-			out, err := dlTry("-n", g3NS, "get", "pods", "-l", "agents.x-k8s.io/claim-uid="+uid, "--field-selector=status.phase=Running",
-				"-o", "jsonpath={.items[*].metadata.name}")
-			g.pod = strings.TrimSpace(out)
-			return err == nil && uid != "" && g.pod != "" && !strings.Contains(g.pod, " "), out
+		dlEventually(t, 6*time.Minute, "Sandbox "+g.claim+" has a running pod", func() (bool, string) {
+			out, err := dlTry("-n", g3NS, "get", "pod", g.claim, "-o", "jsonpath={.status.phase}")
+			return err == nil && strings.TrimSpace(out) == "Running", out
 		})
+		g.pod = g.claim
 		dlKubectl(t, "-n", g3NS, "wait", "pod/"+g.pod, "--for=condition=Ready", "--timeout=300s")
-		g.uid = strings.TrimSpace(dlKubectl(t, "-n", g3NS, "get", "sandboxes.agents.x-k8s.io", g.pod, "-o", "jsonpath={.metadata.uid}"))
+		g.uid = strings.TrimSpace(dlKubectl(t, "-n", g3NS, "get", "sandboxes.boxe.ai", g.pod, "-o", "jsonpath={.metadata.uid}"))
 		t.Logf("%s is Sandbox %s (%s)", g.claim, g.pod, g.uid)
 	}
 	alice, mallory := *guests[g3Alice], *guests[g3Mallory]
