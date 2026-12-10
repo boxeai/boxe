@@ -1,13 +1,13 @@
 suite: the install settings
-# .Values.settings is published as the immutable ConfigMap boxe-install,
-# which every component reads.
+# .Values.settings is published as ConfigMap boxe-install, which every
+# component reads.
 templates: [templates/settings.yaml]
 release: {namespace: boxe-system}
 tests:
 - it: publishes the defaults
   documentSelector: {path: metadata.name, value: boxe-install}
   asserts:
-  - equal: {path: immutable, value: true}
+  - notExists: {path: immutable}
   - equal:
       path: metadata.labels["app.kubernetes.io/part-of"]
       value: boxe
@@ -36,3 +36,23 @@ tests:
   - equal:
       path: rules
       value: [{apiGroups: [""], resources: [configmaps], resourceNames: [boxe-install], verbs: [get]}]
+---
+suite: the settings rollout
+# The components that read sandboxRuntimeClasses or credentialProviders
+# restart when an upgrade changes the settings.
+templates: [templates/boxe-controller.yaml, templates/boxe-egress.yaml, templates/boxe-identity.yaml]
+release: {namespace: boxe-system}
+tests:
+- it: stamps the settings' checksum on the pods
+  documentSelector: {path: kind, value: Deployment, matchMany: true}
+  asserts:
+  - matchRegex:
+      path: spec.template.metadata.annotations["boxe.ai/settings-checksum"]
+      pattern: ^[0-9a-f]{64}$
+- it: changes the checksum with the settings
+  documentSelector: {path: kind, value: Deployment, matchMany: true}
+  set: {settings.sandboxRuntimeClasses: [kata-clh]}
+  asserts:
+  - notEqual:
+      path: spec.template.metadata.annotations["boxe.ai/settings-checksum"]
+      value: 783296870b7b68535f33033a66cc7a6e40266870f6a9b60d9e26df1b4fe876a7

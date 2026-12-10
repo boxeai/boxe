@@ -191,8 +191,8 @@ E2E = go test -tags e2e ./test/e2e/ -count=1 -v -parallel $(E2E_PARALLEL) -timeo
 
 # Install the chart as Helm release boxe (hack/helm-deploy.sh): the CRDs
 # first, then the release with deploy/kind/boxe-values.yaml, replacing
-# boxe-install when this tree's settings differ. Then restart the components so they run the
-# images last pushed.
+# boxe-install when its trust domain differs. Then restart the components
+# so they run the images last pushed.
 deploy:
 	$(CHECK_CLUSTER_LOCK)
 	CTX=$(CTX) BOXE_TIMING=$(GATE_TIMING) hack/helm-deploy.sh

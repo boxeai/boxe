@@ -8,9 +8,11 @@
 // (valueFrom.configMapKeyRef) expanded into its flag, so the components
 // cannot disagree with it or with one another; TestInstallSettingsSourced
 // holds every manifest under deploy/charts/boxe to that. A
-// missing ConfigMap or key stops the pods from starting. The ConfigMap is
-// immutable: changing a value means recreating it and restarting every
-// component, as changing the trust domain needs anyway.
+// missing ConfigMap or key stops the pods from starting. The trust domain
+// is fixed at install (admission refuses an update that changes it,
+// deploy/charts/boxe/templates/boxe-install-settings.yaml). The other two
+// change with a chart upgrade, which restarts the components that read
+// them.
 //
 // boxectl reads it to name a Sandbox's SPIFFE ID.
 // The Sandbox pod admission policy (deploy/charts/boxe/templates/boxe-sandbox-pod.yaml) reads

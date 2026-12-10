@@ -14,14 +14,11 @@
 #   - server-side apply with --force-conflicts and --take-ownership, so a
 #     cluster another branch installed becomes this tree's release; the CRDs
 #     are forced to this tree's version too;
-#   - when the cluster's boxe-install ConfigMap differs from this tree's
-#     settings, it deletes the ConfigMap (the chart refuses to change an
-#     immutable one) and the upgrade recreates it. A kubelet keeps its cached
-#     copy of an immutable ConfigMap while a pod on its node uses it, so the
-#     kind nodes' kubelets are then restarted, which leaves running pods
-#     alone.
-# While boxe-install is missing the boxe-sandbox-pod policy refuses every
-# Sandbox pod; the upgrade follows at once.
+#   - when the cluster's boxe-install ConfigMap has another trust domain
+#     than this tree's settings, it deletes the ConfigMap (the chart and
+#     admission refuse to change a trust domain) and the upgrade recreates
+#     it. While boxe-install is missing the boxe-sandbox-pod policy refuses
+#     every Sandbox pod; the upgrade follows at once.
 #
 # Extra arguments go to helm upgrade (--set ...).
 set -euo pipefail
@@ -54,24 +51,16 @@ kubectl --context "$CTX" delete validatingadmissionpolicybinding,validatingadmis
 kubectl --context "$CTX" apply --server-side --force-conflicts --field-manager=helm -f "$CHART/crds/"
 kubectl --context "$CTX" wait --for=condition=Established crd --all --timeout=60s >/dev/null
 
-# The settings this tree renders, against the cluster's: both data maps as
-# JSON, keys sorted.
-replaced=0
-if have="$(kubectl --context "$CTX" -n "$NS" get configmap boxe-install -o jsonpath='{.data}' 2>/dev/null)"; then
+# The trust domain this tree renders, against the cluster's.
+if have="$(kubectl --context "$CTX" -n "$NS" get configmap boxe-install -o jsonpath='{.data.trustDomain}' 2>/dev/null)"; then
   want="$("$HELM" template boxe "$CHART" --namespace "$NS" "${VALUES[@]}" "$@" --show-only templates/settings.yaml |
-    kubectl --context "$CTX" create --dry-run=client -f - -l app.kubernetes.io/part-of=boxe -o jsonpath='{.data}')"
+    kubectl --context "$CTX" create --dry-run=client -f - -l app.kubernetes.io/part-of=boxe -o jsonpath='{.data.trustDomain}')"
   if [ "$have" != "$want" ]; then
-    echo "boxe-install differs from this tree's settings: replacing it"
+    echo "boxe-install has trust domain $have, this tree $want: replacing it"
     kubectl --context "$CTX" -n "$NS" delete configmap boxe-install --wait=true
-    replaced=1
   fi
 fi
 
 "$HELM" --kube-context "$CTX" upgrade --install boxe "$CHART" \
   --namespace "$NS" --create-namespace "${VALUES[@]}" \
   --server-side=true --force-conflicts --take-ownership "$@"
-
-if [ "$replaced" = 1 ]; then
-  for n in $(kind get nodes --name boxe); do docker exec "$n" systemctl restart kubelet; done
-  kubectl --context "$CTX" wait --for=condition=Ready node --all --timeout=180s
-fi

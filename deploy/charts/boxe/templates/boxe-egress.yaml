@@ -110,7 +110,9 @@ spec:
   template:
     # boxe.ai/credential-client: the only pods the provider's NetworkPolicy
     # admits to its gRPC port.
-    metadata: {labels: {app.kubernetes.io/name: boxe-egress, boxe.ai/credential-client: "true"}}
+    metadata:
+      labels: {app.kubernetes.io/name: boxe-egress, boxe.ai/credential-client: "true"}
+      annotations: { {{- include "boxe.settingsChecksum" . -}} }
     spec:
       serviceAccountName: boxe-egress
       {{- include "boxe.platformPlacement" . | nindent 6 }}

@@ -2,11 +2,11 @@
 # CRDs are in crds/, which Helm installs but never upgrades: apply them
 # before each upgrade, or let Flux or Argo CD do it (docs/install.md).
 
-# The install settings, published as the immutable ConfigMap
-# boxe-system/boxe-install that every component reads. Decide them before
-# installing: an upgrade that changes one is refused, and changing one means
-# recreating the ConfigMap and restarting every component (for the trust
-# domain, new CAs as well). See docs/reference/install-settings.md.
+# The install settings, published as ConfigMap
+# boxe-system/boxe-install that every component reads. Decide the trust
+# domain before installing: it is fixed, and an upgrade that changes it is
+# refused. An upgrade may change the others; the components that read them
+# restart. See docs/reference/install-settings.md.
 settings:
   # The SPIFFE trust domain of every component and Sandbox.
   trustDomain: boxe.local

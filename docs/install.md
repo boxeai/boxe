@@ -61,7 +61,7 @@ For a working reference setup on kind, see [`hack/cilium-up.sh`](../hack/cilium-
 
 ## Choose the install settings
 
-Chart `settings.*` values render into immutable ConfigMap `boxe-system/boxe-install` (read by every component and `boxectl`). Choose these before installing — changing them later requires deleting the ConfigMap, upgrading, and restarting components ([Operations](guides/operations.md#upgrades)):
+Chart `settings.*` values render into ConfigMap `boxe-system/boxe-install` (read by every component and `boxectl`). Choose the trust domain before installing: it is fixed, and changing it means reinstalling. A later `helm upgrade` may change the other two ([Operations](guides/operations.md#upgrades)):
 
 | Value | Default | Purpose |
 |---|---|---|
