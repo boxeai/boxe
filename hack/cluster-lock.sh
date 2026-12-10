@@ -33,7 +33,7 @@ case "${1:-}" in
     done
     trap 'rm -rf "$LOCK"' EXIT
     echo "$label $(date -u +%Y-%m-%dT%H:%M:%SZ) pid $$" > "$LOCK/owner"
-    "$@"
+    BOXE_CLUSTER_LOCKED=1 "$@"
     ;;
   *) echo "usage: $0 path|status|run LABEL CMD..." >&2; exit 2 ;;
 esac

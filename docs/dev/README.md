@@ -17,11 +17,13 @@ Read first:
 
 ## Working rules
 
+Run `make check` for automated checks (tests, architecture/vocabulary/script guardrails, linters, and generated-file drift). Remaining rules:
+
 - **Fail closed.** Any error, timeout, or unknown state in an enforcement path denies.
-- **Prove security claims from inside a Guest.** Confinement and credential properties are done when an e2e test in a Kata pod on kind proves both positive and negative cases.
+- **Prove security claims from inside a Guest.** Confinement and credential properties require positive and negative e2e tests in a Kata pod on kind.
 - **Real credentials never enter the Guest or logs.** Log Credential URIs, never values.
-- **The architecture wins.** If implementation shows the design is wrong or unbuildable, stop and discuss it with the user before working around it.
-- **Keep docs lean and current.** Update affected docs in the same commit; one source of truth per fact (code, `.proto`, and CRD schemas hold wire/field details). Only lasting architectural choices go in [design-decisions.md](design-decisions.md).
+- **The architecture wins.** Stop and discuss design flaws before working around them.
+- **Keep docs lean and current.** Update affected docs and [roadmap.md](roadmap.md) in the same commit; one source of truth per fact, and only lasting architectural choices in [design-decisions.md](design-decisions.md).
 
 ## Repository layout
 
@@ -89,6 +91,7 @@ Stop your own processes by PID, never with broad `pkill` patterns.
 
 | Target | Purpose |
 |---|---|
+| `make check` | Single local entry point: `test`, `policy-test`, `build`, `lint`, `verify` (no cluster needed). |
 | `make build` | Build all `cmd/` binaries for `linux/$(ARCH)` into `bin/linux_$(ARCH)/`. |
 | `make test` | `make render`, `make chart-test`, and `go test ./...` (unit, envtest, example policies). |
 | `make render` | Render chart with `deploy/kind/boxe-values.yaml` into `bin/chart/boxe/templates/` (read by Go install-consistency tests). |

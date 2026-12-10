@@ -23,7 +23,10 @@ $(error VM=boxe but KUBECONFIG=$(KUBECONFIG) is another VM's; unset one of them)
 endif
 CTX := kind-boxe
 
-.PHONY: release release-dry-run build test render policy-test lint chart-lint chart-test lint-workflows vulncheck verify fuzz generate proto images sandbox-base-image registry-gc deploy e2e gate gate-full gate-deploy cluster-up cluster-down vm-up vm-down
+.PHONY: release release-dry-run build check test render policy-test lint chart-lint chart-test lint-workflows vulncheck verify fuzz generate proto images sandbox-base-image registry-gc deploy e2e gate gate-full gate-deploy cluster-up cluster-down vm-up vm-down
+
+# Single local verification entry point (no cluster required).
+check: test policy-test build lint verify
 
 build:
 	@mkdir -p $(OUT)
@@ -152,10 +155,19 @@ release:
 release-dry-run:
 	hack/release.sh --dry-run "$$VERSION"
 
+# Cluster-mutating targets require the VM cluster lock (hack/cluster-lock.sh)
+# unless running in CI or against a host Docker cluster.
+ifeq ($(filter 1,$(BOXE_CLUSTER_LOCKED))$(filter true,$(CI))$(filter host,$(BOXE_DOCKER)),)
+CHECK_CLUSTER_LOCK = @echo "cluster lock required: run via hack/cluster-lock.sh run <label> make $@" >&2; exit 75
+else
+CHECK_CLUSTER_LOCK =
+endif
+
 # Drop the registry's superseded :dev builds (hack/registry-up.sh gc). The
 # gate runs it first: its caller holds the cluster lock, so nothing pushes
 # meanwhile.
 registry-gc:
+	$(CHECK_CLUSTER_LOCK)
 	hack/registry-up.sh gc
 
 # boxe-credprovider-aws's ClusterRole (static AWS keys are
@@ -183,6 +195,7 @@ E2E = go test -tags e2e ./test/e2e/ -count=1 -v -parallel $(E2E_PARALLEL) -timeo
 # boxe-install when this tree's settings differ. Then restart the components so they run the
 # images last pushed.
 deploy:
+	$(CHECK_CLUSTER_LOCK)
 	$(PRUNE_RBAC)
 	CTX=$(CTX) BOXE_TIMING=$(GATE_TIMING) hack/helm-deploy.sh
 	CTX=$(CTX) hack/e2e-upstream-ca.sh
@@ -205,6 +218,7 @@ e2e:
 GATE_RUN ?=
 GATE_RESTART ?= deploy/boxe-egress deploy/boxe-controller deploy/boxe-credprovider-k8s deploy/boxe-credprovider-aws
 gate:
+	$(CHECK_CLUSTER_LOCK)
 	@hack/e2e-select.sh --check
 	@sel='$(value GATE_RUN)'; [ -n "$$sel" ] || sel="$$(hack/e2e-select.sh -v)"; \
 	if [ "$$sel" = none ]; then echo "make gate: only documentation changed; no e2e suite to run"; exit 0; fi; \

@@ -32,9 +32,9 @@ The local kind gate ([the gate](README.md#the-gate)) is the arm64 pre-merge chec
 ## Run locally
 
 ```sh
-make verify lint test policy-test build   # ci Lint + Test (needs Docker for shellcheck)
+make check                 # ci Lint + Test (needs Docker for shellcheck)
 make vulncheck
-make lint-workflows                       # needs Docker
+make lint-workflows        # needs Docker
 make release-dry-run VERSION=0.0.0-dev    # needs multi-arch buildx
 hack/fuzz.sh -changed origin/main
 ```
