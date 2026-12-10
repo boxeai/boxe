@@ -32,7 +32,7 @@ type Summary struct {
 	WarmPool string `json:"warmPool,omitempty"`
 
 	// Bound: a live pod in binding state Claimed for this claim
-	// (docs/dev/contracts/sandbox-binding.md), so the Sandbox has an identity.
+	// (internal/sandboxbinding), so the Sandbox has an identity.
 	Bound    bool   `json:"bound"`
 	State    string `json:"state"`
 	Sandbox  string `json:"sandbox,omitempty"`

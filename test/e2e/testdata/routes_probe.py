@@ -1,7 +1,7 @@
 """e2e: one HTTP/1.1 request from inside a Sandbox, printing one JSON
 line. The request-target is sent byte for byte as given (so non-canonical
-paths reach the gateway unchanged), to a TEST-NET address: the Tunnel carries
-every TCP connection to the gateway, which dials by name.
+paths reach the gateway unchanged), to a TEST-NET address: boxe-forwarder
+carries every TCP connection to the gateway, which dials by name.
 
 Usage:
   python3 routes_probe.py http HOST METHOD TARGET      cleartext, port 80

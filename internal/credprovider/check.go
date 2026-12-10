@@ -2,7 +2,7 @@
 // (docs/reference/credential-providers.md): the pure checks every provider
 // runs (who may call), the refusal statuses, the gateway's mapping of a refusal to an HTTP status, the Kubernetes
 // Secrets provider that `boxe credprovider-k8s` serves (k8s.boxe.dev,
-// with its grant table) and the AWS role provider that
+// with its Credential Grants) and the AWS role provider that
 // `boxe credprovider-aws` serves (aws.boxe.dev).
 package credprovider
 

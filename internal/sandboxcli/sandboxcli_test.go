@@ -122,8 +122,7 @@ func fakeController(w *world, st *v1alpha1.SandboxStatus, created **unstructured
 }
 
 // create writes a boxe Sandbox naming only the class: no labels, no
-// annotations (the creator stamp is the API server's), no pod metadata,
-// and never a claim.
+// annotations, no pod metadata, and never a claim.
 func TestCreateWritesOnlyTheClassSandbox(t *testing.T) {
 	w := newWorld(t, standard(t))
 	st := readyStatus(t)

@@ -1,5 +1,5 @@
 """e2e: decisions driven from inside a Sandbox, one per probe, each
-printing one JSON line. TCP probes dial a TEST-NET address (the Tunnel
+printing one JSON line. TCP probes dial a TEST-NET address (boxe-forwarder
 carries every TCP connection to the gateway, which dials by name), and DNS
 probes send raw queries, so the Guest makes no decision the test does not
 count: no resolver lookups, no search list.

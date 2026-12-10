@@ -18,7 +18,7 @@ func idOf(s Slot) slotID {
 // the slots new only adds: every old slot survives identically, and no
 // added slot is a Deny or is more specific than an old slot, on the same leg
 // and port, with a different verdict. Any other change narrows the policy,
-// and the Tunnel resets the Sandbox's streams.
+// and the Egress Gateway cancels the Sandbox's streams.
 //
 // Only slots are compared, so a change of routes alone is additive: a
 // held WebSocket survives a narrowing of its host's routes. That is the accepted residual.

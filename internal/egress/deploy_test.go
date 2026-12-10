@@ -135,7 +135,7 @@ func TestEgressIdentityAddr(t *testing.T) {
 // matrix row "Send a credential to the wrong place"): the gateway resolves
 // and dials the policed hostname itself and never connects to the address
 // the Guest dialed. Every cluster that carries Guest traffic out is a
-// dynamic forward proxy (or the Ingress Gateway's Service), no cluster
+// dynamic forward proxy, no cluster
 // routes to the original destination, and the inner chains dial the name
 // boxe-extproc decided on (inspected) or the server name (passthrough).
 func TestUpstreamsDialledByName(t *testing.T) {

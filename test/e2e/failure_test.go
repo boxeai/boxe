@@ -768,7 +768,7 @@ func (s *fmSuite) egressDown(t *testing.T, podUID string) {
 	guest := expectFailed(t, ticks, fmTLS, gone.Add(time.Second), up)
 	dns := fmDescribe(fmWindow(ticks, fmDNS, gone.Add(time.Second), up))
 	s.result("Egress Gateway down", "`boxe-egress` scaled to 0 (no pod left), then back to "+replicas,
-		"every new connection reset by the Tunnel: "+guest+"; DNS meanwhile "+dns,
+		"every new connection reset by boxe-forwarder: "+guest+"; DNS meanwhile "+dns,
 		fmt.Sprintf("%s after the first pod was Ready (%.0f s after scaling up)", recovery(t, ticks, fmTLS, returned), returned.Sub(up).Seconds()))
 }
 

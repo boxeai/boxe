@@ -177,7 +177,7 @@ func TestExplain(t *testing.T) {
 		// A method no route allows.
 		{[]string{"-n", "t", "-l", "app=x", "TRACE", "https://api.example.com/v1/x"},
 			[]string{"decision      deny", `method "TRACE" not supported by routes`}},
-		// A credential, with the reminder that the grant table must grant it.
+		// A credential, with the reminder that a Credential Grant must allow it.
 		{[]string{"-n", "u", "-l", "role=human", "GET", "http://c.example.org/"},
 			[]string{"credential    authorization=boxe-secret://k8s.boxe.dev/u/c/token (replaces header authorization from boxe-secret://k8s.boxe.dev/u/c/token (each only when the request carries it))",
 				"namespace policy must grant"}},

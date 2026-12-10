@@ -1,4 +1,4 @@
-# Sandbox pod admission (docs/dev/contracts/sandbox-pod-admission.md).
+# Sandbox pod admission (docs/dev/architecture.md, section 8).
 # Every pod that is, or claims to be, a Sandbox's pod must be a Kata VM with
 # no Kubernetes credentials that the kubelet never connects into. The threat
 # table (docs/security.md rows 1, 3 and 11) rests on these fields, and the
@@ -13,7 +13,7 @@
 # hand with those markers to pass for one. boxe.dev/ labels alone do not make a pod a Sandbox's:
 # components and their clients carry them (boxe.dev/credential-client), and a
 # pod without the owner reference is NotSandbox to boxe (no identity, no
-# egress, docs/dev/contracts/sandbox-binding.md).
+# egress, internal/sandboxbinding).
 #
 # On UPDATE the policy applies only when the update makes a pod claim to be a
 # Sandbox's: the fields it checks cannot change on a pod, so an update of a

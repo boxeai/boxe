@@ -1,5 +1,5 @@
 # Provider pinning e2e (test/e2e/pinning_test.go), namespace boxe-e2e-pin:
-# one Kata Sandbox behind the real Tunnel and boxe-egress, a policy that
+# one Kata Sandbox behind the real boxe-forwarder and boxe-egress, a policy that
 # injects one k8s.boxe.dev credential on pin-origin, and pin-plain, the same
 # origin with no credential, to show the gateway is serving while the
 # credential is refused. The origin logs, per request, the Authorization

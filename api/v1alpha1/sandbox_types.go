@@ -158,8 +158,8 @@ type SandboxStatus struct {
 	// ClaimUID is the UID of the SandboxClaim this Sandbox controls.
 	// +optional
 	ClaimUID string `json:"claimUID,omitempty"`
-	// Binding is the pod's binding state (docs/dev/contracts/sandbox-binding.md),
-	// or NotBound.
+	// Binding is the pod's binding state (Claimed, Unclaimed, Ambiguous or
+	// NotSandbox), or NotBound.
 	// +optional
 	Binding string `json:"binding,omitempty"`
 	// AgentSandbox is the agent-sandbox Sandbox the claim is bound to.

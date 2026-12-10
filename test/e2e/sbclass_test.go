@@ -239,10 +239,6 @@ spec: {containers: [{name: main, image: x}]}
 		if got, want := scGet("sc-nr", "{.status.spiffeID} {.status.phase} {.status.class.name}"), "spiffe://"+td+"/ns/"+scNS+"/sandbox/sc-nr Ready sc-nonroot"; got != want {
 			t.Errorf("status %q, want %q", got, want)
 		}
-		creator := scGet("sc-nr", `{.metadata.annotations.boxe\.dev/creator}`)
-		if got := strings.TrimSpace(scMust(t, "", "", "get", "pod", pod, "-o", `jsonpath={.metadata.annotations.boxe\.dev/creator}`)); got != creator || got == "" {
-			t.Errorf("pod stamp %q, Sandbox's %q", got, creator)
-		}
 		// Selected by its class label: the origin answers.
 		if got := scGet("sc-nr", "{.status.egressPolicies[*].name}={.status.egressPolicies[*].accepted}"); got != "sc-nonroot=True" {
 			t.Errorf("egress policies %q", got)

@@ -1,8 +1,8 @@
 // Package sandboxbinding maps a pod to its Sandbox, the Sandbox's identity,
 // the labels policies select on and whether it has an identity at all. It is
-// the whole of docs/dev/contracts/sandbox-binding.md: a pure function of one Pod
-// and one Sandbox, shared by boxe-node, boxe-identity and boxe-egress so they
-// all compute the same result from the same objects.
+// a pure function of one Pod and one Sandbox, shared by boxe-egress,
+// boxe-identity and boxe-controller so they all compute the same result from
+// the same objects.
 package sandboxbinding
 
 import (

@@ -29,8 +29,8 @@ type EgressPolicy struct {
 // EgressPolicySpec is what an EgressPolicy allows and for whom.
 type EgressPolicySpec struct {
 	// SandboxSelector selects Sandboxes in the policy's namespace by label.
-	// Policies should select on labels the SandboxTemplate sets
-	// (boxe.dev/*), which a SandboxClaim cannot choose. An empty selector
+	// Policies select on labels the SandboxClass sets (boxe.dev/*), which
+	// a Sandbox cannot choose. An empty selector
 	// selects every Sandbox in the namespace.
 	// +required
 	SandboxSelector metav1.LabelSelector `json:"sandboxSelector"`
@@ -315,7 +315,7 @@ type SandboxJWT struct {
 // the Sandbox assumes with its Sandbox Token, or
 // boxe-secret://k8s.boxe.dev/<namespace>/<secret> for fixed keys in a
 // Secret (AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, for S3-compatible
-// stores without STS; served under the grant table and label as any k8s
+// stores without STS; served under a Credential Grant as any k8s
 // credential).
 //
 // The region and service come from the credential scope of the Guest's own

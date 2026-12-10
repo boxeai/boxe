@@ -38,11 +38,11 @@ func TestParse(t *testing.T) {
 }
 
 func TestComponent(t *testing.T) {
-	id, err := Component("boxe.local", "boxe-system", "boxe-node")
+	id, err := Component("boxe.local", "boxe-system", "boxe-controller")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := id.String(), "spiffe://boxe.local/ns/boxe-system/sa/boxe-node"; got != want {
+	if got, want := id.String(), "spiffe://boxe.local/ns/boxe-system/sa/boxe-controller"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 	if id.URL().String() != id.String() {

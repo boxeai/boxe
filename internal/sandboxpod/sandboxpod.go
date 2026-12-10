@@ -1,12 +1,12 @@
-// Package sandboxpod is what a Sandbox pod must be
-// (docs/dev/contracts/sandbox-pod-admission.md). The ValidatingAdmissionPolicy
-// boxe-sandbox-pod (deploy/charts/boxe/templates/boxe-sandbox-pod.yaml) enforces it at
-// admission; this package holds the one rule boxe-node and boxe-identity
-// check again, so that a pod admitted without the policy (deleted,
-// bypassed, or created before it) gets no Tunnel and no Sandbox
-// Certificate: its RuntimeClass is one of the install's
-// sandboxRuntimeClasses (internal/installsettings), and it is not in one
-// of the SystemNamespaces, which the policy does not police.
+// Package sandboxpod is what a Sandbox pod must be (docs/dev/architecture.md,
+// section 8). The ValidatingAdmissionPolicy boxe-sandbox-pod
+// (deploy/charts/boxe/templates/boxe-sandbox-pod.yaml) enforces it at
+// admission; this package holds the one rule boxe-egress and boxe-identity
+// check again, so that a pod admitted without the policy (deleted, bypassed,
+// or created before it) gets no egress and no Sandbox Token: its RuntimeClass
+// is one of the install's sandboxRuntimeClasses (internal/installsettings),
+// and it is not in one of the SystemNamespaces, which the policy does not
+// police.
 //
 // The package's tests run the policy itself in a kube-apiserver (envtest).
 package sandboxpod
@@ -28,10 +28,10 @@ const (
 // SystemNamespaces are left out of the admission policy: with boxe-install
 // missing, the policy's parameterNotFoundAction Deny would otherwise refuse
 // the cluster's own pods and boxe's components, which are what restore it.
-// So a Sandbox pod there is not checked at admission, and boxe-node and
-// boxe-identity refuse it outright (InSystemNamespace): no Sandbox runs in these namespaces.
-// deploy/charts/boxe/templates/boxe-sandbox-pod.yaml's namespaceSelector names the same
-// list (TestSystemNamespacesMatchThePolicy).
+// So a Sandbox pod there is not checked at admission, and boxe-egress and
+// boxe-identity refuse it outright (InSystemNamespace): no Sandbox runs in
+// these namespaces. deploy/charts/boxe/templates/boxe-sandbox-pod.yaml's
+// namespaceSelector names the same list (TestSystemNamespacesMatchThePolicy).
 var SystemNamespaces = []string{"kube-system", installsettings.Namespace}
 
 // InSystemNamespace reports whether the pod is in one of SystemNamespaces.

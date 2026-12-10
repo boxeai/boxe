@@ -14,7 +14,7 @@
 //     as boxe-controller (asBoxeController), standing in for a renderer
 //     that got the pod wrong: the policy does not trust it;
 //   - a compliant Sandbox is admitted, runs under kata-qemu and gets its
-//     Sandbox Certificate;
+//     identity;
 //   - a pod created by hand with a Sandbox's labels (no owner) is refused;
 //     a pod without Sandbox markers is not affected;
 //   - a pod created by hand with a controller owner reference to a Sandbox

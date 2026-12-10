@@ -256,7 +256,7 @@ func TestMintSandboxTokenChecks(t *testing.T) {
 		{name: "peer without TLS", ctx: func(*testing.T) context.Context {
 			return peer.NewContext(context.Background(), &peer.Peer{Addr: &net.TCPAddr{}})
 		}, code: codes.PermissionDenied, reason: identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER},
-		{name: "boxe-node", ctx: as(nodeID), code: codes.PermissionDenied, reason: identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER},
+		{name: "boxe-controller", ctx: as(otherComponentID), code: codes.PermissionDenied, reason: identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER},
 		{name: "boxe-identity", ctx: as("spiffe://boxe.local/ns/boxe-system/sa/boxe-identity"), code: codes.PermissionDenied, reason: identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER},
 		{name: "boxe-egress in another namespace", ctx: as("spiffe://boxe.local/ns/research/sa/boxe-egress"), code: codes.PermissionDenied, reason: identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER},
 		{name: "boxe-egress of another trust domain", ctx: as("spiffe://example.org/ns/boxe-system/sa/boxe-egress"), code: codes.PermissionDenied, reason: identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER},
@@ -265,7 +265,7 @@ func TestMintSandboxTokenChecks(t *testing.T) {
 		{name: "two URI SANs", ctx: as(egressID, awsID), code: codes.PermissionDenied, reason: identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER},
 		{name: "no URI SAN", ctx: as(), code: codes.PermissionDenied, reason: identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER},
 		{name: "not a SPIFFE ID", ctx: as("https://boxe.local/ns/boxe-system/sa/boxe-egress"), code: codes.PermissionDenied, reason: identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER},
-		{name: "wrong caller, empty request: caller first", ctx: as(nodeID), req: &identityv1.MintSandboxTokenRequest{}, code: codes.PermissionDenied, reason: identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER},
+		{name: "wrong caller, empty request: caller first", ctx: as(otherComponentID), req: &identityv1.MintSandboxTokenRequest{}, code: codes.PermissionDenied, reason: identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER},
 
 		// 2. Request fields.
 		{name: "empty request", req: &identityv1.MintSandboxTokenRequest{}, code: codes.InvalidArgument, reason: identityv1.FailureReason_REQUEST_INVALID},

@@ -465,7 +465,7 @@ func TestBundleReloads(t *testing.T) {
 
 func TestSourceCertificateAndRoots(t *testing.T) {
 	ca := newCA(t, "c")
-	c := newComponent(t, issueFor(t, ca, spiffeid.MustComponent("boxe.local", "boxe-system", "boxe-node")), bundle(ca))
+	c := newComponent(t, issueFor(t, ca, spiffeid.MustComponent("boxe.local", "boxe-system", "boxe-controller")), bundle(ca))
 	if c.src.Certificate() == nil || c.src.Certificate().Leaf == nil {
 		t.Fatal("no certificate")
 	}

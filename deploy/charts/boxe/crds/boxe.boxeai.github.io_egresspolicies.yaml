@@ -689,8 +689,8 @@ spec:
               sandboxSelector:
                 description: |-
                   SandboxSelector selects Sandboxes in the policy's namespace by label.
-                  Policies should select on labels the SandboxTemplate sets
-                  (boxe.dev/*), which a SandboxClaim cannot choose. An empty selector
+                  Policies select on labels the SandboxClass sets (boxe.dev/*), which
+                  a Sandbox cannot choose. An empty selector
                   selects every Sandbox in the namespace.
                 properties:
                   matchExpressions:

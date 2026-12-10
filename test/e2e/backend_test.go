@@ -27,8 +27,8 @@ import (
 // from them exactly as for a boxe Sandbox. The admin kubeconfig may
 // impersonate anyone; the group system:masters keeps RBAC out of the way
 // for the rest of the manifest (namespaces, ConfigMaps, policies). Never
-// write a boxe Sandbox this way: its creator stamp would name
-// boxe-controller.
+// write a boxe Sandbox this way: the audit log would name boxe-controller
+// as its creator.
 var asBoxeController = []string{
 	"--as=system:serviceaccount:boxe-system:boxe-controller",
 	"--as-group=system:masters",

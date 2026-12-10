@@ -7,7 +7,7 @@
 //
 // tls dials 203.0.113.10:443 with ALPN h2, trusting /trust/mitm.pem; h2c
 // dials 203.0.113.10:80 with prior knowledge. PATH may hold \xNN escapes.
-// The Tunnel carries every TCP connection to the gateway, which dials by
+// boxe-forwarder carries every TCP connection to the gateway, which dials by
 // name.
 package main
 

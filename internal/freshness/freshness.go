@@ -1,7 +1,7 @@
 // Package freshness judges whether a component's view of the API is fresh
 // (docs/dev/architecture.md, "Freshness"): from positive proof, never from
 // error callbacks, which client-go does not make when a watch dies with its
-// connection. boxe-node and the two gateways' processors use it.
+// connection. boxe-extproc uses it.
 //
 // Two signals:
 //
@@ -9,9 +9,9 @@
 //     watch counts as established from a successful List or Watch call
 //     until the channel of the watch closes. Each informer is its own
 //     Watch: one whose watch has not been established for StaleAfter makes
-//     the node stale, whatever the others do.
-//   - Heartbeat. Run calls a GET the component chooses (boxe-node: its own
-//     Node object; a gateway: its policy CRD) every HeartbeatEvery, each
+//     the view stale, whatever the others do.
+//   - Heartbeat. Run calls a GET the component chooses (the gateway: its
+//     policy CRD) every HeartbeatEvery, each
 //     with a HeartbeatTimeout deadline. No success for StaleAfter makes the
 //     view stale.
 //
@@ -85,7 +85,7 @@ type Tracker struct {
 	// OnChange, if set, is called on every transition, outside the lock,
 	// with the new state. Set it before the informers start.
 	OnChange func(stale bool)
-	// Subject names whose view this is, in logs and errors ("boxe-node"
+	// Subject names whose view this is, in logs and errors ("the component"
 	// unless set). Effect says what the component refuses while stale, for
 	// the log line. Set both before Run.
 	Subject, Effect string
@@ -124,7 +124,7 @@ func New(clk clock.WithTicker, log *slog.Logger) *Tracker {
 	now := clk.Now()
 	tm, _ := Timing{}.withDefaults()
 	return &Tracker{clock: clk, log: log, timing: tm, start: now, stale: true, since: now, why: "not yet proven fresh",
-		Subject: "boxe-node", Effect: "the DNS relay answers SERVFAIL and ingress delivery refuses until it is fresh"}
+		Subject: "the component", Effect: "every decision is refused until it is fresh"}
 }
 
 // SetTiming replaces the default timings. Call it before Run.

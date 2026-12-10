@@ -367,7 +367,7 @@ func TestAWSChecks(t *testing.T) {
 		code codes.Code
 	}{
 		"no peer":                {context.Background(), roleReq(sandboxID, "build-7", sandboxUID, roleARN), codes.Unauthenticated},
-		"another component":      {peerCtx(installN, "boxe-node"), roleReq(sandboxID, "build-7", sandboxUID, roleARN), codes.Unauthenticated},
+		"another component":      {peerCtx(installN, "boxe-controller"), roleReq(sandboxID, "build-7", sandboxUID, roleARN), codes.Unauthenticated},
 		"the aws provider":       {peerCtx(installN, AWSServiceAccount), roleReq(sandboxID, "build-7", sandboxUID, roleARN), codes.Unauthenticated},
 		"egress elsewhere":       {peerCtx("team", GatewayServiceAccount), roleReq(sandboxID, "build-7", sandboxUID, roleARN), codes.Unauthenticated},
 		"gateway, other domain":  {peerCtxID(spiffeid.MustComponent("other.td", installN, GatewayServiceAccount).URL()), roleReq(sandboxID, "build-7", sandboxUID, roleARN), codes.Unauthenticated},
@@ -414,7 +414,7 @@ func TestAWSChecks(t *testing.T) {
 		t.Fatal("FetchSecret minted or called STS")
 	}
 	// HTTP mapping: a caller refusal is UNAUTHENTICATED, so 403.
-	_, err = f.srv.FetchAWSCredentials(peerCtx(installN, "boxe-node"), roleReq(sandboxID, "build-7", sandboxUID, roleARN))
+	_, err = f.srv.FetchAWSCredentials(peerCtx(installN, "boxe-controller"), roleReq(sandboxID, "build-7", sandboxUID, roleARN))
 	if HTTPStatus(err) != 403 {
 		t.Fatalf("HTTPStatus %d", HTTPStatus(err))
 	}

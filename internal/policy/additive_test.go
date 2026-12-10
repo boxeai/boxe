@@ -95,7 +95,7 @@ func TestAdditive(t *testing.T) {
 }
 
 // TestAdditiveCompiled runs the additive test over compiled policies, so the
-// slots are the ones boxe-node really keeps: a conflict rejects a policy,
+// slots are the ones the Egress Gateway really keeps: a conflict rejects a policy,
 // which turns its slots into Denies.
 func TestAdditiveCompiled(t *testing.T) {
 	compile := func(ps ...*v1alpha1.EgressPolicy) []Slot { return Compile(ps).Slots() }

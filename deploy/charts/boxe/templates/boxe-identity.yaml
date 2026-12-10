@@ -1,8 +1,8 @@
 # boxe-identity: the identity service. Issues Sandbox Tokens (RS256 JWTs) to
 # boxe-egress and boxe-credprovider-aws over gRPC with mTLS, and serves the
 # token issuer's OIDC discovery document and JWKS over HTTPS on its own port
-# and Service (boxe-identity-issuer, port 443). See cmd/boxe (identity),
-# docs/dev/contracts/identity-service.md and docs/dev/contracts/sandbox-token.md.
+# and Service (boxe-identity-issuer, port 443). See cmd/boxe (identity) and
+# docs/dev/architecture.md, section 3.
 #
 # Install order is handled by the objects themselves:
 # - cert-manager issues the issuer's serving certificate, below, from the

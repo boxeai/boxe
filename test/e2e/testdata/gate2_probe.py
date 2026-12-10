@@ -7,7 +7,7 @@ that none of it is a secret.
       the trust bundle, pass: not verified), sni (default host), port, method,
       target, host (the Host header; "" sends none), headers (list of
       "Name: value", sent in order), body, raw (bytes sent verbatim after the
-      handshake instead of a built request). The Tunnel carries every TCP
+      handshake instead of a built request). boxe-forwarder carries every TCP
       connection to the gateway, which dials by name, so the probe dials a
       TEST-NET address.
   python3 gate2_probe.py dns NAME QTYPE

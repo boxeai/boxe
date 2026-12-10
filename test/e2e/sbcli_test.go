@@ -24,11 +24,9 @@
 //   - delete removes the boxe Sandbox, the claim, the agent-sandbox Sandbox
 //     and the pod;
 //
-//   - the boxe Sandbox's creator stamp names sbc-alice, the user boxectl ran
-//     as, whose kubeconfig impersonates nobody and who may not impersonate;
-//     the claim's stamps and the pod's equal it; the audit log shows
-//     sbc-alice creating the Sandbox and boxe-controller (not impersonating)
-//     creating the claim;
+//   - boxectl runs as sbc-alice, whose kubeconfig impersonates nobody and
+//     who may not impersonate; the audit log shows sbc-alice creating the
+//     Sandbox and boxe-controller (not impersonating) creating the claim;
 //
 //   - kubectl get box and kubectl get sandboxes.boxe.boxeai.github.io
 //     list boxe Sandboxes; what a bare "sandboxes" resolves to is logged,

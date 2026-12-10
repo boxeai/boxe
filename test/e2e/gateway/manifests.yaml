@@ -10,7 +10,7 @@
 #   gw-attacker  answers as "attacker": gw-attacker:443. The Guest dials its
 #                IP with an allowed server name; the gateway must ignore it.
 #
-# The client stands in for the node Tunnel on boxe-worker (see
+# The client stands in for boxe-forwarder on boxe-worker (see
 # test/e2e/gateway/client).
 apiVersion: v1
 kind: Namespace

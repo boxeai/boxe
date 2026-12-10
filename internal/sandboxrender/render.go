@@ -740,8 +740,7 @@ func OwnerRef(sb *v1alpha1.Sandbox) metav1.OwnerReference {
 }
 
 // Template is the SandboxTemplate holding pod, owned by sb. It carries no
-// labels, annotations or creator stamp of its own: the stamp travels on the
-// claim, and the pod's labels are pod's.
+// labels or annotations of its own: the pod's labels are pod's.
 func Template(sb *v1alpha1.Sandbox, pod corev1.PodTemplateSpec) (*unstructured.Unstructured, error) {
 	return template(BackendName(sb.UID), sb.Namespace, OwnerRef(sb), pod)
 }

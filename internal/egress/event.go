@@ -13,7 +13,7 @@ import (
 )
 
 // Reason is a decision event reason of the gateway stages
-// (docs/dev/contracts/decision-event.md).
+// (docs/reference/decision-events.md).
 type Reason string
 
 const (
@@ -134,7 +134,7 @@ type EventRequest struct {
 }
 
 // EventCredential is the allowing rule's effects: what they name, never a
-// value (docs/dev/contracts/decision-event.md, Credentials).
+// value (docs/reference/decision-events.md).
 type EventCredential struct {
 	// Type is replaceHeaders or resignAwsSigV4.
 	Type string `json:"type"`

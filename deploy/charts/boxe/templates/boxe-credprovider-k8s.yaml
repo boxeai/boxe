@@ -4,7 +4,7 @@
 # Serves FetchSecret (boxe-secret://k8s.boxe.dev/<namespace>/<secret>/<key>)
 # and FetchAWSCredentials for static keys (.../<namespace>/<secret>) to
 # the Egress Gateway over gRPC with mTLS. See cmd/boxe (credprovider-k8s) and
-# docs/dev/contracts/credential-provider.md.
+# docs/reference/credential-providers.md.
 #
 # Its server certificate is a component certificate issued by cert-manager
 # (Certificate boxe-credprovider-k8s-id,

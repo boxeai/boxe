@@ -164,8 +164,8 @@ func walkSpec(t *testing.T, fields map[string]noWidenField, path string, s apiex
 //     unknown fields or takes free-form maps, so a spec cannot carry labels,
 //     annotations, security, a policy or anything that is not listed;
 //   - status is a subresource, so the writer of a Sandbox cannot set it, and
-//     it is reporting only: nothing in boxe enforces on it (the gateway and
-//     boxe-node never read the boxe Sandbox at all).
+//     it is reporting only: nothing in boxe enforces on it (the gateway never
+//     reads the boxe Sandbox at all).
 func TestSandboxSchemaNoWidening(t *testing.T) {
 	c := sandboxCRD(t)
 	v := c.Spec.Versions[0]

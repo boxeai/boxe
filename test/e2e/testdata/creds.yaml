@@ -1,5 +1,5 @@
 # e2e (test/e2e/credentials_test.go), namespace boxe-e2e-creds: one Kata
-# Sandbox behind the real Tunnel and boxe-egress, a policy whose rules carry
+# Sandbox behind the real boxe-forwarder and boxe-egress, a policy whose rules carry
 # header credentials, and an origin on the control plane (HTTP on 8080, TLS
 # on 8443 with a certificate from the test's CA, which boxe-egress trusts
 # through boxe-egress-upstream-ca) that logs, per request, the credential

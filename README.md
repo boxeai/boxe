@@ -6,7 +6,7 @@ Run untrusted agent workloads in Kata microVMs on Kubernetes.
 
 Each Sandbox is a microVM made from an admin-defined `SandboxClass`. The agent inside can have real root, run Docker and use any harness. Everything it sends out goes through a shared Egress Gateway, which knows which Sandbox sent it, allows only the hosts, methods and paths an `EgressPolicy` names, and adds real credentials on the way out.
 
-- **The Guest is never trusted.** Enforcement runs on the node and in the gateway, outside the VM.
+- **The Guest is never trusted.** Enforcement runs outside the VM: a Cilium NetworkPolicy at the pod boundary and the gateway.
 - **Egress is default-deny, DNS included.** A Sandbox with no matching `EgressPolicy` reaches nothing.
 - **Real credentials never enter the VM.** The Guest holds Placeholders; the gateway injects real credentials from external Credential Providers.
 

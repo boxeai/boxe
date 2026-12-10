@@ -202,8 +202,8 @@ spec:
                 type: string
               binding:
                 description: |-
-                  Binding is the pod's binding state (docs/dev/contracts/sandbox-binding.md),
-                  or NotBound.
+                  Binding is the pod's binding state (Claimed, Unclaimed, Ambiguous or
+                  NotSandbox), or NotBound.
                 type: string
               claimUID:
                 description: ClaimUID is the UID of the SandboxClaim this Sandbox

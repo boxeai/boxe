@@ -1,6 +1,6 @@
 # e2e (test/e2e/credexfil_test.go), namespace boxe-e2e-gate2: one Kata
 # Sandbox from the boxe base image (git, curl, Python; dockerd off) behind
-# the real Tunnel and boxe-egress, and two upstreams on the control plane
+# the real boxe-forwarder and boxe-egress, and two upstreams on the control plane
 # (testdata/gate2_upstream.py): "api", the model API and Git host that
 # require the real credential, and "echo", another allowed host that echoes
 # everything back. Their TLS certificate comes from the test's CA, which

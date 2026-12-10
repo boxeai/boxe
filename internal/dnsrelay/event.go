@@ -12,7 +12,7 @@ import (
 )
 
 // Reason is a decision event reason the relay emits
-// (docs/dev/contracts/decision-event.md, stage dns).
+// (docs/reference/decision-events.md, stage dns).
 type Reason string
 
 const (

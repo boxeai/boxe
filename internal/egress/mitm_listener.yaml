@@ -25,7 +25,7 @@
 # The deny chains close the connection at once (tcp_proxy to a cluster with no
 # hosts).
 #
-# Decision events (docs/dev/contracts/decision-event.md). Requests on the two HTTP
+# Decision events (docs/reference/decision-events.md). Requests on the two HTTP
 # chains are decided, and logged, by boxe-extproc's ext_proc; Envoy's stdout
 # log writes the extproc_unavailable event when it cannot reach it. Chain
 # selection is Envoy's own decision: the listener's access log writes one

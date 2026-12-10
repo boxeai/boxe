@@ -611,8 +611,8 @@ func inNS(ns string) func(*corev1.Pod) { return func(p *corev1.Pod) { p.Namespac
 
 // TestSandboxPodPolicySystemNamespaces: kube-system and boxe-system are not
 // policed, even for a pod that breaks every rule, while the same pod
-// in a sandbox namespace is refused. boxe-node and boxe-identity refuse any
-// Sandbox pod in them (internal/nodeagent, internal/identity).
+// in a sandbox namespace is refused. boxe-egress and boxe-identity refuse any
+// Sandbox pod in them (internal/egress, internal/identity).
 func TestSandboxPodPolicySystemNamespaces(t *testing.T) {
 	apiServer(t)
 	ctx := context.Background()
@@ -638,8 +638,7 @@ func TestSandboxPodPolicySystemNamespaces(t *testing.T) {
 // ConfigMap's sandboxRuntimeClasses, read at admission; a missing key or
 // ConfigMap allows nothing. A missing ConfigMap refuses every pod, Sandbox
 // or not: the API server resolves the parameter before it evaluates the
-// match conditions (docs/dev/contracts/sandbox-pod-admission.md). Runs last (it replaces the ConfigMap, and
-// restores it).
+// match conditions. Runs last (it replaces the ConfigMap, and restores it).
 func TestSandboxPodPolicySetting(t *testing.T) {
 	cs, _ := apiServer(t)
 	ctx := context.Background()
@@ -724,7 +723,7 @@ func TestSandboxPodPolicySetting(t *testing.T) {
 	// resolved, so the cluster's own pods and boxe's components still start.
 	for _, ns := range SystemNamespaces {
 		expect("no ConfigMap: a plain pod in "+ns+" admitted", plainPod(inNS(ns)), "")
-		expect("no ConfigMap: even a runc Sandbox pod in "+ns+" admitted (boxe-node and boxe-identity refuse it)",
+		expect("no ConfigMap: even a runc Sandbox pod in "+ns+" admitted (boxe-egress and boxe-identity refuse it)",
 			sandboxPod(inNS(ns), func(p *corev1.Pod) { p.Spec.RuntimeClassName = nil }), "")
 	}
 	expect("no ConfigMap: a Sandbox pod in a sandbox namespace still refused", on("kata-qemu"), "no params found for policy binding with `Deny` parameterNotFoundAction")

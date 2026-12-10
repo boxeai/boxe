@@ -305,7 +305,7 @@ kubectl --context %[1]s -n %[2]s create configmap dl-probe --from-file=decision_
 	})
 	dlKubectl(t, "-n", dlNS, "wait", "pod/"+dlPod, "--for=condition=Ready", "--timeout=300s")
 	podUID := strings.TrimSpace(dlKubectl(t, "-n", dlNS, "get", "pod", dlPod, "-o", "jsonpath={.metadata.uid}"))
-	// The Tunnel needs the Sandbox's certificate; the first probe waits for it.
+	// boxe-forwarder needs its projected token; the first probe waits for it.
 	dlEventually(t, 2*time.Minute, "first tunnel through the gateway", func() (bool, string) {
 		out, err := dlTry("-n", dlNS, "exec", dlPod, "-c", "c", "--", "python3", "/t/decision_probe.py", "pass", "www.example.org")
 		return err == nil && strings.Contains(out, `"ok": true`), out

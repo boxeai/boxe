@@ -77,7 +77,7 @@ metadata: {name: boxe-egress}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: boxe-egress}
 subjects: [{kind: ServiceAccount, name: boxe-egress, namespace: boxe-system}]
 ---
-# The address in docs/dev/contracts/README.md: boxe-egress.boxe-system.svc:8443.
+# The address boxe-forwarder dials: boxe-egress.boxe-system.svc:8443.
 apiVersion: v1
 kind: Service
 metadata: {name: boxe-egress, namespace: boxe-system}
@@ -184,7 +184,7 @@ spec:
         - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
         - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
         # /metrics: boxe_decisions_total and the event and connection-log
-        # counters (docs/dev/contracts/decision-event.md, Metrics). Envoy's own
+        # counters (docs/reference/decision-events.md, Metrics). Envoy's own
         # stats are on health :15021/stats/prometheus.
         ports:
         - {name: connect, containerPort: 8443}

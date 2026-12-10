@@ -14,8 +14,8 @@ kind: SandboxTemplate
 metadata:
   name: sandbox-base
 spec:
-  # boxe confines the Guest on the node; agent-sandbox's NetworkPolicy would
-  # only get in the way of the Tunnel and the DNS relay.
+  # boxe-fence confines the pod; agent-sandbox's NetworkPolicy would only get
+  # in its way.
   networkPolicyManagement: Unmanaged
   podTemplate:
     metadata:

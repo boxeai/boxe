@@ -17,8 +17,7 @@ const (
 	// MinLifetime and MaxLifetime bound a token's exp - iat.
 	MinLifetime = 5 * time.Minute
 	MaxLifetime = 60 * time.Minute
-	// notBeforeSkew is how far nbf is set before iat, for clock skew. It is
-	// the same backdating the Sandbox Certificate uses.
+	// notBeforeSkew is how far nbf is set before iat, for clock skew.
 	notBeforeSkew = 60 * time.Second
 	// claimSandbox is the private claim holding the Sandbox's identity.
 	claimSandbox = "sandbox.boxe.dev"

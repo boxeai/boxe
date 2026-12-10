@@ -3,7 +3,7 @@
 # Serves
 # FetchAWSCredentials for boxe-secret://aws.boxe.dev/role/<role ARN> to the
 # Egress Gateway over gRPC with mTLS. See
-# cmd/boxe (credprovider-aws) and docs/dev/contracts/credential-provider.md.
+# cmd/boxe (credprovider-aws) and docs/reference/credential-providers.md.
 #
 # Its server certificate is a component certificate issued by cert-manager
 # (Certificate boxe-credprovider-aws-id,

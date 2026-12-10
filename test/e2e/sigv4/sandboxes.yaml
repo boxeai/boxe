@@ -1,5 +1,5 @@
 # e2e (test/e2e/sigv4_test.go), namespace boxe-e2e-sigv4: two Kata
-# Guests behind the real Tunnel and boxe-egress, signing with Placeholder
+# Guests behind the real boxe-forwarder and boxe-egress, signing with Placeholder
 # keys, against Floci serving the real AWS hostnames (cluster DNS points
 # them at it for the test).
 #

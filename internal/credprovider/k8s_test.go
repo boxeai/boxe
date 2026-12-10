@@ -259,7 +259,7 @@ func TestFetchSecret(t *testing.T) {
 	t.Run("callers other than the gateway", func(t *testing.T) {
 		before := secretReads(f.client)
 		for _, c := range []struct{ ns, sa string }{
-			{installN, "boxe-node"},
+			{installN, "boxe-controller"},
 			{installN, "boxe-identity"},
 			{installN, "boxe-controller"},
 			{installN, ServiceAccount},      // itself

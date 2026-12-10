@@ -83,8 +83,7 @@ type Reconciler struct {
 	TrustDomain string
 	// Resync is how soon a Ready Sandbox is looked at again.
 	Resync time.Duration
-	// Render is the install settings the renderer needs: the
-	// sandboxRuntimeClasses and the trust init image.
+	// Render is the install settings the renderer needs.
 	Render  sandboxrender.Settings
 	Log     *slog.Logger
 	Now     func() time.Time

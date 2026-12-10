@@ -17,7 +17,7 @@ import botocore.session
 from botocore.awsrequest import AWSResponse
 from botocore.config import Config
 
-# Never test/test: the phase 3 simulator treats that pair as admin.
+# Never test/test: the AWS simulator the e2e suites use treats that pair as admin.
 PLACEHOLDER = {"access_key_id": "AKIDBOXEPLACEHOLDER", "secret_access_key": "boxe-placeholder-secret-not-a-real-key"}
 PLACEHOLDER_TOKEN = "boxe-placeholder-session-token"
 REAL = {"access_key_id": "AKIAIOSFODNN7EXAMPLE", "secret_access_key": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"}
