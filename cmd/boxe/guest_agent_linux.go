@@ -1,0 +1,525 @@
+//go:build linux
+
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/boxeai/boxe/internal/runner/guestproto"
+)
+
+const (
+	guestBundleDir  = "/run/boxe/bundle"
+	guestRootfsDir  = "/run/boxe/bundle/rootfs"
+	guestContainer  = "main"
+	guestLogRingMax = 256 * 1024
+)
+
+type vsockListener struct {
+	fd int
+}
+
+func listenVsock(port uint32) (*vsockListener, error) {
+	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("socket AF_VSOCK: %w", err)
+	}
+	if err := unix.Bind(fd, &unix.SockaddrVM{CID: unix.VMADDR_CID_ANY, Port: port}); err != nil {
+		_ = unix.Close(fd)
+		return nil, fmt.Errorf("bind AF_VSOCK port %d: %w", port, err)
+	}
+	if err := unix.Listen(fd, 64); err != nil {
+		_ = unix.Close(fd)
+		return nil, fmt.Errorf("listen AF_VSOCK port %d: %w", port, err)
+	}
+	return &vsockListener{fd: fd}, nil
+}
+
+func (l *vsockListener) Accept() (net.Conn, error) {
+	nfd, _, err := unix.Accept(l.fd)
+	if err != nil {
+		return nil, err
+	}
+	unix.CloseOnExec(nfd)
+	f := os.NewFile(uintptr(nfd), "vsock-conn")
+	c, err := net.FileConn(f)
+	_ = f.Close()
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func (l *vsockListener) Close() error { return unix.Close(l.fd) }
+func (l *vsockListener) Addr() net.Addr {
+	return &net.UnixAddr{Name: "vsock", Net: "unix"}
+}
+
+type logHub struct {
+	mu     sync.Mutex
+	ring   []byte
+	subs   map[chan []byte]struct{}
+	closed bool
+}
+
+func newLogHub() *logHub {
+	return &logHub{subs: make(map[chan []byte]struct{})}
+}
+
+func (h *logHub) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	cp := append([]byte(nil), p...)
+	h.mu.Lock()
+	h.ring = append(h.ring, cp...)
+	if len(h.ring) > guestLogRingMax {
+		h.ring = h.ring[len(h.ring)-guestLogRingMax:]
+	}
+	for ch := range h.subs {
+		select {
+		case ch <- cp:
+		default:
+		}
+	}
+	h.mu.Unlock()
+	return len(p), nil
+}
+
+func (h *logHub) Close() {
+	h.mu.Lock()
+	if !h.closed {
+		h.closed = true
+		for ch := range h.subs {
+			close(ch)
+			delete(h.subs, ch)
+		}
+	}
+	h.mu.Unlock()
+}
+
+func (h *logHub) Subscribe() (snapshot []byte, ch chan []byte, closed bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	snapshot = append([]byte(nil), h.ring...)
+	if h.closed {
+		return snapshot, nil, true
+	}
+	ch = make(chan []byte, 64)
+	h.subs[ch] = struct{}{}
+	return snapshot, ch, false
+}
+
+func (h *logHub) Unsubscribe(ch chan []byte) {
+	if ch == nil {
+		return
+	}
+	h.mu.Lock()
+	if _, ok := h.subs[ch]; ok {
+		delete(h.subs, ch)
+		close(ch)
+	}
+	h.mu.Unlock()
+}
+
+type guestAgentServer struct {
+	log *slog.Logger
+
+	mu       sync.Mutex
+	started  bool
+	ready    bool
+	exited   bool
+	exitCode int
+	reason   string
+	logs     *logHub
+}
+
+func runGuestAgent(ctx context.Context, args []string, log *slog.Logger) error {
+	fs := flag.NewFlagSet("guest-agent", flag.ContinueOnError)
+	port := fs.Uint("port", guestproto.GuestAgentPort, "AF_VSOCK port to listen on")
+	if err := fs.Parse(args); err != nil {
+		return usageError(err.Error() + "\n")
+	}
+
+	ln, err := listenVsock(uint32(*port))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = ln.Close() }()
+
+	ag := &guestAgentServer{
+		log:  log,
+		logs: newLogHub(),
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /ping", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	})
+	mux.HandleFunc("POST /start", ag.handleStart)
+	mux.HandleFunc("GET /ready", ag.handleReady)
+	mux.HandleFunc("GET /logs", ag.handleLogs)
+	mux.HandleFunc("POST /exec", ag.handleExec)
+
+	srv := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		<-ctx.Done()
+		_ = srv.Close()
+	}()
+	log.Info("boxe-guest-agent listening", "vsock_port", *port)
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+func (a *guestAgentServer) handleStart(w http.ResponseWriter, r *http.Request) {
+	var req guestproto.StartRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		http.Error(w, "decode start request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	a.mu.Lock()
+	if a.started {
+		a.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	a.started = true
+	a.reason = "starting"
+	a.mu.Unlock()
+
+	if err := a.startWorkload(req); err != nil {
+		a.mu.Lock()
+		a.exited = true
+		a.exitCode = 1
+		a.reason = err.Error()
+		a.mu.Unlock()
+		a.logs.Close()
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+func (a *guestAgentServer) startWorkload(req guestproto.StartRequest) error {
+	if req.Hostname != "" {
+		_ = unix.Sethostname([]byte(req.Hostname))
+	}
+	if err := os.MkdirAll(guestRootfsDir, 0o755); err != nil {
+		return fmt.Errorf("mkdir rootfs: %w", err)
+	}
+	// Mount /dev/vdb (workload OCI ext4) onto guestRootfsDir if not already mounted.
+	if err := exec.Command("mountpoint", "-q", guestRootfsDir).Run(); err != nil {
+		if out, merr := exec.Command("mount", "/dev/vdb", guestRootfsDir).CombinedOutput(); merr != nil {
+			return fmt.Errorf("mount /dev/vdb: %w: %s", merr, strings.TrimSpace(string(out)))
+		}
+	}
+	// Optional ephemeral ClassDisk on /dev/vdc.
+	if req.DiskMountPath != "" {
+		if _, err := os.Stat("/dev/vdc"); err == nil {
+			if err := exec.Command("blkid", "/dev/vdc").Run(); err != nil {
+				if out, ferr := exec.Command("mkfs.ext4", "-q", "-F", "/dev/vdc").CombinedOutput(); ferr != nil {
+					return fmt.Errorf("mkfs.ext4 /dev/vdc: %w: %s", ferr, strings.TrimSpace(string(out)))
+				}
+			}
+			target := filepath.Join(guestRootfsDir, strings.TrimPrefix(req.DiskMountPath, "/"))
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return fmt.Errorf("mkdir disk mount %s: %w", target, err)
+			}
+			if out, merr := exec.Command("mount", "/dev/vdc", target).CombinedOutput(); merr != nil {
+				return fmt.Errorf("mount /dev/vdc -> %s: %w: %s", target, merr, strings.TrimSpace(string(out)))
+			}
+		}
+	}
+
+	if req.CABundlePEM != "" {
+		trustDir := filepath.Join(guestRootfsDir, "etc", "boxe", "trust")
+		if err := os.MkdirAll(trustDir, 0o755); err != nil {
+			return fmt.Errorf("mkdir guest trust dir: %w", err)
+		}
+		if err := os.WriteFile(filepath.Join(trustDir, "ca-bundle.pem"), []byte(req.CABundlePEM), 0o644); err != nil {
+			return fmt.Errorf("write guest ca-bundle.pem: %w", err)
+		}
+	}
+
+	specBytes, err := buildOCISpec(req, guestRootfsDir)
+	if err != nil {
+		return fmt.Errorf("build OCI spec: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(guestBundleDir, "config.json"), specBytes, 0o600); err != nil {
+		return fmt.Errorf("write config.json: %w", err)
+	}
+
+	cmd := exec.Command("runc", "run", "--bundle", guestBundleDir, guestContainer)
+	cmd.Stdout = a.logs
+	cmd.Stderr = a.logs
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("runc run: %w", err)
+	}
+
+	go func() {
+		waitErr := cmd.Wait()
+		code := 0
+		if waitErr != nil {
+			var ee *exec.ExitError
+			if errors.As(waitErr, &ee) {
+				code = ee.ExitCode()
+			} else {
+				code = 1
+			}
+		}
+		a.mu.Lock()
+		a.exited = true
+		a.exitCode = code
+		a.ready = false
+		a.reason = fmt.Sprintf("container exited (%d)", code)
+		a.mu.Unlock()
+		a.logs.Close()
+		a.log.Info("workload container exited", "exit_code", code)
+	}()
+
+	go a.monitorReadiness(req.ReadyCommand)
+	return nil
+}
+
+func (a *guestAgentServer) monitorReadiness(readyCmd []string) {
+	// Wait briefly for runc container state to become running.
+	for i := 0; i < 100; i++ {
+		a.mu.Lock()
+		exited := a.exited
+		a.mu.Unlock()
+		if exited {
+			return
+		}
+		out, err := exec.Command("runc", "state", guestContainer).Output()
+		if err == nil && strings.Contains(string(out), `"status": "running"`) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	if len(readyCmd) == 0 {
+		a.mu.Lock()
+		if !a.exited {
+			a.ready = true
+			a.reason = "running"
+		}
+		a.mu.Unlock()
+		return
+	}
+
+	for {
+		a.mu.Lock()
+		exited := a.exited
+		a.mu.Unlock()
+		if exited {
+			return
+		}
+		args := append([]string{"exec", guestContainer}, readyCmd...)
+		if err := exec.Command("runc", args...).Run(); err == nil {
+			a.mu.Lock()
+			if !a.exited {
+				a.ready = true
+				a.reason = "ready"
+			}
+			a.mu.Unlock()
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+func (a *guestAgentServer) handleReady(w http.ResponseWriter, _ *http.Request) {
+	a.mu.Lock()
+	st := guestproto.ReadyStatus{
+		Ready:    a.ready,
+		Exited:   a.exited,
+		ExitCode: a.exitCode,
+		Reason:   a.reason,
+	}
+	a.mu.Unlock()
+
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case st.Exited:
+		w.WriteHeader(http.StatusGone)
+	case st.Ready:
+		w.WriteHeader(http.StatusOK)
+	default:
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+	_ = json.NewEncoder(w).Encode(st)
+}
+
+func (a *guestAgentServer) handleLogs(w http.ResponseWriter, r *http.Request) {
+	snap, ch, closed := a.logs.Subscribe()
+	defer a.logs.Unsubscribe(ch)
+
+	flusher, _ := w.(http.Flusher)
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	if len(snap) > 0 {
+		_, _ = w.Write(snap)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+	if closed {
+		return
+	}
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case chunk, ok := <-ch:
+			if !ok {
+				return
+			}
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+	}
+}
+
+func (a *guestAgentServer) handleExec(w http.ResponseWriter, r *http.Request) {
+	if !strings.EqualFold(r.Header.Get("Upgrade"), guestproto.ExecUpgradeHeader) {
+		http.Error(w, "missing Upgrade: "+guestproto.ExecUpgradeHeader, http.StatusUpgradeRequired)
+		return
+	}
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		http.Error(w, "hijack unsupported", http.StatusInternalServerError)
+		return
+	}
+	conn, brw, err := hj.Hijack()
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close() }()
+
+	_, _ = fmt.Fprintf(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: %s\r\n\r\n", guestproto.ExecUpgradeHeader)
+
+	line, err := brw.ReadBytes('\n')
+	if err != nil {
+		return
+	}
+	var start guestproto.ExecStart
+	if err := json.Unmarshal(line, &start); err != nil || len(start.Command) == 0 {
+		_ = guestproto.WriteFrame(conn, guestproto.ExecFrame{Type: "error", Message: "invalid exec start"})
+		return
+	}
+
+	runcArgs := append([]string{"exec", guestContainer}, start.Command...)
+	cmd := exec.Command("runc", runcArgs...)
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		_ = guestproto.WriteFrame(conn, guestproto.ExecFrame{Type: "error", Message: err.Error()})
+		return
+	}
+	stdoutPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = guestproto.WriteFrame(conn, guestproto.ExecFrame{Type: "error", Message: err.Error()})
+		return
+	}
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		_ = guestproto.WriteFrame(conn, guestproto.ExecFrame{Type: "error", Message: err.Error()})
+		return
+	}
+	if err := cmd.Start(); err != nil {
+		_ = guestproto.WriteFrame(conn, guestproto.ExecFrame{Type: "error", Message: err.Error()})
+		return
+	}
+
+	var writeMu sync.Mutex
+	send := func(f guestproto.ExecFrame) {
+		writeMu.Lock()
+		_ = guestproto.WriteFrame(conn, f)
+		writeMu.Unlock()
+	}
+
+	// Pump stdin frames from client -> process stdin.
+	go func() {
+		defer func() { _ = stdinPipe.Close() }()
+		br := bufio.NewReader(brw)
+		for {
+			f, rerr := guestproto.ReadFrame(br)
+			if rerr != nil {
+				return
+			}
+			switch f.Type {
+			case "stdin":
+				if b, derr := f.DecodeData(); derr == nil && len(b) > 0 {
+					if _, werr := stdinPipe.Write(b); werr != nil {
+						return
+					}
+				}
+			case "eof":
+				return
+			}
+		}
+	}()
+
+	var wg sync.WaitGroup
+	pumpOut := func(kind string, src io.Reader) {
+		defer wg.Done()
+		buf := make([]byte, 16*1024)
+		for {
+			n, rerr := src.Read(buf)
+			if n > 0 {
+				send(guestproto.DataFrame(kind, buf[:n]))
+			}
+			if rerr != nil {
+				return
+			}
+		}
+	}
+	wg.Add(2)
+	go pumpOut("stdout", stdoutPipe)
+	go pumpOut("stderr", stderrPipe)
+	wg.Wait()
+
+	waitErr := cmd.Wait()
+	code := 0
+	if waitErr != nil {
+		var ee *exec.ExitError
+		if errors.As(waitErr, &ee) {
+			if ws, ok := ee.Sys().(syscall.WaitStatus); ok {
+				code = ws.ExitStatus()
+			} else {
+				code = ee.ExitCode()
+			}
+		} else {
+			code = 1
+		}
+	}
+	send(guestproto.ExecFrame{Type: "exit", ExitCode: code})
+}

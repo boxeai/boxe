@@ -12,7 +12,7 @@ CACHE="${SPIKE_X86_CACHE:-/tmp/fc-spike-x86-cache}"
 SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
 JUMP="${PROXMOX_USER}@${PROXMOX_HOST}"
 
-for f in "${CACHE}/kernel-x86_64-6.1" "${CACHE}/builder-rootfs-x86_64.tar.gz"; do
+for f in "${CACHE}/kernel-x86_64-6.1" "${CACHE}/builder-rootfs-x86_64.tar.gz" "${CACHE}/guest-rootfs-x86_64.tar.gz"; do
   if [[ ! -f "${f}" ]]; then
     echo "Missing artifact ${f}" >&2
     exit 1
@@ -20,20 +20,25 @@ for f in "${CACHE}/kernel-x86_64-6.1" "${CACHE}/builder-rootfs-x86_64.tar.gz"; d
 done
 
 for ip in "${VM1_IP}" "${VM2_IP}"; do
-  echo "==> Staging Guest kernel and builder-rootfs.ext4 on ${ip}"
+  echo "==> Staging Guest kernel, builder-rootfs.ext4, and guest-rootfs.ext4 on ${ip}"
   ssh "${SSH_OPTS[@]}" -J "${JUMP}" "root@${ip}" "mkdir -p /var/lib/boxe-runner/guest /var/lib/boxe-runner/images /var/lib/boxe-runner/jailer"
   scp -q "${SSH_OPTS[@]}" -o "ProxyJump=${JUMP}" "${CACHE}/kernel-x86_64-6.1" "root@${ip}:/var/lib/boxe-runner/guest/vmlinux.tmp"
   scp -q "${SSH_OPTS[@]}" -o "ProxyJump=${JUMP}" "${CACHE}/builder-rootfs-x86_64.tar.gz" "root@${ip}:/var/lib/boxe-runner/guest/builder-rootfs.tar.gz"
+  scp -q "${SSH_OPTS[@]}" -o "ProxyJump=${JUMP}" "${CACHE}/guest-rootfs-x86_64.tar.gz" "root@${ip}:/var/lib/boxe-runner/guest/guest-rootfs.tar.gz"
   ssh "${SSH_OPTS[@]}" -J "${JUMP}" "root@${ip}" bash -s <<'EOF'
 set -euo pipefail
 mv /var/lib/boxe-runner/guest/vmlinux.tmp /var/lib/boxe-runner/guest/vmlinux
-tmp="$(mktemp -d /var/lib/boxe-runner/guest/.builder-tree-XXXXXX)"
-trap 'rm -rf "${tmp}"' EXIT
-tar -C "${tmp}" -xzf /var/lib/boxe-runner/guest/builder-rootfs.tar.gz
-rm -f "${tmp}/.dockerenv" /var/lib/boxe-runner/guest/builder-rootfs.tar.gz
-truncate -s 512M /var/lib/boxe-runner/guest/builder-rootfs.ext4.tmp
-mkfs.ext4 -q -F -d "${tmp}" /var/lib/boxe-runner/guest/builder-rootfs.ext4.tmp
-mv /var/lib/boxe-runner/guest/builder-rootfs.ext4.tmp /var/lib/boxe-runner/guest/builder-rootfs.ext4
-ls -lh /var/lib/boxe-runner/guest/vmlinux /var/lib/boxe-runner/guest/builder-rootfs.ext4
+for pair in "builder-rootfs:512M" "guest-rootfs:1G"; do
+  name="${pair%%:*}"
+  size="${pair##*:}"
+  tmp="$(mktemp -d "/var/lib/boxe-runner/guest/.${name}-tree-XXXXXX")"
+  tar -C "${tmp}" -xzf "/var/lib/boxe-runner/guest/${name}.tar.gz"
+  rm -f "${tmp}/.dockerenv" "/var/lib/boxe-runner/guest/${name}.tar.gz"
+  truncate -s "${size}" "/var/lib/boxe-runner/guest/${name}.ext4.tmp"
+  mkfs.ext4 -q -F -d "${tmp}" "/var/lib/boxe-runner/guest/${name}.ext4.tmp"
+  rm -rf "${tmp}"
+  mv "/var/lib/boxe-runner/guest/${name}.ext4.tmp" "/var/lib/boxe-runner/guest/${name}.ext4"
+done
+ls -lh /var/lib/boxe-runner/guest/vmlinux /var/lib/boxe-runner/guest/builder-rootfs.ext4 /var/lib/boxe-runner/guest/guest-rootfs.ext4
 EOF
 done
