@@ -155,7 +155,7 @@ func execIn(f *flags, env Env, name, container string, command []string, stdin, 
 	case errors.As(err, &code) && code.Exited():
 		return errExit{code.ExitStatus()}
 	}
-	return fmt.Errorf("exec in pod %s/%s: %v", ns, pod.Name, shortErr(err))
+	return fmt.Errorf("exec in pod %s/%s: %w", ns, pod.Name, shortErr(err))
 }
 
 // boundPod is the boxe Sandbox's live pod with an identity, from its
@@ -169,21 +169,19 @@ func boundPod(ctx context.Context, c *Clients, ns, name string) (*corev1.Pod, er
 }
 
 // boxePod is the pod a boxe Sandbox's status names, when that pod is still
-// the one: same UID, labelled with the claim's UID and annotated with its
-// name, as the binding requires of a Claimed pod. The user needs no rights
-// on claims for it.
+// controlled by this Sandbox.
 func boxePod(ctx context.Context, c *Clients, sb *v1alpha1.Sandbox) (*corev1.Pod, error) {
 	ns, name, st := sb.Namespace, sb.Name, sb.Status
 	s := SummaryOfSandbox(sb)
-	if !s.Bound || st.ClaimUID == "" || st.PodUID == "" {
-		return nil, fmt.Errorf("Sandbox %s/%s is not bound to a running Sandbox (state %s)", ns, name, s.State)
+	if !s.Bound || st.PodUID == "" {
+		return nil, fmt.Errorf("Sandbox %s/%s is not bound to a running Pod (state %s)", ns, name, s.State)
 	}
 	p, err := c.Kube.CoreV1().Pods(ns).Get(ctx, st.Pod, metav1.GetOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("Sandbox %s/%s: reading pod %s: %v", ns, name, st.Pod, shortErr(err))
+		return nil, fmt.Errorf("Sandbox %s/%s: reading pod %s: %w", ns, name, st.Pod, shortErr(err))
 	}
-	if string(p.UID) != st.PodUID || p.Labels[sandboxbinding.LabelClaimUID] != st.ClaimUID ||
-		p.Annotations[sandboxbinding.AnnotationClaimName] != name || p.DeletionTimestamp != nil {
+	b := sandboxbinding.Compute(p, &sb.ObjectMeta, "")
+	if string(p.UID) != st.PodUID || b.State != sandboxbinding.Bound || !b.Active {
 		return nil, fmt.Errorf("Sandbox %s/%s: pod %s is no longer its pod; try again once boxe-controller has reported", ns, name, st.Pod)
 	}
 	return p, nil

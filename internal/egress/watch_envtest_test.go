@@ -35,20 +35,7 @@ func TestWatcherEnvtest(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a kube-apiserver")
 	}
-	// agent-sandbox's Sandbox, schemaless: the Watcher reads its metadata
-	// only, and boxe-controller's PolicyState needs its cache synced.
-	sandboxCRD := &apiextensionsv1.CustomResourceDefinition{
-		ObjectMeta: metav1.ObjectMeta{Name: "sandboxes.agents.x-k8s.io"},
-		Spec: apiextensionsv1.CustomResourceDefinitionSpec{
-			Group: "agents.x-k8s.io", Scope: apiextensionsv1.NamespaceScoped,
-			Names: apiextensionsv1.CustomResourceDefinitionNames{Plural: "sandboxes", Singular: "sandbox", Kind: "Sandbox", ListKind: "SandboxList"},
-			Versions: []apiextensionsv1.CustomResourceDefinitionVersion{{Name: "v1beta1", Served: true, Storage: true,
-				Schema: &apiextensionsv1.CustomResourceValidation{OpenAPIV3Schema: &apiextensionsv1.JSONSchemaProps{
-					Type: "object", XPreserveUnknownFields: ptrTrue()}}}},
-		},
-	}
-	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/charts/boxe/crds"}, ErrorIfCRDPathMissing: true,
-		CRDs: []*apiextensionsv1.CustomResourceDefinition{sandboxCRD}}
+	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../deploy/charts/boxe/crds"}, ErrorIfCRDPathMissing: true}
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
 		dir, err := envtest.SetupEnvtestDefaultBinaryAssetsDirectory()
 		if err != nil {
@@ -268,5 +255,3 @@ func fmt_(d policy.Decision, err error) string {
 	}
 	return d.Verdict.String() + "/" + string(d.Reason)
 }
-
-func ptrTrue() *bool { b := true; return &b }

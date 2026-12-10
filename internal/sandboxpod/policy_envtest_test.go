@@ -147,7 +147,7 @@ func startAPIServer() error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the policy never took effect (last: %v)", err)
+			return fmt.Errorf("the policy never took effect (last: %w)", err)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -197,15 +197,13 @@ func exec(cmd ...string) corev1.ProbeHandler {
 	return corev1.ProbeHandler{Exec: &corev1.ExecAction{Command: cmd}}
 }
 
-// sandboxPod is a compliant Sandbox pod as agent-sandbox creates it:
-// a Sandbox controller owner reference of the same name and the name-hash
-// label.
+// sandboxPod is a compliant Sandbox pod as boxe-controller creates it.
 func sandboxPod(mutate ...func(*corev1.Pod)) *corev1.Pod {
 	p := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: teamNS, Name: "sbx",
-			Labels: map[string]string{"agents.x-k8s.io/sandbox-name-hash": "3eeb8be6", "boxe.ai/profile": "coding"},
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: "sbx",
+			Labels: map[string]string{"boxe.ai/class": "coding", "boxe.ai/profile": "coding"},
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox", Name: "sbx",
 				UID: "0b5e7c3a-9d2f-4a1b-8c6e-3f4a5b6c7d08", Controller: ptr.To(true)}},
 		},
 		Spec: corev1.PodSpec{
@@ -369,29 +367,25 @@ func TestSandboxPodPolicy(t *testing.T) {
 		{"hostPath", sandboxPod(volume("node", corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/var/lib/kubelet"}})),
 			"may not mount hostPath volumes (the node's files in the Guest): node"},
 
-		// Claiming to be a Sandbox pod, without being agent-sandbox's.
-		{"labels only: claim-uid", plainPod(func(p *corev1.Pod) {
-			p.Labels = map[string]string{"agents.x-k8s.io/claim-uid": "u", "boxe.ai/profile": "coding"}
+		// Claiming to be a Sandbox pod without being boxe-controller's.
+		{"labels only: boxe.ai/class", plainPod(func(p *corev1.Pod) {
+			p.Labels = map[string]string{"boxe.ai/class": "coding", "boxe.ai/profile": "coding"}
 			p.Spec.RuntimeClassName = nil
 		}), "not the node's default runtime"},
-		{"labels only: warm-pool-sandbox", plainPod(func(p *corev1.Pod) {
-			p.Labels = map[string]string{"agents.x-k8s.io/warm-pool-sandbox": "x"}
+		{"labels only: boxe.ai/sandbox", plainPod(func(p *corev1.Pod) {
+			p.Labels = map[string]string{"boxe.ai/sandbox": "x"}
 			p.Spec.AutomountServiceAccountToken = nil
 		}), "automountServiceAccountToken: false"},
-		{"annotation only: claim-name", plainPod(func(p *corev1.Pod) {
-			p.Annotations = map[string]string{"agents.x-k8s.io/claim-name": "c"}
-			agent(p).ReadinessProbe = &corev1.Probe{ProbeHandler: httpGet()}
-		}), "agent readinessProbe httpGet"},
 		{"Sandbox owner that is not the controller", plainPod(func(p *corev1.Pod) {
-			p.OwnerReferences = []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: "x", UID: "u"}}
+			p.OwnerReferences = []metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox", Name: "x", UID: "u"}}
 			p.Spec.HostNetwork = true
 		}), "hostNetwork"},
-		{"SandboxClaim owner", plainPod(func(p *corev1.Pod) {
-			p.OwnerReferences = []metav1.OwnerReference{{APIVersion: "extensions.agents.x-k8s.io/v1beta1", Kind: "SandboxClaim", Name: "x", UID: "u"}}
+		{"Sandbox owner with gvisor runtimeClass", plainPod(func(p *corev1.Pod) {
+			p.OwnerReferences = []metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox", Name: "x", UID: "u", Controller: ptr.To(true)}}
 			p.Spec.RuntimeClassName = ptr.To("gvisor")
 		}), "not RuntimeClass gvisor"},
-		{"compliant pod with only the labels", plainPod(func(p *corev1.Pod) {
-			p.Labels = map[string]string{"agents.x-k8s.io/claim-uid": "u"}
+		{"compliant pod with only boxe.ai/class", plainPod(func(p *corev1.Pod) {
+			p.Labels = map[string]string{"boxe.ai/class": "coding"}
 		}), ""},
 
 		// Not a Sandbox pod: nothing applies.
@@ -452,21 +446,21 @@ func TestSandboxPodPolicyUpdate(t *testing.T) {
 	if err := relabel(runc, "unrelated"); err != nil {
 		t.Errorf("unrelated label on a runc non-Sandbox pod: %v", err)
 	}
-	if err := relabel(runc, "agents.x-k8s.io/claim-uid"); err == nil || !strings.Contains(err.Error(), "not the node's default runtime") {
+	if err := relabel(runc, "boxe.ai/class"); err == nil || !strings.Contains(err.Error(), "not the node's default runtime") {
 		t.Errorf("a runc pod took a Sandbox label: %v", err)
 	}
 	vm, err := pods.Create(ctx, sandboxPod(func(p *corev1.Pod) { p.Name = "upd-vm" }), metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := relabel(vm, "agents.x-k8s.io/claim-uid"); err != nil {
-		t.Errorf("adoption label on a compliant Sandbox pod: %v", err)
+	if err := relabel(vm, "boxe.ai/profile"); err != nil {
+		t.Errorf("label on a compliant Sandbox pod: %v", err)
 	}
 	legacy, err := pods.Get(ctx, "legacy", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := relabel(legacy, "agents.x-k8s.io/claim-uid"); err != nil {
+	if err := relabel(legacy, "boxe.ai/sandbox"); err != nil {
 		t.Errorf("a runc Sandbox pod admitted before the policy cannot be updated: %v", err)
 	}
 	legacy.Finalizers = append(legacy.Finalizers, "example.com/f")
@@ -512,24 +506,21 @@ func TestRepositoryManifestsAdmitted(t *testing.T) {
 			var obj struct {
 				Kind     string            `json:"kind"`
 				Metadata metav1.ObjectMeta `json:"metadata"`
-				Spec     struct {
-					PodTemplate *corev1.PodTemplateSpec `json:"podTemplate"`
-				} `json:"spec"`
 			}
 			if err := yaml.Unmarshal([]byte(d), &obj); err != nil {
 				continue // not a Kubernetes object (policy tests, kind configs)
 			}
 			var pod *corev1.Pod
-			switch {
-			case obj.Kind == "SandboxClass":
-				// The pod boxe-controller renders for a Sandbox of
-				// the class, as agent-sandbox creates it.
+			switch obj.Kind {
+			case "SandboxClass":
+				// The pod boxe-controller renders for a Sandbox of the class.
 				var c v1alpha1.SandboxClass
 				if err := yaml.Unmarshal([]byte(d), &c); err != nil {
 					t.Fatalf("%s #%d: %v", f, i, err)
 				}
 				sb := &v1alpha1.Sandbox{ObjectMeta: metav1.ObjectMeta{Name: "m", Namespace: teamNS, UID: "u"}, Spec: v1alpha1.SandboxSpec{ClassName: c.Name}}
-				pt, ref := sandboxrender.Render(&c, sb, sandboxrender.Settings{
+				var ref *sandboxrender.Refusal
+				pod, ref = sandboxrender.Pod(&c, sb, sandboxrender.Settings{
 					RuntimeClasses: []string{"kata-qemu"},
 					ForwarderImage: "localhost:5001/boxe/boxe-forwarder:dev",
 					EgressAddr:     "10.96.0.84:8443",
@@ -539,19 +530,8 @@ func TestRepositoryManifestsAdmitted(t *testing.T) {
 					t.Errorf("%s: SandboxClass %s does not render: %v", f, c.Name, ref)
 					continue
 				}
-				pod = &corev1.Pod{ObjectMeta: pt.ObjectMeta, Spec: pt.Spec}
-				pod.OwnerReferences = []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: "m", UID: "u", Controller: ptr.To(true)}}
-				pod.Labels["agents.x-k8s.io/sandbox-name-hash"] = "x"
 				classes++
-			case (obj.Kind == "Sandbox" || obj.Kind == "SandboxTemplate") && obj.Spec.PodTemplate != nil:
-				// As agent-sandbox creates it.
-				pod = &corev1.Pod{ObjectMeta: obj.Spec.PodTemplate.ObjectMeta, Spec: obj.Spec.PodTemplate.Spec}
-				pod.OwnerReferences = []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: "m", UID: "u", Controller: ptr.To(true)}}
-				if pod.Labels == nil {
-					pod.Labels = map[string]string{}
-				}
-				pod.Labels["agents.x-k8s.io/sandbox-name-hash"] = "x"
-			case obj.Kind == "Pod":
+			case "Pod":
 				pod = &corev1.Pod{}
 				if err := yaml.Unmarshal([]byte(d), pod); err != nil {
 					t.Fatalf("%s #%d: %v", f, i, err)
@@ -578,7 +558,7 @@ func TestRepositoryManifestsAdmitted(t *testing.T) {
 			}
 		}
 	}
-	if checked < 30 {
+	if checked < 3 {
 		t.Errorf("checked %d pod templates; the walk is missing files", checked)
 	}
 	if classes < 2 {
@@ -590,19 +570,15 @@ func TestRepositoryManifestsAdmitted(t *testing.T) {
 // claims is the policy's match condition, for picking the pods to check.
 func claims(p *corev1.Pod) bool {
 	for _, r := range p.OwnerReferences {
-		if strings.HasPrefix(r.APIVersion, "agents.x-k8s.io/") || strings.HasPrefix(r.APIVersion, "extensions.agents.x-k8s.io/") {
+		if strings.HasPrefix(r.APIVersion, "boxe.ai/") {
 			return true
 		}
 	}
-	for k := range p.Labels {
-		if strings.HasPrefix(k, "agents.x-k8s.io/") {
-			return true
-		}
+	if _, ok := p.Labels["boxe.ai/class"]; ok {
+		return true
 	}
-	for k := range p.Annotations {
-		if strings.HasPrefix(k, "agents.x-k8s.io/") {
-			return true
-		}
+	if _, ok := p.Labels["boxe.ai/sandbox"]; ok {
+		return true
 	}
 	return false
 }

@@ -27,8 +27,8 @@ func TestLiveBinding(t *testing.T) {
 		}, "pod-uid", "sbx-uid", spiffe, revokedPod},
 		{"Sandbox gone", func(w *world) { delete(w.cluster.sandboxes, "research/build-7") }, "pod-uid", "sbx-uid", spiffe, revokedBinding},
 		{"Sandbox replaced", func(*world) {}, "pod-uid", "older-sbx", spiffe, revokedBinding},
-		{"claim released", func(w *world) {
-			w.cluster.sandboxes["research/build-7"].OwnerReferences = nil
+		{"pod owner removed", func(w *world) {
+			w.cluster.pods["research/build-7"].OwnerReferences = nil
 		}, "pod-uid", "sbx-uid", spiffe, revokedBinding},
 		{"another identity", func(*world) {}, "pod-uid", "sbx-uid", "spiffe://" + td + "/ns/research/sandbox/other", revokedBinding},
 	} {

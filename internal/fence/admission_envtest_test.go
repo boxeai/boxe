@@ -22,10 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
-const (
-	controllerSA = "system:serviceaccount:boxe-system:boxe-controller"
-	agentSA      = "system:serviceaccount:agent-sandbox-system:agent-sandbox-controller"
-)
+const controllerSA = "system:serviceaccount:boxe-system:boxe-controller"
 
 func decodeAll(t *testing.T, b []byte) []*unstructured.Unstructured {
 	t.Helper()
@@ -136,7 +133,6 @@ func TestFenceAdmission(t *testing.T) {
 	ctrlKube := asKube(controllerSA)
 	aliceKube := asKube("system:serviceaccount:team-a:alice")
 	aliceDyn := asDyn("system:serviceaccount:team-a:alice")
-	agentKube := asKube(agentSA)
 
 	// 1. Namespace label guard: admin cannot forge boxe.ai/fenced=true.
 	if _, err := adminKube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
@@ -161,16 +157,16 @@ func TestFenceAdmission(t *testing.T) {
 		return &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: name, Namespace: ns,
-				Labels: map[string]string{"agents.x-k8s.io/sandbox-name-hash": "abc"},
+				Labels: map[string]string{"boxe.ai/class": "agent"},
 				OwnerReferences: []metav1.OwnerReference{{
-					APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox", Name: name, UID: "11111111-1111-1111-1111-111111111111", Controller: ptr(true),
+					APIVersion: "boxe.ai/v1alpha1", Kind: "Sandbox", Name: name, UID: "11111111-1111-1111-1111-111111111111", Controller: ptr(true),
 				}},
 			},
 			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "main", Image: "busybox"}}},
 		}
 	}
 	for _, ns := range []string{"unfenced", "team-a"} {
-		if _, err := agentKube.CoreV1().Pods(ns).Create(ctx, sandboxPod(ns, "sb-1"), metav1.CreateOptions{}); err == nil || !strings.Contains(err.Error(), "boxe-fence-pod-label") {
+		if _, err := ctrlKube.CoreV1().Pods(ns).Create(ctx, sandboxPod(ns, "sb-1"), metav1.CreateOptions{}); err == nil || !strings.Contains(err.Error(), "boxe-fence-pod-label") {
 			t.Fatalf("Sandbox pod admitted in unfenced namespace %s: %v", ns, err)
 		}
 	}
@@ -226,18 +222,18 @@ func TestFenceAdmission(t *testing.T) {
 
 	// 5. Sandbox pod in fenced team-a is stamped boxe.ai/fenced=true at CREATE,
 	// and nobody can remove or change boxe.ai/fenced on UPDATE.
-	created, err := agentKube.CoreV1().Pods("team-a").Create(ctx, sandboxPod("team-a", "sb-1"), metav1.CreateOptions{})
+	created, err := ctrlKube.CoreV1().Pods("team-a").Create(ctx, sandboxPod("team-a", "sb-1"), metav1.CreateOptions{})
 	if err != nil {
 		t.Fatalf("creating Sandbox pod in fenced namespace: %v", err)
 	}
 	if created.Labels[LabelFenced] != "true" {
 		t.Fatalf("Sandbox pod was not stamped %s=true: labels=%v", LabelFenced, created.Labels)
 	}
-	// Warm-pool adoption updates other labels without touching boxe.ai/fenced: allowed.
-	if _, err := agentKube.CoreV1().Pods("team-a").Patch(ctx, "sb-1", types.MergePatchType, []byte(`{"metadata":{"labels":{"agents.x-k8s.io/claim-uid":"2222"}}}`), metav1.PatchOptions{}); err != nil {
+	// Updating other labels without touching boxe.ai/fenced: allowed.
+	if _, err := ctrlKube.CoreV1().Pods("team-a").Patch(ctx, "sb-1", types.MergePatchType, []byte(`{"metadata":{"labels":{"boxe.ai/profile":"coding"}}}`), metav1.PatchOptions{}); err != nil {
 		t.Fatalf("updating unrelated label on Sandbox pod failed: %v", err)
 	}
-	// Removing or changing boxe.ai/fenced is refused for everyone (alice, agent, admin).
+	// Removing or changing boxe.ai/fenced is refused for everyone (alice, controller, admin).
 	for _, tc := range []struct {
 		who   string
 		c     kubernetes.Interface
@@ -245,7 +241,7 @@ func TestFenceAdmission(t *testing.T) {
 	}{
 		{"alice remove", aliceKube, `{"metadata":{"labels":{"boxe.ai/fenced":null}}}`},
 		{"alice change", aliceKube, `{"metadata":{"labels":{"boxe.ai/fenced":"no"}}}`},
-		{"agent remove", agentKube, `{"metadata":{"labels":{"boxe.ai/fenced":null}}}`},
+		{"controller remove", ctrlKube, `{"metadata":{"labels":{"boxe.ai/fenced":null}}}`},
 		{"admin remove", adminKube, `{"metadata":{"labels":{"boxe.ai/fenced":null}}}`},
 	} {
 		if _, err := tc.c.CoreV1().Pods("team-a").Patch(ctx, "sb-1", types.MergePatchType, []byte(tc.patch), metav1.PatchOptions{}); err == nil || !strings.Contains(err.Error(), "boxe-fence-pod-label") {
@@ -268,14 +264,14 @@ func TestFenceAdmission(t *testing.T) {
 	if _, err := aliceKube.CoreV1().Pods("team-a").Patch(ctx, "plain", types.MergePatchType, []byte(`{"metadata":{"labels":{"boxe.ai/fenced":"true"}}}`), metav1.PatchOptions{}); err == nil || !strings.Contains(err.Error(), "boxe-fence-pod-label") {
 		t.Fatalf("adding boxe.ai/fenced to running pod was not refused: %v", err)
 	}
-	if _, err := aliceKube.CoreV1().Pods("team-a").Patch(ctx, "plain", types.MergePatchType, []byte(`{"metadata":{"labels":{"agents.x-k8s.io/sandbox-name-hash":"abc"}}}`), metav1.PatchOptions{}); err == nil || !strings.Contains(err.Error(), "boxe-fence-pod-label") {
+	if _, err := aliceKube.CoreV1().Pods("team-a").Patch(ctx, "plain", types.MergePatchType, []byte(`{"metadata":{"labels":{"boxe.ai/class":"agent"}}}`), metav1.PatchOptions{}); err == nil || !strings.Contains(err.Error(), "boxe-fence-pod-label") {
 		t.Fatalf("turning running unfenced pod into Sandbox pod was not refused: %v", err)
 	}
 
 	// 7. Explicitly setting boxe.ai/fenced=false at CREATE on a Sandbox pod is refused.
 	bad := sandboxPod("team-a", "sb-bad")
 	bad.Labels[LabelFenced] = "false"
-	if _, err := agentKube.CoreV1().Pods("team-a").Create(ctx, bad, metav1.CreateOptions{}); err == nil || !strings.Contains(err.Error(), "boxe-fence-pod-label") {
+	if _, err := ctrlKube.CoreV1().Pods("team-a").Create(ctx, bad, metav1.CreateOptions{}); err == nil || !strings.Contains(err.Error(), "boxe-fence-pod-label") {
 		t.Fatalf("Sandbox pod with boxe.ai/fenced=false was not refused: %v", err)
 	}
 }

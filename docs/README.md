@@ -10,7 +10,7 @@ New to boxe? Read the [overview](overview.md), then run the [quickstart](quickst
 
 - [Overview](overview.md): what boxe is, the model, one request end to end, what it does not do.
 - [Quickstart](quickstart.md): a local kind cluster, a first Sandbox, then a first agent calling a model API with a key it never sees.
-- [Install](install.md): install boxe on a cluster that runs Kata Containers and agent-sandbox.
+- [Install](install.md): install boxe on a cluster that runs Kata Containers.
 
 ## Guides
 

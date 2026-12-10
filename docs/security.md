@@ -17,12 +17,12 @@ boxe assumes the Guest inside every Sandbox is hostile and keeps all enforcement
 
 1. **VM boundary:** Every Sandbox runs under an allowed Kata `RuntimeClass` on a dedicated tainted node; admission, `boxe-egress`, and `boxe-identity` reject non-Kata pods, default service-account tokens, `podCertificate` volumes, host namespaces/`hostPath`, and non-exec probes.
 2. **Mandatory gateway egress:** Cilium `boxe-fence` (guarded by four CEL admission policies) allows Sandbox pods to send only TCP `:8443` to `boxe-egress` and drops all other egress (UDP, ICMP, IPv6, other ports/destinations). Inside the VM, `boxe-forwarder` (untrusted convenience sidecar with `NET_ADMIN`, never `privileged`) redirects Guest TCP and DNS to `boxe-egress:8443`.
-3. **No cluster/host access:** IMDS, kubelet, Kubernetes API, and other pods are unreachable. The only token mounted in the pod is a projected ServiceAccount token scoped strictly to `audience: boxe-egress` (`expirationSeconds <= 3600`), which the Kubernetes API server rejects.
-4. **Unforgeable Sandbox identity:** `boxe-egress` authenticates every `CONNECT` and `/dns-query` via Kubernetes `TokenReview` (`audience: boxe-egress`) and verifies live against its watched Pod and Sandbox state that `sourceIP == pod.Status.PodIP`, `pod.UID == token.podUID`, the pod is active, running an allowed Kata `RuntimeClass` outside system namespaces, and bound to a `Claimed` Sandbox.
+3. **No cluster/host access:** IMDS, kubelet, Kubernetes API, and other pods are unreachable from the Guest via `boxe-fence`. On the gateway side, `boxe-egress`'s `NetworkPolicy` blocks egress to `169.254.0.0/16` (IMDS), `127.0.0.0/8`, `0.0.0.0/8`, and any operator-configured `egress.blockedCidrs` (with a conditional `CiliumNetworkPolicy` shim allowing `kube-apiserver` when Cilium is installed), `boxe-extproc` refuses loopback/link-local/unspecified IPs and `localhost` (`ssrf_blocked`) even under wildcard `"*"` policies, and Envoy's admin interface binds only to a Unix domain socket. The only token mounted in the pod is a projected ServiceAccount token scoped strictly to `audience: boxe-egress` (`expirationSeconds <= 3600`), which the Kubernetes API server rejects.
+4. **Unforgeable Sandbox identity:** `boxe-egress` authenticates every `CONNECT` and `/dns-query` via Kubernetes `TokenReview` (`audience: boxe-egress`) and verifies live against its watched Pod and Sandbox state that `sourceIP == pod.Status.PodIP`, `pod.UID == token.podUID`, the pod is active, running an allowed Kata `RuntimeClass` outside system namespaces, and bound to a `boxe.ai` Sandbox.
 5. **Credentials stay out of the Guest:** Secrets live only in Credential Providers and `boxe-egress` memory, injected only on route-allowed requests carrying the target header (`TRACE`/`CONNECT` excluded), with `k8s` grants default-deny and `aws` roles scoped to Sandbox SPIFFE IDs.
 6. **Destination integrity:** `boxe-egress` dials the policed hostname directly (never the Guest's IP), enforces `Host == SNI`, denies ambiguous paths (`..`, encoded `/`), and pins Credential Providers by `boxe-system` service account SPIFFE ID.
 7. **Inbound isolation:** No pod-to-pod or inbound network path reaches Sandbox pods (`boxe-fence` denies all ingress; conntrack allows only replies). Interactive access goes through Kubernetes `pods/exec` under RBAC.
-8. **Admin-controlled policy selection:** Policies select on class labels (`boxe.ai/class`, class `labels`) and derived `boxe.ai/sandbox`; Sandbox creators cannot set labels and need RBAC `use` on the `SandboxClass`, and nobody but the agent-sandbox controller can add or change a `boxe.ai/` label on a Sandbox pod.
+8. **Admin-controlled policy selection:** Policies select on class labels (`boxe.ai/class`, class `labels`) and derived `boxe.ai/sandbox`; Sandbox creators cannot set labels and need RBAC `use` on the `SandboxClass`, and nobody but `boxe-controller` can add or change a `boxe.ai/` label on a Sandbox pod.
 9. **Fail closed:** Unknown/stale API views, policies with fields the component does not know, or unreachable ext_procs/providers all deny.
 
 ## Threats, mitigations, and tests
@@ -42,8 +42,8 @@ Every row is proven from inside a Kata Guest on kind in [`test/e2e/`](../test/e2
 | Direct pod-to-pod / Sandbox-to-Sandbox | `boxe-fence` denies all pod-to-pod egress and all ingress | `TestSandboxIsolation/no-direct-path-between-sandboxes-or-to-nodes`, `TestFenceThreatMatrix/inbound-confinement` |
 | Cross-namespace secrets or IAM roles | `k8s` namespace policy checked pre-read; AWS `sub` trust policy | `TestCredentialProvider`, `TestCredentialURIs`, `TestAWSOIDC/negative-trust-policy-refuses-a-sandbox-it-does-not-name` |
 | Tamper with policy | Token audience is `boxe-egress` only; API unreachable | `TestThreatMatrix/tamper-with-policy` |
-| Exceed `SandboxClass` bounds or skip `use` | Controller validation + `boxe-sandbox-class-use`, `boxe-backend-writer` | `TestSandboxClass/out-of-bounds`, `TestSandboxClass/use-grant`, `TestBoxeSandbox` |
-| Act from unclaimed warm VM | Unclaimed VMs fail `boxe-egress` and `boxe-identity` binding checks | `TestEgressGateway`, `TestSandboxToken/unclaimed warm-pool Sandbox` |
+| Exceed `SandboxClass` bounds or skip `use` | Controller validation + `boxe-sandbox-class-use`, `boxe-sandbox-owner`, `boxe-class-label` | `TestSandboxClass/out-of-bounds`, `TestSandboxClass/use-grant`, `TestBoxeSandbox` |
+| Act from an unowned Pod | Unowned Pods fail `boxe-egress` and `boxe-identity` binding checks | `TestEgressGateway`, `TestSandboxToken/Pod without Sandbox owner` |
 | Forge `boxe.ai/class`, a class's own label, or `boxe.ai/sandbox` | `boxe-class-label`, `boxe-sandbox-label`, derived identity binding | `TestSandboxClass/label-guard`, `TestSandboxClass/nonroot`, `TestSandboxLabel` |
 | Exceed Guest security level or touch host devices | Fixed renderer securityContext; sandbox-node `privileged_without_host_devices = true` prerequisite | `TestSandboxClass/nonroot`, `nonroot-uid`, `root`, `privileged-docker` |
 
@@ -72,6 +72,5 @@ Plan around these known limits:
 | Node kernel, containerd, Cilium | Enforces `boxe-fence` NetworkPolicy and `privileged_without_host_devices = true` for `Privileged` classes. |
 | Envoy & `boxe-extproc` | Authenticates Sandboxes on `:8443`, serves DNS, terminates TLS, and parses HTTP on `boxe-egress`. |
 | Kubernetes API server & authorizer | Enforces CEL admission policies, RBAC `use`, and `TokenReview`. |
-| `agent-sandbox` controller | Propagates template labels onto pods. |
 | Cluster admins (`SandboxClass`, `boxe-system`) | Control class labels, `boxe-install`, CAs, Credential Providers, and k8s namespace grants. |
 | Credential Providers | Enforce default-deny authorization before returning secrets. |

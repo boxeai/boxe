@@ -110,15 +110,15 @@ func runCreate(args []string, env Env) error {
 			if ready(last) {
 				return printSummary(env, f, last)
 			}
-			if cond := claimFailed(last); cond != nil && got.Status.ObservedGeneration >= got.Generation {
+			if cond := podFailed(last); cond != nil && got.Status.ObservedGeneration >= got.Generation {
 				_ = printSummary(env, f, last)
-				return fmt.Errorf("boxe-controller made no claim for Sandbox %s/%s (%s): %s; the Sandbox stays (boxectl sandbox delete %s -n %s removes it)",
+				return fmt.Errorf("boxe-controller created no Pod for Sandbox %s/%s (%s): %s; the Sandbox stays (boxectl sandbox delete %s -n %s removes it)",
 					ns, name, cond.Reason, cond.Message, name, ns)
 			}
 		case apierrors.IsNotFound(err):
 			return fmt.Errorf("Sandbox %s/%s disappeared while waiting", ns, name)
 		case wctx.Err() == nil && isPermanentAPI(err):
-			return fmt.Errorf("reading Sandbox %s/%s: %v", ns, name, shortErr(err))
+			return fmt.Errorf("reading Sandbox %s/%s: %w", ns, name, shortErr(err))
 		}
 		select {
 		case <-wctx.Done():
@@ -144,7 +144,7 @@ func pending(s Summary) string {
 	case s.State == "NotReported":
 		return "boxe-controller to report on the Sandbox"
 	case !s.Bound:
-		return "the claim to be bound to a Sandbox"
+		return "the Sandbox to be bound to a Pod"
 	default:
 		return "the Sandbox pod to be Running and Ready"
 	}
@@ -209,7 +209,7 @@ func boxeErr(err error, ns, name string) error {
 	if noBoxe(err) {
 		return fmt.Errorf("no Sandbox %q in namespace %s", name, ns)
 	}
-	return fmt.Errorf("reading Sandbox %s/%s: %v", ns, name, shortErr(err))
+	return fmt.Errorf("reading Sandbox %s/%s: %w", ns, name, shortErr(err))
 }
 
 func runList(args []string, env Env) error {
@@ -239,7 +239,7 @@ func runList(args []string, env Env) error {
 			out = append(out, SummaryOfSandbox(&sb))
 		}
 	case !noBoxe(err):
-		return fmt.Errorf("listing Sandboxes in %s: %v", ns, shortErr(err))
+		return fmt.Errorf("listing Sandboxes in %s: %w", ns, shortErr(err))
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	if f.json() {
@@ -255,7 +255,7 @@ func runList(args []string, env Env) error {
 func runDelete(args []string, env Env) error {
 	f := newFlags(env, "delete", "<name> [-n <namespace>] [--no-wait] [--timeout <duration>]")
 	noWait := f.fs.Bool("no-wait", false, "return once the deletion is accepted.")
-	timeout := f.fs.Duration("timeout", 2*time.Minute, "how long to wait for the Sandbox and its claim to be gone.")
+	timeout := f.fs.Duration("timeout", 2*time.Minute, "how long to wait for the Sandbox and its Pod to be gone.")
 	pos, after, err := f.parse(args)
 	if err != nil {
 		return err

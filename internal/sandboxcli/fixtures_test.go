@@ -13,22 +13,19 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/remotecommand"
 
 	"github.com/boxeai/boxe/api/v1alpha1"
-	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
 const (
 	testNS    = "research"
 	testClaim = "alice-coding"
-	claimUID  = "claim-uid-1"
-	sbxName   = "coding-x7k2"
-	sbxUID    = "sbx-uid-1"
+	sbxName   = testClaim
+	sbxUID    = "boxe-uid-1"
 	podUID    = "pod-uid-1"
 	testNode  = "boxe-worker"
 	testTD    = "boxe.local"
@@ -45,46 +42,6 @@ func toU(t *testing.T, obj any, apiVersion, kind string) *unstructured.Unstructu
 	u := &unstructured.Unstructured{Object: m}
 	u.SetAPIVersion(apiVersion)
 	u.SetKind(kind)
-	return u
-}
-
-func uobj(apiVersion, kind, ns, name, uid string, spec map[string]any) *unstructured.Unstructured {
-	u := &unstructured.Unstructured{Object: map[string]any{"apiVersion": apiVersion, "kind": kind,
-		"metadata": map[string]any{"name": name, "namespace": ns}}}
-	if uid != "" {
-		u.SetUID(types.UID(uid))
-	}
-	if spec != nil {
-		u.Object["spec"] = spec
-	}
-	return u
-}
-
-const extV = "extensions.agents.x-k8s.io/v1beta1"
-
-func templateObj(name string, labels map[string]string) *unstructured.Unstructured {
-	l := map[string]any{}
-	for k, v := range labels {
-		l[k] = v
-	}
-	c := map[string]any{"name": "main", "image": "python"}
-	return uobj(extV, "SandboxTemplate", testNS, name, "", map[string]any{"podTemplate": map[string]any{
-		"metadata": map[string]any{"labels": l},
-		"spec":     map[string]any{"containers": []any{c}},
-	}})
-}
-
-func poolObj(name, template string) *unstructured.Unstructured {
-	return uobj(extV, "SandboxWarmPool", testNS, name, "", map[string]any{"sandboxTemplateRef": map[string]any{"name": template}})
-}
-
-func claimObj(name, uid, pool string) *unstructured.Unstructured {
-	return uobj(extV, "SandboxClaim", testNS, name, uid, map[string]any{"warmPoolRef": map[string]any{"name": pool}})
-}
-
-func sandboxObj() *unstructured.Unstructured {
-	u := uobj("agents.x-k8s.io/v1beta1", "Sandbox", testNS, sbxName, sbxUID, map[string]any{})
-	u.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: extV, Kind: "SandboxClaim", Name: testClaim, UID: claimUID}})
 	return u
 }
 
@@ -112,18 +69,16 @@ func classObj(name, profile string) *unstructured.Unstructured {
 	return u
 }
 
-// boundPodObj is the claim's pod in binding state Claimed.
+// boundPodObj is the Sandbox's pod in binding state Bound.
 func boundPodObj() *corev1.Pod {
 	yes := true
 	l := coding()
-	l[sandboxbinding.LabelClaimUID] = claimUID
 	l["app"] = "x"
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			Namespace: testNS, Name: sbxName, UID: podUID, Labels: l,
-			Annotations: map[string]string{sandboxbinding.AnnotationClaimName: testClaim},
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: "agents.x-k8s.io/v1beta1", Kind: "Sandbox",
-				Name: sbxName, UID: sbxUID, Controller: &yes}},
+			Namespace: testNS, Name: testClaim, UID: podUID, Labels: l,
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox",
+				Name: testClaim, UID: sbxUID, Controller: &yes}},
 		},
 		Spec: corev1.PodSpec{NodeName: testNode, Containers: []corev1.Container{{Name: "main"}, {Name: "side"}}},
 		Status: corev1.PodStatus{
@@ -192,41 +147,29 @@ func newWorld(t *testing.T, o worldOpts) *world {
 	t.Helper()
 	w := &world{t: t, exec: &fakeExec{}}
 	w.kube = kubefake.NewClientset(o.kube...)
-	// The fake tracker would file a preset Sandbox under the guessed
-	// resource "sandboxs"; create it under its real one.
-	// So would a boxe Sandbox, of the same kind in another group.
-	var preset, sandboxes []runtime.Object
+	var sandboxes []*unstructured.Unstructured
+	var objs []runtime.Object
 	for _, obj := range o.dyn {
 		if u, ok := obj.(*unstructured.Unstructured); ok && u.GetKind() == "Sandbox" {
 			sandboxes = append(sandboxes, u)
 			continue
 		}
-		preset = append(preset, obj)
+		objs = append(objs, obj)
 	}
-	w.dyn = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), ListKinds, preset...)
-	for _, obj := range sandboxes {
-		u := obj.(*unstructured.Unstructured)
-		gvr := sandboxGVR
-		if u.GetAPIVersion() == v1alpha1.GroupVersion.String() {
-			gvr = BoxeSandboxGVR
-		}
-		if _, err := w.dyn.Resource(gvr).Namespace(u.GetNamespace()).Create(context.Background(), u, metav1.CreateOptions{}); err != nil {
+	w.dyn = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), ListKinds, objs...)
+	for _, u := range sandboxes {
+		if _, err := w.dyn.Resource(BoxeSandboxGVR).Namespace(u.GetNamespace()).Create(context.Background(), u, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return w
 }
 
-// standard is a healthy world: template, pool, claim bound to a running
-// Ready pod, and an Accepted EgressPolicy.
+// standard is a healthy world: SandboxClass, bound Pod, and an Accepted EgressPolicy.
 func standard(t *testing.T) worldOpts {
 	return worldOpts{
 		dyn: []runtime.Object{
-			templateObj("coding", coding()),
-			poolObj("coding", "coding"),
 			classObj("coding", "coding"),
-			claimObj(testClaim, claimUID, "coding"),
-			sandboxObj(),
 			toU(t, egressPol("coding", coding(), acceptedCond(metav1.ConditionTrue, v1alpha1.ReasonAccepted, "", 1)), v1alpha1.GroupVersion.String(), "EgressPolicy"),
 		},
 		kube: []runtime.Object{boundPodObj()},
@@ -281,19 +224,16 @@ func boxeObj(t *testing.T, st v1alpha1.SandboxStatus) *unstructured.Unstructured
 	return toU(t, sb, v1alpha1.GroupVersion.String(), "Sandbox")
 }
 
-// readyStatus is the status boxe-controller writes for the standard
-// world's claim.
+// readyStatus is the status boxe-controller writes for a bound Sandbox.
 func readyStatus(t *testing.T) v1alpha1.SandboxStatus {
 	t.Helper()
 	w := newWorld(t, standard(t))
-	s, err := ClaimSummary(context.Background(), &Clients{Kube: w.kube, Dynamic: w.dyn}, testNS, testClaim, testTD)
-	if err != nil {
-		t.Fatal(err)
-	}
+	sb := &v1alpha1.Sandbox{ObjectMeta: metav1.ObjectMeta{Namespace: testNS, Name: testClaim, UID: sbxUID}, Spec: v1alpha1.SandboxSpec{ClassName: "coding"}}
+	s := SandboxSummary(context.Background(), &Clients{Kube: w.kube, Dynamic: w.dyn}, sb, boundPodObj(), testTD)
 	st := StatusFromSummary(s)
-	st.Phase, st.ClaimUID = v1alpha1.SandboxReady, claimUID
+	st.Phase = v1alpha1.SandboxReady
 	st.Conditions = []metav1.Condition{
-		{Type: v1alpha1.ConditionClaimed, Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonClaimed, LastTransitionTime: metav1.NewTime(testNow)},
+		{Type: v1alpha1.ConditionPodCreated, Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonPodCreated, LastTransitionTime: metav1.NewTime(testNow)},
 		{Type: v1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonReady, LastTransitionTime: metav1.NewTime(testNow)},
 	}
 	return st

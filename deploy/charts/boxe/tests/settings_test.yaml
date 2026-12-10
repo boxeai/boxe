@@ -16,7 +16,7 @@ tests:
       value:
         trustDomain: boxe.local
         sandboxRuntimeClasses: kata-qemu
-        credentialProviders: '[{"name":"k8s.boxe.ai"},{"name":"aws.boxe.ai"}]'
+        credentialProviders: '[{"name":"k8s.boxe.ai"}]'
 - it: publishes the values set
   documentSelector: {path: metadata.name, value: boxe-install}
   set:
@@ -55,4 +55,4 @@ tests:
   asserts:
   - notEqual:
       path: spec.template.metadata.annotations["boxe.ai/settings-checksum"]
-      value: 783296870b7b68535f33033a66cc7a6e40266870f6a9b60d9e26df1b4fe876a7
+      value: a5b0c0155249c242771be066d06b576227a8286f5e6f8c08344b2b3466389008

@@ -30,7 +30,7 @@ import (
 	"github.com/boxeai/boxe/internal/sandboxbinding"
 )
 
-// SandboxGVR is agent-sandbox's Sandbox, as internal/sandboxbinding names it.
+// SandboxGVR is the boxe Sandbox resource, as internal/sandboxbinding names it.
 var SandboxGVR = sandboxbinding.SandboxGVR
 
 const podUIDIndex = "uid"

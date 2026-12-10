@@ -3,7 +3,9 @@ templates: [templates/boxe-credprovider-aws.yaml]
 release: {namespace: boxe-system}
 tests:
 - it: calls the STS endpoint set
-  set: {credproviderAws.stsEndpoint: "https://sts.eu-west-1.amazonaws.com"}
+  set:
+    settings.credentialProviders: [{name: k8s.boxe.ai}, {name: aws.boxe.ai}]
+    credproviderAws.stsEndpoint: "https://sts.eu-west-1.amazonaws.com"
   documentSelector: {path: kind, value: Deployment}
   asserts:
   - contains: {path: 'spec.template.spec.containers[0].args', content: "--sts-endpoint=https://sts.eu-west-1.amazonaws.com"}

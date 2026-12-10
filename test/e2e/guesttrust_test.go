@@ -111,7 +111,7 @@ spec:
 	}
 	if out, err := carKubectlTry("", "-n", gtNS, "wait", "--for=condition=Ready", "sandbox.boxe.ai/"+name, "--timeout=300s"); err != nil {
 		st, _ := carKubectlTry("", "-n", gtNS, "get", "sandbox.boxe.ai/"+name, "-o", "jsonpath={.status}")
-		pods, _ := carKubectlTry("", "-n", gtNS, "get", "pods,sandboxclaims", "-o", "wide")
+		pods, _ := carKubectlTry("", "-n", gtNS, "get", "pods,sandboxes.boxe.ai", "-o", "wide")
 		ev, _ := carKubectlTry("", "-n", gtNS, "get", "events", "--sort-by=.lastTimestamp")
 		t.Fatalf("Sandbox %s not Ready: %v %s\nstatus: %s\n%s\n%s", name, err, out, st, pods, ev)
 	}

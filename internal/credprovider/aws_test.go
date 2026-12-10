@@ -519,7 +519,7 @@ func TestAWSDependencyFailures(t *testing.T) {
 		"identity internal":                         {mintErr: identityStatus(codes.Internal, "SIGNING_FAILED"), code: codes.Unavailable, mints: 1},
 		"identity deadline":                         {mintErr: status.Error(codes.DeadlineExceeded, "slow"), code: codes.DeadlineExceeded, mints: 1},
 		"pod not running":                           {mintErr: identityStatus(codes.FailedPrecondition, "POD_NOT_RUNNING"), code: codes.FailedPrecondition, mints: 1},
-		"not claimed":                               {mintErr: identityStatus(codes.FailedPrecondition, "SANDBOX_NOT_CLAIMED"), code: codes.FailedPrecondition, mints: 1},
+		"ambiguous binding":                         {mintErr: identityStatus(codes.FailedPrecondition, "BINDING_AMBIGUOUS"), code: codes.FailedPrecondition, mints: 1},
 		"STS throttled":                             {stsErr: &STSError{HTTPStatus: 400, Code: "Throttling"}, code: codes.Unavailable, mints: 1},
 		"IdP unreachable from STS":                  {stsErr: &STSError{HTTPStatus: 400, Code: "IDPCommunicationError"}, code: codes.Unavailable, mints: 1},
 		"STS 500":                                   {stsErr: &STSError{HTTPStatus: 500, Code: "InternalFailure"}, code: codes.Unavailable, mints: 1},

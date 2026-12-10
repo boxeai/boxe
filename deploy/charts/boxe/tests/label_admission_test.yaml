@@ -1,7 +1,6 @@
 suite: the selection-label admission policies
 # What the chart installs for boxe-class-label and boxe-sandbox-label: each
-# guards a pod's labels (boxe-backend-writer keeps the objects pods are made
-# from boxe's); internal/sandboxreconcile's envtest suites run their CEL in
+# guards a pod's labels; internal/sandboxreconcile's envtest suites run their CEL in
 # a kube-apiserver.
 templates: [templates/boxe-sandbox-class.yaml]
 release: {namespace: boxe-system}
@@ -19,7 +18,7 @@ tests:
   - notExists: {path: spec.matchConstraints.namespaceSelector}
   - notExists: {path: spec.matchConditions}
   - equal: {path: 'spec.variables[0].expression', value: "object.metadata.?labels[?'boxe.ai/class']"}
-  - matchRegex: {path: 'spec.validations[0].expression', pattern: "== 'system:serviceaccount:agent-sandbox-system:agent-sandbox-controller'"}
+  - matchRegex: {path: 'spec.validations[0].expression', pattern: "== 'system:serviceaccount:boxe-system:boxe-controller'"}
   - equal: {path: 'spec.validations[0].reason', value: Forbidden}
 - it: guards boxe.ai/sandbox on pods, from everyone, failing closed
   documentSelector: {path: 'spec.variables[0].expression', value: "object.metadata.?labels[?'boxe.ai/sandbox']"}

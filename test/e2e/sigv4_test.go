@@ -312,18 +312,9 @@ stringData: {AWS_ACCESS_KEY_ID: %[2]q, AWS_SECRET_ACCESS_KEY: %[3]q}
 		t.Fatalf("resignAwsSigV4 not stored as written (%q): is the CRD current?", got)
 	}
 
-	// sv-alice: the claim adopts the warm pool's Sandbox.
-	var alicePod string
-	dlEventually(t, 5*time.Minute, "claim sv-alice is bound to a running pod", func() (bool, string) {
-		uid := strings.TrimSpace(dlKubectl(t, "-n", svNS, "get", "sandboxclaim", svAlice, "-o", "jsonpath={.metadata.uid}"))
-		out, err := dlTry("-n", svNS, "get", "pods", "-l", "agents.x-k8s.io/claim-uid="+uid, "--field-selector=status.phase=Running",
-			"-o", "jsonpath={.items[*].metadata.name}")
-		alicePod = strings.TrimSpace(out)
-		return err == nil && uid != "" && alicePod != "" && !strings.Contains(alicePod, " "), out
-	})
-	dlKubectl(t, "-n", svNS, "wait", "pod/"+svBob, "--for=create", "--timeout=300s")
+	alicePod := svAlice
 	dlKubectl(t, "-n", svNS, "wait", "pod/"+alicePod, "pod/"+svBob, "--for=condition=Ready", "--timeout=300s")
-	aliceUID := strings.TrimSpace(dlKubectl(t, "-n", svNS, "get", "sandboxes.agents.x-k8s.io", alicePod, "-o", "jsonpath={.metadata.uid}"))
+	aliceUID := strings.TrimSpace(dlKubectl(t, "-n", svNS, "get", "sandboxes.boxe.ai", alicePod, "-o", "jsonpath={.metadata.uid}"))
 	t.Logf("sv-alice is Sandbox %s (%s)", alicePod, aliceUID)
 
 	sessionARN := "arn:aws:sts::000000000000:assumed-role/" + svRole + "/" + svAlice

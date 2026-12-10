@@ -88,7 +88,7 @@ func (c *Clients) precheck(ctx context.Context, r CreateRequest) *APIError {
 		return &APIError{Reason: v1alpha1.ReasonClassNotFound, Field: "className",
 			Message: fmt.Sprintf("SandboxClass %q does not exist (boxectl sandbox classes -n %s lists the ones you may use)", r.Class, r.Namespace)}
 	case err != nil:
-		return nil
+		return nil //nolint:nilerr // best-effort precheck; unreadable class is left to boxe-controller
 	}
 	if cond := meta.FindStatusCondition(cl.Status.Conditions, v1alpha1.ConditionAccepted); cond != nil &&
 		cond.Status == metav1.ConditionFalse && cond.ObservedGeneration == cl.Generation {

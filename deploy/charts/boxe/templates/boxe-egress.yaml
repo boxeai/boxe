@@ -54,7 +54,7 @@ rules:
 - apiGroups: [""]
   resources: [pods]
   verbs: [list, watch]
-- apiGroups: [agents.x-k8s.io]
+- apiGroups: [boxe.ai]
   resources: [sandboxes]
   verbs: [list, watch]
 - apiGroups: [boxe.ai]
@@ -84,6 +84,40 @@ metadata: {name: boxe-egress, namespace: boxe-system}
 spec:
   selector: {app.kubernetes.io/name: boxe-egress}
   ports: [{name: connect, port: 8443, targetPort: connect, appProtocol: http2}]
+---
+# Block SSRF destinations (IMDS, loopback, unspecified, and operator-blocked
+# CIDRs) while staying CNI-agnostic: allow cluster pods and external IPs outside
+# the blocked CIDRs with standard NetworkPolicy, plus Cilium's kube-apiserver
+# entity when Cilium is installed (Cilium's ipBlock 0.0.0.0/0 excludes host IPs).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: boxe-egress, namespace: boxe-system}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: boxe-egress}}
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - namespaceSelector: {}
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 169.254.0.0/16
+        - 127.0.0.0/8
+        - 0.0.0.0/8
+        {{- range .Values.egress.blockedCidrs }}
+        - {{ . | quote }}
+        {{- end }}
+{{- if .Capabilities.APIVersions.Has "cilium.io/v2" }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: boxe-egress-apiserver, namespace: boxe-system}
+spec:
+  endpointSelector: {matchLabels: {app.kubernetes.io/name: boxe-egress}}
+  egress:
+  - toEntities: [kube-apiserver]
+{{- end }}
 ---
 # Component certificate for boxe-egress (shared by envoy, extproc, certminter).
 apiVersion: cert-manager.io/v1
@@ -174,7 +208,11 @@ spec:
         - --metrics-listen=:9091
         - --connection-log=/var/run/boxe-egress/connlog/connections.log
         - --sigv4-body-limit=1048576
+        {{- if include "boxe.identityEnabled" . }}
         - --identity-addr=boxe-identity.boxe-system.svc:9443
+        {{- else }}
+        - --identity-addr=
+        {{- end }}
         - --credential-providers=$(BOXE_CREDENTIAL_PROVIDERS)
         {{- include "boxe.freshnessTimingArgs" . | nindent 8 }}
         env:

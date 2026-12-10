@@ -5,9 +5,10 @@
 node:
   cluster: boxe-egress
 admin:
-  # Loopback only. The health listener below proxies /ready and
-  # /stats/prometheus to it and nothing else.
-  address: {socket_address: {address: 127.0.0.1, port_value: 15000}}
+  # Unix domain socket in /tmp (not TCP loopback, so SSRF via an allowed
+  # cleartext rule cannot reach it). The health listener below proxies /ready
+  # and /stats/prometheus to it and nothing else.
+  address: {pipe: {path: /tmp/envoy-admin.sock}}
 bootstrap_extensions:
 - name: envoy.bootstrap.internal_listener
   typed_config:
@@ -168,7 +169,7 @@ static_resources:
     connect_timeout: 0.25s
     load_assignment:
       cluster_name: envoy_admin
-      endpoints: [{lb_endpoints: [{endpoint: {address: {socket_address: {address: 127.0.0.1, port_value: 15000}}}}]}]
+      endpoints: [{lb_endpoints: [{endpoint: {address: {pipe: {path: /tmp/envoy-admin.sock}}}}]}]
 
   # The only way into mitm_listener. Pools by the hashable filter state above.
   - name: mitm_internal

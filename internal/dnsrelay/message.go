@@ -38,8 +38,9 @@ func refusedType(t dnsmessage.Type) bool {
 	switch t {
 	case dnsmessage.TypeAXFR, typeIXFR, typeMAILB, typeMAILA, dnsmessage.TypeOPT:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // query is a parsed Guest query: one question and, optionally, EDNS.
@@ -102,15 +103,15 @@ func parseQuery(raw []byte) (qr query, hasQ bool, err *errQuery) {
 	if len(qs) != 1 {
 		return qr, false, malformed(fmt.Sprintf("%d questions", len(qs)))
 	}
-	if _, perr := p.AnswerHeader(); perr != dnsmessage.ErrSectionDone {
+	if _, perr := p.AnswerHeader(); !errors.Is(perr, dnsmessage.ErrSectionDone) {
 		return qr, hasQ, malformed("answer records in a query")
 	}
-	if _, perr := p.AuthorityHeader(); perr != dnsmessage.ErrSectionDone {
+	if _, perr := p.AuthorityHeader(); !errors.Is(perr, dnsmessage.ErrSectionDone) {
 		return qr, hasQ, malformed("authority records in a query")
 	}
 	for {
 		h, perr := p.AdditionalHeader()
-		if perr == dnsmessage.ErrSectionDone {
+		if errors.Is(perr, dnsmessage.ErrSectionDone) {
 			break
 		}
 		if perr != nil {
@@ -234,26 +235,26 @@ func checkResponse(raw []byte, id uint16, q dnsmessage.Question) (dnsmessage.Hea
 	var p dnsmessage.Parser
 	hdr, err := p.Start(raw)
 	if err != nil {
-		return hdr, fmt.Errorf("%w: %v", errResponse, err)
+		return hdr, fmt.Errorf("%w: %w", errResponse, err)
 	}
 	if !hdr.Response || hdr.OpCode != 0 || hdr.ID != id {
 		return hdr, fmt.Errorf("%w: header (qr=%v opcode=%d id match=%v)", errResponse, hdr.Response, hdr.OpCode, hdr.ID == id)
 	}
 	qs, err := p.AllQuestions()
 	if err != nil {
-		return hdr, fmt.Errorf("%w: %v", errResponse, err)
+		return hdr, fmt.Errorf("%w: %w", errResponse, err)
 	}
 	if len(qs) != 1 || qs[0].Type != q.Type || qs[0].Class != q.Class || !strings.EqualFold(qs[0].Name.String(), q.Name.String()) {
 		return hdr, fmt.Errorf("%w: question", errResponse)
 	}
 	if err := p.SkipAllAnswers(); err != nil {
-		return hdr, fmt.Errorf("%w: answers: %v", errResponse, err)
+		return hdr, fmt.Errorf("%w: answers: %w", errResponse, err)
 	}
 	if err := p.SkipAllAuthorities(); err != nil {
-		return hdr, fmt.Errorf("%w: authorities: %v", errResponse, err)
+		return hdr, fmt.Errorf("%w: authorities: %w", errResponse, err)
 	}
 	if err := p.SkipAllAdditionals(); err != nil {
-		return hdr, fmt.Errorf("%w: additionals: %v", errResponse, err)
+		return hdr, fmt.Errorf("%w: additionals: %w", errResponse, err)
 	}
 	return hdr, nil
 }

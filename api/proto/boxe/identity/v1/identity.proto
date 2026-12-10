@@ -70,10 +70,12 @@ message MintSandboxTokenResponse {
 
 // SandboxIdentity is the identity one Sandbox Token names.
 message SandboxIdentity {
-  // spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim_name>.
+  reserved 6, 7;
+
+  // spiffe://<trust-domain>/ns/<namespace>/sandbox/<sandbox_name>.
   string spiffe_id = 1;
 
-  // Namespace of the Sandbox, its pod and its claim.
+  // Namespace of the Sandbox and its pod.
   string namespace = 2;
 
   // metadata.name and metadata.uid of the Sandbox object.
@@ -82,17 +84,12 @@ message SandboxIdentity {
 
   // metadata.uid of the pod that was running when the token was minted.
   string pod_uid = 5;
-
-  // metadata.name and metadata.uid of the SandboxClaim that owns the Sandbox.
-  // Always set: only a claimed Sandbox has an identity.
-  string claim_name = 6;
-  string claim_uid = 7;
 }
 
 // FailureReason names every way MintSandboxToken can refuse. The value name
 // (for example "SANDBOX_UID_MISMATCH") is the google.rpc.ErrorInfo reason.
 enum FailureReason {
-  reserved 2, 3, 4, 5, 8, 9, 12;
+  reserved 2, 3, 4, 5, 8, 9, 10, 12;
 
   FAILURE_REASON_UNSPECIFIED = 0;
 
@@ -106,10 +103,8 @@ enum FailureReason {
   // that Sandbox's pod.
   SANDBOX_NOT_FOUND = 7;
 
-  // FAILED_PRECONDITION: the Sandbox is unclaimed.
-  SANDBOX_NOT_CLAIMED = 10;
-  // FAILED_PRECONDITION: the Sandbox's owners, labels and annotations do not
-  // form a valid binding state.
+  // FAILED_PRECONDITION: the Sandbox's owner references do not form a valid
+  // binding state.
   BINDING_AMBIGUOUS = 11;
 
   // UNAVAILABLE: the server cannot read the live objects (API server

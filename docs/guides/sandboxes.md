@@ -75,7 +75,7 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sandbox-classes
 subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: agent-developers}]
 ```
 
-Sandbox users using `boxectl` also need namespace RBAC on `sandboxes.boxe.ai`, `pods`/`events` (`get`, `list`), `pods/exec` (`create`, `get`), and `egresspolicies` (`get`, `list`) (see [`examples/model-agent/namespace.yaml`](../../examples/model-agent/namespace.yaml)). `boxe-backend-writer` blocks anyone other than `boxe-controller` and `agent-sandbox` from writing backend objects directly.
+Sandbox users using `boxectl` also need namespace RBAC on `sandboxes.boxe.ai`, `pods`/`events` (`get`, `list`), `pods/exec` (`create`, `get`), and `egresspolicies` (`get`, `list`) (see [`examples/model-agent/namespace.yaml`](../../examples/model-agent/namespace.yaml)). `boxe-sandbox-owner` and `boxe-class-label` block anyone other than `boxe-controller` from creating Sandbox-owned Pods or setting class labels directly.
 
 ## For Sandbox users
 
@@ -112,7 +112,7 @@ spec:
 - `Sandbox` specs are immutable; commands, args, and env are literal (no `$(VAR)` expansion); `env` cannot override class or boxe trust variables.
 - Pass scripts to `exec` as arguments rather than piping via `-i` (Kata drops output after non-TTY stdin EOF).
 
-If a Sandbox enters phase `Failed`, inspect its `Claimed` condition (`kubectl -n agents get box <name> -o jsonpath='{.status.conditions[?(@.type=="Claimed")]}'`). All failure reasons (`ClassNotFound`, `ImageNotAllowed`, `ResourcesNotAllowed`, etc.) are listed in the [Sandbox reference](../reference/sandbox.md#claimed).
+If a Sandbox enters phase `Failed`, inspect its `PodCreated` condition (`kubectl -n agents get box <name> -o jsonpath='{.status.conditions[?(@.type=="PodCreated")]}'`). All failure reasons (`ClassNotFound`, `ImageNotAllowed`, `ResourcesNotAllowed`, etc.) are listed in the [Sandbox reference](../reference/sandbox.md#podcreated).
 
 ## Docker in the Guest
 

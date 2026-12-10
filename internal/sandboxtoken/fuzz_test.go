@@ -25,8 +25,6 @@ func checkAccepted(t *testing.T, c *Claims, now time.Time) {
 		t.Fatalf("accepted lifetime %s", c.Expiry.Sub(c.IssuedAt))
 	case c.Subject == "" || c.ID == "" || c.Sandbox.Namespace == "" || c.Sandbox.SandboxName == "" || c.Sandbox.SandboxUID == "":
 		t.Fatalf("accepted without a required claim: %+v", c)
-	case (c.Sandbox.ClaimName == "") != (c.Sandbox.ClaimUID == ""):
-		t.Fatalf("accepted half a claim: %+v", c.Sandbox)
 	}
 }
 

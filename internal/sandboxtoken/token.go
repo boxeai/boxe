@@ -26,13 +26,11 @@ const (
 )
 
 // SandboxClaim is the value of the claimSandbox claim: the Sandbox the
-// token speaks for and the agent-sandbox claim that backs it.
+// token speaks for.
 type SandboxClaim struct {
 	Namespace   string `json:"namespace"`
 	SandboxName string `json:"sandboxName"`
 	SandboxUID  string `json:"sandboxUID"`
-	ClaimName   string `json:"claimName,omitempty"`
-	ClaimUID    string `json:"claimUID,omitempty"`
 }
 
 // Claims are a Sandbox Token's claims. Times have one-second resolution.
@@ -174,8 +172,6 @@ func Verify(token string, keys map[string]*rsa.PublicKey, issuer, audience strin
 		return nil, errors.New("lifetime out of bounds")
 	case c.Subject == "" || c.ID == "" || c.Sandbox.Namespace == "" || c.Sandbox.SandboxName == "" || c.Sandbox.SandboxUID == "":
 		return nil, errors.New("required claim missing")
-	case c.Sandbox.ClaimName == "" || c.Sandbox.ClaimUID == "":
-		return nil, errors.New("claimName and claimUID are required")
 	}
 	return c, nil
 }

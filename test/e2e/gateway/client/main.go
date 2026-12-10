@@ -183,8 +183,11 @@ func connect(gateway, caFile, token, authority string) (net.Conn, connectResult)
 			ch <- res{err: err}
 			return
 		}
-		r, err := cc.RoundTrip(req)
+		r, err := cc.RoundTrip(req) //nolint:bodyclose // closed on error below, on non-200 in select, or by tunnel.closeRead on 200
 		if err != nil {
+			if r != nil && r.Body != nil {
+				_ = r.Body.Close()
+			}
 			_ = cc.Close()
 		}
 		ch <- res{r, cc, err}
@@ -307,7 +310,7 @@ func httpOnce(c net.Conn, br *bufio.Reader, host, path string, r *probeResult) {
 		return
 	}
 	var resp *http.Response
-	err := within(10*time.Second, func() error { var e error; resp, e = http.ReadResponse(br, req); return e })
+	err := within(10*time.Second, func() error { var e error; resp, e = http.ReadResponse(br, req); return e }) //nolint:bodyclose // closed on line 315 below
 	if err != nil {
 		r.HTTPError, r.Closed = err.Error(), true
 		return
@@ -387,7 +390,7 @@ func hold(args []string) error {
 			tk.InspectError = err.Error()
 		} else {
 			var resp *http.Response
-			if err := within(5*time.Second, func() error { var e error; resp, e = http.ReadResponse(ibr, req); return e }); err != nil {
+			if err := within(5*time.Second, func() error { var e error; resp, e = http.ReadResponse(ibr, req); return e }); err != nil { //nolint:bodyclose // closed in else branch below
 				tk.InspectError = err.Error()
 			} else {
 				_, _ = io.Copy(io.Discard, resp.Body)

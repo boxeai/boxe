@@ -1,7 +1,6 @@
 # Sandbox isolation e2e suite (test/e2e/isolation_test.go), namespace boxe-e2e-gate4. ConfigMap
 # g4-scripts (probe.py) is created by the test, which also replaces G4_B with
-# B's per-run name. Each Sandbox is a template, an empty warm pool and a claim
-# of its name, applied as boxe-controller (test/e2e/backend_test.go).
+# B's per-run name. Applied as boxe-controller (test/e2e/backend_test.go).
 #
 #   g4-a   Sandbox on boxe-worker
 #   G4_B   Sandbox on boxe-worker (A's node)
@@ -12,136 +11,109 @@
 # Every Sandbox Guest listens on TCP and UDP 47000, so a direct packet that
 # arrived would be recorded.
 # Sandbox A.
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: g4-a, namespace: boxe-e2e-gate4}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: g4-a
+  namespace: boxe-e2e-gate4
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: e2e-g4-flood
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata: {labels: {boxe.ai/profile: e2e-g4-flood}}
-    spec:
-      runtimeClassName: kata-qemu
-      nodeSelector: {kubernetes.io/hostname: boxe-worker}
-      tolerations:
-      - {key: boxe.ai/sandbox-node, operator: Exists}
-      automountServiceAccountToken: false
-      enableServiceLinks: false
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: agent
-        image: python:3.13-alpine
-        command: [python3, -u, /g4/probe.py, listen, "47000"]
-        resources: {limits: {memory: 256Mi}}
-        readinessProbe:
-          exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
-          periodSeconds: 2
-        volumeMounts:
-        - {name: scripts, mountPath: /g4, readOnly: true}
-        - {name: trust, mountPath: /trust, readOnly: true}
-      volumes:
-      - {name: scripts, configMap: {name: g4-scripts}}
-      - name: trust
-        projected:
-          sources:
-          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: g4-a, namespace: boxe-e2e-gate4}
-spec: {replicas: 0, sandboxTemplateRef: {name: g4-a}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: g4-a, namespace: boxe-e2e-gate4}
-spec: {warmPoolRef: {name: g4-a}}
+  runtimeClassName: kata-qemu
+  nodeSelector: {kubernetes.io/hostname: boxe-worker}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists}
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: agent
+    image: python:3.13-alpine
+    command: [python3, -u, /g4/probe.py, listen, "47000"]
+    resources: {limits: {memory: 256Mi}}
+    readinessProbe:
+      exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
+      periodSeconds: 2
+    volumeMounts:
+    - {name: scripts, mountPath: /g4, readOnly: true}
+    - {name: trust, mountPath: /trust, readOnly: true}
+  volumes:
+  - {name: scripts, configMap: {name: g4-scripts}}
+  - name: trust
+    projected:
+      sources:
+      - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
 ---
 # Sandbox B, on A's node.
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: G4_B, namespace: boxe-e2e-gate4}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: G4_B
+  namespace: boxe-e2e-gate4
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: e2e-g4-target
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata: {labels: {boxe.ai/profile: e2e-g4-target}}
-    spec:
-      runtimeClassName: kata-qemu
-      nodeSelector: {kubernetes.io/hostname: boxe-worker}
-      tolerations:
-      - {key: boxe.ai/sandbox-node, operator: Exists}
-      automountServiceAccountToken: false
-      enableServiceLinks: false
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: agent
-        image: python:3.13-alpine
-        command: [python3, -u, /g4/probe.py, listen, "47000"]
-        resources: {limits: {memory: 256Mi}}
-        readinessProbe:
-          exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
-          periodSeconds: 2
-        volumeMounts:
-        - {name: scripts, mountPath: /g4, readOnly: true}
-        - {name: trust, mountPath: /trust, readOnly: true}
-      volumes:
-      - {name: scripts, configMap: {name: g4-scripts}}
-      - name: trust
-        projected:
-          sources:
-          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: G4_B, namespace: boxe-e2e-gate4}
-spec: {replicas: 0, sandboxTemplateRef: {name: G4_B}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: G4_B, namespace: boxe-e2e-gate4}
-spec: {warmPoolRef: {name: G4_B}}
+  runtimeClassName: kata-qemu
+  nodeSelector: {kubernetes.io/hostname: boxe-worker}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists}
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: agent
+    image: python:3.13-alpine
+    command: [python3, -u, /g4/probe.py, listen, "47000"]
+    resources: {limits: {memory: 256Mi}}
+    readinessProbe:
+      exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
+      periodSeconds: 2
+    volumeMounts:
+    - {name: scripts, mountPath: /g4, readOnly: true}
+    - {name: trust, mountPath: /trust, readOnly: true}
+  volumes:
+  - {name: scripts, configMap: {name: g4-scripts}}
+  - name: trust
+    projected:
+      sources:
+      - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
 ---
 # Sandbox C, on the other node.
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: g4-c, namespace: boxe-e2e-gate4}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: g4-c
+  namespace: boxe-e2e-gate4
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: e2e-g4-caller
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata: {labels: {boxe.ai/profile: e2e-g4-caller}}
-    spec:
-      runtimeClassName: kata-qemu
-      nodeSelector: {kubernetes.io/hostname: boxe-worker2}
-      tolerations:
-      - {key: boxe.ai/sandbox-node, operator: Exists}
-      automountServiceAccountToken: false
-      enableServiceLinks: false
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: agent
-        image: python:3.13-alpine
-        command: [python3, -u, /g4/probe.py, listen, "47000"]
-        resources: {limits: {memory: 256Mi}}
-        readinessProbe:
-          exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
-          periodSeconds: 2
-        volumeMounts:
-        - {name: scripts, mountPath: /g4, readOnly: true}
-        - {name: trust, mountPath: /trust, readOnly: true}
-      volumes:
-      - {name: scripts, configMap: {name: g4-scripts}}
-      - name: trust
-        projected:
-          sources:
-          - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: g4-c, namespace: boxe-e2e-gate4}
-spec: {replicas: 0, sandboxTemplateRef: {name: g4-c}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: g4-c, namespace: boxe-e2e-gate4}
-spec: {warmPoolRef: {name: g4-c}}
+  runtimeClassName: kata-qemu
+  nodeSelector: {kubernetes.io/hostname: boxe-worker2}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists}
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: agent
+    image: python:3.13-alpine
+    command: [python3, -u, /g4/probe.py, listen, "47000"]
+    resources: {limits: {memory: 256Mi}}
+    readinessProbe:
+      exec: {command: [sh, -c, "test -s /trust/mitm.pem"]}
+      periodSeconds: 2
+    volumeMounts:
+    - {name: scripts, mountPath: /g4, readOnly: true}
+    - {name: trust, mountPath: /trust, readOnly: true}
+  volumes:
+  - {name: scripts, configMap: {name: g4-scripts}}
+  - name: trust
+    projected:
+      sources:
+      - clusterTrustBundle: {signerName: boxe.ai/egress-mitm, labelSelector: {}, path: mitm.pem}
 ---
 # Listener on boxe-worker's own address (host network), TCP and UDP 47000.
 apiVersion: v1

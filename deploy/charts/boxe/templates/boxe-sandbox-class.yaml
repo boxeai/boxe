@@ -46,80 +46,16 @@ spec:
   policyName: boxe-sandbox-class-use
   validationActions: [Deny]
 ---
-# boxe-backend-writer: there is one front door, a boxe Sandbox made from a
-# SandboxClass. agent-sandbox's objects are its
-# backend, written only by the two controllers that own them:
-# boxe-controller creates the SandboxTemplates, SandboxWarmPools and
-# SandboxClaims it renders, and agent-sandbox's controller creates the
-# agent-sandbox Sandboxes. Either controller may update the extension
-# objects (agent-sandbox's records its finalizers and adoption on them);
-# only agent-sandbox's updates its Sandboxes. Anyone else, cluster admins
-# included, is refused a create, and an update that changes spec, labels or
-# annotations or adds an owner reference: so nobody but boxe chooses a pod,
-# a policy label, a class's warm pool or a claim's identity name. An update
-# that changes none of those is not checked: the garbage collector removing
-# an owner reference or a finalizer, a storage migration, an admin clearing
-# a stuck finalizer. sandboxwarmpools/scale is matched too so nobody else
-# can change a warm pool's replicas through the scale subresource; status
-# subresources are not matched: a write there changes only status, which
-# nothing enforces on. The policy reads no parameter, so it cannot be
-# switched off by a missing setting.
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata: {name: boxe-backend-writer}
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-    - {apiGroups: [extensions.agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxtemplates, sandboxwarmpools, sandboxwarmpools/scale, sandboxclaims]}
-    - {apiGroups: [agents.x-k8s.io], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [sandboxes]}
-  variables:
-  - name: boxeController
-    expression: request.userInfo.username == 'system:serviceaccount:boxe-system:boxe-controller'
-  - name: agentSandbox
-    expression: request.userInfo.username == 'system:serviceaccount:agent-sandbox-system:agent-sandbox-controller'
-  - name: writer
-    expression: >-
-      request.resource.group == 'agents.x-k8s.io' ? variables.agentSandbox :
-      request.operation == 'CREATE' ? variables.boxeController :
-      variables.boxeController || variables.agentSandbox
-  - name: bookkeeping
-    expression: >-
-      request.operation == 'UPDATE' &&
-      has(object.spec) == has(oldObject.spec) && (!has(object.spec) || object.spec == oldObject.spec) &&
-      object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
-      object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({}) &&
-      object.metadata.?ownerReferences.orValue([]).all(r, oldObject.metadata.?ownerReferences.orValue([]).exists(o,
-        o.apiVersion == r.apiVersion && o.kind == r.kind && o.name == r.name && o.uid == r.uid &&
-        o.?controller.orValue(false) == r.?controller.orValue(false) &&
-        o.?blockOwnerDeletion.orValue(false) == r.?blockOwnerDeletion.orValue(false)))
-  validations:
-  - expression: variables.writer || variables.bookkeeping
-    messageExpression: >-
-      'only ' + (request.resource.group == 'agents.x-k8s.io' ? 'agent-sandbox\'s controller' : 'boxe-controller') +
-      ' writes ' + request.resource.resource + ': they are the backend of a boxe Sandbox;' +
-      ' create a Sandbox of a SandboxClass instead'
-    reason: Forbidden
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata: {name: boxe-backend-writer}
-spec:
-  policyName: boxe-backend-writer
-  validationActions: [Deny]
----
-# boxe-sandbox-owner: a pod with a controller owner reference to an
-# agent-sandbox Sandbox of its own name and UID binds as that Sandbox
-# (internal/sandboxbinding): boxe-egress and boxe-identity would
-# authenticate it under the Sandbox's identity while the Sandbox has no pod of
-# its own. agent-sandbox's controller creates every Sandbox's
-# pod, so only it may create a pod with an owner reference into
-# agents.x-k8s.io, controller or not, or add one to a pod by update. Anyone
-# else, cluster admins included, is refused; nobody is exempt by namespace,
-# since the policy reads no parameter. An update that adds no such owner
-# reference (one whose apiVersion, kind, name and UID were all there
-# before) is not checked: the kubelet, the garbage collector removing one,
-# finalizers.
+# boxe-sandbox-owner: a pod with a controller owner reference to a boxe Sandbox
+# of its own name and UID binds as that Sandbox (internal/sandboxbinding):
+# boxe-egress and boxe-identity would authenticate it under the Sandbox's
+# identity. boxe-controller creates every Sandbox's pod directly, so only it may
+# create a pod with an owner reference into boxe.ai/, controller or not, or add
+# one to a pod by update. Anyone else, cluster admins included, is refused;
+# nobody is exempt by namespace, since the policy reads no parameter. An update
+# that adds no such owner reference (one whose apiVersion, kind, name and UID
+# were all there before) is not checked: the kubelet, the garbage collector
+# removing one, finalizers.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: boxe-sandbox-owner}
@@ -131,7 +67,7 @@ spec:
   variables:
   - name: sandboxRefs
     expression: >-
-      object.metadata.?ownerReferences.orValue([]).filter(r, r.apiVersion.startsWith('agents.x-k8s.io/'))
+      object.metadata.?ownerReferences.orValue([]).filter(r, r.apiVersion.startsWith('boxe.ai/'))
   - name: added
     expression: >-
       request.operation == 'CREATE' ? variables.sandboxRefs :
@@ -140,9 +76,9 @@ spec:
   validations:
   - expression: >-
       size(variables.added) == 0 ||
-      request.userInfo.username == 'system:serviceaccount:agent-sandbox-system:agent-sandbox-controller'
+      request.userInfo.username == 'system:serviceaccount:boxe-system:boxe-controller'
     messageExpression: >-
-      'only the agent-sandbox controller may give a pod an owner reference to Sandbox ' + variables.added[0].name +
+      'only boxe-controller may give a pod an owner reference to Sandbox ' + variables.added[0].name +
       ': a pod owned by a Sandbox binds as that Sandbox and takes its identity'
     reason: Forbidden
 ---
@@ -156,16 +92,15 @@ spec:
 # boxe-class-label: the class labels are boxe's: boxe.ai/class and the
 # boxe.ai/ labels a SandboxClass adds. Policies select a class's Sandboxes on
 # them, so nobody may give one to a pod that is not a Sandbox of that class.
-# boxe-controller writes them into the SandboxTemplates it renders, and
-# agent-sandbox's controller copies them onto the pod it creates from one
-# (boxe-backend-writer keeps those objects theirs). Anyone else adding or
-# changing boxe.ai/class on any pod, or any other boxe.ai/ label on a
-# Sandbox's pod, is refused. Other pods may carry boxe.ai/ labels (the
-# components' own do): a pod that is not a Sandbox's is not selected by any
-# policy, and boxe-sandbox-owner keeps it from becoming one. boxe.ai/sandbox
-# and boxe.ai/fenced have their own policies. An update that leaves a label
-# as it was, or removes one, is not checked (kubelet, garbage collector,
-# finalizers; a policy only ever allows, so a missing label grants nothing).
+# boxe-controller creates Sandbox pods directly with the rendered class
+# labels. Anyone else adding or changing boxe.ai/class on any pod, or any
+# other boxe.ai/ label on a Sandbox's pod, is refused. Other pods may carry
+# boxe.ai/ labels (the components' own do): a pod that is not a Sandbox's is
+# not selected by any policy, and boxe-sandbox-owner keeps it from becoming
+# one. boxe.ai/sandbox and boxe.ai/fenced have their own policies. An update
+# that leaves a label as it was, or removes one, is not checked (kubelet,
+# garbage collector, finalizers; a policy only ever allows, so a missing label
+# grants nothing).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: boxe-class-label}
@@ -182,7 +117,7 @@ spec:
       request.operation != 'UPDATE' ? optional.none() : oldObject.metadata.?labels[?'boxe.ai/class']
   - name: isSandboxPod
     expression: >-
-      object.metadata.?ownerReferences.orValue([]).exists(r, r.apiVersion.startsWith('agents.x-k8s.io/'))
+      object.metadata.?ownerReferences.orValue([]).exists(r, r.apiVersion.startsWith('boxe.ai/'))
   - name: oldLabels
     expression: >-
       request.operation != 'UPDATE' ? {} : oldObject.metadata.?labels.orValue({})
@@ -195,16 +130,16 @@ spec:
   - expression: >-
       !variables.label.hasValue() ||
       (variables.oldLabel.hasValue() && variables.oldLabel.value() == variables.label.value()) ||
-      request.userInfo.username == 'system:serviceaccount:agent-sandbox-system:agent-sandbox-controller'
+      request.userInfo.username == 'system:serviceaccount:boxe-system:boxe-controller'
     message: >-
-      boxe.ai/class is the SandboxClass selection label: only the agent-sandbox controller may set it on a pod;
+      boxe.ai/class is the SandboxClass selection label: only boxe-controller may set it on a pod;
       a policy selects a class's Sandboxes on it
     reason: Forbidden
   - expression: >-
       size(variables.newClassLabels) == 0 ||
-      request.userInfo.username == 'system:serviceaccount:agent-sandbox-system:agent-sandbox-controller'
+      request.userInfo.username == 'system:serviceaccount:boxe-system:boxe-controller'
     messageExpression: >-
-      variables.newClassLabels[0] + ' on a Sandbox pod is a class label: only the agent-sandbox controller may set it;
+      variables.newClassLabels[0] + ' on a Sandbox pod is a class label: only boxe-controller may set it;
       a policy selects Sandboxes on it'
     reason: Forbidden
 ---
@@ -217,11 +152,11 @@ spec:
 ---
 # boxe-sandbox-label: the per-Sandbox selection label boxe.ai/sandbox is
 # derived from a pod's binding (its identity name), never read from the pod,
-# so nobody sets it on a pod: not agent-sandbox, not a user. Adding or
+# so nobody sets it on a pod: not boxe-controller, not a user. Adding or
 # changing it is refused, so the pod's labels never seem to name a Sandbox
-# the pod is not. boxe-controller's renderer never writes it into a
-# template. An update that leaves it as it was is not checked (a pod from
-# before this policy can still be deleted or finalized).
+# the pod is not. boxe-controller's renderer never writes it. An update that
+# leaves it as it was is not checked (a pod from before this policy can still
+# be deleted or finalized).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: boxe-sandbox-label}

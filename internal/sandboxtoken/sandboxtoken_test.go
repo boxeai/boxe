@@ -44,8 +44,7 @@ func key(t *testing.T, i int) *Key {
 }
 
 func sandboxClaim() SandboxClaim {
-	return SandboxClaim{Namespace: "research", SandboxName: "coding-dcxp8", SandboxUID: "7307c1a2-5d0e-4b8e-9a51-0c8f2f6d1e01",
-		ClaimName: "alice-1", ClaimUID: "c1a1e5f0-3b7d-4c2e-9f8a-5d6b7c8d9e03"}
+	return SandboxClaim{Namespace: "research", SandboxName: "coding-dcxp8", SandboxUID: "7307c1a2-5d0e-4b8e-9a51-0c8f2f6d1e01"}
 }
 
 func mint(t *testing.T, p *Pool, now time.Time, lifetime time.Duration) string {
@@ -92,21 +91,8 @@ func TestTokenClaimsAndHeader(t *testing.T) {
 		t.Fatalf("claims %v", c)
 	}
 	sb := c[claimSandbox].(map[string]any)
-	if sb["sandboxUID"] != "7307c1a2-5d0e-4b8e-9a51-0c8f2f6d1e01" || sb["namespace"] != "research" || sb["sandboxName"] != "coding-dcxp8" ||
-		sb["claimName"] != "alice-1" || sb["claimUID"] != "c1a1e5f0-3b7d-4c2e-9f8a-5d6b7c8d9e03" {
+	if sb["sandboxUID"] != "7307c1a2-5d0e-4b8e-9a51-0c8f2f6d1e01" || sb["namespace"] != "research" || sb["sandboxName"] != "coding-dcxp8" || len(sb) != 3 {
 		t.Fatalf("sandbox claim %v", sb)
-	}
-	// Empty claim fields are left out, not sent empty (a verifier then
-	// refuses the token: only a claimed Sandbox has an identity).
-	d := SandboxClaim{Namespace: "research", SandboxName: "build-7", SandboxUID: "u"}
-	cl, _ := NewClaims(iss, "spiffe://boxe.local/ns/research/sandbox/build-7", aud, d, now, MinLifetime)
-	tok2, _, _ := p.Sign(cl)
-	cb, _ = base64.RawURLEncoding.DecodeString(strings.Split(tok2, ".")[1])
-	if strings.Contains(string(cb), "claimName") || strings.Contains(string(cb), "claimUID") {
-		t.Fatalf("claimless claims %s", cb)
-	}
-	if _, err := Verify(tok2, p.PublicKeys(), iss, aud, now); err == nil {
-		t.Fatal("Verify accepted a claimless token")
 	}
 }
 

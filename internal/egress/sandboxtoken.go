@@ -57,10 +57,9 @@ const (
 // resignAwsSigV4), and the rule's audience.
 type TokenRequest struct {
 	Namespace, SandboxName, SandboxUID string
-	// SPIFFEID and ClaimUID are what the token must name; a token naming
-	// anything else is discarded.
-	SPIFFEID, ClaimUID string
-	Audience           string
+	// SPIFFEID is what the token must name; a token naming anything else is discarded.
+	SPIFFEID string
+	Audience string
 	// Lifetime is the token's expiration_seconds, and Margin how long
 	// before its expiry a cached token stops being reused. Zero values fall
 	// back to TokenLifetime and TokenCacheMargin; a sandboxJwt sets its
@@ -90,7 +89,7 @@ func JWTRequest(sbx *EventSandbox, h policy.HeaderEffect) TokenRequest {
 	life := time.Duration(h.JWTExpirationSeconds) * time.Second
 	return TokenRequest{
 		Namespace: sbx.Namespace, SandboxName: sbx.SandboxName, SandboxUID: sbx.SandboxUID,
-		SPIFFEID: sbx.SPIFFEID, ClaimUID: sbx.ClaimUID, Audience: h.JWTAudience,
+		SPIFFEID: sbx.SPIFFEID, Audience: h.JWTAudience,
 		Lifetime: life, Margin: life / 3,
 	}
 }
@@ -105,13 +104,12 @@ func (Token) String() string   { return "Token{REDACTED}" }
 func (Token) GoString() string { return "Token{REDACTED}" }
 
 // Tokens mints Sandbox Tokens and caches them in memory, successes only,
-// keyed by the Sandbox's UID, SPIFFE ID and claim UID, the audience and the
-// lifetime: a re-created Sandbox (new UID) or a re-created claim (new claim
-// UID) never meets its predecessor's token. An entry lapses at expire_time
-// minus the request's margin (a third of the lifetime for sandboxJwt, or
-// TokenCacheMargin when unset). A refusal is never cached (POD_NOT_RUNNING denies
-// and the next request asks again); SANDBOX_UID_MISMATCH and
-// SANDBOX_NOT_FOUND drop every entry of the Sandbox UID.
+// keyed by the Sandbox's UID, SPIFFE ID, audience and lifetime: a re-created
+// Sandbox (new UID) never meets its predecessor's token. An entry lapses at
+// expire_time minus the request's margin (a third of the lifetime for
+// sandboxJwt, or TokenCacheMargin when unset). A refusal is never cached
+// (POD_NOT_RUNNING denies and the next request asks again);
+// SANDBOX_UID_MISMATCH and SANDBOX_NOT_FOUND drop every entry of the Sandbox UID.
 type Tokens struct {
 	Minter TokenMinter
 	// Timeout bounds one MintSandboxToken call (default
@@ -185,7 +183,7 @@ func (t *Tokens) mint(ctx context.Context, r TokenRequest) (Token, error) {
 	// discard it on any difference.
 	id := resp.GetIdentity()
 	if resp.GetToken() == "" || resp.GetExpireTime() == nil || id.GetSandboxUid() != r.SandboxUID || id.GetSpiffeId() != r.SPIFFEID ||
-		id.GetNamespace() != r.Namespace || id.GetSandboxName() != r.SandboxName || id.GetClaimUid() != r.ClaimUID {
+		id.GetNamespace() != r.Namespace || id.GetSandboxName() != r.SandboxName {
 		return Token{}, errTokenIdentity
 	}
 	return Token{Value: resp.GetToken(), Expire: resp.GetExpireTime().AsTime()}, nil
@@ -290,6 +288,7 @@ func tokenStatus(err error) (int, Reason) {
 		if !errors.Is(err, errTokenIdentity) && !errors.Is(err, errNoMinter) {
 			return 403, ReasonCredentialRefused
 		}
+	default:
 	}
 	return 503, ReasonCredentialUnavailable
 }

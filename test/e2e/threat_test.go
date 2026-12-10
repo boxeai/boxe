@@ -188,7 +188,7 @@ func TestThreatMatrix(t *testing.T) {
 		}[disable]
 		var sbx string
 		for _, d := range strings.Split(manifests, "\n---\n") {
-			if strings.Contains(d, "\nkind: SandboxTemplate\n") {
+			if strings.Contains(d, "\nkind: Pod\n") && strings.Contains(d, "name: tm-a") {
 				sbx = d
 			}
 		}
@@ -207,7 +207,7 @@ func TestThreatMatrix(t *testing.T) {
 	for _, p := range []string{"tm-listen", "tm-node-worker2", "tm-upstream"} {
 		e.waitPodReady(tmNS, p, 3*time.Minute)
 	}
-	a := g4Guest{name: "tm-a", pod: "tm-a", podUID: tmGet("pod", "tm-a", "{.metadata.uid}"), sbxUID: tmGet("sandboxes.agents.x-k8s.io", "tm-a", "{.metadata.uid}"),
+	a := g4Guest{name: "tm-a", pod: "tm-a", podUID: tmGet("pod", "tm-a", "{.metadata.uid}"), sbxUID: tmGet("sandboxes.boxe.ai", "tm-a", "{.metadata.uid}"),
 		ip: tmGet("pod", "tm-a", "{.status.podIP}"), node: tmGet("pod", "tm-a", "{.spec.nodeName}"),
 		spiffe: "spiffe://boxe.local/ns/" + tmNS + "/sandbox/tm-a"}
 	if a.node != tmNode {

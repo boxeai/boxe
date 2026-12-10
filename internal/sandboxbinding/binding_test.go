@@ -9,15 +9,15 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/boxeai/boxe/api/v1alpha1"
 )
 
 const (
-	ns       = "team-a"
-	podName  = "coding-dcxp8"
-	podUID   = types.UID("pod-uid")
-	sbxUID   = types.UID("sandbox-uid")
-	claimUID = types.UID("claim-uid")
-	poolUID  = types.UID("pool-uid")
+	ns      = "team-a"
+	podName = "coding-dcxp8"
+	podUID  = types.UID("pod-uid")
+	sbxUID  = types.UID("sandbox-uid")
 )
 
 var yes = true
@@ -30,11 +30,7 @@ func ref(apiVersion, kind, name string, uid types.UID, controller bool) metav1.O
 	return r
 }
 
-var (
-	sandboxCtrl = ref("agents.x-k8s.io/v1beta1", "Sandbox", podName, sbxUID, true)
-	claimRef    = ref("extensions.agents.x-k8s.io/v1beta1", "SandboxClaim", "alice-1", claimUID, true)
-	poolRef     = ref("extensions.agents.x-k8s.io/v1beta1", "SandboxWarmPool", "coding", poolUID, true)
-)
+var sandboxCtrl = ref(v1alpha1.GroupVersion.String(), "Sandbox", podName, sbxUID, true)
 
 // pod returns a running Sandbox pod with the given labels and annotations
 // (a nil map means none) owned by sandboxCtrl.
@@ -54,15 +50,9 @@ func pod(labels, annotations map[string]string, mutate ...func(*corev1.Pod)) *co
 	return p
 }
 
-func sandbox(owners ...metav1.OwnerReference) *metav1.ObjectMeta {
-	return &metav1.ObjectMeta{Namespace: ns, Name: podName, UID: sbxUID, OwnerReferences: owners}
+func sandbox() *metav1.ObjectMeta {
+	return &metav1.ObjectMeta{Namespace: ns, Name: podName, UID: sbxUID}
 }
-
-var (
-	claimedLabels = map[string]string{LabelClaimUID: string(claimUID), "boxe.ai/profile": "coding"}
-	claimedAnns   = map[string]string{AnnotationClaimName: "alice-1"}
-	warmLabels    = map[string]string{LabelWarmPoolSandbox: "abc", "boxe.ai/profile": "coding"}
-)
 
 func TestState(t *testing.T) {
 	tests := []struct {
@@ -71,68 +61,39 @@ func TestState(t *testing.T) {
 		sandbox *metav1.ObjectMeta
 		want    State
 	}{
-		// Step 1: owning Sandbox.
+		{"bound", pod(map[string]string{"boxe.ai/profile": "coding"}, nil), sandbox(), Bound},
 		{"no owner", pod(nil, nil, func(p *corev1.Pod) { p.OwnerReferences = nil }), sandbox(), NotSandbox},
 		{"sandbox missing", pod(nil, nil), nil, NotSandbox},
-		{"owner not controller", pod(nil, nil, func(p *corev1.Pod) {
-			p.OwnerReferences = []metav1.OwnerReference{ref("agents.x-k8s.io/v1beta1", "Sandbox", podName, sbxUID, false)}
-		}), sandbox(), NotSandbox},
-		{"two controllers", pod(nil, nil, func(p *corev1.Pod) {
-			p.OwnerReferences = append(p.OwnerReferences, ref("apps/v1", "ReplicaSet", "rs", "rs-uid", true))
-		}), sandbox(), NotSandbox},
 		{"controller is a ReplicaSet", pod(nil, nil, func(p *corev1.Pod) {
 			p.OwnerReferences = []metav1.OwnerReference{ref("apps/v1", "ReplicaSet", podName, sbxUID, true)}
 		}), sandbox(), NotSandbox},
 		{"Sandbox kind in another group", pod(nil, nil, func(p *corev1.Pod) {
 			p.OwnerReferences = []metav1.OwnerReference{ref("evil.example/v1", "Sandbox", podName, sbxUID, true)}
 		}), sandbox(), NotSandbox},
-		{"owner name differs from pod name", pod(nil, nil, func(p *corev1.Pod) {
-			p.OwnerReferences = []metav1.OwnerReference{ref("agents.x-k8s.io/v1beta1", "Sandbox", "other", sbxUID, true)}
-		}), sandbox(), NotSandbox},
 		{"sandbox UID differs (re-created)", pod(nil, nil), &metav1.ObjectMeta{Namespace: ns, Name: podName, UID: "new-uid"}, NotSandbox},
+		{"sandbox has empty UID", pod(nil, nil), &metav1.ObjectMeta{Namespace: ns, Name: podName, UID: ""}, NotSandbox},
 		{"sandbox in another namespace", pod(nil, nil), &metav1.ObjectMeta{Namespace: "other", Name: podName, UID: sbxUID}, NotSandbox},
-		{"any version of the group", pod(nil, nil, func(p *corev1.Pod) {
-			p.OwnerReferences = []metav1.OwnerReference{ref("agents.x-k8s.io/v1alpha1", "Sandbox", podName, sbxUID, true)}
-		}), sandbox(), Unclaimed},
 		{"non-controller owners besides the Sandbox are fine", pod(nil, nil, func(p *corev1.Pod) {
 			p.OwnerReferences = append(p.OwnerReferences, ref("v1", "ConfigMap", "x", "x", false))
-		}), sandbox(), Unclaimed},
-
-		// Step 4: no owner (orphaned, or written by hand): no identity.
-		{"no owner", pod(map[string]string{"app": "x"}, nil), sandbox(), Unclaimed},
-		{"no owner with claim-uid label", pod(map[string]string{LabelClaimUID: "u"}, nil), sandbox(), Ambiguous},
-		{"no owner with claim-name annotation", pod(nil, map[string]string{AnnotationClaimName: "n"}), sandbox(), Ambiguous},
-		{"no owner with warm-pool label", pod(map[string]string{LabelWarmPoolSandbox: ""}, nil), sandbox(), Ambiguous},
-		{"owner of another kind in extensions group is ignored", pod(nil, nil), sandbox(
-			ref("extensions.agents.x-k8s.io/v1beta1", "SandboxTemplate", "t", "t", false)), Unclaimed},
-		{"claim kind in another group is ignored", pod(nil, nil), sandbox(
-			ref("evil.example/v1", "SandboxClaim", "c", "c", true)), Unclaimed},
-
-		// Step 2: warm pool.
-		{"warm pool", pod(warmLabels, nil), sandbox(poolRef), Unclaimed},
-		{"warm pool without the warm label", pod(nil, nil), sandbox(poolRef), Unclaimed},
-		{"warm pool with claim-uid", pod(map[string]string{LabelClaimUID: string(claimUID)}, nil), sandbox(poolRef), Ambiguous},
-		{"warm pool with claim-name", pod(nil, claimedAnns), sandbox(poolRef), Ambiguous},
-		{"warm pool owner not controller still counts", pod(nil, nil), sandbox(
-			ref("extensions.agents.x-k8s.io/v1beta1", "SandboxWarmPool", "coding", poolUID, false)), Unclaimed},
-
-		// Step 2: contradictions.
-		{"claim and pool", pod(claimedLabels, claimedAnns), sandbox(claimRef, poolRef), Ambiguous},
-		{"two claims", pod(claimedLabels, claimedAnns), sandbox(claimRef,
-			ref("extensions.agents.x-k8s.io/v1beta1", "SandboxClaim", "bob", "bob-uid", false)), Ambiguous},
-		{"two pools", pod(nil, nil), sandbox(poolRef,
-			ref("extensions.agents.x-k8s.io/v1beta1", "SandboxWarmPool", "p2", "p2", false)), Ambiguous},
-
-		// Step 3: claimed.
-		{"claimed", pod(claimedLabels, claimedAnns), sandbox(claimRef), Claimed},
-		{"adoption in progress: no claim-uid yet", pod(warmLabels, nil), sandbox(claimRef), Unclaimed},
-		{"adoption in progress: claim-name but no claim-uid", pod(nil, claimedAnns), sandbox(claimRef), Unclaimed},
-		{"claimed but warm label still present", pod(map[string]string{
-			LabelClaimUID: string(claimUID), LabelWarmPoolSandbox: "abc"}, claimedAnns), sandbox(claimRef), Ambiguous},
-		{"claim-uid of another claim", pod(map[string]string{LabelClaimUID: "other"}, claimedAnns), sandbox(claimRef), Ambiguous},
-		{"claim-name of another claim", pod(claimedLabels, map[string]string{AnnotationClaimName: "bob"}), sandbox(claimRef), Ambiguous},
-		{"claim-uid without claim-name", pod(claimedLabels, nil), sandbox(claimRef), Ambiguous},
-		{"empty claim-uid label", pod(map[string]string{LabelClaimUID: ""}, claimedAnns), sandbox(claimRef), Ambiguous},
+		}), sandbox(), Bound},
+		{"owner not controller is ambiguous", pod(nil, nil, func(p *corev1.Pod) {
+			p.OwnerReferences = []metav1.OwnerReference{ref(v1alpha1.GroupVersion.String(), "Sandbox", podName, sbxUID, false)}
+		}), sandbox(), Ambiguous},
+		{"two controllers is ambiguous", pod(nil, nil, func(p *corev1.Pod) {
+			p.OwnerReferences = append(p.OwnerReferences, ref("apps/v1", "ReplicaSet", "rs", "rs-uid", true))
+		}), sandbox(), Ambiguous},
+		{"two boxe owners is ambiguous", pod(nil, nil, func(p *corev1.Pod) {
+			p.OwnerReferences = append(p.OwnerReferences, ref(v1alpha1.GroupVersion.String(), "Sandbox", "other", "other-uid", false))
+		}), sandbox(), Ambiguous},
+		{"owner name differs from pod name is ambiguous", pod(nil, nil, func(p *corev1.Pod) {
+			p.OwnerReferences = []metav1.OwnerReference{ref(v1alpha1.GroupVersion.String(), "Sandbox", "other", sbxUID, true)}
+		}), sandbox(), Ambiguous},
+		{"wrong apiVersion in boxe group is ambiguous", pod(nil, nil, func(p *corev1.Pod) {
+			p.OwnerReferences = []metav1.OwnerReference{ref("boxe.ai/v1beta1", "Sandbox", podName, sbxUID, true)}
+		}), sandbox(), Ambiguous},
+		{"empty owner UID is ambiguous", pod(nil, nil, func(p *corev1.Pod) {
+			p.OwnerReferences = []metav1.OwnerReference{ref(v1alpha1.GroupVersion.String(), "Sandbox", podName, "", true)}
+		}), sandbox(), Ambiguous},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -140,7 +101,7 @@ func TestState(t *testing.T) {
 			if got.State != tt.want {
 				t.Fatalf("state = %s, want %s", got.State, tt.want)
 			}
-			if got.State.HasIdentity() != (tt.want == Claimed) {
+			if got.State.HasIdentity() != (tt.want == Bound) {
 				t.Fatalf("HasIdentity = %v for %s", got.State.HasIdentity(), got.State)
 			}
 			if !got.State.HasIdentity() && (got.SPIFFEID != "" || got.IdentityName != "" || got.SandboxUID != "") {
@@ -151,24 +112,22 @@ func TestState(t *testing.T) {
 }
 
 func TestIdentityFields(t *testing.T) {
-	claimed := Compute(pod(claimedLabels, claimedAnns), sandbox(claimRef), "boxe.local")
+	bound := Compute(pod(map[string]string{"boxe.ai/profile": "coding"}, nil), sandbox(), "boxe.local")
 	want := Binding{
-		State: Claimed, Namespace: ns, SandboxName: podName, SandboxUID: sbxUID,
-		PodName: podName, PodUID: podUID, ClaimName: "alice-1", ClaimUID: claimUID,
-		IdentityName: "alice-1", SPIFFEID: "spiffe://boxe.local/ns/team-a/sandbox/alice-1",
-		SelectionLabels: map[string]string{"boxe.ai/profile": "coding", LabelSandbox: "alice-1"},
+		State: Bound, Namespace: ns, SandboxName: podName, SandboxUID: sbxUID,
+		PodName: podName, PodUID: podUID,
+		IdentityName: podName, SPIFFEID: "spiffe://boxe.local/ns/team-a/sandbox/coding-dcxp8",
+		SelectionLabels: map[string]string{"boxe.ai/profile": "coding", LabelSandbox: podName},
 		NodeName:        "boxe-worker", PodIP: "10.244.1.7", Active: true,
 	}
-	assertBinding(t, claimed, want)
+	assertBinding(t, bound, want)
 
-	// A Sandbox no claim owns has no identity: no names, no SPIFFE ID, no
-	// boxe.ai/sandbox.
-	orphan := Compute(pod(nil, nil), sandbox(), "example.org")
+	missing := Compute(pod(map[string]string{"boxe.ai/profile": "coding"}, nil), nil, "example.org")
 	want = Binding{
-		State: Unclaimed, Namespace: ns, PodName: podName, PodUID: podUID,
-		SelectionLabels: map[string]string{}, NodeName: "boxe-worker", PodIP: "10.244.1.7", Active: true,
+		State: NotSandbox, Namespace: ns, PodName: podName, PodUID: podUID,
+		SelectionLabels: map[string]string{"boxe.ai/profile": "coding"}, NodeName: "boxe-worker", PodIP: "10.244.1.7", Active: true,
 	}
-	assertBinding(t, orphan, want)
+	assertBinding(t, missing, want)
 }
 
 func assertBinding(t *testing.T, got, want Binding) {
@@ -221,15 +180,14 @@ func TestSelectionLabels(t *testing.T) {
 		"x.boxe.ai/profile":      "no",
 		"boxe.ai.evil/profile":   "no",
 		"sandbox.users.io/team":  "no",
-		LabelWarmPoolSandbox:     "no",
+		LabelFenced:              "true",
 		"app.kubernetes.io/name": "no",
 		"boxe.aiprofile":         "no",
 		"BOXE.DEV/profile":       "no",
 		"boxe.ai/sub/structured": "yes",
 	}, nil)
-	// Selection labels are reported in every state, including Ambiguous.
-	b := Compute(p, sandbox(), "boxe.local")
-	if b.State != Ambiguous {
+	b := Compute(p, nil, "boxe.local")
+	if b.State != NotSandbox {
 		t.Fatalf("state = %s", b.State)
 	}
 	want := map[string]string{"boxe.ai/profile": "coding", "boxe.ai/": "empty-name", "boxe.ai/sub/structured": "yes"}
@@ -243,17 +201,13 @@ func TestSelectionLabels(t *testing.T) {
 // in a label value.
 func TestSandboxLabel(t *testing.T) {
 	forged := func(p *corev1.Pod) { p.Labels = maps.Clone(p.Labels); p.Labels[LabelSandbox] = "victim" }
-	claimed := Compute(pod(claimedLabels, claimedAnns, forged), sandbox(claimRef), "boxe.local")
-	if claimed.State != Claimed || claimed.SelectionLabels[LabelSandbox] != "alice-1" {
-		t.Fatalf("claimed: state %s, labels %v; want boxe.ai/sandbox alice-1", claimed.State, claimed.SelectionLabels)
+	bound := Compute(pod(map[string]string{"boxe.ai/profile": "coding"}, nil, forged), sandbox(), "boxe.local")
+	if bound.State != Bound || bound.SelectionLabels[LabelSandbox] != podName {
+		t.Fatalf("bound: state %s, labels %v; want boxe.ai/sandbox %s", bound.State, bound.SelectionLabels, podName)
 	}
-	orphan := Compute(pod(nil, nil, func(p *corev1.Pod) { p.Labels = map[string]string{LabelSandbox: "victim"} }), sandbox(), "boxe.local")
-	if v, ok := orphan.SelectionLabels[LabelSandbox]; orphan.State != Unclaimed || ok {
-		t.Fatalf("no owner: state %s, boxe.ai/sandbox %q; want none", orphan.State, v)
-	}
-	unclaimed := Compute(pod(map[string]string{LabelSandbox: "victim"}, nil), sandbox(poolRef), "boxe.local")
-	if v, ok := unclaimed.SelectionLabels[LabelSandbox]; unclaimed.State != Unclaimed || ok {
-		t.Fatalf("unclaimed: state %s, boxe.ai/sandbox %q; want none", unclaimed.State, v)
+	unbound := Compute(pod(nil, nil, func(p *corev1.Pod) { p.Labels = map[string]string{LabelSandbox: "victim"} }), nil, "boxe.local")
+	if v, ok := unbound.SelectionLabels[LabelSandbox]; unbound.State != NotSandbox || ok {
+		t.Fatalf("missing sandbox: state %s, boxe.ai/sandbox %q; want none", unbound.State, v)
 	}
 
 	for _, tt := range []struct {

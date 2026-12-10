@@ -10,23 +10,21 @@
 // boxe chart, and the API server's audit log (hack/audit-up.sh). It shows
 // what needs a cluster, and what the front door does:
 //
-//   - boxectl sandbox create writes a boxe Sandbox (never a claim) of a
-//     SandboxClass, as sbc-alice, who has rights on boxe Sandboxes and none on
-//     SandboxClaims or agent-sandbox Sandboxes; boxe-controller makes the
-//     claim; create waits until the Sandbox's status says it is bound and
-//     ready, then prints its SPIFFE ID and its Accepted EgressPolicy, with
-//     no warnings; the SPIFFE ID and the policies are in the boxe Sandbox's
-//     own status;
+//   - boxectl sandbox create writes a boxe Sandbox of a SandboxClass, as
+//     sbc-alice, who has rights on boxe Sandboxes and none to create Pods;
+//     boxe-controller creates the Pod; create waits until the Sandbox's status
+//     says it is bound and ready, then prints its SPIFFE ID and its Accepted
+//     EgressPolicy, with no warnings; the SPIFFE ID and the policies are in
+//     the boxe Sandbox's own status;
 //
 //   - shell reaches the Guest (the Kata guest kernel, not the node's), and
 //     from it the allowed host answers while a host no rule allows does not;
 //
-//   - delete removes the boxe Sandbox, the claim, the agent-sandbox Sandbox
-//     and the pod;
+//   - delete removes the boxe Sandbox and the pod;
 //
 //   - boxectl runs as sbc-alice, whose kubeconfig impersonates nobody and
 //     who may not impersonate; the audit log shows sbc-alice creating the
-//     Sandbox and boxe-controller (not impersonating) creating the claim;
+//     Sandbox and boxe-controller (not impersonating) creating the pod;
 //
 //   - kubectl get box and kubectl get sandboxes.boxe.ai
 //     list boxe Sandboxes; what a bare "sandboxes" resolves to is logged,
@@ -218,13 +216,13 @@ func TestSandboxCLI(t *testing.T) {
 	if out, _ := sbcRun("", "kubectl", "--kubeconfig", kc, "auth", "can-i", "impersonate", "users"); strings.TrimSpace(out) != "no" {
 		t.Fatalf("%s may impersonate: %s", sbcUser, out)
 	}
-	// She may create boxe Sandboxes, and has no rights on claims.
+	// She may create boxe Sandboxes, and has no rights to create pods.
 	if out, _ := sbcRun("", "kubectl", "--kubeconfig", kc, "auth", "can-i", "create", "sandboxes.boxe.ai"); strings.TrimSpace(out) != "yes" {
 		t.Fatalf("%s may not create boxe Sandboxes: %s", sbcUser, out)
 	}
-	for _, verb := range []string{"create", "get", "list", "delete"} {
-		if out, _ := sbcRun("", "kubectl", "--kubeconfig", kc, "auth", "can-i", verb, "sandboxclaims.extensions.agents.x-k8s.io"); strings.TrimSpace(out) != "no" {
-			t.Fatalf("%s may %s SandboxClaims: %s", sbcUser, verb, out)
+	for _, verb := range []string{"create", "delete", "patch"} {
+		if out, _ := sbcRun("", "kubectl", "--kubeconfig", kc, "auth", "can-i", verb, "pods"); strings.TrimSpace(out) != "no" {
+			t.Fatalf("%s may %s pods: %s", sbcUser, verb, out)
 		}
 	}
 	auditStart := time.Now().Add(-time.Minute)
@@ -290,9 +288,9 @@ func TestSandboxCLI(t *testing.T) {
 	if got := sbcAdmin(t, "", "-n", sbcNS, "get", boxeRes, sbcClaim, "-o", "jsonpath={.metadata.managedFields[*].manager}"); !strings.Contains(got, "boxectl") {
 		t.Errorf("Sandbox not written by boxectl: managers %q", got)
 	}
-	if got := sbcAdmin(t, "", "-n", sbcNS, "get", "sandboxclaims.extensions.agents.x-k8s.io", sbcClaim, "-o",
+	if got := sbcAdmin(t, "", "-n", sbcNS, "get", "pod", sbcClaim, "-o",
 		"jsonpath={.metadata.managedFields[?(@.manager==\"boxe-controller\")].manager} {.metadata.ownerReferences[0].kind} {.metadata.ownerReferences[0].apiVersion}"); got != "boxe-controller Sandbox boxe.ai/v1alpha1" {
-		t.Errorf("claim not created by boxe-controller, owned by the boxe Sandbox: %q", got)
+		t.Errorf("Pod not created by boxe-controller, owned by the boxe Sandbox: %q", got)
 	}
 	sbcAudit(t, auditStart)
 	sbcNames(t)
@@ -333,14 +331,12 @@ func TestSandboxCLI(t *testing.T) {
 		t.Errorf("exec exit %d, want 7", r.code)
 	}
 
-	// delete removes the boxe Sandbox, the claim, the agent-sandbox Sandbox
-	// and the pod.
+	// delete removes the boxe Sandbox and the pod.
 	r = sbcBoxectl(t, bin, kc, "", "sandbox", "delete", sbcClaim)
 	if r.code != 0 {
 		t.Fatalf("delete: exit %d", r.code)
 	}
-	for _, o := range [][2]string{{boxeRes, sbcClaim}, {"sandboxclaims.extensions.agents.x-k8s.io", sbcClaim},
-		{"sandboxes.agents.x-k8s.io", s.Sandbox}, {"pod", s.Pod}} {
+	for _, o := range [][2]string{{boxeRes, sbcClaim}, {"pod", s.Pod}} {
 		sbcEventually(t, 3*time.Minute, o[0]+" "+o[1]+" gone after delete", func() bool {
 			out, err := sbcRun("", "kubectl", "--context", sbcCtx, "-n", sbcNS, "get", o[0], o[1])
 			return err != nil && strings.Contains(out, "NotFound")
@@ -380,8 +376,7 @@ func sbcAudit(t *testing.T, start time.Time) {
 		RequestReceivedTimestamp time.Time `json:"requestReceivedTimestamp"`
 	}
 	want := map[string]string{
-		"boxe.ai/sandboxes":                        sbcUser,
-		"extensions.agents.x-k8s.io/sandboxclaims": "system:serviceaccount:boxe-system:boxe-controller",
+		"boxe.ai/sandboxes": sbcUser,
 	}
 	got := map[string]string{}
 	sbcEventually(t, time.Minute, "the audit log records both creates", func() bool {

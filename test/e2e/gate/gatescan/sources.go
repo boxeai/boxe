@@ -61,7 +61,7 @@ func (p *Pool) stream(r io.ReaderAt, start, end int64, area string, where func(o
 		buf := make([]byte, n)
 		got, err := r.ReadAt(buf, off)
 		if got > 0 {
-			total += int64(min(int64(got), chunkSize))
+			total += min(int64(got), chunkSize)
 			limit := got
 			if got == int(n) && off+chunkSize < end {
 				limit = chunkSize
@@ -114,10 +114,10 @@ func (p *Pool) Files(root string, exclude []string) {
 		}
 		info, err := d.Info()
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // file vanished during live filesystem scan; skip it
 		}
 		if st, ok := info.Sys().(*syscall.Stat_t); ok {
-			k := [2]uint64{uint64(st.Dev), uint64(st.Ino)}
+			k := [2]uint64{uint64(st.Dev), st.Ino} //nolint:unconvert // st.Dev is int32 on darwin, uint64 on linux
 			if seen[k] {
 				return nil
 			}

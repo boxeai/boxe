@@ -152,7 +152,7 @@ func TestGoOIDCValidatesWithIssuerURLOnly(t *testing.T) {
 		if err := idt.Claims(&extra); err != nil {
 			t.Fatal(err)
 		}
-		if idt.Issuer != testIssuer || idt.Subject != "spiffe://boxe.local/ns/research/sandbox/alice-1" ||
+		if idt.Issuer != testIssuer || idt.Subject != "spiffe://boxe.local/ns/research/sandbox/sbx-1" ||
 			!slices.Equal(idt.Audience, []string{testAud}) || extra.Sandbox.SandboxUID != sbxUID || !idt.Expiry.Equal(resp.ExpireTime.AsTime()) {
 			t.Fatalf("token %+v %+v", idt, extra)
 		}
@@ -166,7 +166,7 @@ func TestGoOIDCValidatesWithIssuerURLOnly(t *testing.T) {
 		t.Fatal("go-oidc accepted another audience")
 	}
 	foreign := newTokenKeys(t, tokenKey(t, 1))
-	fc, _ := sandboxtoken.NewClaims(testIssuer, "spiffe://boxe.local/ns/research/sandbox/alice-1", testAud,
+	fc, _ := sandboxtoken.NewClaims(testIssuer, "spiffe://boxe.local/ns/research/sandbox/sbx-1", testAud,
 		sandboxtoken.SandboxClaim{Namespace: ns, SandboxName: podName, SandboxUID: sbxUID}, time.Now(), 10*time.Minute)
 	ftok, _, _ := foreign.Current().Sign(fc)
 	if _, err := verifier.Verify(ctx, ftok); err == nil {
@@ -211,7 +211,7 @@ func TestGoOIDCValidatesWithIssuerURLOnly(t *testing.T) {
 func TestIssuerDocuments(t *testing.T) {
 	_, keys := tokenFixture(t)
 	client, _ := issuerServer(t, keys)
-	get := func(method, path string) (*http.Response, string) {
+	get := func(method, path string) (int, http.Header, string) {
 		t.Helper()
 		req, _ := http.NewRequest(method, testIssuer+path, nil)
 		resp, err := client.Do(req)
@@ -220,36 +220,36 @@ func TestIssuerDocuments(t *testing.T) {
 		}
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
-		return resp, string(b)
+		return resp.StatusCode, resp.Header, string(b)
 	}
-	resp, body := get("GET", sandboxtoken.DiscoveryPath)
+	status, hdr, body := get("GET", sandboxtoken.DiscoveryPath)
 	var d map[string]any
-	if err := json.Unmarshal([]byte(body), &d); err != nil || resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/json" {
-		t.Fatalf("discovery %d %q %s", resp.StatusCode, resp.Header.Get("Content-Type"), body)
+	if err := json.Unmarshal([]byte(body), &d); err != nil || status != 200 || hdr.Get("Content-Type") != "application/json" {
+		t.Fatalf("discovery %d %q %s", status, hdr.Get("Content-Type"), body)
 	}
 	if d["issuer"] != testIssuer || d["jwks_uri"] != testIssuer+sandboxtoken.JWKSPath {
 		t.Fatalf("discovery %v", d)
 	}
-	resp, body = get("GET", sandboxtoken.JWKSPath)
-	if resp.StatusCode != 200 || !strings.Contains(body, `"kid":"`+keys.Current().Active+`"`) || !strings.Contains(body, `"alg":"RS256"`) || strings.Contains(body, `"d":`) {
-		t.Fatalf("jwks %d %s", resp.StatusCode, body)
+	status, _, body = get("GET", sandboxtoken.JWKSPath)
+	if status != 200 || !strings.Contains(body, `"kid":"`+keys.Current().Active+`"`) || !strings.Contains(body, `"alg":"RS256"`) || strings.Contains(body, `"d":`) {
+		t.Fatalf("jwks %d %s", status, body)
 	}
-	if resp, _ := get("HEAD", sandboxtoken.JWKSPath); resp.StatusCode != 200 {
-		t.Fatalf("HEAD %d", resp.StatusCode)
+	if status, _, _ := get("HEAD", sandboxtoken.JWKSPath); status != 200 {
+		t.Fatalf("HEAD %d", status)
 	}
-	if resp, _ := get("POST", sandboxtoken.JWKSPath); resp.StatusCode != http.StatusMethodNotAllowed {
-		t.Fatalf("POST %d", resp.StatusCode)
+	if status, _, _ := get("POST", sandboxtoken.JWKSPath); status != http.StatusMethodNotAllowed {
+		t.Fatalf("POST %d", status)
 	}
 	for _, p := range []string{"/", "/openid/v1/jwks/", "/.well-known/openid-configuration/x", "/keys"} {
-		if resp, _ := get("GET", p); resp.StatusCode != 404 {
-			t.Fatalf("GET %s: %d", p, resp.StatusCode)
+		if status, _, _ := get("GET", p); status != 404 {
+			t.Fatalf("GET %s: %d", p, status)
 		}
 	}
 	// No keys loaded: 503 for both, never an empty key set.
 	keys.p.Store(nil)
 	for _, p := range []string{sandboxtoken.DiscoveryPath, sandboxtoken.JWKSPath} {
-		if resp, _ := get("GET", p); resp.StatusCode != http.StatusServiceUnavailable {
-			t.Fatalf("GET %s without keys: %d", p, resp.StatusCode)
+		if status, _, _ := get("GET", p); status != http.StatusServiceUnavailable {
+			t.Fatalf("GET %s without keys: %d", p, status)
 		}
 	}
 	if _, err := IssuerHandler("http://insecure.test", keys); err == nil {

@@ -249,7 +249,6 @@ vm-down:
 cluster-up: vm-up
 	hack/kind-up.sh
 	hack/kata-up.sh
-	hack/agent-sandbox-up.sh
 	hack/cert-manager-up.sh
 	hack/audit-up.sh
 

@@ -24,7 +24,7 @@ import (
 	"k8s.io/utils/ptr"
 
 	identityv1 "github.com/boxeai/boxe/api/proto/boxe/identity/v1"
-	"github.com/boxeai/boxe/internal/sandboxbinding"
+	"github.com/boxeai/boxe/api/v1alpha1"
 	"github.com/boxeai/boxe/internal/sandboxtoken"
 )
 
@@ -41,7 +41,7 @@ var tokenReasons = []identityv1.FailureReason{
 	identityv1.FailureReason_CALLER_NOT_TOKEN_MINTER, identityv1.FailureReason_REQUEST_INVALID,
 	identityv1.FailureReason_SANDBOX_NOT_FOUND, identityv1.FailureReason_SANDBOX_UID_MISMATCH,
 	identityv1.FailureReason_POD_NOT_FOUND, identityv1.FailureReason_POD_NOT_RUNNING,
-	identityv1.FailureReason_SANDBOX_NOT_CLAIMED, identityv1.FailureReason_BINDING_AMBIGUOUS,
+	identityv1.FailureReason_BINDING_AMBIGUOUS,
 	identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED, identityv1.FailureReason_SANDBOX_IN_SYSTEM_NAMESPACE,
 	identityv1.FailureReason_DEPENDENCY_UNAVAILABLE, identityv1.FailureReason_SIGNING_FAILED,
 }
@@ -95,8 +95,8 @@ func tokenFixture(t *testing.T) (*fixture, *tokenKeys) {
 	runningSecond := secondPod()
 	runningSecond.Status.Phase = corev1.PodRunning
 	f := newFixture(t,
-		[]runtime.Object{claimedPod(), runningSecond},
-		[]runtime.Object{sandbox(podName, sbxUID, claimOwner), sandbox(second, secondUID, secondOwner)})
+		[]runtime.Object{boundPod(), runningSecond},
+		[]runtime.Object{sandbox(podName, sbxUID), sandbox(second, secondUID)})
 	keys := newTokenKeys(t, tokenKey(t, 0))
 	if err := f.srv.EnableTokens(testIssuer, keys); err != nil {
 		t.Fatal(err)
@@ -116,7 +116,7 @@ func tokenRequest(mutate ...func(*identityv1.MintSandboxTokenRequest)) *identity
 	return r
 }
 
-func TestMintSandboxTokenClaimed(t *testing.T) {
+func TestMintSandboxTokenBound(t *testing.T) {
 	for _, caller := range []string{egressID, awsID} {
 		t.Run(caller, func(t *testing.T) {
 			f, keys := tokenFixture(t)
@@ -130,15 +130,15 @@ func TestMintSandboxTokenClaimed(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := f.now.Truncate(time.Second)
-			want := sandboxtoken.SandboxClaim{Namespace: ns, SandboxName: podName, SandboxUID: sbxUID, ClaimName: claimNm, ClaimUID: claimUID}
-			if c.Issuer != testIssuer || c.Subject != "spiffe://boxe.local/ns/research/sandbox/alice-1" || c.Audience != testAud ||
+			want := sandboxtoken.SandboxClaim{Namespace: ns, SandboxName: podName, SandboxUID: sbxUID}
+			if c.Issuer != testIssuer || c.Subject != "spiffe://boxe.local/ns/research/sandbox/sbx-1" || c.Audience != testAud ||
 				!c.IssuedAt.Equal(now) || !c.Expiry.Equal(now.Add(900*time.Second)) || !c.NotBefore.Equal(now.Add(-time.Minute)) || c.Sandbox != want {
 				t.Fatalf("claims %+v", c)
 			}
 			if resp.KeyId != pool.Active || !resp.ExpireTime.AsTime().Equal(c.Expiry) || !resp.IssuedAt.AsTime().Equal(c.IssuedAt) {
 				t.Fatalf("response %v", resp)
 			}
-			wantID := &identityv1.SandboxIdentity{SpiffeId: c.Subject, Namespace: ns, SandboxName: podName, SandboxUid: sbxUID, PodUid: podUID, ClaimName: claimNm, ClaimUid: claimUID}
+			wantID := &identityv1.SandboxIdentity{SpiffeId: c.Subject, Namespace: ns, SandboxName: podName, SandboxUid: sbxUID, PodUid: podUID}
 			if resp.Identity.String() != wantID.String() {
 				t.Fatalf("identity %v, want %v", resp.Identity, wantID)
 			}
@@ -166,9 +166,8 @@ func TestMintSandboxTokenSecondAndLifetimes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if c.Subject != "spiffe://boxe.local/ns/research/sandbox/build-7" || c.Sandbox.ClaimName != second ||
-			c.Sandbox.ClaimUID != secondClaimUID || c.Sandbox.SandboxUID != secondUID ||
-			c.Expiry.Sub(c.IssuedAt) != time.Duration(secs)*time.Second {
+		if c.Subject != "spiffe://boxe.local/ns/research/sandbox/build-7" || c.Sandbox.SandboxName != second ||
+			c.Sandbox.SandboxUID != secondUID || c.Expiry.Sub(c.IssuedAt) != time.Duration(secs)*time.Second {
 			t.Fatalf("claims %+v", c)
 		}
 	}
@@ -293,7 +292,7 @@ func TestMintSandboxTokenChecks(t *testing.T) {
 		{name: "Sandbox read fails", setup: failGet("sandboxes"), code: codes.Unavailable, reason: identityv1.FailureReason_DEPENDENCY_UNAVAILABLE},
 
 		// 4. The Sandbox's UID.
-		{name: "re-created Sandbox (new UID)", setup: setSandbox(sandbox(podName, "a9f0e2b1-0000-4000-8000-000000000001", claimOwner)), code: codes.Aborted, reason: identityv1.FailureReason_SANDBOX_UID_MISMATCH},
+		{name: "re-created Sandbox (new UID)", setup: setSandbox(sandbox(podName, "a9f0e2b1-0000-4000-8000-000000000001")), code: codes.Aborted, reason: identityv1.FailureReason_SANDBOX_UID_MISMATCH},
 		{name: "caller's UID is stale", req: req(func(r *identityv1.MintSandboxTokenRequest) { r.SandboxUid = "a9f0e2b1-0000-4000-8000-000000000001" }), code: codes.Aborted, reason: identityv1.FailureReason_SANDBOX_UID_MISMATCH},
 		{name: "wrong UID of a Sandbox with no pod: UID first", setup: deletePod, req: req(func(r *identityv1.MintSandboxTokenRequest) { r.SandboxUid = "other" }), code: codes.Aborted, reason: identityv1.FailureReason_SANDBOX_UID_MISMATCH},
 
@@ -302,39 +301,28 @@ func TestMintSandboxTokenChecks(t *testing.T) {
 		{name: "pod read fails", setup: failGet("pods"), code: codes.Unavailable, reason: identityv1.FailureReason_DEPENDENCY_UNAVAILABLE},
 
 		// 6. Running.
-		{name: "pod pending", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Status.Phase = corev1.PodPending })), code: codes.FailedPrecondition, reason: identityv1.FailureReason_POD_NOT_RUNNING},
-		{name: "pod terminating", setup: setPod(claimedPod(func(p *corev1.Pod) { p.DeletionTimestamp = &now })), code: codes.FailedPrecondition, reason: identityv1.FailureReason_POD_NOT_RUNNING},
-		{name: "pod succeeded", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Status.Phase = corev1.PodSucceeded })), code: codes.FailedPrecondition, reason: identityv1.FailureReason_POD_NOT_RUNNING},
-		{name: "pod failed", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Status.Phase = corev1.PodFailed })), code: codes.FailedPrecondition, reason: identityv1.FailureReason_POD_NOT_RUNNING},
-		{name: "pod phase unknown", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Status.Phase = corev1.PodUnknown })), code: codes.FailedPrecondition, reason: identityv1.FailureReason_POD_NOT_RUNNING},
-		{name: "pod pending and unclaimed: running first", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Status.Phase = corev1.PodPending; p.Labels = nil })),
+		{name: "pod pending", setup: setPod(boundPod(func(p *corev1.Pod) { p.Status.Phase = corev1.PodPending })), code: codes.FailedPrecondition, reason: identityv1.FailureReason_POD_NOT_RUNNING},
+		{name: "pod terminating", setup: setPod(boundPod(func(p *corev1.Pod) { p.DeletionTimestamp = &now })), code: codes.FailedPrecondition, reason: identityv1.FailureReason_POD_NOT_RUNNING},
+		{name: "pod succeeded", setup: setPod(boundPod(func(p *corev1.Pod) { p.Status.Phase = corev1.PodSucceeded })), code: codes.FailedPrecondition, reason: identityv1.FailureReason_POD_NOT_RUNNING},
+		{name: "pod failed", setup: setPod(boundPod(func(p *corev1.Pod) { p.Status.Phase = corev1.PodFailed })), code: codes.FailedPrecondition, reason: identityv1.FailureReason_POD_NOT_RUNNING},
+		{name: "pod phase unknown", setup: setPod(boundPod(func(p *corev1.Pod) { p.Status.Phase = corev1.PodUnknown })), code: codes.FailedPrecondition, reason: identityv1.FailureReason_POD_NOT_RUNNING},
+		{name: "pod pending and unowned: running first", setup: setPod(boundPod(func(p *corev1.Pod) { p.Status.Phase = corev1.PodPending; p.OwnerReferences = nil })),
 			code: codes.FailedPrecondition, reason: identityv1.FailureReason_POD_NOT_RUNNING},
 
 		// 7. The binding.
-		{name: "pod has no owner", setup: setPod(claimedPod(func(p *corev1.Pod) { p.OwnerReferences = nil })), code: codes.NotFound, reason: identityv1.FailureReason_SANDBOX_NOT_FOUND},
-		{name: "pod owned by the previous Sandbox", setup: setPod(claimedPod(func(p *corev1.Pod) { p.OwnerReferences[0].UID = "old-sandbox-uid" })), code: codes.NotFound, reason: identityv1.FailureReason_SANDBOX_NOT_FOUND},
-		{name: "unclaimed warm-pool Sandbox", setup: func(t *testing.T, f *fixture, k *tokenKeys) {
-			setPod(claimedPod(func(p *corev1.Pod) {
-				p.Labels = map[string]string{sandboxbinding.LabelWarmPoolSandbox: "x"}
-				p.Annotations = nil
-			}))(t, f, k)
-			setSandbox(sandbox(podName, sbxUID, poolOwner))(t, f, k)
-		}, code: codes.FailedPrecondition, reason: identityv1.FailureReason_SANDBOX_NOT_CLAIMED},
-		{name: "Sandbox with no owner", setup: func(t *testing.T, f *fixture, k *tokenKeys) {
-			setPod(claimedPod(func(p *corev1.Pod) { p.Labels, p.Annotations = nil, nil }))(t, f, k)
-			setSandbox(sandbox(podName, sbxUID))(t, f, k)
-		}, code: codes.FailedPrecondition, reason: identityv1.FailureReason_SANDBOX_NOT_CLAIMED},
-		{name: "adoption in progress", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Labels = nil })), code: codes.FailedPrecondition, reason: identityv1.FailureReason_SANDBOX_NOT_CLAIMED},
-		{name: "claim UID label of another claim", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Labels[sandboxbinding.LabelClaimUID] = "other" })),
-			code: codes.FailedPrecondition, reason: identityv1.FailureReason_BINDING_AMBIGUOUS},
-		{name: "claim and warm pool owners", setup: setSandbox(sandbox(podName, sbxUID, claimOwner, poolOwner)), code: codes.FailedPrecondition, reason: identityv1.FailureReason_BINDING_AMBIGUOUS},
+		{name: "pod has no owner", setup: setPod(boundPod(func(p *corev1.Pod) { p.OwnerReferences = nil })), code: codes.NotFound, reason: identityv1.FailureReason_SANDBOX_NOT_FOUND},
+		{name: "pod owned by the previous Sandbox", setup: setPod(boundPod(func(p *corev1.Pod) { p.OwnerReferences[0].UID = "old-sandbox-uid" })), code: codes.NotFound, reason: identityv1.FailureReason_SANDBOX_NOT_FOUND},
+		{name: "two Sandbox owners on pod", setup: setPod(boundPod(func(p *corev1.Pod) {
+			p.OwnerReferences = append(p.OwnerReferences, metav1.OwnerReference{APIVersion: v1alpha1.GroupVersion.String(), Kind: "Sandbox", Name: "other", UID: "other-uid"})
+		})), code: codes.FailedPrecondition, reason: identityv1.FailureReason_BINDING_AMBIGUOUS},
+		{name: "non-controller Sandbox owner on pod", setup: setPod(boundPod(func(p *corev1.Pod) { p.OwnerReferences[0].Controller = nil })), code: codes.FailedPrecondition, reason: identityv1.FailureReason_BINDING_AMBIGUOUS},
 
 		// 8. RuntimeClass and system namespace.
-		{name: "disallowed runtimeClass", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = ptr.To("runc") })), code: codes.PermissionDenied, reason: identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED},
-		{name: "unset runtimeClass", setup: setPod(claimedPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = nil })), code: codes.PermissionDenied, reason: identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED},
+		{name: "disallowed runtimeClass", setup: setPod(boundPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = ptr.To("runc") })), code: codes.PermissionDenied, reason: identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED},
+		{name: "unset runtimeClass", setup: setPod(boundPod(func(p *corev1.Pod) { p.Spec.RuntimeClassName = nil })), code: codes.PermissionDenied, reason: identityv1.FailureReason_RUNTIME_CLASS_NOT_ALLOWED},
 		{name: "pod in kube-system", req: req(func(r *identityv1.MintSandboxTokenRequest) { r.Namespace = "kube-system" }), setup: func(t *testing.T, f *fixture, _ *tokenKeys) {
-			p := claimedPod(func(p *corev1.Pod) { p.Namespace = "kube-system" })
-			s := sandbox(podName, sbxUID, claimOwner)
+			p := boundPod(func(p *corev1.Pod) { p.Namespace = "kube-system" })
+			s := sandbox(podName, sbxUID)
 			s.Namespace = "kube-system"
 			_ = f.pods.Tracker().Add(p)
 			_ = f.sbx.Tracker().Create(SandboxGVR, s, s.Namespace)

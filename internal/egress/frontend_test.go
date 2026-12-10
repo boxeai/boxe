@@ -291,8 +291,13 @@ func TestFrontendConnectDNSAndImmediateNarrowing(t *testing.T) {
 		Header: http.Header{"Proxy-Authorization": {"Bearer " + validToken}},
 		Body:   pr,
 	})
-	if err != nil || connResp.StatusCode != http.StatusOK {
-		t.Fatalf("CONNECT: resp=%v err=%v", connResp, err)
+	if err != nil {
+		t.Fatalf("CONNECT: err=%v", err)
+		return
+	}
+	defer connResp.Body.Close()
+	if connResp.StatusCode != http.StatusOK {
+		t.Fatalf("CONNECT: resp=%v", connResp)
 	}
 	if _, err := pw.Write([]byte("ping")); err != nil {
 		t.Fatal(err)
@@ -318,10 +323,10 @@ func TestFrontendConnectDNSAndImmediateNarrowing(t *testing.T) {
 
 	// The open CONNECT stream must terminate immediately!
 	readDone := make(chan struct{})
-	go func() {
+	go func(r io.Reader) {
 		defer close(readDone)
-		_, _ = io.ReadAll(connResp.Body)
-	}()
+		_, _ = io.ReadAll(r)
+	}(connResp.Body)
 	select {
 	case <-readDone:
 	case <-time.After(3 * time.Second):
@@ -391,7 +396,7 @@ func TestFrontendDNSRateLimitEmitsDecisionEvent(t *testing.T) {
 	_ = qb.Question(dnsmessage.Question{Name: dnsmessage.MustNewName("blocked.example."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET})
 	qRaw, _ := qb.Finish()
 
-	sendDNS := func() *http.Response {
+	sendDNS := func() (int, http.Header) {
 		t.Helper()
 		resp, err := cc.RoundTrip(&http.Request{
 			Method: http.MethodPost,
@@ -409,17 +414,16 @@ func TestFrontendDNSRateLimitEmitsDecisionEvent(t *testing.T) {
 		}
 		_, _ = io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		return resp
+		return resp.StatusCode, resp.Header
 	}
 
 	for i := range 2 {
-		if resp := sendDNS(); resp.StatusCode != http.StatusOK {
-			t.Fatalf("query %d: status=%d, want 200", i, resp.StatusCode)
+		if status, _ := sendDNS(); status != http.StatusOK {
+			t.Fatalf("query %d: status=%d, want 200", i, status)
 		}
 	}
-	limited := sendDNS()
-	if limited.StatusCode != http.StatusTooManyRequests || limited.Header.Get(DenyReasonHeader) != string(ReasonRateLimited) {
-		t.Fatalf("rate-limited query: status=%d reason=%q, want 429 %q", limited.StatusCode, limited.Header.Get(DenyReasonHeader), ReasonRateLimited)
+	if status, hdr := sendDNS(); status != http.StatusTooManyRequests || hdr.Get(DenyReasonHeader) != string(ReasonRateLimited) {
+		t.Fatalf("rate-limited query: status=%d reason=%q, want 429 %q", status, hdr.Get(DenyReasonHeader), ReasonRateLimited)
 	}
 
 	dnsMu.Lock()
@@ -559,19 +563,24 @@ func TestFrontendConnectClosesWithoutClientHalfClose(t *testing.T) {
 				Header: http.Header{"Proxy-Authorization": {"Bearer " + validToken}},
 				Body:   pr,
 			})
-			if err != nil || resp.StatusCode != http.StatusOK {
-				t.Fatalf("CONNECT: resp=%v err=%v", resp, err)
+			if err != nil {
+				t.Fatalf("CONNECT: err=%v", err)
+				return
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("CONNECT: resp=%v", resp)
 			}
 			type result struct {
 				body string
 				err  error
 			}
 			ch := make(chan result, 1)
-			go func() {
-				b, rerr := io.ReadAll(resp.Body)
-				_ = resp.Body.Close()
+			go func(r io.ReadCloser) {
+				b, rerr := io.ReadAll(r)
+				_ = r.Close()
 				ch <- result{string(b), rerr}
-			}()
+			}(resp.Body)
 			select {
 			case got := <-ch:
 				if got.err != nil || got.body != tcCase.want {

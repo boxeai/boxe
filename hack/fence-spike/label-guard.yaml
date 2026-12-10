@@ -1,4 +1,4 @@
-# Nobody but the platform (here kubernetes-admin; in boxe, agent-sandbox's
+# Nobody but the platform (here kubernetes-admin; in boxe, boxe-controller)
 # controller and boxe-controller) adds, changes or removes boxe.ai/sandbox on
 # an existing pod. A pod is fenced from creation or never: relabelling a
 # running pod leaves it unfenced while the CNI catches up (about 24 s on

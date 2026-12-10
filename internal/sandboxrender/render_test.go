@@ -379,26 +379,21 @@ func TestValidateClass(t *testing.T) {
 	}
 }
 
-func TestBackendObjects(t *testing.T) {
+func TestPodRender(t *testing.T) {
 	sb := box(v1alpha1.SandboxSpec{})
-	tm, err := Template(sb, render(t, agentClass(), sb))
-	if err != nil {
-		t.Fatal(err)
+	p, ref := Pod(agentClass(), sb, settings)
+	if ref != nil {
+		t.Fatalf("unexpected refusal: %v", ref)
 	}
-	if tm.GetName() != "boxe-11111111-2222-3333-4444-555555555555" || len(tm.GetName()) != 41 || tm.GetNamespace() != "research" || !Controls(sb, tm) {
-		t.Fatalf("template %s %v", tm.GetName(), tm.GetOwnerReferences())
+	if p.Name != sb.Name || p.Namespace != sb.Namespace || !Controls(sb, p) {
+		t.Fatalf("pod metadata %s/%s %v", p.Namespace, p.Name, p.OwnerReferences)
 	}
-	if len(tm.GetLabels()) != 0 || len(tm.GetAnnotations()) != 0 {
-		t.Fatalf("template metadata %v %v", tm.GetLabels(), tm.GetAnnotations())
-	}
-	pool := WarmPool(sb)
-	spec := pool.Object["spec"].(map[string]any)
-	if spec["replicas"] != int64(0) || !Controls(sb, pool) {
-		t.Fatalf("pool %v", pool.Object)
+	if p.Labels[LabelClass] != "agent" || p.Labels["boxe.ai/profile"] != "coding" || len(p.Annotations) != 0 {
+		t.Fatalf("pod metadata labels=%v annotations=%v", p.Labels, p.Annotations)
 	}
 	other := *sb
 	other.UID = "other"
-	if Controls(&other, tm) {
+	if Controls(&other, p) {
 		t.Fatal("another Sandbox controls it")
 	}
 }

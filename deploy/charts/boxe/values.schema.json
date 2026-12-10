@@ -112,6 +112,33 @@
         }
       }
     },
+    "egress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "blockedCidrs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/nonEmpty"
+          }
+        }
+      }
+    },
+    "addons": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "identity": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
     "platform": {
       "type": "object",
       "additionalProperties": false,

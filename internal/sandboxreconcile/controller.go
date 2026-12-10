@@ -19,10 +19,8 @@ import (
 )
 
 // Controller runs the Reconciler for every boxe Sandbox: on each change to
-// a Sandbox, to a claim, to its agent-sandbox Sandbox, or to a claimed pod
-// (so a Sandbox turns Ready as soon as its pod is Running and Ready),
-// and again after the delay each reconcile asks for. The informers only say
-// which Sandbox to look at; Reconcile reads what it decides from the API server.
+// a Sandbox or a Pod (so a Sandbox turns Ready as soon as its Pod is Running
+// and Ready), and again after the delay each reconcile asks for.
 type Controller struct {
 	R       *Reconciler
 	Workers int
@@ -33,7 +31,7 @@ type Controller struct {
 // Ready reports whether the informers have synced.
 func (c *Controller) Ready() error {
 	if !c.synced.Load() {
-		return errors.New("the boxe Sandbox, SandboxClaim, SandboxClass and claimed pod watches have not synced")
+		return errors.New("the boxe Sandbox, SandboxClass and Pod watches have not synced")
 	}
 	return nil
 }
@@ -47,7 +45,6 @@ func (c *Controller) Run(ctx context.Context) {
 	}()
 	f := dynamicinformer.NewDynamicSharedInformerFactory(c.R.Dynamic, 10*time.Minute)
 	boxes := f.ForResource(sandboxcli.BoxeSandboxGVR).Informer()
-	claims := f.ForResource(sandboxbinding.ClaimGVR).Informer()
 	classes := f.ForResource(ClassGVR).Informer()
 	cq := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
 	go func() {
@@ -74,55 +71,32 @@ func (c *Controller) Run(ctx context.Context) {
 			q.Add(cache.ObjectName{Namespace: m.GetNamespace(), Name: m.GetName()})
 		}
 	}
-	h := cache.ResourceEventHandlerFuncs{AddFunc: enqueue, UpdateFunc: func(_, n any) { enqueue(n) }, DeleteFunc: enqueue}
-	_, _ = boxes.AddEventHandler(h)
-	// A claim's change is its same-named Sandbox's, owned or not: an
-	// unowned claim going away lets the Sandbox claim.
-	_, _ = claims.AddEventHandler(h)
-	_ = claims.AddIndexers(cache.Indexers{byUID: func(obj any) ([]string, error) {
-		if m, err := metaOf(obj); err == nil {
-			return []string{string(m.GetUID())}, nil
-		}
-		return nil, nil
-	}})
+	_, _ = boxes.AddEventHandler(cache.ResourceEventHandlerFuncs{AddFunc: enqueue, UpdateFunc: func(_, n any) { enqueue(n) }, DeleteFunc: enqueue})
 
-	// A claimed pod's change (scheduled, running, Ready) is its claim's
-	// Sandbox's: the pod carries the claim's UID, and the claim the
-	// Sandbox's name.
-	kf := informers.NewSharedInformerFactoryWithOptions(c.R.Kube, 10*time.Minute,
-		informers.WithTweakListOptions(func(o *metav1.ListOptions) { o.LabelSelector = sandboxbinding.LabelClaimUID }))
+	kf := informers.NewSharedInformerFactory(c.R.Kube, 10*time.Minute)
 	pods := kf.Core().V1().Pods().Informer()
-	enqueueClaimOf := func(pod *corev1.Pod) {
-		objs, _ := claims.GetIndexer().ByIndex(byUID, pod.Labels[sandboxbinding.LabelClaimUID])
-		for _, o := range objs {
-			enqueue(o)
+	enqueuePod := func(obj any) {
+		if d, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+			obj = d.Obj
+		}
+		p, ok := obj.(*corev1.Pod)
+		if !ok {
+			return
+		}
+		key := p.Namespace + "/" + p.Name
+		if _, exists, _ := boxes.GetIndexer().GetByKey(key); exists || sandboxbinding.SandboxName(p) != "" {
+			q.Add(cache.ObjectName{Namespace: p.Namespace, Name: p.Name})
 		}
 	}
 	_, _ = pods.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc:    func(o any) { podOf(o, enqueueClaimOf) },
-		UpdateFunc: func(_, n any) { podOf(n, enqueueClaimOf) },
+		AddFunc:    enqueuePod,
+		UpdateFunc: func(_, n any) { enqueuePod(n) },
+		DeleteFunc: enqueuePod,
 	})
-	// The agent-sandbox Sandbox's status (its Ready condition, the pod's
-	// phase as it reports it) is what a boxe Sandbox's status is made from:
-	// its change is the claim's Sandbox's too. It carries the claim's UID.
-	af := dynamicinformer.NewFilteredDynamicSharedInformerFactory(c.R.Dynamic, 10*time.Minute, "",
-		func(o *metav1.ListOptions) { o.LabelSelector = sandboxbinding.LabelClaimUID })
-	agents := af.ForResource(sandboxbinding.SandboxGVR).Informer()
-	enqueueByClaimUID := func(obj any) {
-		if m, err := metaOf(obj); err == nil {
-			objs, _ := claims.GetIndexer().ByIndex(byUID, m.GetLabels()[sandboxbinding.LabelClaimUID])
-			for _, o := range objs {
-				enqueue(o)
-			}
-		}
-	}
-	_, _ = agents.AddEventHandler(cache.ResourceEventHandlerFuncs{AddFunc: enqueueByClaimUID, UpdateFunc: func(_, n any) { enqueueByClaimUID(n) }})
 
 	f.Start(ctx.Done())
 	kf.Start(ctx.Done())
-	af.Start(ctx.Done())
-	if !cache.WaitForCacheSync(ctx.Done(), boxes.HasSynced, claims.HasSynced, classes.HasSynced,
-		pods.HasSynced, agents.HasSynced) {
+	if !cache.WaitForCacheSync(ctx.Done(), boxes.HasSynced, classes.HasSynced, pods.HasSynced) {
 		return
 	}
 	c.synced.Store(true)
@@ -161,9 +135,6 @@ func (c *Controller) work(ctx context.Context, q workqueue.TypedRateLimitingInte
 	return true
 }
 
-// workClass writes one SandboxClass's Accepted condition. A class is
-// looked at again every resync, so a change to the install's settings
-// reaches its condition after a restart.
 func (c *Controller) workClass(ctx context.Context, q workqueue.TypedRateLimitingInterface[string]) bool {
 	name, quit := q.Get()
 	if quit {
@@ -180,14 +151,6 @@ func (c *Controller) workClass(ctx context.Context, q workqueue.TypedRateLimitin
 	}
 	q.Forget(name)
 	return true
-}
-
-const byUID = "uid"
-
-func podOf(obj any, f func(*corev1.Pod)) {
-	if p, ok := obj.(*corev1.Pod); ok {
-		f(p)
-	}
 }
 
 func metaOf(obj any) (metav1.Object, error) {

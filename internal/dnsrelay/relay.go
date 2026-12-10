@@ -38,6 +38,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"strings"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -136,6 +137,9 @@ func (r *Relay) Handle(ctx context.Context, b sandboxbinding.Binding, raw []byte
 	if err != nil {
 		return answer(ReasonPolicyUnknown, dnsmessage.RCodeServerFailure)
 	}
+	if qname := strings.TrimSuffix(strings.ToLower(qr.q.Name.String()), "."); qname == "localhost" || strings.HasSuffix(qname, ".localhost") {
+		return answer(ReasonNameNotCovered, dnsmessage.RCodeNameError)
+	}
 	d := pol.DecideName(qr.q.Name.String())
 	switch d.Reason {
 	case policy.ReasonAllowed:
@@ -206,6 +210,7 @@ func (r *Relay) forward(ctx context.Context, qr query, transport string) ([]byte
 			if i+1 < len(r.cfg.Upstreams) {
 				continue
 			}
+		default:
 		}
 		return resp, hdr.RCode, nil
 	}
@@ -239,7 +244,7 @@ func exchangeUDP(ctx context.Context, up netip.AddrPort, q []byte, id uint16, qu
 		n, err := c.Read(buf)
 		if err != nil {
 			if mismatch != nil {
-				return nil, fmt.Errorf("%w (and: %v)", err, mismatch)
+				return nil, fmt.Errorf("%w (and: %w)", err, mismatch)
 			}
 			return nil, err
 		}

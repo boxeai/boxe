@@ -147,9 +147,7 @@ jobs:
         helm upgrade --install kata-deploy oci://ghcr.io/kata-containers/kata-deploy-charts/kata-deploy --version 4.4.0 \
           --namespace kube-system -f kata-values.yaml --wait --timeout 15m
         kubectl -n kube-system rollout status ds/kata-deploy --timeout=15m
-        kubectl apply --server-side -f https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.12/sandbox-with-extensions.yaml
         kubectl apply --server-side -f https://github.com/cert-manager/cert-manager/releases/download/v1.20.2/cert-manager.yaml
-        kubectl -n agent-sandbox-system rollout status deploy --timeout=180s
         kubectl -n cert-manager rollout status deploy --timeout=180s
         kubectl get runtimeclass kata-qemu
     # "Publish the public roots": clones the release and enters the clone,

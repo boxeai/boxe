@@ -28,6 +28,8 @@ func (t CredentialType) String() string {
 	switch t {
 	case CredentialAWSSigV4:
 		return "resignAwsSigV4"
+	case CredentialReplaceHeaders:
+		return "replaceHeaders"
 	}
 	return "replaceHeaders"
 }
@@ -92,6 +94,7 @@ func (c *Credential) String() string {
 			s += fmt.Sprintf(" (endpoint %s/%s)", c.Endpoint.Region, c.Endpoint.Service)
 		}
 		return s
+	case CredentialReplaceHeaders:
 	}
 	parts := make([]string, len(c.Headers))
 	for i, h := range c.Headers {

@@ -4,10 +4,9 @@
 // RBAC-only shell access on kind, from Kata Guests, in namespace boxe-e2e-gate4
 // (testdata in test/e2e/gate4):
 //
-//  1. On the pinned agent-sandbox version: the controller runs the
-//     version deploy/agent-sandbox pins; deleting a claim deletes its
-//     Sandbox and pod, and a later claim of the same name gets a new
-//     Sandbox, never the old one.
+//  1. Sandbox deletion and recreation: deleting a Sandbox deletes its
+//     Pod, and a later Sandbox of the same name gets fresh Sandbox and Pod
+//     UIDs, never the old ones.
 //  2. No direct path between two Sandboxes, on one node (A and B) and
 //     across nodes (A and C, both ways), nor from a Sandbox to either
 //     node's own address: TCP gets the Egress Gateway's refusal and a
@@ -78,7 +77,10 @@ func g4Kubectl(stdin string, args ...string) (string, error) {
 
 func g4Get(t *testing.T, kind, name, path string) string {
 	t.Helper()
-	out, _ := dlTry("-n", g4NS, "get", kind, name, "-o", "jsonpath="+path)
+	out, err := dlTry("-n", g4NS, "get", kind, name, "-o", "jsonpath="+path)
+	if err != nil {
+		return ""
+	}
 	return strings.TrimSpace(out)
 }
 
@@ -186,7 +188,7 @@ func g4Start(t *testing.T, r *g4Setup) {
 	e2eApplyBackendYAML(t, manifests)
 	guest := func(name string) g4Guest {
 		e.waitPodReady(g4NS, name, 6*time.Minute)
-		g := g4Guest{name: name, pod: name, podUID: g4Get(t, "pod", name, "{.metadata.uid}"), sbxUID: g4Get(t, "sandboxes.agents.x-k8s.io", name, "{.metadata.uid}"),
+		g := g4Guest{name: name, pod: name, podUID: g4Get(t, "pod", name, "{.metadata.uid}"), sbxUID: g4Get(t, "sandboxes.boxe.ai", name, "{.metadata.uid}"),
 			ip: g4Get(t, "pod", name, "{.status.podIP}"), node: g4Get(t, "pod", name, "{.spec.nodeName}"),
 			spiffe: "spiffe://boxe.local/ns/" + g4NS + "/sandbox/" + name}
 		t.Logf("Sandbox %s: pod %s, %s on %s", name, g.podUID, g.ip, g.node)
@@ -214,7 +216,7 @@ func TestSandboxIsolation(t *testing.T) {
 	r := g4Begin(t)
 	e, run := r.e, r.run
 
-	t.Run("claim-deletion-on-the-pinned-agent-sandbox", func(t *testing.T) {
+	t.Run("sandbox-deletion-recreates-fresh-uids", func(t *testing.T) {
 		g4D3(t)
 	})
 
@@ -234,58 +236,42 @@ func TestSandboxShellRBAC(t *testing.T) {
 	})
 }
 
-// g4D3: claim deletion, on the pinned agent-sandbox version.
+// g4D3: Sandbox deletion and same-name recreation produce fresh UIDs and Pods.
 func g4D3(t *testing.T) {
-	m, err := os.ReadFile(filepath.Join(dlRoot, "deploy/agent-sandbox/sandbox-with-extensions.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pin := regexp.MustCompile(`registry\.k8s\.io/agent-sandbox/agent-sandbox-controller:v[0-9.]+`).FindString(string(m))
-	live := dlKubectl(t, "-n", "agent-sandbox-system", "get", "deploy", "-o", "jsonpath={..image}")
-	if pin == "" || !strings.Contains(live, pin) {
-		t.Fatalf("agent-sandbox controller runs %q, the repo pins %q", live, pin)
-	}
-	t.Logf("agent-sandbox controller: %s (pinned)", pin)
-
 	e2eApplyBackendFile(t, "test/e2e/gate4/d3.yaml")
 	defer func() {
-		_, _ = dlTry("-n", g4NS, "delete", "sandboxclaim", "--all", "--wait=true", "--timeout=120s")
-		_, _ = dlTry("-n", g4NS, "delete", "sandboxwarmpool,sandboxtemplate", "g4-warm", "--wait=true", "--timeout=120s")
-		dlEventually(t, 3*time.Minute, "the claim-deletion Guests are gone", func() (bool, string) {
+		_, _ = dlTry("-n", g4NS, "delete", "sandboxes.boxe.ai", "--all", "--wait=true", "--timeout=120s")
+		_, _ = dlTry("delete", "sandboxclasses.boxe.ai", "g4-d3", "--ignore-not-found")
+		dlEventually(t, 3*time.Minute, "the deletion Guests are gone", func() (bool, string) {
 			out, _ := dlTry("-n", g4NS, "get", "pods", "-o", "jsonpath={.items[*].metadata.name}")
 			return strings.TrimSpace(out) == "", out
 		})
 	}()
-	claim := func(tag string) (sbx, sbxUID, podUID string) {
-		y := "apiVersion: extensions.agents.x-k8s.io/v1beta1\nkind: SandboxClaim\nmetadata: {name: g4-d3}\n" +
-			"spec:\n  warmPoolRef: {name: g4-warm}\n"
-		if out, err := g4Kubectl(y, append(asBoxeController, "-n", g4NS, "create", "-f", "-")...); err != nil {
-			t.Fatalf("claim (%s): %v\n%s", tag, err, out)
+	create := func(tag string) (sbx, sbxUID, podUID string) {
+		y := "apiVersion: boxe.ai/v1alpha1\nkind: Sandbox\nmetadata: {name: g4-d3}\n" +
+			"spec:\n  className: g4-d3\n  args: [sleep, \"3600\"]\n"
+		if out, err := g4Kubectl(y, "--as=alice", "-n", g4NS, "create", "-f", "-"); err != nil {
+			t.Fatalf("create (%s): %v\n%s", tag, err, out)
 		}
-		dlEventually(t, 5*time.Minute, "claim g4-d3 ("+tag+") adopts a Sandbox with a running pod", func() (bool, string) {
-			uid := g4Get(t, "sandboxclaim", "g4-d3", "{.metadata.uid}")
-			sbx = g4Get(t, "sandboxclaim", "g4-d3", "{.status.sandbox.name}")
-			if sbx == "" {
-				return false, "no Sandbox"
-			}
-			return g4Get(t, "pod", sbx, `{.metadata.labels.agents\.x-k8s\.io/claim-uid}`) == uid && g4Get(t, "pod", sbx, "{.status.phase}") == "Running", sbx
+		dlEventually(t, 5*time.Minute, "Sandbox g4-d3 ("+tag+") has a running pod", func() (bool, string) {
+			return g4Get(t, "pod", "g4-d3", "{.status.phase}") == "Running", g4Get(t, "pod", "g4-d3", "{.status.phase}")
 		})
-		return sbx, g4Get(t, "sandboxes.agents.x-k8s.io", sbx, "{.metadata.uid}"), g4Get(t, "pod", sbx, "{.metadata.uid}")
+		return "g4-d3", g4Get(t, "sandboxes.boxe.ai", "g4-d3", "{.metadata.uid}"), g4Get(t, "pod", "g4-d3", "{.metadata.uid}")
 	}
 
-	sbx1, sbxUID1, podUID1 := claim("first")
-	if out, err := g4Kubectl("", "-n", g4NS, "--as=alice", "delete", "sandboxclaim", "g4-d3", "--wait=true", "--timeout=120s"); err != nil {
+	sbx1, sbxUID1, podUID1 := create("first")
+	if out, err := g4Kubectl("", "-n", g4NS, "--as=alice", "delete", "sandboxes.boxe.ai", "g4-d3", "--wait=true", "--timeout=120s"); err != nil {
 		t.Fatalf("delete as alice: %v\n%s", err, out)
 	}
 	dlEventually(t, 3*time.Minute, "first Sandbox "+sbx1+" and its pod are deleted", func() (bool, string) {
-		s := g4Get(t, "sandboxes.agents.x-k8s.io", sbx1, "{.metadata.uid}")
+		s := g4Get(t, "sandboxes.boxe.ai", sbx1, "{.metadata.uid}")
 		p := g4Get(t, "pod", sbx1, "{.metadata.uid}")
-		return s != sbxUID1 && p != podUID1, "sandbox " + s + " pod " + p
+		return s == "" && p == "" && s != sbxUID1 && p != podUID1, "sandbox " + s + " pod " + p
 	})
-	// The same claim name again: the Sandbox must be new, never the old one.
-	sbx2, sbxUID2, podUID2 := claim("second")
+	// The same Sandbox name again: the Sandbox and Pod must be new, never the old ones.
+	sbx2, sbxUID2, podUID2 := create("second")
 	if sbxUID2 == sbxUID1 || podUID2 == podUID1 {
-		t.Fatalf("second claim got first Sandbox %s (%s)", sbx2, sbxUID2)
+		t.Fatalf("second Sandbox got first UID %s (%s vs %s)", sbx2, sbxUID2, podUID2)
 	}
 }
 

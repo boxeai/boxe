@@ -29,7 +29,6 @@ const (
 	ReasonPodNotFound              Reason = "pod_not_found"
 	ReasonPodUIDMismatch           Reason = "pod_uid_mismatch"
 	ReasonPodNotActive             Reason = "pod_not_active"
-	ReasonSandboxNotClaimed        Reason = "sandbox_not_claimed"
 	ReasonBindingAmbiguous         Reason = "binding_ambiguous"
 	ReasonPolicyUnknown            Reason = "policy_unknown"
 	ReasonNoEgressPolicy           Reason = "no_egress_policy"
@@ -39,6 +38,7 @@ const (
 	ReasonSNIMissing               Reason = "sni_missing"
 	ReasonProtocolUnsupported      Reason = "protocol_unsupported"
 	ReasonHostSNIMismatch          Reason = "host_sni_mismatch"
+	ReasonSSRFBlocked              Reason = "ssrf_blocked"
 	ReasonRequestMalformed         Reason = "request_malformed"
 	ReasonRouteNotMatched          Reason = "route_not_matched"
 	ReasonPathNotCanonical         Reason = "path_not_canonical"
@@ -98,7 +98,6 @@ type EventSandbox struct {
 	SandboxName string `json:"sandbox_name"`
 	SandboxUID  string `json:"sandbox_uid"`
 	PodUID      string `json:"pod_uid"`
-	ClaimUID    string `json:"claim_uid,omitempty"`
 }
 
 // EventPolicy is the Egress Policy whose rule decided.

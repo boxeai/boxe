@@ -113,3 +113,26 @@ from the chart's envoy/ directory, rendered as a template (the trust domain).
 {{- if not $body }}{{ fail (printf "chart file %s is missing or empty" $path) }}{{ end -}}
 {{- tpl $body $root | trimSuffix "\n" -}}
 {{- end -}}
+
+{{/*
+boxe.awsEnabled reports whether aws.boxe.ai is enabled in settings.credentialProviders.
+*/}}
+{{- define "boxe.awsEnabled" -}}
+{{- $cps := .Values.settings.credentialProviders -}}
+{{- $list := ternary (list $cps) $cps (kindIs "map" $cps) -}}
+{{- range $list -}}
+{{- if and (eq (.name | default "") "aws.boxe.ai") (or (not (hasKey . "enabled")) .enabled) -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+boxe.identityEnabled reports whether boxe-identity should be deployed (explicitly
+via addons.identity.enabled, or automatically when aws.boxe.ai is enabled).
+*/}}
+{{- define "boxe.identityEnabled" -}}
+{{- if or ((.Values.addons).identity).enabled (include "boxe.awsEnabled" .) -}}
+true
+{{- end -}}
+{{- end -}}

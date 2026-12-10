@@ -23,7 +23,7 @@ make cluster-up
 eval "$(hack/env.sh)"
 ```
 
-`make cluster-up` starts the Lima VM `boxe`, creates kind cluster `boxe` with Cilium, and installs Kata, agent-sandbox, cert-manager, and API audit logging (idempotent). `hack/env.sh` points `DOCKER_HOST` at the VM. Always pass `--context kind-boxe`:
+`make cluster-up` starts the Lima VM `boxe`, creates kind cluster `boxe` with Cilium, and installs Kata, cert-manager, and API audit logging (idempotent). `hack/env.sh` points `DOCKER_HOST` at the VM. Always pass `--context kind-boxe`:
 
 ```shell
 kubectl --context kind-boxe get nodes

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -251,6 +252,9 @@ func (s *Server) request(ctx context.Context, chain string, attrs, hdrs map[stri
 		// No rule, or the host is now a passthrough host: either way no
 		// rule lets this request be inspected.
 		return deny(ReasonNotCovered), nil
+	}
+	if isBlockedUpstreamHost(norm) {
+		return deny(ReasonSSRFBlocked), nil
 	}
 	// The host is inspected; its rules' routes decide the request. The
 	// event keeps the host verdict (Inspect) and names, on a route denial,
@@ -501,6 +505,25 @@ func (s *Server) policyOf(sbx *EventSandbox, identity string) (*policy.Policy, e
 	default:
 		return nil, errors.New("the tunnel's Sandbox is gone or no longer has its identity")
 	}
+}
+
+// isBlockedUpstreamHost reports whether host names a loopback, link-local
+// (IMDS 169.254.0.0/16), unspecified, or multicast address, or localhost, which
+// boxe-egress must never dial even when an EgressPolicy allows "*".
+func isBlockedUpstreamHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		h = h[1 : len(h)-1]
+	}
+	addr, err := netip.ParseAddr(h)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified() || addr.IsMulticast()
 }
 
 // hostOf is the host part of a Host or :authority: no port, IPv6 brackets

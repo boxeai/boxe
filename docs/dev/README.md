@@ -38,7 +38,7 @@ cmd/boxe/              Single multi-command server binary (`ca-publish`, `certmi
 cmd/boxectl/           Workstation and CI CLI binary
 internal/<package>/    Core packages; pure decision logic kept free of I/O
 deploy/charts/boxe/    Helm chart (templates/, crds/, envoy/, tests/)
-deploy/                kind/, kata/, agent-sandbox/, monitoring/
+deploy/                kind/, kata/, monitoring/
 hack/                  Cluster, registry, release, fuzz, and mutation scripts
 test/e2e/              End-to-end suites in Kata pods on kind (build tag: e2e)
 images/sandbox-base/   Guest base image
@@ -53,7 +53,7 @@ Forked code keeps its licence header and is listed in [`NOTICE`](../../NOTICE).
 boxe develops on kind inside a Lima VM (Kata requires `/dev/kvm`, which Docker Desktop lacks). On Apple Silicon, nested virtualisation is used.
 
 ```sh
-make cluster-up              # Lima VM, kind + Cilium, Kata, agent-sandbox, cert-manager, audit log
+make cluster-up              # Lima VM, kind + Cilium, Kata, cert-manager, audit log
 eval "$(hack/env.sh)"        # sets DOCKER_HOST for the VM's Docker
 make deploy                  # or `make gate`, which builds, pushes, deploys, and runs e2e
 kubectl --context kind-boxe get nodes

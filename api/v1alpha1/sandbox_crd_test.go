@@ -1,7 +1,6 @@
 package v1alpha1_test
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"slices"
@@ -11,8 +10,6 @@ import (
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 	"sigs.k8s.io/yaml"
@@ -34,9 +31,7 @@ func sandboxCRD(t *testing.T) *apiextensionsv1.CustomResourceDefinition {
 }
 
 // TestSandboxCRDNames holds the kind's names: kind Sandbox, plural
-// sandboxes, shortName box, category boxe, and no short name or category
-// that agent-sandbox's kinds use (read from the manifest this repo
-// installs, plus agent-sandbox's own kind names).
+// sandboxes, shortName box, category boxe.
 func TestSandboxCRDNames(t *testing.T) {
 	c := sandboxCRD(t)
 	n := c.Spec.Names
@@ -48,46 +43,6 @@ func TestSandboxCRDNames(t *testing.T) {
 	}
 	if c.Spec.Scope != apiextensionsv1.NamespaceScoped {
 		t.Fatalf("scope %s", c.Spec.Scope)
-	}
-	taken := map[string]string{"sandbox": "a kind name", "sandboxclaim": "a kind name", "sandboxtemplate": "a kind name", "swp": "a kind name"}
-	b, err := os.ReadFile("../../deploy/agent-sandbox/sandbox-with-extensions.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dec := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(b), 4096)
-	found := 0
-	for {
-		var u unstructured.Unstructured
-		if err := dec.Decode(&u.Object); err != nil {
-			break
-		}
-		if u.GetKind() != "CustomResourceDefinition" {
-			continue
-		}
-		var other apiextensionsv1.CustomResourceDefinition
-		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(u.Object, &other); err != nil {
-			t.Fatal(err)
-		}
-		found++
-		for _, s := range other.Spec.Names.ShortNames {
-			taken[s] = other.Name
-		}
-		for _, s := range other.Spec.Names.Categories {
-			taken["category "+s] = other.Name
-		}
-	}
-	if found < 4 {
-		t.Fatalf("read %d agent-sandbox CRDs, want at least 4", found)
-	}
-	for _, s := range n.ShortNames {
-		if by, ok := taken[s]; ok {
-			t.Errorf("shortName %q is agent-sandbox's (%s)", s, by)
-		}
-	}
-	for _, s := range n.Categories {
-		if by, ok := taken["category "+s]; ok {
-			t.Errorf("category %q is agent-sandbox's (%s)", s, by)
-		}
 	}
 }
 

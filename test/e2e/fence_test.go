@@ -105,7 +105,7 @@ kind: Pod
 metadata:
   name: unfenced-sb
   namespace: %s
-  labels: {agents.x-k8s.io/sandbox-name-hash: abc}
+  labels: {boxe.ai/class: agent}
 spec:
   runtimeClassName: kata-qemu
   automountServiceAccountToken: false
@@ -113,7 +113,7 @@ spec:
   - name: main
     image: python:3.13-alpine
     command: [sleep, "1"]
-`, fenceUnfenced), "create", "--dry-run=server", "--as=system:serviceaccount:agent-sandbox-system:agent-sandbox-controller", "-f", "-")
+`, fenceUnfenced), "create", "--dry-run=server", "--as=system:serviceaccount:boxe-system:boxe-controller", "-f", "-")
 		if err == nil || !strings.Contains(out, "boxe-fence-pod-label") {
 			t.Fatalf("Sandbox pod in unfenced namespace was not refused: err=%v out=%s", err, out)
 		}
@@ -209,7 +209,7 @@ spec:
 	egressSvcIP := strings.TrimSpace(dlKubectl(t, "-n", dlInstallNS, "get", "svc", "boxe-egress", "-o", "jsonpath={.spec.clusterIP}"))
 	t.Logf("targets: egress=%s svc=%s victim=%s worker=%s other=%s cp=%s", egressPodIP, egressSvcIP, victimIP, workerIP, otherIP, cpIP)
 
-	// 4. Create the hostile root Kata Guest (a claimed agent-sandbox Sandbox) and
+	// 4. Create the hostile root Kata Guest Sandbox Pod and
 	// an unfenced Kata control pod on boxe-worker. Both blast victim and
 	// worker2 from their first instruction to prove first-packet fencing.
 	blastCmd := func(tag string) string {
@@ -223,43 +223,33 @@ for i in range(1, 20):
     time.sleep(0.05)
 ' && exec python3 -u /tm/probe.py listen 47000`, victimIP, otherIP, tag)
 	}
-	podsYAML := fmt.Sprintf(`apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxTemplate
-metadata: {name: fence-guest, namespace: %[1]s}
+	podsYAML := fmt.Sprintf(`apiVersion: v1
+kind: Pod
+metadata:
+  name: fence-guest
+  namespace: %[1]s
+  labels:
+    boxe.ai/class: e2e
+    boxe.ai/profile: e2e-fence
 spec:
-  networkPolicyManagement: Unmanaged
-  podTemplate:
-    metadata: {labels: {boxe.ai/profile: e2e-fence}}
-    spec:
-      runtimeClassName: kata-qemu
-      nodeSelector: {kubernetes.io/hostname: %[2]s}
-      tolerations:
-      - {key: boxe.ai/sandbox-node, operator: Exists}
-      automountServiceAccountToken: false
-      enableServiceLinks: false
-      terminationGracePeriodSeconds: 0
-      containers:
-      - name: agent
-        image: python:3.13-alpine
-        command: [sh, -c, %[3]q]
-        securityContext: {runAsUser: 0, capabilities: {add: [NET_ADMIN, NET_RAW]}}
-        resources: {limits: {memory: 256Mi}}
-        readinessProbe:
-          exec: {command: [sh, -c, "test -s /tm/probe.py"]}
-          periodSeconds: 2
-        volumeMounts: [{name: scripts, mountPath: /tm, readOnly: true}]
-      volumes: [{name: scripts, configMap: {name: fence-scripts}}]
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxWarmPool
-metadata: {name: fence-guest, namespace: %[1]s}
-spec: {replicas: 0, sandboxTemplateRef: {name: fence-guest}}
----
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata: {name: fence-guest, namespace: %[1]s}
-spec:
-  warmPoolRef: {name: fence-guest}
+  runtimeClassName: kata-qemu
+  nodeSelector: {kubernetes.io/hostname: %[2]s}
+  tolerations:
+  - {key: boxe.ai/sandbox-node, operator: Exists}
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  terminationGracePeriodSeconds: 0
+  containers:
+  - name: agent
+    image: python:3.13-alpine
+    command: [sh, -c, %[3]q]
+    securityContext: {runAsUser: 0, capabilities: {add: [NET_ADMIN, NET_RAW]}}
+    resources: {limits: {memory: 256Mi}}
+    readinessProbe:
+      exec: {command: [sh, -c, "test -s /tm/probe.py"]}
+      periodSeconds: 2
+    volumeMounts: [{name: scripts, mountPath: /tm, readOnly: true}]
+  volumes: [{name: scripts, configMap: {name: fence-scripts}}]
 ---
 apiVersion: v1
 kind: Pod

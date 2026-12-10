@@ -43,10 +43,8 @@ const (
 	// NOT_FOUND: no Sandbox with this namespace and name, or its pod is not
 	// that Sandbox's pod.
 	FailureReason_SANDBOX_NOT_FOUND FailureReason = 7
-	// FAILED_PRECONDITION: the Sandbox is unclaimed.
-	FailureReason_SANDBOX_NOT_CLAIMED FailureReason = 10
-	// FAILED_PRECONDITION: the Sandbox's owners, labels and annotations do not
-	// form a valid binding state.
+	// FAILED_PRECONDITION: the Sandbox's owner references do not form a valid
+	// binding state.
 	FailureReason_BINDING_AMBIGUOUS FailureReason = 11
 	// UNAVAILABLE: the server cannot read the live objects (API server
 	// unreachable) or its signing key is not loaded. Retry.
@@ -78,7 +76,6 @@ var (
 		1:  "REQUEST_INVALID",
 		6:  "POD_NOT_FOUND",
 		7:  "SANDBOX_NOT_FOUND",
-		10: "SANDBOX_NOT_CLAIMED",
 		11: "BINDING_AMBIGUOUS",
 		13: "DEPENDENCY_UNAVAILABLE",
 		14: "SIGNING_FAILED",
@@ -93,7 +90,6 @@ var (
 		"REQUEST_INVALID":             1,
 		"POD_NOT_FOUND":               6,
 		"SANDBOX_NOT_FOUND":           7,
-		"SANDBOX_NOT_CLAIMED":         10,
 		"BINDING_AMBIGUOUS":           11,
 		"DEPENDENCY_UNAVAILABLE":      13,
 		"SIGNING_FAILED":              14,
@@ -303,19 +299,15 @@ func (x *MintSandboxTokenResponse) GetKeyId() string {
 // SandboxIdentity is the identity one Sandbox Token names.
 type SandboxIdentity struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// spiffe://<trust-domain>/ns/<namespace>/sandbox/<claim_name>.
+	// spiffe://<trust-domain>/ns/<namespace>/sandbox/<sandbox_name>.
 	SpiffeId string `protobuf:"bytes,1,opt,name=spiffe_id,json=spiffeId,proto3" json:"spiffe_id,omitempty"`
-	// Namespace of the Sandbox, its pod and its claim.
+	// Namespace of the Sandbox and its pod.
 	Namespace string `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	// metadata.name and metadata.uid of the Sandbox object.
 	SandboxName string `protobuf:"bytes,3,opt,name=sandbox_name,json=sandboxName,proto3" json:"sandbox_name,omitempty"`
 	SandboxUid  string `protobuf:"bytes,4,opt,name=sandbox_uid,json=sandboxUid,proto3" json:"sandbox_uid,omitempty"`
 	// metadata.uid of the pod that was running when the token was minted.
-	PodUid string `protobuf:"bytes,5,opt,name=pod_uid,json=podUid,proto3" json:"pod_uid,omitempty"`
-	// metadata.name and metadata.uid of the SandboxClaim that owns the Sandbox.
-	// Always set: only a claimed Sandbox has an identity.
-	ClaimName     string `protobuf:"bytes,6,opt,name=claim_name,json=claimName,proto3" json:"claim_name,omitempty"`
-	ClaimUid      string `protobuf:"bytes,7,opt,name=claim_uid,json=claimUid,proto3" json:"claim_uid,omitempty"`
+	PodUid        string `protobuf:"bytes,5,opt,name=pod_uid,json=podUid,proto3" json:"pod_uid,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -385,20 +377,6 @@ func (x *SandboxIdentity) GetPodUid() string {
 	return ""
 }
 
-func (x *SandboxIdentity) GetClaimName() string {
-	if x != nil {
-		return x.ClaimName
-	}
-	return ""
-}
-
-func (x *SandboxIdentity) GetClaimUid() string {
-	if x != nil {
-		return x.ClaimUid
-	}
-	return ""
-}
-
 var File_boxe_identity_v1_identity_proto protoreflect.FileDescriptor
 
 const file_boxe_identity_v1_identity_proto_rawDesc = "" +
@@ -417,24 +395,19 @@ const file_boxe_identity_v1_identity_proto_rawDesc = "" +
 	"\tissued_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\bissuedAt\x12;\n" +
 	"\vexpire_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"expireTime\x12\x15\n" +
-	"\x06key_id\x18\x05 \x01(\tR\x05keyId\"\xe5\x01\n" +
+	"\x06key_id\x18\x05 \x01(\tR\x05keyId\"\xb5\x01\n" +
 	"\x0fSandboxIdentity\x12\x1b\n" +
 	"\tspiffe_id\x18\x01 \x01(\tR\bspiffeId\x12\x1c\n" +
 	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12!\n" +
 	"\fsandbox_name\x18\x03 \x01(\tR\vsandboxName\x12\x1f\n" +
 	"\vsandbox_uid\x18\x04 \x01(\tR\n" +
 	"sandboxUid\x12\x17\n" +
-	"\apod_uid\x18\x05 \x01(\tR\x06podUid\x12\x1d\n" +
-	"\n" +
-	"claim_name\x18\x06 \x01(\tR\tclaimName\x12\x1b\n" +
-	"\tclaim_uid\x18\a \x01(\tR\bclaimUid*\x84\x03\n" +
+	"\apod_uid\x18\x05 \x01(\tR\x06podUidJ\x04\b\x06\x10\aJ\x04\b\a\x10\b*\xf1\x02\n" +
 	"\rFailureReason\x12\x1e\n" +
 	"\x1aFAILURE_REASON_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fREQUEST_INVALID\x10\x01\x12\x11\n" +
 	"\rPOD_NOT_FOUND\x10\x06\x12\x15\n" +
-	"\x11SANDBOX_NOT_FOUND\x10\a\x12\x17\n" +
-	"\x13SANDBOX_NOT_CLAIMED\x10\n" +
-	"\x12\x15\n" +
+	"\x11SANDBOX_NOT_FOUND\x10\a\x12\x15\n" +
 	"\x11BINDING_AMBIGUOUS\x10\v\x12\x1a\n" +
 	"\x16DEPENDENCY_UNAVAILABLE\x10\r\x12\x12\n" +
 	"\x0eSIGNING_FAILED\x10\x0e\x12\x1b\n" +
@@ -442,7 +415,9 @@ const file_boxe_identity_v1_identity_proto_rawDesc = "" +
 	"\x14SANDBOX_UID_MISMATCH\x10\x10\x12\x13\n" +
 	"\x0fPOD_NOT_RUNNING\x10\x11\x12\x1d\n" +
 	"\x19RUNTIME_CLASS_NOT_ALLOWED\x10\x12\x12\x1f\n" +
-	"\x1bSANDBOX_IN_SYSTEM_NAMESPACE\x10\x13\"\x04\b\x02\x10\x02\"\x04\b\x03\x10\x03\"\x04\b\x04\x10\x04\"\x04\b\x05\x10\x05\"\x04\b\b\x10\b\"\x04\b\t\x10\t\"\x04\b\f\x10\f2|\n" +
+	"\x1bSANDBOX_IN_SYSTEM_NAMESPACE\x10\x13\"\x04\b\x02\x10\x02\"\x04\b\x03\x10\x03\"\x04\b\x04\x10\x04\"\x04\b\x05\x10\x05\"\x04\b\b\x10\b\"\x04\b\t\x10\t\"\x04\b\n" +
+	"\x10\n" +
+	"\"\x04\b\f\x10\f2|\n" +
 	"\x0fIdentityService\x12i\n" +
 	"\x10MintSandboxToken\x12).boxe.identity.v1.MintSandboxTokenRequest\x1a*.boxe.identity.v1.MintSandboxTokenResponseB>Z<github.com/boxeai/boxe/api/proto/boxe/identity/v1;identityv1b\x06proto3"
 
