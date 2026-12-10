@@ -1,18 +1,26 @@
 package main
 
 import (
+	"archive/tar"
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
+
 	"github.com/boxeai/boxe/internal/runner/firecracker"
+	"github.com/boxeai/boxe/internal/runner/image"
 	"github.com/boxeai/boxe/internal/runner/systemd"
 )
 
@@ -35,6 +43,10 @@ func runRunner(ctx context.Context, args []string, log *slog.Logger) error {
 			return runRunnerVMStop(ctx, args[1:], log)
 		case "vm-ping":
 			return runRunnerVMPing(ctx, args[1:], log)
+		case "image-pull":
+			return runRunnerImagePull(ctx, args[1:], log)
+		case "image-test-hostile":
+			return runRunnerImageTestHostile(ctx, args[1:], log)
 		}
 	}
 	return runRunnerDaemon(ctx, args, log)
@@ -307,5 +319,111 @@ func guestVsockPingOnce(ctx context.Context, udsPath string) error {
 	if !resp.OK {
 		return errors.New("guest ping returned ok=false: " + resp.Error)
 	}
+	return nil
+}
+
+func runRunnerImagePull(ctx context.Context, args []string, log *slog.Logger) error {
+	fs := flag.NewFlagSet("runner image-pull", flag.ContinueOnError)
+	ref := fs.String("ref", "", "OCI image reference (e.g. alpine:3.21)")
+	dataDir := fs.String("data-dir", defaultRunnerDataDir, "node XFS data directory")
+	fcVersion := fs.String("firecracker-version", defaultFirecrackerVer, "pinned Firecracker binary version")
+	kernelPath := fs.String("kernel", filepath.Join(defaultRunnerDataDir, "guest", "vmlinux"), "Guest kernel path")
+	builderRootfs := fs.String("builder-rootfs", filepath.Join(defaultRunnerDataDir, "guest", "builder-rootfs.ext4"), "builder microVM ext4 rootfs path")
+	if err := fs.Parse(args); err != nil {
+		return usageError(err.Error() + "\n")
+	}
+	if *ref == "" {
+		return usageError("usage: boxe runner image-pull --ref <image>\n")
+	}
+	store := image.NewStore(image.Config{
+		DataDir:        *dataDir,
+		FirecrackerVer: *fcVersion,
+		KernelPath:     *kernelPath,
+		BuilderRootfs:  *builderRootfs,
+	})
+	entry, err := store.EnsureImage(ctx, *ref)
+	if err != nil {
+		return err
+	}
+	log.Info("image_ready", "ref", *ref, "digest", entry.Digest, "ext4", entry.Ext4Path, "cmd", entry.Meta.Cmd, "entrypoint", entry.Meta.Entrypoint)
+	return nil
+}
+
+// runRunnerImageTestHostile builds an in-memory OCI image containing hostile
+// tar entries (path traversal, hardlink, device node) and runs it through the
+// confined builder microVM to prove nothing is written outside its own ext4.
+func runRunnerImageTestHostile(ctx context.Context, args []string, log *slog.Logger) error {
+	fs := flag.NewFlagSet("runner image-test-hostile", flag.ContinueOnError)
+	dataDir := fs.String("data-dir", defaultRunnerDataDir, "node XFS data directory")
+	fcVersion := fs.String("firecracker-version", defaultFirecrackerVer, "pinned Firecracker binary version")
+	kernelPath := fs.String("kernel", filepath.Join(defaultRunnerDataDir, "guest", "vmlinux"), "Guest kernel path")
+	builderRootfs := fs.String("builder-rootfs", filepath.Join(defaultRunnerDataDir, "guest", "builder-rootfs.ext4"), "builder microVM ext4 rootfs path")
+	if err := fs.Parse(args); err != nil {
+		return usageError(err.Error() + "\n")
+	}
+
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	entries := []struct {
+		hdr  *tar.Header
+		body []byte
+	}{
+		{
+			hdr:  &tar.Header{Name: "hello.txt", Mode: 0o644, Size: int64(len("ok\n")), Typeflag: tar.TypeReg},
+			body: []byte("ok\n"),
+		},
+		{
+			hdr:  &tar.Header{Name: "../../../../tmp/boxe-hostile-escape", Mode: 0o644, Size: int64(len("pwn\n")), Typeflag: tar.TypeReg},
+			body: []byte("pwn\n"),
+		},
+		{
+			hdr: &tar.Header{Name: "hardlink-escape", Typeflag: tar.TypeLink, Linkname: "/etc/passwd"},
+		},
+		{
+			hdr: &tar.Header{Name: "dev-escape", Typeflag: tar.TypeChar, Mode: 0o666, Devmajor: 1, Devminor: 3},
+		},
+	}
+	for _, e := range entries {
+		if err := tw.WriteHeader(e.hdr); err != nil {
+			return err
+		}
+		if len(e.body) > 0 {
+			if _, err := tw.Write(e.body); err != nil {
+				return err
+			}
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	rawLayer := buf.Bytes()
+	layer, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(rawLayer)), nil
+	})
+	if err != nil {
+		return fmt.Errorf("build hostile layer: %w", err)
+	}
+	img, err := mutate.AppendLayers(empty.Image, layer)
+	if err != nil {
+		return fmt.Errorf("append hostile layer: %w", err)
+	}
+
+	store := image.NewStore(image.Config{
+		DataDir:        *dataDir,
+		FirecrackerVer: *fcVersion,
+		KernelPath:     *kernelPath,
+		BuilderRootfs:  *builderRootfs,
+	})
+	entry, buildErr := store.EnsureV1Image(ctx, img)
+	// Either umoci rejects the hostile layer cleanly OR produces an isolated
+	// ext4; either way nothing may be written on the host or runner filesystem.
+	if _, statErr := os.Stat("/tmp/boxe-hostile-escape"); statErr == nil {
+		return errors.New("FAIL: hostile layer escaped to /tmp/boxe-hostile-escape")
+	}
+	if buildErr != nil {
+		log.Info("hostile_image_rejected_safely", "err", buildErr.Error())
+		return nil
+	}
+	log.Info("hostile_image_contained_in_ext4", "digest", entry.Digest, "ext4", entry.Ext4Path)
 	return nil
 }

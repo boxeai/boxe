@@ -49,6 +49,58 @@ func (s JailerSpec) PrepareChroot(kernelSrc, rootfsSrc string) error {
 	return nil
 }
 
+// StageFile clones (or copies) src into <ChrootRoot>/<relName> and sets
+// ownership to UID:GID so the jailed non-root Firecracker process can access it.
+func (s JailerSpec) StageFile(src, relName string, mode os.FileMode) (string, error) {
+	if err := ValidateID(s.ID); err != nil {
+		return "", err
+	}
+	if s.UID == 0 || s.GID == 0 {
+		return "", fmt.Errorf("jailer UID and GID must be non-root (got %d:%d)", s.UID, s.GID)
+	}
+	dst := filepath.Join(s.ChrootRoot(), relName)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return "", fmt.Errorf("mkdir %s: %w", filepath.Dir(dst), err)
+	}
+	if err := cloneOrCopyFile(src, dst, mode); err != nil {
+		return "", fmt.Errorf("stage %s: %w", relName, err)
+	}
+	if err := os.Chown(dst, int(s.UID), int(s.GID)); err != nil {
+		return "", fmt.Errorf("chown %s: %w", dst, err)
+	}
+	return dst, nil
+}
+
+// CreateSparseFile creates a sparse file of sizeBytes at <ChrootRoot>/<relName>
+// owned by UID:GID.
+func (s JailerSpec) CreateSparseFile(relName string, sizeBytes int64, mode os.FileMode) (string, error) {
+	if err := ValidateID(s.ID); err != nil {
+		return "", err
+	}
+	if s.UID == 0 || s.GID == 0 {
+		return "", fmt.Errorf("jailer UID and GID must be non-root (got %d:%d)", s.UID, s.GID)
+	}
+	dst := filepath.Join(s.ChrootRoot(), relName)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return "", fmt.Errorf("mkdir %s: %w", filepath.Dir(dst), err)
+	}
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return "", fmt.Errorf("create sparse %s: %w", relName, err)
+	}
+	if err := f.Truncate(sizeBytes); err != nil {
+		_ = f.Close()
+		return "", fmt.Errorf("truncate %s: %w", relName, err)
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Chown(dst, int(s.UID), int(s.GID)); err != nil {
+		return "", fmt.Errorf("chown %s: %w", dst, err)
+	}
+	return dst, nil
+}
+
 // CleanupChroot removes the per-VM jailer directory after the VM stops.
 func (s JailerSpec) CleanupChroot() error {
 	if err := ValidateID(s.ID); err != nil {
