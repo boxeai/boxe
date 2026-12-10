@@ -292,8 +292,11 @@ func (r *Reconciler) createSnapshot(ctx context.Context, snap *v1alpha1.SandboxS
 	}
 
 	arch := runtime.GOARCH
-	if arch == "amd64" {
+	switch arch {
+	case "amd64":
 		arch = "x86_64"
+	case "arm64":
+		arch = "aarch64"
 	}
 	st := snap.Status
 	st.Phase = v1alpha1.SnapshotReady

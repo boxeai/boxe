@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 
 	"github.com/google/go-containerregistry/pkg/crane"
@@ -74,12 +75,13 @@ func (s *Store) imagesDir() string {
 	return filepath.Join(s.cfg.DataDir, "images")
 }
 
-// EnsureImage pulls a linux/amd64 OCI image by reference and returns its cached
-// ext4 Entry, converting it inside a confined builder microVM on cache miss.
+// EnsureImage pulls a Linux OCI image matching this host's architecture
+// (amd64 or arm64) and returns its cached ext4 Entry, converting it inside a
+// confined builder microVM on cache miss.
 func (s *Store) EnsureImage(ctx context.Context, ref string) (Entry, error) {
 	img, err := crane.Pull(ref,
 		crane.WithContext(ctx),
-		crane.WithPlatform(&v1.Platform{OS: "linux", Architecture: "amd64"}),
+		crane.WithPlatform(&v1.Platform{OS: "linux", Architecture: runtime.GOARCH}),
 	)
 	if err != nil {
 		return Entry{}, fmt.Errorf("pull oci image %q: %w", ref, err)

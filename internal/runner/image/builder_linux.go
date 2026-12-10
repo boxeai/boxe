@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -20,9 +21,16 @@ import (
 )
 
 const (
-	builderBootArgs   = "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda ro init=/sbin/builder-init"
 	builderStatusSize = 4096
 )
+
+func builderBootArgs() string {
+	console := "ttyS0"
+	if runtime.GOARCH == "arm64" {
+		console = "ttyAMA0"
+	}
+	return "console=" + console + " reboot=k panic=1 pci=off root=/dev/vda ro init=/sbin/builder-init"
+}
 
 func (s *Store) runBuilderVM(ctx context.Context, digestHex, inputTar string, inputTarBytes int64, finalExt4Path string) error {
 	if s.cfg.KernelPath == "" || s.cfg.BuilderRootfs == "" {
@@ -100,7 +108,7 @@ func (s *Store) runBuilderVM(ctx context.Context, digestHex, inputTar string, in
 	}
 	if err := fc.PutBootSource(ctx, firecracker.BootSource{
 		KernelImagePath: firecracker.ChrootKernelPath,
-		BootArgs:        builderBootArgs,
+		BootArgs:        builderBootArgs(),
 	}); err != nil {
 		return err
 	}

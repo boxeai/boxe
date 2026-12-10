@@ -23,7 +23,7 @@ $(error VM=boxe but KUBECONFIG=$(KUBECONFIG) is another VM's; unset one of them)
 endif
 CTX := kind-boxe
 
-.PHONY: release release-dry-run build check test render policy-test threat-mutations lint chart-lint chart-test lint-workflows vulncheck verify fuzz generate proto images sandbox-base-image registry-gc deploy e2e gate gate-full gate-deploy cluster-up cluster-down vm-up vm-down
+.PHONY: release release-dry-run build check test render policy-test threat-mutations lint chart-lint chart-test lint-workflows vulncheck verify fuzz generate proto images sandbox-base-image registry-gc deploy e2e gate gate-full gate-deploy cluster-up cluster-down vm-up vm-down local-up local-deploy local-down
 
 # Single local verification entry point (no cluster required).
 check: test policy-test threat-mutations build lint verify
@@ -254,3 +254,14 @@ cluster-up: vm-up
 
 cluster-down:
 	hack/kind-down.sh
+
+# Local Apple Silicon / Linux single-node Firecracker cluster inside a dedicated
+# Lima VM (boxe-fc-local, ~/.kube/boxe-fc-local.config, context boxe-fc-local).
+local-up:
+	hack/fc-local/up.sh
+
+local-deploy:
+	hack/fc-local/deploy.sh
+
+local-down:
+	hack/fc-local/down.sh

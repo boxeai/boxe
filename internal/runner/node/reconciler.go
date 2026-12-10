@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -41,10 +42,17 @@ const (
 	labelClass         = "boxe.ai/class"
 	sandboxAPIVersion  = "boxe.ai/v1alpha1"
 	sandboxKind        = "Sandbox"
-	guestBootArgs      = "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw init=/sbin/init"
 	memOverheadMiB     = 128
 	defaultKubeletPods = "/var/lib/kubelet/pods"
 )
+
+func guestBootArgs() string {
+	console := "ttyS0"
+	if runtime.GOARCH == "arm64" {
+		console = "ttyAMA0"
+	}
+	return "console=" + console + " reboot=k panic=1 pci=off root=/dev/vda rw init=/sbin/init"
+}
 
 // Config configures one node's Firecracker VM reconciler.
 type Config struct {
@@ -526,7 +534,7 @@ func (r *Reconciler) launchVM(ctx context.Context, pod *corev1.Pod) error {
 	if err := fc.PutMachineConfig(ctx, firecracker.MachineConfig{VCPUCount: vmSpec.VCPUs, MemSizeMiB: vmSpec.MemoryMiB}); err != nil {
 		return err
 	}
-	if err := fc.PutBootSource(ctx, firecracker.BootSource{KernelImagePath: firecracker.ChrootKernelPath, BootArgs: guestBootArgs}); err != nil {
+	if err := fc.PutBootSource(ctx, firecracker.BootSource{KernelImagePath: firecracker.ChrootKernelPath, BootArgs: guestBootArgs()}); err != nil {
 		return err
 	}
 	if err := fc.PutDrive(ctx, firecracker.Drive{DriveID: "rootfs", PathOnHost: firecracker.ChrootRootfsPath, IsRootDevice: true, IsReadOnly: false}); err != nil {

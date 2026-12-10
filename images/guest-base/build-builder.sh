@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# Build the minimal linux/amd64 builder-rootfs.ext4 used by boxe-runner's
+# Build the minimal Linux builder-rootfs.ext4 used by boxe-runner's
 # throwaway network-less builder microVM to convert untrusted OCI image layouts
 # into ext4 disks via `umoci unpack` + `mkfs.ext4 -d`.
 #
-# Output: <OUT_DIR>/builder-rootfs.tar.gz (materialized to ext4 on x86_64 node,
-# or <OUT_DIR>/builder-rootfs.ext4 directly when mkfs.ext4 is available).
+# Env: ARCH=amd64|arm64 (default: amd64)
 set -euo pipefail
 
-OUT_DIR="${1:-/tmp/fc-spike-x86-cache}"
+ARCH="${ARCH:-amd64}"
+case "${ARCH}" in
+  amd64) FC_ARCH="x86_64" ;;
+  arm64) FC_ARCH="aarch64" ;;
+  *) echo "unsupported ARCH=${ARCH} (want amd64 or arm64)" >&2; exit 1 ;;
+esac
+OUT_DIR="${1:-/tmp/fc-spike-${FC_ARCH}-cache}"
 mkdir -p "${OUT_DIR}"
 
 TMP_CTX="$(mktemp -d)"
@@ -50,24 +55,24 @@ reboot -f
 INIT
 chmod 0755 "${TMP_CTX}/builder-init.sh"
 
-cat <<'DOCKERFILE' > "${TMP_CTX}/Dockerfile"
-FROM --platform=linux/amd64 ubuntu:24.04
+cat <<DOCKERFILE > "${TMP_CTX}/Dockerfile"
+FROM --platform=linux/${ARCH} ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update -qq && \
-    apt-get install -y --no-install-recommends ca-certificates e2fsprogs tar gzip xz-utils umoci util-linux && \
+RUN apt-get update -qq && \\
+    apt-get install -y --no-install-recommends ca-certificates e2fsprogs tar gzip xz-utils umoci util-linux && \\
     rm -rf /var/lib/apt/lists/*
 COPY builder-init.sh /sbin/builder-init
 RUN chmod 0755 /sbin/builder-init && mkdir -p /work /tmp /proc /sys /dev
 DOCKERFILE
 
-IMG_TAG="boxe-builder-rootfs:amd64"
-echo "==> Building ${IMG_TAG} (linux/amd64)"
-docker build --quiet --platform linux/amd64 -t "${IMG_TAG}" "${TMP_CTX}" >/dev/null
+IMG_TAG="boxe-builder-rootfs:${ARCH}"
+echo "==> Building ${IMG_TAG} (linux/${ARCH})"
+docker build --quiet --platform "linux/${ARCH}" -t "${IMG_TAG}" "${TMP_CTX}" >/dev/null
 
-CID="$(docker create --platform linux/amd64 "${IMG_TAG}" /bin/true)"
+CID="$(docker create --platform "linux/${ARCH}" "${IMG_TAG}" /bin/true)"
 trap 'docker rm -f "${CID}" >/dev/null 2>&1 || true; rm -rf "${TMP_CTX}"' EXIT
 
-OUT_TAR="${OUT_DIR}/builder-rootfs-x86_64.tar.gz"
+OUT_TAR="${OUT_DIR}/builder-rootfs-${FC_ARCH}.tar.gz"
 echo "==> Exporting ${OUT_TAR}"
 docker export "${CID}" | gzip -1 > "${OUT_TAR}.tmp"
 mv "${OUT_TAR}.tmp" "${OUT_TAR}"

@@ -51,9 +51,22 @@ docs/, examples/       User/dev docs and tested policy examples
 
 Forked code keeps its licence header and is listed in [`NOTICE`](../../NOTICE).
 
-## Dev cluster (`boxe-fc-dev`)
+## Local Mac (`boxe-fc-local`) & two-node dev cluster (`boxe-fc-dev`)
 
-Firecracker microVMs with `/dev/kvm`, XFS `reflink=1`, and two-node node-authorizer testing run on the two-node `kubeadm` cluster `boxe-fc-dev` (`boxe-fc-1` + `boxe-fc-2`, `KUBECONFIG=~/.kube/boxe-fc-dev.config`, `--context boxe-fc-dev`).
+### Single-node local Mac / Linux (`boxe-fc-local`, offline-capable)
+
+On Apple Silicon macOS (or Linux with `/dev/kvm`), you can run a full local `arm64`/`amd64` Firecracker cluster inside a dedicated Lima VM (`boxe-fc-local`, `KUBECONFIG=~/.kube/boxe-fc-local.config`, `--context boxe-fc-local`) without any remote server:
+
+```sh
+make local-up       # Lima VM with /dev/kvm + XFS reflink=1 + kubeadm + Cilium + cert-manager + Firecracker
+make local-deploy   # build & stage local-arch boxe image + Guest kernel/rootfs, deploy boxe chart
+KUBECONFIG=~/.kube/boxe-fc-local.config kubectl --context boxe-fc-local get nodes
+# Tear down later: make local-down
+```
+
+### Two-node Proxmox cluster (`boxe-fc-dev`)
+
+Multi-node tests (such as cross-node `403 node_mismatch` impersonation) run on the two-node `kubeadm` cluster `boxe-fc-dev` (`boxe-fc-1` + `boxe-fc-2`, `KUBECONFIG=~/.kube/boxe-fc-dev.config`, `--context boxe-fc-dev`).
 
 ```sh
 hack/fc-dev/proxmox-up.sh          # provision two x86_64 Proxmox VMs with KVM + XFS /var/lib/boxe
